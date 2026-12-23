@@ -183,6 +183,8 @@ describe('SLIDE-TOP: a top no body stands on', () => {
     expect(touched).toBe(true);
     expect(r.p.pos.y).toBeLessThan(0.05); // (and on the real floor they come back)
     expect(m.airJumpAvailable).toBe(true);
+    for (let k = 0; k < 3; k++) r.step({});
+    expect(m.airDashAvailable).toBe(true);
   });
   it('(2) THE EXIT ORDER: footing on one side only — he leaves by that side, even facing the other', () => {
     const r = rig({ x: 8, y: 0, z: 8 }, { level: pitLevel([PIER(-30)], (x) => (x < 0.5 ? -30 : 0)) });
@@ -287,7 +289,11 @@ describe('SLIDE-TOP: a top no body stands on', () => {
       const kit = createCombatKit();
       const e = make({ id: 50, kind: 'ninja', class: cls, pos: { x: 0, y: 4, z: 0 }, yaw: 0, groupId: 9 } as EnemySpawn, r.sim.level, { shuriken: kit.shuriken } as never);
       r.sim.add(e);
+      // (its first step PLACES it, off the cap where its whole body fits; then it is dropped onto the cap)
+      r.sim.step(emptyInput(), FIXED_DT);
       e.pos.x = 0; e.pos.y = 4; e.pos.z = 0;
+      Object.assign((e as unknown as { vel: { x: number; y: number; z: number } }).vel, { x: 0, y: 0, z: 0 });
+      Object.assign(e, { grounded: false });
       let jumps = 0, landed = -1, px = e.pos.x, pz = e.pos.z, insideWall = 0;
       for (let k = 0; k < 600; k++) {
         r.sim.step(emptyInput(), FIXED_DT);
@@ -357,7 +363,9 @@ describe('SLIDE-TOP: a top no body stands on', () => {
     return { hash: h.toString(16), maxStep };
   };
   // main 02b1f6aa's traces of these very runs (measured: identical for 'trunk' and 'ward'; #470 round 4's head differed boxed)
-  const MAIN: Record<string, string> = { 'blade boxed': '42eff7ce', 'archer boxed': '42eff7ce', 'bandit boxed': 'a0df8ee0', 'blade open': '10598d83', 'archer open': '10598d83', 'bandit open': 'ef271d78' };
+  // ('bandit open', 2026-12-23, his owner's word: since #586 a bandit who can't get back to his post stops circling after 8 s without headway
+  //  (`BANDIT_AI.homeStall`) and stands; the first 490 steps are unchanged. Before: ef271d78)
+  const MAIN: Record<string, string> = { 'blade boxed': '42eff7ce', 'archer boxed': '42eff7ce', 'bandit boxed': 'a0df8ee0', 'blade open': '10598d83', 'archer open': '10598d83', 'bandit open': '5bd7596b' };
   for (const tag of ['trunk', 'ward'] as const) for (const [name, spawn, make] of TAGGED) for (const boxed of [true, false]) {
     it(`unflagged: a${name === 'archer' ? 'n' : ''} ${name} placed on a '${tag}' top, ${boxed ? 'boxed in by taller walls' : 'open'}: step for step main's trace (never sent home)`, () => {
       const o = tagTrace(make, spawn, tag, boxed);

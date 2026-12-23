@@ -148,6 +148,13 @@ export class SharedTurn {
     return this.holder === null && now >= this.freeAt - EPS && this.next === id;
   }
 
+  /** He cannot ask just now, and keeps his place in the queue all the same. It asks for nothing and stops nobody (the next turn goes to one who asked in
+   *  the step before). Called only while a star's flinch or the evasion after it runs, or while he holds back for a volley
+   *  (docs/mechanics/star-guard.md, 6), nowhere else. */
+  keep(id: number, now: number): void {
+    const w = this.waiters.get(id);
+    if (w && now - w.last <= TURN.lapse + EPS) w.last = now;
+  }
   /** `latest`: when this attack must be over at the latest, its flight included. */
   begin(id: number, now: number, latest: number): void {
     this.step(now);

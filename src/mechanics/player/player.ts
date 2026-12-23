@@ -1,15 +1,15 @@
 // The Player actor (3D): composes the parkour Motor + Health + an injected PlayerCombatModule and implements
 // PlayerActor. Follows the per-step order, the receiveHit flow, the no-stale-state rules and the hazard rule of
 // docs/mechanics/plan.md §1.1 (reference: shared/testing/stubs.ts StubPlayer).
-import type { AbilityId, Awareness, CharacterView, Checkpoint, ControlCue, GameEvents, HitInfo, SimContext } from '../../core/contract';
+import type { AbilityId, Awareness, CharacterView, Checkpoint, ControlCue, GameEvents, HitInfo, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
-import { distXZ } from '../../core/math';
+import { boxesOverlap, distXZ } from '../../core/math';
 import { EVADED, Health, NO_HIT, WITHHELD, type EvadeReason, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { denseDepth } from '../shared/growth';
 import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
-import { arriveOnCap } from '../shared/kinematics';
+import { arriveOnCap, isUnstandableTop } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { stepArrival, watchArrivals } from '../shared/arrival';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
@@ -57,6 +57,18 @@ const UNSTUCK_TRY_S = 3.0, UNSTUCK_TRY_PRESSES = 2;
 /** SLIDE-TOP (contract #470): on a flagged cap with EVERY exit blocked for this long (s), the validated safe return — an
  *  unstuck return (no damage, no hurt; it does not touch any enemy or hunt state). */
 const SLIDE_TOP_BLOCK_S = 0.25;
+/** The net's INSIDE test (the captain, 2026-12-23): his body has been over UNSTUCK_IN_D (m) deep in a solid for UNSTUCK_IN_S (s): a gate or
+ *  a ward shut on him with every way out blocked. */
+const UNSTUCK_IN_S = 0.5, UNSTUCK_IN_D = 0.02;
+/** ... and where no valid pose was found, this much longer (s) until it is searched again: a failed search is a dear one. */
+const UNSTUCK_IN_WAIT_S = 1.5;
+/** THE LAST RESORT (the Lead and the captain, 2026-12-23): his body in a solid for this long in all, and the net has found no place for him: the
+ *  game puts him back as a death does (`stuckInStone`, src/game/main.ts), unhurt. */
+const STUCK_IN_STONE_S = 5;
+/** ... and stepping out beside a solid never lifts him by more than this (m). */
+const UNSTUCK_OUT_RISE = 1.0;
+/** ... and a gate or ward guards the edge of its court that lies within this of it (m). */
+const UNSTUCK_EDGE = 0.5;
 /** The net's THIRD test, CONFINED (the Lead, d98b8f4a): over UNSTUCK_CONF_S he pushed in ALL FOUR stick quadrants
  *  (UNSTUCK_CONF_PUSH_S each in total) and pressed jump / dodge / let-go ≥ UNSTUCK_CONF_PRESSES times, and his PLAN position
  *  never left a disc of radius UNSTUCK_CONF_R (height ignored: a wall run up and a slide back down stay in it). */
@@ -177,6 +189,8 @@ export class Player implements PlayerActor {
   /** The closed barriers' boxes (every closed gate / ward, static or dynamic, and every static solid touching one: the
    *  walls it closes against), rebuilt only when the level's solids or the dynamic list change (`dynamicVersion`). */
   private barrierList: Box3[] = [];
+  /** Beside barrierList: the middle plane(s) that tell his side of each (sameSide). */
+  private barrierPlanes: Plane[][] = [];
   private barrierLevel: unknown = null;
   private barrierCount = -1;
   private barrierVer = -1;
@@ -407,8 +421,9 @@ export class Player implements PlayerActor {
     this.noise = 0;
   }
 
-  respawn(pos: Vec3, ctx: SimContext): void {
+  respawn(pos: Vec3, ctx: SimContext, checkpoint?: Vec3): void {
     this.passThrough.clear();
+    this.insideT = this.stoneT = 0;
     this.waterRetryT = 0;
     this.body.reset(pos, ctx.physics);
     this.trail.length = 0;
@@ -417,7 +432,7 @@ export class Player implements PlayerActor {
     // P-ANCHORS: a respawn at an explicit pose moves every hazard-return anchor there (a hazard soon after must return
     // him near where he respawned, never back to an older shoreline / checkpoint) — once he is alive again
     this.lastPhysics = ctx.physics;
-    this.resetHazardReturnAnchors();
+    this.resetHazardReturnAnchors(checkpoint);
     this.deadTime = 0;
     this.regenT = 0;
     this.unengagedT = Infinity;
@@ -454,17 +469,16 @@ export class Player implements PlayerActor {
    *   called before the next step does not work — the pending reset runs at the start of that step, BEFORE the pending
    *   spawn places him — so call it after the step that placed him (or use `respawn`, which does it itself).
    */
-  resetHazardReturnAnchors(): void {
+  resetHazardReturnAnchors(checkpoint?: Vec3): void {
     if (!this.alive()) return;
     const ph = this.lastPhysics;
     if (!ph) {
       this.pendingAnchorReset = true;
+      this.pendingCheckpoint = checkpoint;
       return;
     }
     this.pendingAnchorReset = false;
-    const pose = this.body.resetReturnAnchors(ph);
-    if (!pose) return;
-    this.respawnPoint = { ...pose };
+    this.respawnPoint = { ...this.body.resetReturnAnchors(ph, checkpoint) };
     // (review S2: a spawn-style baseline — no plain checkpoint is "current" any more, so the next one he reaches, the
     //  same id he held before included, takes over and emits its id once; this call itself emits nothing — but while he
     //  REACHES the current one — its radius or one of its activateZones, the arming predicate — it stays current, so a
@@ -474,6 +488,9 @@ export class Player implements PlayerActor {
   }
   private lastPhysics: SimContext['physics'] | null = null;
   private pendingAnchorReset = false;
+  private pendingCheckpoint: Vec3 | undefined = undefined;
+  /** Returns made while his anchors are an unproven placement (Motor.anchorsUnproven): where and when. */
+  private readonly unprovenReturns: { x: number; z: number; t: number }[] = [];
 
   /** Teleport without healing or events (POC T key). Ignored while dead (use respawn). */
   teleport(pos: Vec3, ctx: SimContext, yaw?: number): void {
@@ -606,7 +623,7 @@ export class Player implements PlayerActor {
     this.nudgeNext = null;
     this.nudgedNow = !!nudge && this.alive();
     m.gateNudge = null;
-    if (this.pendingAnchorReset) this.resetHazardReturnAnchors();
+    if (this.pendingAnchorReset) this.resetHazardReturnAnchors(this.pendingCheckpoint);
     if (this.pendingSpawn && this.pendingSpawn.duration <= 0 && this.alive()) {
       // an instant spawn: place and carry on this very step, nothing locked
       const e = this.pendingSpawn;
@@ -915,7 +932,16 @@ export class Player implements PlayerActor {
     const m = this.body;
     m.checkpoint = this.respawnPoint;
     // (M-RETURN 6: a living body standing on an AUTHORED anchor never makes the hazard lethal)
-    return m.safeReturn(ctx.physics, Infinity, true);
+    const safe = m.safeReturn(ctx.physics, Infinity, true);
+    // (put where no valid ground was near, and he has stood nowhere safe since: a return can never loop. After two to one
+    //  spot within 3 s the next goes to the checkpoint)
+    const log = this.unprovenReturns;
+    if (!m.anchorsUnproven) log.length = 0;
+    else if (safe) {
+      if (log.filter((r) => ctx.time - r.t <= 3 && Math.hypot(r.x - safe.x, r.z - safe.z) < 0.5).length >= 2) return m.safeReturn(ctx.physics, Infinity, true, true) ?? safe;
+      log.push({ x: safe.x, z: safe.z, t: ctx.time });
+    }
+    return safe;
   }
 
 
@@ -925,9 +951,10 @@ export class Player implements PlayerActor {
    * (moveScale < 0.5 / gravity changed), and for UNSTUCK_S his position has changed by under UNSTUCK_MOVE while EITHER he
    * was airborne the whole time (sliding or falling in place: a V crease) OR he pushed in at least three of the four
    * heading quadrants (90° apart), each for UNSTUCK_PUSH_S and each gaining under UNSTUCK_GAIN (boxed in). Then he is
-   * returned exactly as the deep-water current returns him: the same `findReturn` search (shore / last safe ground /
-   * checkpoint / spawn, never rising more than a step above its base), NO damage, no hurt; in a sealed fort with him in
-   * its box the pose stays inside that box. Never a gain: only ground he stood on (or the fort's own floor). Standing
+   * returned as the deep-water current returns him, with NO damage, no hurt, but to a place of the net's OWN search, `unstuckPose`
+   * (not the current's `safeReturn`: no rings round the place he is stuck at): ground he walked, never past a shut gate or ward;
+   * beside a gate or ward that has shut on him; his last dry place, in plain sight; round the checkpoint or the point a death would put him
+   * at, in plain sight, and last those points themselves. In a sealed fort with him in its box the pose stays inside that box. Standing
    * still by choice, pushing a wall on flat ground (he can turn), a legitimate wall slide (it moves him) never trigger.
    * Every return is counted (`unstuckReturns`) and logged in dev builds: each is a level bug to fix.
    */
@@ -938,7 +965,12 @@ export class Player implements PlayerActor {
     this.updateTrail(ctx);
     // (review #408, finding 3) the step the gate carries him — the first one included — runs no test and restarts every
     // window: a nudge is the gate moving him, never a wedge
-    if (this.nudgedNow) { this.ring.clear(); W.on = false; return false; }
+    if (this.nudgedNow) { this.ring.clear(); W.on = false; this.insideT = 0; return false; }
+    if (this.insideSolid(ctx, mode)) {
+      const back = this.unstuckReturn(ctx, 'inside a solid', UNSTUCK_IN_S);
+      if (!back) this.insideT = -UNSTUCK_IN_WAIT_S;
+      return back;
+    }
     if (m.slideTopBlocked >= SLIDE_TOP_BLOCK_S - 1e-9 && this.alive() && this.unstuckReturn(ctx, 'on a slide-off top, every exit blocked', m.slideTopBlocked)) return true;
     if (this.tryingAndHeld(ctx, mode)) return this.unstuckReturn(ctx, 'trying to leave, nothing moves him', UNSTUCK_TRY_S);
     if (this.confined(ctx)) return this.unstuckReturn(ctx, 'confined (bouncing in place / off the ground, enclosed)', UNSTUCK_CONF_S);
@@ -970,6 +1002,43 @@ export class Player implements PlayerActor {
     if (!W.air && this.openHeadings(ctx, this.startAt(m.pos.x, m.pos.y, m.pos.z)) >= UNSTUCK_OPEN_MAX) { this.restartStuckWin(); return false; }
     if (!this.unstuckReturn(ctx, W.air ? 'airborne' : 'boxed in', W.t)) { this.restartStuckWin(); return false; } // nowhere valid: he stays (searched again after another window)
     return true;
+  }
+
+  private insideT = 0;
+  /** s in a solid in all since he was last free of any. What carries him through one on purpose (Phase, a mantle, a hang) pauses it: a press in
+   *  the stone must not begin it anew. */
+  private stoneT = 0;
+  /** THE LAST RESORT: he is stuck in a solid and the net has no place for him. The game puts him back (its own way back after a death). */
+  get stuckInStone(): boolean {
+    return this.alive() && !this.spawning && this.stoneT >= STUCK_IN_STONE_S - 1e-9;
+  }
+  /** After that way back, which fills his hearts: no more than he had. */
+  keepHearts(hp: number): void {
+    if (this.alive()) this.health.hp = Math.min(this.health.hp, Math.max(1, hp));
+  }
+  private readonly insideBox: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+
+  /** THE NET's INSIDE TEST: has he been in a solid for UNSTUCK_IN_S, whatever he pressed? Not while something carries him on purpose
+   *  (Phase, a mantle, a hang, a climb, a snap): those may pass through one. A wall run may not: it moves him as a walk does. Asked of SOLIDS
+   *  only: at a crest the ground under the corners of the smaller box can be higher than its bottom, and he stands there quite freely. */
+  private insideSolid(ctx: SimContext, mode: string): boolean {
+    const exempt = !this.alive() || this.spawning || this.phased || this.vanish || mode === 'mantle' || mode === 'ledgeHang' ||
+      mode === 'climb' || mode === 'dead' || !!this.directive.snapTo;
+    const ph = ctx.physics;
+    if (exempt) { this.insideT = 0; return false; }
+    if (ph.isFree(this.innerBox()) || !ph.querySolids(this.insideBox).length) { this.insideT = this.stoneT = 0; return false; }
+    this.insideT += ctx.dt;
+    this.stoneT += ctx.dt;
+    if (this.insideT < UNSTUCK_IN_S - 1e-9) return false;
+    this.insideT = 0;
+    return true;
+  }
+
+  /** His body UNSTUCK_IN_D smaller on every side (a reused box): touching a wall is not being in it. */
+  private innerBox(): Box3 {
+    const b = this.body.bounds(), o = this.insideBox;
+    for (const k of ['x', 'y', 'z'] as const) { o.min[k] = b.min[k] + UNSTUCK_IN_D; o.max[k] = b.max[k] - UNSTUCK_IN_D; }
+    return o;
   }
 
   private restartStuckWin(): void {
@@ -1100,6 +1169,7 @@ export class Player implements PlayerActor {
     const from = { ...m.pos };
     m.reset(safe, ctx.physics, m.yaw, true); // (the validated pose as is — as the deep-water return does)
     this.unstuckReturns++;
+    this.stoneT = 0; // (found a place: no last resort, in this very step either)
     ctx.events.emit('playerReturned', { pos: { ...safe }, reason: 'unstuck' }); // (VFX draws the ink-swipe entrance from it)
     if (!import.meta.env?.PROD && import.meta.env?.MODE !== 'test')
       console.warn(`[player] UNSTUCK return #${this.unstuckReturns}: wedged at (${from.x.toFixed(2)}, ${from.y.toFixed(2)}, ${from.z.toFixed(2)}) ${why} for ${secs.toFixed(1)} s → (${safe.x.toFixed(2)}, ${safe.y.toFixed(2)}, ${safe.z.toFixed(2)}) — a level crease to fix`);
@@ -1124,7 +1194,8 @@ export class Player implements PlayerActor {
     const floor = ctx.level.bounds.min.y + 2;
     // ... and never through a closed barrier — a gate or ward, static or made solid by the gate controller — between where
     // he is stuck and the pose (review #408, finding 2)
-    const ok = (v: Vec3 | null, maxY = Infinity): v is Vec3 => !!v && v.y > floor && v.y <= maxY + 1e-9 && far(v) && inBox(v) && !this.barrierBetween(ctx, at, v);
+    const held = this.barrierBoxes(ctx).length ? this.innerBox() : null; // (which barriers he is in: barrierBetween)
+    const ok = (v: Vec3 | null, maxY = Infinity, inside: Box3 | null = null): v is Vec3 => !!v && v.y > floor && v.y <= maxY + 1e-9 && far(v) && inBox(v) && !this.barrierBetween(ctx, at, v, inside);
     // a FALLBACK (shore, anchors' rings) is ground he may never have stood on: it must also be in plain sight of where he
     // is stuck — no wall or terrain between them at knee and chest height (the captain, 016d446a: a ring point behind the
     // pocket's 14 m back wall is a new route) — the trail is ground he walked, checked for closed barriers only
@@ -1132,10 +1203,13 @@ export class Player implements PlayerActor {
     // (1) the trail, newest first: ground he stood on (rule (e): it may be higher than the wedge), validated as it stands now
     for (let i = this.trail.length - 1; i >= 0; i--) {
       const t = this.trail[i];
-      if (!far(t) || !inBox(t) || this.barrierBetween(ctx, at, t)) continue;
+      if (!far(t) || !inBox(t) || this.barrierBetween(ctx, at, t, held)) continue;
       const pose = m.placedSafe({ ...t }, ph);
-      if (ok(pose, t.y + 0.6)) return pose;
+      if (ok(pose, t.y + 0.6, held)) return pose;
     }
+    // (1b) he is IN something and walked no ground on HIS side of it: just out of it on that side (from in there nothing below is in sight)
+    const out = this.stepOut(ctx, at, floor, inBox);
+    if (out) return out;
     // (2) the shore, as it stands (no rings round it: a ring pose near the wedge could be through its wall — or a seal)
     // (from here on THE LIMIT: no anchor farther from where he is stuck than the point a death would put him at. The net never costs more than
     // dying: hours into a run, with no trail, it used to send him back to the start of the journey. Three things are meant that way: the trail
@@ -1206,10 +1280,100 @@ export class Player implements PlayerActor {
    *  crosses a closed gate or ward (the gate controller's dynamic solids, or a static solid so tagged) or a wall that gate
    *  or ward closes against (any static solid touching it) — so a pose round the gate through the wall beside it is
    *  refused too. */
-  private barrierBetween(ctx: SimContext, a: Vec3, b: Vec3): boolean {
+  private barrierBetween(ctx: SimContext, a: Vec3, b: Vec3, inside: Box3 | null = null): boolean {
     const B = this.barrierBoxes(ctx);
-    for (let i = 0; i < B.length; i++) if (segCrossesBox(a, b, B[i])) return true;
+    for (let i = 0; i < B.length; i++) if (segCrossesBox(a, b, B[i]) && !(inside && this.sameSide(inside, i, a, b))) return true;
     return false;
+  }
+
+  /** (`inside`: his innerBox) He is IN barrier i, it shut on him: then its box alone does not count between him and a place on the side of it
+   *  his middle is on. The side is told by its middle plane, for a wall also by the plane of every barrier that closes against it. Exactly in
+   *  the middle he is on neither side. (Sol: with the box alone not counting he came back THROUGH a ward he was nearly out of.) */
+  private sameSide(inside: Box3, i: number, a: Vec3, b: Vec3): boolean {
+    if (!boxesOverlap(inside, this.barrierList[i])) return false;
+    for (const p of this.barrierPlanes[i]) {
+      const d = a[p.ax] - p.at;
+      if (Math.abs(d) > 1e-6 && d * (b[p.ax] - p.at) <= 0) return false;
+    }
+    return true;
+  }
+
+  /** Just outside a GATE or WARD that has shut on him, on the side of its middle plane he is on already, a few places along it: he stood on that
+   *  side a moment ago. Only while nothing but gates and wards holds him: with no ground he walked on his side, nothing says what a wall he is in keeps
+   *  him from (the Lead: from a coping's corner before the drill yard's wall he came out on the wall walk behind it, past the shut gate 1; Sol: in his
+   *  own ward and in stone at once, he came through the stone into the court). On his side of everything he is
+   *  in, through nothing he is not in, past no barrier, no higher than he could have walked. He gains nothing by it, so neither the least distance nor the sight rule of
+   *  the fallbacks holds here. The sealed box does (never into or out of a fight), but for the one edge guarded by the very gate or ward he
+   *  steps out of (itsOwnEdge): in its own doorway his side of it decides. */
+  private stepOut(ctx: SimContext, at: Vec3, floor: number, inBox: (v: Vec3) => boolean): Vec3 | null {
+    const ph = ctx.physics, inside = this.innerBox(), S = ph.querySolids(inside);
+    if (!S.length || S.some((q) => q.tag !== 'gate' && q.tag !== 'ward')) return null;
+    const r = (inside.max.x - inside.min.x) / 2 + UNSTUCK_IN_D + 0.05, planes = S.map((q) => planeOf(q.box));
+    for (let i = 0; i < S.length; i++) {
+      const b = S[i].box, { ax, at: mid } = planes[i], l = ax === 'x' ? 'z' : 'x', d = at[ax] - mid;
+      if (Math.abs(d) <= 1e-6) continue; // (exactly in the middle he is on neither side: only ground he walked)
+      // (straight out first, then a little along it; each way every 5 cm up to 1.5 m off)
+      for (let k = 0; k < 7 * 31; k++) {
+        const slide = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2][Math.floor(k / 31)], off = r + 0.05 * (k % 31);
+        const v = { ...at };
+        v[ax] = d > 0 ? b.max[ax] + off : b.min[ax] - off;
+        v[l] += slide;
+        const q = this.body.placedSafe(v, ph) ?? this.standsAt(ctx, v);
+        // (never a way up, the Lead: a step, or 45 degrees over the way, at most 1 m, and every step of it one he takes on foot. Stairs begin
+        // right outside the Ronin's gate)
+        if (!q || (!inBox(q) && !this.itsOwnEdge(ctx, S[i], ax, at, q)) || q.y <= floor || q.y - at.y > Math.min(UNSTUCK_OUT_RISE, Math.max(UNSTUCK_FALLBACK_RISE, distXZ(q, at))) + 1e-9 || !this.onFoot(ctx, at, q, S)) continue;
+        if (planes.some((p) => Math.abs(at[p.ax] - p.at) > 1e-6 && (at[p.ax] - p.at) * (q[p.ax] - p.at) <= 0)) continue;
+        if (!this.barrierBetween(ctx, at, q, this.innerBox())) return q;
+      }
+    }
+    return null;
+  }
+
+  /** Does the way from `a` to `b` cross a sealed court's edge only where `s`, the gate or ward he steps out of, stands on it: that fort's own
+   *  edge, across `s`'s thin axis, and no other? (Sol: with any door overlapping him he was let across an edge it has nothing to do with.) */
+  private itsOwnEdge(ctx: SimContext, s: Solid, ax: 'x' | 'z', a: Vec3, b: Vec3): boolean {
+    if (s.tag !== 'gate' && s.tag !== 'ward') return false;
+    const f = ctx.level.forts?.find((q) => q.id === s.group), c = f && (f.sealInside ?? f.courtyard), l = ax === 'x' ? 'z' : 'x';
+    if (!c) return false;
+    const A = this.sealedBoxAt(ctx, a), B = this.sealedBoxAt(ctx, b);
+    if ((A && A !== c) || (B && B !== c) || Math.min(a[l], b[l]) < c.min[l] || Math.max(a[l], b[l]) > c.max[l]) return false;
+    const low = a[ax] < c.min[ax] !== b[ax] < c.min[ax], high = a[ax] > c.max[ax] !== b[ax] > c.max[ax];
+    if (low === high) return false;
+    const edge = low ? c.min[ax] : c.max[ax];
+    return edge >= s.box.min[ax] - UNSTUCK_EDGE && edge <= s.box.max[ax] + UNSTUCK_EDGE;
+  }
+
+  /** Where he can STAND at `v`, though it is no "safe" place to be returned to from afar (placedSafe asks for one flat top under his middle: on a
+   *  stair of 18 cm steps, 36 cm deep, there is none, and he stands across three of them). On static ground a step up from `v` at most, free, dry,
+   *  no top that sheds him, and the physics leaves him there. */
+  private standsAt(ctx: SimContext, v: Vec3): Vec3 | null {
+    const m = this.body, ph = ctx.physics, r = BODY_SIZE.player.radius * 0.9;
+    // (the middle's ground, then the highest under his corners from there)
+    let y = ph.groundHeight(v.x, v.z, v.y + UNSTUCK_OUT_RISE).y, on: Solid | null = null;
+    const from = y + MOVE.stepHeight;
+    for (const [dx, dz] of [[0, 0], [-r, -r], [r, -r], [-r, r], [r, r]]) {
+      const g = ph.groundHeight(v.x + dx, v.z + dz, from);
+      if (g.y >= y) { y = g.y; on = g.solid; }
+    }
+    if (!Number.isFinite(y) || (on && (isUnstandableTop(on) || ph.dynamicSolids().includes(on)))) return null;
+    const q = { x: v.x, y: y + 0.001, z: v.z }, b = m.bounds(BODY_SIZE.player.height, q);
+    if (!ph.isFree(b) || ph.inZone(b, 'deepWater') || ph.inZone(b, 'killVolume')) return null;
+    return m.settles(q, ph) ? q : null;
+  }
+
+  /** Could he have walked from `a` to `b`, but for what he is stuck in (`held`)? The straight way, every 10 cm: never a step up higher than he
+   *  takes (a stair is walked), nothing standing across it from there to his head, and his feet at `b` within one step of it. */
+  private onFoot(ctx: SimContext, a: Vec3, b: Vec3, held: readonly Solid[]): boolean {
+    const n = Math.max(1, Math.ceil(distXZ(a, b) / 0.1)), step = MOVE.stepHeight + 1e-3;
+    let y = a.y;
+    for (let i = 1; i <= n; i++) {
+      const x = a.x + ((b.x - a.x) * i) / n, z = a.z + ((b.z - a.z) * i) / n, g = ctx.physics.groundHeight(x, z, y + step).y;
+      if (g - y > step) return false;
+      y = g;
+      const across = { min: { x: x - 0.05, y: y + step, z: z - 0.05 }, max: { x: x + 0.05, y: y + 1.6, z: z + 0.05 } };
+      if (ctx.physics.querySolids(across).some((t) => !held.includes(t))) return false;
+    }
+    return b.y - y <= step;
   }
 
   private barrierBoxes(ctx: SimContext): Box3[] {
@@ -1220,10 +1384,14 @@ export class Player implements PlayerActor {
     const core: Box3[] = [];
     for (const s of ph.dynamicSolids()) if (isBar(s.tag)) core.push(s.box);
     for (const s of lv.solids) if (isBar(s.tag)) core.push(s.box);
-    const out = core.slice();
+    const out = core.slice(), planes = core.map((c) => [planeOf(c)]);
     const touch = (u: Box3, c: Box3) => u.min.x <= c.max.x + 0.1 && u.max.x >= c.min.x - 0.1 && u.min.z <= c.max.z + 0.1 && u.max.z >= c.min.z - 0.1 && u.min.y <= c.max.y && u.max.y >= c.min.y;
-    if (core.length) for (const s of lv.solids) { if (isBar(s.tag)) continue; for (const c of core) if (touch(s.box, c)) { out.push(s.box); break; } }
-    this.barrierList = out;
+    if (core.length) for (const s of lv.solids) {
+      if (isBar(s.tag)) continue;
+      const on = core.filter((c) => touch(s.box, c));
+      if (on.length) { out.push(s.box); planes.push([planeOf(s.box), ...on.map(planeOf)]); }
+    }
+    this.barrierList = out; this.barrierPlanes = planes;
     return out;
   }
 
@@ -1240,12 +1408,12 @@ export class Player implements PlayerActor {
     if (T.length) {
       // kept consistent with the seals and the barriers, in place (nothing allocated): sealed in a box, only poses inside
       // it; outside every sealed box, none inside one; and never a pose a closed gate or ward now stands between
-      const box = this.sealedBoxAt(ctx, p);
+      const box = this.sealedBoxAt(ctx, p), held = this.barrierBoxes(ctx).length ? this.innerBox() : null; // (once for all of them)
       let w = 0;
       for (let i = 0; i < T.length; i++) {
         const v = T[i];
         const inside = box ? v.x >= box.min.x && v.x <= box.max.x && v.z >= box.min.z && v.z <= box.max.z : !this.sealedBoxAt(ctx, v);
-        if (inside && !this.barrierBetween(ctx, p, v)) T[w++] = v;
+        if (inside && !this.barrierBetween(ctx, p, v, held)) T[w++] = v;
       }
       T.length = w;
     }
@@ -1441,6 +1609,10 @@ class NetRing {
   /** The buffer index of the k-th newest sample (k = 0: the newest). */
   at(k: number): number { return (this.head - 1 - k + 2 * this.cap) % this.cap; }
 }
+
+/** A box's middle plane across its thin axis: which side of it is he on? */
+interface Plane { ax: 'x' | 'z'; at: number }
+const planeOf = (b: Box3): Plane => { const ax = b.max.x - b.min.x < b.max.z - b.min.z ? 'x' : 'z'; return { ax, at: (b.min[ax] + b.max[ax]) / 2 }; };
 
 /** Does the plan segment a→b cross the box's plan rectangle, with the box overlapping the body's height span between
  *  them (the lower foot + 0.1 m … the higher foot + 1.7 m)? Liang–Barsky on x / z; no closure, nothing allocated. */

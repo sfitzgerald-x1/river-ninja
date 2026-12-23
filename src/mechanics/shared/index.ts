@@ -10,3 +10,4 @@ export * from './enemy';
 export * from './separation';
 export * from './fire';
 export * from './arrival';
+export * from './starGuard';
