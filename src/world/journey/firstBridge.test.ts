@@ -1,8 +1,9 @@
 // THE GAME's FIRST BRIDGE (./firstBridge.ts): it looks nicer, and nothing about playing changes. Seeds 1-3; 1-12 in the long form.
 //  a. only its four lantern posts are new; everything else is the level without it, ids, order and flags too: deck and side boards are solid as they were;
-//  b. the way over it exactly as high as without it; the posts beside the boards' ends, 0.25 m further out, in nobody's way;
+//  b. the way over it exactly as high as without it; the posts beside the boards' ends, 1.1 m further out, in nobody's way;
 //  c. the real player walks, runs and sprints across, 100 each way, on his feet and at full speed; 1428 sprints onto it at every angle, none
-//     slowed; and jumps, double jumps and dashes at every place of the way, straight and up to 20 degrees off, none stopped dead. The control of the last
+//     slowed; and jumps, double jumps and dashes at every place of the way, straight and up to 20 degrees off, none stopped dead; nor from
+//     beside the middle without steering back, where the old bridge lets him through. The control of the last
 //     two: the 24 planks of an arch it once had, laid back on by `stepped`;
 //  d. along the side boards he gets on as on the old bridge, try by try; nobody rests on a post or is held beside one (with a control that holds him);
 //  e. dropped into the water beside it, he gets out;
@@ -187,11 +188,11 @@ for (const seed of SEEDS)
         const b = s.box;
         const near3 = (u: number, v: number) => Math.abs(u - v) < 0.002;
         const [p, q] = B.posts.slice(2 * side, 2 * side + 2);
-        if (!near(p.max.z, b.min.z) || !near(q.min.z, b.max.z)) bad.push(`the posts of side ${side} do not stand at the board's ends`);
-        // (0.25 m further out than the board, so that he flies past them in a jump at an angle: row c; and nothing else stands there)
+        if (!near(p.min.z, b.min.z) || !near(q.max.z, b.max.z)) bad.push(`the posts of side ${side} do not stand at the board's ends`);
+        // (1.1 m further out than the board, so that he flies past them in a jump at an angle: row c; and nothing else stands there)
         const away = Math.sign(b.min.x + b.max.x - 2 * x0);
         for (const o of [p, q]) {
-          if (!near3(o.min.x, b.min.x + 0.25 * away) || !near3(o.max.x, b.max.x + 0.25 * away)) bad.push(`a post of side ${side} at x ${o.min.x} … ${o.max.x}, the board at ${b.min.x} … ${b.max.x}`);
+          if (!near3(o.min.x, b.min.x + 1.1 * away) || !near3(o.max.x, b.max.x + 1.1 * away)) bad.push(`a post of side ${side} at x ${o.min.x} … ${o.max.x}, the board at ${b.min.x} … ${b.max.x}`);
           for (const w of off.solids) if (w.group !== FIRST_BRIDGE.group && w.box.min.x < o.max.x && w.box.max.x > o.min.x && w.box.min.y < o.max.y && w.box.max.y > o.min.y && w.box.min.z < o.max.z && w.box.max.z > o.min.z) bad.push(`a post of side ${side} stands in ${w.tag ?? w.material} #${w.id}`);
         }
         for (const o of [p, q]) for (const x of line(o.min.x, o.max.x, 0.1)) for (const z of line(o.min.z, o.max.z, 0.1)) if (o.min.y > now.terrainHeight(x, z) - 0.29) bad.push(`a post's foot shows at (${x.toFixed(2)}, ${z.toFixed(2)})`);
@@ -355,6 +356,50 @@ for (const seed of SEEDS)
       const old = stopped(stepped(on, 1), [0]);
       console.log(`FIRST BRIDGE c the control, the old arch, straight on: ${old.text}`);
       expect(old.bad.length).toBeGreaterThan(20);
+    }, T);
+
+    // (from the middle he never reached the posts: he was turned back before the side. Seen from where a player may really come: beside the middle, at an angle,
+    //  without steering back. The old bridge stops him too, at the ends of its side boards; what counts is what it does not)
+    it('c. jumping onto it from beside the middle, at an angle, without steering back: nothing stops him, with any part of him over the bridge, that did not before', () => {
+      const loose = (l: Level) => {
+        const w = walker(l, home);
+        let jumped = false;
+        w.sim.events.on('jump', (e) => { if (e.id === w.p.id && e.kind === 'ground') jumped = true; });
+        const got: { name: string; way: number; dead: string; void_: boolean }[] = [];
+        for (const way of [1, -1]) for (const dx of line(-1.95, 1.95, 0.3)) for (const deg of [-20, -10, -5, 0, 5, 10, 20]) for (const when of line(-2.5, 1.5, 0.5)) for (const gait of ['run', 'sprint'] as const) {
+          const end = way > 0 ? south : north;
+          const yaw = (way > 0 ? 0 : Math.PI) + deg * DEG;
+          const q = { x: x0 + dx, y: 0, z: end - way * 4.5 };
+          const name = `${gait}, ${way > 0 ? 'north' : 'south'} at ${deg}° from x ${q.x.toFixed(2)}, jump ${when} m past the end`;
+          jumped = false;
+          let dead = '', k = -1;
+          const ok = w.put({ ...q, y: w.sim.physics.groundHeight(q.x, q.z, top + 2).y + 0.01 }, 10);
+          for (let i = 0; ok && i < 145 && (w.p.pos.z - end) * way < 15.5 && !dead; i++) {
+            if (k >= 0 || (w.p.pos.z - end) * way >= when) k++;
+            const go = keys(gait, yaw, i * FIXED_DT);
+            const [was, air] = [w.speed(), !w.p.body.grounded && !w.swims()];
+            w.step({ ...go, down: [...(go.down ?? []), ...(k >= 0 && k < 12 ? (['jump'] as const) : [])], pressed: k === 0 ? ['jump'] : [] });
+            const p = w.p.pos;
+            const over = Math.abs(p.x - x0) < out + R && p.z > south - 0.75 && p.z < north + 0.75;
+            if (jumped && air && over && was > 3 && w.speed() < 0.5 * was) dead = `from ${was.toFixed(1)} to ${w.speed().toFixed(1)} m/s at ${at(p)}`;
+          }
+          got.push({ name, way, dead, void_: !ok || !jumped });
+        }
+        return got;
+      };
+      const [now, was] = [loose(on), loose(off)];
+      /** the tries stopped in `r` with any part of him over the deck or a side board, but not on the old bridge */
+      const fresh = (r: typeof now) => r.filter((q, i) => q.dead && !q.void_ && !was[i].void_ && !was[i].dead);
+      const say = (way: number) => `${now.filter((q) => q.way === way && !q.void_).length} tries, ${fresh(now).filter((q) => q.way === way).length} newly stopped`;
+      console.log(`FIRST BRIDGE c seed ${seed}: from beside the middle, unsteered: north ${say(1)}; south ${say(-1)}; ${now.filter((q) => q.dead).length} stopped in all, ${was.filter((q) => q.dead).length} on the old bridge`);
+      expect(fresh(now).map((q) => `${q.name}: ${q.dead}`)).toEqual([]);
+      for (const r of [now, was]) for (const way of [1, -1]) expect(r.filter((q) => q.way === way && !q.void_).length / r.filter((q) => q.way === way).length, 'the share of tries with a clear start and a jump').toBeGreaterThan(0.8);
+      if (seed !== SEEDS[0]) return;
+      // THE CONTROL: the posts 0.25 m from the boards and before their ends, as they once stood
+      const back = FIRST_BRIDGE.postOut - 0.25;
+      const close = loose({ ...on, solids: on.solids.map((s) => { if (!B.ids.includes(s.id)) return s; const { min, max } = s.box; const [d, e] = [min.x > x0 ? -back : back, min.z < home.z ? -FIRST_BRIDGE.post : FIRST_BRIDGE.post]; return { ...s, box: box3(min.x + d, min.y, min.z + e, max.x + d, max.y, max.z + e) }; }) });
+      console.log(`FIRST BRIDGE c the control, the posts 0.25 m out: ${fresh(close).length} newly stopped`);
+      expect(fresh(close).length).toBeGreaterThan(5);
     }, T);
 
     it('d. along and into the side boards he gets on as on the old bridge, try by try', () => {

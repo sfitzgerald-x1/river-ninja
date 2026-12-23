@@ -21,9 +21,10 @@ export const FIRST_BRIDGE = {
   id: -2200,
   /** m: a lantern post's length along the way (across it, it is as wide as the board, 0.3 m) */
   post: 0.3,
-  /** m a post stands further out than its board. In line with it, it stopped a man dead who jumps across at an angle and flies with a hand's breadth of
-   *  his body, or only 3 cm, over the board's end (40 of 4128 jumps at 10 and 20 degrees) */
-  postOut: 0.25,
+  /** m a post stands further out than its board, beside the board's end and not before it. So nobody touches one while any part of him is over the bridge,
+   *  and he passes between the two (0.8 m). Measured in 3528 jumps at 5 to 20 degrees: up to 0.8 m out the posts stopped men the old bridge lets through,
+   *  and before the board's end a post and the board made a corner; at exactly 1 m the gap is as wide as he is */
+  postOut: 1.1,
   /** m over the deck's top: a lantern at head height, beside the railing's end */
   postHeight: 1.5,
   /** m under the lowest ground or deck beside it, so that no foot shows */
@@ -55,7 +56,7 @@ function postsAt(level: Level, board: Box3, deck: Box3): Box3[] {
   const C = FIRST_BRIDGE;
   const hf = new Heightfield(level.terrain);
   const out = Math.sign(board.min.x + board.max.x - deck.min.x - deck.max.x) * C.postOut, [x0, x1] = [r3(board.min.x + out), r3(board.max.x + out)];
-  return [r3(board.min.z - C.post), board.max.z].map((z0) => {
+  return [board.min.z, r3(board.max.z - C.post)].map((z0) => {
     const z1 = r3(z0 + C.post);
     // (0.3 m on a grid of metres: the ground's lowest point under it is at a corner, or as good as)
     const ground = Math.min(...[x0, x1].flatMap((x) => [hf.height(x, z0), hf.height(x, z1)]));
