@@ -5,6 +5,7 @@
 //  d. along the railings: over them only by a jump, never stopped; nobody rests on a top or is held in a corner (with a control that holds him);
 //  e. dropped into the water beside it, he gets out;
 //  f. the real enemies near it cross as they did;
+//  h. the drawing finds every piece of it, in the built level and in the public page's, read from its file;
 //  g. what the enemies near it see of the way: every line that opens or closes is printed, and none may on the approach.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FIXED_DT, type Actor, type EnemySpawn, type Level, type Solid } from '../../core/contract';
@@ -12,10 +13,12 @@ import { emptyInput } from '../../core/input';
 import { box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
+import { parsePrebuilt, prebuiltJson } from '../../game/prebuiltLevel';
 import { components } from '../../game/registry';
 import { inp, type InputSpec } from '../../mechanics/player/testkit';
 import { isEnemyActor } from '../../mechanics/shared/enemy';
 import { MOVE } from '../../mechanics/shared/tuning';
+import { firstBridge } from '../../render/world/firstBridge';
 import { buildJourney } from '../ascent/journey';
 import { ascentWaterRunProblems, bridgeDecks, bridgeProblems, coplanarFaces } from '../ascent/validate';
 import { inShort, levelDiff } from '../featureOnly.testkit';
@@ -466,6 +469,15 @@ for (const seed of SEEDS)
       }
       console.log(`FIRST BRIDGE f seed ${seed}: ${rows.join('; ')}`);
       expect(bad).toEqual([]);
+    }, T);
+
+    it('h. the drawing finds all of it in the public page\'s level too, which is read from a file; without it the old bridge keeps its old look', () => {
+      // (what a build keeps beside the level is not in that file: the pieces themselves must be enough)
+      const page = parsePrebuilt(prebuiltJson(on));
+      expect(FIRST_BRIDGE_OF.has(page)).toBe(false);
+      const want = [deck.id, ...boards.map((s) => s.id), ...B.ids].sort((a, b) => a - b);
+      for (const l of [on, page]) expect([...(firstBridge(l.solids)?.parts ?? [])].map((s) => s.id).sort((a, b) => a - b)).toEqual(want);
+      expect(firstBridge(off.solids)).toBeUndefined();
     }, T);
 
     // (the arch is 0.35 m high: right at the foot of it, a crouching man is hidden from the bandits beyond. That and no more)
