@@ -291,7 +291,7 @@ describe('a white ninja who lies in wait looks and listens', () => {
       for (let k = 0; k < 20; k++) w.step(scriptedInput(['sneak'], [], [], b));
       expect([i, a.found, a.awareness()]).toEqual([i, true, 'unaware']);
       go(w, 'run', b, 1, () => a.awareness() !== 'unaware');
-      return a.awareness() !== 'unaware' && distXZ(w.player.pos, a.pos) <= PHANTOM_AI.ambushKeep;
+      return a.awareness() !== 'unaware' && distXZ(w.player.pos, a.pos) <= PHANTOM_AI.ambushKeep + 1.5; // (noticeLoudFor of a run)
     }).length;
     console.log(`[notice] f. rose at a runner past him ${passes} of 20; found, then loud beside him ${found} of 20`);
     expect([passes, found]).toEqual([20, 20]);
@@ -361,7 +361,9 @@ describe('a white ninja who lies in wait looks and listens', () => {
     expect(within(shut.map((x) => x.t), 0.5)).toBeGreaterThanOrEqual(19);
     expect(shut.filter((x) => x.why === 'noise').length).toBeGreaterThanOrEqual(19);
     expect([walkers, sneakers]).toEqual([0, 0]);
-    expect([...new Set(nearWalk), ...new Set(gated)]).toEqual(['suspicious', 'suspicious']);
+    expect(nearWalk).toContain('suspicious'); // (the others never came within 3 m of it in that time; the code before says the same)
+    expect(nearWalk).not.toContain('alert');
+    expect([...new Set(gated)]).toEqual(['suspicious']);
   }, T);
 
   // i. Rule 3's leash. Without noticeHold he goes home 1 s after his cue.
@@ -390,7 +392,7 @@ describe('a white ninja who lies in wait looks and listens', () => {
       go(a, 'stand', 0, 2);
       const still = cues(a);
       put(a, 0, 50);
-      go(a, 'stand', 0, 1);
+      go(a, 'stand', 0, PHANTOM_AI.noticeRearm + 0.2);
       put(a, spot.x, spot.z);
       go(a, 'stand', 0, 2);
       // he runs for it at once
@@ -416,11 +418,74 @@ describe('a white ninja who lies in wait looks and listens', () => {
     }
   }, T);
 
+  // k. The re-arm. With one quiet step for it, it rises again at the first gap in his noise, at a man who is leaving.
+  it('k. it has let go: a runner within its hearing, with gaps in his noise as a roll makes them, does not wake it again; back after noticeRearm he does', () => {
+    const rows = SEEDS.map((i) => {
+      const rng = new Rng(23_001 + i * 13), w = rig([white(501, 0, 0, { at: at(0, 0, -28), radius: 4 })]), dir = i % 2 ? 1 : -1, yaw = (dir * Math.PI) / 2;
+      put(w, -dir * 6, -4);
+      go(w, 'run', yaw, 2, () => cues(w) > 0);
+      expect([i, cues(w)]).toEqual([i, 1]);
+      put(w, 0, 50);
+      go(w, 'stand', 0, 8, () => w.phantoms[0].awareness() === 'unaware');
+      expect([i, w.phantoms[0].awareness()]).toEqual([i, 'unaware']);
+      let heard = 0, quiet = 0; // (it is home, and he runs by it on that very step, stands a moment, runs on)
+      for (let k = 0; k < 8; k++) {
+        put(w, dir * (1.2 * k - 5), -4);
+        go(w, 'run', yaw, 0.35, () => void (hearsHim(w, w.phantoms[0]) && heard++));
+        go(w, 'stand', 0, 0.3 + 0.2 * rng.next(), () => void (!hearsHim(w, w.phantoms[0]) && quiet++));
+      }
+      const during = cues(w);
+      put(w, 0, 50);
+      go(w, 'stand', 0, PHANTOM_AI.noticeRearm + 0.2);
+      put(w, -dir * 6, -4);
+      go(w, 'run', yaw, 2, () => cues(w) > during);
+      return { heard, quiet, during, after: cues(w) };
+    });
+    console.log(`[notice] k. cues while he runs on beside it with gaps ${[...new Set(rows.map((x) => x.during))].join('/')} (heard ${Math.min(...rows.map((x) => x.heard))}+ steps, quiet ${Math.min(...rows.map((x) => x.quiet))}+), after ${PHANTOM_AI.noticeRearm} s away ${[...new Set(rows.map((x) => x.after))].join('/')}`);
+    for (const x of rows) {
+      expect([x.heard > 20, x.quiet > 5]).toEqual([true, true]);
+      expect([x.during, x.after]).toEqual([1, 2]);
+    }
+  }, T);
+
+  // l. A stroke on the spot is as loud as a run. Without the pace in LOUD, a fight beside a hidden one would call it in.
+  it('l. he strikes the air 3 m behind one that lies in wait: it stays as it was', () => {
+    const w = rig([white(501, 0, 0, { at: OVERHEAD })]);
+    put(w, 0, -3);
+    let noise = 0;
+    for (let k = 0; k < 90; k++) {
+      heal(w);
+      w.step(input('stand', Math.PI, k % 30 === 0 ? ['attack'] : []));
+      noise = Math.max(noise, stealthOf(w.player).noiseRadius);
+    }
+    console.log(`[notice] l. strokes on the spot: noise ${noise} m, cues ${cues(w)}`);
+    expect(noise).toBeGreaterThanOrEqual(STEALTH.noiseRun);
+    expect(cues(w)).toBe(0);
+  }, T);
+
+  // m. One group at a time: the road's rule sends the awake group home when another springs. Without the last rule of lookAndListen the
+  //    one he has just struck is called off, and the other takes its place.
+  it('m. he fights one group in full view of another: that one keeps still, and rises as soon as the fight is over', () => {
+    const w = rig([white(501, -4, 0, { at: OVERHEAD }, 5), white(601, 4, 0, { at: OVERHEAD }, 6)], undefined, false), [a, b] = w.phantoms as B[];
+    put(w, 0, 8);
+    a.receiveHit(makeHit(w.player, a, { kind: 'shuriken', damage: 1, knockback: 0 }), w.ctx());
+    let still = 0;
+    go(w, 'stand', Math.PI, 5, () => void (put(w, 0, 8), b.awareness() === 'unaware' && still++));
+    expect([cues(w, 5), cues(w, 6), still]).toEqual([1, 0, 300]);
+    deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'swipe', damage: 999, knockback: 0 }));
+    for (let k = 0; k < 600 && !a.isDead(); k++) (w.step(input('stand', 0)), put(w, 0, 8), a.targetable?.() !== false && deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'swipe', damage: 999, knockback: 0 })));
+    expect(a.isDead()).toBe(true);
+    const t0 = w.sim.time;
+    go(w, 'stand', Math.PI, 3, () => (put(w, 0, 8), cues(w, 6) > 0));
+    console.log(`[notice] m. still ${still} of 300 steps while the other fights; ${(w.sim.time - t0).toFixed(2)} s after its death the second rises: ${cues(w, 6)}`);
+    expect(cues(w, 6)).toBe(1);
+  }, T);
+
   // j. Pins the numbers; it shows nothing about what is done with them.
   it('j. the numbers', () => {
-    const { noticeLoudMul, noticeHold, noticeHeard, noticeHeardGap, ambushTell, ambushNoStrike, ambushFound, ambushKeep, ambushLeash, ambushLetGo } = PHANTOM_AI;
-    const got = [noticeLoudMul, noticeHold, noticeHeard, noticeHeardGap, ambushTell, ambushNoStrike, ambushFound, ambushKeep, ambushLeash, ambushLetGo, STEALTH.noiseWalk, STEALTH.noiseRun, STEALTH.noiseSprint, NINJA.visionRange, NINJA.visionHalfAngleDeg, NINJA.detectTimeNear, NINJA.detectTimeFar, NINJA.detectDrain];
+    const { noticeLoudMul, noticeLoudFor, noticeHold, noticeRearm, noticeHeard, noticeHeardGap, ambushTell, ambushNoStrike, ambushFound, ambushKeep, ambushLeash, ambushLetGo } = PHANTOM_AI;
+    const got = [noticeLoudMul, noticeLoudFor, noticeHold, noticeRearm, noticeHeard, noticeHeardGap, ambushTell, ambushNoStrike, ambushFound, ambushKeep, ambushLeash, ambushLetGo, STEALTH.noiseWalk, STEALTH.noiseRun, STEALTH.noiseSprint, NINJA.visionRange, NINJA.visionHalfAngleDeg, NINJA.detectTimeNear, NINJA.detectTimeFar, NINJA.detectDrain];
     console.log(`[notice] j. ${got.join(' ')}`);
-    expect(got).toEqual([2, 4, 0.3, 0.25, 0.6, 0.8, 2, 3, 18, 1, 3, 7, 10, 16, 50, 0.25, 1, 0.4]);
+    expect(got).toEqual([2, 0.2, 4, 2, 0.3, 0.25, 0.6, 0.8, 2, 3, 18, 1, 3, 7, 10, 16, 50, 0.25, 1, 0.4]);
   });
 });
