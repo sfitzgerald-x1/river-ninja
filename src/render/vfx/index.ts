@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { OffscreenTells } from './offscreen';
-import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
+import { WellLights } from './wells';
+import type { BattleView, BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, forwardFromYaw, rightFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
@@ -93,7 +94,7 @@ const rageEps = 1e-6;
 /** Body checks per frame for all Ink Fire burst masks together: 10 radial steps of a 96-sector mask, shared
  * round-robin (three bursts at once each keep up with their expanding fronts within ~100 ms). */
 const burstChecksPerFrame = 10 * 2 * 96;
-type Type = 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+type Type = 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'anew' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 /** Cleanups that must wait until the frame carrying their step is drawn (a hit's own frame is always drawn, death or not):
  *  queued while a frame's sim steps run (events), made due when that frame is drawn, run at the next frame's start. The
  *  loop batches several fixed steps per render frame, so a hit in step 1 and a death, disengage or defeat in step 2 would
@@ -357,8 +358,8 @@ export class InkVfx implements VfxSystem {
   private weatherCover: readonly Box3[] = [];
   /** The visible surface under a ward, from the ground sampler (sampled once per ward column when the level is set). */
   private readonly wardGround = (x: number, z: number, fromY: number) => this.sample ? this.sample(x, z, fromY)?.y : undefined;
-  setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns' | 'barredGates'>>) {
-    this.level = level; this.ownPhysics = undefined;
+  setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns' | 'barredGates' | 'battles' | 'decor'>>) {
+    this.level = level; this.ownPhysics = undefined; this.wells.setLevel(level, y => snowAt(level, y));
     this.gateDust.clear(); this.gateDust.setGates(level.barredGates);
     this.gateHeal.clear(); this.gateHeal.setSolids(level.solids);
     this.squads.clear(); this.roninSquads.clear();
@@ -393,7 +394,7 @@ export class InkVfx implements VfxSystem {
     this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.snow.roof?.setCover(this.weatherCover);
     this.enemySwipes?.dispose(); this.enemySwipes = new EnemySwipes(scene, camera, this.strokes.length);
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
-    this.wards?.dispose(); this.wards = new Wards(scene);
+    this.wards?.dispose(); this.wards = new Wards(scene); this.wells.init(scene);
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
     if (this.level) this.wards.setLevel(this.level.forts ?? [], this.level.spawns?.enemies ?? [], (this.level.solids ?? []).map(o => o.box), this.wardGround);
     this.lines.init();
@@ -416,7 +417,7 @@ export class InkVfx implements VfxSystem {
   }
   dispose() {
     for (const unsub of this.off) unsub();
-    this.off.length = 0; this.clear(); this.lines.dispose();
+    this.off.length = 0; this.clear(); this.lines.dispose(); this.wells.dispose();
     this.enemySwipes?.dispose(); this.enemySwipes = undefined;
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
@@ -429,6 +430,11 @@ export class InkVfx implements VfxSystem {
     o.hidden = id => this.portals.multiple(id);
     return o;
   })();
+  /** The lights of the battles' wells (wells.ts). */
+  readonly wells = new WellLights();
+  /** How every battle stands, each frame from the first one after a load. */
+  setBattles(list: readonly BattleView[]) { this.wells.setBattles(list); }
+  private readonly heart: Vec3 = { x: 0, y: 0, z: 0 };
   private frameDt = 0;
   /** The Empress's meteors in flight (two at most at once). */
   private meteors = [new MeteorTell(), new MeteorTell()];
@@ -1159,7 +1165,9 @@ export class InkVfx implements VfxSystem {
     for (const unsub of this.off) unsub();
     this.clear();
     this.off = [
-      ...this.offscreen.attach(bus),
+      ...this.offscreen.attach(bus), ...this.wells.attach(bus, () => this.eventTime?.() ?? this.previousTime ?? 0),
+      // A battle starts over while he lives: one swipe of ink at each post, as whoever belongs there stands on it again.
+      bus.on('battleReset', e => { for (const at of e.posts) this.stroke('anew', at, 0.6); }),
       bus.on('runStart', () => { this.clear(); this.ended = false; }),
       bus.on('runEnd', () => { this.clear(); this.ended = true; }),
       // The boss ward rises over the gate's swing and is released when the gate opens again.
@@ -1947,6 +1955,7 @@ export class InkVfx implements VfxSystem {
       case 'rageStart': this.rageStart(s); break;
       case 'cast': this.encounters!.castFlick(s.pos, s.dir, t); break;
       case 'stepIn': case 'stepOut': this.encounters!.step(s.pos, s.dir, t, s.type === 'stepIn'); break;
+      case 'anew': this.encounters!.anew(s.pos, t); break;
       case 'dive': this.dive(s, t); break;
       case 'impact': {
         const r = s.radius * (1 - 0.84 * fade ** 4), lift = s.power * fade;
@@ -2692,6 +2701,7 @@ export class InkVfx implements VfxSystem {
     const snow = this.snowIntensity;
     this.snow?.update(snow, time, this.camera, this.scene?.fog, snow > 0 ? this.physics ?? this.levelPhysics() : undefined);
     this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
+    const he = this.player; if (he) { this.heart.x = he.pos.x; this.heart.y = he.pos.y + 0.72 * he.height; this.heart.z = he.pos.z; } this.wells.update(time, he ? this.heart : undefined);
     this.wards?.update(time, this.player?.pos ?? null, views);
     if (this.gateDust.active) this.gateDust.step(time, this.rand, this.gatePuff);
     if (this.gateHeal.active) this.gateHeal.step(time, this.rand, this.healPuff);
@@ -2805,7 +2815,7 @@ export class InkVfx implements VfxSystem {
       }
       const masterCut = s.type === 'swipe' && s.color === masterGold;
       const timed = masterCut || s.type === 'trail' || s.type === 'tell' || s.type === 'inkHit' || s.type === 'slam' || s.type === 'handoff' || s.type === 'flourish' || s.type === 'cast' || s.type === 'rageStart' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive'
-        || s.type === 'rush' || s.type === 'burst' || s.type === 'stepIn' || s.type === 'stepOut' || s.type === 'fallDust';
+        || s.type === 'rush' || s.type === 'burst' || s.type === 'stepIn' || s.type === 'stepOut' || s.type === 'anew' || s.type === 'fallDust';
       const actor = s.type === 'mark' || s.type === 'charge' || s.type === 'tell' ? this.actor(s.id) : undefined;
       // A render can span several sim ticks including the start event. Don't end the tell
       // a frame before the actual strike, or advance the seal during hit-stop.

@@ -11,7 +11,7 @@ import { streak } from '../render/vfx/brush';
 
 type Ctx = CanvasRenderingContext2D;
 
-/** The line shown when a pip is earned. */
+/** The line shown when a pip is earned from kills. */
 export const HEART_LINE = 'Your soul strengthens from the will of your fallen foes';
 /** Seconds the line shows (fading in and out); seconds the new pip's bloom takes. */
 export const LINE_TIME = 2.5, BLOOM_TIME = 0.9;
@@ -57,7 +57,7 @@ export class Hearts {
     this.kills = Math.max(0, e.kills);
     this.prevAt = e.prevAt;
     this.nextAt = e.nextAt; this.known = true;
-    if (e.gained) { this.bloomSlot = pipLayout(e.maxHp).slots - 1; this.bloomAge = 0; this.lineAge = 0; }
+    if (e.gained) { this.bloomSlot = pipLayout(e.maxHp).slots - 1; this.bloomAge = 0; this.lineAge = e.source ? 9 : 0; } // (the line speaks of fallen foes: a boss's heart or a well's only blooms)
     // A sync (spawn, respawn, restore) ends any gain still showing: a pip earned in the death beat says nothing after.
     else { this.bloomSlot = -1; this.bloomAge = this.lineAge = 9; }
   }
