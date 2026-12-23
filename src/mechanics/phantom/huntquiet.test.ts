@@ -1,5 +1,6 @@
 // QUIET PLACES OF A HUNT (the contract's `Hunt.quiet`, HUNT_QUIET; the Mechanics Lead): disks that bind the hunters only. No strike opens
-// or lands there while he is inside, no hunter arrives or stays there; his hits from inside count, but a survivor vanishes and stays away.
+// or lands there while he is inside, no hunter arrives or stays there; a hit of his from inside makes a survivor vanish and stay away, and it comes
+// back without what that hit took (the Mechanics Lead: it buys the hunter's flight, no more); one that kills stands.
 // Not a glade: no truce. One row per clause; each says what it would show without the rule.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Hunt, SimContext } from '../../core/contract';
@@ -261,8 +262,9 @@ describe('QUIET PLACES OF A HUNT', () => {
     expect(without).toBeGreaterThan(2);
   }, T);
 
-  // Without the rule: his blows go on landing through its wake cue, on every step; healed or reset it would come back with 36.
-  it('f. hurt outside, then from inside: one hit more and no further; it comes back as hurt as it was', () => {
+  // Without the rule: his blows go on landing through its wake cue, on every step; healed or reset it would come back with 36; were the hit
+  // from inside kept, with 20.
+  it('f. hurt outside, then from inside: one hit more and no further; it comes back with the wound from outside alone', () => {
     // (0.2 s: struck from just outside; in at 0.4 s, struck on every step from 0.5 s until he goes out again at 4 s)
     const z = (t: number) => (t < 0.35 ? -10.5 : t < 4 ? Math.min(-6, -10.5 + 8 * (t - 0.35)) : Math.max(-14, -6 - 8 * (t - 4)));
     const drops: number[] = [];
@@ -278,9 +280,76 @@ describe('QUIET PLACES OF A HUNT', () => {
     });
     console.log(`[quiet] f: hurt at ${drops.map(s).join(' ')}, back at ${s(r.tells[0]?.t)} s with ${back} of 36`);
     expect(drops.length).toBe(2);
-    expect(back).toBe(36 - 16);
+    expect(back).toBe(36 - 8);
     expect(r.tells[0].t).toBeGreaterThanOrEqual(8);
   }, T);
+
+  /** four posts round the place, turned a little further in every run */
+  const around = (k: number) => [0, 1, 2, 3].map((i) => {
+    const a = (i * Math.PI) / 2 + (k * Math.PI) / 40, d = 13 + ((k * 3 + i * 2) % 7);
+    return at(Math.sin(a) * d, 0, -Math.cos(a) * d);
+  });
+  // Without the rule: they stand and strike there, and lose hit after hit.
+  it.each([['a star every 3 s at the nearest one in view', 180], ['a star at every one of them on every step', 1]] as [string, number][])('j. hunted, then inside for 20 s, %s, 20 runs: none loses more than one hit, and one he has hit is gone from view', (name, every) => {
+    let hit = 0, most = 0, seen = 0;
+    for (let k = 0; k < 20; k++) {
+      const tIn = 6 + k * 0.35, drops = new Map<number, number[]>();
+      hunted({
+        quiet: PLACE, posts: around(k), seconds: tIn + 21,
+        plan: (t) => (t < tIn ? come(t, -13) : { pos: at(0, 0, Math.min(-5, -13 + 10 * (t - tIn))) }),
+        act: (c, w, pl) => {
+          if (!within(pl.pos) || c.time > tIn + 20.5) return;
+          for (const h of w.hunters) if ((drops.get(h.id)?.[0] ?? Infinity) < c.time - 1 && h.huntStandsAt()) seen++;
+          if (Math.round(c.time * 60) % every) return;
+          const there = w.hunters.filter((h: B) => h.huntLiving() && h.huntStandsAt()).sort((a: B, b: B) => Math.hypot(a.pos.x - pl.pos.x, a.pos.z - pl.pos.z) - Math.hypot(b.pos.x - pl.pos.x, b.pos.z - pl.pos.z));
+          for (const h of every === 1 ? w.hunters : there.slice(0, 1)) {
+            const hp = h.hp();
+            strike(c, pl, h);
+            if (h.hp() < hp) drops.set(h.id, [...(drops.get(h.id) ?? []), c.time]);
+          }
+        },
+      });
+      hit += drops.size;
+      most = Math.max(most, ...[...drops.values()].map((d) => d.length));
+    }
+    console.log(`[quiet] j: ${name}, 20 runs: ${hit} hunters hit, at most ${most} times each; one he had hit was in view again on ${seen} steps`);
+    expect(hit).toBeGreaterThanOrEqual(20);
+    expect(most).toBe(1);
+    expect(seen).toBe(0);
+  }, 300_000);
+
+  // Were what such a hit took kept: a handful of rounds and a hunter is dead, without one strike it could have answered with.
+  it('k. THE LOOP: out for 5 s, in, one star at the nearest in view, out again, for 3 minutes, 20 runs: none dies, none is weaker at the end', () => {
+    const P = 6.4, left: number[] = [], stars: number[] = [];
+    let dead = 0;
+    for (let k = 0; k < 20; k++) {
+      const t0 = 6 + k * 0.3, end = t0 + 180;
+      /** m along the trail: out at -12, in at -7 for 0.8 s of every 6.4 */
+      const z = (t: number) => {
+        const u = t > end ? 0 : (t - t0) % P;
+        return u < 4.4 ? -12 : u < 4.8 ? -12 + 12.5 * (u - 4.4) : u < 5.6 ? -7 : u < 6 ? -7 - 12.5 * (u - 5.6) : -12;
+      };
+      let n = 0;
+      const r = hunted({
+        quiet: PLACE, posts: around(k), seconds: end + 8, plan: (t) => (t < t0 ? come(t, -12) : { pos: at(0, 0, z(t)) }),
+        act: (c, w, pl) => {
+          if (c.time < t0 || c.time > end || Math.floor(((c.time - t0) % P) * 60 + 1e-6) !== 312) return;
+          expect(within(pl.pos)).toBe(true);
+          const h = w.hunters.filter((q: B) => q.huntLiving() && q.huntStandsAt()).sort((a: B, b: B) => Math.hypot(a.pos.x - pl.pos.x, a.pos.z - pl.pos.z) - Math.hypot(b.pos.x - pl.pos.x, b.pos.z - pl.pos.z))[0];
+          if (!h) return;
+          const hp = h.hp();
+          strike(c, pl, h);
+          if (h.hp() < hp) n++;
+        },
+      });
+      stars.push(n);
+      for (const h of r.w.hunters) h.huntLiving() ? left.push(h.hp()) : dead++;
+    }
+    console.log(`[quiet] k: stars that landed ${stars.join(' ')}; ${dead} of 80 hunters dead, health at the end ${Math.min(...left)} to ${Math.max(...left)}`);
+    expect(Math.min(...stars), 'he does hit them, more often than one of them could bear').toBeGreaterThan(5);
+    expect(dead).toBe(0);
+    expect(Math.min(...left)).toBe(36);
+  }, 900_000);
 
   // Without the rule: it answers within about 3 s, he still inside. Were the debt dropped in there: no warning at all, for the lull has no end here.
   it('g. an owed answer waits while he is inside, and comes once he has been out for 4 s, lull or not', () => {
