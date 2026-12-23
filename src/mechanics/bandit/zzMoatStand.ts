@@ -356,8 +356,13 @@ async function roundRun(seed, on, rule, all) {
     hurt.last = w.sim.time;
   });
   let inside = null, insideN = 0, steps = 0;
+  // HE STANDS IDLE: in his fight, on foot, over 3.5 m from the player, not half a metre and no strike begun, whatever he wishes
+  const idle = { at: null, t: 0, worst: 0, when: 0, where: null, part: '' };
+  let part = 'warm';
   const step = () => {
     w.step(scriptedInput([], [], [], put.yaw));
+    if (!idle.at || part === 'warm' || !king.bossInfo().engaged || distXZ(king.pos, idle.at) >= 0.5 || !['approach', 'hold'].includes(king.currentState()) || distXZ(king.pos, p.pos) <= 3.5) { idle.at = { ...king.pos }; idle.t = w.sim.time; }
+    else if (w.sim.time - idle.t > idle.worst) Object.assign(idle, { worst: w.sim.time - idle.t, when: w.sim.time, where: { ...king.pos }, part });
     for (const m of king.henchmenList()) men.add(m.id);
     if (++steps % 30 === 0)
       try {
@@ -384,6 +389,7 @@ async function roundRun(seed, on, rule, all) {
   let s = ((seed - 1) / ROUNDS) * line.length, went = 0;
   let far = 0, cannot = 0, apart = 0, wet = 0, kingWet = 0, kingDeep = 0, near = Infinity;
   const his = new Stuck(), theirs = new Map();
+  part = 'round the fort';
   count = fresh();
   try {
     forS(CHASE_S, () => {
@@ -424,6 +430,7 @@ async function roundRun(seed, on, rule, all) {
   // 4. the six places
   for (const place of places) {
     try {
+      part = `standing ${place.name}`;
       count = fresh();
       stand(place.x, place.z);
       const t0 = w.sim.time, from = distXZ(king.pos, put.pos), kingFrom = W(king.pos);
@@ -467,6 +474,8 @@ async function roundRun(seed, on, rule, all) {
     }
     await breathe();
   }
+  all.push({ cfg, seed, idle: idle.worst });
+  say('IDLE', `${tag}: the King's longest idle stand ${f1(idle.worst)} s, until ${f1(idle.when)} s, ${idle.part}${idle.where ? ` at ${W(idle.where)}` : ''}`);
 }
 
 // ------------------------------------------------------------------------------------------------ the fights
@@ -537,6 +546,7 @@ export async function stand(configs) {
   for (const [on, rule] of configs) {
     const cfg = `${on ? 'on ' : 'off'}/${rule ? 'NEW' : 'old'}`, c = all.filter((q) => q.cfg === cfg && q.chase);
     say('SUM', `${cfg} round the fort: ${c.length} runs, hits median ${med(c.map((q) => q.hits))}, unreachable median ${f1(med(c.map((q) => q.cannot)))} s, STUCK King median ${f1(med(c.map((q) => q.king)))} s, worst ${f1(Math.max(...c.map((q) => q.king)))} s; a man worst ${f1(Math.max(...c.map((q) => q.man)))} s`);
+    { const z = all.filter((q) => q.cfg === cfg && q.idle !== undefined).map((q) => q.idle); say('SUM', `${cfg} IDLE: the King's longest idle stand per run: ${z.map(f1).join(' ')} s; worst ${f1(Math.max(...z))} s, over 10 s in ${z.filter((v) => v > 10).length} of ${z.length} runs`); }
     for (const name of track().places.map((q) => q.name)) {
       const s = all.filter((q) => q.cfg === cfg && q.place === name), k = s.filter((q) => q.tKing !== null), m = s.filter((q) => q.tMan !== null);
       say('SUM', `${cfg} ${name}: King there ${k.length} of ${s.length} (median ${f1(med(k.map((q) => q.tKing)))} s), his men ${m.length} (${f1(med(m.map((q) => q.tMan)))} s), hits in 15 s ${sum(s.map((q) => q.hits))}, unreachable ${f1(sum(s.map((q) => q.no)))} of ${15 * s.length} s | the minute: King lost ${sum(s.map((q) => q.kingLost))}, men ${sum(s.map((q) => q.menLost))}, of ${sum(s.map((q) => q.thrown))} stars; hits on the player ${sum(s.map((q) => q.hits60))}; FREE LINE worst ${f1(Math.max(0, ...s.map((q) => q.free)))} s, over 10 s in ${s.filter((q) => q.free >= 10).length}; unreachable ${f1(sum(s.map((q) => q.no60)))} of ${60 * s.length} s`);
