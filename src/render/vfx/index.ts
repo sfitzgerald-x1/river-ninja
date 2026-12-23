@@ -468,6 +468,7 @@ export class InkVfx implements VfxSystem {
   readonly offscreen = (() => {
     const o = new OffscreenTells();
     o.hidden = id => this.portals.multiple(id) || silent(id); o.unseen = id => this.noSign.has(id); // (`silent` keeps a mark away on purpose, `unseen` puts one where nothing else warns: the first goes before)
+    o.sees = (x, y, z) => { const physics = this.physics ?? this.levelPhysics(), to = this.losTo; to.x = x; to.y = y; to.z = z; return !physics || !this.camera || physics.lineOfSight(this.camera.position, to); };
     return o;
   })();
   /** The lights of the battles' wells (wells.ts). */
@@ -2887,7 +2888,7 @@ export class InkVfx implements VfxSystem {
     // Stamped with the end of its step (the event clock); measured against the committed sim time of this render (the
     // HUD does the same): a 1 s hold holds through 60 ticks and ends on the 61st, in both.
     if (this.pendingEnd >= 0 && time - this.pendingAt >= DISENGAGE_HOLD - 1e-9) { const id = this.pendingEnd; this.pendingEnd = -1; this.endEncounter(id); }
-    this.offscreen.update(simDt, views); this.frameDt = dt;
+    this.offscreen.update(simDt, views, projectiles); this.frameDt = dt;
     this.trauma = unit(this.trauma - dt * 2.63);
     // Handle the break before submitting any warning stamps or sampling this frame's camera kick.
     const boss = this.bossActor >= 0 ? this.actor(this.bossActor) : undefined;

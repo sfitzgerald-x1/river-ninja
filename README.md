@@ -38,6 +38,8 @@ The split deletes and skips nothing: each test file is in exactly one of the two
 their exact paths: `npm run test:fast -- src/core/loop.test.ts --maxWorkers=1`. `--list` prints the paths without running
 them. Both commands need Node 22.18 or newer.
 
+**Fast groups.** Three-way fast runs assign the largest measured file first to the group with the least estimated work, using the median GitHub file times in `scripts/fast-test-weights.json`. Fast files without a weight use the small-file default; every discovered fast file still runs exactly once. When the mix changes substantially, refresh weights from full runs, not single-shard or filtered runs.
+
 - **Every PR ready for review**: typecheck, build and fast tests on each push, plus any short movement or world-geometry proofs. If the critical slow plan is nonempty, the required
   check stays red: `slow tests not run yet: waiting for ready`. A successful **Slow tests waiting for ready** job means
   fast checks and selected short proofs passed and only the label is missing. Add the `ready` label to rerun CI with the selected critical slow tests
@@ -72,17 +74,18 @@ src/world/example.test.ts<TAB>42<TAB>src/world/example.ts src/core/terrain.ts<TA
 
 **Which commit CI tests.** At the start of a PR run, CI fetches `main` and pins it with the event's PR head. Every build and test job verifies the same local merge commit, with `main` as its first parent for proof selection. None uses GitHub's cached PR merge tree. The closing check publishes `PR_CI_INPUTS head=<sha> main=<sha>` in its log and summary. For merge readiness, read only the closing job and require a successful check whose reported head matches the live PR head and whose pinned `main` is at least as recent as the last merge in the same rule area. Main pushes and manual workflows keep their normal checkout.
 
+**Repeated seeds.** `nightlySeedRepeats` in `scripts/proof-cases.json` lists exact seed-1 cases and the alternate seeds that only repeat them. PRs run seed 1 and every unlisted case; the same Nightly shards require the entire listed inventory, including repeats from otherwise fast files. Full manual runs are unchanged. Don't list seed-specific controls or save, boss-gate, stuck/recovery, or hit-warning checks.
+
 **Which slow tests a PR runs.** A PR that changes a slow test or one of its watched paths makes that test a *candidate*,
 whatever its tier. The planner targets **9 minutes** per regular shard (1,458 s of roster weights at observed parallel
 throughput); a file above that is planned alone if selected. The regular slow test step and job both allow **30 minutes**;
-a job with the separate `pr-long` step allows **65 minutes**. Fast jobs allow **20 minutes**. Nightly retains both the full
+the Ronin `pr-long` parts allow **20 minutes** per job for slower machines. Fast jobs allow **20 minutes**. Nightly retains both the full
 slow roster and the long form on four shards, with **270 minutes** per combined job.
 
-- **Critical candidates (`pr`, `pr-long`) all run.** They are placed first, normally in at most three jobs, and in up to
-  eight when they need them. At most five slow jobs run at once. The job with `pr-long` queues first, then the regular jobs
-  from heaviest to lightest by roster seconds. The `pr-long` test gets its own job unless all eight are taken, in which case
-  it runs after the regular tests in shard eight. If the `pr` ones don't fit on eight, the plan step fails, names each test
-  left over with its seconds (`NOT PLANNED`), and the PR's check is red.
+- **Critical candidates (`pr`, `pr-long`) all run.** Up to eight regular jobs queue heaviest first by roster seconds.
+  If selected, the Ronin proof queues two standalone parts first, each targeting under 12 minutes, with exact named
+  safety cases in both and new cases defaulting to part two. At most five slow jobs run at once. If the regular proofs
+  don't fit on eight jobs, the plan step names the leftovers (`NOT PLANNED`) and the PR check fails.
 - **`nightly` candidates never enter the required PR jobs.** The closing check lists each matching optional test by name as not run. Use *Tests on demand* to run any of them before merging.
 - **Two short sentinel sets run on the PR without waiting for `ready`.** Exact movement and collision files trigger seed-one live containment and reach checks. Any non-test TypeScript file under `src/world/` triggers just the seed-one assembled all-seals and boss-exit cases by directory. A newly added geometry file is covered without a roster edit. Neither short set replaces the full proof when its own mechanic changes. A new non-test TypeScript file under `src/mechanics/player/`, including `fixtures/`, must be named in the movement set or explicitly classified as a model/test helper in `scripts/mechanic-proofs.mjs`.
 

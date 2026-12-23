@@ -74,6 +74,7 @@ describe("the journey, HEAD 3: the Shogun's hall live — the run's end", () => 
     it(`seed ${seed}: the Temple walk shrine (the restart before his hall) passes the resume rule — open ground, outside his fort, walkable from its zone`, T, () => {
       const l = buildJourney(seed);
       expect(shrineResumeProblems(l)).toEqual([]);
+      expect(l.checkpoints.some((c) => c.name === 'Waystation shrine'), 'the Waystation shrine is gone').toBe(false);
       const f4 = l.forts.find((f) => f.id === 4)!;
       const tw = l.checkpoints.find((c) => c.shrine && c.name === 'Temple walk shrine')!;
       expect(tw).toBeTruthy();

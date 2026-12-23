@@ -5,6 +5,8 @@
 // He teaches the Bandit King: the same three close questions (rush, leaping chop, cleaver combo) with the same tell kinds,
 // each a little smaller, and every one ends in an opening. Compare BANDIT_KING in shared/tuning.ts.
 
+import { ENEMY_WADE_DEPTH } from '../shared/tuning';
+
 export const BERSERKER = {
   radius: 0.42,
   height: 1.9,
@@ -48,7 +50,7 @@ export const BERSERKER = {
   springBack: 6,
   springEvery: 8, // s between two of them, so it reads as his habit and not as running away
   springRushMin: 2, // m: the rush he sprang back for starts even at a player who has closed in this near (else rush.minRange)
-  springWait: 2, // s the rush after it waits for him to be on the player's screen; then he comes on without it
+  springWait: 2, // s the rush after it waits for him to be on the player's screen; then he comes on without it (in a battle he comes on at once)
   decideMin: 0.3,
   decideMax: 0.6,
   /** Leaves a block, or reaches a target above him: the highest he leaps, and the deepest he leaps down. */
@@ -97,7 +99,7 @@ export const BERSERKER_AI = {
   pushDrop: 1.5, // m: a knockback never carries him off a deeper drop
   rushDrop: 0.8, // m: a deeper drop ahead ends the rush at the lip
   rushWall: 1.2, // m: a face at least this tall stuns him; a lower one just ends the run
-  wade: 0.9, // m: deeper water is no footing
+  wade: ENEMY_WADE_DEPTH, // m: deeper water is no footing
   pushFriction: 20,
   aimDeg: 30, // he opens a tell only when facing within this of his target
   sameLevel: 1.0, // m of height within which the combo and the rush are any use

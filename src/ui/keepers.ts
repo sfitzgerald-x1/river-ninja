@@ -73,16 +73,17 @@ export function bearing(project: ScreenProjector, from: Vec3, to: Vec3): number 
 
 /** Touch: what its buttons take of the screen, as they really lie there (any phone, notch and all). The action buttons fill the
  *  corner right of `left` and below `top`; `bar` = the left edge of the menu buttons beside the clock. */
-interface Taken { left: number; top: number; bar: number; /** every button, and the word under the pause button: left, top, right, bottom */ all: number[][] }
+interface Taken { left: number; top: number; bar: number; menuBottom: number; /** every button, and the word under the pause button: left, top, right, bottom */ all: number[][] }
 export function taken(): Taken {
-  const t: Taken = { left: Infinity, top: Infinity, bar: Infinity, all: [] }; if (typeof document === 'undefined') return t;
+  const t: Taken = { left: Infinity, top: Infinity, bar: Infinity, menuBottom: 110, all: [] }; if (typeof document === 'undefined') return t;
   for (const [what, menu] of [['.rn-touch button', false], ['.rn-touch-pause, .rn-touch-pause span, .rn-touch-fullscreen', true]] as const) for (const el of document.querySelectorAll(what)) {
     const b = el.getBoundingClientRect(); if (!b.width) continue; t.all.push([b.left - 4, b.top - 4, b.right + 4, b.bottom + 4]);
+    if (menu) t.menuBottom = Math.max(t.menuBottom, b.bottom + 4);
     if (!menu) { t.left = Math.min(t.left, b.left); t.top = Math.min(t.top, b.top); } else if (b.top < 40) t.bar = Math.min(t.bar, b.left);
   }
   return t;
 }
-const FREE: Taken = { left: Infinity, top: Infinity, bar: Infinity, all: [] };
+const FREE: Taken = { left: Infinity, top: Infinity, bar: Infinity, menuBottom: 110, all: [] };
 /** How far along the way from the middle of the screen to (dx, dy) one can go before the corner right of `l` and below `t` (0..1). */
 function reach(dx: number, dy: number, l: number, t: number) {
   if ((l > 0 && dx <= 0) || (t > 0 && dy <= 0)) return 1; const k = Math.max(l > 0 ? l / dx : 0, t > 0 ? t / dy : 0);
