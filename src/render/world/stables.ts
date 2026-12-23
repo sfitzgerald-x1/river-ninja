@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { Solid } from '../../core/contract';
+import { LooseSpans, looseProp } from './looseCover';
 import { Rng, type Box3 } from '../../core/math';
 
 const buildings = new Set(['stable-long', 'stable-barn', 'stable-shed']);
@@ -274,7 +275,14 @@ class Timber {
     this.panel(tack, front + 0.03, y + 1.07, z + 1.65, 1.74, 1.7, true);
   }
 
+  private readonly loose = new LooseSpans();
   prop(s: Solid) {
+    const start = this.xyz.length / 3;
+    this.drawProp(s);
+    if (looseProp(s.tag)) this.loose.add(start, this.xyz.length / 3);
+  }
+
+  private drawProp(s: Solid) {
     const { box: b, tag } = s,
       { x, z, w, h, d } = mid(b),
       top = b.max.y;
@@ -450,6 +458,7 @@ class Timber {
     g.setAttribute('color', new T.Float32BufferAttribute(this.rgb, 3));
     g.setAttribute('uv', new T.Float32BufferAttribute(this.uv, 2));
     g.setIndex(this.indices.concat(this.decals));
+    this.loose.write(g, true); // Yard and trail share one material.
     // Unpainted solids stay visible if the texture fails. Never show the
     // rectangular carrier for the yard wash or suspended tack as white slabs.
     g.setDrawRange(0, this.indices.length);

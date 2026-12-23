@@ -448,6 +448,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     if (stable) {
       const yard = drawStables(stable, floor.geometry);
+      this.loose.bind(yard.meshes[0].material);
       this.stables = yard.meshes;
       this.root.add(...this.stables);
       this.ready = Promise.all([this.ready, yard.ready]).then(() => {});
