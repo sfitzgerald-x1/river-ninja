@@ -105,11 +105,12 @@ describe('bosses and battles', () => {
     expect(hits(), 'and lands one').toBeGreaterThan(hitsBefore);
     expect(b.reports()[0].state).toBe('asleep');
 
-    // his eyes: he hands `canSee` a bare place and yaw, so for the edge he is nobody's member. Asleep he sees him there; awake he would not
+    // his eyes: he hands `canSee` a bare place and yaw, so nobody knows him there: he keeps to no edge, and sees him on the ground whether the battle sleeps or
+    // not. (An ordinary enemy in both directions, the Lead 859f8e5e: the player's hits land on him across it too. It was `false` while only the hits asked that)
     const from = at(0, 0, 9), look = () => canSee(w.ctx(), { pos: from, yaw: PI }, w.player, { range: 30, halfAngleDeg: 60, upDeg: 60, downDeg: 60, eyeHeight: 1.6 }).seen;
     expect(look(), 'asleep: he sees him').toBe(true);
     setBattleAsleep(w.sim.physics, G, false);
-    expect(look(), 'awake: he does not').toBe(false);
+    expect(look(), 'awake: he does too').toBe(true);
     setBattleAsleep(w.sim.physics, G, true);
 
     const hp = blades[0].hp();
