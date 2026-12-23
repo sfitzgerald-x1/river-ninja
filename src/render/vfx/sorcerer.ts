@@ -8,17 +8,18 @@ import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 
-/** `spark`: its loose flecks, a colour that shows on dark ground (black ones would not). */
-export interface Flame { edge: T.Color; body: T.Color; heart: T.Color; spark: T.Color }
+/** `spark`: its loose flecks, a colour that shows on dark ground (black ones would not). `small`: the small flames that say where it will
+ *  burn: paler still, so that they stand out against their own light on the ground. */
+export interface Flame { edge: T.Color; body: T.Color; heart: T.Color; spark: T.Color; small: T.Color }
 export type SorcererPalette = 'plum' | 'teal' | 'mulberry' | 'ochre';
-const flame = (edge: string, body: string, heart: string, spark = body): Flame => ({ edge: new T.Color(edge), body: new T.Color(body), heart: new T.Color(heart), spark: new T.Color(spark) });
+const flame = (edge: string, body: string, heart: string, spark = body): Flame => ({ edge: new T.Color(edge), body: new T.Color(body), heart: new T.Color(heart), spark: new T.Color(spark), small: new T.Color(spark).lerp(new T.Color(heart), 0.45) });
 /** By robe: azure (as the user drew it), violet, jade, and black ink with a violet rim. */
 export const FLAMES: Record<SorcererPalette, Flame> = {
   plum: flame('#1b4fc4', '#3b93ff', '#fff9e3'), teal: flame('#4b178c', '#a94bff', '#fff0ff'),
   mulberry: flame('#0b5747', '#22b583', '#efffe4'), ochre: flame('#7a35ee', '#15121c', '#fff9e3', '#9a5cff'),
 };
 /** What Characters publishes on the scene: the robe worn, and each living, drawn sorcerer's open palm by actor id. */
-type Shared = { sorcererPalette?: SorcererPalette; sorcererPalms?: ReadonlyMap<number, Readonly<Vec3>> };
+type Shared = { sorcererPalette?: SorcererPalette; sorcererPalms?: ReadonlyMap<number, Readonly<Vec3>>; sorcererTips?: ReadonlyMap<number, Readonly<Vec3>> };
 export const flameOf = (scene?: T.Scene) => FLAMES[(scene?.userData as Shared | undefined)?.sorcererPalette ?? 'ochre'] ?? FLAMES.ochre;
 
 export const isSorcerer = (v?: CharacterView) => (v?.ninjaClass as string | undefined) === 'sorcerer';
@@ -42,4 +43,24 @@ export function handFlame(v: CharacterView) {
   if (v.hp <= 0 || v.presence === 0 || v.exposed || v.anim === 'hurt' || v.anim === 'stagger' || v.anim === 'dead') return 0;
   const t = Math.min(1, Math.max(0, v.castT ?? 0));
   return v.castPhase === 'charge' ? 0.35 + 0.65 * t : v.castPhase === 'release' ? 1 - 0.75 * t : 0.25;
+}
+/** The middle of his staff's open crook (Characters' own point, each frame); none while he does not hold it, or no staff is drawn. */
+export const crookOf = (scene: T.Scene | undefined, v: CharacterView) => (scene?.userData as Shared | undefined)?.sorcererTips?.get(v.id);
+/** The light in the crook while he charges his staff (the user: "charge his staff"): `glow` 0..1 grows with the charge, stands still and falls back
+ *  with it; `now`: the spell is about to come (his `telegraph`). Null: no light (not charging, struck out of it, gone). */
+export function staffLight(v: CharacterView): { glow: number; now: boolean } | null {
+  if (v.castPhase !== 'charge' || v.hp <= 0 || v.hidden || v.presence === 0 || isTumbling(v)) return null;
+  return { glow: Math.min(1, Math.max(0, v.castT ?? 0)), now: v.telegraph === 'fire' };
+}
+
+/** His charge as seen from afar, on the layer over the picture: where in the world, how large (px of a picture 720 high) and its colours. */
+export interface ChargeLight { x: number; y: number; z: number; size: number; full: number; edge: string; glow: string; heart: string }
+/** Its size, px across: a spark as he begins, half again as wide as his staff's crook (0.45 m) when it is full, and at any distance at least so
+ *  large that the full one is plain. Calm, half and full must be told apart at a glance from where he fights, 8 to 13 m off. */
+export const chargeSize = (glow: number, depth: number) => Math.min(54, Math.max(14, 420 / depth)) * (0.18 + 0.82 * glow ** 1.1);
+/** A ball of his light: a breath of its colour round it, its edge and a pale heart that opens as it fills. */
+export function paintCharge(c: CanvasRenderingContext2D, x: number, y: number, size: number, q: { full: number; edge: string; glow: string; heart: string }) {
+  const disc = (r: number) => { c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); }, r = size / 2; c.save();
+  c.fillStyle = q.glow; for (let i = 3; i > 0; i--) { c.globalAlpha = 0.14 + 0.12 * q.full; disc(r * (1 + (0.2 + 0.14 * q.full) * i)); }
+  c.globalAlpha = 1; c.fillStyle = q.edge; disc(r); c.fillStyle = q.heart; disc(r * (0.36 + 0.34 * q.full)); c.restore();
 }

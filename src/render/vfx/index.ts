@@ -11,9 +11,11 @@ import { Encounters, empressPalm } from './encounters';
 import { PortalWarnings } from './portals';
 import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { END_FAILSAFE, FireTell } from './fireTell';
+import { LowFire } from './lowFire';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { WISP_STAMPS, WispTells } from './wispTells';
-import { flameOf, handFlame, isSorcerer, isTumbling, palmOf, TUMBLE } from './sorcerer';
+import { across, type FarSign, flashes, paintSign, signHeight, swell } from './farSign';
+import { crookOf, type Flame, flameOf, handFlame, isSorcerer, isTumbling, palmOf, type ChargeLight, chargeSize, paintCharge, staffLight, TUMBLE } from './sorcerer';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
 import { Pollen, Snow } from './snow';
@@ -21,7 +23,7 @@ import { GateDust, GatePuff } from './barredGate';
 import { GateHeal, HealPuff } from './gateHeal';
 import { Wards } from './ward';
 import { snowAt } from '../../core/snow';
-import { PhysicsWorld, riverSampleInto } from '../../core/physics';
+import { PhysicsWorld } from '../../core/physics';
 import { BurstMask, CoverReach } from './cover';
 import { EnemySwipes, enemyCutLife } from './enemySwipes';
 
@@ -95,7 +97,7 @@ const rageEps = 1e-6;
  * round-robin (three bursts at once each keep up with their expanding fronts within ~100 ms). */
 const burstChecksPerFrame = 10 * 2 * 96;
 /** Room in the stamps for several casters' fire at once: a full buffer drops strokes, and a ring that hurts must be drawn. */
-const WARNING_STAMPS = 2560;
+const WARNING_STAMPS = 3600;
 type Type = 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 /** Cleanups that must wait until the frame carrying their step is drawn (a hit's own frame is always drawn, death or not):
  *  queued while a frame's sim steps run (events), made due when that frame is drawn, run at the next frame's start. The
@@ -233,6 +235,7 @@ export class InkVfx implements VfxSystem {
   readonly cutMarks = new CutMarks();
   /** The wisps' tells: where one will rise, and a charge's path and planted cut (drawn in the cut-mark batch). */
   readonly wispTells = new WispTells();
+  private lowFire?: LowFire;
   /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
   readonly gateNudge = new GateNudge();
   /** Bound once: a mark whose caster has fallen lifts off. */
@@ -244,7 +247,6 @@ export class InkVfx implements VfxSystem {
   private pollenOverride?: number;
   private scene?: T.Scene;
   private level?: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns'>>;
-  private riverHit = { dist: 0, halfWidth: 0, surfaceY: 0, along: 0 };
   private snowOverride?: number;
   private previousTime?: number;
   private lines = new SpeedLines();
@@ -359,6 +361,10 @@ export class InkVfx implements VfxSystem {
   /** The live physics (the game passes `sim.physics`): area effects are drawn only where their damage reaches. */
   setPhysics(physics: PhysicsWorld) { this.physics = physics; }
   /** The water surface's height at x/z (NaN on dry ground): a fire tell crossing water lies on it. Cast time only. */
+  /** How far from `from` to `to` nothing solid stands in the way (0..1): what fire is sheltered from. */
+  private readonly clearTo = (from: Vec3, to: Vec3) => (this.physics ?? this.levelPhysics())?.raycast(from, to)?.t ?? 1;
+  /** Seconds until this enemy's own fire can hurt again (her openings; 0: it can now). */
+  private readonly fireHeld = (id: number) => (this.actor(id) as (CharacterView & { fireHeldFor?: number }) | undefined)?.fireHeldFor ?? 0;
   private readonly waterSurface = (x: number, z: number) => (this.physics ?? this.ownPhysics)?.waterAt(x, z)?.surfaceY ?? NaN;
   /** The world renderer's drawn overhead cover (roofs and their eaves): snow never falls under these either. */
   setWeatherCover(cover: readonly Box3[]) { this.weatherCover = cover; this.snow?.roof?.setCover(cover); }
@@ -411,22 +417,15 @@ export class InkVfx implements VfxSystem {
     this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
-    // The top support surface for ground marks: the game's ground sampler, or a river's surface
-    // where water covers it (a depth-writing water mesh would hide a mark on the bed).
-    this.encounters.support = (x, z, nearY, out) => {
-      const g = this.sample?.(x, z, nearY);
-      out.y = g?.y ?? nearY; out.nx = g?.normal.x ?? 0; out.ny = g?.normal.y ?? 1; out.nz = g?.normal.z ?? 0;
-      for (const river of this.level?.rivers ?? []) {
-        const s = riverSampleInto(river, x, z, this.riverHit);
-        if (s && s.dist <= s.halfWidth && s.surfaceY > out.y && s.surfaceY <= nearY + 0.5) { out.y = s.surfaceY; out.nx = 0; out.ny = 1; out.nz = 0; }
-      }
-    };
+    this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface;
+    this.lowFire?.dispose(); this.lowFire = this.encounters.low = new LowFire(scene); for (const w of this.warnings) w.low = this.lowFire;
   }
   dispose() {
     for (const unsub of this.off) unsub();
     this.off.length = 0; this.clear(); this.lines.dispose();
     this.enemySwipes?.dispose(); this.enemySwipes = undefined;
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
+    this.lowFire?.dispose(); this.lowFire = undefined;
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
     this.snow = this.pollen = undefined; this.scene = undefined;
@@ -1157,6 +1156,41 @@ export class InkVfx implements VfxSystem {
   /** Sorcerers off the ground as last drawn: when he dies he falls, and lands in a puff of dust (he sends no `land`). */
   private aloft = new Set<number>();
   /** One sorcerer: the fire over his palm, what holds him up, his cast broken by a shuriken, and his fall. */
+  /** This frame's signs of attackers far off (farSign.ts), painted by `drawScreen`. */
+  /** `gap`: how far beside its place it stands (a part of the picture's height). */
+  private farSigns: (FarSign & { gap?: number })[] = [];
+  private charges: ChargeLight[] = [];
+  /** Whether the player could be hit from there: he, or the camera, sees `at` or the attacker himself past everything solid. (Plants stop no arrow and
+   *  no spell; and a staff that reaches into a wall beside him hides nothing.) */
+  private inSight(at: T.Vector3, v: CharacterView) {
+    const physics = this.physics ?? this.levelPhysics(), who = this.player; if (!physics || !who) return true;
+    const from = this.losFrom, to = this.losTo; from.x = who.pos.x; from.y = who.pos.y + who.height * 0.7; from.z = who.pos.z; to.x = at.x; to.y = at.y; to.z = at.z; if (physics.lineOfSight(from, to)) return true;
+    to.x = v.pos.x; to.y = v.pos.y + v.height * 0.6; to.z = v.pos.z; if (physics.lineOfSight(from, to)) return true;
+    const cam = this.camera!.position; from.x = cam.x; from.y = cam.y; from.z = cam.z; if (physics.lineOfSight(from, to)) return true;
+    to.x = at.x; to.y = at.y; to.z = at.z; return physics.lineOfSight(from, to); // (over a low wall the camera may see the weapon alone)
+  }
+  /** The light in his staff's crook: a violet glow that fills as he charges; as the spell is about to come, a pale star flashes in it. Near by it
+   *  stays small, for he casts at a player at his feet too, and neither may be hidden; at a distance the star keeps its size on the screen (up
+   *  to 60 m), so that it warns where he himself is a few pixels tall. */
+  private crookLight(v: CharacterView, crook: Readonly<Vec3>, f: Flame, time: number) {
+    const light = staffLight(v); if (!light) return;
+    const { glow, now } = light, at = this.p.set(crook.x, crook.y, crook.z), d = this.depth(at); if (d < 0.4) return;
+    const zoom = this.camera!.projectionMatrix.elements[5], near = Math.min(1, across(0.3, d, zoom)), afar = Math.min(3.2, Math.max(1, d / 9)), beat = now ? 1 + 0.16 * Math.sin(time * 26) : 1 + 0.06 * Math.sin(time * 7), core = near * afar * (0.045 + 0.16 * glow ** 1.15) * beat; // (from 9 m on it grows with the distance, so that from 15 m too he sees how far the charge is: a spark at first, unmistakable when full)
+    const mist = near * afar * (0.22 + 0.68 * glow ** 1.4); this.billboard(at, Stamp.Mist, mist, mist, 0, f.edge, 0.35 + 0.35 * glow);
+    // Wisps drawn in from round the crook: it is being filled.
+    for (let i = 0; i < 4; i++) {
+      const u = (time * (0.9 + 0.5 * glow) + i / 4) % 1, a = i * 1.7 + time * 2.2 + 2.6 * u, r = near * afar * 0.42 * (1 - u), size = near * afar * 0.12 * Math.sin(Math.PI * u) * (0.6 + 0.6 * glow);
+      this.v.copy(at).addScaledVector(this.horizontal, r * Math.cos(a)); this.v.y += r * Math.sin(a); this.billboard(this.v, Stamp.Rise, size, size * 1.6, a, f.spark, 0.9);
+    }
+    this.billboard(at, Stamp.Bead, core * 1.7, core * 1.7, 0, f.edge, 1); this.billboard(at, Stamp.Bead, core, core, 0, f.heart, 1);
+    // From afar the ink line that the finished picture gets round the crook hides it: there it burns on the layer over the picture too (paintCharge).
+    const over = Math.min(1, Math.max(0, (d - 4) / 3)); if (over > 0 && this.inSight(at, v)) this.charges.push({ x: crook.x, y: crook.y, z: crook.z, size: over * chargeSize(glow, d) * beat, full: glow, edge: `#${f.edge.getHexString()}`, glow: `#${f.spark.getHexString()}`, heart: `#${f.heart.getHexString()}` });
+    if (!now) return;
+    const star = (1 - over) * near * (0.42 + 0.2 * glow) * beat;
+    if (star > 0) { this.billboard(at, Stamp.Star, star * 1.22, star * 1.22, 0, ink, 0.85); this.billboard(at, Stamp.Star, star, star, 0, f.edge, 1); this.billboard(at, Stamp.Star, star * 0.62, star * 0.62, 0, f.heart, 1); }
+    // The spell is coming: the glint stands beside the ball, wherever that burns (its `gap`: past the ball's edge), and tells the last part of his charge from the rest of it.
+    if (over > 0 && this.inSight(at, v)) this.farSigns.push({ x: crook.x, y: crook.y, z: crook.z, gap: 0.42 * chargeSize(glow, d) / 720, share: over * swell(glow) * (1 + 0.08 * Math.sin(time * 26)), color: `#${f.spark.getHexString()}`, heart: `#${f.heart.getHexString()}`, flash: over * flashes(glow) });
+  }
   private drawSorcerer(v: CharacterView, time: number) {
     if (!v.grounded) this.aloft.add(v.id); else if (this.aloft.delete(v.id) && v.presence !== 0) {
       // Come down over water, he lies on its surface (his own rule: deeper than 0.3 m): a splash, not dust.
@@ -1177,7 +1211,8 @@ export class InkVfx implements VfxSystem {
       fx.tumble(v.pos, v.height, unit((time - at) / TUMBLE), f);
       return;
     }
-    fx.palmFlame(palm, handFlame(v), f);
+    // (with his staff in hand the fire is there, not on his palm)
+    const crook = crookOf(this.scene, v); if (crook) this.crookLight(v, crook, f, time); else fx.palmFlame(palm, handFlame(v), f);
     if (!v.grounded) fx.hoverWisps(v.pos, f);
   }
   private rememberFire(id: number, kind: 'player' | 'empress' | 'master' | 'sorcerer' | 'enemy') {
@@ -1262,6 +1297,7 @@ export class InkVfx implements VfxSystem {
           return;
         }
         if (e.kind === 'cutWedge') { this.cutMarks.start(e, this.previousTime ?? 0, this.sample); return; }
+        if (e.kind === 'fireDisc') { this.encounters?.announce(e.ownerId, e.tellId ?? -1, e.a, e.radius ?? 0, e.dangerStart ?? e.duration, this.sample, isSorcerer(this.actor(e.ownerId)) ? flameOf(this.scene) : undefined); return; }
         // Only fire takes a fire-tell slot: any other kind (the wisps' 'wispRise' / 'wispStrike', drawn later) is ignored
         // here, so it never takes or resets a live fire warning's slot.
         if (this.wispTells.start(e, this.eventTime?.() ?? this.previousTime ?? 0, this.sample)) return;
@@ -1269,8 +1305,8 @@ export class InkVfx implements VfxSystem {
         let slot = this.warnings[0];
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
         // A live warning is never overwritten (a camp may hold several casters): the pool grows, so it allocates rarely.
-        if (slot.remaining > 0) this.warnings.push(slot = new FireTell());
-        slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId), this.waterSurface,
+        if (slot.remaining > 0) { this.warnings.push(slot = new FireTell()); slot.low = this.lowFire; }
+        slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId), this.waterSurface, this.clearTo,
           isSorcerer(this.actor(e.ownerId)) ? flameOf(this.scene) : undefined);
       }),
       // A cancelled tell (her cast broken or refused, a called-off meteor): a fire tell fades out harmless (no flash, no
@@ -1279,6 +1315,7 @@ export class InkVfx implements VfxSystem {
         const t = this.eventTime?.() ?? this.previousTime ?? 0;
         // Authoritative whenever it arrives (#409): never inferred from the tell's age.
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.drop(t, true);
+        this.encounters?.settle(e.ownerId, e.tellId, true);
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.active = false;
         this.cutMarks.cancel(e.ownerId, e.tellId); // (the Ronin's decoys at his cut, an aborted portal: gone, never lit)
         const ring = this.landing(e.ownerId, e.tellId);
@@ -1292,6 +1329,7 @@ export class InkVfx implements VfxSystem {
       // ...and is painted until its owner's end (the step it can no longer hurt), never expired by a clock.
       bus.on('groundTellEnd', e => {
         for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.ended();
+        this.encounters?.settle(e.ownerId, e.tellId);
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.ended();
         this.cutMarks.ended(e.ownerId, e.tellId); this.wispTells.ended(e.ownerId, e.tellId);
         const ring = this.landing(e.ownerId, e.tellId);
@@ -1300,7 +1338,7 @@ export class InkVfx implements VfxSystem {
       // An announced tell (`litEvent`) lights on its owner's event, the tick its danger starts, never on a clock.
       bus.on('groundTellLit', e => {
         const t = this.eventTime?.() ?? this.previousTime ?? 0;
-        for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.lit(t);
+        for (const w of this.warnings) if (w.remaining && w.owner === e.ownerId && w.tellId === e.tellId) w.lit(t, e.a, e.b, (this.actor(e.ownerId)?.boss ?? (e.ownerId === this.bossActor ? this.boss : undefined)) === 'dragonEmpress'); // (a line's ends as it really lights; her ring alone asks for live cover)
         for (const m of this.meteors) if (m.active && m.owner === e.ownerId && m.tellId === e.tellId) m.lit(t);
         this.cutMarks.light(e.ownerId, e.tellId, t); this.wispTells.light(e.ownerId, e.tellId, t);
         const ring = this.landing(e.ownerId, e.tellId);
@@ -1313,7 +1351,7 @@ export class InkVfx implements VfxSystem {
       bus.on('fireZone', e => {
         const his = isSorcerer(this.actor(e.ownerId)); // (ids are not reused within a run)
         if (his) this.sorcererZones.add(e.id);
-        this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample, e.dangerStart, e.hurtHeight, this.tintOf(e.id));
+        this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample, e.dangerStart, e.hurtHeight, e.ownerId, this.tintOf(e.id));
         // Its burst of embers only when it burns at once (a patch with a grace is drawn catching, not yet burning).
         if (!(e.dangerStart! > 0)) this.scatter(e.pos, up, his ? 9 : 18, his ? 2.6 : 3.5, his ? 0.11 : 0.15, his ? flameOf(this.scene).spark : ember, Stamp.Brush, true);
       }),
@@ -2177,6 +2215,7 @@ export class InkVfx implements VfxSystem {
         if (tell && (tk === 'rush' || tk === 'fire')) {
           const span = 0.9 + t * t * 1.2;
           // (The two with cleavers show it in their steel, see `cleavers`: a glint beside that would outshine it.)
+          if (tk === 'fire' && isSorcerer(tell) && crookOf(this.scene, tell)) break; // (his staff's light says it)
           if (tk === 'fire' || !(tell.ninjaClass === 'berserker' || tell.boss === 'banditKing')) this.glint(p.copy(s.pos), span, tk === 'fire' ? (isSorcerer(tell) ? flameOf(this.scene).spark : ember) : pink);
           // (No mark in front of him: where he will run, his body shows. The user: "remove this from all enemies, I dont like it
           // aesthetically". `rushLane` and `rushAim` are read by the bots alone.)
@@ -2737,7 +2776,7 @@ export class InkVfx implements VfxSystem {
     if (this.gateHeal.active) this.gateHeal.step(time, this.rand, this.healPuff);
     if (!this.masterSwipe && this.scene?.userData.masterBlade) this.masterSwipe = new MasterSwipe(this.scene);
     this.masterSwipe?.sample(time);
-    this.encounters!.begin(time);
+    this.encounters!.begin(time); this.farSigns.length = this.charges.length = 0;
     // Live enemy tells: area flames fade where they would cover one.
     const enc = this.encounters!; enc.tellCount = 0;
     for (const v of this.views) {
@@ -2806,7 +2845,7 @@ export class InkVfx implements VfxSystem {
     }
     this.veiled = player?.phased ? player.id : -1;
     this.bossPaint(time, simDt, boss);
-    this.encounters!.hazards(simDt, fireZones, this.sample, this.tintOf);
+    this.encounters!.hazards(simDt, fireZones, this.sample, this.fireHeld, this.tintOf);
     for (const b of this.boltMarks) b.seen = false;
     if (projectiles) for (const shot of projectiles) {
       if (shot.stuck) continue;
@@ -2948,7 +2987,7 @@ export class InkVfx implements VfxSystem {
         this.stamps.add(this.m, f.color, alpha * 0.69, Stamp.Brush);
       }
     }
-    this.decals.flush(); this.cutDecals?.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush();
+    this.decals.flush(); this.cutDecals?.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush(); this.lowFire?.flush(this.camera, time);
     this.framesDrawn(); // (the frame carrying their steps is drawn: they end before the next)
   }
 
@@ -2961,6 +3000,8 @@ export class InkVfx implements VfxSystem {
       this.redVignette.addColorStop(0, 'rgba(180,10,10,0)'); this.redVignette.addColorStop(1, P.enemyRed);
     }
     if (this.camera) this.lines.draw(c, w, h, this.camera);
+    for (const q of this.charges) { const p = project(q); if (p.visible) paintCharge(c, p.x, p.y, q.size * signHeight(w, h) / 720, q); }
+    for (const q of this.farSigns) { const p = project(q); if (p.visible) { const tall = signHeight(w, h), off = (q.gap ?? 0) * tall; paintSign(c, p.x + 0.55 * off, p.y - 0.83 * off, q.share * tall, q.color, q.heart, q.flash); } }
     // The Hollow Ronin's string marks: each cut's place, as a small numeral at its floor mark.
     this.cutMarks.drawScreen(c, this.previousTime ?? 0, project, this.chipSeen);
     if (this.camera) {
