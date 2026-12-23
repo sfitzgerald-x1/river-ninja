@@ -338,7 +338,7 @@ export const thrice = (play: () => Run): Record<Variant, Run> => {
   return out;
 };
 
-const LIMIT = Number(process.env.REACH40_RUNS) || Infinity;
+const LIMIT = Number((globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.REACH40_RUNS) || Infinity;
 const median = (l: number[]) => {
   const s = [...l].sort((a, b) => a - b), m = s.length >> 1;
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
