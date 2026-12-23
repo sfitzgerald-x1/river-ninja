@@ -4,7 +4,8 @@ import { gorgeBanks } from '../ink/nib';
 import { reedBeds, riverMouths } from './confluence';
 import { FindStones } from './hiddenStar';
 import { tributaries } from './tributary';
-import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
+import { drinkingWells } from './drinkingWell';
+import type { BattleView, CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Box3, Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
@@ -23,6 +24,7 @@ import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
 import { Pond, stillWater } from './pond';
+import { pondBridge, pondStone } from './pondBridge';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost } from './portal';
@@ -72,6 +74,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private formMaterial: T.ShaderMaterial | null = null;
   private cover: T.Box3[] = [];
   private gates = new Map<number, SwingGate>();
+  private wells?: ReturnType<typeof drinkingWells>;
   private bars?: CourtBars;
   private finds?: FindStones;
   private patio?: ReturnType<typeof forecourt>;
@@ -138,6 +141,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // Both layouts have a snow band. Only Journey tags the mountain leg.
     const mountainLeg = level.solids.some(s => s.leg === 4);
     if (mountainLeg) wash.defines.DRIFT_LEDGE = 1;
+    if (level.paths?.some(p => p.id === 'thousand-gates-paving')) wash.defines.AUTUMN_BANK = 1;
     if (level.farTerrain?.length) wash.defines.VALLEY_RIM = 1;
     const court=level.solids.some(s=>s.tag==='palace-tower') && level.forts.find(f=>f.id===2)?.bounds;
     if(court) {
@@ -253,8 +257,13 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for(const d of level.drawn??[]) if(d.kind==='paving' && d.tag==='forecourt-patio') this.root.add(paving(d.box,field));
     const patio=this.patio=forecourt(level,events,eventTime);
+    const pondPart=pondBridge(level);
     for (const s of walls) if (!upright(s)&&!villageSolid(s)&&!memorials?.has(s)&&!patio?.handled.has(s)) {
-      if(s.tag==='find-stone') continue;
+      if(s.tag==='find-stone'||s.tag==='heart-well'||s.tag==='heart-well-roof') continue;
+      if(pondPart?.(s)) {
+        batch(s.box.min,f=>f.litter(pondStone(s)));
+        continue;
+      }
       if(s.tag==='forest-palisade') {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
@@ -322,7 +331,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // (a copy has no stretch record of its own: without it the crest pines are planted by the old coordinates)
     const stretch=STRETCH_OF.get(level);
     if(stretch) STRETCH_OF.set(forest,stretch);
-    this.grove = new Grove(forest, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight);
+    this.grove = new Grove(forest, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight,events);
     // All planted trunks have root paint. The two ancient cherries already
     // have longer strokes from Forms.cherry; don't double-paint their soil.
     for(const stem of this.grove.stems) if(stem.collidable && !stem.bamboo &&
@@ -344,7 +353,8 @@ export class InkWorldRenderer implements WorldRenderer {
     const finds=this.finds=new FindStones(level,events);
     finds.queue(batch,this.root);
     const hasRites = level.forts.some(f => f.seal?.length);
-    const formMaterial = this.formMaterial = hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
+    const wellMarks=level.decor.filter(d=>d.kind==='routeMarker' && d.tag==='heart-well');
+    const formMaterial = this.formMaterial = wellMarks.length || hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
     if(formMaterial) {
       forms.hallEaves = courtFloor(level, wash, formMaterial);
@@ -353,6 +363,7 @@ export class InkWorldRenderer implements WorldRenderer {
       formMaterial.uniforms.sightPass=this.sight.pass;
       Object.assign(formMaterial.defaultAttributeValues,{sightFade:[0]});
     }
+    if(wellMarks.length) this.wells=drinkingWells(this.root,wellMarks,level.battles,formMaterial!);
     this.sight.attach(scene);
     // Three caches the current instancing and instanceColor flags per
     // material. Give each layout its own cache, sharing the live wash.
@@ -412,7 +423,7 @@ export class InkWorldRenderer implements WorldRenderer {
     forms.sunkenCourt=walls.some(s=>s.tag==='ronin-terrace');
     // The instanced village bypasses Forms. Its roof courses already reach
     // over the porches; include the tile lip but not the exposed deck.
-    for (const s of walls) if (s.tag==='village-roof' || (s.tag==='well' && villageSolid(s))) {
+    for (const s of walls) if (s.tag==='village-roof' || s.tag==='heart-well-roof' || (s.tag==='well' && villageSolid(s))) {
       const {min,max}=s.box;
       const roof=new T.Box3(new T.Vector3().copy(min),new T.Vector3().copy(max));
       if (s.tag==='well') roof.min.y=max.y-(max.y-min.y)*.1/2.5;
@@ -445,7 +456,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(mesh);
     }
     if (this.grove.stems.length) {
-      this.stems = new StemBatches(this.grove.stems, formMaterial!, this.sunOffset,this.sight);
+      this.stems = new StemBatches(this.grove.stems, formMaterial!, this.sunOffset);
       for (const mesh of this.stems.meshes) if (mesh.material === formMaterial) {
         mesh.material = mesh.instanceColor ? (tintedInstances ??= instanceWash()) : (plainInstances ??= instanceWash());
       }
@@ -510,6 +521,8 @@ export class InkWorldRenderer implements WorldRenderer {
     if (gate) gate.closed = closed;
   }
 
+  setBattles(list:readonly BattleView[]) { this.wells?.setBattles(list); }
+
   setSealOpen(fortId: number) { this.rites?.open(fortId); }
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
@@ -533,7 +546,7 @@ export class InkWorldRenderer implements WorldRenderer {
       near.visible = bounds.distanceToPoint(camera.position) < (near.visible ? 58 : 52);
       far.visible = !near.visible;
     }
-    if (this.grove?.update(camera, dt, actors, simDt)) this.stems?.update(camera.position,camera.userData.overview);
+    if (this.grove?.update(camera, dt, actors, simDt, this.root.parent?.userData.pressed)) this.stems?.update(camera.position,camera.userData.overview);
     this.sight.update(camera,dt,actors);
     if (this.sun) {
       // Snap the shadow volume in light space so static edges do not swim while running.
@@ -555,6 +568,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.forestLoad = undefined;
     this.ready = Promise.resolve();
     this.root.removeFromParent();
+    this.wells?.dispose(); this.wells=undefined;
     this.bars?.dispose(); this.bars = undefined;
     this.finds?.dispose(); this.finds = undefined;
     this.patio?.off?.(); this.patio = undefined;

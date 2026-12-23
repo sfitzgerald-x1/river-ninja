@@ -1,0 +1,732 @@
+{
+  "required": {
+    "src/world/journey/palace/fullWalk.test.ts": [
+      "the palace, from the gate box to inside the Shogun’s doors > the way itself: nobody posted and every gate lifted, the real player walks it end to end",
+      "the palace, from the gate box to inside the Shogun’s doors > the pieces agree: 48 enemies, and every gate is still shut 2 s after the start",
+      "the palace, from the gate box to inside the Shogun’s doors > the first gate alone: he clears the gate box, the portcullis lifts, and he walks into the drill yard",
+      "the palace, from the gate box to inside the Shogun’s doors > G-D (the drill yard): the first squad's last member dies while he stands at the gate, and he waits there",
+      "the palace, from the gate box to inside the Shogun’s doors > G5, the drawbridge (the garden): the first squad's last member dies while he stands at the gate, and he waits there",
+      "the palace, from the gate box to inside the Shogun’s doors > the Shogun's doors (the forecourt): the first squad's last member dies while he stands at the gate, and he waits there",
+      "the palace, from the gate box to inside the Shogun’s doors > every opening the palace map gives these three courts has a place in the list",
+      "the palace, from the gate box to inside the Shogun’s doors > a side way out, the postern's threshold: he is not held there, and walking back into the court raises the whites with their full warning",
+      "the palace, from the gate box to inside the Shogun’s doors > a side way out, the terrace face's top: he is not held there, and walking back into the court raises the whites with their full warning",
+      "the palace, from the gate box to inside the Shogun’s doors > a side way out, the gorge stair's foot: he is not held there, and walking back into the court raises the whites with their full warning",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on the sanmon's passage",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's walk, west",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's rubble ramp",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's stair at x 6",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's walk, east",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's stair at x 50",
+      "the palace, from the gate box to inside the Shogun’s doors > KNOWN GAP, only once he comes down: the next squad rises: the last red of G-D (the drill yard) dies while he stands on W2's walk",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W2's rubble ramp",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W2's stair at x 52",
+      "the palace, from the gate box to inside the Shogun’s doors > KNOWN GAP, only once he comes down: the next squad rises: the last red of G-D (the drill yard) dies while he stands on W2's walk at its door",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on G-D's approach",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on G3's passage",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on W4's walk, east",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on W4's east flight",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on W4's west flight",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on W4's walk at its door",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on the drawbridge approach",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on the moat's floor",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on the moat's north flight",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the west gap",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on S4's top landing",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the east doorway",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the doors' approach",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the north-west corner",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the north-east corner",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the lee of the bell",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the lee of the west screen",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on just inside the east doorway",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the farthest place, the south-east plinth",
+      "the palace, from the gate box to inside the Shogun’s doors > the whole walk: each gate holds, lifts when its squads fall, second waves rise in turn, and a hurt player is healed at his doors",
+      "the palace, from the gate box to inside the Shogun’s doors > no trap: he dies before each gate past a shrine, resumes at that shrine with everyone he killed since alive again, and still finishes",
+      "the palace, from the gate box to inside the Shogun’s doors > no trap: a reload at SANMON (the save's kills and lifted gates) opens the way to the next gate and through it",
+      "the palace, from the gate box to inside the Shogun’s doors > no trap: a reload at GARDEN GATE (the save's kills and lifted gates) opens the way to the next gate and through it",
+      "the palace, from the gate box to inside the Shogun’s doors > no trap: a reload at TERRACE (the save's kills and lifted gates) opens the way to the next gate and through it",
+      "the palace, from the gate box to inside the Shogun’s doors > no trap: a reload at FORECOURT (the save's kills and lifted gates) opens the way to the next gate and through it",
+      "the palace, from the gate box to inside the Shogun’s doors > the unseen whites of the drill yard (502): nothing he does wakes, moves or hits them before they rise",
+      "the palace, from the gate box to inside the Shogun’s doors > the unseen whites of the garden (507): nothing he does wakes, moves or hits them before they rise",
+      "the palace, from the gate box to inside the Shogun’s doors > the unseen whites of the upper ward (517): nothing he does wakes, moves or hits them before they rise",
+      "the palace, from the gate box to inside the Shogun’s doors > from the gate box, every gate shut: no later court by the front route, 20 of 20",
+      "the palace, from the gate box to inside the Shogun’s doors > from the gate box, every gate shut: no later court by the east route, 20 of 20",
+      "the palace, from the gate box to inside the Shogun’s doors > from the gate box, every gate shut: no later court by the west route, 20 of 20",
+      "the palace, from the gate box to inside the Shogun’s doors > from the gate box, every gate shut: no later court by the w1Door route, 20 of 20",
+      "the palace, from the gate box to inside the Shogun’s doors > …and that check bites: without the wall across the east ward’s strip, the east route reaches the garden",
+      "the palace, from the gate box to inside the Shogun’s doors > the drill yard’s whites withdraw while he stands where they can’t reach him, come back as he comes down, and hold their gate all the while",
+      "the palace, from the gate box to inside the Shogun’s doors > the whites on W1 with him hold their gate",
+      "the palace, from the gate box to inside the Shogun’s doors > the whites down in the moat with him hold their gate",
+      "the palace, from the gate box to inside the Shogun’s doors > the last stairwell: from its floor, its flights and its middle landing nothing but the stair puts him on the top landing, and without the wall it does",
+      "the palace, from the gate box to inside the Shogun’s doors > the last stairwell: its waiting heavy is in sight from where its two reds are fought",
+      "the palace, from the gate box to inside the Shogun’s doors > the last stair’s squad forgets him within 15 s of his leaving over the stair, 20 of 20",
+      "the palace, from the gate box to inside the Shogun’s doors > the forecourt, pressed against the hall's wall at x -11.5, as the second red dies: the whites rise and stay out",
+      "the palace, from the gate box to inside the Shogun’s doors > the forecourt, pressed against the hall's wall at x 17, as the second red dies: the whites rise and stay out",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest: nobody notices him at SANMON, standing 10 s and wandering 3 m round it, 20 of 20",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest: nobody notices him at GARDEN GATE, standing 10 s and wandering 3 m round it, 20 of 20",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest: nobody notices him at TERRACE, standing 10 s and wandering 3 m round it, 20 of 20",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest: nobody notices him at FORECOURT, standing 10 s and wandering 3 m round it, 20 of 20",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: SANMON, back by a death",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: SANMON, back by a page reload",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: GARDEN GATE, back by a death",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: GARDEN GATE, back by a page reload",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: FORECOURT, back by a death",
+      "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: FORECOURT, back by a page reload",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G-SANMON (the gate box) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G-SANMON (the gate box) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G-D (the drill yard) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G-D (the drill yard) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G3 (the Arrow Walk) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G3 (the Arrow Walk) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G5, the drawbridge (the garden) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G5, the drawbridge (the garden) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G-H, the barricade (the hall) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G-H, the barricade (the hall) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G6 (the alleys) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G6 (the alleys) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep the Shogun's doors (the forecourt) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep the Shogun's doors (the forecourt) shut"
+    ],
+    "src/world/journey/palace/shogunFight.test.ts": [
+      "the Shogun on the palace level > from the basin to his fall: the doors shut behind the player, nobody joins, he breaks at 374 and falls at 420, the doors open",
+      "the Shogun on the palace level > from the basin to the player’s death: the doors open, the Shogun goes home whole, nobody joins",
+      "the Shogun on the palace level > wounded, with the player outside: no heal while he is engaged; he lets him go and is whole again, and only then do his doors heal",
+      "the Shogun on the palace level > from the stair with its squad after him, straight to the doors, 20 times: none of them in with him, none in the doors’ sweep, no red off its ground",
+      "the Shogun on the palace level > the risen heavy of the last stair leaves the forecourt’s five to their fight, unless it is within 14 m of his post; never more than five at once"
+    ],
+    "src/core/barredGates.shuts.test.ts": [
+      "a gate that shuts behind him > starts open; the way out starts shut; it shuts once he is well inside, with a swing that is not solid",
+      "a gate that shuts behind him > never with him outside, or dead: running back out as it swings opens it, and so does dying",
+      "members outside the court > one stuck outside for good is no trap: he walks in, and after the 30 s both lift, on the same step",
+      "the lift > both gates lift on the same step, a second after the last member falls, in either order, and stay open"
+    ],
+    "src/core/barredGates.test.ts": [
+      "barred gates: the rule > bars block from load, lift one full second after the last member falls, once, collision first",
+      "barred gates: the rule > counts only authored floor members: no other group, runtime actor, boss or escort; a vanished phantom still counts",
+      "barred gates and boss doors share one solid list > a boss door that closes and reopens leaves every bar in place",
+      "barred gates and boss doors share one solid list > a bar that lifts leaves the closed boss door alone",
+      "barred gates: resume > saved gates are open from construction and announce one restored snapshot; unknown ids are ignored",
+      "barred gates: resume > a load with the court already empty (an older save) opens it at once; an occupied court stays shut",
+      "never softlocked: a gate cannot stay shut with nobody reachable holding it > an enemy that stays outside the court with no way back in: let go after 30 s; one that walks home in time still holds it",
+      "never softlocked: a gate cannot stay shut with nobody reachable holding it > outside with no way back in, a hit or an attack keeps him in the fight, but for 90 s at most (an archer behind the wall)",
+      "never softlocked: a gate cannot stay shut with nobody reachable holding it > he leads the last one out and stays out: no lift behind him; he comes back without it: 30 s from there",
+      "never softlocked: a gate cannot stay shut with nobody reachable holding it > knocked out by his launcher while he stays inside: not within 10 s of the hit, and then the full 30 s",
+      "never softlocked: a gate cannot stay shut with nobody reachable holding it > a pit inside the footprint: standing on its floor, 8 m down, it holds the gate; 3 m beneath that floor it has fallen",
+      "never softlocked: a gate cannot stay shut with nobody reachable holding it > an enemy that falls through the world, or whose position breaks (NaN): after OUT_S, even just after a hit",
+      "never softlocked: a gate cannot stay shut with nobody reachable holding it > an enemy stuck in a wall stops counting after OUT_S, named in the console; brushing a wall never does",
+      "never softlocked: a gate cannot stay shut with nobody reachable holding it > an enemy on a ledge he cannot reach, inside the floor band",
+      "never softlocked: a gate cannot stay shut with nobody reachable holding it > an ambush whose members never rise: alerted at 90 s; in the open he can walk up and end it, and in a closed-off cell the gate opens 60 s later",
+      "never softlocked: a gate cannot stay shut with nobody reachable holding it > an enemy knocked into the air counts all the way; landing outside for good opens it",
+      "never softlocked: a gate cannot stay shut with nobody reachable holding it > an enemy removed from the sim (gone, or taken out on a resume)",
+      "never softlocked: a gate cannot stay shut with nobody reachable holding it > healing back and forth is not progress: a member he cannot reach still opens it",
+      "a gate with keepers who stand far apart > lifts one second after the last has fallen, in any order and however they died",
+      "with the real enemies > blade: a player hiding in the corner for three minutes gets no gate",
+      "with the real enemies > blade: knocked over the wall, or into a kill volume, it does not hold the gate",
+      "with the real enemies > bandit: a player hiding in the corner for three minutes gets no gate",
+      "with the real enemies > bandit: knocked over the wall, or into a kill volume, it does not hold the gate",
+      "with the real enemies > heavy: a player hiding in the corner for three minutes gets no gate",
+      "with the real enemies > heavy: knocked over the wall, or into a kill volume, it does not hold the gate",
+      "with the real enemies > archer: a player hiding in the corner for three minutes gets no gate",
+      "with the real enemies > archer: knocked over the wall, or into a kill volume, it does not hold the gate",
+      "with the real enemies > phantom: a player hiding in the corner for three minutes gets no gate",
+      "with the real enemies > phantom: knocked over the wall, or into a kill volume, it does not hold the gate",
+      "with the real enemies > a hidden phantom is woken by the alert and does not hand him the gate",
+      "with the real enemies > a hidden blade that never rises holds the gate until he finds and kills it",
+      "with the real enemies > a hidden bandit that never rises holds the gate until he finds and kills it",
+      "with the real enemies > blade: walks out through a lifted gate after the player",
+      "with the real enemies > bandit: walks out through a lifted gate after the player",
+      "with the real enemies > heavy: walks out through a lifted gate after the player"
+    ],
+    "src/core/gateNudge.test.ts": [
+      "door-line nudge (GateController, swing) > a player on the gate line with his centre inside is nudged inward only after GATE_NUDGE_HOLD_S",
+      "door-line nudge (GateController, swing) > the swing runs behind him once he is off the line: no nudge after, and the gate goes solid",
+      "door-line nudge (GateController, swing) > an enemy on the line still holds it: no nudge",
+      "door-line nudge (GateController, swing) > no nudge while his centre is outside the fort (his leash covers that)",
+      "door-line nudge (GateController, swing) > the hold counts the condition, not time since engage: a late re-entry waits the full hold again",
+      "door-line nudge (GateController, swing) > a fresh engagement starts with a fresh hold (the no-second-grace flag clears when the fort opens)",
+      "door-line nudge (GateController, swing) > a ward strip counts as the line too; its nudge carries him off the strip to the inside",
+      "door-line nudge (GateController, swing) > an axis that makes no progress in GATE_NUDGE_PROGRESS_S is abandoned for the next clear inward one; none left = no nudge",
+      "door-line nudge (GateController, swing) > never nudges without `swing` (tests and preview pages keep the legacy close)",
+      "door-line nudge (GateController, swing) > clearAlong: the distance off every overlapped box along an axis, plus 5 cm",
+      "door-line nudge (GateController, swing) > review: the active axis is re-checked every step (what he overlaps changes as he moves)",
+      "door-line nudge (GateController, swing) > review: minClear clears neighbouring boxes on the same axis too (clearLine)",
+      "door-line nudge (GateController, swing) > review: before GATE_HOLD_S, the hold does not count while the camera rig or another body near the doorway also holds the close",
+      "door-line nudge (GateController, swing) > review: a large sim.time jump neither satisfies the hold at once nor discards the active axis",
+      "door-line nudge (GateController, swing) > review r2: a corner leg may not cross a strip he is not on (the swept leg, not just its end)",
+      "door-line nudge (GateController, swing) > review r2: with a motor following each nudge at GATE_NUDGE_SPEED, a corner never oscillates: he leaves the line or the nudges stop",
+      "door-line nudge (GateController, swing) > review r3: a corner leg that would sweep through a thin strip (the 360-tick oscillation fixture) now leaves the line",
+      "door-line nudge (GateController, swing) > review r3: a nudge making exactly GATE_NUDGE_MIN_PROGRESS per window is never masked",
+      "door-line nudge (GateController, swing) > Lead's ruling: at a corner where no straight axis is left, the diagonal (the sum of the two strips' inward normals) is used",
+      "door-line nudge (GateController, swing) > review r4: stepping back onto the line DURING the swing is nudged at once (no second grace mid-swing)",
+      "door-line nudge (GateController, swing) > review r4: once nudged, the camera rig or a boss near the doorway no longer suppresses the nudge",
+      "door-line nudge (GateController, swing) > review r4: sweepHits is a true swept-AABB test (an enclosing rectangle would wrongly reject this diagonal)",
+      "door-line nudge (GateController, swing) > movement gap 1: walked back onto the line during the swing, the swing holds at its end (no abort) and seals the step he is clear",
+      "door-line nudge (GateController, swing) > movement gap 2: rolling across the line both ways — the first player-caused abort engages the rule; a swing he blocks ON the line holds at its end, and seals when he is back inside and clear",
+      "door-line nudge (GateController, swing) > Sol r5: the camera across the doorway at the swing end does not engage the rule (never seals across the camera before GATE_HOLD_S)",
+      "door-line nudge (GateController, swing) > Sol r5: centre OUTSIDE with the body still on the line at the swing end: the swing reopens (no held, passable shut door)",
+      "door-line nudge (GateController, swing) > movement battery: stepping on and off the line in spells shorter than the hold still fills it (the hold accumulates over the engagement)"
+    ],
+    "src/core/gates.test.ts": [
+      "GateController > closes BEHIND the player: waits for the doorway to clear, swings (not solid), then goes solid; opens on defeat / disengage",
+      "GateController > a body lingering near the doorway holds the swing only until GATE_HOLD_S; one IN the doorway always holds it",
+      "GateController > never starts the swing across the camera rig segment (until GATE_HOLD_S)",
+      "GateController > re-checks at the end of the swing: the camera swinging outside, or the player backing out, aborts it (never solid)",
+      "GateController > `closed` is true only while solid: bosses and phantoms that read just `closed` never see a passable gate as shut",
+      "GateController > legacy close (no swing option: tests and POCs): solid as soon as nobody overlaps the gate box",
+      "GateController > wards: solid exactly while the gate is solid (not during the swing), down on disengage and on defeat",
+      "GateController > wards never turn solid on a body: the swing waits while anyone is on the ward line (also mid-air), and the end of the swing re-checks",
+      "GateController > legacy close never raises wards with the player outside the courtyard",
+      "GateController > sealInside widens where the player counts as inside; without it the courtyard rules, as before",
+      "GateController > wards come up in the legacy close too, and a fort without wards reports none",
+      "GateController > ignores forts without a gate box",
+      "GateController > run arenas: the exit seal is solid from load and opens for good on that fort's bossDefeated only"
+    ],
+    "src/core/walkAreas.test.ts": [
+      "what is one area > stairs lead up to a landing that is too high for a jump",
+      "what is one area > a hop of 1.2 m, wherever the block lies on the grid",
+      "what is one area > a wall parts two rooms, thick or thin; a doorway in it joins them",
+      "what is one area > a drop of 5 m joins nothing: two areas; with a face to climb, one",
+      "what is one area > a round trunk that can be climbed joins the ground with its top",
+      "what is one area > two floors above each other are two areas",
+      "what was searched > boxes that overlap are one ground, boxes far apart are not, and between them nothing is known",
+      "symmetry > on a random field of blocks, joined one way is joined the other way, from whichever end the search starts"
+    ],
+    "src/game/bossCourt.test.ts": [
+      "back in a beaten boss’s arena > the Bandit King: no fight, no shut door, no health bar, and nobody of the boss’s men",
+      "back in a beaten boss’s arena > the Dragon Empress: no fight, no shut door, no health bar, and nobody of the boss’s men",
+      "back in a beaten boss’s arena > the Hollow Ronin: no fight, no shut door, no health bar, and nobody of the boss’s men"
+    ],
+    "src/game/bossPowersFights.test.ts": [
+      "the Bandit King falls in a real fight: berserk and full hearts on that step",
+      "the Dragon Empress falls in a real fight: fire and full hearts on that step",
+      "the Hollow Ronin falls in a real fight: phase and full hearts on that step",
+      "the King and the player fall in the same step: the power is his when he comes back, and the dead are not healed"
+    ],
+    "src/game/gateKeepers.test.ts": [
+      "the gatekeepers’ line and marks > nothing before he has reached the gate: near enough and in plain sight, or touching it",
+      "the gatekeepers’ line and marks > they stay while he goes back through the maze for the ones he skipped, vanish outside it, and return with him",
+      "the gatekeepers’ line and marks > counts up in the step one falls; says it is open for OPEN_S after the lift, then nothing",
+      "the gatekeepers’ line and marks > `only`: a keeper’s own men share his group but are neither counted nor marked, also after a reload and after a death",
+      "the gatekeepers’ line and marks > two gates of one court and group that wait for different people by `only` do not lift together",
+      "the gatekeepers’ line and marks > four in one yard, two of whom fall in the same step: the count goes up by two, and the gate lifts once",
+      "the gatekeepers’ line and marks > a mark stands over the head of the character as drawn",
+      "the gatekeepers’ line and marks > dead he sees nothing; back alive the line follows whoever stands then",
+      "a gate with keepers across a save > saved at any moment: the count, the marks and the gate are as they were then",
+      "a gate with keepers across a save > never open with a keeper alive: a save that calls the gate open, with one of them back on the map",
+      "a gate with keepers across a save > a gate this map does not have stays in the save",
+      "a court without keepers > nothing before he has reached the gate; then how many it still waits for, the others in the court never; the last one is marked",
+      "a court without keepers > the last one in hiding keeps his ambush for HIDDEN_S, then he is marked; at once when he shows himself; without a body never",
+      "a court without keepers > discovered, and he is outside the court: the line only while he sees the gate or touches it; a keepers’ gate keeps its own",
+      "a court without keepers > back from a death (`forget`): the same as after a load; the number holds for those in hiding as well",
+      "a court without keepers > never \"0 left\": not in the moment before the lift, nor when a gate is shut that has not counted yet",
+      "a court without keepers > one the gate gives up (gone from the court, with no way back) is not in the number either",
+      "a court without keepers > a reload: he still knows of the gate, and the number is right; its dead are not kept as fallen keepers",
+      "the mark over one who holds the gate from outside its court > none while the player is outside too; in the court at once; it stays with the line wherever he goes, until the man is back in the court",
+      "the mark over one who holds the gate from outside its court > he dies out there: the mark is gone, and the number goes down",
+      "the mark over one who holds the gate from outside its court > before the player has reached the gate there is none, and none begins",
+      "the mark over one who holds the gate from outside its court > one in hiding: never while others hold the gate too; as the last after HIDDEN_S with the player in the court, afresh each time he comes in; once marked he stays so",
+      "the mark over one who holds the gate from outside its court > without a body no mark, and no line for its sake",
+      "the mark over one who holds the gate from outside its court > another line that is due wins, that its gate is open and a boss’s seal included; then the first returns",
+      "the mark over one who holds the gate from outside its court > `forget`: no mark until it begins again",
+      "the mark over one who holds the gate from outside its court > a gate with keepers: exactly as before, and it calls nobody outside",
+      "the mark over one who holds the gate from outside its court > whom the gate calls outside: nobody before the first step, nor once it has lifted",
+      "a court whose way in shuts behind him (BarredGate.shutsBehind) > while it stands open it says nothing, before it or in it; it speaks once its bars are solid, and not when it opens to him again",
+      "a court whose way in shuts behind him (BarredGate.shutsBehind) > the wait for the last one in hiding starts when it shuts, not while it stands open",
+      "the seal of a boss who still stands > names him while the player stands at it; not from farther off, not through a wall, not dead, and it is not remembered",
+      "the seal of a boss who still stands > nothing once it is open or while a boss fights",
+      "the seal of a boss who still stands > the level’s seals: with each boss’s own name; none for a closed arena or a fort without one",
+      "never two at once: the nearest shut gate speaks",
+      "the palace’s own gates > a real white assassin, the last one of the forecourt and still in hiding: no mark for HIDDEN_S, then his (Sol)",
+      "the palace’s own gates > each says exactly how many it waits for: its members, and nobody from the galleries and wall tops"
+    ],
+    "src/game/mapEdition.test.ts": [
+      "Continue > keeps the shrine, powers, clock, score, deaths and bosses, and is on today’s edition",
+      "Continue > in the changed parts the enemies stand again, and a reused id removes nobody",
+      "Continue > the old kills stay counted and are not counted twice",
+      "Continue > a moved shrine is still his, where it stands now",
+      "Continue > a shrine that is gone, unsafe or past an unbeaten boss: the latest reached one without a fault, else the start",
+      "Continue > a retired shrine: the one the table names, though another reached one is nearer; an exit is carried like a shrine",
+      "two tabs and the store > the first tab’s answer moves the save on; the second tab’s answer changes nothing stored"
+    ],
+    "src/game/mapEditionPalace.test.ts": [
+      "a run of edition 1 continues in the palace > last shrine 18: he stands at it, no gate is open, the garrison lives",
+      "a run of edition 1 continues in the palace > last shrine 21: he stands at it, no gate is open, the garrison lives",
+      "a run of edition 2, some of the palace behind it, continues with the autumn woods > a dead palace guard stays dead, an open gate stays open; every ninja of the autumn woods stands"
+    ],
+    "src/game/resume.test.ts": [
+      "resume pose > a plain spot on flat ground validates; a spot in / beside a hazard, inside a solid or off the level does not",
+      "resume pose > a stored pose that fails falls back to the shrine position; a bad shrine is searched around; else as authored",
+      "resume pose > with no shrine reached (or no shrines at all) the resume point is the run spawn",
+      "resume pose > without a yaw the shrine faces the next main-path point",
+      "shrine reach > within 4 m, alive, grounded and out of a boss fight; each once; the latest is the resume point",
+      "shrine reach > never through a shut gate (a dynamic solid); the same step after it opens, it counts",
+      "shrine reach > boss fight: an engaged boss, or standing in the courtyard of a living boss",
+      "a resume drops every projectile in flight > nothing released before the death lands, hurts or updates after the resume",
+      "a resume drops every projectile in flight > a real shuriken in flight is CUT (dead to every holder of a reference), not just forgotten"
+    ],
+    "src/game/runSave.test.ts": [
+      "run save > round-trips: serialize then parse gives the same run; the writer stamps a monotonic rev",
+      "run save > rejects another level / seed, another version and corrupt data",
+      "run save > only the lock holder writes; a second tab plays unsaved, then resumes the latest save once the holder is gone",
+      "run save > a page whose boot read went stale before it got the lock does not overwrite the newer save",
+      "run save > Start fresh on the map-update card is for the save it showed, and no other > another tab saved 901 s and closed since: the new page deletes nothing and loads 901 s",
+      "run save > Start fresh on the map-update card is for the save it showed, and no other > it saves between the new page opening and getting the lock: nothing deleted, and the page is told to reload",
+      "run save > Start fresh on the map-update card is for the save it showed, and no other > nothing saved since: that save goes and the fresh run is kept; a plain ?newrun takes whatever is there",
+      "run save > read-only unless writing is proven safe > 1. the test write failed, though later writes would work: no card, no edition written, nothing cleared",
+      "run save > read-only unless writing is proven safe > 2. the slot could not be read, at startup or under the lock: never taken for an empty one",
+      "run save > read-only unless writing is proven safe > 3. a second unreadable record when the backup holds the first: both are kept, and nothing is written",
+      "run save > read-only unless writing is proven safe > any single read failing, each in turn: the newer save another tab wrote keeps every byte",
+      "run save > read-only unless writing is proven safe > one unreadable record is backed up, once, before the first write or clear; then the page saves as usual",
+      "run save > read-only unless writing is proven safe > healthy storage: the card may be shown, the writer saves, clears and wins, and no other key is left behind",
+      "run save > read-only unless writing is proven safe > a removal that fails is not reported as done",
+      "run save > killed spawn ids are filtered on restore; a beaten fort loses its whole group and its seal",
+      "run save > escort ids are not persisted while their boss is unbeaten; once beaten the group is dead for good",
+      "run save: level shape > a pose saved on the same shape is trusted; on another shape (or with no shape) it falls back to the shrine",
+      "run save: level shape > the shape round-trips through parse, and a save without one still loads (ids are stable across reshapes)"
+    ],
+    "src/game/sealLine.test.ts": [
+      "the line at a mini-boss’s seal, on the journey > wherever he can stand within 4.5 m of it, on its level or on the way up to it",
+      "the line at a mini-boss’s seal, on the journey > with everybody there: 4 s before it, the line is gone exactly while a boss is in his fight"
+    ],
+    "src/game/shrineBarriers.test.ts": [
+      "no shrine within 5 m of the far side of a barrier > a shut gate in a wall is one",
+      "activation zones lie on the shrine’s side of every barrier > wholly behind a wall, behind a shut gate, or a sliver of it past a wall: each is reported"
+    ],
+    "src/game/shrineResume.test.ts": [
+      "resume shrines, end to end (a level with a shrine: true checkpoint) > reach → death → resume at the shrine, facing its yaw; the clock never stops; one playerRespawn",
+      "resume shrines, end to end (a level with a shrine: true checkpoint) > reach → save → reload → resume at the shrine with the timer continuing from the saved time",
+      "resume shrines, end to end (a level with a shrine: true checkpoint) > after a resume at the shrine, a hazard return lands near the shrine, not back at the last plain checkpoint",
+      "a shrine heals him to full, once in a run > first visit: full, told once with what it gave; second visit: nothing",
+      "a shrine heals him to full, once in a run > after a death he is back at the shrine with full hearts, as ever, and it does not heal again",
+      "a shrine heals him to full, once in a run > after a reload, and with an older save that lists the shrine, it is used; another shrine still heals",
+      "a shrine heals him to full, once in a run > reached at full health: nothing to tell, and it is used",
+      "a shrine heals him to full, once in a run > reached in the step of a hit: he lives and is whole; or it kills him, and the shrine is not reached"
+    ],
+    "src/game/worldReset.test.ts": [
+      "a death takes the world back to the last save point, exactly as a reload does > an ordinary group killed since the shrine stands at its posts again; one killed before it stays dead",
+      "a death takes the world back to the last save point, exactly as a reload does > a wounded one who had chased him is back at his post, whole and unaware",
+      "a death takes the world back to the last save point, exactly as a reload does > one of three keepers down: all three hold the gate again, and he still knows of it",
+      "a death takes the world back to the last save point, exactly as a reload does > all three down and the gate open: it is shut, with all three alive",
+      "a death takes the world back to the last save point, exactly as a reload does > open when he reached the point, or all down a moment before the lift: open afterwards, and nobody of it back",
+      "a death takes the world back to the last save point, exactly as a reload does > a court cleared and its gate open, the next shrine not reached: shut, with the court full",
+      "a death takes the world back to the last save point, exactly as a reload does > the line at a court’s gate after a death: the right number from the first step, never \"0 left\"",
+      "a death takes the world back to the last save point, exactly as a reload does > a boss falls in the very step in which he comes back, and a gate’s lift is due in it: it lifts first, as for a reload (Sol)",
+      "a death takes the world back to the last save point, exactly as a reload does > a court’s last one, in hiding: after a death he has his ten seconds again, as after a reload; the gate stays known (Sol)",
+      "a death takes the world back to the last save point, exactly as a reload does > one who can see the save point notices him as soon after a death as after a reload",
+      "a death takes the world back to the last save point, exactly as a reload does > an ink cache used since is back; one used before is not",
+      "a death takes the world back to the last save point, exactly as a reload does > a sprung ambush, one of them dead: both lie hidden again, and it springs again",
+      "a death takes the world back to the last save point, exactly as a reload does > a throw that missed beside a guard a moment before the rewind wakes nobody after it",
+      "a death takes the world back to the last save point, exactly as a reload does > a stealth kill on one who came back heals him again; on one who is dead from before the shrine there is nobody to kill",
+      "a death takes the world back to the last save point, exactly as a reload does > before the first shrine: back to the start of the run",
+      "a death takes the world back to the last save point, exactly as a reload does > one who falls in the very step in which the shrine is reached stays dead",
+      "a death takes the world back to the last save point, exactly as a reload does > a shrine he had reached already saves nothing again",
+      "a death takes the world back to the last save point, exactly as a reload does > no gate shuts on his body: he fell in the open gateway, and is at the shrine before the next step",
+      "a death takes the world back to the last save point, exactly as a reload does > worldReset: once, between the old enemies and the new, before playerRespawn; also with nothing to put back",
+      "one who comes back fights as if he had never been there > blade",
+      "one who comes back fights as if he had never been there > archer",
+      "one who comes back fights as if he had never been there > bandit",
+      "one who comes back fights as if he had never been there > phantom",
+      "one who comes back fights as if he had never been there > heavy",
+      "one who comes back fights as if he had never been there > the Bandit King, unbeaten",
+      "one who comes back fights as if he had never been there > the Dragon Empress, unbeaten",
+      "one who comes back fights as if he had never been there > the Hollow Ronin, unbeaten",
+      "the real journey > everyone in it is rebuilt, and how long that takes",
+      "the real journey > a stealth kill, a death, the same stealth kill again: healed both times, and he counts once (the lead)"
+    ],
+    "src/mechanics/empress/ward.test.ts": [
+      "BOSS WARD: nothing of hers touches the ward line > the ward boxes sit 0.4 m outside her court box, floor to + 14 m, and close the whole perimeter",
+      "BOSS WARD: nothing of hers touches the ward line > seeded fight 0: per-tick identical with ten ward boxes added at engage",
+      "BOSS WARD: nothing of hers touches the ward line > seeded fight 1: per-tick identical with ten ward boxes added at engage",
+      "BOSS WARD: nothing of hers touches the ward line > seeded fight 2: per-tick identical with ten ward boxes added at engage",
+      "BOSS WARD: her fire is cut at the ward as at a wall > a ring centred by the court's south opening: its published reach toward the opening stops at the ward line (nothing burns past it)"
+    ],
+    "src/mechanics/phantom/doorline.test.ts": [
+      "the door line: a boss’s escorts never rest in his gate or ward footprint while his close is pending > the movement coder’s case: the player held ON the gate line 10 s (the gate cannot shut on him) — no escort rests on the line (≤ 0.3 s in all, a flight); then 0.8 m inside, the fort is solid within 4.0 s",
+      "the door line: a boss’s escorts never rest in his gate or ward footprint while his close is pending > the player in a wall-gap nook (in the footprint of the ward that fills the west wall’s gap) 10 s — no escort rests in a ward footprint; then 1 m inward, solid within 4.0 s",
+      "the door line: a boss’s escorts never rest in his gate or ward footprint while his close is pending > (#407) an escort waiting out the close on the east wall reappears INSIDE the court within 2 s of the seal, by an ordinary appear",
+      "the door line: a boss’s escorts never rest in his gate or ward footprint while his close is pending > (#407) a player CHASING every mark: no more than the ordinary appear rate; an escort waiting out the close on the east wall reappears INSIDE the court within 2 s of the seal, by an ordinary appear",
+      "#407 round 4: the return after waiting out the close > (P1) him on the south KICK DECK through the seal: no leap needed — it returns within 2 s by a marked appear inside the court, ≥ 4.5 m from him",
+      "#407 round 4: the return after waiting out the close > (P1) the return mark CHASED and the half-health beat fired while it is non-physical: it is withdrawn, never physical < 4.5 m from him",
+      "#407 round 4: the return after waiting out the close > (P2) an ABANDONED close (his leash-out): within 2 s it leaves the wait by the ordinary path (no longer gone / waiting)",
+      "#407 round 4: the return after waiting out the close > (Sol r5 P2) a return mark open when its SEAL ENDS (the Ronin reset just after it opened; he re-engages) is withdrawn at once and never goes physical while the new close is pending"
+    ],
+    "src/mechanics/phantom/walkgate.test.ts": [
+      "gate 2 and the whites up on the wall-walk > he is on W1’s deck, #3007 and #3008 alive: it stays shut for 60 s and lifts when they are dead (activation off)",
+      "gate 2 and the whites up on the wall-walk > he is on W1’s deck, #3007 and #3008 alive: it stays shut for 60 s and lifts when they are dead (activation on)"
+    ],
+    "src/mechanics/player/doorline.battery.test.ts": [
+      "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Ronin gate — roll back x20 [class measured: A 4 s / B 6 s / C leash 20 s / D 12 s]",
+      "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Ronin gate — charge attack spam [class measured: A 4 s / B 6 s / C leash 20 s / D 12 s]",
+      "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Ronin gate — rhythm wait 0.25 [class measured: A 4 s / B 6 s / C leash 20 s / D 12 s]",
+      "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Ronin gate — osc 1/6 [class measured: A 4 s / B 6 s / C leash 20 s / D 12 s]",
+      "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Ronin gate — osc 1.5/40 [class measured: A 4 s / B 6 s / C leash 20 s / D 12 s]",
+      "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Shogun door — roll back x20 [class measured: A 4 s / B 6 s / C leash 20 s / D 12 s]",
+      "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Shogun door — osc 1/10 [class measured: A 4 s / B 6 s / C leash 20 s / D 12 s]",
+      "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Empress lip — stand [class measured: A 4 s / B 6 s / C leash 20 s / D 12 s]",
+      "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Empress W wall: a hang, then the narrow ledge on the line [A: sealed within 4.0 s, no loop back]"
+    ],
+    "src/mechanics/player/doorline.test.ts": [
+      "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > a clean walk-in at fort 3 is never nudged and seals within N [main: the same]",
+      "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > a clean sprint-in at fort 3 is never nudged and seals within N [main: the same]",
+      "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > a clean walk-in at fort 2 is never nudged and seals within N [main: the same]",
+      "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > a clean sprint-in at fort 2 is never nudged and seals within N [main: the same]",
+      "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > a clean walk-in at fort 4 is never nudged and seals within N [main: the same]",
+      "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > a clean sprint-in at fort 4 is never nudged and seals within N [main: the same]",
+      "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > FOOTPRINT SWEEP — Ronin: every standing spot on the line with the centre inside is carried clear [main f9310cca: fails — no nudge exists, 0 carried]",
+      "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > FOOTPRINT SWEEP — Empress: every standing spot on the line with the centre inside is carried clear [main f9310cca: fails — no nudge exists, 0 carried]",
+      "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > FOOTPRINT SWEEP — Shogun: every standing spot on the line with the centre inside is carried clear [main f9310cca: fails — no nudge exists, 0 carried]",
+      "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > King: no gate, no wards — his exit seal is solid from the start, through his engagement, with no body in it [main: the same]"
+    ],
+    "src/mechanics/sorcerer/schedule.test.ts": [
+      "two bandits beside him wind up at least three quarters of the blows they do when he is silent, and a blow and a bolt never land together"
+    ],
+    "src/poc/world/kingSeal.movement.test.ts": [
+      "seed 1: the real player reaches the King's exit but cannot cross its closed seal"
+    ],
+    "src/poc/world/sealJumps.test.ts": [
+      "A3: the recorded seal-top long jumps (real motor, replayed) > seed 1, spot 0 (49.40, 134.00), jitter 7: lands neither on the line nor beyond it",
+      "A3: the recorded seal-top long jumps (real motor, replayed) > seed 1, spot 1 (49.40, 134.60), jitter 7: lands neither on the line nor beyond it"
+    ],
+    "src/world/ascent/arena2.test.ts": [
+      "ARENA 2 — the Empress's court, relative to her pad > HER SOUTH WALL LINE: today's gate at pad u 5 … 9; the journey's CENTRED at u 15 … 19 (x −22 … −18, the façade's centre) — the walls stop at the gatehouse posts' outer faces, the old opening is wall, her entry on the gate's axis",
+      "ARENA 2 — the ward and the gatehouse > today: the ring is closed, nothing of the arena stands in a slab, every slab under the ground and the channel's bed",
+      "ARENA 2 — the ward and the gatehouse > the journey: the ring is closed, nothing of the arena stands in a slab, every slab under the ground and the channel's bed",
+      "ARENA 2 — the ward and the gatehouse > the journey seed 1: 30 tries at each side, off the decks, and 30 from the old channel's line — all end inside",
+      "ARENA 2 — the ward and the gatehouse > the rule bites: the same tries with NO ward get out",
+      "ARENA 2 — the back gate is the only way on > seed 1: from behind the pavilion nobody walks or jumps into the passage to the seal; through her north opening, the OPEN seal leads onto leg 3's road"
+    ],
+    "src/world/ascent/arena3.test.ts": [
+      "wardsOf: the boss ward (Fort.wards) > closes the whole ring (corners included) except over the gate, which the gatehouse closes",
+      "entranceGatehouse > posts either side and a lintel from the door to the top: the shut door has no standable top under `top`",
+      "arena 3: the ward and the gatehouse > today: the ring is closed and nothing of the arena stands in a slab",
+      "arena 3: the ward and the gatehouse > the journey: the ring is closed and nothing of the arena stands in a slab",
+      "arena 3: the ward and the gatehouse > the journey seed 1: 30 tries at each side and off the decks — all end inside (gate + ward solid)",
+      "arena 3: the ward and the gatehouse > the rule bites: the same tries with NO ward get out"
+    ],
+    "src/world/ascent/arena4.test.ts": [
+      "arena 4: containment, doors shut > seed 1: the reach closure from the hall's floor reaches nothing outside the hall",
+      "arena 4: containment, doors shut > the REAL player, whole kit + Phase (two air steps): 30 tries at each wall stretch and the shut doors — never outside the hall",
+      "arena 4: containment, doors shut > the tries can fail: with the doors OPEN, runs at the doorway leave the hall"
+    ],
+    "src/world/ascent/arenaRecords.test.ts": [
+      "the arenas' records on the stretched journey (Sol on #481) > seed 1",
+      "the arenas' records on the stretched journey (Sol on #481) > seed 2",
+      "the arenas' records on the stretched journey (Sol on #481) > seed 3",
+      "the arenas' records on the stretched journey (Sol on #481) > NOTHING PASSES ON EMPTY AIR: each record mutated, the validator fails (seed 1)",
+      "the arenas' records on the stretched journey (Sol on #481) > THE WHOLE-MAP ORDER JUDGES ALL THREE SEALS (seed 1): nothing past one without passing it",
+      "the arenas' records on the stretched journey (Sol on #481) > THE WHOLE-MAP ORDER JUDGES ALL THREE SEALS (seed 2): nothing past one without passing it",
+      "the arenas' records on the stretched journey (Sol on #481) > THE WHOLE-MAP ORDER JUDGES ALL THREE SEALS (seed 3): nothing past one without passing it",
+      "the arenas' records on the stretched journey (Sol on #481) > a power counts only where he can have it: Phase takes him past the Ronin’s seal, and no stage before it grants Phase (seed 3)",
+      "the arenas' records on the stretched journey (Sol on #481) > a stage of the order that tests nothing is a failure (seed 1)"
+    ],
+    "src/world/ascent/ascent.order.test.ts": [
+      "the ascent (buildAscent) > THE WHOLE-MAP ORDER (containment re-review): the closure over the whole level, every seal closed, from the spawn / past seal 1 / past seal 2 reaches nothing past the next seal (seeds 1, 2, 3, 7, 42)"
+    ],
+    "src/world/ascent/empressSealBox.test.ts": [
+      "her seal box: every standable place inside it is her floor, a wall top or a plinth top > the journey, seed 1",
+      "her seal box: every standable place inside it is her floor, a wall top or a plinth top > the journey: her north-east corner has NO WEDGE (a body placed at the old wedge comes to rest on her floor, her walls down and up)"
+    ],
+    "src/world/ascent/gateLeaves.test.ts": [
+      "the arena gates' leaves > seed 1: two leaves per gate, shut = Fort.gate, the sweep on the arena side and clear",
+      "the arena gates' leaves > the rule bites: a leaf swinging out of the arena, a crate in a sweep, a gate box wider than its leaves, no closing time"
+    ],
+    "src/world/ascent/hallSealed.test.ts": [
+      "the Shogun's hall, doors shut > seed 1: the closure from its floor reaches nothing outside the hall",
+      "the Shogun's hall, doors shut > the rule bites: with the doors open the court outside is reached"
+    ],
+    "src/world/ascent/journeyA2.test.ts": [
+      "the journey, HEAD 1: the Empress's court live > seed 1: NO WAY ROUND HER COURT — before her fight (her court off limits: stepping in engages her; seals shut), the closure from her approach reaches nothing in the west strip north of her court, nothing past seal 2 and nothing on leg 3",
+      "the journey, HEAD 1: the Empress's court live > today: her `sealInside` is her fort's footprint (her walls' OUTER faces; the north at her bounds' edge) — contains her courtyard, overlaps no fire wall, each fire wall touching it; with the real controller a player in the band inside her west wall, or ON her west wall's top, after she engages gets her gate closed and her fire walls up",
+      "the journey, HEAD 1: the Empress's court live > the journey: her `sealInside` is her fort's footprint (her walls' OUTER faces; the north at her bounds' edge) — contains her courtyard, overlaps no fire wall, each fire wall touching it; with the real controller a player in the band inside her west wall, or ON her west wall's top, after she engages gets her gate closed and her fire walls up",
+      "the journey, HEAD 1: the Empress's court live > seed 1: NOT skipped, she still seals her court — a player who steps in engages her and her front gate goes solid"
+    ],
+    "src/world/ascent/journeyA3.test.ts": [
+      "the journey, HEAD 2: the Ronin's court live > seed 1: NOT skipped, he seals his court — a player who steps in engages him; his gate goes solid with his barrier",
+      "the journey, HEAD 2: the Ronin's court live > seed 1: NO NOOK AND NO WALL TOP DURING HIS FIGHT — each walled side one sheer ward face along the walls' inner line (the gatehouse excepted), and with his wards up the closure from his court reaches no wall top and no gap",
+      "the journey, HEAD 2: the Ronin's court live > seed 1: SEAL INSIDE — his `sealInside` is the walls' inner-face box: contains his courtyard, overlaps no ward, reaches each walled side's inner face; with the real controller a player in the 1.4 m band counts as inside and the gate and wards seal",
+      "the journey, HEAD 2: the Ronin's court live > seed 1: the closure — from his approach, door shut: nothing in his court; from inside, barrier up: nothing outside his fort; from leg 4's side, exit shut: nothing in his court"
+    ],
+    "src/world/ascent/journeyA4.test.ts": [
+      "the journey, HEAD 3: the Shogun's hall live — the run's end > seed 1: the debug starts — boss4 and arena4 at his live hall; skip=4 leaves it walkable (doors open, nobody in it); not skipped, stepping in engages him and his doors shut",
+      "the journey, HEAD 3: the Shogun's hall live — the run's end > seed 1: SEALED — doors shut: from his floor the closure reaches nothing outside his hall, from his forecourt nothing inside; the rule bites with the doors open"
+    ],
+    "src/world/ascent/orderState.test.ts": [
+      "the order check and the state of the seals > a way past seal 2 that goes back through the opened seal 1 and round the outside is found; closed half way there is none",
+      "the order check and the state of the seals > a way round that meets the road again only 46.5 m beyond the seal is found (Sol on #527): the first 40 m past it, all that was looked at, stay untouched",
+      "the order check and the state of the seals > a place beside the road behind a wall that runs along it is not on the way (Sol on #527); where the wall ends it is",
+      "the order check and the state of the seals > on foot his body is 0.70 m wide: a doorway of 0.60 m stops him (Sol on #527), one of 0.75 m lets him through wherever it stands on the grid"
+    ],
+    "src/world/ascent/shrineResume.test.ts": [
+      "resume shrines > today seed 1: the Fort shrine at the bridge's near end, facing it, armed by the deck only; every shrine passes the resume rule",
+      "resume shrines > today seed 2: the Fort shrine at the bridge's near end, facing it, armed by the deck only; every shrine passes the resume rule",
+      "resume shrines > today seed 3: the Fort shrine at the bridge's near end, facing it, armed by the deck only; every shrine passes the resume rule",
+      "resume shrines > today seed 7: the Fort shrine at the bridge's near end, facing it, armed by the deck only; every shrine passes the resume rule",
+      "resume shrines > today seed 42: the Fort shrine at the bridge's near end, facing it, armed by the deck only; every shrine passes the resume rule",
+      "resume shrines > the journey seed 1: the Fort shrine at the bridge's near end, facing it, armed by the deck only; every shrine passes the resume rule",
+      "resume shrines > the journey seed 2: the Fort shrine at the bridge's near end, facing it, armed by the deck only; every shrine passes the resume rule",
+      "resume shrines > the journey seed 3: the Fort shrine at the bridge's near end, facing it, armed by the deck only; every shrine passes the resume rule"
+    ],
+    "src/world/journey/bossExits.only.test.ts": [
+      "the exits: three checkpoints, nothing else > seed 1: every other field is identical, ids and order too"
+    ],
+    "src/world/journey/bossExits.test.ts": [
+      "the bosses' exits > seed 1: one after each mini-boss, sound, in route order; no other checkpoint, solid or enemy moves"
+    ],
+    "src/world/journey/gatePath.test.ts": [
+      "leg 3's path on the back gate's centre line > the composed leg, seed 1: the paving and its earth bed centred (± 0.1 m) at z 249.9 / 251.4 / 253 / 254.5, ≥ 0.9 m clear of each post",
+      "leg 3's path on the back gate's centre line > the finished level, seed 1: the paving and its earth bed centred (± 0.1 m) at z 249.9 / 251.4 / 253 / 254.5, ≥ 0.9 m clear of each post"
+    ],
+    "src/world/journey/gatesWood.test.ts": [
+      "the gates' wood, seed 1 > the real player's tries at the trunks nearest a gate, the rim and her court: no trunk holds him, and he stands on no solid out of his reach without the wood (the lead 1d)"
+    ],
+    "src/world/journey/palace/forecourtHop.test.ts": [
+      "(1) over the forecourt’s south wall in the middle of its fight > come by the slot gorge, every gate still shut and every court alive: he goes over, and in 30 s no gate opens or shuts and none of the five follows",
+      "(3) he dies down there > having taken the Garden gate shrine and not the Forecourt’s: the hop, the landing and the garden take no shrine he skipped, and his death puts him back at the Garden gate",
+      "(2) from W5’s deck into the hall, its gate shut and its fight not begun > gate 5 waits for exactly these two",
+      "(2) from W5’s deck into the hall, its gate shut and its fight not begun > by the north gallery, every gate shut: the heavy waits, rises at 6 m, and the gate opens when both are dead, whichever dies last; then he walks out",
+      "(2) from W5’s deck into the hall, its gate shut and its fight not begun > by the north gallery, the gates before it open: the heavy waits, rises at 6 m, and the gate opens when both are dead, whichever dies last; then he walks out",
+      "(2) from W5’s deck into the hall, its gate shut and its fight not begun > by the landing at W4’s door, every gate shut: the heavy waits, rises at 6 m, and the gate opens when both are dead, whichever dies last; then he walks out",
+      "(2) from W5’s deck into the hall, its gate shut and its fight not begun > by the landing at W4’s door, the gates before it open: the heavy waits, rises at 6 m, and the gate opens when both are dead, whichever dies last; then he walks out"
+    ],
+    "src/world/journey/palace/garrison.test.ts": [
+      "the palace fortress's garrison (seed 1) > the gates' floor groups stand inside the court that counts them; the gallery's and the pagoda's archers in none",
+      "the palace fortress's garrison (seed 1) > the waiting heavies: 3020 after the hall's red, 3030 on his landing; at their posts, in their own space, no red's post within 6 m of 3020",
+      "the palace fortress's garrison (seed 1) > the white assassins' groups: 502, 507, 514, 517 only; every member the same; armed by groups that exist; each leash within its court and clear of the forts; every member inside its leash",
+      "the palace fortress's garrison (seed 1) > the forecourt's five stand exactly where `FORECOURT.posts` puts them; whites only in courts",
+      "the palace fortress's garrison (seed 1) > the reserve: the upper ward's three blades and nobody else, all with one value, and no two of their posts near each other"
+    ],
+    "src/world/journey/palace/gate1Top.test.ts": [
+      "gate 1's top, seed 1 > let go on it anywhere, still and moving, with every air move he has: no foothold, no rest, unhurt; put back by the game only to where he last stood (`capDrops`)",
+      "gate 1's top, seed 1 > gate 1's top sheds to either side; what keeps the player off it is its height (80 m; highest standing place within 40 m 71.5 m)"
+    ],
+    "src/world/journey/palace/gateDeath.test.ts": [
+      "gate 2, the drill yard: he dies mid-fight and comes back at SANMON > with half the first squad dead: the whole court is back, and he wins it from the start",
+      "gate 2, the drill yard: he dies mid-fight and comes back at SANMON > with the whites out and one of them dead: the whole court is back, and he wins it from the start",
+      "gate 4, the garden: he dies mid-fight and comes back at GARDEN GATE > with half the first squad dead: the whole court is back, and he wins it from the start",
+      "gate 4, the garden: he dies mid-fight and comes back at GARDEN GATE > with the whites out and one of them dead: the whole court is back, and he wins it from the start",
+      "gate 6, the alleys: he dies mid-fight and comes back at TERRACE > with half the first squad dead: the whole court is back, and he wins it from the start",
+      "gate 8, the forecourt: he dies mid-fight and comes back at FORECOURT > with half the first squad dead: the whole court is back, and he wins it from the start",
+      "gate 8, the forecourt: he dies mid-fight and comes back at FORECOURT > with the whites out and one of them dead: the whole court is back, and he wins it from the start"
+    ],
+    "src/world/journey/palace/gateHold.test.ts": [
+      "no gate opens with its whites alive, wherever he stands and they follow > the gates that name whites: the drill yard, the garden, his court",
+      "no gate opens with its whites alive, wherever he stands and they follow > the reviewer's stand: on W1's top, both whites up there with him",
+      "no gate opens with its whites alive, wherever he stands and they follow > resting never opens one either: 270 s on the garden's bridge, beside the moat and down in it, and under the walks",
+      "no gate opens with its whites alive, wherever he stands and they follow > every walk, stair, bank and pit floor over a court has a way on foot to its floor, with every gate shut (so whoever is up or down there holds the gate)",
+      "no gate opens with its whites alive, wherever he stands and they follow > a member on a deck or in a doorway up to 3 m over the edge still holds its gate (120 s, nobody hits anybody)",
+      "no gate opens with its whites alive, wherever he stands and they follow > gate 8: 60 s on every kind of place over or under its floor",
+      "no gate opens with its whites alive, wherever he stands and they follow > gate 2: 60 s on every kind of place over or under its floor",
+      "no gate opens with its whites alive, wherever he stands and they follow > gate 4: 60 s on every kind of place over or under its floor"
+    ],
+    "src/world/journey/palace/gatePress.test.ts": [
+      "every barred gate holds the real player > the palace has its twelve",
+      "every barred gate holds the real player > gate 8: tries from both sides, none beyond it, none in it, none held",
+      "every barred gate holds the real player > gate 1: tries from both sides, none beyond it, none in it, none held",
+      "every barred gate holds the real player > gate 2: tries from both sides, none beyond it, none in it, none held",
+      "every barred gate holds the real player > gate 3: tries from both sides, none beyond it, none in it, none held",
+      "every barred gate holds the real player > gate 4: tries from both sides, none beyond it, none in it, none held",
+      "every barred gate holds the real player > gate 5: tries from both sides, none beyond it, none in it, none held",
+      "every barred gate holds the real player > gate 6: tries from both sides, none beyond it, none in it, none held",
+      "every barred gate holds the real player > gate 11: tries from both sides, none beyond it, none in it, none held",
+      "every barred gate holds the real player > gate 12: tries from both sides, none beyond it, none in it, none held",
+      "every barred gate holds the real player > gate 13: tries from both sides, none beyond it, none in it, none held",
+      "every barred gate holds the real player > gate 14: tries from both sides, none beyond it, none in it, none held",
+      "every barred gate holds the real player > gate 15: tries from both sides, none beyond it, none in it, none held",
+      "every barred gate holds the real player > the control: a bar 0.8 m narrower than its opening lets him through, at every gate and either edge"
+    ],
+    "src/world/journey/palace/gateProof.test.ts": [
+      "the palace gates and their garrison > seven main gates; no level fault",
+      "the palace gates and their garrison > none of the garrison is dropped at its own post in the first 35 s, and every gate is still shut",
+      "gate 8 > every member in turn, last one left and knocked out of the court alive, the player inside: he is back where the player can walk to him (when the gate calls it after 90 s at the latest), or he holds it from where he can walk back in (the other courts are empty here, so their gates are open), or it lifts after 30 s out there without a hit, 90 s at most",
+      "gate 8 > a member stranded on a ledge (pinned there): off the reachable floor in the band it is let go within the times; higher up it holds the gate until the watchdog, unless it fights",
+      "gate 1 > every member in turn, last one left and knocked out of the court alive, the player inside: he is back where the player can walk to him (when the gate calls it after 90 s at the latest), or he holds it from where he can walk back in (the other courts are empty here, so their gates are open), or it lifts after 30 s out there without a hit, 90 s at most",
+      "gate 1 > a member stranded on a ledge (pinned there): off the reachable floor in the band it is let go within the times; higher up it holds the gate until the watchdog, unless it fights",
+      "gate 2 > every member in turn, last one left and knocked out of the court alive, the player inside: he is back where the player can walk to him (when the gate calls it after 90 s at the latest), or he holds it from where he can walk back in (the other courts are empty here, so their gates are open), or it lifts after 30 s out there without a hit, 90 s at most",
+      "gate 2 > a member stranded on a ledge (pinned there): off the reachable floor in the band it is let go within the times; higher up it holds the gate until the watchdog, unless it fights",
+      "gate 3 > every member in turn, last one left and knocked out of the court alive, the player inside: he is back where the player can walk to him (when the gate calls it after 90 s at the latest), or he holds it from where he can walk back in (the other courts are empty here, so their gates are open), or it lifts after 30 s out there without a hit, 90 s at most",
+      "gate 3 > a member stranded on a ledge (pinned there): off the reachable floor in the band it is let go within the times; higher up it holds the gate until the watchdog, unless it fights",
+      "gate 4 > every member in turn, last one left and knocked out of the court alive, the player inside: he is back where the player can walk to him (when the gate calls it after 90 s at the latest), or he holds it from where he can walk back in (the other courts are empty here, so their gates are open), or it lifts after 30 s out there without a hit, 90 s at most",
+      "gate 4 > a member stranded on a ledge (pinned there): off the reachable floor in the band it is let go within the times; higher up it holds the gate until the watchdog, unless it fights",
+      "gate 5 > every member in turn, last one left and knocked out of the court alive, the player inside: he is back where the player can walk to him (when the gate calls it after 90 s at the latest), or he holds it from where he can walk back in (the other courts are empty here, so their gates are open), or it lifts after 30 s out there without a hit, 90 s at most",
+      "gate 5 > a member stranded on a ledge (pinned there): off the reachable floor in the band it is let go within the times; higher up it holds the gate until the watchdog, unless it fights",
+      "gate 6 > every member in turn, last one left and knocked out of the court alive, the player inside: he is back where the player can walk to him (when the gate calls it after 90 s at the latest), or he holds it from where he can walk back in (the other courts are empty here, so their gates are open), or it lifts after 30 s out there without a hit, 90 s at most",
+      "gate 6 > a member stranded on a ledge (pinned there): off the reachable floor in the band it is let go within the times; higher up it holds the gate until the watchdog, unless it fights"
+    ],
+    "src/world/journey/palace/gates.test.ts": [
+      "the barred gates (I-2) > the records: seven main gates and the five side doors, each fitted to its opening",
+      "the barred gates (I-2) > (1) shut means shut: no body fits in, over, under or beside a bar, and none is pushed through one",
+      "the barred gates (I-2) > (1b) and round it: with a gate shut, walking and dropping never leads from its approach to its far side",
+      "the barred gates (I-2) > (2) no trap: every approach, every shrine and every place he can stand leads to a court still to clear, crossing no bar",
+      "the barred gates (I-2) > (3) no bar overlaps a spawn post, and every group a gate names has its posts on the counted floor",
+      "the barred gates (I-2) > (6) another gate under a palace gate's number is an error that names both, never a gate left out; called twice, nothing more is placed",
+      "the barred gates (I-2) > (5) opened one at a time, the main way walks to each next gate",
+      "the barred gates (I-2) > (7) the hidden whites can always be made to rise after a respawn, every bar shut"
+    ],
+    "src/world/journey/palace/hallFirst.test.ts": [
+      "the audience hall before the lane > as the game ships the switch is off, and no piece of it stands",
+      "the audience hall before the lane > with it on every piece of the list stands exactly once, what goes is gone, every other solid is as it was, and the rules for slide-off tops hold",
+      "the audience hall before the lane > the ground in the way in is level with both floors, to a step",
+      "the audience hall before the lane > the gates: 5 closes the new way out and ends the hall's court, 14 is gone, every other bar is where it was",
+      "the audience hall before the lane > its two: the heavy reaches all of the floor from his post, his ground ends at the wall across it; the red looks across it and keeps to it; everybody else is as before",
+      "the audience hall before the lane > on foot, gates open: from the drill yard through the hall into the lane, and back, 20 of 20, without a jump",
+      "the audience hall before the lane > with gate 5's bar down he gets neither to the stair nor into the lane, through the hall or past it; without the wall across the hall the stair is open, without the wall across the lane the lane",
+      "the audience hall before the lane > for an enemy (`courtFloor`) the hall, the lane and the room before the stair are three floors with every bar down, and hall and lane are one with gate 5 lifted",
+      "the audience hall before the lane > seed 2: it is built there too, every piece once, gate 5 in the same door",
+      "the audience hall before the lane > seed 3: it is built there too, every piece once, gate 5 in the same door"
+    ],
+    "src/world/journey/palace/lowLanding.test.ts": [
+      "the low landing before gate 11, seed 1 > along the wall walk past the bowl, both ways, 20 of 20, gate shut and gate open, and he stays up on the deck",
+      "the low landing before gate 11, seed 1 > along the wall with his shoulder to it he goes down into the bowl and up again, both ways, gate shut and open, without a jump; pressed against the wall he stops at the shut door's jamb where he did with the old landing, and walks on once he turns off it",
+      "the low landing before gate 11, seed 1 > an enemy finds the ways on foot too (`courtFloor`, no step higher than a stair's): along the walk past the bowl, and with the gate open down to the landing",
+      "the low landing before gate 11, seed 1 > gate open: in from the court, up the stair, through the door and onto the walk, and out again, 20 of 20, without a jump",
+      "the low landing before gate 11, seed 1 > nobody is held in the doorway, on the treads or anywhere in the bowl, its sides included: set down there he stands within 2 s and walks out; the shut bar is never passed",
+      "the low landing before gate 11, seed 1 > the bar reaches the new sill, 68.9 to 73.5, jamb to jamb; before it nothing to stand on is higher than the landing",
+      "the low landing before gate 11, seed 1 > the rule, on paper: before the drill yard's south wall and outside its east wall nothing to stand on is higher than 69.0 (or it is a wall of 79 and more, or let off by name); with both changes off there is"
+    ],
+    "src/world/journey/palace/reach.test.ts": [
+      "what his highest jump opens in the palace > with each gate opened in turn he reaches what the design lets him, and no further"
+    ],
+    "src/world/journey/palace/twoGates.test.ts": [
+      "two gates of one court (palace, seed 1) > court of gates 1+11+12, its last member behind gate 1",
+      "two gates of one court (palace, seed 1) > court of gates 1+11+12, its last member behind gate 11",
+      "two gates of one court (palace, seed 1) > court of gates 1+11+12, its last member behind gate 12",
+      "two gates of one court (palace, seed 1) > court of gates 2+13, its last member behind gate 2",
+      "two gates of one court (palace, seed 1) > court of gates 2+13, its last member behind gate 13",
+      "two gates of one court (palace, seed 1) > court of gates 4+14, its last member behind gate 4",
+      "two gates of one court (palace, seed 1) > court of gates 4+14, its last member behind gate 14",
+      "two gates of one court (palace, seed 1) > court of gates 6+15, its last member behind gate 6",
+      "two gates of one court (palace, seed 1) > court of gates 6+15, its last member behind gate 15",
+      "the ways on foot between the palace’s courts, searched once at the load > with every bar down no court is open to another; with all lifted each is joined to the next; and how long the search takes"
+    ],
+    "src/poc/vfx/courts.test.ts": [
+      "her closing ring in her own court > every hit has a flame within half a metre: gates open",
+      "her closing ring in her own court > every hit has a flame within half a metre: gates shutting",
+      "her closing ring in her own court > every hit has a flame within half a metre: gates shut",
+      "her line in her own court > every hit has a flame within half a metre: beside and behind each piece, on the floor and in a jump, gates open, shutting and shut; and where it goes on burning",
+      "the Shogun's line in his own temple > every hit has a flame within half a metre: behind and beside each pillar, wall and brazier, on top of it, and in a jump; door open",
+      "the Shogun's line in his own temple > every hit has a flame within half a metre: behind and beside each pillar, wall and brazier, on top of it, and in a jump; door shutting",
+      "the Shogun's line in his own temple > every hit has a flame within half a metre: behind and beside each pillar, wall and brazier, on top of it, and in a jump; door shut",
+      "where their bolts come down > hers: whoever burns there has a flame within half a metre, beside every piece, gates open and shut",
+      "where their bolts come down > his three bolts (2.2 m): the same, beside and on every pillar, wall and brazier, door open and shut",
+      "where their bolts come down > his fan (1.2 m): the same, beside and on every pillar, wall and brazier, door open and shut"
+    ],
+    "src/poc/vfx/fireWall.test.ts": [
+      "her line and a wall that shuts while it warns > without the wall it burns on both sides of that place, from the frame it lights",
+      "her line and a wall that shuts while it warns > with it, every flame lies on the piece that burns, whole: none behind the wall, none reaching into it, on any frame",
+      "the Shogun's real line past low cover, the player right behind it > 0.55 m high it spares him while he stands, but not in a jump (courts.test.ts): so it burns behind it; to the ceiling it shelters, and nothing burns there",
+      "the Shogun's real line past low cover, the player right behind it > 0.45 m high it does not: he is hit, and it burns where he stands",
+      "her real ring, and cover that shuts while it warns > a panel 8 cm wide hides no fire: he is hit in clear sight beside it, and it burns there",
+      "her real ring, and cover that shuts while it warns > Sol on 47dadb39: a post 8 cm wide at 3.4 m, he at 5 m, a broad wall behind him at 6.25 m: he is hit, and it burns beside him",
+      "her real ring, and cover that shuts while it warns > a broad wall does: he is not hit, and nothing burns round him",
+      "her ring among posts and walls at random > wherever he is hit, flames burn within half a metre of him on that step (series 587)",
+      "her ring among posts and walls at random > wherever he is hit, flames burn within half a metre of him on that step (series 3)"
+    ],
+    "src/world/kingRock.test.ts": [
+      "the rock north of the Bandit King’s road > the one-stage level, built right after a journey, has neither the cut nor its faces",
+      "the rock north of the Bandit King’s road > seed 1: its front is gone, and nobody gets onto it or past the seal",
+      "the rock north of the Bandit King’s road > seed 2: its front is gone, and nobody gets onto it or past the seal",
+      "the rock north of the Bandit King’s road > seed 3: its front is gone, and nobody gets onto it or past the seal",
+      "the rock north of the Bandit King’s road > seed 1: the real player stays 3 m under it, and would get up if it were lower"
+    ]
+  },
+  "optional": {
+    "src/world/journey/palace/fullWalk.test.ts": {
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G-SANMON (the gate box) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G-D (the drill yard) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G3 (the Arrow Walk) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G5, the drawbridge (the garden) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G-H, the barricade (the hall) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G6 (the alleys) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past the Shogun's doors (the forecourt) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders."
+    },
+    "src/world/journey/palace/shogunFight.test.ts": {
+      "the Shogun on the palace level > decent, no powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests.",
+      "the Shogun on the palace level > decent, all three powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests.",
+      "the Shogun on the palace level > skilled, no powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests.",
+      "the Shogun on the palace level > skilled, all three powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests."
+    }
+  },
+  "longSearch": {
+    "src/world/journey/palace/fullWalk.test.ts": [
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G-SANMON (the gate box) while it is barred: jumps, climbs, wall runs and Phase included",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G-D (the drill yard) while it is barred: jumps, climbs, wall runs and Phase included",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G3 (the Arrow Walk) while it is barred: jumps, climbs, wall runs and Phase included",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G5, the drawbridge (the garden) while it is barred: jumps, climbs, wall runs and Phase included",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G-H, the barricade (the hall) while it is barred: jumps, climbs, wall runs and Phase included (its own court; the approved parkour goes round)",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G6 (the alleys) while it is barred: jumps, climbs, wall runs and Phase included (its own court; the approved parkour goes round)",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past the Shogun's doors (the forecourt) while it is barred: jumps, climbs, wall runs and Phase included"
+    ]
+  },
+  "nightlyDiagnostics": [
+    "src/world/journey/palace/shogunFight.test.ts"
+  ],
+  "sentinels": {
+    "movement": {
+      "src/mechanics/player/denseGrowth.test.ts": {
+        "required": [
+          "dense growth slows him > a sprint never starts in it: from a stand, the sprint keys give the run allowed at that depth, no more"
+        ]
+      },
+      "src/mechanics/player/doorline.battery.test.ts": {
+        "required": [
+          "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Empress lip — stand [class measured: A 4 s / B 6 s / C leash 20 s / D 12 s]",
+          "the door-line battery, journey seed 1 (outcomes A / B / C / D, measured) > Empress W wall: a hang, then the narrow ledge on the line [A: sealed within 4.0 s, no loop back]"
+        ]
+      },
+      "src/poc/world/sealJumps.test.ts": {
+        "required": [
+          "A3: the recorded seal-top long jumps (real motor, replayed) > seed 1, spot 0 (49.40, 134.00), jitter 7: lands neither on the line nor beyond it",
+          "A3: the recorded seal-top long jumps (real motor, replayed) > seed 1, spot 1 (49.40, 134.60), jitter 7: lands neither on the line nor beyond it"
+        ]
+      },
+      "src/world/ascent/arena4.test.ts": {
+        "required": [
+          "arena 4: containment, doors shut > the REAL player, whole kit + Phase (two air steps): 30 tries at each wall stretch and the shut doors — never outside the hall",
+          "arena 4: containment, doors shut > the tries can fail: with the doors OPEN, runs at the doorway leave the hall"
+        ]
+      },
+      "src/world/journey/palace/gatePress.test.ts": {
+        "required": [
+          "every barred gate holds the real player > gate 1: tries from both sides, none beyond it, none in it, none held",
+          "every barred gate holds the real player > the control: a bar 0.8 m narrower than its opening lets him through, at every gate and either edge"
+        ]
+      },
+      "src/mechanics/player/longJumpAudit.test.ts": {
+        "required": [
+          "the long-jump audit (journey seed 1 unless named) > (A) his hall with the door shut: nothing gets onto the roof or out, with or without Phase",
+          "the long-jump audit (journey seed 1 unless named) > (B) his sealed court (gate shut, wards up): nothing onto the gatehouse or out"
+        ]
+      },
+      "src/world/ascent/reachTable.test.ts": {
+        "required": [
+          "the reach table > WITHOUT Phase the closure reach is exactly the old one (legs 1–3 cannot move): the fixture never exceeds the shared table × the slack",
+          "the reach table > WITH Phase the closure reach is at least the shared Phase row and the fixture, × the slack where the shared row governs",
+          "the reach table > UNDER A ROOF HE CROUCHES (Sol's re-reads of #451): the real player sneaks under a roof 1.65 m over the ground on a flat floor, crouched; the closure has that floor and reaches it, and not past a wall to the roof or under a roof too low to crouch under"
+        ]
+      },
+      "src/poc/world/kingSeal.movement.test.ts": {
+        "required": [
+          "seed 1: the real player reaches the King's exit but cannot cross its closed seal"
+        ]
+      }
+    },
+    "world-geometry": {
+      "src/world/ascent/arenaRecords.test.ts": {
+        "required": [
+          "the arenas' records on the stretched journey (Sol on #481) > THE WHOLE-MAP ORDER JUDGES ALL THREE SEALS (seed 1): nothing past one without passing it"
+        ]
+      },
+      "src/world/journey/bossExits.test.ts": {
+        "required": [
+          "the bosses' exits > seed 1: one after each mini-boss, sound, in route order; no other checkpoint, solid or enemy moves"
+        ]
+      },
+      "src/world/journey/palace/gates.test.ts": {
+        "required": [
+          "the barred gates (I-2) > (1b) and round it: with a gate shut, walking and dropping never leads from its approach to its far side",
+          "the barred gates (I-2) > (2) no trap: every approach, every shrine and every place he can stand leads to a court still to clear, crossing no bar"
+        ]
+      }
+    }
+  }
+}

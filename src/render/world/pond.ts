@@ -125,7 +125,7 @@ export class Pond {
   forest(grove:Grove) {
     const p=new T.Vector3();
     const local=(m:T.Matrix4)=>this.bounds.distanceToPoint(p.setFromMatrixPosition(m))<24;
-    const visible=grove.stems.map(stem=>stem.silhouette).filter(local);
+    const visible=grove.stems.filter(stem=>stem.active).map(stem=>stem.silhouette).filter(local);
     const batch=(g:T.BufferGeometry,m:T.ShaderMaterial,transforms:T.Matrix4[])=>{
       const mesh=new T.InstancedMesh(g,m,transforms.length);
       transforms.forEach((t,i)=>mesh.setMatrixAt(i,t));

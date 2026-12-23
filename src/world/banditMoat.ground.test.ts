@@ -18,8 +18,10 @@ import { type Closure, CLOSURE_OPTS, reachClosure, type Rect } from './ascent/cl
 import { buildJourney } from './ascent/journey';
 import { MOAT_FRONTS } from './ascent/moatFronts';
 import { searched } from './ascent/reachPins.testkit';
-import { BANDIT_MOAT, BANDIT_MOAT_LAST, BANDIT_MOAT_ON, banditMoatTargets, hasBanditMoat } from './banditMoat';
+import { RELIEF_OF } from './ascent/build';
+import { BANDIT_MOAT, BANDIT_MOAT_FACES, BANDIT_MOAT_LAST, BANDIT_MOAT_ON, banditMoatTargets, hasBanditMoat } from './banditMoat';
 import { longForm } from './journey/mode';
+import { reliefFeatures, sheerFaces } from './relief';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
 const T = 3_600_000;
@@ -402,6 +404,24 @@ describe("the moat round the Bandit King's fort: the ground", () => {
         expect(got.fronts).toBe(2);
         expect(seen.n).toBe(note.n + 3);
         expect(note.bad).toEqual([]);
+      }, T);
+
+      // (`empressGround.test.ts` and others count every step over 70 degrees and 4 m on the whole map that no ground edit has declared)
+      it('G7 its rock is declared to the ground\'s validators', () => {
+        const { off, on } = made(seed);
+        const faces = (l: Level, without: readonly object[] = []) => {
+          const info = RELIEF_OF.get(l)!, all = info.declared;
+          info.declared = (all ?? []).filter((q) => !without.includes(q));
+          try {
+            return sheerFaces(l, reliefFeatures(info).inFeature).map((f) => `(${f.x}, ${f.z}) ${f.h.toFixed(1)} m`);
+          } finally {
+            info.declared = all;
+          }
+        };
+        const [now, bare, was] = [faces(on), faces(on, BANDIT_MOAT_FACES), faces(off)];
+        say('G7', seed, `undeclared faces ${now.length}, before the moat ${was.length}; without the moat's declaration ${bare.length}: ${bare.slice(0, 12).join(' ')}`);
+        expect((RELIEF_OF.get(on)!.declared ?? []).filter((q) => (BANDIT_MOAT_FACES as readonly object[]).includes(q)).length, 'declared by the moat').toBe(BANDIT_MOAT_FACES.length);
+        expect(now).toEqual(was);
       }, T);
 
       it("G6 the search does not get past the King's seal", () => {

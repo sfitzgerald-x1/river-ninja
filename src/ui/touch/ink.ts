@@ -2,7 +2,7 @@ import { abilityButtons, type Button } from './gestures';
 
 // Brush silhouettes on a broken ink seal. Unequal stroke weights keep the marks
 // legible even over fine branches, without filters or a per-frame canvas pass.
-const marks: Record<Button, string> = {
+const marks: Record<Button | 'drink', string> = {
   ability1: 'M12 11 Q17 19 25 21 L32 16 39 21 Q47 19 52 11 L48 28 54 26 49 41 43 38 41 48 32 54 23 48 21 38 15 41 10 26 16 28Z M17 27 Q20 38 30 34Z M47 27 Q44 38 34 34Z M25 40 L30 45 32 41 34 45 39 40 37 47 27 47Z',
   ability2: 'M34 7 C32 18 51 19 49 34 Q47 44 36 46 Q42 38 32 29 Q32 34 27 37 Q23 41 28 46 C14 43 11 31 19 21 L20 29 Q30 22 25 14 L31 18Z M41 9 L52 18 49 23Z',
   ability3: 'M8 32 Q20 16 35 19 L30 24 Q23 24 16 32 L21 37 17 41Z M56 32 Q44 48 29 45 L34 40 Q41 40 48 32 L43 27 47 23Z M12 51 L46 12 53 12 19 52Z',
@@ -11,13 +11,22 @@ const marks: Record<Button, string> = {
   dodge: 'M11 26 Q27 26 36 23 L29 17 Q41 19 52 28 L31 46 33 42 27 44 38 32 Q20 33 15 30 L30 29Z M10 38 Q21 34 30 35 L25 39 17 39 21 38Z',
   throw: 'M39 8 Q31 13 25 22 L26 25 Q14 23 8 25 Q13 33 22 39 L25 38 Q23 50 25 56 Q33 51 39 42 L38 39 Q50 41 56 39 Q51 31 42 25 L39 26 Q41 14 39 8Z M37 32 A5 5 0 1 0 27 32 A5 5 0 1 0 37 32',
   sneak: 'M10 23 Q33 41 54 22 L47 33 51 39 44 36 41 38 42 45 36 40 29 40 24 46 23 39 20 37 13 41 17 33Z',
+  drink: 'M32 8 Q40 17.5 40 22 A8 8 0 0 1 24 22 Q24 17.5 32 8Z',
   lock: 'M12 32 Q12 15 29 13 L26 17 Q20 19 17 28Z M35 12 Q51 14 52 30 L48 26 Q46 19 37 17Z M52 35 Q49 52 34 51 L38 47 Q45 44 48 37Z M29 52 Q13 51 12 35 L17 38 Q19 45 27 47Z M32 23 L39 32 32 41 25 32Z',
 };
 
 export const ring = `<path fill="currentColor" d="M41 4C18 -2 1 16 3 35S27 68 47 57Q59 50 60 37L61 41Q63 18 46 9L49 12Q58 19 57 32C57 48 44 58 30 57C12 56 4 39 9 24Q15 4 41 5Z"/>
   <path fill="currentColor" opacity=".8" d="M14 14Q35 -4 54 15Q42 4 25 10L28 8Z M4 47Q15 64 37 62Q13 66 4 47 M59 19L63 34 62 24Z"/>`;
 
-export function seal(action: Button, angle: number) {
+export function seal(action: Button | 'drink', angle: number) {
+  // The one seal with a word in it: a drop above, a nearly solid ground so both read over water and snow.
+  if (action === 'drink') return `<svg aria-hidden="true" viewBox="0 0 64 64">
+    <circle cx="32" cy="32" r="28" fill="currentColor" fill-opacity=".92" stroke="#fff9e8" stroke-opacity=".75" stroke-width="2.6"/>
+    <g transform="rotate(${angle} 32 32)">${ring}</g>
+    <path class="mark" fill="#cfeaf2" d="${marks.drink}"/>
+    <text x="32" y="45" text-anchor="middle" fill="#fff9e8" font-family="'Iowan Old Style', Georgia, serif" font-weight="bold" font-size="16">Drink</text>
+    <circle class="progress" cx="32" cy="32" r="29" transform="rotate(-90 32 32)" fill="none" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" stroke-width="5"/>
+  </svg>`;
   const ability = abilityButtons.some(b => action === b);
   return `<svg aria-hidden="true" viewBox="${ability ? '-3 -3 70 70' : '0 0 64 64'}">
     <circle cx="32" cy="32" r="28" fill="currentColor" fill-opacity=".72" stroke="#fff9e8" stroke-opacity=".75" stroke-width="2.6"/>

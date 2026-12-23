@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { Sorcerer } from './sorcerer';
 import { Guard } from './guard';
 import { TempleDraw } from './draw';
 import { PlayerAbilities } from './abilities';
@@ -295,6 +296,7 @@ export class Rig {
   private rotation = new T.Quaternion();
   readonly parts = {} as Record<Joint | 'handR' | 'handL' | 'footR' | 'footL', T.Object3D>;
   readonly matrices: T.Matrix4[];
+  readonly sorcerer?: Sorcerer;
   readonly wisp?: Wisp;
   private berserker?: BerserkerPose;
   private lieutenant?: LieutenantPose;
@@ -369,13 +371,14 @@ export class Rig {
       this.parts[name] = o;
       return o;
     };
+    if (variant === 'sorcerer') this.sorcerer = new Sorcerer();
     if (variant === 'dragonEmpress') this.silks = new Silks();
     if (variant === 'hollowRonin') this.ronin = new Ronin();
     const b = this.master;
     socket(
       'hood',
       'Head',
-      b ? 0.396 : variant === 'hollowRonin' ? 0.656 : 0.437,
+      b ? 0.396 : this.sorcerer ? 1 : variant === 'hollowRonin' ? 0.656 : 0.437,
       b ? -0.022 : 0.097,
       0.015,
     ).rotation.x = -0.155;
@@ -441,6 +444,10 @@ export class Rig {
       (a === 'windup' || a === 'attack' || a === 'recover' || a === 'shadowStep' || a === 'rush' ||
         (a === 'sweep' && v.height > 2))
     )
+      return 'Idle_Loop';
+    // Airborne impacts and falls turn about the belt. Keep both boots
+    // hanging until the landing instead of playing a grounded knockback.
+    if (this.sorcerer && (a === 'idle' || (!v.grounded && (a === 'hurt' || a === 'stagger' || a === 'dead'))))
       return 'Idle_Loop';
     if (strafing(v)) return 'Sword_Idle';
     if (this.silks && a !== 'dead') return 'Idle_Loop';
@@ -570,7 +577,9 @@ export class Rig {
       this.closing = this.ground?.approach(v, this.groundSampler) ?? -v.vel.y;
       this.landing += clamp(smoothstep(3, 8, this.closing) - this.landing, -limit, limit);
     } else this.flight = this.landing = 0;
-    if (this.fall?.active) seconds = this.fall.seconds;
+    const fallenMage = this.sorcerer?.fell && a === 'dead' && v.grounded;
+    if (fallenMage) seconds = Math.max(1.23, v.animTime);
+    else if (this.fall?.active) seconds = this.fall.seconds;
     else if (this.guard?.active) seconds = 0;
     else if (stroke(a) || a === 'finisher') seconds = 0.15;
     else if (this.executed) {
@@ -675,6 +684,7 @@ export class Rig {
     }
     // A delayed render may sample the action for the first time at impact.
     if (a === 'swipe' || a === 'airSwipe' || a === 'dropAttack') this.fade = Math.max(this.fade, Math.min(1, p / 0.16));
+    if (fallenMage) this.fade = 1; // never stand up into the opening of Death01 on impact
     if (this.fall?.active) this.fade = this.fall.weight;
     if (this.executed) {
       this.fade =
@@ -1444,8 +1454,7 @@ export class Rig {
       momentumCut ||
       a === 'berserk' ||
       (a === 'rush' && !this.wanderer) ||
-      a === 'levitate' ||
-      (a === 'cast' && !throwing(v)) ||
+      (!this.sorcerer && (a === 'levitate' || (a === 'cast' && !throwing(v)))) ||
       a === 'shadowStep'
     )
       (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale, this.templeCuts?.active, dt, time);
@@ -1538,6 +1547,9 @@ export class Rig {
     if (this.variant === 'bandit' && !this.fall?.active) this.fitCord();
     if (fitting) this.ground?.fit(v, this, this.groundSampler, this.bow, this.landing);
     else if (a !== 'launched') this.ground?.reset();
+    // GroundFit can refresh the skeleton and hide the old sword socket.
+    // Attach the open palm and the hem to the final, fitted pose.
+    this.sorcerer?.advance(this, v, this.contacts, dt);
     if (raider && fitting) raider.rest(v, this, dt);
     this.guard?.remember(v, this.scene, this.nodes, this.yaw);
   }

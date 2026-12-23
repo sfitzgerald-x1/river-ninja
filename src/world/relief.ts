@@ -17,8 +17,9 @@ import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout
 import { SPAWN_GATE } from './ascent/layout';
 import { LevelBuilder } from './builder';
 import { type TreeKind } from './forest';
-import { applyBanditMoat, BANDIT_MOAT_ON } from './banditMoat';
+import { applyBanditMoat, BANDIT_MOAT_FACES, BANDIT_MOAT_ON } from './banditMoat';
 import { applyBanditMoatWater } from './banditMoatWater';
+import { applyKingRock, KING_ROCK_FACES, KING_ROCK_ON } from './kingRock';
 import { buriedShare, createLandforms, deferLateTerrain, deferRockDrop, runLateTerrain, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
 import { fbm, valueNoise } from './noise';
 import type { LandformCtx, LandformHook, Site } from './sites';
@@ -4458,11 +4459,20 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       deferLateTerrain(b, (bb) => applyForestLoop(bb, info));
       // (and the Shogun's fortress ground, variant B r3.1 step 1 — late, after every scatter: see `applyFortressGround`)
       deferLateTerrain(b, (bb) => applyFortressGround(bb, info));
+      // (and the rock north of the Bandit King's road, cut back from his fort's parapet: see `kingRock.ts`)
+      // (on the journey only: the older one-stage level stays as it is)
+      deferLateTerrain(b, (bb) => {
+        const n = applyKingRock(bb, !!journeyOf(info.layout) && info.layout.stops.some((q) => q.boss === 'banditKing' && !!q.pad), clearEditedCells);
+        if (n) (info.declared ??= []).push(KING_ROCK_FACES); // (for the validators: every pass that shapes the ground has run)
+        return n;
+      });
       // (and the moat round the Bandit King's fort, where that fort stands: see `banditMoat.ts`; switched off: nothing)
       deferLateTerrain(b, (bb) => {
         // (on the journey only: the older one-stage level gets no stone fronts, and stays as it is)
-        applyBanditMoat(bb, !!journeyOf(info.layout) && info.layout.stops.some((q) => q.boss === 'banditKing' && !!q.pad), clearEditedCells);
+        const n = applyBanditMoat(bb, !!journeyOf(info.layout) && info.layout.stops.some((q) => q.boss === 'banditKing' && !!q.pad), clearEditedCells);
+        if (n) (info.declared ??= []).push(...BANDIT_MOAT_FACES); // (for the validators, as above)
         applyBanditMoatWater(bb);
+        return n;
       });
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
@@ -9475,7 +9485,7 @@ export const VALLEY_HEAD_ON = { on: true };
 export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
 /** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
  *  stands outside their cells must be identical. A new late edit adds its switch here. */
-export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, VALLEY_EDGES_ON, BANDIT_MOAT_ON];
+export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, VALLEY_EDGES_ON, KING_ROCK_ON, BANDIT_MOAT_ON];
 /** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
  *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
  *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay
@@ -11057,7 +11067,11 @@ export const LEG_BUDGET = {
   leg: { decor: 7500, canes: 3000, trees: 1500, solids: 1300, zones: 160 },
   /** a leg's own limit where it differs */
   legs: { 3: { solids: 1600 } } as Record<number, { solids?: number }>,
-  map: { decor: 30000, canes: 6000, solids: 3500, zones: 600 },
+  // (decor: 30,000 and zones: 600, were 22,000 and 500 — the captain, 2026-12-22, for the woods and mazes to come. Scenery protects
+  // LOAD TIME and memory, not frame time)
+  // (solids: 4,200, was 3,500 — Performance, 2026-12-22, with the palace and leg 3's far bank in. It protects loading, not frame time:
+  // crowding in one spot is what costs during play. Need more? Bring a load measurement)
+  map: { decor: 30000, canes: 6000, solids: 4200, zones: 600 },
   /**
    * How many pieces may stand within `r` metres of a path, a SAMPLED check (a point every 10 m or less along each path, `densestNearPaths`):
    * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The numbers are the densest place that was measured and passed (the
@@ -11065,7 +11079,9 @@ export const LEG_BUDGET = {
    */
   near: [
     { r: 60, decor: 4000 },
-    { r: 140, decor: 10000 },
+    // (10,250 until leg 3's fork lands, then 10,000 again — performance and the captain, 2026-12-22: the Empress's woods and the far bank meet at
+    // the thousand gates, and the fork's paths take about 300 pieces away there. The fork's own pull request puts it back)
+    { r: 140, decor: 10250 },
   ],
 } as const;
 

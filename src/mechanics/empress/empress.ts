@@ -736,6 +736,9 @@ export class EmpressActor implements BossActor {
   readonly patchSrc = new Map<number, string>();
   private ignite(ctx: SimContext, pos: Vec3, radius: number, src = 'patch'): number | null {
     if (this.silenced) return null;
+    // NO PATCH ON RAISED STONE (the user: a flame means it burns here; the Lead: light none). Low fire is measured from the
+    // TERRAIN (fire.ts hurtHeight), so on a top higher than that over the ground it could burn nobody.
+    if (pos.y - ctx.physics.terrainHeight(pos.x, pos.z) > EMPRESS_AI.hurtHeight + 1e-6) return null;
     let r = radius;
     for (let k = 0; k < 16 && r > 0.3; k++) {
       const f = forwardFromYaw((k * Math.PI) / 8);
@@ -3448,7 +3451,7 @@ export class EmpressActor implements BossActor {
       return false;
     }
     // ADMITTED: delivered now, before any damage it causes (a re-entrant silence / reset / death finds it settled)
-    this.litTell(ctx, e.tellId);
+    this.litTell(ctx, e.tellId, e.a, e.b);
     // 1 pip to anyone on it at this instant (not in water, not jumping over it); E10: a snapshot, and nothing more of it
     // once a delivery silences her (his death)
     for (const a of [...ctx.actors]) {
@@ -3723,7 +3726,7 @@ export class EmpressActor implements BossActor {
    * death or disengage, his death, a called-off meteor). A cancel on (or after) the ignition tick is legal when nothing
    * was delivered (the contract, #409). A second settlement of the same tell is a fault, counted (stats.tellsDouble).
    */
-  private litTell(ctx: SimContext, id: number | undefined): void {
+  private litTell(ctx: SimContext, id: number | undefined, a?: Vec3, b?: Vec3): void {
     if (id === undefined) return;
     if (!this.liveTells.delete(id)) {
       this.stats.tellsDouble++;
@@ -3734,7 +3737,8 @@ export class EmpressActor implements BossActor {
     this.litTells.add(id);
     this.tellLog.push({ id, how: 'lit' });
     // SOL #440 (3): the renderer lights it on THIS event (published with litEvent), never on its clock
-    ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: id });
+    // (a line says where it really burns: it may have been clipped again on this tick)
+    ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: id, ...(a && b ? { a: { ...a }, b: { ...b } } : null) });
   }
   private cancelTell(ctx: SimContext, id: number | undefined): void {
     if (id === undefined) return;
@@ -3989,6 +3993,8 @@ export class EmpressActor implements BossActor {
       ...(telegraph ? { telegraph } : {}),
       ...(telegraph && committed ? { telegraphCommitted: true } : {}),
       ...this.castView(),
+      // her opening holds every fire of hers back (openingActive): how long until it can hurt again, for VFX's embers
+      ...(this.openingActive(this.lastTime) ? { fireHeldFor: this.windowUntil - this.lastTime } : {}),
     };
   }
 

@@ -42,3 +42,19 @@ describe('Input: a held pause key is one press', () => {
     input.dispose();
   });
 });
+
+describe('Input: the stick between two steps', () => {
+  it('a push that begins and ends there is told once as `moved`, and moves nobody; a held one is told in every step', () => {
+    g.window = fakeWindow().w;
+    const input = new Input(), told = () => { const { move, moved } = input.sample(); return [move.x, move.y, moved]; };
+    expect(told()).toEqual([0, 0, false]);
+    input.setVirtual({}, { x: 0.4, y: 0 });
+    input.setVirtual({}, { x: 0, y: 0 });
+    expect([told(), told()]).toEqual([[0, 0, true], [0, 0, false]]);
+    input.setVirtual({}, { x: 0, y: 1 });
+    expect([told(), told()]).toEqual([[0, 1, true], [0, 1, true]]);
+    input.setVirtual({}, { x: 0, y: 0 });
+    expect([told(), told()], 'let go').toEqual([[0, 0, false], [0, 0, false]]);
+    input.dispose();
+  });
+});
