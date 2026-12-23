@@ -1,0 +1,83 @@
+import * as T from 'three';
+import type { Level } from '../../core/contract';
+import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
+import { courtStands, MAINS } from '../../world/journey/palace/templeCourt';
+import { palaceLift } from '../../world/journey/palace/graph';
+
+/** One static field shared by both ink washes, the grove, contacts and VFX.
+ * R summer, G autumn, B spring, A winter. UV grows with world X and Z. */
+export interface GardenSeasons { texture: T.DataTexture; bounds: T.Vector4 }
+
+// Inside faces of the temple garden walls. The wall itself stays in winter;
+// clamping to the outer row gives the old altitude rule everywhere outside.
+const {x0:left,x1:right,z0:near,z1:far}=GARDEN_PLAN.bounds;
+const step=.5;
+const width=1+(right-left)/step, height=1+(far-near)/step;
+const smooth=T.MathUtils.smoothstep;
+
+/** The old island is gone, but the mountain silhouette and cliff wash
+ * behind the temple still use its summit as a reference point. */
+export function gardenRidge(level:Level) {
+  const p=MAINS.cherry.pos;
+  return {x:p.x,y:p.y+palaceLift(level),z:p.z};
+}
+
+export function gardenSeasons(level:Level):GardenSeasons|undefined {
+  if(!courtStands(level)) return;
+  const {summer,autumn,spring,winter,blend}=GARDEN_PLAN.seasons;
+  const half=blend/2;
+  const data=new Uint8Array(width*height*4);
+  for(let j=0;j<height;j++) for(let i=0;i<width;i++) {
+    const x=left+i*step,z=near+j*step;
+    const rim=smooth(Math.min(x-left,right-x,z-near,far-z),0,1.25);
+    // Let the two walks meander past the pagoda and along the east bank of
+    // the frozen lake. A ten-metre blend avoids a cross through the duel.
+    const bend=smooth(z,summer[1],winter[1]);
+    const bank=T.MathUtils.lerp((summer[0]+autumn[0])/2,(spring[0]+winter[0])/2+4,bend)+1.5*Math.sin((z-851)*.15);
+    const east=smooth(x,bank-half,bank+half);
+    const walk=T.MathUtils.lerp((autumn[1]+winter[1])/2-2,(summer[1]+spring[1])/2+2,east)+1.4*Math.sin(x*.18);
+    const north=smooth(z,walk-half,walk+half);
+    const k=4*(i+j*width);
+    // Quantize cumulative weights so that the four bytes sum to exactly 255.
+    const south=Math.round(255*rim*(1-north));
+    data[k]=Math.round(south*east);
+    data[k+1]=south-data[k];
+    data[k+2]=Math.round(255*rim*(1-north+east*north))-south;
+    data[k+3]=255-south-data[k+2];
+  }
+  const texture=new T.DataTexture(data,width,height,T.RGBAFormat);
+  texture.name='Temple garden seasons';
+  texture.minFilter=texture.magFilter=T.LinearFilter;
+  texture.needsUpdate=true;
+  return {texture,bounds:new T.Vector4(left-step/2,near-step/2,1/(width*step),1/(height*step))};
+}
+
+export function insideGarden(x:number,z:number,pad=0) {
+  return x>left+pad && z>near+pad && x<right-pad && z<far-pad;
+}
+
+/** Match the GPU's bilinear filter at ground contacts, without allocations. */
+export function gardenWeight(field:GardenSeasons|undefined,x:number,z:number,channel:0|1|2|3) {
+  if(!field || !insideGarden(x,z)) return channel===3?1:0;
+  const u=(x-left)/step,v=(z-near)/step,i=Math.floor(u),j=Math.floor(v);
+  const b=field.texture.image.data!,k=(i+j*width)*4+channel,t=k+width*4;
+  const lo=b[k]+(u-i)*(b[k+4]-b[k]),hi=b[t]+(u-i)*(b[t+4]-b[t]);
+  return (lo+(v-j)*(hi-lo))/255;
+}
+
+export function bindGarden(material:T.ShaderMaterial,field?:GardenSeasons) {
+  if(!field) return;
+  material.defines.GARDEN_SEASONS=1;
+  material.uniforms.gardenMap={value:field.texture};
+  material.uniforms.gardenBounds={value:field.bounds};
+}
+
+export const gardenGLSL=`
+  uniform sampler2D gardenMap;
+  uniform vec4 gardenBounds;
+  vec4 gardenAt(vec2 xz) {
+    vec2 uv=(xz-gardenBounds.xy)*gardenBounds.zw;
+    if(any(lessThan(uv,vec2(0.))) || any(greaterThan(uv,vec2(1.)))) return vec4(0.,0.,0.,1.);
+    return texture2D(gardenMap,uv);
+  }
+`;

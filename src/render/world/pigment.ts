@@ -8,6 +8,7 @@ import { capContact, crestWash, feeds, receives } from './falls';
 import { caneCurve } from './bamboo';
 import { TRUNK_COLUMN_HEIGHT } from '../../world/trunks';
 import { snowBand, snowGLSL } from './snow';
+import { gardenGLSL } from './gardenSeasons';
 import { iceWash } from './ice';
 import { hallWash } from './courtFloor';
 import { inkUniforms, inkWash } from '../ink/material';
@@ -295,6 +296,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       ${shadowFragment}
       ${inkWash}
       ${hallWash}
+      #ifdef GARDEN_SEASONS
+        ${gardenGLSL}
+      #endif
       #ifdef FROST
         ${snowGLSL}
         #ifdef WELDED
@@ -445,6 +449,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           // The camera translation is constant across a primitive.
           vec3 N=normalize(cross(dFdx(n),dFdy(n)));
         #endif
+        #ifdef GARDEN_SEASONS
+          vec4 season=gardenAt(p.xz);
+        #endif
         float slope=1.-smoothstep(.54,.91,N.y);
         vec2 f=texture2D(field,p.xz*.104).rg;
         #ifdef TERRAIN
@@ -570,6 +577,20 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           loam=mix(loam,vec3(.89,.265,.041),flecks*leaf*.85);
           loam=mix(loam,vec3(.79,.421,.339),flecks*grove.b*.75);
           col=mix(col,loam,.77*apron);
+          #ifdef GARDEN_SEASONS
+            // Let paving, shadow, contact ink and frost all land over the
+            // seasonal soil, retaining the fine tooth of the existing wash.
+            if(season.a<1.) {
+              float clump=smoothstep(-.12,.2,stain+.65*grain+.36*pool);
+              float moss=smoothstep(.26,.68,clump+.37*(dry.g-dry.b)+.76*marks);
+              vec3 turf=season.r*mix(vec3(.139,.223,.052),vec3(.044,.106,.047),moss)
+                       +season.g*mix(vec3(.55,.234,.048),vec3(.214,.092,.038),moss)
+                       +season.b*mix(vec3(.39,.525,.165),vec3(.169,.298,.117),moss);
+              turf*=.68+.52*dry.r+.43*grain+.27*pool-.36*marks;
+              turf+=flecks*(season.r*vec3(.084,.079,.011)+season.g*vec3(.34,.094,.008)+season.b*vec3(.57,.25,.35));
+              col+=.94*(1.-slope)*(1.-road)*(turf-(1.-season.a)*col);
+            }
+          #endif
           #ifdef WALKING_PATHS
             // A broad, lighter centre and two broken foot tracks. Perturb
             // pressure, not the lookup coordinates: keep mips stable when
@@ -1193,6 +1214,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           // Reserve paper in broken islands first. Keep normal, grain and
           // altitude independent: neither wind nor ink can snow below the line.
           float snow=snowAt(p.y);
+          #ifdef GARDEN_SEASONS
+            snow*=season.a;
+            paperInk*=vec3(1.)+season.r*vec3(.13,.036,-.074)+season.g*vec3(.092,.016,-.044)+season.b*vec3(.036,.018,.034);
+          #endif
           #ifdef SHOGUN_HALL
             if (sheltered(p)) snow=0.;
           #endif
@@ -1260,7 +1285,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             vec2 garden=p.xz-winterCherry.xy;
             float span=max(abs(garden.x),abs(garden.y));
             float wall=(1.-smoothstep(.25,.42,plane.y))*(1.-smoothstep(54.,66.,span));
-            if(winterCherry.z>0. && wall>0.) {
+            if(winterCherry.z!=0. && wall>0.) {
               float along=abs(plane.x)>abs(plane.z)?garden.y:garden.x;
               // Stagger the courses and break up the joints with chipped corners.
               float bed=(p.y-islandY.x)*.88+.18*pool+.08*grain;
@@ -1286,7 +1311,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               // grain and depth: no detached snow surface over the cliff.
               float rise=p.y-islandY.x;
               float across=abs(garden.x-12.);
-              if(winterCherry.z>0. && garden.y>80. && rise>4. && across<53.) {
+              if(winterCherry.z!=0. && garden.y>80. && rise>4. && across<53.) {
                 // The dry side of the ice attribute measures the drop from
                 // each peak, saddle and buttress, not a constant snow line.
                 float drop=freeze.y*63.75;
