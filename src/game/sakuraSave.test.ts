@@ -70,6 +70,17 @@ describe('a run saved before the sakura maze', () => {
     expect(r.at).toBe(exit!.id);
   }, 300_000);
 
+  // (he beat the King, came to the exit, walked back and saved at the old Fort shrine: the exit is among the reached, and so it used to be passed over: Sol)
+  it.each([['asked, he goes on', true], ['without a card', false]] as const)('saved there after the King’s fall, the exit reached before (%s): at the exit too', (_, card) => {
+    const exit = resumePointsOf(build(true)).find((c) => c.bossExit === 1)!;
+    const won = { beaten: [{ fortId: 1, boss: 'banditKing' }] as RunSave['beaten'], bosses: 1 };
+    const r = load(save({ ...won, shrines: [to, was, exit.id] }), card);
+    console.log(`OLD SAVE, the King beaten and his exit reached, ${card ? 'carried over' : 'without a card'}: at ${r.at}`);
+    expect(r.at).toBe(exit.id);
+    // CONTROL: the same list with the King alive leads before the maze
+    expect(load(save({ shrines: [to, was, exit.id] }), card).at).toBe(to);
+  }, 600_000);
+
   it('saved with one keeper alive: the gate stays shut, whoever it is and whatever the save says of it', () => {
     const shape = levelShape(build(true));
     for (const alive of KEEPERS) {

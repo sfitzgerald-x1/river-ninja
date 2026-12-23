@@ -666,8 +666,9 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // THE DEN's PLACE in the Empress's woods (den.ts: the great maple and the well in the glade), after even that: no id built before it moves. It keeps off every trunk
   // laid out before it, the far bank's too
   if (DEN_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyDen(ctx, [gatesWood, empressWoods, ...(P.out.late ?? []).map((a) => a.structures)].flatMap((q) => q.solids)), ninja: 0, group: 0 }];
-  // THE SAKURA MAZE (leg 1's: the user's "sakura tree maze that then switches back to the bandit arena"), LAST of all: no id
-  // moves; its last step is `finishSakuraMaze` (sakuraMaze.ts)
+  // THE SAKURA MAZE (leg 1's: the user's "sakura tree maze that then switches back to the bandit arena"), LAST of all: what
+  // stands before it keeps its number; what the build adds after the legs gets another one, with the same shape (601 solids on ground 1; no save names
+  // a solid). Its last step is `finishSakuraMaze` (sakuraMaze.ts)
   if (SAKURA_MAZE_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeySakuraMaze(ctx), ninja: SAKURA_MAZE.camps.lieutenant.ids[0], group: SAKURA_MAZE.camps.lieutenant.group }];
   // every forest ambush (F1–F3 here; F4 / F5 in the loop's structure) pursues along it
   for (const sq of [...P.out.squads, ...(P.out.late ?? []).flatMap((a) => a.structures.squads)])

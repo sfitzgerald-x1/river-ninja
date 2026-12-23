@@ -110,6 +110,12 @@ export function resumeAt(
     const own = retiredTo(level, save.shrine);
     if (own === null) return null;
     at = good(own) ? own : ([...save.shrines].reverse().map((id) => retiredTo(level, id)).find(good) ?? null);
+    // (A RETIRED POINT THAT LEADS BACK to an ordinary one: who has beaten a boss beyond it does not walk that way a second time. The first exit he has earned past it,
+    //  though he has reached it already: he had come back to the old point from there. Sol, on the Fort shrine and the sakura maze)
+    if (at !== null && at === own && own !== save.shrine) {
+      const i = points.findIndex((c) => c.id === own);
+      if (points[i].bossExit === undefined) at = points.find((c, k) => k > i && c.bossExit !== undefined && save.shrines.includes(c.id) && good(c.id))?.id ?? at;
+    }
   }
   const from = points.findIndex((c) => c.id === at);
   return points.filter((c, i) => i > from && c.bossExit !== undefined && !save.shrines.includes(c.id) && good(c.id)).pop()?.id ?? at;
