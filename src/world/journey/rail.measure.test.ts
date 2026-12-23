@@ -33,7 +33,7 @@ it('measure: slantwise at the footbridge, by the Lead’s definitions', () => {
         const p = createPlayer({ spawn: { x: pts[0][0], y: sim.physics.groundHeight(pts[0][0], pts[0][1]).y, z: pts[0][1] }, yaw: Math.atan2(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]), autoRespawn: false });
         sim.add(p);
         const wait = rng.int(2, 14); // (his reaction to the rail, in steps)
-        let [i, first, side, wet, isHeld] = [1, -1, 0, false, false];
+        let [i, first, side, wet, isHeld, round] = [1, -1, 0, false, false, false];
         let done = -1;
         const past: { x: number; z: number; g: boolean; w: boolean }[] = [];
         for (let t = 0; t < 60 * 14; t++) {
@@ -45,7 +45,7 @@ it('measure: slantwise at the footbridge, by the Lead’s definitions', () => {
           if (first < 0 && touch) { first = t; side = Math.abs(dz) < R.v ? 1 : -1; } // (1: from the deck, -1: from outside)
           const onDeck = g && q.x > B.x0 && q.x < B.x1 && Math.abs(dz) < R.v - R.r && q.y > 50.9;
           // from outside: standing on the deck or past the bridge; from the deck: off its far end, or over the rail
-          if (first >= 0 && done < 0 && (q.x < B.x0 - 0.3 || (side < 0 ? onDeck : Math.abs(dz) > R.v + R.r + 0.3))) done = t;
+          if (first >= 0 && done < 0 && (q.x < B.x0 - 0.3 || (side < 0 || aim.name === 'the deck' ? onDeck : Math.abs(dz) > R.v + R.r + 0.3))) done = t;
           // held: 2 s within 0.75 m, off his feet all the while, or ground and air changing four times and more
           past.push({ x: q.x, z: q.z, g, w: inWater });
           if (past.length > TWO_S) past.shift();
@@ -61,7 +61,11 @@ it('measure: slantwise at the footbridge, by the Lead’s definitions', () => {
             if (way === 'jumps') press = touch && g && (t - first - wait) % 20 === 0;
             // round the end: from outside to the mouth, from the deck along its middle
             else if (side > 0) [tx, tz] = [B.x0 - 1, B.z];
-            else [tx, tz] = q.x < B.x1 + 0.6 && Math.abs(dz) > 1 ? [B.x1 + 1.2, q.z] : [B.x1 - 3, B.z];
+            // (first out past the rail's end, then in: once past it he does not turn back)
+            else {
+              round ||= q.x > B.x1 + 0.6 || Math.abs(dz) < 1;
+              [tx, tz] = !round ? [B.x1 + 1.4, q.z] : Math.abs(dz) > 1 && q.x < B.x1 + 1.6 && q.x > B.x1 ? [B.x1 + 0.7, B.z] : [B.x1 - 3, B.z];
+            }
           }
           const down: Action[] = ['forward', 'sprint'];
           if (press || (!g && p.vel.y > 0)) down.push('jump');
