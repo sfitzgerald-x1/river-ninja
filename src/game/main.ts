@@ -3,6 +3,7 @@
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
 import { PauseControl } from './pauseControl';
 import { cemeterySolids } from '../render/world/cemetery';
+import { windStartsAt } from '../render/vfx/wind';
 import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
 import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext, Solid } from '../core/contract';
@@ -117,6 +118,8 @@ const editions = editionsOf(store.key.level);
 const unseen = unseenEditions(savedRun, editions);
 const route = routeFacts(level, sim.physics);
 const saved: RunSave | null = savedRun && carryOver(savedRun, unseen, level, route);
+// The world already draws behind the boot veil, before playerSpawn restores the run clock.
+windStartsAt(saved?.time ?? 0);
 // (no card where neither answer could be kept: the run just goes on, and this page writes nothing)
 const answered: Promise<void> = unseen.length && store.canKeep() ? askUpdate(unseen[unseen.length - 1].news, () => playAgain(store.freshRequest())) : Promise.resolve();
 // the run's own spawn (a death before any shrine resumes here) and the spawns as at load, for fort groups coming back fresh
