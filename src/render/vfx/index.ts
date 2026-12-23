@@ -20,7 +20,7 @@ import { HuntMarks } from './huntMarks';
 import { clearWhites, noteBodies, noteWhite, silent, WHITE_AMBUSH } from './whiteAmbush';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { across, bowOf, drawsBow, type FarSign, farness, flashes, paintSign, signHeight, swell } from './farSign';
-import { PeonySpells } from './peony';
+import { PeonySpells, crimson as peony, silver as peonyLight } from './peony';
 import { crookOf, cssOf, type Flame, flameOf, handFlame, isSorcerer, isTumbling, palmOf, type ChargeLight, chargeSize, paintCharge, staffLight, TUMBLE } from './sorcerer';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
@@ -79,7 +79,6 @@ const RETURN_OWNER = -7;
 const ink = new T.Color('#0d0e12'), red = new T.Color(P.enemyRed), gold = new T.Color(P.gold);
 /** The last smoke of a bolt that went out on him. */
 const wisp = new T.Color('#d9d0ec');
-const peony = new T.Color('#ff79d4'), peonyLight = new T.Color('#fff2fb');
 const paper = new T.Color('#fff9e3'), blue = new T.Color(P.washDeep), mist = new T.Color(P.washLight);
 const pink = new T.Color('#ff3926'), spectral = new T.Color('#69dafa'), ember = new T.Color('#ff8121');
 const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');

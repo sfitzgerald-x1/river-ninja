@@ -2,8 +2,9 @@ import * as T from 'three';
 import type { CharacterView, GameEvents, ProjectileView } from '../../core/contract';
 import { type Batch, Stamp } from './ink';
 
-// The fan's lacquer, silk and ivory. Keep both the dark keyline and the hot centre on snow and in shade.
-const plum = new T.Color('#451039'), silk = new T.Color('#ff79d4'), ivory = new T.Color('#fff2fb');
+// Black lacquer under cool silver: the crimson is framed like her fan, never a plain red warning.
+const lacquer = new T.Color('#280e19');
+export const crimson = new T.Color('#cf0831'), silver = new T.Color('#e1f4ff');
 const tau = 2 * Math.PI;
 // Matches the trial's 3 throws 0.6 s apart and 0.35 s follow-through. No wall clock during hit stop.
 const gap = .6, release = 2 * gap + .35, hang = .6, down = 3, reach = 4.5;
@@ -49,8 +50,9 @@ export class PeonySpells {
         for (let j = 0; j < 5; j++) {
           const angle = a + j * tau / 5 + t * 3;
           this.petal.set(Math.sin(angle), -Math.cos(angle), 0).multiplyScalar(size * (.23 + t * .36)).applyQuaternion(this.facing).add(this.at);
-          this.dab(this.petal, Stamp.Rise, size * .54, size * .81, angle, plum);
-          this.dab(this.petal, Stamp.Rise, size * .4, size * .67, angle, j === 1 ? ivory : silk);
+          this.dab(this.petal, Stamp.Rise, size * .54, size * .81, angle, lacquer);
+          this.dab(this.petal, Stamp.Rise, size * .48, size * .75, angle, silver);
+          this.dab(this.petal, Stamp.Rise, size * .38, size * .63, angle, crimson);
         }
       }
       const fade = Math.min(1, .25 + 5 * t, (1 - t) * 5), radius = 1.72 - 1.36 * t;
@@ -58,9 +60,10 @@ export class PeonySpells {
         const a = i * tau / 16 + t * 2;
         this.at.set(Math.cos(a), Math.sin(a), 0).multiplyScalar(radius).applyQuaternion(this.facing).add(s.to);
         this.at.y += .95;
-        this.dab(this.at, Stamp.Mist, .92, .92, a, silk, fade);
-        this.dab(this.at, Stamp.Rise, .42, .72, a + .5, plum, fade);
-        this.dab(this.at, Stamp.Rise, .29, .57, a + .5, i % 3 ? silk : ivory, fade);
+        this.dab(this.at, Stamp.Mist, .92, .92, a, crimson, fade);
+        this.dab(this.at, Stamp.Rise, .42, .72, a + .5, lacquer, fade);
+        this.dab(this.at, Stamp.Rise, .36, .65, a + .5, silver, fade);
+        this.dab(this.at, Stamp.Rise, .26, .54, a + .5, crimson, fade);
       }
     }
   }
@@ -72,27 +75,27 @@ export class PeonySpells {
   }
 
   private blossom(p: T.Vector3, size: number, leading: boolean, time: number, left?: number) {
-    this.dab(p, Stamp.Mist, size * 2, size * 2, 0, silk, .83);
+    this.dab(p, Stamp.Mist, size * 2, size * 2, 0, crimson, .83);
     // Turn the loaded (round) end of the brush outwards; the points meet inside the blossom.
     for (let layer = 0; layer < 3; layer++) for (let i = 0; i < 6; i++) {
       const a = i * tau / 6 + time * .85 + (layer === 2 ? .5 : 0);
       this.petal.set(-Math.sin(a), Math.cos(a), 0).multiplyScalar(size * (layer === 2 ? .09 : .2)).applyQuaternion(this.facing).add(p);
-      const k = size * (layer === 0 ? .7 : layer === 1 ? .55 : .31);
-      this.dab(this.petal, Stamp.Rise, k * 1.16, k, a + Math.PI, layer === 0 ? plum : layer === 1 ? silk : ivory);
+      const k = size * (layer === 0 ? .74 : layer === 1 ? .63 : .56);
+      this.dab(this.petal, Stamp.Rise, k * 1.16, k, a + Math.PI, layer === 0 ? lacquer : layer === 1 ? silver : crimson);
     }
-    this.dab(p, Stamp.Star, size * .65, size * .65, 0, ivory);
+    this.dab(p, Stamp.Star, size * .65, size * .65, 0, silver);
     if (left !== undefined) {
       // Two closing crescents, contracting faster as the light is recalled to the fan.
       const k = size * (1.35 + 1.12 * Math.sqrt(Math.max(0, left / hang)));
-      this.dab(p, Stamp.Seal, k, k, -time * 5, plum);
-      this.dab(p, Stamp.Seal, k * .93, k * .93, -time * 5, silk);
-      this.dab(p, Stamp.Seal, k * .82, k * .82, Math.PI - time * 5, ivory);
+      this.dab(p, Stamp.Seal, k, k, -time * 5, lacquer);
+      this.dab(p, Stamp.Seal, k * .93, k * .93, -time * 5, crimson);
+      this.dab(p, Stamp.Seal, k * .82, k * .82, Math.PI - time * 5, silver);
     }
     // A pair of leaves only on the light aimed ahead of the runner, even within the returning halo.
     if (leading) for (const sign of [-1, 1]) {
       this.petal.set(sign * .52 * size, 0, 0).applyQuaternion(this.facing).add(p);
-      this.dab(this.petal, Stamp.Rise, .60 * size, .82 * size, sign * 1.37, plum);
-      this.dab(this.petal, Stamp.Rise, .31 * size, .68 * size, sign * 1.37, ivory);
+      this.dab(this.petal, Stamp.Rise, .60 * size, .82 * size, sign * 1.37, lacquer);
+      this.dab(this.petal, Stamp.Rise, .31 * size, .68 * size, sign * 1.37, silver);
     }
   }
 
@@ -110,15 +113,18 @@ export class PeonySpells {
       this.axis.set(-s, .24 * Math.cos(a + time) + (loose ? .08 / (step * r) : 0), c).applyQuaternion(this.inverse);
       const angle = Math.atan2(this.axis.y, this.axis.x), len = step * r * Math.hypot(this.axis.x, this.axis.y);
       const w = width * (.85 + .15 * Math.sin(3 * a));
-      this.dab(this.at, Stamp.Stroke, len * 1.65, w * 1.55, angle, plum, fade);
-      this.dab(this.at, Stamp.Stroke, len * 1.45, w * .85, angle, silk, fade);
+      this.dab(this.at, Stamp.Stroke, len * 1.65, w * 1.55, angle, lacquer, fade);
+      this.dab(this.at, Stamp.Stroke, len * 1.55, w * 1.23, angle, silver, fade);
+      this.dab(this.at, Stamp.Stroke, len * 1.45, w * .83, angle, crimson, fade);
       if (i % 3 === 0) {
         const tilt = angle + 1.1 + .4 * Math.sin(i + time * 3);
-        this.dab(this.at, Stamp.Rise, w * 4, w * 3.3, tilt, plum, fade);
-        this.dab(this.at, Stamp.Rise, w * 3, w * 2.9, tilt, i % 2 ? silk : ivory, fade);
+        this.dab(this.at, Stamp.Rise, w * 4, w * 3.3, tilt, lacquer, fade);
+        this.dab(this.at, Stamp.Rise, w * 3.6, w * 3, tilt, silver, fade);
+        this.dab(this.at, Stamp.Rise, w * 2.8, w * 2.4, tilt, crimson, fade);
         if (burst) {
           this.at.y += r * .75 * Math.cos(5 * a);
-          this.dab(this.at, Stamp.Rise, .45, .75, tilt, silk, fade);
+          this.dab(this.at, Stamp.Rise, .55, .85, tilt, silver, fade);
+          this.dab(this.at, Stamp.Rise, .42, .72, tilt, crimson, fade);
         }
       }
     }
@@ -149,7 +155,7 @@ export class PeonySpells {
         else this.draws.delete(v.id);
       }
       if (v.ward === 'drawn') {
-        this.dab(socket?.mirror ?? p, Stamp.Mist, 1.2, 1.2, 0, silk);
+        this.dab(socket?.mirror ?? p, Stamp.Mist, 1.2, 1.2, 0, crimson);
       } else this.ring(p, socket?.radius ?? 1.25, time, v.ward === 'down' ? Math.max(.001, (v.wardLeft ?? down) / down) : 0);
       if (v.castPattern !== 'lights') continue;
       const releasing = v.castPhase === 'release';

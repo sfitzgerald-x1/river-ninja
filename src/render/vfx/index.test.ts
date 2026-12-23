@@ -78,7 +78,7 @@ describe('sorcerer fire cage', () => {
 });
 
 describe('combat variety', () => {
-  it('gives only a casting balcony keeper the pink and pale glow', () => {
+  it('gives only a casting balcony keeper the crimson and silver glow', () => {
     const { vfx, stamps } = harness();
     const keeper: CharacterView = { ...windup(), ninjaClass: 'sorceress', castPattern: 'lights', stage: 'perch' };
     let t = 0;
@@ -86,9 +86,9 @@ describe('combat variety', () => {
       vfx.update(.016, [v], t += .016);
       const c = new T.Color(), result: number[] = [];
       for (let i = 0; i < stamps.count; i++) { stamps.getColorAt(i, c); result.push(c.getHex()); }
-      return result.filter(k => k === 0xff79d4 || k === 0xfff2fb);
+      return result.filter(k => k === 0xcf0831 || k === 0xe1f4ff);
     }
-    expect(colors(keeper)).toEqual([0xff79d4, 0xfff2fb]);
+    expect(colors(keeper)).toEqual([0xcf0831, 0xe1f4ff]);
     for (const v of [{ ...keeper, stage: 'duel' as const }, { ...keeper, stage: 'descent' as const }, { ...keeper, castPattern: undefined },
       { ...keeper, ninjaClass: 'archer' as const }, { ...keeper, hp: 0 }, { ...keeper, presence: 0 }]) expect(colors(v)).toEqual([]);
   });
