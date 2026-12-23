@@ -39,6 +39,9 @@ export const SUMMER_KEEPERS = {
   /** THE SHRINE BEHIND THE BAR, instead of the River shrine: level ground, out of every villager's sight, 5 m and more from the wall and the water. `id`: new, fixed for good.
    *  `zone` [x0, z0, x1, z1]: across the road, wholly behind the bar; so that it saves on whichever side he runs past; the shrine stands 3.1 m off the road's middle */
   shrine: { id: 94, was: 'Hamlet shrine', name: 'Village gate shrine', at: [-32, 140.5], toward: [-25.4, 135.1], zone: [-34, 135.5, -30, 139.5] },
+  /** THE RICE CAMP's ARCHER steps back 7.6 m south, still over her fire: from where she stood she saw whoever rests at the shrine (nowhere behind the
+   *  gate was out of her sight). 44.5 m from every place within 3 m of it: out of her reach (the Mechanics Lead's 44 m) */
+  archer: { id: 2023, at: [-15.5, 96] },
   /** AN INK CACHE where the two paths meet, in the open beside the road; `cache` is its own switch (measured with it and without) */
   cache: true as boolean,
   cacheAt: { id: 2057, at: [-55.4, 98.6], clear: 1.5 },
@@ -87,13 +90,16 @@ interface TownShrine { was: string; name: string; at: readonly [number, number];
 /** The village's resume shrine as this build has it: on the trail before the bridge, or behind the gate with a new id. */
 export const townShrine = (): TownShrine => (keepersOn() ? SUMMER_KEEPERS.shrine : TOWN_FIGHTS.shrines.outside);
 
+/** where the rice camp's archer stands in this build */
+export const riceArcher = (): readonly [number, number] => (keepersOn() ? SUMMER_KEEPERS.archer.at : TOWN_FIGHTS.camp.archer.at);
+
 export function townFights(P: Parts): void {
   const F = TOWN_FIGHTS;
   const th = (x: number, z: number) => P.hf.height(x, z);
   const [fx, fz] = F.camp.fire;
   fightGround(P, 'rice camp', [fx - 1, fz]);
   P.decor('campfire', fx, fz, { scale: 0.9 });
-  const [ax, az] = F.camp.archer.at;
+  const [ax, az] = riceArcher();
   const s = F.camp.stand;
   const g = P.range(ax - s.half, az - s.half, ax + s.half, az + s.half);
   P.solid(box3(ax - s.half, g.min - 0.4, az - s.half, ax + s.half, g.max + s.h, az + s.half), 'wood', { tag: 'lookout-deck', key: 'rice-camp-stand' });

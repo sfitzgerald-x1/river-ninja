@@ -150,8 +150,14 @@ for (const seed of SEEDS)
         decor: l.decor.map((d) => d.id), pickups: l.pickups!.map((p) => p.id), finds: l.finds!.map((f) => f.id), gates: l.barredGates!.map((g) => g.id),
       })) expect(new Set(ids).size, what).toBe(ids.length);
       // (whoever was there before and is no part of this stands where he stood)
-      const rest = (q: Level) => q.spawns.enemies.filter((e) => ![2041, 2054, 2055].includes(e.id));
+      const rest = (q: Level) => q.spawns.enemies.filter((e) => ![2041, 2054, 2055, K.archer.id].includes(e.id));
       expect(rest(l)).toEqual(rest(was));
+      // (but the rice camp's archer: a few metres back, out of reach of the shrine, on her stand as before, with her camp's fire in sight)
+      const [now, then] = [him(l, K.archer.id), him(was, K.archer.id)];
+      expect([now.pos.x, now.pos.z, now.groupId, now.class]).toEqual([...K.archer.at, then.groupId, then.class]);
+      const fire = TOWN_FIGHTS.camp.fire;
+      const ph = new PhysicsWorld(l);
+      expect(ph.lineOfSight({ ...now.pos, y: now.pos.y + NINJA.eyeHeight }, { ...ground(ph, fire[0], fire[1]), y: ph.terrainHeight(fire[0], fire[1]) + 1.2 }), 'her camp in sight').toBe(true);
     }, T);
 
     it('the gate: one bar that closes the gateway, held by exactly these two', () => {
