@@ -608,6 +608,18 @@ describe('g. it rises, and strikes for the first time, in his view', () => {
     expect(behind).toBeGreaterThan(0);
   });
 
+  it('a battle on a hunt ground with no quiet place is refused even though phantom is ready; a battle member white is not what refuses it', () => {
+    const hunt = { id: 1, bounds: [{ x: -20, z: -20 }, { x: 20, z: -20 }, { x: 20, z: 30 }, { x: -20, z: 30 }], trails: [] };
+    const hunter = spawn(9101, at(10, 0, 10), 0, 'phantom', { groupId: 99, ambush: { at: at(10, 0, 10), radius: 5, hunt: 1 } });
+    const member = white(9001, 0, 8);
+    const onHunt: Level = { ...flatLevel(), battles: battle({ ground: [GROUND] }), hunts: [hunt], spawns: { ...flatLevel().spawns, enemies: [member, hunter] } };
+    const problems = battleProblems(onHunt);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/hunt 1/);
+    // without the hunt, the battle's own white member causes no refusal
+    const noHunt: Level = { ...flatLevel(), battles: battle({ ground: [GROUND] }), spawns: { ...flatLevel().spawns, enemies: [member] } };
+    expect(battleProblems(noHunt)).toEqual([]);
+  });
   it('the level check lets a phantom into a battle, and refuses an unseen white in standBy when up is set', () => {
     const mk = (spawns: EnemySpawn[], b: Battle[]): Level => ({ ...flatLevel(), battles: b, spawns: { ...flatLevel().spawns, enemies: spawns } });
     expect(battleProblems(mk([white(9001, 0, 8), white(9002, 4, 8, true)], battle({ ground: [GROUND], up: { max: 1 } })))).toEqual([]);
