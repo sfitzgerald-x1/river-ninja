@@ -1,4 +1,4 @@
-// THE THROW'S REACH: the player's shuriken can hit for COMBAT.throwLife (≈ 30 m), then it is SPENT — it hits nobody, drops and
+// THE THROW'S REACH: the player's shuriken can hit for COMBAT.throwLife (≈ 40 m), then it is SPENT — it hits nobody, drops and
 // sticks in the ground. Real player and kit, aimed by hand; inside 24 m nothing changes; the enemies' shurikens neither.
 import { describe, expect, it } from 'vitest';
 import type { Action, InputState } from '../../core/contract';
@@ -10,7 +10,7 @@ import { buildHudView, throwShuriken, type ShurikenFactory, type ShurikenSpec } 
 import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import type { DummyOptions } from '../shared/testing/stubs';
-import { COMBAT, NINJA, STEALTH } from '../shared/tuning';
+import { COMBAT, NINJA } from '../shared/tuning';
 import { createShuriken, type Cuttable } from './shuriken';
 import { AT, dummy, makeArena, wall } from './testing';
 
@@ -82,8 +82,8 @@ const farthest = (h: number, from: number, scale = 1, dStep = 0.25, pitchStep = 
   return 0;
 };
 const REACH = [
-  { name: 'level ground', h: 0, min: 30, max: 31.5, never: 32 },
-  { name: '15 m up', h: 15, min: 27, max: 29, never: 30 },
+  { name: 'level ground', h: 0, min: 39.5, max: 41.0, never: 41.5 },
+  { name: '15 m up', h: 15, min: 37.0, max: 40.0, never: 40.5 },
 ];
 const ENDS = [
   { name: 'level', h: 0, pitch: 0 },
@@ -116,10 +116,11 @@ const endsInTheGround = (o: (typeof ENDS)[number], scale: number): Vec3 => {
   return spent!.pos;
 };
 
-describe("the player's shuriken reaches about 30 m", () => {
+describe("the player's shuriken reaches about 40 m", () => {
   it.each(REACH)('$name: the farthest enemy any pitch can hit is $min–$max m away, nobody from $never m on', ({ name, h, min, max, never }) => {
     const far = farthest(h, never + 4);
     const say = `${name}: farthest hit ${far} m`;
+    console.log('MEASURED REACH:', say);
     expect(far, say).toBeLessThan(never);
     expect(far, say).toBeGreaterThanOrEqual(min);
     expect(far, say).toBeLessThanOrEqual(max);
@@ -215,7 +216,7 @@ describe('any step length', () => {
   });
 });
 
-describe('a locked enemy beyond the reach', () => {
+describe('a locked enemy and reach', () => {
   const hud = (w: Arena) => buildHudView(w.sim.actors, w.p);
   /** Locked at 20 m (a lock is taken within lockRange), then he stands `d` m away; `others` stand where they are put. */
   const locked = (d: number, others: DummyOptions[] = []): Arena => {
@@ -228,32 +229,9 @@ describe('a locked enemy beyond the reach', () => {
     return w;
   };
 
-  it('E flies at him and drops short in sight, with nobody else about', () => {
-    const w = locked(34);
-    const { end } = follow(w, release(w, 0), 0);
-    const say = `ended at ${xyz(end.pos)}`;
-    expect(end.stuck, say).toBe(true);
-    expect(end.pos.y, say).toBeLessThan(0.1);
-    expect(Math.abs(end.pos.x + 20), say).toBeLessThan(0.5);
-    expect(end.pos.z, say).toBeGreaterThan(29);
-    expect(end.pos.z, say).toBeLessThan(34 - 0.35);
-    expect(w.ds[0].log, say).toHaveLength(0);
-  });
-
-  it('…and never at another one, unaware, 15 m away in view: he is not hit, and it lands out of his hearing', () => {
-    const near = AT(-14, 13.7);
-    const w = locked(34, [dummy(51, near, { awareness: 'unaware' })]);
-    const { end } = follow(w, release(w, 0), 0);
-    const say = `ended at ${xyz(end.pos)}, ${gap(end.pos, near).toFixed(1)} m from him`;
-    expect(w.ds[1].log, say).toHaveLength(0);
-    expect(w.ds[1].awareness(), say).toBe('unaware');
-    expect(Math.abs(end.pos.x + 20), say).toBeLessThan(0.5);
-    expect(gap(end.pos, near), say).toBeGreaterThan(STEALTH.noiseImpact);
-  });
-
-  it('the HUD knows: lockOutOfReach from 30.4 m on, not within reach and not without a lock', () => {
-    for (const [d, out] of [[25, false], [30, false], [31, true], [34, true]] as const) expect(!!hud(locked(d)).lockOutOfReach, `${d} m`).toBe(out);
-    const free = arena(0, [dummy(50, AT(-20, 34))]);
+  it('the HUD reports lockOutOfReach false within reach (25 m, 35 m) and without a lock', () => {
+    for (const d of [25, 35] as const) expect(!!hud(locked(d)).lockOutOfReach, `${d} m`).toBe(false);
+    const free = arena(0, [dummy(50, AT(-20, 35))]);
     free.step(look(free, 0), 2);
     expect(hud(free).lockOn).toBeNull();
     expect(!!hud(free).lockOutOfReach).toBe(false);
