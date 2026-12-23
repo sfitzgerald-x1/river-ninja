@@ -13,7 +13,7 @@ import { PALACE_BY, PalaceBuilder } from './kit';
 import { pagodaRoofs } from '../../slideTop';
 import { buildArrowWalk } from './arrowWalk';
 import { buildDrillYard, closeW1Bowl } from './drillYard';
-import { buildGarden, landMoatStair } from './garden';
+import { buildGarden, landMoatStair, levelHallEdge } from './garden';
 import { buildWestWing, partitionStair } from './westWing';
 import { breakTorii, buildForecourt, splinterTorii } from './forecourt';
 import { placeGates } from './gates';
@@ -23,6 +23,8 @@ import { fortressCap } from '../../fortressCap';
 import { capGate1, closeHallRoof, copeBarbicanWalls, copeLowWall, copeWalls, returnFromPocket } from './copings';
 import { returnFromHillside } from './hillsideReturn';
 import { closeGorgeCorner, fillGorge } from './gorgeFill';
+import { moveHall } from './hallFirst';
+import { HALL_FIRST, HALL_FIRST_ON, hallIsFirst } from './hallIsFirst';
 
 export { PALACE_BY };
 
@@ -64,6 +66,10 @@ export function clearK9Rocks(level: Level): number[] {
  *  its dressing, north by the stable front, through G-D into the lane, east along it to the old road at (36, 828). Leg 4's road
  *  record (`checks.road`, the journey's walks) and its `temple-forecourt` path between the sanmon (28, 788) and (36, 828) take it. */
 export const MAIN_WAY: [number, number][] = [[28, 793], [26, 799.5], [-16, 799.5], [-31, 799.5], [-31.5, 816], [-34, 818], [-34, 825.8], [32, 825.8], [32, 839]];
+/** THE MAIN WAY WITH THE HALL BEFORE THE LANE: out of G-D's passage he turns into the hall, and comes into the lane by its new door */
+export const HALL_WAY: [number, number][] = [...MAIN_WAY.slice(0, -2), ...HALL_FIRST.way.map(([x, z]): [number, number] => [x, z]), ...MAIN_WAY.slice(-2)];
+/** the main way of THIS level */
+export const mainWay = (level: Level): readonly [number, number][] => (hallIsFirst(level) ? HALL_WAY : MAIN_WAY);
 /** ... and on (I-1 (iv)): west across the garden north of the pagoda, over the bridge into the hall, up S3, round K6's alleys
  *  (south, west, north), through the yard to G6, up S4 and through the west gap into his court, to his door's approach */
 /** THE ISLAND LOOP (I-1 (iii-b); the lead's ruling, the journey coder's crossings): from G3's landing round the frozen lake's east
@@ -73,13 +79,13 @@ export const ISLAND_LOOP: [number, number][] = [[32, 839], [14, 874], [5, 874], 
 export const WEST_WAY: [number, number][] = [...ISLAND_LOOP.slice(1), [-36.5, 856], [-36.5, 865], [-34.5, 878.5], [-54, 878.5], [-54, 892], [-37.5, 892], [-37.5, 912], [-55, 912], [-55, 916.8], [-36, 916.8], [-33, 916.8], [-30, 917], [-30, 919.5], [-30, 923.5], [-29, 926], [-25, 926], [-25, 923.5], [-25, 919.5], [-25, 912], [-21.5, 910.5], [-20, 910.5], [-8, 911], [0, 914], [0, 926]];
 
 const near = (p: { x: number; z: number }, x: number, z: number) => Math.hypot(p.x - x, p.z - z) < 0.6;
-/** replace the span strictly between the sanmon (28, 788) and (47, 837) with MAIN_WAY (y: `y(x, z)`) */
-function reroute<P extends { x: number; z: number }>(points: P[], make: (x: number, z: number) => P, west = false): P[] | null {
+/** replace the span strictly between the sanmon (28, 788) and (47, 837) with the main way (y: `y(x, z)`) */
+function reroute<P extends { x: number; z: number }>(points: P[], main: readonly [number, number][], make: (x: number, z: number) => P, west = false): P[] | null {
   const i = points.findIndex((p) => near(p, 28, 788));
   // (the road: with the west wing, on to his door's approach (0, 934); the forecourt path: to the gorge stair's foot, as before)
   const j = west ? points.findIndex((p) => near(p, 0, 934)) : points.findIndex((p) => near(p, 47, 837));
   if (i < 0 || j <= i) return null;
-  const way = west ? [...MAIN_WAY, ...WEST_WAY] : MAIN_WAY;
+  const way = west ? [...main, ...WEST_WAY] : main;
   return [...points.slice(0, i + 1), ...way.map(([x, z]) => make(x, z)), ...points.slice(j)];
 }
 
@@ -102,17 +108,18 @@ function wayFloors(ph: PhysicsWorld, way: readonly [number, number][]): Map<stri
 }
 
 export function rerouteMainWay(level: Level, legs: LegStructures[]): void {
-  const floors = wayFloors(new PhysicsWorld(level), [[28, 788], ...MAIN_WAY, ...WEST_WAY, [0, 934]]);
+  const main = mainWay(level);
+  const floors = wayFloors(new PhysicsWorld(level), [[28, 788], ...main, ...WEST_WAY, [0, 934]]);
   const y = (x: number, z: number) => floors.get(`${x},${z}`)!;
   for (const leg of legs) {
     const road = (leg.checks as { road?: { x: number; y: number; z: number }[] }).road;
     const west = PALACE_STAGES.westWing && PALACE_STAGES.garden;
-    const r = road && (reroute(road, (x, z) => ({ x, y: y(x, z), z }), west) ?? (west ? reroute(road, (x, z) => ({ x, y: y(x, z), z })) : null));
+    const r = road && (reroute(road, main, (x, z) => ({ x, y: y(x, z), z }), west) ?? (west ? reroute(road, main, (x, z) => ({ x, y: y(x, z), z })) : null));
     if (road && r) road.splice(0, road.length, ...r);
   }
   for (const p of level.paths ?? []) {
     if (p.id !== 'temple-forecourt') continue;
-    const r = reroute(p.points, (x, z) => ({ x, y: y(x, z), z }));
+    const r = reroute(p.points, main, (x, z) => ({ x, y: y(x, z), z }));
     if (r) {
       p.points = r;
       record(level, { kind: 'path', id: p.id, by: PALACE_BY });
@@ -149,6 +156,14 @@ export function underpinPagoda(level: Level): number | null {
   return new PalaceBuilder(level).block(T.min.x, T.min.z, T.min.x + 2, T.max.z, T.min.y, 'stone', 'pagoda-foot').id;
 }
 
+/** What is put on the finished walls: the main way, and (I-2 and I-3) the barred gates, the garrison and the shrines. */
+function placeOnWalls(level: Level, legs: LegStructures[]): void {
+  rerouteMainWay(level, legs);
+  if (PALACE_STAGES.gates) placeGates(level);
+  if (PALACE_STAGES.garrison) placeGarrison(level);
+  if (PALACE_STAGES.shrines) placeShrines(level);
+}
+
 export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
   // (authored in STRETCHED coordinates only: with the stretch off — a comparison build — the palace is not built)
   if (!stretch) return;
@@ -162,14 +177,14 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     if (PALACE_STAGES.westWing && PALACE_STAGES.forecourt) buildForecourt(level);
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.pagoda) underpinPagoda(level); // (last, so no built id moves)
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing) partitionStair(level);
-    rerouteMainWay(level, parts.legs);
-    // I-2 and I-3: the barred gates, the garrison and the shrines, on the finished walls
-    if (PALACE_STAGES.gates) placeGates(level);
-    if (PALACE_STAGES.garrison) placeGarrison(level);
-    if (PALACE_STAGES.shrines) placeShrines(level);
+    // (a stage that moves walls at the very end has these placed after it; nothing built in between reads a gate, an enemy, a shrine or a path)
+    const hallFirst = HALL_FIRST_ON.on && PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.copings;
+    const placeLast = hallFirst;
+    if (!placeLast) placeOnWalls(level, parts.legs);
     if (PALACE_STAGES.westWing && PALACE_STAGES.forecourt && PALACE_STAGES.torii) breakTorii(level);
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden) landMoatStair(level);
     if (PALACE_STAGES.lowLanding) closeW1Bowl(level);
+    if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden) levelHallEdge(level);
     // (last of all: no built id moves, and every wall stands as it will)
     if (PALACE_STAGES.copings) copeWalls(level);
     if (PALACE_STAGES.copings && PALACE_STAGES.hallRoof && PALACE_STAGES.westWing && PALACE_STAGES.forecourt) {
@@ -185,8 +200,10 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     if (PALACE_STAGES.copings && PALACE_STAGES.barbicanWall) copeBarbicanWalls(level);
     // (outside the west walls: the ground there gives him back; its boxes begin at the walls' outer faces)
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.hillside) returnFromHillside(level);
+    if (hallFirst) moveHall(level);
+    if (placeLast) placeOnWalls(level, parts.legs);
   }
 };
 
-/** The I-1 stages built (tests switch a stage off to compare). */
+/** The I-1 stages built (tests switch a stage off to compare). (The audience hall before the lane has a switch of its own: `HALL_FIRST_ON`.) */
 export const PALACE_STAGES = { drillYard: true, arrowWalk: true, garden: true, westWing: true, forecourt: true, pagoda: true, gates: true, garrison: true, shrines: true, copings: true, torii: true, hallRoof: true, hillside: true, gate1Tops: true, gorgeFill: true, outerWall: true, lowWall: true, barbicanWall: true, lowLanding: true };

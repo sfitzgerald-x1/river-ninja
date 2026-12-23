@@ -84,7 +84,7 @@ class ActorInk {
   readonly scarf?: Scarf;
   private readonly traces?: Traces;
   private toes?: ToeInk;
-  private readonly edge?: WandererLight;
+  private edge?: WandererLight;
   private pelt?: Pelt;
   hearth?: T.Vector4;
   private omen?: T.Vector3;
@@ -486,6 +486,11 @@ class ActorInk {
     const scarf = this.visibility(v, present, silk, dt);
     if (!present) return;
     this.rig.pose(v, dt, clothDt, time);
+    if (this.rig.starCatch !== undefined && !this.edge) {
+      this.edge = new WandererLight();
+      this.edge.mesh.name = 'star-catch';
+      this.root.add(this.edge.mesh);
+    }
     this.edge?.update(v, this.rig, dt, this.coverage * presence);
     if (floating) this.wash.updraft.value.x = this.rig.silks!.wind;
     this.pelt?.update(this.rig, v, dt, time, clothDt);

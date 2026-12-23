@@ -13,6 +13,7 @@ import { DRILL_YARD } from './drillYard';
 import { ARROW_WALK } from './arrowWalk';
 import { FORECOURT } from './forecourt';
 import { GARDEN, GARDEN_COURT } from './garden';
+import { HALL_FIRST, hallIsFirst } from './hallIsFirst';
 import { LADDER } from './kit';
 import { WEST } from './westWing';
 
@@ -51,8 +52,8 @@ export interface FortGraph {
 const band = (x0: number, z0: number, x1: number, z1: number, y0: number, y1: number) => box3(x0, y0, z0, x1, y1, z1);
 const floorBand = (x0: number, z0: number, x1: number, z1: number, floor: number, top = floor + 3) => band(x0, z0, x1, z1, floor - 0.5, top);
 
-/** The palace's spaces, as built (the sheet's table; its `court` boxes as the built pieces moved them). */
-function spaces(): FortSpace[] {
+/** The palace's spaces, as built (the sheet's table; its `court` boxes as the built pieces moved them). `first`: the hall before the lane. */
+function spaces(first: boolean): FortSpace[] {
   const D = DRILL_YARD, A = ARROW_WALK, G = GARDEN, W = WEST, F = FORECOURT, fl = LADDER.floor, deck = LADDER.deck;
   const deckBand = (x0: number, z0: number, x1: number, z1: number) => band(x0, z0, x1, z1, deck - 0.2, deck + 2);
   const below = deck - 0.1; // a floor band under a wall-walk standing over its footprint
@@ -68,7 +69,23 @@ function spaces(): FortSpace[] {
     floorBand(k6.x0, W.divider.z0, W.divider.x0, W.divider.z1, W.terrace), // the connector
     floorBand(k6.x0, W.divider.z1, k6.x1, k6.z1, W.terrace), // the north alley (squad 511) to G6
   ];
-  const S4 = W.s4;
+  const S4 = W.s4, H = HALL_FIRST;
+  const laneX = first ? H.laneFrom : A.lane.x0;
+  const lane = [floorBand(laneX, A.lane.z0, A.lane.x1, A.lane.z1, fl, below), floorBand(A.w3.x1, A.lane.z1, A.lane.x1, A.w3.z1, fl, below)];
+  // (the flight from the hall's way out stands in the lane)
+  if (first) lane.push(floorBand(H.flight.x[0], A.lane.z1, H.flight.x[1], A.w3.z1, fl, below));
+  const [hx0, hz0, hx1, hz1] = H.hall, [fx0, fz0, fx1, fz1] = H.forecourt, [sx0, sz0, sx1, sz1] = H.stairHall;
+  const hall: FortSpace[] = first
+    ? [
+      // (its box spans both parts; the court ends at gate 5's bar, `placeGates`, so the forecourt is not in it)
+      { id: 'HALL', name: 'the audience hall', kind: 'hall', box: floorBand(hx0, fz0, hx1, hz1, fl, below), parts: [floorBand(hx0, hz0, hx1, hz1, fl, below), floorBand(fx0, fz0, fx1, fz1, fl, below)] },
+      { id: 'STAIRHALL', name: 'the room before the stair', kind: 'hall', box: floorBand(sx0, sz0, sx1, sz1, fl) },
+      { id: 'W5', name: "the hall's landing (W5)", kind: 'walk', box: w5b },
+    ]
+    : [
+      { id: 'HALL', name: 'the audience hall', kind: 'hall', box: floorBand(G.hall.x0, G.hall.z0, G.hall.x1, G.hall.z1, fl, below) },
+      { id: 'W5', name: "the hall's gallery (W5)", kind: 'walk', box: deckBand(G.w5.x0, G.w5.landing.z0, G.w5.x1, G.w5.north[1]), parts: [w5a, w5b] },
+    ];
   return [
     { id: 'K0', name: 'the gate box', kind: 'court', box: band(14.6, 752, 37.4, 788, 62.5, 71.0) },
     { id: 'K1', name: 'the stable yard', kind: 'court', box: band(-41, 752, 13.5, 787.8, 62.5, 71.0), optional: true },
@@ -77,12 +94,11 @@ function spaces(): FortSpace[] {
     { id: 'W1', name: 'the gate gallery (W1)', kind: 'walk', box: deckBand(D.w1.west[0], D.w1.z0, D.w1.east[1], D.w1.z1), parts: [w1a, w1b] },
     { id: 'W2', name: 'the drill rampart (W2)', kind: 'walk', box: deckBand(D.w2.x0, D.w2.z0, D.w2.x1, D.w2.z1) },
     // (the lane, and its floor east of W3 up to G3's passage: x 28 … 40, z 828 … 831.5)
-    { id: 'K3', name: 'the Arrow Walk', kind: 'corridor', box: floorBand(A.lane.x0, A.lane.z0, A.lane.x1, A.w3.z1, fl, below), parts: [floorBand(A.lane.x0, A.lane.z0, A.lane.x1, A.lane.z1, fl, below), floorBand(A.w3.x1, A.lane.z1, A.lane.x1, A.w3.z1, fl, below)] },
-    { id: 'W3', name: "the archers' gallery (W3)", kind: 'walk', box: deckBand(A.w3.x0, A.w3.z0, A.w3.x1, A.w3.z1) },
+    { id: 'K3', name: 'the Arrow Walk', kind: 'corridor', box: floorBand(laneX, A.lane.z0, A.lane.x1, A.w3.z1, fl, below), parts: lane },
+    { id: 'W3', name: "the archers' gallery (W3)", kind: 'walk', box: deckBand(first ? H.galleryFrom : A.w3.x0, A.w3.z0, A.w3.x1, A.w3.z1) },
     { id: 'W4', name: "the garden's rampart (W4)", kind: 'walk', box: deckBand(G.w4.x0, G.w4.z0, G.w4.x1, G.w4.z1) },
     { id: 'K5', name: 'the garden of still water', kind: 'court', box: floorBand(GARDEN_COURT.x0, GARDEN_COURT.z0, GARDEN_COURT.x1, GARDEN_COURT.z1, 67.7, below) },
-    { id: 'HALL', name: 'the audience hall', kind: 'hall', box: floorBand(G.hall.x0, G.hall.z0, G.hall.x1, G.hall.z1, fl, below) },
-    { id: 'W5', name: "the hall's gallery (W5)", kind: 'walk', box: deckBand(G.w5.x0, G.w5.landing.z0, G.w5.x1, G.w5.north[1]), parts: [w5a, w5b] },
+    ...hall,
     { id: 'S3', name: 'the hall stair', kind: 'stair', box: band(W.s3.pass[0], W.s3.flight[0], W.s3.pass[1], W.s3.z1, fl - 0.5, W.terrace + 3) },
     { id: 'TERRACE', name: "the terrace's east strip", kind: 'yard', box: floorBand(k6.x1, 870, -27, S4.z0, W.terrace) },
     { id: 'K6', name: 'the storehouse alleys', kind: 'court', box: floorBand(k6.x0, 876, k6.x1, k6.z1, W.terrace), parts: alleys },
@@ -97,23 +113,31 @@ function spaces(): FortSpace[] {
 }
 
 /** The fixed links: gates, doors, open ways and the parkour. */
-function fixedLinks(): FortLink[] {
+function fixedLinks(first: boolean): FortLink[] {
   const D = DRILL_YARD, A = ARROW_WALK, G = GARDEN, W = WEST, F = FORECOURT, fl = LADDER.floor, deck = LADDER.deck;
   const S4 = W.s4, bar = F.gate.bar;
   const L = (a: string, b: string, kind: FortLinkKind, at: Box3, extra: Partial<FortLink> = {}): FortLink => ({ a, b, kind, at, enemies: kind !== 'climb', ...extra });
   const gate = (gateId: string, opensWith: string) => ({ barred: { gate: gateId, opensWith } });
+  // (with the hall before the lane, G-D's passage leads to the hall's door and the drawbridge into the room before the stair)
+  const afterGD = first ? 'HALL' : 'K3', overBridge = first ? 'STAIRHALL' : 'HALL', out = HALL_FIRST.wayOut;
+  const stairMouth = band(W.s3.pass[0], W.s3.flight[0] - 0.5, W.s3.pass[1], W.s3.flight[0] + 0.5, fl - 0.5, W.s3.ceiling);
   return [
     L('K0', 'K1', 'door', band(13.5, 768.5, 14.6, 771.5, 62.5, 66.5), { note: "W0's west gate (optional yard)" }),
     L('K0', 'K2', 'door', band(37.4, 768.5, 38.5, 771.5, 62.5, 66.5), { note: "W0's east gate (optional yard)" }),
     L('K0', 'KD', 'gate', band(24.98, 787.8, 31.02, 790.6, 67.5, D.sanmon.lintel), { ...gate('G-SANMON', 'K0'), note: 'the sanmon: a portcullis' }),
     L('K0', 'W1', 'door', band(D.w1Door.x0, 785.8, D.w1Door.x1, 788.6, D.w1Door.landing - 0.2, D.w1Door.head), { ...gate('W1-DOOR', 'K0'), note: "W1's tower door, up the stair in K0 (x 17 … 22) to its landing; lifts with G-SANMON" }),
     L('KD', 'EW', 'door', band(D.eastWall.x0, D.eastWall.postern.z0, D.eastWall.x1, D.eastWall.postern.z1, 67.5, D.eastWall.postern.head), { ...gate('POSTERN', 'K0'), note: "the east ward's postern; lifts with G-SANMON" }),
-    L('KD', 'K3', 'gate', band(D.gd.passage[0], D.gd.z0, D.gd.passage[1], D.gd.z1, 67.5, D.gd.head), { ...gate('G-D', 'KD'), note: "G-D, the drill gatehouse's portcullis" }),
-    L('W2', 'K3', 'door', band(D.gd.passage[0], D.gd.w2Door[0], D.gd.x1, D.gd.z1, fl - 0.5, D.gd.doorHead), { ...gate('W2-DOOR', 'KD'), note: "W2's door through G-D's east jamb (x −32 … −31, z 819 … 821, at the deck) onto its passage, and the passage north to the lane; lifts with G-D" }),
+    L('KD', afterGD, 'gate', band(D.gd.passage[0], D.gd.z0, D.gd.passage[1], D.gd.z1, 67.5, D.gd.head), { ...gate('G-D', 'KD'), note: "G-D, the drill gatehouse's portcullis" }),
+    L('W2', afterGD, 'door', band(D.gd.passage[0], D.gd.w2Door[0], D.gd.x1, D.gd.z1, fl - 0.5, D.gd.doorHead), { ...gate('W2-DOOR', 'KD'), note: "W2's door through G-D's east jamb (x −32 … −31, z 819 … 821, at the deck) onto its passage, and the passage north to the lane; lifts with G-D" }),
     L('K3', 'K5', 'gate', band(A.g3.passage[0], A.g3.z0, A.g3.passage[1], A.g3.z1, 67.5, A.g3.head), { ...gate('G3', 'K3'), note: "G3's barred doors" }),
-    L('W4', 'W5', 'door', band(G.hall.east[0], G.w4Door.z0, G.hall.east[1], G.w4Door.z1, deck - 0.2, G.w4Door.head), { ...gate('W4-DOOR', 'K5'), note: "W4's door into the hall onto W5's landing; lifts with G5" }),
-    L('K5', 'HALL', 'gate', band(G.hall.east[0], G.hall.door.z0, G.moat.x1 + 2, G.hall.door.z1, fl - 0.5, G.hall.door.head), { ...gate('G5', 'K5'), note: 'the drawbridge over the dry moat' }),
-    L('HALL', 'S3', 'gate', band(W.s3.pass[0], W.s3.flight[0] - 0.5, W.s3.pass[1], W.s3.flight[0] + 0.5, fl - 0.5, W.s3.ceiling), { ...gate('G-H', 'HALL'), note: "the burning barricade at the hall stair's mouth" }),
+    ...(first ? [] : [L('W4', 'W5', 'door', band(G.hall.east[0], G.w4Door.z0, G.hall.east[1], G.w4Door.z1, deck - 0.2, G.w4Door.head), { ...gate('W4-DOOR', 'K5'), note: "W4's door into the hall onto W5's landing; lifts with G5" })]),
+    L('K5', overBridge, 'gate', band(G.hall.east[0], G.hall.door.z0, G.moat.x1 + 2, G.hall.door.z1, fl - 0.5, G.hall.door.head), { ...gate('G5', 'K5'), note: 'the drawbridge over the dry moat' }),
+    ...(first
+      ? [
+        L('HALL', 'K3', 'gate', band(out.x[0], out.z[0], out.x[1], out.z[1], out.y[0], out.y[1]), { ...gate('G-H', 'HALL'), note: "the hall's way out: from its landing down a flight into the lane" }),
+        L('STAIRHALL', 'S3', 'open', stairMouth, { note: "the hall stair's mouth" }),
+      ]
+      : [L('HALL', 'S3', 'gate', stairMouth, { ...gate('G-H', 'HALL'), note: "the burning barricade at the hall stair's mouth" })]),
     L('S3', 'K6', 'open', band(W.s3.pass[0], W.s3.z1 - 0.5, W.k6.x1, W.s3.z1 + 0.5, W.terrace - 0.5, W.terrace + 3), { note: "S3's exit into K6's south alley" }),
     L('S3', 'TERRACE', 'open', band(W.k6.x1, W.s3.z1 - 0.5, W.s3.pass[1], W.s3.z1 + 0.5, W.terrace - 0.5, W.terrace + 3), { note: "S3's exit onto the terrace's east strip" }),
     L('K6', 'TERRACE', 'open', band(W.k6.x1 - 0.5, 876, W.k6.x1 + 0.5, W.g1.z0, W.terrace - 0.5, W.terrace + 3), { note: "the south alley's east end (the TERRACE shrine's side)" }),
@@ -132,8 +156,9 @@ const WAY_TAGS = new Set(['walk-stair', 'rubble']);
 
 /** Every built way up onto a wall-walk: the clusters of steps (`walk-stair`, `rubble`) that touch a deck in plan at its height and
  *  descend from it, each linked to the space its lowest step stands in. `fixed`: a flight whose foot is a barred door's own sill is that door's way, not
- *  one of its own that would lead past the bar (the bowl of steps behind W1's door). */
-function walkLinks(level: Level, all: FortSpace[], fixed: FortLink[], lift: number): FortLink[] {
+ *  one of its own that would lead past the bar (the bowl of steps behind W1's door). So is, with the hall before the lane (`first`), the flight whose HEAD is the sill of
+ *  the hall's way out: it ends beside the gallery's deck, but a merlon and a cheek wall shut it off from there. */
+function walkLinks(level: Level, all: FortSpace[], fixed: FortLink[], first: boolean, lift: number): FortLink[] {
   const deck = LADDER.deck + lift, out: FortLink[] = [];
   // (a step reaches the deck at most; a broad rubble mass is a fill, not a step: the drill yard's pocket fill, 3 × 5 m at the deck)
   const area = (b: Box3) => (b.max.x - b.min.x) * (b.max.z - b.min.z);
@@ -154,6 +179,7 @@ function walkLinks(level: Level, all: FortSpace[], fixed: FortLink[], lift: numb
     if (c.length < 3 || Math.min(...tops) > deck - 0.3) continue; // (a fill at the deck's height, not a way up)
     const hi = c.reduce((m, s) => (s.box.max.y > m.box.max.y ? s : m)), lo = c.reduce((m, s) => (s.box.max.y < m.box.max.y ? s : m));
     if (hi.box.max.y < deck - 0.35) continue;
+    if (first && fixed.some((l) => l.barred?.gate === 'G-H' && touch(l.at, hi.box, 0.05))) continue;
     const walk = all.find((w) => w.kind === 'walk' && (w.parts ?? [w.box]).some((p) => touch(p, hi.box, 0.3)));
     if (!walk) continue;
     // the space at the flight's foot: a step's length beyond its lowest step, away from the top
@@ -182,16 +208,16 @@ export function palaceLift(level: Level): number {
 /** The palace as a graph, on the stretched journey. Empty where the palace is not built (today's layout). */
 export function fortGraph(level: Level): FortGraph {
   if (!level.solids.some((s) => s.tag === 'walk-deck')) return { spaces: [], links: [], ways: { main: [], walks: [], gorge: [], terrace: [] } };
-  const lift = palaceLift(level);
-  const all = lift ? spaces().map((s) => ({ ...s, box: raised(s.box, lift), ...(s.parts ? { parts: s.parts.map((b) => raised(b, lift)) } : {}) })) : spaces();
-  const fixed = lift ? fixedLinks().map((l) => ({ ...l, at: raised(l.at, lift) })) : fixedLinks();
+  const first = hallIsFirst(level), lift = palaceLift(level), low = spaces(first), under = fixedLinks(first);
+  const all = lift ? low.map((s) => ({ ...s, box: raised(s.box, lift), ...(s.parts ? { parts: s.parts.map((b) => raised(b, lift)) } : {}) })) : low;
+  const fixed = lift ? under.map((l) => ({ ...l, at: raised(l.at, lift) })) : under;
   return {
     spaces: all,
-    links: [...fixed, ...walkLinks(level, all, fixed, lift)],
+    links: [...fixed, ...walkLinks(level, all, fixed, first, lift)],
     ways: {
-      main: ['K0', 'KD', 'K3', 'K5', 'HALL', 'S3', 'K6', 'K7', 'K8'],
+      main: first ? ['K0', 'KD', 'HALL', 'K3', 'K5', 'STAIRHALL', 'S3', 'K6', 'K7', 'K8'] : ['K0', 'KD', 'K3', 'K5', 'HALL', 'S3', 'K6', 'K7', 'K8'],
       walks: ['W1', 'W2', 'W3', 'W4', 'W5'],
-      gorge: ['K0', 'KD', 'K3', 'K5', 'K9', 'K8'],
+      gorge: first ? ['K0', 'KD', 'HALL', 'K3', 'K5', 'K9', 'K8'] : ['K0', 'KD', 'K3', 'K5', 'K9', 'K8'],
       terrace: ['K5', 'TERRACE', 'K6'],
     },
   };

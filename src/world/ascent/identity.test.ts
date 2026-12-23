@@ -49,7 +49,9 @@ export function levelHash(l: Level): Record<string, string> {
     // ORDERED (the lead's condition 1): the checkpoints (shrines among them) and the sections in their order, ids kept
     checkpoints: JSON.stringify(canon(l.checkpoints.map((c, i) => ({ ...c, order: i, cid: c.id })))),
     sections: JSON.stringify(canon(l.sections ?? [])),
-    forts: bag((l.forts ?? []).map((f) => ({ ...f, bossSpawnId: undefined, boss: enemyOf.get(f.bossSpawnId) ?? `missing spawn ${f.bossSpawnId}` }))),
+    // (since the pins the King's fort says that its archers keep the old bow, `shortBows` (arena1.ts, with the 40 m bows): one field without a switch,
+    //  left out here as in palaceOff.test. The exception goes when the field does: when the King's archers get their 40 m)
+    forts: bag((l.forts ?? []).map((f) => ({ ...f, shortBows: undefined, bossSpawnId: undefined, boss: enemyOf.get(f.bossSpawnId) ?? `missing spawn ${f.bossSpawnId}` }))),
     // each path's points stay in order (arrays inside a record are never sorted); the list of paths is a set
     paths: bag(l.paths ?? []),
     routes: bag(routes),

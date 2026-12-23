@@ -78,7 +78,7 @@ const classOf = (e: EnemySpawn): string => e.boss ?? (e.kind === 'ninja' ? e.cla
 const KEEPS = new WeakMap<Actor, boolean>();
 /** Does this enemy himself keep to the edges? A member of a battle does (one it raises itself, a wisp, carries its group and is one), and an outsider
  *  whose class has its part (BATTLE_READY). Of one with no spawn in the level nobody knows it: he does not, the doubt is the player's. */
-function keepsToEdge(world: PhysicsWorld, enemy: Actor): boolean {
+export function keepsToEdge(world: PhysicsWorld, enemy: Actor): boolean {
   if (battleOf(world.level, groupOf(enemy))?.ground) return true;
   let keeps = KEEPS.get(enemy); // (asked at every hit: his spawn is looked up once)
   if (keeps === undefined) {
@@ -112,7 +112,7 @@ const OWN_BOX = new WeakMap<Actor, boolean>();
  *  not before, and only when its SEEING, its HEARING and its BEGINNING OF AN ATTACK all ask edgeBetween, its STEPS ask closedGround, and the same
  *  closedGround goes as `shut` into every offTrunkTop it calls (else one of them stays on a wall's top at the edge, and the battle hangs on him). The level check
  *  lets only these be members, and only these are spared the player's hits across an edge (keepsToEdge). */
-const BATTLE_READY: ReadonlySet<string> = new Set(['blade']);
+const BATTLE_READY: ReadonlySet<string> = new Set(['blade', 'wanderer']);
 
 /** m a wisp rises from the player (wisp.ts coven.minFromPlayer, 3), and a little room. */
 const WISP_ROOM = 3.5;

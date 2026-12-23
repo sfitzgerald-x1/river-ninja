@@ -428,9 +428,14 @@ describe('the two corners only a placed body can stand in', () => {
               if (w.near < 0.5) n.there++;
               if (w.feet || w.refund) bad.push(`(${C.x}, ${C.z}): let fall at (${x.toFixed(2)}, ${z.toFixed(2)}), ${vx || vz ? `(${vx}, ${vz}) m/s` : 'still'}: ${w.feet} ticks on his feet${w.refund ? ', a spent move back' : ''}`);
             }
-        // (the control: put right into it)
+        // (the control: put right into it. He is partly in the stones there, so the player's own net (`insideSolid`, #629) would fetch him after half a
+        //  second; this one body is meant to stand there, so for it alone that test is off)
+        const net = p as unknown as { insideSolid?: () => boolean };
+        expect(typeof net.insideSolid, "the net's test, by its name in player.ts").toBe('function');
+        net.insideSolid = () => false;
         p.respawn({ x: C.x, y: y + 0.05, z: C.z }, sim.context(emptyInput(), FIXED_DT));
         const placed = watch(90).feet;
+        delete net.insideSolid;
         console.log(`RONIN CORNER seed ${seed} (${C.x}, ${y.toFixed(1)}, ${C.z}): ${n.still} still falls and ${n.moving} moving ones, ${n.unclear} with no clear start, ${n.there} of them came down within 0.5 m of it; a body put into it is on its feet for ${placed} of 90 ticks`);
         if (n.still !== 289) bad.push(`(${C.x}, ${C.z}): only ${n.still} of 289 still falls counted`);
         if (n.moving < 1000) bad.push(`(${C.x}, ${C.z}): only ${n.moving} moving falls counted`);

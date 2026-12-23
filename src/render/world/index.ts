@@ -1,10 +1,12 @@
 import * as T from 'three';
 import { GHOST_LAYER, Sight } from '../ink/sight';
+import { LooseCover } from './looseCover';
 import { gorgeBanks, withNib } from '../ink/nib';
 import { reedBeds } from './confluence';
 import { FindStones } from './hiddenStar';
 import { tributaries } from './tributary';
-import type { CharacterView, GameEvents, Level, Solid, WorldRenderer } from '../../core/contract';
+import { drinkingWells } from './drinkingWell';
+import type { BattleView, CharacterView, GameEvents, Level, Solid, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Box3, Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
@@ -30,6 +32,7 @@ import { scarpShade } from './scarpShade';
 import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
+import { firstBridge } from './firstBridge';
 import { Pond, stillWater } from './pond';
 import { pondBridge, pondStone } from './pondBridge';
 import { waterfall } from './falls';
@@ -70,6 +73,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private forest?: { meshes: T.InstancedMesh[]; dispose(): void };
   private readonly sight=new Sight();
   private canes?:ReturnType<typeof forestCanes>;
+  private readonly loose=new LooseCover();
   private sky?: T.Mesh;
   private clouds?: ReturnType<typeof wetWash>;
   private updateFog?: ReturnType<typeof surveyFog>;
@@ -86,6 +90,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private formMaterial: T.ShaderMaterial | null = null;
   private cover: T.Box3[] = [];
   private gates = new Map<number, SwingGate>();
+  private wells?: ReturnType<typeof drinkingWells>;
   private bars?: CourtBars;
   private finds?: FindStones;
   private patio?: ReturnType<typeof forecourt>;
@@ -283,6 +288,8 @@ export class InkWorldRenderer implements WorldRenderer {
     const gorge=stoneCrossing(walls);
     const stable = stablePieces(walls);
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
+    const crossingArt=firstBridge(walls);
+    if(crossingArt) this.root.add(...crossingArt.meshes);
     const fitted=rockJoints(walls);
     const memorials=cemeterySolids(walls);
     if(memorials) {
@@ -308,7 +315,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const patio=this.patio=forecourt(level,events,eventTime);
     const pondPart=pondBridge(level);
     for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)&&!patio?.handled.has(s)) {
-      if(s.tag==='find-stone') continue;
+      if(s.tag==='find-stone'||s.tag==='heart-well'||s.tag==='heart-well-roof') continue;
       if(pondPart?.(s)) {
         batch(s.box.min,f=>f.litter(pondStone(s)));
         continue;
@@ -322,6 +329,7 @@ export class InkWorldRenderer implements WorldRenderer {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
       }
+      if(crossingArt?.parts.has(s)) continue;
       batch(s.box.min, f => f.solid(fitted.get(s)??s,terrain));
       if(s.tag==='ford-paving') {
         const chips=fordShingle(s,level.rivers,paths);
@@ -385,7 +393,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // (a copy has no stretch record of its own: without it the crest pines are planted by the old coordinates)
     const stretch=STRETCH_OF.get(level);
     if(stretch) STRETCH_OF.set(forest,stretch);
-    this.grove = new Grove(forest, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight);
+    this.grove = new Grove(forest, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight,events);
     // All planted trunks have root paint. The two ancient cherries already
     // have longer strokes from Forms.cherry; don't double-paint their soil.
     for(const stem of this.grove.stems) if(stem.collidable && !stem.bamboo &&
@@ -407,7 +415,8 @@ export class InkWorldRenderer implements WorldRenderer {
     const finds=this.finds=new FindStones(level,events);
     finds.queue(batch,this.root);
     const hasRites = level.forts.some(f => f.seal?.length);
-    const formMaterial = this.formMaterial = hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
+    const wellMarks=level.decor.filter(d=>d.kind==='routeMarker' && d.tag==='heart-well');
+    const formMaterial = this.formMaterial = wellMarks.length || hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
     if(formMaterial) {
       forms.hallEaves = courtFloor(level, wash, formMaterial);
@@ -416,6 +425,7 @@ export class InkWorldRenderer implements WorldRenderer {
       formMaterial.uniforms.sightPass=this.sight.pass;
       Object.assign(formMaterial.defaultAttributeValues,{sightFade:[0]});
     }
+    if(wellMarks.length) this.wells=drinkingWells(this.root,wellMarks,level.battles,formMaterial!);
     this.sight.attach(scene);
     // Three caches the current instancing and instanceColor flags per
     // material. Give each layout its own cache, sharing the live wash.
@@ -460,6 +470,11 @@ export class InkWorldRenderer implements WorldRenderer {
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
     const yard = drillYard(level.solids, terrain);
     if (yard) {
+      if (yard.lamps) for (const material of [wash, formMaterial]) {
+        if (!material) continue;
+        material.defines.YARD_LAMPS = 1;
+        material.uniforms.yardLamps = { value: yard.lamps };
+      }
       this.root.add(yard.mesh);
       this.rubble.push(yard.mesh);
       this.ready = Promise.all([this.ready, yard.ready]).then(() => {});
@@ -476,6 +491,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(fittings,patio.glow);
     }
     if (level.barredGates?.length) {
+      forms.wallWalkDoor = level.barredGates.find(g => g.id === 11)?.bar[0];
       this.bars = new CourtBars(level.barredGates, field, events, eventTime);
       this.root.add(this.bars.mesh);
     }
@@ -485,7 +501,7 @@ export class InkWorldRenderer implements WorldRenderer {
     forms.sunkenCourt=walls.some(s=>s.tag==='ronin-terrace');
     // The instanced village bypasses Forms. Its roof courses already reach
     // over the porches; include the tile lip but not the exposed deck.
-    for (const s of walls) if (s.tag==='village-roof' || (s.tag==='well' && villageSolid(s))) {
+    for (const s of walls) if (s.tag==='village-roof' || s.tag==='heart-well-roof' || (s.tag==='well' && villageSolid(s))) {
       const {min,max}=s.box;
       const roof=new T.Box3(new T.Vector3().copy(min),new T.Vector3().copy(max));
       if (s.tag==='well') roof.min.y=max.y-(max.y-min.y)*.1/2.5;
@@ -498,9 +514,19 @@ export class InkWorldRenderer implements WorldRenderer {
       this.gates.set(fort.id, door);
       this.root.add(...door.leaves, door.impact);
     }
+    let looseWash:T.ShaderMaterial|undefined;
     for (const [key, draws] of batches) {
       for (const draw of draws) draw(forms);
       const mesh = forms.mesh(formMaterial!);
+      if(mesh.geometry.hasAttribute('loose')) {
+        if(!looseWash) {
+          looseWash=formMaterial!.clone();
+          looseWash.uniforms={...formMaterial!.uniforms};
+          Object.assign(looseWash.defaultAttributeValues,{sightFade:[0]});
+          this.loose.bind(looseWash);
+        }
+        mesh.material=looseWash;
+      }
       finds.bind(mesh.geometry);
       this.sight.staticBatch(mesh,forms.props);
       forms.props=[];
@@ -574,6 +600,7 @@ export class InkWorldRenderer implements WorldRenderer {
   warmExtras() { return this.ponds.map(p => p.warmExtra()); }
 
   endRun(_victory: boolean) {
+    this.loose.reset();
     for (const gate of this.gates.values()) gate.endRun();
   }
 
@@ -585,6 +612,8 @@ export class InkWorldRenderer implements WorldRenderer {
     const gate = this.gates.get(fortId);
     if (gate) gate.closed = closed;
   }
+
+  setBattles(list:readonly BattleView[]) { this.wells?.setBattles(list); }
 
   setSealOpen(fortId: number) { this.rites?.open(fortId); }
 
@@ -612,9 +641,11 @@ export class InkWorldRenderer implements WorldRenderer {
       near.visible = bounds.distanceToPoint(camera.position) < (near.visible ? 58 : 52);
       far.visible = !near.visible;
     }
-    if (this.grove?.update(camera, dt, actors, simDt)) this.stems?.update(camera.position,camera.userData.overview);
+    if (this.grove?.update(camera, dt, actors, simDt, this.root.parent?.userData.pressed)) this.stems?.update(camera.position,camera.userData.overview);
     this.canes?.update(camera,dt,actors);
     this.sight.update(camera,dt,actors);
+    if(camera.userData.overview) this.loose.reset();
+    else this.loose.update(camera.position,actors,dt,this.root.parent?.userData.hiddenMark);
     if (this.sun) {
       // Snap the shadow volume in light space so static edges do not swim while running.
       const shadow = this.sun.shadow.camera, target = this.sun.target.position;
@@ -632,10 +663,12 @@ export class InkWorldRenderer implements WorldRenderer {
   dispose() {
     this.canes?.dispose(); this.canes=undefined;
     this.sight.dispose();
+    this.loose.reset();
     this.forestLoad?.abort();
     this.forestLoad = undefined;
     this.ready = Promise.resolve();
     this.root.removeFromParent();
+    this.wells?.dispose(); this.wells=undefined;
     this.bars?.dispose(); this.bars = undefined;
     this.finds?.dispose(); this.finds = undefined;
     this.patio?.off?.(); this.patio = undefined;

@@ -4,6 +4,7 @@ import type { EventBus } from '../core/events';
 import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
 import { silentAt } from '../render/vfx/whiteAmbush';
+import { LockMark } from './lockMark';
 import { crescent, streak } from '../render/vfx/brush';
 import { PortalWarnings } from '../render/vfx/portals';
 import { KeeperMarks } from './keepers';
@@ -236,6 +237,7 @@ export class InkHud implements Hud {
   /** The same for Fire's own mark, when its pick differs from the throw's. */
   private fireSince = -1; private fireX = 0; private fireY = 0; private fireZ = 0;
   private lockTarget: number | null = null;
+  private readonly lockMark = new LockMark();
   private portals = new PortalWarnings();
   private keepers = new KeeperMarks();
   private bossActor = -1;
@@ -369,7 +371,7 @@ export class InkHud implements Hud {
       bus.on('abilityUnlocked', e => this.run.unlock(ABILITY_ORDER.indexOf(e.id))),
       // A press of a power not won yet: say how to earn it, under its dial.
       bus.on('abilityLocked', e => this.run.locked(e.id)),
-      bus.on('abilityDenied', e => { this.run.denied(e.ability); flashDenied(ABILITY_ORDER.indexOf(e.ability)); }),
+      bus.on('abilityDenied', e => { if (e.ability === 'fire' && e.reason === 'state') this.lockMark.denied(); this.run.denied(e.ability); flashDenied(ABILITY_ORDER.indexOf(e.ability)); }),
       bus.on('runStart', () => {
         this.endAllFights(); this.deathBeat = false; this.beatTime = 0; this.portals.clear(); this.keepers.clear(); this.lockTarget = null;
         this.run.clear(); this.rewards.clear(); this.danger.clear(); this.flash = this.pair = this.focus = this.conceal = 0;
@@ -381,7 +383,7 @@ export class InkHud implements Hud {
         this.pair = e.amount === 2 && e.hp > 0 ? 1 : 0;
         this.flash = this.pair ? 0 : 1;
       }),
-      bus.on('lockOn', e => { this.lockTarget = e.targetId; this.focus = e.targetId === null ? 0 : 1; }),
+      bus.on('lockOn', e => { this.lockMark.reset(); this.lockTarget = e.targetId; this.focus = e.targetId === null ? 0 : 1; }),
       bus.on('streak', e => this.rewards.streak(e)),
       bus.on('streakEnd', () => this.rewards.end()),
       bus.on('playerKill', e => this.rewards.kill(e)),
@@ -414,6 +416,7 @@ export class InkHud implements Hud {
     this.flash = Math.max(0, this.flash - dt * 4);
     this.pair = Math.max(0, this.pair - dt / 0.58);
     this.focus = Math.max(0, this.focus - dt * 4);
+    if (hud.lockOn) this.lockMark.update(dt, !!hud.lockOutOfReach); else this.lockMark.reset();
     if (!hud.paused) {
       this.phaseHint.update(dt); this.run.update(dt); this.phaseTime = Math.max(0, this.phaseTime - dt); this.beatTime = Math.max(0, this.beatTime - dt);
     }
@@ -507,15 +510,7 @@ export class InkHud implements Hud {
     if (v.lockOn && (this.lockTarget === null || !this.portals.multiple(this.lockTarget))) {
       const p = project(v.lockOn);
       if (p.visible) {
-        c.save(); c.translate(p.x, p.y); c.rotate(-Math.PI * 0.25 + this.focus * 1.4);
-        const r = 23 + this.focus ** 2 * 16 + Math.sin(time * 4) * 0.9;
-        for (let i = 0; i < 3; i++) {
-          c.rotate(2 * Math.PI / 3);
-          crescent(c, r + 1, 0, 1.67, 6, P.ink, 46 + i);
-          crescent(c, r, 0, 1.58, 3.3, P.eyeWhite, 46 + i);
-        }
-        c.fillStyle = P.ink; c.fillRect(-4, -4, 8, 8);
-        c.fillStyle = P.eyeWhite; c.fillRect(-2.5, -2.5, 5, 5); c.restore();
+        this.lockMark.draw(c, p.x, p.y, -Math.PI * 0.25 + this.focus * 1.4, 23 + this.focus ** 2 * 16 + Math.sin(time * 4) * 0.9);
       }
     }
     // Who a shuriken (E) or Fire (R) would hit right now. A lock-on target wins the throw and keeps its own reticle.

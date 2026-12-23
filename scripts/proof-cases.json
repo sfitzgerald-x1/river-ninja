@@ -253,6 +253,10 @@
       "a run of edition 1 continues in the palace > last shrine 21: he stands at it, no gate is open, the garrison lives",
       "a run of edition 2, some of the palace behind it, continues with the autumn woods > a dead palace guard stays dead, an open gate stays open; every ninja of the autumn woods stands"
     ],
+    "src/game/mapShrines.test.ts": [
+      "the journey’s resume points across its updates > each one it ever had is still there, or has an entry that keeps him in his compartment; every exit is sound",
+      "the journey’s resume points across its updates > finds a missing entry, one across an arena or a gate, one that leads ahead or to the start; allows an earlier one where none is left"
+    ],
     "src/game/resume.test.ts": [
       "resume pose > a plain spot on flat ground validates; a spot in / beside a hazard, inside a solid or off the level does not",
       "resume pose > a stored pose that fails falls back to the shrine position; a bad shrine is searched around; else as authored",
@@ -377,8 +381,31 @@
       "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > FOOTPRINT SWEEP — Shogun: every standing spot on the line with the centre inside is carried clear [main f9310cca: fails — no nudge exists, 0 carried]",
       "the door-line rule, journey seed 1 (N = 2.4 s, STAY = 2.9 s, LEASH = 7.5 s) > King: no gate, no wards — his exit seal is solid from the start, through his engagement, with no body in it [main: the same]"
     ],
+    "src/mechanics/sorcerer/marks.test.ts": [
+      "who jumps outside every mark while a fan is in the air is not hit, right under a bolt's way too: it goes out on him",
+      "who stands anywhere in a flame, on ground that burns or on planks, is hit by the bolt or burned by the fire that is lit there",
+      "nobody is hit before the flames that told him have stood for half a second, in a jump right at him neither; and who stands there is still hit",
+      "a bolt spent on somebody before it lands: where nothing would burn its mark goes on that very step, where it burns it stays till it is due",
+      "a leaf that shuts right across the way of a bolt: on the next step only the places before it are left, and its mark goes as it is stopped; one far off changes nothing",
+      "up a stair a place keeps its word too, above all where a streak begins: who stands on it is harmed",
+      "the places of a mark are the same whether every river of the level is asked or only those near it",
+      "from afar as from near: the rule spares nobody who runs straight at him or stands at a place, and the streak is as long as the stretch on which a bolt flies low"
+    ],
+    "src/mechanics/player/vineMap.test.ts": [
+      "every vine takes hold of a runner > seed 1",
+      "every vine takes hold of a runner > seed 2",
+      "every vine takes hold of a runner > seed 3"
+    ],
     "src/mechanics/sorcerer/schedule.test.ts": [
       "two bandits beside him wind up at least three quarters of the blows they do when he is silent, and a blow and a bolt never land together"
+    ],
+    "src/poc/sorcerer/throw.test.ts": [
+      "every place a real throw will burn shows its small flames before it burns, and no other place burns",
+      "who stops on an outer bolt's place had seen its flames, or the arrow to it, for half a second, on a wide screen and on an upright phone",
+      "who is hit had seen the mark of that bolt for half a second: on open ground, in water, on planks, on steps and right under him, on both screens",
+      "where a small flame stands who stands there is harmed, and who is hit has a small flame at his feet, on every kind of ground",
+      "a gate that opens in the throw adds no place, one that shuts shelters who is behind it, and with none he is hit in the flames of that very bolt",
+      "a gate that shuts right across the place where a bolt lands: on the step after, a live flame stands behind the leaf only where a place is left, and on planks none is"
     ],
     "src/poc/world/kingSeal.movement.test.ts": [
       "seed 1: the real player reaches the King's exit but cannot cross its closed seal"
@@ -562,6 +589,19 @@
       "the barred gates (I-2) > (5) opened one at a time, the main way walks to each next gate",
       "the barred gates (I-2) > (7) the hidden whites can always be made to rise after a respawn, every bar shut"
     ],
+    "src/world/journey/palace/hallFirst.test.ts": [
+      "the audience hall before the lane > as the game ships the switch is off, and no piece of it stands",
+      "the audience hall before the lane > with it on every piece of the list stands exactly once, what goes is gone, every other solid is as it was, and the rules for slide-off tops hold",
+      "the audience hall before the lane > the ground in the way in is level with both floors, to a step",
+      "the audience hall before the lane > the gates: 5 closes the new way out and ends the hall's court, 14 is gone, every other bar is where it was",
+      "the audience hall before the lane > its two: the heavy reaches all of the floor from his post, his ground ends at the wall across it; the red looks across it and keeps to it; everybody else is as before",
+      "the audience hall before the lane > on foot, gates open: from the drill yard through the hall into the lane, and back, 20 of 20, without a jump",
+      "the audience hall before the lane > with gate 5's bar down he gets neither to the stair nor into the lane, through the hall or past it; without the wall across the hall the stair is open, without the wall across the lane the lane",
+      "the audience hall before the lane > for an enemy (`courtFloor`) the hall, the lane and the room before the stair are three floors with every bar down, and hall and lane are one with gate 5 lifted",
+      "the audience hall before the lane > the floor is level up to the hall's east wall, in both orders of the courts, and whoever creeps along it walks away from it; without the strip there (`HALL_EDGE`) it sinks and holds him",
+      "the audience hall before the lane > seed 2: it is built there too, every piece once, gate 5 in the same door",
+      "the audience hall before the lane > seed 3: it is built there too, every piece once, gate 5 in the same door"
+    ],
     "src/world/journey/palace/lowLanding.test.ts": [
       "the low landing before gate 11, seed 1 > along the wall walk past the bowl, both ways, 20 of 20, gate shut and gate open, and he stays up on the deck",
       "the low landing before gate 11, seed 1 > along the wall with his shoulder to it he goes down into the bowl and up again, both ways, gate shut and open, without a jump; pressed against the wall he stops at the shut door's jamb where he did with the old landing, and walks on once he turns off it",
@@ -575,6 +615,7 @@
       "what his highest jump opens in the palace > with each gate opened in turn he reaches what the design lets him, and no further"
     ],
     "src/world/journey/palace/twoGates.test.ts": [
+      "two gates of one court (palace, seed 1) > which gates share a court",
       "two gates of one court (palace, seed 1) > court of gates 1+11+12, its last member behind gate 1",
       "two gates of one court (palace, seed 1) > court of gates 1+11+12, its last member behind gate 11",
       "two gates of one court (palace, seed 1) > court of gates 1+11+12, its last member behind gate 12",
@@ -584,6 +625,7 @@
       "two gates of one court (palace, seed 1) > court of gates 4+14, its last member behind gate 14",
       "two gates of one court (palace, seed 1) > court of gates 6+15, its last member behind gate 6",
       "two gates of one court (palace, seed 1) > court of gates 6+15, its last member behind gate 15",
+      "a red of the garden who has lost his way (the lead’s bench: 19 of 60 runs) > alive at the west end of the Arrow Walk, behind the garden’s wall, with the way back open: he holds the gate until he is dead, and is marked, also once the player has left the garden",
       "the ways on foot between the palace’s courts, searched once at the load > with every bar down no court is open to another; with all lifted each is joined to the next; and how long the search takes"
     ],
     "src/poc/vfx/courts.test.ts": [
@@ -608,6 +650,44 @@
       "her real ring, and cover that shuts while it warns > a broad wall does: he is not hit, and nothing burns round him",
       "her ring among posts and walls at random > wherever he is hit, flames burn within half a metre of him on that step (series 587)",
       "her ring among posts and walls at random > wherever he is hit, flames burn within half a metre of him on that step (series 3)"
+    ],
+    "src/world/kingRock.test.ts": [
+      "the rock north of the Bandit King’s road > the one-stage level, built right after a journey, has neither the cut nor its faces",
+      "the rock north of the Bandit King’s road > seed 1: its front is gone, and nobody gets onto it or past the seal",
+      "the rock north of the Bandit King’s road > seed 2: its front is gone, and nobody gets onto it or past the seal",
+      "the rock north of the Bandit King’s road > seed 3: its front is gone, and nobody gets onto it or past the seal",
+      "the rock north of the Bandit King’s road > seed 1: the real player stays 3 m under it, and would get up if it were lower"
+    ],
+    "src/world/palaceBank.test.ts": [
+      "the bank outside the palace's east walls, and the brook beside it > seed 1",
+      "the bank outside the palace's east walls, and the brook beside it > seed 2",
+      "the bank outside the palace's east walls, and the brook beside it > seed 1: the south edge: no walk leads onto ground without a walk back, and off the strip he walks out again",
+      "the bank outside the palace's east walls, and the brook beside it > seed 2: the south edge: no walk leads onto ground without a walk back, and off the strip he walks out again",
+      "the bank outside the palace's east walls, and the brook beside it > each switch alone, seed 1: the bank without the brook, the brook without the bank"
+    ],
+    "src/mechanics/player/insideNet.test.ts": [
+      "STAGED: a gate and its wards turn solid on him in the doorway > every boss arena with a gate, 279 spots walked to from outside: out within 0.5 s + 2 steps, unhurt, on the side his middle is on, never farther than a death",
+      "STAGED: a gate and its wards turn solid on him in the doorway > every boss arena with a gate, 279 spots walked to from inside: out within 0.5 s + 2 steps, unhurt, on the side his middle is on, never farther than a death",
+      "STAGED: a gate's bar turns solid on him between two posts > 0.3 m thick, on flat ground: physics lets him out, 20 spots from both sides: in time, unhurt, on the side his middle is on",
+      "STAGED: a gate's bar turns solid on him between two posts > 1 m thick, on flat ground: physics lets him out, 20 spots from both sides: in time, unhurt, on the side his middle is on",
+      "STAGED: a gate's bar turns solid on him between two posts > 0.3 m thick, in a hollow (no level way out): the net fetches him, 20 spots from both sides: in time, unhurt, on the side his middle is on",
+      "STAGED: a gate's bar turns solid on him between two posts > 1 m thick, in a hollow (no level way out): the net fetches him, 20 spots from both sides: in time, unhurt, on the side his middle is on",
+      "STAGED: a gate's bar turns solid on him between two posts > CONTROL: without the inside test the 1 m bar in the hollow holds him the whole 5 s",
+      "STAGED: between solids that hold him for good > 600 heaps of two to four boxes: from every one that holds a body the player is fetched, with no key and with one direction held (or he is out by himself in that time)",
+      "STAGED: an ordinary wedge on the edge of a sealed boss's court > a door in it: none: the net never moves him into the court nor out of it",
+      "STAGED: an ordinary wedge on the edge of a sealed boss's court > a door in it: of this fort: the net never moves him into the court nor out of it",
+      "STAGED: an ordinary wedge on the edge of a sealed boss's court > a door in it: of another fort: the net never moves him into the court nor out of it",
+      "never a key: out of ordinary stone he comes back to ground he walked, or where main puts him > a coping's corner before the drill yard's wall (the Lead): not onto the wall walk behind it, past the shut gate 1",
+      "never a key: out of ordinary stone he comes back to ground he walked, or where main puts him > in a pavilion's stone and a ward of the Empress's shut court at once (Sol): not from outside into the court",
+      "never a key: out of ordinary stone he comes back to ground he walked, or where main puts him > in his own ward and in ordinary stone at once, right before the edge of the court (Sol): never through the stone into it",
+      "a blow knocks him up a slope, under a beam > 20 starts through the real hit path: whoever gets over 2 cm deep in the beam is out in time",
+      "it never fires in ordinary play > at every well of the level, pressed at from four sides, interacting: 0 returns",
+      "STAGED: solids appear on him in a wall run > solids appear on him in the middle of a wall run: the run does not hold the half second up",
+      "STAGED: the barred gates of seed 1 turn solid on him > ten depths in each bar he can walk into, from both sides: out in time, unhurt, on the side his middle is on, never higher than on foot",
+      "no way out of a fight > with Phase: 36 tries of 20 s, never on the far side of a shut barrier",
+      "no way out of a fight > without Phase: 36 tries of 20 s, never on the far side of a shut barrier",
+      "no way out of a fight > STAGED, with Phase: shut on him in the middle of it, 36 tries of 20 s, he stays on the side his middle was on",
+      "no way out of a fight > STAGED, without Phase: shut on him in the middle of it, 36 tries of 20 s, he stays on the side his middle was on"
     ],
     "src/world/journey/gatekeepers.test.ts": [
       "the gatekeepers' yard, seed 1 > the finished level has all of them or none: the four in their court, the shut gate, the ink cache; the roofs shed him either way",
