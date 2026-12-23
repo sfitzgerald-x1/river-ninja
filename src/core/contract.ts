@@ -727,6 +727,12 @@ export interface Hunt {
   denseOffTrail?: boolean;
   /** Lit rests that shelter the player while this hunt's truce holds: closed XZ disks (distance ≤ radius, metres). See GLADES. Absent = none. */
   glades?: { pos: Vec3; radius: number }[];
+  /** QUIET PLACES: closed XZ disks (distance ≤ radius, metres) that bind this hunt's members only; no glade, no truce, nothing
+   *  a hit can break. While the player's bounds centre is inside one: no strike opens, none lands there, an owed one waits
+   *  until he is out; no member arrives or stands inside, one that is there leaves within 5 s. His hits count as ever, but
+   *  a member that survives one made from inside (a throw: where it was let go) vanishes and stays away while he is in; it
+   *  comes back some seconds after he has left, as hurt as it was. Dense growth is unaffected. Absent = none. */
+  quiet?: { pos: Vec3; radius: number }[];
 }
 
 /** A barred gate inside a fortress: solid until its court is cleared. ONE controller (src/core/barredGates.ts, game
