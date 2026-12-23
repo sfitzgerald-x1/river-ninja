@@ -765,6 +765,7 @@ describe('classes, thickets, arrows (plan §4 Classes)', () => {
     expect(sim.projectiles.length).toBe(1);
     // an arrow crosses the preferred band inside its life, and the draw is long enough to read
     expect(ARCHER.arrowSpeed * ARCHER.arrowLife).toBeGreaterThan(ARCHER.maxRange);
+    expect(ARCHER.arrowSpeed * ARCHER.longBow.arrowLife).toBeGreaterThan(ARCHER.longBow.maxRange);
     expect(ARCHER.drawTelegraph).toBeGreaterThanOrEqual(0.8);
     expect(ARCHER.retreatWithin).toBeLessThan(ARCHER.preferMin);
     expect(ARCHER.chaseSpeed).toBeLessThan(MOVE.runSpeed);

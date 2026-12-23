@@ -8,7 +8,8 @@
 //          (an arrow cut by a retirement can hurt nothing and claims nothing),
 //        · the LIVE archers in the cooldown that follows their own arrow at him (a turn INCLUDES THE COOLDOWN, so k
 //          archers shoot at k archers' rate whatever their number; a shooter's death ends this part, never the flight).
-//      At most PRESSURE.k turns at one target.
+//      At most PRESSURE.k turns at one target. FROM AFAR (more than PRESSURE.far.beyond m) an archer takes a turn only while
+//      fewer than PRESSURE.far.k are in use, by anyone at any distance: never a second one from out there.
 //  (2) THE QUEUE: an archer is a WAITER on a step iff it is ELIGIBLE on that step — seen, in range, its cooldown done,
 //      not in a shot, the zones and the fort's hold allowing it, its lane clear of allies. Its waiting AGE is the time
 //      since it last became eligible: kept across the squad's shot-book refusals (those are not part of eligibility),
@@ -39,12 +40,14 @@
 import type { Actor } from '../../core/contract';
 import type { PhysicsWorld } from '../../core/physics';
 
-export const PRESSURE: { k: number; admitHold: number } = {
+export const PRESSURE: { k: number; admitHold: number; far: { beyond: number; k: number } } = {
   /** turns (a draw → its arrow's flight → the cooldown after it) at one target at once, across all groups */
   k: 2,
   /** s: a waiter blocks an award only if its own draw checks admitted a draw within this long (a squad's shot book that
    *  refuses it a moment keeps its precedence; one its books keep refusing stops blocking anyone after this) */
   admitHold: 3.0,
+  /** beyond this many m (bow to chest) a turn begins only while fewer than `k` are in use: he cannot reach her there, so one at a time */
+  far: { beyond: 40, k: 1 },
 };
 
 /** (bench / tests) the budget off, to measure against main. */
@@ -61,6 +64,8 @@ export interface PressureFacts {
   eligibleSince: number;
   /** the target it waits for */
   waitsFor: number | null;
+  /** how far off it waits, m (absent: near) */
+  waitRange?: number;
   /** sim time of the last step its own draw checks admitted a draw (only an archer that could draw blocks an award) */
   admitAt: number;
   /** a fort post: the sim time of its last bid in its fort's LIVE volley and the fort it bid for (else null), and when that
@@ -122,16 +127,19 @@ export interface Eligibility {
   waitFor: number | null;
   /** the last step its own draw checks admitted a draw — WITHIN THIS eligibility period (cleared when the period restarts) */
   admitAt: number;
+  /** how far off it was on that step, m (absent: near) */
+  waitRange?: number;
 }
 /** THE QUEUE's one rule, applied by the archer on every step it is ELIGIBLE: its age runs from the step it became eligible
  *  — any step it was not (a blocked lane, a lost sighting, a shot, its cooldown) or another target restarts it. */
-export function stampEligible(e: Eligibility, now: number, dt: number, target: number): void {
+export function stampEligible(e: Eligibility, now: number, dt: number, target: number, range = 0): void {
   if (e.eligibleAt < now - dt - 1e-6 || e.waitFor !== target) {
     e.eligibleSince = now;
     e.admitAt = -Infinity; // (Sol #446 re-read (2): an admission belongs to its uninterrupted eligibility period and target)
   }
   e.eligibleAt = now;
   e.waitFor = target;
+  e.waitRange = range;
 }
 
 /** (tests / debug) the turns in use at `target` now, as shooter ids — read from the world's current actors. */
@@ -143,16 +151,16 @@ export function slotHolders(world: PhysicsWorld, target: number): number[] {
  * May archer `me` start a turn at `target` now? Yes when the turns in use (others') plus the eligible waiters OLDER than
  * `me` leave one free (oldest first; equal ages by id). A fort post in its fort's live volley (`fortPost`, awarded by its
  * fort's order) is judged by the same rule against everyone but its own fort's posts. While no more than k archers want a
- * target, nobody is ever refused.
+ * target, nobody is ever refused — but from afar (`range`, m: PRESSURE.far), where one turn in use is enough to wait.
  */
-export function maySlot(world: PhysicsWorld, actors: Actor[], me: PressureArcher, target: number, now: number, dt: number, fortPost = false, turnLen = 0): boolean {
+export function maySlot(world: PhysicsWorld, actors: Actor[], me: PressureArcher, target: number, now: number, dt: number, fortPost = false, turnLen = 0, range = 0): boolean {
   if (!PRESSURE_SWITCH.budget) return true;
   const used = turns(world, actors, target, me).size;
   // ONE AWARD DECISION for field archers and fort nominees alike (Sol #446 re-read (1)): the older eligible bidders who can
   // draw come first, whatever the update order. A FORT bids as ONE bidder whose age is its LONGEST-WAITING bidding post's
   // (Sol #446, third read: its fort-wait age carried into the shared award — a post's wait is bounded by its fort's own
   // rotation, never stretched by field archers younger than the fort's queue); a fort's nominee skips its own fort's posts.
-  const waiters: { id: number; since: number; fort: number | null }[] = [];
+  const waiters: { id: number; since: number; far: boolean }[] = [];
   const fortAge = new Map<number, { since: number; id: number }>();
   for (const a of actors) {
     if (!isPressureArcher(a) || !a.alive()) continue;
@@ -172,7 +180,7 @@ export function maySlot(world: PhysicsWorld, actors: Actor[], me: PressureArcher
       if (!cur || f.eligibleSince < cur.since - 1e-9 || (Math.abs(f.eligibleSince - cur.since) <= 1e-9 && id < cur.id)) fortAge.set(f.fortBid, { since: f.eligibleSince, id });
       continue;
     }
-    if (a !== me) waiters.push({ id, since: f.eligibleSince, fort: null });
+    if (a !== me) waiters.push({ id, since: f.eligibleSince, far: (f.waitRange ?? 0) > PRESSURE.far.beyond });
   }
   const mine = me.pressureFacts();
   const myFort = fortPost ? mine.fortBid : null;
@@ -182,9 +190,21 @@ export function maySlot(world: PhysicsWorld, actors: Actor[], me: PressureArcher
     const fa = fortAge.get(myFort);
     if (fa && fa.since < my.since - 1e-9) my = fa; // (its fort's age: the fort, not this post, is the bidder)
   }
-  const older = (o: { since: number; id: number }) => o.since < my.since - 1e-9 || (Math.abs(o.since - my.since) <= 1e-9 && o.id < my.id);
-  let ahead = 0;
-  for (const w of waiters) if (older(w)) ahead++;
-  for (const [fort, fa] of fortAge) if (fort !== myFort && older(fa)) ahead++;
-  return used + ahead < PRESSURE.k;
+  type Bid = { since: number; id: number };
+  const before = (o: Bid, p: Bid) => o.since < p.since - 1e-9 || (Math.abs(o.since - p.since) <= 1e-9 && o.id < p.id);
+  let near = 0; // (the older bidders within PRESSURE.far.beyond; every fort's: its posts' reach in the volley is 30 m)
+  let far = 0;
+  let first: (Bid & { far: boolean }) | null = null;
+  const count = (o: Bid & { far: boolean }) => {
+    if (!before(o, my)) return;
+    if (o.far) far++;
+    else near++;
+    if (!first || before(o, first)) first = o;
+  };
+  for (const w of waiters) count(w);
+  for (const [fort, fa] of fortAge) if (fort !== myFort) count({ ...fa, far: false });
+  if (range > PRESSURE.far.beyond) return used + near + far < PRESSURE.far.k;
+  // a far waiter stands before a near one only while it could take a turn itself: none in use, and it the first in the queue
+  const farTurn = used < PRESSURE.far.k && (first as (Bid & { far: boolean }) | null)?.far ? 1 : 0;
+  return used + near + farTurn < PRESSURE.k;
 }
