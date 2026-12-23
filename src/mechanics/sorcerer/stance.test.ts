@@ -14,9 +14,11 @@ import { arena, at, flat, spawn, type Arena } from './testkit';
 
 vi.setConfig({ testTimeout: 600_000 });
 const flag = SORCERER as { close: boolean };
+/** version A or B, as it is set in spells.ts: every test here but the two that compare them plays that one */
+const SHIPPED = CLOSE.strokes;
 afterEach(() => {
   flag.close = true;
-  (CLOSE as { strokes: number }).strokes = 0;
+  (CLOSE as { strokes: number }).strokes = SHIPPED;
 });
 
 const SWORD = new Set(['swipe', 'spin', 'heavy', 'launcher', 'sprintSlash', 'legSweep', 'drop']);
@@ -494,7 +496,7 @@ it('(measured) a player who only runs at him and strikes from an ordinary jump: 
     + ` ${med(rows.map((r) => r.spells))} spells and ${med(rows.map((r) => r.hearts))} hearts lost at the median (most ${Math.max(...rows.map((r) => r.hearts))}); a sword blow in ${struck} of ${opened} openings`);
   expect(struck / opened).toBeGreaterThanOrEqual(0.5);
   }
-  C.strokes = 0;
+  C.strokes = SHIPPED;
 });
 
 it('his fan can be dodged while he backs off: who changes his course 0.33 s or 0.4 s after the bolts leave loses next to nothing', () => {
@@ -564,7 +566,7 @@ it('from every distance between 4 and 9 m his fan can be dodged by who sees the 
   expect(worst).toBeLessThanOrEqual(0.1);
 });
 
-it('(CLOSE.strokes, off) set to 2 he rises at the second blow of an opening; at 0 he stays to its end', () => {
+it('(CLOSE.strokes) set to 2 he rises at the second blow of an opening; at 0 he stays to its end', () => {
   const C = CLOSE as { strokes: number };
   const lasts: number[] = [];
   for (const n of [0, 2]) {
@@ -581,7 +583,7 @@ it('(CLOSE.strokes, off) set to 2 he rises at the second blow of an opening; at 
       w.run(3, () => facing(w), () => !s.view().exposed);
       lasts.push(w.sim.time - from);
     } finally {
-      C.strokes = 0;
+      C.strokes = SHIPPED;
     }
   }
   console.log(`[stance] two blows in an opening: open for ${lasts[0].toFixed(2)} s with CLOSE.strokes 0, ${lasts[1].toFixed(2)} s with 2`);

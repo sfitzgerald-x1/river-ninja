@@ -67,7 +67,7 @@ export const CLOSE = {
   give: { speed: 5.1, far: 4, hold: 1.0, charging: 8.0 }, // giving ground. m/s: 60 % of the player's run (8.5), so a runner gains on him; m at a time; s he then stays where he is. While he charges: m/s, still slower than a runner, and without a stop, or a player who only runs would never see a spell
   open: { from: 0.15, low: 2.8, still: 1.9, under: 1.2 }, // THE OPENING after every spell. s after it leaves him he begins to sink; m, his feet over the ground, where an ordinary jump brings the sword to him; s he hangs there (1.4: a player from 12 m struck him in 27 of 61; 1.7: in 38 of 80)
   // (under: s he hangs there when he has sunk to a player who stays under him, without a spell before it)
-  strokes: 0 as number, // OFF (0): so many sword blows in one opening and he rises at once. For the user to choose: as it is, two openings are enough to fell him
+  strokes: 0 as number, // so many sword blows in one opening and he rises at once; 0: he stays low to its end. THE USER CHOOSES: 0 (version A: two openings are enough to fell him) or 2 (version B: it takes three)
   // a player who has been this near (m) for this long (s) without a break: he leaves him in one dash (m, m/s), free after each opening and else once in `every` s; when it is not free he sinks to him, as after a spell, instead of hanging over his head out of reach
   leave: { within: 4, after: 0.5, reach: 9, speed: 18, every: 5 },
   flight: 0.9, // s his bolts take at least to a player: from near by they fly slower, or who sees them leave him (0.33 to 0.4 s) could not get out of their way (at 14 m/s from 4 to 5 m: 37 hits of 39 fans, dodged at 0.33 s)
