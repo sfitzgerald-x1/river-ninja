@@ -222,7 +222,7 @@ describe("the temple's court (seed 1)", () => {
       const R = pagodaRoofs(L)[0].box, r = { x0: R.min.x, z0: R.min.z, x1: R.max.x, z1: R.max.z };
       expect(near.filter((s) => s.tag !== 'pagoda' && s.tag !== 'pagoda-foot' && apart(r, [s]) < 1.4).map(show)).toEqual([]);
     });
-    it('has its drawn record, its lantern and its archer with it', () => {
+    it('has its drawn record and its lantern with it, and nobody stands on it any more', () => {
       const [R, O] = [pagodaRoofs(L)[0].box, pagodaRoofs(off)[0].box], dx = R.min.x - O.min.x, dz = R.min.z - O.min.z;
       for (const M of [MAINS.pagoda, MAINS.lantern]) {
         const at = (l: Level, x: number, z: number) => l.decor.filter((d) => d.kind === M.kind && d.tag === M.tag && Math.hypot(d.pos.x - x, d.pos.z - z) < 0.05);
@@ -231,7 +231,7 @@ describe("the temple's court (seed 1)", () => {
       }
       const on = (l: Level, B: Solid['box']) => l.spawns.enemies.filter((e) => e.pos.x > B.min.x && e.pos.x < B.max.x && e.pos.z > B.min.z && e.pos.z < B.max.z && Math.abs(e.pos.y - B.max.y) < 0.1).map((e) => e.id);
       expect(on(off, O).length).toBeGreaterThan(0);
-      expect(on(L, R)).toEqual(on(off, O));
+      expect(on(L, R)).toEqual([]);
     });
   });
 

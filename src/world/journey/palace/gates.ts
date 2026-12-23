@@ -7,8 +7,8 @@
 // lintel's depth, and it spans that slice from jamb face to jamb face and from the lowest floor under it to the lintel's underside.
 // So a wall moved by a later stage moves its bar with it, and nothing stands open at the sides, the sill or the head.
 //
-// EACH COURT is its space's floor band in the graph, carried to (or ended at) the approach face of its main gate's bar, and cut 0.1 m below the lowest wall-walk deck standing in its footprint (the gate
-// box's band reaches 71.0, over the landing of W1's stair at 70.5).
+// EACH COURT is its space's floor band in the graph, carried to (or ended at) the approach face of its main gate's bar, and cut 0.1 m below the lowest wall-walk deck standing in its footprint, never lower than
+// under the walks' own height (the gate box's band reaches 71.0; the landing before W1's door, 1.6 m under the walk, is a part of that court).
 import type { BarredGate, Level, Solid } from '../../../core/contract';
 import type { Box3 } from '../../../core/math';
 import { box3 } from '../../../core/math';
@@ -16,7 +16,9 @@ import { PhysicsWorld } from '../../../core/physics';
 import { DRILL_YARD } from './drillYard';
 import { GARDEN } from './garden';
 import { fortGraph, type FortGraph, type FortLink } from './graph';
-import { gateStands } from './kit';
+import { hallIsFirst } from './hallIsFirst';
+import { gateStands, LADDER } from './kit';
+import { COURT_GATE, courtStands } from './templeCourt';
 
 type Axis = 'x' | 'z';
 
@@ -36,6 +38,8 @@ export interface PalaceGateSpec {
 
 /** The floor groups of each court (the garrison pin); never a gallery's, never his. */
 export const COURT_GROUPS: Record<string, number[]> = { K0: [500], KD: [501, 502], K3: [503], K5: [506, 507], HALL: [508, 521], K6: [510, 511] };
+/** Each court's name on the line at its gates: "2 left in …" (the palace owner's; the forecourt's stands with its gate, forecourt.ts). */
+export const COURT_NAMES: Record<string, string> = { K0: 'the outer court', KD: 'the drill yard', K3: 'the lane', K5: 'the garden', HALL: 'the audience hall', K6: 'the alleys' };
 
 export const PALACE_GATES: PalaceGateSpec[] = [
   // (its jambs are the sanmon's ROUND posts, two a side: the bar stands across the front pair's middle, where they are widest; between
@@ -58,6 +62,18 @@ export const PALACE_GATES: PalaceGateSpec[] = [
   // deaths in 20 at 5 hearts), so it opens with G6, once the alleys are clear. The graph has it as a plain door: named here (`linkOf`)
   { id: 15, gate: 'NW-DOOR', look: 'doors', way: '+z', thick: 0.5, set: 0 },
 ];
+
+/** GATE 5 WITH THE HALL BEFORE THE LANE: still the hall's own (the same number and groups, so a saved game keeps its meaning), but in the door over
+ *  its landing. Flush with the hall's face: the court ends there, and nobody can stand in the doorway before the shut leaves. */
+const HALL_WAY_OUT: PalaceGateSpec = { id: 5, gate: 'G-H', look: 'doors', way: '-z', thick: 0.5, set: 0 };
+/** The gates of THIS level: with the hall before the lane, gate 5 stands elsewhere and W4's door (14) is walled up. */
+export function palaceGates(level: Level): readonly PalaceGateSpec[] {
+  const list = !hallIsFirst(level) ? PALACE_GATES : PALACE_GATES.filter((q) => q.gate !== 'W4-DOOR').map((q) => (q.id === HALL_WAY_OUT.id ? HALL_WAY_OUT : q));
+  // (with the temple's court, number 4 is its grille; the gates of what the court shuts off have no link in the graph and fall away by themselves)
+  return courtStands(level) ? list.map((q) => (q.id === COURT_GRILLE.id ? COURT_GRILLE : q)) : list;
+}
+/** the temple's court's grille, measured in the finished gatehouse like every other bar */
+const COURT_GRILLE: PalaceGateSpec = { id: 4, gate: 'G-COURT', look: 'portcullis', way: '+z', thick: 0.5, set: 0.04 };
 
 /** A gate's link in the graph and the court that opens it. */
 function linkOf(g: FortGraph, gate: string): { link: FortLink; opensWith: string } | undefined {
@@ -130,7 +146,7 @@ export function courtBox(level: Level, space: Box3): Box3 {
   let top = space.max.y;
   for (const s of level.solids) {
     if (s.tag !== 'walk-deck' || s.box.max.y <= space.min.y || s.box.max.y > top) continue;
-    if (overlap(s.box.min.x, s.box.max.x, space.min.x, space.max.x) > EPS && overlap(s.box.min.z, s.box.max.z, space.min.z, space.max.z) > EPS) top = s.box.max.y - 0.1;
+    if (overlap(s.box.min.x, s.box.max.x, space.min.x, space.max.x) > EPS && overlap(s.box.min.z, s.box.max.z, space.min.z, space.max.z) > EPS) top = Math.min(top, Math.max(s.box.max.y, LADDER.deck) - 0.1);
   }
   return box3(space.min.x, space.min.y, space.min.z, space.max.x, top, space.max.z);
 }
@@ -141,17 +157,19 @@ export function placeGates(level: Level): void {
   const g = fortGraph(level);
   if (!g.spaces.length) return;
   const ph = new PhysicsWorld(level);
-  const gates = (level.barredGates ??= []);
-  for (const spec of PALACE_GATES) {
+  const gates = (level.barredGates ??= []), specs = palaceGates(level);
+  for (const spec of specs) {
     const found = linkOf(g, spec.gate), link = found?.link;
     const court = found && g.spaces.find((s) => s.id === found.opensWith);
-    const groups = court && COURT_GROUPS[court.id];
-    const bar = link && fitBar(level, ph, link.at, spec);
+    const own = court?.id === 'K5' && courtStands(level) ? COURT_GATE : undefined;
+    const groups = own ? own.groups : court && COURT_GROUPS[court.id];
+    // (the grille's opening is 8.5 m high under a lintel of 2.2 m, no lintel `fitBar` knows: its bar comes with the court, whose test holds it to the opening)
+    const bar = link && (own ? box3(own.bar[0].min.x, own.bar[0].min.y, own.bar[0].min.z, own.bar[0].max.x, own.bar[0].max.y, own.bar[0].max.z) : fitBar(level, ph, link.at, spec));
     if (!court || !groups || !bar || gateStands(level, spec.gate, spec.id, groups, bar)) continue;
     // THE COURT RUNS EXACTLY TO ITS MAIN GATE's BAR: no further (the hall's band ran 3 m on, up S3's flight behind the barricade) and
     // no less (the garden's stopped at the moat's bank, 6 m short of the drawbridge: whoever stood at the shut leaf was outside it)
     const box = courtBox(level, court.box);
-    const main = PALACE_GATES.find((q) => q.id < 10 && g.links.some((l) => l.barred?.gate === q.gate && l.barred.opensWith === court.id));
+    const main = specs.find((q) => q.id < 10 && g.links.some((l) => l.barred?.gate === q.gate && l.barred.opensWith === court.id));
     const mainLink = main && g.links.find((l) => l.barred?.gate === main.gate);
     const mainBar = main && mainLink && fitBar(level, ph, mainLink.at, main);
     if (main && mainBar) {
@@ -162,7 +180,8 @@ export function placeGates(level: Level): void {
     // ... AND TAKES IN THE GROUND UNDER ITS OWN SOUTH WALK (the footprint only: the box's top stays 0.1 m below the decks, so nobody up
     // there is counted): the whites' leash has the same footprint, so they rise while he stands on W1 or W4.
     if (court.id === 'KD') box.min.z = DRILL_YARD.w1.z0;
-    if (court.id === 'K5') box.min.z = GARDEN.w4.z0;
-    gates.push({ id: spec.id, bar: [bar], court: box, groups: [...groups], look: spec.look });
+    if (court.id === 'K5' && !own) box.min.z = GARDEN.w4.z0;
+    // (the court's grille waits for its three keepers by name; their people need not fall, and a gate with keepers names no court)
+    gates.push({ id: spec.id, bar: [bar], court: box, groups: [...groups], look: spec.look, ...(own ? { keepers: own.keepers, only: [...own.only!] } : { courtName: COURT_NAMES[court.id] }) });
   }
 }
