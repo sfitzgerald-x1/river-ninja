@@ -11,26 +11,17 @@
 //
 // OFF by default (`DEN_FIGHT_ON`), and nothing without the place (`DEN_ON`): the level is then exactly as without this code.
 //
+// WRITTEN SINCE, each owed row a test with the three switches on (whether they are green is their run's to say, not this comment's):
+//  - the fighting, on seed 1: denLive.test.ts. The level check; the ronin by the well; the cliff's fence, (75, 266.4) and (73.2, 269.4), and the drop from
+//    it; the wait outside; river and edge; the beginning; nobody from outside; 20 fights each by a decent and an ordinary player;
+//  - a save of edition 4 carried onto the map with the den: denSave.test.ts;
+//  - `battles` in `LEVEL_FIELDS`, and the stretch's rows with the den on: ../stretch.test.ts;
+//  - the Empress's woods take the clearing's old ground by the ground it was made in (`empressDenOn`, ../empressDen.ts), not by matching heights;
+//  - the clearing's steep faces are declared to the level's validator (`EMPRESS_DEN_FACES`), and all three classes have their part in battles.
 // STILL MISSING before it can be switched on:
-//  - the sorcerer's and the berserker's own part in battles (`BATTLE_READY` in mechanics/shared/battle.ts); the ronin has his;
-//  - outside this file: `battles` in `LEVEL_FIELDS` (../stretch.test.ts names every field of a level).
-//  - the owed rows below;
-//  - the clearing's steep faces declared to the level's validator, with a row over the whole map: 8 to 13 a seed are not (World Terrain, ../empressDen.ts);
-//  - the Empress's woods take the clearing's old ground (`EMPRESS_DEN_LAST.moved`) by the ground's own grid, not by matching its heights (empressWoods.ts);
-//  - denDrops.test.ts once more on main as it is then, in its long form too, and lateEdits.test.ts in the long form;
-//  - an edition of the map, proven with old saves; and the three switches in ONE change: `DEN_ON`, `EMPRESS_DEN_ON` (../empressDen.ts), `DEN_FIGHT_ON`.
-//    The same change puts all three on the list `LATER` in ../palaceOff.test.ts (not before: its rows switch on whatever is on it).
-// OWED ROWS, about the fighting, which can't be written before that: the ronin draws when one of the others falls, and at once at any blow
-// that reaches him; the player who drops in from the cliff under the thousand gates; the wait outside, and the battle as it was after it.
-// FROM THE CLIFF'S FENCE, (75, 266.4) and (73.2, 269.4), about 12 m over them, he looks down on all three (the far bank coder; the path round his
-// tower leads past). The lead's row: (1) three shurikens and all of Ink Fire thrown at each of the three from there: nobody loses health, each throw
-// is visibly turned; (2) written down: whether a throw from outside wakes the waiting ronin; none of the three leaves the ground or stands helpless
-// at its edge under the fence; (3) nothing of theirs reaches him up there unwarned, the sorcerer's cast above all. The drop-in starts there too.
-// BY THE RIVER AND THE EDGE (the lead): each of the three knocked in at (46, 255) is out and fighting again within 3 s, 20 of 20; the player knocked in
-// is never stuck between river and battle; in 20 fights: how often the berserker is knocked over an edge, back within 3 s each time, the player's hit
-// turned for that in at most 1; no rush of his is begun that would end outside the ground.
-// THE BEGINNING (the lead): one member struck or assassinated before the start: the others are awake within half a second, and the first warning comes
-// in the player's view; nothing of the berserker's before the player is on the ground and has had him in the picture for half a second.
+//  - denDrops.test.ts and lateEdits.test.ts in the long form, on main as it is then;
+//  - the switch-on, ONE change: `DEN_ON`, `EMPRESS_DEN_ON` (../empressDen.ts) and `DEN_FIGHT_ON`; all three on the list `LATER` in ../palaceOff.test.ts (not
+//    before: its rows switch on whatever is on it); and the map's edition that names groups 271, 272 and 273 (game/mapEdition.ts), with its roster.
 import type { Battle, EnemySpawn, Level, NinjaClass } from '../../core/contract';
 import { box3, yawOf, type Box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
@@ -43,7 +34,7 @@ type P2 = readonly [number, number];
 /** `faces`: the point he looks at from his post */
 interface Post { id: number; class: NinjaClass; at: P2; faces: P2 }
 
-export const DEN_FIGHT_ON = { on: false };
+export const DEN_FIGHT_ON = { on: true };
 
 /** where the trail comes into the clearing: its last point (`EMPRESS_WOODS.trail.line`) */
 const ENTRY: P2 = [52, 237];
