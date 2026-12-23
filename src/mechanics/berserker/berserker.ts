@@ -22,6 +22,8 @@
 // THE PLAYER'S BERSERK (shared/berserkRespect.ts; `giveGround`): while it runs he opens no warning. WARY he backs off and circles, slower than
 // the player; once it has cost him more than half his health he is AWAY: he leaps off and keeps his distance. Always on his own ground, his face to
 // the player, in the player's view where he can; cornered he stands and takes it. It draws no dice, and off the rule's list nothing differs.
+// HIS ENTRANCE (`enter` / `skipEnter`; a battle's runner calls them): a poise, his chop's leap without the blow, a landing beside whoever stands there.
+// Until it is over he deals nothing, takes nothing, warns of nothing and has no turn. Never entered, he fights exactly as without it.
 // Not supported (nothing asks for it): EnemySpawn.ambush, Squad 'hold' dormancy, climbing, throwing.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
@@ -73,6 +75,14 @@ export interface BerserkerDebug {
   wedge: Wedge | null;
   striking: boolean;
   post: Vec3;
+}
+
+/** The entrance under way: s since it began, whether he has landed, and the way he came (a yaw). */
+interface Entrance {
+  t: number;
+  landed: boolean;
+  apex: number;
+  yaw: number;
 }
 
 /** Of no group: to him every battle's ground still closed is the wrong side. */
@@ -231,6 +241,9 @@ export class BerserkerActor implements EnemyActor {
   private giveYaw: number | null = null;
   private giveUntil = -Infinity;
 
+  /** HIS ENTRANCE; null: none under way, and nothing differs. Its flight is the strikeless leap ('hop'), so runLeap sets him down. */
+  private entrance: Entrance | null = null;
+
   private dead = false;
   private assassinated = false;
   private deadTime = 0;
@@ -284,6 +297,10 @@ export class BerserkerActor implements EnemyActor {
   corpseExpired(): boolean {
     return this.dead && this.deadTime >= NINJA.corpseTime;
   }
+  /** Shared BodyContact: flying in, he shoves no player he passes over (he can neither hurt nor be hurt then). */
+  get noPlayerContact(): boolean {
+    return this.entrance !== null && this.action === 'hop';
+  }
   /** In an attack that can still hurt (its tell, its strike): the partner waits. */
   attacking(): boolean {
     return this.alive() && (this.action === 'tell' || this.action === 'retell' || this.striking());
@@ -335,6 +352,7 @@ export class BerserkerActor implements EnemyActor {
   retire(ctx: SimContext): void {
     if (this.retired) return;
     this.clock = ctx.time;
+    this.entrance = null;
     this.dropAttack();
     this.dry = null;
     const own = this.mine();
@@ -350,7 +368,7 @@ export class BerserkerActor implements EnemyActor {
   }
   /** Shared RestingActor: doing nothing whose effect could be seen. */
   atRest(): boolean {
-    if (!this.admitted || !this.placed || this.health.flash01 > 0) return false;
+    if (!this.admitted || !this.placed || this.entrance || this.health.flash01 > 0) return false;
     if (this.dead) return this.grounded && this.corpseExpired();
     if (this.patrol || this.aware !== 'unaware' || this.action !== 'none' || !this.grounded || this.pushing || this.topExit) return false;
     if (this.vel.x !== 0 || this.vel.z !== 0 || this.wish.x !== 0 || this.wish.z !== 0) return false;
@@ -436,7 +454,7 @@ export class BerserkerActor implements EnemyActor {
     this.setAwareness(ctx, 'unaware', 'sight');
   }
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
-    if (!this.admit(ctx) || this.dead || !ctx.player?.alive()) return;
+    if (!this.admit(ctx) || this.dead || this.entrance || !ctx.player?.alive()) return; // (his entrance ends with him alert to the player)
     this.clock = ctx.time;
     if (reason !== 'body' && edgeBetween(ctx, this, ctx.player)) return; // (no word of a player beyond a battle's edge reaches him)
     if (reason === 'group') this.becomeAlert(ctx, reason, at, Math.max(this.lastKnownTime, this.squad?.center ? this.squad.centerTime : ctx.time));
@@ -555,7 +573,7 @@ export class BerserkerActor implements EnemyActor {
 
   // ---------------------------------------------------------------- hits on him
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
-    if (!this.admit(ctx) || this.dead) return NO_HIT;
+    if (!this.admit(ctx) || this.dead || this.entrance) return NO_HIT;
     this.clock = ctx.time;
     this.squad?.wake();
     const p = ctx.player;
@@ -667,6 +685,7 @@ export class BerserkerActor implements EnemyActor {
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
     this.clock = ctx.time;
+    if (this.entrance) return this.runEntrance(ctx, this.entrance);
     if (!ctx.level.battles) return this.step(ctx);
     const from = { ...this.pos };
     this.askPlace(ctx);
@@ -853,6 +872,169 @@ export class BerserkerActor implements EnemyActor {
     if (this.action !== 'none') return;
     if (distXZ(this.pos, this.post) > 0.15) this.go(ctx, this.post, B.walkSpeed, 0.1);
     if (!edgeBetween(ctx, this, p)) this.wantYaw = yawToward(this.pos, p.pos);
+  }
+
+  // ---------------------------------------------------------------- HIS ENTRANCE
+  /** He comes in from `from` (a gate's top) to `to` (the floor), harmless and unharmed; returns how long it takes (s). 0: he is dead or gone, and nothing begins. */
+  enter(ctx: SimContext, from: Vec3, to: Vec3): number {
+    if (!this.admit(ctx) || this.dead) return 0;
+    const K = B.entrance;
+    this.clock = this.now = ctx.time;
+    // whatever he was at is over, and everything he held goes back
+    this.entrance = null;
+    this.dropAttack();
+    this.setAction('none', 0);
+    this.squad?.turn?.drop(this.id, ctx.time);
+    this.seated = this.pushing = this.topExit = this.waiting = this.seen = this.heard = false;
+    this.dry = this.wanted = this.rushOwed = this.prog = this.cover = this.noReachSince = null;
+    this.stim = this.bodyAt = this.farThrow = this.shoutIn = this.refused = null;
+    this.wish = { x: 0, z: 0 };
+    this.walls = [];
+    this.placed = true;
+    this.entrance = { t: 0, landed: false, apex: K.apexes[0], yaw: yawToward(from, to) };
+    this.leapFrom = { ...from };
+    this.leapTo = this.entrySpot(ctx, to, from);
+    // (the flight's own first frame puts him there)
+    this.setAction('hop', K.flight);
+    this.runLeap(ctx, false);
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.setAction('none', 0);
+    this.flourish = K.poise;
+    this.yaw = this.wantYaw = this.entryYaw(ctx, this.entrance);
+    this.refreshAnim();
+    return K.poise + K.flight + K.settle;
+  }
+  /** The entrance is over in this very step: he stands where it would have set him down. Nothing happens if there is none. */
+  skipEnter(ctx: SimContext): void {
+    const e = this.entrance;
+    if (!e) return;
+    this.clock = this.now = ctx.time;
+    // (landed already, he moves only if somebody is in him)
+    const inHim = e.landed && this.bodyOn(ctx, this.pos, 0) !== null;
+    if (!e.landed || inHim) {
+      this.leapFrom = { ...this.pos };
+      this.leapTo = this.entrySpot(ctx, this.leapTo ?? this.pos, this.pos);
+      this.setAction('hop', B.entrance.flight);
+      this.actionT = this.actionLen;
+      this.runLeap(ctx, true);
+    }
+    this.endEntrance(ctx, e);
+  }
+  private runEntrance(ctx: SimContext, e: Entrance): void {
+    const K = B.entrance, dt = ctx.dt, p = ctx.player;
+    this.now = ctx.time;
+    this.squad?.join(this);
+    this.health.tick(dt);
+    this.steer.clearOutputs();
+    this.steer.tick(dt);
+    if (p?.alive()) {
+      this.playerWasAlive = true;
+      this.prevPlayer = { ...p.pos }; // (however far he runs meanwhile, that is no respawn)
+    }
+    e.t += dt;
+    const air = e.t - K.poise, stood = air - K.flight;
+    if (air < -1e-9) this.flourish = -air;
+    else if (!e.landed) this.flyIn(ctx, e, air);
+    else {
+      this.actionT = stood;
+      if (this.action === 'land' && stood >= K.land - 1e-9) this.setAction('none', 0);
+      this.wantYaw = this.entryYaw(ctx, e);
+      this.yaw = wrapAngle(this.yaw + clamp(angleDiff(this.yaw, this.wantYaw), -B.turnRate * dt, B.turnRate * dt));
+    }
+    if (this.entrance && stood >= K.settle - 1e-9) this.endEntrance(ctx, e);
+    this.refreshAnim();
+    this.tickAnim(ctx.time, dt);
+  }
+  /** One step of the flight. Its landing gives way to whoever walks onto it, up to the step he comes down. */
+  private flyIn(ctx: SimContext, e: Entrance, air: number): void {
+    const K = B.entrance;
+    this.leapTo = this.entrySpot(ctx, this.leapTo!, this.pos);
+    if (this.action !== 'hop') {
+      const to = this.leapTo;
+      e.apex = K.apexes.find((a) => this.arcClear(ctx, to, a, K.flight)) ?? K.apexes[0];
+      this.flourish = 0;
+      this.setAction('hop', K.flight);
+      if (distXZ(this.pos, to) > 0.1) this.yaw = this.wantYaw = yawToward(this.pos, to);
+      ctx.events.emit('jump', { id: this.id, pos: { ...this.pos }, kind: 'ground' });
+    }
+    this.actionT = Math.min(air, K.flight);
+    const done = air >= K.flight - 1e-9;
+    this.runLeap(ctx, done);
+    if (!done) return;
+    e.landed = true;
+    if (this.grounded) ctx.events.emit('shake', { trauma: K.shake });
+    else this.endEntrance(ctx, e); // (the spot became no footing in flight: he slides off it by the shared rule, like any leap)
+  }
+  private endEntrance(ctx: SimContext, e: Entrance): void {
+    const p = ctx.player?.alive() ? ctx.player : null;
+    this.yaw = this.wantYaw = this.entryYaw(ctx, e);
+    this.entrance = null;
+    this.leapFrom = this.leapTo = null;
+    this.setAction('none', 0);
+    this.vel = { x: 0, y: 0, z: 0 };
+    if (p) {
+      this.playerWasAlive = true;
+      this.prevPlayer = { ...p.pos };
+      this.playerId = p.id;
+    }
+    this.becomeAlert(ctx, 'boss', p ? p.pos : null);
+    this.flourish = 0; // (he has made his show)
+    this.refreshAnim();
+  }
+  /** To the player; with none alive, or one exactly under him, the way he came. */
+  private entryYaw(ctx: SimContext, e: Entrance): number {
+    const p = ctx.player;
+    return p?.alive() && distXZ(this.pos, p.pos) > 1e-3 ? yawToward(this.pos, p.pos) : e.yaw;
+  }
+  /** Who lives and stands at `at`, `room` m of air between the two included? The player counts at any height: he may come down there. */
+  private bodyOn(ctx: SimContext, at: Vec3, room: number): Actor | null {
+    for (const o of ctx.actors) {
+      if (o === this || !o.alive() || (o !== ctx.player && Math.abs(o.pos.y - at.y) >= H)) continue;
+      const b = o.bounds();
+      if (distXZ(o.pos, at) < R + (b.max.x - b.min.x) / 2 + room - 1e-6) return o;
+    }
+    return null;
+  }
+  /** Ground at x / z near height `y` that his entrance may end on: his own side of every edge, inside his court, dry, room for his body. */
+  private entryFooting(ctx: SimContext, x: number, z: number, y: number): Vec3 | null {
+    if (!this.inCourt(x, z) || wrongSide(ctx.physics, this, x, z)) return null;
+    let s = standable(ctx.physics, x, z, y, R, H);
+    if (!s) {
+      // (sloping ground: standable measures his box from its middle; stood on its highest corner he may have room)
+      const g = ctx.physics.groundHeight(x, z, y + 1.5);
+      if (g.solid || Math.abs(g.y - y) > 1.6 || !supportedAt(ctx.physics, { x, y: g.y, z }, x, z, R, H, AI.maxDrop)) return null;
+      s = placeOnGround(ctx.physics, { x, y: g.y, z }, R);
+      if (!ctx.physics.isFree(bodyBox({ pos: { x: s.x, y: s.y + 0.02, z: s.z }, radius: R, height: H - 0.05 }))) return null;
+    }
+    return this.tooDeep(ctx, s.x, s.z, s.y) ? null : s;
+  }
+  /** Where he comes down for `near`: there, if it is clear; beside whoever stands on it, or beside ground that will not do, the nearest spot that is
+   *  (of two as near, the one toward `side`, where he comes from). Asked again of its own answer it changes nothing until somebody comes too close. */
+  private entrySpot(ctx: SimContext, near: Vec3, side: Vec3): Vec3 {
+    const K = B.entrance;
+    const here = this.entryFooting(ctx, near.x, near.z, near.y);
+    const who = this.bodyOn(ctx, near, K.room);
+    if (here && !who) return here;
+    const c = who ? who.pos : near;
+    const w = who?.bounds();
+    const first = w ? R + (w.max.x - w.min.x) / 2 + K.beside : 0.5;
+    for (const more of [0, 0.5, 1, 1.5, 2.5, 3.5]) {
+      let best: Vec3 | null = null;
+      let bestD = Infinity;
+      for (let k = 0; k < 24; k++) {
+        const a = (k / 24) * Math.PI * 2;
+        const q = this.entryFooting(ctx, c.x + Math.sin(a) * (first + more), c.z + Math.cos(a) * (first + more), near.y);
+        if (!q || this.bodyOn(ctx, q, K.room)) continue;
+        const d = distXZ(q, near) + 1e-3 * distXZ(q, side);
+        if (d >= bestD) continue;
+        // (not through a wall to the next room)
+        if (here && !ctx.physics.lineOfSight({ x: here.x, y: here.y + CHEST, z: here.z }, { x: q.x, y: q.y + CHEST, z: q.z })) continue;
+        best = q;
+        bestD = d;
+      }
+      if (best) return best;
+    }
+    return here ?? placeOnGround(ctx.physics, { ...near }, R); // nowhere at all: as asked, and the bodies part by the shared separation
   }
 
   private step(ctx: SimContext): void {
@@ -1757,14 +1939,15 @@ export class BerserkerActor implements EnemyActor {
   }
   private runLeap(ctx: SimContext, done: boolean): void {
     const chop = this.action === 'leap';
+    const e = this.entrance; // (it comes in from outside the edge, and to a spot already looked at: nothing on the way stops it)
     const prev = { ...this.pos };
-    const next = this.arc(clamp(this.actionT / this.actionLen, 0, 1), chop ? B.chop.apex : AI.hopApex);
+    const next = this.arc(clamp(this.actionT / this.actionLen, 0, 1), chop ? B.chop.apex : e ? e.apex : AI.hopApex);
     this.grounded = false;
-    if (this.steer.closed?.(prev, next.x, next.z) || this.onWaiter(ctx, next.x, next.z)) {
+    if (!e && (this.steer.closed?.(prev, next.x, next.z) || this.onWaiter(ctx, next.x, next.z))) {
       this.cancelStrike(); // the edge closed in mid-flight: he drops here, no landing, no strike
       return;
     }
-    if (!ctx.physics.isFree(bodyBox({ pos: { x: next.x, y: next.y + 0.05, z: next.z }, radius: R, height: H - 0.05 }))) {
+    if (!e && !ctx.physics.isFree(bodyBox({ pos: { x: next.x, y: next.y + 0.05, z: next.z }, radius: R, height: H - 0.05 }))) {
       // If a gate closes mid-flight, drop here without striking or emitting a landing beyond it.
       this.leapFrom = this.leapTo = null;
       this.vel = { x: 0, y: 0, z: 0 };
@@ -1786,10 +1969,10 @@ export class BerserkerActor implements EnemyActor {
       return;
     }
     this.grounded = true;
-    ctx.events.emit('land', { id: this.id, pos: { ...at }, impact: chop ? 12 : 8 });
+    ctx.events.emit('land', { id: this.id, pos: { ...at }, impact: chop || e ? 12 : 8 });
     if (!chop) {
       this.prog = null;
-      this.setAction('land', AI.hopRecover);
+      this.setAction('land', e ? B.entrance.land : AI.hopRecover);
       return;
     }
     this.lightWarning();
@@ -2042,6 +2225,7 @@ export class BerserkerActor implements EnemyActor {
       case 'leap':
         return 'slam';
       case 'hop':
+        if (this.entrance) return 'slam'; // (the chop's own leap)
         return this.vel.y > 0 ? 'jump' : 'fall';
       case 'stun':
         return 'stagger';
@@ -2093,7 +2277,7 @@ export class BerserkerActor implements EnemyActor {
       animProgress: this.dead ? clamp(this.deadTime / NINJA.corpseTime, 0, 1) : this.action !== 'none' && this.actionLen > 0 ? clamp(this.actionT / this.actionLen, 0, 1) : this.flourish > 0 ? 1 - this.flourish / AI.alertFlourish : 0,
       comboIndex: this.attack === 'combo' ? Math.min(this.swingIdx, B.combo.swings - 1) : 0,
       charge: 0,
-      grounded: this.grounded,
+      grounded: this.grounded || (this.entrance !== null && this.action === 'none'), // (he poises on his perch)
       wallNormal: null,
       climbDir: null,
       height: this.bodyHeight(),
@@ -2137,7 +2321,7 @@ export class BerserkerActor implements EnemyActor {
   /** Alert him and start `a` at the player now (turns and squad rules still apply); returns whether it started. */
   debugStart(ctx: SimContext, a: BerserkerAttack): boolean {
     const p = ctx.player;
-    if (!p || !this.admit(ctx) || this.dead || !this.mayClose || !this.allowed(ctx, a, p.pos)) return false;
+    if (!p || !this.admit(ctx) || this.dead || this.entrance || !this.mayClose || !this.allowed(ctx, a, p.pos)) return false;
     this.clock = ctx.time;
     this.becomeAlert(ctx, 'hit', p.pos);
     if ((this.action !== 'none' && this.action !== 'standUp' && this.action !== 'land') || !this.mayOpen(ctx, this.partners(ctx))) return false;
