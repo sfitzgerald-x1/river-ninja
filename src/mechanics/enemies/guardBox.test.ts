@@ -40,6 +40,52 @@ describe('a red with a guard box', () => {
       expect(distXZ(n.pos, n.spawnPos), 'home').toBeLessThan(0.6);
     }
   });
+  // GUARDS guardReaches(): slashStart() and not slashReach(), and the melee walk's `out`: right up to the edge. Between them lay a strip, 2.2 to 3.0 m outside, in which it did nothing at all
+  // while he threw at it (the palace bench d7cf74cc; the palace owner 0e68e43e): measured on main, not one attack in 18 s at 2.6 and 2.8 m
+  const outside = (d: number, x: number) => {
+    const w = setupReal([spawn(6190, at(0, 0, 6), PI, { groupId: 61, guardBox: box3(-8, 0, 0, 8, 0, 12) })], at(x, 0, -d), flatLevel([]), 0) as unknown as World, n = w.ninjas[0], he = at(x, 0, -d);
+    const star = () => deliverHit(w.ctx(), n, { ...makeHit(w.player, n, { kind: 'shuriken', damage: 1, knockback: 0 }), thrownFrom: { ...he } });
+    const begun: number[] = [];
+    const go = (secs: number, each: (i: number) => void) => {
+      for (let i = 0; i < Math.round(secs * 60); i++) {
+        w.player.health.hp = w.player.health.max;
+        n.health.hp = n.health.max;
+        Object.assign(w.player.pos, he);
+        each(i);
+        const was = w.events('enemyTelegraph').length;
+        w.step(scriptedInput());
+        Object.assign(w.player.pos, he);
+        if (w.events('enemyTelegraph').length > was) begun.push(w.sim.time);
+        expect(inside(n.pos, box3(-8, 0, 0, 8, 0, 12)), `${d.toFixed(1)} m: it stays in its box`).toBe(true);
+      }
+    };
+    n.notice(w.ctx(), { ...he }, 'group');
+    return { w, star, begun, go };
+  };
+  const DISTANCES = Array.from({ length: 31 }, (_, k) => 1 + k / 10);
+  it('a player standing 1.0 to 4.0 m outside its edge, a star every 3 s: it never stands idle for more than 4.5 s', () => {
+    const bad: string[] = [];
+    for (const d of DISTANCES) for (const x of [-1, 0, 1]) {
+      const s = outside(d, x);
+      s.go(20, (i) => void (i % 180 === 30 && s.star()));
+      const at0 = [2, ...s.begun.filter((t) => t > 2), 20], idle = Math.max(...at0.slice(1).map((t, i) => t - at0[i]));
+      if (idle > 4.5) bad.push(`${d.toFixed(1)} m, x ${x}: ${idle.toFixed(1)} s, ${s.begun.length} attacks`);
+    }
+    expect(bad).toEqual([]);
+  }, 120_000);
+  it('one star after 4 s of quiet, then none: it answers within 3 s, from every one of those distances', () => {
+    const bad: string[] = [];
+    for (const d of DISTANCES) for (const x of [-1, 0, 1]) {
+      const s = outside(d, x);
+      s.go(4, () => {});
+      const t0 = s.w.sim.time;
+      s.star();
+      s.go(6, () => {});
+      const first = s.begun.find((t) => t > t0);
+      if (first === undefined || first - t0 > 3) bad.push(`${d.toFixed(1)} m, x ${x}: ${first === undefined ? 'never' : (first - t0).toFixed(1) + ' s'}`);
+    }
+    expect(bad).toEqual([]);
+  }, 120_000);
   it('in plain view through the gap: it faces him from the edge for 4 s, walks home, and has let him go 12 s after he was noticed; he can heal', () => {
     const w = build([guard(6111, 0, 8)], at(0, 0, -5), 0);
     let alertAt = NaN, homeAt = NaN, calmAt = NaN;
