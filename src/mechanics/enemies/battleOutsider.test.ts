@@ -3,7 +3,7 @@
 // could strike across the edge while the answer is turned: that such a battle cannot be placed is battleProblems' doing (BATTLE_READY), and these rows
 // rely on it. Nobody lifts the one without the other.
 import { describe, expect, it } from 'vitest';
-import { BOSS_ORDER, type Actor, type HitKind, type Level } from '../../core/contract';
+import { BOSS_ORDER, FIXED_DT, type Actor, type HitKind, type Level, type SimContext } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3, type Vec3 } from '../../core/math';
 import { arena, at, bladeSpawn, flatLevel, ROSTER } from '../archer/testkit';
@@ -13,6 +13,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { canSee, findAssassinationTarget } from '../shared/perception';
 import { isWisp } from '../wisp';
 import { Battles } from './battle';
+import { squadFor } from './squad';
 
 const PI = Math.PI, G = 78, OUT = 7901, IN = 7801;
 type Cls = keyof typeof ROSTER;
@@ -117,6 +118,35 @@ describe.each(CLASSES)('a member of a sleeping battle neither notices him nor is
     setBattleAsleep(w.sim.physics, G, true);
     expect(sees(), 'asleep he does not').toBe(false);
     for (const kind of ['swipe', 'shuriken'] as const) expect(hit({ w, player, out: e, member: e }, e, kind, 5, player.pos).applied, `asleep, ${kind}`).toBe(false);
+  });
+});
+
+describe('whoever goes in the middle of his warning gives the shared turn back in that same step', () => {
+  // GUARDS each class's own way of letting go: `turn.drop` in its retire (the red and the ronin: Squad.leave) and its settleTurn once it is dead. Without it nobody else begins until
+  // the attack's latest end (Sol on the sorcerer; the Lead 294fb69d). A class that joins BATTLE_READY is asked by itself; the knight has his part and is not listed yet.
+  // (Only in the WARNING, before anything of his flies: what is already in the air may keep the turn until it is down.)
+  const PARTS = [...new Set<Cls>([...READY, 'heavy'])], NEXT = IN + 1, GAP = 0.4;
+  it.each(PARTS.flatMap((cls) => (['taken out by the game', 'killed by the player'] as const).map((how) => ({ cls, how }))))('$cls, $how: the turn is free, and the next one warns after the usual gap', ({ cls, how }) => {
+    const he = at(0, 0, 0), level: Level = { ...flatLevel(), battles: [{ groupId: G, gap: GAP }] };
+    const spawns = [bladeSpawn(IN, at(0, 0, 8), PI, { groupId: G, class: cls }), bladeSpawn(NEXT, at(4, 0, 9), PI, { groupId: G })];
+    level.spawns.enemies = spawns;
+    const w = arena(spawns, he, { level, player: 'real' }), e = w.enemies[0], s: Stage = { w, player: w.player as Player, out: e, member: e }, turn = squadFor(w.sim.physics, G).turn!;
+    w.alertAll();
+    expect(held(s, he, null, 25, () => turn.current() === IN && !!e.view().telegraph), 'he warns, and the turn is his').toBe(true);
+    const t = w.sim.time;
+    if (how === 'killed by the player') {
+      for (const kind of ['swipe', 'shuriken', 'fire', 'spin'] as const) if (e.hp() > 0) hit(s, e, kind, 999, he);
+      expect(e.hp(), 'dead').toBeLessThanOrEqual(0);
+    } else {
+      (e as unknown as { retire(ctx: SimContext): void }).retire(w.ctx());
+      w.sim.actors.splice(w.sim.actors.indexOf(e), 1);
+    }
+    held(s, he, null, FIXED_DT, () => {});
+    expect(turn.current(), 'free in that same step').not.toBe(IN);
+    const next = () => w.events('enemyTelegraph', (p) => p.enemyId === NEXT).map((l) => l.time).filter((x) => x > t - 1e-9)[0];
+    expect(held(s, he, null, 8, () => next() !== undefined), 'the next one goes on').toBe(true);
+    expect(next(), 'after the usual gap').toBeGreaterThanOrEqual(t + GAP - FIXED_DT - 1e-6);
+    expect(turn.stats).toMatchObject({ overran: 0, clashes: 0 });
   });
 });
 

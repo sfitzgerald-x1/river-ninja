@@ -34,6 +34,9 @@ export interface EnemyActor extends Actor {
   /** …and, for a class that needs it: does he turn this star, whatever he is doing, because it comes from where he has no answer to it? It only
    *  sparks ('guard'); he has noticed the thrower as by a hit. (The archers of a fort with `shortBows`, from beyond their bow. Absent: never.) */
   turnsStar?(ctx: SimContext, star: StarThrow): boolean;
+  /** …and, for a class that wants it: TOLD of each star of the player's that has just done nothing to him, whichever rule turned it, exactly once a star and after all is
+   *  decided, so he may count them; nothing he does here may change the fight. True: it is time to tell the player to use his sword (`deflect.swordOnly`). */
+  starWasted?(): boolean;
 }
 
 export const isEnemyActor = (a: Actor): a is EnemyActor => a.faction === 'enemy' && typeof (a as Partial<EnemyActor>).notice === 'function';

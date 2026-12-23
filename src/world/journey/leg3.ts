@@ -444,12 +444,13 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   // no tree against anything we built
   // (the gates' wood's trunk columns are trees themselves, kept ≥ LEG3.wood.gap from every solid: they clear nothing round them)
   for (const q of P.out.solids) if (q.tag !== 'torii-post' && q.tag !== 'trunk') P.clear(q.box.min.x - 2, q.box.min.z - 2, q.box.max.x + 2, q.box.max.z + 2, { trees: true, undergrowth: false, zones: false });
-  for (const [x, z, name] of [[27, 300, 'the gates'], [40, 352, 'the crossing'], [18, 428, 'the gorge deck']] as [number, number, string][]) P.out.checkpoints.push({ pos: feet(th, x, z), name });
+  // (the gorge deck's: on the road, 3 m short of the run-rock that stands at (18, 428) on every seed; checkpointRoom.test)
+  for (const [x, z, name] of [[27, 300, 'the gates'], [40, 352, 'the crossing'], [21, 427.2, 'the gorge deck']] as [number, number, string][]) P.out.checkpoints.push({ pos: feet(th, x, z), name });
   for (const [id, name, x, z, yaw] of [
     ['leg3-gates', 'Leg 3: the thousand gates', -8, 256, 0.3],
     ['leg3-waystation', 'Leg 3: the waystation', 43.5, 359, 0.36],
     ['leg3-switchbacks', 'Leg 3: the switchbacks', 58, 395, -1.5],
-    ['leg3-gorge', 'Leg 3: the gorge deck', 16, 430, 0],
+    ['leg3-gorge', 'Leg 3: the gorge deck', 21, 427.2, 0],
   ] as [string, string, number, number, number][])
     P.out.sections.push({ id, name, pos: feet(th, x, z), yaw, skip: 2 });
   // (its enemy posts, for the gates' wood's sight rule: the late structure keeps every sight line over the road as it was)
