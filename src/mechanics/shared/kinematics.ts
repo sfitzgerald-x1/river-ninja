@@ -58,38 +58,52 @@ const CAP_BODY = { pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, radius:
 type CapSolid = { box: { min: Vec3; max: Vec3 }; slideTop?: boolean; tag?: string };
 /** The flagged solids of one physics world: the static ones (cached per `level.solids` array and length: `addSolid`
  *  pushes, so a new static piece rebuilds it) and the dynamic ones (gate leaves, seals, wards, lifting bars: cached per
- *  `dynamicVersion()`, which every `setDynamicSolids` bumps). The BOXES are read live on every call, so a flagged piece
- *  that moves in place (a lift, a lowering drawbridge) is followed on the same step; one removed from the dynamic list
- *  drops out on the next version. Flagged TREE TRUNKS (`tag: 'trunk'`) are kept apart, filed once in squares: a wood has
- *  hundreds, every footing check in the level asked every one of them, and a planted tree never moves (`watchTrunks`
- *  fails a test that moves one). The rebuild key is the same for both lists: one static solid swapped in place for
- *  another, the array and its length unchanged, is not seen. */
-interface CapCache { solids: readonly CapSolid[]; n: number; caps: CapSolid[]; trunks: CapSolid[]; squares: Map<number, CapSolid[]>; filed: number[]; look: number; dynVer: number; dyn: CapSolid[] }
-/** m: the trunks' squares, and how far past its own box a trunk is filed (any footprint up to CAP_REACH finds it). */
+ *  `dynamicVersion()`, which every `setDynamicSolids` bumps). The dynamic BOXES are read live on every call, so a flagged
+ *  piece that moves in place (a lift, a lowering drawbridge) is followed on the same step; one removed from the dynamic
+ *  list drops out on the next version. The STATIC pieces (trunks, roofs, rails, copings) are filed once in squares: a level
+ *  has hundreds, and every footing check used to ask every one of them. A filed piece can no longer be moved (`holdStill`).
+ *  The rebuild key is the same for all static lists: one static solid swapped in place for another, the array and its
+ *  length unchanged, is not seen.
+ *  - `caps`: the static pieces that cannot be filed (see `filePiece`), walked on every call, their boxes read live;
+ *  - `pieces`: the filed ones, all of them; `squares`: the same by square. */
+interface CapCache { solids: readonly CapSolid[]; n: number; caps: CapSolid[]; pieces: CapSolid[]; squares: Map<number, CapSolid[]>; dynVer: number; dyn: CapSolid[] }
+/** m: the squares, and how far past its own box a piece is filed (any footprint up to CAP_REACH finds it). WHY THE ANSWER
+ *  IS THE WHOLE LIST'S: a box that a footprint of half-width m ≤ CAP_REACH touches has the footprint's centre within m of
+ *  it on each axis, so it is filed in the square that centre is in; and `capNear` asks only whether ANY box is near, so
+ *  neither the order nor meeting a piece twice (or one from a far square with the same key) matters. */
 const CAP_CELL = 4, CAP_REACH = 2, CAP_ROW = 65536;
+/** The most squares one piece is filed in, and the furthest square's number (at huge ones i++ no longer counts up). */
+const CAP_MAX_SQUARES = 4096, CAP_MAX_INDEX = 1e6;
 const NO_CAPS: readonly CapSolid[] = [];
-function fileTrunk(squares: Map<number, CapSolid[]>, s: CapSolid): void {
+/** Files `s` in every square it can be asked from. False, and nothing filed, for a piece that covers too many squares or
+ *  whose x/z are too far out or not finite: known before a square is walked, so no box can hang it. */
+function filePiece(squares: Map<number, CapSolid[]>, s: CapSolid): boolean {
   const g = CAP_REACH + 0.1, b = s.box; // (0.1: rounding at a square's edge)
-  for (let j = Math.floor((b.min.z - g) / CAP_CELL); j <= Math.floor((b.max.z + g) / CAP_CELL); j++)
-    for (let i = Math.floor((b.min.x - g) / CAP_CELL); i <= Math.floor((b.max.x + g) / CAP_CELL); i++) {
+  const i0 = Math.floor((b.min.x - g) / CAP_CELL), i1 = Math.floor((b.max.x + g) / CAP_CELL);
+  const j0 = Math.floor((b.min.z - g) / CAP_CELL), j1 = Math.floor((b.max.z + g) / CAP_CELL);
+  // (written so that NaN fails it too)
+  if (!(Math.abs(i0) <= CAP_MAX_INDEX && Math.abs(i1) <= CAP_MAX_INDEX && Math.abs(j0) <= CAP_MAX_INDEX && Math.abs(j1) <= CAP_MAX_INDEX)) return false;
+  if ((i1 - i0 + 1) * (j1 - j0 + 1) > CAP_MAX_SQUARES) return false;
+  for (let j = j0; j <= j1; j++)
+    for (let i = i0; i <= i1; i++) {
       const k = i + j * CAP_ROW, at = squares.get(k);
       if (at) at.push(s);
       else squares.set(k, [s]);
     }
+  return true;
 }
-/** Tests only: each footing check looks at one more trunk and fails if its box is not where it was filed. A tree that
- *  moves would be missed at its new place: give it another tag (then its box is read live), or file it again. */
-const WATCH_TRUNKS = import.meta.env?.MODE === 'test';
-function watchTrunks(c: CapCache): void {
-  const i = (c.look = (c.look + 1) % c.trunks.length), b = c.trunks[i].box, f = c.filed, k = i * 4;
-  if (b.min.x !== f[k] || b.min.z !== f[k + 1] || b.max.x !== f[k + 2] || b.max.z !== f[k + 3])
-    throw new Error(`a slideTop trunk moved after it was filed: from x ${f[k]}..${f[k + 2]}, z ${f[k + 1]}..${f[k + 3]} to x ${b.min.x}..${b.max.x}, z ${b.min.z}..${b.max.z} (see CapCache)`);
+/** A piece that is filed stays where it is, in the game too: whoever moves one afterwards gets an error on the spot, not a check that
+ *  looks for it where it stood. One that moves belongs in the dynamic solids. (Frozen whole: a new `box` would move it as well.) */
+function holdStill(s: CapSolid): void {
+  Object.freeze(s.box.min);
+  Object.freeze(s.box.max);
+  Object.freeze(s.box);
+  Object.freeze(s);
 }
-/** The trunks that can be under a footprint of half-width `m` at (x, z); all of them for a wider or a non-finite one. */
-function trunksNear(c: CapCache, x: number, z: number, m: number): readonly CapSolid[] {
-  if (c.trunks.length === 0) return NO_CAPS;
-  if (WATCH_TRUNKS) watchTrunks(c);
-  if (!(m <= CAP_REACH) || !Number.isFinite(x) || !Number.isFinite(z)) return c.trunks;
+/** The filed pieces that can be under a footprint of half-width `m` at (x, z); all of them for a wider or a non-finite one. */
+function piecesNear(c: CapCache, x: number, z: number, m: number): readonly CapSolid[] {
+  if (c.pieces.length === 0) return NO_CAPS;
+  if (!(m <= CAP_REACH) || !Number.isFinite(x) || !Number.isFinite(z)) return c.pieces;
   return c.squares.get(Math.floor(x / CAP_CELL) + Math.floor(z / CAP_CELL) * CAP_ROW) ?? NO_CAPS;
 }
 const CAP_CACHE = new WeakMap<object, CapCache>();
@@ -102,17 +116,16 @@ function capsOf(ph: CapProbe): CapCache | null {
   if (!solids) return null;
   let c = CAP_CACHE.get(ph);
   if (!c || c.solids !== solids || c.n !== solids.length) {
-    const caps: CapSolid[] = [], trunks: CapSolid[] = [], squares = new Map<number, CapSolid[]>(), filed: number[] = [];
+    const caps: CapSolid[] = [], pieces: CapSolid[] = [], squares = new Map<number, CapSolid[]>();
     for (const s of solids) {
       if (s.slideTop !== true) continue;
-      if (s.tag !== 'trunk') caps.push(s);
+      if (!filePiece(squares, s)) caps.push(s);
       else {
-        trunks.push(s);
-        fileTrunk(squares, s);
-        if (WATCH_TRUNKS) filed.push(s.box.min.x, s.box.min.z, s.box.max.x, s.box.max.z);
+        pieces.push(s);
+        holdStill(s);
       }
     }
-    CAP_CACHE.set(ph, (c = { solids, n: solids.length, caps, trunks, squares, filed, look: -1, dynVer: -1, dyn: [] }));
+    CAP_CACHE.set(ph, (c = { solids, n: solids.length, caps, pieces, squares, dynVer: -1, dyn: [] }));
   }
   const ver = w.dynamicVersion ? w.dynamicVersion() : 0;
   if (c.dynVer !== ver) {
@@ -125,7 +138,7 @@ function capsOf(ph: CapProbe): CapCache | null {
 /** Does the world behind `ph` hold any flagged solid at all (or can it not say)? */
 function levelHasCaps(ph: CapProbe): boolean {
   const c = capsOf(ph);
-  return !c || c.caps.length > 0 || c.trunks.length > 0 || c.dyn.length > 0;
+  return !c || c.caps.length > 0 || c.pieces.length > 0 || c.dyn.length > 0;
 }
 /** Broad phase: does a flagged box in `list` overlap the footprint's square (grown by 2 cm) in XZ with its top within the
  *  probe's vertical reach (from the probe body's top down to the bottom of its drop)? No allocation. */
@@ -156,11 +169,11 @@ export function onCapAt(ph: CapProbe, x: number, y: number, z: number, radius: n
   const bodyH = Math.max(0.5, height - MOVE.stepHeight - 0.01); // (its head where the standing body's is)
   const c = capsOf(ph);
   if (c) {
-    if (c.caps.length === 0 && c.trunks.length === 0 && c.dyn.length === 0) return false;
+    if (c.caps.length === 0 && c.pieces.length === 0 && c.dyn.length === 0) return false;
     const m = radius + 0.02;
     const lo = start - CAP_PROBE_DROP - 0.02;
     const hi = start + bodyH;
-    if (!capNear(c.caps, x, z, m, lo, hi) && !capNear(trunksNear(c, x, z, m), x, z, m, lo, hi) && !capNear(c.dyn, x, z, m, lo, hi)) return false;
+    if (!capNear(piecesNear(c, x, z, m), x, z, m, lo, hi) && !capNear(c.caps, x, z, m, lo, hi) && !capNear(c.dyn, x, z, m, lo, hi)) return false;
   }
   CAP_PROBES.n++;
   const b = CAP_BODY;
