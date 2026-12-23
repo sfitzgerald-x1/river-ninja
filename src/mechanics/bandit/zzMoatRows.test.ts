@@ -242,6 +242,8 @@ const PLACES = [
   { name: 'south trench 0', at: [0, -165], from: 'west', king: [...TO_WEST, ...TO_SOUTH], bandit: TO_SOUTH, outs: [['east end', 'east']] },
   // the resting place in the middle of the wider south arm (rest: x -12 to -8, z -172): dry, rock behind it and on both sides, no way on
   { name: 'south rest', dry: true, at: [-10, -171.5], from: 'west', king: [...TO_WEST, ...TO_SOUTH, [-12, -166], [-10, -168]], bandit: [...TO_SOUTH, [-12, -166], [-10, -168]], outs: [['west end', [[-10, -168], [-14, -166], [-23, -165], [-26.5, -164.8], [-28.2, -162], [-34, -160]]]] },
+  // the dry, sloping strip about 1.1 m wide west of it, rock behind: is the player safe there? (World Terrain) Enough if WHO reaches him from the water
+  { name: 'south strip', dry: true, at: [-20, -169.7], from: 'west', king: [...TO_WEST, ...TO_SOUTH, [-20, -166.5]], bandit: [...TO_SOUTH, [-20, -166.5]], outs: [['west end', [[-20, -166.5], [-23, -165], [-26.5, -164.8], [-28.2, -162], [-34, -160]]]] },
 ];
 const WEST_END = [[-23, -165], [-26.5, -164.8], [-28.2, -162], [-34, -160]];
 /** the way out of the south trench by an end */
