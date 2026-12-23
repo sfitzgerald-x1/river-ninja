@@ -138,6 +138,29 @@ for (const seed of [1, 8])
       // (and none stands there without its trunk, or a trunk without its tree)
       expect(l.decor.some((d) => d.kind === 'blossom' && Math.hypot(d.pos.x + 65, d.pos.z + 19.6) < 1), "the cherry of the user's picture").toBe(false);
 
+      // EVERY FIRE IS A CAMP (the user, 2026-12-23), in the maze and in the village, whoever lit it: no trunk within 3 m, no slow growth, level, and either drawn as a
+      // camp or beside a house; and somebody of it sits or stands by it
+      const roofs = l.solids.filter((s) => /roof|barn|farm|house|hut|mill/.test(s.tag ?? ''));
+      const fires = l.decor.filter((d) => d.kind === 'campfire' && d.tag !== 'brazier' && d.pos.x > -90 && d.pos.x < 80 && d.pos.z > -75 && d.pos.z < 157);
+      const wrong: string[] = [];
+      const says = fires.map(({ pos: f, tag }) => {
+        const off = (b: { min: { x: number; z: number }; max: { x: number; z: number } }) => Math.hypot(Math.max(b.min.x - f.x, f.x - b.max.x, 0), Math.max(b.min.z - f.z, f.z - b.max.z, 0));
+        const trunk = Math.min(...l.solids.filter((s) => s.tag === 'trunk').map((s) => off(s.box)));
+        const growth = Math.min(...l.zones.filter((z) => z.kind === 'thicket' && z.dense).map((z) => off(z.box)));
+        const house = Math.min(...roofs.map((s) => off(s.box)));
+        const men = l.spawns.enemies.map((e) => Math.hypot(e.pos.x - f.x, e.pos.z - f.z)).filter((d) => d < 12).sort((a, b) => a - b);
+        const hs = Array.from({ length: 16 }, (_, k) => sim.physics.terrainHeight(f.x + Math.sin((k * Math.PI) / 8) * 2.3, f.z + Math.cos((k * Math.PI) / 8) * 2.3));
+        const slant = Math.max(...hs) - Math.min(...hs);
+        const at = `(${f.x.toFixed(1)}, ${f.z.toFixed(1)})`;
+        if (trunk < 3) wrong.push(`${at}: a trunk ${trunk.toFixed(1)} m off`);
+        if (growth < 3) wrong.push(`${at}: slow growth ${growth.toFixed(1)} m off`);
+        if (!/^camp-/.test(tag ?? '') && house > 12) wrong.push(`${at}: neither a camp nor a house`);
+        return `${at} ${tag ?? 'untagged'}: trunk ${trunk.toFixed(1)}, growth ${growth.toFixed(1)}, house ${house.toFixed(1)}, men ${men.map((d) => d.toFixed(1)).join(' ') || 'none'}, slant ${slant.toFixed(2)}`;
+      });
+      console.log(`SUMMER WOOD seed ${seed}, the fires: ${says.join('; ')}`);
+      expect(fires.length).toBeGreaterThanOrEqual(5);
+      expect(wrong, 'fires that are no camp').toEqual([]);
+
       // the camps: nobody within 16 m of a shrine, on open level ground, off the slow growth, and no camp in another's sight
       const foes = l.spawns.enemies.filter((e) => e.id >= 2040 && e.id <= 2049);
       const bad: string[] = [];

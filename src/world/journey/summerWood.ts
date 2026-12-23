@@ -109,12 +109,16 @@ export const SUMMER_WOOD = {
   lamps: [[-32.6, -5.6], [-25.2, -12]],
   /** clearings [x, z, radius]: the three camps, the River shrine, the way from the split to the footbridge, the path beside the archer's log pile, the find */
   clear: [[-41.5, 11.5, 5.5], [-44, 54, 5.5], [-60, 131.5, 5], [-57.4, 99.3, 4], [-24.5, -4, 4], [6.8, 40, 4.2], [38, 71, 3]],
+  /** A FIRE IS A CAMP (the user, 2026-12-23: "this fire is way too close to the tree, there should be a small campsite here if there is going to be a fire"):
+   *  round every fire of the maze no trunk nearer than `trunk` m, no bush, and no slow growth within `slow`; and by its tag it is drawn with what its men need
+   *  (a log, blankets, a pot; `camp-ninja`: cloth on poles, a weapon rack). `yaw`: toward the road, that side stays open */
+  camp: { trunk: 4.2, slow: 3.5 },
   /** THE CAMPS on the road's long lanes, one fight each, out of each other's sight: bandits, bandits, and three reds before the bridge.
    *  Groups 210, 211, 212 (`late` in leg4.ts); an id is never used again */
   camps: [
-    { key: 'wood camp 1', of: 'bandit', fire: [-37.4, 8.4], who: [[2043, -44.6, 9], [2044, -38.2, 13.6], [2045, -44.4, 14.4]] },
-    { key: 'wood camp 2', of: 'bandit', fire: [-44.3, 50.3], who: [[2040, -47, 51], [2041, -41.6, 50.6], [2042, -44, 57.4]] },
-    { key: 'bridge guard', of: 'blade', fire: [-61.9, 127.9], who: [[2046, -63.5, 131], [2047, -62.7, 134], [2048, -55, 132.8]] },
+    { key: 'wood camp 1', of: 'bandit', fire: [-37.4, 8.4], open: -90, tag: 'camp-bandit', who: [[2043, -34.8, 8.9], [2044, -37, 11.1], [2045, -44.4, 14.4]] }, // (two by their fire, the third over the road watches it)
+    { key: 'wood camp 2', of: 'bandit', fire: [-44.3, 50.3], open: 0, tag: 'camp-bandit', who: [[2040, -47, 51], [2041, -41.6, 50.6], [2042, -44, 57.4]] },
+    { key: 'bridge guard', of: 'blade', fire: [-61.9, 127.9], open: 90, tag: 'camp-ninja', who: [[2046, -63.5, 131], [2047, -62.7, 134], [2048, -55, 132.8]] },
   ],
   /** from the split he sees the footbridge: no trunk in this wedge of the near bank [from, bearings in degrees from +z toward +x], low growth only */
   sight: { from: [-29.3, -9], a0: 42, a1: 72, x1: -14 },
@@ -371,6 +375,12 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     bare.push({ box: [px0, pz0, px1, pz1], gap: W.tree.gap });
     P.clear(px0 - 0.6, pz0 - 0.6, px1 + 0.6, pz1 + 0.6, { trees: true, undergrowth: true, zones: false, rocks: true });
   }
+  // (round every fire: see `camp`)
+  for (const { fire: [cx, cz] } of W.camps) {
+    const c = W.camp.trunk;
+    bare.push({ box: [cx, cz, cx, cz], gap: c });
+    P.clear(cx - c, cz - c, cx + c, cz + c, { trees: true, undergrowth: true, zones: false, rocks: true });
+  }
   const isBare = (x: number, z: number, r: number) => bare.some(({ box: [a, b, c, d], gap }) => Math.max(a - x, x - c, b - z, z - d) < gap + r);
 
   // ---- the trees: thrown over the plan alone, in an order drawn from the seed; then each is kept or dropped on its own ground
@@ -618,7 +628,10 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
     if (keepers || z0 >= sz + 3.5 || z1 <= sz - 3.5 || x0 >= sx + 3.5 || x1 <= sx - 3.5) return [x0, z0, x1, z1];
     return ([[sx + 3.5, z0, x1, z1], [x0, z0, sx - 3.5, z1], [x0, sz + 3.5, x1, z1], [x0, z0, x1, sz - 3.5]] as Rect[]).reduce((a, b) => (area(b) > area(a) ? b : a));
   });
-  for (const [x0, z0, x1, z1] of W.quiet.on ? [...slow.flatMap((b) => around(b, W.quiet.first.open)), ...W.quiet.archer.strip] : slow) {
+  // (no slow ground in a camp: a box that reaches into one is cut round it)
+  const c = W.camp.slow;
+  const cut = W.camps.reduce<Rect[]>((bs, { fire: [cx, cz] }) => bs.flatMap((b) => around(b, [cx - c, cz - c, cx + c, cz + c])), slow);
+  for (const [x0, z0, x1, z1] of W.quiet.on ? [...cut.flatMap((b) => around(b, W.quiet.first.open)), ...W.quiet.archer.strip] : cut) {
     const g = P.range(x0, z0, x1, z1);
     const top = rocks.reduce((m, s) => (s.box.max.x > x0 - 1 && s.box.min.x < x1 + 1 && s.box.max.z > z0 - 1 && s.box.min.z < z1 + 1 ? Math.max(m, s.box.max.y + W.top.rock) : m), g.max + W.top.ground);
     P.out.zones.push({ kind: 'thicket', box: box3(x0, r3(g.min - 1), z0, x1, r3(top), z1), tag: 'summer-wood', dense: true });
@@ -637,7 +650,7 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   // (with the keepers on the LIEUTENANT stands in 2041's place, under his own number: 2041 is RETIRED for good, no other enemy ever gets it)
   for (const c of W.camps) {
     const [fx, fz] = c.fire;
-    P.decor('campfire', fx, fz, { scale: 0.9 });
+    P.decor('campfire', fx, fz, { scale: 0.9, yaw: r3((c.open * Math.PI) / 180), tag: c.tag });
     const [bx0, bz0, bx1, bz1] = K.reds.box;
     const own = P.range(bx0, bz0, bx1, bz1); // (the rule reads x and z alone)
     const boxed = keepers && c.key === K.reds.camp ? { guardBox: box3(bx0, r3(own.min - 1), bz0, bx1, r3(own.max + 4), bz1) } : {};

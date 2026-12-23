@@ -121,7 +121,7 @@ export function townFights(P: Parts): void {
   const th = (x: number, z: number) => P.hf.height(x, z);
   const [fx, fz] = F.camp.fire;
   fightGround(P, 'rice camp', [fx - 1, fz]);
-  P.decor('campfire', fx, fz, { scale: 0.9 });
+  P.decor('campfire', fx, fz, { scale: 0.9, yaw: -Math.PI / 2, tag: 'camp-bandit' }); // (open toward the road, west of it)
   const [ax, az] = riceArcher();
   const s = F.camp.stand;
   const g = P.range(ax - s.half, az - s.half, ax + s.half, az + s.half);
