@@ -33,7 +33,7 @@ const linesOf = (OUT: XZ[]): { name: string; pts: XZ[] }[] => [
 const REACH: Record<string, number> = { slash: slashReach(), throw: NINJA.throwRangeMax, shoot: ARCHER.maxRange };
 const RIVER_OUT: XZ[] = [[104, 410], [93, 412.5], [84, 413.2], [72, 413.6], ...GATES_FORK.top.line.slice(1)];
 interface Hit { t: number; group: number; id: number; deck: boolean; river: boolean; cost: number; x: number; z: number; d: number; kind: string; running: { id: number; kind: string; d: number; reach: number; group: number }[] }
-function run(L: Level, route: readonly XZ[], seed: number, hearts: number, trace?: (t: number, at: { x: number; y: number; z: number }, to: XZ, sim: Sim, legN: number) => void) {
+function run(L: Level, route: readonly XZ[], seed: number, hearts: number, trace?: (t: number, at: { x: number; y: number; z: number }, to: XZ, sim: Sim, legN: number) => void, watch?: (t: number, at: { x: number; y: number; z: number }, foes: readonly Actor[], level: ReadonlyMap<number, string>) => void) {
   const hits: Hit[] = [];
   const warns: { t: number; end: number; group: number; id: number; kind: string; d: number }[] = [];
   const groupOf = new Map(L.spawns.enemies.map((e) => [e.id, e.groupId as number]));
@@ -90,6 +90,7 @@ function run(L: Level, route: readonly XZ[], seed: number, hearts: number, trace
     if (leg % 180 > 120) inp.move = { x: leg % 360 > 180 ? 0.8 : -0.8, y: 0.6 };
     sim.step(inp, FIXED_DT);
     trace?.(n * FIXED_DT, p.pos, pts[i], sim, leg);
+    watch?.(n * FIXED_DT, p.pos, foes, level);
     most = Math.max(most, foes.filter((a) => a.alive() && level.get(a.id) === 'alert' && Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z) < 18).length);
   }
   return { secs: n * FIXED_DT, lost, died, noticed: noticed.size, most, arrived: i >= pts.length, blows, hits, warns };
@@ -191,5 +192,41 @@ export function mouth(): void {
     }
     const c = (f: (v: number) => boolean) => at.filter(f).length;
     console.log(`MOUTH ${l.name} SUM: at the north rail's end over 0.2 s in ${c((v) => v > 0.2)} walks, over 0.5 s in ${c((v) => v > 0.5)}, over 1 s in ${c((v) => v > 1)}, longest ${Math.max(...at).toFixed(2)} s; from the wood's edge to x 86: median ${med(through).toFixed(2)} s, longest ${Math.max(...through).toFixed(2)} s; where he crosses x 91: z ${Math.min(...side).toFixed(1)} to ${Math.max(...side).toFixed(1)}, median ${med(side).toFixed(1)}`);
+  }
+}
+
+/** WHERE HE LOSES HIS LEAD: for each 10 m northward (first time there): the time, how far 2108 (and the pair, and 2112) is behind him, how much of the way was
+ *  dense growth, and when each of them noticed him. Medians over 100 walks. It only prints. */
+export function chase(on: boolean): void {
+  GATES_FORK_ON.on = GATE_TOPS_ON.on = KNIGHT_POSTS_ON.on = on;
+  const L = buildJourney(1);
+  const dense = L.zones.filter((z) => z.kind === 'thicket' && z.dense).map((z) => z.box);
+  const inDense = (p: { x: number; y: number; z: number }) => dense.some((b) => p.x > b.min.x && p.x < b.max.x && p.z > b.min.z && p.z < b.max.z && p.y > b.min.y - 0.5 && p.y < b.max.y);
+  for (const l of linesOf(on ? NEW_OUT : OLD_OUT)) {
+    const rows = new Map<number, { t: number[]; d: Record<number, number[]>; slow: number[]; x: number[] }>();
+    const seen: Record<number, { t: number; z: number; d: number }[]> = { 2108: [], 2110: [], 2111: [], 2112: [] };
+    for (let k = 1; k <= 100; k++) {
+      let [zMax, slow, all] = [285, 0, 0];
+      const told = new Set<number>();
+      run(L, l.pts, k, 6, undefined, (t, p, foes, level) => {
+        all++; if (inDense(p)) slow++;
+        for (const id of [2108, 2110, 2111, 2112]) if (!told.has(id) && level.get(id) === 'alert') {
+          told.add(id);
+          const f = foes.find((q) => q.id === id)!;
+          seen[id].push({ t, z: p.z, d: Math.hypot(f.pos.x - p.x, f.pos.z - p.z) });
+        }
+        const z = Math.floor(p.z / 10) * 10;
+        if (z <= zMax) return;
+        zMax = z;
+        const row = rows.get(z) ?? { t: [], d: { 2108: [], 2110: [], 2111: [], 2112: [] }, slow: [], x: [] };
+        rows.set(z, row);
+        row.t.push(t); row.x.push(p.x); row.slow.push(slow / all);
+        for (const id of [2108, 2110, 2111, 2112]) { const f = foes.find((q) => q.id === id); if (f?.alive()) row.d[id].push(Math.hypot(f.pos.x - p.x, f.pos.z - p.z)); }
+        [slow, all] = [0, 0];
+      });
+    }
+    const tag = `CHASE fork ${on ? 'ON ' : 'OFF'} ${l.name}`, q = (xs: number[], f: number) => { const c = [...xs].sort((a, b) => a - b); return c.length ? c[Math.min(c.length - 1, Math.floor(c.length * f))] : NaN; };
+    for (const [z, w] of [...rows].sort((a, b) => a[0] - b[0])) console.log(`${tag} z ${z}: x ${med(w.x).toFixed(0)}, ${med(w.t).toFixed(1)} s, dense on the last 10 m ${(100 * w.slow.reduce((a, b) => a + b, 0) / w.slow.length).toFixed(0)} %; 2108 at ${q(w.d[2108], 0.1).toFixed(0)} / ${med(w.d[2108]).toFixed(0)} m (nearest tenth / median), 2110 ${med(w.d[2110]).toFixed(0)}, 2111 ${med(w.d[2111]).toFixed(0)}, 2112 ${med(w.d[2112]).toFixed(0)}`);
+    for (const id of [2108, 2110, 2111, 2112]) { const e = seen[id]; if (e.length) console.log(`${tag} ${id} notices him in ${e.length} walks: at ${med(e.map((v) => v.t)).toFixed(1)} s, he is at z ${med(e.map((v) => v.z)).toFixed(0)}, ${med(e.map((v) => v.d)).toFixed(0)} m away`); }
   }
 }
