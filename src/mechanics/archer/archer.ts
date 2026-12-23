@@ -186,6 +186,9 @@ function trunkUnder(phys: PhysicsWorld, x: number, z: number, fromY: number): bo
 /** walkLen's per-sample ground query result (a scratch: each sample's answer is read before the next query). */
 const WALK_GT: GroundTop = { y: 0, solid: false, trunk: false, yOther: 0, otherSolid: false };
 
+/** FALLEN (tests): off, a posted lookout knocked down from his post keeps the rules of a man still on it. */
+export const FALLEN_SWITCH = { on: true };
+
 /** Archer timings / geometry not in the shared tuning table (proposals for ARCHER are marked). */
 export const ARCHER_AI = {
   /** FORT VOLLEY (the lead, from the fort bench: the posts are to be TAKEN and to matter around the King's fight, not
@@ -253,6 +256,7 @@ export const ARCHER_AI = {
   watchConeMarginDeg: 10, // a cluster's live bearings must fit the view cone less this margin on each side, else its dwell is split
   turnaroundLook: 0.5, // s: a patrolling lookout looks along its next leg this long at each end before scanning
   returnStall: 1, // s without progress on the way home → a posted lookout scans where it safely holds
+  fallenBackStall: 5, // s without progress on a fallen lookout's walk back from the wall → he scans from there (longer than returnStall: his way may lead round the tower)
   noiseLook: 3, // s a posted lookout looks toward ordinary noise (footsteps, a sprint, a landing): one bounded look per episode
   postRadius: 2.5, // m (horizontal) round its anchor: a posted lookout's roaming disc (∩ its connected surface)
   postSurfaceDy: 0.2, // m: a posted lookout's post surface (|ground − post height| within this). ASSUMES posts are authored on LEVEL surfaces (platforms, wall-walks, towers) — a world-validator rule; on a sloped post this band confines it to ≈ 1 m
@@ -473,6 +477,12 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private retryReturnIn = 0;
   private returnBest = Infinity;
   private returnStallT = 0;
+  /** FALLEN (isFallen), decided once at the start of each update. */
+  private fallen = false;
+  /** Fallen: where his walk home began; whether it failed (no other try until he is alert again); on his way back there. */
+  private homeFrom: Vec3 | null = null;
+  private homeFailed = false;
+  private goingBack = false;
   private lookKind: 'impact' | 'noise' = 'impact';
   /** Routes its post covers (lookout scan + extended sight toward them while unaware). */
   private watch: Vec3[] = [];
@@ -1050,6 +1060,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.flourish = this.react !== 'none' || (reason === 'sight' && this.onRoute && this.lookout.readyOnRoute) ? 0 : ARCHER_AI.alertFlourish;
     if (at) this.wantYaw = yawToward(this.pos, at);
     this.returning = false;
+    this.homeFrom = null; // (fallen: alert once more, so he may try the way home again)
+    this.homeFailed = false;
     this.nextPlan = 0;
     this.setAwareness(ctx, 'alert', reason);
     if (reason !== 'group' && this.shoutIn === null) this.shoutIn = NINJA.shoutDelay;
@@ -1070,11 +1082,20 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.returnBest = Infinity;
     this.returnStallT = 0;
   }
+  /** FALLEN, his way home failed: back to where that walk began, away from the wall under his post. */
+  private startBack(): void {
+    this.returning = false;
+    this.goingBack = true;
+    this.frozenScan = null;
+    this.returnBest = Infinity;
+    this.returnStallT = 0;
+  }
   private becomeUnaware(ctx: SimContext): void {
     this.releaseSquad();
     this.meter = 0;
     this.stim = null;
-    this.startReturn();
+    if (this.fallen && this.homeFailed) this.startBack();
+    else this.startReturn();
     this.routePause = 0;
     this.setAwareness(ctx, 'unaware', this.alertReason);
   }
@@ -1255,6 +1276,17 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       this.updateAnim(dt);
       return;
     }
+    const fell = this.isFallen();
+    if (fell && !this.fallen) {
+      // what he held up there ends with the fall: the perch (its hysteresis would keep him from retreating down here), the
+      // watch on a last-known point, the firing point, the retries of the way home
+      this.perched = false;
+      this.watchLastUntil = -Infinity;
+      this.goal = null;
+      this.nextPlan = 0;
+      this.holdingAway = false;
+    }
+    this.fallen = fell;
     this.flourish = Math.max(0, this.flourish - dt);
     this.standT = Math.max(0, this.standT - dt);
     if (this.shot === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
@@ -1468,8 +1500,25 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     return r;
   }
 
+  /** FALLEN: one step of the walk back to where his way home began; false once he is there (or gets no further). */
+  private walkBack(ctx: SimContext): boolean {
+    if (!this.goingBack || !this.homeFrom) return false;
+    const d = distXZ(this.pos, this.homeFrom);
+    if (d < this.returnBest - 0.1) {
+      this.returnBest = d;
+      this.returnStallT = 0;
+    } else this.returnStallT += ctx.dt;
+    if (this.returnStallT < ARCHER_AI.fallenBackStall && this.moveTo(ctx, this.homeFrom, NINJA.patrolSpeed * this.variance.speed, ARCHER_AI.arrive) === 'moving') {
+      this.role = 'return';
+      return true;
+    }
+    this.goingBack = false;
+    return false;
+  }
+
   private behaveUnaware(ctx: SimContext): void {
     const v = this.variance.speed;
+    if (this.fallen && this.homeFailed && this.walkBack(ctx)) return;
     if (this.returning) {
       this.role = 'return';
       if (this.route) this.returning = false;
@@ -1481,6 +1530,16 @@ export class ArcherActor implements EnemyActor, PressureArcher {
           this.returnBest = d;
           this.returnStallT = 0;
         } else this.returnStallT += ctx.dt;
+        if (this.fallen) {
+          // ONE try: stalled, or under his post without being up there, he goes back to where he set out (the first walk's
+          // start: a noise on the way does not move it to the wall) and scans from there
+          this.homeFrom ??= { ...this.pos };
+          if (d <= 0.25 || this.returnStallT >= ARCHER_AI.returnStall) {
+            this.homeFailed = true;
+            this.startBack();
+            return;
+          }
+        }
         if (this.watch.length && d > 1 && this.returnStallT >= ARCHER_AI.returnStall) {
           this.returning = false;
           this.holdingAway = true;
@@ -1678,6 +1737,14 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     }
     return true;
   }
+  /**
+   * FALLEN: a POSTED lookout on the ground with his post perchHeight or more above him. The rules that tie him to his post
+   * are off until he is back at its height. Read from the LAST GROUNDED support height, as keepsPost: false through the
+   * fall itself, and a hop down there does not end it. (A patroller has no post to fall from.)
+   */
+  private isFallen(): boolean {
+    return FALLEN_SWITCH.on && this.watch.length > 0 && !this.route && !this.anchorPending && this.post.y - this.supportY >= ARCHER.perchHeight;
+  }
   private phys: PhysicsWorld | null = null;
   /** The implicit anchor (no explicit one-point patrol) is set on the first landing: an airborne spawn's feet then. */
   private anchorPending = false;
@@ -1724,8 +1791,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       let ok = d <= ARCHER.maxRange - 0.5 && ctx.physics.lineOfSight(bow, Pc) && !pathNearBoxes([bow, Pc], friends, ARCHER_AI.friendlyClear);
       // a perched archer holds its perch: it repositions along the top, never down a step
       if (ok && this.perched && c.pos.y < this.pos.y - MOVE.stepHeight) ok = false;
-      // a POSTED lookout repositions only on its post's surface
-      if (ok && this.watch.length && Math.abs(c.pos.y - this.post.y) > 0.3) ok = false;
+      // a POSTED lookout repositions only on its post's surface (fallen from it: anywhere)
+      if (ok && this.watch.length && !this.fallen && Math.abs(c.pos.y - this.post.y) > 0.3) ok = false;
       if (ok && c.travel > 0 && segPointDistXZ(this.pos, c.pos, P) < ARCHER.retreatWithin + 0.5) ok = false;
       this.candidates.push({ pos: c.pos, ok });
       if (!ok) continue;
@@ -1814,11 +1881,11 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     }
 
     // FLICKERING CONCEALMENT: two draws in a row lost to sight → stop redrawing from here. A posted lookout holds its
-    // post and watches the last-known point (watchDwell); any other archer goes searching — it moves in on the
+    // post and watches the last-known point (watchDwell); any other archer (a fallen one too) goes searching — it moves in on the
     // last-known point and draws again only on a fresh sighting.
     if (this.sightAborts >= 2) {
       this.sightAborts = 0;
-      if (this.watch.length) this.watchLastUntil = ctx.time + ARCHER.watchDwell;
+      if (this.watch.length && !this.fallen) this.watchLastUntil = ctx.time + ARCHER.watchDwell;
       else {
         this.relocate = this.flankPoint(ctx, P);
         if (this.relocate) {
