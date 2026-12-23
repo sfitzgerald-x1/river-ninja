@@ -119,7 +119,7 @@ describe('what the search may not do', () => {
   });
   it('the asker gets the whole leg: a barred strip 12 cm wide is not stepped over', () => {
     const strip = (_x: number, z: number, _fromX: number, fromZ: number) => !(Math.min(Math.abs(z), Math.abs(fromZ)) < 3.42 && Math.max(Math.abs(z), Math.abs(fromZ)) > 3.3);
-    expect(nearestDry(plain, FROM, BODY, WADES, strip as never)).toBeNull();
+    expect(nearestDry(plain, FROM, BODY, WADES, strip)).toBeNull();
   });
   it('not through a hazard at the height of his feet', () => {
     const low = [-1, 1].map((s) => zone('killVolume', box3(-30, -1.8, s > 0 ? 3 : -3.2, 30, -1.45, s > 0 ? 3.2 : -3)));
@@ -145,7 +145,7 @@ describe('what the search may not do', () => {
     expect(nearestDry(phys, at(0, -1.8, 0), BODY)).toBeNull();
     console.log(`[water] none within reach: ${floors} looks at the floor, at most ${NEAREST_DRY_MOST} strides`);
     expect(floors).toBeGreaterThan(100);
-    expect(floors).toBeLessThanOrEqual(3 * NEAREST_DRY_MOST + 1);
+    expect(floors).toBeLessThanOrEqual(5 * NEAREST_DRY_MOST + 1);
   });
 });
 

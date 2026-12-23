@@ -82,12 +82,12 @@ export function tooDeep(phys: PhysicsWorld, x: number, y: number, z: number, wad
   return phys.inZone(boxAt(x, floor, floor + wades, z, 0.01), 'deepWater');
 }
 
-/** nearestDry: how far it looks (m), in how many directions, the stride it walks each of them in, how far on it must still be dry, and how much deeper
- *  than where he stands the water may get on the way (an uneven bed is no deeper water). */
-const LOOK = { reach: 40, rays: 16, stride: 0.25, beyond: 1.5, uneven: 0.1 } as const;
-/** THE MOST ONE CALL DOES: this many strides (16 x 160). Each looks once at the floor and once for room; every second one also asks the depth there and
- *  LOOK.beyond farther on, up to four more looks at the floor: three a stride at most, taken together. A bed deep all round, with no way out: 3225
- *  looks (water.test.ts). It ends at the first dry place, so a bank 5 m off costs about an eighth. */
+/** nearestDry: how far it looks (m), in how many directions, the stride it walks each of them in, how far on it must still be dry, how much deeper than
+ *  where he stands the water may get on the way (an uneven bed is no deeper water), and the drop he goes down when his class names none. */
+const LOOK = { reach: 20, rays: 16, stride: 0.25, beyond: 1.5, uneven: 0.1, drop: 1.5 } as const;
+/** THE MOST ONE CALL DOES: this many strides (16 x 80). Each looks at the floor under his middle and, in water, under both his shoulders, and once for room
+ *  and once for a hazard; every second one also asks the depth there and LOOK.beyond farther on: at most five looks at the floor a stride, taken
+ *  together. It ends at the first dry place, so a bank 5 m off costs about a quarter; only a `null` costs it all. */
 export const NEAREST_DRY_MOST = LOOK.rays * Math.round(LOOK.reach / LOOK.stride);
 const STRIDE_RISE = LOOK.stride * Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 
@@ -99,7 +99,9 @@ function stride(phys: PhysicsWorld, x: number, y: number, z: number, body: BodyS
   if (g.solid ? isUnstandableTop(g.solid) : at - y > STRIDE_RISE || (at - y > 0.02 && phys.terrain.slopeDeg(x, z) > MAX_WALK_SLOPE_DEG)) return null;
   // (solids only, from step height up: the bed rising before its feet, and a step, are no wall)
   const room = boxAt(x, at + MOVE.stepHeight + 0.01, at + body.height - 0.05, z, body.radius - 0.01);
-  return phys.querySolids(room).length > 0 || phys.inZone(room, 'killVolume') ? null : at;
+  if (phys.querySolids(room).length > 0) return null;
+  // (a hazard counts from his soles up)
+  return phys.inZone(boxAt(x, at - 0.05, at + body.height, z, body.radius), 'killVolume') ? null : at;
 }
 
 /** m of river over the floor at x / z, its feet at `y` (0: dry, or a zone without a river). */
@@ -107,30 +109,41 @@ const riverOver = (phys: PhysicsWorld, x: number, y: number, z: number): number 
   const w = waterAtNear(phys, x, z);
   return w ? Math.max(0, w.surfaceY - y) : 0;
 };
+/** The same over the floor a shoulder is above, looked for from a step over his feet. */
+const riverBeside = (phys: PhysicsWorld, x: number, y: number, z: number): number => {
+  const w = waterAtNear(phys, x, z);
+  return w ? Math.max(0, w.surfaceY - phys.groundHeight(x, z, y + MOVE.stepHeight, FLOOR).y) : 0;
+};
 
 export interface BodySize {
   readonly radius: number;
   readonly height: number;
+  /** m: the deepest drop he walks down (LOOK.drop when his class names none). */
+  readonly drop?: number;
 }
 
 /**
  * The nearest place where a `body` standing at `from` (feet) is out of deep water, or null: not too deep there (tooDeep), nor
  * LOOK.beyond m farther on (no hump in mid-river), clear of every hazard, and reached ON FOOT in a straight line: no ground steeper than it
- * walks, room for it all along, and NEVER THROUGH DEEPER WATER than it stands in. `may`: where it is allowed to be (a battle's ground, a guard's
- * box, a keep-out): asked of every stride, so that the way does not cross such an edge either (unless he stands outside already).
- * NULL MEANS NONE: what he does then is his class's affair; nothing here sends him anywhere.
+ * walks, no drop deeper than `body.drop`, room for it all along, no hazard from its soles up, and never through deeper water than it stands in, under its
+ * middle or either shoulder.
+ * `may(x, z, fromX, fromZ)`: may it walk this leg (a battle's ground, a guard's box, a keep-out)? Asked of every stride. An asker with a hard edge
+ * tests the whole LEG, one that looks at x / z alone can miss what is narrower than a stride. One who stands outside may come in, each way once.
+ * A HINT, SAMPLED EVERY 0.25 m: whoever walks it keeps his own footing rules at every step.
+ * NULL MEANS NONE, never "safe to stand": what he does then is his class's affair; nothing here sends him anywhere.
  * A search (NEAREST_DRY_MOST): keep the answer until the body is there, and ask again only when it makes no headway.
  */
-export function nearestDry(phys: PhysicsWorld, from: Readonly<Vec3>, body: BodySize, wades: number = WADES, may?: (x: number, z: number) => boolean): Vec3 | null {
+export function nearestDry(phys: PhysicsWorld, from: Readonly<Vec3>, body: BodySize, wades: number = WADES, may?: (x: number, z: number, fromX: number, fromZ: number) => boolean): Vec3 | null {
   const y0 = phys.groundHeight(from.x, from.z, from.y + MOVE.stepHeight, FLOOR).y;
   const deepest = Math.max(wades, riverOver(phys, from.x, y0, from.z)) + LOOK.uneven;
-  // (one who is outside already may come back in: only from the first allowed stride on is an edge an edge)
-  const inside = !may || may(from.x, from.z);
+  const drop = body.drop ?? LOOK.drop;
+  // (one who is outside already may come back in: on each way an edge is an edge from its first allowed stride on)
+  const inside = !may || may(from.x, from.z, from.x, from.z);
   // every direction is walked outward at once, a stride at a time; one that is barred is left out from there on
-  const rays: { ux: number; uz: number; y: number }[] = [];
+  const rays: { ux: number; uz: number; y: number; in: boolean; fall: number }[] = [];
   for (let k = 0; k < LOOK.rays; k++) {
     const a = (k * 2 * Math.PI) / LOOK.rays;
-    rays.push({ ux: Math.sin(a), uz: Math.cos(a), y: y0 });
+    rays.push({ ux: Math.sin(a), uz: Math.cos(a), y: y0, in: inside, fall: 0 });
   }
   for (let n = 1; n * LOOK.stride <= LOOK.reach && rays.length; n++)
     for (let k = 0; k < rays.length; ) {
@@ -138,17 +151,30 @@ export function nearestDry(phys: PhysicsWorld, from: Readonly<Vec3>, body: BodyS
       const x = from.x + ray.ux * n * LOOK.stride;
       const z = from.z + ray.uz * n * LOOK.stride;
       const y = stride(phys, x, ray.y, z, body);
-      if (y === null || riverOver(phys, x, y, z) > deepest || (inside && may && !may(x, z))) {
+      // (what he goes down faster than he can walk, stride after stride: one drop)
+      ray.fall = y !== null && ray.y - y > STRIDE_RISE ? ray.fall + ray.y - y : 0;
+      const here = y !== null && (!may || may(x, z, x - ray.ux * LOOK.stride, z - ray.uz * LOOK.stride));
+      const sx = ray.uz * body.radius;
+      const sz = -ray.ux * body.radius;
+      if (
+        y === null ||
+        ray.fall > drop ||
+        (ray.in && !here) ||
+        riverOver(phys, x, y, z) > deepest ||
+        riverBeside(phys, x + sx, y, z + sz) > deepest ||
+        riverBeside(phys, x - sx, y, z - sz) > deepest
+      ) {
         rays.splice(k, 1);
         continue;
       }
       ray.y = y;
+      ray.in = here;
       k++;
       if (n % 2 || tooDeep(phys, x, y + 0.05, z, wades)) continue; // (a place every 0.5 m is enough)
       const bx = x + ray.ux * LOOK.beyond;
       const bz = z + ray.uz * LOOK.beyond;
       if (!phys.terrain.inside(bx, bz) || tooDeep(phys, bx, y + MOVE.stepHeight + 0.05, bz, wades)) continue;
-      if (may && !may(x, z)) continue;
+      if (!here) continue;
       // (its whole body, its feet dipping in included: the steering's own rule for a zone)
       const all = boxAt(x, y - 0.5, y + body.height, z, body.radius);
       if (phys.inZone(all, 'deepWater') || phys.inZone(all, 'killVolume')) continue;
