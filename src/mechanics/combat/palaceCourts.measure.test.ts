@@ -32,6 +32,7 @@ import { scriptedInput } from '../../core/input';
 import { yawOf } from '../../core/math';
 import { MOVE } from '../shared/tuning';
 import { sees, inFrame, BODY_POINTS } from './seen.testkit';
+import { applyStandIn } from './standInPagoda.testkit';
 import * as Appear from '../phantom/appear';
 import * as PhantomKit from '../phantom/testkit';
 import { beforeBlow, everyStrike, fighterBot, GameEye, onLaunch, onSeenLeap, senseFor, viewOf, type Notice } from './fighter';
@@ -117,6 +118,8 @@ interface Variant {
   heavyHp?: number;
   /** ... and wait this many times as long between attacks */
   heavyPause?: number;
+  /** before the fight he climbs the opened pagoda (`level` opens it) and assassinates archer 3014 from behind */
+  goesUp?: boolean;
 }
 /** one enemy's post moved; the run checks that it is open floor */
 const MOVED = new Set<number>();
@@ -210,10 +213,16 @@ COURTS.ward = { name: 'UPPER WARD', behind: [...TO_PATIO, 513, 514], first: [516
 COURTS.wardshrine = { ...COURTS.ward, name: "UPPER WARD, from the Temple walk shrine's side", way: [[56, 947], [50, 944], [44, 941], [40, 936], [36, 930]] };
 const FILL: Box3 = { min: { x: -32.6, y: 72, z: 928 }, max: { x: -22, y: 75.25, z: 934.4 } };
 const STUCK = { 3031: { x: -27.237, y: 75.526, z: 924.322, yaw: -0.22 }, 3032: { x: -23.98, y: 78.001, z: 919.82, yaw: 0 } };
+/** `goesUp`: whom he goes up for, and his way: to the pagoda's east doorway, then (from point `UP_IN` on, sneaking) up its stair to her back */
+const UP_HER = 3014, UP_IN = 4;
+const UP_WAY: XZ[] = [[32, 838], [20, 842], [2, 846], [-8.5, 848.7], [-12.6, 848.7], [-13.2, 845.7], [-16.3, 845.7], [-20.8, 845.7], [-20.8, 848.4], [-13.9, 850.5], [-13.9, 853.7], [-15.4, 853.6], [-16.4, 853.3], [-16.95, 853.2]];
 const VARIANTS: Record<string, Variant> = {
   built: {},
   shoot: { archers: 'shoot' },
   told: { archers: 'shoot', archersTold: true },
+  // (he goes up first and kills her from behind; and the control, the opened building alone)
+  goesup: { archers: 'shoot', archersTold: true, goesUp: true, level: (l) => applyStandIn(l, 'pagoda') },
+  toldopen: { archers: 'shoot', archersTold: true, level: (l) => applyStandIn(l, 'pagoda') },
   toldidea: { archers: 'shoot', archersTold: true, archerQuietAt: true },
   toldturns: { archers: 'shoot', archersTold: true, archerQuietAt: true, archerTurns: true },
   toldslow: { archers: 'shoot', archersTold: true, archerQuietAt: true, archerTurns: true, archerPause: [4.4, 6.4] },
@@ -478,7 +487,21 @@ interface Out {
   portals: number;
   where: string;
   alive: string;
+  /** `goesUp` (the variant's): how archer 3014 died and when (sim s, −1 never), his jumps on the way, who was awake as she died, who noticed
+   *  him before that and where he was, the hearts lost until her death (all of them, if she lived), when the first red woke (−1 never), and
+   *  where he got stuck on the way up ('' if he did not) */
+  goesUp: boolean;
+  upKill: 'silent' | 'other' | 'none';
+  upAt: number;
+  upJumps: number;
+  upAwake: string[];
+  upNoticed: string;
+  upLost: number;
+  redAt: number;
+  climbStuck: string;
 }
+/** (left out of the END line of a trace without `goesUp`, which stays as it was) */
+const UP_FIELDS = new Set(['goesUp', 'upKill', 'upAt', 'upJumps', 'upAwake', 'upNoticed', 'upLost', 'redAt', 'climbStuck']);
 
 // (PC_GAVE=1, the boss coder's count: a court's white that turns unaware while the player lives and stands inside its court; counted before
 // the call, which lets its group go)
@@ -678,7 +701,7 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
   const heavyRolls: HeavyRoll[] = [];
   const bot = waits ? patientBot(new Set(spawns.filter((e) => e.class === 'heavy').map((e) => e.id)), seed, heavyRolls) : decentBot(hintFor())(new Rng(seed));
   const queued: (InputState | null)[] = [];
-  const o: Out = { seed, guard: { white: { n: 0, hit: 0, rolled: 0, inside: 0, rolledHit: 0, short: 0 }, red: { n: 0, hit: 0, rolled: 0, inside: 0, rolledHit: 0, short: 0 } }, end: 'timeout', lost: 0, left: hp, secs: 0, killer: '-', by: {}, alertAt: -1, firstDown: -1, roseAt: -1, endAt: -1, rises: 0, onHim: 0, joins: [], waited: 0, firstTell: -1, firstHit: -1, letGo: [], threeOnHim: 0, lostBeforeRise: 0, healed: 0, draws: 0, overlaps: 0, stands: 0, arrows: 0, haltHits: (c.halts ?? []).map(() => 0), lostAtGate: 0, awakeAtGate: [], wokeAfter: [], gateAt: -1, clearAt: -1, warnings, assassinated: 0, others: [], joined: [], atOnce: 0, kills: 0, notByHim: [], why: [], rolls: '', heavyStarts: 0, climbs: 0, knocked: [], heavyLife: -1, heavyCame: null, heavyNear: -1, heavyWhy: '', heavyOnSteps: 0, heavyTop: -Infinity, farS: 0, farHits: 0, heavyFar: 0, outOfBox: {}, boxSteps: 0, away: {}, offSteps: 0, deathAt: '', unanswered: 0, unansweredHit: 0, portals: 0, where: '', alive: '' };
+  const o: Out = { seed, guard: { white: { n: 0, hit: 0, rolled: 0, inside: 0, rolledHit: 0, short: 0 }, red: { n: 0, hit: 0, rolled: 0, inside: 0, rolledHit: 0, short: 0 } }, end: 'timeout', lost: 0, left: hp, secs: 0, killer: '-', by: {}, alertAt: -1, firstDown: -1, roseAt: -1, endAt: -1, rises: 0, onHim: 0, joins: [], waited: 0, firstTell: -1, firstHit: -1, letGo: [], threeOnHim: 0, lostBeforeRise: 0, healed: 0, draws: 0, overlaps: 0, stands: 0, arrows: 0, haltHits: (c.halts ?? []).map(() => 0), lostAtGate: 0, awakeAtGate: [], wokeAfter: [], gateAt: -1, clearAt: -1, warnings, assassinated: 0, others: [], joined: [], atOnce: 0, kills: 0, notByHim: [], why: [], rolls: '', heavyStarts: 0, climbs: 0, knocked: [], heavyLife: -1, heavyCame: null, heavyNear: -1, heavyWhy: '', heavyOnSteps: 0, heavyTop: -Infinity, farS: 0, farHits: 0, heavyFar: 0, outOfBox: {}, boxSteps: 0, away: {}, offSteps: 0, deathAt: '', unanswered: 0, unansweredHit: 0, portals: 0, where: '', alive: '', goesUp: !!v.goesUp, upKill: 'none', upAt: -1, upJumps: 0, upAwake: [], upNoticed: '', upLost: 0, redAt: -1, climbStuck: '' };
   let seen = 0, wp = 1, lastBlow = 'the level', quietAt = sim.time, quietPos: Vec3 = { ...player.pos }, clearAt = -1;
   let onT = -1;
   let halt = 0, haltT = -1;
@@ -695,6 +718,12 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
   let heavyWas: [number, number] = [0, 0], redDown = -1, heavyDown = -1;
   const post0: Vec3 = myHeavy ? { ...myHeavy.pos } : { x: 0, y: 0, z: 0 }, boxed = spawns.filter((e) => e.guardBox && court.includes(e.groupId));
   let climb = -1, climbT = 0;
+  // (the way up, until it ends: the point he makes for, his steps toward it, or since the last one, how long he has stood still, the steps
+  //  he still holds the jump, for how many steps the prompt has shown, whether he has struck, where he was on the step before)
+  let up = v.goesUp ? { at: 0, steps: 0, still: 0, hold: 0, prompt: 0, struck: false, was: { ...player.pos } as Vec3 } : null;
+  const her = v.goesUp ? over.find((a) => a.id === UP_HER) : undefined;
+  if (v.goesUp && !her) throw new Error(`goesUp: no archer ${UP_HER} over this court`);
+  let rejoined = false;
   let hitT = -9, hitY = 0;
   const say = (m: string) => { if (trace) console.log(`PCT ${sim.time.toFixed(2)} ${m}`); };
   const killedByHim = new Set<number>();
@@ -725,7 +754,7 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
   const STAND = Number(ENV.PC_STAND ?? 0);
   let standTo = -9;
   const warned: { t: number; to: number; hers: boolean; hit: boolean }[] = [];
-  for (let n = 0; n < Math.round(240 / FIXED_DT); n++) {
+  for (let n = 0; n < Math.round((v.goesUp ? 360 : 240) / FIXED_DT); n++) {
     const events = log.slice(seen);
     seen = log.length;
     for (const a of grp) if (!gone(a) && ['attack', 'leapStrike'].includes((a as B).view().anim)) struck.set(a.id, [...(struck.get(a.id) ?? []), sim.time]);
@@ -779,6 +808,24 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
       if (e.type === 'enemyTelegraph') { if (over.some((a) => a.id === q.enemyId)) o.draws++; if (!warming && / heavy$/.test(name.get(q.enemyId) ?? '') && court.includes(spawns.find((e) => e.id === q.enemyId)!.groupId)) o.heavyStarts++; if (rest.some((a) => a.id === q.enemyId) && !o.joined.includes(q.enemyId)) o.joined.push(q.enemyId); say(`${name.get(q.enemyId)} telegraphs ${q.kind}`); }
       if (e.type === 'playerReturned') say(`HE IS PUT BACK (${q.reason}) at ${p1(q.pos)}`);
       if ((e.type === 'hit' && q.damage > 0) || e.type === 'enemyTelegraph') { quietAt = sim.time; quietPos = { ...player.pos }; }
+    }
+    // (before anyone tells her where he is: `archersTold`, below)
+    if (her) {
+      const woken = [...grp, ...over, ...rest].filter(awake);
+      if (o.redAt < 0 && reds.some(awake)) o.redAt = sim.time;
+      if (o.upAt < 0) {
+        o.upLost = o.lost;
+        if (gone(her)) {
+          o.upAt = sim.time;
+          o.upKill = events.some((e) => e.p.targetId === her.id && ((e.type === 'assassinate' && e.p.attackerId === player.id) || (e.type === 'playerKill' && e.p.how === 'assassination'))) ? 'silent' : 'other';
+          o.upAwake = woken.map((a) => name.get(a.id) ?? `#${a.id}`);
+          say(`SHE IS DEAD (${o.upKill}), he is at ${p1(player.pos)}; awake: ${o.upAwake.join(', ') || 'nobody'}`);
+        } else if (up && woken.length) {
+          o.upNoticed = `${woken.map((a) => name.get(a.id) ?? `#${a.id}`).join(', ')}, he at ${p1(player.pos)}`;
+          up = null;
+          say(`NOTICED on the way up: ${o.upNoticed}`);
+        }
+      }
     }
     if (ENV.PC_AWAY !== '0') for (const w of grp as B[]) {
       const k = !gone(w) && w.withdrawn?.() ? (awayT.get(w.id) ?? 0) + FIXED_DT : 0;
@@ -869,6 +916,7 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
       if (open && (!c.exit || c.exit(player.pos)) && (!c.walkOn || sim.time - onT >= c.walkOn)) { o.end = 'cleared'; break; }
     }
     if (Math.hypot(player.pos.x - quietPos.x, player.pos.z - quietPos.z) > 4) { quietAt = sim.time; quietPos = { ...player.pos }; }
+    if (up) { quietAt = sim.time; quietPos = { ...player.pos }; }
     if (sim.time - quietAt > Number(ENV.PC_QUIET ?? 45) && onT < 0) { o.end = 'stuck'; break; }
 
     let foes: Body[] = [
@@ -894,7 +942,32 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
     // (down there with an enemy on the same floor he fights; with nobody, he climbs; once he has jumped he goes through with it)
     if (climb < 0 && pit && player.motor?.mode === 'ground' && !foes.some((a) => awake(a) && Math.abs(a.pos.y - player.pos.y) < 1.5 && pit.x0 < a.pos.x && a.pos.x < pit.x1 && a.pos.z > pit.z0)) { climb = 0; climbT = sim.time; o.climbs++; say(`he climbs back from ${p1(player.pos)}`); }
     if (climb >= 0 && !pit && player.motor?.mode === 'ground') { climb = -1; say(`he is up again at ${p1(player.pos)}`); }
-    if (climb >= 0) {
+    if (up && her && gone(her) && player.motor?.mode === 'ground') { up = null; say(`the way up is over, he is at ${p1(player.pos)}`); }
+    // (once he is through with it: straight at the nearest red, off the ring's north edge)
+    const nextRed = v.goesUp ? reds.filter((a) => !gone(a)).sort((a, b) => Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z) - Math.hypot(b.pos.x - player.pos.x, b.pos.z - player.pos.z))[0] : undefined;
+    if (up && her) {
+      const q = player.pos as Vec3, moved = Math.hypot(q.x - up.was.x, q.y - up.was.y, q.z - up.was.z);
+      up.was = { ...q };
+      if (up.at < UP_WAY.length && Math.hypot(UP_WAY[up.at][0] - q.x, UP_WAY[up.at][1] - q.z) < (up.at < UP_IN ? 0.6 : 0.25)) { up.at++; up.steps = 0; }
+      up.steps++;
+      if (up.at < UP_WAY.length) {
+        const g = UP_WAY[up.at], down = up.at < UP_IN ? ['forward'] : ['forward', 'sneak'], pressed: string[] = [];
+        // (the stair's gap stops him: he jumps from a standstill)
+        up.still = up.at >= UP_IN && up.hold === 0 && player.motor?.mode === 'ground' && moved < 0.004 ? up.still + 1 : 0;
+        if (up.hold > 0) { up.hold--; down.push('jump'); }
+        else if (up.still >= 10) { o.upJumps++; up.still = 0; up.hold = 13; pressed.push('jump'); say(`he jumps on the way up, at ${p1(q)}`); }
+        if (up.steps > 1500 || o.upJumps > 6) o.climbStuck = `${p1(q)} before point ${up.at + 1} (${g[0]}, ${g[1]})`;
+        inp = alongYaw(player, Math.atan2(g[0] - q.x, g[1] - q.z), null, down as never[], pressed as never[]);
+      } else {
+        const prompt = (player as B).combat.hud().prompt === 'Assassinate';
+        up.prompt = prompt ? up.prompt + 1 : 0;
+        const strike = !up.struck && up.prompt >= 3, walks = !up.struck && !prompt && up.steps <= 40;
+        if (strike) up.struck = true;
+        if (!gone(her) && up.steps > 180) o.climbStuck = `${p1(q)} behind her, she lives`;
+        inp = alongYaw(player, Math.atan2(her.pos.x - q.x, her.pos.z - q.z), null, walks ? ['forward', 'sneak'] : ['sneak'], strike ? ['attack'] : []);
+      }
+      if (o.climbStuck) { o.end = 'stuck'; say(`STUCK on the way up: ${o.climbStuck}`); break; }
+    } else if (climb >= 0) {
       const f = pit?.face ?? player.pos.z, d = player.pos.z - f, mode = player.motor?.mode as string;
       const yaw = Math.PI, down = ['forward', 'sprint'], pressed: string[] = [];
       if (climb === 0 && pit && (d >= pit.back - 0.3 || sim.time - climbT > 2)) climb = 1;
@@ -920,7 +993,13 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
         if (sim.time - haltT >= q.s) { say(`he goes on; arrows that hit him here ${o.haltHits[halt]}`); halt++; haltT = -1; }
       } else inp = alongYaw(player, Math.atan2(q.x - player.pos.x, q.z - player.pos.z), null, ['forward']);
       if (halt === c.halts.length) wp = c.way.length - 3;
-    } else {
+    } else if (nextRed) inp = alongYaw(player, Math.atan2(nextRed.pos.x - player.pos.x, nextRed.pos.z - player.pos.z), null, ['forward']);
+    else {
+      if (v.goesUp && !rejoined) {
+        rejoined = true;
+        const far = c.way.map(([x, z]) => Math.hypot(x - player.pos.x, z - player.pos.z));
+        wp = far.indexOf(Math.min(...far));
+      }
       while (wp < c.way.length - 1 && Math.hypot(c.way[wp][0] - player.pos.x, c.way[wp][1] - player.pos.z) < 1.2) wp++;
       const g = c.detour?.(player.pos) ?? c.way[wp];
       inp = alongYaw(player, Math.atan2(g[0] - player.pos.x, g[1] - player.pos.z), null, ['forward']);
@@ -991,7 +1070,8 @@ function run(court0: CourtDef, seed: number, hp: number, v: Variant, trace: bool
     console.log(`PCA ${court0.name} | seed ${seed} | ${(k >>> 0).toString(36) === whole ? `IDENTICAL to the recording, ${n} steps` : `DIFFERS from the recording, first at step ${at < 0 ? Math.min(digest.length, n) : at} of ${digest.length} (recorded ${n})`}`);
   }
   if (digest.length && ENV.PC_DIGEST !== 'short') console.log(`PCD ${court0.name} | ${hp} | ${seed} | ${digest.join(' ')}`);
-  say(`END ${o.end} ${JSON.stringify(o)}`);
+  if (v.goesUp) console.log(`PCK ${court0.name} | ${hp} | ${seed} | kill ${o.upKill} at ${o.upAt < 0 ? '-' : o.upAt.toFixed(1)} | jumps ${o.upJumps} | awake then: ${o.upAwake.join(', ') || 'nobody'} | noticed: ${o.upNoticed || 'nobody'} | hearts lost by then ${o.upLost} | first red awake ${o.redAt < 0 ? '-' : o.redAt.toFixed(1)} | stuck: ${o.climbStuck || 'no'} | ${o.end}, lost ${o.lost}, ${o.endAt.toFixed(1)} s from the entrance`);
+  say(`END ${o.end} ${JSON.stringify(o, (k, q) => (!v.goesUp && UP_FIELDS.has(k) ? undefined : q))}`);
   return o;
 }
 
@@ -1003,10 +1083,16 @@ function row(court: string, title: string, hp: number, rs: Out[]): string {
   for (const r of rs) for (const [k, v] of Object.entries(r.by)) by[k] = (by[k] ?? 0) + v;
   const cap = rs.map((r) => (r.end === 'died' ? hp : Math.min(hp, r.lost)));
   const on = rs.filter((r) => r.clearAt >= 0 && r.gateAt >= 0);
+  const stuckUp = rs.filter((r) => r.climbStuck), through = rs.filter((r) => !r.climbStuck), capUp = cap.filter((_, k) => !rs[k].climbStuck);
+  const wokeUp = rs.filter((r) => r.upAt >= 0 && r.redAt >= r.upAt).map((r) => r.redAt - r.upAt);
   return [
     `PC ${title}, ${hp}/${hp} hearts, ${rs.length} runs | ${BEHIND_EYE ? CAMERA_LINE : CAMERA_LINE.replace(/camera: [^|]*?(?=, head|$)/, "camera: NOT the game's (the older player)")} | deaths ${died.length} cleared ${won.length} no result ${none.length} | hearts lost median ${med(cap)} worst ${Math.max(...cap)} (survivors median ${med(won.map((r) => r.lost))} worst ${won.length ? Math.max(...won.map((r) => r.lost)) : '-'}) | s median ${med(rs.map((r) => r.secs)).toFixed(1)}`,
     `PC   killing blow: ${tally(died.map((r) => r.killer))}`,
     ...(rs.some((r) => r.draws) ? [`PC   the archers: draws ${rs.reduce((a, r) => a + r.draws, 0)} (${rs.reduce((a, r) => a + r.overlaps, 0)} while one of the court's warnings ran), arrows that hit ${rs.reduce((a, r) => a + r.arrows, 0)}, fights with a hit ${rs.filter((r) => r.arrows).length}`] : []),
+    ...(rs.some((r) => r.goesUp) ? [
+      `PC   HE GOES UP FIRST: silent kills ${rs.filter((r) => r.upKill === 'silent').length} of ${rs.length} fights; someone awake by then in ${rs.filter((r) => r.upAwake.length || r.upNoticed).length}; stuck on the way up ${stuckUp.length}${stuckUp.length ? ` (${stuckUp.map((r) => `seed ${r.seed} ${r.climbStuck}`).join('; ')})` : ''}; from her death to the first red's waking, median ${med(wokeUp).toFixed(1)} s (${wokeUp.length} fights)`,
+      `PC   the ${through.length} fights not stuck on the way up: hearts lost median ${med(capUp)} worst ${capUp.length ? Math.max(...capUp) : '-'}, deaths ${through.filter((r) => r.end === 'died').length}`,
+    ] : []),
     `PC   hearts taken by: ${Object.entries(by).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ')}`,
     `PC   died before the whites rose ${died.filter((r) => r.roseAt < 0).length}; hearts lost before the rise, median ${med(rs.map((r) => r.lostBeforeRise))}; rose before the reds were dead ${rs.filter((r) => r.roseAt >= 0 && (r.firstDown < 0 || r.roseAt < r.firstDown - 0.05)).length}; rise after the last red's death, median ${med(rs.filter((r) => r.roseAt >= 0 && r.firstDown >= 0).map((r) => r.roseAt - r.firstDown)).toFixed(2)} s; rose more than once ${rs.filter((r) => r.rises > 1).length}; assassinations ${rs.reduce((a, r) => a + r.assassinated, 0)}; climbed back out of a drop ${rs.reduce((a, r) => a + r.climbs, 0)} times in ${rs.filter((r) => r.climbs).length} runs; knocked down more than 1.2 m ${rs.reduce((a, r) => a + r.knocked.length, 0)} times in ${rs.filter((r) => r.knocked.length).length} runs${rs.some((r) => r.knocked.length) ? ` (${rs.flatMap((r) => r.knocked).slice(0, 60).join(', ')})` : ''}; hearts won back ${rs.reduce((a, r) => a + r.healed, 0)}; archers' draws ${rs.reduce((a, r) => a + r.draws, 0)}, arrows that hit ${rs.reduce((a, r) => a + r.arrows, 0)}${rs[0]?.haltHits.length ? `; arrows that hit him at each 5 s stop, per run: ${rs[0].haltHits.map((_, k) => rs.map((r) => r.haltHits[k]).join(' ')).join(' | ')}` : ''}`,
     `PC   gate lifted before the court was clear: ${rs.filter((r) => r.gateAt >= 0 && (r.clearAt < 0 || r.gateAt < r.clearAt)).length}; gate warnings: ${tally(rs.flatMap((r) => r.warnings.map((w) => w.replace(/ at \(.*?\)/, ''))))}; other squads that woke: ${tally(rs.flatMap((r) => r.others.map(String)))}; that attacked him: ${tally(rs.flatMap((r) => r.joined.map(String)))}; most awake near him at once, median ${med(rs.map((r) => r.atOnce))} worst ${Math.max(...rs.map((r) => r.atOnce))}; not killed by his blow: ${tally(rs.flatMap((r) => r.notByHim.map(String)))}`,
