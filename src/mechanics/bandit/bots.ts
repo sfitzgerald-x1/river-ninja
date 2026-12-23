@@ -389,6 +389,8 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
   let lastAtk = -99;
   let sideUntil = -1;
   let sideYaw = 0;
+  /** On the river bank's lip: the last step there, the farthest in he got and when, the walk along the bank under way. */
+  const lip = { n: -10, best: 0, at: 0, until: -Infinity, dir: 1, leg: 1.5, turned: false };
   // the camper's deck step: a short sneak that never leaves the deck
   let deckStep: { from: { x: number; z: number }; yaw: number; len: number; until: number } | null = null;
   let facingYaw: number | null = null;
@@ -731,7 +733,23 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
       return along(p, backInYaw(), k ?? null);
     }
     // just up the bank's face, still on its lip (outside the yard): step IN before anything else — never back off the edge
-    if (yard && ascent && p.pos.y > -1 && p.pos.x > yard.max.x + 0.1) return along(p, -D90, k ?? null);
+    if (yard && ascent && p.pos.y > -1 && p.pos.x > yard.max.x + 0.1) {
+      // (the King stands stunned within his reach, nothing between them: he strikes — from the lip too)
+      if (k && cues.current('open') && cues.ready('open', now) && kd <= 2.6 && Math.abs(k.pos.y - p.pos.y) <= 1.2 && w.sim.physics.lineOfSight({ x: p.pos.x, y: p.pos.y + 1.1, z: p.pos.z }, { x: k.pos.x, y: k.pos.y + 1.1, z: k.pos.z })) {
+        cues.answer('open', now);
+        return aimed(p, k, [], n - lastAtk >= RHYTHM ? ['attack'] : []);
+      }
+      // straight in, jumping while the lip is still above his step (he stood under it for 159 s: seed 18). No ground made
+      // for a second (a wall stands there): along the bank a while, toward the court's middle first, and in again
+      if (n - lip.n > 1) Object.assign(lip, { best: p.pos.x, at: now, until: -Infinity, dir: p.pos.z >= 0 ? -1 : 1 });
+      lip.n = n;
+      if (p.pos.x < lip.best - 0.3) Object.assign(lip, { best: p.pos.x, at: now });
+      const hop = n % 12 === 0 && p.pos.y < yard.min.y - MOVE.stepHeight ? (['jump'] as Action[]) : [];
+      if (now >= lip.until && now - lip.at > 1) Object.assign(lip, { until: now + lip.leg, leg: lip.leg + 1, turned: true });
+      if (now < lip.until) return along(p, lip.dir > 0 ? 0 : Math.PI, k ?? null, ['forward'], hop);
+      if (lip.turned) Object.assign(lip, { turned: false, best: p.pos.x, at: now, dir: -lip.dir }); // (the other way next time, a little longer)
+      return along(p, -D90, k ?? null, ['forward'], hop);
+    }
     if (kind === 'camper' && k && p.pos.y > 2 && k.pos.y < 1) {
       // on the perch with the King below (a REAL camper: it stays up there). Room to the deck's edge along a yaw:
       const room = (yaw: number): number => {
