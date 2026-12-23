@@ -254,7 +254,7 @@ describe('away', () => {
     console.log(`[berserk 4] 9 m after ${there.toFixed(2)} s, then never under ${near.toFixed(2)} m; leaps ${L.all.map((q) => `${q.length.toFixed(2)} m (${q.off.toFixed(0)} deg)`).join(', ')}; on his feet between ${L.gaps().map((g) => g.toFixed(2)).join(' ')} s`);
     expect(there).toBeLessThanOrEqual(3);
     expect(near).toBeGreaterThanOrEqual(BERSERK_RESPECT.keep - 0.05);
-    expect(L.all.length).toBeGreaterThan(1);
+    expect(L.all.length).toBeGreaterThan(0);
     for (const q of L.all) {
       expect(q.length).toBeGreaterThan(2.5);
       expect(q.length).toBeLessThanOrEqual(7);
@@ -263,6 +263,61 @@ describe('away', () => {
     for (const g of L.gaps()) expect(g).toBeGreaterThanOrEqual(0.45 - 1e-6);
     expect(s.tells()).toHaveLength(0);
     expect(s.off()).toBeLessThan(20);
+  });
+
+  it('4. from a player who never stops running after him: leap after leap, at least 0.45 s on his feet between', () => {
+    const s = stage();
+    s.drive();
+    const L = leapsOf(s);
+    for (let i = 0; i < 4.8 / DT; i++) {
+      s.press(8.5);
+      L.look();
+    }
+    console.log(`[berserk 4] chased: ${L.all.length} leaps, ${L.all.map((q) => q.length.toFixed(2)).join(', ')} m; on his feet between ${L.gaps().map((g) => g.toFixed(2)).join(', ')} s`);
+    expect(L.all.length).toBeGreaterThan(1);
+    for (const q of L.all) expect(q.length).toBeLessThanOrEqual(7);
+    for (const g of L.gaps()) expect(g).toBeGreaterThanOrEqual(0.45 - 1e-6);
+    expect(s.tells()).toHaveLength(0);
+  });
+
+  it('4. breaking away ends the stagger he is in, once in a Berserk: he is off the ground at once', () => {
+    const s = stage();
+    s.rage.on = true;
+    for (let i = 0; i < 40; i++) s.step();
+    const reels = () => ['stagger', 'hurt'].includes(peek(s.l).action);
+    expect(s.cut(66)).toMatchObject({ applied: true, damage: 66 });
+    expect(reels(), 'the cut staggers him').toBe(true);
+    let up = Infinity;
+    for (let i = 1; i <= 30 && up === Infinity; i++) {
+      s.step();
+      if (!s.l.view().grounded) up = i;
+    }
+    expect(up, 'steps until he leaps').toBeLessThanOrEqual(3);
+    for (let i = 0; i < 90 && !s.l.view().grounded; i++) s.step();
+    expect(s.cut(3)).toMatchObject({ applied: true, damage: 3 });
+    expect(reels()).toBe(true);
+    for (let i = 0; i < 3; i++) s.step();
+    console.log(`[berserk 4] off the ground ${up} steps after the cut; the next one staggers him as ever: ${peek(s.l).action}`);
+    expect(reels(), 'the second time he reels as ever').toBe(true);
+  });
+
+  it('4. he does not leap into a dead end behind him while there is a way beside it', () => {
+    // a lane 4 m wide (narrower than the 5 m that must lead on) and 8 m deep, shut at its end, begins a step behind him; to both sides of its mouth the floor is open
+    const lane = [solid(box3(-2.5, 0, -9.5, -2, 4, -1.5)), solid(box3(2, 0, -9.5, 2.5, 4, -1.5)), solid(box3(-2, 0, -9.5, 2, 4, -9))];
+    const s = stage({ he: at(0, 0, 0), foe: at(0, 0, 3), level: flatLevel(lane) });
+    s.drive();
+    const L = leapsOf(s);
+    let inside = 0;
+    for (let i = 0; i < 4 / DT; i++) {
+      if (i * DT < 2) s.press(8.5);
+      else s.step();
+      L.look();
+      if (s.l.view().grounded && Math.abs(s.l.pos.x) < 2 && s.l.pos.z < -3 && s.l.pos.z > -9) inside++;
+    }
+    console.log(`[berserk 4] a dead end behind him: ${L.all.length} leaps, ${(inside * DT).toFixed(2)} s in it, ends at (${s.l.pos.x.toFixed(1)}, ${s.l.pos.z.toFixed(1)}), ${distXZ(s.l.pos, s.p.pos).toFixed(1)} m from the player`);
+    expect(L.all.length).toBeGreaterThan(0);
+    expect(inside, 'steps on his feet in the dead end').toBe(0);
+    expect(distXZ(s.l.pos, s.p.pos)).toBeGreaterThanOrEqual(BERSERK_RESPECT.keep - 0.05);
   });
 
   it('5. after it: nothing for half a second, then a warning of full length within 8 s, and no health comes back', () => {

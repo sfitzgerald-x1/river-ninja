@@ -122,6 +122,7 @@ export const LIEUTENANT = {
     leaps: [6.7, 4.5], // m, a leap's two lengths (at most 7, and he may come down a step late)
     leapSpeed: 11, // m/s over the ground at most
     leapGain: 2.5, // m farther from the player a leap must bring him, or it is none
+    leapOn: 5, // m of free ground that must lead on from where he lands: he does not leap into a dead end while there is another way
     leapFrom: 7, // m: a player nearer than this makes him leap…
     onGround: 0.5, // s on his feet between two leaps (at least 0.45): there he can be caught
     rise: 1, // m a leap may end higher or lower
@@ -239,6 +240,8 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   private breaksAway = false;
   /** The leap he is in: its speed over the ground, m/s. */
   private leap: { x: number; z: number } | null = null;
+  /** He has torn himself out of a stagger in this Berserk. */
+  private torn = false;
   /** When he was last in the air. */
   private airAt = -Infinity;
   /** Where he last took the player to be; s out of the player's picture, and where he was last in it. */
@@ -580,6 +583,14 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       this.forgetBerserk();
       if (!rages) this.calmUntil = ctx.time + LIEUTENANT.berserk.calm;
     }
+    // BREAKING AWAY tears him out of the stagger he is in, once in a Berserk (cut after cut lands before he is up), and he may leap at once
+    if (this.respect.state() === 'away' && !this.torn && this.grounded && this.alive() && (this.action === 'stagger' || this.action === 'hurt')) {
+      this.torn = true;
+      this.endAction();
+      this.pushing = false;
+      this.airAt = this.lookAt = -Infinity;
+      this.vel.x = this.vel.y = this.vel.z = 0; // (a jump takes off only from rest)
+    }
     super.update(ctx);
     if (!this.grounded) this.airAt = ctx.time;
     if (this.action !== 'none') this.leap = null; // (struck in the air: the blow carries him now)
@@ -739,7 +750,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     this.giveDir = this.shunAt = this.seenAt = null;
     this.giveAt = this.lookAt = -Infinity;
     this.others = [];
-    this.giveSeen = this.cornered = this.breaksAway = false;
+    this.giveSeen = this.cornered = this.breaksAway = this.torn = false;
     this.hiddenT = 0;
   }
   /** One step of it, in place of his fight. False: the rule does not hold. */
@@ -879,11 +890,14 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     const d = { x: Math.sin(yaw), z: Math.cos(yaw) };
     return this.freeAhead(ctx, d) ? d : null;
   }
-  /** THE LEAP, backwards: the longest that ends well, first along the way he has just found to be the most open. Its speed; null: none. */
+  /** THE LEAP: the longest that ends well, first along the way he has just found to be the most open, then back from the player, last past him; where a way
+   *  leads on from. None such: the one with the most ground behind it. Its speed; null: none. */
   private leapBack(ctx: SimContext, foe: Readonly<Vec3>, eyes: Readonly<Vec3>, d: number): { x: number; z: number } | null {
     const B = LIEUTENANT.berserk;
     const back = yawToward(foe, this.pos);
-    const yaws = BACK.map((k) => back + k * TURN);
+    const yaws = ROUND.map((k) => back + k * TURN);
+    let best: { x: number; z: number } | null = null;
+    let most = -1;
     if (this.giveDir) yaws.unshift(Math.atan2(this.giveDir.x, this.giveDir.z));
     for (const far of B.leaps)
       for (const yaw of yaws) {
@@ -897,9 +911,28 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
         const v = this.flight(ctx, ux, uz, far, y);
         if (v === null) continue;
         const spot = { x, y, z };
-        if (this.walk(ctx, spot) || this.levelBetween(ctx, foe, spot)) return { x: ux * v, z: uz * v };
+        if (!this.walk(ctx, spot) && !this.levelBetween(ctx, foe, spot)) continue;
+        const on = this.wayOn(ctx, foe, spot);
+        if (on <= most) continue;
+        most = on;
+        best = { x: ux * v, z: uz * v };
+        if (on >= B.leapOn) return best;
       }
-    return null;
+    return best;
+  }
+  /** m of free ground that lead on from `spot`, off from the player: the longest way, looked at no farther than it takes. */
+  private wayOn(ctx: SimContext, foe: Readonly<Vec3>, spot: Readonly<Vec3>): number {
+    const B = LIEUTENANT.berserk;
+    const back = yawToward(foe, spot);
+    let most = 0;
+    for (const k of BACK) {
+      this.along(ctx, spot, back + k * TURN, B.look, true, (l) => {
+        most = Math.max(most, l);
+        return false;
+      });
+      if (most >= B.leapOn) break;
+    }
+    return most;
   }
   /** The speed that brings him down `far` m along (ux, uz) on a floor at `y`, by the motor's own jump; null: too fast, no room for his
    *  body on the arc, or something under it he may not come down on (a blow can stop him anywhere). */
