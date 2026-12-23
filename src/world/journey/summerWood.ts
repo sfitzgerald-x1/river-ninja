@@ -72,13 +72,14 @@ export const SUMMER_WOOD = {
    *  from its end to the pool, and the line on which the road at the red gate sees the falls. No slow ground: nothing lies behind it */
   pool: { on: true as boolean, box: [-86, -25, -38, 4], top: 25, bank: 3, trail: 2.4, open: [[[-66, -20], [-84, -28], 3.5], [[-31, -16], [-88, -29], 2.2]] },
   /** THE GREEN TERRACE east of the pond, south of the meadow (the user, 2026-12-23: "fill this region out more with a mix of sakura and summer
-   *  trees"), up to the drop. Its mound [x, z, radius] and the pond's bank stay open */
-  terrace: { box: [3, -58, 49, -42], top: 25, bank: 3, mound: [12, -60, 5] },
+   *  trees"), up to the drop. Its mound [x, z, radius], the sight of it from
+   *  the pond (`view`: from, to, half its width) and the pond's bank stay open */
+  terrace: { box: [3, -58, 49, -42], top: 25, bank: 3, mound: [12, -60, 5], view: [[-4, -50], [13, -60], 5.5] },
   /** ... a MIX on both (the user, 2026-12-23: "fill this region out more with a mix of sakura and summer trees"): the share of cherries grows from
    *  `from` beside the wood to `to` at `over` metres from it. They stand `space` from every other tree: room for a full crown */
   mix: { from: 0.15, to: 0.8, over: 22, terrace: 12, space: 3.15, scale: [0.88, 1.25], slope: 30 },
   /** ... and THE FALLS SEEN FROM THE TOP OF THE POND STAIRS, over the camp: nothing grows between the eye and the sheet's two edges (`pad` m beside them) */
-  sheet: { eye: [-38, -78], edges: [[-90, -38.5], [-90, -21.5]], pad: 2.5 },
+  sheet: { eye: [-38, -62], edges: [[-90, -38.5], [-90, -21.5]], pad: 2.5 },
   /** THE CHERRIES ROUND THE FISHERMAN'S HUT at the pond camp (the user, 2026-12-23: "add more dense sakura trees around this structure -
    *  dont block the camp for the ninjas"), after the sakura maze's own recipe. `open` [x0, z0, x1, z1]: the two men's fighting ground, the
    *  hut and its eaves, the bank before the camp, and the men's way out to the road */
@@ -274,7 +275,7 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   const pool = (x: number, z: number) => W.pool.on && inside(x, z, W.pool.box) && !near(x, z) && th(x, z) < W.pool.top && segD(x, z, W.falls) > W.pool.trail
     && W.pool.open.every(([a, b, r]) => segD(x, z, [a, b]) > r) && !W.clear.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r) && !wet(x, z, W.pool.bank) && !sheet(x, z);
   const terrace = (x: number, z: number) => W.pool.on && inside(x, z, W.terrace.box) && !meadow(x, z) && th(x, z) < W.terrace.top
-    && Math.hypot(x - W.terrace.mound[0], z - W.terrace.mound[1]) > W.terrace.mound[2] && !wet(x, z, W.terrace.bank);
+    && Math.hypot(x - W.terrace.mound[0], z - W.terrace.mound[1]) > W.terrace.mound[2] && segD(x, z, [W.terrace.view[0], W.terrace.view[1]]) > W.terrace.view[2] && !wet(x, z, W.terrace.bank);
   const grove = (x: number, z: number) => W.grove.on && inside(x, z, W.grove.box) && th(x, z) < W.grove.top && !W.grove.open.some((o) => inside(x, z, o)) && !sheet(x, z);
   const grows = (x: number, z: number) => near(x, z) || far(x, z) || meadow(x, z) || pool(x, z) || terrace(x, z);
   const hides = (x: number, z: number) => {
@@ -288,7 +289,7 @@ export function journeySummerWood(ctx: JourneyCtx, town: LegStructures): LegStru
   const roomy = (x: number, z: number, reach: number) => {
     const y = th(x, z) + 2;
     for (const k of [0.5, 1]) for (let a = 0; a < 16; a++) if (th(x + Math.sin((a * Math.PI) / 8) * reach * k, z + Math.cos((a * Math.PI) / 8) * reach * k) > y) return false;
-    return !solids.some((s) => s.box.max.y > y && s.box.min.y < y + 6 && Math.max(s.box.min.x - x, x - s.box.max.x, s.box.min.z - z, z - s.box.max.z) < reach);
+    return !solids.some((s) => s.tag !== 'trunk' && s.box.max.y > y && s.box.min.y < y + 6 && Math.max(s.box.min.x - x, x - s.box.max.x, s.box.min.z - z, z - s.box.max.z) < reach);
   };
   const reachOf = (pink: boolean, scale: number) => (pink ? 4.2 : 4.8) * scale + 0.7;
 
