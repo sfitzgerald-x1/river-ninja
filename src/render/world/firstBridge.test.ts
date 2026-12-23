@@ -15,8 +15,8 @@ function wood(tag:string,box:Solid['box']) {
 wood('bridge',box3(-2.2,-.35,0,2.2,0,14));
 for(const x of [-2.35,2.35]) {
   wood('beam',box3(x-.15,0,.6,x+.15,.9,13.4));
-  const post=x+Math.sign(x)*.25;
-  for(const z of [.45,13.55]) wood('first-bridge-post',box3(post-.15,-.35,z-.15,post+.15,1.5,z+.15));
+  const post=x+Math.sign(x)*1.1;
+  for(const z of [.75,13.25]) wood('first-bridge-post',box3(post-.15,-1.35,z-.15,post+.15,1.5,z+.15));
 }
 
 it('replaces only the complete new crossing, not old saves, river piers or adjacent groups',()=>{
@@ -42,14 +42,23 @@ function checkAlignment(solids:readonly Solid[]) {
   expect(boards).toHaveLength(2);
   expect(posts).toHaveLength(4);
   for(const board of boards) {
-    const {min,max}=board.box, x=(min.x+max.x)/2;
+    const {min,max}=board.box;
     let span=0, peak=-Infinity, error=0;
-    // The .135 m wide upper faces exclude post caps, lashings and the stringer.
+    // Only the rail's upper face overhangs both sides by 13 mm.
     // A straight segment against a constant top has its worst error at an end.
     for(let i=0;i<pos.count;i+=4) {
-      if(Math.abs(pos.getX(i)-x+.0675)>.0001 || Math.abs(pos.getX(i+3)-x-.0675)>.0001) continue;
+      const left=(j:number)=>Math.abs(pos.getX(j)-min.x+.013)<.0001;
+      const right=(j:number)=>Math.abs(pos.getX(j)-max.x-.013)<.0001;
+      if(!left(i) && !right(i)) {
+        for(let j=i;j<i+4;j++) {
+          const z=pos.getZ(j), x=pos.getX(j);
+          if(z>min.z+.02 && z<max.z-.02 && x>min.x-.05 && x<max.x+.05 && pos.getY(j)>max.y+.1001)
+            throw Error(`Tall upright at ${x}, ${z}`);
+        }
+        continue;
+      }
       const z=pos.getZ(i), end=pos.getZ(i+1), y=pos.getY(i), top=pos.getY(i+1);
-      if(end<=z || pos.getY(i+3)!==y) continue;
+      if(!left(i) || !right(i+3) || end<=z || pos.getY(i+3)!==y) continue;
       const lo=Math.max(z,min.z), hi=Math.min(end,max.z);
       if(hi<=lo) continue;
       span+=hi-lo;
@@ -77,6 +86,51 @@ function checkAlignment(solids:readonly Solid[]) {
   }
 }
 
+it('shows both faces of every solid bay at knee, waist and chest height, with only narrow light slots',()=>{
+  const [wood]=firstBridge(parts)!.meshes;
+  const ray=new T.Raycaster();
+  // 1 cm pitch: even four adjacent misses must be bracketed by wood at most
+  // 5 cm apart. Do not count the far face, the other rail or a distant prop.
+  for(const {box:{min,max}} of parts.filter(s=>s.tag==='beam')) {
+    for(const y of [.32,.53,.86]) for(const dir of [-1,1]) {
+      const face=dir>0?min.x:max.x;
+      ray.ray.direction.set(dir,0,0);
+      let last=min.z, widest=0, slots=0;
+      for(let i=0;i<(max.z-min.z)*100;i++) {
+        const z=min.z+(i+.5)/100;
+        ray.ray.origin.set(face-dir*.5,y,z);
+        const hit=ray.intersectObject(wood)[0];
+        if(!hit || Math.abs(hit.point.x-face)>.05) continue;
+        if(z-last>.015) slots++;
+        widest=Math.max(widest,z-last);
+        last=z;
+      }
+      expect(Math.max(widest,max.z-last)).toBeLessThanOrEqual(.05001);
+      if(y===.32) expect(slots).toBeGreaterThan(50); // not a solid panel
+    }
+  }
+},20000);
+
+it('matches all four corners of each square post and leaves the passage beside it open',()=>{
+  const [wood]=firstBridge(parts)!.meshes;
+  const ray=new T.Raycaster();
+  for(const {box:{min,max}} of parts.filter(s=>s.tag==='first-bridge-post')) {
+    const centre=new T.Vector3((min.x+max.x)/2,0,(min.z+max.z)/2);
+    for(const y of [min.y+.01,.32,.53,.86,1.24]) {
+      for(const dx of [-1,1]) for(const dz of [-1,1]) {
+        const corner=new T.Vector3(dx>0?max.x:min.x,y,dz>0?max.z:min.z);
+        ray.ray.direction.set(-dx,0,-dz).normalize();
+        ray.ray.origin.copy(corner).addScaledVector(ray.ray.direction,-.12);
+        const hit=ray.intersectObject(wood)[0];
+        expect(hit?.point.distanceTo(corner)).toBeLessThan(.05);
+      }
+      ray.ray.origin.set(Math.sign(centre.x)*2.9,y,0);
+      ray.ray.direction.set(0,0,1);
+      expect(ray.intersectObject(wood)).toHaveLength(0);
+    }
+  }
+});
+
 it('seats every plank on its collision surface, keeps both rails continuous and lights all four corners',()=>{
   const {meshes:[wood,lamps,glow]}=firstBridge(parts)!;
   const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
@@ -84,21 +138,20 @@ it('seats every plank on its collision surface, keeps both rails continuous and 
     const z=.05+i/10;
     ray.ray.origin.set(0,3,z);
     expect(ray.intersectObject(wood)[0]?.point.y).toBeCloseTo(parts[0].box.max.y,5);
-    if(z>.45 && z<13.55) for(const x of [-2.35,2.35]) {
-      const turn=Math.max(0,.6-z,z-13.4)/.15;
-      ray.ray.origin.set(x+Math.sign(x)*.25*turn,3,z);
+    if(z>.6 && z<13.4) for(const x of [-2.35,2.35]) {
+      ray.ray.origin.set(x,3,z);
       expect(ray.intersectObject(wood)[0]?.point.y).toBeGreaterThan(.7799);
     }
   }
   // Outside the uprights the side timbers should arch, not the walking surface.
-  for(const x of [-2.51,2.51]) {
+  for(const x of [-2.53,2.53]) {
     const at=(z:number)=>{
       ray.ray.origin.set(x,3,z);
       return ray.intersectObject(wood)[0].point.y;
     };
     expect(at(7)-Math.max(at(.8),at(13.2))).toBeGreaterThan(.2);
   }
-  for(const x of [-2.6,2.6]) for(const z of [.45,13.55]) {
+  for(const x of [-3.45,3.45]) for(const z of [.75,13.25]) {
     ray.ray.origin.set(x+.20,3,z);
     expect(ray.intersectObject(lamps)[0]?.point.y).toBeGreaterThan(1.5);
   }

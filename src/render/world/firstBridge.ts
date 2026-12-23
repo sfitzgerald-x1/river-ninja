@@ -5,6 +5,7 @@ import { Rng } from '../../core/math';
 type Point = [number, number, number];
 const ink = '#2d201c', cedar = '#754631', red = '#b0341d', brass = '#dc9d48', hemp = '#cca66f';
 const planks = ['#aa7248','#b58055','#96613f','#895639','#94694b','#ac7856'];
+const slats = ['#865033','#995d3c',cedar,'#8e583c'];
 const midX = ({box:b}: Solid) => (b.min.x+b.max.x)/2;
 const midZ = ({box:b}: Solid) => (b.min.z+b.max.z)/2;
 
@@ -21,12 +22,16 @@ class Faces {
     for(let k=0;k<4;k++) this.rgb.push(this.tint.r,this.tint.g,this.tint.b);
     this.indices.push(i,i+1,i+2,i,i+2,i+3);
   }
+  block(l:number,r:number,y:number,top:number,z:number,end:number,color:string) {
+    this.rail((l+r)/2,z,end,top,top,r-l,top-y,color);
+    for(const p of [z,end]) this.quad([l,y,p],[r,y,p],[r,top,p],[l,top,p],color,.68);
+  }
   // Open joins: the handrail has no coincident caps between sections.
-  rail(x:number,z:number,end:number,y:number,top:number,w:number,h:number,color:string,endX=x) {
-    const l=x-w/2, r=x+w/2, left=endX-w/2, right=endX+w/2;
-    this.quad([l,y,z],[left,top,end],[right,top,end],[r,y,z],color,1.35);
-    this.quad([l,y-h,z],[r,y-h,z],[right,top-h,end],[left,top-h,end],ink);
-    for(const [side,to] of [[l,left],[r,right]]) this.quad([side,y,z],[side,y-h,z],[to,top-h,end],[to,top,end],color);
+  rail(x:number,z:number,end:number,y:number,top:number,w:number,h:number,color:string) {
+    const l=x-w/2, r=x+w/2;
+    this.quad([l,y,z],[l,top,end],[r,top,end],[r,y,z],color,1.35);
+    this.quad([l,y-h,z],[r,y-h,z],[r,top-h,end],[l,top-h,end],ink);
+    for(const side of [l,r]) this.quad([side,y,z],[side,y-h,z],[side,top-h,end],[side,top,end],color);
   }
   ring(x:number,y:number,z:number,h:number,r:number,tip:number,color:string,cap=false) {
     const pt=(i:number,dy:number,radius:number):Point=>[x+radius*Math.cos(i*Math.PI/4),y+dy,z+radius*Math.sin(i*Math.PI/4)];
@@ -104,60 +109,89 @@ export function firstBridge(solids:readonly Solid[]) {
     }
   }
   for(const x of [a.x,b.x]) timber.quad([x,y,a.z],[x,y,b.z],[x,a.y,b.z],[x,a.y,a.z],cedar);
-  timber.quad([a.x,a.y,a.z],[a.x,y,a.z],[b.x,y,a.z],[b.x,a.y,a.z],ink);
-  timber.quad([a.x,b.y,b.z],[a.x,a.y,b.z],[b.x,a.y,b.z],[b.x,b.y,b.z],ink);
+  // The road falls away at the corners. Carry the cedar sill down into
+  // the bank, inside the deck footprint and below the walking surface.
+  const sillBottom=Math.min(a.y-1,...posts.map(p=>p.box.min.y));
+  for(const z of [a.z,b.z]) {
+    const inner=z+(z===a.z ? .64 : -.64);
+    timber.quad([a.x,a.y,z],[a.x,y,z],[b.x,y,z],[b.x,a.y,z],cedar);
+    timber.block(a.x,b.x,sillBottom,a.y,Math.min(z,inner),Math.max(z,inner),cedar);
+  }
   timber.quad([a.x,a.y,a.z],[b.x,a.y,a.z],[b.x,a.y,b.z],[a.x,a.y,b.z],ink);
 
+  // The four freestanding lamps have square feet, including the corners a
+  // diagonal jump can touch. No return crosses the gap to the railing.
+  for(const post of posts) {
+    const {min,max}=post.box, x=midX(post), z=midZ(post), top=max.y;
+    const band=(base:number,h:number,pad:number,color:string)=>timber.block(
+      min.x-pad,max.x+pad,base,base+h,min.z-pad,max.z+pad,color);
+    band(min.y,top-min.y-.08,0,cedar);
+    band(top-.09,.09,.012,ink);
+    band(top-.11,.03,.01,brass);
+    band(top-.32,.11,.01,red);
+    band(y+.015,.1,.012,ink);
+    for(const d of [.24,.29,.58,.63,.68]) band(y+d,.043,.013,hemp);
+    timber.ring(x,top,z,.07,.18,.20,ink,true);
+    const radius=(j:number)=>.168+.109*Math.sin(Math.PI*j/10);
+    const colors=['#e33e0c','#ff7217','#ffa12d','#ffd460','#fff3ae'];
+    for(let j=0;j<10;j++) paper.ring(x,top+.07+.064*j,z,.064,radius(j),radius(j+1),colors[Math.min(j,9-j)]);
+    timber.ring(x,top+.71,z,.06,.204,.204,ink,true);
+    timber.ring(x,top+.77,z,.065,.215,.071,cedar,true);
+    timber.ring(x,top+.835,z,.065,.055,.035,brass,true);
+    lights.push([x,top+.39,z]);
+  }
   for(const board of boards) {
-    const centre=midX(spans[0]), line=midX(board);
-    const ends=posts.filter(p=>(midX(p)-centre)*(line-centre)>0);
-    if(ends.length!==2) return;
-    const start=midZ(ends[0]), end=midZ(ends[1]);
-    const {min,max}=board.box;
-    if(start>=min.z || end<=max.z) return;
-    // Keep the handrail within 15 cm of the solid board, not the lantern tops.
-    const low=max.y-.12, high=max.y+.14;
+    const line=midX(board), {min,max}=board.box;
+    const start=min.z, end=max.z;
+    // The continuous collider stops even a shuriken. Leave light slots, not
+    // shoot-through bays. Both end slats finish flush with the board ends.
+    const gap=.037, length=max.z-min.z, count=Math.max(1,Math.round(length/.16));
+    const pitch=(length+gap)/count;
+    for(let i=0;i<count;i++) {
+      const z=min.z+i*pitch;
+      timber.block(min.x,max.x,min.y,max.y,z,z+pitch-gap,rng.pick(slats));
+    }
+    const side=Math.sign(line-midX(spans[0])), width=max.x-min.x;
+    const low=max.y+.008, high=max.y+.14;
     const arch=(t:number)=>4*t*(1-t);
     const rail=(t:number)=>low+(high-low)*arch(t);
     const beam=(t:number)=>b.y+.015+.255*arch(t);
     const zAt=(t:number)=>start+t*(end-start);
     const bays=Math.max(1,Math.round((end-start)/2.2));
-    const depth=.65;
-    for(const z of [start,end]) timber.quad([line-.18,beam(0),z],[line+.18,beam(0),z],
-      [line+.18,beam(0)-depth,z],[line-.18,beam(0)-depth,z],ink);
+    // The deep bow is fascia on the river face only, never over the deck.
+    const trim=line+side*(width/2+.014), depth=.65;
+    timber.block(min.x,max.x,a.y,b.y,min.z,max.z,cedar);
+    for(const z of [start,end-.32]) timber.block(min.x,max.x,sillBottom,a.y,z,z+.32,cedar);
+    const ropeX=line-side*(width/2-.012);
+    for(const z of [start,end]) {
+      // End grain: no face shared with the end slat.
+      const cap=z+(z===start?-.002:.002);
+      timber.quad([trim-.024,beam(0),cap],[trim+.024,beam(0),cap],
+        [trim+.024,beam(0)-depth,cap],[trim-.024,beam(0)-depth,cap],ink);
+      timber.quad([min.x-.013,low,cap],[max.x+.013,low,cap],
+        [max.x+.013,low-.15,cap],[min.x-.013,low-.15,cap],ink);
+    }
     for(let i=0;i<=bays;i++) {
       const t=i/bays, z=zAt(t), y=rail(t);
-      const post=i===0?ends[0]:i===bays?ends[1]:undefined;
-      const x=post?midX(post):line;
-      const foot=post?.box.min.y??(y-1.06), top=post?.box.max.y??y+.115, r=post ? .163 : .108;
-      timber.ring(x,foot,z,top-foot,r,r*.94,cedar);
-      timber.ring(x,top-.09,z,.09,r+.01,r,ink,true);
-      timber.ring(x,top-.11,z,.03,r+.009,r+.009,brass);
-      timber.ring(x,beam(t),z,.1,r+.012,r+.012,ink);
-      for(const d of [.17,.22,.27,.56,.61]) timber.ring(x,y-d,z,.043,r+.012,r+.009,hemp);
-      if(post) {
-        // Only the short returns beyond the boards swing out to the posts.
-        const edge=i===0?min.z:max.z;
-        timber.rail(line,edge,z,low,low,.135,.123,'#995631',x);
-        timber.rail(line,edge,z,low-.485,low-.485,.061,.064,hemp,x);
-        timber.ring(x,top-.32,z,.11,r+.007,r+.007,red);
-        timber.ring(x,top,z,.07,.18,.20,ink,true);
-        const radius=(j:number)=>.168+.109*Math.sin(Math.PI*j/10);
-        const colors=['#e33e0c','#ff7217','#ffa12d','#ffd460','#fff3ae'];
-        for(let j=0;j<10;j++) paper.ring(x,top+.07+.064*j,z,.064,radius(j),radius(j+1),colors[Math.min(j,9-j)]);
-        timber.ring(x,top+.71,z,.06,.204,.204,ink,true);
-        timber.ring(x,top+.77,z,.065,.215,.071,cedar,true);
-        timber.ring(x,top+.835,z,.065,.055,.035,brass,true);
-        lights.push([x,top+.39,z]);
-      }
+      const at=Math.min(end-.12,Math.max(start+.12,z));
+      const top=Math.min(y+.035,max.y+.098);
+      const band=(base:number,h:number,pad:number,color:string)=>timber.block(
+        min.x-pad,max.x+pad,base,base+h,at-.09-pad,at+.09+pad,color);
+      band(min.y,top-min.y-.08,.005,cedar);
+      band(top-.09,.09,.019,ink);
+      band(top-.11,.03,.017,brass);
+      for(const d of [.19,.24,.29,.56,.61]) band(y-d,.043,.02,hemp);
       if(i===bays) continue;
       for(let j=0;j<6;j++) {
         const u=(i+j/6)/bays, v=(i+(j+1)/6)/bays;
-        timber.rail(line,zAt(u),zAt(v),beam(u),beam(v),.36,depth,cedar);
-        const z0=u===0?min.z:zAt(u), z1=v===1?max.z:zAt(v);
+        timber.rail(trim,zAt(u),zAt(v),beam(u),beam(v),.048,depth,cedar);
+        const z0=zAt(u), z1=zAt(v);
         const rope=(p:number)=>rail((i+p)/bays)-.485-.37*p*(1-p);
-        timber.rail(line,z0,z1,rail(u),rail(v),.135,.123,'#995631');
-        timber.rail(line,z0,z1,rope(j/6),rope((j+1)/6),.061,.064,hemp);
+        timber.rail(line,z0,z1,rail(u),rail(v),width+.026,.15,'#995631');
+        // Rope ends disappear into the bindings on the terminal uprights.
+        const from=i===0 && j===0?at:z0;
+        const to=i===bays-1 && j===5?end-.12:z1;
+        timber.rail(ropeX,from,to,rope(j/6),rope((j+1)/6),.061,.064,hemp);
       }
     }
   }
