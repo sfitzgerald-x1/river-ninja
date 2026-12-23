@@ -9,7 +9,7 @@ import { yawToward } from '../shared/targeting';
 import { ARCHER } from '../shared/tuning';
 import { longForm } from '../../world/journey/mode';
 import { ARCHER_AI, type ArcherActor } from './archer';
-import { solveShot } from './ballistics';
+import { ARROW, solveShot } from './ballistics';
 import { arena, archerSpawn, at, bladeSpawn, flatLevel, type Arena } from './testkit';
 
 const PI = Math.PI;
@@ -303,15 +303,19 @@ interface Then {
   change?: boolean;
   /** Another arrow of her squad lands from here (sim time) on. */
   other?: number;
+  /** A blade of another group, held half way between her and the place he rolled from (far off until he rolls). */
+  ally?: boolean;
 }
 function rollThen(o: Then) {
-  const w = arena([archerSpawn(o.id, at(0, 0, o.d), PI, { watch: [at(0, 1.2, 0)] })], at(-8 * o.ran, 0, 0), { level: LEVEL });
+  const w = arena([archerSpawn(o.id, at(0, 0, o.d), PI, { watch: [at(0, 1.2, 0)] }), ...(o.ally ? [bladeSpawn(o.id + 1, at(-40, 0, 40), 0, { groupId: 2 })] : [])], at(-8 * o.ran, 0, 0), { level: LEVEL });
   const a = w.archers[0];
   a.rollBreaksLead = o.change ?? true;
   w.run(0.1);
-  w.alertAll();
+  if (o.ally) a.notice(w.ctx(), { ...w.player.pos }, 'group'); // (her alone)
+  else w.alertAll();
   let drawAt: number | null = null;
   let her = { x: 0, z: o.d };
+  let aim: Vec3 | null = null;
   let rolled = false;
   let up = false;
   let from: Vec3 | null = null;
@@ -332,6 +336,10 @@ function rollThen(o: Then) {
       }
     }
     pin(a, her.x, her.z);
+    if (o.ally) {
+      const f = from as Vec3 | null;
+      pin(w.blades[0], f ? (f.x + her.x) / 2 : -40, f ? (f.z + her.z) / 2 : 40);
+    }
     w.setCamera(0);
     const released: Action[] = up ? ['dodge'] : [];
     up = false;
@@ -346,13 +354,15 @@ function rollThen(o: Then) {
   }, () => {
     win ??= a.drawStartedAt() !== null ? a.landingWindows()[0] : undefined;
     const r = w.releases()[0];
+    if (r) aim ??= a.debug().predicted;
     if (r) return w.sim.time > r.time + ARCHER.arrowLife || w.events('projectileImpact', (p) => p.projectileId === r.p.projectileId).length > 0;
     return drawAt !== null && a.drawStartedAt() === null;
   });
   const r = w.releases()[0];
   const why = Object.entries(a.aborts).find(([, n]) => n > 0)?.[0] ?? 'nothing';
   const start = from as Vec3 | null;
-  return { end: !r ? why : struck(w, r.p.projectileId) ? 'hit' : 'missed', win, far: start ? distXZ(w.player.pos, start) : 0 };
+  const aimed = aim as Vec3 | null;
+  return { end: !r ? why : struck(w, r.p.projectileId) ? 'hit' : 'missed', win, far: start ? distXZ(w.player.pos, start) : 0, aside: start && aimed ? distXZ(aimed, start) : 0 };
 }
 
 describe("what he does after the roll (Sol's read of f94f2a52)", () => {
@@ -379,7 +389,7 @@ describe("what he does after the roll (Sol's read of f94f2a52)", () => {
     }
     console.log(`[roll] toward or away, then on as he ran: ${tally(on)} of ${on.length} | the side by the roll alone: ${tally(before)} | (printed) he turns round after it: ${tally(back)}`);
     expect(on.filter((q) => q.end === 'missed').length).toBeGreaterThanOrEqual(0.9 * on.length);
-    expect(before.filter((q) => q.end === 'hit').length, 'the control').toBeGreaterThan(on.filter((q) => q.end === 'hit').length);
+    expect(back.filter((q) => q.end === 'missed').length, 'even turning round').toBeGreaterThanOrEqual(0.9 * back.length);
   });
 
   it('he runs across, rolls away and runs on, 27 deg off her line: missed, as without the rule (at 25 deg she hit him 4.7 m past the place he left)', T, () => {
@@ -501,14 +511,8 @@ describe('an ally in the new line', () => {
     row('he rolls back', back);
     row('he rolls toward her, the ally beside the line', beside.map((b) => b.r));
     for (const r of [...on, ...back, ...beside.map((b) => b.r)]) expect(r.clear).not.toBe(false);
-    for (const r of on) {
-      expect(r.stats.reaimed).toBe(0);
-      expect(r.stats.kept + r.stats.calledOff).toBe(1);
-      if (r.clear === null) expect(r.aborts.friendly).toBe(1);
-    }
-    expect(on.some((r) => r.clear === null), 'a lead that would catch him is not loosed').toBe(true);
-    for (const r of back) {
-      expect(r.stats.kept, 'the old aim is kept').toBe(1);
+    for (const r of [...on, ...back]) {
+      expect(r.stats.reaimed + r.stats.kept, 'loosed clear of him').toBe(1);
       expect(r.clear, 'and loosed').toBe(true);
     }
     for (const { side, r } of beside) {
@@ -583,5 +587,111 @@ describe.runIf(longForm())('how often a roll fails, by distance (the captain, 43
         console.log(`[roll-far] ${d} m, he turns round every ${2 * turn} m: with the rule ${say(now)} | without ${say(before)}`);
         expect(now.rolls).toBeGreaterThanOrEqual(200);
       }
+  });
+});
+
+describe('it asks where he can be, not at what angle he rolled', () => {
+  const dirOf = (deg: number): [number, number] => [Math.sin((deg * PI) / 180), Math.cos((deg * PI) / 180)];
+  const back = (deg: number): [number, number] => [-dirOf(deg)[0], -dirOf(deg)[1]];
+  type End = ReturnType<typeof rollThen>;
+  const shot = (q: End) => q.end === 'hit' || q.end === 'missed';
+  const missedOf = (l: End[]) => pct(l.filter((q) => q.end === 'missed').length, l.filter(shot).length);
+  const hitShare = (l: End[]) => l.filter((q) => q.end === 'hit').length / Math.max(1, l.filter(shot).length);
+
+  it('matched shots, with the rule and without: from 10 m on 95 of 100 miss, and next to none is made worse', { timeout: 3_600_000 }, () => {
+    const ds = [7.02, 8.5, 10, 12, 15, 20, 25, 30], ts = [0.15, 0.17, 0.25, 0.37, 0.55, 0.62, 0.71, 0.82], degs = [0, 12, 24, 26, 40, 60, 90, 120, 155, 180], rans = [0, 1, -1];
+    let id = 30_000;
+    const all: { d: number; what: string; now: End; off: End }[] = [];
+    ds.forEach((d, i) => ts.forEach((t, j) => degs.forEach((deg, k) => rans.forEach((ran, l) => {
+      const one = id++;
+      if (!longForm() && (i + j + k + l) % 3) return; // (every third, of every kind alike)
+      const plan = { id: one, d, ran, t, deg, then: (ran ? [ran, 0] : dirOf(deg)) as [number, number], sprint: true };
+      all.push({ d, what: `id ${one}: ${d} m, ${t} s, ${deg}°, ran ${ran}`, now: rollThen(plan), off: rollThen({ ...plan, change: false }) });
+    }))));
+    const table = (l: typeof all) => {
+      const n = new Map<string, number>();
+      for (const q of l) n.set(`${q.now.end} / ${q.off.end}`, (n.get(`${q.now.end} / ${q.off.end}`) ?? 0) + 1);
+      return [...n].sort((p, q) => q[1] - p[1]).map(([k, c]) => `${k} ${c}`).join(', ');
+    };
+    for (const d of ds) console.log(`[roll] matched at ${d} m (with the rule / without): ${table(all.filter((q) => q.d === d))}`);
+    const far = all.filter((q) => q.d >= 10);
+    const worse = (l: typeof all) => l.filter((q) => q.now.end === 'hit' && q.off.end === 'missed');
+    for (const q of worse(all)) console.log(`[roll]   hit / missed: ${q.what}, ${q.now.far.toFixed(2)} m from where he rolled`);
+    for (const q of all) if (!shot(q.now) && q.off.end === 'missed') console.log(`[roll]   called off (${q.now.end}) / missed: ${q.what}`);
+    console.log(`[roll] matched, all ${all.length}: ${table(all)} | from 10 m on, ${far.length}: ${table(far)}; missed ${missedOf(far.map((q) => q.now))}, without the rule ${missedOf(far.map((q) => q.off))}; made worse ${worse(far).length}`);
+    expect(far.filter((q) => shot(q.now)).length, 'arrows').toBeGreaterThan(0.8 * far.length);
+    expect(hitShare(far.map((q) => q.now))).toBeLessThanOrEqual(0.05);
+    expect(worse(far).length, 'hit / missed').toBeLessThanOrEqual(5);
+  });
+
+  it("the review's two kept aims: an ally in the new lane, another arrow close behind", T, () => {
+    const ally = rollThen({ id: 26207, d: 12, ran: 0, t: 0.5, deg: 90, then: [1, 0], sprint: true, ally: true });
+    const plan = { id: 24155, d: 25, ran: 0, t: 0.55, deg: 60 };
+    const free = rollThen({ ...plan, then: null }).win!;
+    const other = rollThen({ ...plan, then: dirOf(60), sprint: true, other: free.to + 0.81 });
+    console.log(`[roll] 26207, an ally in the lane: ${ally.end}, aimed ${ally.aside.toFixed(2)} m from where he rolled · 24155, another arrow 0.81 s behind: ${other.end}, aimed ${other.aside.toFixed(2)} m from it`);
+    expect(ally.end).not.toBe('hit');
+    expect(other.end).not.toBe('hit');
+  });
+
+  it('he turns back: rolls against his run and goes on as he came, or rolls and runs straight back', T, () => {
+    let id = 33_000;
+    const pair = (plan: Omit<Then, 'id' | 'change'>) => {
+      const one = id++;
+      return { now: rollThen({ ...plan, id: one }), off: rollThen({ ...plan, id: one, change: false }) };
+    };
+    const say = (name: string, l: ReturnType<typeof pair>[]) => console.log(`[roll] ${name}: missed ${missedOf(l.map((q) => q.now))}, without the rule ${missedOf(l.map((q) => q.off))}`);
+    const against: ReturnType<typeof pair>[] = [];
+    for (const d of [15, 25, 30, 35]) {
+      const l = [1, -1].flatMap((ran) => [0.33, 0.5, 0.62, 0.71, 0.85].flatMap((t) => [false, true].map((sprint) => pair({ d, ran, t, deg: -90 * ran, then: [ran, 0], sprint }))));
+      say(`rolls against his run and goes on as he came, at ${d} m`, l);
+      against.push(...l);
+    }
+    say('rolls against his run and goes on as he came, all', against);
+    const straight: ReturnType<typeof pair>[] = [];
+    for (const sprint of [false, true]) {
+      const l = [12, 15, 25, 30, 35].flatMap((d) => [0, 60, 90, 120, 180].flatMap((deg) => [0, 1, -1].flatMap((ran) => (longForm() ? [0.33, 0.5, 0.62, 0.71, 0.85] : [0.33, 0.62, 0.85]).map((t) => pair({ d, ran, t, deg, then: back(deg), sprint })))));
+      say(`rolls and ${sprint ? 'sprints' : 'runs'} straight back`, l);
+      straight.push(...l);
+    }
+    say('rolls and goes straight back, all', straight);
+    expect(against.filter((q) => shot(q.now)).length, 'arrows').toBeGreaterThan(0.9 * against.length);
+    expect(straight.filter((q) => shot(q.now)).length, 'arrows').toBeGreaterThan(0.9 * straight.length);
+    expect(hitShare(against.map((q) => q.now)), 'against his run').toBeLessThanOrEqual(0.1);
+    expect(hitShare(straight.map((q) => q.now)), 'straight back').toBeLessThanOrEqual(0.09);
+  });
+
+  it('a bow of 60 m: whatever he does after the roll, 9 of 10 miss', T, () => {
+    const A = ARCHER as unknown as { maxRange: number; visionRangeAlert: number; arrowLife: number };
+    const was = { maxRange: A.maxRange, visionRangeAlert: A.visionRangeAlert, arrowLife: A.arrowLife }, life = ARROW.life;
+    const cells: { name: string; l: End[] }[] = [];
+    try {
+      Object.assign(A, { maxRange: 60, visionRangeAlert: 64, arrowLife: 2.2 });
+      ARROW.life = 2.2; // (it copied the life when it was loaded)
+      let id = 36_000;
+      const after: { name: string; then: (deg: number, ran: number) => [number, number] | null; sprint?: boolean }[] = [
+        { name: 'stops', then: () => null },
+        { name: 'runs on', then: (deg) => dirOf(deg) },
+        { name: 'sprints on', then: (deg) => dirOf(deg), sprint: true },
+        { name: 'runs on as he came', then: (_, ran) => [ran, 0] },
+        { name: 'runs back', then: (deg) => back(deg) },
+      ];
+      // (0.1 m inside her reach: it is taken from the bow, which she holds out toward him)
+      for (const d of [45, 59.9])
+        for (const g of after) {
+          const l = [0, 60, 90, 180, -90, -120].flatMap((deg) => [0.33, 0.6, 0.75, 0.85].flatMap((t) => [1, -1].map((ran) => rollThen({ id: id++, d, ran, t, deg, then: g.then(deg, ran), sprint: g.sprint }))));
+          const off = l.filter(shot).map((q) => q.aside).sort((p, q) => p - q);
+          const m = (k: number) => `${(off[Math.floor(k * (off.length - 1))] ?? 0).toFixed(1)} m`;
+          cells.push({ name: `${g.name}, ${d} m`, l });
+          console.log(`[roll] a bow of 60 m, at ${d} m, he ${g.name}: missed ${missedOf(l)} of ${l.length}; she aims beside the place he left by ${m(0.5)} (median), ${m(0.9)} (9 of 10), ${m(1)} (at most)`);
+        }
+    } finally {
+      Object.assign(A, was);
+      ARROW.life = life;
+    }
+    for (const c of cells) {
+      expect(c.l.filter(shot).length, `${c.name}: arrows`).toBeGreaterThan(0.9 * c.l.length);
+      expect(hitShare(c.l), `${c.name}: hit`).toBeLessThanOrEqual(0.1);
+    }
   });
 });

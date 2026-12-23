@@ -10,7 +10,7 @@
 //             (perceived chest + led perceived velocity × (aimLock + flight)); aborted (no arrow) when sight is lost
 //             > ARCHER_AI.sightLossAbort s, on any hit, or when a squad-mate stands in the first 6 m of the path / the
 //             flight is blocked / the squad's spacing cannot be kept at lock time. A ROLL he begins during the draw breaks
-//             the lead: she shoots at the place where he began it (rollShot).
+//             the lead: she shoots at the place where he began it, or as little beside it as misses him wherever he goes on to (rollShot).
 //   RELEASE   the arrow (combat kit projectile, kind 'arrow', ARCHER arrow numbers) from the bow; 'bowRelease' for
 //             ARCHER.release s; cooldown cooldownMin–cooldownMax × classVariance.
 //   RETREAT   a perceived player within retreatWithin → break off at chaseSpeed toward the best reachable point away
@@ -44,6 +44,7 @@ import { chestOf, yawToward } from '../shared/targeting';
 import { tooDeep, WADES } from '../shared/water';
 import { ARCHER, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STAR, STEALTH } from '../shared/tuning';
 import { flightClear, flightPath, pathNearBoxes, solveShot, type ArrowShot } from './ballistics';
+import { arrowHeights, meets, waysOf, type RollWays } from './rollways';
 import { shotBookFor, type ShotBook } from './shots';
 import { maySlot, noteArrow, stampEligible, type PressureArcher, type PressureFacts } from './pressure';
 
@@ -295,11 +296,9 @@ export const ARCHER_AI = {
   watchClusterDeg: 30, // watch points within this bearing of each other are looked at as one direction
   // --- the shot ---
   sightLossAbort: 0.3, // s without sight during a draw → abort
-  // --- a roll on her warning (rollAims) ---
-  // a roll within this of her line (toward her or away) keeps him in it: that shot goes past his side. (6,237 shots, 7 to 35 m: 1,146 hit him without the
-  // rule, 317 at 25 deg, 297 at 35. KNOWN: who turns back along his own roll is hit in 15 % of those shots, 9 % without the rule)
-  rollLineDeg: 35,
+  // --- a roll on her warning (rollShot, rollways.ts) ---
   rollHand: 0.1, // m between his body and the arrow that goes past him
+  rollAsideStepDeg: 1.5, // between the aims she tries, to either side of the place where he began it
   rollAsideMaxDeg: 45, // the farthest she turns the shot aside for it (he is on top of her then); inside her view cone, or she would lose him
   rollRanMin: 1, // m/s across her line before the roll: from here on the arrow passes on the side he came from
   rollFaceDeg: 15, // the shot past him turns her no farther from him than this: she keeps him in sight
@@ -392,6 +391,8 @@ interface FrozenScan {
 
 /** A ROLL he began while she draws. */
 interface RollSeen {
+  /** His feet where he began it. */
+  feet: Vec3;
   /** His chest where he began it. */
   at: Vec3;
   /** The way he rolls (unit, horizontal). */
@@ -410,14 +411,6 @@ interface RollShot {
   shot: ArrowShot;
   win: { from: number; to: number };
 }
-/** How far a roll has carried him `t` s after he began it, if he goes on at `onward` m/s when it is over. */
-function rollRun(t: number, onward: number): number {
-  const T = MOVE.dodgeTime;
-  const k = clamp(t, 0, T);
-  return MOVE.dodgeSpeedStart * k - ((MOVE.dodgeSpeedStart - MOVE.dodgeSpeedEnd) / (2 * T)) * k * k + onward * Math.max(0, t - T);
-}
-/** Half his body's width, and the arrow's, across the unit horizontal direction (x, z): his box does not turn with him. */
-const halfAcross = (x: number, z: number): number => (BODY_SIZE.player.radius + ARCHER.arrowRadius) * (Math.abs(x) + Math.abs(z));
 
 type Shot = 'none' | 'draw' | 'release' | 'jab' | 'jabStrike' | 'jabRecover';
 type React = 'none' | 'hurt' | 'stagger' | 'down' | 'getUp' | 'launched';
@@ -1798,7 +1791,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     // (where he stood a step ago, he began it; her chestOffset and his speed are still those from before he ducked into it)
     const v = p.vel;
     const sp = Math.hypot(v.x, v.z) || 1;
-    this.roll = { at: this.chestAt(this.prevPlayerPos), dir: { x: v.x / sp, y: 0, z: v.z / sp }, came: { x: this.lastKnownVel.x, z: this.lastKnownVel.z }, t: this.shotT, taken: false };
+    this.roll = { feet: { ...this.prevPlayerPos }, at: this.chestAt(this.prevPlayerPos), dir: { x: v.x / sp, y: 0, z: v.z / sp }, came: { x: this.lastKnownVel.x, z: this.lastKnownVel.z }, t: this.shotT, taken: false };
   }
 
   /**
@@ -2635,7 +2628,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    * (capped at leadSpeedCap) × (aimLock + flight) × (1 ± leadJitter) — solve the launch for the arrow's drop, then
    * check the first friendlyCheck m against living squad-mates, the whole flight against solids, and the squad's
    * spacing at the exact arrival time. Any failure aborts the draw (no arrow). He ROLLED since the draw began: no lead,
-   * she aims where he began the roll (rollShot); if that lane is not free, the lead after all, unless it would catch him.
+   * she aims at or beside the place where he began the roll (rollShot); if no such lane is free, the lead after all, unless it would catch him.
    */
   private lockShot(ctx: SimContext, P: Vec3): boolean {
     const vel = this.seen ? this.lastKnownVel : { x: 0, y: 0, z: 0 };
@@ -2690,33 +2683,13 @@ export class ArcherActor implements EnemyActor, PressureArcher {
 
   // ---------------------------------------------------------------- a roll on her warning
   /**
-   * WHERE SHE AIMS once he has rolled, in the order she tries it: the place where he BEGAN the roll, and nothing else, if
-   * the roll takes him out of her line. TOWARD HER OR AWAY FROM HER (within rollLineDeg of the line) he stays in the line
-   * to that place, and the arrow would meet him however well he timed it: his roll would work to the sides only, and he
-   * cannot know that. So that shot goes past his side by the least that lets him go free: his body's half width, the
-   * arrow's and a hand, where the arrow MEETS him (nearer to her than the place if he comes at her, so the angle is wider).
-   * The side: away from an ally by her line, else the one he CAME FROM (after the roll he runs on as he ran, and would run into an arrow on the
-   * other: 8 of 94 did), else the one he does not drift to; the other one if that lane is not free.
+   * The side of the place he rolled from on which she tries first to shoot past him (+1 along (h.z, −h.x), h her line to it): away from an ally by
+   * her line, else the one he CAME FROM (after the roll he runs on as he ran), else the one he does not roll to.
    */
-  private rollAims(ctx: SimContext, bow: Vec3, roll: RollSeen): Vec3[] {
-    const D = distXZ(bow, roll.at);
-    if (D < 1e-6) return [roll.at];
-    const h = { x: (roll.at.x - bow.x) / D, z: (roll.at.z - bow.z) / D };
-    const along = roll.dir.x * h.x + roll.dir.z * h.z;
-    if (Math.abs(along) < Math.cos(deg(ARCHER_AI.rollLineDeg))) return [roll.at];
-    // (sideways is measured along (h.z, −h.x): side +1)
+  private rollSide(ctx: SimContext, bow: Vec3, roll: RollSeen, h: { x: number; z: number }, D: number): 1 | -1 {
     const across = roll.dir.x * h.z - roll.dir.z * h.x;
-    const now = this.lastKnown ?? roll.at;
-    const drifted = (now.x - roll.at.x) * h.z - (now.z - roll.at.z) * h.x;
-    // where the arrow meets him, from the bow: coming at her, he may run on after the roll; going away, no nearer than now
-    const left = this.shotT - roll.t + Math.max(0, ARCHER.drawTelegraph - this.shotT);
-    const onward = MOVE.sprintSpeed; // (whatever he came at, he may sprint on)
-    let meet = D;
-    if (along < 0) for (let i = 0; i < 4; i++) meet = Math.max(0.1, D + along * rollRun(left + meet / ARCHER.arrowSpeed, onward));
-    else meet = Math.max(D, (now.x - bow.x) * h.x + (now.z - bow.z) * h.z);
-    const farthest = Math.abs(across) * rollRun(left + meet / ARCHER.arrowSpeed, onward);
     const ran = roll.came.x * h.z - roll.came.z * h.x;
-    let side = (Math.abs(ran) > ARCHER_AI.rollRanMin ? ran : across) > 0 ? -1 : 1;
+    let side: 1 | -1 = (Math.abs(ran) > ARCHER_AI.rollRanMin ? ran : across) > 0 ? -1 : 1;
     let nearest: number = ARCHER_AI.rollAllyNear;
     for (const b of this.friends(ctx, D + 2)) {
       const x = (b.min.x + b.max.x) / 2 - bow.x;
@@ -2726,58 +2699,74 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       nearest = Math.abs(q);
       side = q > 0 ? -1 : 1;
     }
-    return [side, -side].map((s) => {
-      // (to the side he drifts to the arrow must pass beyond the farthest he can get; on the other what he has drifted already counts)
-      const drift = s * across > 0 ? farthest : Math.min(0, s * drifted);
-      let dir = h;
-      for (let i = 0; i < 4; i++) {
-        const aside = Math.max(0, halfAcross(dir.z, dir.x) + ARCHER_AI.rollHand + drift);
-        const a = s * Math.asin(Math.min(aside / meet, Math.sin(deg(ARCHER_AI.rollAsideMaxDeg))));
-        dir = { x: h.x * Math.cos(a) + h.z * Math.sin(a), z: h.z * Math.cos(a) - h.x * Math.sin(a) };
-      }
-      return { x: bow.x + dir.x * D, y: roll.at.y, z: bow.z + dir.z * D };
-    });
+    return side;
   }
-  /** The shot at the place he rolled from, down the first lane that is free of her allies and of solids (all the way: loose()
-   *  asks for that), or why there is none. */
-  private rollShot(ctx: SimContext, roll: RollSeen): { bow: Vec3; at: Vec3; shot: ArrowShot } | 'friendly' | 'blocked' {
+  /** Why this lane is not free of her allies and of solids, all the way (loose() asks for that); null: it is free. */
+  private laneShut(ctx: SimContext, bow: Vec3, shot: ArrowShot): 'friendly' | 'blocked' | null {
+    if (this.friendOnPath(ctx, bow, shot)) return 'friendly';
+    return shot.reachable && flightClear(ctx.physics, bow, shot.vel, shot.flight, 0) ? null : 'blocked';
+  }
+  /**
+   * THE SHOT FOR HIS ROLL: one that meets him on NO way he may go from here (rollways.ts). Tried in this order: at the place where he BEGAN the
+   * roll, then as far off but turned aside, a little more each time, to either side. The first free lane that meets him on none is hers; else the
+   * first that meets him on no LIKELY way; else the aim she had (`old`: it meets him on no likely way, or null), if its lane is free ('old'); else
+   * the one that meets him on the fewest. No free lane at all: why.
+   */
+  private rollShot(ctx: SimContext, roll: RollSeen, ways: RollWays, old: { bow: Vec3; shot: ArrowShot } | null): { bow: Vec3; at: Vec3; shot: ArrowShot } | 'old' | 'friendly' | 'blocked' {
     const bow = this.bowAt(this.pos, yawToward(this.pos, roll.at));
+    const D = distXZ(bow, roll.at);
+    const h = D < 1e-6 ? { x: 0, z: 1 } : { x: (roll.at.x - bow.x) / D, z: (roll.at.z - bow.z) / D };
+    const straight = solveShot(bow, roll.at);
+    const heights = arrowHeights(bow, straight);
+    const first = this.rollSide(ctx, bow, roll, h, D);
+    const last = 2 * Math.floor(ARCHER_AI.rollAsideMaxDeg / ARCHER_AI.rollAsideStepDeg + 1e-9);
     let why: 'friendly' | 'blocked' = 'blocked';
-    for (const at of this.rollAims(ctx, bow, roll)) {
-      const shot = solveShot(bow, at);
-      if (this.friendOnPath(ctx, bow, shot)) why = 'friendly';
-      else if (shot.reachable && flightClear(ctx.physics, bow, shot.vel, shot.flight, 0)) return { bow, at, shot };
+    let best: { bow: Vec3; at: Vec3; shot: ArrowShot } | null = null;
+    let worst = Infinity; // (of `best`: the likely ways it meets him on; a half: none of them, but another)
+    for (let i = 0; i <= last; i++) {
+      let shot = straight;
+      let at = roll.at;
+      if (i > 0) {
+        // (the same distance, so the same pitch and flight: only turned)
+        const a = deg(ARCHER_AI.rollAsideStepDeg * Math.ceil(i / 2)) * (i % 2 ? first : -first);
+        const x = h.x * Math.cos(a) + h.z * Math.sin(a), z = h.z * Math.cos(a) - h.x * Math.sin(a);
+        const c = Math.cos(straight.pitch), v = c * Math.hypot(straight.vel.x, straight.vel.y, straight.vel.z);
+        at = { x: bow.x + x * D, y: roll.at.y, z: bow.z + z * D };
+        shot = { ...straight, vel: { x: x * v, y: straight.vel.y, z: z * v }, dir: { x: x * c, y: straight.dir.y, z: z * c } };
+      }
+      const m = meets(ways, bow, shot, heights);
+      const bad = m.likely || (m.any ? 0.5 : 0);
+      if (bad >= worst) continue;
+      const shut = this.laneShut(ctx, bow, shot);
+      if (shut) {
+        if (shut === 'friendly') why = shut;
+        continue;
+      }
+      best = { bow, at, shot };
+      worst = bad;
+      if (bad === 0) break;
     }
-    return why;
-  }
-  /** Would this shot (an aim taken before she saw the roll) still meet him, whether he stops after the roll or runs on? */
-  private catchesRoll(bow: Vec3, shot: ArrowShot, roll: RollSeen): boolean {
-    const l = Math.hypot(shot.dir.x, shot.dir.z) || 1;
-    const px = shot.dir.z / l;
-    const pz = -shot.dir.x / l;
-    const off = (roll.at.x - bow.x) * px + (roll.at.z - bow.z) * pz;
-    const across = roll.dir.x * px + roll.dir.z * pz;
-    const t = this.shotT - roll.t + Math.max(0, ARCHER.drawTelegraph - this.shotT) + distXZ(bow, roll.at) / ARCHER.arrowSpeed;
-    const stops = off + across * rollRun(t, 0);
-    const runs = off + across * rollRun(t, Math.max(MOVE.runSpeed, Math.hypot(roll.came.x, roll.came.z))); // (as fast as he came: a draw is not called off for a sprint he may never begin)
-    const free = halfAcross(px, pz) + ARCHER_AI.rollHand;
-    return Math.min(stops, runs) < free && Math.max(stops, runs) > -free;
+    if (worst >= 1 && worst < Infinity && old && !this.laneShut(ctx, old.bow, old.shot)) return 'old';
+    return best ?? why;
   }
   /**
    * WHAT SHE DOES ABOUT HIS ROLL, once a roll, before the lock and after it alike: the shot for it (rollShot), if its landing window is free; else the
-   * shot she has or would have taken (null), unless that one would catch him in his roll. Then a taken window calls the draw off only for ANOTHER
+   * shot she has or would have taken (null), unless that one meets him on a way he is LIKELY to go. Then a taken window calls the draw off only for ANOTHER
    * ARROW's sake (ARCHER.shotSpacing, as at the release); for a slash of the squad she looses: this arrow is meant to miss.
    */
   private rollChoice(ctx: SimContext, roll: RollSeen, bow: Vec3, old: ArrowShot): RollShot | 'friendly' | 'blocked' | 'spacing' | null {
     roll.taken = true;
-    const useless = this.catchesRoll(bow, old, roll);
-    const r = this.rollShot(ctx, roll);
+    // (he has moved this step already, and the arrow flies on the step it is loosed: steps of the roll by then)
+    const ways = waysOf(roll, Math.max(1, Math.round((ARCHER.drawTelegraph - roll.t) / FIXED_DT)), ARCHER_AI.rollHand);
+    const useless = meets(ways, bow, old, arrowHeights(bow, old)).likely > 0;
+    const r = this.rollShot(ctx, roll, ways, useless ? null : { bow, shot: old });
     if (typeof r !== 'string') {
       const win = this.arrowWindow(ctx.time + Math.max(0, ARCHER.drawTelegraph - this.shotT), dist3(r.bow, r.at), r.shot.flight);
       const book = this.book!;
-      if (book.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingLockMargin) && this.mayLand(win.from, win.to)) return { ...r, win };
-      if (useless) return book.canLand(this.id, win.from, win.to, ARCHER.shotSpacing) ? { ...r, win } : 'spacing';
-    } else if (useless) return r;
+      const clearPast = (sp: number) => this.clearPast(ctx, win.from, win.to, sp);
+      if (book.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingLockMargin) && clearPast(ARCHER.shotSpacing + ARCHER_AI.spacingLockMargin) && this.mayLand(win.from, win.to)) return { ...r, win };
+      if (useless) return book.canLand(this.id, win.from, win.to, ARCHER.shotSpacing) && clearPast(ARCHER.shotSpacing) ? { ...r, win } : 'spacing';
+    } else if (useless && r !== 'old') return r;
     this.rollStats.kept++;
     return null;
   }
@@ -2794,6 +2783,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (typeof c === 'string') return this.callOffRoll(c);
     if (c) this.bookRoll(c);
     return true;
+  }
+  /** Spacing against a squadmate archer's arrow that just resolved (its ShotBook entry was cancelled on impact / expiry). */
+  private clearPast(ctx: SimContext, from: number, to: number, sp: number): boolean {
+    return !ctx.actors.some((a) => a instanceof ArcherActor && a !== this && a.groupId === this.groupId && from - a.arrowTo < sp && to > a.arrowTo - sp);
   }
   private callOffRoll(why: 'friendly' | 'blocked' | 'spacing'): false {
     this.rollStats.calledOff++;
@@ -2853,7 +2846,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       const from = Math.min(this.landing.from, ctx.time + now / (ARCHER.arrowSpeed + MOVE.sprintSpeed) - FIXED_DT);
       const to = this.landing.to;
       if (from < this.landing.from - 1e-9) {
-        if (!this.book!.canLand(this.id, from, to, ARCHER.shotSpacing) || !this.mayLand(from, to)) return this.abortShot('spacing');
+        if (!this.book!.canLand(this.id, from, to, ARCHER.shotSpacing) || (this.roll?.taken && !this.clearPast(ctx, from, to, ARCHER.shotSpacing)) || !this.mayLand(from, to)) return this.abortShot('spacing');
         this.book!.reserve(this.id, from, to);
         this.land('draw', from, to);
       }
