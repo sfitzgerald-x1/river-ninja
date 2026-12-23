@@ -8,6 +8,7 @@ import { markRim } from './architecture';
 import { crestRock } from './crestRock';
 import { shrineStage, stele } from './sunken';
 import { logPile } from './logPile';
+import { watchCloth } from './watchCloth';
 import { boards, TollKit } from './toll';
 import { stoneCrossing } from './gateBridge';
 import { portalPosts } from './portal';
@@ -1409,6 +1410,50 @@ export class Forms extends TollKit {
     this.roots(d.pos.x,d.pos.z,radius,d.seed,ground,glade ? 2.5 : 1.35);
   }
 
+  // The watch is on the far side of the fire, away from the east road.
+  // Only the poles touch the slope; keep the table and crockery level.
+  private gateCamp(d: Decor, ground?: Heightfield) {
+    this.scale = 1;
+    const place = (side: number, forward: number) => {
+      const c = Math.cos(d.yaw), s = Math.sin(d.yaw);
+      const x = d.pos.x + c*side + s*forward, z = d.pos.z - s*side + c*forward;
+      this.origin.set(x, ground?.height(x,z) ?? d.pos.y, z);
+    };
+    // Leave a metre between the rear hem and the maple at the cliff.
+    place(3, -3.68);
+    const cloth = watchCloth();
+    this.add(cloth, '#ffffff', 0, 0, 0, 1, 1, 1);
+    cloth.dispose();
+    for (const side of [-1,1]) {
+      const x = side*1.78;
+      for (const end of [-1,1]) {
+        const h = end > 0 ? 2.32 : .78, z = end*1.12;
+        this.add(log, timber, x, h/2, z, .07, h+.35, .07);
+        for (const offset of [.04,.09]) this.add(log, '#d0a268', x, h+offset, z, .091, .045, .091);
+      }
+      // Tied red pennants fall outside the opening, not across the guards.
+      this.box('#962c1d', x, 1.65, 1.28, .32, 1.13, .032);
+      for (const y of [1.16,1.23]) this.box('#efc983', x, y, 1.28, .324, .032, .043);
+      for (const i of [-1,0,1]) this.box(ivory, x+i*.069, 1.62+i*.04, 1.30, .042, .22, .014, -.35);
+    }
+    // A short cedar writing table: three boards, folded map, rolled ends,
+    // an ink well and two small lacquer cups.
+    place(1.91, -1.87);
+    this.yaw = d.yaw - .28;
+    for (const x of [-.59,.59]) for (const z of [-.25,.25]) this.box(timber,x,.13,z,.105,.53,.105);
+    for (const i of [-1,0,1]) this.box(i ? '#935333' : '#ae6a40',0,.42,i*.262,1.52,.095,.255);
+    this.box('#e7d3a4',-.07,.476,0,.71,.015,.46);
+    for (const x of [-.42,.28]) this.box('#c79d65',x,.503,0,.072,.072,.54);
+    for (const x of [-.56,.55]) {
+      this.add(log,'#8c3022',x,.547,.1,.076,.154,.057,Math.PI);
+      this.add(log,ink,x,.625,.1,.071,.009,.071);
+    }
+    this.add(stone,ink,.44,.498,-.19,.19,.094,.135);
+    this.origin.copy(d.pos);
+    this.scale = d.scale;
+    this.yaw = d.yaw;
+  }
+
   // A half-circle of bedding and supplies behind the cookfire. Work in
   // metres, not flame scale, and drape the low pieces over the actual grade.
   private woodlandCamp(d: Decor, ground?: Heightfield) {
@@ -1541,6 +1586,7 @@ export class Forms extends TollKit {
       }
       case 'campfire': {
         if (!toll && d.tag === 'camp-bandit') this.woodlandCamp(d, ground);
+        if (!toll && d.tag === 'camp-ninja') this.gateCamp(d, ground);
         const r=new Rng(d.seed);
         this.add(stone,ink,0,-.04,0,1.51,.21,1.46);
         for(let i=0;i<13;i++) {

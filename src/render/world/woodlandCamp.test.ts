@@ -43,3 +43,31 @@ it.each([0, -1.04, Math.PI])('leaves the approach clear at yaw %s and keeps the 
     bare.dispose(); g.dispose();
   }
 });
+
+it('keeps the gate camp behind the guards and off the road, without moving the fire', () => {
+  const site: Decor = { id: 2, leg: 2, kind: 'campfire', scale: .9, seed: 4653,
+    yaw: 1.571, pos: { x: -64.3, y: 22.5, z: 128 } };
+  const f = new Forms();
+  f.decor(site);
+  const bare = f.geometry();
+  f.decor({ ...site, tag: 'camp-ninja' });
+  const camp = f.geometry();
+  const p = camp.attributes.position, ring = bare.attributes.position;
+  expect(p.array.slice(-ring.array.length)).toEqual(ring.array);
+  const props = new Set<string>();
+  let nearest = Infinity, north = -Infinity, east = -Infinity;
+  for (let i=0; i<p.count-ring.count; i++) {
+    const x = p.getX(i), z = p.getZ(i), h = p.getY(i)-site.pos.y;
+    nearest = Math.min(nearest, Math.hypot(x-site.pos.x, z-site.pos.z));
+    north = Math.max(north, z);
+    east = Math.max(east, x);
+    if (h > 2 && x < -67) props.add('cloth');
+    if (h > .4 && h < .65 && x > -67) props.add('table');
+  }
+  // The three sentries are north of z=129 or on the road to the east.
+  expect(north).toBeLessThan(128);
+  expect(east).toBeLessThan(-64);
+  expect(nearest).toBeGreaterThan(1.3);
+  expect(props).toEqual(new Set(['cloth','table']));
+  bare.dispose(); camp.dispose();
+});
