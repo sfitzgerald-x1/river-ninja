@@ -144,6 +144,16 @@ describe('spam', () => {
   });
 });
 
+describe('a hand of seven (the lead, 2026-12-23)', () => {
+  it('stars alone never kill her while she is alert, 60 of 60; one that lands after the first finds her in an attack she has begun', T, () => {
+    const runs = [10, 20, 30].flatMap((d) => Array.from({ length: 20 }, (_, k) => spam(7, d, k)));
+    const most = Math.max(...runs.map((r) => r.damage + r.open));
+    say(`a hand of 7 at an alert archer, 60 runs: at most ${most} of her ${ARCHER.hp} health; a second star landed in ${runs.filter((r) => r.open > 0).length}, on her while she was free in ${runs.filter((r) => r.damage > ONE).length}`);
+    expect(runs.every((r) => r.damage === ONE), 'free, only the first one lands').toBe(true);
+    expect(most, 'she lives').toBeLessThan(ARCHER.hp);
+  });
+});
+
 describe('what kills her', () => {
   it('one star and two cuts do; three stars do not', () => {
     const { w, a } = alerted(5100, 20);
@@ -290,6 +300,28 @@ describe('pacing', () => {
     expect(sum(off, 'arrows')).toBeGreaterThan(0);
     expect(sum(on, 'arrows')).toBeGreaterThanOrEqual(0.8 * sum(off, 'arrows'));
   });
+  it('a hand of seven thrown as fast as it fills, for a minute: she begins at least 80 % of the draws she begins with no star thrown (the lead, e807a420)', T, () => {
+    const minute = (id: number, d: number, throws: boolean) => {
+      const { w, a } = alerted(id, d, posted);
+      w.kit.combat.setShurikenMax(7, false);
+      for (let i = 0; i < 60 / FIXED_DT; i++) {
+        step(w, look(w, a, throws));
+        a.health.heal(99);
+      }
+      const n = thrown(w);
+      pass(w, 1.5);
+      count(w);
+      return { n, hits: starHits(w, a).length, evaded: a.starGuard.n, draws: w.events('enemyTelegraph', (e) => e.enemyId === a.id && e.kind === 'shoot').length, arrows: a.shotsFired };
+    };
+    const all = [15, 20].flatMap((d) => [0, 1, 2, 3].map((k) => [5500 + k, d] as const));
+    const stars = all.map(([id, d]) => minute(id, d, true)), none = all.map(([id, d]) => minute(id, d, false));
+    const before = ruleOff(() => all.map(([id, d]) => minute(id, d, true)));
+    const sum = (l: typeof stars, key: keyof (typeof stars)[number]) => l.reduce((q, r) => q + r[key], 0);
+    const told = (l: typeof stars) => `${sum(l, 'n')} thrown, ${sum(l, 'hits')} land, ${sum(l, 'evaded')} evaded, ${sum(l, 'draws')} draws begun, ${sum(l, 'arrows')} arrows loosed`;
+    say(`a hand of 7 as fast as it fills, 8 minutes: with the rule ${told(stars)} | rule off ${told(before)} | nobody throws ${told(none)}`);
+    expect(sum(stars, 'n')).toBeGreaterThan(100);
+    expect(sum(stars, 'draws')).toBeGreaterThanOrEqual(0.8 * sum(none, 'draws'));
+  });
 });
 
 // ---------------------------------------------------------------- where she stands
@@ -322,7 +354,8 @@ function allRound(w: Arena, a: ArcherActor, level: boolean) {
       step(w);
       const p = a.pos, where = `star ${k}, a ${kind}: (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
       // (stepping down on uneven ground she leaves it for a few steps, a hand high: what is asked is that she never falls)
-      if (!a.view().grounded && a.pos.y - w.sim.physics.groundHeight(a.pos.x, a.pos.z, a.pos.y + 0.3).y > MOVE.stepHeight) out.bad.push(`${where}: in the air`);
+      // (by what her body rests on, as the game asks it: on a sill her middle may be over the lower side)
+      if (!a.view().grounded && Math.abs(a.pos.y - (a as unknown as { supportY: number }).supportY) > MOVE.stepHeight) out.bad.push(`${where}: in the air`);
       if (Math.abs(p.y - p0.y) > (level ? 0.05 : ARCHER_AI.stepDown)) out.bad.push(`${where}: off her surface, she stood at ${p0.y.toFixed(2)}`);
       if (!roams && d0 <= ARCHER_AI.postRadius && distXZ(p, post) > ARCHER_AI.postRadius + 0.02) out.bad.push(`${where}: ${distXZ(p, post).toFixed(2)} m from her post`);
       if (!w.sim.physics.isFree(bodyBox({ pos: { x: p.x, y: p.y + 0.1, z: p.z }, radius: R * 0.95, height: H - 0.2 }))) out.bad.push(`${where}: in a solid`);
