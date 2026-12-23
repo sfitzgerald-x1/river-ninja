@@ -32,13 +32,18 @@ const make = (seed: number, on: boolean, rails: boolean): Level => {
   }
 };
 const bare = (ss: readonly Solid[]) => ss.map((s) => JSON.stringify({ ...s, id: 0 }));
-/** The level's solids without the bridge's `own` pieces, each other one's id less the own ids below it: what is built after the bridge (woods, the palace,
- *  whatever comes next) counts on from its last id, so it must be moved on by exactly the bridge's pieces and by nothing else. No names to keep up
- *  to date, and every id is compared. Nothing saved hangs on a solid's id. */
-const others = (L: Level, own: (s: Solid) => boolean): Solid[] => {
-  const ids = L.solids.filter(own).map((s) => s.id).sort((a, b) => a - b);
-  return L.solids.filter((s) => !own(s)).map((s) => ({ ...s, id: s.id - ids.filter((id) => id < s.id).length }));
+/** THE IDS ROUND THE BLOCK OF PIECES THE BRIDGE PUT IN. `was`: the level without the block; `start`: the first id it must have, known from OUTSIDE it, never
+ *  read off the pieces themselves (Sol on #592: worked out from the posts, a post and the solid after it could swap ids unseen). The block's `n` ids follow
+ *  each other without a gap; every solid before it is as it was, every one after it (woods, the palace, whatever comes next) is moved on by all of `n` */
+const expectBlock = (was: readonly Solid[], now: readonly Solid[], own: (s: Solid) => boolean, start: number, n: number): void => {
+  const inBlock = (s: Solid) => own(s) && s.id >= start;
+  expect(now.filter(inBlock).map((s) => s.id), "the block's ids").toEqual(Array.from({ length: n }, (_, k) => start + k));
+  const [rest, old] = [now.filter((s) => !own(s)), was.filter((s) => !own(s))];
+  expect(rest.length, 'as many other solids').toBe(old.length);
+  old.forEach((s, k) => expect(rest[k], `solid #${s.id} ${s.tag ?? ''}`).toStrictEqual(s.id < start ? s : { ...s, id: s.id + n }));
 };
+/** the same solids, two of them with each other's id */
+const swapped = (ss: readonly Solid[], a: number, b: number): Solid[] => ss.map((s) => (s.id === a ? { ...s, id: b } : s.id === b ? { ...s, id: a } : s));
 const isRail = (s: Solid) => s.tag === 'bridge-rail';
 const isBridge = (s: Solid) => s.leg === 3 && /^bridge/.test(s.tag ?? '');
 
@@ -64,15 +69,27 @@ for (const seed of SEEDS)
 
     it('the railings add their posts and move nothing; every other solid and plant is as with the old deck, ids and all', () => {
       expect(plain.solids.filter(isRail)).toEqual([]);
-      expect(rails.length).toBeGreaterThan(0);
-      expect(others(on, isRail)).toEqual(plain.solids);
+      expect(rails.length).toBeGreaterThan(40);
+      // (the posts come straight after the last piece of the deck and its sills)
+      const post = 1 + Math.max(...plain.solids.filter(isBridge).map((s) => s.id)), n = rails.length;
+      expectBlock(plain.solids, on.solids, isRail, post, n);
+      // THE CONTROL (Sol's case): the last post and the first solid after the block swap ids; and one later solid a number too far
+      const next = on.solids.find((s) => s.id === post + n)!;
+      expect(isBridge(next), 'something else is built after the posts').toBe(false);
+      expect(() => expectBlock(plain.solids, swapped(on.solids, post + n - 1, post + n), isRail, post, n)).toThrow(/the block's ids/);
+      const last = Math.max(...on.solids.map((s) => s.id));
+      expect(() => expectBlock(plain.solids, swapped(on.solids, last, last + 1), isRail, post, n)).toThrow(/solid #/);
       for (const k of Object.keys(plain) as (keyof Level)[]) if (k !== 'solids') expect(on[k], `Level.${k}`).toEqual(plain[k]);
       const old = make(seed, false, false);
       const pick = (L: Level, tag: string) => bare(L.solids.filter((s) => s.tag === tag && s.leg === 3));
       expect(pick(on, 'stepping-stone').length).toBeGreaterThan(0);
-      const [now, was] = [others(on, isBridge), others(old, isBridge)];
-      expect(now.length).toBe(was.length);
-      for (let k = 0; k < was.length; k++) expect(now[k], `solid #${was[k].id} ${was[k].tag ?? ''}`).toStrictEqual(was[k]);
+      // (the turned deck's own late pieces come straight after the planting before them: its end is on record in the OLD level, which has none of them)
+      const late = (L: Level) => JOURNEY_PARTS.get(L)!.legs.flatMap((l) => l.late ?? []).map((q) => q.structures);
+      const deck = late(on).findIndex((q) => q.solids.some((x) => x.tag === 'bridge-slice'));
+      expect(deck).toBeGreaterThan(0);
+      const from = late(old)[deck - 1].applied!.solids[1], m = late(on)[deck].solids.length;
+      expectBlock(old.solids, on.solids, isBridge, from, m);
+      expect(() => expectBlock(old.solids, swapped(on.solids, from + m - 1, from + m), isBridge, from, m)).toThrow(/the block's ids/);
       // (its plants: the same, but for undergrowth cleared under the turned deck's own footprint, a little wider at two corners)
       const mine = new Set(on.decor.map((d) => d.id));
       const kept = old.decor.filter((d) => mine.has(d.id));
