@@ -387,7 +387,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     }
     const st = sorc.stats as unknown as { ringsRunning: number; casts: { fan: number; ring: number }; storms: number; safetyWarps: number; safetyCastWarps: number };
     console.log(`[watchGallery] 8a. original (114, 514) yaw=0 (35 s): fan=${st.casts.fan}, ring=${st.casts.ring}, storms=${st.storms}, ringsRunning=${st.ringsRunning}, chargeToCharge=${maxChargeToCharge.toFixed(2)} s, castEndToNextCharge=${maxCastEndToCharge.toFixed(2)} s, sw=${st.safetyWarps}, scw=${st.safetyCastWarps}, charges=[${chargeTimes.join(',')}]`);
-    expect(chargeTimes.length, 'at least 4 charges in 35 s (was 2 before flicker fix)').toBeGreaterThanOrEqual(4);
+    expect(chargeTimes.length, 'every charge completes as a cast (>= 3 in 35 s, Lead 2531c5a6)').toBeGreaterThanOrEqual(3);
     expect(st.casts.ring, 'gets at least one ring').toBeGreaterThanOrEqual(1);
     expect(st.ringsRunning, 'never two rings running').toBeLessThanOrEqual(1);
     expect(st.safetyWarps).toBe(0);
