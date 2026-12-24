@@ -25,9 +25,10 @@ export function watchTower(walls:readonly Solid[]) {
   function draw(near:boolean) {
     const b=new WatchBrush(near);
     watchStone(b,x,z,drums,stairs);
-    flights(b,stairs);
+    flights(b,stairs,parts('watch-landing'));
     for(const s of all) switch(s.tag) {
-      case 'watch-landing': case 'watch-bay': planking(b,s);break;
+      case 'watch-landing': planking(b,s);break;
+      case 'watch-bay': planking(b,s,Math.sign(cx(s)-x||cz(s)-z));break;
       case 'watch-band': case 'watch-ledge': hold(b,s);break;
       case 'watch-beam': case 'watch-bracket': timber(b,s);break;
       case 'watch-bay-cover': bayRail(b,s);break;
@@ -49,15 +50,26 @@ export function watchTower(walls:readonly Solid[]) {
 
 // A continuous timber soffit below the actual treads. Follow the changing
 // centreline out to the last bay, restarting at every break for a landing.
-function flights(b:WatchBrush,stairs:Solid[]) {
-  const end=(s:Solid)=>b.disc(cx(s),cz(s),radius(s),s.box.min.y,s.box.max.y-(b.near?.1:0),oak,10);
+function flights(b:WatchBrush,stairs:Solid[],landings:Solid[]) {
   let previous:Point[]|undefined;
   for(let i=0;i<stairs.length;i++) {
     const s=stairs[i],next=stairs[i+1];
     const a=previous?stairs[i-1]:s;
     const d=next&&Math.hypot(cx(s)-cx(next),cz(s)-cz(next))<radius(s)+radius(next)?next:s;
-    if(b.near) tread(b,s,d);
-    if(!previous||d===s) end(s);
+    const landing=!previous?landings.find(q=>Math.abs(q.box.max.y-s.box.max.y)<.001):undefined;
+    if(b.near) tread(b,s,d,landing);
+    if(!previous||d===s) {
+      // Stop the rounded end at the plane of the stringer. Its top
+      // belongs to the tread up close and the ramp in the distance.
+      const other=previous?a:d,angle=Math.atan2(cx(s)-cx(other),cz(s)-cz(other));
+      const sides=b.near?6:4;
+      const cap=Array.from({length:sides+1},(_,i):Point=>{
+        const t=angle+Math.PI*(i/sides-.5);
+        return [cx(s)+radius(s)*Math.sin(t),s.box.max.y-(b.near?.121:0),cz(s)+radius(s)*Math.cos(t)];
+      });
+      const rim=cutLanding(cap,s,landing);
+      b.prism(oak,rim.map(([x,,z])=>[x,s.box.min.y,z]),rim,1,b.near?'base':'both');
+    }
     if(a===d) continue;
     const dx=cx(d)-cx(a),dz=cz(d)-cz(a),k=radius(s)/Math.hypot(dx,dz);
     const p=(sign:number,y:number):Point=>[cx(s)+sign*k*dz,y,cz(s)-sign*k*dx];
@@ -83,7 +95,7 @@ function flights(b:WatchBrush,stairs:Solid[]) {
 // Clip the hidden half of each disc at its chord with the next one.
 // Past the chord the entire top lies under the next tread, and a round
 // riser there would poke through the sloping underside of the stringer.
-function tread(b:WatchBrush,s:Solid,next:Solid) {
+function tread(b:WatchBrush,s:Solid,next:Solid,landing?:Solid) {
   const {max}=s.box,r=radius(s),x=cx(s),z=cz(s);
   const color=b.random.pick(['#a4927e','#a79883','#958a7c','#8c8276']);
   const dx=cx(next)-x,dz=cz(next)-z,run=Math.hypot(dx,dz);
@@ -93,7 +105,29 @@ function tread(b:WatchBrush,s:Solid,next:Solid) {
     const t=back+half*(2*i/7-1);
     return [x+r*Math.sin(t),y,z+r*Math.cos(t)];
   });
-  b.prism(color,ring(max.y-.265),ring(max.y),1,'top');
+  b.prism(color,cutLanding(ring(max.y-.265),s,landing),cutLanding(ring(max.y),s,landing),1,'top');
+}
+
+// Step zero is level with the previous landing. Physics overlaps its
+// disc into that box to support the runner; the stone stops at the edge.
+function cutLanding(points:Point[],step:Solid,landing?:Solid) {
+  if(!landing) return points;
+  const {min,max}=landing.box;
+  const axis=cx(step)<min.x||cx(step)>max.x?0:2;
+  const lo=axis===0?min.x:min.z,hi=axis===0?max.x:max.z;
+  const side=(axis===0?cx(step):cz(step))>(lo+hi)/2?1:-1;
+  const line=side>0?hi:lo,out:Point[]=[];
+  const inside=(q:Point)=>side*(q[axis]-line)>=0;
+  let a=points[points.length-1];
+  for(const b of points) {
+    if(inside(a)!==inside(b)) {
+      const t=(line-a[axis])/(b[axis]-a[axis]);
+      out.push([a[0]+t*(b[0]-a[0]),a[1],a[2]+t*(b[2]-a[2])]);
+    }
+    if(inside(b)) out.push(b);
+    a=b;
+  }
+  return out;
 }
 
 /** Build in the box's longer direction, regardless of which quarter of
@@ -115,20 +149,29 @@ function timber(b:WatchBrush,s:Solid) {
     }
   }
 }
-function planking(b:WatchBrush,s:Solid) {
-  const {p,board,high,low,depth,length}=strip(b,s);
-  const stone=s.material==='stone';
-  board(stone?'#69605a':oak,(low+high)/2,high-low,depth);
-  if(!b.near) return;
-  board(stone?'#a79b84':lacquer,high-.091,.08,depth+.054,0,length+.04);
-  const n=Math.ceil(depth/(stone?.72:.32));
-  // Only the upper sheets show. The solid underneath supplies the end
-  // grain and the dark, narrow joints between neighbouring planks.
-  for(let j=0;j<n;j++) {
-    const u=-length/2,v=depth*(j/n-.5)+.007,w=v+depth/n-.014,y=high+.006;
-    const a=p(u,y,v),d=p(u,y,w),e=p(-u,y,w),f=p(-u,y,v);
+function planking(b:WatchBrush,s:Solid,outward=0) {
+  const {p,high,low,depth,length}=strip(b,s);
+  const stone=s.material==='stone',base=stone?'#69605a':oak;
+  const u=length/2,v=depth/2;
+  const corners=(y:number)=>{
+    const {min:a,max:d}=s.box;
+    return [[a.x,y,a.z],[a.x,y,d.z],[d.x,y,d.z],[d.x,y,a.z]] as Point[];
+  };
+  // Open box: the planks, narrow joints and inlaid sill tile its top
+  // exactly once. No underlying slab or raised veneer, even at distance.
+  b.prism(base,corners(low),corners(high),1,'base');
+  const stripTop=(c:string,start:number,end:number)=>{
+    const a=p(-u,high,start),d=p(-u,high,end),e=p(u,high,end),f=p(u,high,start);
     const alongX=a[0]!==f[0];
-    b.face(stone?'#a0947f':b.random.pick(boards),1,a,alongX?d:f,e,alongX?f:d);
+    b.face(c,1,a,alongX?d:f,e,alongX?f:d);
+  };
+  const left=-v+(outward>0?.18:0),right=v-(outward<0?.18:0);
+  if(outward) stripTop('#523228',outward>0?-v:right,outward>0?left:v);
+  const n=b.near?Math.ceil((right-left)/(stone?.72:.32)):1;
+  for(let i=0;i<n;i++) {
+    const a=left+(right-left)*i/n,d=left+(right-left)*(i+1)/n;
+    if(i) stripTop(base,a,a+.014);
+    stripTop(stone?'#a0947f':b.random.pick(boards),i?a+.014:a,d);
   }
 }
 /** A worn, light upper edge against the dark bed makes the real catch
@@ -182,7 +225,7 @@ function bayRail(b:WatchBrush,s:Solid) {
   }
 }
 function lamp(b:WatchBrush,x:number,z:number,y:number,r:number) {
-  b.disc(x,z,r,y-1.25*r,y+1.25*r,'#ffca53',b.near?8:6,'none');
+  b.disc(x,z,r,y-1.25*r,y+1.25*r,'#ffca53',b.near?8:4,'none');
   if(!b.near) return;
   for(const sign of [-1,1]) {
     const h=y+sign*1.22*r;
@@ -192,7 +235,13 @@ function lamp(b:WatchBrush,x:number,z:number,y:number,r:number) {
 }
 function pillar(b:WatchBrush,s:Solid) {
   const {min,max}=s.box,r=radius(s),x=cx(s),z=cz(s);
-  b.disc(x,z,r,min.y,max.y,lacquer,b.near?10:6,'none');
+  // The slim square posts on the lookout roofs already stand over the
+  // rail lamps. Only the round pavilion columns carry another lantern.
+  if(s.shape!=='cylinder') {
+    b.beam(sumi,[x,min.y,z],[x,max.y,z],2*r);
+    return;
+  }
+  b.disc(x,z,r,min.y,max.y,lacquer,b.near?10:4,'none');
   if(b.near) for(const y of [min.y+.16,max.y-.21]) {
     b.disc(x,z,r+.075,y-.145,y+.145,sumi,10);
     b.disc(x,z,r+.089,y-.004,y+.04,gold,10,'none');
@@ -202,13 +251,14 @@ function pillar(b:WatchBrush,s:Solid) {
 
 function crown(b:WatchBrush,s:Solid,rail:Solid[]) {
   const {min,max}=s.box,r=radius(s),x=cx(s),z=cz(s),h=max.y;
-  const n=b.near?72:36;
+  // The fascia and the board ends use the very same rim. Neither
+  // cylinder has a lid beneath the planking.
+  const rows=b.near?56:16,n=rows*2;
   b.disc(x,z,r,min.y,h-.086,oak,n,'base');
-  b.disc(x,z,r+.048,h-.086,h-.009,lacquer,n);
-  // Truncate each board at the circle, not the axis-aligned backing boxes.
-  const rows=b.near?56:16;
+  b.disc(x,z,r,h-.086,h,lacquer,n,'none');
+  const joint=(i:number)=>-r*Math.cos(Math.PI*i/rows);
   for(let i=0;i<rows;i++) {
-    const u=r*(2*i/rows-1),v=u+2*r/rows;
+    const u=joint(i),v=joint(i+1);
     const end=(w:number,k:number):Point=>[x+w,h,z+k*Math.sqrt(Math.max(0,r*r-w*w))];
     if(!i) b.face(boards[1],1,end(u,1),end(v,1),end(v,-1));
     else if(i===rows-1) b.face(boards[2],1,end(u,1),end(v,1),end(u,-1));
@@ -220,9 +270,12 @@ function crown(b:WatchBrush,s:Solid,rail:Solid[]) {
   // opening all the way down to the last landing, including at distance.
   const angle=(s:Solid)=>Math.atan2(cx(s)-x,cz(s)-z);
   rail.sort((a,b)=>angle(a)-angle(b));
-  const gap=rail.findIndex((s,i)=>{
-    const a=rail[(i+1)%rail.length];
-    return Math.hypot(cx(a)-cx(s),cz(a)-cz(s))>.85;
+  // Longer straight stretches are each a single block, so centre
+  // spacing alone would mistake them for the stair opening.
+  const gap=rail.findIndex(({box:a},i)=>{
+    const {box:b}=rail[(i+1)%rail.length];
+    return Math.hypot(Math.max(0,a.min.x-b.max.x,b.min.x-a.max.x),
+      Math.max(0,a.min.z-b.max.z,b.min.z-a.max.z))>.45;
   });
   const p=(i:number,y:number):Point=>{
     const q=rail[(gap+1+i)%rail.length];
