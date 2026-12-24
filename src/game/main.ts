@@ -111,7 +111,7 @@ else if (GARDEN_BATTLE_ON.acts && level.spawns.enemies.some((e) => e.groupId ===
 const seasonsSetup = inSeasons ? prepareGardenGroupDoors(level) : null;
 const gardenSetup = seasonsSetup ? null : prepareGardenGate(level); // (both battles have the same number: never the two of them)
 /** The leaves that stand shut until the battle is made; null: this level has none. */
-const gardenLeaves: Solid[] | null = seasonsSetup ? Object.values(seasonsSetup.doorSolids).flat() : (gardenSetup?.gateSolids ?? null);
+const gardenLeaves: Solid[] | null = seasonsSetup ? [...Object.values(seasonsSetup.doorSolids).flat(), ...seasonsSetup.shutterSolids] : (gardenSetup?.gateSolids ?? null);
 let garden: GardenBattle | null = null; // (made once the world is there to show its gate)
 let seasons: GardenGroupsBattle | null = null; // (the same one, where it is fought in seasons)
 const sim = new Sim(level, { activation: true });
@@ -361,6 +361,7 @@ if (seasonsSetup) {
     spawn: (spawns) => components.spawnSome(sim, level, spawns),
     placed: (id) => prevPos.delete(id),
     onDoorChange: (group, state) => world.setGardenDoorOpen?.(group, state),
+    onShutterChange: (state) => (world as { setGardenShutterOpen?: (s: boolean | 'closing') => void }).setGardenShutterOpen?.(state),
     onPagodaLit: (lit) => world.setPagodaLit?.(lit),
     wonSeasons: gardenSeasons,
     onSeasonWon: (won) => {

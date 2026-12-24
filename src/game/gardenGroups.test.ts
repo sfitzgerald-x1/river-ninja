@@ -206,7 +206,16 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     p.step();
     expect([p.heals, player.hp()]).toEqual([[KEEPER_HEAL_PIPS], 1 + KEEPER_HEAL_PIPS]);
     const RETURNS = [3132, 3141, 3142];
-    p.until(() => RETURNS.every((id) => p.came.some((s) => s.id === id)), 20, 'whoever fell comes back');
+    // (never more than 16 up, and nine of the swell, the lieutenant and whoever of the first crowd had not come yet among them: they fill the floor first. Who comes back waits behind the door until there is room for him)
+    const BANDITS = [3094, 3095, 3096, 3097, 3122, 3123, 3124], BOWS = [3089, 3125, 3126, 3127, 3128, 3129, 3130, 3131], EVERY = [LIEUTENANT, ...BANDITS, ...BOWS, 3088, ...ARMS, ...stage.returns[1]!.map((c) => c.id)];
+    let most = 0, swell = 0;
+    const count = () => { most = Math.max(most, p.living(EVERY).length); swell = Math.max(swell, p.living([LIEUTENANT, ...BANDITS, ...ARMS, 3141, 3142]).length); };
+    p.until(() => { count(); return p.living(BANDITS).length === BANDITS.length; }, 30, 'the first crowd is out');
+    console.log(`REFILL first out: ${p.living(EVERY).length} up, back so far ${p.came.filter((s) => s.id >= 3132 && s.id <= 3149).map((s) => s.id)}`);
+    p.fell([3094, 3095, 3096, 3125, 3126]);
+    p.until(() => { count(); return RETURNS.every((id) => p.came.some((s) => s.id === id)); }, 20, 'whoever fell comes back once there is room');
+    console.log(`REFILL most up ${most}, of the swell ${swell}; back ${p.came.filter((s) => s.id >= 3132 && s.id <= 3149).map((s) => s.id)}`);
+    expect([most <= 16, swell <= 9]).toEqual([true, true]);
     expect(p.came.filter((s) => s.id >= 3132 && s.id <= 3149).every((s) => s.fodder === true)).toBe(true);
     for (const id of RETURNS) expect(p.came.filter((s) => s.id === id).length, `${id} once`).toBe(1);
     expect(p.told, 'the door gives its sign').toContainEqual([1, 'waiting']);
@@ -219,7 +228,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect([p.seasons, garden.wonSeasons]).toEqual([[1], 1]);
     expect([player.hp(), p.hpAtSave]).toEqual([player.maxHp(), [player.maxHp()]]);
     expect(p.heals.length, 'one heal each').toBe(2);
-    p.until(() => !p.living([...SPRING, ...stage.returns[1]!.map((c) => c.id)]).length, 3, 'the rest have gone');
+    p.until(() => !p.living([...SPRING, ...stage.returns[1]!.map((c) => c.id)]).length, 4.5, 'the rest have gone');
     expect(garden.doorState(1)).toBe(true);
     expect(p.barred.isOpen(COURT_GATE.id), "the temple's gate stays shut").toBe(false);
 
@@ -256,5 +265,42 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     p.go(p.foot);
     p.until(() => p.garden.entrance.active, 0.5, 'the entrance begins');
     for (const id of [...C[1].posted, ...ARMS]) expect(p.enemy(id)!.maxHp(), `${id}`).toBe(20);
+  }, T);
+
+  it('niche shutter: stays open while player is in the niche as Berserker lands, shuts once he steps out, opens after death, and is shut on load with spring won', () => {
+    const p = page(), { garden, stage } = p, shutter = stage.doors[1].shutter!;
+    // Open before spring
+    expect(garden.shutterDown).toBe(false);
+    // Start spring's entrance
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'entrance begins');
+    expect(garden.shutterDown, 'open during entrance').toBe(false);
+    // Place the player inside the niche as the Berserker finishes landing
+    const nicheCenter = {
+      x: (shutter.room.min.x + shutter.room.max.x) / 2,
+      y: shutter.room.min.y + 0.1,
+      z: (shutter.room.min.z + shutter.room.max.z) / 2,
+    };
+    p.go(nicheCenter);
+    p.until(() => !garden.entrance.active, 4, 'entrance ends');
+    // 2 s later: still NOT shut inside a closed niche!
+    for (let n = 0; n < 120; n++) p.step();
+    expect(garden.shutterDown, 'holds open while player stands in niche').toBe(false);
+    expect(p.sim.physics.dynamicSolids().some((s) => s.tag === shutter.tag)).toBe(false);
+    // Once he steps out of the niche, the shutter starts its 0.5 s drop ('closing') and seats solid 0.5 s later
+    p.go(p.foot);
+    p.step();
+    expect(garden.shutterDown, 'still dropping for 0.5 s').toBe(false);
+    for (let n = 0; n < 35; n++) p.step();
+    expect(garden.shutterDown, 'seated solid 0.5 s after player leaves niche').toBe(true);
+    expect(p.sim.physics.dynamicSolids().some((s) => s.tag === shutter.tag)).toBe(true);
+    // After a death with wonSeasons === 0: open again for the next entrance
+    p.battles.rewind();
+    p.step();
+    expect(garden.shutterDown, 'open again after death with wonSeasons === 0').toBe(false);
+    // After a load with spring won (gardenSeasons >= 1): shut from the start
+    const afterWin = page({ v: 1, level: 'journey', seed: 1, shrine: null, shrines: [], pose: null, time: 10, kills: 0, deaths: 0, bosses: 0, beaten: [], rung: [], abilities: [], killed: [], counted: [], spent: [], savedAt: 0, gardenSeasons: 1 });
+    expect(afterWin.garden.shutterDown, 'shut on load with spring won').toBe(true);
+    expect(afterWin.sim.physics.dynamicSolids().some((s) => s.tag === shutter.tag)).toBe(true);
   }, T);
 });
