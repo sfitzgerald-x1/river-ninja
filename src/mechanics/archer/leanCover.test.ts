@@ -226,14 +226,24 @@ describe('the Watch, its lookouts’ front lips', () => {
           const h = hold(w, feet);
           const a = w.archers[0];
           w.run(0.05);
-          let firstAt = Infinity, lean = 0;
+          let firstAt = Infinity, firstDur = 0, hitAt = Infinity, lean = 0, bowSeenSteps = 0, leanSteps = 0;
           w.run(8, undefined, () => {
             w.alertAll();
             const e = drawsOf(w, id)[0];
-            if (e && firstAt === Infinity) firstAt = e.time;
-            if (a.view().leanOverBow !== undefined) lean = 1;
+            if (e && firstAt === Infinity) { firstAt = e.time; firstDur = e.p.duration; }
+            const hh = w.arrowHits()[0];
+            if (hh && hitAt === Infinity) hitAt = hh.time;
+            const lb = a.view().leanOverBow;
+            if (lb !== undefined) {
+              lean = 1;
+              leanSteps++;
+              const eye = { x: h.feet.x, y: h.feet.y + 1.5, z: h.feet.z };
+              if (w.sim.physics.lineOfSight(eye, lb)) bowSeenSteps++;
+            }
           });
           const rels = w.releases(id).length, hits = w.arrowHits().length;
+          const warnToHit = hitAt < Infinity && firstAt < Infinity ? (hitAt - firstAt).toFixed(2) : '-';
+          const directPct = leanSteps ? Math.round((100 * bowSeenSteps) / leanSteps) : 0;
           // she can come up to the cover, he is on the battle's ground, and the back of her box is not past the 6 m within which she turns at bay
           const c = { ...sp.pos };
           c[k] = face;
@@ -241,7 +251,7 @@ describe('the Watch, its lookouts’ front lips', () => {
           const inside = onGround(battleOf(L, sp.groupId)!.ground!, h.feet.x, h.feet.z);
           const far = Math.hypot(Math.abs(feet[k] - back) - 0.35, under);
           const due = reaches && inside && far <= ARCHER_AI.battleSilent;
-          say(`#${id}, ${under} m under: firstDrawAt=${firstAt.toFixed(2)} rels=${rels} hits=${hits} leanOverBow=${lean.toFixed(2)} (cover reached ${reaches}, on the ground ${inside}, back of her box ${far.toFixed(2)} m off, she ends at ${a.pos.x.toFixed(2)}, ${a.pos.z.toFixed(2)}, ${a.debug().role})`);
+          say(`#${id}, ${under} m under: firstDrawAt=${firstAt.toFixed(2)} dur=${firstDur.toFixed(2)}s warnToHit=${warnToHit}s directBowLOS=${directPct}% rels=${rels} hits=${hits} leanOverBow=${lean.toFixed(2)} (cover reached ${reaches}, on the ground ${inside}, back of her box ${far.toFixed(2)} m off, she ends at ${a.pos.x.toFixed(2)}, ${a.pos.z.toFixed(2)}, ${a.debug().role})`);
           if (!due) continue;
           asked++;
           if (!(firstAt <= 6) || !(lean > 0) || hits === 0) missed.push(`#${id} ${under}: draw ${firstAt.toFixed(2)}, lean ${lean.toFixed(2)}, hits ${hits}`);
