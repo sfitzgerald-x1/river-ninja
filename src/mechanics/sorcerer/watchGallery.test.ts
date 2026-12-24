@@ -80,7 +80,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       sim.step(chaseInput(sim, player.pos, centerYaw), FIXED_DT);
       // Place sorcerer straight above player (Seed 3 geometry!)
       Object.assign(sorc.pos, { x: pt.x - 0.3, y: GALLERY_Y + SORCERER.height, z: pt.z + 0.5 });
-      sorc.notice(sim.context(chaseInput(sim, player.pos, centerYaw), FIXED_DT), { ...player.pos }, 'sight');
+      sorc.notice(sim.context(chaseInput(sim, player.pos, centerYaw), FIXED_DT), { ...player.pos }, 'group');
       let chargeAt = Infinity;
       for (let k = 0; k < Math.round(8 / FIXED_DT); k++) {
         Object.assign(player.pos, { x: pt.x, y: GALLERY_Y, z: pt.z });
@@ -111,7 +111,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
 
     const initIn = chaseInput(sim, player.pos, yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z }));
     sim.step(initIn, FIXED_DT);
-    sorc.notice(sim.context(initIn, FIXED_DT), { ...player.pos }, 'sight');
+    sorc.notice(sim.context(initIn, FIXED_DT), { ...player.pos }, 'group');
 
     let hiddenCharges = 0;
     let hiddenContinued = 0;
@@ -199,7 +199,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     const inp0 = chaseInput(sim, player.pos, 0); // looking north toward the shaft
     sim.step(inp0, FIXED_DT);
     Object.assign(sorc.pos, { x: 108, y: GALLERY_Y + SORCERER.height, z: 523 });
-    sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'sight');
+    sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'group');
     let chargeAt = Infinity;
     for (let k = 0; k < Math.round(20 / FIXED_DT); k++) {
       Object.assign(player.pos, { x: 108, y: GALLERY_Y, z: 505 });
@@ -229,7 +229,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     const inp0 = chaseInput(sim, player.pos, Math.PI);
     sim.step(inp0, FIXED_DT);
     Object.assign(sorc.pos, { x: 114, y: GALLERY_Y + SORCERER.height, z: 522 });
-    sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'sight');
+    sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'group');
     for (let k = 0; k < Math.round(10 / FIXED_DT) && !tells.length; k++) {
       Object.assign(player.pos, { x: 114, y: GALLERY_Y, z: 514 });
       sim.step(chaseInput(sim, player.pos, Math.PI), FIXED_DT);
