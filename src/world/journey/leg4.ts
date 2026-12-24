@@ -38,6 +38,7 @@ import { AUTUMN_PATH_MAPLES_ON, autumnPathMaplesAfterStretch } from './autumnPat
 import { bossExitsAfterStretch } from './bossExits';
 import { forestHuntAfterStretch } from './forestHunt';
 import { mournersAfterStretch } from './mourners';
+import { journeyWatchTower, WATCH_ON, watchBattleAfterStretch, watchTrailsAfterStretch } from './watchTower';
 import { addPostStretch } from './postStretch';
 import { newValleyAfterStretch } from '../newValley';
 import { yardGroveAfterStretch } from './yardGrove';
@@ -666,6 +667,9 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   if (GATES_FORK_ON.on && FAR_BANK_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGatesFork(ctx), ninja: 0, group: 0 }];
   // THE RUN ON THE GATE TOPS between the red bridge and the waystation (gateTops.ts)
   if (GATE_TOPS_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyGateTops(ctx), ninja: 0, group: 0 }];
+  // THE WATCH in the river basin behind the footbridge (leg 3's; watchTower.ts): the tower, its well, both woods and the trails, after the far bank and the
+  // fork, whose footbridge leads to it: it keeps off every trunk laid out before it, and no id built before it moves
+  if (WATCH_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyWatchTower(ctx, (P.out.late ?? []).flatMap((a) => a.structures.solids)), ninja: 0, group: 0 }];
   // THE DEN's PLACE in the Empress's woods (den.ts: the great maple and the well in the glade), after even that: no id built before it moves. It keeps off every trunk
   // laid out before it, the far bank's too
   if (DEN_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyDen(ctx, [gatesWood, empressWoods, ...(P.out.late ?? []).map((a) => a.structures)].flatMap((q) => q.solids)), ninja: 0, group: 0 }];
@@ -706,6 +710,11 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   addPostStretch(P.out, bossExitsAfterStretch);
   // THE FIGHT IN THE DEN (denFight.ts: its three, two reds on its trail, the battle's entry), after even that: explicit ids on the final ground
   if (DEN_ON.on && DEN_FIGHT_ON.on) addPostStretch(P.out, denFightAfterStretch);
+  // THE WATCH's TRAILS through the far bank's last slow ground, and THE BATTLE FOR ITS WELL (watchTower.ts): explicit ids, on the final ground
+  if (WATCH_ON.on) {
+    addPostStretch(P.out, watchTrailsAfterStretch);
+    addPostStretch(P.out, watchBattleAfterStretch);
+  }
   // ONLY AUTUMN TREES ALONG THE GATES' PATHS (leg 3's; autumnPathMaples.ts): pines turned to maples where they stand, after all that plants or clears.
   // It takes no id
   if (AUTUMN_PATH_MAPLES_ON.on) addPostStretch(P.out, autumnPathMaplesAfterStretch);
