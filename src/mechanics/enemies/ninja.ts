@@ -104,6 +104,18 @@ export const NINJA_AI = {
   footstepRun: 0.24,
 } as const;
 
+/**
+ * THE LIGHTER STEP (the Lead's four conditions, NinjaActor.needsFullStep): a red who is one of many, in a battle with a shared turn that is not
+ * his, on plain ground and away from the player, steers and plans only on every `stride`-th step, staggered by id. On the steps between he
+ * walks on as he last steered; everything else of his step (senses, turn, places, facing, motor, hits) runs on every one.
+ */
+export const LIGHT_STEP = {
+  stride: 3, // steps from one steering to the next
+  nearDist: 3.5, // m (XZ) from the player: always the full step
+  rushDist: 8, // m (XZ): …and so within this…
+  rushDot: 2.0, // m/s: …of a player who comes at him this fast
+} as const;
+
 /** Source ranks of a known player position: at equal observation time a higher rank wins. */
 export const KNOW = { relayed: 0, hit: 1, heard: 2, sight: 3 } as const;
 
@@ -281,6 +293,8 @@ export interface NinjaDebug {
   route: Vec3[] | null;
   routeIdx: number;
   groupId: number;
+  /** Steps on which it neither steered nor planned a route (LIGHT_STEP). */
+  thinnedSteps: number;
 }
 
 /**
@@ -297,6 +311,19 @@ function manoeuvringIn(ctx: SimContext): NinjaActor[] {
     kinCache.set(ctx.physics, c);
   }
   return c.list;
+}
+
+/** The number of this step of the Sim, the same for everybody in it: the lighter step is staggered by it. (A count of his own would start with him,
+ *  and those who join later would steer on the steps of those already there.) */
+const stepCounts = new WeakMap<object, { t: number; n: number }>();
+function stepCountOf(ctx: SimContext): number {
+  let c = stepCounts.get(ctx.physics);
+  if (!c) stepCounts.set(ctx.physics, (c = { t: ctx.time, n: 0 }));
+  else if (c.t !== ctx.time) {
+    c.t = ctx.time;
+    c.n++;
+  }
+  return c.n;
 }
 
 /** Health of a red who is one of many (EnemySpawn.fodder, not in the contract yet): at most so much. */
@@ -335,6 +362,18 @@ export class NinjaActor implements EnemyActor {
   private wantYaw: number;
   private forceVel: Vec3 | null = null;
   private footT = 0;
+  /** What held him up at the end of his last step was a solid (a deck, a stair, a wall, a roof), not the terrain. */
+  private onBuiltSolid = false;
+
+  // the lighter step (LIGHT_STEP)
+  /** One of many (EnemySpawn.fodder). */
+  private readonly fodder: boolean;
+  /** This step he neither steers nor plans. */
+  private thinned = false;
+  private thinnedSteps = 0;
+  /** What his last real steering said (null: it holds no longer), and the time gone by since that no steering has counted. */
+  private lastSteer: { at: number; goal: Vec3; wish: Vec3; yaw: number | null; result: SteerResult } | null = null;
+  private unsteered = 0;
 
   // perception / awareness
   private aware: Awareness = 'unaware';
@@ -593,6 +632,7 @@ export class NinjaActor implements EnemyActor {
   ) {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
+    this.fodder = spawn.fodder === true;
     // (a red has never read `debugHp`, the bosses' own; where one is set it is a test's, and his health is left alone)
     if ((spawn as EnemySpawn & { fodder?: boolean }).fodder && spawn.debugHp === undefined) this.health.hp = this.health.max = Math.min(this.health.max, FODDER_HP);
     this.pos = { ...spawn.pos };
@@ -703,6 +743,7 @@ export class NinjaActor implements EnemyActor {
       footing: this.footingT,
       routeIdx: this.routeIdx,
       groupId: this.groupId,
+      thinnedSteps: this.thinnedSteps,
     };
   }
 
@@ -1453,6 +1494,7 @@ export class NinjaActor implements EnemyActor {
     this.health.tick(dt);
     this.steer.clearOutputs();
     this.steer.tick(dt);
+    this.thinned = false;
     this.lastGoal = null;
     this.forceVel = null;
     this.pincerSpot = false;
@@ -1517,6 +1559,9 @@ export class NinjaActor implements EnemyActor {
       this.squad?.turn?.keep(this.id, ctx.time); // (in the star's flinch he cannot ask)
       this.payStar(ctx, this.starOwed);
     }
+    // (asked here: what this step's senses, a push or a star owed have made of him counts already)
+    this.thinned = !this.needsFullStep(ctx) && (stepCountOf(ctx) + this.id) % LIGHT_STEP.stride !== 0;
+    if (this.thinned) this.thinnedSteps++;
     if (this.action !== 'none') this.runAction(ctx);
     else if (this.guardOff() && this.grounded && !this.dead) this.comeBack(ctx);
     else if (this.flourish > 0) {
@@ -1557,6 +1602,23 @@ export class NinjaActor implements EnemyActor {
       this.squad.reportClimbHeld(this.id, ctx.time);
     }
     this.updateAnim(dt);
+  }
+
+  /** THE LIGHTER STEP: must he steer and plan on this very step (the Lead's four conditions)? Any one of them is enough. */
+  private needsFullStep(ctx: SimContext): boolean {
+    // 1. not one of many who waits for his turn in a battle
+    const turn = this.squad?.turn;
+    if (!turn || !this.fodder || turn.holds(this.id)) return true;
+    // 2. in a warning, an attack, a reaction, a push, the air, or on a way up or down
+    if (this.action !== 'none' || !this.grounded || this.push !== null || this.climbing() || (this.link !== null && this.link.kind !== 'walk')) return true;
+    // 3. on anything built: nobody steps off a deck, or stalls at the head of a stair, on old steering
+    if (this.onBuiltSolid) return true;
+    // 4. the player is near, or comes at him (with no player there is nobody to be off turn for)
+    const p = ctx.player;
+    if (!p || !p.alive()) return true;
+    const d = distXZ(this.pos, p.pos);
+    if (d <= LIGHT_STEP.nearDist) return true;
+    return d <= LIGHT_STEP.rushDist && (p.vel.x * (this.pos.x - p.pos.x) + p.vel.z * (this.pos.z - p.pos.z)) / d >= LIGHT_STEP.rushDot;
   }
 
   /**
@@ -2276,9 +2338,28 @@ export class NinjaActor implements EnemyActor {
     // a walker never steps toward a squad-mate in a kinematic manoeuvre (it cannot yield): wait a step
     this.yielded = this.grounded && this.yieldsTo(ctx, goal);
     if (this.yielded) return 'moving';
-    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed, arrive, ctx.dt, capDirect);
+    if (this.thinned) return this.walkOn(ctx, goal, arrive);
+    // (the steps between count for the steerer's stall clock)
+    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed, arrive, ctx.dt + this.unsteered, capDirect);
+    this.unsteered = 0;
+    this.lastSteer = this.fodder ? { at: ctx.time, goal: { ...goal }, wish: { ...this.steer.wish }, yaw: this.steer.moveYaw, result: r } : null;
     if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
     return r;
+  }
+  /** THE LIGHTER STEP, between two steerings: on in the direction and at the speed of the last one, without a look at the ground ahead (integrate()
+   *  still refuses a step into a hazard or off an edge). He stops where he has arrived; with no steering that still holds he stands, 2 steps at most. */
+  private walkOn(ctx: SimContext, goal: Vec3, arrive: number): SteerResult {
+    if (distXZ(this.pos, goal) <= arrive) return 'arrived';
+    const s = this.lastSteer;
+    if (!s || ctx.time - s.at > (LIGHT_STEP.stride - 0.5) * FIXED_DT) {
+      this.unsteered = 0;
+      return 'moving';
+    }
+    this.unsteered += ctx.dt;
+    this.steer.wish = { ...s.wish };
+    if (s.yaw !== null) this.wantYaw = s.yaw;
+    // (blocked on the way to another goal says nothing about this one)
+    return s.result === 'blocked' && distXZ(s.goal, goal) <= STEER.goalMoved ? 'blocked' : 'moving';
   }
 
   /**
@@ -2961,7 +3042,8 @@ export class NinjaActor implements EnemyActor {
     const due = this.routeTo !== theirs || ctx.time - this.routeAt >= PURSUIT.replanEvery + (this.id % 7) * 0.03;
     // a new target surface without a route yet must wait for a ticket (one query per Sim per step); a due REPLAN with a
     // route in hand just keeps the old route one more step
-    const ticket = due && routeTicket(phys, ctx.time);
+    // (on a lighter step he asks for none: he goes on as one who did not get it)
+    const ticket = due && !this.thinned && routeTicket(phys, ctx.time);
     if (due && !ticket && this.routeTo !== theirs) {
       this.clearRoute();
       return false; // a new target: wait a step for a query rather than follow a route to the old one
@@ -3271,6 +3353,7 @@ export class NinjaActor implements EnemyActor {
     this.link = null;
     this.routeAt = -Infinity;
     this.holdT = 0;
+    this.lastSteer = null; // (blocked toward this link is no answer for the next)
   }
 
   /**
@@ -4696,6 +4779,7 @@ export class NinjaActor implements EnemyActor {
       this.refusedDir = null;
     } else this.steer.observeWalls(c.walls);
     if (this.dead) return;
+    this.onBuiltSolid = c.groundSolid !== null;
     this.surface = c.groundSolid ? c.groundSolid.material : ctx.physics.inZone(this.bounds(), 'grass') ? 'grass' : ctx.physics.waterAt(this.pos.x, this.pos.z) ? 'water' : 'terrain';
     if (this.grounded && !was && c.impact.y < -2) ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: -c.impact.y });
     const speed = Math.hypot(this.vel.x, this.vel.z);
