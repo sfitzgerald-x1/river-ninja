@@ -323,8 +323,16 @@ it('grafts the campfire cherry to one camera-aware trunk, with only low roots ou
   level.solids=[{id:1,material:'wood',tag:'trunk',shape:'cylinder',
     box:box3(-radius,5.4,-radius,radius,12,radius)}];
   await stubForestAssets();
+  let impressions=0;
+  const ctx={setTransform(){},stroke(){},fill(){},drawImage(){impressions++;}};
+  vi.stubGlobal('Path2D',class {});vi.stubGlobal('document',{createElement:()=>({getContext:()=>ctx})});
   world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer);
   await world.ready;
+  expect(impressions).toBeGreaterThan(12000);
+  const floor=scene.getObjectsByProperty('isMesh',true).map(m=>(m as T.Mesh).material as T.ShaderMaterial)
+    .find(m=>m.uniforms?.cherryCarpet)!;
+  const release=vi.fn();
+  (floor.uniforms.cherryCarpet.value as T.CanvasTexture).addEventListener('dispose',release);
   const camera=new T.PerspectiveCamera(60,1.6,.1,500);
   camera.position.set(0,8,-5); camera.lookAt(0,7,1);
   world.update(camera,1,1/60,[{kind:'player',height:1.8,pos:{x:0,y:6,z:2}} as CharacterView]);
@@ -358,6 +366,8 @@ it('grafts the campfire cherry to one camera-aware trunk, with only low roots ou
   });
   expect(sprays).toBe(3);
   expect(triangles).toBeLessThanOrEqual(20_000);
+  world.dispose();
+  expect(release).toHaveBeenCalledTimes(1);
 });
 
 function stalledForest(fetchOnly = false) {

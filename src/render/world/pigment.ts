@@ -429,6 +429,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           uniform vec3 denRoot;
           uniform sampler2D denCarpet;
         #endif
+        #ifdef CHERRY_FALL
+          uniform sampler2D cherryCarpet;
+          uniform vec3 cherryRoot;
+        #endif
         #ifdef GLADE
           uniform vec4 glade;
         #endif
@@ -648,6 +652,13 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               vec4 print=texture2D(denCarpet,.5+litter.xz/34.);
               float dry=1.-smoothstep(.12,.68,abs(litter.y));
               paperInk=mix(paperInk,print.rgb*(.62+.54*level+.32*grain),print.a*dry);
+            }
+          #endif
+          #ifdef CHERRY_FALL
+            vec3 fallen=p-cherryRoot;
+            if(dot(fallen,fallen)<144.) {
+              vec4 blossom=texture2D(cherryCarpet,.5+fallen.xz/24.);
+              paperInk=mix(paperInk,blossom.rgb*(.53+.58*level+.32*grain),blossom.a);
             }
           #endif
           #ifdef GLADE
