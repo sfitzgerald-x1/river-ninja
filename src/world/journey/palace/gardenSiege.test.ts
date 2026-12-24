@@ -73,6 +73,15 @@ describe("summer's siege", () => {
     expect([firm(C.stand), body(C.stand), S.entrances[2][0].to]).toEqual([true, true, C.stand]);
     for (const g of C.guards) expect(Math.hypot(g.post.x - C.stand.x, g.post.z - C.stand.z), `${g.id}`).toBeGreaterThan(1.4);
   });
+  it('each foothold lies within the knight’s blow: its top no more than 1.3 m over the floor below it, 1.2 m deep, and the rim over it no more than 2.2 m away', () => {
+    P.tower.footholds.forEach(({ rect: r, top }, i) => {
+      const x = (r.x0 + r.x1) / 2, z = (r.z0 + r.z1) / 2, below = i ? P.tower.platforms[i - 1].top : P.floor, on = ph.groundHeight(x, z, top + up + 0.3).y - up;
+      expect(on, `foothold ${i + 1}`).toBeCloseTo(top, 3);
+      expect(top - below).toBeLessThanOrEqual(1.3 + 1e-6);
+      expect(P.tower.platforms[i].top - top).toBeLessThanOrEqual(2.2 + 1e-6);
+      expect(Math.min(r.x1 - r.x0, r.z1 - r.z0)).toBeGreaterThanOrEqual(1.2 - 1e-6);
+    });
+  });
   it('the two shots of the entrance: nothing stands between the camera and what it looks at, nor right before the lens; the first sees the door, the second the knight at both ends of his climb', () => {
     const sees = (shots: readonly { camPos: readonly (readonly number[])[]; lookAt: readonly (readonly number[])[] }[]) => {
       const bad: string[] = [], leaf = S.doors[2].tag, open = new PhysicsWorld({ ...L, solids: L.solids.filter((s) => s.tag !== leaf) });
