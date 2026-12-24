@@ -26,6 +26,7 @@ import { pagoda } from './courtPagoda';
 import { GARDEN } from './garden';
 import { gardenEdge } from './gardenEdge';
 import { gardenLayouts } from './gardenLayouts';
+import { gardenScenes } from './gardenScenes';
 import { gardenParts } from './gardenParts';
 import { GARDEN_PLAN, type Rect } from './gardenPlan';
 import { GORGE_FILL, gorgeRocks } from './gorgeFill';
@@ -535,6 +536,7 @@ const PARTS: [string, (S: Site) => void][] = [
   ["the last stairwell's foot", stairwellFoot],
   ["the last stairwell's filling", stairwellFilling],
   ['edge', (S) => gardenEdge(S)],
+  ['scenes', (S) => gardenScenes(S)],
   ['layouts', (S) => gardenLayouts(S)],
   ['pagoda', (S) => pagoda(S)],
   ['garden', (S) => gardenParts(S)],

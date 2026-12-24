@@ -8,9 +8,8 @@
 // behind it, so its yard has a back wall of its own.
 import { box3 } from '../../../core/math';
 import { SLIDE_TOP_MAX_WIDTH } from '../../slideTop';
-import { COPING } from './copings';
 import { GARDEN_BIG } from './gardenBig';
-import { GARDEN_PLAN, type EdgeRun, type P2, type Rect } from './gardenPlan';
+import { GARDEN_PLAN, type P2, type Rect } from './gardenPlan';
 import { LADDER } from './kit';
 import { COURT, flight, r3, stepped, type Site } from './templeCourt';
 
@@ -46,54 +45,18 @@ export function edgeGates(): EdgeGate[] {
 
 // ---------------------------------------------------------------------------------------------- the edge
 /** A piece of garden wall, its tiles from `cut` up. Neither part gives hold or footing, and nobody runs along it: a plain wall carries him from 1.5 m on, on its
- *  outer face as well and all the way toward the temple's wall. (The stretches he may run along, on the battle's side alone, get `runSide`.) */
-function wall(S: Site, r: Rect, cut: number, top: number, run?: EdgeRun): void {
+ *  outer face as well. */
+function wall(S: Site, r: Rect, cut: number, top: number): void {
   const { b } = S, { tag } = EDGE_PARTS;
   b.clearAround(r.x0, r.z0, r.x1, r.z1, 1.5, 1.5);
-  b.solid(box3(r.x0, r3(b.low(r.x0, r.z0, r.x1, r.z1) - 0.6), r.z0, r.x1, cut, r.z1), 'stone', tag, { slideTop: true, ...(run ? { runSide: [run.side] } : {}) });
+  b.solid(box3(r.x0, r3(b.low(r.x0, r.z0, r.x1, r.z1) - 0.6), r.z0, r.x1, cut, r.z1), 'stone', tag, { slideTop: true });
   b.solid(box3(r.x0, cut, r.z0, r.x1, top, r.z1), 'roof', tag, { slideTop: true });
 }
-/** A piece of the low wall, cut where a stretch begins or ends that he may run along (`edge.runs`) */
-function low(S: Site, r: Rect): void {
-  const top = r3(GARDEN_PLAN.floor + GARDEN_BIG.edge.high), along = r.z1 - r.z0 > r.x1 - r.x0 ? 'z' : 'x', [u0, u1] = along === 'z' ? [r.z0, r.z1] : [r.x0, r.x1], line = along === 'z' ? (r.x0 + r.x1) / 2 : (r.z0 + r.z1) / 2;
-  const runs = GARDEN_BIG.edge.runs.filter((q) => q.along === along && Math.abs(q.line - line) < 0.01 && q.from < u1 - 0.01 && q.to > u0 + 0.01);
-  const cuts = [...new Set([u0, ...runs.flatMap((q) => [q.from, q.to]).filter((u) => u > u0 + 0.01 && u < u1 - 0.01), u1])].sort((p, q) => p - q);
-  for (let i = 0; i + 1 < cuts.length; i++) {
-    const [a, c] = [cuts[i], cuts[i + 1]], run = runs.find((q) => q.from < (a + c) / 2 && q.to > (a + c) / 2);
-    wall(S, along === 'z' ? { ...r, z0: a, z1: c } : { ...r, x0: a, x1: c }, r3(top - COPING.high), top, run);
-  }
-}
-
-/** A side of the ground from z0 to z1, its middle on `x`, with the gates that the plan sets in it. A gate is higher than the wall, so its posts and its lintel
- *  rise out of it; the lintel covers the posts, and nobody finds a footing on them. */
-function side(S: Site, x: number, z0: number, z1: number): void {
-  const { b } = S, half = GARDEN_BIG.edge.thick / 2, a = r3(x - half), c = r3(x + half), K = EDGE_PARTS;
-  let from = z0;
-  for (const { at, wide, high } of edgeGates().filter((g) => g.at[0] === x && g.at[1] > z0 && g.at[1] < z1).sort((p, q) => p.at[1] - q.at[1])) {
-    const s1 = r3(at[1] - wide / 2), s0 = r3(s1 - K.post), n0 = r3(at[1] + wide / 2), n1 = r3(n0 + K.post), head = r3(GARDEN_PLAN.floor + high);
-    low(S, { x0: a, z0: from, x1: c, z1: s0 });
-    for (const [p0, p1] of [[s0, s1], [n0, n1]]) b.solid(box3(a, r3(b.low(a, p0, c, p1) - 0.6), p0, c, head, p1), 'stone', K.postTag);
-    b.solid(box3(a, head, s0, c, r3(head + K.lintel), n1), 'roof', K.tag, { slideTop: true });
-    from = n1;
-  }
-  low(S, { x0: a, z0: from, x1: c, z1 });
-}
-
+/** ALL THAT IS LEFT OF IT: the piece beside the archers' stair (the user's four doors, 24 Dec: nothing stands between the garden's middle and its seasons). As high as the walk's
+ *  parapet, and like it one shedding piece from under the walk's floor up: with a plain part at his feet he would vault it. */
 function edge(S: Site): void {
-  const { ground: G, avenue: A, hallCorner: H, edge: E, gatehouse: { x: face, head, walk, stair } } = GARDEN_BIG, half = E.thick / 2;
-  // THE WEST SIDE, and a short piece from it to the audience hall's corner: the hall's face stands 2 m behind the ground's west line, and without that piece
-  // he would walk round the wall's south end into winter
-  const corner = r3(H.z - half);
-  low(S, { x0: H.x, z0: corner, x1: r3(G.x0 - half), z1: r3(H.z + half) });
-  side(S, G.x0, corner, G.z1);
-  // THE EAST SIDE, open where the avenue begins; the avenue's walls take its two corners
-  const south: Rect = { x0: r3(G.x1 - half), z0: r3(A.z0 - half), x1: face, z1: r3(A.z0 + half) }, north: Rect = { ...south, z0: r3(A.z1 - half), z1: r3(A.z1 + half) };
-  side(S, G.x1, G.z0, south.z0);
-  side(S, G.x1, north.z1, G.z1);
-  low(S, north);
-  low(S, { ...south, x1: stair.x0 });
-  // (beside the stair as high as the walk's parapet, and like it one shedding piece from under the walk's floor up: with a plain part at his feet he would vault it)
-  wall(S, { ...south, x0: stair.x0 }, head, r3(walk.top + COURT.parapet.high));
+  const { avenue: A, edge: E, gatehouse: { x: face, head, walk, stair } } = GARDEN_BIG, half = E.thick / 2;
+  wall(S, { x0: stair.x0, z0: r3(A.z0 - half), x1: face, z1: r3(A.z0 + half) }, head, r3(walk.top + COURT.parapet.high));
 }
 
 // ---------------------------------------------------------------------------------------------- the gatehouse
@@ -116,7 +79,9 @@ function gatehouse(S: Site): void {
   b.block(H.back, r3(m - P.wide / 2), r3(H.back + P.deep), r3(m + P.wide / 2), ceiling, 'stone', tag).slideTop = true;
   // round the walk: its two ends and its back. They are the yard's ceiling where the walk's floor is not
   b.slab(H.x, head, F.z0, W.x1, ceiling, W.z0, 'stone', tag);
-  b.slab(H.x, head, W.z1, W.x1, ceiling, F.z1, 'stone', tag);
+  // (its north end is open: there the raised path of the spring begins, on the same height. In front the parapet runs on)
+  b.slab(inner, head, W.z1, W.x1, W.top, F.z1, 'stone', deck);
+  b.slab(H.x, head, W.z1, inner, r3(W.top + p.high), F.z1, 'stone', 'archers-parapet').slideTop = true;
   b.slab(W.x1, head, F.z0, Y.x1, ceiling, F.z1, 'stone', tag);
   // the walk's floor, open to the stair's landing. (The parapet is that floor's edge too, from its underside up: a floor's edge flush under a wall is a ledge
   // he hangs on)
