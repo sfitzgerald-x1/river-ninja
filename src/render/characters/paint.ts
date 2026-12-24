@@ -6,7 +6,7 @@ import { templeWash, plume, steel } from './shogun';
 import { wandererWash } from './wanderer';
 import { shatter } from './fracture';
 import { bendRobe, robePoints } from './robe';
-import { peonyWash } from './peony';
+import { maplePrint, peonyWash } from './peony';
 import { bendDrape, drapePoints } from './peonyCloth';
 
 // A seeded dry brush: broken parallel bristles over a mottled wash. Generated once for
@@ -419,6 +419,9 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       #endif
       varying vec3 rest;
       varying vec3 dye,n;
+      #if defined(PEONY) && !defined(HULL)
+        ${maplePrint}
+      #endif
       #ifdef PELT
         uniform vec4 bases[8],axes[8];
       #endif
