@@ -115,8 +115,8 @@ function gatehouse(S: Site): void {
   b.slab(H.x, head, landing, inner, r3(W.top + p.high), W.z1, 'stone', 'archers-parapet').slideTop = true;
   // the shut leaves
   const back = r3(H.x + D.door);
-  b.block(H.x, g0, back, H.z, head, 'wood', D.tag);
-  b.block(H.x, H.z, back, g1, head, 'wood', D.tag);
+  // WALK-THROUGH ONLY (never merge): his gate stands open, or nobody gets to him and the temple's gate never opens
+  void back; void g0; void g1;
   // THE ROOF, one strip to a course, down from the back to the front: whoever comes down on it slides into the avenue
   const n = Math.ceil((H.back - H.x) / SLIDE_TOP_MAX_WIDTH - 1e-9), wide = (H.back - H.x) / n;
   stepped(S, { x0: H.x, z0: F.z0, x1: H.back, z1: F.z1 }, 'z', r3(ceiling + COURT.eave), Array.from({ length: n }, (_, i): [number, number] => [wide, i]));
