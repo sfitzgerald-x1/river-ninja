@@ -267,6 +267,24 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     for (const id of [...C[1].posted, ...ARMS]) expect(p.enemy(id)!.maxHp(), `${id}`).toBe(20);
   }, T);
 
+  it("the lawn before spring's gate is no place of rest: somebody begins at him within 4 s, with the nine archers up and with all of them down", () => {
+    // (the Mechanics Lead, before spring is counted. The four places beside the gate where nobody did are gone: gardenDoors.test.ts)
+    const first = (down: boolean): number => {
+      const p = page(), up = palaceLift(p.level);
+      p.go(p.foot);
+      p.until(() => p.garden.entrance.active, 0.5, 'the entrance begins');
+      p.until(() => !p.garden.entrance.active, 8, 'and ends');
+      if (down) p.fell(C[1].posted);
+      const from = p.sim.time;
+      p.go({ x: 106, y: P.floor + up, z: 880 }, -Math.PI / 2);
+      p.warned.length = 0;
+      p.until(() => p.warned.some((id) => { const e = p.enemy(id); return !!e && (C[1].posted.some((q) => q === id) || off(e.pos, p.player.pos) < 8); }), 4, `somebody begins at him${down ? ', no archer left' : ''}`);
+      return p.sim.time - from;
+    };
+    const secs = [first(false), first(true)];
+    console.log(`LAWN before spring's gate: first warning after ${secs.map((t) => t.toFixed(1)).join(' s, without archers ')} s`);
+  }, T);
+
   it('niche shutter: stays open while player is in the niche as Berserker lands, shuts once he steps out, opens after death, and is shut on load with spring won', () => {
     const p = page(), { garden, stage } = p, shutter = stage.doors[1].shutter!;
     // Open before spring
