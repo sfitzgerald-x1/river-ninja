@@ -23,7 +23,7 @@ import { joints, type Costume, type Joint } from './model';
 import { fitShinWrap } from './playerInk';
 import { Disciplines, masterBlade } from './disciplines';
 import { TempleCuts } from './templeCuts';
-import { bodyRadius, masterPointZ, masterScale, masterSwordScale } from './dimensions';
+import { bladeY, bodyRadius, katanaPitch, katanaPointZ, masterPointZ, masterScale } from './dimensions';
 import { Silks } from './silks';
 import { Wanderer } from './wandererPose';
 import { Ronin } from './ronin';
@@ -914,6 +914,7 @@ export class Rig {
   }
   // GroundSit_Exit plants the right palm behind the hip before pushing up.
   // Lay the katana there, edge out, then follow the socket as the palm lifts.
+  private readonly seatRoll = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), Math.PI / 2);
   private restingBlade(v: CharacterView) {
     const p = v.anim === 'sit' ? 0 : v.animProgress;
     const blade = this.parts.sword.matrixWorld;
@@ -922,7 +923,9 @@ export class Rig {
     this.point.lerp(this.wallAxis.set(-0.306, 0.072, this.scene.position.z - 0.444), 1 - take);
     this.point.y = Math.max(0.072, this.point.y);
     const draw = clamp((p - 0.382) / 0.35, 0, 1);
+    // Rest the curved blade on its flat, with the tip clear of the floor.
     this.rotation.setFromAxisAngle(up, -0.77);
+    this.rotation.multiply(this.seatRoll);
     this.rot.slerp(this.rotation, 1 - draw * draw * (3 - 2 * draw));
     blade.compose(this.point, this.rot, this.diff);
     this.parts.sash.matrixWorld.makeScale(0, 0, 0);
@@ -1252,9 +1255,9 @@ export class Rig {
     // This clearance check runs before the final blade-length correction.
     const size = masterScale(v);
     const tip =
-      size !== 1
+      this.master || size !== 1
         ? this.diff.set(0, 0, masterPointZ / size)
-        : this.diff.set(0, 0.122, 1.059).multiplyScalar(this.master ? masterSwordScale : 1);
+        : this.diff.set(0, bladeY(v), katanaPointZ);
     tip.applyMatrix4(sword.matrixWorld);
     if (tip.y < 0.135) {
       const dy = 0.135 - grip.y;
@@ -1682,6 +1685,10 @@ export class Rig {
       a === 'shadowStep'
     )
       (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale, this.templeCuts?.active, dt, time);
+    // The Ronin draws hilt and blade separately. Aim both before splitting
+    // their sockets. The ordinary swordsmen's clips also aim the old point.
+    if (this.ronin || (v.kind === 'ninja' && (v.ninjaClass === 'blade' || v.ninjaClass === 'phantom')))
+      this.parts.sword.matrixWorld.multiply(this.toLocal.makeRotationX(katanaPitch));
     this.ronin?.dress(this);
     if (this.king) this.parts.sash.matrixWorld.identity();
     if (this.guard?.active) {
