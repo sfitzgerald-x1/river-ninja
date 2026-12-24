@@ -13,6 +13,7 @@ import { shrineStage, stele } from './sunken';
 import { TempleKit, limestone, warm, limewash } from './templeCourtArt';
 import { courtStone, gardenRock } from './gardenKit';
 import { summerRuin } from './summerRuin';
+import { summerTower } from './summerTower';
 import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 import { logPile } from './logPile';
 import { watchCloth, watchHem } from './watchCloth';
@@ -344,9 +345,11 @@ export class Forms extends TempleKit {
   private templeCourt=false;
   private readonly stairRise=new Map<number,number>();
   private readonly treads=new Map<Solid,Box3>();
+  private summerWalls:Solid[]=[];
   dressTempleCourt(walls:readonly Solid[],lift=0) {
     this.gardenFloor=GARDEN_PLAN.floor+lift;
     this.fitGarden(walls);
+    this.summerWalls=walls.filter(s=>s.tag?.startsWith('summer-tower')||s.tag==='garden-ledge');
     // Only the new court has this gatehouse. Its north face gives us the
     // foot of the great stair, not the entrance or the archers' flight.
     const gate=walls.find(s=>s.tag==='temple-gatehouse');
@@ -723,11 +726,10 @@ export class Forms extends TempleKit {
   solid(s: Solid, ground?:Heightfield) {
     const start=this.points.length/3;
     this.drawSolid(s,ground);
-    // A roof spans several samples of the season map. Use the dry ink
-    // finish on every tile of the three mild houses, including their rims.
-    if(this.templeCourt && s.material==='roof' &&
-      ((s.tag==='court-roof' && s.box.min.x>=GARDEN_PLAN.berserkerGate.x && s.box.max.x<=GARDEN_PLAN.berserkerGate.back) ||
-       (s.tag==='garden-door-house' && s.box.max.x-s.box.min.x>s.box.max.z-s.box.min.z))) {
+    // Only the original court roof needs a dry override. The gates have
+    // no roofs of their own: the outer wall's coping runs straight across.
+    if(this.templeCourt && s.material==='roof' && s.tag==='court-roof' &&
+       s.box.min.x>=GARDEN_PLAN.berserkerGate.x && s.box.max.x<=GARDEN_PLAN.berserkerGate.back) {
       for(let i=4*start+3;i<this.colors.length;i+=4) this.colors[i]=21;
     }
     if(looseProp(s.tag)) this.loose.add(start,this.points.length/3);
@@ -735,6 +737,14 @@ export class Forms extends TempleKit {
 
   private drawSolid(s: Solid, ground?:Heightfield) {
     if(ground && (s.tag==='waystation-cart'||s.tag==='waystation-firewood')) return this.litter(waystationLoad(s,ground),true);
+    if(s.tag?.startsWith('summer-tower')||s.tag==='garden-ledge') {
+      const g=summerTower(s,this.summerWalls,this.gardenFloor);
+      if(g) {
+        if(s.tag==='summer-tower-tree') this.markProp(()=>this.litter(g,true));
+        else this.litter(g,true);
+        return;
+      }
+    }
     const { min: a, max: b } = this.treads.get(s) ?? s.box;
     const r = new Rng(s.id);
     // Older levels embed an entire pier flush in the last bay. Give its

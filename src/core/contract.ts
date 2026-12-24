@@ -2498,7 +2498,7 @@ export interface GameEvents {
      * spread over the shot; one point stands still. From the last shot's `until` to `duration` the camera goes back behind the
      * player and then looks toward the last `lookAt` point, so that he knows where to go.
      */
-    shots?: { until: number; camPos: Vec3[]; lookAt: Vec3[] }[];
+    shots?: { until: number; camPos: Vec3[]; lookAt: Vec3[]; /** vertical field of view in degrees; ABSENT = the player's own */ fov?: number }[];
     /** When true, another entrance follows immediately (no return glide to the player at the end, and the next entrance cuts straight in while keeping the player's saved camera for its own return). */
     chain?: boolean;
     /** When true, Space/tap skips this entrance even on the first viewing (e.g. the Shogun's opening scene, jumping straight to Spring's entrance). */

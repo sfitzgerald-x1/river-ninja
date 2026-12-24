@@ -135,11 +135,13 @@ export class GardenIntroShogun {
   /** His view at any moment, whatever was stepped. `sitTime`: seconds he has sat (his breathing: the scene never restarts it). */
   viewAt(sceneTime: number | null, sitTime: number): CharacterView | null {
     if (sceneTime !== null && sceneTime >= this.times.endAt) return null;
+    const pose = this.poseAt(sceneTime, sitTime);
     return {
       id: this.id,
       kind: 'shogun',
       boss: 'shogun',
-      ...this.poseAt(sceneTime, sitTime),
+      ...pose,
+      ...(pose.anim !== 'sit' ? { stance: 'guard' as const } : {}),
       comboIndex: 0,
       charge: 0,
       grounded: true,

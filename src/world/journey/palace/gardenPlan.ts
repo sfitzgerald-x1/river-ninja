@@ -220,12 +220,12 @@ export const GARDEN_PLAN = {
   opening: {
     trigger: { x0: 25, z0: 851, x1: 39, z1: 856, up: 0.5 },
     shots: [
-      { until: 2, camPos: [[31, 69.18, 863.8], [31, 69.18, 864.4]], lookAt: [[31, 69.22, 866], [31, 69.26, 866]] },
-      { until: 3, camPos: [[31.9, 69.68, 867.8]], lookAt: [[31, 69.21, 845]] },
+      { until: 2, camPos: [[31, 69.18, 863.8], [31, 69.18, 864.4]], lookAt: [[31, 69.22, 866], [31, 69.26, 866]], fov: 51 },
+      { until: 3, camPos: [[31.9, 69.68, 867.8]], lookAt: [[31, 69.21, 845]], fov: 50 },
       { until: 3.6, camPos: [[33.2, 69.7, 860.8]], lookAt: [[31, 68.8, 866]] },
       { until: 4.2, camPos: [[0, 70.6, 883]], lookAt: [[0, 69.6, 891]] },
       { until: 6.7, camPos: [[0, 71, 883], [0, 71, 885]], lookAt: [[0, 70, 893], [0, 77.6, 910]] },
-    ] as readonly { until: number; camPos: readonly [number, number, number][]; lookAt: readonly [number, number, number][] }[],
+    ] as readonly { until: number; camPos: readonly [number, number, number][]; lookAt: readonly [number, number, number][]; fov?: number }[],
   },
   shrines: { entrance: [36.4, 841.2] as P2, behindTheGate: [0, 913] as P2 },
 
@@ -250,7 +250,7 @@ export const GARDEN_PLAN = {
   /** which of them is stepping stones in moss, flush with the ground, with no paving drawn between them: summer's outer way (its number in `sidePaths`) */
   steppingPaths: [0] as readonly number[],
   /** COVER from the tower's fire: 2.3 m high, about 3 by 2 m, their tops shed him */
-  rocks: [[19.5, 868.5], [26.5, 878.2], [31, 881], [35.6, 884], [38.8, 853.4], [26.4, 854.8], [49, 855]] as readonly P2[],
+  rocks: [[19.5, 868.5], [26.5, 878.2], [36, 878], [35.6, 884], [38.8, 853.4], [26.4, 854.8], [49, 855]] as readonly P2[],
   /** low stones at the water, under his knee */
   stones: [[-19.2, 868.4], [-8, 884.8], [14.5, 866.6]] as readonly P2[],
   /** THE TREES, each with its kind: groves in every corner, a belt along every wall, single ones by water and path. No blossom in winter. In the battle's ground

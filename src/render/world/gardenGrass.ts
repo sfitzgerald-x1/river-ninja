@@ -33,6 +33,7 @@ export function gardenGrass(field:GardenSeasons,terrain:Heightfield,paths:Walkin
     return false;
   }
   const summer=['#345131','#547332','#899648'],spring=['#719343','#9ab448','#bac874'],autumn=['#987030','#af8638','#937431'];
+  const throughPetals=['#596136','#70713f','#84774d'],drift=new Rng(1763);
   // Keep the same tuft density when the garden plan grows.
   const clumps=Math.round((b.x1-b.x0)*(b.z1-b.z0)/6.5);
   for(let i=0;i<clumps;i++) {
@@ -48,9 +49,14 @@ export function gardenGrass(field:GardenSeasons,terrain:Heightfield,paths:Walkin
       if(sealPaving(x,z)>-.16) continue;
       if(gardenWeight(field,x,z,3)>.24 || paths.overlaps(x,z,.35) || nearStream(x,z) || paved(x,z) || terrain.normal(x,z).y<.94) continue;
       const root=new Vector3(x,terrain.height(x,z)-.017,z),h=short?r.range(.064,.102):r.range(.12,.29);
+      // The drift smothers about half the shoots, leaving muted tips.
+      // Consume the same placements outside it, even when a tuft is hidden.
+      const petals=x<gate.x && x>gate.x-12 && Math.abs(z-gate.z)<7-.2*(gate.x-x);
+      const hidden=petals&&drift.chance(.5);
       for(let j=0;j<5;j++) {
         const a=j*2.4+x, tip=root.clone().add(new Vector3(.43+.66*Math.cos(a),r.range(.5,1),.66*Math.sin(a)).multiplyScalar(h));
-        brush.blade(root,tip,a,h*.15,r.pick(tones));
+        const tone=r.pick(petals?throughPetals:tones);
+        if(!hidden) brush.blade(root,tip,a,h*.15,tone);
       }
     }
   }

@@ -8,6 +8,8 @@ import { fanBrush } from './foliage';
 import { treeSight, type FoliageFade } from './foliageFade';
 import { nearCrown, clearSkirt, gardenHeight, gardenYaw, type GardenForest } from './gardenCrowns';
 import { gardenTreeLod } from './gardenTreeLod';
+import { bindingSprays } from './cherryBinding';
+import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 
 function treeInk(name:string,fade:FoliageFade,map:T.Texture) {
   const ink=createInkMaterial({color:0xffffff,vertexColors:true,side:T.DoubleSide,scale:1.7,strength:.85});
@@ -83,19 +85,21 @@ export function gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:Ga
   // Instead let the view and shadow frusta independently cull static stands.
   const groups=new Map<string,Map<string,T.BufferGeometry[]>>();
   const counts=new Map<string,number>();
-  for(const tree of bigTrees()) {
-    const {x,z,kind,width}=tree;
-    const column=columns.find(({tag,box:{min:a,max:b}})=>tag==='garden-tree-'+tree.season&&
-      Math.abs((a.x+b.x)*.5-x)<.01&&Math.abs((a.z+b.z)*.5-z)<.01);
-    if(!column) continue;
-    const y=column.box.max.y-plan.trunk;
+  const at=(x:number,y:number,z:number)=>{
     const cell=`${Math.floor(x/24)},${Math.floor(z/24)}`;
-    const add=(name:string,g:T.BufferGeometry)=>{
+    return (name:string,g:T.BufferGeometry)=>{
       if(!groups.has(name)) groups.set(name,new Map());
       const stands=groups.get(name)!,key=name==='far'||!kit?'all':cell;
       if(!stands.has(key)) stands.set(key,[]);
       stands.get(key)!.push(g.translate(x,y,z));
     };
+  };
+  for(const tree of bigTrees()) {
+    const {x,z,kind,width}=tree;
+    const column=columns.find(({tag,box:{min:a,max:b}})=>tag==='garden-tree-'+tree.season&&
+      Math.abs((a.x+b.x)*.5-x)<.01&&Math.abs((a.z+b.z)*.5-z)<.01);
+    if(!column) continue;
+    const add=at(x,column.box.max.y-plan.trunk,z);
     const variant=(counts.get(kind)??0)%3;
     counts.set(kind,variant+1);
     if(kit) {
@@ -110,6 +114,21 @@ export function gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:Ga
       g.rotateY(gardenYaw(tree)).scale(1,gardenHeight(tree)/g.boundingBox!.max.y,1);
       clearSkirt(tree,g);
       add(tier,g);
+    }
+  }
+  // Only the spring gate's wood is special. Its blossoms share the stand,
+  // material, lighting and player lens of the neighbouring cherries.
+  for(const {tag,box:{min,max}} of level.solids) {
+    if(tag!=='spring-door-tree') continue;
+    const x=(min.x+max.x)/2,z=(min.z+max.z)/2,side=Math.sign(z-GARDEN_PLAN.berserkerGate.z);
+    const tree:BigTree={x,z,season:'spring',kind:'cherry',width:7.2,scale:1,seed:side+33,yaw:0};
+    const leaf=bindingSprays(side),name=leafInk(tree,leaf);
+    const add=at(x,max.y-GARDEN_PLAN.doors.trunks.high,z);
+    if(kit) add(name,leaf);
+    else {
+      const uv=leaf.attributes.uv;
+      for(let i=0;i<uv.count;i++) uv.setX(i,.2+.8*uv.getX(i));
+      add('mid',leaf);
     }
   }
   if(!groups.size) return;

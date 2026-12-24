@@ -17,6 +17,7 @@
 //  - behind the openings of the four seasons' gates (`gateOpenings`) lie closed rooms, outside the garden's bounds; round autumn's the south wall steps forward into the garden, from x 7 to the way in;
 //  - what still stands of the storehouses and alleys north of the inner wall is closed ground: it gives him back (`COURT.pockets`).
 import type { Decor, Level, Solid } from '../../../core/contract';
+import { FORECOURT } from './forecourt';
 import { box3, yawOf, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { SLIDE_TOP_MAX_WIDTH } from '../../slideTop';
@@ -97,7 +98,10 @@ export const COURT = {
   /** on the landing: they leave 7 m open before the broken torii, so that whoever walks up passes the shrine within its reach (`COURT_HEAD_SHRINE`) */
   headScreens: { z0: 914, z1: 914.6, top: 81.5, x: [[-8, -3.5], [3.5, 8]] as Span[] },
   /** beside the great stair and the gatehouse: walls of 1 m each */
-  beside: { top: 81, walls: [{ x0: -10, z0: 900, x1: -9, z1: 916 }, { x0: -9, z0: 900, x1: -8, z1: 916 }, { x0: 8, z0: 900, x1: 9, z1: 916 }, { x0: 9, z0: 900, x1: 10, z1: 916 }, { x0: -10, z0: 898, x1: -9, z1: 900 }, { x0: 9, z0: 898, x1: 10, z1: 900 }] as Rect[] },
+  /** THE FORECOURT's LOW WALLS (3 m) and the ones beside the great stair rise to the hall's own wall: over them he came onto closed ground and was put back (the user: "its clearly reachable within the jump skill of
+   *  the ninja, but we have made it a no-go zone. Just make it not reachable physically"). `gone`: the steps in its two corners, and the basin before the doors ("idk what this does"): the shrine at the head of the stair heals */
+  yard: { top: 86.6, gone: ['guardian-plinth', 'forecourt-basin'], gate: 8 },
+  beside: { top: 86.6, walls: [{ x0: -10, z0: 900, x1: -9, z1: 916 }, { x0: -9, z0: 900, x1: -8, z1: 916 }, { x0: 8, z0: 900, x1: 9, z1: 916 }, { x0: 9, z0: 900, x1: 10, z1: 916 }, { x0: -10, z0: 898, x1: -9, z1: 900 }, { x0: 9, z0: 898, x1: 10, z1: 900 }] as Rect[] },
 
   // the closing walls
   inner: { z0: GROUND.z1, z1: GROUND.z1 + 1, top: 79, west: [GROUND.x0, -9] as Span, east: [9, GROUND.x1] as Span,
@@ -501,6 +505,18 @@ function westGap(S: Site): void {
   S.b.solid(box3(w.min.x, y0, G.z0, w.max.x, w.max.y, G.z1), on[0].material, 'temple-wall', on[0].slideTop ? { slideTop: true } : undefined);
 }
 
+/** After the west gap, which is filled as high as the walls beside it. */
+function closedYard(S: Site): void {
+  const { top, gone, gate } = COURT.yard, C = FORECOURT.court, level = S.level;
+  removeSolids(S, (s) => gone.includes(s.tag ?? ''));
+  const low = level.solids.filter(({ tag, slideTop, box: { min, max } }) => (tag === 'temple-wall' || tag === 'wall-post') && slideTop && max.y < 81.5
+    && max.x > C.x0 - 0.2 && min.x < C.x1 + 0.2 && max.z > C.z0 - 0.2 && min.z < C.z1 + 0.2);
+  if (!low.length) throw new Error("the temple's garden: the forecourt has no low walls");
+  for (const s of low) { const { min, max } = s.box; reshape(S, s, box3(min.x, min.y, min.z, max.x, r3(top + (s.tag === 'wall-post' ? 0.1 : 0)), max.z)); }
+  const doors = (level.barredGates ?? []).find((g) => g.id === gate);
+  if (doors) delete doors.heal;
+}
+
 // ---------------------------------------------------------------------------------------------- the descents
 /** One place where a wave comes down: where he stands up on the wall's top, where he lands on the floor before it (both the middle of his feet), and the
  *  way he faces into the garden. */
@@ -563,6 +579,7 @@ const PARTS: [string, (S: Site) => void][] = [
   ["gates' openings in the walls", (S) => gateOpenings(S)],
   ['terrace', terrace],
   ['west gap', westGap],
+  ['closed forecourt', closedYard],
   ["the last stairwell's foot", stairwellFoot],
   ["the last stairwell's filling", stairwellFilling],
   ['edge', (S) => gardenEdge(S)],

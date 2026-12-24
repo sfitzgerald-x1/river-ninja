@@ -196,12 +196,13 @@ it('draws winter’s open round gate from both sides without the old freestandin
   mesh.geometry.dispose();mesh.material.dispose();
 });
 
-it('faces the spring lintel west and keeps both beam ends and roof courses underfoot',()=>{
+it('fixes the west-facing spring frame to its wall and keeps both beam ends underfoot',()=>{
   const {x,head,z,half}=plan.berserkerGate;
   const parts=build(gardenDoors).filter(s=>s.box.max.x>=x);
+  parts.push({...gate,id:9001,tag:'court-wall',box:box3(x,head,z-half,x+1.5,plan.berserkerGate.walk.top,z+half)});
   const shut=draw(parts),open=draw(parts.filter(s=>s.tag!=='berserker-gate'));
   const holds=parts.filter(s=>s.tag==='garden-ledge'||s.material==='roof');
-  expect(holds).toHaveLength(5);
+  expect(holds).toHaveLength(2);
   for(const {box:{min,max}} of holds) {
     const down=new Raycaster(new Vector3(min.x+.17,max.y+.3,(min.z+max.z)/2),new Vector3(0,-1,0));
     expect(Math.abs(down.intersectObject(open)[0].point.y-max.y)).toBeLessThan(.1);

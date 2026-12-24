@@ -1,15 +1,21 @@
-import type * as T from 'three';
+import * as T from 'three';
 import type { Solid } from '../../core/contract';
-import type { GardenGroup } from '../../world/journey/palace/gardenDoors';
+import { gateDrift } from './gateDrifts';
+import { doorPlaces, stoneRolled, type GardenGroup } from '../../world/journey/palace/gardenDoors';
+import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
+import { rollingSeal } from './rollingSeal';
+import { sealIce } from './sealIce';
 import { gardenLeaf, leafGroup } from './gardenLeaves';
 import type { Sight } from '../ink/sight';
 import type { Forms } from './forms';
 import { PanelSight } from './gate';
 
 interface Door {
-  hinges: { panel:T.Mesh; shut:number }[];
-  opening:boolean;
+  hinges: { panel:T.Mesh; shut:number; x:number; slide:number }[];
+  opening:boolean|'waiting'|'closing';
   swing:number;
+  gust?:T.IUniform<number>;
+  seal?:{ panel:T.Mesh; z:number; travel:T.IUniform<number> };
 }
 
 /** Only the renderer moves. Collision and the battle clock belong to the game. */
@@ -20,6 +26,44 @@ export class GardenCues {
 
   constructor(private readonly light:T.IUniform<number>) {}
 
+  panels(solids:readonly Solid[],forms:Forms,material:T.Material,sight:Sight) {
+    const panels:T.Mesh[]=[],bounds=new T.Box3();
+    for(const s of solids) {
+      if(leafGroup(s.tag)!==4) panels.push(this.addLeaf(s,forms,material,sight));
+      else {
+        bounds.expandByPoint(new T.Vector3().copy(s.box.min));
+        bounds.expandByPoint(new T.Vector3().copy(s.box.max));
+      }
+    }
+    if(!bounds.isEmpty()) {
+      // Winter's courses are a single disc. Derive the lifted axle from
+      // the uppermost course, not its lower edge buried under the snow.
+      const {r,thick}=plan.doors.stone,z=(bounds.min.z+bounds.max.z)/2;
+      const panel=new T.Mesh(rollingSeal(r,thick),material);
+      panel.name='Rolling Seal';
+      panel.position.set(bounds.max.x,bounds.max.y-r,z);
+      panel.rotation.y=Math.PI/2;
+      panel.geometry.computeBoundingBox();
+      panel.castShadow=panel.receiveShadow=true;
+      panel.renderOrder=-1;
+      sight.staticBatch(panel,[new PanelSight(panel)]);
+      const {mesh,travel}=sealIce(z);
+      mesh.position.set(bounds.max.x,panel.position.y-plan.doors.stone.axle,z);
+      this.doors[3].seal={panel,z,travel};
+      panels.push(panel,mesh);
+    }
+    for(const place of doorPlaces()) {
+      const door=this.doors[place.group-1];
+      if(!door.hinges.length) continue;
+      // Leaf blocks are buried below the lowest point in their footprint.
+      // Their head, not their hinge origin, follows the raised garden floor.
+      const head=solids.find(s=>leafGroup(s.tag)===place.group)!.box.max.y;
+      const drift=gateDrift(place,head-plan.doors.high);
+      if(drift) { panels.push(drift.mesh);door.gust=drift.gust; }
+    }
+    return panels;
+  }
+
   addLeaf(s:Solid,forms:Forms,material:T.Material,sight:Sight) {
     const group=leafGroup(s.tag)!;
     const {x,z,side}=gardenLeaf(s,group);
@@ -27,8 +71,8 @@ export class GardenCues {
     forms.solid(s);
     const panel=forms.mesh(material);
     panel.name=group===1?'Berserker gate':`Garden door ${group}`;
-    // The brass boss projects 17.65 cm from the wood. Leave the entire
-    // middle 5.5 m of the six-metre opening clear, including those bosses.
+    // Only spring has room behind it for a full swing. Both south pairs
+    // retract sideways; a three-metre swing would cut through the rear wall.
     panel.position.set(x,s.box.min.y,z);
     panel.geometry.translate(-panel.position.x,-panel.position.y,-panel.position.z).rotateY(-shut);
     panel.geometry.computeBoundingBox();
@@ -36,14 +80,22 @@ export class GardenCues {
     panel.castShadow=panel.receiveShadow=true;
     panel.renderOrder=-1;
     sight.staticBatch(panel,[new PanelSight(panel)]);
-    this.doors[group-1].hinges.push({panel,shut});
+    const slide=group===1?0:side*(s.box.max.x-s.box.min.x+.02);
+    this.doors[group-1].hinges.push({panel,shut,x,slide});
     return panel;
   }
 
-  setGateOpen(open:boolean,group:GardenGroup=1) {
+  /** Water Guardian only: unlit, eyes behind the curtain, or opening. */
+  get doorProgress() {
+    const door=this.doors[1];
+    return door.opening==='waiting'?-1:door.swing;
+  }
+
+  setGateOpen(open:boolean|'waiting'|'closing',group:GardenGroup=1) {
     const door=this.doors[group-1];
     door.opening=open;
-    if(!open && door.swing) this.turn(door,0);
+    if(door.seal && open===false) door.seal.travel.value=0;
+    if((open===false||open==='waiting') && door.swing) this.turn(door,0);
   }
 
   setLit(lit:boolean) {
@@ -53,7 +105,12 @@ export class GardenCues {
 
   update(dt:number) {
     if(dt<=0) return;
-    for(const door of this.doors) if(door.opening && door.swing<1) this.turn(door,Math.min(1,door.swing+dt));
+    for(let i=0;i<this.doors.length;i++) {
+      const door=this.doors[i];
+      const step=dt/plan.doors.opens[(i+1) as GardenGroup];
+      if(door.opening===true && door.swing<1) this.turn(door,Math.min(1,door.swing+step));
+      if(door.opening==='closing' && door.swing>0) this.turn(door,Math.max(0,door.swing-step));
+    }
     if(this.dimming && this.fade<1) {
       this.fade=Math.min(1,this.fade+dt);
       this.light.value=remaining(this.fade);
@@ -62,7 +119,17 @@ export class GardenCues {
 
   private turn(door:Door,t:number) {
     door.swing=t;
-    for(const {panel,shut} of door.hinges) panel.rotation.y=shut*remaining(t);
+    if(door.gust) door.gust.value=door.opening===true?4*t*(1-t):0;
+    if(door.seal) {
+      const dz=stoneRolled(t*plan.doors.opens[4]);
+      door.seal.travel.value=Math.max(door.seal.travel.value,-dz);
+      door.seal.panel.position.z=door.seal.z+dz;
+      door.seal.panel.rotation.z=dz/plan.doors.stone.r;
+    }
+    for(const {panel,shut,x,slide} of door.hinges) {
+      if(slide) panel.position.x=x+slide*(1-remaining(t));
+      else panel.rotation.y=shut*remaining(t);
+    }
   }
 }
 
