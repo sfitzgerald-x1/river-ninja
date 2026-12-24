@@ -149,7 +149,7 @@ describe('the fight for the watch (seed 1)', () => {
     const { standBy, lanes, ground } = battle(), wakes = standBy!, posts = watchV2BayPosts(), top = posts[5].landingBox, floor = watchV2GalleryBox();
     expect(lanes!.far).toEqual([2144, 2145, 2146, 2147, 2148, 2149, 2157]);
     expect(wakes).toEqual([
-      ...posts.map((q, i) => ({ id: 2150 + i, on: [q.landingBox, q.stairBox], also: [2144 + i] })),
+      ...posts.map((q, i) => ({ id: 2150 + i, on: [q.landingBox, q.stairBox], handsOn: [q.hangBox], also: [2144 + i] })),
       { id: 2156, on: [top, floor], also: [2157] },
       { id: 2157, on: [top, floor], also: [2156] },
     ]);
