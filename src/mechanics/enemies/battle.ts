@@ -241,6 +241,8 @@ export function warpPost(ctx: SimContext, posts: readonly Vec3[]): Vec3 | null {
 /** What the runner asks of a member. `enter` and `skipEnter` are a KEEPER's (agreed with the Berserker, the Ronin and the Sorceress): the game calls `enter` as it shows his entrance, and gets
  *  the s it takes; the runner calls `skipEnter` as the entrance is released: whatever is left of it is over and he stands at `to`. After its end that must do nothing. */
 export type Member = Actor & {
+  /** one of many (EnemySpawn.fodder), where his class says so itself */
+  readonly fodder?: boolean;
   groupId?: number; hp?(): number; maxHp?(): number; awareness?(): string; notice?(ctx: SimContext, at: Vec3, reason: 'group'): void; rouse?(ctx: SimContext, at: Vec3): void; callOff?(ctx: SimContext): void;
   enter?(ctx: SimContext, from: Vec3, to: Vec3): number; skipEnter?(ctx: SimContext): void;
 };
@@ -956,6 +958,8 @@ interface Run {
   /** who stood by and has joined in this attempt: he does so no more */
   joined: Set<number>;
   ids: ReadonlySet<number>;
+  /** which of them are fodder (EnemySpawn.fodder): by the level, and whoever says so himself once he is there. Empty: the turn never hears of any */
+  fodderIds: Set<number>;
   report: BattleReport;
   coven: WispCoven | null;
   escorts: (Escort & { pos: Vec3; dead: boolean })[];
@@ -998,6 +1002,8 @@ interface Run {
   everGone: number;
 }
 
+const NOBODY: ReadonlySet<number> = new Set();
+
 export class Battles {
   private readonly runs: Run[];
   private now = 0;
@@ -1029,7 +1035,7 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, garden, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), bladesHeld: false, fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, passageT: 0, toldT: 0, passageRefill: 0, passageRefillT: 0, passageSpent: false, away: new Set<number>(), everGone: 0 }];
+      return [{ spec, garden, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), fodderIds: new Set(level.spawns.enemies.filter((e) => e.groupId === spec.groupId && e.fodder === true).map((e) => e.id)), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), bladesHeld: false, fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, passageT: 0, toldT: 0, passageRefill: 0, passageRefillT: 0, passageSpent: false, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -1162,6 +1168,8 @@ export class Battles {
       if (spec.standBy || spec.opening) this.rules(ctx, run, left);
       const done = garden ? garden.done(left, run.fallen) : run.fallen.size === ids.size;
       if (garden && !done) garden.step(ctx, left, run.fallen, squadFor(ctx.physics, spec.groupId).turn, out);
+      for (const a of left) if (a.fodder) run.fodderIds.add(a.id);
+      if (run.fodderIds.size > 0) this.fodderView(ctx, run, left);
       if (done && !coven?.pending(escorts)) {
         report.state = 'won';
         setBattleWon(ctx.physics, spec.groupId, true);
@@ -1481,6 +1489,17 @@ export class Battles {
     for (const a of [...left, ...(run.coven?.active() ?? [])]) if (inPicture(ctx, boxCenter(a.bounds()))) seen.add(a.id);
     turn.look(seen);
   }
+  /** FODDER WARNS ONLY INSIDE HIS PICTURE (turn.ts setFodderView), each step of a fight that has any: which of those who fight are outside it and which are in it (per lane). */
+  private fodderView(ctx: SimContext, run: Run, left: readonly Member[]): void {
+    if (run.report.state !== 'fighting' || !ctx.player?.alive()) return;
+    const out = new Set<number>(), seen = new Set<number>();
+    for (const a of left) {
+      if (!run.fodderIds.has(a.id) || standsBy(ctx.physics, a) || run.idle.has(a.id) || (run.garden && !run.garden.activeInAct(a.id))) continue;
+      if (inPicture(ctx, { x: a.pos.x, y: a.pos.y + BODY_SIZE.ninja.height * 0.5, z: a.pos.z })) seen.add(a.id);
+      else out.add(a.id);
+    }
+    squadFor(ctx.physics, run.spec.groupId).turn?.setFodderView(out, seen, ctx.time);
+  }
   /** Nobody of this battle stands by, and no company of it waits. */
   private dismiss(world: PhysicsWorld, run: Run): void {
     this.thaw(world, run, this.now);
@@ -1488,6 +1507,7 @@ export class Battles {
     run.standing.clear();
     if (run.bladesHeld) squadFor(world, run.spec.groupId).turn?.setBladesHold(false);
     run.bladesHeld = false;
+    if (run.fodderIds.size > 0) squadFor(world, run.spec.groupId).turn?.setFodderView(NOBODY, NOBODY, this.now);
     run.active = null;
     run.garden?.dismiss(world, this.now);
     if (!run.idle.size) return;
