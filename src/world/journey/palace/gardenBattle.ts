@@ -76,7 +76,8 @@ export function gardenStage(level: Level): GardenStage | null {
     classOf: (id) => CLASS.get(id),
     entrances: {
       // (from the walk over his gate, over its parapet and down into the avenue)
-      2: { keeper: W.berserker, from: at([walk.archers[0][0], G.z], walk.top), to: at(LANDS), yaw: WEST },
+      // (from its back: his shoulders are wide, and nearer he brushes the parapet in his first step)
+      2: { keeper: W.berserker, from: at([walk.x1 - 1.3, G.z], walk.top), to: at(LANDS), yaw: WEST },
       ...(battle.acts.length > 2 ? { 3: { keeper: W.ronin, from: at(P.ronin, P.lake.ice), to: at(P.ronin, P.lake.ice), yaw: Math.PI / 2 } } : {}),
     },
     arrivals: {
