@@ -133,6 +133,34 @@ it('keeps dwarf bamboo and maple scrub low at both distances, even after forest 
   release(grove);
 });
 
+it('splits only Watch maple dabs, sharing both fan templates and retaining the wood gutter',()=>{
+  const level=makeTestLevel();level.zones=[];level.paths=[];
+  level.terrain=terrainFromFn(70,410,2,32,64,()=>51);
+  level.solids=[{id:7,tag:'watch-gallery',material:'wood',box:box3(105,80,510,110,81,515)}];
+  level.decor=[486,505].map((z,id)=>({id,seed:id,yaw:0,pos:{x:100,y:51,z},kind:'maple',tag:'shrub',scale:.5}));
+  const grove=new Grove(level);
+  for(const lod of ['near','far']) {
+    const [bank,firs]=grove.meshes.filter(m=>m.name===`scrub-0-${lod}`);
+    expect(bank.geometry).toBe(firs.geometry);
+    const stamp=(m:T.Mesh)=>(m.material as T.MeshLambertMaterial).map as T.DataTexture;
+    const alpha=(t:T.DataTexture,x:number,y:number)=>t.image.data![4*(512*y+x)+3];
+    const fine=stamp(bank),plain=stamp(firs);
+    expect(fine).not.toBe(plain);
+    expect(alpha(fine,20,20)).toBe(255);
+    expect(alpha(fine,304,256)).toBe(255);
+    // At the middle dab, the old tip now fits in one third of the span.
+    for(let x=-35;x<=35;x++) expect(alpha(fine,304+x,256)).toBeGreaterThanOrEqual(alpha(plain,304+3*x,256));
+    const coverage=(t:T.DataTexture)=>{
+      const data=t.image.data!;
+      let n=0;
+      for(let i=3;i<data.length;i+=4) if(data[i]>38) n++;
+      return n;
+    };
+    expect(coverage(fine)).toBeGreaterThan(coverage(plain));
+  }
+  release(grove);
+});
+
 it('keeps independent paint weights even on steep, subdivided terrain',()=>{
   const data=terrainFromFn(0,0,1,2,2,(x,z)=>x*(3+z));
   data.paint=[0,2,1,2];
