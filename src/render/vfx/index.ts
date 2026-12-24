@@ -272,12 +272,14 @@ export class InkVfx implements VfxSystem {
   private rainMarks?: RainMarks;
   private warmWind?: ReturnType<typeof EntranceWind.prepare>;
   private readonly gusts = new Set<EntranceWind>();
-  private readonly slides = new Map<number, EntranceWind>();
+  private readonly slides = new Map<number, EntranceWind | null>();
+  private readonly claimedBlades = new Set<number>();
   private skippedWind = false;
   private winterCuts = 0;
   private stopWind() {
     this.winterCuts = 0;
-    for (const spray of this.slides.values()) spray.release();
+    this.claimedBlades.clear();
+    for (const spray of this.slides.values()) spray?.release();
     this.slides.clear();
     for (const gust of this.gusts) gust.release();
     this.gusts.clear();
@@ -1408,7 +1410,7 @@ export class InkVfx implements VfxSystem {
       bus.on('bossEntrance', () => { this.stopWind(); this.skippedWind = false; }),
       bus.on('bossEntranceCue', e => {
         if (e.cue === 'skipped') { this.stopWind(); this.skippedWind = true; }
-        if (this.skippedWind || !this.scene) return;
+        if (this.skippedWind || !this.scene || this.camera?.userData.cinematic !== true) return;
         if ((e.cue === 'swipe' && (e.id === 'garden-samurai' || e.id === 'garden-ronin')) ||
             (e.cue === 'wave' && e.id === 'garden-sorceress')) {
           // Warm blade cuts low first, then Ash high as their slides cross.
@@ -3083,21 +3085,22 @@ export class InkVfx implements VfxSystem {
     const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
     this.previousTime = time;
     // Entrance holds the simulation clock; frame time still runs unless paused.
-    if (this.camera?.userData.cinematic === false) {
+    if (this.camera?.userData.cinematic !== true) {
       if (this.gusts.size || this.slides.size) this.stopWind();
     } else if (this.camera?.userData.cinematic && this.scene && !this.skippedWind) {
       for (const v of views) {
         const s = (v as Slider).winterEntranceS;
         if (s === undefined || s < 0 || s > .95) continue;
         let spray = this.slides.get(v.id);
+        if (spray === null) continue;
         if (!spray) this.slides.set(v.id, spray = EntranceWind.start(this.scene, { id: 'slide', pos: v.pos }, this.warmWind?.pool));
         spray.slide(v,s);
       }
-      for (const [id,spray] of this.slides) if (!spray.advance(dt)) {
-        spray.release(); this.slides.delete(id);
+      for (const [id,spray] of this.slides) if (spray && !spray.advance(dt)) {
+        spray.release(); this.slides.set(id, null);
       }
     }
-    for (const gust of this.gusts) if (!gust.advance(dt,views)) {
+    for (const gust of this.gusts) if (!gust.advance(dt, views, this.claimedBlades)) {
       gust.release(); this.gusts.delete(gust);
     }
     // Stamped with the end of its step (the event clock); measured against the committed sim time of this render (the
