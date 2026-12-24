@@ -16,6 +16,19 @@ import { palaceLift } from '../world/journey/palace/graph';
 import type { BossEntrance, BossEntranceSpec } from './bossEntrance';
 
 export const GARDEN_OPENING_ID = 'garden-shogun-opening';
+export const GARDEN_SPRING_GATE_ID = 'garden-spring-gate';
+
+/** Fallback Shot E values for a walk-through garden without a battle, used if `GARDEN_PLAN.opening.gate` is not yet on the base. */
+const DEFAULT_OPENING_GATE = {
+  group: 1 as const,
+  until: 2,
+  opens: 0.35,
+  camPos: [[96, 70.4, 878.4], [98.5, 70.4, 879.2]] as readonly (readonly [number, number, number])[],
+  lookAt: [[111.4, 70.6, 880]] as readonly (readonly [number, number, number])[],
+  fov: 50,
+};
+/** s the camera glides back behind the player after Shot E finishes looking at Spring's gate. */
+export const SPRING_GATE_RETURN_S = 0.5;
 
 /** Shot boundary timestamps in seconds (Garrison 1a0fbd7d). */
 export const OPENING_TIMES = {
@@ -34,10 +47,19 @@ export const OPENING_TIMES = {
 
 export type OpeningShot = NonNullable<BossEntranceSpec['shots']>[number];
 
+export interface OpeningGateShot {
+  group: 1 | 2 | 3 | 4;
+  until: number;
+  opens: number;
+  shot: OpeningShot;
+}
+
 /** The scene's places on the finished level. */
 export interface OpeningPlaces {
   trigger: Box3;
   shots: [OpeningShot, OpeningShot, OpeningShot, OpeningShot, OpeningShot];
+  /** Shot E for a walk-through garden without a battle: 2 s on Spring's gate, opening at `opens` s. */
+  gateShot: OpeningGateShot;
   /** Where the Shogun sits: on top of the seal's stone. */
   seal: Vec3;
   /** Where he appears again: the point Shot C2 looks at, on the garden's floor before the temple's gate. */
@@ -57,12 +79,38 @@ export function openingFromPlan(level: Level): OpeningPlaces {
     lookAt: s.lookAt.map(lifted),
     ...('fov' in s && s.fov !== undefined ? { fov: s.fov } : {}),
   }));
+  const rawGate = (opening as { gate?: typeof DEFAULT_OPENING_GATE }).gate ?? DEFAULT_OPENING_GATE;
+  const gateShot: OpeningGateShot = {
+    group: rawGate.group,
+    until: rawGate.until,
+    opens: rawGate.opens,
+    shot: {
+      until: rawGate.until,
+      camPos: rawGate.camPos.map(lifted),
+      lookAt: rawGate.lookAt.map(lifted),
+      ...(rawGate.fov !== undefined ? { fov: rawGate.fov } : {}),
+    },
+  };
   const before = c2.lookAt[0];
   return {
     trigger: box3(t.x0, ground - UNDER_FLOOR, t.z0, t.x1, ground + t.up, t.z1),
     shots: [a, b, c1, c2, d],
+    gateShot,
     seal: { x: seal.at[0], y: ground + seal.up, z: seal.at[1] },
     gate: { x: before.x, y: ground, z: before.z },
+  };
+}
+
+/** Shot E spec for a walk-through garden without a battle: hard cut to Spring's gate for `until` s, then glide back behind the player facing it. */
+export function springGateSpec(gateShot: OpeningGateShot): GameEvents['bossEntrance'] {
+  return {
+    id: GARDEN_SPRING_GATE_ID,
+    keeperId: 0,
+    camPos: gateShot.shot.camPos[0],
+    lookAt: gateShot.shot.lookAt[0],
+    duration: gateShot.until + SPRING_GATE_RETURN_S,
+    shots: [gateShot.shot],
+    skipFirst: true,
   };
 }
 
@@ -85,8 +133,8 @@ export interface OpeningConfig {
   /** Called once when the Shogun passes through the temple gate (t = 5.0 s, or immediately on skip / repeat).
    *  Today's `barredGateShut` event (`state: 'shutting' | 'shut'`) shuts the visual gate behind him while `BarredGates` keeps it shut until victory. */
   onGateShut?(): void;
-  /** Called once as Shot D ends (or immediately on skip, or directly on trigger after a death) to chain into Shot E (Spring's Berserker entrance). */
-  onStartSpring(): void;
+  /** Called once as Shot D ends (or immediately on skip, or directly on trigger after a death) to chain into Shot E (Spring's Berserker entrance, or the Spring gate shot when no battle is on the level). `skipped`: true when the player skipped Shots A–D. */
+  onStartSpring(skipped?: boolean): void;
 }
 
 export interface GardenOpening {
@@ -97,7 +145,7 @@ export interface GardenOpening {
   /** Advance cue callbacks (`onVanish`, `onAppear`, `onGateShut`) while the opening scene plays; call from `BossEntrance.onStep`. */
   step(elapsed: number): void;
   /** Finish cues (shut gate if not yet shut) and chain into Spring; call from `BossEntrance.onEnd` when `spec.id === GARDEN_OPENING_ID`. */
-  finish(): void;
+  finish(skipped?: boolean): void;
   /** Reset per-attempt trigger latch on player death or battle reset (keeps `seen` in `BossEntrance` so Shots A–D never replay). */
   resetAttempt(): void;
 }
@@ -169,11 +217,11 @@ export function createGardenOpening(entrance: BossEntrance, cfg: OpeningConfig):
         ensureShut();
       }
     },
-    finish() {
+    finish(skipped = false) {
       if (!active) return;
       active = false;
       ensureShut();
-      cfg.onStartSpring();
+      cfg.onStartSpring(skipped);
     },
     resetAttempt() {
       active = false;
