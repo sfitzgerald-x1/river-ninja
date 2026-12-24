@@ -41,7 +41,7 @@ const CLASS: ReadonlyMap<number, Class> = new Map<number, Class>([
   ...[3090, 3091, 3092, 3093, ...AUTUMN_IDS.reds, ...AUTUMN_IDS.second.reds.flat(), ...SIEGE_IDS.guards, ...SIEGE_IDS.reds, ...SIEGE_IDS.back.reds, ...SPRING_REDS.gate, ...SPRING_REDS.wall, ...SPRING_REDS.half, ...SPRING_REDS.fall.flat()].map((id): [number, Class] => [id, 'blade']),
   ...[...SIEGE_IDS.whites, ...SIEGE_IDS.back.whites].map((id): [number, Class] => [id, 'phantom']),
   ...[...SIEGE_IDS.bows, ...SIEGE_IDS.back.bows].map((id): [number, Class] => [id, 'archer']),
-  ...[3103, 3104, ...AUTUMN_IDS.whites, ...AUTUMN_IDS.second.whites, 3116, 3117].map((id): [number, Class] => [id, 'phantom']),
+  ...[3103, 3104, ...AUTUMN_IDS.whites, AUTUMN_IDS.next, ...AUTUMN_IDS.second.whites, 3116, 3117].map((id): [number, Class] => [id, 'phantom']),
   ...GROUPS.flatMap((g) => C[g].posted.map((id): [number, Class] => [id, 'archer'])),
 ]);
 export const classOfGroups = (id: number): Class | undefined => CLASS.get(id);
@@ -257,9 +257,9 @@ export function placeGardenGroups(level: Level): Battle {
         { ids: M.siege.bows, from: M.bowsFrom, when: engaged },
         { ids: [M.caster], when: engaged },
       ] } : {}),
-      ...(g === 1 ? {} : { mains: g === 2 ? M.mains : g === 3 ? [3084] : [...C[4].keepers], maxAlive: 16 }),
+      ...(g === 1 ? {} : { mains: g === 2 ? M.mains : g === 3 ? [3084] : [...C[4].keepers], maxAlive: g === 3 ? A.maxAlive : 16 }),
       // (AUTUMN: her fighters behind the wave, then the second wave through the same gate, once the pagoda's archers are down or a while after the first wave's last red. No refill: she is the only main, and her wisps come for the fallen. The whites each by himself: a group comes whole, and one white is up at a time)
-      ...(g === 3 ? { later: [...A.second.reds, ...A.second.whites.map((id) => [id])].map((ids) => ({ ids: [...ids], from: ['autumn-door'], when: { kind: 'fallenCount' as const, ids: [...C[3].posted], count: C[3].posted.length, orAll: { ids: [...A.reds], afterSec: A.second.afterSec } } })) } : {}),
+      ...(g === 3 ? { later: [{ ids: [A.next], from: ['autumn-door'], when: { kind: 'allFallen' as const, ids: [...A.whites] } }, ...[...A.second.reds, ...A.second.whites.map((id) => [id])].map((ids) => ({ ids: [...ids], from: ['autumn-door'], when: { kind: 'fallenCount' as const, ids: [...C[3].posted], count: C[3].posted.length, orAll: { ids: [...A.reds], afterSec: A.second.afterSec } } }))] } : {}),
       // (SPRING, the user's order: the walk first, then the Butcher, then the lieutenant; the Butcher's fall restores the crowd once. No keeper from the start: he stands in his niche, seen, not counted, until he is called)
       ...(g === 1 ? { mains: W.mains, maxAlive: W.maxAlive, refill: { ids: W.refill.members.map((m) => m.id), for: W.refill.for, to: W.refill.members.length, from: W.refill.from, batch: W.batch }, later: [
         { ids: [W.mains[0]], when: called }, { ids: [...SPRING_REDS.gate], from: ['spring-door'], when: called }, { ids: [...SPRING_REDS.wall], when: called },
