@@ -24,6 +24,7 @@ import { CAMPFIRE_GROUND_ON } from '../campfireGround';
 import { CAMPFIRE_ON } from './campfire';
 import { DEN_ON } from './den';
 import { DEN_FIGHT, DEN_FIGHT_ON } from './denFight';
+import { GRAVEYARD } from './mournersOn';
 import { HALL_FIRST_ON } from './palace/hallIsFirst';
 
 const T = 1_800_000;
@@ -36,7 +37,7 @@ const EDITIONS = MAP_EDITIONS.filter((e) => e.edition <= 6);
 const NEXT: MapEdition = EDITIONS[EDITIONS.length - 1];
 
 function build(): Level {
-  const on = [DEN_ON, EMPRESS_DEN_ON, DEN_FIGHT_ON], off = [HALL_FIRST_ON, CAMPFIRE_ON, CAMPFIRE_GROUND_ON]; // (both came later)
+  const on = [DEN_ON, EMPRESS_DEN_ON, DEN_FIGHT_ON], off = [HALL_FIRST_ON, CAMPFIRE_ON, CAMPFIRE_GROUND_ON, GRAVEYARD]; // (all came later)
   const wasOn = on.map((s) => s.on), wasOff = off.map((s) => s.on);
   for (const s of on) s.on = true;
   for (const s of off) s.on = false;
