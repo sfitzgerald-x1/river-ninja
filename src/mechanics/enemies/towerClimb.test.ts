@@ -11,7 +11,7 @@ import { FIXED_DT } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { buildJourney } from '../../world/ascent/journey';
-import { navFor } from './nav';
+import { navFor, PURSUIT } from './nav';
 import { at, flatLevel, setup, spawn } from './testkit';
 
 const TOP_ID = 103;
@@ -87,15 +87,21 @@ describe('multi-floor round tower climb (nav.ts + ninja.ts)', () => {
     const w = setup(spawns, TOP_CENTER, flatLevel(towerSolids()));
     w.run(0.05);
     for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+    const nav = navFor(w.sim.physics);
     const arrivals: number[] = [];
     const seen = new Set<number>();
     let maxStepMs = 0;
+    let maxQueriesStep = 0;
+    let maxRelaxedStep = 0;
     for (let k = 0; k < 60 * 25; k++) {
       w.player.health.invuln = 5;
+      const q0 = nav.queries, r0 = nav.relaxed;
       const t0 = performance.now();
       w.step();
       const dtMs = performance.now() - t0;
       if (dtMs > maxStepMs) maxStepMs = dtMs;
+      maxQueriesStep = Math.max(maxQueriesStep, nav.queries - q0);
+      maxRelaxedStep = Math.max(maxRelaxedStep, nav.relaxed - r0);
       const t = (k + 1) * FIXED_DT;
       for (const n of w.ninjas) {
         if (!seen.has(n.id) && n.pos.y >= 10.2) {
@@ -110,11 +116,12 @@ describe('multi-floor round tower climb (nav.ts + ninja.ts)', () => {
       if (cnt > maxIn2s) maxIn2s = cnt;
     }
     const dead = w.ninjas.filter((n) => !n.alive()).length;
-    console.log(`TOWER_12REDS: onTop=${arrivals.length}/12, dead=${dead}, maxIn2s=${maxIn2s}, maxStepMs=${maxStepMs.toFixed(2)}ms, arrivals=[${arrivals.map((v) => v.toFixed(1)).join(', ')}]`);
+    console.log(`TOWER_12REDS: onTop=${arrivals.length}/12, dead=${dead}, maxIn2s=${maxIn2s}, maxQueriesStep=${maxQueriesStep}, maxRelaxedStep=${maxRelaxedStep}, maxStepMs=${maxStepMs.toFixed(2)}ms, arrivals=[${arrivals.map((v) => v.toFixed(1)).join(', ')}]`);
     expect(dead, 'nobody falls to his death').toBe(0);
     expect(arrivals.length, 'at least 8 of 12 reach the top within 25 s').toBeGreaterThanOrEqual(8);
     expect(maxIn2s, 'at most 3 over the top rim inside any 2 s').toBeLessThanOrEqual(3);
-    expect(maxStepMs, `worst single step ${maxStepMs.toFixed(2)} ms < 12 ms`).toBeLessThan(12);
+    expect(maxQueriesStep, 'at most PURSUIT.queriesPerStep nav queries in any single step').toBeLessThanOrEqual(PURSUIT.queriesPerStep);
+    expect(maxRelaxedStep, 'nav relaxations in any single step stay within PURSUIT.routeWork').toBeLessThanOrEqual(PURSUIT.routeWork);
   }, 60_000);
 
   it('5 reds, player on top felling nobody: all 5 reach the top within 60 s (nobody left at a foot)', () => {
@@ -142,10 +149,10 @@ describe('multi-floor round tower climb (nav.ts + ninja.ts)', () => {
     expect(maxT, 'all 5 up within 60 s').toBeLessThan(60);
   }, 60_000);
 
-  it('seed 1 on main (default switches): exact list of non-slideTop cylinders with radius >= 2.5 m is empty (turns red when a new wide round platform appears)', () => {
+  it('seed 1 on main (default switches): exact list of non-slideTop non-trunk cylinders with radius >= 2.5 m (matching nav.ts) is empty', () => {
     const L = buildJourney(1);
     const wide = L.solids
-      .filter((s) => s.shape === 'cylinder' && !s.slideTop && s.tag !== 'trunk' && s.tag !== 'ward' && Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2 >= 2.5)
+      .filter((s) => s.shape === 'cylinder' && !s.slideTop && s.tag !== 'trunk' && Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2 >= 2.5)
       .map((s) => `#${s.id} ${s.tag} r=${(Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2).toFixed(2)} at (${((s.box.min.x + s.box.max.x) / 2).toFixed(1)}, ${s.box.max.y.toFixed(1)}, ${((s.box.min.z + s.box.max.z) / 2).toFixed(1)})`);
     expect(wide).toEqual([]);
   }, 60_000);
