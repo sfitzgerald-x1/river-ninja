@@ -32,7 +32,7 @@ function cardinal(yaw:number) {
 
 /** Keep the bounds fixed in the hinged panel's local frame. A world AABB
  * would fade the empty corners of the sweep as well as the actual door. */
-class PanelSight extends Occluder {
+export class PanelSight extends Occluder {
   private readonly eye=new T.Vector3();
   private readonly delta=new T.Vector3();
 

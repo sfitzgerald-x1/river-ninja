@@ -50,6 +50,7 @@ import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost, matchingPost, portalPosts } from './portal';
 import { treeSight } from './foliageFade';
 import { SwingGate } from './gate';
+import { GardenCues } from './gardenCues';
 import { SealedRooms } from './sealedRoom';
 import { CourtBars } from './palaceGates';
 import { VillageGates } from './villageGates';
@@ -109,6 +110,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private stables: T.Mesh[] = [];
   private tracks?: SnowTracks;
   private seasons?: GardenSeasons;
+  private gardenCues?: GardenCues;
   private gardenTrees?: (eye:T.Vector3)=>void;
   private snowBanks?: ReturnType<typeof snowBanks>;
   private hearth?: ReturnType<typeof campfires>;
@@ -404,6 +406,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const patio=this.patio=forecourt(level,events,eventTime);
     const arches=cobbleBridges(walls,level.rivers);
     for(const span of arches.spans) batch(span.anchor.box.min,f=>f.litter(span.draw(),true));
+    const gardenDoors:Solid[]=[];
     let garden=false,curb=false;
     const rampart = kingWall(walls, terrain);
     if (rampart) this.root.add(rampart.mesh);
@@ -424,6 +427,7 @@ export class InkWorldRenderer implements WorldRenderer {
       // (the run on the gate tops: these pieces lie inside the drawn beams and only carry the player)
       if(s.tag==='torii-top' || (memorial && isMemorial(s))) continue;
       if(summerFork?.parts.has(s)) continue;
+      if(s.tag==='berserker-gate') { gardenDoors.push(s); continue; }
       if(s.tag?.startsWith('garden-tree-')) { garden=true; continue; }
       if(s.tag==='garden-set-rock') {
         if(!curb) batch(s.box.min,f=>f.litter(gravelCurb(terrain),true));
@@ -561,7 +565,11 @@ export class InkWorldRenderer implements WorldRenderer {
     if(formMaterial) {
       bindGarden(formMaterial,seasons);
       forms.hallEaves = hallFloor;
-      if(walls.some(s=>s.tag==='pagoda-stair')) forms.dressTempleCourt(walls,dressGarden(level,wash,formMaterial));
+      if(walls.some(s=>s.tag==='pagoda-stair')) {
+        forms.dressTempleCourt(walls,dressGarden(level,wash,formMaterial));
+        const cues=this.gardenCues=new GardenCues(formMaterial.uniforms.pagodaLight);
+        for(const door of gardenDoors) this.root.add(cues.addLeaf(door,forms,formMaterial,this.sight));
+      }
       if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
       formMaterial.defines.INK_SIGHT=1;
       formMaterial.uniforms.sightPass=this.sight.pass;
@@ -811,6 +819,9 @@ export class InkWorldRenderer implements WorldRenderer {
     if (gate) gate.closed = closed;
   }
 
+  setBerserkerGateOpen(open:boolean) { this.gardenCues?.setGateOpen(open); }
+  setPagodaLit(lit:boolean) { this.gardenCues?.setLit(lit); }
+
   setBattles(list:readonly BattleView[]) {
     this.wells?.setBattles(list);
     this.memorial?.setBattles(list);
@@ -821,6 +832,7 @@ export class InkWorldRenderer implements WorldRenderer {
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[], projectiles?: readonly ProjectileView[]) {
     this.tracks?.update(camera.position,time,dt,actors);
     this.bars?.update(time);
+    this.gardenCues?.update(time);
     if(this.finds?.any) this.finds.update(camera,time);
     this.patio?.update(time);
     this.rites?.update(dt);
@@ -899,6 +911,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(this.seasons) resources.add(this.seasons.texture);
     this.seasons=undefined;
     this.gardenTrees=undefined;
+    this.gardenCues=undefined;
     // The original owns the inkMap lease even if only its clones were drawn.
     if (this.formMaterial) resources.add(this.formMaterial);
     this.formMaterial = null;
