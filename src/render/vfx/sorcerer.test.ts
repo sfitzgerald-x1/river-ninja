@@ -2,7 +2,12 @@ import * as T from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CharacterView, FireZoneView, GameEvents, ProjectileView } from '../../core/contract';
 import { EventBus } from '../../core/events';
-import { v3 } from '../../core/math';
+import { box3, v3 } from '../../core/math';
+import type { Level } from '../../core/contract';
+import { PhysicsWorld } from '../../core/physics';
+import { terrainFromFn } from '../../core/terrain';
+import { buildJourney } from '../../world/ascent/journey';
+import { RainMarks } from './rainMarks';
 import { InkVfx } from './index';
 import { ROUND, Stamp } from './ink';
 import { FLAMES, flameOf, handFlame, isTumbling, palmOf } from './sorcerer';
@@ -37,6 +42,85 @@ type At = { x: number; y: number; z: number };
 /** The places of a bolt's mark as its thrower sends them (contract.ts, `places`): a grid of 0.2 m over the disc at `a` and the strip from `b`, 5 cm within its edge; `on`: what he stands on there, NaN where it does not harm him. */
 const placesOf = (a: At, b: At | undefined, r: number, half: number, on: (x: number, z: number) => number) => { r -= 0.05; half -= 0.05; const out: number[] = [], long = b ? Math.hypot(a.x - b.x, a.z - b.z) : 0, ux = b ? (a.x - b.x) / long : 0, uz = b ? (a.z - b.z) / long : 1, side = Math.max(r, b ? half : 0); for (let u = -r; u <= long + 1e-6; u += 0.2) for (let v = -side; v <= side + 1e-6; v += 0.2) if (u * u + v * v <= r * r || (b && u >= 0 && Math.abs(v) <= half + 1e-6)) { const x = a.x - ux * u - uz * v, z = a.z - uz * u + ux * v, y = on(x, z); if (!Number.isNaN(y)) out.push(x, y, z); } return out; };
 const ring = (ownerId: number, x: number, z = -6) => ({ ownerId, kind: 'fireRing', a: v3(x, 0, z), radius: 2.2, halfWidth: 0.7, duration: 1.7, dangerStart: 1.2, tellId: 1, litEvent: true, hurtHeight: 0.6 }) as GameEvents['groundTell'];
+describe('gallery fire', () => {
+  function gallery(y: number, edge = 6) {
+    const fx = rig(), terrain = terrainFromFn(-16, -16, 1, 33, 33, () => 0);
+    const solids = [{ box: box3(-6, y-.3, -12, edge, y, 0) },
+      { box: box3(-.45, y, -4.65, .45, y+4, -3.5) },
+      { box: box3(-2.7, y, -7, -.7, y+1, -5), shape: 'cylinder' }];
+    const physics = new PhysicsWorld({ terrain, solids, zones: [], rivers: [] } as unknown as Level);
+    fx.vfx.setPhysics(physics);
+    fx.vfx.setGroundSampler((x, z, h) => ({ y: physics.groundHeight(x, z, h+.5).y, normal: v3(0, 1, 0) }));
+    const a = v3(0, y, -6), caster = him({ pos: v3(4, y+1, -6) });
+    const valid = ({x,z}: {x:number;z:number}) => x < edge && !(Math.abs(x) < .45 && z > -4.65 && z < -3.5) && Math.hypot(x+1.7,z+6) >= 1;
+    fx.frame([caster]);
+    return { ...fx, a, caster, valid };
+  }
+  it.each([[26,6], [3,6], [26,.55]])('ring warning and lit feet on a %i m deck ending at x=%s, excluding the post and well', (y,edge) => {
+    const {bus,frame,small,low,a,caster,valid} = gallery(y,edge);
+    // The lip case replays Fire(5).warnRing(ctx, a, 1.7) at t=1/60 on this exact
+    // 26 m fixture, deckY=26, spells.ts 5894e4612. Keep mechanics out of the renderer.
+    const lip = 0.07692307692307693;
+    bus.emit('groundTell', edge === .55 ? {
+      ownerId: 5, kind: 'fireRing', a, radius: 2, halfWidth: .7, duration: 2.2, dangerStart: 1.7,
+      hurtHeight: .6, startTime: 1/60, tellId: 1, litEvent: true,
+      reach: [...Array(10).fill(lip), 1.3976228435536118, 1.3616490967832058, 1.3499999999999996,
+        1.3616490967832058, 1.3976228435536118, ...Array(24).fill(2), ...Array(9).fill(lip)],
+    } : { ...ring(5,0), a, reach: Array(96).fill(2.2) });
+    frame([caster]);
+    const places = small(FLAMES.ochre.heart,0,-6,3,y+1);
+    expect(places.length).toBeGreaterThan(6);
+    expect(places.every(p => valid(p) && p.y > y)).toBe(true);
+    bus.emit('groundTellLit', { ownerId:5, tellId:1 }); frame([caster]); frame([caster]);
+    expect(low().n).toBeGreaterThan(6); expect(low().at.every(valid)).toBe(true);
+  });
+  it.each([3,26])('cage spans never bridge a drop or solid on a %i m deck', y => {
+    const {bus,frame,scene,a,caster,valid,low} = gallery(y,.55);
+    bus.emit('groundTell', { ...ring(5,0), a, kind:'fireCage', radius:2, halfWidth:.3, hurtHeight:2.8 });
+    frame([caster]);
+    expect(low().n).toBe(0);
+    const g = (scene.getObjectByName('Fire cage') as T.Mesh).geometry, p = g.getAttribute('position');
+    expect(g.drawRange.count).toBeGreaterThan(12); expect(g.drawRange.count).toBeLessThan(g.index!.count);
+    for (let i=0; i<g.drawRange.count; i++) {
+      const j=g.index!.getX(i); expect(p.getY(j)).toBeCloseTo(y); expect(valid({x:p.getX(j),z:p.getZ(j)})).toBe(true);
+    }
+  });
+  it('keeps the original rain tiles on both sides of the seed 1 bridge lip', () => {
+    const physics = new PhysicsWorld(buildJourney(1));
+    const {vfx,frame,scene} = rig(), a = v3(16.6, 6.02, -146.5); // 10 cm inside the first bridge
+    expect(physics.groundHeight(a.x, a.z, a.y+.5).solid?.tag).toBe('bridge');
+    const sample = (x: number, z: number, h: number) => {
+      const g = physics.groundHeight(x, z, h+.5);
+      return { y:g.y, normal:g.solid ? v3(0,1,0) : physics.terrain.normal(x,z) };
+    };
+    const caster = him({pos:a, rainMarks:[{...a, radius:1.2, left:.5, of:1}]});
+    vfx.setPhysics(physics); vfx.setGroundSampler(sample); frame([caster]);
+    const original = new RainMarks(new T.Scene());
+    original.update([caster], sample); // main's ground sampler, without deck selection
+    const tiles = scene.getObjectByName('Rain embers') as T.Mesh<T.InstancedBufferGeometry>;
+    expect(tiles.visible).toBe(true);
+    expect(tiles.geometry.instanceCount).toBe(169);
+    for (const name of ['foot','corners','tileData','heat'])
+      expect(tiles.geometry.getAttribute(name).array).toEqual(original.mesh.geometry.getAttribute(name).array);
+    expect(scene.getObjectByName('Deck rain discs')).toBeUndefined();
+    original.dispose();
+  }, 120000);
+  it('clips gallery rain at the lip, post and well', () => {
+    const y = 26, {frame,scene,a,caster} = gallery(y,.55);
+    caster.rainMarks = [{...a, radius:2, left:1, of:2}]; frame([caster]);
+    const discs = scene.getObjectByName('Deck rain discs') as T.Mesh<T.InstancedBufferGeometry, T.ShaderMaterial>;
+    const feet = discs.geometry.getAttribute('foot');
+    expect(discs.geometry.instanceCount).toBe(1);
+    expect(feet.getY(0)).toBeCloseTo(y + .025); expect(feet.getW(0)).toBe(2);
+    const bounds = discs.material.uniforms.bounds.value.image.data as Float32Array;
+    const shapes = Array.from({ length: discs.geometry.getAttribute('state').getY(0) }, (_, i) => bounds.slice(i*4,i*4+4));
+    expect(shapes.some(([x,,w,h]) => h>0 && Math.abs(x+w-.55)<.001)).toBe(true); // lip
+    expect(shapes.some(([,z,w,h]) => h<0 && w>0 && z>-5)).toBe(true); // post
+    expect(shapes.some(([,z,w,h]) => h<0 && w===-1 && z===-6)).toBe(true); // round well
+    expect(scene.getObjectByName('Rain embers')!.visible).toBe(false);
+    caster.rainMarks = []; frame([caster]); expect(discs.visible).toBe(false);
+  });
+});
 const CRIMSON = new T.Color('#a3241a'), LINE_RED = new T.Color('#e3310b'), HER_GOLD = new T.Color('#ffbd42');
 const WARM = ['#ff6721', '#ffbd42', '#ffce59', '#ff8121', '#d21e0a', '#e3310b'].map(c => new T.Color(c));
 const SCARLET = new T.Color('#d21e0a'), HER_ORANGE = new T.Color('#ff6721');
