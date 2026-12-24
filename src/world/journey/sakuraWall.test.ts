@@ -21,7 +21,7 @@ describe("the King's wall", () => {
   it.each(SEEDS)('seed %i: closed from the hillside to the cliff, to its full height', (seed) => {
     const level = build(seed), physics = new PhysicsWorld(level);
     const stone = [...level.solids.filter((s) => s.tag === 'king-wall' || s.tag?.startsWith('sakura-toll') || s.tag?.startsWith('sakura-water')).map((s) => s.box), ...level.barredGates!.flatMap((g) => g.bar)];
-    const line = [[W.runs[0].run[0], -169.5], [37.5, -169.5], [37.5, -158], [32, -158], [32, -104], [28, -104], [28, -84], [24, -84], [24, -58]], open: string[] = [];
+    const line = [[W.runs[0].run[0], -178.75], [24.75, -178.75], [24.75, -169.5], [37.5, -169.5], [37.5, -158], [32, -158], [32, -104], [28, -104], [28, -84], [24, -84], [24, -58]], open: string[] = [];
     /** how high it has to stand here: the top of the run this place lies on (where two meet, the lower); over the two gates, the piece above them */
     const own = (x: number, z: number) => {
       const at = W.runs.filter(({ run: [a, b, c, d] }) => x >= Math.min(a, c) - 0.01 && x <= Math.max(a, c) + 0.01 && z >= Math.min(b, d) - 0.01 && z <= Math.max(b, d) + 0.01);
