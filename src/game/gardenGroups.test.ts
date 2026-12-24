@@ -206,7 +206,16 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     p.step();
     expect([p.heals, player.hp()]).toEqual([[KEEPER_HEAL_PIPS], 1 + KEEPER_HEAL_PIPS]);
     const RETURNS = [3132, 3141, 3142];
-    p.until(() => RETURNS.every((id) => p.came.some((s) => s.id === id)), 20, 'whoever fell comes back');
+    // (never more than 16 up, and nine of the swell, the lieutenant and whoever of the first crowd had not come yet among them: they fill the floor first. Who comes back waits behind the door until there is room for him)
+    const BANDITS = [3094, 3095, 3096, 3097, 3122, 3123, 3124], BOWS = [3089, 3125, 3126, 3127, 3128, 3129, 3130, 3131], EVERY = [LIEUTENANT, ...BANDITS, ...BOWS, 3088, ...ARMS, ...stage.returns[1]!.map((c) => c.id)];
+    let most = 0, swell = 0;
+    const count = () => { most = Math.max(most, p.living(EVERY).length); swell = Math.max(swell, p.living([LIEUTENANT, ...BANDITS, ...ARMS, 3141, 3142]).length); };
+    p.until(() => { count(); return p.living(BANDITS).length === BANDITS.length; }, 30, 'the first crowd is out');
+    console.log(`REFILL first out: ${p.living(EVERY).length} up, back so far ${p.came.filter((s) => s.id >= 3132 && s.id <= 3149).map((s) => s.id)}`);
+    p.fell([3094, 3095, 3096, 3125, 3126]);
+    p.until(() => { count(); return RETURNS.every((id) => p.came.some((s) => s.id === id)); }, 20, 'whoever fell comes back once there is room');
+    console.log(`REFILL most up ${most}, of the swell ${swell}; back ${p.came.filter((s) => s.id >= 3132 && s.id <= 3149).map((s) => s.id)}`);
+    expect([most <= 16, swell <= 9]).toEqual([true, true]);
     expect(p.came.filter((s) => s.id >= 3132 && s.id <= 3149).every((s) => s.fodder === true)).toBe(true);
     for (const id of RETURNS) expect(p.came.filter((s) => s.id === id).length, `${id} once`).toBe(1);
     expect(p.told, 'the door gives its sign').toContainEqual([1, 'waiting']);
