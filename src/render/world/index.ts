@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { GHOST_LAYER, Sight } from '../ink/sight';
+import { chaseSight, GHOST_LAYER, Sight } from '../ink/sight';
 import { LooseCover } from './looseCover';
 import { gorgeBanks, withNib } from '../ink/nib';
 import { reedBeds, riverMouths } from './confluence';
@@ -934,7 +934,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.patio?.update(time);
     this.rites?.update(dt);
     this.papers?.update(dt);
-    this.memorial?.update(time,camera.userData.overview ? [] : actors??[]);
+    this.memorial?.update(time,chaseSight(camera) ? actors??[] : []);
     this.mistBed?.update(camera.position,time,actors);
     for (const gate of this.gates.values()) gate.update(time);
     this.sky?.position.copy(camera.position);
@@ -960,7 +960,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // After the gates and Sight: a panel that turns see-through on this frame shows the valley on this frame.
     this.sealed?.update(camera);
     this.gardenView?.update(camera, this.sealed?.inside);
-    if(camera.userData.overview) this.loose.reset();
+    if(!chaseSight(camera)) this.loose.reset();
     else this.loose.update(camera.position,actors,dt,this.root.parent?.userData.hiddenMark);
     if (this.sun) {
       // Snap the shadow volume in light space so static edges do not swim while running.
