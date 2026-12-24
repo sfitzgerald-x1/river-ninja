@@ -42,8 +42,8 @@ export const classOfGroups = (id: number): Class | undefined => CLASS.get(id);
 
 /** One who comes in, his feet: he stands at `from` first and goes to `to`, over the points `by` (round a wall's corner). `leap`: he jumps down instead. `after`: s after his door has opened. */
 export interface GardenCome { id: number; class: Class; from: Vec3; by?: Vec3[]; to: Vec3; yaw: number; after: number; leap?: true }
-/** A season's door: `tag` its two shut leaves, `leaves` their boxes; `inside` and `out`: the middle of the ground behind it and before it, `yaw` the way out */
-export interface GardenDoor { tag: string; leaves: Box3[]; inside: Vec3; out: Vec3; yaw: number }
+/** A season's door: `tag` its two shut leaves, `leaves` their boxes; `opens`: s from the start until its way is free, for so long they stay solid, and `after` counts from then; `inside` and `out`: the middle of the ground behind it and before it, `yaw` the way out */
+export interface GardenDoor { tag: string; leaves: Box3[]; opens: number; inside: Vec3; out: Vec3; yaw: number }
 /** Everything the game needs to bring them in, on the finished level. */
 export interface GardenGroups {
   groupId: number;
@@ -106,11 +106,14 @@ export function groupStage(level: Level): GardenGroups | null {
   const doors = {} as Record<GardenGroup, GardenDoor>;
   for (const d of doorPlaces()) {
     const ahead = (m: number): P2 => (d.into === '+z' ? [d.mid, d.face + m] : [d.face + (d.into === '+x' ? m : -m), d.mid]);
-    doors[d.group] = { tag: doorTag(d.group), leaves: leavesOf(d.group), inside: at(ahead(-2.2)), out: at(ahead(4)), yaw: d.into === '+z' ? NORTH : d.into === '+x' ? EAST : WEST };
+    doors[d.group] = { tag: doorTag(d.group), leaves: leavesOf(d.group), opens: P.doors.opens[d.group], inside: at([(d.inside.x0 + d.inside.x1) / 2, (d.inside.z0 + d.inside.z1) / 2]), out: at(ahead(4)), yaw: d.into === '+z' ? NORTH : d.into === '+x' ? EAST : WEST };
   }
   for (const g of GROUPS) if (doors[g].leaves.length !== 2) throw new Error(`the garden's groups: door ${g} has ${doors[g].leaves.length} leaves, not 2`);
   /** beside the middle line of a door by `u` m, `m` m before its face (inside: negative) */
   const by = (g: 2 | 3 | 4, u: number, m: number): Vec3 => { const d = doorPlaces().find((q) => q.group === g)!; return at(d.into === '+z' ? [d.mid + u, d.face + m] : [d.face + m, d.mid + u]); };
+
+  /** in the room behind a door's shut leaves, `m` m behind their front */
+  const behind = (g: 2 | 3 | 4, u: number, m: number): Vec3 => { const d = doorPlaces().find((q) => q.group === g)!; return at(d.into === '+z' ? [d.mid + u, d.leaf - m] : [d.leaf - m, d.mid + u]); };
 
   const files: readonly [number, number, number, number][] = [[1.6, -1.6, 5.4, -1.9], [1.6, 1.6, 5.4, 1.9], [3.4, -1.6, 3.4, -1.9], [3.4, 1.6, 3.4, 1.9]];
   // SPRING's ARCHERS run out along the two lower arms of the walk to its near end, within bowshot of the seal: their first draw is the fight's first warning (the Mechanics Lead)
@@ -135,7 +138,7 @@ export function groupStage(level: Level): GardenGroups | null {
     entrances: {
       // (from his door's roof, 5 m up, down before it)
       1: [come(3081, at([G.x + 0.75, G.z], G.walk.top), at([G.x - 8, G.z]), WEST)],
-      2: [come(3110, by(2, 0, -2.2), by(2, 0, 5.5), NORTH)],
+      2: [come(3110, behind(2, 0, 1.7), by(2, 0, 5.5), NORTH)],
       3: [come(3084, at([HER[0], HER[2]], HER[1]), at(DUEL), EAST)],
       4: [come(3080, by(4, -1, -2), by(4, -1, 3), EAST), come(3115, by(4, 1.4, -3), by(4, 2.2, 1.6), EAST, 1.2)],
     },
@@ -146,11 +149,11 @@ export function groupStage(level: Level): GardenGroups | null {
         ...C[1].posted.map((id, i) => come(id, at(arms[i].from, mid), at(arms[i].to, mid), WEST, 0, { by: [at(arms[i].by, mid)] })),
       ],
       2: [
-        come(3090, by(2, -1.7, -3), by(2, -2.6, 3.4), NORTH, 0.8), come(3091, by(2, 1.7, -3), by(2, 2.6, 3.4), NORTH, 0.8),
+        come(3090, behind(2, -1.7, 2.7), by(2, -2.6, 3.4), NORTH, 0.8), come(3091, behind(2, 1.7, 2.7), by(2, 2.6, 3.4), NORTH, 0.8),
         ...C[2].posted.map((id, i) => come(id, tower[i].from, tower[i].to, WEST, 0.4 + i * 0.3, { by: tower[i].by })),
       ],
       3: [
-        come(3106, by(3, -1.2, -3), by(3, -1.8, 4), NORTH, 0.6), come(3108, by(3, 1.2, -3), by(3, 2, 4), NORTH, 0.6),
+        come(3106, behind(3, -1.2, 1.6), by(3, -1.8, 4), NORTH, 0.6), come(3108, behind(3, 1.2, 1.6), by(3, 2, 4), NORTH, 0.6),
         // (whoever has the farthest way goes first)
         ...C[3].posted.map((id, i) => { const [to, round] = stands[i]; return come(id, high(ax + 4.2, doorZ), high(...to), EAST, i * 0.7, { by: round ? [out, corner] : [out] }); }),
       ],
