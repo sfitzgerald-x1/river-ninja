@@ -126,6 +126,7 @@ export class BerserkerActor implements EnemyActor {
   readonly id: number;
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
+  private readonly gardenLeader: EnemySpawn['gardenLeader'];
   readonly groupId: number;
   readonly bodyWeight = B.bodyWeight;
   /** Shared isMajorEnemy: never assassinated. */
@@ -289,6 +290,7 @@ export class BerserkerActor implements EnemyActor {
     this.respect = new BerserkRespect(this.health.max, 'berserker');
     this.id = spawn.id;
     this.groupId = spawn.groupId;
+    this.gardenLeader = spawn.gardenLeader;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
@@ -2549,6 +2551,7 @@ export class BerserkerActor implements EnemyActor {
       id: this.id,
       kind: 'ninja',
       ninjaClass: 'berserker',
+      gardenLeader: this.gardenLeader,
       pos: { ...this.pos },
       vel: { ...this.vel },
       yaw: this.yaw,
