@@ -47,7 +47,8 @@ const SHOTS: Readonly<Record<Season, Shot>> = {
  *  Heights as built, the niche's floor at `floor`. */
 type Point = readonly [number, number, number];
 const SPRING_OPENING: { id: string; duration: number; floor: number; shots: readonly { until: number; camPos: readonly Point[]; lookAt: readonly Point[]; fov: number }[] } = {
-  id: 'garden-spring-opening', duration: 3.5, floor: 73,
+  // Hard cut back behind the player at 3.0 s (duration === last shot's until) so the return never clips through the cherry walk's planks (Garrison 3b15abca).
+  id: 'garden-spring-opening', duration: 3, floor: 73,
   shots: [
     { until: 1.5, camPos: [[96, 70.4, 878.4], [98.5, 70.4, 879.2]], lookAt: [[111.4, 70.6, 880]], fov: 50 },
     { until: 3, camPos: [[84, 76.5, 880.5], [104, 75, 880]], lookAt: [[112.6, 74.3, 880]], fov: 46 },

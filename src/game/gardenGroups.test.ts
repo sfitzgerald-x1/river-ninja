@@ -236,7 +236,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     p.until(() => garden.entrance.active, 0.5, 'the opening begins');
     expect([p.told, p.leaves(1), garden.gateOpen]).toEqual([[[1, true]], 0, true]);
     for (const g of [2, 3, 4] as const) expect(p.leaves(g), `door ${g} stays shut`).toBe(p.setup.doorSolids[g].length);
-    expect(garden.entrance.current).toMatchObject({ id: OPENING, keeperId: BERSERKER, duration: 3.5 });
+    expect(garden.entrance.current).toMatchObject({ id: OPENING, keeperId: BERSERKER, duration: 3 });
     expect(garden.entrance.current!.shots!.map((s) => s.until)).toEqual([1.5, 3]);
     expect(p.living(C[1].posted), 'nine archers').toEqual([...C[1].posted]);
     for (const c of stage.arrivals[1].filter((a) => C[1].posted.some((id) => id === a.id) || WALK.includes(a.id))) expect(off(p.enemy(c.id)!.pos, c.to), `${c.id} at the post`).toBeLessThan(0.05);
