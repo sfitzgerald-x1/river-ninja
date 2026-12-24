@@ -292,6 +292,7 @@ let stepDt = FIXED_DT;
 const world = components.createWorldRenderer();
 if (gardenSetup) level.solids.push(...gardenSetup.gateSolids); // (the world draws the garden's gate from the level, so it is in it for this one call)
 world.init(level, stage.scene, stage.renderer, sim.events, () => sim.time + stepDt); // same event clock as chars / VFX
+if (/[?&]open=1\b/.test(location.search)) for (const g of [1, 2, 3, 4] as const) world.setGardenDoorOpen?.(g, true); // NEVER MERGE: a look behind the garden's four doors
 if (gardenSetup) {
   level.solids.splice(-gardenSetup.gateSolids.length);
   garden = createGardenBattle({
