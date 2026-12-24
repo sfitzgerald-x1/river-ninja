@@ -89,7 +89,9 @@ function world(from: Level, ids: (e: EnemySpawn) => boolean, at: Vec3, yaw: numb
   const wake = (id: number) => by(id).notice(sim.context(emptyInput(), FIXED_DT), { ...player.pos }, 'group');
   const kill = (id: number) => {
     const a = by(id);
-    a.receiveHit({ attackerId: player.id, kind: 'heavy', damage: 9999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...a.pos }, heavy: true }, sim.context(emptyInput(), FIXED_DT));
+    const prev = { ...player.pos };
+    Object.assign(player.pos, { x: a.pos.x, y: a.pos.y, z: a.pos.z - 2 });
+    try { a.receiveHit({ attackerId: player.id, kind: 'heavy', damage: 9999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...a.pos }, heavy: true }, sim.context(emptyInput(), FIXED_DT)); } finally { Object.assign(player.pos, prev); }
     expect(a.hp(), `enemy ${id}`).toBe(0);
   };
   return { l, sim, gates, player, foes, spawns, log, by, step, wake, kill };
@@ -891,7 +893,8 @@ describe('the saves', () => {
     r.step(120);
     const p = r.pose.pos;
     expect(r.last).not.toBeNull();
-    expect(r.last).toBe(PLAIN.retiredShrines!.find((q) => q.id === old.id)!.to);
+    // With fort 1 beaten (required to reach Leg 2's River shrine) and BOSS_EXITS_ON (#668), retired id 8 resolves to 91 ('The Bandit King's fall', bossExit 1), before the shut summer gate.
+    expect(r.last).toBe(PLAIN.checkpoints.find((c) => c.bossExit === 1)!.id);
     expect(p.x < SUMMER_TOWN.main.x || p.z < SUMMER_TOWN.main.z0, 'before the gate').toBe(true);
     expect(r.sim.physics.isFree(box3(p.x - 0.35, p.y + 0.1, p.z - 0.35, p.x + 0.35, p.y + 1.7, p.z + 0.35))).toBe(true);
     expect(r.gates.isOpen(GATE)).toBe(false);

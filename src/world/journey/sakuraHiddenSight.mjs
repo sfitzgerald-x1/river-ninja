@@ -7,8 +7,8 @@ const [out, port] = process.argv.slice(2);
 const server = await createServer({ server: { host: '127.0.0.1', port: +port, strictPort: true, hmr: false }, logLevel: 'error', optimizeDeps: { entries: ['game.html'] }, plugins: [{ name: 'sight', enforce: 'pre', transform(src, id) {
   if (id.includes('/src/world/')) return src.replace(/(export const (?:SAKURA_MAZE_ON|SAKURA_STEPS_ON|SAKURA_HIDDEN_ON|SAKURA_GROUND_ON|SAKURA_BLEND_ON) = \{ on: )false/g, '$1true');
   if (!id.split('?')[0].endsWith('/src/game/main.ts')) return;
-  const a = 'loop.start();', b = ".then(() => playerSpawn('start'));"; if (src.split(a).length !== 2 || src.split(b).length !== 2) throw Error('main.ts has changed');
-  return src.replace(a, 'window.game={stage,sim,level,cam,world,loop,player,chars};').replace(b, ".then(async()=>{await Promise.all([worldReady,charsReady]);playerSpawn('start');for(let f=0;f<125;f++) sim.step(undefined,1/60); spawnT=0;awaitingStart=false;window.bootDone=true;});");
+  const a = 'loop.start();', b = ".then(() => playerSpawn('start'))"; if (src.split(a).length !== 2 || src.split(b).length !== 2) throw Error('main.ts has changed');
+  return src.replace(a, 'window.game={stage,sim,level,cam,world,loop,player,chars};').replace(b, ".then(async()=>{await Promise.all([worldReady,charsReady]);playerSpawn('start');for(let f=0;f<125;f++) sim.step(undefined,1/60); spawnT=0;awaitingStart=false;window.bootDone=true;})");
 } }] });
 await server.listen(); const browser = await chromium.launch({ headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
 let bad = 0;

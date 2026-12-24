@@ -10,7 +10,7 @@ describe('chooseLevel', () => {
     expect(d.name).toBe(j.name);
     expect(d.spawns.player).toEqual(j.spawns.player);
     const shrines = d.checkpoints.filter((c) => c.shrine).map((c) => c.name);
-    const order = ['Hamlet shrine', 'Spur shrine', 'Gorge shrine'].map((n) => shrines.indexOf(n));
+    const order = ['Village gate shrine', 'Spur shrine', 'Gorge shrine'].map((n) => shrines.indexOf(n));
     expect(order.every((k) => k >= 0), `journey shrines: ${shrines.join(', ')}`).toBe(true);
     expect([...order].sort((x, y) => x - y)).toEqual(order);
     expect(shrines, 'taken out').not.toContain('Waystation shrine');

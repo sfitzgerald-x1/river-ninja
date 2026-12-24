@@ -434,27 +434,34 @@ describe('the net\'s third test: CONFINED (bouncing in place)', () => {
 });
 
 describe('(b′) a jump in a hang whose mantle is BLOCKED lets go, and that ledge is not re-grabbed until he lands / swims / moves 1 m', () => {
-  function bridgeHang(x: number, z: number, yaw: number) {
-    const sim = new Sim(journey1());
-    const p = createPlayer({ spawn: { x, y: 19, z }, yaw }) as P;
-    sim.add(p);
-    p.respawn({ x, y: sim.physics.groundHeight(x, z, 25).y, z }, sim.context(emptyInput(), FIXED_DT));
-    for (let k = 0; k < 30; k++) sim.step(emptyInput(), FIXED_DT);
+  // Built fixture (replaces the old footbridge #187 coordinates removed by #733): a ledge at y = 3.0 (face z = 10) with an
+  // overhanging lintel at y = 3.3..4.5 right in front of the face (z = 8.8..10.0). ledgeAhead finds free room on top (z = 10.75)
+  // so he grabs ledgeHang, while tryMantle's vertical rise in front of the face is blocked by the lintel.
+  function blockedHang(floorY = 0) {
+    const solids = [S(1, -3, 0, 10, 3, 3, 12), S(2, -3, 3.3, 8.8, 3, 4.5, 10)];
+    if (floorY > 0) solids.push(S(3, -3, 0, 7, 3, floorY, 10));
+    const r = rig({ x: 0, y: floorY, z: 9.3 }, { level: lv(solids) });
     let hung = false;
-    for (let k = 0; k < 120 && !hung; k++) { sim.step(inp({ yaw, down: ['forward', 'jump'] as Action[], pressed: k === 10 ? ['jump'] : [] }), FIXED_DT); hung = p.body.mode === 'ledgeHang'; }
-    return { sim, p, hung };
+    for (let k = 0; k < 80 && !hung; k++) {
+      r.step({ move: { x: 0, y: 0.3 }, down: ['jump'], pressed: k === 1 ? ['jump'] : [] });
+      hung = r.p.motor.mode === 'ledgeHang';
+    }
+    return { r, hung };
   }
-  it('the footbridge #187\'s east end (the fuzzer\'s hang): jump → drops into the pond and stays out, mashing included', () => {
-    const { sim, p, hung } = bridgeHang(-27.5, -50.8, -Math.PI / 2);
-    expect(hung, 'a hang on the footbridge\'s side').toBe(true);
-    const ledge = (p.body as unknown as { ledge: { solid: { id: number } } }).ledge.solid.id;
-    for (let k = 0; k < 12; k++) sim.step(inp({}), FIXED_DT); // (past ledgeHangMin)
-    sim.step(inp({ yaw: -Math.PI / 2, pressed: ['jump'] }), FIXED_DT);
-    expect(p.body.mode, `let go of #${ledge}`).not.toBe('ledgeHang');
+  it('a blocked hang over open ground (replaces #187 east end): jump → lets go and stays off, mashing included', () => {
+    const { r, hung } = blockedHang(0);
+    expect(hung, 'a hang on the blocked ledge').toBe(true);
+    const ledge = (r.p.body as unknown as { ledge: { solid: { id: number } } }).ledge.solid.id;
+    r.run(12, {}); // (past ledgeHangMin)
+    r.step({ pressed: ['jump'] });
+    expect(r.p.motor.mode, `let go of #${ledge}`).not.toBe('ledgeHang');
     let rehung = 0;
-    for (let k = 0; k < 240; k++) { sim.step(inp({ yaw: -Math.PI / 2, down: ['forward', 'jump'] as Action[], pressed: k % 12 === 0 ? ['jump'] : [] }), FIXED_DT); if (p.body.mode === 'ledgeHang' && (p.body as unknown as { ledge: { solid: { id: number } } }).ledge.solid.id === ledge) rehung++; }
-    expect(rehung, 'never back on that blocked ledge while in the air above the water').toBe(0);
-    expect(p.unstuckReturns).toBe(0);
+    for (let k = 0; k < 240; k++) {
+      r.step({ down: ['forward', 'jump'], pressed: k % 12 === 0 ? ['jump'] : [] });
+      if (r.p.motor.mode === 'ledgeHang' && (r.p.body as unknown as { ledge: { solid: { id: number } } }).ledge.solid.id === ledge) rehung++;
+    }
+    expect(rehung, 'never back on that blocked ledge while mashing').toBe(0);
+    expect(r.p.unstuckReturns).toBe(0);
   });
   it('a hang whose mantle is FREE: a jump mantles as today', () => {
     const r = rig({ x: 0, y: 0, z: 9.3 }, { level: lv([S(1, -3, 0, 10, 3, 3, 11)]) });
@@ -610,17 +617,22 @@ describe('the reviewer\'s two should-fixes (57d47714)', () => {
       expect(Math.hypot(pose.x - at.x, pose.z - at.z)).toBeGreaterThanOrEqual(1.0 - 1e-6);
     }
   });
-  it('the footbridge spot (−32.15, −55.51) with ground 0.38 m under the hang: W + jump mashed 4 s — one hang, one let-go, no re-grab', { timeout: LIVE_MS }, () => {
-    const sim = new Sim(journey1());
-    const yaw = Math.PI / 2, x0 = -32.15, z = -55.51;
-    const p = createPlayer({ spawn: { x: x0, y: sim.physics.groundHeight(x0, z, 40).y, z }, yaw }) as P;
-    sim.add(p);
-    for (let k = 0; k < 10; k++) sim.step(emptyInput(), FIXED_DT);
-    for (let k = 0; k < 120 && p.body.mode !== 'ledgeHang'; k++) sim.step(inp({ yaw, down: ['forward', 'jump'] as Action[], pressed: k === 0 || k === 14 ? ['jump'] : [] }), FIXED_DT);
-    expect(p.body.mode, 'a hang').toBe('ledgeHang');
-    for (let k = 0; k < 30; k++) sim.step(inp({ yaw }), FIXED_DT);
+  it('a blocked hang with ground 0.38 m under the hang (replaces #187 spot −32.15, −55.51): W + jump mashed 4 s — one hang, one let-go, no re-grab', () => {
+    const solids = [S(1, -3, 0, 10, 3, 3, 12), S(2, -3, 3.3, 8.8, 3, 4.5, 10), S(3, -3, 0, 7, 3, 0.92, 10)];
+    const r = rig({ x: 0, y: 0.92, z: 9.3 }, { level: lv(solids) });
+    for (let k = 0; k < 80 && r.p.motor.mode !== 'ledgeHang'; k++) {
+      r.step({ move: { x: 0, y: 0.3 }, down: ['jump'], pressed: k === 1 ? ['jump'] : [] });
+    }
+    expect(r.p.motor.mode, 'a hang').toBe('ledgeHang');
+    r.run(30, {});
     let hangs = 0, letGos = 0, last = 'ledgeHang';
-    for (let k = 0; k < 240; k++) { sim.step(inp({ yaw, down: ['forward'] as Action[], pressed: k % 10 === 0 ? ['jump'] : [] }), FIXED_DT); const m = p.body.mode as string; if (m === 'ledgeHang' && last !== 'ledgeHang') hangs++; if (m !== 'ledgeHang' && last === 'ledgeHang') letGos++; last = m; }
+    for (let k = 0; k < 240; k++) {
+      r.step({ down: ['forward'], pressed: k % 10 === 0 ? ['jump'] : [] });
+      const m = r.p.motor.mode as string;
+      if (m === 'ledgeHang' && last !== 'ledgeHang') hangs++;
+      if (m !== 'ledgeHang' && last === 'ledgeHang') letGos++;
+      last = m;
+    }
     expect(letGos, 'one let-go').toBe(1);
     expect(hangs, 'no re-grab').toBe(0);
   });
