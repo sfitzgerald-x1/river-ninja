@@ -430,6 +430,8 @@ export interface EnemySpawn {
    *  `fightAt` (no spell begins until she has arrived), fights there and never goes back up. Needs `fightAt`. Read by the Sorceress. Absent = only the blade
    *  brings her down; without `fightAt` she fights where she stands. */
   comesDownFor?: Box3[];
+  /** Sorceress dress and spells. Absent = she keeps her red. */
+  sorceressSeason?: 'autumn';
   /** For shoguns: the fort they guard. */
   fortId?: number;
   /** TEST BUILDS ONLY, never authored. The game sets it from `?bosshp=N`. For the two-stage Shogun it is the total
@@ -1491,6 +1493,8 @@ export interface CharacterView {
   boss?: BossId;
   /** Ninja class (archer / phantom look + animations); absent = 'blade'. */
   ninjaClass?: NinjaClass;
+  /** Sorceress dress and spells. Absent = she keeps her red. */
+  sorceressSeason?: 'autumn';
   /** Snow-forest phantom from an ambush spawn (the white, stronger assassin variant; user 2026-12-19); retained after
    *  springing, including phase and death. Absent = an ordinary actor. */
   snowAssassin?: boolean;
@@ -1733,6 +1737,8 @@ export interface ProjectileView {
    *  Absent = it is flying. */
   hangLeft?: number;
   nth?: number; // Sorceress light only: 1, 2 (leads the runner), or 3 within this cast, through hang and return
+  /** A light carries the colours of the Sorceress who cast it. */
+  sorceressSeason?: 'autumn';
   owner: Faction;
   pos: Vec3;
   vel: Vec3;

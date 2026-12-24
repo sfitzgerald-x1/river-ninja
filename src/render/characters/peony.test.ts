@@ -479,6 +479,31 @@ describe('Peony Fan renderer', () => {
       }
     }));
 
+  it('dyes only the selected Sorceress, with the same cloth, fan and ward in either season', () =>
+    staged(({ chars, view, wards, pose }) => {
+      // Cloth flutters on an ID-specific beat. Replay the same ID and clock from rest.
+      const red = pose(lights, 12);
+      const matrices = red.rig.matrices.map((m) => m.clone());
+      const drape = red.rig.peony!.cloth.offsets.map((p) => p.clone());
+      const mirror = wards.get(view.id)!.mirror.clone();
+      chars.sync([], FIXED_DT, 0);
+      const maple: CharacterView = { ...view, ...lights, sorceressSeason: 'autumn' };
+      const other = { ...view, id: view.id + 1 };
+      let time = 0;
+      for (let i = 0; i < 12; i++) chars.sync([maple, other], FIXED_DT, (time += FIXED_DT));
+      const actor = chars['actors'].get(maple.id)!;
+      const fill = actor['coats'][0];
+      expect(fill.uniforms.autumn.value).toBe(true);
+      expect(chars['actors'].get(other.id)!['coats'][0].uniforms.autumn.value).toBe(false);
+      expect(wards.get(maple.id)!.mirror).toEqual(mirror);
+      expect(actor.rig.peony!.cloth.offsets).toEqual(drape);
+      expect(actor.rig.matrices).toEqual(matrices);
+      // A reused ID must not inherit autumn. No material rebuild on a paused redraw.
+      chars.sync([view], 0, time);
+      expect(chars['actors'].get(view.id)!['coats'][0]).toBe(fill);
+      expect(fill.uniforms.autumn.value).toBe(false);
+    }));
+
   it('leaves her lights to VFX', () =>
     staged(({ scene, chars, pose }) => {
       pose();
