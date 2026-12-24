@@ -42,6 +42,8 @@ import { addActor, searchSpot, admitId, clearContact, duplicateFound, eligibleOw
 
 const K = BANDIT_KING;
 export const KING_R = K.radius;
+/** PROOF ONLY: the whole southern cure off and on; how often each part came into play, and the points of his way struck off more than 1 m above or below him. */
+export const KING_SOUTH = { on: true, here: 0, reached: 0, hung: 0, struck: 0, high: 0 };
 export const KING_H = K.height;
 const CHEST = 1.6;
 
@@ -1408,7 +1410,7 @@ export class BanditKing implements BossActor {
    *  step is refused then, also back onto what he hangs by (in the first centimetres his middle is still over the drop): he stood on the rubble steps north of his fort for
    *  up to 72 s, 1.87 m above the ground under him. */
   private hangs(ctx: SimContext): boolean {
-    if (!this.grounded) return false;
+    if (!this.grounded || !KING_SOUTH.on) return false;
     const g = ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
     return Number.isFinite(g) && this.pos.y - g > K.walkMaxDrop + 0.02;
   }
@@ -1422,6 +1424,7 @@ export class BanditKing implements BossActor {
   private treads(ctx: SimContext, from: Vec3, x: number, z: number, hangs: boolean): boolean {
     if (supportedAt(ctx.physics, from, x, z, KING_R, KING_H, K.walkMaxDrop)) return true;
     if (!hangs) return false;
+    KING_SOUTH.hung++;
     const y = this.restsAt(ctx, x, z, from.y);
     return Number.isFinite(y) && from.y - y <= K.walkMaxDrop + 0.02 && !hazardFor(ctx.physics, { x, y, z }, KING_R, KING_H);
   }
@@ -1485,7 +1488,7 @@ export class BanditKing implements BossActor {
     const way = same && l.way && ctx.time - l.at <= KING_AI.lookGood ? l.way : null;
     if (!l || !l.open) this.looks[ask] = { goal: { ...goal }, goalDy, avoid: avoidExcluded, open: true, way, at: way ? l!.at : -Infinity };
     if (ask === 'plan') this.planSteep = way !== null;
-    return way && (ask === 'plan' ? this.fromHere(ctx, way) : way.map((q) => ({ ...q })));
+    return way && (ask === 'plan' && KING_SOUTH.on ? this.fromHere(ctx, way) : way.map((q) => ({ ...q })));
   }
   /** A remembered way, taken up at the point he has REACHED on it. The second look takes about a second and finds the way from where he stood when he asked; from its beginning
    *  he walked back first, 4 to 6 m, until the next one came, and so to and fro (14 s of it at the edge of his court, a player standing south of his fort). The nearest of its points
@@ -1493,6 +1496,7 @@ export class BanditKing implements BossActor {
   private fromHere(ctx: SimContext, way: Vec3[]): Vec3[] {
     const near = way.map((q, i) => ({ i, d: distXZ(q, this.pos) })).sort((a, b) => a.d - b.d).slice(0, KING_AI.joinTries);
     const k = near.find(({ i }) => this.straightClear(ctx, way[i]))?.i ?? 0;
+    if (k > 0) KING_SOUTH.here++;
     return way.slice(k).map((q) => ({ ...q }));
   }
   /** The second look goes on, every step (a question in the background is answered over several). */
@@ -1541,6 +1545,8 @@ export class BanditKing implements BossActor {
     if (!path || !path.length) return null;
     // (none while he hangs by an edge: the point beside him is the step he has to get back onto)
     while (path.length > 1 && distXZ(this.pos, path[0]) < 1.2 && !this.hangs(ctx)) {
+      KING_SOUTH.struck++;
+      if (Math.abs(path[0].y - this.pos.y) > 1) KING_SOUTH.high++;
       // (the route points he passed, the last two: a stalled leg may lie between them — a point "passed" in plan from
       // below a riser he cannot climb)
       this.passed = [this.passed[1] ?? null, path.shift()!].filter((q): q is Vec3 => !!q).slice(-2);
@@ -1548,7 +1554,7 @@ export class BanditKing implements BossActor {
     // (…and all of them up to the one he was walking to, once he is there: only the first was ever ticked off, so a way whose beginning lay to one side of him kept him
     // standing ON the point he had reached until the next plan, up to a second)
     const on = this.wpTo ? path.indexOf(this.wpTo) : -1;
-    if (on > 0 && on < path.length - 1 && distXZ(this.pos, path[on]) <= KING_AI.wpReached) this.passed = [...this.passed, ...path.splice(0, on + 1)].slice(-2);
+    if (KING_SOUTH.on && on > 0 && on < path.length - 1 && distXZ(this.pos, path[on]) <= KING_AI.wpReached && ++KING_SOUTH.reached) this.passed = [...this.passed, ...path.splice(0, on + 1)].slice(-2);
     // the farthest route point within ~5 m that his body reaches in a STRAIGHT line (never a cut corner through a post)
     let k = 0;
     let acc = distXZ(this.pos, path[0]);
