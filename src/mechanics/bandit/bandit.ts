@@ -183,8 +183,6 @@ export const BANDIT_AI = {
 
 /** Its swing as the shared table defines it (attackPhase durations). */
 const SWING = BANDIT.swing;
-/** (the turn's rule for who may warn from behind the player's back is not on main yet) */
-type BehindTurn = { behindWarning?(id: number, now: number): number | null };
 
 type Action = 'none' | 'windup' | 'active' | 'recover' | 'hurt' | 'stagger' | 'down' | 'getUp' | 'standUp' | 'vault';
 
@@ -4097,7 +4095,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (this.silent(ctx)) return false;
     const turn = sq.turn; // (a battle's: it is instead of the bandits' own pairing)
     // one of the many behind the player's back warns longer (turn.ts behindWarning)
-    if (this.fodder && turn) telegraph = Math.max(telegraph, (turn as BehindTurn).behindWarning?.(this.id, ctx.time) ?? 0);
+    if (this.fodder && turn) telegraph = Math.max(telegraph, turn.behindWarning(this.id, ctx.time) ?? 0);
     const landAt = ctx.time + telegraph;
     if (ctx.time < this.rearmAt && !sq.melee.has(this.id)) return false;
     if (ctx.time < this.standUpUntil - 1e-9) return false; // S2: a flinch during the stand-up never shortens it

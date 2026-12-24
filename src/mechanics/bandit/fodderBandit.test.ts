@@ -5,7 +5,9 @@ import { emptyInput, scriptedInput } from '../../core/input';
 import { box3, distXZ } from '../../core/math';
 import { arena, flatLevel as battleLevel } from '../archer/testkit';
 import { squadFor } from '../enemies';
+import { Battles } from '../enemies/battle';
 import { deliverHit, makeHit } from '../shared/damage';
+import { TURN } from '../shared/turn';
 import { BANDIT, COMBAT } from '../shared/tuning';
 import { BanditActor } from './bandit';
 import { LIEUTENANT } from './lieutenant';
@@ -82,7 +84,7 @@ describe("one of the many: his warning from behind the player's back", () => {
     };
     step();
     const turn = squadFor(w.sim.physics, G).turn!;
-    (turn as unknown as { behindWarning(): number | null }).behindWarning = () => behind;
+    turn.behindWarning = () => behind;
     w.alertAll();
     const e = w.enemies.find((x) => x.id === ID) as BanditActor, tells = () => w.events('enemyTelegraph', (p) => p.enemyId === ID);
     for (let k = 0; k < 1200 && tells().length === 0; k++) step();
@@ -116,5 +118,56 @@ describe("one of the many: his warning from behind the player's back", () => {
     deliverHit(f.w.ctx(), f.e, makeHit(f.w.player, f.e, { kind: 'swipe', damage: 1, knockback: 0 }));
     f.step();
     expect(f.e.debug().action).toBe(then);
+  });
+  /** Two of the many held within reach of him, he on his spot and always whole; `yaw`: where he looks, through the game's kind of camera; the battle's own runner. */
+  const real = (extra: Partial<EnemySpawn>) => {
+    const G = 79, HE = at(0, 0, 11), spots = [-0.8, 0.8].map((x) => at(x, 0, 12.3));
+    const two = spots.map((pos, i): EnemySpawn => ({ id: ID + i, kind: 'ninja', class: 'bandit', pos, yaw: PI, groupId: G, ...extra }));
+    const level = { ...battleLevel(), battles: [{ groupId: G, gap: 0.4, ground: [box3(-14, 0, 0, 14, 0, 28)] }] };
+    level.spawns = { ...level.spawns, enemies: two };
+    const w = arena(two, HE, { level, player: 'stub' }), battle = new Battles(w.sim.level);
+    const he = w.player as unknown as { health: { hp: number; max: number; invuln: number } };
+    const run = (secs: number, yaw: number): void => {
+      const f = at(Math.sin(yaw), 0, Math.cos(yaw)), look = scriptedInput([], [], [], yaw);
+      Object.assign(look, { cameraPos: at(HE.x - f.x * 4, 2.6, HE.z - f.z * 4), aimDir: f, cameraPitch: 0, fovY: PI / 3, aspect: 16 / 9 });
+      for (let i = 0; i < Math.round(secs / FIXED_DT); i++) {
+        he.health.hp = he.health.max;
+        he.health.invuln = 0;
+        Object.assign(w.player.pos, HE);
+        w.enemies.forEach((e, k) => Object.assign(e.pos, spots[k]));
+        battle.step(w.sim.step(look, FIXED_DT));
+      }
+    };
+    run(FIXED_DT, 0);
+    w.alertAll();
+    const tells = (from: number) => w.events('enemyTelegraph').filter((e) => e.time > from + 1e-9).map((e) => ({ id: e.p.enemyId as number, s: e.p.duration as number, t: e.time }));
+    return { w, run, tells };
+  };
+  it("the battle's own rule: he turns his back on both: nothing for 3 s, then 0.8 s of warning and a blow that lands; when he looks again, the ordinary one", () => {
+    const f = real(many);
+    f.run(4, 0);
+    expect(f.tells(0).length, 'they do fight').toBeGreaterThan(0);
+    for (const q of f.tells(0)) expect(q.s).toBe(SWING.telegraph);
+    const turned = f.w.sim.time;
+    f.run(2.9, PI);
+    expect(f.tells(turned)).toEqual([]);
+    f.run(8, PI);
+    const behind = f.tells(turned);
+    expect(behind.length, 'they strike from behind him').toBeGreaterThan(0);
+    for (const q of behind) expect(q.s).toBe(TURN.behindWarningSec);
+    const blow = f.w.events('hit', (p) => p.targetId === f.w.player.id).find((e) => e.time > behind[0].t);
+    expect(blow, 'and the blow lands').toBeDefined();
+    expect(blow!.time - behind[0].t).toBeGreaterThanOrEqual(TURN.behindWarningSec - 1e-6);
+    const back = f.w.sim.time;
+    f.run(6, 0);
+    expect(f.tells(back + 2 * FIXED_DT).some((q) => q.s === SWING.telegraph)).toBe(true);
+  });
+  it("two without the mark: they warn behind his back as ever, 0.55 s", () => {
+    const f = real({});
+    f.run(4, 0);
+    const turned = f.w.sim.time;
+    f.run(2.9, PI);
+    expect(f.tells(turned).length).toBeGreaterThan(0);
+    for (const q of f.tells(turned)) expect(q.s).toBe(SWING.telegraph);
   });
 });
