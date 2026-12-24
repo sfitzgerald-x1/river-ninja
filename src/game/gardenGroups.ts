@@ -164,7 +164,7 @@ const BUTCHER_FLIGHT_S = 1.3;
 const BUTCHER_LAND_S = BUTCHER_CROUCH_S + BUTCHER_FLIGHT_S; // 1.85 s
 const BUTCHER_HOLD_S = 1.75;
 const BUTCHER_TOTAL_S = BUTCHER_LAND_S + BUTCHER_HOLD_S; // 3.60 s
-interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true; /** Butcher's mid-fight hold: faces the chosen camera from landing to end of hold (never his back). */ faceYaw?: number; /** Butcher's re-staged 3.60 s leap clock (scales BerserkerActor.enter()'s 0.35 / 0.85 / 1.20 s phases cleanly). */ butcherElapsed?: number; /** Timed audio/VFX cues fired on the entrance's own clock (never on load/reset). */ cues?: EntranceCue[]; cueSkipped?: boolean; /** Lord of the Tower 4-shot entrance (Captain 14d0f6e8 / cbbf2486): 4.10 s total, no climbing. */ towerLord?: { start: Vec3; edge: Vec3; yaw: number; elapsed: number; gateOpened: boolean; pendingCalls: readonly { ids: readonly number[]; caster?: number }[] }; /** Lady of Leaves gate-glide + rise + show leaf wave (Captain d0a8a1f1 / 05dcfa89): 4.30 s total. */ autumnLady?: { elapsed: number; gateOpened: boolean; fightersCalled: boolean; start: Vec3; lowOut: Vec3; highOut: Vec3; yaw: number; pendingCalls: readonly { ids: readonly number[]; caster?: number }[] }; /** Snowbound Blades slide-cut entrance (Captain cbbf2486 / 05dcfa89): 3.20 s total, both Ronins (3080, 3115) cross 11 m out of Winter's stone gate. */ snowBlades?: { elapsed: number; gateOpened: boolean; r1: { id: number; start: Vec3; end: Vec3; slideYaw: number; faceYaw: number; at: number }; r2: { id: number; start: Vec3; end: Vec3; slideYaw: number; faceYaw: number; at: number } }; }
+interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true; /** Butcher's mid-fight hold: faces the chosen camera from landing to end of hold (never his back). */ faceYaw?: number; /** Butcher's re-staged 3.60 s leap clock (scales BerserkerActor.enter()'s 0.35 / 0.85 / 1.20 s phases cleanly). */ butcherElapsed?: number; /** Timed audio/VFX cues fired on the entrance's own clock (never on load/reset). */ cues?: EntranceCue[]; cueSkipped?: boolean; /** Lord of the Tower 4-shot entrance (Captain 14d0f6e8 / cbbf2486): 3.80 s total, no climbing. */ towerLord?: { start: Vec3; edge: Vec3; g2Edge: Vec3; guardsUp: boolean; yaw: number; elapsed: number; gateOpened: boolean; pendingCalls: readonly { ids: readonly number[]; caster?: number }[] }; /** Lady of Leaves gate-glide + rise + show leaf wave (Captain d0a8a1f1 / 05dcfa89): 4.30 s total. */ autumnLady?: { elapsed: number; gateOpened: boolean; fightersCalled: boolean; start: Vec3; lowOut: Vec3; highOut: Vec3; yaw: number; pendingCalls: readonly { ids: readonly number[]; caster?: number }[] }; /** Snowbound Blades slide-cut entrance (Captain cbbf2486 / 05dcfa89): 3.20 s total, both Ronins (3080, 3115) cross 11 m out of Winter's stone gate. */ snowBlades?: { elapsed: number; gateOpened: boolean; r1: { id: number; start: Vec3; end: Vec3; slideYaw: number; faceYaw: number; at: number }; r2: { id: number; start: Vec3; end: Vec3; slideYaw: number; faceYaw: number; at: number } }; }
 /** A white on its way down a wall; `t`: for how many s. */
 interface Drop { man: Actor; from: Vec3; to: Vec3; t: number }
 /** A door that says somebody is about to come out of it. */
@@ -773,6 +773,11 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
           if (tl.elapsed < 0.6) put(shown.keeper, tl.start);
           else if (tl.elapsed < 1.25) put(shown.keeper, lerp3(tl.start, tl.edge, (tl.elapsed - 0.6) / 0.65));
           else put(shown.keeper, tl.edge);
+          if (!tl.guardsUp && tl.elapsed >= 2.15 - 1e-9) {
+            tl.guardsUp = true;
+            const g2 = inSim(3223);
+            if (g2) { put(g2, tl.g2Edge); opts.placed?.(3223); }
+          }
           if (!tl.gateOpened && tl.elapsed >= 3.15 - 1e-9) {
             tl.gateOpened = true;
             openDoor(2);
@@ -803,14 +808,32 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
           } else put(shown.keeper, al.highOut);
           if (!al.fightersCalled && al.elapsed >= 2.35 - 1e-9) {
             al.fightersCalled = true;
+            let waveIdx = 0;
+            const door = stage.doors[3];
             for (const { ids, caster } of al.pendingCalls) {
               arrive(3, ids, caster, undefined, false);
-              // Fighters pour out right behind the 2.30 s leaf wave instead of waiting inside the gate (Garrison 0d708eef).
+              // Five fighters pour out through the thinning leaf wave: first 2 at once, next 3 follow 0.30 s behind (Captain 2b5c5132).
               for (const id of ids) {
                 const l = leads.get(id);
                 if (l) {
-                  l.wait = Math.min(l.wait, 0.2);
-                  l.secs = Math.min(l.secs, 1.35);
+                  l.wait = waveIdx < 2 ? 0.05 : 0.35;
+                  l.secs = Math.min(l.secs, 1.3);
+                  waveIdx++;
+                } else if (waveIdx < 5) {
+                  const man = inSim(id);
+                  if (man && man.hp() > 0) {
+                    const goal = copy3(man.pos);
+                    const spread = (waveIdx - 3) * 1.1;
+                    const start: Vec3 = { x: door.inside.x + spread, y: door.inside.y, z: door.inside.z };
+                    const mid: Vec3 = { x: door.out.x + spread, y: door.out.y, z: door.out.z + 2.2 };
+                    const path = [start, mid, goal];
+                    const len = dist3(start, mid) + dist3(mid, goal);
+                    const lead: Lead = { man, path, leaps: false, len, wait: 0.35, secs: 1.35, t: 0, hp: man.hp() };
+                    leads.set(id, lead);
+                    put(man, start);
+                    standsByWhile(man, () => leads.get(id) === lead);
+                    waveIdx++;
+                  }
                 }
               }
             }
@@ -1086,8 +1109,10 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       const faceYaw = yawOf({ x: 31 - edge.x, y: 0, z: 866 - edge.z });
       const swipePos: Vec3 = { x: edge.x + Math.sin(faceYaw) * 1.0, y: edge.y + 1.5, z: edge.z + Math.cos(faceYaw) * 1.0 };
       const g1 = inSim(3222), g2 = inSim(3223);
+      const g2Edge = L(86.6, 78.5, 845.0);
       if (g1) { put(g1, L(91.2, 78.5, 849.0)); opts.placed?.(3222); }
-      if (g2) { put(g2, L(86.6, 78.5, 845.0)); opts.placed?.(3223); }
+      // Hold guard 3223 further back during Shot 2 so no helmet floats behind the rim to the Lord's right; moves up on cut to Shot 3 (Captain 2b5c5132).
+      if (g2) { put(g2, L(94.2, 78.5, 841.6)); opts.placed?.(3223); }
       put(keeper, start);
       opts.placed?.(id);
       const shots = [
@@ -1107,7 +1132,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         { at: 1.55, cue: 'swipe', seconds: 0.45, pos: swipePos },
         { at: 1.55, cue: 'roar', seconds: 0.75, pos: swipePos },
       ];
-      shown = { act: 2, keeper, wait: duration, secs: 0, t: 0, cues, towerLord: { start, edge, yaw: faceYaw, elapsed: 0, gateOpened: false, pendingCalls: deferredCalls } };
+      shown = { act: 2, keeper, wait: duration, secs: 0, t: 0, cues, towerLord: { start, edge, g2Edge, guardsUp: false, yaw: faceYaw, elapsed: 0, gateOpened: false, pendingCalls: deferredCalls } };
       const spec: BossEntranceSpec = { id: shot.id, keeperId: id, camPos: shots[0].camPos[0], lookAt: shots[0].lookAt[0], duration, shots };
       entrance.trigger(spec, { jolt: { at: 1.6 / duration, duration: 0.1, amount: 0.2 }, title: { ...shot.title, from: 1.55 / duration, to: 3.0 / duration } });
       sim.events.emit('bossEntrance', spec);
@@ -1127,8 +1152,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         { until: 1.4, camPos: [{ x: gx, y: gy + 1.05, z: outZ + 5.6 }, { x: gx, y: gy + 1.05, z: outZ + 6.0 }], lookAt: [{ x: gx, y: gy + 1.25, z: outZ - 0.8 }, { x: gx, y: gy + 1.25, z: outZ + 2.0 }], fov: 48 },
         // Shot 2 (1.40..2.75 s): tilts up as she rises in front of the grey wall & casts the leaf wave (2.30 s), title card in upper-left
         { until: 2.75, camPos: [{ x: gx, y: gy + 1.05, z: outZ + 6.0 }, { x: gx, y: gy + 1.25, z: outZ + 6.4 }], lookAt: [{ x: gx, y: gy + 1.5, z: outZ + 2.2 }, { x: gx, y: gy + 2.35, z: outZ + 2.2 }], fov: 48 },
-        // Shot 3 (2.75..4.30 s): low garden shot — keeps Lady's full head (hovering at gy+2.2) in frame while fighters pour out running behind the wave; hard cut back at 4.30 s
-        { until: 4.3, camPos: [{ x: gx + 0.4, y: gy + 1.15, z: outZ + 8.6 }, { x: gx + 0.4, y: gy + 1.2, z: outZ + 9.4 }], lookAt: [{ x: gx, y: gy + 2.05, z: outZ + 1.8 }, { x: gx, y: gy + 2.05, z: outZ + 3.6 }], fov: 54 },
+        // Shot 3 (2.75..4.30 s): shifted +1.6 m right & in front of the left maple trunk (x = gx + 2.0, z = outZ + 7.2..7.8) keeping Lady's head & 5 pouring fighters clear (Captain 2b5c5132)
+        { until: 4.3, camPos: [{ x: gx + 2.0, y: gy + 1.15, z: outZ + 7.2 }, { x: gx + 2.0, y: gy + 1.2, z: outZ + 7.8 }], lookAt: [{ x: gx + 0.3, y: gy + 2.05, z: outZ + 1.8 }, { x: gx + 0.3, y: gy + 2.05, z: outZ + 3.6 }], fov: 54 },
       ];
       const duration = 4.3;
       const cues: EntranceCue[] = [{ at: 2.3, cue: 'wave', seconds: 1.5, pos: wavePos }];
@@ -1155,8 +1180,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       if (m1) { put(m1, r1Start); opts.placed?.(3080); }
       if (m2) { put(m2, r2Start); opts.placed?.(3115); }
       const shots = [
-        // Shot 1 (0.00..1.35 s): wide shot — stone rolls aside, dark opening, first dash out
-        { until: 1.35, camPos: [{ x: outX + 12.5, y: gy + 1.7, z: gz + 1.0 }, { x: outX + 13.5, y: gy + 1.6, z: gz + 0.6 }], lookAt: [{ x: outX + 0.5, y: gy + 1.4, z: gz }, { x: outX + 3.5, y: gy + 1.3, z: gz }], fov: 48 },
+        // Shot 1 (0.00..1.35 s): one-third nearer to Winter's stone gate (outX + 8.2..9.0) so cuts & spraying snow read large from the first dash out (Captain 2b5c5132)
+        { until: 1.35, camPos: [{ x: outX + 8.2, y: gy + 1.45, z: gz + 0.8 }, { x: outX + 9.0, y: gy + 1.35, z: gz + 0.5 }], lookAt: [{ x: outX + 0.5, y: gy + 1.35, z: gz }, { x: outX + 3.8, y: gy + 1.25, z: gz }], fov: 46 },
         // Shot 2 (1.35..3.20 s): low close to snow, shifted south (z = gz - 2.4..-2.0) to clear the foreground stone in front of 3115 (Garrison 0d708eef); hard cut back at 3.20 s
         { until: 3.2, camPos: [{ x: outX + 16.0, y: gy + 1.35, z: gz - 2.4 }, { x: outX + 16.8, y: gy + 1.35, z: gz - 2.0 }], lookAt: [{ x: outX + 9.5, y: gy + 1.2, z: gz + 0.2 }, { x: outX + 11.0, y: gy + 1.25, z: gz + 0.2 }], fov: 44 },
       ];
