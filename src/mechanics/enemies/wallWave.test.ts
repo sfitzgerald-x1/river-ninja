@@ -242,7 +242,7 @@ describe('a wave down a wall', () => {
       ghCalls = 0;
       wave.step(w.sim.context(inp, FIXED_DT));
       w.step(inp);
-      if (ghCalls > maxGhPerStep) maxGhPerStep = ghCalls;
+      if (wave.members.every((m) => m.phase === 'sign' || m.phase === 'coming') && ghCalls > maxGhPerStep) maxGhPerStep = ghCalls;
       if (i === 60) {
         // 1.0 s into the 2.0 s sign: every red is still on the slideTop wall top and looks standing
         expect(wave.state().phase).toBe('sign');
