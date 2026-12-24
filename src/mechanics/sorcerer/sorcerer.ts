@@ -1557,8 +1557,6 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const had = (q: Spell) => !this.squad?.turn && this.last.length >= R.running && this.last.every((l) => l === q) && ctx.time - this.freeAt! < R.lapse;
     const raysOk = this.deckY === null || this.cameraRaysClear(ctx, this.pos);
     const inFrame = wholeOnScreen(ctx, this.pos);
-    if (this.deckY !== null && raysOk && !inFrame) this.deckOffScreenFor += ctx.dt;
-    else this.deckOffScreenFor = 0;
     const whole = this.deckY !== null ? (raysOk && (inFrame || this.deckOffScreenFor >= 3.0 - 1e-6)) : inFrame;
     // On a deck, EVERY charge (ring included) requires unobscured camera rays (Lead 03348d23 ruling 1).
     if (this.deckY !== null && !raysOk) return [];
@@ -1813,9 +1811,15 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.keeps) return this.go(null, 0);
     if (this.respect.state() !== 'none') return this.holdBack(ctx, P);
     const castDue = ctx.time >= this.holdUntil - SAME && this.flourish <= 0 && this.restLeft <= 0 && this.act === 'none';
+    if (this.deckY !== null && castDue && this.aware === 'alert' && this.cameraRaysClear(ctx, this.pos) && !wholeOnScreen(ctx, this.pos)) {
+      this.deckOffScreenFor += ctx.dt;
+    } else if (this.deckY !== null && (!castDue || wholeOnScreen(ctx, this.pos) || !this.cameraRaysClear(ctx, this.pos))) {
+      this.deckOffScreenFor = 0;
+    }
     if (castDue && this.tryCast(ctx, P)) {
       this.deckStuckFor = 0;
       this.deckIdleFor = 0;
+      this.deckOffScreenFor = 0;
       this.deckAnchor = null;
       this.deckStillFor = 0;
       return;
