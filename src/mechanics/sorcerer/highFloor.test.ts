@@ -175,7 +175,7 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
     let ringAt = Infinity;
     let ringY = NaN;
     let hurt = false;
-    w.run(10, () => lookAt(w.player.pos, s.pos), () => {
+    w.run(10, () => scriptedInput([], [], [], 0), () => {
       const tell = w.events('groundTell', (e) => e.ownerId === s.id && e.kind === 'fireRing')[0];
       if (tell && ringAt === Infinity) {
         ringAt = w.sim.time;
@@ -209,7 +209,8 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
     w.alertAll();
     let warpAt = Infinity;
     let castAfter = Infinity;
-    w.run(12, () => lookAt(w.player.pos, s.pos), () => {
+    // Player stands straight under him on stair steps looking level (yaw = -Math.PI * 0.75 facing across the deck so a warp across the deck lands in view!)
+    w.run(12, () => scriptedInput([], [], [], -Math.PI * 0.75), () => {
       if (warpAt === Infinity && w.events('teleport', (e) => e.actorId === s.id && e.phase === 'vanish').length > 0) warpAt = w.sim.time;
       if (warpAt < Infinity && castAfter === Infinity && (s.view().telegraph === 'fire' || s.stats.casts.fan + s.stats.casts.ring > 0)) castAfter = w.sim.time - warpAt;
       return warpAt < Infinity && castAfter < Infinity;
