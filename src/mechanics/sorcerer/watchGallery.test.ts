@@ -79,7 +79,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       const centerYaw = yawOf({ x: -(514 - pt.z), y: 0, z: 108 - pt.x });
       sim.step(chaseInput(sim, player.pos, centerYaw), FIXED_DT);
       // Place sorcerer straight above player (Seed 3 geometry; if offset hits a post/roof, use pt directly at clear height)
-      const want = { x: pt.x - 0.3, y: GALLERY_Y + SORCERER.height, z: pt.z + 0.5 };
+      const want = { x: pt.x + (pt.x >= 108 ? 0.3 : -0.3), y: GALLERY_Y + SORCERER.height, z: pt.z + (pt.z >= 514 ? 0.3 : -0.3) };
       const clear = sim.physics.querySolids(bodyBox({ pos: want, radius: 0.4, height: 1.7 })).length === 0;
       Object.assign(sorc.pos, clear ? want : { x: pt.x, y: GALLERY_Y + 1.8, z: pt.z });
       sorc.notice(sim.context(chaseInput(sim, player.pos, centerYaw), FIXED_DT), { ...player.pos }, 'group');
@@ -242,13 +242,15 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     sim.events.on('groundTell', (e) => {
       if (e.ownerId === sorc.id && e.kind === 'fireRing') tells.push({ a: e.a, reach: [...(e.reach ?? [])], deckY: e.deckY });
     });
-    const inp0 = chaseInput(sim, player.pos, Math.PI);
+    Object.assign(player.pos, { x: 114, y: GALLERY_Y, z: 514 });
+    const inp0 = chaseInput(sim, player.pos, 0);
     sim.step(inp0, FIXED_DT);
     Object.assign(sorc.pos, { x: 114, y: GALLERY_Y + SORCERER.height, z: 522 });
     sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'group');
+    (sorc as unknown as { restLeft: number }).restLeft = 1.2;
     for (let k = 0; k < Math.round(10 / FIXED_DT) && !tells.length; k++) {
       Object.assign(player.pos, { x: 114, y: GALLERY_Y, z: 514 });
-      sim.step(chaseInput(sim, player.pos, Math.PI), FIXED_DT);
+      sim.step(chaseInput(sim, player.pos, 0), FIXED_DT);
     }
     expect(tells.length, 'fireRing groundTell emitted on gallery').toBeGreaterThan(0);
     const t = tells[0];

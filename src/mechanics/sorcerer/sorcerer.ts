@@ -1836,7 +1836,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
           this.deckIdleFor = 0;
           // warpSpot at fan.near (or >= 4 m fallback) checks both seenByCamera (2 of 3 clear) and sorcerer's own sees() — never overhead
           const inView = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4);
-          const clearHere = this.cameraRaysClear(ctx, this.pos);
+          const clearHere = this.seen && this.cameraRaysClear(ctx, this.pos);
           const to = inView ?? (clearHere ? null : this.deckWarpFallback(ctx, P));
           if (to) {
             this.stats.deckWarps++;
