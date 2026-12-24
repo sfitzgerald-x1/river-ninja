@@ -134,7 +134,8 @@ export class Ground {
     const s = FLIGHT.side;
     const t = this.top(ctx, x, z);
     if (this.deckY !== null) {
-      if (Math.abs(t - this.deckY) > FLIGHT.cliff) return null;
+      const gh = ph.groundHeight(x, z, this.deckY + FLIGHT.low);
+      if (gh.solid === null || Math.abs(gh.y - this.deckY) > FLIGHT.cliff) return null;
     } else if (this.sheer(ctx, x, z) || (!leaving && !this.homeward && this.bank(ctx, x, z))) return null;
     if (SORCERER.overWater) {
       if (ph.inZone({ min: { x: x - s, y: t - 0.5, z: z - s }, max: { x: x + s, y: t + 1.6, z: z + s } }, 'killVolume') || this.farBank(ctx, x, z)) return null;

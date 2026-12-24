@@ -5,6 +5,7 @@ import { emptyInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
+import { terrainFromFn } from '../../core/terrain';
 import { fireField } from './fire';
 import { leadPoint, isThrowEligible, pickThrowTarget, throwAim } from './targeting';
 import type { Actor } from '../../core/contract';
@@ -691,5 +692,58 @@ describe('fire field: the optional per-patch grace and low fire (hurtHeight) —
     expect(firstTick({}, 1.0)).toBeGreaterThanOrEqual(0);
     expect(firstTick({ hurtHeight: 0.6 }, 0.5)).toBeGreaterThanOrEqual(0);
     expect(firstTick({ hurtHeight: 0.6 }, 1.0)).toBe(-1);
+  });
+
+  it('deck lip: a body 0.1 m past the deck edge inside the patch circle is not burned; 0.1 m inside is; in the air over the deck up to FIRE.height still burns', () => {
+    const DECK_Y = 20;
+    const base = makeTestLevel();
+    const level = {
+      ...base,
+      solids: [{ id: 1, material: 'wood' as const, box: { min: { x: -5, y: DECK_Y - 1, z: -5 }, max: { x: 5, y: DECK_Y, z: 5 } }, climbable: false }],
+    };
+    const probe = (px: number, py: number) => {
+      const w = world(level);
+      const p = new StubPlayer({ spawn: { x: px, y: py, z: 0 } });
+      w.sim.add(p);
+      let hit = false;
+      w.sim.events.on('hit', (e) => { if (e.targetId === p.id) hit = true; });
+      w.fire.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: { x: 4.2, y: DECK_Y, z: 0 }, radius: 1.5, duration: 4, hitKind: 'enemyFire' });
+      for (let i = 0; i < 40 && !hit; i++) {
+        Object.assign(p.pos, { x: px, y: py, z: 0 });
+        w.sim.step(emptyInput(), FIXED_DT);
+        w.fire.update(w.ctx());
+      }
+      return hit;
+    };
+    expect(probe(5.1, DECK_Y - 0.1), '0.1 m past lip, 0.1 m below floor: NOT burned').toBe(false);
+    expect(probe(4.9, DECK_Y), '0.1 m inside deck lip: burned').toBe(true);
+    expect(probe(4.5, DECK_Y + FIRE.height - 0.1), 'in the air over patch own floor up to FIRE.height: still burned').toBe(true);
+  });
+
+  it('flat ground and 30-degree slope: every sampled point inside the patch circle burns identically to cylinder (no regression on terrain)', () => {
+    const slope = Math.tan((30 * Math.PI) / 180);
+    const base = makeTestLevel();
+    for (const [name, fn] of [['flat', () => 0], ['30-deg slope', (x: number) => x * slope]] as [string, (x: number) => number][]) {
+      const level = { ...base, terrain: terrainFromFn(-20, -20, 40, 40, 2, (x: number) => fn(x)), solids: [] };
+      const pts: string[] = [];
+      for (const dx of [-1.0, -0.5, 0, 0.5, 1.0]) {
+        const py = fn(dx);
+        const w = world(level);
+        const p = new StubPlayer({ spawn: { x: dx, y: py, z: 0 } });
+        w.sim.add(p);
+        let hit = false;
+        w.sim.events.on('hit', (e) => { if (e.targetId === p.id) hit = true; });
+        w.fire.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: { x: 0, y: 0, z: 0 }, radius: 1.2, duration: 4, hitKind: 'enemyFire' });
+        for (let i = 0; i < 40 && !hit; i++) {
+          Object.assign(p.pos, { x: dx, y: py, z: 0 });
+          w.sim.step(emptyInput(), FIXED_DT);
+          w.fire.update(w.ctx());
+        }
+        const inSlab = py >= -FIRE.below && py <= FIRE.height;
+        expect(hit, `${name} dx=${dx} (y=${py.toFixed(2)})`).toBe(inSlab);
+        pts.push(`${dx}:${hit ? 'Y' : 'N'}`);
+      }
+      console.log(`[fire] ${name} circle table: ${pts.join(' ')}`);
+    }
   });
 });
