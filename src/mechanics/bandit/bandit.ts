@@ -315,6 +315,8 @@ const DECK = {
   waits: 6, // m from the player, on his height: here one held up by a mate waits his turn; farther off he queues on the way
   queues: 3, // times he has stood a whole wayGiveUp behind a mate before he asks for another way
   again: 1, // s after a way given up behind a mate
+  joins: 8, // points of a new way (1.5 m each) he may have walked past while the answer was made…
+  joinsOff: 1, // …and this near, m, to the leg he then goes on from
   close: 0.8, // m to a mate ahead: he takes that one's speed
   spread: 8, // ids over which the next questions are spread…
   retry: 0.25, // …s from one to the next after a no
@@ -3170,6 +3172,8 @@ export class BanditActor implements EnemyActor, HoldMember {
     for (const s of [first, -first]) {
       const dx = 0.5 * ux + 0.87 * s * uz;
       const dz = 0.5 * uz - 0.87 * s * ux;
+      // (not into a rail: held against it he stood in the way of those who waited for him, and all of them for good)
+      if (this.walls.some((c) => c.normal.x * dx + c.normal.z * dz < -0.3)) continue;
       if (this.afford(ctx, 1) && this.floorBeside(ctx, this.pos.x + dx * 0.5, this.pos.z + dz * 0.5)) return { x: dx, z: dz, v: Math.min(v, BANDIT.walkSpeed) };
     }
     return { x: ux, z: uz, v: 0 };
@@ -3329,6 +3333,14 @@ export class BanditActor implements EnemyActor, HoldMember {
     // it has walked on while the search ran: in at the nearest point of the open ground before the first tight one
     let i = 0;
     while (i + 1 < path.length && !path[i].tight && !path[i + 1].tight && distXZ(this.pos, path[i + 1]) < distXZ(this.pos, path[i])) i++;
+    // (on a raised walk nearly every point is tight: there in at the leg he stands on already. Sent back to where he had asked, each turned round into
+    // his mates)
+    if (inTurn)
+      for (let k = Math.min(path.length - 1, i + DECK.joins); k > i; k--)
+        if (this.offLeg(path[k - 1], path[k]) <= DECK.joinsOff && this.walksTo(ctx, path[k])) {
+          i = k;
+          break;
+        }
     this.replan = null;
     this.second = null;
     if (two) this.byTwo = two;
@@ -3339,6 +3351,26 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.holdUntil = -Infinity; // (nor does he hold back up there for what failed down here)
       this.holdAnchor = null;
     }
+  }
+  /** m in plan from him to the leg from `a` to `b`. */
+  private offLeg(a: Readonly<Vec3>, b: Readonly<Vec3>): number {
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const t = clamp(((this.pos.x - a.x) * dx + (this.pos.z - a.z) * dz) / Math.max(dx * dx + dz * dz, 1e-6), 0, 1);
+    return Math.hypot(this.pos.x - a.x - t * dx, this.pos.z - a.z - t * dz);
+  }
+  /** Can he walk straight to `q`: nothing at knee height in the line, and no more than a step up or down anywhere on it? */
+  private walksTo(ctx: SimContext, q: Readonly<Vec3>): boolean {
+    const knee = MOVE.stepHeight + 0.05;
+    if (!ctx.physics.lineOfSight(setV(LOS_A, this.pos.x, this.pos.y + knee, this.pos.z), setV(LOS_B, q.x, q.y + knee, q.z))) return false;
+    const n = Math.max(1, Math.ceil(distXZ(this.pos, q) / 0.4));
+    let y = this.pos.y;
+    for (let k = 1; k <= n; k++) {
+      const g = ctx.physics.groundHeight(this.pos.x + ((q.x - this.pos.x) * k) / n, this.pos.z + ((q.z - this.pos.z) * k) / n, y + knee, this.groundOut).y;
+      if (Math.abs(g - y) > MOVE.stepHeight + 0.02) return false;
+      y = g;
+    }
+    return Math.abs(y - q.y) <= MOVE.stepHeight;
   }
   /** Add `p` to the way; a leg cut slantwise across a corner with nothing under it goes round by that corner instead (the
    *  planner compares the two cells' heights, not what lies between them). `home`: every leg is judged by its own footing rule
