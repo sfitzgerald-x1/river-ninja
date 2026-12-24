@@ -5,6 +5,7 @@ import { edgeBetween, hitCrossesEdge, standsBy } from './battle';
 import type { Actor, Awareness, InputState, SimContext, Solid } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { boxCenter, clamp, forwardFromYaw, lerp } from '../../core/math';
+import { isOpenRail } from '../../core/physics';
 import { denseDepth, denseSpeed, denseTouched } from './growth';
 import { COMBAT, MOVE, NINJA, STEALTH } from './tuning';
 
@@ -98,7 +99,10 @@ export function inFrame(input: InputState, point: Vec3, scale = 1): boolean {
  * IN HIS VIEW, the one meaning of it: in the picture (inFrame) and with a clear line from the camera. Where no projection is published
  * (scripted inputs, whose camera may stand anywhere): inPlayerView with VIEW_HALF_DEG. A whole figure: ask for his head and his feet.
  */
-export function inPicture(ctx: SimContext, point: Vec3, scale = 1, skip?: (s: Solid) => boolean): boolean {
+// (the Lead, 24 Dec: AN OPEN RAIL HIDES NOBODY ON HIS SCREEN. Whoever asks "is this in his picture?" sees through open-work rails unless he
+//  passes a `skip` of his own (`() => false` for the bare line). Before, the battle's runner took an archer behind her own rail for out of his
+//  picture: spring's high-stage archers for 66 to 91 % of a minute, measured, and as fodder they then opened no warning.)
+export function inPicture(ctx: SimContext, point: Vec3, scale = 1, skip: (s: Solid) => boolean = isOpenRail): boolean {
   if (!(ctx.input.aspect! > 0)) return !!ctx.player && inPlayerView(ctx, ctx.player, point, VIEW_HALF_DEG, skip);
   return inFrame(ctx.input, point, scale) && ctx.physics.lineOfSight(ctx.input.cameraPos, point, skip);
 }
