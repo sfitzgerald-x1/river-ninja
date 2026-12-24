@@ -2,7 +2,7 @@
 // temple's gate, written out, read back and put on the freshly built level. THE VICTORY ITSELF is not fought here: it is what the runner writes when the last season falls (the battle's number and the gate's).
 import { beforeAll, describe, expect, it } from 'vitest';
 import { BarredGates } from '../../../core/barredGates';
-import type { Level } from '../../../core/contract';
+import type { Actor, Level } from '../../../core/contract';
 import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
 import { ShrineTracker, resolveResumePose, resumeAt, resumePoint, routeFacts, shrinesOf } from '../../../game/resume';
@@ -33,6 +33,8 @@ function load(save: RunSave) {
   const level: Level = { ...L, spawns: { ...L.spawns, enemies: structuredClone(L.spawns.enemies) } };
   applySaveToLevel(level, read!);
   const sim = new Sim(level), gates = new BarredGates(sim, { opened: read!.opened ?? [] });
+  // (who is on the level stands there alive: the gate looks at the living, not at the list)
+  for (const e of level.spawns.enemies) if (KEEPERS.includes(e.id)) sim.add({ id: e.id, faction: 'enemy', pos: { ...e.pos }, vel: { x: 0, y: 0, z: 0 }, hp: () => 100, alive: () => true } as unknown as Actor);
   gates.restore(); // (a gate with keepers opens here, if none of them lives; main.ts does it behind the boot veil)
   const at = resumeAt(level, read!, routeFacts(level, sim.physics)), spawn = { pos: level.spawns.player, yaw: level.spawns.playerYaw ?? 0 }, point = resumePoint(level, at, spawn);
   return { at, point, pose: resolveResumePose(sim.physics, point, read!.pose, spawn.pos), open: gates.openedIds().includes(COURT_GATE.id), keepers: level.spawns.enemies.filter((e) => KEEPERS.includes(e.id)).map((e) => e.id) };
