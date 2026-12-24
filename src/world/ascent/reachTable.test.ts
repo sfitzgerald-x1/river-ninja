@@ -200,10 +200,11 @@ const RONIN_PINS: Record<number, string> = { 1: 'fd9833d215e19e28:9414', 2: 'c8e
  *  the woods' and the gate's above.
  *  THE KING'S WALL AT THE RIVER moved onto the hill behind the moat's mouth (2026-12-23, `KING_WALL`): 18 / 17 / 18 places more on seeds 1 / 2 / 3, by the same proof, nothing left over.
  *  THE CAMPFIRE'S CLEARING in the wood behind the King's fort (2026-12-24): `journey/campfire.reach.test.ts` proves it the same way, 503 / 568 / 492 places lost and 348 / 375 / 320 won,
- *  nothing left over. THE MOAT (#807) came right before it, with 183 / 173 / 180 places more; these values hold both. */
+ *  nothing left over. THE MOAT (#807) came right before it, with 183 / 173 / 180 places more (its own ground, fronts and water: World Terrain), and the railed bridge to the King's
+ *  fort with it, which takes 23 standing and 17 crouched on every seed; these values hold all three. */
 const CAMP_PINS: Record<'standing' | 'crouched', Record<number, string>> = {
-  standing: { 1: 'f6281e5660a8d3ac:18339', 2: 'f132b881075b04db:18334', 3: 'cc4a5e17d7331535:18277' },
-  crouched: { 1: 'e79224a8c09b09a6:18344', 2: 'ecc29b83007863fd:18339', 3: 'aa81127f1bb107b9:18282' },
+  standing: { 1: '70a21805a8f296f3:18316', 2: 'a31051cc9e9922b2:18311', 3: 'f8775bf055505d3e:18254' },
+  crouched: { 1: 'ef946021ad70addb:18327', 2: '3b141a6c9c353d5e:18322', 3: '66148c543508c65e:18265' },
 };
 /** With the crouched body (default): the same domains, Phase off, from fresh builds (as PARENT). EVERY DIFFERENCE FROM THE PARENT IS A CROUCH PLACE (measured, seeds 1–2): round fort 1 the
  *  ground under the toll bridge (#483 / #484 today, #307 / #308 journey; 1.24 … 1.79 m of headroom): + 10 reached, and the six
