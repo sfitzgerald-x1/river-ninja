@@ -1392,7 +1392,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     }
     if (dashes || this.onWay() || (begins && this.dart(ctx, P, d))) return false;
     if (!begins && this.roomFor < SORCERER.room.flies) return false;
-    const to = SORCERER.close && SORCERER.warp.on ? this.warpSpot(ctx, P, SORCERER.fan.near + 0.5) : null;
+    const to = SORCERER.close && SORCERER.warp.on ? this.warpSpot(ctx, P, SORCERER.fan.near + 3.5) : null;
     if (to && distXZ(to, P) >= SORCERER.fan.near) this.vanish(ctx, to);
     return false;
   }
