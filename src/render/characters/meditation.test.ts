@@ -96,6 +96,65 @@ describe('Shogun on the garden seal', () => {
     rig.dispose();
   });
 
+  it.each([30, 60, 144])('plants one armoured sole at a time through the gate and on each riser at %i Hz', (hz) => {
+    const rig = new Rig(lib, 'shogun', 'shogun', armour);
+    // The great stair is a stack of boxes, not the incline followed by the root.
+    const run = 12.3 / 34, rise = 10 / 34;
+    const floor = (z: number) => z < 900 ? 80 : 80 + rise * (1 + Math.floor((z - 900) / run));
+    rig.groundSampler = (_x, z) => ({ y: floor(z), normal: { x: 0, y: 1, z: 0 } });
+    const { position, swatch } = armour.attributes;
+    const boots = ['bootL', 'bootR'].map(name => {
+      const joint = joints.indexOf(name as 'bootL' | 'bootR');
+      return Array.from({ length: position.count }, (_, i) => i).filter(i => swatch.getX(i) === joint);
+    });
+    const v: CharacterView = { ...seal, anim: 'idle', yaw: 0, stance: 'guard', pos: { x: 0, y: 80, z: 891 } };
+    rig.pose(v, 1 / hz);
+    const p = new T.Vector3();
+    for (const stairs of [false, true]) {
+      const speed = stairs ? 0.52 : 1.6;
+      let previous: T.Vector3[] = [], drift = 0, clearance = Infinity, support = 0, swing = 0, landings = 0;
+      let last = -1, zPlant = 0;
+      for (let i = 0; i < (stairs ? 1.375 : 3.125) * hz; i++) {
+        const z = (stairs ? 909.6 : 891) + speed * i / hz;
+        v.anim = 'walk';
+        v.animTime += 1 / hz;
+        v.pos = { x: 0, y: stairs ? 80 + (z - 900) * rise / run : 80, z };
+        v.vel = { x: 0, y: stairs ? speed * rise / run : 0, z: speed };
+        rig.pose(v, 1 / hz);
+        const feet = [rig.parts.footL, rig.parts.footR].map(o => at(o).add(v.pos));
+        const gaps = boots.map(group => {
+          let gap = Infinity;
+          for (const k of group) {
+            p.fromBufferAttribute(position, k).applyMatrix4(rig.matrices[swatch.getX(k)]).add(v.pos);
+            gap = Math.min(gap, p.y - floor(p.z));
+          }
+          return gap;
+        });
+        clearance = Math.min(clearance, ...gaps);
+        support = Math.max(support, Math.min(...gaps));
+        if (i > 0) {
+          const delta = feet.map((foot, j) => foot.distanceTo(previous[j]));
+          drift = Math.max(drift, Math.min(...delta));
+          swing = Math.max(swing, Math.max(...delta) * hz);
+          const j = delta[0] < delta[1] ? 0 : 1;
+          if (delta[1 - j] > 0.004 && j !== last) {
+            if (landings > 1) expect(feet[j].z - zPlant).toBeCloseTo(stairs ? run : 1.0725, 3);
+            zPlant = feet[j].z;
+            last = j;
+            landings++;
+          }
+        }
+        previous = feet;
+      }
+      expect(clearance).toBeGreaterThan(-0.001);
+      expect(support).toBeLessThan(0.01);
+      expect(drift).toBeLessThan(0.001);
+      expect(swing).toBeLessThan(6.5);
+      expect(landings).toBe(stairs ? 3 : 6);
+    }
+    rig.dispose();
+  });
+
   it('dissolves seated, then arrives standing on the first visible frame, even if zero presence was skipped', () => {
     const rig = new Rig(lib, 'shogun', 'shogun', armour);
     const { hood, hips, sword, bootL, bootR } = rig.parts;

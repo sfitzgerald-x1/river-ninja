@@ -1409,7 +1409,7 @@ export class Rig {
     if (this.ground || this.guard) this.scene.quaternion.identity();
     // Scale armour, IK and hurt envelope, not the length of the sword.
     if (this.variant === 'shogun') this.scale = 0.975 * masterScale(v);
-    this.guard?.update(v, dt, this.scale, time);
+    this.guard?.update(v, dt, this.scale, time, this.groundSampler);
     this.scene.scale.setScalar(this.scale);
     if (a !== 'dead') this.executed = a === 'finished';
     this.animate(v, dt, right);
