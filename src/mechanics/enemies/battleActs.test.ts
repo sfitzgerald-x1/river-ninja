@@ -1475,6 +1475,10 @@ describe('the garden by quarters: its grounds', () => {
       caster === undefined && keeper !== undefined && lanes?.far.includes(keeper) ? [{ groupId, act: i + 1, keeper }] : []));
     console.log('[battle] seed 1 far keepers without a named caster:', inheritors);
     expect(inheritors).toEqual([]);
+    const split = level.battles!.flatMap(({ groupId, acts }) => (acts ?? []).flatMap(({ later }, i) =>
+      later?.some(({ when }) => when.kind === 'engagedOn' && when.fallbackBox) ? [{ groupId, act: i + 1 }] : []));
+    console.log('[battle] seed 1 acts with a separate siege timer:', split);
+    expect(split).toEqual([]);
     for (const raw of level.battles ?? []) {
       const b = battleOf(level, raw.groupId)!, ground = b.ground ?? [], off: string[] = [];
       expect([b.acts, b.starts, b.strip, b.passage, b.groundWhileAlive], `battle ${b.groupId}`).toEqual([undefined, undefined, undefined, undefined, undefined]);
@@ -2420,6 +2424,40 @@ describe('the big waves: later in the same season', () => {
     p.step();
     expect(p.state()).toBe('won');
   });
+  it('summer fallbackBox: the lawn never counts; two seconds on top, ten away, then three bring the siege', () => {
+    const S = 9070, wave = [S, ...RES], when = { kind: 'engagedOn' as const, id: K2,
+      box: box3(-20, 0, 0, 20, 4, 40), fallbackBox: box3(-3, 3, 25, 3, 4, 30) };
+    const siege = () => begin(bigPlay([{ keeper: K2, mains: [K2, S], later: [{ ids: wave, when }] }]));
+    const a = siege();
+    a.w.player.grounded = true;
+    a.run(60);
+    expect(a.arrivals).toEqual([]);
+    stand(a, 0, 27, 3);
+    a.run(2);
+    stand(a, 0, 27); // directly below the top
+    a.run(10);
+    expect(a.arrivals).toEqual([]);
+    stand(a, 0, 27, 3);
+    const t = a.t, w = watch(a, 4);
+    expect(w.calls.map(c => c.ids)).toEqual([wave]);
+    expect(Math.abs(w.calls[0].t - t - 3)).toBeLessThan(TICKS);
+    const c = siege(), star = (targetId: number, damage: number) => c.ctx().events.emit('hit', {
+      attackerId: c.w.player.id, targetId, damage, kind: 'shuriken', pos: at(0, 0, 20), dir: at(0, 0, 1), killed: false, heavy: false,
+    });
+    star(TOWER[0], 1); // not the knight
+    star(K2, 0);
+    expect(c.step().arrivals).toBeUndefined();
+    star(K2, 1);
+    c.b.restart(G); // before the runner consumes that blow
+    c.run(1);
+    expect(c.arrivals).toEqual([]);
+    star(K2, 1);
+    expect(c.step().arrivals?.map(o => o.ids)).toEqual([wave]);
+    const b = siege();
+    b.hp(K2, 0); // lethal first hit: the other main must still arrive
+    b.run(7);
+    expect(b.arrivals.map(c => c.ids)).toEqual([wave]);
+  });
 });
 
 describe('the big waves: what the save keeps', () => {
@@ -3133,6 +3171,28 @@ describe("summer: the sorcerer holds his casts at a player on the tower's top wh
     return f;
   };
   const casts = (f: ReturnType<typeof towerFight>) => f.tells(CASTER);
+
+  it('summer fallbackBox: either blow on the lawn brings the siege once; its caster waits for the knight to fall', () => {
+    const box = box3(-20, -1, 0, 20, 8, 40);
+    for (const knightFirst of [true, false]) {
+      const f = real([who(KNIGHT, 0, 18, 'heavy'), who(CASTER, 0, 30, 'sorcerer')], [{
+        keeper: KNIGHT, mains: [KNIGHT, CASTER], caster: CASTER, casterHold: { caster: CASTER, whileAlive: KNIGHT, box },
+        later: [{ ids: [CASTER], when: { kind: 'engagedOn', id: KNIGHT, box, fallbackBox: TOP_BOX } }],
+      }], [], [CASTER], {}, DECK);
+      Object.assign(f.he, ON_LAWN);
+      f.step();
+      const k = f.of(KNIGHT), p = f.w.player, [from, to] = knightFirst ? [k, p] : [p, k];
+      // The knight turns a light frontal swipe. Use the player's heavy finisher for an actual wound.
+      const hit = deliverHit(f.w.ctx(), to, makeHit(from, to, { kind: 'swipe', damage: 5, knockback: 0, heavy: !knightFirst }));
+      expect(hit.damage, knightFirst ? 'the knight struck' : 'the player struck').toBeGreaterThan(0);
+      expect(f.step().arrivals?.map(a => a.ids)).toEqual([[CASTER]]);
+      f.run(8);
+      expect(casts(f)).toEqual([]);
+      f.fell(KNIGHT);
+      expect(f.run(8, () => casts(f).length > 0)).toBe(true);
+      expect(f.outs.flatMap(o => o.arrivals ?? []).map(a => a.ids)).toEqual([[CASTER]]);
+    }
+  });
 
   it('1. knight alive, player grounded on the tower top for 30 s: no cast begins, and sorcerer is not marked standsBy', () => {
     // GUARDS battle.ts Garden.holdCaster: `turn.hold(ch.caster, Infinity)` while `casterFloor && !fallen.has(whileAlive)`

@@ -1,7 +1,7 @@
 // The battles of a level (shared/battle.ts), run by the game: one step() per sim step. It keeps each attempt's clock and says which
 // group is to start over and which battle is won; taking the members out and spawning them fresh is the game's (then forgetSquad).
 import { BODY_SIZE, type Actor, type AnimState, type Battle, type BattleView, type Level, type SimContext } from '../../core/contract';
-import { boxCenter, distXZ, forwardFromYaw, yawOf, type Box3, type Vec3 } from '../../core/math';
+import { boxCenter, boxContains, distXZ, forwardFromYaw, yawOf, type Box3, type Vec3 } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { isArcher } from '../archer';
 import { isPhantom } from '../phantom';
@@ -115,7 +115,7 @@ export interface ActLater {
   readonly from?: readonly string[];
   readonly after?: number;
   readonly when:
-    | { readonly kind: 'engagedOn'; readonly id: number; readonly box: Box3; readonly fallbackSec?: number }
+    | { readonly kind: 'engagedOn'; readonly id: number; readonly box: Box3; readonly fallbackSec?: number; readonly fallbackBox?: Box3 }
     | { readonly kind: 'allFallen'; readonly ids: readonly number[] };
 }
 /** Holds `caster` (far-lane turn.hold) while `whileAlive` lives and the player's last grounded floor lies inside `box`. */
@@ -371,6 +371,9 @@ class Garden {
   /** the later waves that have been set off, and s he has stood on the box of each that waits for that */
   private readonly setOff = new Set<ActLater>();
   private readonly stoodOn = new Map<ActLater, number>();
+  /** A damaging exchange in the engagement box, recorded at impact (before knockback or landing). */
+  private readonly engaged = new Set<ActLater>();
+  private stopWatching?: () => void;
   /** set off, and not due yet */
   private due: { ids: number[]; from: readonly string[]; at: number }[] = [];
   /** waiting in hiding, and whose sign is shown */
@@ -469,6 +472,7 @@ class Garden {
     this.from = this.fromNext;
     this.refilled.clear();
     this.refillSeen.clear();
+    this.stopWatching?.();
     this.setOff.clear();
     this.stoodOn.clear();
     this.due = [];
@@ -883,6 +887,25 @@ class Garden {
     if (places.length) this.streams.push({ ids: [...ids], from: places, batch: Math.max(1, batch), signSec });
     else this.other.push(...ids);
   }
+  /** Only split triggers listen for blows either way. A guard's blow, a parry or an old wound cannot bring the siege. */
+  private watchEngagement(ctx: SimContext, act: GardenAct): void {
+    this.stopWatching?.();
+    const p = ctx.player, waves = act.later?.filter(({ when }) => when.kind === 'engagedOn' && when.fallbackBox);
+    if (!p || !waves?.length) return;
+    const off = ctx.events.on('hit', ({ attackerId, targetId, damage }) => {
+      if (damage <= 0) return;
+      const other = attackerId === p.id ? targetId : targetId === p.id ? attackerId : null;
+      for (const l of waves) {
+        const w = l.when;
+        if (w.kind === 'engagedOn' && other === w.id && boxContains(w.box, p.pos)) this.engaged.add(l);
+      }
+    });
+    this.stopWatching = () => {
+      off();
+      this.engaged.clear();
+      this.stopWatching = undefined;
+    };
+  }
   /** THE LATER WAVES of the open act: which are set off in this step, and who is due. */
   private setLater(ctx: SimContext, up: ReadonlyMap<number, Member>, fallen: ReadonlySet<number>): void {
     const { later } = this.acts[this.act - 1];
@@ -891,11 +914,12 @@ class Garden {
       if (this.setOff.has(l)) continue;
       const w = l.when;
       // (whom he was to engage may fall elsewhere, or before the player ever stands there: they come all the same, or a main among them never would)
-      if (!this.setOffByFall(l, fallen)) {
-        if (w.kind === 'allFallen' || !standsOn(ctx.player, [w.box])) continue;
+      if (!this.setOffByFall(l, fallen) && !this.engaged.has(l)) {
+        if (w.kind === 'allFallen' || !standsOn(ctx.player, [w.fallbackBox ?? w.box])) continue;
         const s = (this.stoodOn.get(l) ?? 0) + ctx.dt, he = up.get(w.id);
         this.stoodOn.set(l, s);
-        const struck = struckStandingBy(ctx.physics, w.id) !== null || (!!he?.hp && !!he.maxHp && he.hp() < he.maxHp());
+        // Single-box acts keep their original test: arriving there after a wound also counts.
+        const struck = !w.fallbackBox && (struckStandingBy(ctx.physics, w.id) !== null || (!!he?.hp && !!he.maxHp && he.hp() < he.maxHp()));
         if (!struck && s < (w.fallbackSec ?? GARDEN.engagedFallbackSec) - 1e-9) continue;
       }
       this.setOff.add(l);
@@ -983,6 +1007,7 @@ class Garden {
   }
   /** For the save: this act (from 1; absent: the last) is cleared. */
   tellWon(out: BattleStep, act = this.acts.length): void {
+    this.stopWatching?.();
     (out.actWon ??= []).push({ groupId: this.groupId, act });
   }
   /** THE KEEPER HAS FALLEN, HIS COMPANY BREAKS: open warnings are over, nobody of it begins anything more, whoever has not been called never comes, and the game lets the rest go. */
@@ -1030,6 +1055,7 @@ class Garden {
   private open(ctx: SimContext, up: ReadonlyMap<number, Member>, turn: SharedTurn | null, out: BattleStep): void {
     const act = this.acts[this.act];
     if (!act) return;
+    this.watchEngagement(ctx, act);
     this.wall.push(...(this.waves[this.act]?.ids ?? []));
     const posted = (act.company ?? []).filter((id) => this.posted.has(id));
     this.other.push(...(act.company ?? []).filter((id) => !this.posted.has(id)));

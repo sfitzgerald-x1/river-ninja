@@ -261,7 +261,8 @@ describe('nothing on main is renumbered', () => {
   };
   const LATE = new Set(['brazier', 'gatehouse', 'gatehouse-lintel']);
   const late = (q: Solid) => LATE.has(q.tag ?? '') && (q.tag === 'brazier' || q.group === 102);
-  const PIN: Record<number, string> = { 1: '73d734119444be7c:942', 2: '9e68d04468b7dcb9:943', 3: '8816c6f106f9ece0:938' };
+  // Updated for #816 TOR_NO_CRAWL (only climbable:true removed on plain rocks, 0 other diffs — seed 1: #19,#21,#23,#25,#36,#38; seed 2: #17,#19,#21,#25,#32; seed 3: #17,#19,#21,#23,#25,#39,#41)
+  const PIN: Record<number, string> = { 1: '67c845b7d593083e:942', 2: '5a2d376945e8c51a:943', 3: 'add338d61ccd9e91:938' };
   // THE SKELETON (the full terrain merge): the landform rocks it drops, by MAIN's ids — dropped after placement, their ids
   // stay unused (the terrain coder's 83e1c171), so every other id still names main's solid
   const DROPPED: Record<number, number[]> = { 1: [17, 18, 27, 28, 29, 30, 956, 958, 959, 962, 963], 2: [23, 24, 27, 28, 29, 946, 947, 948], 3: [27, 28, 29, 30, 31, 32, 943, 944, 951, 952, 953, 954] };

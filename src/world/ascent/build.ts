@@ -1,3 +1,4 @@
+import { CLIMBABLE_TAGS, TOR_NO_CRAWL } from './validate';
 // THE ASCENT — `buildAscent(seed)`: one run up a rising valley (src/world/ascent/layout.ts): the spawn grove, the
 // sakura camp, the Bandit King's toll camp, the gate stairs and the shrine alley, the mirror pond with its island and
 // great tree, the Dragon Empress's lantern court, the thousand gates and the slot ravine, the Hollow Ronin's sunken
@@ -2012,6 +2013,7 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   dropCurtainRocks(level);
   fitStonesToBanks(level, 1320);
   fitTrunks(level);
+  if (TOR_NO_CRAWL.on) for (const s of level.solids) if (s.climbable === true && !CLIMBABLE_TAGS.has(s.tag ?? '')) delete s.climbable;
   GROVES.set(level, [grove]);
   RELIEF_OF.set(level, info);
   attachLines(level);
