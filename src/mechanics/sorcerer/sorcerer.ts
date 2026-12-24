@@ -890,7 +890,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       // (one who waits up on a roof goes home by the way he came: never past a wall he could not fly back round)
       ...(this.way || this.perched ? { inside: (x: number, z: number) => G.open(ctx, this.pos, { x, y: 0, z }) } : {}),
       // (mid-cast he comes out where he can throw from)
-      ...(this.respect.state() === 'away' ? { minFromPlayer: Math.max(minFromPlayer ?? 0, BERSERK_RESPECT.keep) } : this.act !== 'none' ? { minFromPlayer: CLOSE.keepMin } : {}),
+      ...(Math.max(minFromPlayer ?? 0, this.respect.state() === 'away' ? BERSERK_RESPECT.keep : this.act !== 'none' ? CLOSE.keepMin : 0) > 0 ? { minFromPlayer: Math.max(minFromPlayer ?? 0, this.respect.state() === 'away' ? BERSERK_RESPECT.keep : this.act !== 'none' ? CLOSE.keepMin : 0) } : {}),
     };
     const to = pickWarpSpot(ctx, o) ?? pickWarpSpot(ctx, { ...o, hider: true });
     Object.assign(G, was);
