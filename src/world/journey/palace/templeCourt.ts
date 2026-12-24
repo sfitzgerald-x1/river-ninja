@@ -526,8 +526,8 @@ function closedYard(S: Site): void {
   // THE OLD TEMPLE WALK's last pieces: what the gorge left north of the garden, its way, and the place a start begins at
   removeSolids(S, (s) => s.box.min.x > 45 && s.box.max.x < 70 && s.box.min.z > 911 && s.box.max.z < 925 && GORGE_TAGS.has(s.tag ?? ''));
   S.b.removeDecor((d) => d.pos.x > 24 && d.pos.x < 70 && d.pos.z > 898 && d.pos.z < 960);
-  level.paths = level.paths.filter((p) => p.id !== 'gorge-far');
-  for (const p of level.paths) if (p.id === 'A4-floor') p.points = p.points.filter((v) => v.x < door.x0);
+  if (level.paths) level.paths = level.paths.filter((p) => p.id !== 'gorge-far');
+  for (const p of level.paths ?? []) if (p.id === 'A4-floor') p.points = p.points.filter((v) => v.x < door.x0);
   const start = level.sections?.find((q) => q.id === 'A4-entry'), T = GARDEN_PLAN.terrace;
   if (start) { start.pos = { x: T.view[0], y: T.top, z: T.view[1] }; start.yaw = 0; }
   const doors = (level.barredGates ?? []).find((g) => g.id === gate);
