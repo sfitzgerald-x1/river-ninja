@@ -374,9 +374,15 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     leads.clear();
   }
 
+  /** m between men coming side by side out of a hiding place (each hide has checked room for three abreast). */
+  const HIDE_ABREAST_M = 1.2;
+
   /** The runner calls these of a season: each comes by the way the level has for him. `opening`: with its first keeper, as its door begins to open. */
   function arrive(act: Season, ids: readonly number[], caster: number | undefined, hideId: string | undefined, opening: boolean): void {
     const shut = hideId !== undefined && endSigns(act), opens = opening || shut ? stage.doors[act].opens : 0;
+    const ret = hideId === undefined ? null : (stage.returns[act] ?? []);
+    const fromHideIds = hideId === undefined ? [] : ids.filter((id) => id !== caster && stage.classOf(id) !== 'wisp' && !ret!.some((q) => q.id === id));
+    let hideSlot = 0;
     for (const id of ids) {
       if (id === caster) {
         warping = id;
@@ -386,16 +392,28 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         if (!inSim(id)) raise(act, id);
         continue;
       }
-      const c = (hideId === undefined ? comers(act) : (stage.returns[act] ?? [])).find((q) => q.id === id) ?? fromHide(id, hideId);
-      if (!c) throw new Error(`the garden's groups: the level has no way in for ${id} in season ${act}`);
+      const c = (hideId === undefined ? comers(act) : ret!).find((q) => q.id === id)
+        ?? fromHide(id, hideId, hideSlot++, fromHideIds.length);
+      if (!c) {
+        if (hideId === undefined && stage.classOf(id) === 'phantom') {
+          whites.push({ id, act });
+          continue;
+        }
+        throw new Error(`the garden's groups: the level has no way in for ${id} in season ${act}`);
+      }
       comeIn(c, opens + c.after);
     }
   }
-  /** One the level has no place for in `returns`: out of his hiding place, and he stands at its exit. */
-  function fromHide(id: number, hideId: string | undefined): GardenCome | undefined {
+  /** One the level has no place for in `returns`: out of his hiding place, spread side by side 1.2 m apart when several come together. */
+  function fromHide(id: number, hideId: string | undefined, slot = 0, total = 1): GardenCome | undefined {
     const hide = stage.hides.find((h) => h.id === hideId), cls = stage.classOf(id);
     if (!hide || !cls) return undefined;
-    return { id, class: cls, from: hide.at, to: hide.exit, yaw: yawOf({ x: hide.exit.x - hide.at.x, y: 0, z: hide.exit.z - hide.at.z }), after: 0, fodder: true };
+    const yaw = yawOf({ x: hide.exit.x - hide.at.x, y: 0, z: hide.exit.z - hide.at.z });
+    const off = (slot - (total - 1) / 2) * HIDE_ABREAST_M;
+    const rx = Math.cos(yaw) * off, rz = -Math.sin(yaw) * off;
+    const from = { x: hide.at.x + rx, y: hide.at.y, z: hide.at.z + rz };
+    const to = { x: hide.exit.x + rx, y: hide.exit.y, z: hide.exit.z + rz };
+    return { id, class: cls, from, to, yaw, after: 0, fodder: true };
   }
   /** Winter's wraith: it waits in the ground and rises by itself, from the grave in his view. */
   function raise(act: Season, id: number): void {

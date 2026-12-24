@@ -303,4 +303,24 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(afterWin.garden.shutterDown, 'shut on load with spring won').toBe(true);
     expect(afterWin.sim.physics.dynamicSolids().some((s) => s.tag === shutter.tag)).toBe(true);
   }, T);
+
+  it('summer siege: three abreast 1.2 m apart out of a hiding place, and later whites (3236, 3237) rise in view without a hiding place', () => {
+    const p = page({ v: 1, level: 'journey', seed: 1, shrine: null, shrines: [], pose: null, time: 10, kills: 0, deaths: 0, bosses: 0, beaten: [], rung: [], abilities: [], killed: [], counted: [], spent: [], savedAt: 0, gardenSeasons: 1 });
+    const { garden, stage } = p;
+    const hide = stage.hides.find((h) => h.id !== 'spring-door') ?? stage.hides[0];
+    const trio = [3224, 3225, 3226];
+    const ctx = p.sim.context(emptyInput(), 1 / 60);
+    // 1. Three come out of the same hiding place side by side, 1.2 m apart
+    garden.onStep({ reset: [], won: [], arrivals: [{ groupId: stage.groupId, act: 2, ids: trio, hideId: hide.id }] }, ctx);
+    const pos = trio.map((id) => p.enemy(id)!.pos);
+    const d01 = Math.hypot(pos[1].x - pos[0].x, pos[1].z - pos[0].z);
+    const d12 = Math.hypot(pos[2].x - pos[1].x, pos[2].z - pos[1].z);
+    expect(d01, 'first two 1.2 m abreast').toBeCloseTo(1.2, 2);
+    expect(d12, 'second and third 1.2 m abreast').toBeCloseTo(1.2, 2);
+    // 2. Summer's two whites (3236, 3237) arrive without a hiding place and rise in view instead of throwing
+    const d0 = stage.descents[2][0];
+    p.go({ x: d0.foot.x, y: d0.foot.y, z: d0.foot.z - 12 });
+    expect(() => garden.onStep({ reset: [], won: [], arrivals: [{ groupId: stage.groupId, act: 2, ids: [3236, 3237] }] }, ctx)).not.toThrow();
+    p.until(() => !!p.enemy(3236) && !!p.enemy(3237), 5, 'both whites rise in view');
+  }, T);
 });
