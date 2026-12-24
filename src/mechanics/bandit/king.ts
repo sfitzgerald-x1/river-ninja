@@ -89,6 +89,7 @@ export const KING_AI = {
   wadeSlack: 0.1, // m of water his own steps may go beyond the planner's limit (pursuit.wadeDepth): its route passes that near
   lookSame: 1.5, // m: the second look's answer holds for a place this near to the one it was asked for
   lookGood: 3, // s: …and this long
+  wpReached: 0.6, // m from the route point he walks to (he stops 0.5 m short): he is there
   joinTries: 4, // of a remembered way's points nearest to him: the first he can walk to straight is where he takes it up
   // IN HIS CAMP (the lead's rule: an enemy never idles while an engaged player is alive, visible and standing anywhere a
   // player can stand): engaged in his courtyard, he has started nothing and closed less than campStallGain m in
@@ -1403,12 +1404,36 @@ export class BanditKing implements BossActor {
     const w = this.waterDepth(ctx, x, z, this.pos.y);
     return w > K.pursuit.wadeDepth + KING_AI.wadeSlack && w > this.waterDepth(ctx, this.pos.x, this.pos.z, this.pos.y);
   }
+  /** HANGING BY AN EDGE: a corner of his body rests on something and the ground under his middle is deeper below his feet than he walks down. Judged by his middle every
+   *  step is refused then, also back onto what he hangs by (in the first centimetres his middle is still over the drop): he stood on the rubble steps north of his fort for
+   *  up to 72 s, 1.87 m above the ground under him. */
+  private hangs(ctx: SimContext): boolean {
+    if (!this.grounded) return false;
+    const g = ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
+    return Number.isFinite(g) && this.pos.y - g > K.walkMaxDrop + 0.02;
+  }
+  /** Where his body comes to rest at x / z from feet at `y`: the highest floor under its footprint. */
+  private restsAt(ctx: SimContext, x: number, z: number, y: number): number {
+    let top = -Infinity;
+    for (const [i, j] of [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]]) top = Math.max(top, ctx.physics.groundHeight(x + i * KING_R * 0.98, z + j * KING_R * 0.98, y + MOVE.stepHeight + 0.05).y);
+    return top;
+  }
+  /** The footing rule of his steps (supportedAt); while he hangs by an edge, by how far his BODY falls: no deeper than walkMaxDrop, as ever, so off a cliff he never goes. */
+  private treads(ctx: SimContext, from: Vec3, x: number, z: number, hangs: boolean): boolean {
+    if (supportedAt(ctx.physics, from, x, z, KING_R, KING_H, K.walkMaxDrop)) return true;
+    if (!hangs) return false;
+    const y = this.restsAt(ctx, x, z, from.y);
+    return Number.isFinite(y) && from.y - y <= K.walkMaxDrop + 0.02 && !hazardFor(ctx.physics, { x, y, z }, KING_R, KING_H);
+  }
   /** His footing along `d` over the next 1.2 m (no drop deeper than walkMaxDrop, no hazard) and room for his body. */
   private openPathOk(ctx: SimContext, d: Vec3): boolean {
+    const hangs = this.hangs(ctx);
+    let from: Vec3 = this.pos;
     for (const s of [0.1, 0.4, 0.8, 1.2]) {
       const x = this.pos.x + d.x * s;
       const z = this.pos.z + d.z * s;
-      if (!supportedAt(ctx.physics, this.pos, x, z, KING_R, KING_H, K.walkMaxDrop) || this.stepTooDeep(ctx, x, z)) return false;
+      if (!this.treads(ctx, from, x, z, hangs) || this.stepTooDeep(ctx, x, z)) return false;
+      if (hangs) from = { x, y: this.restsAt(ctx, x, z, from.y), z };
     }
     // a STALL's fallback walk (a new mode, never less careful than his footing probe): no step into the player's live
     // fire — he goes round it or holds. (His ordinary pursuit, charge and leap ignore the player's fire by design: it is
@@ -1514,11 +1539,16 @@ export class BanditKing implements BossActor {
     }
     const path = this.plan?.path;
     if (!path || !path.length) return null;
-    while (path.length > 1 && distXZ(this.pos, path[0]) < 1.2) {
+    // (none while he hangs by an edge: the point beside him is the step he has to get back onto)
+    while (path.length > 1 && distXZ(this.pos, path[0]) < 1.2 && !this.hangs(ctx)) {
       // (the route points he passed, the last two: a stalled leg may lie between them — a point "passed" in plan from
       // below a riser he cannot climb)
       this.passed = [this.passed[1] ?? null, path.shift()!].filter((q): q is Vec3 => !!q).slice(-2);
     }
+    // (…and all of them up to the one he was walking to, once he is there: only the first was ever ticked off, so a way whose beginning lay to one side of him kept him
+    // standing ON the point he had reached until the next plan, up to a second)
+    const on = this.wpTo ? path.indexOf(this.wpTo) : -1;
+    if (on > 0 && on < path.length - 1 && distXZ(this.pos, path[on]) <= KING_AI.wpReached) this.passed = [...this.passed, ...path.splice(0, on + 1)].slice(-2);
     // the farthest route point within ~5 m that his body reaches in a STRAIGHT line (never a cut corner through a post)
     let k = 0;
     let acc = distXZ(this.pos, path[0]);
@@ -1552,11 +1582,12 @@ export class BanditKing implements BossActor {
     const d = distXZ(this.pos, q);
     const n = Math.max(1, Math.ceil(d / 0.5));
     let from = this.pos;
+    const hangs = this.hangs(ctx);
     for (let i = 1; i <= n; i++) {
       const x = this.pos.x + ((q.x - this.pos.x) * i) / n;
       const z = this.pos.z + ((q.z - this.pos.z) * i) / n;
-      if (!supportedAt(ctx.physics, from, x, z, KING_R, KING_H, K.walkMaxDrop) || this.waterDepth(ctx, x, z, from.y) > K.pursuit.wadeDepth) return false;
-      const y = ctx.physics.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05).y;
+      if (!this.treads(ctx, from, x, z, hangs) || this.waterDepth(ctx, x, z, from.y) > K.pursuit.wadeDepth) return false;
+      const y = hangs ? this.restsAt(ctx, x, z, from.y) : ctx.physics.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05).y;
       if (!ctx.physics.isFree(bodyBox({ pos: { x, y: y + MOVE.stepHeight + 0.02, z }, radius: KING_R * 0.95, height: KING_H - MOVE.stepHeight - 0.05 }))) return false;
       from = { x, y, z };
     }
@@ -3118,7 +3149,7 @@ export class BanditKing implements BossActor {
         const way = { x: Math.sin(a), z: Math.cos(a) };
         const x = this.pos.x + way.x * l;
         const z = this.pos.z + way.z * l;
-        if (!supportedAt(ctx.physics, this.pos, x, z, KING_R, KING_H, K.walkMaxDrop) || this.stepTooDeep(ctx, x, z)) continue;
+        if (!this.treads(ctx, this.pos, x, z, this.hangs(ctx)) || this.stepTooDeep(ctx, x, z)) continue;
         const body: Body = { pos: { ...this.pos }, vel: { x: (way.x * l) / ctx.dt, y: -0.5, z: (way.z * l) / ctx.dt }, radius: KING_R, height: KING_H };
         ctx.physics.moveAndCollide(body, ctx.dt, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
         if (Math.hypot(body.pos.x - this.pos.x, body.pos.z - this.pos.z) >= 0.6 * l) return way;
@@ -3180,7 +3211,7 @@ export class BanditKing implements BossActor {
       const inside = !this.campTarget || this.footprintInside(nx, nz) || !this.footprintInside(this.pos.x, this.pos.z);
       // OPEN CAMP: never into water deeper than pursuit.wadeDepth; in shallower water he wades (pursuit.wadeMul)
       const deep = !this.campTarget && this.stepTooDeep(ctx, nx, nz);
-      if (!this.topExit && (!inside || deep || !supportedAt(ctx.physics, this.pos, nx, nz, KING_R, KING_H, K.walkMaxDrop))) {
+      if (!this.topExit && (!inside || deep || !this.treads(ctx, this.pos, nx, nz, this.hangs(ctx)))) {
         this.vel.x = 0;
         this.vel.z = 0;
       }
