@@ -1,4 +1,7 @@
-// The table of sounds. `takes` and `level` must agree with tools/make.py, which makes the files.
+// The table of sounds. For those that are made, `takes` and `level` must agree with tools/make.py, which makes the files.
+
+/** Heard for as long as something lasts. */
+export type LastingName = 'berserk-on' | 'phase-on' | 'breath-charge' | 'fire-zone' | 'river' | 'waterfall' | 'campfire' | 'wind';
 
 export type SoundName =
   | 'step-earth'
@@ -15,11 +18,27 @@ export type SoundName =
   | 'blade-on-blade'
   | 'shuriken-throw'
   | 'shuriken-wood'
-  | 'shuriken-stone';
+  | 'shuriken-stone'
+  | 'warn-light'
+  | 'warn-heavy'
+  | 'bar-shut'
+  | 'bar-lift'
+  | 'gate-swing'
+  | 'gate-shut'
+  | 'gate-open'
+  | 'berserk-start'
+  | 'phase-out'
+  | 'phase-in'
+  | 'phase-still'
+  | 'breath-out'
+  | 'breath-burst'
+  | LastingName;
 
 export interface Sound {
   /** The readable name. */
   says: string;
+  /** Its files are in public/sfx. Without them nothing plays, but `heard` lists it as silent. */
+  made: boolean;
   versions: 1 | 2;
   /** Takes per version. */
   takes: number;
@@ -31,30 +50,56 @@ export interface Sound {
   game: boolean;
   /** Each play is up to this much faster or slower. */
   vary: number;
+  /** Must be heard at once: never dropped, never replaced by another sound, clear from afar and from the full side. */
+  first?: true;
 }
 
 const BODY = 0.06; // steps, landings, hits
 const STEEL = 0.03; // a blade that changes its pitch much sounds like another blade
 
 export const SOUNDS: Record<SoundName, Sound> = {
-  'step-earth': { says: 'Step on earth', versions: 2, takes: 5, level: -31, reach: 18, game: true, vary: BODY },
-  'step-wood': { says: 'Step on wood', versions: 2, takes: 5, level: -29, reach: 18, game: true, vary: BODY },
-  'step-stone': { says: 'Step on stone', versions: 2, takes: 5, level: -30, reach: 18, game: true, vary: BODY },
-  'step-snow': { says: 'Step on snow', versions: 2, takes: 5, level: -31, reach: 16, game: true, vary: BODY },
-  'step-water': { says: 'Step in water', versions: 1, takes: 4, level: -28, reach: 20, game: true, vary: BODY },
-  jump: { says: 'Jump', versions: 2, takes: 3, level: -31, reach: 14, game: true, vary: BODY },
-  'land-soft': { says: 'Soft landing', versions: 1, takes: 3, level: -27, reach: 18, game: true, vary: BODY },
-  'land-hard': { says: 'Hard landing', versions: 2, takes: 3, level: -20, reach: 30, game: true, vary: BODY },
-  roll: { says: 'Roll', versions: 1, takes: 3, level: -28, reach: 14, game: false, vary: BODY },
-  'sword-swish': { says: 'Sword swish', versions: 2, takes: 5, level: -25, reach: 24, game: true, vary: STEEL },
-  'hit-body': { says: 'Blow on a body', versions: 2, takes: 4, level: -19, reach: 28, game: true, vary: BODY },
-  'blade-on-blade': { says: 'Blade on blade', versions: 2, takes: 5, level: -19, reach: 36, game: true, vary: STEEL },
-  'shuriken-throw': { says: 'Shuriken thrown', versions: 2, takes: 4, level: -26, reach: 20, game: true, vary: STEEL },
-  'shuriken-wood': { says: 'Shuriken in wood', versions: 1, takes: 4, level: -22, reach: 30, game: true, vary: STEEL },
-  'shuriken-stone': { says: 'Shuriken on stone', versions: 1, takes: 4, level: -23, reach: 30, game: true, vary: STEEL },
+  'step-earth': { says: 'Step on earth', made: true, versions: 2, takes: 5, level: -31, reach: 18, game: true, vary: BODY },
+  'step-wood': { says: 'Step on wood', made: true, versions: 2, takes: 5, level: -29, reach: 18, game: true, vary: BODY },
+  'step-stone': { says: 'Step on stone', made: true, versions: 2, takes: 5, level: -30, reach: 18, game: true, vary: BODY },
+  'step-snow': { says: 'Step on snow', made: true, versions: 2, takes: 5, level: -31, reach: 16, game: true, vary: BODY },
+  'step-water': { says: 'Step in water', made: true, versions: 1, takes: 4, level: -28, reach: 20, game: true, vary: BODY },
+  jump: { says: 'Jump', made: true, versions: 2, takes: 3, level: -31, reach: 14, game: true, vary: BODY },
+  'land-soft': { says: 'Soft landing', made: true, versions: 1, takes: 3, level: -27, reach: 18, game: true, vary: BODY },
+  'land-hard': { says: 'Hard landing', made: true, versions: 2, takes: 3, level: -20, reach: 30, game: true, vary: BODY },
+  roll: { says: 'Roll', made: true, versions: 1, takes: 3, level: -28, reach: 14, game: false, vary: BODY },
+  'sword-swish': { says: 'Sword swish', made: true, versions: 2, takes: 5, level: -25, reach: 24, game: true, vary: STEEL },
+  'hit-body': { says: 'Blow on a body', made: true, versions: 2, takes: 4, level: -19, reach: 28, game: true, vary: BODY },
+  'blade-on-blade': { says: 'Blade on blade', made: true, versions: 2, takes: 5, level: -19, reach: 36, game: true, vary: STEEL },
+  'shuriken-throw': { says: 'Shuriken thrown', made: true, versions: 2, takes: 4, level: -26, reach: 20, game: true, vary: STEEL },
+  'shuriken-wood': { says: 'Shuriken in wood', made: true, versions: 1, takes: 4, level: -22, reach: 30, game: true, vary: STEEL },
+  'shuriken-stone': { says: 'Shuriken on stone', made: true, versions: 1, takes: 4, level: -23, reach: 30, game: true, vary: STEEL },
+
+  // No files yet: `takes` is filled in and `level` settled when they are made. The lasting ones work out their own distance (lasting.ts).
+  'warn-light': { says: 'Warning: a light blow', made: false, versions: 1, takes: 0, level: -20, reach: 70, game: true, vary: STEEL, first: true },
+  'warn-heavy': { says: 'Warning: a heavy blow', made: false, versions: 1, takes: 0, level: -17, reach: 70, game: true, vary: STEEL, first: true },
+  'bar-shut': { says: 'A barred gate shuts', made: false, versions: 1, takes: 0, level: -19, reach: 60, game: true, vary: BODY },
+  'bar-lift': { says: 'A bar lifts', made: false, versions: 1, takes: 0, level: -20, reach: 60, game: true, vary: BODY },
+  'gate-swing': { says: 'A fort gate swings', made: false, versions: 1, takes: 0, level: -24, reach: 60, game: true, vary: BODY },
+  'gate-shut': { says: 'A fort gate is shut', made: false, versions: 1, takes: 0, level: -18, reach: 60, game: true, vary: BODY },
+  'gate-open': { says: 'A fort gate opens', made: false, versions: 1, takes: 0, level: -21, reach: 60, game: true, vary: BODY },
+  'berserk-start': { says: 'Berserk begins', made: false, versions: 1, takes: 0, level: -18, reach: 30, game: true, vary: STEEL },
+  'phase-out': { says: 'Phase: he leaves', made: false, versions: 1, takes: 0, level: -23, reach: 30, game: true, vary: STEEL },
+  'phase-in': { says: 'Phase: he arrives', made: false, versions: 1, takes: 0, level: -23, reach: 30, game: true, vary: STEEL },
+  'phase-still': { says: 'Phase: he vanishes', made: false, versions: 1, takes: 0, level: -24, reach: 30, game: true, vary: STEEL },
+  'breath-out': { says: 'Dragon’s Breath leaves him', made: false, versions: 1, takes: 0, level: -20, reach: 40, game: true, vary: BODY },
+  'breath-burst': { says: 'Dragon’s Breath bursts', made: false, versions: 1, takes: 0, level: -17, reach: 60, game: true, vary: BODY },
+  'berserk-on': { says: 'In Berserk', made: false, versions: 1, takes: 0, level: -28, reach: 0, game: true, vary: 0 },
+  'phase-on': { says: 'In Phase', made: false, versions: 1, takes: 0, level: -30, reach: 0, game: true, vary: 0 },
+  'breath-charge': { says: 'Dragon’s Breath is held', made: false, versions: 1, takes: 0, level: -26, reach: 0, game: true, vary: 0 },
+  'fire-zone': { says: 'Burning ground', made: false, versions: 1, takes: 0, level: -26, reach: 24, game: true, vary: 0 },
+  river: { says: 'River', made: false, versions: 1, takes: 0, level: -30, reach: 22, game: true, vary: 0 },
+  waterfall: { says: 'Waterfall', made: false, versions: 1, takes: 0, level: -24, reach: 60, game: true, vary: 0 },
+  campfire: { says: 'Camp fire', made: false, versions: 1, takes: 0, level: -32, reach: 12, game: true, vary: 0 },
+  wind: { says: 'Wind', made: false, versions: 1, takes: 0, level: -36, reach: 0, game: true, vary: 0 },
 };
 
-export const SOUND_NAMES = Object.keys(SOUNDS) as SoundName[];
+/** Those with files. */
+export const SOUND_NAMES = (Object.keys(SOUNDS) as SoundName[]).filter((n) => SOUNDS[n].made);
 
 /** Decibels to a factor. */
 export const dB = (v: number): number => Math.pow(10, v / 20);

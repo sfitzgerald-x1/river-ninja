@@ -1,8 +1,10 @@
 // The Web Audio side: the context, the files, the voices, the volume.
+import type { FireZoneView } from '../core/contract';
 import { Rng } from '../core/math';
+import { GLIDE, LASTING, type Heard, type Places } from './lasting';
 import type { Cue } from './listen';
 import type { SoundSettings } from './settings';
-import { SOUNDS, SOUND_NAMES, dB, type SoundName } from './sounds';
+import { SOUNDS, SOUND_NAMES, dB, type LastingName, type SoundName } from './sounds';
 
 const VOICES = 24;
 const SAME = 4; // of one sound
@@ -11,11 +13,17 @@ const AGAIN = 0.035; // s: the same sound of the same owner plays once
 const CUT = 0.005; // s: fade of a replaced voice
 const PAUSE = 0.06; // s: master ramp
 const NEAR = 5; // m: full loudness up to here
+const FAR = 0.35; // a warning loses no more than this by its distance
 const PAN = 0.7;
+const PAN_FIRST = 1;
 const PAN_OWN = 0.15;
 const ONSET = dB(-50); // MP3 decoders may put silence first: the sound starts where this is passed …
 const LEAD = 0.002; // … less this much (s)
 const KEPT = 16;
+const EVERY = 0.1; // s: how often the lasting sounds are worked out
+const STEP = 0.01; // a smaller change is not sent
+const REST = 2; // s of silence, then a lasting voice is stopped
+const GONE = 0.001; // so near to its aim, a glide is over
 /** The gestures that may start sound; iOS can interrupt a running context, so they stay subscribed. */
 const GESTURES = ['pointerup', 'touchend', 'click', 'keydown'] as const;
 
@@ -48,12 +56,38 @@ export interface HeardSound {
   version: 'a' | 'b';
   /** performance.now() at its start, ms. */
   at: number;
+  /** Without files: nothing was played. */
+  silent: boolean;
+}
+/** A lasting sound: its own nodes, outside the voices. */
+interface Long {
+  name: LastingName;
+  /** null: no files, so no nodes. */
+  gain: GainNode | null;
+  pan: StereoPannerNode | null;
+  src: AudioBufferSourceNode | null;
+  version: 'a' | 'b';
+  /** Heard, or silent for less than REST. */
+  on: boolean;
+  /** Where loudness and side glide to, as last sent. */
+  to: number;
+  side: number;
+  /** Time constant of the glide (s). */
+  glide: number;
+  /** The last time it was not silent. */
+  soundedAt: number;
 }
 
 export class Engine {
   /** Newest last. The entries are reused once there are 16. */
   readonly heard: HeardSound[] = [];
-  private readonly blank: HeardSound[] = Array.from({ length: KEPT }, () => ({ name: 'jump', version: 'a', at: 0 }));
+  private readonly blank: HeardSound[] = Array.from({ length: KEPT }, () => ({ name: 'jump', version: 'a', at: 0, silent: false }));
+  /** How loud each lasting sound is now: the same curve as its node's. */
+  readonly lasting = Object.fromEntries(LASTING.map((n) => [n, 0])) as Record<LastingName, number>;
+  private readonly longs: Long[] = LASTING.map((name) => ({ name, gain: null, pan: null, src: null, version: 'a', on: false, to: 0, side: 0, glide: 1, soundedAt: 0 }));
+  private askAt = 0;
+  private glidedAt = 0;
+  private lost = false; // the level could not be read: not tried again
   private readonly rng = new Rng(0x50f7);
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -78,7 +112,10 @@ export class Engine {
   private py = 0;
   private pz = 0;
 
-  constructor(private readonly settings: SoundSettings) {}
+  constructor(
+    private readonly settings: SoundSettings,
+    private readonly places: Places | null = null,
+  ) {}
 
   /** Wait for a gesture. Starts nothing. */
   arm(): void {
@@ -106,39 +143,49 @@ export class Engine {
     this.fetchFiles().catch((e) => this.complain(e));
   }
 
-  frame(m: ArrayLike<number>, paused: boolean): void {
+  frame(m: ArrayLike<number>, paused: boolean, me?: Heard, fires?: readonly FireZoneView[]): void {
     this.rx = m[0];
     this.ry = m[1];
     this.rz = m[2];
     this.px = m[12];
     this.py = m[13];
     this.pz = m[14];
-    if (paused === this.paused) return;
-    this.paused = paused;
-    this.fadeMaster();
+    if (paused !== this.paused) {
+      this.paused = paused;
+      this.fadeMaster();
+    }
+    if (!paused && this.places && !this.lost && this.ready) this.surround(this.places, m, me, fires);
   }
 
   play(cue: Cue): void {
     const ctx = this.ctx;
-    const bank = this.banks.get(cue.name);
-    if (!ctx || !bank || !this.ready) return;
+    if (!ctx || !this.ready) return;
     const now = ctx.currentTime;
     const sound = SOUNDS[cue.name];
+    const bank = this.banks.get(cue.name);
+    if (sound.made && !bank) return;
+    const first = sound.first === true;
 
     const dx = cue.x - this.px;
     const dy = cue.y - this.py;
     const dz = cue.z - this.pz;
     const d = Math.hypot(dx, dy, dz);
+    if (!bank) {
+      if (cue.own || d <= sound.reach) this.note(cue.name, 'a', true);
+      return;
+    }
     let level = cue.gain * dB(-2 * this.rng.next());
     if (!cue.own) {
       if (!(d <= sound.reach)) return;
-      if (d > NEAR) level *= NEAR / d;
+      if (d > NEAR) level *= first ? Math.max(FAR, NEAR / d) : NEAR / d;
     }
     const loud = level * dB(sound.level);
 
     let free: Voice | null = null;
     let quietest: Voice | null = null;
     let quietestSame: Voice | null = null;
+    let leaving: Voice | null = null;
+    let oldest: Voice | null = null;
     let running = 0;
     let same = 0;
     for (let i = 0; i < this.voices.length; i++) {
@@ -148,15 +195,25 @@ export class Engine {
         free = v;
         continue;
       }
-      if (v.leaving) continue;
+      if (v.leaving) {
+        leaving = v;
+        continue;
+      }
       running++;
-      if (!quietest || v.loud < quietest.loud) quietest = v;
+      if (!oldest || v.start < oldest.start) oldest = v;
+      // (a warning that sounds gives its place to nothing)
+      if (!(v.name && SOUNDS[v.name].first) && (!quietest || v.loud < quietest.loud)) quietest = v;
       if (v.name !== cue.name) continue;
       same++;
       if (!quietestSame || v.loud < quietestSame.loud) quietestSame = v;
     }
-    const out = same >= SAME ? quietestSame : running >= VOICES ? quietest : null;
-    if (!free || (out && out.loud >= loud)) return;
+    const full = running >= VOICES;
+    let out = same >= SAME && !first ? quietestSame : full ? quietest : null;
+    if (first) {
+      free ??= leaving ?? oldest; // (no node to spare: one that fades already, else the oldest)
+      if (out === free) out = null;
+    } else if ((full && !out) || (out && out.loud >= loud)) return;
+    if (!free) return;
 
     const version = this.settings.pick(cue.name) === 'b' && bank.b.length ? 'b' : 'a';
     const takes = bank[version];
@@ -183,22 +240,27 @@ export class Engine {
     free.gain.gain.setValueAtTime(g, now);
     if (free.pan) {
       const side = d > 1e-6 ? (dx * this.rx + dy * this.ry + dz * this.rz) / d : 0;
-      free.pan.pan.value = Math.min(1, Math.max(-1, side)) * (cue.own ? PAN_OWN : PAN);
+      free.pan.pan.value = Math.min(1, Math.max(-1, side)) * (cue.own ? PAN_OWN : first ? PAN_FIRST : PAN);
     }
-    src.start(0, take.from);
+    src.start(cue.after > 0 ? now + cue.after : 0, take.from);
     free.src = src;
     free.name = cue.name;
     free.owner = cue.owner;
     free.start = now;
-    free.end = now + (take.buffer.duration - take.from) / speed;
+    free.end = now + cue.after + (take.buffer.duration - take.from) / speed;
     free.level = g;
     free.loud = loud;
     free.leaving = false;
 
+    this.note(cue.name, version, false);
+  }
+
+  private note(name: SoundName, version: 'a' | 'b', silent: boolean): void {
     const h = this.blank.pop() ?? this.heard.shift()!;
-    h.name = cue.name;
+    h.name = name;
     h.version = version;
     h.at = performance.now();
+    h.silent = silent;
     this.heard.push(h);
   }
 
@@ -227,6 +289,87 @@ export class Engine {
     g.setValueAtTime(v.level, now);
     g.linearRampToValueAtTime(0, now + CUT);
     v.src?.stop(now + CUT * 2);
+  }
+
+  // ---------------------------------------------------------------- what lasts
+
+  private surround(places: Places, m: ArrayLike<number>, me: Heard | undefined, fires: readonly FireZoneView[] | undefined): void {
+    const now = this.ctx!.currentTime;
+    const dt = now - this.glidedAt;
+    this.glidedAt = now;
+    for (let i = 0; i < this.longs.length; i++) {
+      const l = this.longs[i];
+      const at = this.lasting[l.name];
+      if (at === l.to) continue;
+      const v = l.to + (at - l.to) * Math.exp(-dt / l.glide);
+      this.lasting[l.name] = Math.abs(v - l.to) < GONE ? l.to : v;
+    }
+    if (now < this.askAt) return;
+    this.askAt = now + EVERY;
+    try {
+      places.ask(m, now, me, fires);
+    } catch (e) {
+      this.lost = true;
+      for (const l of this.longs) {
+        this.aim(l, 0, 0, now);
+        this.lasting[l.name] = 0;
+        l.src?.stop(now + REST);
+      }
+      throw e;
+    }
+    for (let i = 0; i < this.longs.length; i++) {
+      const l = this.longs[i];
+      this.aim(l, places.loud[l.name], places.side[l.name], now);
+    }
+  }
+
+  private aim(l: Long, want: number, side: number, now: number): void {
+    const to = want > 0 ? Math.min(1, want) : 0; // (also of NaN)
+    const moved = Math.abs(to - l.to) >= STEP || (to === 0 && l.to !== 0);
+    if (moved && !l.on) {
+      l.on = true;
+      l.side = side;
+      l.pan?.pan.setValueAtTime(side * PAN, now);
+      if (!SOUNDS[l.name].made) this.note(l.name, 'a', true);
+      else if (this.loop(l)) this.note(l.name, l.version, false);
+    }
+    if (!l.on) return;
+    if (l.src && l.version !== this.settings.pick(l.name)) this.loop(l);
+    if (moved) {
+      l.glide = GLIDE[l.name][to > l.to ? 0 : 1];
+      l.to = to;
+      l.gain?.gain.setTargetAtTime(l.pan ? to : to * Math.SQRT1_2, now, l.glide);
+    }
+    if (l.to > 0 && Math.abs(side - l.side) >= STEP) {
+      l.side = side;
+      l.pan?.pan.setTargetAtTime(side * PAN, now, l.glide);
+    }
+    if (l.to > 0 || this.lasting[l.name] > 0) l.soundedAt = now;
+    else if (now - l.soundedAt >= REST) {
+      l.on = false;
+      l.src?.stop();
+      l.src?.disconnect();
+      l.src = null;
+    }
+  }
+
+  /** Starts its loop in the chosen version, also in place of the other one. The loudness is the node's and goes on. */
+  private loop(l: Long): boolean {
+    const bank = this.banks.get(l.name);
+    l.version = this.settings.pick(l.name);
+    const take = bank && (l.version === 'b' && bank.b.length ? bank.b[0] : bank.a[0]);
+    if (!take || !l.gain) return false;
+    l.src?.stop();
+    l.src?.disconnect();
+    const src = this.ctx!.createBufferSource();
+    src.buffer = take.buffer;
+    src.loop = true;
+    src.loopStart = take.from;
+    src.loopEnd = take.buffer.duration;
+    src.connect(l.gain);
+    src.start(0, take.from);
+    l.src = src;
+    return true;
   }
 
   // ---------------------------------------------------------------- context
@@ -299,6 +442,16 @@ export class Engine {
         pan.connect(master);
       } else gain.connect(master);
       this.voices.push({ gain, pan, src: null, name: null, owner: 0, start: 0, end: 0, level: 0, loud: 0, leaving: false });
+    }
+    for (const l of this.longs) {
+      if (!SOUNDS[l.name].made) continue;
+      l.gain = ctx.createGain();
+      l.gain.gain.value = 0;
+      l.pan = pans ? ctx.createStereoPanner() : null;
+      if (l.pan) {
+        l.gain.connect(l.pan);
+        l.pan.connect(master);
+      } else l.gain.connect(master);
     }
     return master;
   }

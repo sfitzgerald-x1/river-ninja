@@ -1,25 +1,32 @@
 // The sound of the game. It only listens: it reads events, the camera and the level, and changes none of them.
-import type { GameEvents, Level } from '../core/contract';
+import type { FireZoneView, GameEvents, Level } from '../core/contract';
 import type { EventBus } from '../core/events';
 import type { PhysicsWorld } from '../core/physics';
 import { Engine } from './engine';
+import { Places, type Heard } from './lasting';
 import { LISTENED, createListener, type Listened } from './listen';
 import { createSettings, type SoundSettings } from './settings';
-import type { SoundName } from './sounds';
+import type { LastingName, SoundName } from './sounds';
 
-export { SOUNDS, type SoundName } from './sounds';
+export type { Heard } from './lasting';
+export { SOUNDS, type LastingName, type SoundName } from './sounds';
 export type { SoundSettings } from './settings';
 
 export interface GameAudio {
   /** Fetch the files: once, after the first picture. */
   load(): void;
-  /** every drawn frame. `m`: the camera's matrixWorld.elements (right = 0..2, position = 12..14) */
-  frame(m: ArrayLike<number>, paused: boolean): void;
+  /** every drawn frame. `m`: the camera's matrixWorld.elements (right = 0..2, position = 12..14). `me`: the player's view (any
+   *  CharacterView; with the HUD's `fireCharge` on it the held charge is heard too), `fires`: the burning ground, both as the game
+   *  draws them this frame */
+  frame(m: ArrayLike<number>, paused: boolean, me?: Heard, fires?: readonly FireZoneView[]): void;
   readonly settings: SoundSettings;
   /** true once the files are decoded and the context runs */
   readonly ready: boolean;
-  /** The last sounds really started, newest last, 16 at most. `at`: performance.now() in ms. The array and its entries are reused: copy what you keep. */
-  readonly heard: readonly { name: SoundName; version: 'a' | 'b'; at: number }[];
+  /** The last sounds started, newest last, 16 at most; of a lasting sound, when it begins to be heard. `silent`: it has no files yet, so
+   *  nothing was played. `at`: performance.now() in ms. The array and its entries are reused: copy what you keep. */
+  readonly heard: readonly { name: SoundName; version: 'a' | 'b'; at: number; silent: boolean }[];
+  /** How loud each lasting sound is now, 0..1 before the volume. One object; `frame` keeps it up to date while `ready`. */
+  readonly lasting: Readonly<Record<LastingName, number>>;
   dispose(): void;
 }
 
@@ -32,7 +39,7 @@ export function createAudio(o: {
   all?: boolean;
 }): GameAudio {
   const settings = createSettings();
-  const engine = new Engine(settings);
+  const engine = new Engine(settings, new Places(o.level, o.physics));
   const listener = createListener(o);
   /** Nothing that goes wrong with the sound may reach the game (the event bus rethrows). */
   const safely = (fn: () => void): void => {
@@ -57,13 +64,14 @@ export function createAudio(o: {
   return {
     settings,
     heard: engine.heard,
+    lasting: engine.lasting,
     get ready() {
       return engine.ready;
     },
     load: () => safely(() => engine.load()),
-    frame(m, paused) {
+    frame(m, paused, me, fires) {
       try {
-        engine.frame(m, paused);
+        engine.frame(m, paused, me, fires);
       } catch (e) {
         engine.complain(e);
       }

@@ -1,6 +1,6 @@
 // Which event makes which sound. No Web Audio, no DOM: it reads the event and the level and changes neither.
-import type { GameEvents, HitKind, Level } from '../core/contract';
-import type { Vec3 } from '../core/math';
+import type { BossId, GameEvents, HitKind, Level, NinjaClass } from '../core/contract';
+import type { Box3, Vec3 } from '../core/math';
 import type { PhysicsWorld } from '../core/physics';
 import { createFooting, type Footing } from './ground';
 import { SOUNDS, dB, type SoundName } from './sounds';
@@ -18,9 +18,14 @@ export interface Cue {
   /** Factor, not dB. */
   gain: number;
   speed: number;
+  /** s from now until it starts. */
+  after: number;
 }
 
-export const LISTENED = ['footstep', 'dodge', 'jump', 'land', 'swipe', 'hit', 'deflect', 'throw', 'projectileImpact'] as const satisfies readonly (keyof GameEvents)[];
+export const LISTENED = [
+  'footstep', 'dodge', 'jump', 'land', 'swipe', 'hit', 'deflect', 'throw', 'projectileImpact',
+  'enemyTelegraph', 'barredGate', 'barredGateShut', 'gate', 'abilityUsed', 'teleport',
+] as const satisfies readonly (keyof GameEvents)[];
 export type Listened = (typeof LISTENED)[number];
 
 const STEP: Record<Footing, SoundName> = { earth: 'step-earth', wood: 'step-wood', stone: 'step-stone', snow: 'step-snow', water: 'step-water' };
@@ -48,6 +53,31 @@ const HIT: Record<HitKind, 'near' | 'thrown' | 'none'> = {
   hazard: 'none',
 };
 
+type Tell = GameEvents['enemyTelegraph']['kind'];
+
+/** The announced blows that cost him two hearts or more; every other one is light. The kind alone does not tell: a berserker's
+ *  'slam' costs one heart, the King's two. Read from src/mechanics (shared/tuning.ts, and each class); a new class must be sorted here. */
+const HEAVY: Record<NinjaClass | BossId | 'oldShogun' | 'stranger', readonly Tell[]> = {
+  blade: [],
+  archer: [],
+  phantom: [],
+  bandit: [],
+  wisp: [],
+  berserker: [],
+  wanderer: [],
+  lieutenant: [], // his reaping 'sweep' too
+  sorcerer: [],
+  heavy: ['slam', 'sweep', 'thrust'], // (his 'slash' is the riposte: one)
+  banditKing: ['rush', 'slam'],
+  dragonEmpress: [],
+  hollowRonin: ['leap', 'rush'], // two and three (the later cuts of a string: one)
+  shogun: ['slash', 'rush', 'leap'], // (his cut at one who is above him, a 'slash' as well: one)
+  oldShogun: ['thrust', 'slam'], // the slam: two in his last phase
+  // Not in the level's list: henchmen, wisps and echoes that join a fight. All their blows cost one, and none has these three names.
+  stranger: ['slam', 'sweep', 'thrust'],
+};
+const TOO_LATE = 0.05; // s: so short a warning calls one off (0) or says "now" (one step). Nobody could answer it
+
 const SOFT = 5; // m/s: slower landings are only a step
 const HARD = 13;
 const RING = 64; // thrown blades remembered: more than are ever in the air
@@ -59,7 +89,7 @@ export interface Listener {
 
 export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'>; playerId: () => number; all?: boolean }): Listener {
   const footing = createFooting(o.level);
-  const out: Cue = { name: 'step-earth', x: 0, y: 0, z: 0, owner: 0, own: false, gain: 1, speed: 1 };
+  const out: Cue = { name: 'step-earth', x: 0, y: 0, z: 0, owner: 0, own: false, gain: 1, speed: 1, after: 0 };
   const ids = new Float64Array(RING).fill(NaN);
   const throwers = new Float64Array(RING);
   let next = 0;
@@ -75,7 +105,21 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
     out.own = own;
     out.gain = dB(db);
     out.speed = speed;
+    out.after = 0;
     return out;
+  };
+  const isHeavy = (id: number, kind: Tell): boolean => {
+    for (const s of o.level.spawns.enemies) if (s.id === id) return HEAVY[s.kind === 'ninja' ? (s.class ?? 'blade') : (s.boss ?? 'oldShogun')].includes(kind);
+    return HEAVY.stranger.includes(kind);
+  };
+  const closing = new Set<number>(); // forts whose gate swings shut or is shut
+  const barred = new Set<number>(); // gates that have shut behind him
+  const middle: Vec3 = { x: 0, y: 0, z: 0 };
+  const centre = (b: Box3): Vec3 => {
+    middle.x = (b.min.x + b.max.x) / 2;
+    middle.y = (b.min.y + b.max.y) / 2;
+    middle.z = (b.min.z + b.max.z) / 2;
+    return middle;
   };
 
   const hears: { [K in Listened]: (e: GameEvents[K]) => Cue | null } = {
@@ -123,6 +167,8 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       return cue('shuriken-throw', e.pos, e.ownerId, e.ownerId === o.playerId());
     },
     projectileImpact(e) {
+      // only the burst of Dragon's Breath has a level, also on a body
+      if (e.level !== undefined) return cue('breath-burst', e.pos, e.projectileId, false, (e.level - 3) * 2, 1.12 - 0.06 * e.level);
       if (e.onEntity) return null; // the body makes a `hit` or a `deflect`
       const i = ids.indexOf(e.projectileId);
       if (i < 0) return null;
@@ -140,6 +186,40 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       if (foot === 'wood') return cue('shuriken-wood', pos, owner, false);
       if (foot === 'stone') return cue('shuriken-stone', pos, owner, false);
       return cue(STEP[foot], pos, owner, false, 4);
+    },
+    enemyTelegraph: (e) => (e.duration > TOO_LATE ? cue(isHeavy(e.enemyId, e.kind) ? 'warn-heavy' : 'warn-light', e.pos, e.enemyId, false) : null),
+    barredGate(e) {
+      barred.delete(e.gateId);
+      return e.restored ? null : cue('bar-lift', e.pos, e.gateId, false);
+    },
+    barredGateShut(e) {
+      if (e.state === 'shutting') return null; // it may still ease back
+      if (e.state === 'shut') {
+        barred.add(e.gateId);
+        return e.restored ? null : cue('bar-shut', e.pos, e.gateId, false);
+      }
+      // 'open' again, as he was shut out: a bar lifts, if it was down
+      return barred.delete(e.gateId) && !e.restored ? cue('bar-lift', e.pos, e.gateId, false) : null;
+    },
+    gate(e) {
+      const swings = !e.closed && e.closeIn !== undefined;
+      if (swings || e.closed) closing.add(e.fortId);
+      else if (!closing.delete(e.fortId)) return null; // it stood open; so it does when the exit's seal goes, right after its opening
+      const box = o.level.forts.find((f) => f.id === e.fortId)?.gate;
+      return box ? cue(swings ? 'gate-swing' : e.closed ? 'gate-shut' : 'gate-open', centre(box), e.fortId, false) : null;
+    },
+    abilityUsed(e) {
+      if (e.ownerId !== o.playerId()) return null;
+      if (e.id === 'berserk') return cue('berserk-start', e.pos, e.ownerId, true);
+      if (e.id === 'fire') return cue('breath-out', e.pos, e.ownerId, true);
+      return e.to ? null : cue('phase-still', e.pos, e.ownerId, true); // (a step says `teleport` as well)
+    },
+    teleport(e) {
+      if (e.actorId !== o.playerId()) return null;
+      if (e.phase === 'vanish') return cue('phase-out', e.from, e.actorId, false);
+      const c = cue('phase-in', e.to, e.actorId, true);
+      c.after = e.duration; // both are said at once; he is there when it is over
+      return c;
     },
   };
 
