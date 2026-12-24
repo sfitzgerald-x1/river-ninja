@@ -355,8 +355,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     (sorc as unknown as { restLeft: number }).restLeft = 1.2;
     for (let k = 0; k < Math.round(35 / FIXED_DT); k++) {
       Object.assign(player.pos, { x: 114, y: GALLERY_Y, z: 514 });
-      const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
-      sim.step(chaseInput(sim, player.pos, yaw), FIXED_DT);
+      sim.step(chaseInput(sim, player.pos, 0), FIXED_DT);
     }
     const st = sorc.stats as unknown as { ringsRunning: number; casts: { fan: number; ring: number }; storms: number };
     console.log(`[watchGallery] 8. standing still on gallery (35 s): fan=${st.casts.fan}, ring=${st.casts.ring}, storms=${st.storms}, ringsRunning=${st.ringsRunning}`);
