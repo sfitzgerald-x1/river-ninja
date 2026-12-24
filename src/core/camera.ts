@@ -206,6 +206,9 @@ export function tunnelHeadroom(decor: readonly Decor[]): Headroom | null {
   return { near, drop, reach, among, above, covers };
 }
 
+/** Beside a wall: m the lens stays off it, and m/s it slides in at the most. */
+const SIDE = { clear: 0.15, pull: 4 } as const;
+
 export class ThirdPersonCamera implements CameraRig {
   yaw = 0;
   pitch = -0.25;
@@ -223,6 +226,8 @@ export class ThirdPersonCamera implements CameraRig {
   sensitivity = 0.0026;
   private smoothedTarget: Vec3 | null = null;
   private currentDist = 6.5;
+  /** How far the lens is beside his shoulders now (m; null: not known yet, taken at once): `shoulderOffset`, or less where a wall is nearer. */
+  private side: number | null = null;
   /** Is he on top of the gates (`FollowOptions.headroom`), and how far the lens has come over to that side (0 … 1; null: not
    *  known yet, taken at once). */
   private onGates = false;
@@ -255,7 +260,28 @@ export class ThirdPersonCamera implements CameraRig {
     st.z = damp(st.z, want.z, k, dt);
     if (opts.autoYaw) this.yaw = dampAngle(this.yaw, opts.autoYaw.yaw, opts.autoYaw.weight, dt);
     const fwd = dirFromYawPitch(this.yaw, this.pitch);
-    const off = opts.shoulderOffset ?? 0.45;
+    // over the shoulder only as far as there is room: beside a wall the lens would look out of the stone. In fast, out slowly
+    const full = opts.shoulderOffset ?? 0.45;
+    let free = full;
+    if (physics && full !== 0) {
+      const way = Math.sign(full), reach = Math.abs(full) + SIDE.clear;
+      const hit = physics.raycast(st, { x: st.x - Math.cos(this.yaw) * way * reach, y: st.y, z: st.z + Math.sin(this.yaw) * way * reach }, opts.passes);
+      if (hit) free = way * Math.max(0, hit.t * reach - SIDE.clear);
+    }
+    if (this.side === null) this.side = free;
+    else if (Math.abs(free) < Math.abs(this.side)) this.side = Math.sign(full) * Math.max(Math.abs(free), Math.abs(this.side) - SIDE.pull * dt);
+    else if (this.side !== free) {
+      // (out again only where nothing it would have to come nearer for stands behind him: a post he has just run past)
+      const back = dirFromYawPitch(this.yaw, this.pitch), next = damp(this.side, free, 4, dt);
+      const open = (o: number): number => {
+        const from = { x: st.x - Math.cos(this.yaw) * o, y: st.y, z: st.z + Math.sin(this.yaw) * o };
+        return physics?.raycast(from, { x: from.x - back.x * this.distance, y: from.y - back.y * this.distance, z: from.z - back.z * this.distance }, opts.passes)?.t ?? 1;
+      };
+      if (open(next) > open(this.side) - 0.02) this.side = Math.abs(free - next) < 1e-4 ? free : next;
+    }
+    const off = this.side;
+    // while it slides in the lens may still be beside or in what it makes room for: what stands behind him is looked for from where it is going
+    const cast = Math.abs(free) < Math.abs(off) ? free - off : 0;
     // right vector for yaw: (-cos, 0, sin)
     const rx = -Math.cos(this.yaw) * off;
     const rz = Math.sin(this.yaw) * off;
@@ -277,7 +303,8 @@ export class ThirdPersonCamera implements CameraRig {
     }
     const passes = room ? (o: Solid): boolean => room.covers(o) || !!opts.passes?.(o) : opts.passes;
     if (physics) {
-      const hit = physics.raycast(target, ideal, passes);
+      const cx = -Math.cos(this.yaw) * cast, cz = Math.sin(this.yaw) * cast;
+      const hit = physics.raycast({ x: target.x + cx, y: target.y, z: target.z + cz }, { x: ideal.x + cx, y: ideal.y, z: ideal.z + cz }, passes);
       if (hit) dist = Math.max(this.minDistance * 0.5, hit.t * dist - 0.3);
     }
     let screen = Infinity;
@@ -318,7 +345,7 @@ export class ThirdPersonCamera implements CameraRig {
       // nearest lens fits in between. Level (`fall` 0) `reach` is just that, the distance to the nearest beam as high as they are; it
       // is less than 0 over one. Without this he would have the lens at his back whenever he drops through the gap between two gates.
       const least = this.minDistance * 0.5, flat = Math.max(0.01, Math.hypot(fwd.x, fwd.z));
-      if (room.reach(st.x, target.y, st.z, 0) >= Math.hypot(off, least)) {
+      if (room.reach(st.x, target.y, st.z, 0) >= Math.hypot(full, least)) {
         // from the point the shoulder turns round: at `m` along the line the lens is hypot(off, m * flat) away from it
         const limitAt = (sink: number, level: number): number => {
           const rho = room.reach(st.x, target.y, st.z, sink / level);
@@ -357,7 +384,9 @@ export class ThirdPersonCamera implements CameraRig {
     this.onGates = false;
     this.over = null;
     this.held = null;
+    this.side = null;
     this.follow(feet, 1, null);
+    this.side = null;
     this.shown = null;
   }
 
