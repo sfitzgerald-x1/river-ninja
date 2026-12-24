@@ -392,7 +392,9 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     expect(st.ringsRunning, 'never two rings running').toBeLessThanOrEqual(1);
     expect(st.safetyWarps).toBe(0);
     expect(st.safetyCastWarps).toBe(0);
-    expect(maxCastEndToCharge, 'castEndToNextCharge <= 8.0 s').toBeLessThanOrEqual(8.0);
+    expect(sorc.stats.calledOff, 'no charge called off while looking away').toBe(0);
+    expect(st.casts.fan + st.casts.ring, 'at least 3 completed casts in 35 s (Lead 2531c5a6)').toBeGreaterThanOrEqual(3);
+    expect(maxChargeToCharge, 'chargeToCharge <= 11.0 s when player looks away (Lead 2531c5a6)').toBeLessThanOrEqual(11.0);
   });
 
   it('8b. open north gallery (113, 521) standing still looking at sorcerer (35 s): fan + ring mix, chargeToCharge <= 8.0 s', () => {
