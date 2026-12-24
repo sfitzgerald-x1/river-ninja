@@ -329,7 +329,7 @@ export interface PhantomDebug {
 export const SEARCHES_PER_STEP = 2;
 const searchBudget = new WeakMap<
   object,
-  { time: number; used: number; battles: Set<number>; queue: { id: number; lastAsk: number; whole: boolean }[] }
+  { time: number; used: number; battles: Set<number>; queue: { id: number; lastAsk: number; whole: boolean; battle: number | null }[] }
 >();
 function battleSearchTaken(ctx: SimContext, battle: number): boolean {
   const b = searchBudget.get(ctx.physics);
@@ -345,12 +345,14 @@ function takeSearch(ctx: SimContext, id: number, whole = false, battle: number |
     b.queue = b.queue.filter((q) => q.lastAsk >= ctx.time - 1.5 * ctx.dt); // drop those that stopped asking
   }
   let me = b.queue.find((q) => q.id === id);
-  if (!me) b.queue.push((me = { id, lastAsk: ctx.time, whole }));
+  if (!me) b.queue.push((me = { id, lastAsk: ctx.time, whole, battle }));
   me.lastAsk = ctx.time;
   me.whole = whole;
+  me.battle = battle;
   if (battle !== null && b.battles.has(battle)) return false; // 1 search/step per battle (Lead 5a1519e7)
   const ahead = b.queue.indexOf(me);
   if (b.used >= SEARCHES_PER_STEP || ahead >= SEARCHES_PER_STEP - b.used) return false;
+  if (battle !== null && b.queue.slice(0, ahead).some((q) => q.battle === battle)) return false; // preserve FIFO within a battle
   if (whole ? b.used > 0 || ahead > 0 : b.queue.slice(0, ahead).some((q) => q.whole)) return false;
   b.queue.splice(ahead, 1);
   b.used += whole ? SEARCHES_PER_STEP : 1;
@@ -3249,7 +3251,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     // a portal: an ordinary appear search around him (a probe: its own counters and seed untouched)
     const p = ctx.player;
     const bt = this.battleTicket(ctx);
-    if (bt !== null && !takeSearch(ctx, this.id, false, bt)) return false;
+    if (bt !== null && !takeSearch(ctx, this.id, false, bt)) return true; // throttled: defer until an actual probe runs (Sol 7a560d0f)
     return !!p && !!searchAppearPoint(ctx, this, p, him, this.id * 1000 + 900_000 + this.probes++, this.placeFilter(him), true).chosen;
   }
   private probes = 0;
