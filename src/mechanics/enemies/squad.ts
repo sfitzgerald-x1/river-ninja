@@ -337,11 +337,11 @@ export class Squad {
     return true;
   }
 
-  /** Take (or keep) one of the squad's two climb tokens (PURSUIT.maxInTransit). Exclusive with the attack tokens. */
-  requestClimb(id: number): boolean {
+  /** Take (or keep) one of the squad's climb tokens (`cap`, default PURSUIT.maxInTransit). Exclusive with the attack tokens. */
+  requestClimb(id: number, cap = PURSUIT.maxInTransit): boolean {
     if (this.climbers.has(id)) return true;
     this.prune(this.climbers);
-    if (this.climbers.size >= PURSUIT.maxInTransit) return false;
+    if (this.climbers.size >= cap) return false;
     this.melee.delete(id);
     this.throwers.delete(id);
     this.climbers.add(id);
@@ -352,16 +352,16 @@ export class Squad {
     this.climbers.delete(id);
   }
   /** All pursuit tokens are held by others. */
-  pursuersFull(id: number): boolean {
+  pursuersFull(id: number, cap = PURSUIT.maxInTransit): boolean {
     this.prune(this.climbers);
-    return !this.climbers.has(id) && this.climbers.size >= PURSUIT.maxInTransit;
+    return !this.climbers.has(id) && this.climbers.size >= cap;
   }
   /**
    * S55: who may APPROACH an up-link take-off this tick — one snapshot per tick, built at the first request from the
    * members' reports of the PREVIOUS tick (`upD` distance to their take-off, `upAt` report time), ranked by distance
    * then id, the top (PURSUIT.maxInTransit − committed climbers). A member not reporting last tick waits one tick.
    */
-  private upSnap: { t: number; allowed: Set<number> } = { t: NaN, allowed: new Set() };
+  private upSnap: { t: number; cap: number; allowed: Set<number> } = { t: NaN, cap: PURSUIT.maxInTransit, allowed: new Set() };
   /**
    * DOUBLE-BUFFERED reports (v4.2 S2): writes of tick T go to `cur`; the first access of a new tick (a read OR a write)
    * rotates cur → prev BEFORE anything is written, so this tick's snapshot always reads the frozen previous tick —
@@ -386,9 +386,9 @@ export class Squad {
     this.rotate(time);
     this.reports.cur.held.add(id);
   }
-  approachAllowed(id: number, time: number, dt: number): boolean {
+  approachAllowed(id: number, time: number, dt: number, cap = PURSUIT.maxInTransit): boolean {
     this.rotate(time);
-    if (this.upSnap.t !== time) {
+    if (this.upSnap.t !== time || this.upSnap.cap !== cap) {
       // everything from the SAME frozen tick (the previous one): the approach reports AND who held a climb token then —
       // never the live token set (the live token check at commit time stays)
       const r = this.reports;
@@ -400,8 +400,8 @@ export class Squad {
         for (const [mid, d] of r.prev.up) if (!r.prev.held.has(mid) && this.members.get(mid)?.alive()) cands.push({ id: mid, d });
       }
       cands.sort((a, b) => a.d - b.d || a.id - b.id);
-      const free = Math.max(0, PURSUIT.maxInTransit - busy);
-      this.upSnap = { t: time, allowed: new Set(cands.slice(0, free).map((c) => c.id)) };
+      const free = Math.max(0, cap - busy);
+      this.upSnap = { t: time, cap, allowed: new Set(cands.slice(0, free).map((c) => c.id)) };
     }
     return this.upSnap.allowed.has(id);
   }

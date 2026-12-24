@@ -288,6 +288,8 @@ export interface NinjaDebug {
  * the ninjas' pursuit state (any ninja with a pursuit role or in a manoeuvre), so walkers do not scan every actor.
  */
 const kinCache = new WeakMap<object, { t: number; list: NinjaActor[] }>();
+/** Per-squad rim-arrival timestamps (by target surface id) so at most 3 reds come over a multi-floor rim inside any 2 s. */
+const rimCrestLog = new WeakMap<object, Map<number, number[]>>();
 function manoeuvringIn(ctx: SimContext): NinjaActor[] {
   let c = kinCache.get(ctx.physics);
   if (!c || c.t !== ctx.time) {
@@ -464,6 +466,8 @@ export class NinjaActor implements EnemyActor {
   private routeTo = GROUND - 1;
   private link: NavLink | null = null; // the manoeuvre in progress (or being approached)
   private linkFrom: Vec3 = { x: 0, y: 0, z: 0 };
+  /** True while pursuing a multi-floor route (≥ 2 up-links): allows PURSUIT.multiFloorInTransit (4) from ground + anyone already on lower platforms. */
+  private multiFloorClimb = false;
   // B14: ONE approach watchdog per pursuit episode (target surface): same-target replans do not refresh it — only real
   // net progress toward a take-off, a commitment, or a changed target surface does
   private apprT = 0;
@@ -3019,20 +3023,29 @@ export class NinjaActor implements EnemyActor {
       this.holdT = 0;
     }
     const up = link.kind === 'hop' || link.kind === 'ledge' || link.kind === 'climb' || link.kind === 'kickUp';
-    // up links need one of the squad's PURSUIT.maxInTransit tokens. APPROACHING is not exclusive (B14): the token is
-    // taken only at a validated take-off, right before the commitment; while both tokens are in use by committed
+    if (this.route) {
+      let ups = 0;
+      for (const rl of this.route) if (rl.kind === 'hop' || rl.kind === 'ledge' || rl.kind === 'climb' || rl.kind === 'kickUp') ups++;
+      if (ups >= 2) this.multiFloorClimb = true;
+    }
+    // Multi-floor tower climbs (≥ 2 up-links): allow PURSUIT.multiFloorInTransit (4) from ground, plus anyone already on a lower platform;
+    // single-floor fights keep PURSUIT.maxInTransit (2) unchanged.
+    const onLowerFloor = this.multiFloorClimb && mine !== GROUND;
+    const climbCap = this.multiFloorClimb ? PURSUIT.multiFloorInTransit : PURSUIT.maxInTransit;
+    // up links need one of the squad's climb tokens. APPROACHING is not exclusive (B14): the token is
+    // taken only at a validated take-off, right before the commitment; while tokens are in use by committed
     // squad-mates the others cover from below (throwers)
-    if (!home && up && squad.pursuersFull(this.id)) {
+    if (!home && up && !onLowerFloor && squad.pursuersFull(this.id, climbCap)) {
       this.coverBelow();
       return false;
     }
     // …and at most as many APPROACH as there are free tokens, ranked by distance to their take-off each step (no
     // reservation: a nearer, ready squad-mate goes first; the rest cover from below and re-rank next step)
     const d = distXZ(this.pos, link.start);
-    if (!home && up) {
+    if (!home && up && !onLowerFloor) {
       // S55: ONE deterministic snapshot per squad per tick (built from last tick's reports, by distance then id): at
       // most the free tokens' worth approach this tick, whatever the update order
-      const allowed = squad.approachAllowed(this.id, ctx.time, ctx.dt);
+      const allowed = squad.approachAllowed(this.id, ctx.time, ctx.dt, climbCap);
       squad.reportApproach(this.id, d, ctx.time);
       this.upD = d;
       this.upAt = ctx.time;
@@ -3075,7 +3088,7 @@ export class NinjaActor implements EnemyActor {
       else if (r === 'blocked') this.rejectLink(ctx, link);
       return true;
     }
-    if (d > 0.15) {
+    if (d > (onLowerFloor ? 0.45 : 0.15)) {
       // the take-off was validated with the graph: the direct look-ahead stops there (S54, narrow corridors)
       const r = this.moveTo(ctx, link.start, NINJA.chaseSpeed, 0.12, true);
       if (r === 'blocked') this.rejectLink(ctx, link);
@@ -3098,8 +3111,27 @@ export class NinjaActor implements EnemyActor {
       this.rejectLink(ctx, link);
       return true;
     }
+    // Lead siege rule on multi-floor climbs: at most 3 reds come over a target rim inside any 2 s, and none where the player just pulled himself up
+    if (!home && up && this.multiFloorClimb && link.to === theirs) {
+      if (ctx.player && ctx.player.alive()) {
+        const pa = ctx.player.view().anim;
+        if ((pa === 'mantle' || pa === 'ledgeHang') && distXZ(ctx.player.pos, link.end) < 1.3 && Math.abs(ctx.player.pos.y - link.end.y) < 1.5) {
+          this.wantYaw = yawOf({ x: -link.normal.x, y: 0, z: -link.normal.z });
+          return true;
+        }
+      }
+      let bySurf = rimCrestLog.get(squad);
+      if (!bySurf) rimCrestLog.set(squad, (bySurf = new Map()));
+      const recent = (bySurf.get(link.to) ?? []).filter((t) => ctx.time - t < 2.0);
+      if (recent.length >= 3) {
+        this.wantYaw = yawOf({ x: -link.normal.x, y: 0, z: -link.normal.z });
+        return true;
+      }
+      recent.push(ctx.time);
+      bySurf.set(link.to, recent);
+    }
     // validated take-off: NOW the token (a ready squad-mate may have taken the last one: cover from below)
-    if (!home && up && !squad.requestClimb(this.id)) {
+    if (!home && up && !onLowerFloor && !squad.requestClimb(this.id, climbCap)) {
       this.coverBelow();
       return false;
     }

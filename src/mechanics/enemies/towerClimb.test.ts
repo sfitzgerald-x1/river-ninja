@@ -1,0 +1,118 @@
+// TOWER CLIMB (Captain + Mechanics Lead, 24 Dec): three-platform round tower (3.5 m per floor, 10.5 m tall, sheer east
+// side, terraced west side, matching GARDEN_PLAN.tower):
+// - routes succeed from all 6 sides including the sheer east lawn (no A* ground-loop exhaustion);
+// - from all 6 sides, every red is under way within 4 s (none stands at the foot for 4 s) and the first reaches the top
+//   within 8 s of reaching the foot;
+// - 12 reds climbing at once: at most 3 come over the top rim inside any 2 s, nobody falls to his death, and the worst
+//   single step stays under 12 ms.
+import { describe, expect, it } from 'vitest';
+import type { Solid } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { box3 } from '../../core/math';
+import { Sim } from '../../core/sim';
+import { navFor } from './nav';
+import { at, flatLevel, setup, spawn } from './testkit';
+
+const TOP_ID = 103;
+const TOP_CENTER = { x: 2.75, y: 10.5, z: 0 };
+
+function towerSolids(): Solid[] {
+  // 3 stacked round platforms shifted east by 1.375 m each: east rim flush at x = 9.0, west terraces 2.75 m deep each
+  return [
+    { id: 101, box: box3(-9.0, -0.5, -9.0, 9.0, 3.5, 9.0), material: 'stone', shape: 'cylinder', tag: 'summer-tower' },
+    { id: 102, box: box3(-6.25, -0.5, -7.625, 9.0, 7.0, 7.625), material: 'stone', shape: 'cylinder', tag: 'summer-tower' },
+    { id: TOP_ID, box: box3(-3.5, -0.5, -6.25, 9.0, 10.5, 6.25), material: 'stone', shape: 'cylinder', tag: 'summer-tower' },
+  ];
+}
+
+describe('multi-floor round tower climb (nav.ts + ninja.ts)', () => {
+  it('routes succeed from all 6 sides around the tower (including the sheer east lawn)', () => {
+    const sim = new Sim(flatLevel(towerSolids()));
+    const nav = navFor(sim.physics);
+    const sides: [string, number, number][] = [
+      ['east (sheer)', 12.5, 0],
+      ['northeast', 8.5, 9.5],
+      ['southeast', 8.5, -9.5],
+      ['north', 0, 12.5],
+      ['south', 0, -12.5],
+      ['west (terraced)', -12.5, 0],
+    ];
+    for (const [name, x, z] of sides) {
+      const r = nav.route({ x, y: 0, z }, -1, TOP_CENTER, TOP_ID);
+      expect(r, `route from ${name}`).not.toBeNull();
+      expect(r!.length, `3-floor climb from ${name}`).toBe(3);
+    }
+  });
+
+  it('6 reds from all 6 sides: all under way within 4 s, none stands at the foot, first reaches top within 8 s of reaching the foot', () => {
+    const starts: [string, number, number][] = [
+      ['east', 12.0, 0],
+      ['ne', 8.0, 9.5],
+      ['se', 8.0, -9.5],
+      ['north', 0, 11.5],
+      ['south', 0, -11.5],
+      ['west', -11.5, 0],
+    ];
+    const spawns = starts.map(([, x, z], i) => spawn(500 + i, at(x, 0, z), 0, { groupId: 77 }));
+    const w = setup(spawns, TOP_CENTER, flatLevel(towerSolids()));
+    w.run(0.05);
+    for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+    const movedBy = new Map<number, number>();
+    const onTopAt = new Map<number, number>();
+    for (let k = 0; k < 60 * 25; k++) {
+      w.player.health.invuln = 5;
+      w.step();
+      const t = (k + 1) * FIXED_DT;
+      for (let i = 0; i < w.ninjas.length; i++) {
+        const n = w.ninjas[i], [, sx, sz] = starts[i];
+        if (!movedBy.has(n.id) && Math.hypot(n.pos.x - sx, n.pos.z - sz) > 1.5) movedBy.set(n.id, t);
+        if (!onTopAt.has(n.id) && n.pos.y >= 10.2) onTopAt.set(n.id, t);
+      }
+      if (onTopAt.size === w.ninjas.length) break;
+    }
+    const firstTop = Math.min(...onTopAt.values());
+    console.log(`TOWER_6SIDES: moved=${movedBy.size}/6 (max=${Math.max(...movedBy.values()).toFixed(2)}s), onTop=${onTopAt.size}/6, first=${firstTop.toFixed(2)}s, all=[${[...onTopAt.values()].map((v) => v.toFixed(1)).join(', ')}]`);
+    expect(movedBy.size, 'all 6 reds moved from their start').toBe(6);
+    expect(Math.max(...movedBy.values()), 'every red under way within 4 s').toBeLessThan(4.0);
+    expect(firstTop, 'first red on top within 8 s').toBeLessThan(8.0);
+    expect(onTopAt.size, 'all 6 reds reach the top within 25 s').toBe(6);
+  }, 60_000);
+
+  it('12 reds climbing at once: at most 3 come over the top rim in any 2 s, 0 deaths, worst step < 12 ms', () => {
+    const spawns = Array.from({ length: 12 }, (_, i) => {
+      const a = (i / 12) * Math.PI * 2;
+      return spawn(600 + i, at(Math.cos(a) * 12, 0, Math.sin(a) * 12), 0, { groupId: 78 });
+    });
+    const w = setup(spawns, TOP_CENTER, flatLevel(towerSolids()));
+    w.run(0.05);
+    for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+    const arrivals: number[] = [];
+    const seen = new Set<number>();
+    let maxStepMs = 0;
+    for (let k = 0; k < 60 * 25; k++) {
+      w.player.health.invuln = 5;
+      const t0 = performance.now();
+      w.step();
+      const dtMs = performance.now() - t0;
+      if (dtMs > maxStepMs) maxStepMs = dtMs;
+      const t = (k + 1) * FIXED_DT;
+      for (const n of w.ninjas) {
+        if (!seen.has(n.id) && n.pos.y >= 10.2) {
+          seen.add(n.id);
+          arrivals.push(t);
+        }
+      }
+    }
+    let maxIn2s = 0;
+    for (const t of arrivals) {
+      const cnt = arrivals.filter((x) => x >= t && x < t + 2.0 - 1e-6).length;
+      if (cnt > maxIn2s) maxIn2s = cnt;
+    }
+    const dead = w.ninjas.filter((n) => !n.alive()).length;
+    console.log(`TOWER_12REDS: onTop=${arrivals.length}/12, dead=${dead}, maxIn2s=${maxIn2s}, maxStepMs=${maxStepMs.toFixed(2)}ms, arrivals=[${arrivals.map((v) => v.toFixed(1)).join(', ')}]`);
+    expect(dead, 'nobody falls to his death').toBe(0);
+    expect(arrivals.length, 'at least 8 of 12 reach the top within 25 s').toBeGreaterThanOrEqual(8);
+    expect(maxIn2s, 'at most 3 over the top rim inside any 2 s').toBeLessThanOrEqual(3);
+    expect(maxStepMs, `worst single step ${maxStepMs.toFixed(2)} ms < 12 ms`).toBeLessThan(12);
+  }, 60_000);
+});
