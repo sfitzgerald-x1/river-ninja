@@ -22,6 +22,7 @@
 import type { Level } from '../core/contract';
 import { RELIEF_OF } from './ascent/build';
 import { applyPalaceBank } from './palaceBank';
+import { GARDEN_BIG } from './journey/palace/gardenBig';
 import { GARDEN_PLAN } from './journey/palace/gardenPlan';
 import { palaceRimVertex, shapePalaceRim } from './palaceRim';
 import { applyPalaceSlope } from './palaceSlope';
@@ -52,34 +53,32 @@ export const PALACE_GROUND = {
   rim: 80,
 } as const;
 
-/** THE TEMPLE GARDEN (the user said yes to it, 2026-12-23): reads every measure from `GARDEN_PLAN`. OFF: the palace as it is. */
+/** THE TEMPLE GARDEN (169 m four-seasons garden): reads every measure from `GARDEN_BIG` (+ unchanged `GARDEN_PLAN.lake`). OFF: the palace as it is. */
 export const TEMPLE_COURT_GROUND_ON = { on: false };
+const GARDEN_EAST = Math.max(112, GARDEN_BIG.bounds.x1);
 export const TEMPLE_COURT_GROUND = {
-  /** level at `GARDEN_PLAN.floor` (68) over `bounds` (x -28..61.5, z 833..897), snapped out to the 2 m grid under the walls */
+  /** level at `GARDEN_PLAN.floor` (68) over `x -57..112, z 833..897` (south of `hallCorner.z = 853` ends at `x = -28`), snapped to 2 m grid */
   court: {
-    x0: Math.floor(GARDEN_PLAN.bounds.x0 / 2) * 2,
-    x1: Math.ceil(GARDEN_PLAN.bounds.x1 / 2) * 2,
-    z0: Math.floor(GARDEN_PLAN.bounds.z0 / 2) * 2,
-    z1: Math.ceil(GARDEN_PLAN.bounds.z1 / 2) * 2,
+    x0: Math.floor(GARDEN_BIG.bounds.x0 / 2) * 2,
+    x1: Math.ceil(GARDEN_EAST / 2) * 2,
+    z0: Math.floor(GARDEN_BIG.bounds.z0 / 2) * 2,
+    z1: Math.ceil(GARDEN_BIG.bounds.z1 / 2) * 2,
     y: GARDEN_PLAN.floor,
   },
+  hallCorner: GARDEN_BIG.hallCorner,
   /** frozen great lake, plain ground at `lake.ice` (66.9), 1.1 m under the floor, walkable banks everywhere */
   lake: GARDEN_PLAN.lake,
-  /** wadeable spring-corner small lake (`shallow`, 0.65 m deep) */
-  shallow: GARDEN_PLAN.shallow,
-  /** berserker's yard behind the east wall: level at 68 as far as x 76, z 860..874 */
-  berserkerYard: {
-    x0: Math.ceil(GARDEN_PLAN.bounds.x1 / 2) * 2,
-    x1: Math.ceil((GARDEN_PLAN.berserkerGate.yard.x1 + 2) / 2) * 2,
-    z0: GARDEN_PLAN.berserkerGate.yard.z0 - 2,
-    z1: GARDEN_PLAN.berserkerGate.yard.z1 + 2,
-  },
+  /** wadeable spring-corner small lake (`GARDEN_BIG.shallow`, 0.65 m deep) */
+  shallow: GARDEN_BIG.shallow,
+  /** summer's stream + basin (`GARDEN_BIG.stream`): cut clear water width 3.6 m on the 2 m grid so depth reaches 0.40 m with soft walkable banks */
+  stream: GARDEN_BIG.stream,
+  streamCutWide: 3.6,
   /** the cut for the great stair into the terrace (78): built steps cover it, unchanged behind the inner wall */
   stair: { x0: -8, x1: 8, z0: 902, z1: 914, y: 67.4 },
   /** behind the inner wall east of x 42 (x 42..62, z 898..914): lower the leftover 89-91 m rock stump below the 79 m inner wall */
   stump: { x0: 42, x1: 62, z0: 898, z1: 914, cap: 75 },
-  /** behind the east wall (x >= 64): one natural snowy slope into the mountains (begins behind the berserker's yard) */
-  eastSlope: { x0: 64, x1: 128, z0: 836, z1: 900 },
+  /** behind the new east wall at x 112 (x 114..136, z 836..900): gentle snowy skirt blending into the real 73..110 m east mountain wall */
+  eastSlope: { x0: Math.ceil(GARDEN_EAST / 2) * 2 + 2, x1: 136, z0: 836, z1: 900 },
   /** @deprecated no longer applied (both slabs and the x = 44 rule are removed) */
   rock: { x: 44, z0: 870, z1: 898, least: 68 },
 } as const;
@@ -89,10 +88,20 @@ const smooth = (a: number, b: number, v: number) => {
   return t * t * (3 - 2 * t);
 };
 const snowRough = (x: number, z: number) => 0.5 + 0.5 * Math.sin(x * 0.21 + z * 0.13) * Math.cos(z * 0.17 - x * 0.11 + 0.4);
+function distToPolyline(pts: readonly (readonly [number, number])[], x: number, z: number): number {
+  let best = Infinity;
+  for (let k = 1; k < pts.length; k++) {
+    const [ax, az] = pts[k - 1], [bx, bz] = pts[k];
+    const ex = bx - ax, ez = bz - az;
+    const u = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1)));
+    best = Math.min(best, Math.hypot(ax + ex * u - x, az + ez * u - z));
+  }
+  return best;
+}
 
 /** what the temple garden sets a vertex to; null: not its */
 export function templeCourtHeight(x: number, z: number, was: number): number | null {
-  const { court: Q, lake: L, shallow: Sh, berserkerYard: BY, stair: S, stump: St, eastSlope: E } = TEMPLE_COURT_GROUND;
+  const { court: Q, hallCorner: HC, lake: L, shallow: Sh, stream: Stm, streamCutWide: SW, stair: S, stump: St, eastSlope: E } = TEMPLE_COURT_GROUND;
   const inside = (r: { x0: number; x1: number; z0: number; z1: number }) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
   if (inside(S)) return S.y;
   // Frozen great lake: plain ground at L.ice (66.9), 1.1 m under floor, gentle walkable bank all round
@@ -101,17 +110,27 @@ export function templeCourtHeight(x: number, z: number, was: number): number | n
   // Spring-corner small lake: open water, wadeable everywhere (0.65 m deep)
   const us = Math.hypot((x - Sh.x) / Sh.rx, (z - Sh.z) / Sh.rz);
   if (us < 1) return us <= 0.62 ? Sh.bed : Sh.bed + (Q.y - Sh.bed) * smooth(0.62, 1, us);
-  // Level garden floor up to and under the walls, plus the berserker's yard behind the east wall (x 62..76, z 860..874)
-  if (inside(Q) || inside(BY)) return Q.y;
+  // Summer's stream + basin: soft-banked channel (clear water width 3.6 m, bed 0.40 m deep; basin 0.50 m deep)
+  const dLine = distToPolyline(Stm.line, x, z);
+  const halfW = SW / 2;
+  const ub = Math.hypot((x - Stm.basin.x) / Stm.basin.rx, (z - Stm.basin.z) / Stm.basin.rz);
+  if (dLine < halfW + 0.6 || ub < 1) {
+    let y: number = Q.y;
+    if (dLine < halfW + 0.6) y = Math.min(y, dLine <= 0.6 ? Stm.bed : Stm.bed + (Q.y - Stm.bed) * smooth(0.6, halfW + 0.6, dLine));
+    if (ub < 1) y = Math.min(y, ub <= 0.55 ? Stm.basin.bed : Stm.basin.bed + (Q.y - Stm.basin.bed) * smooth(0.55, 1, ub));
+    return y;
+  }
+  // Level garden floor over x -58..112, z 832..898 (south of hallCorner.z = 853 ends at x = -28 for the audience hall)
+  const minX = z < HC.z ? HC.x : Q.x0;
+  if (x >= minX && x <= Q.x1 && z >= Q.z0 && z <= Q.z1) return Q.y;
   // Lower the leftover 89-91 m rock stump behind the inner wall (x 42..62, z 898..914) below the 79 m inner wall
   if (inside(St)) return was > St.cap ? St.cap : null;
-  // Natural snowy mountain slope behind the east wall (x 64..128, z 836..900) — begins behind the berserker's yard, tapers smoothly around it
+  // Gentle snowy skirt behind the new east wall (x 114..136, z 836..900) blending smoothly into the real east mountain wall
   if (inside(E)) {
-    const fx = smooth(62, 102, x);
+    const fx = smooth(Q.x1, 130, x);
     const fz = smooth(834, 902, z);
-    const fe = 1 - smooth(102, 132, x);
-    const ym = (1 - smooth(BY.x1, BY.x1 + 26, x)) * smooth(BY.z0 - 22, BY.z0, z) * (1 - smooth(BY.z1, BY.z1 + 28, z));
-    return Q.y + ((24 * fx * (0.35 + 0.65 * fz) + 16 * fz * smooth(62, 92, x)) * fe + 1.4 * snowRough(x, z) * fx * fe) * (1 - ym);
+    const target = Q.y + 18 * fx * (0.4 + 0.6 * fz) + 1.0 * snowRough(x, z) * fx;
+    return target > was + 0.01 ? target : null;
   }
   return null;
 }
@@ -180,7 +199,7 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
       H[i] = y;
       changed[i] = 1;
     }
-  if (PALACE_CREASE_ON.on)
+  if (PALACE_CREASE_ON.on && !TEMPLE_COURT_GROUND_ON.on)
     for (let x = P.crease.x0; x <= P.crease.x1; x += cs) {
       const y = H[at(x, P.crease.like)];
       if (y > H[at(x, P.crease.z)] + 1e-6) (H[at(x, P.crease.z)] = y), (changed[at(x, P.crease.z)] = 1);
@@ -198,7 +217,7 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
       if (u <= 0.78) t.paint[i] = 5;
     }
   }
-  // Still open-water surface for the spring corner's small lake (northLift lifts level.rivers along with the palace)
+  // Still open-water surfaces for spring's lake and summer's stream + basin (northLift lifts level.rivers along with the palace)
   if (TEMPLE_COURT_GROUND_ON.on) {
     const Sh = TEMPLE_COURT_GROUND.shallow;
     const half = Math.max(0.1, Sh.rx - Sh.rz);
@@ -207,6 +226,22 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
       points: [{ x: Sh.x - half, y: Sh.z }, { x: Sh.x + half, y: Sh.z }],
       widths: [Sh.rz * 2, Sh.rz * 2],
       surfaceY: [Sh.surface, Sh.surface],
+      flow: 0,
+    });
+    const Stm = TEMPLE_COURT_GROUND.stream, B = Stm.basin;
+    level.rivers.push({
+      leg: 4,
+      points: Stm.line.map(([px, pz]) => ({ x: px, y: pz })),
+      widths: Stm.line.map(() => TEMPLE_COURT_GROUND.streamCutWide),
+      surfaceY: Stm.line.map(() => Stm.surface),
+      flow: 0,
+    });
+    const bHalf = Math.max(0.1, B.rx - B.rz);
+    level.rivers.push({
+      leg: 4,
+      points: [{ x: B.x - bHalf, y: B.z }, { x: B.x + bHalf, y: B.z }],
+      widths: [B.rz * 2, B.rz * 2],
+      surfaceY: [Stm.surface, Stm.surface],
       flow: 0,
     });
   }
