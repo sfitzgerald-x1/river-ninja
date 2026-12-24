@@ -2264,6 +2264,7 @@ export class Motor implements MotorView {
       if (t >= LOCAL.autoRollCancelFrom - EPS) {
         if (k.input.pressed.dodge && k.d.allowDodge && this.dodgeCd <= 0) {
           this.autoRoll = false;
+          this.modeTime = 0; // fresh dodge timer so the player gets the full i-frame window
           this.startDodge(k);
           return this.dodgeStep(k);
         }
@@ -2272,7 +2273,7 @@ export class Motor implements MotorView {
           this.jump(MOVE.jumpSpeed, 'ground', true);
           return this.airMove(k);
         }
-        if (k.d.anim || k.input.pressed.attack || k.input.pressed.throw) return this.endRoll(k);
+        if (k.d.anim || k.input.pressed.attack || k.input.pressed.throw || k.input.down.attack) return this.endRoll(k);
       }
       const sp = this.burstSpeed(this.autoRollSpeed, this.denseBurst);
       this.vel.x = this.dashDir.x * sp;
@@ -5517,7 +5518,9 @@ export class Motor implements MotorView {
     let curY = this.pos.y;
     const step = 0.25;
     const checkTo = fullDist + BODY_R;
-    for (let s = step; s <= checkTo + 1e-6; s += step) {
+    const steps = Math.max(1, Math.ceil(checkTo / step));
+    for (let i = 1; i <= steps; i++) {
+      const s = Math.min(checkTo, i * step);
       const px = this.pos.x + dir.x * s;
       const pz = this.pos.z + dir.z * s;
       const g = ph.groundHeight(px, pz, curY + MOVE.stepHeight);
