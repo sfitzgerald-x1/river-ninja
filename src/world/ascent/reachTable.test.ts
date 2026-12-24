@@ -208,9 +208,10 @@ const RONIN_PINS: Record<number, string> = { 1: '945a10a4d6568116:9414', 2: 'c8e
  *  nothing left over. THE MOAT (#807) came right before it, with 183 / 173 / 180 places more (its own ground, fronts and water: World Terrain), and the railed bridge to the King's
  *  fort with it, which takes 23 standing and 17 crouched on every seed; these values hold all three. After #806 (the bridges' rails no longer shed him) every count is the same
  *  and only the fingerprints are new; so it is after #835 (0.2 m less rail at the bridge's low end). */
+// + #821 (sakura watchtower open + watch-beams): -1 standing, +4 crouched on every seed (1-3), all on/under the watchtower's crossbeams, 0 past the King's seal (Lead 3508c95d).
 const CAMP_PINS: Record<'standing' | 'crouched', Record<number, string>> = {
-  standing: { 1: '0bae1c773c5a38a1:18316', 2: '16f3fc9f5bb01721:18311', 3: '10aeddc663762148:18254' },
-  crouched: { 1: '9464a4f6b83c6e4c:18327', 2: '4c0261944724755e:18322', 3: '95659dddb194e3ff:18265' },
+  standing: { 1: '6e80b8543df7e25e:18315', 2: 'a8589439bd69a19b:18310', 3: 'dc25453304cc94e9:18253' },
+  crouched: { 1: '7ae26ab9319eab2b:18331', 2: '9c17340074235f2a:18326', 3: '6648dbe2d61203c8:18269' },
 };
 /** With the crouched body (default): the same domains, Phase off, from fresh builds (as PARENT). EVERY DIFFERENCE FROM THE PARENT IS A CROUCH PLACE (measured, seeds 1–2): round fort 1 the
  *  ground under the toll bridge (#483 / #484 today, #307 / #308 journey; 1.24 … 1.79 m of headroom): + 10 reached, and the six

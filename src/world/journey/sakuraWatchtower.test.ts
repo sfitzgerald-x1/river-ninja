@@ -36,7 +36,7 @@ describe('the sakura camp’s watchtower, seed 1', () => {
       expect(tagged(tag).length, tag).toBeGreaterThan(0);
       for (const s of tagged(tag)) expect(s.slideTop, `${tag} ${s.id} (king-wall margin < 3.60 m)`).toBe(true);
     }
-    // Separate reason: a wall he runs along; its top sheds him so that the run and the leap work (audit flew it open with 5.64 m to spare, so no margin needs it shut)
+    // Named exception for a drawn route: a wall he runs along; its top sheds him so that the run and the leap work (proved by src/game/sakuraFence.test.ts: "the curve along the trail … a sprint at it becomes a run" and "he runs along it, leaps over the camp's side and comes down on a bandit at the fire"; audit flew it open with 5.64 m to spare)
     expect(tagged('camp-watch-cap').length, 'camp-watch-cap').toBeGreaterThan(0);
     for (const s of tagged('camp-watch-cap'))
       expect(s.slideTop, `camp-watch-cap ${s.id}: a wall he runs along; its top sheds him so that the run and the leap work`).toBe(true);
