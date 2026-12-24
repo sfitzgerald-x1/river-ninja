@@ -56,6 +56,7 @@ import { gardenSeal, type SealSeason } from './gardenSeal';
 import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 import { GardenCues } from './gardenCues';
 import { leafGroup } from './gardenLeaves';
+import { GardenView } from './gardenView';
 import { SealedRooms } from './sealedRoom';
 import { CourtBars } from './palaceGates';
 import { VillageGates } from './villageGates';
@@ -131,6 +132,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private cover: T.Box3[] = [];
   private gates = new Map<number, SwingGate>();
   private sealed?: SealedRooms;
+  private gardenView?: GardenView;
   private wells?: ReturnType<typeof drinkingWells>;
   private finds?: FindStones;
   private patio?: ReturnType<typeof forecourt>;
@@ -791,7 +793,12 @@ export class InkWorldRenderer implements WorldRenderer {
     const sealed = this.sealed = new SealedRooms(level, this.gates);
     // Also after a failed load: the fallback forest is final then. Once
     // disposed the rooms are gone and a late call lists nothing.
-    const list = () => sealed.list(this.root, { sky: this.sky, grove, stems: this.stems, village: this.village });
+    const view = this.gardenView = garden ? new GardenView(level) : undefined;
+    const list = () => {
+      const planted = { sky: this.sky, grove, stems: this.stems, village: this.village };
+      sealed.list(this.root, planted);
+      view?.list(this.root, planted);
+    };
     if (!grove.trees.length) {
       plant(Promise.resolve(undefined));
       void this.ready.then(list, list); return;
@@ -901,6 +908,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.sight.update(camera,dt,actors);
     // After the gates and Sight: a panel that turns see-through on this frame shows the valley on this frame.
     this.sealed?.update(camera);
+    this.gardenView?.update(camera, this.sealed?.inside);
     if(camera.userData.overview) this.loose.reset();
     else this.loose.update(camera.position,actors,dt,this.root.parent?.userData.hiddenMark);
     if (this.sun) {
@@ -919,6 +927,7 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   dispose() {
+    this.gardenView?.dispose(); this.gardenView = undefined;
     this.sealed?.dispose(); this.sealed = undefined;
     this.canes?.dispose(); this.canes=undefined;
     this.sight.dispose();

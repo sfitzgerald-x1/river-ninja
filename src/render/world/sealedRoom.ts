@@ -131,6 +131,9 @@ export class SealedRooms {
     }
   }
 
+  /** Is the camera in a closed hall? */
+  get inside() { return !!this.active; }
+
   /** After the gates' and Sight's own update, before anything of this frame is drawn. */
   update(camera:T.Camera) {
     let now:Hall|undefined;
