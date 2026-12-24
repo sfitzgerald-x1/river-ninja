@@ -41,6 +41,8 @@ export interface WoodBridgeSpec {
   rail: { width: number; height: number } | null;
   /** m: square, `side` wide; the heights are over the deck's end */
   posts: { side: number; lampHeight: number; capHeight: number; lampCorners: readonly WoodBridgeCorner[] } | null;
+  /** m: stop the high end's railings and posts this far short of the deck's end (leaves a flat dry bank landing open for side access) */
+  insetHi?: number;
 }
 
 /** the hamlet's bridge over the mill brook, on the lane (leg2.ts, 'brook-bridge') */
@@ -78,6 +80,8 @@ export const KING_FORT_BRIDGE: WoodBridgeSpec = {
   rail: { width: 0.15, height: 0.64 },
   // (the lamps at the river's east end, where he comes from; at the west end the fort gatehouse stands right beside the deck)
   posts: { side: 0.3, lampHeight: 1.55, capHeight: 0.98, lampCorners: ['hi-', 'hi+'] },
+  // (leave the east 1.0 m flat dry bank apron at x 28..29 open so the Bandit King steps onto the deck from the north bank while the drop at x < 28 stays railed: kingWade.test.ts)
+  insetHi: 1.0,
 };
 /** the bridge over the river before the Dragon Empress's gate (leg2.ts, 'court-bridge': about 13.3 x 4.0 m, its top at y 28.78) */
 export const EMPRESS_COURT_BRIDGE: WoodBridgeSpec = {
@@ -114,8 +118,7 @@ export const SNOW_BROOK_BRIDGE: WoodBridgeSpec = {
   rail: { width: 0.3, height: 0.64 },
   posts: { side: 0.34, lampHeight: 1.55, capHeight: 1.1, lampCorners: ['lo+', 'hi-'] },
 };
-// (KING_FORT_BRIDGE temporarily switched off pending east-bank kingWade cure; Captain 33917ac2)
-export const WOOD_BRIDGES: readonly WoodBridgeSpec[] = [HAMLET_BROOK_BRIDGE, EMPRESS_COURT_BRIDGE, SNOW_BROOK_BRIDGE];
+export const WOOD_BRIDGES: readonly WoodBridgeSpec[] = [HAMLET_BROOK_BRIDGE, KING_FORT_BRIDGE, EMPRESS_COURT_BRIDGE, SNOW_BROOK_BRIDGE];
 
 /** m: a piece that stands in the ground goes this far under the lowest ground below it, so no foot shows and nobody gets in under it */
 const FOOT = 0.4;
@@ -162,9 +165,10 @@ function design(spec: WoodBridgeSpec, old: Box3, hf: Heightfield): { pieces: { b
   // (outside the deck's edges, their inner faces in line with them: he slides past the joint of post and railing)
   const outside = (side: '-' | '+', width: number): [number, number] => (side === '-' ? [v0 - width, v0] : [v1, v1 + width]);
   const { rail, posts } = spec;
+  const hiU = r3(u1 - (spec.insetHi ?? 0));
   if (rail) {
     // (from post to post; a piece stands over the highest tread beside it)
-    const from = u0 + (posts?.side ?? 0), to = u1 - (posts?.side ?? 0);
+    const from = u0 + (posts?.side ?? 0), to = hiU - (posts?.side ?? 0);
     if (to <= from) throw new Error(`${spec.name}: no room for a railing between its posts`);
     for (const side of ['-', '+'] as const) {
       const [va, vb] = outside(side, rail.width);
@@ -176,7 +180,7 @@ function design(spec: WoodBridgeSpec, old: Box3, hf: Heightfield): { pieces: { b
   }
   if (posts)
     for (const corner of ['lo-', 'lo+', 'hi-', 'hi+'] as const) {
-      const [a, b] = corner.startsWith('lo') ? [u0, u0 + posts.side] : [u1 - posts.side, u1];
+      const [a, b] = corner.startsWith('lo') ? [u0, u0 + posts.side] : [hiU - posts.side, hiU];
       const [va, vb] = outside(corner.endsWith('-') ? '-' : '+', posts.side);
       const lamp = posts.lampCorners.includes(corner);
       pieces.push({ box: make(a, b, va, vb, foot(a, b, va, vb), r3(end + (lamp ? posts.lampHeight : posts.capHeight))), tag: lamp ? WOOD_BRIDGE_TAGS.lamp : WOOD_BRIDGE_TAGS.post });
