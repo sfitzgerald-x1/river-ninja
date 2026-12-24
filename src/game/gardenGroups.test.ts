@@ -353,9 +353,11 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     q.go(pos, seal.yaw);
     q.until(() => q.garden.entrance.active, 0.5, 'summer opens');
     expect(q.garden.entrance.current?.keeperId).toBe(SAMURAI);
-    expect([q.told, q.leaves(2)]).toEqual([[[2, true]], 0]);
+    // Summer's door stays shut through Shots 1–3 and bursts open in Shot 4 (3.15 s) as the reds charge out.
+    expect([q.told, q.leaves(2)]).toEqual([[], q.setup.doorSolids[2].length]);
     expect(q.living(EVERYBODY), 'nobody of spring').toEqual([]);
     q.until(() => !q.garden.entrance.active, 12, 'his entrance ends');
+    expect(q.told, 'summer door opened during Shot 4').toContainEqual([2, true]);
 
     // A DEATH in summer: all doors are shut, spring stays won, and summer opens once more
     for (let n = 0; n < 60; n++) q.step();
