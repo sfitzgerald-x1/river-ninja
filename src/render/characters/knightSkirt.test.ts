@@ -19,7 +19,7 @@ afterAll(() => {
   vi.restoreAllMocks();
 });
 
-function knight(): CharacterView {
+function knight(): CharacterView & { towerEntranceS?: number } {
   return {
     id: 1, kind: 'ninja', ninjaClass: 'heavy', guard: 'deflect', height: 2.05,
     pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0,
@@ -58,6 +58,14 @@ it('separates every rigid panel from both thighs and knee courses', () => {
       v.vel.z = Math.cos(v.yaw) * speed - Math.sin(v.yaw) * lateral;
       v.pos.x += v.vel.x / 60;
       v.pos.z += v.vel.z / 60;
+      if (v.id === 3110) {
+        const t = v.towerEntranceS = i / 60;
+        const u = Math.max(0, Math.min(1, (t - .9) / .65));
+        v.anim = u > 0 && u < 1 ? 'run' : 'idle';
+        v.yaw = Math.atan2(-57.4, 18.1);
+        v.pos = { x: 95.5 - 7.1 * u, y: 90.5, z: 843.5 + 4.4 * u };
+        v.vel = { x: v.anim === 'run' ? -7.1 / .65 : 0, y: 0, z: v.anim === 'run' ? 4.4 / .65 : 0 };
+      }
       rig.pose(v, 1 / 60);
       skirt.update(rig.parts, 1 / 60, rig.heavy?.stomp);
       frames++;
@@ -85,6 +93,9 @@ it('separates every rigid panel from both thighs and knee courses', () => {
       }
     }
   }
+  v.id = 3110;
+  play('idle', 240);
+  Object.assign(v, knight(), { towerEntranceS: undefined });
   play('idle', 20);
   play('walk', 120, 2.4);
   play('walk', 60, 0, 1.5, 2);
