@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+"""Makes public/sfx/first.bin, first.json, loudness.json and CREDITS.txt from the raw packs.
+
+    python3 make.py <raw folder> <public/sfx>
+
+Needs numpy and an ffmpeg with libmp3lame. The same input gives the same bytes (with the same ffmpeg).
+Nothing is written if a take breaks a bound (exit 1). TABLE must agree with src/audio/sounds.ts.
+"""
+import json
+import math
+import subprocess
+import sys
+import tempfile
+import zlib
+from pathlib import Path
+
+import numpy as np
+
+SR = 44100
+BITRATE = "80k"
+PEAK = -3.0  # dBFS, of the decoded file
+OFF = 1.0  # dB, how far the loudness may be off
+QUIET_START = 0.005  # s
+LONGEST = 0.6  # s
+ALL = 600_000  # bytes
+SILENCE = 10 ** (-50 / 20)  # the game looks for the start with the same threshold …
+SOFT = 10 ** (-36 / 20)  # … or with this much of the peak, if that is less
+
+# folder: title, author, address, what else there is to say of the licence
+STARNINJAS = ("20 Sword Sound Effects (Attacks and Clashes)", "StarNinjas", "https://opengameart.org/content/20-sword-sound-effects-attacks-and-clashes", "")
+PACKS = {
+    "starninjas-clash": STARNINJAS,
+}
+OPENAI = "openai"  # folder of what is made with OpenAI's sound generation: no CC0, named apart in the credits
+
+
+def db(v):
+    return 10 ** (v / 20)
+
+
+def to_db(v):
+    return 20 * math.log10(max(v, 1e-9))
+
+
+def sec(t):
+    return int(round(t * SR))
+
+
+# ------------------------------------------------------------------ raw files
+
+RAW = Path()
+KEY = ""  # the version being made, "name/a": for the credits
+used = {}  # pack -> versions
+made = set()  # versions with a synthesised part
+cache = {}
+
+
+def ffmpeg(args, data=None):
+    r = subprocess.run(["ffmpeg", "-nostdin" if data is None else "-hide_banner", "-v", "error", *args], input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if r.returncode != 0:
+        raise SystemExit("ffmpeg failed: " + r.stderr.decode("utf8", "replace").strip())
+    return r.stdout
+
+
+def decode(path):
+    out = ffmpeg(["-i", str(path), "-f", "f32le", "-ac", "1", "-ar", str(SR), "-"])
+    return np.frombuffer(out, dtype="<f4").astype(np.float64)
+
+
+def find(pack, stem):
+    """The file by its name without ending, wherever it lies in the pack. Lossless first if there are several."""
+    order = {".flac": 0, ".wav": 1, ".ogg": 2, ".mp3": 3}
+    hits = [
+        p
+        for p in (RAW / pack).rglob("*")
+        if p.is_file() and p.suffix.lower() in order and p.stem.lower() == stem.lower() and "__MACOSX" not in p.parts
+    ]
+    if not hits:
+        raise SystemExit(f"missing raw file: {pack}/{stem} (for {KEY})")
+    return min(hits, key=lambda p: (order[p.suffix.lower()], len(p.parts), str(p)))
+
+
+def raw(pack, stem):
+    """Without the silence round it, its loudest 50 ms at RMS 1: so the weights in a mix mean something."""
+    used.setdefault(pack, set()).add(KEY)
+    if (pack, stem) not in cache:
+        x = decode(find(pack, stem))
+        loud = np.flatnonzero(np.abs(x) > np.max(np.abs(x), initial=0) * db(-40))
+        if not len(loud):
+            raise SystemExit(f"raw file is silent: {pack}/{stem}")
+        cache[pack, stem] = unit(x[max(0, loud[0] - sec(0.001)) : loud[-1] + 1])
+    return cache[pack, stem]
+
+
+def clash(n):
+    return raw("starninjas-clash", f"sword_clash.{n}")
+
+
+# ------------------------------------------------------------------ tools
+
+
+def loudest(x):
+    """RMS of the loudest 50 ms."""
+    w = sec(0.05)
+    if len(x) < w:
+        x = np.concatenate([x, np.zeros(w - len(x))])
+    c = np.concatenate([[0.0], np.cumsum(x * x)])
+    return math.sqrt(max(0.0, float(np.max(c[w:] - c[:-w])) / w))
+
+
+def a_curve(f):
+    """The A-weighting as a factor, before it is set to 1 at 1 kHz."""
+    f2 = np.asarray(f, dtype=np.float64) ** 2
+    return 12194.0**2 * f2 * f2 / ((f2 + 20.6**2) * np.sqrt((f2 + 107.7**2) * (f2 + 737.9**2)) * (f2 + 12194.0**2))
+
+
+def ear(x):
+    """As `loudest`, after A-weighting: how loud it is to the ear."""
+    n = len(x) + sec(0.3)  # room, so that the end does not run into the start
+    curve = a_curve(np.fft.rfftfreq(n, 1 / SR)) / a_curve(1000.0)
+    return loudest(np.fft.irfft(np.fft.rfft(x, n) * curve, n))
+
+
+def unit(x):
+    return x / max(loudest(x), 1e-9)
+
+
+def fades(x, first=0.002, last=0.015):
+    x = x.copy()
+    a, b = min(sec(first), len(x) // 2), min(sec(last), len(x) // 2)
+    x[:a] *= np.linspace(0, 1, a)
+    x[len(x) - b :] *= np.linspace(1, 0, b)
+    return x
+
+
+def biquad(x, kind, f, gain=0.0):
+    """12 dB an octave ('low', 'high'), or a high shelf of `gain` dB. Causal: nothing sounds before the attack."""
+    w = 2 * math.pi * f / SR
+    c, s = math.cos(w), math.sin(w)
+    if kind == "shelf":
+        A = 10 ** (gain / 40)
+        r = 2 * math.sqrt(A) * s / 2 * math.sqrt(2)
+        b0, b1, b2 = A * (A + 1 + (A - 1) * c + r), -2 * A * (A - 1 + (A + 1) * c), A * (A + 1 + (A - 1) * c - r)
+        a0, a1, a2 = A + 1 - (A - 1) * c + r, 2 * (A - 1 - (A + 1) * c), A + 1 - (A - 1) * c - r
+    else:
+        r = s / math.sqrt(2)
+        k = 1 - c if kind == "low" else 1 + c
+        b0, b1, b2 = k / 2, k if kind == "low" else -k, k / 2
+        a0, a1, a2 = 1 + r, -2 * c, 1 - r
+    b0, b1, b2, a1, a2 = b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0
+    out = []
+    z1 = z2 = 0.0
+    for v in x.tolist():
+        y = b0 * v + z1
+        z1 = b1 * v - a1 * y + z2
+        z2 = b2 * v - a2 * y
+        out.append(y)
+    return np.array(out)
+
+
+def high(x, f):
+    return biquad(x, "high", f)
+
+
+# ------------------------------------------------------------------ synthesis
+
+
+def hump(n, top=0.5):
+    """Up and down again without a corner; `top`: where the highest point lies (0..1)."""
+    x = np.linspace(0, 1, n)
+    return np.where(x < top, np.sin(x / top * np.pi / 2), np.cos((x - top) / (1 - top) * np.pi / 2)) ** 2
+
+
+# ------------------------------------------------------------------ the sounds: (take 0.., random) -> samples
+# What he does is quiet: nothing in it knocks, clicks or rings. Phones play nothing under 300 Hz, so every step keeps some of 400 to 1500 Hz.
+
+
+def blade_a(i, rng):
+    return biquad(clash((2, 4, 5, 7, 8)[i]), "shelf", 7000, -6)
+
+
+# The steel comes first: it is made to a plain level (dBFS), and the others are measured against it.
+STEEL = ("blade-on-blade/a",)
+
+# name/version: recipe, takes, how loud (dB to the ear against blade-on-blade/a; the steel: dBFS), length (s), fade out (s)
+# made with OpenAI's sound generation: <raw folder>/openai/<sound>/<letter>/1.wav, 2.wav … Every one is a performance of its own.
+# sound: letters, dB to the ear against the steel, length (s), fade out (s). One letter: the version the user chose, 24 December 2026; it is "a"
+# in the game. More: still to be chosen from.
+GIVEN = {
+    "step-earth": ("b", -26, 0.25, 0.05),
+    "step-wood": ("a", -26, 0.25, 0.05),
+    "step-stone": ("b", -26, 0.25, 0.05),
+    "step-snow": ("a", -24, 0.25, 0.05),
+    "step-water": ("b", -13, 0.45, 0.1),
+    "step-skim": ("a", -24, 0.35, 0.08),
+    "sword-swish": ("c", -15, 0.22, 0.03),
+    "sword-swish-heavy": ("c", -11, 0.38, 0.05),
+    "hit-body": ("d", -7, 0.35, 0.08),
+    "hit-body-heavy": ("d", -4, 0.42, 0.1),
+    "shuriken-throw": ("b", -24, 0.15, 0.03),
+}
+
+
+def given():
+    """Their rows of the table: as many takes as lie there."""
+    for sound, (letters, aim, length, fade) in GIVEN.items():
+        for name, v in zip("abcd", letters):
+            stems = sorted((f.stem for f in (RAW / OPENAI / sound / v).glob("*.wav") if f.stem.isdigit()), key=int)
+            if not stems:
+                raise SystemExit(f"nothing in {OPENAI}/{sound}/{v}")
+            yield f"{sound}/{name}", (lambda i, rng, at=f"{OPENAI}/{sound}/{v}", stems=stems: raw(at, stems[i]), len(stems), aim, length, fade)
+
+
+TABLE = {
+    "blade-on-blade/a": (blade_a, 5, -19, 0.3, 0.1),
+}
+
+
+# ------------------------------------------------------------------ the finished take
+
+
+def silence(x):
+    """Under this it is silence, as the game has it (engine.ts, onset)."""
+    return min(SILENCE, float(np.max(np.abs(x), initial=0)) * SOFT)
+
+
+def finish(x, level, length, fade, loud):
+    """`loud`: the measure the level is meant by, `loudest` or `ear`."""
+    x = high(x, 30)
+    x = x * db(level) / max(loud(x), 1e-9)
+    quiet = SILENCE if loud is loudest else silence(x)
+    # a little above the threshold it is measured by, since the fade in takes some away
+    first = np.flatnonzero(np.abs(x) > quiet * 1.6)
+    if not len(first):
+        raise SystemExit(f"{KEY}: nothing left of it")
+    x = x[max(0, first[0] - sec(0.001)) :][: sec(length)]
+    x = x[: np.flatnonzero(np.abs(x) > quiet / 4)[-1] + 1]
+    x = fades(x - np.mean(x), 0.002, max(0.015, min(fade, len(x) / SR / 2)))
+    x -= np.mean(x) * hump(len(x)) * 2  # what the fades brought back of it, without a step at the ends
+    return x * db(level) / loud(x)
+
+
+def encode(x, folder):
+    path = folder / "take.mp3"
+    # into a file, not a pipe: only then can ffmpeg write the header that tells decoders of the encoder's delay
+    ffmpeg(
+        ["-y", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "-", "-map_metadata", "-1", "-id3v2_version", "0", "-c:a", "libmp3lame", "-b:a", BITRATE, str(path)],
+        x.astype("<f4").tobytes(),
+    )
+    return path.read_bytes(), decode(path)
+
+
+def measure(x):
+    loud = np.flatnonzero(np.abs(x) > silence(x))
+    if not len(loud):
+        return {"length": len(x) / SR, "peak": -180.0, "level": -180.0, "ear": -180.0, "start": len(x) / SR, "end": 0.0}
+    return {
+        "length": len(x) / SR,
+        "peak": to_db(float(np.max(np.abs(x)))),
+        "level": to_db(loudest(x)),
+        "ear": to_db(ear(x)),
+        "start": loud[0] / SR,
+        "end": (len(x) - 1 - loud[-1]) / SR,
+    }
+
+
+def settle(x, level, by, folder):
+    """Encode, listen to the result, correct the gain by it. `by`: which measure, "level" or "ear". The peak bound comes first."""
+    down = 0.0
+    for _ in range(6):
+        data, back = encode(x, folder)
+        m = measure(back)
+        want = level - m[by]
+        room = PEAK - 0.1 - m["peak"]
+        more = min(want, room)
+        down = max(0.0, want - room) if room < want else 0.0
+        if m["peak"] <= PEAK and abs(more) < 0.15:
+            break
+        x = x * db(more)
+    return data, m, down
+
+
+def credits():
+    lines = ["Sound effects of River Ninja (first.bin), made by src/audio/tools/make.py.", "All recordings are CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/); they are cut, filtered and mixed." + (" What is made with OpenAI is no recording and not under CC0: see the end." if any(folder.startswith(OPENAI + "/") for folder in used) else ""), ""]
+    for pack in dict.fromkeys(PACKS.values()):  # (two folders can hold one pack)
+        keys = set().union(*(used.get(folder, set()) for folder in PACKS if PACKS[folder] == pack))
+        if not keys:
+            continue
+        title, author, url, note = pack
+        lines += [f'"{title}"', f"  Author:  {author}", f"  Address: {url}", f"  Licence: CC0 1.0{note}", "  Used in: " + ", ".join(k for k in TABLE if k in keys), ""]
+    raws = set().union(*used.values())
+    apart = set().union(*(keys for folder, keys in used.items() if folder.startswith(OPENAI + "/")))
+    lines += ["Synthesised by the script"]
+    lines += ["  Wholly:  " + (", ".join(k for k in TABLE if k in made and k not in raws) or "none")]
+    lines += ["  In part: " + (", ".join(k for k in TABLE if k in made and k in raws - apart) or "none")]
+    if apart:
+        lines += ["", "Made with OpenAI", "  AI-generated sound effects using OpenAI Sound via Codex, 2026-12-24 UTC: cloth-wrapped footfalls; fabric, straw, rope and paper; shallow water and drops; the air of blades, fans, cuffs and puffs. Cut, layered, filtered and level-matched for River Ninja.", "  Licence: NOT CC0. No licence for further use is granted here.", "  Terms:   https://openai.com/policies/terms-of-use/ and https://openai.com/policies/service-terms/", "  Used in: " + ", ".join(k for k in TABLE if k in apart)]
+    return "\n".join(lines) + "\n"
+
+
+def main():
+    global RAW, KEY
+    if len(sys.argv) != 3:
+        raise SystemExit(__doc__)
+    RAW, out = Path(sys.argv[1]), Path(sys.argv[2])
+    TABLE.update(given())
+    blob = b""
+    index = {}
+    loudness = {}
+    steel = 0.0  # blade-on-blade/a to the ear, dBFS
+    wrong = []
+    seen = {}
+    print("ear: dB to the ear, against blade-on-blade/a")
+    print(f"{'name':<22}{'take':>5}{'length':>9}{'peak':>8}{'level':>8}{'ear':>8}{'start':>8}{'end':>8}{'bytes':>8}")
+    with tempfile.TemporaryDirectory() as tmp:
+        for KEY, (recipe, takes, aim, length, fade) in TABLE.items():
+            plain = KEY in STEEL
+            loud, by, level = (loudest, "level", aim) if plain else (ear, "ear", steel + aim)
+            index[KEY] = []
+            rows = []
+            for i in range(takes):
+                rng = np.random.Generator(np.random.PCG64(zlib.crc32(f"{KEY}/{i}".encode())))
+                data, m, down = settle(finish(recipe(i, rng), level, length, fade, loud), level, by, Path(tmp))
+                note = f"  turned down {down:.1f} dB for its peak" if down > 0.15 else ""
+                rows.append((i, m, len(data), note))
+                take = f"{KEY} take {i + 1}"
+                if m["peak"] > PEAK:
+                    wrong.append(f"{take}: peak {m['peak']:.1f} dBFS")
+                if abs(m[by] - level) > OFF and not note:
+                    wrong.append(f"{take}: {by} {m[by]:.1f} instead of {level:.1f} dBFS")
+                if m["start"] > QUIET_START:
+                    wrong.append(f"{take}: {m['start'] * 1000:.1f} ms of silence at the start")
+                if m["length"] > LONGEST:
+                    wrong.append(f"{take}: {m['length']:.2f} s long")
+                if data in seen:
+                    wrong.append(f"{take}: the same as {seen[data]}")
+                seen[data] = take
+                index[KEY].append([len(blob), len(data)])
+                blob += data
+            mean = sum(m["ear"] for _, m, _, _ in rows) / takes
+            if KEY == STEEL[0]:
+                steel = mean
+            loudness[KEY] = {"db": round(mean - steel, 1) + 0.0}
+            for i, m, size, note in rows:
+                print(f"{KEY:<22}{i + 1:>5}{m['length'] * 1000:>6.0f} ms{m['peak']:>8.1f}{m['level']:>8.1f}{m['ear'] - steel:>8.1f}{m['start'] * 1000:>5.1f} ms{m['end'] * 1000:>5.0f} ms{size:>8}{note}")
+    print("\nto the ear, mean of the takes")
+    for key, row in loudness.items():
+        print(f"{key:<22}{row['db']:>8.1f}")
+    print(f"{len(seen)} takes, {len(blob) / 1000:.0f} kB")
+    if len(blob) > ALL:
+        wrong.append(f"{len(blob)} bytes in all, {ALL} allowed")
+    if wrong:
+        print("\nNothing written:\n  " + "\n  ".join(wrong), file=sys.stderr)
+        raise SystemExit(1)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "first.bin").write_bytes(blob)
+    (out / "first.json").write_text(json.dumps(index, separators=(",", ":")) + "\n", encoding="utf8")
+    (out / "loudness.json").write_text(json.dumps(loudness, indent=1) + "\n", encoding="utf8")
+    (out / "CREDITS.txt").write_text(credits(), encoding="utf8")
+
+
+if __name__ == "__main__":
+    main()

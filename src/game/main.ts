@@ -19,6 +19,7 @@ import { Sim } from '../core/sim';
 import * as THREE from 'three';
 import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
+import { createAudio, type FootDown } from '../audio';
 import { forgetSquads, prepareNav, squadsOf } from '../mechanics/enemies';
 import { forgetWhites } from '../mechanics/phantom';
 import { isEnemyActor } from '../mechanics/shared/enemy';
@@ -307,6 +308,8 @@ vfx?.setWeatherCover?.(world.weatherCover?.() ?? [], world.snowOnSurface?.bind(w
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
 hud?.attach(sim.events, () => sim.time + stepDt, () => sim.time); // events stamp the step's end; renders measure on committed sim time
+// only listens; fetches nothing before load() (after the first picture, at the end of the boot)
+const sound = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false });
 const post = components.createPost();
 stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
 // PARALLEL SHADER COMPILE (perf, load time: the first frames behind the boot veil compiled every program synchronously,
@@ -676,6 +679,7 @@ const menu = pauseMenu({
     store.clear(); // closed: the reload's pagehide must not write this run back
     location.reload();
   },
+  sound: sound.settings,
 });
 
 let paused = false;
@@ -875,7 +879,8 @@ const loop = new Loop({
       world.setBattles?.(list);
       vfx?.setBattles?.(list);
     }
-    vfx?.update(dt, views, t, projectiles, fire.views());
+    const burning = fire.views();
+    vfx?.update(dt, views, t, projectiles, burning);
     world.update(stage.camera, t, dt, views, projectiles);
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
@@ -903,6 +908,10 @@ const loop = new Loop({
       if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
       else stage.renderer.render(stage.scene, stage.camera);
     }
+    // His feet that came down in this frame, as `chars.sync` posed them: his steps are heard then, not by a clock. No map (another renderer): by the events.
+    const feet = stage.scene.userData.snowContacts as ReadonlyMap<number, readonly FootDown[]> | undefined;
+    // after the draw, which brings matrixWorld up to date (the held charge is the HUD's field: the player's view has none)
+    sound.frame(stage.camera.matrixWorld.elements, paused || runEnded, pv && Object.assign(pv, { fireCharge: hv.fireCharge }), burning, feet && (feet.get(player.id) ?? null));
 
     const ctx = stage.beginOverlay();
     if (!hud && !input.locked() && !paused) {
@@ -986,7 +995,9 @@ void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
   .catch((e) => console.warn('GPU warm-up skipped:', e))
   .then(() => frames(3)) // let the GPU drain the warm-up draw (everything unculled) before the run clock starts
   .then(() => answered) // the map-update card, when there is one
-  .then(() => playerSpawn('start'));
+  .then(() => playerSpawn('start'))
+  .then(() => frames(2))
+  .then(() => sound.load());
 
 /** Minimal run-end screen (the ink HUD replaces it once it draws HudView.run); the DOM share link sits below it. */
 function drawRunEnd(ctx: CanvasRenderingContext2D, rv: RunView): void {
