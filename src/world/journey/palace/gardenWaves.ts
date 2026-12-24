@@ -12,9 +12,9 @@ import { palaceLift } from './graph';
 export interface CrowdMember { id: number; class: 'bandit' | 'archer'; post: Vec3; yaw: number; from?: Vec3; by?: Vec3[] }
 /** Where somebody comes from who is not there yet: `at` he appears, unseen, and leaves by `exit`; `sign`: what is seen there before (3 s, the runner's). */
 export interface CrowdHide { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'door' }
-/** `refill`: who comes back, once, as one of the two mains falls with the other up: each for one of the first crowd (`for`), to his post, out of the door. `swells`: the runner counts only these against the caps of the swell, and holds them
- *  back: the bandits, not the bows (the Mechanics Lead: 4, 6 and 9 bandits, the two on the arms among the four); the lieutenant, though a main, comes with its second step */
-export interface GardenCrowd { refill: { members: CrowdMember[]; for: number[]; from: string[] }; swells: number[]; mains: number[]; crowd: CrowdMember[]; hides: CrowdHide[]; maxAlive: number; swell: { of: number; at: [number, number]; caps: [number, number, number] }; batch: number }
+/** `crowd`: the eighteen of the walk, nine bows and nine bandits (`bandits`). `refill`: who comes back, once, as the Butcher falls: each for one of the first crowd (`for`), to his post, out of the door. `mains`: the Butcher, and the
+ *  lieutenant, who comes as he falls. `butcher`: when he is called */
+export interface GardenCrowd { refill: { members: CrowdMember[]; for: number[]; from: string[] }; bandits: number[]; mains: number[]; crowd: CrowdMember[]; hides: CrowdHide[]; maxAlive: number; butcher: { count: number; afterSec: number }; batch: number }
 
 const HIGH = P.tiers.high, MID = P.tiers.mid, G = P.berserkerGate, WEST = -Math.PI / 2;
 /** SPRING's NINE BOWS, each with a post of her own: five on the high stage and at the heads of its steps, four on the lower arms. One arrow in the air at a time; what nine of them change is that the lawn has no corner without
@@ -24,14 +24,22 @@ const BOWS: readonly { id: number; at: P2; top: number }[] = [
   { id: 3088, at: [46.8, 872.6], top: MID }, { id: 3089, at: [62.8, 888.2], top: MID }, { id: 3130, at: [75.5, 874.2], top: MID }, { id: 3131, at: [82, 885.6], top: MID },
   { id: 3125, at: [56.9, 875.8], top: HIGH }, { id: 3126, at: [66.8, 880.9], top: HIGH }, { id: 3127, at: [73.2, 881.7], top: HIGH }, { id: 3128, at: [85.9, 878.2], top: HIGH }, { id: 3129, at: [85.6, 871.8], top: HIGH },
 ];
-/** THE NINE BANDITS: two on the lower arms from the start; four run out with the berserker; three follow as his health sinks */
-const ON_THE_ARMS: readonly { id: number; at: P2 }[] = [{ id: 3120, at: [55, 869.3] }, { id: 3121, at: [55, 886] }];
+/** THE NINE BANDITS (the user, 24 Dec: the walk first, half bandits and half bows): three stand on the walk from the start, four storm out of the gate as it bursts, two up the plaza's stairs onto the walk's lower arms and two
+ *  onto the plaza, and two follow through the gate as soon as there is room (at most 16 up) */
+const ON_THE_WALK: readonly { id: number; at: P2; top: number }[] = [{ id: 3120, at: [55, 869.3], top: MID }, { id: 3121, at: [55, 886], top: MID }, { id: 3122, at: [59.2, 877.9], top: HIGH }];
+/** up the two plaza stairs: where they run to, over the stair's foot and head */
+const UP_THE_STAIRS: Readonly<Record<number, { foot: P2; head: P2; post: P2 }>> = {
+  3094: { foot: [91.2, 869], head: [83.4, 869], post: [80, 869.2] }, 3095: { foot: [91.2, 886], head: [83.4, 886], post: [79.5, 886.3] },
+};
+/** THE RED NINJAS (the user: "more red ninjas should come in as reinforcements, I barely felt them"; the Mechanics Lead's figures): with the Butcher three out of the gate behind him and three over the wall, at half his health
+ *  four over the wall, at his fall six out of the gate with the lieutenant. They are fodder, do not count toward the twelve, and nobody comes back for them */
+export const SPRING_REDS = { gate: [3160, 3161, 3162], wall: [3163, 3164, 3165], half: [3166, 3167, 3168, 3169], fall: [[3170, 3171, 3172], [3173, 3174, 3175]] } as const;
 /** [behind the gate's face, beside its middle, before the face, beside the middle]. SOMEBODY IS SEEN IN THE OPENING THE MOMENT IT BURSTS (the user: "The gates open with no enemies jumping out"): the first of every four stands
  *  on the middle line, right behind the leaves. These are 3 m wide each and swing inward: nearer than 1.42 m their ends would strike him, and 1.6 m beside the middle they hid whoever stood there and then went through him.
  *  The second, who runs out with him, stands beside, beyond the leaves' reach, so that both are seen; the fourth comes out behind the first */
 const FILES: readonly { id: number; file: readonly [number, number, number, number] }[] = [
   { id: 3094, file: [1.5, 0, 5.4, -1.9] }, { id: 3095, file: [3.4, 1.6, 5.4, 1.9] }, { id: 3096, file: [3.4, -1.6, 3.4, -1.9] }, { id: 3097, file: [2.9, 0, 3.4, 1.9] },
-  { id: 3122, file: [1.5, 0, 5.4, 0] }, { id: 3123, file: [3.4, -1.6, 3.4, -1.9] }, { id: 3124, file: [3.4, 1.6, 3.4, 1.9] },
+  { id: 3123, file: [3.4, -1.6, 3.4, -1.9] }, { id: 3124, file: [3.4, 1.6, 3.4, 1.9] },
 ];
 
 /** Spring's crowd on the finished level, or null if the garden is not built. */
@@ -44,22 +52,24 @@ export function springCrowd(level: Level): GardenCrowd | null {
   const posted = (id: number, cls: 'bandit' | 'archer', at: P2, top: number): CrowdMember => { const post = on(at, top); return { id, class: cls, post, yaw: toSeal(post) }; };
   const crowd: CrowdMember[] = [
       ...BOWS.map((b) => posted(b.id, 'archer', b.at, b.top)),
-      ...ON_THE_ARMS.map((b) => posted(b.id, 'bandit', b.at, MID)),
-      ...FILES.map(({ id, file: [a, u, b, v] }): CrowdMember => ({
-        id, class: 'bandit', yaw: WEST, from: { x: G.x + a, y: floor, z: G.z + u }, by: [{ x: G.x - 1, y: floor, z: G.z + u }], post: { x: G.x - b, y: floor, z: G.z + v },
-      })),
+      ...ON_THE_WALK.map((b) => posted(b.id, 'bandit', b.at, b.top)),
+      ...FILES.map(({ id, file: [a, u, b, v] }): CrowdMember => {
+        const from = { x: G.x + a, y: floor, z: G.z + u }, out = { x: G.x - 1, y: floor, z: G.z + u }, up2 = UP_THE_STAIRS[id];
+        return up2 ? { id, class: 'bandit', yaw: WEST, from, by: [out, on(up2.foot, P.floor), on(up2.head, MID)], post: on(up2.post, MID) } : { id, class: 'bandit', yaw: WEST, from, by: [out], post: { x: G.x - b, y: floor, z: G.z + v } };
+      }),
     ];
   // (new numbers: the runner and the heal for a kill know everybody by his own. They wait in the room behind the door and run to the post of the one they stand for)
   const FIRST_NEW = 3132, back = crowd.map((m, i): CrowdMember => {
     const [a, u] = FILES[i % 4].file; // (four abreast at most, each from a place of his own, straight out before he turns)
     return { ...m, id: FIRST_NEW + i, post: { ...m.post }, from: { x: G.x + a, y: floor, z: G.z + u }, by: [{ x: G.x - 1, y: floor, z: G.z + u }, { x: door.out.x, y: floor, z: G.z + u }] };
   });
-  const bandits = (list: readonly CrowdMember[]) => list.filter((m) => m.class === 'bandit').map((m) => m.id), [arm1, arm2, first1, first2, ...rest] = bandits(crowd);
+  const bandits = crowd.filter((m) => m.class === 'bandit').map((m) => m.id);
   return {
-    mains: [3081, 3098], crowd,
+    mains: [3081, 3098], crowd, bandits,
     refill: { members: back, for: crowd.map((m) => m.id), from: ['spring-door'] },
-    swells: [arm1, arm2, first1, first2, 3098, ...rest, ...bandits(back)],
+    // (THE BUTCHER is called as twelve of the eighteen have fallen, so at least three bows and the walk climbed once; or 40 s after the ninth bandit; or by whatever of the player's reaches him in his niche)
+    butcher: { count: 12, afterSec: 40 },
     hides: [{ id: 'spring-door', at: { ...door.inside }, exit: { ...door.out }, maxAtOnce: 4, sign: 'door' }],
-    maxAlive: 16, swell: { of: 3081, at: [2 / 3, 1 / 3], caps: [4, 6, 9] }, batch: 3,
+    maxAlive: 16, batch: 3,
   };
 }

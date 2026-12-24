@@ -13,7 +13,7 @@ import { COURT_GATE, COURT_POSTS } from './courtKeepers';
 import { pagodaAt } from './courtPagoda';
 import { DOOR_PARTS, doorPlaces, doorTag, stoneRolled, type GardenGroup } from './gardenDoors';
 import { GARDEN_PLAN as P, type P2, type Rect } from './gardenPlan';
-import { springCrowd, type CrowdHide, type CrowdMember } from './gardenWaves';
+import { SPRING_REDS, springCrowd, type CrowdHide, type CrowdMember } from './gardenWaves';
 import { palaceLift } from './graph';
 import { gardenDescents, type GardenDescent } from './templeCourt';
 
@@ -37,7 +37,7 @@ const CLASS: ReadonlyMap<number, Class> = new Map<number, Class>([
   [3081, 'berserker'], [3110, 'heavy'], [3084, 'sorceress'], [3080, 'wanderer'], [3115, 'wanderer'], [3098, 'lieutenant'], [3105, 'sorcerer'], [3118, 'wisp'],
   ...[3094, 3095, 3096, 3097, 3120, 3121, 3122, 3123, 3124, 3141, 3142, 3143, 3144, 3145, 3146, 3147, 3148, 3149].map((id): [number, Class] => [id, 'bandit']),
   ...[3132, 3133, 3134, 3135, 3136, 3137, 3138, 3139, 3140].map((id): [number, Class] => [id, 'archer']),
-  ...[3090, 3091, 3092, 3093, 3108, 3109].map((id): [number, Class] => [id, 'blade']),
+  ...[3090, 3091, 3092, 3093, 3108, 3109, ...SPRING_REDS.gate, ...SPRING_REDS.wall, ...SPRING_REDS.half, ...SPRING_REDS.fall.flat()].map((id): [number, Class] => [id, 'blade']),
   ...[3103, 3104, 3106, 3107, 3116, 3117].map((id): [number, Class] => [id, 'phantom']),
   ...GROUPS.flatMap((g) => C[g].posted.map((id): [number, Class] => [id, 'archer'])),
 ]);
@@ -176,7 +176,7 @@ export function groupStage(level: Level): GardenGroups | null {
     },
     returns: { 1: spring.refill.members.map(one) },
     hides: spring.hides,
-    descents: ((all) => ({ 1: [], 2: all.filter((d) => d.group === 2), 3: all.filter((d) => d.group === 3), 4: all.filter((d) => d.group === 4) }))(gardenDescents(level)),
+    descents: ((all) => ({ 1: all.filter((d) => d.group === 1), 2: all.filter((d) => d.group === 2), 3: all.filter((d) => d.group === 3), 4: all.filter((d) => d.group === 4) }))(gardenDescents(level)),
     // (between the river and the tower, all within its archers' 40 m: whoever hunts him comes under their bows, the Mechanics Lead)
     warps: [at([82.5, 855.4]), at([66, 848.5]), at([62.5, 857.6]), at([70, 840.5])],
     wisps: P.wispsRise.map(([x, z]) => onDeck(x, z)),
@@ -202,6 +202,7 @@ export function placeGardenGroups(level: Level): Battle {
   level.barredGates = level.barredGates!.map((g) => (g === gate ? { ...g, groups: [GARDEN_GROUP], only: first } : g));
   const W = springCrowd(level)!, bowsBack = W.refill.members.filter((m) => m.class === 'archer').map((m) => m.id);
   const T = pagoda(up), far = GROUPS.flatMap((g): number[] => [...C[g].posted, ...(C[g].caster === undefined ? [] : [C[g].caster as number])]);
+  const called = { kind: 'fallenCount' as const, ids: W.crowd.map((m) => m.id), count: W.butcher.count, orAll: { ids: [...W.bandits], afterSec: W.butcher.afterSec }, orStruck: W.mains[0] };
   const battle: Battle = {
     groupId: GARDEN_GROUP, gap: 0.4, starts: stage.mark, strip: 4,
     // (all four together: whoever reads only this one still knows where the battle can be)
@@ -211,13 +212,18 @@ export function placeGardenGroups(level: Level): Battle {
     groundWhileAlive: [{ boxes: [T.whole], ids: [...C[3].posted], above: up + LINE }],
     lanes: { far: [...far, ...bowsBack, 3084] }, hides: W.hides,
     acts: GROUPS.map((g) => ({
-      keeper: first[g - 1], ground: stage.grounds[g], press: g === 4 ? 3 : 4,
-      company: [...C[g].keepers.slice(1), ...C[g].door, ...C[g].posted, ...(C[g].caster === undefined ? [] : [C[g].caster as number]), ...(C[g].ghost === undefined ? [] : [C[g].ghost as number])],
+      ...(g === 1 ? {} : { keeper: first[g - 1] }), ground: stage.grounds[g], press: g === 4 ? 3 : 4,
+      // (spring's: the bows, the walk's three and the gate's four at once, the last two as there is room; the lieutenant comes by `later`)
+      company: g === 1 ? W.crowd.map((m) => m.id) : [...C[g].keepers.slice(1), ...C[g].door, ...C[g].posted, ...(C[g].caster === undefined ? [] : [C[g].caster as number]), ...(C[g].ghost === undefined ? [] : [C[g].ghost as number])],
       ...(C[g].caster === undefined ? {} : { caster: C[g].caster as number }), ...(g === 4 ? { ends: 'all' as const } : {}),
       // (the mains by the Mechanics Lead's table, both ronins at once. Summer's, autumn's and winter's crowds follow; until then these are the companies the user named first)
       ...(g === 1 ? {} : { mains: g === 2 ? [3110, 3105] : g === 3 ? [3084] : [...C[4].keepers], maxAlive: 16 }),
-      // (spring's crowd: it swells as the berserker's health sinks, and is restored once, as one of the two mains falls with the other up)
-      ...(g === 1 ? { mains: W.mains, maxAlive: W.maxAlive, swell: { ...W.swell, ids: W.swells }, refill: { ids: W.refill.members.map((m) => m.id), for: W.refill.for, to: W.refill.members.length, from: W.refill.from, batch: W.batch } } : {}),
+      // (SPRING, the user's order: the walk first, then the Butcher, then the lieutenant; the Butcher's fall restores the crowd once. No keeper from the start: he stands in his niche, seen, not counted, until he is called)
+      ...(g === 1 ? { mains: W.mains, maxAlive: W.maxAlive, refill: { ids: W.refill.members.map((m) => m.id), for: W.refill.for, to: W.refill.members.length, from: W.refill.from, batch: W.batch }, later: [
+        { ids: [W.mains[0]], when: called }, { ids: [...SPRING_REDS.gate], from: ['spring-door'], when: called }, { ids: [...SPRING_REDS.wall], when: called },
+        { ids: [...SPRING_REDS.half], when: { kind: 'healthAt' as const, id: W.mains[0], fraction: 0.5 } },
+        { ids: [W.mains[1]], when: { kind: 'allFallen' as const, ids: [W.mains[0]] } }, ...SPRING_REDS.fall.map((ids) => ({ ids: [...ids], from: ['spring-door'], when: { kind: 'allFallen' as const, ids: [W.mains[0]] } })),
+      ] } : {}),
     })),
     waves: GROUPS.map((g) => ({ ids: [...C[g].wall] })),
   };
