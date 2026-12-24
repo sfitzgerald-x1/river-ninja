@@ -1,3 +1,4 @@
+import { knightSkirt } from './knightSkirt';
 import * as T from 'three';
 import { playerCloth, playerHood } from './playerInk';
 import { rivalHood, wearsJacket } from './rivals';
@@ -709,7 +710,9 @@ function sentry(b: Brush, armoured: boolean) {
     }
   }
   b.joint = 'hips';
-  for (let i = 0; i < 4; i++) course(0, -0.218 + 0.064 * i, 0, 0.348 - i * 0.025, 0.077, 0.249 - 0.019 * i);
+  if (armoured) knightSkirt(b, black, blue, gold);
+  else for (let i = 0; i < 4; i++) course(0, -0.218 + 0.064 * i, 0, 0.348 - i * 0.025, 0.077, 0.249 - 0.019 * i);
+  b.joint = 'hips';
   b.plate(black, 0, 0.035, 0, 0.235, 0.077, 0.19, 0.94);
   b.oval(gold, 0, 0.071, 0.18, 0.045, 0.037, 0.014);
   for (const side of ['R', 'L'] as const) {

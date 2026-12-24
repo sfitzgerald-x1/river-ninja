@@ -227,12 +227,16 @@ describe('who and when', () => {
       }
     });
 
-  it('nor does the lieutenant, who has his own rule', () => {
+  it('the lieutenant does: up the stair to the player, his guard down', () => {
     const s = stage(tower(true), [at(-9, 0, 0)], at(0, TOP + 0.001, 0), 'lieutenant');
-    for (let i = 0; i < 8 * 60; i++) {
+    let guard = 0;
+    for (let i = 0; i < 12 * 60; i++) {
+      if (i % 30 === 0) s.tell();
       s.step();
-      expect(peek(s.bs[0]).wayGround).toBeNull();
+      if (s.bs[0].view().guard === 'deflect' && s.bs[0].pos.y < TOP - 1) guard++;
     }
+    expect(s.bs[0].pos.y, 'his feet').toBeGreaterThan(TOP - 0.3);
+    expect(guard, 'steps with his guard up below').toBe(0);
   });
 });
 

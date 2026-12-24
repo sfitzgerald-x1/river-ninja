@@ -1,4 +1,6 @@
+import { KnightSkirt } from './knightSkirt';
 import * as T from 'three';
+import { towerTime } from './towerEntrance';
 import type {
   CharacterKind,
   CharacterView,
@@ -108,6 +110,7 @@ class ActorInk {
   private blinking = false;
   private kingRush = false;
   private coats: T.ShaderMaterial[];
+  private skirt?: KnightSkirt;
   private costumeLine: T.Mesh;
   private bodyLine?: T.SkinnedMesh;
   private troopStroke?: StrokeWeight;
@@ -236,6 +239,7 @@ class ActorInk {
     }
     this.pending += dt;
     const quiet =
+      towerTime(v) === undefined &&
       (v.anim === 'idle' || v.anim === 'walk' || v.anim === 'sit') &&
       v.grounded &&
       this.unengaged &&
@@ -310,6 +314,7 @@ class ActorInk {
     readonly guardian = false,
   ) {
     this.rig = new Rig(lib, kind, variant, g);
+    if (variant === 'heavy' && armoured) this.skirt = new KnightSkirt();
     this.wash = washes(brush);
     this.coats = veil
       ? (['body', 'line', 'veil'] as const).map((pass) => guardian
@@ -574,6 +579,7 @@ class ActorInk {
     const scarf = this.visibility(v, present, silk, dt);
     if (!present) return;
     this.rig.pose(v, dt, clothDt, time);
+    this.skirt?.update(this.rig.parts, dt, this.rig.heavy?.stomp);
     if (this.rig.starCatch !== undefined && !this.edge) {
       this.edge = new WandererLight();
       this.edge.mesh.name = 'star-catch';
@@ -840,7 +846,8 @@ export class InkCharacterRenderer implements CharacterRenderer {
           continue;
         }
         actor.plants?.reset();
-        if (actor.variant !== 'berserker' && actor.variant !== 'lieutenant') continue;
+        if (actor.variant !== 'berserker' && actor.variant !== 'lieutenant' &&
+            !(actor.variant === 'heavy' && actor.armoured)) continue;
         actor.dispose();
         this.actors.delete(id);
         this.weaponTips.delete(id);
@@ -979,7 +986,10 @@ export class InkCharacterRenderer implements CharacterRenderer {
       }
       if (dt > 0) {
         if (!actor.root.visible) actor.plants?.reset();
-        else if (posed) (actor.plants ??= new FootPlants()).sample(v, time, actor.root, actor.rig, this.snowContacts);
+        else if (posed) {
+          // Simulation time is frozen during the rush. Deduplicate the three boot strikes on the shot clock.
+          (actor.plants ??= new FootPlants()).sample(v, towerTime(v) ?? time, actor.root, actor.rig, this.snowContacts);
+        }
       }
       if (v === player && actor.scarf?.mesh.visible) scarf = actor.scarf;
       if (actor.rig.peony) {

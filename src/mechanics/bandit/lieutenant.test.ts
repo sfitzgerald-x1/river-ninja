@@ -1,6 +1,6 @@
 // THE BANDIT LIEUTENANT: his guard, his reaping swing and his men's turns (the bars are measured in lieutenant.measure.test.ts).
 import { describe, expect, it } from 'vitest';
-import { FIXED_DT, type HitInfo } from '../../core/contract';
+import { FIXED_DT, type HitInfo, type Level } from '../../core/contract';
 import { box3, distXZ, type Vec3 } from '../../core/math';
 import { GameEye, senseFor } from '../combat/fighter';
 import { COMBAT } from '../shared/tuning';
@@ -244,89 +244,72 @@ describe('a player on a perch out of their reach', () => {
       expect(walled.sim.physics.lineOfSight(at(0, 4.2, 0), { x: m.pos.x, y: m.pos.y + 1, z: m.pos.z }), `${id}`).toBe(false);
     }
   });
-  it('a player 1.2 to 1.5 m up on a bank too steep to climb (his swing ends at 1.0 m) meets the guard within 3 s of him standing below', () => {
+  // LOW BANKS, 1.05 to 1.5 m up: his men's maps know a way there, his legs take him far enough up it, and he strikes. Till he went by those ways he guarded below, and these
+  // rows asked for that guard. (the player held at `place`, alive; `throws`: he throws as fast as his hand refills)
+  const upBank = (ground: Level, from: Vec3, secs: number, place: (t: number) => Vec3, throws = false) => {
+    const w = setupReal([spawn(900, from, Math.PI, {}, 'lieutenant')], place(0), ground, 0, { check: false, autoRespawn: false });
+    const eye = new GameEye(w.sim.physics, w.player, 0), full = L(w).hp();
+    let next = 0, open = 0, longest = 0;
+    w.step();
+    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
+    for (let i = 0; i < secs * 60; i++) {
+      const p = place(i / 60), s = senseFor(w.sim, w.player, [L(w)], []), go = throws && !!s.enemies[0] && s.ammo > 0 && s.t >= next;
+      if (go) next = s.t + COMBAT.throwCooldown + 0.02;
+      Object.assign(w.player.pos, p);
+      Object.assign(w.player.vel, at(0, 0, 0));
+      (w.player as unknown as { health: { hp: number } }).health.hp = 4;
+      w.step(throws ? eye.see(s.enemies[0] ? s.aim(s.chest(s.enemies[0]), [], go ? ['throw'] : []) : null) : undefined);
+      const idle = distXZ(L(w).pos, p) < 3.5 && L(w).view().guard !== 'deflect' && !L(w).view().telegraph && L(w).view().anim !== 'attack';
+      open = idle ? open + FIXED_DT : 0;
+      longest = Math.max(longest, open);
+    }
+    const blows = w.events('hit', (p) => p.targetId === w.player.id && p.attackerId === 900 && (p.damage as number) > 0);
+    return { w, blows: blows.length, first: blows[0]?.time ?? Infinity, longest, lost: full - L(w).hp() };
+  };
+  it('a player 1.2 to 1.5 m up on a bank whose edge his men\'s ways lead to: he goes up and strikes him', () => {
     for (const top of [1.2, 1.5]) {
-      // (terrain, 2 m of flat top, then about 63 degrees down to his ground)
-      const bank = flatLevel([], [], (x, z) => Math.max(0, Math.min(top, top - 2 * (Math.max(Math.abs(x), Math.abs(z)) - 1.5))));
-      const w = setupReal([spawn(900, at(0, 0, 6), Math.PI, {}, 'lieutenant')], at(0, top, 1.2), bank, 0, { check: false, autoRespawn: false });
-      w.step();
-      L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
-      let below = 0;
-      let bare = 0;
-      for (let i = 0; i < 20 * 60; i++) {
-        w.step();
-        const near = Math.hypot(L(w).pos.x - w.player.pos.x, L(w).pos.z - w.player.pos.z) < 3.5 && w.player.pos.y - L(w).pos.y > 1.0;
-        below = near && L(w).view().guard !== 'deflect' ? below + 1 : 0;
-        bare = Math.max(bare, below);
-      }
-      expect(L(w).stats.sieges, `${top} m`).toBeGreaterThan(0);
-      expect(bare / 60, `${top} m: s he stood below him with no guard up`).toBeLessThan(3);
-      expect(L(w).view().guard).toBe('deflect');
+      const r = upBank(flatLevel([], [], (x, z) => Math.max(0, Math.min(top, top - 2 * (Math.max(Math.abs(x), Math.abs(z)) - 1.5)))), at(0, 0, 6), 20, () => at(0, top, 1.2));
+      console.log(`[low bank] ${top} m: ${r.blows} blows in 20 s, the first after ${r.first.toFixed(1)} s, open below him at most ${r.longest.toFixed(1)} s`);
+      expect(r.blows, `${top} m`).toBeGreaterThanOrEqual(4);
+      expect(r.longest, `${top} m: s in one go with neither guard nor blow`).toBeLessThan(4);
     }
   });
-  it('thrown at from such a bank as fast as they refill: before his guard at most the hand and the first to refill land, after it none', () => {
+  it('thrown at from such a bank as fast as they refill: he goes up all the same, and his blows cost more than the stars', () => {
     const kit = COMBAT as { shurikenMax: number };
     const had = kit.shurikenMax;
     kit.shurikenMax = 3; // (the hand he is met with)
     try {
       for (const top of [1.2, 1.5]) {
-        const bank = flatLevel([], [], (x, z) => Math.max(0, Math.min(top, top - 2 * (Math.max(Math.abs(x), Math.abs(z)) - 1.5))));
-        const w = setupReal([spawn(900, at(0, 0, 11), Math.PI, {}, 'lieutenant')], at(0, top, 1), bank, 0, { check: false, autoRespawn: false });
-        const eye = new GameEye(w.sim.physics, w.player, 0);
-        w.step();
-        L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
-        const landed = { before: 0, after: 0 };
-        let next = w.sim.time;
-        for (let i = 0; i < 40 * 60; i++) {
-          const s = senseFor(w.sim, w.player, [L(w)], []);
-          const go = !!s.enemies[0] && s.ammo > 0 && s.t >= next;
-          if (go) next = s.t + COMBAT.throwCooldown + 0.02;
-          const guarded = L(w).view().guard === 'deflect';
-          const hp = L(w).hp();
-          w.step(eye.see(s.enemies[0] ? s.aim(s.chest(s.enemies[0]), [], go ? ['throw'] : []) : null));
-          if (L(w).hp() < hp) landed[guarded ? 'after' : 'before']++;
-        }
-        expect(L(w).stats.sieges, `${top} m`).toBe(1);
-        expect(landed.before, `${top} m`).toBeGreaterThan(0);
-        expect(landed.before, `${top} m`).toBeLessThanOrEqual(4);
-        expect(landed.after, `${top} m`).toBe(0);
+        const r = upBank(flatLevel([], [], (x, z) => Math.max(0, Math.min(top, top - 2 * (Math.max(Math.abs(x), Math.abs(z)) - 1.5)))), at(0, 0, 11), 30, () => at(0, top, 1), true);
+        console.log(`[low bank, stars] ${top} m: ${r.blows} blows in 30 s, the first after ${r.first.toFixed(1)} s; the stars took ${r.lost} of ${L(r.w).maxHp()}`);
+        expect(r.blows, `${top} m: four are a player of 4 hearts`).toBeGreaterThanOrEqual(4);
+        expect(r.lost, `${top} m`).toBeLessThanOrEqual(40);
+        expect(L(r.w).alive()).toBe(true);
       }
     } finally {
       kit.shurikenMax = had;
     }
   });
-  it('a player who hops up such a bank, throws and drops at once: that hit marks the place, and he meets the guard the next time', () => {
+  it('a player who hops up such a bank, throws, drops and comes back: that hit marks the place, and he goes up to him there', () => {
     const bank = flatLevel([], [], (x, z) => Math.max(0, Math.min(1.3, 1.3 - 2 * (Math.max(Math.abs(x), Math.abs(z)) - 1.5))));
     const w = setupReal([spawn(900, at(0, 0, 4.2), Math.PI, {}, 'lieutenant')], at(0, 1.3, 1), bank, 0, { check: false, autoRespawn: false });
-    const stand = (p: Vec3, s: number, each: () => void = () => {}) => {
+    const stand = (p: Vec3, s: number) => {
       for (let i = 0; i < s * 60; i++) {
         Object.assign(w.player.pos, p);
         Object.assign(w.player.vel, at(0, 0, 0));
         (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
         w.step();
-        each();
       }
     };
     w.step();
     L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
     stand(at(0, 1.3, 1), 0.15);
-    expect(w.player.pos.y - L(w).pos.y, 'the player is above his reach…').toBeGreaterThan(1.05);
-    expect(distXZ(L(w).pos, w.player.pos), '…and he close below').toBeLessThan(3.5);
-    expect(w.player.view().grounded).toBe(true);
-    expect(L(w).stats.sieges, 'no stand-off yet: he has not waited, and nothing has hit him').toBe(0);
     expect(L(w).receiveHit({ kind: 'shuriken', damage: 8, attackerId: w.player.id, pos: { ...L(w).pos }, knockback: at(0, 0, 0), heavy: false }, w.ctx()).applied).toBe(true);
     expect((L(w) as unknown as { stepSpot: unknown }).stepSpot, 'the hit marks the place').not.toBeNull();
     stand(at(1.6, 0, 2.3), 0.4); // (gone by the next step: down the bank, before him)
-    expect(L(w).stats.sieges).toBe(0);
-    stand(at(0, 1.3, 1), 0.2);
-    expect(L(w).stats.sieges).toBe(1);
-    expect(L(w).view().guard).toBe('deflect');
-    // he holds his place at first, and falls back once the player stays
-    const from = L(w).pos.z;
-    stand(at(0, 1.3, 1), 0.8);
-    expect(Math.abs(L(w).pos.z - from)).toBeLessThan(0.3);
-    stand(at(0, 1.3, 1), 3);
-    expect(distXZ(L(w).pos, w.player.pos)).toBeGreaterThan(5);
+    const before = w.events('hit', (p) => p.targetId === w.player.id).length;
+    stand(at(0, 1.3, 1), 10);
+    expect(w.events('hit', (p) => p.targetId === w.player.id).length, 'blows within 10 s of his coming back').toBeGreaterThan(before);
   });
   it('the remembered place from its other side, where his swing reaches the player: he fights', () => {
     // (a bank of 1.3 m before the player, behind him a terrace only 0.7 m lower)
@@ -401,33 +384,17 @@ describe('a player on a perch out of their reach', () => {
     expect(up).toBe(true);
     expect(L(w).stats.sieges).toBe(0);
   });
-  it('small steps of the player round the height of his swing do not make the guard flicker', () => {
-    // (a steep bank, its top 1.05 m high on one side and 0.95 m on the other: he walks to and fro up there)
+  it('small steps of the player round the height of his swing do not stop his blows', () => {
+    // (a steep bank, its top 1.05 m high on one side and 0.95 m on the other: he stands on the high side, then walks to and fro up there)
     const bank = flatLevel([], [], (x, z) => {
       const top = x > 0 ? 1.05 : 0.95;
       return Math.max(0, Math.min(top, top - 2 * (Math.max(Math.abs(x) - 1, Math.abs(z)) - 1.5)));
     });
-    const w = setupReal([spawn(900, at(1, 0, 5), Math.PI, {}, 'lieutenant')], at(1, 1.05, 1), bank, 0, { check: false, autoRespawn: false });
-    let changes = 0;
-    let was = '';
-    const hold = (high: boolean) => {
-      Object.assign(w.player.pos, high ? at(1, 1.05, 1) : at(-1, 0.95, 1));
-      Object.assign(w.player.vel, at(0, 0, 0));
-      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
-      w.step();
-      const g = String(L(w).view().guard);
-      if (g !== was) changes++;
-      was = g;
-    };
-    w.step();
-    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
-    for (let i = 0; i < 8 * 60; i++) hold(true);
-    expect(guarding(w), 'he holds his guard toward him').not.toBeNull();
-    changes = 0;
-    for (let i = 0; i < 6 * 60; i++) hold(Math.floor(i / 30) % 2 === 1);
-    expect(changes, 'the guard went up or down').toBe(0);
+    const r = upBank(bank, at(1, 0, 5), 20, (t) => (t < 8 || Math.floor(t * 2) % 2 === 1 ? at(1, 1.05, 1) : at(-1, 0.95, 1)));
+    console.log(`[low bank, pacing at his swing's height] ${r.blows} blows in 20 s, open at most ${r.longest.toFixed(1)} s`);
+    expect(r.blows).toBeGreaterThanOrEqual(3);
   });
-  it('from the steep lip to the top of a ramp 2 to 3 m on: he drops the guard, walks up and fights, 20 of 20', { timeout: 60_000 }, () => {
+  it('from the steep lip to the top of a ramp 2 to 3 m on: he comes up and fights, 20 of 20', { timeout: 60_000 }, () => {
     const bad: string[] = [];
     for (let n = 0; n < 20; n++) {
       const s = n % 2 ? 3 : 8; // (s before the player steps over: while he still holds his place, and after he has fallen back)
@@ -444,36 +411,17 @@ describe('a player on a perch out of their reach', () => {
       w.step();
       L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
       for (let i = 0; i < s * 60; i++) hold(at(0, 1.3, 1));
-      expect(guarding(w), 'he guards below the lip').not.toBeNull();
       const tells = w.events('enemyTelegraph').length;
       for (let i = 0; i < 15 * 60; i++) hold(at(x, 1.3, 1));
       if (guarding(w) || L(w).pos.y < 0.5 || w.events('enemyTelegraph').length <= tells) bad.push(`x ${x.toFixed(2)}, ${s} s: guard ${L(w).view().guard}, feet ${L(w).pos.y.toFixed(2)} m, at (${L(w).pos.x.toFixed(1)}, ${L(w).pos.z.toFixed(1)}), swings ${w.events('enemyTelegraph').length - tells}`);
     }
     expect(bad).toEqual([]);
   });
-  it('a player pacing across the edge of the remembered place does not make the guard flicker', () => {
+  it('a player pacing across the edge of the remembered place does not stop his blows', () => {
     const bank = flatLevel([], [], (x, z) => Math.max(0, Math.min(1.3, 1.3 - 2 * (Math.max(Math.abs(x) - 8, Math.abs(z)) - 1.5))));
-    const w = setupReal([spawn(900, at(0, 0, 6), Math.PI, {}, 'lieutenant')], at(0, 1.3, 1), bank, 0, { check: false, autoRespawn: false });
-    const spot = () => (L(w) as unknown as { stepSpot: { at: Vec3 } }).stepSpot.at;
-    let changes = 0;
-    let was = '';
-    const hold = (x: number) => {
-      Object.assign(w.player.pos, at(x, 1.3, 1));
-      Object.assign(w.player.vel, at(0, 0, 0));
-      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
-      w.step();
-      const g = String(L(w).view().guard);
-      if (g !== was) changes++;
-      was = g;
-    };
-    w.step();
-    L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
-    for (let i = 0; i < 8 * 60; i++) hold(0);
-    expect(guarding(w)).not.toBeNull();
-    const x0 = spot().x;
-    changes = 0;
-    for (let i = 0; i < 6 * 60; i++) hold(x0 + (Math.floor(i / 30) % 2 === 1 ? 3.2 : 2.8));
-    expect(changes, 'the guard went up or down').toBe(0);
+    const r = upBank(bank, at(0, 0, 6), 20, (t) => at(t < 8 ? 0 : Math.floor(t * 2) % 2 === 1 ? 3.2 : 2.8, 1.3, 1));
+    console.log(`[low bank, pacing across the edge] ${r.blows} blows in 20 s, open at most ${r.longest.toFixed(1)} s`);
+    expect(r.blows).toBeGreaterThanOrEqual(3);
   });
   // (0.25 m cells: a bank of 53 degrees is one here, on the 1 m cells of flatLevel its foot would be a ramp)
   const fine = (h: (x: number, z: number) => number) => ({ ...flatLevel(), terrain: terrainFromFn(-30, -30, 0.25, 241, 241, h) });
@@ -528,7 +476,7 @@ describe('a player on a perch out of their reach', () => {
     expect(drops, 'steps on which it was down again').toBe(0);
   });
   it.each([0, 1])('a player 1.3 m up behind a strip of deep water, pacing %f m: it looks walkable and is not; the guard is up 1.5 s after he can get no nearer, and stays', (step) => {
-    const shore = { ...fine((_x, z) => Math.max(0, Math.min(1.3, 1.3 - 0.84 * (z - 1)))), zones: [zone('deepWater', box3(-30, -2, 1.6, 30, 1.2, 2.6))] };
+    const shore = { ...fine((_x, z) => Math.max(0, Math.min(1.3, 1.3 - 0.84 * (z - 1)))), zones: [zone('deepWater', box3(-90, -2, 1.6, 90, 1.2, 2.6))] };
     const w = setupReal([spawn(900, at(0, 0, 7), Math.PI, {}, 'lieutenant')], at(0, 1.3, 0.8), shore, 0, { check: false, autoRespawn: false });
     w.step();
     L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
@@ -632,11 +580,13 @@ describe('a player on a perch out of their reach', () => {
     const spot = () => (L(w) as unknown as { stepSpot: unknown }).stepSpot;
     w.step();
     L(w).notice(w.ctx(), { ...w.player.pos }, 'group');
-    for (let i = 0; i < 4 * 60; i++) {
+    for (let i = 0; i < 9; i++) {
       Object.assign(w.player.pos, at(0, 1.3, 1));
       (w.player as unknown as { health: { hp: number; max: number } }).health.hp = 4;
       w.step();
     }
+    // (a star of his from up there marks it; standing below in vain no longer does here, he goes up to him)
+    L(w).receiveHit({ kind: 'shuriken', damage: 8, attackerId: w.player.id, pos: { ...L(w).pos }, knockback: at(0, 0, 0), heavy: false }, w.ctx());
     expect(spot()).not.toBeNull();
     (w.player as unknown as { health: { hp: number } }).health.hp = 0; // (he dies)
     for (let i = 0; i < 2 * 60; i++) w.step();
