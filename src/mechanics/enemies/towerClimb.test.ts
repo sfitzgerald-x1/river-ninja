@@ -10,6 +10,7 @@ import type { Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { Sim } from '../../core/sim';
+import { buildJourney } from '../../world/ascent/journey';
 import { navFor } from './nav';
 import { at, flatLevel, setup, spawn } from './testkit';
 
@@ -114,5 +115,38 @@ describe('multi-floor round tower climb (nav.ts + ninja.ts)', () => {
     expect(arrivals.length, 'at least 8 of 12 reach the top within 25 s').toBeGreaterThanOrEqual(8);
     expect(maxIn2s, 'at most 3 over the top rim inside any 2 s').toBeLessThanOrEqual(3);
     expect(maxStepMs, `worst single step ${maxStepMs.toFixed(2)} ms < 12 ms`).toBeLessThan(12);
+  }, 60_000);
+
+  it('5 reds, player on top felling nobody: all 5 reach the top within 60 s (nobody left at a foot)', () => {
+    const spawns = [
+      spawn(700, at(12.5, 0, 0), 0, { groupId: 79 }),
+      spawn(701, at(10.0, 0, 7.5), 0, { groupId: 79 }),
+      spawn(702, at(10.0, 0, -7.5), 0, { groupId: 79 }),
+      spawn(703, at(0, 0, 12.0), 0, { groupId: 79 }),
+      spawn(704, at(-12.0, 0, 0), 0, { groupId: 79 }),
+    ];
+    const w = setup(spawns, TOP_CENTER, flatLevel(towerSolids()));
+    w.run(0.05);
+    for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+    const onTopAt = new Map<number, number>();
+    for (let k = 0; k < 60 * 60; k++) {
+      w.player.health.invuln = 5;
+      w.step();
+      const t = (k + 1) * FIXED_DT;
+      for (const n of w.ninjas) if (!onTopAt.has(n.id) && n.pos.y >= 10.2) onTopAt.set(n.id, t);
+      if (onTopAt.size === 5) break;
+    }
+    const maxT = Math.max(...onTopAt.values());
+    console.log(`TOWER_5NOFELL: onTop=${onTopAt.size}/5, max=${maxT.toFixed(2)}s, times=[${[...onTopAt.values()].map((v) => v.toFixed(1)).join(', ')}]`);
+    expect(onTopAt.size, 'all 5 reds reach the top when nobody falls').toBe(5);
+    expect(maxT, 'all 5 up within 60 s').toBeLessThan(60);
+  }, 60_000);
+
+  it('seed 1 on main (default switches): exact list of non-slideTop cylinders with radius >= 2.5 m is empty (turns red when a new wide round platform appears)', () => {
+    const L = buildJourney(1);
+    const wide = L.solids
+      .filter((s) => s.shape === 'cylinder' && !s.slideTop && s.tag !== 'trunk' && s.tag !== 'ward' && Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2 >= 2.5)
+      .map((s) => `#${s.id} ${s.tag} r=${(Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2).toFixed(2)} at (${((s.box.min.x + s.box.max.x) / 2).toFixed(1)}, ${s.box.max.y.toFixed(1)}, ${((s.box.min.z + s.box.max.z) / 2).toFixed(1)})`);
+    expect(wide).toEqual([]);
   }, 60_000);
 });

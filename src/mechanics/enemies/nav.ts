@@ -245,6 +245,8 @@ export class NavGraph {
   readonly out = new Map<number, NavLink[]>();
   /** Surfaces (solid ids) that have at least one standable spot. */
   readonly surfaces = new Set<number>();
+  /** Wide built round platforms (`shape === 'cylinder'`, `rad >= 2.5 m`, e.g. summer tower) that use radial rim sampling. */
+  private readonly wideCylinders = new Set<number>();
   buildMs = 0;
 
   /** The STATIC world the graph is built against (the level's solids + terrain; no dynamic solids: S51). */
@@ -425,6 +427,7 @@ export class NavGraph {
       const cz = (b.min.z + b.max.z) / 2;
       const rad = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
       if (rad >= 2.5) { // wide built round platforms (e.g. summer tower); smaller cylinders/boulders stay unchanged
+        this.wideCylinders.add(s.id);
         const count = Math.max(8, Math.round((2 * Math.PI * rad) / (PURSUIT.sampleStep * 2)));
         for (let k = 0; k < count; k++) {
           const th = (2 * Math.PI * k) / count;
@@ -666,6 +669,8 @@ export class NavGraph {
     this.work = 0;
     // the query's context for relax() (fields, not a closure: one shared, optimisable method)
     this.qGen = gen;
+    this.qFrom = from;
+    this.qTo = to;
     this.qHk = hk;
     this.qTarget = target;
     this.qGroundN = this.gCount;
@@ -714,6 +719,9 @@ export class NavGraph {
     const target = this.qTarget;
     const hk = this.qHk;
     const onGround = surf === GROUND;
+    // Targeting a wide round tower from GROUND: never re-expand all GROUND links after dropping off a platform back to GROUND
+    const cylTower = this.wideCylinders.has(this.qTo) && this.qFrom === GROUND;
+    if (cylTower && onGround && parent !== -1) return;
     const list = onGround ? NO_LINKS : (this.out.get(surf) ?? NO_LINKS);
     const count = onGround ? this.qGroundN : list.length;
     const detour = onGround ? PURSUIT.walkDetour : 1; // (the cost keeps its exact form: (d × detour) / speed)
@@ -724,6 +732,7 @@ export class NavGraph {
       if (this.work >= PURSUIT.routeWork) return; // the work budget is checked inside the relaxation loop (S52)
       this.work++;
       if (rejected.has(l.id)) continue;
+      if (cylTower && l.kind === 'drop' && l.to === GROUND) continue;
       const c0 = base + (hypot2(fromPos.x - l.start.x, fromPos.z - l.start.z) * detour) / NINJA.chaseSpeed + l.time;
       const b = sStamp[l.id] === gen ? sBest[l.id] : Infinity;
       if (c0 >= b) continue; // (penalties are ≥ 0: no need to cost them)
@@ -757,6 +766,8 @@ export class NavGraph {
     }
   }
   private qGen = 0;
+  private qFrom = GROUND;
+  private qTo = GROUND;
   private qHk = 0;
   private qTarget: Vec3 = { x: 0, y: 0, z: 0 };
   private qGroundN = 0;
