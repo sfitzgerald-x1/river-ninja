@@ -614,8 +614,8 @@ describe('wayHome backwards rail refusal (Lead 1bf80235)', () => {
     expect(crossesBox(route!, rail.box), 'never crosses the 0.6875 m rail').toBe(false);
   });
   it('railed deck with stair: reversed wayHome refuses descending over a 0.6875 m lower-deck rail and routes round the stair foot', () => {
-    // GUARDS wayHome.ts footPlanner().back (`backwards = true`)
-    const { level, rail, up, low } = railedFlight(1.25, -1.7, 3.625, 6.625);
+    // GUARDS wayHome.ts footPlanner().back (`backwards = true`); highY = 4.0 m <= GRID.deckAbove (4.5 m)
+    const { level, rail, up, low } = railedFlight(1.25, -1.7, 1.0, 4.0);
     const route = askBack(level, up, low);
     expect(route, 'finds route round the stair foot').not.toBeNull();
     expect(crossesBox(route!, rail.box), 'never crosses the 0.6875 m rail').toBe(false);
