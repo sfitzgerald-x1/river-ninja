@@ -193,8 +193,8 @@ export function placeGardenGroups(level: Level): Battle {
   const up = palaceLift(level), first = GROUPS.map((g) => C[g].keepers[0]), like = E.find((e) => e.id === 3081)!;
   // each keeper behind his own shut door, facing it; the Sorceress on her balcony, and WITHOUT A FIGHTING PLACE OF HER OWN her class would put her down in the garden at once
   const keepers = GROUPS.map((g): EnemySpawn => {
-    // (HEALTH, the user on 24 Dec: the Butcher twice a berserker's, the other three seasons' leaders one and a half times)
-    const id = first[g - 1], own = E.find((e) => e.id === id), base = { ...(own ?? { ...like, id }), hpMul: g === 1 ? 2 : 1.5 }, d = stage.doors[g];
+    // (HEALTH, the user on 24 Dec: the Butcher twice a berserker's, the other three seasons' leaders one and a half times; COLOURS, his choice too: the Butcher black cherry, both ronins white)
+    const id = first[g - 1], own = E.find((e) => e.id === id), base = { ...(own ?? { ...like, id }), hpMul: g === 1 ? 2 : 1.5, ...(g === 1 ? { gardenLeader: 'spring' as const } : g === 4 ? { gardenLeader: 'winter' as const } : {}) }, d = stage.doors[g];
     if (g === 3) return { ...base, groupId: GARDEN_GROUP, class: 'sorceress', sorceressSeason: 'autumn', fightAt: { x: DUEL[0], y: P.floor + up, z: DUEL[1] } };
     return { ...base, groupId: GARDEN_GROUP, class: CLASS.get(id), ...(g === 1 ? {} : { pos: { ...d.inside }, yaw: d.yaw }) };
   });
