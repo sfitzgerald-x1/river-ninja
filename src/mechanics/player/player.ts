@@ -594,7 +594,10 @@ export class Player implements PlayerActor {
     ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
     if (r.killed) this.die(ctx, hit.knockback);
     else {
-      this.body.hurt(hit.knockback, hit.heavy);
+      // Captain + Lead ruling (24 Dec): an enemy arrow hitting a climbing, hanging, or mantling player costs its heart
+      // and mercy time without breaking his hold or moving him; every other hit kind knocks him off as before.
+      const keepHold = hit.kind === 'enemyArrow' && (this.body.mode === 'climb' || this.body.mode === 'ledgeHang' || this.body.mode === 'mantle');
+      if (!keepHold) this.body.hurt(hit.knockback, hit.heavy);
       this.clearCombatState();
       this.combat.interrupt('hurt');
       // REVEAL (a hit ends the Phase — usually inside ANOTHER actor's update, after his own step): resolve the overlap

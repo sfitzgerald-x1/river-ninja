@@ -124,7 +124,7 @@ function setUp() {
     const actors = [{kind:'player', pos:player, height:1.7, yaw:cam.yaw, vel:{x:0,y:0,z:0}}];
     window.poseHunter(actors[0], actors);
     world.update(camera, 1, 0, actors);
-    if (!canes[0].material.uniforms.groveChest.value.w || actors.length!==2 || !kept) throw Error('Inactive control');
+    if (!canes[0].material.uniforms.visibleHunters.value || !kept) throw Error('Inactive control');
     draw(); const before = pixels.slice();
     world.update(camera, 1, 0, actors.slice(0,1)); draw();
     let changed = 0;
@@ -187,8 +187,8 @@ try {
     }
     const label = `${distance} m, ${velocity} m/s: ${pass}/10 at both .25 and .50 s`;
     console.log(label);
-    // Visibility is diagnostic: the warning, not a second hole through
-    // the forest, now signals a hunter behind a shaft. Keep the rear check.
+    // As on main, visibility is diagnostic. The player's depth stop wins
+    // over hunter clearance; the rear control above remains mandatory.
   }
   await mkdir('shots',{recursive:true});
   await writeFile('shots/hunter-sight.json',JSON.stringify({site,rows},null,2)+'\n');

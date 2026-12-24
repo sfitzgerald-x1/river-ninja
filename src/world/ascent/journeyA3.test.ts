@@ -20,7 +20,7 @@ import { createPlayer } from '../../mechanics/player';
 import { createHollowRonin } from '../../mechanics/ronin';
 import { byClass, spawnEnemies, type EnemyFactory } from '../../mechanics/shared/enemy';
 import { driveRoute } from '../../poc/world/routeDriver';
-import { reachClosure } from './closure';
+import { CLOSURE_OPTS, reachClosure } from './closure';
 import { buildJourney, JOURNEY_PARTS } from './journey';
 import { arenasOf } from './arenas';
 import type { Box3 } from '../../core/math';
@@ -240,11 +240,44 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
       const dom = { x0: B.min.x - 80, z0: B.min.z - 80, x1: B.max.x + 80, z1: B.max.z + 80 };
       const reached = (cl: ReturnType<typeof reachClosure>) => cl.nodes.filter((n, i) => cl.reached[i] && !(n.solid && n.solid.tag === 'door'));
       const show = (ns: { x: number; y: number; z: number }[]) => ns.slice(0, 3).map((n) => `(${n.x.toFixed(1)}, ${n.y.toFixed(1)}, ${n.z.toFixed(1)})`).join(' ');
-      // (1) from his approach (the road 10–40 m before his gate), door and exit shut, before his fight
+      // (1) from his approach (the road 10–40 m before his gate), door and exit shut, before his fight.
+      // Judged without standing on shedding tops (`CLOSURE_OPTS.slideTops = 'none'`, Mechanics Lead 2026-12-24):
+      // the mausoleum's shedding tops in the cemetery cove serve Fort 3's seal. Backed by the Movement Audit's
+      // real-player flights on seed 1 without Phase (10,000 tries, 0/0 over north/east rims, highest feet 59.17 m =
+      // 3.83 m under the 63.01 m east walkable rim, wraith bounce off, 0/152 stood on shedding tops) and Arena Audit's
+      // touch search (`cee0f40e` on 426ee80b: 0 past seal 3 on seeds 1-3). Any change to a solid within 60 m of seal 3
+      // (including its height, `slideTop`, or `runSide`) trips the fingerprint and requires a new flight.
+      const SEAL3_NEAR60: Record<number, string> = { 1: 'f4db042d16060a84:274', 2: '796bddddf89d86d:267', 3: 'ed1d92e85acb935d:272' };
+      const gap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, a0 - b1, b0 - a1);
+      const near60List = level.solids
+        .filter(({ box: b }) => Math.hypot(gap(b.min.x, b.max.x, exitSeal.min.x, exitSeal.max.x), gap(b.min.z, b.max.z, exitSeal.min.z, exitSeal.max.z)) <= 60)
+        .map(({ box: b, shape, slideTop, climbable, runSide }) =>
+          JSON.stringify([[b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].map((v) => Math.round(v * 100) / 100), shape ?? 'box', !!slideTop, !!climbable, runSide ?? false]))
+        .sort();
+      let h60 = 0xcbf29ce484222325n;
+      for (const ch of near60List.join('|')) h60 = ((h60 ^ BigInt(ch.charCodeAt(0))) * 0x100000001b3n) & 0xffffffffffffffffn;
+      expect(`${h60.toString(16)}:${near60List.length}`, `seed ${seed}: solids within 60 m of Fort 3's seal changed — re-fly the Movement Audit before updating`).toBe(SEAL3_NEAR60[seed]);
+
       const road = roadPaths(level).flatMap((p) => p.points).filter((q) => !inBox(q, B, 2) && Math.hypot(q.x - gc.x, q.z - gc.z) > 10 && Math.hypot(q.x - gc.x, q.z - gc.z) < 40 && q.z < gc.z);
       expect(road.length).toBeGreaterThan(0);
-      const c1 = reachClosure(level, dom, road.map((q) => ({ x: q.x, z: q.z, y: q.y })), [g, ...f.seal!, ...wards]);
+      const roadStarts = road.map((q) => ({ x: q.x, z: q.z, y: q.y }));
+      // (print what the default slideTops='stand' search finds, without asserting it, so anyone can see what the guard stands for)
+      const c1Stand = reachClosure(level, dom, roadStarts, [g, ...f.seal!, ...wards]);
+      const standIn1 = reached(c1Stand).filter((n) => inBox(n, C));
+      const wasSlideTops = CLOSURE_OPTS.slideTops;
+      let c1: ReturnType<typeof reachClosure>;
+      let c1Open: ReturnType<typeof reachClosure>;
+      CLOSURE_OPTS.slideTops = 'none';
+      try {
+        c1 = reachClosure(level, dom, roadStarts, [g, ...f.seal!, ...wards]);
+        // (control: with the door open, the same search still finds the court)
+        c1Open = reachClosure(level, dom, roadStarts, [...f.seal!, ...wards]);
+      } finally {
+        CLOSURE_OPTS.slideTops = wasSlideTops;
+      }
       const in1 = reached(c1).filter((n) => inBox(n, C));
+      const openIn1 = reached(c1Open).filter((n) => inBox(n, C));
+      expect(openIn1.length, `seed ${seed}: open-door control must reach the court`).toBeGreaterThan(0);
       // (2) from inside his court, his fight: gate, barrier and exit solid
       const starts: { x: number; z: number; y: number }[] = [];
       for (let x = C.min.x + 2; x < C.max.x - 1; x += 4) for (let z = C.min.z + 2; z < C.max.z - 1; z += 4) starts.push({ x, z, y: C.min.y + 0.5 });
@@ -264,7 +297,7 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
       // the ways leg 4's side gets INTO his court: each reached court node whose parent is outside it (the entry hops)
       const entries3 = c3.nodes.map((n, i) => ({ n, i })).filter(({ n, i }) => c3.reached[i] && inBox(n, C) && c3.parent[i] >= 0 && !inBox(c3.nodes[c3.parent[i]], C)).map(({ n, i }) => ({ from: c3.nodes[c3.parent[i]], to: n }));
       const in3 = reached(c3).filter((n) => inBox(n, C));
-      console.log(`journey A3 closure, seed ${seed}: approach → court ${in1.length} ${show(in1)}; inside → outside ${out2.length} ${show(out2)}; leg 4 (${beyond.length ? 'its road' : 'the forest’s entry'}, ${reached(c3).length} places, ${atExit.length} at the exit) → court ${in3.length}, by ${entries3.length} entry hops from ${[...new Set(entries3.map((e) => `(${e.from.x.toFixed(1)}, ${e.from.y.toFixed(1)}, ${e.from.z.toFixed(1)})`))].join(' ')}`);
+      console.log(`journey A3 closure, seed ${seed}: approach → court ${in1.length} (default stand ${standIn1.length}, open-door control ${openIn1.length}) ${show(in1)}; inside → outside ${out2.length} ${show(out2)}; leg 4 (${beyond.length ? 'its road' : 'the forest’s entry'}, ${reached(c3).length} places, ${atExit.length} at the exit) → court ${in3.length}, by ${entries3.length} entry hops from ${[...new Set(entries3.map((e) => `(${e.from.x.toFixed(1)}, ${e.from.y.toFixed(1)}, ${e.from.z.toFixed(1)})`))].join(' ')}`);
       // before and during his fight: nothing in from his approach, nothing out from inside
       expect(in1).toEqual([]);
       expect(out2).toEqual([]);

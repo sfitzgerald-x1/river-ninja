@@ -84,6 +84,56 @@ describe('snow contacts read after sync', () => {
     }
   });
 
+  it.each([2.2, 0.9])('plants each sneaking toe once at %f m/s and stops silently', async (speed) => {
+    const { renderer, contacts } = await study();
+    const v = walker(1, { kind: 'player', anim: 'sneak', height: 1.1, vel: { x: 0, y: 0, z: speed }, yaw: 0 });
+    const at: number[] = [], sides: number[] = [], heights: number[] = [];
+    const prev = [new T.Vector3(), new T.Vector3()];
+    const toe = new T.Vector3();
+    let drift = 0, held = 0;
+    const go = (frames: number, from: number) => {
+      for (let f = from + 1; f <= from + frames; f++) {
+        v.animTime = f * FIXED_DT;
+        v.pos.z += v.vel.z * FIXED_DT;
+        renderer.sync([v], FIXED_DT, f * FIXED_DT);
+        const actor = renderer['actors'].get(1)!;
+        const { footL, footR } = actor.rig.parts;
+        for (const [i, foot] of [footL, footR].entries()) {
+          toe.setFromMatrixPosition(foot.matrixWorld).applyQuaternion(actor.root.quaternion);
+          toe.x += actor.root.position.x;
+          toe.z += actor.root.position.z;
+          if (f > 60 && v.anim === 'sneak' && toe.y < 0.023 && prev[i].y < 0.023) {
+            held++;
+            drift = Math.max(drift, Math.hypot(toe.x - prev[i].x, toe.z - prev[i].z));
+          }
+          prev[i].copy(toe);
+        }
+        const q = contacts.get(1)?.[0];
+        if (!q) continue;
+        at.push(f * FIXED_DT);
+        sides.push(q.side);
+        heights.push((q.side < 0 ? footL : footR).matrixWorld.elements[13]);
+      }
+    };
+    try {
+      go(360, 0);
+      const t = at.filter((s) => s > 1), gaps = t.slice(1).map((s, i) => s - t[i]);
+      expect(held).toBeGreaterThan(250);
+      expect(drift).toBeLessThan(0.001);
+      expect(gaps.length).toBeGreaterThan(speed > 2 ? 9 : 4);
+      expect(Math.max(...gaps) / Math.min(...gaps)).toBeLessThan(1.5);
+      for (let i = 1; i < sides.length; i++) expect(sides[i]).toBe(-sides[i - 1]);
+      for (const h of heights.slice(-gaps.length)) expect(h).toBeLessThan(0.023);
+      const n = at.length;
+      v.anim = 'crouch';
+      v.vel.z = 0;
+      go(60, 360);
+      expect(at).toHaveLength(n);
+    } finally {
+      renderer.dispose();
+    }
+  });
+
   it('publishes lieutenant landings beside live cleaver tips and clears both on respawn', async () => {
     const { renderer, scene, contacts, events } = await study();
     const tips = scene.userData.cleaverTips;

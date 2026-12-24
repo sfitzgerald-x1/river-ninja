@@ -197,7 +197,6 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
   for (const [tag, x0, z0, x1, z1, h, round] of S.cover) {
     low(tag, x0, z0, x1, z1, h);
     const s = P.out.solids[P.out.solids.length - 1];
-    s.slideTop = true;
     if (round) s.shape = 'cylinder';
   }
   const barn = houseAt('farmhouse', barnAt);
@@ -205,6 +204,7 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
   // course by course, down to the ground (allowed wider than the fence by name: src/world/slideTop.ts). From the barn's ridge the rock's
   // crest would stand only 8.7 m over him, and the lead asks for 9.5 (gatekeepers.test.ts)
   if (!STABLES_ARCHER.on) {
+    // (the gatekeepers' shut gate needs it: barn ridge would leave only 8.7 m under the crest vs the 9.5 m rule)
     for (const s of [...barn, ...houseAt('teahouse', S.kept.teahouse.at)]) if (s.tag === 'village-roof') (s.slideTop = true), replaced.push({ kind: 'solid', id: s.id, by: BY });
     for (const s of P.out.solids) if (s.tag === 'village-roof') s.slideTop = true;
   }
