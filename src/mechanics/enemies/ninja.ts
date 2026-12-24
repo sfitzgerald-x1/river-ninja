@@ -2830,14 +2830,18 @@ export class NinjaActor implements EnemyActor {
 
     // role: keep a held token; else melee, else the throw token, else the ring (tokens are mutually exclusive)
     let role: NinjaRole;
-    if (!this.mayClose) squad.releaseMelee(this.id);
+    // Don't keep charging the foot of a ledge to rediscover that he can't slash a hanging body.
+    // Get into throwing range instead; the throw still needs sight, its cooldown and its turn.
+    const hanging = Math.abs(dy) > NINJA_AI.meleeLevel && clearShot && p.view().anim === 'ledgeHang';
+    const outOfReach = this.unreachable || hanging;
+    if (!this.mayClose || hanging) squad.releaseMelee(this.id);
     if (squad.melee.has(this.id)) role = 'melee';
     else if (squad.throwers.has(this.id)) role = 'throw';
     // PUNISH RECOVERY: a player seen recovering inside this ninja's slash reach is worth a free token at once (the
     // re-arm delay is waived; the token limit, slash spacing and the full telegraph still apply)
-    else if (this.mayClose && !this.unreachable && (this.meleeRearm <= 0 || (TACTICS.punishRecovery && dxz <= slashReach() && this.playerRecovering(ctx))) && squad.requestMelee(this.id)) role = 'melee';
-    else if (this.throwCooldown <= 0 && clearShot && (this.unreachable || dxz <= NINJA.throwRangeMax) && squad.requestThrow(this.id)) role = 'throw';
-    else role = this.unreachable || !this.mayClose ? 'hold' : 'ring'; // (no place near him: it holds off at throwing distance)
+    else if (this.mayClose && !outOfReach && (this.meleeRearm <= 0 || (TACTICS.punishRecovery && dxz <= slashReach() && this.playerRecovering(ctx))) && squad.requestMelee(this.id)) role = 'melee';
+    else if (this.throwCooldown <= 0 && clearShot && (outOfReach || dxz <= NINJA.throwRangeMax) && squad.requestThrow(this.id)) role = 'throw';
+    else role = outOfReach || !this.mayClose ? 'hold' : 'ring'; // (no place near him: it holds off at throwing distance)
     if (role !== 'ring') squad.leaveRing(this.id);
     if (role !== 'throw') this.throwHold = 0;
     this.role = role;
