@@ -1,4 +1,4 @@
-import { Box3, MeshBasicMaterial, Raycaster, ShaderMaterial, Vector3 } from 'three';
+import { Box3, MeshBasicMaterial, PerspectiveCamera, Raycaster, ShaderMaterial, Vector3 } from 'three';
 import { expect, it } from 'vitest';
 import type { Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
@@ -6,10 +6,11 @@ import { makeTestLevel } from '../../core/testLevel';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
 import { Sight } from '../ink/sight';
 import { GardenCues } from './gardenCues';
+import { InkWorldRenderer } from './index';
 import { dressGarden } from './keepersWash';
 import { Waymarks } from './waymarks';
 
-it('swings both decorated doors into the yard, stops on pause and snaps shut even mid-swing',()=>{
+it('opens both leaves during the frozen-sim entrance, stops on pause and resets mid-swing',()=>{
   const {x,z,head,half}=plan.berserkerGate;
   const gate:Solid={id:1,tag:'temple-gatehouse',material:'stone',box:box3(-9,67,895,-5,79,900)};
   const leaves:Solid[]=[z,z-half].map((v,i)=>({id:2+i,tag:'berserker-gate',material:'wood',box:box3(x,67.4,v,x+.3,head,v+half)}));
@@ -23,25 +24,28 @@ it('swings both decorated doors into the yard, stops on pause and snaps shut eve
     const ray=new Raycaster(new Vector3(x-2,head-2,z+dz),new Vector3(1,0,0));
     return ray.intersectObjects(panels).length>0;
   };
-  cues.update(34);
+  const world=new InkWorldRenderer(), camera=new PerspectiveCamera();
+  Object.assign(world,{gardenCues:cues});
+  const frame=(dt:number)=>world.update(camera,34,dt);
+  frame(0);
   for(const dz of [-2.98,-.01,.01,2.98]) expect(blocked(dz)).toBe(true);
-  cues.setGateOpen(true);
-  cues.update(34.5);
+  world.setBerserkerGateOpen(true);
+  for(let i=0;i<30;i++) frame(1/60);
   expect(blocked(0)).toBe(false);
   for(const panel of panels) {
     expect(Math.abs(panel.rotation.y)).toBeCloseTo(Math.PI/4);
     expect(new Box3().setFromObject(panel).max.x).toBeGreaterThan(x+2);
   }
-  cues.setGateOpen(true);
-  cues.update(34.5);
+  world.setBerserkerGateOpen(true);
+  frame(0);
   expect(Math.abs(panels[0].rotation.y)).toBeCloseTo(Math.PI/4);
-  cues.update(35);
+  for(let i=0;i<30;i++) frame(1/60);
   for(const dz of [-2.75,-.01,.01,2.75]) expect(blocked(dz)).toBe(false);
   for(const panel of panels) expect(new Box3().setFromObject(panel).max.x).toBeCloseTo(panel.position.x+half,3);
   cues.setGateOpen(false);
   expect(blocked(.1)).toBe(true);
   cues.setGateOpen(true);
-  cues.update(35.6);
+  frame(.6);
   cues.setGateOpen(false);
   expect(blocked(-.1)).toBe(true);
   expect(leaves).toEqual(before);
@@ -55,25 +59,24 @@ it('fades the door spill and pagoda together independently of the gate, restorin
   const light=forms.uniforms.pagodaLight;
   expect(ground.uniforms.pagodaLight).toBe(light);
   const cues=new GardenCues(light);
-  cues.update(15);
   cues.setGateOpen(true);
-  cues.update(16);
+  cues.update(1);
   expect(light.value).toBe(1);
   cues.setLit(false);
-  cues.update(16.5);
+  cues.update(.5);
   expect(light.value).toBeCloseTo(.5);
   cues.setLit(false);
   cues.setGateOpen(false);
-  cues.update(16.5);
+  cues.update(0);
   expect(light.value).toBeCloseTo(.5);
-  cues.update(17);
+  cues.update(.5);
   expect(light.value).toBe(0);
   cues.setLit(true);
   expect(light.value).toBe(1);
   cues.setLit(false);
-  cues.update(17.8);
+  cues.update(.8);
   cues.setLit(true);
-  cues.update(20);
+  cues.update(2);
   expect(light.value).toBe(1);
   ground.uniforms.gardenPaving.value.dispose();
   ground.dispose();forms.dispose();
