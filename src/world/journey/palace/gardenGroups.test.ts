@@ -59,7 +59,12 @@ describe('the four groups of the garden', () => {
     };
     // (the crowd, half bandits and half bows, the user on 24 Dec: "a ton of enemies")
     expect(count(1)).toEqual({ berserker: 1, bandit: 9, lieutenant: 1, archer: 9 });
-    expect(count(2)).toEqual({ heavy: 1, blade: 4, archer: 3, sorcerer: 1 });
+    // (two of the six reds stand guard on the tower's top; the sorcerer comes with the siege)
+    expect(count(2)).toEqual({ heavy: 1, blade: 6, archer: 3 });
+    const siege: Record<string, number> = {};
+    for (const id of B.acts![1].later!.flatMap((l) => l.ids)) siege[classOfGroups(id)!] = (siege[classOfGroups(id)!] ?? 0) + 1;
+    expect(siege, 'the user: "2 more archers, and 2 white ninjas"').toEqual({ blade: 12, archer: 2, phantom: 2, sorcerer: 1 });
+    expect(B.acts![1].later!.every((l) => l.when.kind === 'engagedOn' && l.when.id === 3110), 'as the knight is engaged').toBe(true);
     expect(count(3)).toEqual({ sorceress: 1, phantom: 2, blade: 2, archer: 4 });
     expect(count(4)).toEqual({ wanderer: 2, phantom: 4, wisp: 1 });
     const ids = B.acts!.flatMap((a, i) => [a.keeper!, ...a.company!, ...B.waves![i].ids]);
@@ -152,7 +157,8 @@ describe('the four groups of the garden', () => {
     expect(S.returns[1]!.map((c) => c.id)).toEqual(R.ids);
     // whoever is of the crowd says so, and no main does
     expect([...S.arrivals[1], ...S.returns[1]!].filter((c) => !c.fodder).map((c) => c.id)).toEqual([3098]);
-    expect(B.hides!.map((h) => h.id)).toEqual(R.from);
+    expect(B.hides!.map((h) => h.id).filter((id) => id.startsWith('spring'))).toEqual(R.from);
+    expect(B.hides!.map((h) => h.id).filter((id) => !id.startsWith('spring')), 'the others are the siege’s').toEqual(B.acts![1].refill!.from);
   });
   it('the runner takes the battle as it stands: its own check of the level finds nothing', () => {
     expect(gardenProblems(B)).toEqual([]);

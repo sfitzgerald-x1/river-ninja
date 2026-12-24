@@ -1,0 +1,73 @@
+// SUMMER's CROWD on the finished level (seed 1): the siege's people, its hiding places round the tower, the knight's two guards, and the box that sets it off.
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { Level } from '../../../core/contract';
+import { box3, type Vec3 } from '../../../core/math';
+import { PhysicsWorld } from '../../../core/physics';
+import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
+import { buildJourney } from '../../ascent/journey';
+import { groupStage, type GardenGroups } from './gardenGroups';
+import { GARDEN_PLAN as P } from './gardenPlan';
+import { springCrowd, summerCrowd, type SiegeCrowd } from './gardenWaves';
+import { palaceLift } from './graph';
+import { HALL_FIRST_ON } from './hallIsFirst';
+import { TEMPLE_COURT_ON } from './templeCourt';
+
+const T = 600000;
+let L: Level, S: GardenGroups, C: SiegeCrowd, ph: PhysicsWorld, up: number;
+beforeAll(() => {
+  const was = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
+  [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = [true, true, true];
+  try { L = buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = was; }
+  S = groupStage(L)!; C = summerCrowd(L)!; ph = new PhysicsWorld(L); up = palaceLift(L);
+}, T);
+const show = (p: Vec3) => `(${p.x.toFixed(1)}, ${(p.y - up).toFixed(1)}, ${p.z.toFixed(1)})`;
+const room = (p: Vec3) => ph.isFree(box3(p.x - 0.35, p.y + 0.45, p.z - 0.35, p.x + 0.35, p.y + 1.75, p.z + 0.35));
+const firm = (p: Vec3) => Math.abs(ph.groundHeight(p.x, p.z, p.y + 0.6).y - p.y) < 0.15 && !ph.waterAt(p.x, p.z);
+const ours = (p: Vec3) => S.grounds[2].some((g) => p.x >= g.min.x && p.x <= g.max.x && p.z >= g.min.z && p.z <= g.max.z);
+
+describe("summer's siege", () => {
+  it('twelve reds, two whites and two archers, as the user said; one comes back for each; and nobody has an id of theirs', () => {
+    const { reds, whites, bows } = C.siege, R = C.refill, all = [...C.mains, ...C.guards.map((g) => g.id), ...reds, ...whites, ...bows, ...R.ids];
+    expect([reds.length, whites.length, bows.length, C.guards.length]).toEqual([12, 2, 2, 2]);
+    expect([new Set(all).size, R.ids.length, R.for.length]).toEqual([all.length, 16, 16]);
+    R.ids.forEach((id, i) => expect(S.classOf(id), `${id}`).toBe(S.classOf(R.for[i])));
+    const spring = springCrowd(L)!, taken = new Set([...spring.crowd, ...spring.refill.members].map((m) => m.id));
+    expect(all.filter((id) => taken.has(id) || (id !== 3110 && id !== 3105 && L.spawns.enemies.some((e) => e.id === id)))).toEqual([]);
+    // (there as it opens: the knight, his guards, four reds and the tower's three archers)
+    expect(1 + 2 + 4 + 3).toBeLessThanOrEqual(C.maxAlive);
+  });
+  it('the hiding places: on summer’s ground, level and dry, room for three abreast, the way out toward the tower free, trees or bamboo round each, and on every side of the tower but the south', () => {
+    const bad: string[] = [], [tx, tz] = P.tower.at;
+    for (const h of C.hides) {
+      const dx = h.exit.x - h.at.x, dz = h.exit.z - h.at.z, d = Math.hypot(dx, dz), side = { x: -dz / d, z: dx / d };
+      for (let k = 0; k <= d; k += 0.5) for (const u of [-1.2, 0, 1.2]) {
+        const p = { x: h.at.x + (dx / d) * k + side.x * u, y: h.at.y, z: h.at.z + (dz / d) * k + side.z * u };
+        if (!ours(p) || !firm(p) || !room(p)) bad.push(`${h.id} at ${show(p)}`);
+      }
+      const near = [...P.trees.summer.filter(([x, z]) => Math.hypot(x - h.at.x, z - h.at.z) < 4), ...P.thinBamboo.filter(([x, z]) => Math.hypot(x - h.at.x, z - h.at.z) < 4)].length;
+      if (near < 3) bad.push(`${h.id}: only ${near} trees and canes`);
+      if (Math.hypot(h.exit.x - tx, h.exit.z - tz) < P.tower.ring + 0.5) bad.push(`${h.id} comes out in the tower`);
+    }
+    expect(bad).toEqual([]);
+    const side = C.hides.map((h) => Math.floor((((Math.atan2(h.at.z - tz, h.at.x - tx) * 180) / Math.PI + 405) % 360) / 90)); // 0 east, 1 north, 2 west, 3 south
+    expect([0, 1, 2].map((q) => side.includes(q))).toEqual([true, true, true]);
+    C.hides.forEach((a, i) => C.hides.slice(i + 1).forEach((b) => expect(Math.hypot(a.at.x - b.at.x, a.at.z - b.at.z), `${a.id}, ${b.id}`).toBeGreaterThan(7)));
+  });
+  it('the guards stand on the tower’s top, inside its clear circle, with room; and the siege’s box takes the whole top and nothing of the terrace under it', () => {
+    const { at: [cx, cz], r, top } = P.tower.platforms[2], y = top + up;
+    for (const g of C.guards) for (const p of [g.from, g.post]) {
+      expect(p.y).toBeCloseTo(y, 3);
+      expect([firm(p), room(p), Math.hypot(p.x - cx, p.z - cz) < r - 0.4], `${g.id} at ${show(p)}`).toEqual([true, true, true]);
+    }
+    const B = C.top, holds = (x: number, h: number, z: number) => x >= B.min.x && x <= B.max.x && z >= B.min.z && z <= B.max.z && h >= B.min.y - 0.3 && h <= B.max.y;
+    for (let a = 0; a < 360; a += 15) expect(holds(cx + (r - 0.3) * Math.cos((a * Math.PI) / 180), y, cz + (r - 0.3) * Math.sin((a * Math.PI) / 180)), `${a}`).toBe(true);
+    expect(holds(cx, P.tower.platforms[1].top + up, cz)).toBe(false);
+  });
+  it('from the wood’s edge the siege’s archers have next to nothing of the top', () => {
+    const { at: [cx, cz], r, top } = P.tower.platforms[2], spots: Vec3[] = [];
+    for (let x = cx - r + 0.6; x < cx + r; x += 0.5) for (let z = cz - r + 0.6; z < cz + r; z += 0.5) if (Math.hypot(x - cx, z - cz) < r - 0.5) spots.push({ x, y: top + up + 1.2, z });
+    const seen = C.hides.map((h) => spots.filter((p) => ph.lineOfSight({ ...h.exit, y: h.exit.y + 1.5 }, p)).length / spots.length);
+    console.log(`TOP ${spots.length} places; seen from ${C.hides.map((h, i) => `${h.id} ${(100 * seen[i]).toFixed(0)} %`).join(', ')}`);
+    expect(Math.max(...seen)).toBeLessThan(0.1);
+  });
+});
