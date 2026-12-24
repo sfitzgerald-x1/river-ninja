@@ -48,8 +48,19 @@ it('parts the lieutenant’s hide below the belt without lifting the hip tabs', 
   const legs = (['thighL', 'thighR', 'shinL', 'shinR'] as const).map(mesh);
   const panels = hideSockets.map(mesh);
   expect(panels.map(p => p.points.length)).toEqual([56, 56, 84, 84]);
+  for (const [k, panel] of panels.slice(0, 2).entries()) {
+    // Measure the face seen from the front, not the edge-on loft radius.
+    const width = (ring: number) => Math.abs(panel.rest[ring * 7].x - panel.rest[ring * 7 + 3].x);
+    expect(width(1)).toBeGreaterThan(.095);
+    expect(width(5)).toBeGreaterThan(.065);
+    let brown = 0;
+    for (let i = 0; i < swatch.count; i++)
+      if (joints[swatch.getX(i)] === hideSockets[k] && swatch.getY(i) === 11) brown++;
+    expect(brown).toBe(28);
+  }
   const down = new Vector3(0, -1, 0), axis = new Vector3(), drop = new Vector3();
   let angle = 0, top = -Infinity, swing = 0, gap = Infinity, frames = 0;
+  const walkWidths: number[] = [];
   function play(anim: CharacterView['anim'], ticks: number, speed = 0, turn = 0) {
     v.anim = anim;
     for (let i = 0; i < ticks; i++) {
@@ -66,6 +77,7 @@ it('parts the lieutenant’s hide below the belt without lifting the hip tabs', 
       for (const [k, panel] of panels.entries()) {
         panel.update();
         const { points, rest } = panel;
+        if (k < 2 && anim === 'walk') walkWidths.push(Math.abs(points[7].x - points[10].x));
         for (let j = 0; j < points.length; j++) {
           top = Math.max(top, relative.copy(points[j]).applyMatrix4(belt).y);
           if (k < 2 && j >= 28) swing = Math.max(swing, points[j].distanceTo(rest[j]));
@@ -80,9 +92,8 @@ it('parts the lieutenant’s hide below the belt without lifting the hip tabs', 
         // Project the actual posed surfaces, independent of the contact calculation.
         for (const leg of legs) {
           let best = -Infinity;
-          for (const q of [-.55, -.25, 0, .16, .35]) {
-            const slope = k < 2 ? Math.abs(local.elements[4]) : Math.abs(local.elements[6]);
-            axis.set((k % 2 ? -1 : 1) * (k < 2 ? 1 : q), .11 + slope, k < 2 ? q : -1).normalize();
+          for (const y of [.11, .4, .67, .87]) for (const q of [-.55, -.25, 0, .35, 1, 2, 4]) {
+            axis.set((k % 2 ? -1 : 1) * (k < 2 ? 1 : q), y, k < 2 ? q : -1).normalize();
             let inside = Infinity, outside = -Infinity;
             for (const p of points) inside = Math.min(inside, p.dot(axis));
             for (const p of leg.points) outside = Math.max(outside, p.dot(axis));
@@ -113,9 +124,11 @@ it('parts the lieutenant’s hide below the belt without lifting the hip tabs', 
   play('stagger', 30);
   v.guardBroken = true;
   play('stagger', 150);
-  console.log({ frames, angle: angle * 180 / Math.PI, top, swing, gap });
+  const walkWidth = walkWidths.sort((a, b) => a - b)[Math.floor(walkWidths.length / 2)];
+  console.log({ frames, angle: angle * 180 / Math.PI, top, swing, gap, walkWidth });
   rig.dispose();
   g.dispose();
+  expect(walkWidth).toBeGreaterThan(.08);
   expect(angle).toBeLessThan(Math.PI / 4);
   expect(top).toBeLessThan(.099); // centre of the braided belt
   expect(swing).toBeLessThan(.10);

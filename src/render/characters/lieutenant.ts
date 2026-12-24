@@ -113,23 +113,31 @@ function wolf(b: Brush) {
   ], 10, 0.003);
 }
 
-// One narrow strip outside each knee, with the short leather tabs
-// hanging at the hip. Only the rear still has a ragged, overlapping hem.
+// Front-facing hides run down the outer thighs, under shorter brown
+// leather flaps. Only the rear has a ragged, overlapping hem.
 function hide(b: Brush) {
   for (const s of [-1, 1]) {
     b.joint = s > 0 ? 'topString' : 'bottomString';
     b.loft(ink, [
-      [s * .223, .076, .114, .024, .010],
-      [s * .240, -.015, .126, .032, .013],
-      [s * .259, -.12, .123, .026, .012],
-      [s * .264, -.164, .117, .003],
-    ], 6, .004, [.43, 0, -s * .90]);
+      [s * .157, .067, .141, .054, .016],
+      [s * .157, -.014, .169, .075, .022],
+      [s * .146, -.100, .161, .062, .020],
+      [s * .123, -.158, .142, .012, .006],
+    ], 6, .004, [.93, 0, -s * .37]);
     b.loft(11, [
-      [s * .241, .076, .004, .038, .012],
-      [s * .248, .031, .006, .048, .014],
-      [s * .251, .002, .003, .038, .012],
-      [s * .253, -.012, .001, .022, .005],
-    ], 6, .005, [0, 0, 1]);
+      [s * .220, .064, .132, .035, .018],
+      [s * .266, .048, .133, .061, .024],
+      [s * .288, .006, .139, .041, .019],
+      [s * .302, -.037, .118, .020, .012],
+    ], 6, .004, [.96, 0, -s * .28]);
+    // The belt backing stays under the tab as the hide rolls forward.
+    b.joint = 'hips';
+    b.loft(11, [
+      [s * .199, .069, .040, .068, .035],
+      [s * .234, .022, .041, .115, .048],
+      [s * .254, -.035, .031, .114, .044],
+      [s * .251, -.072, .009, .056, .016],
+    ], 6, .004, [.25, 0, -s * .97]);
     b.joint = s > 0 ? 'arrow' : 'offhand';
     for (let j = 0; j < 3; j++) {
       const x = s * (.032 + j * .066), z = -.207 + .014 * j;
