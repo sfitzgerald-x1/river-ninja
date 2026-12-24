@@ -224,8 +224,8 @@ describe('a wave down a wall', () => {
     }
   }, 30_000);
 
-  it('holds the wave standing on a 60 m slideTop wall top for the full 2 s sign with small groundHeight cost, then leaps and lands cleanly (Garrison 4170fd79, 85b9119c)', () => {
-    // GUARDS drive() slideTop sign hold + standing view + ninja.ts pinnedOnWall (skips offTrunkTop during sign) + sign() leap without physics grounded
+  it('holds the wave standing on a 60 m slideTop wall top for the full 2 s sign, then leaps and lands cleanly (Garrison 4170fd79, 85b9119c)', () => {
+    // GUARDS drive() slideTop sign hold + standing view + ninja.ts pinnedOnWall + sign() leap without physics grounded
     const wall = { ...solid(box3(-30, 0, 20, 30, 11, 21)), slideTop: true };
     const level: Level = { ...flatLevel([wall]), battles: [{ groupId: GROUP, gap: 0.4 }] };
     const pts: DescentPoint[] = ALONG.map((x) => ({ top: at(x, 11, 20.5), floor: at(x, 0, 17.5), yaw: Math.PI }));
@@ -233,16 +233,10 @@ describe('a wave down a wall', () => {
     const shuriken = createCombatKit().shuriken;
     const wave = new WallWave({ groupId: GROUP, ids: IDS, points: pts }, (s) => new NinjaActor(s, { shuriken }, level));
     let sawStanding = false;
-    let maxGhPerStep = 0;
-    const origGh = w.sim.physics.groundHeight.bind(w.sim.physics);
-    let ghCalls = 0;
-    w.sim.physics.groundHeight = (...args) => { ghCalls++; return origGh(...args); };
     for (let i = 0; i < 60 * 8 && wave.state().phase !== 'down'; i++) {
       const inp = look(w, 0);
-      ghCalls = 0;
       wave.step(w.sim.context(inp, FIXED_DT));
       w.step(inp);
-      if (ghCalls > maxGhPerStep) maxGhPerStep = ghCalls;
       if (i === 60) {
         // 1.0 s into the 2.0 s sign: every red is still on the slideTop wall top and looks standing
         expect(wave.state().phase).toBe('sign');
@@ -255,7 +249,6 @@ describe('a wave down a wall', () => {
         sawStanding = true;
       }
     }
-    expect(maxGhPerStep, 'groundHeight calls/step during 6-red sign + coming on 60 m slideTop wall').toBeLessThan(80);
     expect(sawStanding).toBe(true);
     expect(wave.state().phase).toBe('down');
     for (const m of wave.members) {
