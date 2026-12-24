@@ -277,10 +277,11 @@ export class HeartBattles {
     return null;
   }
 
-  /** "Return to the fight" countdown while outside an active battle's ground (Lead: at once when < 5 s left, else from the 2nd s outside). */
+  /** "Return to the fight" countdown while outside an active battle's ground (Lead: from the 1st step on a `strip` with `warning: true` while the clock stands still, at once when < 5 s left, else from the 2nd s outside). */
   away(): HudView['battleAway'] {
     const a = this.runner?.away();
     if (!a) return null;
+    if (a.warning) return { left: a.left, of: a.of, warning: true };
     return a.left < 5 || a.visit >= 1 ? { left: a.left, of: a.of } : null;
   }
 

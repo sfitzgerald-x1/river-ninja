@@ -41,6 +41,31 @@ it.each(['cedar','pine','maple','summer','blossom','bamboo'])('pairs all %s stud
   release(grove);
 });
 
+it('opens for the first attack warning even before a phantom materializes, not for mere proximity',()=>{
+  const grove=new Grove(makeTestLevel()),camera=new T.PerspectiveCamera();
+  camera.position.set(0,2,6);
+  const player={id:7,kind:'player',height:1.8,pos:{x:0,y:0,z:0},vel:{x:0,y:0,z:0},hp:5} as CharacterView;
+  const phantom:CharacterView={...player,id:8,kind:'ninja',awareness:'alert',targetId:7,presence:0};
+  const frame=(v:CharacterView)=>{
+    grove.update(camera,1/60,[player,v]);
+    return grove.bodyCover.strength.value;
+  };
+  expect(frame(phantom)).toBe(0);
+  expect(frame({...phantom,telegraph:'leap'})).toBe(1);
+  expect(frame({...phantom,telegraph:'leap',feint:true})).toBe(0);
+  expect(frame({...phantom,presence:1})).toBe(0);
+  const wisp:CharacterView={...phantom,ninjaClass:'wisp',presence:1,targetId:null,telegraph:'rush',pos:{x:13,y:0,z:0}};
+  expect(frame(wisp)).toBe(1);
+  expect(frame({...wisp,targetId:9})).toBe(0);
+  expect(frame({...wisp,pos:{x:13.01,y:0,z:0}})).toBe(0);
+  grove.bodyCover.snow=c=>c.column(0,-3,-4,6,.4);
+  for(let i=0;i<40;i++) frame(phantom);
+  expect(grove.bodyCover.strength.value).toBe(1);
+  grove.update(camera.clone(),1/60,[player]);
+  expect(grove.bodyCover.strength.value).toBe(0);
+  release(grove);
+});
+
 it('keeps cedar skirts distinct after kit installation, with one bole per tree and a shared horizon',()=>{
   const level=makeTestLevel();level.solids=[];level.zones=[];
   level.decor=['cedar','cryptomeria'].map((tag,id)=>({kind:'pine',tag,id,pos:{x:4*id,y:0,z:0},scale:1,seed:id,yaw:0}));
@@ -220,7 +245,7 @@ it('tracks a moving player without re-packing trees and clears survey / absent a
   grove.update(camera,0,[player]);
   const versions=()=>grove.meshes.map(m=>m.instanceMatrix.version),before=versions();
   const chest=grove.fade.chest.value;
-  expect(chest.toArray()).toEqual([0,1.08,0,player.height]);
+  expect(chest.toArray()).toEqual([0,1.08,0,1]);
   player.pos.x=.45;
   expect(grove.update(camera,0,[player])).toBe(false);
   expect(chest.x).toBe(.45);
@@ -234,7 +259,7 @@ it('tracks a moving player without re-packing trees and clears survey / absent a
   release(grove);
 });
 
-it.each(['scrub','bush','shrub'])('opens both tiers of %s, not their shared caster or the nearby ferns',tag=>{
+it.each(['scrub','bush','shrub'])('bends both tiers of %s without fading either tier, their caster or the ferns',tag=>{
   const level=makeTestLevel();level.zones=[];level.paths=[];level.solids=[];
   level.decor=[
     {kind:'grass',tag:'fern',id:1,yaw:0,scale:1,pos:{x:0,y:0,z:1},seed:1},
@@ -250,10 +275,10 @@ it.each(['scrub','bush','shrub'])('opens both tiers of %s, not their shared cast
   const shader={...T.ShaderLib.lambert,uniforms:{...T.ShaderLib.lambert.uniforms}} as T.WebGLProgramParametersWithUniforms;
   (leaf.material as T.Material).onBeforeCompile(shader,{} as T.WebGLRenderer);
   expect(shader.uniforms.coverPressure).toBeDefined();
-  expect(shader.uniforms.groveChest).toBe(grove.fade.chest);
-  expect(shader.uniforms.groveFringe).toBe(grove.fade.fringe);
+  expect(shader.uniforms.groveChest).toBeUndefined();
+  expect(shader.uniforms.groveFringe).toBeUndefined();
   expect(shader.uniforms.cherryScreen).toBeUndefined();
-  expect(shader.fragmentShader).toContain('treeCoverage(-vViewPosition*mat3(viewMatrix))');
+  expect(shader.fragmentShader).not.toContain('treeCoverage(');
   release(grove);
 });
 
@@ -266,25 +291,30 @@ it('keeps the shared fringe closed looking into the hidden clearing, even with n
   level.growths=[{id:1,trails:['sakura-hidden'],bounds:[],clearings:[{pos:{x:0,y:0,z:0},radius:7.5}]}];
   const camera=new T.PerspectiveCamera(60,16/9);
   const player={id:1,kind:'player',height:1.7,hp:1,pos:{x:0,y:0,z:9},vel:{x:0,y:0,z:0}} as CharacterView;
-  const grove=new Grove(level), {chest,fringe}=grove.fade;
-  // The nearby clearing still suppresses the optional sword-arm fringe.
+  const grove=new Grove(level), {chest,fringe,cherryScreen}=grove.fade;
+  // The palisade can push the eye inside the two-metre lens opening.
   camera.position.set(0,1.8,10);camera.lookAt(0,1,0);
   grove.update(camera,1/60,[player]);
-  expect(chest.value.w).toBe(player.height);
+  expect(chest.value.w).toBe(1);
   expect(fringe.value).toBe(0);
+  expect(cherryScreen.value).toEqual(new T.Vector4(0,-10,8.5,1));
   // Same camera: the player has entered the authored disk.
   player.pos.z=6;
   grove.update(camera,1/60,[player]);
   expect(fringe.value).toBe(1);
+  expect(cherryScreen.value.w).toBe(0);
   player.pos.z=9;
   grove.update(camera,1/60,[player]);
   expect(fringe.value).toBe(0);
+  expect(cherryScreen.value).toEqual(new T.Vector4(0,-10,8.5,1));
   camera.lookAt(0,1,16);
   grove.update(camera,1/60,[player]);
   expect(fringe.value).toBe(1);
+  expect(cherryScreen.value.w).toBe(0);
   player.pos.z=60;camera.position.z=66.5;camera.lookAt(0,1,0);
   grove.update(camera,1/60,[player]);
   expect(fringe.value).toBe(1);
+  expect(cherryScreen.value.w).toBe(0);
   release(grove);
 });
 
@@ -302,7 +332,8 @@ it('withdraws the fringe, not the player opening, for a waiting rig even on a st
   for(const awareness of ['unaware','suspicious','searching'] as const) {
     grove.update(camera,1/60,[player,{...waiting,awareness}]);
     expect(fringe.value).toBe(0);
-    expect(chest.value.w).toBe(player.height);
+    expect(grove.fade.cherryScreen.value.w).toBe(0);
+    expect(chest.value.w).toBe(1);
   }
   for(const gone of [{...waiting,hp:0},{...waiting,presence:0},{...waiting,awareness:'alert' as const}]) {
     grove.update(camera,1/60,[player,gone]);

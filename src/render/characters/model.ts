@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { playerCloth } from './playerInk';
+import { playerCloth, playerHood } from './playerInk';
 import { wanderer } from './wanderer';
 import { gripL, gripR } from './heavy';
 import type { CharacterKind, NinjaClass } from '../../core/contract';
@@ -719,7 +719,8 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
   if (temple) templeArmour(b);
   else if (boss) armor(b);
   else {
-    hood(b, variant === 'phantom' ? ink : c);
+    if (kind === 'player') playerHood(b);
+    else hood(b, variant === 'phantom' ? ink : c);
     if (variant === 'phantom') {
       for (const side of [-1, 1])
         for (let i = 0; i < 4; i++) {

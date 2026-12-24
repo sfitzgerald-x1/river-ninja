@@ -46,7 +46,7 @@ export function cultivar(kind: Sapling['kind'], seed: number, height: number, ta
   return `Pine_${1 + h % 5}`;
 }
 
-type Part = { geometry: T.BufferGeometry; material: T.Material; reduced?: T.BufferGeometry; shadow?: T.BufferGeometry };
+type Part = { tufts?:T.Vector4[]; geometry: T.BufferGeometry; material: T.Material; reduced?: T.BufferGeometry; shadow?: T.BufferGeometry };
 interface ForestKit {
   variants:Map<string,Part[]>;
   mazeCrown?(key:string):void;
@@ -243,12 +243,13 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
         seasonal.add(ink);
         return ink;
       });
-    const {leaf,branch}=summer ? sprig(267+n,false,true) : sakura(791+n,key.startsWith('sakura-wall'));
+    const tufts:T.Vector4[]=[];
+    const {leaf,branch}=summer ? sprig(267+n,false,true) : sakura(791+n,key.startsWith('sakura-wall'),tufts);
     variants.set(key,inks.map(material=>{
       const geometry=material.alphaTest ? leaf : branch;
       const reduced=reduceCrown(geometry,!!material.alphaTest,{summer,fullCherry:!summer});
       const shadow=crownShadow(reduced);
-      return {material,geometry,reduced,shadow};
+      return {material,geometry,reduced,shadow,tufts};
     }));
   }, dispose() {
     for (const [name, parts] of variants) {
@@ -273,7 +274,7 @@ export class Forest {
   private batches: Batch[] = [];
   private tiers:Tier[]=[];
   private entries=new Range<{row:Row;batch:Batch}>(forestReach);
-  constructor(trees: Sapling[], kit: ForestKit, terrain?:Heightfield,sight?:Sight,private readonly sun?:T.Vector3,walls:Solid[]=[]) {
+  constructor(trees: Sapling[], kit: ForestKit, terrain?:Heightfield,sight?:Sight,private readonly sun?:T.Vector3,walls:Solid[]=[],fade?:FoliageFade) {
     const groups = new Map<string, Row[]>();
     const grid=new WallGrid(walls);
     // Summer and autumn share the same geometry, not just the same size.
@@ -295,6 +296,7 @@ export class Forest {
         const m=matrix.clone().scale(new T.Vector3(10,rise/scale,10));
         m.elements[4]=stem.elbow.x*.35/sakuraFork; m.elements[6]=stem.elbow.z*.35/sakuraFork;
         m.elements[12]+=.65*stem.elbow.x; m.elements[14]+=.65*stem.elbow.z;
+        fade?.cherries.plant(stem,m,kit.variants.get(key)?.[0]?.tufts);
         groups.get(key)!.push({matrix:m,anchor:matrix,stem,kind});
         continue;
       }
@@ -401,7 +403,7 @@ export class Forest {
         const mesh = new T.InstancedMesh(shape, material, rows.length);
         mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
         mesh.name = `${key}-${tier}`;
-        // The coverage shader tests each surface, even without a solid.
+        // The coverage shader opens the whole tree, even without a solid.
         // Never also put those leaves in Sight's translucent pass.
         if(tier==='near' && material.alphaTest && !material.defines?.INK_TREE_DOOR)
           sight?.instances(mesh,rows.filter(row=>!row.stem.collidable).map(row=>row.matrix));

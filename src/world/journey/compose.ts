@@ -1,7 +1,9 @@
 // The journey's leg 2 composed on the terrain coder's preview (relief + water + rocks + planting, no assembly): for the
 // journey's own tests and POC until the world coder's assembly calls `journeyLeg2` itself.
 import type { Level } from '../../core/contract';
+import { AUTUMN_BANK_BEFORE } from '../autumnBank';
 import { buildAscentPreview, sealBoxes, type AscentPreview } from '../relief';
+import { SAKURA_BANK_BEFORE } from '../sakuraBank';
 import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD, LEG4_ROAD } from '../relief.draft';
 import { applyLeg, idsAbove, type Applied } from './apply';
 import { journeyLeg2 } from './leg2';
@@ -65,6 +67,10 @@ export function composeLeg2(seed = 1, opts: { gap?: GapSpec; preview?: AscentPre
   const layout = ascentJourneyDraft();
   const preview = opts.preview ?? buildAscentPreview(layout, seed);
   const level = structuredClone(preview.level);
+  const ab = AUTUMN_BANK_BEFORE.get(preview.level.terrain);
+  if (ab) AUTUMN_BANK_BEFORE.set(level.terrain, ab);
+  const sb = SAKURA_BANK_BEFORE.get(preview.level.terrain);
+  if (sb) SAKURA_BANK_BEFORE.set(level.terrain, sb);
   const before = legCounts(level, 2);
   const ctx: JourneyCtx = {
     layout,

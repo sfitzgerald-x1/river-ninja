@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { CharacterView, GameEvents, Level, Solid, Zone } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { Stem } from './stems';
+import { BodyCover } from './bodyCover';
 import { trunkBaseRadius } from '../../world/trunks';
 import { pack, type Sight } from '../ink/sight';
 import { plantRice, RiceCover } from './paddies';
@@ -17,7 +18,7 @@ import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
 import { horizonCrown, plantGeometry, scaffoldHeight, type Plant } from './trees';
 import { GroundCover, type Pressed } from './groundCover';
-import { BRUSH, COVER_FAR, COVER_NEAR, FADE_START, FoliageFade, HORIZON, TREE_FAR, TREE_NEAR } from './foliageFade';
+import { BRUSH, COVER_FAR, COVER_NEAR, FADE_START, FoliageFade, striking, HORIZON, TREE_FAR, TREE_NEAR } from './foliageFade';
 import { fanBrush } from './foliage';
 import { screenPlant } from './thicket';
 import { loopGrove } from './forestLoop';
@@ -138,7 +139,7 @@ class Stand {
     return matrix;
   }
 
-  build(material: T.Material, templates: Map<string, T.BufferGeometry>, terrain: Heightfield,sight?:Sight) {
+  build(material: T.Material, templates: Map<string, T.BufferGeometry>, terrain: Heightfield,sight?:Sight,strength?:T.IUniform<number>) {
     const clumps = this.transforms, center = new T.Vector3();
     if (this.slope) {
       const p = new T.Vector3();
@@ -199,9 +200,7 @@ class Stand {
       return mesh;
     };
     this.far = make(false); this.near = make(true);
-    // Only the ambush screen needs the translucent pass. The cane tips
-    // share their shaft's screen-door coverage.
-    if(this.kind==='thicket') sight?.instances(this.near,this.transforms);
+    if(this.kind==='thicket') sight?.instances(this.near,this.transforms,strength);
     return [this.near, this.far];
   }
 
@@ -299,6 +298,8 @@ export class Grove {
   private readonly bambooStands=new StandRange(TREE_FAR);
   private readonly undergrowth=new StandRange(COVER_FAR);
   readonly fade: FoliageFade;
+  readonly bodyCover=new BodyCover();
+  private shot?:T.PerspectiveCamera;
   private cover?:GroundCover;
   private readonly springs=new CaneField();
   private readonly visibleStems=new Range<Stem>(forestReach);
@@ -328,7 +329,7 @@ export class Grove {
     // The shipped Journey tags mountain solids, but has no chunks. Match
     // InkWorldRenderer's layout check without changing spatial batching.
     const journey = !!level.chunks?.length || level.solids.some(s => s.leg === 4);
-    this.fade = new FoliageFade(journey ? HORIZON.journey : HORIZON.ascent);
+    this.fade = new FoliageFade(journey ? HORIZON.journey : HORIZON.ascent,this.bodyCover.strength);
     // The clearing stays secret even after the white leaves his post. Use
     // the authored disk containing the stone, not a seed or a tree count.
     const stone=level.solids.find(s=>s.leg===1 && s.tag==='find-stone');
@@ -388,6 +389,7 @@ export class Grove {
       if (!this.stands.has(key)) this.stands.set(key, new Stand(kind, variant, this.fade.horizon, slope));
       const stand=this.stands.get(key)!;
       const matrix = stand.place(p, scale, yaw);
+      if(kind==='thicket') this.bodyCover.screens.add(matrix,p.x,p.z);
       if (kind === 'bamboo' && rigid) {
         rigid.frost = snow;
         if (snow) (stand.snow ??= new Set()).add(matrix);
@@ -408,6 +410,7 @@ export class Grove {
         } else if (rigid.bamboo) {
           this.canes.push(this.springs.add(rigid,matrix,p.x,p.z));
         }
+        if(rigid.bamboo) this.fade.screens.plant(rigid.transform,matrix,snow);
       }
       if (rigid) {
         if(kind==='cedar') { rigid.bark=3; rigid.grow(seed,p.y,yaw,scale); }
@@ -507,7 +510,11 @@ export class Grove {
         grass(x + r.range(0, Math.min(.55, max.x - x)), z + r.range(0, Math.min(.55, max.z - z)));
       }
     }
-    for(const stem of this.stems) this.visibleStems.add(stem,stem.transform.elements[12],stem.transform.elements[14]);
+    for(const stem of this.stems) {
+      const m=stem.transform.elements;
+      this.visibleStems.add(stem,m[12],m[14]);
+      this.bodyCover.stems.add(stem,m[12],m[14]);
+    }
     if (!this.stands.size) return;
     // Fallback pines and cedars share a brush with grass, but not its shader
     // in a snow level. One owner per stamp; the whole grove retires together.
@@ -520,10 +527,8 @@ export class Grove {
     let green:T.Texture|undefined, brushDepth:T.MeshDepthMaterial|undefined;
     for (const stand of this.stands.values()) {
       const key = surface(stand.kind);
-      // Both tiers of a bush use the same opening as a low maple crown.
-      // Keep the pressure bend and shared shadow, not the cut, on ferns.
-      const scrub=stand.kind==='scrub' || stand.kind==='bush';
-      const materialKey = `${scrub?'scrub':key}:${stand.farRadius}`;
+      // All low brush keeps its pressure bend, but never a sight cut.
+      const materialKey = `${key}:${stand.farRadius}`;
       if (!materials.has(materialKey)) {
         const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
         if(key==='bamboo') {
@@ -547,11 +552,12 @@ export class Grove {
         }
         material.alphaTest = .15;
         material.shadowSide = T.DoubleSide;
-        if(scrub||key==='green'||key==='blossom'||key==='needles'||key==='bamboo') this.fade.bindTree(material,stand.farRadius,scrub);
+        if(key==='green'||key==='blossom'||key==='needles'||key==='bamboo') this.fade.bindTree(material,stand.farRadius);
         else this.fade.bind(material, stand.farRadius,false,brush(stand.kind));
         materials.set(materialKey, material);
       }
-      const meshes=stand.build(materials.get(materialKey)!, templates, terrain,occlusion);
+      const meshes=stand.build(materials.get(materialKey)!, templates, terrain,occlusion,this.bodyCover.strength);
+      if(key==='bamboo') this.fade.screens.setSprays(meshes[0].geometry);
       this.meshes.push(...meshes);
       if(brush(stand.kind)) {
         // One program and eye uniform for all base casters. The shadow map
@@ -590,7 +596,7 @@ export class Grove {
   }
 
   install(kit: Awaited<ReturnType<typeof readForest>>) {
-    this.forest = new Forest(this.trees, kit, this.terrain,this.occlusion,this.sun,this.walls);
+    this.forest = new Forest(this.trees, kit, this.terrain,this.occlusion,this.sun,this.walls,this.fade);
     this.crest=crestStand(this.rim,kit);
     for (const [key, stand] of this.stands) {
       if (stand.kind === 'pine' || maple(stand.kind) || stand.kind === 'blossom') {
@@ -617,13 +623,36 @@ export class Grove {
     // Track the runner even on frames which reuse the last visibility list.
     const chest=this.fade.chest.value;
     chest.w=0;
+    let player:CharacterView|undefined;
     if(!survey && camera) for(let i=0;i<actors.length;i++) {
       const actor=actors[i];
       if(actor.kind!=='player') continue;
       const p=actor.pos;
-      chest.set(p.x,p.y+actor.height*.60,p.z,actor.height); // same target as Sight
+      chest.set(p.x,p.y+actor.height*.60,p.z,1); // same target as Sight
       if((chest.x-eye.x)**2+(chest.y-eye.y)**2+(chest.z-eye.z)**2>256) chest.w=0;
+      else player=actor;
       break;
+    }
+    if(camera!==this.shot) { this.bodyCover.reset(); this.shot=camera; }
+    let warning=false;
+    if(player) for(let i=0;i<actors.length;i++) {
+      const a=actors[i];
+      // A phantom's portal warns on the very frame presence is still zero.
+      // Preserve that warning without treating a portal as a physical cane target.
+      if(striking(a,player)) { warning=true; break; }
+      if(!(a.telegraph || a.signHidden) || a.hp<=0 || a.feint || a.shadow || a.kind==='player') continue;
+      if(a.targetId===player.id) { warning=true; break; }
+      // Wisps publish no target. Their longest lane is 11.5 m, plus a
+      // 1.5 m cut. Never treat a battle tell aimed at another actor as ours.
+      if(a.targetId===null && (a.pos.x-player.pos.x)**2+(a.pos.z-player.pos.z)**2<=13**2) {
+        warning=true; break;
+      }
+    }
+    this.bodyCover.update(eye,player,dt,warning,this.fade.cherries);
+    if(chest.w && camera) this.fade.screens.update(camera,actors,dt,chest,this.bodyCover.strength.value);
+    else {
+      this.fade.screens.resetStrikes();
+      this.fade.cherries.count.value=0;
     }
     const moved = survey!==this.fade.survey.value || this.eye.distanceToSquared(eye) >= 1;
     this.fade.survey.value=survey;
@@ -642,6 +671,7 @@ export class Grove {
       if(chest.w) {
         const clearing=this.hiddenClearing;
         const visible=clearing && this.frustum.intersectsSphere(clearing) ? clearing : undefined;
+        this.fade.cherries.update(eye,chest,this.fade.screens,visible);
         this.fade.updateFringe(eye,actors,visible);
       }
       if(reuse) return false;

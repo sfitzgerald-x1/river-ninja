@@ -27,6 +27,29 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('drops the previous shot on short Phase steps, rescues and level replacement, and retires its listeners',()=>{
+  const level=makeTestLevel(),scene=new T.Scene(),bus=new EventBus<GameEvents>();
+  const camera=new T.PerspectiveCamera(),renderer={shadowMap:{}} as T.WebGLRenderer;
+  level.zones=[];level.forts=[];level.rivers=[];level.decor=[];level.paths=[];level.solids=[];
+  const pos={x:0,y:0,z:0},to={x:1,y:0,z:0};
+  const player={id:1,kind:'player',pos,vel:pos,height:1.7,hp:5} as CharacterView;
+  const wisp:CharacterView={...player,kind:'ninja',id:2,ninjaClass:'wisp',pos:to,targetId:null,telegraph:'rush'};
+  camera.position.set(0,2,6);
+  world.init(level,scene,renderer,bus);
+  const cover=world['grove']!.bodyCover;
+  const warn=()=>{world.update(camera,1,1/60,[player,wisp]);expect(cover.strength.value).toBe(1);};
+  const phase=()=>bus.emit('abilityUsed',{ownerId:1,id:'phase',pos,dir:to,to});
+  warn();world.update(camera,1,0,[player]);expect(cover.strength.value).toBe(1);
+  phase();expect(cover.strength.value).toBe(0);
+  warn();bus.emit('playerReturned',{pos,reason:'water'});expect(cover.strength.value).toBe(0);
+  warn();bus.emit('playerDied',{pos});expect(cover.strength.value).toBe(0);
+  warn();world.init(level,scene,renderer);
+  expect(cover.strength.value).toBe(0);
+  const next=world['grove']!.bodyCover;
+  expect(next.strength.value).toBe(0);
+  world.update(camera,1,1/60,[player,wisp]);phase();expect(next.strength.value).toBe(1);
+});
+
 it('passes a hidden sorcerer landing from VFX to the intervening crate material',()=>{
   const level=makeTestLevel(),scene=new T.Scene(),camera=new T.PerspectiveCamera();
   level.terrain=terrainFromFn(-8,-8,1,17,17,()=>0);
@@ -109,7 +132,7 @@ it('opens only the tunnel beams and their own posts, keeping downhill feet and t
   const guard:CharacterView={...player,id:2,kind:'ninja',pos:{x:0,y:0,z:4}};
   camera.position.set(0,1,-5);camera.lookAt(0,1,1);camera.updateMatrixWorld();
   world.update(camera,0,1/60,[player]);
-  expect(groveChest.value.w).toBe(player.height);expect(groveFringe.value).toBe(1);
+  expect(groveChest.value.w).toBe(1);expect(groveFringe.value).toBe(1);
   world.update(camera,1,1/60,[player,guard]);expect(groveFringe.value).toBe(0);
   camera.userData.overview=true;
   world.update(camera,2,1/60,[player]);expect(groveChest.value.w).toBe(0);
@@ -190,7 +213,7 @@ it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passe
   camera.position.set(0,2,-5); camera.lookAt(0,1,1);
   const player={id:1,kind:'player',height:1.8,hp:1,awareness:'unaware',pos:{x:0,y:0,z:.5},vel:{x:0,y:0,z:0}} as CharacterView;
   world.update(camera,1,1/60,[player]);
-  const openings:T.IUniform<T.Vector4>[]=[];
+  const openings:T.IUniform<number>[]=[], canes:T.IUniform<T.Vector4[]>[]=[];
   scene.traverse(mesh=>{
     if(!(mesh instanceof T.InstancedMesh) || !/^(canes-|bamboo-)/.test(mesh.name)) return;
     const material=mesh.material as T.Material;
@@ -212,24 +235,53 @@ it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passe
     const source=shaft ? material as T.ShaderMaterial : T.ShaderLib.lambert;
     const shader={vertexShader:source.vertexShader,fragmentShader:source.fragmentShader,uniforms:{...source.uniforms}};
     material.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
-    expect(shader.vertexShader).not.toContain('caneCoverage');
-    expect(shader.fragmentShader).toContain(shaft?'treeCoverage(p-cameraPosition)':'treeCoverage(-vViewPosition');
-    expect(shader.uniforms.openCane).toBeUndefined();
-    openings.push(shader.uniforms.groveChest);
-    expect(shader.uniforms.groveChest.value).toEqual(new T.Vector4(0,1.08,.5,player.height));
+    expect(shader.vertexShader).toContain('caneCoverage(instanceMatrix[3].xyz)');
+    expect(shader.fragmentShader).toContain('flat varying float vCaneCoverage');
+    openings.push(shader.uniforms.openCount);
+    canes.push(shader.uniforms.openCane);
+    expect(shader.uniforms.openCount.value).toBe(1);
+    // This isolated, off-centre stalk is a candidate, not whole-body cover.
+    expect(shader.uniforms.openCane.value[0].w).toBe(1);
+    expect(shader.uniforms.openCane.value[0].y).toBeCloseTo(shaft?-.6:0);
+    expect(shader.uniforms.groveChest.value).toEqual(new T.Vector4(0,1.08,.5,1));
     if(mesh.name.endsWith('-near')) {
       expect(mesh.count).toBe(1);
       expect(mesh.instanceColor?.getZ(0)??0).toBe(leg===4?1:0);
     }
   });
   expect(openings).toHaveLength(4);
-  // A live strike must not hold the opening on the previous sightline.
-  const bandit:CharacterView={...player,id:99,kind:'ninja',ninjaClass:'bandit',awareness:'alert',targetId:player.id,anim:'attack',attackPhase:'active'};
+  // A change in awareness must reach *both* cane programs without waiting
+  // for a camera translation, even when the visibility list is reused.
+  const red:CharacterView={...player,id:2,kind:'ninja',anim:'crouch',pos:{x:.1,y:0,z:-1}};
+  const white:CharacterView={...red,id:3,ninjaClass:'phantom',snowAssassin:true,anim:'idle'};
+  const distant={...red,pos:{x:0,y:0,z:350}};
+  const states: [CharacterView[],number][]=[
+    [[red],0], [[white],0], [[red,white],0], [[{...red,anim:'idle'}],0],
+    [[{...red,awareness:'suspicious'},{...white,awareness:'alert'}],1],
+    [[{...white,presence:0},{...red,hp:0}],1], [[{...white,vel:{x:1,y:0,z:0}}],1],
+    [[distant,{...distant,id:4,targetId:1}],1],
+    [Array.from({length:27},(_,i)=>({...red,id:i+2,pos:{x:0,y:0,z:10+i}})),0],
+  ];
+  // With the player behind the cane the whole plant clears. Step aside:
+  // now only the attacker's lane wants it open and waiting cover wins.
+  const bandit:CharacterView={...red,id:99,ninjaClass:'bandit',awareness:'alert',targetId:player.id,anim:'attack',attackPhase:'active',pos:player.pos};
   const aside={...player,pos:{...player.pos,x:-3}};
-  world.update(camera,1,1/60,[bandit,aside]);
-  for(const uniform of openings) expect(uniform.value.x).toBe(-3);
-  world.update(camera,1,1/60,[bandit]);
-  for(const uniform of openings) expect(uniform.value.w).toBe(0);
+  for(const [enemies,count] of states) {
+    world.update(camera,1,1/60,[player,bandit,...enemies]);
+    for(const uniform of openings) expect(uniform.value).toBe(1);
+    world.update(camera,1,1/60,[aside,bandit,...enemies]);
+    for(const uniform of openings) expect(uniform.value).toBe(count);
+  }
+  world.update(camera,1,1/60,[aside,bandit]);
+  for(const uniform of openings) expect(uniform.value).toBe(1);
+  for(const uniform of canes) expect(uniform.value[0].w).toBe(0);
+  // A warning aimed elsewhere does not open it; one at the player
+  // restores the whole original opening on frame one, tips included.
+  camera.position.z=-1.4;
+  world.update(camera,1,1/60,[player,{...bandit,targetId:4}]);
+  for(const uniform of canes) expect(uniform.value[0].w).toBe(1);
+  world.update(camera,1,1/60,[player,{...bandit,telegraph:'leap',attackPhase:'startup'}]);
+  for(const uniform of canes) expect(uniform.value[0].w).toBe(0);
 });
 
 it('opens both great cherries from bole through every streamed branch and blossom between the lens and player',async()=>{
@@ -286,7 +338,7 @@ it('opens both great cherries from bole through every streamed branch and blosso
       const source=bole ? material as T.ShaderMaterial : T.ShaderLib.lambert;
       const shader={vertexShader:source.vertexShader,fragmentShader:source.fragmentShader,uniforms:{...source.uniforms}};
       material.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
-      expect(shader.uniforms.groveChest.value).toEqual(new T.Vector4(player.pos.x,y+.6*player.height,player.pos.z,player.height));
+      expect(shader.uniforms.groveChest.value).toEqual(new T.Vector4(player.pos.x,y+.6*player.height,player.pos.z,1));
       expect(shader.fragmentShader).toContain(bole?'treeCoverage(p-cameraPosition)':'treeCoverage(-vViewPosition');
     });
     const sprays=tree===camp.tree ? 4 : 3;
