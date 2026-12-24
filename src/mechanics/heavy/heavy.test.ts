@@ -418,4 +418,61 @@ describe('determinism, variance, cost', () => {
     const b = h.bounds();
     expect(b.max.x - b.min.x).toBeCloseTo(2 * HEAVY.radius, 9);
   });
+
+  describe('EnemySpawn.hpMul', () => {
+    it('absent plays step for step as today; 1.5x scales full health, blow count, wounded share, Berserk respect share, and restart/standDown restore', () => {
+      const trace = (hpMul?: number) => {
+        const w = setup([{ ...spawn(380, at(0, 0, 5), Math.PI), ...(hpMul === undefined ? {} : { hpMul }) }], at(0, 0, 0), flatLevel(), 0);
+        w.run(0.05);
+        const h = w.heavies[0];
+        alertOn(w, h as never);
+        const out: string[] = [];
+        w.run(4, undefined, () => {
+          w.player.health.hp = w.player.health.max;
+          const v = h.view();
+          out.push(`${v.hp}/${v.maxHp}:${h.pos.x.toFixed(3)},${h.pos.z.toFixed(3)}:${v.anim}`);
+        });
+        return out;
+      };
+      expect(trace(undefined)).toEqual(trace(1));
+
+      const expected = Math.ceil(HEAVY.hp * 1.5);
+      // 1.5x back-hits (alerted, unguarded, piercing, no poise stagger) take Math.ceil(expected / 10) blows of 10 dmg (27 vs 18 at 1x)
+      const countBlows = (hpMul?: number) => {
+        const w = setup([{ ...spawn(381, at(0, 0, 5), 0), ...(hpMul === undefined ? {} : { hpMul }) }], at(0, 0, 0), flatLevel(), 0);
+        w.run(0.05);
+        const h = w.heavies[0];
+        alertOn(w, h as never);
+        let hits = 0;
+        while (h.alive() && hits < 100) {
+          deliverHit(w.ctx(), h, { ...makeHit(w.player, h, { kind: 'swipe', damage: 10, knockback: 0 }), pierce: true, poiseDamage: 0 });
+          hits++;
+        }
+        return { max: h.maxHp(), viewMax: h.view().maxHp, hits };
+      };
+      expect(countBlows(undefined)).toEqual({ max: HEAVY.hp, viewMax: HEAVY.hp, hits: Math.ceil(HEAVY.hp / 10) });
+      expect(countBlows(1.5)).toEqual({ max: expected, viewMax: expected, hits: Math.ceil(expected / 10) });
+
+      // Wounded share, Berserk respect share, and restart/standDown restore to scaled maxHp
+      const w2 = setup([{ ...spawn(382, at(0, 0, 5), Math.PI), hpMul: 1.5 }], at(0, 0, 0), flatLevel(), 0);
+      w2.run(0.05);
+      const h2 = w2.heavies[0];
+      alertOn(w2, h2 as never);
+      const respect = (h2 as unknown as { respect: { step(on: boolean, aware: boolean): string; took(d: number): void } }).respect;
+      expect(respect.step(true, true)).toBe('wary');
+      respect.took(HEAVY.hp * 0.5 + 5); // > half of unscaled HEAVY.hp, < half of 1.5x
+      expect(respect.step(true, true)).toBe('wary');
+      respect.took(expected * 0.5);
+      expect(respect.step(true, true)).toBe('away');
+
+      h2.health.damage(expected - 10);
+      expect(h2.hp()).toBe(10);
+      h2.restart(w2.ctx());
+      expect(h2.hp()).toBe(expected);
+      expect(h2.maxHp()).toBe(expected);
+      h2.health.damage(40);
+      h2.standDown(w2.ctx(), { restore: true });
+      expect(h2.hp()).toBe(expected);
+    });
+  });
 });
