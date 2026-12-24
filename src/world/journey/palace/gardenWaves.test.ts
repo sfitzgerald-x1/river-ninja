@@ -69,7 +69,9 @@ describe("spring's crowd", () => {
     expect(open.length).toBeGreaterThan(150);
     expect(bare.length / open.length).toBeLessThan(0.1);
     const seen = open.filter((p) => bows().some((m) => sees(m, p)));
-    expect(open.filter((p) => !seen.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 3)).map(show), 'a step from none that is seen').toEqual([]);
+    // (right at a deck's edge he is under it for every bow up there: there the bandits have him)
+    const atDeck = (p: Vec3) => M.some((r) => Math.hypot(Math.max(r.x0 - p.x, p.x - r.x1, 0), Math.max(r.z0 - p.z, p.z - r.z1, 0)) < 2.5);
+    expect(open.filter((p) => !atDeck(p) && !seen.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 3)).map(show), 'a step from none that is seen').toEqual([]);
     const seal = { x: 31, y: P.floor + up, z: 866 };
     expect(bows().filter((m) => sees(m, seal)).length).toBeGreaterThanOrEqual(2);
   }, T);

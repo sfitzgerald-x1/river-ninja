@@ -96,11 +96,11 @@ const less = (ground: readonly Box3[], up: number): Box3[] => [pagoda(up).rooms,
 /** how high a ground reaches over the floor: over the tower's top and a jump from there */
 const OVER = 15;
 /** (from 1.6 m under the floor, for the ice and the waters lie lower) */
-const groundBox = (r: Rect, up: number): Box3 => flat(r, P.floor + up - 1.6, P.floor + up + OVER);
+const groundBox = (r: Rect, up: number, over = OVER): Box3 => flat(r, P.floor + up - 1.6, P.floor + up + over);
 /** THE ROOM BEHIND A GATE lies outside the garden's bounds (autumn's with its last metre), and is its group's ground too: they wait in it, and whoever runs in after them has not left the fight. It touches the plan's ground
- *  at the wall's face or reaches into it */
+ *  at the wall's face or reaches into it. It ends at the room's ceiling: nobody in there is ever higher */
 const roomsOf = (which: (g: GardenGroup) => boolean): Rect[] => doorPlaces().filter((d) => which(d.group)).map((d) => d.room);
-const groundOf = (g: GardenGroup, up: number): Box3[] => less([...P.grounds[g], ...roomsOf((q) => q === g)].map((r) => groundBox(r, up)), up);
+const groundOf = (g: GardenGroup, up: number): Box3[] => less([...P.grounds[g].map((r) => groundBox(r, up)), ...roomsOf((q) => q === g).map((r) => groundBox(r, up, P.doors.high))], up);
 
 /** The groups' places on this level, or null if the garden is not built. */
 export function groupStage(level: Level): GardenGroups | null {
@@ -195,7 +195,7 @@ export function placeGardenGroups(level: Level): Battle {
   const battle: Battle = {
     groupId: GARDEN_GROUP, gap: 0.4, starts: stage.mark, strip: 4,
     // (all four together: whoever reads only this one still knows where the battle can be)
-    ground: less([{ ...P.bounds, x0: P.hallCorner.x }, { ...P.bounds, x1: P.hallCorner.x, z0: P.hallCorner.z }, ...roomsOf(() => true)].map((r) => groundBox(r, up)), up),
+    ground: less([{ ...P.bounds, x0: P.hallCorner.x }, { ...P.bounds, x1: P.hallCorner.x, z0: P.hallCorner.z }].map((r) => groundBox(r, up)).concat(roomsOf(() => true).map((r) => groundBox(r, up, P.doors.high))), up),
     // THE PAGODA: its inside, up to 1 m under the balcony's floor, is a passage, the first 2.5 s of each visit free; over that line it is ground while one of autumn's archers lives
     passage: [{ boxes: [T.rooms], below: up + LINE, grace: 2.5 }],
     groundWhileAlive: [{ boxes: [T.whole], ids: [...C[3].posted], above: up + LINE }],
