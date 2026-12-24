@@ -149,7 +149,12 @@ export const GARDEN_PLAN = {
   /** SUMMER's TOWER, a round stone core (`core`, its half width) and round it, out to `ring`, a stair `ring - core` wide along three of its sides, from the ground in the north-east corner: west to the first stage in the
    *  north-west corner, south to the second in the south-west, east to the third in the south-east, and from there onto the open top over the core, as high as the third. `stages`: their floors. THE STAIR NEVER RUNS OVER
    *  ITSELF, so nowhere are there more than two floors. How high the top may be is flown, not reckoned */
-  tower: { at: [86, 845] as P2, core: 4.5, ring: 7.5, stages: [71.5, 75, 78.5] as readonly number[], thick: 0.35, rail: { high: 0.7, thick: 0.2 } },
+  tower: { at: [86, 845] as P2, core: 4.5, ring: 7.5, stages: [71.5, 75, 78.5] as readonly number[], thick: 0.35, rail: { high: 0.7, thick: 0.2 },
+    /** ITS ROOFS ARE SOLID AND HE CLIMBS THEM (the user on the first watch tower: "You can clip through the roof on the top, this should also be climbable"): over stage 1, over stage 2, and a pavilion on the top's
+     *  side toward the seal, an archer under each. `eaves`: their upper edge over that floor, in reach of a jump and a catch; `under`: the air below them; one course more, `rise` high, a metre inside the edge */
+    roofs: [{ on: 0, rect: { x0: 78.5, z0: 849.5, x1: 81.5, z1: 852.5 } }, { on: 1, rect: { x0: 78.5, z0: 837.5, x1: 81.5, z1: 840.5 } }, { on: 2, rect: { x0: 81.5, z0: 845.5, x1: 85.5, z1: 849.5 } }] as readonly { on: 0 | 1 | 2; rect: Rect }[],
+    roof: { eaves: 3, under: 2.65, rise: 0.35 },
+  },
   /** THE BORDER BETWEEN SPRING AND SUMMER: the river's second arm, from a mossy `cascade` at the east wall to a `pool` near the seal, shallow like the `stream`, which flows into it. A small arched `bridge` along z, `crown`
    *  over the floor in its middle, and stepping stones at two `crossings` */
   border: {
