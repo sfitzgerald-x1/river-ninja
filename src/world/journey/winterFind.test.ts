@@ -24,6 +24,16 @@ function pointInPoly(x: number, z: number, poly: readonly { x: number; z: number
   return inside;
 }
 
+function makeInput(cameraYaw: number, forward: number, jump = false, jumpHeld = false, sprint = false): InputState {
+  const s = emptyInput();
+  s.cameraYaw = cameraYaw;
+  s.move = { x: 0, y: forward };
+  s.pressed.jump = jump;
+  s.down.jump = jumpHeld || jump;
+  s.down.sprint = sprint;
+  return s;
+}
+
 describe('the fourth hidden shuriken (id 704, winter overlook beside the snowy brook)', () => {
   const L: Level = buildJourney(1);
   const phys = new PhysicsWorld(L);
@@ -68,13 +78,7 @@ describe('the fourth hidden shuriken (id 704, winter overlook beside the snowy b
       sim.add(p);
       const finds = Finds.of(L, null, total);
       for (let i = 0; i < 120; i++) {
-        sim.step({
-          ...emptyInput(),
-          cameraYaw: -Math.PI / 2,
-          move: { x: 0, y: i < 40 ? 1 : 0 },
-          jump: i === 20 || i === 38,
-          jumpHeld: (i >= 20 && i <= 34) || (i >= 38 && i <= 52),
-        }, FIXED_DT);
+        sim.step(makeInput(-Math.PI / 2, i < 40 ? 1 : 0, i === 20 || i === 38, (i >= 20 && i <= 34) || (i >= 38 && i <= 52)), FIXED_DT);
         finds.step(p, sim.physics, sim.events);
       }
       expect(finds.takenIds(), 'ground jump must not take 704').toEqual([]);
@@ -87,32 +91,40 @@ describe('the fourth hidden shuriken (id 704, winter overlook beside the snowy b
       const p = createPlayer({ spawn: start, yaw: -Math.PI / 2 });
       sim.add(p);
       const finds = Finds.of(L, null, total);
-      const tickAll = (steps: number, fn: (i: number) => Partial<InputState>) => {
+      const tickAll = (steps: number, fn: (i: number) => InputState) => {
         for (let i = 0; i < steps; i++) {
-          sim.step({ ...emptyInput(), ...fn(i) }, FIXED_DT);
+          sim.step(fn(i), FIXED_DT);
           finds.step(p, sim.physics, sim.events);
         }
       };
       // Jump up onto ledge 1 (-5.4..-3.0, z 659.5..661.9, +1.85 m)
-      tickAll(45, (i) => ({ cameraYaw: -Math.PI / 2, move: { x: 0, y: 1 }, sprint: true, jump: i === 8, jumpHeld: i >= 8 && i <= 22 }));
+      tickAll(55, (i) => makeInput(-Math.PI / 2, p.pos.x > -4.2 ? 1 : 0, i === 6, i >= 6 && i <= 20, true));
       expect(p.pos.y, 'landed on ledge 1').toBeGreaterThan(start.y + 1.5);
 
       // Jump up onto ledge 2 (-8.0..-5.4, z 659.5..661.9, +3.65 m)
-      tickAll(45, (i) => ({ cameraYaw: -Math.PI / 2, move: { x: 0, y: 1 }, sprint: true, jump: i === 8, jumpHeld: i >= 8 && i <= 22 }));
+      tickAll(65, (i) => makeInput(-Math.PI / 2, p.pos.x > -6.8 ? 1 : 0, i === 4 || i === 22, (i >= 4 && i <= 18) || (i >= 22 && i <= 36), true));
       expect(p.pos.y, 'landed on ledge 2').toBeGreaterThan(start.y + 3.3);
 
-      // Sprint north-west onto the +x wall-run face (x -9.3, z 661.5..667.8), wall-run north, and leap right onto overlook top
-      tickAll(95, (i) => {
+      // Sprint & jump from ledge 2 to the +x wall-run face (x -9.3, z 661.5..667.8), wall-run north, and leap onto overlook top
+      let jumpedWall = false;
+      tickAll(130, (i) => {
+        if (p.pos.z < 662.2) {
+          const toWall = yawOf({ x: -8.95 - p.pos.x, y: 0, z: 662.8 - p.pos.z });
+          return makeInput(toWall, 1, i === 6, i >= 6 && i <= 18, true);
+        }
+        if (p.pos.z < 665.6) {
+          const needJump = !jumpedWall && p.pos.z > 664.4;
+          if (needJump) jumpedWall = true;
+          return makeInput(-0.18, 1, needJump, needJump, true);
+        }
         const toFind = yawOf({ x: find704.pos.x - p.pos.x, y: 0, z: find704.pos.z - p.pos.z });
-        if (i < 16) return { cameraYaw: -0.45, move: { x: 0, y: 1 }, sprint: true, jump: i === 6, jumpHeld: i >= 6 && i <= 15 };
-        if (i < 42) return { cameraYaw: 0, move: { x: 0, y: 1 }, sprint: true, jump: i === 34, jumpHeld: i >= 34 && i <= 41 };
-        return { cameraYaw: toFind, move: { x: 0, y: 1 }, sprint: true, jump: i === 44, jumpHeld: i >= 44 && i <= 54 };
+        return makeInput(toFind, 1, false, false, true);
       });
       expect(finds.takenIds(), 'picked up shuriken 704 on overlook top').toContain(W.id);
 
       // 3. Falling off the overlook top back to the snow costs 0 HP
       const hpBefore = p.hp();
-      tickAll(90, () => ({ cameraYaw: Math.PI / 2, move: { x: 0, y: 1 }, sprint: true }));
+      tickAll(90, () => makeInput(Math.PI / 2, 1, false, false, true));
       expect(p.pos.y, 'fell back to snow').toBeLessThan(find704.pos.y - 3);
       expect(p.hp(), 'falling costs 0 HP').toBe(hpBefore);
     }
