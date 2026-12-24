@@ -11153,9 +11153,9 @@ export const LEG_BUDGET = {
    * (the thousand gates: 3,736 and 9,629). Need more? Bring the performance worker a timing.
    */
   near: [
-    // 7,000 within 60 m, was 4,000 (Performance, 2026-12-23, measured in the summer maze at (-23, 31), sprinting): 8,407 plants cost
-    // 0.3 to 0.5 ms a frame more than 4,235. The triangles set the limit: the view passes 5 M at about 7,300.
-    { r: 60, decor: 7000 },
+    // 4,200 within 60 m (Performance, 2026-12-24, measured beside town-road at (-23, 31) on 458b7f9c: 4,116–4,156 plants, p95 11.4 ms both ways, GPU 4.3 and 3.5 ms;
+    // tightened from the earlier 7,000 ceiling to match the live summer density)
+    { r: 60, decor: 4200 },
     // (12,000 within 140 m, was 10,250 — the captain on Performance's proposal, 2026-12-23. It replaces the 10,250 that was to go back to
     // 10,000 with leg 3's fork)
     { r: 140, decor: 12000 },

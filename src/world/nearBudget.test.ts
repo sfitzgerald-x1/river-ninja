@@ -1,6 +1,7 @@
 // The planting limits around the paths (LEG_BUDGET.near): what stands near the camera is what costs while playing.
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
+import { buildJourney } from './ascent/journey';
 import { densestNearPaths, LEG_BUDGET, legBudgetProblems } from './relief';
 
 /** A bare level: one straight path from (0, 0) to (0, 400), and `n` pieces of grass at (x, z). */
@@ -35,4 +36,13 @@ describe('the planting limits near the paths', () => {
   it('does not count what stands far from every path', () => {
     expect(legBudgetProblems(planted(far.decor * 2, 200, 200))).toEqual([]);
   });
+
+  it('seed 1: town-road stays within the near-path plant budget', () => {
+    const l = buildJourney(1);
+    const town = { ...l, paths: (l.paths ?? []).filter((p) => p.id === 'town-road') };
+    expect(town.paths.length).toBeGreaterThan(0);
+    const [w60, w140] = densestNearPaths(town);
+    expect(w60.decor, `town-road at (${w60.x}, ${w60.z})`).toBeLessThanOrEqual(near.decor);
+    expect(w140.decor, `town-road at (${w140.x}, ${w140.z})`).toBeLessThanOrEqual(far.decor);
+  }, 120_000);
 });
