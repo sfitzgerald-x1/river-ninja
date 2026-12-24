@@ -148,7 +148,7 @@ describe('the stretched leash', () => {
     Object.assign(c.h.pos, at(0, 0, FAR));
     c.h.yaw = Math.PI; // back turned so his front guard doesn't deflect the test blows
     const hp0 = c.h.hp();
-    const star = c.strike(10);
+    const star = c.strike();
     expect(star.applied, 'star lands at 29.5 m').toBe(true);
     expect(c.h.hp(), 'star costs health').toBeLessThan(hp0);
     const hp1 = c.h.hp();
