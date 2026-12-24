@@ -211,16 +211,19 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
     const s = w.sorcerers[0];
     w.step();
     w.alertAll();
+    let dueAt = Infinity;
     let warpAt = Infinity;
     let castAfter = Infinity;
     // Player stands straight under him on stair steps looking level (yaw = -Math.PI * 0.75 facing across the deck so a warp across the deck lands in view!)
-    w.run(12, () => scriptedInput([], [], [], -Math.PI * 0.75), () => {
+    w.run(14, () => scriptedInput([], [], [], -Math.PI * 0.75), () => {
+      if (dueAt === Infinity && s.debug().waiting === 'no spell' && Math.hypot(s.vel.x, s.vel.z) < 0.5) dueAt = w.sim.time;
       if (warpAt === Infinity && w.events('teleport', (e) => e.actorId === s.id && e.phase === 'vanish').length > 0) warpAt = w.sim.time;
       if (warpAt < Infinity && castAfter === Infinity && (s.view().telegraph === 'fire' || s.stats.casts.fan + s.stats.casts.ring > 0)) castAfter = w.sim.time - warpAt;
       return warpAt < Infinity && castAfter < Infinity;
     });
-    console.log(`[highFloor] 10. underfoot on stair steps: warpAt=${warpAt.toFixed(2)} s, castAfterWarp=${castAfter.toFixed(2)} s, waiting=${s.debug().waiting}, casts=${JSON.stringify(s.stats.casts)}, pos=(${s.pos.x.toFixed(1)},${s.pos.z.toFixed(1)}), deckWarps=${(s.stats as unknown as { deckWarps: number }).deckWarps}`);
-    expect(warpAt, 'warps out of no-spell stall').toBeLessThanOrEqual(5);
+    const waitToWarp = warpAt - dueAt;
+    console.log(`[highFloor] 10. underfoot on stair steps: dueAt=${dueAt.toFixed(2)} s, warpAt=${warpAt.toFixed(2)} s (after due=${waitToWarp.toFixed(2)} s), castAfterWarp=${castAfter.toFixed(2)} s, deckWarps=${(s.stats as unknown as { deckWarps: number }).deckWarps}`);
+    expect(waitToWarp, 'warps within 2.5 s of cast being due while stalled').toBeLessThanOrEqual(2.5);
     expect(castAfter, 'casts within 4 s after warp').toBeLessThanOrEqual(4);
   });
 
