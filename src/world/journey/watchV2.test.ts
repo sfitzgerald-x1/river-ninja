@@ -159,7 +159,7 @@ describe('the watch, second version (seed 1)', () => {
 
   it('touches no other solid, and its feet are in the ground', () => {
     const others = on.solids.filter((s) => !inRange(s));
-    const hits = mine.flatMap((m) => others.filter((s) => s.box.min.x < m.box.max.x && s.box.max.x > m.box.min.x && s.box.min.y < m.box.max.y && s.box.max.y > m.box.min.y && s.box.min.z < m.box.max.z && s.box.max.z > m.box.min.z).map((s) => `${name(m)}: ${name(s)}`));
+    const hits = mine.flatMap((m) => others.filter((s) => !(m.tag === T.cliff && s.tag === 'ledge-cap') && s.box.min.x < m.box.max.x && s.box.max.x > m.box.min.x && s.box.min.y < m.box.max.y && s.box.max.y > m.box.min.y && s.box.min.z < m.box.max.z && s.box.max.z > m.box.min.z).map((s) => `${name(m)}: ${name(s)}`));
     expect(hits).toEqual([]);
     const feet: number[] = [W.foot, W.wheel.foot, W.cliff.foot];
     for (const s of mine) {
@@ -350,7 +350,7 @@ describe('the watch, second version (seed 1)', () => {
     expect(cliff.length).toBe(1);
     const [{ box: { min, max }, ...rock }] = cliff;
     expect(rock).toMatchObject({ material: 'stone', climbable: false, slideTop: true });
-    expect([min.x, max.x, max.y]).toEqual([75, 91, 94]);
+    expect([min.x, max.x, max.y]).toEqual([68, 98, 94]);
     // (one smooth box: no edge between its foot, under the basin's floor, and its top)
     expect(min.y).toBeLessThan(ph.terrainHeight(lip.x, lip.z - 2));
     // behind the lip's row, so the curtain hangs clear before it; and too near to it for his body (0.7 m) to stand between

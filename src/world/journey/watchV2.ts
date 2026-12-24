@@ -147,7 +147,7 @@ export const WATCH_V2 = {
   /** the cornice over lookout 4, a third of the way each from its floor to the parapet's top: a window's sill on the shaft over the landing, and
    *  beside it a beam out past the gallery's rim */
   cornice: {
-    sill: { half: 0.65, out: 8.95, top: 71.72, thick: 0.9 },
+    sill: { half: 0.65, out: 8.95, top: 71.72, thick: 0.25 },
     beam: { v0: -2.225, v1: -1.075, out: 11.6, top: 74.93, thick: 0.6 },
   },
   gallery: { r: 10, y: 77.6, thick: 0.45 },
@@ -166,7 +166,7 @@ export const WATCH_V2 = {
   wheel: { axle: { x0: 85.8, x1: 91.2, half: 0.25 }, bents: [86.3, 90.7], post: 0.4, spread: 0.6, foot: 48.0 },
   /** the rock face behind the fall, one smooth piece from under the basin's floor (`foot`) to the crags' height. `z0`: its face, 0.3 m behind the
    *  lip's row (z 538): no room to stand on the lip before it. Its top sheds him, so it is at most 1.5 m deep (`SLIDE_TOP_MAX_WIDTH`, world/slideTop.ts) */
-  cliff: { x0: 75, x1: 91, z0: 538.3, z1: 539.8, foot: 47, top: 94 },
+  cliff: { x0: 68, x1: 98, z0: 538.3, z1: 539.8, foot: 47, top: 94 },
 } as const;
 
 export interface WatchPiece { box: Box3; material: Solid['material']; tag: string; climbable: boolean; shape?: 'cylinder'; slideTop?: true }
