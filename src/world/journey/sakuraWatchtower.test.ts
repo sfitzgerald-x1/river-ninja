@@ -31,10 +31,15 @@ describe('the sakura camp’s watchtower, seed 1', () => {
       expect(tagged(tag).length, tag).toBeGreaterThan(0);
       for (const s of tagged(tag)) expect(!s.slideTop && s.climbable !== true, `${tag} ${s.id}`).toBe(true);
     }
-    for (const tag of ['camp-watch-palisade', 'camp-watch-cap', 'camp-watch-cart']) {
+    // Kept shedding by flown margins under #3568 king-wall (< 3.60 m: palisade 3.05 m, carts 3.23 m)
+    for (const tag of ['camp-watch-palisade', 'camp-watch-cart']) {
       expect(tagged(tag).length, tag).toBeGreaterThan(0);
-      for (const s of tagged(tag)) expect(s.slideTop, `${tag} ${s.id}`).toBe(true);
+      for (const s of tagged(tag)) expect(s.slideTop, `${tag} ${s.id} (king-wall margin < 3.60 m)`).toBe(true);
     }
+    // Separate reason: a wall he runs along; its top sheds him so that the run and the leap work (audit flew it open with 5.64 m to spare, so no margin needs it shut)
+    expect(tagged('camp-watch-cap').length, 'camp-watch-cap').toBeGreaterThan(0);
+    for (const s of tagged('camp-watch-cap'))
+      expect(s.slideTop, `camp-watch-cap ${s.id}: a wall he runs along; its top sheds him so that the run and the leap work`).toBe(true);
 
     // (the height the audit flew from: the roof's top, `roof.top` over the floor)
     const [roof] = tagged('camp-watch-roof'), [floor] = tagged('camp-watch-floor'), top = roof.box.max.y;
