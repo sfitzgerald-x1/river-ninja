@@ -406,7 +406,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     p.until(() => !!p.enemy(3236) && !!p.enemy(3237), 5, 'both whites rise in view');
   }, T);
 
-  it('summer entrance: two lifted shots (door 0.8 s, climb 2.5 s, back to 3.0 s), knight waits at tower foot until shot 2, camera ends facing the tower', () => {
+  it('summer entrance: two lifted shots (door 0.8 s, climb 2.5 s, back to 3.0 s), knight steps out of the opening throughout shot 1, cuts to tower foot at shot 2, gate closes behind him', () => {
     const p = page({ v: 1, level: 'journey', seed: 1, shrine: null, shrines: [], pose: null, time: 10, kills: 0, deaths: 0, bosses: 0, beaten: [], rung: [], abilities: [], killed: [], counted: [], spent: [], savedAt: 0, gardenSeasons: 1 });
     const { garden, stage } = p;
     const knightId = stage.entrances[2][0].id;
@@ -421,14 +421,25 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(spec.shots![1].until).toBe(2.5);
     expect(spec.shots![0].camPos[0].y).toBeGreaterThan(80); // lifted by palaceLift (+12 m)
     const cam = { position: { x: 31, y: 82.5, z: 866 }, target: { x: 31, y: 81.5, z: 861 }, yaw: Math.PI, fov: 60 };
-    // During Shot 1 (0..0.75 s): knight stays at the foot of the tower
-    for (let n = 0; n < 45; n++) {
+    // During Shot 1 (0..0.78 s): Summer's gate is open and in EVERY step the knight is in the opening or stepping out in front of it
+    let prevZ = 828.0;
+    for (let n = 0; n < 47; n++) {
       garden.stepEntrance(emptyInput(), 1 / 60);
       garden.entrance.applyCamera(cam, p.sim.physics, p.level.bounds);
+      expect(garden.doorState(2), `step ${n}: summer gate open in shot 1`).toBe(true);
+      const pos = p.enemy(knightId)!.pos;
+      expect(Math.abs(pos.x - 54), `step ${n}: centered in opening`).toBeLessThan(0.2);
+      expect(pos.z, `step ${n}: in opening or stepping out`).toBeGreaterThanOrEqual(828.1 - 1e-6);
+      expect(pos.z, `step ${n}: advances toward camera`).toBeGreaterThanOrEqual(prevZ - 1e-6);
+      prevZ = pos.z;
     }
-    const kShot1 = p.enemy(knightId)!.pos;
-    expect(Math.hypot(kShot1.x - foot.x, kShot1.z - foot.z), 'knight waits at foot during shot 1').toBeLessThan(0.15);
-    // During Shot 2 (0.8..2.5 s) + return (2.5..3.0 s): knight starts moving and entrance ends looking at tower
+    expect(prevZ, 'stepped out past leaves (z = 828.9)').toBeGreaterThan(829.8);
+    // Cut to Shot 2 (0.8 s): knight is at the tower's foot and begins climbing
+    garden.stepEntrance(emptyInput(), 1 / 60);
+    garden.stepEntrance(emptyInput(), 1 / 60);
+    const kCut = p.enemy(knightId)!.pos;
+    expect(Math.hypot(kCut.x - foot.x, kCut.z - foot.z), 'knight cuts to tower foot at shot 2').toBeLessThan(1.0);
+    // Finish Shot 2 + return (2.5..3.0 s): camera ends facing tower, and Summer's gate closes behind him
     for (let n = 0; n < 150 && garden.entrance.active; n++) {
       garden.stepEntrance(emptyInput(), 1 / 60);
       garden.entrance.applyCamera(cam, p.sim.physics, p.level.bounds);
@@ -438,6 +449,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     const lastLook = spec.shots![1].lookAt[spec.shots![1].lookAt.length - 1];
     const wantYaw = Math.atan2(lastLook.x - 31, lastLook.z - 861);
     expect(cam.yaw, 'camera faces tower at end').toBeCloseTo(wantYaw, 4);
+    p.until(() => garden.doorState(2) === false, 4, 'summer gate closes behind him');
   }, T);
 
   it('niche shutter in entrance: falls during the leap (~0.60 s once clear), is shut before control returns, never touches the Berserker, and shuts at once on skip', () => {

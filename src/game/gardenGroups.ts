@@ -141,7 +141,7 @@ export interface GardenGroupsBattle extends GardenBattle {
 /** One on his way to his post, over `path`; the last leg is an arc where `leaps`. `wait`: s before he sets out, `secs`: how long he takes, `t`: s since he was called, `len`: m of it. */
 interface Lead { man: Actor; path: Vec3[]; leaps: boolean; len: number; wait: number; secs: number; t: number; hp: number }
 /** The entrance under way. `wait`: s until his door is open, `secs`: how long his own part takes, `t`: how much of it has run. */
-interface Shown { act: Season; keeper: Member; wait: number; secs: number; t: number }
+interface Shown { act: Season; keeper: Member; wait: number; secs: number; t: number; doorStep?: { from: Vec3; to: Vec3; yaw: number; climbFrom: Vec3; total: number; t: number } }
 /** A white on its way down a wall; `t`: for how many s. */
 interface Drop { man: Actor; from: Vec3; to: Vec3; t: number }
 /** A door that says somebody is about to come out of it. */
@@ -732,8 +732,19 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     hooks: {
       onStep: (spec, progress, dt) => {
         if (!shown) return; // (the Shogun's opening scene plays on this one too)
-        if (shown.wait > 1e-9) shown.wait -= dt;
-        else if (shown.t < shown.secs - 1e-9) {
+        if (shown.wait > 1e-9) {
+          shown.wait -= dt;
+          const ds = shown.doorStep;
+          if (ds) {
+            ds.t = Math.min(ds.total, ds.t + dt);
+            put(shown.keeper, lerp3(ds.from, ds.to, ds.total > 1e-6 ? ds.t / ds.total : 1));
+            if (shown.wait <= 1e-9) {
+              put(shown.keeper, ds.climbFrom);
+              opts.placed?.(shown.keeper.id);
+              shown.doorStep = undefined;
+            }
+          }
+        } else if (shown.t < shown.secs - 1e-9) {
           // (only as long as his own part: after it he would already fight. The clock moves on by next to nothing: he advances his pose only when it has moved since his last step)
           shown.t += dt;
           shown.keeper.update({ ...context(dt), time: sim.time + shown.t * 1e-6 });
@@ -771,19 +782,19 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   /** A season opens: its first keeper comes in, its door opens if he or any of them comes through it, and `called`, whoever the runner lets in with him. */
   function begin(act: Season, called: readonly { ids: readonly number[]; caster?: number }[]): void {
     const { id, from, to, yaw } = stage.entrances[act][0], shot = SHOTS[act], keeper = inSim(id) as Member | undefined;
-    if (keeper && inDoorway(act, from, DOOR_BODY)) openDoor(act);
+    const summerClimb = act === 2 ? GARDEN_PLAN.tower.climb : null;
+    if (keeper && (summerClimb || inDoorway(act, from, DOOR_BODY))) openDoor(act);
     for (const { ids, caster } of called) arrive(act, ids, caster, undefined, true);
     const ctx = context();
     battles.holdEntrance(ctx, groupId); // (after they are in, for it holds whoever is there, and before he enters, for it calls everybody off)
     dropEnemyShots();
     const secs = keeper?.enter?.(ctx, copy3(from), copy3(to)) ?? 0;
     // Summer's two-shot entrance (door opening 0..0.8 s, knight climbing tower 0.8..2.5 s, return 2.5..3.0 s):
-    // he stands at the foot during shot 1 and starts climbing right as shot 2 begins.
-    const summerClimb = act === 2 ? GARDEN_PLAN.tower.climb : null;
+    // during shot 1 he stands 0.8 m behind the sliding leaves at (54, 828.1) and steps out toward the camera; at the cut to shot 2 he starts climbing from `from`.
     const up = summerClimb ? palaceLift(sim.level) : 0;
     const lifted = ([x, y, z]: readonly [number, number, number]): Vec3 => ({ x, y: y + up, z });
     const shots = summerClimb?.shots.map((s) => ({ until: s.until, camPos: s.camPos.map(lifted), lookAt: s.lookAt.map(lifted) }));
-    // (the Samurai waits for shot 2 to begin; who comes through a door waits until it is open; the Berserker leaps from over his, the Sorceress floats from her balcony)
+    // (the Samurai steps out of the door during shot 1 and starts climbing at shot 2; who comes through a door waits until it is open; the Berserker leaps from over his, the Sorceress floats from her balcony)
     const wait = shots ? shots[0].until : inDoorway(act, from, DOOR_BODY) ? openingLeft[act] : 0;
     const duration = summerClimb ? summerClimb.seconds : Math.max(SHOT_S, wait + secs);
     if (!keeper || !(secs > 0)) {
@@ -792,9 +803,17 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       fightOpens(act);
       return;
     }
+    let doorStep: Shown['doorStep'];
+    if (summerClimb && shots) {
+      const door = stage.doors[2];
+      const doorFrom: Vec3 = { x: door.inside.x, y: door.inside.y, z: 828.1 };
+      const doorTo: Vec3 = { x: door.inside.x, y: door.inside.y, z: 830.3 };
+      put(keeper, doorFrom);
+      doorStep = { from: doorFrom, to: doorTo, yaw: door.yaw, climbFrom: copy3(from), total: wait, t: 0 };
+    }
     opts.placed?.(id);
     for (const l of leads.values()) l.secs = Math.min(l.secs, Math.max(0.5, duration - l.wait - 0.1)); // (within the shot, if they can)
-    shown = { act, keeper, wait, secs, t: 0 };
+    shown = { act, keeper, wait, secs, t: 0, doorStep };
     const spec: BossEntranceSpec = {
       id: shot.id,
       keeperId: id,
@@ -919,6 +938,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         const { pos, leaping } = wayAt(c, u), next = wayAt(c, Math.min(1, u + 0.02)).pos;
         Object.assign(v, { anim: leaping ? 'jump' : c.len / c.secs > RUNS_FROM ? 'run' : 'walk', animTime: c.t - c.wait, animProgress: 0, grounded: !leaping, yaw: yawOf({ x: next.x - pos.x, y: 0, z: next.z - pos.z }) });
       }
+      const ds = shown?.doorStep;
+      if (ds && v.id === shown!.keeper.id) Object.assign(v, { anim: 'walk', animTime: ds.t, animProgress: 0, grounded: true, yaw: ds.yaw });
       const d = drops.get(v.id);
       if (d && d.man.hp() > 0) Object.assign(v, { anim: 'fall', animTime: d.t, animProgress: 0, grounded: false });
     },
