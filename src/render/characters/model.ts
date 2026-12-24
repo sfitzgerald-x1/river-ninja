@@ -447,7 +447,7 @@ function armor(b: Brush) {
   kabuto(b);
 }
 
-function sword(b: Brush, boss: boolean, spirit = false, temple = false, player = false) {
+function sword(b: Brush, boss: boolean, spirit = false, temple = false) {
   // Leave the Ronin's hilt and tsuba visible when the edge is in the saya.
   b.joint = spirit ? 'arrow' : 'sword';
   const k = boss ? masterSwordScale : 1;
@@ -480,7 +480,7 @@ function sword(b: Brush, boss: boolean, spirit = false, temple = false, player =
     const u = i / 9,
       w = i === 9 ? 0.001 : katanaWidth(u) * k;
     const z = k * (0.154 + u * 0.905),
-      y = boss ? 0 : k * (player ? 0.096 * u * u + (i === 9 ? 0.026 : 0) : katanaBow(u));
+      y = boss ? 0 : k * katanaBow(u);
     flat.push([0, y, z, w, 0.017 * k]);
     edge.push([0, y + w * 0.84, z, w * 0.22, 0.009 * k]);
   }
@@ -945,7 +945,7 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
     }
   }
   if (variant === 'archer') archer(b);
-  else sword(b, boss, false, temple, kind === 'player');
+  else sword(b, boss, false, temple);
   if (variant === 'shogun') {
     if (armoured) {
       // Lacquered saya. The existing sash socket is unused by the master;

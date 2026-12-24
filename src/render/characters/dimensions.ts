@@ -6,7 +6,6 @@ export const katanaPointY = katanaBow(1);
 export const katanaPointZ = 1.059;
 // Rotate the hilt, not the steel at the guard, for a stroke aimed by its point.
 export const katanaPitch = 2 * Math.atan2(katanaPointY, katanaPointZ);
-export const bladeY = (v: CharacterView) => v.kind === 'player' ? 0.122 : katanaPointY;
 export const katanaWidth = (u: number) => 0.043 - 0.012 * u;
 
 // The run master shares a kind with the 2.9 m valley boss, not his body.
