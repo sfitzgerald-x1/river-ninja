@@ -400,7 +400,7 @@ test('the real closing shell names optional omissions but never accepts a cancel
   const run = (extra) => spawnSync('bash', ['-e', '-c', check], { encoding: 'utf8', env: {
     ...process.env, GITHUB_STEP_SUMMARY: summary, EVENT: 'pull_request', BUILD: 'success', FAST: 'success',
     SLOW: 'skipped', SENTINEL: 'skipped', PLAN: '[]', SENTINELS: '[]', APPROVED: 'false', OPTIONAL: JSON.stringify([proof]),
-    PIN: 'success', PR_HEAD: head, PR_MAIN: main, PR_MERGE: merge, ...extra,
+    EDITION_PLAN: '[]', EDITION: 'skipped', PIN: 'success', PR_HEAD: head, PR_MAIN: main, PR_MERGE: merge, ...extra,
   } });
   const empty = run({});
   assert.equal(empty.status, 0, empty.stderr);

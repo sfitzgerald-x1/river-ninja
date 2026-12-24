@@ -92,7 +92,7 @@ const TABLE: Record<string, Row> = {
   'phantom/phantom.ts::constructor': { n: 1, cats: ["constructor"] },
   'phantom/phantom.ts::huntArrivalExists': { n: 1, cats: ["not-a-body"], why: "a stand-in player in a probe's own simulation; nobody in play is moved" },
   'phantom/phantom.ts::huntDraw': { n: 2, cats: ["not-a-body"], why: "a drawing only, while phased; it turns solid through materialize (huntcap.test.ts › a drawn shadow that answers turns solid where a body fits)" },
-  'phantom/phantom.ts::integrate': { n: 16, cats: ["physics-copy", "restore", "clears-grounded"] },
+  'phantom/phantom.ts::integrate': { n: 17, cats: ["physics-copy", "restore", "clears-grounded"] }, // barredStep rejects a separation shove across the stretched leash: restore the full pre-shove XYZ, not a new landing; moveAndCollide checks walls and footing this same tick.
   'phantom/phantom.ts::leapStep': { n: 2, cats: ["gate-B", "arc-step"], why: "capArrive.test.ts › the phantom's leap (landingPoseFree at the landing)" },
   'phantom/phantom.ts::materialize': { n: 2, cats: ["gate-B", "clears-grounded"], why: "capSites.test.ts › appear standable (findRestSpot → spotOk, same tick); capArrive2.test.ts › GROUP › phantom" },
   'phantom/phantom.ts::receiveHit': { n: 4, cats: ["clears-grounded"] },

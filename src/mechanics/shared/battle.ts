@@ -98,6 +98,9 @@ function allGround(b: Battle): readonly Box3[] | undefined {
   const more = actGrounds(b);
   return more.length ? [...(everGround(b) ?? []), ...more] : everGround(b);
 }
+/** Every ground this battle can ever have: its own, its parts that count while somebody lives, every act's, and for a battle of
+ *  companies all of theirs. For whoever must keep OUT of a battle (a guard on a stretched leash): not where its members may stand. */
+export const possibleGround = (b: Battle): readonly Box3[] | undefined => allGround(wholeOf(b));
 /** Its ground and every act's, each box `strip` m wider on every side; empty: it has no strip. */
 function stripOf(b: Battle): Box3[] {
   const { strip: s = 0 } = b as GardenBattleV2;
