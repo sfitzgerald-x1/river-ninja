@@ -1,3 +1,4 @@
+import { armourSockets, quadrant } from './waistPanels';
 import type { Brush, Ring } from './model';
 import { masterPointZ, masterSwordScale } from './dimensions';
 
@@ -177,24 +178,35 @@ function kabuto(b: Brush) {
 
 function skirt(b: Brush) {
   b.joint = 'hips';
-  b.plate(black, 0, -0.72, 0, 1.111, 0.807, 0.807, 0.72);
+  // Keep the lining inside the belt so it cannot bridge the moving seams.
+  b.plate(black, 0, -0.115, 0, 0.92, 0.202, 0.71, 0.87);
   // Eight independent fans of sliding lames. Shorten the two side
   // panels to expose the knee as it passes the supporting leg.
   for (let j = 0; j < 8; j++) {
     const a = (j * PI) / 4;
     const count = j % 4 === 0 ? 4 : 3;
-    for (let i = 0; i < count; i++)
-      b.lame(i === count - 1 ? laced : iron, 8, (u, v, lip) => {
-        const f = (i + 1 - 1.19 * v) / count,
-          t = a + (u - 0.5) * 0.756,
-          r = 1 + 0.057 * (1 - v) - lip;
-        return [
-          sin(t) * (0.952 + 0.442 * f) * r,
-          0.04 - f * (1.096 - 0.365 * abs(sin(a))) + 0.068 * (2 * u - 1) ** 2,
-          cos(t) * (0.762 + 0.343 * f) * r,
-        ];
-      });
+    // Split axial fans on the middle column, preserving stitch coordinates.
+    const halves = j % 2 ? 1 : 2;
+    for (let h = 0; h < halves; h++) {
+      const mid = a + ((h + .5) / halves - .5) * .756;
+      b.joint = armourSockets[quadrant(sin(mid), cos(mid))];
+      const steps = 8 / halves;
+      const waist = b.vertices + 3 * (steps + 1);
+      for (let i = 0; i < count; i++)
+        b.lame(i === count - 1 ? laced : iron, steps, (u, v, lip) => {
+          const f = (i + 1 - 1.19 * v) / count,
+            t = a + (u - 0.5) * 0.756,
+            r = 1 + 0.057 * (1 - v) - lip;
+          return [
+            sin(t) * (0.952 + 0.442 * f) * r,
+            0.04 - f * (1.096 - 0.365 * abs(sin(a))) + 0.068 * (2 * u - 1) ** 2,
+            cos(t) * (0.762 + 0.343 * f) * r,
+          ];
+        }, h / halves, (h + 1) / halves);
+      b.fasten(waist, steps, .95, .064);
+    }
   }
+  b.joint = 'hips';
   b.plate(ink, 0, -0.104, 0, 1.03, 0.241, 0.799, 0.96, 0.011);
   b.plate(leaf, 0, -0.077, 0, 1.047, 0.038, 0.811, 0.99, 0);
   for (const s of sides) b.oval(gilt, 0, 0.004, s * 0.803, 0.189, 0.132, 0.058, 0.006, 8);
