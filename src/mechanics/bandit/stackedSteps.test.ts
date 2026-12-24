@@ -28,7 +28,7 @@ function flight({ x, z }: Place) {
   return { phys: new PhysicsWorld(flatLevel(solids)), beside: at(x + 4, 0, z + 3.5), foot: at(x - 3, 0, z), deck: at(end + 2, TOP, z), end };
 }
 const planner = (phys: PhysicsWorld, b: Size) => gentlePlanner(phys, b.r, b.h, b.drop, true);
-/** …the same without the look above the floor: the control. */
+/** …the same without the look above the floor: the control. In a world of its own (planners of one shape and world share what they have looked at). */
 const blind = (phys: PhysicsWorld, b: Size): GroundPlanner => Object.assign(planner(phys, b), { openAbove: () => true }) as unknown as GroundPlanner;
 const way = (p: GroundPlanner, from: Vec3, to: Vec3): Vec3[] => {
   const r = p.path(from, to, 1);
@@ -70,7 +70,7 @@ describe('groundPath: a flight of slabs one on the other', () => {
         const S = flight(place), where = `${b.name} ${place.x}/${place.z}`;
         const route = way(planner(S.phys, b), S.beside, S.deck);
         expect(wall(route, place, S.end), where).toEqual([]);
-        const old = way(blind(S.phys, b), S.beside, S.deck), climbs = wall(old, place, S.end).length > 0;
+        const old = way(blind(flight(place).phys, b), S.beside, S.deck), climbs = wall(old, place, S.end).length > 0;
         if (climbs) faults++;
         const [n, o] = [walked(S.phys, route, b), walked(S.phys, old, b)];
         if (n) now++;
@@ -88,17 +88,38 @@ describe('groundPath: a flight of slabs one on the other', () => {
     for (const b of BODIES)
       for (const place of PLACES) {
         const S = flight(place), where = `${b.name} ${place.x}/${place.z}`;
-        for (const [from, to] of [[S.foot, S.deck], [S.deck, S.foot]]) expect(way(planner(S.phys, b), from, to), where).toEqual(way(blind(S.phys, b), from, to));
+        for (const [from, to] of [[S.foot, S.deck], [S.deck, S.foot]]) expect(way(planner(S.phys, b), from, to), where).toEqual(way(blind(flight(place).phys, b), from, to));
         expect(walked(S.phys, way(planner(S.phys, b), S.foot, S.deck), b), where).toBe(true);
       }
   }, 120_000);
 
+  it('looked at once: whoever asks next from the same place finds the answers kept, and the same way; a gate across the flight clears them', () => {
+    const place = { x: 0.5, z: 0.5 }, S = flight(place), b = BODIES[0];
+    const looks = (p: GroundPlanner) => {
+      const q = p as unknown as { climbs: (...a: unknown[]) => boolean }, climbs = q.climbs.bind(p), n = { looks: 0 };
+      q.climbs = (...a) => (n.looks++, climbs(...a));
+      return n;
+    };
+    const one = planner(S.phys, b), first = looks(one), route = way(one, S.foot, S.deck);
+    expect(first.looks).toBeGreaterThan(20);
+    const two = planner(S.phys, b), next = looks(two);
+    expect(way(two, S.foot, S.deck)).toEqual(route);
+    expect(next.looks, 'only from the start itself').toBeLessThanOrEqual(8);
+    S.phys.setDynamicSolids([solid(box3(3, -0.6, place.z - 1.6, 3.2, 6, place.z + 1.6))]);
+    const shut = planner(S.phys, b), again = looks(shut);
+    expect(Array.isArray(shut.path(S.foot, S.deck, 1)), 'the gate shut').toBe(false);
+    expect(again.looks, 'looked at anew').toBeGreaterThan(8);
+    S.phys.setDynamicSolids([]);
+    expect(way(planner(S.phys, b), S.foot, S.deck)).toEqual(route);
+  });
+
   it('a real step on its open side still is one: a block of 0.7 m with a step of 0.35 m before it', () => {
     for (const b of BODIES)
       for (const { x, z } of PLACES) {
-        const phys = new PhysicsWorld(flatLevel([solid(box3(x, -0.5, z - 2.5, x + 5, 0.7, z + 2.5)), solid(box3(x - 0.8, -0.5, z - 2.5, x, 0.35, z + 2.5))]));
+        const world = () => new PhysicsWorld(flatLevel([solid(box3(x, -0.5, z - 2.5, x + 5, 0.7, z + 2.5)), solid(box3(x - 0.8, -0.5, z - 2.5, x, 0.35, z + 2.5))]));
+        const phys = world();
         const from = at(x - 4, 0, z), to = at(x + 2.5, 0.7, z), route = way(planner(phys, b), from, to);
-        expect(route, `${b.name} ${x}/${z}`).toEqual(way(blind(phys, b), from, to));
+        expect(route, `${b.name} ${x}/${z}`).toEqual(way(blind(world(), b), from, to));
         expect(walked(phys, route, b), `${b.name} ${x}/${z}`).toBe(true);
       }
   }, 120_000);

@@ -113,6 +113,8 @@ class Store {
   /** Legs a planner has looked over for a ridge (`barredUp`), by `edge` slot: bit d = looked at, bit d + 8 = one stands there. Apart from
    *  eKnown / eOk, which every planner of the shape shares; sparse, for few legs rise or drop by more than a step. */
   readonly ridges = new Map<number, number>();
+  /** …and those it has looked over for a stair (`climbs`, from the lower of the two floors to the higher): bit d = looked at, bit d + 8 = there is one. */
+  readonly stairs = new Map<number, number>();
   sampled = 0;
   /** Bumped whenever a dynamic solid's state changed (a gate or seal opening or closing): its cells were re-opened. */
   gen = 0;
@@ -177,6 +179,14 @@ const SLOPE = {
   widest: 0.4, // a wider body starts from its feet as before: the Bandit King asks only about his own, and the ways a heavy would gain nobody has walked yet
 };
 /** Neighbour directions (di, dj) and the opposite of each. */
+/** A leg between two cells: from cell `n`, floor `f`, to cell `m`, floor `g`, in direction `d` (`Store.index`; -1: outside). */
+interface Leg {
+  n: number;
+  m: number;
+  f: number;
+  g: number;
+  d: number;
+}
 const DIRS: [number, number][] = [
   [1, 0],
   [-1, 0],
@@ -329,7 +339,11 @@ export class GroundPlanner {
         S.state[n] = 0;
         S.eKnown[n] = 0;
         S.eOk[n] = 0;
-        if (S.ridges.size) for (let e = n; e < S.eKnown.length; e += S.n) S.ridges.delete(e); // (every pair of floors)
+        if (S.ridges.size || S.stairs.size)
+          for (let e = n; e < S.eKnown.length; e += S.n) {
+            S.ridges.delete(e); // (every pair of floors)
+            S.stairs.delete(e);
+          }
         if (this.floors === 1) continue;
         const u = n + S.n;
         if (S.state[u] !== 0 && S.state[u] !== NO_UPPER) S.sampled--;
@@ -616,21 +630,40 @@ export class GroundPlanner {
   }
   private warmAt = 0;
 
-  private step(a: Cell, b: Cell): boolean {
+  private step(a: Cell, b: Cell, leg: Leg | null = null): boolean {
     if (!b.ok) return false;
     const dy = b.y - a.y;
     // (…and DOWN one, whatever he drops at once: two cells catch two or three risers of 0.25 m, 0.75 m between them, and the blue knight, who drops 0.45 m, found every built
     // stair's way up and none down)
-    if (this.gentle && (Math.abs(dy) > GRID.maxRise || -dy > this.maxDrop) && Math.abs(dy) <= GRID.stairRise && (a.top || b.top) && (dy > 0 ? this.climbs(a, b) : this.climbs(b, a))) return true;
+    if (this.gentle && (Math.abs(dy) > GRID.maxRise || -dy > this.maxDrop) && Math.abs(dy) <= GRID.stairRise && (a.top || b.top) && (dy > 0 ? this.stair(a, b, leg) : this.stair(b, a, leg))) return true;
     // a rise onto a SOLID's top is climbed step by step as his feet do it (each riser no taller than his step: a stair or
     // a rubble ramp climbs, a 0.75 m deck's edge is a wall to him — the reviewer's retry loop); a terrain slope rises up
     // to maxRise over a cell
-    if (dy > MOVE.stepHeight && (a.top || b.top) && !this.climbs(a, b)) return false;
+    if (dy > MOVE.stepHeight && (a.top || b.top) && !this.stair(a, b, leg)) return false;
     // (onto and off a place he only has by his real footing: nothing he could not climb again, or it would be a way of no return; and as steep as
     // maxRise over one cell, however long the step: a place may stand aside of its cell's middle, and a diagonal is longer)
     if (a.foot || b.foot) return Math.abs(dy) <= GRID.maxRise * Math.max(1, Math.hypot(b.x - a.x, b.z - a.z) / GRID.cell);
     return dy <= GRID.maxRise && -dy <= this.maxDrop;
   }
+  /** `climbs` from the lower to the higher, kept for a leg between two cells: many ask one after the other from the same place (eight bandits on the garden's walk
+   *  when the player has jumped down to the lawn: up to 12,000 ground queries in one step). `leg` null: from the start's own place, nothing to keep. */
+  private stair(low: Cell, high: Cell, leg: Leg | null): boolean {
+    if (!leg || leg.n < 0) return this.climbs(low, high);
+    const { stairs: kept } = this.store;
+    const slot = this.store.edge(leg.n, leg.f, leg.g);
+    const bits = kept.get(slot) ?? 0;
+    if (bits & (1 << leg.d)) return (bits & (256 << leg.d)) !== 0;
+    const ok = this.climbs(low, high);
+    kept.set(slot, bits | (1 << leg.d) | (ok ? 256 << leg.d : 0));
+    if (leg.m >= 0) {
+      // (the way back is the same stair)
+      const back = this.store.edge(leg.m, leg.g, leg.f);
+      const e = opposite(leg.d);
+      kept.set(back, (kept.get(back) ?? 0) | (1 << e) | (ok ? 256 << e : 0));
+    }
+    return ok;
+  }
+  private readonly leg: Leg = { n: -1, m: -1, f: 0, g: 0, d: 0 };
   /** His feet climb from `a`'s floor to `b`'s along the straight line between them: every 0.25 m the floor within a
    *  step above his feet is found, and the last one is `b`'s (no riser on the way taller than his step). Each of them open
    *  above (`openAbove`): a flight built of slabs one on the other has a "floor" every 0.25 m inside its side wall too. */
@@ -1019,11 +1052,19 @@ export class GroundPlanner {
             const nc = this.paidFloor(ni, nj, nf);
             if (!nc) return suspend(k, f);
             let at = low && (low.foot || nc.foot) ? low : here;
-            if (!this.step(at, nc)) {
+            const d = dirOf(di, dj);
+            const leg = k === start ? null : this.leg;
+            if (leg) {
+              leg.n = this.store.index(i, j);
+              leg.m = this.store.index(ni, nj);
+              leg.f = fl;
+              leg.g = nf;
+              leg.d = d;
+            }
+            if (!this.step(at, nc, leg)) {
               if (!slope || !this.step(slope, nc)) continue;
               at = slope;
             }
-            const d = dirOf(di, dj);
             // an excluded leg is refused on EVERY edge, the start's first move included (apart from the geometry cache)
             if (this.isExcluded(i, j, d)) continue;
             if (!this.edgeKnown(k === start ? null : i, j, d, fl, nf) && !this.spend(GRID.edgeWork)) return suspend(k, f);
