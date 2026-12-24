@@ -12,8 +12,14 @@
 //
 // THE STAIR IS OF ROUND STEPS (solids are upright boxes and cylinders only): discs as wide as the stair, each a little higher and further on.
 //
+// THE FIFTH FLIGHT HAS FALLEN (`broken`, between the lookouts 4 and 5): not one whole step is left between the two landings, over 10 m along the
+// stair's line. Missing steps alone do not stop him (a sprinting double jump carries further than that, and up to the next floor), so the shell
+// of the round turret the flight wound through still stands in the middle of the gap: sheer, and round, so no wall run, no kick and no climb takes
+// hold of it. The way on is outside, by edges (`watchV2BrokenClimb`): two footholds beside lookout 4, the turret's open top, the ledge under the
+// gallery's rim, and down to lookout 5.
+//
 // EACH LOOKOUT HAS A ROOF on two slim posts, 3.5 m over its floor: open to shoot from between the cover and the roof. The stair has posts along its
-// outer edge and corbels under it. (No handrail between the posts: an upright box along a curve would stand in the stair, and the ids are used up.)
+// outer edge and corbels under it. (No handrail between the posts: an upright box along a curve would stand in the stair, and the ids are short.)
 //
 // THE WATER: a sluice of rock and timber before the falls, a flume from it to the top of the wheel (`WATCH_V2_WHEEL`, which the renderer turns: only
 // its axle and its frame are solid). None of it is climbed; the sluice's tops shed him.
@@ -48,6 +54,8 @@ export const WATCH_V2_TAGS = {
   frame: 'watch-wheel-frame',
   flume: 'watch-flume',
   sluice: 'watch-sluice',
+  turret: 'watch-turret',
+  broken: 'watch-broken',
 } as const;
 
 /** m: the most one hold of an outside climb stands above the last. A plain jump grabs an edge up to 4.35 m (MOTOR_REACH.jump.ledgeGrab) */
@@ -98,6 +106,20 @@ export const WATCH_V2 = {
   /** the stair's outer posts (`n` a flight, their middles `at` m out from the steps' middles) and the corbels under it (`n` a flight) */
   rail: { n: 5, at: 1.42, side: 0.16, height: 0.95, under: 0.3 },
   corbel: { n: 3, at: 0.3, side: 0.7, deep: 0.4 },
+  /** the fallen flight (`flight`: its number from 0). `u` out from the axis and `v` along the stair's way are lookout 4's.
+   *  `stub`: how far the two broken treads stand out from the landings' ends.
+   *  `turret`: its middle and radius (it reaches into the shaft: no way through behind it). Its top is over the highest plain edge he can take from
+   *  lookout 4's floor (75.2) or from its cover (76.1), and under the beams of the gallery (76.75).
+   *  `holds`: the two footholds; the second one is let into the turret */
+  broken: {
+    flight: 4,
+    stub: 0.3,
+    turret: { u: 7.07, v: 8.43, r: 3.6, foot: 67.6, top: 76.4 },
+    holds: [
+      { u0: 6.75, u1: 10.4, v0: 2.3, v1: 4.2, top: 71.1 },
+      { u0: 8.4, u1: 10.9, v0: 4.2, v1: 6.2, top: 73.75 },
+    ],
+  },
   gallery: { r: 10, y: 77.6, thick: 0.45 },
   /** posts of the rim, `side` square, their middles on `r`; none within `gap` m of the middle of the way in from the stair.
    *  `flat`: up to here from a side's middle the rim is as good as straight, one long piece */
@@ -159,7 +181,8 @@ const sideBox = (k: number, u0: number, u1: number, v0: number, v1: number, y0: 
 };
 const drumAt = (y: number): number => (W.drums.find((d) => y < d.top - 0.1) ?? W.drums[W.drums.length - 1]).r;
 
-/** The stair's flights: flight `k` ends on landing `k + 1`. `steps`: the discs' middles, `y` their tops. `line`: the middle line, for a walker */
+/** The stair's flights, the fallen one (`WATCH_V2.broken.flight`) as it once stood: flight `k` ends on landing `k + 1`.
+ *  `steps`: the discs' middles, `y` their tops. `line`: the middle line, for a walker */
 export function watchV2Flights(): { steps: Vec3[]; line: Vec3[] }[] {
   const { stair: S, landing: L } = W;
   return W.landings.map((to, k) => {
@@ -251,6 +274,28 @@ export function watchV2Climbs(): { side: number; holds: WatchHold[] }[] {
   });
 }
 
+/** m along the stair's middle line between the two broken treads, with nothing to stand on */
+export function watchV2Gap(): number {
+  const { broken: X, landing: L, stair: S } = W, r = drumAt(W.landings[X.flight - 1].y) + S.off;
+  return r * (Math.PI / 2 - 2 * Math.asin((L.half + X.stub) / r));
+}
+
+/** The way round the fallen flight, hold by hold from lookout 4's floor to lookout 5's. The last two go down: a jump from the turret's top over to
+ *  the ledge under the gallery's rim (the west climb's: there he may also go on up to the gallery), and from its inner side to the floor. */
+export function watchV2BrokenClimb(): WatchHold[] {
+  const { broken: { flight: k, turret: Q, holds: [a, b] }, band: D, rim: M } = W;
+  const box = (h: { u0: number; u1: number; v0: number; v1: number; top: number }): WatchPiece =>
+    ({ box: sideBox(k, h.u0, h.u1, h.v0, h.v1, h.top - D.thick, h.top), material: 'stone', tag: T.ledge, climbable: true });
+  const v = (M.v0 + M.v1) / 2;
+  return [
+    { top: a.top, from: spot(k, 9.5, 1.5), on: spot(k, 9.7, 3.1), pieces: [box(a)] },
+    { top: b.top, from: spot(k, 9.9, 3.7), on: spot(k, 10.1, 5), pieces: [box(b)] },
+    { top: Q.top, from: spot(k, 10.3, 5.4), on: spot(k, 9.15, 6.5), pieces: [] },
+    { top: M.y, from: spot(k, 4.45, 10.55), on: spot(k + 1, 10.55, v), pieces: [] },
+    { top: W.landings[k].y, walk: true, from: spot(k + 1, 10.55, v), on: spot(k + 1, 10, 0), pieces: [] },
+  ];
+}
+
 /** Its pieces in the order of their ids, on no particular level: all its heights are its own */
 export function watchV2Pieces(): WatchPiece[] {
   const out: WatchPiece[] = [];
@@ -270,6 +315,7 @@ export function watchV2Pieces(): WatchPiece[] {
 
   const { stair: S, landing: L, bay: B } = W;
   watchV2Flights().forEach(({ steps }, k) => {
+    if (k === W.broken.flight) return;
     steps.forEach((p, j) => {
       // (the first flight is closed down to the ground: the room under it would only catch somebody. Its step 0 would be the meadow itself)
       if (k || j) add(round(p.x, p.z, S.disc, k ? p.y - S.thick : W.foot, p.y), 'stone', T.stair, 'cylinder', k > 0);
@@ -325,8 +371,23 @@ export function watchV2Pieces(): WatchPiece[] {
     if (r > 5) footing(r, top, 'roof');
   });
   for (const { holds } of watchV2Climbs()) for (const h of holds) out.push(...h.pieces);
-  out.push(...lookoutRoofs(), ...stairRail(), ...waterworks());
+  out.push(...brokenFlight(), ...lookoutRoofs(), ...stairRail(), ...waterworks());
   return out;
+}
+
+/** What is left of the fallen flight: a jagged tread at either end, the end of a beam hanging under the upper one, the turret's shell; and the
+ *  footholds of the way round it */
+function brokenFlight(): WatchPiece[] {
+  const { broken: { flight: k, stub, turret: Q }, landing: L, stair: S } = W;
+  const y0 = W.landings[k - 1].y, y1 = W.landings[k].y, h = L.half, c = spot(k, Q.u, Q.v);
+  const left = (box: Box3, material: Solid['material']): WatchPiece => ({ box, material, tag: T.broken, climbable: false });
+  return [
+    left(sideBox(k, 8.2, 10.1, h, h + stub, y0 - S.thick, y0), 'stone'),
+    left(sideBox(k + 1, 8, 9.3, -h - stub, -h, y1 - S.thick, y1), 'stone'),
+    left(sideBox(k + 1, 9.6, 9.9, -h - stub, -h, y1 - 1.6, y1 - L.thick), 'wood'),
+    { box: round(c.x, c.z, Q.r, Q.foot, Q.top), material: 'stone', tag: T.turret, climbable: false, shape: 'cylinder' },
+    ...watchV2BrokenClimb().flatMap((q) => q.pieces),
+  ];
 }
 
 /** The lookouts' roofs, their posts and the struts under the brackets */
@@ -348,7 +409,8 @@ function lookoutRoofs(): WatchPiece[] {
   });
 }
 
-/** The posts along the stair's outer edge and the corbels that carry it (none under the first flight, which is closed down to the ground) */
+/** The posts along the stair's outer edge and the corbels that carry it (none under the first flight, which is closed down to the ground,
+ *  and neither at the fallen one) */
 function stairRail(): WatchPiece[] {
   const { rail: Q, corbel: C, stair: S } = W;
   const block = (p: Vec3, r: number, side: number, y0: number, y1: number, tag: string): WatchPiece => {
@@ -356,6 +418,7 @@ function stairRail(): WatchPiece[] {
     return { box: box3(r3(x - side / 2), r3(y0), r3(z - side / 2), r3(x + side / 2), r3(y1), r3(z + side / 2)), material: 'wood', tag, climbable: false };
   };
   return watchV2Flights().flatMap(({ steps }, k) => {
+    if (k === W.broken.flight) return [];
     const some = (n: number): Vec3[] => Array.from({ length: n }, (_, j) => steps[Math.floor(((j + 0.5) * steps.length) / n)]);
     const posts = some(Q.n).map((p) => block(p, Math.hypot(p.x - W.x, p.z - W.z) + Q.at, Q.side, k ? p.y - S.thick - Q.under : W.foot, p.y + Q.height, T.rail));
     const corbels = k ? some(C.n).map((p) => block(p, drumAt(p.y - S.thick - C.deep) + C.at, C.side, p.y - S.thick - C.deep, p.y - S.thick, T.bracket)) : [];
