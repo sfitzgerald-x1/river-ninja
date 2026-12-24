@@ -186,10 +186,10 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.pagoda) underpinPagoda(level); // (last, so no built id moves)
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing) partitionStair(level);
     // (a stage that moves walls at the very end has these placed after it; nothing built in between reads a gate, an enemy, a shrine or a path)
+    // (the temple's court stands on all of these: without one of them it is not built)
     const court = TEMPLE_COURT_ON.on && PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.forecourt && PALACE_STAGES.torii && PALACE_STAGES.pagoda && PALACE_STAGES.copings;
     // (the garden takes the rooms his way led through with the hall in its old place: it brings the hall's move along)
     const hallFirst = (HALL_FIRST_ON.on || court) && PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.copings;
-    // (the temple's court stands on all of these: without one of them it is not built)
     const placeLast = hallFirst || court;
     if (!placeLast) placeOnWalls(level, parts.legs);
     if (PALACE_STAGES.westWing && PALACE_STAGES.forecourt && PALACE_STAGES.torii) breakTorii(level);
