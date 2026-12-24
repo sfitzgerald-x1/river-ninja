@@ -299,6 +299,9 @@ function manoeuvringIn(ctx: SimContext): NinjaActor[] {
   return c.list;
 }
 
+/** Health of a red who is one of many (EnemySpawn.fodder, not in the contract yet): at most so much. */
+export const FODDER_HP = 20;
+
 /** GUARD BOX helpers: XZ only, edges inside. */
 const insideBox = (p: Vec3, b: Box3): boolean => p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
 const clampToBox = (p: Vec3, b: Box3): Vec3 => ({ x: clamp(p.x, b.min.x, b.max.x), y: p.y, z: clamp(p.z, b.min.z, b.max.z) });
@@ -590,6 +593,8 @@ export class NinjaActor implements EnemyActor {
   ) {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
+    // (a red has never read `debugHp`, the bosses' own; where one is set it is a test's, and his health is left alone)
+    if ((spawn as EnemySpawn & { fodder?: boolean }).fodder && spawn.debugHp === undefined) this.health.hp = this.health.max = Math.min(this.health.max, FODDER_HP);
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.spawnPos = { ...spawn.pos };
