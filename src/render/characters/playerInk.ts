@@ -24,15 +24,20 @@ function hood(b: Brush) {
     [.484, -.022, .127, .091, 0],
     [.5, -.022, .002, .001, 0],
   ];
+  // Carry a single crease from the crown down to the bridge. Return it
+  // under the lip too, so the black lining never fills in the point.
+  const brow = [0, 0, 0, 0, 0, 0, .12, .46, 1, .92, .51, .17, 0, 0];
   b.playerRows(cloth, 32, rows.length, .009, (a, i) => {
     const [z, y, w, h, rake] = rows[i];
     const up = -cos(a), across = sin(a);
     const pull = max(0, 1 - i / 8);
     const fold = pull * w * (.064 * sin(3 * a + i * .38) + .035 * sin(5 * a));
+    const peak = brow[i] * max(0, up) * (1 - Math.abs(across)) ** 1.15;
+    const sweep = max(0, up) ** 2 * pull;
     return [
-      across * (w + fold) - .052 * pull * pull,
-      y + up * (h + fold) + .034 * across * w * pull,
-      z + rake * up,
+      across * (w + fold) - .052 * pull * pull - .25 * sweep * w,
+      y + up * (h + fold) + .13 * across * w * sweep - (.258 + .075 * across) * peak,
+      z + rake * up + .092 * peak,
     ];
   });
 
@@ -43,7 +48,7 @@ function hood(b: Brush) {
     for (let j = 0; j <= 7; j++) {
       const t = j / 7, taper = (1 - t) ** 1.4;
       flick.push([
-        side * (.047 + .018 * t) - .083 * t,
+        side * (.047 + .018 * t) - .23 * t,
         .344 + .137 * sin(Math.PI * t) - (.204 - .049 * side) * t,
         -.081 - (.766 + .07 * side) * t,
         .16 * taper + .001, .087 * taper + .001,

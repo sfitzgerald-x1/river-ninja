@@ -527,10 +527,16 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
                   float pull=1.-smoothstep(.23,.54,along-1.8*fray);
                   ink+=pull*(.08+.33*broken)*(.69*crown+.85*rake+.59*scuff);
                   float rear=smoothstep(.25,.67,along)*(1.-smoothstep(.73,.98,along));
-                  ink+=rear*(.05+.42*broken)*(1.-smoothstep(.023,.18,abs(crossGrain-.6)-fray));
-                  float lip=1.-smoothstep(.008,.092+.19*dry,fromLip);
-                  float scrape=1.-smoothstep(.06,.83,fromLip-.68*fray);
-                  ink+=(1.-smoothstep(.51,.94,turn))*(lip*(.33+.52*dry)+scrape*.26*dry);
+                  // Sweep the rear wash off-centre with the lean of the
+                  // crown, leaving the opposite side in heavier black.
+                  float arc=crossGrain+.27*(st.x-.5)*along;
+                  ink+=rear*(.05+.44*broken)*(1.-smoothstep(.023,.18,abs(arc-.6)-fray));
+                  // A loaded stroke over the brow thins out at each
+                  // temple. Break the bright edge rather than piping it.
+                  float weight=1.-smoothstep(.04,.49,turn+.08*sin(12.*st.x)-fray);
+                  float lip=1.-smoothstep(.008,.038+weight*(.13+.24*dry),fromLip);
+                  float scrape=1.-smoothstep(.06,.24+.68*weight,fromLip-.68*fray);
+                  ink+=(.12+.88*weight)*(lip*(.24+.51*dry)+scrape*.29*dry);
                 }
                 ink+=(1.-smoothstep(.05,.38,grazing))*(.062+.42*broken);
                 finishInk(vec3(.994,.978,1.)*ink);

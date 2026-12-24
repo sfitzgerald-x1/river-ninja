@@ -49,6 +49,28 @@ it('keeps two separate tapered jacket tails on the hips in the updraft path', ()
   g.dispose();
 });
 
+it('pulls the hood edge forward and down between the eyes, clear of both blades', () => {
+  const g = model('player');
+  const { position, swatch, uv } = g.attributes;
+  const edge: T.Vector3[] = [];
+  for (let i = 0; i < position.count; i++) {
+    if (swatch.getX(i) !== joints.indexOf('hood') || swatch.getY(i) !== 0) continue;
+    if (Math.abs(uv.getY(i) * 13 - 8) < .001) edge.push(new T.Vector3().fromBufferAttribute(position, i));
+  }
+  const tip = edge.reduce((a, b) => a.z > b.z ? a : b);
+  expect(Math.abs(tip.x)).toBeLessThan(.025);
+  expect(tip.y).toBeGreaterThan(0);
+  for (const side of [-1, 1]) {
+    const arc = edge.filter(p => side * p.x > .2 && side * p.x < .33 && p.y > 0);
+    expect(arc.length).toBeGreaterThan(0);
+    for (const p of arc) {
+      expect(p.y - tip.y).toBeGreaterThan(.08);
+      expect(tip.z - p.z).toBeGreaterThan(.045);
+    }
+  }
+  g.dispose();
+});
+
 it('shows two separated ivory blades from the front and only the near blade in profile', () => {
   const g = model('player');
   const { position, swatch, uv } = g.attributes;
