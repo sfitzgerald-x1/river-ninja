@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { Decor, Level } from '../../core/contract';
+import type { CharacterView, Decor, Level } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { riverSample } from '../../core/physics';
@@ -79,13 +79,30 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
   const ground = new Heightfield(level.terrain);
   const overDeck = bridgeWindGap(level);
   const clusters = gateLeaves(level, ground, overDeck);
-  let den:ReturnType<typeof denRain>|undefined;
+  let den:ReturnType<typeof denRain>|undefined, cherry:typeof den;
   for (const { kind, pos, scale, seed, tag } of canopy(level.decor)) {
     // VFX owns snowfall. Summer hardwoods keep their leaves.
     if ((kind==='maple' && tag?.split(' ').includes('summer')) || snowAt(level,pos.y)>0) continue;
     if(kind==='maple' && tag==='den-maple') {
       den=denRain(level,ground,pos,seed);
       clusters.unshift(den);
+      continue;
+    }
+    if(kind==='blossom' && tag==='campfire-cherry') {
+      // One fixed disc across the crown. The floor is a separate print,
+      // so every slot carries a moving petal. Flag -1 distinguishes it
+      // from the original glade, paving and den in the shared shader.
+      const r=new Rng(seed), m=new T.Matrix4(), buf=new Float32Array(1920*16);
+      for(let i=0;i<buf.length;i+=16) {
+        const a=r.next()*2*Math.PI, radius=scale*4.2*Math.sqrt(r.next());
+        const x=pos.x+radius*Math.cos(a),z=pos.z+radius*Math.sin(a);
+        m.set(r.range(.048,.113),r.next(),r.range(.62,1),x,
+          scale*r.range(3.7,6.1),0,1,ground.height(x,z)+.018,
+          0,r.range(.059,.11),0,z,
+          1,1,-1,1);
+        m.toArray(buf,i);
+      }
+      cherry={pos,buf};
       continue;
     }
     const sakura=kind==='blossom' && scale>=1.65;
@@ -135,6 +152,11 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
   // both halves of the buffer before any trail petals get a slot.
   const drifts=cherryDrifts(level,ground);
   if(drifts.length) clusters.unshift(...drifts);
+  // The entry camera is already in the second distance band. A whole
+  // great-tree spray cannot fit after the nearby small trees have drawn.
+  if(cherry) clusters.unshift(cherry);
+  // Both active opponents can tell at once, even with a stationary camera.
+  const tells=cherry ? [new T.Vector3(),new T.Vector3()] : [];
   const blade = new T.BufferGeometry();
   const points = [0,.14,0], triangles = [];
   const radii = [1,.45,.94,.46,.84,.37,.52,.15,.62,.14,.59,.35,.86,.49,.86,.41];
@@ -149,10 +171,14 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
   // Include the slowest great-tree showers (.044 cycles/s, 22.73 s aloft).
   const seconds = 23, before = new Float32Array(2 * (seconds + 1));
   const material = new T.ShaderMaterial({
-    defines: den ? { DEN_MAPLE:1 } : {},
-    side: T.DoubleSide, uniforms: { time: { value: 0 }, before: { value: before }, gust:{value:new T.Vector2()} },
+    defines: { ...(den && {DEN_MAPLE:1}), ...(cherry && {CHERRY_FALL:1}) },
+    side: T.DoubleSide, uniforms: { tells:{value:tells}, tellCount:{value:0}, time: { value: 0 }, before: { value: before }, gust:{value:new T.Vector2()} },
     vertexShader: `uniform float time; varying vec3 hue;
       uniform vec2 before[${seconds+1}];
+      #ifdef CHERRY_FALL
+        uniform vec3 tells[2];
+        uniform int tellCount;
+      #endif
       #ifdef DEN_MAPLE
         uniform vec2 gust;
       #endif
@@ -178,6 +204,15 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
           vec2 travel=mix(before[k],before[k+1],left-float(k));
           travel*=.72+.28*seed;
           float reach=mix(${leafReach},${campReach},instanceMatrix[1].w);
+          #ifdef CHERRY_FALL
+            if(instanceMatrix[2].w<0.) {
+              // Start at the branch, catch the breeze, and taper away
+              // before reaching the fighters' shoulders.
+              reach=2.6;
+              travel*=smoothstep(0.,.48,t);
+              q*=smoothstep(1.95,3.5+seed,height*(1.-t));
+            }
+          #endif
           p.xz+=travel*reach*inversesqrt(reach*reach+dot(travel,travel));
           #ifdef DEN_MAPLE
             if(instanceMatrix[2].w>1.5) {
@@ -186,6 +221,16 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
               p.xz+=gust*t*(1.-t)*(9.+3.*sin(wave));
               p.y+=.52*length(gust)*sin(wave)*sin(t*3.14159);
               q*=smoothstep(1.85,3.3,distance(cameraPosition,p));
+            }
+          #endif
+          #ifdef CHERRY_FALL
+            if(instanceMatrix[2].w<0.) q*=smoothstep(2.4,4.5,distance(cameraPosition,p));
+            // Test the ray after wind displacement, not the landing site.
+            // Protect the head, both hands and the mark over each attacker.
+            for(int i=0;i<tellCount;i++) {
+              vec3 ray=normalize(p-cameraPosition), target=tells[i]-cameraPosition;
+              float gap=length(target-ray*max(0.,dot(ray,target)));
+              q*=smoothstep(2.25,2.9,gap);
             }
           #endif
           float dist=distance(cameraPosition,p);
@@ -226,8 +271,18 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
   mesh.name = 'maple-wind'; mesh.frustumCulled = false; mesh.count = 0;
   const eye = new T.Vector3(Infinity,0,0);
   const wind=den && windAt(0);
-  return { mesh, update(camera: T.Vector3,time: number) {
+  return { mesh, update(camera: T.Vector3,time: number,actors?:readonly CharacterView[]) {
     material.uniforms.time.value = time;
+    if(cherry) {
+      let n=0;
+      if(actors && camera.distanceToSquared(cherry.pos)<35*35) for(const a of actors) {
+        if(a.kind==='player' || (!a.telegraph && a.attackPhase!=='startup' && a.attackPhase!=='active')) continue;
+        if((a.pos.x-cherry.pos.x)**2+(a.pos.z-cherry.pos.z)**2>18*18) continue;
+        tells[n++].set(a.pos.x,a.pos.y+1.3,a.pos.z);
+        if(n===tells.length) break;
+      }
+      material.uniforms.tellCount.value=n;
+    }
     if(wind && den && camera.distanceToSquared(den.pos)<50*50) {
       windAt(time,wind);
       material.uniforms.gust.value.set(wind.x*wind.gust,wind.z*wind.gust);
@@ -242,7 +297,9 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
       for (let i=0; i<clusters.length && n<slots; i++) {
         const c=clusters[i], d=eye.distanceToSquared(c.pos);
         // A den leaf can lie 24 m from its tree and fades out at 25 m.
-        if (c===den ? (d>49*49 || band!==0) : (d>27*27 || (d>13*13 ? 1 : 0)!==band)) continue;
+        if(c===cherry) {
+          if(band!==0 || d>35*35) continue;
+        } else if (c===den ? (d>49*49 || band!==0) : (d>27*27 || (d>13*13 ? 1 : 0)!==band)) continue;
         if(n+c.buf.length/16>slots) continue;
         mesh.instanceMatrix.array.set(c.buf, n*16);
         n+=c.buf.length/16;
