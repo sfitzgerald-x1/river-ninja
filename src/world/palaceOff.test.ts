@@ -1,3 +1,4 @@
+import { TOR_NO_CRAWL } from './ascent/validate';
 // THE PALACE OFF IS THE LEVEL WITHOUT IT (the lead's merge condition): the nine stages (`PALACE_STAGES`) and the ground's one switch
 // (`PALACE_GROUND_ON`: the post-stretch edit, K9's cleared rocks, the frozen lake's square island with its tree and its ice paint)
 // take every palace change with them. In two states, seeds 1 – 3, every field of the level:
