@@ -135,6 +135,7 @@ describe('the fight for the watch (seed 1)', () => {
     expect(rules).toEqual({
       groupId: GROUP, gap: 0.4, pressing: { max: 3, within: 6 }, lanes: { far: [...ARCHERS, SORCERER], sep: 1 },
       standBy: watchV2StandBy(),
+      wandererLeaps: { id: RONIN, marks: [{ low: { x: 106.2, y: 68.5, z: 523.4 }, high: { x: 97.8, y: 73.0, z: 515.5 } }] },
     });
     expect(well).toEqual({ x: 108, y: DECK, z: 514 });
     // (whoever steals up to the camp from the south is on the ground before he is there: no "Return to the fight")
