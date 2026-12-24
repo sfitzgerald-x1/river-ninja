@@ -5,7 +5,7 @@ import type { Sapling } from './nature';
 import { barkWash } from './barkWash';
 import { Rng } from '../../core/math';
 
-/** A 24 m print in the terrain wash. Broken curls of overlapping petals
+/** A 30 m print in the terrain wash. Broken curls of overlapping petals
  * catch against the roots; a few loose pairs run out onto the fighting ring. */
 export function cherryCarpet(seed:number) {
   const paper=document.createElement('canvas'), stamps=document.createElement('canvas');
@@ -20,14 +20,19 @@ export function cherryCarpet(seed:number) {
     brush.lineJoin='round'; brush.lineWidth=2; brush.strokeStyle='#794656'; brush.stroke(petal);
     brush.fillStyle=color; brush.fill(petal);
   }
-  for(let i=0;i<15600;i++) {
-    const a=r.next()*2*Math.PI, fan=7.1+1.3*Math.cos(3*a)+.8*Math.sin(7*a);
-    const d=r.range(1.2,i%7===0?11:fan);
-    const x=d*Math.cos(a), z=d*Math.sin(a);
+  for(let i=0;i<30200;i++) {
+    const a=r.next()*2*Math.PI, fan=10.2+1.7*Math.cos(3*a)+1.1*Math.sin(7*a);
+    const d=r.range(1.2,i%7===0?14:fan);
+    // Follow the fan east while keeping the innermost curls at the root.
+    const x=d*(Math.cos(a)+.14), z=d*(Math.sin(a)+.08);
     const fold=.68*Math.sin(.8*x)-.43*x+1.2*Math.sin(.44*z);
-    const side=r.range(5,10);
+    // Scuffed earth around the logs, not a continuous pink disc.
+    const v=z+.46*Math.sin(2*(z-fold));
+    const edge=1-T.MathUtils.smoothstep(Math.hypot(x,v),12.9,14.7);
+    const side=r.range(4,8)*edge*T.MathUtils.smoothstep(Math.hypot(x+5.6,v+5.2),1.55,3.1);
+    if(side<1) continue;
     c.drawImage(stamps,r.int(0,15)*24,r.int(0,pinks.length-1)*24,24,24,
-      384+32*x-side/2,384+32*(z+.46*Math.sin(2*(z-fold)))-side/2,side,side);
+      384+25.6*x-side/2,384+25.6*v-side/2,side,side);
   }
   const map=new T.CanvasTexture(paper);
   map.flipY=false; map.colorSpace=T.SRGBColorSpace; map.anisotropy=4;

@@ -123,14 +123,20 @@ it('keeps the campfire shower across the whole crown at the ring entrance and op
   const {mesh,update}=mapleLeaves(level);
   update(eye,0);
   const {array,version}=mesh.instanceMatrix, quadrants=[0,0,0,0];
+  let outer=0,fall=0;
   for(let j=0;j<mesh.count*16;j+=16) {
     if(array[j+11]!==-1) continue;
+    fall++;
     const x=array[j+12], z=array[j+14];
     expect(array[j+1]).toBeGreaterThan(8);
     expect(array[j+8]).toBeGreaterThan(.6);
+    expect(Math.hypot(x+5.6,z+5.2)).toBeGreaterThan(3);
+    if(Math.hypot(x,z)>10) outer++;
     if(Math.hypot(x,z)>5) quadrants[Number(x>0)+2*Number(z>0)]++;
   }
-  expect(Math.min(...quadrants)).toBeGreaterThan(300);
+  expect(Math.min(...quadrants)).toBeGreaterThan(160);
+  expect(outer).toBeGreaterThan(550);
+  expect(fall).toBe(2520);
   expect(mesh.count).toBeLessThanOrEqual(32*84);
   const {tells,tellCount}=mesh.material.uniforms;
   const attackers=[{kind:'ninja',telegraph:'rush',pos:{x:0,y:0,z:-7}},
