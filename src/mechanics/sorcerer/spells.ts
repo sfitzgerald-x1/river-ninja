@@ -15,6 +15,7 @@ import { fireField } from '../shared/fire';
 import { isPhased } from '../shared/perception';
 import { fireReachFrom } from '../shared/firepath';
 import { hostileTo } from '../shared/hitbox';
+import { inShrineQuiet } from '../shared/shrineQuiet';
 import { FIRE, MOVE } from '../shared/tuning';
 
 /** His numbers (the Mechanics Lead's second frame, 2026-12-22: "he should be able to fly at all times"). */
@@ -224,10 +225,9 @@ export function inGlade(level: Level, p: Vec3, margin = 0): boolean {
   for (const h of level.hunts ?? []) for (const g of h.glades ?? []) if (distXZ(p, g.pos) <= g.radius + margin) return true;
   return false;
 }
-/** Is `p` within `r` m of a resume shrine (the archers' height band `dy`)? */
+/** Is `p` within `r` m of a resume shrine (the archers' height band `dy`)? One that names its own quiet: in its boxes, whatever `r` is. */
 export function nearShrine(level: Level, p: Vec3, r: number, dy = Infinity): boolean {
-  for (const c of level.checkpoints ?? []) if (c.shrine && distXZ(p, c.pos) <= r && Math.abs(p.y - c.pos.y) <= dy) return true;
-  return false;
+  return inShrineQuiet(level, p, r, dy);
 }
 /** The bare terrain under `feet`, or null when he stands on a solid (a deck, a roof, a crate): low fire lies on terrain. */
 export function terrainUnder(physics: PhysicsWorld, feet: Vec3): Vec3 | null {

@@ -234,7 +234,7 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
     // the piers, from the river's bed to the deck's underside (the third is the main gate's own sill)
     for (const [i, x] of B.pier.x.entries()) {
       const r = B.pier.thick / 2;
-      slide(box3(x - r, low(x - r, B.pier.z0, x + r, B.pier.z1) - S.foot, B.pier.z0, x + r, bridgeTop(x) - B.thick, B.pier.z1), 'wood', 'town-bridge-pier', `town-bridge-pier-${i}`);
+      Object.assign(slide(box3(x - r, low(x - r, B.pier.z0, x + r, B.pier.z1) - S.foot, B.pier.z0, x + r, bridgeTop(x) - B.thick, B.pier.z1), 'wood', 'town-bridge-pier', `town-bridge-pier-${i}`), { runSide: true });
     }
     // THE ABUTMENTS: stone under the deck wherever less than `under` m are left between it and the bank, at the arch's outer foot and from the gate's sill to the
     // steps inside. A player who ran in under there had no room to stand, and the push that freed him put him out on the far side of the wall

@@ -10,6 +10,7 @@ import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
 import { longForm } from '../mode';
 import { GARDEN, GARDEN_COURT, HALL_ROOF } from './garden';
+import { hallIsFirst } from './hallIsFirst';
 import { isUnstandableTop } from '../../../mechanics/shared/kinematics';
 import { asBuilt } from './lift.testkit';
 import { arrivalList, buried, centreIn, ladder, palaceSolids, slots, waysUp } from './stage.testkit';
@@ -35,7 +36,7 @@ describe('the garden, the moat and the hall (I-1 (iii))', () => {
       // (C) W4 and W5's two parts: each met by a flight ≥ 2 m wide from its court's floor; nothing buried
       const decks = mine.filter((s) => s.tag === 'walk-deck' && (centreIn(s, { x0: G.w4.x0, z0: G.w4.z0, x1: G.w4.x1, z1: G.w4.z1 }) || centreIn(s, { x0: G.w5.x0, z0: G.hall.z0, x1: G.w5.x1, z1: G.hall.z1 })));
       const flights = mine.filter((s) => s.tag === 'walk-stair' && s.box.min.z > 830 && s.box.max.z < 870);
-      expect(decks.length).toBe(3);
+      expect(decks.length).toBe(hallIsFirst(L) ? 2 : 3); // (with the hall before the lane W5's north gallery is gone)
       expect(waysUp(decks.filter((d) => d.box.max.x - d.box.min.x > 10), flights, true)).toEqual([]);
       expect(waysUp(decks.filter((d) => d.box.max.x - d.box.min.x <= 10), flights, false)).toEqual([]);
       expect(buried(L, flights)).toEqual([]);

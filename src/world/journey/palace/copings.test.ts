@@ -13,6 +13,7 @@ import { NORTH_LIFT_OF } from '../../northLift';
 import { longForm } from '../mode';
 import { COPING, COPINGS_OF, copable, GATE1_CAPS_OF } from './copings';
 import { withoutSplinters } from './forecourt';
+import { HALL_FIRST_ON } from './hallIsFirst';
 import { LADDER } from './kit';
 import { asBuilt } from './lift.testkit';
 import { PALACE_STAGES } from './palace';
@@ -20,6 +21,9 @@ import { PALACE_STAGES } from './palace';
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const T = 1_800_000;
 function built(seed: number, on: boolean): Level {
+  const shipped = HALL_FIRST_ON.on;
+  // (the hall before the lane, `moveHall`, runs after this stage and cuts, copes and raises walls of its own, so both sides of the comparison leave it out: its copings and pieces are tested in `hallFirst.test.ts`)
+  HALL_FIRST_ON.on = false;
   PALACE_STAGES.copings = on;
   PALACE_STAGES.gorgeFill = false; // (built after the copings: `gorgeFill.test.ts`)
   PALACE_STAGES.hallRoof = false; // (the hall's roof changes six posts of its own: `hallRoof.test.ts`)
@@ -30,6 +34,7 @@ function built(seed: number, on: boolean): Level {
   try {
     return asBuilt(() => buildJourney(seed));
   } finally {
+    HALL_FIRST_ON.on = shipped;
     PALACE_STAGES.copings = true;
     PALACE_STAGES.hallRoof = true;
     PALACE_STAGES.gate1Tops = true;

@@ -5,7 +5,7 @@ import { boxCenter, distXZ, forwardFromYaw, yawOf, type Box3, type Vec3 } from '
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { isArcher } from '../archer';
 import { isPhantom } from '../phantom';
-import { battleOf, companiesOf, edgeBetween, onGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setStandsBy, struckStandingBy, type BattleCompany } from '../shared/battle';
+import { battleOf, companiesOf, edgeBetween, groundParts, onActiveGround, onGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, struckStandingBy, type BattleCompany } from '../shared/battle';
 import type { HitResultEx } from '../shared/damage';
 import { isBossActor } from '../shared/enemy';
 import { arriveOnCap } from '../shared/kinematics';
@@ -19,6 +19,8 @@ import { squadFor } from './squad';
 export const BATTLE = {
   /** s outside its ground, added up over one attempt (stepping back in gives none of it back), after which it is as it was. */
   outside: 10,
+  /** (passage) default free s at the start of each visit to an outside passage box (e.g. pagoda lower room & stair; Lead 1c60b269). */
+  passageGrace: 2.5,
   /** s after a boss's fight is over before the battles wake. */
   wakeAfter: 3,
   /** s from the blow, or the other's fall, that makes one who stands by join to the first thing he may begin. */
@@ -65,12 +67,18 @@ export const GARDEN = {
 /** AN ACT, as the garden reads it. `Battle.waves[k].ids` are those of acts[k] who come down the walls; `company` are its others (through the gate, on the wall-walk, warping
  *  in). `caster`: the one of `company` who warps in, and to whom every second turn of the far lane belongs (turn.ts farShare). (The two are not in the contract yet: ACTS_C.md.) */
 export type GardenAct = NonNullable<Battle['acts']>[number] & { company?: readonly number[]; caster?: number };
+/** Outside with a free first stretch (e.g. pagoda rooms & stair up to `below`; Lead 1c60b269): not in `ground`, first `grace` s (default 2.5) of each visit do not count toward the 10 s outside clock. */
+export interface BattlePassage { readonly boxes: readonly Box3[]; readonly below?: number; readonly grace?: number }
+/** (until `passage` is in contract.ts) */
+export type BattleWithPassage = Battle & { passage?: readonly BattlePassage[] };
 /** Two of a wave come now (fewer if there are no more, or no more places): the game (wallWave.ts) brings these in. `wave` counts from 1, and is its act. */
 export interface WaveCall { groupId: number; wave: number; ids: readonly number[] }
 /** These of an act's `company` come now, by whatever way is theirs: the game brings them in, or lets them go if they stand there already. `act` counts from 1. */
 export interface ArrivalCall { groupId: number; act: number; ids: readonly number[]; caster?: number }
 /** An act with a keeper has opened in this step. The game may show it: holdEntrance() now, the keeper's own enter(), releaseEntrance() at its end. If it does not, he simply fights. */
 export interface EntranceCall { groupId: number; act: number; keeper: number }
+/** Active outside-the-ground countdown from the exact clock that resets a battle (`Battles.away()`). */
+export interface BattleAway { groupId: number; left: number; of: number; visit: number }
 /** What a step hands the game. All but `reset` and `won` are there only when there are any. `breakOff`: they fight no more, let them leave the way they came. That is whoever is left
  *  of an act's company as its keeper falls (also one called and still on the wall), and everybody left as the battle is won. Each is named once. */
 export interface BattleStep {
@@ -353,6 +361,8 @@ interface Run {
   companies: Company[] | null;
   /** the company on whose ground he stands, or stood last: the only one that begins anything */
   active: Company | null;
+  /** Battle.groundWhileAlive: which of them are no ground any more, all their `ids` down in this attempt */
+  partsOff: Set<number>;
   /** members whose company waits (setCompanyWaits) */
   idle: Set<number>;
   /** (keeps) `on`: it has come to rest since it was last fought, and its wisps stay as they are; `fallen`: how many were down then */
@@ -383,6 +393,10 @@ interface Run {
   again: boolean;
   /** s one has been GONE ALIVE: not in the sim, and not seen dead before */
   gone: number;
+  /** s spent outside on THIS trip (0 whenever inside or not counting) */
+  visit: number;
+  /** s spent continuously in a `passage` box during the current visit (resets when back on ground or outside the passage) */
+  passageT: number;
   /** those of them for whom it has started over already, until they are back; and how many there have ever been. A FAULT of the game wherever
    *  it is not 0: starting over is the net under it, not its cure. */
   away: Set<number>;
@@ -394,6 +408,7 @@ export class Battles {
   private now = 0;
   private physics: PhysicsWorld | null = null;
   private bossUntil = -Infinity;
+  private awayNow: BattleAway | null = null;
   /** BUILT FROM THE LEVEL AS LOADED, BEFORE A SAVE IS APPLIED TO IT (game/runSave.ts applySaveToLevel takes the dead out): the members are counted
    *  here, once. After it, a battle that is won would be missing from the list, its well with it, and one that is not would be won by its
    *  survivors alone. */
@@ -419,7 +434,7 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, garden, held: null, keeps, companies, active: null, idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, away: new Set<number>(), everGone: 0 }];
+      return [{ spec, garden, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, passageT: 0, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -434,6 +449,7 @@ export class Battles {
     const out: BattleStep = { reset: [], won: [] };
     this.physics = ctx.physics;
     this.now = ctx.time;
+    this.awayNow = null;
     // A BOSS'S FIGHT OUTRANKS A HEART BATTLE: while one is on, every battle not yet won sleeps. One he had begun starts over as it falls
     // asleep, so no half-fought battle waits behind the boss.
     if (ctx.actors.some((a) => isBossActor(a) && (a as Member).hp!() > 0 && a.bossInfo().engaged)) this.bossUntil = ctx.time + BATTLE.wakeAfter;
@@ -550,10 +566,34 @@ export class Battles {
         if (off?.length) (out.breakOff ??= []).push({ groupId: spec.groupId, ids: off });
         continue;
       }
-      const p = ctx.player;
+      const p = ctx.player, inside = !!p && onActiveGround(ctx.physics, spec, p.pos.x, p.pos.z, p.pos.y);
+      this.closeParts(ctx.physics, run); // (after that look: the step in which the last of them falls still counts as inside)
       // (with companies, the 10 s outside count only on ground of NO company: standing on a fallen company's ground is inside the battle; the Lead c274c8a6)
-      if (!spec.ground || !p || !p.alive() || onGround(spec.ground, p.pos.x, p.pos.z)) continue;
-      report.outside += ctx.dt;
+      if (!spec.ground || !p || !p.alive() || inside) {
+        run.visit = 0;
+        run.passageT = 0;
+        continue;
+      }
+      const passages = (spec as BattleWithPassage).passage;
+      const inPassage = passages?.find((q) => onGround(q.boxes, p.pos.x, p.pos.z) && (q.below === undefined || p.pos.y < q.below));
+      let added = ctx.dt;
+      if (inPassage) {
+        const grace = inPassage.grace ?? BATTLE.passageGrace;
+        const prev = run.passageT;
+        run.passageT = prev + ctx.dt;
+        if (run.passageT <= grace + 1e-9) {
+          run.visit = 0;
+          continue;
+        }
+        added = Math.min(ctx.dt, run.passageT - grace);
+      } else {
+        run.passageT = 0;
+      }
+      report.outside += added;
+      run.visit += added;
+      const leftNow = Math.max(0, BATTLE.outside - report.outside);
+      const visitNow = run.visit;
+      this.awayNow ??= { groupId: spec.groupId, left: leftNow, of: BATTLE.outside, visit: visitNow };
       if (report.outside < BATTLE.outside - 1e-9) continue;
       if (run.keeps) {
         this.rest(ctx, run);
@@ -561,6 +601,8 @@ export class Battles {
       }
       coven?.end(ctx, true);
       this.restart(spec.groupId);
+      // (hit 0 on the exact step it resets; next step away() returns null)
+      this.awayNow = { groupId: spec.groupId, left: 0, of: BATTLE.outside, visit: visitNow };
       out.reset.push(spec.groupId);
     }
     return out;
@@ -653,10 +695,19 @@ export class Battles {
       }
     }
   }
+  /** GROUND ONLY WHILE ONE OF THEM LIVES (Battle.groundWhileAlive): once all `ids` of a part have fallen it is outside, from the next step until the attempt starts over.
+   *  Whoever else is up there, the Sorceress on her perch, does not keep it. */
+  private closeParts(world: PhysicsWorld, run: Run): void {
+    groundParts(run.spec)?.forEach((part, i) => {
+      if (run.partsOff.has(i) || !part.ids.every((id) => run.fallen.has(id))) return;
+      run.partsOff.add(i);
+      setGroundPartOff(world, run.spec.groupId, i, true);
+    });
+  }
   /** Is this place on its ground? With companies: on that of one that has not fallen (a fallen one's is ordinary ground); in a battle with wisps, which
    *  roam all of it to the end, on that of any. */
   private on(run: Run, p: Vec3): boolean {
-    return run.companies && !run.coven ? run.companies.some((c) => !c.down && onGround(c.ground, p.x, p.z)) : !!run.spec.ground && onGround(run.spec.ground, p.x, p.z);
+    return run.companies && !run.coven ? run.companies.some((c) => !c.down && onGround(c.ground, p.x, p.z)) : onActiveGround(this.physics!, run.spec, p.x, p.z, p.y);
   }
   /** Does it begin by itself, without a blow: does one of them know of him? One at rest (`keeps`) goes on only when he is back on its ground: whoever still
    *  looks for him as it comes to rest begins nothing. And with nobody left but its wisps his coming is enough. */
@@ -819,7 +870,12 @@ export class Battles {
         c.down = false;
         if (this.physics) setCompanyFallen(this.physics, groupId, i, false);
       });
+      for (const i of r.partsOff) if (this.physics) setGroundPartOff(this.physics, groupId, i, false);
+      r.partsOff.clear();
       r.gone = 0;
+      r.visit = 0;
+      r.passageT = 0;
+      if (this.awayNow?.groupId === groupId) this.awayNow = null;
       Object.assign(r.report, { state: 'waiting', outside: 0 });
       if (r.report.wisps) r.report.wisps.risen = 0;
       r.coven?.forget();
@@ -841,5 +897,9 @@ export class Battles {
   }
   reports(): readonly Readonly<BattleView>[] {
     return this.runs.map((r) => r.report);
+  }
+  /** Active outside-the-ground countdown from the exact clock that resets the battle. Null when no battle is currently counting down. */
+  away(): BattleAway | null {
+    return this.awayNow ? { ...this.awayNow } : null;
   }
 }

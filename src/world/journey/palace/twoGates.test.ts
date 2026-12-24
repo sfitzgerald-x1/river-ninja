@@ -87,7 +87,7 @@ describe('a red of the garden who has lost his way (the lead\u2019s bench: 19 of
     const sim = new Sim(L, { activation: true });
     const player = components.createPlayer(sim, L), home = { ...player.pos };
     const said: string[] = [];
-    const gates = new BarredGates(sim, { opened: [1, 2, 3, 11, 12, 13], warn: (t) => said.push(t), error: () => undefined }); // (the way he came)
+    const gates = new BarredGates(sim, { opened: [1, 2, 3, 5, 11, 12, 13], warn: (t) => said.push(t), error: () => undefined }); // (the way he came)
     components.spawnSome(sim, L, L.spawns.enemies.filter((e) => e.id === m));
     const keepers = new GateKeepers(gates.facts(), () => sim.actors, sim.physics, [4]);
     const at = { x: -27.5, y: sim.physics.groundHeight(-27.5, 827.6, 72).y + 0.01, z: 827.6 };
@@ -105,17 +105,17 @@ describe('a red of the garden who has lost his way (the lead\u2019s bench: 19 of
     const over = (p: Vec3) => p.x >= garden.court.min.x && p.x <= garden.court.max.x && p.z >= garden.court.min.z && p.z <= garden.court.max.z;
     run(100, true);
     console.log(`[lost] enemy ${m} at ${show(at)}, outside the box: ${at.x < garden.court.min.x || at.x > garden.court.max.x || at.z < garden.court.min.z || at.z > garden.court.max.z}; gate 4 ${gates.isOpen(4) ? 'OPEN' : 'shut'} after 100 s; said: ${said.join(' / ').slice(0, 300)}`);
-    expect([gates.isOpen(4), gates.isOpen(14)]).toEqual([false, false]);
+    expect(gates.isOpen(4)).toBe(false);
     expect([over(player.pos), marks()]).toEqual([true, [4, { kind: 'all', left: 1, court: 'the garden' }, [m]]]);
     const inside = { ...home };
     Object.assign(home, BUILT.spawns.player); // (far from the garden and out of sight of its gate)
     run(1, true);
-    expect([over(player.pos), marks()]).toEqual([false, [14, { kind: 'all', left: 1, court: 'the garden' }, [m]]]); // (14, the garden's other gate, is the nearer one from there)
+    expect([over(player.pos), marks()]).toEqual([false, [4, { kind: 'all', left: 1, court: 'the garden' }, [m]]]); // (4 is the garden's only gate)
     Object.assign(home, inside);
     a.receiveHit({ attackerId: player.id, kind: 'heavy', damage: 9999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...a.pos }, heavy: true }, sim.context(emptyInput(), FIXED_DT));
     expect(a.hp()).toBe(0);
     run(2, false);
-    expect([gates.isOpen(4), gates.isOpen(14)]).toEqual([true, true]);
+    expect(gates.isOpen(4)).toBe(true);
   });
 });
 
