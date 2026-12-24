@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { FIXED_DT, type CharacterView } from '../../core/contract';
+import { FIXED_DT, type CharacterView, type GroundSampler } from '../../core/contract';
+import { March } from './march';
 import { angleDiff, clamp, damp, smoothstep } from '../../core/math';
 import type { Contacts } from './contacts';
 
@@ -203,7 +204,9 @@ export class Guard {
 
   // Render delta, also used to bridge repeated 60 Hz sword samples.
   frameDt = 0;
-  update(v: CharacterView, dt: number, scale: number, time?: number) {
+  private march?: March;
+  private marching = false;
+  update(v: CharacterView, dt: number, scale: number, time?: number, ground?: GroundSampler) {
     this.frameDt = dt;
     const master = v.boss === 'shogun';
     // VFX counts from the displayed flag flip, not from the ordinary
@@ -411,6 +414,13 @@ export class Guard {
       this.gaze = damp(this.gaze, clamp(angleDiff(v.yaw, v.lookYaw ?? v.yaw), -0.9, 0.9), 25, dt);
       this.coil = damp(this.coil, v.stance === 'planted' ? 1 : 0, 15, dt);
     }
+    const wasMarching = this.marching && !reset;
+    // Straight, deliberate walks only; strafing, turns and combat footwork
+    // still need the reactive guard's short steps and landing predictor.
+    this.marching =
+      master && v.anim === 'walk' && v.grounded && !move && !v.turnDir && (reset || !this.flight) &&
+      speedXZ > 0.15 && speedXZ <= 2.1 && (reset || Math.abs(angleDiff(this.prevYaw, v.yaw)) < 0.01) &&
+      v.vel.x * Math.sin(v.yaw) + v.vel.z * Math.cos(v.yaw) > 0.999 * speedXZ;
     if (!active) {
       this.flight = undefined;
       return;
@@ -506,6 +516,19 @@ export class Guard {
       return;
     }
     if (this.sight) this.sight = damp(this.sight, 0, 18, dt);
+    if (this.marching) {
+      const walk = this.march ??= new March();
+      if (!wasMarching) walk.begin(v, scale, this.boots, reset, ground);
+      walk.advance(v, scale, this.boots, wasMarching ? dx * sin + dz * cos : 0);
+      this.weight = 0.65 * walk.weight;
+      this.swing = walk.lift;
+      this.step = this.load = this.lean = 0;
+      return;
+    }
+    if (wasMarching) {
+      // Return to the guard's own swing clock, not a stale takeoff time.
+      for (const b of this.boots) b.phase = 1;
+    }
     this.step += Math.hypot(dx, dz) / scale + Math.abs(delta) * (this.agile && v.turnDir ? 0.36 : 0.22);
     const stride = clamp((speed / scale) * 0.216, 0.265, 0.465 + 0.115 * this.glide);
     const moving = speed > 0.14 || Math.abs(this.rate) > 0.22;
@@ -975,11 +998,11 @@ export class Guard {
         scale * ready * (0.088 + 0.038 * this.glide + 0.031 * brace + 0.14 * this.broken + 0.304 * this.kneel);
     }
     scene.position.x += scale * (0.036 * this.weight + 0.011 * sway - 0.024 * this.lateral);
-    scene.position.z += scale * (0.033 * this.forward + 0.025 * this.breath);
+    scene.position.z += scale * (0.033 * this.forward + (this.marching ? 0 : 0.025 * this.breath));
     scene.position.y +=
       scale *
       (-0.024 +
-        0.012 * this.breath -
+        (this.marching ? -0.025 * (1 - this.swing) : 0.012 * this.breath) -
         0.036 * Math.abs(this.lateral) -
         0.072 * Math.abs(this.forward) -
         // Load the supporting knee on a planted pivot, even at zero speed.
@@ -987,11 +1010,15 @@ export class Guard {
         0.017 * Math.abs(this.swing) -
         this.load);
     scene.rotation.y = -this.turn * 0.81 + 0.057 * this.weight + ready * (0.31 * this.side + 0.12 * this.weight);
+    // Let the advancing hip reach the long step. Counter-rotate below
+    // the cuirass so the shoulder plates do not swing with the knees.
+    const twist = this.marching ? this.march!.twist : 0;
+    scene.rotation.y += twist;
     if (this.shoulders || this.wind) scene.rotation.y += 0.04 * this.shoulders + 0.16 * this.wind;
     scene.updateMatrixWorld(true);
     this.lead(
       nodes.spine_01,
-      this.turn * 0.98 -
+      this.turn * 0.98 - twist -
         0.093 * this.weight +
         0.021 * sway +
         0.23 * pivot +
@@ -1162,7 +1189,7 @@ export class Guard {
       const bend = clamp(angleDiff(v.yaw, b.angle), -1.28, 1.28);
       // Keep the heel roll shallow: a steep pitch drives the skinned
       // forefoot through the floor even with a stationary ball joint.
-      const roll = 0.075 * smoothstep(0.15, 0.48, -target.z / scale) + (i ? 0 : 0.79 * this.kneel);
+      const roll = this.marching ? 0 : 0.075 * smoothstep(0.15, 0.48, -target.z / scale) + (i ? 0 : 0.79 * this.kneel);
       if (this.braced) {
         const step = i === this.support ? smoothstep(0.46, 1, this.stepIn) : smoothstep(0, 0.46, this.stepIn);
         b.rotation.setFromAxisAngle(up, bend).multiply(this.pitch.setFromAxisAngle(right, 2.106));
