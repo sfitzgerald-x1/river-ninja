@@ -1,6 +1,7 @@
-// THE GARDEN's BATTLE, THE LEVEL's SIDE (`gardenBattle.ts`), seed 1, the finished level: the battle in two and in three acts passes the level check with nothing to
-// report, everybody who comes in has a free place to stand at both ends of his way, the berserker's people walk out through his gate and only once it is open, he
-// comes in over its parapet without touching anything, and real reds stand on the garden's walls as their sign and land where the plan says.
+// THE GARDEN's FORMER BATTLE, THE LEVEL's SIDE (`gardenBattle.ts`), seed 1, the finished level. The four groups that fight now are `gardenGroups.ts`, and
+// `gardenGroups.test.ts` asks for them: WHAT ONLY THE OLD ORDER OF THE FIGHT NEEDS IS SKIPPED HERE (the acts, the berserker's company).
+// What stays holds for the garden itself or for a list the game still reads: the berserker's leap out of his niche, the entrance shrine's peace, the pagoda as a passage, the ronin's bridge, the
+// sorceress's way down from the balcony, the places at the lake, and real reds who stand on the garden's walls as their sign and land where the plan says.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { barredGateProblems } from '../../../core/barredGates';
 import { BODY_SIZE, FIXED_DT, type InputState, type Level } from '../../../core/contract';
@@ -48,7 +49,9 @@ describe("the garden's battle on the finished level (seed 1)", () => {
     expect(GARDEN_BATTLE_ON.acts).toBe(0);
     expect(gardenStage(built)).toBeNull();
   });
-  for (const acts of [2, 3, 4] as const) it(`in ${acts} acts the level check, the runner and the temple's gate have nothing to report`, () => {
+  // SKIPPED, THE OLD ORDER OF THE FIGHT: one ground for all acts, with the avenue and the berserker's house, which are gone. `gardenGroups.test.ts` asks the same two checks
+  // and the gate of the new battle
+  describe.skip('the old acts', () => { for (const acts of [2, 3, 4] as const) it(`in ${acts} acts the level check, the runner and the temple's gate have nothing to report`, () => {
     const L = fought(acts), b = L.battles!.find((q) => q.groupId === GARDEN_BATTLE_GROUP)!;
     expect(battleProblems(L)).toEqual([]);
     expect(gardenProblems(b)).toEqual([]);
@@ -67,20 +70,24 @@ describe("the garden's battle on the finished level (seed 1)", () => {
     expect([built.battles?.some((q) => q.groupId === GARDEN_BATTLE_GROUP) ?? false, built.spawns.enemies.some((e) => e.id === W.sorceress)]).toEqual([false, true]);
     // THE CONTROL: one of the wave named twice is reported
     expect(gardenProblems({ ...b, waves: [{ ids: [W.wave1[0], W.wave1[0], W.wave1[1], W.wave1[2]] }, ...b.waves!.slice(1)] })).not.toEqual([]);
-  });
+  }); });
 
-  it("the entrance shrine's peace is the terrace with both its flights, his jumps with it, and nowhere else in the garden", () => {
-    const L = fought(3), c = L.checkpoints.find((q) => q.id === 23)!, H = P.terrace, top = H.top + up, foot = P.floor + up;
+  it("the entrance shrine's peace is the passage he comes in through and the landing, his jumps with it, and neither the steps down nor anywhere else in the garden", () => {
+    const L = fought(3), c = L.checkpoints.find((q) => q.id === 23)!, H = P.terrace, D = H.down, top = H.top + up, foot = P.floor + up;
     const quiet = (x: number, y: number, z: number) => inShrineQuiet(L, { x, y, z }, 0.001);
-    expect(c.quiet?.length).toBe(3);
+    expect(c.quiet?.length).toBe(2);
     expect([quiet(c.pos.x, c.pos.y, c.pos.z), quiet(c.pos.x, c.pos.y + 4.5, c.pos.z)], 'at the shrine, and jumping there').toEqual([true, true]);
-    for (const q of [H.up, H.floor, H.down]) for (const x of [q.x0 + 0.2, q.x1 - 0.2]) for (const z of [q.z0 + 0.2, q.z1 - 0.2]) for (const y of [foot, top, top + 4]) expect(quiet(x, y, z), `${x}, ${y}, ${z}`).toBe(true);
-    // (one step off the last tread, beside the terrace, and 14 m off in the open: battle ground, where every class's circle used to reach)
-    for (const [x, z] of [[(H.down.x0 + H.down.x1) / 2, H.down.z1 + 0.3], [H.floor.x1 + 0.3, H.floor.z1 - 1], [H.floor.x0 - 0.3, H.floor.z1 - 1], [c.pos.x, c.pos.z + 14]]) expect(quiet(x, foot, z), `${x}, ${z}`).toBe(false);
-    // no other shrine names one, and THE CONTROL: a ground that runs on over the terrace is reported
+    // (the passage from the garden's south edge on: before it lies gate 3's bar, and in the lane a fight may still be on)
+    for (const q of [{ ...H.passage, z0: P.bounds.z0 }, H.floor]) for (const x of [q.x0 + 0.2, q.x1 - 0.2]) for (const z of [q.z0 + 0.2, q.z1 - 0.2]) for (const y of [foot, top, top + 4]) expect(quiet(x, y, z), `${x}, ${y}, ${z}`).toBe(true);
+    // THE STEPS ARE NOT OF IT, from the first tread on: round a fight's ground runs a strip in which he is still pressed, and that may not reach into a shrine's quiet
+    for (const x of [D.x0 + 0.2, (D.x0 + D.x1) / 2, D.x1 - 0.2]) for (const z of [D.z0 + 0.3, D.z1 - 0.2]) for (const y of [foot, top]) expect(quiet(x, y, z), `on the steps at ${x}, ${y}, ${z}`).toBe(false);
+    // (one step off the last tread, beside the landing on either side, in the lane before the passage, and 14 m off in the open, where every class's circle used to reach)
+    for (const [x, z] of [[(D.x0 + D.x1) / 2, D.z1 + 0.3], [H.floor.x1 + 0.3, H.floor.z1 - 1], [H.floor.x0 - 0.3, H.floor.z1 - 1], [(H.up.x0 + H.up.x1) / 2, H.up.z0 - 0.5], [c.pos.x, c.pos.z + 14]]) expect(quiet(x, foot, z), `${x}, ${z}`).toBe(false);
+    // no other shrine names one, and THE CONTROL: a ground that runs on over the landing is reported
     expect(L.checkpoints.filter((q) => q.quiet).map((q) => q.id)).toEqual([23]);
     const b = L.battles!.find((q) => q.groupId === GARDEN_BATTLE_GROUP)!, F = H.floor;
-    expect(battleProblems({ ...L, battles: [{ ...b, ground: [...b.ground!, box3(F.x0, foot, F.z0, F.x1, top + 3, F.z1)] }] }).filter((m) => m.includes('quiet of shrine 23')).length).toBe(1);
+    const intrudes = (q: Level) => battleProblems(q).filter((m) => m.includes('quiet of shrine 23')).length;
+    expect([intrudes(L), intrudes({ ...L, battles: [{ ...b, ground: [...b.ground!, box3(F.x0, foot, F.z0, F.x1, top + 3, F.z1)] }] })]).toEqual([0, 1]);
   });
 
   // THE PAGODA: a passage inside, and its tower ground while an archer lives (the Mechanics Lead). The real player, the runner and nobody who does anything
@@ -166,6 +173,9 @@ describe("the garden's battle on the finished level (seed 1)", () => {
 
   /** the level with the berserker's leaves taken out, or standing */
   const world = (L: Level, S: GardenStage, open: boolean) => new PhysicsWorld(open ? { ...L, solids: L.solids.filter((s) => s.tag !== S.gate.tag) } : L);
+  // SKIPPED, THE OLD ORDER OF THE FIGHT: the berserker's company and his walk with its two archers. Who comes with him now, from where and on what floor, asks
+  // `gardenGroups.test.ts`
+  describe.skip("the berserker's old company", () => {
   it('everybody of the company stands free on a floor at both ends of his way, and 1.2 m from the next one', () => {
     const L = fought(3), S = gardenStage(L)!, ph = world(L, S, true), who = S.arrivals[2]!;
     const [, ...rest] = [0, ...who.flatMap((a) => [{ id: a.id, p: a.from }, { id: a.id, p: a.to }, { id: a.id, p: a.out }]), ...S.warps.map((p) => ({ id: W.sorcerer as number, p })), { id: W.berserker as number, p: S.entrances[2]!.to }] as { id: number; p: Vec3 }[];
@@ -181,6 +191,7 @@ describe("the garden's battle on the finished level (seed 1)", () => {
     expect(free(world(L, S, true))).toEqual(foot.map(() => true));
     expect(free(world(L, S, false))).toEqual(foot.map(() => false));
   });
+  });
 
   const looking = (p: Vec3, yaw: number): InputState => {
     const i = emptyInput(), pitch = 0.1;
@@ -191,21 +202,30 @@ describe("the garden's battle on the finished level (seed 1)", () => {
     return i;
   };
   const mid = (): Vec3 => ({ x: (P.open.x0 + P.open.x1) / 2, y: P.floor + up, z: (P.open.z0 + P.open.z1) / 2 });
-  it('the berserker comes in over his gate, through nothing, and stands before it at the end', () => {
-    const L = fought(2), S = gardenStage(L)!, E = S.entrances[2]!, M: Level = { ...L, spawns: { ...L.spawns, player: mid(), enemies: L.spawns.enemies.filter((e) => e.id === W.berserker) } };
-    const sim = new Sim(M), p = components.createPlayer(sim, M), i = looking(p.pos, yawOf({ x: 1, y: 0, z: 0 }));
-    components.spawnSome(sim, M, M.spawns.enemies);
-    const him = sim.actors.find((a) => a.id === W.berserker) as Member, secs = him.enter!(sim.context(i, FIXED_DT), E.from, E.to), hit: string[] = [];
-    expect(secs).toBeGreaterThan(1);
-    let top = -Infinity;
-    for (let n = 0; n < secs / FIXED_DT; n++) {
-      sim.step(i, FIXED_DT);
-      top = Math.max(top, him.pos.y);
-      if (!sim.physics.isFree(body({ ...him.pos, y: him.pos.y + 0.05 }, BERSERKER.radius, BERSERKER.height - 0.1))) hit.push(show(him.pos));
-    }
-    expect(hit).toEqual([]);
-    expect(top, 'he leaps from the walk').toBeGreaterThan(E.from.y);
-    expect(Math.hypot(him.pos.x - E.to.x, him.pos.y - E.to.y, him.pos.z - E.to.z), show(him.pos)).toBeLessThan(0.6);
+  it('the berserker leaps out of his niche over the gate, through nothing, and stands on the ground before it at the end', () => {
+    // (THE PLAN's PLACES, not the old battle's: only he himself is taken from that one. The new battle's rows ask for both ends of his leap, not for the leap)
+    const N = P.berserkerGate, from: Vec3 = { x: N.walk.stand[0], y: N.walk.top + up, z: N.walk.stand[1] }, to: Vec3 = { x: N.lands[0], y: P.floor + up, z: N.lands[1] };
+    const leap = (more: Level['solids']) => {
+      const L = fought(2), M: Level = { ...L, solids: [...L.solids, ...more], spawns: { ...L.spawns, player: mid(), enemies: L.spawns.enemies.filter((e) => e.id === W.berserker) } };
+      const sim = new Sim(M), p = components.createPlayer(sim, M), i = looking(p.pos, yawOf({ x: 1, y: 0, z: 0 }));
+      components.spawnSome(sim, M, M.spawns.enemies);
+      const him = sim.actors.find((a) => a.id === W.berserker) as Member, secs = him.enter!(sim.context(i, FIXED_DT), from, to), hit: string[] = [];
+      let top = -Infinity;
+      for (let n = 0; n < secs / FIXED_DT; n++) {
+        sim.step(i, FIXED_DT);
+        top = Math.max(top, him.pos.y);
+        if (!sim.physics.isFree(body({ ...him.pos, y: him.pos.y + 0.05 }, BERSERKER.radius, BERSERKER.height - 0.1))) hit.push(show(him.pos));
+      }
+      return { secs, hit, top, end: { ...him.pos }, off: Math.hypot(him.pos.x - to.x, him.pos.y - to.y, him.pos.z - to.z) };
+    };
+    const got = leap([]);
+    expect(got.secs).toBeGreaterThan(1);
+    expect(got.hit).toEqual([]);
+    expect(got.top, 'he leaps from the niche').toBeGreaterThan(from.y);
+    expect(got.off, show(got.end)).toBeLessThan(0.6);
+    // THE CONTROL: a wall across his way, higher than he leaps, is run into or keeps him from his place
+    const x = (from.x + to.x) / 2, stopped = leap([{ id: 990_001, box: box3(x - 0.5, P.floor + up, N.z - 6, x + 0.5, from.y + 12, N.z + 6), material: 'stone', tag: 'control' }]);
+    expect(stopped.hit.length > 0 || stopped.off > 0.6, 'a wall across his way').toBe(true);
   }, T);
   it('the ronin walks up onto the crown of his bridge, over nothing but its boards, and draws there', () => {
     const L = fought(3), S = gardenStage(L)!, E = S.entrances[3]!, M: Level = { ...L, spawns: { ...L.spawns, player: mid(), enemies: L.spawns.enemies.filter((e) => e.id === W.ronin) } };
@@ -270,7 +290,8 @@ describe("the garden's battle on the finished level (seed 1)", () => {
     }
     expect(gardenStage(fought(3))!.wisps).toEqual([]);
   });
-  for (const [name, yaw] of [['the north wall', 0], ['the south wall', Math.PI]] as const) it(`a wave stands on ${name} as its sign, whatever sheds up there, and lands where the plan says`, () => {
+  // (in the north of the open ground's middle one place lies on the temple's wall and one on the west wall)
+  for (const [name, yaw] of [["the temple's wall and the west wall", 0], ['the south wall', Math.PI]] as const) it(`a wave stands on ${name} as its sign, whatever sheds up there, and lands where the plan says`, () => {
     const L = fought(2), S = gardenStage(L)!, M: Level = { ...L, spawns: { ...L.spawns, player: mid(), enemies: [] } };
     const sim = new Sim(M), p = components.createPlayer(sim, M), i = looking(p.pos, yaw), { shuriken } = createCombatKit();
     // (two at a time, as the runner calls them)

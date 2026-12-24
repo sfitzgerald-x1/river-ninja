@@ -27,9 +27,16 @@ beforeAll(() => {
 
 const on = (g: readonly Box3[], p: Vec3) => g.some((q) => p.x >= q.min.x && p.x <= q.max.x && p.z >= q.min.z && p.z <= q.max.z);
 const leaves = new Set(GROUPS.map(doorTag));
+/** does a body's square reach into this solid from above? A round one fills only the circle in its box (the summer tower's platforms) */
+const reaches = ({ shape, box: { min, max } }: Solid, p: Vec3, r: number) => {
+  if (!(p.x + r > min.x && p.x - r < max.x && p.z + r > min.z && p.z - r < max.z)) return false;
+  if (shape !== 'cylinder') return true;
+  const x = (min.x + max.x) / 2, z = (min.z + max.z) / 2;
+  return Math.hypot(Math.max(0, Math.abs(p.x - x) - r), Math.max(0, Math.abs(p.z - z) - r)) < Math.min(max.x - min.x, max.z - min.z) / 2;
+};
 /** what a body of this half width and height would stand in, a step's height over its feet */
 const inside = (p: Vec3, r: number, h: number, but: (s: Solid) => boolean = () => false) =>
-  L.solids.filter((s) => !but(s) && s.box.max.y > p.y + 0.45 && s.box.min.y < p.y + h && p.x + r > s.box.min.x && p.x - r < s.box.max.x && p.z + r > s.box.min.z && p.z - r < s.box.max.z).map((s) => `${s.tag} ${s.id}`);
+  L.solids.filter((s) => !but(s) && s.box.max.y > p.y + 0.45 && s.box.min.y < p.y + h && reaches(s, p, r)).map((s) => `${s.tag} ${s.id}`);
 const size = (c: GardenCome): [number, number] => (c.class === 'heavy' ? [0.5, 2.05] : c.class === 'berserker' ? [0.45, 1.9] : [0.35, 1.75]);
 const name = (g: number, c: GardenCome) => `group ${g}, ${c.id} (${c.class})`;
 const all = (g: 1 | 2 | 3 | 4) => [...S.entrances[g], ...S.arrivals[g]];

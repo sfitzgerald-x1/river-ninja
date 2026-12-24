@@ -1,8 +1,8 @@
 // THE TEMPLE's GARDEN IS CLOSED, AND ITS WALLS LET THE WAVES DOWN (`templeCourt.ts`, `gardenPlan.ts`), seed 1, both switches on for this file's one build, on the
-// FINISHED level: the valley has lifted the palace, so every height of the plan gets `palaceLift` on top. A walker let loose on the terrace before gate 3 fills the
-// garden, up to the archers' walk, and nothing else while the gates are shut; at each of the seven descents, on the north and on the south wall, the wall is one plain
-// face with room to stand up on its top, the ground before it is empty and level, and from there the way to the middle of the open ground is free. The walls' own shape
-// is measured in `templeCourt.test.ts`.
+// FINISHED level: the valley has lifted the palace, so every height of the plan gets `palaceLift` on top. A walker let loose on the landing behind gate 3 fills the
+// garden, up to spring's raised path and as far as the seasons' shut leaves, and nothing else while the gates are shut; at each of the plan's descents the wall is one
+// plain face with room to stand up on its top, the ground before it is empty and level, and from there the way to the middle of the open ground is free. The walls' own
+// shape is measured in `templeCourt.test.ts`, the gates in `gardenDoors.test.ts`.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { BODY_SIZE, type Level, type Solid } from '../../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../../core/math';
@@ -12,6 +12,7 @@ import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
 import { ARROW_WALK } from './arrowWalk';
 import { bodyAt, crosses, show } from './flood.testkit';
+import { doorPlaces } from './gardenDoors';
 import { GARDEN_PLAN, type Rect } from './gardenPlan';
 import { palaceLift } from './graph';
 import { HALL_FIRST, hallIsFirst } from './hallIsFirst';
@@ -27,7 +28,16 @@ const START = { x: GARDEN_PLAN.terrace.view[0], y: GARDEN_PLAN.terrace.top, z: G
 const R = BODY_SIZE.player.radius, NINJA = BODY_SIZE.ninja;
 const name = (s: Solid) => `#${s.id} ${s.tag} (${s.box.min.x}, ${s.box.min.y.toFixed(2)}, ${s.box.min.z}) … (${s.box.max.x}, ${s.box.max.y.toFixed(2)}, ${s.box.max.z})`;
 
-describe("the temple's garden is closed, and its seven descents (seed 1)", () => {
+/** the wall a descent leads down from, at this place along it: how high it is planned, as built, and the line of its face. (Round autumn's gate the south wall steps forward, as high as the lane's wall it stands before) */
+const wallAt = (into: '+z' | '-z' | '+x', x: number): { top: number; face: number } => {
+  const { inner: I, south: S, west: W } = COURT, ahead = GARDEN_PLAN.doors.places.find((q) => q.forward)!;
+  if (into === '+x') return { top: W.top, face: W.x1 };
+  if (into === '-z') return { top: x > I.spring.from ? I.spring.top : I.top, face: I.z0 };
+  if (x >= S.x0) return { top: S.higher.find(([a, b]) => x > a && x <= b)?.[2] ?? S.top, face: S.z1 };
+  return { top: x < ARROW_WALK.gardenWall.spineFrom ? HALL_FIRST.cuts[0].parts.find((q) => q.keeps)!.top : LADDER.barrierSpine, face: x > ahead.forward!.x0 && x < ahead.forward!.x1 ? ahead.at[1] : S.z1 };
+};
+
+describe("the temple's garden is closed, and its descents (seed 1)", () => {
   let L: Level, ph: PhysicsWorld, up: number, floor: number, descents: GardenDescent[];
   beforeAll(() => {
     const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on];
@@ -80,21 +90,26 @@ describe("the temple's garden is closed, and its seven descents (seed 1)", () =>
     }
     expect(plain).toEqual([]);
   });
-  it('the garden is closed: from the terrace a walker fills it and nothing else, as far as gate 3, the temple’s gate, all seven descents, both far corners and the archers’ walk', () => {
+  it('the garden is closed: from the landing a walker fills it and nothing else, as far as gate 3, the temple’s gate, every descent, three far corners, every deck of the raised path and the seasons’ shut leaves', () => {
     expect(hallIsFirst(L), 'the garden brings the hall before the lane').toBe(true);
-    const from = { ...START, y: START.y + up }, W = GARDEN_PLAN.berserkerGate.walk, g3 = bar(3), g4 = bar(4), [p0, p1] = ARROW_WALK.g3.passage;
+    const from = { ...START, y: START.y + up }, N = GARDEN_PLAN.berserkerGate.walk, g3 = bar(3), g4 = bar(4), [p0, p1] = ARROW_WALK.g3.passage;
     const all = fill(from, (L.barredGates ?? []).flatMap((g) => g.bar));
-    // (gate 3's own passage, up to its shut doors, is the one place south of the bounds)
-    const inside = (p: Vec3) => p.x > P.x0 && p.x < P.x1 && p.z < P.z1 && !(p.x < HC.x && p.z < HC.z) && (p.z > P.z0 || (p.x > p0 && p.x < p1 && p.z > g3.max.z));
+    // (south of the bounds lie gate 3's own passage, up to its shut doors, and the open cave before summer's stone door)
+    const caves = doorPlaces().filter((D) => D.into === '+z');
+    const inside = (p: Vec3) => p.x > P.x0 && p.x < P.x1 && p.z < P.z1 && !(p.x < HC.x && p.z < HC.z) && (p.z > P.z0 || (p.x > p0 && p.x < p1 && p.z > g3.max.z) || caves.some((D) => p.x > D.room.x0 && p.x < D.room.x1 && p.z > D.leaf));
     expect(all.filter((p) => !inside(p)).slice(0, 5).map(show)).toEqual([]);
     expect(all.length, 'most of its cells').toBeGreaterThan(0.75 * ((P.x1 - P.x0) * (P.z1 - P.z0) - (HC.x - P.x0) * (HC.z - P.z0)) / STEP ** 2);
     const reached = (q: { x: number; z: number }, y = floor) => all.some((p) => Math.abs(p.y - y) < 0.1 && Math.hypot(p.x - q.x, p.z - q.z) < 0.75);
     expect(reached({ x: (g3.min.x + g3.max.x) / 2, z: g3.max.z + R }), 'gate 3').toBe(true);
     expect(reached({ x: (g4.min.x + g4.max.x) / 2, z: g4.min.z - R }), 'the gate').toBe(true);
     expect(descents.filter((d) => !reached(d.foot)).map((d) => d.name), 'descents out of reach').toEqual([]);
-    // (winter's and the east garden's far corners: through the round gates in the battle's edge)
     for (const [x, z] of [[P.x0 + 1, HC.z + 1], [P.x1 - 1, P.z0 + 1], [P.x1 - 1, P.z1 - 1]]) expect(all.some((p) => Math.abs(p.y - floor) < 0.1 && Math.hypot(p.x - x, p.z - z) < 2), `the corner at (${x}, ${z})`).toBe(true);
-    expect(W.archers.filter(([x, z]) => !reached({ x, z }, W.top + up)), "places on the archers' walk out of reach").toEqual([]);
+    // (a metre in from a corner of each deck: the great cherry's hole lies in the middle of one)
+    const { decks, mid, high } = GARDEN_PLAN.tiers;
+    expect(decks.filter(({ on, rect: r }) => !reached({ x: r.x0 + 1, z: r.z0 + 1 }, (on === 'mid' ? mid : high) + up)).map(({ rect: r }) => `(${r.x0}, ${r.z0})`), 'decks of the raised path out of reach').toEqual([]);
+    expect(caves.filter((D) => !reached({ x: D.mid, z: D.leaf + R })).map((D) => D.group), 'shut leaves he cannot walk up to').toEqual([]);
+    // (the berserker's niche over spring's gate: nobody walks up into it)
+    expect(all.filter((p) => p.x > P.x1 - 0.2 || (p.y > floor + 1 && p.x > N.x1 - 3 && p.z > N.z0 && p.z < N.z1)).slice(0, 5).map(show)).toEqual([]);
     // (nowhere in it does the closed ground behind its walls give him back)
     expect(all.filter((p) => ph.inZone(bodyAt(p), 'deepWater')).slice(0, 5).map(show)).toEqual([]);
     // THE CONTROL: with the temple's gate open the same walker gets out, through the gatehouse to the foot of the great stair
@@ -102,22 +117,20 @@ describe("the temple's garden is closed, and its seven descents (seed 1)", () =>
     expect(out[out.length - 1].z).toBeGreaterThan(P.z1 + 1);
   }, T);
 
-  it('the descents as the waves will read them: the plan’s seven, on the walls’ tops and on the floor', () => {
+  it('the descents as the waves will read them: the plan’s, on the walls’ tops and on the floor, some for every season but spring', () => {
     expect(descents.map((d) => d.name)).toEqual(GARDEN_PLAN.descents.map((d) => d.name));
-    // (both walls have some: four on the north wall, three on the south wall)
-    expect(['-z', '+z'].map((way) => GARDEN_PLAN.descents.filter((d) => d.into === way).length)).toEqual([4, 3]);
-    const A = ARROW_WALK.gardenWall, lane = HALL_FIRST.cuts[0].parts.find((q) => q.keeps)!;
+    // (the user: whoever comes, comes through his season's gate. Spring's all do, the other three have places on the walls beside it)
+    expect([...new Set(descents.map((d) => d.group))].sort()).toEqual(GARDEN_PLAN.doors.places.map((q) => q.group));
     GARDEN_PLAN.descents.forEach(({ at: [x, z], into }, i) => {
-      const d = descents[i], north = into === '-z', what = `descent ${d.name}`;
-      expect([d.into.x, d.into.y, d.into.z], what).toEqual([0, 0, north ? -1 : 1]);
+      const d = descents[i], what = `descent ${d.name}`, wall = wallAt(into, x);
+      expect([d.into.x, d.into.y, d.into.z], what).toEqual([into === '+x' ? 1 : 0, 0, into === '+z' ? 1 : into === '-z' ? -1 : 0]);
       // (the point on the plan is on the wall's face)
-      expect(z, what).toBe(north ? COURT.inner.z0 : A.z1);
+      expect(into === '+x' ? x : z, what).toBe(wall.face);
       for (const [p, off] of [[d.top, -COURT.descent], [d.foot, COURT.descent]] as const) {
         expect(p.x, what).toBeCloseTo(x + d.into.x * off, 6);
         expect(p.z, what).toBeCloseTo(z + d.into.z * off, 6);
       }
-      // (the south wall is the lane's: lower up to where the gorge's spine comes near)
-      expect(d.top.y, what).toBeCloseTo((north ? COURT.inner.top : x < A.spineFrom ? lane.top : LADDER.barrierSpine) + up, 3);
+      expect(d.top.y, what).toBeCloseTo(wall.top + up, 3);
       expect(Math.abs(d.foot.y - floor), what).toBeLessThan(0.02);
       expect(Math.sin(d.yaw), what).toBeCloseTo(d.into.x, 6);
       expect(Math.cos(d.yaw), what).toBeCloseTo(d.into.z, 6);
@@ -141,11 +154,15 @@ describe("the temple's garden is closed, and its seven descents (seed 1)", () =>
     it('the wall is one plain face from its top to the floor', () => {
       const d = here(), near = ph.querySolids(boxAt(d, CLEAR + 1, -2, 2, floor - 1, d.top.y + 1)), bad: string[] = [];
       // (a buttress may begin exactly where the clear ground ends: the last sample on either side lies a hair inside it, as in the row on that ground)
-      const side = CLEAR - 2 * EPS;
-      for (let k = -CLEAR; k <= CLEAR + EPS; k += 0.25) for (let y = floor + 0.05; y < d.top.y - 0.01; y += 0.1) {
+      const side = CLEAR - 2 * EPS, into = GARDEN_PLAN.descents.find((q) => q.name === at)!.into;
+      for (let k = -CLEAR; k <= CLEAR + EPS; k += 0.25) {
         const a = Math.max(-side, Math.min(side, k)), w = pointAt(d, a, -0.02), f = pointAt(d, a, 0.02);
-        if (!holding(near, w.x, y, w.z).length) bad.push(`a hollow at (${w.x.toFixed(2)}, ${y.toFixed(2)}, ${w.z.toFixed(2)})`);
-        for (const s of holding(near, f.x, y, f.z)) bad.push(`it stands out at (${f.x.toFixed(2)}, ${y.toFixed(2)}, ${f.z.toFixed(2)}): ${name(s)}`);
+        // (behind summer's tower the wall is higher on one side of S2 than on the other: at each place up to its own top)
+        const top = Math.min(d.top.y, wallAt(into, w.x).top + up);
+        for (let y = floor + 0.05; y < top - 0.01; y += 0.1) {
+          if (!holding(near, w.x, y, w.z).length) bad.push(`a hollow at (${w.x.toFixed(2)}, ${y.toFixed(2)}, ${w.z.toFixed(2)})`);
+          for (const s of holding(near, f.x, y, f.z)) bad.push(`it stands out at (${f.x.toFixed(2)}, ${y.toFixed(2)}, ${f.z.toFixed(2)}): ${name(s)}`);
+        }
       }
       expect(bad.slice(0, 5)).toEqual([]);
       // THE CONTROL: a metre out of the wall's face the same samples find nothing to stand on or run along
