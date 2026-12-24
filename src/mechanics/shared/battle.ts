@@ -54,6 +54,44 @@ export function onGround(ground: readonly Box3[], x: number, z: number): boolean
   return false;
 }
 
+/** Boxes that are battle ground only WHILE ONE OF `ids` LIVES (the garden's tower and its three archers; the Lead, 3ff04285). After the last of them they are outside for the player. */
+export interface GroundWhileAlive { readonly boxes: readonly Box3[]; readonly ids: readonly number[] }
+/** (until the field is in the contract) */
+export type BattleWithParts = Battle & { groundWhileAlive?: readonly GroundWhileAlive[] };
+/** Its parts of that kind; undefined: none, as most. (They add to a `ground`: companies have none of their own.) */
+export function groundParts(b: Battle): readonly GroundWhileAlive[] | undefined {
+  const parts = (b as BattleWithParts).groundWhileAlive;
+  return parts?.length && b.ground && !b.companies?.length ? parts : undefined;
+}
+const EVER = new WeakMap<Battle, readonly Box3[]>();
+/** Its ground with all those parts, whoever lives: where its MEMBERS may stand (the Sorceress on the tower stays in the fight when the archers are dead). */
+function everGround(b: Battle): readonly Box3[] | undefined {
+  const parts = groundParts(b);
+  if (!parts) return b.ground;
+  let all = EVER.get(b);
+  if (!all) EVER.set(b, (all = [...b.ground!, ...parts.flatMap((p) => p.boxes)]));
+  return all;
+}
+const PARTS_OFF = new WeakMap<PhysicsWorld, Map<number, Set<number>>>();
+/** (the runner's) All of this part's `ids` are down, by its place in the battle's list: it is no ground any more. */
+export function setGroundPartOff(world: PhysicsWorld, groupId: number, index: number, off: boolean): void {
+  let all = PARTS_OFF.get(world);
+  if (!all) PARTS_OFF.set(world, (all = new Map()));
+  let s = all.get(groupId);
+  if (!s) all.set(groupId, (s = new Set()));
+  if (off) s.add(index);
+  else s.delete(index);
+}
+/** On this battle's ground as it is now, for the PLAYER (and an outsider): its `ground`, and every part one of whose `ids` lives. */
+export function onActiveGround(world: PhysicsWorld, b: Battle, x: number, z: number): boolean {
+  if (!b.ground) return false;
+  if (onGround(b.ground, x, z)) return true;
+  const parts = groundParts(b);
+  if (!parts) return false;
+  const off = PARTS_OFF.get(world)?.get(b.groupId);
+  return parts.some((p, i) => !off?.has(i) && onGround(p.boxes, x, z));
+}
+
 const WON = new WeakMap<PhysicsWorld, Set<number>>();
 /** (the runner's: enemies/battle.ts) */
 export function setBattleWon(world: PhysicsWorld, groupId: number, won: boolean): void {
@@ -126,8 +164,9 @@ const groupOf = (enemy: object): number | undefined => (enemy as { groupId?: num
 const idOf = (enemy: object): number | undefined => (enemy as { id?: number }).id;
 
 /** Is x/z on the wrong side of an unwon battle's edge for this enemy: a member off his ground, anyone else on it? With companies a member's
- *  ground is his own company's alone, and a fallen company's is closed to nobody. (A wisp has no company: all their grounds are its own, to the end.) */
-export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: number): boolean {
+ *  ground is his own company's alone, and a fallen company's is closed to nobody. (A wisp has no company: all their grounds are its own, to the end.)
+ *  `his`: x/z is where the player stands or threw from, no place of the enemy's own; only then is a part whose `ids` are down (GroundWhileAlive) outside for a member. */
+export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: number, his = false): boolean {
   const all = world.level.battles;
   if (!all) return false;
   const g = groupOf(enemy), won = WON.get(world), asleep = ASLEEP.get(world);
@@ -135,7 +174,8 @@ export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: numb
     if (won?.has(b.groupId) || asleep?.has(b.groupId)) continue;
     const cs = companiesOf(b);
     if (!cs) {
-      if (b.ground && onGround(b.ground, x, z) !== (b.groupId === g)) return true;
+      const mine = b.groupId === g;
+      if (b.ground && (mine && !his ? onGround(everGround(b)!, x, z) : onActiveGround(world, b, x, z)) !== mine) return true;
     } else if (b.groupId !== g) {
       if (onCompanies(world, b.groupId, cs, x, z)) return true;
     } else {
@@ -161,7 +201,7 @@ function looksOn(world: PhysicsWorld, enemy: object, x: number, z: number): bool
  *  Lead 859f8e5e, fba43511: she could not see him, and his throws struck her all the same). */
 export function edgeBetween(ctx: SimContext, enemy: object, him: { id: number; pos: Vec3 } | null): boolean {
   return !!ctx.level.battles && !!him && him.id === ctx.player?.id
-    && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || (wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z) && keepsToEdge(ctx.physics, enemy as Actor) && !looksOn(ctx.physics, enemy, him.pos.x, him.pos.z)));
+    && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || (wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z, true) && keepsToEdge(ctx.physics, enemy as Actor) && !looksOn(ctx.physics, enemy, him.pos.x, him.pos.z)));
 }
 const classOf = (e: EnemySpawn): string => e.boss ?? (e.kind === 'ninja' ? e.class ?? 'blade' : e.kind);
 const KEEPS = new WeakMap<Actor, boolean>();
@@ -194,7 +234,7 @@ export function heldGround(world: PhysicsWorld, actor: Actor): readonly Box3[] |
   if (!b?.ground || WON.get(world)?.has(b.groupId) || ASLEEP.get(world)?.has(b.groupId)) return null;
   let own = OWN_BOX.get(actor); // (asked every step: his spawn is looked up once)
   if (own === undefined) OWN_BOX.set(actor, (own = !!world.level.spawns.enemies.find((e) => e.id === actor.id)?.guardBox));
-  return own ? null : (ownGround(world.level, actor) ?? b.ground);
+  return own ? null : groundParts(b) ? everGround(b)! : (ownGround(world.level, actor) ?? b.ground);
 }
 /** Has his spawn a narrower box of its own? */
 const OWN_BOX = new WeakMap<Actor, boolean>();
@@ -243,7 +283,7 @@ const p1 = (p: { x: number; z: number }): string => `(${p.x.toFixed(1)}, ${p.z.t
 interface Part { name: string; ground: readonly Box3[] | undefined; members: readonly EnemySpawn[] }
 function partsOf(level: Level, b: Battle): Part[] {
   const name = `Battle ${b.groupId}`, members = level.spawns.enemies.filter((e) => e.groupId === b.groupId), cs = companiesOf(b);
-  if (!cs) return [{ name, ground: b.ground, members }];
+  if (!cs) return [{ name, ground: everGround(b), members }];
   return cs.map((c, i) => ({ name: `${name}, company ${i + 1}`, ground: c.ground?.length ? c.ground : undefined, members: members.filter((e) => c.ids.includes(e.id)) }));
 }
 const outsiders = (level: Level, b: Battle, ground: readonly Box3[] | undefined) => (ground ? overlooking(level, b.groupId, ground, classOf, (cls) => BATTLE_READY.has(cls)) : []);
@@ -353,7 +393,13 @@ export function battleProblems(level: Level): string[] {
     }
     if (b.standBy?.some((s) => s.id === b.opening?.first)) out.push(`${name}: ${b.opening!.first} is to attack first, but he stands by.`);
     for (const part of parts) if (part.members.length && part.members.every((e) => b.standBy?.some((s) => s.id === e.id))) out.push(`${part.name}: all its members stand by, so nobody fights.`);
-    for (const o of level.battles!) if (o.groupId > b.groupId && overlap(all, wholeOf(o).ground))
+    const lasting: readonly GroundWhileAlive[] | undefined = (b as BattleWithParts).groundWhileAlive;
+    if (lasting?.length && !groundParts(b)) out.push(`${name} has groundWhileAlive, which adds to a ground of its own: it needs one, and can have no companies.`);
+    lasting?.forEach((p, i) => {
+      if (!p.boxes.length || !p.ids.length) out.push(`${name}: groundWhileAlive ${i + 1} has no ${p.boxes.length ? 'ids' : 'boxes'}.`);
+      for (const id of p.ids) if (!member(id)) out.push(`${name}: groundWhileAlive ${i + 1} waits for ${id}, who is not one of its members.`);
+    });
+    for (const o of level.battles!) if (o.groupId > b.groupId && overlap(everGround(wholeOf(b)), everGround(wholeOf(o))))
       out.push(`${name}: its ground overlaps that of battle ${o.groupId}.`);
     if (b.wisps && !grounded) out.push(`${name} has wisps but no ground.`);
     if (b.wisps && all && grounded && !onGround(all, b.wisps.from.x, b.wisps.from.z)) out.push(`${name}: the point its wisps rise from is outside its ground.`);
