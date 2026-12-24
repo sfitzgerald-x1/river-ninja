@@ -254,10 +254,6 @@ class Garden {
   deferred(id: number): boolean {
     return this.actOf.has(id);
   }
-  /** In the pause between a keeper's fall and the next act opening? */
-  between(): boolean {
-    return this.fellT !== null;
-  }
   /** Is it a fault if this one is not in the game? (One of a company comes with his act and takes his time, and leaves as it breaks.) */
   expects(id: number): boolean {
     return !this.broken.has(id) && (!this.actOf.has(id) || this.landed.has(id));
