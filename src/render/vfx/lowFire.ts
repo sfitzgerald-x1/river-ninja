@@ -32,19 +32,19 @@ const fragmentShader = /* glsl */ `
       if (room < 0.) discard;
       float phase = vSeed * 2.7;
       float bend = sin(phase + t*3. - y*5.) + .38*sin(phase*1.7 - t*4. + y*7.);
-      float h = y / (.84 + .1*sin(phase+t*3.) + .06*cos(phase*2.-t*5.));
+      float h = y / (.9 + .07*sin(phase+t*3.) + .03*cos(phase*2.-t*5.));
       float u = vAt.x + .18*y*bend;
       float side = abs(u);
       // Neighbouring tongues join at the foot, split into finer, independently curling tips.
       float split = abs(fract(1.65*u + .5 + .14*sin(phase-6.*y+t*4.)) - .5)*2.;
-      float ink = 1.06*(1.-smoothstep(.0,.98,h)) - side;
-      ink -= smoothstep(.12,.45,h)*(.16+.46*split+.13*sin(phase+9.*u-6.*h));
+      float ink = 1.04 - side - h*h*.86;
+      ink -= smoothstep(.05,.42,h)*(.61*split+.13*sin(phase+9.*u-6.*h));
       if (ink <= 0. || h >= 1.) discard;
       float vein = .5 + .5*sin(9.*u + bend + y*9.);
       vec3 col = mix(uEdge, uBody, smoothstep(.07,.26,ink)*(.68+.28*vein));
       col = mix(col, uEdge, (.35+.45*vein)*(1.-smoothstep(.02,.38,h)));
       col = mix(col, uHeart, (1.-smoothstep(.06,.47+.12*sin(phase),h))*(1.-smoothstep(.09,.54,split)));
-      float alpha = smoothstep(0.,.065,ink)*smoothstep(0.,.035,h+.018*vein);
+      float alpha = smoothstep(0.,.065,ink)*smoothstep(0.,.035,h+.018*vein)*(1.-smoothstep(.86,1.,h));
       gl_FragColor = vec4(col, alpha*(1.-.3*smoothstep(.15,.55,h)));
       return;
     }
