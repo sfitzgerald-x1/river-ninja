@@ -11,7 +11,8 @@ import { clearings } from './gardenClearings';
 
 it('reserves the tower, five stair approaches, lane and both river arms for every planting batch',()=>{
   const covered=(x:number,z:number)=>clearings.some(b=>x>=b.x0&&x<=b.x1&&z>=b.z0&&z<=b.z1);
-  for(const x of [78.5,93.5]) for(const z of [837.5,852.5]) expect(covered(x,z)).toBe(true);
+  const {at:[cx,cz],ring}=p.tower;
+  for(const x of [cx-ring,cx+ring]) for(const z of [cz-ring,cz+ring]) expect(covered(x,z)).toBe(true);
   expect(p.tiers.stairs).toHaveLength(5);
   for(const {rect:b} of p.tiers.stairs)
     for(const x of [b.x0-2,b.x1+2]) for(const z of [b.z0,b.z1]) expect(covered(x,z)).toBe(true);
