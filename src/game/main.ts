@@ -35,7 +35,7 @@ import { HeartBattles } from './battles';
 import { createGardenBattle, prepareGardenGate, type GardenBattle } from './gardenBattle';
 import { createGardenGroupsBattle, prepareGardenGroupDoors, type GardenGroupsBattle } from './gardenGroups';
 import { BossEntrance } from './bossEntrance';
-import { GARDEN_OPENING_ID, GARDEN_SPRING_GATE_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, overTrigger, springGateSpec } from './gardenOpening';
+import { GARDEN_OPENING_ID, GARDEN_SPRING_GATE_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, openingShogunWalk, overTrigger, springGateSpec } from './gardenOpening';
 import { GARDEN_SEAL_XZ, gardenOpeningSeenBySave, gardenResumePose, type GardenSeason } from './gardenSeasonSave';
 import { GardenIntroShogun } from '../mechanics/boss/master/gardenIntro';
 import { GARDEN_BATTLE_GROUP, GARDEN_BATTLE_ON, placeGardenBattle } from '../world/journey/palace/gardenBattle';
@@ -377,7 +377,9 @@ if (seasonsSetup) {
 const courtGate = level.barredGates?.find((g) => g.id === COURT_GATE.id);
 const openingPlaces = courtGate ? openingFromPlan(level) : null;
 const openingPast = springFirst || gardenOpeningSeenBySave(saved) || battles.held.won.has(GARDEN_BATTLE_GROUP) || !!saved?.opened?.includes(COURT_GATE.id) || pastGarden(shrineTracker.last);
-const introShogun = openingPlaces && !openingPast ? new GardenIntroShogun({ seal: openingPlaces.seal, gate: openingPlaces.gate }) : null;
+const introShogun = openingPlaces && !openingPast
+  ? new GardenIntroShogun({ seal: openingPlaces.seal, gate: openingPlaces.gate, walk: openingShogunWalk(openingPlaces.gate), times: { endAt: OPENING_TIMES.d } })
+  : null;
 /** Entrance controller for the garden: uses the battle's controller when active, or a standalone one for a walk-through garden with no enemies. */
 const sceneEntrance = garden?.entrance ?? (openingPlaces ? new BossEntrance({ seen: saved?.seenEntrances, reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches }) : null);
 /** Only the picture: the bars themselves are solid throughout (BarredGates). */
@@ -1101,10 +1103,18 @@ const loop = new Loop({
     const pv = views.find((v) => v.id === player.id);
     if (pv && deathDir && pv.anim === 'dead') pv.deathDir = deathDir;
     if (pv && (spawnT > 0 || awaitingStart)) pv.presence = awaitingStart ? 0 : Math.min(pv.presence ?? 1, 1 - spawnT / SPAWN_DURATION);
+    // While any cinematic scene / entrance holds the camera (and on the single return frame before sim steps), draw the player whole
+    // without stealth/spawn fade — render view only; his real simulation state stays untouched (World Art 2 e6cf4b94, Captain 76f7c4ae).
+    if ((entering || openingHudAlpha < 0.999) && pv) {
+      pv.hidden = false;
+      pv.invulnerable = false;
+      pv.presence = 1;
+    }
     if (vfx) cam.shake = vfx.shakeOffset();
     if (entering) sceneEntrance?.applyCamera(cam, sim.physics, level.bounds);
     else if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv, frameDt), passes: lensPasses, headroom: lensHeadroom, screens: doorScreens.screens() });
     stage.applyCamera(cam);
+    stage.camera.userData.cinematic = entering;
 
     const dt = paused || runEnded ? 0 : frameDt;
     chars.sync(views, dt, t);
@@ -1122,10 +1132,17 @@ const loop = new Loop({
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
     hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens
     hv.secrets = finds.secrets(battles.wellsFound); // (the pause menu's count)
-    if (keepers.any) hv.keepers = runEnded ? null : keepers.view(views);
-    if (battles.any && !runEnded) {
+    if (keepers.any) hv.keepers = runEnded || entering ? null : keepers.view(views);
+    if (battles.any && !runEnded && !entering) {
       hv.keepers = battles.line(player, hv.keepers ?? null); // (one line: the nearest of gate, seal and well)
       hv.battleAway = battles.away(); // (takes precedence over `keepers` in the UI while outside an active battle's ground)
+    }
+    if (entering) {
+      hv.keepers = null;
+      hv.battleAway = null;
+      hv.affordances = [];
+      hv.lockOn = null;
+      hv.prompt = null;
     }
     const openingCinematic = !!sceneEntrance?.active && (sceneEntrance.current?.id === GARDEN_OPENING_ID || sceneEntrance.current?.id === GARDEN_SPRING_GATE_ID);
     const targetAlpha = openingCinematic ? 0 : 1;

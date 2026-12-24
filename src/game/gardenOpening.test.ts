@@ -96,15 +96,15 @@ describe('gardenOpening (Shogun opening scene A–D -> Spring E)', () => {
     expect(cam.position).toEqual(SHOTS[3].camPos[0]);
     expect(events).toEqual(['vanish', 'appear']);
 
-    // Shot D (4.2..6.7 s): gate shuts at 5.0 s
-    entrance.step(1.5, emptyInput()); // elapsed 5.2
+    // Shot D (4.2..8.7 s): gate shuts at 6.8 s after Shogun clears z = 895
+    entrance.step(3.2, emptyInput()); // elapsed 6.9
     entrance.applyCamera(cam, null);
     expect(cam.position).toEqual(SHOTS[4].camPos[0]);
     expect(events).toEqual(['vanish', 'appear', 'gateShut']);
     expect(opening.gateShut).toBe(true);
 
-    // At 6.7 s: chains directly into Shot E (Berserker) with NO return to player between them
-    entrance.step(1.5, emptyInput()); // elapsed 6.7 -> finishes A–D and starts Spring E immediately
+    // At 8.7 s: chains directly into Shot E (Berserker) with NO return to player between them
+    entrance.step(1.9, emptyInput()); // elapsed 8.8 >= 8.7 -> finishes A–D and starts Spring E immediately
     expect(entrance.active).toBe(true);
     expect(entrance.current?.id).toBe(SPRING_SPEC.id);
     expect(events).toEqual(['vanish', 'appear', 'gateShut', 'spring']);
@@ -206,7 +206,7 @@ describe('gardenOpening (Shogun opening scene A–D -> Spring E)', () => {
         skip.pressed.jump = true;
         entrance.step(0.05, skip);
       } else {
-        entrance.step(6.2, emptyInput()); // Shot D ends -> chains straight into Shot E
+        entrance.step(8.2, emptyInput()); // Shot D ends (8.7 s) -> chains straight into Shot E
         expect(entrance.current?.id).toBe(GARDEN_SPRING_GATE_ID);
         // At 0.2 s into Shot E: gate is still shut, fov is 50
         entrance.step(0.2, emptyInput());
