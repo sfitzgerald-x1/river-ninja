@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { BANDIT_KING } from '../shared/tuning';
-import { GRID, GroundPlanner, PENDING, type PathResult } from './groundPath';
+import { gentlePlanner, GRID, GroundPlanner, PENDING, type PathResult } from './groundPath';
 import { fortBenchLevel } from './fortBench';
 import { flatLevel } from './testkit';
 
@@ -134,4 +134,30 @@ describe('groundPath: the second look at his real footing', () => {
     expect(changed).toEqual([]);
     expect(added).toBeGreaterThan(0);
   }, 60_000);
+});
+
+describe('groundPath: built stairs for one who drops no more than 0.45 m at once (the blue knight)', () => {
+  /** `n` steps of `rise` by `tread` m up along z from z = `oz`, 3 m wide, to a floor; `gap`: this step is missing (its place is as high as the one before it). */
+  const stair = (rise: number, tread: number, n: number, ox: number, oz: number, gap = -1) => {
+    const steps = Array.from({ length: n }, (_, k) => ({ id: k + 1, box: box3(ox - 1.5, -1, oz + tread * k, ox + 1.5, rise * (k === gap ? k : k + 1), oz + tread * (k + 1)), material: 'stone' as const }));
+    const lv = flatLevel([...steps, { id: 99, box: box3(ox - 4, -1, oz + tread * n, ox + 4, rise * n, oz + tread * n + 8), material: 'stone' as const }]);
+    const ways = (drop: number) => {
+      const p = gentlePlanner(new PhysicsWorld(lv), 0.5, 2.05, drop, true);
+      const foot = { x: ox, y: 0, z: oz - 4 }, head = { x: ox, y: rise * n, z: oz + tread * n + 3 };
+      return [p.path(foot, head, 1), p.path(head, foot, 1)].map((r) => Array.isArray(r));
+    };
+    return ways;
+  };
+  const OFFSETS = [0, 0.3, 0.6, 0.9, 1.2];
+  // RED without `-dy > this.maxDrop` in `step`: two cells catch two or three risers, 0.5 or 0.75 m, and every way down is refused.
+  it('steps of 0.25 m (the ruined tower, the palace garden): up and down, wherever they stand on the grid', () => {
+    for (const tread of [0.4, 0.417, 0.422, 0.433]) for (const ox of OFFSETS) for (const oz of OFFSETS)
+      expect(stair(0.25, tread, 18, ox, oz)(0.45), `tread ${tread} at ${ox}, ${oz}: [up, down]`).toEqual([true, true]);
+  });
+  it('but no real drop: not off a floor 0.75 m up without steps, nor down a stair with a step missing (0.5 m at once)', () => {
+    for (const ox of OFFSETS) for (const oz of OFFSETS) {
+      expect(stair(0.75, 0.4, 1, ox, oz)(0.45), `a floor 0.75 m up at ${ox}, ${oz}`).toEqual([false, false]);
+      expect(stair(0.25, 0.42, 18, ox, oz, 9)(0.45), `the tenth step missing at ${ox}, ${oz}`).toEqual([false, false]);
+    }
+  });
 });
