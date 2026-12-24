@@ -5,7 +5,7 @@ import { GARDEN_BIG as plan } from '../../world/journey/palace/gardenBig';
 import { bigTrunkRadius, type BigTree } from '../../world/journey/palace/gardenLayouts';
 import type { readForest } from './nature';
 import { gardenBole, ginkgo, pondCherry, seatCrown, snowyFork } from './gardenSpecimens';
-import { sprig } from './sprig';
+import { branchBrush, sprig } from './sprig';
 import { sakura, sakuraFork } from './sakura';
 import { plantGeometry } from './trees';
 
@@ -91,9 +91,67 @@ function crown(t:BigTree,kit:GardenForest,variant:number):{branch:T.BufferGeomet
   }
 }
 
+// Keep low fans beside the rail. Narrow the crown as a whole on the
+// path-facing side: bending individual leaf cards up creates pink streaks.
+function besideWalk(t:BigTree,g:T.BufferGeometry) {
+  const {decks,stairs}=plan.walk;
+  const p=g.attributes.position,r=bigTrunkRadius(t)+.11;
+  if(t.kind==='weeping') {
+    // This tree leans lengthwise above the pond. Preserve the whole reach
+    // of its trailing branches beyond the corner of the deck.
+    const lip=Math.max(...decks.map(b=>b.z1))-t.z+.09;
+    for(let i=0;i<p.count;i++) {
+      const u=p.getX(i),v=p.getZ(i);
+      if(u>r&&v<0) p.setZ(i,T.MathUtils.lerp(v,lip*Math.tanh(v/lip),T.MathUtils.smoothstep(u,r,2)));
+    }
+    return;
+  }
+  for(const b of [...decks,...stairs.map(s=>s.rect)]) {
+    const dx=Math.max(b.x0-t.x,t.x-b.x1),dz=Math.max(b.z0-t.z,t.z-b.z1);
+    const alongX=dx>dz,room=Math.max(dx,dz)-.08;
+    if(room>t.width*.72||room<=r) continue;
+    const sign=alongX?(t.x<b.x0?1:-1):(t.z<b.z0?1:-1);
+    for(let i=0;i<p.count;i++) {
+      const a=sign*(alongX?p.getX(i):p.getZ(i));
+      if(a<=r) continue;
+      const k=room-r;
+      const value=sign*(r+k*Math.tanh((a-r)/k));
+      if(alongX) p.setX(i,value); else p.setZ(i,value);
+    }
+  }
+}
+
+// The two inside cherries carry long leaders. Rise inside the rail first,
+// then fork outward into distinct bunches with daylight between them. Same
+// brush, atlas, lens test and draw as their lower, untouched blossom.
+function highBoughs(t:BigTree) {
+  const {decks,top}=plan.walk;
+  const lanes=decks.filter(b=>b.x0<t.x&&t.x<b.x1);
+  if(t.season!=='spring'||t.kind!=='cherry'||!lanes.some(b=>b.z1<t.z)||!lanes.some(b=>b.z0>t.z)) return;
+  const {stroke,tuft,rng,finish}=branchBrush(t.seed,true);
+  for(const b of lanes) {
+    const z=(b.z0+b.z1)/2-t.z,edge=z>0?b.z0-t.z:b.z1-t.z;
+    const y=top-plan.floor+4.4+rng.range(0,.48),dx=rng.range(-1.45,1.45);
+    const base=new T.Vector3(0,root-.09,0),fork=new T.Vector3(dx*.38,y-.24,edge*.68);
+    const tip=new T.Vector3(dx,y+.35,z+.85*Math.sign(z));
+    const knots=[base,new T.Vector3(-dx*.3,4.8,edge*.22),fork,new T.Vector3(dx*.84,y+.16,z*.84),tip];
+    stroke(knots,.177,true);
+    const leader=new T.CatmullRomCurve3(knots).getPoints(12);
+    for(let i=0;i<7;i++) {
+      const start=leader[6+i],side=i%2?1:-1;
+      const bud=start.clone().add(new T.Vector3(side*rng.range(.78,1.7),rng.range(-.16,.5),rng.range(-.33,.66)));
+      stroke([start,start.clone().lerp(bud,.56).add(new T.Vector3(0,.18,.16)),bud],.056);
+      tuft(bud,rng.range(0,6.28),rng.range(.82,1.19),57,.64);
+    }
+    tuft(tip,dx,1.12,75,.7);
+  }
+  return finish();
+}
+
 // Bring the skirt up gradually rather than clipping the hanging ends in a
 // horizontal plane. The cherry can hang over the pond, never over its bridge.
 export function clearSkirt(t:BigTree,g:T.BufferGeometry) {
+  if(t.season==='spring') besideWalk(t,g);
   const p=g.attributes.position,r=bigTrunkRadius(t)+.096;
   const {shallow:s,littleBridge:b}=plan;
   const top=wallTree(t)?gardenHeight(t):0;
@@ -119,7 +177,8 @@ export function clearSkirt(t:BigTree,g:T.BufferGeometry) {
 /** Local, turned but not yet translated. The full tree uses the kit's own
  * cutout maps. A separate opaque batch carries wood and snow in all seasons. */
 export function nearCrown(t:BigTree,kit:GardenForest,variant:number) {
-  const r=bigTrunkRadius(t),{branch,leaf}=crown(t,kit,variant);
+  const r=bigTrunkRadius(t);
+  let {branch,leaf}=crown(t,kit,variant);
   const size=new T.Box3();
   for(const g of [branch,leaf]) if(g) {g.computeBoundingBox();size.union(g.boundingBox!);}
   const span=size.getSize(new T.Vector3()),w=t.width/Math.max(span.x,span.z),h=(gardenHeight(t)-root)/size.max.y;
@@ -132,6 +191,11 @@ export function nearCrown(t:BigTree,kit:GardenForest,variant:number) {
     if(g===branch) seatCrown(branch,r,1);
     g.rotateY(t.yaw).translate(0,root,0);
     clearSkirt(t,g);
+  }
+  const high=highBoughs(t);
+  if(high&&leaf) {
+    branch=mergeGeometries([branch,high.branch])!;
+    leaf=mergeGeometries([leaf,high.leaf])!;
   }
   if(!branch.attributes.color) {
     const a=new T.Float32BufferAttribute(new Float32Array(3*branch.attributes.position.count),3);

@@ -5,21 +5,19 @@ import { GARDEN_PLAN as plan, type P2, type Rect } from '../../world/journey/pal
 import { gardenPaths, gardenBamboo, type Season } from '../../world/journey/palace/gardenParts';
 import { ARROW_WALK } from '../../world/journey/palace/arrowWalk';
 import { gardenWeight, type GardenSeasons } from './gardenSeasons';
-import { gardenBelt } from './gardenBelt';
 import { gardenMoss } from './gardenMoss';
 import { autumnPlant } from './gardenAutumn';
 import type { Forms } from './forms';
 import { Strokes } from './trees';
+import { clearings } from './gardenClearings';
 
-const {bounds,open,gate,berserkerGate:yard,descentClear:w,descentDeep:d,terrace,stream}=plan;
+const {bounds,open,gate,terrace,stream}=plan;
 // Gate 3 extends into the garden before the first stair. Keep the entire
 // gatehouse clear, including the camera's approach between its jambs.
-const keep:Rect[]=[plan.avenue,plan.gravel,ARROW_WALK.g3,terrace.up,terrace.floor,terrace.down,
+const keep:Rect[]=[...clearings,plan.avenue,plan.gravel,ARROW_WALK.g3,terrace.up,terrace.floor,terrace.down,
   {x0:gate.x0,x1:gate.x1,z0:gate.z-8,z1:bounds.z1},
-  {x0:yard.x-d,x1:yard.back,z0:yard.front.z0,z1:yard.front.z1},
   {x0:bounds.x0,x1:plan.hallCorner.x,z0:bounds.z0,z1:plan.hallCorner.z},
   {x0:plan.pagoda[0]-9.6,x1:plan.pagoda[0]+9.6,z0:plan.pagoda[1]-8.3,z1:plan.pagoda[1]+8.3},
-  ...plan.descents.map(({at:[x,z],into})=>({x0:x-w,x1:x+w,z0:into==='-z'?z-d:z,z1:into==='-z'?z:z+d})),
   ...plan.edge.gates.map(([x,z])=>({x0:x-2,x1:x+2,z0:z-plan.edge.gateWide/2,z1:z+plan.edge.gateWide/2})),
 ];
 const overlaps=(x:number,z:number,r:number,b:Rect)=>x+r>b.x0&&x-r<b.x1&&z+r>b.z0&&z-r<b.z1;
@@ -51,54 +49,11 @@ function clearances() {
 
 type Beds=ReturnType<typeof clearances>;
 const seasons:Season[]=['summer','autumn','spring','winter'];
-// Conform ground-hugging drifts and all three rows of a bay to the bank.
+// Conform ground-hugging drifts to the bank.
 function settle(g:BufferGeometry,ground:Heightfield) {
   const p=g.attributes.position;
   for(let i=0;i<p.count;i++) p.setY(i,p.getY(i)+ground.height(p.getX(i),p.getZ(i)));
   return g;
-}
-
-function walls(tall:Forms,ground:Heightfield,field:GardenSeasons,clear:Beds['clear']) {
-  // Probe half-metre squares from the wall inward. A narrow stretch beside
-  // the gravel can take a shallower screen; don't discard the entire bay.
-  let seed=351;
-  function row(x:number,z:number,yaw:number,length:number) {
-    const dx=Math.cos(yaw),dz=-Math.sin(yaw),depths:number[]=[];
-    for(let t=.25;t<length;t+=.5) {
-      let depth=0;
-      while(depth<3.5 && clear(x+dx*t-dz*(depth+.25),z+dz*t+dx*(depth+.25),.36,true)) depth+=.5;
-      depths.push(depth);
-    }
-    for(let start=0;start<depths.length;) {
-      if(!depths[start]) { start++; continue; }
-      let end=start+1;
-      while(end<depths.length&&depths[end]) end++;
-      const count=Math.max(1,Math.round((end-start)/14));
-      for(let i=0;i<count;i++) {
-        const first=start+Math.round(i*(end-start)/count),last=start+Math.round((i+1)*(end-start)/count);
-        if(last-first<4) continue;
-        const t=(first+last)/4,u=x+dx*t,v=z+dz*t;
-        const weights=seasons.map((_,i)=>gardenWeight(field,u-1.8*dz,v+1.8*dx,i as 0|1|2|3));
-        const season=seasons[weights.indexOf(Math.max(...weights))];
-        const depth=Math.min(...depths.slice(first,last));
-        const bay=gardenBelt(season,seed++),p=bay.attributes.position;
-        // The western walk passes very close to the wall. Train the stems
-        // along it but let snow-laden branches fan out above head height.
-        for(let k=0;k<p.count;k++) {
-          const spread=Math.max(0,Math.min(1,(p.getY(k)-plan.trunk-.15)/2));
-          p.setZ(k,p.getZ(k)*(depth+spread*Math.max(0,2-depth))/3.6);
-        }
-        bay.scale((last-first)/12,1,1).rotateY(yaw).translate(u,0,v);
-        tall.markProp(()=>tall.litter(settle(bay,ground),true));
-      }
-      start=end;
-    }
-  }
-  const {x0,x1,z0,z1}=bounds;
-  row(plan.hallCorner.x,z0+.4,0,x1-plan.hallCorner.x);
-  row(x1,z1-.4,Math.PI,x1-x0);
-  row(x0+.2,z1,Math.PI/2,z1-plan.hallCorner.z);
-  row(x1-.54,z0,-Math.PI/2,z1-z0);
 }
 
 // Flat ivy hangs from the coping, never a freestanding screen across a
@@ -107,11 +62,12 @@ function creepers(tall:Forms,ground:Heightfield,field:GardenSeasons) {
   const r=new Rng(909),palettes=[['#316138','#718b36'],['#b5441e','#c37d26'],
     ['#547140','#a8b944'],['#204843','#809e90']];
   for(const {at:[x,z],into} of plan.descents) {
-    const sign=into==='+z'?1:-1;
-    const weights=seasons.map((_,i)=>gardenWeight(field,x,z+sign,i as 0|1|2|3));
+    const yaw=into==='+x'?Math.PI/2:into==='+z'?0:Math.PI;
+    const u=x+Math.sin(yaw),v=z+Math.cos(yaw);
+    const weights=seasons.map((_,i)=>gardenWeight(field,u,v,i as 0|1|2|3));
     const s=weights.indexOf(Math.max(...weights));
     const g=new Strokes(false,r);
-    for(let i=-7;i<=7;i++) {
+    for(const i of [-6,-4,5]) {
       const home=i*.39,reach=Math.abs(i)/7;
       const length=2.5+5.6*reach+r.range(-1.1,1.8),n=Math.ceil(length/.55);
       const at=(t:number)=>new V(home+.18*Math.sin(t*8+i)+.19*Math.sin(13*t-i),
@@ -130,7 +86,7 @@ function creepers(tall:Forms,ground:Heightfield,field:GardenSeasons) {
         a=b;
       }
     }
-    const sheet=g.finish().rotateY(sign===1?0:Math.PI).translate(x,ground.height(x,z+sign),z);
+    const sheet=g.finish().rotateY(yaw).translate(x,ground.height(u,v),z);
     tall.markProp(()=>tall.litter(sheet,true));
   }
 }
@@ -208,11 +164,11 @@ function clump(roots:V[],r:Rng,season:Season,frost:number,young:boolean) {
 
 export function plantBeds(ground:Heightfield,tall:Forms,low:Forms,field:GardenSeasons) {
   const beds=clearances(),r=new Rng(741);
-  walls(tall,ground,field,beds.clear);
   creepers(tall,ground,field);
   corners(low,ground,field,beds.clear);
   const groups=new Map<number,{season:Season;roots:V[]}>();
   for(const {clump:id,season,x,z} of gardenBamboo()) {
+    if(Math.min(x-bounds.x0,bounds.x1-x,z-bounds.z0,bounds.z1-z)<3) continue;
     if(!beds.clear(x,z,season==='spring'?.53:1,true)) continue;
     if(!groups.has(id)) groups.set(id,{season,roots:[]});
     groups.get(id)!.roots.push(new V(x,ground.height(x,z),z));
