@@ -378,8 +378,8 @@ describe('events, stealth and view', () => {
     const dash = [r.p.view().animProgress, ...sample('airDash', 20)];
     expect(rising(dash)).toBe(true);
     expect(dash[dash.length - 1]).toBeGreaterThan(0.9);
-    // hard landing → land progress
-    const r2 = moveRig({ x: -15, y: 8, z: 0 }, { settle: 0 });
+    // hard landing → land progress (4.5 m drop: above hardLandSpeed 16 m/s, below autoRollMinFall 5.0 m)
+    const r2 = moveRig({ x: -15, y: 4.5, z: 0 }, { settle: 0 });
     r2.until(() => r2.p.motor.grounded, {}, 200);
     const land: number[] = [];
     for (let i = 0; i < 12 && r2.p.view().anim === 'land'; i++) {

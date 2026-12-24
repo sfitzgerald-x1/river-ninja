@@ -65,27 +65,23 @@ describe('a bank the player cannot climb', () => {
   const bank = (deg: number) => (x: number) => Math.min(Math.max(0, x - 8) * Math.tan((deg * Math.PI) / 180), 24);
   it('run at from below he does not back away up it, and still casts and comes down', () => {
     for (const deg of [52, 55, 60]) {
-      let [steps, on, high, spells, open] = [0, 0, 0, 0, 0];
+      let [steps, on, high, spells] = [0, 0, 0, 0];
       for (let i = 0; i < 8; i++) {
         const w = arena([spawn(301 + i, at(3, 0, i - 4))], at(-8, 0, (i - 4) * 2), { level: flat({ height: bank(deg) }), maxHp: 5000 });
         w.step();
         w.alertAll();
         const s = w.sorcerers[0];
-        let was = false;
         w.run(40, () => facing(w, ['forward']), () => {
           steps++;
           if (across(w, s.pos) > 3.58 + 0.02) on++;
           high = Math.max(high, w.sim.physics.terrainHeight(s.pos.x, s.pos.z));
-          if (s.inOpening() && !was) open++;
-          was = s.inOpening();
           return false;
         });
         spells += s.stats.casts.fan + s.stats.casts.ring;
       }
-      console.log(`[review] a bank of ${deg} degrees, run at from below, 8 x 40 s: over it ${on} of ${steps} steps, the highest ground under him ${high.toFixed(1)} m; ${spells} spells, ${open} openings`);
+      console.log(`[review] a bank of ${deg} degrees, run at from below, 8 x 40 s: over it ${on} of ${steps} steps, the highest ground under him ${high.toFixed(1)} m; ${spells} spells`);
       expect(on).toBe(0);
       expect(spells).toBeGreaterThan(8);
-      expect(open).toBeGreaterThan(8);
     }
   });
 

@@ -10,6 +10,7 @@ export type SoundName =
   | 'step-snow'
   | 'step-water'
   | 'step-skim'
+  | 'rustle'
   | 'jump'
   | 'land-soft'
   | 'land-hard'
@@ -78,20 +79,21 @@ export const SOUNDS: Record<SoundName, Sound> = {
   'step-snow': { says: 'Step on snow', made: true, openai: true, versions: 1, takes: 4, level: BLADE - 24, reach: 16, game: true, vary: BODY },
   'step-water': { says: 'Wading', made: true, openai: true, versions: 1, takes: 4, level: BLADE - 13, reach: 20, game: true, vary: BODY },
   'step-skim': { says: 'Step on the water', made: true, openai: true, versions: 1, takes: 4, level: BLADE - 24, reach: 18, game: true, vary: BODY },
+  rustle: { says: 'Through the brush', made: true, openai: true, versions: 1, takes: 4, level: BLADE - 22, reach: 18, game: true, vary: BODY },
+  jump: { says: 'Jump', made: true, openai: true, versions: 1, takes: 3, level: BLADE - 26, reach: 14, game: true, vary: BODY },
+  'land-soft': { says: 'Soft landing', made: true, openai: true, versions: 1, takes: 3, level: BLADE - 22, reach: 18, game: true, vary: BODY },
+  'land-hard': { says: 'Hard landing', made: true, openai: true, versions: 1, takes: 3, level: BLADE - 15, reach: 30, game: true, vary: BODY },
+  roll: { says: 'Roll', made: true, openai: true, versions: 1, takes: 3, level: BLADE - 24, reach: 14, game: true, vary: BODY },
   'sword-swish': { says: 'Sword swish', made: true, openai: true, versions: 1, takes: 2, level: BLADE - 15, reach: 24, game: true, vary: STEEL },
   'sword-swish-heavy': { says: 'Charged stroke', made: true, openai: true, versions: 1, takes: 2, level: BLADE - 11, reach: 28, game: true, vary: STEEL },
   'hit-body': { says: 'Blow on a body', made: true, openai: true, versions: 1, takes: 2, level: BLADE - 7, reach: 28, game: true, vary: BODY },
   'hit-body-heavy': { says: 'Charged blow', made: true, openai: true, versions: 1, takes: 2, level: BLADE - 4, reach: 32, game: true, vary: BODY },
   'blade-on-blade': { says: 'Blade on blade', made: true, versions: 1, takes: 5, level: BLADE, reach: 36, game: true, vary: STEEL },
   'shuriken-throw': { says: 'Shuriken thrown', made: true, openai: true, versions: 1, takes: 2, level: BLADE - 24, reach: 20, game: true, vary: STEEL },
+  'shuriken-wood': { says: 'Shuriken in wood', made: true, openai: true, versions: 1, takes: 4, level: BLADE - 13, reach: 30, game: true, vary: STEEL },
+  'shuriken-stone': { says: 'Shuriken on stone', made: true, openai: true, versions: 1, takes: 4, level: BLADE - 12, reach: 30, game: true, vary: STEEL },
 
   // No files yet: `takes` is filled in and `level` settled when they are made. The lasting ones work out their own distance (lasting.ts).
-  jump: { says: 'Jump', made: false, versions: 1, takes: 0, level: BLADE - 26, reach: 14, game: true, vary: BODY },
-  'land-soft': { says: 'Soft landing', made: false, versions: 1, takes: 0, level: BLADE - 22, reach: 18, game: true, vary: BODY },
-  'land-hard': { says: 'Hard landing', made: false, versions: 1, takes: 0, level: BLADE - 15, reach: 30, game: true, vary: BODY },
-  roll: { says: 'Roll', made: false, versions: 1, takes: 0, level: BLADE - 24, reach: 14, game: true, vary: BODY },
-  'shuriken-wood': { says: 'Shuriken in wood', made: false, versions: 1, takes: 0, level: BLADE - 13, reach: 30, game: true, vary: STEEL },
-  'shuriken-stone': { says: 'Shuriken on stone', made: false, versions: 1, takes: 0, level: BLADE - 12, reach: 30, game: true, vary: STEEL },
   'warn-light': { says: 'Warning: a light blow', made: false, versions: 1, takes: 0, level: -20, reach: 70, game: true, vary: STEEL, first: true },
   'warn-heavy': { says: 'Warning: a heavy blow', made: false, versions: 1, takes: 0, level: -17, reach: 70, game: true, vary: STEEL, first: true },
   'bar-shut': { says: 'A barred gate shuts', made: false, versions: 1, takes: 0, level: -19, reach: 60, game: true, vary: BODY },

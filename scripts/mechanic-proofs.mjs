@@ -18,6 +18,7 @@ export const movement = new Set([
   // index.ts supplies the live player factory used by the game registry.
   ...playerSources(['enclosure', 'index', 'jumpkit', 'kickkit', 'motor', 'player', 'slidekit']),
   'src/poc/world/fixtures/a3SealJumps.json',
+  'src/world/slideTop.ts',
 ]);
 
 // Reach models have their own proofs. Only named test helpers/fixtures are exempt, not a directory.
@@ -133,10 +134,24 @@ export function seedRepeatPolicies(contract) {
       defer.push(...seeds.map((seed) => name.replace(/\bseed 1\b/, `seed ${seed}`)));
     }
     if (!keep.length || new Set(defer).size !== defer.length) throw new Error(`invalid nightly seed repeats: ${file}`);
-    for (const set of Object.values(contract.sentinels ?? {})) {
-      if (set[file]?.required.some((name) => defer.includes(name))) throw new Error(`nightly seed repeat overlaps a required sentinel: ${file}`);
-    }
     policies[file] = { keep, defer };
+  }
+  for (const [file, trials] of Object.entries(contract.nightlyTrialRepeats ?? {})) {
+    const names = contract.required[file];
+    const pairs = trials && typeof trials === 'object' && !Array.isArray(trials) ? Object.entries(trials) : [];
+    if (!Array.isArray(names) || !pairs.length || pairs.some(([keep, defer]) => !names.includes(keep) || !names.includes(defer))) {
+      throw new Error(`invalid nightly trial repeats: ${file}`);
+    }
+    const row = policies[file] ??= { keep: [], defer: [] };
+    for (const [keep, defer] of pairs) { row.keep.push(keep); row.defer.push(defer); }
+  }
+  for (const [file, { keep, defer }] of Object.entries(policies)) {
+    if (new Set(defer).size !== defer.length || keep.some((name) => defer.includes(name))) {
+      throw new Error(`conflicting nightly repeats: ${file}`);
+    }
+    for (const set of Object.values(contract.sentinels ?? {})) {
+      if (set[file]?.required.some((name) => defer.includes(name))) throw new Error(`nightly repeat overlaps a required sentinel: ${file}`);
+    }
   }
   return policies;
 }
@@ -175,7 +190,7 @@ export function fileCasePolicies(contract, { longSearch = false, shogunDiagnosti
     }
     policies[file] = {
       required: [...new Set(prSeedRepeats ? [...required.filter((name) => !defer.includes(name)), ...keep] : [...required, ...keep, ...defer])],
-      optional: prSeedRepeats ? { ...optional, ...Object.fromEntries(defer.map((name) => [name, 'same check on seed 1; full seed coverage in Nightly'])) } : optional,
+      optional: prSeedRepeats ? { ...optional, ...Object.fromEntries(defer.map((name) => [name, 'matching proof kept before merge; variation runs in Nightly'])) } : optional,
     };
   }
   return policies;

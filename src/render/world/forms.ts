@@ -9,6 +9,7 @@ import { markRim } from './architecture';
 import { crestRock } from './crestRock';
 import { masonry } from './collapsedBridge';
 import { snowCrag } from './snowCrag';
+import { winterSpur } from './winterSpur';
 import { shrineStage, stele } from './sunken';
 import { logPile } from './logPile';
 import { watchCloth, watchHem } from './watchCloth';
@@ -637,6 +638,7 @@ export class Forms extends TollKit {
   }
 
   private drawSolid(s: Solid, ground?:Heightfield) {
+    if(s.group===2610 && s.tag?.startsWith('winter-find-')) return this.litter(winterSpur(s),true);
     if(ground && (s.tag==='waystation-cart'||s.tag==='waystation-firewood')) return this.litter(waystationLoad(s,ground),true);
     const { min: a, max: b } = s.box;
     const r = new Rng(s.id);

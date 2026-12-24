@@ -118,14 +118,18 @@ describe('H-SLEEP: never while skipping could be noticed', () => {
     e(w.enemies[1]).vel = { x: 1, y: 0, z: 0 };
     expect(h.canSleep(w.ctx())).toBe(false);
     e(w.enemies[1]).vel = { x: 0, y: 0, z: 0 };
+    Object.assign(w.player.pos, at(0, 0, 20)); // within stretched leash (<= 28 m) so LeashStretch admits the hit
     deliverHit(w.ctx(), h, makeHit(w.player, h, { kind: 'shuriken', damage: 1, knockback: 0 }));
+    Object.assign(w.player.pos, at(0, 0, 150));
     expect(h.canSleep(w.ctx())).toBe(false);
   });
   it('a corpse ticks until it has expired (NINJA.corpseTime); an inert duplicate or a retired heavy never acts (true)', () => {
     const w = world([spawn(1401, at(0, 0, 0), 0)], at(0, 0, 150), true);
     w.step();
     const h = w.heavies[0];
+    Object.assign(w.player.pos, at(0, 0, 2)); // within melee reach so LeashStretch admits the killing swipe
     deliverHit(w.ctx(), h, makeHit(w.player, h, { kind: 'swipe', damage: 9999, heavy: true, knockback: 0 }));
+    Object.assign(w.player.pos, at(0, 0, 150));
     expect(h.alive()).toBe(false);
     let first = -1;
     for (let i = 0; i < Math.round((NINJA.corpseTime + 1) / dt); i++) {

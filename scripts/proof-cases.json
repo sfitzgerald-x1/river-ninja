@@ -1,5 +1,19 @@
 {
   "nightlySeedRepeats": {
+    "src/game/sakuraShrine.test.ts": {
+      "1. where he is put back > seed 1, the gate shut: on the ground before the bridge, clear of the gate, looking over the bridge": [2, 3],
+      "1. where he is put back > seed 1, the gate open: on the ground before the bridge, clear of the gate, looking over the bridge": [2, 3],
+      "2. only from this side > seed 1: from no place on the maze’s side of the shut bar does it arm": [2, 3],
+      "3. no step to the wall, no slot > seed 1: every solid top by it is a slide-off top or 8.2 m under the wall’s": [2, 3],
+      "4. its quiet > seed 1, the gate shut: nobody has a line to him at the shrine or where he is put back": [2, 3],
+      "4. its quiet > seed 1, the gate open, its keepers gone: nobody has a line to him at the shrine or where he is put back": [2, 3],
+      "4. its quiet > seed 1, the gate shut: no keeper and nobody else of the maze has a way on foot to it": [2, 3],
+      "4. its quiet > seed 1: he stands at it for 20 s, everyone within 60 m alive at his post: nobody is alerted, nobody comes": [2, 3],
+      "5. the real player saves on the bridge’s side of the shut gate only > seed 1: pressed, jumping, sprinting and thrown against it on the maze’s side it is never his; the same on the bridge’s side is": [2, 3],
+      "5. the real player saves on the bridge’s side of the shut gate only > seed 1: struck by the berserker 2506 himself and driven against the bar, neither": [2, 3],
+      "6. dry ground > seed 1: he is put back on level ground 1 m and more from the water, and arms it from dry places only": [2, 3],
+      "6. dry ground > seed 1: how deep the river is beside it; and if it carries him, he comes out on the shrine’s bank": [2, 3]
+    },
     "src/mechanics/enemies/battleLevels.test.ts": {
       "the journey's battles > seed 1: nothing is wrong with them": [2, 3]
     },
@@ -11,6 +25,10 @@
     },
     "src/world/ascent/arena4.test.ts": {
       "nothing on main is renumbered > seed 1: main's solids with their ids, then the four braziers, then her gatehouse": [2, 3]
+    },
+    "src/world/ascent/arenaRecords.test.ts": {
+      "the arenas' records on the stretched journey (Sol on #481) > seed 1": [2, 3],
+      "the arenas' records on the stretched journey (Sol on #481) > THE WHOLE-MAP ORDER JUDGES ALL THREE SEALS (seed 1): nothing past one without passing it": [2, 3]
     },
     "src/world/ascent/journey.test.ts": {
       "the thin journey (preview) > seed 1: every leg's own debug start survives the assembly (`?at=` on the journey)": [2, 3]
@@ -24,8 +42,13 @@
     "src/world/empressRims.test.ts": {
       "the Empress's rims > journey seed 1: behind her court the rock stands at 50": [2, 3]
     },
+    "src/world/journey/autumnPathMaples.test.ts": {
+      "autumn trees along the gates' paths, seed 1 > turns pines to maples in place: every other field of the level is identical, ids and order too": [2, 3],
+      "autumn trees along the gates' paths, seed 1 > no pine within 15 m of a path or a gate (but in the den's green ring), none in the view from the stream": [2, 3],
+      "autumn trees along the gates' paths, seed 1 > turns none in the den's ring and none further out; the background keeps at least 100 pines": [2, 3]
+    },
     "src/world/journey/gatekeepers.test.ts": {
-      "the gatekeepers' yard, seed 1 > the floor is clear, level and in the sun: a blade 1.2 m up catches the light everywhere on it": [2, 3]
+      "the gatekeepers' yard, seed 1 > coming in he sees all four, the gate and its lock in one picture": [2, 3]
     },
     "src/world/journey/stables.test.ts": {
       "the stables, seed 1 > no reeds stand in the yard, and no growth hides a player where none is drawn": [2, 3],
@@ -49,7 +72,34 @@
       "the water data rule > the ascent preview, seed 1: every record passes; one Fall record per fall": [2, 3]
     }
   },
+  "nightlyTrialRepeats": {
+    "src/world/journey/palace/shrineRest.test.ts": {
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds alive": "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds alive (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds dead": "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds dead (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a death puts him back, the reds alive": "the Forecourt shrine: 60 s of rest, 20 of 20 > a death puts him back, the reds alive (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a death puts him back, the reds dead": "the Forecourt shrine: 60 s of rest, 20 of 20 > a death puts him back, the reds dead (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a page reload does, the reds alive": "the Forecourt shrine: 60 s of rest, 20 of 20 > a page reload does, the reds alive (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a page reload does, the reds dead": "the Forecourt shrine: 60 s of rest, 20 of 20 > a page reload does, the reds dead (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > put back there, the reds alive, he walks the shrine's open ground (3 m round it) for 60 s: none of the five notices him": "the Forecourt shrine: 60 s of rest, 20 of 20 > put back there, the reds alive, he walks the shrine's open ground (3 m round it) for 60 s: none of the five notices him (19 repeat trials)"
+    }
+  },
   "required": {
+    "src/world/journey/palace/shrineRest.test.ts": [
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds alive",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds alive (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds dead",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds dead (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a death puts him back, the reds alive",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a death puts him back, the reds alive (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a death puts him back, the reds dead",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a death puts him back, the reds dead (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a page reload does, the reds alive",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a page reload does, the reds alive (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a page reload does, the reds dead",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a page reload does, the reds dead (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > put back there, the reds alive, he walks the shrine's open ground (3 m round it) for 60 s: none of the five notices him",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > put back there, the reds alive, he walks the shrine's open ground (3 m round it) for 60 s: none of the five notices him (19 repeat trials)"
+    ],
     "src/game/sakuraTower.test.ts": [
       "the watchtower camp in the sakura maze > passing by on the path, at any pace, he is no business of hers",
       "the watchtower camp in the sakura maze > the planner finds a way on foot from the fire to the middle of the floor",
@@ -537,16 +587,6 @@
       "8b. set back, broken, killed, retired, called off, the player fallen, put back by a hazard: every tell is settled once, and nothing of his is left",
       "10. who only runs on, round him or straight, is caught and does not get out: it takes a roll, Phase, a double jump or waiting; and it costs him two hearts at most"
     ],
-    "src/mechanics/sorcerer/marks.test.ts": [
-      "who jumps outside every mark while a fan is in the air is not hit, right under a bolt's way too: it goes out on him",
-      "who stands anywhere in a flame, on ground that burns or on planks, is hit by the bolt or burned by the fire that is lit there",
-      "nobody is hit before the flames that told him have stood for half a second, in a jump right at him neither; and who stands there is still hit",
-      "a bolt spent on somebody before it lands: where nothing would burn its mark goes on that very step, where it burns it stays till it is due",
-      "a leaf that shuts right across the way of a bolt: on the next step only the places before it are left, and its mark goes as it is stopped; one far off changes nothing",
-      "up a stair a place keeps its word too, above all where a streak begins: who stands on it is harmed",
-      "the places of a mark are the same whether every river of the level is asked or only those near it",
-      "from afar as from near: the rule spares nobody who runs straight at him or stands at a place, and the streak is as long as the stretch on which a bolt flies low"
-    ],
     "src/mechanics/player/vineMap.test.ts": [
       "every vine takes hold of a runner > seed 1",
       "every vine takes hold of a runner > seed 2",
@@ -554,14 +594,6 @@
     ],
     "src/mechanics/sorcerer/schedule.test.ts": [
       "two bandits beside him wind up at least three quarters of the blows they do when he is silent, and a blow and a bolt never land together"
-    ],
-    "src/poc/sorcerer/throw.test.ts": [
-      "every place a real throw will burn shows its small flames before it burns, and no other place burns",
-      "who stops on an outer bolt's place had seen its flames, or the arrow to it, for half a second, on a wide screen and on an upright phone",
-      "who is hit had seen the mark of that bolt for half a second: on open ground, in water, on planks, on steps and right under him, on both screens",
-      "where a small flame stands who stands there is harmed, and who is hit has a small flame at his feet, on every kind of ground",
-      "a gate that opens in the throw adds no place, one that shuts shelters who is behind it, and with none he is hit in the flames of that very bolt",
-      "a gate that shuts right across the place where a bolt lands: on the step after, a live flame stands behind the leaf only where a place is left, and on planks none is"
     ],
     "src/poc/world/kingSeal.movement.test.ts": [
       "seed 1: the real player reaches the King's exit but cannot cross its closed seal"
@@ -967,6 +999,15 @@
   ],
   "sentinels": {
     "movement": {
+      "src/mechanics/player/slideTop.test.ts": {
+        "required": [
+          "SLIDE-TOP: a top no body stands on > THE CONTROL: the same 6 m pier unflagged IS topped by the sprint run-up (the combat coder's 18 / 20), so the tries below can reach a top",
+          "SLIDE-TOP: a top no body stands on > a 6 m pier, 1.2 × 1.5 m, flagged: 0 of 20 stand on its top by a jump, a double jump, a wall-kick, a sprint run-up (and Phase), with both kits; never perched on it",
+          "SLIDE-TOP: a top no body stands on > (2) THE EXIT ORDER: footing on one side only — he leaves by that side, even facing the other",
+          "SLIDE-TOP: a top no body stands on > (2) THE EXIT ORDER: over a drop on every side — he is shed and falls (never perched, never held)",
+          "SLIDE-TOP: a top no body stands on > (2) THE EXIT ORDER: boxed in by taller walls on all four sides — his validated safe return, an unstuck return (no pip lost)"
+        ]
+      },
       "src/mechanics/player/denseGrowth.test.ts": {
         "required": [
           "dense growth slows him > a sprint never starts in it: from a stand, the sprint keys give the run allowed at that depth, no more"

@@ -51,12 +51,12 @@ function hook(src, id) {
     else if (file.endsWith('/src/world/journey/sakuraHidden.ts')) on('SAKURA_HIDDEN_ON');
     else if (file.endsWith('/src/game/main.ts')) {
       // The loop stops in the same breath in which the run starts: until then no step reaches the sim, so every run begins at sim time 0 however long the page took to load.
-      replace(".then(() => playerSpawn('start'));", `.then(() => {
+      replace(".then(() => playerSpawn('start'))", `.then(() => {
         playerSpawn('start');
         loop.stop();
         window.sightGame = { sim, level, player, cam, loop, stage, chars, vfx, world, post, THREE, Rng: sightMath.Rng, hiddenWay: sightHidden.hiddenWay, sakuraTrail: sightMaze.sakuraTrail,
           on: { maze: sightMaze.SAKURA_MAZE_ON.on, ground: sightGround.SAKURA_GROUND_ON.on, hidden: sightHidden.SAKURA_HIDDEN_ON.on, steps: sightMaze.SAKURA_STEPS_ON.on } };
-      });`);
+      })`);
       src += `
 import * as sightMath from '../core/math';
 import * as sightHidden from '../world/journey/sakuraHidden';

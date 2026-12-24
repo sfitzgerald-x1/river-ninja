@@ -48,7 +48,7 @@ const tagged = (l: Level): string[] => {
 };
 
 describe('with the sakura maze off, nothing of it is left', () => {
-  it('ships on: the maze, its ground and hidden path; and off: the campfire and its ground', () => expect(SHIPPED).toEqual({ maze: true, ground: true, hidden: true, campfire: false, campfireGround: false }));
+  it('ships on: the maze, its ground and hidden path, the campfire and its ground', () => expect(SHIPPED).toEqual({ maze: true, ground: true, hidden: true, campfire: true, campfireGround: true }));
 
   it.each(SEEDS)('seed %i: the same level before and after a build with the maze on; no record names it', async (seed) => {
     const first = build(seed, false), was = await digest(first);

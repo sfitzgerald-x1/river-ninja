@@ -31,6 +31,8 @@ import { GRAVEYARD } from './journey/mournersOn';
 import { AUTUMN_PATCHES_ON } from './journey/autumnPatches';
 import { AUTUMN_PATH_MAPLES_ON } from './journey/autumnPathMaples';
 import { BOSS_EXITS_ON } from './journey/bossExits';
+import { CAMPFIRE_GROUND_ON } from './campfireGround';
+import { CAMPFIRE_ON } from './journey/campfire';
 import { CAMPFIRES_OPEN } from './journey/campfiresOn';
 import { DEN_WAY_ON, EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { FAR_BANK_ON } from './journey/farBank';
@@ -43,6 +45,7 @@ import { WAYSTATION_VILLAGE_ON } from './journey/waystationVillageOn';
 import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
 import { WOOD_BRIDGE_ON } from './journey/woodBridge';
+import { WINTER_FIND_ON } from './journey/winterFind';
 import { DEN_ON } from './journey/den';
 import { EMPRESS_DEN_ON } from './empressDen';
 import { POND_CROSSING_ON, POND_SOUTH_ON } from './journey/pondCrossing';
@@ -50,9 +53,15 @@ import { CLEAR_CROWNS_ON } from './journey/sakuraBlend';
 import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
 import { FALLS_HILL_ON } from './fallsHill';
 import { FORK_BANK_ON } from './forkBank';
+import { COVE_RIM_ON } from './coveRim';
+import { MAUSOLEUM_ON } from './journey/mausoleum';
 import { KING_ROCK_ON } from './kingRock';
 import { PALACE_GROUND_ON } from './relief';
 import { RING_GROUND_ON } from './ringGround';
+import { SUMMER_KEEPERS, SUMMER_WOOD_ON } from './journey/summerFights';
+import { SUMMER_SIDE_ON } from './journey/summerSide';
+import { SUMMER_TOWN_ON } from './journey/summerTown';
+import { SUMMER_WOOD } from './journey/summerWood';
 import { SAKURA_BANK_ON } from './sakuraBank';
 import { SAKURA_GROUND_ON } from './sakuraGround';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
@@ -70,7 +79,8 @@ const MAIN = {
   journey: ['10c9a693a774bf82 82402380843d60bf', '21dcc63b932b4139 b607e4c0cae6dd7c', 'b92fac41e0ad5016 6174c6cfa2d3050a'],
 };
 /** main's own level with the far bank and without anything later, on b4ff5d12 + #675 (7367d37e, moved gorge-deck checkpoint) + #668 (Bandit King's gate): what `GATES_FORK_ON` off gives back */
-const BANK = ['97b8564d24401f5a a7af406566200fa5', '8c425828b9ab2214 a89df3a749ac88c8', '51aa686176afdb12 fb3c0ee2890f1ff2'];
+// Updated for #792 (df767acf3: autumn climb wide bend in farBank.ts; df767acf3^1 passed 3/3, hashes identical from df767acf3 through main)
+const BANK = ['d0ba9ab2208a5bfd 2f6920ae050abbbf', 'efc0b8b405226662 6416e13619a55fe4', '583ecb2d3cd705e1 353be3700fe703a0'];
 const STRETCHED = ['be93a794cceab5a6 24185c1c4149c8cd', 'a61765ec7ee4696a 5fc2ce7686b2ee41', 'f74f177f3bb0aefe 773067a9344ee7b5'];
 
 /** WHAT CAME AFTER THESE PINS, each with a switch of its own (the captain, 2026-12-22: no new numbers for a new feature). It is off where a pin is
@@ -85,10 +95,14 @@ const LATER: Record<string, { on: boolean }> = {
   BANDIT_MOAT_ON,
   BOSS_EXITS_ON,
   CLEAR_CROWNS_ON,
+  CAMPFIRE_GROUND_ON,
+  CAMPFIRE_ON,
   CAMPFIRES_OPEN,
   DEN_ON,
   DEN_WAY_ON,
   EMPRESS_DEN_ON,
+  COVE_RIM_ON,
+  MAUSOLEUM_ON,
   EMPRESS_WOODS_ON,
   FALLS_HILL_ON,
   FAR_BANK_ON,
@@ -105,6 +119,7 @@ const LATER: Record<string, { on: boolean }> = {
   SAKURA_MAZE_ON,
   WAYSTATION_SHRINE_GONE,
   WAYSTATION_VILLAGE_ON,
+  WINTER_FIND_ON,
   WOOD_BRIDGE_ON,
 };
 /** each with what it is as played: one that is off by default stays off in the played level */
@@ -144,7 +159,7 @@ const both = async (l: Level) => `${await digest(l)} ${await rest(l)}`;
 
 const stages = PALACE_STAGES as Record<string, boolean>;
 /** the valley's switches, each with what it is as played: off with what came later */
-const VALLEY = [FOREST_GROUND_ON, NEW_VALLEY, NORTH_LIFT, FOREST_HUNT_ON, YARD_GROVE_ON, GRAVEYARD].map((q: { on: boolean }) => ({ q, played: q.on }));
+const VALLEY = [FOREST_GROUND_ON, NEW_VALLEY, NORTH_LIFT, FOREST_HUNT_ON, YARD_GROVE_ON, GRAVEYARD, SUMMER_TOWN_ON, SUMMER_SIDE_ON, SUMMER_WOOD_ON, SUMMER_KEEPERS, SUMMER_WOOD.quiet].map((q: { on: boolean }) => ({ q, played: q.on }));
 function set(stretch: boolean, palace: boolean, later = true): void {
   for (const { q, played } of VALLEY) q.on = later && played;
   for (const { q, played } of LATER_PLAYED) q.on = later && played;
