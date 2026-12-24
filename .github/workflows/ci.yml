@@ -182,7 +182,7 @@ jobs:
       !cancelled() && ((github.event_name == 'pull_request' && needs.pr-inputs.result == 'success')
       || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 40 }}
     strategy:
       fail-fast: false
       matrix:
@@ -295,10 +295,13 @@ jobs:
     permissions:
       contents: read
       actions: read # find the last passing full-fast run of main, only on a failed hourly/manual run
+    # The merge watcher ignores cancelled full runs; don't turn one into a failed closing check.
     if: >-
       always() && (github.event_name != 'pull_request' || (github.event.pull_request.draft == false
       && (github.event.action != 'labeled' || github.event.label.name == 'ready')))
       && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+      && ((github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+      || (!cancelled() && needs.types-build.result != 'cancelled' && needs.fast.result != 'cancelled'))
     steps:
       - env:
           BUILD: ${{ needs.types-build.result }}
