@@ -11,7 +11,7 @@ import { box3, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { COURT_GATE, COURT_POSTS } from './courtKeepers';
 import { pagodaAt } from './courtPagoda';
-import { DOOR_PARTS, doorPlaces, doorTag, type GardenGroup } from './gardenDoors';
+import { DOOR_PARTS, doorPlaces, doorTag, stoneRolled, type GardenGroup } from './gardenDoors';
 import { GARDEN_PLAN as P, type P2, type Rect } from './gardenPlan';
 import { springCrowd, type CrowdHide, type CrowdMember } from './gardenWaves';
 import { palaceLift } from './graph';
@@ -46,7 +46,7 @@ export const classOfGroups = (id: number): Class | undefined => CLASS.get(id);
 /** One who comes in, his feet: he stands at `from` first and goes to `to`, over the points `by` (round a wall's corner). `leap`: he jumps down instead. `after`: s after his door has opened. */
 export interface GardenCome { id: number; class: Class; from: Vec3; by?: Vec3[]; to: Vec3; yaw: number; after: number; leap?: true; /** one of the crowd: 20 health, a quarter of a kill for his abilities (`EnemySpawn.fodder`) */ fodder?: true }
 /** A season's door: `tag` its two shut leaves, `leaves` their boxes; `opens`: s from the start until its way is free, for so long they stay solid, and `after` counts from then; `inside` and `out`: the middle of the ground behind it and before it, `yaw` the way out */
-export interface GardenDoor { tag: string; leaves: Box3[]; opens: number; inside: Vec3; out: Vec3; yaw: number; /** spring's: what closes the berserker's niche once he is out, movable like the leaves (`DOOR_PARTS.shutter`), and `room`, the niche behind it: it stays open while the player is in either */ shutter?: { tag: string; leaves: Box3[]; room: Box3 } }
+export interface GardenDoor { tag: string; leaves: Box3[]; /** what of them stays solid while it stands open, where it is then drawn: winter's stone, rolled aside, course for course like `leaves`; nothing of the others, which go into the walls */ open: Box3[]; opens: number; inside: Vec3; out: Vec3; yaw: number; /** spring's: what closes the berserker's niche once he is out, movable like the leaves (`DOOR_PARTS.shutter`), and `room`, the niche behind it: it stays open while the player is in either */ shutter?: { tag: string; leaves: Box3[]; room: Box3 } }
 /** Everything the game needs to bring them in, on the finished level. */
 export interface GardenGroups {
   groupId: number;
@@ -118,7 +118,7 @@ export function groupStage(level: Level): GardenGroups | null {
   const doors = {} as Record<GardenGroup, GardenDoor>;
   for (const d of doorPlaces()) {
     const ahead = (m: number): P2 => (d.into === '+z' ? [d.mid, d.face + m] : [d.face + (d.into === '+x' ? m : -m), d.mid]);
-    doors[d.group] = { tag: doorTag(d.group), leaves: leavesOf(d.group), opens: P.doors.opens[d.group], inside: at([(d.inside.x0 + d.inside.x1) / 2, (d.inside.z0 + d.inside.z1) / 2]), out: at(ahead(4)), yaw: d.into === '+z' ? NORTH : d.into === '+x' ? EAST : WEST };
+    doors[d.group] = { tag: doorTag(d.group), leaves: leavesOf(d.group), open: d.group === 4 ? leavesOf(4).map(({ min, max }) => { const dz = stoneRolled(P.doors.opens[4]); return { min: { ...min, z: min.z + dz }, max: { ...max, z: max.z + dz } }; }) : [], opens: P.doors.opens[d.group], inside: at([(d.inside.x0 + d.inside.x1) / 2, (d.inside.z0 + d.inside.z1) / 2]), out: at(ahead(4)), yaw: d.into === '+z' ? NORTH : d.into === '+x' ? EAST : WEST };
   }
   for (const g of GROUPS) if (g === 4 ? doors[g].leaves.length < 2 : doors[g].leaves.length !== 2) throw new Error(`the garden's groups: door ${g} has ${doors[g].leaves.length} leaves, ${g === 4 ? "not winter's stone" : 'not 2'}`);
   const shutter = level.solids.filter((s) => s.tag === DOOR_PARTS.shutter).map((s) => s.box), N = G.walk;

@@ -137,6 +137,17 @@ describe('the four groups of the garden', () => {
     for (const p of S.wisps) expect(inside(p, 0.4, 1.75), `${p.x},${p.z}`).toEqual([]);
   });
 
+  it('WINTER’s STONE lies where it is drawn when the gate stands open: beside the mouth, in nothing else, and the mouth is free', () => {
+    const D = S.doors[4], M = doorPlaces().find((d) => d.group === 4)!, Q = GARDEN_PLAN.doors.stone, z = (b: readonly Box3[]) => (Math.min(...b.map((q) => q.min.z)) + Math.max(...b.map((q) => q.max.z))) / 2;
+    expect(D.open.length).toBe(D.leaves.length);
+    expect(z(D.leaves)).toBeCloseTo(M.mid, 2);
+    expect(z(D.open)).toBeCloseTo(Q.to, 2);
+    const cuts = (a: Box3, b: Box3) => (['x', 'y', 'z'] as const).every((k) => Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k]) > 0.02), others = L.solids.filter((s) => s.tag !== D.tag);
+    expect(D.open.flatMap((b) => others.filter((s) => b.min.y > S.mark.min.y + 0.5 - 0.1 && cuts(b, s.box)).map((s) => s.tag))).toEqual([]);
+    expect(D.open.every((b) => Math.min(Math.abs(b.min.z - M.mid), Math.abs(b.max.z - M.mid)) >= Q.mouth - 0.02), 'nothing of it before the mouth').toBe(true);
+    expect([1, 2, 3].map((g) => S.doors[g as 1].open.length), 'the others go into the walls').toEqual([0, 0, 0]);
+  });
+
   it('SOMEBODY STANDS IN SPRING’s GAP as its gate bursts: the first of every four on the middle line, and no leaf swings through anybody who waits', () => {
     const D = doorPlaces().find((d) => d.group === 1)!, half = GARDEN_PLAN.doors.half, C1 = springCrowd(L)!, r = 0.35;
     const waits = (list: readonly CrowdMember[]) => list.flatMap((m) => (m.from && Math.abs(m.from.z - D.mid) < half && m.from.x > D.face ? [{ id: m.id, u: m.from.z - D.mid, w: m.from.x - D.face }] : []));
