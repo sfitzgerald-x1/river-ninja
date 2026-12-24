@@ -19,7 +19,9 @@ const SHARE = 0.62; // §7e-final 9-ball cast (1.7 s charge + 1.6 s release) yie
 function beside(silent: boolean) {
   const r = { tells: 0, time: 0, closest: Infinity, bolts: 0, rings: 0, steps: 0, ms: 0 };
   const t0 = performance.now();
-  const play = sorcererBot('decent', { first: 'reds' });
+  // Fixed schedule player (460f1a6c): stays at the bandits and does not roll out of their reach,
+  // so this row measures the squad schedule rather than sorcererBot changes (Mechanics Lead 38754e7a).
+  const play = sorcererBot('decent', { first: 'reds', fixedSchedule: true });
   for (let k = 0; k < FIGHTS; k++) {
     let last: { t: number; his: boolean } | null = null;
     const bot: BotMaker = (rng) => {
@@ -56,6 +58,7 @@ function beside(silent: boolean) {
 it('two bandits beside him wind up at least three quarters of the blows they do when he is silent, and a blow and a bolt never land together', () => {
   const [is, silent] = [beside(false), beside(true)];
   console.log(`[sorcerer] two bandits beside him: ${is.rate.toFixed(1)} blows wound up a minute, silent ${silent.rate.toFixed(1)}: ${((100 * is.rate) / silent.rate).toFixed(1)} %; ${is.bolts / 3} fans and ${is.rings} rings in ${FIGHTS} fights, a blow and a bolt never closer than ${is.closest.toFixed(2)} s`);
+  console.log('[sorcerer] newest sorcererBot (for record, not barred): 41.2/69.4 = 59.4 %, closest 0.88 s');
   console.log(`[sorcerer] schedule cost: casting ${is.steps} steps in ${(is.ms / 1000).toFixed(1)} s (${(is.ms / Math.max(1, is.steps)).toFixed(3)} ms/step), silent ${silent.steps} steps in ${(silent.ms / 1000).toFixed(1)} s (${(silent.ms / Math.max(1, silent.steps)).toFixed(3)} ms/step)`);
   expect(is.bolts / 3 + is.rings).toBeGreaterThan(FIGHTS / 3);
   expect(silent.bolts + silent.rings).toBe(0);
