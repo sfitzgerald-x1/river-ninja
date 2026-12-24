@@ -197,8 +197,8 @@ describe('a sound without files', () => {
   }
   const warn = (pos = v3(0, 0, 9)): GameEvents['enemyTelegraph'] => ({ enemyId: 900, pos, kind: 'slash', duration: 0.4 });
 
-  it('twenty-nine are made, the next are not', () => {
-    expect(SOUND_NAMES).toHaveLength(29);
+  it('twenty-seven are made, the next are not', () => {
+    expect(SOUND_NAMES).toHaveLength(27);
     for (const n of Object.keys(SOUNDS) as SoundName[]) expect(SOUNDS[n].made, n).toBe(SOUND_NAMES.includes(n));
   });
 

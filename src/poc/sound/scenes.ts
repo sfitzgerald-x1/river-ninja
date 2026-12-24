@@ -108,9 +108,6 @@ export const SCENES: readonly Scene[] = [
   { id: 'wind-bamboo', part: 'game', name: 'Wind in the bamboo', sounds: ['wind-bamboo'], place: 'bamboo', lasts: true, script: walk(WALK) },
   { id: 'wind-leaves', part: 'game', name: 'Wind in the leaves', sounds: ['wind-leaves'], place: 'leaves', lasts: true, script: walk(WALK) },
   { id: 'wind-snow', part: 'game', name: 'Wind on a snowy height', sounds: ['wind-snow'], place: 'height', lasts: true, script: walk(WALK) },
-  // (he stands: his steps would only be in the way)
-  { id: 'rain', part: 'game', name: 'Rain', sounds: ['rain'], place: 'open', weather: 'rain', lasts: true, script: () => ({ steps: s(3) }) },
-  { id: 'storm', part: 'game', name: 'Storm', sounds: ['storm'], place: 'open', weather: 'storm', lasts: true, script: () => ({ steps: s(3) }) },
   { id: 'brush', part: 'game', name: 'Running through the brush', sounds: ['rustle'], place: 'brush', aside: 0.6, script: straight(RUN) },
   // (Space let go after 6 steps: a full jump comes down at 13.7 m/s, which is no soft landing)
   { id: 'jump', part: 'game', name: 'Jump and a soft landing', sounds: ['jump', 'land-soft'], place: 'level', script: (p) => ({ ...straight(RUN)(p), keys: [{ key: 'jump', at: 55, hold: 6 }] }) },
@@ -156,6 +153,9 @@ export const SCENES: readonly Scene[] = [
   { id: 'breath', part: 'next', name: "Dragon's Breath", sounds: ['breath-out', 'breath-burst'], place: 'blast', power: 'fire', script: () => ({ steps: 25 + s(1.8), keys: [{ key: 'ability2', at: 25, hold: 2 }] }) },
   // (1.75 s for the last level; no 'fire-zone': his fire leaves no burning ground, ABILITY.fire.burn is 0)
   { id: 'breath-held', part: 'next', name: "Dragon's Breath, held", sounds: ['breath-charge', 'breath-out', 'breath-burst'], place: 'blast', power: 'fire', script: () => ({ steps: 20 + s(1.9) + s(2.1), keys: [{ key: 'ability2', at: 20, hold: s(1.9) }] }) },
+  // (he stands: his steps would only be in the way)
+  { id: 'rain', part: 'next', name: 'Rain', sounds: ['rain'], place: 'open', weather: 'rain', lasts: true, script: () => ({ steps: s(3) }) },
+  { id: 'storm', part: 'next', name: 'Storm', sounds: ['storm'], place: 'open', weather: 'storm', lasts: true, script: () => ({ steps: s(3) }) },
 ];
 
 /** The journey's own enemies and battles leave the level. After the renderers' `init`: they read the camps from the same list. */

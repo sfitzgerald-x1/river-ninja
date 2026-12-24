@@ -192,7 +192,10 @@ export class Engine {
     const dz = cue.z - this.pz;
     const d = Math.hypot(dx, dy, dz);
     if (!bank) {
-      if (cue.own || d <= sound.reach) this.note(cue.name, 'a', true);
+      if (cue.own || d <= sound.reach) {
+        this.note(cue.name, 'a', true);
+        this.fought(cue.name, now);
+      }
       return;
     }
     let level = cue.gain * dB(-2 * this.rng.next());
@@ -276,7 +279,11 @@ export class Engine {
     free.leaving = false;
 
     this.note(cue.name, version, false);
-    if (!FIGHT.has(cue.name)) return;
+    this.fought(cue.name, now);
+  }
+
+  private fought(name: SoundName, now: number): void {
+    if (!FIGHT.has(name)) return;
     this.foughtAt = now;
     if (this.back) return;
     this.back = true;

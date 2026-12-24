@@ -123,8 +123,8 @@ export const SOUNDS: Record<SoundName, Sound> = {
   'wind-leaves': { says: 'Wind in leaves', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 35, reach: 0, game: true, vary: 0 },
   'wind-snow': { says: 'Wind over snow', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 34, reach: 0, game: true, vary: 0 },
   campfire: { says: 'Camp fire', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 32, reach: 18, game: true, vary: 0 },
-  rain: { says: 'Rain', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 30, reach: 0, game: true, vary: 0 },
-  storm: { says: 'Storm', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 27, reach: 0, game: true, vary: 0 },
+  rain: { says: 'Rain', made: false, versions: 1, takes: 0, level: BLADE - 30, reach: 0, game: true, vary: 0 },
+  storm: { says: 'Storm', made: false, versions: 1, takes: 0, level: BLADE - 27, reach: 0, game: true, vary: 0 },
 };
 
 /** Those with files. */

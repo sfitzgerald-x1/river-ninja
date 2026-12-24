@@ -609,7 +609,7 @@ describe('public/sfx', () => {
   it.skipIf(!made)('the credits name what is made with OpenAI, and never among the CC0 recordings', () => {
     const text = readFileSync(new URL('../../public/sfx/CREDITS.txt', import.meta.url), 'utf8'), [cc0, rest] = text.split('Made with OpenAI');
     const theirs = SOUND_NAMES.filter((n) => SOUNDS[n].openai).flatMap((n) => VERSIONS.slice(0, SOUNDS[n].versions).map((v) => `${n}/${v}`));
-    expect(theirs).toHaveLength(28);
+    expect(theirs).toHaveLength(26);
     for (const key of theirs) {
       expect(cc0.split(/[\s,]+/), key).not.toContain(key);
       expect(rest.split(/[\s,]+/), key).toContain(key);

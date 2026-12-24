@@ -222,6 +222,26 @@ describe('what lasts', () => {
     expect(ctx.state).toBe('running');
   });
 
+  it('ten seconds of dodging silent warnings without a hit keep the places down until 4 s after the last warning', async () => {
+    fakeBrowser((n, v) => vi.stubGlobal(n, v), SOUND_NAMES); // real made list: warn-light / warn-heavy have no files
+    const { node, go, events } = await play();
+    go(1, [0, 1, 0]);
+    const world = node('river').to!.to!;
+    const said = () => world.gain.calls.filter((c) => c.how === 'target').map((c) => +c.to.toFixed(2));
+    const warn = () => events.emit('enemyTelegraph', { enemyId: 901, pos: v3(0, 0, 9), kind: 'slash', duration: 0.4 });
+    warn();
+    expect(said()).toEqual([0.45]);
+    for (let s = 0; s < 5; s++) {
+      go(2, [0, 1, 0]);
+      warn();
+    }
+    expect(said()).toEqual([0.45]); // 10 s of dodging with zero hits: stayed down the whole time
+    go(3.9, [0, 1, 0]);
+    expect(said()).toEqual([0.45]);
+    go(0.3, [0, 1, 0]);
+    expect(said()).toEqual([0.45, 1]);
+  });
+
   it('one looping voice, begun when needed, up in 0.1 s and down in 0.25', async () => {
     const { audio, node, go, loops, begun } = await play();
     go(1, FAR_OFF);

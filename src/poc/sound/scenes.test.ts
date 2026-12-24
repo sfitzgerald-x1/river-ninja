@@ -379,8 +379,8 @@ describe('the scenes of the sound page', () => {
 
   it('stand under their headings in the order the user hears them, each once', () => {
     const under = Object.fromEntries(PARTS.map(({ id }) => [id, SCENES.filter((s) => s.part === id).map((s) => s.id)]));
-    expect(under.game).toEqual(['stream', 'river', 'waterfall', 'campfire', 'wind-bamboo', 'wind-leaves', 'wind-snow', 'rain', 'storm', 'brush', 'jump', 'fall', 'roll', 'star-wood', 'star-stone', 'strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'sneak', 'water', 'skim', 'steel']);
-    expect(under.next).toHaveLength(9);
+    expect(under.game).toEqual(['stream', 'river', 'waterfall', 'campfire', 'wind-bamboo', 'wind-leaves', 'wind-snow', 'brush', 'jump', 'fall', 'roll', 'star-wood', 'star-stone', 'strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'sneak', 'water', 'skim', 'steel']);
+    expect(under.next).toHaveLength(11);
     const there = new Set(SCENES.filter((s) => s.part !== 'next').flatMap((s) => s.sounds));
     for (const n of Object.keys(SOUNDS) as (keyof typeof SOUNDS)[]) expect(there.has(n), n).toBe(SOUNDS[n].made);
     // (the numbers on the buttons count through the list: it must run as the page does)
