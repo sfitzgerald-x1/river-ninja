@@ -1,7 +1,21 @@
+import type { Matrix4 } from 'three';
 import type { Brush } from './model';
 
 const { sin, cos, max } = Math;
 const cloth = 0, binding = 8, selvedge = 70;
+
+// On the vertical run the toe solve can pull a bent knee beyond the wall.
+// Fit only the wrap in actor +Z, tapering the correction to zero at the
+// ankle when it clears. The skinned foot and its planted contact stay put.
+export function fitShinWrap(matrix: Matrix4, wall: number) {
+  const e = matrix.elements;
+  const edge = wall - .068 * Math.hypot(e[2], e[10]); // widest binding radius
+  const knee = max(0, e[14] + .035 * e[6] - edge);
+  const ankle = max(0, e[14] + .402 * e[6] - edge);
+  const slope = (ankle - knee) / (.402 - .035);
+  e[14] -= knee - .035 * slope;
+  e[6] -= slope;
+}
 
 function jacket(b: Brush) {
   b.joint = 'chest';

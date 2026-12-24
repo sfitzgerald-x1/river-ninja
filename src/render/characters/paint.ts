@@ -240,6 +240,22 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       uniform vec2 updraft;
       #ifdef PLAYER_INK
         uniform float stride;
+        // Guide a loose tip around its own leg when the pelvis twists over
+        // a planted boot. Project outward across the limb, not along it.
+        vec3 clearWrap(vec3 p, mat4 limb, vec3 outward, float radius) {
+          vec3 axis=limb[1].xyz;
+          float scale2=max(.0001,dot(axis,axis));
+          float along=clamp(dot(p-limb[3].xyz,axis)/scale2,.05,.36);
+          vec3 offset=p-limb[3].xyz-along*axis;
+          vec3 side=outward-axis*(dot(outward,axis)/scale2);
+          side*=inversesqrt(max(.0001,dot(side,side)));
+          float lateral=dot(offset,side);
+          vec3 across=offset-side*lateral;
+          float room=radius*radius*scale2-dot(across,across);
+          // A knee folded across the body must not drag the far side along.
+          float contact=smoothstep(-.002,0.,room)*clamp((.18+lateral)/.15,0.,1.);
+          return p+side*max(0.,sqrt(max(0.,room))-lateral)*contact;
+        }
       #endif
       #ifdef SORCERER
         uniform vec3 pleat[${robePoints}];
@@ -370,6 +386,12 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
               float wake=stride*smoothstep(0.,.35,-point.y);
               p.y+=.16*wake;
               p.z-=.17*wake;
+              if(swatch.y==0. || swatch.y==72.) {
+                bool left=point.x>0.;
+                vec3 outward=sign(point.x)*joint[0].xyz-1.25*joint[2].xyz;
+                p=clearWrap(p,left?sockets[${sockets.indexOf('thighL')}]:sockets[${sockets.indexOf('thighR')}],outward,.12);
+                p=clearWrap(p,left?sockets[${sockets.indexOf('shinL')}]:sockets[${sockets.indexOf('shinR')}],outward,.078);
+              }
             }
             // A pair of calligraphic tips on each sleeve and shin. Carry
             // roots on the animated bone; point the tuft along the wake
