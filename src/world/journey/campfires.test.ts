@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { buildJourney } from '../ascent/journey';
 import { CAMPFIRES_OPEN } from './campfiresOn';
+import { WAYSTATION_VILLAGE_ON } from './waystationVillageOn';
 
 const WALL_CLEAR = 4.0;
 const SOLID_CLEAR = 2.5;
@@ -46,9 +47,9 @@ describe('village campfires stand in the open', () => {
     it(`seed ${seed}: every campfire outside the King's stone ruin is ≥ ${WALL_CLEAR} m from buildings, ≥ ${SOLID_CLEAR} m from solids, ≥ ${PLANT_CLEAR} m from plants`, { timeout: 300_000 }, () => {
       expect(faults(buildJourney(seed))).toEqual([]);
     });
-  it('the control: with CAMPFIRES_OPEN off, the old Waystation and Hamlet fires fail', { timeout: 300_000 }, () => {
-    const was = CAMPFIRES_OPEN.on;
-    CAMPFIRES_OPEN.on = false;
-    try { expect(faults(buildJourney(1)).length).toBeGreaterThanOrEqual(2); } finally { CAMPFIRES_OPEN.on = was; }
+  it('the control: with CAMPFIRES_OPEN and WAYSTATION_VILLAGE_ON off, the old Waystation and Hamlet fires fail', { timeout: 300_000 }, () => {
+    const was = [CAMPFIRES_OPEN.on, WAYSTATION_VILLAGE_ON.on];
+    CAMPFIRES_OPEN.on = WAYSTATION_VILLAGE_ON.on = false;
+    try { expect(faults(buildJourney(1)).length).toBeGreaterThanOrEqual(2); } finally { [CAMPFIRES_OPEN.on, WAYSTATION_VILLAGE_ON.on] = was; }
   });
 });
