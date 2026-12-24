@@ -3,7 +3,7 @@
 // it never reads the player's live position otherwise. Deals every hit through shared/damage deliverHit.
 // Numbers come from shared/tuning NINJA / MOVE; NINJA_AI holds the few behaviour timings the table does not cover.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, ProjectileLike, SimContext, SurfaceKind } from '../../core/contract';
-import { battleOf, closedGround, edgeBetween, standsBy, wrongSide } from '../shared/battle';
+import { battleOf, closedGround, edgeBetween, feetOfThrow, standsBy, wrongSide } from '../shared/battle';
 import { TURN } from '../shared/turn';
 import { ACTIVATION, BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
@@ -1428,7 +1428,7 @@ export class NinjaActor implements EnemyActor {
     if (!this.dead && ears.lastSeq > this.heardSeq) {
       for (const im of ears.impacts) {
         if (im.seq <= this.heardSeq) continue;
-        if (!this.lurking && (this.aware === 'unaware' || this.aware === 'suspicious') && ctx.player && im.ownerId === ctx.player.id && dist3(im.pos, this.pos) <= STEALTH.noiseImpact && !edgeBetween(ctx, this, im.from ? { id: ctx.player.id, pos: im.from } : ctx.player))
+        if (!this.lurking && (this.aware === 'unaware' || this.aware === 'suspicious') && ctx.player && im.ownerId === ctx.player.id && dist3(im.pos, this.pos) <= STEALTH.noiseImpact && !edgeBetween(ctx, this, im.from ? { id: ctx.player.id, pos: feetOfThrow(im.from) } : ctx.player))
           this.hearImpact(ctx, im);
       }
       this.heardSeq = ears.lastSeq;
