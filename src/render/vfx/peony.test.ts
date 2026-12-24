@@ -52,12 +52,16 @@ describe('Peony Fan', () => {
     for (const a of full) for (const b of full) if (a !== b) expect(a.pos.distanceTo(b.pos)).toBeGreaterThan(.9);
     expect(stars(0, true)).toEqual(full.slice(3)); expect(stars(.6 / .95, true)).toHaveLength(0);
   });
-  it('only the lead shot has leaves; the closing halo follows hangLeft and vanishes on return', () => {
+  it('burns down in place until recall, then trails the reversed velocity; only the lead has paired sparks', () => {
     const { frame } = trial();
-    const light = (nth: number, hangLeft?: number) => frame(null, 1, [{ kind: 'light', pos: { x: 0, y: 0, z: -25 }, nth, hangLeft } as ProjectileView]);
+    const light = (nth: number, hangLeft?: number, x = 1, time = 1) => frame(null, time, [{ id: 5, kind: 'light', pos: { x: 0, y: 0, z: -25 }, vel: { x, y: 0, z: 0 }, nth, hangLeft } as ProjectileView]);
     expect(light(2).length).toBeGreaterThan(light(1).length); expect(light(1)).toEqual(light(3));
-    const halo = (left?: number) => light(2, left).find(q => q.tile === Stamp.Seal)?.width;
-    expect(halo(.6)).toBeGreaterThan(halo(.1)!); expect(halo()).toBeUndefined();
+    const heart = (left: number) => light(2, left, 0).find(q => q.tile === Stamp.Star)!.width;
+    expect(heart(.6)).toBeGreaterThan(heart(.3)); expect(heart(.3)).toBeGreaterThan(heart(0)); expect(heart(0)).toBeGreaterThan(0);
+    const half = light(1, .3, 0);
+    expect(half).not.toEqual(light(1, .3, 0, 1.1));
+    expect(half.every(m => Math.abs(m.pos.x) < .5 && m.tile !== Stamp.Seal)).toBe(true);
+    for (const x of [-1, 1]) expect(light(1, undefined, x).some(m => m.pos.x * x < -1)).toBe(true);
     expect(frame(null)).toEqual([]);
   });
   it('never closes the last break early or paints the ring on a slip', () => {
