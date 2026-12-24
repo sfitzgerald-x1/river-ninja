@@ -1450,16 +1450,14 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const camBlocked = !this.cameraRaysClear(ctx, this.pos);
       const offRail = !this.nearDeck(ctx, this.pos.x, this.pos.z);
       if (wayBlocked || camBlocked || offRail) {
-        const to = this.warpSpot(ctx, P, F.near) ?? this.warpSpot(ctx, P, 4.5);
+        const to = this.warpSpot(ctx, P, F.near) ?? this.warpSpot(ctx, P, 4.5) ?? this.deckWarpFallback(ctx, P);
         if (to) {
           this.stats.shiftsBeforeVolley++;
           this.vanish(ctx, to);
           T.next = 0;
           return;
         }
-        this.stats.volleysIntoCover++;
-        if (wayBlocked) this.stats.volleysIntoCoverWay++;
-        if (camBlocked) this.stats.volleysIntoCoverCam++;
+        // No clear spot to shift to -> cancel remaining volleys cleanly (0 balls thrown into cover!)
         return this.endThrow(false);
       }
     }
