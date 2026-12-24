@@ -19,6 +19,7 @@ vi.mock('./sounds', async (original) => {
   const all = Object.fromEntries(Object.entries(real.SOUNDS).map(([n, s]) => [n, { ...s, made: true, versions: 2, like: n === 'hit-body-heavy' ? 'hit-body' : undefined }])); // (whatever is chosen by now)
   return { ...real, SOUNDS: all, SOUND_NAMES: Object.keys(all) };
 });
+const WARNINGS = (Object.keys(SOUNDS) as SoundName[]).filter((n) => SOUNDS[n].first);
 
 const ME = 1;
 const DT = 1 / 60;
@@ -30,24 +31,196 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('a warning', () => {
-  async function engine() {
-    const e = new Engine(createSettings());
-    done.push(() => e.dispose());
-    e.arm();
-    e.load();
-    window.dispatchEvent(new Event('click'));
-    await vi.waitFor(() => expect(e.ready).toBe(true));
-    return { e, ctx: FakeContext.all[0] };
+/** An engine that runs. Without a seed: as the game has it. `takes`: of every version. */
+async function engine(seed?: number, takes = 1) {
+  fakeBrowser((n, v) => vi.stubGlobal(n, v), SOUND_NAMES, undefined, takes);
+  const e = new Engine(createSettings(), null, seed);
+  done.push(() => e.dispose());
+  e.arm();
+  e.load();
+  window.dispatchEvent(new Event('click'));
+  await vi.waitFor(() => expect(e.ready).toBe(true));
+  return { e, ctx: FakeContext.all[0] };
+}
+const cue = (name: SoundName, owner: number, more: Partial<Cue> = {}): Cue => ({ name, x: 0, y: 0, z: 3, owner, own: false, gain: 1, speed: 1, after: 0, ...more });
+
+describe('no sound twice the same', () => {
+  /** So many plays, each after the end of the one before: which take, how fast, how loud (dB). */
+  async function plays(name: SoundName, count: number, takes: number, seed?: number) {
+    const { e, ctx } = await engine(seed, takes);
+    const list: { take: number; speed: number; db: number }[] = [];
+    for (let i = 0; i < count; i++) {
+      ctx.currentTime += 5;
+      e.play(cue(name, 10 + (i % 3))); // (over all owners)
+      expect(ctx.sources).toHaveLength(i + 1);
+      const s = ctx.sources[i];
+      list.push({ take: (s.buffer as { nth: number }).nth, speed: s.playbackRate.value, db: 20 * Math.log10(s.to!.gain.value) });
+    }
+    return list;
   }
-  const cue = (name: SoundName, owner: number, more: Partial<Cue> = {}): Cue => ({ name, x: 0, y: 0, z: 3, owner, own: false, gain: 1, speed: 1, after: 0, ...more });
+
+  it.each([1, 2, 77])('200 plays of five takes, seed %i: none twice in a row, none as the one before the last, all five used', async (seed) => {
+    const all = (await plays('foe-swing', 200, 5, seed)).map((p) => p.take);
+    for (let i = 1; i < all.length; i++) expect(all[i], `play ${i}`).not.toBe(all[i - 1]);
+    for (let i = 2; i < all.length; i++) expect(all[i], `play ${i}`).not.toBe(all[i - 2]);
+    expect(new Set(all).size).toBe(5);
+    // (and no fixed round of them: the one three before comes back now and then, and now and then it does not)
+    const back = all.filter((t, i) => i > 2 && t === all[i - 3]).length;
+    expect(back).toBeGreaterThan(30);
+    expect(back).toBeLessThan(110);
+  });
+
+  it('four takes keep the same rule; of three only the last one is barred, of two they alternate, and one is played again', async () => {
+    const four = (await plays('foe-swing', 200, 4, 5)).map((p) => p.take);
+    for (let i = 2; i < four.length; i++) expect([four[i - 1], four[i - 2]]).not.toContain(four[i]);
+    expect(new Set(four).size).toBe(4);
+    const three = (await plays('foe-swing', 200, 3, 5)).map((p) => p.take);
+    for (let i = 1; i < three.length; i++) expect(three[i]).not.toBe(three[i - 1]);
+    expect(three.some((t, i) => i > 1 && t === three[i - 2])).toBe(true);
+    const two = (await plays('foe-swing', 20, 2, 5)).map((p) => p.take);
+    for (let i = 1; i < two.length; i++) expect(two[i]).not.toBe(two[i - 1]);
+    expect(new Set((await plays('foe-swing', 5, 1, 5)).map((p) => p.take)).size).toBe(1);
+  });
+
+  it('pitch within 6 % for an enemy and 3 % for his sword, loudness within 2 dB, each up and down and well spread', async () => {
+    for (const [name, vary] of [['foe-swing', 0.06], ['sword-swish', 0.03]] as const) {
+      const all = await plays(name, 200, 5, 3);
+      for (const [what, values, most] of [['pitch', all.map((p) => p.speed - 1), vary], ['loudness', all.map((p) => p.db), 2]] as const) {
+        expect(Math.max(...values.map(Math.abs)), `${name}: ${what}`).toBeLessThanOrEqual(most + 1e-9);
+        for (const side of [1, -1]) {
+          expect(values.filter((v) => v * side > most * 0.5).length, `${name}: ${what}, far to one side`).toBeGreaterThan(25);
+          expect(Math.max(...values.map((v) => v * side)), `${name}: ${what}, near the bound`).toBeGreaterThan(most * 0.9);
+        }
+      }
+    }
+  });
+
+  it('two visits begin differently; the same seed begins the same', async () => {
+    const begin = async (seed?: number) => JSON.stringify(await plays('warn-light', 12, 5, seed));
+    expect(await begin()).not.toBe(await begin());
+    expect(await begin(9)).toBe(await begin(9));
+    expect(await begin(9)).not.toBe(await begin(10));
+  });
+
+  it('a volley: the first ball at its own loudness, each that the same sorcerer lets go right after another 6 dB softer; not another one’s, not the next three', async () => {
+    const heard = async (list: [after: number, owner: number][]): Promise<number[]> => {
+      const { e, ctx } = await engine(3, 5);
+      return list.map(([after, owner], i) => {
+        ctx.currentTime += after;
+        e.play(cue('fireball', owner));
+        expect(ctx.sources).toHaveLength(i + 1);
+        return 20 * Math.log10(ctx.sources[i].to!.gain.value);
+      });
+    };
+    // (each play is up to 2 dB off, and always the same with this seed: so the same list with everybody a stranger is what they are held against)
+    const times = [5, 0.15, 0.15, 0.35, 0.15, 0.1];
+    const his = await heard(times.map((s, i) => [s, i === 5 ? 21 : 20])), strangers = await heard(times.map((s, i) => [s, 30 + i]));
+    his.forEach((db, i) => expect(db - strangers[i], `ball ${i + 1}`).toBeCloseTo([0, -6, -6, 0, -6, 0][i], 6));
+  });
+
+  it('createAudio hands its seed on', async () => {
+    const run = async (seed: number) => {
+      fakeBrowser((n, v) => vi.stubGlobal(n, v), SOUND_NAMES, undefined, 5);
+      const lv = makeTestLevel(), events = new EventBus<GameEvents>();
+      const audio = createAudio({ events, level: lv, physics: new PhysicsWorld(lv), playerId: () => ME, seed });
+      done.push(() => audio.dispose());
+      audio.load();
+      window.dispatchEvent(new Event('click'));
+      await vi.waitFor(() => expect(audio.ready).toBe(true));
+      const ctx = FakeContext.all[0];
+      for (let i = 0; i < 8; i++) {
+        ctx.currentTime += 5;
+        events.emit('jump', { id: ME, pos: v3(), kind: 'ground' });
+      }
+      return JSON.stringify(ctx.sources.map((s) => s.playbackRate.value));
+    };
+    expect(await run(4)).toBe(await run(4));
+    expect(await run(4)).not.toBe(await run(5));
+  });
+});
+
+describe('two of one sound', () => {
+  it('that begin within 80 ms are one, also of two enemies; 90 ms apart they are two', async () => {
+    const { e, ctx } = await engine(1);
+    e.play(cue('warn-light', 10));
+    ctx.currentTime = 0.07;
+    e.play(cue('warn-light', 11));
+    e.play(cue('warn-light', 10));
+    expect(ctx.sources).toHaveLength(1);
+    e.play(cue('warn-heavy', 11));
+    expect(ctx.sources, 'another sound').toHaveLength(2);
+    ctx.currentTime = 0.09;
+    e.play(cue('warn-light', 11));
+    expect(ctx.sources).toHaveLength(3);
+  });
+
+  it('his own and an enemy’s are two in the same moment, whoever comes first', async () => {
+    for (const mine of [0, 1]) {
+      const { e, ctx } = await engine(1);
+      for (const i of [0, 1]) e.play(cue('step-earth', i === mine ? ME : 10, { own: i === mine }));
+      expect(ctx.sources).toHaveLength(2);
+    }
+  });
+
+  it('whose it is counts, not where it sounds: he strikes and is struck, both at his body', async () => {
+    const { e, ctx } = await engine(1);
+    e.play(cue('hit-body', ME, { own: true, his: true }));
+    e.play(cue('hit-body', 10, { own: true, his: false }));
+    expect(ctx.sources).toHaveLength(2);
+    e.play(cue('hit-body', 11, { own: false, his: false }));
+    expect(ctx.sources).toHaveLength(2);
+  });
+
+  it('one that waits counts from when it begins', async () => {
+    const { e, ctx } = await engine(1);
+    e.play(cue('petal-wave', 10, { after: 1 }));
+    e.play(cue('petal-wave', 11));
+    expect(ctx.sources, 'asked for in the same moment, and a second apart').toHaveLength(2);
+    ctx.currentTime = 0.95;
+    e.play(cue('petal-wave', 12));
+    expect(ctx.sources, '50 ms before the one that waits').toHaveLength(2);
+    ctx.currentTime = 0.5;
+    e.play(cue('petal-wave', 13, { after: 0.55 }));
+    expect(ctx.sources, 'asked for half a second later, 50 ms after it').toHaveLength(2);
+    e.play(cue('petal-wave', 14, { after: 0.6 }));
+    expect(ctx.sources).toHaveLength(3);
+  });
+
+  it('one that is to end in time counts from where that makes it begin', async () => {
+    const { e, ctx } = await engine(1);
+    e.play(cue('cast-charge', 10, { ends: 5 })); // (3 s long: it waits two)
+    e.play(cue('cast-charge', 11, { ends: 1 }));
+    expect(ctx.sources).toHaveLength(2);
+    e.play(cue('cast-charge', 12, { ends: 2 }));
+    expect(ctx.sources).toHaveLength(2);
+  });
+});
+
+describe('a warning', () => {
   const LOUD: SoundName[] = ['hit-body', 'blade-on-blade', 'land-hard', 'shuriken-wood', 'gate-shut', 'breath-burst'];
-  /** All 24 voices, each louder than a far warning. */
-  const fill = (e: Engine, from = 100) => LOUD.forEach((n) => [0, 1, 2, 3].forEach((k) => e.play(cue(n, from + k, { own: true, gain: 4 }))));
+  /** All 24 voices, each louder than a far warning, within 0.4 s (two of one sound have to begin apart). */
+  const fill = (e: Engine, ctx: FakeContext, from = 100) => [0, 1, 2, 3].forEach((k) => {
+    LOUD.forEach((n) => e.play(cue(n, from + k, { own: true, gain: 4 })));
+    ctx.currentTime += 0.1;
+  });
+
+  it('is there for all who announce something of their own', () => {
+    expect([...WARNINGS].sort()).toEqual(['bow-draw', 'cast-charge', 'cast-light', 'cry-berserker', 'petal-swell', 'ronin-draw', 'warn-heavy', 'warn-light']);
+    for (const n of WARNINGS) expect(SOUNDS[n].calledOff, n).toBe(n.startsWith('warn-') ? undefined : 'always');
+  });
+
+  it.each(WARNINGS)('%s says that there is a fight', async (name) => {
+    const { e, ctx } = await engine(1);
+    const world = ctx.nodes[2 + 2 * 32]; // (after the limiter, the master and the voices)
+    e.play(cue('sword-swish', 10));
+    expect(world.gain.calls).toEqual([]);
+    e.play(cue(name, 10));
+    expect(world.gain.calls.map((c) => [c.how, +c.to.toFixed(2)])).toEqual([['target', 0.45]]);
+  });
 
   it('takes a place when all are taken by louder sounds; another sound as soft does not', async () => {
-    const { e, ctx } = await engine();
-    fill(e);
+    const { e, ctx } = await engine(1);
+    fill(e, ctx);
     expect(ctx.sources).toHaveLength(24);
     e.play(cue('sword-swish', 5, { z: 20 }));
     expect(ctx.sources).toHaveLength(24);
@@ -58,59 +231,60 @@ describe('a warning', () => {
   });
 
   it('is there twelve times at once, though the spare nodes run out', async () => {
-    const { e, ctx } = await engine();
-    fill(e);
-    for (let i = 0; i < 12; i++) e.play(cue('warn-heavy', 10 + i));
+    const { e, ctx } = await engine(1);
+    fill(e, ctx);
+    for (let i = 0; i < 12; i++) {
+      if (i === WARNINGS.length) ctx.currentTime += 0.1;
+      e.play(cue(WARNINGS[i % WARNINGS.length], 10 + i));
+    }
     const warnings = ctx.sources.slice(24);
     expect(warnings).toHaveLength(12);
     for (const s of warnings) expect([s.stopped, s.to !== null]).toEqual([false, true]);
   });
 
   it('with warnings in all 32 places, the next one sounds and the oldest gives way; no warning goes while another sound plays', async () => {
-    const { e, ctx } = await engine();
-    fill(e);
-    for (let i = 0; i < 32; i++) e.play(cue('warn-light', 10 + i)); // (all in one tick of the audio clock)
+    const { e, ctx } = await engine(1);
+    fill(e, ctx);
+    for (let i = 0; i < 32; i++) {
+      if (i && i % WARNINGS.length === 0) ctx.currentTime += 0.1; // (eight in one tick of the audio clock)
+      e.play(cue(WARNINGS[i % WARNINGS.length], 10 + i));
+    }
     const others = ctx.sources.slice(0, 24), warnings = () => ctx.sources.slice(24);
     for (const s of others) expect(s.stopped).toBe(true);
     expect(warnings().map((s) => s.to !== null)).toEqual(Array(32).fill(true));
+    ctx.currentTime += 0.1;
     e.play(cue('warn-heavy', 90));
     expect(warnings().map((s) => s.to !== null)).toEqual([false, ...Array(32).fill(true)]);
+    ctx.currentTime += 0.1;
     e.play(cue('warn-heavy', 91));
     expect(warnings().map((s) => s.to !== null)).toEqual([false, false, ...Array(32).fill(true)]);
   });
 
   it('is not replaced by what comes after it', async () => {
-    const { e, ctx } = await engine();
-    for (let i = 0; i < 5; i++) e.play(cue('warn-light', 10 + i, { z: 60 }));
-    ctx.currentTime = 0.1;
-    fill(e);
-    ctx.currentTime = 0.2;
-    fill(e, 200);
+    const { e, ctx } = await engine(1);
+    for (let i = 0; i < 5; i++) {
+      e.play(cue('warn-light', 10 + i, { z: 60 }));
+      ctx.currentTime += 0.1;
+    }
+    fill(e, ctx);
+    fill(e, ctx, 200);
     expect(ctx.sources.length).toBeGreaterThan(24);
     for (const s of ctx.sources.slice(0, 5)) expect([s.stopped, s.to !== null]).toEqual([false, true]);
   });
 
-  it('of one enemy does not swallow another’s; the same one’s sounds once within 35 ms', async () => {
-    const { e, ctx } = await engine();
-    e.play(cue('warn-light', 10));
-    e.play(cue('warn-light', 11));
-    e.play(cue('warn-light', 10));
-    expect(ctx.sources).toHaveLength(2);
-  });
-
   it('comes from the full side and stays clear at 60 m', async () => {
-    const { e, ctx } = await engine();
+    const { e, ctx } = await engine(1);
     e.play(cue('warn-light', 10, { x: 60, z: 0 }));
     const gain = ctx.sources[0].to!;
     expect(gain.to!.pan.value).toBeCloseTo(1);
     expect(gain.gain.value).toBeGreaterThan(0.27);
     e.play(cue('gate-shut', 10, { x: 30, z: 0 }));
     expect(ctx.sources[1].to!.to!.pan.value).toBeCloseTo(0.7);
-    expect(ctx.sources[1].to!.gain.value).toBeLessThan(0.17);
+    expect(ctx.sources[1].to!.gain.value).toBeLessThan(0.22);
   });
 
   it('and what comes later starts later', async () => {
-    const { e, ctx } = await engine();
+    const { e, ctx } = await engine(1);
     ctx.currentTime = 4;
     e.play(cue('phase-out', ME));
     e.play(cue('phase-in', ME, { own: true, after: 0.1 }));

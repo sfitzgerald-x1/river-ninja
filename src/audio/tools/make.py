@@ -21,8 +21,8 @@ BITRATE = "80k"
 PEAK = -3.0  # dBFS, of the decoded file
 OFF = 1.0  # dB, how far the loudness may be off
 QUIET_START = 0.005  # s
-LONGEST = 0.6  # s
-ALL = 600_000  # bytes
+LONGEST = 2.3  # s (the sorcerer gathers his storm)
+ALL = 1_000_000  # bytes (while the page has versions to choose from)
 SILENCE = 10 ** (-50 / 20)  # the game looks for the start with the same threshold …
 MARGIN = 0.25  # s of the round before and after it in the file of a loop: decoders may put silence first, and the game loops from inside it (engine.ts, LOOP_FROM)
 LOOPS_ALL = 1_500_000  # bytes
@@ -196,6 +196,11 @@ GIVEN = {
     "step-snow": ("a", -24, 0.25, 0.05),
     "step-water": ("b", -13, 0.45, 0.1),
     "step-skim": ("a", -24, 0.35, 0.08),
+    "sneak-earth": ("a", -32, 0.35, 0.1),
+    "sneak-wood": ("a", -32, 0.35, 0.1),
+    "sneak-stone": ("a", -32, 0.35, 0.1),
+    "sneak-snow": ("a", -30, 0.35, 0.1),
+    "rustle-sneak": ("a", -30, 0.8, 0.25),
     "rustle": ("b", -22, 0.5, 0.15),
     "sword-swish": ("c", -15, 0.22, 0.03),
     "sword-swish-heavy": ("c", -11, 0.38, 0.05),
@@ -208,6 +213,19 @@ GIVEN = {
     "land-soft": ("b", -22, 0.25, 0.07),
     "land-hard": ("b", -15, 0.35, 0.1),
     "roll": ("b", -24, 0.5, 0.1),
+    "ronin-draw": ("b", -7, 0.95, 0.02),
+    "bow-draw": ("a", -8, 0.95, 0.02),
+    "bow-release": ("b", -12, 0.3, 0.06),
+    "arrow-pass": ("b", -12, 0.35, 0.08),
+    "cast-charge": ("a", -8, 2.25, 0.02),
+    "cast-light": ("b", -8, 1.25, 0.02),
+    "fireball": ("b", -11, 0.65, 0.12),
+    "fire-rain": ("a", -11, 1.3, 0.2),
+    "fire-ring": ("b", -9, 0.5, 0.02),
+    "light-throw": ("b", -13, 0.55, 0.12),
+    "petal-swell": ("a", -5, 1.0, 0.02),
+    "petal-wave": ("a", -8, 2.0, 0.2),
+    "breath-out": ("b", -12, 1.0, 0.2),
 }
 
 
@@ -337,7 +355,7 @@ def credits():
     lines += ["  Wholly:  " + (", ".join(k for k in TABLE if k in made and k not in raws) or "none")]
     lines += ["  In part: " + (", ".join(k for k in TABLE if k in made and k in raws - apart) or "none")]
     if apart:
-        lines += ["", "Made with OpenAI", "  AI-generated sound effects using OpenAI Sound via Codex, 2026-12-24 UTC: cloth-wrapped footfalls; fabric, straw, rope and paper; shallow water and drops; the air of blades, fans, cuffs and puffs; leaves and stalks; pressed and rolling cloth; darts on wood and steel points on stone; stream, river, waterfalls, wind in bamboo, leaves and snow, and camp fire. Cut, layered, filtered and level-matched for River Ninja.", "  Licence: NOT CC0. No licence for further use is granted here.", "  Terms:   https://openai.com/policies/terms-of-use/ and https://openai.com/policies/service-terms/", "  Used in: " + ", ".join(k for k in [*TABLE, *rounds] if k in apart)]
+        lines += ["", "Made with OpenAI", "  AI-generated sound effects using OpenAI Sound via Codex, 2026-12-24 UTC: cloth-wrapped footfalls; fabric, straw, rope and paper; shallow water and drops; the air of blades, fans, cuffs and puffs; leaves and stalks; blades, whetstones, bows and arrows; flames, embers, kindling, petals, paper, glass and silk; pressed and rolling cloth; darts on wood and steel points on stone; stream, river, waterfalls, wind in bamboo, leaves and snow, and camp fire. Cut, layered, filtered and level-matched for River Ninja.", "  Licence: NOT CC0. No licence for further use is granted here.", "  Terms:   https://openai.com/policies/terms-of-use/ and https://openai.com/policies/service-terms/", "  Used in: " + ", ".join(k for k in [*TABLE, *rounds] if k in apart)]
     return "\n".join(lines) + "\n"
 
 
