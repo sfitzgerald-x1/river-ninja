@@ -545,6 +545,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   private unlisten: (() => void) | null = null;
   /** EnemySpawn.ambush: lies in wait (contract). Null = an ordinary phantom (no change). */
   readonly ambush: { at: Vec3; radius: number; pursue?: boolean; pursuePath?: string | string[]; armAfter?: number[]; leash?: Box3; unseen?: boolean; guardOnly?: boolean } | null;
+  private readonly snowAssassin: boolean;
   /** (ambush) the player FOUND it while hidden (within ambushFound; kept within ambushKeep): passive and assassinable */
   private found = false;
   /** (ambush) the player hit something else after finding it: it joins the sprung ambush */
@@ -703,6 +704,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     // (pursuit: the contract's `pursue` / `pursuePath` kept when the spawn carries them)
     const amb = spawn.ambush;
     this.ambush = amb ? { at: { ...amb.at }, radius: amb.radius, ...(amb.pursue !== undefined ? { pursue: amb.pursue } : {}), ...(amb.guardOnly ? { guardOnly: true } : {}), ...(amb.pursuePath !== undefined ? { pursuePath: amb.pursuePath } : {}), ...(amb.armAfter ? { armAfter: [...amb.armAfter] } : {}), ...(amb.leash ? { leash: { min: { ...amb.leash.min }, max: { ...amb.leash.max } } } : {}), ...(amb.unseen ? { unseen: true } : {}) } : null;
+    this.snowAssassin = !!spawn.snowAssassin;
     // the snow assassin (the Lead's ruling, PHANTOM.snow): TOUGHER (and, in endSequence, MORE OFTEN); everything else
     // — strikeDamage, appearTell, the leap, recover, firstVanishDelay, the spacing, the leash, the found-first kill — is
     // the plain phantom's
@@ -5501,7 +5503,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       // forest (legs 2 and 3 ambush with blade ninjas). Ordinary phantoms (the Ronin's escorts, the leg-one squads) and
       // summoned echoes (not PhantomActors) never publish it.
       // TODO: move this to a spawn field (e.g. EnemySpawn.variant) if a non-snow phantom ambush is ever placed.
-      ...(this.ambush ? { snowAssassin: true } : {}),
+      ...(this.ambush || this.snowAssassin ? { snowAssassin: true } : {}),
       ...(this.arrivesInView ? { arrivesInView: true as const } : {}), // (only then may its warnings go undrawn; absent for a blind strike)
       pos: { ...this.pos },
       vel: { ...this.vel },

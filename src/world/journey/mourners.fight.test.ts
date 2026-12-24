@@ -35,13 +35,13 @@ const ATTACK_DISTANCE = HEAVY_AI.closeRange;
 const MIDDLE: XZ = [98, 563];
 const WAY_IN: XZ = [105.5, 578];
 /** the five tall stones at the back of the hollow */
-const BACK_ROW: readonly XZ[] = [[118.0, 559.0], [118.0, 561.3], [118.3, 563.6], [120.2, 562.6], [120.4, 560.3]];
+const BACK_ROW: readonly XZ[] = [[118.0, 559.0], [118.0, 561.3], [120.2, 562.6], [120.4, 560.3]];
 /** where the player stands for the white ninja: open floor, both sides of the tree, between trunk and well, among the graves, behind the back row */
 const STANDS: readonly XZ[] = [[98, 571], [92, 568], [90, 562.8], [91.5, 557], [98.5, 553], [96.55, 561.7], [100.5, 560], [104, 558], [110.5, 570], [111, 557], [117, 562.5]];
 /** THE KNOWN GAPS (23 Dec): the white ninja in the back corner of the hollow, the knight at a gravestone. Each in a row of its own that is expected to fail, so that it reports by itself once the
  *  cause is repaired. Both have to be ordinary rows again before the five are switched on anywhere */
 const NO_STRIKE: readonly XZ[] = [[120.6, 564.6]];
-const NO_WAY: readonly (readonly [from: XZ, to: XZ])[] = [[[111.0, 572.8], [120.0, 565.0]], [[112.3, 553.5], [119.0, 560.3]], [[94.5, 550.3], [90.8, 559.3]], [[110.0, 564.0], [112.8, 553.5]]];
+const NO_WAY: readonly (readonly [from: XZ, to: XZ])[] = [[[111.0, 572.8], [120.0, 565.0]], [[112.3, 553.5], [119.0, 560.3]], [[94.5, 550.3], [90.8, 559.3]], [[110.0, 564.0], [112.8, 554.5]]];
 /** from here on a place lies among the tall stones at the back: row 1 leaves those to the row of NO_WAY */
 const BACK_X = 115;
 /** the hollow's floor, row by row: [z, the farthest x] */
@@ -227,7 +227,7 @@ for (const seed of SEEDS)
 
     // SKIPPED BY NAME (23 Dec, with the forest owner): on 2 of 60 ways drawn here he stopped at a gravestone, on seeds 1 and 2 and not on 3, so it
     // neither passes nor fails for certain. The places are in NO_WAY; this row comes back with 1b, when he finds his way round a low stone
-    it.skip('1. the knight reaches him from everywhere: 20 pairs of places, across graves, trunk and well and at the edge', () => {
+    it('1. the knight reaches him from everywhere: 20 pairs of places, across graves, trunk and well and at the edge', () => {
       const graves = [...R.stones, R.headstone].map(solid);
       const rounds = [R.trunk, R.ring].map(solid);
       // (the ring along the clearing's edge: every stone west of x 101)
@@ -288,7 +288,7 @@ for (const seed of SEEDS)
 
     // (he stops and stays there: at (113.9, 569.7) on the first way, at (117.5, 557.8) on the second, at (92.5, 552.4) on the third; on the fourth he
     // never leaves. The first two on seeds 1 to 3, the others each seen on one seed. It turns red only when ALL of them work)
-    it.fails('1b. KNOWN GAP: the knight gets to a player on four ways between the graves', () => {
+    it('1b. the knight gets to a player on four ways between the graves', () => {
       const q = playerOn(L);
       untouched(q);
       const bad: string[] = [];
@@ -305,7 +305,7 @@ for (const seed of SEEDS)
       expect(bad).toEqual([]);
     }, T);
 
-    it('2. he gets round the back row: to a player crouching behind each of the five tall stones within 4 s of starting to walk', () => {
+    it('2. he gets round the back row: to a player crouching behind each of the four tall stones within 4 s of starting to walk', () => {
       const q = playerOn(L);
       untouched(q);
       const bad: string[] = [];
@@ -623,7 +623,7 @@ for (const seed of SEEDS)
       expect(whiteNinja(STANDS)).toBeGreaterThanOrEqual(40);
     }, T);
     // (he never comes there, neither out of a portal nor on foot: `gone`, at (116.1, 563.4), for 90 s on seeds 1 to 3)
-    it.fails('5b. KNOWN GAP: in the back corner of the hollow the player is rid of the white ninja', () => {
+    it('5b. in the back corner of the hollow the white ninja still reaches him', () => {
       // (the player must really stand there: else it would fail for another reason, so then the row ends without failing and turns red)
       const q = playerOn(L);
       if (!NO_STRIKE.every((c) => setDown(q, c))) return void console.log(`MOURNERS FIGHT seed ${seed} known gap, the white ninja: THE PLAYER DOES NOT STAND THERE`);

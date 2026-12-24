@@ -448,4 +448,19 @@ describe("6. the moving fight (15 m) & the King's exit quiet disc (Lead 91e4b4dd
     for (const e of w1.events('enemyTelegraph', (q) => q.enemyId === 124 && q.kind === 'shoot'))
       expect(e.p.duration, 'full warning').toBe(ARCHER.drawTelegraph);
   });
+
+  it('a member of her own fort within 15 m of the player silences nobody of that fort (Lead d27a477c)', T, () => {
+    const her = archerSpawn(9901, at(0, 0, 0), 0, { groupId: 2, fortId: 1 });
+    const pSpot = at(0, 0, 18);
+    const base = flatLevel();
+    const L: Level = { ...base, spawns: { ...base.spawns, enemies: [her] }, forts: [{ ...J.forts[0], id: 1, bounds: { min: at(-40, -10, -40), max: at(40, 40, 40) }, shortBows: true }] };
+    const w = arena([her], pSpot, { level: L, player: 'stub' });
+    w.sim.add({ ...makeEnemyStub(9902, 777, at(5, 0, 18), { alive: true, alert: true }), fortId: 1 } as never);
+    w.run(0.05);
+    w.alertAll();
+    w.run(10, undefined, () => { Object.assign(w.player.pos, pSpot); heal(w); w.alertAll(); });
+    const d = draws(w, 9901);
+    console.log(`[border] same-fort ally (groupId=777, fortId=1) 5 m from player: draws=${d}`);
+    expect(d, 'same-fort ally within 15 m never silences fort archer').toBeGreaterThan(0);
+  });
 });

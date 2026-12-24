@@ -16,6 +16,7 @@ import { createWanderer } from '../wanderer';
 import { createBerserker } from '../berserker';
 import { createSorcerer } from '../sorcerer';
 import { createSorceress } from '../sorceress';
+import { createWraith } from '../wisp';
 import type { EnemyActor, EnemyFactory } from '../shared/enemy';
 import type { PlayerActor } from '../shared/player';
 import { StubPlayer } from '../shared/testing/stubs';
@@ -35,7 +36,7 @@ export const bladeSpawn = (id: number, pos: Vec3, yaw: number, extra: Partial<En
  *  authored class — the type fails to compile if a new NinjaClass is added without its constructor here, so a class can no
  *  longer fall back to a blade ninja unseen (#455: authored bandits came out as blades). ('wisp' is never a level spawn:
  *  the game rejects one.) */
-export const ROSTER: Record<Exclude<NinjaClass, 'wisp'>, EnemyFactory> = { blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, berserker: createBerserker, wanderer: createWanderer, lieutenant: createLieutenant, sorcerer: createSorcerer, sorceress: createSorceress };
+export const ROSTER: Record<NinjaClass, EnemyFactory> = { blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, berserker: createBerserker, wanderer: createWanderer, lieutenant: createLieutenant, sorcerer: createSorcerer, sorceress: createSorceress, wisp: createWraith };
 /** THE STRICT FACTORY (Sol, #463): a ninja spawn of a class in ROSTER is made by its own constructor; `class` omitted is a
  *  blade (the game's default). Anything else THROWS — an unsupported class (a 'wisp': the game rejects one) or a BOSS
  *  (`kind` other than 'ninja', or a `boss` field) — never a silent blade ninja. Used by `factory`, `arena` and the
@@ -43,6 +44,7 @@ export const ROSTER: Record<Exclude<NinjaClass, 'wisp'>, EnemyFactory> = { blade
 export const factory: EnemyFactory = (spawn, level, deps) => {
   if (spawn.kind !== 'ninja' || spawn.boss !== undefined) throw new Error(`archer testkit: spawn ${spawn.id} is a boss (kind '${spawn.kind}'${spawn.boss ? `, boss '${spawn.boss}'` : ''}): this harness spawns ninjas only`);
   const c = spawn.class ?? 'blade';
+  if (c === 'wisp' && !spawn.ground?.length) throw new Error(`archer testkit: spawn ${spawn.id} has class 'wisp' without ground`);
   if (!Object.prototype.hasOwnProperty.call(ROSTER, c)) throw new Error(`archer testkit: spawn ${spawn.id} has class '${c}', not in the roster`);
   return ROSTER[c as keyof typeof ROSTER](spawn, level, deps);
 };
