@@ -4,6 +4,7 @@ import { angleDiff, clamp, smoothstep } from '../../core/math';
 import type { Rig } from './pose';
 import type { Contacts } from './contacts';
 import { HeavyStep } from './heavyStep';
+import { katanaPointY, katanaPointZ } from './dimensions';
 
 // Actor space, +Z forward. Author the sword as a single rigid object, then
 // bring both wrists to it. The two grip marks are also used by the mesh.
@@ -11,9 +12,10 @@ export const gripR = 0.045,
   gripL = -0.098;
 export const nodachi = new T.Vector3(1.03, 1.26, 1.65);
 const up = new T.Vector3(0, 1, 0), right = new T.Vector3(1, 0, 0);
-// The curved point is above the hilt axis. Rotate about the line from
+// The curved point is below the hilt axis. Rotate about the line from
 // grip to point so the bevel can turn without changing the contact arc.
-const rollAxis = new T.Vector3(0, 0.122, 1.059).multiply(nodachi).normalize();
+const rollAxis = new T.Vector3(0, katanaPointY, katanaPointZ).multiply(nodachi).normalize();
+const tipAngle = Math.atan2(rollAxis.y, rollAxis.z);
 type Strike = 'slam' | 'sweep' | 'thrust' | 'slash';
 const activeSeconds = { slam: 0.12, sweep: 0.14, thrust: 0.2, shove: 0.1 };
 // Hilt from shoulder midpoint, blade heading and elevation, torso turn,
@@ -22,7 +24,7 @@ type Key = [number, number, number, number, number, number, number, number, numb
 const carry: Key = [-0.285, -0.27, 0.36, -2.51, 0.78, -0.25, 0.075, 0, 0.023];
 const closed: Key = [-0.22, -0.218, 0.465, 1.267, 0.735, -0.117, 0.12, 0, 0.055];
 const broken: Key = [-0.234, -0.384, 0.45, -0.69, -0.375, -0.42, 0.42, -0.092, 0.157];
-const opening: Key = [-0.249, -0.424, 0.395, -1.101, -0.45, -0.26, 0.3, 0.02, 0.107];
+const opening: Key = [-0.249, -0.464, 0.395, -1.101, -0.45, -0.26, 0.3, 0.02, 0.107];
 const trailing: Key = [0.295, -0.405, 0.31, 2.22, -0.5, 1.13, 0.395, 0.094, 0.159];
 const slice: Key = [0.31, -0.39, 0.32, 1.65, -0.33, 0.95, 0.22, 0.012, 0.16];
 const collapse: Key = [-0.68, -0.215, -0.11, -1.04, -1.13, -0.43, -0.87, -0.255, 0.182];
@@ -38,7 +40,7 @@ const finish: Record<Strike, Key> = {
   sweep: [0.34, -0.32, 0.36, 1.89, -0.15, 1.05, 0.28, 0.104, 0.135],
   thrust: [-0.36, -0.115, 0.355, -1.65, 0.27, -0.8, 0.32, 0.045, 0.134],
   // The tsuka comes first. Steel passes outside the right shoulder.
-  slash: [-0.137, -0.021, 0.476, -2.68, -0.226, 0.35, 0.465, 0.379, 0.01],
+  slash: [-0.137, 0.005, 0.476, -2.68, -0.226, 0.35, 0.465, 0.379, 0.01],
 };
 
 export class Heavy {
@@ -256,7 +258,9 @@ export class Heavy {
     const center = this.center.setFromMatrixPosition(n.upperarm_l.matrixWorld)
       .lerp(this.point.setFromMatrixPosition(n.upperarm_r.matrixWorld), 0.5);
     const grip = this.grip.set(key[0], key[1], key[2]).add(center);
-    const pitch = Math.max(key[4], Math.asin(clamp((0.057 - grip.y) / 1.76, -1, 1)) - 0.082);
+    // The keys aim the point, not the grip. Raise the whole two-handed
+    // grip by the change in chord angle rather than bending steel at the guard.
+    const pitch = Math.max(key[4] - 2 * tipAngle, Math.asin(clamp((0.057 - grip.y) / 1.76, -1, 1)) - tipAngle);
     this.blade.setFromEuler(this.rotation.set(-pitch, key[3], 0, 'YXZ'));
     if (this.roll) this.blade.multiply(this.q.setFromAxisAngle(rollAxis, this.roll));
     this.direction.set(0, 0, nodachi.z).applyQuaternion(this.blade);

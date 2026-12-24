@@ -444,6 +444,8 @@ export interface EnemySpawn {
   debugHp?: number;
   /** Fodder enemy (garden's big battle): 20 health; fills the player's abilities by a quarter of a kill. Counts as a whole kill in the score. Absent = ordinary enemy. */
   fodder?: boolean;
+  /** Archers with this switch test friends against the solved arrow arc with tight margin (0.15 m) instead of the 0.6 m band. Absent = 0.6 m. */
+  tightFriendArc?: boolean;
   /** His class's health times this (garden leaders: e.g. 2 for berserker, 1.5 for knight/Sorceress/ronins); absent = 1. Rounded up to at least 1; ignored on `fodder: true`. */
   hpMul?: number;
   /** The Shogun only (`kind: 'shogun'` with `boss: 'shogun'` or absent). Finite and greater than zero; default 1.
@@ -1250,15 +1252,17 @@ export interface Battle {
    *  circle does not call it, a free place does. Absent = all at once. */
   up?: { max: number };
   /** Who stands by at first: awake, in plain sight at his post, his guard up, starting nothing. He joins when `fallen` of the others are
-   *  down, when the player's grounded feet step onto `on`, or when the player attacks him (or any member in `also`): then he joins at once.
+   *  down, when the player reaches `on` or `handsOn`, or when the player attacks him (or any member in `also`): then he joins at once.
    *  Any blow of the player's that reaches him counts as an attack, also one meant for somebody else: a shuriken, fire, the circle. He turns
    *  it, takes nothing from it and joins. While he stands by nothing takes health from him. He counts as living. Each `id` is a member's. Absent = nobody. */
   standBy?: {
     id: number;
-    /** Join once this many other members have fallen. Absent = joins only on `on` or a blow. */
+    /** Join once this many other members have fallen. */
     fallen?: number;
-    /** Join when the player's grounded feet are on any of these boxes (never while hanging under it). Absent = fallen/blow only. */
+    /** Join when the player's grounded feet are on any of these boxes (never while hanging under it). */
     on?: Box3[];
+    /** Also join when the player's feet are inside one of these boxes while hanging, shimmying, climbing or mantling. Absent = no such arrival. */
+    handsOn?: Box3[];
     /** Also join when any of these member ids is struck (e.g. a bay's paired archer). Absent = own blow only. */
     also?: number[];
   }[];
@@ -1538,6 +1542,7 @@ export interface PetalWaveView {
 
 /** One landing-spot cue for the Sorcerer's 24-ball sky-rain (published from hang through fall; absent if blocked by a roof/tree). */
 export interface RainMarkView {
+  deckY?: number; // Height of the floor this pool lands on. Absent = on the ground as ever.
   x: number;
   y: number;
   z: number;
@@ -2037,6 +2042,7 @@ export interface RunView {
 /** A burning ground patch (Dragon Empress / Shogun / player Ink Fire), from the shared fire-field registry. Never on
  *  water. The game passes these to VfxSystem.update each frame; GameEvents.fireZone / fireZoneEnd bracket its life. */
 export interface FireZoneView {
+  deckY?: number; // As on fireZone; absent on ordinary ground.
   id: number;
   pos: Vec3;
   radius: number;
@@ -2224,6 +2230,7 @@ export interface GameEvents {
    *  0.5 s, with no wall between by then. Anybody else it
    *  meets it does no harm (`projectileImpact.harmless`), and one that can touch nobody who stands is not announced. */
   groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane' | 'fireDisc' | 'fireCage'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+    deckY?: number; // Height of the built floor he fights on; marks lie on floors at this height. Absent = on the ground as ever.
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
@@ -2543,6 +2550,7 @@ export interface GameEvents {
   maxShurikenUp: { shurikenMax: number; gained: boolean };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
+    deckY?: number; // Height of the built floor he fights on; marks lie on floors at this height. Absent = on the ground as ever.
     /** As in FireZoneView: scheduled activation in seconds after this event (the warning is included in `duration`),
      *  and low fire's hurt height above the terrain. The view's `lit`, when present, is authoritative for the current
      *  frame. Omitted: existing behaviour. */

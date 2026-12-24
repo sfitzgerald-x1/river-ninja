@@ -24,7 +24,7 @@ import { joints, type Costume, type Joint } from './model';
 import { fitShinWrap } from './playerInk';
 import { Disciplines, masterBlade } from './disciplines';
 import { TempleCuts } from './templeCuts';
-import { bodyRadius, masterPointZ, masterScale, masterSwordScale } from './dimensions';
+import { katanaPointY, bodyRadius, katanaPitch, katanaPointZ, masterPointZ, masterScale } from './dimensions';
 import { Silks } from './silks';
 import { Wanderer } from './wandererPose';
 import { Ronin } from './ronin';
@@ -927,6 +927,7 @@ export class Rig {
   }
   // GroundSit_Exit plants the right palm behind the hip before pushing up.
   // Lay the katana there, edge out, then follow the socket as the palm lifts.
+  private readonly seatRoll = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), Math.PI / 2);
   private restingBlade(v: CharacterView) {
     const p = v.anim === 'sit' ? 0 : v.animProgress;
     const blade = this.parts.sword.matrixWorld;
@@ -935,7 +936,9 @@ export class Rig {
     this.point.lerp(this.wallAxis.set(-0.306, 0.072, this.scene.position.z - 0.444), 1 - take);
     this.point.y = Math.max(0.072, this.point.y);
     const draw = clamp((p - 0.382) / 0.35, 0, 1);
+    // Rest the curved blade on its flat, with the tip clear of the floor.
     this.rotation.setFromAxisAngle(up, -0.77);
+    this.rotation.multiply(this.seatRoll);
     this.rot.slerp(this.rotation, 1 - draw * draw * (3 - 2 * draw));
     blade.compose(this.point, this.rot, this.diff);
     this.parts.sash.matrixWorld.makeScale(0, 0, 0);
@@ -1265,9 +1268,9 @@ export class Rig {
     // This clearance check runs before the final blade-length correction.
     const size = masterScale(v);
     const tip =
-      size !== 1
+      this.master || size !== 1
         ? this.diff.set(0, 0, masterPointZ / size)
-        : this.diff.set(0, 0.122, 1.059).multiplyScalar(this.master ? masterSwordScale : 1);
+        : this.diff.set(0, v.kind === 'player' ? -katanaPointY : katanaPointY, katanaPointZ);
     tip.applyMatrix4(sword.matrixWorld);
     if (tip.y < 0.135) {
       const dy = 0.135 - grip.y;
@@ -1701,6 +1704,14 @@ export class Rig {
       a === 'shadowStep'
     )
       (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale, this.templeCuts?.active, dt, time);
+    // The Ronin draws hilt and blade separately. Aim both before splitting
+    // their sockets. The ordinary swordsmen's clips also aim the old point.
+    if (this.ronin || (v.kind === 'ninja' && ((v.ninjaClass ?? 'blade') === 'blade' || v.ninjaClass === 'phantom'))) {
+      // The Ronin's grip seats in the saya mouth before the draw. Only
+      // turn through the exposed fraction; full pitch at the actual hit.
+      const pitch = katanaPitch * (1 - (this.ronin?.sheathed ?? 0));
+      this.parts.sword.matrixWorld.multiply(this.toLocal.makeRotationX(pitch));
+    }
     this.ronin?.dress(this);
     if (this.king) this.parts.sash.matrixWorld.identity();
     if (this.guard?.active) {
@@ -1758,7 +1769,25 @@ export class Rig {
         this.guard!.endCutFrame(this.parts.handR, this.toLocal.copy(steel).scale(this.diff.set(1, 1, size)));
       }
     }
+    if (v.kind === 'player' && a !== 'wideSlash') {
+      // Turn the whole hilt in the hand. The mirrored point is below +Z,
+      // so a pitch of twice the old offset preserves authored reach.
+      const steel = this.parts.sword.matrixWorld;
+      steel.multiply(this.toLocal.makeRotationX(katanaPitch));
+      const p = v.animProgress;
+      let roll = 0;
+      if (a === 'heavyAttack') roll = Math.PI * smoothstep(0, 0.16, p) * (1 - smoothstep(0.54, 0.94, p));
+      else if (a === 'rush') roll = -2.08 * smoothstep(0, 0.24, p) * (1 - smoothstep(0.5, 1, p));
+      else if (a === 'chargeSpin') roll = -0.85 * (1 - smoothstep(0, 0.4, v.charge)) * (1 - smoothstep(0.06, 0.25, p));
+      if (roll) steel.multiply(this.toLocal.makeRotationAxis(this.diff.set(0, katanaPointY, katanaPointZ).normalize(), roll));
+    }
     if (!this.fall?.active) this.upper?.finish(this, this.contacts);
+    // Berserk links turn the displayed wrist after the clip. Correct the
+    // remaining roll here, not on the unblended hand of the next swing.
+    if (view.anim === 'swipe' && this.linkedSwipe) {
+      const roll = (view.comboIndex === 1 ? 0.92 : -0.55) * smoothstep(0, 0.38, view.animProgress) * (1 - smoothstep(0.42, 0.76, view.animProgress));
+      this.parts.sword.matrixWorld.multiply(this.toLocal.makeRotationAxis(this.diff.set(0, katanaPointY, katanaPointZ).normalize(), roll));
+    }
     this.abilities?.apply(view, this, this.contacts, dt);
     if (this.fall?.active) {
       this.chestRest.copy(this.nodes.spine_01.quaternion);

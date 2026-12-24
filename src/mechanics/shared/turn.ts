@@ -325,6 +325,12 @@ export class SharedTurn {
     const until = this.held.get(id);
     return until !== undefined && now < until - EPS;
   }
+  /** Is this one held back now (`hold`: benched by a runner, standing by, just joined)? The test `ask` itself applies; it changes nothing.
+   *  (the Lead, 24 Dec: for a class's own queue, so that one whom the runner holds back does not count as waiting ahead of the one who has
+   *  the turn. On spring's lawn the bows' holder was refused by her squad's pressure in 286 of her steps in 30 s for benched archers' bids.) */
+  heldBack(id: number, now: number): boolean {
+    return this.isHeld(id, now);
+  }
   /** As far as the opening goes: may this one begin now? */
   private opens(id: number, now: number): boolean {
     if (this.opening && now < this.opening.quietTo - EPS) return false;

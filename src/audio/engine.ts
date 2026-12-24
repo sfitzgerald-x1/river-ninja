@@ -9,8 +9,12 @@ import { SOUNDS, SOUND_NAMES, VERSIONS, dB, type LastingName, type SoundName, ty
 const VOICES = 24;
 const SAME = 4; // of one sound
 const SPARE = 8; // more nodes, so that a replaced voice can fade while its successor already sounds
-const AGAIN = 0.035; // s: the same sound of the same owner plays once
+const TOGETHER = 0.08; // s: two of one sound that begin this close are one, whoever makes them; but his own and other people's never
+const SOFTER = 2; // dB: each play is up to this much softer or louder
+const VOLLEY = 0.25; // s: what the same owner lets go this soon after another is one of many (`Sound.volley`)
+const PLENTY = 4; // takes: with so many, the one before the last is not played either
 const CUT = 0.005; // s: fade of a replaced voice
+const HUSH = 0.04; // s: fade of one whose blow is called off
 const PAUSE = 0.06; // s: master ramp
 const NEAR = 5; // m: full loudness up to here
 const FAR = 0.35; // a warning loses no more than this by its distance
@@ -26,8 +30,8 @@ const EVERY = 0.1; // s: how often the lasting sounds are worked out
 const STEP = 0.01; // a smaller change is not sent
 const REST = 2; // s of silence, then a lasting voice is stopped
 const GONE = 0.001; // so near to its aim, a glide is over
-/** What says that there is a fight: the places step back at once, and come back when nothing of it has been heard for so long. */
-const FIGHT: ReadonlySet<SoundName> = new Set<SoundName>(['warn-light', 'warn-heavy', 'blade-on-blade', 'hit-body', 'hit-body-heavy']);
+/** What says, beside every warning, that there is a fight: the places step back at once, and come back when nothing of it has been heard for so long. */
+const BLOWS: ReadonlySet<SoundName> = new Set<SoundName>(['blade-on-blade', 'hit-body', 'hit-body-heavy']);
 const CALM = 4; // s
 const BACK = { to: dB(-7), glide: 0.15, home: 1.2 }; // time constants (s)
 /** These last too, but are of the fight and of him: they do not step back. */
@@ -46,15 +50,23 @@ interface Files {
   bin: ArrayBuffer;
 }
 interface Bank extends Record<Version, Take[]> {
+  /** The take played last, and the one before it; -1: none yet. */
   last: number;
+  before: number;
 }
 interface Voice {
   gain: GainNode;
   pan: StereoPannerNode | null;
   src: AudioBufferSourceNode | null;
   name: SoundName | null;
+  /** NaN: called off. */
   owner: number;
-  start: number;
+  /** The player's, not another's. */
+  his: boolean;
+  /** Who else announced the same in the same moment: it sounds for them too. */
+  others: number[];
+  /** When it is heard first: later than it was asked for if it waits. */
+  begins: number;
   /** Which start of all it was: many may share one tick of the audio clock. */
   nth: number;
   end: number;
@@ -103,13 +115,15 @@ export class Engine {
   private askAt = 0;
   private glidedAt = 0;
   private lost = false; // the level could not be read: not tried again
-  private readonly rng = new Rng(0x50f7);
+  private readonly rng: Rng;
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   /** Before the master: all that lasts and does not stay in a fight. */
   private world: GainNode | null = null;
   private foughtAt = -Infinity;
   private back = false; // the places have stepped back
+  /** Who let one of many go (`Sound.volley`), and when his last one began. */
+  private readonly volleys = Array.from({ length: 8 }, () => ({ owner: NaN, last: -Infinity }));
   private readonly voices: Voice[] = [];
   private readonly banks = new Map<SoundName, Bank>();
   private files: Files | null = null;
@@ -118,6 +132,7 @@ export class Engine {
   private decoded = false;
   private decoding: Promise<void> = Promise.resolve();
   private hidden = false;
+  private touched = false; // he has made a gesture: from then on the context may run
   private paused = false;
   private failed = false; // no Web Audio here: not tried again
   private gone = false;
@@ -136,15 +151,25 @@ export class Engine {
   constructor(
     private readonly settings: SoundSettings,
     private readonly places: Places | null = null,
-  ) {}
+    /** Of its dice. Left out, every engine has its own. */
+    seed: number = anew(),
+  ) {
+    this.rng = new Rng(seed);
+  }
 
-  /** Wait for a gesture. Starts nothing. */
+  /** Opens the sound device, still suspended, and waits for a gesture. Starts nothing.
+   *  Now, behind the loading screen: opening it takes up to half a second, and at his first key press he would feel that. The gesture only wakes it. */
   arm(): void {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
     this.hidden = document.hidden;
     for (const g of GESTURES) window.addEventListener(g, this.gesture, { capture: true, passive: true });
     document.addEventListener('visibilitychange', this.shown);
     this.unhear = this.settings.onChange(this.volume);
+    try {
+      this.open();
+    } catch {
+      // (a browser that opens none without a gesture: at the first one it is tried again, and then it is told)
+    }
   }
 
   get ready(): boolean {
@@ -198,11 +223,32 @@ export class Engine {
       }
       return;
     }
-    let level = cue.gain * dB(-2 * this.rng.next());
+    let level = cue.gain * dB(SOFTER * (2 * this.rng.next() - 1));
     if (!cue.own) {
       if (!(d <= sound.reach)) return;
       if (d > NEAR) level *= first ? Math.max(FAR, NEAR / d) : NEAR / d;
     }
+
+    // which take, and when it begins
+    const wanted = this.settings.pick(cue.name);
+    const version = bank[wanted].length ? wanted : 'a';
+    const takes = bank[version];
+    if (!takes.length) return;
+    const n = this.another(bank, takes.length);
+    const take = takes[n];
+    const speed = cue.speed * (1 + sound.vary * (2 * this.rng.next() - 1));
+    let from = take.from;
+    let after = cue.after;
+    if (cue.ends !== undefined) {
+      const spare = (take.buffer.duration - from) / speed - cue.ends;
+      if (spare > 0) from += spare * speed;
+      else after = -spare;
+    }
+    const begins = now + after;
+    const his = cue.his ?? cue.own;
+    /** till when it has to be heard: a warning, as long as it warns */
+    const needed = cue.ends === undefined ? now : now + cue.ends;
+    if (sound.volley !== undefined && this.oneOfMany(cue.owner, begins)) level *= dB(sound.volley);
     const loud = level * dB(sound.level);
 
     let free: Voice | null = null;
@@ -214,7 +260,11 @@ export class Engine {
     let same = 0;
     for (let i = 0; i < this.voices.length; i++) {
       const v = this.voices[i];
-      if (v.name === cue.name && v.owner === cue.owner && now - v.start < AGAIN) return;
+      // (only one that still sounds can stand for another, and only a warning that lasts as long as the other's)
+      if (v.name === cue.name && v.his === his && !v.leaving && now < v.end && v.end > needed - TOGETHER && Math.abs(begins - v.begins) < TOGETHER) {
+        if (sound.calledOff && v.owner !== cue.owner && !v.others.includes(cue.owner)) v.others.push(cue.owner);
+        return;
+      }
       if (now >= v.end) {
         free = v;
         continue;
@@ -239,41 +289,34 @@ export class Engine {
     } else if ((full && !out) || (out && out.loud >= loud)) return;
     if (!free) return;
 
-    const wanted = this.settings.pick(cue.name);
-    const version = bank[wanted].length ? wanted : 'a';
-    const takes = bank[version];
-    if (!takes.length) return;
-    let n = 0;
-    if (takes.length > 1) {
-      // any but the last one
-      const last = bank.last < takes.length ? bank.last : 0;
-      n = Math.floor(this.rng.next() * (takes.length - 1));
-      if (n >= last) n++;
-    }
-    bank.last = n;
-    const take = takes[n];
-
-    const speed = cue.speed * (1 + sound.vary * (2 * this.rng.next() - 1));
     const src = ctx.createBufferSource();
     src.buffer = take.buffer;
     src.playbackRate.value = speed;
+    bank.before = bank.last;
+    bank.last = n;
     if (out) this.cut(out, now);
     free.src?.disconnect();
     src.connect(free.gain);
     const g = free.pan ? level : level * Math.SQRT1_2; // a centred panner takes 3 dB off: the same without one
     free.gain.gain.cancelScheduledValues(0);
-    free.gain.gain.setValueAtTime(g, now);
+    if (from > take.from) {
+      // (it begins in the middle of the take: without a fade it would knock)
+      free.gain.gain.setValueAtTime(0, now);
+      free.gain.gain.linearRampToValueAtTime(g, now + CUT);
+    } else free.gain.gain.setValueAtTime(g, now);
     if (free.pan) {
       const side = d > 1e-6 ? (dx * this.rx + dy * this.ry + dz * this.rz) / d : 0;
       free.pan.pan.value = Math.min(1, Math.max(-1, side)) * (cue.own ? PAN_OWN : first ? PAN_FIRST : PAN);
     }
-    src.start(cue.after > 0 ? now + cue.after : 0, take.from);
+    src.start(after > 0 ? begins : 0, from);
     free.src = src;
     free.name = cue.name;
     free.owner = cue.owner;
-    free.start = now;
+    free.his = his;
+    free.others.length = 0;
+    free.begins = begins;
     free.nth = ++this.starts;
-    free.end = now + cue.after + (take.buffer.duration - take.from) / speed;
+    free.end = begins + (take.buffer.duration - from) / speed;
     free.level = g;
     free.loud = loud;
     free.leaving = false;
@@ -283,11 +326,64 @@ export class Engine {
   }
 
   private fought(name: SoundName, now: number): void {
-    if (!FIGHT.has(name)) return;
+    if (!SOUNDS[name].first && !BLOWS.has(name)) return;
     this.foughtAt = now;
     if (this.back) return;
     this.back = true;
     this.world?.gain.setTargetAtTime(BACK.to, now, BACK.glide);
+  }
+
+  /** He has let one go just before: this is one more of a volley. (Asked of him and not of the voices: his first may have been one with another's.) */
+  private oneOfMany(owner: number, begins: number): boolean {
+    let his = this.volleys[0];
+    for (let i = 0; i < this.volleys.length; i++) {
+      const v = this.volleys[i];
+      if (v.owner === owner) {
+        his = v;
+        break;
+      }
+      if (v.last < his.last) his = v; // (nobody's yet, or longest ago)
+    }
+    const more = his.owner === owner && begins - his.last < VOLLEY;
+    his.owner = owner;
+    his.last = begins;
+    return more;
+  }
+
+  /** Any take but the last one played; of plenty, also not the one before it. */
+  private another(bank: Bank, takes: number): number {
+    if (takes < 2) return 0;
+    const { last } = bank;
+    const before = takes >= PLENTY ? bank.before : -1;
+    const barred = (n: number): boolean => n === last || n === before;
+    let left = 0;
+    for (let n = 0; n < takes; n++) if (!barred(n)) left++;
+    let k = Math.floor(this.rng.next() * left);
+    for (let n = 0; n < takes; n++) if (!barred(n) && k-- === 0) return n;
+    return 0;
+  }
+
+  /** What this enemy had announced is called off: its sounds fade, and those that wait never begin. One that sounds for another enemy too goes on for him. */
+  hush(owner: number): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (let i = 0; i < this.voices.length; i++) {
+      const v = this.voices[i];
+      if (!v.name || v.leaving || now >= v.end) continue;
+      const also = v.others.indexOf(owner);
+      if (also >= 0) v.others.splice(also, 1);
+      if (v.owner !== owner) continue;
+      const how = SOUNDS[v.name].calledOff;
+      if (!how || (how === 'waiting' && now >= v.begins)) continue;
+      const heir = v.others.pop();
+      if (heir !== undefined) {
+        v.owner = heir;
+        continue;
+      }
+      this.cut(v, now, HUSH);
+      v.owner = NaN; // (a new warning in the same moment is no repetition of this one)
+    }
   }
 
   private note(name: SoundName, version: Version, silent: boolean): void {
@@ -316,14 +412,14 @@ export class Engine {
     if (ctx) ctx.close().catch(() => undefined);
   }
 
-  private cut(v: Voice, now: number): void {
+  private cut(v: Voice, now: number, fade = CUT): void {
     v.leaving = true;
-    v.end = now + CUT * 2;
+    v.end = now + fade + CUT;
     const g = v.gain.gain;
     g.cancelScheduledValues(now);
     g.setValueAtTime(v.level, now);
-    g.linearRampToValueAtTime(0, now + CUT);
-    v.src?.stop(now + CUT * 2);
+    g.linearRampToValueAtTime(0, now + fade);
+    v.src?.stop(now + fade + CUT);
   }
 
   // ---------------------------------------------------------------- what lasts
@@ -419,6 +515,7 @@ export class Engine {
   private readonly gesture = (): void => {
     try {
       if (this.gone || this.failed) return;
+      this.touched = true;
       if (!this.ctx) this.open();
       this.wake();
     } catch (e) {
@@ -440,7 +537,7 @@ export class Engine {
 
   /** Also out of iOS's 'interrupted'. A refusal is no fault: the next gesture asks again. */
   private wake(): void {
-    if (this.ctx && !this.hidden && this.ctx.state !== 'running') this.ctx.resume().catch(() => undefined);
+    if (this.touched && this.ctx && !this.hidden && this.ctx.state !== 'running') this.ctx.resume().catch(() => undefined);
   }
 
   private open(): void {
@@ -483,7 +580,7 @@ export class Engine {
         gain.connect(pan);
         pan.connect(master);
       } else gain.connect(master);
-      this.voices.push({ gain, pan, src: null, name: null, owner: 0, start: 0, nth: 0, end: 0, level: 0, loud: 0, leaving: false });
+      this.voices.push({ gain, pan, src: null, name: null, owner: 0, his: false, others: [], begins: 0, nth: 0, end: 0, level: 0, loud: 0, leaving: false });
     }
     const world = ctx.createGain();
     world.connect(master);
@@ -567,7 +664,7 @@ export class Engine {
     let any = false;
     for (const name of SOUND_NAMES) {
       if (lasts(name) !== (file === 'loops')) continue;
-      const bank: Bank = { a: [], b: [], c: [], d: [], last: 0 };
+      const bank: Bank = { a: [], b: [], c: [], d: [], last: -1, before: -1 };
       for (const version of VERSIONS.slice(0, SOUNDS[name].versions)) {
         const rows = index[`${name}/${version}`];
         if (!Array.isArray(rows)) {
@@ -593,6 +690,13 @@ export class Engine {
     }
     if (file === 'first') this.decoded = any && !this.gone;
   }
+}
+
+let seeds = 0;
+/** A seed for this visit: the sounds must not come in the same order each time. (The game's own chance is not touched.) */
+function anew(): number {
+  seeds = (seeds + 0x9e3779b9) >>> 0; // (two engines in one moment differ all the same)
+  return (Date.now() ^ seeds) >>> 0;
 }
 
 const lasts = (n: SoundName): boolean => (LASTING as readonly SoundName[]).includes(n);

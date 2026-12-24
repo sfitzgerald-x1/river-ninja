@@ -26,7 +26,8 @@
 // Until it is over he deals nothing, takes nothing, warns of nothing and has no turn. Never entered, he fights exactly as without it.
 // A PLAYER OVERHEAD (`wayTo` / `followWay`): higher than he leaps, or lower than he leaps down, he asks for a way ON FOOT (shared/wayOnFoot.ts over
 // a two-floor planner) and takes the stair; he hides (`takeCover`) only where there is none on his own ground. With the player within his leap
-// and no climb begun none of it runs.
+// and no climb begun none of it runs. ONE WHO HANGS OVERHEAD: the combo goes for him up to COMBO_HIGH, where its blow still reaches; higher, with
+// no chop that lands at him, the way leads to the top he hangs from (`climbGoal`), and without one he hides as from any other he cannot reach.
 // Not supported (nothing asks for it): EnemySpawn.ambush, Squad 'hold' dormancy, climbing, throwing.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
@@ -62,6 +63,8 @@ import { BERSERKER as B, BERSERKER_AI as AI } from './tuning';
 const R = B.radius;
 const H = B.height;
 const CHEST = 1.25;
+/** m over his own feet up to which the combo goes for a player: the blow reaches feet at H (`wedge`), less a margin (and a hair for rounding). */
+const COMBO_HIGH = H - AI.comboMargin + 1e-6;
 const deg = (d: number) => (d * Math.PI) / 180;
 /** s without news of the player after which an alert one starts to search. */
 const LOSE_AFTER = NINJA.trackGrace + NINJA.loseSightTime;
@@ -128,6 +131,7 @@ export class BerserkerActor implements EnemyActor {
   readonly faction = 'enemy' as const;
   private readonly gardenLeader: EnemySpawn['gardenLeader'];
   readonly groupId: number;
+  private readonly gardenLeader: EnemySpawn['gardenLeader'];
   readonly bodyWeight = B.bodyWeight;
   /** Shared isMajorEnemy: never assassinated. */
   readonly major = B.major;
@@ -245,6 +249,8 @@ export class BerserkerActor implements EnemyActor {
   private readonly wayAsker = newWayAsker();
   private wayPlanner: WayPlanner | null = null;
   private climb: Climb | null = null;
+  /** climbGoal's last answer for a player in the air (`top` null: no floor by him), kept for a moment while he hangs still. */
+  private ledge: { at: Vec3; top: Vec3 | null; until: number } | null = null;
 
   // ---- IN A BATTLE (each stays as it is here without one)
   /** The time of the step in hand, a hit's too: his turn ends at it. */
@@ -283,7 +289,7 @@ export class BerserkerActor implements EnemyActor {
   private animStep = NaN;
   private footT = 0;
   /** Bench counters. */
-  readonly stats = { rush: 0, chop: 0, combo: 0, wallStuns: 0, hops: 0, springs: 0, shortGround: 0, shortFar: 0 };
+  readonly stats = { rush: 0, chop: 0, combo: 0, wallStuns: 0, hops: 0, springs: 0, shortGround: 0, shortFar: 0, highCombos: 0 };
 
   constructor(spawn: EnemySpawn) {
     this.health = new Health(scaledHp(B.hp, spawn));
@@ -1245,13 +1251,15 @@ export class BerserkerActor implements EnemyActor {
     const shrine = this.atShrine(ctx, at);
     // a player outside his court beyond his reach is out of it too
     const outside = !this.inCourt(at.x, at.z, B.combo.range);
-    // out of his leap, up or down: by the stair, if there is one; he hides only where there is none
-    const onWay = this.wayTo(ctx, at, at !== this.lastKnown);
-    if (onWay && (dy > B.leapMaxRise || -dy > B.leapMaxDrop)) {
+    // overhead, and no blow of his gets up there (a player no higher than the combo reaches costs no look at it)
+    const over = dy > B.leapMaxRise || (dy > COMBO_HIGH && !this.chopReaches(ctx, at, d, dy));
+    // out of his reach or his leap, up or down: by the stair, if there is one; he hides only where there is none
+    const onWay = this.wayTo(ctx, at, at !== this.lastKnown, over);
+    if (onWay && (over || -dy > B.leapMaxDrop)) {
       this.followWay(ctx, B.chaseSpeed);
       return;
     }
-    if (!onWay && this.takeCover(ctx, at, shrine || outside || dy > B.leapMaxRise)) return;
+    if (!onWay && this.takeCover(ctx, at, shrine || outside || over)) return;
     const partners = this.partners(ctx);
     const myTurn = !shrine && this.mayOpen(ctx, partners);
     const turn = this.squad?.turn;
@@ -1288,7 +1296,7 @@ export class BerserkerActor implements EnemyActor {
       this.waitTurn(ctx, at, d, partners.find((o) => o.attacking()) ?? partners[0] ?? null);
       return;
     }
-    const level = Math.abs(dy) <= AI.sameLevel;
+    const level = dy >= -AI.sameLevel && dy <= COMBO_HIGH; // (where the combo is of use)
     const near = level && d <= B.combo.stand + 0.3;
     // near enough, but through a wall: no blow gets there, so he goes on walking (round it; takeCover gives up)
     const walled = near && !this.clearLine(ctx, at);
@@ -1582,10 +1590,23 @@ export class BerserkerActor implements EnemyActor {
   /** Can he make `a` at a player at `at` now? (his last attacks aside; `clear`: clearLine) */
   private fits(ctx: SimContext, a: BerserkerAttack, at: Vec3, d: number, dy: number, mayRush: boolean, clear: boolean): boolean {
     const level = Math.abs(dy) <= AI.sameLevel;
-    if (a === 'combo') return level && d <= B.combo.start && clear;
+    // (upward it goes by what the blow reaches)
+    if (a === 'combo') return dy >= -AI.sameLevel && dy <= COMBO_HIGH && d <= B.combo.start && clear;
     // the chop: a gap, a target above or below, or right in his face once the combo is spent
-    if (a === 'chop') return this.seen && d >= (!level || this.spent('combo') ? 0 : B.chop.minRange) && d <= B.chop.maxRange && !!this.chopLanding(ctx, at);
+    if (a === 'chop') {
+      if (!this.seen || d < (!level || this.spent('combo') ? 0 : B.chop.minRange) || d > B.chop.maxRange) return false;
+      const land = this.chopLanding(ctx, at);
+      // (none is begun that would come down under a player overhead, nor off his way up at one who hangs)
+      return !!land && ((dy <= AI.sameLevel && !this.climb) || land.y + B.chop.band >= at.y - 1e-6);
+    }
     return mayRush && level && clear && d >= (this.rushOwed !== null ? B.springRushMin : B.rush.minRange) && d <= B.rush.maxRange && this.laneClear(ctx, at) && !this.rushBarred(ctx, at) && this.laneReaches(ctx, at, d);
+  }
+  /** Has he a chop for a player at `at`, higher than his combo reaches? One he could begin now; or, from beyond its range, a floor at that player's
+   *  feet for it to land on (he comes nearer first). A chop he has just made is none: he makes no move twice running. */
+  private chopReaches(ctx: SimContext, at: Vec3, d: number, dy: number): boolean {
+    if (this.spent('chop')) return false;
+    if (d > B.chop.maxRange) return at.y - ctx.physics.groundHeight(at.x, at.z, at.y + 0.3).y <= B.chop.band;
+    return this.fits(ctx, 'chop', at, d, dy, false, false);
   }
   private choose(ctx: SimContext, at: Vec3, d: number, dy: number, mayRush: boolean): BerserkerAttack | null {
     const clear = this.clearLine(ctx, at);
@@ -1667,6 +1688,7 @@ export class BerserkerActor implements EnemyActor {
     this.attack = a;
     this.rushOwed = null;
     this.stats[a]++;
+    if (a === 'combo' && at.y - this.pos.y > AI.sameLevel) this.stats.highCombos++;
     this.once = new HitOnce();
     this.swingIdx = 0;
     this.stepLeft = a === 'combo' ? B.combo.stepIn : 0;
@@ -2228,21 +2250,26 @@ export class BerserkerActor implements EnemyActor {
 
   // ---------------------------------------------------------------- A PLAYER OVERHEAD: the way on foot
   private endClimb(): void {
-    this.climb = this.wayAsker.held = null;
+    this.climb = this.wayAsker.held = this.ledge = null;
   }
   /** Is there a way on foot to follow now to a player (or a place) he can neither leap up nor down to? Asks for it, a few steps at a time, and again every
    *  AI.climb.again s. `live`: `goal` is where the player IS, in the air or not (no question is asked about a player in the air); else a
-   *  place he knows of, taken on the floor under it. Between two on the ground, or within his leap with no climb begun, it returns at once. */
-  private wayTo(ctx: SimContext, goal: Vec3, live: boolean): boolean {
+   *  place he knows of, taken on the floor under it. Between two on the ground, or within his leap with no climb begun, it returns at once.
+   *  `over`: no blow of his reaches that player, though he may be within his leap. `player` false: a place of his own, where nobody hangs. */
+  private wayTo(ctx: SimContext, goal: Vec3, live: boolean, over = false, player = true): boolean {
     const rise = goal.y - this.pos.y;
-    if (!this.climb && rise <= B.leapMaxRise && -rise <= B.leapMaxDrop) return false;
+    if (!this.climb && !over && rise <= B.leapMaxRise && -rise <= B.leapMaxDrop) return false;
     const K = AI.climb;
+    if (player && (this.climb || over || rise > B.leapMaxRise)) {
+      const top = this.climbGoal(ctx, goal);
+      if (top.y > this.pos.y + K.level) goal = top; // (he is not up there yet)
+    }
     const floor = groundTopY(ctx.physics, goal.x, goal.z, goal.y + 0.05);
     const stands = goal.y - floor <= K.stands;
     const at = live || stands || !Number.isFinite(floor) ? goal : { x: goal.x, y: floor, z: goal.z };
     const asks = (stands || at !== goal) && this.grounded && !this.topExit;
     if (!this.climb && !asks) return false;
-    if (!this.needsWay(ctx, at, floor)) {
+    if (!this.needsWay(ctx, at, floor, over)) {
       this.leaveWay(ctx);
       return false;
     }
@@ -2258,10 +2285,33 @@ export class BerserkerActor implements EnemyActor {
     if (this.wayAsker.held || (asks && ctx.time >= c.asked + (moved ? K.soon : K.again))) this.askWay(ctx, c, at);
     return c.path !== null;
   }
-  /** Out of his leap; or, once he has begun to climb, on a floor he cannot simply walk to. (`floor`: the one under the player.) */
-  private needsWay(ctx: SimContext, at: Vec3, floor: number): boolean {
+  /** Where a way to a player at `at` has to lead: to him, if he stands on something. One with air under his feet hangs from something: to the nearest
+   *  floor by him about as high as his hands (AI.climb.hang) that is ground of his own; `at` itself when there is none. */
+  private climbGoal(ctx: SimContext, at: Vec3): Vec3 {
+    const K = AI.climb.hang;
+    if (at.y - groundTopY(ctx.physics, at.x, at.z, at.y + 0.05) <= AI.climb.stands) return at;
+    const known = this.ledge;
+    if (known && ctx.time < known.until && dist3(known.at, at) <= K.still) return known.top ?? at;
+    let top: Vec3 | null = null;
+    for (const r of K.rings) {
+      for (let k = 0; k < K.ways && !top; k++) {
+        const a = (k / K.ways) * Math.PI * 2;
+        const x = at.x + Math.sin(a) * r, z = at.z + Math.cos(a) * r;
+        const y = ctx.physics.groundHeight(x, z, at.y + K.high).y;
+        if (y < at.y + K.low) continue;
+        const s = standable(ctx.physics, x, z, y, R, H);
+        // (standable looks a little higher than it is asked: another floor there leaves no room on this one)
+        if (s && Math.abs(s.y - y) < 1e-3 && this.inCourt(x, z) && !wrongSide(ctx.physics, this, x, z) && !this.tooDeep(ctx, x, z, y)) top = s;
+      }
+      if (top) break;
+    }
+    this.ledge = { at: { ...at }, top, until: ctx.time + K.keep };
+    return top ?? at;
+  }
+  /** Out of his leap (`over`: of his reach); or, once he has begun to climb, on a floor he cannot simply walk to. (`floor`: the one under the player.) */
+  private needsWay(ctx: SimContext, at: Vec3, floor: number, over: boolean): boolean {
     const dy = at.y - this.pos.y;
-    if (dy > B.leapMaxRise || -dy > B.leapMaxDrop) return true;
+    if (dy > (over ? COMBO_HIGH : B.leapMaxRise) || -dy > B.leapMaxDrop) return true;
     const c = this.climb;
     if (!c) return false;
     // the player is below him and within his leap down: that comes first, the stair only if it gets him nowhere (one he is on already he goes down to its end)
@@ -2427,7 +2477,7 @@ export class BerserkerActor implements EnemyActor {
   }
   /** Home from a deck he climbed to and cannot leap down from. */
   private goDown(ctx: SimContext, goal: Vec3): boolean {
-    if ((!this.climb && this.pos.y - goal.y <= B.leapMaxDrop) || !this.wayTo(ctx, goal, false)) return false;
+    if ((!this.climb && this.pos.y - goal.y <= B.leapMaxDrop) || !this.wayTo(ctx, goal, false, false, false)) return false;
     this.followWay(ctx, B.walkSpeed);
     return true;
   }

@@ -1162,7 +1162,7 @@ const loop = new Loop({
     // His feet that came down in this frame, as `chars.sync` posed them: his steps are heard then, not by a clock. No map (another renderer): by the events.
     const feet = stage.scene.userData.snowContacts as ReadonlyMap<number, readonly FootDown[]> | undefined;
     // after the draw, which brings matrixWorld up to date (the held charge is the HUD's field: the player's view has none)
-    sound.frame(stage.camera.matrixWorld.elements, paused || runEnded, pv && Object.assign(pv, { fireCharge: hv.fireCharge }), burning, feet && (feet.get(player.id) ?? null));
+    sound.frame(stage.camera.matrixWorld.elements, paused || runEnded, pv && Object.assign(pv, { fireCharge: hv.fireCharge }), burning, feet && (feet.get(player.id) ?? null), projectiles);
 
     const ctx = stage.beginOverlay();
     if (!hud && !input.locked() && !paused) {

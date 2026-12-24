@@ -8,7 +8,7 @@
 //   (sorcerer/warp.ts), where the shield is up again. If none comes it is up again where she is.
 //   Her spells: THREE LIGHTS that fly to where his chest is, hang there and come back (from half her health down every other cast is of SIX: two fans of
 //   three, the second through the gaps of the first); to one who stands under her, THE BURST; and, 8 s into the fight and then every 12 s at most, THE
-//   PETAL TSUNAMI (spells.ts `Tsunami`), after which her shield is down for 2 s.
+//   PETAL TSUNAMI (spells.ts `Tsunami`). Only the blade breaks her shield.
 //   No sight of him for 3 s warps her too. A charge under way waits for the warp and runs on from where she arrives; the wave does not wait.
 //   While he is in BERSERK (shared/berserkRespect.ts) she gives ground and begins nothing.
 //   With EnemySpawn.fightAt she waits and casts high up at `pos` (stage 'perch'), COMES DOWN once ('down', 2 s or more) and stays down ('ground').
@@ -1034,7 +1034,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     const z = this.pos.z + f.z * SORCERESS.wave.ahead;
     return new Tsunami(ctx, this.id, { x, y: this.floor(ctx, x, z), z }, yaw, (a, b) => this.hers(this.lastCtx ?? ctx, a, b));
   }
-  /** The wave goes its way wherever she is, also while she warps; when it has broken, and she is there, her shield is down. */
+  /** The wave keeps rolling even while she warps. At the break she recovers as from any spell; her ward is independent. */
   private stepWave(ctx: SimContext): void {
     if (this.carry && !this.carry.step(ctx)) this.carry = null;
     const w = this.wave;
@@ -1043,10 +1043,9 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     // (his death has put it out already)
     if (this.wave !== w || w.phase() !== 'over' || this.slip) return;
     this.endAct();
-    this.afterSpell();
+    // She already stood still for the warning and the whole roll. Keep only the usual cast rest and turn tail.
+    this.afterSpell(0);
     this.releaseLanding();
-    this.stillLeft = SORCERESS.wave.open;
-    this.ward.open(SORCERESS.wave.open);
   }
   /** Its warning is over with this step, and it may not roll yet (mayLand)? Then it stands where it is. */
   private holdsWave(ctx: SimContext, w: Tsunami): boolean {
@@ -1148,13 +1147,13 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     }
     return true;
   }
-  /** Her last light has left, or the ring has burst: the pause, and his opening. */
-  private afterSpell(): void {
+  /** Her last light has left, the ring has burst or the wave has broken. */
+  private afterSpell(still: number = CLOSE.staff.still): void {
     this.owedUntil = -Infinity;
     this.slotLeft = SORCERER.turnTail;
     this.rest(this.restTime());
     this.setBack = 0;
-    this.stillLeft = CLOSE.staff.still;
+    this.stillLeft = still;
   }
   /** Another caster of her kind, or a sorcerer, casting or with fire in the air. */
   private busyCaster(ctx: SimContext): boolean {
@@ -1214,8 +1213,10 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     const spread = leavesAt(L.count * (six ? 2 : 1) - 1, six);
     /** s from the warning's end to where the spell has wholly left her (the wave: has broken, at the latest) */
     const lasts = spell === 'burst' ? 0 : spell === 'wave' ? W.travel / W.speed : spread;
-    const meets = at + (d - W.ahead) / W.speed;
-    const win = spell === 'burst' ? { from: at - LANDS, to: at + LANDS } : spell === 'wave' ? { from: meets - LANDS, to: meets + W.thick / W.speed + LANDS } : { from: at + far / L.speed - LANDS, to: at + far / L.speed + spread + LANDS };
+    // The player can run with the crest. Reserve the whole roll, not just the crossing at his starting place; stepWave releases it at the break.
+    const win = spell === 'lights'
+      ? { from: at + far / L.speed - LANDS, to: at + far / L.speed + spread + LANDS }
+      : { from: at - LANDS, to: at + lasts + LANDS };
     // (at the latest: the warning set back as far as blows can set it, some warps on the way, and the last light there and back, wherever she has flown meanwhile)
     const longest = spell === 'burst' ? warning + 0.3 : spell === 'wave' ? warning + lasts + WARP.gone + 0.3 : warning + WARPS * (WARP.gone + SORCERESS.charge - WARP.afterCharge) + CLOSE.staff.most + SORCERER_AI.waits + spread + (2 * L.far) / L.speed + L.hang + 0.3;
     const sq = this.squad!;
@@ -1243,6 +1244,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       this.waveAt = ctx.time + W.every;
       this.stats.casts.wave++;
       this.endGive(ctx);
+      // Stop on the warning line, rather than coasting away while the swell rises.
+      this.vel.x = this.vel.z = 0;
     }
     this.ward.cast(true);
     this.wantYaw = yawToward(this.pos, P);

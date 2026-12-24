@@ -10,7 +10,7 @@ import { emptyInput } from '../../core/input';
 import { forwardFromYaw, norm3, sub3, yawOf, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { components } from '../../game/registry';
-import { dropInFlightProjectiles, resumePlayer } from '../../game/resume';
+import { ShrineTracker, dropInFlightProjectiles, healAtShrine, resumePlayer } from '../../game/resume';
 import { forgetSquads } from '../../mechanics/enemies';
 import { forgetWhites } from '../../mechanics/phantom';
 import { isEnemyActor, type EnemyActor } from '../../mechanics/shared/enemy';
@@ -26,11 +26,13 @@ export interface Act {
 }
 /** Counted from the start of the scene. */
 export interface Script extends Act {
-  /** counted from the step on which the enemy announces his first blow, or a fort's gate stands shut; `steps` above is then only the
-   *  longest the scene waits for it */
+  /** counted from the step on which the enemy announces his first blow, a fort's gate stands shut or the hurt boss enters his next phase;
+   *  `steps` above is then only the longest the scene waits for it */
   then?: Act;
   /** walk up to the enemy whenever he is more than 2 m off; once he has fallen press no more, and end a second later */
   after?: true;
+  /** he looks at the enemy all the time: the stick is meant from there, though the enemy walks round him */
+  faces?: true;
 }
 export interface Cast {
   id: number;
@@ -41,12 +43,17 @@ export interface Cast {
   back?: true;
   /** the step on which he knows of the player (as by a blow); without it he has to find out */
   wakes?: number;
+  /** so many steps the fight counts as old when he takes notice: the clock of the simulation goes on by them, for one who keeps a spell for later */
+  fights?: number;
 }
-/** The boss of the place's fort, from his own post. */
+/** The boss of the place, from his own post. */
 export interface Boss {
   wakes: number;
   /** steps after his gate has shut */
-  leaves: number;
+  leaves?: number;
+  /** the step on which his health falls to this share of it, by the hook the Bandit King's own tests use (`debugSetHpFrac`); what he makes of it
+   *  is his own */
+  hurt?: { at: number; to: number };
 }
 export interface Scene {
   id: string;
@@ -64,6 +71,8 @@ export interface Scene {
   weather?: Heard['weather'];
   /** ends standing in a sound that lasts: the page and the test go on for 2 s */
   lasts?: true;
+  /** It is played so many times in a row, each from its beginning and without a pause (1 if left out): only so one hears that no two are alike. */
+  rounds?: number;
   script(p: Place): Script;
 }
 
@@ -92,14 +101,23 @@ const walk = (speed: number) => (p: Place): Script => {
   return { steps: to + s(0.7), stick: [{ from: 10, to, x: 0, y: speed / RUN }] };
 };
 
-/** Where a scene stands on the page: under one of three headings, or below them, for the sounds still to be made. */
-export type Part = 'game' | 'next';
+/** Where a scene stands on the page: under one of three headings, or below them, where only ?next shows it: the sounds still to be made, and those
+ *  he has been asked about and has not answered yet. */
+export type Part = 'new' | 'kept' | 'game' | 'next' | 'waits';
 export const PARTS: readonly { id: Part; title: string }[] = [
+  { id: 'new', title: 'New: please choose, or say what to change' },
+  { id: 'kept', title: 'Kept: you liked these' },
   { id: 'game', title: 'The sounds of the game' },
   { id: 'next', title: 'Next: the picture is ready, the sound is not' },
+  { id: 'waits', title: 'Waits for his answer' },
 ];
 
-/** In the order of the page: a scene's number is its place in this list. */
+/** Out of the sorcerer's sight he throws one star, on step 5: struck from hiding, a sorcerer begins his first spell 2 s after it (SORCERER.shaken), and
+ *  by what the player has done meanwhile he chooses it. No dice: who has stood still gets the ring, who has kept moving on one patch the cage. */
+const STAR_FIRST = { key: 'throw' as const, at: 5, hold: 3 };
+
+/** In the order of the page: a scene's number is its place in this list. An enemy's scene ends as soon as his blow has been heard: its last sound,
+ *  at its slowest (6 %), is over by then, for with an enemy up the picture and the sound stop there. */
 export const SCENES: readonly Scene[] = [
   { id: 'stream', part: 'game', name: 'Towards a small stream', sounds: ['stream'], place: 'stream', lasts: true, script: walk(WALK) },
   { id: 'river', part: 'game', name: 'Towards a river', sounds: ['river'], place: 'river', lasts: true, script: walk(WALK) },
@@ -108,6 +126,42 @@ export const SCENES: readonly Scene[] = [
   { id: 'wind-bamboo', part: 'game', name: 'Wind in the bamboo', sounds: ['wind-bamboo'], place: 'bamboo', lasts: true, script: walk(WALK) },
   { id: 'wind-leaves', part: 'game', name: 'Wind in the leaves', sounds: ['wind-leaves'], place: 'leaves', lasts: true, script: walk(WALK) },
   { id: 'wind-snow', part: 'game', name: 'Wind on a snowy height', sounds: ['wind-snow'], place: 'height', lasts: true, script: walk(WALK) },
+  // From 6 m he comes with the drawn blade: 0.5 s after the warning his line is fixed, 0.9 s after it he runs along it. The player leaves it in between.
+  { id: 'foe-long', part: 'game', name: 'A ronin’s long blade', sounds: ['ronin-draw'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9906, class: 'wanderer', ahead: 6, wakes: 20 },
+    script: () => ({ steps: 480, faces: true, then: { steps: 98, stick: [{ from: 33, to: 54, x: 1, y: 0 }] } }) },
+  // No archer draws at one who has just come before he has moved 3 m (shared/arrival.ts), so he runs up first, to 16 m. The draw takes 0.9 s, for its
+  // last 0.25 s her aim is fixed: only then he steps aside, and a metre and a half is enough.
+  { id: 'bow', part: 'game', name: 'An archer shoots, the arrow passes', sounds: ['bow-draw', 'bow-release', 'arrow-pass'], place: 'range', rounds: 5, aside: 0.35, cast: { id: 9907, class: 'archer', ahead: 20, wakes: 34 },
+    script: () => ({ steps: 400, stick: [{ from: 4, to: 34, x: 0, y: 1 }], then: { steps: 115, stick: [{ from: 42, to: 54, x: 1, y: 0 }] } }) },
+  // (who has not yet stood still for a second when his first charge begins gets the bolts: nine, in three threes 0.65 s from one to the next, the first 1.7 s
+  // after the warning. They turn after him and need 0.7 s to get there: a step aside for each three, as it comes near)
+  { id: 'fan', part: 'game', name: 'The sorcerer’s bolts of fire', sounds: ['cast-charge', 'fireball'], place: 'duel', rounds: 5, aside: 0.35, cast: { id: 9908, class: 'sorcerer', ahead: 10, wakes: 10 },
+    script: () => ({ steps: 300, then: { steps: 245, stick: [130, 169, 208].map((from) => ({ from, to: from + 18, x: 1, y: 0 })) } }) },
+  // (her three leave 1.2 s after the warning, 0.6 s apart, each for where he stands then: a step aside for each, always the same way, for they come back)
+  { id: 'lights', part: 'game', name: 'The sorceress’s lights', sounds: ['cast-light', 'light-throw'], place: 'duel', rounds: 5, aside: 0.35, cast: { id: 9911, class: 'sorceress', ahead: 12, wakes: 10 },
+    script: () => ({ steps: 300, then: { steps: 182, stick: [88, 125, 165].map((from) => ({ from, to: from + 14, x: 1, y: 0 })) } }) },
+  // She keeps it for a fight that is 8 s old (SORCERESS.wave.first): this one counts as 7.5 s old when it begins, and what she then does is all her own.
+  { id: 'wave', part: 'game', name: 'The petal wave', sounds: ['petal-swell', 'petal-wave'], place: 'wave', rounds: 5, aside: 0.35, cast: { id: 9912, class: 'sorceress', ahead: 14, wakes: 10, fights: s(7.5) },
+    script: () => ({ steps: 300, then: { steps: 190, stick: [{ from: 20, to: 120, x: 0, y: -1 }] } }) },
+  { id: 'breath', part: 'game', name: "Dragon's Breath", sounds: ['breath-out'], place: 'blast', rounds: 5, power: 'fire', script: () => ({ steps: 25 + s(1.8), keys: [{ key: 'ability2', at: 25, hold: 2 }] }) },
+  { id: 'sneak', part: 'game', name: 'Sneaking on earth', sounds: ['sneak-earth'], place: 'earth', script: SNEAKING },
+  { id: 'sneak-wood', part: 'game', name: 'Sneaking over wood', sounds: ['sneak-wood'], place: 'wood', script: SNEAKING },
+  { id: 'sneak-stone', part: 'game', name: 'Sneaking on stone', sounds: ['sneak-stone'], place: 'stone', script: SNEAKING },
+  { id: 'sneak-snow', part: 'game', name: 'Sneaking through snow', sounds: ['sneak-snow'], place: 'snow', script: SNEAKING },
+  { id: 'brush-sneak', part: 'game', name: 'Sneaking through the brush', sounds: ['rustle-sneak', 'sneak-earth'], place: 'brush', aside: 0.6, script: SNEAKING },
+
+  // (it lights 1.2 s after the warning, where he stood as it began; he is out by then and sees it close)
+  { id: 'fire-ring', part: 'game', name: 'The sorcerer’s ring of fire', sounds: ['fire-ring'], place: 'duel', rounds: 5, aside: 0.35, cast: { id: 9909, class: 'sorcerer', ahead: 10, back: true },
+    script: () => ({ steps: 400, keys: [STAR_FIRST], then: { steps: 108, stick: [{ from: 34, to: 62, x: 1, y: 0 }] } }) },
+  // To and fro across his line of sight, never toward him, until he casts; then he stands, and the circle that went along with him rises round him. (Over
+  // before the bolts that follow come down: that costs the slowest take a tenth of a second of its fading end)
+  { id: 'fire-rain', part: 'game', name: 'The sorcerer’s cage of fire', sounds: ['fire-rain'], place: 'cage', rounds: 5, aside: 0.35, cast: { id: 9910, class: 'sorcerer', ahead: 10, back: true },
+    script: () => ({
+      steps: 400, keys: [STAR_FIRST],
+      stick: [30, 50, 90, 130, 170, 210, 250].map((from, i, l) => ({ from, to: l[i + 1] ?? 290, x: i % 2 ? -0.6 : 0.6, y: 0 })),
+      then: { steps: 150, stick: [{ from: 0, to: 150, x: 0, y: 0 }] },
+    }) },
+
   { id: 'brush', part: 'game', name: 'Running through the brush', sounds: ['rustle'], place: 'brush', aside: 0.6, script: straight(RUN) },
   // (Space let go after 6 steps: a full jump comes down at 13.7 m/s, which is no soft landing)
   { id: 'jump', part: 'game', name: 'Jump and a soft landing', sounds: ['jump', 'land-soft'], place: 'level', script: (p) => ({ ...straight(RUN)(p), keys: [{ key: 'jump', at: 55, hold: 6 }] }) },
@@ -115,7 +169,6 @@ export const SCENES: readonly Scene[] = [
   { id: 'roll', part: 'game', name: 'A roll', sounds: ['roll'], place: 'level', script: () => ({ steps: 150, stick: [{ from: 10, to: 125, x: 0, y: 1 }], keys: [{ key: 'dodge', at: 30, hold: 3 }, { key: 'dodge', at: 80, hold: 3 }] }) },
   { id: 'star-wood', part: 'game', name: 'Shuriken into wood', sounds: ['shuriken-throw', 'shuriken-wood'], place: 'trunk', script: () => ({ steps: 130, keys: [{ key: 'throw', at: 25, hold: 3 }, { key: 'throw', at: 70, hold: 3 }] }) },
   { id: 'star-stone', part: 'game', name: 'Shuriken into stone', sounds: ['shuriken-stone'], place: 'wall', script: () => ({ steps: 130, keys: [{ key: 'throw', at: 25, hold: 3 }, { key: 'throw', at: 70, hold: 3 }] }) },
-
   { id: 'strike', part: 'game', name: 'The blade strikes', sounds: ['sword-swish', 'hit-body'], place: 'open', aside: 0.6, cast: { id: 9901, class: 'blade', ahead: 3, wakes: 2 },
     script: () => ({ steps: 240, after: true, keys: Array.from({ length: 11 }, (_, i) => ({ key: 'attack' as const, at: 16 + i * 20, hold: 2 })) }) },
   // The press itself is a light cut, and 5 m are out of its reach; the charged blow steps up to 2 m and reaches 3.8 m. The red has his back to him,
@@ -128,7 +181,6 @@ export const SCENES: readonly Scene[] = [
   { id: 'stone', part: 'game', name: 'Running on stone', sounds: ['step-stone'], place: 'stone', script: straight(RUN) },
   { id: 'snow', part: 'game', name: 'Running through snow', sounds: ['step-snow'], place: 'snow', script: straight(RUN) },
   { id: 'dense', part: 'game', name: 'Thick undergrowth', sounds: ['step-earth', 'rustle'], place: 'dense', script: timed() },
-  { id: 'sneak', part: 'game', name: 'Sneaking', sounds: ['step-earth'], place: 'earth', script: SNEAKING },
   { id: 'water', part: 'game', name: 'Wading', sounds: ['step-water'], place: 'water', script: timed() },
   { id: 'skim', part: 'game', name: 'Running over water', sounds: ['step-skim'], place: 'skim', script: timed('sprint') },
   // An alert heavy turns every light cut from his front as long as he has begun nothing of his own, and for the 0.4 s after he takes notice he
@@ -137,22 +189,37 @@ export const SCENES: readonly Scene[] = [
     script: () => ({ steps: 125, keys: [{ key: 'attack', at: 12, hold: 2 }], stick: [{ from: 46, to: 95, x: 0, y: -1 }] }) },
 
 
-  { id: 'warn-red', part: 'next', name: 'A red ninja announces his blow', sounds: ['warn-light'], place: 'open', aside: 0.6, cast: { id: 9903, class: 'blade', ahead: 3, wakes: 20 },
-    script: () => ({ steps: 300, then: { steps: 70, stick: [{ from: 4, to: 40, x: 0, y: -1 }] } }) },
+  { id: 'warn-red', part: 'next', name: 'A red ninja announces his blow', sounds: ['warn-light'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9903, class: 'blade', ahead: 3, wakes: 20 },
+    script: () => ({ steps: 300, then: { steps: 45, stick: [{ from: 4, to: 40, x: 0, y: -1 }] } }) },
+  // (his cut falls 0.42 s after the warning)
+  { id: 'foe-short', part: 'next', name: 'A red ninja’s cut', sounds: ['foe-swing'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9903, class: 'blade', ahead: 3, wakes: 20 },
+    script: () => ({ steps: 300, then: { steps: 45, stick: [{ from: 6, to: 40, x: 0, y: -1 }] } }) },
   // (2.6 m: farther than 3 m he would thrust. Overhead or sideways is the toss of his own dice, which his id seeds: 9904 starts overhead)
-  { id: 'warn-heavy', part: 'next', name: 'The heavy announces his blow', sounds: ['warn-heavy'], place: 'open', aside: 0.6, cast: { id: 9904, class: 'heavy', ahead: 2.6, wakes: 14 },
-    script: () => ({ steps: 300, then: { steps: 110, stick: [{ from: 24, to: 40, x: 0, y: -1 }], keys: [{ key: 'dodge', at: 26, hold: 3 }] } }) },
-  { id: 'bar-lift', part: 'next', name: 'The bar lifts', sounds: ['bar-lift'], place: 'bars', script: () => ({ steps: s(3.3) }) },
+  { id: 'warn-heavy', part: 'next', name: 'The heavy announces his blow', sounds: ['warn-heavy'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9904, class: 'heavy', ahead: 2.6, wakes: 14 },
+    script: () => ({ steps: 300, then: { steps: 72, stick: [{ from: 24, to: 40, x: 0, y: -1 }], keys: [{ key: 'dodge', at: 26, hold: 3 }] } }) },
+  // (9914's dice begin with the sweep, 0.7 s after the warning. His overhead blow says no `swipe`, so it has a warning and no swing of its own)
+  { id: 'foe-heavy', part: 'next', name: 'The heavy’s wide blow', sounds: ['foe-swing-heavy'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9914, class: 'heavy', ahead: 2.6, wakes: 14 },
+    script: () => ({ steps: 300, then: { steps: 78, stick: [{ from: 24, to: 40, x: 0, y: -1 }], keys: [{ key: 'dodge', at: 26, hold: 3 }] } }) },
+  { id: 'bar-lift', part: 'next', name: 'The bar lifts', sounds: ['bar-lift'], place: 'bars', rounds: 3, script: () => ({ steps: s(3.3) }) },
   // (the boss leaves a second after the gate has shut, before a first blow can reach the player)
-  { id: 'gate', part: 'next', name: "The fort's gate", sounds: ['gate-swing', 'gate-shut', 'gate-open'], place: 'fort', boss: { wakes: 20, leaves: 60 }, script: () => ({ steps: 400, then: { steps: 60 + s(1.8) } }) },
-  { id: 'berserk', part: 'next', name: 'Berserk', sounds: ['berserk-start', 'berserk-on'], place: 'open', power: 'berserk', lasts: true,
+  { id: 'gate', part: 'next', name: "The fort's gate", sounds: ['gate-swing', 'gate-shut', 'gate-open'], place: 'fort', rounds: 3, boss: { wakes: 20, leaves: 60 }, script: () => ({ steps: 400, then: { steps: 60 + s(1.8) } }) },
+  // (he comes with one heart less: what the game says at a shrine is that it heals him)
+  { id: 'shrine', part: 'next', name: 'He reaches a shrine', sounds: ['shrine'], place: 'shrine', rounds: 5, aside: 0.6, script: (p) => ({ ...walk(WALK)(p), steps: walk(WALK)(p).steps + s(1.2) }) },
+  { id: 'berserk', part: 'next', name: 'Berserk', sounds: ['berserk-start', 'cry-player', 'berserk-on'], place: 'open', rounds: 3, power: 'berserk', lasts: true,
     script: () => ({ steps: 30 + s(4), keys: [{ key: 'ability1', at: 30, hold: 2 }, { key: 'attack', at: 80, hold: 2 }, { key: 'attack', at: 130, hold: 2 }] }) },
-  { id: 'phase-step', part: 'next', name: 'Phase, a step', sounds: ['phase-out', 'phase-in'], place: 'level', power: 'phase',
+  // From 7 m his first attack is always the rush (berserker.ts, choose: "THE LESSON"). He turns onto the player for the whole 0.65 s of the warning
+  // and fixes his line only as he starts: the player leaves it then, and he needs 0.4 s to get there.
+  { id: 'cry-berserker', part: 'next', name: 'A berserker rushes him', sounds: ['cry-berserker'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9913, class: 'berserker', ahead: 7, wakes: 20 },
+    script: () => ({ steps: 300, then: { steps: 85, stick: [{ from: 36, to: 56, x: 1, y: 0 }] } }) },
+  // His court is his: he takes notice at once, and is hurt before his first blow. The player runs aside while that one comes, and the picture stops
+  // when the cry (1.45 s) is over.
+  { id: 'cry-king', part: 'next', name: 'The Bandit King cries out', sounds: ['cry-king'], place: 'court', rounds: 3, aside: 0.35, boss: { wakes: 1, hurt: { at: 20, to: 0.6 } },
+    script: () => ({ steps: 120, then: { steps: 95, stick: [{ from: 36, to: 80, x: 1, y: 0 }] } }) },
+  { id: 'phase-step', part: 'next', name: 'Phase, a step', sounds: ['phase-out', 'phase-in'], place: 'level', rounds: 5, power: 'phase',
     script: () => ({ steps: 170, stick: [{ from: 20, to: 40, x: 0, y: 1 }, { from: 90, to: 110, x: 0, y: 1 }], keys: [{ key: 'ability3', at: 30, hold: 2 }, { key: 'ability3', at: 100, hold: 2 }] }) },
   { id: 'phase-still', part: 'next', name: 'Phase, standing', sounds: ['phase-still', 'phase-on'], place: 'open', power: 'phase', lasts: true, script: () => ({ steps: 40 + s(4), keys: [{ key: 'ability3', at: 40, hold: 2 }] }) },
-  { id: 'breath', part: 'next', name: "Dragon's Breath", sounds: ['breath-out', 'breath-burst'], place: 'blast', power: 'fire', script: () => ({ steps: 25 + s(1.8), keys: [{ key: 'ability2', at: 25, hold: 2 }] }) },
-  // (1.75 s for the last level; no 'fire-zone': his fire leaves no burning ground, ABILITY.fire.burn is 0)
-  { id: 'breath-held', part: 'next', name: "Dragon's Breath, held", sounds: ['breath-charge', 'breath-out', 'breath-burst'], place: 'blast', power: 'fire', script: () => ({ steps: 20 + s(1.9) + s(2.1), keys: [{ key: 'ability2', at: 20, hold: s(1.9) }] }) },
+  // (1.75 s for the last level; no 'breath-out', which has a scene of its own, and no 'fire-zone': his fire leaves no burning ground, ABILITY.fire.burn is 0)
+  { id: 'breath-held', part: 'next', name: "Dragon's Breath, held", sounds: ['breath-charge', 'breath-burst'], place: 'blast', power: 'fire', script: () => ({ steps: 20 + s(1.9) + s(2.1), keys: [{ key: 'ability2', at: 20, hold: s(1.9) }] }) },
   // (he stands: his steps would only be in the way)
   { id: 'rain', part: 'next', name: 'Rain', sounds: ['rain'], place: 'open', weather: 'rain', lasts: true, script: () => ({ steps: s(3) }) },
   { id: 'storm', part: 'next', name: 'Storm', sounds: ['storm'], place: 'open', weather: 'storm', lasts: true, script: () => ({ steps: s(3) }) },
@@ -173,21 +240,29 @@ export class SceneStage {
   readonly places = new Map<PlaceKey, Place | null>();
   scene: Scene | null = null;
   place: Place | null = null;
-  /** steps of the scene done */
+  /** steps done in this round of the scene */
   k = 0;
+  /** which round it is, from 1 */
+  round = 1;
+  /** Each time a round after the first has been set up, before its first step. */
+  onRound: (() => void) | null = null;
+  /** steps of the rounds before this one */
+  private gone = 0;
   /** the time of the step now running (hit-stop makes it shorter): the renderers' event clock */
   stepDt = FIXED_DT;
   private script: Script = { steps: 0 };
   private foe: EnemyActor | null = null;
   /** the step on which the enemy was first seen down */
   private fellAt = Infinity;
-  /** the step on which the enemy first announced a blow, or the fort's gate stood shut */
+  /** the step on which the enemy first announced a blow, the fort's gate stood shut, or the hurt boss entered his next phase */
   private cue = Infinity;
   /** The game's own gate controllers, each for the one gate it has a scene for. Built once: they never stop listening. */
   gates: GateController | null = null;
   barred: BarredGates | null = null;
   /** what the barred gate's controller complained of */
   readonly faults: string[] = [];
+  /** the game's own memory of the shrines he has reached: a fresh one for each time the scene is played */
+  private shrines: ShrineTracker | null = null;
   private slowT = 0;
   private slowScale = 1;
 
@@ -204,6 +279,9 @@ export class SceneStage {
     });
     this.sim.events.on('enemyTelegraph', (e) => {
       if (this.cue === Infinity && e.enemyId === this.scene?.cast?.id) this.cue = this.k;
+    });
+    this.sim.events.on('bossPhase', (e) => {
+      if (this.cue === Infinity && this.scene?.boss?.hurt && e.enemyId === this.foe?.id && e.phase > 1) this.cue = this.k;
     });
   }
 
@@ -234,11 +312,17 @@ export class SceneStage {
     if (ph.dynamicSolids().length) ph.setDynamicSolids([]);
   }
 
-  get done(): boolean {
+  /** This round has been played. */
+  get over(): boolean {
     return this.k >= Math.min(this.script.steps, this.fellAt + s(1), this.cue + (this.script.then?.steps ?? Infinity));
   }
+  /** The scene has: its last round is over. */
+  get done(): boolean {
+    return this.round >= (this.scene?.rounds ?? 1) && this.over;
+  }
+  /** since the scene's start, over all its rounds */
   get seconds(): number {
-    return this.k * FIXED_DT;
+    return (this.gone + this.k) * FIXED_DT;
   }
   /** An enemy still stands at the end: the picture has to stop, or the fight would go on by itself. */
   get foeUp(): boolean {
@@ -247,6 +331,21 @@ export class SceneStage {
 
   /** The stage as at this scene's start, whatever was on it. False: this level has no place for it. */
   reset(scene: Scene): boolean {
+    if (!this.begin(scene)) return false;
+    this.round = 1;
+    this.gone = 0;
+    return true;
+  }
+
+  /** The next round, at once: the stage as at its start once more. */
+  private again(scene: Scene): void {
+    this.gone += this.k;
+    this.begin(scene);
+    this.round++;
+    this.onRound?.();
+  }
+
+  private begin(scene: Scene): boolean {
     const p = this.placeOf(scene);
     if (!p) return false;
     const { sim, player } = this;
@@ -274,6 +373,8 @@ export class SceneStage {
     if (scene.power) player.grantAbility?.(scene.power);
     if (p.barred) sim.physics.setDynamicSolids([...this.barred!.solids()]);
     if (p.fort) this.gates!.refresh();
+    this.shrines = p.shrine ? new ShrineTracker([p.shrine], sim.physics) : null;
+    if (p.shrine) player.keepHearts?.(player.maxHp() - 1);
     this.slowT = 0;
     this.stepDt = FIXED_DT;
     this.scene = scene;
@@ -282,7 +383,7 @@ export class SceneStage {
     this.k = 0;
     this.foe = null;
     this.fellAt = this.cue = Infinity;
-    const spawn = scene.cast ? this.spawnOf(scene.cast, p) : scene.boss && this.finder.roster.find((e) => e.id === p.fort?.bossSpawnId);
+    const spawn = scene.cast ? this.spawnOf(scene.cast, p) : scene.boss && (p.boss ?? this.finder.roster.find((e) => e.id === p.fort?.bossSpawnId));
     this.level.spawns.enemies = spawn ? [spawn] : []; // (the sound asks the list what an enemy is, as in the game)
     if (spawn) {
       components.spawnSome(sim, this.level, [spawn]);
@@ -299,10 +400,12 @@ export class SceneStage {
 
   /** One step; after the scene's end he stands. `prev` hears where everyone was before it (the picture glides between the two). */
   step(prev?: (id: number, pos: Vec3) => void): void {
+    if (this.scene && this.over && !this.done) this.again(this.scene);
     if (prev) for (const a of this.sim.actors) prev(a.id, a.pos);
     const boss = this.scene?.boss;
     if (this.k === (this.scene?.cast ?? boss)?.wakes) this.foe?.notice(this.sim.context(emptyInput(), FIXED_DT), { ...this.player.pos }, 'hit');
-    if (boss && this.k === this.cue + boss.leaves) this.dismiss();
+    if (boss?.leaves !== undefined && this.k === this.cue + boss.leaves) this.dismiss();
+    if (boss?.hurt && this.k === boss.hurt.at) (this.foe as (EnemyActor & { debugSetHpFrac?(share: number): void }) | null)?.debugSetHpFrac?.(boss.hurt.to);
     let scale = 1;
     if (this.slowT > 0) {
       this.slowT -= FIXED_DT;
@@ -310,6 +413,8 @@ export class SceneStage {
     }
     this.stepDt = FIXED_DT * scale;
     this.sim.step(this.input(), this.stepDt);
+    const cast = this.scene?.cast;
+    if (cast?.fights && this.k === cast.wakes) this.sim.time += cast.fights * FIXED_DT;
     // (after the simulation's step, as in the game)
     const fort = this.place?.fort;
     if (fort) {
@@ -317,6 +422,9 @@ export class SceneStage {
       if (this.cue === Infinity && this.gates!.isClosed(fort.id)) this.cue = this.k;
     }
     if (this.place?.barred) this.barred!.step();
+    // (as main.ts, stepShrines: the first reach of a shrine heals him, and that is said)
+    const { player } = this;
+    if (this.shrines?.step({ pos: player.pos, alive: player.alive(), grounded: player.view().grounded }, false)) healAtShrine(player, this.sim.events);
     this.k++;
     if (this.script.after && this.foe && !this.foe.alive()) this.fellAt = Math.min(this.fellAt, this.k);
   }
@@ -335,15 +443,16 @@ export class SceneStage {
   private input(): InputState {
     const i = emptyInput(), p = this.place, pos = this.player.pos;
     if (!p) return i;
-    const { after, then } = this.script, k = this.k;
+    const { after, faces, then } = this.script, k = this.k;
     const chase = after && this.foe?.alive() ? this.foe : null;
-    const yaw = chase ? yawOf(sub3(chase.pos, pos)) : p.yaw;
+    const eyed = chase ?? (faces ? this.foe : null);
+    const yaw = eyed ? yawOf(sub3(eyed.pos, pos)) : p.yaw;
     const chest = { x: pos.x, y: pos.y + CHEST, z: pos.z };
     i.cameraYaw = yaw;
     i.aimDir = p.target ? norm3(sub3(p.target, chest)) : forwardFromYaw(yaw);
     i.cameraPitch = Math.asin(i.aimDir.y);
     i.cameraPos = { x: chest.x - i.aimDir.x * 6, y: chest.y - i.aimDir.y * 6, z: chest.z - i.aimDir.z * 6 };
-    if (this.done) return i;
+    if (this.over) return i;
     const acts: [Act, number][] = [[this.script, k], ...(then ? [[then, k - this.cue] as [Act, number]] : [])]; // (no cue yet: -Infinity, before every step)
     for (const [{ stick }, t] of acts) for (const m of stick ?? []) if (t >= m.from && t < m.to) i.move = { x: m.x, y: m.y };
     if (chase && k > 10 && Math.hypot(chase.pos.x - pos.x, chase.pos.z - pos.z) > 2) i.move = { x: 0, y: 1 };

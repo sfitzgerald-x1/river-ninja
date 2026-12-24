@@ -33,6 +33,32 @@ export const gardenWash = (joints: readonly Joint[]) => `
     if(k==30. && (socket==${joints.indexOf('thighL')}. || socket==${joints.indexOf('thighR')}.))
       col=mix(vec3(.066,.04,.055),vec3(.43,.14,.245),L);
   }
+  if(gardenDye==2.) {
+    float socket=floor(dye.x+.5);
+    bool helm=socket==${joints.indexOf('hood')}.;
+    bool chest=socket==${joints.indexOf('chest')}.;
+    bool yoke=chest && abs(rest.x)>.19 && rest.y>.11;
+    vec3 bone=mix(vec3(.69,.602,.452),paper,.31+.69*v+.19*fibre);
+    if(k==2. && (helm || chest || socket==${joints.indexOf('hips')}.)) col=bone;
+    if(k==10.) {
+      float lap=clamp(.18+.77*v+.24*stain+.16*fibre+(yoke?.085:0.),0.,1.);
+      vec3 pine=vec3(.202,.362,.162);
+      col=mix(vec3(.021,.078,.043),pine,lap);
+      if(yoke || helm) {
+        float rim=yoke?abs(rest.y-.392):min(abs(rest.y-.168),abs(rest.y-.393));
+        float trim=1.-smoothstep(.003,.012,rim+.004*fibre);
+        col=mix(col,bone,trim*(.78+.17*grain));
+      }
+      if(yoke) {
+        // Twisted pairs of bone ties through the lames, front and back.
+        float t=(rest.y-.16)/.07;
+        float cord=abs(abs(abs(rest.x)-.32+.021*t)-.044);
+        float stitch=1.-smoothstep(.004,.008,cord+.002*sin(12.*t));
+        float knots=1.-smoothstep(.26,.39,abs(fract(t+.5)-.5));
+        col=mix(col,bone,stitch*knots*smoothstep(.122,.155,abs(rest.z)));
+      }
+    }
+  }
 `;
 
 // A soft, broken pool of ink on the snow, parented to the actor's feet.
