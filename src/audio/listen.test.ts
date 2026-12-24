@@ -161,12 +161,12 @@ describe('blades', () => {
     expect(hear('hit', hit('swipe', { killed: true })), 'a light blow that kills').toMatchObject({ name: 'hit-body', gain: dB(2), speed: 1 });
   });
 
-  it('a kill from behind is quiet, though it is sent as heavy; a heavy samurai’s and a boss’s swing is heard as heavy', () => {
+  it('a kill from behind is quiet, though it is sent as heavy; an enemy’s swing is heard by his weapon, not by the player’s styles', () => {
     const hear = ears();
     expect(hear('hit', hit('assassination', { heavy: true, killed: true }))).toMatchObject({ name: 'hit-body', gain: dB(-5), speed: 1 });
     const enemies = [{ id: 70, class: 'heavy' as const }, { id: 71, boss: 'shogun' as const, kind: 'shogun' as const }, { id: 72, class: 'blade' as const }].map((e) => ({ kind: 'ninja' as const, pos: v3(), yaw: 0, groupId: 1, ...e }));
     const among = ears({ level: { spawns: { ...makeTestLevel().spawns, enemies } } });
-    expect([70, 71, 72].map((ownerId) => among('swipe', swipe({ ownerId }))?.name)).toEqual(['sword-swish-heavy', 'sword-swish-heavy', 'sword-swish']);
+    for (const style of [undefined, 'heavy'] as const) expect([70, 71, 72].map((ownerId) => among('swipe', swipe({ ownerId, style }))?.name)).toEqual(['foe-swing-heavy', 'foe-swing-long', 'foe-swing']);
   });
 
   it('a hit on him or by his sword is close, his star is heard from where it strikes', () => {
@@ -201,12 +201,12 @@ describe('blades', () => {
 });
 
 describe('thrown blades', () => {
-  it('stars and kunai are heard leaving the hand, arrows, bolts and cleavers are not', () => {
+  it('stars and kunai are heard leaving the hand, a cleaver and his own bolt of fire are not', () => {
     const hear = ears();
     expect(hear('throw', thrown(1))?.name).toBe('shuriken-throw');
     expect(hear('throw', thrown(2, 'shuriken'))?.name).toBe('shuriken-throw');
     expect(hear('throw', thrown(3, 'kunai'))?.name).toBe('shuriken-throw');
-    for (const kind of ['arrow', 'fireBolt', 'cleaver'] as const) expect(hear('throw', thrown(4, kind)), kind).toBeNull();
+    for (const kind of ['fireBolt', 'cleaver'] as const) expect(hear('throw', thrown(4, kind)), kind).toBeNull();
   });
 
   it('a star that strikes snowy stone or wood rings on it: only steps sound of the snow on built floors', () => {
