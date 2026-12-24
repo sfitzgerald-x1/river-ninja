@@ -433,7 +433,7 @@ export class Fire {
     }
     const tellId = nextTellId(ctx, this.ownerId);
     this.ring = { centre: { ...centre }, tellId, reach, litAt: null, hit: new Set() };
-    ctx.events.emit('groundTell', { ownerId: this.ownerId, kind: 'fireRing', a: { ...centre }, radius: R.outer, halfWidth: RING_HALF, reach, duration: warn + R.closeTime, dangerStart: warn, hurtHeight: SORCERER.patch.hurtHeight, startTime: ctx.time, tellId, litEvent: true });
+    ctx.events.emit('groundTell', { ownerId: this.ownerId, kind: 'fireRing', a: { ...centre }, radius: R.outer, halfWidth: RING_HALF, reach, duration: warn + R.closeTime, dangerStart: warn, hurtHeight: SORCERER.patch.hurtHeight, startTime: ctx.time, tellId, litEvent: true, ...(this.deckY !== null ? { deckY: this.deckY } : {}) });
   }
   light(ctx: SimContext): void {
     if (!this.ring || this.ring.litAt !== null) return;

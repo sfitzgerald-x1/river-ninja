@@ -64,6 +64,8 @@ export interface FireSpec {
    * Published on `fireZone` as `hurtHeight` when set.
    */
   hurtHeight?: number;
+  /** Height of the built floor the caster fights on; marks lie on floors at this height. Absent = on the ground as ever. */
+  deckY?: number;
 }
 
 interface Patch extends FireSpec {
@@ -106,9 +108,10 @@ export function fireField(physics: PhysicsWorld): FireField {
 }
 
 /** The contract's optional zone fields (FireZoneView.dangerStart / hurtHeight), present only when the caller set them. */
-const optional = (s: FireSpec): { dangerStart?: number; hurtHeight?: number } => ({
+const optional = (s: FireSpec): { dangerStart?: number; hurtHeight?: number; deckY?: number } => ({
   ...(s.grace !== undefined ? { dangerStart: s.grace } : {}),
   ...(s.hurtHeight !== undefined ? { hurtHeight: s.hurtHeight } : {}),
+  ...(s.deckY !== undefined ? { deckY: s.deckY } : {}),
 });
 
 /** THE ONE LIT PREDICATE (the lead, #440 class 3): a `grace` patch is lit — it may hurt — from its ignition + `grace`, with
