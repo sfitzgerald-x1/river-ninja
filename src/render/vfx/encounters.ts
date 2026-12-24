@@ -344,13 +344,14 @@ export class Encounters {
   }
   /** His bolt: a small ball of his fire, white at its heart, a short tail of it curling behind. */
   sorcererBolt(pos: Vec3, vel: Vec3, f: Flame) {
-    const dir = this.axis.copy(vel); if (dir.lengthSq() < 1e-8) dir.copy(this.right); dir.normalize();
+    const dir = this.axis.copy(vel), hanging = dir.lengthSq() < .04;
+    if (hanging) dir.set(0, -1, 0); else dir.normalize();
     const angle = Math.atan2(dir.dot(this.up), dir.dot(this.right)) - Math.PI / 2;
     // Heat rises even when looking straight down the flight path.
     const phase = this.t * 17 + pos.x * 1.3 + pos.z * 0.4;
     const back = Math.PI + angle, face = Math.abs(dir.dot(this.eye));
     const lean = Math.atan2(Math.sin(back), Math.cos(back) + face ** 5 * 1.3);
-    for (let i = 5; i >= 1; i--) {
+    for (let i = hanging ? 2 : 5; i >= 1; i--) {
       const s = Math.sin(phase + i * 1.6), u = i / 5;
       const p = this.p.copy(pos).addScaledVector(dir, -u * 0.85);
       p.y += u * u * (0.32 + 0.46 * face); p.addScaledVector(this.right, s * u * 0.09);

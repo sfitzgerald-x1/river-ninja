@@ -202,6 +202,29 @@ describe('the sorcerer\'s fire', () => {
     bus.emit('enemyTelegraph', { enemyId: 5, pos: v.pos, kind: 'fire', duration: 1.2 }); for (let i = 0; i < 20; i++) frame([v]);
     expect(count(FLAMES.ochre.spark)).toBeGreaterThan(calm); for (const c of WARM) expect(count(c), c.getHexString()).toBe(0);
   });
+  it('rain follows the throw through hang, lights the field without a target, and splashes only on ground impact', () => {
+    const { bus, scene, vfx, frame } = rig(), caster = him({ castPattern: 'fan' });
+    vfx.setGroundSampler(() => ({ y: 0, normal: v3(0, 1, 0) }));
+    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    const stamps = scene.getObjectByName('Ink stamps') as T.InstancedMesh;
+    const shot: ProjectileView = { id: 123, pos: v3(0, 4, -6), vel: v3(0, 16, 0), kind: 'fireBolt', owner: 'enemy', spin: 0, stuck: false };
+    frame([caster]); const before = decals.count;
+    bus.emit('throw', { ownerId: 5, projectileId: shot.id, kind: shot.kind, pos: shot.pos, vel: shot.vel });
+    for (let i = 0; i < 40; i++) { shot.pos.y += .25; frame([caster], [shot]); }
+    shot.vel.y = 0;
+    for (let i = 0; i < 48; i++) frame([caster], [shot]);
+    expect(decals.count).toBeGreaterThan(before);
+    for (let i = before; i < decals.count; i++) expect([Stamp.Mist, Stamp.Bead]).toContain(decals.geometry.getAttribute('params').getY(i));
+    const hanging = stamps.count; shot.vel.y = -9;
+    for (let i = 0; i < 26; i++) { shot.pos.y -= .15; frame([caster], [shot]); }
+    expect(stamps.count).toBeGreaterThan(hanging + 10);
+    bus.emit('projectileImpact', { projectileId: shot.id, pos: v3(0, 0, -6), normal: v3(0, 1, 0), onEntity: false });
+    frame([caster], []); expect(decals.count).toBe(before);
+    const splash = () => Array.from({ length: stamps.count }, (_, i) => stamps.geometry.getAttribute('params').getY(i)).filter(k => k === Stamp.Orb).length;
+    expect(splash()).toBe(9);
+    for (let i = 0; i < 22; i++) frame([caster], []);
+    expect(splash()).toBe(0);
+  });
   it('a lit storm pool has taller central flames, a short rim and one wind', () => {
     const { bus, frame, scene, low } = rig(), v = him();
     const patch = { id: 70, ownerId: 5, faction: 'enemy', pos: v3(0, 0, -5), radius: 1.5, duration: 9, hurtHeight: 0.6 } as GameEvents['fireZone'];

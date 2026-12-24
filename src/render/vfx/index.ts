@@ -13,6 +13,7 @@ import { PortalWarnings } from './portals';
 import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { END_FAILSAFE, FireTell } from './fireTell';
 import { LowFire } from './lowFire';
+import { FireRain } from './fireRain';
 import { FireCages } from './fireCage';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { HuntMarks } from './huntMarks';
@@ -258,6 +259,7 @@ export class InkVfx implements VfxSystem {
     this.portalCue(this.cueCtx!, this.cueW, this.cueH, this.p, 1, 'portal');
   };
   private lowFire?: LowFire;
+  private rain?: FireRain;
   private cages?: FireCages;
   private readonly cageGround = (x: number, z: number, y: number) =>
     (this.physics ?? this.levelPhysics())?.terrainHeight(x, z) ?? this.sample?.(x, z, y).y ?? y;
@@ -460,6 +462,7 @@ export class InkVfx implements VfxSystem {
     this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
+    this.rain = new FireRain(camera, this.stamps, this.decals);
     scene.userData.pressed = this.encounters.pressed; scene.userData.hiddenMark = this.encounters.hidden; this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface; this.encounters.solids = () => (this.physics ?? this.ownPhysics)?.dynamicVersion?.() ?? 0;
     this.cages?.dispose(); this.cages = new FireCages(scene);
     this.lowFire?.dispose(); this.lowFire = this.encounters.low = new LowFire(scene); for (const w of this.warnings) w.low = this.lowFire;
@@ -470,7 +473,7 @@ export class InkVfx implements VfxSystem {
     this.enemySwipes?.dispose(); this.enemySwipes = undefined;
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
     this.cages?.dispose(); this.cages = undefined;
-    this.lowFire?.dispose(); this.lowFire = undefined;
+    this.lowFire?.dispose(); this.lowFire = undefined; this.rain = undefined;
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
     this.snow = this.pollen = undefined; this.scene = undefined;
@@ -512,7 +515,7 @@ export class InkVfx implements VfxSystem {
     this.masterRaging = false; this.struckAt.clear();
     this.cracked = this.roarPending = false; this.shatterAt = undefined;
     this.leaps.clear(); this.scuff = 0; this.rage = 0;
-    this.fireBolts.clear(); this.sorcererZones.clear(); this.tumbling.clear(); this.aloft.clear(); this.resetCast(); this.portals.clear(); this.rushing = this.feintOpen = false;
+    this.rain?.clear(); this.fireBolts.clear(); this.sorcererZones.clear(); this.tumbling.clear(); this.aloft.clear(); this.resetCast(); this.portals.clear(); this.rushing = this.feintOpen = false;
     this.views = []; this.previousTime = this.projectiles = undefined;
     this.clearMotion();
     for (const f of this.flecks) f.life = 0;
@@ -1658,6 +1661,10 @@ export class InkVfx implements VfxSystem {
           // Classify by the actual thrower: the Shogun throws enemy fire bolts too.
           const thrower = this.actor(e.ownerId), empress = !player && thrower?.boss === 'dragonEmpress';
           this.rememberFire(e.projectileId, player ? 'player' : empress ? 'empress' : isSorcerer(thrower) ? 'sorcerer' : !player && this.master(e.ownerId) ? 'master' : 'enemy');
+          // Only the storm leaves his staff upward. Remember the id through hang and fall.
+          if (thrower && isSorcerer(thrower) && e.vel.y > .5) {
+            this.rain?.launch(e.projectileId, crookOf(this.scene, thrower) ?? e.pos, this.eventTime?.() ?? this.previousTime ?? 0);
+          }
           if (empress) {
             // Her fan bolts start ~60 cm off her offering palm: tie the release to the hand with one flick
             // (a fan's bolts share one origin and one flick).
@@ -1679,7 +1686,8 @@ export class InkVfx implements VfxSystem {
         s.dir.copy(e.vel); s.power = Number(arrow);
       }),
       bus.on('projectileImpact', e => {
-        // His sinking flame becomes the patch itself, without a second impact or fizz.
+        // Only a rain bolt splashes; ordinary sinking bolts become the patch without a fizz.
+        this.rain?.hit(e.projectileId, e.pos, !e.onEntity && !e.harmless && e.normal.y > .25);
         if (!e.onEntity && this.fireBolts.get(e.projectileId) === 'sorcerer') {
           this.fireBolts.delete(e.projectileId); this.endTrail(e.projectileId); return;
         }
@@ -3051,6 +3059,7 @@ export class InkVfx implements VfxSystem {
     this.veiled = player?.phased ? player.id : -1;
     this.bossPaint(time, simDt, boss);
     this.stamps.held = 0; this.encounters!.hazards(simDt, fireZones, this.sample, this.fireHeld, this.tintOf); if (this.ended) this.encounters!.pressed.count = 0; else this.encounters!.press(this.player?.pos); this.encounters!.conceal(this.ended ? undefined : this.player?.pos, this.cameraClear);
+    this.rain?.begin(time);
     for (const b of this.boltMarks) b.seen = false;
     if (projectiles) for (const shot of projectiles) {
       if (shot.stuck) continue;
@@ -3060,12 +3069,17 @@ export class InkVfx implements VfxSystem {
         if (!fire) this.rememberFire(shot.id, fire = shot.owner === 'player' ? 'player' : 'enemy');
         if (fire === 'empress') this.encounters!.dragonBolt(shot.pos, shot.vel);
         else if (fire === 'master') { this.encounters!.masterBolt(shot.pos, shot.vel); this.boltLanding(shot); }
-        else if (fire === 'sorcerer') this.encounters!.sorcererBolt(shot.pos, shot.vel, flameOf(this.scene));
+        else if (fire === 'sorcerer') {
+          const f = flameOf(this.scene);
+          this.rain?.trace(shot, f, player?.pos.y ?? 0);
+          this.encounters!.sorcererBolt(shot.pos, shot.vel, f);
+        }
         else if (fire === 'player') this.encounters!.playerBolt(shot.pos, shot.vel);
         else this.encounters!.fireball(shot.pos, shot.vel);
       } else if (shot.kind === 'cleaver') this.encounters!.flyingCleaver(shot.pos, shot.vel);
     }
     for (const b of this.boltMarks) if (b.id >= 0 && !b.seen) b.id = -1; // landed, cut or gone
+    this.rain?.finish(simDt, views, flameOf(this.scene), this.sample);
     this.drawFanMarker(time, projectiles);
     this.enemySwipes!.begin(time, player);
     this.burstFillAll(simDt);
