@@ -47,13 +47,17 @@ function batch(name:string,parts:Part[],root:T.Object3D,sight:Sight,map?:T.Textu
     };
   }
   if(name==='far') ink.addEventListener('dispose',()=>map?.dispose());
+  // The ordinary fade keeps 18% pigment and a depth contour. Drop trunks
+  // from both passes at full fade, including the mixed fallback without a kit.
+  // Separate leaf sprays keep their ordinary translucent wash.
+  const carriesTrunk=name==='wood'||name==='mid'||name==='far';
   const rows:Occluder[]=[];
   let vertices=0,indices=0;
   const slices=parts.map(({tree,tier,geometry:g})=>{
     g.translate(tree.x,tree.foot.y,tree.z);
     g.computeBoundingBox();
     const count=g.attributes.position.count;
-    rows.push(new Occluder(g.boundingBox!,vertices,vertices+count));
+    rows.push(new Occluder(g.boundingBox!,vertices,vertices+count,carriesTrunk));
     vertices+=count;
     const start=indices;
     indices+=g.index!.count;

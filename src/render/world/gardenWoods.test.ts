@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import * as T from 'three';
-import type { Level, Solid } from '../../core/contract';
+import type { CharacterView, Level, Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { bigTrees, bigTrunkRadius } from '../../world/journey/palace/gardenLayouts';
 import { GARDEN_BIG as plan } from '../../world/journey/palace/gardenBig';
@@ -36,6 +36,36 @@ it('keeps every column visible even when the forest textures fail',()=>{
   expect(cost(root).draws).toBe(1);
   expect(cost(root).tris).toBeLessThan(terrace.tris);
   clean(root,sight);
+});
+
+it('removes a hidden trunk from both passes and restores it after a turn, with or without the forest kit',async()=>{
+  await stubForestAssets();
+  const kit=await readForest().finally(()=>vi.unstubAllGlobals());
+  const camera=new T.PerspectiveCamera();
+  const examples=new Map(rows.map((tree,i)=>[tree.kind,i]));
+  try {
+    for(const [kind,i] of examples) for(const assets of [kit,undefined]) {
+      const root=new T.Group(),sight=new Sight();
+      try {
+        const {x,z}=rows[i];
+        const update=gardenWoods({...level,solids:[solids[i]]},sight,root,assets)!;
+        const player={kind:'player',height:1.8,pos:{x,y:80,z:z+2}} as CharacterView;
+        camera.position.set(x,82,z-4);
+        update(camera.position);
+        sight.update(camera,1/60,[player]);
+        const trunk=root.getObjectByName(assets?'Garden wood':'Garden mid') as T.Mesh;
+        const fade=trunk.geometry.attributes.sightFade;
+        expect(trunk.visible,kind).toBe(true);
+        // -1 skips both depth writes; +1 would still draw a faint silhouette.
+        expect(fade.getX(0),kind).toBe(-1);
+        expect(fade.array.every(v=>v===fade.array[0]),kind).toBe(true);
+        camera.position.set(x,82,z+18);
+        player.pos.z=z+12;
+        for(let frame=0;frame<16;frame++) sight.update(camera,1/60,[player]);
+        expect(fade.array.every(v=>v===0),kind).toBe(true);
+      } finally {clean(root,sight);}
+    }
+  } finally {kit.dispose();}
 });
 
 it('fits all planned crowns and 16 kinds to their real trunk radii, including the bank of the pond',async()=>{
