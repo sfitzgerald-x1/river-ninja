@@ -1252,15 +1252,17 @@ export interface Battle {
    *  circle does not call it, a free place does. Absent = all at once. */
   up?: { max: number };
   /** Who stands by at first: awake, in plain sight at his post, his guard up, starting nothing. He joins when `fallen` of the others are
-   *  down, when the player's grounded feet step onto `on`, or when the player attacks him (or any member in `also`): then he joins at once.
+   *  down, when the player reaches `on` or `handsOn`, or when the player attacks him (or any member in `also`): then he joins at once.
    *  Any blow of the player's that reaches him counts as an attack, also one meant for somebody else: a shuriken, fire, the circle. He turns
    *  it, takes nothing from it and joins. While he stands by nothing takes health from him. He counts as living. Each `id` is a member's. Absent = nobody. */
   standBy?: {
     id: number;
-    /** Join once this many other members have fallen. Absent = joins only on `on` or a blow. */
+    /** Join once this many other members have fallen. */
     fallen?: number;
-    /** Join when the player's grounded feet are on any of these boxes (never while hanging under it). Absent = fallen/blow only. */
+    /** Join when the player's grounded feet are on any of these boxes (never while hanging under it). */
     on?: Box3[];
+    /** Also join when the player's feet are inside one of these boxes while hanging, shimmying, climbing or mantling. Absent = no such arrival. */
+    handsOn?: Box3[];
     /** Also join when any of these member ids is struck (e.g. a bay's paired archer). Absent = own blow only. */
     also?: number[];
   }[];
