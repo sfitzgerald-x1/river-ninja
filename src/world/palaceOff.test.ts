@@ -23,6 +23,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
 import { buildAscent } from './ascent/build';
 import { buildJourney } from './ascent/journey';
+import { AUTUMN_BANK_ON } from './autumnBank';
 import { FOREST_GROUND_ON, NEW_VALLEY } from './forestGround';
 import { FOREST_HUNT_ON } from './journey/forestHunt';
 import { GRAVEYARD } from './journey/mournersOn';
@@ -74,6 +75,7 @@ const STRETCHED = ['be93a794cceab5a6 24185c1c4149c8cd', 'a61765ec7ee4696a 5fc2ce
 //  flight of steps are built only with the maze: off with it)
 // (one switch to a line, in alphabetical order, so that two level changes do not meet here)
 const LATER: Record<string, { on: boolean }> = {
+  AUTUMN_BANK_ON,
   AUTUMN_PATCHES_ON,
   AUTUMN_PATH_MAPLES_ON,
   BOSS_EXITS_ON,

@@ -19,6 +19,7 @@ import { LevelBuilder } from './builder';
 import { applyFallsHill, fallsHillRock, FALLS_HILL_ON } from './fallsHill';
 import { applyRingGround, RING_GROUND_LAST, RING_GROUND_ON } from './ringGround';
 import { applyEmpressDen, EMPRESS_DEN_FACES, EMPRESS_DEN_LAST, EMPRESS_DEN_ON } from './empressDen';
+import { applyAutumnBank, AUTUMN_BANK_ON } from './autumnBank';
 import { type TreeKind } from './forest';
 import { applySakuraGround, SAKURA_GROUND_ON } from './sakuraGround';
 import { applyCampfireGround, CAMPFIRE_GROUND_ON } from './campfireGround';
@@ -4502,6 +4503,8 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
         if (n) (info.declared ??= []).push(EMPRESS_DEN_FACES, ...EMPRESS_DEN_LAST.corners);
         return n;
       });
+      // (and the bench under the far bank's trail, where it climbs the valley's side: see `autumnBank.ts`)
+      deferLateTerrain(b, (bb) => applyAutumnBank(bb, !!journeyOf(info.layout), clearEditedCells));
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
   return hook;
@@ -9514,7 +9517,7 @@ export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
 /** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
  *  stands outside their cells must be identical. In the order they run (`ascentLandforms`). A new late edit adds its switch
  *  here and its row in `lateHooks.test`. */
-export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, FALLS_HILL_ON, VALLEY_EDGES_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, SAKURA_GROUND_ON, CAMPFIRE_GROUND_ON, RING_GROUND_ON, KING_ROCK_ON, BANDIT_MOAT_ON, EMPRESS_DEN_ON];
+export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, FALLS_HILL_ON, VALLEY_EDGES_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, SAKURA_GROUND_ON, CAMPFIRE_GROUND_ON, RING_GROUND_ON, KING_ROCK_ON, BANDIT_MOAT_ON, EMPRESS_DEN_ON, AUTUMN_BANK_ON];
 /** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
  *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
  *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay

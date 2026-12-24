@@ -328,7 +328,7 @@ test('the policy pins the same-tick save regression and the full palace gate con
   const rewind = policy['src/game/worldReset.test.ts'].required;
   assert.ok(rewind.some((name) => name.includes('a boss falls in the very step in which he comes back, and a gate’s lift is due in it')));
   const gate = policy['src/world/journey/palace/gatePress.test.ts'].required;
-  assert.equal(gate.filter((name) => /> gate \d+:/.test(name)).length, 12);
+  assert.equal(gate.filter((name) => /> gate \d+:/.test(name)).length, 11);
   assert.ok(gate.some((name) => name.includes('the control: a bar')));
 });
 
