@@ -15,7 +15,7 @@ import { peony } from './peony';
 import { bindRobe } from './robe';
 import { katanaBow, katanaWidth, masterSwordScale } from './dimensions';
 import { lining, scored } from './fracture';
-import { templeArmour, templeBlade, templeGreaves, templeStroke } from './shogun';
+import { templeArmour, templeBlade, templeGreaves, templeStroke, templePitch } from './shogun';
 
 export type Costume = NinjaClass | 'wanderer' | 'bandit' | 'banditKing' | 'dragonEmpress' | 'hollowRonin' | 'shogun';
 
@@ -69,6 +69,14 @@ export class Brush {
   /** Vertices so far, to mark out a span of loose cloth. */
   get vertices() {
     return this.pos.length / 3;
+  }
+  pitchFrom(first: number, angle: number) {
+    const c = cos(angle), s = sin(angle);
+    for (let i = first * 3; i < this.pos.length; i += 3) {
+      const y = this.pos[i + 1], z = this.pos[i + 2];
+      this.pos[i + 1] = y * c - z * s;
+      this.pos[i + 2] = y * s + z * c;
+    }
   }
   // Fit the common jacket to Paper Vow's floating sockets before computing
   // normals. Its arms use unit-length segments and the legs trail the hips.
@@ -147,6 +155,18 @@ export class Brush {
       }
     }
   }
+  // A flexible facing joins a moving top row to a second row sewn into
+  // the sash. Wind both triangles from the fixed row, not the rigid plate.
+  fasten(row: number, steps: number, scale: number, height: number) {
+    const start = this.vertices;
+    for (let i = 0; i <= steps; i++) {
+      const k = row + i, h = start + i;
+      this.pos.push(scale * this.pos[3 * k], height, scale * this.pos[3 * k + 2]);
+      this.uv.push(i / steps, 0);
+      this.swatch.push(joints.indexOf('hips'), ink, 0);
+      if (i) this.idx.push(h - 1, h, k, h - 1, k, k - 1);
+    }
+  }
   // Horizontal sections of a hammered plate. Unlike an axial loft the hem
   // rolls down at its outer corner, independently of the slope of the dome.
   shell(side: number, color: number, rows: [number, number, number, number, number][]) {
@@ -170,11 +190,11 @@ export class Brush {
   }
   // An open arc with a rolled lower lip. Keep the face on a rectangular
   // UV grid so the binding and stitches bend with each individual lame.
-  lame(color: number, steps: number, point: (u: number, v: number, lip: number) => Point) {
+  lame(color: number, steps: number, point: (u: number, v: number, lip: number) => Point, from = 0, to = 1) {
     const stride = steps + 1;
     for (const [row, v] of [0, 0, 0.48, 1].entries()) {
       for (let j = 0; j <= steps; j++) {
-        const u = j / steps,
+        const u = from + (to - from) * j / steps,
           k = this.pos.length / 3;
         this.pos.push(...point(u, v, row === 0 ? 0.07 : 0));
         this.uv.push(u, v);
@@ -444,6 +464,7 @@ function sword(b: Brush, boss: boolean, spirit = false, temple = false) {
   // Leave the Ronin's hilt and tsuba visible when the edge is in the saya.
   b.joint = spirit ? 'arrow' : 'sword';
   const k = boss ? masterSwordScale : 1;
+  const hilt = b.vertices;
   b.loft(
     ink,
     [
@@ -462,7 +483,10 @@ function sword(b: Brush, boss: boolean, spirit = false, temple = false) {
     b.oval(spirit ? 12 : gold, 0, 0, 0.132 * k, 0.104 * k, 0.109 * k, 0.028 * k);
   }
   b.joint = 'sword';
-  if (temple) return templeBlade(b);
+  if (temple) {
+    b.pitchFrom(hilt, templePitch);
+    return templeBlade(b);
+  }
   const edge: Ring[] = [],
     flat: Ring[] = [];
   for (let i = 0; i <= 9; i++) {

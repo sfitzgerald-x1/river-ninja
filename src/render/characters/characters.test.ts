@@ -17,7 +17,7 @@ afterAll(() => {
   vi.restoreAllMocks();
 });
 import * as T from 'three';
-import { BODY_SIZE, FIXED_DT, type CharacterView, type GameEvents } from '../../core/contract';
+import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, type CharacterView, type GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { rightFromYaw } from '../../core/math';
 import { CHARACTER_DRAW_DISTANCE, InkCharacterRenderer } from './index';
@@ -25,7 +25,8 @@ import { Rig } from './pose';
 import { masterBlade } from './disciplines';
 import { model, joints, shellInk, shellGold, type Joint } from './model';
 import { masterPointZ, masterSwordScale } from './dimensions';
-import { steel, stroke, iron, laced } from './shogun';
+import { steel, stroke, iron, laced, templePitch } from './shogun';
+import { armourSockets } from './waistPanels';
 import { Scarf } from './scarf';
 import { windAt } from '../vfx/wind';
 import { Pelt } from './pelt';
@@ -1874,7 +1875,7 @@ describe('3D character renderer', () => {
         dye = s.getY(i),
         t = uv.getY(i);
       if (dye === steel) {
-        if (t === 0) width = Math.max(width, Math.abs(p.getY(i)));
+        if (t === 0) width = Math.max(width, Math.abs(p.getY(i) + p.getZ(i) * Math.tan(templePitch)));
         if (t === 0.5 && (uv.getX(i) === 0 || uv.getX(i) === 0.5)) bow += 0.5 * p.getY(i);
         if (t === 1) {
           expect(p.getZ(i)).toBeCloseTo(masterPointZ, 6);
@@ -1897,7 +1898,7 @@ describe('3D character renderer', () => {
     expect(skirt).toBeLessThan(0.82);
     g.dispose();
   });
-  it('batches the temple regalia without moving the hilt, blade endpoints or boots', () => {
+  it('pitches the intact temple hilt around the palm without moving the point or boots', () => {
     const base = model('shogun', 'shogun'),
       regalia = model('shogun', 'shogun', true);
     const samples = (g: T.BufferGeometry) => {
@@ -1911,21 +1912,26 @@ describe('3D character renderer', () => {
       for (let i = 0; i < p.count; i++) {
         const joint = joints[s.getX(i)];
         if (joint === 'sword') tip = Math.max(tip, p.getZ(i));
+        // Compare the two grips in their own frames, before the temple tilt.
+        const point = new T.Vector3().fromBufferAttribute(p, i);
+        if (joint === 'sword' && g === regalia) point.applyAxisAngle(new T.Vector3(1, 0, 0), -templePitch);
         if (joint === 'offhand') extension = Math.max(extension, p.getZ(i));
         // The thinner gold guard is the only new hilt geometry. Compare
         // the handle and all six wraps, including the last one under it.
         if (joint === 'sword' && s.getY(i) === 41 && ++goldVertices > 6 * 9 * 11) {
-          guardRadius = Math.max(guardRadius, Math.hypot(p.getX(i), p.getY(i)));
-          guardEnd = Math.max(guardEnd, p.getZ(i));
+          guardRadius = Math.max(guardRadius, Math.hypot(point.x, point.y));
+          guardEnd = Math.max(guardEnd, point.z);
           continue;
         }
-        if ((joint === 'sword' && p.getZ(i) < 0.27) || joint === 'bootR' || joint === 'bootL')
-          points.push(s.getX(i), p.getX(i), p.getY(i), p.getZ(i));
+        if ((joint === 'sword' && point.z < 0.27) || joint === 'bootR' || joint === 'bootL')
+          points.push(s.getX(i), point.x, point.y, point.z);
       }
       return { points, tip, extension, guardRadius, guardEnd };
     };
     const temple = samples(regalia);
-    expect(temple.points).toEqual(samples(base).points);
+    const ref = samples(base).points;
+    expect(temple.points).toHaveLength(ref.length);
+    expect(temple.points.every((v, i) => Math.abs(v - ref[i]) < 1e-7)).toBe(true);
     expect(temple.guardRadius).toBeCloseTo(0.111, 3);
     expect(temple.guardEnd).toBeGreaterThan(0.154 * masterSwordScale);
     // The old bevels overhung both sockets by a few microns. Test the
@@ -2486,6 +2492,31 @@ describe('3D character renderer', () => {
     sync();
     expect(coat(0).echo.value).toBe(0);
     renderer.dispose();
+  });
+  it('respawns a same-ID temple Shogun with his plates at rest', async () => {
+    const renderer = new InkCharacterRenderer();
+    const events = new EventBus<GameEvents>();
+    renderer.init(new T.Scene());
+    renderer.attach(events);
+    await renderer.ready;
+    const master: CharacterView = { ...hero(), kind: 'shogun', boss: 'shogun', height: 2.5, stance: 'guard' };
+    try {
+      for (let i = 0; i < 60; i++) {
+        const t = i * FIXED_DT;
+        const walk = { ...master, animTime: t, pos: { x: 0, y: 0, z: 1.6 * t }, vel: { x: 0, y: 0, z: 1.6 } };
+        renderer.sync([{ ...walk, anim: 'walk' }], FIXED_DT, t);
+      }
+      const old = renderer['actors'].get(master.id)!.rig;
+      events.emit('playerRespawn', { pos: master.pos });
+      renderer.sync([master, { ...master, id: 2 }], FIXED_DT, 1);
+      const replacement = renderer['actors'].get(master.id)!.rig;
+      const fresh = renderer['actors'].get(2)!.rig;
+      expect(replacement === old).toBe(false);
+      for (const joint of armourSockets)
+        expect(replacement.parts[joint].matrixWorld.equals(fresh.parts[joint].matrixWorld), joint).toBe(true);
+    } finally {
+      renderer.dispose();
+    }
   });
   it('isolates the temple mask, aura and cloth from the valley boss through vanish and actor reuse', async () => {
     const renderer = new InkCharacterRenderer(),
@@ -5015,24 +5046,29 @@ describe('3D character renderer', () => {
   it('lowers neck and crown while keeping feet planted for low actions', () => {
     const r = new Rig(library, 'player'),
       v = hero();
-    v.height = 1.05;
+    v.height = CROUCH_HEIGHT;
     const { position, swatch } = model('player').attributes;
     const point = new T.Vector3();
     for (const a of ['crouch', 'slide', 'sneak', 'throw', 'hurt', 'idle'] as const) {
       v.anim = a;
       r.pose(v, 0.016);
       let top = -Infinity,
+        crown = -Infinity,
         bottom = Infinity,
         lowest = 0;
       for (let i = 0; i < position.count; i++) {
-        const y = point.fromBufferAttribute(position, i).applyMatrix4(r.matrices[swatch.getX(i)]).y;
-        top = Math.max(top, y);
+        const joint = swatch.getX(i);
+        const y = point.fromBufferAttribute(position, i).applyMatrix4(r.matrices[joint]).y;
+        if (joints[joint] === 'hood' && swatch.getY(i) === 0) crown = Math.max(crown, y);
+        else top = Math.max(top, y);
         if (y < bottom) {
-          lowest = swatch.getX(i);
+          lowest = joint;
           bottom = y;
         }
       }
-      expect.soft(top, a).toBeLessThanOrEqual(1.05);
+      expect.soft(top, a).toBeLessThanOrEqual(v.height);
+      // Only the loose cloth of the deeper hood (#841) rises above the crouch box, reaching 1.071 m.
+      expect.soft(crown, `${a} hood cloth`).toBeLessThanOrEqual(1.08);
       expect.soft(bottom, `${a} joint ${lowest}`).toBeGreaterThanOrEqual(-0.015);
       const sole = Math.min(...library.sole.map((j) => r.body.getVertexPosition(j, point).y));
       expect.soft(Math.abs(sole), a).toBeLessThan(0.045);

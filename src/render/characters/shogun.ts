@@ -1,3 +1,4 @@
+import { armourSockets, quadrant } from './waistPanels';
 import type { Brush, Ring } from './model';
 import { masterPointZ, masterSwordScale } from './dimensions';
 
@@ -177,24 +178,40 @@ function kabuto(b: Brush) {
 
 function skirt(b: Brush) {
   b.joint = 'hips';
-  b.plate(black, 0, -0.72, 0, 1.111, 0.807, 0.807, 0.72);
+  // Fold the lining under the seat, not across the moving front seams.
+  // The rear hem bears his weight on the garden stone (0.345 m / 0.32).
+  b.loft(black, [
+    [0, -1.058, -.36, .001], [0, -1.052, -.36, .38, .31],
+    [0, -.7, -.36, .51, .36], [0, -.115, -.27, .72, .41],
+    [0, .087, -.27, .001],
+  ], 14, 0);
   // Eight independent fans of sliding lames. Shorten the two side
   // panels to expose the knee as it passes the supporting leg.
   for (let j = 0; j < 8; j++) {
     const a = (j * PI) / 4;
     const count = j % 4 === 0 ? 4 : 3;
-    for (let i = 0; i < count; i++)
-      b.lame(i === count - 1 ? laced : iron, 8, (u, v, lip) => {
-        const f = (i + 1 - 1.19 * v) / count,
-          t = a + (u - 0.5) * 0.756,
-          r = 1 + 0.057 * (1 - v) - lip;
-        return [
-          sin(t) * (0.952 + 0.442 * f) * r,
-          0.04 - f * (1.096 - 0.365 * abs(sin(a))) + 0.068 * (2 * u - 1) ** 2,
-          cos(t) * (0.762 + 0.343 * f) * r,
-        ];
-      });
+    // Split axial fans on the middle column, preserving stitch coordinates.
+    const halves = j % 2 ? 1 : 2;
+    for (let h = 0; h < halves; h++) {
+      const mid = a + ((h + .5) / halves - .5) * .756;
+      b.joint = armourSockets[quadrant(sin(mid), cos(mid))];
+      const steps = 8 / halves;
+      const waist = b.vertices + 3 * (steps + 1);
+      for (let i = 0; i < count; i++)
+        b.lame(i === count - 1 ? laced : iron, steps, (u, v, lip) => {
+          const f = (i + 1 - 1.19 * v) / count,
+            t = a + (u - 0.5) * 0.756,
+            r = 1 + 0.057 * (1 - v) - lip;
+          return [
+            sin(t) * (0.952 + 0.442 * f) * r,
+            0.04 - f * (1.096 - 0.365 * abs(sin(a))) + 0.068 * (2 * u - 1) ** 2,
+            cos(t) * (0.762 + 0.343 * f) * r,
+          ];
+        }, h / halves, (h + 1) / halves);
+      b.fasten(waist, steps, .95, .064);
+    }
   }
+  b.joint = 'hips';
   b.plate(ink, 0, -0.104, 0, 1.03, 0.241, 0.799, 0.96, 0.011);
   b.plate(leaf, 0, -0.077, 0, 1.047, 0.038, 0.811, 0.99, 0);
   for (const s of sides) b.oval(gilt, 0, 0.004, s * 0.803, 0.189, 0.132, 0.058, 0.006, 8);
@@ -287,33 +304,47 @@ function cuirass(b: Brush) {
 // At rest the steel closes to a point. During a swipe its terminal ring
 // shares the ink socket's transverse axes (paint.ts), so a shrinking
 // stroke cannot leave a second tip, a collar or a gap in the edge.
-const joinWidth = 0.016;
-const joinDepth = 0.006;
+const joinWidth = 0.034;
+const joinDepth = 0.013;
+// The sword socket is the chord from the palm to the ink join. Tilt the
+// grip around its centre and start with the same tangent at the guard.
+// Subtracting a quadratic gives one convex edge and returns to y=0 only
+// at the tip. Keep every ring in the socket plane, including the last.
+const rake = 0.072;
+export const templePitch = -Math.atan(rake);
+const start = 0.154 * masterSwordScale * cos(templePitch);
+// dy/dz at t = 1. Ink continues on this tangent, not the grip-to-tip chord.
+export const templeTipSlope = rake * (1 - (2 * masterPointZ) / (masterPointZ - start));
+// The penultimate section doubles as the root of the closing point.
+const last = 15 / 16;
+const lastZ = start + last * (masterPointZ - start);
+export const lastSection = {
+  y: rake * (lastZ - masterPointZ * last * last),
+  z: lastZ - masterPointZ,
+  width: (0.065 - 0.031 * last) / joinWidth,
+  depth: (0.022 - 0.009 * last) / joinDepth,
+};
 export function templeBlade(b: Brush) {
-  const blade: Ring[] = [];
-  const start = 0.154 * masterSwordScale;
-  for (let i = 0; i < 16; i++) {
+  b.playerRows(steel, 10, 17, 0, (a, i) => {
     const t = i / 16;
-    const bow = 0.045 * sin(PI * Math.min(t / 0.93, 1)) ** 2;
-    blade.push([0, bow, start + t * (masterPointZ - start), 0.065 - 0.031 * t, 0.022 - 0.009 * t]);
-  }
-  blade.push([0, 0, masterPointZ, joinWidth, joinDepth]);
-  b.loft(steel, blade, 10, 0, [0, 1, 0]);
+    const z = start + t * (masterPointZ - start);
+    const y = rake * (z - masterPointZ * t * t);
+    const width = i === 16 ? joinWidth : 0.065 - 0.031 * t;
+    const depth = i === 16 ? joinDepth : 0.022 - 0.009 * t;
+    return [0 - depth * sin(a), y + width * cos(a), z];
+  });
 }
 
 export function templeStroke(b: Brush) {
-  b.loft(
-    stroke,
-    [
-      [0, 0, 0, joinWidth, joinDepth],
-      [0, 0, 0.42, 0.012, 0.004],
-      [0, 0, 0.86, 0.008, 0.003],
-      [0, 0, 1, 0],
-    ],
-    10,
-    0,
-    [0, 1, 0],
-  );
+  // Sample one straight taper more closely towards the point. Both the
+  // ivory and dark rails share the steel's section and angular stations.
+  const rows: Ring[] = [];
+  for (let i = 0; i < 9; i++) {
+    const width = 0.89 ** i;
+    rows.push([0, 0, 1 - width, width * joinWidth, width * joinDepth]);
+  }
+  rows.push([0, 0, 1, 0]);
+  b.loft(stroke, rows, 10, 0, [0, 1, 0]);
 }
 
 export function templeArmour(b: Brush) {
@@ -355,11 +386,12 @@ export const templeWash = `
   if(k==${steel}. || k==${stroke}.) {
     // One continuous, bone-white cutting edge. The cooler flat darkens
     // into sumi along the same stroke; no second outline at the joint.
-    float run=k==${steel}.?st.y:1.+.53*st.y;
+    // Signed distance in metres from the shared ring (vertex shader).
+    float run=st.y;
     float bevel=cos(6.283*st.x);
     float tooth=texture2D(brush,vec2(st.x,run*.59),-1.).r-.43;
     float ha=smoothstep(.59,.76,bevel+.094*tooth);
-    float tip=smoothstep(.82,1.54,run);
+    float tip=smoothstep(-.10,.10,run);
     vec3 steel=mix(vec3(.121,.136,.163),vec3(.434,.483,.52),smoothstep(-.54,.41,bevel));
     steel+=vec3(.161,.152,.108)*smoothstep(.52,.84,-bevel);
     steel=mix(steel,vec3(.053,.044,.057),tip);

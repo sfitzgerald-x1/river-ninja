@@ -495,7 +495,7 @@ it.each([30, 60, 144])('opens Berserk on the +150 ms eruption without stopping t
             if (sprint) expect(point('hips').distanceTo(point('hips', control))).toBeLessThan(0.001);
             whip = Math.max(whip, scarf.points.at(-1)!.distanceTo(normal.points.at(-1)!));
           }
-          const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
+          const tip = new Vector3(0, -0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
           if (tick === 42) {
             expect(rig.abilities!.roarAge).toBeCloseTo(0.15);
             if (!sprint) expect(point('hips', control).y - point('hips').y).toBeGreaterThan(0.21);
@@ -591,7 +591,7 @@ it.each(draws)('carries the Berserk torso through attacks at $hz Hz (skip startu
             }
             previous.copy(q);
           }
-          const next = new Vector3(0, 0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
+          const next = new Vector3(0, -0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
           if (tick >= 42 && !entered) {
             expect(v.anim, context).toBe(anim);
             expect(v.attackPhase, context).toBe(skip ? 'active' : 'startup');
@@ -679,7 +679,7 @@ it.each(['attack', 'heavy'] as const)(
   (attack) => {
     const { sim, player, actor } = range();
     const control = new Rig(renderer['library']!, 'player');
-    const tip = (r: Rig) => new Vector3(0, 0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
+    const tip = (r: Rig) => new Vector3(0, -0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
     let active = -1,
       follow = 0,
       expired = false;
