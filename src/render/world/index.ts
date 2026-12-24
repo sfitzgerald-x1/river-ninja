@@ -51,6 +51,7 @@ import { forecourt, paving } from './forecourt';
 import { drillYard } from './drillYard';
 import { audienceHall } from './audienceHall';
 import { kingWall } from './kingWall';
+import { watchTower } from './watchTower';
 import { sakuraWatch } from './sakuraWatch';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
@@ -355,6 +356,11 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const d of level.drawn??[]) if(d.kind==='paving' && d.tag==='forecourt-patio') this.root.add(paving(d.box,field));
     const patio=this.patio=forecourt(level,events,eventTime);
     const pondPart=pondBridge(level);
+    const watch=watchTower(walls);
+    if(watch) batch(watch.anchor,f=>{
+      f.litter(watch.geometry);
+      f.litter(watch.glass,true);
+    });
     const rampart = kingWall(walls, terrain);
     if (rampart) this.root.add(rampart.mesh);
     for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)&&!patio?.handled.has(s)&&!gates.sakura?.handled.has(s)) {
@@ -365,7 +371,7 @@ export class InkWorldRenderer implements WorldRenderer {
         batch(s.box.min,f=>f.litter(pondStone(s)));
         continue;
       }
-      if (rampart?.parts.has(s)) continue;
+      if (rampart?.parts.has(s) || watch?.handled.has(s)) continue;
       if (s.tag?.startsWith('camp-watch-')) { batch(s.box.min, f=>f.litter(sakuraWatch(s))); continue; }
       const face=gorge?.faces.get(s);
       if(face!==undefined) {
