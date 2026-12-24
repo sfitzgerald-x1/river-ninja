@@ -67,6 +67,7 @@ import { Village, runFaces, villageDecor, villageSolid } from './village';
 import { stablePieces, drawStables } from './stables';
 import { paddies, plantRice, terraceWash } from './paddies';
 import { Grove, upright } from './grove';
+import { onAutumnBank } from './foliage';
 import { campfireCherry } from './campfireCherry';
 import { denCarpet, denMaple, watchLitter } from './denMaple';
 import { denWay, pressedGrass } from './denWay';
@@ -532,7 +533,10 @@ export class InkWorldRenderer implements WorldRenderer {
         (stem.forked || (stem.profile && stem.bark!==2))) {
       const {min,max}=stem.box, radius=Math.min(max.x-min.x,max.z-min.z)/2;
       const center=stem.box.getCenter(new T.Vector3());
-      batch(center,f=>f.roots(center.x,center.z,radius,stem.seed,terrain),true);
+      // Root strokes are props, so they miss the ground shader's snow
+      // exception. Keep the firs above the falls in their winter wash.
+      const autumn=!!wash.defines.WATCH_BASIN && stem.bark===1 && onAutumnBank(center);
+      batch(center,f=>f.roots(center.x,center.z,radius,stem.seed,terrain,1,autumn),true);
     }
     if (events && this.grove.canes.length) {
       // Only a court's group carries a `leash`: the forest and every other ambush keep their leaves.

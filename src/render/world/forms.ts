@@ -1439,7 +1439,7 @@ export class Forms extends TollKit {
 
   /** The bole owns the raised flare inside the collider. Continue it as
    * tapered strokes of ground paint, not raised wood under a boot. */
-  roots(x:number,z:number,radius:number,seed:number,ground:Heightfield,spread=1) {
+  roots(x:number,z:number,radius:number,seed:number,ground:Heightfield,spread=1,autumn=false) {
     const rng=new Rng(seed);
     for(let i=0;i<6;i++) {
       const a=i*2.4+rng.range(-.24,.24), length=rng.range(1.31,2.53)*radius*spread;
@@ -1450,7 +1450,9 @@ export class Forms extends TollKit {
           const w=side*radius*.56*(1-.91*t), px=x+u*dist-v*w,pz=z+v*dist+u*w;
           const lift=side ? -.001 : .005*(1-t)-.0005*t;
           this.points.push(px,ground.height(px,pz)+lift,pz);
-          this.colors.push(side?5:16,side?4:10,side?4:8,3);
+          // Finish 21 is the dry, grain-modulated tint: no snow cap.
+          if(autumn) this.colors.push(side?21:36,side?10:17,side?4:6,21);
+          else this.colors.push(side?5:16,side?4:10,side?4:8,3);
         }
         if(j) {
           // Bound both rows together so no triangle bridges a terrain dip.

@@ -18,7 +18,7 @@ import { createInkMaterial } from '../ink/material';
 import { horizonCrown, plantGeometry, scaffoldHeight, type Plant } from './trees';
 import { GroundCover, type Pressed } from './groundCover';
 import { BRUSH, COVER_FAR, COVER_NEAR, FADE_START, FoliageFade, HORIZON, TREE_FAR, TREE_NEAR } from './foliageFade';
-import { fanBrush } from './foliage';
+import { fanBrush, onAutumnBank } from './foliage';
 import { screenPlant } from './thicket';
 import { loopGrove } from './forestLoop';
 import { huntFloor } from './forestFloor';
@@ -126,7 +126,7 @@ class Stand {
   snow?: Set<T.Matrix4>;
   readonly nearRadius:number;
   readonly farRadius:number;
-  constructor(readonly kind: Plant, readonly variant: number, horizon:number, readonly slope?: Zone) {
+  constructor(readonly kind: Plant, readonly variant: number, horizon:number, readonly slope?: Zone, readonly autumn=false) {
     this.nearRadius = brush(kind) ? BRUSH.end+1 : small(kind) ? COVER_NEAR : TREE_NEAR;
     this.farRadius = brush(kind) ? BRUSH.far : small(kind) ? COVER_FAR : variant === 3 ? horizon : TREE_FAR;
   }
@@ -341,6 +341,7 @@ export class Grove {
     const terrain = this.terrain = new Heightfield(level.terrain);
     this.walls=level.solids.filter(s=>s.tag!=='trunk' && s.material!=='vine');
     const winter=!!snowBand(level.backdrop);
+    const watch=level.solids.some(s=>s.tag==='watch-gallery');
     const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, zone?: Zone, hillside = false, snow = false, tag?: string) => {
       // Include the outer blades, not just the root. Cull after drawing
       // placement randomness so nearby cover keeps its original seed.
@@ -378,14 +379,16 @@ export class Grove {
         this.stems.push(rigid);
       }
       if (rigid) paired.set(kind, (paired.get(kind) ?? 0) + 1);
+      const autumn=watch && kind==='scrub' && onAutumnBank(p);
       const variant = rigid ? 3 : bund ? 1 : kind === 'pine' ? Math.abs(seed) % 3 : 0;
       const slope = zone && sloped(p, zone.box.min.y, terrain) ? zone : undefined;
       // Consolidate neighbouring stands of the same low brush. The GPU
       // still gets only the instances in range, not the entire 48 m tile.
       const span = slope ? 8 : brush(kind) ? 48 : small(kind) ? 24 : 60;
-      const key = level.chunks?.length && !slope ? `${kind}-${variant}` :
-        `${kind}-${variant}:${slope?.id}:${Math.floor(p.x / span)}:${Math.floor(p.z / span)}`;
-      if (!this.stands.has(key)) this.stands.set(key, new Stand(kind, variant, this.fade.horizon, slope));
+      const group = `${autumn?'autumn':kind}-${variant}`;
+      const key = level.chunks?.length && !slope ? group :
+        `${group}:${slope?.id}:${Math.floor(p.x / span)}:${Math.floor(p.z / span)}`;
+      if (!this.stands.has(key)) this.stands.set(key, new Stand(kind, variant, this.fade.horizon, slope, autumn));
       const stand=this.stands.get(key)!;
       const matrix = stand.place(p, scale, yaw);
       if (kind === 'bamboo' && rigid) {
@@ -524,7 +527,8 @@ export class Grove {
       // Both tiers of a bush use the same opening as a low maple crown.
       // Keep the pressure bend and shared shadow, not the cut, on ferns.
       const scrub=stand.kind==='scrub' || stand.kind==='bush';
-      const materialKey = `${scrub?'scrub':key}:${stand.farRadius}`;
+      const {autumn}=stand;
+      const materialKey = `${autumn?'autumn':scrub?'scrub':key}:${stand.farRadius}`;
       if (!materials.has(materialKey)) {
         const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
         if(key==='bamboo') {
@@ -539,10 +543,10 @@ export class Grove {
           this.cover.bind(material);
         }
         if(key==='bamboo'||key==='needles'||key==='frostedCover') frost(material,level.backdrop);
-        if(key!=='blossom' && green) material.map=green;
+        if(!autumn && key!=='blossom' && green) material.map=green;
         else {
-          const stamp=fanBrush(key==='blossom');
-          if(key!=='blossom') green=stamp;
+          const stamp=fanBrush(key==='blossom',autumn);
+          if(!autumn && key!=='blossom') green=stamp;
           material.map=stamp;
           material.addEventListener('dispose', () => stamp.dispose());
         }
