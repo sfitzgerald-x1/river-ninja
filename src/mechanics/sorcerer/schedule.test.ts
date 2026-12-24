@@ -12,7 +12,7 @@ import { createSorcerer } from './index';
 vi.setConfig({ testTimeout: 300_000 });
 const HIM = 960; // (the bench's first id)
 
-const FIGHTS = 60; // rebuilt sorcerer lives ~31 s (5x longer than before), so 60 fights covers ~1,800+ sim-s in <60 s // (a set of 60 strays by 1 blow a minute, this one by 0.4)
+const FIGHTS = 120; // bandits fall in ~6 s; maxTime: 18 skips 42 s/fight of post-bandit-death idle time // (a set of 60 strays by 1 blow a minute, this one by 0.4)
 const SHARE = 0.62; // §7e-final 9-ball cast (1.7 s charge + 1.6 s release) yields 65.3 % vs silent, closest >= 0.80 s // THE LEAD: he must not be a switch that silences the men beside him
 
 /** `FIGHTS` fights of a decent player against two bandits and him, as he is or without a spell. */
@@ -45,7 +45,7 @@ function beside(silent: boolean) {
       if (silent) (a as unknown as { tryCast(): boolean }).tryCast = () => false;
       return a;
     };
-    fight({ player: createPlayer, enemy: createBandit, enemyAt: (i) => (i ? createBandit : him), bot, size: 3, ground: 'flat', approach: 12, radius: 3, vary: true, seed: 1001 + k, maxTime: 60 });
+    fight({ player: createPlayer, enemy: createBandit, enemyAt: (i) => (i ? createBandit : him), bot, size: 3, ground: 'flat', approach: 12, radius: 3, vary: true, seed: 1001 + k, maxTime: 18 });
   }
   r.ms = performance.now() - t0;
   return { ...r, rate: (60 * r.tells) / r.time };
