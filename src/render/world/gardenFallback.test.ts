@@ -25,11 +25,11 @@ it('lists the seasonal fallback meshes even if the forest fails before garden co
   vi.spyOn(console,'warn').mockImplementation(()=>{});
   // The seal loads independently. Supply its textures without a DOM so
   // the real world can reach the failed forest and plant its fallback.
-  vi.spyOn(T.TextureLoader.prototype,'load').mockImplementation((_url,onLoad)=>{
+  vi.spyOn(T.TextureLoader.prototype,'load').mockImplementation(((_url:string,onLoad?:(texture:T.Texture)=>void)=>{
     const texture=new T.Texture();
     onLoad?.(texture);
     return texture;
-  });
+  }) as unknown as T.TextureLoader['load']);
   vi.spyOn(nature,'readForest').mockRejectedValue(new Error('forest offline'));
   let listed:string[]=[];
   vi.spyOn(SealedRooms.prototype,'list').mockImplementation(root=>{listed=root.children.map(m=>m.name);});
