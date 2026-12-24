@@ -586,6 +586,7 @@ export class InkWorldRenderer implements WorldRenderer {
       if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
       formMaterial.defines.INK_SIGHT=1;
       formMaterial.uniforms.sightPass=this.sight.pass;
+      formMaterial.uniforms.sightBody=this.sight.body;
       Object.assign(formMaterial.defaultAttributeValues,{sightFade:[0]});
     }
     if(wellMarks.length) this.wells=drinkingWells(this.root,wellMarks,level.battles,formMaterial!);
@@ -851,7 +852,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.patio?.update(time);
     this.rites?.update(dt);
     this.papers?.update(dt);
-    this.memorial?.update(time,actors??[]);
+    this.memorial?.update(time,camera.userData.overview ? [] : actors??[]);
     this.mistBed?.update(camera.position,time,actors);
     for (const gate of this.gates.values()) gate.update(time);
     this.sky?.position.copy(camera.position);
