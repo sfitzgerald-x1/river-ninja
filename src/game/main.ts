@@ -79,7 +79,7 @@ const chapter = chapterEnd(level);
 const params = gatedParams(location.search);
 // &opening=1 (debug builds only): a practice start for the Shogun's opening scene in the temple's garden. Without an ?at= he starts at the foot of the steps, where it begins
 if (debugAllowed() && params.get('opening') === '1' && !params.has('at')) {
-  if (GARDEN_BATTLE_ON.acts && level.spawns.enemies.some((e) => e.groupId === GARDEN_BATTLE_GROUP)) {
+  if (level.barredGates?.some((g) => g.id === COURT_GATE.id)) {
     const { x, y, z } = boxCenter(openingFromPlan(level).trigger);
     params.set('at', `${x},${y},${z}`);
     if (!params.has('yaw')) params.set('yaw', '0'); // (toward the seal)

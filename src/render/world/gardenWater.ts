@@ -98,6 +98,9 @@ const spring = `
 // A single world-space wash. Keep spring's drift, but leave an open
 // channel of blue-grey water between the two green, pebbled pools.
 export const joinedWash=`
+  // Looking straight down, favour the river ink over the square
+  // silhouettes of buildings in the low-resolution reflection.
+  image=mix(vec3(.17,.23,.25),image,smoothstep(.4,.72,glancing));
   float calm=vBank.y;
   vec2 drift=vec2(time*.064,0.);
   float down=texture2D(field,vec2(-p.z,p.x+.4*p.z)*vec2(.09,1.3)+drift).r;
