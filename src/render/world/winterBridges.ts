@@ -149,14 +149,23 @@ class Wash {
   }
 }
 
-export function winterBridges(solids:readonly Solid[],terrain:Heightfield,rivers:readonly River[]) {
+// Only these decks replace the snowy wash with bare red cedar between the drifts.
+export function lanternDecks(solids:readonly Solid[]) {
   const posts=solids.filter(s=>s.tag==='forest-bridge-post' && s.leg===4 && s.group!==undefined);
-  if(!posts.length) return;
-  const parts=new Set<Solid>(), wood=new Joinery(), paper=new Joinery(), light=new Wash();
-  for(const s of solids) {
+  const decks=new Map<Solid,Solid[]>();
+  if(posts.length) for(const s of solids) {
     if(s.tag!=='bridge' || s.leg!==4) continue;
     const lamps=posts.filter(p=>p.group===s.group);
-    if(lamps.length!==4) continue;
+    if(lamps.length===4) decks.set(s,lamps);
+  }
+  return decks;
+}
+
+export function winterBridges(solids:readonly Solid[],terrain:Heightfield,rivers:readonly River[]) {
+  const decks=lanternDecks(solids);
+  if(!decks.size) return;
+  const parts=new Set<Solid>(), wood=new Joinery(), paper=new Joinery(), light=new Wash();
+  for(const [s,lamps] of decks) {
     const {min:a,max:b}=s.box;
     const alongX=wood.alongX=paper.alongX=b.x-a.x>b.z-a.z;
     deck(wood,s); parts.add(s);
@@ -180,7 +189,6 @@ export function winterBridges(solids:readonly Solid[],terrain:Heightfield,rivers
       }
     }
   }
-  if(!parts.size) return;
   const timber=new T.Mesh(wood.finish(),new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}));
   timber.receiveShadow=true;
   const lamps=new T.Mesh(paper.finish(),new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide}));

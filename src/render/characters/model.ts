@@ -8,6 +8,7 @@ import { berserker } from './berserker';
 import { lieutenant } from './lieutenant';
 import { paperVow } from './paperVow';
 import { conjurer } from './conjurer';
+import { peony } from './peony';
 import { bindRobe } from './robe';
 import { masterSwordScale } from './dimensions';
 import { lining, scored } from './fracture';
@@ -62,6 +63,10 @@ export class Brush {
   private idx: number[] = [];
 
   private seams: [number, number][] = [];
+  /** Vertices so far, to mark out a span of loose cloth. */
+  get vertices() {
+    return this.pos.length / 3;
+  }
   loft(color: number, path: Ring[], steps = 12, line = 0.009, guide: Point = [1, 0, 0], squared = false) {
     const centers = path.map(([x, y, z]) => new T.Vector3(x, y, z));
     const axis = new T.Vector3(...guide);
@@ -664,6 +669,7 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
     conjurer(b);
     return bindRobe(b.geometry(), joints.indexOf('topString'), joints.indexOf('armR'), joints.indexOf('armL'));
   }
+  if (variant === 'sorceress') return peony(b);
   if (variant === 'wisp') {
     paperVow(b);
     return b.geometry();

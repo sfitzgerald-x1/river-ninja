@@ -362,6 +362,7 @@ src/world/valleyRockTop.test.ts	387	src/world/forestGround.ts src/world/valleyGo
 src/world/valleyShelf.test.ts	525	src/world/forestGround.ts src/world/newValley.ts src/world/northLift.ts src/world/realTries.testkit.ts src/world/valleyShelf.ts	nightly
 src/world/views.test.ts	44	src/world/ascent/layout.ts src/world/relief.ts	nightly
 src/world/waterRun.test.ts	43	src/world/relief.draft.ts src/world/relief.ts src/world/water.ts	nightly
+src/world/autumnBank.test.ts	65	src/world/autumnBank.ts src/world/journey/farBank.ts src/world/relief.ts	nightly
 src/game/sakuraHiddenWall.test.ts	301	src/world/journey/sakuraHidden.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-hidden-wall
 src/game/sakuraKeepers.test.ts	96	src/core/barredGates.ts src/game/registry.ts src/game/runSave.ts src/game/worldReset.ts src/mechanics/bandit/lieutenant.ts src/mechanics/berserker/index.ts src/mechanics/heavy/heavy.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-gate-keepers
 src/game/sakuraSave.test.ts	375	src/core/barredGates.ts src/game/mapEdition.ts src/game/mapRosters/edition5.json src/game/mapRosters/shrines.json src/game/resume.ts src/game/runSave.ts src/game/shrineBarriers.ts src/game/worldReset.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-save-migration
