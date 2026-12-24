@@ -17,7 +17,7 @@
 // and the trees stand on the finished ground. Journey only, behind `RING_GROUND_ON`, off by default.
 import type { LevelBuilder } from './builder';
 
-export const RING_GROUND_ON = { on: false };
+export const RING_GROUND_ON = { on: true };
 export const RING_GROUND = {
   /** the highest he may stand on within 40 m of the ring */
   foothold: 24.5,

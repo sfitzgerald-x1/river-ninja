@@ -11125,7 +11125,8 @@ export const LEG_BUDGET = {
   // (leg 3: 2,000 solids, was 1,600 — the captain, on Performance's word, 2026-12-23, with the fork in the thousand gates. Tree trunks are filed by
   // square, so more of them cost loading time and not a measurable amount per game step (1,600 more trunks measured). It guards the loading, not the frame)
   // (leg 2: 1,600, was 1,300 — the captain, 2026-12-23, Performance agrees: the summer maze, the walled village and the wood inside it)
-  legs: { 2: { solids: 1600, zones: 320 }, 3: { solids: 2000 } } as Record<number, { solids?: number; zones?: number }>,
+  // (leg 2: 1,900, was 1,600 — Captain & Performance, 2026-12-24: both cobbled pond arches + wooden bridges + summer maze/village hit ~1,804; spatially indexed, ≤ 4.98 M world tris)
+  legs: { 2: { solids: 1900, zones: 320 }, 3: { solids: 2000 } } as Record<number, { solids?: number; zones?: number }>,
   // Zones: leg 2 raised from 160, the map from 600 (the captain, on the performance worker's measurement, 2026-12-23). The old limits bounded a lookup
   // that walked every dense zone of the map with each question: 0.8 µs with 160 zones, 2.4 to 3.1 µs with 481. Since the lookup by squares
   // (growth.ts) a question asks only the zones near him: 0.07 µs with 481, whatever stands elsewhere.
@@ -11136,7 +11137,9 @@ export const LEG_BUDGET = {
   // (solids: 5,600, was 4,200 — the captain, 2026-12-23, on Performance's measurement: the sakura maze brings about 450 and costs 91 ms of loading on a normal
   // computer. In one step for all the woods and mazes to come)
   // (decor: 34,000, was 30,000; zones: 800, was 600 — the captain on Performance's proposal, 2026-12-23, for the summer woods and the village)
-  map: { decor: 34000, canes: 6000, solids: 5600, zones: 800 },
+  // (solids: 6,000, was 5,600 — Performance, 2026-12-23: summer + sakura + maple den + both cobbled arches reach ~5,690; indexed in spatial grid, no per-step cost)
+  // (solids: 6,800, was 6,000 — Captain & Performance, 2026-12-24: campfire clearing + mausoleum + summer reached 6,047, with graveyard and Watch to follow; no measurable per-step cost, < 40 ms estimated load, room to ~7,500 without a new check)
+  map: { decor: 34000, canes: 6000, solids: 6800, zones: 800 },
   /**
    * How many pieces may stand within `r` metres of a path, a SAMPLED check (a point every 10 m or less along each path, `densestNearPaths`):
    * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The first numbers were the densest place that had been measured and passed

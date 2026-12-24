@@ -229,7 +229,8 @@ describe('6. the journey, seed 1: the meadow north of the hamlet', () => {
     const probe = arena([archerSpawn(HER, at(2.5, 23.9, 160), PI, { groupId: GROUP })], at(2.5, 24, 150), { level: L, player: 'stub' });
     const ph = probe.sim.physics;
     const ground = (x: number, z: number, near: number): Vec3 => at(x, ph.groundHeight(x, z, near + 6).y, z);
-    const meadow = ground(2.5, 160, 23.9), lane = ground(31, 120, 23.9);
+    // (moved from the old hamlet meadow, now wooded by the summer maze, to leg 4's open snow ascent — agreed with Archer coder)
+    const meadow = ground(-20, 712, 74), lane = ground(0, 668, 75);
     const spawn = (pos: Vec3, to: Vec3) => archerSpawn(HER, pos, yawToward(pos, to), { groupId: GROUP, watch: [{ ...to, y: to.y + 1.2 }] });
     /** Open dry ground a body can stand on, where nothing hides him. */
     const open = (p: Vec3) => {
