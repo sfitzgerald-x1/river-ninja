@@ -48,17 +48,20 @@ function king(level: Level, spawn: EnemySpawn, playerAt: Vec3) {
   };
   return { w, k, his, hold, put, push };
 }
-/** Pushed from `place` toward `d` for `s` seconds: his deepest single fall, from the last floor he stood on to the next. */
-function deepestFall(q: ReturnType<typeof king>, place: Vec3, d: Vec3, s: number): number {
+/** Pushed from `place` toward `d` until he no longer hangs by an edge (3 s at most): his deepest single fall, from the last floor he stood on to the next. A fall is
+ *  followed to its end, or until it is too deep: cut off after 0.8 s this was green even with no limit at all, he had not fallen far enough yet. */
+function deepestFall(q: ReturnType<typeof king>, place: Vec3, d: Vec3): number {
   q.put(place);
   let floor = place.y, deepest = 0;
-  for (let i = 0; i < s * 60; i++) {
+  for (let i = 0; i < 180; i++) {
     q.push(d);
-    if (!q.his.grounded) continue;
     deepest = Math.max(deepest, floor - q.k.pos.y);
+    if (deepest > LIMIT + 0.05) return deepest;
+    if (!q.his.grounded) continue;
     floor = q.k.pos.y;
+    if (!q.his.hangs(q.w.ctx())) break;
   }
-  return Math.max(deepest, q.his.grounded ? 0 : floor - q.k.pos.y);
+  return deepest;
 }
 
 describe('the Bandit King hanging by an edge', () => {
@@ -87,9 +90,10 @@ describe('the Bandit King hanging by an edge', () => {
       q.put(place);
       expect(q.his.hangs(q.w.ctx()), `he hangs ${x} m out`).toBe(true);
       for (const d of DIRS) {
-        expect(deepestFall(q, place, d, 1.5), `${x} m out, pushed toward ${d.x.toFixed(2)}, ${d.z.toFixed(2)}`).toBeLessThanOrEqual(LIMIT + 0.05);
+        expect(deepestFall(q, place, d), `${x} m out, pushed toward ${d.x.toFixed(2)}, ${d.z.toFixed(2)}`).toBeLessThanOrEqual(LIMIT + 0.05);
         q.put(place);
-        if (d.x > 0.3) expect(q.his.openPathOk(q.w.ctx(), d), `his way off it, toward ${d.x.toFixed(2)}, ${d.z.toFixed(2)}`).toBe(false);
+        // (openPathOk looks 1.2 m ahead: along the edge his footprint, 0.98 of KING_R to each side, may still rest on the ledge there)
+        if (x + 1.2 * d.x > KING_R * 0.98) expect(q.his.openPathOk(q.w.ctx(), d), `${x} m out, his way off it, toward ${d.x.toFixed(2)}, ${d.z.toFixed(2)}`).toBe(false);
       }
       expect(q.his.openPathOk(q.w.ctx(), at(-1, 0, 0)), `his way back onto it from ${x} m out`).toBe(true);
     }
@@ -110,7 +114,7 @@ describe('the Bandit King hanging by an edge', () => {
       places++;
       if (y - floor(0, 0, y + 0.4) > 3) high++;
       for (const d of DIRS) {
-        const fall = deepestFall(q, place, d, 0.8);
+        const fall = deepestFall(q, place, d);
         if (fall > LIMIT + 0.05) wrong.push(`(${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)}) toward ${d.x.toFixed(1)}, ${d.z.toFixed(1)}: ${fall.toFixed(2)} m`);
       }
     }
