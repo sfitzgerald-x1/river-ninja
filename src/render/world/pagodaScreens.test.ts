@@ -18,7 +18,8 @@ function assemble() {
   for(const x of [-9.4,7.3]) wood(shutter.tag,box3(x,92.19,842,x+2.1,92.39,858));
   for(const z of [842,856]) wood(shutter.tag,box3(-7.3,92.19,z,7.3,92.39,z+2));
   const before=structuredClone(solids),light={value:1},cues=new GardenCues(light);
-  const panels=cues.panels(solids,new Waymarks(true),new MeshBasicMaterial(),new Sight());
+  const material=new MeshBasicMaterial();
+  const panels=cues.panels(solids,new Waymarks(true),material,new Sight());
   expect(panels).toHaveLength(1);
   const mesh=panels[0];
   const blocked=(eye:Vector3,mark:Vector3)=>{
@@ -27,7 +28,7 @@ function assemble() {
   };
   const done=()=>{
     expect(solids).toEqual(before);
-    mesh.geometry.dispose();mesh.material.dispose();
+    mesh.geometry.dispose();material.dispose();
   };
   return {mesh,light,cues,blocked,done};
 }
