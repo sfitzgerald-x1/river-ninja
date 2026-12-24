@@ -574,6 +574,7 @@ function stepShrines(): void {
   // the step's one choice: a shrine reached and any boss's exit alike, the last of them on the route
   if (shrineTracker.last !== null && shrineTracker.last !== before) resumeFrom(shrineTracker.last);
   if (!cp) return;
+  sim.events.emit('checkpoint', { id: cp.id, pos: { ...cp.pos } });
   pointDue = true;
   const healed = healAtShrine(player, sim.events) > 0; // the first reach of each shrine in a run
   toast(`${cp.name ?? 'Shrine reached'}${healed ? ' · hearts restored' : ''}`);
