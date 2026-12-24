@@ -5,7 +5,7 @@
 //  b. the shape: the old width free between the railings, the rise, no high step, no gap, no hollow, no shared plane;
 //  c. the real player walks, sprints, jumps and double-jumps across, both ways, and stops nowhere;
 //  d. a blade follows him across, both ways, and does not stall;
-//  e. nobody is held along the railings, at a post, at an end, beside the bridge, or on top of a railing or post;
+//  e. nobody is held along the railings, at a post, at an end, beside the bridge, or on top of a railing or post (on an `openEdge` bridge he may stand there, and walks off freely);
 //  f. the level written to a file and read back has every piece, with its group and tag.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { BODY_SIZE, FIXED_DT, type Level, type Solid } from '../../core/contract';
@@ -163,9 +163,9 @@ export function testWoodBridge(spec: WoodBridgeSpec): void {
       expect(deck.at(-1)!.box.max.y).toBeCloseTo(top, 3);
       const rise = Math.max(...deck.map((s) => s.box.max.y)) - top;
       expect(Math.abs(rise - spec.rise)).toBeLessThanOrEqual(0.02);
-      // the railings and posts: outside the walked width, slide-off
+      // the railings and posts: outside the walked width; slide-off, or free to stand on where the spec says so
       const edge = [...rails, ...posts];
-      expect(edge.every((s) => s.slideTop === true)).toBe(true);
+      expect(edge.every((s) => (spec.openEdge ? !s.slideTop && s.climbable !== false : s.slideTop === true))).toBe(true);
       expect(deck.some((s) => s.slideTop)).toBe(false);
       for (const s of edge) if (vOf(s.box.max) > v0 + E && vOf(s.box.min) < v1 - E) bad.push(`#${s.id} (${s.tag}) stands in the walked width`);
       if (spec.rail) for (const side of [-1, 1]) {
@@ -329,7 +329,7 @@ export function testWoodBridge(spec: WoodBridgeSpec): void {
         if (n < 3) bad.push(`post ${s.id}: only ${n} tries: the row tests too little`);
       }
       for (const [end, dir] of [[u0, 1], [u1, -1]] as const) for (const v of span(v0 + R + 0.02, v1 - R - 0.02, 0.6)) for (const du of [-0.6, 0, 0.6]) attempt(`the end at ${end.toFixed(1)}, ${du} m`, end + du, v, yawTo(dir));
-      // (and let go over the middle of every railing piece and post: off it within 2 s, on his own. From lower where something hangs over it)
+      // (and let go over the middle of every railing piece and post: off it within 2 s, on his own, or free to walk off it where it is open. From lower where something hangs over it)
       for (const s of tagged(WOOD_BRIDGE_TAGS.rail, WOOD_BRIDGE_TAGS.post, WOOD_BRIDGE_TAGS.lamp)) {
         const above = (up: number): Vec3 => ({ x: (s.box.min.x + s.box.max.x) / 2, y: s.box.max.y + up, z: (s.box.min.z + s.box.max.z) / 2 });
         const q = [1.2, 0.6, 0.05].map(above).find((c) => free(ph, c));
@@ -339,7 +339,7 @@ export function testWoodBridge(spec: WoodBridgeSpec): void {
         for (let k = 0; k < 120; k++) w.step();
         const held = at(w.p.pos);
         const over = w.p.pos.x + R > s.box.min.x && w.p.pos.x - R < s.box.max.x && w.p.pos.z + R > s.box.min.z && w.p.pos.z - R < s.box.max.z;
-        if (over && Math.abs(w.p.pos.y - s.box.max.y) < 0.05) bad.push(`dropped on #${s.id} (${s.tag}): he rests on it`);
+        if (!spec.openEdge && over && Math.abs(w.p.pos.y - s.box.max.y) < 0.05) bad.push(`dropped on #${s.id} (${s.tag}): he rests on it`);
         else if (!w.walksAway()) bad.push(`dropped on #${s.id} (${s.tag}): held at ${held}`);
         else if (w.returns() > back) bad.push(`dropped on #${s.id} (${s.tag}): the game put him back`);
       }

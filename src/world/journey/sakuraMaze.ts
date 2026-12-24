@@ -137,8 +137,9 @@ export const SAKURA_MAZE = {
   },
   /** ground kept open whatever the wood does: room for the chase camera east of the berserker's court, the heavy's yard, both gates, the round rocks, the ford, its shrine and its three men. x, z, radius */
   open: [[47, -145.5, 7], [45.1, -173.7, 5.5], [29.5, -169.5, 7], [31, -145, 6], [62.4, -210, 5], [60.8, -156.2, 3.2], [62, -230, 2.6], [56.6, -225, 5.5]] as (readonly [number, number, number])[],
-  /** the Captain, from Sol's review of the lieutenant: nothing to stand on more than `up` over his camp within `reach` with a clear throw */
-  perch: { up: 1.6, reach: 26 },
+  /** the Captain, from Sol's review of the lieutenant: nothing to stand on more than `up` over his camp within `reach` with a clear throw. `open`: seed 1's
+   *  round boulder (its middle, x, z) is free all the same: he may climb and stand on it (the user: "everything should be easy to climb") */
+  perch: { up: 1.6, reach: 26, open: [58.622, -156.21] },
   under: { near: 0.55, far: 14, step: 1.5 },
   /** the chase camera hangs this far behind a player on the trail: no trunk within `clear` of its way */
   camera: { back: 5.6, clear: 1.25, ahead: 12, across: 1 },
@@ -716,10 +717,11 @@ export function finishSakuraMaze(level: Level): void {
   bare.pos = at(S.caches.half); bare.yaw = facing(S.caches.half);
   level.pickups = [...(level.pickups ?? []), ...Object.entries(S.caches).map(([k, q]) => ({ id: S.cacheIds[k], leg: 1 as const, pos: at(q), kind: 'pip' as const }))];
   // (no perch over the lieutenant's camp to throw from: a boulder that stands more than `up` over his men within `reach` keeps its place and its
-  // look, but its top sheds a body, as a trunk's does. The tall round rock the user knows is one)
+  // look, but its top sheds a body, as a trunk's does. The tall round rock the user knows is left open: `perch.open`)
   for (const q of level.solids) {
     if (q.tag !== 'rock' || q.slideTop) continue;
     const x = (q.box.min.x + q.box.max.x) / 2, z = (q.box.min.z + q.box.max.z) / 2;
+    if (Math.hypot(x - S.perch.open[0], z - S.perch.open[1]) < 0.1) continue;
     if (S.camps.lieutenant.men.some((m) => Math.hypot(m.at[0] - x, m.at[1] - z) < S.perch.reach && q.box.max.y - phys.terrainHeight(m.at[0], m.at[1]) > S.perch.up)) Object.assign(q, { slideTop: true, climbable: false });
   }
   if (lantern) lantern.pos = at([S.shrines.fort[0] + 0.6, S.shrines.fort[1] - 1.9]);

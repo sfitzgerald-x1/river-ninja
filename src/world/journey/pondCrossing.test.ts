@@ -304,7 +304,7 @@ for (const seed of SEEDS)
             for (let k = 0; k < 60; k++) w.step(keys('sprint', yaw, k * FIXED_DT));
             judge(`into parapet z=${z} side=${side}`, back);
           }
-          // dropped from 3 m above parapet/post (slideTop sheds him cleanly)
+          // dropped from 3 m above parapet/post (he may stay on it, and walks off it freely)
           const px = x0 + side * (hw + POND_CROSSING.parapet.thick / 2);
           if (w.put({ x: px, y: pondDeckY(z) + 3.5, z }, 0)) {
             drops++;

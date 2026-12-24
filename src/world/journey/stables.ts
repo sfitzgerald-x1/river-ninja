@@ -63,8 +63,7 @@ export const STABLES = {
   ] as [string, number, number, number, number, number][],
   /** COVER beside the trail south of the rock face, as if left on the way here (the forest owner: an enemy on the open ground
    *  must be approachable from behind, through cover; the trail coder's spots, map v9): a crouching player close behind one is
-   *  hidden from the enemy it is named for. [tag, x0, z0, x1, z1, height, round]. `slideTop` (contract #470, ≤ 1.5 m across): no
-   *  place to stand and no hold, so none shortens the climb up the rock face */
+   *  hidden from the enemy it is named for. [tag, x0, z0, x1, z1, height, round]. He may climb and stand on them, as on the yard's carts */
   cover: [
     ['stable-cart', -5.55, 671.1, -4.05, 674.1, 1.3, false], // blue 3, (8, 669.9)
   ] as [string, number, number, number, number, number, boolean][],
@@ -196,18 +195,12 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
   for (const [tag, x0, z0, x1, z1, h] of S.props) low(tag, x0, z0, x1, z1, h);
   for (const [tag, x0, z0, x1, z1, h, round] of S.cover) {
     low(tag, x0, z0, x1, z1, h);
-    const s = P.out.solids[P.out.solids.length - 1];
-    s.slideTop = true;
-    if (round) s.shape = 'cylinder';
+    if (round) P.out.solids[P.out.solids.length - 1].shape = 'cylinder';
   }
   const barn = houseAt('farmhouse', barnAt);
-  // NO ROOF OF THE YARD IS A PLACE TO STAND, with or without the gatekeepers (the captain, the lead): barn, long stable and shed slide him off,
-  // course by course, down to the ground (allowed wider than the fence by name: src/world/slideTop.ts). From the barn's ridge the rock's
-  // crest would stand only 8.7 m over him, and the lead asks for 9.5 (gatekeepers.test.ts)
-  if (!STABLES_ARCHER.on) {
-    for (const s of [...barn, ...houseAt('teahouse', S.kept.teahouse.at)]) if (s.tag === 'village-roof') (s.slideTop = true), replaced.push({ kind: 'solid', id: s.id, by: BY });
-    for (const s of P.out.solids) if (s.tag === 'village-roof') s.slideTop = true;
-  }
+  // THE YARD'S ROOFS ARE OPEN: he may climb and stand on barn, long stable and shed (the user: "everything should be easy to climb").
+  // From the barn's ridge the rock's crest stands about 8.7 m over him; that no wall top and no crest comes within Phase of a roof is held by
+  // gatekeepers.test.ts
   const ridge = barn.filter((s) => s.tag === 'village-roof').reduce((m, s) => (s.box.max.y > m.box.max.y ? s : m)).box;
   const c = mid(ridge);
   if (STABLES_ARCHER.on) P.solid(box3(c.x - S.lookout.hx, ridge.max.y, c.z - S.lookout.hz, c.x + S.lookout.hx, ridge.max.y + S.lookout.thick, c.z + S.lookout.hz), 'wood', { tag: 'stable-lookout' });

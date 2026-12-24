@@ -80,13 +80,13 @@ for (const seed of [1, 2, 3])
       expect(dark).toEqual([]);
     });
 
-    it('the finished level has all of them or none: the four in their court, the shut gate, the ink cache; the roofs shed him either way', () => {
+    it('the finished level has all of them or none: the four in their court, the shut gate, the ink cache; the roofs are open either way', () => {
       const ids = posts.map(([, p]) => p.id).sort((p, q) => p - q);
       const got = (l: Level) => ({
         four: l.spawns.enemies.filter((e) => ids.includes(e.id) || e.groupId === G.group).map((e) => e.id).sort((p, q) => p - q),
         gate: (l.barredGates ?? []).filter((q) => q.id === G.gate.id).length,
         cache: (l.pickups ?? []).filter((q) => q.id === YARD_CACHE_ID).length,
-        roofs: l.solids.filter((q) => q.tag === 'village-roof' && q.leg === 4 && q.slideTop).length,
+        roofs: l.solids.filter((q) => q.tag === 'village-roof' && q.leg === 4 && inYard(q) && !q.slideTop && q.climbable !== false).length,
       });
       expect(got(L)).toEqual({ four: ids, gate: 1, cache: 1, roofs: 15 });
       expect(got(off), 'switched off: an empty yard, and no heart lying in it').toEqual({ four: [], gate: 0, cache: 0, roofs: 15 });
@@ -281,9 +281,10 @@ for (const seed of [1, 2, 3])
       expect(Math.min(wall, rock)).toBeGreaterThan(0.8);
     }, T);
 
-    it.each(['on', 'off'])("the crest stands 9.5 m over every place he can stand in the stables, the four %s (the lead's reach rules)", (four) => {
+    it.each(['on', 'off'])("the crest stands 9.5 m over every place he can stand in the stables but the roofs, the four %s (the lead's reach rules)", (four) => {
       const L = levelOf(four);
-      const tops = L.solids.filter((s) => s.leg === 4 && !s.slideTop && inYard(s) && (/^stable/.test(s.tag ?? '') || s.tag === 'village-roof'));
+      // (the roofs were opened to him, and the barn's ridge comes nearer than 9.5 m: they are held to Phase's own reach by the row above)
+      const tops = L.solids.filter((s) => s.leg === 4 && !s.slideTop && inYard(s) && /^stable/.test(s.tag ?? ''));
       expect(tops.length).toBeGreaterThan(15);
       const best = tops.reduce((m, s) => (s.box.max.y > m.box.max.y ? s : m));
       console.log(`KEEPERS seed ${seed}, the four ${four}: the highest standing place is ${best.tag} #${best.id} at y ${best.box.max.y.toFixed(2)}`);
@@ -308,12 +309,12 @@ for (const seed of [1, 2, 3])
       expect(low.y - best.box.max.y).toBeGreaterThanOrEqual(9.5);
     });
 
-    it('no roof of the yard holds him: put down anywhere on one he is on the ground within 4 s', () => {
+    it('every roof of the yard holds him: put down anywhere on one he stands there 2 s later', () => {
       expect(slideTopProblems(L)).toEqual([]);
       const sim = new Sim({ ...L, spawns: { ...L.spawns, enemies: [] } });
       const p = createPlayer({ spawn: { x: 0, y: 100, z: 690 }, yaw: 0 });
       sim.add(p);
-      const held: string[] = [];
+      const lost: string[] = [];
       let n = 0;
       for (const body of L.solids.filter((s) => /^stable-(barn|long|shed)$/.test(s.tag ?? ''))) {
         const roofs = L.solids.filter((s) => s.tag === 'village-roof' && s.group === body.group && s.leg === body.leg);
@@ -324,13 +325,12 @@ for (const seed of [1, 2, 3])
           if (g.solid?.tag !== 'village-roof') continue;
           n++;
           p.respawn({ x, y: g.y + 1, z }, sim.context(emptyInput(), FIXED_DT));
-          let t = 0;
-          for (; t < 4; t += FIXED_DT) { sim.step(emptyInput(), FIXED_DT); if (p.motor.grounded && p.pos.y < body.box.max.y - 1) break; }
-          if (t >= 4) held.push(`${body.tag} (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
+          for (let t = 0; t < 2; t += FIXED_DT) sim.step(emptyInput(), FIXED_DT);
+          if (!p.motor.grounded || p.pos.y < g.y - 0.1) lost.push(`${body.tag} (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)})`);
         }
       }
-      console.log(`KEEPERS seed ${seed}: ${n} places on three roofs, held on ${held.length}: ${held.slice(0, 8).join(' ')}`);
+      console.log(`KEEPERS seed ${seed}: ${n} places on three roofs, not held on ${lost.length}: ${lost.slice(0, 8).join(' ')}`);
       expect(n).toBeGreaterThan(100);
-      expect(held).toEqual([]);
+      expect(lost).toEqual([]);
     }, T);
   });

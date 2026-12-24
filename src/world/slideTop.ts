@@ -119,24 +119,10 @@ export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, le
     is: (s) => s.tag === 'trunk' && s.shape === 'cylinder' && [s.box.min.x + 54.35, s.box.max.x + 51.65, s.box.min.z + 135.35, s.box.max.z + 132.65, s.box.max.y - 12].every((d) => Math.abs(d) < 1e-3),
   },
   {
-    name: "the round boulder by the bandit lieutenant's camp, seed 1",
-    why: "main's own stone, 1.71 m across; the sakura maze makes its top shed him, so that nobody throws at the camp from up there; a round top that size still sheds him from everywhere (World Construction, b9f21c1d). Bound to this one stone: another in such a place is reported, and looked at first",
-    is: (s) => {
-      const { min, max } = s.box, near = (v: number, at: number, by: number) => Math.abs(v - at) <= by;
-      return s.tag === 'rock' && s.shape === 'cylinder' && s.slideTop === true && s.climbable === false
-        && near((min.x + max.x) / 2, 58.622, 0.05) && near((min.z + max.z) / 2, -156.21, 0.05) && near(max.x - min.x, 1.706, 0.01) && near(max.z - min.z, 1.707, 0.01);
-    },
-  },
-  {
     name: "the walled village's three houses by the stone bridge: their tiled roofs",
     why: 'a sloping roof in five steps: from any place he can come down on a course it is at most 0.83 m to its own edge (summerHouses.test.ts)',
     is: (s) => s.tag === 'village-roof' && s.leg === 2 && s.group !== undefined && s.group >= 592 && s.group <= 594,
   },
-  ...([['stable-barn', 'hay barn'], ['stable-long', 'long stable'], ['stable-shed', "smith's shed"]] as const).map(([tag, what]) => ({
-    name: `the stables' ${what}: its roof's courses (journey/stables.ts)`,
-    why: 'a stepped roof with no flat of its own: a course shows a tread of under 1 m at the sides and 0.28 m at the ends, its ridge is under 1.2 m wide',
-    is: (s: Solid, level: Level) => s.tag === 'village-roof' && s.group !== undefined && level.solids.some((q) => q.tag === tag && q.group === s.group && q.leg === s.leg),
-  })),
   { name: "a heart's well: its body", why: 'closed from the ground to its roof: there is no floor in it or on it', is: wellPiece(HEART_WELL.tag, HEART_WELL.body.r, HEART_WELL.body.top + HEART_WELL.body.under) },
   { name: "a heart's well: its roof", why: 'a pitched roof, drawn inside a round solid', is: wellPiece(HEART_WELL.roofTag, HEART_WELL.roof.r, HEART_WELL.roof.y1 - HEART_WELL.roof.y0) },
 ];

@@ -116,7 +116,7 @@ export function plantHidden(P: Parts, g: HiddenGround): void {
   for (const [x, z] of H.gate) cherry(x, z, 1.22, true);
   H.fence.forEach(([x, z, scale, slim = false], k) => cherry(x, z, scale, slim, g.seed * 31 + 71 + k));
   for (const [x, z, r] of H.stones.at) {
-    Object.assign(P.solid(box3(x - r, h(x, z) - 0.6, z - r, x + r, h(x, z) + H.stones.high, z + r), 'rock', { tag: 'rock', shape: 'cylinder' }), { climbable: false, slideTop: true });
+    P.solid(box3(x - r, h(x, z) - 0.6, z - r, x + r, h(x, z) + H.stones.high, z + r), 'rock', { tag: 'rock', shape: 'cylinder' });
     stand.push([x, z, r]);
   }
   /** room for a trunk: on gentle ground at the valley's floor, and no gap beside it that would hold a body (a metre and more, or none) */
@@ -165,7 +165,7 @@ export function plantHidden(P: Parts, g: HiddenGround): void {
   P.out.paths.push({ id: 'sakura-hidden-out', width: 0, surface: 'earth', points: H.out.map(([x, z]) => ({ x, y: h(x, z), z })) });
   P.out.paths.push({ id: 'sakura-hidden', width: H.width, surface: 'earth', points: way.map(([x, z]) => ({ x, y: h(x, z), z })) });
   const [fx, fz] = H.find.at, f = H.find.side / 2, under = P.range(fx - f, fz - f, fx + f, fz + f);
-  Object.assign(P.solid(box3(fx - f, under.min - 0.6, fz - f, fx + f, under.max + H.find.high, fz + f), 'rock', { tag: 'find-stone', group: H.white.group }), { climbable: false, slideTop: true });
+  P.solid(box3(fx - f, under.min - 0.6, fz - f, fx + f, under.max + H.find.high, fz + f), 'rock', { tag: 'find-stone', group: H.white.group });
   const [wx, wz] = H.white.at, [tx, tz] = H.trigger.at;
   P.out.squads.push({
     key: 'SM-hidden',
