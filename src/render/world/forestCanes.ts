@@ -144,7 +144,7 @@ void main(){
     col=mix(col,vec3(.61,.76,.84),(.22+.46*step(.1,ink.x))*step(.96,node));
     col*=.6+.4*smoothstep(.0,.26,1.-abs(ink.x));
   #endif
-  gl_FragColor=vec4(mix(col,vec3(.849,.886,.902),tint.w),.84-.73*tint.w);
+  gl_FragColor=vec4(mix(col,vec3(.849,.886,.902),tint.w),(.84-.73*tint.w)*sightNib);
   #include <colorspace_fragment>
 }`;
 

@@ -32,7 +32,7 @@ async function probe() {
   renderer.setRenderTarget(target);
   fade.bindTree(wash);
   const rows=[];
-  for(const [label,x,z] of [['between',.05,3],['beside',2,.5],['behind',0,-.5],['lens',0,5],['guard',0,4]]) {
+  for(const [label,x,z] of [['between',.05,3],['beside',2.7,.5],['behind',0,-.5],['lens',0,5],['guard',0,4]]) {
     const stem=new Stem({id:1,tag:'trunk',material:'bamboo',shape:'cylinder',
       box:{min:{x:x-.1,y:-.6,z:z-.1},max:{x:x+.1,y:6,z:z+.1}}});
     const batch=new StemBatches([stem],wash,new T.Vector3(0,1,0));
@@ -69,7 +69,8 @@ async function probe() {
     }
   }
   // One placement, not one fade: the two ends of a leaning giant bracket
-  // the player. Its crown is overhead and only its trunk can block the view.
+  // the player. Its off-centre trunk reaches into the original round
+  // fringe. Moving it outside that circle must leave every pixel intact.
   const giant=new T.Group();
   const ink=new T.MeshLambertMaterial(); fade.bindTree(ink);
   const trunk=new T.Mesh(new T.CylinderGeometry(.3,.45,8,16),ink);
@@ -85,8 +86,9 @@ async function probe() {
     const buf=new Uint8Array(128*128*4);renderer.readRenderTargetPixels(target,0,0,128,128,buf);
     return new Uint32Array(buf.buffer);
   }
-  for(const [label,x,z] of [['leaning',0,0],['behind',-1.45,-2.5],['beside',-.1,-1.5],['between',-1.45,0]]) {
+  for(const [label,x,z] of [['leaning',0,0],['behind',-1.45,-2.5],['near',-.1,-1.5],['between',-1.45,0],['beside',2.5,-1.5]]) {
     giant.position.set(x,0,z);
+    camera.lookAt(label==='beside'?3:0,1,0);
     const off=giantPixels(false),on=giantPixels(true);
     rows.push({label,name:'giant',covered:off.filter(p=>p!==0xffffffff).length,changed:on.filter((p,i)=>p!==off[i]).length});
   }
@@ -95,22 +97,63 @@ async function probe() {
   // the player's depth, even when the camera is pulled into a wall.
   const twig=new T.Mesh(new T.PlaneGeometry(.18,.18),new T.MeshLambertMaterial());
   fade.bindTree(twig.material);scene.add(twig);
+  const count=(depth,y=1)=>{
+    fade.chest.value.set(0,y,6-depth,1.7);
+    renderer.render(scene,camera);
+    const pixels=new Uint8Array(128*128*4);
+    renderer.readRenderTargetPixels(target,0,0,128,128,pixels);
+    return new Uint32Array(pixels.buffer).filter(p=>p!==0xffffffff).length;
+  };
   const lensCuts=[];
   for(const d of [1.6,2.2,2.5,2.8,3.1]) {
-    twig.position.set(.42*d,1,6-d*.9075);camera.lookAt(twig.position);
-    const count=depth=>{
-      fade.chest.value.set(0,1,6-depth,1.7);
-      renderer.render(scene,camera);
-      const pixels=new Uint8Array(128*128*4);
-      renderer.readRenderTargetPixels(target,0,0,128,128,pixels);
-      return new Uint32Array(pixels.buffer).filter(p=>p!==0xffffffff).length;
-    };
+    twig.position.set(.55*d,1,6-d*Math.sqrt(1-.55**2));camera.lookAt(twig.position);
     const opaque=count(1),near=count(6);
     if(!opaque || count(6-twig.position.z)!==opaque) throw Error('Lens reached player depth');
     lensCuts.push(1-near/opaque);
   }
   if(lensCuts[0]!==1 || lensCuts.at(-1)!==0 || lensCuts.some((n,i)=>i && n>=lensCuts[i-1]))
     throw Error('Lens feather: '+lensCuts);
+  // Outside the lens band, check both axes of the pre-802 circle and
+  // its half-strength midpoint. Place a small patch on each test ray.
+  const disk=[];
+  for(const fringe of [1,0]) for(const axis of ['x','y']) {
+    fade.fringe.value=fringe;
+    const cuts=[];
+    for(const radius of (fringe ? [1.4,1.975,2.55] : [.9,1.465,2.05])) {
+      twig.position.set(0,1,6-4.5*Math.sqrt(1-(radius/6)**2));
+      twig.position[axis]+=4.5*radius/6;
+      camera.lookAt(twig.position);
+      const solid=count(0);
+      if(!solid) throw Error('Missing radial sample');
+      cuts.push(1-count(6)/solid);
+    }
+    if(cuts[0]!==1 || Math.abs(cuts[1]-.5)>.1 || cuts[2]!==0) throw Error('Round feather: '+cuts);
+    disk.push(cuts);
+  }
+  // Through the fence, only rays aimed at the hidden disk keep the
+  // shorter lens clearance. The ordinary near opening still works.
+  twig.material.defines.INK_SAKURA=1;
+  twig.material.needsUpdate=true;
+  twig.position.set(0,1,4.5);camera.lookAt(twig.position);
+  fade.cherryScreen.value.set(0,-10,4,1);
+  const screen=count(0);
+  if(!screen || count(2)!==screen) throw Error('Maze lens exposed the clearing');
+  fade.cherryScreen.value.x=10;
+  if(count(2)!==0) throw Error('Maze lens closed away from the clearing');
+  fade.cherryScreen.value.w=0;
+  // Pitch down 45° with the chest 1.92 m away. Both low boughs are in
+  // front in XZ and outside the body opening. Only the lower one is behind
+  // in camera depth. Sample the feather between them, too.
+  camera.fov=65;camera.updateProjectionMatrix();camera.lookAt(0,-.36,4.64);
+  const tiltCuts=[-.4,-.625,-1].map(y=>{
+    twig.position.set(.68,y,5);
+    const solid=count(0);
+    if(!solid) throw Error('Missing tilted bough');
+    return 1-count(1.36,-.36)/solid;
+  });
+  if(tiltCuts[0]!==1 || !(tiltCuts[1]>0 && tiltCuts[1]<1) || tiltCuts[2]!==0)
+    throw Error('Tilted lens feather: '+tiltCuts);
+  camera.fov=40;camera.updateProjectionMatrix();
   scene.remove(twig);twig.material.dispose();twig.geometry.dispose();
   const { PhantomActor }=await import('/src/mechanics/phantom/phantom.ts');
   const { InkCharacterRenderer }=await import('/src/render/characters/index.ts');
@@ -195,7 +238,7 @@ async function probe() {
     scene.remove(mesh);
   }
   chars.dispose();
-  return {rows,hunters,lensCuts};
+  return {rows,hunters,lensCuts,tiltCuts,disk};
 }
 
 const server=await createServer({
@@ -213,7 +256,9 @@ try {
   page.on('pageerror',error=>errors.push(error));
   page.on('console',m=>{if(m.type()==='error') errors.push(m.text());});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/src/render/world/foliageFade.ts`);
-  const {rows,hunters,lensCuts}=await page.evaluate(probe);
+  const {rows,hunters,lensCuts,tiltCuts,disk}=await page.evaluate(probe);
+  console.log('Radial removal (horizontal / vertical, then guarded horizontal / vertical):',disk);
+  console.log('Tilted lens removal (near / feather / deeper):',tiltCuts);
   console.log('Off-axis lens removal at 1.6/2.2/2.5/2.8/3.1 m:',lensCuts);
   assert.deepEqual(errors,[]);
   console.table(hunters);
@@ -226,7 +271,7 @@ try {
   for(const {label,name,covered,changed,struck} of rows) {
     assert(covered>0,`${label} ${name} was missing`);
     assert.equal(struck??0,0,`${label} ${name} opened for an attack`);
-    if(['between','lens','guard'].includes(label) && name!=='canes-shadow') assert(changed>0,`${label} ${name} stayed opaque`);
+    if(['between','lens','guard','leaning','near'].includes(label) && name!=='canes-shadow') assert(changed>0,`${label} ${name} stayed opaque`);
     else assert.equal(changed,0,`${label} ${name} changed`);
   }
 } finally {
