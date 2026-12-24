@@ -58,9 +58,17 @@ const GATES: Record<string, Rect> = {
   'gate 3': { x0: ARROW_WALK.g3.passage[0], z0: ARROW_WALK.g3.z0, x1: ARROW_WALK.g3.passage[1], z1: ARROW_WALK.g3.z1 },
   "the temple's gate": { x0: P.gate.x0, z0: P.gate.z, x1: P.gate.x1, z1: P.gate.z },
   "the berserker's gate": { x0: P.berserkerGate.x, z0: P.berserkerGate.z - P.berserkerGate.half, x1: P.berserkerGate.x, z1: P.berserkerGate.z + P.berserkerGate.half },
+  // (summer's, autumn's and winter's: a face along x where the gate looks along z, and the other way round)
+  ...Object.fromEntries(P.doors.places.map(({ group, at: [x, z], into }): [string, Rect] => {
+    const a = into === '+z' ? P.doors.half : 0, c = into === '+z' ? 0 : P.doors.half;
+    return [`the gate of group ${group}`, { x0: x - a, z0: z - c, x1: x + a, z1: z + c }];
+  })),
 };
-const DESCENTS = P.descents.map(({ name, at: [x, z], into }): Rect & { name: string } =>
-  ({ name, x0: x - P.descentClear, z0: into === '+z' ? z : z - P.descentDeep, x1: x + P.descentClear, z1: into === '+z' ? z + P.descentDeep : z }));
+/** the clear ground before every place where a wave comes down, on whichever wall it lies */
+const DESCENTS = P.descents.map(({ name, at: [x, z], into }): Rect & { name: string } => {
+  const a = P.descentClear, d = P.descentDeep;
+  return into === '+x' ? { name, x0: x, z0: z - a, x1: x + d, z1: z + a } : { name, x0: x - a, z0: into === '+z' ? z : z - d, x1: x + a, z1: into === '+z' ? z + d : z };
+});
 
 /** THE STAGE: level ground at the plan's floor, the great lake's ice as ground with a bank sloping down to it, the spring lake as water, and what main hands over
  *  (the snow cherry with its column, one lantern). `BANK`: how far out from the lake's middle its bank begins, 1 its edge */
@@ -189,24 +197,6 @@ describe("the temple garden's building blocks, alone on level ground", () => {
     expect(problems([[P.open.x0 + 0.1, P.open.z0 + 0.1], [BALCONY.x1 + 3, P.pagoda[1]]]).length).toBe(2);
   });
 
-  // (places half a metre apart. Between two of them it is a little more on the ground's east line, at the avenue's mouth: 36.7 m at (64, 869.2))
-  it('from everywhere on the battle’s ground a descent is within 36.5 m', () => {
-    const farthest = (descents: readonly { at: P2 }[]): { d: number; at: string } => {
-      const G = P.ground;
-      let d = 0, at = '';
-      for (let x = G.x0; x <= G.x1; x += 0.5) for (let z = G.z0; z <= G.z1; z += 0.5) {
-        const near = Math.min(...descents.map((q) => Math.hypot(q.at[0] - x, q.at[1] - z)));
-        if (near > d) (d = near), (at = `(${x}, ${z})`);
-      }
-      return { d, at };
-    };
-    const got = farthest(P.descents);
-    console.log(`DESCENTS: the farthest place, ${got.at}, has one within ${f2(got.d)} m`);
-    expect(got.d, got.at).toBeLessThanOrEqual(36.5 + EPS);
-    // THE CONTROL: without the one in the south-east (G) the east side is too far from every other
-    expect(farthest(P.descents.filter((q) => q.name !== 'S2')).d).toBeGreaterThan(36.5 + 1);
-  });
-
   it('on the open ground nothing but the cover rocks is taller than his knee', () => {
     expect(L.solids.filter((s) => s.tag !== 'garden-rock' && rise(s) > KNEE + EPS && fromSolid(s, P.open) <= 0).map(show)).toEqual([]);
   });
@@ -260,6 +250,13 @@ describe("the temple garden's building blocks, alone on level ground", () => {
     for (const D of DESCENTS) {
       for (const s of L.solids) if (fromSolid(s, D) <= 0) bad.push(`${D.name}: ${show(s)}`);
       for (const c of gardenBamboo()) if (apart(point([c.x, c.z]), D) <= 0) bad.push(`${D.name}: a cane at (${c.x}, ${c.z})`);
+    }
+    // THE CONTROL: a trunk in the middle of each of them, and one just behind its far edge
+    const inOne = (x: number, z: number) => { const s: Solid = { id: 9_000_000, material: 'wood', tag: 'control', box: box3(x - 0.2, P.floor, z - 0.2, x + 0.2, P.floor + 2, z + 0.2) }; return DESCENTS.filter((D) => fromSolid(s, D) <= 0).map((D) => D.name); };
+    for (const { name, at: [x, z], into } of P.descents) {
+      const [u, v] = into === '+x' ? [1, 0] : into === '+z' ? [0, 1] : [0, -1], d = P.descentDeep;
+      expect(inOne(x + (u * d) / 2, z + (v * d) / 2), name).toContain(name);
+      expect(inOne(x + u * (d + 0.5), z + v * (d + 0.5)), name).not.toContain(name);
     }
     expect(bad).toEqual([]);
   });

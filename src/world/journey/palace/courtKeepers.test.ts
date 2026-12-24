@@ -1,11 +1,9 @@
-// THE KEEPERS OF THE TEMPLE's GARDEN, THEIR GROUND AND THEIR GATE (`courtKeepers.ts`), seed 1, the garden, its ground and the hall before the lane on for this file's
-// one build. Every post has its floor and lies on the one ground, and from each somebody gets to the open ground's middle on foot; from the terrace he sees the ronin
-// and the sorceress, and nothing of the berserker; the ground is every floor of the plan's `ground`, the avenue and the berserker's house but the terrace he comes in
-// over; the real player reaches each keeper on foot from the shrine up there in 40 s, and the grille opens when all three have fallen, in any order, and not before.
-// THE BERSERKER IS SHUT IN until his act, which is not built yet: here his leaves are taken out by hand before the player goes for him (`Stage.openYard`).
+// THE FORMER KEEPERS OF THE TEMPLE's GARDEN (`courtKeepers.ts`), seed 1, the garden, its ground and the hall before the lane on for this file's one build. THE GAME
+// STILL READS THIS LIST, so its posts have to have a floor, its numbers have to be nobody else's, and nobody may wait unseen in the pagoda; what the first look shows,
+// the sorceress's duelling ground, her doorstep and the lines down the pagoda's stair hold for the new battle too. WHAT ONLY THE OLD ORDER OF THE FIGHT NEEDS IS
+// SKIPPED (three keepers at once on one ground, the ways to them, the gate that waits for their fall): the four groups that fight now are `gardenGroups.ts`, and
+// `gardenGroups.test.ts` asks for theirs. THE BERSERKER IS SHUT IN: where somebody goes for him his leaves are taken out by hand (`Stage.openYard`).
 // Heights are written as the palace is built; `UP` (`palaceLift`) carries them to the finished level.
-// WRITTEN FOR THE JOINED GARDEN: it needs World Terrain's lakes and yard, the terrace, the bridge, the berserker's gate with its walk, and the pagoda with its
-// door, stair and balcony at the plan's place. Without them the tests that say so in brackets are red.
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Actor, Level, Solid } from '../../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../../core/contract';
@@ -187,7 +185,8 @@ describe("the keepers of the temple's garden (seed 1)", () => {
     });
   });
 
-  describe("every one of the eight gets from his post to the open ground's middle on foot, through the trees (needs the trees, the yard with its stair, and the pagoda)", () => {
+  // SKIPPED, THE OLD ORDER OF THE FIGHT: the eight are no longer posted to come together from where they stand. The new groups' ways are in `gardenGroups.test.ts`
+  describe.skip("every one of the eight gets from his post to the open ground's middle on foot, through the trees (needs the trees, the yard with its stair, and the pagoda)", () => {
     const O = P.open, MIDDLE: P2 = [(O.x0 + O.x1) / 2, (O.z0 + O.z1) / 2];
     /** the level in the act in which they come: the leaves of the berserker's gate are open */
     let open: Level, flood: Flood;
@@ -215,16 +214,15 @@ describe("the keepers of the temple's garden (seed 1)", () => {
     }, T);
   });
 
-  describe("the first look, from the plan's `view` with the camera 2.5 m over the terrace: nothing stands before what he is to see", () => {
-    const G = P.berserkerGate, Q = P.shallow, V = P.bridge, C = pagodaAt().balcony;
+  describe("the first look, from the plan's `view` with the camera 2.5 m over the landing: nothing stands before what he is to see", () => {
+    const Q = P.shallow, V = P.bridge, C = pagodaAt().balcony, M = P.seal;
     /** each a hand's width before its face, so that the thing itself does not count; the bridge's middle: somebody's chest on its crown, for the rail hides the planks */
     const TO: Readonly<Record<string, readonly Vec3[]>> = {
       'the gate': [0.1, 2, 4].map((y) => ({ x: (P.gate.x0 + P.gate.x1) / 2, y: F + y, z: P.gate.z - 0.1 })),
       "the bridge's middle": [{ x: (V.x0 + V.x1) / 2, y: F + V.crown + 1.02, z: (V.z0 + V.z1) / 2 }],
       "the balcony's north-east corner": [{ x: C.x1, y: BALCONY + PAGODA.rail.hand[1] + 0.02, z: C.z1 }],
-      // (its middle and its head: a cover rock stands before its foot)
-      "the berserker's gate": [(F + G.head) / 2, G.head - 0.05].map((y) => ({ x: G.x - 0.05, y, z: G.z })),
-      "the spring lake": [{ x: Q.x - 0.4 * Q.rx, y: Q.surface + 0.01, z: Q.z - 0.55 * Q.rz }],
+      // (the stone he has to walk to: its middle and the point of its ring farthest from him)
+      'the seal': [0, M.r].map((d) => ({ x: M.at[0], y: F + M.up + 0.05, z: M.at[1] + d })),
     };
     const eye = (): Vec3 => ({ x: P.terrace.view[0], y: TOP + UP + 2.5, z: P.terrace.view[1] });
     const hidden = (w: PhysicsWorld, points: readonly Vec3[]) => points.flatMap((q) => {
@@ -240,10 +238,21 @@ describe("the keepers of the temple's garden (seed 1)", () => {
       const w = new PhysicsWorld({ ...L, solids: [...L.solids, ...trunks] });
       for (const [what, points] of Object.entries(TO)) expect(hidden(w, points).length, what).toBe(points.length);
     });
+    // (it lies behind the raised path now, whose piers cross it: he is to see that there is water, not every part of it)
+    it('some of the spring lake, a quarter of it at least', () => {
+      const water = grid(box3(Q.x - Q.rx, F, Q.z - Q.rz, Q.x + Q.rx, F, Q.z + Q.rz), 0.5).filter(([x, z]) => ((x - Q.x) / Q.rx) ** 2 + ((z - Q.z) / Q.rz) ** 2 < 0.9).map(([x, z]): Vec3 => ({ x, y: Q.surface + 0.01, z }));
+      const share = (w: PhysicsWorld) => 1 - hidden(w, water).length / water.length;
+      console.log(`FIRST LOOK: ${(100 * share(ph)).toFixed(0)} % of the spring lake`);
+      expect(share(ph)).toBeGreaterThan(0.25);
+      // THE CONTROL: a wall as long as the lake before it hides it whole
+      const wall: Solid = { id: 990_150, box: box3(Q.x - 2 * Q.rx, F + UP, Q.z - Q.rz - 1.2, Q.x + 2 * Q.rx, F + UP + 6, Q.z - Q.rz - 1), material: 'stone', tag: 'control' };
+      expect(share(new PhysicsWorld({ ...L, solids: [...L.solids, wall] }))).toBe(0);
+    });
   });
 
+  // SKIPPED, THE OLD ORDER OF THE FIGHT: nobody stands on the ice or on the balcony any more when he comes in; each keeper comes with his group (`gardenGroups.test.ts`).
   // (chest and head: the bridge's and the balcony's railings may hide their feet)
-  it('the first look: from the terrace he sees the ronin and the sorceress, and nothing of the berserker behind his leaves (needs the terrace, the pagoda, the bridge and the yard)', () => {
+  it.skip('the first look: from the terrace he sees the ronin and the sorceress, and nothing of the berserker behind his leaves (needs the terrace, the pagoda, the bridge and the yard)', () => {
     const [a, b, c] = P.path, V = P.terrace.view, spots: P2[] = [V];
     for (const [p, q] of [[a, b], [b, c]]) for (let i = 0, n = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1])); i <= n; i++) spots.push([p[0] + ((q[0] - p[0]) * i) / n, p[1] + ((q[1] - p[1]) * i) / n]);
     const eyes = spots.map(([x, z]): Vec3 => ({ x, y: ph.groundHeight(x, z, TOP + UP + 0.5).y + 1.6, z }));
@@ -256,7 +265,9 @@ describe("the keepers of the temple's garden (seed 1)", () => {
     expect(seen(BERSERKER, [0.3, 1.2, BODY.height], false), 'the berserker, shut in').toBeUndefined();
   });
 
-  describe('the one ground (needs the lakes, the terrace, the bridge, the pagoda, the yard and the walk over its gate)', () => {
+  // SKIPPED, THE OLD ORDER OF THE FIGHT: one ground for all, with the avenue and the berserker's house, which are gone. Each group has its own now: `gardenGroups.test.ts`
+  // holds them to it, and `gardenBattle.test.ts` holds the entrance shrine's peace
+  describe.skip('the one ground (needs the lakes, the terrace, the bridge, the pagoda, the yard and the walk over its gate)', () => {
     const B = P.ground, A = P.avenue, { up: STEPS_UP, floor: DECK, down: STEPS_DOWN } = P.terrace, Y = P.berserkerGate.yard, W = P.berserkerGate.walk, G3 = ARROW_WALK.g3;
     /** the berserker's house, from his gate's face to the yard's back wall: the walk's archers and he himself are posted in it */
     const HOUSE: Rect = { x0: A.x1, z0: Y.z0, x1: Y.x1, z1: Y.z1 };
@@ -324,9 +335,13 @@ describe("the keepers of the temple's garden (seed 1)", () => {
     it('the shrine he rests at lies outside it', () => expect(onGround(SX, SZ)).toBe(false));
   });
 
-  it('the sorceress’s duelling ground lies on it, 15 m from the entrance shrine, level, dry, and free but for what the plan puts there (needs the lakes)', () => {
-    const D = SORCERESS_DUEL, bad: string[] = [];
-    expect(fromPoint(D, SX, SZ), 'the entrance shrine').toBeGreaterThanOrEqual(15);
+  it('the sorceress’s duelling ground lies on it, clear of the entrance shrine’s peace, level, dry, and free but for what the plan puts there (needs the lakes)', () => {
+    const D = SORCERESS_DUEL, bad: string[] = [], T0 = P.terrace.floor;
+    // (the shrine names its own quiet, the passage and the landing: nobody attacks him in there, and 15 m round it means nothing any more)
+    const quiet = L.checkpoints.find((c) => c.id === ENTRANCE_SHRINE.id)!.quiet!, clear = (g: Box3) => Math.min(...quiet.map((q) => apart(g, q)));
+    expect(quiet.length, 'the shrine’s quiet').toBeGreaterThan(0);
+    expect(clear(D), 'the entrance shrine’s quiet').toBeGreaterThan(0);
+    expect(clear(box3(T0.x0 - 1, F, T0.z1 - 1, T0.x1 + 1, F, T0.z1 + 5)), 'THE CONTROL: a ground that begins on the landing').toBe(0);
     for (const [x, z] of grid(D, 0.5)) {
       if (!onGround(x, z)) bad.push(`(${x}, ${z}) is not on the ground`);
       const y = ph.terrainHeight(x, z) - UP;
@@ -335,11 +350,14 @@ describe("the keepers of the temple's garden (seed 1)", () => {
       if ((w && w.surfaceY > F + UP) || ph.inZone(box3(x - BODY.radius, F + UP, z - BODY.radius, x + BODY.radius, F + UP + 1.7, z + BODY.radius), 'deepWater')) bad.push(`(${x}, ${z}) is wet`);
     }
     const planned: [readonly P2[], number][] = [[P.rocks, 2], [P.lanterns, 0.8], [P.stones, 1.5]];
-    for (const s of ph.querySolids(box3(D.min.x, F + UP + 0.05, D.min.z, D.max.x, D.max.y + UP, D.max.z))) {
+    const strangers = (w: PhysicsWorld) => w.querySolids(box3(D.min.x, F + UP + 0.05, D.min.z, D.max.x, D.max.y + UP, D.max.z)).flatMap((s) => {
       const x = (s.box.min.x + s.box.max.x) / 2, z = (s.box.min.z + s.box.max.z) / 2;
-      if (!planned.some(([list, r]) => list.some((q) => Math.hypot(q[0] - x, q[1] - z) <= r))) bad.push(`#${s.id} ${s.tag} stands in it at (${x.toFixed(1)}, ${z.toFixed(1)})`);
-    }
-    expect(bad.slice(0, 8)).toEqual([]);
+      return planned.some(([list, r]) => list.some((q) => Math.hypot(q[0] - x, q[1] - z) <= r)) ? [] : [`#${s.id} ${s.tag} stands in it at (${x.toFixed(1)}, ${z.toFixed(1)})`];
+    });
+    // THE CONTROL: a post in its middle is found
+    const mx = (D.min.x + D.max.x) / 2, mz = (D.min.z + D.max.z) / 2, post: Solid = { id: 990_160, box: box3(mx - 0.2, F + UP, mz - 0.2, mx + 0.2, F + UP + 3, mz + 0.2), material: 'wood', tag: 'control' };
+    expect(strangers(new PhysicsWorld({ ...L, solids: [...L.solids, post] })).filter((q) => q.includes('control')).length).toBe(1);
+    expect([...bad, ...strangers(ph)].slice(0, 8)).toEqual([]);
   });
 
   // THE LEAD's THREE CONDITIONS on the doorstep that calls her
@@ -479,7 +497,8 @@ describe("the keepers of the temple's garden (seed 1)", () => {
   /** from the entrance to the middle of the grille, 2 m before the gatehouse */
   const toGate = () => ways.find(HOME, [(P.gate.x0 + P.gate.x1) / 2, P.gate.z - 2]);
 
-  describe('on foot from the terrace to each keeper in 40 s at a run, the garden empty (needs the terrace, the lakes, the yard and the pagoda)', () => {
+  // SKIPPED, THE OLD ORDER OF THE FIGHT: no keeper waits at a post any more until he walks there; the new groups come to him (`gardenGroups.test.ts`)
+  describe.skip('on foot from the terrace to each keeper in 40 s at a run, the garden empty (needs the terrace, the lakes, the yard and the pagoda)', () => {
     for (const id of KEEPERS) it(`${id}`, () => {
       const s = stage(false), post = at(id), t0 = s.time();
       expect(Math.abs(s.p.pos.y - UP - TOP), `he starts on the terrace: he is at ${show(s.p.pos)}`).toBeLessThan(0.2);
@@ -507,7 +526,8 @@ describe("the keepers of the temple's garden (seed 1)", () => {
     });
   });
 
-  describe('the gate: the real player, the eight standing still (needs the terrace, the lakes, the yard and the pagoda)', () => {
+  // SKIPPED, THE OLD ORDER OF THE FIGHT: the temple's gate waits for the new battle, not for these three in any order (`gardenGroups.test.ts`)
+  describe.skip('the gate: the real player, the eight standing still (needs the terrace, the lakes, the yard and the pagoda)', () => {
     const [a, b, c] = KEEPERS;
     for (const order of [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]]) it(`${order.join(', ')}: shut after two, open after the third, and he walks through to the great stair's head`, () => {
       const s = stage(true);

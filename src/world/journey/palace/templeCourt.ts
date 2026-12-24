@@ -522,7 +522,10 @@ function closedYard(S: Site): void {
   S.b.solid(box3(ledge.x0, Math.min(COURT.foot, S.b.low(ledge.x0, ledge.z0, ledge.x1, ledge.z1) - 0.6), ledge.z0, ledge.x1, ledge.top, ledge.z1), 'stone', 'forecourt-floor');
   wall(S, end, top);
   wall(S, joint, top);
-  S.b.solid(box3(door.x0, 77.4, door.z0, door.x1, top, door.z1), 'stone', 'temple-wall', { slideTop: true });
+  // (of the same make as the wall on either side of it, or it stands there as a block)
+  const beside = low.find((s) => s.tag === 'temple-wall' && Math.abs(s.box.min.x - door.x0) < 0.01 && Math.abs(s.box.max.z - door.z0) < 0.01);
+  if (!beside) throw new Error("the temple's garden: no wall beside the forecourt's east doorway");
+  S.b.solid(box3(door.x0, beside.box.min.y, door.z0, door.x1, top, door.z1), beside.material, 'temple-wall', { slideTop: true, ...(beside.group !== undefined ? { group: beside.group } : {}) });
   // THE OLD TEMPLE WALK's last pieces: what the gorge left north of the garden, its way, and the place a start begins at
   removeSolids(S, (s) => s.box.min.x > 45 && s.box.max.x < 70 && s.box.min.z > 911 && s.box.max.z < 925 && GORGE_TAGS.has(s.tag ?? ''));
   S.b.removeDecor((d) => d.pos.x > 24 && d.pos.x < 70 && d.pos.z > 898 && d.pos.z < 960);

@@ -161,7 +161,10 @@ describe('the trees of the bigger garden', () => {
       return gardenPaths();
     } finally { plan.sidePaths = was; }
   })();
-  const DESCENTS = G.descents.map(({ name, at: [x, z], into }) => ({ name, x0: x - P.descentClear, x1: x + P.descentClear, z0: into === '-z' ? z - P.descentDeep : z, z1: into === '-z' ? z : z + P.descentDeep }));
+  const DESCENTS = G.descents.map(({ name, at: [x, z], into }) => {
+    const a = P.descentClear, d = P.descentDeep;
+    return into === '+x' ? { name, x0: x, x1: x + d, z0: z - a, z1: z + a } : { name, x0: x - a, x1: x + a, z0: into === '-z' ? z - d : z, z1: into === '-z' ? z : z + d };
+  });
   const BALCONY = ((): Rect => { const B = PAGODA.balcony, [x, z] = P.pagoda; return { x0: x + B.x0, z0: z + B.z0, x1: x + B.x1, z1: z + B.z1 }; })();
   const { up, floor, down } = P.terrace;
   const heart = (r: Rect): P2 => [(r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2];

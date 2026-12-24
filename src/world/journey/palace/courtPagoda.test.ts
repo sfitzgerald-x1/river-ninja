@@ -1,10 +1,10 @@
 // THE PAGODA IN THE MIDDLE OF THE TEMPLE's GARDEN (`courtPagoda.ts`), seed 1, garden, ground and the hall before the lane switched on for this file's one build only. Main's shape with a
 // way up inside: eight pieces are main's as they were; door, stair, stairwell and balcony are open enough for him, his camera and whoever follows him; the
-// railing is closed all round; nothing up there holds him; nothing stands near it, and he walks all the way round it; the archers see the path to the gate.
+// railing is closed all round; nothing up there holds him; nothing stands near it but the plan's two stepping blocks, and he walks all the way round it and them.
 // EVERY PLACE is counted from the pagoda's middle or read from `GARDEN_PLAN`; heights are the ones it was built at, plus `palaceLift`. Written for the JOINED
 // garden: where the old court's platform and stairs still stand in its place, most of this is red.
 import { beforeAll, describe, expect, it } from 'vitest';
-import { FIXED_DT, type Actor, type EnemySpawn, type InputState, type Level, type Solid } from '../../../core/contract';
+import { BODY_SIZE, FIXED_DT, type Actor, type EnemySpawn, type InputState, type Level, type Solid } from '../../../core/contract';
 import { emptyInput } from '../../../core/input';
 import { box3, yawOf, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
@@ -14,11 +14,13 @@ import { enclosed } from '../../../mechanics/player/enclosure';
 import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
 import { pagodaRoofs } from '../../slideTop';
+import { ARROW_WALK } from './arrowWalk';
 import { COURT_POSTS } from './courtKeepers';
 import { PAGODA, pagodaAt } from './courtPagoda';
 import { GARDEN_PLAN } from './gardenPlan';
 import { palaceLift } from './graph';
 import { HALL_FIRST_ON } from './hallIsFirst';
+import { LADDER } from './kit';
 import { TEMPLE_COURT_OF, TEMPLE_COURT_ON, type TempleCourtBuilt } from './templeCourt';
 
 const T = 3_600_000, EPS = 1e-6;
@@ -176,10 +178,19 @@ describe("the pagoda in the temple's garden (seed 1)", () => {
 
   it('every place on the balcony is at least 39 m from the inner wall', () => expect(GARDEN_PLAN.bounds.z1 - Math.max(...tagged('pagoda-floor').map((s) => s.box.max.z))).toBeGreaterThanOrEqual(39 - EPS));
 
-  it('free on every side: nothing within 3 m of the balcony’s outline, nothing but its own walls on the ground under it, and that ground level', () => {
-    const f = PAGODA.free, bad: string[] = [], own = new Set(mine);
+  it('free on every side: nothing within 3 m of the balcony’s outline but the plan’s two stepping blocks, nothing but its own walls on the ground under it, and that ground level', () => {
+    const f = PAGODA.free, bad: string[] = [], own = new Set(mine), { high, at: blocks } = GARDEN_PLAN.pagodaSteps;
     expect(f).toBeGreaterThanOrEqual(3);
-    for (const s of L.solids) if (!own.has(s) && s.box.max.y > LOW + 0.05 && s.box.max.x > B.x0 - f + EPS && s.box.min.x < B.x1 + f - EPS && s.box.max.z > B.z0 - f + EPS && s.box.min.z < B.z1 + f - EPS) bad.push(show(s));
+    const close = (list: readonly Solid[]) => list.filter((s) => !own.has(s) && s.box.max.y > LOW + 0.05 && s.box.max.x > B.x0 - f + EPS && s.box.min.x < B.x1 + f - EPS && s.box.max.z > B.z0 - f + EPS && s.box.min.z < B.z1 + f - EPS);
+    // (THE BLOCKS he leaps up by, each exactly where the plan has it, as high as there, and flush with the balcony's edge: a gap beside it would hold him)
+    const block = (s: Solid) => blocks.findIndex((q) => Math.abs(s.box.min.x - q.x0) < 0.002 && Math.abs(s.box.max.x - q.x1) < 0.002 && Math.abs(s.box.min.z - q.z0) < 0.002 && Math.abs(s.box.max.z - q.z1) < 0.002 && Math.abs(s.box.max.y - LOW - high) < 0.002);
+    const beside = close(L.solids);
+    expect(beside.map(block).filter((i) => i >= 0).sort(), 'the plan’s blocks, each once').toEqual(blocks.map((_, i) => i));
+    for (const q of blocks) expect(Math.min(Math.abs(q.x1 - B.x0), Math.abs(q.x0 - B.x1)), 'flush with its edge').toBeLessThan(0.002);
+    bad.push(...beside.filter((s) => block(s) < 0).map(show));
+    // THE CONTROL: the first block again, half a metre along, is none of them and is found
+    const [q0] = blocks, moved: Solid = { id: 990_010, box: box3(q0.x0, LOW, q0.z0 + 0.5, q0.x1, LOW + high, q0.z1 + 0.5), material: 'stone', tag: 'control' };
+    expect(close([moved]).filter((s) => block(s) < 0).length, 'the control').toBe(1);
     for (const s of mine) if (s.box.min.y < UNDER - 0.01 && (s.box.min.x < G.x0 - 0.002 || s.box.max.x > G.x1 + 0.002 || s.box.min.z < G.z0 - 0.002 || s.box.max.z > G.z1 + 0.002)) bad.push(`outside its walls: ${show(s)}`);
     // (what is only drawn stands in his picture all the same)
     for (const d of L.decor) if (d.kind !== 'pagoda' && d.kind !== 'mist' && d.pos.x > B.x0 - f + EPS && d.pos.x < B.x1 + f - EPS && d.pos.z > B.z0 - f + EPS && d.pos.z < B.z1 + f - EPS) bad.push(`drawn: #${d.id} ${d.kind} ${at3(d.pos)}`);
@@ -188,7 +199,9 @@ describe("the pagoda in the temple's garden (seed 1)", () => {
   });
 
   // ------------------------------------------------------------------------------------------------ what is seen
-  it('what the three archers and the sorceress see of the path from z 852 to the gate, and of the open ground, at most 40 m off', () => {
+  // SKIPPED, THE OLD ORDER OF THE FIGHT: the four stood up there from the start and shot at whoever came along the path to the gate. Now they come with autumn's group and
+  // fight on autumn's ground (`GARDEN_PLAN.grounds`), and the way to the gate is walked when all have fallen. Their places are in `gardenGroups.test.ts`
+  it.skip('what the three archers and the sorceress see of the path from z 852 to the gate, and of the open ground, at most 40 m off', () => {
     const blind: string[] = [];
     /** `up`: she floats a metre over the balcony. The bow is half an arm before the body */
     const sees = (who: string, [x, z]: P2, to: P2, up: number): boolean => {
@@ -228,17 +241,23 @@ describe("the pagoda in the temple's garden (seed 1)", () => {
   });
 
   it('from every half metre of the path before the door, from z 852 on, he sees at least 90 % of the lower door’s opening', () => {
-    const bad: string[] = [];
     // (to 2 m before its face: from there on the path runs past the pagoda's corner, behind the door's plane)
     const from = WAY.slice(0, WAY.findIndex(([x]) => x < G.x1 + 2));
     expect(from.length).toBeGreaterThan(20);
-    for (const [x, z] of from) {
-      const eye = { x, y: ph.groundHeight(x, z, LOW + 1).y + 1.55, z };
+    const hidden = (w: PhysicsWorld): string[] => from.flatMap(([x, z]) => {
+      const eye = { x, y: w.groundHeight(x, z, LOW + 1).y + 1.55, z }, by = new Set<string>();
       let free = 0, n = 0;
-      for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++) { n++; if (!ph.raycast(eye, { x: G.x1 + 0.01, y: LOW + 0.05 + ((PAGODA.door.head + lift - LOW - 0.1) * (i + 0.5)) / 12, z: S.z0 + ((NORTH - S.z0) * (j + 0.5)) / 12 })) free++; }
-      if (free / n < 0.9) bad.push(`from (${f2(x)}, ${f2(z)}): ${f2((100 * free) / n)} %`);
-    }
-    expect(bad).toEqual([]);
+      for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++) {
+        const hit = w.raycast(eye, { x: G.x1 + 0.01, y: LOW + 0.05 + ((PAGODA.door.head + lift - LOW - 0.1) * (i + 0.5)) / 12, z: S.z0 + ((NORTH - S.z0) * (j + 0.5)) / 12 });
+        n++;
+        if (hit) by.add(hit.solid ? show(hit.solid) : 'the ground'); else free++;
+      }
+      return free / n < 0.9 ? [`from (${f2(x)}, ${f2(z)}): ${f2((100 * free) / n)} %, behind ${[...by].join(' and ')}`] : [];
+    });
+    // THE CONTROL: a screen right before the door, a metre wider on either side, hides it from every one of these places
+    const screen: Solid = { id: 990_011, box: box3(G.x1 + 0.05, LOW, S.z0 - 1, G.x1 + 0.1, LOW + 6, NORTH + 1), material: 'wood', tag: 'control' };
+    expect(hidden(new PhysicsWorld({ ...L, solids: [...L.solids, screen] })).length, 'the control').toBe(from.length);
+    expect(hidden(ph)).toEqual([]);
   });
 
   // ------------------------------------------------------------------------------------------------ the real player
@@ -304,8 +323,10 @@ describe("the pagoda in the temple's garden (seed 1)", () => {
     }, T);
     it('on the ground once all the way round the pagoda, underneath the balcony and outside it, either way, at a run and at a sprint', () => {
       const bad: string[] = [];
-      // (underneath: midway between the lower room's walls and the balcony's outline)
-      for (const [where, hx, hz] of [['underneath', (B.x1 + G.x1) / 2 - A.x, (B.z1 + G.z1) / 2 - A.z], ['outside', B.x1 + 1.5 - A.x, B.z1 + 1.5 - A.z]] as const) {
+      // (underneath: midway between the lower room's walls and the balcony's outline; outside: 1.5 m off it, or as far as he has to go round the plan's stepping blocks, with
+      //  half a metre between them and his shoulder)
+      const round = Math.max(B.x1 + 1.5 - A.x, ...GARDEN_PLAN.pagodaSteps.at.flatMap((q) => [Math.abs(q.x0 - A.x), Math.abs(q.x1 - A.x)]).map((d) => d + BODY_SIZE.ninja.radius + 0.5));
+      for (const [where, hx, hz] of [['underneath', (B.x1 + G.x1) / 2 - A.x, (B.z1 + G.z1) / 2 - A.z], ['outside', round, B.z1 + 1.5 - A.z]] as const) {
         const ring: P2[] = [rel(hx, hz), rel(-hx, hz), rel(-hx, -hz), rel(hx, -hz)], [sx, sz] = ring[0];
         for (const pace of ['run', 'sprint'] as Pace[]) for (const pts of [[...ring.slice(1), ring[0]], [...ring.slice(1).reverse(), ring[0]]]) {
           let off = '';
@@ -422,8 +443,9 @@ describe("the pagoda in the temple's garden (seed 1)", () => {
       'every corner of the upper room': [() => [...corners(U.x0 + t, U.z0 + t, U.x1 - t, U.z1 - t, TOP + 2).filter((q) => q.x < S.x0 || q.z < S.z0), { x: S.x0 + in0, y: TOP + 2, z: S.z0 - 0.15 - in0 }, { x: U.x1 - t - in0, y: TOP + 2, z: NORTH - in0 }], 0],
       'under the balcony': [() => [...corners(B.x0, B.z0, B.x1, B.z1, LOW + 2), ...[-7.7, 7.7].flatMap((x) => line([A.x + x, LOW + 2, A.z - 6.4], [A.x + x, LOW + 2, A.z + 6.4], 6)), ...[-6.4, 6.4].flatMap((z) => line([A.x - 4.5, LOW + 2, A.z + z], [A.x + 5.5, LOW + 2, A.z + z], 5))], 0],
     };
-    // (not the pagoda's, but the same question, and here is the same drop: the house he comes in through, `wayInRoof`)
-    WHERE["the roof of gate 3's house"] = [() => [832, 832.9, 834, 835.1, 836].flatMap((z) => line([28.5, 86.8 + lift + 3, z], [35.5, 86.8 + lift + 3, z], 8)), 0.8];
+    // (not the pagoda's, but the same question, and here is the same drop: the house he comes in through, `wayInRoof`. All along its roof, 3 m over its walls' top)
+    const HOUSE = ARROW_WALK.g3, at = (v0: number, v1: number, n: number) => Array.from({ length: n }, (_, i) => v0 + 0.5 + ((v1 - v0 - 1) * i) / (n - 1));
+    WHERE["the roof of gate 3's house"] = [() => at(HOUSE.z0, HOUSE.z1, 5).flatMap((z) => line([HOUSE.x0 + 0.5, LADDER.thickG3 + lift + 3, z], [HOUSE.x1 - 0.5, LADDER.thickG3 + lift + 3, z], 8)), 0.8];
     for (const [name, [places, least]] of Object.entries(WHERE)) it(`on ${name}`, () => {
       const got = drops(L, places());
       console.log(`DROPS ${name}: ${JSON.stringify(got)}`);

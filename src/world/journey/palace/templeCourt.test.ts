@@ -18,13 +18,16 @@ import { SLIDE_TOP_MAX_WIDTH } from '../../slideTop';
 import { ARROW_WALK } from './arrowWalk';
 import { COPING } from './copings';
 import { GARDEN } from './garden';
-import { EDGE_PARTS } from './gardenEdge';
+import { BORDER_PARTS } from './gardenBorder';
+import { doorPlaces, doorTag } from './gardenDoors';
 import { GARDEN_PARTS } from './gardenParts';
 import { GARDEN_PLAN, type P2, type Rect } from './gardenPlan';
 import { HALL_FIRST_ON, hallIsFirst } from './hallIsFirst';
 import { HILLSIDE } from './hillsideReturn';
 import { LADDER } from './kit';
 import { asBuilt } from './lift.testkit';
+import { SCENE_PARTS } from './gardenScenes';
+import { TOWER_PARTS } from './gardenTower';
 import { WEST } from './westWing';
 import { COURT, COURT_GATE, COURT_HEAD_SHRINE, courtStands, TEMPLE_COURT_OF, TEMPLE_COURT_ON, waterGate, type TempleCourtBuilt } from './templeCourt';
 
@@ -35,12 +38,18 @@ type Axis = 'x' | 'z';
 const P: Rect = GARDEN_PLAN.bounds, G3 = ARROW_WALK.g3;
 /** the audience hall stands in the bounds' south-west corner and is no part of the garden */
 const HC: { x: number; z: number } = GARDEN_PLAN.hallCorner, inHall = (x: number, z: number) => x < HC.x && z < HC.z;
-/** the terrace, the berserker's gate and the archers' walk over it, as planned */
-const TERRACE: { top: number; up: Rect; floor: Rect; down: Rect; steps: number } = GARDEN_PLAN.terrace;
-const HIS = GARDEN_PLAN.berserkerGate, STAIR: Rect = HIS.stair;
+/** the way in: steps in the lane, gate 3's passage, the landing and the broad steps down, as planned */
+const TERRACE: { top: number; up: Rect; passage: Rect; floor: Rect; down: Rect; steps: number } = GARDEN_PLAN.terrace;
 const PIERS: { deep: number; wide: number; east: readonly number[]; west: readonly number[] } = GARDEN_PLAN.buttresses;
+const LEDGE: Rect & { top: number } = COURT.yard.ledge;
+/** what the outer walls are built up to at one place along them: they are higher over the raised path and behind summer's tower */
+const innerTop = (x: number): number => (x > COURT.inner.spring.from ? COURT.inner.spring.top : COURT.inner.top);
+const eastTop = (z: number): number => COURT.east.higher.find(([to]) => z < to)?.[1] ?? COURT.east.top;
+const southTop = (x: number): number => COURT.south.higher.find(([a, b]) => x > a && x < b)?.[2] ?? COURT.south.top;
 const show = (s: Solid) => `#${s.id} ${s.tag} (${s.box.min.x}, ${s.box.min.y.toFixed(2)}, ${s.box.min.z}) … (${s.box.max.x}, ${s.box.max.y.toFixed(2)}, ${s.box.max.z})`;
-const holds = (s: Solid, x: number, y: number, z: number) => x >= s.box.min.x - EPS && x <= s.box.max.x + EPS && y >= s.box.min.y - EPS && y <= s.box.max.y + EPS && z >= s.box.min.z - EPS && z <= s.box.max.z + EPS;
+/** (a round solid is round here too: in the corners of its box there is air) */
+const holds = (s: Solid, x: number, y: number, z: number) => x >= s.box.min.x - EPS && x <= s.box.max.x + EPS && y >= s.box.min.y - EPS && y <= s.box.max.y + EPS && z >= s.box.min.z - EPS && z <= s.box.max.z + EPS
+  && (s.shape !== 'cylinder' || Math.hypot(x - (s.box.min.x + s.box.max.x) / 2, z - (s.box.min.z + s.box.max.z) / 2) <= (s.box.max.x - s.box.min.x) / 2 + EPS);
 
 describe("the temple's garden, its walls (seed 1)", () => {
   let L: Level, off: Level, C: TempleCourtBuilt, ph: PhysicsWorld;
@@ -94,24 +103,37 @@ describe("the temple's garden, its walls (seed 1)", () => {
     }
   }, T);
 
-  it('no two of its pieces overlap, unless both belong to one stair or one rock', () => {
+  it('no two of its pieces overlap, unless both belong to one stair, one rock, one battlement or a wall and its own post', () => {
     const mine = [...C.added, ...C.changed], bad: string[] = [];
     const flight = new Map(C.stairs.flatMap((f) => f.steps.map((s) => [s.id, f.name] as const)));
     const over = (a: Solid, b: Solid, k: 'x' | 'y' | 'z') => Math.min(a.box.max[k], b.box.max[k]) - Math.max(a.box.min[k], b.box.min[k]);
-    /** is `q` outside the round tower `c`, or less than 0.25 m in it? */
+    /** is `q` only in a corner of the round `c`'s box, or, at summer's tower, less than 0.25 m in its stone, as its footholds are? */
     const beside = (c: Solid, q: Solid) => {
-      const x = (c.box.min.x + c.box.max.x) / 2, z = (c.box.min.z + c.box.max.z) / 2;
-      return c.tag === 'summer-tower' && Math.hypot(Math.max(q.box.min.x - x, 0, x - q.box.max.x), Math.max(q.box.min.z - z, 0, z - q.box.max.z)) > (c.box.max.x - c.box.min.x) / 2 - 0.25;
+      if (c.shape !== 'cylinder') return false;
+      const x = (c.box.min.x + c.box.max.x) / 2, z = (c.box.min.z + c.box.max.z) / 2, deep = c.tag === TOWER_PARTS.platform ? 0.25 : 0.02;
+      return Math.hypot(Math.max(q.box.min.x - x, 0, x - q.box.max.x), Math.max(q.box.min.z - z, 0, z - q.box.max.z)) > (c.box.max.x - c.box.min.x) / 2 - deep;
     };
-    for (let i = 0; i < mine.length; i++)
-      for (let j = i + 1; j < mine.length; j++) {
-        const [a, b] = [mine[i], mine[j]];
-        if (flight.has(a.id) && flight.get(a.id) === flight.get(b.id)) continue;
-        if (a.tag === 'garden-rock' && b.tag === 'garden-rock' && Math.hypot(a.box.min.x + a.box.max.x - b.box.min.x - b.box.max.x, a.box.min.z + a.box.max.z - b.box.min.z - b.box.max.z) < 4) continue; // (the two crossed boxes of one cover rock)
-        if (a.tag?.startsWith('summer-tower') && b.tag?.startsWith('summer-tower') && [a, b].some((s) => s.tag === 'summer-tower-tree')) continue; // (the great tree has grown into the tower's wall)
-        if (beside(a, b) || beside(b, a)) continue; // (in the corner of the round tower's box, or no deeper in its wall than a tread's end)
-        if (over(a, b, 'x') > 0.02 && over(a, b, 'y') > 0.02 && over(a, b, 'z') > 0.02) bad.push(`${show(a)} — ${show(b)}`);
-      }
+    const tags = (a: Solid, b: Solid, p: string, q: string) => (a.tag === p && b.tag === q) || (a.tag === q && b.tag === p);
+    const pairs = (all: readonly Solid[]): string[] => {
+      const bad: string[] = [];
+      for (let i = 0; i < all.length; i++)
+        for (let j = i + 1; j < all.length; j++) {
+          const [a, b] = [all[i], all[j]];
+          if (!(over(a, b, 'x') > 0.02 && over(a, b, 'y') > 0.02 && over(a, b, 'z') > 0.02)) continue;
+          if (flight.has(a.id) && flight.get(a.id) === flight.get(b.id)) continue;
+          if (tags(a, b, 'garden-rock', 'garden-rock') && Math.hypot(a.box.min.x + a.box.max.x - b.box.min.x - b.box.max.x, a.box.min.z + a.box.max.z - b.box.min.z - b.box.max.z) < 4) continue; // (the two crossed boxes of one cover rock)
+          if (tags(a, b, TOWER_PARTS.battlement, TOWER_PARTS.battlement)) continue; // (small square stones side by side round a circle)
+          if (tags(a, b, TOWER_PARTS.platform, TOWER_PARTS.tree)) continue; // (the great tree has grown into the tower)
+          if (tags(a, b, 'temple-wall', 'wall-post')) continue; // (the forecourt's walls end in posts that stand in them, as every wall of the valley does)
+          if (beside(a, b) || beside(b, a)) continue;
+          bad.push(`${show(a)} — ${show(b)}`);
+        }
+      return bad;
+    };
+    bad.push(...pairs(mine));
+    // THE CONTROL (looked at before the garden's own pairs, so that a red garden does not hide it): a post 0.1 m deep in the landing
+    const { floor: F, top } = TERRACE, landing = mine.find((s) => s.tag === 'garden-terrace' && s.box.max.x === F.x1)!;
+    expect(pairs([landing, { id: 9_000_000, material: 'stone', tag: 'control', box: box3(F.x1 - 0.1, COURT.floor, F.z0 + 1, F.x1 + 1, top, F.z0 + 2) }]).length, 'the control').toBe(1);
     expect(bad).toEqual([]);
   });
 
@@ -146,20 +168,18 @@ describe("the temple's garden, its walls (seed 1)", () => {
     return bad;
   };
   it('no gap of 0.5 to 1 m between any two pieces, trees and piers among them', () => {
-    const mine = [...C.added, ...C.changed];
-    expect(gaps(L, mine)).toEqual([]);
-    // THE CONTROL: without the stone between gate 3's house and the way up to the terrace its third step stands 0.88 m from the house
-    const up = C.stairs.find((f) => f.name === 'terrace, the way up')!.steps, fill = up.filter((s) => s.box.max.z < TERRACE.up.z1 - EPS);
-    expect(fill.map((s) => [s.box.min.x, s.box.max.x, s.box.min.z])).toEqual([[G3.x0, G3.passage[0], G3.z1], [G3.passage[1], G3.x1, G3.z1]]);
-    const slots = gaps(without((s) => fill.includes(s)), up.filter((s) => !fill.includes(s)));
-    expect([slots.length > 0, slots.every((q) => q.startsWith('0.8') && q.includes('gatehouse'))], slots.join('; ')).toEqual([true, true]);
+    // THE CONTROL: a block 0.7 m before the plain face of the east wall, between two piers
+    const [a, b] = PIERS.east, block: Solid = { id: 9_000_000, material: 'stone', tag: 'control', box: box3(P.x1 - 1.7, COURT.floor - 1, (a + PIERS.wide + b) / 2 - 0.5, P.x1 - 0.7, COURT.floor + 2, (a + PIERS.wide + b) / 2 + 0.5) };
+    const slots = gaps({ ...L, solids: [...L.solids, block] }, [block]);
+    expect([slots.length > 0, slots.every((q) => q.startsWith('0.70') && q.includes('court-wall'))], slots.join('; ')).toEqual([true, true]);
+    expect(gaps(L, [...C.added, ...C.changed])).toEqual([]);
   }, T);
 
-  it('every stair: risers of at most 0.3 m, and 2 m clear over every tread', () => {
-    expect(C.stairs.map((f) => f.name)).toEqual(['great stair', 'terrace, the way up', 'terrace, the way down', ...GARDEN_PLAN.tiers.stairs.map((s) => s.name), "the tower's first flight", "the tower's second flight", "the tower's third flight", 'pagoda stair']);
+  it('every stair: risers of at most 0.3 m, and 2.3 m clear over every tread', () => {
+    expect(C.stairs.map((f) => f.name)).toEqual(['great stair', 'way in, up', 'way in, down', ...GARDEN_PLAN.tiers.stairs.map((s) => s.name), 'pagoda stair']);
     expect(C.stairs.find((f) => f.name === 'great stair')!.steps.length).toBe(34);
-    // (by their heights: the stone before gate 3's house ends level with one of the steps)
-    for (const way of ['up', 'down']) expect(new Set(C.stairs.find((f) => f.name === `terrace, the way ${way}`)!.steps.map((s) => s.box.max.y)).size, way).toBe(TERRACE.steps);
+    for (const way of ['up', 'down']) expect(C.stairs.find((f) => f.name === `way in, ${way}`)!.steps.length, way).toBe(TERRACE.steps);
+    const AIR = 2.3;
     const bad: string[] = [];
     for (const f of C.stairs) {
       expect(f.steps.length, f.name).toBeGreaterThan(0);
@@ -172,8 +192,7 @@ describe("the temple's garden, its walls (seed 1)", () => {
         for (let z = z0 + 0.05; z < z1; z += 0.2) {
           const tread = Math.max(...f.steps.filter((s) => x > s.box.min.x && x < s.box.max.x && z > s.box.min.z && z < s.box.max.z).map((s) => s.box.max.y));
           if (!Number.isFinite(tread)) continue;
-          const over = near.find((s) => x > s.box.min.x && x < s.box.max.x && z > s.box.min.z && z < s.box.max.z && s.box.max.y > tread + EPS && s.box.min.y < tread + 2 - EPS
-            && !(s.tag === 'summer-tower' && Math.hypot(x - (s.box.min.x + s.box.max.x) / 2, z - (s.box.min.z + s.box.max.z) / 2) > (s.box.max.x - s.box.min.x) / 2 - 0.25));
+          const over = near.find((s) => x > s.box.min.x && x < s.box.max.x && z > s.box.min.z && z < s.box.max.z && s.box.max.y > tread + EPS && s.box.min.y < tread + AIR - EPS);
           if (over) bad.push(`${f.name} at (${x.toFixed(2)}, ${tread.toFixed(2)}, ${z.toFixed(2)}): under or in ${show(over)}`);
         }
     }
@@ -223,9 +242,10 @@ describe("the temple's garden, its walls (seed 1)", () => {
     expect(made(off).sort(), 'the control: with the switch off its sill is there').toContain('door-sill');
   });
 
-  it('nothing to stand on in the garden over 68.3 but in the pagoda, on its balcony, on the bridges, on the terrace, on the archers’ stair and walk and on winter’s rocks', () => {
-    const MAY = new Set(['pagoda', 'pagoda stair', 'terrace', 'terrace, the way up', 'terrace, the way down', "spring's walk", "summer's tower", 'river', 'doors', 'scenes', ...C.stairs.map((f) => f.name)]);
-    const TAGS = new Set(['court-stair', 'garden-set-rock']);
+  it('nothing to stand on in the garden over 68.3 but what the plan has there to be stood on, and that no higher than planned', () => {
+    // (the pagoda with its two blocks, the way in, spring's walk, summer's tower, the river's rocks and bridge, and at the gates the edges he catches, the cherries' trunks and winter's stone)
+    const MAY = new Set(['pagoda', 'terrace', "spring's walk", "summer's tower", 'river', 'doors', 'scenes', ...C.stairs.map((f) => f.name)]);
+    const TAGS = new Set(['garden-set-rock']);
     // (the arched bridge, up to its crown; gate 3's gatehouse stands into the garden with a top nobody reaches)
     const A: Rect & { crown: number } = GARDEN_PLAN.bridge;
     const bridge = (s: Solid) => s.box.min.x >= A.x0 - 0.5 && s.box.max.x <= A.x1 + 0.5 && s.box.min.z >= A.z0 - 0.5 && s.box.max.z <= A.z1 + 0.5 && s.box.max.y <= COURT.floor + A.crown + EPS;
@@ -244,9 +264,15 @@ describe("the temple's garden, its walls (seed 1)", () => {
       if (open) bad.push(`${show(s)} at ${open}`);
     }
     expect(bad).toEqual([]);
-    // (and what is new among them is no higher than planned)
-    const high = (part: string) => Math.max(...C.added.filter((s) => C.partOf.get(s.id) === part && !s.slideTop).map((s) => s.box.max.y));
-    expect(['terrace', 'terrace, the way up', 'terrace, the way down', "archers' stair"].map(high)).toEqual([TERRACE.top, TERRACE.top, TERRACE.top, HIS.walk.top]);
+    // (each of them inside the garden's walls no higher than the plan says)
+    const inIt = ({ box: { min, max } }: Solid) => max.x > P.x0 + EPS && min.x < P.x1 - EPS && max.z > P.z0 + EPS && min.z < P.z1 - EPS;
+    const high = (part: string) => Math.max(...C.added.filter((s) => C.partOf.get(s.id) === part && !s.slideTop && inIt(s)).map((s) => s.box.max.y));
+    const { doors: D, tower, tiers, border, pagodaSteps, floor } = GARDEN_PLAN, stone = D.stone.axle + D.stone.r;
+    const most: Record<string, number> = {
+      terrace: TERRACE.top, 'way in, down': TERRACE.top, "spring's walk": tiers.high, "summer's tower": tower.platforms[tower.platforms.length - 1].top, scenes: floor + pagodaSteps.high,
+      river: floor + Math.max(border.bridge.crown, border.cascade.high * BORDER_PARTS.cascade.sides.z0.beside.high), doors: floor + Math.max(D.trunks.high, stone, SCENE_PARTS.edge.up),
+    };
+    for (const [part, top] of Object.entries(most)) expect(high(part), part).toBeCloseTo(top, 2);
   });
 
   it('every tree of the plan stands there once, and the berserker’s gate has its two leaves', () => {
@@ -262,38 +288,53 @@ describe("the temple's garden, its walls (seed 1)", () => {
     expect(off.solids.filter((s) => s.tag === COURT.berserker.tag).length).toBe(0);
   });
 
-  /** every place where one of the closing walls is open, along its middle line, corners included, from the ground to the lowest top of its pieces */
+  /** every place where one of the closing walls is open, along its middle line, corners included, from the ground to the top it is planned with there. In a gate's opening what closes it lies further back: the shut leaves, and
+   *  over spring's the niche's back wall. A place counts as closed where one of these holds it */
   const holes = (l: Level): string[] => {
     const { inner: I, west: W, step: S, east: E, south, gatehouse } = COURT, near = around(l), out: string[] = [], bar = COURT_GATE.bar[0], hall = 82, m = 0.1;
-    const column = (what: string, x: number, z: number, top: number, from = -Infinity) => {
-      for (let y = Math.max(from, ph.terrainHeight(x, z)) + 0.05; y < top; y += 0.25) if (!near.some((s) => holds(s, x, y, z))) { out.push(`${what} at (${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})`); return; }
+    const column = (what: string, x: number, z: number, top: number, from = -Infinity, behind: readonly P2[] = []) => {
+      const places: P2[] = [[x, z], ...behind];
+      for (let y = Math.max(from, ph.terrainHeight(x, z)) + 0.05; y < top; y += 0.25) if (!places.some(([u, v]) => near.some((s) => holds(s, u, y, v)))) { out.push(`${what} at (${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})`); return; }
     };
-    for (let x = W.x0 + m; x < E.x1; x += 0.25) column('inner wall', x, (I.z0 + I.z1) / 2, I.top, x > bar.min.x && x < bar.max.x ? gatehouse.head : undefined);
-    for (let x = HC.x - 1 + m; x < E.x1; x += 0.25) column('south wall', x, (south.z0 + south.z1) / 2, LADDER.barrierPagoda, x > G3.passage[0] && x < G3.passage[1] ? G3.head : undefined);
-    for (let z = W.z0 + m; z < I.z1; z += 0.25) column('west wall', (W.x0 + W.x1) / 2, z, W.top);
+    /** in the opening of a gate that looks along this axis, `u` along its wall: the places behind (or, winter's stone, before) the wall's middle line that close it */
+    const doors = doorPlaces(), N = GARDEN_PLAN.berserkerGate.walk;
+    const shut = (into: readonly string[], u: number): P2[] => doors.filter((D) => into.includes(D.into) && u > (D.into === '+z' ? D.room.x0 : D.room.z0) && u < (D.into === '+z' ? D.room.x1 : D.room.z1)).flatMap((D): P2[] => {
+      const w = D.leaf + (D.into === '-x' ? 0.1 : -0.1);
+      return D.into === '+z' ? [[u, w]] : D.group === 1 ? [[w, u], [N.x1 + 0.1, u]] : [[w, u]];
+    });
+    for (let x = W.x0 + m; x < E.x1; x += 0.25) column('inner wall', x, (I.z0 + I.z1) / 2, innerTop(x), x > bar.min.x && x < bar.max.x ? gatehouse.head : undefined);
+    for (let x = HC.x - 1 + m; x < E.x1; x += 0.25) column('south wall', x, (south.z0 + south.z1) / 2, x < south.x0 ? LADDER.barrierPagoda : southTop(x), x > G3.passage[0] && x < G3.passage[1] ? G3.head : undefined, shut(['+z'], x));
+    for (let z = W.z0 + m; z < I.z1; z += 0.25) column('west wall', (W.x0 + W.x1) / 2, z, W.top, undefined, shut(['+x'], z));
     for (let x = W.x0 + m; x < HC.x; x += 0.25) column('at the hall, its north side', x, (S.z0 + S.z1) / 2, x < S.x1 ? S.top : hall);
     for (let z = south.z0 + m; z < HC.z; z += 0.25) column('at the hall, its east side', HC.x - COURT.ice.deep / 2, z, hall);
-    for (let z = south.z0 + m; z < I.z1; z += 0.25) column('east wall', (E.x0 + E.x1) / 2, z, E.top);
+    for (let z = south.z0 + m; z < I.z1; z += 0.25) column('east wall', (E.x0 + E.x1) / 2, z, z < E.z0 ? south.top : eastTop(z), undefined, shut(['-x'], z));
     return out;
   };
-  it('the closing walls have no hole from the ground to their tops, but for the two gates', () => {
-    expect(holes(L).slice(0, 10)).toEqual([]);
+  it('the closing walls have no hole from the ground to their tops, the seasons’ shut gates included, but for gate 3 and the temple’s gate', () => {
     // THE CONTROLS: each piece of it taken out leaves one
-    for (const name of ['inner wall', 'west wall', 'step at the hall', 'east wall', 'south wall', 'water gate', 'west ice']) expect(holes(without(part(name))).length, name).toBeGreaterThan(0);
+    for (const name of ['inner wall', 'west wall', 'step at the hall', 'east wall', 'south wall', 'water gate', 'west ice', "gates' openings in the walls"]) expect(holes(without(part(name))).length, name).toBeGreaterThan(0);
+    // ... and so does each gate's own pair of leaves
+    for (const { group } of doorPlaces()) expect(holes(without((s) => s.tag === doorTag(group))).length, doorTag(group)).toBeGreaterThan(0);
+    expect(holes(L).slice(0, 10)).toEqual([]);
   });
 
   it('one kind of closing wall: a plain body, the last 0.3 m a slide-off piece over the whole of it, the foot at 67.4 or lower', () => {
-    const tops: Record<string, number> = { 'inner wall': COURT.inner.top, 'west wall': WEST.top, 'step at the hall': COURT.step.top, 'east wall': COURT.east.top, 'south wall': LADDER.barrierSpine, 'east piers': COURT.east.top, 'west piers': WEST.top, 'walls beside the great stair': COURT.beside.top, gatehouse: COURT.gatehouse.top };
+    // (how high each piece is planned where it stands)
+    const mx = (b: Box3) => (b.min.x + b.max.x) / 2, mz = (b: Box3) => (b.min.z + b.max.z) / 2;
+    const tops: Record<string, (b: Box3) => number> = {
+      'inner wall': (b) => innerTop(mx(b)), 'west wall': () => WEST.top, 'step at the hall': () => COURT.step.top, 'east wall': (b) => eastTop(mz(b)), 'south wall': (b) => southTop(mx(b)), 'east piers': (b) => eastTop(mz(b)), 'west piers': () => WEST.top,
+      'walls beside the great stair': (b) => (b.max.x <= COURT.yard.west ? COURT.yard.top : COURT.beside.top), gatehouse: () => COURT.gatehouse.top,
+    };
     const all = L.solids.filter((s) => C.partOf.has(s.id)), bad: string[] = [];
-    for (const [name, top] of Object.entries(tops)) {
+    for (const [name, topOf] of Object.entries(tops)) {
       const own = all.filter((s) => C.partOf.get(s.id) === name), caps = own.filter((s) => s.slideTop), bodies = own.filter((s) => !s.slideTop);
       expect([caps.length > 0, bodies.length > 0], name).toEqual([true, true]);
       for (const s of caps) {
-        if (Math.abs(s.box.max.y - top) > EPS || Math.abs(s.box.max.y - s.box.min.y - COPING.high) > EPS) bad.push(`${name}: the coping ${show(s)}`);
+        if (Math.abs(s.box.max.y - topOf(s.box)) > EPS || Math.abs(s.box.max.y - s.box.min.y - COPING.high) > EPS) bad.push(`${name}: the coping ${show(s)}`);
         if (Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) > SLIDE_TOP_MAX_WIDTH + EPS) bad.push(`${name}: too wide, ${show(s)}`);
       }
       for (const s of bodies) {
-        const B = s.box;
+        const B = s.box, top = topOf(B);
         if (B.max.y < top - COPING.high - EPS) { bad.push(`${name}: ends low, ${show(s)}`); continue; }
         if (B.max.y > top - COPING.high + EPS) bad.push(`${name}: no coping, ${show(s)}`);
         // (over the temple's gate and over the stream's grille it hangs)
@@ -332,18 +373,23 @@ describe("the temple's garden, its walls (seed 1)", () => {
     expect(new PhysicsWorld(without((s) => s.tag === tag)).isFree(room), 'the control: without it the way is open').toBe(true);
   });
 
-  it('the terrace: one mass down to the ground, a balustrade along every edge but at its two flights', () => {
-    const { top, floor: F, up: U, down: D } = TERRACE, { high, thick } = COURT.parapet, bad: string[] = [];
-    const rails = L.solids.filter((s) => s.tag === 'garden-balustrade');
-    for (let x = F.x0 + 0.125; x < F.x1; x += 0.25) for (let z = F.z0 + 0.125; z < F.z1; z += 0.25) {
-      const open = (z < F.z0 + thick && x > U.x0 && x < U.x1) || (z > F.z1 - thick && x > D.x0 && x < D.x1);
-      const edge = !open && (x < F.x0 + thick || x > F.x1 - thick || z < F.z0 + thick || z > F.z1 - thick), g = ph.groundHeight(x, z, top + 3), what = `(${x.toFixed(2)}, ${z.toFixed(2)})`;
-      if (Math.abs(g.y - (edge ? top + high : top)) > EPS || (g.solid?.slideTop === true) !== edge) bad.push(`${what}: ${g.y.toFixed(2)}${g.solid?.slideTop ? ', shedding' : ''}`);
-      for (let y = ph.terrainHeight(x, z) + 0.05; y < top; y += 0.25) if (!near.some((s) => holds(s, x, y, z))) { bad.push(`${what}: hollow at ${y.toFixed(2)}`); break; }
-    }
-    expect(bad.slice(0, 5)).toEqual([]);
-    expect(rails.length).toBe(6);
-    expect(rails.filter((s) => !s.slideTop || Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) > thick + EPS).map(show)).toEqual([]);
+  it('the way in: its passage and its landing are one level floor, stone down to the ground, with no rail on it and nothing else', () => {
+    const { top, passage: Q, floor: F } = TERRACE;
+    const wrong = (l: Level): string[] => {
+      const bad: string[] = [], ph = new PhysicsWorld(l), near = around(l);
+      for (const [what, r] of [['the passage', Q], ['the landing', F]] as const) for (let x = r.x0 + 0.125; x < r.x1; x += 0.25) for (let z = r.z0 + 0.125; z < r.z1; z += 0.25) {
+        // (looked at from as high as gate 3's passage lets him stand)
+        const g = ph.groundHeight(x, z, top + 2.3), at = `${what} at (${x.toFixed(2)}, ${z.toFixed(2)})`;
+        if (Math.abs(g.y - top) > EPS || g.solid?.slideTop) bad.push(`${at}: ${g.y.toFixed(2)}${g.solid?.slideTop ? ', shedding' : ''}`);
+        for (let y = ph.terrainHeight(x, z) + 0.05; y < top; y += 0.25) if (!near.some((s) => holds(s, x, y, z))) { bad.push(`${at}: hollow at ${y.toFixed(2)}`); break; }
+      }
+      return bad;
+    };
+    expect(wrong(L).slice(0, 5)).toEqual([]);
+    // THE CONTROLS: a rail along its east side; the landing taken out
+    const rail: Solid = { id: 9_000_000, material: 'stone', tag: 'control', slideTop: true, box: box3(F.x1 - COURT.parapet.thick, top, F.z0, F.x1, top + COURT.parapet.high, F.z1) };
+    expect(wrong({ ...L, solids: [...L.solids, rail] }).length, 'a rail').toBeGreaterThan(0);
+    expect(wrong(without((s) => s.tag === 'garden-terrace')).length, 'without it').toBeGreaterThan(0);
   });
 
   describe("the hall's east side gives no hold", () => {
@@ -403,9 +449,15 @@ describe("the temple's garden, its walls (seed 1)", () => {
     floor('the great stair', COURT.great.x0, COURT.great.z0, COURT.great.x1, COURT.great.head, 70);
     floor('the forecourt and the annex', -21.4, 906.6, 30, 916, 78);
     floor('the forecourt along its west wall', -21.4, 906.6, -10, 934, 78);
+    // (the filled ground behind the low walls east of the great stair: he may stand on it and come back from it)
+    floor('the ledge behind the inner wall', LEDGE.x0, LEDGE.z0, LEDGE.x1, LEDGE.z1, LEDGE.top);
+    // (whoever waits behind a gate stands in its room, and the berserker in his niche)
+    for (const D of doorPlaces()) floor(`the room behind gate ${D.group}`, D.room.x0, D.room.z0, D.room.x1, D.room.z1, COURT.floor);
+    const N = GARDEN_PLAN.berserkerGate;
+    floor('the berserker’s niche', N.x, N.walk.z0, N.walk.x1, N.walk.z1, N.walk.top);
     expect(bad).toEqual([]);
     // behind the inner wall from end to end, in what is left of the alleys and of the yard, in the gorge's remains, over the stairwell's filling, and outside the west walls
-    for (const [x, y, z] of [[-54, 72.5, 900], [-37, 72.5, 900], [-24, 68, 900], [-16, 68, 902], [-37, 72.5, 912], [-55, 72.5, 916], [-45, 72.5, 925], [16, 68, 902], [34, 68, 902], [34, 68, 911], [48, 68, 900], [55, 70, 905], [55, 70, 914], [60, 70, 910], [90, 68, 902], [111, 68, 900], [100, 68, 912], [-27, 78, 918], [-23, 78, 910.5], [-31.5, 78, 933], [-59, 71, 860], [-59, 71, 880], [-50, 71, 840], [-43, 71, 851]]) expect(touches(zones, x, y, z), `(${x}, ${z})`).toBe(true);
+    for (const [x, y, z] of [[-54, 72.5, 900], [-37, 72.5, 900], [-24, 68, 900], [-16, 68, 902], [-37, 72.5, 912], [-55, 72.5, 916], [-45, 72.5, 925], [34, 68, 902], [34, 68, 911], [48, 68, 900], [55, 70, 905], [55, 70, 914], [60, 70, 910], [90, 68, 902], [111, 68, 900], [100, 68, 912], [-27, 78, 918], [-23, 78, 910.5], [-31.5, 78, 933], [-59, 71, 860], [-59, 71, 880], [-50, 71, 840], [-43, 71, 851]]) expect(touches(zones, x, y, z), `(${x}, ${z})`).toBe(true);
   });
   it("the hillside's return zone ends at the garden's walls: with the old one he would be put back out of winter", () => {
     const winter = (zones: Level['zones']) => { let n = 0; for (let x = P.x0 + 0.35; x < HC.x; x += 0.5) for (let z = HC.z + 0.35; z < P.z1; z += 0.5) if (touches(zones, x, COURT.floor, z)) n++; return n; };
@@ -445,12 +497,14 @@ describe("the temple's garden, its walls (seed 1)", () => {
   // EVERY PLAIN FACE THAT RUNS TOWARD THE INNER WALL, from the solids and at every height: along one of 12 m or more he keeps his height over 40 m and more (the
   // Lead's rule, from the Movement Audit's curve). A solid that sheds him (`slideTop`) carries nobody. Open means: a body's width of air before it, in the garden
   // (`per`: samples a metre; `only`: faces at these x alone)
-  interface Face { x: number; side: string; y: number[]; z: number[]; tags: string[] }
+  /** `long`: its longest run without a break */
+  interface Face { x: number; side: string; y: number[]; z: number[]; long: number; tags: string[] }
   const plainFaces = (l: Level, least = 12, per = 2, only: (x: number) => boolean = () => true): Face[] => {
     const all = l.solids.filter((q) => q.box.max.x > P.x0 - 3 && q.box.min.x < P.x1 + 3 && q.box.max.z > P.z0 - 1 && q.box.min.z < P.z1 + 2 && q.box.max.y > 68);
     const rows = new Map<string, Map<number, string>>();
     for (const q of all) {
-      if (q.slideTop) continue;
+      // (a round one has no straight face to run along)
+      if (q.slideTop || q.shape === 'cylinder') continue;
       for (const side of [-1, 1]) {
         const x = side > 0 ? q.box.max.x : q.box.min.x, out = x + side * 0.35;
         if (out < P.x0 || out > P.x1 || !only(x)) continue;
@@ -473,9 +527,10 @@ describe("the temple's garden, its walls (seed 1)", () => {
         let j = i;
         while (j + 1 < ks.length && ks[j + 1] === ks[j] + 1) j++;
         if ((ks[j] - ks[i]) / per >= least) {
-          const at = `${x}|${side}`, was = found.get(at) ?? { x, side: side > 0 ? 'east' : 'west', y: [y, y], z: [Infinity, -Infinity], tags: new Set<string>() };
+          const at = `${x}|${side}`, was = found.get(at) ?? { x, side: side > 0 ? 'east' : 'west', y: [y, y], z: [Infinity, -Infinity], long: 0, tags: new Set<string>() };
           was.y = [Math.min(was.y[0], y), Math.max(was.y[1], y)];
           was.z = [Math.min(was.z[0], ks[i] / per), Math.max(was.z[1], ks[j] / per)];
+          was.long = Math.max(was.long, (ks[j] - ks[i]) / per);
           for (let k = i; k <= j; k++) was.tags.add(row.get(ks[k])!);
           found.set(at, was);
         }
@@ -484,51 +539,67 @@ describe("the temple's garden, its walls (seed 1)", () => {
     }
     return [...found.values()].map((q) => ({ ...q, tags: [...q.tags].sort() })).sort((p, q) => p.x - q.x);
   };
-  /** THE ONE EXCEPTION, by tag, with its reason. (The battle's low edge is none: a plain wall carries him from 1.5 m on, so it sheds him over its whole height) */
+  /** THE ONE EXCEPTION, by tag, with its reason */
   const allowed = ({ z, tags }: Face): boolean =>
     // the pagoda's storeys and its balcony's edge are 16 m long at most, and end 39 m before the inner wall
     tags.every((t) => t.startsWith('pagoda')) && z[1] - z[0] <= 16 + EPS && P.z1 - z[1] >= 39 - EPS;
   const list = (l: Level, name: string): Face[] => {
     const faces = plainFaces(l);
-    for (const q of faces) console.log(`PLAIN FACE, ${name}: x ${q.x} ${q.side}, y ${q.y.join(' to ')}, z ${q.z.join(' to ')}: ${q.tags.join(', ')}${allowed(q) ? ' (allowed)' : ''}`);
+    for (const q of faces) console.log(`PLAIN FACE, ${name}: x ${q.x} ${q.side}, y ${q.y.join(' to ')}, z ${q.z.join(' to ')}, ${q.long} m on end: ${q.tags.join(', ')}${allowed(q) ? ' (allowed)' : ''}`);
     return faces;
   };
   const at = (faces: Face[]) => faces.filter((q) => !allowed(q)).map((q) => [q.x, q.side]);
+  /** the longest run on one of the garden's faces */
+  const run = (faces: Face[], x: number) => Math.max(0, ...faces.filter((q) => q.x === x).map((q) => q.long));
   it('no plain face of 12 m or more runs toward the inner wall, but the pagoda’s', () => {
     const faces = list(L, 'as built');
-    expect(at(faces)).toEqual([]);
     expect(faces.some((q) => q.tags.some((t) => t.startsWith('pagoda'))), 'the pagoda is still an exception that is needed').toBe(true);
-    // THE CONTROLS: with a plain edge its long sides are faces, without the ice the hall's side is one, without the piers the west and the east wall are
-    const plainEdge: Level = { ...L, solids: L.solids.map((s) => (s.tag === EDGE_PARTS.tag ? { ...s, slideTop: false } : s)) };
-    expect(new Set(plainFaces(plainEdge).flatMap((q) => q.tags)).has(EDGE_PARTS.tag), 'a plain edge').toBe(true);
-    expect(at(list(noIce, 'without the ice'))).toEqual([[HC.x, 'east']]);
-    expect(at(list(without(part('east piers', 'west piers')), 'without the piers'))).toEqual([[P.x0, 'east'], [P.x1, 'west']]);
+    // THE CONTROLS (before the garden itself is asked, so that a red garden does not hide them): without the ice the hall's side is a face, without the piers the west and the east wall are plain over 25 m and more
+    expect(at(list(noIce, 'without the ice'))).toContainEqual([HC.x, 'east']);
+    const bare = list(without(part('east piers', 'west piers')), 'without the piers');
+    expect([run(bare, P.x0) > 25, run(bare, P.x1) > 25]).toEqual([true, true]);
+    expect(at(faces)).toEqual([]);
   }, T);
 
   it('along the east wall no plain face is longer than 8 m', () => {
-    const east = (l: Level) => plainFaces(l, 8.05, 10, (x) => x > P.x1 - 3).map((q) => [q.x, q.side]);
-    expect(east(L)).toEqual([]);
-    expect(east(without(part('east piers'))), 'the control: without the piers').toEqual([[P.x1, 'west']]);
+    const east = (l: Level) => plainFaces(l, 8.05, 10, (x) => x > P.x1 - 3);
+    expect(run(east(without(part('east piers'))), P.x1), 'the control: without the piers').toBeGreaterThan(25);
+    expect(east(L).map((q) => `x ${q.x}, looking ${q.side}: ${q.long.toFixed(1)} m on end, y ${q.y.join(' to ')}, z ${q.z.join(' to ')}`)).toEqual([]);
   }, T);
 
-  it('no floor within 10 m of the inner wall is high enough to bring him near its top', () => {
-    const highest = (w: PhysicsWorld) => {
-      let high = -Infinity, at = '';
+  // THE RAISED PATH IS THE ONE FLOOR NEAR THE INNER WALL, and how near it may come is FLOWN with the real player, not reckoned (the Movement Audit, 24 Dec: 4.25 m are left over its high stage; summer's tower, under the east
+  // wall, leaves 3.80). Those flights hold for these places and heights alone: any other floor in the strip has not been flown and does not belong there.
+  it('within 10 m of the inner wall there is no floor over 68.3 but the raised path the plan has there, as far below the wall as was flown', () => {
+    const { mid, high, decks, stairs } = GARDEN_PLAN.tiers, E = SCENE_PARTS.edge;
+    /** the raised path's floors, by place: a deck, a stair, or an edge he catches on a deck's outer side */
+    const flown = (x: number, y: number, z: number): boolean => {
+      const on = (r: Rect, more = 0) => x >= r.x0 - more && x <= r.x1 + more && z >= r.z0 - more && z <= r.z1 + more;
+      return decks.some((d) => (on(d.rect) && Math.abs(y - (d.on === 'mid' ? mid : high)) < 0.01) || (on(d.rect, E.deep) && y < (d.on === 'mid' ? mid : high))) || stairs.some((s) => on(s.rect) && y <= (s.to === 'mid' ? mid : high) + EPS);
+    };
+    const floors = (w: PhysicsWorld): { other: string[]; least: number; seen: number } => {
+      const other: string[] = [];
+      let least = Infinity, seen = 0;
       for (let x = P.x0 + 0.5; x < P.x1; x += 0.5) for (let z = COURT.inner.z0 - 10; z < (Math.abs(x) < COURT.gatehouse.x1 + 0.4 ? COURT.gatehouse.z0 : COURT.inner.z0) - 0.4; z += 0.5) {
         const g = w.groundHeight(x, z, 78);
-        if (g.solid?.slideTop || g.y > 78 || g.y <= high) continue;
-        if (!w.isFree(box3(x - 0.35, g.y + 0.02, z - 0.35, x + 0.35, g.y + 1.8, z + 0.35))) continue;
-        high = g.y;
-        at = `(${x}, ${g.y.toFixed(2)}, ${z})`;
+        if (g.solid?.slideTop || g.y > 78 || !w.isFree(box3(x - 0.35, g.y + 0.02, z - 0.35, x + 0.35, g.y + 1.8, z + 0.35))) continue;
+        // (7.3 m is what the Lead reckons for a flight off a launched enemy, 3.6 what has to be left over it; the wall's own top there)
+        least = Math.min(least, innerTop(x) - (g.y + 7.3));
+        if (g.y <= 68.3 + EPS) continue;
+        if (flown(x, g.y, z)) seen++; else other.push(`(${x}, ${g.y.toFixed(2)}, ${z})${g.solid ? ` ${g.solid.tag}` : ''}`);
       }
-      return { room: Math.min(COURT.inner.top, COURT.gatehouse.top) - (high + 7.3), at };
+      return { other, least, seen };
     };
-    const { room, at } = highest(ph);
-    expect(room, `from ${at}`).toBeGreaterThanOrEqual(3.6 - EPS);
-    // THE CONTROL: a block one metre high, on the clear ground of a descent
-    const [x, z] = GARDEN_PLAN.descents[0].at, block: Solid = { id: 9_000_000, material: 'stone', tag: 'control', box: box3(x - 1, 67, z - 4, x + 1, COURT.floor + 1, z - 2) };
-    expect(highest(new PhysicsWorld({ ...L, solids: [...L.solids, block] })).room).toBeLessThan(3.6);
-  });
+    const got = floors(ph);
+    expect(got.other.slice(0, 10)).toEqual([]);
+    expect(got.seen, 'the raised path is there').toBeGreaterThan(50);
+    expect(got.least, 'left under the wall’s own top').toBeGreaterThanOrEqual(3.6 - EPS);
+    // THE CONTROLS: a block 1 m high on the clear ground of winter's descent; the same path 1.5 m higher
+    const [x, z] = GARDEN_PLAN.descents.find((d) => d.into === '-z')!.at, block: Solid = { id: 9_000_000, material: 'stone', tag: 'control', box: box3(x - 1, 67, z - 4, x + 1, COURT.floor + 1, z - 2) };
+    const more = floors(new PhysicsWorld({ ...L, solids: [...L.solids, block] }));
+    expect([more.other.length > 0, more.least < 3.6], 'a block').toEqual([true, true]);
+    const lifted = L.solids.map((s) => (C.partOf.get(s.id) === "spring's walk" ? { ...s, box: box3(s.box.min.x, s.box.min.y + 1.5, s.box.min.z, s.box.max.x, s.box.max.y + 1.5, s.box.max.z) } : s));
+    expect(floors(new PhysicsWorld({ ...L, solids: lifted })).other.length, 'the path higher than flown').toBeGreaterThan(0);
+  }, T);
 
   it('no ground in the garden over 68.3, and the gatehouse’s passage is level', () => {
     const bad: string[] = [];
@@ -556,7 +627,9 @@ describe("the temple's garden, its walls (seed 1)", () => {
           sim.step(i, FIXED_DT);
           if (back === was) (last = { ...p.pos }), (ticks = k);
           on ||= l.solids.some((s) => s.slideTop && Math.abs(p.pos.y - s.box.max.y) < 0.06 && p.pos.x > s.box.min.x - 0.35 && p.pos.x < s.box.max.x + 0.35 && p.pos.z > s.box.min.z - 0.35 && p.pos.z < s.box.max.z + 0.35);
-          down = p.pos.y < q.y - 4;
+          // (behind the inner wall east of the great stair lies a floor of its own, a metre under that wall's top: whoever comes down there has come down)
+          const at = p.pos, ledge = Math.abs(at.y - LEDGE.top) < 0.05 && at.x > LEDGE.x0 - 0.35 && at.x < LEDGE.x1 + 0.35 && at.z > LEDGE.z0 - 0.35 && at.z < LEDGE.z1 + 0.35;
+          down = p.pos.y < q.y - 4 || ledge;
         }
         out.tries++;
         if (on) out.touched++;
@@ -583,13 +656,15 @@ describe("the temple's garden, its walls (seed 1)", () => {
     it('dropped on every outer wall and on the piers, whichever side he comes down on', () => {
       // (clear of the higher walls at a wall's ends, and of the gatehouse)
       const { inner: I, east: E, west: W, step: S, south } = COURT, z = (I.z0 + I.z1) / 2;
-      none('the inner wall', [I.west, I.east].flatMap(([a, b]) => along(a + 1, b - 1, 3, (x) => ({ x, y: I.top + 2, z }))));
-      none('the east wall', along(E.z0 + 1, E.z1 - 1, 3, (u) => ({ x: (E.x0 + E.x1) / 2, y: E.top + 2, z: u })));
-      none('the south wall', along(south.x0 + 1, E.x0 - 0.5, 3, (x) => ({ x, y: south.top + 2, z: (south.z0 + south.z1) / 2 })));
+      /** 2 m over a wall that is `top` high there. Beside a step in its height: over the higher side, or he would start inside it */
+      const over = (top: (u: number) => number, u: number) => Math.max(top(u - 0.6), top(u), top(u + 0.6)) + 2;
+      none('the inner wall', [I.west, I.east].flatMap(([a, b]) => along(a + 1, b - 1, 3, (x) => ({ x, y: over(innerTop, x), z }))));
+      none('the east wall', along(E.z0 + 1, E.z1 - 1, 3, (u) => ({ x: (E.x0 + E.x1) / 2, y: over(eastTop, u), z: u })));
+      none('the south wall', along(south.x0 + 1, E.x0 - 0.5, 3, (x) => ({ x, y: over(southTop, x), z: (south.z0 + south.z1) / 2 })));
       none('the west wall', along(W.z0 + 0.5, I.z0 - 1, 2, (u) => ({ x: (W.x0 + W.x1) / 2, y: W.top + 2, z: u })));
       none('the step at the hall', along(S.x0 + 1, S.x1 - 1, 0.75, (x) => ({ x, y: S.top + 2, z: (S.z0 + S.z1) / 2 })));
-      for (const [name, at, face, way, top] of [['the east piers', PIERS.east, E.x0, -1, E.top], ['the west piers', PIERS.west, W.x1, 1, W.top]] as const)
-        none(name, at.flatMap((u) => [0.1, 0.25, 0.4].flatMap((d) => [0.1, 0.3, 0.5, 0.7, 0.9].map((dz) => ({ x: face + way * d, y: top + 2, z: u + dz })))));
+      for (const [name, at, face, way, top] of [['the east piers', PIERS.east, E.x0, -1, eastTop], ['the west piers', PIERS.west, W.x1, 1, () => W.top]] as const)
+        none(name, at.flatMap((u) => [0.1, 0.25, 0.4].flatMap((d) => [0.1, 0.3, 0.5, 0.7, 0.9].map((dz) => ({ x: face + way * d, y: over(top, u + dz), z: u + dz })))));
     }, T);
   });
 
@@ -635,7 +710,7 @@ describe("the temple's garden, its walls (seed 1)", () => {
     expect(ph.isFree(box3(S.x - 0.5, S.y + 0.02, S.z - 0.5, S.x + 0.5, S.y + 2, S.z + 0.5))).toBe(true);
   });
 
-  // THE TERRACE AND THE ARCHERS' WALK ON FOOT (the archers' stair, up and down: `gardenEdge.test.ts`)
+  // THE WAY IN ON FOOT
   it('out of gate 3 over the terrace into the garden and back by its two flights, at a run and at a sprint', () => {
     const { up: U, floor: F, down: D } = TERRACE, x = (G3.passage[0] + G3.passage[1]) / 2, half = (G3.passage[1] - G3.passage[0]) / 2 - 0.6, mid = (F.z0 + F.z1) / 2, bad: string[] = [];
     for (const pace of ['run', 'sprint'] as Pace[]) for (const o of [-half, -half / 2, 0, half / 2, half]) {
@@ -648,22 +723,20 @@ describe("the temple's garden, its walls (seed 1)", () => {
     expect(bad).toEqual([]);
   }, T);
   /** the real player set down on a floor, and whether the game put him back since */
-  const stood = (x: number, y: number, z: number) => {
-    const M: Level = { ...L, spawns: { ...L.spawns, player: { x, y: ph.groundHeight(x, z, y + 0.3).y, z }, playerYaw: 0, enemies: [] } }, sim = new Sim(M, { activation: true }), p = components.createPlayer(sim, M);
+  const stood = (x: number, y: number, z: number, l = L) => {
+    const M: Level = { ...l, spawns: { ...l.spawns, player: { x, y: ph.groundHeight(x, z, y + 0.3).y, z }, playerYaw: 0, enemies: [] } }, sim = new Sim(M, { activation: true }), p = components.createPlayer(sim, M);
     const w = { sim, p, returned: 0 };
     sim.events.on('playerReturned', () => void w.returned++);
     return w;
   };
-  const W = HIS.walk;
-  it('he jumps down over the parapet and over the balustrade, on every side, and lands on the garden’s floor', () => {
-    const { floor: F, up: U, down: D, top } = TERRACE, bad: string[] = [], midZ = (F.z0 + F.z1) / 2;
+  it('he leaps off the landing where it has no steps, and lands on the garden’s floor', () => {
+    const { floor: F, top } = TERRACE, bad: string[] = [], wall = doorPlaces().find((D) => D.forward)!.face, run = 3;
     // [from, the way, how far it is to the edge]
     const leaps: [[number, number, number], [number, number], number][] = [];
-    // (over the archers' parapet, from the landing's end to a body's width before the avenue's north wall)
-    for (let z = STAIR.z1 + 0.5; z < W.z1 - 0.9; z += 1) leaps.push([[W.x1 - 0.6, W.top, z], [-1, 0], W.x1 - 0.6 - HIS.x]);
-    for (const z of [midZ - 1.5, midZ, midZ + 1.5]) leaps.push([[F.x0 + 3, top, z], [-1, 0], 3], [[F.x1 - 3, top, z], [1, 0], 3]);
-    for (const x of [(F.x0 + U.x0) / 2, (U.x1 + F.x1) / 2]) leaps.push([[x, top, F.z0 + 3], [0, -1], 3]);
-    for (const x of [(F.x0 + D.x0) / 2, (D.x1 + F.x1) / 2]) leaps.push([[x, top, F.z1 - 3], [0, 1], 3]);
+    // (its west side is free from the wall that steps forward round autumn's gate on, its south side east of gate 3's house)
+    for (const z of [wall + 1, (wall + F.z1) / 2, F.z1 - 1]) leaps.push([[F.x0 + run, top, z], [-1, 0], run]);
+    for (const z of [F.z0 + 1, (F.z0 + F.z1) / 2, F.z1 - 1]) leaps.push([[F.x1 - run, top, z], [1, 0], run]);
+    leaps.push([[(G3.x1 + F.x1) / 2, top, F.z0 + run], [0, -1], run]);
     for (const [[x, y, z], [dx, dz], edge] of leaps) {
       const w = stood(x, y, z), yaw = yawOf({ x: dx, y: 0, z: dz });
       let gone = 0, jumped = false, down = false;
@@ -679,36 +752,42 @@ describe("the temple's garden, its walls (seed 1)", () => {
       }
       if (!down || w.returned) bad.push(`from (${x}, ${y}, ${z}) toward (${dx}, ${dz}): ${w.returned ? 'put back' : 'not down'}, at (${w.p.pos.x.toFixed(2)}, ${w.p.pos.y.toFixed(2)}, ${w.p.pos.z.toFixed(2)})`);
     }
-    expect(leaps.length).toBe(18);
     expect(bad).toEqual([]);
   }, T);
-  it('nothing holds him in any corner of the walk, the stair, the gate, the outer walls, the piers and the terrace', () => {
-    const { floor: F, up: U, down: D, top } = TERRACE, face = HIS.x, south = ARROW_WALK.gardenWall.z1, c = 0.4, bad: string[] = [];
-    const inner = c + COURT.parapet.thick, floor = COURT.floor, fill = COURT.floor + (3 * (TERRACE.top - COURT.floor)) / TERRACE.steps;
+  it('nothing holds him in any corner of the way in, the outer walls, the piers and the gates', () => {
+    const { floor: F, down: D, top } = TERRACE, c = 0.4, bad: string[] = [], floor = COURT.floor, doors = doorPlaces(), forward = doors.find((q) => q.forward)!, trunks = GARDEN_PLAN.doors.trunks;
+    const south = ARROW_WALK.gardenWall.z1, ahead = forward.forward!;
+    /** (right beside the pier at spring's gate a cherry's trunk fills the place) */
+    const roomy = ([x, , z]: [number, number, number]) => trunks.at.every(([u, v]) => Math.hypot(x - u, z - v) > trunks.r + 0.35);
     const places: [number, number, number][] = [
-      // on the walk and the landing
-      [W.x1 - c, W.top, W.z0 + c], [W.x1 - c, W.top, W.z1 - c], [face + inner, W.top, W.z1 - c], [face + inner, W.top, STAIR.z1 + c], [STAIR.x1 + c, W.top, STAIR.z0 + c],
-      // before the gate, beside the stair and at its foot
-      [face - c, floor, STAIR.z1 + c], [face - c, floor, HIS.z], [STAIR.x0 - c, floor, STAIR.z0 + c],
       // in the corners of the outer walls, and on both sides of every pier
       [P.x0 + c, floor, HC.z + c], [P.x0 + c, floor, P.z1 - c], [P.x1 - c, floor, P.z0 + c], [P.x1 - c, floor, P.z1 - c], [HC.x - c, floor, HC.z + c], [HC.x + c, floor, P.z0 + c],
-      ...([[PIERS.east, P.x1 - c], [PIERS.west, P.x0 + c]] as const).flatMap(([at, x]) => at.flatMap((z): [number, number, number][] => [[x, floor, z - c], [x, floor, z + PIERS.wide + c]])),
-      // on the terrace, on the stone between gate 3's house and the steps, and on the ground on both sides of either flight
-      ...[F.x0 + inner, F.x1 - inner].flatMap((x): [number, number, number][] => [F.z0 + inner, F.z1 - inner].map((z) => [x, top, z])),
-      [G3.x0 + c, fill, G3.z1 + c], [G3.x1 - c, fill, G3.z1 + c],
-      ...[U.x0 - c, F.x0 + c, U.x1 + c, F.x1 - c].flatMap((x): [number, number, number][] => [south + c, F.z0 - c].map((z) => [x, floor, z])),
-      [D.x0 - c, floor, F.z1 + c], [D.x1 + c, floor, F.z1 + c],
+      ...([[PIERS.east, P.x1 - c], [PIERS.west, P.x0 + c]] as const).flatMap(([at, x]) => at.flatMap((z): [number, number, number][] => [[x, floor, z - c], [x, floor, z + PIERS.wide + c]])).filter(roomy),
+      // behind either cherry at spring's gate, where trunk and wall meet, on both its sides
+      ...trunks.at.flatMap(([, z]): [number, number, number][] => [[P.x1 - c, floor, z - trunks.r - c], [P.x1 - c, floor, z + trunks.r + c]]).filter(([, , z]) => PIERS.east.every((p) => z < p - 0.35 || z > p + PIERS.wide + 0.35)),
+      // on the landing
+      ...[F.x0 + c, F.x1 - c].flatMap((x): [number, number, number][] => [F.z0 + c, F.z1 - c].map((z) => [x, top, z])),
+      // on the ground round it: beside gate 3's house, in the corner with the wall that steps forward, at the foot of its sides and of the steps
+      [G3.x1 + c, floor, south + c], [G3.x1 + c, floor, F.z0 - c], [F.x1 + c, floor, F.z0 + c], [F.x1 + c, floor, F.z1 + c], [F.x0 - c, floor, forward.face + c], [F.x0 - c, floor, F.z1 + c], [D.x0 - c, floor, D.z1 + c], [D.x1 + c, floor, D.z1 + c],
+      // where that wall leaves the old one, and in the open gates before their shut leaves
+      [ahead.x0 - c, floor, south + c],
+      ...doors.filter((q) => q.into === '+z').flatMap((q): [number, number, number][] => [[q.room.x0 + c, floor, q.leaf + c], [q.room.x1 - c, floor, q.leaf + c]]),
     ];
+    /** at a run, in one of eight directions, he comes 2 m away from there */
+    const leaves = (l: Level, x: number, y: number, z: number): boolean => Array.from({ length: 8 }, (_, h) => (h * Math.PI) / 4).some((yaw) => {
+      const q = stood(x, y, z, l);
+      for (let k = 0; k < 90; k++) { const i = emptyInput(); i.cameraYaw = yaw; i.move = { x: 0, y: 1 }; i.down.forward = true; q.sim.step(i, FIXED_DT); }
+      return !q.returned && Math.hypot(q.p.pos.x - x, q.p.pos.z - z) >= 2;
+    });
     for (const [x, y, z] of places) {
       const w = stood(x, y, z), at = { ...w.p.pos };
       if (Math.hypot(at.x - x, at.y - y, at.z - z) > 0.1) { bad.push(`no room at (${x.toFixed(2)}, ${y}, ${z.toFixed(2)}): he stands at (${at.x.toFixed(2)}, ${at.y.toFixed(2)}, ${at.z.toFixed(2)})`); continue; }
-      const leaves = Array.from({ length: 8 }, (_, h) => (h * Math.PI) / 4).some((yaw) => {
-        const q = stood(x, y, z);
-        for (let k = 0; k < 90; k++) { const i = emptyInput(); i.cameraYaw = yaw; i.move = { x: 0, y: 1 }; i.down.forward = true; q.sim.step(i, FIXED_DT); }
-        return !q.returned && Math.hypot(q.p.pos.x - x, q.p.pos.z - z) >= 2;
-      });
-      if (!leaves) bad.push(`held at (${x.toFixed(2)}, ${y}, ${z.toFixed(2)})`);
+      if (!leaves(L, x, y, z)) bad.push(`held at (${x.toFixed(2)}, ${y}, ${z.toFixed(2)})`);
     }
+    // THE CONTROL: at the last of them, between four blocks, he does not get away
+    const [x, y, z] = places[places.length - 1];
+    const shut = [[-1.2, 0], [1.2, 0], [0, -1.2], [0, 1.2]].map(([u, v], i): Solid => ({ id: 9_000_000 + i, material: 'stone', tag: 'control', box: box3(x + u - 0.8, floor - 1, z + v - 0.8, x + u + 0.8, floor + 12, z + v + 0.8) }));
+    expect(leaves({ ...L, solids: [...L.solids, ...shut] }, x, y, z), 'the control').toBe(false);
     expect(bad).toEqual([]);
   }, T);
 });
