@@ -61,7 +61,7 @@ export const WATCH_V2_FIGHT = {
   /** the lookouts, from the lowest up. m out from the landing's outer edge (`r1`), and `v` m along the stair's way: she in the lookout behind its cover,
    *  he on the landing, on the side the stair comes up and clear of the rubble on the fourth. `room`: their boxes end at the cover's inner face. `flight`: how far m up and down the stair he follows.
    *  `wakes`: m of the stair below his landing on which the player's feet make him join */
-  bays: { archers: [2144, 2145, 2146, 2147, 2148, 2149], reds: [2150, 2151, 2152, 2153, 2154, 2155], archer: { out: 1.35, v: 0 }, red: { out: -1.2, v: -0.6 }, room: { out: 1.9, v: 1.3 }, flight: 6, wakes: 6 },
+  bays: { archers: [2144, 2145, 2146, 2147, 2148, 2149], reds: [2150, 2151, 2152, 2153, 2154, 2155], archer: { out: 1.35, v: 0 }, red: { out: -1.2, v: -0.6 }, room: { out: 1.9, v: 2.0 }, flight: 6, wakes: 6 },
   /** on the gallery, m from the tower's middle. He stands beside the well, clear of the roof's posts; the sorcerer outside the eaves, so that
    *  nothing is over him as he takes off */
   top: {
