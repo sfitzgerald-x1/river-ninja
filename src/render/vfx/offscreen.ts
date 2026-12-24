@@ -52,7 +52,14 @@ const ARROW_R = 0.12;
 export const PULSE_LOW = 0.8;
 const RECTS = 24;
 /** Not an actor: the id of a mark to a landing spot. */
-const SPOT = -2;
+const SPOT = -2, VOLLEY = -3;
+
+/** Time to the player's centre plane, until the entire shot has passed his body. */
+function incoming(q: ProjectileView, me: CharacterView, radius: number) {
+  const b = q.vel, speed = Math.hypot(b.x, b.y, b.z) || 1, half = me.height / 2, r = BODY_SIZE.player.radius;
+  const on = ((me.pos.x - q.pos.x) * b.x + (me.pos.y + half - q.pos.y) * b.y + (me.pos.z - q.pos.z) * b.z) / speed;
+  return on + (r * Math.abs(b.x) + half * Math.abs(b.y) + r * Math.abs(b.z)) / speed + radius > 0 ? Math.max(0, on / speed) : -1;
+}
 
 interface Tell { /** her arrow is in the air (its projectile, else -1): from 40 m it takes over a second to him, and the mark stays with it */ shot: number; /** s until it is with him */ eta: number; /** she draws again while it flies: one mark for both, the arrow's first; the new draw keeps its own time until then */ again: boolean; /** his view says so itself (`signHidden`): his warning runs and nothing of it can be read */ sign: boolean; nextKind: Kind; nextAge: number; nextDuration: number; /** meant for somebody else for now: kept, not painted */ aside: boolean; /** in the picture (its place there, px), and for how long yet its mark hangs there */ over: boolean; sx: number; sy: number; held: number; live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean; /** s left at most of the leap it has become, and that landing's tell id */ air: number; landing: number; /** has he had a view since this began? */ viewed: boolean; /** where a thrown fire will land, not an attacker: whose it is, and that landing's tell id */ spot: boolean; owner: number; tell: number; angle: number; alpha: number; /** where on the edge it was last drawn (screen angle; NaN: nowhere yet) */ at: number }
 
@@ -118,6 +125,9 @@ const colour = (k: Kind) => (k === 'sweep' || k === 'slam' || k === 'thrust' ? P
 export class OffscreenTells {
   private tells: Tell[] = Array.from({ length: TELLS }, newTell);
   private order: Tell[] = [];
+  // Later volleys have no wind-up. Keep their ids separately from the caster's
+  // sign, which belongs only to the time he is gathering fire.
+  private balls = new Map<number, { ids: number[]; mark?: Tell }>();
   /** This frame's marks, the most important first (`shown` of them); the first MAX_MARKS are painted in full. Read by tests. */
   readonly marks = Array.from({ length: MAX_MARKS }, newMark);
   shown = 0;
@@ -161,6 +171,12 @@ export class OffscreenTells {
     const down = (id: number, landing: number) => { for (const t of this.tells) if (t.live && t.id === id && t.air > 0 && t.landing === landing) { t.air = 0; t.ended = 0; } };
     return [
       bus.on('enemyTelegraph', e => { open(e.enemyId, e.kind, e.pos, e.duration); }),
+      bus.on('throw', e => {
+        if (e.kind !== 'fireBolt' || e.vel.y > .5) return; // rising sky rain has its own landing marks
+        let volley = this.balls.get(e.ownerId);
+        if (!volley) this.balls.set(e.ownerId, volley = { ids: [] });
+        volley.ids.push(e.projectileId);
+      }),
       // She has let go: the warning she drew under goes over to her arrow. (One meant for somebody else has none.)
       bus.on('throw', e => { if (e.kind !== 'arrow') return; for (const t of this.tells) if (t.live && t.id === e.ownerId && t.kind === 'shoot' && !t.aside && !t.spot) { t.shot = e.projectileId; t.eta = 0; t.again = false; t.ended = -1; t.seen = t.checked = true; } }),
       // He has leapt (his `telegraph` clears as he takes off): the mark holds from his announced landing until that settles.
@@ -188,7 +204,7 @@ export class OffscreenTells {
     ];
   }
 
-  clear() { for (const t of this.tells) t.live = false; for (const g of this.strikes) g.left = 0; this.shown = 0; }
+  clear() { this.balls.clear(); for (const t of this.tells) t.live = false; for (const g of this.strikes) g.left = 0; this.shown = 0; }
   /** Strikes announced on the ground and not over yet, by their owner (`left`: s at most, should no end ever come). */
   private strikes: { owner: number; id: number; left: number }[] = [];
   private striking(owner: number) { for (const g of this.strikes) if (g.left > 0 && g.owner === owner) return true; return false; }
@@ -198,8 +214,9 @@ export class OffscreenTells {
     this.lapse += simDt;
     for (const g of this.strikes) if (g.left > 0) g.left -= simDt;
     let him: number | undefined, me: CharacterView | undefined; for (let i = 0; i < views.length; i++) if (views[i].kind === 'player') { me = views[i]; him = me.id; break; }
+    if (this.balls.size) this.followFire(views, shots, me);
     for (const t of this.tells) {
-      if (!t.live) continue;
+      if (!t.live || t.id === VOLLEY) continue;
       if (t.spot) { // (its thrower may fall meanwhile: it comes down all the same)
         if (t.ended >= 0) { if ((t.ended += simDt) > END_FADE) t.live = false; } else if ((t.age += simDt) > t.duration + (t.tell < 0 ? 0 : AIR_SPARE)) t.ended = 0;
         continue;
@@ -207,10 +224,8 @@ export class OffscreenTells {
       if (t.shot >= 0) { // with her arrow, whatever becomes of her, until that has landed, hit, been turned away or passed him: then gone at once
         t.age += simDt; if (t.again) t.nextAge += simDt; let q: ProjectileView | undefined; if (shots) for (let i = 0; i < shots.length; i++) if (shots[i].id === t.shot) { q = shots[i]; break; }
         if (q && me && !q.stuck) { // (one that flies is among the shots from its first picture on: missing, it is over, be it in the very step it was let go)
-          const b = q.vel, speed = Math.hypot(b.x, b.y, b.z) || 1, half = me.height / 2, r = BODY_SIZE.player.radius;
-          const on = ((me.pos.x - q.pos.x) * b.x + (me.pos.y + half - q.pos.y) * b.y + (me.pos.z - q.pos.z) * b.z) / speed;
-          t.x = q.pos.x; t.y = q.pos.y - CHEST; t.z = q.pos.z; t.eta = Math.max(0, on / speed);
-          if (on + (r * Math.abs(b.x) + half * Math.abs(b.y) + r * Math.abs(b.z)) / speed + ARROW_R > 0) continue; // (past him: past every part of him, for a steep one meets his feet long after his chest)
+          t.x = q.pos.x; t.y = q.pos.y - CHEST; t.z = q.pos.z; t.eta = incoming(q, me, ARROW_R);
+          if (t.eta >= 0) continue;
         }
         t.shot = -1; if (!t.again) { t.live = false; continue; }
         t.again = t.seen = false; t.kind = t.nextKind; t.age = t.nextAge - simDt; t.duration = t.nextDuration;
@@ -218,7 +233,7 @@ export class OffscreenTells {
       let a: CharacterView | undefined;
       for (let i = 0; i < views.length; i++) if (views[i].id === t.id) { a = views[i]; break; }
       if (a) {
-        if (a.hp <= 0) { t.live = false; continue; }
+        if (a.hp <= 0 || (a.ninjaClass === 'sorcerer' && t.kind === 'fire' && !a.telegraph)) { t.live = false; continue; }
         // Whom it is meant for is decided while he draws. The warning lives on for as long: he may turn back, and says nothing new then. If it was
         // meant for somebody else as the draw ended, it goes with it: his view names nobody any more, and that must not make it one for him.
         if (t.ended < 0 && (publishes(a) ? !!a.telegraph : t.age + simDt < t.duration)) t.aside = flies(t.kind) && elsewhere(a, him);
@@ -251,6 +266,33 @@ export class OffscreenTells {
     }
   }
 
+  private followFire(views: readonly CharacterView[], shots?: readonly ProjectileView[], me?: CharacterView) {
+    for (const [owner, volley] of this.balls) {
+      let t = volley.mark;
+      if (!t) {
+        const caster = views.find(v => v.id === owner);
+        if (caster?.ninjaClass !== 'sorcerer' || elsewhere(caster, me?.id)) { this.balls.delete(owner); continue; }
+        t = this.tells.find(q => !q.live);
+        if (!t) this.tells.push(t = newTell());
+        volley.mark = Object.assign(t, newTell(), { id: VOLLEY, kind: 'fire', live: true, checked: true, age: 1, duration: 1 });
+      }
+      let nearest = Infinity, count = 0;
+      if (me && shots) for (const id of volley.ids) {
+        const q = shots.find(s => s.id === id);
+        if (!q || q.stuck || q.owner !== 'enemy' || q.kind !== 'fireBolt') continue;
+        const eta = incoming(q, me, .25);
+        if (eta < 0) continue;
+        volley.ids[count++] = id;
+        const d = (q.pos.x-me.pos.x)**2 + (q.pos.y-me.pos.y-me.height/2)**2 + (q.pos.z-me.pos.z)**2;
+        if (d >= nearest) continue;
+        nearest = d; t.shot = id; t.eta = eta;
+        t.x = q.pos.x; t.y = q.pos.y - CHEST; t.z = q.pos.z;
+      }
+      volley.ids.length = count;
+      if (!count) { t.live = false; this.balls.delete(owner); }
+    }
+  }
+
   private lapse = 0;
   /** Decide this frame's marks (no drawing). `dt`: s since the last frame's (by itself: the sim time gone by). */
   layout(w: number, h: number, camera: T.Camera, player: CharacterView | undefined, dt = this.lapse) {
@@ -270,6 +312,7 @@ export class OffscreenTells {
       t.over = v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1;
       if (t.over) { // on screen: its own tell shows it (at a landing spot, the small flames), or the mark does (and stays a moment, for one who slips in and out of sight)
         t.at = NaN;
+        if (t.id === VOLLEY) continue;
         // Mechanics already handles brief occlusion for signHidden. Never add a second hold.
         if (t.sign) t.held = 0;
         else {
