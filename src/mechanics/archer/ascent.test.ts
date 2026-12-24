@@ -8,7 +8,7 @@ import { dist3 } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { buildAscent } from '../../world';
 import { hazardAt } from '../enemies';
-import { ARCHER_AI } from './archer';
+import { ARCHER_AI, herGrounds, holdsFire } from './archer';
 import { arena } from './testkit';
 
 // heavy measurement loops: generous timeout under the full parallel suite (no wall-clock assertions)
@@ -32,9 +32,18 @@ describe("archers at the ascent's posts", () => {
     expect(posts.length).toBeGreaterThanOrEqual(1);
     const lines: string[] = [];
     let ok = 0;
+    let closed = 0;
     for (const { archer, squad } of posts) {
-      // candidate player spots: the squad's other posts and patrol points
-      const spots = squad.flatMap((s) => [s.pos, ...(s.patrol ?? [])]);
+      // candidate player spots: the squad's other posts and patrol points, but for those where she holds her fire because another group fights
+      // there (the lead, a36d7fe8: the terrace archers' only squad spots are each other's perches, over group 3's alley)
+      const all = squad.flatMap((s) => [s.pos, ...(s.patrol ?? [])]);
+      const grounds = herGrounds(level, archer);
+      const spots = all.filter((p) => !holdsFire(grounds, p));
+      if (all.length && !spots.length) {
+        closed++;
+        lines.push(`archer ${archer.id} (squad ${archer.groupId}): every spot of its squad is another group's ground`);
+        continue;
+      }
       let hitFrom: string | null = null;
       let tried = 0;
       let fell = false;
@@ -70,6 +79,7 @@ describe("archers at the ascent's posts", () => {
       );
     }
     console.log(`ASCENT POSTS (${ok}/${posts.length} hit)\n${lines.join('\n')}`);
-    expect(ok).toBeGreaterThanOrEqual(Math.ceil(posts.length * 0.75));
+    expect(posts.length - closed).toBeGreaterThanOrEqual(1);
+    expect(ok).toBeGreaterThanOrEqual(Math.ceil((posts.length - closed) * 0.75));
   });
 });

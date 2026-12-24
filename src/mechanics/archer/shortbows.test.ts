@@ -58,9 +58,12 @@ describe('short bows', () => {
       const from = at(30, 1, 0);
       const hit = { attackerId: w.player.id, damage: 1, kind: 'shuriken', pos: { ...a.pos }, knockback: { x: 0, y: 0, z: 0 }, heavy: false, thrownFrom: from } as unknown as HitInfo;
       a.receiveHit(hit, w.ctx());
-      return (a as unknown as { thrownAt: boolean }).thrownAt;
+      const s = a as unknown as { thrownAt: boolean; lastKnown: Vec3 };
+      return { turnsTo: s.lastKnown.x, mayAnswer: s.thrownAt };
     };
-    expect(facing(true)).toBe(false);
-    expect(facing(false)).toBe(true);
+    expect(facing(true).turnsTo, 'she learns only where it struck her').toBeCloseTo(0, 0);
+    expect(facing(false).turnsTo, 'she learns where he threw from').toBeCloseTo(30, 0);
+    // (his hit opens another group's ground to her, whatever her bow: the lead, a36d7fe8)
+    expect([facing(true).mayAnswer, facing(false).mayAnswer]).toEqual([true, true]);
   });
 });
