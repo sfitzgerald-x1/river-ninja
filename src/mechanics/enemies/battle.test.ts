@@ -1199,8 +1199,9 @@ describe('keepTold: every running battle keeps its living members told while the
     ];
     const w = world(sp, at(0, 0, 3), l), b = new Battles(l);
     const [m1, m2, out] = w.ninjas;
+    const keepAlive = () => { w.player.health.hp = w.player.health.max; b.step(w.ctx()); };
     // 1. Before fight begins: sneaking/standing on ground unseen stays unseen
-    stand(w, 3, 3, () => void b.step(w.ctx()));
+    stand(w, 3, 3, keepAlive);
     expect(b.reports()[0].state).toBe('waiting');
     expect([m1.awareness(), m2.awareness(), out.awareness()]).toEqual(['unaware', 'unaware', 'unaware']);
     // 2. Wake battle -> m1 is told; standBy m2 stays at post (standsBy = true) and outsider out stays unaware
@@ -1210,7 +1211,7 @@ describe('keepTold: every running battle keeps its living members told while the
     const origM2 = m2.notice.bind(m2), origOut = out.notice.bind(out);
     m2.notice = (...args) => { m2Told++; return origM2(...args); };
     out.notice = (...args) => { outTold++; return origOut(...args); };
-    stand(w, 3, 3, () => void b.step(w.ctx()));
+    stand(w, 3, 3, keepAlive);
     expect(b.reports()[0].state).toBe('fighting');
     expect(standsBy(w.sim.physics, m2)).toBe(true);
     expect(m2Told, 'standBy member told nothing').toBe(0);
@@ -1223,14 +1224,14 @@ describe('keepTold: every running battle keeps its living members told while the
     m1.notice = (...args) => { m1Told++; return origM1(...args); };
     const origView = w.player.view.bind(w.player);
     w.player.view = () => ({ ...origView(), phased: true });
-    stand(w, 3, 3, () => void b.step(w.ctx()));
+    stand(w, 3, 3, keepAlive);
     expect(m1Told, 'phased player: nobody told').toBe(0);
     w.player.view = origView;
     // 4. Off the ground: nobody is told
-    stand(w, -5, 3, () => void b.step(w.ctx()));
+    stand(w, -5, 3, keepAlive);
     expect(m1Told, 'off ground: nobody told').toBe(0);
     // 5. Back on the ground (unphased): m1 IS told again
-    stand(w, 3, 2, () => void b.step(w.ctx()));
+    stand(w, 3, 2, keepAlive);
     expect(m1Told, 'back on ground: member told again').toBeGreaterThan(0);
   });
 });
