@@ -1,6 +1,7 @@
 // Where each scene plays. Nothing here is a coordinate: every place is found on the finished level by a rule, the same every
 // time, and the physics is asked whether he can stand there and run on. Candidates are sorted by a stated measure (`score`)
 // and the first that passes every check is taken. Nothing found = null: the scene's button says so.
+import { createFooting } from '../../audio/ground';
 import type { Level, LevelPath, PathSurface, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { boxesOverlap, box3, forwardFromYaw, inflateBox, yawOf, type Box3, type Vec3 } from '../../core/math';
@@ -167,8 +168,11 @@ export class PlaceFinder {
   stone = (): Place | null => this.lane([...this.straights('stone', () => true, 14, 26, 1), ...this.tops('stone', 14, 26)], 'stone');
   /** 14 m of boards; only if the level has none, 11 m, which still takes six steps and more. */
   wood = (): Place | null => {
-    for (const min of [14, 11]) {
-      const p = this.lane([...this.straights('boards', () => true, min, 26, 1), ...this.tops('wood', min, 26)], 'wood');
+    // (not a bridge that is wood in the level and laid in stone slabs in the picture)
+    const footing = createFooting(this.level), planks = (c: Candidate): boolean => footing('wood', c.start.x, c.start.y, c.start.z) === 'wood';
+    // a bridge first: a floor of wood is hard to see as one
+    for (const list of [this.straights('boards', () => true, 14, 26, 1), this.straights('boards', () => true, 11, 26, 1), this.tops('wood', 11, 26)]) {
+      const p = this.lane(list.filter(planks), 'wood');
       if (p) return p;
     }
     return null;

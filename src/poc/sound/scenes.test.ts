@@ -1,6 +1,7 @@
 // THE PROOF THAT EACH BUTTON OF THE SOUND PAGE SHOWS WHAT IT SAYS (journey, seed 1, the real player and enemies, no renderer): every
 // scene's place is found on the level, and its script makes the simulation emit the very events its sounds need.
 import { beforeAll, describe, expect, it } from 'vitest';
+import { DRAWN_AS_STONE, createFooting } from '../../audio/ground';
 import type { GameEvents, SolidMaterial } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { buildJourney } from '../../world';
@@ -52,7 +53,8 @@ function play(scene: Scene): Seen[] {
 }
 /** The motor says 'terrain' for earth, paving and snow alike: the place tells them apart, as the engine has to. */
 function ground(surface: GameEvents['footstep']['surface'], pos: Vec3): Ground {
-  if (surface === 'water' || surface === 'grass' || surface === 'wood') return surface;
+  if (surface === 'wood') return createFooting(stage.level)('wood', pos.x, pos.y, pos.z) as Ground;
+  if (surface === 'water' || surface === 'grass') return surface;
   if (surface === 'bamboo') return 'wood';
   return surface === 'terrain' || surface === 'earth' ? stage.finder.groundAt(pos) : 'stone';
 }
@@ -106,6 +108,19 @@ const NEEDS: Record<string, (l: Seen[]) => void> = {
 };
 
 describe('the scenes of the sound page', () => {
+  // (the engine knows these bridges by name: a renamed one, or one that is stone in the level by now, shows here)
+  it('the bridges drawn in stone slabs stand on the journey, their decks are wood there, and he hears stone', () => {
+    const level = stage.level, footing = createFooting(level);
+    for (const id of DRAWN_AS_STONE) {
+      const p = level.paths!.find((q) => q.id === id);
+      expect(p, id).toBeDefined();
+      const a = p!.points[0], b = p!.points[p!.points.length - 1], x = (a.x + b.x) / 2, z = (a.z + b.z) / 2, y = (a.y + b.y) / 2;
+      const deck = stage.sim.physics.groundHeight(x, z, y + 0.5);
+      expect(deck.solid?.material, `${id}: its deck`).toBe('wood');
+      expect([footing('wood', x, deck.y, z), footing('wood', x, deck.y + 5, z)], id).toEqual(['stone', 'wood']);
+    }
+  });
+
   for (const [n, scene] of SCENES.entries())
     it(`${n + 1}. ${scene.name}`, () => {
       const first = play(scene), p = stage.place!;

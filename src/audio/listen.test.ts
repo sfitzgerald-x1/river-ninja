@@ -63,6 +63,14 @@ describe('footsteps', () => {
     expect(hear('footstep', step('wood', v3(20, 0, 0)))?.name).toBe('step-wood');
   });
 
+  it('a wooden deck that is drawn in stone slabs sounds of stone; other planks, and what lies far over or under it, do not', () => {
+    const bridge = { ...paved, paths: [{ id: 'stream-bridge', surface: 'boards' as const, width: 4, points: [v3(0, 10, 0), v3(12, 10, 0)] }] };
+    const hear = ears({ level: bridge });
+    expect(hear('footstep', step('wood', v3(6, 10, 1)))?.name).toBe('step-stone');
+    expect(hear('footstep', step('wood', v3(6, 10, 3)))?.name).toBe('step-wood');
+    expect(hear('footstep', step('wood', v3(6, 14, 0)))?.name).toBe('step-wood');
+  });
+
   it('walking is 5 dB softer, another’s step 4 dB', () => {
     const hear = ears();
     expect(hear('footstep', step('wood'))).toMatchObject({ gain: 1, own: true, owner: ME });

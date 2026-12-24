@@ -6,6 +6,9 @@ export type Footing = 'earth' | 'wood' | 'stone' | 'snow' | 'water';
 
 const CELL = 8; // m
 const SNOW = 0.35; // from this much snow on, a step sounds of it
+/** Bridges whose deck the level calls wood and the picture lays in stone slabs (render/world/forms.ts, gateBridge): he hears what he sees. */
+export const DRAWN_AS_STONE: readonly string[] = ['stream-bridge', 'fork-footbridge'];
+const DECK = 0.6; // m: so far over or under such a deck's line it is still the deck
 
 /** The stone paths' segments in a coarse grid, built at the first question. Asking allocates nothing. */
 export class StonePaths {
@@ -17,7 +20,10 @@ export class StonePaths {
   private cols = 0;
   private rows = 0;
 
-  constructor(private readonly paths: readonly LevelPath[] | undefined) {}
+  constructor(
+    private readonly paths: readonly LevelPath[] | undefined,
+    private readonly takes: (p: LevelPath) => boolean = (p) => p.surface === 'stone',
+  ) {}
 
   at(x: number, z: number): boolean {
     const cells = this.cells ?? this.build();
@@ -47,7 +53,7 @@ export class StonePaths {
     let x1 = -Infinity;
     let z1 = -Infinity;
     for (const p of this.paths ?? []) {
-      if (p.surface !== 'stone') continue;
+      if (!this.takes(p)) continue;
       const h = p.width / 2;
       for (let i = 1; i < p.points.length; i++) {
         const a = p.points[i - 1];
@@ -88,11 +94,17 @@ export class StonePaths {
 /** The footing at a place, from the surface an event names. */
 export function createFooting(level: Pick<Level, 'paths' | 'backdrop'>): (surface: SurfaceKind, x: number, y: number, z: number) => Footing {
   const paved = new StonePaths(level.paths);
+  const slabs = (level.paths ?? []).filter((p) => DRAWN_AS_STONE.includes(p.id)).map((p) => ({ y: p.points[0].y, on: new StonePaths([p], () => true) }));
+  const slab = (x: number, y: number, z: number): boolean => {
+    for (let i = 0; i < slabs.length; i++) if (Math.abs(y - slabs[i].y) < DECK && slabs[i].on.at(x, z)) return true;
+    return false;
+  };
   return (surface, x, y, z) => {
     switch (surface) {
       case 'water':
         return 'water';
       case 'wood':
+        return slab(x, y, z) ? 'stone' : 'wood';
       case 'bamboo':
       case 'vine':
         return 'wood';
