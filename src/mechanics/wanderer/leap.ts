@@ -14,9 +14,9 @@ import { battleOf, onGround } from '../shared/battle';
 import { arriveOnCap } from '../shared/kinematics';
 import { passesThroughBodies } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
-import { MOVE } from '../shared/tuning';
+import { MOVE, NINJA } from '../shared/tuning';
 import { hazardAt, STEER } from '../enemies';
-import { WANDERER as W } from './tuning';
+import { WANDERER as W, WANDERER_AI as AI } from './tuning';
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
@@ -46,8 +46,11 @@ export const WANDERER_LEAP = {
   cell: 0.75, // m horizontal grid spacing for 3D layered A*
   maxStepUp: 0.65, // m max riser up per 0.75 m step (handles 0.25–0.35 m spiral treads)
   maxStepDown: 0.9, // m max step down per 0.75 m step (stairs & low curbs; never sheer drops)
-  expansionsPerStep: 40, // bounded A* expansions per sim step
+  expansionsPerStep: 40, // bounded A* expansions per sim step (keeps peak physics queries <= 600/step and <= 150 steps/search)
   maxExpansions: 6000, // cap per search so unreachable targets fail cleanly
+  nearGoalMax: 6.5, // m max distance from an unreachable goal to accept nearest standable node without LOS
+  nearLosMax: W.flee.maxRange - 0.5, // m max distance for nearest standable node with direct chest-to-chest LOS
+  nearStaleExpansions: 650, // non-improving expansions before accepting a close (< 5 m) bestLos node early
   lags: [0, 0.25, 0.4] as readonly number[],
 } as const;
 
@@ -102,6 +105,11 @@ interface ActiveSearch {
   closed: Set<string>;
   expanded: number;
   steps: number;
+  bestClosed: SearchNode | null;
+  bestClosedDist: number;
+  bestLos: SearchNode | null;
+  bestLosDist: number;
+  bestLosAt: number;
 }
 
 export interface LeapSearchStats {
@@ -119,6 +127,9 @@ const DIRS: readonly [number, number, number][] = [
 const nodeKey = (p: Vec3): string =>
   `${Math.round(p.x / WANDERER_LEAP.cell)},${Math.round(p.z / WANDERER_LEAP.cell)},${Math.round(p.y / 1.2)}`;
 
+const isStandable = (phys: SimContext['physics'], pt: Vec3): boolean =>
+  phys.isFree(bodyBox({ pos: { x: pt.x, y: pt.y + MOVE.stepHeight + 0.02, z: pt.z }, radius: R * 0.85, height: H - MOVE.stepHeight - 0.05 }));
+
 export class WandererLeaper {
   private leap: LeapFlight | null = null;
   private floor: Vec3 | null = null;
@@ -132,6 +143,8 @@ export class WandererLeaper {
   private planIdx = 0;
   private planAim: Vec3 | null = null;
   private planAt = -Infinity;
+  private planPartial = false;
+  private unstandable: { at: Vec3; since: number; near: Vec3; holding: boolean } | null = null;
   private noPlanAt = -Infinity;
   private noPlanFor: Vec3 | null = null;
   private stats: LeapSearchStats = { maxQueriesStep: 0, maxStepsSearch: 0, searches: 0, totalExpansions: 0 };
@@ -146,6 +159,12 @@ export class WandererLeaper {
 
   airborne(): boolean {
     return this.leap?.phase === 'flight';
+  }
+
+  /** Non-null when holding at the nearest standable node to an unstandable player position (e.g. narrow collapse walk or low stair pocket). */
+  holdingUnstandable(): { at: Vec3; since: number } | null {
+    const u = this.unstandable;
+    return u && u.holding ? { at: u.at, since: u.since } : null;
   }
 
   /** Cancel an in-progress crouch (e.g. struck by blade or shuriken during windup) without moving the actor. */
@@ -186,6 +205,7 @@ export class WandererLeaper {
     this.askAt = -Infinity;
     this.stuckT = 0;
     this.skip.clear();
+    this.unstandable = null;
     this.clearPlan();
   }
 
@@ -194,6 +214,7 @@ export class WandererLeaper {
     this.plan = null;
     this.planIdx = 0;
     this.planAim = null;
+    this.planPartial = false;
   }
 
   /** Step active crouch, parabolic flight, or landing settle. True while motion owns the step. */
@@ -252,21 +273,56 @@ export class WandererLeaper {
    *  Returns true if this step's movement was decided here; false leaves normal wanderer combat untouched. */
   stepChase(ctx: SimContext, host: WandererLeapHost, marks: readonly WandererLeapMark[], targetPos: Vec3 | null): boolean {
     const p = ctx.player;
-    if (p?.alive() && p.view().grounded && !host.offGround(ctx, p.pos)) {
-      this.floor = { ...p.pos };
+    if (p?.alive() && !host.offGround(ctx, p.pos)) {
+      if (p.view().grounded) {
+        this.floor = { ...p.pos };
+      } else if (Math.abs(p.vel.y) < 0.05) {
+        // Standing on a narrow ledge whose exact center sits slightly off a disc rim
+        for (const [ox, oz] of [[0, 0], [0.25, 0], [-0.25, 0], [0, 0.25], [0, -0.25]]) {
+          const gy = ctx.physics.groundHeight(p.pos.x + ox, p.pos.z + oz, p.pos.y + 0.4).y;
+          if (Math.abs(gy - p.pos.y) <= 0.5) { this.floor = { ...p.pos }; break; }
+        }
+      }
     } else if (targetPos && !this.floor && !host.offGround(ctx, targetPos)) {
       const gy = ctx.physics.groundHeight(targetPos.x, targetPos.z, targetPos.y + 0.4).y;
       if (Math.abs(gy - targetPos.y) <= 0.5) this.floor = { x: targetPos.x, y: gy, z: targetPos.z };
     }
     const at = this.floor;
+    if (!at || host.offGround(ctx, at)) {
+      this.goalLeap = null;
+      this.stuckT = 0;
+      this.unstandable = null;
+      this.clearPlan();
+      return false;
+    }
+    const standableGoal = isStandable(ctx.physics, at);
+    // Keep same-floor standable gallery fights untouched; enter for other floors, unstandable spots, or an already-active partial hold
     const exitTol = this.plan ? 0.45 : WANDERER_LEAP.levelTol;
-    if (!at || Math.abs(at.y - host.pos.y) <= exitTol || host.offGround(ctx, at)) {
+    const sameFloor = Math.abs(at.y - host.pos.y) <= exitTol;
+    if (standableGoal && sameFloor && !this.unstandable) {
+      this.goalLeap = null;
+      this.stuckT = 0;
+      this.clearPlan();
+      return false;
+    }
+    // If the player moved >= 1.5 m off an unstandable spot onto open standable ground on our floor, drop the hold so he uses his blade
+    if (this.unstandable && standableGoal && sameFloor && dist3(this.unstandable.at, at) > 1.0 && distXZ(host.pos, at) <= 6.0 && ctx.physics.lineOfSight({ x: host.pos.x, y: host.pos.y + 1.1, z: host.pos.z }, { x: at.x, y: at.y + 1.1, z: at.z })) {
+      this.unstandable = null;
       this.goalLeap = null;
       this.stuckT = 0;
       this.clearPlan();
       return false;
     }
     if (!host.grounded) return false;
+
+    // Already holding at the nearest standable node to this unstandable spot: hand to combat() so his existing throw fires.
+    if (this.unstandable?.holding && !this.plan && !this.search) {
+      if (dist3(this.unstandable.at, at) <= WANDERER_LEAP.reaskMove && dist3(host.pos, this.unstandable.near) <= 2.0) {
+        this.unstandable.at = { ...at };
+        return false;
+      }
+      this.unstandable.holding = false;
+    }
 
     // Keep or refresh 3D stair + leap plan toward `at` (avoid resetting an in-progress search while player walks)
     const stale = !this.planAim || (dist3(this.planAim, at) > WANDERER_LEAP.reaskMove && ctx.time - this.planAt >= WANDERER_LEAP.replanMinGap);
@@ -276,8 +332,8 @@ export class WandererLeaper {
     }
 
     if (!this.plan || this.planIdx >= this.plan.length) {
-      // Only hold while an incremental search is still running; once a search fails with no way, return false so
-      // wanderer.ts falls back to its normal pre-change behavior instead of standing frozen.
+      // Only hold while an incremental search is still running; once a search finishes (either already holding at bestClosed
+      // or truly unreachable with no way), return false so wanderer.ts runs combat()/search().
       if (this.search !== null) {
         host.wantYaw = yawToward(host.pos, at);
         return true;
@@ -285,14 +341,19 @@ export class WandererLeaper {
       return false;
     }
 
-    // Advance arrived walk waypoints
+    // Advance arrived walk waypoints (tighten final waypoint on partial bestLos plans so he doesn't stop behind a post)
     while (this.planIdx < this.plan.length) {
       const step = this.plan[this.planIdx];
       if (step.kind !== 'walk') break;
-      if (distXZ(host.pos, step.pt) <= WANDERER_LEAP.arrive && Math.abs(host.pos.y - step.pt.y) <= 1.0) this.planIdx++;
+      const rad = this.planPartial && this.planIdx === this.plan.length - 1 ? 0.25 : WANDERER_LEAP.arrive;
+      if (distXZ(host.pos, step.pt) <= rad && Math.abs(host.pos.y - step.pt.y) <= 1.0) this.planIdx++;
       else break;
     }
     if (this.planIdx >= this.plan.length) {
+      if (this.planPartial && this.unstandable) {
+        this.unstandable.holding = true;
+        this.unstandable.at = { ...at };
+      }
       this.clearPlan();
       return false;
     }
@@ -301,7 +362,8 @@ export class WandererLeaper {
     if (cur.kind === 'walk') {
       const prev = this.planIdx > 0 && this.plan[this.planIdx - 1].kind === 'walk' ? (this.plan[this.planIdx - 1] as { kind: 'walk'; pt: Vec3 }).pt : host.pos;
       const stair = Math.abs(cur.pt.y - prev.y) > MOVE.stepHeight * 0.5 || Math.abs(cur.pt.y - host.pos.y) > MOVE.stepHeight * 0.5;
-      const r = host.walkTo(ctx, cur.pt, W.chaseSpeed, WANDERER_LEAP.arrive, stair);
+      const rad = this.planPartial && this.planIdx === this.plan.length - 1 ? 0.25 : WANDERER_LEAP.arrive;
+      const r = host.walkTo(ctx, cur.pt, W.chaseSpeed, rad, stair);
       this.stuckT = r !== 'moving' || Math.hypot(host.vel.x, host.vel.z) < 0.25 ? this.stuckT + ctx.dt : 0;
       if (this.stuckT > WANDERER_LEAP.stuck) {
         this.stuckT = 0;
@@ -343,22 +405,36 @@ export class WandererLeaper {
   private stepSearch(ctx: SimContext, host: WandererLeapHost, marks: readonly WandererLeapMark[], at: Vec3): void {
     const phys = ctx.physics;
     let queries = 0;
-    const to = { x: at.x, y: phys.groundHeight(at.x, at.z, at.y + 0.4).y, z: at.z };
+    const gh = phys.groundHeight(at.x, at.z, at.y + 0.4).y;
     queries++;
-    if (!Number.isFinite(to.y)) return;
+    const to = Number.isFinite(gh) && Math.abs(gh - at.y) <= 0.5 ? { x: at.x, y: gh, z: at.z } : { ...at };
     if (!this.search) {
       const startPt = { x: host.pos.x, y: phys.groundHeight(host.pos.x, host.pos.z, host.pos.y + 0.4).y, z: host.pos.z };
       queries++;
       const k0 = nodeKey(startPt);
       const h0 = dist3(startPt, to);
       const root: SearchNode = { key: k0, pt: startPt, g: 0, f: h0, parent: null };
-      this.search = { goal: to, open: [root], bestG: new Map([[k0, 0]]), closed: new Set(), expanded: 0, steps: 0 };
+      this.search = {
+        goal: to,
+        open: [root],
+        bestG: new Map([[k0, 0]]),
+        closed: new Set(),
+        expanded: 0,
+        steps: 0,
+        bestClosed: null,
+        bestClosedDist: Infinity,
+        bestLos: null,
+        bestLosDist: Infinity,
+        bestLosAt: 0,
+      };
       this.stats.searches++;
     }
     const s = this.search;
     s.steps++;
     if (s.steps > this.stats.maxStepsSearch) this.stats.maxStepsSearch = s.steps;
     const cell = WANDERER_LEAP.cell;
+    const goalChest = { x: s.goal.x, y: s.goal.y + 1.1, z: s.goal.z };
+    const goalMid = { x: s.goal.x, y: s.goal.y + 0.9, z: s.goal.z };
     for (let iter = 0; iter < WANDERER_LEAP.expansionsPerStep && s.open.length && s.expanded < WANDERER_LEAP.maxExpansions; iter++) {
       // Pop lowest f
       let bi = 0;
@@ -376,10 +452,38 @@ export class WandererLeaper {
         this.planIdx = 0;
         this.planAim = { ...s.goal };
         this.planAt = ctx.time;
+        this.planPartial = false;
+        this.unstandable = null;
         this.search = null;
         this.noPlanFor = null;
         if (queries > this.stats.maxQueriesStep) this.stats.maxQueriesStep = queries;
         return;
+      }
+
+      const dGoal = dist3(cur.pt, s.goal);
+      if (dGoal < s.bestClosedDist - 1e-6) {
+        s.bestClosedDist = dGoal;
+        s.bestClosed = cur;
+      }
+      if (s.expanded >= 400 && dGoal <= WANDERER_LEAP.nearLosMax && dGoal < s.bestLosDist - 0.5) {
+        const horiz = Math.max(0.01, distXZ(cur.pt, s.goal));
+        const pitchDeg = (Math.atan2(s.goal.y + 0.9 - (cur.pt.y + AI.eyeHeight), horiz) * 180) / Math.PI;
+        if (pitchDeg >= -(NINJA.visionDownDeg - 1) && pitchDeg <= AI.alertUpDeg - 1) {
+          queries += 2;
+          if (
+            phys.lineOfSight({ x: cur.pt.x, y: cur.pt.y + 1.1, z: cur.pt.z }, goalChest) &&
+            phys.lineOfSight({ x: cur.pt.x, y: cur.pt.y + AI.eyeHeight, z: cur.pt.z }, goalMid)
+          ) {
+            s.bestLosDist = dGoal;
+            s.bestLos = cur;
+            s.bestLosAt = s.expanded;
+          }
+        }
+      }
+
+      // Early accept once we already found a close (< 5 m) direct-LOS standable node and search stopped improving it
+      if (s.bestLos && s.bestLosDist <= 5.0 && s.expanded - s.bestLosAt >= WANDERER_LEAP.nearStaleExpansions) {
+        break;
       }
 
       // 8-connected walkable floor/stair neighbours
@@ -425,7 +529,24 @@ export class WandererLeaper {
     }
 
     if (queries > this.stats.maxQueriesStep) this.stats.maxQueriesStep = queries;
-    if (!s.open.length || s.expanded >= WANDERER_LEAP.maxExpansions) {
+    const earlyNear = s.bestLos !== null && s.bestLosDist <= 5.0 && s.expanded - s.bestLosAt >= WANDERER_LEAP.nearStaleExpansions;
+    if (!s.open.length || s.expanded >= WANDERER_LEAP.maxExpansions || earlyNear) {
+      // Prefer a standable node within throw range that has direct chest-to-chest LOS; fall back to closest node within 6.5 m.
+      const pick = s.bestLos ?? (s.bestClosed && s.bestClosedDist <= WANDERER_LEAP.nearGoalMax ? s.bestClosed : null);
+      if (pick) {
+        const since = this.unstandable?.since ?? ctx.time;
+        const near = pick.pt;
+        const alreadyThere = dist3(host.pos, near) <= 1.2;
+        this.unstandable = { at: { ...at }, since, near, holding: alreadyThere };
+        this.plan = alreadyThere ? null : this.reconstruct(pick, near);
+        this.planIdx = 0;
+        this.planAim = { ...at };
+        this.planAt = ctx.time;
+        this.planPartial = !alreadyThere;
+        this.search = null;
+        this.noPlanFor = null;
+        return;
+      }
       this.search = null;
       this.noPlanAt = ctx.time;
       this.noPlanFor = { ...at };
@@ -457,6 +578,7 @@ export class WandererLeaper {
     const d = distXZ(g.from, g.to);
     if (d < 1e-6) return null;
     const ux = (g.to.x - g.from.x) / d, uz = (g.to.z - g.from.z) / d;
+    // First try perpendicular rim slides at the mark itself (fast path)
     for (let k = 0; k * WANDERER_LEAP.rimStep <= WANDERER_LEAP.rimReach + 1e-9; k++) {
       for (const side of k ? [1, -1] : [1]) {
         const off = side * k * WANDERER_LEAP.rimStep;
@@ -464,7 +586,18 @@ export class WandererLeaper {
         if (!to) continue;
         const lag = WANDERER_LEAP.lags.find((q) => this.flightClear(ctx, host, to, q));
         if (lag !== undefined) return { to, lag };
-        if (!near) return null;
+        if (!near && k === 0) return null;
+      }
+    }
+    if (!near) return null;
+    // Fallback when player stands right beside the landing edge: search nearby open landing deck in 2D
+    for (let r = 1; r <= 6; r++) {
+      const m = r * WANDERER_LEAP.rimStep;
+      for (const [ox, oz] of [[m, 0], [-m, 0], [0, m], [0, -m], [m, m], [m, -m], [-m, m], [-m, -m]]) {
+        const to = this.landOk(ctx, host, { x: g.to.x + ox, y: g.to.y, z: g.to.z + oz }, ux, uz);
+        if (!to) continue;
+        const lag = WANDERER_LEAP.lags.find((q) => this.flightClear(ctx, host, to, q));
+        if (lag !== undefined) return { to, lag };
       }
     }
     return null;
