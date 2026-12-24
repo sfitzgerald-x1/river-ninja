@@ -1965,6 +1965,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         const fg = this.floor(ctx, x, z);
         const to = { x, y: Math.min(fg + SORCERER.height, this.ceilingAt(ctx, x, z, fg)), z };
         if (!this.cameraRaysClear(ctx, to)) continue;
+        if (!ctx.physics.lineOfSight({ x, y: to.y + 1.55, z }, { x: P.x, y: P.y + 1.1, z: P.z })) continue;
         if (ctx.physics.querySolids(bodyBox({ pos: to, radius: R, height: H })).length > 0) continue;
         const d = distXZ(to, P);
         // Prefer spots in front of the player's camera so he lands on screen and casts immediately (e.g. at stair heads)
