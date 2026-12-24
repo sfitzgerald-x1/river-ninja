@@ -711,7 +711,7 @@ describe('8. the storm, at half his health: a rain out of the sky', () => {
         // THE MAP: one over him, seven more within 6 m, all within 20 m, and a lane between any two
         const off = lamps.map((q) => distXZ(q.at, stood)).sort((x, y) => x - y);
         expect(off[0]).toBeLessThan(0.02);
-        expect(off.filter((d) => d <= 6 + 1e-6)).toHaveLength(8);
+        expect(off.filter((d) => d <= 6 + 1e-6)).toHaveLength(1 + SORCERER.storm.near.many);
         expect(off.at(-1)!).toBeLessThanOrEqual(20 + 1e-6);
         for (const [k, q] of lamps.entries()) for (const o of lamps.slice(k + 1)) expect(distXZ(q.at, o.at)).toBeGreaterThanOrEqual(3.2 - 1e-4);
         mostTwo(b);
