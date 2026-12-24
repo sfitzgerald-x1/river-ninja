@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import * as T from 'three';
-import type { Level, Solid } from '../../core/contract';
+import type { CharacterView, Level, Solid } from '../../core/contract';
+import { BodyCover } from './bodyCover';
 import { gardenTreeLod } from './gardenTreeLod';
 import { SCENE_PARTS } from '../../world/journey/palace/gardenScenes';
 import { box3 } from '../../core/math';
@@ -61,22 +62,50 @@ it('keeps every column visible even when the forest textures fail',()=>{
   clean(root);
 },15000);
 
-it('cuts only the visible foliage surface with the shared player-lens kernel, with or without the forest kit',async()=>{
+it('waits for body cover beside the spring gate, with or without the forest kit',async()=>{
   await stubForestAssets();
   const kit=await readForest().finally(()=>vi.unstubAllGlobals());
   try {
     for(const assets of [kit,undefined]) {
-      const root=new T.Group(),fade=new FoliageFade();
-      const update=gardenWoods(level,fade,root,assets)!;
-      update(new T.Vector3(60,87,881));
+      const cover=new BodyCover(),root=new T.Group(),fade=new FoliageFade(undefined,cover.strength);
+      const update=gardenWoods(level,fade,root,assets,cover)!;
+      const shot=(x:number,z:number,n:number,warning=false)=>{
+        const eye=new T.Vector3(x-.45,83.109,z-6.298);
+        const player={pos:{x,y:80,z},height:1.7} as CharacterView;
+        update(eye);
+        for(let i=0;i<n;i++) cover.update(eye,player,1/60,warning);
+        return fade.strength.value;
+      };
       try {
+        expect(shot(70,893,600)).toBe(0);
+        expect(cover.hits).toBe(0);
+        expect(shot(70,893,1,true)).toBe(1); // first warning frame
+        expect(shot(70,893,1)).toBe(0);
+        expect(shot(71.96,895.1,23)).toBe(0);
+        expect(cover.hits).toBe(16);
+        expect(shot(71.96,895.1,1)).toBeGreaterThan(0);
+        expect(shot(71.96,895.1,12)).toBe(1);
+        expect(shot(70,893,31)).toBe(0);
+        // Views east along the raised walk: the hanging grafts obscure
+        // the western arm, but there is clear air on the high platform.
+        const east=(x:number,y:number,z:number)=>{
+          const player={pos:{x,y,z},height:1.7} as CharacterView;
+          const eye=new T.Vector3(x-6.298,y+3.108,z+.45);
+          for(let i=0;i<40;i++) cover.update(eye,player,1/60);
+          return cover.strength.value;
+        };
+        expect(east(47.5,83.601,869.4)).toBe(assets?1:0);
+        expect(east(66,86.601,877)).toBe(0);
         for(const tree of root.children as T.Mesh<T.BufferGeometry,T.Material>[]) {
           const shader={...T.ShaderLib.lambert,uniforms:{...T.ShaderLib.lambert.uniforms}} as T.WebGLProgramParametersWithUniforms;
           tree.material.onBeforeCompile(shader,{} as T.WebGLRenderer);
           expect(shader.uniforms.groveChest).toBe(fade.chest);
           expect(shader.uniforms.groveFringe).toBe(fade.fringe);
           expect(shader.fragmentShader).toContain(treeSight);
-          expect(shader.fragmentShader.indexOf('treeCoverage(inkPos-cameraPosition)')).toBeGreaterThan(shader.fragmentShader.indexOf('#include <alphatest_fragment>'));
+          expect(shader.uniforms.groveStrength).toBe(cover.strength);
+          expect(shader.fragmentShader).toContain('if (canopyCoverage<threshold) discard;');
+          const bark=['Garden wood','Garden mid','Garden far'].includes(tree.name);
+          expect(!!shader.uniforms.groveLens2).toBe(!bark);
           expect(tree.geometry.hasAttribute('sightFade')).toBe(false);
           expect(tree.material.defines?.INK_SIGHT).toBeUndefined();
         }
