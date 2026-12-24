@@ -25,7 +25,7 @@ import { Rig } from './pose';
 import { masterBlade } from './disciplines';
 import { model, joints, shellInk, shellGold, type Joint } from './model';
 import { masterPointZ, masterSwordScale } from './dimensions';
-import { steel, stroke, iron, laced } from './shogun';
+import { steel, stroke, iron, laced, templePitch } from './shogun';
 import { Scarf } from './scarf';
 import { windAt } from '../vfx/wind';
 import { Pelt } from './pelt';
@@ -1874,7 +1874,7 @@ describe('3D character renderer', () => {
         dye = s.getY(i),
         t = uv.getY(i);
       if (dye === steel) {
-        if (t === 0) width = Math.max(width, Math.abs(p.getY(i)));
+        if (t === 0) width = Math.max(width, Math.abs(p.getY(i) + p.getZ(i) * Math.tan(templePitch)));
         if (t === 0.5 && (uv.getX(i) === 0 || uv.getX(i) === 0.5)) bow += 0.5 * p.getY(i);
         if (t === 1) {
           expect(p.getZ(i)).toBeCloseTo(masterPointZ, 6);
@@ -1897,7 +1897,7 @@ describe('3D character renderer', () => {
     expect(skirt).toBeLessThan(0.82);
     g.dispose();
   });
-  it('batches the temple regalia without moving the hilt, blade endpoints or boots', () => {
+  it('pitches the intact temple hilt around the palm without moving the point or boots', () => {
     const base = model('shogun', 'shogun'),
       regalia = model('shogun', 'shogun', true);
     const samples = (g: T.BufferGeometry) => {
@@ -1911,21 +1911,26 @@ describe('3D character renderer', () => {
       for (let i = 0; i < p.count; i++) {
         const joint = joints[s.getX(i)];
         if (joint === 'sword') tip = Math.max(tip, p.getZ(i));
+        // Compare the two grips in their own frames, before the temple tilt.
+        const point = new T.Vector3().fromBufferAttribute(p, i);
+        if (joint === 'sword' && g === regalia) point.applyAxisAngle(new T.Vector3(1, 0, 0), -templePitch);
         if (joint === 'offhand') extension = Math.max(extension, p.getZ(i));
         // The thinner gold guard is the only new hilt geometry. Compare
         // the handle and all six wraps, including the last one under it.
         if (joint === 'sword' && s.getY(i) === 41 && ++goldVertices > 6 * 9 * 11) {
-          guardRadius = Math.max(guardRadius, Math.hypot(p.getX(i), p.getY(i)));
-          guardEnd = Math.max(guardEnd, p.getZ(i));
+          guardRadius = Math.max(guardRadius, Math.hypot(point.x, point.y));
+          guardEnd = Math.max(guardEnd, point.z);
           continue;
         }
-        if ((joint === 'sword' && p.getZ(i) < 0.27) || joint === 'bootR' || joint === 'bootL')
-          points.push(s.getX(i), p.getX(i), p.getY(i), p.getZ(i));
+        if ((joint === 'sword' && point.z < 0.27) || joint === 'bootR' || joint === 'bootL')
+          points.push(s.getX(i), point.x, point.y, point.z);
       }
       return { points, tip, extension, guardRadius, guardEnd };
     };
     const temple = samples(regalia);
-    expect(temple.points).toEqual(samples(base).points);
+    const ref = samples(base).points;
+    expect(temple.points).toHaveLength(ref.length);
+    expect(temple.points.every((v, i) => Math.abs(v - ref[i]) < 1e-7)).toBe(true);
     expect(temple.guardRadius).toBeCloseTo(0.111, 3);
     expect(temple.guardEnd).toBeGreaterThan(0.154 * masterSwordScale);
     // The old bevels overhung both sockets by a few microns. Test the

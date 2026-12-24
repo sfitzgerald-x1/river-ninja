@@ -1265,7 +1265,7 @@ interface Run {
   /** who has really FALLEN in this attempt: SEEN DEAD here, hp 0, by whatever it was: the player's hand or throw, his fire, a kill zone, a
    *  fall out of the world. All of them leave a body, and the sim keeps the dead. Never concluded from a member's not being there. */
   fallen: Set<number>;
-  /** Who has STOOD ALIVE in this attempt, the actor himself and not his id (old and fresh may be there together for a step): only he can fall in it. (A dead one still lying there from the attempt before, because the game has not
+  /** Who has STOOD ALIVE in this attempt, the actor himself and not his id (old and fresh may be there together for a step). A garden arrival can also fall before we first see him alive. (A dead one still lying there from the attempt before, because the game has not
    *  brought him back yet, is no fallen of this one: Sol, e441bd46. So this runner needs nothing done between two of its steps.) */
   stood: Set<Actor>;
   /** (without a ground, or `keeps`) his health as a NEW attempt, or the end of a rest, found him: nobody is brought back for it, so an old wound is no new blow. Empty in the first attempt: there everybody came whole,
@@ -1295,6 +1295,8 @@ const NOBODY: ReadonlySet<number> = new Set();
 
 export class Battles {
   private readonly runs: Run[];
+  /** The shell can spawn a wave after step() and kill it before the next one. Remember bodies across restarts, not ids: a fresh arrival can fall at once, an old corpse cannot. */
+  private readonly seenInGarden = new WeakSet<Actor>();
   private now = 0;
   private physics: PhysicsWorld | null = null;
   private bossUntil = -Infinity;
@@ -1381,9 +1383,13 @@ export class Battles {
       const here = ctx.actors.filter((a): a is Member => ids.has(a.id));
       // (hp, not alive(): a white between two portals is there)
       const left = here.filter((a) => (a.hp ? a.hp() > 0 : a.alive()));
-      for (const a of here) if (!left.includes(a) && run.stood.has(a)) {
-        run.fallen.add(a.id);
-        run.away.delete(a.id);
+      for (const a of here) {
+        const fresh = garden && !this.seenInGarden.has(a);
+        if (fresh) this.seenInGarden.add(a);
+        if (!left.includes(a) && (fresh || run.stood.has(a))) {
+          run.fallen.add(a.id);
+          run.away.delete(a.id);
+        }
       }
       for (const a of left) {
         run.stood.add(a);
