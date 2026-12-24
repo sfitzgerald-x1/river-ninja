@@ -113,8 +113,37 @@ function wolf(b: Brush) {
   ], 10, 0.003);
 }
 
+// One narrow strip outside each knee, with the short leather tabs
+// hanging at the hip. Only the rear still has a ragged, overlapping hem.
+function hide(b: Brush) {
+  for (const s of [-1, 1]) {
+    b.joint = s > 0 ? 'topString' : 'bottomString';
+    b.loft(ink, [
+      [s * .223, .076, .114, .024, .010],
+      [s * .240, -.015, .126, .032, .013],
+      [s * .259, -.12, .123, .026, .012],
+      [s * .264, -.164, .117, .003],
+    ], 6, .004, [.43, 0, -s * .90]);
+    b.loft(11, [
+      [s * .241, .076, .004, .038, .012],
+      [s * .248, .031, .006, .048, .014],
+      [s * .251, .002, .003, .038, .012],
+      [s * .253, -.012, .001, .022, .005],
+    ], 6, .005, [0, 0, 1]);
+    b.joint = s > 0 ? 'arrow' : 'offhand';
+    for (let j = 0; j < 3; j++) {
+      const x = s * (.032 + j * .066), z = -.207 + .014 * j;
+      b.loft(j === 1 ? black : ink, [
+        [x, .076, z, .034, .012], [x, -.012, z - .021, .046, .014],
+        [x + .012 * s, -.104, z - .041, .039, .012],
+        [x + s * .015, -.203 + .036 * j, z - .048, .003],
+      ], 6, .004);
+    }
+  }
+}
+
 export function lieutenant(b: Brush) {
-  banditClothes(b);
+  banditClothes(b, hide);
   banditWraps(b);
   mantle(b);
   wolf(b);

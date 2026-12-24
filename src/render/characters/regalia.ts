@@ -74,7 +74,7 @@ export function cleaver(b: Brush) {
   }
 }
 
-export function banditClothes(b: Brush) {
+function banditSkirt(b: Brush) {
   const k = 0.74;
   b.joint = 'hips';
   for (let i = 0; i < 13; i++) {
@@ -94,6 +94,12 @@ export function banditClothes(b: Brush) {
       [-sin(a), 0, cos(a)],
     );
   }
+}
+
+export function banditClothes(b: Brush, skirt = banditSkirt) {
+  const k = 0.74;
+  skirt(b);
+  b.joint = 'hips';
   b.plate(ink, 0, 0.003, 0, 0.261 * k, 0.103, 0.222 * k, 1);
   campCord(b);
   b.joint = 'chest';
