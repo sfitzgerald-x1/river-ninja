@@ -309,7 +309,7 @@ chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
 hud?.attach(sim.events, () => sim.time + stepDt, () => sim.time); // events stamp the step's end; renders measure on committed sim time
 // only listens; fetches nothing before load() (after the first picture, at the end of the boot)
-const sound = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false });
+const sound = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false });
 const post = components.createPost();
 stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
 // PARALLEL SHADER COMPILE (perf, load time: the first frames behind the boot veil compiled every program synchronously,
