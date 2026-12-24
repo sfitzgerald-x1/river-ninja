@@ -9,6 +9,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { riverSample, type PhysicsWorld } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
 import { huntsOver, overlooking, QUIET_PLACES } from './battleOverlook';
+import type { ShrineQuiet } from './shrineQuiet';
 
 /** One company of a battle: its members, and the ground it fights on (boxes, as Battle.ground). */
 export interface BattleCompany { readonly ids: readonly number[]; readonly ground: readonly Box3[] }
@@ -434,6 +435,9 @@ function groundProblems(level: Level, b: Battle, { name, members }: Part, ground
     out.push(`${name}: ${e.id} (${classOf(e)}) keeps to no edge and sees its ground at ${p1({ x, z })} from ${p1(from)}, ${far.toFixed(0)} m off; he would attack into it outside its turn.`);
   for (const { hunt, x, z } of huntsOver(level, ground, classOf, (cls) => BATTLE_READY.has(cls)))
     out.push(`${name}: its ground lies on hunt ${hunt}'s, and ${!QUIET_PLACES.read ? 'no hunter reads quiet places yet: such a battle waits until one does' : `at ${p1({ x, z })} in none of that hunt's quiet places`}; its hunters would strike into it outside its turn.`);
+  // (nobody may attack him in a shrine's own quiet: ground inside it would be a safe place in the battle. Seen from above, as the ground is; touching is not reaching in)
+  for (const c of level.checkpoints ?? []) if (c.shrine && overlap(ground, (c as ShrineQuiet).quiet))
+    out.push(`${name}: its ground reaches into the quiet of shrine ${c.id} at ${p1(c.pos)}; let it end where that begins.`);
   const seam = seamIn(ground);
   if (seam) out.push(`${name}: two pieces of its ground lie ${(seam.wide * 1000).toFixed(0)} mm apart at ${p1(seam)}; let them meet or overlap.`);
   const alone = apart(ground);
