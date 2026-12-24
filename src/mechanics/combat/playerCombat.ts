@@ -26,7 +26,7 @@ import { assassinationSnap, findAssassinationTarget, inFrame, isMajorEnemy, isUn
 import { canAttackIn, canSlideAttack, canSprintAttack, canStartAttack, canThrowIn, FREE, isPlayerActor, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
 import { angleTo, chestOf, isThrowEligible, leadPoint, THROW_SCREEN_NDC, pickLockTarget, pickSoftTarget, stepTowardTarget, throwAim, throwDirection, yawToward } from '../shared/targeting';
 import { ABILITY, ARCHER, COMBAT, DROP, LAUNCH, MOVE, NINJA, PHANTOM, REWARD, STEALTH, STROKES } from '../shared/tuning';
-import { finishable, inkSpill, StreakState, type KillHow } from './reward';
+import { finishable, FODDER_KILL_SHARE, inkSpill, isFodderKill, StreakState, type KillHow } from './reward';
 import { AbilityState } from './abilities';
 import { airUnder, APEX_VY, bodyless, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP_LAND_ANIM, dropNumbers, LAND_GRAZE, LAUNCH_RISE } from './drop';
 import { DEPTH, stepDisplacement, stepVelocity, swipeTiming, type SwipeEventExtra, type SwipeRhythm } from './depth';
@@ -3638,26 +3638,28 @@ export class PlayerCombat implements PlayerCombatModule {
       }
       if (h.killed && !this.killed.has(h.targetId)) {
         this.killed.add(h.targetId);
-        this.onKill(ctx, self, h);
+        this.onKill(ctx, self, h, target);
       }
     }
     this.lastHp = self.hp();
   }
 
-  private onKill(ctx: SimContext, self: PlayerActor, h: { targetId: number; kind: string; pos: Vec3 }): void {
+  private onKill(ctx: SimContext, self: PlayerActor, h: { targetId: number; kind: string; pos: Vec3 }, target: Actor | null): void {
     const how: KillHow = h.kind === 'finisher' ? 'finisher' : h.kind === 'assassination' ? 'assassination' : h.kind === 'shuriken' ? 'thrown' : h.kind === 'fire' ? 'fire' : 'hit';
+    const fodder = isFodderKill(ctx, target, h.targetId);
     const before = this.streak.tier;
-    this.streak.count++;
-    this.streak.best = Math.max(this.streak.best, this.streak.count);
+    const advanced = this.streak.add(fodder);
     const tier = this.streak.tier;
+    // Score counts every kill — fodder included — as a whole kill (contract EnemySpawn.fodder).
     ctx.events.emit('playerKill' as never, { targetId: h.targetId, weight: REWARD.streak.weight[before], tier, streak: this.streak.count, how } as never);
-    ctx.events.emit('streak' as never, { count: this.streak.count, tier } as never);
+    if (advanced) ctx.events.emit('streak' as never, { count: this.streak.count, tier } as never);
     // (an ORDINARY kill speeds Berserk only from streak tier REWARD.spill.berserkFromTier; a finisher always does)
     // (the Phase invisibility's spill is paid only by a kill that took an OPENING — a finisher or an assassination;
-    // an ordinary kill adds REWARD.spill.phaseOrdinary, nothing)
+    // an ordinary kill adds REWARD.spill.phaseOrdinary, nothing; a fodder kill pays FODDER_KILL_SHARE = 0.25 of spill)
     const opening = how === 'finisher' || how === 'assassination';
     const S = REWARD.spill as typeof REWARD.spill & { phaseOrdinary?: number };
-    const g = inkSpill(this.ab, (how === 'finisher' ? S.finisherMul : 1) * REWARD.streak.spillMul[before], how === 'finisher' || before >= S.berserkFromTier, opening ? S.phase : (S.phaseOrdinary ?? S.phase));
+    const share = fodder ? FODDER_KILL_SHARE : 1;
+    const g = inkSpill(this.ab, share * (how === 'finisher' ? S.finisherMul : 1) * REWARD.streak.spillMul[before], how === 'finisher' || before >= S.berserkFromTier, opening ? S.phase : (S.phaseOrdinary ?? S.phase));
     ctx.events.emit('inkSpill' as never, { pos: h.pos, tier: before, fire: g.fire, phase: g.phase, berserk: g.berserk } as never);
     if (how === 'finisher') this.heal(ctx, self, REWARD.streak.finisherHeal[before], 'finisher');
     // STEALTH KILLS HEAL (user: "healing over time should be very slow, as to encourage killing stealthily for
@@ -3679,9 +3681,12 @@ export class PlayerCombat implements PlayerCombatModule {
   }
 
   private endStreak(ctx: SimContext, reason: 'hit' | 'death'): void {
-    if (this.streak.count <= 0) return;
+    if (this.streak.count <= 0) {
+      this.streak.reset(); // clear partial fodder quarters without emitting a spurious streakEnd
+      return;
+    }
     ctx.events.emit('streakEnd' as never, { count: this.streak.count, reason } as never);
-    this.streak.count = 0;
+    this.streak.reset();
     ctx.events.emit('streak' as never, { count: 0, tier: 0 } as never);
   }
 
