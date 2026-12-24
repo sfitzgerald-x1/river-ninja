@@ -16,6 +16,7 @@ import { LEG4_ROAD } from '../relief.draft';
 import { Parts, fallenSpan } from './kit';
 import { chainArc, chainAt, chainOf } from '../shrines';
 import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
+import { AUTUMN_PATCHES_ON, journeyAutumnPatches } from './autumnPatches';
 import { CEMETERY, journeyCemetery } from './cemetery';
 import { DEN_ON, journeyDen } from './den';
 import { DEN_FIGHT_ON, denFightAfterStretch } from './denFight';
@@ -32,6 +33,7 @@ import { FOREST_FORCE_OMIT, FOREST_LOOP, journeyForestLoop, LOOP_LINE, relocateF
 import { FORTRESS, journeyFortress } from './fortress';
 import { journeySummerSide, SUMMER_SIDE_ON } from './summerSide';
 import { journeySummerTown, SUMMER_TOWN_ON } from './summerTown';
+import { journeySummerWood, SUMMER_WOOD_ON } from './summerWood';
 import type { JourneyCtx, LegStructures } from './types';
 import type { PostStretchJob } from '../ascent/journey';
 import { AUTUMN_PATH_MAPLES_ON, autumnPathMaplesAfterStretch } from './autumnPathMaples';
@@ -674,10 +676,14 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // stands before it keeps its number; what the build adds after the legs gets another one, with the same shape (601 solids on ground 1; no save names
   // a solid). Its last step is `finishSakuraMaze` (sakuraMaze.ts)
   if (SAKURA_MAZE_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeySakuraMaze(ctx), ninja: SAKURA_MAZE.camps.lieutenant.ids[0], group: SAKURA_MAZE.camps.lieutenant.group }];
+  // THE TWO AUTUMN PATCHES (hairpin slope & gates meadow) + footbridge lantern (autumnPatches.ts), after the sakura maze so nothing built before it renumbers
+  if (AUTUMN_PATCHES_ON.on) P.out.late = [...(P.out.late ?? []), { structures: journeyAutumnPatches(ctx, [gatesWood, empressWoods, ...(P.out.late ?? []).map((a) => a.structures)]), ninja: 0, group: 0 }];
   // THE WALLED VILLAGE (leg 2's: the user's town wall, grate and gates), off by default; last of all, after the den and the sakura maze too: no id moves (summerTown.ts)
   if (SUMMER_TOWN_ON.on) {
     const town = journeySummerTown(ctx);
     P.out.late = [...(P.out.late ?? []), { structures: town, ninja: 0, group: 205 }];
+    // THE MAZE outside its walls (summerWood.ts)
+    if (SUMMER_WOOD_ON.on) P.out.late.push({ structures: journeySummerWood(ctx, town), ninja: 0, group: 210 });
     // THE VILLAGE's SIDE WOOD (summerSide.ts): planting only, always last here, clear of everything built from the village on (it has no squad: its group number is never used)
     if (SUMMER_SIDE_ON.on) P.out.late.push({ structures: journeySummerSide(ctx, P.out.late.slice(P.out.late.findIndex((a) => a.structures === town)).map((a) => a.structures)), ninja: 0, group: 219 });
   }
