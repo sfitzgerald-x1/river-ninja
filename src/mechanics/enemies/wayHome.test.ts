@@ -2,13 +2,14 @@
 // has one open door at x 0; the posts lie 25 m beyond it, far to one side, so the straight way home meets the wall beside the door.
 // GUARDS: each row names the code that makes it green.
 import { describe, expect, it } from 'vitest';
-import { FIXED_DT, type Solid } from '../../core/contract';
+import { FIXED_DT, type Level, type Solid } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3, distXZ, forwardFromYaw, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import type { NinjaActor } from './index';
 import { at, flatLevel, setup, solid, spawn, zone, type World } from './testkit';
-import type { WayPlanner } from '../shared/wayOnFoot';
+import { GRID } from '../bandit/groundPath';
+import { newWayAsker, wayOnFoot, type WayPlanner } from '../shared/wayOnFoot';
 import { footPlanner, mayWalk, RouteLook, Trail, WAY, WayHome, type WayPhase } from './wayHome';
 
 /** What the rows read of a red's inside. */
@@ -568,5 +569,75 @@ describe('the way he came', () => {
     const t = new Trail();
     for (const [x, z] of [[0, 0], [0, 4], [4, 4], [4, 0], [0.2, 0.1]]) t.add(x, 0, z);
     expect(t.n).toBe(1);
+  });
+});
+
+describe('wayHome backwards rail refusal (Lead 1bf80235)', () => {
+  const askBack = (level: Level, post: Vec3, below: Vec3): Vec3[] | null => {
+    const phys = new PhysicsWorld(level);
+    const planner = footPlanner(phys).back!;
+    const asker = newWayAsker();
+    for (let i = 0; i < 60 * 10; i++) {
+      const r = wayOnFoot(asker, planner, post, below, i * FIXED_DT, GRID.stairRise + 0.1);
+      if (r === 'unknown') continue;
+      return typeof r === 'string' ? null : [...r.slice(0, -1).reverse(), { ...post }];
+    }
+    return null;
+  };
+  const crossesBox = (route: Vec3[], b: { min: Vec3; max: Vec3 }): boolean => {
+    const m = 0.05;
+    for (let i = 1; i < route.length; i++) {
+      const a = route[i - 1], c = route[i];
+      for (let s = 0; s <= 100; s++) {
+        const t = s / 100, x = a.x + (c.x - a.x) * t, z = a.z + (c.z - a.z) * t;
+        if (x > b.min.x + m && x < b.max.x - m && z > b.min.z + m && z < b.max.z - m) return true;
+      }
+    }
+    return false;
+  };
+  const railedFlight = (edge: number, foot: number, lowY: number, highY: number) => {
+    const steps = 12, rise = (highY - lowY) / steps, tread = 0.417, run = steps * tread, head = foot + run;
+    const solids: Solid[] = [
+      solid(box3(edge - 4, -1, foot - 5, edge, lowY, head)),
+      solid(box3(edge, -1, foot - 5, edge + 3, lowY, foot)),
+      ...Array.from({ length: steps }, (_, k) => solid(box3(edge, -1, foot + tread * k, edge + 3, lowY + rise * (k + 1), foot + tread * (k + 1)))),
+      solid(box3(edge - 4, -1, head, edge + 3, highY, head + 7)),
+    ];
+    const rail: Solid = { ...solid(box3(edge - 0.2, lowY, foot, edge, lowY + 0.6875, head)), slideTop: true };
+    return { level: flatLevel([...solids, rail]), rail, up: at(edge + 1.5, highY, head + 3), low: at(edge - 1.5, lowY, foot + 1.5 * tread) };
+  };
+  it('railed bridge approach: reversed wayHome refuses descending over a 0.6875 m lower-floor rail and routes round the foot', () => {
+    // GUARDS wayHome.ts footPlanner().back (`backwards = true`): refuses lower-floor rail on reversed query
+    const { level, rail, up, low } = railedFlight(0.75, -2.2, 0.5, 3.5);
+    const route = askBack(level, up, low);
+    expect(route, 'finds route round the rail end').not.toBeNull();
+    expect(crossesBox(route!, rail.box), 'never crosses the 0.6875 m rail').toBe(false);
+  });
+  it('railed deck with stair: reversed wayHome refuses descending over a 0.6875 m lower-deck rail and routes round the stair foot', () => {
+    // GUARDS wayHome.ts footPlanner().back (`backwards = true`); highY = 4.0 m <= GRID.deckAbove (4.5 m)
+    const { level, rail, up, low } = railedFlight(1.25, -1.7, 1.0, 4.0);
+    const route = askBack(level, up, low);
+    expect(route, 'finds route round the stair foot').not.toBeNull();
+    expect(crossesBox(route!, rail.box), 'never crosses the 0.6875 m rail').toBe(false);
+  });
+  it('3 m elevated deck: both forward and reversed planners find a way home across a deck 3 m over terrain (Lead 620895d2)', () => {
+    // GUARDS wayHome.ts footPlanner(): 6th arg `GRID.deckAbove` (4.5 m), not 1 m
+    const steps: Solid[] = [];
+    for (let i = 0; i < 12; i++) steps.push(solid(box3(-2, 0, -10 + i * 0.5, 2, (i + 1) * 0.25, -9.5 + i * 0.5)));
+    const deck = solid(box3(-2, 0, -4, 2, 3.0, 4));
+    const level = flatLevel([deck, ...steps]);
+    const phys = new PhysicsWorld(level), fp = footPlanner(phys);
+    const solve = (p: WayPlanner, from: Vec3, to: Vec3) => {
+      const asker = newWayAsker();
+      for (let i = 0; i < 60 * 10; i++) {
+        const r = wayOnFoot(asker, p, from, to, i * FIXED_DT, GRID.stairRise + 0.1);
+        if (r !== 'unknown') return typeof r === 'string' ? null : r;
+      }
+      return null;
+    };
+    const fwd = solve(fp, at(0, 0, -11), at(0, 3.0, 2));
+    const rev = solve(fp.back!, at(0, 3.0, 2), at(0, 0, -11));
+    expect(fwd, 'forward planner crosses 3 m deck').not.toBeNull();
+    expect(rev, 'reversed planner crosses 3 m deck').not.toBeNull();
   });
 });
