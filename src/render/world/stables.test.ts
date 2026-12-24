@@ -114,7 +114,7 @@ it('matches the yard and trail cover, including round ricks, to the footprint ra
 });
 
 it('lets only freestanding crates and bales open, never a building, cart, rail or the snow beneath', () => {
-  const [yard, trail] = stableGeometry(pieces, plain);
+  const [yard] = stableGeometry(pieces, plain);
   const props = [...only('stable-crates'), ...only('stable-hay')];
   const count = (g: T.BufferGeometry) => {
     const { loose, position } = g.attributes;
@@ -126,17 +126,19 @@ it('lets only freestanding crates and bales open, never a building, cart, rail o
   const stamps = stableGeometry(new Set(props), plain)[0];
   expect(count(yard)).toBe(stamps.attributes.position.count);
   expect(count(yard)).toBeGreaterThan(0);
-  expect(count(trail)).toBe(0);
   for (const s of props) {
     const [g] = stableGeometry(new Set([s]), plain);
     expect(count(g)).toBe(g.attributes.position.count);
   }
 });
 
-it('keeps the trail heaps in a separate draw and rounds off their non-walkable tops', () => {
-  const cover = [...pieces].filter((s) => s.slideTop && (s.tag === 'stable-cart' || s.tag === 'stable-hay'));
-  expect(cover.map((s) => s.tag)).toEqual(['stable-cart']);
-  const [yard, trail] = stableGeometry(pieces, plain);
+it('draws the open trail cart like the yard\'s, and a heap that sheds him apart, its top rounded off', () => {
+  expect([...pieces].filter((s) => s.slideTop && (s.tag === 'stable-cart' || s.tag === 'stable-hay'))).toEqual([]);
+  expect(stableGeometry(pieces, plain)).toHaveLength(1);
+  // (none sheds him on the level any more: the trail's cart with the flag put on)
+  const cart = only('stable-cart').reduce((a, b) => (b.box.min.z < a.box.min.z ? b : a));
+  const cover: Solid[] = [{ ...cart, slideTop: true }];
+  const [yard, trail] = stableGeometry(new Set([...[...pieces].filter((s) => s !== cart), ...cover]), plain);
   expect(trail.index!.count).toBeGreaterThan(0);
   yard.computeBoundingBox();
   for (const s of cover) {

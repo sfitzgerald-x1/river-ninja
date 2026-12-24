@@ -3,36 +3,13 @@ import type { CharacterView } from '../../core/contract';
 
 // Test actual bent surfaces, not placement bounds. A pitched camera can
 // see a low bough on the near side in plan but beyond the runner in depth.
-// Both limits feather on the camera side; neither extends the opening.
+// A veto only: keep each material's own fade curve exactly as painted.
 export const bodySight=`
   #ifndef INK_BODY_SIGHT
   #define INK_BODY_SIGHT
-  // The post pass reads pressure from the nearest tap on either side
-  // of a depth jump. Lift the nib by the first missing Bayer sample:
-  // those holes are not the silhouette of the bark or planks.
-  float sightNib=1.;
-  float sightCoverage(float cut) {
-    sightNib=1.-smoothstep(0.,.5/16.,cut);
-    return 1.-cut;
-  }
-  float sightLead(vec3 ray, vec3 chest) {
-    float span=dot(chest.xz,chest.xz);
+  bool beforePlayer(vec3 ray, vec3 chest) {
     float along=dot(ray.xz,chest.xz);
-    if(along<=0. || along>=span || span<.0001) return 0.;
-    float lead=(mat3(viewMatrix)*(ray-chest)).z;
-    return smoothstep(0.,.13,min(lead,(span-along)/sqrt(span)));
-  }
-  // Original round opening: perpendicular distance from the chest to
-  // this viewing ray. Moving a branch along the ray cannot resize it.
-  float roundOpening(vec3 ray, vec3 chest, float fringe) {
-    float d2=dot(ray,ray), depth=dot(ray,chest);
-    if(depth<=0.) return 0.;
-    float offset2=max(0.,dot(chest,chest)-depth*depth/d2);
-    // Even with a sentry nearby, never fall back to a narrow vertical
-    // slot. Stop shrinking at the old mandatory foot clearance (.74 m
-    // below the chest + .30 m radius), keeping the same soft rim.
-    float inset=min(2.4*(1.-fringe),1.55-(.74+.30));
-    return 1.-smoothstep(1.55,2.4,sqrt(offset2)+inset);
+    return along>0. && along<dot(chest.xz,chest.xz) && (mat3(viewMatrix)*(ray-chest)).z>0.;
   }
   #endif`;
 
@@ -79,22 +56,15 @@ export const sightAlpha=`
         vec3 sightRay=-vViewPosition*mat3(viewMatrix);
       #endif
       vec3 chest=sightBody.xyz-cameraPosition;
-      float lead=sightLead(sightRay,chest);
-      // Never split the depth attachments at the circle. The two ink
-      // passes would both trace that seam as a real silhouette. Keep
-      // the uninterrupted foreground and vary only its wash opacity.
-      if((sightPass>1.5)!=(lead>0.)) discard;
-      if(sightPass>1.5) {
-        float fade=max(.82*vGhost,-vGhost)*lead*roundOpening(sightRay,chest,1.);
-        if(fade>=1.) discard;
-        gl_FragColor.a=1.-fade;
-      }
+      if((sightPass>1.5)!=beforePlayer(sightRay,chest)) discard;
+      if(sightPass>1.5 && vGhost<=-1.) discard;
+      if(sightPass>1.5) gl_FragColor.a=1.-max(.82*vGhost,-vGhost);
     }
   #endif`;
 
 /** Broad phase only. A placement may enter the envelope without any of
  * its pixels fading. A wider exit band prevents chatter as the camera moves;
- * sightLead still rejects every fragment at or past the runner. */
+ * beforePlayer still rejects every fragment at or past the runner. */
 export class Occluder {
   private held=false;
   private amount=0;
