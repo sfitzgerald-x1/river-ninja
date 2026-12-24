@@ -3,7 +3,7 @@ import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 
 // Match the authored courses, not altitude (the palace moves vertically) or
 // object identity (prebuilt levels reconstitute the points). Ice is terrain.
-export function gardenWater(r: River) {
+function course(r: River) {
   if (r.leg !== 4 || r.flow !== 0) return '';
   const { stream, shallow, border } = GARDEN_PLAN;
   const oval = ({x,z,rx,rz}: {x:number;z:number;rx:number;rz:number}) => {
@@ -13,14 +13,30 @@ export function gardenWater(r: River) {
   };
   // Share spring's existing surface petals on the east arm. No additional
   // drifting particle emitters, shader programs, samplers or reflection pass.
-  if (oval(shallow) || oval(border.pool) || (r.points.length===border.line.length && border.line.every(([x,z],i) =>
-    Math.abs(r.points[i].x-x)<.001 && Math.abs(r.points[i].y-z)<.001))) return spring;
+  if (oval(shallow)) return 'lake';
+  if (oval(border.pool)) return 'pool';
+  if (r.points.length===border.line.length && border.line.every(([x,z],i) =>
+    Math.abs(r.points[i].x-x)<.001 && Math.abs(r.points[i].y-z)<.001)) return 'arm';
   // The ground extends the original brook one more reach, to the middle
   // of the crossing. Its last strip and the border overlap at the same Y.
   // Match the shared upstream course even when terrain adds more reaches.
-  if (oval(stream.basin) || (r.points.length>=stream.line.length && stream.line.every(([x,z],i) =>
-    Math.abs(r.points[i].x-x) < .001 && Math.abs(r.points[i].y-z) < .001))) return summer;
+  if (oval(stream.basin)) return 'basin';
+  if (r.points.length>=stream.line.length && stream.line.every(([x,z],i) =>
+    Math.abs(r.points[i].x-x) < .001 && Math.abs(r.points[i].y-z) < .001)) return 'stream';
   return '';
+}
+
+export function gardenWater(r:River) {
+  const part=course(r);
+  return !part?'':part==='stream'||part==='basin'?summer:spring;
+}
+
+// Older levels and partial studies may contain just the lake or a single
+// brook. Never replace one of those with the full palace water network.
+export function joinedCourses(still:readonly River[]) {
+  const parts=still.filter(r=>{const k=course(r);return k && k!=='lake';});
+  if(new Set(parts.map(course)).size!==4 || !parts.every(r=>r.surfaceY[0]===parts[0].surfaceY[0])) return;
+  return parts;
 }
 
 // Paint the submerged stones in world space so the stream and basin meet
@@ -70,8 +86,24 @@ const spring = `
   tint=mix(tint,mix(vec3(1.,.19,.37),vec3(1.,.84,.79),bud.x),petal);
 `;
 
-// Both strips must give identical colour before they overlap. The old
-// basin still shares the brook program; it never reaches the blend.
+// A single world-space wash. Keep spring's drift, but leave an open
+// channel of blue-grey water between the two green, pebbled pools.
+export const joinedWash=`
+  float calm=vBank.y;
+  vec2 drift=vec2(time*.064,0.);
+  float down=texture2D(field,vec2(-p.z,p.x+.4*p.z)*vec2(.09,1.3)+drift).r;
+  float across=texture2D(field,p.xz*vec2(.09,1.3)+drift).r;
+  float streak=mix(down,across,smoothstep(855.,859.4,p.z));
+  vec3 current=mix(vec3(.055,.122,.155),vec3(.22,.31,.36),.43+brush.r*.38+streak*.24);
+  current=mix(current,image,.14+glancing*.17)+.12*smoothstep(.66,.87,streak);
+  { ${bedWash} }
+  tint=mix(current,tint,calm);
+  vec3 baseWash=tint;
+  { ${spring} }
+  tint=mix(baseWash,tint,smoothstep(855.,859.4,p.z)*(.55-.26*calm));
+`;
+
+// Fallback for levels with only the older brook.
 const summer = `
   if(p.z<859.4) { ${bedWash} }
   if(p.z>855.) {

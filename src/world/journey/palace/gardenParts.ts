@@ -7,7 +7,7 @@
 import type { Decor, Level, Solid } from '../../../core/contract';
 import { box3, Rng } from '../../../core/math';
 import { DECOR_SIZE } from '../../metrics';
-import { GARDEN_PLAN, type P2, type Rect } from './gardenPlan';
+import { GARDEN_PLAN, type P2 } from './gardenPlan';
 import { MAINS, mid, moveDecor, r3, removeSolids, type Site } from './templeCourt';
 
 /** (the order the drawing gets them in, and the groves are counted in) */
