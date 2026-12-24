@@ -901,12 +901,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       player: P,
       height: SORCERER.height,
       ground: G,
-      floor: (c, x, z) => this.floor(c, x, z),
+      floor: (c, x, z) => { const fy = this.floor(c, x, z); return this.deckY !== null ? Math.min(fy, this.ceiling(c, fy) - SORCERER.height) : fy; },
       // (he arrives at his full height, and in a warning he keeps it; else he sinks to where the player reaches him, and must see him from there)
       sees: (c, x, z, p) => this.sees(c, x, z, p, this.act === 'charge' ? 0 : undefined),
       rng: this.rng,
       // (never to the other side of a gate or a seal; and one who waits up on a roof goes home by the way he came: never past a wall he could not fly back round)
-      inside: (x, z) => !G.parted(this.pos, { x, z }) && (!(this.way || this.perched) || G.open(ctx, this.pos, { x, y: 0, z })) && (this.deckY === null || this.seenByCamera(ctx, { x, y: this.floor(ctx, x, z) + SORCERER.height, z })),
+      inside: (x, z) => !G.parted(this.pos, { x, z }) && (!(this.way || this.perched) || G.open(ctx, this.pos, { x, y: 0, z })) && (this.deckY === null || this.seenByCamera(ctx, { x, y: Math.min(this.floor(ctx, x, z) + SORCERER.height, this.ceiling(ctx, this.floor(ctx, x, z))), z })),
       // (mid-cast he comes out where he can throw from)
       ...(Math.max(minFromPlayer ?? 0, this.respect.state() === 'away' ? BERSERK_RESPECT.keep : this.act !== 'none' ? SORCERER.keepMin : 0) > 0 ? { minFromPlayer: Math.max(minFromPlayer ?? 0, this.respect.state() === 'away' ? BERSERK_RESPECT.keep : this.act !== 'none' ? SORCERER.keepMin : 0) } : {}),
     };
@@ -1749,7 +1749,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         this.deckIdleFor += ctx.dt;
         if (Math.hypot(this.vel.x, this.vel.z) < 0.5) this.deckStuckFor += ctx.dt;
         else this.deckStuckFor = 0;
-        if (this.deckStuckFor >= 2.0 - 1e-6 || this.deckIdleFor >= 3.5 - 1e-6) {
+        if (this.deckStuckFor >= 1.8 - 1e-6 || this.deckIdleFor >= 2.8 - 1e-6) {
           this.deckStuckFor = 0;
           this.deckIdleFor = 0;
           // warpSpot at fan.near (or >= 4 m fallback) checks both seenByCamera (2 of 3 clear) and sorcerer's own sees() — never overhead
@@ -1815,7 +1815,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const z = this.pos.z + f.z * step;
       const d = Math.hypot(x - P.x, z - P.z);
       if (d > 16) continue; // stay within shuriken reach
-      const at = { x, y: this.floor(ctx, x, z) + SORCERER.height, z };
+      const fg = this.floor(ctx, x, z);
+      const at = { x, y: Math.min(fg + SORCERER.height, this.ceiling(ctx, fg)), z };
       const vis = this.seenByCamera(ctx, at);
       const hasLos = this.sees(ctx, x, z, P);
       // Prefer unobscured + sorcerer LOS + comfortable 7..13 m range + orbiting perpendicular to player
@@ -1823,7 +1824,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const score = (vis ? 40 : 0) + (hasLos ? 15 : 0) + (d >= 4.5 && d <= 14 ? 10 : -Math.abs(d - 9)) + perp * 4 + len * 0.5;
       if (score > bestScore) { bestScore = score; best = f; }
     }
-    if (!best) return false;
+    if (!best) { if (lingering) { this.deckFlyFar(ctx, P); return true; } return false; }
     if (obscured) this.stats.deckClearFlights++;
     else this.stats.deckCircles++;
     // Do NOT reset deckStillFor here — it resets only when he actually moves > 1 m from deckAnchor!
