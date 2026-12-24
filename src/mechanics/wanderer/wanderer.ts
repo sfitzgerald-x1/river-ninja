@@ -23,7 +23,7 @@
 // (shared/turn.ts; the contact gate and the archers' spacing stay), he fights beside them, and without boxes of his own the battle's ground takes the place of his leash. PLACEMENT's "alone" does not hold there: a battle is measured whole.
 // Not supported (nothing asks for it): EnemySpawn.rest, EnemySpawn.ambush, Squad 'hold' dormancy, climbing.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, ProjectileLike, SimContext, Solid } from '../../core/contract';
-import { BODY_SIZE } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, clamp, dist3, distXZ, forwardFromYaw, norm3, rightFromYaw, Rng, sub3, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
@@ -174,6 +174,9 @@ export class WandererActor implements EnemyActor {
   private stepRun = 0;
   private drawsInARow = 0;
   private decideIn = 0;
+  /** (Battle.lull) continuous rest start (`restSince`) and last step reported (`restLast`); restarts if a step is missed. */
+  private restSince = 0;
+  private restLast = -Infinity;
   private waiting = false;
   /** Leaving the player to the others (standBy): the spot he holds, and when it was last looked for. */
   private standing = false;
@@ -1427,6 +1430,32 @@ export class WandererActor implements EnemyActor {
     const inReach = !edgeBetween(ctx, this, ctx.player) && (this.mayClose || (d <= W.cut.start && (this.answer || !this.freeStep(ctx, forwardFromYaw(want + Math.PI), W.foot.look))));
     let refused = false; // (he had an attack, and only the turn or a slot was lacking)
     if (this.quietTo === Infinity && this.grounded) this.quietTo = ctx.time + W.first.calm; // (he has landed)
+    const turn = this.squad?.turn;
+    const canRest =
+      turn?.spec.lull !== undefined &&
+      !this.gardenLeader &&
+      !battleOf(ctx.level, this.groupId)?.acts?.length &&
+      this.decideIn > 0 &&
+      myTurn &&
+      ctx.time >= this.quietTo - 1e-9 &&
+      this.grounded &&
+      !this.topExit &&
+      !this.onShrine(ctx, at) &&
+      !this.standing &&
+      !spot &&
+      !this.chase &&
+      !this.running() &&
+      this.respect.state() === 'none' &&
+      !this.fury &&
+      level &&
+      inReach &&
+      this.choose(ctx, at, d, partners) !== null;
+    if (canRest) {
+      if (ctx.time - this.restLast > 1.5 * FIXED_DT) this.restSince = ctx.time;
+      this.restLast = ctx.time;
+      turn.rests(this.id, ctx.time, this.restSince);
+      if (turn.called(this.id, ctx.time)) this.decideIn = 0;
+    }
     if (myTurn && ctx.time >= this.quietTo - 1e-9 && this.grounded && !this.topExit && !this.onShrine(ctx, at)) {
       if (this.mayThrow(ctx, at)) {
         this.wantYaw = want;

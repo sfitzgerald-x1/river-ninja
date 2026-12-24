@@ -1,11 +1,13 @@
 // THE RONIN (class 'wanderer'): the draw slash and its lane, the guard, the shuriken at a runner, two at once, the basics.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Action, EnemySpawn, HitKind, Level, Solid, Zone } from '../../core/contract';
-import { BODY_SIZE } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { angleDiff, box3, norm3, Rng, sub3, type Vec3 } from '../../core/math';
 import { arena, flatLevel, solid } from '../archer/testkit';
 import { GameEye } from '../combat/fighter';
+import { Battles } from '../enemies/battle';
 import { squadFor } from '../enemies';
+import { setStandsBy } from '../shared/battle';
 import { BERSERK_RESPECT, BerserkRespect } from '../shared/berserkRespect';
 import { deliverHit, makeHit, type MechanicsHitInfo } from '../shared/damage';
 import { DENSE_FULL_DEPTH, denseDepth } from '../shared/growth';
@@ -3885,6 +3887,270 @@ describe('KEEPER ENTRANCE (garden battle: enter / skipEnter)', () => {
       const w2 = mk([sp], P(0, 0));
       expect(w2.r[0].hp()).toBe(expected);
       expect(w2.r[0].maxHp()).toBe(expected);
+    });
+  });
+
+  describe('Battle.lull (tempo call — Lead 73784807)', () => {
+    const G = 410;
+    const mkBattle = (
+      spawns: EnemySpawn[],
+      playerAt: Vec3,
+      lull?: number,
+      extraBattle: Partial<NonNullable<Level['battles']>[number]> = {},
+      solids: Level['solids'] = [],
+    ) => {
+      const battle: NonNullable<Level['battles']>[number] = {
+        groupId: G,
+        gap: 0.4,
+        ground: [box3(-20, -2, -20, 20, 8, 20)],
+        ...(lull === undefined ? {} : { lull }),
+        ...extraBattle,
+      };
+      const level: Level = { ...flatLevel(solids), battles: [battle] };
+      const w = mk(spawns.map((s) => ({ ...s, groupId: G })), playerAt, level, false);
+      const b = new Battles(level);
+      return { w, b, level };
+    };
+
+    it('1. without `lull` on the battle: not one step differs from a battle without it (step-for-step parity)', () => {
+      const run = () => {
+        const { w, b } = mkBattle([ronin(61, P(-2.2, 5), Math.PI), ronin(62, P(2.2, 5), Math.PI)], P(0, 0));
+        w.alertAll();
+        const trace: string[] = [];
+        for (let i = 0; i < Math.round(10 / FIXED_DT); i++) {
+          w.player.heal?.(99);
+          w.sim.step(w.input(), FIXED_DT);
+          b.step(w.ctx());
+          trace.push(w.r.map((r) => `${r.debug().action}:${r.pos.x.toFixed(3)},${r.pos.z.toFixed(3)}:${r.yaw.toFixed(3)}`).join('|'));
+        }
+        return trace;
+      };
+      const a = run(), b = run();
+      expect(a).toEqual(b);
+      const { w, b: bt } = mkBattle([ronin(63, P(0, 2), Math.PI)], P(0, 0));
+      w.alertAll();
+      const rested0 = (squadFor(w.sim.physics, G).turn! as unknown as { resting: Map<number, unknown> }).resting;
+      for (let i = 0; i < 120; i++) {
+        w.sim.step(w.input(), FIXED_DT);
+        bt.step(w.ctx());
+        expect(rested0.has(63)).toBe(false);
+      }
+    });
+
+    it('2. recovery is untouched & no warning is shortened: never says `rests` during cut/draw recovery; prints exact recovery durations', () => {
+      console.log(`[wanderer-lull] recovery figures (never shortened): cutHit=${W.cut.recoverHit}s cutMiss=${W.cut.recover}s drawHit=${W.draw.recoverHit}s drawMiss=${W.draw.recover}s`);
+      const { w, b } = mkBattle([ronin(64, P(0, 1.8), Math.PI)], P(0, 0), 0.1);
+      w.alertAll();
+      const r = w.r[0];
+      const turn = squadFor(w.sim.physics, G).turn!;
+      let restDuringRecovery = 0;
+      let sawRecovery = false;
+      const tells: { kind: string; dur: number }[] = [];
+      let openStart = -1, openKind = '';
+      for (let i = 0; i < Math.round(12 / FIXED_DT); i++) {
+        w.player.heal?.(99);
+        const inp = w.input();
+        inp.cameraYaw = 0;
+        inp.cameraPos = { x: 0, y: 2.2, z: -4 };
+        inp.aimDir = { x: 0, y: 0, z: 1 };
+        w.sim.step(inp, FIXED_DT);
+        b.step(w.ctx());
+        const act = r.debug().action;
+        if (act === 'cutRecover' || act === 'spent') {
+          sawRecovery = true;
+          const restedRec = (turn as unknown as { resting: Map<number, { last: number }> }).resting.get(r.id);
+          if (restedRec && w.sim.time - restedRec.last <= FIXED_DT + 1e-6) restDuringRecovery++;
+          if (turn.called(r.id, w.sim.time)) restDuringRecovery++;
+        }
+        if (act === 'cutTell' || act === 'drawTell') {
+          if (openStart < 0) { openStart = w.sim.time; openKind = act; }
+        } else if (openStart >= 0) {
+          tells.push({ kind: openKind, dur: +(w.sim.time - openStart).toFixed(3) });
+          openStart = -1;
+        }
+      }
+      expect(sawRecovery, 'experienced post-attack recovery').toBe(true);
+      expect(restDuringRecovery, 'never rests or is called during recovery').toBe(0);
+      expect(tells.length, 'opened multiple warnings').toBeGreaterThanOrEqual(2);
+      for (const t of tells) {
+        const expected = t.kind === 'cutTell' ? W.cut.tell : W.draw.tell;
+        expect(t.dur, `${t.kind} warning duration not shortened`).toBeGreaterThanOrEqual(expected - FIXED_DT - 1e-6);
+      }
+    });
+
+    it('3. exclusions: never says `rests` when standing by (`keeps`), respecting Berserk, blocked by a wall (no way/line), or a garden warden', () => {
+      const checkNeverRests = (label: string, setup: () => { w: ReturnType<typeof mk>; b: Battles; tick?: (i: number) => void }) => {
+        const { w, b, tick } = setup();
+        w.alertAll();
+        const r = w.r[0];
+        const turn = squadFor(w.sim.physics, G).turn!;
+        const rested = (turn as unknown as { resting: Map<number, unknown> }).resting;
+        for (let i = 0; i < Math.round(3 / FIXED_DT); i++) {
+          tick?.(i);
+          w.player.heal?.(99);
+          const inp = w.input();
+          inp.cameraYaw = 0;
+          inp.cameraPos = { x: 0, y: 2.2, z: -4 };
+          inp.aimDir = { x: 0, y: 0, z: 1 };
+          w.sim.step(inp, FIXED_DT);
+          b.step(w.ctx());
+          expect(rested.has(r.id), `${label}: must not register rests() at tick ${i}`).toBe(false);
+          expect(turn.called(r.id, w.sim.time), `${label}: must not be called at tick ${i}`).toBe(false);
+        }
+      };
+
+      // 3a. Garden warden (gardenLeader set)
+      checkNeverRests('gardenLeader warden', () => {
+        const sp: EnemySpawn = { ...ronin(65, P(0, 1.8), Math.PI), gardenLeader: 'winterRonin' as EnemySpawn['gardenLeader'] };
+        const { w, b } = mkBattle([sp], P(0, 0), 0.2);
+        return { w, b, tick: () => { (w.r[0] as unknown as { decideIn: number }).decideIn = 5; } };
+      });
+
+      // 3b. Standing by (`keeps` via setStandsBy)
+      checkNeverRests('standsBy / keeps', () => {
+        const { w, b } = mkBattle([ronin(66, P(0, 1.8), Math.PI)], P(0, 0), 0.2);
+        setStandsBy(w.sim.physics, 66, true);
+        return { w, b, tick: () => { (w.r[0] as unknown as { decideIn: number }).decideIn = 5; } };
+      });
+
+      // 3c. Blocked by a solid wall (no line / no attack to player)
+      checkNeverRests('wall between ronin and player', () => {
+        const wall = [solid(box3(-4, 0, 1.0, 4, 4, 1.5), 'stone')];
+        const { w, b } = mkBattle([ronin(67, P(0, 3.0), Math.PI)], P(0, 0), 0.2, {}, wall);
+        return { w, b, tick: () => { (w.r[0] as unknown as { decideIn: number }).decideIn = 5; } };
+      });
+
+      // 3d. Respecting player's Berserk
+      checkNeverRests('respecting Berserk', () => {
+        const { w, b } = mkBattle([ronin(68, P(0, 1.8), Math.PI)], P(0, 0), 0.2);
+        return {
+          w,
+          b,
+          tick: () => {
+            (w.r[0] as unknown as { decideIn: number }).decideIn = 5;
+            const origView = w.player.view.bind(w.player);
+            w.player.view = () => ({ ...origView(), berserk: true });
+          },
+        };
+      });
+
+      // 3e. Missed step restarts `since` to now (stepping out of reach for > 1.5 steps does not preserve old rest time)
+      const { w: wr, b: br } = mkBattle([ronin(69, P(0, 1.8), Math.PI)], P(0, 0), 5.0);
+      wr.alertAll();
+      const rr = wr.r[0];
+      const tr = squadFor(wr.sim.physics, G).turn!;
+      const restingMap = (tr as unknown as { resting: Map<number, { since: number; last: number }> }).resting;
+      const stepR = (at: Vec3) => {
+        (rr as unknown as { decideIn: number }).decideIn = 5;
+        Object.assign(wr.player.pos, at);
+        const inp = wr.input();
+        inp.cameraYaw = 0; inp.cameraPos = { x: at.x, y: 2.2, z: at.z - 4 }; inp.aimDir = { x: 0, y: 0, z: 1 };
+        wr.sim.step(inp, FIXED_DT);
+        br.step(wr.ctx());
+      };
+      for (let i = 0; i < 60; i++) stepR(P(0, 0)); // resting in reach for 1 s
+      const firstSince = restingMap.get(69)?.since ?? NaN;
+      expect(Number.isFinite(firstSince), 'registered initial rest').toBe(true);
+      for (let i = 0; i < 60; i++) stepR(P(0, -15)); // out of reach for 1 s (misses steps)
+      const backAt = wr.sim.time;
+      Object.assign(rr.pos, P(0, 1.8));
+      rr.yaw = Math.PI;
+      for (let i = 0; i < 30; i++) stepR(P(0, 0)); // returns into reach
+      const rec = restingMap.get(69);
+      expect(rec?.last ?? -Infinity, 're-registered rest after returning').toBeGreaterThanOrEqual(backAt - 1e-6);
+      expect(rec?.since ?? NaN, 'missed steps restarted `since` to return time').toBeGreaterThanOrEqual(backAt - 1e-6);
+      expect(rec!.since).toBeGreaterThan(firstSince + 0.5);
+    });
+
+    it('4. `lull: 1.0` with two wanderers & a player who stands and rolls: worst quiet spell while one is in reach & past recovery <= 1.0 s + 2 steps (plus turn); every warning full length; never two warnings at once', () => {
+      const { w, b } = mkBattle([ronin(71, P(-1.4, 2.0), Math.PI), ronin(72, P(1.4, 2.0), Math.PI)], P(0, 0), 1.0);
+      w.alertAll();
+      let maxConcurrent = 0;
+      let worstQuiet = 0;
+      let quietSince = -1;
+      const openStart = new Map<number, { t: number; kind: string }>();
+      const finishedTells: { id: number; kind: string; dur: number }[] = [];
+
+      for (let i = 0; i < Math.round(25 / FIXED_DT); i++) {
+        w.player.heal?.(99);
+        const roll = i > 0 && i % Math.round(3.5 / FIXED_DT) === 0;
+        const midX = (w.r[0].pos.x + w.r[1].pos.x) / 2;
+        const midZ = (w.r[0].pos.z + w.r[1].pos.z) / 2;
+        const yaw = Math.atan2(midX - w.player.pos.x, midZ - w.player.pos.z);
+        const inp = w.input([], roll ? ['dodge'] : []);
+        inp.cameraYaw = yaw;
+        inp.cameraPos = { x: w.player.pos.x - Math.sin(yaw) * 4.5, y: w.player.pos.y + 2.4, z: w.player.pos.z - Math.cos(yaw) * 4.5 };
+        inp.aimDir = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) };
+        w.sim.step(inp, FIXED_DT);
+        b.step(w.ctx());
+
+        let tellingNow = 0;
+        let attackingNow = false;
+        let anyReadyResting = false;
+        for (const r of w.r) {
+          const act = r.debug().action;
+          const isTell = act === 'cutTell' || act === 'drawTell' || act === 'throwTell';
+          if (isTell) {
+            tellingNow++;
+            if (!openStart.has(r.id)) openStart.set(r.id, { t: w.sim.time, kind: act });
+          } else if (openStart.has(r.id)) {
+            const st = openStart.get(r.id)!;
+            openStart.delete(r.id);
+            finishedTells.push({ id: r.id, kind: st.kind, dur: +(w.sim.time - st.t).toFixed(3) });
+          }
+          if (r.attacking()) attackingNow = true;
+          const rec = (squadFor(w.sim.physics, G).turn! as unknown as { resting: Map<number, { last: number }> }).resting.get(r.id);
+          if (rec && w.sim.time - rec.last <= FIXED_DT + 1e-6) anyReadyResting = true;
+        }
+        if (tellingNow > maxConcurrent) maxConcurrent = tellingNow;
+
+        if (attackingNow) {
+          quietSince = -1;
+        } else if (anyReadyResting) {
+          if (quietSince < 0) quietSince = w.sim.time;
+          const span = w.sim.time - quietSince;
+          if (span > worstQuiet) worstQuiet = span;
+        } else {
+          quietSince = -1;
+        }
+      }
+
+      console.log(`[wanderer-lull] 2 wanderers (lull=1.0, 25s): warnings=${finishedTells.length}, worstQuiet=${worstQuiet.toFixed(3)}s, maxConcurrent=${maxConcurrent}`);
+      expect(finishedTells.length, 'plenty of warnings opened in 25 s').toBeGreaterThanOrEqual(8);
+      expect(maxConcurrent, 'never two warnings open at once').toBeLessThanOrEqual(1);
+      expect(worstQuiet, 'worst quiet spell while one rests in reach <= 1.0 s + 2 steps').toBeLessThanOrEqual(1.0 + 2 * FIXED_DT + 1e-6);
+      for (const ft of finishedTells) {
+        const expected = ft.kind === 'cutTell' ? W.cut.tell : ft.kind === 'drawTell' ? W.draw.tell : W.flee.tell;
+        expect(ft.dur, `${ft.kind} warning full length`).toBeGreaterThanOrEqual(expected - FIXED_DT - 1e-6);
+      }
+
+      // Control without lull: same 2-wanderer fight has longer quiet spells (> 1.5 s)
+      const ctrl = mkBattle([ronin(73, P(-1.4, 2.0), Math.PI), ronin(74, P(1.4, 2.0), Math.PI)], P(0, 0), undefined);
+      ctrl.w.alertAll();
+      let ctrlWorst = 0, ctrlQuiet = -1;
+      for (let i = 0; i < Math.round(25 / FIXED_DT); i++) {
+        ctrl.w.player.heal?.(99);
+        const roll = i > 0 && i % Math.round(3.5 / FIXED_DT) === 0;
+        const midX = (ctrl.w.r[0].pos.x + ctrl.w.r[1].pos.x) / 2;
+        const midZ = (ctrl.w.r[0].pos.z + ctrl.w.r[1].pos.z) / 2;
+        const yaw = Math.atan2(midX - ctrl.w.player.pos.x, midZ - ctrl.w.player.pos.z);
+        const inp = ctrl.w.input([], roll ? ['dodge'] : []);
+        inp.cameraYaw = yaw;
+        inp.cameraPos = { x: ctrl.w.player.pos.x - Math.sin(yaw) * 4.5, y: ctrl.w.player.pos.y + 2.4, z: ctrl.w.player.pos.z - Math.cos(yaw) * 4.5 };
+        inp.aimDir = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) };
+        ctrl.w.sim.step(inp, FIXED_DT);
+        ctrl.b.step(ctrl.w.ctx());
+        if (ctrl.w.r.some((r) => r.attacking())) {
+          ctrlQuiet = -1;
+        } else if (ctrl.w.r.some((r) => r.debug().action === 'none' && (r as unknown as { decideIn: number }).decideIn > 0)) {
+          if (ctrlQuiet < 0) ctrlQuiet = ctrl.w.sim.time;
+          ctrlWorst = Math.max(ctrlWorst, ctrl.w.sim.time - ctrlQuiet);
+        } else {
+          ctrlQuiet = -1;
+        }
+      }
+      console.log(`[wanderer-lull] control without lull (25s): worstQuiet=${ctrlWorst.toFixed(3)}s`);
+      expect(ctrlWorst, 'control without lull has quiet spells > 1.5 s').toBeGreaterThan(1.5);
     });
   });
 });
