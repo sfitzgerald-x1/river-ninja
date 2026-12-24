@@ -32,23 +32,20 @@ async function probe() {
   renderer.setRenderTarget(target);
   fade.bindTree(wash);
   const rows=[];
-  for(const [label,x,z] of [['between',.21,3],['beside',2,.5],['behind',0,-.5],['lens',0,5],['guard',0,4]]) {
+  for(const [label,x,z] of [['between',.05,3],['beside',2,.5],['behind',0,-.5],['lens',0,5],['guard',0,4]]) {
     const stem=new Stem({id:1,tag:'trunk',material:'bamboo',shape:'cylinder',
       box:{min:{x:x-.1,y:-.6,z:z-.1},max:{x:x+.1,y:6,z:z+.1}}});
-    fade.screens.plant(stem.transform);
     const batch=new StemBatches([stem],wash,new T.Vector3(0,1,0));
     batch.update(camera.position);
     camera.lookAt(x,1,z);
-    // Keep the player well beside the stalk to isolate the smaller strike opening.
+    // The attack is on-axis but the player is not. No second window.
     const player={kind:'player',id:1,pos:{x:-4,y:0,z:0}};
     const bandit={kind:'ninja',ninjaClass:'bandit',id:2,hp:1,awareness:'alert',targetId:1,
       attackPhase:'active',pos:{x:0,y:0,z:0},height:1.9};
-    const pixels=(mesh,enabled,attack=false,post)=>{
-      fade.chest.value.set(attack?-4:0,1,0,enabled);
+    const pixels=(mesh,enabled,attack=false)=>{
+      fade.chest.value.set(attack?-4:0,1,0,enabled*1.7);
       const actors=attack?[player,bandit]:[player];
-      if(post) actors.push({kind:'ninja',id:3,hp:1,awareness:'unaware',anim:'sit',height:2,
-        pos:{x:0,y:0,z:-post},vel:{x:0,y:0,z:0}});
-      fade.screens.update(camera,actors,.2,fade.chest.value);
+      fade.updateFringe(camera.position,actors);
       camera.layers.mask=mesh.layers.mask;
       scene.add(mesh);
       renderer.render(scene,camera);
@@ -61,20 +58,6 @@ async function probe() {
       const mesh=batch.meshes.find(m=>m.name===name);
       if(name==='canes-shadow') mesh.material=mesh.customDepthMaterial;
       const off=pixels(mesh,0),on=pixels(mesh,1),strike=pixels(mesh,1,true);
-      if((label==='lens'||label==='guard') && name==='canes-near') {
-        // A stamp above the path at the ford: a distant sitter protects
-        // just the middle of a shaft. Scan for ink bounded by daylight both
-        // above and below. A nearby sitter can veto a strike but not the
-        // player's sightline or the camera's 2 m clear zone.
-        const far=pixels(mesh,1,false,84),near=pixels(mesh,1,false,35),both=pixels(mesh,1,true,35);
-        for(let x=60;x<68;x++) {
-          const column=image=>Array.from({length:128},(_,y)=>image[(y*128+x)*4]===0?'#':'.').join('');
-          if(column(off)!=='#'.repeat(128)) throw Error('Missing full-height control');
-          for(const image of [far,near,both]) if(/\.+#+\.+/.test(column(image))) throw Error(`Floating cane patch: ${column(image)}`);
-          const expected=label==='lens'?'.'.repeat(128):column(off);
-          if(column(far).includes('#') || column(near).includes('#') || column(both)!==expected) throw Error('Wrong whole-stalk guard');
-        }
-      }
       let covered=0,changed=0,struck=0;
       for(let i=0;i<off.length;i++) {
         if(off[i]!==255) covered++;
@@ -84,6 +67,29 @@ async function probe() {
       rows.push({label,name,covered,changed,struck});
     }
   }
+  // One placement, not one fade: the two ends of a leaning giant bracket
+  // the player. Its crown is overhead and only its trunk can block the view.
+  const giant=new T.Group();
+  const ink=new T.MeshLambertMaterial(); fade.bindTree(ink);
+  const trunk=new T.Mesh(new T.CylinderGeometry(.3,.45,8,16),ink);
+  trunk.position.set(.98,3.1,1.7); trunk.rotation.z=.22;
+  const crown=new T.Mesh(new T.SphereGeometry(3,16,12),ink);
+  crown.position.set(-1,6.5,1.7);
+  giant.add(trunk,crown); scene.add(giant);
+  if(!new T.Box3().setFromObject(giant).containsPoint(new T.Vector3(0,1,0))) throw Error('Control bounds');
+  camera.layers.set(0); camera.lookAt(0,1,0);
+  function giantPixels(enabled) {
+    fade.chest.value.set(0,1,0,enabled*1.7);
+    renderer.render(scene,camera);
+    const buf=new Uint8Array(128*128*4);renderer.readRenderTargetPixels(target,0,0,128,128,buf);
+    return new Uint32Array(buf.buffer);
+  }
+  for(const [label,x,z] of [['leaning',0,0],['behind',-1.45,-2.5],['beside',-.1,-1.5],['between',-1.45,0]]) {
+    giant.position.set(x,0,z);
+    const off=giantPixels(false),on=giantPixels(true);
+    rows.push({label,name:'giant',covered:off.filter(p=>p!==0xffffffff).length,changed:on.filter((p,i)=>p!==off[i]).length});
+  }
+  scene.remove(giant);ink.dispose();trunk.geometry.dispose();crown.geometry.dispose();
   const { PhantomActor }=await import('/src/mechanics/phantom/phantom.ts');
   const { InkCharacterRenderer }=await import('/src/render/characters/index.ts');
   const { buildJourney }=await import('/src/world/index.ts');
@@ -96,14 +102,18 @@ async function probe() {
   const group=new T.Group(), lens=new T.PerspectiveCamera(65,16/9);
   const field=forestCanes(level,huntFloor(level),root,scene,group,[]);
   scene.add(group);
-  for(const near of [false,true]) {
-    lens.position.set(x-(near?1.12:2),y+1.6,z-(near?1.45:0));
-    lens.lookAt(near?x-1.12:x,y+1.6,near?z+5:z);
-    field.update(lens,0,[{kind:'player',pos:{x:x-1.12,y,z:z+5},vel:{x:0,z:0}}]);
-    renderer.render(scene,lens);
-    const pixels=new Uint8Array(128*128*4);
-    renderer.readRenderTargetPixels(target,0,0,128,128,pixels);
-    if(pixels.every(v=>v===255)!==near) throw Error('Wrong valley lens clearance: '+near);
+  for(const beside of [false,true]) {
+    lens.position.set(x,y+1.6,z-1.45);
+    lens.lookAt(x,y+1.6,z+5);
+    function capture(actors) {
+      field.update(lens,0,actors);renderer.render(scene,lens);
+      const pixels=new Uint8Array(128*128*4);
+      renderer.readRenderTargetPixels(target,0,0,128,128,pixels);
+      return new Uint32Array(pixels.buffer);
+    }
+    const off=capture([]),on=capture([{kind:'player',pos:{x:x+(beside?4:0),y,z:z+5},height:1.7,vel:{x:0,z:0}}]);
+    const changed=on.filter((p,i)=>p!==off[i]).length;
+    if((changed===0)!==beside) throw Error('Wrong valley lens clearance: '+beside);
   }
   scene.remove(group); field.dispose();
   const white=enemies.find(e=>e.class==='phantom' && e.ambush && !e.ambush.unseen);
@@ -129,7 +139,6 @@ async function probe() {
     const stalk=x*.65,z=3.4;
     const stem=new Stem({id:1,tag:'trunk',material:'bamboo',shape:'cylinder',
       box:{min:{x:stalk-.1,y:-.6,z:z-.1},max:{x:stalk+.1,y:6,z:z+.1}}},true);
-    fade.screens.plant(stem.transform);
     const batch=new StemBatches([stem],wash,new T.Vector3(0,1,0));
     batch.update(camera.position);
     const mesh=batch.meshes.find(m=>m.name==='canes-near');
@@ -140,11 +149,11 @@ async function probe() {
     // Pixels where removing the actor actually changes the image. Reuse the
     // same pose and clear colour so a cane fading over empty ground is ignored.
     function mask(enabled,actor,strike=false) {
-      fade.chest.value.set(strike?-4:0,1,0,enabled);
+      fade.chest.value.set(strike?-4:0,1,0,enabled*1.7);
       const player={kind:'player',id:1,pos:{x:-4,y:0,z:0}};
       const attacker={kind:'ninja',id:2,hp:1,awareness:'alert',targetId:1,attackPhase:'active',
         pos:{x:x*1.5,y:0,z:0},height:1.9};
-      fade.screens.update(camera,strike?[player,attacker,actor]:[actor],.2,fade.chest.value);
+      fade.updateFringe(camera.position,strike?[player,attacker,actor]:[actor]);
       const out=[];
       for (const visible of [false,true]) {
         for (const root of rig) root.visible=visible;
@@ -155,8 +164,7 @@ async function probe() {
       }
       return out[0].map((p,i)=>Number(p!==out[1][i]));
     }
-    // Main registers non-collidable canes only with Sight. A solid stem
-    // never ghosted. Also a conservative bound for decorative stalks.
+    // Opaque reference, waiting guard with no optional fringe, then alert.
     const main=mask(0,hunter), waiting=mask(1,hunter), sprung=mask(1,{...hunter,awareness:'alert'});
     const extra=m=>m.reduce((n,p,i)=>n+Number(p && !main[i]),0);
     const overlap=mask(1,hunter,true),release=mask(1,{...hunter,awareness:'alert'},true);
@@ -169,7 +177,7 @@ async function probe() {
 }
 
 const server=await createServer({
-  server:{host:'127.0.0.1',port:5387,hmr:false,watch:null},logLevel:'error',
+  server:{host:'127.0.0.1',port:5179,strictPort:true,hmr:false,watch:null},logLevel:'error',
   plugins:[{name:'cane-three',
     resolveId(id){if(id==='cane-three') return id;},
     load(id){if(id==='cane-three') return `export * from 'three';`;},
@@ -187,16 +195,16 @@ try {
   assert.deepEqual(errors,[]);
   console.table(hunters);
   for(const h of hunters) {
-    assert(h.main>0 && h.sprung>0,`Missing rig or ineffective control at ${h.x}`);
-    assert.equal(h.extra,h.sprung,`Waiting hunter blocked the player at ${h.x}`);
-    assert(h.release>0 && h.overlap===0,`Strike guard ineffective at ${h.x}`);
+    assert(h.main>0 && (h.x!==0 || h.sprung>0),`Missing rig or ineffective control at ${h.x}`);
+    assert(h.extra<=h.sprung,`Guard widened the opening at ${h.x}`);
+    assert(h.release===0 && h.overlap===0,`Strike guard ineffective at ${h.x}`);
   }
   console.table(rows);
   for(const {label,name,covered,changed,struck} of rows) {
     assert(covered>0,`${label} ${name} was missing`);
-    if(label==='between' && name==='canes-near') assert(struck>0 && struck<changed);
-    else if((label==='lens'||label==='guard') && name==='canes-near') assert(struck===covered && changed===covered);
-    else assert.equal(changed+struck,0,`${label} ${name} changed`);
+    assert.equal(struck??0,0,`${label} ${name} opened for an attack`);
+    if(['between','lens','guard'].includes(label) && name!=='canes-shadow') assert(changed>0,`${label} ${name} stayed opaque`);
+    else assert.equal(changed,0,`${label} ${name} changed`);
   }
 } finally {
   await browser?.close(); await server.close();

@@ -1,6 +1,27 @@
 import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 
+// A candidate is not a cut. Project each actual surface sample (including
+// wind, leaning branches and independent crowns) onto the upright plane
+// through the runner. The feather ends INSIDE the eye-to-body segment.
+// Measured at the runner, not the lens: a twig near the eye cannot clear
+// the rest of the screen. The guard veto removes only the outer fringe.
+export const bodySight=`
+  #ifndef INK_BODY_SIGHT
+  #define INK_BODY_SIGHT
+  float bodyOpening(vec3 ray, vec3 chest, float height, float fringe) {
+    float span=dot(chest.xz,chest.xz);
+    float along=dot(ray.xz,chest.xz);
+    if(along<=0. || along>=span || span<.0001) return 0.;
+    float t=along/span;
+    vec3 gap=ray/t-chest;
+    gap.y-=clamp(gap.y,-.60*height,.40*height);
+    float edge=.48+.26*fringe; // shoulders, then the sword arm when clear
+    float width=1.-smoothstep(edge-.12,edge,length(gap));
+    return width*smoothstep(0.,.13,(1.-t)*sqrt(span));
+  }
+  #endif`;
+
 // Only the nearest ghost contributes, even behind a dozen overlapping cards.
 // Pass 0 = ordinary render (reflections, previews without post), 1 = world,
 // 2 = foreground pigment on its own depth attachment. Shadows are unchanged.
@@ -19,22 +40,40 @@ export const sightVertex=`
       #elif defined(WELDED)
         vGhost=sightFade;
       #endif
-      // At full fade a lantern must leave BOTH passes: even a transparent
-      // fragment would hide the next ghost and draw a depth contour.
-      if(sightPass>0. && (vGhost<=-1. || (sightPass>1.5)!=(vGhost!=0.))) gl_Position=vec4(2.,2.,2.,1.);
+      // A candidate can straddle the player. Retain it in both draws;
+      // the fragment selects exactly one, or neither for vanished stone.
+      if(sightPass>1.5 && vGhost==0.) gl_Position=vec4(2.,2.,2.,1.);
     }
   #endif`;
 export const sightSelect=`
   #ifdef INK_SIGHT
     selectSurface();
   #endif`;
+export const sightFragment=`
+  #ifdef INK_SIGHT
+    ${bodySight}
+    uniform float sightPass;
+    uniform vec4 sightBody;
+    varying float vGhost;
+  #endif`;
 export const sightAlpha=`
   #ifdef INK_SIGHT
-    if(sightPass>1.5) gl_FragColor.a=1.-max(.82*vGhost,-vGhost);
+    if(sightPass>0. && vGhost!=0.) {
+      #ifdef WELDED
+        vec3 sightRay=p-cameraPosition;
+      #else
+        vec3 sightRay=-vViewPosition*mat3(viewMatrix);
+      #endif
+      float cut=bodyOpening(sightRay,sightBody.xyz-cameraPosition,sightBody.w,1.);
+      float fade=max(.82*vGhost,-vGhost)*cut;
+      if(fade>=1. || (sightPass>1.5)!=(fade>0.)) discard;
+      if(sightPass>1.5) gl_FragColor.a=1.-fade;
+    }
   #endif`;
 
-/** One envelope per *placement*, independent of GPU compaction, camera
- * sampling cadence and nearby actors. A wider exit band prevents chatter. */
+/** Broad phase only. A placement may enter the envelope without any of
+ * its pixels fading. A wider exit band prevents chatter as the camera moves;
+ * bodyOpening still rejects every fragment outside the finite body rays. */
 export class Occluder {
   private held=false;
   private amount=0;
@@ -99,6 +138,7 @@ export const sceneSight=new WeakMap<T.Scene,Sight>();
 
 export class Sight {
   readonly pass={ value:0 };
+  readonly body={ value:new T.Vector4() };
   private batches:Batch[]=[];
   private readonly delta=new T.Vector3();
   private scene?:T.Scene;
@@ -123,6 +163,7 @@ export class Sight {
     const material=mesh.material;
     if(material instanceof T.MeshLambertMaterial) {
       material.userData.sight=this.pass;
+      material.userData.sightBody=this.body;
       material.defines={...material.defines,INK_SIGHT:1};
     }
     const map=new Map<T.Matrix4,Occluder>(),rows:Occluder[]=[];
@@ -147,6 +188,7 @@ export class Sight {
       if(!this.first) this.clear();
       return;
     }
+    this.body.value.set(eye.x+d.x,eye.y+d.y,eye.z+d.z,player.height);
     dt=this.first ? .1 : Math.min(.025,Math.max(0,dt));
     this.now+=dt;
     this.first=false;
@@ -180,7 +222,7 @@ export class Sight {
   }
 
   clear() {
-    this.active=0;this.first=true;this.pass.value=0;
+    this.active=0;this.first=true;this.pass.value=0;this.body.value.w=0;
     for(let j=0;j<this.batches.length;j++) {
       const {rows,mesh,data,slots}=this.batches[j];
       for(let k=0;k<rows.length;k++) rows[k].reset();
