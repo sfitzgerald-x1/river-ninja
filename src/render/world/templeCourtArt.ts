@@ -1,7 +1,8 @@
 import * as T from 'three';
 import type { Solid } from '../../core/contract';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
-import { courtStone as masonry, GardenKit } from './gardenKit';
+import { courtStone as masonry } from './gardenKit';
+import { GardenEdgeKit } from './gardenEdgeArt';
 
 export const limestone='#d5c9b1', warm='#bcab93', limewash='#f8ead4';
 const ink='#23232b', beam='#4e3832', cedar='#83604a', red='#aa3022', gold='#d9a052',
@@ -11,7 +12,7 @@ const shade=new T.SphereGeometry(.5,10,7);
 
 /** These are faces of the court solids, not extra buildings. Stay in the
  * ordinary spatial ink batches, including the lamps, frost and door trim. */
-export abstract class TempleKit extends GardenKit {
+export abstract class TempleKit extends GardenEdgeKit {
   private paperLamp(x:number,y:number,z:number) {
     this.add(shade,'#ffd898',x,y,z,.28,.67,.28);
     for(const sign of [-1,1]) {
@@ -152,7 +153,8 @@ export abstract class TempleKit extends GardenKit {
     for(const side of [-1,1]) {
       const x=middle+side*(gate.half+.154);
       this.box(beam,x,-drop/2,w/2+.04,.251,drop,.08);
-      this.box(warm,x,-drop/2,w/2+.092,.128,drop,.024);
+      this.box(red,x,-drop/2,w/2+.092,.128,drop,.024);
+      this.paperLamp(x+side*.23,-.57,w/2+.18);
     }
     this.yaw=0;
   }
@@ -179,9 +181,10 @@ export abstract class TempleKit extends GardenKit {
     const west=b.x===x0 && a.z>=z0 && b.z<=z1, east=a.x===x1 && a.z>=z0 && b.z<=z1+1;
     const north=a.z===z1 && b.z<=z1+1 && a.x>=x0 && b.x<=x1;
     const south=b.z===z0 && b.x>x0 && b.x<=x1;
-    const pier=b.x===x1 && a.x===x1-piers.deep && piers.z.some(z=>z===this.origin.z);
+    const left=a.x===x0 && b.x===x0+piers.deep && piers.west.includes(a.z);
+    const pier=left || (b.x===x1 && a.x===x1-piers.deep && piers.east.includes(a.z));
     if(west||east||north||south||pier) {
-      this.yaw=west?Math.PI/2:east||pier?-Math.PI/2:north?Math.PI:0;
+      this.yaw=west||left?Math.PI/2:east||pier?-Math.PI/2:north?Math.PI:0;
       if(south && a.x<x0) {
         // This single solid continues through the audience hall. Only the
         // garden span gets tiles; recess the rest behind the hall's trim.
@@ -215,6 +218,13 @@ export abstract class TempleKit extends GardenKit {
   protected courtPiece(s:Solid,w:number,h:number,d:number) {
     const {min:a,max:b}=s.box;
     switch(s.tag) {
+      case 'garden-water-gate': this.waterGrille(w,h,d);break;
+      case 'garden-edge': this.gardenEdge(s,w,h,d);break;
+      case 'garden-edge-gate': break; // the lintel draws both posts
+      case 'berserker-yard': this.yardWall(s,w,h,d);break;
+      case 'court-roof':
+        if(a.x<plan.berserkerGate.x || b.x>plan.berserkerGate.back) return false;
+        this.yardRoof(s,w,h,d);break;
       case 'garden-terrace':this.paving(w,h,d);break;
       case 'garden-balustrade':this.balustrade(w,h,d);break;
       case 'archers-walk':this.paving(w,h,d,true);break;

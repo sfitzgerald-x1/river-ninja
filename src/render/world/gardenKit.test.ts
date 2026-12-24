@@ -7,7 +7,10 @@ import { Waymarks } from './waymarks';
 import { gardenPath } from './gardenPath';
 import { dressGarden } from './keepersWash';
 import { makeTestLevel } from '../../core/testLevel';
-import { LADDER } from '../../world/journey/palace/kit';
+import { LADDER, PalaceBuilder } from '../../world/journey/palace/kit';
+import { terrainFromFn } from '../../core/terrain';
+import { gardenEdge, edgeGates } from '../../world/journey/palace/gardenEdge';
+import { gardenLayouts } from '../../world/journey/palace/gardenLayouts';
 
 const gate:Solid={id:1,tag:'temple-gatehouse',material:'stone',box:box3(-9,67,895,-5,79,900)};
 function draw(walls:Solid[],lift=0) {
@@ -66,12 +69,29 @@ it('gives each pair of cover boxes just one crown and keeps the smaller bank sto
 });
 
 it('keeps the snowy coping at wall height and makes the shedding west wall ordinary masonry',()=>{
-  const west={...gate,tag:'court-ice',box:box3(-28.5,67,876,-28,85,897)};
+  const {x0,z1}=plan.bounds;
+  const west={...gate,tag:'court-ice',box:box3(x0-.5,67,z1-21,x0,85,z1)};
   const plain=draw([{...west,tag:'court-wall'}]),shed=draw([west]);
   for(const attr of ['position','color']) expect(plain.geometry.attributes[attr].array).toEqual(shed.geometry.attributes[attr].array);
   expect(shed.geometry.boundingBox!.max.y).toBe(85);
-  expect(shed.geometry.boundingBox!.max.x).toBeLessThan(-27.97);
+  expect(shed.geometry.boundingBox!.max.x).toBeLessThan(x0+.03);
   for(const mesh of [plain,shed]) {mesh.material.dispose();mesh.geometry.dispose();}
+});
+
+it('caps both rows of piers and recesses the shut water grille behind the garden face',()=>{
+  const {bounds:{x0,x1,z0},buttresses:{deep,wide,east,west},stream}=plan;
+  for(const [x,z] of [...east.map(z=>[x1-deep,z]),...west.map(z=>[x0,z])]) {
+    const mesh=draw([{...gate,tag:'court-wall',box:box3(x,67,z,x+deep,85,z+wide)}]);
+    const {min,max}=mesh.geometry.boundingBox!;
+    expect(min.x).toBeGreaterThan(x-.03);expect(max.x).toBeLessThan(x+deep+.03);
+    expect(max.y).toBe(85);
+    mesh.geometry.dispose();mesh.material.dispose();
+  }
+  const x=stream.line[0][0],r=stream.wide/2;
+  const grille=draw([{...gate,tag:'garden-water-gate',material:'wood',box:box3(x-r,67,z0-1,x+r,69.4,z0)}]);
+  const hits=Array.from({length:32},(_,i)=>new Raycaster(new Vector3(x-r*.8+i*r/20,68.32,z0+1),new Vector3(0,0,-1)).intersectObject(grille)[0].point.z);
+  expect(Math.min(...hits)).toBeCloseTo(z0-.1,3);expect(Math.max(...hits)).toBeCloseTo(z0-.034,3);
+  grille.geometry.dispose();grille.material.dispose();
 });
 
 it('keeps a pale terrace between open red rails and clips both opposed stair runs to the risers',()=>{
@@ -99,10 +119,56 @@ it('keeps a pale terrace between open red rails and clips both opposed stair run
   mesh.geometry.dispose();mesh.material.dispose();
 });
 
+function build(assemble:typeof gardenEdge) {
+  const level=makeTestLevel();
+  level.terrain=terrainFromFn(-70,820,2,100,50,()=>plan.floor);
+  const b=new PalaceBuilder(level);
+  assemble({level,b,changed:[],removed:[],stairs:[],coped:new Set()});
+  return b.added;
+}
+
+it('lands on every plank and stepping stone and keeps the arch hollow underneath',()=>{
+  const parts=build(gardenLayouts).filter(s=>s.tag==='garden-little-bridge'||s.tag==='garden-step-stone');
+  expect(parts.filter(s=>s.tag==='garden-step-stone')).toHaveLength(plan.stream.crossing.stones);
+  const mesh=draw(parts);
+  for(const {box:{min:a,max:b}} of parts) {
+    const ray=new Raycaster(new Vector3((a.x+b.x)/2,b.y+1,(a.z+b.z)/2),new Vector3(0,-1,0));
+    expect(ray.intersectObject(mesh)[0].point.y).toBeCloseTo(b.y,4);
+  }
+  const {from,to}=plan.littleBridge;
+  const underneath=new Raycaster(new Vector3((from[0]+to[0])/2,plan.floor+.05,from[1]-1),new Vector3(0,0,1));
+  expect(underneath.intersectObject(mesh)).toHaveLength(0);
+  mesh.geometry.dispose();mesh.material.dispose();
+});
+
+it('draws four open, round reveals from both sides and closes the freestanding yard behind the archers',()=>{
+  const parts=build(gardenEdge),mesh=draw(parts);
+  for(const {at:[x,z],wide,high} of edgeGates()) for(const side of [-1,1]) {
+    const across=(height:number,offset:number)=>new Raycaster(new Vector3(x-side*2,plan.floor+height,z+offset),new Vector3(side,0,0),0,4).intersectObject(mesh);
+    for(const h of [.03,1.18,1.92,high-.04]) expect(across(h,0)).toHaveLength(0);
+    for(const s of [-1,1]) {
+      expect(across(1.05,s*(wide/2-.08))).toHaveLength(0);
+      expect(across(high-.13,s*(wide/2-.08)).length).toBeGreaterThan(0);
+      expect(across(1.05,s*(wide/2+.24)).length).toBeGreaterThan(0);
+    }
+  }
+  const {back,z,x,walk,stair}=plan.berserkerGate;
+  const rear=new Raycaster(new Vector3(back+2,plan.floor+2,z+1),new Vector3(-1,0,0));
+  expect(rear.intersectObject(mesh)[0].point.x).toBeCloseTo(back,3);
+  for(const step of parts.filter(s=>s.tag==='court-stair')) {
+    const {min,max}=step.box;
+    const down=new Raycaster(new Vector3(min.x+.1,walk.top+2,(min.z+max.z)/2),new Vector3(0,-1,0));
+    expect(down.intersectObject(mesh)[0].point.y).toBeCloseTo(max.y,3);
+  }
+  const landing=new Raycaster(new Vector3((stair.x1+x)/2,walk.top+1,stair.z0+.4),new Vector3(0,-1,0));
+  expect(landing.intersectObject(mesh)[0].point.y).toBeCloseTo(walk.top,3);
+  mesh.geometry.dispose();mesh.material.dispose();
+});
+
 it('opens the gate below the archers, leaving the frame on the parapet and the warm walk flush',()=>{
   const {x,head,z,half,walk,stair}=plan.berserkerGate;
-  const lintel={...gate,tag:'archers-parapet',box:box3(x,head,stair.landing,x+.25,walk.top+.7,walk.z1)};
-  const floor={...gate,tag:'archers-walk',box:box3(x+.25,head,stair.landing,walk.x1,walk.top,walk.z1)};
+  const lintel={...gate,tag:'archers-parapet',box:box3(x,head,stair.z1,x+.25,walk.top+.7,walk.z1)};
+  const floor={...gate,tag:'archers-walk',box:box3(x+.25,head,stair.z1,walk.x1,walk.top,walk.z1)};
   const leaves=[z-half,z].map((v,i)=>({...gate,id:i+2,tag:'berserker-gate',box:box3(x,67.4,v,x+.3,head,v+half)}));
   const shut=draw([lintel,floor,...leaves]),open=draw([lintel,floor]);
   for(const [u,v] of walk.archers) {
@@ -130,9 +196,23 @@ it('follows the palace lift and lights the actual lantern positions on the terra
   const {width,height,data}=map.image;
   for(const [x,z] of plan.lanterns) {
     const index=Math.floor((x-r.x)*width/r.z)+width*Math.floor((z-r.y)*height/r.w);
-    expect(data[index*2+1]).toBeGreaterThan(220);
+    expect(data[index*4+1]).toBeGreaterThan(220);
   }
   map.dispose();ground.dispose();forms.dispose();
+});
+
+it('keeps moss between the individual steps and leaves the river crossing to geometry',()=>{
+  const {gardenPaving:{value:map},gardenRect:{value:r}}=gardenPath([
+    {points:[[60,852.4],[60.48,852.4],[60.6,852.4],[80,852.4]],width:2,stepping:true},
+  ]);
+  const {width,height,data}=map.image;
+  const at=(x:number,z:number)=>4*(Math.floor((x-r.x)*width/r.z)+width*Math.floor((z-r.y)*height/r.w));
+  const row=Array.from({length:108},(_,i)=>at(60+i/6,852.4));
+  expect(row.every(i=>data![i]===0)).toBe(true);
+  expect(row.filter(i=>data![i+2]>150).length).toBeGreaterThan(20);
+  expect(row.slice(0,40).filter(i=>data![i+2]<45).length).toBeGreaterThan(4);
+  expect(row.slice(54,74).every(i=>data![i+2]===0)).toBe(true);
+  map.dispose();
 });
 
 it('unions the main and side stones, never laying them across the lake bed',()=>{
@@ -141,7 +221,7 @@ it('unions the main and side stones, never laying them across the lake bed',()=>
     {points:[[5,858],[5,890]],width:3},
   ]);
   const {width,height,data}=map.image;
-  const at=(x:number,z:number)=>data![2*(Math.floor((x-rect.x)*width/rect.z)+width*Math.floor((z-rect.y)*height/rect.w))];
+  const at=(x:number,z:number)=>data![4*(Math.floor((x-rect.x)*width/rect.z)+width*Math.floor((z-rect.y)*height/rect.w))];
   expect(at(32,843)).toBe(255);expect(at(33.3,840)).toBeGreaterThan(127);expect(at(33.7,840)).toBeLessThan(127);
   expect(at(36,843.75)).toBeGreaterThan(127);expect(at(36,844.25)).toBeLessThan(127);
   expect(at(5,873)).toBe(0);expect(at(5,860)).toBe(255);

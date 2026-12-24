@@ -1462,7 +1462,13 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           #ifdef TERRAIN
             vec2 gardenUV=(p.xz-gardenRect.xy)/gardenRect.zw;
             if(all(lessThan(abs(gardenUV-.5),vec2(.5))) && abs(room.y)<.6) {
-              vec2 plate=texture2D(gardenPaving,gardenUV).rg;
+              vec3 plate=texture2D(gardenPaving,gardenUV).rgb;
+              if(plate.b>.04) {
+                float stepEdge=plate.b+.28*grain+.13*pool;
+                vec3 stone=vec3(.31,.296,.251)*(.96+.36*pool+.49*grain);
+                stone*=.46+.54*smoothstep(.45,.71,stepEdge);
+                gl_FragColor.rgb=mix(gl_FragColor.rgb,stone*shadow*ground.r,smoothstep(.32,.51,stepEdge));
+              }
               float edge=plate.r+.24*grain+.12*pool;
               float laid=smoothstep(.39,.61,edge);
               vec3 flags=flagstones(p.xz,fine.rg,grain)*vec3(.79,.72,.67);

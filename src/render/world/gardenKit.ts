@@ -65,6 +65,8 @@ export abstract class GardenKit extends TollKit {
 
   protected gardenPiece(s:Solid,w:number,h:number,d:number) {
     switch(s.tag) {
+      case 'garden-little-bridge': this.littlePlank(w,h,d); break;
+      case 'garden-step-stone': this.streamStone(w,h,d); break;
       case 'garden-bridge': if(s===this.deck) this.arch(); break;
       case 'garden-bridge-rail': case 'garden-lantern': break; // arch and stoneLantern decor own the skins
       case 'garden-rock': case 'garden-stone': {
@@ -77,10 +79,35 @@ export abstract class GardenKit extends TollKit {
         break;
       }
       case 'berserker-gate': this.leaf(w,h,d); break;
-      case 'berserker-yard': this.box(courtStone,0,h/2,0,w,h,d); break;
       default: return false;
     }
     return true;
+  }
+
+  // Shear the boards along the stream bank, rather than turning each
+  // box: adjacent edges meet and every tread keeps its collision height.
+  private littlePlank(w:number,h:number,d:number) {
+    const {from,to}=plan.littleBridge, grade=(to[1]-from[1])/(to[0]-from[0]);
+    const plank=(color:string,z:number,y:number,width:number,thick:number,depth:number)=>{
+      const g=new T.BoxGeometry(width,thick,depth),p=g.attributes.position;
+      for(let i=0;i<p.count;i++) p.setZ(i,p.getZ(i)+grade*p.getX(i));
+      this.add(g,color,0,y,z,1,1,1);g.dispose();
+    };
+    plank(pitch,0,h-.104,w,.092,d-.344);
+    plank('#956347',0,h-.029,w-.018,.058,d);
+    for(const sign of [-1,1]) {
+      plank(cinnabar,sign*(d/2-.112),h-.103,w,.09,.12);
+      this.add(stud,iron,0,h,sign*(d/2-.112),.055,.012,.055);
+    }
+  }
+
+  // Broad flat footing almost to the edge, with a broken bevel down to
+  // the water. No sloped or pointed crown under a running character.
+  private streamStone(w:number,h:number,d:number) {
+    const g=new T.CylinderGeometry(.45,.51,1,9,2,false,this.origin.x*3),p=g.attributes.position;
+    for(let i=0;i<p.count;i++) if(p.getY(i)===0) p.setY(i,.5-.068/h);
+    this.add(g,gardenRock,0,h/2,0,w,h,d);
+    g.dispose();
   }
 
   /** Bend each longitudinal timber as a single strip. The parabola passes
