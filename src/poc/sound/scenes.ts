@@ -114,7 +114,7 @@ export const SCENES: readonly Scene[] = [
   { id: 'breath-held', name: "Dragon's Breath, held", sounds: ['breath-charge', 'breath-out', 'breath-burst'], place: 'blast', power: 'fire', script: () => ({ steps: 20 + s(1.9) + s(2.1), keys: [{ key: 'ability2', at: 20, hold: s(1.9) }] }) },
   { id: 'river', name: 'Towards a river', sounds: ['river'], place: 'river', lasts: true, script: walk(WALK) },
   { id: 'waterfall', name: 'Towards a waterfall', sounds: ['waterfall'], place: 'waterfall', lasts: true, script: walk(RUN) },
-  { id: 'campfire', name: 'Towards a camp fire', sounds: ['campfire'], place: 'campfire', lasts: true, script: walk(WALK) },
+  { id: 'campfire', name: 'Towards a camp fire', sounds: ['campfire'], place: 'campfire', aside: 0.6, lasts: true, script: walk(WALK) },
   { id: 'wind', name: 'Wind on a height', sounds: ['wind'], place: 'height', lasts: true, script: walk(WALK) },
 ];
 

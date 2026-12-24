@@ -3,7 +3,7 @@
 //   ?scene=<1 … 26>&at=<seconds>   starts a scene without a click and holds the picture there (<html data-held> is then set)
 import { SOUNDS, createAudio, type GameAudio, type SoundName } from '../../audio';
 import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../../core/camera';
-import type { CharacterView, GroundSampler, Solid } from '../../core/contract';
+import type { CharacterView, GroundSampler, HudView, Solid } from '../../core/contract';
 import { Loop } from '../../core/loop';
 import { angleDiff, yawOf, type Vec3 } from '../../core/math';
 import { createStage } from '../../core/three';
@@ -255,7 +255,7 @@ async function build(): Promise<void> {
     if (pv) {
       // (as in the game when nobody touches the mouse: main.ts followYaw)
       const speed = Math.hypot(player.vel.x, player.vel.z), heading = yawOf(player.vel);
-      const turn = !held && speed >= 2 && Math.abs(angleDiff(cam.yaw, heading)) <= 1.3;
+      const turn = !held && !SCENES[current]?.aside && speed >= 2 && Math.abs(angleDiff(cam.yaw, heading)) <= 1.3;
       cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: turn ? { yaw: heading, weight: 3.2 * Math.min(1, speed / 8) } : null, passes, headroom });
     }
     stage.applyCamera(cam);
@@ -268,7 +268,7 @@ async function build(): Promise<void> {
     else stage.renderer.render(stage.scene, stage.camera);
     vfx?.drawScreen(stage.beginOverlay(), stage.width, stage.height, t, stage.project);
     // (the held charge is the HUD's field: the player's view has none)
-    audio!.frame(stage.camera.matrixWorld.elements, held, pv && Object.assign(pv, { fireCharge: components.hudView(sim, held).fireCharge }), fires);
+    audio!.frame(stage.camera.matrixWorld.elements, held, pv && Object.assign(pv, { fireCharge: (player.hud() as Partial<HudView>).fireCharge }), fires);
     showLasting(audio!.lasting);
   };
 
@@ -290,24 +290,32 @@ async function build(): Promise<void> {
 
   start = (n) => {
     if (!place(n)) return;
+    draw(1, 0); // (the ear is at the new place before its first step: a slow frame holds many)
     current = n;
     rest = 0;
     sceneButtons.forEach((b, i) => (i === n ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current')));
     $('title').textContent = SCENES[n].name;
     $('heard').textContent = '';
+    sounding = -1;
     heardBefore = audio!.heard.reduce((m, h) => Math.max(m, h.at), -Infinity);
     // (without a click there is no sound to wait for)
     waitTill = !loadAsked || audio!.ready ? null : performance.now() + SOUND_WAIT * 1000;
     say(waitTill === null ? (loadAsked ? '' : 'Silent: the browser allows sound only after a click.') : 'Waiting for the sound…');
   };
 
-  let newest = NaN;
+  // What has begun in this scene, and after it what lasts now: that may have begun in the scene before.
+  const lasting = Object.keys(audio!.lasting) as (keyof typeof audio.lasting)[];
+  let newest = NaN, sounding = -1;
   const showHeard = (): void => {
     const last = audio!.heard.length ? audio!.heard[audio!.heard.length - 1].at : NaN;
-    if (Object.is(last, newest)) return;
+    let now = 0;
+    for (let i = 0; i < lasting.length; i++) if (audio!.lasting[lasting[i]] >= 0.05) now |= 1 << i;
+    if (Object.is(last, newest) && now === sounding) return;
     newest = last;
-    const text = audio!.heard.filter((h) => h.at > heardBefore).map((h) => (h.silent ? `(${h.name})` : SOUNDS[h.name].versions === 2 ? `${h.name} ${h.version.toUpperCase()}` : h.name)).slice(-6).join(' · ');
-    $('heard').textContent = text;
+    sounding = now;
+    const once = audio!.heard.filter((h) => h.at > heardBefore && !(h.name in audio!.lasting)).map((h) => (h.silent ? `(${h.name})` : SOUNDS[h.name].versions === 2 ? `${h.name} ${h.version.toUpperCase()}` : h.name)); // (a name once, however often it was heard)
+    const on = lasting.filter((_, i) => now & (1 << i)).map((n) => (SOUNDS[n].made ? n : `(${n})`));
+    $('heard').textContent = [...new Set(once), ...on].join(' · ');
   };
   new Loop({
     step() {

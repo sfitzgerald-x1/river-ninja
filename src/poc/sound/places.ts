@@ -414,8 +414,9 @@ export class PlaceFinder {
     return this.way(list, WALK);
   };
 
-  /** A high edge beside a path: 3 to 9 m on, the ground breaks off and lies 5 m and more lower 8 m farther out; from there he sees 80 m
-   *  over 100 degrees, and the sky over him. Above the snow line before below it, then the highest. */
+  /** A high edge beside a path: 3 to 9 m on, the ground breaks off; from there he sees 80 m over 100 degrees, and the sky over him.
+   *  He is to look down into a valley: first a place with 20 m under him, 8 m and 20 m farther out, then 12, then 5. Of those above the snow
+   *  line before below it, then the highest. */
   height = (): Place | null => {
     const list: Candidate[] = [];
     for (const path of this.level.paths ?? []) {
@@ -423,7 +424,7 @@ export class PlaceFinder {
       const pts = resample(path.points);
       for (let i = 0; i < pts.length; i += 3) list.push({ start: pts[i], yaw: 0, length: 0, score: pts[i].y + (snowAt(this.level, pts[i].y) > 0 ? 1000 : 0), where: `beside path '${path.id}'` });
     }
-    for (const c of ranked(list)) {
+    for (const deep of [20, 12, 5]) for (const c of ranked(list)) {
       const pos = validReturnPose(this.ph, c.start);
       if (!pos) continue;
       let best: { yaw: number; length: number; low: number } | null = null;
@@ -431,13 +432,13 @@ export class PlaceFinder {
         const yaw = (a / 16) * 2 * Math.PI, ground = (d: number): number => { const q = at(pos, yaw, d); return this.ph.groundHeight(q.x, q.z, pos.y + 1).y; };
         let edge = 0;
         while (edge <= 9.5 && ground(edge) - ground(edge + 1.5) <= 1.2) edge += 0.5;
-        const length = edge - 0.5, low = ground(edge + 8);
-        if (edge > 9.5 || length < 3 || pos.y - low < 5 || (best && low >= best.low)) continue;
+        const length = edge - 0.5, low = Math.max(ground(edge + 8), ground(edge + 20));
+        if (edge > 9.5 || length < 3 || pos.y - low < deep || (best && low >= best.low)) continue;
         const eye = { ...at(pos, yaw, length), y: ground(length) + 1.7 };
         const wide = [-50, -25, 0, 25, 50].every((v) => !this.ph.raycast(eye, at(eye, yaw + v * DEG, 80)));
         if (wide && !this.ph.raycast(eye, { ...eye, y: eye.y + 25 }) && this.runs(pos, yaw, length, 'dry', WALK)) best = { yaw, length, low };
       }
-      if (best) return { pos, yaw: best.yaw, length: best.length, where: c.where };
+      if (best) return { pos, yaw: best.yaw, length: best.length, where: `${c.where}, ${(pos.y - best.low).toFixed(0)} m above the land` };
     }
     return null;
   };
