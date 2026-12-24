@@ -8,7 +8,8 @@ import { buildJourney } from '../ascent/journey';
 import { DECOR_SIZE, TREE } from '../metrics';
 import { STRETCH_OF } from '../stretch';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
-import { WATCH_V2, WATCH_V2_TAGS, watchV2Flights } from './watchV2';
+import { WATCH_V2, WATCH_V2_TAGS, WATCH_V2_WHEEL, watchV2Flights } from './watchV2';
+import { WATCH_V2_FIGHT } from './watchV2Fight';
 import { WATCH_V2_ON } from './watchV2On';
 import { WATCH_V2_WOODS as W, watchV2Approach, watchV2LookoutPosts, watchV2TrailNear, watchV2WoodsArea, watchV2WoodsTallest } from './watchV2Woods';
 
@@ -22,6 +23,8 @@ const build = (on: boolean): Level => {
 };
 const inRange = ({ id }: { id: number }) => id <= W.firstId && id >= W.lastId;
 const tower = ({ id }: Solid) => id <= WATCH_V2.firstId && id >= WATCH_V2.lastId;
+/** the camp, the well and their decor (watchV2Fight.ts), built after the woods by the same switch: its own test answers for them */
+const fight = ({ id }: { id: number }) => id <= WATCH_V2_FIGHT.firstId && id >= WATCH_V2_FIGHT.lastId;
 const middle = ({ box: { min, max } }: Solid): XZ => ({ x: (min.x + max.x) / 2, z: (min.z + max.z) / 2 });
 const radius = ({ box: { min, max } }: Solid) => (max.x - min.x) / 2;
 const apart = (a: XZ, b: XZ) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -44,7 +47,7 @@ describe('the woods round the watch (seed 1)', () => {
     trunks = on.solids.filter(inRange);
     trees = on.decor.filter(inRange);
     const before = new Set(off.decor.map((d) => d.id));
-    under = on.decor.filter((d) => !before.has(d.id) && !inRange(d));
+    under = on.decor.filter((d) => !before.has(d.id) && !inRange(d) && !fight(d));
   }, LONG);
 
   it('is switched off by default, and then nothing of it exists', () => {
@@ -100,6 +103,15 @@ describe('the woods round the watch (seed 1)', () => {
       expect(on.solids.filter((s) => s.tag === 'trunk' && apart(middle(s), c) < c.r - 0.02).map((s) => `trunk ${s.id} ${at(middle(s))}`)).toEqual([]);
       expect(under.filter((d) => apart(d.pos, c) < c.r).map((d) => `${d.kind} ${at(d.pos)}`)).toEqual([]);
     }
+  });
+
+  it('keeps every trunk, old ones too, 1.5 m clear of the place where the water wheel turns', () => {
+    const { center: c, r } = WATCH_V2_WHEEL;
+    expect(W.wheel).toEqual({ x: c.x, z: c.z, r: r + 1.5 });
+    const all = on.solids.filter((s) => s.tag === 'trunk'), gap = (s: Solid) => apart(middle(s), c) - radius(s);
+    const next = all.reduce((a, b) => (gap(b) < gap(a) ? b : a));
+    console.log(`THE WHEEL at ${at(c)}, ${r} m: the nearest bark is trunk ${next.id}'s at ${at(middle(next))}, ${gap(next).toFixed(2)} m from its middle`);
+    expect(all.filter((s) => gap(s) < r + 1.5 - 2e-3).map((s) => `trunk ${s.id} ${at(middle(s))}`)).toEqual([]);
   });
 
   it("leaves the archers' lines from all six lookouts to the steps and the meadow free of trunks", () => {
@@ -162,7 +174,7 @@ describe('the woods round the watch (seed 1)', () => {
   });
 
   it('every trunk of the basin and the way to it is the plain column of the tree drawn there, old ones too', () => {
-    const drawn = on.decor.filter((d) => ['maple', 'pine', 'blossom'].includes(d.kind) && d.tag !== 'shrub' && inOld(d.pos));
+    const drawn = on.decor.filter((d) => ['maple', 'pine', 'blossom'].includes(d.kind) && d.tag !== 'shrub' && d.pos.y < 90 && inOld(d.pos));
     const all = on.solids.filter((s) => s.tag === 'trunk' && inOld(middle(s)));
     expect(all.length).toBeGreaterThan(200);
     const bad: string[] = [];
@@ -280,23 +292,26 @@ describe('the woods round the watch (seed 1)', () => {
     expect(on.paths).toEqual(off.paths);
   });
 
-  it('changes nothing else: only trees and plants on the open ground and on the hidden trail go', () => {
+  it('changes nothing else: only trees and plants on the open ground, in the wheel and on the hidden trail go', () => {
     const H = W.trail;
     /** on the trail or against one of its lanterns, the thing `r` m wide to each side */
     const trail = (p: XZ, r: number, extra = 0) => watchV2TrailNear(p.x, p.z).d < H.half + extra + r + 2e-3 || H.lanterns.some((l) => apart(p, l) < H.lantern.old + r + 2e-3);
     const open = (p: XZ) => [W.camp, W.meadow, W.reveal].some((c) => apart(p, c) < c.r + 0.02) || (Math.abs(p.x - WATCH_V2.x) <= 15.5 && Math.abs(p.z - WATCH_V2.z) <= 15.5);
+    const wheel = (p: XZ, r: number) => apart(p, W.wheel) < W.wheel.r + r + 2e-3;
+    /** the low plants the camp took away after the woods, on the stretch's record */
+    const camp = new Set((STRETCH_OF.get(on)?.replaced ?? []).filter((q) => q.by === WATCH_V2_FIGHT.by && q.kind === 'decor' && q.removed).map((q) => q.id));
     const [solids, plants] = [new Set(on.solids.map((s) => s.id)), new Set(on.decor.map((d) => d.id))];
-    expect(off.solids.filter((s) => !solids.has(s.id) && !(s.tag === 'trunk' && (open(middle(s)) || trail(middle(s), radius(s))))).map((s) => `${s.tag} ${s.id}`)).toEqual([]);
+    expect(off.solids.filter((s) => !solids.has(s.id) && !(s.tag === 'trunk' && (open(middle(s)) || wheel(middle(s), radius(s)) || trail(middle(s), radius(s))))).map((s) => `${s.tag} ${s.id}`)).toEqual([]);
     const felled = off.solids.filter((s) => s.tag === 'trunk' && !solids.has(s.id)).map(middle);
-    const mayGo = (d: Decor) => open(d.pos) || felled.some((m) => apart(m, d.pos) <= 0.011) || ((d.kind === 'grass' || d.tag === 'shrub' || d.tag === 'moss') && trail(d.pos, 0, H.low));
+    const mayGo = (d: Decor) => camp.has(d.id) || open(d.pos) || felled.some((m) => apart(m, d.pos) <= 0.011) || ((d.kind === 'grass' || d.tag === 'shrub' || d.tag === 'moss') && trail(d.pos, 0, H.low));
     expect(off.decor.filter((d) => !plants.has(d.id) && !mayGo(d)).map((d) => `${d.kind} ${d.id}`)).toEqual([]);
     // (the old trunks set right, on the stretch's record: only their column and its two flags are new)
     const right = new Set((STRETCH_OF.get(on)?.replaced ?? []).filter((q) => q.by === 'the watch woods' && q.kind === 'solid' && !q.added && !q.removed).map((q) => q.id));
     const plain = (s: Solid) => (right.has(s.id) ? { id: s.id, tag: s.tag, material: s.material, leg: s.leg, group: s.group, foot: s.box.min.y } : s);
     expect(off.solids.filter((s) => right.has(s.id) && !(s.tag === 'trunk' && inOld(middle(s)))).map((s) => `${s.tag} ${s.id}`)).toEqual([]);
-    expect(on.solids.filter((s) => !inRange(s) && !tower(s)).map(plain)).toEqual(off.solids.filter((s) => solids.has(s.id)).map(plain));
+    expect(on.solids.filter((s) => !inRange(s) && !tower(s) && !fight(s)).map(plain)).toEqual(off.solids.filter((s) => solids.has(s.id)).map(plain));
     const mine = new Set([...trees, ...under]);
-    expect(on.decor.filter((d) => !mine.has(d))).toEqual(off.decor.filter((d) => plants.has(d.id)));
+    expect(on.decor.filter((d) => !mine.has(d) && !fight(d))).toEqual(off.decor.filter((d) => plants.has(d.id)));
     expect(on.solids[on.solids.length - 1].id).toBe(off.solids[off.solids.length - 1].id);
   });
 });

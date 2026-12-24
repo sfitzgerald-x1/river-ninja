@@ -7,8 +7,9 @@
 // A LOOKOUT'S TWO look down the flight that comes up to them, inward: the railing is at their backs, for whoever climbs the outside. The red keeps to
 // his landing and the two flights that meet at it, the archer to her lookout and landing (`guardBox`: seen from above, height ignored).
 //
-// THE TOP'S TWO stand by until the other sixteen have fallen, or until he strikes one of them (`Battle.standBy`): a blow in the camp tells the whole
-// battle of him, and without this the two would come down for it. "Awake when his feet are on the top landing" has no field in the contract.
+// WHO KEEPS HIS PLACE (`Battle.standBy`, `watchV2StandBy`): a blow in the camp tells the whole battle of him, and without this they would all come down
+// for it. Each lookout's red stands by until the player's feet are on his landing or the last 6 m of stair below it, or until he or his archer is struck;
+// the top's two until his feet are on the top landing (lookout 6's), or until one of them is struck. The archers and the sorcerer shoot in the far lane.
 //
 // THE GROUND (`watchV2Ground`): rows of boxes from the camp to the falls, each cut back in the west to where the deep river is 2 m off, which is what
 // `battleProblems` asks for (mechanics/shared/battle.ts). The river is read on the finished level, so the edge is right on every seed.
@@ -36,8 +37,10 @@ export const WATCH_V2_FIGHT = {
   lastId: -4999,
   camp: {
     fire: { id: -4900, at: [104, 443] as P2, scale: 0.9 },
-    /** drawn only, as every tent of the journey. `half`: from a tent's middle to its farthest corner, at this scale. Their open ends face the fire */
-    tents: { ids: [-4901, -4902], at: [[108.6, 447.1], [108.9, 439.2]] as P2[], scale: 0.8, half: 2.7, tag: 'bandit-tent' },
+    /** drawn only, as every tent of the journey. `half`: from a tent's middle to its farthest corner, at this scale. Their open ends face the fire.
+     *  `at`: where they are meant to stand; one that would touch a rock or a trunk there moves to the nearest free place, at most `nudge` m off (`tentPlace`).
+     *  Free, m from its corners: `clear` to any solid, `fire` to the fire, `man` to a red's post; on ground of at most `slope` degrees */
+    tents: { ids: [-4901, -4902], at: [[108.6, 447.1], [108.9, 439.2]] as P2[], scale: 0.8, half: 2.7, tag: 'bandit-tent', nudge: 3, clear: 0.1, fire: 3, man: 0.5, slope: 20 },
     /** `on`: it stands on the crate before it */
     crates: [
       { id: -4903, at: [110.2, 443] as P2, size: 1.2 },
@@ -55,15 +58,14 @@ export const WATCH_V2_FIGHT = {
     ],
   },
   /** the lookouts, from the lowest up. m out from the landing's outer edge (`r1`), and `v` m along the stair's way: she in the lookout behind its cover,
-   *  he on the landing, on the side the stair comes up and clear of the rubble on the fourth. `room`: their boxes end at the cover's inner face. `flight`: how far m up and down the stair he follows */
-  bays: { archers: [2144, 2145, 2146, 2147, 2148, 2149], reds: [2150, 2151, 2152, 2153, 2154, 2155], archer: { out: 1.35, v: 0 }, red: { out: -1.2, v: -0.6 }, room: { out: 1.9, v: 1.3 }, flight: 6 },
+   *  he on the landing, on the side the stair comes up and clear of the rubble on the fourth. `room`: their boxes end at the cover's inner face. `flight`: how far m up and down the stair he follows.
+   *  `wakes`: m of the stair below his landing on which the player's feet make him join */
+  bays: { archers: [2144, 2145, 2146, 2147, 2148, 2149], reds: [2150, 2151, 2152, 2153, 2154, 2155], archer: { out: 1.35, v: 0 }, red: { out: -1.2, v: -0.6 }, room: { out: 1.9, v: 1.3 }, flight: 6, wakes: 6 },
   /** on the gallery, m from the tower's middle. He stands beside the well, clear of the roof's posts; the sorcerer outside the eaves, so that
    *  nothing is over him as he takes off */
   top: {
     ronin: { id: 2156, at: [3.5, 2] as P2 },
     sorcerer: { id: 2157, at: [-6.25, 6.25] as P2 },
-    /** so many of the others must fall before the two join: everybody below */
-    fallen: 16,
     well: { bodyId: -4906, roofId: -4907, markId: -4908 },
   },
   /** at most three blades near him, one warning among the blades and one among the bows and the sorcerer, no two hits within `sep` s */
@@ -97,7 +99,22 @@ export interface WatchBayPosts {
   watch: Vec3[];
   archerBox: Box3;
   redBox: Box3;
+  /** where the player's feet wake the red (`Battle.standBy.on`; there the height counts): the landing with its lookout, up to the cover's top ... */
+  landingBox: Box3;
+  /** ... and the last `bays.wakes` m of the way up to it (to the fifth: of the walk round the break) */
+  stairBox: Box3;
 }
+/** Round the last `m` metres of a way, `pad` m to each side */
+const endBox = (way: readonly Vec3[], m: number, pad: number): Box3 => {
+  const pts = [way[way.length - 1]];
+  for (let i = way.length - 1, left = m; i > 0 && left > 0; i--) {
+    const a = way[i], b = way[i - 1], d = Math.hypot(b.x - a.x, b.z - a.z), f = d > left ? left / d : 1;
+    pts.push({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f });
+    left -= d;
+  }
+  const [xs, ys, zs] = [pts.map((p) => p.x), pts.map((p) => p.y), pts.map((p) => p.z)];
+  return box3(r3(Math.min(...xs) - pad), r3(Math.min(...ys)), r3(Math.min(...zs) - pad), r3(Math.max(...xs) + pad), r3(Math.max(...ys)), r3(Math.max(...zs) + pad));
+};
 /** Who stands where in the six lookouts, from the lowest up */
 export function watchV2BayPosts(): WatchBayPosts[] {
   const { bays: B } = F, flights = watchV2Flights(), half = W.landing.half;
@@ -115,8 +132,20 @@ export function watchV2BayPosts(): WatchBayPosts[] {
       watch: [on(0.2), on(0.75)],
       archerBox: sideBox(i, wall, r1 + B.room.out, -B.room.v, B.room.v, y - 1, y + 3),
       redBox: sideBox(i, wall, r1 + B.room.out, -down, up, y - 3, y + 4),
+      landingBox: sideBox(i, wall, r1 + W.bay.deep, -half, half, y, y + W.bay.cover),
+      stairBox: endBox(way, B.wakes, fallen ? W.broken.walk.disc : W.stair.disc),
     };
   });
+}
+
+/** Who stands by, and what makes him join (top of the file): the six reds from the lowest up, then the ronin and the sorcerer */
+export function watchV2StandBy(): NonNullable<Battle['standBy']> {
+  const { bays: B, top: { ronin, sorcerer } } = F, posts = watchV2BayPosts(), top = posts[posts.length - 1].landingBox;
+  return [
+    ...posts.map((q, i) => ({ id: B.reds[i], on: [q.landingBox, q.stairBox], also: [B.archers[i]] })),
+    { id: ronin.id, on: [top], also: [sorcerer.id] },
+    { id: sorcerer.id, on: [top], also: [ronin.id] },
+  ];
 }
 
 /** The battle's ground on this level (`F.ground`): rows that share their whole edge with the next, so nothing lies between two */
@@ -144,6 +173,28 @@ export function watchV2Ground(level: Pick<Level, 'terrain' | 'rivers' | 'zones'>
 /** Low plants, drawn only: they may go without a trunk being left behind */
 const lowPlant = (d: Decor): boolean => d.kind === 'grass' || d.kind === 'reeds' || d.tag === 'shrub' || d.tag === 'moss';
 
+/** m in plan from a place to a solid's side */
+const toSolid = ({ shape, box: { min, max } }: Solid, x: number, z: number): number =>
+  shape === 'cylinder'
+    ? Math.max(0, Math.hypot(x - (min.x + max.x) / 2, z - (min.z + max.z) / 2) - (max.x - min.x) / 2)
+    : Math.hypot(Math.max(min.x - x, 0, x - max.x), Math.max(min.z - z, 0, z - max.z));
+
+/** Where a tent meant for `at` stands: there, or on the nearest free place (`camp.tents`). None free: there after all, and the test names what it touches */
+function tentPlace(at: P2, others: readonly P2[], solids: readonly Solid[], hf: Heightfield): P2 {
+  const { fire, reds, tents: T } = F.camp, reach = T.half + T.clear;
+  const near = solids.filter((s) => toSolid(s, at[0], at[1]) < reach + T.nudge);
+  const slope = Math.max(T.slope, hf.slopeDeg(at[0], at[1]));
+  const off = ([x, z]: P2, p: P2): number => Math.hypot(x - p[0], z - p[1]);
+  const free = (p: P2): boolean => off(fire.at, p) >= T.half + T.fire && others.every((q) => off(q, p) >= 2 * T.half) && reds.every((q) => off(q.at, p) >= T.half + T.man)
+    && hf.slopeDeg(p[0], p[1]) <= slope && near.every((s) => toSolid(s, p[0], p[1]) >= reach);
+  if (free(at)) return at;
+  for (let k = 1; k <= T.nudge * 10; k++) for (let a = 0; a < 48; a++) {
+    const p: P2 = [r3(at[0] + (k / 10) * Math.cos((a * Math.PI) / 24)), r3(at[1] + (k / 10) * Math.sin((a * Math.PI) / 24))];
+    if (free(p)) return p;
+  }
+  return at;
+}
+
 export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch) => {
   // (its place is the stretched valley's, as the tower's)
   if (!WATCH_V2_ON.on || !stretch) return;
@@ -157,16 +208,19 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
   // 1. THE CAMP
   const [fx, fz] = C.fire.at;
   const near = ([x, z]: P2, d: Decor): number => Math.hypot(d.pos.x - x, d.pos.z - z);
-  const gone = new Set(level.decor.filter((d) => lowPlant(d) && (near(C.fire.at, d) < C.bare.fire
-    || C.tents.at.some((q) => near(q, d) < C.tents.half + C.bare.tent) || C.crates.some((q) => near(q.at, d) < q.size * Math.SQRT1_2 + C.bare.crate))));
-  decor.push({ id: C.fire.id, leg, kind: 'campfire', pos: feet(h, fx, fz), yaw: 0, scale: C.fire.scale, seed: 1 });
-  C.tents.at.forEach(([x, z], i) => decor.push({ id: C.tents.ids[i], leg, kind: 'house', pos: feet(h, x, z), yaw: toward({ x, z }, { x: fx, z: fz }), scale: C.tents.scale, seed: i + 1, tag: C.tents.tag }));
   for (const { id, at: [x, z], size, on } of C.crates) {
     const e = size / 2, under = solids.find((s) => s.id === on);
     const land = [-e, 0, e].flatMap((dx) => [-e, 0, e].map((dz) => h(x + dx, z + dz)));
     const [y0, y1] = under ? [under.box.max.y, under.box.max.y + size] : [Math.min(...land) - 0.4, Math.max(...land) + size];
     solids.push({ id, leg, box: box3(r3(x - e), r3(y0), r3(z - e), r3(x + e), r3(y1), r3(z + e)), material: 'wood', tag: 'crate', climbable: true });
   }
+  // (the tents after the crates: they keep clear of these too)
+  const tents: P2[] = [...C.tents.at];
+  tents.forEach((at, i) => { tents[i] = tentPlace(at, tents.filter((_, k) => k !== i), [...level.solids, ...solids], hf); });
+  const gone = new Set(level.decor.filter((d) => lowPlant(d) && (near(C.fire.at, d) < C.bare.fire
+    || tents.some((q) => near(q, d) < C.tents.half + C.bare.tent) || C.crates.some((q) => near(q.at, d) < q.size * Math.SQRT1_2 + C.bare.crate))));
+  decor.push({ id: C.fire.id, leg, kind: 'campfire', pos: feet(h, fx, fz), yaw: 0, scale: C.fire.scale, seed: 1 });
+  tents.forEach(([x, z], i) => decor.push({ id: C.tents.ids[i], leg, kind: 'house', pos: feet(h, x, z), yaw: toward({ x, z }, { x: fx, z: fz }), scale: C.tents.scale, seed: i + 1, tag: C.tents.tag }));
 
   // 2. THE WELL on the gallery, inside the low stone ring the tower has there; its open side to the way in from the last landing
   const well: Vec3 = { x: W.x, y: W.gallery.y, z: W.z };
@@ -192,7 +246,7 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
     pressing: { ...F.rules.pressing },
     lanes: { far: [...B.archers, O.sorcerer.id], sep: F.rules.sep },
     ground: watchV2Ground(level),
-    standBy: [O.ronin.id, O.sorcerer.id].map((id) => ({ id, fallen: O.fallen })),
+    standBy: watchV2StandBy(),
     well,
   };
 

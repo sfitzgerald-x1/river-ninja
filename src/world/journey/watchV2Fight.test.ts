@@ -5,7 +5,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { BODY_SIZE, FIXED_DT, type Actor, type EnemySpawn, type Level, type Solid } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
-import { box3, forwardFromYaw, type Vec3 } from '../../core/math';
+import { box3, forwardFromYaw, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { DRINK_S, HeartBattles, LID_S } from '../../game/battles';
@@ -16,8 +16,8 @@ import { NINJA, PLAYER } from '../../mechanics/shared/tuning';
 import { buildJourney, type PostStretchJob } from '../ascent/journey';
 import { STRETCH_OF } from '../stretch';
 import { HEART_WELL } from './heartWell';
-import { WATCH_V2 as W, WATCH_V2_TAGS as T } from './watchV2';
-import { WATCH_V2_FIGHT as F, watchV2BayPosts, watchV2FightAfterStretch } from './watchV2Fight';
+import { WATCH_V2 as W, WATCH_V2_TAGS as T, watchV2Flights, watchV2Walk } from './watchV2';
+import { WATCH_V2_FIGHT as F, watchV2BayPosts, watchV2FightAfterStretch, watchV2StandBy } from './watchV2Fight';
 import { WATCH_V2_ON } from './watchV2On';
 
 const LONG = 600_000;
@@ -55,6 +55,33 @@ describe('the fight for the watch (seed 1)', () => {
     on = build(true);
     ph = new PhysicsWorld(on);
   }, LONG);
+
+  /** the gallery's floor, and m from its middle to the nearest of each kind of thing that stands on it */
+  const gallery = () => {
+    const { box: { min, max } } = on.solids.find((s) => s.tag === T.gallery)!, axis = { x: W.x, z: W.z };
+    const standing = ph.querySolids(box3(W.x - 10, DECK + 0.05, W.z - 10, W.x + 10, DECK + BODY_SIZE.ninja.height, W.z + 10)).filter((s) => toSolid(s, axis) < 10);
+    const least = new Map<string, number>();
+    for (const s of standing) least.set(s.tag ?? s.material, Math.min(least.get(s.tag ?? s.material) ?? Infinity, toSolid(s, axis)));
+    const rim = [...least].filter(([tag]) => ![T.well, T.post, HEART_WELL.tag, HEART_WELL.roofTag].includes(tag as never));
+    return { r: (max.x - min.x) / 2, y: max.y, standing, least, rim, clear: Math.min(...rim.map(([, m]) => m)) };
+  };
+  /** the nearest natural ground, in plan, as high as each place he may leave from or at most 10 or 20 m lower; a line each */
+  const rims = (): string[] => {
+    const leave = [
+      { what: 'the gallery', y: DECK, from: { x: W.x, z: W.z }, r: W.gallery.r },
+      { what: "the roof's peak", y: W.roof.peak, from: { x: W.x, z: W.z }, r: 0 },
+      ...ARCHERS.map((id, i) => ({ what: `lookout ${i + 1}`, y: W.landings[i].y, from: spawn(id).pos as XZ, r: 0 })),
+    ];
+    const cells: Vec3[] = [];
+    for (let x = W.x - 90; x <= W.x + 90; x += 1) for (let z = W.z - 90; z <= W.z + 90; z += 1) if (x > on.bounds.min.x && x < on.bounds.max.x) cells.push({ x, y: ph.terrainHeight(x, z), z });
+    return leave.map(({ what, y, from, r }) => {
+      const near = (drop: number, west: boolean) => {
+        const best = cells.filter((c) => c.y >= y - drop && (!west || c.x < 80)).reduce<{ c: Vec3; m: number } | null>((b, c) => { const m = flat(c, from) - r; return !b || m < b.m ? { c, m } : b; }, null);
+        return best ? `${best.m.toFixed(1)} m ${at(best.c)}` : 'none within 90 m';
+      };
+      return `${what} (y ${y}): ${[0, 10, 20].map((d) => `${d} m lower at most: ${near(d, false)}, over the river (x < 80) ${near(d, true)}`).join('; ')}`;
+    });
+  };
 
   it('switched off it changes nothing: no id, no enemy, no battle of it, and its job leaves the level as it was', () => {
     expect(WATCH_V2_ON.on).toBe(false);
@@ -103,11 +130,52 @@ describe('the fight for the watch (seed 1)', () => {
     const { ground, well, ...rules } = battle();
     expect(rules).toEqual({
       groupId: GROUP, gap: 0.4, pressing: { max: 3, within: 6 }, lanes: { far: [...ARCHERS, SORCERER], sep: 1 },
-      standBy: [{ id: RONIN, fallen: 16 }, { id: SORCERER, fallen: 16 }],
+      standBy: watchV2StandBy(),
     });
     expect(well).toEqual({ x: 108, y: DECK, z: 514 });
     console.log(`THE WATCH's GROUND, west edges from z ${ground![0].min.z} up: ${ground!.map((b) => b.min.x.toFixed(2)).join(', ')}. Warnings: ${battleWarnings(on).join(' ') || 'none'}`);
     expect(battleProblems(on)).toEqual([]);
+  }, LONG);
+
+  it('each red keeps his lookout and the two the gallery until he comes there or strikes there; and the table for the Mechanics Lead', () => {
+    const { standBy, lanes, ground } = battle(), wakes = standBy!, posts = watchV2BayPosts(), top = posts[5].landingBox;
+    expect(lanes!.far).toEqual([2144, 2145, 2146, 2147, 2148, 2149, 2157]);
+    expect(wakes).toEqual([
+      ...posts.map((q, i) => ({ id: 2150 + i, on: [q.landingBox, q.stairBox], also: [2144 + i] })),
+      { id: 2156, on: [top], also: [2157] },
+      { id: 2157, on: [top], also: [2156] },
+    ]);
+    for (const { id, on: places } of wakes) for (const q of places!)
+      expect(ground!.some((g) => q.min.x < g.max.x && g.min.x < q.max.x && q.min.z < g.max.z && g.min.z < q.max.z), `${id}: ${at(q.min)} to ${at(q.max)} is on the ground`).toBe(true);
+    expect(battleProblems(on)).toEqual([]);
+
+    /** whom his feet at `p` wake (as enemies/battle.ts `standsOn` has it: 0.3 m under a box to 0.5 m over it) */
+    const stands = (p: Vec3, q: Box3) => onGround([q], p.x, p.z) && p.y >= q.min.y - 0.3 && p.y <= q.max.y + 0.5;
+    const woken = (p: Vec3) => wakes.filter((s) => s.on!.some((q) => stands(p, q))).map((s) => s.id);
+    posts.forEach((q, i) => {
+      const up = i === 5 ? [REDS[i], RONIN, SORCERER] : [REDS[i]], fallen = i === W.broken.flight;
+      for (const p of [q.archer, q.red]) expect(woken(p), `lookout ${i + 1}, ${at(p)}`).toEqual(up);
+      const way = fallen ? watchV2Walk().steps : watchV2Flights()[i].line;
+      // (every place on the way up to it: he is known from 6 m before its end on, and not at the foot of the stair)
+      let left = 0;
+      for (let k = way.length - 1; k >= 0; k--) {
+        if (k < way.length - 1) left += flat(way[k], way[k + 1]);
+        if (left <= 6 - 1e-6) expect(woken(way[k]), `${left.toFixed(2)} m below lookout ${i + 1}`).toContain(REDS[i]);
+      }
+      if (!fallen) expect(woken(way[0]), `the foot of the stair to lookout ${i + 1}`).not.toContain(REDS[i]);
+    });
+    for (const id of CAMP) expect(woken(spawn(id).pos), `the camp's ${id}`).toEqual([]);
+
+    const deck = gallery(), fire = { ...FIRE, y: ph.terrainHeight(FIRE.x, FIRE.z) }, size = (q: Box3) => `${at(q.min)} to ${at(q.max)}`;
+    console.log([
+      'THE TABLE FOR THE MECHANICS LEAD, (x, y, z):',
+      `top deck: middle (${W.x}, ${deck.y}, ${W.z}), floor ${deck.r.toFixed(2)} m in radius, clear to ${deck.clear.toFixed(2)} m (the rim); on it, m from the middle: ${[...deck.least].map(([tag, m]) => `${tag} ${m.toFixed(2)}`).join(', ')}`,
+      `ronin ${at(spawn(RONIN).pos)}, sorcerer ${at(spawn(SORCERER).pos)}; both wake on ${size(top)}`,
+      ...posts.map((q, i) => `bay ${i + 1}: archer ${ARCHERS[i]} ${at(spawn(ARCHERS[i]).pos)}, red ${REDS[i]} ${at(spawn(REDS[i]).pos)}; landing ${size(q.landingBox)}, stair ${size(q.stairBox)}`),
+      `camp alarm ${at(fire)}; its four ${CAMP.map((id) => at(spawn(id).pos)).join(' ')}`,
+      'from the tower to the rims:',
+      ...rims(),
+    ].join('\n  '));
   }, LONG);
 
   it("the camp's fire burns in the open: 3 m from every tent, crate, trunk and plant", () => {
@@ -155,16 +223,11 @@ describe('the fight for the watch (seed 1)', () => {
   });
 
   it('the gallery is a clear floor of 10 m but for its rim, the block under the eaves, the eight posts and the well; the two stand free on it', () => {
-    const axis = { x: W.x, z: W.z };
-    const floor = on.solids.find((s) => s.tag === T.gallery)!;
-    expect([(floor.box.max.x - floor.box.min.x) / 2, floor.box.max.y]).toEqual([10, DECK]);
-    const standing = ph.querySolids(box3(W.x - 10, DECK + 0.05, W.z - 10, W.x + 10, DECK + BODY_SIZE.ninja.height, W.z + 10)).filter((s) => toSolid(s, axis) < 10);
-    const least = new Map<string, number>();
-    for (const s of standing) least.set(s.tag ?? s.material, Math.min(least.get(s.tag ?? s.material) ?? Infinity, toSolid(s, axis)));
-    console.log(`THE GALLERY: floor ${((floor.box.max.x - floor.box.min.x) / 2).toFixed(2)} m in radius at y ${DECK}; m from its middle to what stands on it: ${[...least].map(([tag, m]) => `${tag} ${m.toFixed(2)}`).join(', ')}`);
-    const rim = [...least].filter(([tag]) => ![T.well, T.post, HEART_WELL.tag, HEART_WELL.roofTag].includes(tag as never));
+    const { r, y, standing, least, rim, clear } = gallery();
+    expect([r, y]).toEqual([10, DECK]);
+    console.log(`THE GALLERY: floor ${r.toFixed(2)} m in radius at y ${DECK}; m from its middle to what stands on it: ${[...least].map(([tag, m]) => `${tag} ${m.toFixed(2)}`).join(', ')}`);
     expect(rim.map(([tag]) => tag).sort()).toEqual([T.band, T.parapet].sort());
-    expect(Math.min(...rim.map(([, m]) => m))).toBeGreaterThanOrEqual(9.25);
+    expect(clear).toBeGreaterThanOrEqual(9.25);
     for (const id of [RONIN, SORCERER]) expect(standing.filter((s) => toSolid(s, spawn(id).pos) < BODY_SIZE.ninja.radius).map(name), `${id}`).toEqual([]);
     // (no eave over the sorcerer as he takes off)
     expect(ph.querySolids(box3(spawn(SORCERER).pos.x - 0.3, DECK + 0.05, spawn(SORCERER).pos.z - 0.3, spawn(SORCERER).pos.x + 0.3, DECK + 6, spawn(SORCERER).pos.z + 0.3)).map(name)).toEqual([]);
@@ -172,20 +235,7 @@ describe('the fight for the watch (seed 1)', () => {
 
   // For the movement audit: the nearest natural ground, in plan, as high as the place he leaves from or at most 10 or 20 m lower. No flight is flown here
   it('prints how far it is from the tower to the valley round it', () => {
-    const leave = [
-      { what: 'the gallery', y: DECK, from: { x: W.x, z: W.z }, r: W.gallery.r },
-      { what: "the roof's peak", y: W.roof.peak, from: { x: W.x, z: W.z }, r: 0 },
-      ...ARCHERS.map((id, i) => ({ what: `lookout ${i + 1}`, y: W.landings[i].y, from: spawn(id).pos as XZ, r: 0 })),
-    ];
-    const cells: Vec3[] = [];
-    for (let x = W.x - 90; x <= W.x + 90; x += 1) for (let z = W.z - 90; z <= W.z + 90; z += 1) if (x > on.bounds.min.x && x < on.bounds.max.x) cells.push({ x, y: ph.terrainHeight(x, z), z });
-    const lines = leave.map(({ what, y, from, r }) => {
-      const near = (drop: number, west: boolean) => {
-        const best = cells.filter((c) => c.y >= y - drop && (!west || c.x < 80)).reduce<{ c: Vec3; m: number } | null>((b, c) => { const m = flat(c, from) - r; return !b || m < b.m ? { c, m } : b; }, null);
-        return best ? `${best.m.toFixed(1)} m ${at(best.c)}` : 'none within 90 m';
-      };
-      return `${what} (y ${y}): ${[0, 10, 20].map((d) => `${d} m lower at most: ${near(d, false)}, over the river (x < 80) ${near(d, true)}`).join('; ')}`;
-    });
+    const lines = rims();
     console.log(`FROM THE TOWER TO THE RIMS:\n  ${lines.join('\n  ')}`);
     expect(lines.length).toBe(8);
   });
