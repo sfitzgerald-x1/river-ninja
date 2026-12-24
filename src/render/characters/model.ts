@@ -14,7 +14,7 @@ import { peony } from './peony';
 import { bindRobe } from './robe';
 import { katanaBow, katanaWidth, masterSwordScale } from './dimensions';
 import { lining, scored } from './fracture';
-import { templeArmour, templeBlade, templeGreaves, templeStroke } from './shogun';
+import { templeArmour, templeBlade, templeGreaves, templeStroke, templePitch } from './shogun';
 
 export type Costume = NinjaClass | 'wanderer' | 'bandit' | 'banditKing' | 'dragonEmpress' | 'hollowRonin' | 'shogun';
 
@@ -68,6 +68,14 @@ export class Brush {
   /** Vertices so far, to mark out a span of loose cloth. */
   get vertices() {
     return this.pos.length / 3;
+  }
+  pitchFrom(first: number, angle: number) {
+    const c = cos(angle), s = sin(angle);
+    for (let i = first * 3; i < this.pos.length; i += 3) {
+      const y = this.pos[i + 1], z = this.pos[i + 2];
+      this.pos[i + 1] = y * c - z * s;
+      this.pos[i + 2] = y * s + z * c;
+    }
   }
   // Fit the common jacket to Paper Vow's floating sockets before computing
   // normals. Its arms use unit-length segments and the legs trail the hips.
@@ -443,6 +451,7 @@ function sword(b: Brush, boss: boolean, spirit = false, temple = false, player =
   // Leave the Ronin's hilt and tsuba visible when the edge is in the saya.
   b.joint = spirit ? 'arrow' : 'sword';
   const k = boss ? masterSwordScale : 1;
+  const hilt = b.vertices;
   b.loft(
     ink,
     [
@@ -461,7 +470,10 @@ function sword(b: Brush, boss: boolean, spirit = false, temple = false, player =
     b.oval(spirit ? 12 : gold, 0, 0, 0.132 * k, 0.104 * k, 0.109 * k, 0.028 * k);
   }
   b.joint = 'sword';
-  if (temple) return templeBlade(b);
+  if (temple) {
+    b.pitchFrom(hilt, templePitch);
+    return templeBlade(b);
+  }
   const edge: Ring[] = [],
     flat: Ring[] = [];
   for (let i = 0; i <= 9; i++) {

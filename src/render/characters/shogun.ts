@@ -289,16 +289,22 @@ function cuirass(b: Brush) {
 // stroke cannot leave a second tip, a collar or a gap in the edge.
 const joinWidth = 0.016;
 const joinDepth = 0.006;
+// The sword socket is the chord from the palm to the ink join. Tilt the
+// grip around its centre and start with the same tangent at the guard.
+// Subtracting a quadratic gives one convex edge and returns to y=0 only
+// at the tip. Keep every ring in the socket plane, including the last.
+const rake = 0.072;
+export const templePitch = -Math.atan(rake);
 export function templeBlade(b: Brush) {
-  const blade: Ring[] = [];
-  const start = 0.154 * masterSwordScale;
-  for (let i = 0; i < 16; i++) {
+  const start = 0.154 * masterSwordScale * cos(templePitch);
+  b.playerRows(steel, 10, 17, 0, (a, i) => {
     const t = i / 16;
-    const bow = 0.045 * sin(PI * Math.min(t / 0.93, 1)) ** 2;
-    blade.push([0, bow, start + t * (masterPointZ - start), 0.065 - 0.031 * t, 0.022 - 0.009 * t]);
-  }
-  blade.push([0, 0, masterPointZ, joinWidth, joinDepth]);
-  b.loft(steel, blade, 10, 0, [0, 1, 0]);
+    const z = start + t * (masterPointZ - start);
+    const y = rake * (z - masterPointZ * t * t);
+    const width = i === 16 ? joinWidth : 0.065 - 0.031 * t;
+    const depth = i === 16 ? joinDepth : 0.022 - 0.009 * t;
+    return [0 - depth * sin(a), y + width * cos(a), z];
+  });
 }
 
 export function templeStroke(b: Brush) {
