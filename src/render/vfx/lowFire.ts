@@ -33,18 +33,19 @@ const fragmentShader = /* glsl */ `
       float phase = vSeed * 2.7;
       float bend = sin(phase + t*3. - y*5.) + .38*sin(phase*1.7 - t*4. + y*7.);
       float h = y / (.9 + .07*sin(phase+t*3.) + .03*cos(phase*2.-t*5.));
-      float u = vAt.x + .18*y*bend;
+      float u = vAt.x + .27*y*bend + .15*sin(phase + 8.*y - 5.*t)*sin(3.14*y);
       float side = abs(u);
-      // Neighbouring tongues join at the foot, split into finer, independently curling tips.
-      float split = abs(fract(1.65*u + .5 + .14*sin(phase-6.*y+t*4.)) - .5)*2.;
-      float ink = 1.04 - side - h*h*.86;
-      ink -= smoothstep(.05,.42,h)*(.61*split+.13*sin(phase+9.*u-6.*h));
+      // One brushstroke per foot. A rising notch cuts the point free, then it burns away.
+      float split = fract(t*1.65 + phase);
+      float ink = (.76 + .11*sin(9.*h + phase - 6.*t)) * pow(max(0., 1. - h), 1.45) - side;
+      ink -= .26 * (1. - smoothstep(.005,.08,abs(h - .57 - .5*split))) * smoothstep(.0,.16,split);
       if (ink <= 0. || h >= 1.) discard;
       float vein = .5 + .5*sin(9.*u + bend + y*9.);
       vec3 col = mix(uEdge, uBody, smoothstep(.07,.26,ink)*(.68+.28*vein));
       col = mix(col, uEdge, (.35+.45*vein)*(1.-smoothstep(.02,.38,h)));
-      col = mix(col, uHeart, (1.-smoothstep(.06,.47+.12*sin(phase),h))*(1.-smoothstep(.09,.54,split)));
-      float alpha = smoothstep(0.,.065,ink)*smoothstep(0.,.035,h+.018*vein)*(1.-smoothstep(.86,1.,h));
+      col = mix(col, uHeart, (1.-smoothstep(.08,.48+.09*sin(phase),h))*(1.-smoothstep(.08,.51,side)));
+      col = mix(col, uBody, .72*smoothstep(.38,.84,h));
+      float alpha = smoothstep(0.,.035,ink)*smoothstep(0.,.12,h+.055*vein)*(1.-smoothstep(.86,1.,h));
       gl_FragColor = vec4(col, alpha*(1.-.3*smoothstep(.15,.55,h)));
       return;
     }

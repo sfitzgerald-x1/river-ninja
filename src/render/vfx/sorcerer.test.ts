@@ -202,6 +202,22 @@ describe('the sorcerer\'s fire', () => {
     bus.emit('enemyTelegraph', { enemyId: 5, pos: v.pos, kind: 'fire', duration: 1.2 }); for (let i = 0; i < 20; i++) frame([v]);
     expect(count(FLAMES.ochre.spark)).toBeGreaterThan(calm); for (const c of WARM) expect(count(c), c.getHexString()).toBe(0);
   });
+  it('a lit storm pool has taller central flames, a short rim and one wind', () => {
+    const { bus, frame, scene, low } = rig(), v = him();
+    const patch = { id: 70, ownerId: 5, faction: 'enemy', pos: v3(0, 0, -5), radius: 1.5, duration: 9, hurtHeight: 0.6 } as GameEvents['fireZone'];
+    frame([v]); bus.emit('fireZone', patch);
+    for (let i = 0; i < 5; i++) frame([v], [], [{ ...patch, age: 1 } as FireZoneView]);
+    const shape = (scene.getObjectByName('Low fire') as T.Mesh).geometry.getAttribute('aShape');
+    const { at } = low(); expect(at.length).toBeGreaterThan(12); expect(at.length).toBeLessThan(21);
+    let peak = 0;
+    at.forEach(({ x, z }, i) => {
+      const h = shape.getY(i); peak = Math.max(peak, h);
+      expect(h).toBeGreaterThanOrEqual(0.5); expect(h).toBeLessThanOrEqual(1.1);
+      if (Math.hypot(x, z + 5) > 1.25) expect(h).toBeLessThan(0.61);
+      expect(shape.getZ(i) / h).toBeCloseTo(shape.getZ(0) / shape.getY(0), 5);
+    });
+    expect(peak).toBeGreaterThan(0.85);
+  });
   it('seven casters at once: every ring is warned and every ring is lit; the pool never takes a live one', () => {
     const { bus, vfx, scene, frame, low } = rig(), all = Array.from({ length: 7 }, (_, i) => him({ id: 20 + i, pos: v3(6 * i - 18, 1.5, -14) }));
     const live = () => (vfx as unknown as { warnings: { remaining: number; owner: number }[] }).warnings.filter(w => w.remaining > 0).map(w => w.owner).sort();

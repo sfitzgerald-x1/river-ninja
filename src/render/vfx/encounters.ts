@@ -501,25 +501,27 @@ export class Encounters {
   private scorched(zone: (typeof this.zones)[number], hot: number) {
     const n = this.axis.copy(zone.normal).normalize(), a = this.side.copy(x).projectOnPlane(n).normalize(), b = this.cross.crossVectors(n, a), r = zone.radius, center = this.center.copy(zone.pos).addScaledVector(n, 0.067);
     if (hot > 0) { this.m.makeBasis(a, b, n).scale(this.scale.set(2 * r, 2 * r, 1)).setPosition(center); this.decals.add(this.m, zone.tint?.edge ?? scarlet, 0.72 * hot, Stamp.Mist); }
-    this.m.makeBasis(b, a, n).scale(this.scale.set(1.9 * r, 1.9 * r, 1)).setPosition(center); this.decals.add(this.m, smoke, 0.7, Stamp.Spill);
+    const size = (zone.tint ? 2.25 : 1.9) * r;
+    this.m.makeBasis(b, a, n).scale(this.scale.set(size, size, 1)).setPosition(center); this.decals.add(this.m, smoke, zone.tint ? 0.94 : 0.7, Stamp.Spill);
   }
   /** An enemy's burning patch: a field of flames (lowFire.ts), the higher ones along its rim — where patches overlap, along the rim of them
-   *  all — and low ones within. None stands past the ground that hurts, none taller than the fire does. */
+   *  all — and low ones within. His pools reverse this: a low rim and taller, windblown tips above the hot centre. */
   private burning(zone: (typeof this.zones)[number], sparse: boolean) {
     this.scorched(zone, 1);
     const tall = Math.min(1.05, zone.hurt * 0.95), c = zone.pos;
     for (let k = 0; k < zone.count; k++) {
       const o = 4 * k, i = zone.spots[o + 3], edge = i >= 0, s = (edge ? i : -1 - i) * 13 + c.x * 3.1 + c.z * 7.7;
-      // Keep the sampled perimeter and cover tests, thin only the interior of his lit pools.
-      if (zone.tint && !edge && zone.radius > 1 && i % 2 === 0) continue;
-      const w = zone.tint ? 0.34 + 0.14 * fixed(s + 4) : 0.3 + 0.34 * fixed(s + 4); let px = zone.spots[o], pz = zone.spots[o + 2];
+      // Thin after sampling cover. Keep the warning, small marks and other casters intact.
+      if (zone.tint && zone.radius > 1 && i % (edge ? 4 : 3) !== 0) continue;
+      const w = zone.tint ? 0.43 + 0.19 * fixed(s + 4) : 0.3 + 0.34 * fixed(s + 4); let px = zone.spots[o], pz = zone.spots[o + 2];
       if (edge) { // (in by as much of its own half width as reaches over the rim from here)
         const dx = (px - c.x) / zone.radius, dz = (pz - c.z) / zone.radius, d = Math.min(zone.radius, 0.04 + 0.47 * w * Math.abs(dx * this.right.x + dz * this.right.z) + 0.14 * fixed(s + 1)); px -= dx * d; pz -= dz * d;
         if (this.within(px, pz, c, 0.3, true)) continue; // (another patch burns there: no rim)
       }
-      const h = zone.tint ? tall * (0.64 + 0.36 * fixed(s + 3)) : 1.08 * tall * (edge ? 0.48 + 0.52 * fixed(s + 3) ** 1.2 : 0.32 + 0.36 * fixed(s + 3));
+      const middle = edge ? 0 : unit(1 - Math.hypot(px - c.x, pz - c.z) / zone.radius);
+      const h = zone.tint ? 0.5 + 0.5 * middle + 0.1 * fixed(s + 3) : 1.08 * tall * (edge ? 0.48 + 0.52 * fixed(s + 3) ** 1.2 : 0.32 + 0.36 * fixed(s + 3));
       const rx = px - c.x, rz = pz - c.z, far = Math.hypot(rx, rz) || 1, side = (rx * this.right.x + rz * this.right.z) / far, room = Math.max(0, zone.radius - far) / Math.max(1e-3, Math.abs(side)); // (nothing of it drawn past the patch)
-      this.low?.add(px, zone.spots[o + 1] + 0.035, pz, s, w, h, h * (zone.tint ? 0.18 * Math.sin(this.t * 4 + px * 1.2 + pz) : 0.6 * (fixed(s + 5) - 0.5)), side < 0 ? room : 99, side > 0 ? room : 99, zone.tint);
+      this.low?.add(px, zone.spots[o + 1] + 0.035, pz, s, w, h, h * (zone.tint ? (0.32 + 0.07 * Math.sin(this.t * 4)) * (0.8 * this.right.x + 0.6 * this.right.z) : 0.6 * (fixed(s + 5) - 0.5)), side < 0 ? room : 99, side > 0 ? room : 99, zone.tint);
     }
   }
   /** An enemy's patch about to burn (`left`: s until it does): small flames break out all over it, wherever it will burn, and light the stone
