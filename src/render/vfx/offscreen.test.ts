@@ -405,6 +405,82 @@ describe('a thrown fire that will land outside the picture (the sorcerer\'s fan 
   });
 });
 
+describe('sorcerer fire in flight, independent of his gather sign', () => {
+  function cast() {
+    const { bus, tells, tell } = setup(), cam = chase();
+    const caster = enemy(5, v3(0, 3, 21)); caster.ninjaClass = 'sorcerer';
+    const launch = (id: number, pos = v3(0, 4, 21), vel = v3(0,-2,-14)): ProjectileView => {
+      bus.emit('throw', { ownerId:5, projectileId:id, kind:'fireBolt', pos, vel });
+      return { id, kind:'fireBolt', owner:'enemy', pos, vel, spin:0, stuck:false };
+    };
+    const see = (...shots: ProjectileView[]) => {
+      tells.update(1/60,[player,caster],shots); tells.layout(W,H,cam,player); return tells.shown;
+    };
+    return { bus,tells,tell,caster,launch,see };
+  }
+  it('the third volley behind him warns for at least half a second with the gather already out', () => {
+    const { tells,tell,caster,launch,see } = cast();
+    caster.telegraph = 'fire'; tell(5,caster.pos,'fire'); expect(see()).toBe(1);
+    caster.telegraph = undefined;
+    for (let f=0; f<30; f++) see(); // the gather and its ordinary fade have ended
+    for (let i=0; i<3; i++) {
+      const q = launch(i+1); let frames = 0;
+      for (let f=0; f<90; f++) {
+        q.pos.z = 21-14*f/60; q.pos.y = 4-2*f/60;
+        if (see(q)) { frames++; expect(tells.marks[0].count).toBe(1); }
+      }
+      expect(frames).toBeGreaterThanOrEqual(30);
+      expect(see()).toBe(0);
+    }
+  });
+  it('one mark follows the nearest; no mark while in frame, then the next ball takes over', () => {
+    const { tells,launch,see } = cast();
+    const far = launch(1,v3(21,1,5),v3(-14,0,0)), near = launch(2,v3(10,1,0),v3(-14,0,0));
+    expect(see(far,near)).toBe(1); expect(tells.marks[0].count).toBe(1);
+    expect(Math.cos(angleOf(tells))).toBeGreaterThan(.95);
+    far.pos = v3(0,1,21); far.vel = v3(0,0,-14);
+    near.pos = v3(0,1,-4); near.vel = v3(0,0,14); expect(see(far,near)).toBe(1);
+    expect(Math.sin(angleOf(tells))).toBeGreaterThan(.95);
+    near.stuck = true; expect(see(far,near)).toBe(1); expect(Math.sin(angleOf(tells))).toBeGreaterThan(.95);
+    expect(see()).toBe(0);
+  });
+  it('ends on passing, impact or reset even with the caster gone', () => {
+    const { bus,caster,launch,see } = cast();
+    const q = launch(1); caster.hp = 0; expect(see(q)).toBe(1);
+    q.pos = v3(15,1,-2); expect(see(q)).toBe(0);
+    const r = launch(2); expect(see(r)).toBe(1); r.stuck = true; expect(see(r)).toBe(0);
+    const last = launch(3); expect(see(last)).toBe(1); bus.emit('runStart',{at:0}); expect(see(last)).toBe(0);
+  });
+  it('one sorcerer gets one mark at 19 degrees, two at 21 degrees, even inside the ordinary merge angle', () => {
+    const { launch,see } = cast();
+    const a = launch(1), b = launch(2);
+    for (const degrees of [19,21,19]) {
+      b.pos.x = b.pos.z*Math.tan(degrees*Math.PI/180);
+      expect(see(a,b)).toBe(degrees > 20 ? 2 : 1);
+    }
+  });
+  it('a visible ball alone has no mark; a ball 10 m behind flying away has none either', () => {
+    const { launch,see } = cast();
+    expect(see(launch(1,v3(0,1,-4),v3(0,0,14)),launch(2,v3(0,1,10),v3(0,0,14)))).toBe(0);
+  });
+  it('an active cage keeps its ground sign after his pose ends, just as before', () => {
+    const { bus,tell,caster,see } = cast();
+    caster.telegraph = 'fire'; tell(5,caster.pos,'fire'); expect(see()).toBe(1);
+    bus.emit('groundTell',{ownerId:5,tellId:7,kind:'fireCage',a:caster.pos,radius:5,duration:2});
+    caster.telegraph = undefined;
+    for (let f=0; f<60; f++) expect(see()).toBe(1);
+  });
+  it('uphill bolts warn; rain from the same caster never does, even when it turns down', () => {
+    const { caster,launch,see } = cast();
+    caster.castPattern = 'bolts';
+    const bolt = launch(1,v3(0,-4,15),v3(0,5,-14)); expect(see(bolt)).toBe(1);
+    caster.castPattern = 'fan';
+    const rain = launch(2,v3(0,-4,15),v3(0,5,-14)); expect(see(bolt,rain)).toBe(1);
+    caster.castPattern = undefined; rain.pos.y = 6; rain.vel.y = -5; expect(see(rain)).toBe(0);
+    caster.ninjaClass = 'blade'; expect(see(launch(3))).toBe(0);
+  });
+});
+
 describe('an archer\'s arrow from outside the picture: its mark stays until it has landed or passed him (the Lead)', () => {
   /** She stands `at`, draws, lets go at the player from the origin's height; `aside` m beside him; `see` = one frame of 1/60 s. */
   const shot = (at: Vec3, aside = 0) => {
