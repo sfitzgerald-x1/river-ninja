@@ -24,6 +24,8 @@ export class Motion {
   private readonly changed = new Array<Offset>(11);
   private count = 0;
   private readonly offsets: Offset[];
+  private sprintBeat = 0;
+  private slideCarry = 0;
   private blend = 1;
   private lastState: CharacterView['anim'] | undefined;
   private speed = 0;
@@ -88,6 +90,7 @@ export class Motion {
   restore(anim: CharacterView['anim'], dt: number) {
     const changed = this.lastState !== anim;
     if (changed) {
+      this.slideCarry = anim === 'slide' && this.lastState === 'sprint' && dt > 0 ? 0.14 : 0;
       this.blend =
         dt > 0 && dt < 0.15 && this.lastState && transitions.has(this.lastState) && transitions.has(anim) ? 0 : 1;
       if (this.blend === 0) for (let i = 0; i < this.offsets.length; i++) this.offsets[i].previous.identity();
@@ -102,6 +105,7 @@ export class Motion {
       item.active = false;
     }
     this.count = 0;
+    this.slideCarry = Math.max(0, this.slideCarry - dt);
     this.blend = Math.min(1, this.blend + dt / 0.085);
   }
   private save(item: Offset) {
@@ -203,7 +207,14 @@ export class Motion {
         : 0;
   }
   apply(v: CharacterView, phase: number, right: boolean, fade: number) {
-    if (this.rolling || this.continuing || v.height < 1.35) return;
+    if (this.rolling || this.continuing) return;
+    // The slide takes the low pose immediately. Carry only the last arm
+    // directions, not the lean or leg extension, into its first frames.
+    if (this.slideCarry > 0 && v.kind === 'player') {
+      this.sprintArms(smoothstep(0, 0.14, this.slideCarry));
+      return;
+    }
+    if (v.height < 1.35) return;
     this.style(v, phase, right, fade);
     if (this.blend < 1) {
       const weight = 1 - smoothstep(0, 1, this.blend);
@@ -213,6 +224,20 @@ export class Motion {
         this.rot.copy(item.rest).multiply(item.previous);
         item.bone.quaternion.slerp(this.rot, weight);
       }
+    }
+  }
+  // Aim both segments in the actor frame. A small counter-swing at the
+  // shoulder keeps the elbow bent instead of pumping a straight arm.
+  private sprintArms(weight: number) {
+    this.weight = 0.995 * weight;
+    for (let side = 0; side < 2; side++) {
+      const arm = this.limbs[side];
+      const sign = side === 0 ? 1 : -1;
+      const beat = sign * this.sprintBeat;
+      this.dir.set(sign * 0.22, -0.46 + beat, -1);
+      this.aim(arm.upper, arm.lower.bone);
+      this.dir.set(sign * 0.24, -1, 0.22 - beat);
+      this.aim(arm.lower, arm.hand);
     }
   }
   private style(v: CharacterView, phase: number, right: boolean, fade: number) {
@@ -289,11 +314,16 @@ export class Motion {
       const p = v.animProgress;
       const sweep = a === 'throw' || a === 'cast' ? 1 - smoothstep(0, 0.16, p) + smoothstep(0.73, 1, p) : 1;
       if (!sweep) return;
-      // At run speed most of the pump comes from the clip; at sprint
-      // speed it's the procedural sweep. Quiet both without changing the
-      // underlying stride, lean, throw or airborne counterbalance.
+      // A moving throw/cast borrows the gait at either end of its envelope.
+      if (v.kind === 'player' && (a === 'sprint' || ((a === 'throw' || a === 'cast') && speed > 8.5))) {
+        this.sprintBeat = 0.06 * Math.sin(cycle);
+        this.sprintArms(smoothstep(0, 0.08, fast) * sweep);
+        return;
+      }
       const tense = !red && (a === 'run' || a === 'sprint' || a === 'waterSkim');
-      const trail = tense ? fast + 0.15 * (1 - fast) * smoothstep(0, 0.08, fast) : fast;
+      // The jog still comes mostly from the clip; trim only its widest swing.
+      const trim = v.kind === 'player' && a === 'run' ? 0.25 : 0.15;
+      const trail = tense ? fast + trim * (1 - fast) * smoothstep(0, 0.08, fast) : fast;
       this.weight = air ? airborne * 0.78 : trail * 0.98 * sweep;
       const swing = Math.sin(cycle) * (tense ? 0.75 * fast : 1);
       const low = 1.35 * (1 - fast);
