@@ -2783,7 +2783,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private othersFightNear(ctx: SimContext, p: Actor): boolean {
     const O = ARCHER_AI.otherGround;
     for (const a of ctx.actors) {
-      if (!isEnemyActor(a) || a.groupId === this.groupId || a.hp() <= 0 || a.awareness() !== 'alert') continue;
+      if (!isEnemyActor(a) || a instanceof ArcherActor || a.groupId === undefined || a.groupId === this.groupId || a.hp() <= 0 || a.awareness() !== 'alert') continue;
+      if (this.fortId !== undefined && ((a as { fortId?: number }).fortId === this.fortId || (a as { bossInfo?: () => { fortId?: number } }).bossInfo?.()?.fortId === this.fortId)) continue;
       if (OTHER_GROUND_EXEMPT.has(`${this.id}→${a.groupId}`)) continue;
       if (dist3(a.pos, p.pos) <= O.fight) return true;
     }
