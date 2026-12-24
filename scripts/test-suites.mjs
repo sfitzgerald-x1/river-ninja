@@ -37,7 +37,7 @@ const TIERS = ['pr', 'nightly', 'pr-long']; // all run in integration; only pr a
 const MEASUREMENT_ONLY = new Map([
   ['src/mechanics/bandit/lieutenant.measure.test.ts', 'the lieutenant timing rows run only when MEASURE is set'],
 ]);
-// The fast save files are proofs, not opt-in diagnostics. The full gate-press run must exercise all 12 gates,
+// The fast save files are proofs, not opt-in diagnostics. The full gate-press run must exercise all 11 gates,
 // the count and the mutation control; the short movement form intentionally executes only named cases.
 const ALWAYS_ACTIVE = new Set(['runSave', 'resume', 'shrineResume', 'mapEdition', 'mapEditionPalace'].map((name) => `src/game/${name}.test.ts`));
 const GATE_PRESS = 'src/world/journey/palace/gatePress.test.ts';
@@ -317,8 +317,8 @@ async function run(vitest, specs, { budget, slowTiers, casePolicy, report, part,
       if (problems.length) failure(path, problems.join('\n'), problems);
       if (unlisted.length) (unlistedCases[path] ??= []).push(...unlisted);
     }
-    if (slowTiers && path === GATE_PRESS && (cases.length < 14 || cases.some(({ state }) => state === 'skipped'))) {
-      failure(path, 'the full gate proof must run all 12 gate cases, the count and the control');
+    if (slowTiers && path === GATE_PRESS && (cases.length < 13 || cases.some(({ state }) => state === 'skipped'))) {
+      failure(path, 'the full gate proof must run all 11 gate cases, the count and the control');
     }
     if (!module.ok() || (state !== 'passed' && state !== 'skipped')) failure(path, state,
       cases.filter(({ state }) => state === 'failed').map(({ name }) => name));
