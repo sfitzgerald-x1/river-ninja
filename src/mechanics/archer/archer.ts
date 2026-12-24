@@ -26,7 +26,10 @@
 //
 //   BATTLE    (a member of one of Level.battles: shared/battle.ts, shared/turn.ts) her warning and her arrow's whole flight are ONE turn of the
 //             group's; she never crosses the ground's edge nor her guardBox, sees and hears nobody beyond it, and begins no draw at one within
-//             ARCHER_AI.battleSilent m of her or while she stands by. Outside a battle nothing of this runs (update).
+//             ARCHER_AI.battleSilent m of her or while she stands by. Outside a battle nothing of this runs (update) but her box:
+//
+//   BOX       (EnemySpawn.guardBox, in a battle or not) no step, evasion, push or blow takes her out of it; set down outside, she walks back in
+//             before anything else. In the field, harried in it for ARCHER_AI.harried.after s without a shot, she turns round and shoots (turnsAtBay).
 //
 // It acts ONLY on perceived positions (sight, hearing, the squad's shared sightings); it shoots only while it sees.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, ProjectileLike, SimContext } from '../../core/contract';
@@ -76,11 +79,15 @@ export function rememberAuthoredZones(level: Level): void {
 }
 
 /**
- * ANOTHER GROUP's GROUND (the lead's rule for the 40 m bow: "an archer's field ends at her own group's ground"): beyond the 30 m she
- * always had she begins no draw at a player who stands on it, unless he has hit her: a man busy with that group's fight gets no second
- * warning from an archer who is no part of it, and one who throws at her from there gets his answer. The ground: ARCHER_AI.otherGround.r
- * round each post and patrol point of that group, and its ambush triggers. Authored, like the no-draw zones: a reload does not change it.
+ * ANOTHER GROUP's GROUND (the lead's rule, a36d7fe8: "an archer begins no draw at a player who stands on another group's ground, at any
+ * distance, unless he has hit her"): a man busy with that group's fight gets no second warning from an archer who is no part of it, and one
+ * who strikes her from there, with blade or star, gets his answer. The ground: ARCHER_AI.otherGround.r round each post and patrol point of
+ * that group, and its ambush triggers. Authored, like the no-draw zones: a reload does not change it.
  * It is theirs only WHILE ONE OF THEM LIVES (closedFight): a dead group fights nobody, and its ground is open to her.
+ * WITHIN `otherGround.beyond` (30 m) three things open it (holdsFire): he stands on her OWN group's ground (ownGrounds) or in her box too; the pair is
+ * exempt by name (OTHER_GROUND_EXEMPT); or he is only in the trigger of a COURT's group, outside its `leash`. (The palace's 502 has a circle
+ * of 54 m, over the whole Arrow Walk: taken whole it would silence 3012 and 3013 in the very lane they are posted over. The no-draw zones
+ * leave those triggers out for the same reason, zonesOf.) BEYOND 30 m it is as it was with the 40 m bow: none of the three.
  */
 interface Ground {
   groupId: number;
@@ -88,20 +95,48 @@ interface Ground {
   y: number;
   z: number;
   r: number;
+  /** a court's trigger: the box its fight is held to (XZ) */
+  leash?: Box3;
+  /** an archer's post or patrol: she shoots from it, nobody of her group fights there (ownGrounds) */
+  perch?: true;
 }
 const groundsOf = (L: Level): Ground[] => {
   const R0 = ARCHER_AI.otherGround.r;
   return L.spawns.enemies.flatMap((e) => [
-    ...[e.pos, ...(e.patrol ?? [])].map((p) => ({ groupId: e.groupId, x: p.x, y: p.y, z: p.z, r: R0 })),
-    ...(e.ambush && !isHunter(L, e) ? [{ groupId: e.groupId, ...e.ambush.at, r: Math.max(R0, e.ambush.radius) }] : []),
+    ...[e.pos, ...(e.patrol ?? [])].map((p) => ({ groupId: e.groupId, x: p.x, y: p.y, z: p.z, r: R0, ...(e.class === 'archer' ? { perch: true as const } : {}) })),
+    ...(e.ambush && !isHunter(L, e) ? [{ groupId: e.groupId, ...e.ambush.at, r: Math.max(R0, e.ambush.radius), ...(e.ambush.leash ? { leash: e.ambush.leash } : {}) }] : []),
   ]);
 };
 const AUTHORED_GROUNDS = new WeakMap<Level, readonly Ground[]>();
-/** Every other group's ground, for an archer of `groupId`. */
-export const otherGrounds = (L: Level, groupId: number): readonly Ground[] => (AUTHORED_GROUNDS.get(L) ?? groundsOf(L)).filter((g) => g.groupId !== groupId);
+/** THE PAIRS EXEMPT BY NAME, `archer→group` (the one list: archerFields.test.ts reads it too): the Bandit King's rampart archers over his own
+ *  group's posts, and the Arrow Walk's two over the lane's reds. By the PAIR, not the archer: 115 is silent over group 342. */
+export const OTHER_GROUND_EXEMPT: ReadonlySet<string> = new Set(['113→91', '114→91', '115→91', '3012→503', '3013→503']);
+/** Every other group's ground, for an archer of `groupId`; with `archerId`, without the grounds she is exempt from. */
+export const otherGrounds = (L: Level, groupId: number, archerId?: number): readonly Ground[] =>
+  (AUTHORED_GROUNDS.get(L) ?? groundsOf(L)).filter((g) => g.groupId !== groupId && (archerId === undefined || !OTHER_GROUND_EXEMPT.has(`${archerId}→${g.groupId}`)));
+/** Her own group's ground, where it FIGHTS: round its members' posts and its triggers, but not round an archer's perch. (124 and 125 stand on the walls of
+ *  group 3's alley, every post of it within 6 m of one of theirs: with their perches for ground they would shoot at whoever fights there.) */
+export const ownGrounds = (L: Level, groupId: number): readonly Ground[] => (AUTHORED_GROUNDS.get(L) ?? groundsOf(L)).filter((g) => g.groupId === groupId && !g.perch);
+const covers = (g: Ground, p: { x: number; y: number; z: number }, live?: ReadonlySet<number>): boolean =>
+  (!live || live.has(g.groupId)) && Math.abs(p.y - g.y) <= ARCHER_AI.otherGround.dy && Math.hypot(p.x - g.x, p.z - g.z) <= g.r;
 /** Does `p` stand on one of them? `live`: only the grounds of these groups count (absent: all). */
-export const onGround = (list: readonly Ground[], p: { x: number; y: number; z: number }, live?: ReadonlySet<number>): boolean =>
-  list.some((g) => (!live || live.has(g.groupId)) && Math.abs(p.y - g.y) <= ARCHER_AI.otherGround.dy && Math.hypot(p.x - g.x, p.z - g.z) <= g.r);
+export const onGround = (list: readonly Ground[], p: { x: number; y: number; z: number }, live?: ReadonlySet<number>): boolean => list.some((g) => covers(g, p, live));
+/** What the rule within 30 m asks of the level, for one archer. */
+export interface HerGrounds {
+  readonly own: readonly Ground[];
+  readonly box: readonly Box3[];
+  readonly others: readonly Ground[];
+}
+export const herGrounds = (L: Level, her: Pick<EnemySpawn, 'id' | 'groupId' | 'guardBox'>): HerGrounds => ({
+  own: ownGrounds(L, her.groupId),
+  box: her.guardBox ? [her.guardBox] : [],
+  others: otherGrounds(L, her.groupId, her.id),
+});
+/** Does `p` stand on her own group's ground, or in her box? */
+export const onHerGround = (G: HerGrounds, p: { x: number; y: number; z: number }): boolean => inBoxes(G.box, p.x, p.z) || onGround(G.own, p);
+/** THE RULE WITHIN 30 m, but for "unless he has hit her": does she begin no draw at one who stands at `p`? `live`: as in onGround. */
+export const holdsFire = (G: HerGrounds, p: { x: number; y: number; z: number }, live?: ReadonlySet<number>): boolean =>
+  G.others.some((g) => covers(g, p, live) && (!g.leash || inBoxes([g.leash], p.x, p.z))) && !onHerGround(G, p);
 /** The groups with a living member now (by its health: a phantom that has vanished for its leap is not alive() and yet lives). */
 /** Groups with every spawned member dead (at least one in ctx.actors, none with hp() > 0).
  *  Unspawned groups (synthetic tests that list a group in level.spawns without spawning actors) stay closed. */
@@ -348,7 +383,11 @@ export const ARCHER_AI = {
   outpostAlertRange: 60,
   outpostCallDelay: 1.0,
   otherGround: { beyond: 30, r: 10, dy: 16, fight: 15, linger: 3 }, // (`linger`: s a fight lasts after its last moment within `fight` m; `dy` as the ambush grounds': a wall's top over their lane is theirs too; `fight`: and wherever a living member of another group, alert to him, is this near him)
-  // (see onGround: farther than `beyond` m, bow to chest, no draw at a player on another group's ground who has not hit her)
+  // (`beyond`: m, bow to chest: farther off, another group's FIGHT closes him to her too, wherever he stands, and no exemption holds (closedFight).
+  //  Its GROUND closes him at any distance: holdsFire)
+  /** HARRIED IN HER BOX (turnsAtBay): `after` s with him close behind her and no shot of hers, and she turns round and shoots; `turn`: s she stands
+   *  for it at most, if nothing comes of it. */
+  harried: { after: 3, turn: 1 },
   noDraw: { shrineR: 15, shrineDy: 6, ambushMargin: 13, answerFor: 3 }, // (ambushMargin sized on leg 3's terrace: at 10 m K2's archer 2101 still hit a player fighting K3 13.1–14.0 m from its trigger (33 pips in 20 fights); at 13 m and above, nothing (0 arrows in 20); 13 m covers K3's whole fight square (± 6 m round its 3 m trigger) and stops 5 m short of K2's ground)
   battleSilent: 6, // m (3D, feet to feet): a member of a battle begins no draw at a player this near
   bowHeight: 1.35, // m above the feet: where the arrow leaves
@@ -586,7 +625,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Tests only: false = a star from a thrower she has no line to is as any other (as before the rule). */
   starsNeedLine = true;
   private evasion: Evasion | null = null;
-  /** EnemySpawn.guardBox, read only as a member of a battle (closedFor, offGround). */
+  /** EnemySpawn.guardBox: her own ground, in a battle and out of one (closedFor, offGround, turnsAtBay). */
   private readonly guardBox: Box3 | null;
   /** She stands by in her battle (shared/battle.ts standsBy), read once a step. */
   private keeps = false;
@@ -765,12 +804,16 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    *  credit (hits by the player within answerFor s, each good for one draw at him in a zone) */
   private zones: { shrines: Level; ambush: { x: number; y: number; z: number; r: number }[]; hunts: HuntGround[] } | null = null;
   private answerHits: number[] = [];
-  /** Every other group's ground (built once), and whether he has hit her with something thrown since she last lost him. */
+  /** s he has been close behind her since her last shot, and since when she has stood at bay for one (turnsAtBay). */
+  private harriedT = 0;
+  private atBayAt: number | null = null;
+  /** Every other group's ground, for the rule beyond 30 m and for the one within it (each built once), and whether he has hit her since she last lost him. */
   private grounds: readonly Ground[] | null = null;
+  private nearGrounds: HerGrounds | null = null;
   private thrownAt = false;
   /** Does her fort keep the bow from before the 40 m one (Fort.shortBows)? (null: not asked yet) */
   private short: boolean | null = null;
-  /** Draws refused because he stood on another group's ground beyond 30 m (a refusal that goes on counts once), for the tests. */
+  /** Draws refused because he stood on another group's ground (a refusal that goes on counts once), for the tests. */
   otherGroundRefused = 0;
   private otherGroundAt = -Infinity;
   /** The other group last within `otherGround.fight` m of him, and when. */
@@ -1275,6 +1318,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
   private becomeSearching(ctx: SimContext): void {
     this.thrownAt = false;
+    this.harriedT = 0;
     this.distractUntil = -Infinity;
     this.abortShot('lost');
     this.fleeing = false;
@@ -1292,6 +1336,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
   private becomeUnaware(ctx: SimContext): void {
     this.thrownAt = false;
+    this.harriedT = 0;
     this.releaseSquad();
     this.meter = 0;
     this.stim = null;
@@ -1342,7 +1387,11 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const silent = hit.kind === 'assassination';
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     // NO-DRAW ZONES: a hit by the player that damaged it earns one answer (a draw at him even in a zone) for answerFor s
-    if (r.damage > 0 && ctx.player && hit.attackerId === ctx.player.id) this.answerHits.push(ctx.time);
+    // (and, by blade or star, leave to draw at him on another group's ground, until she loses him: closedFight. A no-draw zone keeps its own count)
+    if (r.damage > 0 && ctx.player && hit.attackerId === ctx.player.id) {
+      this.answerHits.push(ctx.time);
+      this.thrownAt = true;
+    }
     this.abortShot('hit'); // any hit breaks a draw / a jab
     if (r.killed) {
       this.die(ctx, silent);
@@ -1392,7 +1441,6 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.flourish = 0;
     this.standT = 0;
     this.sitting = false;
-    if (r.damage > 0 && ctx.player && ctx.player.id === hit.attackerId && (hit as MechanicsHitInfo).thrownFrom && !this.shortBow(ctx)) this.thrownAt = true; // (he may be answered at any range now, until she loses him)
     this.learnFromHit(ctx, hit);
     return { applied: true, damage: r.damage, killed: false, staggered: this.react === 'stagger' || this.react === 'down' || this.react === 'launched' };
   }
@@ -1439,7 +1487,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       this.starMove = { from: star.from, fromYaw: star.fromYaw, near: star.near, by: ctx.time + STAR.react };
       return null;
     }
-    // (no hit: it earns her no answer in a no-draw zone and no leave beyond 30 m, answerHits / thrownAt; it only tells her where he threw from)
+    // (no hit: it earns her no answer in a no-draw zone and no leave on another group's ground, answerHits / thrownAt; it only tells her where he threw from)
     this.learnFromHit(ctx, star.hit);
     this.flourish = 0;
     this.standT = 0;
@@ -1601,13 +1649,15 @@ export class ArcherActor implements EnemyActor, PressureArcher {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
-    if (!ctx.level.battles || this.retired || !this.bound(ctx)) return this.step(ctx);
+    const bound = !this.retired && this.bound(ctx);
+    if (this.retired || (!bound && !this.guardBox)) return this.step(ctx);
     const from = { ...this.pos };
     this.steer.closed ??= this.closedFor(ctx);
-    this.keeps = !this.dead && standsBy(ctx.physics, this);
+    this.keeps = bound && !this.dead && standsBy(ctx.physics, this);
     this.step(ctx);
     if (this.admission !== 'admitted') return;
     keepOnSide(ctx, this.steer.closed, from, this, R, H); // (the edge stops whatever moved her, as a wall does)
+    if (!bound) return; // (a box in the field: its border, and no more of a battle's rules)
     if (this.evasion || this.starMove) this.squad?.turn?.keep(this.id, ctx.time); // (a star costs her no place in the queue)
     this.settleTurn(ctx);
   }
@@ -1621,23 +1671,24 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private edge(ctx: SimContext, him: { id: number; pos: Vec3 } | null): boolean {
     return this.bound(ctx) && edgeBetween(ctx, this, him);
   }
-  /** Where no step of hers may lead: over a battle's edge, nor (a member) out of her own box. One outside may walk back in. */
+  /** Where no step of hers may lead: over a battle's edge that binds her, nor, in a battle or not, out of her own box. One outside may walk back in. */
   private closedFor(ctx: SimContext): ((from: Vec3, x: number, z: number) => boolean) | undefined {
-    const shut = closedGround(ctx.physics, this);
-    if (!shut || !this.guardBox || !battleOf(ctx.level, this.groupId)) return shut;
+    const shut = this.bound(ctx) ? closedGround(ctx.physics, this) : undefined;
+    if (!this.guardBox) return shut;
     const own = [this.guardBox];
-    return (from, x, z) => shut(from, x, z) || (!inBoxes(own, x, z) && inBoxes(own, from.x, from.z));
+    return (from, x, z) => !!shut?.(from, x, z) || (!inBoxes(own, x, z) && inBoxes(own, from.x, from.z));
   }
   /** Is she off her own ground (her box, else her battle's while it holds her)? Then that ground, else null. */
   private offGround(ctx: SimContext): readonly Box3[] | null {
-    if (!battleOf(ctx.level, this.groupId)) return null;
+    if (!this.guardBox && !battleOf(ctx.level, this.groupId)) return null;
     const own = this.guardBox ? [this.guardBox] : heldGround(ctx.physics, this);
     return own && !inBoxes(own, this.pos.x, this.pos.z) ? own : null;
   }
   /** Nothing of hers begins: she stands by, the edge lies between them (or the battle sleeps), or she is off her ground. */
   private silent(ctx: SimContext): boolean {
+    if (this.offGround(ctx) !== null) return true;
     if (!this.bound(ctx)) return false;
-    return standsBy(ctx.physics, this) || this.edge(ctx, ctx.player) || this.offGround(ctx) !== null || wrongSide(ctx.physics, this, this.pos.x, this.pos.z);
+    return standsBy(ctx.physics, this) || this.edge(ctx, ctx.player) || wrongSide(ctx.physics, this, this.pos.x, this.pos.z);
   }
   /** A member of a battle begins no draw at one this near. */
   private tooNear(ctx: SimContext): boolean {
@@ -1810,7 +1861,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     else if (this.evading(ctx)) {
       // a star: out of its line or under it, and nothing else meanwhile
     } else if (this.comeIn(ctx)) {
-      // off her battle's ground: back in, and nothing else meanwhile
+      // off her battle's ground, or out of her box: back in, and nothing else meanwhile
     } else if (this.keeps && this.aware !== 'unaware') {
       this.keepPost(ctx);
     } else if (this.standT > 0) {
@@ -1934,7 +1985,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
           this.know(p.pos, null, ctx.time);
           this.squad?.share(p.pos, ctx.time, 2);
         }
-        if (this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime && this.shot === 'none') this.becomeSearching(ctx);
+        if (this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime && this.shot === 'none' && !this.harried()) this.becomeSearching(ctx);
         break;
       case 'searching':
         if (s.seen) this.becomeAlert(ctx, 'sight', p.pos, p.vel);
@@ -2364,6 +2415,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
 
     // RETREAT / CORNERED
     if (mayFlee && (threat || (this.fleeing && d < ARCHER.retreatWithin + ARCHER_AI.fleeHysteresis))) {
+      if (this.turnsAtBay(ctx, P)) return;
       if (!this.fleeing || this.nextPlan <= 0 || (this.retreatTo && distXZ(this.pos, this.retreatTo) < ARCHER_AI.arrive)) {
         const plan = this.planRetreat(ctx, P);
         this.retreatTo = plan.to;
@@ -2495,6 +2547,53 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.wantYaw = facing;
   }
 
+  /** Is he close behind her in her box, her turn to shoot still to come? Then she does not give him up for lost because her back is to him: that takes
+   *  3.1 s, no longer than the 3 s and her cooldown. Not for ever: whom she cannot shoot at by then she may lose like anybody. */
+  private harried(): boolean {
+    return this.fleeing && this.harriedT > 0 && this.harriedT <= ARCHER_AI.harried.after + 2 * ARCHER_AI.harried.turn;
+  }
+  /**
+   * HARRIED IN HER BOX: she may not run on out of it, so who keeps close behind her would drive her round it for good and never see a shot. With
+   * ARCHER_AI.harried.after s of that since her last one she stops, turns to him and draws, with the full warning, however near he is. Only when
+   * nothing but her facing stands in the way (else she runs on, and turns as soon as it does not); and if no draw comes of it in `turn` s
+   * (another archer has the turn, he is out of her sight), she runs on and the count begins again. (In a battle no member draws at one so near,
+   * tooNear: there it does not run.)
+   */
+  private turnsAtBay(ctx: SimContext, P: Vec3): boolean {
+    const him = ctx.player;
+    if (!this.guardBox || !him || battleOf(ctx.level, this.groupId)) return false;
+    const A = ARCHER_AI.harried;
+    this.harriedT += ctx.dt;
+    const facing = yawToward(this.pos, P);
+    const bow = this.bowAt(this.pos, facing);
+    const chest = this.chestAt(P);
+    const range = dist3(bow, chest);
+    const ready =
+      this.harriedT >= A.after - 1e-9 && this.shot === 'none' && !this.landing && this.cooldown <= 0 && this.grounded && !this.silent(ctx) && range <= this.reachNow(ctx) &&
+      !['hurt', 'stagger'].includes(him.view().anim) && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && this.zoneAllows(ctx, false) && !this.closedFight(ctx, range) &&
+      ctx.physics.lineOfSight(bow, chest) && !pathNearBoxes([bow, chest], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear);
+    if (!ready) {
+      this.atBayAt = null;
+      return false;
+    }
+    this.atBayAt ??= ctx.time;
+    if (ctx.time - this.atBayAt > A.turn) {
+      this.atBayAt = null;
+      this.harriedT = 0;
+      return false;
+    }
+    this.fleeing = true;
+    this.retreatTo = null;
+    this.nextPlan = 0;
+    this.role = 'cornered';
+    this.wantYaw = facing;
+    if (this.seen) {
+      stampEligible(this.elig, ctx.time, ctx.dt, him.id, range);
+      this.tryDraw(ctx, P, bow);
+    }
+    return true;
+  }
+
   /**
    * An arrow's REACHABLE contact interval: the earliest a non-dodging player can meet it — sprinting straight at it
    * (release + distance ÷ (arrow speed + MOVE.sprintSpeed)) — to the latest — standing at the aim point (centre arrival
@@ -2596,7 +2695,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
   /** SHORT BOWS (Fort.shortBows: the Bandit King's, until it has screens): with the 40 m bow its three posts shot across the court at whoever
    *  took another's post, and the ordinary player died in 17 of 20 fights instead of 10. Its archers are what they were before that bow, in
-   *  everything: reach, sight, the choice of their place, no turn toward a throw, and none of the rules that came with it (closedFight). */
+   *  everything: reach, sight, the choice of their place, no turn toward a throw. (Another group's ground within 30 m is closed to them as to any: closedFight.) */
   private shortBow(ctx: SimContext): boolean {
     return (this.short ??= this.fortId !== undefined && ctx.level.forts.some((f) => f.id === this.fortId && f.shortBows === true));
   }
@@ -2608,14 +2707,35 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     return this.longBow() ? { ...ARROW, life: ARCHER.longBow.arrowLife } : ARROW;
   }
 
-  /** Farther off than she ever shot before the 40 m bow, and he is in another group's fight, or on the ground of one that still lives, without having hit her.
+  /** He stands on the ground of another group that still lives, without having hit her: at any distance (within 30 m: holdsFire). And farther off than she
+   *  ever shot before the 40 m bow, he is in another group's fight, wherever it has gone.
    *  A FORT's OWN ARCHERS IN THEIR BOSS's FIGHT (the lead's word: 113, 114 and 115 in the Bandit King's) keep the 30 m they had when it was
    *  accepted: for as long as that fight runs, however far he is from the player and whoever has thrown at them. */
   private closedFight(ctx: SimContext, range: number): boolean {
-    if (range <= ARCHER_AI.otherGround.beyond || !ctx.player || this.shortBow(ctx)) return false;
+    if (!ctx.player) return false;
     if (this.farFight(ctx, range)) return true;
-    const grounds = (this.grounds ??= otherGrounds(ctx.level, this.groupId));
-    return !this.thrownAt && onGround(grounds, ctx.player.pos) && onGround(grounds, ctx.player.pos, groupsAlive(ctx, grounds)); // (who lives is asked only when it matters)
+    if (this.thrownAt) return false;
+    const p = ctx.player.pos;
+    // (who lives is asked only when it matters)
+    if (range > ARCHER_AI.otherGround.beyond && !this.shortBow(ctx)) {
+      const grounds = (this.grounds ??= otherGrounds(ctx.level, this.groupId));
+      return onGround(grounds, p) && onGround(grounds, p, groupsAlive(ctx, grounds));
+    }
+    const near = (this.nearGrounds ??= herGrounds(ctx.level, { id: this.id, groupId: this.groupId, guardBox: this.guardBox ?? undefined }));
+    if (holdsFire(near, p) && holdsFire(near, p, groupsAlive(ctx, near.others))) return true;
+    // (Lead 91e4b4dd: the fight moves with whoever chases him — a living, alert member of another non-exempt group within 15 m silences her too, unless he stands on her own/exempt ground)
+    if (!onGround(near.own, p) && this.othersFightNear(ctx, ctx.player)) return true;
+    return false;
+  }
+  /** Living, alert member of another non-exempt group within 15 m of the player (no extra grace time). */
+  private othersFightNear(ctx: SimContext, p: Actor): boolean {
+    const O = ARCHER_AI.otherGround;
+    for (const a of ctx.actors) {
+      if (!isEnemyActor(a) || a.groupId === this.groupId || a.hp() <= 0 || a.awareness() !== 'alert') continue;
+      if (OTHER_GROUND_EXEMPT.has(`${this.id}→${a.groupId}`)) continue;
+      if (dist3(a.pos, p.pos) <= O.fight) return true;
+    }
+    return false;
   }
   /** …and somebody of that group is really at him, or her own boss's fight is running: this alone calls off a draw already under way. */
   private farFight(ctx: SimContext, range: number): boolean {
@@ -2708,6 +2828,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     book.reserve(this.id, win.from, win.to);
     this.land('draw', win.from, win.to);
     this.shot = 'draw';
+    this.harriedT = 0;
+    this.atBayAt = null;
     this.drawAt = ctx.time;
     this.drawDur = drawDur;
     this.late = 0;
