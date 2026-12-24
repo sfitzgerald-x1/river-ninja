@@ -12,6 +12,8 @@
 //   A PLAYER ABOVE HIM he goes to by his men's ways and with their maps (bandit.ts takeWayUp), guard down, up banks, stairs and along a raised walk.
 //   A PLAYER ON A PERCH, where those maps know no way or his legs have given it up: his guard stays up toward him for as long as it lasts, his men line up behind him or
 //                      behind something solid a few steps away, and nothing begins until the player has landed.
+//   A PLAYER WHO HANGS from an edge (bandit.ts hangsNow) is on no perch: he strikes him with each swing that would touch him. Where
+//                      only his men's blows reach, he steps aside; above everybody's reach he goes to the ground below him or up to the edge by a way, else his guard.
 //   THE PLAYER IN BERSERK (shared/berserkRespect.ts): he begins nothing and gives ground, guard down; once it has cost him more
 //                      than half his health he leaps away and keeps his distance until it ends. With no way left: his guard.
 //
@@ -35,7 +37,7 @@ import { heldGround } from '../shared/battle';
 import { BERSERK_RESPECT, BerserkRespect, inBerserk } from '../shared/berserkRespect';
 import { Health, isThrownHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import type { EnemyDeps } from '../shared/enemy';
-import { facingWedge, type Wedge } from '../shared/hitbox';
+import { boxInWedge, clearPath, facingWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity } from '../shared/kinematics';
 import { yawToward } from '../shared/targeting';
 import { onStarGuard, SWORD, underStarRule, type StarEvasion, type StarThrow } from '../shared/starGuard';
@@ -43,7 +45,7 @@ import { BANDIT, BANDIT_KING, MOVE, NINJA, STAR } from '../shared/tuning';
 import { newWayAsker, wayOnFoot, type WayPlanner } from '../shared/wayOnFoot';
 import { GRID, GroundPlanner, isPartial, PENDING } from './groundPath';
 import { BANDIT_AI, BanditActor, LEADER_OF_SQUAD, R, type SquadLeader } from './bandit';
-import { hazardFor, KING_OF_SQUAD, supportedAt, waterAtNear } from './common';
+import { hazardFor, KING_OF_SQUAD, standable, supportedAt, waterAtNear } from './common';
 import { wadeSpeed } from './water';
 
 export const LIEUTENANT = {
@@ -115,6 +117,15 @@ export const LIEUTENANT = {
     wayOver: 1, // …and so long once that way is over
     wayEnds: 2, // …or that way has been over so often by its height alone, he no nearer to him
     hop: 1.5, // s up there without standing (a jump is no perch, a wall he hangs on is)
+  },
+  /** A PLAYER WHO HANGS from an edge. */
+  hang: {
+    margin: 0.1, // m: a blow counts as reaching him only if it still would with him this much higher
+    hair: 0.001, // m of that for rounding: his feet at 1.6 m and the blow's 1.7 m are such a pair
+    aside: 3, // s he stays out of the way once his own blow has turned out not to reach
+    rings: [1, 1.4, 0.6], // m round him, where the floor he hangs from is looked for…
+    floorLow: 1.2, // m over his feet, at least…
+    floorHigh: 2.3, // …and at most (his hands are about 1.8 up)
   },
   /** THE PLAYER IN BERSERK. How fast he gives ground, how far he keeps and how long he may be out of the picture are everybody's: BERSERK_RESPECT. */
   berserk: {
@@ -267,6 +278,10 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   /** IN A BATTLE (Level.battles) he may have to wait for his turn: is the reaping swing next (drawn once, null: not yet), and is he due? */
   private choice: boolean | null = null;
   private asking = false;
+  /** A PLAYER WHO HANGS: until then he stays aside. */
+  private asideUntil = -Infinity;
+  /** Above everybody's reach: where he hung when it was looked at, the floor he hangs from (null: none, or no way there), and s spent up there in vain. */
+  private hangsFrom: { at: Vec3; top: Vec3 | null; t: number } | null = null;
   /** Bench counters. */
   readonly stats = { guards: 0, breaks: 0, bounces: 0, reaps: 0, swings: 0, sieges: 0 };
 
@@ -457,6 +472,15 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       if (this.siege && ctx.time - this.siegeSeen > LIEUTENANT.perch.lost) this.siege = null;
       return;
     }
+    if (this.hangsLow(ctx, t)) {
+      // (he hangs: no perch, and no place is marked for one)
+      if (this.siege) {
+        this.siege = null;
+        this.lower(ctx);
+      }
+      this.upT = this.aloftT = 0;
+      return;
+    }
     const dy = t.at.y - this.pos.y;
     // A STEP UP, too high for his swing and not yet a perch: the same, once he has stood below him in vain for a moment (a block
     // of that height he jumps onto; a steep bank he does not)
@@ -520,6 +544,112 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     this.siegeSeen = ctx.time;
     this.stats.sieges++;
   }
+
+  // ---------------------------------------------------------------- a player who hangs from an edge
+  /** He hangs, about where this one takes him to be, no higher than a bandit's blow reaches. (Never in a Bandit King's squad.) */
+  private hangsLow(ctx: SimContext, t: { actor: Actor; at: Vec3 }): boolean {
+    return this.hung && this.walksWays() && distXZ(t.actor.pos, t.at) <= BANDIT_AI.holdMoved && t.at.y - this.pos.y <= BANDIT_AI.overhead + BANDIT_AI.dangleSlack;
+  }
+  /** Would this very swing, begun with his feet at `from`, touch him as he hangs, and `margin` higher too, with nothing solid between? */
+  private touchesHung(ctx: SimContext, t: { actor: Actor; at: Vec3 }, reap: boolean, from: Readonly<Vec3> = this.pos): boolean {
+    if (!this.hung || !this.grounded || !(this.seen || this.heard)) return false;
+    const c = this.cutOf(reap);
+    const dy = from.y - this.pos.y;
+    const w: Wedge = {
+      ...c,
+      center: { x: c.center.x + from.x - this.pos.x, y: c.center.y + dy, z: c.center.z + from.z - this.pos.z },
+      dir: forwardFromYaw(yawToward(from, t.at)),
+      yMin: c.yMin! + dy,
+      yMax: c.yMax! + dy,
+    };
+    const b = t.actor.bounds();
+    const up = LIEUTENANT.hang.margin - LIEUTENANT.hang.hair;
+    const higher = { min: { ...b.min, y: b.min.y + up }, max: { ...b.max, y: b.max.y + up } };
+    return boxInWedge(b, w) && boxInWedge(higher, w) && clearPath(ctx, w.center, b) && clearPath(ctx, w.center, higher);
+  }
+  /** (the bandits' question, for his own blow: where it reaches, he needs no way) */
+  protected override reachesHung(ctx: SimContext, t: { actor: Actor; at: Vec3 }): boolean {
+    return this.walksWays() ? this.touchesHung(ctx, t, false) : super.reachesHung(ctx, t);
+  }
+  /** What he does near one who hangs. 'strike': his ordinary swing reaches from here, or from where he halts to fight; 'aside': only his men's does;
+   *  null: neither, or he does not hang, and all is as with any other player. */
+  private meetsHung(ctx: SimContext, t: { actor: Actor; at: Vec3 }, d: number): 'strike' | 'aside' | null {
+    if (!this.hung || !this.grounded || !this.walksWays() || d > LIEUTENANT.stepBack + 1) return null;
+    if (this.touchesHung(ctx, t, false)) return 'strike';
+    if (d > BANDIT_AI.engageDistance) {
+      const k = BANDIT_AI.engageDistance / d;
+      const x = t.at.x + (this.pos.x - t.at.x) * k;
+      const z = t.at.z + (this.pos.z - t.at.z) * k;
+      const q = { x, y: groundTopY(ctx.physics, x, z, this.pos.y + MOVE.stepHeight + 0.05), z };
+      // (a wall between him and that place: he has to go round it first)
+      if (ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 1, z: this.pos.z }, { x, y: q.y + 1, z }) && this.touchesHung(ctx, t, false, q)) return 'strike';
+    }
+    if (t.at.y - this.pos.y <= BANDIT_AI.swingDy || !this.hangsLow(ctx, t) || this.wayTo(t.at) === 'way' || !this.menAlive()) return null;
+    // (too high for him; or he stands right there, and something is between them)
+    const high = t.at.y + LIEUTENANT.hang.margin - LIEUTENANT.hang.hair > this.cutOf(false).yMax!;
+    if (high || ((this.seen || this.heard) && d <= BANDIT_AI.engageDistance + 0.3)) this.asideUntil = ctx.time + LIEUTENANT.hang.aside;
+    return ctx.time < this.asideUntil ? 'aside' : null;
+  }
+  /** Out of his men's way: back and to the side they are not on, guard down. */
+  private stepsAside(ctx: SimContext, at: Readonly<Vec3>, d: number): void {
+    this.lower(ctx);
+    this.releaseMelee();
+    this.outT = 0;
+    this.runUntil = -Infinity;
+    if (d < LIEUTENANT.stepBack) {
+      const l = Math.max(d, 1e-3);
+      const bx = (this.pos.x - at.x) / l;
+      const bz = (this.pos.z - at.z) / l;
+      let men = 0;
+      for (const m of this.squad!.members.values()) if ((m as unknown) !== this && m instanceof BanditActor && m.alive()) men += (m.pos.x - this.pos.x) * bz - (m.pos.z - this.pos.z) * bx;
+      const s = men > 0 ? -1 : 1;
+      this.moveTo(ctx, { x: this.pos.x + (bx + bz * s) * 1.5, y: this.pos.y, z: this.pos.z + (bz - bx * s) * 1.5 }, BANDIT.walkSpeed, 0.2);
+    }
+    this.wantYaw = yawToward(this.pos, at);
+  }
+  /** ABOVE EVERYBODY'S REACH: first the ground below him, as for the bandits; once he stands there, or no way leads there, the floor he hangs from, if there
+   *  is a way to it. He keeps to that until the player has left the place, or he would turn round half-way up the stair. */
+  protected override underHang(ctx: SimContext, t: { actor: Actor; at: Vec3 } | null): Vec3 | null {
+    if (!this.hung) this.hangsFrom = null;
+    const under = super.underHang(ctx, t);
+    if (!under || !this.walksWays()) return under;
+    const p = ctx.player!.pos;
+    if (this.hangsFrom && dist3(this.hangsFrom.at, p) > LIEUTENANT.perch.stepLose) this.hangsFrom = null;
+    if (!this.hangsFrom) {
+      if (p.y - under.y <= BANDIT_AI.overhead + BANDIT_AI.dangleSlack) return under;
+      if (Math.abs(under.y - this.pos.y) > BANDIT_AI.swingDy && this.wayTo(under) !== 'none') return under;
+      this.hangsFrom = { at: { ...p }, top: this.floorOver(ctx, p), t: 0 };
+    }
+    const h = this.hangsFrom;
+    // (up there, right over him, and his blow does not reach down to him: then it is no place for him either)
+    if (h.top && t && this.grounded && Math.abs(this.pos.y - h.top.y) <= MOVE.stepHeight && distXZ(this.pos, p) <= BANDIT_AI.engageDistance + 0.3 && !this.reachesHung(ctx, t)) {
+      h.t += ctx.dt;
+      if (h.t >= LIEUTENANT.perch.stepWait) h.top = null;
+    }
+    return h.top ?? under;
+  }
+  /** The floor he hangs from: a place to stand about as high as his hands, first in the direction he faces. */
+  private floorOver(ctx: SimContext, p: Readonly<Vec3>): Vec3 | null {
+    const H = LIEUTENANT.hang;
+    const yaw = ctx.player!.view().yaw;
+    for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6])
+      for (const r of H.rings) {
+        const x = p.x + Math.sin(yaw + (k * Math.PI) / 6) * r;
+        const z = p.z + Math.cos(yaw + (k * Math.PI) / 6) * r;
+        const y = ctx.physics.groundHeight(x, z, p.y + H.floorHigh).y;
+        if (y < p.y + H.floorLow) continue;
+        const q = standable(ctx.physics, x, z, y, R, this.stand);
+        // (standable looks a little higher than it is asked: that would be another floor)
+        if (q && Math.abs(q.y - y) < 0.01 && !this.barred(x, z)) return q;
+      }
+    return null;
+  }
+  protected override refuseWay(at: Readonly<Vec3>, gen: number, from: Vec3 | null, high: boolean): void {
+    super.refuseWay(at, gen, from, high);
+    const h = this.hangsFrom;
+    if (h?.top && dist3(at, h.top) < 0.1) h.top = null;
+  }
+
   /** Has a way brought him close below the player and no farther? Only on open ground: on a stair his men may be before him. */
   private fallsShort(ctx: SimContext, at: Readonly<Vec3>, off: number, dy: number): boolean {
     const S = LIEUTENANT.perch;
@@ -775,7 +905,8 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     this.reaping = this.broken = this.opened = this.guardUp = false;
     this.swings = LIEUTENANT.opensWithReap ? 2 : 0;
     this.guardT = this.guardLen = 0;
-    this.guardAgain = this.yieldUntil = this.runUntil = -Infinity;
+    this.guardAgain = this.yieldUntil = this.runUntil = this.asideUntil = -Infinity;
+    this.hangsFrom = null;
     this.outT = 0;
     this.bounced = [];
     this.answer = 0;
@@ -800,8 +931,9 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   protected override combat(ctx: SimContext): void {
     const G = LIEUTENANT.guard;
     const t = this.target(ctx);
-    const level = !!t && this.grounded && Math.abs(t.at.y - this.pos.y) <= 1;
     const d = t ? distXZ(this.pos, t.at) : Infinity;
+    const hung = t && this.meetsHung(ctx, t, d);
+    const level = !!t && this.grounded && (Math.abs(t.at.y - this.pos.y) <= 1 || hung === 'strike');
     if (!this.opened) {
       this.opened = true;
       if (LIEUTENANT.menFirst > 0 && !this.squad!.turn) this.yieldUntil = Math.max(this.yieldUntil, ctx.time + LIEUTENANT.menFirst);
@@ -847,6 +979,10 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       this.runUntil = -Infinity;
       return;
     }
+    if (t && hung === 'aside') {
+      this.stepsAside(ctx, t.at, d);
+      return;
+    }
     // HIS ANSWER to a broken guard: the next attack, before any new guard
     if (this.answer > 0 && t && level && !this.guardUp) {
       this.wantYaw = yawToward(this.pos, t.at);
@@ -884,6 +1020,8 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       this.lower(ctx);
       return;
     }
+    // (over a swing's height he hangs: nothing comes from him down there, and he does not "stay on" anybody)
+    const over = !!t && hung === 'strike' && t.at.y - this.pos.y > BANDIT_AI.swingDy;
     const theirs = !this.guardUp && ctx.time < this.yieldUntil && this.menAlive();
     // ON A WAY to him his guard is down, near him too, until it has served: a rail may stand between them, or a flight. (With no way round it he fights over it)
     const known = t && this.wayTo(t.at);
@@ -899,7 +1037,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     }
     const face = yawToward(this.pos, t.at);
     // THEIR TURN: he falls back and leaves his men the player; one who stays on him meets the guard
-    if (theirs && d > LIEUTENANT.crowd) {
+    if (theirs && (over || d > LIEUTENANT.crowd)) {
       this.releaseMelee();
       if (d < LIEUTENANT.stepBack) {
         const l = Math.max(d, 1e-3);
@@ -1231,11 +1369,13 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (this.evading()) return false; // (a star glances off him just now)
     this.rearmAt = -Infinity;
     // (no attack started that he knows cannot arrive: nothing solid between them, for either swing)
-    if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 1, z: this.pos.z }, { x: at.x, y: at.y + 1, z: at.z })) return false;
+    // (at one who hangs each swing is asked for itself, below)
+    const hangs = this.hung && this.walksWays();
+    if (!hangs && !ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 1, z: this.pos.z }, { x: at.x, y: at.y + 1, z: at.z })) return false;
     const next = () => this.swings >= 2 || d > BANDIT_AI.swingStart || this.rng.chance(LIEUTENANT.reapChance);
     // (in a battle it is settled once and kept until he has begun: refused the turn, he would draw again on every step)
     const due = this.swings > 0 && (this.squad!.turn ? (this.choice ??= next()) : next());
-    const reap = due && (!riposte || LIEUTENANT.drawnAny);
+    const reap = due && (!riposte || LIEUTENANT.drawnAny) && (!hangs || this.touchesHung(ctx, { actor: foe, at }, true, this.reapFrom(at, d)));
     if (reap) {
       if (!this.canReach(ctx, foe, at, d) || !this.openStrike(ctx, at, LIEUTENANT.reap.telegraph, 'sweep')) return false;
       this.forgetChoice();
@@ -1245,6 +1385,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       return true;
     }
     if (d > BANDIT_AI.swingStart || Math.abs(angleDiff(this.yaw, yawToward(this.pos, at))) > (BANDIT_AI.swingConeDeg * Math.PI) / 180) return false;
+    if (hangs && !this.touchesHung(ctx, { actor: foe, at }, false)) return false;
     if (!this.openStrike(ctx, at, BANDIT.swing.telegraph, 'slash')) return false;
     this.forgetChoice();
     this.reaping = false;
@@ -1257,9 +1398,14 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     const L = LIEUTENANT.reap;
     const b = foe.bounds();
     if (d > L.step + L.radius + (b.max.x - b.min.x) / 2 - 0.3) return false;
-    const s = Math.min(L.step, Math.max(0, d - BANDIT_AI.shuffleStop));
+    const q = this.reapFrom(at, d);
+    return distXZ(q, this.pos) < 1e-3 || this.supported(ctx, this.pos, q.x, q.z);
+  }
+  /** Where the reaping swing's step takes him. */
+  private reapFrom(at: Readonly<Vec3>, d: number): Vec3 {
+    const s = Math.min(LIEUTENANT.reap.step, Math.max(0, d - BANDIT_AI.shuffleStop));
     const l = Math.max(d, 1e-3);
-    return s < 1e-3 || this.supported(ctx, this.pos, this.pos.x + ((at.x - this.pos.x) / l) * s, this.pos.z + ((at.z - this.pos.z) / l) * s);
+    return { x: this.pos.x + ((at.x - this.pos.x) / l) * s, y: this.pos.y, z: this.pos.z + ((at.z - this.pos.z) / l) * s };
   }
   /** (bandit.ts would swing on its own as he walks in: his attacks only ever come out of the guard) */
   protected override startSwing(): boolean {
@@ -1322,7 +1468,11 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     return this.reaping ? 0 : super.cutTilt();
   }
   override wedge(): Wedge {
-    if (!this.reaping) return { ...super.wedge(), radius: LIEUTENANT.swingRadius };
+    return this.cutOf(this.reaping);
+  }
+  /** The wedge of the one swing or the other, from where he stands and as he faces now. */
+  private cutOf(reap: boolean): Wedge {
+    if (!reap) return { ...super.wedge(), radius: LIEUTENANT.swingRadius };
     const L = LIEUTENANT.reap;
     const c = { x: this.pos.x, y: this.pos.y + 1, z: this.pos.z };
     return { ...facingWedge(c, this.action === 'active' ? this.attackYaw : this.yaw, L.radius, L.arcDeg, 0), yMin: this.pos.y + L.low, yMax: this.pos.y + L.high };
