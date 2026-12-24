@@ -87,18 +87,87 @@ export function reduceCrown(g:T.BufferGeometry,leaf:boolean,
     const point=new T.Vector3();
     for(let i=0;i<target.count;i++) g.boundingSphere!.expandByPoint(point.fromBufferAttribute(target,i));
   }
-  const reduced=new T.BufferGeometry(),indices:number[]=[];
+  const reduced=new T.BufferGeometry();
   for(const name in g.attributes) reduced.setAttribute(name,g.attributes[name]);
+  return reduced.setIndex(liveTriangles(index,target));
+}
+
+function liveTriangles(index:T.BufferAttribute,target:T.BufferAttribute) {
+  const indices:number[]=[];
   const same=(a:number,b:number)=>target.getX(a)===target.getX(b) && target.getY(a)===target.getY(b) && target.getZ(a)===target.getZ(b);
   for(let i=0;i<index.count;i+=3) {
     const a=index.getX(i),b=index.getX(i+1),c=index.getX(i+2);
     if(!same(a,b)&&!same(b,c)&&!same(c,a)) indices.push(a,b,c);
   }
-  return reduced.setIndex(indices);
+  return indices;
+}
+
+// Keep the silhouette in the 26 axial and diagonal directions, then favour
+// stamps with the most projected area from the trail. No card is enlarged,
+// turned or moved to fill a gap; the small interior dabs shrink in place.
+function thinLeaves(index:T.BufferAttribute,target:T.BufferAttribute) {
+  const cards:{start:number; area:number}[]=[];
+  const a=new T.Vector3(),u=new T.Vector3(),v=new T.Vector3();
+  for(let i=0;i<index.count;i+=6) {
+    a.fromBufferAttribute(target,index.getX(i));
+    u.fromBufferAttribute(target,index.getX(i+1)).sub(a);
+    v.fromBufferAttribute(target,index.getX(i+2)).sub(a);
+    u.cross(v);
+    cards.push({start:i,area:Math.hypot(u.x,u.z)});
+  }
+  for(let x=-1;x<=1;x++) for(let y=-1;y<=1;y++) for(let z=-1;z<=1;z++) {
+    if(!x&&!y&&!z) continue;
+    const axis=v.set(x,y,z);
+    let best=0,high=-Infinity;
+    for(let i=0;i<index.count;i++) {
+      const d=a.fromBufferAttribute(target,index.getX(i)).dot(axis);
+      if(d>high) { high=d;best=i; }
+    }
+    cards[Math.floor(best/6)].area=Infinity;
+  }
+  cards.sort((a,b)=>b.area-a.area);
+  for(const {start} of cards.slice(72)) {
+    a.fromBufferAttribute(target,index.getX(start));
+    a.lerp(v.fromBufferAttribute(target,index.getX(start+5)),.5);
+    for(let j=start;j<start+6;j++) target.setXYZ(index.getX(j),a.x,a.y,a.z);
+  }
+}
+
+// Leave the whole spine and socket alone. The five limbs keep their
+// wrists, where the buds attach. Taper the last span into its spray.
+function thinWood(uv:T.BufferAttribute,target:T.BufferAttribute) {
+  for(let start=0;start<target.count;) {
+    let end=start+6;
+    while(end<target.count && uv.getY(end)!==0) end+=6;
+    if(start!==0) {
+      // Match twigs' three samples per knot. Fold the elbow into the
+      // root, and the whole tip ring to one of its existing vertices.
+      const last=((end-start)/6-1)/3;
+      for(let j=start;j<end;j+=6) {
+        const knot=Math.round((j-start)/6/3);
+        for(let k=0;k<6;k++) {
+          if(knot===1) target.copyAt(j+k,target,start+k);
+          else if(knot===last) target.copyAt(j+k,target,end-6);
+        }
+      }
+    }
+    start=end;
+  }
+}
+
+/** The stable placement and shadow envelope retains the original target.
+ * Both colour tiers approach the same lean pose before the index swap. */
+export function thinMaple(near:T.BufferGeometry,far:T.BufferGeometry,leaf:boolean) {
+  const target=far.getAttribute('crownTarget').clone() as T.BufferAttribute;
+  if(leaf) thinLeaves(far.index!,target);
+  else thinWood(near.attributes.uv as T.BufferAttribute,target);
+  near.setAttribute('crownTarget',target);
+  far.setAttribute('crownTarget',target);
+  far.setIndex(liveTriangles(near.index!,target));
 }
 
 /** Depth passes have no colour shader to morph the crown. Draw the very
- * same final 3-D pose directly, with the original cutout UVs and map. */
+ * same 3-D envelope directly, before any colour-only maple pruning. */
 export function crownShadow(reduced:T.BufferGeometry) {
   const shadow=new T.BufferGeometry();
   shadow.setAttribute('position',reduced.attributes.crownTarget);
