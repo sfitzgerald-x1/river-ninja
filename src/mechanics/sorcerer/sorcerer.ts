@@ -1514,7 +1514,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private cageFor(ctx: SimContext, P: Vec3): Cast | null {
     const C = SORCERER.cage;
     // (his older way of moving has none of what is new)
-    if (!C.on || !SORCERER.close || !this.seen || this.last.at(-1) === 'cage' || ctx.time < this.cageFell + C.again - SAME) return null;
+    if (this.deckY !== null || !C.on || !SORCERER.close || !this.seen || this.last.at(-1) === 'cage' || ctx.time < this.cageFell + C.again - SAME) return null;
     // (he runs NOW: one who has run up, stands and throws was taken for a runner, and the sorcerer was dead before the cage's first fan)
     if (Math.hypot(this.lastKnownVel.x, this.lastKnownVel.z) < C.moves) return null;
     if (distXZ(this.pos, P) < C.near || this.comesAt(P) || !(this.course(ctx.time) || this.patch(ctx.time))) return null;
@@ -1796,7 +1796,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
 
     // Continue an active gallery cruise leg if clear and still moving away from anchor
     if (ctx.time < this.deckCruiseUntil && this.heading && G.reach(ctx, this.pos, this.heading, 1.0) >= 1.0 - 1e-6) {
-      this.go(this.heading, SORCERER.fly * 0.75);
+      this.go(this.heading, SORCERER.fly * 0.85);
       return true;
     }
     const obscured = !this.seenByCamera(ctx, this.pos);
@@ -1959,7 +1959,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const d = distXZ(this.pos, P);
     if (ctx.time < this.dartUntil && this.heading && G.reach(ctx, this.pos, this.heading, 1) >= 1 - 1e-6) return this.go(this.heading, S.close ? CLOSE.leave.speed : S.dart.speed);
     if (this.dartUntil > -Infinity && ctx.time >= this.dartUntil) this.dartUntil = -Infinity;
-    if ((S.close ? this.wantsOut(ctx) : d < S.dart.within && this.act !== 'charge' && ctx.time >= this.dartAt) && this.dart(ctx, P, d)) return;
+    if (this.deckY === null && (S.close ? this.wantsOut(ctx) : d < S.dart.within && this.act !== 'charge' && ctx.time >= this.dartAt) && this.dart(ctx, P, d)) return;
     if (S.close) {
       this.dartUntil = -Infinity; // (a dash that met an edge is over: what follows is not flown at its speed)
       if (G.bank(ctx, this.pos.x, this.pos.z)) return this.takeWay(ctx, P, d, S.fly);
