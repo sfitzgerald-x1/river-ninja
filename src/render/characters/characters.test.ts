@@ -5243,6 +5243,33 @@ describe('3D character renderer', () => {
     }
     r.dispose();
   });
+  it('respawns a same-ID knight with a fresh skirt, stride and interrupted step', async () => {
+    const renderer = new InkCharacterRenderer(), events = new EventBus<GameEvents>();
+    renderer.init(new T.Scene());
+    renderer.attach(events);
+    await renderer.ready;
+    const post: CharacterView = { ...hero(), id: 41, kind: 'ninja', ninjaClass: 'heavy', height: 2.05, guard: 'deflect' };
+    const walking: CharacterView = { ...post, anim: 'walk', vel: { x: 0, y: 0, z: 3.6 }, pos: { ...post.pos } };
+    try {
+      for (let i = 0; i < 72; i++) {
+        walking.animTime = i * FIXED_DT;
+        walking.pos.z += walking.vel.z * FIXED_DT;
+        renderer.sync([walking], FIXED_DT, walking.animTime);
+      }
+      renderer.sync([{ ...walking, anim: 'stagger', animTime: 0, vel: post.vel }], FIXED_DT, 1.2);
+      const old = renderer['actors'].get(post.id)!.rig;
+      events.emit('playerRespawn', { pos: post.pos });
+      renderer.sync([post, { ...post, id: 42 }], FIXED_DT, 1.22);
+      const replacement = renderer['actors'].get(post.id)!.rig;
+      const fresh = renderer['actors'].get(42)!.rig;
+      expect(replacement === old).toBe(false);
+      for (const joint of ['hips', 'footL', 'footR', 'bow', 'arrow', 'topString', 'bottomString', 'sash'] as const)
+        expect(replacement.parts[joint].matrixWorld.equals(fresh.parts[joint].matrixWorld), joint).toBe(true);
+      expect(replacement.heavy!.stomp).toBe(fresh.heavy!.stomp);
+    } finally {
+      renderer.dispose();
+    }
+  });
   it('caches a front-only cuirass separately from the legacy heavy on reused IDs', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();
@@ -5340,6 +5367,122 @@ describe('3D character renderer', () => {
     }
     expect(Math.min(...lift)).toBeGreaterThan(0.14);
     expect(crossing).toBe(true);
+    r.dispose();
+  });
+  it.each(['start', 'brake', 'turn', 'slam', 'sweep', 'thrust', 'slash', 'stagger', 'dead'] as const)(
+    'keeps knight hips and boot heights continuous into %s', (event) => {
+      const r = new Rig(library, 'ninja', 'heavy');
+      const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'heavy', guard: 'deflect', height: 2.05 };
+      const at = (p: T.Object3D) => new T.Vector3().setFromMatrixPosition(p.matrixWorld).applyAxisAngle(T.Object3D.DEFAULT_UP, r.yaw);
+      const enter = event === 'start' ? 5 : event === 'stagger' || event === 'dead' ? 95 : 75;
+      let hip = new T.Vector3(), feet: T.Vector3[] = [], jump = 0, lift = 0;
+      for (let i = 0; i < enter + (event === 'start' ? 43 : event === 'turn' ? 36 : 24); i++) {
+        const k = i - enter, t = k * FIXED_DT;
+        v.anim = i < 5 ? 'idle' : 'walk';
+        v.animTime = i * FIXED_DT;
+        let speed = i < 5 ? 0 : 3.6;
+        if (k >= 0) {
+          if (event === 'start') speed *= Math.min(1, (k + 1) / 16);
+          else if (event === 'turn') v.yaw = Math.min(Math.PI, 6 * t);
+          else if (event === 'brake') { speed = 0; v.anim = 'idle'; }
+          else if (event === 'stagger' || event === 'dead') {
+            v.anim = event; v.animProgress = k / 28; v.animTime = t;
+            v.guard = 'heavy'; speed = -Math.max(0, 3 - k / 4);
+            if (event === 'dead') v.hp = 0;
+          } else {
+            v.anim = 'windup'; v.telegraph = event; v.guard = 'heavy'; v.animTime = t;
+            v.animProgress = t / (event === 'slam' ? 0.8 : event === 'sweep' ? 0.7 : 0.6);
+            speed = !k || event === 'thrust' ? 0 : event === 'slash' ? 1 / 0.6 : 1 / 0.65;
+          }
+        }
+        v.pos.z += (v.vel.z = speed) * FIXED_DT;
+        r.pose(v, FIXED_DT);
+        const next = at(r.parts.hips), pair = [at(r.parts.footL), at(r.parts.footR)];
+        if (k >= 0) {
+          jump = Math.max(jump, next.distanceTo(hip));
+          lift = Math.max(lift, ...pair.map((p, j) => Math.abs(p.y - feet[j].y)));
+        }
+        hip = next; feet = pair;
+      }
+      expect(jump).toBeLessThanOrEqual(0.04);
+      expect(lift).toBeLessThanOrEqual(0.06);
+      r.dispose();
+    },
+  );
+  it('lands an interrupted knight stride from every phase of a double step', () => {
+    const up = T.Object3D.DEFAULT_UP;
+    const previous = [new T.Vector3(), new T.Vector3(), new T.Vector3()];
+    const now = new T.Vector3();
+    let hip = 0, boot = 0;
+    for (const cue of ['idle', 'stagger', 'slam', 'sweep', 'thrust', 'slash'] as const) {
+      // Both foot leads, including the lifted hold and the final drop.
+      for (let start = 66; start < 116; start++) {
+        const r = new Rig(library, 'ninja', 'heavy');
+        const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'heavy', height: 2.05, guard: 'deflect' };
+        const parts = [r.parts.hips, r.parts.footL, r.parts.footR];
+        for (let i = 0; i < start + 17; i++) {
+          const k = i - start;
+          v.anim = i < 5 ? 'idle' : 'walk';
+          v.animTime = i / 60;
+          v.vel.z = i < 5 ? 0 : 3.6;
+          if (k >= 0) {
+            v.anim = cue === 'idle' || cue === 'stagger' ? cue : 'windup';
+            v.animTime = k / 60;
+            v.vel.z = 0;
+            if (cue !== 'idle') {
+              v.guard = 'heavy';
+              if (cue === 'stagger') {
+                v.animProgress = k / 28;
+                v.vel.z = -Math.max(0, 3 - k / 4);
+              } else {
+                v.telegraph = cue;
+                v.animProgress = k / (cue === 'slam' ? 48 : cue === 'sweep' ? 42 : 36);
+                if (k && cue !== 'thrust') v.vel.z = 1 / (cue === 'slash' ? .6 : .65);
+              }
+            }
+          }
+          v.pos.z += v.vel.z / 60;
+          r.pose(v, FIXED_DT);
+          for (let j = 0; j < parts.length; j++) {
+            now.setFromMatrixPosition(parts[j].matrixWorld).applyAxisAngle(up, r.yaw);
+            if (k >= 0) {
+              if (!j) hip = Math.max(hip, now.distanceTo(previous[j]));
+              else boot = Math.max(boot, Math.abs(now.y - previous[j].y));
+            }
+            previous[j].copy(now);
+          }
+        }
+        r.dispose();
+      }
+    }
+    expect(hip).toBeLessThanOrEqual(.04);
+    expect(boot).toBeLessThanOrEqual(.06);
+  }, 30000);
+  it.each(['stairs', 'uphill'] as const)('keeps knight footfalls continuous on %s', (terrain) => {
+    const r = new Rig(library, 'ninja', 'heavy');
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'heavy', height: 2.05, guard: 'deflect' };
+    const floor = (z: number) => terrain === 'stairs' ? 0.2 * Math.floor(z / 0.6) : 0.344 * z;
+    const normal = new T.Vector3(0, 1, terrain === 'stairs' ? 0 : -0.344).normalize();
+    r.groundSampler = (_, z) => ({ y: floor(z), normal });
+    const parts = [r.parts.hips, r.parts.footL, r.parts.footR];
+    let last: number[] = [], contacts = 0;
+    for (let i = 0; i < 150; i++) {
+      v.anim = i < 5 ? 'idle' : 'walk';
+      v.animTime = i / 60;
+      v.pos.z += (v.vel.z = i < 5 ? 0 : 3.6) / 60;
+      v.pos.y = floor(v.pos.z);
+      r.pose(v, FIXED_DT);
+      // Include the actual root step; local compensation must not count as a jump.
+      const y = parts.map(part => part.matrixWorld.elements[13] + v.pos.y);
+      if (i) y.forEach((h, j) => expect(Math.abs(h - last[j])).toBeLessThanOrEqual(j ? 0.06 : 0.04));
+      last = y;
+      if (r.heavy!.stomp) {
+        const toe = parts[r.heavy!.stomp < 0 ? 1 : 2].matrixWorld.elements;
+        expect(Math.abs(toe[13] + v.pos.y - floor(toe[14] + v.pos.z))).toBeLessThan(0.034);
+        contacts++;
+      }
+    }
+    expect(contacts).toBeGreaterThan(4);
     r.dispose();
   });
   it.each([30, 60, 144])('plants heavy toes on a 19° cross-slope at %i Hz', (hz) => {

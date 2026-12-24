@@ -1645,6 +1645,7 @@ export class Rig {
       this.scene.position.y = Math.min(0, foot + 0.065);
       this.scene.updateMatrixWorld(true);
     }
+    if (a === 'dead') this.heavy?.fall(v, this, this.contacts);
     if (a === 'throw' && v.aim) this.groundedAim(v);
     const starRoll = a === 'dodge' && evade?.kind === 'roll';
     if (starRoll) this.rollFeet(v, evade.t);

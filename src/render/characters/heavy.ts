@@ -62,6 +62,11 @@ export class Heavy {
   private release = 0;
   private launch = 0;
   private steps = new HeavyStep();
+  private combat = new HeavyStep(false);
+  get stomp() { return this.steps.stomp; }
+  fall(v: CharacterView, rig: Rig, ik: Contacts) {
+    this.steps.fall(v, rig.scene, this.bones, ik);
+  }
   private hipRest = new T.Quaternion();
   private spineRest = new T.Quaternion();
   private headRest = new T.Quaternion();
@@ -233,24 +238,37 @@ export class Heavy {
     }
     if (k === 'thrust') this.launch = tell ? smoothstep(0.83, 1, p) : 1;
   }
-  private plant(rig: Rig) {
+  private plant(rig: Rig, v: CharacterView) {
     const n = this.bones, scene = rig.scene, key = this.frame;
     const { weight, drive, turn } = this.steps;
     const twist = key[5] + 0.11 * weight + turn;
-    const lean = key[6] + drive * 0.095;
+    const lean = key[6] + this.steps.recoil + drive * 0.095;
     this.hipRest.copy(n.pelvis.quaternion);
     this.spineRest.copy(n.spine_01.quaternion);
     this.headRest.copy(n.Head.quaternion);
     this.braced = true;
     // Drive through the hips before solving the ankles. Large rotations
     // such as the high sweep load should not all come from the lumbar spine.
-    const hips = 0.42 * twist * smoothstep(0.32, 1.05, Math.abs(twist));
+    const hips = 0.42 * twist * smoothstep(0.32, 1.05, Math.abs(twist)) + this.steps.split;
     n.pelvis.quaternion.multiply(this.q.setFromAxisAngle(up, hips));
     n.spine_01.quaternion.multiply(this.q.setFromAxisAngle(up, twist - hips))
       .multiply(this.q.setFromAxisAngle(right, lean));
     n.Head.quaternion.multiply(this.q.setFromAxisAngle(right, -lean * 0.58))
       .multiply(this.q.setFromAxisAngle(up, -twist * 0.73 + turn));
-    scene.position.set(0.063 * weight, -0.067 - key[8] + 0.044 * Math.abs(weight), key[7]);
+    scene.position.set(0.063 * weight, -0.067 - key[8] + 0.044 * Math.abs(weight) - this.steps.sink, key[7]);
+    // Coming out of a stride, spread the weight transfer over the end
+    // of the tell. Waiting for the blade to accelerate leaves too little
+    // time to reach the authored hips on the first live frame.
+    if (this.steps.bracing && v.anim === 'windup' && this.strike !== 'thrust') {
+      const k = this.strike;
+      const start = k === 'slash' ? 0.55 : k === 'slam' ? 0.68 : 0.82;
+      if (v.animProgress > start) {
+        const t = smoothstep(0, 1, k === 'slash' ? 0.76 : k === 'slam' ? 0.64 : 0.245);
+        const z = loaded[k][7] + (finish[k][7] - loaded[k][7]) * t +
+          (k === 'slam' ? 0.12 : k === 'sweep' ? 0.246 : 0) * Math.sin(Math.PI * t);
+        scene.position.z = loaded[k][7] + (z - loaded[k][7]) * smoothstep(start, 1, v.animProgress);
+      }
+    }
     scene.updateMatrixWorld(true);
   }
   private alignHilt(rig: Rig) {
@@ -289,8 +307,12 @@ export class Heavy {
       rig.yaw = this.yaw + clamp(angleDiff(this.yaw, v.yaw), -8 * dt, 8 * dt);
     this.yaw = rig.yaw;
     this.sample(v, dt);
+    this.combat.update(v, dt, rig.yaw, this.launch);
     this.steps.update(v, dt, rig.yaw, this.launch);
-    this.plant(rig);
+    if (v.anim === 'windup') this.steps.join(this.combat, smoothstep(0.13, 0.34, Math.max(v.animTime, 0.6 * v.animProgress)));
+    else if (v.anim === 'slam' || v.anim === 'thrust' || v.anim === 'shove' || v.anim === 'sweep' || v.anim === 'attack' || v.anim === 'recover')
+      this.steps.join(this.combat, 1);
+    this.plant(rig, v);
     this.steps.plant(v, rig.scene, this.bones, ik, this.release, rig.groundSampler);
     this.alignHilt(rig);
     const { sword, handL, handR } = rig.parts;
