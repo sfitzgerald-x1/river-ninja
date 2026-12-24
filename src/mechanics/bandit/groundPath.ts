@@ -171,7 +171,7 @@ const SLOPE = {
   least: 0.05, // his feet stand less than this over the ground under his middle: that is level ground (a body rests 0.01 over it)
   most: 0.9, // …and more than this: no slope holds him so high, he is over a drop or in the air
   near: 0.1, // ground, or a solid's top, this near his feet is what they rest on
-  widest: 0.6, // a wider body asks only about its own feet, and they rest on corners farther out: the Bandit King, whose routes stay as they are
+  widest: 0.4, // a wider body starts from its feet as before: the Bandit King asks only about his own, and the ways a heavy would gain nobody has walked yet
 };
 /** Neighbour directions (di, dj) and the opposite of each. */
 const DIRS: [number, number][] = [
@@ -770,6 +770,8 @@ export class GroundPlanner {
     const { x, y, z } = from;
     const t = this.phys.terrainHeight(x, z);
     if (y - t < SLOPE.least || y - t > SLOPE.most) return null;
+    // (steeper than any body walks: the player slides off it, and while he is on it he is on a perch)
+    if (this.phys.terrain.slopeDeg(x, z) > MAX_WALK_SLOPE_DEG) return null;
     const mid = this.phys.groundHeight(x, z, y + 0.05);
     if (mid.solid && mid.y >= y - SLOPE.near) return null;
     let held = false;

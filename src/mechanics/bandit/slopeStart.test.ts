@@ -1,7 +1,7 @@
 // A PLAYER ON A SLOPE: his feet rest on the uphill edge of his footprint, 0.2 to 0.7 m over the ground under his middle. A way asked for from his feet down
 // began with a step deeper than any body may take, and there was "none". It begins on the ground under his middle now (groundPath.ts, `restsOnSlope`).
 import { describe, expect, it } from 'vitest';
-import type { Actor, Level } from '../../core/contract';
+import { MAX_WALK_SLOPE_DEG, type Actor, type Level } from '../../core/contract';
 import { box3, distXZ, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
@@ -48,8 +48,9 @@ const TAN = (deg: number) => Math.tan((deg * Math.PI) / 180);
 const ground = (height: (x: number, z: number) => number): Level => ({ ...flatLevel(), terrain: terrainFromFn(-20, -20, 0.25, 161, 161, height) });
 
 const journey = buildJourney(1);
-/** x, z of the six places measured on the journey (seed 1). */
-const PLACES: [number, number][] = [[70.3, -172.4], [68.3, -175.4], [68.3, -176.4], [68.3, -181.4], [93.3, -164.4], [93.3, -163.4]];
+/** x, z of the six places measured on the journey (seed 1). (Two of the Arena Audit's, (68.3, -176.4) and (68.3, -181.4), are steeper than 50 degrees: here is where
+ *  a player who is left alone there comes to rest.) */
+const PLACES: [number, number][] = [[70.3, -172.4], [68.3, -175.4], [68.18, -176.33], [68.08, -181.5], [93.3, -164.4], [93.3, -163.4]];
 const GOALS: [number, number][] = [[70.1, -158.9], [69.9, -161.5], [69.3, -164.4], [72, -164]];
 
 describe('a player who rests on a slope', () => {
@@ -76,11 +77,12 @@ describe('a player who rests on a slope', () => {
   }, 60_000);
 
   // (up a slope the height of his feet is what gets him onto the next cell: starting under his middle INSTEAD lost as many ways on the journey as it gained)
-  it('no way that is there from his feet is lost: 300 places on slopes of the journey, each to four sides', () => {
-    const ph = new PhysicsWorld(journey), lost: string[] = [];
+  it('no way that is there from his feet is lost: 150 places on slopes of the journey, each to four sides', () => {
+    // (a world for each planner: in one, the second reads heights the first has stored, and rounded they turn a tie: a planner "loses" a way against itself)
+    const ph = new PhysicsWorld(journey), other = new PhysicsWorld(journey), lost: string[] = [];
     let had = 0, gained = 0;
-    for (const b of [BANDIT, KNIGHT]) {
-      const p = gentlePlanner(ph, b.r, b.h, b.drop), feet = gentlePlanner(ph, b.r, b.h, b.drop);
+    for (const b of [BANDIT]) {
+      const p = gentlePlanner(ph, b.r, b.h, b.drop), feet = gentlePlanner(other, b.r, b.h, b.drop);
       inside(feet).restsOnSlope = () => null;
       // (round enemies' posts, where ways are asked for; the first two are among those that were lost)
       const spots: [number, number][] = [[65.1, -393.7], [-7.1, -115.0]];
@@ -98,9 +100,9 @@ describe('a player who rests on a slope', () => {
           if (!was && is) gained++;
         }
     }
-    console.log(`[slope start] ${had} of 1200 had a way from his feet, ${gained} more have one now, lost: ${lost.length}`);
+    console.log(`[slope start] ${had} of 600 had a way from his feet, ${gained} more have one now, lost: ${lost.length}`);
     expect(lost).toEqual([]);
-    expect(had).toBeGreaterThan(200);
+    expect(had).toBeGreaterThan(100);
     expect(gained).toBeGreaterThan(0);
   }, 120_000);
 
@@ -132,7 +134,7 @@ describe('a player who rests on a slope', () => {
 
   it('a face of 75 degrees, 4 m high, across the whole ground: no way, wherever on its edge he rests', () => {
     const wide = 4 / TAN(75), bad: string[] = [];
-    let onSlope = 0;
+    let steep = 0;
     // (`diagonal`: the face runs slantwise to his box, and one corner alone is on it; `o`: where it lies on the planner's grid)
     for (const diagonal of [false, true])
       for (const o of [0, 1]) {
@@ -145,14 +147,17 @@ describe('a player who rests on a slope', () => {
             const rows: [number, number][] = [...[-0.2, 0.1, 0.2].map((s): [number, number] => [s, 9]), ...[0.1, 0.2, 0.3].map((s): [number, number] => [wide + s, -9])];
             for (const [s, goal] of rows) {
               const from = spot(s);
-              if (inside(p).restsOnSlope(from) !== null) onSlope++;
+              if (ph.terrain.slopeDeg(from.x, from.z) > MAX_WALK_SLOPE_DEG) {
+                steep++;
+                if (inside(p).restsOnSlope(from) !== null) bad.push(`${b.name}, ${kind}: a start on ground of over ${MAX_WALK_SLOPE_DEG} degrees at ${show(from)}`);
+              }
               const r = ask(p, from, spot(goal));
               if (r !== 'none') bad.push(`${b.name}, ${kind}, ${diagonal ? 'slantwise' : 'straight'} at ${o}, he at ${show(from)}: ${typeof r === 'string' ? r : r.map(show).join(' ')}`);
             }
           }
       }
     expect(bad).toEqual([]);
-    expect(onSlope).toBeGreaterThan(0); // (else none of this was asked from under his middle)
+    expect(steep).toBeGreaterThan(0); // (else none of them had his middle over the face)
   });
 
   it.each([0.1, 0.3, 0.5])('on level ground %f m from the edge of a drop of 3 m: no way down it, but by a ramp there is', (d) => {
@@ -173,6 +178,20 @@ describe('a player who rests on a slope', () => {
       expect(between.length, kind).toBeGreaterThanOrEqual(3);
       for (const q of between) expect(q.x >= 6 && q.x <= 12, `${kind}: ${show(q)} is on the ramp`).toBe(true);
     }
+  });
+
+  it('a face steeper than any body walks: no way, with the rule as from his feet; and the two bodies that keep to their feet', () => {
+    const ph = new PhysicsWorld(journey), q = rest(ph, 69.76, -62.49), to = rest(ph, 61.68, -71.7);
+    expect(ph.terrain.slopeDeg(q.x, q.z)).toBeGreaterThan(MAX_WALK_SLOPE_DEG);
+    for (const [kind, make] of KINDS) {
+      const p = make(ph, BANDIT), feet = make(new PhysicsWorld(journey), BANDIT);
+      inside(feet).restsOnSlope = () => null;
+      expect([ask(p, q, to), ask(feet, q, to)], kind).toEqual(['none', 'none']);
+    }
+    // (the way from the first place is there for the bandit alone: nobody has walked a heavy's yet, and the King's routes stay as they are)
+    const from = rest(ph, ...PLACES[0]);
+    expect(inside(gentlePlanner(ph, BANDIT.r, BANDIT.h, BANDIT.drop)).restsOnSlope(from)).not.toBeNull();
+    for (const [r, h] of [[KNIGHT.r, KNIGHT.h], [0.8, 2.6]]) expect(inside(gentlePlanner(ph, r, h, 0.9)).restsOnSlope(from), `a body of radius ${r}`).toBeNull();
   });
 
   it('level ground and a slope of 20 degrees: point for point the way from the ground under his middle, and no point more', () => {
