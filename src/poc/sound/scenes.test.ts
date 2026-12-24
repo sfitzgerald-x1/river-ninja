@@ -298,9 +298,16 @@ it('the old Shogun announces the slam that costs two hearts for a shorter time t
 });
 
 describe('the scenes of the sound page', () => {
+  it('the one on the stage stands in the level’s list, so that a heavy’s swing is heard as a heavy one; an empty stage has an empty list', () => {
+    const classes = (id: string) => { stage.reset(SCENES.find((s) => s.id === id)!); return stage.level.spawns.enemies.map((e) => [e.id, e.class]); };
+    expect(classes('steel')).toEqual([[9902, 'heavy']]);
+    expect(classes('strike')).toEqual([[9901, 'blade']]);
+    expect(classes('earth')).toEqual([]);
+  });
+
   it('stand under their headings in the order the user hears them, each once', () => {
     const under = Object.fromEntries(PARTS.map(({ id }) => [id, SCENES.filter((s) => s.part === id).map((s) => s.id)]));
-    expect(under.new).toEqual(['earth', 'snow', 'water', 'dense', 'sneak', 'skim', 'strike', 'charged', 'swing', 'charged-air', 'star-wood']);
+    expect(under.new).toEqual(['strike', 'charged', 'swing', 'charged-air', 'star-wood', 'water', 'dense', 'sneak', 'skim', 'earth', 'snow']);
     expect(under.quieter).toEqual(['wood', 'stone', 'jump', 'fall', 'roll', 'star-stone']);
     expect(under.kept).toEqual(['steel']);
     expect(under.next).toHaveLength(13);

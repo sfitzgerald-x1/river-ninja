@@ -109,7 +109,7 @@ export interface Listener {
   tread(me: Walker): Cue | null;
 }
 
-export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'> & Partial<Pick<PhysicsWorld, 'waterAt' | 'groundHeight'>>; playerId: () => number; snowOn?: SnowOn; all?: boolean }): Listener {
+export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'> & Partial<Pick<PhysicsWorld, 'waterAt' | 'groundHeight'>>; playerId: () => number; overWater?: () => boolean; snowOn?: SnowOn; all?: boolean }): Listener {
   const footing = createFooting(o.level, o.snowOn);
   const struck = createFooting(o.level); // a star goes through the snow and rings on what is under it
   const out: Cue = { name: 'step-earth', x: 0, y: 0, z: 0, owner: 0, own: false, gain: 1, speed: 1, after: 0 };
@@ -117,7 +117,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
   const throwers = new Float64Array(RING);
   let next = 0;
   let told = false; // his steps come from his feet
-  let skims = false; // he runs over water
+  let skims = false; // as last drawn
   let sneaks = false;
   const water: Partial<WaterHit> = {};
   const under: { y: number; solid: Solid | null } = { y: 0, solid: null };
@@ -161,7 +161,8 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
   const hears: { [K in Listened]: (e: GameEvents[K]) => Cue | null } = {
     footstep(e) {
       const own = e.id === o.playerId();
-      if (own && skims && e.surface === 'water') return cue('step-water', e.pos, e.id, true, OVER_WATER, 1.25); // (no foot is reported there)
+      // (over water no foot is reported. He is asked now, not by the last drawn view: many steps of the simulation may lie between two pictures)
+      if (own && e.surface === 'water' && (o.overWater?.() ?? skims)) return cue('step-water', e.pos, e.id, true, OVER_WATER, 1.25);
       if (own && told) return null;
       const slow = e.run ? 0 : own && sneaks ? SNEAK : WALK;
       return cue(STEP[footing(e.surface, e.pos.x, e.pos.y, e.pos.z)], e.pos, e.id, own, slow + (own ? 0 : threatens(e.id) ? THREAT : OTHERS));

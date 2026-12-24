@@ -75,13 +75,23 @@ describe('how a step of his sounds', () => {
     const wade = tread(him(v3(0, 0, 20)))!;
     for (const anim of [['waterSkim'], ['throw', 'waterSkim']] as [AnimState, AnimState?][]) {
       l.look(him(v3(0, 0.5, 20), ...anim), true);
-      const skim = hear(said(ME, 'water'))!;
+      const skim = hear(said(ME, 'water', true, v3(0, 0.5, 20)))!;
       expect(skim).toMatchObject({ name: 'step-water', speed: 1.25, own: true });
       expect(skim.gain).toBeCloseTo(wade.gain * dB(-12));
       expect(tread(him(v3(0, 0.5, 20), ...anim))).toBeNull();
     }
     l.look(him(v3(0, 0, 20)), true);
-    expect(hear(said(ME, 'water')), 'wading, his feet tell').toBeNull();
+    expect(hear(said(ME, 'water', true, v3(0, 0, 20))), 'wading, his feet tell').toBeNull();
+  });
+
+  it('whether he runs over water is asked at the step, not of the last picture', () => {
+    let over = true;
+    const lv = level(), l = createListener({ level: lv, physics: new PhysicsWorld(lv), playerId: () => ME, overWater: () => over });
+    l.look(him(v3(0, 0, 20)), true);
+    expect(l.hear('footstep', said(ME, 'water')), 'drawn wading, already over it').toMatchObject({ name: 'step-water', speed: 1.25 });
+    over = false;
+    l.look(him(v3(0, 0.5, 20), 'waterSkim'), true);
+    expect(l.hear('footstep', said(ME, 'water')), 'drawn over it, already wading').toBeNull();
   });
 
   it('an enemy 3 dB softer than he; the heavy samurai and the bosses 8 dB louder', () => {

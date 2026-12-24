@@ -235,7 +235,7 @@ async function build(): Promise<void> {
   const { level } = await loadLevel(new URLSearchParams(), () => buildJourney(1), PREBUILT);
   const show = new SceneStage(level);
   const { sim, player } = show;
-  audio = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, all: true });
+  audio = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, all: true });
   audio.settings.onChange(showSettings);
   showSettings();
   void showLoudness();
@@ -373,8 +373,8 @@ async function build(): Promise<void> {
     if (Object.is(last, newest) && now === sounding) return;
     newest = last;
     sounding = now;
-    const once = audio!.heard.filter((h) => h.at > heardBefore && !(h.name in audio!.lasting)).map((h) => (h.silent ? `(${h.name})` : SOUNDS[h.name].versions > 1 ? `${h.name} ${h.version.toUpperCase()}` : h.name)); // (a name once, however often it was heard)
-    const on = lasting.filter((_, i) => now & (1 << i)).map((n) => (SOUNDS[n].made ? n : `(${n})`));
+    const once = audio!.heard.filter((h) => h.at > heardBefore && !(h.name in audio!.lasting) && (showNext || !h.silent)).map((h) => (h.silent ? `(${h.name})` : SOUNDS[h.name].versions > 1 ? `${h.name} ${h.version.toUpperCase()}` : h.name)); // (a name once, however often it was heard)
+    const on = lasting.filter((n, i) => now & (1 << i) && (showNext || SOUNDS[n].made)).map((n) => (SOUNDS[n].made ? n : `(${n})`));
     $('heard').textContent = [...new Set(once), ...on].join(' · ');
   };
   new Loop({

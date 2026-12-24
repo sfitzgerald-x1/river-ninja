@@ -38,6 +38,8 @@ export function createAudio(o: {
   level: Level;
   physics: PhysicsWorld;
   playerId: () => number;
+  /** does he run over water at this moment (his view is in 'waterSkim')? Asked only when he steps on water */
+  overWater?: () => boolean;
   /** the renderer's answer (WorldRenderer.snowOnSurface): steps on built floors sound of the snow one sees there */
   snowOn?: SnowOn;
   /** also the sounds the game does not use yet (the page) */

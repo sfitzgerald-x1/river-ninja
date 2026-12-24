@@ -91,27 +91,27 @@ const walk = (speed: number) => (p: Place): Script => {
 export type Part = 'new' | 'quieter' | 'kept' | 'next';
 export const PARTS: readonly { id: Part; title: string }[] = [
   { id: 'new', title: 'New: please listen again' },
-  { id: 'quieter', title: 'Unchanged, only quieter' },
+  { id: 'quieter', title: 'Softer now' },
   { id: 'kept', title: 'You kept this' },
   { id: 'next', title: 'Next: the picture is ready, the sound is not' },
 ];
 
 /** In the order of the page: a scene's number is its place in this list. */
 export const SCENES: readonly Scene[] = [
-  { id: 'earth', part: 'new', name: 'Running on earth', sounds: ['step-earth'], place: 'earth', script: straight(RUN) },
-  { id: 'snow', part: 'new', name: 'Running through snow', sounds: ['step-snow'], place: 'snow', script: straight(RUN) },
+  { id: 'strike', part: 'new', name: 'The blade strikes', sounds: ['sword-swish', 'hit-body'], place: 'open', aside: 0.6, cast: { id: 9901, class: 'blade', ahead: 3, wakes: 2 },
+    script: () => ({ steps: 240, after: true, keys: Array.from({ length: 11 }, (_, i) => ({ key: 'attack' as const, at: 16 + i * 20, hold: 2 })) }) },
+  // The press itself is a light cut, and 5 m are out of its reach; the charged blow steps up to 2 m and reaches 3.8 m. The red has his back to him,
+  // so that he does not come at him while he charges. The blow does not kill: the scene ends while he reels.
+  { id: 'charged', part: 'new', name: 'The charged blow', sounds: ['sword-swish-heavy', 'hit-body-heavy'], place: 'open', aside: 0.6, cast: { id: 9905, class: 'blade', ahead: 5, back: true }, script: () => CHARGED },
+  { id: 'swing', part: 'new', name: 'Sword through the air', sounds: ['sword-swish'], place: 'open', script: () => ({ steps: 140, keys: [20, 40, 61].map((at) => ({ key: 'attack' as const, at, hold: 2 })) }) },
+  { id: 'charged-air', part: 'new', name: 'The charged stroke in the air', sounds: ['sword-swish-heavy'], place: 'open', script: () => CHARGED },
+  { id: 'star-wood', part: 'new', name: 'Shuriken into wood', sounds: ['shuriken-throw', 'shuriken-wood'], place: 'trunk', script: () => ({ steps: 130, keys: [{ key: 'throw', at: 25, hold: 3 }, { key: 'throw', at: 70, hold: 3 }] }) },
   { id: 'water', part: 'new', name: 'Wading', sounds: ['step-water'], place: 'water', script: timed() },
   { id: 'dense', part: 'new', name: 'Thick undergrowth', sounds: ['step-earth'], place: 'dense', script: timed() },
   { id: 'sneak', part: 'new', name: 'Sneaking', sounds: ['step-earth'], place: 'earth', script: () => ({ steps: 10 + s(4.5), stick: [{ from: 10, to: 10 + s(4), x: 0, y: 1 }], keys: [{ key: 'sneak', at: 2, hold: 10 + s(4.5) }] }) },
   { id: 'skim', part: 'new', name: 'Running over water', sounds: ['step-water'], place: 'skim', script: timed('sprint') },
-  { id: 'strike', part: 'new', name: 'The blade strikes', sounds: ['sword-swish', 'hit-body'], place: 'open', cast: { id: 9901, class: 'blade', ahead: 3, wakes: 2 },
-    script: () => ({ steps: 240, after: true, keys: Array.from({ length: 11 }, (_, i) => ({ key: 'attack' as const, at: 16 + i * 20, hold: 2 })) }) },
-  // The press itself is a light cut, and 5 m are out of its reach; the charged blow steps up to 2 m and reaches 3.8 m. The red has his back to him,
-  // so that he does not come at him while he charges. The blow does not kill: the scene ends while he reels.
-  { id: 'charged', part: 'new', name: 'The charged blow', sounds: ['sword-swish-heavy', 'hit-body-heavy'], place: 'open', cast: { id: 9905, class: 'blade', ahead: 5, back: true }, script: () => CHARGED },
-  { id: 'swing', part: 'new', name: 'Sword through the air', sounds: ['sword-swish'], place: 'open', script: () => ({ steps: 140, keys: [20, 40, 61].map((at) => ({ key: 'attack' as const, at, hold: 2 })) }) },
-  { id: 'charged-air', part: 'new', name: 'The charged stroke in the air', sounds: ['sword-swish-heavy'], place: 'open', script: () => CHARGED },
-  { id: 'star-wood', part: 'new', name: 'Shuriken into wood', sounds: ['shuriken-throw', 'shuriken-wood'], place: 'trunk', script: () => ({ steps: 130, keys: [{ key: 'throw', at: 25, hold: 3 }, { key: 'throw', at: 70, hold: 3 }] }) },
+  { id: 'earth', part: 'new', name: 'Running on earth', sounds: ['step-earth'], place: 'earth', script: straight(RUN) },
+  { id: 'snow', part: 'new', name: 'Running through snow', sounds: ['step-snow'], place: 'snow', script: straight(RUN) },
 
   { id: 'wood', part: 'quieter', name: 'Running over wood', sounds: ['step-wood'], place: 'wood', script: straight(RUN) },
   { id: 'stone', part: 'quieter', name: 'Running on stone', sounds: ['step-stone'], place: 'stone', script: straight(RUN) },
@@ -271,6 +271,7 @@ export class SceneStage {
     this.foe = null;
     this.fellAt = this.cue = Infinity;
     const spawn = scene.cast ? this.spawnOf(scene.cast, p) : scene.boss && this.finder.roster.find((e) => e.id === p.fort?.bossSpawnId);
+    this.level.spawns.enemies = spawn ? [spawn] : []; // (the sound asks the list what an enemy is, as in the game)
     if (spawn) {
       components.spawnSome(sim, this.level, [spawn]);
       this.foe = sim.actors.filter(isEnemyActor).find((a) => a.id === spawn.id) ?? null;

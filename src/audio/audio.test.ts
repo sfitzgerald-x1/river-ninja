@@ -469,6 +469,15 @@ describe('frame and settings', () => {
     expect(JSON.parse(store.get('river-ninja-sound')!)).toEqual({ volume: 0.5, muted: true, picked: {} });
   });
 
+  it('only the choice between the two steels is taken over: they are still the same', () => {
+    store.set('river-ninja-sound', '{"volume":0.3,"b":["step-earth","blade-on-blade"]}');
+    const s = make().audio.settings;
+    expect(SOUND_NAMES.filter((n) => s.pick(n) !== 'a')).toEqual(['blade-on-blade']);
+    s.choose('blade-on-blade', 'a');
+    store.set('river-ninja-sound', JSON.stringify({ ...JSON.parse(store.get('river-ninja-sound')!), b: ['blade-on-blade'] }));
+    expect(make().audio.settings.pick('blade-on-blade'), 'a newer choice counts').toBe('a');
+  });
+
   it('damaged settings are the defaults', () => {
     for (const bad of ['{', 'null', '[]', '{"volume":9,"muted":"x","b":["nonsense",3]}', '{"picked":null}', '{"picked":{"nonsense":"b","jump":"b","hit-body":"d","sword-swish":3,"step-snow":"b"}}']) {
       store.set('river-ninja-sound', bad);

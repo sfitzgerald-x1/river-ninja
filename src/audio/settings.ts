@@ -27,10 +27,11 @@ export function createSettings(): SoundSettings {
   const listeners = new Set<() => void>();
 
   try {
-    // (`b` in an old one: choices between the first sounds. Those sounds are gone, so it is not read)
-    const kept = JSON.parse(localStorage.getItem(KEY) ?? '{}') as { volume?: unknown; muted?: unknown; picked?: Partial<Record<SoundName, unknown>> | null } | null;
+    // (`b` in an old one: choices between the first sounds. Of those only the steel is still the same, so only its choice counts)
+    const kept = JSON.parse(localStorage.getItem(KEY) ?? '{}') as { volume?: unknown; muted?: unknown; b?: unknown; picked?: Partial<Record<SoundName, unknown>> | null } | null;
     if (typeof kept?.volume === 'number' && kept.volume >= 0 && kept.volume <= 1) volume = kept.volume;
     if (typeof kept?.muted === 'boolean') muted = kept.muted;
+    if (!kept?.picked && Array.isArray(kept?.b) && kept.b.includes('blade-on-blade')) picked.set('blade-on-blade', 'b');
     for (const n of SOUND_NAMES) {
       const v = kept?.picked?.[n];
       if (v !== 'a' && may(n, v)) picked.set(n, v);

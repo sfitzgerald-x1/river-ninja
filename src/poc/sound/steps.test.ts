@@ -104,4 +104,37 @@ describe('his steps', () => {
     }
     expect(by.get('charged sword')!.heard, 'charged sword').toBeLessThan(by.get('walk')!.heard * 0.8);
   });
+
+  it('over a stream every step he makes on the water is heard, however few pictures are drawn; the wading ones come from his feet', () => {
+    const deep = (z: number): number => (Math.abs(z - 60) <= 8 ? -0.7 : 0);
+    const stream: Partial<Level> = { terrain: terrainFromFn(-60, -60, 4, 91, 91, (_, z) => deep(z)), rivers: [{ points: [{ x: 60, y: 60 }, { x: 140, y: 60 }], widths: [18, 18], surfaceY: [-0.1, -0.1], flow: 0 }] };
+    let on = 0, waded = 0;
+    for (let every = 1; every <= 8; every++) for (let start = 0; start < 4; start++) {
+      const level = plain({ ...stream, spawns: { ...plain().spawns, player: v3(100, 0, start * 0.6) } });
+      const sim = new Sim(level), player = components.createPlayer(sim, level);
+      const skimming = (): boolean => (player.view().motorAnim ?? player.view().anim) === 'waterSkim';
+      const ears = createListener({ level, physics: sim.physics, playerId: () => player.id, overWater: skimming });
+      ears.look(player.view(), true);
+      sim.events.on('footstep', (e) => {
+        if (e.id !== player.id || e.surface !== 'water') return;
+        const skims = skimming(), cue = ears.hear('footstep', e);
+        expect(cue?.name ?? null, `every ${every}, start ${start}, z ${e.pos.z.toFixed(2)}, y ${e.pos.y.toFixed(2)}`).toBe(skims ? 'step-water' : null);
+        if (skims) on++;
+        else waded++;
+      });
+      for (let k = 0; k < 480 && player.view().pos.z < 75; k++) {
+        const i = emptyInput();
+        i.move = { x: 0, y: 1 };
+        i.aimDir = v3(0, 0, 1);
+        i.down.dodge = true;
+        i.held.dodge = (k + 1) * FIXED_DT;
+        i.pressed.dodge = k === 0;
+        sim.step(i, FIXED_DT);
+        if (k % every === 0) ears.look(player.view(), true);
+      }
+      expect(player.view().pos.z, 'he gets across').toBeGreaterThanOrEqual(75);
+    }
+    console.log(`STEPS over a stream, 32 crossings: ${on} on the water, ${waded} in it`);
+    expect(on).toBeGreaterThan(100);
+  });
 });
