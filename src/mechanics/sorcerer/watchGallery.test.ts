@@ -328,8 +328,8 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       const st = sorc.stats as unknown as { safetyWarps: number; safetyCastWarps: number };
       if (st.safetyCastWarps === 0) {
         // Keep him drifting back and forth > 1.5 m so the 4 s standing clock resets, while holdUntil prevents casting
-        sorc.pos.x = 104 + Math.sin(k * FIXED_DT * 2.5) * 2.0;
-        sorc.pos.z = 522;
+        sorc.pos.x = 106 + Math.sin(k * FIXED_DT * 2.5) * 1.5;
+        sorc.pos.z = 523;
         (sorc as unknown as { holdUntil: number }).holdUntil = 999;
       }
       sim.step(chaseInput(sim, player.pos, 0), FIXED_DT);

@@ -907,7 +907,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       sees: (c, x, z, p) => this.sees(c, x, z, p, this.act === 'charge' ? 0 : undefined),
       rng: this.rng,
       // (never to the other side of a gate or a seal; and one who waits up on a roof goes home by the way he came: never past a wall he could not fly back round)
-      inside: (x, z) => !G.parted(this.pos, { x, z }) && (!(this.way || this.perched) || G.open(ctx, this.pos, { x, y: 0, z })) && (this.deckY === null || this.seenByCamera(ctx, { x, y: Math.min(this.floor(ctx, x, z) + SORCERER.height, this.ceilingAt(ctx, x, z, this.floor(ctx, x, z))), z })),
+      inside: (x, z) => !G.parted(this.pos, { x, z }) && (this.deckY === null || G.at(ctx, x, z) !== null) && (!(this.way || this.perched) || G.open(ctx, this.pos, { x, y: 0, z })) && (this.deckY === null || this.seenByCamera(ctx, { x, y: Math.min(this.floor(ctx, x, z) + SORCERER.height, this.ceilingAt(ctx, x, z, this.floor(ctx, x, z)) - H), z })),
       // (mid-cast he comes out where he can throw from)
       ...(Math.max(minFromPlayer ?? 0, this.respect.state() === 'away' ? BERSERK_RESPECT.keep : this.act !== 'none' ? SORCERER.keepMin : 0) > 0 ? { minFromPlayer: Math.max(minFromPlayer ?? 0, this.respect.state() === 'away' ? BERSERK_RESPECT.keep : this.act !== 'none' ? SORCERER.keepMin : 0) } : {}),
     };
@@ -1228,11 +1228,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.safetyLastCasts = casts;
       this.safetyAnchor = { ...this.pos };
       this.safetyFor = 0;
-      this.safetyCastFor = 0;
+      if (!this.warp) this.safetyCastFor = 0;
       return;
     }
     this.safetyCastFor += ctx.dt;
-    if (!this.safetyAnchor || distXZ(this.pos, this.safetyAnchor) > 1.0) {
+    if (this.fire.inAir() || !this.safetyAnchor || distXZ(this.pos, this.safetyAnchor) > 1.0) {
       this.safetyAnchor = { ...this.pos };
       this.safetyFor = 0;
     } else {
@@ -1892,7 +1892,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const cam0 = ctx.input.cameraPos;
     if (!cam0) return true;
     const dx0 = pos.x - cam0.x, dy0 = pos.y + 1.0 - cam0.y, dz0 = pos.z - cam0.z, dl0 = Math.hypot(dx0, dy0, dz0);
-    const nudge = dl0 > 0.5 ? 0.2 / dl0 : 0;
+    const nudge = dl0 > 0.7 ? 0.35 / dl0 : 0;
     const cam = { x: cam0.x + dx0 * nudge, y: cam0.y + dy0 * nudge, z: cam0.z + dz0 * nudge };
     const r = rightFromYaw(this.yaw);
     let free = 0;
