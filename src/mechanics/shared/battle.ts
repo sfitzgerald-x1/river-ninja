@@ -288,8 +288,9 @@ export function keepsToEdge(world: PhysicsWorld, enemy: Actor): boolean {
 }
 /** m a throw begins over his feet: the motor's chest (0.6 of his height, 1.02), where every star and bolt is let go. */
 export const THROW_CHEST_Y = BODY_SIZE.player.height * 0.6;
-/** A THROW IS ASKED BY HIS FEET, NOT HIS CHEST (the Lead, ae93a3d8): else who throws at the top of a jump under a roof is 'on' it 1.02 m sooner than by his feet. (The 1e-6: feet at exactly
- *  `above` are on it, whatever adding and taking off the chest's height has rounded.) */
+/** A THROW IS ASKED BY HIS FEET, NOT HIS CHEST (the Lead, ae93a3d8, 664ad19b): else who throws at the top of a jump under a roof is 'on' it 1.02 m sooner than by his feet.
+ *  A crouched throw is judged ~0.39 m low (a hit does not say whether he crouched), so `above` is set at least 0.4 m below the floor it stands for.
+ *  (The 1e-6: feet at exactly `above` are on it, whatever adding and taking off the chest's height has rounded.) */
 export const feetOfThrow = (from: Vec3): Vec3 => ({ x: from.x, y: from.y - THROW_CHEST_Y + 1e-6, z: from.z });
 /** A hit of the player's across it, on an enemy who keeps to it; any other is an ordinary enemy to him, wherever the two stand. A THROW belongs to the place he let it go from (`from`: the hit's `thrownFrom`; the Lead, 427046ef, as in the
  *  Shogun's hall): thrown on the ground it counts although he has stepped out, thrown from outside it is turned although he has stepped in. Its height is asked by his feet (feetOfThrow).
@@ -512,8 +513,11 @@ function lowestFloor(phys: PhysicsWorld, x: number, z: number): number {
     if (g.y <= earth + 0.05) return low;
   }
 }
-/** THE STRIP ONLY MATTERS ACROSS AN OPEN EDGE (the Lead, ae93a3d8): its places outside the ground, one every metre and its rims, to which a line 1 m over the floor from the nearest point of the
- *  ground is free of solids. (The line follows the floor in short pieces: a bank that falls away to deep water does not hide the water, and no wall's top is taken for the floor.) */
+/** m over the floor: plain built-edge climb reach from level-rules.md (Lead 664ad19b). A wall up to this height does not close a strip edge; only one out of reach does. */
+const STRIP_OVER_WALL = 8.2;
+/** THE STRIP ONLY MATTERS ACROSS AN OPEN EDGE (the Lead, ae93a3d8, 664ad19b): its places outside the ground, one every metre and its rims, to which either a line 1 m over the floor
+ *  OR a line STRIP_OVER_WALL (8.2 m) over the floor from the nearest point of the ground is free of solids. (The line follows the floor in short pieces: a bank that falls away to deep
+ *  water does not hide the water, and no wall's top is taken for the floor.) */
 function openStrip(level: Level, b: Battle): { x: number; z: number }[] {
   const ground = [...(b.ground ?? []), ...actGrounds(b)], phys = new PhysicsWorld(level), out: { x: number; z: number }[] = [];
   const metres = (from: number, to: number): number[] => {
@@ -529,16 +533,20 @@ function openStrip(level: Level, b: Battle): { x: number; z: number }[] {
       if (far < near.far) near = { x: nx, z: nz, far, box };
     }
     const { min, max } = near.box, n = Math.max(1, Math.ceil(near.far / LOOK));
-    let y = phys.groundHeight(near.x, near.z, lowestFloor(phys, inward(near.x, min.x, max.x), inward(near.z, min.z, max.z)) + STEP_UP).y;
-    let from: Vec3 = { x: near.x, y: y + 1, z: near.z };
-    for (let i = 1; i <= n; i++) {
-      const px = near.x + ((x - near.x) * i) / n, pz = near.z + ((z - near.z) * i) / n;
-      y = phys.groundHeight(px, pz, y + STEP_UP).y;
-      const to: Vec3 = { x: px, y: y + 1, z: pz };
-      if (!phys.lineOfSight(from, to)) return false;
-      from = to;
-    }
-    return true;
+    const y0 = phys.groundHeight(near.x, near.z, lowestFloor(phys, inward(near.x, min.x, max.x), inward(near.z, min.z, max.z)) + STEP_UP).y;
+    const clearAt = (lift: number): boolean => {
+      let y = y0;
+      let from: Vec3 = { x: near.x, y: y + lift, z: near.z };
+      for (let i = 1; i <= n; i++) {
+        const px = near.x + ((x - near.x) * i) / n, pz = near.z + ((z - near.z) * i) / n;
+        y = phys.groundHeight(px, pz, y + STEP_UP).y;
+        const to: Vec3 = { x: px, y: y + lift, z: pz };
+        if (!phys.lineOfSight(from, to)) return false;
+        from = to;
+      }
+      return true;
+    };
+    return clearAt(1) || clearAt(STRIP_OVER_WALL);
   };
   for (const q of stripOf(b)) for (const x of metres(q.min.x, q.max.x)) for (const z of metres(q.min.z, q.max.z)) if (!onGround(ground, x, z) && open(x, z)) out.push({ x, z });
   return out;

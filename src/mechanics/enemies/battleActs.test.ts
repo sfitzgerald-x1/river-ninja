@@ -15,6 +15,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { arriveOnCap } from '../shared/kinematics';
 import { SharedTurn, TURN, type TurnOpening, type TurnSpec } from '../shared/turn';
 import { WANDERER } from '../wanderer/tuning';
+import { createWraith } from '../wisp';
 import { Battles, GARDEN, gardenProblems, type ArrivalCall, type BattleStep, type BattleWithPassage, type EntranceCall, type GardenAct, type Member } from './battle';
 import { squadFor } from './squad';
 import { slashReach } from './tactics';
@@ -1252,10 +1253,32 @@ describe('the garden by quarters: its grounds', () => {
     ];
     for (const [says, more] of rows) {
       expect(problems([], more), `${says}, open`).toEqual([expect.stringContaining(says)]);
-      expect(problems([solid(box3(10, 0, -6, 11, 5, 26))], more), `${says}, the ground ends at the wall's inner face`).toEqual([]);
-      expect(problems([solid(box3(9, 0, -6, 10, 5, 26))], more), `${says}, ... at its outer face`).toEqual([]);
-      expect(problems([solid(box3(10, 0, -6, 11, 5, 4)), solid(box3(10, 0, 9, 11, 5, 26))], more), `${says}, before a gap in the wall`).toEqual([expect.stringContaining(says)]);
+      expect(problems([solid(box3(10, 0, -6, 11, 10, 26))], more), `${says}, the ground ends at the 10 m wall's inner face`).toEqual([]);
+      expect(problems([solid(box3(9, 0, -6, 10, 10, 26))], more), `${says}, ... at its outer face`).toEqual([]);
+      expect(problems([solid(box3(10, 0, -6, 11, 10, 4)), solid(box3(10, 0, 9, 11, 10, 26))], more), `${says}, before a gap in the wall`).toEqual([expect.stringContaining(says)]);
     }
+    // Lead 664ad19b: 3 m wall (scalable <= 8.2 m) STILL reported; 9 m wall (> 8.2 m) NOT reported; open deck at 6 m with nothing below STILL reported (low 1 m line free)
+    const quiet = { checkpoints: [{ id: 1, pos: at(14, 0, 6), shrine: true, quiet: [box3(12, 0, 5, 16, 3, 8)] }] as unknown as Level['checkpoints'] };
+    expect(problems([solid(box3(10, 0, -6, 11, 3, 26))], quiet), '3 m wall does not close strip edge').toEqual([expect.stringContaining('the quiet of shrine 1')]);
+    expect(problems([solid(box3(10, 0, -6, 11, 9, 26))], quiet), '9 m wall closes strip edge').toEqual([]);
+    expect(problems([solid(box3(9.5, 6, -6, 11.5, 9, 26))], quiet), 'open deck at 6 m leaves 1 m line free').toEqual([expect.stringContaining('the quiet of shrine 1')]);
+  });
+  it('wraith under passage.above: a throw from feet below above (chest above above) costs her a life (Lead 664ad19b)', () => {
+    // GUARDS wisp/wraith.ts receiveHit(): `feetOfThrow(thrown)`
+    const ROOF_ABOVE = 4;
+    const spec: Battle = { groupId: G, gap: 0.4, ground: GROUND, passage: [{ boxes: [box3(-6, 0, 4, 6, 0, 16)], above: ROOF_ABOVE }] };
+    const sp = spawn(9190, at(0, 0, 12), PI, { groupId: G, class: 'wisp', ground: box3(-10, 0, 0, 10, 4, 20) });
+    const l = levelOf(spec, [sp]);
+    const w = setupReal([], at(0, 0, 8), l, 0) as unknown as World;
+    const wraith = createWraith(sp, l, { ground: box3(-10, 0, 0, 10, 4, 20) });
+    w.sim.add(wraith);
+    w.run(1.5);
+    const livesBefore = wraith.livesLeft();
+    // Player feet at 3.3 m (< above 4 m), so chest/thrownFrom is 4.32 m (> above 4 m): must STILL count!
+    const hit = makeHit(w.player, wraith, { kind: 'shuriken', damage: 20, knockback: 0, thrownFrom: at(0, 3.3 + 1.02, 8) });
+    const res = deliverHit(w.ctx(), wraith, hit);
+    expect(res.applied, 'throw from feet below above counts on wraith').toBe(true);
+    expect(wraith.livesLeft(), 'costs wraith a life').toBe(livesBefore - 1);
   });
   it('before it begins, between two acts and once it is won no clock runs, nothing is said and no edge holds anybody, wherever in the garden he stands', () => {
     // GUARDS battle.ts between(): `claim`, `walks`; shared/battle.ts unbegun()
