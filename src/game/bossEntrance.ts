@@ -124,7 +124,9 @@ export class BossEntrance {
   /** Space skipped it and has not been let go since: the player must not jump with it. */
   private swallowJump = false;
   /** The player's camera as the entrance found it (null: none taken, or given back). */
-  private home: { position: Vec3; target: Vec3 } | null = null;
+  private home: { position: Vec3; target: Vec3; endPos?: Vec3; endYaw?: number } | null = null;
+  /** When a multi-shot entrance ends (or is skipped) before `applyCamera` ran, remember the last `lookAt` so the next `applyCamera` still aims the player's camera at it. */
+  private pendingLookAt: Vec3 | null = null;
 
   constructor(opts: { seen?: Iterable<string>; reducedMotion?: boolean; hooks?: BossEntranceHooks; skipHint?: string; jolt?: EntranceJolt } = {}) {
     this.seen = new Set(opts.seen ?? []);
@@ -213,19 +215,33 @@ export class BossEntrance {
   }
 
   /** Put the camera where the shot has it. Call it in every frame while active, and once more after it has ended, which gives
-   *  the player's camera back as it was. Never touches yaw, pitch or distance; does nothing otherwise. */
-  applyCamera(cam: Pick<CameraRig, 'position' | 'target'>, physics: Pick<PhysicsWorld, 'raycast' | 'groundHeight'> | null, bounds?: Box3): void {
+   *  the player's camera back as it was (or, for multi-shot entrances, behind the player looking toward the last `lookAt` point). */
+  applyCamera(cam: Pick<CameraRig, 'position' | 'target'> & { yaw?: number }, physics: Pick<PhysicsWorld, 'raycast' | 'groundHeight'> | null, bounds?: Box3): void {
     const spec = this.spec;
     if (!spec) {
       if (this.home) {
-        cam.position = this.home.position;
+        cam.position = this.home.endPos ?? this.home.position;
         cam.target = this.home.target;
+        if (this.home.endYaw !== undefined && typeof cam.yaw === 'number') cam.yaw = this.home.endYaw;
         this.home = null;
+        this.pendingLookAt = null;
+      } else if (this.pendingLookAt) {
+        const end = aimedBehind({ position: copy3(cam.position), target: copy3(cam.target) }, this.pendingLookAt);
+        cam.position = end.position;
+        if (typeof cam.yaw === 'number') cam.yaw = end.yaw;
+        this.pendingLookAt = null;
       }
       return;
     }
     // (one that follows straight on another finds the first one's shot in `cam`, and keeps the camera already taken)
     const home = (this.home ??= { position: copy3(cam.position), target: copy3(cam.target) });
+    this.pendingLookAt = null;
+
+    if (spec.shots && spec.shots.length > 0) {
+      this.applyMultiShot(spec, spec.shots, home, cam, physics, bounds);
+      return;
+    }
+
     const p = this.progress;
     const drift = this.reducedMotion ? 0 : SHOT.dolly * p;
     const shot = clearCamera(physics, spec.lookAt, lerp3(spec.camPos, spec.lookAt, drift), { bounds });
@@ -241,6 +257,60 @@ export class BossEntrance {
       cam.position = lerp3(way, clearCamera(physics, target, way, { bounds }), Math.min(1, w / SHOT.clearFrom));
       cam.target = target;
     }
+    this.applyJolt(cam, p);
+  }
+
+  /** Multi-shot playback (`spec.shots`): hard cuts between shots, even point-to-point motion within each shot,
+   *  and from the last shot's `until` to `duration` a smooth return behind the player aimed at the last `lookAt`. */
+  private applyMultiShot(
+    spec: BossEntranceSpec,
+    shots: readonly NonNullable<BossEntranceSpec['shots']>[number][],
+    home: { position: Vec3; target: Vec3; endPos?: Vec3; endYaw?: number },
+    cam: Pick<CameraRig, 'position' | 'target'> & { yaw?: number },
+    physics: Pick<PhysicsWorld, 'raycast' | 'groundHeight'> | null,
+    bounds?: Box3,
+  ): void {
+    const lastShot = shots[shots.length - 1];
+    const lastLookAt = lastShot.lookAt[lastShot.lookAt.length - 1] ?? spec.lookAt;
+    const lastEye = lastShot.camPos[lastShot.camPos.length - 1] ?? spec.camPos;
+    if (!home.endPos) {
+      const end = aimedBehind(home, lastLookAt);
+      home.endPos = end.position;
+      home.endYaw = end.yaw;
+    }
+    const t = this.elapsed;
+    // Active shot (hard cut between shots; within a shot, points are evenly spread over [start, until])
+    let start = 0;
+    for (const s of shots) {
+      if (t < s.until - 1e-9) {
+        const span = Math.max(1e-6, s.until - start);
+        const u = this.reducedMotion ? 1 : clamp((t - start) / span, 0, 1);
+        const look = samplePath(s.lookAt, u, spec.lookAt);
+        const eye = samplePath(s.camPos, u, spec.camPos);
+        cam.position = clearCamera(physics, look, eye, { bounds });
+        cam.target = look;
+        this.applyJolt(cam, this.progress);
+        return;
+      }
+      start = s.until;
+    }
+    // Return leg: from lastShot.until to spec.duration, glide back behind the player looking toward lastLookAt
+    const retSpan = Math.max(1e-6, spec.duration - lastShot.until);
+    const r = this.reducedMotion ? 1 : easeInOutCubic(clamp((t - lastShot.until) / retSpan, 0, 1));
+    const fromEye = clearCamera(physics, lastLookAt, lastEye, { bounds });
+    if (r >= 1) {
+      cam.position = copy3(home.endPos);
+      cam.target = copy3(home.target);
+    } else {
+      const target = lerp3(lastLookAt, home.target, r);
+      const way = lerp3(fromEye, home.endPos, r);
+      cam.position = lerp3(way, clearCamera(physics, target, way, { bounds }), Math.min(1, (1 - r) / SHOT.clearFrom));
+      cam.target = target;
+    }
+    if (home.endYaw !== undefined && typeof cam.yaw === 'number') cam.yaw = home.endYaw;
+  }
+
+  private applyJolt(cam: Pick<CameraRig, 'position' | 'target'>, p: number): void {
     const jolt = this.beat.jolt === undefined ? this.jolt : this.beat.jolt;
     if (!this.reducedMotion && jolt && p >= jolt.at && p < jolt.at + jolt.duration) {
       const u = (p - jolt.at) / jolt.duration;
@@ -273,8 +343,40 @@ export class BossEntrance {
   }
   private finish(spec: BossEntranceSpec, skipped: boolean): void {
     this.seen.add(spec.id);
+    if (spec.shots && spec.shots.length > 0) {
+      const last = spec.shots[spec.shots.length - 1];
+      const look = last.lookAt[last.lookAt.length - 1] ?? spec.lookAt;
+      if (this.home && !this.home.endPos) {
+        const end = aimedBehind(this.home, look);
+        this.home.endPos = end.position;
+        this.home.endYaw = end.yaw;
+      } else if (!this.home) {
+        this.pendingLookAt = copy3(look);
+      }
+    }
     this.spec = null;
     this.elapsed = 0;
     this.hooks.onEnd?.(spec, skipped);
   }
+}
+
+/** Evenly interpolate along a shot's point list (`u` in 0..1); one point stands still. */
+function samplePath(pts: readonly Vec3[], u: number, fallback: Vec3): Vec3 {
+  if (!pts.length) return copy3(fallback);
+  if (pts.length === 1) return copy3(pts[0]);
+  const s = clamp(u, 0, 1) * (pts.length - 1);
+  const i = Math.min(Math.floor(s), pts.length - 2);
+  return lerp3(pts[i], pts[i + 1], s - i);
+}
+
+/** Place the player's camera behind `home.target` at the same horizontal distance and height, looking toward `lookAt`. */
+function aimedBehind(home: { position: Vec3; target: Vec3 }, lookAt: Vec3): { position: Vec3; yaw: number } {
+  const dx = lookAt.x - home.target.x, dz = lookAt.z - home.target.z;
+  const r = Math.hypot(home.position.x - home.target.x, home.position.z - home.target.z);
+  const dy = home.position.y - home.target.y;
+  const yaw = Math.hypot(dx, dz) > 1e-4 ? Math.atan2(dx, dz) : Math.atan2(home.target.x - home.position.x, home.target.z - home.position.z);
+  return {
+    yaw,
+    position: { x: home.target.x - Math.sin(yaw) * r, y: home.target.y + dy, z: home.target.z - Math.cos(yaw) * r },
+  };
 }
