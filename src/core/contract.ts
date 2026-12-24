@@ -1310,6 +1310,8 @@ export interface Battle {
    *  To be drawn it needs a decor 'routeMarker' tagged 'heart-well' on that spot; its solids are tagged 'heart-well' and
    *  'heart-well-roof', and its body stands over the spot, or he cannot drink through it. */
   well?: Vec3;
+  /** Reds who press him go through doors and up inner stairs after him, at most 3 inside (the garden's pagoda). Absent = false, as today. */
+  indoors?: boolean;
 }
 
 /** A battle as it stands, for the picture and the HUD: the game hands over the list of all of them every frame, right from the first one
