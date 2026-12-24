@@ -6,7 +6,6 @@ import { makeTestLevel } from '../../core/testLevel';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
 import { gardenDoors } from '../../world/journey/palace/gardenDoors';
 import { gardenEdge } from '../../world/journey/palace/gardenEdge';
-import { gardenScenes } from '../../world/journey/palace/gardenScenes';
 import { gardenTower } from '../../world/journey/palace/gardenTower';
 import { PalaceBuilder } from '../../world/journey/palace/kit';
 import { Waymarks } from './waymarks';
@@ -16,7 +15,6 @@ function scene() {
   level.terrain=terrainFromFn(-70,830,1,175,75,()=>plan.floor);
   const b=new PalaceBuilder(level);
   const site={level,b,stairs:[],changed:[],removed:[],coped:new Set<number>()};
-  gardenScenes(site);
   gardenTower(site);
   gardenEdge(site);
   gardenDoors(site);

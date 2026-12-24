@@ -56,6 +56,7 @@ import { SwingGate } from './gate';
 import { gardenSeal, type SealSeason } from './gardenSeal';
 import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 import { GardenCues } from './gardenCues';
+import { PAGODA } from '../../world/journey/palace/courtPagoda';
 import { waterGuardian } from './waterGuardian';
 import { leafGroup } from './gardenLeaves';
 import { DOOR_PARTS } from '../../world/journey/palace/gardenDoors';
@@ -467,7 +468,9 @@ export class InkWorldRenderer implements WorldRenderer {
       if(shafts.has(s)) continue;
       // (the run on the gate tops: these pieces lie inside the drawn beams and only carry the player)
       if(s.tag==='torii-top'||tomb?.parts.has(s)||(memorial && isMemorial(s))||summerFork?.parts.has(s)) continue;
-      if(leafGroup(s.tag)||s.tag===DOOR_PARTS.shutter) { gardenDoors.push(s); continue; }
+      if(leafGroup(s.tag)||s.tag===DOOR_PARTS.shutter||s.tag===PAGODA.door.tag||s.tag===PAGODA.shutter.tag) {
+        gardenDoors.push(s); continue;
+      }
       if(s.tag?.startsWith('garden-tree-')) { garden=true; continue; }
       if(s.tag==='garden-set-rock') {
         if(!curb) batch(s.box.min,f=>f.litter(gravelCurb(terrain),true));
@@ -914,6 +917,7 @@ export class InkWorldRenderer implements WorldRenderer {
   setGardenShutterOpen(open:boolean|'closing') { this.gardenCues?.setShutterOpen(open); }
   setGardenDoorOpen(group:1|2|3|4,open:boolean|'waiting'|'closing') { this.gardenCues?.setGateOpen(open,group); }
   setGardenSeal(season:SealSeason,strength:number) { this.seal?.set(season,strength); }
+  setPagodaOpen(open:boolean|'closing') { this.gardenCues?.setPagodaOpen(open); }
   setPagodaLit(lit:boolean) { this.gardenCues?.setLit(lit); }
 
   setBattles(list:readonly BattleView[]) {
