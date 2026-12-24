@@ -67,6 +67,7 @@ export class Engine {
   private failed = false; // no Web Audio here: not tried again
   private gone = false;
   private told = false;
+  private unhear: (() => void) | null = null; // from the settings
   // the master's last ramp, to continue from where it is (a node's own `value` is not reliable during a ramp in every browser)
   private ramp = { from: 0, to: 0, at: 0, time: 0 };
   // the camera
@@ -85,7 +86,7 @@ export class Engine {
     this.hidden = document.hidden;
     for (const g of GESTURES) window.addEventListener(g, this.gesture, { capture: true, passive: true });
     document.addEventListener('visibilitychange', this.shown);
-    this.settings.onChange(this.volume);
+    this.unhear = this.settings.onChange(this.volume);
   }
 
   get ready(): boolean {
@@ -207,6 +208,8 @@ export class Engine {
     this.decoded = false;
     if (typeof window !== 'undefined') for (const g of GESTURES) window.removeEventListener(g, this.gesture, { capture: true });
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.shown);
+    this.unhear?.();
+    this.unhear = null;
     const ctx = this.ctx;
     this.ctx = null;
     this.master = null;
@@ -260,6 +263,25 @@ export class Engine {
     const Context = g.AudioContext ?? g.webkitAudioContext;
     if (!Context) throw new Error('no Web Audio in this browser');
     const ctx = new Context();
+    let master: GainNode;
+    try {
+      master = this.wire(ctx);
+    } catch (e) {
+      // half built, it would stay open for good: nobody else knows it
+      this.voices.length = 0;
+      ctx.close().catch(() => undefined);
+      throw e;
+    }
+    this.ctx = ctx;
+    this.master = master;
+    const to = this.wanted();
+    master.gain.value = to;
+    this.ramp = { from: to, to, at: ctx.currentTime, time: PAUSE };
+    this.decode();
+  }
+
+  /** Voices, their mix and the limiter. */
+  private wire(ctx: AudioContext): GainNode {
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -8;
     limiter.ratio.value = 8;
@@ -278,12 +300,7 @@ export class Engine {
       } else gain.connect(master);
       this.voices.push({ gain, pan, src: null, name: null, owner: 0, start: 0, end: 0, level: 0, loud: 0, leaving: false });
     }
-    this.ctx = ctx;
-    this.master = master;
-    const to = this.wanted();
-    master.gain.value = to;
-    this.ramp = { from: to, to, at: ctx.currentTime, time: PAUSE };
-    this.decode();
+    return master;
   }
 
   // ---------------------------------------------------------------- volume

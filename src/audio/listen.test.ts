@@ -152,14 +152,14 @@ describe('blades', () => {
     expect(hear('hit', hit('shuriken'))?.own).toBe(false);
   });
 
-  it('steel rings on a guard, on armour and on a star cut in the air', () => {
+  it('steel rings on a guard, on armour (which says guard) and on a star cut in the air', () => {
     const hear = ears();
     const sword = { name: 'blade-on-blade', gain: 1, speed: 1 };
     const star = { name: 'blade-on-blade', gain: dB(-5), speed: 1.25 };
     expect(hear('deflect', turned({ kind: 'swipe', guard: true }))).toMatchObject(sword);
     expect(hear('deflect', turned({ kind: 'swipe', by: 'parry' }))).toMatchObject(sword);
     expect(hear('deflect', turned({ kind: 'swipe', by: 'guard' }))).toMatchObject(sword);
-    for (const kind of ['shuriken', 'enemyShuriken', 'enemyArrow'] as const) expect(hear('deflect', turned({ kind })), kind).toMatchObject(star);
+    for (const kind of ['shuriken', 'enemyShuriken', 'enemyArrow'] as const) expect(hear('deflect', turned({ kind, guard: true })), kind).toMatchObject(star);
     expect(hear('deflect', turned({ kind: 'shuriken', guard: true, by: 'guard' }))).toMatchObject(star);
     expect(hear('deflect', turned({ kind: 'shuriken', guard: true, by: 'parry' }))).toMatchObject(star);
     expect(hear('deflect', turned({}))).toMatchObject(star);
@@ -169,6 +169,8 @@ describe('blades', () => {
     const hear = ears({ all: true });
     expect(hear('deflect', turned({ kind: 'swipe' }))).toBeNull();
     expect(hear('deflect', turned({ kind: 'enemySlash', targetId: ME }))).toBeNull();
+    // (Sol: Berserk takes no harm from a star and says no guard)
+    for (const kind of ['shuriken', 'enemyShuriken', 'enemyArrow'] as const) expect(hear('deflect', turned({ kind, targetId: ME })), kind).toBeNull();
     for (const by of ['roll', 'step', 'duck', 'vanish', 'drift'] as const) expect(hear('deflect', turned({ kind: 'shuriken', guard: true, by })), by).toBeNull();
     for (const kind of ['fire', 'enemyFire', 'hazard'] as const) expect(hear('deflect', turned({ kind, guard: true })), kind).toBeNull();
   });

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { Engine } from './engine';
 import { FIXED_DT, type Actor, type GameEvents, type Level, type SimContext } from '../core/contract';
 import { EventBus } from '../core/events';
 import { scriptedInput } from '../core/input';
@@ -247,6 +248,28 @@ describe('when sound may start', () => {
     expect(ctx.state).toBe('closed');
     expect(ctx.sources).toHaveLength(0);
     expect(FakeContext.all).toHaveLength(1);
+  });
+
+  it('dispose also leaves the settings', () => {
+    let subscribed = 0;
+    const settings = { volume: 1, muted: false, pick: () => 'a' as const, choose: () => undefined, onChange: () => (subscribed++, () => void subscribed--) };
+    const engine = new Engine(settings);
+    engine.arm();
+    expect(subscribed).toBe(1);
+    engine.dispose();
+    expect(subscribed).toBe(0);
+  });
+
+  it('a context whose nodes cannot be made is closed again', async () => {
+    vi.stubGlobal('AudioContext', class extends FakeContext { override createDynamicsCompressor(): never { throw new Error('no node'); } });
+    const { audio } = make();
+    audio.load();
+    gesture();
+    expect(FakeContext.all).toHaveLength(1);
+    expect(FakeContext.all[0].state).toBe('closed');
+    gesture();
+    expect(FakeContext.all).toHaveLength(1);
+    audio.dispose();
   });
 });
 

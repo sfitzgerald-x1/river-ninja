@@ -259,10 +259,13 @@ async function build(): Promise<void> {
     say(waitTill === null ? (loadAsked ? '' : 'Silent: the browser allows sound only after a click.') : 'Waiting for the sound…');
   };
 
-  let shown = '';
+  let newest = NaN;
   const showHeard = (): void => {
+    const last = audio!.heard.length ? audio!.heard[audio!.heard.length - 1].at : NaN;
+    if (Object.is(last, newest)) return;
+    newest = last;
     const text = audio!.heard.filter((h) => h.at > heardBefore).map((h) => (SOUNDS[h.name].versions === 2 ? `${h.name} ${h.version.toUpperCase()}` : h.name)).slice(-6).join(' · ');
-    if (text !== shown) $('heard').textContent = shown = text;
+    $('heard').textContent = text;
   };
   new Loop({
     step() {

@@ -109,8 +109,9 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       if (e.kind !== undefined && HIT[e.kind] === 'none') return null; // fire on a guard does not ring
       // no kind, no guard: the sword cut a thrown weapon out of the air
       const cut = e.kind === undefined && !e.guard && e.by === undefined;
+      // (every guard and all armour says `guard`: without it the blow, or the star, met i-frames or a body in Berserk, and no steel)
+      if (!cut && !e.guard && e.by === undefined) return null;
       const thrown = cut || (e.kind !== undefined && HIT[e.kind] === 'thrown');
-      if (!thrown && !e.guard && e.by === undefined) return null; // i-frames
       const me = o.playerId();
       return cue('blade-on-blade', e.pos, e.attackerId, e.attackerId === me && (cut || !thrown), thrown ? -5 : 0, thrown ? 1.25 : 1);
     },
