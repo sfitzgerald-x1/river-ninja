@@ -6,6 +6,7 @@ import { terrainFromFn } from '../core/terrain';
 import { makeTestLevel } from '../core/testLevel';
 import { camera } from './fakeAudio.testkit';
 import { Places, fade, type Heard } from './lasting';
+import { SOUNDS } from './sounds';
 
 /** An empty plain at height 0, 160 m each way. */
 function plain(more: Partial<Level> = {}, height: (x: number, z: number) => number = () => 0): Level {
@@ -20,11 +21,12 @@ const river = (width: number, flow = 1.5): River => ({ points: [{ x: -100, y: 0 
 const fire = (x: number, more: Partial<FireZoneView> = {}): FireZoneView => ({ id: 1, pos: v3(x, 0, 0), radius: 1, age: 1, duration: 4, faction: 'enemy', ...more });
 
 describe('water', () => {
-  it('a river at 1, 5 and 20 m from its bank', () => {
+  it('a river at 1, 5, 10 and 20 m from its bank', () => {
     const p = places(plain({ rivers: [river(10)] }));
     expect(at(p, 0, 0, 6).loud.river).toBe(1);
-    expect(at(p, 0, 0, 10).loud.river).toBeCloseTo(0.756, 3);
-    expect(at(p, 0, 0, 25).loud.river).toBeCloseTo(0.022, 3);
+    expect(at(p, 0, 0, 10).loud.river).toBe(1);
+    expect(at(p, 0, 0, 15).loud.river).toBeCloseTo(0.56, 3);
+    expect(at(p, 0, 0, 25).loud.river).toBeCloseTo(0.0467, 3);
     expect(at(p, 0, 0, 27.1).loud.river).toBe(0);
   });
 
@@ -54,7 +56,7 @@ describe('water', () => {
           const [ex, ez] = [b.x - a.x, b.y - a.y];
           const t = Math.min(1, Math.max(0, ((x - a.x) * ex + (z - a.y) * ez) / (ex * ex + ez * ez)));
           const flat = Math.max(0, Math.hypot(x - a.x - ex * t, z - a.y - ez * t) - (r.widths[i - 1] + (r.widths[i] - r.widths[i - 1]) * t) / 2);
-          best = Math.max(best, fade(Math.hypot(flat, r.surfaceY[i - 1] + (r.surfaceY[i] - r.surfaceY[i - 1]) * t - 4), 4, 22));
+          best = Math.max(best, fade(Math.hypot(flat, r.surfaceY[i - 1] + (r.surfaceY[i] - r.surfaceY[i - 1]) * t - 4), 7, 22));
         }
         expect(at(p, x, 4, z).loud.river, `${x}, ${z}`).toBeCloseTo(best, 9);
         if (best > 0) some++;
@@ -63,14 +65,22 @@ describe('water', () => {
   });
 
   const falls = (drop: number, halfWidth: number): Partial<Level> => ({ falls: [{ lip: v3(0, drop, 0), foot: v3(0, 0, 0), dir: { x: 1, z: 0 }, halfWidth, drop }] });
-  it('a waterfall at 1, 5 and 20 m, halfway up as well as at its foot', () => {
+  it('a waterfall at 1, 5, 20 and 40 m, halfway up as well as at its foot', () => {
     const p = places(plain(falls(10, 5)));
     for (const y of [0, 5, 10]) {
       expect(at(p, 1, y, 0).loud.waterfall).toBe(1);
       expect(at(p, 5, y, 0).loud.waterfall).toBe(1);
-      expect(at(p, 20, y, 0).loud.waterfall).toBeCloseTo(0.308, 3);
+      expect(at(p, 20, y, 0).loud.waterfall).toBeCloseTo(0.8571, 3);
+      expect(at(p, 40, y, 0).loud.waterfall).toBeCloseTo(0.2143, 3);
     }
     expect(at(p, 61, 0, 0).loud.waterfall).toBe(0);
+  });
+
+  it('a high fall is heard over the river it feeds, from 15 m before it and the ear 6 m behind him', () => {
+    const p = at(places(plain({ rivers: [river(6, 1.4)], ...falls(24, 1.5) })), 0, 2.6, 21);
+    const dB = (n: 'river' | 'waterfall') => SOUNDS[n].level + 20 * Math.log10(p.loud[n]);
+    expect(p.loud.river).toBeGreaterThan(0);
+    expect(dB('waterfall')).toBeGreaterThan(dB('river') + 3);
   });
 
   it('louder with its drop and its width', () => {
@@ -81,21 +91,23 @@ describe('water', () => {
 });
 
 describe('fires', () => {
-  it('a camp fire at 1, 5 and 20 m, and no other decor', () => {
+  it('a camp fire at 1, 5, 10 and 20 m, and no other decor', () => {
     const decor: Level['decor'] = [{ id: 1, kind: 'campfire', pos: v3(), yaw: 0, scale: 1, seed: 1 }, { id: 2, kind: 'stoneLantern', pos: v3(60, 0, 0), yaw: 0, scale: 1, seed: 1 }];
     const p = places(plain({ decor }));
     expect(at(p, 1, 0, 0).loud.campfire).toBe(1);
-    expect(at(p, 5, 0, 0).loud.campfire).toBeCloseTo(0.368, 3);
+    expect(at(p, 5, 0, 0).loud.campfire).toBe(1);
+    expect(at(p, 10, 0, 0).loud.campfire).toBeCloseTo(0.5091, 3);
     expect(at(p, 20, 0, 0).loud.campfire).toBe(0);
     expect(at(p, 60, 0, 0).loud.campfire).toBe(0);
   });
 
-  it('burning ground at 1, 5 and 20 m from its edge', () => {
+  it('burning ground at 1, 5, 10 and 20 m from its edge', () => {
     const p = places(plain());
     const loud = (d: number) => at(p, 0, 0, 0, undefined, [fire(1 + d)]).loud['fire-zone'];
     expect(loud(1)).toBe(1);
-    expect(loud(5)).toBeCloseTo(0.76, 3);
-    expect(loud(20)).toBeCloseTo(0.04, 3);
+    expect(loud(5)).toBe(1);
+    expect(loud(10)).toBeCloseTo(0.5765, 3);
+    expect(loud(20)).toBeCloseTo(0.0824, 3);
     expect(at(p, 0, 0, 0).loud['fire-zone']).toBe(0);
   });
 

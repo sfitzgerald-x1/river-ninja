@@ -95,7 +95,7 @@ export const SOUNDS: Record<SoundName, Sound> = {
   'fire-zone': { says: 'Burning ground', made: false, versions: 1, takes: 0, level: -26, reach: 24, game: true, vary: 0 },
   river: { says: 'River', made: false, versions: 1, takes: 0, level: -30, reach: 22, game: true, vary: 0 },
   waterfall: { says: 'Waterfall', made: false, versions: 1, takes: 0, level: -24, reach: 60, game: true, vary: 0 },
-  campfire: { says: 'Camp fire', made: false, versions: 1, takes: 0, level: -32, reach: 12, game: true, vary: 0 },
+  campfire: { says: 'Camp fire', made: false, versions: 1, takes: 0, level: -32, reach: 18, game: true, vary: 0 },
   wind: { says: 'Wind', made: false, versions: 1, takes: 0, level: -36, reach: 0, game: true, vary: 0 },
 };
 

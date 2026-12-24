@@ -27,8 +27,9 @@ export const GLIDE: Readonly<Record<LastingName, readonly [number, number]>> = {
 
 const CELL = 32; // m
 const SIDE = 4; // m: nearer than this a source moves to the middle, so that walking through it does not flip the side
-/** m: full loudness up to here */
-const NEAR = { fire: 4, river: 4, fall: 8, camp: 2.5 };
+/** m: full loudness up to here. The ear is the camera, and that hangs about 6 m behind him: what he stands at is so far from it. A fall is
+ *  heard over the river it feeds. */
+const NEAR = { fire: 7, river: 7, fall: 18, camp: 7 };
 const FAST = 1.5; // m/s: a river at its loudest (the journey's flow at 1.4)
 const SHEET = 100; // m²: a fall at its loudest
 

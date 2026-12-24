@@ -43,6 +43,8 @@ interface Voice {
   name: SoundName | null;
   owner: number;
   start: number;
+  /** Which start of all it was: many may share one tick of the audio clock. */
+  nth: number;
   end: number;
   /** Gain as set on the node. */
   level: number;
@@ -85,6 +87,7 @@ export class Engine {
   /** How loud each lasting sound is now: the same curve as its node's. */
   readonly lasting = Object.fromEntries(LASTING.map((n) => [n, 0])) as Record<LastingName, number>;
   private readonly longs: Long[] = LASTING.map((name) => ({ name, gain: null, pan: null, src: null, version: 'a', on: false, to: 0, side: 0, glide: 1, soundedAt: 0 }));
+  private starts = 0;
   private askAt = 0;
   private glidedAt = 0;
   private lost = false; // the level could not be read: not tried again
@@ -200,7 +203,7 @@ export class Engine {
         continue;
       }
       running++;
-      if (!oldest || v.start < oldest.start) oldest = v;
+      if (!oldest || v.nth < oldest.nth) oldest = v;
       // (a warning that sounds gives its place to nothing)
       if (!(v.name && SOUNDS[v.name].first) && (!quietest || v.loud < quietest.loud)) quietest = v;
       if (v.name !== cue.name) continue;
@@ -247,6 +250,7 @@ export class Engine {
     free.name = cue.name;
     free.owner = cue.owner;
     free.start = now;
+    free.nth = ++this.starts;
     free.end = now + cue.after + (take.buffer.duration - take.from) / speed;
     free.level = g;
     free.loud = loud;
@@ -441,7 +445,7 @@ export class Engine {
         gain.connect(pan);
         pan.connect(master);
       } else gain.connect(master);
-      this.voices.push({ gain, pan, src: null, name: null, owner: 0, start: 0, end: 0, level: 0, loud: 0, leaving: false });
+      this.voices.push({ gain, pan, src: null, name: null, owner: 0, start: 0, nth: 0, end: 0, level: 0, loud: 0, leaving: false });
     }
     for (const l of this.longs) {
       if (!SOUNDS[l.name].made) continue;
