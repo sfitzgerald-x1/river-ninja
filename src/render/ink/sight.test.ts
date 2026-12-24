@@ -172,8 +172,9 @@ it('retains brief grazes, follows placements through compaction and eases out ov
 
 it('resets the chase layer on overview, missing actor, long survey and level teardown',()=>{
   const {sight,camera,mesh,update}=fixture();
-  for(const reason of ['overview','missing','survey']) {
-    camera.position.z=0;camera.userData.overview=false;update();expect(sight.active).toBe(1);
+  for(const reason of ['cinematic','overview','missing','survey']) {
+    camera.position.z=0;camera.userData.overview=camera.userData.cinematic=false;update();expect(sight.active).toBe(1);
+    camera.userData.cinematic=reason==='cinematic';
     camera.userData.overview=reason==='overview';if(reason==='survey') camera.position.z=-72;
     sight.update(camera,.016,reason==='missing'?[]:[player]);expect(sight.active).toBe(0);
     expect(mesh.layers.isEnabled(GHOST_LAYER)).toBe(false);
