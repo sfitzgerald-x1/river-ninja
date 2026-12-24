@@ -776,7 +776,17 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
           if (!tl.gateOpened && tl.elapsed >= 3.45 - 1e-9) {
             tl.gateOpened = true;
             openDoor(2);
-            for (const { ids, caster } of tl.pendingCalls) arrive(2, ids, caster, undefined, true);
+            for (const { ids, caster } of tl.pendingCalls) {
+              arrive(2, ids, caster, undefined, true);
+              // Let the first reds charge straight out as the leaves part (instead of waiting the full 1.25 s openingLeft[2]; Garrison 0d708eef).
+              for (const id of ids) {
+                const l = leads.get(id);
+                if (l) {
+                  l.wait = Math.min(l.wait, 0.12);
+                  l.secs = Math.min(l.secs, 0.75);
+                }
+              }
+            }
           }
         } else if (shown.autumnLady && shown.keeper) {
           const al = shown.autumnLady;
@@ -791,9 +801,19 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
             const u = (al.elapsed - 1.4) / 0.9, ease = u * u * (3 - 2 * u);
             put(shown.keeper, lerp3(al.lowOut, al.highOut, ease));
           } else put(shown.keeper, al.highOut);
-          if (!al.fightersCalled && al.elapsed >= 2.45 - 1e-9) {
+          if (!al.fightersCalled && al.elapsed >= 2.35 - 1e-9) {
             al.fightersCalled = true;
-            for (const { ids, caster } of al.pendingCalls) arrive(3, ids, caster, undefined, false);
+            for (const { ids, caster } of al.pendingCalls) {
+              arrive(3, ids, caster, undefined, false);
+              // Fighters pour out right behind the 2.30 s leaf wave instead of waiting inside the gate (Garrison 0d708eef).
+              for (const id of ids) {
+                const l = leads.get(id);
+                if (l) {
+                  l.wait = Math.min(l.wait, 0.2);
+                  l.secs = Math.min(l.secs, 1.35);
+                }
+              }
+            }
           }
           clearFor[3] = 0; // hold Autumn's gate open continuously from 0.15 s until her fighters pour out (Captain 05dcfa89)
         } else if (shown.snowBlades) {
@@ -1107,8 +1127,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         { until: 1.4, camPos: [{ x: gx, y: gy + 1.05, z: outZ + 5.6 }, { x: gx, y: gy + 1.05, z: outZ + 6.0 }], lookAt: [{ x: gx, y: gy + 1.25, z: outZ - 0.8 }, { x: gx, y: gy + 1.25, z: outZ + 2.0 }], fov: 48 },
         // Shot 2 (1.40..2.75 s): tilts up as she rises in front of the grey wall & casts the leaf wave (2.30 s), title card in upper-left
         { until: 2.75, camPos: [{ x: gx, y: gy + 1.05, z: outZ + 6.0 }, { x: gx, y: gy + 1.25, z: outZ + 6.4 }], lookAt: [{ x: gx, y: gy + 1.5, z: outZ + 2.2 }, { x: gx, y: gy + 2.35, z: outZ + 2.2 }], fov: 48 },
-        // Shot 3 (2.75..4.30 s): low garden shot — leaf wave rolls toward camera, breaks apart, fighters pour out running, large; hard cut back at 4.30 s
-        { until: 4.3, camPos: [{ x: gx + 0.4, y: gy + 0.9, z: outZ + 7.2 }, { x: gx + 0.4, y: gy + 0.95, z: outZ + 8.0 }], lookAt: [{ x: gx, y: gy + 1.2, z: outZ + 1.2 }, { x: gx, y: gy + 1.2, z: outZ + 3.8 }], fov: 50 },
+        // Shot 3 (2.75..4.30 s): low garden shot — keeps Lady's full head (hovering at gy+2.2) in frame while fighters pour out running behind the wave; hard cut back at 4.30 s
+        { until: 4.3, camPos: [{ x: gx + 0.4, y: gy + 1.15, z: outZ + 8.6 }, { x: gx + 0.4, y: gy + 1.2, z: outZ + 9.4 }], lookAt: [{ x: gx, y: gy + 2.05, z: outZ + 1.8 }, { x: gx, y: gy + 2.05, z: outZ + 3.6 }], fov: 54 },
       ];
       const duration = 4.3;
       const cues: EntranceCue[] = [{ at: 2.3, cue: 'wave', seconds: 1.5, pos: wavePos }];
@@ -1137,8 +1157,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       const shots = [
         // Shot 1 (0.00..1.35 s): wide shot — stone rolls aside, dark opening, first dash out
         { until: 1.35, camPos: [{ x: outX + 12.5, y: gy + 1.7, z: gz + 1.0 }, { x: outX + 13.5, y: gy + 1.6, z: gz + 0.6 }], lookAt: [{ x: outX + 0.5, y: gy + 1.4, z: gz }, { x: outX + 3.5, y: gy + 1.3, z: gz }], fov: 48 },
-        // Shot 2 (1.35..3.20 s): low close to snow (~1.0 m high) as both shoot toward the camera and stop large (~1/3 height each) side by side with title; hard cut back at 3.20 s
-        { until: 3.2, camPos: [{ x: outX + 16.5, y: gy + 1.0, z: gz + 0.3 }, { x: outX + 17.2, y: gy + 1.05, z: gz }], lookAt: [{ x: outX + 9.5, y: gy + 1.15, z: gz }, { x: outX + 11.0, y: gy + 1.25, z: gz }], fov: 44 },
+        // Shot 2 (1.35..3.20 s): low close to snow, shifted south (z = gz - 2.4..-2.0) to clear the foreground stone in front of 3115 (Garrison 0d708eef); hard cut back at 3.20 s
+        { until: 3.2, camPos: [{ x: outX + 16.0, y: gy + 1.35, z: gz - 2.4 }, { x: outX + 16.8, y: gy + 1.35, z: gz - 2.0 }], lookAt: [{ x: outX + 9.5, y: gy + 1.2, z: gz + 0.2 }, { x: outX + 11.0, y: gy + 1.25, z: gz + 0.2 }], fov: 44 },
       ];
       const duration = 3.2;
       const mid1: Vec3 = { x: (r1Start.x + r1End.x) / 2, y: gy + 1.0, z: (r1Start.z + r1End.z) / 2 };
