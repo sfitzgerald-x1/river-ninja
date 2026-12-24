@@ -23,37 +23,18 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
 import { buildAscent } from './ascent/build';
 import { buildJourney } from './ascent/journey';
-import { AUTUMN_BANK_ON } from './autumnBank';
 import { FOREST_GROUND_ON, NEW_VALLEY } from './forestGround';
 import { FOREST_HUNT_ON } from './journey/forestHunt';
 import { GRAVEYARD } from './journey/mournersOn';
-import { AUTUMN_PATCHES_ON } from './journey/autumnPatches';
-import { AUTUMN_PATH_MAPLES_ON } from './journey/autumnPathMaples';
-import { BOSS_EXITS_ON } from './journey/bossExits';
-import { CAMPFIRES_OPEN } from './journey/campfiresOn';
-import { EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { FAR_BANK_ON } from './journey/farBank';
-import { GATE_TOPS_ON } from './journey/gateTops';
 import { GATES_FORK_ON } from './journey/gatesFork';
-import { KNIGHT_POSTS_ON, WAYSTATION_SHRINE_GONE } from './journey/leg3';
-import { LESSON_GONE } from './journey/lesson';
 import { PALACE_STAGES } from './journey/palace/palace';
-import { WAYSTATION_VILLAGE_ON } from './journey/waystationVillageOn';
 import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
-import { WOOD_BRIDGE_ON } from './journey/woodBridge';
-import { DEN_ON } from './journey/den';
-import { EMPRESS_DEN_ON } from './empressDen';
 import { POND_CROSSING_ON, POND_SOUTH_ON } from './journey/pondCrossing';
-import { CLEAR_CROWNS_ON } from './journey/sakuraBlend';
-import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
-import { FALLS_HILL_ON } from './fallsHill';
-import { FORK_BANK_ON } from './forkBank';
-import { KING_ROCK_ON } from './kingRock';
 import { PALACE_GROUND_ON } from './relief';
-import { RING_GROUND_ON } from './ringGround';
-import { SAKURA_GROUND_ON } from './sakuraGround';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
+import { collectEntries, type LaterEntry } from './switchRows.testkit';
 
 const T = { timeout: 3_600_000 };
 // (all nine recorded again, 2026-12-23, their first halves only: the two rails of the first bridge, `beam` in group 1320, reach down to the deck's underside, y 2.70 and not
@@ -75,33 +56,14 @@ const STRETCHED = ['be93a794cceab5a6 24185c1c4149c8cd', 'a61765ec7ee4696a 5fc2ce
  *  compared, so a pin still says what it said; a feature without such a switch re-pins. The last row holds that each of them changes the level */
 // (the fork in the thousand gates, GATES_FORK_ON, is built only with the far bank: off with it; its own row is below. The sakura maze's hidden path and its second
 //  flight of steps are built only with the maze: off with it)
-// (one switch to a line, in alphabetical order, so that two level changes do not meet here)
-const LATER: Record<string, { on: boolean }> = {
-  AUTUMN_BANK_ON,
-  AUTUMN_PATCHES_ON,
-  AUTUMN_PATH_MAPLES_ON,
-  BOSS_EXITS_ON,
-  CLEAR_CROWNS_ON,
-  CAMPFIRES_OPEN,
-  DEN_ON,
-  EMPRESS_DEN_ON,
-  EMPRESS_WOODS_ON,
-  FALLS_HILL_ON,
-  FAR_BANK_ON,
-  FORK_BANK_ON,
-  GATE_TOPS_ON,
-  KING_ROCK_ON,
-  KNIGHT_POSTS_ON,
-  LESSON_GONE,
-  POND_CROSSING_ON,
-  POND_SOUTH_ON,
-  RING_GROUND_ON,
-  SAKURA_GROUND_ON,
-  SAKURA_MAZE_ON,
-  WAYSTATION_SHRINE_GONE,
-  WAYSTATION_VILLAGE_ON,
-  WOOD_BRIDGE_ON,
-};
+// (one file to a switch, `./later/<NAME>.ts`, so that two level changes do not meet here)
+const LATER: Record<string, { on: boolean }> = Object.fromEntries(
+  collectEntries(import.meta.glob<{ default: LaterEntry }>('./later/*.ts', { eager: true })).map((e) => [e.name, e.sw]),
+);
+// (a file lost in a merge would go without a word: the least number of files there must be. `node scripts/split-switches.mjs` raises it)
+it('every switch in ./later/ is collected', () => {
+  expect(Object.keys(LATER).length).toBeGreaterThanOrEqual(24);
+});
 /** each with what it is as played: one that is off by default stays off in the played level */
 const LATER_PLAYED = Object.values(LATER).map((q) => ({ q, played: q.on }));
 
