@@ -15,6 +15,7 @@ import type { Player } from '../mechanics/player';
 import { deliverHit, makeHit } from '../mechanics/shared/damage';
 import { buildJourney } from '../world/ascent/journey';
 import { COURT_GATE } from '../world/journey/palace/courtKeepers';
+import { doorPlaces } from '../world/journey/palace/gardenDoors';
 import { GARDEN_COMPANY as C, GARDEN_GROUP as G, GARDEN_GROUPS_ON, placeGardenGroups } from '../world/journey/palace/gardenGroups';
 import { GARDEN_PLAN as P } from '../world/journey/palace/gardenPlan';
 import { palaceLift } from '../world/journey/palace/graph';
@@ -116,8 +117,14 @@ describe("the garden's four seasons in the game (seed 1)", () => {
       i.aspect = 16 / 9;
       return i;
     };
+    /** looked at after every step, also while an entrance plays */
+    const watch: (() => void)[] = [];
     /** One fixed step, as main.ts has it. While he lives nothing hurts him: his own skill is not the matter here. */
     const step = (): void => {
+      oneStep();
+      for (const look of watch) look();
+    };
+    const oneStep = (): void => {
       const raw = looking();
       if (garden.stepEntrance(raw, FIXED_DT).still) return;
       if (player.alive()) player.health.invuln = 1;
@@ -142,6 +149,17 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     const go = (p: Vec3, to = 0): void => { yaw = to; player.teleport(p, ctx(), to); };
     /** the leaves of this door that stand in the world */
     const leaves = (g: Season): number => sim.physics.dynamicSolids().filter((s) => s.tag === stage.doors[g].tag).length;
+    /** Is this body in door `g`, or in the room behind it? (`m`: m round them) */
+    const inDoor = (g: Season, a: Actor, m: number): boolean => {
+      const { leaves: L } = stage.doors[g], R = doorPlaces().find((d) => d.group === g)!.inside, { x, y, z } = a.pos;
+      return y < Math.max(...L.map((b) => b.max.y)) && x > Math.min(R.x0, ...L.map((b) => b.min.x)) - m && x < Math.max(R.x1, ...L.map((b) => b.max.x)) + m && z > Math.min(R.z0, ...L.map((b) => b.min.z)) - m && z < Math.max(R.z1, ...L.map((b) => b.max.z)) + m;
+    };
+    const enemyInDoor = (g: Season): boolean => sim.actors.some((a) => a.faction === 'enemy' && a.hp() > 0 && inDoor(g, a, 0.6));
+    /** WHAT STOPS HIM HE SEES: all of its leaves stand in the world while it is drawn shut, and none while it is open or still closing. */
+    const leavesAsSeen = (g: Season): void => {
+      const seen = garden.doorState(g), want = seen === true || seen === 'closing' ? 0 : setup.doorSolids[g].length;
+      if (leaves(g) !== want) expect(leaves(g), `door ${g} is drawn '${seen}'`).toBe(want);
+    };
     const state = () => battles.list().find((b) => b.groupId === G)!.state;
     /** He dies, and the world goes back as worldReset.ts and main.ts take it. */
     const die = (at: Vec3): void => {
@@ -157,11 +175,21 @@ describe("the garden's four seasons in the game (seed 1)", () => {
       resumePlayer(player, at, ctx());
       expect(player.alive()).toBe(true);
     };
-    return { level, sim, stage, setup, barred, battles, garden, player, came, told, seasons, hpAtSave, heals, warned, foot, step, until, enemy, living, strike, fell, go, leaves, state, die };
+    return { level, sim, stage, setup, barred, battles, garden, player, came, told, seasons, hpAtSave, heals, warned, foot, watch, step, until, enemy, living, strike, fell, go, leaves, inDoor, enemyInDoor, leavesAsSeen, state, die };
   }
 
   it('spring: its door, the entrance, the crowd that comes back once, the hearts, and the save between two seasons', () => {
     const p = page(), { sim, garden, player, stage } = p;
+    // ON EVERY STEP: its leaves are solid exactly while they are drawn shut, and it never stands open for more than 3 s with nobody in it and nobody on the way through
+    const drawn = new Set<DoorState>();
+    let empty = 0, longest = 0;
+    p.watch.push(() => {
+      p.leavesAsSeen(1);
+      drawn.add(garden.doorState(1));
+      const homeward = garden.wonSeasons >= 1 && p.living([...SPRING, ...stage.returns[1]!.map((c) => c.id)]).length > 0;
+      empty = garden.doorState(1) === true && !p.enemyInDoor(1) && !p.inDoor(1, player, 1.5) && !homeward ? empty + FIXED_DT : 0;
+      longest = Math.max(longest, empty);
+    });
     expect(p.level.solids.some((s) => Object.values(stage.doors).some((d) => d.tag === s.tag)), 'no leaf is static ground').toBe(false);
     for (let n = 0; n < 30; n++) p.step();
     expect([p.state(), p.told, garden.wonSeasons], 'outside nothing begins').toEqual(['waiting', [], 0]);
@@ -212,6 +240,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     const count = () => { most = Math.max(most, p.living(EVERY).length); swell = Math.max(swell, p.living([LIEUTENANT, ...BANDITS, ...ARMS, 3141, 3142]).length); };
     p.until(() => { count(); return p.living(BANDITS).length === BANDITS.length; }, 30, 'the first crowd is out');
     console.log(`REFILL first out: ${p.living(EVERY).length} up, back so far ${p.came.filter((s) => s.id >= 3132 && s.id <= 3149).map((s) => s.id)}`);
+    p.until(() => { count(); return garden.doorState(1) === false; }, 10, 'the door shuts behind them');
     p.fell([3094, 3095, 3096, 3125, 3126]);
     p.until(() => { count(); return RETURNS.every((id) => p.came.some((s) => s.id === id)); }, 20, 'whoever fell comes back once there is room');
     console.log(`REFILL most up ${most}, of the swell ${swell}; back ${p.came.filter((s) => s.id >= 3132 && s.id <= 3149).map((s) => s.id)}`);
@@ -228,15 +257,20 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect([p.seasons, garden.wonSeasons]).toEqual([[1], 1]);
     expect([player.hp(), p.hpAtSave]).toEqual([player.maxHp(), [player.maxHp()]]);
     expect(p.heals.length, 'one heal each').toBe(2);
-    p.until(() => !p.living([...SPRING, ...stage.returns[1]!.map((c) => c.id)]).length, 4.5, 'the rest have gone');
-    expect(garden.doorState(1)).toBe(true);
+    p.until(() => !p.living([...SPRING, ...stage.returns[1]!.map((c) => c.id)]).length, 5, 'the rest have gone');
+    p.until(() => garden.doorState(1) === false, 3, 'and the door shuts behind them');
+    expect(p.leaves(1)).toBe(p.setup.doorSolids[1].length);
+    expect([...drawn].map(String).sort(), 'every state of a door was looked at').toEqual(['closing', 'false', 'true', 'waiting']);
+    console.log(`DOOR 1 open with nobody in it: ${longest.toFixed(2)} s at the longest`);
+    expect(longest, 's open with nobody in it').toBeLessThanOrEqual(3);
     expect(p.barred.isOpen(COURT_GATE.id), "the temple's gate stays shut").toBe(false);
 
-    // A LOAD: the seal, spring's door open, nobody of it there, summer next
+    // A LOAD: the seal, all four doors shut, nobody of spring there, summer next
     const text = serializeSave(emptySave({ gardenSeasons: garden.wonSeasons as GardenSeason, seenEntrances: garden.entrance.seenIds() })), back = parseSave(text, KEY);
     expect(back?.gardenSeasons).toBe(1);
     const q = page(back);
-    expect([q.told, q.leaves(1), q.leaves(2)]).toEqual([[[1, true]], 0, q.setup.doorSolids[2].length]);
+    expect(q.told, 'no door opens at a load').toEqual([]);
+    for (const g of [1, 2, 3, 4] as const) expect([q.garden.doorState(g), q.leaves(g)], `door ${g} is shut`).toEqual([false, q.setup.doorSolids[g].length]);
     expect([q.living([BERSERKER]), q.living([SAMURAI])]).toEqual([[], [SAMURAI]]);
     const { x, z } = GARDEN_SEAL_XZ, seal = gardenResumePose(1, q.sim.physics.groundHeight(x, z, openingFromPlan(q.level).seal.y + 1).y);
     const { pos } = resolveResumePose(q.sim.physics, { ...seal, shrineId: 23 }, null, q.level.spawns.player);
@@ -246,17 +280,47 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     q.go(pos, seal.yaw);
     q.until(() => q.garden.entrance.active, 0.5, 'summer opens');
     expect(q.garden.entrance.current?.keeperId).toBe(SAMURAI);
-    expect([q.told, q.leaves(2)]).toEqual([[[1, true], [2, true]], 0]);
+    expect([q.told, q.leaves(2)]).toEqual([[[2, true]], 0]);
     expect(q.living(SPRING), 'nobody of spring').toEqual([]);
     q.until(() => !q.garden.entrance.active, 12, 'his entrance ends');
 
-    // A DEATH in summer: its door is shut again, spring stays won, and summer opens once more
+    // A DEATH in summer: all doors are shut, spring stays won, and summer opens once more
     for (let n = 0; n < 60; n++) q.step();
     q.die(pos);
-    expect([q.garden.wonSeasons, q.leaves(1), q.leaves(2)]).toEqual([1, 0, q.setup.doorSolids[2].length]);
+    expect(q.garden.wonSeasons).toBe(1);
+    for (const g of [1, 2, 3, 4] as const) expect([q.garden.doorState(g), q.leaves(g)], `door ${g} is shut after a death`).toEqual([false, q.setup.doorSolids[g].length]);
     expect(q.living([...SPRING, SAMURAI])).toEqual([SAMURAI]);
     q.until(() => q.garden.entrance.active, 1, 'summer opens again');
     expect(q.garden.entrance.current?.keeperId).toBe(SAMURAI);
+  }, T);
+
+  it("spring's door never shuts on the player: it waits for him in its room, and shuts once he is out, solid only when it is seated", () => {
+    const p = page(), { garden, stage } = p, { inside, opens } = stage.doors[1];
+    p.watch.push(() => p.leavesAsSeen(1));
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'the entrance begins');
+    expect(p.enemyInDoor(1), 'the first of the crowd are behind the door').toBe(true);
+    p.until(() => !p.enemyInDoor(1), 8, 'they are out');
+    expect(garden.doorState(1), 'and it has not shut yet').toBe(true);
+
+    // HE STANDS IN THE ROOM for 4 s, far longer than it would stay open
+    p.go(inside);
+    for (let n = 0; n < 4 / FIXED_DT; n++) {
+      p.step();
+      if (garden.doorState(1) !== true || p.leaves(1)) expect([garden.doorState(1), p.leaves(1)], `${(n * FIXED_DT).toFixed(2)} s in the room`).toEqual([true, 0]);
+    }
+    expect(p.inDoor(1, p.player, 1.5), 'he is still in there').toBe(true);
+
+    // HE IS OUT: it shuts, in as long as it takes to open. (Whoever ran in after him comes out first, and one who crosses it as it shuts opens it again.)
+    p.go(p.foot);
+    let closing = 0;
+    p.until(() => {
+      const seen = garden.doorState(1);
+      if (seen !== false) closing = seen === 'closing' ? closing + FIXED_DT : 0;
+      return seen === false;
+    }, 20, 'it shuts');
+    expect(Math.abs(closing - opens), `it took ${closing.toFixed(2)} s to shut`).toBeLessThan(0.05);
+    expect(p.leaves(1), 'and all of its leaves are back').toBe(p.setup.doorSolids[1].length);
   }, T);
 
   // (the spawns say so, see above; whether a bandit and an archer read it is their classes' own: src/mechanics/bandit/bandit.ts, src/mechanics/archer/archer.ts)
