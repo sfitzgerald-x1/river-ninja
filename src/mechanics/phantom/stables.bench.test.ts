@@ -23,8 +23,9 @@ const env = (globalThis as unknown as { process: { env: Record<string, string | 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const FIGHTS = Number(env.STABLES_N ?? 20), LIMIT = 180, HEARTS = 6, SHURIKENS = 5, NEAR = 34;
 const START = GATEKEEPERS.comesIn[1]!, INTO = [24, 704] as const;
-const FOUR = [GATEKEEPERS.posts.ronin.id, GATEKEEPERS.posts.sorcerer.id, GATEKEEPERS.posts.red1.id, GATEKEEPERS.posts.red2.id];
+const FOUR: number[] = [GATEKEEPERS.posts.ronin.id, GATEKEEPERS.posts.sorcerer.id, GATEKEEPERS.posts.red1.id, GATEKEEPERS.posts.red2.id];
 const SORC_ID = GATEKEEPERS.posts.sorcerer.id;
+const onYard = (p: Vec3) => p.x >= GATEKEEPERS.court.x0 && p.x <= GATEKEEPERS.court.x1 && p.z >= GATEKEEPERS.court.z0 && p.z <= GATEKEEPERS.court.z1;
 const NAME: Record<number, string> = { [GATEKEEPERS.posts.ronin.id]: 'ronin', [SORC_ID]: 'sorcerer', [GATEKEEPERS.posts.red1.id]: 'red1', [GATEKEEPERS.posts.red2.id]: 'red2' };
 const say = (m: string) => console.log(`[stables] ${m}`);
 
@@ -39,7 +40,7 @@ interface Fight {
   casts: number; rains: number; midCastStars: number; rings: number; ringBalls: number;
 }
 
-function one(base: Level, who: 'decent' | 'ordinary', seed: number): Fight {
+function one(base: Level, who: 'decent' | 'ordinary', seed: number, trace = false): Fight {
   const L = structuredClone(base), rng = new Rng(seed * 4001 + 137);
   (COMBAT as B).shurikenMax = SHURIKENS;
   const x = START[0] + rng.range(-0.5, 0.5), z = START[1] + rng.range(-0.5, 0.5);
@@ -66,12 +67,27 @@ function one(base: Level, who: 'decent' | 'ordinary', seed: number): Fight {
   const seenRingBalls = new Set<number>();
   let lastHit: { at: number; by: number } | null = null;
   const warnedAt = new Map<number, number>(), outSet = new Set<string>();
+  const castTimes: number[] = [];
+  let nextSample = 0;
   sim.events.onAny((type, p) => events.push({ type: type as never, p: p as unknown as Record<string, unknown>, time: sim.time }));
   sim.events.on('enemyTelegraph', (e) => {
     if (e.duration <= 0) return;
     warnedAt.set(e.enemyId, sim.time);
-    if (e.enemyId === SORC_ID) o.casts++;
-    if (!FOUR.includes(e.enemyId) && fightAt !== null) outSet.add(`#${e.enemyId}:${e.kind}`);
+    if (e.enemyId === SORC_ID) {
+      o.casts++;
+      castTimes.push(+sim.time.toFixed(2));
+      if (trace) {
+        const sA = allNow().find((a) => a.id === SORC_ID);
+        console.log(`[stables trace cast] t=${sim.time.toFixed(2)} kind=${e.kind} pat=${(sA?.view() as B)?.castPattern ?? '-'} p=(${player.pos.x.toFixed(1)},${player.pos.z.toFixed(1)}) onYard=${onYard(player.pos)} s=(${sA?.pos.x.toFixed(1)},${sA?.pos.y.toFixed(1)},${sA?.pos.z.toFixed(1)}) d=${sA ? Math.hypot(sA.pos.x - player.pos.x, sA.pos.z - player.pos.z).toFixed(1) : '-'}`);
+      }
+    }
+    if (!FOUR.includes(e.enemyId) && fightAt !== null) {
+      outSet.add(`#${e.enemyId}:${e.kind}`);
+      if (trace) {
+        const oA = allNow().find((a) => a.id === e.enemyId);
+        console.log(`[stables trace outsider] t=${sim.time.toFixed(2)} id=#${e.enemyId} kind=${e.kind} p=(${player.pos.x.toFixed(1)},${player.pos.z.toFixed(1)}) onYard=${onYard(player.pos)} foe=(${oA?.pos.x.toFixed(1)},${oA?.pos.z.toFixed(1)})`);
+      }
+    }
   });
   sim.events.on('groundTell', (e: B) => {
     warnedAt.set(e.ownerId, sim.time);
@@ -122,15 +138,31 @@ function one(base: Level, who: 'decent' | 'ordinary', seed: number): Fight {
     if (isCage && !wasCage) o.rings++;
     wasCage = isCage;
     if (isCage) {
-      for (const p of sim.projectiles()) {
-        if (p.kind === 'fireBolt' && (p as B).ownerId === SORC_ID && !seenRingBalls.has(p.id)) { seenRingBalls.add(p.id); o.ringBalls++; }
+      for (const p of (sim.projectiles as unknown as B[])) {
+        if (p.kind === 'fireBolt' && p.ownerId === SORC_ID && !seenRingBalls.has(p.id)) { seenRingBalls.add(p.id); o.ringBalls++; }
       }
+    }
+    if (trace && sim.time + 1e-6 >= nextSample) {
+      const sA = liveFour.find((a) => a.id === SORC_ID) as B | undefined;
+      const los = sA ? sim.physics.lineOfSight({ x: sA.pos.x, y: sA.pos.y + 1.2, z: sA.pos.z }, { x: player.pos.x, y: player.pos.y + 1.2, z: player.pos.z }) : false;
+      const d = sA ? Math.hypot(sA.pos.x - player.pos.x, sA.pos.z - player.pos.z).toFixed(1) : '-';
+      const aliveIds = liveFour.map((a) => `${NAME[a.id]}(${a.hp()})`).join(',');
+      console.log(`[stables trace] t=${sim.time.toFixed(1)} p=(${player.pos.x.toFixed(1)},${player.pos.y.toFixed(1)},${player.pos.z.toFixed(1)}) onYard=${onYard(player.pos)} stars=${player.hud().shuriken} pAnim=${player.view().anim} | sorc=${sA ? `(${sA.pos.x.toFixed(1)},${sA.pos.y.toFixed(1)},${sA.pos.z.toFixed(1)}) hp=${sA.hp()} aw=${sA.awareness?.()} anim=${sorcView?.anim} pat=${sorcView?.castPattern ?? '-'} d=${d} los=${los}` : 'DEAD'} | alive=[${aliveIds}]`);
+      nextSample += sim.time < 40 ? 2 : 5;
     }
     if (liveFour.filter((a) => a.view().telegraph !== undefined).length > 1) { o.twoTellSteps++; twoRun++; o.twoTellLongest = Math.max(o.twoTellLongest, +(twoRun * FIXED_DT).toFixed(2)); }
     else twoRun = 0;
     const now = Math.max(0, player.hp()), back = now - (hp - struck);
     if (back > 0 && now > 0) o.healed += back;
     (hp = now), (struck = 0);
+  }
+  if (trace) {
+    const liveEnd = allNow().filter((a) => FOUR.includes(a.id) && a.hp() > 0).map((a) => `${NAME[a.id]}#${a.id} hp=${a.hp()} at=(${a.pos.x.toFixed(1)},${a.pos.y.toFixed(1)},${a.pos.z.toFixed(1)})`);
+    const last60 = castTimes.filter((t) => t >= sim.time - 60);
+    const pts = [0, ...castTimes, +sim.time.toFixed(2)];
+    let maxGap = 0;
+    for (let i = 1; i < pts.length; i++) maxGap = Math.max(maxGap, +(pts[i]! - pts[i - 1]!).toFixed(2));
+    console.log(`[stables trace end] aliveAtEnd=[${liveEnd.join('; ')}] | castTimes=[${castTimes.join(', ')}] | castsInLast60s=${last60.length} | longestGap=${maxGap}s`);
   }
   o.secs = +sim.time.toFixed(1);
   o.fightSecs = +(fightAt === null ? 0 : sim.time - fightAt).toFixed(1);
@@ -148,6 +180,13 @@ it.runIf(env.STABLES_BENCH === '1')('the stables\' yard, fought by both frozen p
   rules.regenByWaiting = false;
   const L = buildJourney(1);
   say(`base ${env.STABLES_BASE ?? '9cfa791e'} | ${VERSION} | seed 1, full level + prepareNav | start (${START.join(', ')}) | ${HEARTS} hearts, ${SHURIKENS} shurikens, Berserk + Fire | hearts by waiting: off | ${FIGHTS} fights each`);
+  const traceSeed = env.STABLES_TRACE_SEED ? Number(env.STABLES_TRACE_SEED) : 0;
+  if (traceSeed > 0) {
+    const f = one(L, 'decent', traceSeed, true);
+    console.log(`[stables fight] ${JSON.stringify(f)}`);
+    expect(true).toBe(true);
+    return;
+  }
   for (const who of ['decent', 'ordinary'] as const) {
     const all: Fight[] = [];
     for (let seed = 1; seed <= FIGHTS; seed++) { const f = one(L, who, seed); all.push(f); console.log(`[stables fight] ${JSON.stringify(f)}`); }
