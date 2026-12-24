@@ -1205,7 +1205,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const P = this.target(ctx);
       if (P && (ctx.time < this.dartUntil || distXZ(this.pos, P) < (SORCERER.close ? SORCERER.keepMin : SORCERER.keepMin) || (SORCERER.close && this.ground!.bank(ctx, this.pos.x, this.pos.z)))) this.keepAway(ctx, P);
     } else if (!this.struck) {
-      if (this.astray && this.aware !== 'unaware') this.flyTo(ctx, this.fightAt ?? this.post, SORCERER.fly, 0.5);
+      if (this.astray && this.aware !== 'unaware') {
+        if (this.deckY !== null) this.returnToDeck(ctx);
+        else this.flyTo(ctx, this.fightAt ?? this.post, SORCERER.fly, 0.5);
+      }
       else if (this.aware === 'unaware') this.idle(ctx);
       else if (this.aware === 'alert') this.fight(ctx);
       else this.investigate(ctx, this.aware === 'searching');
@@ -1218,8 +1221,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private stepSafetyNet(ctx: SimContext): void {
     const p = ctx.player;
     const casts = this.stats.casts.fan + this.stats.casts.ring;
-    const active = this.alive() && this.aware === 'alert' && !this.keeps && !this.warp && !!p?.alive() && !edgeBetween(ctx, this, p);
-    if (!p || !active || casts !== this.safetyLastCasts || this.act === 'charge' || this.throwing) {
+    const onFloor = this.deckY === null || (!!p && p.pos.y >= this.deckY - 3.0);
+    const active = this.alive() && this.aware === 'alert' && !this.keeps && !this.warp && !!p?.alive() && onFloor && !edgeBetween(ctx, this, p);
+    if (!p || !active || casts !== this.safetyLastCasts || this.act === 'charge' || this.throwing || this.fire.inAir()) {
       this.safetyLastCasts = casts;
       this.safetyAnchor = { ...this.pos };
       this.safetyFor = 0;
@@ -1882,6 +1886,33 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.deckCruiseUntil = ctx.time + 1.0;
     this.go(best, SORCERER.fly * 0.85);
     return true;
+  }
+  /** Unblocked return onto a built deck when astray near a rim/post (cures Seeds 1 & 2 west-rim (99.4, 518.4) 5.67 s freeze). */
+  private returnToDeck(ctx: SimContext): void {
+    const G = this.ground!;
+    const goal = this.fightAt ?? this.post;
+    // Try straight line to post if hover-height LOS is clear; otherwise pick the clearest open bearing that lands on G.at !== null!
+    const eye = { x: this.pos.x, y: this.pos.y + 0.9, z: this.pos.z };
+    if (ctx.physics.lineOfSight(eye, { x: goal.x, y: this.pos.y + 0.9, z: goal.z })) {
+      this.flyTo(ctx, goal, SORCERER.fly, 0.5);
+      return;
+    }
+    let best: { x: number; z: number } | null = null;
+    let bestScore = -Infinity;
+    for (let i = 0; i < SORCERER_AI.bearings; i++) {
+      const f = forwardFromYaw((i / SORCERER_AI.bearings) * Math.PI * 2);
+      for (const dist of [2.5, 4.0, 1.5]) {
+        const x = this.pos.x + f.x * dist;
+        const z = this.pos.z + f.z * dist;
+        if (G.at(ctx, x, z) === null) continue;
+        if (!ctx.physics.lineOfSight(eye, { x, y: this.pos.y + 0.9, z })) continue;
+        const score = -Math.hypot(x - goal.x, z - goal.z) + dist * 0.5;
+        if (score > bestScore) { bestScore = score; best = f; }
+        break;
+      }
+    }
+    if (best) this.go(best, SORCERER.fly);
+    else this.flyTo(ctx, goal, SORCERER.fly, 0.5);
   }
   /** Last-resort deck warp when player stares straight into the shaft (no wholeOnScreen spot): any clear deck spot >= 4 m from P with LOS to P so he exits the overhead blind spot and casts a ground-warned ring. */
   private deckWarpFallback(ctx: SimContext, P: Vec3): Vec3 | null {
