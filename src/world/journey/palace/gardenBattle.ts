@@ -2,7 +2,7 @@
 // from and where he goes. It says WHO and WHERE; WHEN is the runner's (mechanics/enemies/battle.ts), and bringing them in is the game's (src/game). Switched off.
 //
 // IT IS PLACED ON THE FINISHED LEVEL (`placeGardenBattle`), before the game counts the battle's members and before a save is applied. It is brought in act by act:
-// `acts` says how many, and whoever belongs to a later one is not there at all. THE SORCERESS HAS NO STAND-IN: until her act is in, the balcony has its three archers.
+// `acts` says how many, and whoever belongs to a later one is not there at all. THE SORCERESS HAS NO STAND-IN: with fewer than four acts the balcony has its three archers alone.
 //
 // ONE WHO COMES LATER IS NOT IN `level.spawns`: the runner knows him by the acts' and the waves' lists, the game by `gardenStage`. Every height in the plan is the
 // one the palace was built at; `palaceLift` carries it to the finished level.
@@ -16,23 +16,26 @@ import { palaceLift } from './graph';
 import { COURT, gardenDescents, type GardenDescent } from './templeCourt';
 
 /** THE SWITCH: how many acts the battle has; 0: there is none, and the garden's eight are an ordinary group */
-export const GARDEN_BATTLE_ON = { acts: 0 as 0 | 2 | 3 };
+export const GARDEN_BATTLE_ON = { acts: 0 as 0 | GardenActs };
+/** how many of its acts are built: two, three, or all four */
+export type GardenActs = 2 | 3 | 4;
 export const GARDEN_BATTLE_GROUP = 530;
 /** s between the end of one attack and the next warning of its lane (the Lead's first guess) */
 const GAP = 0.4;
 
 type Class = NonNullable<EnemySpawn['class']>;
 const run = (from: number, n: number): number[] => Array.from({ length: n }, (_, i) => from + i);
-/** WHO THEY ARE. The keepers and the archers have their posts in `courtKeepers.ts`; ids 3090 … 3105 are nobody else's. */
+/** WHO THEY ARE. The keepers and the archers have their posts in `courtKeepers.ts`; ids 3090 … 3109 are nobody else's. */
 export const GARDEN_PEOPLE = {
   ronin: 3080, berserker: 3081, sorceress: 3084, tower: [3085, 3086, 3087], walk: [3088, 3089],
   wave1: run(3090, 4), bandits: run(3094, 4), lieutenant: 3098,
   wave3: { reds: run(3099, 4), whites: run(3103, 2) }, sorcerer: 3105,
+  wave4: { whites: run(3106, 2), reds: run(3108, 2) },
 } as const;
 const W = GARDEN_PEOPLE;
 const CLASS: ReadonlyMap<number, Class> = new Map<number, Class>([
-  ...[...W.tower, ...W.walk].map((id): [number, Class] => [id, 'archer']), [W.ronin, 'wanderer'], [W.berserker, 'berserker'], [W.lieutenant, 'lieutenant'], [W.sorcerer, 'sorcerer'],
-  ...[...W.wave1, ...W.wave3.reds].map((id): [number, Class] => [id, 'blade']), ...W.bandits.map((id): [number, Class] => [id, 'bandit']), ...W.wave3.whites.map((id): [number, Class] => [id, 'phantom']),
+  ...[...W.tower, ...W.walk].map((id): [number, Class] => [id, 'archer']), [W.ronin, 'wanderer'], [W.berserker, 'berserker'], [W.lieutenant, 'lieutenant'], [W.sorcerer, 'sorcerer'], [W.sorceress, 'sorceress'],
+  ...[...W.wave1, ...W.wave3.reds, ...W.wave4.reds].map((id): [number, Class] => [id, 'blade']), ...W.bandits.map((id): [number, Class] => [id, 'bandit']), ...[...W.wave3.whites, ...W.wave4.whites].map((id): [number, Class] => [id, 'phantom']),
 ]);
 
 /** One who comes in: he stands at `from` first (behind the gate, at the walk's end) and goes to `to`, both his feet. `out`: where he goes as his company breaks. */
@@ -46,7 +49,9 @@ export interface GardenStage {
   descents: GardenDescent[];
   /** the class of everybody in the battle, by id: the waves' too */
   classOf(id: number): Class | undefined;
-  /** by act (2, 3): the keeper's entrance, and those of his company who don't come down the walls */
+  /** act 4's wisps rise here first, at the lake's edge (mechanics/wisp/battleWisp.ts `spots`); one more rises for each of that act's reds and whites who falls */
+  wisps: Vec3[];
+  /** by act (2, 3, 4): the keeper's entrance, and those of his company who don't come down the walls */
   entrances: Partial<Record<number, GardenEntrance>>;
   arrivals: Partial<Record<number, GardenArrival[]>>;
   /** where act 3's sorcerer may warp in, the plan's own post first */
@@ -56,6 +61,8 @@ export interface GardenStage {
 }
 
 const G = P.berserkerGate, WEST = -Math.PI / 2;
+/** the sorceress's post on the balcony, as built */
+const HER = COURT_POSTS.find((p) => p.id === GARDEN_PEOPLE.sorceress)!.at;
 /** the ronin's bridge: its middle line, and where it is highest */
 const BRIDGE = { x: (P.bridge.x0 + P.bridge.x1) / 2, crown: (P.bridge.z0 + P.bridge.z1) / 2 };
 /** before the gate, in the avenue: the berserker first, his people in two files behind him, the lieutenant between them */
@@ -107,6 +114,8 @@ export function gardenStage(level: Level): GardenStage | null {
       // (a few calm steps to the crown of his bridge, and he draws there; until then he stands on the ice beside it. Farther down the arch the next higher board is in his body's
       // way, and his class refuses the place)
       ...(battle.acts.length > 2 ? { 3: { keeper: W.ronin, from: onDeck(BRIDGE.x, BRIDGE.crown + 2.2), to: onDeck(BRIDGE.x, BRIDGE.crown), yaw: Math.PI / 2 } } : {}),
+      // (down from the balcony to the middle of her duel's ground, before the pagoda)
+      ...(battle.acts.length > 3 ? { 4: { keeper: W.sorceress, from: at([HER[0], HER[2]], HER[1]), to: at([(P.duel.x0 + P.duel.x1) / 2, (P.duel.z0 + P.duel.z1) / 2]), yaw: Math.PI / 2 } } : {}),
     },
     arrivals: {
       2: [
@@ -116,31 +125,31 @@ export function gardenStage(level: Level): GardenStage | null {
       ],
     },
     warps: battle.acts.length > 2 ? [P.sorcererPost, [52, 860] as P2, [52, 882] as P2, [22, 858] as P2].map((p) => at(p)) : [],
+    wisps: battle.acts.length > 3 ? P.wispsRise.map(([x, z]) => onDeck(x, z)) : [],
     gate: { act: 2, tag: COURT.berserker.tag, leaves },
   };
 }
 
 /** On the finished level with the garden built: the people of the first `acts` acts, the battle, and the temple's gate waiting for their keepers. Returns the battle.
  *  `noWave` (a practice start at act 2): act 1 has nobody to come down the walls, so act 2 opens in the step after he comes onto the ground. */
-export function placeGardenBattle(level: Level, acts: 2 | 3, noWave = false): Battle {
+export function placeGardenBattle(level: Level, acts: GardenActs, noWave = false): Battle {
   const E = level.spawns.enemies, gate = level.barredGates?.find((g) => g.id === COURT_GATE.id), posted = COURT_POSTS.map((p) => p.id);
   if (E.filter((e) => posted.includes(e.id)).length !== posted.length || !gate?.keepers) throw new Error('the garden\'s battle: its eight or its gate are not on this level');
-  if (E.some((e) => e.id >= 3090 && e.id <= 3105)) throw new Error('the garden\'s battle: somebody has one of its ids');
+  if (E.some((e) => e.id >= 3090 && e.id <= 3109)) throw new Error('the garden\'s battle: somebody has one of its ids');
   // (whoever comes in later is not there yet, and a keeper whose act is not built not at all)
-  const keepers: number[] = [W.berserker, ...(acts > 2 ? [W.ronin] : [])], there = new Set<number>([...keepers, ...W.tower]);
-  level.spawns.enemies = E.filter((e) => !posted.includes(e.id) || there.has(e.id)).map((e) => (there.has(e.id) ? { ...e, groupId: GARDEN_BATTLE_GROUP } : e));
+  const keepers: number[] = [W.berserker, ...(acts > 2 ? [W.ronin] : []), ...(acts > 3 ? [W.sorceress] : [])], there = new Set<number>([...keepers, ...W.tower]);
+  level.spawns.enemies = E.filter((e) => !posted.includes(e.id) || there.has(e.id)).map((e) => (there.has(e.id) ? { ...e, groupId: GARDEN_BATTLE_GROUP, class: CLASS.get(e.id) } : e));
   level.barredGates = level.barredGates!.map((g) => (g === gate ? { ...g, groups: [GARDEN_BATTLE_GROUP], only: keepers } : g));
   const up = palaceLift(level), lifted = (q: Box3) => box3(q.min.x, q.min.y + up, q.min.z, q.max.x, q.max.y + up, q.max.z);
-  // (`passage` is on its way into the contract: the captain has the line)
-  const battle: Battle & { passage?: { boxes: Box3[]; below?: number; grace?: number }[] } = {
+  const battle: Battle = {
     groupId: GARDEN_BATTLE_GROUP, gap: GAP, ground: without(GARDEN_GROUND.map(lifted), tower(up).rooms),
     // THE PAGODA (the Mechanics Lead, 24 Dec; the runner asks the ordinary ground first, so its rooms are cut out of that): its inside, up to 1 m under the balcony's floor, is a passage: outside, but the first 2.5 s of each visit are free, so that going up
     // to the archers costs him nothing. Over that line the tower is ground while one of its three archers lives. (The floor under the balcony is ordinary ground, always)
     passage: [{ boxes: [tower(up).rooms], below: up + LINE, grace: 2.5 }],
     groundWhileAlive: [{ boxes: [tower(up).whole], ids: [...W.tower], above: up + LINE }],
-    lanes: { far: [...W.tower, ...W.walk, ...(acts > 2 ? [W.sorcerer] : [])] },
-    acts: [{}, { keeper: W.berserker, company: [...W.bandits, W.lieutenant, ...W.walk] }, ...(acts > 2 ? [{ keeper: W.ronin, company: [W.sorcerer], caster: W.sorcerer }] : [])],
-    ...(noWave && acts === 2 ? {} : { waves: [{ ids: noWave ? [] : [...W.wave1] }, { ids: [] }, ...(acts > 2 ? [{ ids: [...W.wave3.reds, ...W.wave3.whites] }] : [])] }),
+    lanes: { far: [...W.tower, ...W.walk, ...(acts > 2 ? [W.sorcerer] : []), ...(acts > 3 ? [W.sorceress] : [])] },
+    acts: [{}, { keeper: W.berserker, company: [...W.bandits, W.lieutenant, ...W.walk] }, ...(acts > 2 ? [{ keeper: W.ronin, company: [W.sorcerer], caster: W.sorcerer }] : []), ...(acts > 3 ? [{ keeper: W.sorceress }] : [])],
+    ...(noWave && acts === 2 ? {} : { waves: [{ ids: noWave ? [] : [...W.wave1] }, { ids: [] }, ...(acts > 2 ? [{ ids: [...W.wave3.reds, ...W.wave3.whites] }] : []), ...(acts > 3 ? [{ ids: [...W.wave4.whites, ...W.wave4.reds] }] : [])] }),
   };
   level.battles = [...(level.battles ?? []).filter((b) => b.groupId !== GARDEN_BATTLE_GROUP), battle];
   return battle;

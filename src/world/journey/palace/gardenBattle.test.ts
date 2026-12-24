@@ -14,11 +14,13 @@ import { createCombatKit } from '../../../mechanics/combat';
 import { NinjaActor } from '../../../mechanics/enemies';
 import { Battles, GARDEN, gardenProblems, type Member } from '../../../mechanics/enemies/battle';
 import { WALL_WAVE, WallWave } from '../../../mechanics/enemies/wallWave';
-import { battleProblems } from '../../../mechanics/shared/battle';
+import { battleProblems, onGround } from '../../../mechanics/shared/battle';
 import { inShrineQuiet } from '../../../mechanics/shared/shrineQuiet';
+import { SORCERER } from '../../../mechanics/sorcerer/spells';
+import { GARDEN_WISP } from '../../../mechanics/wisp/battleWisp';
 import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
-import { GARDEN_BATTLE_GROUP, GARDEN_BATTLE_ON, GARDEN_PEOPLE as W, gardenStage, placeGardenBattle, type GardenStage } from './gardenBattle';
+import { GARDEN_BATTLE_GROUP, GARDEN_BATTLE_ON, GARDEN_PEOPLE as W, type GardenActs, gardenStage, placeGardenBattle, type GardenStage } from './gardenBattle';
 import { GARDEN_PLAN as P } from './gardenPlan';
 import { palaceLift } from './graph';
 import { HALL_FIRST_ON } from './hallIsFirst';
@@ -30,7 +32,7 @@ const body = (p: Vec3, r: number = MAN.radius, h: number = MAN.height) => box3(p
 
 describe("the garden's battle on the finished level (seed 1)", () => {
   let built: Level, up: number;
-  const fought = (acts: 2 | 3): Level => {
+  const fought = (acts: GardenActs): Level => {
     const L: Level = { ...built, spawns: { ...built.spawns, enemies: [...built.spawns.enemies] } };
     placeGardenBattle(L, acts);
     return L;
@@ -46,7 +48,7 @@ describe("the garden's battle on the finished level (seed 1)", () => {
     expect(GARDEN_BATTLE_ON.acts).toBe(0);
     expect(gardenStage(built)).toBeNull();
   });
-  for (const acts of [2, 3] as const) it(`in ${acts} acts the level check, the runner and the temple's gate have nothing to report`, () => {
+  for (const acts of [2, 3, 4] as const) it(`in ${acts} acts the level check, the runner and the temple's gate have nothing to report`, () => {
     const L = fought(acts), b = L.battles!.find((q) => q.groupId === GARDEN_BATTLE_GROUP)!;
     expect(battleProblems(L)).toEqual([]);
     expect(gardenProblems(b)).toEqual([]);
@@ -56,7 +58,8 @@ describe("the garden's battle on the finished level (seed 1)", () => {
     // (the page's numbers: three on the tower, a wave of four, the berserker's seven, the ronin's four, two and one)
     expect([W.tower.length, W.wave1.length, W.bandits.length, 1, W.walk.length]).toEqual([GARDEN.towerArchers, GARDEN.act1WaveSize, GARDEN.act2.bandits, GARDEN.act2.lieutenants, GARDEN.act2.archers]);
     expect([W.wave3.reds.length, W.wave3.whites.length]).toEqual([GARDEN.act3.reds, GARDEN.act3.whites]);
-    expect(L.spawns.enemies.filter((e) => e.groupId === GARDEN_BATTLE_GROUP).map((e) => e.id).sort()).toEqual([...(acts > 2 ? [W.ronin] : []), W.berserker, ...W.tower]);
+    expect([W.wave4.reds.length, W.wave4.whites.length]).toEqual([GARDEN.act4.reds, GARDEN.act4.whites]);
+    expect(L.spawns.enemies.filter((e) => e.groupId === GARDEN_BATTLE_GROUP).map((e) => e.id).sort()).toEqual([...(acts > 2 ? [W.ronin] : []), W.berserker, ...(acts > 3 ? [W.sorceress] : []), ...W.tower]);
     const S = gardenStage(L)!, all = [...b.waves!.flatMap((w) => w.ids), ...b.acts!.flatMap((a) => a.company ?? [])];
     expect(all.filter((id) => !S.classOf(id))).toEqual([]);
     // (nobody else on the level has one of their ids, and the level it was built from is untouched)
@@ -220,6 +223,34 @@ describe("the garden's battle on the finished level (seed 1)", () => {
     expect(off).toEqual([]);
     expect(Math.hypot(him.pos.x - E.to.x, him.pos.y - E.to.y, him.pos.z - E.to.z), show(him.pos)).toBeLessThan(0.5);
   }, T);
+  it('the Sorceress comes down from the balcony to the open ground before the pagoda, through nothing, and stands there', () => {
+    const L = fought(4), S = gardenStage(L)!, E = S.entrances[4]!, M: Level = { ...L, spawns: { ...L.spawns, player: mid(), enemies: L.spawns.enemies.filter((e) => e.id === W.sorceress) } };
+    const sim = new Sim(M), p = components.createPlayer(sim, M), i = looking(p.pos, yawOf({ x: -1, y: 0, z: 0 }));
+    components.spawnSome(sim, M, M.spawns.enemies);
+    const her = sim.actors.find((a) => a.id === W.sorceress) as Member, hit: string[] = [];
+    expect([M.spawns.enemies[0].class, E.from.y - E.to.y > 4]).toEqual(['sorceress', true]);
+    const secs = her.enter!(sim.context(i, FIXED_DT), E.from, E.to);
+    expect(secs).toBeGreaterThan(1);
+    for (let n = 0; n < secs / FIXED_DT; n++) {
+      sim.step(i, FIXED_DT);
+      if (!sim.physics.isFree(body(her.pos, 0.25, 1.4))) hit.push(show(her.pos));
+    }
+    expect(hit).toEqual([]);
+    expect(Math.hypot(her.pos.x - E.to.x, her.pos.z - E.to.z), show(her.pos)).toBeLessThan(0.6);
+    // (she hovers as her class does)
+    expect(Math.abs(her.pos.y - E.to.y - SORCERER.height), show(her.pos)).toBeLessThan(0.1);
+  }, T);
+  it("act 4's four places for wisps lie at the lake's edge, on ground of the battle, free, and 5 m apart", () => {
+    const L = fought(4), S = gardenStage(L)!, ph = new PhysicsWorld(L), b = L.battles!.find((q) => q.groupId === GARDEN_BATTLE_GROUP)!;
+    expect(S.wisps.length).toBeGreaterThanOrEqual(GARDEN_WISP.initialCount);
+    for (const [k, q] of S.wisps.entries()) {
+      expect(ph.isFree(body(q, 0.4, 1.8)), show(q)).toBe(true);
+      expect(onGround(b.ground!, q.x, q.z), show(q)).toBe(true);
+      expect(Math.abs(q.y - P.floor - up), show(q)).toBeLessThan(1.2);
+      for (const c of S.wisps.slice(k + 1)) expect(Math.hypot(q.x - c.x, q.z - c.z), `${show(q)} and ${show(c)}`).toBeGreaterThanOrEqual(GARDEN_WISP.spotGap);
+    }
+    expect(gardenStage(fought(3))!.wisps).toEqual([]);
+  });
   for (const [name, yaw] of [['the north wall', 0], ['the south wall', Math.PI]] as const) it(`a wave stands on ${name} as its sign, whatever sheds up there, and lands where the plan says`, () => {
     const L = fought(2), S = gardenStage(L)!, M: Level = { ...L, spawns: { ...L.spawns, player: mid(), enemies: [] } };
     const sim = new Sim(M), p = components.createPlayer(sim, M), i = looking(p.pos, yaw), { shuriken } = createCombatKit();

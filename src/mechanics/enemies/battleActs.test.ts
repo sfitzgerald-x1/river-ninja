@@ -986,6 +986,7 @@ describe('the tower is battle ground only while one of its archers lives', () =>
     Object.assign(p.w.player.pos, { x: 23, y: 1, z: 14 });
     p.run(2);
     expect(p.b.reports()[0].outside, 'going up (2 s)').toBe(0);
+    expect(p.b.away(), 'away() is null during free 2.5 s in passage').toBeNull();
     // Throw from inside the passage is outside battle ground: edgeBetween is true (takes nothing)
     expect(edgeBetween(p.ctx(), red, p.w.player), 'inside passage is outside ground').toBe(true);
     Object.assign(p.w.player.pos, { x: 23, y: 4, z: 14 }); // exact boundary y=4 -> on live tower (archers alive), visit ends
@@ -1007,6 +1008,7 @@ describe('the tower is battle ground only while one of its archers lives', () =>
     Object.assign(p.w.player.pos, { x: 23, y: 0, z: 14 });
     p.run(6);
     expect(p.b.reports()[0].outside, '6 s inside adds 3.5 s').toBeCloseTo(3.5, 1);
+    expect(p.b.away()?.left, 'away() counts down after 2.5 s grace').toBeCloseTo(6.5, 1);
   });
 });
 
