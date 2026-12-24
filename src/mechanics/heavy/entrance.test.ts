@@ -25,10 +25,10 @@ const entranceOf = (h: HeavyActor) => (h as unknown as { entrance: object | null
 const steps = (secs: number) => Math.ceil(secs / FIXED_DT - 1e-6);
 
 /** Summer's floor at y 80, his door (3 m wide) at z 835, and the battle's ground round all of it. */
-function garden(playerAt: Vec3 = FAR) {
+function garden(playerAt: Vec3 = FAR, extraSolids: Level['solids'] = []) {
   const battles: Battle[] = [{ groupId: G, gap: 0.4, ground: [box3(20, 0, 826, 67, 0, 874)] }];
   const level: Level = {
-    ...flatLevel([solid(box3(30, 80, 834.5, 42, 85, 835.5)), solid(box3(45, 80, 834.5, 57, 85, 835.5))]),
+    ...flatLevel([solid(box3(30, 80, 834.5, 42, 85, 835.5)), solid(box3(45, 80, 834.5, 57, 85, 835.5)), ...extraSolids]),
     bounds: box3(0, 50, 780, 100, 140, 880),
     terrain: terrainFromFn(0, 780, 1, 101, 101, () => 80),
     battles,
@@ -305,5 +305,36 @@ describe('6. where nobody calls it', () => {
     console.log(`[heavy entrance] 6: 15 s without it ${plain.hash}, skipEnter called every step ${skipped.hash}; ${plain.tells} attacks`);
     expect(plain.tells, 'it was a fight').toBeGreaterThan(0);
     expect(skipped).toEqual(plain);
+  });
+
+  it('on a stair when the battle is put back (restart): back behind his door whole, active climbRoute cleared, asks afresh', () => {
+    const upper = at(43.5, 84.5, 848);
+    const { w, h } = garden(upper, [solid(box3(40, 84, 845, 47, 84.5, 851))]);
+    let asks = 0;
+    h.wayPlanner = () => ({ path: () => (++asks, [at(43.5, 81.0, 844), at(43.5, 82.0, 845), at(43.5, 83.0, 846), at(43.5, 84.0, 847), { ...upper }]) });
+    h.enter(w.ctx(), FROM, TO);
+    h.skipEnter(w.ctx());
+    h.notice(w.ctx(), upper, 'group');
+    for (let i = 0; i < 60; i++) {
+      Object.assign(w.player.pos, upper);
+      w.step();
+    }
+    expect(asks, 'asked for a climb route').toBeGreaterThanOrEqual(1);
+    expect((h as B).climbRoute, 'climbRoute active before restart').not.toBeNull();
+    // Put the battle back: restart() must put him behind his door whole with no climbRoute left
+    h.restart(w.ctx());
+    expect((h as B).climbRoute, 'climbRoute cleared by dropAll on restart').toBeNull();
+    expect(distXZ(h.pos, POST), 'back at post behind door').toBeLessThan(0.1);
+    expect(h.hp(), 'whole').toBe(h.maxHp());
+    // Enter and alert again: asks afresh
+    const before = asks;
+    h.enter(w.ctx(), FROM, TO);
+    h.skipEnter(w.ctx());
+    h.notice(w.ctx(), upper, 'group');
+    for (let i = 0; i < 60; i++) {
+      Object.assign(w.player.pos, upper);
+      w.step();
+    }
+    expect(asks, 'asks afresh after restart').toBeGreaterThan(before);
   });
 });
