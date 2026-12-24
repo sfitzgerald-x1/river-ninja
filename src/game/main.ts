@@ -19,7 +19,7 @@ import { Sim } from '../core/sim';
 import * as THREE from 'three';
 import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
-import { createAudio } from '../audio';
+import { createAudio, type FootDown } from '../audio';
 import { forgetSquads, prepareNav, squadsOf } from '../mechanics/enemies';
 import { forgetWhites } from '../mechanics/phantom';
 import { isEnemyActor } from '../mechanics/shared/enemy';
@@ -309,7 +309,7 @@ chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
 hud?.attach(sim.events, () => sim.time + stepDt, () => sim.time); // events stamp the step's end; renders measure on committed sim time
 // only listens; fetches nothing before load() (after the first picture, at the end of the boot)
-const sound = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id });
+const sound = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false });
 const post = components.createPost();
 stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
 // PARALLEL SHADER COMPILE (perf, load time: the first frames behind the boot veil compiled every program synchronously,
@@ -879,7 +879,8 @@ const loop = new Loop({
       world.setBattles?.(list);
       vfx?.setBattles?.(list);
     }
-    vfx?.update(dt, views, t, projectiles, fire.views());
+    const burning = fire.views();
+    vfx?.update(dt, views, t, projectiles, burning);
     world.update(stage.camera, t, dt, views, projectiles);
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
@@ -904,7 +905,10 @@ const loop = new Loop({
       if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
       else stage.renderer.render(stage.scene, stage.camera);
     }
-    sound.frame(stage.camera.matrixWorld.elements, paused || runEnded); // after the draw, which brings matrixWorld up to date
+    // His feet that came down in this frame, as `chars.sync` posed them: his steps are heard then, not by a clock. No map (another renderer): by the events.
+    const feet = stage.scene.userData.snowContacts as ReadonlyMap<number, readonly FootDown[]> | undefined;
+    // after the draw, which brings matrixWorld up to date (the held charge is the HUD's field: the player's view has none)
+    sound.frame(stage.camera.matrixWorld.elements, paused || runEnded, pv && Object.assign(pv, { fireCharge: hv.fireCharge }), burning, feet && (feet.get(player.id) ?? null));
 
     const ctx = stage.beginOverlay();
     if (!hud && !input.locked() && !paused) {
