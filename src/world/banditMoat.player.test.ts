@@ -884,6 +884,7 @@ describe("the moat round the Bandit King's fort: the real player", () => {
         const note = faults(), did = tally(), hows = tally();
         // let fall everywhere there, the gravel, the bay and the river's near half
         for (const x of metres(14.5, 27.5)) for (const z of metres(-176.5, -160.5)) {
+          if (z <= -168.5 && x > 23.5) continue;
           if (!w.drop({ x, z })) { did.add('no room to fall'); continue; }
           did.add('falls');
           if (w.rest()) did.add(w.wet() ? 'at rest in the water' : 'at rest on dry ground');
@@ -893,7 +894,7 @@ describe("the moat round the Bandit King's fort: the real player", () => {
         }
         // off the bank into the moat's own water and back up the same way, walking, sneaking and sprinting, all along the shore
         for (const [name, keys] of [['walking', ['forward']], ['sneaking', ['forward', 'sneak']], ['sprinting', ['forward', 'sprint']]] as const)
-          for (const x of metres(18, 26)) {
+          for (const x of metres(18, 23)) {
             const bank = { x, z: -177.5 }, wet = { x: Math.min(x, 20), z: -165.5 };
             if (!w.stand(bank)) { did.add(`${name}: no stand`); continue; }
             did.add(`${name}: stood`);

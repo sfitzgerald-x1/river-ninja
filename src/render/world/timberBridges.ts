@@ -117,7 +117,11 @@ function crossing(spec:WoodBridgeSpec,deck:Solid[],posts:Solid[],piers:Solid[],r
   }
   const count=Math.round(length/(fort?.365:.28)),pitch=length/count;
   const shallow=spec===HAMLET_BROOK_BRIDGE;
-  const depth=fort?base-first.min.y:shallow?.19:.32, rail=spec.rail!, post=spec.posts!;
+  const depth=fort?base-first.min.y:shallow?.19:.32, rail=spec.rail!;
+  // The fort's east landing continues past the lamps. Fit both the beams
+  // and the braced bays to the actual post centres, not the deck ends.
+  const centres=posts.map(({box})=>(box.min[along]+box.max[along])/2);
+  const railStart=Math.min(...centres),railEnd=Math.max(...centres);
   for(let i=0;i<count;i++) {
     const u=start+i*pitch,v=start+(i+1)*pitch,y=height(u),h=height(v),k=rng.range(.78,1.21);
     const strip=(a:number,b:number,c:number,d:number,tone:string,tint:number,dy=0)=>{
@@ -136,7 +140,8 @@ function crossing(spec:WoodBridgeSpec,deck:Solid[],posts:Solid[],piers:Solid[],r
       const edge=side<0?l:r, x=edge+side*rail.width/2;
       const pin=edge-side*.14;
       strip(pin-.023,pin+.023,u+pitch*.44,u+pitch*.58,ink,1,.005);
-      const from=Math.max(u,start+post.side/2),to=Math.min(v,end-post.side/2);
+      const from=Math.max(u,railStart),to=Math.min(v,railEnd);
+      if(from>=to) continue;
       const beam=(width:number,top:number,thick:number,color:string,out=0)=>
         g.rail(x+side*out,from,to,height(from)+top,height(to)+top,width,thick,color);
       beam(rail.width,.106,depth+.106,red);
@@ -173,11 +178,11 @@ function crossing(spec:WoodBridgeSpec,deck:Solid[],posts:Solid[],piers:Solid[],r
     }
     abutments(g,rails,(l+r)/2,(start+end)/2,length*.265,height,rng,shallow);
   }
-  const bays=fort?6:court?8:4,span=(length-post.side)/bays;
+  const bays=fort?6:court?8:4,span=(railEnd-railStart)/bays;
   for(const side of [-1,1]) {
     const x=side<0?l-rail.width/2:r+rail.width/2;
     for(let i=0;i<bays;i++) {
-      const z=start+.5*post.side+i*span;
+      const z=railStart+i*span;
       if(i>0) {
         const h=height(z),w=fort?.06:.093;
         g.block(x-w,x+w,h-.14,h+.671,z-w,z+w,red);
