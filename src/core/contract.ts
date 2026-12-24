@@ -1191,6 +1191,11 @@ export interface Battle {
    *  While it is neither won nor asleep the ground also takes the place of each member's own leash, unless his spawn has a narrower box of
    *  its own. Absent = none of this (the turn alone). */
   ground?: Box3[];
+  /** GROUND ONLY WHILE ONE OF THEM LIVES, besides `ground` (the garden's tower and its three archers): each part's `boxes` count as `ground` does while any of its `ids`
+   *  (members) lives. From the step after the last of them has fallen the player is outside there: the 10 s run, his hits from there are turned, nothing is begun at him.
+   *  Whoever else stands there does not keep it, but may stay and fight on. A new attempt gives it back. Needs `ground`, which must not cover the same spots (a box in
+   *  `ground` counts always); never with `companies`. Absent = every box counts always. */
+  groundWhileAlive?: { boxes: Box3[]; ids: number[] }[];
   /** ITS WOUNDS ARE KEPT: whoever has fallen in it stays down and whoever is hurt stays hurt, however often he leaves. Outside nothing new begins, what is
    *  in the air or already warned of still lands; after the 10 s open warnings are called off and its members go back to their posts, nobody healed and
    *  nobody brought back. In a boss's fight it sleeps, and wakes as it was. Only his death or a load makes it whole again. A member killed in it is never
