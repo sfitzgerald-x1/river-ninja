@@ -15,14 +15,22 @@ function course(r: River) {
   // drifting particle emitters, shader programs, samplers or reflection pass.
   if (oval(shallow)) return 'lake';
   if (oval(border.pool)) return 'pool';
-  if (r.points.length===border.line.length && border.line.every(([x,z],i) =>
-    Math.abs(r.points[i].x-x)<.001 && Math.abs(r.points[i].y-z)<.001)) return 'arm';
+  // Terrain can subdivide a reach for variable-width zones. All authored
+  // bends must still occur, in order, even when extra samples separate them.
+  const follows=(line:readonly (readonly [number,number])[])=>{
+    let i=0;
+    for(const p of r.points) {
+      const [x,z]=line[i];
+      if(Math.abs(p.x-x)<.001 && Math.abs(p.y-z)<.001 && ++i===line.length) return true;
+    }
+    return false;
+  };
+  if (follows(border.line)) return 'arm';
   // The ground extends the original brook one more reach, to the middle
   // of the crossing. Its last strip and the border overlap at the same Y.
   // Match the shared upstream course even when terrain adds more reaches.
   if (oval(stream.basin)) return 'basin';
-  if (r.points.length>=stream.line.length && stream.line.every(([x,z],i) =>
-    Math.abs(r.points[i].x-x) < .001 && Math.abs(r.points[i].y-z) < .001)) return 'stream';
+  if (follows(stream.line)) return 'stream';
   return '';
 }
 
@@ -35,7 +43,8 @@ export function gardenWater(r:River) {
 // brook. Never replace one of those with the full palace water network.
 export function joinedCourses(still:readonly River[]) {
   const parts=still.filter(r=>{const k=course(r);return k && k!=='lake';});
-  if(new Set(parts.map(course)).size!==4 || !parts.every(r=>r.surfaceY[0]===parts[0].surfaceY[0])) return;
+  const names=new Set(parts.map(course));
+  if(!names.has('stream') || !names.has('arm') || !parts.every(r=>r.surfaceY[0]===parts[0].surfaceY[0])) return;
   return parts;
 }
 
