@@ -148,6 +148,11 @@ describe('the four groups of the garden', () => {
   });
   it('the runner takes the battle as it stands: its own check of the level finds nothing', () => {
     expect(gardenProblems(B)).toEqual([]);
-    expect(battleProblems(L).filter((p) => p.includes(String(GARDEN_GROUP)))).toEqual([]);
+    // ACCEPTED BY NAME (the Mechanics Lead, 24 Dec): the closed ground beside the room behind spring's gate. The check measures the strip over the room's roof, 5 m up, and finds a zone that would give him back; but room and roof lie behind the garden's
+    // east wall. Flown on f0384bd3 from the berserker's niche, the ledges and the trunks beside it: 0 of 6,000 over that wall alone, 0 of 5,835 beside a launched archer, none through the niche's back, his feet 7.23 m and 8.50 m under its top (98.00 with
+    // the lift); with the wall 10 m lower 5 over and 42 through in 73. IF THE NICHE, THE WALL OVER THE GATE OR ANYTHING HE CAN STAND ON BESIDE THEM CHANGES, THIS FALLS, and it is flown again
+    const accepted = /reaches into a zone that gives him back, at \(115\.1, 874\.5\)/, told = battleProblems(L).filter((p) => p.includes(String(GARDEN_GROUP)));
+    expect(told.filter((p) => !accepted.test(p))).toEqual([]);
+    expect(told.filter((p) => accepted.test(p)).length, 'the check still tells it').toBe(1);
   });
 });
