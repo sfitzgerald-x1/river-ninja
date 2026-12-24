@@ -43,7 +43,8 @@ for (const seed of longForm() ? [1, 2, 3] : [1])
     const L = buildJourney(seed);
     const ph = new Sim(L).physics;
     const h = (x: number, z: number) => ph.terrain.height(x, z);
-    const posts = L.solids.filter((q) => q.tag === 'torii-post').map((q) => ({ q, ...mid(q.box), y: q.box.max.y, r: (q.box.max.x - q.box.min.x) / 2, sheds: q.slideTop === true }));
+    // Scoped to leg 3 (the thousand gates): excludes Leg 4's snow torii posts at (±3.0, 683.5)
+    const posts = L.solids.filter((q) => q.tag === 'torii-post' && q.leg === 3).map((q) => ({ q, ...mid(q.box), y: q.box.max.y, r: (q.box.max.x - q.box.min.x) / 2, sheds: q.slideTop === true }));
     type Post = (typeof posts)[number];
     const shed = posts.filter((q) => q.sheds);
     const fork = journeyGatesFork(JOURNEY_PARTS.get(L)!.ctx).solids.filter((q) => q.tag === 'torii-post').map((q) => mid(q.box));
