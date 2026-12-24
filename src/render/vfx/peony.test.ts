@@ -8,9 +8,9 @@ function trial() {
   const fx = new PeonySpells(), scene = new T.Scene(), camera = new T.PerspectiveCamera();
   const centre = new T.Vector3(0, 1.1, -25), lights = [-1, 0, 1].map(x => new T.Vector3(x, 2, -25));
   scene.userData.sorceressWards = new Map([[1, { centre, lights, radius: 1.25, mirror: centre }]]);
-  const marks: { pos: T.Vector3; tile: Stamp; width: number }[] = [];
-  const batch = { add(m: T.Matrix4, _: T.Color, _a: number, tile: Stamp) {
-    marks.push({ pos: new T.Vector3().setFromMatrixPosition(m), tile, width: new T.Vector3().setFromMatrixScale(m).x });
+  const marks: { pos: T.Vector3; tile: Stamp; width: number; color: string }[] = [];
+  const batch = { add(m: T.Matrix4, color: T.Color, _a: number, tile: Stamp) {
+    marks.push({ color: color.getHexString(), pos: new T.Vector3().setFromMatrixPosition(m), tile, width: new T.Vector3().setFromMatrixScale(m).x });
   } } as unknown as Batch;
   function frame(v: Partial<CharacterView> | null, time = 0, shots: ProjectileView[] = []) {
     marks.length = 0;
@@ -21,6 +21,14 @@ function trial() {
 }
 
 describe('Peony Fan', () => {
+  it('keeps pink and orange lights distinct without their owners and restores the default ward', () => {
+    const { frame } = trial();
+    const shot = { id: 5, kind: 'light', pos: { x: 0, y: 2, z: -8 }, vel: { x: 1, y: 0, z: 0 } } as ProjectileView;
+    const colors = frame(null, 2, [{ ...shot, sorceressSeason: 'autumn' }, shot]).map(m => m.color);
+    expect(colors).toEqual(expect.arrayContaining(['ff8a13', '2b1815', 'fffad6', 'ff429f']));
+    expect(frame({ sorceressSeason: 'autumn' }).some(m => m.color === 'f4b442')).toBe(true);
+    expect(frame({}).some(m => m.color === 'e1f4ff')).toBe(true);
+  });
   it('bursts at departure and gathers petals before the midpoint, even while she is invisible', () => {
     const { frame, fx } = trial();
     const warp = { actorId: 1, phase: 'vanish' as const, from: { x: -4, y: 2, z: -25 }, to: { x: 4, y: 2, z: -25 }, duration: .175 };

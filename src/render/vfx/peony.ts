@@ -6,6 +6,11 @@ import { type Batch, Stamp } from './ink';
 const lacquer = new T.Color('#280e19');
 export const crimson = new T.Color('#cf0831'), silver = new T.Color('#e1f4ff');
 const rose = new T.Color('#d40065'), pink = new T.Color('#ff429f'), heat = new T.Color('#fff4ec');
+const sakura = { lacquer, crimson, silver, rose, pink, heat };
+export const maple = {
+  lacquer: new T.Color('#2b1815'), crimson: new T.Color('#922416'), silver: new T.Color('#f4b442'),
+  rose: new T.Color('#db4211'), pink: new T.Color('#ff8a13'), heat: new T.Color('#fffad6'),
+};
 const tau = 2 * Math.PI;
 // Matches the trial's 3 throws 0.6 s apart and 0.35 s follow-through. No wall clock during hit stop.
 const gap = .6, release = 2 * gap + .35, hang = .6, down = 3, reach = 4.5;
@@ -26,13 +31,14 @@ export class PeonySpells {
   private stamps?: Batch;
   private readonly facing = new T.Quaternion();
   private readonly cameraPos = new T.Vector3();
-  private readonly slips = new Map<number, { from: T.Vector3; to: T.Vector3; born: number; life: number }>();
+  private ink = sakura;
+  private readonly slips = new Map<number, { autumn: boolean; from: T.Vector3; to: T.Vector3; born: number; life: number }>();
   clear() { this.draws.clear(); this.slips.clear(); }
   cancelSlip(id: number) { this.slips.delete(id); }
-  slip(e: GameEvents['teleport'], born: number) {
+  slip(e: GameEvents['teleport'], born: number, autumn = false) {
     this.cancelSlip(e.actorId);
     if (e.duration > 0) this.slips.set(e.actorId, {
-      from: new T.Vector3().copy(e.from), to: new T.Vector3().copy(e.to), born, life: Math.min(.44, 2 * e.duration),
+      autumn, from: new T.Vector3().copy(e.from), to: new T.Vector3().copy(e.to), born, life: Math.min(.44, 2 * e.duration),
     });
   }
 
@@ -40,6 +46,7 @@ export class PeonySpells {
   // at the destination before she changes places halfway through the slip.
   private slipFlowers(time: number) {
     for (const [id, s] of this.slips) {
+      const { lacquer, silver, crimson } = s.autumn ? maple : sakura;
       const t = Math.max(0, (time - s.born) / s.life);
       if (t >= 1) { this.cancelSlip(id); continue; }
       if (t < .7) for (let i = 0; i < 6; i++) {
@@ -76,6 +83,7 @@ export class PeonySpells {
   }
 
   private fire(p: T.Vector3, size: number, leading: boolean, time: number, shot?: ProjectileView) {
+    const { lacquer, rose, pink, heat } = this.ink;
     const left = shot?.hangLeft, phase = time * 15 + (shot?.id ?? p.x) * 2.4;
     // The outer flame runs down on the spell's clock. Leave a live coal right up to recall.
     if (left !== undefined) size *= .62 + .94 * T.MathUtils.clamp(left / hang, 0, 1);
@@ -100,7 +108,8 @@ export class PeonySpells {
       this.dab(this.petal, Stamp.Rise, size * .79, h, tilt, rose);
       this.dab(this.petal, Stamp.Rise, size * .57, h * .91, tilt, pink);
     }
-    this.dab(p, Stamp.Bead, size * 1.25, size * 1.12, 0, lacquer);
+    const rim = this.ink === maple ? 1.17 : 1;
+    this.dab(p, Stamp.Bead, size * 1.25 * rim, size * 1.12 * rim, 0, lacquer);
     this.dab(p, Stamp.Bead, size * 1.16, size * 1.03, 0, rose);
     this.dab(p, Stamp.Bead, size * .96, size * .94, 0, pink);
     this.dab(p, Stamp.Bead, size * .59, size * .69, 0, heat);
@@ -114,6 +123,7 @@ export class PeonySpells {
   }
 
   private ring(p: T.Vector3, radius: number, time: number, broken: number, burst = 0, fade = 1) {
+    const { lacquer, crimson, silver } = this.ink;
     // Short overlapping strokes follow a tilted orbit. A break leaves eight separate, displaced pieces;
     // they rise back into place in order, but the last gap stays open until mechanics restores the ward.
     const step = tau / 48, width = Math.max(.086, radius * .055, Math.min(.14, p.distanceTo(this.cameraPos) * .007));
@@ -150,6 +160,7 @@ export class PeonySpells {
     for (const id of this.draws.keys()) if (!views.some(v => v.id === id && v.ward && v.hp > 0 && !v.invulnerable)) this.draws.delete(id);
     for (const v of views) {
       if (v.ninjaClass !== 'sorceress' || !v.ward || v.hp <= 0 || v.invulnerable || v.hidden || (v.presence ?? 1) <= .25) continue;
+      this.ink = v.sorceressSeason === 'autumn' ? maple : sakura;
       const socket: Socket | undefined = scene?.userData.sorceressWards?.get(v.id);
       const p = this.centre.copy(v.pos); p.y += 1.1;
       if (socket) p.copy(socket.centre);
@@ -169,7 +180,7 @@ export class PeonySpells {
         else this.draws.delete(v.id);
       }
       if (v.ward === 'drawn') {
-        this.dab(socket?.mirror ?? p, Stamp.Mist, 1.2, 1.2, 0, crimson);
+        this.dab(socket?.mirror ?? p, Stamp.Mist, 1.2, 1.2, 0, this.ink.crimson);
       } else this.ring(p, socket?.radius ?? 1.25, time, v.ward === 'down' ? Math.max(.001, (v.wardLeft ?? down) / down) : 0);
       if (v.castPattern !== 'lights') continue;
       const releasing = v.castPhase === 'release';
@@ -194,6 +205,7 @@ export class PeonySpells {
       }
     }
     if (shots) for (const q of shots) if (q.kind === 'light' && !q.stuck) {
+      this.ink = q.sorceressSeason === 'autumn' ? maple : sakura;
       this.at.copy(q.pos);
       const size = T.MathUtils.clamp(camera.position.distanceTo(this.at) * .039, .62, 1.18);
       this.fire(this.at, size, q.nth === 2, time, q);
