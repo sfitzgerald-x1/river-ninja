@@ -42,6 +42,8 @@ export const EXPIRE_FADE = 0.3;
 const AIR_SPARE = 0.5;
 /** How long a mark in the picture outlasts the last frame on which nothing of her could be seen (s). */
 const HOLD = 0.2;
+/** Bridge a single clear frame at a post's edge, even at 30 Hz. */
+const BALL_HOLD = 0.04;
 /** The ways it may point at her place: down, from the left, from the right, up. */
 const OVER = [Math.PI / 2, 0, Math.PI, -Math.PI / 2];
 const CHEST = 1.2;
@@ -305,15 +307,23 @@ export class OffscreenTells {
       let n = 0;
       for (const q of flying) {
         v.copy(q.pos).project(camera);
-        if (v.z >= -1 && v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1) continue;
-        const bearing = Math.atan2(q.pos.x-player.pos.x, q.pos.z-player.pos.z);
-        if (marks.some((m,i) => i < n && Math.abs(round(bearing,Math.atan2(m.x-player.pos.x,m.z-player.pos.z))) <= FIRE_GAP)) continue;
-        let t = marks[n++];
-        if (!t) {
-          t = this.tells.find(s => !s.live) ?? newTell();
+        const over = v.z >= -1 && v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1;
+        if (!over) {
+          const bearing = Math.atan2(q.pos.x-player.pos.x, q.pos.z-player.pos.z);
+          if (marks.some((m,i) => i < n && !m.over && Math.abs(round(bearing,Math.atan2(m.x-player.pos.x,m.z-player.pos.z))) <= FIRE_GAP)) continue;
+        }
+        // Keep the overlap with its projectile when distance order changes.
+        let old = marks.findIndex((m,i) => i >= n && m.shot === q.id);
+        if (old < 0) {
+          old = marks.length;
+          const t = this.tells.find(s => !s.live) ?? newTell();
           if (!this.tells.includes(t)) this.tells.push(t);
           marks.push(Object.assign(t, newTell(), { id: VOLLEY, kind: 'fire', live: true, checked: true, age: 1, duration: 1 }));
         }
+        const t = marks[old];
+        marks[old] = marks[n];
+        marks[n++] = t;
+        t.over = over; t.sx = (v.x + 1) / 2 * w; t.sy = (1 - v.y) / 2 * h;
         t.at = NaN; t.shot = q.id; t.eta = Math.sqrt(distance(q)) / Math.hypot(q.vel.x,q.vel.y,q.vel.z);
         t.x = q.pos.x; t.y = q.pos.y - CHEST; t.z = q.pos.z;
       }
@@ -328,17 +338,22 @@ export class OffscreenTells {
     const order = this.order; order.length = 0;
     for (const t of this.tells) {
       if (!t.live || !t.checked || t.aside || this.hidden(t.id)) { t.at = NaN; t.held = 0; continue; }
-      v.set(t.x, t.y + (t.spot ? 0.2 : CHEST), t.z).project(camera);
-      t.over = t.id !== VOLLEY && v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1;
+      if (t.id !== VOLLEY) {
+        v.set(t.x, t.y + (t.spot ? 0.2 : CHEST), t.z).project(camera);
+        t.over = v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1;
+      }
       if (t.over) { // on screen: its own tell shows it (at a landing spot, the small flames), or the mark does (and stays a moment, for one who slips in and out of sight)
         t.at = NaN;
         // Mechanics already handles brief occlusion for signHidden. Never add a second hold.
         if (t.sign) t.held = 0;
         else {
-          t.held = (t.shot >= 0 ? !this.sees(t.x, t.y + CHEST, t.z) : this.unseen(t.id)) ? HOLD : t.held - dt;
+          const covered = t.shot >= 0 ? !this.sees(t.x, t.y + CHEST, t.z) : this.unseen(t.id);
+          t.held = covered ? (t.id === VOLLEY ? BALL_HOLD : HOLD) : t.held - dt;
           if (t.held <= 0) continue;
         }
-        t.sx = (v.x + 1) / 2 * w; v.set(t.x, t.y + 2.1, t.z).project(camera); t.sy = (1 - v.y) / 2 * h;
+        if (t.id !== VOLLEY) {
+          t.sx = (v.x + 1) / 2 * w; v.set(t.x, t.y + 2.1, t.z).project(camera); t.sy = (1 - v.y) / 2 * h;
+        }
       } else t.held = 0;
       const dx = t.x - player.pos.x, dz = t.z - player.pos.z;
       const side = dx * rx + dz * rz, ahead = dx * fx + dz * fz;
