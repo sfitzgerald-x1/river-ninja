@@ -99,6 +99,12 @@ export const KING_AI = {
   deadSpotMemory: 10, // s a spot PROVEN out of his reach is remembered: thrown weapons from it are cut at once
   deadSpotRadius: 1.5, // m (horizontal) round a remembered spot; within perchDy of its height
   deadSpotsMax: 64, // a bound 10 s of movement cannot reach (a check completes at most every reachCheckEvery: ≤ 20 in deadSpotMemory)
+  // HELD BY THE GROUND: a bank too steep to walk is a wall to one edge of his body, and only the physics knows it (his planner and his footing go by his middle)
+  heldAfter: 0.25, // s of pushing without getting on, and he steps aside…
+  asideFor: 0.4, // …for so long…
+  asideDeg: [30, 60, 90] as readonly number[], // …the first of these off his way, either side, in which his body really moves
+  asideTries: 2, // such steps within asideNear m of each other, and he asks for another way instead
+  asideNear: 1, // m
   warmRadius: 80, // m round his post the ground planner's grids are sampled while he waits (no hitch at his first chase)
   warmBudget: 60, // cells a step (≈ 1.4 ms at the measured 23 µs a cell on the real ascent)
   waterStop: 0.15, // m: OPEN CAMP — water at least this deep ahead ends a charge / a step-in (no stun: his recovery)
@@ -3076,6 +3082,29 @@ export class BanditKing implements BossActor {
   }
 
   // ---------------------------------------------------------------- body
+  /** HELD BY THE GROUND (KING_AI.heldAfter): s he has pushed without getting on, and the step aside he takes (unit, until when). */
+  private heldT = 0;
+  private aside: { x: number; z: number; until: number } | null = null;
+  /** Where he last stepped aside, when, and how often there in one go. */
+  private asideAt: { x: number; z: number; n: number; t: number } | null = null;
+  /** The first way aside of the one he wants in which the ground lets his body go, water and drops as for any step of his; null: none. */
+  private wayAside(ctx: SimContext): { x: number; z: number } | null {
+    const yaw = Math.atan2(this.wish.x, this.wish.z);
+    const l = 0.05; // m, one step at 3 m/s
+    for (const d of KING_AI.asideDeg)
+      for (const side of [1, -1]) {
+        const a = yaw + (side * d * Math.PI) / 180;
+        const way = { x: Math.sin(a), z: Math.cos(a) };
+        const x = this.pos.x + way.x * l;
+        const z = this.pos.z + way.z * l;
+        if (!supportedAt(ctx.physics, this.pos, x, z, KING_R, KING_H, K.walkMaxDrop) || this.stepTooDeep(ctx, x, z)) continue;
+        const body: Body = { pos: { ...this.pos }, vel: { x: (way.x * l) / ctx.dt, y: -0.5, z: (way.z * l) / ctx.dt }, radius: KING_R, height: KING_H };
+        ctx.physics.moveAndCollide(body, ctx.dt, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+        if (Math.hypot(body.pos.x - this.pos.x, body.pos.z - this.pos.z) >= 0.6 * l) return way;
+      }
+    return null;
+  }
+
   private integrate(ctx: SimContext, kinematic: boolean): void {
     const dt = ctx.dt;
     if (kinematic) {
@@ -3106,8 +3135,10 @@ export class BanditKing implements BossActor {
         this.creepPivot = true;
       }
     }
-    const wx = rooted ? 0 : this.wish.x * wade * pv;
-    const wz = rooted ? 0 : this.wish.z * wade * pv;
+    if (rooted || this.aimPivotYaw !== null || this.campTarget || wl < 0.5 || (this.aside && ctx.time >= this.aside.until)) this.aside = null;
+    const go = this.aside ? { x: this.aside.x * wl, z: this.aside.z * wl } : this.wish;
+    const wx = rooted ? 0 : go.x * wade * pv;
+    const wz = rooted ? 0 : go.z * wade * pv;
     const rate = 30 * dt;
     const dx = wx - this.vel.x;
     const dz = wz - this.vel.z;
@@ -3136,7 +3167,26 @@ export class BanditKing implements BossActor {
     if (this.alive()) this.turn(dt);
     this.vel.y = applyGravity(this.vel.y, dt);
     const body: Body = { pos: this.pos, vel: this.vel, radius: KING_R, height: KING_H };
+    const at = { x: this.pos.x, z: this.pos.z };
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    // (nothing solid beside him, and still he gets nowhere: the ground holds him; his first step from standing is some 8 mm)
+    // (only on his way: pivoting onto an attack's target he stands, and in an attack he is `rooted`)
+    const pushes = !rooted && this.aimPivotYaw === null && !this.campTarget && this.alive() && this.grounded && c.grounded && wl >= 0.5 && !c.walls.some((q) => q.solid);
+    this.heldT = pushes && Math.hypot(this.pos.x - at.x, this.pos.z - at.z) < 0.001 ? this.heldT + dt : 0;
+    if (this.heldT >= KING_AI.heldAfter) {
+      this.heldT = 0;
+      const q = this.asideAt;
+      const near = q && ctx.time - q.t <= KING_AI.stallTime && Math.hypot(q.x - this.pos.x, q.z - this.pos.z) <= KING_AI.asideNear ? q : { x: this.pos.x, z: this.pos.z, n: 0 };
+      if (near.n >= KING_AI.asideTries) {
+        // (twice aside and here again: the leg is closed to him for a while, as after a stall, and he asks for another way at once)
+        this.asideAt = this.aside = null;
+        this.excludeStalledLeg(ctx);
+      } else {
+        const way = this.wayAside(ctx);
+        this.aside = way && { ...way, until: ctx.time + KING_AI.asideFor };
+        this.asideAt = { x: near.x, z: near.z, n: near.n + 1, t: ctx.time };
+      }
+    }
     // NOTREE (the shared rule): a trunk's / ward's TOP is no support — on one he slides off by the shared helper's clear,
     // safe exit, his own footing guard standing aside until he is on real ground (topExit)
     if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.post })) this.topExit = true;
