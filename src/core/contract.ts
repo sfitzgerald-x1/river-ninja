@@ -1316,6 +1316,8 @@ export interface Battle {
   indoors?: boolean;
   /** After descending, the Sorceress may cast her lights at a player standing above her on this battle’s active ground. Absent: she still waits below. */
   sorceressCastsUp?: boolean;
+  /** Marked leaping places for a named ronin ('wanderer') across broken stairs (e.g. the Watch's collapsed 5th flight): he walks intact flights on two floors and leaps these marks both ways. Every other wanderer plays as today. Absent = none. */
+  wandererLeaps?: { id: number; marks: { low: Vec3; high: Vec3 }[] };
 }
 
 /** A battle as it stands, for the picture and the HUD: the game hands over the list of all of them every frame, right from the first one
