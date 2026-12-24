@@ -71,7 +71,7 @@ export const SNOW_POST = {
   },
   outpost: [
     // angled slightly SE ([22, 650]): still guards the open road (33 deg off), while opening a stealth blind spot along the north bank (80 deg off)
-    { id: 2261, at: [-2, 666] as P2, faces: [22, 650] as P2 },
+    { id: 2261, at: [-5, 662] as P2, faces: [22, 650] as P2 },
     { id: 2262, at: [0, 668] as P2, faces: [22, 650] as P2 },
   ],
   /** Starting place on the snow road, 22 and 24 m east of the blades (they see 16 m) and 61 m from her; he looks between them and her tower */
