@@ -342,6 +342,10 @@ class ActorInk {
     skinInk.defines.BASE_SKIN = 1;
     skin.material = skinInk;
     this.coats.push(skinInk);
+    if (kind === 'player') {
+      for (const coat of this.coats) coat.defines.PLAYER_INK = 1;
+      this.coats[0].uniforms.stride = this.coats[1].uniforms.stride = { value: 0 };
+    }
     if (variant === 'bandit') {
       const hearth = { value: (this.hearth = new T.Vector4(0, 0, 0, 0)) };
       for (const mat of [skinInk, this.coats[0]]) {
@@ -508,6 +512,10 @@ class ActorInk {
     this.wash.spectral.value = this.variant === 'hollowRonin' && !v.exposed ? 1 : 0;
     const floating = this.variant === 'dragonEmpress';
     this.wash.updraft.value.set(0, time);
+    if (this.kind === 'player') {
+      const speed2 = v.vel.x * v.vel.x + v.vel.z * v.vel.z;
+      this.coats[0].uniforms.stride.value = v.anim === 'run' ? smoothstep(9, 49, speed2) : 0;
+    }
     if (this.variant === 'banditKing') {
       // Recovery has no attack tag. Keep the rush through its own recovery
       // only: other attacks still show rage even as the King catches breath.
