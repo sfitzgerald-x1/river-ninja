@@ -181,4 +181,38 @@ describe('sorcerer heights off a tower edge (Lead 9af82bb9)', { timeout: 90_000 
     expect(maxY, 'jumping on level ground never raises him above ordinary height').toBeLessThanOrEqual(SORCERER.height + 0.05);
     expect(trace.slice(0, 4).join('|'), 'step-for-step identical to origin/main 47669bbce').toBe('12.997,0.117,-0.003,none|11.748,3.000,-1.252,charge|11.497,3.000,-1.503,charge|11.497,3.000,-1.503,charge');
   });
+
+  it('7. walking down a 30-degree bank from 4 m above his ground to 1 m: sinks smoothly once, no overshoot', () => {
+    // 30-degree bank rising for x < 0: h(x) = clamp(-x * tan(30°), 0, 6); flat lawn for x >= 0
+    const slope = Math.tan((30 * Math.PI) / 180);
+    const h = (x: number) => Math.max(0, Math.min(6, -x * slope));
+    // Player starts at x = -7 (y = 4.04 m), sorcerer on lawn at x = 6 (y = 0)
+    const level = flat({ height: (x) => h(x) });
+    const w = arena([spawn(507, at(6, 0, 0), -Math.PI / 2)], at(-7, h(-7), 0), { level, maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    // Let sorcerer rise for 2 s while player stands at 4 m
+    w.run(2, () => lookAt(w.player.pos, s.pos));
+    let offRun = 0, maxOffRun = 0, minRel = Infinity, maxRel = -Infinity;
+    // Player walks down the 30-degree slope at ~3 m/s from x = -7 (y = 4.04) to x = -1.5 (y = 0.87) over 6 s, then stands 2 s
+    w.run(8, () => {
+      const px = Math.min(-1.5, -7 + Math.min(1, (w.sim.time - 2) / 2.2) * 5.5);
+      Object.assign(w.player.pos, at(px, h(px), 0));
+      w.player.vel.y = 0;
+      return lookAt(w.player.pos, s.pos);
+    }, () => {
+      const rel = s.pos.y - w.player.pos.y;
+      if (rel < minRel) minRel = rel;
+      if (rel > maxRel) maxRel = rel;
+      if (Math.abs(rel - SORCERER.height) > 1.0) {
+        offRun += FIXED_DT;
+        if (offRun > maxOffRun) maxOffRun = offRun;
+      } else offRun = 0;
+      return false;
+    });
+    console.log(`[heights] 7. 30-deg slope walk-down (4 m -> 0.9 m): relY=[${minRel.toFixed(2)}, ${maxRel.toFixed(2)}] m (ordinary ${SORCERER.height} m), longest >1 m off=${maxOffRun.toFixed(2)} s`);
+    expect(minRel, 'never sinks below ordinary height over player floor (no overshoot)').toBeGreaterThanOrEqual(SORCERER.height - 1.0);
+    expect(maxOffRun, 'never >1 m off ordinary height for longer than 1 s').toBeLessThanOrEqual(1.0);
+  });
 });
