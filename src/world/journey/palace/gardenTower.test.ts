@@ -220,6 +220,11 @@ describe("summer's tower", () => {
     const rooted = (s: Solid) => intoCore(s) > -0.005 && s.box.min.y > min.y && s.box.max.y <= max.y + EPS;
     const uncarried = (list: readonly Solid[]) => open.filter(([, floors]) => !list.some((s) => isBeam(s) && rooted(s) && floors.some((f) => share(s, f) && Math.abs(f.box.min.y - s.box.max.y) < 0.002))).map(([name]) => name);
     expect(uncarried(mine)).toEqual([]);
+    // (stage 1 hangs on beams out of the first flight, the only stone beside the trunk)
+    const first = mine.find((s) => s.tag === K.floor && Math.abs(s.box.max.y - S1) < EPS)!, arms = mine.filter((s) => isBeam(s) && share(s, first) && Math.abs(first.box.min.y - s.box.max.y) < 0.002);
+    expect(first.box.min.y - ph.terrainHeight(CX - MID, CZ + MID), 'open below').toBeGreaterThan(AIR);
+    expect(arms.length).toBe(2);
+    expect(arms.every((s) => mine.some((q) => isStair(q) && q.box.min.y < FOOT && Math.abs(q.box.min.x - s.box.max.x) < 0.002 && q.box.max.y >= s.box.max.y && q.box.max.z > s.box.min.z && q.box.min.z < s.box.max.z)), 'out of the stone').toBe(true);
     // (those that don't touch the wall themselves go out from one that does, or in the north-west from the strip that is solid to the ground)
     const joined = (a: Solid, b: Solid) => (['x', 'y', 'z'] as const).every((k) => Math.min(a.box.max[k], b.box.max[k]) - Math.max(a.box.min[k], b.box.min[k]) > -0.002);
     const loose = (list: readonly Solid[]) => {
@@ -253,7 +258,7 @@ describe("summer's tower", () => {
     }
     for (const [k, e] of found) console.log(`THREE LAYERS, ${k}: ${e.n} points in x ${f2(e.x0)} … ${f2(e.x1)}, z ${f2(e.z0)} … ${f2(e.z1)}`);
     expect(bad).toEqual([]);
-    // (stage 2 stands over open ground; the pavilion's north-west corner over the stair's inner strip. Under stage 1 it is solid)
+    // (stages 1 and 2 stand over open ground; the pavilion's north-west corner over the stair's inner strip)
     expect([...found.keys()].sort()).toEqual([['ground', K.floor, K.roof], [K.stair, K.floor, K.roof]].map((q) => q.join(' / ')).sort());
     // THE CONTROL: without the roofs no such spot is left
     expect(grid().filter(([x, z]) => layers(near.filter((s) => !isRoof(s)), x, z).length > 2)).toEqual([]);
@@ -341,8 +346,11 @@ describe("summer's tower", () => {
   it('the climbing places: never a step over 2.7 m, and each stone is one to catch', () => {
     const most = SCENE_PARTS.edge.up, E = SCENE_PARTS.edge;
     const wrong = (c: TowerClimb) => [c.from, ...c.stones.map((s) => s.top), c.to].flatMap((y, i, all) => (i && y - all[i - 1] > most + 0.002 ? [`${c.name}: ${f2(y - all[i - 1])} m to ${f2(y)}`] : []));
-    expect(climbs.map((c) => c.to >= S1 && c.stones.length > 0)).toEqual([true, true, true]);
-    expect(climbs[2].to).toBe(S3);
+    // (onto stage 1 he needs none: from the ground he catches the edge of the first flight beside it)
+    expect(climbs.map((c) => c.to >= S1 && c.stones.length > 0)).toEqual([true, true]);
+    const near1 = towerFlights()[0].treads.filter((t) => t.a > -C + SCENE_PARTS.gap && t.top - FOOT <= most);
+    expect(Math.max(...near1.map((t) => t.top)) - FOOT, 'its edge').toBeGreaterThan(S1 - FOOT - most);
+    expect(climbs[1].to).toBe(S3);
     expect(climbs.flatMap(wrong)).toEqual([]);
     const stones = mine.filter((s) => s.tag === E.tag);
     expect(stones.length).toBe(climbs.reduce((n, c) => n + c.stones.length, 0));

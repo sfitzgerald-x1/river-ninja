@@ -2,6 +2,7 @@ import * as T from 'three';
 import { expect, it } from 'vitest';
 import type { River } from '../../core/contract';
 import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
+import { TEMPLE_COURT_GROUND } from '../../world/palaceGround';
 import { Pond } from './pond';
 import { gardenWater } from './gardenWater';
 
@@ -22,6 +23,9 @@ it('reuses the spring lake petal wash on both parts of the new crossing',()=>{
 it('matches both lifted stream strips to one continuous bed distinct from the spring lake',()=>{
   expect(gardenWater(channel)).not.toBe('');
   expect(gardenWater(channel)).toBe(gardenWater(basin));
+  const joined=still(TEMPLE_COURT_GROUND.streamLine,stream.wide);
+  expect(gardenWater(joined)).toBe(gardenWater(basin));
+  expect(gardenWater(joined)).toContain(gardenWater(lake));
   expect(gardenWater(lake)).not.toBe('');
   expect(gardenWater(lake)).not.toBe(gardenWater(basin));
   expect(gardenWater({...channel,flow:1})).toBe('');

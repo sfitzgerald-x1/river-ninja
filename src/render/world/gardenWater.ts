@@ -15,14 +15,17 @@ export function gardenWater(r: River) {
   // drifting particle emitters, shader programs, samplers or reflection pass.
   if (oval(shallow) || oval(border.pool) || (r.points.length===border.line.length && border.line.every(([x,z],i) =>
     Math.abs(r.points[i].x-x)<.001 && Math.abs(r.points[i].y-z)<.001))) return spring;
-  if (oval(stream.basin) || (r.points.length === stream.line.length && stream.line.every(([x,z],i) =>
+  // The ground extends the original brook one more reach, to the middle
+  // of the crossing. Its last strip and the border overlap at the same Y.
+  // Match the shared upstream course even when terrain adds more reaches.
+  if (oval(stream.basin) || (r.points.length>=stream.line.length && stream.line.every(([x,z],i) =>
     Math.abs(r.points[i].x-x) < .001 && Math.abs(r.points[i].y-z) < .001))) return summer;
   return '';
 }
 
 // Paint the submerged stones in world space so the stream and basin meet
 // without changing grain. The ripple displaces the bed, not the reflection.
-const summer = `
+const bedWash = `
   vec2 bed=p.xz+vec2(brush.g,ripple)*.035;
   vec3 patina=texture2D(field,bed*.19).rgb;
   vec3 moss=mix(vec3(.028,.088,.052),vec3(.19,.34,.145),smoothstep(.31,.7,patina.r));
@@ -48,19 +51,32 @@ const summer = `
 // Petals ride the surface in a slow crosswind. Each drifts about its own
 // centre, staying inside its cell even when the wind reverses.
 const spring = `
-  vec3 jade=mix(vec3(.036,.25,.247),vec3(.25,.56,.474),.48+brush.r);
-  tint=mix(jade,image,.26+.30*glancing);
-  vec2 cell=p.xz*.72;
+  vec3 jade=mix(vec3(.012,.13,.135),vec3(.17,.56,.48),.47+brush.r+.16*ripple);
+  tint=mix(jade,image,.15+.22*glancing);
+  // A single petal distance per pixel. Windrows leave channels of bare water.
+  vec2 cell=p.xz*3.25;
   vec2 id=floor(cell);
   vec2 bud=fract(id*vec2(.1031,.11369));
   bud+=dot(bud,bud.yx+19.19);
   bud=fract(vec2(bud.x*bud.y,bud.x+bud.y));
   float turn=bud.x*6.283+.6*sin(time*.78+bud.y*8.);
   vec2 drift=vec2(sin(time*.42+bud.y*9.),cos(time*.64+bud.x*8.));
-  vec2 q=fract(cell)-.5-(bud-.5)*.52-drift*vec2(.13,.065);
+  vec2 q=fract(cell)-.5-(bud-.5)*.45-drift*vec2(.098,.061);
   q=mat2(cos(turn),sin(turn),-sin(turn),cos(turn))*q;
-  float d=length(q*vec2(15.,26.))+.3*max(0.,q.x*16.-abs(q.y)*71.);
+  float d=length(q*vec2(5.9,10.))+.3*max(0.,q.x*6.-abs(q.y)*25.);
   float aa=clamp(fwidth(d),.04,.55);
-  float petal=(1.-smoothstep(1.-aa,1.+aa,d))*smoothstep(.25,.29,bud.y);
-  tint=mix(tint,mix(vec3(.96,.34,.47),vec3(1.,.82,.78),bud.x),petal);
+  float strand=.52+.22*sin(p.x*.92+p.z*1.7+1.2*sin(p.x*.54))+.19*sin(p.z*4.1-p.x*.79);
+  float petal=(1.-smoothstep(1.-aa,1.+aa,d))*smoothstep(strand-.04,strand+.04,bud.y);
+  tint=mix(tint,mix(vec3(1.,.19,.37),vec3(1.,.84,.79),bud.x),petal);
+`;
+
+// Both strips must give identical colour before they overlap. The old
+// basin still shares the brook program; it never reaches the blend.
+const summer = `
+  if(p.z<859.4) { ${bedWash} }
+  if(p.z>855.) {
+    vec3 brook=tint;
+    ${spring}
+    tint=mix(brook,tint,smoothstep(855.,859.4,p.z));
+  }
 `;

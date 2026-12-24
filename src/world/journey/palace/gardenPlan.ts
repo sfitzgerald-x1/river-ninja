@@ -176,7 +176,7 @@ export const GARDEN_PLAN = {
     roofs: [{ on: 0, rect: { x0: 78.5, z0: 849.5, x1: 81.5, z1: 852.5 } }, { on: 1, rect: { x0: 78.5, z0: 837.5, x1: 81.5, z1: 840.5 } }, { on: 2, rect: { x0: 81.5, z0: 845.5, x1: 85.5, z1: 849.5 } }] as readonly { on: 0 | 1 | 2; rect: Rect }[],
     roof: { eaves: 3, under: 2.65, rise: 0.35 },
     /** the great tree that grows out of the wall on the side without a stair: only this trunk is solid, its top one stair's step under the open top, so that the blue knight comes onto it too. Branches and leaves are drawn */
-    trunk: { at: [91.4, 845] as P2, r: 0.9, top: 78.25 },
+    trunk: { at: [91.4, 848.4] as P2, r: 0.9, top: 78.25 },
   },
   /** THE BORDER BETWEEN SPRING AND SUMMER: the river's second arm, from a mossy `cascade` at the east wall to a `pool` near the seal, shallow like the `stream`, which flows into it. A small arched `bridge` along z, `crown`
    *  over the floor in its middle, and stepping stones at two `crossings` */

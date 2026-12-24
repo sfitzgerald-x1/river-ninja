@@ -15,8 +15,8 @@ const polar=(a:number,r:number,y:number)=>new V(Math.cos(a)*r,y,Math.sin(a)*r);
 const leaf=['#456327','#668d36','#91af48','#a1be5a'];
 
 function shoot(root:V,r:Rng,height:number) {
-  const g=new Strokes(true,r),azimuth=r.range(0,6.28), lean=r.range(.045,.19)*height;
-  const width=r.range(.039,.089), ink=r.pick(['#647e3a','#728944','#486331']);
+  const g=new Strokes(true,r),azimuth=r.range(0,6.28), lean=Math.min(1.08,r.range(.045,.19)*height);
+  const width=r.range(.046,.085), ink=r.pick(['#819842','#95ad4b','#56752d']);
   const at=(t:number)=>root.clone().add(polar(azimuth,lean*t,t*height));
   const count=Math.ceil(height/.57);
   for(let j=0;j<count;j++) {
@@ -25,12 +25,12 @@ function shoot(root:V,r:Rng,height:number) {
     g.stem(p,q,w,w-width*.58/count,ink,5);
     if(!j) continue;
     g.stem(p,at(t+.012/height),w*1.12,w*1.08,'#364c29',5);
-    if(t<.34||p.y-root.y<2.51) continue;
-    const a=azimuth+2.4*j, tip=p.clone().add(polar(a,r.range(.41,.84),r.range(.19,.48)));
+    if(p.y-root.y<2.22) continue;
+    const a=azimuth+2.4*j, tip=p.clone().add(polar(a,r.range(.71,1.06),r.range(.19,.48)));
     g.stem(p,tip,.013,.005,'#536131',3);
     for(let k=0;k<8;k++) {
       const b=a+(k%2?1:-1)*r.range(.31,1.17), from=p.clone().lerp(tip,.34+k*.094);
-      g.blade(from,from.clone().add(polar(b,r.range(.24,.46),r.range(-.37,.04))),b,r.range(.033,.058),leaf[(j+k)%4]);
+      g.blade(from,from.clone().add(polar(b,r.range(.37,.71),r.range(-.51,.04))),b,r.range(.062,.091),leaf[(j+k)%4]);
     }
   }
   const shape=g.finish(),v=shape.attributes.position;
@@ -39,6 +39,9 @@ function shoot(root:V,r:Rng,height:number) {
   let scale=1;
   for(const b of clearings) {
     if(root.x<b.x0-3||root.x>b.x1+3||root.z<b.z0-3||root.z>b.z1+3) continue;
+    // A root already inside a rectangle cannot be brought outside by
+    // shortening the fan. In production clear() excludes these roots.
+    if(root.x>=b.x0&&root.x<=b.x1&&root.z>=b.z0&&root.z<=b.z1) continue;
     for(let i=0;i<v.count;i++) {
       const x=v.getX(i)-root.x,z=v.getZ(i)-root.z;
       const tx=x>0?(b.x0-root.x)/x:x<0?(b.x1-root.x)/x:0;
@@ -65,7 +68,8 @@ export function summerCanes(ground:Heightfield,tall:Forms,low:Forms,clear:(x:num
     spans.push({start,end,axis,height:h,rest:g.attributes.position.array as Float32Array});
     if(seen.has(clump)) continue;
     seen.add(clump);
-    for(let i=0;i<4;i++) {
+    // Share the fern budget between each clump and the water's edge.
+    for(let i=0;i<2;i++) {
       const a=clump+i*2.4, f=p.clone().add(polar(a,r.range(.28,.84),0));
       if(!clear(f.x,f.z,.91,false)) continue;
       f.y=ground.height(f.x,f.z);
@@ -79,20 +83,24 @@ export function summerCanes(ground:Heightfield,tall:Forms,low:Forms,clear:(x:num
   }
   if(!spans.length) return;
   low.litter(foot.finish(),true);
-  // Small patches of long sedge grow over the cut waterline, with bare
-  // gravel between them. Keep every approach and the stepping lanes clear.
+  // The clearings enclose whole bends, not just the water line. Walk out
+  // to the first dry shoulder; never bypass path or landing exclusions.
   const {line,wide,bridge,trunk,crossings}=plan.border;
-  const fringe=new Strokes(true,r);
+  const fringe=new Strokes(true,r),patches=5, mouth=plan.stream.line[plan.stream.line.length-1][0];
   for(let k=1;k<line.length;k++) {
     const [u,v]=line[k-1],[x,z]=line[k];
-    for(const sign of [-1,1]) for(let j=0;j<6;j++) {
-      const t=(j+r.next())/6, a=u+(x-u)*t,b=v+(z-v)*t+sign*(wide*.5+r.range(-.16,.18));
-      if(!clear(a,b,.61,false)||a>bridge.x0-.9&&a<bridge.x1+.9||
-        a>trunk.to[0]-1&&a<trunk.from[0]+1||crossings.some(c=>Math.abs(a-c.from[0])<1.45)) continue;
-      const root=new V(a,ground.height(a,b)-.07,b);
-      for(let i=0;i<21;i++) {
+    for(const sign of [-1,1]) for(let j=0;j<patches;j++) {
+      const t=(j+r.next())/patches, a=u+(x-u)*t;
+      if(a>bridge.x0-.9&&a<bridge.x1+.9||a>trunk.to[0]-1&&a<trunk.from[0]+1||
+        crossings.some(c=>Math.abs(a-c.from[0])<1.45)||sign<0&&Math.abs(a-mouth)<plan.stream.wide/2+.9) continue;
+      let b=v+(z-v)*t+sign*(wide*.5+r.range(.65,1.04));
+      for(let s=0;s<8&&!clear(a,b,.91,true);s++) b+=sign*.25;
+      if(!clear(a,b,.91,true)) continue;
+      const root=new V(a,ground.height(a,b)-.04,b);
+      fern(fringe,root,r.range(.71,.93));
+      for(let i=0;i<15;i++) {
         const w=i*2.4, toe=root.clone().add(polar(w,r.range(.02,.25),-.05));
-        const end=toe.clone().add(polar(w,r.range(.09,.29),r.range(.29,.65)));
+        const end=toe.clone().add(polar(w,r.range(.09,.29),r.range(.29,.54)));
         fringe.blade(toe,end,w,.041,leaf[i%4]);
       }
     }

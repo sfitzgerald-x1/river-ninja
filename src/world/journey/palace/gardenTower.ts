@@ -4,7 +4,7 @@
 //
 // In here u and v are metres from the tower's middle, u to the east, v to the north (toward the temple).
 //
-// NO POST GOES DOWN TO THE GROUND: whatever is open below hangs on beams out of the round wall. Only the first flight and the first stage are solid.
+// NO POST GOES DOWN TO THE GROUND: whatever is open below hangs on beams out of the round wall. Only the first flight is solid: beside the round trunk nothing else stands on the ground (the Captain, after the approved painting).
 //
 // NOWHERE MORE THAN TWO FLOORS (the ground is one): the enemies' planner knows no third. That decides three shapes:
 //  - the top is square in the north and in the south-east, but in the south-west, where flights 2 and 3 are open below, no part of it reaches past the round wall;
@@ -119,12 +119,12 @@ const westGap = () => GARDEN_PLAN.tower.ring - 2 * SCENE_PARTS.bar - 1.5 * SCENE
 /** `beam`: what the stone is the end of, from the wall to its back. None where it juts out of solid stone */
 export interface TowerClimb { name: string; from: number; stones: { box: Rect; top: number; beam?: Rect }[]; to: number }
 /** THE CLIMBING PLACES, stones side by side, each a step beside the one before it, the last under a gap in the rail:
- *  in the north from the ground to stage 1; in the west from the ground onto the second flight, a few steps under stage 2 (before the stage itself runs the stream); in the north from the first
+ *  in the west from the ground onto the second flight, a few steps under stage 2 (before the stage itself runs the stream); in the north from the first
  *  flight, beside stage 1, up the core to the top. */
 export function towerClimbs(low: (r: Rect) => number): TowerClimb[] {
   const T = GARDEN_PLAN.tower, E = SCENE_PARTS.edge, [one, two] = towerFlights(), foot = GARDEN_PLAN.floor, wide = E.wide / 2, shift = E.wide + TOWER_PARTS.slot;
   const highest = (F: TowerFlight, at: number) => Math.max(...F.treads.filter((t) => t.a < at + wide - EPS && t.b > at - wide + EPS).map((t) => t.top));
-  const place = (name: string, along: Axis, out: 1 | -1, face: number, last: number, toward: 1 | -1, to: number, solid: boolean, start: (first: number) => number): TowerClimb => {
+  const place = (name: string, along: Axis, out: 1 | -1, face: number, last: number, toward: 1 | -1, to: number, start: (first: number) => number): TowerClimb => {
     const beam = (m: number): Rect | undefined => {
       const lo = m - TOWER_PARTS.holdWide / 2, hi = m + TOWER_PARTS.holdWide / 2, root = rootAt(along, out, lo, hi);
       return face - root > TOWER_PARTS.bite ? sideRect(along, out, lo, hi, root, face) : undefined;
@@ -135,7 +135,7 @@ export function towerClimbs(low: (r: Rect) => number): TowerClimb[] {
       if ((to - low1) / n > E.up + EPS && n < 9) continue;
       const stones = Array.from({ length: n }, (_, i) => {
         const m = first - toward * shift * i;
-        return { top: r3(low1 + ((to - low1) * i) / n), box: sideRect(along, out, m - wide, m + wide, face, face + E.deep), beam: solid ? undefined : beam(m) };
+        return { top: r3(low1 + ((to - low1) * i) / n), box: sideRect(along, out, m - wide, m + wide, face, face + E.deep), beam: beam(m) };
       });
       return { name, from: r3(from), stones, to };
     }
@@ -144,9 +144,8 @@ export function towerClimbs(low: (r: Rect) => number): TowerClimb[] {
   const ground = (along: Axis, out: 1 | -1) => (at: number) => Math.min(foot, low(sideRect(along, out, at - wide, at + wide, T.ring, T.ring + E.deep)));
   const west = westGap();
   return [
-    place('from the ground to stage 1', 'x', 1, T.ring, -T.ring + SCENE_PARTS.gap / 2, 1, T.stages[0], true, ground('x', 1)),
-    place('from the ground to the second flight', 'z', -1, T.ring, west, 1, highest(two, west), false, ground('z', -1)),
-    place('from the first flight to the top', 'x', 1, T.core, 0, -1, T.stages[2], false, (at) => highest(one, at)),
+    place('from the ground to the second flight', 'z', -1, T.ring, west, 1, highest(two, west), ground('z', -1)),
+    place('from the first flight to the top', 'x', 1, T.core, 0, -1, T.stages[2], (at) => highest(one, at)),
   ];
 }
 
@@ -196,7 +195,7 @@ export function gardenTower(S: Site): void {
   put(at(-C, 0, C, C), s3 - thick, s3, 'wood', K.floor);
   for (const w of rows) put(at(-w.half, w.v0, C, w.v1), s3 - thick, s3, 'wood', K.floor);
   put(at(C, -R, R, east), s3 - thick, s3, 'wood', K.floor);
-  column(at(-R, C, -C, R), s1, 'stone', K.floor);
+  put(at(-R, C, -C, R), s1 - thick, s1, 'wood', K.floor);
   put(at(-R, -R, -C, -C), s2 - thick, s2, 'wood', K.floor);
 
   // THE STAIR
@@ -225,7 +224,9 @@ export function gardenTower(S: Site): void {
   }
   // (a stage lies in a corner, where nothing straight out of a round wall comes. So one beam leaves the wall beside the corner, and those under the stage go out from it.
   //  Stage 2: a beam west along its inner edge, under the third flight; along the second flight it would cross that one's treads)
-  const H = B.thick / 2, cross = [C + K.slot + H, R - (R - C) / 4], inner = C - B.short, two = s2 - thick, three = s3 - thick;
+  const H = B.thick / 2, cross = [C + K.slot + H, R - (R - C) / 4], inner = C - B.short, one = s1 - thick, two = s2 - thick, three = s3 - thick;
+  // (stage 1: straight out of the first flight's stone, which ends beside it)
+  for (const v of cross) beam(at(-end, v - H, -C, v + H), one);
   beam(at(-(cross[0] - H), -(inner + B.thick), -Math.sqrt((C - K.bite) ** 2 - inner ** 2), -inner), two);
   beam(at(-(cross[1] - H), -(inner + B.thick), -(cross[0] + H), -inner), two);
   for (const u of cross) beam(at(-(u + H), -end, -(u - H), -inner), two);
@@ -234,10 +235,10 @@ export function gardenTower(S: Site): void {
   for (const v1 of [east, way + H]) beam(at(rootAt('z', 1, v1 - B.thick, v1), v1 - B.thick, end, v1), three);
   for (const u of cross) beam(at(u - H, -end, u + H, way - H), three);
 
-  // THE CLIMBING STONES: on the solid stone in the north they jut out of it, elsewhere each is the end of a beam
+  // THE CLIMBING STONES: wooden planks in the west, stones on the core; whatever doesn't touch the wall is the end of a beam
   const climbs = towerClimbs((q) => b.low(q.x0, q.z0, q.x1, q.z1));
   climbs.forEach(({ stones }, i) => stones.forEach(({ box: q, top, beam: arm }) => {
-    put(q, top - SCENE_PARTS.edge.thick, top, i === 1 ? 'wood' : 'stone', SCENE_PARTS.edge.tag);
+    put(q, top - SCENE_PARTS.edge.thick, top, i === 0 ? 'wood' : 'stone', SCENE_PARTS.edge.tag);
     if (arm) put(arm, top - SCENE_PARTS.edge.thick, top, 'wood', K.bracket);
   }));
 
@@ -263,13 +264,13 @@ export function gardenTower(S: Site): void {
   const up = (F: TowerFlight, at0: number, into: 1 | -1): Strip[] => F.treads.map((t) => ({ along: F.along, at: at0, into, from: F.dir > 0 ? t.a : t.b, to: F.dir > 0 ? t.b : t.a, y: t.top }));
   const back = (path: Strip[]): Strip[] => path.map((p) => ({ ...p, from: p.to, to: p.from })).reverse();
   const { bar, gap } = SCENE_PARTS, t = T.rail.thick, half = C - gap / 2;
-  railing(S, [{ along: 'x', at: R, into: 1, from: -R, to: -C, y: s1 }, ...back(up(flights[0], R, 1))], 0, thick, posts); // (it begins with the gap over the climbing stone)
+  railing(S, [{ along: 'x', at: R, into: 1, from: -R, to: -C, y: s1 }, ...back(up(flights[0], R, 1))], 0, thick, posts); // (it begins with a gap; in the next one he catches the flight's edge from the ground)
   railing(S, [{ along: 'z', at: -R, into: -1, from: R, to: C, y: s1 }, ...up(flights[1], -R, -1), { along: 'z', at: -R, into: -1, from: -C, to: -R, y: s2 }], bar, thick, posts);
   railing(S, [{ along: 'x', at: -R, into: -1, from: -R, to: -C, y: s2 }, ...up(flights[2], -R, -1), { along: 'x', at: -R, into: -1, from: C, to: R, y: s3 }], bar, thick, posts);
   railing(S, [{ along: 'z', at: R, into: 1, from: -R, to: east, y: s3 }], bar, thick, posts);
   railing(S, [{ along: 'x', at: east, into: 1, from: R, to: C, y: s3 }], bar, thick, posts);
   railing(S, [{ along: 'x', at: C, into: -1, from: -C, to: C, y: s3 }], half, 0, posts);
-  railing(S, [{ along: 'z', at: C, into: -1, from: C - t, to: east, y: s3 }], half - t, 0, posts); // (its gap lies before the trunk)
+  railing(S, [{ along: 'z', at: C, into: -1, from: C - t, to: east, y: s3 }], Math.max(0, C - t - (T.trunk.at[1] - cz + gap / 2)), 0, posts); // (its gap lies before the trunk)
   // (west and south-west, along the round edge, and on along the third flight until that is three steps under the top)
   const open = flights[2].treads.filter((q) => s3 - q.top > 3 * SCENE_PARTS.riser + EPS), until = open.length ? open[open.length - 1].b : -C, rim: Strip[] = [{ along: 'z', at: -C, into: 1, from: C - t, to: 0, y: s3 }];
   let edge = -C;
