@@ -468,6 +468,7 @@ export class NinjaActor implements EnemyActor {
   private route: NavLink[] | null = null;
   private routeAt = -Infinity;
   private routeTo = GROUND - 1;
+  private routePending = false;
   private link: NavLink | null = null; // the manoeuvre in progress (or being approached)
   private linkFrom: Vec3 = { x: 0, y: 0, z: 0 };
   /** True while pursuing a multi-floor route (≥ 2 up-links): allows PURSUIT.multiFloorInTransit (4) from ground + anyone already on lower platforms. */
@@ -3072,11 +3073,12 @@ export class NinjaActor implements EnemyActor {
       return false;
     }
     // replans are staggered by id so a squad does not search on the same step
-    const due = this.routeTo !== theirs || ctx.time - this.routeAt >= PURSUIT.replanEvery + (this.id % 7) * 0.03;
+    const due = this.routePending || this.routeTo !== theirs || ctx.time - this.routeAt >= PURSUIT.replanEvery + (this.id % 7) * 0.03;
     // a new target surface without a route yet must wait for a ticket (one query per Sim per step); a due REPLAN with a
     // route in hand just keeps the old route one more step
-    const ticket = due && routeTicket(phys, ctx.time);
-    if (due && !ticket && this.routeTo !== theirs) {
+    const pId = navFor(phys).pendingAsker(ctx.time);
+    const ticket = due && (pId < 0 || pId === this.id) && routeTicket(phys, ctx.time);
+    if (due && !ticket && this.routeTo !== theirs && !this.routePending) {
       this.clearRoute();
       return false; // a new target: wait a step for a query rather than follow a route to the old one
     }
@@ -3096,20 +3098,27 @@ export class NinjaActor implements EnemyActor {
           else if (this.lastKnown) occupied.push(this.lastKnown);
         } else occupied.push(a.pos);
       }
-      const r = navFor(phys).route(this.pos, mine, aim, theirs, avoid, new Set(this.rejectedLinks.keys()), occupied);
-      // ON FOOT FIRST: a route that begins by climbing back UP to a player who is not above it — from a start below both of
-      // them (a deck level with the ground beside it, whose only link is the ledge on its low side) — is not taken when it can
-      // simply walk to him: it would send the blade past him, down and round, and leave it covering at a terrace edge. Only
-      // when a way on foot is CONFIRMED (onFootTo: a bounded look, no search); otherwise the climb stands. The route found is
-      // not forgotten either: it is asked for again at the next replan.
-      const roundabout = !!r && r.length > 0 && !home && !this.unreachable && r[0].kind !== 'walk' && r[0].kind !== 'drop' && aim.y <= this.pos.y + MOVE.stepHeight && r[0].start.y < aim.y - MOVE.stepHeight && this.onFootTo(ctx, aim, theirs);
-      this.route = r && r.length && !roundabout ? r : null;
-      if (!r) {
-        this.noRouteTo = theirs;
-        this.noRouteUntil = ctx.time + PURSUIT.noRouteRetry;
+      const res = navFor(phys).routeStep(this.id, ctx.time, this.pos, mine, aim, theirs, avoid, new Set(this.rejectedLinks.keys()), occupied);
+      if (res.status === 'pending') {
+        // Carry the search into the next step (<= routeResumeSteps) while keeping our current action / route meanwhile.
+        this.routePending = true;
+      } else {
+        this.routePending = false;
+        const r = res.route;
+        // ON FOOT FIRST: a route that begins by climbing back UP to a player who is not above it — from a start below both of
+        // them (a deck level with the ground beside it, whose only link is the ledge on its low side) — is not taken when it can
+        // simply walk to him: it would send the blade past him, down and round, and leave it covering at a terrace edge. Only
+        // when a way on foot is CONFIRMED (onFootTo: a bounded look, no search); otherwise the climb stands. The route found is
+        // not forgotten either: it is asked for again at the next replan.
+        const roundabout = !!r && r.length > 0 && !home && !this.unreachable && r[0].kind !== 'walk' && r[0].kind !== 'drop' && aim.y <= this.pos.y + MOVE.stepHeight && r[0].start.y < aim.y - MOVE.stepHeight && this.onFootTo(ctx, aim, theirs);
+        this.route = r && r.length && !roundabout ? r : null;
+        if (!r) {
+          this.noRouteTo = theirs;
+          this.noRouteUntil = ctx.time + PURSUIT.noRouteRetry;
+        }
+        this.routeAt = ctx.time;
+        this.routeTo = theirs;
       }
-      this.routeAt = ctx.time;
-      this.routeTo = theirs;
     }
     if (!this.route) {
       squad.releaseClimb(this.id);
@@ -3403,6 +3412,7 @@ export class NinjaActor implements EnemyActor {
   }
 
   private clearRoute(): void {
+    this.routePending = false;
     if (!this.route && !this.link) return;
     this.route = null;
     this.link = null;
