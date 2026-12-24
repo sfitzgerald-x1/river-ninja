@@ -138,7 +138,7 @@ export const WATCH = {
      *  `anew`: here the far bank's trees, 4 m and more apart, give way to it (its slow ground stays) */
     maple: {
       box: { x0: 91, z0: 416, x1: 118, z1: 452 } as Rect, cell: 0.5, space: [2, 2] as XZ, scale: [1.2, 1.65] as XZ,
-      gap: 1.4, trail: 2.3, view: 1.8, east: 116.2, way: 1.5,
+      gap: 1.4, trail: 2.3, view: 3.0, east: 116.2, way: 1.5,
       anew: { x0: 98, z0: 416, x1: 118, z1: 436 } as Rect,
       ways: [[[108.7, 431.3], [112, 434.6], [116.4, 434.9], [119.5, 435], [122, 436.4]], [[120.8, 430.5], [118.8, 429], [112.5, 433]]] as XZ[][],
     },
