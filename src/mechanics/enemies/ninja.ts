@@ -23,6 +23,8 @@ import { clearStarGuard, makeStarGuard, starEvadeView, type StarEvasion, type St
 import { COMBAT, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STAR, STEALTH } from '../shared/tuning';
 import { earsFor } from './ears';
 import { cutOffFor } from './cutOff';
+import { INDOORS, indoorPlanner, indoorsOn, IndoorWay, underRoof } from './indoorWay';
+export { INDOORS, indoorPlanner };
 import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from './climb';
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
 import { HOLD, squadFor, type Squad, type SquadMember } from './squad';
@@ -530,6 +532,8 @@ export class NinjaActor implements EnemyActor {
    *  end; `over` = where he stood and when it did. Only a new nearest renews it, so nothing he does can renew it without end; it is
    *  forgotten when the blade climbs, lets him go, or he has gone elsewhere. No look touches it. */
   private footTry: { best: number; until: number; cap: number; over: { at: Vec3; time: number } | null } | null = null;
+  /** Battle.indoors: his way through doors and up stairs (indoorWay.ts); null until the battle enables indoors. */
+  private indoor: IndoorWay | null = null;
   private kickIdx = 0;
   private pincerNoSpot = 0;
   private pincerSpot = false; // this step's movement heads for a pincer flank point (a defensive move)
@@ -2784,6 +2788,7 @@ export class NinjaActor implements EnemyActor {
     // PURSUIT (v3): the player is on a surface walking does not reach — follow by nav links
     const aim = target ?? (p ? this.lastKnown : null);
     if (this.guardBox !== null && aim && !this.guardReaches(ctx, aim, this.seen)) return this.holdGround(ctx, aim);
+    if (aim && indoorsOn(ctx, this.groupId) && this.goIndoors(ctx, aim)) return;
     if (aim && this.pursue(ctx, aim)) return;
     // footing: a ninja that just arrived (on the player's surface) needs PURSUIT.footing before it may attack
     if (this.footingT > 0) {
@@ -2935,6 +2940,57 @@ export class NinjaActor implements EnemyActor {
     // a ring move never leaves the current surface either (S35); with no ring slot it closes in on the player
     const slot = ring ? this.onSurface(ctx, ring).goal : target;
     if (this.moveTo(ctx, slot, NINJA.chaseSpeed, 0.35) !== 'moving') this.wantYaw = yawToward(this.pos, target);
+  }
+
+  /** Does he ask for a way indoors, or walk one, at `now`? (indoorWay.ts; tests) */
+  indoorWay(now: number): 'asking' | 'walking' | null {
+    return this.indoor?.status(now) ?? null;
+  }
+  private goIndoors(ctx: SimContext, aim: Vec3): boolean {
+    const w = (this.indoor ??= new IndoorWay()), box = this.guardBox, squad = this.squad!;
+    const dec = w.step(ctx, {
+      pos: this.pos, grounded: this.grounded, mayClose: this.mayClose, following: this.steer.following,
+      climbingApproaching: this.link !== null && this.link.kind !== 'walk' && this.apprT < INDOORS.stuckSec,
+      limits: { closed: this.steer.closed, inBox: box && ((x, z) => insideBox({ x, y: 0, z }, box)) },
+      countOccupants: (now) => {
+        let total = 0, inside = 0;
+        for (const m of squad.members.values()) {
+          if (m === this || !(m instanceof NinjaActor) || !m.alive()) continue;
+          const inBldg = underRoof(ctx.physics, m.pos);
+          if (inBldg) inside++;
+          if (inBldg || m.indoorWay(now) !== null) total++;
+        }
+        return { total, inside };
+      },
+      keepProgress: () => { this.noProgress = 0; },
+      onRouteStart: () => { this.clearRoute(); this.steer.resetEpisode(); },
+      onDrop: () => { this.steer.resetEpisode(); },
+    }, aim, NINJA_AI.unreachableTime);
+    if (dec.kind === 'pass') return false;
+    if (dec.kind === 'hold') {
+      squad.releaseMelee(this.id);
+      this.role = 'hold';
+      this.steer.wish = { x: 0, y: 0, z: 0 };
+      this.wantYaw = yawToward(this.pos, aim);
+      return true;
+    }
+    squad.releaseMelee(this.id);
+    squad.releaseThrow(this.id);
+    squad.leaveRing(this.id);
+    this.throwHold = 0;
+    this.role = 'chase';
+    this.unreachable = false;
+    this.resetProgress();
+    const r = this.moveTo(ctx, dec.wp, NINJA.chaseSpeed, INDOORS.arrive, true);
+    this.steer.jump = false;
+    const d = distXZ(this.pos, dec.wp);
+    if (!this.yielded && (r === 'blocked' || this.steer.following) && dec.stair) {
+      const ux = (dec.wp.x - this.pos.x) / (d || 1), uz = (dec.wp.z - this.pos.z) / (d || 1);
+      const shut = this.steer.closed?.(this.pos, this.pos.x + ux * STEER.probeClose, this.pos.z + uz * STEER.probeClose);
+      this.steer.wish = shut ? { x: 0, y: 0, z: 0 } : { x: ux * NINJA.chaseSpeed, y: 0, z: uz * NINJA.chaseSpeed };
+      this.wantYaw = yawToward(this.pos, dec.wp);
+    }
+    return true;
   }
 
   /**
