@@ -19,6 +19,8 @@ import { setStandsBy } from '../mechanics/shared/battle';
 import { SORCERER } from '../mechanics/sorcerer';
 import { GardenWisps, isWisp } from '../mechanics/wisp';
 import { GARDEN_COMPANY, groupStage, type GardenCome, type GardenGroups } from '../world/journey/palace/gardenGroups';
+import { GARDEN_PLAN } from '../world/journey/palace/gardenPlan';
+import { palaceLift } from '../world/journey/palace/graph';
 import type { HeartBattles } from './battles';
 import { BossEntrance, type BossEntranceSpec, type EntranceBeat } from './bossEntrance';
 import { DROP_S, KEEPER_HEAL_PIPS, LEAVE_S, SHOT_S, type GardenBattle } from './gardenBattle';
@@ -641,8 +643,15 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     battles.holdEntrance(ctx, groupId); // (after they are in, for it holds whoever is there, and before he enters, for it calls everybody off)
     dropEnemyShots();
     const secs = keeper?.enter?.(ctx, copy3(from), copy3(to)) ?? 0;
-    // (the Samurai and the Ronin come through the door: not before it is open. The Berserker leaps from over his, the Sorceress floats from her balcony)
-    const wait = act === 2 || act === 4 ? stage.doors[act].opens : 0, duration = Math.max(SHOT_S, wait + secs);
+    // Summer's two-shot entrance (door opening 0..0.8 s, knight climbing tower 0.8..2.5 s, return 2.5..3.0 s):
+    // he stands at the foot during shot 1 and starts climbing right as shot 2 begins.
+    const summerClimb = act === 2 ? GARDEN_PLAN.tower.climb : null;
+    const up = summerClimb ? palaceLift(sim.level) : 0;
+    const lifted = ([x, y, z]: readonly [number, number, number]): Vec3 => ({ x, y: y + up, z });
+    const shots = summerClimb?.shots.map((s) => ({ until: s.until, camPos: s.camPos.map(lifted), lookAt: s.lookAt.map(lifted) }));
+    // (the Samurai waits for shot 2 to begin; the Ronin waits for his door to open; the Berserker leaps from over his, the Sorceress floats from her balcony)
+    const wait = shots ? shots[0].until : act === 4 ? stage.doors[act].opens : 0;
+    const duration = summerClimb ? summerClimb.seconds : Math.max(SHOT_S, wait + secs);
     if (!keeper || !(secs > 0)) {
       // (he cannot come in: no shot, and the fight goes on)
       battles.releaseEntrance(context(), groupId);
@@ -655,9 +664,10 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     const spec: BossEntranceSpec = {
       id: shot.id,
       keeperId: id,
-      camPos: { x: to.x + Math.sin(yaw) * shot.ahead, y: to.y + shot.up, z: to.z + Math.cos(yaw) * shot.ahead },
-      lookAt: { x: to.x, y: to.y + shot.at, z: to.z },
+      camPos: shots ? shots[0].camPos[0] : { x: to.x + Math.sin(yaw) * shot.ahead, y: to.y + shot.up, z: to.z + Math.cos(yaw) * shot.ahead },
+      lookAt: shots ? shots[0].lookAt[0] : { x: to.x, y: to.y + shot.at, z: to.z },
       duration,
+      ...(shots ? { shots } : {}),
     };
     entrance.trigger(spec, shot.beat);
     sim.events.emit('bossEntrance', spec);
