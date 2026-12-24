@@ -757,6 +757,21 @@ describe('combat variety', () => {
 });
 
 describe('arena signals', () => {
+  it('hides an open bow warning for the entire Butcher entrance without consuming it', () => {
+    const { vfx, camera, ctx, bus } = harness();
+    const player = runner('idle', 0, true), archer = windup();
+    archer.ninjaClass = 'archer'; archer.anim = 'bowDraw'; archer.telegraph = 'shoot'; archer.pos = v3(-2, 0, 12);
+    bus.emit('enemyTelegraph', { enemyId: archer.id, kind: 'shoot', pos: archer.pos, duration: 1 });
+    vfx.update(.2, [player, archer], .2);
+    const stroke = vi.fn(); ctx.stroke = stroke;
+    const draw = () => vfx.drawScreen(ctx, 1280, 720, .2, () => ({ visible: false, x: 0, y: 0 }));
+    draw(); expect(stroke).toHaveBeenCalled(); stroke.mockClear();
+    camera.userData.cinematic = true;
+    for (let frame = 0; frame < 216; frame++) draw();
+    expect(stroke).not.toHaveBeenCalled();
+    camera.userData.cinematic = false;
+    draw(); expect(stroke).toHaveBeenCalled();
+  });
   it('starts the shared warning and HUD canvas at full alpha after a faded scene', () => {
     const { vfx, ctx } = harness();
     ctx.globalAlpha = .000003;
