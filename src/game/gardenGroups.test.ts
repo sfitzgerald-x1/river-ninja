@@ -267,6 +267,24 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     for (const id of [...C[1].posted, ...ARMS]) expect(p.enemy(id)!.maxHp(), `${id}`).toBe(20);
   }, T);
 
+  it("the lawn before spring's gate is no place of rest: somebody begins at him within 4 s, with the nine archers up and with all of them down", () => {
+    // (the Mechanics Lead, before spring is counted. The four places beside the gate where nobody did are gone: gardenDoors.test.ts)
+    const first = (down: boolean): number => {
+      const p = page(), up = palaceLift(p.level);
+      p.go(p.foot);
+      p.until(() => p.garden.entrance.active, 0.5, 'the entrance begins');
+      p.until(() => !p.garden.entrance.active, 8, 'and ends');
+      if (down) p.fell(C[1].posted);
+      const from = p.sim.time;
+      p.go({ x: 106, y: P.floor + up, z: 880 }, -Math.PI / 2);
+      p.warned.length = 0;
+      p.until(() => p.warned.some((id) => { const e = p.enemy(id); return !!e && (C[1].posted.some((q) => q === id) || off(e.pos, p.player.pos) < 8); }), 4, `somebody begins at him${down ? ', no archer left' : ''}`);
+      return p.sim.time - from;
+    };
+    const secs = [first(false), first(true)];
+    console.log(`LAWN before spring's gate: first warning after ${secs.map((t) => t.toFixed(1)).join(' s, without archers ')} s`);
+  }, T);
+
   it('niche shutter: stays open while player is in the niche as Berserker lands, shuts once he steps out, opens after death, and is shut on load with spring won', () => {
     const p = page(), { garden, stage } = p, shutter = stage.doors[1].shutter!;
     // Open before spring
@@ -356,5 +374,36 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     const lastLook = spec.shots![1].lookAt[spec.shots![1].lookAt.length - 1];
     const wantYaw = Math.atan2(lastLook.x - 31, lastLook.z - 861);
     expect(cam.yaw, 'camera faces tower at end').toBeCloseTo(wantYaw, 4);
+  }, T);
+
+  it('niche shutter in entrance: falls during the leap (~0.60 s once clear), is shut before control returns, never touches the Berserker, and shuts at once on skip', () => {
+    const p = page(), { garden, stage } = p, shutter = stage.doors[1].shutter!;
+    const hit = (a: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }, b: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }) =>
+      a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y && a.min.z < b.max.z && a.max.z > b.min.z;
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'entrance begins');
+    let shutDuringEntrance = false;
+    let touchedBerserker = false;
+    for (let n = 0; n < 300 && garden.entrance.active; n++) {
+      p.step();
+      if (garden.shutterDown) {
+        if (garden.entrance.active) shutDuringEntrance = true;
+        const b = p.enemy(BERSERKER);
+        if (b && (hit(b.bounds(), shutter.leaves[0]) || hit(b.bounds(), shutter.room))) touchedBerserker = true;
+      }
+    }
+    expect(garden.entrance.active).toBe(false);
+    expect(shutDuringEntrance, 'shutter is shut before player gets control back').toBe(true);
+    expect(touchedBerserker, 'shutter never touches Berserker body').toBe(false);
+    // After death + re-trigger, skipping a seen entrance shuts it at once (when nobody is in the niche)
+    p.battles.rewind();
+    p.step();
+    expect(garden.shutterDown, 'open again after death').toBe(false);
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'second entrance begins');
+    garden.entrance.requestSkip();
+    p.step();
+    expect(garden.entrance.active).toBe(false);
+    expect(garden.shutterDown, 'shuts at once on skip when niche is clear').toBe(true);
   }, T);
 });

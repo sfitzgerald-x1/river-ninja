@@ -182,6 +182,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
 
   // ---------------------------------------------------------------- the doors & Spring's niche shutter
   const SHUTTER_DROP_S = 0.5;
+  /** s into Spring's entrance when the shutter is allowed to start its 0.5 s drop (subject to niche clearance). */
+  const SHUTTER_CUE_S = 0.6;
   const shutterSpec = stage.doors[1].shutter;
   let shutterWanted = wonSeasons >= 1;
   let shutterState: boolean | 'closing' = wonSeasons >= 1 ? false : true;
@@ -609,7 +611,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     seen: opts.seen,
     reducedMotion: opts.reducedMotion,
     hooks: {
-      onStep: (_spec, _progress, dt) => {
+      onStep: (spec, progress, dt) => {
         if (!shown) return; // (the Shogun's opening scene plays on this one too)
         if (shown.wait > 1e-9) shown.wait -= dt;
         else if (shown.t < shown.secs - 1e-9) {
@@ -618,11 +620,22 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
           shown.keeper.update({ ...context(dt), time: sim.time + shown.t * 1e-6 });
         }
         stepLeads(dt);
+        if (shown.act === 1) {
+          if (progress * spec.duration >= SHUTTER_CUE_S - 1e-9) shutterWanted = true;
+          stepShutter(dt);
+        }
       },
       onSkip: () => {
         if (!shown) return;
         shown.keeper.skipEnter?.(context());
         settleLeads();
+        if (shown.act === 1) {
+          shutterWanted = true;
+          if (!nicheOccupied()) {
+            shutterDropLeft = 0;
+            setShutter(false, shutterSolids.length > 0);
+          }
+        }
       },
       onEnd: () => {
         if (!shown) return;
