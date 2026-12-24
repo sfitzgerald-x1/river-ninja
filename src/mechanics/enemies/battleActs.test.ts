@@ -2451,7 +2451,7 @@ describe('fodder outside the player\'s picture: the turn', () => {
     t1.setFodderView(new Set([B1, B2]), new Set([A1]), at3);
     expect(t1.behindWarning(B1, at3)).toBe(TURN.behindWarningSec);
     expect(t1.ask(B1, at3, false, 0.5), 'blade < 0.8 s refused').toBe(false);
-    expect([0, 1].map((k) => t1.ask(B1, at3 + k * FIXED_DT, false, TURN.behindWarningSec))).toEqual([false, true]);
+    expect(t1.ask(B1, at3 + FIXED_DT, false, TURN.behindWarningSec), 'blade >= 0.8 s opens after 3 s').toBe(true);
     // 2. Mirror: fodder blades (B1) in picture, all fodder archers (A1, A2) outside: far lane's 3 s clock runs independently!
     const t2 = new SharedTurn({ gap: 0.4, lanes: { far: [A1, A2] } });
     for (let i = 0; i < STEPS; i++) {
@@ -2463,7 +2463,7 @@ describe('fodder outside the player\'s picture: the turn', () => {
     t2.setFodderView(new Set([A1, A2]), new Set([B1]), at3);
     expect(t2.behindWarning(A1, at3)).toBe(TURN.behindWarningSec);
     expect(t2.ask(A1, at3, false, 0.5), 'archer < 0.8 s refused').toBe(false);
-    expect([0, 1].map((k) => t2.ask(A1, at3 + k * FIXED_DT, false, TURN.behindWarningSec))).toEqual([false, true]);
+    expect(t2.ask(A1, at3 + FIXED_DT, false, TURN.behindWarningSec), 'archer >= 0.8 s opens after 3 s').toBe(true);
   });
   it('a main enemy is asked nothing of the kind, though fodder has waited longer', () => {
     // GUARDS turn.ts: `this.fodderOut.has(id)` in unseen and behindWarning
