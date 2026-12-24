@@ -2730,7 +2730,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Living, alert member of another non-exempt group within 15 m of the player (no extra grace time). */
   private othersFightNear(ctx: SimContext, p: Actor): boolean {
     const O = ARCHER_AI.otherGround;
+    const myBattle = battleOf(ctx.level, this.groupId);
     for (const a of ctx.actors) {
+      if (myBattle && isEnemyActor(a) && battleOf(ctx.level, a.groupId) === myBattle) continue;
       if (!isEnemyActor(a) || a instanceof ArcherActor || a.groupId === undefined || a.groupId === this.groupId || a.hp() <= 0 || a.awareness() !== 'alert') continue;
       if (this.fortId !== undefined && ((a as { fortId?: number }).fortId === this.fortId || (a as { bossInfo?: () => { fortId?: number } }).bossInfo?.()?.fortId === this.fortId)) continue;
       if (OTHER_GROUND_EXEMPT.has(`${this.id}→${a.groupId}`)) continue;
