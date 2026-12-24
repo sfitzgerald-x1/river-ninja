@@ -757,6 +757,12 @@ describe('combat variety', () => {
 });
 
 describe('arena signals', () => {
+  it('starts the shared warning and HUD canvas at full alpha after a faded scene', () => {
+    const { vfx, ctx } = harness();
+    ctx.globalAlpha = .000003;
+    vfx.drawScreen(ctx, 1440, 810, 0, vi.fn());
+    expect(ctx.globalAlpha).toBe(1);
+  });
   it.each([0, 1, 2])('keeps three identical warnings, then resolves only Ronin exit %i', real => {
     const { vfx, bus, stamps, drops, ctx } = harness();
     const a = windup('shogun'); a.pos = v3(real - 1, 0, -6); a.telegraph = 'slash';

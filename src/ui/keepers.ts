@@ -123,7 +123,8 @@ export class KeeperMarks {
   /** Where the line goes, whole: all of its rows on the screen, clear of the buttons (and under `foot`, the power card's, while that is there). If it
    *  does not fit in letters as large as it has without the court's name, that name goes first; only then do the letters get smaller. */
   private lay(c: Ctx, k: Keepers | undefined, w: number, h: number, top: number, foot?: number): Block | null {
-    const parts = !k ? [AWAY_LINE] : this.hint ? SWORD_HINT : gateLine(k, this.touch); if (!parts.length) return null;
+    const parts = !k ? [AWAY_LINE] : this.hint ? SWORD_HINT : gateLine(k, this.touch);
+    if (!parts.length || parts.some(t => !t.trim())) return null;
     const screen = `${w}x${h}*${top}/${this.room.all.join()}/${this.room.bar}`, id = `${parts.join('|')}@${foot ?? ''}`;
     if (screen !== this.laid || this.blocks.size > 12) { this.laid = screen; this.blocks.clear(); this.widths.clear(); }
     const kept = this.blocks.get(id); if (kept !== undefined) return kept;
@@ -213,9 +214,12 @@ export class KeeperMarks {
       c.restore(); return;
     }
     c.translate(to(b.x, under?.x), to(b.y, under?.y) - (1 - this.alpha) * 6); c.scale(fit, fit); c.translate(-all / 2, 0); c.globalAlpha = this.alpha;
-    c.save(); c.translate(-0.15 * all - 26, 13 * more); c.globalAlpha = this.alpha * 0.9; streak(c, 1.3 * all + 52, 42 + 34 * more, P.paper, 611); c.restore(); // (a brush's ends run dry: the words lie on its full middle)
+    // The paper builds up over twelve overlapping passes. Let the outlined letters appear first and fade last.
+    c.save(); c.translate(-0.15 * all - 26, 13 * more); c.globalAlpha = 0.9 * this.alpha ** 3; streak(c, 1.3 * all + 52, 42 + 34 * more, P.paper, 611); c.restore();
     c.save(); c.translate(12, 13 * more); if (this.hint) blade(c, 12); else seal(c, 12, k.open || k.says?.kind === 'wellOpen', atWell(k)); c.restore();
+    c.globalAlpha = 1 - (1 - this.alpha) ** 3;
     c.lineJoin = 'round'; c.strokeStyle = P.paper; c.lineWidth = 4; c.fillStyle = P.ink; rows.forEach((t, i) => { c.strokeText(t, 38, 8 + 27 * i); c.fillText(t, 38, 8 + 27 * i); });
+    c.globalAlpha = this.alpha;
     // One more has fallen: a red stroke is pulled under the line, then stays thin.
     const beat = 1 - Math.min(1, this.count / COUNT); c.translate(34, 21 + 27 * more);
     if (!this.hint && k.says?.kind === 'wellOpen') { // The stroke is his drinking: it fills while he drinks, and is empty as soon as that is broken off.
