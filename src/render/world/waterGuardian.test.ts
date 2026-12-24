@@ -18,14 +18,18 @@ it('leaves the lifted door to the gate, fits the stone, and closes the same wate
   expect(body.position.toArray()).toEqual([54,80,z]);
   const boxes=walls.slice(1).map(s=>new T.Box3(new T.Vector3().copy(s.box.min),new T.Vector3().copy(s.box.max)));
   const a=body.geometry.attributes.position,p=new T.Vector3();
-  let furthest=0,inMouth=0;
+  let furthest=0,inMouth=0,onRemovedLedges=0;
   for(let i=0;i<a.count;i++) {
-    p.fromBufferAttribute(a,i).add(body.position);
+    p.fromBufferAttribute(a,i);
+    // Leave the wall bare beyond the cheeks at lintel height; the ferns grow below.
+    if(Math.abs(p.x)>4.7 && p.y>=GARDEN_PLAN.doors.high && p.y<4.5) onRemovedLedges++;
+    p.add(body.position);
     if(p.z<=z && p.z>=z-room && p.y>=80 && p.y<=80.015 && Math.abs(p.x-54)<=3) continue;
     if(Math.abs(p.x-54)<3 && p.y<83.9) inMouth++;
     furthest=Math.max(furthest,Math.min(...boxes.map(b=>b.distanceToPoint(p))));
   }
   expect(inMouth).toBe(0);
+  expect(onRemovedLedges).toBe(0);
   expect(furthest).toBeLessThan(.15);
   const cues=new GardenCues({value:1});
   const {waiting,parted}=veil.material.uniforms;
