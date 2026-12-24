@@ -422,6 +422,7 @@ describe('sorcerer fire in flight, independent of his gather sign', () => {
     const { tells,tell,caster,launch,see } = cast();
     caster.telegraph = 'fire'; tell(5,caster.pos,'fire'); expect(see()).toBe(1);
     caster.telegraph = undefined;
+    for (let f=0; f<30; f++) see(); // the gather and its ordinary fade have ended
     for (let i=0; i<3; i++) {
       const q = launch(i+1); let frames = 0;
       for (let f=0; f<90; f++) {
@@ -437,7 +438,8 @@ describe('sorcerer fire in flight, independent of his gather sign', () => {
     const far = launch(1), near = launch(2,v3(10,1,0),v3(-14,0,0));
     expect(see(far,near)).toBe(1); expect(tells.marks[0].count).toBe(1);
     expect(Math.cos(angleOf(tells))).toBeGreaterThan(.95);
-    near.pos = v3(0,1,-4); near.vel = v3(0,0,14); expect(see(far,near)).toBe(0);
+    near.pos = v3(0,1,-4); near.vel = v3(0,0,14); expect(see(far,near)).toBe(1);
+    expect(Math.sin(angleOf(tells))).toBeGreaterThan(.95);
     near.stuck = true; expect(see(far,near)).toBe(1); expect(Math.sin(angleOf(tells))).toBeGreaterThan(.95);
     expect(see()).toBe(0);
   });
@@ -448,12 +450,25 @@ describe('sorcerer fire in flight, independent of his gather sign', () => {
     const r = launch(2); expect(see(r)).toBe(1); r.stuck = true; expect(see(r)).toBe(0);
     const last = launch(3); expect(see(last)).toBe(1); bus.emit('runStart',{at:0}); expect(see(last)).toBe(0);
   });
-  it('no lingering sign on release, nor marks for rising rain or another class', () => {
-    const { tell,caster,launch,see } = cast();
+  it('a visible ball alone has no mark; a ball 10 m behind flying away has none either', () => {
+    const { launch,see } = cast();
+    expect(see(launch(1,v3(0,1,-4),v3(0,0,14)),launch(2,v3(0,1,10),v3(0,0,14)))).toBe(0);
+  });
+  it('an active cage keeps its ground sign after his pose ends, just as before', () => {
+    const { bus,tell,caster,see } = cast();
     caster.telegraph = 'fire'; tell(5,caster.pos,'fire'); expect(see()).toBe(1);
-    caster.telegraph = undefined; expect(see()).toBe(0);
-    expect(see(launch(1,undefined,v3(0,10,-8)))).toBe(0);
-    caster.ninjaClass = 'blade'; expect(see(launch(2))).toBe(0);
+    bus.emit('groundTell',{ownerId:5,tellId:7,kind:'fireCage',a:caster.pos,radius:5,duration:2});
+    caster.telegraph = undefined;
+    for (let f=0; f<60; f++) expect(see()).toBe(1);
+  });
+  it('uphill bolts warn; rain from the same caster never does, even when it turns down', () => {
+    const { caster,launch,see } = cast();
+    caster.castPattern = 'bolts';
+    const bolt = launch(1,v3(0,-4,15),v3(0,5,-14)); expect(see(bolt)).toBe(1);
+    caster.castPattern = 'fan';
+    const rain = launch(2,v3(0,-4,15),v3(0,5,-14)); expect(see(bolt,rain)).toBe(1);
+    caster.castPattern = undefined; rain.pos.y = 6; rain.vel.y = -5; expect(see(rain)).toBe(0);
+    caster.ninjaClass = 'blade'; expect(see(launch(3))).toBe(0);
   });
 });
 

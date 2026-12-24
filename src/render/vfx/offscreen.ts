@@ -54,13 +54,6 @@ const RECTS = 24;
 /** Not an actor: the id of a mark to a landing spot. */
 const SPOT = -2, VOLLEY = -3;
 
-/** Time to the player's centre plane, until the entire shot has passed his body. */
-function incoming(q: ProjectileView, me: CharacterView, radius: number) {
-  const b = q.vel, speed = Math.hypot(b.x, b.y, b.z) || 1, half = me.height / 2, r = BODY_SIZE.player.radius;
-  const on = ((me.pos.x - q.pos.x) * b.x + (me.pos.y + half - q.pos.y) * b.y + (me.pos.z - q.pos.z) * b.z) / speed;
-  return on + (r * Math.abs(b.x) + half * Math.abs(b.y) + r * Math.abs(b.z)) / speed + radius > 0 ? Math.max(0, on / speed) : -1;
-}
-
 interface Tell { /** her arrow is in the air (its projectile, else -1): from 40 m it takes over a second to him, and the mark stays with it */ shot: number; /** s until it is with him */ eta: number; /** she draws again while it flies: one mark for both, the arrow's first; the new draw keeps its own time until then */ again: boolean; /** his view says so itself (`signHidden`): his warning runs and nothing of it can be read */ sign: boolean; nextKind: Kind; nextAge: number; nextDuration: number; /** meant for somebody else for now: kept, not painted */ aside: boolean; /** in the picture (its place there, px), and for how long yet its mark hangs there */ over: boolean; sx: number; sy: number; held: number; live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean; /** s left at most of the leap it has become, and that landing's tell id */ air: number; landing: number; /** has he had a view since this began? */ viewed: boolean; /** where a thrown fire will land, not an attacker: whose it is, and that landing's tell id */ spot: boolean; owner: number; tell: number; angle: number; alpha: number; /** where on the edge it was last drawn (screen angle; NaN: nowhere yet) */ at: number }
 
 /** The mark's chevron size (px) for a screen. */
@@ -127,7 +120,7 @@ export class OffscreenTells {
   private order: Tell[] = [];
   // Later volleys have no wind-up. Keep their ids separately from the caster's
   // sign, which belongs only to the time he is gathering fire.
-  private balls = new Map<number, { ids: number[]; mark?: Tell }>();
+  private balls = new Map<number, { ids: number[]; flying: ProjectileView[]; mark?: Tell }>();
   /** This frame's marks, the most important first (`shown` of them); the first MAX_MARKS are painted in full. Read by tests. */
   readonly marks = Array.from({ length: MAX_MARKS }, newMark);
   shown = 0;
@@ -172,9 +165,9 @@ export class OffscreenTells {
     return [
       bus.on('enemyTelegraph', e => { open(e.enemyId, e.kind, e.pos, e.duration); }),
       bus.on('throw', e => {
-        if (e.kind !== 'fireBolt' || e.vel.y > .5) return; // rising sky rain has its own landing marks
+        if (e.kind !== 'fireBolt') return;
         let volley = this.balls.get(e.ownerId);
-        if (!volley) this.balls.set(e.ownerId, volley = { ids: [] });
+        if (!volley) this.balls.set(e.ownerId, volley = { ids: [], flying: [] });
         volley.ids.push(e.projectileId);
       }),
       // She has let go: the warning she drew under goes over to her arrow. (One meant for somebody else has none.)
@@ -224,8 +217,10 @@ export class OffscreenTells {
       if (t.shot >= 0) { // with her arrow, whatever becomes of her, until that has landed, hit, been turned away or passed him: then gone at once
         t.age += simDt; if (t.again) t.nextAge += simDt; let q: ProjectileView | undefined; if (shots) for (let i = 0; i < shots.length; i++) if (shots[i].id === t.shot) { q = shots[i]; break; }
         if (q && me && !q.stuck) { // (one that flies is among the shots from its first picture on: missing, it is over, be it in the very step it was let go)
-          t.x = q.pos.x; t.y = q.pos.y - CHEST; t.z = q.pos.z; t.eta = incoming(q, me, ARROW_R);
-          if (t.eta >= 0) continue;
+          const b = q.vel, speed = Math.hypot(b.x, b.y, b.z) || 1, half = me.height / 2, r = BODY_SIZE.player.radius;
+          const on = ((me.pos.x - q.pos.x) * b.x + (me.pos.y + half - q.pos.y) * b.y + (me.pos.z - q.pos.z) * b.z) / speed;
+          t.x = q.pos.x; t.y = q.pos.y - CHEST; t.z = q.pos.z; t.eta = Math.max(0, on / speed);
+          if (on + (r * Math.abs(b.x) + half * Math.abs(b.y) + r * Math.abs(b.z)) / speed + ARROW_R > 0) continue; // (past him: past every part of him, for a steep one meets his feet long after his chest)
         }
         t.shot = -1; if (!t.again) { t.live = false; continue; }
         t.again = t.seen = false; t.kind = t.nextKind; t.age = t.nextAge - simDt; t.duration = t.nextDuration;
@@ -233,7 +228,7 @@ export class OffscreenTells {
       let a: CharacterView | undefined;
       for (let i = 0; i < views.length; i++) if (views[i].id === t.id) { a = views[i]; break; }
       if (a) {
-        if (a.hp <= 0 || (a.ninjaClass === 'sorcerer' && t.kind === 'fire' && !a.telegraph)) { t.live = false; continue; }
+        if (a.hp <= 0) { t.live = false; continue; }
         // Whom it is meant for is decided while he draws. The warning lives on for as long: he may turn back, and says nothing new then. If it was
         // meant for somebody else as the draw ended, it goes with it: his view names nobody any more, and that must not make it one for him.
         if (t.ended < 0 && (publishes(a) ? !!a.telegraph : t.age + simDt < t.duration)) t.aside = flies(t.kind) && elsewhere(a, him);
@@ -268,27 +263,31 @@ export class OffscreenTells {
 
   private followFire(views: readonly CharacterView[], shots?: readonly ProjectileView[], me?: CharacterView) {
     for (const [owner, volley] of this.balls) {
+      // Only classify the new ids. 'fan' is his sky rain, with landing marks of
+      // its own. A change of spell never reclassifies a bolt already in flight.
+      const old = volley.flying.length;
+      if (volley.ids.length > old) {
+        const caster = views.find(v => v.id === owner);
+        if (caster?.ninjaClass !== 'sorcerer' || caster.castPattern === 'fan' || elsewhere(caster, me?.id)) volley.ids.length = old;
+      }
       let t = volley.mark;
       if (!t) {
-        const caster = views.find(v => v.id === owner);
-        if (caster?.ninjaClass !== 'sorcerer' || elsewhere(caster, me?.id)) { this.balls.delete(owner); continue; }
+        if (!volley.ids.length) { this.balls.delete(owner); continue; }
         t = this.tells.find(q => !q.live);
         if (!t) this.tells.push(t = newTell());
         volley.mark = Object.assign(t, newTell(), { id: VOLLEY, kind: 'fire', live: true, checked: true, age: 1, duration: 1 });
       }
-      let nearest = Infinity, count = 0;
+      let count = 0;
       if (me && shots) for (const id of volley.ids) {
         const q = shots.find(s => s.id === id);
         if (!q || q.stuck || q.owner !== 'enemy' || q.kind !== 'fireBolt') continue;
-        const eta = incoming(q, me, .25);
-        if (eta < 0) continue;
+        const { pos, vel } = q, chest = me.pos.y + (me.height ?? BODY_SIZE.player.height) / 2;
+        const closing = (me.pos.x-pos.x)*vel.x + (chest-pos.y)*vel.y + (me.pos.z-pos.z)*vel.z;
+        if (!(closing > 0)) continue;
+        volley.flying[count] = q;
         volley.ids[count++] = id;
-        const d = (q.pos.x-me.pos.x)**2 + (q.pos.y-me.pos.y-me.height/2)**2 + (q.pos.z-me.pos.z)**2;
-        if (d >= nearest) continue;
-        nearest = d; t.shot = id; t.eta = eta;
-        t.x = q.pos.x; t.y = q.pos.y - CHEST; t.z = q.pos.z;
       }
-      volley.ids.length = count;
+      volley.flying.length = volley.ids.length = count;
       if (!count) { t.live = false; this.balls.delete(owner); }
     }
   }
@@ -299,6 +298,24 @@ export class OffscreenTells {
     this.shown = 0; this.lapse = 0;
     if (!player || player.hp <= 0) return;
     const v = this.v;
+    // Visibility belongs to this camera, not the simulation update. A visible
+    // ball must not hide another coming from behind.
+    for (const { mark: t, flying } of this.balls.values()) {
+      if (!t) continue;
+      t.checked = false;
+      let nearest = Infinity;
+      for (const q of flying) {
+        v.copy(q.pos).project(camera);
+        if (v.z >= -1 && v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1) continue;
+        v.copy(q.pos).sub(player.pos); v.y -= (player.height ?? BODY_SIZE.player.height)/2;
+        const d = v.lengthSq();
+        if (d >= nearest) continue;
+        nearest = d;
+        if (q.id !== t.shot) t.at = NaN;
+        t.checked = true; t.shot = q.id; t.eta = Math.sqrt(d) / Math.hypot(q.vel.x,q.vel.y,q.vel.z);
+        t.x = q.pos.x; t.y = q.pos.y - CHEST; t.z = q.pos.z;
+      }
+    }
     // Camera heading on the ground (pitch-free): forward, and its right.
     camera.getWorldDirection(this.fwd); this.fwd.y = 0;
     if (this.fwd.lengthSq() < 1e-8) this.fwd.set(0, 0, -1);
@@ -309,10 +326,9 @@ export class OffscreenTells {
     for (const t of this.tells) {
       if (!t.live || !t.checked || t.aside || this.hidden(t.id)) { t.at = NaN; t.held = 0; continue; }
       v.set(t.x, t.y + (t.spot ? 0.2 : CHEST), t.z).project(camera);
-      t.over = v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1;
+      t.over = t.id !== VOLLEY && v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1;
       if (t.over) { // on screen: its own tell shows it (at a landing spot, the small flames), or the mark does (and stays a moment, for one who slips in and out of sight)
         t.at = NaN;
-        if (t.id === VOLLEY) continue;
         // Mechanics already handles brief occlusion for signHidden. Never add a second hold.
         if (t.sign) t.held = 0;
         else {
