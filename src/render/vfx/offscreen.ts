@@ -282,9 +282,12 @@ export class OffscreenTells {
       t.over = v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1;
       if (t.over) { // on screen: its own tell shows it (at a landing spot, the small flames), or the mark does (and stays a moment, for one who slips in and out of sight)
         t.at = NaN;
-        // Mechanics already handles brief occlusion for signHidden. Never add a second hold.
+        // No hold for melee: the fallback ends the first frame depth is available.
         if (t.sign) t.held = 0;
-        else {
+        else if (!flies(t.kind)) {
+          t.held = 0;
+          if (!this.unseen(t.id)) continue;
+        } else {
           t.held = (t.shot >= 0 ? !this.sees(t.x, t.y + CHEST, t.z) : this.unseen(t.id)) ? HOLD : t.held - dt;
           if (t.held <= 0) continue;
         }

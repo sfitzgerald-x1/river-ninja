@@ -494,7 +494,7 @@ export class InkVfx implements VfxSystem {
   /** Edge marks for enemy wind-ups whose source is off screen (see offscreen.ts). */
   readonly offscreen = (() => {
     const o = new OffscreenTells();
-    o.hidden = id => this.portals.multiple(id) || silent(id); o.unseen = id => this.noSign.has(id); // (`silent` keeps a mark away on purpose, `unseen` puts one where nothing else warns: the first goes before)
+    o.hidden = id => this.portals.multiple(id) || silent(id); o.unseen = id => this.noSign.has(id) || !!this.blades?.fallback.has(id); // (`silent` keeps a mark away on purpose, `unseen` puts one where nothing else warns: the first goes before)
     o.sees = (x, y, z) => { const physics = this.physics ?? this.levelPhysics(), to = this.losTo; to.x = x; to.y = y; to.z = z; return !physics || !this.camera || physics.lineOfSight(this.camera.position, to); };
     return o;
   })();
@@ -2976,7 +2976,7 @@ export class InkVfx implements VfxSystem {
     this.masterSwipe?.sample(time);
     this.encounters!.begin(time); this.farSigns.length = this.charges.length = this.glints = 0;
     this.noSign.clear(); if (!this.ended) this.bowSigns(views, time);
-    this.blades?.prepare(this.offscreen, this.camera, this.ended ? undefined : this.player, views);
+    this.blades?.prepare(this.offscreen, this.camera, this.ended ? undefined : this.player, views, this.scene?.userData.weaponTips);
     // Live enemy tells: area flames fade where they would cover one.
     const enc = this.encounters!; enc.tellCount = 0;
     for (const v of this.views) {

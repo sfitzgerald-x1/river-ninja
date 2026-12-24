@@ -43,7 +43,11 @@ it('depth-tests only active on-camera blades aimed at him, never a waiting or ca
   };
   expect(frame()).toBe(0);
   tell(5, a.pos, 'slash'); tell(6, b.pos, 'leap');
-  expect(frame(null)).toBe(0); expect(frame()).toBe(2);
+  expect(frame(null)).toBe(0);
+  tells.unseen = id => batch.fallback.has(id);
+  tells.layout(W,H,camera,player); expect(tells.shown).toBe(2);
+  expect(frame()).toBe(2);
+  tells.layout(W,H,camera,player); expect(tells.shown).toBe(0);
   b.targetId = 7; expect(frame()).toBe(1);
   a.signHidden = true; expect(frame()).toBe(0);
   a.signHidden = false; tells.hidden = () => true; expect(frame()).toBe(0);
