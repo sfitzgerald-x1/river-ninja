@@ -70,9 +70,18 @@ export const TEMPLE_COURT_GROUND = {
   lake: GARDEN_PLAN.lake,
   /** wadeable spring-corner small lake (`GARDEN_BIG.shallow`, 0.65 m deep) */
   shallow: GARDEN_BIG.shallow,
-  /** summer's stream + basin (`GARDEN_BIG.stream`): cut clear water width 3.6 m on the 2 m grid so depth reaches 0.40 m with soft walkable banks */
+  /** summer's stream + basin (`GARDEN_BIG.stream`), extended north from (72, 858) to (72, 862) into the border arm */
   stream: GARDEN_BIG.stream,
+  streamLine: [...GARDEN_BIG.stream.line, [72, 862] as readonly [number, number]],
   streamCutWide: 3.6,
+  /** second river arm along the border between spring and summer, from the east cascade (110, 862) to its end pool (46, 862) */
+  border: {
+    line: [[110, 862], [100, 863.4], [88, 861], [78, 863], [68, 861.2], [57, 863], [46, 862]] as readonly (readonly [number, number])[],
+    wide: 3.6,
+    bed: 67.45,
+    surface: 67.85,
+    pool: { x: 46, z: 862, rx: 4, rz: 3, bed: 67.35 },
+  },
   /** the cut for the great stair into the terrace (78): built steps cover it, unchanged behind the inner wall */
   stair: { x0: -8, x1: 8, z0: 902, z1: 914, y: 67.4 },
   /** behind the inner wall east of x 42 (x 42..62, z 898..914): lower the leftover 89-91 m rock stump below the 79 m inner wall */
@@ -101,7 +110,7 @@ function distToPolyline(pts: readonly (readonly [number, number])[], x: number, 
 
 /** what the temple garden sets a vertex to; null: not its */
 export function templeCourtHeight(x: number, z: number, was: number): number | null {
-  const { court: Q, hallCorner: HC, lake: L, shallow: Sh, stream: Stm, streamCutWide: SW, stair: S, stump: St, eastSlope: E } = TEMPLE_COURT_GROUND;
+  const { court: Q, hallCorner: HC, lake: L, shallow: Sh, stream: Stm, streamLine: SLine, streamCutWide: SW, border: Br, stair: S, stump: St, eastSlope: E } = TEMPLE_COURT_GROUND;
   const inside = (r: { x0: number; x1: number; z0: number; z1: number }) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
   if (inside(S)) return S.y;
   // Frozen great lake: plain ground at L.ice (66.9), 1.1 m under floor, gentle walkable bank all round
@@ -110,14 +119,18 @@ export function templeCourtHeight(x: number, z: number, was: number): number | n
   // Spring-corner small lake: open water, wadeable everywhere (0.65 m deep)
   const us = Math.hypot((x - Sh.x) / Sh.rx, (z - Sh.z) / Sh.rz);
   if (us < 1) return us <= 0.62 ? Sh.bed : Sh.bed + (Q.y - Sh.bed) * smooth(0.62, 1, us);
-  // Summer's stream + basin: soft-banked channel (clear water width 3.6 m, bed 0.40 m deep; basin 0.50 m deep)
-  const dLine = distToPolyline(Stm.line, x, z);
-  const halfW = SW / 2;
+  // Summer's stream + basin AND the second river arm + end pool (all soft-banked 3.6 m wide channels, joined at (72, 862))
+  const dLine = distToPolyline(SLine, x, z);
+  const dBorder = distToPolyline(Br.line, x, z);
+  const halfW = SW / 2, bHalfW = Br.wide / 2;
   const ub = Math.hypot((x - Stm.basin.x) / Stm.basin.rx, (z - Stm.basin.z) / Stm.basin.rz);
-  if (dLine < halfW + 0.6 || ub < 1) {
+  const up = Math.hypot((x - Br.pool.x) / Br.pool.rx, (z - Br.pool.z) / Br.pool.rz);
+  if (dLine < halfW + 0.6 || ub < 1 || dBorder < bHalfW + 0.6 || up < 1) {
     let y: number = Q.y;
     if (dLine < halfW + 0.6) y = Math.min(y, dLine <= 0.6 ? Stm.bed : Stm.bed + (Q.y - Stm.bed) * smooth(0.6, halfW + 0.6, dLine));
     if (ub < 1) y = Math.min(y, ub <= 0.55 ? Stm.basin.bed : Stm.basin.bed + (Q.y - Stm.basin.bed) * smooth(0.55, 1, ub));
+    if (dBorder < bHalfW + 0.6) y = Math.min(y, dBorder <= 0.6 ? Br.bed : Br.bed + (Q.y - Br.bed) * smooth(0.6, bHalfW + 0.6, dBorder));
+    if (up < 1) y = Math.min(y, up <= 0.55 ? Br.pool.bed : Br.pool.bed + (Q.y - Br.pool.bed) * smooth(0.55, 1, up));
     return y;
   }
   // Level garden floor over x -58..112, z 832..898 (south of hallCorner.z snapped down to 2 m grid = z 852 ends at x = -28, so z = 853 is flat at 68 under the wall)
@@ -280,12 +293,12 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
       surfaceY: [Sh.surface, Sh.surface],
       flow: 0,
     });
-    const Stm = TEMPLE_COURT_GROUND.stream, B = Stm.basin;
+    const Stm = TEMPLE_COURT_GROUND.stream, SLine = TEMPLE_COURT_GROUND.streamLine, B = Stm.basin, Br = TEMPLE_COURT_GROUND.border, BP = Br.pool;
     level.rivers.push({
       leg: 4,
-      points: Stm.line.map(([px, pz]) => ({ x: px, y: pz })),
-      widths: Stm.line.map(() => TEMPLE_COURT_GROUND.streamCutWide),
-      surfaceY: Stm.line.map(() => Stm.surface),
+      points: SLine.map(([px, pz]) => ({ x: px, y: pz })),
+      widths: SLine.map(() => TEMPLE_COURT_GROUND.streamCutWide),
+      surfaceY: SLine.map(() => Stm.surface),
       flow: 0,
     });
     const bHalf = Math.max(0.1, B.rx - B.rz);
@@ -294,6 +307,21 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
       points: [{ x: B.x - bHalf, y: B.z }, { x: B.x + bHalf, y: B.z }],
       widths: [B.rz * 2, B.rz * 2],
       surfaceY: [Stm.surface, Stm.surface],
+      flow: 0,
+    });
+    level.rivers.push({
+      leg: 4,
+      points: Br.line.map(([px, pz]) => ({ x: px, y: pz })),
+      widths: Br.line.map(() => Br.wide),
+      surfaceY: Br.line.map(() => Br.surface),
+      flow: 0,
+    });
+    const pHalf = Math.max(0.1, BP.rx - BP.rz);
+    level.rivers.push({
+      leg: 4,
+      points: [{ x: BP.x - pHalf, y: BP.z }, { x: BP.x + pHalf, y: BP.z }],
+      widths: [BP.rz * 2, BP.rz * 2],
+      surfaceY: [Br.surface, Br.surface],
       flow: 0,
     });
   }
