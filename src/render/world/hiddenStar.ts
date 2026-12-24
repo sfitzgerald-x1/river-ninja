@@ -171,18 +171,18 @@ function stone({box:{min:a,max:b}}:Solid) {
   return g;
 }
 
-function flashShape() {
+function flashShape(width = 1) {
   const g=new T.BufferGeometry();
   g.setAttribute('position',new T.Float32BufferAttribute([
-    0,1,0,-.066,0,0,0,-1,0,.066,0,0,
-    -.7,0,0,0,-.085,0,.7,0,0,0,.085,0,
+    0,1,0,-.066*width,0,0,0,-1,0,.066*width,0,0,
+    -.7,0,0,0,-.085*width,0,.7,0,0,0,.085*width,0,
   ],3));
   g.setIndex([0,1,2,0,2,3,4,5,6,4,6,7]);
   return g;
 }
 
 type Placement={pos:Vec3; yaw:number};
-type Blade={find:Find; glint:T.Mesh; hint?:T.Mesh; index?:T.BufferAttribute; start:number; count:number};
+type Blade={find:Find; glint:T.Mesh; spur:boolean; hint?:T.Mesh; index?:T.BufferAttribute; start:number; count:number};
 type Batch=(p:Vec3, draw:(f:Forms)=>void)=>void;
 
 /** The level drops taken finds on reload. Read permanent cloth from the
@@ -198,7 +198,9 @@ export class FindStones {
   private readonly off?:()=>void;
 
   constructor(level:Pick<Level,'finds'|'solids'|'decor'|'paths'>,events?:EventBus<GameEvents>) {
+    let winterSpur=false;
     for(const s of level.solids) {
+      if(s.tag==='winter-find-top') winterSpur=true;
       if(s.tag==='find-stone') this.stones.push(s);
       if(s.tag==='find-stone'||s.tag==='cave-stone') this.rests.push(support(s));
     }
@@ -209,9 +211,14 @@ export class FindStones {
     if(!level.finds?.length) return;
     const flash=flashShape(), white=new T.MeshBasicMaterial({color:0xe5f7ff,depthWrite:false});
     for(const find of level.finds) {
-      const glint=new T.Mesh(flash,white);
+      // Against falling snow catch a warmer, broader reflection in the
+      // brass eye. Same shader and depth test; no through-wall hint.
+      const spur=winterSpur && find.id===704;
+      const glint=spur
+        ? new T.Mesh(flashShape(2.25), new T.MeshBasicMaterial({color:0xffe794,depthWrite:false}))
+        : new T.Mesh(flash,white);
       glint.visible=false; glint.renderOrder=1;
-      const item:Blade={find,glint,start:0,count:0};
+      const item:Blade={find,glint,spur,start:0,count:0};
       // The bend hides the blade from the fork. Echo just its flash,
       // never the blade, cloth, or a second pickup, on the inbound path.
       if(find.id===702) {
@@ -253,10 +260,14 @@ export class FindStones {
       f.litter((sakura?folds.sash():folds.cloth()).rotateY(yaw).translate(pos.x,pos.y,pos.z),true);
     });
     for(const item of this.live.values()) {
-      const {find:{pos},glint}=item;
+      const {find:{pos},glint,spur}=item;
       const rest=this.rests.find(({pos:p})=>Math.hypot(p.x-pos.x,p.y-pos.y,p.z-pos.z)<.02);
-      const yaw=rest?.yaw??.65, scale=rest?.sakura?1.45:1;
-      glint.position.set(.052,.475,.018).multiplyScalar(scale).applyAxisAngle(new T.Vector3(0,1,0),yaw).add(pos);
+      // Face the eastern road and bring the flash just clear of the bevel.
+      // The old winter shelf and other supports retain their original pose.
+      const yaw = spur ? 1.28 : rest?.yaw ?? .65, scale = spur || rest?.sakura ? 1.45 : 1;
+      if(spur) glint.position.set(0,.23,.048);
+      else glint.position.set(.052,.475,.018);
+      glint.position.multiplyScalar(scale).applyAxisAngle(new T.Vector3(0,1,0),yaw).add(pos);
       root.add(glint);
       if(item.hint) root.add(item.hint);
       batch(pos,f=>{
@@ -282,9 +293,10 @@ export class FindStones {
 
   update(camera:T.Camera,time:number) {
     for(let i=0;i<this.glints.length;i++) {
-      const {find:{id},glint,hint}=this.glints[i];
-      const phase=(time+id*.37)%5.7;
+      const {find:{id},glint,hint,spur}=this.glints[i];
+      const phase=(time+id*.37)%(spur ? 2.85 : 5.7);
       this.flash(camera,glint,phase,id===702?48:38,id===702);
+      if(spur && glint.visible) glint.scale.multiplyScalar(1.85);
       // The camera can be another 12 m back from the fork. Cull the two
       // glints independently: the blade can be out of range at the split.
       if(hint) this.flash(camera,hint,phase,22,false);
