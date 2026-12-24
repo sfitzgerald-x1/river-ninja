@@ -26,7 +26,8 @@ import { Sim } from '../../core/sim';
 import type { Box3, Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
-import { battleOf, closedGround, edgeBetween, heldGround, keepsToEdge, onGround, standsBy as standsByNow, wrongSide } from '../shared/battle';
+import { battleOf, closedGround, edgeBetween, feetOfThrow, heldGround, keepsToEdge, onGround, possibleGround, standsBy as standsByNow, wrongSide } from '../shared/battle';
+import { LEASH_STRETCH, LeashStretch } from '../shared/leashStretch';
 import { bodyNearby } from '../shared/rest';
 import { TURN } from '../shared/turn';
 import { keepOnSide } from '../enemies/edge';
@@ -204,9 +205,8 @@ export const PHANTOM_AI = {
   // TODO (after the launch; the Mechanics Lead's rulings): (1) an ambusher never repositions to a spot beyond the leash
   // from its group's point, so a player cannot chase them out of their own thicket (today a player who follows them past
   // 18 m makes the group let go and re-spring on re-entry — the forest walk's seed 18); no re-spring cooldown: a cooldown
-  // would be safe passage through a let-go group. (2) Sniping an ambush group from beyond its members' reach costs the
-  // player nothing (on main too): a group hit from beyond its reach should close in or go to ground out of sight.
-  // (3) (the user said yes, after launch) a group's FIRST opener reappears AHEAD of a sprinting player on his line, with
+  // would be safe passage through a let-go group.
+  // (2) (the user said yes, after launch) a group's FIRST opener reappears AHEAD of a sprinting player on his line, with
   // its full tell: above run speed (8.5 m/s), at most 8 m ahead (his velocity × the vanish + tell time), within ±60° of
   // his heading, by the ordinary appear checks, today's spot as the fallback — so a sprinter must roll once per group.
   // Five fairness tests (a roll on the tell avoids it; a player who stops or turns is struck at an empty spot, never
@@ -656,6 +656,8 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** a find inside its boxes was taken: judged on its next step (`findCue`) */
   private findDue = false;
   private leashOut = 0;
+  private stretch: LeashStretch | null = null;
+  private otherPosts?: EnemySpawn[];
   private knockImmuneUntil = -Infinity;
   private juggles = 0; // air hits that lifted it in this launch
   private clock = 0; // the sim time of its last update (launchable() has no context)
@@ -1213,6 +1215,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.standsBy = false;
     this.hitOther = false;
     this.returning = false;
+    this.stretch = null;
     this.pos = { ...this.post };
     this.vel = { x: 0, y: 0, z: 0 };
     this.yaw = this.wantYaw = this.postYaw;
@@ -1967,6 +1970,24 @@ export class PhantomActor implements EnemyActor, Hunter {
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.claimId(ctx)) return NO_HIT;
     if (this.dead || !this.bodyPresent()) return NO_HIT;
+    // Judge an outlying throw before it can wake the thicket or start the group's fight clock.
+    const player = ctx.player;
+    const distance = player && player.id === hit.attackerId ? distXZ(player.pos, this.post) : 0;
+    const beyond = distance > PHANTOM_AI.leash && hit.kind !== 'assassination' && !this.huntAuthored &&
+      !this.ambush?.leash && !this.ambush?.pursue && !(this.ambush && PHANTOM_AI.snowPursuit) && !battleOf(ctx.level, this.groupId);
+    if (player && beyond) {
+      if (this.phaseOut && (this.seq === 'vanish' || this.seq === 'gone')) return NO_HIT;
+      const launch = (hit as { thrownFrom?: Vec3 }).thrownFrom;
+      if (this.protectedGround(ctx, player.pos) || (launch && this.protectedGround(ctx, feetOfThrow(launch)))) return NO_HIT;
+      const answer = this.stretch ?? new LeashStretch();
+      const reach = PHANTOM.leapSpeedMax * PHANTOM.leapTime + PHANTOM.strikeRadius;
+      if (!answer.struck(ctx.time, distance, PHANTOM_AI.leash, reach)) return NO_HIT;
+      this.stretch = answer;
+      this.leashOut = 0;
+      // Remember the thrower's position long enough to decide one portal, even
+      // beyond sight range. No live tracking: a sidestep still loses him.
+      this.sinceSeen = -PHANTOM.firstVanishDelay;
+    }
     if (this.squad && ctx.player && hit.attackerId === ctx.player.id) FOUGHT_AT.set(this.squad, ctx.time);
     // (no free kills) its phase-out is UNTARGETABLE: the vanish into the hold, and the hold, take no hit (an ordinary
     // vanish stays hittable as on main)
@@ -2040,7 +2061,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       return { applied: true, damage: r.damage, killed: false, staggered: false };
     }
     const p0 = ctx.player;
-    const revealAt = !!p0 && p0.alive() && p0.id === hit.attackerId && !this.edge(ctx, p0) && distXZ(p0.pos, this.pos) <= PHANTOM_AI.hitRevealRange ? p0.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z };
+    const revealAt = !!p0 && p0.alive() && p0.id === hit.attackerId && !this.edge(ctx, p0) && (beyond || distXZ(p0.pos, this.pos) <= PHANTOM_AI.hitRevealRange) ? p0.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z };
     // knocked down: further hits deal damage but never restart or extend it — their push still moves it (a sprint
     // slash, a fire burst), through the same forced-displacement guard as any knockback
     if (downed) {
@@ -2098,9 +2119,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.vel = { x: hit.knockback.x, y: airborne ? Math.min(this.vel.y, hit.knockback.y) : hit.knockback.y, z: hit.knockback.z };
     this.grounded = false;
     this.flourish = 0;
-    const p = ctx.player;
-    const seenAttacker = !!p && p.alive() && p.id === hit.attackerId && !this.edge(ctx, p) && distXZ(p.pos, this.pos) <= PHANTOM_AI.hitRevealRange;
-    this.becomeAlert(ctx, 'hit', seenAttacker ? p!.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
+    this.becomeAlert(ctx, 'hit', revealAt);
     return { applied: true, damage: r.damage, killed: false, staggered: this.react === 'stagger' };
   }
 
@@ -2247,6 +2266,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
   /** May it begin anything against the player: it does not stand by, no edge lies between them, and it is on its own side. */
   private mayBegin(ctx: SimContext): boolean {
+    if (this.stretch && ctx.player && this.protectedGround(ctx, ctx.player.pos)) return false;
     return !this.bound(ctx) || (!this.keeps && !edgeBetween(ctx, this, ctx.player) && !wrongSide(ctx.physics, this, this.pos.x, this.pos.z));
   }
   /** One warning at a time: may its own begin now? The last question before one. */
@@ -2417,6 +2437,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.reactT = this.juggles = 0;
     this.knockImmuneUntil = -Infinity;
     this.getUpFor = KNOCKDOWN.getUp;
+    this.stretch = null;
     this.post = { ...this.firstPost };
     this.pos = { ...this.firstPost };
     this.vel = { x: 0, y: 0, z: 0 };
@@ -2489,6 +2510,8 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (!this.claimId(ctx)) return;
     const dt = ctx.dt;
     this.clock = ctx.time;
+    if (this.stretch && !this.returnPlain && !this.stretch.stretched(ctx.time) &&
+        (distXZ(this.pos, this.post) <= PHANTOM_AI.leash || (ctx.player?.alive() && distXZ(ctx.player.pos, this.post) <= PHANTOM_AI.leash))) this.stretch = null;
     if (!this.placed) {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, R);
@@ -2499,6 +2522,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.world = ctx.physics;
     if (!this.dead && !this.unlisten)
       this.unlisten = ctx.events.on('playerRespawn', () => {
+        this.stretch = null;
         this.respawned = true;
         if (this.ambush) {
           this.rehideDue = true; // (ambush) a shrine resume: back to hidden — each member on its next update, before it acts
@@ -2649,7 +2673,18 @@ export class PhantomActor implements EnemyActor, Hunter {
     else if (this.seq !== 'none') this.runSequence(ctx);
     else if (this.keeps && ctx.player?.alive()) this.keepPost(ctx, ctx.player);
     else if (this.edgeWorld && this.comeIn(ctx)) void 0;
-    else if (this.hunter && this.hRole === 'shadow') {
+    else if (this.stretch && !this.stretch.stretched(ctx.time) && distXZ(this.pos, this.post) > PHANTOM_AI.leash) {
+      // The ordinary two-second grace is for being knocked out, not a second extension.
+      this.squad.leaveRing(this.id);
+      this.releaseMelee();
+      this.role = 'return';
+      // A portal can take him down a cliff (the maple den). Never ask the
+      // walker to climb it: return with his non-attacking mark, not a reset.
+      if (this.post.y - this.pos.y > H && this.spotOk(ctx, this.post, this.appearFilter())) {
+        this.startVanish(ctx, this.post);
+        this.returnPlain = true;
+      } else this.moveTo(ctx, this.post, NINJA.chaseSpeed * this.variance.speed, 0.5);
+    } else if (this.hunter && this.hRole === 'shadow') {
       // (THE HUNT) a woken shadow in its cover tell: it stands facing him (no attack of its own)
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
     } else if (this.holding) this.holdPlace(ctx);
@@ -3621,12 +3656,48 @@ export class PhantomActor implements EnemyActor, Hunter {
     return !this.dead && this.seq !== 'none' && !this.perchWait;
   }
 
-  /** Its individual distance limit: its court's box (`ambush.leash`) when it has one, else PHANTOM_AI.leash of its post. */
+  /** Only the extra ring. Existing edge, ward, and closed-gate checks still apply inside it. */
+  private protectedGround(ctx: SimContext, q: Vec3): boolean {
+    if (distXZ(q, this.post) <= PHANTOM_AI.leash) return false;
+    if (inShrineQuiet(ctx.level, q, PHANTOM_AI.shrineReach)) return true;
+    for (const b of ctx.level.battles ?? []) {
+      const ground = possibleGround(b);
+      if (ground && onGround(ground, q.x, q.z, 4)) return true;
+    }
+    // The Ronin's three escorts have posts inside the seal but no fortId.
+    for (const f of ctx.level.forts) {
+      const seal = f.sealInside ?? f.courtyard;
+      if (inBoxXZ(seal, this.post) !== inBoxXZ(seal, q) || (f.gate && inBoxXZ(f.gate, q))) return true;
+    }
+    // Same live-post clearance as the knight; keep the portal as well as his feet out.
+    const clearance = 18;
+    this.otherPosts ??= ctx.level.spawns.enemies.filter(e => e.groupId !== this.groupId &&
+      distXZ(e.pos, this.post) < PHANTOM_AI.leash * LEASH_STRETCH.factor + clearance);
+    return this.otherPosts.some(e => distXZ(q, e.pos) < clearance && ctx.actors.some(a =>
+      isEnemyActor(a) && a.groupId === e.groupId && a.alive()));
+  }
+
+  private get postRadius(): number {
+    return this.stretch?.leash(this.clock, PHANTOM_AI.leash) ?? PHANTOM_AI.leash;
+  }
+
+  private withinPost(q: Vec3, tolerance = 0): boolean {
+    return distXZ(q, this.post) <= this.postRadius + tolerance && !(this.stretch && this.protectedGround(this.areaCtx!, q));
+  }
+
+  private barredStep(ctx: SimContext, from: Vec3, q: Vec3): boolean {
+    if (!this.stretch) return false;
+    const d = distXZ(q, this.post);
+    if (d <= PHANTOM_AI.leash) return false;
+    return (d > this.postRadius && d > distXZ(from, this.post)) || this.protectedGround(ctx, q);
+  }
+
+  /** Its individual distance limit: its court's box (`ambush.leash`) when it has one, else the current post radius. */
   private nearHome(q: Vec3): boolean {
     if (this.area && this.pursuingNow) return true; // (`pursueArea`: it is in his fight wherever he is, however far its post; (c) and (d) end it)
     const court = this.ambush?.leash;
     if (this.held) return onGround(this.held, q.x, q.z) && (!court || inBoxXZ(court, q)); // (its battle's ground, in place of the leash)
-    return court ? inBoxXZ(court, q) : distXZ(q, this.post) <= PHANTOM_AI.leash;
+    return court ? inBoxXZ(court, q) : this.withinPost(q);
   }
 
   /** Within its reach: the post leash, or (a pursuing group) anywhere — its corridor is judged for the group. */
@@ -3649,8 +3720,9 @@ export class PhantomActor implements EnemyActor, Hunter {
     const court = this.ambush?.leash;
     if (court) return inBoxXZ(court, p) ? p : { x: clamp(p.x, court.min.x, court.max.x), y: p.y, z: clamp(p.z, court.min.z, court.max.z) };
     const d = Math.hypot(dx, dz);
-    if (d <= PHANTOM_AI.leash) return p;
-    return { x: this.post.x + (dx / d) * PHANTOM_AI.leash, y: p.y, z: this.post.z + (dz / d) * PHANTOM_AI.leash };
+    const limit = this.stretch && this.protectedGround(this.areaCtx!, p) ? PHANTOM_AI.leash : this.postRadius;
+    if (d <= limit) return p;
+    return { x: this.post.x + (dx / d) * limit, y: p.y, z: this.post.z + (dz / d) * limit };
   }
   /**
    * Which side of its fort's gate `p` is on: inside the outer bounds AND on the courtyard's side of the gate PLANE (the
@@ -3677,7 +3749,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     const hg = this.hunter && this.hc ? this.hc.ground : null;
     const edges = this.edgeWorld; // (a battle) never a point on the wrong side of its edge
     // (`pursueArea`: no arrival, no landing outside its boxes)
-    return (q) => !(edges && wrongSide(edges, this, q.x, q.z)) && this.inArea(q) && (this.unleashed || !!this.held || !!this.ambush?.leash || distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6) && (side === null || this.insideFort(q) === side) && this.wardClear(q) && !(door && inDoorway(door, q, R)) && !(hg && ((hg.glade(q.x, q.z) && !this.hc!.truceBroken(this.clock)) || this.huntQuietAt(q) || !hg.inside(q.x, q.z))) && (!this.ambush?.leash || inBoxXZ(this.ambush.leash, q));
+    return (q) => !(edges && wrongSide(edges, this, q.x, q.z)) && this.inArea(q) && (this.unleashed || !!this.held || !!this.ambush?.leash || this.withinPost(q, 1e-6)) && (side === null || this.insideFort(q) === side) && this.wardClear(q) && !(door && inDoorway(door, q, R)) && !(hg && ((hg.glade(q.x, q.z) && !this.hc!.truceBroken(this.clock)) || this.huntQuietAt(q) || !hg.inside(q.x, q.z))) && (!this.ambush?.leash || inBoxXZ(this.ambush.leash, q));
   }
   /** (the door line) its group's boss's fort, while the boss is engaged and that fort's gate is not yet solid. */
   private doorFort: Fort | null = null;
@@ -3989,7 +4061,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       if (this.seq === 'tell' && !this.returnPlain) target = this.warnedAt(ctx, target);
       // (nothing goes on to a warning once he is beyond the edge, or it stands by: it is back at once; one still to rise stays out of sight,
       //  a court's withdrawn one keeps its own rules)
-      else if ((this.seq === 'vanish' || this.seq === 'gone') && !this.waitingClose && !this.returnFort && !this.mayBegin(ctx)) {
+      else if ((this.seq === 'vanish' || this.seq === 'gone') && !this.waitingClose && !this.returnFort && !(this.returnPlain && this.stretch) && !this.mayBegin(ctx)) {
         if (this.rising) return void (this.seqT = Math.min(this.seqT, PHANTOM.unseenTime));
         if (!(this.courtBox && this.perchWait)) return this.cancelSequence(ctx, 'lost');
       }
@@ -4152,7 +4224,7 @@ export class PhantomActor implements EnemyActor, Hunter {
           break;
         }
         // a non-attack return needs no slash slot: its mark opens at once
-        if (this.returnPlain && (this.returnFort || this.courtBox)) {
+        if (this.returnPlain && (this.returnFort || this.courtBox || this.stretch)) {
           this.startTell(ctx, target);
           break;
         }
@@ -4244,6 +4316,10 @@ export class PhantomActor implements EnemyActor, Hunter {
           this.returnFort = null;
           this.presence = 1;
           this.endSequence(ctx);
+          if (this.stretch && !this.stretch.stretched(ctx.time) && !(ctx.player?.alive() && this.nearHome(ctx.player.pos))) {
+            // Do not chase the last sighting back down the cliff.
+            this.becomeUnaware(ctx);
+          }
           if (onFoot) (this.closeLeft = COURT_RETURN.close), (this.untilVanish = 0), (this.holding = COURT_RETURN.hold); // (no wait: its strike has its own full tell)
           break;
         }
@@ -4407,7 +4483,8 @@ export class PhantomActor implements EnemyActor, Hunter {
     const structure = (q: Vec3) => this.returnPlain || !target || (this.leapLineAndHeight(ctx, q, cutAt(q, target), this.seqFrom ?? q) && !this.huntLandsInGlade(ctx, q, target));
     if (this.returnPlain && !rf) {
       // (no free kills) its plain return to its held spot: still standable, else back to holding (no strike to check)
-      if (!this.spotOk(ctx, at)) {
+      if (!this.spotOk(ctx, at, this.stretch ? this.appearFilter() : undefined)) {
+        if (this.stretch) return this.restoreSafely(ctx, 'blocked');
         this.backToHold(ctx);
         return;
       }
@@ -4598,7 +4675,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       //  walkable terrain ridden — the plan and the leap agree)
       const prev = this.pos;
       const fromRest = prev.x === this.leapFrom.x && prev.y === this.leapFrom.y && prev.z === this.leapFrom.z;
-      if (!sweptSolidsFree(ctx, prev, s, fromRest) || !leapBodyFree(ctx, s, [this], false) || bodyInHazard(ctx, s) || leapBodyContact(ctx, s, [this], prev, fromRest)) {
+      if (this.barredStep(ctx, prev, s) || !sweptSolidsFree(ctx, prev, s, fromRest) || !leapBodyFree(ctx, s, [this], false) || bodyInHazard(ctx, s) || leapBodyContact(ctx, s, [this], prev, fromRest)) {
         this.leapStopped = true;
         this.vel = { x: 0, y: 0, z: 0 };
         return;
@@ -4778,7 +4855,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     const filter = this.appearFilter(origin);
     const list: Vec3[] = [origin];
     if (this.lastPortal) list.push(this.lastPortal);
-    const last = this.area ? [this.post] : []; // (`pursueArea`: thrown out of it and nothing of it near: its post, never bodiless for good)
+    const last = this.area || this.stretch ? [this.post] : []; // (`pursueArea`: thrown out of it and nothing of it near: its post, never bodiless for good)
     for (const r of PHANTOM_AI.restoreRadii) {
       for (let i = 0; i < 8; i++) {
         const a = (i * Math.PI) / 4;
@@ -4829,6 +4906,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       // (job 3.5: GROUNDED bodies too — separation can step a body UP a kerb before any check runs; a rejected push
       // restores the FULL pre-separation pose, x, y and z, never x / z alone)
       else if (pushed && (this.hazardEntered(ctx, before) || (!this.grounded && this.columnHazard(ctx, this.pos) && !this.columnHazard(ctx, before)))) this.pos = before;
+      if (pushed && this.barredStep(ctx, before, this.pos)) this.pos = before;
       if (this.area && pushed && this.inArea(before) && !this.inArea(this.pos)) this.pos = before; // (`pursueArea`: nobody jostles it out)
     }
     if (this.area && !this.dead && !reacting && this.inArea(this.pos)) {
@@ -4857,7 +4935,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     // walking): a step that would leave its support more than FORCED_DROP_MAX below where it stood, or put its support or
     // body in deep water / a kill volume, is undone and retried with vertical motion only (a low step is fine; a perch
     // or a riverbank is not)
-    if (!this.dead && (this.pos.x !== pre.x || this.pos.z !== pre.z) && !this.displacementOk(ctx, pre)) {
+    if (!this.dead && (this.pos.x !== pre.x || this.pos.z !== pre.z) && (this.barredStep(ctx, pre, this.pos) || !this.displacementOk(ctx, pre))) {
       const mx = this.pos.x - pre.x;
       const mz = this.pos.z - pre.z;
       const ml = Math.hypot(mx, mz) || 1;
