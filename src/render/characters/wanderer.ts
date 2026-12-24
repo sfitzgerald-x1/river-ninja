@@ -1,4 +1,5 @@
 import type { Brush, Ring } from './model';
+import { katanaBow } from './dimensions';
 
 const { sin, cos, PI } = Math;
 const [moss, pine, wrap, straw, cord, lacquer, linen, obi, silk, seam] = [70, 71, 72, 73, 74, 75, 76, 77, 78, 79];
@@ -380,7 +381,7 @@ function katana(b: Brush) {
   for (let i = 0; i <= 10; i++) {
     const t = i / 10,
       z = 0.155 + 0.904 * t,
-      y = 0.122 * t * t,
+      y = katanaBow(t),
       w = i === 10 ? 0.001 : 0.038 - 0.014 * t;
     flat.push([0, y, z, w, 0.014]);
     edge.push([0, y + w * 0.81, z, w * 0.28, 0.008]);
