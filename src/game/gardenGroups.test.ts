@@ -487,7 +487,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(spec.shots?.length).toBe(2);
     expect(spec.shots![0].until, 'Shot A niche crouch').toBeCloseTo(0.55, 3);
     expect(spec.shots![1].until, 'Shot B uncut flight + landing + hard cut back').toBeCloseTo(3.6, 3);
-    expect(spec.shots![1].camPos[2].x, 'Shot B landing camera stays on west/player side so gate & blossoms are behind him').toBeLessThan(butcher.to.x);
+    expect(spec.shots![1].camPos[6].x, 'Shot B landing camera stays on west/player side so gate & blossoms are behind him').toBeLessThan(butcher.to.x);
     const bv = p.enemy(BERSERKER)!.view();
     garden.pose(bv);
     const toCamYaw = Math.atan2(spec.camPos.x - bv.pos.x, spec.camPos.z - bv.pos.z);

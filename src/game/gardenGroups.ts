@@ -960,16 +960,34 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       const lx = dz / d, lz = -dx / d;
       const nicheCam: Vec3 = { x: from.x - 3.0, y: from.y + 0.55, z: from.z + 0.35 };
       const nicheLook: Vec3 = { x: from.x, y: from.y + 1.3, z: from.z };
-      // Start Shot B closer to the gate (~7–9 m from apex -> >= 30% height at apex) and pull back smoothly to camPos on landing (Garrison 6fa1b2fb).
-      const flightStartCam: Vec3 = { x: to.x + (dx / d) * 3.8, y: to.y + 3.0, z: to.z + (dz / d) * 3.8 };
-      const flightMidCam: Vec3 = { x: to.x + (dx / d) * 0.5, y: to.y + 1.8, z: to.z + (dz / d) * 0.5 };
-      const apexLook: Vec3 = { x: (from.x + to.x) / 2 + lx * 0.75, y: Math.max(from.y, to.y) + 3.2, z: (from.z + to.z) / 2 + lz * 0.75 };
       // Lower landLook.y by 0.30 m (1.25 m) so his feet sit cleanly above the lower edge on landing instead of touching 98–100%.
       const landLook: Vec3 = { x: to.x + lx * 0.85, y: to.y + SHOTS[1].at - 0.3, z: to.z + lz * 0.85 };
+      // 11 evenly-spaced samples over 0.55..3.60 s (0.305 s apart), derived from his parabolic flight arc (peak +4.5 m) so cleavers & crest never clip
+      // at 1.6..1.8 s and he fills >= 28% sole-to-head height at his highest (Garrison 473812d4).
+      const flightStartCam: Vec3 = { x: to.x + (dx / d) * 5.2, y: to.y + 3.6, z: to.z + (dz / d) * 5.2 };
+      const shotBCam: Vec3[] = [];
+      const shotBLook: Vec3[] = [];
+      const steps = 10;
+      for (let k = 0; k <= steps; k++) {
+        const tk = BUTCHER_CROUCH_S + (k / steps) * (BUTCHER_TOTAL_S - BUTCHER_CROUCH_S);
+        if (tk >= BUTCHER_LAND_S - 1e-6) {
+          shotBCam.push(camPos);
+          shotBLook.push(landLook);
+        } else {
+          const u = (tk - BUTCHER_CROUCH_S) / BUTCHER_FLIGHT_S;
+          const fy = from.y + (to.y - from.y) * u + 4 * 4.5 * u * (1 - u);
+          const camU = u * u * (3 - 2 * u);
+          shotBCam.push(lerp3(flightStartCam, camPos, camU));
+          shotBLook.push({
+            x: from.x + (to.x - from.x) * u + lx * (0.4 + 0.45 * u),
+            y: fy + 1.35,
+            z: from.z + (to.z - from.z) * u + lz * (0.4 + 0.45 * u),
+          });
+        }
+      }
       const shots = [
         { until: BUTCHER_CROUCH_S, camPos: [nicheCam], lookAt: [nicheLook], fov: 44 },
-        // 6 evenly-spaced samples over 0.55..3.60 s (step 0.61 s): 0.55 niche -> 1.16 apex -> 1.77..3.60 landing & hold (uncut!).
-        { until: BUTCHER_TOTAL_S, camPos: [flightStartCam, flightMidCam, camPos, camPos, camPos, camPos], lookAt: [nicheLook, apexLook, landLook, landLook, landLook, landLook], fov: 46 },
+        { until: BUTCHER_TOTAL_S, camPos: shotBCam, lookAt: shotBLook, fov: 44 },
       ];
       const cues: EntranceCue[] = [
         { at: BUTCHER_CROUCH_S, cue: 'leap', seconds: BUTCHER_FLIGHT_S },
