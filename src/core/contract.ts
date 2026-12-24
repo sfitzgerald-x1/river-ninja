@@ -1468,6 +1468,16 @@ export interface PetalWaveView {
   strips: readonly { u: number; at: number; floor: number; live: boolean }[];
 }
 
+/** One landing-spot cue for the Sorcerer's 24-ball sky-rain (published from hang through fall; absent if blocked by a roof/tree). */
+export interface RainMarkView {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  left: number;
+  of: number;
+}
+
 export interface CharacterView {
   id: number;
   kind: CharacterKind;
@@ -1591,6 +1601,8 @@ export interface CharacterView {
   petalWave?: PetalWaveView;
   /** With castPattern 'lights': 3 (usual) or 6 (≤ 50% health, every other light cast); absent otherwise. */
   lightCount?: 3 | 6;
+  /** Sky-rain landing cues while the Sorcerer's rain balls hang or fall (reused array; absent otherwise). */
+  rainMarks?: readonly RainMarkView[];
   /** Horizontal metres from his position to where the cast stops, clipped to the first solid (so a pillar that blocks a
    *  bolt shows as cover). 'fan': one entry per bolt, left to right (to its floor contact, or its range); 'line': one
    *  entry, the line's length to the first wall. Absent = renderers draw a short direction tell only. */
