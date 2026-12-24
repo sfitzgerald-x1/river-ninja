@@ -27,7 +27,7 @@ function batch(name:string,parts:Part[],root:T.Object3D,fade:FoliageFade,map?:T.
     // translated before the merge. Use the forest's own lens and depth test.
     shader.fragmentShader=treeSight+'\n'+shader.fragmentShader.replace('#include <alphatest_fragment>',`$&
       if(groveChest.w>0. && treeCoverage(inkPos-cameraPosition)<groveThreshold()) discard;
-    `);
+    `).replace('#include <colorspace_fragment>', 'gl_FragColor.a*=sightNib;\n#include <colorspace_fragment>');
   };
   if(map) {ink.map=map;ink.alphaTest=map instanceof T.DataTexture ? .17 : .33;}
   if(name!=='wood') {

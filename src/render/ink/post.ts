@@ -260,7 +260,6 @@ export class InkPost implements PostProcessor {
       renderer.setRenderTarget(previous);
     }
     renderer.render(this.resolved ? this.blit : this.screen, this.camera);
-    scene.userData.hiddenBlades?.draw(renderer, this.target.depthTexture, camera);
   }
 
   /** Off-scene passes the load-time GPU warm-up must draw too (src/perf/warmup.ts `extra`): the foreground mask,

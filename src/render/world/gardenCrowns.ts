@@ -159,6 +159,16 @@ export function nearCrown(t:BigTree,kit:GardenForest,variant:number) {
   const foot=bole.attributes.position;
   for(let i=0;i<foot.count;i++) if(foot.getY(i)===0) foot.setY(i,-.12);
   for(const g of [branch,leaf]) if(g) {
+    // Maze cherries can be twice as tall as they are broad. Keep each
+    // four-corner brush mark round: fit the spray centres to the branch,
+    // not the individual petals to the tree's height.
+    if(g===leaf&&(t.kind==='trail'||t.kind==='wall')&&h>w) {
+      const p=g.attributes.position;
+      for(let i=0;i<p.count;i+=4) {
+        const mid=(p.getY(i)+p.getY(i+1)+p.getY(i+2)+p.getY(i+3))/4;
+        for(let j=i;j<i+4;j++) p.setY(j,mid+(p.getY(j)-mid)*w/h);
+      }
+    }
     g.scale(w,h,w);
     if(g===branch) seatCrown(branch,r,1);
     g.rotateY(t.yaw).translate(0,root,0);
