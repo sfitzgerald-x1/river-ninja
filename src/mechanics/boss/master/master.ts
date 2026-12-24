@@ -2312,12 +2312,21 @@ export class ShogunMaster implements BossActor {
     }
     // unreachable on a perch / out of sight too long
     const perched = above > 2.0 && d < 7;
+    // (the pillar hunt) out of sight for lostSightTime in his own hall: he knows where the player went, not where he last saw him
+    const hunting = this.huntsForSight(tp);
+    if (hunting) this.lastKnown = { ...tp };
     if (this.cooldown <= 0 && this.grounded && (this.notSeenT > MASTER_AI.lostSightTime || (perched && this.phase === 3))) {
       if (this.phase === 3 && this.stepCd <= 0 && this.startStep(ctx, this.lastKnown ?? tp)) return;
-      if (this.notSeenT > MASTER_AI.lostSightTime && this.lastKnown && this.rushCd <= 0 && this.rushReaches(ctx, this.lastKnown, true)) {
+      if (this.notSeenT > MASTER_AI.lostSightTime && this.lastKnown && this.rushCd <= 0 && this.rushReaches(ctx, this.lastKnown, false)) {
         this.startRush(ctx, this.lastKnown);
         return;
       }
+    }
+    if (hunting) {
+      // round the pillar, facing the player, until he sees him again (within `feel` he always does)
+      this.moveTo(ctx, tp, M.runSpeed, 0.05);
+      this.wantYaw = yawToward(this.pos, tp);
+      return;
     }
     // M2.1 — PRESSURE: the answers come before any footwork
     if (this.grounded && this.seen) {
@@ -2484,6 +2493,12 @@ export class ShogunMaster implements BossActor {
       return;
     }
     if (this.phase >= 2 && this.fireCd <= 0 && this.rng.chance(0.02)) this.startFire(ctx);
+  }
+
+  /** (the pillar hunt) Engaged, on his feet, and a player inside his hall unseen for lostSightTime (1.5 s): he goes round
+   *  whatever hides him. Never while the player is phased (`lost`: the blind master's own rush and hunt). */
+  private huntsForSight(tp: Vec3): boolean {
+    return this.engaged && !this.lost && !this.seen && this.grounded && this.notSeenT >= MASTER_AI.lostSightTime && this.inArena(tp);
   }
 
   /** (M1) He breaks off from a Berserk player at full run speed: straight away, else the nearest direction of the fan
