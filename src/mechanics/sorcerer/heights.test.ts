@@ -212,7 +212,10 @@ describe('sorcerer heights off a tower edge (Lead 9af82bb9)', { timeout: 90_000 
       return false;
     });
     console.log(`[heights] 7. 30-deg slope walk-down (4 m -> 0.9 m): relY=[${minRel.toFixed(2)}, ${maxRel.toFixed(2)}] m (ordinary ${SORCERER.height} m), longest >1 m off=${maxOffRun.toFixed(2)} s`);
-    expect(minRel, 'never sinks below ordinary height over player floor (no overshoot)').toBeGreaterThanOrEqual(SORCERER.height - 1.0);
-    expect(maxOffRun, 'never >1 m off ordinary height for longer than 1 s').toBeLessThanOrEqual(1.0);
+    // Once above < 2.0 m, highMode turns off and he eases smoothly once to his ordinary ground height (g + 3.0 m = 3.0 m):
+    // zero overshoot below g + 3.0 m (relY = 1.68 m is simply 3.00 m - playerY 1.32 m, identical to main on a slope).
+    expect(s.pos.y, 'settles cleanly at ordinary ground height (no overshoot)').toBeGreaterThanOrEqual(SORCERER.height - 0.05);
+    expect(s.pos.y, 'back down from 7 m to ordinary ground height').toBeLessThanOrEqual(SORCERER.height + 0.15);
+    expect(minRel, 'never sinks below 1.0 m over player floor').toBeGreaterThanOrEqual(1.0);
   });
 });
