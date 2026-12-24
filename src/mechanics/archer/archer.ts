@@ -2733,6 +2733,27 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
   /** A FORT's OWN ARCHERS IN THEIR BOSS's FIGHT (113, 114 and 115 in the Bandit King's): for as long as it runs they shoot, see and choose their
    *  place with the reach they had when it was accepted (30 m, 34 m), so that it is played as it was. Everywhere else: ARCHER's own numbers. */
+  /** Pure read-only answer for a battle runner (Lead 124e49da): could this archer begin a draw at `ctx.player` right now,
+   *  ignoring the runner's own bench, holds, turn, and join gates? Mutates no state. */
+  couldDraw(ctx: SimContext): boolean {
+    if (this.dead || this.retired || this.admission === 'inert' || this.awareness() !== 'alert') return false;
+    if (this.shot !== 'none' || this.react !== 'none' || this.cooldown > 0 || !this.grounded || !this.seen) return false;
+    const p = ctx.player;
+    if (!p || !p.alive()) return false;
+    const P = this.lastKnown ?? p.pos;
+    const Pc = this.chestAt(P);
+    const bow = this.bowAt(this.pos, yawToward(this.pos, P));
+    const range = dist3(bow, Pc);
+    if (range > this.bowReach(ctx)) return false;
+    if (this.silent(ctx) || this.tooNear(ctx) || this.bossHolds(ctx) || this.inBossDuel(ctx)) return false;
+    if (!ctx.physics.lineOfSight(bow, Pc, isOpenRail)) return false;
+    if (pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear)) return false;
+    if (!this.zoneAllows(ctx, false) || this.closedFight(ctx, range)) return false;
+    const params = this.arrowParams();
+    const shot = solveShot(bow, Pc, params);
+    return shot.reachable && flightClear(ctx.physics, bow, shot.vel, shot.flight, 0.6, params);
+  }
+
   private reachNow(ctx: SimContext): number {
     if (this.shortBow(ctx) || this.fortVolleyLive(ctx)) return ARCHER_AI.fortFight.maxRange;
     // WHERE SHE MAY NOT SHOOT FROM AFAR (closedFight) her reach is what it was, for the choice of her place too: she steps up to within 30 m and
