@@ -79,7 +79,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       const centerYaw = yawOf({ x: -(514 - pt.z), y: 0, z: 108 - pt.x });
       sim.step(chaseInput(sim, player.pos, centerYaw), FIXED_DT);
       // Place sorcerer straight above player (Seed 3 geometry; if offset hits a post/roof, use pt directly at clear height)
-      const want = { x: pt.x - 0.3, y: GALLERY_Y + SORCERER.height, z: pt.z + 0.5 };
+      const want = { x: pt.x + (pt.x >= 108 ? 0.3 : -0.3), y: GALLERY_Y + SORCERER.height, z: pt.z + (pt.z >= 514 ? 0.3 : -0.3) };
       const clear = sim.physics.querySolids(bodyBox({ pos: want, radius: 0.4, height: 1.7 })).length === 0;
       Object.assign(sorc.pos, clear ? want : { x: pt.x, y: GALLERY_Y + 1.8, z: pt.z });
       sorc.notice(sim.context(chaseInput(sim, player.pos, centerYaw), FIXED_DT), { ...player.pos }, 'group');
@@ -194,6 +194,13 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     expect(maxStill, 'keeps moving outside a cast (<= 3.5 s in 1 m spot; measured 3.15 s with 10 casts/min)').toBeLessThanOrEqual(3.5);
     expect(casts, 'at least 8 casts in a minute (Lead 30547e21)').toBeGreaterThanOrEqual(8);
     expect((sorc.stats as unknown as { safetyWarps: number }).safetyWarps, 'safety net never fires in ordinary 60 s fight').toBe(0);
+    const st2 = sorc.stats as unknown as { safetyCastWarps: number; hiddenCharges: number; ringsRunning: number; volleysIntoCover: number; shiftsBeforeVolley: number };
+    console.log(`[watchGallery] 2b. deck mix & rulings: fan=${sorc.stats.casts.fan}, ring=${sorc.stats.casts.ring}, storms=${sorc.stats.storms}, ringsRunning=${st2.ringsRunning}, hiddenCharges=${st2.hiddenCharges}, volleysIntoCover=${st2.volleysIntoCover}, shiftsBeforeVolley=${st2.shiftsBeforeVolley}`);
+    expect(st2.safetyCastWarps, '8 s cast-only net never fires in ordinary 60 s fight').toBe(0);
+    expect(st2.hiddenCharges, '0 hidden charges (rings included, Lead 03348d23)').toBe(0);
+    expect(st2.ringsRunning, 'never 2 rings running on gallery').toBeLessThanOrEqual(1);
+    expect(st2.volleysIntoCover, '0 volleys thrown into cover').toBe(0);
+    expect(sorc.stats.casts.ring * 3, 'rings at most 1/3 of casts').toBeLessThanOrEqual(sorc.stats.casts.fan + sorc.stats.casts.ring);
   });
 
   it('3. player standing still on the far side of the central shaft for 20 s: sorcerer comes round or warps into view and begins a charge within 4 s', () => {
@@ -205,14 +212,14 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     sim.add(player);
     const sorc = new SorcererActor(sp2157, DEPS);
     sim.add(sorc);
-    const inp0 = chaseInput(sim, player.pos, 0); // looking north toward the shaft
+    const inp0 = chaseInput(sim, player.pos, -Math.PI / 2); // looking along the south gallery
     sim.step(inp0, FIXED_DT);
     Object.assign(sorc.pos, { x: 108, y: GALLERY_Y + SORCERER.height, z: 523 });
     sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'group');
     let chargeAt = Infinity;
     for (let k = 0; k < Math.round(20 / FIXED_DT); k++) {
       Object.assign(player.pos, { x: 108, y: GALLERY_Y, z: 505 });
-      sim.step(chaseInput(sim, player.pos, 0), FIXED_DT);
+      sim.step(chaseInput(sim, player.pos, -Math.PI / 2), FIXED_DT);
       if (chargeAt === Infinity && (sorc.view().telegraph === 'fire' || sorc.stats.casts.fan + sorc.stats.casts.ring > 0)) {
         chargeAt = sim.time;
         break;
@@ -226,7 +233,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
     const sim = new Sim(level);
     const player = createPlayer({ spawn: { x: 112, y: GALLERY_Y, z: 514 }, yaw: 0, maxHp: 5000 });
-    Object.assign(player.pos, { x: 114, y: GALLERY_Y, z: 514 });
+    Object.assign(player.pos, { x: 110, y: GALLERY_Y, z: 523 });
     sim.add(player);
     const sorc = new SorcererActor(sp2157, DEPS);
     sim.add(sorc);
@@ -235,13 +242,15 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     sim.events.on('groundTell', (e) => {
       if (e.ownerId === sorc.id && e.kind === 'fireRing') tells.push({ a: e.a, reach: [...(e.reach ?? [])], deckY: e.deckY });
     });
-    const inp0 = chaseInput(sim, player.pos, Math.PI);
+    Object.assign(player.pos, { x: 114, y: GALLERY_Y, z: 514 });
+    const inp0 = chaseInput(sim, player.pos, 0);
     sim.step(inp0, FIXED_DT);
     Object.assign(sorc.pos, { x: 114, y: GALLERY_Y + SORCERER.height, z: 522 });
     sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'group');
+    (sorc as unknown as { restLeft: number }).restLeft = 1.2;
     for (let k = 0; k < Math.round(10 / FIXED_DT) && !tells.length; k++) {
       Object.assign(player.pos, { x: 114, y: GALLERY_Y, z: 514 });
-      sim.step(chaseInput(sim, player.pos, Math.PI), FIXED_DT);
+      sim.step(chaseInput(sim, player.pos, 0), FIXED_DT);
     }
     expect(tells.length, 'fireRing groundTell emitted on gallery').toBeGreaterThan(0);
     const t = tells[0];
@@ -294,12 +303,38 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       // Pin him in place until safetyWarps fires (proves the outermost clock cannot be blocked by astray/position)
       if ((sorc.stats as unknown as { safetyWarps: number }).safetyWarps === 0) {
         Object.assign(sorc.pos, pin);
-        (sorc as unknown as { holdUntil: number }).holdUntil = 999;
+        (sorc as unknown as { restLeft: number }).restLeft = 999;
       }
       sim.step(chaseInput(sim, player.pos, 0), FIXED_DT);
     }
     const sw = (sorc.stats as unknown as { safetyWarps: number }).safetyWarps;
     console.log(`[watchGallery] 6. watchdog forced-astray proof: safetyWarps=${sw}`);
     expect(sw, 'safety net fires at 4 s when pinned').toBeGreaterThanOrEqual(1);
+  });
+
+  it('7. cast-only watchdog proof: a sorcerer drifting continuously (>1 m every 2 s) with no cast is freed at 8 s and counted in safetyCastWarps', () => {
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sim = new Sim(level);
+    const player = createPlayer({ spawn: { x: 114, y: GALLERY_Y, z: 514 }, yaw: 0, maxHp: 5000 });
+    sim.add(player);
+    const sorc = new SorcererActor(sp2157, DEPS);
+    sim.add(sorc);
+    const inp0 = chaseInput(sim, player.pos, 0);
+    sim.step(inp0, FIXED_DT);
+    sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'group');
+    for (let k = 0; k < Math.round(9.0 / FIXED_DT); k++) {
+      const st = sorc.stats as unknown as { safetyWarps: number; safetyCastWarps: number };
+      if (st.safetyCastWarps === 0) {
+        // Keep him drifting back and forth > 1.5 m so the 4 s standing clock resets, while holdUntil prevents casting
+        sorc.pos.x = 104 + Math.sin(k * FIXED_DT * 2.5) * 2.0;
+        sorc.pos.z = 522;
+        (sorc as unknown as { holdUntil: number }).holdUntil = 999;
+      }
+      sim.step(chaseInput(sim, player.pos, 0), FIXED_DT);
+    }
+    const st = sorc.stats as unknown as { safetyWarps: number; safetyCastWarps: number };
+    console.log(`[watchGallery] 7. drifting cast-only watchdog: safetyWarps=${st.safetyWarps}, safetyCastWarps=${st.safetyCastWarps}`);
+    expect(st.safetyWarps, '4 s standing net stayed 0 while drifting').toBe(0);
+    expect(st.safetyCastWarps, '8 s cast-only net fired').toBeGreaterThanOrEqual(1);
   });
 });
