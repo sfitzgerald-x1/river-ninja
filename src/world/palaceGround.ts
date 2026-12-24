@@ -217,8 +217,60 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
       if (u <= 0.78) t.paint[i] = 5;
     }
   }
-  // Still open-water surfaces for spring's lake and summer's stream + basin (northLift lifts level.rivers along with the palace)
+  // When the garden is on: remove the old palace river through the garden (z 833..898), keeping the brook south of the south wall
+  // (ending at the water grille near z 833) and the fall's pool behind the north wall (z >= 898), then add the garden's three still waters.
   if (TEMPLE_COURT_GROUND_ON.on) {
+    // South brook has ~8 m width (half-width ~4 m), so clipping its polyline at z = 829 brings its cap right to the south wall (z = 833) without bleeding onto the lawn.
+    const zSouth = 829, zNorth = 898;
+    const clipped: typeof level.rivers = [];
+    for (const rv of level.rivers) {
+      const inGarden = rv.points.some((p) => p.y > zSouth && p.y < zNorth && p.x >= -58 && p.x <= 114);
+      if (!inGarden) {
+        clipped.push(rv);
+        continue;
+      }
+      const P = rv.points.map((p, k) => ({ x: p.x, z: p.y, w: rv.widths[k], s: rv.surfaceY[k] }));
+      const cross = (a: (typeof P)[number], b: (typeof P)[number], z: number) => {
+        const t0 = (z - a.z) / (b.z - a.z || 1);
+        return { x: a.x + (b.x - a.x) * t0, z, w: a.w + (b.w - a.w) * t0, s: a.s + (b.s - a.s) * t0 };
+      };
+      const make = (pts: typeof P) => ({
+        ...rv,
+        points: pts.map((p) => ({ x: p.x, y: p.z })),
+        widths: pts.map((p) => p.w),
+        surfaceY: pts.map((p) => p.s),
+      });
+      // South brook (z <= zSouth, stopping so its end-cap stays south of the garden lawn except right at the water grille)
+      const south: typeof P = [];
+      for (let k = 0; k < P.length; k++) {
+        if (P[k].z <= zSouth) {
+          if (k > 0 && P[k - 1].z > zSouth) south.push(cross(P[k - 1], P[k], zSouth));
+          south.push(P[k]);
+        } else if (k > 0 && P[k - 1].z <= zSouth) {
+          south.push(cross(P[k - 1], P[k], zSouth));
+        }
+      }
+      if (south.length >= 2) clipped.push(make(south));
+      // North fall pool behind the north wall (z >= zNorth, shifted north of the wall's face so its cap doesn't bleed into z <= 897)
+      const north: typeof P = [];
+      for (let k = 0; k < P.length; k++) {
+        if (P[k].z >= zNorth) {
+          if (k > 0 && P[k - 1].z < zNorth) north.push(cross(P[k - 1], P[k], zNorth));
+          north.push(P[k]);
+        } else if (k > 0 && P[k - 1].z >= zNorth) {
+          north.push(cross(P[k - 1], P[k], zNorth));
+        }
+      }
+      if (north.length >= 2) {
+        const zMin = zNorth + Math.max(...north.map((p) => p.w)) / 2 + 0.2;
+        clipped.push(make(north.map((p) => ({ ...p, z: Math.max(p.z, zMin) }))));
+      } else if (north.length === 1) {
+        const p = north[0], z0 = Math.max(p.z, zNorth + p.w / 2 + 0.2);
+        clipped.push(make([{ ...p, z: z0 }, { ...p, z: z0 + 0.5 }]));
+      }
+    }
+    level.rivers = clipped;
+
     const Sh = TEMPLE_COURT_GROUND.shallow;
     const half = Math.max(0.1, Sh.rx - Sh.rz);
     level.rivers.push({
