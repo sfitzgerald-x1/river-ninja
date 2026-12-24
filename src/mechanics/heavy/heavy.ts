@@ -37,7 +37,7 @@ import { battleOf, closedGround, edgeBetween, heldGround, keepsToEdge, onGround,
 import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
-import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
+import { clearPath, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, onCapAt, placeOnGround } from '../shared/kinematics';
 import { canHear, canSee, detectionRate, inPicture, isPhased, isUnawareForAssassination, type Sighting, walkerSpeed } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
@@ -1344,7 +1344,12 @@ export class HeavyActor implements EnemyActor {
     const from = { ...this.pos };
     this.held = heldGround(ctx.physics, this);
     this.keeps = !this.dead && standsBy(ctx.physics, this);
-    if (this.keeps) (this.fresh = true), (this.keptAt = ctx.time);
+    if (this.keeps) {
+      this.fresh = true;
+      this.keptAt = ctx.time;
+      this.sightStep = null;
+      this.sightRetry = -Infinity;
+    }
     this.askPlace(ctx);
     this.step(ctx);
     // (the edge stops whatever moved him, as a wall does; a lunge it stops is over, and he plants for its cut)
@@ -1364,11 +1369,22 @@ export class HeavyActor implements EnemyActor {
 
   // ---------------------------------------------------------------- in a battle: the shared turn (shared/turn.ts), its ground, standing by
   /** One warning at a time: may his begin now? The last check before one. `owed`: it answers the player's blows. */
-  private myTurn(ctx: SimContext, warning: number, owed: boolean): boolean {
+  private myTurn(ctx: SimContext, warning: number, owed: boolean, p: Actor): boolean {
     const t = this.squad?.turn;
     if (!t) return true;
     // (the Mechanics Lead: one who stood by begins nothing for half a second, and his first warning shows his whole figure)
-    if (this.fresh && (ctx.time - this.keptAt < HEAVY_AI.joinHold - 1e-9 || ![0.15, H - 0.1].every((y) => inPicture(ctx, { x: this.pos.x, y: this.pos.y + y, z: this.pos.z })))) return false;
+    if (this.fresh) {
+      if (ctx.time - this.keptAt < HEAVY_AI.joinHold - 1e-9) return false;
+      if (!this.shown(ctx, this.pos)) {
+        // Don't queue an invisible warning. Only the tower knight moves to
+        // clear the obstruction, and only if he may press in this battle.
+        if (this.action === 'none' && this.mayClose && this.leaps(ctx).length && !this.sightStep && ctx.time >= this.sightRetry) {
+          this.sightStep = this.visibleStrike(ctx, p);
+          this.sightRetry = ctx.time + 0.25;
+        }
+        return false;
+      }
+    }
     return t.ask(this.id, ctx.time, owed, warning);
   }
   /** THE ONE PLACE WHERE HIS TURN ENDS, at the end of each of his steps, whatever ended the attack (its last active tick, a stagger, his
@@ -1637,6 +1653,8 @@ export class HeavyActor implements EnemyActor {
   /** Whatever he was at is over, and all he held of his squad goes back: the start of an entrance, and of a fight begun over. */
   private dropAll(ctx: SimContext): void {
     this.entrance = this.stand = null;
+    this.sightStep = null;
+    this.sightRetry = -Infinity;
     this.dropLeap();
     this.clearClimb();
     this.clearFireDetour();
@@ -2194,11 +2212,14 @@ export class HeavyActor implements EnemyActor {
     // the anti-spam shove fires as soon as it is free to act (and the squad admits it)
     if (this.shoveUntil >= ctx.time && dxz <= RIPOSTE_START && this.startAttack(ctx, 'shove', p)) return;
     if (!this.mayClose) return this.holdOff(ctx, p, dxz, off, want);
+    if (this.sightStep && this.stepIntoView(ctx, p)) return;
     const pick = this.cooldown <= 0 && this.grounded && !this.fw ? this.choose(ctx, p, dxz, off) : null;
     // HEAVY v2 footwork (neutral only): the pivot re-faces a flanker; the closing step takes him into range when
     // nothing fits (every cut after it plays its full tell)
     if (!this.escortBoss && this.grounded && this.footwork(ctx, p, dxz, off, pick)) return;
     if (pick && this.startAttack(ctx, pick, p)) return;
+    if (this.sightStep && pick) return; // don't walk back into cover while waiting for the turn
+    this.sightStep = null;
     // approach (walk) to engage distance; while the squad's melee slots are taken hold a little further out
     // (with a shared turn the tokens step aside: his place near the player is the turn's, mayClose)
     const tokens = !!this.squad?.turn || !!this.squad?.melee.has(this.id) || (this.squad?.melee.size ?? 0) < NINJA.meleeTokens;
@@ -3223,6 +3244,75 @@ export class HeavyActor implements EnemyActor {
     return true;
   }
 
+  private sightStep: { goal: Vec3; player: Vec3 } | null = null;
+  private sightRetry = -Infinity;
+
+  private shown(ctx: SimContext, q: Vec3): boolean {
+    return inPicture(ctx, { ...q, y: q.y + 0.15 }) && inPicture(ctx, { ...q, y: q.y + H - 0.1 });
+  }
+
+  /** A rail or the lip of a stone can hide his feet even inside sword range.
+   * Look outwards from his current stance, not from the player. Test the lane
+   * of a longer thrust too: sometimes the nearest clear stance is a step back. */
+  private visibleStrike(ctx: SimContext, p: Actor) {
+    if (!this.grounded || (!this.seen && !this.heard)) return null;
+    const away = yawToward(p.pos, this.pos);
+    const cam = ctx.input.cameraPos, behind = distXZ(p.pos, cam);
+    for (let ring = 1; ring <= 15; ring++) {
+      const r = ring * 0.2;
+      for (let i = 0; i < 24; i++) {
+        const f = forwardFromYaw(away + i * Math.PI / 12);
+        const q = { x: this.pos.x + r * f.x, y: this.pos.y, z: this.pos.z + r * f.z };
+        const d = distXZ(q, p.pos);
+        if (d > HEAVY.thrust.maxRange || !this.shown(ctx, q)) continue;
+        // If the player tracks him, a sidestep can hide his feet behind the very
+        // same lip again. Require a clear angle from behind the player as well.
+        if (d > 0 && behind > 0 && ctx.input.aspect) {
+          const back = { x: p.pos.x + (p.pos.x - q.x) * behind / d, y: cam.y, z: p.pos.z + (p.pos.z - q.z) * behind / d };
+          if (!ctx.physics.lineOfSight(back, { ...q, y: q.y + 0.15 }) || !ctx.physics.lineOfSight(back, { ...q, y: q.y + H - 0.1 })) continue;
+        }
+        const chest = { ...q, y: q.y + CHEST };
+        if (d >= HEAVY_V2.thrust.minRange) {
+          if (!ctx.physics.lineOfSight(chest, { ...p.pos, y: p.pos.y + 1 }) || !this.thrustReaches(ctx, p, q)) continue;
+        } else if (d > Math.min(sweepReachAt(0), Math.max(...HEAVY_V2.cleave.reach)) || !clearPath(ctx, chest, p.bounds())) continue;
+        let from = this.pos;
+        for (let j = 1; j <= ring; j++) {
+          const next = { x: this.pos.x + j * 0.2 * f.x, y: q.y, z: this.pos.z + j * 0.2 * f.z };
+          if (!this.holdPointOk(ctx, next) || !this.footOk(ctx, from, next)) break;
+          if (j === ring) return { goal: q, player: { ...p.pos } };
+          from = next;
+        }
+      }
+    }
+    return null;
+  }
+
+  private stepIntoView(ctx: SimContext, p: Actor): boolean {
+    const { goal, player } = this.sightStep!;
+    const d = distXZ(goal, this.pos);
+    if (!this.fresh || !this.grounded || (!this.seen && !this.heard) || dist3(player, p.pos) > 0.4 ||
+        !this.leaps(ctx).length || !this.footOk(ctx, this.pos, goal)) {
+      this.sightStep = null;
+      return false;
+    }
+    if (d < 0.03) {
+      this.plant();
+      // Hold this angle through admission. Never assume a planned sightline is
+      // still clear: the player can turn the camera without taking a step.
+      if (!this.shown(ctx, this.pos)) this.sightStep = null;
+      return false;
+    }
+    const speed = Math.min(walkerSpeed(ctx, this.pos, HEAVY_V2.walkSpeed * this.variance.speed), d / 0.1);
+    const x = (goal.x - this.pos.x) * speed / d, z = (goal.z - this.pos.z) * speed / d;
+    const next = { x: this.pos.x + x * ctx.dt, y: this.pos.y, z: this.pos.z + z * ctx.dt };
+    if (!this.footOk(ctx, this.pos, next) || !this.holdPointOk(ctx, next)) {
+      this.sightStep = null;
+      return false;
+    }
+    this.wish = { x, z };
+    return true;
+  }
+
   /** Range + where the player stands; never the same attack three times running. */
   /**
    * HEAVY v2: the attacks his role allows (null = all). An escort of an engaged boss: HEAVY_V2.escortAttacks — plus the
@@ -3265,11 +3355,12 @@ export class HeavyActor implements EnemyActor {
     const sq = this.squad!;
     if (this.escortBoss && this.playerInFire(ctx, p)) return false; // an escort never STARTS a strike on a player in fire
     if (!sq.canSlash(this.id, landAt)) return false;
-    if (!this.myTurn(ctx, def.telegraph, owed)) return false; // (the last check: with a turn the token below is always given)
+    if (!this.myTurn(ctx, def.telegraph, owed, p)) return false;
     if (!sq.requestMelee(this.id)) return false;
     sq.reserveSlash(this.id, landAt);
     // (the thrust's cut comes after its lunge, inside the ticks he stands planted)
     this.fresh = false;
+    this.sightStep = null;
     sq.turn?.begin(this.id, ctx.time, landAt + def.active + (id === 'thrust' ? HEAVY_V2.thrust.cut.ticks * FIXED_DT : 0) + 0.1);
     this.admissionSince = -1;
     this.endAction();
@@ -3603,14 +3694,14 @@ export class HeavyActor implements EnemyActor {
   }
 
   /** Would a thrust from here reach `p` along a supported path (the same predicate as the lunge)? */
-  private thrustReaches(ctx: SimContext, p: Actor): boolean {
-    const f = forwardFromYaw(yawToward(this.pos, p.pos));
+  private thrustReaches(ctx: SimContext, p: Actor, from = this.pos): boolean {
+    const f = forwardFromYaw(yawToward(from, p.pos));
     const pb = p.bounds();
     const pr = (pb.max.x - pb.min.x) / 2;
-    const d = distXZ(this.pos, p.pos);
+    const d = distXZ(from, p.pos);
     const limit = Math.min(HEAVY_V2.thrust.lunge, Math.max(0, d - R - pr));
     let travel = 0;
-    let at = { ...this.pos };
+    let at = { ...from };
     while (travel < limit - 1e-9) {
       const s = Math.min(HEAVY_AI.lungeSubstep, limit - travel);
       const next = { x: at.x + f.x * s, y: at.y, z: at.z + f.z * s };
