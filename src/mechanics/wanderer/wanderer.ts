@@ -98,7 +98,6 @@ export class WandererActor implements EnemyActor {
   readonly faction = 'enemy' as const;
   private readonly gardenLeader: EnemySpawn['gardenLeader'];
   readonly groupId: number;
-  private readonly gardenLeader: EnemySpawn['gardenLeader'];
   readonly health: Health;
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
