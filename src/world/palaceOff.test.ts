@@ -37,6 +37,7 @@ import { GATES_FORK_ON } from './journey/gatesFork';
 import { KNIGHT_POSTS_ON, WAYSTATION_SHRINE_GONE } from './journey/leg3';
 import { LESSON_GONE } from './journey/lesson';
 import { PALACE_STAGES } from './journey/palace/palace';
+import { SWITCHBACK_WOODS_ON } from './journey/switchbackWoods';
 import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
 import { POND_CROSSING_ON } from './journey/pondCrossing';
@@ -93,6 +94,7 @@ const LATER: Record<string, { on: boolean }> = {
   SAKURA_GROUND_ON,
   SAKURA_MAZE_ON,
   SWITCHBACK_CLIFF_ON,
+  SWITCHBACK_WOODS_ON,
   WAYSTATION_SHRINE_GONE,
 };
 /** each with what it is as played: one that is off by default stays off in the played level */

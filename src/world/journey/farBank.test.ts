@@ -14,6 +14,7 @@ import { FAR_BANK, FAR_BANK_DENSE, FAR_BANK_ON, farBankTrail } from './farBank';
 import { GATES_FORK_ON } from './gatesFork';
 import { AUTUMN_PATH_MAPLES_ON } from './autumnPathMaples';
 import { GATE_TOPS_ON } from './gateTops';
+import { SWITCHBACK_WOODS_ON } from './switchbackWoods';
 import { expectCaught, lateOwn, within, without, type LateOwn } from './latePieces.testkit';
 import { longForm } from './mode';
 import { quickMap, quickWay, wayText } from './quickWay.testkit';
@@ -77,13 +78,13 @@ const farBankOwn = (on: Level) => lateOwn(on, (s) => s.checks.farBank !== undefi
  *  wood and takes three gates out of the tunnel; gatesFork.test.ts holds what it changes) and the run on the gate tops (gateTops.test.ts),
  *  and without the two patches of wood that keep clear of it (autumnPatches.test.ts) */
 function both(seed: number): [Level, Level] {
-  AUTUMN_PATH_MAPLES_ON.on = AUTUMN_PATCHES_ON.on = GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = false;
+  SWITCHBACK_WOODS_ON.on = AUTUMN_PATH_MAPLES_ON.on = AUTUMN_PATCHES_ON.on = GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = false;
   try {
     const off = buildJourney(seed);
     FAR_BANK_ON.on = true;
     return [off, buildJourney(seed)];
   } finally {
-    AUTUMN_PATH_MAPLES_ON.on = AUTUMN_PATCHES_ON.on = GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = true;
+    SWITCHBACK_WOODS_ON.on = AUTUMN_PATH_MAPLES_ON.on = AUTUMN_PATCHES_ON.on = GATE_TOPS_ON.on = GATES_FORK_ON.on = FAR_BANK_ON.on = true;
   }
 }
 

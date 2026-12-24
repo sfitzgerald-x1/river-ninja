@@ -46,6 +46,7 @@ import { yardGroveAfterStretch } from './yardGrove';
 import { palaceAfterStretch } from './palace/palace';
 import { pondCrossingAfterStretch } from './pondCrossing';
 import { bridgePostsAfterStretch } from './bridgePosts';
+import { SWITCHBACK_WOODS_ON, switchbackWoodsAfterStretch } from './switchbackWoods';
 import { Heightfield } from '../../core/terrain';
 
 type XZ = [number, number];
@@ -712,6 +713,9 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   addPostStretch(P.out, bossExitsAfterStretch);
   // THE FIGHT IN THE DEN (denFight.ts: its three, two reds on its trail, the battle's entry), after even that: explicit ids on the final ground
   if (DEN_ON.on && DEN_FIGHT_ON.on) addPostStretch(P.out, denFightAfterStretch);
+  // THE WOODS ON THE STEPPED CLIFF above the waystation's top switchback (leg 3's; switchbackWoods.ts), on the final ground: its trunks bring ids of their
+  // own, its plants take the next free ones, so no other id moves
+  if (SWITCHBACK_WOODS_ON.on) addPostStretch(P.out, switchbackWoodsAfterStretch);
   // ONLY AUTUMN TREES ALONG THE GATES' PATHS (leg 3's; autumnPathMaples.ts): pines turned to maples where they stand, after all that plants or clears.
   // It takes no id
   if (AUTUMN_PATH_MAPLES_ON.on) addPostStretch(P.out, autumnPathMaplesAfterStretch);

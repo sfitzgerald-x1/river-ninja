@@ -13,6 +13,7 @@ import { AUTUMN_PATCHES_ON } from './autumnPatches';
 import { farBankTrail } from './farBank';
 import { GATES_FORK, GATES_FORK_ON, journeyGatesFork } from './gatesFork';
 import { GATE_TOPS_ON } from './gateTops';
+import { SWITCHBACK_WOODS_ON } from './switchbackWoods';
 
 type XZ = readonly [number, number];
 /** the real player holds forward (and sprint, unless `gait` is 'run') along `pts`, no enemies, from `off` m beside the first point: why he
@@ -57,7 +58,7 @@ const long = (p: readonly XZ[]) => p.slice(1).reduce((s, q, i) => s + Math.hypot
 
 describe('the fork in the thousand gates', () => {
   // (without the run on the gate tops and the two patches of wood, which are built after it: gateTops.test.ts, autumnPatches.test.ts)
-  const build = (on: boolean, seed = 1) => { GATES_FORK_ON.on = on; GATE_TOPS_ON.on = AUTUMN_PATCHES_ON.on = false; try { return buildJourney(seed); } finally { GATES_FORK_ON.on = GATE_TOPS_ON.on = AUTUMN_PATCHES_ON.on = true; } };
+  const build = (on: boolean, seed = 1) => { GATES_FORK_ON.on = on; GATE_TOPS_ON.on = AUTUMN_PATCHES_ON.on = SWITCHBACK_WOODS_ON.on = false; try { return buildJourney(seed); } finally { GATES_FORK_ON.on = GATE_TOPS_ON.on = AUTUMN_PATCHES_ON.on = SWITCHBACK_WOODS_ON.on = true; } };
   const [on, off] = [build(true), build(false)];
   const SEEDS = [1, 2, 3];
   /** each level is built once, when a row first asks for it: `forked` as `on`; `shipped` with every switch on */

@@ -8,10 +8,11 @@ import { inp } from '../../mechanics/player/testkit';
 import { buildJourney } from '../ascent/journey';
 import { AUTUMN_PATCHES_ON } from './autumnPatches';
 import { GATE_TOPS, GATE_TOPS_ON, gateTopsRow } from './gateTops';
+import { SWITCHBACK_WOODS_ON } from './switchbackWoods';
 
 describe('the run on the gate tops', () => {
   // (to compare the two: without the two patches of wood, which are built after it and keep clear of it, autumnPatches.test.ts)
-  const build = (on: boolean) => { GATE_TOPS_ON.on = on; AUTUMN_PATCHES_ON.on = false; try { return buildJourney(1); } finally { GATE_TOPS_ON.on = AUTUMN_PATCHES_ON.on = true; } };
+  const build = (on: boolean) => { GATE_TOPS_ON.on = on; AUTUMN_PATCHES_ON.on = SWITCHBACK_WOODS_ON.on = false; try { return buildJourney(1); } finally { GATE_TOPS_ON.on = AUTUMN_PATCHES_ON.on = SWITCHBACK_WOODS_ON.on = true; } };
   const [on, off] = [build(true), build(false)];
   const row = gateTopsRow();
   const mid = (q: Level['solids'][number]) => [(q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2];
