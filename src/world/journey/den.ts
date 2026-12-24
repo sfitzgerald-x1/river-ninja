@@ -182,38 +182,55 @@ export function journeyDen(ctx: JourneyCtx, late: readonly SolidSpec[] = []): Le
     open = open.map((c) => ({ ...c, room: Math.min(c.room, apart(c.q, best.q)) })).filter((c) => c.room >= D.meadow.space);
   }
 
-  // 6b. subtle trodden-grass path (gently winding line of flat trail stones + narrow undergrowth clear, no brown road or lanterns) & extra bank cover (Captain 7585018d, bedc1ca1)
+  // 6b. subtle trodden-grass path (groups of 2-3 half-sunk flat stepping stones + narrow undergrowth clear, no road or lanterns) & extra bank cover (Captain 7585018d, bedc1ca1, b0f5ebf1)
   if (DEN_WAY_ON.on) {
     const wayRng = new Rng(ctx.seed * 8831 + 17);
-    const trailPts: readonly P2[] = [...W.trail.line, [58, 243]];
-    let stepIdx = 0;
+    const trailPts: readonly P2[] = [...W.trail.line, [60, 245]];
+    // Sample a continuous polyline with arc-length s, placing organic groups of 2-3 half-sunk stones (~1.05 m apart in a group, ~2.2 m gap between groups)
+    const segs: { a: P2; b: P2; len: number; s0: number; nx: number; nz: number }[] = [];
+    let total = 0;
     for (let i = 1; i < trailPts.length; i++) {
-      const [a, b] = [trailPts[i - 1], trailPts[i]];
-      const seg = apart(a, b);
-      const dx = (b[0] - a[0]) / (seg || 1), dz = (b[1] - a[1]) / (seg || 1);
-      const nx = -dz, nz = dx; // perpendicular for gentle winding
-      const n = Math.max(1, Math.round(seg / 2.2));
-      for (let k = 0; k < n; k++) {
-        const t = (k + 0.5) / n;
-        const sway = Math.sin(stepIdx++ * 0.65) * 0.42;
-        const px = r3(a[0] + (b[0] - a[0]) * t + nx * sway), pz = r3(a[1] + (b[1] - a[1]) * t + nz * sway);
-        // narrow trodden strip: clear tall undergrowth along the winding line
-        P.clear(px - 1.3, pz - 1.3, px + 1.3, pz + 1.3, { trees: false, undergrowth: true, zones: false, rocks: false });
-        // subtle flat stepping stone (decor only, no collision)
-        const sx = r3(px + wayRng.range(-0.22, 0.22)), sz = r3(pz + wayRng.range(-0.22, 0.22));
-        P.decor('rock', sx, sz, { y: h(sx, sz) - 0.01, scale: r3(wayRng.range(0.42, 0.56)), yaw: r3(wayRng.range(0, Math.PI * 2)), seed: Math.floor(wayRng.next() * 1e9), tag: 'den-way-stone' });
-      }
+      const a = trailPts[i - 1], b = trailPts[i], len = apart(a, b);
+      if (len < 1e-4) continue;
+      segs.push({ a, b, len, s0: total, nx: -(b[1] - a[1]) / len, nz: (b[0] - a[0]) / len });
+      total += len;
     }
-    // loose riverside clusters of extra summer trees, shrubs & reeds along the dry banks (outside direct sightline, glade, and trail reds)
+    const atS = (s: number): P2 => {
+      const seg = segs.find((g) => s <= g.s0 + g.len) ?? segs[segs.length - 1];
+      const t = Math.max(0, Math.min(1, (s - seg.s0) / seg.len));
+      const sway = Math.sin(s * 0.28) * 0.4;
+      return [r3(seg.a[0] + (seg.b[0] - seg.a[0]) * t + seg.nx * sway), r3(seg.a[1] + (seg.b[1] - seg.a[1]) * t + seg.nz * sway)];
+    };
+    // Narrow trodden undergrowth clear every 1.8 m along the winding line
+    for (let s = 1; s < total - 0.5; s += 1.8) {
+      const [px, pz] = atS(s);
+      P.clear(px - 1.3, pz - 1.3, px + 1.3, pz + 1.3, { trees: false, undergrowth: true, zones: false, rocks: false });
+    }
+    // Groups of 2-3 larger half-sunk flat stepping stones (decor only, no collision)
+    let s = 1.5, grp = 0;
+    while (s < total - 1.0) {
+      const count = grp++ % 2 === 0 ? 3 : 2;
+      for (let k = 0; k < count && s < total - 0.8; k++) {
+        const [px, pz] = atS(s);
+        const sx = r3(px + wayRng.range(-0.2, 0.2)), sz = r3(pz + wayRng.range(-0.2, 0.2));
+        P.decor('rock', sx, sz, { y: h(sx, sz) - 0.14, scale: r3(wayRng.range(0.72, 0.95)), yaw: r3(wayRng.range(0, Math.PI * 2)), seed: Math.floor(wayRng.next() * 1e9), tag: 'den-way-stone' });
+        s += wayRng.range(0.95, 1.2);
+      }
+      s += wayRng.range(1.9, 2.5);
+    }
+    // Loose riverside clusters of extra summer trees & dry-bank reeds along both banks (including nearer the river on the right side; outside sightline, glade, and trail reds)
     const reds: readonly P2[] = [[19, 201], [36.5, 218]];
     const bankSpots: readonly P2[] = [
-      [10, 206], [14, 212], [22, 217], [24, 223], [28, 229], [32, 234], [38, 239],
-      [44, 243], [16, 195], [22, 199], [28, 205],
+      // left/west bank clusters
+      [10, 206], [14, 212], [22, 217], [24, 223], [28, 229], [32, 234], [38, 239], [44, 243],
+      // right/east bank clusters nearer the river
+      [16, 195], [22, 199], [28, 205], [34, 208], [39, 212], [44, 217], [48, 223], [52, 228],
+      [42, 203], [47, 208], [52, 214], [56, 220], [58, 226],
     ];
     for (const q of bankSpots) {
       const look = summerLook([wayRng.next(), wayRng.next(), wayRng.next()]);
-      if (reds.some((r) => apart(q, r) < 4.5) || apart(q, T) < W.glade.r + 1.5) continue;
-      if (G.inside(...q, 0.9) && roomAt(q) >= 3.2 && G.treeAt(...q) && G.treeFits(...q, look)) {
+      if (reds.some((r) => apart(q, r) < 4.5) || apart(q, T) < W.glade.r + 1.5 || inDirectWay(q[0], q[1], 0.6)) continue;
+      if (G.inside(...q, 0.7) && roomAt(q) >= 2.9 && G.treeAt(...q) && G.treeFits(...q, look)) {
         summerTree(P, ...q, look);
         others.push(q);
       }
