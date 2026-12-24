@@ -2774,20 +2774,17 @@ describe('summer: the knight and his guard of two stand by on the tower\'s top',
     const guardSpawns = GUARD.map((id, i) => ({ ...who(id, 25 + i, 30), groupId: 0 }));
     const said = (standBy: Stand, company = [...GUARD, ...OTHERS], extraSpawns: EnemySpawn[] = guardSpawns, more: Partial<Battle> = {}) =>
       battleProblems(levelOf({ groupId: G, gap: 0.4, ground: GROUND, acts: [{ keeper: KNIGHT, company, ground: QUARTER }], standBy, ...more }, [who(KNIGHT, 26, 30), ...extraSpawns])).filter((m) => /standBy|stand by/.test(m));
-    // 1. standBy with on naming an act-company member, box on that act's ground: nothing reported
+    // 1. standBy with on naming an act-company member (with or without a level.spawns.enemies entry, e.g. Garrison's 3222/3223), box on that act's ground: nothing reported
     expect(said(standers(peak))).toEqual([]);
-    // 2. neither a member nor planned (and a planned id with no spawn in level.spawns.enemies): reported
+    expect(said(standers(peak), [...GUARD, ...OTHERS], [])).toEqual([]);
+    // 2. neither a member nor planned: reported
     expect(said([...standers(peak), { id: 9999, on: [peak] }])).toEqual([expect.stringMatching(/standBy 9999 is not one of its members/)]);
-    expect(said(standers(peak), [...GUARD, ...OTHERS], [])).toEqual([
-      expect.stringMatching(new RegExp(`standBy ${GUARD[0]} is not one of its members`)),
-      expect.stringMatching(new RegExp(`standBy ${GUARD[1]} is not one of its members`)),
-    ]);
     expect(said([{ id: KNIGHT, on: [peak], also: [9999] }])).toEqual([expect.stringMatching(/also joins for 9999/)]);
     // 3. an `on` box touching neither Battle.ground nor any act's ground: reported
     expect(said([{ id: KNIGHT, on: [box3(50, 0, 50, 52, 0, 52)] }])).toEqual([expect.stringMatching(/does not touch the battle's ground/)]);
     // 4. every member and every planned id standing by: reported; with one planned id not standing by: not reported
     expect(said(standers(peak), GUARD), 'nobody would be left to fight').toEqual([expect.stringMatching(/all its members stand by/)]);
-    // 5. an unseen white of an act's company standing by with `up` set: reported
+    // 5. an unseen white of an act's company who has a spawn in the level standing by with `up` set: reported
     const unseenGuard = [{ ...who(GUARD[0], 25, 30, 'phantom'), groupId: 0, ambush: { at: at(25, 0, 30), radius: 8, unseen: true } }, guardSpawns[1]];
     expect(said(standers(peak), [...GUARD, ...OTHERS], unseenGuard, { up: { max: 2 } })).toEqual([expect.stringMatching(/waits unseen in a battle with up/)]);
     // Garrison (eaaf08b7): an act's caster may arrive in a `later` wave (not in `company`) as long as he is in lanes.far
