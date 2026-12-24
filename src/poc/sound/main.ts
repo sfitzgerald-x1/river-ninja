@@ -240,7 +240,7 @@ async function build(): Promise<void> {
     prevPos.clear();
     cam.pitch = tilt;
     cam.distance = far;
-    cam.snap(player.pos, show.place!.yaw);
+    cam.snap(player.pos, show.place!.yaw + (SCENES[n].aside ?? 0));
     return true;
   };
   const draw = (alpha: number, frameDt: number): void => {

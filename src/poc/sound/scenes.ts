@@ -55,6 +55,8 @@ export interface Scene {
   boss?: Boss;
   /** his for this scene only */
   power?: AbilityId;
+  /** the drawn camera stands this far to the side (radians), where he would hide what is to be seen. The scene itself does not know. */
+  aside?: number;
   /** ends standing in a sound that lasts: the page and the test go on for 2 s */
   lasts?: true;
   script(p: Place): Script;
@@ -94,10 +96,10 @@ export const SCENES: readonly Scene[] = [
   { id: 'star-stone', name: 'Shuriken into stone', sounds: ['shuriken-throw', 'shuriken-stone'], place: 'wall', script: () => ({ steps: 130, keys: [{ key: 'throw', at: 25, hold: 3 }, { key: 'throw', at: 70, hold: 3 }] }) },
 
   // He answers the warning itself, whenever it comes: 0.42 s for a red (the player is out of reach after 0.3 s), 0.8 s for a heavy.
-  { id: 'warn-red', name: 'A red ninja announces his blow', sounds: ['warn-light'], place: 'open', cast: { id: 9903, class: 'blade', ahead: 3, wakes: 20 },
+  { id: 'warn-red', name: 'A red ninja announces his blow', sounds: ['warn-light'], place: 'open', aside: 0.6, cast: { id: 9903, class: 'blade', ahead: 3, wakes: 20 },
     script: () => ({ steps: 300, then: { steps: 70, stick: [{ from: 4, to: 40, x: 0, y: -1 }] } }) },
   // (2.6 m: farther than 3 m he would thrust. Overhead or sideways is the toss of his own dice, which his id seeds: 9904 starts overhead)
-  { id: 'warn-heavy', name: 'The heavy announces his blow', sounds: ['warn-heavy'], place: 'open', cast: { id: 9904, class: 'heavy', ahead: 2.6, wakes: 14 },
+  { id: 'warn-heavy', name: 'The heavy announces his blow', sounds: ['warn-heavy'], place: 'open', aside: 0.6, cast: { id: 9904, class: 'heavy', ahead: 2.6, wakes: 14 },
     script: () => ({ steps: 300, then: { steps: 110, stick: [{ from: 24, to: 40, x: 0, y: -1 }], keys: [{ key: 'dodge', at: 26, hold: 3 }] } }) },
   { id: 'bar-lift', name: 'The bar lifts', sounds: ['bar-lift'], place: 'bars', script: () => ({ steps: s(3.3) }) },
   // (the boss leaves a second after the gate has shut, before a first blow can reach the player)
