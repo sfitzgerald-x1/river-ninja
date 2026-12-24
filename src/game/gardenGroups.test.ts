@@ -481,11 +481,13 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     p.fell(TWELVE);
     p.until(() => garden.entrance.current?.id === LEAP, 1, 'Butcher called');
     const spec = garden.entrance.current!;
-    expect(garden.entrance.hudView()?.title).toEqual({ name: 'THE BLOSSOM BUTCHER', line: 'Warden of the Spring Garden', season: 1, from: 0.14 });
-    expect(spec.duration, '+0.5 s hold').toBeGreaterThanOrEqual(2.85);
-    expect(spec.shots?.length).toBe(1);
-    expect(spec.shots![0].until, 'hard cut back at end').toBe(spec.duration);
-    expect(spec.camPos.x, 'camera stays on west/player side so gate & blossoms are behind him').toBeLessThan(butcher.to.x);
+    expect(garden.entrance.hudView()?.title?.name).toBe('THE BLOSSOM BUTCHER');
+    expect(garden.entrance.hudView()?.title?.from).toBeCloseTo(1.85 / 3.6, 3);
+    expect(spec.duration, '3.60 s re-staged leap').toBeCloseTo(3.6, 3);
+    expect(spec.shots?.length).toBe(2);
+    expect(spec.shots![0].until, 'Shot A niche crouch').toBeCloseTo(0.55, 3);
+    expect(spec.shots![1].until, 'Shot B uncut flight + landing + hard cut back').toBeCloseTo(3.6, 3);
+    expect(spec.shots![1].camPos[0].x, 'Shot B plaza camera stays on west/player side so gate & blossoms are behind him').toBeLessThan(butcher.to.x);
     const bv = p.enemy(BERSERKER)!.view();
     garden.pose(bv);
     const toCamYaw = Math.atan2(spec.camPos.x - bv.pos.x, spec.camPos.z - bv.pos.z);
@@ -505,7 +507,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     // Run full Butcher leap to end -> leap, land, scrape fired exactly once each
     p.until(() => !garden.entrance.active, 5, 'Butcher leap ends');
     expect(cues).toEqual([
-      { id: LEAP, cue: 'leap', seconds: 1.08 },
+      { id: LEAP, cue: 'leap', seconds: 1.3 },
       { id: LEAP, cue: 'land' },
       { id: LEAP, cue: 'scrape', seconds: 0.9 },
     ]);
@@ -525,7 +527,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(garden.entrance.requestSkip()).toBe(false);
     p.until(() => !garden.entrance.active, 5, 'second Butcher leap plays to end');
     expect(cues).toEqual([
-      { id: LEAP, cue: 'leap', seconds: 1.08 },
+      { id: LEAP, cue: 'leap', seconds: 1.3 },
       { id: LEAP, cue: 'land' },
       { id: LEAP, cue: 'scrape', seconds: 0.9 },
     ]);
