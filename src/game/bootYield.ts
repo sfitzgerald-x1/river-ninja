@@ -43,7 +43,10 @@ function browserEnv(): BootYieldEnv {
 
 /** Yield one animation frame so the compositor can present pending frames between heavy synchronous boot phases.
  *  Falls back to a 50 ms timer when the tab is hidden (where rAF is throttled). */
-export function yieldFrame(env: Pick<BootYieldEnv, 'hidden' | 'raf' | 'cancelRaf' | 'setTimer' | 'clearTimer'> = browserEnv()): Promise<void> {
+export function yieldFrame(
+  env: Pick<BootYieldEnv, 'hidden' | 'raf' | 'cancelRaf' | 'setTimer' | 'clearTimer'> = browserEnv(),
+  maxMs = 50,
+): Promise<void> {
   return new Promise((resolve) => {
     let settled = false;
     let rafId = 0;
@@ -54,7 +57,7 @@ export function yieldFrame(env: Pick<BootYieldEnv, 'hidden' | 'raf' | 'cancelRaf
       if (rafId) env.cancelRaf(rafId);
       resolve();
     };
-    const timer = env.setTimer(finish, env.hidden() ? 16 : 50);
+    const timer = env.setTimer(finish, Math.min(maxMs, env.hidden() ? 16 : 50));
     if (!env.hidden()) rafId = env.raf(finish);
   });
 }
@@ -74,9 +77,9 @@ export function waitBootVideo(
   if (env.getStyleDisplay(video) === 'none') return Promise.resolve();
 
   const budget = Math.min(BOOT_VIDEO_MAX_WAIT_MS, Math.max(0, BOOT_VIDEO_NAV_CAP_MS - env.now()));
-  const alreadyPlaying = video.classList.contains('playing') || (video.paused === false && (video.readyState ?? 0) >= 2);
-  if (alreadyPlaying) return yieldFrame(env);
   if (budget <= 0) return Promise.resolve();
+  const alreadyPlaying = video.classList.contains('playing') || (video.paused === false && (video.readyState ?? 0) >= 2);
+  if (alreadyPlaying) return yieldFrame(env, budget);
 
   return new Promise((resolve) => {
     let settled = false;
