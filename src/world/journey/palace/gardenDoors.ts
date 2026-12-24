@@ -5,7 +5,9 @@
 // Part of `buildTempleCourt`, called from there; the two files import each other, so nothing of templeCourt.ts may be read here while the module loads.
 //
 // NOBODY GETS THROUGH FROM THIS SIDE: a house has no way on, its back is the outer wall itself.
+import { box3 } from '../../../core/math';
 import { GARDEN_PLAN, type Rect } from './gardenPlan';
+import { SCENE_PARTS } from './gardenScenes';
 import { r3, type Site } from './templeCourt';
 
 export type GardenGroup = 1 | 2 | 3 | 4;
@@ -18,7 +20,7 @@ export const DOOR_PARTS = {
   leaf: 0.3,
   /** from the opening's head to the eaves */
   lintel: 0.8,
-  /** the roof: `rise` from course to course, three to a side. Nothing on it sheds: he may climb and stand up there */
+  /** the roof: `rise` from course to course, from the eaves over the door back to the outer wall. Nothing on it sheds: he may climb and stand up there */
   roof: { rise: 0.35, courses: 3 },
 } as const;
 
@@ -41,9 +43,12 @@ function house(S: Site, D: DoorPlace): void {
   const [u0, u1, w0, w1] = alongX ? [H.x0, H.x1, H.z0, H.z1] : [H.z0, H.z1, H.x0, H.x1];
   for (const [p, q] of [[u0, D.mid - half], [D.mid + half, u1]]) { const r = piece(p, q, w0, w1); b.block(r.x0, r.z0, r.x1, r.z1, head, 'stone', K.tag); }
   b.slab(H.x0, head, H.z0, H.x1, eaves, H.z1, 'wood', K.tag);
-  // THE ROOF rises from both ends toward the middle, one box to a course, level where he stands
-  const step = (u1 - u0) / (2 * K.roof.courses);
-  for (let i = 0; i < K.roof.courses; i++) { const r = piece(u0 + i * step, u1 - i * step, w0, w1), y = r3(eaves + i * K.roof.rise); b.slab(r.x0, y, r.z0, r.x1, r3(y + K.roof.rise), r.z1, 'roof', K.tag); }
+  // A BEAM's END sticks out of the front on either side of the leaves: from the ground onto it, from it over the eaves
+  const E = SCENE_PARTS.edge, sill = r3(GARDEN_PLAN.floor + E.up);
+  for (const u of [(u0 + D.mid - half) / 2, (D.mid + half + u1) / 2]) { const r = piece(u - E.wide / 2, u + E.wide / 2, w1, w1 + E.deep); b.solid(box3(r.x0, r3(sill - E.thick), r.z0, r.x1, sill, r.z1), 'wood', E.tag); }
+  // THE ROOF: every course as wide as the house, each a third of its depth farther back, up against the outer wall: no groove behind it holds him, and he stands level on every one
+  const step = (w1 - w0) / K.roof.courses;
+  for (let i = 0; i < K.roof.courses; i++) { const r = piece(u0, u1, w0, w1 - i * step), y = r3(eaves + i * K.roof.rise); b.slab(r.x0, y, r.z0, r.x1, r3(y + K.roof.rise), r.z1, 'roof', K.tag); }
   for (const [p, q] of [[D.mid - half, D.mid], [D.mid, D.mid + half]]) { const r = piece(p, q, D.face - K.leaf, D.face); b.block(r.x0, r.z0, r.x1, r.z1, head, 'wood', doorTag(D.group)); }
 }
 

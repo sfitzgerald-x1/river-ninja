@@ -95,6 +95,8 @@ export const GARDEN_PLAN = {
   /** THE DOORS OF SUMMER, AUTUMN AND WINTER (spring's is the berserker's gatehouse): `at` the middle of the face, `half` half the clear opening and `high` its height, the house `wide`
    *  along the outer wall and `deep` into the garden */
   doors: { half: 3, high: 3.9, wide: 9, deep: 4.5, places: [{ group: 2, at: [43.5, 837.5], into: '+z' }, { group: 3, at: [14, 837.5], into: '+z' }, { group: 4, at: [-52.5, 873], into: '+x' }] as readonly { group: 2 | 3 | 4; at: P2; into: '+z' | '+x' }[] },
+  /** two blocks beside the pagoda's balcony (its floor is 4.77 m up): west of it and at its south-east corner */
+  pagodaSteps: { high: 2.6, at: [{ x0: -11.2, z0: 853, x1: -10, z1: 854.4 }, { x0: 10, z0: 843.4, x1: 11.2, z1: 844.8 }] as readonly Rect[] },
   /** SPRING's RAISED PATH among the cherry crowns, a zigzag of level planks, a closed loop: `top` its floor, `thick` its planks. Neighbours share 3 m or more, so that
    *  everybody gets round. `door`: where it joins the walk over the berserker's gate, at the same height. HOW NEAR IT MAY COME TO THE TEMPLE's WALL IS FLOWN, not reckoned */
   walk: {
@@ -109,6 +111,8 @@ export const GARDEN_PLAN = {
     at: [59, 846.5] as P2, r: 8.5, wall: 1.1, breach: [100, 225] as readonly [number, number],
     floor: { x0: 60, top: 72.5, thick: 0.4 }, high: { top: 8.2, low: 5.2, at: 315, fall: 125 }, ragged: [0.25, -0.3, 0.1, -0.15, 0.3, -0.25, 0] as readonly number[],
     stair: { x0: 54.7, z0: 840, x1: 62.2, z1: 843 } as Rect, rubble: { x0: 60, z0: 855, x1: 63, z1: 862.6 } as Rect,
+    /** the sides on which broken stones lead up its outside, and the block that has fallen before the upper floor's edge */
+    climbs: [0, 270] as readonly (0 | 270)[], fallen: { x0: 57.8, z0: 850.6, x1: 59.4, z1: 852, high: 2 },
   },
 
   shrines: { entrance: [36.8, 838] as P2, behindTheGate: [0, 913] as P2 },

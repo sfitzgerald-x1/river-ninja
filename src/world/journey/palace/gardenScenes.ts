@@ -17,8 +17,11 @@ export const SCENE_PARTS = {
   bar: 3.5, gap: 1.5,
   /** a step of every stair here is 0.25 m high and 0.41 to 0.43 m deep: the blue knight and the bandits follow him up and down them */
   riser: 0.25,
-  /** a pier under a gap: he climbs its outer face up to the deck */
+  /** a pier under a gap in the rail. Its face is no way up (the user: "you shouldnt be able to climb a sheer wall with no edges"): the EDGE on its outer side is */
   pier: { wide: 1.4, deep: 0.8 },
+  /** AN EDGE HE JUMPS TO AND CATCHES (`level-rules.md`, 1): 0.8 m deep and 1.2 m wide or more, never more than 3 m over the one before it. `up`: the first one's top over the floor; under it everybody
+   *  walks through upright (the blue knight is 2.05 m tall) */
+  edge: { tag: 'garden-ledge', deep: 0.8, wide: 1.2, thick: 0.3, up: 2.7, most: 3 },
 } as const;
 
 type Side = 'x0' | 'x1' | 'z0' | 'z1';
@@ -74,7 +77,10 @@ function raisedPath(S: Site): void {
     for (let i = 0; i + 1 < n; i += 2) {
       const m = u0 + (i + 1) * bar + i * K.gap + K.gap / 2, P = K.pier, [w0, w1] = low ? [at, at + P.deep] : [at - P.deep, at];
       const y0 = r3((alongX ? b.low(m - P.wide / 2, w0, m + P.wide / 2, w1) : b.low(w0, m - P.wide / 2, w1, m + P.wide / 2)) - 0.6);
-      strip(m - P.wide / 2, m + P.wide / 2, P.deep, y0, under, 'stone', K.path.pier);
+      strip(m - P.wide / 2, m + P.wide / 2, P.deep, y0, under, 'wood', K.path.pier); // (drawn as paired posts on a stone foot)
+      // (the beam's end sticks out of the pier under the gap: from the ground onto it, from it onto the deck)
+      const E = K.edge, top = r3(foot + E.up), [e0, e1] = low ? [r3(at - E.deep), at] : [at, r3(at + E.deep)], l0 = r3(m - E.wide / 2), l1 = r3(m + E.wide / 2);
+      b.solid(alongX ? box3(l0, r3(top - E.thick), e0, l1, top, e1) : box3(e0, r3(top - E.thick), l0, e1, top, l1), 'wood', E.tag);
     }
   }
 }
@@ -100,6 +106,22 @@ export function ruinWall(): RuinPiece[] {
   return out;
 }
 
+/** BROKEN STONES THAT STICK OUT OF THE RING WALL, a stair of edges from the ground to its top on each of `ruin.climbs` (degrees; 0 or 270: a side where the wall runs straight enough). Each stands a step
+ *  beside the one before it, so that none is over his head as he jumps. */
+export function ruinEdges(): { box: Rect; top: number }[] {
+  const { at: [cx, cz], r: R, wall, climbs } = GARDEN_PLAN.ruin, E = SCENE_PARTS.edge, foot = GARDEN_PLAN.floor, W = ruinWall(), out: { box: Rect; top: number }[] = [];
+  for (const angle of climbs) {
+    const east = angle === 0, side = (u: number) => W.filter((w) => (east ? w.x0 > cx && w.z0 < u + E.wide / 2 - 1e-6 && w.z1 > u - E.wide / 2 + 1e-6 : w.z0 < cz - R + wall && w.x0 < u + 1e-6 && w.x1 > u - 1e-6));
+    const mid = east ? cz : cx, high = Math.max(...side(mid).map((w) => w.top)) - foot, n = Math.ceil((high - E.up) / E.most - 1e-9);
+    for (let i = 0; i <= n - 1 + 1e-9; i++) {
+      const u = mid + (i % 2 ? 1 : -1) * (E.wide / 2 + 0.2), at = side(u), top = r3(foot + E.up + ((high - E.up) * i) / n);
+      if (east) out.push({ top, box: { x0: r3(Math.min(...at.map((w) => w.x1)) - 0.3), z0: r3(u - E.wide / 2), x1: r3(Math.max(...at.map((w) => w.x1)) + E.deep), z1: r3(u + E.wide / 2) } });
+      else out.push({ top, box: { x0: r3(u - E.wide / 2), z0: r3(cz - R - E.deep), x1: r3(u + E.wide / 2), z1: r3(cz - R + 0.3) } });
+    }
+  }
+  return out;
+}
+
 /** Its upper floor lies over the eastern half only; the stair rises along the back wall, the rubble from the north. */
 function ruin(S: Site): void {
   const { b } = S, Q = GARDEN_PLAN.ruin, { at: [cx, cz], r: R, wall, floor: F, stair: T, rubble: U } = Q, K = SCENE_PARTS.ruin, foot = GARDEN_PLAN.floor, inner = R - wall;
@@ -118,11 +140,26 @@ function ruin(S: Site): void {
   b.clearAround(U.x0, U.z0, U.x1, U.z1, 1, 1);
   const rubble = flight(S, U, '-z', n, foot, F.top, base(U), 'stone');
   for (const s of rubble) s.tag = K.rubble;
+  for (const { box: q, top } of ruinEdges()) b.solid(box3(q.x0, r3(top - SCENE_PARTS.edge.thick), q.z0, q.x1, top, q.z1), 'stone', SCENE_PARTS.edge.tag);
+  // (fallen stones, solid to the ground: one inside before the upper floor's broken edge)
+  const f = Q.fallen;
+  b.solid(box3(f.x0, r3(b.low(f.x0, f.z0, f.x1, f.z1) - 0.6), f.z0, f.x1, r3(foot + f.high), f.z1), 'stone', SCENE_PARTS.edge.tag);
   S.stairs.push({ name: "the ruin's rubble", foot, top: F.top, steps: rubble });
+}
+
+// ---------------------------------------------------------------------------------------------- autumn
+/** THE PAGODA's STEPPING STONES: two blocks beside its balcony, from the ground onto them, from them over its railing (`GARDEN_PLAN.pagodaSteps`). */
+function pagodaSteps(S: Site): void {
+  const { b } = S, { high, at } = GARDEN_PLAN.pagodaSteps;
+  for (const q of at) {
+    b.clearAround(q.x0, q.z0, q.x1, q.z1, 0.5, 0.5);
+    b.solid(box3(q.x0, r3(b.low(q.x0, q.z0, q.x1, q.z1) - 0.6), q.z0, q.x1, r3(GARDEN_PLAN.floor + high), q.z1), 'stone', SCENE_PARTS.edge.tag);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------- the build
 export function gardenScenes(S: Site): void {
   raisedPath(S);
   ruin(S);
+  pagodaSteps(S);
 }
