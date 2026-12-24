@@ -87,6 +87,10 @@ export const HEAVY_AI = {
 export const HEAVY_ENTRANCE = {
   speed: 3.0, // m/s: heavy steps (a longer way is walked faster, so that walkMax holds)
   walkMax: 2.6, // s
+  // Summer's climb shot: three flights and two runs in 1.7 s. Only enter(), never a leap in the fight.
+  flight: 0.3,
+  run: 0.4, // s between landings and the next take-off on summer's marks
+  runSpeedMax: 8, // m/s: allow longer on a wider terrace
   raise: HEAVY_AI.alertFlourish, // s: the guard comes up ('alerted')
   clear: 6.01, // m (centre to centre) he keeps from the player: 6, and a little for rounding (the runner moves whoever stands nearer than 6)
 } as const;
@@ -116,7 +120,7 @@ export const HEAVY_LEAP = {
 interface LeapStep { leap: BattleLeap; from: Vec3; mark: Vec3 }
 /** The leap under way: the crouch, the flight, the landing. */
 interface Leap { phase: 'windup' | 'flight' | 'land'; t: number; from: Vec3; to: Vec3; lag: number }
-/** A piece of an entrance up the platforms: a walk, or a leap (its crouch and its flight). */
+/** A piece of an entrance up the platforms: an approach, a run between marks, or a flight. */
 interface EntryLeg { leap: boolean; from: Vec3; to: Vec3; secs: number }
 const NO_LEAPS: readonly BattleLeap[] = [];
 /** The flight from `a` to `b` at `f` 0..1: a parabola whose top is HEAVY_LEAP.apex above the higher end. */
@@ -1527,8 +1531,11 @@ export class HeavyActor implements EnemyActor {
       }
       if (!best) return [];
       const way = distXZ(at, best.low);
-      if (way > 0.05) legs.push({ leap: false, from: at, to: { ...best.low }, secs: way / HEAVY_ENTRANCE.speed });
-      legs.push({ leap: true, from: { ...best.low }, to: { ...best.high }, secs: HEAVY_LEAP.windup + HEAVY_LEAP.flight });
+      if (way > 0.05) {
+        const E = HEAVY_ENTRANCE, secs = legs.length ? Math.max(E.run, way / E.runSpeedMax) : way / E.speed;
+        legs.push({ leap: false, from: at, to: { ...best.low }, secs });
+      }
+      legs.push({ leap: true, from: { ...best.low }, to: { ...best.high }, secs: HEAVY_ENTRANCE.flight });
       at = { ...best.high };
     }
     return legs;
@@ -1546,15 +1553,20 @@ export class HeavyActor implements EnemyActor {
   }
   /** One step of the way up: nobody moves him, and he strikes nobody. */
   private climbIn(ctx: SimContext, e: Entrance): void {
-    const dt = ctx.dt, l = e.legs[0];
+    const dt = ctx.dt, l = e.legs[0], remaining = l.secs - e.legT;
     e.legT += dt;
-    if (distXZ(this.pos, l.to) > 0.1) this.wantYaw = yawToward(this.pos, l.to);
-    this.yaw = wrapAngle(this.yaw + clamp(angleDiff(this.yaw, this.wantYaw), -HEAVY_V2.turnRate * dt, HEAVY_V2.turnRate * dt));
-    if (l.leap && e.legT > HEAVY_LEAP.windup) {
-      const f = clamp((e.legT - HEAVY_LEAP.windup) / HEAVY_LEAP.flight, 0, 1);
-      this.airStep(leapPoint(l.from, l.to, f, 0), dt);
+    // When his post IS the last landing, turn in the air to face the player instead of snapping round as his guard comes up.
+    if (e.up && e.legs.length === 1 && ctx.player) {
+      this.wantYaw = yawToward(l.to, ctx.player.pos);
+      this.yaw = wrapAngle(this.yaw + angleDiff(this.yaw, this.wantYaw) * (dt / Math.max(dt, remaining)));
     } else {
-      const left = l.leap ? 0 : distXZ(this.pos, l.to), v = Math.min(HEAVY_ENTRANCE.speed, left / dt);
+      this.wantYaw = yawToward(l.from, l.to);
+      this.yaw = wrapAngle(this.yaw + clamp(angleDiff(this.yaw, this.wantYaw), -HEAVY_V2.turnRate * dt, HEAVY_V2.turnRate * dt));
+    }
+    if (l.leap) {
+      this.airStep(leapPoint(l.from, l.to, clamp(e.legT / l.secs, 0, 1), 0), dt);
+    } else {
+      const left = distXZ(this.pos, l.to), v = Math.min(distXZ(l.from, l.to) / l.secs, left / dt);
       this.vel = { x: left > 1e-6 ? ((l.to.x - this.pos.x) / left) * v : 0, y: applyGravity(this.vel.y, dt), z: left > 1e-6 ? ((l.to.z - this.pos.z) / left) * v : 0 };
       const c = ctx.physics.moveAndCollide({ pos: this.pos, vel: this.vel, radius: R, height: H }, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
       this.grounded = c.grounded;
@@ -1575,7 +1587,8 @@ export class HeavyActor implements EnemyActor {
     if (last) this.setDown(ctx, last.to);
     e.legs = [];
     this.vel = { x: 0, y: 0, z: 0 };
-    if (distXZ(this.pos, e.end) > 1e-3) this.yaw = yawToward(this.pos, e.end);
+    if (e.up && ctx.player) this.yaw = yawToward(e.end, ctx.player.pos); // skipped mid-climb: same facing as a watched landing
+    else if (distXZ(this.pos, e.end) > 1e-3) this.yaw = yawToward(this.pos, e.end);
     this.wantYaw = this.yaw;
     if (e.up) this.flourish = HEAVY_ENTRANCE.raise;
   }
@@ -2504,7 +2517,8 @@ export class HeavyActor implements EnemyActor {
     if (l) return { phase: l.phase, k: clamp(l.t / (l.phase === 'windup' ? L.windup : l.phase === 'flight' ? L.flight : L.settle), 0, 1), rising: l.t === 0 || this.vel.y > 0 };
     if (!e?.leap) return null;
     const t = this.entrance!.legT;
-    return t <= L.windup ? { phase: 'windup', k: t / L.windup, rising: false } : { phase: 'flight', k: clamp((t - L.windup) / L.flight, 0, 1), rising: this.vel.y > 0 };
+    // Crouched at the mark while the camera is still at the door; take off on the first moving tick.
+    return t <= 1e-9 ? { phase: 'windup', k: 1, rising: false } : { phase: 'flight', k: clamp(t / e.secs, 0, 1), rising: this.vel.y > 0 };
   }
 
   // ---------------------------------------------------------------- escort

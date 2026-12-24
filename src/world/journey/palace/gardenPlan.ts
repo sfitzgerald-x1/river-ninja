@@ -196,10 +196,10 @@ export const GARDEN_PLAN = {
       { from: [88.57, 851.06], to: [89.77, 848.98], reds: [[91.38, 849.56], [88.45, 847.87]] },
     ] as readonly { from: P2; to: P2; reds: readonly P2[] }[],
     /** THE CAMERA IN SUMMER's ENTRANCE (the user: "show the doors open and them climbing the tower in the cutscene"), as built, `until` in s: first the guardian's door, then without a cut the knight's climb from the foot to
-     *  the top. The last `back` s bring it behind the player again, looking at the tower: he knows where to go */
+     *  the top. WHAT IT LOOKS AT LIES IN FRONT OF THE WALLS, where he is, never in the stone: the game draws a camera toward that point past everything between, and would put it into the tower. The last `back` s bring it behind the player again, looking at the tower: he knows where to go */
     climb: { seconds: 3, back: 0.5, shots: [
-      { until: 0.8, camPos: [[62, 70.2, 846], [63.5, 70.2, 848]], lookAt: [[54, 70, 834], [55.5, 69.8, 838]] },
-      { until: 2.5, camPos: [[73.5, 70.6, 854.5], [74.5, 73.5, 856], [76, 77.5, 857]], lookAt: [[82.5, 70.5, 848.9], [85.5, 74, 850.4], [89.5, 79.5, 849.2]] },
+      { until: 0.8, camPos: [[52.9, 70.9, 845.6], [53.3, 70.6, 843.4]], lookAt: [[54, 70.2, 834], [54, 70.2, 834]] },
+      { until: 2.5, camPos: [[73.5, 70.6, 854.5], [74.5, 73.5, 856], [76, 77.5, 857]], lookAt: [[81, 69.6, 850], [84.3, 73.6, 851.6], [88.8, 79.8, 850.2]] },
     ] as readonly { until: number; camPos: readonly (readonly [number, number, number])[]; lookAt: readonly (readonly [number, number, number])[] }[] },
   },
   /** THE BORDER BETWEEN SPRING AND SUMMER: the river's second arm, from a mossy `cascade` at the east wall to a `pool` near the seal, shallow like the `stream`, which flows into it. A small arched `bridge` along z, `crown`

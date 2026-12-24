@@ -7,7 +7,7 @@ import { box3, distXZ, type Box3, type Vec3 } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { squadFor } from '../enemies';
 import { Battles } from '../enemies/battle';
-import { standsBy } from '../shared/battle';
+import { setCompanyWaits, standsBy } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { yawToward } from '../shared/targeting';
 import { HEAVY } from '../shared/tuning';
@@ -466,6 +466,99 @@ describe('9. his entrance up the platforms', () => {
     expect(Math.abs(h.pos.y - TO.y), why).toBeLessThan(0.05);
     standsFree(w, h, why);
   };
+  it('summer: three flights and two runs in 1.7 s, then guard up at the last landing, identical after skip or retry', () => {
+    // As on the summer tower, the two landings are about 3.1 and 2.4 m from the next take-off.
+    const marks = LEAPS.map(({ low, high }, i) => {
+      const x = [-3, 0, -2.3][i];
+      return { low: { ...low, x }, high: { ...high, x } };
+    });
+    const from = marks[0].low, top = marks[2].high;
+    const watch = (mode: 'watch' | 'skip' | 'retry') => {
+      const { w, h, run } = scene(FROM, AWAY, { leaps: marks }, false);
+      setCompanyWaits(w.sim.physics, ID, true);
+      if (mode === 'retry') {
+        h.enter(w.ctx(), from, top);
+        run(0.85);
+        h.restart(w.ctx());
+        run(2 * FIXED_DT); // first ordinary step places him back at his post
+        expect(distXZ(h.pos, FROM)).toBeLessThan(0.05);
+        standsFree(w, h);
+      }
+      expect(h.enter(w.ctx(), from, top)).toBeCloseTo(2.1);
+      for (let i = 1; i <= 126; i++) {
+        const old = { ...h.pos };
+        run(FIXED_DT);
+        expect(turnOf(w)).not.toBe(ID);
+        expect(distXZ(h.pos, w.player.pos)).toBeGreaterThan(6);
+        expect(distXZ(old, h.pos), `no snap at ${i}`).toBeLessThan(0.17);
+        if (mode === 'skip' && i === 51) {
+          h.skipEnter(w.ctx());
+          break;
+        }
+        if ([1, 43, 85].includes(i)) expect(h.view().anim).toBe('jump');
+        if ([18, 60, 102].includes(i)) {
+          standsFree(w, h);
+          expect(distXZ(h.pos, marks[(i - 18) / 42].high)).toBeLessThan(0.01);
+        }
+        if (i === 102) {
+          expect(h.view().anim).toBe('alerted');
+          expect(h.view().yaw).toBeCloseTo(yawToward(top, AWAY));
+        }
+      }
+      expect(h.untargetableNow()).toBe(false);
+      run(0.5);
+      expect(tells(w)).toEqual([]);
+      expect(w.events('hit')).toEqual([]);
+      expect(distXZ(h.pos, top)).toBeLessThan(0.01);
+      standsFree(w, h);
+      const { pos, yaw, anim, guard, hp } = h.view();
+      return { pos, yaw, anim, guard, hp };
+    };
+    const done = watch('watch');
+    expect(watch('skip')).toEqual(done);
+    expect(watch('retry')).toEqual(done);
+  });
+  it('a 10 m terrace takes longer than summer’s short run, never faster than 8 m/s', () => {
+    const a = { low: at(-5, 0, -11.5), high: at(-5, 3.5, -8.75) };
+    const b = { low: at(5, 3.5, -8.75), high: at(5, 7, -5.25) };
+    const { w, h, run } = scene(FROM, AWAY, { leaps: [a, b] }, false);
+    expect(h.enter(w.ctx(), a.low, b.high)).toBeCloseTo(0.3 + 10 / 8 + 0.3 + 0.4);
+    run(0.3);
+    let last = a.high;
+    run(10 / 8, () => {
+      expect(distXZ(last, h.pos)).toBeLessThanOrEqual(8 * FIXED_DT + 1e-6);
+      last = { ...h.pos };
+    });
+    expect(distXZ(h.pos, b.low)).toBeLessThan(0.01);
+  });
+  it.each(['near', 'below'])('after control returns: 1.5 s grace even in reach; a full crouch on every fighting leap (player %s)', (where) => {
+    const f = scene(FROM, at(2.5, 0, -11.5)), { w, h } = f;
+    const b = new Battles(w.ctx().level);
+    b.step(w.ctx());
+    b.holdEntrance(w.ctx(), G);
+    f.run(h.enter(w.ctx(), LEAPS[0].low, LEAPS[2].high));
+    b.releaseEntrance(w.ctx(), G);
+    if (where === 'near') {
+      // Start in range immediately AFTER release, bypassing the runner's initial clear space.
+      f.spot = up({ ...LEAPS[2].high, x: 1.8 });
+      f.pin();
+    }
+    const control = w.sim.time, crouches: number[] = [], flights: number[] = [];
+    let prev: Phase | null = null;
+    f.run(20, () => {
+      b.step(w.ctx());
+      const phase = phaseOf(h);
+      if (phase !== prev && phase === 'windup') crouches.push(w.sim.time);
+      if (phase !== prev && phase === 'flight') flights.push(w.sim.time);
+      prev = phase;
+      return tells(w).length > 0;
+    });
+    expect(flights).toHaveLength(where === 'near' ? 0 : 3);
+    for (const [i, start] of flights.entries()) expect(start - crouches[i]).toBeCloseTo(1, 6);
+    expect(tells(w).length).toBeGreaterThan(0);
+    expect(tells(w)[0].time - control).toBeGreaterThanOrEqual(1.5 - 1e-6);
+    line('9', `${where}: ${flights.length} fighting leaps, first warning ${(tells(w)[0].time - control).toFixed(2)} s after release`);
+  }, 60_000);
   it('he leaps up all three, harmless and unharmed, in the time it says', () => {
     const { w, h, run, hit, secs } = start(), anims = new Set<string>();
     line('9', `${secs.toFixed(2)} s from the ground to the top`);
