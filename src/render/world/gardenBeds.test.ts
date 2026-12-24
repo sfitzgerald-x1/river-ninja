@@ -20,6 +20,7 @@ it('leaves the four walls bare except for light vines and keeps approaches clear
     return {u,v,dx,dz,r:width/2};
   }));
   const {bounds:b,gate,berserkerGate:yard}=p;
+  const maple=p.doors.places.find(d=>d.group===3)!,step=maple.forward!;
   const walls=[0,0,0,0],costs=[],ivy=new Set<number>();
   for(const forms of [tall,low]) {
     const g=forms.geometry(),v=g.attributes.position;
@@ -28,12 +29,14 @@ it('leaves the four walls bare except for light vines and keeps approaches clear
     for(let i=0;i<v.count;i++) {
       const x=v.getX(i),z=v.getZ(i),h=v.getY(i)-y;
       if(!inside(x,z,b)) throw Error(`off map ${x},${z}`);
-      const wall=Math.min(x-b.x0,b.x1-x,z-b.z0,b.z1-z);
+      // A2's ivy lies on the stepped south wall, not on the old perimeter.
+      const south=x>=step.x0&&x<=step.x1?maple.at[1]:b.z0;
+      const wall=Math.min(x-b.x0,b.x1-x,Math.abs(z-south),b.z1-z);
       if(wall>.16&&clearings.some(box=>inside(x,z,box))) throw Error(`in approach at ${x},${z}`);
       if(wall>.16&&wall<2&&h>1.4) throw Error(`wall screen at ${x},${z}`);
       if(h>4) {
         if(x-b.x0<4) walls[0]++;if(b.x1-x<4) walls[1]++;
-        if(z-b.z0<4) walls[2]++;if(b.z1-z<4) walls[3]++;
+        if(Math.abs(z-south)<4) walls[2]++;if(b.z1-z<4) walls[3]++;
       }
       if(inside(x,z,p.open)&&h>.48) throw Error(`tall in fight at ${x},${z}`);
       for(const {at:[u,v],into} of p.descents) {

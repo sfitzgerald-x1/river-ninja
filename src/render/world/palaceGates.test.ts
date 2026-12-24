@@ -127,6 +127,39 @@ it('matches a fresh load when an empty court reopens during the reset step',()=>
   bars.dispose(); reload.dispose();
 });
 
+it('drops the temple grille on frame time without unlocking the other gates or restarting on a repeated cue',()=>{
+  const temple:BarredGate={...grille,look:'portcullis',keepers:true,only:[3080,3081,3084]};
+  const bus=new EventBus<GameEvents>(),bars=new CourtBars([temple,door],new Texture(),bus,()=>14);
+  const {clock,anchor,part}=bars.mesh.geometry.attributes;
+  const all=(x:number,y:number)=>{
+    let chains=0,locks=0;
+    for(let i=0;i<clock.count;i++) {
+      const court=anchor.getY(i)===temple.bar[0].min.y;
+      if(court&&anchor.getW(i)===4) chains++;
+      if(court&&part.getW(i)===7) locks++;
+      expect(clock.getX(i)).toBeCloseTo(court?x:0);
+      expect(clock.getY(i)).toBeCloseTo(court?y:0);
+    }
+    expect([chains,locks]).toEqual([3,2]);
+  };
+  const close=()=>bus.emit('barredGateShut',{gateId:14,pos,state:'shutting',shutIn:.6});
+  all(0,0);
+  bus.emit('barredGateShut',{gateId:14,pos,state:'open',restored:true});
+  bars.update(14,5); all(0,-1);
+  close(); bars.update(14,.3); close(); all(5,-1.6);
+  bars.update(14,0);
+  expect(bars.mesh.material.uniforms.frameTime.value).toBeCloseTo(5.3);
+  bars.update(14,.3);
+  expect(bars.mesh.material.uniforms.frameTime.value).toBeCloseTo(5.6);
+  expect(bars.mesh.material.uniforms.now.value).toBe(14);
+  // The scene may end without sending a 'shut' event. A later victory
+  // must still be able to lift the gate on the normal simulation clock.
+  bus.emit('barredGate',{gateId:14,pos,liftIn:1}); all(14,1);
+  bus.emit('barredGateShut',{gateId:14,pos,state:'shut'}); all(0,0);
+  close(); bus.emit('worldReset',{shut:[14],refilled:[]}); all(0,0);
+  bars.dispose(); close(); all(0,0);
+});
+
 it('reserves the split gold crest for the doors guarding a heal',()=>{
   const bars=new CourtBars([door,{...door,id:21,heal:court}],new Texture());
   const {anchor,part}=bars.mesh.geometry.attributes;

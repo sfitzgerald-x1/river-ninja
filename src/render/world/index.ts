@@ -880,7 +880,7 @@ export class InkWorldRenderer implements WorldRenderer {
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[], projectiles?: readonly ProjectileView[]) {
     this.tracks?.update(camera.position,time,dt,actors);
-    this.bars?.update(time);
+    this.bars?.update(time,dt);
     // The berserker's entrance freezes sim time, not the shot. A real pause zeroes dt.
     this.gardenCues?.update(dt);
     this.guardian?.update(time,this.gardenCues?.doorProgress ?? 0);

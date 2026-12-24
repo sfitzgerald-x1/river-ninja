@@ -218,7 +218,8 @@ export class CourtBars {
       kit.add(gate,toll);
       if(kit.count>start) spans.set(gate.id,{start,end:kit.count});
     }
-    // (0,0) locked; (start,duration) lifting; (0,-1) restored.
+    // (0,0) locked; (simStart,duration) lifting; (0,-1) standing open;
+    // (frameStart,-1-duration) falling during a shot with frozen sim time.
     const clock=new T.InstancedBufferAttribute(new Float32Array(2*kit.count),2).setUsage(T.DynamicDrawUsage);
     this.mesh=kit.mesh(clock,field);
     if(!events) return;
@@ -229,8 +230,9 @@ export class CourtBars {
       const span=spans.get(id);
       if(!span) return;
       const previous=clock.getY(span.start);
-      if(duration>0 ? previous!==0 : previous===duration) return;
-      const start=duration>0?(eventTime?.()??this.mesh.material.uniforms.now.value):0;
+      if(duration>0 ? previous>=-1 && previous!==0 : Math.fround(duration)===previous) return;
+      const {now,frameTime}=this.mesh.material.uniforms;
+      const start=duration< -1?frameTime.value:duration>0?(eventTime?.()??now.value):0;
       for(let i=span.start;i<span.end;i++) clock.setXY(i,start,duration);
       clock.addUpdateRange(span.start*2,2*(span.end-span.start));
       clock.needsUpdate=true;
@@ -238,12 +240,21 @@ export class CourtBars {
     const offLift=events.on('barredGate',({gateId,liftIn,restored})=>{
       setClock(gateId,!restored&&liftIn>0?liftIn:-1);
     });
+    const offShut=events.on('barredGateShut',({gateId,state,shutIn=0,restored})=>{
+      if(state==='open') setClock(gateId,-1);
+      else if(state==='shutting'&&!restored&&shutIn>0) setClock(gateId,-1-shutIn);
+      else setClock(gateId,0);
+    });
     const offReset=events.on('worldReset',({shut})=>{
       for(const id of shut) setClock(id,0);
     });
-    this.unbind=()=>{ offLift(); offReset(); };
+    this.unbind=()=>{ offLift(); offShut(); offReset(); };
   }
-  update(time:number) { this.mesh.material.uniforms.now.value=time; }
+  update(time:number,dt=0) {
+    const {now,frameTime}=this.mesh.material.uniforms;
+    now.value=time;
+    frameTime.value+=dt;
+  }
   // InkWorldRenderer releases the shared batch along with the other opaque meshes.
   dispose() { this.unbind?.(); }
 }
@@ -253,10 +264,10 @@ export class CourtBars {
 function barMaterial(field:T.Texture) {
   return new T.ShaderMaterial({
     name:'Court bars',side:T.DoubleSide, fog:true,
-    uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),now:{value:0},field:{value:field}},
+    uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),now:{value:0},frameTime:{value:0},field:{value:field}},
     vertexShader:`
       #include <fog_pars_vertex>
-      uniform float now;
+      uniform float now,frameTime;
       attribute vec4 part, frame, anchor, fit;
       attribute vec3 wash;
       attribute vec2 clock;
@@ -265,7 +276,11 @@ function barMaterial(field:T.Texture) {
       varying float margin;
       varying vec2 grain;
       void main() {
-        float t=clock.y<0.?1.:(clock.y>0.?smoothstep(0.,clock.y,now-clock.x):0.);
+        // A fall can finish without a second event. At the sill it must
+        // already look locked, never like a cleared court's green seal.
+        bool falling=clock.y< -1.;
+        float t=falling?1.-smoothstep(0.,-1.-clock.y,frameTime-clock.x):
+          clock.y<0.?1.:(clock.y>0.?smoothstep(0.,clock.y,now-clock.x):0.);
         float w=frame.x,h=frame.y,d=frame.z;
         vec2 axis=abs(frame.w)>1.5?vec2(0.,sign(frame.w)):vec2(sign(frame.w),0.);
         vec3 p=position*fit.xyz;
@@ -316,7 +331,7 @@ function barMaterial(field:T.Texture) {
           // Leave the cleared seal by the header, not on the moving leaf.
           mark=vec4(p.x,p.y-part.y,sign(p.z),fit.x);
           mark.xy*=2./mark.w;
-          if(clock.y!=0.) mark.w=-mark.w;
+          if(clock.y!=0. && !falling) mark.w=-mark.w;
           float rise=min(1.,t*1.7);
           p.x*=1.-.32*rise;
           p.y=mix(p.y,h-.44+(mark.y-1.)*abs(mark.w)*.34,rise);
@@ -324,9 +339,10 @@ function barMaterial(field:T.Texture) {
           // clears its leading edge, then drift back to the header.
           if(fit.z==2. && p.z>0.) p.z+=h*.74*sin(t*3.14159265);
           // Opaque ink dissolves into the paper over half a second.
-          if(clock.y<0.) margin=0.;
+          if(clock.y<0. && !falling) margin=0.;
           else if(clock.y>0.) margin=1.-smoothstep(0.,.5,now-clock.x-clock.y);
         }
+        if(falling && t>0. && (anchor.w==4. || part.w==7.)) margin=0.;
         vec3 world=anchor.xyz+vec3(dot(p.xz,axis.yx),p.y,dot(p.xz,axis*vec2(-1.,1.)));
         vec4 mvPosition=modelViewMatrix*vec4(world,1.);
         gl_Position=projectionMatrix*mvPosition;
