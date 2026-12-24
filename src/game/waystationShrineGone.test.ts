@@ -143,8 +143,9 @@ describe('the Waystation shrine is gone', () => {
       // STEP 1, THE LOAD
       const g = page(built, seed, serializeSave(save));
       expect(g.saved, 'nothing of the save is lost or changed').toMatchObject(save);
-      expect(reachedToday(g.L, [1, 3, 8, 10, EXIT, GONE])).toEqual([1, 3, 8, 10, EXIT, GONE]);
-      expect(reachedToday(g.L, [1, 3, 8, 10, GONE]), 'a save from before the exits').toEqual([1, 3, 8, 10, GONE, EXIT]);
+      // (old Hamlet shrine 8 now retires to 91, The Bandit King's fall, so reachedToday appends 91 right after 8)
+      expect(reachedToday(g.L, [1, 3, 8, 10, EXIT, GONE])).toEqual([1, 3, 8, 91, 10, EXIT, GONE]);
+      expect(reachedToday(g.L, [1, 3, 8, 10, GONE]), 'a save from before the exits').toEqual([1, 3, 8, 91, 10, GONE, EXIT]);
       expect(g.tracker.last).toBe(EXIT);
       expect(g.tracker.reached()).toEqual(expect.arrayContaining([1, 3, 8, 10, EXIT, GONE]));
       expect([g.start.source, g.start.pt.shrineId, g.start.pt.name]).toEqual(['point', EXIT, exit.name]); // (never the pose stored at 13)

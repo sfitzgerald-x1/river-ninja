@@ -41,10 +41,12 @@ import { GATES_FORK_ON } from './journey/gatesFork';
 import { KNIGHT_POSTS_ON, WAYSTATION_SHRINE_GONE } from './journey/leg3';
 import { LESSON_GONE } from './journey/lesson';
 import { PALACE_STAGES } from './journey/palace/palace';
+import { WATCH_V2_ON } from './journey/watchV2On';
 import { WAYSTATION_VILLAGE_ON } from './journey/waystationVillageOn';
 import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
 import { WOOD_BRIDGE_ON } from './journey/woodBridge';
+import { WINTER_FIND_ON } from './journey/winterFind';
 import { DEN_ON } from './journey/den';
 import { EMPRESS_DEN_ON } from './empressDen';
 import { POND_CROSSING_ON, POND_SOUTH_ON } from './journey/pondCrossing';
@@ -57,9 +59,14 @@ import { MAUSOLEUM_ON } from './journey/mausoleum';
 import { KING_ROCK_ON } from './kingRock';
 import { PALACE_GROUND_ON } from './relief';
 import { RING_GROUND_ON } from './ringGround';
+import { SUMMER_KEEPERS, SUMMER_WOOD_ON } from './journey/summerFights';
+import { SUMMER_SIDE_ON } from './journey/summerSide';
+import { SUMMER_TOWN_ON } from './journey/summerTown';
+import { SUMMER_WOOD } from './journey/summerWood';
 import { SAKURA_BANK_ON } from './sakuraBank';
 import { SAKURA_GROUND_ON } from './sakuraGround';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
+import { WATCH_CRAGS_ON } from './watchCrags';
 
 const T = { timeout: 3_600_000 };
 // (all nine recorded again, 2026-12-23, their first halves only: the two rails of the first bridge, `beam` in group 1320, reach down to the deck's underside, y 2.70 and not
@@ -112,8 +119,11 @@ const LATER: Record<string, { on: boolean }> = {
   SAKURA_BANK_ON,
   SAKURA_GROUND_ON,
   SAKURA_MAZE_ON,
+  WATCH_CRAGS_ON,
+  WATCH_V2_ON,
   WAYSTATION_SHRINE_GONE,
   WAYSTATION_VILLAGE_ON,
+  WINTER_FIND_ON,
   WOOD_BRIDGE_ON,
 };
 /** each with what it is as played: one that is off by default stays off in the played level */
@@ -153,7 +163,7 @@ const both = async (l: Level) => `${await digest(l)} ${await rest(l)}`;
 
 const stages = PALACE_STAGES as Record<string, boolean>;
 /** the valley's switches, each with what it is as played: off with what came later */
-const VALLEY = [FOREST_GROUND_ON, NEW_VALLEY, NORTH_LIFT, FOREST_HUNT_ON, YARD_GROVE_ON, GRAVEYARD].map((q: { on: boolean }) => ({ q, played: q.on }));
+const VALLEY = [FOREST_GROUND_ON, NEW_VALLEY, NORTH_LIFT, FOREST_HUNT_ON, YARD_GROVE_ON, GRAVEYARD, SUMMER_TOWN_ON, SUMMER_SIDE_ON, SUMMER_WOOD_ON, SUMMER_KEEPERS, SUMMER_WOOD.quiet].map((q: { on: boolean }) => ({ q, played: q.on }));
 function set(stretch: boolean, palace: boolean, later = true): void {
   for (const { q, played } of VALLEY) q.on = later && played;
   for (const { q, played } of LATER_PLAYED) q.on = later && played;

@@ -2,10 +2,13 @@ import * as T from 'three';
 import { Rng } from '../../core/math';
 import { pigment } from '../ink/brush';
 
+// The autumn wash of the Watch banks stops at the first fir stand.
+export const onAutumnBank = ({x,z}:{x:number;z:number}) => x>=76 && x<=124 && z>=418 && z<505;
+
 /** A single loaded fan-brush dab. Its dense centre hides the underlying branch;
  * pinholes, droplets and split ends stay registered to that branch, never the eye.
  * The left gutter is a white bypass for solid timber and individual blades. */
-export function fanBrush(blossom = false) {
+export function fanBrush(blossom = false, autumn = false) {
   const r = new Rng(721), wash = pigment(104), bytes = new Uint8Array(512 * 512 * 4);
   const bristles = Float32Array.from({ length: 1080 }, () => r.range(-.09, .09));
   if (!blossom) for (let j = 0; j < 512; j++) for (let i = 0; i < 512; i++) {
@@ -22,6 +25,29 @@ export function fanBrush(blossom = false) {
     bytes[k + 3] = 255 * opacity;
     if (i < 64) bytes.fill(255, k, k + 4);
     else bytes[k + 3] *= 1 - T.MathUtils.smoothstep(Math.max(Math.abs(x), Math.abs(y)), .85, .99);
+  }
+  if (autumn) {
+    // One full fan used to read as a giant leaf. Print a rosette of
+    // third-scale dabs instead, on the same folded fan and shadow caster.
+    const source=bytes.slice();
+    bytes.fill(0);
+    for(let y=0;y<512;y++) bytes.fill(255,y*2048,y*2048+256);
+    for(let n=0;n<15;n++) {
+      const a=n*2.4, reach=.66*Math.sqrt(n/14), shade=r.range(.54,1);
+      const u=Math.cos(a),v=Math.sin(a);
+      const cx=Math.round(304+208*reach*Math.cos(a)),cy=Math.round(256+256*reach*Math.sin(a));
+      for(let y=-84;y<=84;y++) for(let x=-68;x<=68;x++) {
+        const i=4*((256+3*y)*512+304+3*x), j=4*((cy+y)*512+cx+x);
+        const alpha=source[i+3];
+        if(!alpha) continue;
+        // Keep a dark dry edge and a turned midrib where leaves overlap;
+        // otherwise the silhouettes fuse into a single oversized leaf.
+        const rib=x*v-y*u, value=source[i]*shade*(Math.abs(rib)<2 ? .24 : rib<0 ? .61 : 1);
+        const ink=value*T.MathUtils.smoothstep(alpha,50,232);
+        bytes[j]=ink; bytes[j+1]=ink*shade; bytes[j+2]=ink*.74;
+        bytes[j+3]=Math.max(bytes[j+3],alpha);
+      }
+    }
   }
   if (blossom) {
     // Cloud of overlapping wet dabs, with isolated droplets at the outer edge.
