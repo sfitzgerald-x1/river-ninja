@@ -120,8 +120,8 @@ export function templeCourtHeight(x: number, z: number, was: number): number | n
     if (ub < 1) y = Math.min(y, ub <= 0.55 ? Stm.basin.bed : Stm.basin.bed + (Q.y - Stm.basin.bed) * smooth(0.55, 1, ub));
     return y;
   }
-  // Level garden floor over x -58..112, z 832..898 (south of hallCorner.z = 853 ends at x = -28 for the audience hall)
-  const minX = z < HC.z ? HC.x : Q.x0;
+  // Level garden floor over x -58..112, z 832..898 (south of hallCorner.z snapped down to 2 m grid = z 852 ends at x = -28, so z = 853 is flat at 68 under the wall)
+  const minX = z < Math.floor(HC.z / 2) * 2 ? HC.x : Q.x0;
   if (x >= minX && x <= Q.x1 && z >= Q.z0 && z <= Q.z1) return Q.y;
   // Lower the leftover 89-91 m rock stump behind the inner wall (x 42..62, z 898..914) below the 79 m inner wall
   if (inside(St)) return was > St.cap ? St.cap : null;
