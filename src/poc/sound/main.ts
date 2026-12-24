@@ -1,6 +1,6 @@
 // THE SOUNDS, SEEN: a small stage on the real journey. Each button plays a real scene, and the sound engine hears the simulation's
 // events as it does in the game. This page never plays a sound itself and has no timer for one.
-//   ?scene=<1 … 13>&at=<seconds>   starts a scene without a click and holds the picture there (<html data-held> is then set)
+//   ?scene=<1 … 26>&at=<seconds>   starts a scene without a click and holds the picture there (<html data-held> is then set)
 import { SOUNDS, createAudio, type GameAudio, type SoundName } from '../../audio';
 import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../../core/camera';
 import type { CharacterView, GroundSampler, Solid } from '../../core/contract';
@@ -20,11 +20,13 @@ import { SCENES, SceneStage, emptyLevel } from './scenes';
 declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
 const PREBUILT: Record<string, string> = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
 
-/** s a scene waits for the sound; s between two scenes of "Play all"; ms the models may take */
-const SOUND_WAIT = 5, BETWEEN = 0.8, LOAD_CAP = 15_000;
+/** s a scene waits for the sound; s between two scenes of "Play all", and after one whose sound lasts; ms the models may take */
+const SOUND_WAIT = 5, BETWEEN = 0.8, LASTS = 2, LOAD_CAP = 15_000;
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const say = (text: string): void => void ($('state').textContent = text);
-const NAMES = (Object.keys(SOUNDS) as SoundName[]).filter((n) => SOUNDS[n].versions === 2);
+/** a choice to make: there are two versions, and they can be heard */
+const chosen = (n: SoundName): boolean => SOUNDS[n].made && SOUNDS[n].versions === 2;
+const NAMES = (Object.keys(SOUNDS) as SoundName[]).filter(chosen);
 
 let audio: GameAudio | null = null;
 let ready = false; // the stage is built
@@ -39,6 +41,17 @@ let holdAt: number | null = null;
 
 // ------------------------------------------------------------------------------------------------ the list (there before the level is)
 const missing = new Set<number>();
+/** a line under a scene's button, with the sound's readable name */
+const rowOf = (li: HTMLElement, name: SoundName): HTMLElement => {
+  const row = document.createElement('div');
+  row.className = 'versions';
+  const label = document.createElement('span');
+  label.textContent = SOUNDS[name].says;
+  row.append(label);
+  li.append(row);
+  return row;
+};
+const rows = SCENES.map(() => new Map<SoundName, HTMLElement>());
 const sceneButtons = SCENES.map((scene, n) => {
   const li = document.createElement('li');
   const b = document.createElement('button');
@@ -48,12 +61,9 @@ const sceneButtons = SCENES.map((scene, n) => {
   b.addEventListener('click', () => pick(n));
   li.append(b);
   for (const name of scene.sounds) {
-    if (SOUNDS[name].versions !== 2) continue;
-    const row = document.createElement('div');
-    row.className = 'versions';
-    const label = document.createElement('span');
-    label.textContent = SOUNDS[name].says;
-    row.append(label);
+    if (!chosen(name)) continue;
+    const row = rowOf(li, name);
+    rows[n].set(name, row);
     for (const v of ['a', 'b'] as const) {
       const c = document.createElement('button');
       c.type = 'button';
@@ -68,13 +78,39 @@ const sceneButtons = SCENES.map((scene, n) => {
       });
       row.append(c);
     }
-    li.append(row);
   }
-  $('scenes').append(li);
+  const later = scene.sounds.some((name) => !SOUNDS[name].made);
+  if (later) $('later').hidden = false;
+  $(later ? 'next' : 'scenes').append(li);
   return b;
 });
 const versionButtons = [...document.querySelectorAll<HTMLButtonElement>('.versions button')];
 const choices = (): string => (audio ? NAMES.map((n) => `${n} ${audio!.settings.pick(n).toUpperCase()}`).join(', ') : '');
+
+/** Beside each sound that lasts: how strong it is now. Which ones last only the engine knows. */
+const meters: { name: string; fill: HTMLElement; shown: number }[] = [];
+function addMeters(lasting: Readonly<Record<string, number>>): void {
+  SCENES.forEach((scene, n) => {
+    for (const name of scene.sounds) {
+      if (!(name in lasting)) continue;
+      const row = rows[n].get(name) ?? rowOf(sceneButtons[n].parentElement!, name);
+      const meter = document.createElement('div'), fill = document.createElement('i');
+      meter.className = 'meter';
+      meter.setAttribute('aria-hidden', 'true');
+      meter.append(fill);
+      row.firstElementChild!.after(meter);
+      meters.push({ name, fill, shown: 0 });
+    }
+  });
+}
+function showLasting(lasting: Readonly<Record<string, number>>): void {
+  for (const m of meters) {
+    const v = Math.round(Math.min(1, Math.max(0, lasting[m.name])) * 100) / 100;
+    if (v === m.shown) continue;
+    m.shown = v;
+    m.fill.style.transform = `scaleX(${v})`;
+  }
+}
 
 function showSettings(): void {
   if (!audio) return;
@@ -147,6 +183,7 @@ async function build(): Promise<void> {
   audio = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, all: true });
   audio.settings.onChange(showSettings);
   showSettings();
+  addMeters(audio.lasting);
   for (const b of versionButtons) b.disabled = false;
   for (const id of ['mute', 'volume', 'copy']) $<HTMLButtonElement>(id).disabled = false;
 
@@ -171,6 +208,9 @@ async function build(): Promise<void> {
   windStartsAt(0);
   const world = components.createWorldRenderer();
   world.init(level, stage.scene, stage.renderer, sim.events, clock);
+  // (the leaves of a fort's gate, as in the game: main.ts; the barred gates' bars hear their events themselves)
+  sim.events.on('gate', ({ fortId, closed, seal, closeIn }) =>
+    seal ? world.setSealOpen?.(fortId) : closeIn !== undefined ? world.setGateClosing?.(fortId, closeIn, sim.time) : world.setGateClosed?.(fortId, closed));
   const chars = components.createCharacterRenderer();
   chars.init(stage.scene);
   chars.attach?.(sim.events, clock);
@@ -219,15 +259,16 @@ async function build(): Promise<void> {
       cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: turn ? { yaw: heading, weight: 3.2 * Math.min(1, speed / 8) } : null, passes, headroom });
     }
     stage.applyCamera(cam);
-    const flying = sim.projectiles.map((p) => p.view());
+    const flying = sim.projectiles.map((p) => p.view()), fires = fire.views();
     chars.sync(views, dt, t);
     chars.syncProjectiles(flying, dt, t);
-    vfx?.update(dt, views, t, flying, fire.views());
+    vfx?.update(dt, views, t, flying, fires);
     world.update(stage.camera, t, dt, views, flying);
     if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
     else stage.renderer.render(stage.scene, stage.camera);
     vfx?.drawScreen(stage.beginOverlay(), stage.width, stage.height, t, stage.project);
-    audio!.frame(stage.camera.matrixWorld.elements, held);
+    audio!.frame(stage.camera.matrixWorld.elements, held, pv, fires);
+    showLasting(audio!.lasting);
   };
 
   await stageLine('Grinding the ink…');
@@ -264,7 +305,7 @@ async function build(): Promise<void> {
     const last = audio!.heard.length ? audio!.heard[audio!.heard.length - 1].at : NaN;
     if (Object.is(last, newest)) return;
     newest = last;
-    const text = audio!.heard.filter((h) => h.at > heardBefore).map((h) => (SOUNDS[h.name].versions === 2 ? `${h.name} ${h.version.toUpperCase()}` : h.name)).slice(-6).join(' · ');
+    const text = audio!.heard.filter((h) => h.at > heardBefore).map((h) => (h.silent ? `(${h.name})` : SOUNDS[h.name].versions === 2 ? `${h.name} ${h.version.toUpperCase()}` : h.name)).slice(-6).join(' · ');
     $('heard').textContent = text;
   };
   new Loop({
@@ -282,7 +323,7 @@ async function build(): Promise<void> {
       if (holdAt !== null && show.seconds >= holdAt) document.documentElement.dataset.held = String(holdAt);
       if (!all || !show.done) return;
       rest += frameDt;
-      if (rest < BETWEEN) return;
+      if (rest < (SCENES[current].lasts ? LASTS : BETWEEN)) return;
       const next = SCENES.findIndex((_, n) => n > current && !missing.has(n));
       if (next < 0) all = false;
       else start(next);
