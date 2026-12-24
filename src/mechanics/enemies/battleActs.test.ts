@@ -1653,7 +1653,8 @@ describe('the wave of petals', () => {
   });
   it('a real archer\'s arrow is in the air: her turn is still open, and no wave begins until it has ended', () => {
     // GUARDS turn.ts mayWave(): `!this.far?.lane.holder`; archer.ts settleTurn()
-    const BOW = TOWER[0], f = real([who(BOW, 0, 34, 'archer')], [], [], [BOW]);
+    const BOW = TOWER[0], f = real([who(BOW, 0, 34, 'archer')], [{}], [], [BOW]);
+    f.of(BOW).notice?.(f.w.ctx(), f.he, 'group');
     let flew = 0;
     expect(f.run(30, () => {
       const may = f.turn().mayWave(K4, f.w.sim.time);
