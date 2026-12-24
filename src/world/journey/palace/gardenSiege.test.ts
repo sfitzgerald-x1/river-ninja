@@ -79,7 +79,13 @@ describe("summer's siege", () => {
       expect(on, `foothold ${i + 1}`).toBeCloseTo(top, 3);
       expect(top - below).toBeLessThanOrEqual(1.3 + 1e-6);
       expect(P.tower.platforms[i].top - top).toBeLessThanOrEqual(2.2 + 1e-6);
-      expect(Math.min(r.x1 - r.x0, r.z1 - r.z0)).toBeGreaterThanOrEqual(1.2 - 1e-6);
+      expect(Math.max(r.x1 - r.x0, r.z1 - r.z0), 'wide along the rim').toBeGreaterThanOrEqual(2.5 - 1e-6);
+      // (deep before the drum's face, wherever along it he comes on: the drum is round, the stone is not)
+      const { at: [cx, cz], r: R } = P.tower.platforms[i], alongZ = r.z1 - r.z0 > r.x1 - r.x0;
+      for (let k = 0; k <= 1; k += 0.25) { const face = alongZ ? cx - Math.sqrt(R * R - (r.z0 + (r.z1 - r.z0) * k - cz) ** 2) - r.x0 : r.z1 - (cz + Math.sqrt(R * R - (r.x0 + (r.x1 - r.x0) * k - cx) ** 2)); expect(face, `foothold ${i + 1}, at ${k} of its width`).toBeGreaterThanOrEqual(0.9); }
+      const near = (p: Vec3) => Math.hypot(Math.max(r.x0 - p.x, 0, p.x - r.x1), Math.max(r.z0 - p.z, 0, p.z - r.z1));
+      for (const a of S.arrivals[2].filter((q) => q.class === 'archer')) if (Math.abs(a.to.y - up - below) < 0.3) expect(near(a.to), `archer ${a.id}`).toBeGreaterThan(0.5);
+      for (const l of C.leaps) for (const p of [l.low, l.high]) if (Math.abs(p.y - up - below) < 0.3) expect(near(p), 'the knight’s marks').toBeGreaterThan(1.2);
     });
   });
   it('the two shots of the entrance: nothing stands between the camera and what it looks at, nor right before the lens; the first sees the door, the second the knight at both ends of his climb', () => {
