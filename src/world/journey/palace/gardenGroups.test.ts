@@ -208,6 +208,15 @@ describe('the four groups of the garden', () => {
     for (const g of GROUPS) for (const d of S.descents[g]) { expect(on(S.grounds[g], d.foot), d.name).toBe(true); expect(inside(d.foot, 0.35, 1.75), d.name).toEqual([]); }
   });
 
+  it('every leader carries his colour and his health, the second ronin too, who is only brought in', () => {
+    const e = (id: number) => L.spawns.enemies.find((q) => q.id === id), ash = S.entrances[4].find((c) => c.id === 3115)!;
+    expect([3081, 3110, 3080].map((id) => [e(id)?.gardenLeader, e(id)?.hpMul])).toEqual([['spring', 2], ['summer', 1.5], ['winter', 1.5]]);
+    expect(e(3084)?.hpMul).toBe(1.5);
+    expect([ash.gardenLeader, ash.hpMul]).toEqual(['winterAsh', 1.5]);
+    // (and nobody else)
+    expect(L.spawns.enemies.filter((q) => q.gardenLeader).map((q) => q.id).sort()).toEqual([3080, 3081, 3110]);
+  });
+
   it('spring’s act, in the user’s order: the walk first, then the Butcher, then the lieutenant; red ninjas with each; never more than 16 alive, and a replacement for each of the walk who falls', () => {
     const A = B.acts![0], cls = (id: number) => S.classOf(id), called = A.later![0].when;
     expect([A.keeper, A.mains, A.maxAlive, A.swell]).toEqual([undefined, [3081, 3098], 16, undefined]);

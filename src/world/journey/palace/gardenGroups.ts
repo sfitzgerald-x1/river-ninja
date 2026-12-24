@@ -47,7 +47,7 @@ const CLASS: ReadonlyMap<number, Class> = new Map<number, Class>([
 export const classOfGroups = (id: number): Class | undefined => CLASS.get(id);
 
 /** One who comes in, his feet: he stands at `from` first and goes to `to`, over the points `by` (round a wall's corner). `leap`: he jumps down instead. `after`: s after his door has opened. */
-export interface GardenCome { id: number; class: Class; from: Vec3; by?: Vec3[]; to: Vec3; yaw: number; after: number; leap?: true; /** one of the crowd: 20 health, a quarter of a kill for his abilities (`EnemySpawn.fodder`) */ fodder?: true }
+export interface GardenCome { id: number; class: Class; /** a leader who is only brought in: his colour and his health, for the spawn the game makes of him */ gardenLeader?: EnemySpawn['gardenLeader']; hpMul?: number; from: Vec3; by?: Vec3[]; to: Vec3; yaw: number; after: number; leap?: true; /** one of the crowd: 20 health, a quarter of a kill for his abilities (`EnemySpawn.fodder`) */ fodder?: true }
 /** A season's door: `tag` its two shut leaves, `leaves` their boxes; `opens`: s from the start until its way is free, for so long they stay solid, and `after` counts from then; `inside` and `out`: the middle of the ground behind it and before it, `yaw` the way out */
 export interface GardenDoor { tag: string; leaves: Box3[]; /** what of them stays solid while it stands open, where it is then drawn: winter's stone, rolled aside, course for course like `leaves`; nothing of the others, which go into the walls */ open: Box3[]; opens: number; inside: Vec3; out: Vec3; yaw: number; /** spring's: what closes the berserker's niche once he is out, movable like the leaves (`DOOR_PARTS.shutter`), and `room`, the niche behind it: it stays open while the player is in either */ shutter?: { tag: string; leaves: Box3[]; room: Box3 } }
 /** THE PAGODA's DOOR (the captain, 24 Dec: shut in spring, summer and winter, lit and open in autumn): `leaves` the boxes of its two shut leaves, the only solids with `tag`; solid while they are drawn shut. `places`: all of the
@@ -173,7 +173,7 @@ export function groupStage(level: Level): GardenGroups | null {
       // (THE CLIMB, the user: "show the doors open and them climbing the tower in the cutscene". The camera is on his door first; as it turns to the tower he is at its foot. Until spring is won he waits in the room behind the door)
       2: [come(3110, siege.leaps[0].low, siege.stand, Math.atan2(31 - siege.stand.x, 866 - siege.stand.z))],
       3: [come(3084, at([HER[0], HER[2]], HER[1]), at(DUEL), EAST)],
-      4: [come(3080, by(4, -1, -2), by(4, -1, 3), EAST), come(3115, by(4, 1.4, -3), by(4, 2.2, 1.6), EAST, 1.2, { by: [by(4, 1.4, CLEAR)] })],
+      4: [come(3080, by(4, -1, -2), by(4, -1, 3), EAST), come(3115, by(4, 1.4, -3), by(4, 2.2, 1.6), EAST, 1.2, { gardenLeader: 'winterAsh', hpMul: 1.5, by: [by(4, 1.4, CLEAR)] })],
     },
     arrivals: {
       1: [
@@ -204,7 +204,7 @@ export function groupStage(level: Level): GardenGroups | null {
   };
 }
 
-/** THE LEADERS' COLOURS, the user's own choice: black cherry, forest pine, white (the second ronin's comes with winter) */
+/** THE LEADERS' COLOURS, the user's own choice: black cherry, forest pine, white (the second ronin comes in with winter: his stand in `entrances`) */
 const LEADER: Partial<Record<number, NonNullable<EnemySpawn['gardenLeader']>>> = { 1: 'spring', 2: 'summer', 4: 'winter' };
 /** On the finished level with the garden built: the four keepers at their places, the battle, and the temple's gate waiting for them. Returns the battle. */
 export function placeGardenGroups(level: Level): Battle {
