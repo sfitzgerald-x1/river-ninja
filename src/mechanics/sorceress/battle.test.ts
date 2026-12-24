@@ -284,7 +284,7 @@ describe('called off, and started over', { timeout: 120_000 }, () => {
     const plain = battling({});
     expect(plain.she.view().sorceressSeason).toBeUndefined();
     const autumn = battling({});
-    const sp = { ...autumn.w.level.enemies.find((e) => e.class === 'sorceress')!, id: 9991, sorceressSeason: 'autumn' as const };
+    const sp = { ...autumn.w.sim.level.enemies.find((e) => e.class === 'sorceress')!, id: 9991, sorceressSeason: 'autumn' as const };
     const she = new SorceressActor(sp);
     autumn.w.sim.add(she);
     expect(she.view().sorceressSeason).toBe('autumn');
