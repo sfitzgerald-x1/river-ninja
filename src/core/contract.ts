@@ -1538,7 +1538,7 @@ export interface PetalWaveView {
 
 /** One landing-spot cue for the Sorcerer's 24-ball sky-rain (published from hang through fall; absent if blocked by a roof/tree). */
 export interface RainMarkView {
-  deckY?: number; // Height of the built floor he fights on; marks lie on floors at this height. Absent = on the ground as ever.
+  deckY?: number; // Height of the floor this pool lands on. Absent = on the ground as ever.
   x: number;
   y: number;
   z: number;
