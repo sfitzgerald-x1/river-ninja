@@ -17,8 +17,8 @@ const ray = (hit: SolidMaterial | 'terrain' | null) => ({
   raycast: () => (hit === null ? null : { t: 0.5, point: v3(), normal: up, solid: hit === 'terrain' ? null : { id: 1, material: hit } }) as Ray,
 });
 
-function ears(o: { level?: Partial<Level>; hit?: SolidMaterial | 'terrain' | null; all?: boolean } = {}) {
-  const l = createListener({ level: { ...makeTestLevel(), ...o.level }, physics: ray(o.hit ?? null), playerId: () => ME, all: o.all });
+function ears(o: { level?: Partial<Level>; hit?: SolidMaterial | 'terrain' | null; snowOn?: (x: number, y: number, z: number) => boolean; all?: boolean } = {}) {
+  const l = createListener({ level: { ...makeTestLevel(), ...o.level }, physics: ray(o.hit ?? null), playerId: () => ME, snowOn: o.snowOn, all: o.all });
   return <K extends Listened>(type: K, e: GameEvents[K]): Cue | null => {
     const c = l.hear(type, e);
     return c && { ...c };
@@ -69,6 +69,15 @@ describe('footsteps', () => {
     expect(hear('footstep', step('wood', v3(6, 10, 1)))?.name).toBe('step-stone');
     expect(hear('footstep', step('wood', v3(6, 10, 3)))?.name).toBe('step-wood');
     expect(hear('footstep', step('wood', v3(6, 14, 0)))?.name).toBe('step-wood');
+  });
+
+  it('a built floor sounds of snow only where the picture has snow on it; the ground keeps its own rule', () => {
+    const hear = ears({ level: paved, snowOn: (x) => x > 5 });
+    for (const s of ['wood', 'stone', 'rock', 'roof'] as const) expect(hear('footstep', step(s, v3(9, 0, 9)))?.name, s).toBe('step-snow');
+    expect(hear('footstep', step('wood', v3(1, 180, 9)))?.name).toBe('step-wood');
+    expect(hear('footstep', step('stone', v3(1, 180, 9)))?.name).toBe('step-stone');
+    expect(hear('footstep', step('bamboo', v3(9, 0, 9)))?.name).toBe('step-wood');
+    expect(hear('footstep', step('terrain', v3(20, 0, 20)))?.name).toBe('step-earth');
   });
 
   it('walking is 5 dB softer, another’s step 4 dB', () => {

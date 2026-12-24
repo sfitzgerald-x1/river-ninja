@@ -3,6 +3,7 @@ import type { FireZoneView, GameEvents, Level } from '../core/contract';
 import type { EventBus } from '../core/events';
 import type { PhysicsWorld } from '../core/physics';
 import { Engine } from './engine';
+import type { SnowOn } from './ground';
 import { Places, type Heard } from './lasting';
 import { LISTENED, createListener, type Listened } from './listen';
 import { createSettings, type SoundSettings } from './settings';
@@ -35,6 +36,8 @@ export function createAudio(o: {
   level: Level;
   physics: PhysicsWorld;
   playerId: () => number;
+  /** the renderer's answer (WorldRenderer.snowOnSurface): steps on built floors sound of the snow one sees there */
+  snowOn?: SnowOn;
   /** also the sounds the game does not use yet (the page) */
   all?: boolean;
 }): GameAudio {

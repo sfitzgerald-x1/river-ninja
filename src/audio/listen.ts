@@ -2,7 +2,7 @@
 import type { BossId, GameEvents, HitKind, Level, NinjaClass } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import type { PhysicsWorld } from '../core/physics';
-import { createFooting, type Footing } from './ground';
+import { createFooting, type Footing, type SnowOn } from './ground';
 import { SOUNDS, dB, type SoundName } from './sounds';
 
 /** One sound to play. The listener reuses a single object: read it before the next event. */
@@ -87,8 +87,8 @@ export interface Listener {
   hear<K extends Listened>(type: K, e: GameEvents[K]): Cue | null;
 }
 
-export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'>; playerId: () => number; all?: boolean }): Listener {
-  const footing = createFooting(o.level);
+export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'>; playerId: () => number; snowOn?: SnowOn; all?: boolean }): Listener {
+  const footing = createFooting(o.level, o.snowOn);
   const out: Cue = { name: 'step-earth', x: 0, y: 0, z: 0, owner: 0, own: false, gain: 1, speed: 1, after: 0 };
   const ids = new Float64Array(RING).fill(NaN);
   const throwers = new Float64Array(RING);

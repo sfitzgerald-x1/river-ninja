@@ -91,8 +91,11 @@ export class StonePaths {
   }
 }
 
-/** The footing at a place, from the surface an event names. */
-export function createFooting(level: Pick<Level, 'paths' | 'backdrop'>): (surface: SurfaceKind, x: number, y: number, z: number) => Footing {
+/** Does snow lie on this built floor, as it is drawn (WorldRenderer.snowOnSurface)? */
+export type SnowOn = (x: number, y: number, z: number) => boolean;
+
+/** The footing at a place, from the surface an event names. Built floors carry snow only where `snowOn` says so. */
+export function createFooting(level: Pick<Level, 'paths' | 'backdrop'>, snowOn: SnowOn = () => false): (surface: SurfaceKind, x: number, y: number, z: number) => Footing {
   const paved = new StonePaths(level.paths);
   const slabs = (level.paths ?? []).filter((p) => DRAWN_AS_STONE.includes(p.id)).map((p) => ({ y: p.points[0].y, on: new StonePaths([p], () => true) }));
   const slab = (x: number, y: number, z: number): boolean => {
@@ -104,7 +107,7 @@ export function createFooting(level: Pick<Level, 'paths' | 'backdrop'>): (surfac
       case 'water':
         return 'water';
       case 'wood':
-        return slab(x, y, z) ? 'stone' : 'wood';
+        return snowOn(x, y, z) ? 'snow' : slab(x, y, z) ? 'stone' : 'wood';
       case 'bamboo':
       case 'vine':
         return 'wood';
@@ -112,7 +115,7 @@ export function createFooting(level: Pick<Level, 'paths' | 'backdrop'>): (surfac
       case 'rock':
       case 'roof':
       case 'plaster':
-        return 'stone';
+        return snowOn(x, y, z) ? 'snow' : 'stone';
       case 'terrain':
       case 'earth':
       case 'grass':
