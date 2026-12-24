@@ -2323,7 +2323,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** The plain steerer (walls, jumps, hazards), with the motor's refusals as extra blocking contacts. */
   private steerTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
     this.steer.observeWalls(this.contacts());
-    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, this.pace(ctx, speed), arrive, ctx.dt, !!this.steer.closed);
+    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, this.pace(ctx, speed), arrive, ctx.dt, !!this.squad?.turn); // (a member's: whoever only lives in a level with a battle walks as ever)
     this.wish = { x: this.steer.wish.x, z: this.steer.wish.z };
     this.jumpWish = this.steer.jump;
     if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;

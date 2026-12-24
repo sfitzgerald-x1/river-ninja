@@ -533,12 +533,16 @@ describe('12. outside a battle', () => {
   const script = (k: number) => scriptedInput([k % 240 < 120 ? 'left' : 'right', ...(k % 600 > 400 ? ['forward' as const] : [])], k % 97 === 40 ? ['dodge'] : []);
   const wide: Partial<Level> = { bounds: box3(-80, -30, -80, 220, 60, 220), terrain: terrainFromFn(-80, -80, 1, 301, 301, () => 0) };
   const own = { groupId: 1 };
+  /** Short walls all over the place, 2.5 m high, a way of 3 m between them. */
+  const WALLS: Solid[] = [-12, -6, 0, 6, 12].flatMap((x) => [-9, -3, 3, 9].map((z) => solid(box3(x - 1.5, 0, z - 0.2, x + 1.5, 2.5, z + 0.2))));
   it.each([
     ['two bandits', () => [bandit(8201, -4, 12, own), bandit(8202, 4, 12, own)]],
     ['the lieutenant with two men', () => [lieutenant(8211, 0, 14, own), bandit(8212, -4, 12, own), bandit(8213, 4, 12, own)]],
-  ] as [string, () => EnemySpawn[]][])('%s, 30 s against a player who runs, rolls, throws and cuts: the same step for step, event for event', (name, spawns) => {
+    // (fails with `!!this.steer.closed` in steerTo once their words are on the ready list: near a wall they would look ahead another way than ever)
+    ['two bandits among walls', () => [bandit(8221, -4, 12, own), bandit(8222, 4, 12, own)], WALLS],
+  ] as [string, () => EnemySpawn[], Solid[]?][])('%s, 30 s against a player who runs, rolls, throws and cuts: the same step for step, event for event', (name, spawns, solids) => {
     const run = (battles?: Battle[]) => {
-      const f = build([...spawns(), red(8290, 200, 200, { groupId: 79 })], at(0, 0, 0), null, { level: { ...wide, ...(battles ? { battles } : {}) } });
+      const f = build([...spawns(), red(8290, 200, 200, { groupId: 79 })], at(0, 0, 0), null, { solids, level: { ...wide, ...(battles ? { battles } : {}) } });
       const { w } = f, m = mixer(), mine = f.men(), health = (w.player as unknown as { health: { hp: number; max: number } }).health;
       for (const e of mine) e.notice(w.ctx(), { ...w.player.pos }, 'group'); // (the red of the other group sleeps on)
       let read = 0;
