@@ -1,0 +1,80 @@
+import { Box3, MeshBasicMaterial, Raycaster, ShaderMaterial, Vector3 } from 'three';
+import { expect, it } from 'vitest';
+import type { Solid } from '../../core/contract';
+import { box3 } from '../../core/math';
+import { makeTestLevel } from '../../core/testLevel';
+import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
+import { Sight } from '../ink/sight';
+import { GardenCues } from './gardenCues';
+import { dressGarden } from './keepersWash';
+import { Waymarks } from './waymarks';
+
+it('swings both decorated doors into the yard, stops on pause and snaps shut even mid-swing',()=>{
+  const {x,z,head,half}=plan.berserkerGate;
+  const gate:Solid={id:1,tag:'temple-gatehouse',material:'stone',box:box3(-9,67,895,-5,79,900)};
+  const leaves:Solid[]=[z,z-half].map((v,i)=>({id:2+i,tag:'berserker-gate',material:'wood',box:box3(x,67.4,v,x+.3,head,v+half)}));
+  const before=structuredClone(leaves);
+  const forms=new Waymarks(true), sight=new Sight(), material=new MeshBasicMaterial();
+  forms.dressTempleCourt([gate,...leaves]);
+  const cues=new GardenCues({value:1});
+  const panels=leaves.map(s=>cues.addLeaf(s,forms,material,sight));
+  const blocked=(dz:number)=>{
+    for(const panel of panels) panel.updateMatrixWorld();
+    const ray=new Raycaster(new Vector3(x-2,head-2,z+dz),new Vector3(1,0,0));
+    return ray.intersectObjects(panels).length>0;
+  };
+  cues.update(34);
+  for(const dz of [-2.98,-.01,.01,2.98]) expect(blocked(dz)).toBe(true);
+  cues.setGateOpen(true);
+  cues.update(34.5);
+  expect(blocked(0)).toBe(false);
+  for(const panel of panels) {
+    expect(Math.abs(panel.rotation.y)).toBeCloseTo(Math.PI/4);
+    expect(new Box3().setFromObject(panel).max.x).toBeGreaterThan(x+2);
+  }
+  cues.setGateOpen(true);
+  cues.update(34.5);
+  expect(Math.abs(panels[0].rotation.y)).toBeCloseTo(Math.PI/4);
+  cues.update(35);
+  for(const dz of [-2.75,-.01,.01,2.75]) expect(blocked(dz)).toBe(false);
+  for(const panel of panels) expect(new Box3().setFromObject(panel).max.x).toBeCloseTo(panel.position.x+half,3);
+  cues.setGateOpen(false);
+  expect(blocked(.1)).toBe(true);
+  cues.setGateOpen(true);
+  cues.update(35.6);
+  cues.setGateOpen(false);
+  expect(blocked(-.1)).toBe(true);
+  expect(leaves).toEqual(before);
+  for(const panel of panels) panel.geometry.dispose();
+  sight.dispose();material.dispose();
+});
+
+it('fades the door spill and pagoda together independently of the gate, restoring both lights on reset',()=>{
+  const ground=new ShaderMaterial(),forms=new ShaderMaterial();
+  dressGarden(makeTestLevel(),ground,forms);
+  const light=forms.uniforms.pagodaLight;
+  expect(ground.uniforms.pagodaLight).toBe(light);
+  const cues=new GardenCues(light);
+  cues.update(15);
+  cues.setGateOpen(true);
+  cues.update(16);
+  expect(light.value).toBe(1);
+  cues.setLit(false);
+  cues.update(16.5);
+  expect(light.value).toBeCloseTo(.5);
+  cues.setLit(false);
+  cues.setGateOpen(false);
+  cues.update(16.5);
+  expect(light.value).toBeCloseTo(.5);
+  cues.update(17);
+  expect(light.value).toBe(0);
+  cues.setLit(true);
+  expect(light.value).toBe(1);
+  cues.setLit(false);
+  cues.update(17.8);
+  cues.setLit(true);
+  cues.update(20);
+  expect(light.value).toBe(1);
+  ground.uniforms.gardenPaving.value.dispose();
+  ground.dispose();forms.dispose();
+});
