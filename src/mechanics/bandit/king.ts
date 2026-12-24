@@ -89,6 +89,7 @@ export const KING_AI = {
   wadeSlack: 0.1, // m of water his own steps may go beyond the planner's limit (pursuit.wadeDepth): its route passes that near
   lookSame: 1.5, // m: the second look's answer holds for a place this near to the one it was asked for
   lookGood: 3, // s: …and this long
+  joinTries: 4, // of a remembered way's points nearest to him: the first he can walk to straight is where he takes it up
   // IN HIS CAMP (the lead's rule: an enemy never idles while an engaged player is alive, visible and standing anywhere a
   // player can stand): engaged in his courtyard, he has started nothing and closed less than campStallGain m in
   // campStallTime s (his straight steering pressed into a wall between them: the hall's U) → he walks the ground
@@ -1459,7 +1460,15 @@ export class BanditKing implements BossActor {
     const way = same && l.way && ctx.time - l.at <= KING_AI.lookGood ? l.way : null;
     if (!l || !l.open) this.looks[ask] = { goal: { ...goal }, goalDy, avoid: avoidExcluded, open: true, way, at: way ? l!.at : -Infinity };
     if (ask === 'plan') this.planSteep = way !== null;
-    return way && way.map((q) => ({ ...q }));
+    return way && (ask === 'plan' ? this.fromHere(ctx, way) : way.map((q) => ({ ...q })));
+  }
+  /** A remembered way, taken up at the point he has REACHED on it. The second look takes about a second and finds the way from where he stood when he asked; from its beginning
+   *  he walked back first, 4 to 6 m, until the next one came, and so to and fro (14 s of it at the edge of his court, a player standing south of his fort). The nearest of its points
+   *  he can walk to straight (a way round a wall comes near him on the wall's other side too); none: from its beginning, as it was found. */
+  private fromHere(ctx: SimContext, way: Vec3[]): Vec3[] {
+    const near = way.map((q, i) => ({ i, d: distXZ(q, this.pos) })).sort((a, b) => a.d - b.d).slice(0, KING_AI.joinTries);
+    const k = near.find(({ i }) => this.straightClear(ctx, way[i]))?.i ?? 0;
+    return way.slice(k).map((q) => ({ ...q }));
   }
   /** The second look goes on, every step (a question in the background is answered over several). */
   private lookAgain(ctx: SimContext): void {
