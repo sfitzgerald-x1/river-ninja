@@ -217,11 +217,11 @@ export const GARDEN_PLAN = {
   graves: [[-23, 866.5], [-22.5, 880], [-12, 888], [11, 886], [16.5, 872], [-31, 890]] as readonly P2[],
 
   /** THE OPENING SCENE (the user, 24 Dec: "you should see the shogun meditating on the seal, when you enter fully a cut scene starts where he looks up to see you then teleports to the gate, it shuts, and he walks up the
-   *  stairs, then the spring gate opens with the enemies"). `trigger`: both feet in it, on the garden's floor at the bottom of the steps; whoever looks in from above is not. `shots`: as `GameEvents.bossEntrance.shots`, heights
+   *  stairs, then the spring gate opens with the enemies"). `trigger`: both feet in it, on the garden's floor before the steps; whoever looks in from above is not. `shots`: as `GameEvents.bossEntrance.shots`, heights
    *  AS BUILT. 1 his face (eyes 1.15 m over the stone), 2 over his shoulder to the ninja, 3 he sinks into the seal, 4 he stands before the temple's gate, 5 it shuts and he climbs over it. FROM THE SEAL NOBODY SEES THE STAIRS
    *  (the wall is 10.7 m high): the fifth stands right before the gate */
   opening: {
-    trigger: { x0: 25, z0: 851, x1: 39, z1: 856, up: 0.5 },
+    trigger: { x0: 21, z0: 854, x1: 41, z1: 859, up: 0.5 }, // (3 m from the steps' foot: he has control again where he stood, and right at the foot the first blow threw him onto the steps, out of the fight: "Return to the fight". As wide as shot 2 shows him, 5 m either side of the steps. Its middle is the practice start)
     // (no `lookAt` may lie in or behind a solid: the camera is moved up to whatever stands between it and the point it looks at)
     shots: [
       { until: 2, camPos: [[31, 69.18, 863.8], [31, 69.18, 864.4]], lookAt: [[31, 69.22, 866], [31, 69.26, 866]], fov: 51 },

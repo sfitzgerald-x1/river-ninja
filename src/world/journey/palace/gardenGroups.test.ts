@@ -9,6 +9,7 @@ import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
 import { COURT_GATE, COURT_POSTS } from './courtKeepers';
 import { DOOR_PARTS, doorTag } from './gardenDoors';
+import { GARDEN_PLAN } from './gardenPlan';
 import { classOfGroups, GARDEN_COMPANY as C, GARDEN_GROUP, GARDEN_GROUPS_ON, groupStage, placeGardenGroups, type GardenCome, type GardenGroups } from './gardenGroups';
 import { HALL_FIRST_ON } from './hallIsFirst';
 import { TEMPLE_COURT_ON } from './templeCourt';
@@ -138,6 +139,20 @@ describe('the four groups of the garden', () => {
     expect(apart(S.graves)).toBeGreaterThanOrEqual(8);
     for (const p of S.graves) { expect(inside(p, 0.4, 1.75), `${p.x},${p.z}`).toEqual([]); expect(on(S.grounds[4], p), `${p.x},${p.z}`).toBe(true); }
     for (const p of S.wisps) expect(inside(p, 0.4, 1.75), `${p.x},${p.z}`).toEqual([]);
+  });
+
+  it('THE OPENING begins 3 m or more from the steps, on open ground, on his whole way to the battle’s mark, and its second shot shows him there', () => {
+    const { trigger: t, shots } = GARDEN_PLAN.opening, D = GARDEN_PLAN.terrace.down, M = GARDEN_PLAN.mark, y = S.mark.min.y + 0.5, x = (t.x0 + t.x1) / 2, z = (t.z0 + t.z1) / 2;
+    // (right at the foot, where it began before, the first blow threw a player who stood still onto the steps, out of the fight; the practice start is its middle)
+    expect(t.z0 - D.z1).toBeGreaterThanOrEqual(3);
+    expect([t.x0 <= Math.min(D.x0, M.x0), t.x1 >= Math.max(D.x1, M.x1), t.z1 >= M.z0], 'nobody comes from the steps to the mark beside it').toEqual([true, true, true]);
+    expect(ph.groundHeight(x, z, y + 0.4).y).toBeCloseTo(y, 1);
+    expect(ph.isFree({ min: { x: x - 1, y: y + 0.1, z: z - 1 }, max: { x: x + 1, y: y + 2, z: z + 1 } }), 'a metre of air on every side of its middle').toBe(true);
+    /** degrees from the middle of the second shot to a point, seen from above */
+    const { camPos: [c], lookAt: [l], fov } = shots[1], off = (px: number, pz: number) => { const d = Math.atan2(px - c[0], pz - c[2]) - Math.atan2(l[0] - c[0], l[2] - c[2]); return (Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180) / Math.PI; };
+    const half = (Math.atan(Math.tan(((fov ?? 60) * Math.PI) / 360) * (16 / 9)) * 180) / Math.PI;
+    for (let px = t.x0; px <= t.x1; px += 1) expect(off(px, t.z0), `he comes in at x ${px}`).toBeLessThan(half);
+    expect(off(t.x0 - 8, t.z0), 'the control: 8 m farther west').toBeGreaterThan(half);
   });
 
   it('two ways down the walls in summer, autumn and winter, none in spring', () => {
