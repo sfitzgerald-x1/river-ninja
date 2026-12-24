@@ -72,8 +72,8 @@ for (const seed of SEEDS)
       const [cx, cz] = C.ring.at;
       const plants = on.decor.filter((d) => ringD(d.pos.x, d.pos.z) < C.ring.r), solids = on.solids.filter((s) => toBox(cx, cz, s.box) < C.ring.r);
       console.log(`CAMPFIRE seed ${seed}: in the ring ${plants.length} plants and pieces, ${solids.length} solids: ${solids.map(name).join(', ')}`);
-      expect(plants.map((d) => `${d.kind} ${d.tag ?? ''}`).sort()).toEqual(['blossom campfire-cherry', 'campfire ']);
-      expect(solids.map((s) => s.tag).sort()).toEqual(['trunk', 'well']);
+      expect(plants.map((d) => `${d.kind} ${d.tag ?? ''}`).sort()).toEqual(['blossom campfire-cherry', 'campfire ', 'routeMarker heart-well']);
+      expect(solids.map((s) => s.tag).sort()).toEqual(['heart-well', 'heart-well-roof', 'trunk']);
       expect(solids.every((s) => mine.includes(s))).toBe(true);
     });
 

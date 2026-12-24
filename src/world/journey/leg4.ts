@@ -19,6 +19,7 @@ import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
 import { AUTUMN_PATCHES_ON, journeyAutumnPatches } from './autumnPatches';
 import { CEMETERY, journeyCemetery } from './cemetery';
 import { DEN_ON, journeyDen } from './den';
+import { CAMPFIRE_FIGHT_ON, campfireFightAfterStretch } from './campfireFight';
 import { DEN_FIGHT_ON, denFightAfterStretch } from './denFight';
 import { FAR_BANK, FAR_BANK_ON, journeyFarBank } from './farBank';
 import { GATES_FORK_ON, journeyGatesFork } from './gatesFork';
@@ -712,6 +713,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   addPostStretch(P.out, bossExitsAfterStretch);
   // THE FIGHT IN THE DEN (denFight.ts: its three, two reds on its trail, the battle's entry), after even that: explicit ids on the final ground
   if (DEN_ON.on && DEN_FIGHT_ON.on) addPostStretch(P.out, denFightAfterStretch);
+  // THE CAMPFIRE's FIGHT (off by default, and only with its place): ids of its own, so nobody else's move
+  if (CAMPFIRE_ON.on && CAMPFIRE_FIGHT_ON.on) addPostStretch(P.out, campfireFightAfterStretch);
   // ONLY AUTUMN TREES ALONG THE GATES' PATHS (leg 3's; autumnPathMaples.ts): pines turned to maples where they stand, after all that plants or clears.
   // It takes no id
   if (AUTUMN_PATH_MAPLES_ON.on) addPostStretch(P.out, autumnPathMaplesAfterStretch);

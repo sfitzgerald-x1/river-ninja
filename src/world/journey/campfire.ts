@@ -9,6 +9,7 @@ import { box3, Rng } from '../../core/math';
 import { CAMPFIRE_GROUND } from '../campfireGround';
 import { along, campGround, CAMP_WOODS, farFrom, inCampWoods, woodPoints } from './campWoods';
 import { denseCover } from './denseCover';
+import { heartWell } from './heartWell';
 import { Parts } from './kit';
 import { smoothWay } from './smoothWay';
 import type { JourneyCtx, LegStructures } from './types';
@@ -42,9 +43,9 @@ export const CAMPFIRE = {
    *  and his double jump would come too near the shelf (World Terrain) */
   great: { scale: 2.3, r: 1.35, y0: 5.4, y1: 12 },
   fire: { at: [-58.6, -139.2], scale: 1.2 },
-  /** (the bulk of the well every heart battle shares, until `heartWell.ts` is on main: then that one stands here) */
-  well: { at: [-47.8, -131], r: 1.35, y0: 5.4, y1: 9.6 },
-  /** for later: nobody stands here yet */
+  /** the well every heart battle shares (heartWell.ts), its open side to the great tree */
+  well: { at: [-47.8, -131], yaw: Math.atan2(CAMPFIRE_GROUND.at[0] + 47.8, CAMPFIRE_GROUND.at[1] + 131) },
+  /** who stands here: campfireFight.ts */
   posts: { berserker: [-57.9, -142.7], whites: [[-61.6, -140.6], [-61.9, -136.9]] },
 } as const;
 
@@ -87,10 +88,7 @@ export function journeyCampfire(ctx: JourneyCtx): LegStructures {
   P.decor('blossom', cx, cz, { y: C.ring.y, scale: C.great.scale, yaw: Math.atan2(mouth[0] - cx, mouth[1] - cz), tag: 'campfire-cherry' });
   trunk(cx, cz, C.great.r, C.great.y0, C.great.y1);
   P.decor('campfire', C.fire.at[0], C.fire.at[1], { y: C.ring.y, scale: C.fire.scale });
-  {
-    const [x, z] = C.well.at, r = C.well.r;
-    Object.assign(P.solid(box3(x - r, C.well.y0, z - r, x + r, C.well.y1, z + r), 'stone', { tag: 'well', shape: 'cylinder' }), { climbable: false, slideTop: true });
-  }
+  heartWell(P, C.well.at, C.well.yaw);
 
   // --- the way in, drawn as a worn path
   P.out.paths.push({ id: 'campfire-way', width: C.lane.path, surface: 'earth', points: smoothWay(C.lane.line, C.lane.smooth).map(([x, z]) => ({ x, y: h(x, z), z })) });
