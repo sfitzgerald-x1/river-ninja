@@ -1439,7 +1439,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     }
     const F = SORCERER.fan;
     const palm = { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z };
-    if (this.deckY !== null) {
+    if (this.deckY !== null && T.thrown % F.balls === 0) {
       const aim = chestOf(p);
       const dx = aim.x - palm.x, dy = aim.y - palm.y, dz = aim.z - palm.z;
       const dist = Math.hypot(dx, dy, dz);
@@ -1564,7 +1564,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     // (no ring inside a cage that still stands after a broken cast: its way out would lead into the fire)
     const ground = this.fire.cage ? null : this.ringGround(ctx, P);
     const totalCasts = this.stats.casts.fan + this.stats.casts.ring;
-    const deckRingCap = this.deckY !== null && (this.last.at(-1) === 'ring' || this.stats.casts.fan < 2 || (this.stats.casts.ring + 1) * 3 > totalCasts + 1);
+    const deckRingCap = this.deckY !== null && (this.last.at(-1) === 'ring' || (this.stats.casts.ring >= 1 && (this.stats.casts.ring + 1) * 3 > totalCasts + 1));
     const ring: Cast | null = ground && !deckRingCap && !(R.on && had('ring')) ? { spell: 'ring', ground } : null;
     const out: Cast[] = whole && this.mayStorm(ctx, P) ? [{ spell: 'fan' }] : [];
     const nearOrStill = (this.stay !== null && ctx.time - this.stay.since >= R.still) || (this.deckY !== null && distXZ(this.pos, P) <= SORCERER.ring.outer + 1.0);
@@ -1924,26 +1924,23 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private returnToDeck(ctx: SimContext): void {
     const G = this.ground!;
     const goal = this.fightAt ?? this.post;
-    // First try normal flyTo(goal); only if flyTo has no clear bearing (blocked by a post/parapet!) pick the clearest capsule-open bearing back onto G.at !== null.
-    if (this.flyTo(ctx, goal, SORCERER.fly, 0.5) && this.heading) return;
+    if (this.flyTo(ctx, goal, SORCERER.fly, 0.5) && this.heading) {
+      if (Math.hypot(this.vel.x, this.vel.z) >= 0.4 || distXZ(this.pos, goal) <= 1.0) return;
+    }
     let best: { x: number; z: number } | null = null;
-    let bestScore = -Infinity;
+    let bestDist = Infinity;
     for (let i = 0; i < SORCERER_AI.bearings; i++) {
       const f = forwardFromYaw((i / SORCERER_AI.bearings) * Math.PI * 2);
-      const r = G.reach(ctx, this.pos, f, 3.0);
-      if (r < 1.2) continue;
-      const x = this.pos.x + f.x * Math.min(r, 2.5);
-      const z = this.pos.z + f.z * Math.min(r, 2.5);
-      if (G.at(ctx, x, z) === null) continue;
-      const score = -Math.hypot(x - goal.x, z - goal.z) + r * 0.5;
-      if (score > bestScore) { bestScore = score; best = f; }
+      for (const step of [1.5, 2.5, 3.5]) {
+        const x = this.pos.x + f.x * step;
+        const z = this.pos.z + f.z * step;
+        if (G.at(ctx, x, z) === null) continue;
+        const dg = Math.hypot(x - goal.x, z - goal.z);
+        if (dg < bestDist) { bestDist = dg; best = f; }
+        break;
+      }
     }
-    if (best) { this.go(best, SORCERER.fly); return; }
-    const p = ctx.player;
-    if (p?.alive()) {
-      const to = this.warpSpot(ctx, p.pos, SORCERER.fan.near) ?? this.warpSpot(ctx, p.pos, 4) ?? this.deckWarpFallback(ctx, p.pos);
-      if (to) { this.astray = false; this.vanish(ctx, to); }
-    }
+    if (best) this.go(best, SORCERER.fly);
   }
   /** Last-resort deck warp when player stares straight into the shaft (no wholeOnScreen spot): any clear deck spot >= 4 m from P with LOS to P so he exits the overhead blind spot and casts a ground-warned ring. */
   private deckWarpFallback(ctx: SimContext, P: Vec3): Vec3 | null {

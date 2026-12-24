@@ -301,7 +301,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       // Pin him in place until safetyWarps fires (proves the outermost clock cannot be blocked by astray/position)
       if ((sorc.stats as unknown as { safetyWarps: number }).safetyWarps === 0) {
         Object.assign(sorc.pos, pin);
-        (sorc as unknown as { holdUntil: number }).holdUntil = 999;
+        (sorc as unknown as { restLeft: number }).restLeft = 999;
       }
       sim.step(chaseInput(sim, player.pos, 0), FIXED_DT);
     }
