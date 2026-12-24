@@ -1,0 +1,102 @@
+// The sound of the game. It only listens: it reads events, the camera and the level, and changes none of them.
+import type { FireZoneView, GameEvents, Level } from '../core/contract';
+import type { EventBus } from '../core/events';
+import type { PhysicsWorld } from '../core/physics';
+import { Engine } from './engine';
+import type { SnowOn } from './ground';
+import { Places, type Heard } from './lasting';
+import { LISTENED, createListener, type FootDown, type Listened } from './listen';
+import { createSettings, type SoundSettings } from './settings';
+import type { LastingName, SoundName, Version } from './sounds';
+
+export type { Heard } from './lasting';
+export type { FootDown } from './listen';
+export { SOUNDS, VERSIONS, type LastingName, type SoundName, type Version } from './sounds';
+export type { SoundSettings } from './settings';
+
+export interface GameAudio {
+  /** Fetch the files: once, after the first picture. */
+  load(): void;
+  /** every drawn frame. `m`: the camera's matrixWorld.elements (right = 0..2, position = 12..14). `me`: the player's view (any
+   *  CharacterView; with the HUD's `fireCharge` on it the held charge is heard too), `fires`: the burning ground, both as the game
+   *  draws them this frame. `feet`: which of his feet touched down in this frame; null or an empty list: none. Once it is given, his
+   *  steps come from it; left out, from his `footstep` events. */
+  frame(m: ArrayLike<number>, paused: boolean, me?: Heard, fires?: readonly FireZoneView[], feet?: readonly FootDown[] | null): void;
+  readonly settings: SoundSettings;
+  /** true once the files are decoded and the context runs */
+  readonly ready: boolean;
+  /** The last sounds started, newest last, 16 at most; of a lasting sound, when it begins to be heard. `silent`: it has no files yet, so
+   *  nothing was played. `at`: performance.now() in ms. The array and its entries are reused: copy what you keep. */
+  readonly heard: readonly { name: SoundName; version: Version; at: number; silent: boolean }[];
+  /** How loud each lasting sound is now, 0..1 before the volume. One object; `frame` keeps it up to date while `ready`. */
+  readonly lasting: Readonly<Record<LastingName, number>>;
+  dispose(): void;
+}
+
+export function createAudio(o: {
+  events: EventBus<GameEvents>;
+  level: Level;
+  physics: PhysicsWorld;
+  playerId: () => number;
+  /** does he run over water at this moment (his view is in 'waterSkim')? Asked only when he steps on water */
+  overWater?: () => boolean;
+  /** the renderer's answer (WorldRenderer.snowOnSurface): steps on built floors sound of the snow one sees there */
+  snowOn?: SnowOn;
+  /** also the sounds the game does not use yet (the page) */
+  all?: boolean;
+}): GameAudio {
+  const settings = createSettings();
+  const engine = new Engine(settings, new Places(o.level, o.physics));
+  const listener = createListener(o);
+  /** Nothing that goes wrong with the sound may reach the game (the event bus rethrows). */
+  const safely = (fn: () => void): void => {
+    try {
+      fn();
+    } catch (e) {
+      engine.complain(e);
+    }
+  };
+  const listen = <K extends Listened>(type: K): (() => void) =>
+    o.events.on(type, (e) => {
+      try {
+        const cue = listener.hear(type, e);
+        if (cue) engine.play(cue);
+      } catch (err) {
+        engine.complain(err);
+      }
+    });
+  const offs = LISTENED.map((type) => listen(type));
+  safely(() => engine.arm());
+
+  return {
+    settings,
+    heard: engine.heard,
+    lasting: engine.lasting,
+    get ready() {
+      return engine.ready;
+    },
+    load: () => safely(() => engine.load()),
+    frame(m, paused, me, fires, feet) {
+      try {
+        engine.frame(m, paused, me, fires);
+      } catch (e) {
+        engine.complain(e);
+      }
+      try {
+        // (feet without a view: nobody can tell what they stand on, so his events go on)
+        listener.look(me, me !== undefined && feet !== undefined);
+        if (paused || !me || !feet) return;
+        for (let i = 0; i < feet.length; i++) {
+          const cue = feet[i].landing ? null : listener.tread(me);
+          if (cue) engine.play(cue);
+        }
+      } catch (e) {
+        engine.complain(e);
+      }
+    },
+    dispose() {
+      for (const off of offs) off();
+      safely(() => engine.dispose());
+    },
+  };
+}

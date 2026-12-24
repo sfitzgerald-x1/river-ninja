@@ -3,7 +3,7 @@
 // a matching pair of 16 m stone arches on both sides of the sakura pond island — north (group 2003, z -32..-16) and
 // south (group 2002, z -60..-44), each 3.0 m clear walking width, 1.32 m sine rise in 40 treads (max step 10.8 cm)
 // with a 0.8 m level threshold on the island side, real parabolic vault underneath, solid abutments at the outer 2.4 m
-// each end, low 0.35 m stone parapets (0.55 m high) and four 0.50 m corner posts (0.90 m high), all slide-off.
+// each end, low 0.35 m stone parapets (0.55 m high) and four 0.50 m corner posts (0.90 m high); he may climb and stand on them.
 // All new solids use negative ids so no other solid id moves anywhere else.
 import type { Level, Solid } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
@@ -40,7 +40,7 @@ export const POND_CROSSING = {
   archHalf: 5.6,
   archBase: 19.96,
   archRise: 1.85,
-  /** low stone parapets outside the 3.0 m deck, and 4 corner posts (all slideTop: true) */
+  /** low stone parapets outside the 3.0 m deck, and 4 corner posts */
   parapet: { thick: 0.35, h: 0.55 },
   post: { side: 0.5, h: 0.9 },
   /** m: solid abutments and posts extend this far below the lowest bed under the bridge */
@@ -188,8 +188,8 @@ export const pondCrossingAfterStretch: PostStretchJob = (level, _parts, stretch)
 
     const taken = new Set(level.solids.map((s) => s.id));
     const laidDeck: Solid[] = deck.map((box) => ({ box, material: 'stone', tag: C.tag, group: C.group, id: alloc(), leg: 2 }));
-    const laidParapets: Solid[] = parapets.map((box) => ({ box, material: 'stone', tag: C.parapetTag, group: C.group, id: alloc(), leg: 2, slideTop: true }));
-    const laidPosts: Solid[] = posts.map((box) => ({ box, material: 'stone', tag: C.postTag, group: C.group, id: alloc(), leg: 2, slideTop: true }));
+    const laidParapets: Solid[] = parapets.map((box) => ({ box, material: 'stone', tag: C.parapetTag, group: C.group, id: alloc(), leg: 2 }));
+    const laidPosts: Solid[] = posts.map((box) => ({ box, material: 'stone', tag: C.postTag, group: C.group, id: alloc(), leg: 2 }));
     const laid = [...laidDeck, ...laidParapets, ...laidPosts];
     for (const s of [...stones, landing]) (stretch.replaced ??= []).push({ kind: 'solid', id: s.id, by: BY });
     for (const s of laid) {
@@ -219,8 +219,8 @@ export const pondCrossingAfterStretch: PostStretchJob = (level, _parts, stretch)
     let nextId = POND_SOUTH.firstId;
     const taken = new Set(level.solids.map((s) => s.id));
     const laidDeck: Solid[] = deck.map((box) => ({ box, material: 'stone', tag: C.tag, group: POND_SOUTH.group, id: nextId--, leg: 2 }));
-    const laidParapets: Solid[] = parapets.map((box) => ({ box, material: 'stone', tag: C.parapetTag, group: POND_SOUTH.group, id: nextId--, leg: 2, slideTop: true }));
-    const laidPosts: Solid[] = posts.map((box) => ({ box, material: 'stone', tag: C.postTag, group: POND_SOUTH.group, id: nextId--, leg: 2, slideTop: true }));
+    const laidParapets: Solid[] = parapets.map((box) => ({ box, material: 'stone', tag: C.parapetTag, group: POND_SOUTH.group, id: nextId--, leg: 2 }));
+    const laidPosts: Solid[] = posts.map((box) => ({ box, material: 'stone', tag: C.postTag, group: POND_SOUTH.group, id: nextId--, leg: 2 }));
     const laid = [...laidDeck, ...laidParapets, ...laidPosts];
     for (const s of old) (stretch.replaced ??= []).push({ kind: 'solid', id: s.id, by: BY_SOUTH, removed: true });
     for (const s of laid) {

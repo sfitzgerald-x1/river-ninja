@@ -20,7 +20,7 @@ import { HuntMarks } from './huntMarks';
 import { clearWhites, noteBodies, noteWhite, silent, WHITE_AMBUSH } from './whiteAmbush';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { across, bowOf, drawsBow, type FarSign, farness, flashes, paintSign, signHeight, swell } from './farSign';
-import { PeonySpells, crimson as peony, silver as peonyLight } from './peony';
+import { PeonySpells, maple as autumnFan, crimson as peony, silver as peonyLight } from './peony';
 import { SakuraCrest } from './sakuraCrest';
 import { WaveTrack } from './sakuraWave';
 import { crookOf, cssOf, type Flame, flameOf, handFlame, isSorcerer, isTumbling, palmOf, type ChargeLight, chargeSize, paintCharge, staffLight, TUMBLE } from './sorcerer';
@@ -1523,7 +1523,7 @@ export class InkVfx implements VfxSystem {
         if (this.actor(e.actorId)?.ninjaClass === 'sorceress') {
           if (e.phase === 'vanish') {
             this.cancel('tell', e.actorId); this.cancel('mark', e.actorId);
-            this.peonySpells.slip(e, this.eventTime?.() ?? this.previousTime ?? 0);
+            this.peonySpells.slip(e, this.eventTime?.() ?? this.previousTime ?? 0, this.actor(e.actorId)?.sorceressSeason === 'autumn');
           }
           return;
         }
@@ -2958,7 +2958,8 @@ export class InkVfx implements VfxSystem {
     const he = this.player; if (he) { this.heart.x = he.pos.x; this.heart.y = he.pos.y + 0.72 * he.height; this.heart.z = he.pos.z; } this.wells.update(time, he ? this.heart : undefined);
     this.wards?.update(time, this.player?.pos ?? null, views);
     if (!he || this.ended) this.wave.clear();
-    const wave = this.wave.sample(he && !this.ended ? views.find(v => v.petalWave)?.petalWave : undefined, simDt);
+    const caster = he && !this.ended ? views.find(v => v.petalWave) : undefined;
+    const wave = this.wave.sample(caster?.petalWave, simDt, caster?.sorceressSeason === 'autumn');
     if (wave && this.scene) this.crest ??= new SakuraCrest(this.scene);
     this.crest?.update(this.camera, he?.pos ?? this.heart, wave);
     if (this.gateDust.active) this.gateDust.step(time, this.rand, this.gatePuff);
@@ -3018,8 +3019,9 @@ export class InkVfx implements VfxSystem {
       // Distinguish the keeper from her balcony archers, never a warning over the duel.
       if (v.ninjaClass === 'sorceress' && v.stage === 'perch' && v.castPattern && v.hp > 0 && (v.presence ?? 1) > 0) {
         const at = this.p.set(v.pos.x, v.pos.y + 1.1, v.pos.z);
-        this.billboard(at, Stamp.Mist, 4.3, 4.8, 0, peony, .95);
-        this.billboard(at, Stamp.Mist, 2.6, 3.3, 1.7, peonyLight, .85);
+        const autumn = v.sorceressSeason === 'autumn';
+        this.billboard(at, Stamp.Mist, 4.3, 4.8, 0, autumn ? autumnFan.crimson : peony, .95);
+        this.billboard(at, Stamp.Mist, 2.6, 3.3, 1.7, autumn ? autumnFan.silver : peonyLight, .85);
       }
     }
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.

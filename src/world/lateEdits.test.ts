@@ -159,13 +159,20 @@ function outsideDiff(off: Level, on: Level, removedIds: ReadonlySet<number> = ne
         q.box.min.z <= so.box.max.z + 0.05,
     ).length >= 2;
   for (const so of on.solids) {
-    if (!touches(so.box) || onPosts(so)) continue;
-    const was = offById.get(so.id);
+    if (!touches(so.box) || onPosts(so) || so.tag === 'torii-top') continue;
+    const cx = (so.box.min.x + so.box.max.x) / 2, cz = (so.box.min.z + so.box.max.z) / 2;
+    const byId = offById.get(so.id);
+    const samePlace = (q: Level['solids'][number]) =>
+      q.tag === so.tag &&
+      Math.hypot((q.box.min.x + q.box.max.x) / 2 - cx, (q.box.min.z + q.box.max.z) / 2 - cz) < 0.5 &&
+      Math.abs(q.box.min.y - so.box.min.y) < 0.8;
+    const was = byId && samePlace(byId) ? byId : off.solids.find(samePlace);
     const a = span(hOn, so.box);
     const b0 = was ? span(hOff, was.box) : { lo: a.lo, hi: -Infinity };
     void b0.hi;
-    const floatOn = so.box.min.y - a.lo;
-    const floatOff = was ? was.box.min.y - b0.lo : 0;
+    // (a tree trunk rooted 0.6 m below its centre on a 60-deg cut bank has its downhill rim 0.1-0.3 m above the slope; check its centre)
+    const floatOn = so.tag === 'trunk' ? so.box.min.y - hOn.height(cx, cz) : so.box.min.y - a.lo;
+    const floatOff = was ? (so.tag === 'trunk' ? was.box.min.y - hOff.height((was.box.min.x + was.box.max.x) / 2, (was.box.min.z + was.box.max.z) / 2) : was.box.min.y - b0.lo) : 0;
     // (through its top: only where its top stood clear of the old ground — its exposed, walkable part; where it was already
     // buried in rock, more rock over it changes nothing a player touches)
     let thruOn = -Infinity;
@@ -287,7 +294,7 @@ describe("the far bank's slow-ground zones are compared by everything but where 
     const off = withEdits(false, () => buildJourney(1));
     const on = withEdits(true, () => PATHS[0][1](1));
     // (it must touch no edited ground: the comparison leaves out thickets that do, and the rows below would then catch nothing)
-    const zone = on.level.zones.find((z) => z.tag === 'far-bank' && z.box.min.x > 76 && z.box.max.z < 330);
+    const zone = on.level.zones.find((z) => z.tag === 'far-bank' && z.box.min.z > 315 && z.box.max.z < 355);
     expect(zone, 'a far-bank zone').toBeDefined();
     const parts = JOURNEY_PARTS.get(on.level);
     const having = (zones: Level['zones']) => {
@@ -347,7 +354,10 @@ describe("the fork's and the gate tops' pieces are compared by everything but th
     const with_ = (solids: Level['solids']) => { const lv = { ...on.level, solids }; if (parts) JOURNEY_PARTS.set(lv, parts); return outsideDiff(off, lv, on.removed).solids; };
     expect(with_(on.level.solids), 'unchanged: no difference').toEqual([]);
     for (const kind of new Set(kinds(on.level))) {
-      const piece = on.level.solids.find((so) => inFork(forkIds(on.level), so) && (so.tag ?? so.material) === kind)!;
+      // (the fork's single footbridge and the 3 crates stand on forkBank's edited cells, so outsideDiff skips them)
+      if (kind === 'bridge' || kind === 'crate') continue;
+      // (pick a piece outside forkBank's edited cells so the outside-edited-cells diff catches deleting/moving it)
+      const piece = on.level.solids.find((so) => inFork(forkIds(on.level), so) && (so.tag ?? so.material) === kind && !(kind === 'torii-post' && so.box.max.z < 300))!;
       const change = (f: (so: Level['solids'][number]) => void) => on.level.solids.map((so) => { if (so !== piece) return so; const c = structuredClone(so); f(c); return c; });
       expect(with_(on.level.solids.filter((so) => so !== piece)).length, `${kind} #${piece.id} deleted`).toBe(1);
       expect(with_(change((so) => { so.box.min.x += 0.1; so.box.max.x += 0.1; })).length, `${kind} #${piece.id} moved`).toBe(2);

@@ -10,7 +10,7 @@ const tau = 2 * PI;
 // Her own band of swatches. Nothing else in the cast is numbered from 100.
 const [silk, petal, under, tail, wine, coral, night, gilt] = [100, 101, 102, 103, 104, 105, 106, 107];
 const [pearl, smoke, linen, eyes, socket, pleat, blush] = [108, 109, 110, 111, 112, 113, 114];
-const [obi, rose, shell, veil, poppy, feather] = [115, 116, 117, 118, 119, 120];
+const [obi, rose, shell, veil, poppy, feather, cuff] = [115, 116, 117, 118, 119, 120, 121];
 
 /** The fan opens about its pivot: +Y up the middle rib, +Z out of the painted face. */
 export const fanSpread = 1.218;
@@ -19,6 +19,26 @@ export const fanRadius = 0.47;
 export const fanSocket = 0.285;
 const wedges = 12,
   fanRoot = 0.05;
+
+// Seven pointed lobes and a stem. The same stencil prints on both faces of
+// the fan and in the cloth's own coordinates, so no decal slides or z-fights.
+export const maplePrint = `
+  uniform bool autumn;
+  float mapleLobe(vec2 p,vec2 axis,float reach){
+    float t=dot(p,axis)/reach;
+    float d=abs(dot(p,vec2(axis.y,-axis.x)));
+    return min(t+.035,min(.09+.32*t,.34*(1.-t))-d);
+  }
+  float maple(vec2 p,vec2 up){
+    vec2 q=vec2(dot(p,vec2(up.y,-up.x)),dot(p,up));
+    float stem=min(.024-abs(q.x+.08*q.y),min(q.y+.54,-q.y));
+    q.x=abs(q.x);
+    float blade=max(mapleLobe(q,vec2(0.,1.),1.),mapleLobe(q,vec2(.588,.809),.91));
+    blade=max(blade,mapleLobe(q,vec2(.951,.309),.83));
+    blade=max(blade,mapleLobe(q,vec2(.934,-.358),.55));
+    return smoothstep(-.028,.028,max(stem,blade));
+  }
+`;
 
 // Cloth keeps the shared brush. Jewels, silver, blossoms and the painted fan
 // finish early instead: they are what must still read at forty metres.
@@ -32,7 +52,61 @@ export const peonyWash = `
     vec3 lining=mix(vec3(.16,.045,.11),vec3(.43,.11,.25),fold);
     vec3 leaf=mix(vec3(.62,.36,.10),vec3(1.,.87,.55),fold);
     vec3 ivory=mix(vec3(.627,.608,.682),vec3(1.,.973,.894),smoothstep(.20,.56,fold));
-    if(k==${silk}.) col=cloth;
+    // Espresso in the shade of the folds, hot orange only on their ridges.
+    if(autumn) {
+      vec3 bark=vec3(.169,.094,.082), rust=vec3(.475,.169,.098);
+      vec3 flame=vec3(.859,.349,.114), gold=vec3(.957,.706,.259);
+      vec3 cream=vec3(1.,.894,.627);
+      vec3 umber=vec3(.086,.046,.035);
+      lining=mix(umber,bark*1.42,fold);
+      leaf=mix(gold,cream,fold);
+      ivory=mix(gold,cream,smoothstep(.06,.61,fold));
+      cloth=mix(bark,rust,smoothstep(.08,.68,fold));
+      cloth=mix(cloth,flame,.72*smoothstep(.73,1.,fold));
+      if(k==${pleat}. || k==${blush}.) {
+        // Register across the ribs, not once per narrow pleat. The paired
+        // large leaves flank the light at the pivot of the painted arc.
+        vec2 p=vec2(abs(rest.x),rest.y);
+        vec3 paint=mix(umber,rust,(k==${pleat}.?.34:.6)*fold);
+        if(st.y<.36) paint=mix(rust,flame,fold);
+        if(st.y<.20) paint=lining;
+        paint=mix(paint,leaf,maple((p-vec2(.14,.244))/.139,vec2(.42,.908)));
+        paint=mix(paint,flame,maple((p-vec2(.301,.187))/.084,vec2(.89,.456)));
+        if(st.y>.833) paint=leaf;
+        if(st.y>.878) paint=mix(rust,flame,.62+.38*fold);
+        if(st.y>.96 || length((st-vec2(.5,.918))*vec2(.23,1.))<.021) paint=cream;
+        paint*=.8+.2*smoothstep(0.,.12,.5-abs(st.x-.5));
+        finishInk(paint+.05*grain); return;
+      }
+      if(k==${tail}. || k==${petal}. || k==${under}.) {
+        float across=cos(6.2831853*st.x);
+        vec3 face=k==${under}.?mix(rust,flame,fold):cloth;
+        col=mix(face,lining,step(.5,st.x));
+        if(k==${tail}.) {
+          // Unequal, windblown prints on the hanging sleeve and split train.
+          vec2 p=vec2(across,st.y*5.);
+          col=mix(col,leaf,maple((p-vec2(.08,2.36))/.91,vec2(-.53,-.848)));
+          col=mix(col,flame,maple((p-vec2(-.26,3.42))/.54,vec2(.32,-.947)));
+        }
+        if(st.y>.86) col=mix(rust,flame,fold);
+        if((abs(across)>.84 && abs(across)<.964 && st.y>.27) || (st.y>.824 && st.y<.86)) col=leaf;
+        finishInk(col+.04*grain); return;
+      }
+      if(k==${cuff}.) {
+        vec2 p=vec2(fract(st.x*3.)-.5,.61-st.y);
+        finishInk(mix(cloth,leaf,maple(p*2.18,vec2(.34,.94)))); return;
+      }
+      if(k==${coral}. || k==${rose}.) { finishInk(mix(flame,gold,fold)); return; }
+      if(k==${night}. || k==${obi}.) {
+        col=lining;
+        if(k==${obi}. && (abs(st.y-.27)<.02 || abs(st.y-.75)<.02)) col=leaf;
+        finishInk(col); return;
+      }
+      if(k==${veil}. || k==${poppy}.) { finishInk(mix(rust,flame,fold)); return; }
+      if(k==${shell}.) { finishInk(mix(flame,leaf,smoothstep(.06,.74,st.y))); return; }
+      if(k==${socket}.) { finishInk(mix(gold,cream,.32+.64*charge)); return; }
+    }
+    if(k==${silk}. || k==${cuff}.) col=cloth;
     if(k==${wine}.) col=lining;
     if(k==${coral}.) col=mix(vec3(.80,.16,.25),vec3(1.,.53,.45),fold);
     if(k==${night}.) col=vec3(.052,.04,.068)+vec3(.17,.14,.20)*v+.05*fibre;
@@ -490,7 +564,7 @@ function arms(b: Brush) {
       width = free ? 0.074 : 0.079,
       depth = free ? 0.09 : 0.082,
       sag = free ? -0.03 : -0.004;
-    b.loft(silk, [[0, 0, -0.055, 0.052], [0, 0, 0.02, 0.066], [0, sag, lip, width, depth]], 14, 0.006);
+    b.loft(cuff, [[0, 0, -0.055, 0.052], [0, 0, 0.02, 0.066], [0, sag, lip, width, depth]], 14, 0.006);
     b.loft(gilt, [[0, sag, lip, width, depth], [0, sag, lip + 0.008, width + 0.001, depth + 0.001]], 14, 0.002);
     b.loft(wine, [[0, sag, lip + 0.008, width, -depth], [0, sag, lip - 0.02, 0.064, -0.074], [0, 0, 0.02, 0.05, -0.052]], 14, 0);
   }
