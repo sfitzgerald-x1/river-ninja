@@ -1,0 +1,151 @@
+// Which event makes which sound. No Web Audio, no DOM: it reads the event and the level and changes neither.
+import type { GameEvents, HitKind, Level } from '../core/contract';
+import type { Vec3 } from '../core/math';
+import type { PhysicsWorld } from '../core/physics';
+import { createFooting, type Footing } from './ground';
+import { SOUNDS, dB, type SoundName } from './sounds';
+
+/** One sound to play. The listener reuses a single object: read it before the next event. */
+export interface Cue {
+  name: SoundName;
+  x: number;
+  y: number;
+  z: number;
+  /** The same sound of the same owner plays once within a few milliseconds. */
+  owner: number;
+  /** At the player's own body: no distance loss, hardly any pan. */
+  own: boolean;
+  /** Factor, not dB. */
+  gain: number;
+  speed: number;
+}
+
+export const LISTENED = ['footstep', 'dodge', 'jump', 'land', 'swipe', 'hit', 'deflect', 'throw', 'projectileImpact'] as const satisfies readonly (keyof GameEvents)[];
+export type Listened = (typeof LISTENED)[number];
+
+const STEP: Record<Footing, SoundName> = { earth: 'step-earth', wood: 'step-wood', stone: 'step-stone', snow: 'step-snow', water: 'step-water' };
+
+/** Every kind of hit: 'near' = a blade or a body at arm's length, 'thrown' = a blade that flew, 'none' = no sound yet. A new kind must be sorted here. */
+const HIT: Record<HitKind, 'near' | 'thrown' | 'none'> = {
+  swipe: 'near',
+  spin: 'near',
+  assassination: 'near',
+  drop: 'near',
+  rush: 'near',
+  sprintSlash: 'near',
+  legSweep: 'near',
+  heavy: 'near',
+  launcher: 'near',
+  finisher: 'near',
+  enemySlash: 'near',
+  enemyRush: 'near',
+  shogunHeavy: 'near',
+  shuriken: 'thrown',
+  enemyShuriken: 'thrown',
+  enemyArrow: 'thrown',
+  fire: 'none',
+  enemyFire: 'none',
+  hazard: 'none',
+};
+
+const SOFT = 5; // m/s: slower landings are only a step
+const HARD = 13;
+const RING = 64; // thrown blades remembered: more than are ever in the air
+const PROBE = 0.3; // m either side of an impact
+
+export interface Listener {
+  hear<K extends Listened>(type: K, e: GameEvents[K]): Cue | null;
+}
+
+export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'>; playerId: () => number; all?: boolean }): Listener {
+  const footing = createFooting(o.level);
+  const out: Cue = { name: 'step-earth', x: 0, y: 0, z: 0, owner: 0, own: false, gain: 1, speed: 1 };
+  const ids = new Float64Array(RING).fill(NaN);
+  const throwers = new Float64Array(RING);
+  let next = 0;
+  const from: Vec3 = { x: 0, y: 0, z: 0 };
+  const to: Vec3 = { x: 0, y: 0, z: 0 };
+
+  const cue = (name: SoundName, pos: Vec3, owner: number, own: boolean, db = 0, speed = 1): Cue => {
+    out.name = name;
+    out.x = pos.x;
+    out.y = pos.y;
+    out.z = pos.z;
+    out.owner = owner;
+    out.own = own;
+    out.gain = dB(db);
+    out.speed = speed;
+    return out;
+  };
+
+  const hears: { [K in Listened]: (e: GameEvents[K]) => Cue | null } = {
+    footstep(e) {
+      const own = e.id === o.playerId();
+      return cue(STEP[footing(e.surface, e.pos.x, e.pos.y, e.pos.z)], e.pos, e.id, own, (e.run ? 0 : -5) + (own ? 0 : -4));
+    },
+    dodge: (e) => (e.air ? null : cue('roll', e.pos, e.id, e.id === o.playerId())),
+    jump: (e) => cue('jump', e.pos, e.id, e.id === o.playerId(), 0, e.kind === 'double' || e.kind === 'wall' ? 1.12 : 1),
+    land(e) {
+      if (!(e.impact >= SOFT)) return null;
+      const own = e.id === o.playerId();
+      if (e.impact > HARD) return cue('land-hard', e.pos, e.id, own);
+      return cue('land-soft', e.pos, e.id, own, -8 * (1 - (e.impact - SOFT) / (HARD - SOFT)));
+    },
+    swipe(e) {
+      const big = e.style === 'heavy' || e.style === 'wide' || e.style === 'launcher';
+      return cue('sword-swish', e.pos, e.ownerId, e.ownerId === o.playerId(), big ? 2 : 0, big ? 0.85 : e.air ? 1.06 : 1);
+    },
+    hit(e) {
+      const how = HIT[e.kind];
+      if (how === 'none') return null;
+      const me = o.playerId();
+      const big = e.heavy || e.killed;
+      // a star that strikes far away is heard from there, though it is his
+      return cue('hit-body', e.pos, e.attackerId, e.targetId === me || (how === 'near' && e.attackerId === me), big ? 2 : 0, big ? 0.9 : 1);
+    },
+    deflect(e) {
+      // `guard` is also set on a star he rolled or stepped away from, so `by` is asked first
+      if (e.by !== undefined && e.by !== 'guard' && e.by !== 'parry') return null;
+      if (e.kind !== undefined && HIT[e.kind] === 'none') return null; // fire on a guard does not ring
+      // no kind, no guard: the sword cut a thrown weapon out of the air
+      const cut = e.kind === undefined && !e.guard && e.by === undefined;
+      const thrown = cut || (e.kind !== undefined && HIT[e.kind] === 'thrown');
+      if (!thrown && !e.guard && e.by === undefined) return null; // i-frames
+      const me = o.playerId();
+      return cue('blade-on-blade', e.pos, e.attackerId, e.attackerId === me && (cut || !thrown), thrown ? -5 : 0, thrown ? 1.25 : 1);
+    },
+    throw(e) {
+      if (e.kind !== undefined && e.kind !== 'shuriken' && e.kind !== 'kunai') return null;
+      ids[next] = e.projectileId;
+      throwers[next] = e.ownerId;
+      next = (next + 1) % RING;
+      return cue('shuriken-throw', e.pos, e.ownerId, e.ownerId === o.playerId());
+    },
+    projectileImpact(e) {
+      if (e.onEntity) return null; // the body makes a `hit` or a `deflect`
+      const i = ids.indexOf(e.projectileId);
+      if (i < 0) return null;
+      const { pos, normal } = e;
+      from.x = pos.x + normal.x * PROBE;
+      from.y = pos.y + normal.y * PROBE;
+      from.z = pos.z + normal.z * PROBE;
+      to.x = pos.x - normal.x * PROBE;
+      to.y = pos.y - normal.y * PROBE;
+      to.z = pos.z - normal.z * PROBE;
+      const ray = o.physics.raycast(from, to);
+      const foot = !ray ? 'stone' : footing(ray.solid ? ray.solid.material : 'terrain', pos.x, pos.y, pos.z);
+      // the star is not its thrower: his own step in the same moment must not swallow it
+      const owner = -1 - throwers[i];
+      if (foot === 'wood') return cue('shuriken-wood', pos, owner, false);
+      if (foot === 'stone') return cue('shuriken-stone', pos, owner, false);
+      return cue(STEP[foot], pos, owner, false, 4);
+    },
+  };
+
+  return {
+    hear(type, e) {
+      const c = hears[type](e);
+      return c && (o.all || SOUNDS[c.name].game) ? c : null;
+    },
+  };
+}

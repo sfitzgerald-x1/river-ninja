@@ -1,0 +1,42 @@
+Sound effects of River Ninja (first.bin), made by src/audio/tools/make.py.
+All recordings are CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/); they are cut, filtered and mixed.
+
+"50 RPG sound effects"
+  Author:  Kenney
+  Address: https://opengameart.org/content/50-rpg-sound-effects
+  Licence: CC0 1.0
+  Used in: step-earth/b, step-wood/a, step-wood/b, step-stone/b, jump/a, jump/b, land-soft/a, land-hard/a, roll/a, hit-body/a, blade-on-blade/b, shuriken-wood/a, shuriken-stone/a
+
+"100 CC0 SFX"
+  Author:  rubberduck
+  Address: https://opengameart.org/content/100-cc0-sfx
+  Licence: CC0 1.0
+  Used in: step-wood/b, step-water/a, land-hard/a, hit-body/b, shuriken-stone/a
+
+"Fantozzi's Footsteps (Grass/Sand & Stone)"
+  Author:  Fantozzi (submitted by qubodup)
+  Address: https://opengameart.org/content/fantozzis-footsteps-grasssand-stone
+  Licence: CC0 1.0
+  Used in: step-earth/a, step-earth/b, step-stone/a, step-stone/b, step-snow/b, land-hard/b, shuriken-stone/a
+
+"Swishes Sound Pack"
+  Author:  artisticdude
+  Address: https://opengameart.org/content/swishes-sound-pack
+  Licence: CC0 1.0
+  Used in: sword-swish/a, shuriken-throw/a
+
+"Swish - bamboo stick weapon swhoshes"
+  Author:  qubodup
+  Address: https://opengameart.org/content/swish-bamboo-stick-weapon-swhoshes
+  Licence: CC0 1.0
+  Used in: sword-swish/b
+
+"20 Sword Sound Effects (Attacks and Clashes)"
+  Author:  StarNinjas
+  Address: https://opengameart.org/content/20-sword-sound-effects-attacks-and-clashes
+  Licence: CC0 1.0
+  Used in: blade-on-blade/a, shuriken-wood/a
+
+Synthesised by the script
+  Wholly:  step-snow/a, shuriken-throw/b
+  In part: step-wood/a, jump/b, land-hard/b, sword-swish/a, sword-swish/b, hit-body/b, blade-on-blade/b, shuriken-wood/a
