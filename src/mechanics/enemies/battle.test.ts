@@ -9,6 +9,8 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { LAUNCH } from '../shared/tuning';
 import { aimedAt } from '../ronin/bots';
+import { createBerserker } from '../berserker';
+import { createSorcerer } from '../sorcerer';
 import { isWisp, WispCoven } from '../wisp';
 import { Battles, BATTLE } from './battle';
 import { forgetSquad, squadFor } from './squad';
@@ -1134,5 +1136,100 @@ describe('one fight on one ground', () => {
     run(12);
     expect(coven.pending(dead as never)).toBe(false);
     expect(w.sim.actors.some(isWisp)).toBe(false);
+  });
+});
+
+describe('keepTold: every running battle keeps its living members told while the player is on its ground (Lead 3ebb64ba)', () => {
+  it('the den: 10 s behind the great maple and 10 s behind the well on its ground, berserker and sorcerer stay alert throughout', () => {
+    // GUARDS battle.ts step(): `run.toldT >= BATTLE.tellSec` -> `tell(ctx, a, p.pos)` (red without it: berserker/sorcerer drop out of alert behind cover)
+    const maple = solid(box3(-2, 0, 7, 2, 6, 11));
+    const well = solid(box3(-2, 0, 14, 2, 4, 17));
+    const l: Level = { ...flatLevel([maple, well]), battles: [{ groupId: 78, gap: 0.4, ground: [box3(-14, 0, 0, 14, 0, 24)] }] };
+    const sp: EnemySpawn[] = [
+      spawn(7801, at(0, 0, 19), PI, { groupId: 78, class: 'berserker' }),
+      spawn(7802, at(6, 0, 19), PI, { groupId: 78, class: 'sorcerer' }),
+    ];
+    l.spawns = { ...l.spawns, enemies: sp };
+    const w = setupReal([], at(0, 0, 3), l, 0);
+    const deps = { shuriken: w.kit.shuriken };
+    const ber = createBerserker(sp[0], l, deps), sor = createSorcerer(sp[1], l, deps);
+    w.sim.add(ber);
+    w.sim.add(sor);
+    const b = new Battles(l);
+    // Wake the battle once
+    (ber as unknown as { notice(c: ReturnType<World['ctx']>, p: Vec3, r: 'group'): void }).notice(w.ctx(), w.player.pos, 'group');
+    b.step(w.ctx());
+    expect(b.reports()[0].state).toBe('fighting');
+    // 10 s behind the great maple (z=5, maple blocks LOS to z=19)
+    for (let i = 0; i < 60 * 10; i++) {
+      Object.assign(w.player.pos, { x: 0, y: 0, z: 5 });
+      w.player.health.hp = w.player.health.max;
+      w.step(emptyInput());
+      b.step(w.ctx());
+      if (i % 60 === 59) {
+        expect(ber.awareness(), `behind maple t=${(i + 1) / 60}s ber`).toBe('alert');
+        expect(sor.awareness(), `behind maple t=${(i + 1) / 60}s sor`).toBe('alert');
+      }
+    }
+    // 10 s behind the well (z=12.5, well blocks LOS to z=19)
+    for (let i = 0; i < 60 * 10; i++) {
+      Object.assign(w.player.pos, { x: 0, y: 0, z: 12.5 });
+      w.player.health.hp = w.player.health.max;
+      w.step(emptyInput());
+      b.step(w.ctx());
+      if (i % 60 === 59) {
+        expect(ber.awareness(), `behind well t=${(i + 1) / 60}s ber`).toBe('alert');
+        expect(sor.awareness(), `behind well t=${(i + 1) / 60}s sor`).toBe('alert');
+      }
+    }
+  }, 30_000);
+
+  it('standing-by member is told nothing; before fight begins nobody is told; Phase, off-ground, and outsiders are never told', () => {
+    // GUARDS battle.ts step(): `!standsBy`, `report.state === 'fighting'`, `!isPhased(p)`, `inside`, `left` members only
+    const wall = solid(box3(-10, 0, 7, 10, 5, 8));
+    const l: Level = {
+      ...flatLevel([wall]),
+      battles: [{ groupId: 78, gap: 0.4, ground: [box3(-10, 0, 0, 10, 0, 20)], standBy: [{ id: 7802, fallen: 1 }] }],
+    };
+    const sp: EnemySpawn[] = [
+      spawn(7801, at(-3, 0, 12), 0, { groupId: 78 }), // facing +Z away behind wall
+      spawn(7802, at(3, 0, 12), 0, { groupId: 78 }), // standBy member
+      spawn(7901, at(0, 0, 15), 0, { groupId: 79 }), // outsider (different group)
+    ];
+    const w = world(sp, at(0, 0, 3), l), b = new Battles(l);
+    const [m1, m2, out] = w.ninjas;
+    // 1. Before fight begins: sneaking/standing on ground unseen stays unseen
+    stand(w, 3, 3, () => void b.step(w.ctx()));
+    expect(b.reports()[0].state).toBe('waiting');
+    expect([m1.awareness(), m2.awareness(), out.awareness()]).toEqual(['unaware', 'unaware', 'unaware']);
+    // 2. Wake battle -> m1 is told; standBy m2 stays at post (standsBy = true) and outsider out stays unaware
+    m1.notice(w.ctx(), w.player.pos, 'group');
+    const m2Post = { ...m2.pos };
+    let m2Told = 0, outTold = 0;
+    const origM2 = m2.notice.bind(m2), origOut = out.notice.bind(out);
+    m2.notice = (...args) => { m2Told++; return origM2(...args); };
+    out.notice = (...args) => { outTold++; return origOut(...args); };
+    stand(w, 3, 3, () => void b.step(w.ctx()));
+    expect(b.reports()[0].state).toBe('fighting');
+    expect(standsBy(w.sim.physics, m2)).toBe(true);
+    expect(m2Told, 'standBy member told nothing').toBe(0);
+    expect(Math.hypot(m2.pos.x - m2Post.x, m2.pos.z - m2Post.z), 'standBy stays at post').toBeLessThan(0.5);
+    expect(outTold, 'outsider never told').toBe(0);
+    expect(out.awareness()).toBe('unaware');
+    // 3. Phase: nobody is told while player is phased
+    let m1Told = 0;
+    const origM1 = m1.notice.bind(m1);
+    m1.notice = (...args) => { m1Told++; return origM1(...args); };
+    const origView = w.player.view.bind(w.player);
+    w.player.view = () => ({ ...origView(), phased: true });
+    stand(w, 3, 3, () => void b.step(w.ctx()));
+    expect(m1Told, 'phased player: nobody told').toBe(0);
+    w.player.view = origView;
+    // 4. Off the ground: nobody is told
+    stand(w, -5, 3, () => void b.step(w.ctx()));
+    expect(m1Told, 'off ground: nobody told').toBe(0);
+    // 5. Back on the ground (unphased): m1 IS told again
+    stand(w, 3, 2, () => void b.step(w.ctx()));
+    expect(m1Told, 'back on ground: member told again').toBeGreaterThan(0);
   });
 });

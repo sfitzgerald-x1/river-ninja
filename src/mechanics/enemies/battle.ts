@@ -5,11 +5,11 @@ import { boxCenter, distXZ, forwardFromYaw, yawOf, type Box3, type Vec3 } from '
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { isArcher } from '../archer';
 import { isPhantom } from '../phantom';
-import { battleOf, companiesOf, edgeBetween, groundParts, onActiveGround, onGround, setActiveActGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, struckStandingBy, type BattleCompany, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
+import { battleOf, companiesOf, edgeBetween, groundParts, onActiveGround, onGround, setActiveActGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, standsBy, struckStandingBy, type BattleCompany, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
 import type { HitResultEx } from '../shared/damage';
 import { isBossActor } from '../shared/enemy';
 import { arriveOnCap } from '../shared/kinematics';
-import { inPicture } from '../shared/perception';
+import { inPicture, isPhased } from '../shared/perception';
 import { TURN, type SharedTurn } from '../shared/turn';
 import { isSorcerer } from '../sorcerer';
 import { isWisp, WispCoven, type Escort } from '../wisp';
@@ -19,6 +19,8 @@ import { squadFor } from './squad';
 export const BATTLE = {
   /** s outside its ground, added up over one attempt (stepping back in gives none of it back), after which it is as it was. */
   outside: 10,
+  /** s between periodic group-notices to living members while a battle is fought and the player is on its ground (Lead 3ebb64ba). */
+  tellSec: 1,
   /** (passage) default free s at the start of each visit to an outside passage box (e.g. pagoda lower room & stair; Lead 1c60b269). */
   passageGrace: 2.5,
   /** s after a boss's fight is over before the battles wake. */
@@ -243,6 +245,10 @@ class Garden {
   /** Is `id` in any act's company or wave (brought in when its act opens, not pre-spawned at level load)? */
   deferred(id: number): boolean {
     return this.actOf.has(id);
+  }
+  /** In the pause between a keeper's fall and the next act opening? */
+  between(): boolean {
+    return this.fellT !== null;
   }
   /** Is it a fault if this one is not in the game? (One of a company comes with his act and takes his time, and leaves as it breaks.) */
   expects(id: number): boolean {
@@ -583,6 +589,8 @@ interface Run {
   visit: number;
   /** s spent continuously in a `passage` box during the current visit (resets when back on ground or outside the passage) */
   passageT: number;
+  /** s since the last periodic group-notice to living members while fighting on ground (Lead 3ebb64ba) */
+  toldT: number;
   /** those of them for whom it has started over already, until they are back; and how many there have ever been. A FAULT of the game wherever
    *  it is not 0: starting over is the net under it, not its cure. */
   away: Set<number>;
@@ -620,7 +628,7 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, garden, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, passageT: 0, away: new Set<number>(), everGone: 0 }];
+      return [{ spec, garden, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, passageT: 0, toldT: 0, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -759,6 +767,19 @@ export class Battles {
       // (acts with a ground of their own: as one opens the clock stands a while, wherever he is. On the strip it stands too, and he is warned from the first step)
       const walks = !!garden?.walksOver(ctx.dt, p?.pos), strip = !walks && !!p && inside && !!garden && !onActiveGround(ctx.physics, spec, p.pos.x, p.pos.z, p.pos.y, false);
       this.closeParts(ctx.physics, run, left); // (after those looks: the step in which the last of them falls still counts as inside)
+      // KEEP TOLD (Lead 3ebb64ba): while the battle is fought, not held, player alive, not phased and on its ground/strip (and not between two acts),
+      // once every BATTLE.tellSec tell every living member who is not standing by where he is so keepers never drop out of alert behind cover.
+      if (p?.alive() && !isPhased(p) && inside && !garden?.between()) {
+        run.toldT += ctx.dt;
+        if (run.toldT >= BATTLE.tellSec - 1e-9) {
+          run.toldT = 0;
+          for (const a of left) {
+            if (!standsBy(ctx.physics, a) && !run.idle.has(a.id) && !garden?.aside(a.id)) tell(ctx, a, { ...p.pos });
+          }
+        }
+      } else {
+        run.toldT = 0;
+      }
       if (!spec.ground || !p || !p.alive() || inside || walks) {
         run.visit = 0;
         run.passageT = 0;
@@ -1089,6 +1110,7 @@ export class Battles {
       r.gone = 0;
       r.visit = 0;
       r.passageT = 0;
+      r.toldT = 0;
       if (this.awayNow?.groupId === groupId) this.awayNow = null;
       Object.assign(r.report, { state: 'waiting', outside: 0 });
       if (r.report.wisps) r.report.wisps.risen = 0;
