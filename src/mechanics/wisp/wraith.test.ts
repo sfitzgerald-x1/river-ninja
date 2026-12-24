@@ -1,15 +1,18 @@
 // THE MAUSOLEUM WRAITH GUARD (src/mechanics/wisp/wraith.ts): Captain 990a4107, Mechanics Lead 624fd9c7.
 // Every rule has a row with a // GUARDS comment.
 import { describe, expect, it } from 'vitest';
-import type { EnemySpawn, Level } from '../../core/contract';
+import { FIXED_DT, type Actor, type Battle, type EnemySpawn, type InputState, type Level, type SimContext } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { box3, distXZ, forwardFromYaw, type Vec3 } from '../../core/math';
-import { NO_BATTLES, persistableKilled } from '../../game/runSave';
+import { heldBattles, NO_BATTLES, persistableKilled } from '../../game/runSave';
+import { squadFor } from '../enemies';
+import { Battles } from '../enemies/battle';
 import { at, flatLevel, setupReal } from '../enemies/testkit';
-import { onGround } from '../shared/battle';
+import { onGround, standsBy } from '../shared/battle';
 import { deliverHit, makeHit, type HitResultEx } from '../shared/damage';
 import { inPicture } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
+import { TURN } from '../shared/turn';
 import { createWraith, WISP, WRAITH, WraithActor } from './index';
 
 const GROUND = [box3(-20, 0, -10, 20, 0, 25)];
@@ -317,4 +320,268 @@ describe('the mausoleum wraith guard (wraith.ts)', () => {
     expect(wins).toBeGreaterThanOrEqual(18);
     expect(median).toBeLessThanOrEqual(1);
   }, 60_000);
+});
+
+// ---------------------------------------------------------------- IN A HEART BATTLE (Level.battles names its group)
+const WRAITH_ID = 4901;
+const FELLOW_ID = 4902;
+const G = 490;
+
+/** A fellow member who only stands there and knows of the player: the row says when he falls. */
+function makeFellow(pos: Vec3): { actor: Actor; fall(): void } {
+  let hp = 1;
+  const vel = at(0, 0, 0);
+  const actor: Actor & { groupId: number } = {
+    id: FELLOW_ID, groupId: G, kind: 'ninja', faction: 'enemy', pos, vel, yaw: 0,
+    bounds: () => box3(pos.x - 0.35, 0, pos.z - 0.35, pos.x + 0.35, 1.7, pos.z + 0.35),
+    alive: () => hp > 0,
+    hp: () => hp,
+    maxHp: () => 1,
+    awareness: () => 'alert',
+    receiveHit: () => ({ applied: false, damage: 0, killed: false }),
+    update: () => {},
+    view: () => ({ id: FELLOW_ID, kind: 'ninja', pos, vel, yaw: 0, anim: 'idle', animTime: 0, animProgress: 0, comboIndex: 0, charge: 0, grounded: true, wallNormal: null, climbDir: null, height: 1.7, hp, maxHp: 1, invulnerable: false, hitFlash: 0, awareness: 'alert', hidden: false, aim: null, targetId: null }),
+  };
+  return { actor, fall: () => void (hp = 0) };
+}
+
+/** The wraith in a battle run by the real runner. The player is put back on `he` and made whole before every step, and looks at the wraith
+ *  (while there is none to see: where he last looked) through a camera 4 m behind him. */
+function battleStage(he: Vec3, rules: Partial<Battle> = {}, withFellow = false) {
+  const spawn = makeSpawn();
+  const fellow = withFellow ? makeFellow(at(0, 0, -8)) : null;
+  const level: Level = { ...makeLevel(), battles: [{ groupId: G, gap: 0.4, ground: GROUND, ...rules }] };
+  const enemies: EnemySpawn[] = [spawn, ...(fellow ? [{ id: FELLOW_ID, kind: 'ninja' as const, pos: at(0, 0, -8), yaw: 0, groupId: G }] : [])];
+  level.spawns = { ...level.spawns, enemies };
+  const w = setupReal([], { ...he }, level, 0);
+  const wraith = createWraith(spawn, level) as WraithActor;
+  w.sim.add(wraith);
+  if (fellow) w.sim.add(fellow.actor);
+  const battles = new Battles(level);
+  const camera = (yaw: number): InputState => {
+    const i = look(yaw);
+    const f = forwardFromYaw(yaw);
+    i.cameraPos = at(me.he.x - f.x * 4, 2.2, me.he.z - f.z * 4);
+    i.aimDir = { x: f.x, y: 0, z: f.z };
+    i.fovY = Math.PI / 3;
+    i.aspect = 16 / 9;
+    return i;
+  };
+  const me = {
+    w, wraith, fellow, battles, level,
+    he: { ...he },
+    yaw: 0,
+    /** false: he keeps looking along `yaw` */
+    follow: true,
+    turn: () => squadFor(w.sim.physics, G).turn!,
+    ctx: (): SimContext => w.sim.context(camera(me.yaw), FIXED_DT),
+    strikes: [] as { tellId: number; dangerStart: number; at: number }[],
+    cancelled: [] as number[],
+    rises: 0,
+    step(): void {
+      Object.assign(w.player.pos, me.he);
+      w.player.health.hp = w.player.health.max;
+      if (me.follow && !wraith.untargetableNow()) me.yaw = yawToward(me.he, wraith.pos);
+      w.sim.step(camera(me.yaw), FIXED_DT);
+      battles.step(me.ctx());
+    },
+    /** Steps until `done`, for `secs` at most: whether it came. */
+    until(secs: number, done: () => boolean): boolean {
+      for (let i = 0; i < Math.round(secs * 60); i++) {
+        me.step();
+        if (done()) return true;
+      }
+      return false;
+    },
+    run: (secs: number, each: () => void = () => {}): void => void me.until(secs, () => (each(), false)),
+    hit: (): HitResultEx => deliverHit(me.ctx(), wraith, makeHit(w.player, wraith, { kind: 'swipe', damage: 10, knockback: 0 })),
+    /** The rules of every grave it rises from, read on the step in which it begins to rise. */
+    expectGoodRise(what: string): void {
+      expect(wraith.currentSeq(), what).toBe('rise');
+      expect(onGround(GROUND, wraith.pos.x, wraith.pos.z), `${what}: on the ground`).toBe(true);
+      expect(distXZ(wraith.pos, me.he), `${what}: >= 5 m`).toBeGreaterThanOrEqual(WRAITH.minRiseDist - 0.05);
+      expect(inPicture(me.ctx(), { ...wraith.pos, y: wraith.pos.y + WISP.chest }), `${what}: in his picture`).toBe(true);
+    },
+  };
+  w.sim.events.on('groundTell', (e) => {
+    if (e.ownerId !== WRAITH_ID) return;
+    if (e.kind === 'wispRise') me.rises++;
+    if (e.kind === 'wispStrike') me.strikes.push({ tellId: e.tellId!, dangerStart: e.dangerStart!, at: w.sim.time });
+  });
+  w.sim.events.on('groundTellCancel', (e) => {
+    if (e.ownerId === WRAITH_ID) me.cancelled.push(e.tellId);
+  });
+  return me;
+}
+type BattleStage = ReturnType<typeof battleStage>;
+
+function expectBuried(s: BattleStage, what: string): void {
+  const v = s.wraith.view();
+  expect(s.wraith.currentSeq(), what).toBe('buried');
+  expect([v.hidden, v.presence, v.untargetable, s.wraith.noBodyContact], what).toEqual([true, 0, true, true]);
+}
+
+describe('the wraith in a heart battle (wraith.ts)', () => {
+  it("an opening: buried, unseen and not to be hit until its `alone` is over, then it rises from a grave in the player's picture", () => {
+    // GUARDS WraithActor.runBuried() / released() (TURN.alone), receiveHit() while buried, pickGrave()
+    const s = battleStage(at(0, 0, 4), { opening: { quiet: 1, alone: 3 } });
+    expectBuried(s, 'before the first step');
+    s.run(2.9, () => expectBuried(s, `t=${s.w.sim.time.toFixed(2)}`));
+    expect(s.battles.reports()[0].state, 'it woke, and so the battle began').toBe('fighting');
+    const blow = makeHit(s.w.player, s.wraith, { kind: 'swipe', damage: 10, knockback: 0 });
+    expect(s.wraith.receiveHit(blow, s.ctx())).toEqual({ applied: false, damage: 0, killed: false });
+    expect(s.wraith.lives()).toBe(3);
+    expect(s.rises).toBe(0);
+
+    expect(s.until(0.5, () => s.wraith.currentSeq() === 'rise'), 'released, it rises').toBe(true);
+    s.expectGoodRise('first rise');
+    expect(distXZ(s.wraith.pos, s.he), '>= 8 m where a grave allows it').toBeGreaterThanOrEqual(WRAITH.farRiseDist);
+    expect(s.rises).toBe(1);
+    // the same rise as ever: not to be hit below half presence, whole at its end
+    expect(s.wraith.view().hidden).toBe(false);
+    expect(s.hit().applied).toBe(false);
+    expect(s.until(WRAITH.riseTime[0] + 0.1, () => s.wraith.currentSeq() === 'hover')).toBe(true);
+    expect(s.wraith.view().presence).toBeUndefined();
+  });
+
+  it('standing by: buried until the battle lets it join', () => {
+    // GUARDS WraithActor.released(): standsBy
+    const s = battleStage(at(0, 0, 4), { standBy: [{ id: WRAITH_ID, fallen: 1 }] }, true);
+    s.step();
+    expect(standsBy(s.w.sim.physics, s.wraith)).toBe(true);
+    s.run(4, () => expectBuried(s, `t=${s.w.sim.time.toFixed(2)}`));
+    s.fellow!.fall();
+    expect(s.until(1, () => s.wraith.currentSeq() === 'rise')).toBe(true);
+    s.expectGoodRise('it joins');
+  });
+
+  it('a grave near him or behind him is not taken: >= 5 m where nothing in his picture is 8 m away, and none out of his picture', () => {
+    // GUARDS pickGrave(): farRiseDist before minRiseDist, inPicture
+    const near = battleStage(at(0, 0, 11)); // (the post 3 m ahead, one grave 7 m ahead, the others out of the picture)
+    expect(near.until(1, () => near.wraith.currentSeq() === 'rise')).toBe(true);
+    near.expectGoodRise('7 m ahead');
+    expect(distXZ(near.wraith.pos, at(0, 0, 18))).toBeLessThan(0.1);
+
+    const back = battleStage(at(0, 0, 11));
+    back.yaw = Math.PI; // (the two graves at z 4 are before him now)
+    expect(back.until(1, () => back.wraith.currentSeq() === 'rise')).toBe(true);
+    back.expectGoodRise('looking the other way');
+    expect(back.wraith.pos.z).toBeLessThan(5);
+  });
+
+  it("no warning while another member holds the turn; called off, or dissolved, its own turn is free in that step", () => {
+    // GUARDS tryWindup(): turn.ask before the warning; callOff() and receiveHit(): groundTellCancel + turn.end
+    const s = battleStage(at(0, 0, 4), {}, true);
+    expect(s.until(1, () => s.wraith.currentSeq() === 'rise')).toBe(true);
+    s.turn().begin(FELLOW_ID, s.w.sim.time, s.w.sim.time + 1000);
+    s.run(12);
+    expect(s.strikes, 'the turn is another one\'s').toEqual([]);
+    s.turn().end(FELLOW_ID, s.w.sim.time);
+    const freed = s.w.sim.time;
+    expect(s.until(10, () => s.strikes.length === 1), 'then it is its own').toBe(true);
+    expect(s.strikes[0].at).toBeGreaterThanOrEqual(freed + 0.4 - FIXED_DT - 1e-6);
+    expect(s.wraith.currentSeq()).toBe('windup');
+    expect(s.turn().holds(WRAITH_ID)).toBe(true);
+
+    s.wraith.callOff(s.ctx());
+    expect(s.cancelled).toEqual([s.strikes[0].tellId]);
+    expect(s.turn().holds(WRAITH_ID)).toBe(false);
+    expect([s.wraith.currentSeq(), s.wraith.tell()]).toEqual(['hover', null]);
+
+    expect(s.until(12, () => s.strikes.length === 2), 'it warns again').toBe(true);
+    expect(s.turn().holds(WRAITH_ID)).toBe(true);
+    expect(s.hit()).toEqual({ applied: true, damage: 1, killed: false });
+    expect(s.cancelled).toEqual([s.strikes[0].tellId, s.strikes[1].tellId]);
+    expect(s.turn().holds(WRAITH_ID), 'dissolved in its warning').toBe(false);
+    expect(s.wraith.currentSeq()).toBe('dissolve');
+
+    expect(s.until(20, () => s.strikes.length === 3)).toBe(true);
+    const turn = s.turn();
+    expect(turn.holds(WRAITH_ID)).toBe(true);
+    s.wraith.retire(s.ctx());
+    expect(s.cancelled.at(-1)).toBe(s.strikes[2].tellId);
+    expect(turn.holds(WRAITH_ID), 'taken out of the game').toBe(false);
+  });
+
+  it('left alone it charges again and again, and ends every turn itself', () => {
+    // GUARDS runCut(): endTurn on the contact tick; begin()'s `latest` lies past it
+    const s = battleStage(at(0, 0, 4));
+    s.run(40);
+    expect(s.strikes.length).toBeGreaterThanOrEqual(3);
+    expect(s.wraith.stats.cuts).toBeGreaterThan(0);
+    expect(s.turn().stats).toMatchObject({ overran: 0, clashes: 0 });
+  });
+
+  it('a cut on its contact tick is not called off', () => {
+    // GUARDS callOff(): contactAt
+    const s = battleStage(at(0, 0, 4));
+    expect(s.until(15, () => s.strikes.length === 1)).toBe(true);
+    const { at: from, dangerStart } = s.strikes[0];
+    expect(s.until(2, () => s.w.sim.time >= from + dangerStart - 1e-9)).toBe(true);
+    const cuts = s.wraith.stats.cuts;
+    s.wraith.callOff(s.ctx());
+    expect(s.cancelled).toEqual([]);
+    s.step();
+    expect(s.wraith.stats.cuts).toBe(cuts + 1);
+  });
+
+  it('without a place near the player it holds off in the ring and begins nothing', () => {
+    // GUARDS runHover(): turn.mayPress, TURN.ring
+    const s = battleStage(at(0, 0, 4), { pressing: { max: 1, within: 6 } }, true);
+    expect(s.until(1, () => s.wraith.currentSeq() === 'rise')).toBe(true);
+    // (the fellow keeps the one place; TURN.pressFor is 6 s)
+    s.run(4.5, () => {
+      s.turn().mayPress(FELLOW_ID, s.w.sim.time, 3);
+      if (s.wraith.currentSeq() === 'hover') expect(distXZ(s.wraith.pos, s.he)).toBeGreaterThanOrEqual(TURN.ring.min - 0.5);
+    });
+    expect(s.wraith.currentSeq()).toBe('hover');
+    expect(s.strikes).toEqual([]);
+    expect(s.until(10, () => s.strikes.length > 0), 'the place is free').toBe(true);
+  });
+
+  it("across the battle's edge it opens no warning and loses no life", () => {
+    // GUARDS seesPlayer() / receiveHit(): edgeBetween
+    const s = battleStage(at(0, 0, 4));
+    expect(s.until(3, () => s.wraith.currentSeq() === 'hover')).toBe(true);
+    const before = s.strikes.length;
+    s.he = at(0, 0, -12); // (2 m outside)
+    s.run(6);
+    expect(s.strikes.length).toBe(before);
+    expect(s.hit().applied, 'turned at the edge').toBe(false);
+    const blow = makeHit(s.w.player, s.wraith, { kind: 'swipe', damage: 10, knockback: 0 });
+    expect(s.wraith.receiveHit(blow, s.ctx())).toEqual({ applied: true, damage: 0, killed: false });
+    expect(s.wraith.lives()).toBe(3);
+
+    // buried, it does not even wake for him out there
+    const out = battleStage(at(0, 0, -12));
+    out.run(3, () => expectBuried(out, 'he is outside'));
+    expect(out.wraith.awareness()).toBe('unaware');
+  });
+
+  it('on the ground: two lives, each risen again from a grave before him, and the third kill; the warning stays 1.0 s on all three', () => {
+    // GUARDS receiveHit() in a battle, pickGrave() on lives 2 and 3, WISP.charge.minWarning; the save's rule for a battle not won
+    const s = battleStage(at(0, 0, 6));
+    for (let life = 1; life <= 3; life++) {
+      expect(s.until(3, () => s.wraith.currentSeq() === 'rise'), `life ${life} rises`).toBe(true);
+      s.expectGoodRise(`life ${life}`);
+      const seen = s.strikes.length;
+      expect(s.until(20, () => s.strikes.length > seen), `life ${life} warns`).toBe(true);
+      expect(s.strikes[seen].dangerStart, `life ${life}`).toBeGreaterThanOrEqual(WISP.charge.minWarning - 1e-6);
+      expect(s.hit()).toEqual({ applied: true, damage: 1, killed: life === 3 });
+      expect([s.wraith.lives(), s.wraith.alive()]).toEqual([3 - life, life < 3]);
+      expect(s.turn().holds(WRAITH_ID)).toBe(false);
+    }
+    expect(persistableKilled([WRAITH_ID], [], new Set(), heldBattles(s.level, new Set())), 'not saved before the battle is won').toEqual([]);
+    s.step();
+    expect(s.battles.reports()[0].state).toBe('won');
+  });
+
+  it("a battle of another group changes nothing for the tomb's guard", () => {
+    // GUARDS the constructor: `battle` only for its own group
+    const level: Level = { ...makeLevel(), battles: [{ groupId: 7701, gap: 0.4, ground: [box3(40, 0, 40, 50, 0, 50)] }] };
+    const guard = createWraith(makeSpawn(), level) as WraithActor;
+    expect(guard.currentSeq()).toBe('idle');
+    expect([guard.view().hidden, guard.view().presence, guard.view().untargetable]).toEqual([false, undefined, undefined]);
+    expect(guard.pos).toEqual(POST);
+  });
 });
