@@ -9,7 +9,6 @@ import { Sim } from '../../../core/sim';
 import { terrainFromFn } from '../../../core/terrain';
 import { makeTestLevel } from '../../../core/testLevel';
 import { createPlayer } from '../../../mechanics/player';
-import { BODY } from '../../metrics';
 import { capExitProblems, SLIDE_TOP_MAX_WIDTH, slideTopProblems } from '../../slideTop';
 import { PAGODA } from './courtPagoda';
 import { GARDEN_BIG as G, type GardenKind } from './gardenBig';
