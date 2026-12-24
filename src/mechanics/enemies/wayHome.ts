@@ -33,16 +33,23 @@ export const WAY = {
 } as const;
 
 /** The ground planner in the words of the question; one for each red: a planner keeps GRID.openSlots searches open
- *  and has further askers wait, and with his own nobody waits for a mate's. (The cells one has opened, and each step's budget, they share all the same.) */
-export const footPlanner = (phys: PhysicsWorld): WayPlanner => {
-  const g = new GroundPlanner(phys, R, H, GRID.maxRise, WAY.wade);
-  g.gentle = true; // (his question can wait: 15 new cells a step for all such askers together, not 100)
-  return {
-    path: (from, to, now) => {
-      const r = g.path(from, to, 1, now);
-      return r === PENDING ? 'unknown' : isPartial(r) ? 'unproven' : (r ?? 'none');
-    },
+ *  and has further askers wait, and with his own nobody waits for a mate's. (The cells one has opened, and each step's budget, they share all the same.)
+ *  `back` (lazy): the same planner with `backwards = true` for `WayHome`'s reversed second try so legs crossing a low rail are refused (Lead 1bf80235). */
+export const footPlanner = (phys: PhysicsWorld): WayPlanner & { readonly back?: WayPlanner } => {
+  const make = (backwards: boolean): WayPlanner => {
+    const g = new GroundPlanner(phys, R, H, GRID.maxRise, WAY.wade, 1, backwards);
+    g.gentle = true; // (his question can wait: 15 new cells a step for all such askers together, not 100)
+    return {
+      path: (from, to, now) => {
+        const r = g.path(from, to, 1, now);
+        return r === PENDING ? 'unknown' : isPartial(r) ? 'unproven' : (r ?? 'none');
+      },
+    };
   };
+  const fwd = make(false) as WayPlanner & { readonly back?: WayPlanner };
+  let b: WayPlanner | undefined;
+  Object.defineProperty(fwd, 'back', { get: () => (b ??= make(true)) });
+  return fwd;
 };
 
 /** A few points of the path he has gone since he left his post, the first and the last always among them. One buffer, never grown. */
@@ -232,8 +239,9 @@ export class WayHome {
     const h = (this.held ??= { from: { ...pos }, to: { ...to }, since: now, turned: false, asker: newWayAsker() });
     let refused = false;
     if (!this.look) {
-      // (a gentle planner takes a stair's cell of up to GRID.stairRise)
-      let r = wayOnFoot(h.asker, this.planner, h.turned ? h.to : h.from, h.turned ? h.from : h.to, now, GRID.stairRise + 0.1);
+      // (a gentle planner takes a stair's cell of up to GRID.stairRise; when turned backwards, use the backwards planner so low rails are refused)
+      const planner = h.turned ? ((this.planner as { readonly back?: WayPlanner }).back ?? this.planner) : this.planner;
+      let r = wayOnFoot(h.asker, planner, h.turned ? h.to : h.from, h.turned ? h.from : h.to, now, GRID.stairRise + 0.1);
       if (r === 'unknown') {
         if (now - h.since < WAY.askMax) return; // (he stands, and asks the same again on the next step)
         r = 'unproven';
