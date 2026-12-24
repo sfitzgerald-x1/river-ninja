@@ -11,7 +11,7 @@ import { GRID, warmUpSearch } from '../bandit/groundPath';
 import { newWayAsker, wayOnFoot, type WayAnswer } from '../shared/wayOnFoot';
 import { Battles } from './battle';
 import type { NinjaActor } from './index';
-import { INDOORS, indoorPlanner } from './ninja';
+import { INDOORS, indoorPlanner, indoorTicket } from './indoorWay';
 import { at, flatLevel, setup, solid, spawn, type World } from './testkit';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
@@ -292,20 +292,33 @@ describe('a battle without the rule', () => {
   });
 });
 
-it('7. what it costs: four reds ask the two-floor planner in the same steps', { timeout: SLOW }, () => {
-  // GUARDS: `gentle` (GRID.askCells, GRID.askWork). Harder than the game, where indoorTicket lets one ask a step
+it('7. what it costs: four reds ask the two-floor planner in the same steps (at most one served per step, under gentle cell budget)', { timeout: SLOW }, () => {
+  // GUARDS: indoorTicket (at most 1 asker served per sim step) and `gentle` (new cells sampled per step <= GRID.askCells).
+  // Prints wall-clock time for the Mac bar (< 16 ms) without making CI flaky on loaded machines (Lead 8debb7e0).
   warmUpSearch(); // (as the game does while it loads)
   const phys = new PhysicsWorld(flatLevel(pagoda()));
   const askers = [at(9, 0, 5), at(9, 0, -6), at(0, 0, 10), at(-9, 0, 2)].map((from) => ({ from, planner: indoorPlanner(phys), asker: newWayAsker(), answer: 'unknown' as WayAnswer }));
-  let longest = 0, steps = 0;
+  let longest = 0, steps = 0, maxServed = 0, maxCells = 0, prevSampled = askers[0].planner.sampled();
   for (; steps < 3000 && askers.some((q) => q.answer === 'unknown'); steps++) {
+    const now = steps * FIXED_DT;
     const t0 = performance.now();
-    for (const q of askers) if (q.answer === 'unknown') q.answer = wayOnFoot(q.asker, q.planner, q.from, BALCONY, steps * FIXED_DT, GRID.stairRise + 0.1);
+    let served = 0;
+    for (const q of askers) {
+      if (q.answer !== 'unknown') continue;
+      if (!indoorTicket(phys, q, now)) continue;
+      served++;
+      q.answer = wayOnFoot(q.asker, q.planner, q.from, BALCONY, now, GRID.stairRise + 0.1);
+    }
     longest = Math.max(longest, performance.now() - t0);
+    maxServed = Math.max(maxServed, served);
+    const nowSampled = askers[0].planner.sampled();
+    maxCells = Math.max(maxCells, nowSampled - prevSampled);
+    prevSampled = nowSampled;
   }
-  console.log(`[pagoda] four askers: all answered after ${steps} steps, the longest step ${longest.toFixed(2)} ms`);
+  console.log(`[pagoda] four askers: all answered after ${steps} steps, max ${maxServed} served/step, max ${maxCells} new cells/step (budget ${GRID.askCells}), longest step ${longest.toFixed(2)} ms`);
   for (const q of askers) expect(Array.isArray(q.answer), `a way from ${q.from.x}, ${q.from.z}`).toBe(true);
-  expect(longest).toBeLessThan(16);
+  expect(maxServed, 'at most one asker served per step').toBeLessThanOrEqual(1);
+  expect(maxCells, 'new cells sampled in one step stay within gentle budget').toBeLessThanOrEqual(GRID.askCells);
 });
 
 it('8. the red control: the same two visits with `indoors: false`, printed beside those with it', { timeout: SLOW }, () => {

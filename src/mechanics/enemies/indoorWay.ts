@@ -45,7 +45,7 @@ const openTo = (phys: SimContext['physics'], from: Vec3, to: Vec3): boolean =>
   phys.lineOfSight({ x: from.x, y: from.y + H * 0.6, z: from.z }, { x: to.x, y: to.y + BODY_SIZE.player.height * 0.6, z: to.z });
 
 /** The two-floor planner for doorways and interior stairs (shared cell cache per world, own search state per red). */
-export const indoorPlanner = (phys: SimContext['physics']): WayPlanner => {
+export const indoorPlanner = (phys: SimContext['physics']): WayPlanner & { sampled(): number } => {
   const g = new GroundPlanner(phys, R, H, GRID.maxRise, WAY.wade, GRID.deckTwo, false, 2, false);
   g.gentle = true;
   return {
@@ -53,12 +53,13 @@ export const indoorPlanner = (phys: SimContext['physics']): WayPlanner => {
       const r = g.path(from, to, 1, now);
       return r === PENDING ? 'unknown' : isPartial(r) ? 'unproven' : (r ?? 'none');
     },
+    sampled: () => g.stats().sampled,
   };
 };
 
 const indoorTickets = new WeakMap<object, { served: number; queue: { who: object; at: number }[] }>();
 /** Round-robin: at most one asker runs A* per sim step in a world. */
-function indoorTicket(phys: object, who: object, now: number): boolean {
+export function indoorTicket(phys: object, who: object, now: number): boolean {
   let t = indoorTickets.get(phys);
   if (!t) indoorTickets.set(phys, (t = { served: NaN, queue: [] }));
   t.queue = t.queue.filter((q) => now - q.at <= INDOORS.lapse);
