@@ -23,7 +23,7 @@ import { joints, type Costume, type Joint } from './model';
 import { fitShinWrap } from './playerInk';
 import { Disciplines, masterBlade } from './disciplines';
 import { TempleCuts } from './templeCuts';
-import { bodyRadius, masterPointZ, masterScale, masterSwordScale } from './dimensions';
+import { katanaPointY, bodyRadius, katanaPitch, katanaPointZ, masterPointZ, masterScale } from './dimensions';
 import { Silks } from './silks';
 import { Wanderer } from './wandererPose';
 import { Ronin } from './ronin';
@@ -37,6 +37,7 @@ import { Contacts } from './contacts';
 import { strafing } from './steps';
 import { Bow, drawingBow } from './bow';
 import { ArcherStep } from './archerStep';
+import { ArcherLean, leanTarget } from './archerLean';
 
 const actions: Partial<Record<AnimState, string>> = {
   walk: 'Walk_Loop',
@@ -180,6 +181,7 @@ export class Rig {
   private secondary?: T.AnimationAction;
   private bow?: Bow;
   private archerStep?: ArcherStep;
+  private archerLean?: ArcherLean;
   private seat?: CampSeat;
   ambushRise = false;
   readonly heavy?: Heavy;
@@ -500,6 +502,7 @@ export class Rig {
     if (v.ninjaClass === 'archer') {
       if (drawingBow(v) || a === 'bowRelease') {
         this.strike = 'Idle_Loop'; // recover with the bow lowered
+        if (leanTarget(v)) return this.strike;
         if (a === 'bowRelease') return v.comboIndex > 0 ? 'Bow_RapidShoot_Loop' : 'Bow_Shoot';
         return v.animProgress < 0.48 ? 'Bow_Notch' : 'Bow_Aim_Neutral';
       }
@@ -667,6 +670,8 @@ export class Rig {
     }
     if (this.motion?.rolling) seconds = this.motion.rollPhase * clip.duration;
     if (this.starCatch !== undefined) seconds = 0; // stationary stance under the wrist flick
+    const leaning = leanTarget(v);
+    if (leaning) seconds = 0;
     const changed = this.active?.getClip() !== clip;
     if (changed || this.blended) {
       for (const { bone, from, pos, raw, rawPos } of this.blend) {
@@ -712,6 +717,7 @@ export class Rig {
     // A delayed render may sample the action for the first time at impact.
     if (a === 'swipe' || a === 'airSwipe' || a === 'dropAttack') this.fade = Math.max(this.fade, Math.min(1, p / 0.16));
     if (fallenMage) this.fade = 1; // never stand up into the opening of Death01 on impact
+    if (leaning) this.fade = 1; // the lean supplies its own transition from the planted idle
     if (this.fall?.active) this.fade = this.fall.weight;
     if (this.executed) {
       this.fade =
@@ -914,6 +920,7 @@ export class Rig {
   }
   // GroundSit_Exit plants the right palm behind the hip before pushing up.
   // Lay the katana there, edge out, then follow the socket as the palm lifts.
+  private readonly seatRoll = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), Math.PI / 2);
   private restingBlade(v: CharacterView) {
     const p = v.anim === 'sit' ? 0 : v.animProgress;
     const blade = this.parts.sword.matrixWorld;
@@ -922,7 +929,9 @@ export class Rig {
     this.point.lerp(this.wallAxis.set(-0.306, 0.072, this.scene.position.z - 0.444), 1 - take);
     this.point.y = Math.max(0.072, this.point.y);
     const draw = clamp((p - 0.382) / 0.35, 0, 1);
+    // Rest the curved blade on its flat, with the tip clear of the floor.
     this.rotation.setFromAxisAngle(up, -0.77);
+    this.rotation.multiply(this.seatRoll);
     this.rot.slerp(this.rotation, 1 - draw * draw * (3 - 2 * draw));
     blade.compose(this.point, this.rot, this.diff);
     this.parts.sash.matrixWorld.makeScale(0, 0, 0);
@@ -1252,9 +1261,9 @@ export class Rig {
     // This clearance check runs before the final blade-length correction.
     const size = masterScale(v);
     const tip =
-      size !== 1
+      this.master || size !== 1
         ? this.diff.set(0, 0, masterPointZ / size)
-        : this.diff.set(0, 0.122, 1.059).multiplyScalar(this.master ? masterSwordScale : 1);
+        : this.diff.set(0, v.kind === 'player' ? -katanaPointY : katanaPointY, katanaPointZ);
     tip.applyMatrix4(sword.matrixWorld);
     if (tip.y < 0.135) {
       const dy = 0.135 - grip.y;
@@ -1337,6 +1346,7 @@ export class Rig {
     this.king?.beforePose(v, this, dt, time);
     this.upper?.begin(v, this, dt);
     this.contacts.restore();
+    this.archerLean?.restore();
     this.heavy?.restore();
     if (this.abilities) this.sampleBase(v, time ?? this.sampledAt + dt);
     this.motion?.restore(this.castBase ?? v.anim, dt);
@@ -1382,7 +1392,8 @@ export class Rig {
     // The motor supplies the base clip, not the stationary cast's facing.
     if (throwing(view) && view.aim && (view.kind !== 'player' || Math.hypot(view.vel.x, view.vel.z) < 0.3))
       this.yaw = yawOf(view.aim);
-    if (v.ninjaClass === 'archer' && (drawingBow(v) || a === 'bowRelease') && v.aim) this.yaw = yawOf(v.aim);
+    const muzzle = leanTarget(v);
+    if (v.ninjaClass === 'archer' && (drawingBow(v) || a === 'bowRelease') && v.aim && !muzzle) this.yaw = yawOf(v.aim);
     const evade = v.kind === 'ninja' && (!v.ninjaClass || v.ninjaClass === 'blade') ? v.starEvade : undefined;
     this.starCatch = a === 'recoil' && evade?.kind === 'parry' ? evade.t : undefined;
     if (this.starCatch !== undefined) this.yaw = evade!.fromYaw;
@@ -1665,7 +1676,8 @@ export class Rig {
     if (v.ninjaClass === 'archer') {
       this.parts.sash.matrixWorld.makeScale(0, 0, 0);
       this.bow ??= new Bow();
-      if (!fitting || !this.ground) this.bow.pose(v, this.parts, step ? up : undefined);
+      if (muzzle) (this.archerLean ??= new ArcherLean(this.nodes)).pose(v, muzzle, this, this.contacts, this.bow);
+      else if (!fitting || !this.ground) this.bow.pose(v, this.parts, step ? up : undefined);
     }
     if (raider) {
       if (!fitting) raider.rest(v, this, dt);
@@ -1682,6 +1694,14 @@ export class Rig {
       a === 'shadowStep'
     )
       (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale, this.templeCuts?.active, dt, time);
+    // The Ronin draws hilt and blade separately. Aim both before splitting
+    // their sockets. The ordinary swordsmen's clips also aim the old point.
+    if (this.ronin || (v.kind === 'ninja' && ((v.ninjaClass ?? 'blade') === 'blade' || v.ninjaClass === 'phantom'))) {
+      // The Ronin's grip seats in the saya mouth before the draw. Only
+      // turn through the exposed fraction; full pitch at the actual hit.
+      const pitch = katanaPitch * (1 - (this.ronin?.sheathed ?? 0));
+      this.parts.sword.matrixWorld.multiply(this.toLocal.makeRotationX(pitch));
+    }
     this.ronin?.dress(this);
     if (this.king) this.parts.sash.matrixWorld.identity();
     if (this.guard?.active) {
@@ -1739,7 +1759,25 @@ export class Rig {
         this.guard!.endCutFrame(this.parts.handR, this.toLocal.copy(steel).scale(this.diff.set(1, 1, size)));
       }
     }
+    if (v.kind === 'player' && a !== 'wideSlash') {
+      // Turn the whole hilt in the hand. The mirrored point is below +Z,
+      // so a pitch of twice the old offset preserves authored reach.
+      const steel = this.parts.sword.matrixWorld;
+      steel.multiply(this.toLocal.makeRotationX(katanaPitch));
+      const p = v.animProgress;
+      let roll = 0;
+      if (a === 'heavyAttack') roll = Math.PI * smoothstep(0, 0.16, p) * (1 - smoothstep(0.54, 0.94, p));
+      else if (a === 'rush') roll = -2.08 * smoothstep(0, 0.24, p) * (1 - smoothstep(0.5, 1, p));
+      else if (a === 'chargeSpin') roll = -0.85 * (1 - smoothstep(0, 0.4, v.charge)) * (1 - smoothstep(0.06, 0.25, p));
+      if (roll) steel.multiply(this.toLocal.makeRotationAxis(this.diff.set(0, katanaPointY, katanaPointZ).normalize(), roll));
+    }
     if (!this.fall?.active) this.upper?.finish(this, this.contacts);
+    // Berserk links turn the displayed wrist after the clip. Correct the
+    // remaining roll here, not on the unblended hand of the next swing.
+    if (view.anim === 'swipe' && this.linkedSwipe) {
+      const roll = (view.comboIndex === 1 ? 0.92 : -0.55) * smoothstep(0, 0.38, view.animProgress) * (1 - smoothstep(0.42, 0.76, view.animProgress));
+      this.parts.sword.matrixWorld.multiply(this.toLocal.makeRotationAxis(this.diff.set(0, katanaPointY, katanaPointZ).normalize(), roll));
+    }
     this.abilities?.apply(view, this, this.contacts, dt);
     if (this.fall?.active) {
       this.chestRest.copy(this.nodes.spine_01.quaternion);

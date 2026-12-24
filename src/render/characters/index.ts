@@ -11,9 +11,11 @@ import { FIXED_DT } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, smoothstep } from '../../core/math';
 import { forestScarf } from '../ink/forest';
-import { Brush, model, type Costume } from './model';
+import { Brush, joints, model, type Costume } from './model';
+import { WaistPanels } from './waistPanels';
 import { butcher } from './brute';
 import { Pelt } from './pelt';
+import { Hide } from './hide';
 import { arrowGeometry, drawingBow } from './bow';
 import { unravel } from './unravel';
 import { brushTexture, paint, StrokeWeight, washes } from './paint';
@@ -91,6 +93,7 @@ class ActorInk {
   private edge?: WandererLight;
   private snowPool?: ReturnType<typeof snowShadow>;
   private pelt?: Pelt;
+  private readonly hide?: Hide;
   hearth?: T.Vector4;
   private omen?: T.Vector3;
   private wash;
@@ -101,6 +104,7 @@ class ActorInk {
   private spawnThrough = -Infinity;
   private recoveringCover = false;
   private previousPresence = 0;
+  private readonly waist?: WaistPanels;
   private blinking = false;
   private kingRush = false;
   private coats: T.ShaderMaterial[];
@@ -315,6 +319,7 @@ class ActorInk {
     this.root.name = kind;
     if (kind !== 'player' && !this.rig.sorcerer && !this.rig.peony) this.weapon = new WeaponTip();
     if (variant === 'berserker' || variant === 'banditKing') this.cleavers = new CleaverTips();
+    if (variant === 'shogun' && armoured) this.waist = new WaistPanels(g, joints);
     this.costumeLine = new T.Mesh(g, this.coats[1]);
     this.root.add(new T.Mesh(g, this.coats[0]), this.costumeLine);
     if (this.rig.sorcerer) {
@@ -341,6 +346,7 @@ class ActorInk {
       scene.add(this.root);
       return;
     }
+    if (variant === 'lieutenant') this.hide = new Hide(g);
     if (variant === 'banditKing') {
       this.pelt = new Pelt();
       const fur = paint(this.wash, this.rig.matrices, false);
@@ -576,8 +582,10 @@ class ActorInk {
     this.edge?.update(v, this.rig, dt, this.coverage * presence);
     if (floating) this.wash.updraft.value.x = this.rig.silks!.wind;
     this.pelt?.update(this.rig, v, dt, time, clothDt);
+    this.waist?.update(this.rig.parts, dt);
     this.root.position.copy(origin);
     this.root.rotation.y = this.rig.yaw;
+    this.hide?.update(this.rig.parts, dt);
     this.wash.charge.value =
       v.anim === 'chargeWindup'
         ? v.charge
@@ -677,11 +685,13 @@ export class InkCharacterRenderer implements CharacterRenderer {
   // every frame. A sync stamp also works for repeated paused redraws.
   private stamp = 0;
   private retire = (actor: ActorInk, id: number) => {
-    if (actor.seen === this.stamp) return;
+    if (actor.seen !== this.stamp) this.discard(actor, id);
+  };
+  private discard(actor: ActorInk, id: number) {
     actor.dispose();
     this.actors.delete(id);
     this.weaponTips.delete(id);
-  };
+  }
   private projectileIDs = new Set<number>();
   private star = throwingStar();
   private arrow = arrowGeometry();
@@ -825,6 +835,10 @@ export class InkCharacterRenderer implements CharacterRenderer {
       this.cleaverTips.clear();
       this.snowContacts.clear();
       for (const [id, actor] of this.actors) {
+        if (actor.variant === 'shogun' && actor.armoured) {
+          this.discard(actor, id);
+          continue;
+        }
         actor.plants?.reset();
         if (actor.variant !== 'berserker' && actor.variant !== 'lieutenant') continue;
         actor.dispose();

@@ -1,8 +1,10 @@
 import * as T from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import type { CharacterView, GameEvents, ProjectileView } from '../../core/contract';
+import type { CharacterView, GameEvents, Level, ProjectileView } from '../../core/contract';
 import { EventBus } from '../../core/events';
-import { v3, type Vec3 } from '../../core/math';
+import { box3, v3, type Vec3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { terrainFromFn } from '../../core/terrain';
 import { END_FADE, EXPIRE_FADE, MAX_MARKS, MERGE_ANGLE, OffscreenTells, markEllipse, markReach, markSize } from './offscreen';
 import { PALETTE } from '../../core/palette';
 
@@ -416,8 +418,62 @@ describe('sorcerer fire in flight, independent of his gather sign', () => {
     const see = (...shots: ProjectileView[]) => {
       tells.update(1/60,[player,caster],shots); tells.layout(W,H,cam,player); return tells.shown;
     };
-    return { bus,tells,tell,caster,launch,see };
+    return { bus,tells,tell,caster,launch,see,cam };
   }
+  it('marks the ball at its projection behind a post until the player steps clear', () => {
+    const { tells,launch,see,cam,caster } = cast();
+    const world = new PhysicsWorld({
+      terrain: terrainFromFn(-16,-16,1,33,33,() => 0),
+      solids: [{ id: 1, box: box3(-0.2,0,-2,0.2,5,-1.8), material: 'wood' }],
+    } as unknown as Level);
+    tells.sees = (x,y,z) => world.lineOfSight(cam.position,v3(x,y,z));
+    const q = launch(1,v3(0,1,-6),v3(0,0,14));
+    for (let i=0; i<6; i++) {
+      q.pos.z += 14/60;
+      expect(see(q)).toBe(1);
+      const projected = new T.Vector3().copy(q.pos).project(cam);
+      expect(tells.marks[0]).toMatchObject({ over:true, alpha:1, count:1, color:'#e8481c' });
+      expect(tells.marks[0].sx).toBeCloseTo((1+projected.x)*W/2);
+      expect(tells.marks[0].sy).toBeCloseTo((1-projected.y)*H/2);
+    }
+    const moved = { ...player, pos:v3(2,0,0) };
+    cam.position.x = 2; cam.updateMatrixWorld();
+    tells.update(0.05,[moved,caster],[q]); tells.layout(W,H,cam,moved);
+    expect(tells.shown).toBe(0);
+  });
+  it('warns for all 12 frames of a covered 0.2 s flight and stops on impact', () => {
+    const { tells,launch,see } = cast();
+    tells.sees = () => false;
+    const q = launch(1,v3(0,1,-2.8),v3(0,0,14));
+    for (let i=0; i<12; i++) {
+      q.pos.z = -2.8 + i*14/60;
+      expect(see(q)).toBe(1); expect(tells.marks[0].over).toBe(true);
+    }
+    q.stuck = true; expect(see(q)).toBe(0);
+  });
+  it('bridges a glimpse at the post edge, then clears within 50 ms', () => {
+    const { tells,launch,see } = cast();
+    const q = launch(1,v3(0,1,-6),v3(0,0,14));
+    let clear = true; tells.sees = () => clear;
+    expect(see(q)).toBe(0);
+    for (const visible of [false,true,false,true]) {
+      clear = visible; expect(see(q)).toBe(1);
+    }
+    see(q); expect(see(q)).toBe(0);
+  });
+  it('keeps overlap with its ball and switches between local and edge without doubling', () => {
+    const { tells,launch,see } = cast();
+    const q = launch(1,v3(0,1,-4),v3(0,0,14)), other = launch(2,v3(2,1,-6),v3(0,0,14));
+    tells.sees = x => x !== 0;
+    expect(see(q,other)).toBe(1);
+    other.pos.z = -2;
+    expect(see(q,other)).toBe(1); expect(tells.marks[0].sx).toBeCloseTo(W/2);
+    q.pos.x = 14;
+    expect(see(q,other)).toBe(1); expect(tells.marks[0].over).toBe(false);
+    q.pos.x = 0;
+    expect(see(q,other)).toBe(1); expect(tells.marks[0].over).toBe(true);
+    expect(see(other)).toBe(0);
+  });
   it('the third volley behind him warns for at least half a second with the gather already out', () => {
     const { tells,tell,caster,launch,see } = cast();
     caster.telegraph = 'fire'; tell(5,caster.pos,'fire'); expect(see()).toBe(1);

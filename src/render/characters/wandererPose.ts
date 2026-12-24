@@ -4,11 +4,12 @@ import { smoothstep } from '../../core/math';
 import type { Contacts } from './contacts';
 import type { Rig } from './pose';
 import { WandererSteps } from './wandererSteps';
+import { katanaPitch, katanaPointY, katanaPointZ } from './dimensions';
 
 const up = new T.Vector3(0, 1, 0),
   xAxis = new T.Vector3(1, 0, 0);
 const reach = 0.94;
-const pointAxis = new T.Vector3(0, 0.122, 1.059).normalize();
+const pointAxis = new T.Vector3(0, katanaPointY, katanaPointZ).normalize();
 
 // Mechanics also carries 'planted' through open cuts and the draw slash.
 // It changes the guard, never the attack itself.
@@ -327,7 +328,10 @@ export class Wanderer {
     // A guarded counter chambers during the tell too. Finish the turn
     // before guard drops; the first active sample must not add 90°.
     const roll = (guard ? loadGuard : slash || pass) * (1 - sheath);
-    if (roll) handle.multiply(this.turn.makeRotationAxis(pointAxis, roll * Math.PI / 2));
+    if (roll) {
+      handle.multiply(this.turn.makeRotationX(katanaPitch * roll));
+      handle.multiply(this.turn.makeRotationAxis(pointAxis, roll * Math.PI / 2));
+    }
     r.drawn = sheath < 1;
     steel.copy(handle);
     if (sheath > 0) {
