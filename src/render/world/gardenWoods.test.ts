@@ -23,7 +23,7 @@ function clean(root:T.Group) {
 }
 function cost(root:T.Group) {
   const meshes=(root.children as T.Mesh[]).filter(m=>m.visible);
-  return {draws:meshes.length,tris:meshes.reduce((n,m)=>n+m.geometry.drawRange.count/3,0)};
+  return {draws:meshes.length,tris:meshes.reduce((n,m)=>n+m.geometry.index!.count/3,0)};
 }
 
 it('keeps every column visible even when the forest textures fail',()=>{
@@ -32,8 +32,14 @@ it('keeps every column visible even when the forest textures fail',()=>{
   expect(root.children).toHaveLength(2);
   update(new T.Vector3(35,83,840));
   const terrace=cost(root);
-  expect(terrace.draws).toBe(2);
-  update(new T.Vector3(35,83,730));
+  expect(terrace.draws).toBe(1);
+  expect(root.getObjectByName('Garden mid')!.visible).toBe(true);
+  update(new T.Vector3(-54,83,887));
+  expect(cost(root)).toEqual(terrace);
+  update(new T.Vector3(35,83,730)); // 103 m south of the garden, still full
+  expect(cost(root)).toEqual(terrace);
+  update(new T.Vector3(35,83,710));
+  expect(root.getObjectByName('Garden far')!.visible).toBe(true);
   expect(cost(root).draws).toBe(1);
   expect(cost(root).tris).toBeLessThan(terrace.tris);
   clean(root);
@@ -197,21 +203,31 @@ it('fits all planned crowns and 16 kinds to their real trunk radii, including th
     expect(overhang).toBeLessThan(.1);
     expect(tips).toBeGreaterThan(0);
     const update=gardenWoods(level,fade,root,kit)!;
-    const costs=[];
-    for(const [x,z] of [[35,841],[96,851],[-23,847],[97,881],[-45,887],[0,710]]) {
-      const eye=new T.Vector3(x,83,z);
-      update(eye);
-      const {draws,tris}=cost(root);
-      costs.push({x,z,draws,tris});
-      expect(draws).toBeLessThanOrEqual(7);
-      expect(tris).toBeGreaterThan(10000);
-      expect(tris).toBeLessThan(450000);
-      const version=(root.children as T.Mesh[]).map(m=>m.geometry.index!.version);
-      update(eye);
-      expect((root.children as T.Mesh[]).map(m=>m.geometry.index!.version)).toEqual(version);
+    // Check the submissions before frustum culling, including what stands
+    // behind the camera. A change to any crown, atlas or shadow must fail.
+    const stands=root.children as T.Mesh<T.BufferGeometry,T.MeshLambertMaterial>[];
+    const snapshot=()=>stands.map(m=>[m.visible,m.castShadow,m.geometry.id,m.geometry.index!.version,
+      m.geometry.drawRange.start,m.geometry.drawRange.count,m.material.id,m.material.map!.id]);
+    const eye=new T.Vector3(32,83,837);
+    update(eye);
+    const start=snapshot(),all=cost(root);
+    expect(stands.some(m=>m.name==='Garden mid')).toBe(false);
+    expect(stands.every(m=>m.visible===(m.name!=='Garden far'))).toBe(true);
+    expect(all.draws).toBeLessThanOrEqual(72);
+    expect(all.tris).toBeLessThan(760000);
+    const seal=new T.Vector3(31,83,866);
+    for(const [x,z] of [[32,828],[111,835],[-27,835],[111,896],[-56,896]]) {
+      const corner=new T.Vector3(x,87,z);
+      for(let i=0;i<=120;i++) {
+        update(eye.lerpVectors(seal,corner,i/120));
+        expect(snapshot()).toEqual(start);
+      }
     }
+    update(eye.set(0,83,710));
     expect(cost(root).draws).toBe(1);
     expect(cost(root).tris).toBeLessThanOrEqual(rows.length*240);
-    console.log('garden woods',overhang,tips,costs);
+    update(seal);
+    expect(snapshot()).toEqual(start);
+    console.log('garden woods',overhang,tips,all);
   } finally {clean(root);kit.dispose();}
 },30000);

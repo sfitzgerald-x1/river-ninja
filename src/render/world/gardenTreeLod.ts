@@ -2,10 +2,6 @@ import { BufferGeometry, Color, Float32BufferAttribute, Vector3 as V } from 'thr
 import { Rng } from '../../core/math';
 import type { GardenKind } from '../../world/journey/palace/gardenBig';
 
-export function gardenTreeTier(distance: number): 'near' | 'mid' | 'far' {
-  return distance < 25 ? 'near' : distance < 58 ? 'mid' : 'far';
-}
-
 // Height/spread, first foliage as a fraction of height, pad radius as a
 // fraction of spread, shadow and sunlit edges (sRGB).
 const forms: Record<GardenKind, [number, number, number, number, number]> = {

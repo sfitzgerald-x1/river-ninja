@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { Vector3, type BufferGeometry } from 'three';
 import type { GardenKind } from '../../world/journey/palace/gardenBig';
-import { gardenTreeLod, gardenTreeTier, lowSpray } from './gardenTreeLod';
+import { gardenTreeLod, lowSpray } from './gardenTreeLod';
 
 it('keeps hanging tips distinct below the first fork without flattening the skirt',()=>{
   const levels=[.1,.8,1.5,1.9,2,2.1,2.2,2.4,2.7,2.71,3,4.5];
@@ -17,11 +17,6 @@ const sizes: Record<GardenKind, [number,number]> = {
   trail: [6.4,7.8], wall: [7.2,8], great: [11,11.5], weeping: [9,7.25],
   pine: [6.4,9.3], giantPine: [8,12], bare: [6,9.42], elder: [10,13],
 };
-
-it('switches at 25 and 58 metres', () => {
-  expect([0,24.999,25,57.999,58,100].map(gardenTreeTier))
-    .toEqual(['near','near','mid','mid','far','far']);
-});
 
 function inspect(g: BufferGeometry, kind: GardenKind, w: number, h: number, r: number) {
   const {position:p,normal:n,color:c} = g.attributes;
