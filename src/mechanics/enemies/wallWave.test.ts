@@ -242,7 +242,7 @@ describe('a wave down a wall', () => {
       ghCalls = 0;
       wave.step(w.sim.context(inp, FIXED_DT));
       w.step(inp);
-      if (wave.state().phase === 'sign' && ghCalls > maxGhPerStep) maxGhPerStep = ghCalls;
+      if (ghCalls > maxGhPerStep) maxGhPerStep = ghCalls;
       if (i === 60) {
         // 1.0 s into the 2.0 s sign: every red is still on the slideTop wall top and looks standing
         expect(wave.state().phase).toBe('sign');
@@ -255,7 +255,7 @@ describe('a wave down a wall', () => {
         sawStanding = true;
       }
     }
-    expect(maxGhPerStep, 'groundHeight calls/step during 6-red sign on 60 m slideTop wall').toBeLessThan(80);
+    expect(maxGhPerStep, 'groundHeight calls/step during 6-red sign + coming on 60 m slideTop wall').toBeLessThan(80);
     expect(sawStanding).toBe(true);
     expect(wave.state().phase).toBe('down');
     for (const m of wave.members) {
@@ -264,4 +264,54 @@ describe('a wave down a wall', () => {
       expect(m.landedAt! - m.leftAt!).toBeLessThanOrEqual(WALL_WAVE.descentMax + 0.05);
     }
   }, 30_000);
+
+  it('struck in sign or in coming while still on a slideTop top: thrown off onto the garden side or fallen, never alive behind the wall (Lead 54c284c7)', () => {
+    // GUARDS drive(): a blow drops pinnedOnWall so he is thrown off, and outward/knockback brings him down on the garden side (z < 20) or fallen
+    for (const when of ['sign', 'coming'] as const) {
+      const wall = { ...solid(box3(-30, 0, 20, 30, 11, 21)), slideTop: true };
+      const level: Level = { ...flatLevel([wall]), battles: [{ groupId: GROUP, gap: 0.4 }] };
+      const pts: DescentPoint[] = ALONG.map((x) => ({ top: at(x, 11, 20.5), floor: at(x, 0, 17.5), yaw: Math.PI }));
+      const w = setupReal([], at(0, 0, 0), level) as unknown as World;
+      const shuriken = createCombatKit().shuriken;
+      const wave = new WallWave({ groupId: GROUP, ids: IDS, points: pts }, (s) => new NinjaActor(s, { shuriken }, level));
+      let struck = false;
+      for (let i = 0; i < 60 * 9 && wave.state().phase !== 'down'; i++) {
+        const inp = look(w, 0);
+        wave.step(w.sim.context(inp, FIXED_DT));
+        if (!struck && wave.members.length > 0 && wave.members[0].phase === when && (when === 'sign' ? i === 40 : wave.members[0].ninja.pos.y > 11 - WALL_WAVE.offTop)) {
+          const target = wave.members[0].ninja;
+          // Strike from slightly behind the wall top (knocking toward garden side z < 20)
+          deliverHit(w.sim.context(inp, FIXED_DT), target, makeHit({ id: w.player.id, pos: at(target.pos.x, target.pos.y, 21.5) }, target, { kind: 'shuriken', damage: 1, knockback: 3 }));
+          struck = true;
+        }
+        w.step(inp);
+      }
+      expect(struck, when).toBe(true);
+      const m = wave.members[0];
+      expect(m.phase === 'down' || m.phase === 'dead', `${when}: settled`).toBe(true);
+      if (m.ninja.alive()) expect(m.ninja.pos.z, `${when}: on garden side, never behind outer wall`).toBeLessThan(20);
+    }
+  }, 30_000);
+
+  it('across 20 waves on a slideTop wall, every member is down or dead within 4 s of his sign ending (Lead 54c284c7)', () => {
+    // GUARDS drive() + outward(): no red is ever left standing on the wall top
+    const wall = { ...solid(box3(-30, 0, 20, 30, 11, 21)), slideTop: true };
+    const level: Level = { ...flatLevel([wall]), battles: [{ groupId: GROUP, gap: 0.4 }] };
+    const pts: DescentPoint[] = ALONG.map((x) => ({ top: at(x, 11, 20.5), floor: at(x, 0, 17.5), yaw: Math.PI }));
+    for (let k = 0; k < 20; k++) {
+      const w = setupReal([], at((k % 5) * 2 - 4, 0, 0), level) as unknown as World;
+      const shuriken = createCombatKit().shuriken;
+      const wave = new WallWave({ groupId: GROUP, ids: IDS, points: pts }, (s) => new NinjaActor(s, { shuriken }, level));
+      for (let i = 0; i < 60 * 7 && wave.state().phase !== 'down'; i++) {
+        const inp = look(w, 0);
+        wave.step(w.sim.context(inp, FIXED_DT));
+        w.step(inp);
+      }
+      const signEnd = (wave.state().signAt ?? 0) + WALL_WAVE.signTime;
+      for (const m of wave.members) {
+        expect(m.phase === 'down' || m.phase === 'dead', `wave ${k} id ${m.ninja.id}`).toBe(true);
+        if (m.landedAt !== null) expect(m.landedAt - signEnd, `wave ${k} id ${m.ninja.id}`).toBeLessThanOrEqual(4);
+      }
+    }
+  }, 60_000);
 });
