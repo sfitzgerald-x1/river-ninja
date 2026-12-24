@@ -1102,6 +1102,16 @@ export interface Fall {
   drop: number;
 }
 
+/** A smooth wall-run guide along a curving or segmented structure (e.g. a palisade built of short boxes).
+ *  Solids carrying `runLineId` allow wall-running along this polyline and count as one face for freshness and kicks. */
+export interface RunLine {
+  id: string;
+  /** Ordered points along the runnable outer face (world XZ in m; topY = max runnable height at that point). */
+  pts: readonly { x: number; z: number; topY: number }[];
+  /** Which side of the polyline (p[i] -> p[i+1]) is runnable: +1 = left normal (-dz, dx), -1 = right normal (dz, -dx), or 'both'. */
+  side: 1 | -1 | 'both';
+}
+
 export interface Level {
   name: string;
   bounds: Box3; // playable volume (camera & physics clamp)
@@ -1122,6 +1132,8 @@ export interface Level {
    *  it, and it never moves a solid or a random draw of the level it surrounds. Absent = none. */
   farTerrain?: TerrainData[];
   solids: Solid[];
+  /** Optional smooth wall-run polylines referenced by `Solid.runLineId`. */
+  runLines?: RunLine[];
   zones: Zone[];
   rivers: River[];
   /** Optional waterfalls between river reaches. `Level.rivers` holds separate surface reaches that never interpolate across
