@@ -71,7 +71,7 @@ export class WallGrid {
 
 // The three sprays form ONE silhouette. Bake their natural spread, lean
 // and rise once per cultivar. Placement may only turn and scale the whole.
-export function hardwood(parts:{geometry:T.BufferGeometry}[],cherry:boolean,lowFork=false) {
+export function hardwood(parts:{geometry:T.BufferGeometry;shadow?:T.BufferGeometry}[],cherry:boolean,lowFork=false) {
   const tiles=new Map<number,{bounds:T.Box3; children:T.Box3[]}>();
   const precise=new Map<number,T.Box3>();
   const point=new T.Vector3(), triangle=new T.Box3();
@@ -85,8 +85,11 @@ export function hardwood(parts:{geometry:T.BufferGeometry}[],cherry:boolean,lowF
     m.setPosition(-.405*lean,-.405*rise,0);
     // A single radius loses the gaps between sprays. Bound whole triangles
     // in small patches instead, including both ends of the distance morph.
-    for(const {geometry} of parts) {
-      const {position:p,crownTarget:far}=geometry.attributes, index=geometry.index;
+    for(const {geometry,shadow} of parts) {
+      // Plant against the unpruned envelope. Changing a distant leaf must
+      // not turn, lift or remove a tree near a wall.
+      const {position:p}=geometry.attributes, index=geometry.index;
+      const far=shadow?.attributes.position ?? geometry.attributes.crownTarget;
       for(let i=0;i<(index?.count??p.count);i+=3) {
         triangle.makeEmpty();
         for(let j=i;j<i+3;j++) {

@@ -11,7 +11,7 @@ import { sprig } from './sprig';
 import { sakura, sakuraFork } from './sakura';
 import { Range, forestReach, surveyView } from './range';
 import { FoliageFade, TREE_NEAR } from './foliageFade';
-import { crownCut, crownEnd, crownShadow, crownWidth, reduceCrown } from './crown';
+import { crownCut, crownEnd, crownShadow, crownWidth, reduceCrown, thinMaple } from './crown';
 import type { Heightfield } from '../../core/terrain';
 
 export interface Sapling {
@@ -211,6 +211,7 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
       ink.defines={...ink.defines,INK_CROWN_END:crownEnd,INK_CROWN_WIDTH:crownWidth};
       const reduced=reduceCrown(geometry,!!material.alphaTest);
       const shadow=crownShadow(reduced);
+      if(key==='Maple_1'||key==='Maple_2') thinMaple(geometry,reduced,!!material.alphaTest);
       parts[i]={geometry,material:ink,reduced,shadow};
     }
   }
