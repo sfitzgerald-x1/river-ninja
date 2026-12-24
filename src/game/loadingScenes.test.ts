@@ -21,11 +21,11 @@ const memory = (first?: string): Store & { kept: Map<string, string> } => {
 const refuse = (): never => { throw new Error('blocked'); };
 
 describe('whose turn it is', () => {
-  it('only the den maple is approved so far, and it is shown every time', () => {
-    expect(approvedScenes().map((s) => s.id)).toEqual(['den-maple']);
+  it('the den maple and graveyard tree are approved, and they take turns from visit to visit', () => {
+    expect(approvedScenes().map((s) => s.id)).toEqual(['den-maple', 'graveyard-tree']);
     const store = memory();
-    for (let i = 0; i < 4; i++) expect(pickNextScene(store).id).toBe('den-maple');
-    expect(store.kept.get(LOADING_SCENE_KEY)).toBe('den-maple');
+    expect(Array.from({ length: 4 }, () => pickNextScene(store).id)).toEqual(['den-maple', 'graveyard-tree', 'den-maple', 'graveyard-tree']);
+    expect(store.kept.get(LOADING_SCENE_KEY)).toBe('graveyard-tree');
   });
 
   it('takes the approved scenes in turn, and starts again after the last', () => {
@@ -34,7 +34,7 @@ describe('whose turn it is', () => {
   });
 
   it('never shows an unapproved scene, whatever is remembered', () => {
-    for (const last of ['hidden', 'graveyard-tree', 'no such scene', '', '{"broken']) {
+    for (const last of ['hidden', 'autumn-watch', 'no such scene', '', '{"broken']) {
       expect(pickNextScene(memory(last), THREE).id, last).toBe('a');
       expect(pickNextScene(memory(last)).id, last).toBe('den-maple');
     }
@@ -157,6 +157,8 @@ describe('game.html', () => {
   it("asks for the one scene's images, each once, only when painted is true", () => {
     const { bg, crown, leaves } = sceneAssetUrls(LOADING_SCENES[0]);
     expect(dress(memory()).images.map((e) => e.src).sort()).toEqual([bg, crown, ...leaves].sort());
+    const winter = sceneAssetUrls(LOADING_SCENES[1]);
+    expect(dress(memory('den-maple')).images.map((e) => e.src).sort()).toEqual([winter.bg, winter.crown, ...winter.leaves].sort());
     expect(dress(memory(), [{ ...LOADING_SCENES[0], painted: false }]).images).toEqual([]);
     const other = { ...scene('b'), fg: true };
     const urls = sceneAssetUrls(other);
