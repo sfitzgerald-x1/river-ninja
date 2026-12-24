@@ -61,6 +61,7 @@ it('parts the lieutenant’s hide below the belt without lifting the hip tabs', 
   const down = new Vector3(0, -1, 0), axis = new Vector3(), drop = new Vector3();
   let angle = 0, top = -Infinity, swing = 0, gap = Infinity, frames = 0;
   const walkWidths: number[] = [];
+  let strideReach = 0;
   function play(anim: CharacterView['anim'], ticks: number, speed = 0, turn = 0) {
     v.anim = anim;
     for (let i = 0; i < ticks; i++) {
@@ -81,6 +82,9 @@ it('parts the lieutenant’s hide below the belt without lifting the hip tabs', 
         for (let j = 0; j < points.length; j++) {
           top = Math.max(top, relative.copy(points[j]).applyMatrix4(belt).y);
           if (k < 2 && j >= 28) swing = Math.max(swing, points[j].distanceTo(rest[j]));
+          // The tip used to stick out past the raised knee, edge-on to the camera.
+          if (k < 2 && j >= 21 && j < 28 && (anim === 'walk' || anim === 'run'))
+            strideReach = Math.max(strideReach, Math.abs(points[j].x));
         }
         // Measure each hanging strip from its top ring to the tip, not
         // just the socket rotation. A lateral shear can also make a tutu.
@@ -125,10 +129,11 @@ it('parts the lieutenant’s hide below the belt without lifting the hip tabs', 
   v.guardBroken = true;
   play('stagger', 150);
   const walkWidth = walkWidths.sort((a, b) => a - b)[Math.floor(walkWidths.length / 2)];
-  console.log({ frames, angle: angle * 180 / Math.PI, top, swing, gap, walkWidth });
+  console.log({ frames, angle: angle * 180 / Math.PI, top, swing, gap, walkWidth, strideReach });
   rig.dispose();
   g.dispose();
   expect(walkWidth).toBeGreaterThan(.08);
+  expect(strideReach).toBeLessThan(.36);
   expect(angle).toBeLessThan(Math.PI / 4);
   expect(top).toBeLessThan(.099); // centre of the braided belt
   expect(swing).toBeLessThan(.10);

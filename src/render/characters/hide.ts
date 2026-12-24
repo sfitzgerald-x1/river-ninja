@@ -8,16 +8,16 @@ export const hideSockets = ['topString', 'bottomString', 'arrow', 'offhand'] as 
 const limbs = ['thighL', 'thighR', 'shinL', 'shinR'] as const;
 const seam = .112; // pivot under the braid
 
-// Two linear stages in pelvis space, both leaving height untouched.
-// 0 → 1 wraps the broad face onto the outer thigh; 1 → 2 lets the hem
-// follow a deep lunge while the short leather flap stays beside the hip.
+// Two linear stages in pelvis space. 0 → 1 wraps the broad face onto
+// the outer thigh. On a high knee (1 → 2) turn the tip back and gather
+// the hide towards its fastener at y = .04 instead of flaring outward.
 function drape(m: Matrix4, front: boolean, side: number, amount: number) {
   if (!front) return m.makeShear(0, 0, 0, amount, 0, 0).setPosition(0, 0, -seam * amount);
   const roll = Math.min(1, amount), bend = Math.max(0, amount - 1);
   return m.set(
-    1 - .37 * roll - .51 * bend, side * (.06 * roll - .84 * bend), 0, side * (.155 * roll + .144 * bend),
-    0, 1, 0, 0,
-    -side * .12 * roll, 0, 1 - .44 * roll + .12 * bend, .056 * roll - .003 * bend,
+    1 - .37 * roll - .51 * bend, side * (.06 * roll - .58 * bend), 0, side * (.155 * roll + .138 * bend),
+    0, 1 - .30 * bend, 0, .012 * bend,
+    side * (-.12 * roll + .55 * bend), 0, 1 - .44 * roll + .12 * bend, .056 * roll - .131 * bend,
     0, 0, 0, 1,
   );
 }
