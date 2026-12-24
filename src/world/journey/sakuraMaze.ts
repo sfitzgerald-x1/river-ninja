@@ -7,7 +7,7 @@ import type { BarredGate, Growth, Level, Solid } from '../../core/contract';
 import { box3, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
-import { SAKURA_BANK_BEFORE } from '../sakuraBank';
+import { SAKURA_BANK_BEFORE } from '../sakuraBankBefore';
 import { plantBlend, SAKURA_BLEND_ON } from './sakuraBlend';
 import { finishHidden, plantHidden, SAKURA_HIDDEN_ON } from './sakuraHidden';
 import { Parts } from './kit';
