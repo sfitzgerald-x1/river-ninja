@@ -48,6 +48,7 @@ import { pondCrossingAfterStretch } from './pondCrossing';
 import { woodBridgesAfterStretch } from './woodBridge';
 import { bridgePostsAfterStretch } from './bridgePosts';
 import { watchV2AfterStretch } from './watchV2';
+import { watchV2FightAfterStretch } from './watchV2Fight';
 import { WATCH_V2_ON } from './watchV2On';
 import { watchV2WoodsAfterStretch } from './watchV2Woods';
 import { Heightfield } from '../../core/terrain';
@@ -726,6 +727,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   if (WATCH_V2_ON.on) addPostStretch(P.out, watchV2AfterStretch);
   // ITS WOODS on both banks (watchV2Woods.ts), after the tower, round what stands; the same switch
   if (WATCH_V2_ON.on) addPostStretch(P.out, watchV2WoodsAfterStretch);
+  // ITS FIGHT (watchV2Fight.ts: the camp, the eighteen, the well on the gallery, the battle's entry), after both: explicit ids on what stands; the same switch
+  if (WATCH_V2_ON.on) addPostStretch(P.out, watchV2FightAfterStretch);
   return P.out;
 }
 
