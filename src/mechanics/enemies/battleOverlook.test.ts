@@ -25,6 +25,8 @@ const WALL = [solid(box3(-60, 0, -3, 60, 8, -2))];
 const problems = (l: Level) => battleProblems(l).filter((p) => p.includes('7901'));
 /** Does he see a player on the ground? Asked with only the reds keeping to an edge, whichever classes have learnt their part by now (BATTLE_READY grows: the sorcerer with #671). */
 const refused = (l: Level) => overlooking(l, l.battles![0].groupId, l.battles![0].ground!, (e) => e.class ?? 'blade', (cls) => cls === 'blade').filter((o) => o.how === 'sees' && o.spawn.id === 7901);
+/** The same of one whom nothing holds: how far off he is posted. (No class is left that has neither a leash nor its part in battles: the level check itself names none any more.) */
+const free = (l: Level) => overlooking(l, l.battles![0].groupId, l.battles![0].ground!, (e) => e.class ?? 'blade', (cls) => cls === 'blade').filter((o) => o.how === 'free' && o.spawn.id === 7901).map((o) => o.far);
 
 it('the numbers are the classes\' own', () => {
   expect(OUTSIDERS.heavy).toEqual({ reach: HEAVY.visionRangeAlert, leash: HEAVY.guardLeash, eye: HEAVY.height - 0.15 });
@@ -41,8 +43,8 @@ it('the numbers are the classes\' own', () => {
 describe('refused: he sees a player on the ground', () => {
   it('the level check says so by name, of a class without a part in battles only', () => {
     // GUARDS battleProblems(): the lines of `outsiders`, and BATTLE_READY asked there
-    expect(problems(level('bandit', at(0, 0, -20)))).toHaveLength(1);
-    for (const cls of ['blade', 'sorcerer', 'archer'] as const) expect(problems(level(cls, at(0, 0, -15))), cls).toEqual([]);
+    expect(problems(level('heavy', at(0, 0, -20)))).toHaveLength(1);
+    for (const cls of ['blade', 'sorcerer', 'archer', 'bandit', 'lieutenant'] as const) expect(problems(level(cls, at(0, 0, -15))), cls).toEqual([]);
   });
   it('from his post, within his reach; not beyond it, not through a wall, not a red, who keeps to the edge', () => {
     const watch = { watch: [at(0, 0, 0)] };
@@ -157,14 +159,16 @@ describe('named, not refused: nothing holds him', () => {
   it('posted within 40 m, though he sees nothing of it from there; farther off, or held, he is not named', () => {
     const far = level('bandit', at(0, 0, -35));
     expect(refused(far)).toEqual([]);
-    expect(battleWarnings(far)).toEqual([expect.stringMatching(/7901 \(bandit\).*35 m.*no leash/)]);
-    expect(battleWarnings(level('bandit', at(0, 0, -FOLLOWS - 5)))).toEqual([]);
-    expect(battleWarnings(level('bandit', at(0, 0, -35), { guardBox: box3(-2, 0, -37, 2, 4, -33) }))).toEqual([]);
-    expect(battleWarnings(level('bandit', at(0, 0, -20), {}, WALL))).toHaveLength(1);
-    // (archer is now in BATTLE_READY and keeps to the edge, so she is never warned about)
+    expect(free(far)).toEqual([35]);
+    expect(free(level('bandit', at(0, 0, -FOLLOWS - 5)))).toEqual([]);
+    expect(free(level('bandit', at(0, 0, -35), { guardBox: box3(-2, 0, -37, 2, 4, -33) }))).toEqual([]);
+    expect(free(level('bandit', at(0, 0, -20), {}, WALL))).toHaveLength(1);
+    expect(free(level('bandit', at(0, 0, -47), {}, WALL))).toEqual([]);
+    // (archer and bandit are in BATTLE_READY and keep to the edge, so nobody is ever warned about them)
+    expect(battleWarnings(far)).toEqual([]);
+    expect(battleWarnings(level('bandit', at(0, 0, -20), {}, WALL))).toEqual([]);
     expect(battleWarnings(level('archer', at(0, 0, -20), {}, WALL))).toEqual([]);
     expect(battleWarnings(level('archer', at(0, 0, -47), {}, WALL))).toEqual([]);
-    expect(battleWarnings(level('bandit', at(0, 0, -47), {}, WALL))).toEqual([]);
   });
   it('a boss whose post has a clear line to the ground: his fight would put the battle to sleep; never refused', () => {
     const boss = (z: number, solids: Solid[] = []) => {
