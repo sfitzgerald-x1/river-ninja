@@ -34,20 +34,27 @@ interface Play {
   walked: number;
   ends: Vec3;
 }
-function play(player: P3, secs: number): Play {
+/** `to`: the player runs to and fro between the two places, 9 m/s; else he stays at the first. */
+function play(player: P3, secs: number, to: P3 = player, king: P3 | null = BED): Play {
   const level = journey(), spawn = level.spawns.enemies.find((e) => e.boss === 'banditKing')!;
   const w = setupReal([structuredClone(spawn)], { ...spawn.pos, x: spawn.pos.x + 3 }, level, 0, { henchmen: false, check: false, autoRespawn: false });
   const k = w.king(), p = w.player, ph = w.sim.physics;
   const on = ([x, y, z]: P3): Vec3 => ({ x, y: ph.groundHeight(x, z, y + 0.4).y + 0.001, z });
   for (let i = 0; i < 180 && !k.bossInfo().engaged; i++) w.step();
   expect(k.bossInfo().engaged, 'he has taken up the fight').toBe(true);
-  Object.assign(k.pos, on(BED));
+  Object.assign(k.pos, king ? on(king) : spawn.pos);
   Object.assign(k.vel, { x: 0, y: 0, z: 0 });
-  const at = on(player), out: Play = { under: Infinity, out: Infinity, attacks: [], hits: [], pressed: 0, asked: 0, ground: 0, again: 0, walked: 0, ends: { ...k.pos } };
+  const there = Math.hypot(to[0] - player[0], to[2] - player[2]);
+  const place = (t: number): Vec3 => {
+    const s = there ? (t * 9) % (2 * there) : 0, f = there ? (s <= there ? s : 2 * there - s) / there : 0;
+    return on([player[0] + (to[0] - player[0]) * f, player[1] + (to[1] - player[1]) * f + 0.5, player[2] + (to[2] - player[2]) * f]);
+  };
+  const out: Play = { under: Infinity, out: Infinity, attacks: [], hits: [], pressed: 0, asked: 0, ground: 0, again: 0, walked: 0, ends: { ...k.pos } };
   let telling = false, pressing = 0, down = true;
   const wish = (k as unknown as { wish: { x: number; z: number } });
   const questions = vi.spyOn(GroundPlanner.prototype, 'path'), looks = vi.spyOn(ph, 'groundHeight');
   for (let i = 0; i < secs * 60; i++) {
+    const at = place(i / 60);
     Object.assign(p.pos, at);
     Object.assign(p.vel, { x: 0, y: 0, z: 0 });
     p.health.hp = p.health.max;
@@ -89,6 +96,45 @@ describe('the Bandit King in the stream, and a player he has no way to', () => {
     console.log(told('the player in the west, the rule off', b));
     expect(b.under, 'the rule off: he stands').toBeGreaterThan(20);
     expect(b.attacks.length).toBe(0);
+  }, T);
+
+  it('the player down there with him: he fights where he stands, as without the rule', () => {
+    const at: P3 = [20.5, 3.3, -121], a = play(at, 20);
+    console.log(told('the player down there with him', a));
+    KING_TEST.stream = false;
+    const b = play(at, 20);
+    console.log(told('the player down there with him, the rule off', b));
+    expect(a.hits.length, 'hits').toBeGreaterThanOrEqual(3);
+    expect(a).toEqual(b);
+  }, T);
+  it('a player on the bank whom he can hit from the stream: he does not leave his place before he has thrown', () => {
+    const at: P3 = [27.5, 6, -127], a = play(at, 20, at, [21, 3, -127]);
+    console.log(told('the player on the bank over him', a));
+    KING_TEST.stream = false;
+    const b = play(at, 20, at, [21, 3, -127]);
+    console.log(told('the player on the bank over him, the rule off', b));
+    expect(a.attacks.length, 'attacks').toBeGreaterThanOrEqual(b.attacks.length);
+    expect(a.hits.length, 'hits').toBeGreaterThanOrEqual(b.hits.length);
+  }, T);
+
+  // (his place changes all the while, and no search for a way to him comes to an end)
+  it.each([
+    ['over the western roofs', [-21.5, 9.61, -155.5], [-21.5, 7.21, -147.5]], ['along the south wall', [-12, 9.5, -154.7], [12.5, 9.5, -154.7]], ['on the tower', [11.5, 15.01, -160.5], [14.5, 15.01, -157.5]],
+  ] as [string, P3, P3][])('the player runs to and fro %s: he comes out all the same', (name, from, to) => {
+    const a = play(from, 30, to);
+    console.log(told(`the player runs ${name}`, a));
+    expect(a.under, 's until he is under way').toBeLessThanOrEqual(4);
+    expect(a.out, 's until he is out of the stream').toBeLessThanOrEqual(20);
+    expect(a.pressed, 's at speed against a bank').toBeLessThanOrEqual(2);
+    KING_TEST.stream = false;
+    console.log(told(`the player runs ${name}, the rule off`, play(from, 30, to)));
+    // (from his court: no fewer attacks and no more running than without the rule)
+    const d = play(from, 30, to, null);
+    KING_TEST.stream = true;
+    const c = play(from, 30, to, null);
+    console.log(told(`the player runs ${name}, he from his court`, c), told('the rule off', d));
+    expect(c.attacks.length, 'attacks from his court').toBeGreaterThanOrEqual(d.attacks.length);
+    expect(c.walked, 'm from his court').toBeLessThanOrEqual(d.walked * 1.1 + 1);
   }, T);
 
   // (the ten places from which the audit saw him stand there for all of its 30 s)

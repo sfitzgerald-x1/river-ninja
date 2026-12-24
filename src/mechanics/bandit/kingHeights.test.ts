@@ -85,7 +85,7 @@ describe('the Bandit King and a player on another floor', () => {
     expect(a.hits.length, 'hits').toBeGreaterThanOrEqual(3);
     expect(a.off, 'm off at the end').toBeLessThanOrEqual(3);
     expect(a.hits.filter((t) => t <= within).length, `hits within ${within} s`).toBeGreaterThanOrEqual(1);
-    KING_TEST.heights = false;
+    KING_TEST.heights = KING_TEST.stream = false;
     const b = play(journey(), theKing(journey()), player, king, 20);
     console.log(told(`${name}, the rule off`, b));
     expect(b.attacks.length, 'the rule off: he stands under him').toBe(0);
@@ -101,7 +101,7 @@ describe('the Bandit King and a player on another floor', () => {
     expect(a.attacks.some((t) => t <= first), `an attack within ${first} s`).toBe(true);
     expect(a.idle, 's idle').toBeLessThanOrEqual(4);
     expect(a.hits.length, 'hits').toBeGreaterThanOrEqual(3);
-    KING_TEST.heights = false;
+    KING_TEST.heights = KING_TEST.stream = false;
     const b = play(journey(), theKing(journey()), [24.5, 3.22, -145.5], king, 26);
     console.log(told(`in the stream, he ${name}, the rule off`, b));
     expect(b.idle, 'the rule off: he stands over him').toBeGreaterThan(15);
@@ -196,7 +196,12 @@ describe('what stays as it was', () => {
     const b = play(journey(), theKing(journey()), at, null, 60);
     console.log(told('on the tower', a), told('on the tower, the rules off', b));
     expect(a.walked, 'm run in a minute').toBeLessThanOrEqual(b.walked * 1.1);
-    expect(a.attacks.length, 'attacks').toBeGreaterThanOrEqual(b.attacks.length);
+    // (nor may he lose the throws he has there without the stream's rule: on the second he stands in the stream south of the tower for them)
+    KING_TEST.heights = true;
+    KING_TEST.stream = false;
+    const c = play(journey(), theKing(journey()), at, null, 60);
+    console.log(told('on the tower, the stream\'s rule off', c));
+    expect(a.attacks.length, 'attacks').toBeGreaterThanOrEqual(Math.max(b.attacks.length, c.attacks.length));
   }, T);
   it('a roof in the west of his fort, no way up: he finds a place from which he throws, farther off than his range', () => {
     const a = play(journey(), theKing(journey()), [-23.5, 12.01, -121.5], null, 40);
