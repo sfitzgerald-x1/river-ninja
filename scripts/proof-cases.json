@@ -12,6 +12,10 @@
     "src/world/ascent/arena4.test.ts": {
       "nothing on main is renumbered > seed 1: main's solids with their ids, then the four braziers, then her gatehouse": [2, 3]
     },
+    "src/world/ascent/arenaRecords.test.ts": {
+      "the arenas' records on the stretched journey (Sol on #481) > seed 1": [2, 3],
+      "the arenas' records on the stretched journey (Sol on #481) > THE WHOLE-MAP ORDER JUDGES ALL THREE SEALS (seed 1): nothing past one without passing it": [2, 3]
+    },
     "src/world/ascent/journey.test.ts": {
       "the thin journey (preview) > seed 1: every leg's own debug start survives the assembly (`?at=` on the journey)": [2, 3]
     },
