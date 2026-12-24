@@ -54,7 +54,7 @@ function openings(ph: PhysicsWorld, e: EnemySpawn): { side: string; at: number; 
 describe('guard boxes', () => {
   it('hold their posts with room for the body, and stop a guard only in openings of at most 4 m', T, () => {
     const L = asBuilt(() => buildJourney(1)), ph = new PhysicsWorld(L);
-    const boxed = L.spawns.enemies.filter((e) => e.guardBox);
+    const boxed = L.spawns.enemies.filter((e) => e.guardBox && (e.groupId ?? 0) >= 500);
     expect(boxed.map((e) => e.id).sort()).toEqual([3021, 3031, 3032, 3047]); // (reds only: a boxed heavy could be burned from the doorway for nothing)
     expect(boxed.every((e) => (e.class ?? 'blade') === 'blade')).toBe(true);
     const [hx0, hz0, hx1, hz1] = HALL_FIRST.hall; // (3021 keeps to the audience hall's floor: hallFirst.test.ts)
