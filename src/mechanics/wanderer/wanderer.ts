@@ -1321,6 +1321,12 @@ export class WandererActor implements EnemyActor {
       this.helplessFor = 0;
       this.unreachable = 0;
       this.mine()?.release(this.id);
+    } else if (marks && playerAlive && !isPhased(ctx.player!) && !this.keeps && !this.aside && this.respect.state() === 'none' && !this.fury
+      && this.leaper?.holdingUnstandable()) {
+      if (this.aware !== 'alert') this.becomeAlert(ctx, 'group', ctx.player!.pos);
+      this.sinceSeen = 0;
+      this.helplessFor = 0;
+      this.combat(ctx);
     } else if (this.aware === 'searching') this.search(ctx);
     else this.combat(ctx);
     if (this.action !== 'lunge' && this.action !== 'leap') this.integrate(ctx);
@@ -1414,8 +1420,18 @@ export class WandererActor implements EnemyActor {
     this.decideIn -= ctx.dt;
     this.waiting = false;
     // (nor does he run after a BERSERK player he has lost sight of: he holds off from where he last knew him)
+    const holdNear = this.leaper?.holdingUnstandable() ?? null;
+    if (holdNear) {
+      this.helplessFor = 0;
+      this.perch = { ...holdNear.at };
+      this.unreachable = Math.max(this.unreachable, ctx.time - holdNear.since);
+    }
     const at = this.target(ctx) ?? (this.respect.state() !== 'none' ? this.lastKnown : null);
     if (!at) {
+      if (holdNear) {
+        this.wantYaw = yawToward(this.pos, holdNear.at);
+        return;
+      }
       this.mine()?.release(this.id);
       if (this.lastKnown && this.offGround(ctx, this.lastKnown)) this.letGo(ctx, this.lastKnown);
       else if (this.lastKnown) this.go(ctx, this.lastKnown, W.chaseSpeed, this.mayClose ? 0.8 : Math.max(0.8, this.offAt(ctx) + 1)); // (no place near him: he looks from outside)
@@ -1423,7 +1439,7 @@ export class WandererActor implements EnemyActor {
     }
     const d = distXZ(this.pos, at);
     const level = Math.abs(at.y - this.pos.y) <= AI.sameLevel;
-    this.helplessFor = this.seen && this.helpless(ctx, at) ? this.helplessFor + ctx.dt : 0;
+    this.helplessFor = !holdNear && this.seen && this.helpless(ctx, at) ? this.helplessFor + ctx.dt : 0;
     if (this.helplessFor >= (this.beyond(ctx, at) ? W.chase.edge : W.cover.after)) {
       this.chase = null;
       this.cover = { from: { ...at }, until: ctx.time + W.cover.memory, spot: null, next: 0, bad: [], clear: 0 };
@@ -1474,6 +1490,10 @@ export class WandererActor implements EnemyActor {
           if (!this.squad?.turn) this.decideIn = 0.1; // the squad's slot or token is taken: ask again shortly
         }
       }
+    }
+    if (holdNear) {
+      this.wantYaw = want;
+      return;
     }
     if (spot) {
       this.standBy(ctx, at, d, spot);
@@ -1922,7 +1942,12 @@ export class WandererActor implements EnemyActor {
   }
   /** Does the player get a warning of a THROW? He sees him, or the HUD's arrow at the edge of the screen shows for certain. */
   private warned(ctx: SimContext): boolean {
-    return this.wholeInView(ctx) || (this.offPicture(ctx) && this.markSure(ctx));
+    if (this.wholeInView(ctx) || (this.offPicture(ctx) && this.markSure(ctx))) return true;
+    if (this.leaper?.holdingUnstandable()) {
+      const c = this.lens(ctx);
+      if (c && !this.offPicture(ctx) && ctx.physics.lineOfSight(c.eye, chestOf(this))) return true;
+    }
+    return false;
   }
   /** OUT OF THE PICTURE, as the HUD's arrow goes by it (vfx/offscreen.ts): his chest is outside it, hidden or not. By 3 % at least: at
    *  the border the arrow may be off already. */
@@ -2499,11 +2524,12 @@ export class WandererActor implements EnemyActor {
   }
   private startThrow(ctx: SimContext): boolean {
     const p = ctx.player!;
-    if (!this.myTurn(ctx, W.flee.tell) || !this.squad!.requestThrow(this.id)) return false;
-    this.beginTurn(ctx, W.flee.tell + COMBAT.shurikenLife);
+    const tell = this.throwAtPerch && !this.wholeInView(ctx) ? Math.max(W.flee.tell, 0.8) : W.flee.tell;
+    if (!this.myTurn(ctx, tell) || !this.squad!.requestThrow(this.id)) return false;
+    this.beginTurn(ctx, tell + COMBAT.shurikenLife);
     this.aim = norm3(sub3(chestOf(p), chestOf(this)));
-    this.setAction('throwTell', W.flee.tell);
-    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'throw', duration: W.flee.tell });
+    this.setAction('throwTell', tell);
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'throw', duration: tell });
     return true;
   }
   private release(ctx: SimContext): void {
@@ -2995,7 +3021,7 @@ export class WandererActor implements EnemyActor {
       },
       onLanded: (c, shut) => {
         this.quietTo = Math.max(this.quietTo, c.time + WANDERER_LEAP.postAttackHold);
-        this.fresh = true;
+        this.fresh = !!c.player && Math.abs(this.pos.y - c.player.pos.y) <= WANDERER_LEAP.levelTol;
         this.steer.resetEpisode();
         this.plan = null;
         if (shut) this.grounded = false;
