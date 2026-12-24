@@ -43,6 +43,18 @@ const SHOTS: Readonly<Record<Season, Shot>> = {
   3: { id: 'garden-sorceress', ahead: 4.5, up: 0.75, at: 2.8, beat: { jolt: null } },
   4: { id: 'garden-ronin', ahead: 3, up: 1.6, at: 1.15, beat: { jolt: null } },
 };
+/** SPRING OPENS WITHOUT HIM: its gate bursts and four bandits storm out, then up along the cherry walk to the Butcher, who watches from his niche. An id of its own: whoever has seen this has not seen his leap (SHOTS[1]).
+ *  Heights as built, the niche's floor at `floor`. */
+type Point = readonly [number, number, number];
+const SPRING_OPENING: { id: string; duration: number; floor: number; shots: readonly { until: number; camPos: readonly Point[]; lookAt: readonly Point[]; fov: number }[] } = {
+  id: 'garden-spring-opening', duration: 3.5, floor: 73,
+  shots: [
+    { until: 1.5, camPos: [[96, 70.4, 878.4], [98.5, 70.4, 879.2]], lookAt: [[111.4, 70.6, 880]], fov: 50 },
+    { until: 3, camPos: [[84, 76.5, 880.5], [104, 75, 880]], lookAt: [[112.6, 74.3, 880]], fov: 46 },
+  ],
+};
+/** m between those who come out of one door together and have no places of their own there. */
+const ABREAST = 1.6;
 /** The season in which the wisps rise. */
 const WISPS_ACT = 3;
 /** One who is led to his post: m/s, and the most s it takes him. (The runner keeps a place for him for 10 s.) */
@@ -78,7 +90,7 @@ export interface GardenGroupsSetup {
   shutterSolids: Solid[];
 }
 
-/** AFTER `placeGardenGroups(level)` and BEFORE `new HeartBattles` and `new Sim(level)`: takes the leaves of all four doors (and Spring's niche shutter) out of the level. Null: it has no such garden, and nothing is touched. */
+/** AFTER `placeGardenGroups(level)` and BEFORE `new HeartBattles` and `new Sim(level)`: takes the leaves of all four doors (and Spring's niche shutter) out of the level, and posts the Butcher in his niche. Null: it has no such garden, and nothing is touched. */
 export function prepareGardenGroupDoors(level: Level): GardenGroupsSetup | null {
   const stage = groupStage(level); // (once, and first: it reads the leaves)
   if (!stage) return null;
@@ -88,6 +100,9 @@ export function prepareGardenGroupDoors(level: Level): GardenGroupsSetup | null 
   const shutterSolids = shutterTag ? level.solids.filter((s) => s.tag === shutterTag) : [];
   const all = new Set([...SEASONS.flatMap((g) => doorSolids[g]), ...shutterSolids]);
   level.solids = level.solids.filter((s) => !all.has(s));
+  // THE BUTCHER's POST IS HIS NICHE (the level has him in the yard behind the gate): there he stands at a load, after a death and as the battle starts over, and he would walk off to any other
+  const butcher = stage.entrances[1][0];
+  level.spawns.enemies = level.spawns.enemies.map((e) => (e.id === butcher.id ? { ...e, pos: copy3(butcher.from), yaw: butcher.yaw } : e));
   // THE FOOT OF THE STEPS BEGINS IT TOO: the Shogun's scene chains into spring, and after a death the same place opens it again (gardenOpening.ts), but the level's mark begins some metres farther in
   const battle = level.battles?.find((b) => b.groupId === stage.groupId);
   if (battle?.starts) {
@@ -138,8 +153,9 @@ export interface GardenGroupsBattle extends GardenBattle {
 
 /** One on his way to his post, over `path`; the last leg is an arc where `leaps`. `wait`: s before he sets out, `secs`: how long he takes, `t`: s since he was called, `len`: m of it. */
 interface Lead { man: Actor; path: Vec3[]; leaps: boolean; len: number; wait: number; secs: number; t: number; hp: number }
-/** The entrance under way. `wait`: s until his door is open, `secs`: how long his own part takes, `t`: how much of it has run. */
-interface Shown { act: Season; keeper: Member; wait: number; secs: number; t: number }
+/** The entrance under way. `wait`: s until his door is open, `secs`: how long his own part takes, `t`: how much of it has run. `watches`: spring's opening, in which he only looks on.
+ *  `amid`: he comes into a fight under way, and nobody else moves meanwhile. */
+interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true }
 /** A white on its way down a wall; `t`: for how many s. */
 interface Drop { man: Actor; from: Vec3; to: Vec3; t: number }
 /** A door that says somebody is about to come out of it. */
@@ -160,7 +176,12 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   const comers = (act: Season): GardenCome[] => [...stage.arrivals[act], ...stage.entrances[act].slice(1)];
   const back = SEASONS.flatMap((g) => (stage.returns[g] ?? []).map((c) => ({ act: g, c })));
   const keepers: readonly number[] = SEASONS.map((g) => stage.entrances[g][0].id);
-  const latecomers: ReadonlySet<number> = new Set([...(battle.waves ?? []).flatMap((w) => w.ids), ...acts.flatMap((a) => a.company ?? []), ...back.map(({ c }) => c.id)].filter((id) => !keepers.includes(id)));
+  const butcher = stage.entrances[1][0];
+  /** Who comes later in a season (`later`): spring's Butcher, its lieutenant and its reds. */
+  const laterOf = (act: Season): number[] => (acts[act - 1].later ?? []).flatMap((l) => l.ids);
+  /** ... and of them those who are one of many. */
+  const laterFodder: ReadonlySet<number> = new Set(SEASONS.flatMap((g) => laterOf(g).filter((id) => !mainsOf(g).includes(id))));
+  const latecomers: ReadonlySet<number> = new Set([...(battle.waves ?? []).flatMap((w) => w.ids), ...acts.flatMap((a) => a.company ?? []), ...SEASONS.flatMap(laterOf), ...back.map(({ c }) => c.id)].filter((id) => !keepers.includes(id)));
   const entranceActors: ReadonlySet<number> = new Set(SEASONS.flatMap((g) => [...stage.entrances[g], ...stage.arrivals[g]].map((c) => c.id)));
   const lampIds: readonly number[] = GARDEN_COMPANY[3].posted;
   const descents = (act: Season): DescentPoint[] => stage.descents[act].map((d) => ({ top: d.top, floor: d.foot, yaw: d.yaw }));
@@ -187,12 +208,16 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   const seasonOf = new Map<number, Season>();
   for (const g of SEASONS) {
     const { keeper, company = [], refill } = acts[g - 1];
-    for (const id of [...(keeper === undefined ? [] : [keeper]), ...company, ...(refill?.ids ?? []), ...(battle.waves?.[g - 1]?.ids ?? [])]) seasonOf.set(id, g);
+    for (const id of [...(keeper === undefined ? [] : [keeper]), ...company, ...(refill?.ids ?? []), ...laterOf(g), ...(battle.waves?.[g - 1]?.ids ?? [])]) seasonOf.set(id, g);
   }
   /** Autumn's wisps, made as autumn opens. `wispsDue`: its entrance is over, and they rise in the next step of the fight. */
   let wisps: GardenWisps | null = null;
   let wispsDue = false;
   let shown: Shown | null = null;
+  /** Has spring's opening been shown in this attempt? */
+  let springOpened = wonSeasons >= 1;
+  /** The reds who stand in spring's open gate as the Butcher leaps, and run as he has landed. */
+  let atGate: readonly number[] = [];
   let lit = true, lampsCame = false;
 
   const won = (): boolean => battles.held.won.has(groupId);
@@ -212,7 +237,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
 
   // ---------------------------------------------------------------- the doors & Spring's niche shutter
   const SHUTTER_DROP_S = 0.5;
-  /** s into Spring's entrance when the shutter is allowed to start its 0.5 s drop (subject to niche clearance). */
+  /** s into the Butcher's leap when the shutter is allowed to start its 0.5 s drop (subject to niche clearance). */
   const SHUTTER_CUE_S = 0.6;
   const shutterSpec = stage.doors[1].shutter;
   let shutterWanted = wonSeasons >= 1;
@@ -225,7 +250,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     if (!shutterSpec) return false;
     const hit = (b: Box3): boolean => boxesOverlap(b, shutterSpec.room) || shutterSpec.leaves.some((l) => boxesOverlap(b, l));
     if (sim.player && hit(sim.player.bounds())) return true;
-    const berserker = inSim(stage.entrances[1][0]?.id ?? -1);
+    const berserker = inSim(butcher.id);
     if (berserker && berserker.hp() > 0 && hit(berserker.bounds())) return true;
     return false;
   }
@@ -486,10 +511,11 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     leads.clear();
   }
 
-  /** The runner calls these of a season: each comes by the way the level has for him. `opening`: with its first keeper, as its door begins to open. */
+  /** The runner calls these of a season: each comes by the way the level has for him, and a red without one down the wall. `opening`: as the season opens, and its door with it. */
   function arrive(act: Season, ids: readonly number[], caster: number | undefined, hideId: string | undefined, opening: boolean): void {
     if (hideId !== undefined) endSigns(act);
-    for (const id of ids) {
+    const wallReds: number[] = [];
+    for (const [k, id] of ids.entries()) {
       if (id === caster) {
         warping = id;
         continue;
@@ -498,16 +524,23 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         if (!inSim(id)) raise(act, id);
         continue;
       }
-      const c = (hideId === undefined ? comers(act) : (stage.returns[act] ?? [])).find((q) => q.id === id) ?? fromHide(id, hideId);
+      const c = (hideId === undefined ? comers(act) : (stage.returns[act] ?? [])).find((q) => q.id === id) ?? fromHide(id, hideId, k, ids.length);
+      if (!c && hideId === undefined && stage.classOf(id) === 'blade') {
+        wallReds.push(id);
+        continue;
+      }
       if (!c) throw new Error(`the garden's groups: the level has no way in for ${id} in season ${act}`);
       comeIn(act, c, opening);
     }
+    if (wallReds.length) callWave(act, wallReds);
   }
-  /** One the level has no place for in `returns`: out of his hiding place, and he stands at its exit. */
-  function fromHide(id: number, hideId: string | undefined): GardenCome | undefined {
+  /** One the level has no place for in `returns`: out of his hiding place, and he stands at its exit; the `k`th of `n`, who come through a door side by side. */
+  function fromHide(id: number, hideId: string | undefined, k: number, n: number): GardenCome | undefined {
     const hide = stage.hides.find((h) => h.id === hideId), cls = stage.classOf(id);
     if (!hide || !cls) return undefined;
-    return { id, class: cls, from: hide.at, to: hide.exit, yaw: yawOf({ x: hide.exit.x - hide.at.x, y: 0, z: hide.exit.z - hide.at.z }), after: 0, fodder: true };
+    const yaw = yawOf({ x: hide.exit.x - hide.at.x, y: 0, z: hide.exit.z - hide.at.z }), f = forwardFromYaw(yaw), u = hide.sign === 'door' ? (k - (n - 1) / 2) * ABREAST : 0;
+    const beside = (p: Vec3): Vec3 => ({ x: p.x + f.z * u, y: p.y, z: p.z - f.x * u });
+    return { id, class: cls, from: beside(hide.at), to: beside(hide.exit), yaw, after: 0, fodder: true };
   }
   /** Winter's wraith: it waits in the ground and rises by itself, from the grave in his view. */
   function raise(act: Season, id: number): void {
@@ -516,6 +549,11 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     bringIn({ id, kind: 'ninja', class: 'wisp', pos: copy3(at), yaw: 0, groupId, patrol: stage.graves.map(copy3), ground: stage.grounds[act] });
   }
 
+  /** The places on a season's walls that nobody stands on or comes down from now. */
+  function freeDescents(act: Season): DescentPoint[] {
+    const taken = [...standing.flatMap((w) => w.members.filter((m) => m.phase === 'sign' || m.phase === 'coming').map((m) => m.point.top)), ...[...drops.values()].map((d) => d.from)];
+    return descents(act).filter((d) => taken.every((p) => dist3(p, d.top) >= WALL_WAVE.minSpacing));
+  }
   /** A wave is called: its reds stand up on a wall as soon as places fit, and leap down in his view. WallWave takes reds: a white has its own way. */
   function callWave(act: Season, called: readonly number[]): void {
     const white = (id: number): boolean => stage.classOf(id) === 'phantom', ids = called.filter((id) => !white(id));
@@ -523,17 +561,21 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     if (!ids.length) return;
     // (the game's spawner puts him into the sim itself: see stepWaves)
     const make = (s: EnemySpawn): NinjaActor => {
-      const red = bringIn({ ...s, class: stage.classOf(s.id) });
+      const red = bringIn({ ...s, class: stage.classOf(s.id), ...(laterFodder.has(s.id) ? { fodder: true } : {}) });
       if (!isNinja(red)) throw new Error(`the garden's groups: ${s.id} is no red, and only reds come down a wall`);
       return red;
     };
-    choosing.push({ ids, wave: new WallWave({ groupId, ids, points: descents(act) }, make) });
+    // (A WallWave WAITS UNTIL ALL OF ITS REDS HAVE A PLACE AT ONCE. More of them than the wall has places, spring's three and four on two, would wait for ever: then each comes for himself, as one is free)
+    const parties = ids.length <= Math.min(stage.descents[act].length, WALL_WAVE.waveSize) ? [ids] : ids.map((id) => [id]);
+    for (const party of parties) choosing.push({ ids: party, wave: new WallWave({ groupId, ids: party, get points() { return freeDescents(act); } }, make) });
   }
   function stepWaves(ctx: SimContext): void {
     if (!choosing.length) return;
     const own: SimContext = { ...ctx, actors: sim.actors, spawnActor: () => undefined }; // (he is in already)
-    for (const { wave } of choosing) wave.step(own);
-    standing.push(...choosing.filter(({ wave }) => wave.members.length).map(({ wave }) => wave));
+    for (const { wave } of choosing) {
+      wave.step(own);
+      if (wave.members.length) standing.push(wave); // (at once: the next one asks which places are free)
+    }
     choosing = choosing.filter(({ wave }) => !wave.members.length);
   }
 
@@ -545,8 +587,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   /** One white stands up on a wall nobody is using, where he sees it, and drops. False: there is no such place now. */
   function dropIn({ id, act }: { id: number; act: Season }, ctx: SimContext): boolean {
     if (!ctx.player?.alive()) return false;
-    const taken = [...standing.flatMap((w) => w.members.filter((m) => m.phase === 'sign' || m.phase === 'coming').map((m) => m.point.top)), ...[...drops.values()].map((d) => d.from)];
-    const point = chooseDescent(ctx, descents(act).filter((d) => taken.every((p) => dist3(p, d.top) >= WALL_WAVE.minSpacing)), 1)?.[0];
+    const point = chooseDescent(ctx, freeDescents(act), 1)?.[0];
     if (!point) return false;
     // (it is made at the foot: that is its post, or it would go home into the wall)
     const man = bringIn({ id, kind: 'ninja', class: 'phantom', pos: copy3(point.floor), yaw: point.yaw, groupId });
@@ -690,11 +731,10 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   }
 
   // ---------------------------------------------------------------- the entrance
-  /** Nothing of an enemy's stays in the air, or it would fly on at him as time runs again. Silently, and cut first: its owner may still hold it. */
-  function dropEnemyShots(): void {
+  /** Nothing stays in the air, his own neither, or it would fly on and land as time runs again. Silently, and cut first: its owner may still hold it. What sticks somewhere stays. */
+  function dropAirShots(): void {
     sim.projectiles = sim.projectiles.filter((p: ProjectileLike & { cut?(): void }) => {
-      const { owner, stuck } = p.view();
-      if (owner !== 'enemy' || stuck) return true;
+      if (p.view().stuck) return true;
       p.cut?.();
       return false;
     });
@@ -713,23 +753,25 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       onStep: (spec, progress, dt) => {
         if (!shown) return; // (the Shogun's opening scene plays on this one too)
         if (shown.wait > 1e-9) shown.wait -= dt;
-        else if (shown.t < shown.secs - 1e-9) {
+        else if (shown.keeper && shown.t < shown.secs - 1e-9) {
           // (only as long as his own part: after it he would already fight. The clock moves on by next to nothing: he advances his pose only when it has moved since his last step)
           shown.t += dt;
           shown.keeper.update({ ...context(dt), time: sim.time + shown.t * 1e-6 });
         }
-        stepLeads(dt);
-        stepLeaving(dt); // (whoever still runs home from the season before)
+        if (!shown.amid) {
+          stepLeads(dt);
+          stepLeaving(dt); // (whoever still runs home from the season before)
+        }
         stepDoors(dt);
-        if (shown.act === 1) {
+        if (shown.act === 1 && !shown.watches) {
           if (progress * spec.duration >= SHUTTER_CUE_S - 1e-9) shutterWanted = true;
           stepShutter(dt);
         }
       },
       onSkip: () => {
-        if (!shown) return;
-        shown.keeper.skipEnter?.(context());
-        settleLeads();
+        if (!shown || shown.watches) return; // (spring's opening: onEnd does it all)
+        shown.keeper?.skipEnter?.(context());
+        if (!shown.amid) settleLeads();
         if (shown.act === 1) {
           shutterWanted = true;
           if (!nicheOccupied()) {
@@ -740,34 +782,74 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       },
       onEnd: () => {
         if (!shown) return;
-        const { act, keeper } = shown;
+        const { act, keeper, watches } = shown;
         shown = null; // (who is still on his way walks on in the fight)
+        if (watches) settleLeads();
+        for (const id of atGate) {
+          const l = leads.get(id);
+          if (l) l.wait = l.t + openingLeft[act]; // (the gate has opened while he leapt)
+        }
+        atGate = [];
         battles.releaseEntrance(context(), groupId);
-        fightOpens(act);
-        opts.placed?.(keeper.id);
+        if (!watches) fightOpens(act);
+        if (keeper) opts.placed?.(keeper.id);
       },
     },
   });
   /** A season opens: its first keeper comes in, its door opens if he or any of them comes through it, and `called`, whoever the runner lets in with him. */
   function begin(act: Season, called: readonly { ids: readonly number[]; caster?: number }[]): void {
-    const { id, from, to, yaw } = stage.entrances[act][0], shot = SHOTS[act], keeper = inSim(id) as Member | undefined;
-    if (keeper && inDoorway(act, from, DOOR_BODY)) openDoor(act);
+    const { id, from } = stage.entrances[act][0];
+    if (inSim(id) && inDoorway(act, from, DOOR_BODY)) openDoor(act);
     for (const { ids, caster } of called) arrive(act, ids, caster, undefined, true);
+    showKeeper(act);
+  }
+  /** SPRING OPENS, which has no keeper then: the gate bursts, its first four run out, and the Butcher looks on from his open niche. */
+  function openSpring(called: readonly { ids: readonly number[]; caster?: number }[]): void {
+    springOpened = true;
+    openDoor(1);
+    for (const { ids, caster } of called) arrive(1, ids, caster, undefined, true);
+    shutterWanted = false;
+    stepShutter(0);
+    seatButcher();
+    battles.holdEntrance(context(), groupId); // (after they are in, as in showKeeper)
+    dropAirShots();
+    const { duration, floor } = SPRING_OPENING, up = butcher.from.y - floor, lifted = ([x, y, z]: Point): Vec3 => ({ x, y: y + up, z });
+    for (const l of leads.values()) l.secs = Math.min(l.secs, Math.max(0.5, duration - l.wait - 0.1));
+    shown = { act: 1, keeper: inSim(butcher.id) as Member | undefined, wait: 0, secs: 0, t: 0, watches: true };
+    const shots = SPRING_OPENING.shots.map(({ until, camPos, lookAt, fov }) => ({ until, camPos: camPos.map(lifted), lookAt: lookAt.map(lifted), fov }));
+    const spec: BossEntranceSpec = { id: SPRING_OPENING.id, keeperId: butcher.id, camPos: shots[0].camPos[0], lookAt: shots[0].lookAt[0], duration, shots };
+    entrance.trigger(spec, { jolt: null });
+    sim.events.emit('bossEntrance', spec);
+  }
+  /** THE BUTCHER IS CALLED into the fight: he leaps from his niche while everything else stands still. `called`: who comes in the same step; `signed`: whom the gate has just announced. They stand in it, open, as he
+   *  leaps, and run as he has landed; the runner calls them as their sign is over. `ctx`: the step's own, for the reds on the wall ask what is in his picture. */
+  function butcherLeaps(called: readonly { ids: readonly number[]; caster?: number }[], signed: readonly { ids: readonly number[]; hideId: string }[], ctx: SimContext): void {
+    springOpened = true;
+    for (const { ids, caster } of called) arrive(1, ids.filter((id) => id !== butcher.id), caster, undefined, false);
+    for (const { ids, hideId } of signed) arrive(1, ids, undefined, hideId, false);
+    atGate = signed.flatMap(({ ids }) => ids);
+    stepWaves(ctx);
+    showKeeper(1, true);
+  }
+  /** The first keeper of a season comes in, and time stands still for it. `amid`: into a fight under way. */
+  function showKeeper(act: Season, amid?: true): void {
+    const { id, from, to, yaw } = stage.entrances[act][0], shot = SHOTS[act], keeper = inSim(id) as Member | undefined;
     const ctx = context();
     battles.holdEntrance(ctx, groupId); // (after they are in, for it holds whoever is there, and before he enters, for it calls everybody off)
-    dropEnemyShots();
+    dropAirShots();
     const secs = keeper?.enter?.(ctx, copy3(from), copy3(to)) ?? 0;
     // (the Samurai and the Ronin come through the door: not before it is open. The Berserker leaps from over his, the Sorceress floats from her balcony)
     const wait = inDoorway(act, from, DOOR_BODY) ? openingLeft[act] : 0, duration = Math.max(SHOT_S, wait + secs);
     if (!keeper || !(secs > 0)) {
       // (he cannot come in: no shot, and the fight goes on)
+      atGate = [];
       battles.releaseEntrance(context(), groupId);
       fightOpens(act);
       return;
     }
     opts.placed?.(id);
-    for (const l of leads.values()) l.secs = Math.min(l.secs, Math.max(0.5, duration - l.wait - 0.1)); // (within the shot, if they can)
-    shown = { act, keeper, wait, secs, t: 0 };
+    if (!amid) for (const l of leads.values()) l.secs = Math.min(l.secs, Math.max(0.5, duration - l.wait - 0.1)); // (within the shot, if they can)
+    shown = { act, keeper, wait, secs, t: 0, ...(amid ? { amid } : {}) };
     const spec: BossEntranceSpec = {
       id: shot.id,
       keeperId: id,
@@ -789,6 +871,15 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     if (!known) entrance.seen.delete(spec.id);
   }
 
+  /** The Butcher stands in his niche and looks out, as before he was called. */
+  function seatButcher(): void {
+    const man = inSim(butcher.id);
+    if (!man || !(man.hp() > 0)) return;
+    (man as Member).skipEnter?.(context()); // (a leap that was broken off is over)
+    put(man, butcher.from);
+    Object.assign(man, { yaw: butcher.yaw });
+    opts.placed?.(man.id);
+  }
   /** The keepers of the seasons he has won are not there. (The runner expects none of them: setClearedActs.) */
   function settle(): void {
     const gone = new Set(SEASONS.filter(isWon).flatMap((g) => stage.entrances[g].map((e) => e.id)));
@@ -818,10 +909,13 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     fallen.clear();
     paid.clear();
     wispsDue = false;
+    atGate = [];
+    springOpened = wonSeasons >= 1;
     lampsCame = false;
     wisps?.reset(context()); // (it ends them first)
     remove(new Set(sim.actors.filter((a) => a.faction === 'enemy' && (latecomers.has(a.id) || (isWisp(a) && a.groupId === groupId)))));
     settle();
+    seatButcher(); // (after a death he is not here yet: he comes back at his post, which is the niche)
     battles.setClearedActs(groupId, wonSeasons);
     shutterWanted = wonSeasons >= 1;
     shutterDropLeft = 0;
@@ -863,10 +957,16 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       for (const { ids } of mine(out.breakOff)) breakOff(ids);
       const arrivals = mine(out.arrivals), opening = mine(out.entrance);
       for (const { act } of opening) begin(asSeason(act), arrivals.filter((a) => a.act === act && a.hideId === undefined));
-      for (const { act, ids, caster, hideId } of arrivals) if (hideId !== undefined || !opening.some((e) => e.act === act)) arrive(asSeason(act), ids, caster, hideId, false);
-      for (const { ids, forSec, sign } of mine(out.hideSigns)) {
-        const of = back.find(({ c }) => ids.includes(c.id));
-        if (of && sign === 'door') signs.push({ act: of.act, left: forSec });
+      if (opening.some((e) => e.act === 1)) springOpened = true;
+      const direct = arrivals.filter((a) => a.hideId !== undefined || !opening.some((e) => e.act === a.act)), doorSigns = mine(out.hideSigns).filter((h) => h.sign === 'door');
+      // (spring's: those who come with its opening, or with the Butcher's leap)
+      const spring = direct.filter((a) => a.act === 1 && a.hideId === undefined), leaps = spring.some((a) => a.ids.includes(butcher.id)), opens = !leaps && !springOpened && spring.length > 0;
+      if (leaps) butcherLeaps(spring, doorSigns.filter((h) => h.ids.every((id) => seasonOf.get(id) === 1)), ctx);
+      else if (opens) openSpring(spring);
+      for (const a of direct) if (!((leaps || opens) && spring.includes(a))) arrive(asSeason(a.act), a.ids, a.caster, a.hideId, false);
+      for (const { ids, forSec } of doorSigns) {
+        const act = seasonOf.get(ids[0]);
+        if (act) signs.push({ act, left: forSec });
       }
       for (const { wave, ids } of mine(out.waves)) callWave(asSeason(wave), ids);
       stepArrivals(ctx);
