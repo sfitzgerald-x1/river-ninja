@@ -1205,6 +1205,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const P = this.target(ctx);
       if (P && (ctx.time < this.dartUntil || distXZ(this.pos, P) < (SORCERER.close ? SORCERER.keepMin : SORCERER.keepMin) || (SORCERER.close && this.ground!.bank(ctx, this.pos.x, this.pos.z)))) this.keepAway(ctx, P);
     } else if (!this.struck) {
+      if (!this.astray) this.astrayStuckFor = 0;
       if (this.astray && this.aware !== 'unaware') {
         if (this.deckY !== null) this.returnToDeck(ctx);
         else this.flyTo(ctx, this.fightAt ?? this.post, SORCERER.fly, 0.5);
@@ -1924,9 +1925,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private returnToDeck(ctx: SimContext): void {
     const G = this.ground!;
     const goal = this.fightAt ?? this.post;
-    if (this.flyTo(ctx, goal, SORCERER.fly, 0.5) && this.heading) {
-      if (Math.hypot(this.vel.x, this.vel.z) >= 0.4 || distXZ(this.pos, goal) <= 1.0) return;
-    }
+    if (Math.hypot(this.vel.x, this.vel.z) < 0.4) this.astrayStuckFor += ctx.dt;
+    else this.astrayStuckFor = 0;
+    // Try normal flyTo first; only if flyTo has no heading OR has been stalled <0.4 m/s for 0.4 s, route round the post onto G.at !== null.
+    if (this.flyTo(ctx, goal, SORCERER.fly, 0.5) && this.heading && this.astrayStuckFor < 0.4) return;
     let best: { x: number; z: number } | null = null;
     let bestDist = Infinity;
     for (let i = 0; i < SORCERER_AI.bearings; i++) {
@@ -2317,6 +2319,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private deckIdleFor = 0;
   /** s unobscured by solids on a deck while outside the player's camera frame (3 s before off-frame charge allowed, Lead 03348d23). */
   private deckOffScreenFor = 0;
+  private astrayStuckFor = 0;
   private ringStreak = 0;
   /** Outermost safety-net clock (Captain 0b119d4b): alert + player on ground + neither new cast nor >1 m move for 4 s -> break & warp. */
   private safetyAnchor: Vec3 | null = null;
