@@ -159,7 +159,7 @@ const reached = (L: Level) => {
   const dom = { x0: b.min.x - 60, z0: b.min.z - 60, x1: b.max.x + 60, z1: b.max.z + 60 };
   const phase = CLOSURE_OPTS.phase, slideTops = CLOSURE_OPTS.slideTops;
   CLOSURE_OPTS.phase = 'never';
-  // Do not stand on shedding tops (specifically #804's mausoleum-roof: flown by Movement Audit, 10,000 tries, 0 over, 3.83 m / 3.74 m margin; with slideTops:'stand' the model climbs over that shedding roof onto the hilltops at (48.5, 66.5, 536.5) / (51.5, 71.1, 540.5) on seeds 1-3, whereas with slideTops:'none' hill=0 on all 3 seeds).
+  // Do not stand on shedding tops (specifically #804's mausoleum-roof: flown by Movement Audit, 10,000 tries, 0 over, 3.74 m alone / 3.83 m beside the wraith, without Phase; with slideTops:'stand' the model climbs over that shedding roof onto the hilltops on seeds 1-3, whereas with slideTops:'none' hill=0 on all 3 seeds). When slideTops:'touch' lands on main, move this row to 'touch' (and keep printing the hilltops count).
   CLOSURE_OPTS.slideTops = 'none';
   try {
     // (never from the Ronin's own exit: it lies behind the seal this proves nobody gets round; and red if the search began nowhere)
