@@ -29,6 +29,7 @@ import { prepareNav } from '../../mechanics/enemies';
 import type { Player } from '../../mechanics/player';
 import { PLAYER } from '../../mechanics/shared/tuning';
 import { buildJourney } from '../ascent/journey';
+import { MAUSOLEUM_WRAITH_ON } from './mausoleum';
 import { CAMPFIRE_GROUND_ON } from '../campfireGround';
 import { CAMPFIRE_ON } from './campfire';
 import { CAMPFIRE_FIGHT, CAMPFIRE_FIGHT_ON } from './campfireFight';
@@ -54,7 +55,7 @@ const EDITIONS: readonly MapEdition[] = [...MAP_EDITIONS.filter((e) => e.edition
 
 function build(): Level {
   const on = [CAMPFIRE_ON, CAMPFIRE_GROUND_ON, CAMPFIRE_FIGHT_ON];
-  const off: { on: boolean }[] = [FALLS_HILL_ON, RING_GROUND_ON, SUMMER_TOWN_ON, SUMMER_SIDE_ON, SUMMER_WOOD_ON, SUMMER_KEEPERS as { on: boolean }, SUMMER_WOOD.quiet as { on: boolean }, GRAVEYARD];
+  const off: { on: boolean }[] = [FALLS_HILL_ON, RING_GROUND_ON, SUMMER_TOWN_ON, SUMMER_SIDE_ON, SUMMER_WOOD_ON, SUMMER_KEEPERS as { on: boolean }, SUMMER_WOOD.quiet as { on: boolean }, GRAVEYARD, MAUSOLEUM_WRAITH_ON];
   const wasOn = on.map((s) => s.on), wasOff = off.map((s) => s.on);
   for (const s of on) s.on = true;
   for (const s of off) s.on = false;

@@ -23,6 +23,7 @@ import { prepareNav } from '../../mechanics/enemies';
 import type { Player } from '../../mechanics/player';
 import { PLAYER } from '../../mechanics/shared/tuning';
 import { buildJourney } from '../ascent/journey';
+import { MAUSOLEUM_WRAITH_ON } from './mausoleum';
 import { inMourners, MOURNERS } from './mourners';
 
 const T = 1_800_000;
@@ -39,7 +40,8 @@ const BEFORE = NEXT.edition - 1, ROSTERS = rostersOf(EDITIONS.slice(0, -1)), LAS
 function build(): Level {
   const was = { on: MOURNERS.on, guards: MOURNERS.guards };
   Object.assign(MOURNERS, { on: true, guards: true });
-  try { return buildJourney(1); } finally { Object.assign(MOURNERS, was); }
+  const wasW = MAUSOLEUM_WRAITH_ON.on; MAUSOLEUM_WRAITH_ON.on = false;
+  try { return buildJourney(1); } finally { MAUSOLEUM_WRAITH_ON.on = wasW; } finally { Object.assign(MOURNERS, was); }
 }
 
 const BOSSES = [{ fortId: 1, boss: 'banditKing' }, { fortId: 2, boss: 'dragonEmpress' }, { fortId: 3, boss: 'hollowRonin' }] as RunSave['beaten'];

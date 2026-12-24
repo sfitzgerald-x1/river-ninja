@@ -19,6 +19,7 @@ import { components } from '../../game/registry';
 import { resumePointsOf, routeFacts } from '../../game/resume';
 import { applySaveToLevel, fortGroups, parseSave, provenWins, serializeSave, type RunSave } from '../../game/runSave';
 import { buildJourney } from '../ascent/journey';
+import { MAUSOLEUM_WRAITH_ON } from './mausoleum';
 import { EMPRESS_DEN_ON } from '../empressDen';
 import { CAMPFIRE_GROUND_ON } from '../campfireGround';
 import { CAMPFIRE_ON } from './campfire';
@@ -44,7 +45,7 @@ const NEXT: MapEdition = EDITIONS[EDITIONS.length - 1];
 
 function build(): Level {
   const on = [DEN_ON, EMPRESS_DEN_ON, DEN_FIGHT_ON];
-  const off: { on: boolean }[] = [HALL_FIRST_ON, CAMPFIRE_ON, CAMPFIRE_GROUND_ON, FALLS_HILL_ON, RING_GROUND_ON, SUMMER_TOWN_ON, SUMMER_SIDE_ON, SUMMER_WOOD_ON, SUMMER_KEEPERS as { on: boolean }, SUMMER_WOOD.quiet as { on: boolean }, GRAVEYARD];
+  const off: { on: boolean }[] = [HALL_FIRST_ON, CAMPFIRE_ON, CAMPFIRE_GROUND_ON, FALLS_HILL_ON, RING_GROUND_ON, SUMMER_TOWN_ON, SUMMER_SIDE_ON, SUMMER_WOOD_ON, SUMMER_KEEPERS as { on: boolean }, SUMMER_WOOD.quiet as { on: boolean }, GRAVEYARD, MAUSOLEUM_WRAITH_ON];
   const wasOn = on.map((s) => s.on), wasOff = off.map((s) => s.on);
   for (const s of on) s.on = true;
   for (const s of off) s.on = false;
