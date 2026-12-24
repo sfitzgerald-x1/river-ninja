@@ -2499,6 +2499,10 @@ export interface GameEvents {
      * player and then looks toward the last `lookAt` point, so that he knows where to go.
      */
     shots?: { until: number; camPos: Vec3[]; lookAt: Vec3[] }[];
+    /** When true, another entrance follows immediately (no return glide to the player at the end, and the next entrance cuts straight in while keeping the player's saved camera for its own return). */
+    chain?: boolean;
+    /** When true, Space/tap skips this entrance even on the first viewing (e.g. the Shogun's opening scene, jumping straight to Spring's entrance). */
+    skipFirst?: boolean;
   };
   /** Camera shake request (0..1 trauma). */
   shake: { trauma: number };
