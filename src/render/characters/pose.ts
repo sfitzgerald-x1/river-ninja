@@ -373,7 +373,9 @@ export class Rig {
       this.heavy = new Heavy(this.nodes);
       this.nodes.upperarm_l.scale.setScalar(1.1);
       this.nodes.upperarm_r.scale.setScalar(1.1);
-    } else if (!this.boss && !this.wisp && !this.berserker && !this.lieutenant) this.motion = new Motion(this.nodes, kind === 'player' ? armStudy() : undefined);
+    } else if (!this.boss && !this.wisp && !this.berserker && !this.lieutenant) {
+      this.motion = new Motion(this.nodes, kind === 'player' ? armStudy() : undefined);
+    }
     this.blend = body.skeleton.bones.map((bone) => ({
       bone,
       from: new T.Quaternion(),

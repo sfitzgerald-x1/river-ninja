@@ -34,6 +34,7 @@ export class Motion {
   private readonly offsets: Offset[];
   private sprintBeat = 0;
   private slideCarry = 0;
+  private drawPace = -1;
   private blend = 1;
   private lastState: CharacterView['anim'] | undefined;
   private speed = 0;
@@ -106,6 +107,10 @@ export class Motion {
     const changed = this.lastState !== anim;
     if (changed) {
       this.slideCarry = anim === 'slide' && this.lastState === 'sprint' && dt > 0 ? 0.14 : 0;
+      // A plain cut can brake to zero in one tick. Its mixer fades the
+      // unmodified run clip, so retain the displayed rake through the draw.
+      this.drawPace = this.study && anim === 'swipe' && dt > 0 && dt < 0.15 &&
+        (this.lastState === 'sprint' || this.lastState === 'run') ? smoothstep(8.5, 12.5, this.speed) : -1;
       this.blend =
         dt > 0 && dt < 0.15 && this.lastState && transitions.has(this.lastState) && transitions.has(anim) ? 0 : 1;
       if (this.blend === 0) for (let i = 0; i < this.offsets.length; i++) this.offsets[i].previous.identity();
@@ -230,6 +235,10 @@ export class Motion {
       return;
     }
     if (v.height < 1.35) return;
+    if (this.drawPace >= 0 && v.animProgress < 0.16 && v.attackPhase !== 'active') {
+      this.trailingArms(1 - smoothstep(0, 0.16, v.animProgress), this.drawPace);
+      return;
+    }
     this.style(v, phase, right, fade);
     if (this.blend < 1) {
       const weight = 1 - smoothstep(0, 1, this.blend);
@@ -256,9 +265,8 @@ export class Motion {
       this.aim(arm.lower, arm.hand);
     }
   }
-  private trailingArms(weight: number) {
+  private trailingArms(weight: number, pace = smoothstep(8.5, 12.5, this.speed)) {
     // Rake from vertical. The quieter jog retains the same elbow bend.
-    const pace = smoothstep(8.5, 12.5, this.speed);
     const rake = (this.study === 'a' ? 0.79 : this.study === 'b' ? 0.91 : 1.38) * (0.75 + 0.25 * pace);
     const bend = this.study === 'a' ? 0.31 : this.study === 'b' ? 0.19 : 0.075;
     this.weight = weight;
@@ -352,8 +360,10 @@ export class Motion {
       this.weight = 0.84 * fade;
       this.dir.set(wallSide * 0.7, 0.2, -0.58);
       this.aim(arm.lower, arm.hand);
-    } else if (this.study && (a === 'run' || a === 'sprint')) {
-      this.trailingArms(smoothstep(2.5, 6, speed));
+    } else if (this.study && (a === 'run' || a === 'sprint' || (a === 'throw' && v.grounded && speed > 4))) {
+      const p = v.animProgress;
+      const carry = a === 'throw' ? 1 - smoothstep(0, 0.16, p) + smoothstep(0.73, 1, p) : 1;
+      if (carry) this.trailingArms(smoothstep(2.5, 6, speed) * carry);
     } else if (fast || air) {
       const p = v.animProgress;
       const sweep = a === 'throw' || a === 'cast' ? 1 - smoothstep(0, 0.16, p) + smoothstep(0.73, 1, p) : 1;

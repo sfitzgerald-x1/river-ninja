@@ -3171,6 +3171,81 @@ describe('3D character renderer', () => {
       r.dispose();
     }
   });
+  function runningStudy(choice: string, phone = false, kind: 'player' | 'ninja' = 'player') {
+    vi.stubGlobal('window', { location: { search: '?arms=' + choice }, matchMedia: () => ({ matches: phone }) });
+    try {
+      return new Rig(library, kind);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+  it.each(['a', 'b', 'c'])('holds review pose %s without moving the neck, feet, or other runners', (choice) => {
+    const r = runningStudy(choice), base = new Rig(library, 'player'), phone = runningStudy(choice, true);
+    const enemy = runningStudy(choice, false, 'ninja'), red = new Rig(library, 'ninja');
+    const v = hero();
+    const point = (o: T.Object3D) => new T.Vector3().setFromMatrixPosition(o.matrixWorld);
+    let jog = 0;
+    for (const gait of ['run', 'sprint'] as const) {
+      v.anim = gait;
+      v.vel.z = gait === 'run' ? 8.5 : 12.5;
+      const hand = new T.Box3();
+      for (let tick = 0; tick < 60; tick++) {
+        v.animTime = tick / 60;
+        v.pos.z += v.vel.z / 60;
+        for (const rig of [r, base, phone]) rig.pose(v, FIXED_DT);
+        for (const rig of [enemy, red]) rig.pose({ ...v, kind: 'ninja' }, FIXED_DT);
+        for (const part of ['neck', 'hood', 'hips', 'footL', 'footR'] as const)
+          expect(r.parts[part].matrixWorld.equals(base.parts[part].matrixWorld), part).toBe(true);
+        for (const side of ['L', 'R'] as const) {
+          const key = `hand${side}` as const;
+          expect(phone.parts[key].matrixWorld.equals(base.parts[key].matrixWorld)).toBe(true);
+          expect(enemy.parts[key].matrixWorld.equals(red.parts[key].matrixWorld)).toBe(true);
+          if (tick < 10) continue;
+          const wrist = point(r.parts[key]);
+          const relative = wrist.clone().sub(point(r.parts[`upper${side}`]));
+          if (side === 'L') hand.expandByPoint(relative);
+          expect(Math.abs(wrist.x - point(r.parts.hips).x)).toBeGreaterThan(0.175);
+        }
+      }
+      expect(hand.getSize(new T.Vector3()).length()).toBeLessThan(0.01);
+      const rake = Math.atan2(-hand.min.z, -hand.min.y);
+      if (gait === 'run') jog = rake;
+      else {
+        expect(rake).toBeGreaterThan(jog + 0.12);
+        expect(rake).toBeCloseTo(choice === 'a' ? 0.79 : choice === 'b' ? 0.91 : 1.38, 1);
+      }
+    }
+    for (const rig of [r, base, phone, red, enemy]) rig.dispose();
+  });
+  it.each(['a', 'b', 'c'])('releases %s from the displayed stride without disturbing the collar', (choice) => {
+    for (const next of ['jump', 'wallRun', 'throw', 'sprintAttack', 'swipe'] as const) {
+      const r = runningStudy(choice), base = new Rig(library, 'player'), v = hero();
+      const point = (o: T.Object3D) => new T.Vector3().setFromMatrixPosition(o.matrixWorld);
+      const arms = () => [point(r.parts.handL).sub(point(r.parts.upperL)), point(r.parts.handR).sub(point(r.parts.upperR))];
+      let previous = arms();
+      for (let tick = -40; tick <= 20; tick++) {
+        v.anim = tick < -35 ? 'idle' : tick < 0 ? 'sprint' : next;
+        v.animTime = tick < 0 ? (tick + 40) / 60 : tick / 60;
+        v.animProgress = Math.max(0, tick / 28);
+        v.vel.z = v.anim === 'idle' || v.anim === 'swipe' ? 0 : 12.5;
+        v.grounded = v.anim !== 'jump' && v.anim !== 'wallRun';
+        if (v.anim === 'wallRun') v.wallNormal = { x: -1, y: 0, z: 0 };
+        if (v.anim === 'jump') v.vel.y = 10;
+        if (v.anim === 'throw') v.aim = { x: 0.6, y: 0, z: 0.8 };
+        v.pos.z += v.vel.z / 60;
+        r.pose(v, FIXED_DT);
+        base.pose(v, FIXED_DT);
+        expect(r.parts.neck.matrixWorld.equals(base.parts.neck.matrixWorld), `${next} ${tick}`).toBe(true);
+        const current = arms();
+        if (tick === -35 || tick === 0) {
+          for (let i = 0; i < 2; i++) expect(current[i].distanceTo(previous[i]), `${next} ${tick} ${i}`).toBeLessThan(0.17);
+        }
+        previous = current;
+      }
+      r.dispose();
+      base.dispose();
+    }
+  });
   it.each([30, 60, 144])('holds both sprint elbows bent and quiet, with more swing at a run at %i Hz', (hz) => {
     const rig = new Rig(library, 'player');
     const v = hero();
