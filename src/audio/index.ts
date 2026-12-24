@@ -1,6 +1,7 @@
 // The sound of the game. It only listens: it reads events, the camera and the level, and changes none of them.
 import type { FireZoneView, GameEvents, Level } from '../core/contract';
 import type { EventBus } from '../core/events';
+import type { Vec3 } from '../core/math';
 import type { PhysicsWorld } from '../core/physics';
 import { Engine } from './engine';
 import type { SnowOn } from './ground';
@@ -42,6 +43,8 @@ export function createAudio(o: {
   overWater?: () => boolean;
   /** the renderer's answer (WorldRenderer.snowOnSurface): steps on built floors sound of the snow one sees there */
   snowOn?: SnowOn;
+  /** how deep (m) he stands in dense growth, 0 when clear: it rustles there too */
+  growth?: (pos: Vec3) => number;
   /** also the sounds the game does not use yet (the page) */
   all?: boolean;
 }): GameAudio {
@@ -85,7 +88,10 @@ export function createAudio(o: {
       try {
         // (feet without a view: nobody can tell what they stand on, so his events go on)
         listener.look(me, me !== undefined && feet !== undefined);
-        if (paused || !me || !feet) return;
+        if (paused || !me) return;
+        const leaves = listener.brush(me);
+        if (leaves) engine.play(leaves);
+        if (!feet) return;
         for (let i = 0; i < feet.length; i++) {
           const cue = feet[i].landing ? null : listener.tread(me);
           if (cue) engine.play(cue);
