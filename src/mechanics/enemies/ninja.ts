@@ -3024,9 +3024,14 @@ export class NinjaActor implements EnemyActor {
     }
     const up = link.kind === 'hop' || link.kind === 'ledge' || link.kind === 'climb' || link.kind === 'kickUp';
     if (this.route) {
+      const g = navFor(ctx.physics);
       let ups = 0;
-      for (const rl of this.route) if (rl.kind === 'hop' || rl.kind === 'ledge' || rl.kind === 'climb' || rl.kind === 'kickUp') ups++;
-      if (ups >= 2) this.multiFloorClimb = true;
+      let onWideCyl = g.isWideCylinder(theirs);
+      for (const rl of this.route) {
+        if (rl.kind === 'hop' || rl.kind === 'ledge' || rl.kind === 'climb' || rl.kind === 'kickUp') ups++;
+        if (g.isWideCylinder(rl.to)) onWideCyl = true;
+      }
+      if (ups >= 2 && onWideCyl) this.multiFloorClimb = true;
     }
     // Multi-floor tower climbs (≥ 2 up-links): allow PURSUIT.multiFloorInTransit (4) from ground, plus anyone already on a lower platform;
     // single-floor fights keep PURSUIT.maxInTransit (2) unchanged.

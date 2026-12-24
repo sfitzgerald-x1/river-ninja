@@ -156,4 +156,36 @@ describe('multi-floor round tower climb (nav.ts + ninja.ts)', () => {
       .map((s) => `#${s.id} ${s.tag} r=${(Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2).toFixed(2)} at (${((s.box.min.x + s.box.max.x) / 2).toFixed(1)}, ${s.box.max.y.toFixed(1)}, ${((s.box.min.z + s.box.max.z) / 2).toFixed(1)})`);
     expect(wide).toEqual([]);
   }, 60_000);
+
+  it('higher climb limit is tied to wideCylinders: a 2-floor box tower caps at 2 climbing at once, while the same 2-floor round tower allows > 2 (up to 4)', () => {
+    const runFixture = (shape: 'box' | 'cylinder', gid: number) => {
+      const plats: Solid[] = [
+        { id: 201, box: box3(-6.0, -0.5, -6.0, 6.0, 3.2, 6.0), material: 'stone', shape },
+        { id: 202, box: box3(-3.5, -0.5, -3.5, 3.5, 6.4, 3.5), material: 'stone', shape },
+      ];
+      const top = { x: 0, y: 6.4, z: 0 };
+      const spawns = [
+        spawn(800, at(-8.0, 0, -2.0), 0, { groupId: gid }),
+        spawn(801, at(-8.0, 0, 2.0), 0, { groupId: gid }),
+        spawn(802, at(8.0, 0, -2.0), 0, { groupId: gid }),
+        spawn(803, at(8.0, 0, 2.0), 0, { groupId: gid }),
+      ];
+      const w = setup(spawns, top, flatLevel(plats));
+      w.run(0.05);
+      for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+      let maxClimbing = 0;
+      for (let k = 0; k < 60 * 8; k++) {
+        w.player.health.invuln = 5;
+        w.step();
+        const climbing = w.ninjas.filter((n) => n.debug().role === 'climb').length;
+        if (climbing > maxClimbing) maxClimbing = climbing;
+      }
+      return maxClimbing;
+    };
+    const boxMax = runFixture('box', 81);
+    const cylMax = runFixture('cylinder', 82);
+    console.log(`TOWER_CAP_TIE: boxMax=${boxMax} (must be <= 2), cylMax=${cylMax} (must be >= 3)`);
+    expect(boxMax, '2-floor box tower stays capped at maxInTransit = 2').toBeLessThanOrEqual(2);
+    expect(cylMax, '2-floor wide cylinder tower allows > 2 climbers at once').toBeGreaterThanOrEqual(3);
+  }, 60_000);
 });

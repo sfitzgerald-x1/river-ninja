@@ -247,6 +247,9 @@ export class NavGraph {
   readonly surfaces = new Set<number>();
   /** Wide built round platforms (`shape === 'cylinder'`, `rad >= 2.5 m`, e.g. summer tower) that use radial rim sampling. */
   private readonly wideCylinders = new Set<number>();
+  isWideCylinder(id: number): boolean {
+    return this.wideCylinders.has(id);
+  }
   buildMs = 0;
 
   /** The STATIC world the graph is built against (the level's solids + terrain; no dynamic solids: S51). */
