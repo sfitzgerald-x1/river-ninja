@@ -36,7 +36,7 @@ const stand = (w: { step(): void }, player: Player, p: Vec3, secs: number, each:
     if (each() === true) return;
   }
 };
-const blow = (ctx: SimContext, player: Actor, target: Actor) => deliverHit(ctx, target, makeHit(player, target, { kind: 'swipe', damage: 5, knockback: 0 }));
+const blow = (ctx: SimContext, player: Actor, target: Actor, kind: 'swipe' | 'shuriken' = 'swipe') => deliverHit(ctx, target, makeHit(player, target, { kind, damage: 5, knockback: 0 }));
 
 /** One member at z 8 looking at him; its ground is x −12 … 12, z −2 … 22. */
 const build = (cls: keyof typeof ROSTER, z: number, battle = true) => {
@@ -57,7 +57,7 @@ describe.each(CLASSES)('a %s as a member of a battle', (cls) => {
     let reached = false;
     stand(w, player, at(0, 0, 2), cls === 'sorcerer' ? 10 : 4, () => {
       if (cls === 'sorcerer' && !member.view().telegraph) return false;
-      const hp = member.hp(), r = blow(w.ctx(), player, member);
+      const hp = member.hp(), r = blow(w.ctx(), player, member, cls === 'sorcerer' ? 'shuriken' : 'swipe');
       return (reached = r.applied || r.deflected === true || member.hp() < hp);
     });
     expect(reached, 'his blow reaches it').toBe(true);
