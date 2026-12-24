@@ -14,6 +14,7 @@ import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
 import { courtCourses } from './courtCoping';
 import { cemetery, cemeterySolids } from './cemetery';
+import { mausoleum } from './cemetery/mausoleum';
 import { stoneCrossing } from './collapsedBridge';
 import { isMemorial, mourners } from './cemetery/mourners';
 import { MOURNERS } from '../../world/journey/mourners';
@@ -368,9 +369,11 @@ export class InkWorldRenderer implements WorldRenderer {
     const winter=winterBridges(walls,terrain,level.rivers);
     if(winter) this.root.add(...winter.meshes);
     const fitted=rockJoints(walls);
+    const tomb=mausoleum(walls,terrain);
+    if(tomb) batch(tomb.origin,tomb.draw);
     const memorials=cemeterySolids(walls);
     if(memorials) {
-      const {markers,floor,lamps}=cemetery(memorials,terrain);
+      const {markers,floor,lamps}=cemetery(memorials,terrain,tomb?.parts);
       markers.computeBoundingSphere();
       const center=markers.boundingSphere!.center;
       batch(center,f=>f.litter(markers,true));
@@ -410,8 +413,7 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)&&!patio?.handled.has(s)&&!gates.sakura?.handled.has(s)) {
       if(shafts.has(s)) continue;
       // (the run on the gate tops: these pieces lie inside the drawn beams and only carry the player)
-      if(s.tag==='torii-top' || (memorial && isMemorial(s))) continue;
-      if(summerFork?.parts.has(s)) continue;
+      if(s.tag==='torii-top'||tomb?.parts.has(s)||(memorial && isMemorial(s))||summerFork?.parts.has(s)) continue;
       if(s.tag==='find-stone'||s.tag==='heart-well'||s.tag==='heart-well-roof') continue;
       if(arches.parts.has(s)) continue;
       if (rampart?.parts.has(s)) continue;
