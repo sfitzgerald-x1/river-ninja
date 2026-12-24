@@ -17,6 +17,7 @@ import third from './mapRosters/edition3.json';
 import fourth from './mapRosters/edition4.json';
 import fifth from './mapRosters/edition5.json';
 import sixth from './mapRosters/edition6.json';
+import seventh from './mapRosters/edition7.json';
 import { names, type Row } from './mapRosters.testkit';
 import { pastUnbeatenBoss, previousShrinePos, resolveResumePose, resumePoint, searchReturnPose, shrinesOf } from './resume';
 import { applySaveToLevel, fortGroups, type RunSave } from './runSave';
@@ -78,7 +79,7 @@ describe('a run of edition 1 continues in the palace', () => {
 // (Sol on #513: with two editions checked together, a group named by the wrong one went unseen)
 describe('a run of edition 2, some of the palace behind it, continues with the autumn woods', () => {
   type Rows = [number, string, number, number, number, number][];
-  const rosters = [old, second, third, fourth, fifth, sixth] as unknown as Rows[];
+  const rosters = [old, second, third, fourth, fifth, sixth, seventh] as unknown as Rows[];
   const named = (edition: number) => MAP_EDITIONS.find((e) => e.edition === edition)!.changed.groups!;
 
   it.each([2, 3, 4, 5])('edition %i names exactly the groups that came or went with it', (edition) => {
@@ -111,5 +112,38 @@ describe('a run of edition 2, some of the palace behind it, continues with the a
     expect(alive.has(guard.id), 'the guard stands again').toBe(false);
     expect(woods.filter((id) => !alive.has(id)), 'missing in the autumn woods').toEqual([]);
     expect(barred.openedIds()).toContain(gate);
+  });
+
+  it('edition 6 -> 7 (audience hall): a save in or before the palace keeps hearts/wells, abilities and opened gates, with room to stand', T, () => {
+    const shrines = shrinesOf(BUILT);
+    const beforePalace = shrines.find((c) => c.pos.z < 750 && c.pos.z > 450)?.id ?? 18;
+    const inPalace = shrines.find((c) => c.pos.z >= 750)?.id ?? 21;
+    const gate = PALACE_GATES[0];
+    for (const atShrine of [beforePalace, inPalace]) {
+      const L = structuredClone(BUILT);
+      const s0: RunSave = {
+        ...save(21), edition: 6, shrine: atShrine, shrines: [beforePalace, inPalace],
+        abilities: ['berserk', 'fire', 'phase'], opened: [gate], battles: [271], wells: [271],
+        killed: [3020],
+      };
+      const start = { pos: { ...L.spawns.player }, yaw: 0 };
+      const sim = new Sim(L, { activation: true });
+      const barred = new BarredGates(sim, { opened: s0.opened ?? [], warn: () => {}, error: () => {} });
+      const s = carryOver(s0, unseenEditions(s0, MAP_EDITIONS), L, {
+        standable: (q) => searchReturnPose(sim.physics, resumePoint(L, q, start).pos) !== null,
+        pastBoss: (q, b) => pastUnbeatenBoss(L, resumePoint(L, q, start).pos, b),
+      });
+      expect(s.edition).toBe(7);
+      expect(s.abilities).toEqual(['berserk', 'fire', 'phase']);
+      expect(s.opened).toEqual([gate]);
+      expect(s.wells).toEqual([271]);
+      expect(s.battles).toEqual([271]);
+      expect(s.killed, 'moved heavy 3020 stands again').toEqual([]);
+      const pt = resumePoint(L, s.shrine, start);
+      const pose = resolveResumePose(sim.physics, pt, null, start.pos, previousShrinePos(L, pt.shrineId));
+      expect(sim.physics.isFree({ min: { x: pose.pos.x - 0.35, y: pose.pos.y + 0.1, z: pose.pos.z - 0.35 }, max: { x: pose.pos.x + 0.35, y: pose.pos.y + 1.7, z: pose.pos.z + 0.35 } }), `shrine ${atShrine}: nobody inside a wall`).toBe(true);
+      barred.restore();
+      expect(barred.openedIds()).toContain(gate);
+    }
   });
 });

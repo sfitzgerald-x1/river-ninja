@@ -16,6 +16,7 @@ import { MOVED, NEAR, RECORDING, apart, names, placeToday, rostersOf, rowOf, wri
 const SWAPS: Record<number, string> = {
   2212: "the old forecourt's red (group 264) stands in the palace's first squad (group 500): both groups are in edition 2's `changed`, so he stands again for a run that continues",
   2010: "the bend's second man (group 203) stands at the brook bridge with the village squad (group 202): both groups are in the summer edition's `changed`, so he stands again for a run that continues",
+  3020: "the hall's heavy moved 10.8 m to (-31, 80, 843) to face the new door from the drill yard: named in edition 7's `changed`, so he stands again for a run that continues",
 };
 
 export function reusedIds(old: readonly Row[], now: readonly Row[], edition: number, moved: readonly Moved[], swaps: Record<number, string>): string[] {

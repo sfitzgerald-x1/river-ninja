@@ -162,9 +162,16 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
     // (a gateway's side ends flush at its opening, not half a wall's thickness into it)
     const b1 = key === 'river-corner' ? S.main.z1 : key === 'exit-north' ? S.exit.z1 : b;
     const d1 = key === 'river-1' ? S.main.z0 : d;
-    // (EACH PIECE OF THE WALL IS ONE SOLID THAT SHEDS HIM, and must stay so: he cannot run on its side, kick off it or grab it. A plain wall with a coping of
-    // its own would give him about 2 m more. Measured so, with a bandit beside him on the bridge: 4.52 m under the top, the bar is 3.5)
-    slide(box3(a, low(a, b1, c, d1) - S.foot, b1, c, top, d1), 'stone', 'town-wall', `town-${key}`);
+    // (EACH PIECE OF THE WALL IS ONE SOLID THAT SHEDS HIM on top and on its outer face: he cannot run up from outside or grab it.
+    //  Inner faces — where he is already inside the village — allow along-runs via `runSide`.)
+    const innerFace: Record<string, readonly ('+x' | '-x' | '+z' | '-z')[]> = {
+      'river-corner': ['+x'], 'river-1': ['+x'], 'river-2': ['+x'], 'river-3': ['+x'], 'river-4': ['+x'],
+      'river-1b': ['+z'], 'river-2b': ['+z'], 'river-3b': ['+z'],
+      'south-west': ['+z'], 'south-east': ['+z'],
+      'exit-south': ['-z'], 'exit-north': ['+x'], 'north': ['-z'], 'north-end': ['-z'],
+    };
+    const w = slide(box3(a, low(a, b1, c, d1) - S.foot, b1, c, top, d1), 'stone', 'town-wall', `town-${key}`);
+    if (innerFace[key]) Object.assign(w, { runSide: innerFace[key] });
     clearRound(a, b1, c, d1);
   }
   // the exit gate's south jamb: from the wall along z 147 up to the opening

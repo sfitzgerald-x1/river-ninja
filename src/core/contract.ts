@@ -224,6 +224,10 @@ export interface Solid {
   cameraTag?: 'duel-tree' | 'fades';
   /** Optional group id so renderers can merge parts of one structure (e.g. a fort's pieces share its fort id). */
   group?: number;
+  /** Optional id of a `Level.runLines` polyline: allows wall-running along that guide even when `slideTop` is true or each piece is narrower than `wallRunMinWidth`. */
+  runLineId?: string;
+  /** Explicit opt-in along-only wall-run permission on a `slideTop` solid (`true` = all upright faces ≥ wallRunMinWidth, or specific outward face labels). */
+  runSide?: boolean | readonly ('+x' | '-x' | '+z' | '-z')[];
   /**
    * Collision shape (default 'box'). 'cylinder' = a vertical cylinder inscribed in the box's x/z footprint
    * (radius = min(half-width x, half-width z), centred, full box height) — round tree trunks / bamboo stems / posts,
@@ -1085,6 +1089,16 @@ export interface Fall {
   drop: number;
 }
 
+/** A smooth wall-run guide along a curving or segmented structure (e.g. a palisade built of short boxes).
+ *  Solids carrying `runLineId` allow wall-running along this polyline and count as one face for freshness and kicks. */
+export interface RunLine {
+  id: string;
+  /** Ordered points along the runnable outer face (world XZ in m; topY = max runnable height at that point). */
+  pts: readonly { x: number; z: number; topY: number }[];
+  /** Which side of the polyline (p[i] -> p[i+1]) is runnable: +1 = left normal (-dz, dx), -1 = right normal (dz, -dx), or 'both'. */
+  side: 1 | -1 | 'both';
+}
+
 export interface Level {
   name: string;
   bounds: Box3; // playable volume (camera & physics clamp)
@@ -1105,6 +1119,8 @@ export interface Level {
    *  it, and it never moves a solid or a random draw of the level it surrounds. Absent = none. */
   farTerrain?: TerrainData[];
   solids: Solid[];
+  /** Optional smooth wall-run polylines referenced by `Solid.runLineId`. */
+  runLines?: RunLine[];
   zones: Zone[];
   rivers: River[];
   /** Optional waterfalls between river reaches. `Level.rivers` holds separate surface reaches that never interpolate across
@@ -1199,6 +1215,16 @@ export interface Battle {
    *  absent = anyone's). Until `alone` s after the beginning at most one of them is within 6 m of him, and only one in his view begins
    *  anything. `mourning`: until it begins its members stand as mourners (CharacterView.mourning). Absent = like any fight. */
   opening?: { quiet: number; first?: number; alone: number; mourning?: true };
+  /** IN ACTS, in their order (the garden): it begins as he steps on its ground, seen or not. `keeper`: a member's id, who stands by, turning every blow, until
+   *  his act opens; only the first act may have none. Act 2 opens with two of wave 1 left or 40 s after act 1, each later one 4 s after a keeper's fall. Won
+   *  as the last keeper falls: the reds still up break off. Needs `ground`; never with `companies`, `wisps` or `standBy`. Absent = one fight from first to last. */
+  acts?: { keeper?: number }[];
+  /** The waves of a battle in acts, at most one an act, waves[k] in acts[k]: `ids` are its reds (six, of this group, in no other wave). The first comes as act 1
+   *  opens, each other one at half its keeper's health or when few reds are left, descending 2 at a time while fewer than 8 reds are on the floor. */
+  waves?: { ids: number[] }[];
+  /** TWO TURNS side by side instead of one: `far` are the members (ids) who shoot, all others are the blades. One warning open in each, and no two hits of
+   *  different members within `sep` s (absent: 1). Absent = one turn for all. */
+  lanes?: { far: number[]; sep?: number };
   /** Wisps of a battle: one rises as it begins, one from `from` (a point on the ground) after each member's fall, two at a time at
    *  most. Never a kill. The battle is won when the last member AND the last wisp are gone. Needs `ground`. Absent = none. */
   wisps?: { from: Vec3 };
@@ -2505,7 +2531,7 @@ export interface WorldRenderer {
   init(level: Level, scene: THREE.Scene, renderer: THREE.WebGLRenderer, events?: EventBus<GameEvents>, eventTime?: () => number): void;
   /** Per frame: animate water/foliage, stream detail near the camera. `actors` (optional): this frame's character
    *  views, so foliage can react to bodies (bamboo canes bend out of a body's way and spring back; grass parts). */
-  update(camera: THREE.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]): void;
+  update(camera: THREE.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[], projectiles?: readonly ProjectileView[]): void;
   /** Optional: a fort's gate door (Fort.gate) is now solid-shut (`true`) or open (`false`). The game calls it on
    *  GameEvents.gate without `closeIn`. A renderer without setGateClosing snaps the door here. */
   setGateClosed?(fortId: number, closed: boolean): void;

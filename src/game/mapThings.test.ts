@@ -16,11 +16,15 @@ type Kind = 'cache' | 'gate' | 'crossing' | 'find';
 type Thing = [Kind, number, number, number, number, number];
 /** Things that were moved on purpose, by kind and id ('gate 4'): where to, and why. */
 type Moves = Record<string, { to: [number, number, number]; why: string }>;
-const MOVES: Moves = {};
+const MOVES: Moves = {
+  'gate 5': { to: [-30, 84, 832.8], why: "the hall comes before the lane: gate 5 now closes its south landing (way out to the Arrow Walk)" },
+};
 /** Gatekeepers who may stay dead for a run that continues though their gate is new to it, and why. */
 const MAY_STAY_DEAD: Record<number, string> = {};
 /** Editions that may change a court whose gate an older save can have open, and why. */
-const GATE_MAY_BE_OPEN: Record<number, string> = {};
+const GATE_MAY_BE_OPEN: Record<number, string> = {
+  7: "heavy 3020 moved 10.8 m to face the hall's new door and stands again; if an older save already has gate 5 open, it stays open and he is never locked in (verified with mapThings without this line: gate 5 was the only gate flagged)",
+};
 
 const RECORD = 'MAP_ROSTER=1 npx vitest run src/game/mapThings.test.ts';
 
