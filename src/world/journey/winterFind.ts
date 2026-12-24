@@ -1,8 +1,8 @@
-// THE FOURTH HIDDEN SHURIKEN (id 704, winter — Captain 3dfdda53): a natural snow-dusted stone overlook beside the snowy
-// brook approach (x -18.2..-10.6, z 660..669.6), north of Forest Hunt 1 (z <= 658) and south of the stables/fortress seal
-// (z >= 683). Visible glinting from the snowy brook bridge and road; climbed via two clean ledges and one short wall run
-// along its +x stone face, with no jutting edges and zero fall damage. Uses its own negative solid IDs (-3400..-3403) so
-// no existing solid ID moves.
+// THE FOURTH HIDDEN SHURIKEN (id 704, winter — Captain 3dfdda53): a natural snow-dusted stone spur projecting from the
+// west valley cliff beside the snowy brook road (x -10.5..-3.0, z 659.5..668.5), north of Forest Hunt 1 (z <= 658), south
+// of the stables cart (z >= 671.1) and fortress seal (z >= 683). Visible glinting from the snowy road; climbed via two
+// clean ledges and one short wall run along its +x stone face, with no jutting edges and zero fall damage. Uses its own
+// negative solid IDs (-3400..-3403) so no existing solid ID moves.
 import type { Level } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
@@ -16,14 +16,14 @@ export const WINTER_FIND = {
   group: 2610,
   firstId: -3400,
   ids: 20,
-  /** Shuriken resting spot on the overlook top (east-facing so it glints cleanly toward the brook bridge & road). */
-  findXZ: [-14.6, 667.6] as readonly [number, number],
+  /** Shuriken resting spot on the overlook top (east-facing so it glints cleanly toward the snowy brook road). */
+  findXZ: [-6.8, 666.8] as readonly [number, number],
   /** Clean monolithic stone blocks: 2 ledges + 1 wall-run face (+x, slideTop) + 1 flat overlook top. Heights are over base ground. */
   blocks: [
-    { tag: 'winter-find-ledge-1', x0: -13.0, z0: 660.0, x1: -10.6, z1: 662.4, h: 1.85 },
-    { tag: 'winter-find-ledge-2', x0: -15.6, z0: 660.0, x1: -13.0, z1: 662.4, h: 3.65 },
-    { tag: 'winter-find-wall', x0: -18.2, z0: 662.0, x1: -17.0, z1: 668.4, h: 6.45, runSide: ['+x'] as const, slideTop: true },
-    { tag: 'winter-find-top', x0: -17.0, z0: 666.4, x1: -13.2, z1: 669.6, h: 5.15 },
+    { tag: 'winter-find-ledge-1', x0: -5.4, z0: 659.5, x1: -3.0, z1: 661.9, h: 1.85 },
+    { tag: 'winter-find-ledge-2', x0: -8.0, z0: 659.5, x1: -5.4, z1: 661.9, h: 3.65 },
+    { tag: 'winter-find-wall', x0: -10.5, z0: 661.5, x1: -9.3, z1: 667.8, h: 6.45, runSide: ['+x'] as const, slideTop: true },
+    { tag: 'winter-find-top', x0: -9.3, z0: 665.5, x1: -5.5, z1: 668.5, h: 5.15 },
   ],
 } as const;
 
@@ -33,14 +33,13 @@ export const winterFindAfterStretch: PostStretchJob = (level: Level, _parts, str
   if (!WINTER_FIND_ON.on || !stretch) return;
   const W = WINTER_FIND;
   const hf = new Heightfield(level.terrain);
-  // Base ground height across the overlook footprint so every step height is exact regardless of seed slope
-  let baseY = -Infinity;
+  // Base ground height across the east approach & overlook footprint so every step height is exact regardless of seed slope
+  const baseY = r3(Math.max(hf.height(-3.0, 660.7), hf.height(-5.5, 667.0)));
   let minY = Infinity;
   for (const b of W.blocks) {
     for (const x of [b.x0, (b.x0 + b.x1) / 2, b.x1]) {
       for (const z of [b.z0, (b.z0 + b.z1) / 2, b.z1]) {
         const y = hf.height(x, z);
-        if (y > baseY) baseY = y;
         if (y < minY) minY = y;
       }
     }
@@ -49,8 +48,8 @@ export const winterFindAfterStretch: PostStretchJob = (level: Level, _parts, str
   const replaced = (stretch.replaced ??= []);
   const used = new Set(level.solids.map((s) => s.id));
 
-  // Clear any random trunk or loose rock inside the overlook footprint + 1.4 m approach margin
-  const clearMinX = -19.2, clearMaxX = -9.2, clearMinZ = 658.6, clearMaxZ = 670.8;
+  // Clear any random trunk or loose rock inside the overlook footprint + 1.4 m approach margin (staying south of the cart at z 671.1)
+  const clearMinX = -11.5, clearMaxX = -1.6, clearMinZ = 658.2, clearMaxZ = 669.8;
   level.solids = level.solids.filter((s) => {
     if (s.tag !== 'trunk' && !(s.material === 'rock' && (s.tag === undefined || s.tag === 'rock'))) return true;
     const cx = (s.box.min.x + s.box.max.x) / 2, cz = (s.box.min.z + s.box.max.z) / 2;

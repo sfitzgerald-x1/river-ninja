@@ -52,25 +52,26 @@ describe('the fourth hidden shuriken (id 704, winter overlook beside the snowy b
 
   it('glints visibly in clear line of sight from the snowy brook road', () => {
     const target = { x: find704.pos.x, y: find704.pos.y + 0.35, z: find704.pos.z };
-    for (const [vx, vz] of [[0.5, 636], [-4, 654]] as const) {
+    for (const [vx, vz] of [[2, 650], [0, 658]] as const) {
       const eye = { x: vx, y: phys.terrainHeight(vx, vz) + 1.6, z: vz };
       expect(phys.lineOfSight(eye, target), `LOS from (${vx}, ${vz})`).toBe(true);
     }
   }, T);
 
   it('THE REAL PLAYER climbs the two ledges and wall-run face to take 704; jumping from the ground below never takes it; falling costs 0 HP', () => {
+    const total = (L.finds ?? []).length;
     // 1. Control: jumping straight from ground beside the overlook top never picks up 704
     {
       const sim = new Sim(L);
-      const start = { x: -12.0, y: phys.terrainHeight(-12.0, 668.0), z: 668.0 };
-      const p = createPlayer({ pos: start, yaw: -Math.PI / 2 });
+      const start = { x: -4.2, y: phys.terrainHeight(-4.2, 667.0), z: 667.0 };
+      const p = createPlayer({ spawn: start, yaw: -Math.PI / 2 });
       sim.add(p);
-      const finds = Finds.of(L, null, 1);
+      const finds = Finds.of(L, null, total);
       for (let i = 0; i < 120; i++) {
         sim.step({
           ...emptyInput(),
           cameraYaw: -Math.PI / 2,
-          moveZ: i < 40 ? 1 : 0,
+          move: { x: 0, z: i < 40 ? 1 : 0 },
           jumpPressed: i === 20 || i === 38,
           jumpHeld: (i >= 20 && i <= 34) || (i >= 38 && i <= 52),
         }, FIXED_DT);
@@ -82,36 +83,36 @@ describe('the fourth hidden shuriken (id 704, winter overlook beside the snowy b
     // 2. Real climb: ground -> ledge 1 -> ledge 2 -> wall-run +x face -> overlook top -> take 704
     {
       const sim = new Sim(L);
-      const start = { x: -9.2, y: phys.terrainHeight(-9.2, 661.2), z: 661.2 };
-      const p = createPlayer({ pos: start, yaw: -Math.PI / 2 });
+      const start = { x: -1.6, y: phys.terrainHeight(-1.6, 660.7), z: 660.7 };
+      const p = createPlayer({ spawn: start, yaw: -Math.PI / 2 });
       sim.add(p);
-      const finds = Finds.of(L, null, 1);
+      const finds = Finds.of(L, null, total);
       const tickAll = (steps: number, fn: (i: number) => Partial<InputState>) => {
         for (let i = 0; i < steps; i++) {
           sim.step({ ...emptyInput(), ...fn(i) }, FIXED_DT);
           finds.step(p, sim.physics, sim.events);
         }
       };
-      // Jump up onto ledge 1 (-13.0..-10.6, z 660..662.4, +1.85 m)
-      tickAll(45, (i) => ({ cameraYaw: -Math.PI / 2, moveZ: 1, sprint: true, jumpPressed: i === 8, jumpHeld: i >= 8 && i <= 22 }));
+      // Jump up onto ledge 1 (-5.4..-3.0, z 659.5..661.9, +1.85 m)
+      tickAll(45, (i) => ({ cameraYaw: -Math.PI / 2, move: { x: 0, z: 1 }, sprint: true, jumpPressed: i === 8, jumpHeld: i >= 8 && i <= 22 }));
       expect(p.pos.y, 'landed on ledge 1').toBeGreaterThan(start.y + 1.5);
 
-      // Jump up onto ledge 2 (-15.6..-13.0, z 660..662.4, +3.65 m)
-      tickAll(45, (i) => ({ cameraYaw: -Math.PI / 2, moveZ: 1, sprint: true, jumpPressed: i === 8, jumpHeld: i >= 8 && i <= 22 }));
+      // Jump up onto ledge 2 (-8.0..-5.4, z 659.5..661.9, +3.65 m)
+      tickAll(45, (i) => ({ cameraYaw: -Math.PI / 2, move: { x: 0, z: 1 }, sprint: true, jumpPressed: i === 8, jumpHeld: i >= 8 && i <= 22 }));
       expect(p.pos.y, 'landed on ledge 2').toBeGreaterThan(start.y + 3.3);
 
-      // Sprint north-west onto the +x wall-run face (x -17.0, z 662..668.4), wall-run north, and leap right onto overlook top
+      // Sprint north-west onto the +x wall-run face (x -9.3, z 661.5..667.8), wall-run north, and leap right onto overlook top
       tickAll(95, (i) => {
         const toFind = yawOf({ x: find704.pos.x - p.pos.x, y: 0, z: find704.pos.z - p.pos.z });
-        if (i < 16) return { cameraYaw: -0.45, moveZ: 1, sprint: true, jumpPressed: i === 6, jumpHeld: i >= 6 && i <= 15 };
-        if (i < 42) return { cameraYaw: 0, moveZ: 1, sprint: true, jumpPressed: i === 34, jumpHeld: i >= 34 && i <= 41 };
-        return { cameraYaw: toFind, moveZ: 1, sprint: true, jumpPressed: i === 44, jumpHeld: i >= 44 && i <= 54 };
+        if (i < 16) return { cameraYaw: -0.45, move: { x: 0, z: 1 }, sprint: true, jumpPressed: i === 6, jumpHeld: i >= 6 && i <= 15 };
+        if (i < 42) return { cameraYaw: 0, move: { x: 0, z: 1 }, sprint: true, jumpPressed: i === 34, jumpHeld: i >= 34 && i <= 41 };
+        return { cameraYaw: toFind, move: { x: 0, z: 1 }, sprint: true, jumpPressed: i === 44, jumpHeld: i >= 44 && i <= 54 };
       });
       expect(finds.takenIds(), 'picked up shuriken 704 on overlook top').toContain(W.id);
 
       // 3. Falling off the overlook top back to the snow costs 0 HP
       const hpBefore = p.hp();
-      tickAll(90, () => ({ cameraYaw: Math.PI / 2, moveZ: 1, sprint: true }));
+      tickAll(90, () => ({ cameraYaw: Math.PI / 2, move: { x: 0, z: 1 }, sprint: true }));
       expect(p.pos.y, 'fell back to snow').toBeLessThan(find704.pos.y - 3);
       expect(p.hp(), 'falling costs 0 HP').toBe(hpBefore);
     }
@@ -126,11 +127,11 @@ describe('the fourth hidden shuriken (id 704, winter overlook beside the snowy b
     expect(live.map((f) => f.id)).toContain(704);
 
     const sim = new Sim(L);
-    const p = createPlayer({ pos: { x: 0, y: phys.terrainHeight(0, 0), z: 0 }, yaw: 0 });
+    const p = createPlayer({ spawn: { x: 0, y: phys.terrainHeight(0, 0), z: 0 }, yaw: 0 });
     sim.add(p);
 
     // Pause menu starts at 0 / live.length
-    const f1 = Finds.of(L, null, 1);
+    const f1 = Finds.of(L, null, live.length);
     expect(f1.secrets()).toEqual([{ kind: 'shuriken', found: 0, total: live.length }]);
 
     // Collect every live find on buildJourney(1)
@@ -150,7 +151,7 @@ describe('the fourth hidden shuriken (id 704, winter overlook beside the snowy b
 
     // Survives save & load round-trip
     const saved = f1.saved();
-    const f2 = Finds.of(L, { finds: saved.finds, startShurikens: saved.startShurikens } as never, 1);
+    const f2 = Finds.of(L, { finds: saved.finds, startShurikens: saved.startShurikens } as never, live.length);
     expect(f2.secrets()).toEqual([{ kind: 'shuriken', found: live.length, total: live.length }]);
     expect(f2.takenIds().sort((a, b) => a - b)).toEqual(live.map((q) => q.id).sort((a, b) => a - b));
     expect(f2.saved()).toEqual(saved);
