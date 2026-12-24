@@ -36,15 +36,17 @@ export const bladeSpawn = (id: number, pos: Vec3, yaw: number, extra: Partial<En
  *  authored class — the type fails to compile if a new NinjaClass is added without its constructor here, so a class can no
  *  longer fall back to a blade ninja unseen (#455: authored bandits came out as blades). ('wisp' is never a level spawn:
  *  the game rejects one.) */
-export const ROSTER: Record<NinjaClass, EnemyFactory> = { blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, berserker: createBerserker, wanderer: createWanderer, lieutenant: createLieutenant, sorcerer: createSorcerer, sorceress: createSorceress, wisp: createWraith };
+export const ROSTER: Record<Exclude<NinjaClass, 'wisp'>, EnemyFactory> = { blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit, berserker: createBerserker, wanderer: createWanderer, lieutenant: createLieutenant, sorcerer: createSorcerer, sorceress: createSorceress };
 /** THE STRICT FACTORY (Sol, #463): a ninja spawn of a class in ROSTER is made by its own constructor; `class` omitted is a
- *  blade (the game's default). Anything else THROWS — an unsupported class (a 'wisp': the game rejects one) or a BOSS
- *  (`kind` other than 'ninja', or a `boss` field) — never a silent blade ninja. Used by `factory`, `arena` and the
- *  terrace bench. */
+ *  blade (the game's default); a 'wisp' with explicit `ground` (e.g. mausoleum wraith #7716) is made by `createWraith`,
+ *  matching `src/game/wispGuard.ts`. Anything else THROWS — a 'wisp' without `ground` or a BOSS — never a silent blade. */
 export const factory: EnemyFactory = (spawn, level, deps) => {
   if (spawn.kind !== 'ninja' || spawn.boss !== undefined) throw new Error(`archer testkit: spawn ${spawn.id} is a boss (kind '${spawn.kind}'${spawn.boss ? `, boss '${spawn.boss}'` : ''}): this harness spawns ninjas only`);
   const c = spawn.class ?? 'blade';
-  if (c === 'wisp' && !spawn.ground?.length) throw new Error(`archer testkit: spawn ${spawn.id} has class 'wisp' without ground`);
+  if (c === 'wisp') {
+    if (!spawn.ground?.length) throw new Error(`archer testkit: spawn ${spawn.id} has class 'wisp' without ground`);
+    return createWraith(spawn, level, deps);
+  }
   if (!Object.prototype.hasOwnProperty.call(ROSTER, c)) throw new Error(`archer testkit: spawn ${spawn.id} has class '${c}', not in the roster`);
   return ROSTER[c as keyof typeof ROSTER](spawn, level, deps);
 };
