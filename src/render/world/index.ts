@@ -100,6 +100,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private stables: T.Mesh[] = [];
   private tracks?: SnowTracks;
   private seasons?: GardenSeasons;
+  private gardenTrees?: (eye:T.Vector3)=>void;
   private snowBanks?: ReturnType<typeof snowBanks>;
   private hearth?: ReturnType<typeof campfires>;
   private rustle?: ReturnType<typeof ambushRustle>;
@@ -674,15 +675,20 @@ export class InkWorldRenderer implements WorldRenderer {
     scene.add(this.root);
     const grove = this.grove;
     if(this.snowBanks) this.ready=Promise.all([this.ready,this.snowBanks.ready]).then(()=>{});
-    // Garden-only geometry: no chunk request on the original court or on the public level.
-    if(garden && formMaterial) this.ready=Promise.all([this.ready,import('./gardenPlants')]).then(([,art])=>{
-      if(this.grove===grove) art.plantCourt(level,terrain,formMaterial,this.sight,this.root,this.rubble,seasons);
-    });
+    // Use the forest’s own cutouts for the 16 garden cultivars; no second fetch.
+    const plant=(forest:Promise<Awaited<ReturnType<typeof readForest>>|undefined>)=>{
+      if(garden && formMaterial) this.ready=Promise.all([this.ready,import('./gardenPlants'),forest]).then(([,art,kit])=>{
+        if(this.grove===grove) this.gardenTrees=art.plantCourt(level,terrain,formMaterial,this.sight,this.root,this.rubble,seasons,kit);
+      });
+    };
     const sealed = this.sealed = new SealedRooms(level, this.gates);
     // Also after a failed load: the fallback forest is final then. Once
     // disposed the rooms are gone and a late call lists nothing.
     const list = () => sealed.list(this.root, { sky: this.sky, grove, stems: this.stems, village: this.village });
-    if (!grove.trees.length) { void this.ready.then(list, list); return; }
+    if (!grove.trees.length) {
+      plant(Promise.resolve(undefined));
+      void this.ready.then(list, list); return;
+    }
     const load = this.forestLoad = new AbortController();
     const { signal } = load;
     const deadline = setTimeout(() => load.abort(new Error('Forest stream timed out after 15 s')), 15_000);
@@ -700,13 +706,18 @@ export class InkWorldRenderer implements WorldRenderer {
       this.forest = { meshes, dispose: kit.dispose };
       this.root.add(...meshes);
       for(const pond of this.ponds) pond.forest(grove);
+      return kit;
     });
-    const assets = Promise.all([installed, this.ready]).then(() => {});
+    if(garden) plant(Promise.race([installed,cancelled]).catch(()=>undefined));
+    const gardenReady = this.ready;
+    const assets = Promise.all([installed, gardenReady]).then(() => {});
     this.ready = Promise.race([assets, cancelled]).finally(() => {
       clearTimeout(deadline);
       if (this.forestLoad === load) this.forestLoad = undefined;
     });
-    void this.ready.then(list, list);
+    // A failed forest fetch can beat the garden chunk. List the fallback
+    // crowns only once they exist, without delaying the forest deadline.
+    void this.ready.then(list, garden ? () => gardenReady.then(list, list) : list);
     // Keep fallback-only callers safe without swallowing errors for warm-up.
     void this.ready.catch(err => {
       if (err?.name !== 'AbortError') console.warn('Using fallback forest:', err);
@@ -763,6 +774,7 @@ export class InkWorldRenderer implements WorldRenderer {
       far.visible = !near.visible;
     }
     if (this.grove?.update(camera, dt, actors, simDt, this.root.parent?.userData.pressed)) this.stems?.update(camera.position,camera.userData.overview);
+    this.gardenTrees?.(camera.position);
     this.canes?.update(camera,dt,actors);
     this.sight.update(camera,dt,actors);
     // After the gates and Sight: a panel that turns see-through on this frame shows the valley on this frame.
@@ -812,6 +824,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const resources = new Set<T.Texture | T.Material | T.BufferGeometry>();
     if(this.seasons) resources.add(this.seasons.texture);
     this.seasons=undefined;
+    this.gardenTrees=undefined;
     // The original owns the inkMap lease even if only its clones were drawn.
     if (this.formMaterial) resources.add(this.formMaterial);
     this.formMaterial = null;

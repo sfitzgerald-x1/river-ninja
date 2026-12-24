@@ -1,0 +1,132 @@
+import * as T from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { Level } from '../../core/contract';
+import { bigTrees, bigTrunkRadius, type BigTree } from '../../world/journey/palace/gardenLayouts';
+import { GARDEN_BIG as plan } from '../../world/journey/palace/gardenBig';
+import { createInkMaterial } from '../ink/material';
+import { fanBrush } from './foliage';
+import { Occluder, type Sight } from '../ink/sight';
+import { nearCrown, clearSkirt, gardenHeight, type GardenForest } from './gardenCrowns';
+import { gardenTreeLod, gardenTreeTier } from './gardenTreeLod';
+
+type Tier=ReturnType<typeof gardenTreeTier>;
+interface Tree extends BigTree { foot:T.Vector3; tier?:Tier }
+interface Part { tree:Tree; tier:Tier; geometry:T.BufferGeometry }
+
+// Continuous vertex ranges keep a tree's sight fade even when its index
+// range moves. Only repack when a tree crosses a distance band.
+function batch(name:string,parts:Part[],root:T.Object3D,sight:Sight,map?:T.Texture|null) {
+  const ink=createInkMaterial({color:0xffffff,vertexColors:true,side:T.DoubleSide,scale:1.7,strength:.85});
+  ink.userData.sight=sight.pass;
+  ink.defines={...ink.defines,INK_SIGHT:1,WELDED:1};
+  if(map) {ink.map=map;ink.alphaTest=map instanceof T.DataTexture ? .17 : .33;}
+  if(name==='far') ink.addEventListener('dispose',()=>map?.dispose());
+  const rows:Occluder[]=[];
+  let vertices=0,indices=0;
+  const slices=parts.map(({tree,tier,geometry:g})=>{
+    g.translate(tree.x,tree.foot.y,tree.z);
+    g.computeBoundingBox();
+    const count=g.attributes.position.count;
+    rows.push(new Occluder(g.boundingBox!,vertices,vertices+count));
+    vertices+=count;
+    const start=indices;
+    indices+=g.index!.count;
+    return {tree,tier,start,end:indices};
+  });
+  const geometry=mergeGeometries(parts.map(p=>p.geometry))!;
+  geometry.computeBoundingSphere();
+  const mesh=new T.Mesh(geometry,ink);
+  mesh.name='Garden '+name;
+  mesh.receiveShadow=true;
+  mesh.castShadow=name!=='far';
+  sight.staticBatch(mesh,rows);
+  root.add(mesh);
+  const buffer=geometry.index!.setUsage(T.DynamicDrawUsage),source=buffer.array.slice();
+  geometry.setDrawRange(0,0);
+  return ()=>{
+    let n=0;
+    for(const {tree,tier,start,end} of slices) if(tree.tier===tier) {
+      buffer.array.set(source.subarray(start,end),n);
+      n+=end-start;
+    }
+    geometry.setDrawRange(0,n);
+    mesh.visible=n>0;
+    if(n) {
+      buffer.clearUpdateRanges();buffer.addUpdateRange(0,n);buffer.needsUpdate=true;
+    }
+  };
+}
+
+const tints={summerWood:['#235640','#b6dc61'],summer:['#164533','#88bc44'],red:['#9b120c','#ff5128'],gold:['#cd4b11','#ffcf41'],
+  den:['#7a180b','#f66b18'],ginkgo:['#bc6c11','#ffde4d'],cherry:['#e17787','#ffe4d0'],great:['#d34269','#ffd3bd'],
+  wall:['#ba3857','#ffa7a9'],trail:['#e68297','#ffeada'],weeping:['#d06f84','#ffdbc9'],pine:['#173e37','#edf5ff'],giantPine:['#15342e','#ebf3ff']};
+function leafInk(t:Tree,g:T.BufferGeometry) {
+  const [low,high]=tints[t.kind as keyof typeof tints];
+  const a=new T.Color(low),b=new T.Color(high),c=new T.Color();
+  const {position:p,sprayLight:light,normal}=g.attributes;
+  const colors=new T.Float32BufferAttribute(new Float32Array(3*p.count),3);
+  const top=gardenHeight(t);
+  for(let j=0;j<p.count;j++) {
+    // Conifers shelter their lower branches. Keep the exposed leader
+    // snowy too, even if the particular card at the tip faces downward.
+    const snow=T.MathUtils.smoothstep(p.getY(j)/top,.69,.93);
+    const value=light?light.getX(j):Math.max(snow,.83*T.MathUtils.smoothstep(normal.getY(j)+.21*Math.cos(p.getY(j)*2),.1,.49));
+    c.copy(a).lerp(b,T.MathUtils.clamp(value,0,1));
+    colors.setXYZ(j,c.r,c.g,c.b);
+  }
+  g.deleteAttribute('sprayLight');g.setAttribute('color',colors);
+  if(t.kind==='pine') return 'Pine_1';
+  if(t.kind==='giantPine') return 'GiantPine_1';
+  return t.season==='spring'?'CherryBlossom_1':'Maple_1';
+}
+
+export function gardenWoods(level:Level,sight:Sight,root:T.Object3D,kit?:GardenForest) {
+  const columns=level.solids.filter(s=>s.tag?.startsWith('garden-tree-'));
+  const trees:Tree[]=[];
+  for(const t of bigTrees()) {
+    const column=columns.find(({tag,box:{min:a,max:b}})=>tag==='garden-tree-'+t.season&&
+      Math.abs((a.x+b.x)*.5-t.x)<.01&&Math.abs((a.z+b.z)*.5-t.z)<.01);
+    if(column) trees.push({...t,foot:new T.Vector3(t.x,column.box.max.y-plan.trunk,t.z)});
+  }
+  if(!trees.length) return;
+  const groups=new Map<string,Part[]>();
+  function add(name:string,tree:Tree,tier:Tier,geometry:T.BufferGeometry) {
+    if(!groups.has(name)) groups.set(name,[]);
+    groups.get(name)!.push({tree,tier,geometry});
+  }
+  const counts=new Map<string,number>();
+  for(const tree of trees) {
+    const {kind,width,yaw}=tree,variant=(counts.get(kind)??0)%3;
+    counts.set(kind,variant+1);
+    if(kit) {
+      const {wood,leaf}=nearCrown(tree,kit,variant);
+      add('wood',tree,'near',wood);
+      if(leaf) add(leafInk(tree,leaf),tree,'near',leaf);
+    }
+    for(const tier of ['mid','far'] as const) {
+      const g=gardenTreeLod(kind,variant,tier,width,bigTrunkRadius(tree));
+      g.computeBoundingBox();
+      g.rotateY(yaw).scale(1,gardenHeight(tree)/g.boundingBox!.max.y,1);
+      clearSkirt(tree,g);
+      add(tier,tree,tier,g);
+    }
+  }
+  const fan=fanBrush(true);
+  const refresh=Array.from(groups,([name,parts])=>{
+    const leaf=kit?.variants.get(name)?.find(p=>p.material.alphaTest);
+    return batch(name,parts,root,sight,(leaf?.material as T.MeshLambertMaterial|undefined)?.map??fan);
+  });
+  groups.clear();
+  return (eye:T.Vector3)=>{
+    let dirty=false;
+    for(const tree of trees) {
+      const distance=tree.foot.distanceTo(eye);
+      const tier=gardenTreeTier(distance);
+      const next=!kit&&tier==='near'?'mid':tier;
+      if(tree.tier===next) continue;
+      if(tree.tier && [gardenTreeTier(distance-1),gardenTreeTier(distance+1)].includes(tree.tier)) continue;
+      tree.tier=next;dirty=true;
+    }
+    if(dirty) for(const draw of refresh) draw();
+  };
+}
