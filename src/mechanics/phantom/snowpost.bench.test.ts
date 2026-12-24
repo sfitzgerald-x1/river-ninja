@@ -24,7 +24,7 @@ import { stretchPlayerV4, unknown, VERSION } from './stretchPlayersV4.testkit';
 const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const N = Number(env.SNOWPOST_N ?? 20), HEARTS = 5, SHURIKENS = 4, LIMIT = 90;
-const HER = SNOW_POST.archer.id, BLADES = SNOW_POST.outpost.map((b) => b.id), ALL3 = [HER, ...BLADES];
+const HER = SNOW_POST.archer.id, BLADES: number[] = SNOW_POST.outpost.map((b) => b.id), ALL3: number[] = [HER, ...BLADES];
 const say = (m: string) => console.log(`[snowpost] ${m}`);
 const flat = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
 const med = (a: number[]) => { const s = [...a].sort((p, q) => p - q); return s.length ? (s[(s.length - 1) >> 1]! + s[s.length >> 1]!) / 2 : NaN; };
@@ -74,11 +74,15 @@ function runCount1(base: Level, approach: { x: number; z: number }, seed: number
     }
   });
   sim.step(eye.see(null), FIXED_DT);
-  archer.notice(sim.context(scriptedInput([], [], [], eye.cam.yaw), FIXED_DT), { ...player.pos }, 'sight');
+  archer.notice(sim.context(scriptedInput([], [], [], eye.cam.yaw), FIXED_DT), { ...player.pos }, 'group');
+  const roadPts: [number, number][] = [[10, 668.5], [-1, 667], [-12, 688], [ax, az]];
+  let rLeg = 0;
   while (sim.time < LIMIT && player.alive() && archer.alive()) {
     if (flat(player.pos, { x: ax, z: az }) < 5.5 || flat(player.pos, approach) < 3) { arrived = true; break; }
+    while (rLeg < roadPts.length - 1 && Math.hypot(roadPts[rLeg]![0] - player.pos.x, roadPts[rLeg]![1] - player.pos.z) < 2.5) rLeg++;
+    const [tx, tz] = roadPts[rLeg]!;
     const a = him.decide(senseFor(sim, player, foes, events));
-    const walk = scriptedInput(['forward'], [], [], Math.atan2(approach.x - player.pos.x, approach.z - player.pos.z));
+    const walk = scriptedInput(['forward'], [], [], Math.atan2(tx - player.pos.x, tz - player.pos.z));
     queue.push(a?.pressed.dodge ? a : walk);
     events = [];
     sim.step(eye.see(queue.length > lag ? queue.shift()! : null), FIXED_DT);
@@ -90,11 +94,12 @@ function runCount1(base: Level, approach: { x: number; z: number }, seed: number
 function runCount2(base: Level, approach: { x: number; z: number }, seed: number) {
   const rng = new Rng(seed * 5003 + 23);
   const x = SNOW_POST.start.x + rng.range(-0.6, 0.6), z = SNOW_POST.start.z + rng.range(-0.6, 0.6);
+  // Skirt south of the east-facing blades' cone along the snow terrace (z ~ 661), then sweep west & north behind them to the west rock-ledge slabs
   const wps: [number, number][] = [
-    [14 + rng.range(-1, 1), 678 + rng.range(-1, 1)],
-    [4 + rng.range(-1, 1), 688 + rng.range(-1, 1)],
-    [-10 + rng.range(-1, 1), 696 + rng.range(-1, 1)],
-    [-26 + rng.range(-1, 1), 705 + rng.range(-1, 1)],
+    [12 + rng.range(-0.8, 0.8), 661.5 + rng.range(-0.6, 0.6)],
+    [-8 + rng.range(-0.8, 0.8), 661.5 + rng.range(-0.6, 0.6)],
+    [-22 + rng.range(-1, 1), 674 + rng.range(-1, 1)],
+    [-31 + rng.range(-1, 1), 694 + rng.range(-1, 1)],
     [approach.x, approach.z],
   ];
   const { sim, player, foes, eye } = makeRig(base, ALL3, x, z, Math.atan2(wps[0][0] - x, wps[0][1] - z));
@@ -166,5 +171,6 @@ it.runIf(env.SNOWPOST === '1')('Snow Ascent 60 m archer outpost — 3 counts', (
   const mw = med(c3w.map((r) => r.lost)), mn = med(c3n.map((r) => r.lost));
   say(`COUNT 3 (outpost open fight, with #2260 vs without): WITH won ${c3w.filter((r) => r.won).length}/${N}, lost med ${mw} worst ${Math.max(...c3w.map((r) => r.lost))} (#2260 alerted ${c3w.filter((r) => r.archerAlert).length}/${N}, draws ${c3w.reduce((a, r) => a + r.draws, 0)}, arrow dmg ${c3w.reduce((a, r) => a + r.arrowHits, 0)}) | WITHOUT won ${c3n.filter((r) => r.won).length}/${N}, lost med ${mn} worst ${Math.max(...c3n.map((r) => r.lost))} | delta med ${(mw - mn).toFixed(1)} | BAR (<=1 heart more med): ${mw - mn <= 1 ? 'MET' : 'NOT MET'}`);
   say(`warnings not in v4b table: ${[...unknown].join(', ') || 'none'}`);
+  expect(c1.reduce((a, r) => a + r.farDraws, 0), 'Count 1 must actually draw from beyond 40 m').toBeGreaterThan(0);
   expect(true).toBe(true);
 }, 5_400_000);
