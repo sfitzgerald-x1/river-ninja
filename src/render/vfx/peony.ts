@@ -5,6 +5,12 @@ import { type Batch, Stamp } from './ink';
 // Black lacquer under cool silver: the crimson is framed like her fan, never a plain red warning.
 const lacquer = new T.Color('#280e19');
 export const crimson = new T.Color('#cf0831'), silver = new T.Color('#e1f4ff');
+const rose = new T.Color('#d40065'), pink = new T.Color('#ff429f'), heat = new T.Color('#fff4ec');
+const sakura = { lacquer, crimson, silver, rose, pink, heat };
+export const maple = {
+  lacquer: new T.Color('#2b1815'), crimson: new T.Color('#922416'), silver: new T.Color('#f4b442'),
+  rose: new T.Color('#db4211'), pink: new T.Color('#ff8a13'), heat: new T.Color('#fffad6'),
+};
 const tau = 2 * Math.PI;
 // Matches the trial's 3 throws 0.6 s apart and 0.35 s follow-through. No wall clock during hit stop.
 const gap = .6, release = 2 * gap + .35, hang = .6, down = 3, reach = 4.5;
@@ -25,13 +31,14 @@ export class PeonySpells {
   private stamps?: Batch;
   private readonly facing = new T.Quaternion();
   private readonly cameraPos = new T.Vector3();
-  private readonly slips = new Map<number, { from: T.Vector3; to: T.Vector3; born: number; life: number }>();
+  private ink = sakura;
+  private readonly slips = new Map<number, { autumn: boolean; from: T.Vector3; to: T.Vector3; born: number; life: number }>();
   clear() { this.draws.clear(); this.slips.clear(); }
   cancelSlip(id: number) { this.slips.delete(id); }
-  slip(e: GameEvents['teleport'], born: number) {
+  slip(e: GameEvents['teleport'], born: number, autumn = false) {
     this.cancelSlip(e.actorId);
     if (e.duration > 0) this.slips.set(e.actorId, {
-      from: new T.Vector3().copy(e.from), to: new T.Vector3().copy(e.to), born, life: Math.min(.44, 2 * e.duration),
+      autumn, from: new T.Vector3().copy(e.from), to: new T.Vector3().copy(e.to), born, life: Math.min(.44, 2 * e.duration),
     });
   }
 
@@ -39,6 +46,7 @@ export class PeonySpells {
   // at the destination before she changes places halfway through the slip.
   private slipFlowers(time: number) {
     for (const [id, s] of this.slips) {
+      const { lacquer, silver, crimson } = s.autumn ? maple : sakura;
       const t = Math.max(0, (time - s.born) / s.life);
       if (t >= 1) { this.cancelSlip(id); continue; }
       if (t < .7) for (let i = 0; i < 6; i++) {
@@ -74,32 +82,48 @@ export class PeonySpells {
     this.stamps!.add(this.m, color, opacity, tile);
   }
 
-  private blossom(p: T.Vector3, size: number, leading: boolean, time: number, left?: number) {
-    this.dab(p, Stamp.Mist, size * 2, size * 2, 0, crimson, .83);
-    // Turn the loaded (round) end of the brush outwards; the points meet inside the blossom.
-    for (let layer = 0; layer < 3; layer++) for (let i = 0; i < 6; i++) {
-      const a = i * tau / 6 + time * .85 + (layer === 2 ? .5 : 0);
-      this.petal.set(-Math.sin(a), Math.cos(a), 0).multiplyScalar(size * (layer === 2 ? .09 : .2)).applyQuaternion(this.facing).add(p);
-      const k = size * (layer === 0 ? .74 : layer === 1 ? .63 : .56);
-      this.dab(this.petal, Stamp.Rise, k * 1.16, k, a + Math.PI, layer === 0 ? lacquer : layer === 1 ? silver : crimson);
+  private fire(p: T.Vector3, size: number, leading: boolean, time: number, shot?: ProjectileView) {
+    const { lacquer, rose, pink, heat } = this.ink;
+    const left = shot?.hangLeft, phase = time * 15 + (shot?.id ?? p.x) * 2.4;
+    // The outer flame runs down on the spell's clock. Leave a live coal right up to recall.
+    if (left !== undefined) size *= .62 + .94 * T.MathUtils.clamp(left / hang, 0, 1);
+    this.dab(p, Stamp.Mist, size * 2.3, size * 2.3, 0, pink, .9);
+    if (shot && left === undefined) {
+      // Trail behind the actual velocity, including when the light reverses towards her fan.
+      const back = this.axis.copy(shot.vel).normalize().negate();
+      this.petal.copy(back).applyQuaternion(this.inverse);
+      const angle = Math.atan2(-this.petal.x, this.petal.y);
+      for (let i = 5; i > 0; i--) {
+        const curl = Math.sin(phase + i * 1.2), k = size * (1 - .13 * i);
+        this.petal.set(.025 * i * curl, .032 * i, 0).multiplyScalar(size).applyQuaternion(this.facing).add(p).addScaledVector(back, size * .32 * i);
+        this.dab(this.petal, Stamp.Rise, k * 1.13, k * 1.65, angle + .3 * curl, rose, 1 - .09 * i);
+        this.dab(this.petal, Stamp.Rise, k * .83, k * 1.48, angle + .2 * curl, pink, 1 - .07 * i);
+      }
     }
-    this.dab(p, Stamp.Star, size * .65, size * .65, 0, silver);
-    if (left !== undefined) {
-      // Two closing crescents, contracting faster as the light is recalled to the fan.
-      const k = size * (1.35 + 1.12 * Math.sqrt(Math.max(0, left / hang)));
-      this.dab(p, Stamp.Seal, k, k, -time * 5, lacquer);
-      this.dab(p, Stamp.Seal, k * .93, k * .93, -time * 5, crimson);
-      this.dab(p, Stamp.Seal, k * .82, k * .82, Math.PI - time * 5, silver);
+    // A crown of separate flickering tips also reads head-on, when the tail is foreshortened.
+    for (let i = -1; i <= 1; i++) {
+      const wave = Math.sin(phase + i * 2), tilt = -.48 * i + .24 * wave;
+      const h = size * (i === 0 ? 1.43 : .94) * (1 + .13 * wave);
+      this.petal.set(size * (.29 * i - .06 * wave), h * .41, 0).applyQuaternion(this.facing).add(p);
+      this.dab(this.petal, Stamp.Rise, size * .79, h, tilt, rose);
+      this.dab(this.petal, Stamp.Rise, size * .57, h * .91, tilt, pink);
     }
-    // A pair of leaves only on the light aimed ahead of the runner, even within the returning halo.
+    const rim = this.ink === maple ? 1.17 : 1;
+    this.dab(p, Stamp.Bead, size * 1.25 * rim, size * 1.12 * rim, 0, lacquer);
+    this.dab(p, Stamp.Bead, size * 1.16, size * 1.03, 0, rose);
+    this.dab(p, Stamp.Bead, size * .96, size * .94, 0, pink);
+    this.dab(p, Stamp.Bead, size * .59, size * .69, 0, heat);
+    this.dab(p, Stamp.Star, size * .58, size * .58, 0, heat);
+    // Paired sparks still identify the light aimed ahead of the runner.
     if (leading) for (const sign of [-1, 1]) {
       this.petal.set(sign * .52 * size, 0, 0).applyQuaternion(this.facing).add(p);
-      this.dab(this.petal, Stamp.Rise, .60 * size, .82 * size, sign * 1.37, lacquer);
-      this.dab(this.petal, Stamp.Rise, .31 * size, .68 * size, sign * 1.37, silver);
+      this.dab(this.petal, Stamp.Rise, .60 * size, .82 * size, sign * 1.37, rose);
+      this.dab(this.petal, Stamp.Rise, .31 * size, .68 * size, sign * 1.37, heat);
     }
   }
 
   private ring(p: T.Vector3, radius: number, time: number, broken: number, burst = 0, fade = 1) {
+    const { lacquer, crimson, silver } = this.ink;
     // Short overlapping strokes follow a tilted orbit. A break leaves eight separate, displaced pieces;
     // they rise back into place in order, but the last gap stays open until mechanics restores the ward.
     const step = tau / 48, width = Math.max(.086, radius * .055, Math.min(.14, p.distanceTo(this.cameraPos) * .007));
@@ -136,6 +160,7 @@ export class PeonySpells {
     for (const id of this.draws.keys()) if (!views.some(v => v.id === id && v.ward && v.hp > 0 && !v.invulnerable)) this.draws.delete(id);
     for (const v of views) {
       if (v.ninjaClass !== 'sorceress' || !v.ward || v.hp <= 0 || v.invulnerable || v.hidden || (v.presence ?? 1) <= .25) continue;
+      this.ink = v.sorceressSeason === 'autumn' ? maple : sakura;
       const socket: Socket | undefined = scene?.userData.sorceressWards?.get(v.id);
       const p = this.centre.copy(v.pos); p.y += 1.1;
       if (socket) p.copy(socket.centre);
@@ -155,7 +180,7 @@ export class PeonySpells {
         else this.draws.delete(v.id);
       }
       if (v.ward === 'drawn') {
-        this.dab(socket?.mirror ?? p, Stamp.Mist, 1.2, 1.2, 0, crimson);
+        this.dab(socket?.mirror ?? p, Stamp.Mist, 1.2, 1.2, 0, this.ink.crimson);
       } else this.ring(p, socket?.radius ?? 1.25, time, v.ward === 'down' ? Math.max(.001, (v.wardLeft ?? down) / down) : 0);
       if (v.castPattern !== 'lights') continue;
       const releasing = v.castPhase === 'release';
@@ -168,7 +193,7 @@ export class PeonySpells {
         for (let i = first; i < 6; i++) {
           const a = (i % 3) * tau / 3 + (i >= 3 ? tau / 6 : 0) + .38 * (1 - open);
           this.at.set(Math.sin(a) * radius, Math.cos(a) * radius, 0).applyQuaternion(this.facing).add(socket?.mirror ?? p);
-          this.blossom(this.at, .29 + .19 * open, i % 3 === 1, time);
+          this.fire(this.at, .29 + .19 * open, i % 3 === 1, time);
         }
         continue;
       }
@@ -176,13 +201,14 @@ export class PeonySpells {
       const end = releasing ? 3 : Math.min(3, 1 + Math.floor(t * 3));
       for (let i = first; i < end; i++) {
         this.at.copy(p); this.at.y += 1; this.at.x += (i - 1) * .56;
-        this.blossom(socket?.lights[i] ?? this.at, .46, i === 1, time);
+        this.fire(socket?.lights[i] ?? this.at, .46, i === 1, time);
       }
     }
     if (shots) for (const q of shots) if (q.kind === 'light' && !q.stuck) {
+      this.ink = q.sorceressSeason === 'autumn' ? maple : sakura;
       this.at.copy(q.pos);
       const size = T.MathUtils.clamp(camera.position.distanceTo(this.at) * .039, .62, 1.18);
-      this.blossom(this.at, size, q.nth === 2, time, q.hangLeft);
+      this.fire(this.at, size, q.nth === 2, time, q);
     }
     this.stamps = undefined;
   }
