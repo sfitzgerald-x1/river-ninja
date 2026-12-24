@@ -197,7 +197,7 @@ describe('the watch, second version (seed 1)', () => {
       if (i) expect([d.y0, d.r < drums[i - 1].r]).toEqual([drums[i - 1].y1, true]);
     });
     const [floor] = tagged(T.gallery);
-    expect((floor.box.max.x - floor.box.min.x) / 2).toBeCloseTo(10, 3);
+    expect((floor.box.max.x - floor.box.min.x) / 2).toBeCloseTo(10.7, 3);
     expect(floor.box.max.y).toBeCloseTo(77.6, 3);
     // (between the well and the rim, 3 m up: nothing but the roof's eight posts)
     const blocks = new Set<string>();

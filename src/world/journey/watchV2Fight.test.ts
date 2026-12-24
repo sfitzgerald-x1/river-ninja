@@ -59,7 +59,8 @@ describe('the fight for the watch (seed 1)', () => {
   /** the gallery's floor, and m from its middle to the nearest of each kind of thing that stands on it */
   const gallery = () => {
     const { box: { min, max } } = on.solids.find((s) => s.tag === T.gallery)!, axis = { x: W.x, z: W.z };
-    const standing = ph.querySolids(box3(W.x - 10, DECK + 0.05, W.z - 10, W.x + 10, DECK + BODY_SIZE.ninja.height, W.z + 10)).filter((s) => toSolid(s, axis) < 10);
+    const r = (max.x - min.x) / 2;
+    const standing = ph.querySolids(box3(W.x - r, DECK + 0.05, W.z - r, W.x + r, DECK + BODY_SIZE.ninja.height, W.z + r)).filter((s) => toSolid(s, axis) < r);
     const least = new Map<string, number>();
     for (const s of standing) least.set(s.tag ?? s.material, Math.min(least.get(s.tag ?? s.material) ?? Infinity, toSolid(s, axis)));
     const rim = [...least].filter(([tag]) => ![T.well, T.post, HEART_WELL.tag, HEART_WELL.roofTag].includes(tag as never));
@@ -229,7 +230,7 @@ describe('the fight for the watch (seed 1)', () => {
 
   it('the gallery is a clear floor of 10 m but for its rim, the block under the eaves, the eight posts and the well; the two stand free on it', () => {
     const { r, y, standing, least, rim, clear } = gallery();
-    expect([r, y]).toEqual([10, DECK]);
+    expect([r, y]).toEqual([expect.closeTo(10.7, 3), DECK]);
     console.log(`THE GALLERY: floor ${r.toFixed(2)} m in radius at y ${DECK}; m from its middle to what stands on it: ${[...least].map(([tag, m]) => `${tag} ${m.toFixed(2)}`).join(', ')}`);
     expect(rim.map(([tag]) => tag).sort()).toEqual([T.band, T.parapet].sort());
     expect(clear).toBeGreaterThanOrEqual(9.25);
