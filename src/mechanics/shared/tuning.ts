@@ -533,7 +533,7 @@ export const ARCHER = {
   arrowGravity: 12,
   arrowLife: 1.6, // s: covers 54 m cleanly (longBow posts use longBow.arrowLife = 2.2 s)
   /** Opt-in 60 m long-bow posts (ARCHER_AI.longBow): ordinary archers keep 40 / 44 / 1.6 unchanged. */
-  longBow: { maxRange: 60, visionRangeAlert: 64, arrowLife: 2.2 },
+  longBow: { maxRange: 60, visionRangeAlert: 64, arrowLife: 2.2, ids: [2260] as readonly number[] },
   arrowRadius: 0.12,
   arrowDamage: 1, // pip; dodgeable (i-frames) and cut by a sword swipe like a shuriken
   // --- cornered (cannot retreat, player within jabRange) ---

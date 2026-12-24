@@ -1,3 +1,4 @@
+import { buildJourney } from '../../world/ascent/journey';
 // WHO COULD ATTACK INTO A BATTLE FROM OUTSIDE (shared/battleOverlook.ts, the Mechanics Lead 859f8e5e, 727ea890, 875948b6): the level check refuses a battle onto whose
 // ground an enemy without a battle part can see from wherever he may stand, and names those whom nothing holds.
 import { describe, expect, it } from 'vitest';
@@ -247,4 +248,14 @@ it('a level without battles: nothing to say', () => {
   delete l.battles;
   expect(battleProblems(l)).toEqual([]);
   expect(battleWarnings(l)).toEqual([]);
+});
+
+it('a long-bow archer (ARCHER.longBow.ids) is checked at 64 m while ordinary archers stay at 44 m; seed 1 journey battleProblems unchanged', () => {
+  const long = level('archer', at(0, 0, -58), { watch: [at(0, 0, 0)] });
+  long.spawns.enemies.find((e) => e.class === 'archer')!.id = ARCHER.longBow.ids[0];
+  const ord = level('archer', at(0, 0, -58), { watch: [at(0, 0, 0)] });
+  const sees = (l: Level) => overlooking(l, G, [GROUND], (e) => e.class ?? 'blade', (cls) => cls === 'blade').filter((o) => o.how === 'sees');
+  expect(sees(long)).toHaveLength(1);
+  expect(sees(ord)).toEqual([]);
+  expect(battleProblems(buildJourney(1))).toEqual([]);
 });

@@ -1,3 +1,4 @@
+import { chainOfLevel } from '../ascent/closure';
 // FIRST 60 m ARCHER POST (snowPost.ts, the Snow Ascent north of Hunt 1) on its rock ledge and lookout tower: seeds 1–3.
 // The tower's and the rock's solids and their ids (nothing else in the level moves but what grew there), her deck over the road, the three clear of
 // every shrine, hunt ground and other group, the outpost and the road before her at 40–60 m in clear sight and arc of the 60 m bow, the quiet
@@ -290,6 +291,68 @@ describe('first 60 m archer post (Snow Ascent), its ledge, its tower and its out
         expect(after).toBeLessThanOrEqual(ARCHER_AI.outpostCallDelay + 0.1);
         expect(drawn).toBeGreaterThan(40);
         expect(w.releases(HER).length, 'she looses').toBeGreaterThan(0);
+      });
+
+      it('Hunt 1 within 60 m is a no-draw zone for her (0 points allowed)', T, () => {
+        const L = level().L;
+        const { w } = outpostWith(L, 4, 666);
+        const a = w.archers[0];
+        const ctx = w.ctx();
+        const hunts = huntsOf(L);
+        let checked = 0, allowed = 0;
+        for (let x = -65; x <= 40; x += 2) for (let z = 640; z <= 660; z += 2) {
+          if (!hunts.some((h) => inHuntGround(h, x, z))) continue;
+          if (Math.hypot(x - a.pos.x, z - a.pos.z) > 60) continue;
+          checked++;
+          const y = w.sim.physics.groundHeight(x, z, 90).y;
+          if (!a.inNoDrawZone(ctx, { x, y, z })) allowed++;
+        }
+        expect(checked, 'Hunt 1 reaches inside 60 m').toBeGreaterThan(0);
+        expect(allowed, 'never draws at a player on Hunt 1 ground').toBe(0);
+      });
+
+      it('along the road from 60 m to 40 m from her deck, every seen point is within 12 m of cover that breaks her line', T, () => {
+        const L = level().L;
+        const ph = new PhysicsWorld(L);
+        const her = L.spawns.enemies.find((e) => e.id === HER)!;
+        const { deckTop } = SNOW_POST_OF.get(L)!;
+        const bow = { x: her.pos.x, y: deckTop + 1.35, z: her.pos.z };
+        const raw = chainOfLevel(L);
+        let maxDist = 0, worst = '';
+        for (let i = 1; i < raw.length; i++) {
+          const a = raw[i - 1], b = raw[i], n = Math.max(1, Math.round(flat(a, b)));
+          for (let k = 0; k < n; k++) {
+            const x = a.x + ((b.x - a.x) * k) / n, z = a.z + ((b.z - a.z) * k) / n;
+            const d = Math.hypot(x - her.pos.x, z - her.pos.z);
+            if (d < 40 || d > 60) continue;
+            const y = ph.groundHeight(x, z, a.y + ((b.y - a.y) * k) / n + 3).y;
+            if (!ph.lineOfSight(bow, { x, y: y + 1.02, z })) continue;
+            let best = Infinity;
+            for (let dx = -12; dx <= 12; dx += 2) for (let dz = -12; dz <= 12; dz += 2) {
+              const dd = Math.hypot(dx, dz);
+              if (dd >= best) continue;
+              const hx = x + dx, hz = z + dz, hy = ph.groundHeight(hx, hz, y + 3).y;
+              if (!ph.lineOfSight(bow, { x: hx, y: hy + 1.02, z: hz })) best = dd;
+            }
+            if (best > maxDist) { maxDist = best; worst = `(${x.toFixed(1)},${z.toFixed(1)}) d=${d.toFixed(1)}m`; }
+          }
+        }
+        console.log(`SNOW POST seed ${seed}: max distance to cover (60->40 m) = ${maxDist.toFixed(1)} m at ${worst}`);
+        expect(maxDist).toBeLessThanOrEqual(12);
+      });
+
+      it('quietly killing both outpost blades leaves him unshot at beyond 40 m', T, () => {
+        const L = level().L;
+        const { w, him, run } = outpostWith(L, 4, 666);
+        for (const id of BLADES) {
+          const b = w.enemies.find((e) => e.id === id)!;
+          deliverHit(w.ctx(), b, makeHit(w.player, b, { kind: 'assassination' as never, damage: 999, knockback: 0, heavy: true }));
+        }
+        // Walk along the road in the 42..58 m band after the quiet kill
+        Object.assign(him, { x: 10, y: w.sim.physics.groundHeight(10, 668, 90).y, z: 668 });
+        run(8);
+        expect(dist3(w.archers[0].pos, him)).toBeGreaterThan(40);
+        expect(draws(w), 'unshot beyond 40 m after quiet kill').toHaveLength(0);
       });
     });
 });

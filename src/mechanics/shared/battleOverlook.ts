@@ -8,7 +8,7 @@
 import { BODY_SIZE, CROUCH_HEIGHT, type EnemySpawn, type Level, type Solid } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
-import { HEAVY, NINJA } from './tuning';
+import { ARCHER, HEAVY, NINJA } from './tuning';
 
 /** The classes that may have no part yet. `reach`: m, the farther of what he sees once alert (the first throw makes him so) and his farthest attack. `leash`: m
  *  over the ground from his post that he goes by himself; absent: nothing holds him. `up`: m his feet hang over the ground there. `eye`: m from his feet to his eyes; absent: a red's. No class is imported in this
@@ -117,7 +117,7 @@ function floors(phys: PhysicsWorld, ground: readonly Box3[], solids: readonly So
 export function overlooking(level: Level, groupId: number, ground: readonly Box3[], classOf: (e: EnemySpawn) => string, keeps: (cls: string) => boolean): Overlook[] {
   const isBoss = (e: EnemySpawn) => e.kind !== 'ninja' || !!e.boss; // (a spawn is a ninja or a shogun, and every shogun is a boss)
   const others = level.spawns.enemies.filter((e) => e.groupId !== groupId && (isBoss(e) || (!keeps(classOf(e)) && e.ambush?.hunt === undefined))); // (hunters: huntsOver)
-  const reachOf = (e: EnemySpawn) => (isBoss(e) ? NINJA.visionRangeAlert : (OUTSIDERS[classOf(e)]?.reach ?? NINJA.visionRangeAlert));
+  const reachOf = (e: EnemySpawn) => (isBoss(e) ? NINJA.visionRangeAlert : classOf(e) === 'archer' && ARCHER.longBow.ids.includes(e.id) ? ARCHER.longBow.visionRangeAlert : (OUTSIDERS[classOf(e)]?.reach ?? NINJA.visionRangeAlert));
   const named = (e: EnemySpawn) => Math.max(FOLLOWS, reachOf(e) + SHIFTS);
   /** m from his post to the farthest place his patrol, his boxes or his fight's middle take him to: ALL FOUR corners (Sol on a971bea5: two opposite ones left one out) */
   const spread = (e: EnemySpawn) => Math.max(0, ...[...(e.patrol ?? []), ...(e.fightAt ? [e.fightAt] : []), ...[...(e.ground ?? []), ...(e.guardBox ? [e.guardBox] : []), ...(e.ambush?.leash ? [e.ambush.leash] : [])].flatMap(corners)]
