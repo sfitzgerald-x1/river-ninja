@@ -1,0 +1,147 @@
+// The Shogun's opening scene in the temple's garden (Garrison 3feecada / 1a0fbd7d):
+//   Shot A (0.0 .. 2.0 s): he sits meditating on the seal and raises his head
+//   Shot B (2.0 .. 3.0 s): from behind him to the ninja at the foot of the steps
+//   Shot C (3.0 .. 3.6 s vanish at the seal, hard cut at 3.6 s -> 3.6 .. 4.2 s appear at the temple's gate)
+//   Shot D (4.2 .. 6.7 s): right in front of the temple's gate, 3 m up; he goes through, the gate shuts behind him, and he climbs the stairs
+//   Shot E: chains directly (no return to player) into Spring's Berserker entrance!
+//
+// Plays in full at most once per run (`seen.has(GARDEN_OPENING_ID)`). Skippable on the first viewing (`skipFirst: true`),
+// jumping straight to Shot E with the temple gate shut. A save already inside/past the garden never starts it.
+// After a death, stepping onto the same trigger at the bottom of the steps skips Shots A–D and starts Spring directly.
+
+import type { GameEvents } from '../core/contract';
+import type { Box3, Vec3 } from '../core/math';
+import type { BossEntrance, BossEntranceSpec } from './bossEntrance';
+
+export const GARDEN_OPENING_ID = 'garden-shogun-opening';
+
+/** Shot boundary timestamps in seconds (Garrison 1a0fbd7d). */
+export const OPENING_TIMES = {
+  /** Shot A: raises his head on the seal. */
+  a: 2.0,
+  /** Shot B: from behind him to the ninja. */
+  b: 3.0,
+  /** Shot C1: vanishes at the seal (hard cut at 3.6 s). */
+  cVanish: 3.6,
+  /** Shot C2: appears before the temple's gate. */
+  cAppear: 4.2,
+  /** Shot D: walks through, gate shuts at `gateShut`, climbs the stairs; chains into Shot E at 6.7 s. */
+  gateShut: 5.0,
+  d: 6.7,
+} as const;
+
+export type OpeningShot = NonNullable<BossEntranceSpec['shots']>[number];
+
+export interface OpeningConfig {
+  /** Trigger box at the bottom of the entrance steps (player must be grounded inside it). */
+  trigger: Box3;
+  /** Five shots: A (0..2.0), B (2.0..3.0), C1 (3.0..3.6), C2 (3.6..4.2), D (4.2..6.7). */
+  shots: readonly [OpeningShot, OpeningShot, OpeningShot, OpeningShot, OpeningShot];
+  /** Actor ID of the meditating Shogun (0 if using a stand-in). */
+  shogunId?: number;
+  /** True when loading a save that is already inside the garden or past the temple gate (never plays). */
+  alreadyPast?: boolean;
+  /** Called once when the Shogun vanishes at the seal (t = 3.0 s), for `teleport` ('seatedShogun') VFX/actor. */
+  onVanish?(): void;
+  /** Called once when the Shogun appears before the temple's gate (t = 3.6 s). */
+  onAppear?(): void;
+  /** Called once when the Shogun passes through the temple gate (t = 5.0 s, or immediately on skip / repeat).
+   *  Today's `barredGateShut` event (`state: 'shutting' | 'shut'`) shuts the visual gate behind him while `BarredGates` keeps it shut until victory. */
+  onGateShut?(): void;
+  /** Called once as Shot D ends (or immediately on skip, or directly on trigger after a death) to chain into Shot E (Spring's Berserker entrance). */
+  onStartSpring(): void;
+}
+
+export interface GardenOpening {
+  readonly active: boolean;
+  readonly gateShut: boolean;
+  /** Call once per fixed step while the player is alive and grounded. Triggers Shots A–D on first visit, or Spring directly after a death. */
+  checkTrigger(feet: Vec3, grounded: boolean): boolean;
+  /** Advance cue callbacks (`onVanish`, `onAppear`, `onGateShut`) while the opening scene plays; call from `BossEntrance.onStep`. */
+  step(elapsed: number): void;
+  /** Finish cues (shut gate if not yet shut) and chain into Spring; call from `BossEntrance.onEnd` when `spec.id === GARDEN_OPENING_ID`. */
+  finish(): void;
+  /** Reset per-attempt trigger latch on player death or battle reset (keeps `seen` in `BossEntrance` so Shots A–D never replay). */
+  resetAttempt(): void;
+}
+
+function insideBox(b: Box3, p: Vec3): boolean {
+  return p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y && p.z >= b.min.z && p.z <= b.max.z;
+}
+
+/** Build the `GameEvents['bossEntrance']` spec for Shots A–D (`chain: true`, `skipFirst: true`). */
+export function openingSpec(cfg: Pick<OpeningConfig, 'shots' | 'shogunId'>): GameEvents['bossEntrance'] {
+  const first = cfg.shots[0];
+  return {
+    id: GARDEN_OPENING_ID,
+    keeperId: cfg.shogunId ?? 0,
+    camPos: first.camPos[0],
+    lookAt: first.lookAt[0],
+    duration: OPENING_TIMES.d,
+    shots: [...cfg.shots],
+    chain: true,
+    skipFirst: true,
+  };
+}
+
+export function createGardenOpening(entrance: BossEntrance, cfg: OpeningConfig): GardenOpening {
+  if (cfg.alreadyPast) entrance.seen.add(GARDEN_OPENING_ID);
+  let active = false;
+  let triggered = !!cfg.alreadyPast;
+  let vanished = false;
+  let appeared = false;
+  let shut = !!cfg.alreadyPast || entrance.seen.has(GARDEN_OPENING_ID);
+
+  function ensureShut(): void {
+    if (shut) return;
+    shut = true;
+    cfg.onGateShut?.();
+  }
+
+  return {
+    get active() {
+      return active;
+    },
+    get gateShut() {
+      return shut;
+    },
+    checkTrigger(feet, grounded) {
+      if (triggered || !grounded || !insideBox(cfg.trigger, feet)) return false;
+      triggered = true;
+      // Already seen (after a death in the same run): skip Shots A–D and open Spring directly from the bottom of the steps.
+      if (entrance.seen.has(GARDEN_OPENING_ID)) {
+        ensureShut();
+        cfg.onStartSpring();
+        return true;
+      }
+      active = true;
+      entrance.trigger(openingSpec(cfg));
+      return true;
+    },
+    step(elapsed) {
+      if (!active) return;
+      if (!vanished && elapsed >= OPENING_TIMES.b - 1e-9) {
+        vanished = true;
+        cfg.onVanish?.();
+      }
+      if (!appeared && elapsed >= OPENING_TIMES.cVanish - 1e-9) {
+        appeared = true;
+        cfg.onAppear?.();
+      }
+      if (!shut && elapsed >= OPENING_TIMES.gateShut - 1e-9) {
+        ensureShut();
+      }
+    },
+    finish() {
+      if (!active) return;
+      active = false;
+      ensureShut();
+      cfg.onStartSpring();
+    },
+    resetAttempt() {
+      active = false;
+      // If the save was already past the garden, never re-arm; otherwise allow the bottom-of-steps trigger to open Spring on the next attempt.
+      triggered = !!cfg.alreadyPast;
+    },
+  };
+}
