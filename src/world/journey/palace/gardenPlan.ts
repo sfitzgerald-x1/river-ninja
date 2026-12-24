@@ -38,7 +38,7 @@ export const GARDEN_PLAN = {
   shallow: { x: 55.6, z: 890.2, rx: 6, rz: 4, bed: 67.2, surface: 67.85 },
   littleBridge: { from: [49.2, 888.4] as P2, to: [62, 891.8] as P2, wide: 1.6, crown: 0.1 },
   /** summer's stream, from the palace's brook under the south wall into a basin and on; still water, at most 0.4 m deep, the basin 0.5. `crossing`: stepping stones, from bank to bank */
-  stream: { line: [[78, 833.5], [76.5, 839], [73.5, 846.5], [70.5, 852.5], [72, 858]] as readonly P2[], wide: 3.6, surface: 67.85, bed: 67.45, basin: { x: 73.5, z: 846.5, rx: 4, rz: 2.8, bed: 67.35 }, crossing: { from: [67.5, 852.3] as P2, to: [73.5, 852.8] as P2, stones: 7 } },
+  stream: { line: [[78, 833.5], [76.5, 839], [73.5, 846.5], [70.5, 852.5], [72, 858], [72, 862]] as readonly P2[], wide: 3.6, surface: 67.85, bed: 67.45, basin: { x: 73.5, z: 846.5, rx: 4, rz: 2.8, bed: 67.35 }, crossing: { from: [67.5, 852.3] as P2, to: [73.5, 852.8] as P2, stones: 7 } },
   /** winter's raked gravel (an oval in this rect) and the stones set in it: fifteen in five groups */
   gravel: { x0: -50, z0: 859.5, x1: -26, z1: 888.5 } as Rect,
   setRocks: [[[-45.8, 865.9], [-44.1, 867], [-45.1, 868]], [[-34.1, 865.2], [-32.7, 866]], [[-45.7, 879.6], [-44.3, 880.8], [-46.1, 881.4]], [[-34.2, 881.6], [-32.8, 882.4], [-34.6, 883.2], [-33.4, 883.8]], [[-39.3, 874.3], [-37.9, 875.1], [-39.7, 875.7]]] as readonly (readonly P2[])[],
@@ -58,7 +58,11 @@ export const GARDEN_PLAN = {
   duel: { x0: 11.5, z0: 852.5, x1: 27.5, z1: 865.5 } as Rect,
 
   /** THE MARK in the garden's middle: nothing wakes until his feet are on it (the user: "Once you enter the center of the garden the first enemy group should appear") */
-  mark: { x0: 24, z0: 861, x1: 38, z1: 875 } as Rect,
+  mark: { x0: 24, z0: 859, x1: 38, z1: 873 } as Rect,
+  /** THE SEAL, a round stone flush with the lawn where the four seasons meet (the user: "In the center of the garden there should be a seal", "make the seal round"): `up` over the floor, nothing stands on it */
+  seal: { at: [31, 866] as P2, r: 7, up: 0.03 },
+  /** THE BERSERKER's LANE from his door to the seal, on the ground, under the raised walk: no trunk, no post, no stone nearer to it than `half` (the Mechanics Lead: he runs it in about 10 s) */
+  lane: { line: [[106, 879.5], [84, 876], [66, 873], [50, 870.3], [38, 868]] as readonly P2[], half: 2.1 },
   /** THE GROUND OF EACH GROUP's FIGHT: the garden's middle and its own quarter. THE EDGE LIES WHERE THE SEASON CHANGES UNDER HIS FEET (the Mechanics Lead): read off the drawn field, in boxes
    *  4 m deep, and held against it by `gardenGrounds.test.ts` (render/world). Spring's has the berserker's gatehouse with it, autumn's 4 m more at its second descent */
   grounds: {
@@ -70,8 +74,8 @@ export const GARDEN_PLAN = {
 
   /** WHERE THE WAVES COME DOWN: the point on the wall's garden face; `into`: the way they face. `descentClear` m to either side and `descentDeep` m into the garden stay empty */
   descents: [
-    { name: 'S1', group: 2, at: [50.5, 833] as P2, into: '+z' },
-    { name: 'S2', group: 2, at: [55.5, 833] as P2, into: '+z' },
+    { name: 'S1', group: 2, at: [64.5, 833] as P2, into: '+z' },
+    { name: 'S2', group: 2, at: [70.5, 833] as P2, into: '+z' },
     { name: 'A1', group: 3, at: [4, 833] as P2, into: '+z' },
     { name: 'A2', group: 3, at: [21.3, 833] as P2, into: '+z' },
     { name: 'W1', group: 4, at: [-17, 897] as P2, into: '-z' },
@@ -102,7 +106,7 @@ export const GARDEN_PLAN = {
 
   /** THE DOORS OF SUMMER, AUTUMN AND WINTER (spring's is the berserker's gatehouse): `at` the middle of the face, `half` half the clear opening and `high` its height, the house `wide`
    *  along the outer wall and `deep` into the garden */
-  doors: { half: 3, high: 3.9, wide: 9, deep: 4.5, places: [{ group: 2, at: [43.5, 837.5], into: '+z' }, { group: 3, at: [14, 837.5], into: '+z' }, { group: 4, at: [-52.5, 873], into: '+x' }] as readonly { group: 2 | 3 | 4; at: P2; into: '+z' | '+x' }[] },
+  doors: { half: 3, high: 3.9, wide: 9, deep: 4.5, places: [{ group: 2, at: [54, 837.5], into: '+z' }, { group: 3, at: [14, 837.5], into: '+z' }, { group: 4, at: [-52.5, 873], into: '+x' }] as readonly { group: 2 | 3 | 4; at: P2; into: '+z' | '+x' }[] },
   /** two blocks flush with the edge of the pagoda's balcony, for in a gap of 0.6 m he was held (its floor is 4.77 m up): west of it and at its south-east corner */
   pagodaSteps: { high: 2.6, at: [{ x0: -10.6, z0: 853, x1: -9.4, z1: 854.4 }, { x0: 9.4, z0: 843.4, x1: 10.6, z1: 844.8 }] as readonly Rect[] },
   /** SPRING's RAISED PATH among the cherry crowns, a zigzag of level planks, a closed loop: `top` its floor, `thick` its planks. Neighbours share 3 m or more, so that
@@ -123,6 +127,38 @@ export const GARDEN_PLAN = {
     climbs: [0, 270] as readonly (0 | 270)[], fallen: { x0: 57.8, z0: 850.6, x1: 59.4, z1: 852, high: 2 },
   },
 
+  /** SPRING's WALK IN TWO STAGES, side by side, none over another: `mid` and `high` are their floors. Two lower arms run deep into the garden, the high stage lies between them, its middle piece a platform round
+   *  the great cherry, which grows through `hole`. Neighbours share 3 m or more. A flight from the ground is solid under it; one from stage to stage is open below, the lane runs there */
+  tiers: {
+    mid: 71.6, high: 74.6, thick: 0.35, rail: { high: 0.7, thick: 0.2 }, hole: { x0: 69.3, z0: 877.5, x1: 71.3, z1: 879.5 } as Rect,
+    decks: [
+      { on: 'mid', rect: { x0: 46, z0: 867, x1: 50, z1: 888 } },
+      { on: 'mid', rect: { x0: 50, z0: 867, x1: 62, z1: 871 } }, { on: 'mid', rect: { x0: 62, z0: 868, x1: 74, z1: 872 } }, { on: 'mid', rect: { x0: 74, z0: 867, x1: 84, z1: 871 } },
+      { on: 'mid', rect: { x0: 50, z0: 884, x1: 62, z1: 888 } }, { on: 'mid', rect: { x0: 62, z0: 885, x1: 74, z1: 889 } }, { on: 'mid', rect: { x0: 74, z0: 884, x1: 84, z1: 888 } },
+      { on: 'mid', rect: { x0: 74.7, z0: 871, x1: 78.7, z1: 875 } },
+      { on: 'high', rect: { x0: 55.3, z0: 875, x1: 66, z1: 879 } }, { on: 'high', rect: { x0: 66, z0: 874.5, x1: 74.7, z1: 882.5 } }, { on: 'high', rect: { x0: 74.7, z0: 875, x1: 87, z1: 879 } }, { on: 'high', rect: { x0: 84, z0: 871, x1: 87, z1: 875 } },
+    ] as readonly { on: 'mid' | 'high'; rect: Rect }[],
+    stairs: [
+      { name: "the walk's stair from the seal", rect: { x0: 39.7, z0: 876, x1: 46, z1: 879 }, rises: '+x', to: 'mid' },
+      { name: "the south arm's stair to the plaza", rect: { x0: 84, z0: 867.5, x1: 90.3, z1: 870.5 }, rises: '-x', to: 'mid' },
+      { name: "the north arm's stair to the plaza", rect: { x0: 84, z0: 884.5, x1: 90.3, z1: 887.5 }, rises: '-x', to: 'mid' },
+      { name: 'the near steps to the high stage', rect: { x0: 50, z0: 875.5, x1: 55.3, z1: 878.5 }, rises: '+x', to: 'high' },
+      { name: 'the far steps to the high stage', rect: { x0: 78.7, z0: 871, x1: 84, z1: 875 }, rises: '+x', to: 'high' },
+    ] as readonly { name: string; rect: Rect; rises: '+x' | '-x'; to: 'mid' | 'high' }[],
+  },
+  /** SUMMER's TOWER, a round stone core (`core`, its half width) and round it, out to `ring`, a stair `ring - core` wide along three of its sides, from the ground in the north-east corner: west to the first stage in the
+   *  north-west corner, south to the second in the south-west, east to the third in the south-east, and from there onto the open top over the core, as high as the third. `stages`: their floors. THE STAIR NEVER RUNS OVER
+   *  ITSELF, so nowhere are there more than two floors. How high the top may be is flown, not reckoned */
+  tower: { at: [86, 845] as P2, core: 4.5, ring: 7.5, stages: [71.5, 75, 78.5] as readonly number[], thick: 0.35, rail: { high: 0.7, thick: 0.2 } },
+  /** THE BORDER BETWEEN SPRING AND SUMMER: the river's second arm, from a mossy `cascade` at the east wall to a `pool` near the seal, shallow like the `stream`, which flows into it. A small arched `bridge` along z, `crown`
+   *  over the floor in its middle, and stepping stones at two `crossings` */
+  border: {
+    line: [[110, 862], [100, 863.4], [88, 861], [78, 863], [68, 861.2], [57, 863], [46, 862]] as readonly P2[], wide: 3.6, surface: 67.85, bed: 67.45,
+    pool: { x: 46, z: 862, rx: 4, rz: 3, bed: 67.35 }, cascade: { x0: 108.6, z0: 859.5, x1: 112, z1: 864.5, high: 3 },
+    bridge: { x0: 78.8, x1: 81.2, z0: 858.6, z1: 866.4, crown: 0.9 },
+    crossings: [{ from: [57, 865.8], to: [57, 860.2], stones: 5 }, { from: [98, 865.9], to: [98, 860.1], stones: 5 }] as readonly { from: P2; to: P2; stones: number }[],
+  },
+
   /** winter's wraith rises here: round the lake and the sand, 8 m or more apart, one of them always before him */
   graves: [[-23, 866.5], [-22.5, 880], [-12, 888], [11, 886], [16.5, 872], [-31, 890]] as readonly P2[],
 
@@ -130,25 +166,26 @@ export const GARDEN_PLAN = {
 
   // ------------------------------------------------------------------ MAY STILL MOVE
   /** the main path's middle line, from gate 3 over the bridge to the gate; 3 m wide */
-  path: [[32, 836.5], [32, 840], [32, 844.5], [31.5, 848.5], [27.5, 854], [21, 857.2], [14, 858.8], [8.5, 859.8], [5, 862], [5, 884.5], [3.5, 888.5], [0, 891.5], [0, 895]] as readonly P2[],
+  path: [[32, 836.5], [32, 840], [32, 844.5], [31.5, 851], [31, 859], [31, 866], [24, 864], [16, 861], [8.5, 859.8], [5, 862], [5, 884.5], [3.5, 888.5], [0, 891.5], [0, 895]] as readonly P2[],
   pathWide: 3,
   sidePathWide: 2,
   sidePaths: [
-    [[68, 858.6], [67.5, 852.3], [70.5, 852.5], [79, 854.5], [90, 855.5], [100, 858], [105.5, 850], [103, 840.5], [93, 838.8], [84, 843.5], [78.5, 841.6]], // summer
-    [[87, 881.5], [95, 881.5], [104.5, 878], [107, 887], [100, 892.2], [89, 889.4], [79, 892.4], [70, 891.4]], // spring
-    [[104.5, 878], [101.5, 868], [100, 858]], // east
-    [[41, 880.5], [41.5, 884], [46, 886.5]], // to the raised walk's stair
-    [[46, 886.5], [33, 887.6], [21, 886], [18.5, 877], [17.5, 866], [14, 858.8]], // north
-    [[27.5, 854], [20.5, 849], [15.4, 843], [12.6, 838.6], [3, 837.6], [-5, 838.2], [-13, 840.8], [-19, 845], [-19.5, 851], [-15.5, 856], [-19, 858.6], [-26, 858.5], [-32, 857.5]], // autumn
+    [[54, 847], [61, 850.5], [67.5, 852.3], [70.5, 852.5], [79, 854.8], [88, 855.8], [92, 854.2]], // summer: over the stream to the tower's stair
+    [[38, 868], [50, 870.3], [66, 873], [84, 876], [98, 878.6], [105, 879.6]], // spring: the lane under the walk to its door
+    [[38, 869.5], [38.6, 874], [39.2, 877.5]], // to the walk's stair
+    [[37, 861], [43, 856.5], [54, 847], [54, 842]], // to summer's door
+    [[80, 875.2], [80, 866.4]], [[80, 858.6], [79, 854.8]], // from the lane over the small bridge
+    [[98, 878.6], [98, 865.9]], [[98, 860.1], [92, 854.2]], // from the plaza over the far stepping stones
+    [[34, 872.4], [33, 887.6], [21, 886], [18.5, 877], [18.5, 866]], // north
+    [[24, 864], [20.5, 849], [15.4, 843], [12.6, 838.6], [3, 837.6], [-5, 838.2], [-13, 840.8], [-19, 845], [-19.5, 851], [-15.5, 856], [-19, 858.6], [-26, 858.5], [-32, 857.5]], // autumn
     [[8.5, 859.8], [0, 860.3], [-12, 860.9], [-19.8, 864.4], [-22.6, 873], [-19.8, 883.4], [-10, 889.6], [0, 891.5]], // winter
     [[-32, 857.5], [-44, 856.8], [-51.4, 859.5], [-51.6, 873], [-51, 887], [-43, 893.4], [-31, 891.6], [-25, 888], [-19.8, 883.4]], // west
-    [[36, 849], [43, 849.6], [50.6, 848.6]], // into the ruin
     [[-22.6, 873], [-27, 873]], // through winter's round gate
   ] as readonly (readonly P2[])[],
   /** which of them is stepping stones in moss, flush with the ground, with no paving drawn between them: summer's outer way (its number in `sidePaths`) */
   steppingPaths: [0] as readonly number[],
   /** COVER from the tower's fire: 2.3 m high, about 3 by 2 m, their tops shed him */
-  rocks: [[22.5, 860.9], [32.5, 863], [43.5, 861], [26, 871], [37, 872.5], [48.5, 869.5], [30.5, 881], [51.5, 861.5]] as readonly P2[],
+  rocks: [[19.5, 868.5], [21, 877], [31, 881], [36.5, 876.8], [40.5, 855], [24.5, 851.5], [45.5, 852.5]] as readonly P2[],
   /** low stones at the water, under his knee */
   stones: [[-19.2, 868.4], [-8, 884.8], [14.5, 866.6]] as readonly P2[],
   /** THE TREES, each with its kind: groves in every corner, a belt along every wall, single ones by water and path. No blossom in winter. In the battle's ground
@@ -156,10 +193,10 @@ export const GARDEN_PLAN = {
    *  so no tree helps him up a wall. `kindWide`: how wide a crown of that kind is here, in m */
   trunk: 2.2,
   trees: {
-    summer: [[21.9, 843.4, 'summerWood'], [66.4, 835.8, 'cedar'], [76.9, 850.2, 'summerWood'], [82.4, 835, 'cedar'], [78.8, 857.3, 'cedar'], [65.4, 858.2, 'summer'], [90.3, 834.6, 'summerWood'], [101.6, 834.9, 'summerWood'], [109.9, 834.9, 'cedar'], [110.2, 845.3, 'summerWood'], [109.9, 855.7, 'summerWood'], [109.9, 860.9, 'summerWood'], [106.5, 840.3, 'cedar'], [91.9, 842.7, 'summerWood'], [98.1, 842.2, 'summerWood'], [88.9, 859.3, 'summerWood'], [100.7, 847.3, 'summerWood'], [97.8, 863, 'summerWood'], [84, 849.3, 'summerWood'], [77, 862.8, 'summerWood'], [83.6, 862.4, 'summerWood'], [88, 866.3, 'summerWood'], [94.7, 849.5, 'summerWood'], [89.6, 848.6, 'summerWood'], [91.3, 853.5, 'summerWood'], [98.3, 854.5, 'summerWood'], [70.6, 843.1, 'cedar'], [87, 839.2, 'summerWood'], [94.3, 859.3, 'summerWood']] as readonly GardenTreeAt[],
-    autumn: [[-12.4, 835.4, 'red'], [-23.2, 836.2, 'red'], [-23.6, 842, 'gold'], [-23.4, 848, 'red'], [-14.4, 846.4, 'gold'], [-22.8, 854, 'red'], [-8.4, 834.8, 'ginkgo'], [-2.2, 834.8, 'ginkgo'], [-30, 860.6, 'gold'], [-35, 855, 'den'], [-19.2, 836.2, 'ginkgo'], [-20.2, 842.6, 'gold'], [-17.2, 849.1, 'gold'], [-30.6, 855.3, 'ginkgo'], [-26.1, 838.3, 'ginkgo'], [-26.2, 845.1, 'red'], [-26.4, 851, 'red']] as readonly GardenTreeAt[],
-    spring: [[80.4, 869.8, 'trail'], [85.4, 871.6, 'cherry'], [75.6, 870.6, 'trail'], [89, 871, 'cherry'], [57.6, 881.4, 'cherry'], [63.6, 881.2, 'trail'], [69.4, 881.6, 'cherry'], [48, 884.2, 'trail'], [34, 893.6, 'trail'], [44.6, 894.6, 'cherry'], [47.6, 889.4, 'weeping'], [62, 895.2, 'trail'], [66.6, 895.2, 'cherry'], [71.4, 889, 'wall'], [82.2, 895, 'cherry'], [82.2, 884.6, 'great'], [82.4, 877.4, 'trail'], [50.1, 894.3, 'wall'], [36, 890.2, 'trail'], [30.9, 890.7, 'trail'], [43.6, 890.1, 'wall'], [30.6, 895.1, 'trail'], [75.3, 895.4, 'trail'], [89.8, 894.8, 'wall'], [95, 894.8, 'cherry'], [101, 895.3, 'cherry'], [106.6, 895.3, 'trail'], [110.3, 871.3, 'trail'], [110.1, 886.9, 'trail'], [109.9, 892.1, 'cherry'], [106.5, 868.3, 'trail'], [106.3, 873.9, 'trail'], [93.1, 867.4, 'wall'], [96, 875.8, 'trail'], [90.2, 877, 'wall'], [89, 872.6, 'wall'], [97.8, 871.1, 'wall'], [90.5, 885.4, 'wall'], [103.4, 888.1, 'trail'], [96.6, 888.9, 'trail'], [66.5, 889.3, 'trail'], [93.5, 872.1, 'wall']] as readonly GardenTreeAt[],
-    winter: [[9.2, 889.6, 'pine'], [-28.2, 885.2, 'pine'], [-23.8, 894.2, 'pine'], [20.4, 893.6, 'pine'], [-36, 895.4, 'pine'], [-54, 890.5, 'elder'], [-55.3, 864, 'bare'], [-43.6, 854.5, 'pine'], [-50, 854.5, 'giantPine'], [-9.3, 892.3, 'pine'], [19.8, 888.9, 'bare'], [-13.4, 890.8, 'pine'], [-22.4, 890.2, 'pine'], [-12.1, 894.9, 'pine'], [-54.9, 895.3, 'pine'], [-40, 895.5, 'pine'], [-29.4, 894.8, 'pine'], [-55.2, 855.7, 'pine'], [-49.8, 891.2, 'pine'], [-32.1, 887.6, 'pine'], [14.2, 887.8, 'bare'], [-13.7, 884.9, 'pine'], [-39.1, 890.6, 'pine'], [14.4, 883.8, 'bare'], [-10.1, 886.7, 'pine'], [10.3, 883.8, 'bare'], [7.5, 886.2, 'bare'], [-18.5, 887.7, 'pine'], [23.6, 891, 'pine']] as readonly GardenTreeAt[],
+    summer: [[76.9, 850.2, 'summerWood'], [82.4, 835, 'cedar'], [65.4, 858.2, 'summer'], [101.6, 834.9, 'summerWood'], [109.9, 834.9, 'cedar'], [110.2, 845.3, 'summerWood'], [109.9, 855.7, 'summerWood'], [106.5, 840.3, 'cedar'], [98.1, 842.2, 'summerWood'], [100.7, 847.3, 'summerWood'], [98.3, 854.5, 'summerWood'], [70.6, 843.1, 'cedar'], [94.3, 859.3, 'summerWood'], [59.9, 839.1, 'summer'], [103.4, 842.7, 'summerWood'], [107.1, 858.7, 'summerWood'], [102.7, 839, 'cedar'], [44.9, 836.5, 'summerWood'], [91, 835.7, 'cedar'], [103.1, 853.8, 'summerWood'], [96.2, 838.3, 'summerWood'], [41.1, 835.1, 'summerWood'], [48.2, 839.6, 'summerWood'], [86.8, 835.5, 'cedar'], [106.3, 851.4, 'summer'], [39.1, 840.2, 'cedar'], [94.9, 834.7, 'cedar'], [103, 858.3, 'summerWood'], [44.2, 841.6, 'summerWood'], [106.2, 845.3, 'summerWood'], [110.3, 851.6, 'summerWood'], [74.2, 835.9, 'summerWood'], [48.7, 835.2, 'cedar']],
+    autumn: [[21.9, 843.4, 'gold'], [-12.4, 835.4, 'red'], [-23.2, 836.2, 'red'], [-23.6, 842, 'gold'], [-23.4, 848, 'red'], [-14.4, 846.4, 'gold'], [-22.8, 854, 'red'], [-8.4, 834.8, 'ginkgo'], [-2.2, 834.8, 'ginkgo'], [-35, 855, 'den'], [-19.2, 836.2, 'ginkgo'], [-20.2, 842.6, 'gold'], [-17.2, 849.1, 'gold'], [-26.1, 838.3, 'ginkgo'], [-26.2, 845.1, 'red'], [-26.4, 851, 'red'], [-4.9, 840, 'gold'], [24.7, 840, 'red'], [-16.4, 839.2, 'red'], [7.5, 835.4, 'red'], [-0.6, 840.2, 'red'], [7.3, 839.8, 'red']],
+    spring: [[88, 866.3, 'cherry'], [57.6, 881.4, 'cherry'], [63.6, 881.2, 'trail'], [34, 893.6, 'trail'], [44.6, 894.6, 'cherry'], [47.6, 889.4, 'weeping'], [62, 895.2, 'trail'], [66.6, 895.2, 'cherry'], [82.2, 895, 'cherry'], [50.1, 894.3, 'wall'], [36, 890.2, 'trail'], [43.6, 890.1, 'wall'], [89.8, 894.8, 'wall'], [95, 894.8, 'cherry'], [101, 895.3, 'cherry'], [106.6, 895.3, 'trail'], [110.3, 871.3, 'trail'], [110.1, 886.9, 'trail'], [109.9, 892.1, 'cherry'], [106.5, 868.3, 'trail'], [106.3, 873.9, 'trail'], [93.1, 867.4, 'wall'], [89, 872.6, 'wall'], [103.4, 888.1, 'trail'], [96.6, 888.9, 'trail'], [93.5, 872.1, 'wall'], [53, 873.9, 'cherry'], [79.5, 881.5, 'cherry'], [85.5, 881.7, 'trail'], [66.2, 864.9, 'trail'], [56, 865.9, 'cherry'], [77.6, 893.1, 'wall'], [71.8, 892.9, 'wall'], [87.7, 889.5, 'cherry'], [38.9, 894.5, 'wall'], [92.2, 891.7, 'trail'], [58, 895, 'wall'], [75.6, 889, 'cherry'], [62.4, 889.9, 'wall'], [81, 890.7, 'cherry'], [109.9, 865.8, 'trail'], [103.5, 892.3, 'cherry'], [66, 891.1, 'cherry'], [99.6, 891.2, 'trail'], [103.4, 870.5, 'cherry'], [70.3, 878.5, 'great']],
+    winter: [[-30, 860.6, 'giantPine'], [-30.6, 855.3, 'pine'], [30.9, 890.7, 'pine'], [30.6, 895.1, 'pine'], [9.2, 889.6, 'pine'], [-28.2, 885.2, 'pine'], [-23.8, 894.2, 'pine'], [20.4, 893.6, 'pine'], [-54, 890.5, 'elder'], [-55.3, 864, 'bare'], [-43.6, 854.5, 'pine'], [-50, 854.5, 'giantPine'], [-9.3, 892.3, 'pine'], [19.8, 888.9, 'bare'], [-13.4, 890.8, 'pine'], [-22.4, 890.2, 'pine'], [-12.1, 894.9, 'pine'], [-54.9, 895.3, 'pine'], [-29.4, 894.8, 'pine'], [-55.2, 855.7, 'pine'], [-49.8, 891.2, 'pine'], [14.2, 887.8, 'bare'], [-13.7, 884.9, 'pine'], [-39.1, 890.6, 'pine'], [14.4, 883.8, 'bare'], [-10.1, 886.7, 'pine'], [10.3, 883.8, 'bare'], [7.5, 886.2, 'bare'], [-18.5, 887.7, 'pine'], [23.6, 891, 'pine'], [27, 893.7, 'bare'], [-46.4, 859.8, 'bare'], [-53.8, 885, 'giantPine'], [11.2, 894.2, 'bare'], [-48.2, 886.2, 'pine'], [-45.4, 894.7, 'pine'], [-38.8, 895.2, 'pine'], [15.5, 891.9, 'pine'], [-55, 878.4, 'bare'], [-44.1, 889.9, 'pine'], [-50.2, 895, 'giantPine'], [-48.4, 864.6, 'pine'], [-34.9, 895, 'bare'], [-54.8, 859.7, 'giantPine'], [-34.7, 890.1, 'pine']],
   },
   kindWide: { summerWood: 8.5, summer: 7.3, cedar: 9, red: 7.7, gold: 7.7, den: 11, ginkgo: 6, cherry: 7.2, trail: 6.4, wall: 7.2, great: 11, weeping: 9, pine: 6.4, giantPine: 8, bare: 6, elder: 10 } as Record<GardenKind, number>,
   /** the weeping cherry leans over the lake toward here */
@@ -169,7 +206,7 @@ export const GARDEN_PLAN = {
   bamboo: {
     // (never at a wall: the user, 24 Dec, "remove some of the weird folliage cover from the walls")
     // (loose clumps at the river and between the maples, none longer than it is wide by much: the user, "Get rid of the bamboo blinds")
-    summer: [{ x0: 67.4, z0: 845.2, x1: 70, z1: 847.6 }, { x0: 75.6, z0: 853.6, x1: 78.4, z1: 855.6 }, { x0: 92.6, z0: 852.6, x1: 95, z1: 855 }, { x0: 94.6, z0: 837.4, x1: 97.2, z1: 839.4 }, { x0: 84.6, z0: 856.4, x1: 87, z1: 858.6 }] as readonly Rect[],
+    summer: [{ x0: 67.4, z0: 845.2, x1: 70, z1: 847.6 }, { x0: 82.6, z0: 857, x1: 85, z1: 859 }, { x0: 95.4, z0: 850.6, x1: 97.8, z1: 853 }, { x0: 94.8, z0: 837.4, x1: 97.4, z1: 839.4 }, { x0: 61.4, z0: 853.6, x1: 64, z1: 855.8 }] as readonly Rect[],
     autumn: [] as readonly Rect[],
     spring: [] as readonly Rect[],
     winter: [] as readonly Rect[],
