@@ -199,7 +199,7 @@ for (const seed of SEEDS)
     it('1c. off: the far bank as it was before the graveyard: no hollow, no clearing, both dead ends, bamboo over the rest', () => {
       expect(VALLEY_RECESS_OF.has(off), 'the hollow is not cut').toBe(false);
       expect(VALLEY_RECESS_OF.has(L), 'with the graveyard it is').toBe(true);
-      expect([...off.solids, ...off.decor].filter((q) => /^(mourners-|heart-well)/.test(q.tag ?? '')).map((q) => `${q.id} ${q.tag}`)).toEqual([]);
+      expect([...off.solids, ...off.decor].filter((q) => /^mourners-/.test(q.tag ?? '') || (/^heart-well/.test(q.tag ?? '') && ('pos' in q ? inMourners(q.pos.x, q.pos.z) : inMourners((q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2)))).map((q) => `${q.id} ${q.tag}`)).toEqual([]);
       const end = (l: Level, id: string) => { const q = (l.paths ?? []).find((p) => p.id === `forest-trail-${id}`)?.points.at(-1); return q && [Math.round(q.x), Math.round(q.z)]; };
       expect([end(off, 'J19-D9'), end(off, 'J19-D10')]).toEqual([[95, 586], [102, 567]]);
       expect([end(L, 'J19-D9'), end(L, 'J19-D10')]).toEqual([undefined, [106, 578]]);
@@ -394,6 +394,8 @@ for (const seed of SEEDS)
       expect([MOURNERS.wisps.x, MOURNERS.wisps.z]).toEqual([...WISPS]);
       for (const [name, x, z] of FIVE) expect(from(x, z), `${name} at (${x}, ${z})`).toBeGreaterThanOrEqual(5);
       expect(from(...WISPS), 'the wisps').toBeGreaterThanOrEqual(8);
+      expect(from(MOURNERS.wraith.x, MOURNERS.wraith.z), 'the 3-life wraith grave').toBeGreaterThanOrEqual(8);
+      expect(inMourners(MOURNERS.wraith.x, MOURNERS.wraith.z), 'wraith on mourners ground').toBe(true);
     });
 
     it('8. nobody stays on top: from the trunk and the roof of the well the real player is on the ground within 4 s, and walks away', () => {
@@ -661,22 +663,26 @@ for (const seed of SEEDS)
       const { L: G } = built(seed, true);
       const g = placeOf(G).guards!;
       const n = bare.spawns.enemies.length;
-      expect(G.spawns.enemies.slice(0, n)).toEqual(bare.spawns.enemies);
-      const five = G.spawns.enemies.slice(n);
-      expect(five.map((e) => String(e.class))).toEqual(['sorcerer', 'heavy', 'phantom', 'wanderer', 'sorcerer']);
+      expect(G.spawns.enemies.filter((e) => e.groupId !== g.group)).toEqual(bare.spawns.enemies);
+      const five = G.spawns.enemies.filter((e) => e.groupId === g.group);
+      expect(five.map((e) => String(e.class))).toEqual(['sorcerer', 'heavy', 'phantom', 'wanderer', 'sorcerer', 'wisp']);
       expect(five.map((e) => e.id)).toEqual(g.ids);
-      expect(new Set(G.spawns.enemies.map((e) => e.id)).size, 'every id once').toBe(n + 5);
+      expect(new Set(G.spawns.enemies.map((e) => e.id)).size, 'every id once').toBe(n + 6);
       expect(Math.max(...g.ids)).toBeLessThan(10_000);
       expect(five.every((e) => e.groupId === g.group)).toBe(true);
       expect(g.group, 'fixed for good: the save keeps the fight by it').toBe(7701);
       expect(bare.spawns.enemies.some((e) => e.groupId === g.group)).toBe(false);
-      five.forEach((e, i) => {
+      five.slice(0, 5).forEach((e, i) => {
         expect([e.kind, e.patrol, e.ambush]).toEqual(['ninja', undefined, undefined]);
         const p = MOURNERS.five[i];
         expect([e.pos.x, e.pos.z, e.yaw]).toEqual([p.x, p.z, p.yaw]);
         expect([e.pos.x, e.pos.z], `the ${i + 1}. of the five`).toEqual([FIVE[i][1], FIVE[i][2]]);
         expect(Math.abs(e.pos.y - hf.height(p.x, p.z))).toBeLessThanOrEqual(0.01);
       });
+      const w = five[5];
+      expect([w.kind, w.id, w.pos.x, w.pos.z, w.yaw]).toEqual(['ninja', MOURNERS.wraith.id, MOURNERS.wraith.x, MOURNERS.wraith.z, MOURNERS.wraith.yaw]);
+      expect(w.ground?.length).toBeGreaterThan(0);
+      expect(w.patrol?.length).toBe(2);
       // (the place itself is the same with them)
       expect(JSON.stringify([G.solids, G.decor, G.hunts]) === JSON.stringify([L.solids, L.decor, L.hunts])).toBe(true);
     }, T);
@@ -724,10 +730,10 @@ for (const seed of SEEDS)
       expect([...new Set(lacks)].sort()).toEqual([...MOURNERS.waiting].sort());
       if (seed !== 1) return;
       // who waits stays away, one by one; with all of them waiting there is neither an enemy nor a battle
-      const knight = built(seed, true, ['sorcerer', 'phantom', 'wanderer']).L;
+      const knight = built(seed, true, ['sorcerer', 'phantom', 'wanderer', 'wisp']).L;
       expect(knight.spawns.enemies.filter((e) => e.groupId === 7701).map((e) => e.id)).toEqual([7712]);
       expect(knight.battles?.find((b) => b.groupId === 7701)?.opening?.first).toBe(7712);
-      const nobody = built(seed, true, ['sorcerer', 'heavy', 'phantom', 'wanderer']).L;
+      const nobody = built(seed, true, ['sorcerer', 'heavy', 'phantom', 'wanderer', 'wisp']).L;
       expect(nobody.spawns.enemies).toEqual(bare.spawns.enemies);
       expect((nobody.battles ?? []).some((b) => b.groupId === 7701)).toBe(false);
     }, T);

@@ -41,7 +41,7 @@ export const MOURNERS = {
   guards: false,
   /** the classes whose own part in a battle is still missing (`BATTLE_READY`, mechanics/shared/battle.ts): with `guards` on, the five without these
    *  stand here. A coder is done: his class goes from this list, nothing else changes. All five must be in before the fight counts for the user */
-  waiting: ['heavy'] as string[],
+  waiting: ['heavy', 'wisp'] as string[],
   /** the fight's rules (the lead's): the knight strikes first, nothing of theirs for 1.5 s, only one within 6 m of him for the first 5 s. `strip`: m, how
    *  deep each box of its ground is (`mournersGround`) */
   battle: { gap: 0.4, pressing: { max: 2, within: 6 }, quiet: 1.5, first: 7712, alone: 5, strip: 1.7 },
@@ -67,6 +67,11 @@ export const MOURNERS = {
     { id: 7714, name: 'wanderer', x: 109.3, z: 562.5, yaw: deg(128), ground: [[104.5, 110.5, 561, 567], [88, 106, 565.5, 577.5]] },
     { id: 7715, name: 'sorcerer', x: 115.2, z: 562.3, yaw: deg(239) },
   ] as readonly { readonly id: number; readonly name: string; readonly x: number; readonly z: number; readonly yaw: number; readonly ground?: readonly (readonly [x0: number, x1: number, z0: number, z1: number])[] }[],
+  /** the 3-life tomb wraith (user: "Add this character to what spawns from the grave in the winter wellspring fight on the first conflict"):
+   *  rises from open ground in front of grave (115.8, 560.0), 12.8 m from START (108, 570) and in plain sight from where the fight begins; lives 2 & 3 rise from patrol graves */
+  wraith: { id: 7716, name: 'wisp', x: 115.2, z: 559.4, yaw: deg(325), patrol: [[109.7, 557.7], [111.5, 555.9]] as readonly XZ[] },
+  /** Mechanics Lead ruling (two clashes in time via garden-battle ACTS, #755): Act 1 has 4 (knight 7712 opening alone 5 s, wraith 7716 replacing regular wisps, phantom 7713, sorcerer 7711); Act 2 enters when knight 7712 falls (wanderer 7714, sorcerer 7715, regular wisps at the fresh grave) */
+  acts: { first: [7712, 7716, 7713, 7711] as readonly number[], second: [7714, 7715] as readonly number[] },
   /** the great tree. `seed` 3: the smallest whose drawn trunk is the old, thick one (`trunkVariantIndex` 2). NEVER the tag
    *  'snow-sakura': the palace's renderer looks for its own tree by that tag on the whole level */
   tree: { x: 97.8, z: 560, height: 21, seed: 3, tag: 'mourners-tree', trunk: { r: 1.32, y0: -0.6, y1: 12 } },
@@ -338,11 +343,16 @@ export const mournersAfterStretch: PostStretchJob = (level, _parts, stretch) => 
   // hunt belongs to it
   if (M.guards) {
     const group = M.group;
+    const battleGround = mournersGround();
     const five = M.five.filter((p) => !M.waiting.includes(p.name)).map((p): EnemySpawn => ({
       leg: 4, id: p.id, kind: 'ninja', class: p.name as NinjaClass, pos: feet(p.x, p.z), yaw: p.yaw, groupId: group,
       // (their heights do not count: well under and over the floor, which lies at 62)
       ...(p.ground ? { ground: p.ground.map(([x0, x1, z0, z1]) => box3(x0, 58, z0, x1, 70, z1)) } : {}),
     }));
+    if (!M.waiting.includes(M.wraith.name)) {
+      const w = M.wraith;
+      five.push({ leg: 4, id: w.id, kind: 'ninja', class: w.name as NinjaClass, pos: feet(w.x, w.z), yaw: w.yaw, groupId: group, ground: battleGround, patrol: w.patrol.map(([px, pz]) => feet(px, pz)) });
+    }
     level.spawns.enemies.push(...five);
     for (const e of five) list('enemy', e.id, 'added');
     rec.guards = { ids: five.map((e) => e.id), group };
