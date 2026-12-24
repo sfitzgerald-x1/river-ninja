@@ -32,7 +32,7 @@ import { lagFrames, type StandardOptions } from './standardPlayers.copy.testkit'
 // white's first sign, the ronin's 'no roll before 0.5 s', the sorcerer's fan, how near they mind a blow at close
 // quarters, the rolls that start 0.11 to 0.15 s before the blow, and how far ahead of himself an enemy or his shuriken hits. A HABIT and no copy:
 // they throw only within 24 m (THROW_WITHIN), whatever their shuriken's reach.
-export const VERSION = 'stretch players v4, 2026-12-24';
+export const VERSION = 'stretch players v4b, 2026-12-24';
 
 export type WhoV2 = 'decent' | 'ordinary' | 'never';
 export interface PlayerV2 {
@@ -127,7 +127,7 @@ export const ANSWERS: Readonly<Record<string, Answer | undefined>> = {
   'lieutenant/sweep': { lands: told, way: 'toward', within: 4 },
   // (AMENDED 2026-12-23 03:50, the Mechanics Lead's ruling: how far off he answers her draw follows her bow; it was 30, her reach that day)
   // the coder gives the ROLL's start, 0.75 s, and no landing: it is put AIM after that
-  'archer/shoot': { lands: () => PAST_HER_AIM + AIM, rollAt: PAST_HER_AIM, way: 'sideways', within: ARCHER.maxRange + CUE_REACH, flies: true },
+  'archer/shoot': { lands: () => PAST_HER_AIM + AIM, rollAt: PAST_HER_AIM, way: 'sideways', within: Math.max(ARCHER.maxRange, ARCHER.longBow.maxRange) + CUE_REACH, flies: true },
   'archer/slash': { lands: told, lead: 0.15, way: 'away', within: 2.5 },
   'berserker/slam': { lands: (m) => m.duration + BERSERKER.chop.flight, lead: 0.15, way: 'aside', within: BERSERKER.chop.maxRange + CUE_REACH },
   // (the second swing, comboIndex >= 1, is NO warning of its own: see `decide`)

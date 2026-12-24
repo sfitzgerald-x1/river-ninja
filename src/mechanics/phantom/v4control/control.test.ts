@@ -8,6 +8,7 @@ import { ACTIONS, FIXED_DT, type EnemySpawn, type InputState } from '../../../co
 import { emptyInput, scriptedInput } from '../../../core/input';
 import { yawOf, type Vec3 } from '../../../core/math';
 import { Sim } from '../../../core/sim';
+import { createArcher } from '../../archer';
 import { createBerserker } from '../../berserker';
 import { createCombatKit } from '../../combat';
 import { flatArena, type BenchEvent } from '../../combat/bench';
@@ -23,9 +24,9 @@ import { stretchPlayerV4, VERSION as V4 } from '../stretchPlayersV4.testkit';
 const env = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const RUN = (env.PATHS ?? '').includes('v4control') || env.ROWS === '1';
 
-type Cls = 'berserker' | 'wanderer';
+type Cls = 'archer' | 'berserker' | 'wanderer';
 type Who = 'decent' | 'ordinary';
-const FACTORY: Readonly<Record<Cls, EnemyFactory>> = { berserker: createBerserker, wanderer: createWanderer };
+const FACTORY: Readonly<Record<Cls, EnemyFactory>> = { archer: createArcher, berserker: createBerserker, wanderer: createWanderer };
 const FIGHTS = 20;
 const HEARTS = 5;
 const STEPS = Math.round(60 / FIXED_DT);
@@ -57,7 +58,8 @@ function play(make: typeof stretchPlayerV2, cls: Cls, who: Who, seed: number): P
   const kit = createCombatKit();
   kit.combat.grantAbility?.('berserk');
   const turn = seed * 2.399963; // (he comes from another side each time)
-  const at: Vec3 = { x: Math.sin(turn) * APART, y: 0, z: Math.cos(turn) * APART }, yaw = yawOf({ x: -at.x, y: 0, z: -at.z });
+  const apart = cls === 'archer' ? 24 : APART;
+  const at: Vec3 = { x: Math.sin(turn) * apart, y: 0, z: Math.cos(turn) * apart }, yaw = yawOf({ x: -at.x, y: 0, z: -at.z });
   const player = createPlayer({ spawn: at, yaw, combat: kit.combat, autoRespawn: false, maxHp: HEARTS });
   sim.add(player);
   // (an enemy's own pace follows from his id)
@@ -107,7 +109,7 @@ describe.runIf(RUN)('the frozen players: version 4 is version 3 where nothing ne
   beforeAll(() => { HEALTH_RULES.regenByWaiting = false; });
   afterAll(() => { HEALTH_RULES.regenByWaiting = rule; });
 
-  for (const cls of ['berserker', 'wanderer'] as const)
+  for (const cls of ['archer', 'berserker', 'wanderer'] as const)
     for (const who of ['decent', 'ordinary'] as const)
       it(`${who} against a ${cls === 'wanderer' ? 'ronin' : cls}: ${FIGHTS} fights, step for step`, () => {
         let diffs = 0, steps = 0, rages = 0;
@@ -125,7 +127,7 @@ describe.runIf(RUN)('the frozen players: version 4 is version 3 where nothing ne
           console.log(`[v4control] ${who} ${cls} seed ${seed}: FIRST DIFFERENT STEP ${i} (${(i * FIXED_DT).toFixed(2)} s)\n  v3: ${a.say[i] ?? 'over'}\n  v4: ${b.say[i] ?? 'over'}\n  v3 played again: ${again < 0 ? 'the same as v3' : `differs from itself at step ${again}`}`);
         }
         console.log(`[v4control] ${who} ${cls}: ${FIGHTS} fights compared, identical step for step ${FIGHTS - diffs} of ${FIGHTS} · ${steps} steps · Berserk ${rages} times · won ${ends.won}, died ${ends.died}, time up ${ends.time} · '${V3}' / '${V4}'`);
-        expect(rages, 'Berserk was used').toBeGreaterThan(0);
+        if (cls !== 'archer') expect(rages, 'Berserk was used').toBeGreaterThan(0);
         expect(diffs).toBe(0);
       }, 3_600_000);
 });
