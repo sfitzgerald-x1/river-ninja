@@ -224,11 +224,13 @@ export function placeGardenGroups(level: Level): Battle {
       company: [...C[g].keepers.slice(1), ...C[g].door, ...C[g].posted, ...(C[g].caster === undefined || g === 2 ? [] : [C[g].caster as number]), ...(C[g].ghost === undefined ? [] : [C[g].ghost as number])],
       ...(C[g].caster === undefined ? {} : { caster: C[g].caster as number }), ...(g === 4 ? { ends: 'all' as const } : {}),
       // (the mains by the Mechanics Lead's table, both ronins at once. Summer's, autumn's and winter's crowds follow; until then these are the companies the user named first)
-      // (THE SIEGE: when the knight is engaged on the top, or falls before that. Out of the wood and the bamboo, the two whites and the sorcerer by themselves; its fodder is restored once, as the first of the two mains falls)
-      ...(g === 2 ? { refill: { ids: M.refill.ids, for: M.refill.for, to: M.refill.ids.length, from: M.refill.from, batch: M.batch }, later: [
+      // (THE SIEGE: when the knight is engaged on the top, or falls before that. Out of the wood and the bamboo, only the sorcerer by himself; its fodder is restored once, as the first of the two mains falls)
+      // (casterHold: the top is 12 m across, so the sorcerer casts nothing at a player up there while the knight lives, the Mechanics Lead)
+      ...(g === 2 ? { casterHold: { caster: M.caster, whileAlive: M.mains[0], box: M.top }, refill: { ids: M.refill.ids, for: M.refill.for, to: M.refill.ids.length, from: M.refill.from, batch: M.batch }, later: [
+        // (the whites first: twelve reds would take all the room. From a hiding place he sees them come; they reach him by their own vanishing, the Mechanics Lead)
+        { ids: M.siege.whites, from: M.hides.map((h) => h.id), when: { kind: 'engagedOn' as const, id: M.mains[0], box: M.top } },
         { ids: M.siege.reds, from: M.hides.map((h) => h.id), when: { kind: 'engagedOn' as const, id: M.mains[0], box: M.top } },
         { ids: M.siege.bows, from: M.bowsFrom, when: { kind: 'engagedOn' as const, id: M.mains[0], box: M.top } },
-        { ids: M.siege.whites, when: { kind: 'engagedOn' as const, id: M.mains[0], box: M.top } },
         { ids: [M.caster], when: { kind: 'engagedOn' as const, id: M.mains[0], box: M.top } },
       ] } : {}),
       ...(g === 1 ? {} : { mains: g === 2 ? M.mains : g === 3 ? [3084] : [...C[4].keepers], maxAlive: 16 }),
