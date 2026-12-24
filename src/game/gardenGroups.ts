@@ -156,7 +156,8 @@ export interface GardenGroupsBattle extends GardenBattle {
 interface Lead { man: Actor; path: Vec3[]; leaps: boolean; len: number; wait: number; secs: number; t: number; hp: number }
 /** The entrance under way. `wait`: s until his door is open, `secs`: how long his own part takes, `t`: how much of it has run. `watches`: spring's opening, in which he only looks on.
  *  `amid`: he comes into a fight under way, and nobody else moves meanwhile. */
-interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true; /** Butcher's mid-fight hold: faces the chosen camera from landing to end of hold (never his back). */ faceYaw?: number; }
+interface EntranceCue { at: number; cue: 'leap' | 'land' | 'scrape' | 'draw' | 'slam'; seconds?: number; fired?: boolean }
+interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true; /** Butcher's mid-fight hold: faces the chosen camera from landing to end of hold (never his back). */ faceYaw?: number; /** Timed audio/VFX cues fired on the entrance's own clock (never on load/reset). */ cues?: EntranceCue[]; cueSkipped?: boolean; }
 /** A white on its way down a wall; `t`: for how many s. */
 interface Drop { man: Actor; from: Vec3; to: Vec3; t: number }
 /** A door that says somebody is about to come out of it. */
@@ -764,6 +765,14 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
           stepLeaving(dt); // (whoever still runs home from the season before)
         }
         stepDoors(dt);
+        if (shown.cues && !shown.cueSkipped && shown.keeper) {
+          const elapsed = progress * spec.duration;
+          for (const c of shown.cues) {
+            if (c.fired || elapsed < c.at - 1e-9) continue;
+            c.fired = true;
+            sim.events.emit('bossEntranceCue', { id: spec.id, cue: c.cue, pos: copy3(shown.keeper.pos), ...(c.seconds !== undefined ? { seconds: c.seconds } : {}) });
+          }
+        }
         if (shown.act === 1 && !shown.watches) {
           if (progress * spec.duration >= SHUTTER_CUE_S - 1e-9) shutterWanted = true;
           stepShutter(dt);
@@ -771,6 +780,11 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       },
       onSkip: () => {
         if (!shown || shown.watches) return; // (spring's opening: onEnd does it all)
+        if (shown.cues && !shown.cueSkipped) {
+          shown.cueSkipped = true;
+          const pos = shown.keeper ? copy3(shown.keeper.pos) : copy3(stage.entrances[shown.act][0].to);
+          sim.events.emit('bossEntranceCue', { id: entrance.current?.id ?? SHOTS[shown.act].id, cue: 'skipped', pos });
+        }
         shown.keeper?.skipEnter?.(context());
         if (!shown.amid) settleLeads();
         if (shown.act === 1) {
@@ -923,7 +937,12 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     if (!amid) for (const l of leads.values()) l.secs = Math.min(l.secs, Math.max(0.5, duration - l.wait - 0.1)); // (within the shot, if they can)
     if (act === 1 && amid) {
       const { camPos, lookAt, faceYaw } = pickClearButcherCam(to, from, id);
-      shown = { act, keeper, wait, secs, t: 0, amid, faceYaw };
+      const cues: EntranceCue[] = [
+        { at: 0, cue: 'leap', seconds: 1.08 },
+        { at: 1.08, cue: 'land' },
+        { at: 1.45, cue: 'scrape', seconds: 0.9 },
+      ];
+      shown = { act, keeper, wait, secs, t: 0, amid, faceYaw, cues };
       // Single-shot with until === duration -> hard cut straight back behind the player (no glide through cherry walk planks).
       const spec: BossEntranceSpec = { id: shot.id, keeperId: id, camPos, lookAt, duration, shots: [{ until: duration, camPos: [camPos], lookAt: [lookAt], fov: 46 }] };
       const jolt = shot.beat.jolt ? { ...shot.beat.jolt, at: (shot.beat.jolt.at * Math.max(SHOT_S, wait + secs)) / duration } : null;

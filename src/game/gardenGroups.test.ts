@@ -493,6 +493,38 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(Math.hypot(landed.x - p.player.pos.x, landed.z - p.player.pos.z), 'landed 3..4 m beside player').toBeGreaterThanOrEqual(2.9);
   }, T);
 
+  it('bossEntranceCue: silent on load/reset, fires leap/land/scrape once each on Butcher leap, and only skipped on skip', () => {
+    const p = page(), { garden } = p;
+    const cues: { id: string; cue: string; seconds?: number }[] = [];
+    p.sim.events.on('bossEntranceCue', (e) => cues.push({ id: e.id, cue: e.cue, ...(e.seconds !== undefined ? { seconds: e.seconds } : {}) }));
+    // Silent on load & Spring opening (where Butcher only watches)
+    expect(cues).toEqual([]);
+    p.callButcher();
+    // Run full Butcher leap to end -> leap, land, scrape fired exactly once each
+    p.until(() => !garden.entrance.active, 5, 'Butcher leap ends');
+    expect(cues).toEqual([
+      { id: LEAP, cue: 'leap', seconds: 1.08 },
+      { id: LEAP, cue: 'land' },
+      { id: LEAP, cue: 'scrape', seconds: 0.9 },
+    ]);
+    // Reset/rewind is completely silent
+    cues.length = 0;
+    p.go({ x: 31, y: p.foot.y, z: 830 });
+    p.battles.rewind();
+    p.step();
+    expect(cues).toEqual([]);
+    // Second time: skip right after leap starts -> emits 'skipped' once and nothing after
+    p.callButcher();
+    garden.stepEntrance(emptyInput(), FIXED_DT); // fires 'leap' at t = 0
+    garden.entrance.requestSkip();
+    p.step();
+    expect(garden.entrance.active).toBe(false);
+    expect(cues.map((c) => c.cue)).toEqual(['leap', 'skipped']);
+    // Stepping further emits nothing else
+    for (let n = 0; n < 30; n++) p.step();
+    expect(cues.map((c) => c.cue)).toEqual(['leap', 'skipped']);
+  }, T);
+
   it('niche shutter: stays open while the player is in the niche as the Butcher lands, and shuts once he steps out; on a load with spring won it is shut', () => {
     const p = page(), { garden, stage } = p, shutter = stage.doors[1].shutter!;
     const seated = (q: ReturnType<typeof page>): boolean => q.sim.physics.dynamicSolids().some((s) => s.tag === shutter.tag);
