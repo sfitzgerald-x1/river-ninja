@@ -1285,6 +1285,8 @@ export interface Battle {
     later?: { ids: number[]; from?: string[]; after?: number; when: { kind: 'engagedOn'; id: number; box: Box3; fallbackSec?: number } | { kind: 'allFallen'; ids: number[] } }[];
     /** Stair heads, bridges and feet of climbs (feet positions): blade fodder off its turn takes them and stands there in his view, at most 3 at once, one always left free. Absent = none. */
     holds?: Vec3[];
+    /** Holds `caster` (far-lane turn.hold): he begins nothing while `whileAlive` lives and the player's last grounded floor lies inside `box` (a jump on the top keeps the hold; hanging at the rim does not). Absent = none. */
+    casterHold?: { caster: number; whileAlive: number; box: Box3 };
   }[];
   /** (acts) Hiding places fodder emerge from, 3 s after a sign shown there (Garrison gardenWaves.ts). Absent = none. */
   hides?: { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'door' }[];
