@@ -351,7 +351,53 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     expect(st.safetyCastWarps, '8 s cast-only net fired').toBeGreaterThanOrEqual(1);
   });
 
-  it('8. standing still on the gallery gets a ring, never two running, and <= 8 s between casts (Lead 6e16ca67 / 587dbc5c)', () => {
+  it('8a. original (114, 514) yaw=0 standing-still case (Lead e9deb627): no freeze (4 charges, sw=0, scw=0), prints both chargeToCharge & castEndToNextCharge', () => {
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sim = new Sim(level);
+    const player = createPlayer({ spawn: { x: 114, y: GALLERY_Y, z: 514 }, yaw: 0, maxHp: 5000 });
+    Object.assign(player.pos, { x: 114, y: GALLERY_Y, z: 514 });
+    sim.add(player);
+    const sorc = new SorcererActor(sp2157, DEPS);
+    sim.add(sorc);
+    const inp0 = chaseInput(sim, player.pos, 0);
+    sim.step(inp0, FIXED_DT);
+    Object.assign(sorc.pos, { x: 114, y: GALLERY_Y + SORCERER.height, z: 522 });
+    sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'group');
+    (sorc as unknown as { restLeft: number }).restLeft = 1.2;
+    const chargeTimes: number[] = [];
+    let wasCharging = false;
+    let maxChargeToCharge = 0;
+    let maxCastEndToCharge = 0;
+    let lastCharge = 0;
+    let lastCastEnd = 0;
+    for (let k = 0; k < Math.round(35 / FIXED_DT); k++) {
+      Object.assign(player.pos, { x: 114, y: GALLERY_Y, z: 514 });
+      sim.step(chaseInput(sim, player.pos, 0), FIXED_DT);
+      const ch = sorc.debug().act === 'charge';
+      if (ch && !wasCharging) {
+        if (chargeTimes.length > 0) {
+          maxChargeToCharge = Math.max(maxChargeToCharge, sim.time - lastCharge);
+          maxCastEndToCharge = Math.max(maxCastEndToCharge, sim.time - lastCastEnd);
+        }
+        lastCharge = sim.time;
+        chargeTimes.push(Number(sim.time.toFixed(2)));
+      }
+      if (sorc.debug().act !== 'none') lastCastEnd = sim.time;
+      wasCharging = ch;
+    }
+    const st = sorc.stats as unknown as { ringsRunning: number; casts: { fan: number; ring: number }; storms: number; safetyWarps: number; safetyCastWarps: number };
+    console.log(`[watchGallery] 8a. original (114, 514) yaw=0 (35 s): fan=${st.casts.fan}, ring=${st.casts.ring}, storms=${st.storms}, ringsRunning=${st.ringsRunning}, chargeToCharge=${maxChargeToCharge.toFixed(2)} s, castEndToNextCharge=${maxCastEndToCharge.toFixed(2)} s, sw=${st.safetyWarps}, scw=${st.safetyCastWarps}, charges=[${chargeTimes.join(',')}]`);
+    expect(chargeTimes.length, 'every charge completes as a cast (>= 3 in 35 s, Lead 2531c5a6)').toBeGreaterThanOrEqual(3);
+    expect(st.casts.ring, 'gets at least one ring').toBeGreaterThanOrEqual(1);
+    expect(st.ringsRunning, 'never two rings running').toBeLessThanOrEqual(1);
+    expect(st.safetyWarps).toBe(0);
+    expect(st.safetyCastWarps).toBe(0);
+    expect(sorc.stats.calledOff, 'no charge called off while looking away').toBe(0);
+    expect(st.casts.fan + st.casts.ring, 'at least 3 completed casts in 35 s (Lead 2531c5a6)').toBeGreaterThanOrEqual(3);
+    expect(maxChargeToCharge, 'chargeToCharge <= 11.0 s when player looks away (Lead 2531c5a6)').toBeLessThanOrEqual(11.0);
+  });
+
+  it('8b. open north gallery (113, 521) standing still looking at sorcerer (35 s): fan + ring mix, chargeToCharge <= 8.0 s', () => {
     const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
     const sim = new Sim(level);
     const player = createPlayer({ spawn: { x: 113, y: GALLERY_Y, z: 521 }, yaw: Math.PI / 2, maxHp: 5000 });
@@ -366,7 +412,9 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     (sorc as unknown as { restLeft: number }).restLeft = 1.2;
     const chargeTimes: number[] = [];
     let wasCharging = false;
-    let maxGap = 0;
+    let maxChargeToCharge = 0;
+    let maxCastEndToCharge = 0;
+    let lastCharge = 0;
     let lastCastEnd = 0;
     for (let k = 0; k < Math.round(35 / FIXED_DT); k++) {
       Object.assign(player.pos, { x: 113, y: GALLERY_Y, z: 521 });
@@ -374,17 +422,21 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       sim.step(chaseInput(sim, player.pos, yaw), FIXED_DT);
       const ch = sorc.debug().act === 'charge';
       if (ch && !wasCharging) {
-        if (chargeTimes.length > 0) maxGap = Math.max(maxGap, sim.time - lastCastEnd);
+        if (chargeTimes.length > 0) {
+          maxChargeToCharge = Math.max(maxChargeToCharge, sim.time - lastCharge);
+          maxCastEndToCharge = Math.max(maxCastEndToCharge, sim.time - lastCastEnd);
+        }
+        lastCharge = sim.time;
         chargeTimes.push(Number(sim.time.toFixed(2)));
       }
       if (sorc.debug().act !== 'none') lastCastEnd = sim.time;
       wasCharging = ch;
     }
     const st = sorc.stats as unknown as { ringsRunning: number; casts: { fan: number; ring: number }; storms: number; safetyWarps: number; safetyCastWarps: number };
-    console.log(`[watchGallery] 8. standing still on gallery (35 s): fan=${st.casts.fan}, ring=${st.casts.ring}, storms=${st.storms}, ringsRunning=${st.ringsRunning}, maxCastGap=${maxGap.toFixed(2)} s, sw=${st.safetyWarps}, scw=${st.safetyCastWarps}, charges=[${chargeTimes.join(',')}]`);
+    console.log(`[watchGallery] 8b. open gallery (113, 521) tracking (35 s): fan=${st.casts.fan}, ring=${st.casts.ring}, storms=${st.storms}, ringsRunning=${st.ringsRunning}, chargeToCharge=${maxChargeToCharge.toFixed(2)} s, castEndToNextCharge=${maxCastEndToCharge.toFixed(2)} s, sw=${st.safetyWarps}, scw=${st.safetyCastWarps}, charges=[${chargeTimes.join(',')}]`);
     expect(st.casts.ring, 'standing player on gallery gets at least one ring').toBeGreaterThanOrEqual(1);
     expect(st.ringsRunning, 'never two rings running').toBeLessThanOrEqual(1);
     expect(st.casts.ring * 3, 'rings at most a third of casts').toBeLessThanOrEqual(st.casts.fan + st.casts.ring + 1);
-    expect(maxGap, 'no more than 8 s between cast end and next charge begun over 35 s').toBeLessThanOrEqual(8.0);
+    expect(maxChargeToCharge, 'chargeToCharge <= 8.0 s').toBeLessThanOrEqual(8.0);
   });
 });
