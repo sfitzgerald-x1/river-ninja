@@ -5,7 +5,7 @@ import { boxCenter, distXZ, forwardFromYaw, yawOf, type Box3, type Vec3 } from '
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { isArcher } from '../archer';
 import { isPhantom } from '../phantom';
-import { battleOf, companiesOf, edgeBetween, onGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setStandsBy, struckStandingBy, type BattleCompany } from '../shared/battle';
+import { battleOf, companiesOf, edgeBetween, groundParts, onActiveGround, onGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, struckStandingBy, type BattleCompany } from '../shared/battle';
 import type { HitResultEx } from '../shared/damage';
 import { isBossActor } from '../shared/enemy';
 import { arriveOnCap } from '../shared/kinematics';
@@ -355,6 +355,8 @@ interface Run {
   companies: Company[] | null;
   /** the company on whose ground he stands, or stood last: the only one that begins anything */
   active: Company | null;
+  /** Battle.groundWhileAlive: which of them are no ground any more, all their `ids` down in this attempt */
+  partsOff: Set<number>;
   /** members whose company waits (setCompanyWaits) */
   idle: Set<number>;
   /** (keeps) `on`: it has come to rest since it was last fought, and its wisps stay as they are; `fallen`: how many were down then */
@@ -424,7 +426,11 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
+<<<<<<< HEAD
       return [{ spec, garden, held: null, keeps, companies, active: null, idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, away: new Set<number>(), everGone: 0 }];
+=======
+      return [{ spec, garden, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, away: new Set<number>(), everGone: 0 }];
+>>>>>>> origin/main
     });
   }
 
@@ -556,12 +562,17 @@ export class Battles {
         if (off?.length) (out.breakOff ??= []).push({ groupId: spec.groupId, ids: off });
         continue;
       }
-      const p = ctx.player;
+      const p = ctx.player, inside = !!p && onActiveGround(ctx.physics, spec, p.pos.x, p.pos.z);
+      this.closeParts(ctx.physics, run); // (after that look: the step in which the last of them falls still counts as inside)
       // (with companies, the 10 s outside count only on ground of NO company: standing on a fallen company's ground is inside the battle; the Lead c274c8a6)
+<<<<<<< HEAD
       if (!spec.ground || !p || !p.alive() || onGround(spec.ground, p.pos.x, p.pos.z)) {
         run.visit = 0;
         continue;
       }
+=======
+      if (!spec.ground || !p || !p.alive() || inside) continue;
+>>>>>>> origin/main
       report.outside += ctx.dt;
       run.visit += ctx.dt;
       const leftNow = Math.max(0, BATTLE.outside - report.outside);
@@ -668,10 +679,19 @@ export class Battles {
       }
     }
   }
+  /** GROUND ONLY WHILE ONE OF THEM LIVES (Battle.groundWhileAlive): once all `ids` of a part have fallen it is outside, from the next step until the attempt starts over.
+   *  Whoever else is up there, the Sorceress on her perch, does not keep it. */
+  private closeParts(world: PhysicsWorld, run: Run): void {
+    groundParts(run.spec)?.forEach((part, i) => {
+      if (run.partsOff.has(i) || !part.ids.every((id) => run.fallen.has(id))) return;
+      run.partsOff.add(i);
+      setGroundPartOff(world, run.spec.groupId, i, true);
+    });
+  }
   /** Is this place on its ground? With companies: on that of one that has not fallen (a fallen one's is ordinary ground); in a battle with wisps, which
    *  roam all of it to the end, on that of any. */
   private on(run: Run, p: Vec3): boolean {
-    return run.companies && !run.coven ? run.companies.some((c) => !c.down && onGround(c.ground, p.x, p.z)) : !!run.spec.ground && onGround(run.spec.ground, p.x, p.z);
+    return run.companies && !run.coven ? run.companies.some((c) => !c.down && onGround(c.ground, p.x, p.z)) : onActiveGround(this.physics!, run.spec, p.x, p.z);
   }
   /** Does it begin by itself, without a blow: does one of them know of him? One at rest (`keeps`) goes on only when he is back on its ground: whoever still
    *  looks for him as it comes to rest begins nothing. And with nobody left but its wisps his coming is enough. */
@@ -834,6 +854,8 @@ export class Battles {
         c.down = false;
         if (this.physics) setCompanyFallen(this.physics, groupId, i, false);
       });
+      for (const i of r.partsOff) if (this.physics) setGroundPartOff(this.physics, groupId, i, false);
+      r.partsOff.clear();
       r.gone = 0;
       r.visit = 0;
       if (this.awayNow?.groupId === groupId) this.awayNow = null;
