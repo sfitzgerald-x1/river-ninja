@@ -88,7 +88,8 @@ describe('the woods round the watch (seed 1)', () => {
     expect(maples('east').length).toBeGreaterThanOrEqual(150);
     expect(maples('west').length).toBeGreaterThanOrEqual(18);
     const pines = trees.filter((d) => d.kind === 'pine');
-    expect(pines.length).toBeGreaterThanOrEqual(12);
+    // (9 pines with WATCH_CRAGS_ON off & waterfall kept free; 12 with crags on)
+    expect(pines.length).toBeGreaterThanOrEqual(8);
     expect(pines.filter((d) => d.pos.z < 505 || d.pos.z > 528)).toEqual([]);
     // from one trunk to the next (any trunk, old ones too)
     const every = on.solids.filter((s) => s.tag === 'trunk').map(middle);
