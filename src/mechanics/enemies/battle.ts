@@ -19,6 +19,8 @@ import { squadFor } from './squad';
 export { cutOffFor };
 
 export const BATTLE = {
+  /** s a far warning can hold the blades off a hanging or climbing player after it closes. */
+  farGraceSec: 3,
   /** s outside its ground, added up over one attempt (stepping back in gives none of it back), after which it is as it was. */
   outside: 10,
   /** s between periodic group-notices to living members while a battle is fought and the player is on its ground (Lead 3ebb64ba). */
@@ -1217,6 +1219,8 @@ interface Run {
   standing: Set<number>;
   /** its blades were told to hold while his hands are busy (turn.ts setBladesHold) */
   bladesHeld: boolean;
+  /** First eligible bow or caster, then only the last step of an open far warning. */
+  farPressureAt?: number;
   /** s one from outside has kept it from waking (BATTLE.visitor) */
   visited: number;
   /** who has really FALLEN in this attempt: SEEN DEAD here, hp 0, by whatever it was: the player's hand or throw, his fire, a kill zone, a
@@ -1394,13 +1398,15 @@ export class Battles {
         this.begin(ctx, run, left);
       }
       if (spec.lanes && (left.length || coven)) {
-        // Hold blades while his hands are busy ONLY in two-lane battles when at least one far-lane member is alive, awake, and not standing by (Lead d8f0949d).
-        const farCanPress = spec.lanes.far.some((id) => {
+        // Give the far lane one chance to draw. Changing pose cannot buy another: only a warning buys time.
+        const turn = squadFor(ctx.physics, spec.groupId).turn;
+        const eligible = spec.lanes.far.some((id) => {
           const m = left.find((a) => a.id === id);
           return !!m && !standsBy(ctx.physics, m) && m.awareness?.() !== 'unaware';
         });
-        run.bladesHeld = farCanPress && handsBusy(ctx.player);
-        squadFor(ctx.physics, spec.groupId).turn?.setBladesHold(run.bladesHeld);
+        if (eligible && (run.farPressureAt === undefined || turn?.dueAt('far') != null)) run.farPressureAt = ctx.time;
+        run.bladesHeld = eligible && handsBusy(ctx.player) && ctx.time - (run.farPressureAt ?? -Infinity) <= BATTLE.farGraceSec + 1e-9;
+        turn?.setBladesHold(run.bladesHeld);
       }
       if (run.companies) this.stations(ctx, run, run.companies, left);
       for (const e of escorts) e.dead = run.fallen.has(e.id);
@@ -1833,6 +1839,7 @@ export class Battles {
     run.standing.clear();
     if (run.bladesHeld) squadFor(world, run.spec.groupId).turn?.setBladesHold(false);
     run.bladesHeld = false;
+    run.farPressureAt = undefined;
     if (run.fodderIds.size > 0) squadFor(world, run.spec.groupId).turn?.setFodderView(NOBODY, NOBODY, this.now);
     run.active = null;
     run.garden?.dismiss(world, this.now);
