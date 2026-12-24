@@ -543,7 +543,7 @@ function closedYard(S: Site): void {
 // ---------------------------------------------------------------------------------------------- the descents
 /** One place where a wave comes down: where he stands up on the wall's top, where he lands on the floor before it (both the middle of his feet), and the
  *  way he faces into the garden. */
-export interface GardenDescent { name: string; /** whose way down it is: summer 2, autumn 3, winter 4 */ group: 2 | 3 | 4; top: Vec3; foot: Vec3; into: Vec3; yaw: number }
+export interface GardenDescent { name: string; /** whose way down it is: spring 1, summer 2, autumn 3, winter 4 */ group: 1 | 2 | 3 | 4; top: Vec3; foot: Vec3; into: Vec3; yaw: number }
 /** THE DESCENTS OF THIS LEVEL (`GARDEN_PLAN.descents`), their heights read from what is built: on the finished level the lifted ones. For the waves' builder.
  *  THE WALLS' TOPS SHED (`slideTop`): nobody can be set down there as on a floor, whoever stands up there has to be held by the wave itself. */
 export function gardenDescents(level: Level): GardenDescent[] {

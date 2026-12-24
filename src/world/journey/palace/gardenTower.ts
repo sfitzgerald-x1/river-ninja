@@ -33,7 +33,7 @@ export function gardenTower({ b }: Site): void {
     b.solid(box3(r3(cx - cr), r3(from), r3(cz - cr), r3(cx + cr), to, r3(cz + cr)), material, tag, { shape: 'cylinder' });
   // (each platform stands on the one below)
   T.platforms.forEach((p, i) => column(p.at, p.r, i ? T.platforms[i - 1].top : b.low(x - r, z - r, x + r, z + r) - K.sink, p.top, 'stone', K.platform));
-  column(T.trunk.at, T.trunk.r, T.platforms[0].top, T.trunk.top, 'wood', K.tree);
+  column(T.trunk.at, T.trunk.r, T.platforms[0].top, T.trunk.top, 'wood', K.tree).slideTop = true;
   for (const { rect: q, top: y } of T.footholds) b.solid(box3(q.x0, r3(y - T.hold), q.z0, q.x1, y, q.z1), 'stone', E.tag);
   for (const [u, v] of battlementStones()) b.solid(box3(r3(u - h), top, r3(v - h), r3(u + h), r3(top + T.battlement.high), r3(v + h)), 'stone', K.battlement, { slideTop: true });
 }

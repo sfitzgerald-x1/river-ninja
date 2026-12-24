@@ -2,7 +2,6 @@
 // and nothing else: it builds nothing itself.
 //
 // THE CAMERA stands 6.5 m behind him: no rail is higher than 0.7 m.
-import type { Site } from './templeCourt';
 
 export const SCENE_PARTS = {
   path: { deck: 'cherry-walk', rail: 'cherry-walk-rail', pier: 'cherry-walk-pier' },
@@ -16,6 +15,3 @@ export const SCENE_PARTS = {
    *  walks through upright (the blue knight is 2.05 m tall) */
   edge: { tag: 'garden-ledge', deep: 0.8, wide: 1.2, thick: 0.3, up: 2.7, most: 3 },
 } as const;
-
-/** Builds nothing since the two blocks beside the pagoda's balcony are gone (24 Dec: no way up there from outside). It stays until `render/world/summerRuin.test.ts` no longer calls it. */
-export function gardenScenes(_: Site): void {}

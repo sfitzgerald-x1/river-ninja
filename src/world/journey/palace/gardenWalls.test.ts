@@ -117,10 +117,10 @@ describe("the temple's garden is closed, and its descents (seed 1)", () => {
     expect(out[out.length - 1].z).toBeGreaterThan(P.z1 + 1);
   }, T);
 
-  it('the descents as the waves will read them: the plan’s, on the walls’ tops and on the floor, some for every season but spring', () => {
+  it('the descents as the waves will read them: the plan’s, on the walls’ tops and on the floor, some for every season', () => {
     expect(descents.map((d) => d.name)).toEqual(GARDEN_PLAN.descents.map((d) => d.name));
-    // (the user: whoever comes, comes through his season's gate. Spring's all do, the other three have places on the walls beside it)
-    expect([...new Set(descents.map((d) => d.group))].sort()).toEqual(GARDEN_PLAN.doors.places.map((q) => q.group));
+    // (spring's since 24 Dec, for the red ninjas who come with the Butcher and at half his health: the Mechanics Lead)
+    expect([...new Set(descents.map((d) => d.group))].sort()).toEqual([1, 2, 3, 4]);
     GARDEN_PLAN.descents.forEach(({ at: [x, z], into }, i) => {
       const d = descents[i], what = `descent ${d.name}`, wall = wallAt(into, x);
       expect([d.into.x, d.into.y, d.into.z], what).toEqual([into === '+x' ? 1 : 0, 0, into === '+z' ? 1 : into === '-z' ? -1 : 0]);
