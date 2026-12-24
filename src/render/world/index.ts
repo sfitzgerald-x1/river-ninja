@@ -834,7 +834,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // Use the forest’s own cutouts for the 16 garden cultivars; no second fetch.
     const plant=(forest:Promise<Awaited<ReturnType<typeof readForest>>|undefined>)=>{
       if(garden && formMaterial) this.ready=Promise.all([this.ready,import('./gardenPlants'),forest]).then(([,art,kit])=>{
-        if(this.grove===grove) this.gardenTrees=art.plantCourt(level,terrain,formMaterial,this.sight,grove.fade,this.root,this.rubble,seasons,kit);
+        if(this.grove===grove) this.gardenTrees=art.plantCourt(level,terrain,formMaterial,this.sight,grove.fade,this.root,this.rubble,seasons,kit,grove.bodyCover);
       });
     };
     const sealed = this.sealed = new SealedRooms(level, this.gates);

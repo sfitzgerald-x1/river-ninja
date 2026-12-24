@@ -5,11 +5,11 @@ import { GARDEN_BIG as plan } from '../../world/journey/palace/gardenBig';
 import { bigTrunkRadius, type BigTree } from '../../world/journey/palace/gardenLayouts';
 import type { readForest } from './nature';
 import { gardenBole, ginkgo, pondCherry, seatCrown, snowyFork } from './gardenSpecimens';
-import { branchBrush, sprig } from './sprig';
+import { sprig } from './sprig';
 import { sakura, sakuraFork } from './sakura';
 import { plantGeometry } from './trees';
 import { lowSpray } from './gardenTreeLod';
-import { hangingCherry } from './cherryBoughs';
+import { boughBrush, hangingCherry } from './cherryBoughs';
 import { cherryTrunk } from './cherryTrunk';
 
 export type GardenForest=Awaited<ReturnType<typeof readForest>>;
@@ -28,7 +28,7 @@ export function gardenYaw(t:BigTree) {
   return t.yaw;
 }
 // Carry the great cherry's intact crown above the platform on a longer bole.
-const extraBole=plan.tiers.high-plan.floor+1.3-root;
+export const extraBole=plan.tiers.high-plan.floor+1.3-root;
 function wallTree(t:BigTree) {
   const {x0,x1,z0,z1}=plan.bounds;
   return Math.min(t.x-x0,x1-t.x,t.z-z0,z1-t.z)<=8;
@@ -111,7 +111,7 @@ function crown(t:BigTree,kit:GardenForest,variant:number):{branch:T.BufferGeomet
 // The two inside cherries carry long leaders. Rise inside the rail first,
 // then fork outward into distinct bunches with daylight between them. Same
 // brush, atlas, lens test and draw as their lower, untouched blossom.
-function highBoughs(t:BigTree) {
+function highBoughs(t:BigTree,sprays:T.Vector4[]) {
   if(t.season!=='spring'||t.kind!=='cherry') return;
   // Only the gap between the high walk and the north arm. One leader
   // per side even where several platforms line up along the same x.
@@ -119,7 +119,7 @@ function highBoughs(t:BigTree) {
   const high=decks.find(d=>d.on==='high'&&d.rect.z1<t.z);
   const mid=decks.find(d=>d.on==='mid'&&d.rect.z0>t.z);
   if(!high||!mid) return;
-  const {stroke,tuft,rng,finish}=branchBrush(t.seed,true);
+  const {stroke,tuft,rng,finish}=boughBrush(t.seed,sprays);
   for(const {rect:b,on} of [high,mid]) {
     const top=plan.tiers[on];
     const z=(b.z0+b.z1)/2-t.z,edge=z>0?b.z0-t.z:b.z1-t.z;
@@ -191,7 +191,8 @@ export function nearCrown(t:BigTree,kit:GardenForest,variant:number) {
     g.rotateY(yaw).translate(0,fork,0);
     clearSkirt(t,g);
   }
-  for(const high of [highBoughs(t),hangingCherry(t,fork)]) if(high&&leaf) {
+  const sprays:T.Vector4[]=[];
+  for(const high of [highBoughs(t,sprays),hangingCherry(t,fork,sprays)]) if(high&&leaf) {
     branch=mergeGeometries([branch,high.branch])!;
     leaf=mergeGeometries([leaf,high.leaf])!;
   }
@@ -207,5 +208,5 @@ export function nearCrown(t:BigTree,kit:GardenForest,variant:number) {
     const uv=new Float32Array(g.attributes.position.count*2).fill(.04);
     g.setAttribute('uv',new T.BufferAttribute(uv,2));
   }
-  return {wood:mergeGeometries([bole,branch])!,leaf};
+  return {wood:mergeGeometries([bole,branch])!,leaf,sprays};
 }
