@@ -283,7 +283,12 @@ test('dead Heavy drops all four handlers before retire, including both boss hand
   const w=rig('master',far,false); w.step();
   const before=counts(w); const h=w.group[1];
   w.sim.add(h); w.step();
-  expect(w.damage(h,10000,'drop').killed).toBe(true);
+  // (LeashStretch: a blow from beyond his stretched leash costs him nothing: the player stands 2 m before him for this one, then is far away again)
+  const away={...w.player.pos};
+  Object.assign(w.player.pos,at(h.pos.x,h.pos.y,h.pos.z-2));
+  const lethal=w.damage(h,10000,'drop');
+  Object.assign(w.player.pos,away);
+  expect(lethal.killed).toBe(true);
   expect(h.alive()).toBe(false);
   expect(counts(w)).toEqual(before);
   const n=w.log.length;
