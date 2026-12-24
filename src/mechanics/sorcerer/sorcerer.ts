@@ -1220,6 +1220,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   }
   /** Outermost safety net (Captain 0b119d4b): no state (astray, waiting, act, ring aftermath) can stop or reset it. */
   private stepSafetyNet(ctx: SimContext): void {
+    if (this.deckY === null) return;
     const p = ctx.player;
     const casts = this.stats.casts.fan + this.stats.casts.ring;
     const onFloor = this.deckY === null || (!!p && p.pos.y >= this.deckY - 3.0);
