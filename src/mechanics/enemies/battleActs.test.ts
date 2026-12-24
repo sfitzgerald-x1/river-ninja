@@ -1332,9 +1332,11 @@ describe('the garden by quarters: who comes at him', () => {
     const bows = AUTUMN_BOWS.map((id, i) => man(id, 24, 12 + i * 2));
     let spawnedBows = false;
     const stepAt = (x: number, y: number, z: number, secs: number) => {
-      Object.assign(w.player.pos, { x, y, z });
       for (let i = 0; i < Math.round(secs * 60); i++) {
+        Object.assign(w.player.pos, { x, y, z });
+        w.player.vel.y = 0;
         w.step(emptyInput());
+        Object.assign(w.player.pos, { x, y, z });
         const actors = [w.player, k2.actor, k3.actor, ...(spawnedBows ? bows.map((m) => m.actor) : [])];
         const res = b.step({ ...w.ctx(), actors });
         if (res.arrivals?.some((a) => a.ids.includes(AUTUMN_BOWS[0]))) spawnedBows = true;
