@@ -1,0 +1,120 @@
+// The four groups on the real level: each place is a place to stand on, each way is free, and everybody fights on his own group's ground.
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { Level, Solid } from '../../../core/contract';
+import type { Box3, Vec3 } from '../../../core/math';
+import { PhysicsWorld } from '../../../core/physics';
+import { buildJourney } from '../../ascent/journey';
+import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
+import { COURT_GATE, COURT_POSTS } from './courtKeepers';
+import { doorTag } from './gardenDoors';
+import { classOfGroups, GARDEN_COMPANY as C, GARDEN_GROUP, GARDEN_GROUPS_ON, groupStage, placeGardenGroups, type GardenCome, type GardenGroups, type GroupsBattle } from './gardenGroups';
+import { HALL_FIRST_ON } from './hallIsFirst';
+import { TEMPLE_COURT_ON } from './templeCourt';
+
+const T = 600_000, GROUPS = [1, 2, 3, 4] as const;
+let L: Level, S: GardenGroups, B: GroupsBattle, ph: PhysicsWorld, before: number[];
+beforeAll(() => {
+  const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
+  [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = [true, true, true];
+  try { L = buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = shipped; }
+  before = L.spawns.enemies.map((e) => e.id);
+  B = placeGardenGroups(L);
+  S = groupStage(L)!;
+  ph = new PhysicsWorld(L);
+}, T);
+
+const on = (g: readonly Box3[], p: Vec3) => g.some((q) => p.x >= q.min.x && p.x <= q.max.x && p.z >= q.min.z && p.z <= q.max.z);
+const leaves = new Set(GROUPS.map(doorTag));
+/** what a body of this half width and height would stand in, a step's height over its feet */
+const inside = (p: Vec3, r: number, h: number, but: (s: Solid) => boolean = () => false) =>
+  L.solids.filter((s) => !but(s) && s.box.max.y > p.y + 0.45 && s.box.min.y < p.y + h && p.x + r > s.box.min.x && p.x - r < s.box.max.x && p.z + r > s.box.min.z && p.z - r < s.box.max.z).map((s) => `${s.tag} ${s.id}`);
+const size = (c: GardenCome): [number, number] => (c.class === 'heavy' ? [0.5, 2.05] : c.class === 'berserker' ? [0.45, 1.9] : [0.35, 1.75]);
+const name = (g: number, c: GardenCome) => `group ${g}, ${c.id} (${c.class})`;
+const all = (g: 1 | 2 | 3 | 4) => [...S.entrances[g], ...S.arrivals[g]];
+
+describe('the four groups of the garden', () => {
+  it('are switched off, and only their keepers are there from the start', () => {
+    expect(GARDEN_GROUPS_ON.on).toBe(false);
+    const mine = L.spawns.enemies.filter((e) => e.groupId === GARDEN_GROUP);
+    expect(mine.map((e) => [e.id, e.class])).toEqual([[3081, 'berserker'], [3110, 'heavy'], [3084, 'sorceress'], [3080, 'wanderer']]);
+    const posted = COURT_POSTS.map((p) => p.id), others = before.filter((id) => !posted.includes(id));
+    expect(L.spawns.enemies.filter((e) => e.groupId !== GARDEN_GROUP).map((e) => e.id)).toEqual(others);
+    expect(L.barredGates!.find((g) => g.id === COURT_GATE.id)!.only).toEqual([3081, 3110, 3084, 3080]);
+  });
+
+  it('are the people the user named, each once', () => {
+    const count = (g: 1 | 2 | 3 | 4) => {
+      const a = B.acts![g - 1], ids = [a.keeper!, ...a.company!, ...B.waves![g - 1].ids], by: Record<string, number> = {};
+      for (const id of ids) by[classOfGroups(id)!] = (by[classOfGroups(id)!] ?? 0) + 1;
+      return by;
+    };
+    expect(count(1)).toEqual({ berserker: 1, bandit: 4, lieutenant: 1, archer: 2 });
+    expect(count(2)).toEqual({ heavy: 1, blade: 4, archer: 3, sorcerer: 1 });
+    expect(count(3)).toEqual({ sorceress: 1, phantom: 2, blade: 2, archer: 4 });
+    expect(count(4)).toEqual({ wanderer: 2, phantom: 4, wisp: 1 });
+    const ids = B.acts!.flatMap((a, i) => [a.keeper!, ...a.company!, ...B.waves![i].ids]);
+    expect(new Set(ids).size).toBe(ids.length);
+    // whoever is in an act's company and neither casts nor rises has a way in
+    for (const g of GROUPS) expect(all(g).map((c) => c.id).sort()).toEqual([...C[g].keepers, ...C[g].door, ...C[g].posted].sort());
+  });
+
+  it('stand on firm ground at both ends of their ways, in nothing, and on their own group’s ground', () => {
+    const wrong: string[] = [];
+    for (const g of GROUPS) for (const c of all(g)) {
+      const [r, h] = size(c);
+      for (const [what, p] of [['from', c.from], ['to', c.to], ...(c.by ?? []).map((q): [string, Vec3] => ['by', q])] as [string, Vec3][]) {
+        const y = ph.groundHeight(p.x, p.z, p.y + 0.6).y;
+        if (Math.abs(y - p.y) > 0.12 && !(c.class === 'sorceress')) wrong.push(`${name(g, c)} ${what}: his feet at ${p.y.toFixed(2)}, the ground at ${y.toFixed(2)}`);
+        const hit = inside(p, r, h, (s) => leaves.has(s.tag ?? '') && what !== 'to');
+        if (hit.length) wrong.push(`${name(g, c)} ${what}: in ${hit.join(', ')}`);
+      }
+      if (!on(S.grounds[g], c.to) && !(g === 3 && c.class === 'archer')) wrong.push(`${name(g, c)}: his place is not on his ground`);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('walk their ways without a wall in them', () => {
+    const wrong: string[] = [];
+    let ways = 0;
+    for (const g of GROUPS) for (const c of all(g)) {
+      if (c.leap || c.id === 3081 || c.id === 3084) continue; // (they leap or float)
+      ways++;
+      const [r, h] = size(c), pts = [c.from, ...(c.by ?? []), c.to];
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const a = pts[i], b = pts[i + 1], n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.2);
+        for (let k = 0; k <= n; k++) {
+          const p = { x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n, z: a.z + ((b.z - a.z) * k) / n }, hit = inside(p, r - 0.05, h, (s) => leaves.has(s.tag ?? ''));
+          if (hit.length) { wrong.push(`${name(g, c)} at (${p.x.toFixed(1)}, ${p.z.toFixed(1)}): ${hit.join(', ')}`); break; }
+        }
+      }
+    }
+    expect(ways).toBeGreaterThan(18);
+    expect(wrong).toEqual([]);
+  });
+
+  it('the doors are shut, each by two leaves, and the keepers stand behind them on their own ground', () => {
+    for (const g of GROUPS) {
+      expect(S.doors[g].leaves.length, `door ${g}`).toBe(2);
+      expect(on(S.grounds[g], S.doors[g].inside), `inside ${g}`).toBe(true);
+    }
+    for (const g of [1, 2, 4] as const) {
+      const k = L.spawns.enemies.find((e) => e.id === C[g].keepers[0])!;
+      expect(on(S.grounds[g], k.pos)).toBe(true);
+      expect(inside(k.pos, 0.5, 2.05), `keeper ${g}`).toEqual([]);
+    }
+  });
+
+  it('the sorcerer’s places, the wisps’ and the wraith’s are free, on their ground and far enough apart', () => {
+    for (const p of S.warps) { expect(inside(p, 0.4, 1.9)).toEqual([]); expect(on(S.grounds[2], p)).toBe(true); expect(Math.abs(ph.groundHeight(p.x, p.z, p.y + 0.6).y - p.y)).toBeLessThan(0.12); }
+    const apart = (v: readonly Vec3[]) => Math.min(...v.flatMap((a, i) => v.slice(0, i).map((b) => Math.hypot(a.x - b.x, a.z - b.z))));
+    expect(apart(S.wisps)).toBeGreaterThanOrEqual(5);
+    expect(apart(S.graves)).toBeGreaterThanOrEqual(8);
+    for (const p of S.graves) { expect(inside(p, 0.4, 1.75), `${p.x},${p.z}`).toEqual([]); expect(on(S.grounds[4], p), `${p.x},${p.z}`).toBe(true); }
+    for (const p of S.wisps) expect(inside(p, 0.4, 1.75), `${p.x},${p.z}`).toEqual([]);
+  });
+
+  it('two ways down the walls in summer, autumn and winter, none in spring', () => {
+    expect(GROUPS.map((g) => S.descents[g].length)).toEqual([0, 2, 2, 2]);
+    for (const g of GROUPS) for (const d of S.descents[g]) { expect(on(S.grounds[g], d.foot), d.name).toBe(true); expect(inside(d.foot, 0.35, 1.75), d.name).toEqual([]); }
+  });
+});
