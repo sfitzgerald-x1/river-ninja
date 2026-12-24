@@ -3,7 +3,7 @@
 // Until VFX has drawn them, simple shapes made here show her ward, her lights and her burst in every state (G: with or without them). THE WAVE is drawn
 // here always (`WaveSign`, a crimson and silver stand-in) until VFX's woodblock wave takes its place.
 // URL options: ?chars=grey (the simple stand-in) · ?shapes=1 (simple ward and lights) · ?scene=1|2 · ?alert=1 · ?hp=<hearts> · ?hand=<shurikens> · ?debug=1 · ?comeback=0 (her lights go out where
-// they stop) · ?wave=<s> (her first wave so soon, not after 8 s) · ?freeze=charge|out|hang|draw|down|glide|swell|roll (screenshots: stops there)
+// they stop) · ?freeze=charge|out|hang|draw|down|glide|swell|roll (screenshots: stops there)
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
@@ -32,7 +32,6 @@ import { buildCourt, COURT_SCENES } from './level';
 
 const params = new URLSearchParams(location.search);
 if (params.get('comeback') === '0') (SORCERESS.lights as { comeBack: boolean }).comeBack = false;
-if (params.has('wave')) (SORCERESS.wave as { first: number }).first = Number(params.get('wave')) || 0;
 const stage = createStage();
 const level = buildCourt();
 const sim = new Sim(level);
@@ -329,20 +328,21 @@ function drawOverlay(ctx: CanvasRenderingContext2D): void {
   ctx.fillText(`Spells: ${s.stats.casts.lights} of lights, ${s.stats.casts.burst} bursts, ${s.stats.casts.wave} waves. You broke ${s.stats.broken}. She warped ${s.stats.slips.blows + s.stats.slips.hider} times`, 20, y + 54);
 }
 
-pocOverlay('The Sorceress', [
-  'Click the view to capture the mouse; Esc releases it. W A S D move, Space jump, Shift tap: dodge roll, hold: sprint, C / Ctrl: sneak',
-  'Left click: sword, E: shuriken, Q: lock on. You start with three shurikens; one comes back every 2.5 seconds.',
+const panel = pocOverlay('The Sorceress', [
+  'Click the view to capture the mouse; Esc releases it. W A S D move, Space jump, Shift tap: dodge roll, hold: sprint, C / Ctrl: sneak. Left click: sword, E: shuriken, Q: lock on. You start with three shurikens; one comes back every 2.5 seconds.',
   `HER SHIELD is up as the fight begins, and turns every shuriken and Ink Fire. BREAK IT WITH YOUR SWORD: one jump and a swing reach her. That blow hurts her and does not move her. Then she is open for ${SORCERESS.ward.open} seconds.`,
   `THE NEXT HIT, shuriken or sword, lands and SHE WARPS, 4 to ${WARP.most} m to another place in your picture, with her shield up again. If you land none in time, it comes up again where she is. She has ${SORCERESS.hp} health: about five such rounds.`,
-  `THE PETAL TSUNAMI, ${SORCERESS.wave.first} seconds into the fight and then every ${SORCERESS.wave.every} at the most: a crescent ${SORCERESS.wave.width} m wide swells before her for ${SORCERESS.wave.swell} seconds, stands up ${SORCERESS.wave.high} m high and rolls at where you stood, its ends ${SORCERESS.wave.lead} m ahead. It closes in as it rolls and breaks round you, the ends first. ${SORCERESS.wave.damage} hearts, and it carries you along. Sprint STRAIGHT AWAY from it, or DOUBLE JUMP over its crest; sideways you get out only from near its ends. A single jump is too low, and a roll does not get you through. When it has broken her shield is down for ${SORCERESS.wave.open} seconds: one free hit.`,
-  'THREE LIGHTS gather at her fan: count them. The first and the third fly to where you are as they leave; THE SECOND FLIES AHEAD OF YOU, to where you are running. So go sideways, turn back as the second leaves, or roll through it. Each hangs where it stops (the pale ball shrinks with the time left) and flies back to her: go round it. A pillar or a wall stops it.',
-  `SIX LIGHTS: from half her health down (${SORCERESS.hp * SORCERESS.lights.sixAt} or less) every other cast is of six. They leave as two fans of three, the second ${SORCERESS.lights.secondGap} seconds after the first and through its gaps. One step to the side, between two of them, and stay there. Each three can hit you once: two hearts at the most.`,
+  `THE PETAL TSUNAMI, ${SORCERESS.wave.first} seconds into the fight, then every ${SORCERESS.wave.every} at the most: a crescent ${SORCERESS.wave.width} m wide swells for ${SORCERESS.wave.swell} seconds, stands up ${SORCERESS.wave.high} m high and rolls ${SORCERESS.wave.travel} m at where you stood, its ends ahead: ${SORCERESS.wave.damage} hearts, and it carries you along. It is FASTER THAN YOUR SPRINT. DOUBLE JUMP over its crest (a single jump is too low, a roll does not get you through); or sprint STRAIGHT AWAY at the FIRST PETAL, not when it rolls; or go through it in Berserk (X, once you have it); or RUN IN UNDER THE SWELLING, past its line before it rolls. Her shield stays up through it and after it: then your sword breaks it, as always.`,
+  'THREE LIGHTS gather at her fan. The first and the third fly to where you are as they leave; THE SECOND FLIES AHEAD OF YOU, to where you are running. Go sideways, turn back as the second leaves, or roll through it. Each hangs where it stops (the pale ball shrinks with the time left) and flies back to her: go round it. A pillar or a wall stops it.',
+  `SIX LIGHTS: at ${SORCERESS.hp * SORCERESS.lights.sixAt} health or less every other cast is two fans of three, the second ${SORCERESS.lights.secondGap} seconds after the first and through its gaps. One step to the side, between two of them, and stay there. Each three can hit you once.`,
   'THE BURST: stand under her and the ring draws in on her. Roll out from under it, or hit her with the sword before it closes.',
-  'What breaks her charge: a sword blow with weight (the third stroke, the heavy stroke, a drop attack); it puts out her lights too. If she warps in a charge it runs on from where she arrives, and no light leaves her in the first half second there. The wave rolls on without her.',
+  'What breaks her charge: a sword blow with weight (third stroke, heavy stroke, drop attack); it puts out her lights too. If she warps in a charge it runs on from where she arrives. A wave that rolls goes on without her.',
   `Struck between two spells she begins the next one as soon as she has arrived. Hide for ${SORCERESS.hider.unseen} seconds, and she warps to where she sees you.`,
   'Scene 2: she casts from the balcony, her shield up: no throw from below harms her. Go up the stair, or strike her there with the sword, and she comes down for good, in 2 seconds.',
-  'T: other scene, N: start again, V: alert her, G: simple shapes on / off, B: simple figure, F1: what she is thinking, Z: freeze. In the address: ?wave=3, her first wave after 3 seconds; ?comeback=0, her lights go out where they stop.',
+  'T: other scene, N: start again, V: alert her, G: simple shapes on / off, B: simple figure, F1: what she is thinking, Z: freeze. In the address: ?comeback=0, her lights go out where they stop.',
 ]);
+// (all of it in the picture: wider and smaller than other pages' panels, and it scrolls where the window is too low for it)
+Object.assign(panel.style, { boxSizing: 'border-box', maxWidth: 'min(620px, calc(100vw - 24px))', maxHeight: 'calc(100vh - 24px)', overflowY: 'auto', fontSize: '12px', lineHeight: '1.3' });
 
 // ------------------------------------------------------------------ loop
 const prev = new Map<number, Vec3>();

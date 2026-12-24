@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { LowFire } from './lowFire';
+import type { FireDeck } from './fireDeck';
 import type { Flame } from './sorcerer';
 import type { GameEvents, GroundSampler } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
@@ -135,12 +136,16 @@ export class FireTell {
   // one is clipped to it per pixel, so nothing lies beyond either end.
   // THE GROUND IT STANDS ON, sampled once as the warning starts (a lane again if a wall has clipped it as it lights): a lane as a grid, a ring
   // along its spokes. Every flame takes its own height from here, and whether that spot burns at all.
+  private deck: FireDeck;
   private sampler?: GroundSampler; private surface?: (x: number, z: number) => number; private clearTo?: (from: Vec3, to: Vec3) => number;
   private baseY = 0; private laneY = new Float32Array(GRID_U * GRID_V); private laneCode = new Uint8Array(GRID_U * GRID_V); private gridSteps = 1; private gridLen = 1; private gridFrom = 0;
   /** What the last `probe` or `floor` found: the height it would stand at, and (after a probe) the normal there. */
   private fy = 0; private fn = new T.Vector3(0, 1, 0);
   /** This very spot: 0 it burns; 2 deep water; 3 off her fire's slab. (The Shogun's fire knows neither limit.) */
   private probe(x: number, z: number) {
+    // Do not interpolate the deck lip into a slope down to the valley.
+    // Actual flame positions are clipped to the footprint in floor().
+    if (this.deck) { this.fy = this.deck.y; this.fn.copy(up); return 0; }
     const g = this.sampler?.(x, z, this.baseY), ground = g?.y ?? this.baseY, s = this.surface ? this.surface(x, z) : NaN, wet = s > ground;
     this.fy = wet ? s : ground; this.fn.copy(wet ? up : g?.normal ?? up);
     return this.flatEnds ? 0 : s - ground > WET_VETO ? 2 : ground < this.baseY - SLAB_BELOW || ground > this.baseY + SLAB_ABOVE ? 3 : 0;
@@ -148,6 +153,7 @@ export class FireTell {
   /** Whether it burns at this spot; its height into `fy`. Between samples that agree it is the plane through them; where they do not (a bank, a
    *  step, a kerb) the spot itself is asked. */
   private floor(x: number, z: number) {
+    if (this.deck) { this.fy = this.deck.height(x, z); return Number.isFinite(this.fy); }
     let h00: number, h10: number, h01: number, h11: number, c0: number, same: boolean, wet: boolean, fu: number, fv: number, du: number, dv: number;
     if (this.diameter) {
       const dx = x - this.centre.x, dz = z - this.centre.z, r = Math.hypot(dx, dz), wedge = Math.PI * 2 / this.edges, turn = (Math.atan2(dz, dx) + Math.PI * 2) % (Math.PI * 2) / wedge, f = Math.min(r / this.wide, 1) * radialSteps;
@@ -167,7 +173,8 @@ export class FireTell {
   /** `flat`: a line whose damage is the strip between its ends and no further (the Shogun master's, clipped at the
    *  first wall or pillar): drawn with flat ends, so nothing paints past the clipped point. Without it a line keeps its
    *  rounded caps (the Empress's lane burns everything within its half-width of the segment, ends included). */
-  start(e: GroundTell, sample?: GroundSampler, flat = false, water?: (x: number, z: number) => number, clearTo?: (from: Vec3, to: Vec3) => number, tint?: Flame) {
+  start(e: GroundTell, sample?: GroundSampler, flat = false, water?: (x: number, z: number) => number, clearTo?: (from: Vec3, to: Vec3) => number, tint?: Flame, deck?: FireDeck) {
+    this.deck = deck;
     const { a, b, radius = 0, halfWidth = 0 } = e;
     if (!(e.duration > 0)) return;
     this.hurtHeight = e.hurtHeight !== undefined && e.hurtHeight > 0 ? e.hurtHeight : Infinity;

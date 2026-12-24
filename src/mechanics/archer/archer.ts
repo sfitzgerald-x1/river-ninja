@@ -1,3 +1,4 @@
+import { isOpenRail } from '../../core/physics';
 // The ARCHER ninja class (plan §9.2): ranged pressure from high ground. Unaware it guards / patrols / sits and perceives
 // exactly like a blade (NINJA cone and detection meter, hearing, suspicious → alert, group shouts), with the longer
 // alert range (ARCHER.visionRangeAlert) and the steeper downward look (ARCHER.visionDownDeg) of a perch. Alert:
@@ -1494,7 +1495,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const wary = ctx.time < this.waryUntil;
     const far = this.shortBow(ctx) && dist3(bow, star.from) > ARCHER_AI.fortFight.maxRange;
     const cut = ctx.time - this.starGuard.swordAt <= STAR.afterSword + 1e-6;
-    const answers = this.shot !== 'none' || cut || star.near || (this.seen && ctx.physics.lineOfSight(bow, star.from));
+    const answers = this.shot !== 'none' || cut || star.near || (this.seen && ctx.physics.lineOfSight(bow, star.from, isOpenRail));
     if (!far && (answers || !wary || !this.starsNeedLine)) return false;
     if (this.aware === 'unaware' && !wary) return false;
     if (onStarGuard(this.starGuard, ctx.time) && !cut && !this.starBusy()) return false; // (evadesStar: she evades it)
@@ -1543,7 +1544,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
         if (len < A.min) continue;
         const x = this.pos.x + dir.x * len;
         const z = this.pos.z + dir.z * len;
-        const hidden = !ctx.physics.lineOfSight(star.from, { x, y: this.supportY + H * 0.6, z });
+        const hidden = !ctx.physics.lineOfSight(star.from, { x, y: this.supportY + H * 0.6, z }, isOpenRail);
         const score = len * (0.25 + 0.75 * Math.sin(deg(b))) + 0.3 * Math.cos(deg(b)) + (hidden ? 0.5 : 0) + 0.06 * (dir.x * this.vel.x + dir.z * this.vel.z) - 0.05 * Math.hypot(x - this.post.x, z - this.post.z);
         if (score > bestScore + 1e-9) {
           bestScore = score;
@@ -1966,11 +1967,11 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     // (ONE WARNED OF FINISHES: he has stepped over the battle's edge under her draw, and until it is loosed she sees him as if there were none.
     //  The shared rule knows an enemy by its group; a bare place and yaw belongs to no battle)
     const eyes: { pos: Vec3; yaw: number } = this.shot === 'draw' && this.edge(ctx, p) ? { pos: this.pos, yaw: this.yaw } : this;
-    let s: Sighting = canSee(ctx, eyes, p, vision);
+    let s: Sighting = canSee(ctx, eyes, p, vision, isOpenRail);
     // lookout: a player ON a route this post covers is seen from further (the archer watches that route)
     this.onRoute = !alertish && !this.sitting && this.watch.some((w) => Math.hypot(p.pos.x - w.x, p.pos.z - w.z) <= this.lookout.watchRadius);
     if (!s.seen && this.onRoute) {
-      const far = canSee(ctx, this, p, { ...vision, range: this.lookout.watchRange });
+      const far = canSee(ctx, this, p, { ...vision, range: this.lookout.watchRange }, isOpenRail);
       if (far.seen) s = far;
     }
     this.onRoute = this.onRoute && s.seen;
@@ -2029,7 +2030,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       for (const m of ctx.actors) {
         if (m === this || !isEnemyActor(m) || m.groupId !== this.groupId || !m.alive() || m.awareness() !== 'alert') continue;
         const his = { x: m.pos.x, y: m.bounds().max.y - 0.15, z: m.pos.z };
-        if (dist3(eye, his) > Math.min(ARCHER_AI.outpostAlertRange, this.bowReach(ctx)) || !ctx.physics.lineOfSight(eye, his)) continue;
+        if (dist3(eye, his) > Math.min(ARCHER_AI.outpostAlertRange, this.bowReach(ctx)) || !ctx.physics.lineOfSight(eye, his, isOpenRail)) continue;
         const before = this.outpostCall.get(m.id);
         const t = before === undefined ? 0 : before + ctx.dt; // (from 0 on the first step: never less than the whole delay)
         if (t >= ARCHER_AI.outpostCallDelay - 1e-9) {
@@ -2387,7 +2388,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     for (const c of cands) {
       const bow = this.bowAt(c.pos, yawToward(c.pos, P));
       const d = dist3(bow, Pc);
-      let ok = d <= this.reachNow(ctx) - 0.5 && ctx.physics.lineOfSight(bow, Pc) && !pathNearBoxes([bow, Pc], friends, ARCHER_AI.friendlyClear);
+      let ok = d <= this.reachNow(ctx) - 0.5 && ctx.physics.lineOfSight(bow, Pc, isOpenRail) && !pathNearBoxes([bow, Pc], friends, ARCHER_AI.friendlyClear);
       // a perched archer holds its perch: it repositions along the top, never down a step
       if (ok && this.perched && c.pos.y < this.pos.y - MOVE.stepHeight) ok = false;
       // a POSTED lookout repositions only on its post's surface
@@ -2526,8 +2527,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     // PRESSURE: a target reeling from a hit is not drawn on, but it is not a lapse of the waiters' eligibility (it is his
     // state, not theirs): an archer otherwise ready keeps its waiting age through it
     const quiet = this.silent(ctx) || this.tooNear(ctx); // (in a battle: not eligible, so she holds nobody else's turn up)
-    if (!quiet && reeling && ctx.player && this.shot === 'none' && this.seen && this.cooldown <= 0 && this.grounded && range <= this.reachNow(ctx) && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc) && !pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear) && this.zoneAllows(ctx, false) && !this.closedFight(ctx, range)) stampEligible(this.elig, ctx.time, ctx.dt, ctx.player.id, range);
-    if (!quiet && this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= this.reachNow(ctx) && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc)) {
+    if (!quiet && reeling && ctx.player && this.shot === 'none' && this.seen && this.cooldown <= 0 && this.grounded && range <= this.reachNow(ctx) && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc, isOpenRail) && !pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear) && this.zoneAllows(ctx, false) && !this.closedFight(ctx, range)) stampEligible(this.elig, ctx.time, ctx.dt, ctx.player.id, range);
+    if (!quiet && this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= this.reachNow(ctx) && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc, isOpenRail)) {
       // PRESSURE: ready to shoot, its lane clear of allies — it keeps its place in the queue for a turn (an archer whose lane
       // an ally blocks, or whom the zones refuse, holds no place: it could never use one; the squad's shot book refusing
       // it a moment does not cost it its place)
@@ -2560,7 +2561,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
 
     // POSITION
     // (Lead aead858b part 3: an archer with a level post does not search at all while she holds it; she plans only once she has left it)
-    const hasShotHere = this.seen && range <= this.reachNow(ctx) && ctx.physics.lineOfSight(bow, Pc);
+    const hasShotHere = this.seen && range <= this.reachNow(ctx) && ctx.physics.lineOfSight(bow, Pc, isOpenRail);
     const holdsAuthoredPost =
       (this.watch.length > 0 || this.guardBox !== null || this.fortId !== undefined) &&
       !this.fleeing &&
@@ -2629,7 +2630,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const ready =
       this.harriedT >= A.after - 1e-9 && this.shot === 'none' && !this.landing && this.cooldown <= 0 && this.grounded && !this.silent(ctx) && range <= this.reachNow(ctx) &&
       !['hurt', 'stagger'].includes(him.view().anim) && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && this.zoneAllows(ctx, false) && !this.closedFight(ctx, range) &&
-      ctx.physics.lineOfSight(bow, chest) && !pathNearBoxes([bow, chest], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear);
+      ctx.physics.lineOfSight(bow, chest, isOpenRail) && !pathNearBoxes([bow, chest], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear);
     if (!ready) {
       this.atBayAt = null;
       return false;
@@ -2732,6 +2733,27 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
   /** A FORT's OWN ARCHERS IN THEIR BOSS's FIGHT (113, 114 and 115 in the Bandit King's): for as long as it runs they shoot, see and choose their
    *  place with the reach they had when it was accepted (30 m, 34 m), so that it is played as it was. Everywhere else: ARCHER's own numbers. */
+  /** Pure read-only answer for a battle runner (Lead 124e49da): could this archer begin a draw at `ctx.player` right now,
+   *  ignoring the runner's own bench, holds, turn, and join gates? Mutates no state. */
+  couldDraw(ctx: SimContext): boolean {
+    if (this.dead || this.retired || this.admission === 'inert' || this.awareness() !== 'alert') return false;
+    if (this.shot !== 'none' || this.react !== 'none' || this.cooldown > 0 || !this.grounded || !this.seen) return false;
+    const p = ctx.player;
+    if (!p || !p.alive()) return false;
+    const P = this.lastKnown ?? p.pos;
+    const Pc = this.chestAt(P);
+    const bow = this.bowAt(this.pos, yawToward(this.pos, P));
+    const range = dist3(bow, Pc);
+    if (range > this.bowReach(ctx)) return false;
+    if (this.silent(ctx) || this.tooNear(ctx) || this.bossHolds(ctx) || this.inBossDuel(ctx)) return false;
+    if (!ctx.physics.lineOfSight(bow, Pc, isOpenRail)) return false;
+    if (pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear)) return false;
+    if (!this.zoneAllows(ctx, false) || this.closedFight(ctx, range)) return false;
+    const params = this.arrowParams();
+    const shot = solveShot(bow, Pc, params);
+    return shot.reachable && flightClear(ctx.physics, bow, shot.vel, shot.flight, 0.6, params);
+  }
+
   private reachNow(ctx: SimContext): number {
     if (this.shortBow(ctx) || this.fortVolleyLive(ctx)) return ARCHER_AI.fortFight.maxRange;
     // WHERE SHE MAY NOT SHOOT FROM AFAR (closedFight) her reach is what it was, for the choice of her place too: she steps up to within 30 m and

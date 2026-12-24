@@ -34,7 +34,7 @@ import { GroundPlanner, isPartial, PENDING } from '../bandit/groundPath';
 import { JUMP_CLEARANCE, squadFor, Steering, type Squad, type SteerResult } from '../enemies';
 import { keepOnSide } from '../enemies/edge';
 import { battleOf, closedGround, edgeBetween, heldGround, onGround as inBoxes, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
-import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
+import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, scaledHp, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
@@ -98,7 +98,8 @@ export class WandererActor implements EnemyActor {
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
   readonly groupId: number;
-  readonly health = new Health(ROW.hp);
+  private readonly gardenLeader: EnemySpawn['gardenLeader'];
+  readonly health: Health;
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
@@ -250,7 +251,7 @@ export class WandererActor implements EnemyActor {
   /** BERSERK, THE SHARED RULE (shared/berserkRespect.ts; W.respect): with his word on its list it takes the place of `fury`, which then never
    *  begins; without it `respect` is 'none' for good and he is what he was. */
   private readonly follows = BERSERK_RESPECT.classes.has('wanderer');
-  private readonly respect = new BerserkRespect(this.health.max, 'wanderer');
+  private readonly respect: BerserkRespect;
   /** His feet while it runs: the side he turns to first; `going`: he is on his way out to BERSERK_RESPECT.keep; no leap before `next`; s for which
    *  the player has not had him in the picture. */
   private yielding: { side: 1 | -1; going: boolean; next: number; hid: number } = { side: 1, going: false, next: -Infinity, hid: 0 };
@@ -310,8 +311,11 @@ export class WandererActor implements EnemyActor {
     spawn: EnemySpawn,
     private readonly deps: EnemyDeps,
   ) {
+    this.health = new Health(scaledHp(ROW.hp, spawn));
+    this.respect = new BerserkRespect(this.health.max, 'wanderer');
     this.id = spawn.id;
     this.groupId = spawn.groupId;
+    this.gardenLeader = spawn.gardenLeader;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.ground = spawn.ground?.length ? spawn.ground.map((b) => ({ min: { ...b.min }, max: { ...b.max } })) : null;
@@ -3177,6 +3181,7 @@ export class WandererActor implements EnemyActor {
       id: this.id,
       kind: 'ninja',
       ninjaClass: 'wanderer',
+      gardenLeader: this.gardenLeader,
       pos: { ...this.pos },
       vel: { ...this.vel },
       yaw: this.yaw,

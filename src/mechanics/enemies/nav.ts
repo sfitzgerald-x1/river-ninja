@@ -45,8 +45,9 @@ export const PURSUIT = {
   dropOutTime: 0.15, // s to step out over an edge before falling
   edgeInset: 0.3, // m past an edge that a link ends / starts on a top (plus the body radius)
   planRadius: 45, // m: ground links farther than this from both the pursuer and the target are ignored
-  maxExpansions: 600, // A* budget per query (expanded links)…
-  routeWork: 4000, // …and relaxed links
+  maxExpansions: 600, // A* budget per query step (expanded links)…
+  routeWork: 4000, // …and relaxed links (hard per-step cap: keeps frame cost bounded)
+  routeResumeSteps: 3, // extra steps a budget-exhausted query may continue from its saved heap (1 + 3 = 4 steps = 0.067 s)
   queriesPerStep: 1, // route queries per Sim per step (the rest wait a step: no stacked spikes)
   noRouteRetry: 2, // s: after a failed query for a target surface, no new query for it this long
   walkDetour: 1.25, // walking distance factor on the ground (steering detours)
@@ -320,6 +321,23 @@ export class NavGraph {
   private sGen = 0;
   /** Per-surface non-dominated expanded arrivals `[x, z, cost, ...]` for the current `sGen` (reused arrays, zero alloc). */
   private readonly surfExp = new Map<number, { gen: number; pts: number[] }>();
+  /** At most one in-flight resumable query (routeTicket allows 1 query/step/Sim). Auto-lapses if not resumed on the next step. */
+  private pending: {
+    askerId: number;
+    gen: number;
+    at: number;
+    start: Vec3;
+    from: number;
+    to: number;
+    target: Vec3;
+    stepsLeft: number;
+    goal: number;
+    goalCost: number;
+    retriesLeft: number;
+    avoid: readonly NavLink[];
+    rejected: ReadonlySet<number>;
+    occupied: readonly Vec3[];
+  } | null = null;
 
   private readonly volumes = new Map<number, Box3>();
   /** A conservative AABB of everything the manoeuvre's body passes through (cached per link). */
@@ -640,7 +658,150 @@ export class NavGraph {
     return null;
   }
 
+  /** Asker id currently holding a resumable multi-step query at `now` (s), or -1 if none / lapsed. */
+  pendingAsker(now: number): number {
+    if (this.pending && now - this.pending.at > 0.025) this.pending = null;
+    return this.pending ? this.pending.askerId : -1;
+  }
+
+  /**
+   * Resumable single-step route search: runs at most `PURSUIT.routeWork` relaxations and `PURSUIT.maxExpansions`
+   * expansions in THIS step. If a `from === GROUND` search exhausts the step's budget with open heap nodes and
+   * `stepsLeft > 0`, saves its state (auto-lapsing if not resumed on the very next step) and returns `{ status: 'pending' }`.
+   * Note: gated to `from === GROUND` until `B15` (`ledge(-1 -> 86)` in `terraces()`) is cured; gate comes off with that cure.
+   */
+  routeStep(
+    askerId: number,
+    now: number,
+    start: Vec3,
+    from: number,
+    target: Vec3,
+    to: number,
+    avoid: readonly NavLink[] = [],
+    rejected: ReadonlySet<number> = new Set(),
+    occupied: readonly Vec3[] = [],
+  ): { status: 'done'; route: NavLink[] | null } | { status: 'pending' } {
+    if (from === to) {
+      if (this.pending?.askerId === askerId) this.pending = null;
+      return { status: 'done', route: [] };
+    }
+    if (this.pending && now - this.pending.at > 0.025) this.pending = null;
+    const p = this.pending;
+    const resuming =
+      p !== null &&
+      p.gen === this.sGen &&
+      p.gen === this.qGen &&
+      p.askerId === askerId &&
+      p.from === from &&
+      p.to === to &&
+      hypot2(p.target.x - target.x, p.target.z - target.z) <= 2.0;
+    if (!resuming) {
+      this.pending = null;
+      this.initSearch(start, from, target, to, avoid, rejected, occupied);
+      // Gate to `from === GROUND` for this stage (B15: `terrace 86 from terrace 85` exposes a pre-existing `ledge(-1 -> 86)`
+      // execution stall when resumed from a raised surface; gate comes off once that stall is cured).
+      const resumeSteps = from === GROUND ? PURSUIT.routeResumeSteps : 0;
+      return this.continueSearch(askerId, now, start, from, target, to, resumeSteps, -1, Infinity, PURSUIT.liveRetries, avoid, rejected, occupied, false);
+    }
+    return this.continueSearch(p.askerId, now, p.start, p.from, p.target, p.to, p.stepsLeft, p.goal, p.goalCost, p.retriesLeft, p.avoid, p.rejected, p.occupied, true);
+  }
+
+  private initSearch(start: Vec3, from: number, target: Vec3, to: number, avoid: readonly NavLink[], rejected: ReadonlySet<number>, occupied: readonly Vec3[]): void {
+    this.pending = null;
+    const n = this.links.length;
+    if (this.sBest.length !== n) {
+      this.sBest = new Float64Array(n);
+      this.sPrev = new Int32Array(n);
+      this.sStamp = new Uint32Array(n);
+      this.gStamp = new Uint32Array(n);
+      this.gIds = new Int32Array(n);
+    }
+    const gen = ++this.sGen;
+    this.heap.clear();
+    const hk = (to === GROUND ? PURSUIT.walkDetour : 1) / NINJA.chaseSpeed;
+    this.queries++;
+    this.gCount = 0;
+    this.gGen++;
+    this.groundAround(start, PURSUIT.planRadius);
+    this.groundAround(target, PURSUIT.planRadius);
+    sortIds(this.gIds, this.gCount);
+    this.work = 0;
+    this.qGen = gen;
+    this.qTo = to;
+    this.qHk = hk;
+    this.qTarget = target;
+    this.qGroundN = this.gCount;
+    this.qRejected = rejected;
+    this.qAvoid = avoid;
+    this.qOccupied = occupied;
+    this.relax(start, from, 0, -1);
+  }
+
+  private continueSearch(
+    askerId: number,
+    now: number,
+    start: Vec3,
+    from: number,
+    target: Vec3,
+    to: number,
+    stepsLeft: number,
+    goal: number,
+    goalCost: number,
+    retriesLeft: number,
+    avoid: readonly NavLink[],
+    rejected: ReadonlySet<number>,
+    occupied: readonly Vec3[],
+    resetWork: boolean,
+  ): { status: 'done'; route: NavLink[] | null } | { status: 'pending' } {
+    const gen = this.qGen;
+    const sBest = this.sBest;
+    const sPrev = this.sPrev;
+    const sStamp = this.sStamp;
+    const heap = this.heap;
+    const hk = this.qHk;
+    if (resetWork) this.work = 0;
+    let expansions = 0;
+    while (heap.size && expansions < PURSUIT.maxExpansions && this.work < PURSUIT.routeWork) {
+      const f = heap.topCost();
+      const id = heap.pop();
+      if (f >= goalCost) break;
+      const l = this.links[id];
+      const cost = sStamp[id] === gen ? sBest[id] : Infinity;
+      if (f > cost + hypot2(l.end.x - target.x, l.end.z - target.z) * hk + 1e-9) continue; // stale entry
+      if (l.to === to) {
+        const c = cost + (hypot2(l.end.x - target.x, l.end.z - target.z) * (to === GROUND ? PURSUIT.walkDetour : 1)) / NINJA.chaseSpeed;
+        if (c < goalCost) {
+          goalCost = c;
+          goal = l.id;
+        }
+        continue;
+      }
+      if (this.isDominated(l.to, l.end, cost, gen)) continue;
+      expansions++;
+      this.relax(l.end, l.to, cost, l.id);
+    }
+    this.relaxed += this.work;
+    const budgetHit = heap.size > 0 && (expansions >= PURSUIT.maxExpansions || this.work >= PURSUIT.routeWork) && heap.topCost() < goalCost;
+    if (budgetHit && stepsLeft > 0) {
+      this.pending = { askerId, gen, at: now, start, from, to, target, stepsLeft: stepsLeft - 1, goal, goalCost, retriesLeft, avoid, rejected, occupied };
+      return { status: 'pending' };
+    }
+    this.pending = null;
+    if (goal < 0) return { status: 'done', route: null };
+    const out: NavLink[] = [];
+    for (let id = goal; id >= 0; id = sStamp[id] === gen ? sPrev[id] : -1) out.unshift(this.links[id]);
+    const blocked = out.filter((l) => (this.liveChecks++, this.liveBlocked(l)));
+    if (blocked.length === 0) return { status: 'done', route: out };
+    if (retriesLeft <= 0) return { status: 'done', route: null };
+    const next = new Set(rejected);
+    for (const l of blocked) next.add(l.id);
+    this.initSearch(start, from, target, to, avoid, next, occupied);
+    const resumeSteps = from === GROUND ? PURSUIT.routeResumeSteps : 0;
+    return this.continueSearch(askerId, now, start, from, target, to, resumeSteps, -1, Infinity, retriesLeft - 1, avoid, next, occupied, false);
+  }
+
   private routeOnce(start: Vec3, from: number, target: Vec3, to: number, avoid: readonly NavLink[], rejected: ReadonlySet<number>, occupied: readonly Vec3[]): NavLink[] | null {
+    this.pending = null;
     if (from === to) return [];
     // ALLOCATION-FREE search (v5.6 nav): per-graph typed arrays and one reused heap; no closures, tuples, spreads or
     // per-edge objects in the loops. Same order of work, same costs, same heap — results and tie-breaks identical.

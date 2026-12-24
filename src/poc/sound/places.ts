@@ -3,19 +3,21 @@
 // and the first that passes every check is taken. Nothing found = null: the scene's button says so.
 import { createFooting } from '../../audio/ground';
 import { Rustle } from '../../audio/rustle';
-import type { BarredGate, EnemySpawn, Fort, Level, LevelPath, PathSurface, River, Solid } from '../../core/contract';
+import type { BarredGate, Checkpoint, EnemySpawn, Fort, Level, LevelPath, PathSurface, River, SimContext, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
-import { boxesOverlap, box3, forwardFromYaw, inflateBox, yawOf, type Box3, type Vec3 } from '../../core/math';
+import { angleDiff, boxContains, boxesOverlap, box3, forwardFromYaw, inflateBox, yawOf, type Box3, type Vec3 } from '../../core/math';
 import type { Body, PhysicsWorld } from '../../core/physics';
 import { snowAt } from '../../core/snow';
-import { validReturnPose } from '../../game/resume';
+import { shrineInReach, validReturnPose } from '../../game/resume';
 import { denseDepth, denseShare, denseSpeed } from '../../mechanics/shared/growth';
+import { inShrineQuiet } from '../../mechanics/shared/shrineQuiet';
 import { MOVE } from '../../mechanics/shared/tuning';
+import { Fire } from '../../mechanics/sorcerer/spells';
 
 export type Ground = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'grass';
 /** What a way must be under his feet: `dry` = anything but water, `growth` = bare earth or grass, thick or not. */
 type Want = Ground | 'dry' | 'growth' | 'any';
-export type PlaceKey = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'skim' | 'dense' | 'brush' | 'level' | 'open' | 'drop' | 'trunk' | 'wall' | 'blast' | 'stream' | 'river' | 'waterfall' | 'campfire' | 'bamboo' | 'leaves' | 'height' | 'bars' | 'fort';
+export type PlaceKey = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'skim' | 'dense' | 'brush' | 'level' | 'open' | 'drop' | 'trunk' | 'wall' | 'blast' | 'river' | 'waterfall' | 'campfire' | 'height' | 'bars' | 'fort' | 'range' | 'duel' | 'cage' | 'wave' | 'shrine' | 'court' | 'stream' | 'bamboo' | 'leaves';
 export interface Place {
   pos: Vec3;
   yaw: number;
@@ -31,6 +33,10 @@ export interface Place {
   /** the gate before him */
   barred?: BarredGate;
   fort?: Fort;
+  /** the shrine he walks up to */
+  shrine?: Checkpoint;
+  /** who stands before him, at his own post */
+  boss?: EnemySpawn;
   /** m he falls */
   fall?: number;
   /** for the test's line and the report */
@@ -223,6 +229,58 @@ export class PlaceFinder {
     }
     return null;
   };
+
+  /** Where nobody holds his fire: archers draw at no one who is 15 m from a resume shrine or on a hunt's ground, and no cage of fire stands so near a
+   *  shrine either. */
+  private fightable(p: Vec3, far: number): boolean {
+    if (inShrineQuiet(this.level, p, far)) return false;
+    return !(this.level.hunts ?? []).some(({ bounds: b }) => b.length > 0 && p.x > Math.min(...b.map((q) => q.x)) - far && p.x < Math.max(...b.map((q) => q.x)) + far && p.z > Math.min(...b.map((q) => q.z)) - far && p.z < Math.max(...b.map((q) => q.z)) + far);
+  }
+
+  /** For an archer: a lane as `level` has it, where she may draw, and 3 m to his right to step aside. */
+  range = (): Place | null => {
+    for (const c of ranked(this.straights('earth', () => true, 20, 24, 20).filter((l) => this.fightable(l.start, 20)))) {
+      const p = this.lane([c], 'earth');
+      if (p && this.runs(this.onGround(at(p.pos, p.yaw, 3.5)), p.yaw - Math.PI / 2, 3, 'dry', RUN)) return p;
+    }
+    return null;
+  };
+
+  /** Before one who casts: beside an earth path, open ground 14 m ahead and 6.5 m to his right, dry and free of growth, and nothing between the
+   *  camera and one who hovers 3 m up. `back`: m he can run away, too. `cage`: a circle of fire may stand where he is and up to 5 m to his left, by
+   *  the sorcerer's own rule. The most level. */
+  private hover(o: { back?: number; cage?: true } = {}): Place | null {
+    const list: Candidate[] = [];
+    for (const path of this.level.paths ?? []) {
+      if (path.surface !== 'earth') continue;
+      const pts = resample(path.points);
+      for (let i = 0; i < pts.length; i += 3) {
+        if (!this.fightable(pts[i], 27)) continue; // (the circle's 5.9 m, 15 m from there to a shrine, and the way it goes with him)
+        for (let a = 0; a < 8; a++) {
+          const yaw = a * 45 * DEG, ys: number[] = [];
+          for (const d of [-6, 0, 5, 10, 14]) for (const side of [-6, 0, 6]) { const q = at(pts[i], yaw, d, side); ys.push(this.ph.terrainHeight(q.x, q.z)); }
+          const score = -(Math.max(...ys) - Math.min(...ys));
+          if (score >= -4) list.push({ start: pts[i], yaw, length: 14, score, where: `path '${path.id}'` });
+        }
+      }
+    }
+    const fire = new Fire(-1), ctx = { level: this.level, physics: this.ph, time: 0 } as SimContext;
+    for (const c of ranked(list)) {
+      const pos = validReturnPose(this.ph, c.start);
+      if (!pos || Math.abs(pos.y - c.start.y) > 0.5) continue;
+      const eye = { ...at(pos, c.yaw, -6), y: pos.y + CHEST };
+      const free = [10, 12, 14].every((d) => [3, 5.2].every((up) => { const q = at(pos, c.yaw, d); return this.ph.lineOfSight(eye, { ...q, y: this.ph.terrainHeight(q.x, q.z) + up }); }));
+      if (!free || !this.runs(pos, c.yaw, c.length, 'dry', RUN) || !this.runs(pos, c.yaw - Math.PI / 2, 6.5, 'dry', RUN)) continue;
+      if (o.back && !this.runs(pos, c.yaw + Math.PI, o.back, 'dry', RUN)) continue;
+      if (o.cage && ![0, -2.5, -5].every((side) => fire.cageStands(ctx, this.onGround(at(pos, c.yaw, 0, side)), 0))) continue;
+      return { pos, yaw: c.yaw, length: c.length, where: c.where };
+    }
+    return null;
+  }
+  duel = (): Place | null => this.hover();
+  cage = (): Place | null => this.hover({ cage: true });
+  /** (he runs from it: it goes 20 m from 2 m before her, and he has a second's start) */
+  wave = (): Place | null => this.hover({ back: 15 });
 
   /** The water's edge on both sides of every river that is `wide` m wide there, each `step` m along it: the first dry point out from the middle. */
   private *banks(step: number, wide: number): Generator<{ n: number; river: River; i: number; out: number; edge: Vec3 }> {
@@ -598,6 +656,22 @@ export class PlaceFinder {
   bamboo = (): Place | null => this.grove('bamboo', 10, false);
   /** below the snow line */
   leaves = (): Place | null => this.grove('leaves', 6, true);
+  /** Up to a resume shrine, from 12 m to 2.5 m (or 3 m), where it is well in reach by the game's own rule; the start lies in none of its
+   *  zones. The most level way. */
+  shrine = (): Place | null => {
+    const list: (Candidate & { goal: Vec3 })[] = [], shrines = this.level.checkpoints.filter((c) => c.shrine);
+    for (const c of shrines) for (const end of [2.5, 3]) for (let a = 0; a < 24; a++) {
+      const out = (a / 24) * 2 * Math.PI, start = this.onGround(at(c.pos, out, 12));
+      list.push({ start, yaw: out + Math.PI, length: 12 - end, goal: c.pos, score: -Math.abs(start.y - c.pos.y) - end, where: `shrine ${c.id} '${c.name ?? ''}'` });
+    }
+    const of = (goal: Vec3): Checkpoint => shrines.find((c) => c.pos === goal)!;
+    // (he may stop half a metre early)
+    const p = this.way(list, WALK, (pos, c) => {
+      const s = of((c as Candidate & { goal: Vec3 }).goal);
+      return !(s.activateZones ?? []).some((b) => boxContains(b, pos)) && shrineInReach(this.onGround(at(pos, c.yaw, c.length - 0.5)), s, this.ph);
+    });
+    return p && { ...p, shrine: of(p.goal!) };
+  };
 
   /** A high edge up to 20 m beside a path, for one who climbs: on the paths' own level nothing on the journey looks down into a valley. 3 to
    *  9 m on, the ground breaks off; from there he sees 80 m over 100 degrees, and the sky over him. First a place with 20 m under him, 8 m
@@ -678,12 +752,37 @@ export class PlaceFinder {
     return null;
   };
 
+  /** In the Bandit King's court, 7.5 to 8.5 m from his post and looking at him: too far for his flurry, too near for his cleaver
+   *  (BANDIT_KING.cleaverThrow.minRange). Nothing between them, also seen from the camera; 6.5 m free to his right, within the court. The
+   *  nearest to where the King looks, so that he need not turn round first. */
+  court = (): Place | null => {
+    const list: (Candidate & { boss: EnemySpawn; court: Box3 })[] = [];
+    for (const f of this.level.forts) {
+      const boss = this.roster.find((e) => e.id === f.bossSpawnId);
+      if (boss?.boss !== 'banditKing') continue;
+      for (const m of [8, 8.5, 7.5]) for (let a = 0; a < 24; a++) {
+        const out = (a / 24) * 2 * Math.PI, start = at(boss.pos, out, m);
+        list.push({ start, yaw: out + Math.PI, length: 0, boss, court: inflateBox(f.courtyard, -1), score: -Math.abs(angleDiff(boss.yaw, out)) - Math.abs(m - 8) * 0.2, where: `before the King, spawn ${boss.id}, in fort ${f.id}` });
+      }
+    }
+    const within = (b: Box3, p: Vec3): boolean => p.x > b.min.x && p.x < b.max.x && p.z > b.min.z && p.z < b.max.z;
+    for (const c of ranked(list)) {
+      const pos = validReturnPose(this.ph, c.start), right = c.yaw - Math.PI / 2;
+      if (!pos || Math.abs(pos.y - c.boss.pos.y) > 0.5 || !this.clear(pos, 2.2, 'dry')) continue;
+      if (!within(c.court, pos) || !within(c.court, at(pos, right, 6.5))) continue;
+      const his = { ...c.boss.pos, y: c.boss.pos.y + 1.6 };
+      if (this.ph.raycast({ ...pos, y: pos.y + 1.6 }, his) || this.ph.raycast({ ...at(pos, c.yaw + 0.35, -5), y: pos.y + 2.4 }, his)) continue;
+      if (this.runs(pos, right, 6.5, 'dry', RUN)) return { pos, yaw: c.yaw, length: 0, goal: c.boss.pos, boss: c.boss, where: c.where };
+    }
+    return null;
+  };
+
   find(key: PlaceKey): Place | null {
     return key === 'level' ? this.flat() : this[key]();
   }
 }
 
-export const PLACE_KEYS: readonly PlaceKey[] = ['earth', 'wood', 'stone', 'snow', 'water', 'skim', 'dense', 'brush', 'level', 'open', 'drop', 'trunk', 'wall', 'blast', 'stream', 'river', 'waterfall', 'campfire', 'bamboo', 'leaves', 'height', 'bars', 'fort'];
+export const PLACE_KEYS: readonly PlaceKey[] = ['earth', 'wood', 'stone', 'snow', 'water', 'skim', 'dense', 'brush', 'level', 'open', 'drop', 'trunk', 'wall', 'blast', 'river', 'waterfall', 'campfire', 'height', 'bars', 'fort', 'range', 'duel', 'cage', 'wave', 'shrine', 'court', 'stream', 'bamboo', 'leaves'];
 const WOODEN = /trunk|post|pillar|gate/;
 
 /** m from him to the mark, and the lines beside the middle one: m to the side, m up. */
