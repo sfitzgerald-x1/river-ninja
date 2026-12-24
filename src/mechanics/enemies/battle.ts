@@ -5,11 +5,7 @@ import { boxCenter, distXZ, forwardFromYaw, yawOf, type Box3, type Vec3 } from '
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { isArcher } from '../archer';
 import { isPhantom } from '../phantom';
-<<<<<<< HEAD
-import { battleOf, companiesOf, edgeBetween, groundParts, onActiveGround, onGround, setActiveActGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, standsBy, struckStandingBy, type BattleCompany, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
-=======
-import { battleOf, companiesOf, edgeBetween, groundParts, inPassage, onActiveGround, onGround, setActiveActGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, struckStandingBy, type BattleCompany, type BattlePassageV2, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
->>>>>>> origin/main
+import { battleOf, companiesOf, edgeBetween, groundParts, inPassage, onActiveGround, onGround, setActiveActGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, standsBy, struckStandingBy, type BattleCompany, type BattlePassageV2, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
 import type { HitResultEx } from '../shared/damage';
 import { isBossActor } from '../shared/enemy';
 import { arriveOnCap } from '../shared/kinematics';
@@ -54,8 +50,6 @@ export const GARDEN = {
   actGapSec: 4,
   /** (acts with a ground of their own) s to walk over as one opens, in which the clock outside stands; over as soon as he is on it. */
   actGraceSec: 4,
-  /** (the garden by quarters) s between two words to everybody of the open act of where he is: less than any class takes to lose him (3.1), so nobody who is far off walks home. */
-  tellSec: 1,
   /** (an act's `second`) the two change places after so many hits on the one who fights, or after so many s. */
   duelSwapHits: 3,
   duelSwapSec: 12,
@@ -197,8 +191,6 @@ class Garden {
   /** s left to walk over to the ground of the act that has just opened; and has he been there since (`met`), so that its people know of him? */
   private grace = 0;
   private met = true;
-  /** s since everybody of the open act was last told where he is */
-  private toldT = 0;
   /** the keeper and his second: who of them fights (`on`), since when, the hits on him, his health a step ago */
   private duel: { on: number; t: number; hits: number; hp: number } | null = null;
   /** the other one as he stands by (setStandsBy), with his health then; null: nobody does */
@@ -253,7 +245,7 @@ class Garden {
     this.called.clear();
     this.landed.clear();
     this.broken.clear();
-    this.grace = this.toldT = 0;
+    this.grace = 0;
     this.met = true;
     this.duel = this.bow = null;
     this.whites.clear();
@@ -372,7 +364,6 @@ class Garden {
       this.change(ctx, up, fallen, turn);
       this.bows(ctx, up, turn);
       this.loose(ctx, up, turn);
-      this.keepTold(ctx, up);
     }
     // THE TURN: whose act it is, who needs a place near him, and whose every second far turn is
     const now = this.duel?.on ?? this.keeper(), caster = this.acts[this.act - 1]?.caster;
@@ -389,14 +380,10 @@ class Garden {
     this.met = true;
     for (const [id, a] of up) if (!this.waiting.has(id) && !this.broken.has(id) && (id === this.keeper() || id === this.second() || this.landed.has(id))) this.rouse(ctx, a);
   }
-  /** WHILE THE ACT IS OPEN AND HE IS ON ITS GROUND everybody of it who fights goes on knowing where he is, however far off (the Lead f0c3917c): a keeper sees 26 m, and 78 m from the mark
-   *  he would lose him on the way and walk back to his post. (But nobody is told of one who is phased: nobody can perceive him, tuning.ts `phase`.) */
-  private keepTold(ctx: SimContext, up: ReadonlyMap<number, Member>): void {
-    const p = ctx.player;
-    this.toldT += ctx.dt;
-    if (this.toldT < GARDEN.tellSec - 1e-9 || this.between() || !p?.alive() || isPhased(p) || !onActiveGround(ctx.physics, this.spec, p.pos.x, p.pos.z, p.pos.y)) return;
-    this.toldT = 0;
-    for (const [id, a] of up) if (!this.waiting.has(id) && !this.broken.has(id) && this.standing?.id !== id && (id === this.keeper() || id === this.second() || this.landed.has(id))) remind(ctx, a, { ...p.pos });
+  /** Is `id` an active fighting member of the currently open act (keeper, active second, or landed company/wave member — not waiting, broken, or standing by)? */
+  activeInAct(id: number): boolean {
+    if (this.act <= 0 || this.waiting.has(id) || this.broken.has(id) || this.standing?.id === id) return false;
+    return id === this.keeper() || id === this.second() || this.landed.has(id);
   }
   /** THE KEEPER AND HIS SECOND (`second`): one fights, the other stands by, begins nothing and turns the blow that calls him. They change places after so many hits on the one who fights, so many s,
    *  a blow on the one who stands by, or the fighter's fall. Who has a warning or a strike under way ends it first, and may be hurt until then. */
@@ -539,7 +526,6 @@ class Garden {
     this.act++;
     this.actT = 0;
     this.fellT = null;
-    this.toldT = 0;
     this.duel = null;
     this.claim(ctx.physics);
     if (act.ground) {
@@ -619,16 +605,13 @@ interface Run {
   visit: number;
   /** s spent continuously in a `passage` box during the current visit (resets when back on ground or outside the passage) */
   passageT: number;
-<<<<<<< HEAD
   /** s since the last periodic group-notice to living members while fighting on ground (Lead 3ebb64ba) */
   toldT: number;
-=======
   /** (a passage with `refill`) s he owes on the ground before the free stretch is there again (0: it is), and s he has been on it without a break since. */
   passageRefill: number;
   passageRefillT: number;
   /** ... and it was not when this visit began: all of it counts */
   passageSpent: boolean;
->>>>>>> origin/main
   /** those of them for whom it has started over already, until they are back; and how many there have ever been. A FAULT of the game wherever
    *  it is not 0: starting over is the net under it, not its cure. */
   away: Set<number>;
@@ -666,11 +649,7 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-<<<<<<< HEAD
-      return [{ spec, garden, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, passageT: 0, toldT: 0, away: new Set<number>(), everGone: 0 }];
-=======
-      return [{ spec, garden, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, passageT: 0, passageRefill: 0, passageRefillT: 0, passageSpent: false, away: new Set<number>(), everGone: 0 }];
->>>>>>> origin/main
+      return [{ spec, garden, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, passageT: 0, toldT: 0, passageRefill: 0, passageRefillT: 0, passageSpent: false, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -810,24 +789,21 @@ export class Battles {
       // (between two acts it stands too, wherever he is, and nothing is said)
       const walks = !!garden && (garden.walksOver(ctx.dt, p?.pos) || garden.between()), strip = !walks && !!p && inside && !!garden && !onActiveGround(ctx.physics, spec, p.pos.x, p.pos.z, p.pos.y, false);
       this.closeParts(ctx.physics, run, left); // (after those looks: the step in which the last of them falls still counts as inside)
-<<<<<<< HEAD
-      // KEEP TOLD (Lead 3ebb64ba): while the battle is fought, not held, player alive, not phased and on its ground/strip (and not between two acts),
-      // once every BATTLE.tellSec tell every living member who is not standing by where he is so keepers never drop out of alert behind cover.
+      // ONE UNIVERSAL KEEP-TOLD RULE (Lead 3ebb64ba, f4b98f29): while any battle is fought, not held, player alive, not phased and on its ground/strip (and not between two garden acts),
+      // once every BATTLE.tellSec remind every living active member who is not standing by where he is (subsumes Garden.keepTold).
       if (p?.alive() && !isPhased(p) && inside && !garden?.between()) {
         run.toldT += ctx.dt;
         if (run.toldT >= BATTLE.tellSec - 1e-9) {
           run.toldT = 0;
           for (const a of left) {
-            if (!standsBy(ctx.physics, a) && !run.idle.has(a.id) && !garden?.aside(a.id)) tell(ctx, a, { ...p.pos });
+            if (!standsBy(ctx.physics, a) && !run.idle.has(a.id) && (!garden || garden.activeInAct(a.id))) remind(ctx, a, { ...p.pos });
           }
         }
       } else {
         run.toldT = 0;
       }
-=======
       run.passageRefillT = inside ? run.passageRefillT + ctx.dt : 0;
       if (run.passageRefillT >= run.passageRefill - 1e-9) run.passageRefill = 0;
->>>>>>> origin/main
       if (!spec.ground || !p || !p.alive() || inside || walks) {
         run.visit = 0;
         run.passageT = 0;
@@ -1161,11 +1137,8 @@ export class Battles {
       r.gone = 0;
       r.visit = 0;
       r.passageT = 0;
-<<<<<<< HEAD
       r.toldT = 0;
-=======
       r.passageRefill = 0;
->>>>>>> origin/main
       if (this.awayNow?.groupId === groupId) this.awayNow = null;
       Object.assign(r.report, { state: 'waiting', outside: 0 });
       if (r.report.wisps) r.report.wisps.risen = 0;
