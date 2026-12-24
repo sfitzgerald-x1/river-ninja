@@ -215,7 +215,7 @@ export const GARDEN_PLAN = {
   bamboo: {
     // (never at a wall: the user, 24 Dec, "remove some of the weird folliage cover from the walls")
     // (none on the line from the seal to the tower. Loose clumps at the river and between the maples, none longer than it is wide by much: the user, "Get rid of the bamboo blinds")
-    summer: [{ x0: 67.4, z0: 845.2, x1: 70, z1: 847.6 }, { x0: 82.6, z0: 857, x1: 85, z1: 859 }, { x0: 95.4, z0: 850.6, x1: 97.8, z1: 853 }, { x0: 94.8, z0: 837.4, x1: 97.4, z1: 839.4 }, { x0: 55.6, z0: 851.4, x1: 58, z1: 853.6 }] as readonly Rect[],
+    summer: [{ x0: 67.4, z0: 845.2, x1: 70, z1: 847.6 }, { x0: 86.9, z0: 857.2, x1: 89.3, z1: 859 }, { x0: 95.4, z0: 850.6, x1: 97.8, z1: 853 }, { x0: 94.8, z0: 837.4, x1: 97.4, z1: 839.4 }, { x0: 55.6, z0: 851.4, x1: 58, z1: 853.6 }] as readonly Rect[],
     autumn: [] as readonly Rect[],
     spring: [] as readonly Rect[],
     winter: [] as readonly Rect[],
