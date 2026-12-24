@@ -595,6 +595,7 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
     try {
       let without = 0;
       let hits = 0;
+      let waveHits = 0;
       // (she listens herself: a bot is not asked any more once its player is dead, and his last hit would go uncounted)
       let she!: SorceressActor;
       const heard: EnemyMaker = (spawn, level, deps) => {
@@ -639,7 +640,7 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
         say(`10d bench, ${name}, seeds 1 to 20, 3 shurikens, 5 hearts: wins ${won.length} of 20 (${r.filter((x) => x.died).length} deaths, the rest out of time), clear at the median ${middle(won.map((x) => x.clear)).toFixed(1)} s, hearts lost at the median ${lost}, rounds in the fights he wins at the median ${turns}, ${waves} waves in all`);
         say(`10d the Lead's bars, ${name}: at least ${least} wins ${bar(won.length >= least)}${most < Infinity ? `, at most ${most} hearts at the median ${bar(lost <= most)}` : ''}, 4 to 6 rounds at the median ${bar(turns >= 4 && turns <= 6)}`);
       }
-      say(`10d bench: ${hits} hits on him, ${without} without a warning of half a second`);
+      say(`10d bench: ${hits} hits on him (${waveHits} by the wave, ${hits - waveHits} by lights/burst), ${without} without a warning of half a second`);
       expect(without).toBe(0);
     } finally {
       C.shurikenMax = had;
@@ -921,7 +922,7 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
     say(`14d wave: ${WARNS.toFixed(1)} s of warning, ${WAVE.damage} hearts once, carried ${open.far.toFixed(2)} m on open ground, ${Math.hypot(cliff.to.x, cliff.to.z).toFixed(2)} before a drop, ${Math.hypot(wall.to.x, wall.to.z).toFixed(2)} before a wall, ${Math.hypot(edge.to.x, edge.to.z).toFixed(2)} before the edge; her shield down for ${down.toFixed(2)} s`);
   });
 
-  it('14e: the wave comes 30 s into the fight at the soonest, then every 20 s at most', () => {
+  it('14e: the wave comes 8 s into the fight at the soonest, then every 12 s at most', () => {
     const d = duel(at(0, 0, 0), at(0, 0, 9), { hearts: 500 });
     const t0 = d.w.sim.time;
     const began: number[] = [];

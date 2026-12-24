@@ -48,6 +48,12 @@ const held = (s: Stage, he: Vec3, e: Vec3 | null, secs: number, each: () => bool
   }
   return false;
 };
+/** Third-person chase camera behind `he` looking at `target` (needed for classes like sorceress that require wholeOnScreen). */
+const eyeAt = (he: Vec3, target: Vec3, move?: { x: number; y: number }) => {
+  const yaw = Math.atan2(target.x - he.x, target.z - he.z);
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  return { ...emptyInput(), ...(move ? { move } : {}), cameraYaw: yaw, cameraPitch: -0.1, cameraPos: { x: he.x - sy * 6, y: he.y + 2.4, z: he.z - cy * 6 }, aimDir: { x: sy, y: 0, z: cy } };
+};
 const hit = (s: Stage, target: Actor, kind: HitKind, damage: number, from?: Vec3) =>
   deliverHit(s.w.ctx(), target, { ...makeHit(s.player, target, { kind, damage, knockback: 0 }), ...(from ? { thrownFrom: { ...from } } : {}) });
 
@@ -86,8 +92,8 @@ describe.each(OTHERS)('beside a battle he answers as anywhere: %s', (cls) => {
     for (let i = 0; i < 20 * 60; i++) {
       player.health.hp = player.health.max;
       Object.assign(player.pos, he);
-      if (i % 180 === 0 && deliverHit(w.ctx(), e, { ...makeHit(player, e, { kind: 'shuriken', damage: 1, knockback: 0 }), thrownFrom: { ...he } }).applied) hits++;
-      w.step();
+      if (i % 180 === 0) { const r = deliverHit(w.ctx(), e, { ...makeHit(player, e, { kind: 'shuriken', damage: 1, knockback: 0 }), thrownFrom: { ...he } }); if (r.applied || r.deflected) hits++; }
+      w.step(cls === 'sorceress' ? eyeAt(player.pos, e.pos) : undefined);
       const v = e.view(), t = (i + 1) / 60;
       if (e.awareness?.() === 'alert') alert = Math.min(alert, t);
       if (v.telegraph) warned = Math.min(warned, t);
@@ -293,7 +299,7 @@ describe('THE RULE', () => {
         s.player.health.hp = s.player.health.max;
         Object.assign(s.player.pos, he); // (he runs on the spot along the edge: they hear him)
         // (but he stands still for the archer: it aims ahead of one who runs, and he is held to his place)
-        s.w.step(shoots ? emptyInput() : { ...emptyInput(), move: { x: i % 120 < 60 ? 1 : -1, y: 0 } });
+        s.w.step(cls === 'sorceress' ? eyeAt(s.player.pos, s.out.pos, shoots ? undefined : { x: i % 120 < 60 ? 1 : -1, y: 0 }) : shoots ? emptyInput() : { ...emptyInput(), move: { x: i % 120 < 60 ? 1 : -1, y: 0 } });
         const hits = s.w.events('hit', (h) => h.targetId === s.player.id && h.attackerId !== s.player.id);
         for (const h of hits.slice(seen)) {
           const by = s.w.sim.actors.find((a) => a.id === h.p.attackerId);

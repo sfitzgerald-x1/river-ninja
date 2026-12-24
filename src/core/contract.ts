@@ -1563,6 +1563,8 @@ export interface CharacterView {
   castAim?: number;
   /** The Sorceress's crescent Petal Tsunami while active (absent = no wave; fixed at its start and stays if she warps). */
   petalWave?: PetalWaveView;
+  /** With castPattern 'lights': 3 (usual) or 6 (≤ 50% health, every other light cast); absent otherwise. */
+  lightCount?: 3 | 6;
   /** Horizontal metres from his position to where the cast stops, clipped to the first solid (so a pillar that blocks a
    *  bolt shows as cover). 'fan': one entry per bolt, left to right (to its floor contact, or its range); 'line': one
    *  entry, the line's length to the first wall. Absent = renderers draw a short direction tell only. */

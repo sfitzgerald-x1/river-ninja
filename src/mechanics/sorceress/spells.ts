@@ -33,8 +33,8 @@ export const SORCERESS = {
   burst: { within: 4, draw: 0.8, radius: 4.5, damage: 1, knockback: 6 }, // m (over the ground); s; m, a ball round her middle; hearts; * m/s
   // THE PETAL TSUNAMI (the user): a wave as wide as her court that rolls at him. The line it rises from is laid down as the swelling begins, and never turns
   wave: {
-    first: 30, // s into the fight before the first …
-    every: 20, // … and s at least from the beginning of one to the beginning of the next
+    first: 8, // s into the fight before the first …
+    every: 12, // … and s at least from the beginning of one to the beginning of the next
     swell: 1.2, // s, knee-high: the warning …
     rise: 0.3, // … and s in which it stands up. It hurts nobody before it rolls
     knee: 0.5, // * m high while it swells (looks only)

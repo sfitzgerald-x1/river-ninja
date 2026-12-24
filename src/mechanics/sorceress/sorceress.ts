@@ -24,7 +24,7 @@ import { ARCHER_AI, shotBookFor } from '../archer';
 import { maySlot, noteArrow, stampEligible, type Eligibility, type PressureArcher, type PressureFacts } from '../archer/pressure';
 import { DROP_HIT_KIND, dropNumbers } from '../combat/drop';
 import { NinjaActor, squadFor, type Squad } from '../enemies';
-import { closedGround, edgeBetween, heldGround, onGround, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
+import { keepsToEdge, closedGround, edgeBetween, heldGround, onGround, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
 import { BERSERK_RESPECT, BerserkRespect, inBerserk, type Respect } from '../shared/berserkRespect';
 import { deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { bossHoldsAlliesAt, classVariance, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
@@ -341,7 +341,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (this.stage === 'ground') this.post.y = this.pos.y = this.home.y;
     else this.lift = SORCERER.height;
     this.ground = new Ground(ctx.level, { ...this.home });
-    this.ground.edge = (x, z) => (this.boxes !== null && !onGround(this.boxes, x, z)) || (!!ctx.level.battles && !this.astray && wrongSide(ctx.physics, this, x, z));
+    this.ground.edge = (x, z) => (this.boxes !== null && !onGround(this.boxes, x, z)) || (!!ctx.level.battles && keepsToEdge(ctx.physics, this) && !this.astray && wrongSide(ctx.physics, this, x, z));
     this.ground.held = this.boxes !== null;
     if (this.ground.at(ctx, this.home.x, this.home.z) === null) console.error(`[sorceress] ${this.id}: the middle of her ground is closed to her (a wall, a bank, or outside her own boxes)`);
     const now = () => this.lastCtx ?? ctx;
@@ -768,7 +768,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   }
   private stepBattle(ctx: SimContext): void {
     // (up on her balcony and on her way down she may be outside the battle's ground: she is not astray)
-    this.astray = this.stage === 'ground' && wrongSide(ctx.physics, this, this.pos.x, this.pos.z);
+    this.astray = this.stage === 'ground' && keepsToEdge(ctx.physics, this) && wrongSide(ctx.physics, this, this.pos.x, this.pos.z);
     this.ground!.held = this.boxes !== null || heldGround(ctx.physics, this) !== null;
     this.keeps = this.alive() && standsBy(ctx.physics, this);
     const blow = struckStandingBy(ctx.physics, this.id);
@@ -1139,7 +1139,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       ground: G,
       floor: (c, x, z) => this.floor(c, x, z),
       sees: (c, x, z, q) => this.sees(c, x, z, q),
-      inside: (x, z) => this.insideEdge(x, z) && !wrongSide(ctx.physics, this, x, z),
+      inside: (x, z) => this.insideEdge(x, z) && (!keepsToEdge(ctx.physics, this) || !wrongSide(ctx.physics, this, x, z)),
       rng: this.rng,
       hider,
       minFromPlayer: this.keepOff(),
