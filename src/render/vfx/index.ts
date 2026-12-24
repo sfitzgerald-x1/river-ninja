@@ -21,6 +21,8 @@ import { clearWhites, noteBodies, noteWhite, silent, WHITE_AMBUSH } from './whit
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { across, bowOf, drawsBow, type FarSign, farness, flashes, paintSign, signHeight, swell } from './farSign';
 import { PeonySpells, crimson as peony, silver as peonyLight } from './peony';
+import { SakuraCrest } from './sakuraCrest';
+import { WaveTrack } from './sakuraWave';
 import { crookOf, cssOf, type Flame, flameOf, handFlame, isSorcerer, isTumbling, palmOf, type ChargeLight, chargeSize, paintCharge, staffLight, TUMBLE } from './sorcerer';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
@@ -313,6 +315,8 @@ export class InkVfx implements VfxSystem {
     }
   }
   private readonly peonySpells = new PeonySpells();
+  private readonly wave = new WaveTrack();
+  private crest?: SakuraCrest;
   private camera?: T.PerspectiveCamera;
   private towardEye = new T.Vector3();
   private portalZoom = 1;
@@ -463,6 +467,7 @@ export class InkVfx implements VfxSystem {
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
     scene.userData.pressed = this.encounters.pressed; scene.userData.hiddenMark = this.encounters.hidden; this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface; this.encounters.solids = () => (this.physics ?? this.ownPhysics)?.dynamicVersion?.() ?? 0;
+    this.wave.clear(); this.crest?.dispose(); this.crest = undefined;
     this.cages?.dispose(); this.cages = new FireCages(scene);
     this.lowFire?.dispose(); this.lowFire = this.encounters.low = new LowFire(scene); for (const w of this.warnings) w.low = this.lowFire;
   }
@@ -500,6 +505,7 @@ export class InkVfx implements VfxSystem {
   private clear() {
     this.farSigns.length = this.charges.length = this.glints = 0;
     this.peonySpells.clear();
+    this.wave.clear(); this.crest?.dispose(); this.crest = undefined;
     this.gateDust.clear(); this.gateHeal.clear();
     this.endsAfter.clear(); this.warningsAfter.clear(); this.meteorsAfter.clear(); this.litAfter.clear(); this.strokesAfter.clear(); this.tellsAfter.clear();
     for (const m of this.fanMarkers) m.active = false; this.fanVolley.ids.length = 0;
@@ -2951,6 +2957,10 @@ export class InkVfx implements VfxSystem {
     this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
     const he = this.player; if (he) { this.heart.x = he.pos.x; this.heart.y = he.pos.y + 0.72 * he.height; this.heart.z = he.pos.z; } this.wells.update(time, he ? this.heart : undefined);
     this.wards?.update(time, this.player?.pos ?? null, views);
+    if (!he || this.ended) this.wave.clear();
+    const wave = this.wave.sample(he && !this.ended ? views.find(v => v.petalWave)?.petalWave : undefined, simDt);
+    if (wave && this.scene) this.crest ??= new SakuraCrest(this.scene);
+    this.crest?.update(this.camera, he?.pos ?? this.heart, wave);
     if (this.gateDust.active) this.gateDust.step(time, this.rand, this.gatePuff);
     if (this.gateHeal.active) this.gateHeal.step(time, this.rand, this.healPuff);
     if (!this.masterSwipe && this.scene?.userData.masterBlade) this.masterSwipe = new MasterSwipe(this.scene);
