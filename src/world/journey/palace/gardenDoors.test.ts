@@ -331,7 +331,7 @@ describe("the garden's four gates", () => {
 
   it('two edges at each but spring’s: room to stand on them, clear of the leaves, the trunks and the stone’s whole way; over them the wall goes on smoothly', () => {
     const edges = places.map((D) => made.filter((s) => s.tag === E.tag && near(D, s) && Math.abs(standsOut(D, s) - E.deep) < 1e-3));
-    expect(edges.map((q) => q.length)).toEqual([2, 2, 2, 2]);
+    expect(edges.map((q) => q.length)).toEqual([0, 2, 2, 2]);
     for (const [i, D] of places.entries()) expect(edges[i].map((s) => Math.sign(alongFace(D, s)[0])).sort((a, b) => a - b), `gate ${D.group}: one on either side`).toEqual(D.group === 1 ? [] : [-1, 1]);
     const moving = [...made.filter((s) => s.tag === DOOR_PARTS.trunk || places.some((d) => s.tag === doorTag(d.group))), ...Array.from({ length: 49 }, (_, k) => rolled(stoneRolled((P.doors.opens[4] * k) / 48))).flat()];
     const meets = (a: Solid, b: Solid) => (['x', 'y', 'z'] as const).every((k) => Math.min(a.box.max[k], b.box.max[k]) - Math.max(a.box.min[k], b.box.min[k]) > 1e-6);
