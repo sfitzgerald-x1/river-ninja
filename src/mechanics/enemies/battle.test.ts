@@ -558,8 +558,10 @@ describe('one fight on one ground', () => {
       if (res.reset.includes(78)) { onReset = b.away(); break; }
     }
     expect(onReset?.left, 'hits 0 on reset step').toBe(0);
-    w.step(emptyInput());
-    b.step(w.ctx());
+    // (as HeartBattles.putBack does on reset: fresh unaware enemy replaces the alert one; even with player outside at z=-5, away() is null)
+    const fresh = world([spawn(7801, at(0, 0, 10), PI, { groupId: 78 })], at(0, 0, -5), l);
+    fresh.step(emptyInput());
+    b.step(fresh.ctx());
     expect(b.away(), 'null on next step after reset').toBeNull();
   });
   it('his first blow begins it for all: three who look away from one another, one assassinated: the others are awake in that step, and he takes no second, 20 of 20', () => {
