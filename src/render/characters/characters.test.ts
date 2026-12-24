@@ -2452,7 +2452,28 @@ describe('3D character renderer', () => {
     }
     g.dispose();
   });
-  it.each(['blade', 'archer', 'phantom', 'heavy', 'shogun'] as const)(
+  it.each(['blade', 'archer', 'phantom'] as const)('paints two separate eyes and a black wrap on the %s', (role) => {
+    const g = model('ninja', role);
+    const { position, swatch } = g.attributes;
+    const eyes = [new T.Box3(), new T.Box3()];
+    const p = new T.Vector3();
+    const neck = new Set<number>();
+    for (let i = 0; i < position.count; i++) {
+      const joint = joints[swatch.getX(i)], pigment = swatch.getY(i);
+      if (joint === 'neck') neck.add(pigment);
+      if (joint !== 'hood' || pigment !== (role === 'phantom' ? 18 : 4)) continue;
+      p.fromBufferAttribute(position, i);
+      eyes[p.x > 0 ? 1 : 0].expandByPoint(p);
+    }
+    expect(neck).toEqual(new Set([0, 8]));
+    for (const eye of eyes) {
+      expect(eye.getSize(p).x).toBeGreaterThan(.1);
+      expect(eye.min.z).toBeGreaterThan(.29);
+    }
+    expect(eyes[1].min.x - eyes[0].max.x).toBeGreaterThan(.05);
+    g.dispose();
+  });
+  it.each(['heavy', 'shogun'] as const)(
     'keeps one level, tapered eye cut on the head of the %s',
     (role) => {
       const kind = role === 'shogun' ? role : 'ninja';

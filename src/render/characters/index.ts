@@ -18,6 +18,7 @@ import { arrowGeometry, drawingBow } from './bow';
 import { unravel } from './unravel';
 import { brushTexture, paint, washes } from './paint';
 import { Rig } from './pose';
+import { wearsJacket } from './rivals';
 import { masterPointZ } from './dimensions';
 import { acquireLibrary, releaseLibrary, type Library } from './library';
 import { Scarf } from './scarf';
@@ -344,8 +345,11 @@ class ActorInk {
     skinInk.defines.BASE_SKIN = 1;
     skin.material = skinInk;
     this.coats.push(skinInk);
-    if (kind === 'player') {
-      for (const coat of this.coats) coat.defines.PLAYER_INK = 1;
+    if (kind === 'player' || (kind === 'ninja' && wearsJacket(variant))) {
+      for (const coat of this.coats) {
+        coat.defines.PLAYER_INK = 1;
+        if (kind === 'ninja') coat.defines.RIVAL = variant === 'archer' ? 2 : 1;
+      }
       this.coats[0].uniforms.stride = this.coats[1].uniforms.stride = { value: 0 };
     }
     if (variant === 'bandit') {
@@ -514,9 +518,11 @@ class ActorInk {
     this.wash.spectral.value = this.variant === 'hollowRonin' && !v.exposed ? 1 : 0;
     const floating = this.variant === 'dragonEmpress';
     this.wash.updraft.value.set(0, time);
-    if (this.kind === 'player') {
+    const stride = this.coats[0].uniforms.stride;
+    if (stride) {
       const speed2 = v.vel.x * v.vel.x + v.vel.z * v.vel.z;
-      this.coats[0].uniforms.stride.value = v.anim === 'run' ? smoothstep(9, 49, speed2) : 0;
+      const moving = v.anim === 'run' || (this.kind === 'ninja' && v.anim === 'sprint');
+      stride.value = moving ? smoothstep(9, 49, speed2) : 0;
     }
     if (this.variant === 'banditKing') {
       // Recovery has no attack tag. Keep the rush through its own recovery

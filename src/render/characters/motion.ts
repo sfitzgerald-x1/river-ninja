@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import { clamp, damp, smoothstep } from '../../core/math';
 import { align } from './align';
+import { wearsJacket } from './rivals';
 
 const xAxis = new T.Vector3(1, 0, 0);
 const zAxis = new T.Vector3(0, 0, 1);
@@ -315,7 +316,8 @@ export class Motion {
       const sweep = a === 'throw' || a === 'cast' ? 1 - smoothstep(0, 0.16, p) + smoothstep(0.73, 1, p) : 1;
       if (!sweep) return;
       // A moving throw/cast borrows the gait at either end of its envelope.
-      if (v.kind === 'player' && (a === 'sprint' || ((a === 'throw' || a === 'cast') && speed > 8.5))) {
+      const pursuit = red && wearsJacket(v.ninjaClass ?? 'blade') && (a === 'run' || a === 'sprint');
+      if (pursuit || (v.kind === 'player' && (a === 'sprint' || ((a === 'throw' || a === 'cast') && speed > 8.5)))) {
         this.sprintBeat = 0.06 * Math.sin(cycle);
         this.sprintArms(smoothstep(0, 0.08, fast) * sweep);
         return;
