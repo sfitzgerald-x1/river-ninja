@@ -7,7 +7,9 @@
 //   - A blow of the player's that lands while the PLAYER stands beyond the guard's leash, measured from the guard's post,
 //     stretches that leash to `factor` times its length for `after` s. Every such blow begins the `after` s again.
 //   - When they are over he walks home as he does today.
-//   - A blow from beyond the stretched leash costs him nothing: he cannot answer it, so it is not taken (`outOfAnswer`).
+//   - A blow from beyond the stretched leash AND beyond his own reach from there costs him nothing: he cannot answer it,
+//     so it is not taken (`outOfAnswer`). `reach` is how far his longest attack carries from where he stands: a player
+//     who stands a step past the stretched leash, in front of a guard at its end, is in his reach and his blows count.
 //
 // WHAT THIS FILE DOES NOT DECIDE, and every class keeps as it is (the captain's three limits):
 //   1. A gate, a seal or a guard box that holds him today holds him still: the class clamps to those AFTER asking here.
@@ -29,11 +31,12 @@ export class LeashStretch {
 
   /**
    * A blow of the player's has landed on him. `playerFromPost`: the PLAYER's distance from the guard's post, in plan, m.
-   * `base`: his leash as his class holds it today. Returns whether the blow counts: false if the player stands beyond the
-   * stretched leash, where nothing of his can answer.
+   * `base`: his leash as his class holds it today. `reach`: m his longest attack carries (0: none given). Returns whether
+   * the blow counts: false if the player stands beyond the stretched leash and his reach from it, where nothing of his
+   * can answer.
    */
-  struck(now: number, playerFromPost: number, base: number): boolean {
-    if (outOfAnswer(playerFromPost, base)) return false;
+  struck(now: number, playerFromPost: number, base: number, reach = 0): boolean {
+    if (outOfAnswer(playerFromPost, base, reach)) return false;
     if (playerFromPost > base) this.until = now + LEASH_STRETCH.after;
     return true;
   }
@@ -54,7 +57,8 @@ export class LeashStretch {
   }
 }
 
-/** Does the player stand beyond even the stretched leash? A blow from there costs the guard nothing. */
-export function outOfAnswer(playerFromPost: number, base: number): boolean {
-  return playerFromPost > base * LEASH_STRETCH.factor;
+/** Does the player stand beyond even the stretched leash and the guard's `reach` from its end? A blow from there costs
+ *  the guard nothing. */
+export function outOfAnswer(playerFromPost: number, base: number, reach = 0): boolean {
+  return playerFromPost > base * LEASH_STRETCH.factor + reach;
 }

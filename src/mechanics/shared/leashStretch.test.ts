@@ -51,6 +51,19 @@ describe('struck from beyond his leash, he comes', () => {
     expect(s.stretched(7)).toBe(false);
   });
 
+  it('his reach counts: a player a step past the stretched leash, in front of a guard at its end, can be answered, so his blows land', () => {
+    const REACH = 3.5;
+    const s = new LeashStretch();
+    // (without a reach given, a step past twice the leash is out of answer, as before)
+    expect(outOfAnswer(BASE * 2 + 1, BASE)).toBe(true);
+    expect(outOfAnswer(BASE * 2 + 1, BASE, REACH)).toBe(false);
+    expect(s.struck(0, BASE * 2 + 1, BASE, REACH)).toBe(true);
+    expect(s.stretched(0.1)).toBe(true);
+    // (beyond his reach from the leash's end nothing of his answers)
+    expect(outOfAnswer(BASE * 2 + REACH + 0.1, BASE, REACH)).toBe(true);
+    expect(s.struck(1, BASE * 2 + REACH + 0.1, BASE, REACH)).toBe(false);
+  });
+
   it('put back, there is no stretch', () => {
     const s = new LeashStretch();
     s.struck(0, 20, BASE);

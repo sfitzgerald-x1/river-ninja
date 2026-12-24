@@ -669,7 +669,7 @@ export class HeavyActor implements EnemyActor {
     if (!this.held && pl && hit.attackerId === pl.id) {
       const was = this.leashStretch.stretched(ctx.time);
       const dFromPost = distXZ(pl.pos, this.post);
-      if (!this.leashStretch.struck(ctx.time, dFromPost, HEAVY.guardLeash)) return NO_HIT;
+      if (!this.leashStretch.struck(ctx.time, dFromPost, HEAVY.guardLeash, HEAVY_V2.thrust.lunge + HEAVY_V2.thrust.cut.reach)) return NO_HIT;
       fromBeyond = dFromPost > HEAVY.guardLeash;
       if (fromBeyond && !was) {
         this.leashOut = 0; // (he may be on his way home from the leash's end)

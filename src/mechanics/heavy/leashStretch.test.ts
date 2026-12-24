@@ -10,7 +10,7 @@ import { onGround } from '../shared/battle';
 import { deliverHit, makeHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { LEASH_STRETCH } from '../shared/leashStretch';
 import { HEAVY } from '../shared/tuning';
-import { HEAVY_AI, STRETCH_OTHER_POSTS, type HeavyActor } from './heavy';
+import { HEAVY_AI, HEAVY_V2, STRETCH_OTHER_POSTS, type HeavyActor } from './heavy';
 import { alertOn, at, flatLevel, setup, spawn } from './testkit';
 
 const LEASH = HEAVY.guardLeash, FAR = LEASH * LEASH_STRETCH.factor;
@@ -129,8 +129,10 @@ describe('the stretched leash', () => {
     expect(crossed).toBeLessThanOrEqual(8);
   });
 
-  it(`a blow from 30 m costs him nothing, wakes nobody and stretches nothing; control: from ${FAR} m it lands`, () => {
-    const f = fight([heavy()], at(0, 0, -30)); // (behind him, where no guard turns it)
+  it(`a blow from beyond 2×leash + reach costs him nothing, wakes nobody and stretches nothing; control: at the doubled leash's end, a player 1.5 m in front (past 2×leash) hurts him with blade and star and he answers`, () => {
+    const REACH = HEAVY_V2.thrust.lunge + HEAVY_V2.thrust.cut.reach;
+    const BEYOND = Math.ceil(FAR + REACH + 2);
+    const f = fight([heavy()], at(0, 0, -BEYOND)); // (behind him, where no guard turns it)
     const r = f.strike();
     expect([r.applied, r.damage]).toEqual([false, 0]);
     expect(f.h.hp()).toBe(HEAVY.hp);
@@ -140,10 +142,25 @@ describe('the stretched leash', () => {
     expect(far).toBeLessThan(0.1);
     expect(f.h.hp()).toBe(HEAVY.hp);
 
-    const c = fight([heavy()], at(0, 0, -FAR));
-    expect(c.strike().applied).toBe(true);
-    expect(c.h.hp()).toBeLessThan(HEAVY.hp);
-    expect(c.h.awareness()).toBe('alert');
+    // Control: heavy at doubled leash (FAR = 28 m), player 1.5 m in front of him (29.5 m > 28 m from post, within 28 + reach):
+    // both blade and star cost him health, and he opens a warning to answer.
+    const c = fight([heavy()], at(0, 0, FAR + 1.5));
+    Object.assign(c.h.pos, at(0, 0, FAR));
+    c.h.yaw = Math.PI; // back turned so his front guard doesn't deflect the test blows
+    const hp0 = c.h.hp();
+    const star = c.strike(10);
+    expect(star.applied, 'star lands at 29.5 m').toBe(true);
+    expect(c.h.hp(), 'star costs health').toBeLessThan(hp0);
+    const hp1 = c.h.hp();
+    const blade = deliverHit(c.w.ctx(), c.h as never, makeHit(c.w.player as never, c.h as never, { kind: 'swipe', damage: 12, heavy: true, knockback: 0 }));
+    expect(blade.applied, 'blade lands at 29.5 m').toBe(true);
+    expect(c.h.hp(), 'blade costs health').toBeLessThan(hp1);
+    let answered = false;
+    c.run(4, undefined, () => {
+      answered ||= !!c.h.view().telegraph;
+      return answered;
+    });
+    expect(answered, 'he answers the player 1.5 m in front of him').toBe(true);
   });
 
   it(`${LEASH_STRETCH.after} s after the last blow his own leash holds again: he walks home, and heals nothing on the way`, () => {
