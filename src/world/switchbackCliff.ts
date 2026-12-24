@@ -15,15 +15,18 @@ export const SWITCHBACK_CLIFF = {
   strip: { x0: 34, x1: 66, z0: 434, z1: 438, y: 51 },
   corner: [68, 434] as [number, number],
   ledges: [
-    { x0: 36, x1: 48, z0: 440, z1: 444, y: 61.1 },
-    { x0: 54, x1: 64, z0: 440, z1: 444, y: 60.8 },
+    // Left ledge: deeper in the west (z 440..444), steps back to z 442..444 at x 44..48, rising and falling organically (60.6..62.4 m)
+    { x0: 36, x1: 42, z0: 440, z1: 444, y0: 60.6, y1: 62.4 },
+    { x0: 44, x1: 48, z0: 442, z1: 444, y0: 62.0, y1: 61.3 },
+    // Right ledge: starts lower & recessed at x 54 (60.3 m), rises organically and runs into the natural eastern slope at x 66 (65.0 m)
+    { x0: 54, x1: 66, z0: 440, z1: 444, y0: 60.3, y1: 65.0 },
   ],
-  /** its toe (z 438) stands in the strip's last row; it leans on the rises behind */
-  buttress: { x0: 50, x1: 52, z0: 438, z1: 444, y: 64.5, top: 65.2 },
-  /** each row's height; every second bay of `bay` m stands `step` higher */
-  rises: { x0: 36, x1: 64, rows: [[446, 66], [448, 66.5], [450, 67]] as [number, number][], bay: 6, step: 0.6 },
+  /** sits between the two ledges and juts forward in front of the left ledge's x 44..48 recess */
+  buttress: { x0: 50, x1: 52, z0: 440, z1: 444, y: 64.5, top: 65.6 },
+  /** each row's height; organic crags breaking up the skyline against the snow */
+  rises: { x0: 36, x1: 64, rows: [[446, 66.2], [448, 66.8], [450, 67.3]] as [number, number][], bay: 6, step: 0.9 },
   /** the roughness, m from lowest to highest: on the ledges, and on bare rock */
-  rough: { ledge: 0.2, rock: 0.4 },
+  rough: { ledge: 0.35, rock: 0.65 },
 } as const;
 /** Its rock, declared to the ground's validators (`ReliefInfo.declared`), a cell round every vertex it may move: steeper than 70 degrees on purpose. */
 export const SWITCHBACK_CLIFF_FACES = { kind: 'cliff' as const, name: 'the stepped cliff above the waystation switchback', rect: { x0: 32, x1: 70, z0: 432, z1: 454 } };
@@ -41,9 +44,17 @@ function shapeAt(x: number, z: number): { y: number; paint: number | null } | nu
   if (inside(B, x, z)) return { y: B.y + ((B.top - B.y) * (z - B.z0)) / (B.z1 - B.z0) + q.rock * (rough(x, z) - 0.5) * (z > B.z0 ? 1 : 0), paint: 2 };
   // (the strip's last row is the foot of the faces: rock, so the faces are drawn as rock up to the ledges' earth)
   if (inside(strip, x, z)) return { y: strip.y, paint: z === strip.z1 ? 2 : null };
-  for (const l of ledges) if (inside(l, x, z)) return { y: l.y + q.ledge * (rough(x, z) - 0.5), paint: 0 };
+  for (const l of ledges)
+    if (inside(l, x, z)) {
+      const u = (x - l.x0) / Math.max(1, l.x1 - l.x0);
+      const y = l.y0 + (l.y1 - l.y0) * u + q.ledge * (rough(x, z) - 0.5);
+      // (let the east end of the right ledge blend naturally into rock paint where it meets the slope)
+      return { y, paint: x >= 64 ? 2 : 0 };
+    }
+  // (recessed cliff face in front of the shallower half of the left ledge, x 44..48, z 440)
+  if (x >= 44 && x <= 48 && z === 440) return { y: strip.y + 0.15 * rough(x, z), paint: 2 };
   const row = R.rows.find(([at]) => at === z);
-  if (row && x >= R.x0 && x <= R.x1) return { y: row[1] + (Math.floor((x - R.x0) / R.bay) % 2) * R.step + q.rock * rough(x, z), paint: 2 };
+  if (row && x >= R.x0 && x <= R.x1) return { y: row[1] + Math.sin(x * 0.27 + z * 0.19) * R.step + q.rock * rough(x, z), paint: 2 };
   return null;
 }
 
