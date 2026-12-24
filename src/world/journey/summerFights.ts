@@ -51,7 +51,7 @@ export const SUMMER_KEEPERS = {
   gate: { bar: 0.25, court: [-70, -14, 56, 100] },
   /** THE SHRINE BEHIND THE BAR, instead of the River shrine: level ground, out of every villager's sight, 5 m and more from the wall and the water. `id`: new, fixed for good.
    *  `zone` [x0, z0, x1, z1]: across the road, wholly behind the bar; so that it saves on whichever side he runs past; the shrine stands 3.1 m off the road's middle */
-  shrine: { id: 94, was: 'Hamlet shrine', name: 'Village gate shrine', at: [-32, 140.5], toward: [-25.4, 135.1], zone: [-34, 135.5, -30, 139.5] },
+  shrine: { id: 94, was: 'Hamlet shrine', name: 'Village gate shrine', at: [-27, 131], toward: [-22, 126], zone: [-29, 129, -21, 136] },
   /** THE RICE CAMP's ARCHER steps back 7.6 m south, still over her fire: from where she stood she saw whoever rests at the shrine (nowhere behind the
    *  gate was out of her sight). 44.5 m from every place within 3 m of it: out of her reach (the Mechanics Lead's 44 m) */
   archer: { id: 2023, at: [-15.5, 96] },

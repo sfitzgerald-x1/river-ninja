@@ -37,7 +37,7 @@ const ROAD_RUNS: Record<string, { reach: string[]; zone: string[] }> = {
   'Sakura shrine': { reach: ['grove as drawn', 'grove reversed'], zone: [] },
   // (behind the sakura maze's gate: on the maze's own road he takes it by its zone, either way)
   'Fort shrine': { reach: ['toll-road as drawn', 'toll-road reversed'], zone: ['sakura-maze as drawn', 'sakura-maze reversed'] },
-  'Village gate shrine': { reach: ['town-road as drawn', 'town-road reversed'], zone: [] },
+  'Village gate shrine': { reach: [], zone: ['town-road as drawn', 'town-road reversed'] },
   'Spur shrine': { reach: ['spur-top as drawn', 'spur-top reversed'], zone: [] },
   'Gorge shrine': { reach: ['far-deck reversed'], zone: [] },
   // (the bamboo valley: the Stables shrine stands on the village's road now, with the village's number)
