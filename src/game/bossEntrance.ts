@@ -107,7 +107,12 @@ export interface EntranceBeat {
   jolt?: EntranceJolt | null;
   /** Optional title card for the four garden leaders (`HudView.bossEntrance.title`). */
   title?: NonNullable<HudView['bossEntrance']>['title'];
+  /** Mid-fight entrances (`amid`): cannot be skipped at all — no key, no tap, no hint (Captain 09826063). */
+  noSkip?: boolean;
 }
+
+/** Seconds after any skippable entrance begins before a freshly pressed skip input is accepted (Captain 09826063). */
+export const SKIP_GUARD_S = 0.8;
 
 export class BossEntrance {
   /** Ids of the entrances already watched or skipped: only these can be skipped. */
@@ -125,6 +130,8 @@ export class BossEntrance {
   private elapsed = 0;
   /** Space skipped it and has not been let go since: the player must not jump with it. */
   private swallowJump = false;
+  /** True once jump has been observed released since this entrance began (a jump held from before never skips). */
+  private jumpSeenUp = false;
   /** The player's camera as the entrance found it (null: none taken, or given back). */
   private home: { position: Vec3; target: Vec3; fov?: number; endPos?: Vec3; endYaw?: number } | null = null;
   /** When a multi-shot entrance ends (or is skipped) before `applyCamera` ran, remember the last `lookAt` so the next `applyCamera` still aims the player's camera at it. */
@@ -152,9 +159,9 @@ export class BossEntrance {
     if (!this.spec) return 0;
     return this.spec.duration > 0 ? clamp(this.elapsed / this.spec.duration, 0, 1) : 1;
   }
-  /** The first viewing plays to its end unless `skipFirst` is set. */
+  /** Mid-fight (`noSkip`) entrances cannot be skipped; others require `SKIP_GUARD_S` (0.8 s) and either `skipFirst` or having been seen. */
   get skippable(): boolean {
-    return this.spec !== null && (!!this.spec.skipFirst || this.seen.has(this.spec.id));
+    return this.spec !== null && !this.beat.noSkip && this.elapsed >= SKIP_GUARD_S - 1e-9 && (!!this.spec.skipFirst || this.seen.has(this.spec.id));
   }
   /** For RunSave.seenEntrances: sorted, each once. */
   seenIds(): string[] {
@@ -167,6 +174,15 @@ export class BossEntrance {
     if (this.spec?.id === spec.id || this.waiting.some((w) => w.spec.id === spec.id)) return;
     if (!this.spec && !this.waiting.length && this.mayStart()) this.begin(spec, beat);
     else this.waiting.push({ spec, beat });
+  }
+
+  /** Abort the active entrance immediately on death/reset (does not mark unseen entrances as seen, does not fire `onSkip`). */
+  abort(): void {
+    const spec = this.spec;
+    if (!spec) return;
+    const known = this.seen.has(spec.id);
+    this.finish(spec, true);
+    if (!known) this.seen.delete(spec.id);
   }
 
   /** Skip it at once, outside step() (a touch button); call applyCamera() after it. True if it was skipped. */
@@ -188,7 +204,8 @@ export class BossEntrance {
     }
     const spec = this.current;
     if (!spec) return { skipped: false, ended: false };
-    if (this.skippable && (input.pressed.jump || tapSkip)) {
+    if (!input.down.jump && !input.pressed.jump) this.jumpSeenUp = true;
+    if (this.skippable && ((this.jumpSeenUp && input.pressed.jump) || tapSkip)) {
       if (input.pressed.jump || input.down.jump) this.swallowJump = true;
       this.requestSkip();
       return { skipped: true, ended: true };
@@ -361,6 +378,7 @@ export class BossEntrance {
     this.spec = spec;
     this.beat = beat;
     this.elapsed = 0;
+    this.jumpSeenUp = false;
     this.chainedIn = chainedIn;
     this.hooks.onStart?.(spec);
   }

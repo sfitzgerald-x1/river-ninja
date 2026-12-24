@@ -780,12 +780,12 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       },
       onSkip: () => {
         if (!shown || shown.watches) return; // (spring's opening: onEnd does it all)
+        shown.keeper?.skipEnter?.(context());
         if (shown.cues && !shown.cueSkipped) {
           shown.cueSkipped = true;
           const pos = shown.keeper ? copy3(shown.keeper.pos) : copy3(stage.entrances[shown.act][0].to);
           sim.events.emit('bossEntranceCue', { id: entrance.current?.id ?? SHOTS[shown.act].id, cue: 'skipped', pos });
         }
-        shown.keeper?.skipEnter?.(context());
         if (!shown.amid) settleLeads();
         if (shown.act === 1) {
           shutterWanted = true;
@@ -946,7 +946,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       // Single-shot with until === duration -> hard cut straight back behind the player (no glide through cherry walk planks).
       const spec: BossEntranceSpec = { id: shot.id, keeperId: id, camPos, lookAt, duration, shots: [{ until: duration, camPos: [camPos], lookAt: [lookAt], fov: 46 }] };
       const jolt = shot.beat.jolt ? { ...shot.beat.jolt, at: (shot.beat.jolt.at * Math.max(SHOT_S, wait + secs)) / duration } : null;
-      entrance.trigger(spec, { jolt, title: shot.title });
+      entrance.trigger(spec, { jolt, title: shot.title, noSkip: true });
       sim.events.emit('bossEntrance', spec);
       return;
     }
@@ -964,12 +964,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   /** Broken off, not ended: nobody is put anywhere, and one he has not seen to its end counts as not seen. */
   function cancelEntrance(): void {
     shown = null; // (its hooks have nothing left to do)
-    const spec = entrance.current;
-    if (!spec) return;
-    const known = entrance.seen.has(spec.id);
-    entrance.seen.add(spec.id); // (only a known one can be cut short)
-    entrance.requestSkip();
-    if (!known) entrance.seen.delete(spec.id);
+    entrance.abort();
   }
 
   /** The Butcher stands in his niche and looks out, as before he was called. */

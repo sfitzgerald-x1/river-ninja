@@ -515,16 +515,20 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     p.battles.rewind();
     p.step();
     expect(cues).toEqual([]);
-    // Second time: skip right after leap starts -> emits 'skipped' once and nothing after
+    // Second time: mid-fight Butcher leap cannot be skipped (even with jump pressed, held, or tapped), so it plays in full with all three cues again!
     p.callButcher();
-    garden.stepEntrance(emptyInput(), FIXED_DT); // fires 'leap' at t = 0
-    garden.entrance.requestSkip();
-    p.step();
-    expect(garden.entrance.active).toBe(false);
-    expect(cues.map((c) => c.cue)).toEqual(['leap', 'skipped']);
-    // Stepping further emits nothing else
-    for (let n = 0; n < 30; n++) p.step();
-    expect(cues.map((c) => c.cue)).toEqual(['leap', 'skipped']);
+    const jumpPress = emptyInput();
+    jumpPress.down.jump = true;
+    jumpPress.pressed.jump = true;
+    expect(garden.stepEntrance(jumpPress, FIXED_DT, true).still, 'jump + tap on call frame does not skip').toBe(true);
+    expect(garden.entrance.skippable).toBe(false);
+    expect(garden.entrance.requestSkip()).toBe(false);
+    p.until(() => !garden.entrance.active, 5, 'second Butcher leap plays to end');
+    expect(cues).toEqual([
+      { id: LEAP, cue: 'leap', seconds: 1.08 },
+      { id: LEAP, cue: 'land' },
+      { id: LEAP, cue: 'scrape', seconds: 0.9 },
+    ]);
   }, T);
 
   it('niche shutter: stays open while the player is in the niche as the Butcher lands, and shuts once he steps out; on a load with spring won it is shut', () => {
@@ -546,7 +550,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect([won.garden.shutterDown, seated(won)], 'shut on a load with spring won').toEqual([true, true]);
   }, T);
 
-  it('a death after the Butcher has come: he is back in his niche behind an open shutter, the gate is shut, no red and no lieutenant is left; and a leap he has seen can be skipped', () => {
+  it('a death after the Butcher has come: he is back in his niche behind an open shutter, the gate is shut, no red and no lieutenant is left; opening skips after 0.8 s, mid-fight leap plays in full even with jump/tap', () => {
     const p = page(), { garden, stage } = p, butcher = stage.entrances[1][0];
     p.callButcher();
     p.until(() => !garden.entrance.active, 4, 'he has landed');
@@ -564,19 +568,30 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     for (let n = 0; n < 60; n++) p.step();
     asBefore();
 
-    // ONCE MORE: the opening and his leap are both known now
+    // ONCE MORE: the opening is skippable after 0.8 s lockout; the mid-fight Butcher leap is NEVER skippable (Captain 09826063)
     p.go(p.foot);
     p.until(() => garden.entrance.active, 1, 'spring opens again');
-    expect([garden.entrance.current?.id, garden.entrance.skippable]).toEqual([OPENING, true]);
+    expect([garden.entrance.current?.id, garden.entrance.skippable], 'opening locked during first 0.8 s').toEqual([OPENING, false]);
+    for (let n = 0; n < 52; n++) p.step(); // > 0.8 s
+    expect(garden.entrance.skippable, 'opening skippable after 0.8 s').toBe(true);
     expect(garden.entrance.requestSkip()).toBe(true);
     expect([garden.entrance.active, garden.shutterDown], 'the shutter stays open').toEqual([false, false]);
     for (const c of stage.arrivals[1].filter((a) => STORM.includes(a.id))) expect(off(p.enemy(c.id)!.pos, c.to), `${c.id} is out`).toBeLessThan(0.1);
     expect(off(p.enemy(BERSERKER)!.pos, butcher.from), 'he has not leapt').toBeLessThan(0.1);
     p.callButcher();
-    expect([garden.entrance.current?.id, garden.entrance.skippable]).toEqual([LEAP, true]);
-    expect(garden.entrance.requestSkip()).toBe(true);
-    expect([garden.entrance.active, garden.shutterDown], 'shut at once').toEqual([false, true]);
-    expect(off(p.enemy(BERSERKER)!.pos, butcher.to), 'he has landed').toBeLessThan(2);
+    expect([garden.entrance.current?.id, garden.entrance.skippable], 'mid-fight leap never skippable').toEqual([LEAP, false]);
+    expect(garden.entrance.requestSkip()).toBe(false);
+    // Jumping / holding jump / tapping during the leap never cuts it short
+    const jump = emptyInput();
+    jump.down.jump = true;
+    jump.pressed.jump = true;
+    for (let n = 0; n < 60; n++) {
+      expect(garden.stepEntrance(jump, FIXED_DT, true).still, `step ${n}: leap continues despite jump/tap`).toBe(true);
+      jump.pressed.jump = false;
+    }
+    p.until(() => !garden.entrance.active, 4, 'second leap plays to end');
+    expect(garden.shutterDown, 'shutter shut after full leap').toBe(true);
+    expect(off(p.enemy(BERSERKER)!.pos, butcher.to), 'he has landed').toBeLessThan(4.5);
     const time = p.sim.time;
     p.step();
     expect(p.sim.time, 'the fight goes on').toBeGreaterThan(time);
