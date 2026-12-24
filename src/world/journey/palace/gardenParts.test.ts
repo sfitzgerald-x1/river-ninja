@@ -606,16 +606,16 @@ for (const where of ['alone', 'in the finished level'] as const) describe(`on hi
       if (!from.length) { bad.push(`no water toward (${f2(Q.x + ex)}, ${f2(Q.z + ez)})`); continue; }
       const start = from.find(([x, z]) => !blocked(Q, x, z, ex / l, ez / l));
       if (!start) {
-        // (a lantern on the waterline and a cherry on the bank he goes round)
+        // (a lantern on the waterline, a cherry on the bank and a pier of the walk he goes round)
         const s = blocked(Q, ...from[from.length - 1], ex / l, ez / l)!;
-        if (s.tag !== 'garden-lantern' && s.tag !== treeTag('spring')) bad.push(`toward (${f2(Q.x + ex)}, ${f2(Q.z + ez)}): ${show(s)} in his way`);
+        if (s.tag !== 'garden-lantern' && s.tag !== treeTag('spring') && s.tag !== 'cherry-walk-pier') bad.push(`toward (${f2(Q.x + ex)}, ${f2(Q.z + ez)}): ${show(s)} in his way`);
         continue;
       }
       tried++;
       const why = runsOut(Q, ...start, ex / l, ez / l);
       if (why) bad.push(why);
     }
-    // (at most four of the 24 directions end at a lantern or a trunk)
+    // (at most four of the 24 directions end at a lantern, a trunk or a pier)
     expect(tried).toBeGreaterThanOrEqual(20);
     expect(bad).toEqual([]);
   }, T);

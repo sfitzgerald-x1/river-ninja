@@ -1,0 +1,53 @@
+// THE CROWDS OF THE GARDEN's BATTLE, the level's side: where each season's fodder stands, comes from and comes back from (the user, 2026-12-24: "greatly increase the fodder enemies in each season",
+// "the spring platform feels like it should have a ton of enemies", "bandits and archers on the walk - a mix of both 50/50", "I want the fodder enemies to restore basically when one of the main
+// enemies falls"; the rules: the Mechanics Lead's garden-battle.md, section 0). WHO MAY ATTACK, AND WHEN, is the runner's. Read by nobody yet: the runner for waves comes next, and spring is first.
+import type { Level } from '../../../core/contract';
+import type { Vec3 } from '../../../core/math';
+import { PhysicsWorld } from '../../../core/physics';
+import { groupStage } from './gardenGroups';
+import { GARDEN_PLAN as P, type P2 } from './gardenPlan';
+import { palaceLift } from './graph';
+
+/** One of the crowd: `post`, his feet where he stands from the start or runs to; `from`: behind the door, for those who come later. */
+export interface CrowdMember { id: number; class: 'bandit' | 'archer'; post: Vec3; yaw: number; from?: Vec3; by?: Vec3[] }
+/** Where somebody comes from who is not there yet: `at` he appears, unseen, and leaves by `exit`; `sign`: what is seen there before (3 s, the runner's). */
+export interface CrowdHide { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'door' }
+export interface GardenCrowd { mains: number[]; crowd: CrowdMember[]; hides: CrowdHide[]; maxAlive: number; swell: { of: number; at: [number, number] }; batch: number }
+
+const HIGH = P.tiers.high, MID = P.tiers.mid, G = P.berserkerGate, WEST = -Math.PI / 2;
+/** SPRING's NINE BOWS, each with a post of her own: five on the high stage and at the heads of its steps, four on the lower arms. One arrow in the air at a time; what nine of them change is that the lawn has no corner without
+ *  a bow over it, and that the walk has to be taken. THE PLACES ARE SEARCHED, not chosen: of all 582 along the decks the nine that see most of the lawn together, 5 m apart and off the stairs' heads (94 % of it, most of it twice).
+ *  They stand 0.8 m from the rail: from a deck's middle one sees planks. The first and the fifth see the seal too, where he stands as it begins */
+const BOWS: readonly { id: number; at: P2; top: number }[] = [
+  { id: 3088, at: [46.8, 872.6], top: MID }, { id: 3089, at: [62.8, 888.2], top: MID }, { id: 3130, at: [75.5, 874.2], top: MID }, { id: 3131, at: [82, 885.6], top: MID },
+  { id: 3125, at: [56.9, 875.8], top: HIGH }, { id: 3126, at: [66.8, 880.9], top: HIGH }, { id: 3127, at: [73.2, 881.7], top: HIGH }, { id: 3128, at: [85.9, 878.2], top: HIGH }, { id: 3129, at: [85.6, 871.8], top: HIGH },
+];
+/** THE NINE BANDITS: two on the lower arms from the start; four run out with the berserker; three follow as his health sinks */
+const ON_THE_ARMS: readonly { id: number; at: P2 }[] = [{ id: 3120, at: [55, 869.3] }, { id: 3121, at: [55, 886] }];
+/** [behind the gate's face, beside its middle, before the face, beside the middle] */
+const FILES: readonly { id: number; file: readonly [number, number, number, number] }[] = [
+  { id: 3094, file: [1.6, -1.6, 5.4, -1.9] }, { id: 3095, file: [1.6, 1.6, 5.4, 1.9] }, { id: 3096, file: [3.4, -1.6, 3.4, -1.9] }, { id: 3097, file: [3.4, 1.6, 3.4, 1.9] },
+  { id: 3122, file: [1.6, 0, 5.4, 0] }, { id: 3123, file: [3.4, -1.6, 3.4, -1.9] }, { id: 3124, file: [3.4, 1.6, 3.4, 1.9] },
+];
+
+/** Spring's crowd on the finished level, or null if the garden is not built. */
+export function springCrowd(level: Level): GardenCrowd | null {
+  const stage = groupStage(level);
+  if (!stage) return null;
+  const up = palaceLift(level), ph = new PhysicsWorld(level), floor = P.floor + up, door = stage.doors[1];
+  const on = ([x, z]: P2, top: number): Vec3 => ({ x, y: ph.groundHeight(x, z, top + up + 0.6).y, z });
+  const toSeal = (p: Vec3) => Math.atan2((P.mark.x0 + P.mark.x1) / 2 - p.x, (P.mark.z0 + P.mark.z1) / 2 - p.z);
+  const posted = (id: number, cls: 'bandit' | 'archer', at: P2, top: number): CrowdMember => { const post = on(at, top); return { id, class: cls, post, yaw: toSeal(post) }; };
+  return {
+    mains: [3081, 3098],
+    crowd: [
+      ...BOWS.map((b) => posted(b.id, 'archer', b.at, b.top)),
+      ...ON_THE_ARMS.map((b) => posted(b.id, 'bandit', b.at, MID)),
+      ...FILES.map(({ id, file: [a, u, b, v] }): CrowdMember => ({
+        id, class: 'bandit', yaw: WEST, from: { x: G.x + a, y: floor, z: G.z + u }, by: [{ x: G.x - 1, y: floor, z: G.z + u }], post: { x: G.x - b, y: floor, z: G.z + v },
+      })),
+    ],
+    hides: [{ id: 'spring-door', at: { ...door.inside }, exit: { ...door.out }, maxAtOnce: 4, sign: 'door' }],
+    maxAlive: 16, swell: { of: 3081, at: [2 / 3, 1 / 3] }, batch: 3,
+  };
+}

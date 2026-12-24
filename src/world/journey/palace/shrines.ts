@@ -80,7 +80,7 @@ export function shrinesOf(level: Level): readonly PalaceShrine[] {
   // ITS QUIET IS THE LANDING HE COMES IN OVER AND THE PASSAGE BEHIND IT, not the steps down into the garden: round a fight's ground runs a strip 4 m wide in which he is still
   // pressed, and that may not reach into a shrine's quiet (the Mechanics Lead). A circle round it would be a safe place in the battle. High enough for his jumps (the Mechanics
   // Lead: 5 m over the landing, 1 m under it)
-  const quiet = [{ ...T.passage, z0: T.passage.z0 + 1.5 }, T.floor].map((q) => box3(q.x0, GARDEN_PLAN.floor - 1, q.z0, q.x1, T.top + 5, q.z1));
+  const quiet = [{ ...T.passage, z0: T.passage.z0 + 1.5 }, T.quiet].map((q) => box3(q.x0, GARDEN_PLAN.floor - 1, q.z0, q.x1, T.top + 5, q.z1));
   const terraceFloor = over(T.floor.x0, T.floor.z0, T.floor.x1, T.floor.z1, T.top);
   return PALACE_SHRINES.filter((s) => s.key !== 'TERRACE').map((s): PalaceShrine => {
     if (s.key === 'GARDEN GATE') return { ...s, x: E.x, z: E.z, toward: E.toward, lantern: [1.1, -0.5], zones: [wayUp, terraceFloor], quiet };

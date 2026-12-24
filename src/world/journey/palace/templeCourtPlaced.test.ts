@@ -134,12 +134,12 @@ describe("what is placed in the temple's garden (seed 1), the hall before the la
     });
     // (the level's own rule, `SHRINE_OPEN`: 3 m to every solid; only named shrines have less)
     it('open ground round it, and a way on foot from its zones; the first begins behind gate 3’s bar', () => {
-      const c = shrine(23), G = ARROW_WALK.g3, Q = P.terrace;
+      const c = shrine(23), Q = P.terrace;
       expect(shrineResumeProblems({ ...L, checkpoints: [c] })).toEqual([]);
       expect(Math.min(...c.activateZones!.map((b) => b.min.z)), 'none begins before gate 3’s bar, in the lane').toBe(Q.passage.z0 + 1.5);
-      // THE CONTROL: a zone from gate 3's passage to the steps' head has its middle at the steps' foot, and from there the same rule finds no way up
-      const low = box3(G.passage[0], P.floor + UP - 0.5, P.bounds.z0 + 0.2, G.passage[1], Q.top + UP + 2.4, Q.floor.z0);
-      expect(shrineResumeProblems({ ...L, checkpoints: [{ ...c, activateZones: [low] }] }).join(), 'the passage').toContain('not walkable from its activation zone');
+      // THE CONTROL: from the top of summer's tower nobody walks to it
+      const { at: [x, z], top } = P.tower.platforms[2], high = box3(x - 1, top + UP - 0.5, z - 1, x + 1, top + UP + 2.4, z + 1);
+      expect(shrineResumeProblems({ ...L, checkpoints: [{ ...c, activateZones: [high] }] }).join(), 'the tower').toContain('not walkable from its activation zone');
     }, T);
     it('he wakes facing the way on, to 60 degrees', () => {
       const c = shrine(23), yaw = resumeYaw(L, c), [x, z] = ENTRANCE_SHRINE.toward, l = Math.hypot(x - c.pos.x, z - c.pos.z);

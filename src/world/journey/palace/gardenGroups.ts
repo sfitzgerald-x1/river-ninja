@@ -85,12 +85,14 @@ function without(ground: readonly Box3[], hole: Box3): Box3[] {
     return pieces.filter(([p, q, r, s]) => r > p && s > q).map(([p, q, r, s]) => box3(p, a.y, q, r, b.y, s));
   });
 }
+const { quiet: Q, off: OFF } = P.terrace;
 function pagoda(up: number): { rooms: Box3; whole: Box3 } {
   const A = pagodaAt(), B = A.balcony, y0 = P.floor + up - 0.5, y1 = P.floor + up + 9.3;
   return { rooms: box3(A.x - ROOMS.x, y0, A.z - ROOMS.z, A.x + ROOMS.x, y1, A.z + ROOMS.z), whole: flat(B, y0, y1) };
 }
-/** a ground less what is never part of one: the pagoda's rooms (a passage), and the way in from gate 3's house to the foot of its steps, where the entrance shrine's quiet is */
-const less = (ground: readonly Box3[], up: number): Box3[] => [pagoda(up).rooms, flat({ ...P.terrace.floor, z0: P.bounds.z0 }, 0, 1), flat(P.terrace.down, 0, 1)].reduce<Box3[]>((g, hole) => without(g, hole), [...ground]);
+/** a ground less what is never part of one: the pagoda's rooms (a passage), and the way in from gate 3's house to the foot of its steps, with as much round the entrance shrine's quiet as
+ *  the fight's strip is wide */
+const less = (ground: readonly Box3[], up: number): Box3[] => [pagoda(up).rooms, flat({ x0: Math.min(P.terrace.floor.x0, Q.x0 - OFF), z0: P.bounds.z0, x1: Math.max(P.terrace.floor.x1, Q.x1 + OFF), z1: Q.z1 + OFF }, 0, 1), flat(P.terrace.down, 0, 1)].reduce<Box3[]>((g, hole) => without(g, hole), [...ground]);
 /** how high a ground reaches over the floor: over the tower's top and a jump from there */
 const OVER = 15;
 /** (from 1.6 m under the floor, for the ice and the waters lie lower) */
