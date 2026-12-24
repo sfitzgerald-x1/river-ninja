@@ -157,7 +157,13 @@ interface Lead { man: Actor; path: Vec3[]; leaps: boolean; len: number; wait: nu
 /** The entrance under way. `wait`: s until his door is open, `secs`: how long his own part takes, `t`: how much of it has run. `watches`: spring's opening, in which he only looks on.
  *  `amid`: he comes into a fight under way, and nobody else moves meanwhile. */
 interface EntranceCue { at: number; cue: 'leap' | 'land' | 'scrape' | 'draw' | 'slam'; seconds?: number; fired?: boolean }
-interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true; /** Butcher's mid-fight hold: faces the chosen camera from landing to end of hold (never his back). */ faceYaw?: number; /** Timed audio/VFX cues fired on the entrance's own clock (never on load/reset). */ cues?: EntranceCue[]; cueSkipped?: boolean; }
+/** Derived Butcher mid-fight entrance timings (s): crouch in niche -> heavy 1.30 s flight -> landing impact & roaring hold (Captain 4e93e88f). */
+const BUTCHER_CROUCH_S = 0.55;
+const BUTCHER_FLIGHT_S = 1.3;
+const BUTCHER_LAND_S = BUTCHER_CROUCH_S + BUTCHER_FLIGHT_S; // 1.85 s
+const BUTCHER_HOLD_S = 1.75;
+const BUTCHER_TOTAL_S = BUTCHER_LAND_S + BUTCHER_HOLD_S; // 3.60 s
+interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true; /** Butcher's mid-fight hold: faces the chosen camera from landing to end of hold (never his back). */ faceYaw?: number; /** Butcher's re-staged 3.60 s leap clock (scales BerserkerActor.enter()'s 0.35 / 0.85 / 1.20 s phases cleanly). */ butcherElapsed?: number; /** Timed audio/VFX cues fired on the entrance's own clock (never on load/reset). */ cues?: EntranceCue[]; cueSkipped?: boolean; }
 /** A white on its way down a wall; `t`: for how many s. */
 interface Drop { man: Actor; from: Vec3; to: Vec3; t: number }
 /** A door that says somebody is about to come out of it. */
@@ -754,7 +760,17 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     hooks: {
       onStep: (spec, progress, dt) => {
         if (!shown) return; // (the Shogun's opening scene plays on this one too)
-        if (shown.wait > 1e-9) shown.wait -= dt;
+        if (shown.butcherElapsed !== undefined && shown.keeper) {
+          // Stretch BerserkerActor.enter()'s 0.35 s poise / 0.85 s flight / 1.20 s settle smoothly onto 0.55 / 1.30 / 1.75 s (Berserker 3ce66af9).
+          const e = shown.butcherElapsed;
+          shown.butcherElapsed += dt;
+          const scale = e < BUTCHER_CROUCH_S ? 0.35 / BUTCHER_CROUCH_S : e < BUTCHER_LAND_S ? 0.85 / BUTCHER_FLIGHT_S : 1.2 / BUTCHER_HOLD_S;
+          const sdt = dt * scale;
+          if (shown.t < shown.secs - 1e-9) {
+            shown.t += sdt;
+            shown.keeper.update({ ...context(sdt), time: sim.time + shown.t * 1e-6 });
+          }
+        } else if (shown.wait > 1e-9) shown.wait -= dt;
         else if (shown.keeper && shown.t < shown.secs - 1e-9) {
           // (only as long as his own part: after it he would already fight. The clock moves on by next to nothing: he advances his pose only when it has moved since his last step)
           shown.t += dt;
@@ -936,17 +952,31 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     opts.placed?.(id);
     if (!amid) for (const l of leads.values()) l.secs = Math.min(l.secs, Math.max(0.5, duration - l.wait - 0.1)); // (within the shot, if they can)
     if (act === 1 && amid) {
-      const { camPos, lookAt, faceYaw } = pickClearButcherCam(to, from, id);
-      const cues: EntranceCue[] = [
-        { at: 0, cue: 'leap', seconds: 1.08 },
-        { at: 1.08, cue: 'land' },
-        { at: 1.45, cue: 'scrape', seconds: 0.9 },
+      // Re-staged Butcher mid-fight leap (3.60 s, Captain 4e93e88f):
+      // Shot A (0..0.55 s): close to niche from slightly below (~55% frame height, zero blossoms blocking him) as he crouches with cleavers spread.
+      // Shot B (0.55..3.60 s): ONE uncut low plaza camera tracking take-off -> apex -> heavy landing at 1.85 s -> roaring hold (left 38% clear for title card from landing), then hard cut back.
+      const { camPos, faceYaw } = pickClearButcherCam(to, from, id);
+      const dx = to.x - camPos.x, dz = to.z - camPos.z, d = Math.hypot(dx, dz) || 1;
+      const lx = dz / d, lz = -dx / d;
+      const nicheCam: Vec3 = { x: from.x - 3.0, y: from.y + 0.55, z: from.z + 0.35 };
+      const nicheLook: Vec3 = { x: from.x, y: from.y + 1.3, z: from.z };
+      const plazaCam: Vec3 = { x: to.x - (dx / d) * 4.8, y: to.y + 0.85, z: to.z - (dz / d) * 4.8 };
+      const apexLook: Vec3 = { x: (from.x + to.x) / 2 + lx * 0.75, y: Math.max(from.y, to.y) + 3.2, z: (from.z + to.z) / 2 + lz * 0.75 };
+      const landLook: Vec3 = { x: to.x + lx * 0.85, y: to.y + SHOTS[1].at, z: to.z + lz * 0.85 };
+      const shots = [
+        { until: BUTCHER_CROUCH_S, camPos: [nicheCam], lookAt: [nicheLook], fov: 44 },
+        // 6 evenly-spaced lookAt points over 0.55..3.60 s (step 0.61 s): 0.55 niche -> 1.16 apex -> 1.77..3.60 landing & hold (uncut!).
+        { until: BUTCHER_TOTAL_S, camPos: [plazaCam, plazaCam, camPos, camPos, camPos, camPos], lookAt: [nicheLook, apexLook, landLook, landLook, landLook, landLook], fov: 50 },
       ];
-      shown = { act, keeper, wait, secs, t: 0, amid, faceYaw, cues };
-      // Single-shot with until === duration -> hard cut straight back behind the player (no glide through cherry walk planks).
-      const spec: BossEntranceSpec = { id: shot.id, keeperId: id, camPos, lookAt, duration, shots: [{ until: duration, camPos: [camPos], lookAt: [lookAt], fov: 46 }] };
-      const jolt = shot.beat.jolt ? { ...shot.beat.jolt, at: (shot.beat.jolt.at * Math.max(SHOT_S, wait + secs)) / duration } : null;
-      entrance.trigger(spec, { jolt, title: shot.title, noSkip: true });
+      const cues: EntranceCue[] = [
+        { at: BUTCHER_CROUCH_S, cue: 'leap', seconds: BUTCHER_FLIGHT_S },
+        { at: BUTCHER_LAND_S, cue: 'land' },
+        { at: BUTCHER_LAND_S + 0.4, cue: 'scrape', seconds: 0.9 },
+      ];
+      shown = { act, keeper, wait: 0, secs, t: 0, amid, faceYaw, butcherElapsed: 0, cues };
+      const spec: BossEntranceSpec = { id: shot.id, keeperId: id, camPos: nicheCam, lookAt: nicheLook, duration: BUTCHER_TOTAL_S, shots };
+      const jolt = { at: BUTCHER_LAND_S / BUTCHER_TOTAL_S, duration: 0.1, amount: 0.22 };
+      entrance.trigger(spec, { jolt, title: { ...shot.title, from: BUTCHER_LAND_S / BUTCHER_TOTAL_S }, noSkip: true });
       sim.events.emit('bossEntrance', spec);
       return;
     }
@@ -1087,7 +1117,12 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         const { pos, leaping } = wayAt(c, u), next = wayAt(c, Math.min(1, u + 0.02)).pos;
         Object.assign(v, { anim: leaping ? 'jump' : c.len / c.secs > RUNS_FROM ? 'run' : 'walk', animTime: c.t - c.wait, animProgress: 0, grounded: !leaping, yaw: yawOf({ x: next.x - pos.x, y: 0, z: next.z - pos.z }) });
       }
-      if (shown?.faceYaw !== undefined && v.id === shown.keeper?.id) v.yaw = shown.faceYaw;
+      if (shown?.faceYaw !== undefined && v.id === shown.keeper?.id) {
+        v.yaw = shown.faceYaw;
+        if (shown.butcherElapsed !== undefined && shown.butcherElapsed < BUTCHER_CROUCH_S) {
+          Object.assign(v, { anim: 'windup', animProgress: clamp(shown.butcherElapsed / BUTCHER_CROUCH_S, 0, 1) * 0.7, grounded: true });
+        }
+      }
       const d = drops.get(v.id);
       if (d && d.man.hp() > 0) Object.assign(v, { anim: 'fall', animTime: d.t, animProgress: 0, grounded: false });
     },

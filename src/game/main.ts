@@ -859,6 +859,7 @@ const menu = pauseMenu({
 });
 
 let paused = false;
+let visualTime = 0; // keeps snow, petals, leaves, water, smoke, fires, banners, and idle cloth/scarf breathing during every entrance (Captain 4e93e88f)
 let openingHudAlpha = 1; // fades the HUD smoothly out during the Shogun's opening scene (A–E) and back in when control returns
 let entranceReturnHold = false; // stays true for the single return frame after any entrance ends until the next sim step runs
 let debugTag: HTMLDivElement | null = null;
@@ -1065,6 +1066,7 @@ const loop = new Loop({
     }
   },
   render(alpha, frameDt) {
+    if (!paused && !runEnded) visualTime += frameDt;
     const t = sim.time;
     const look = input.takeLook(frameDt);
     const wheel = input.takeWheel();
@@ -1111,7 +1113,7 @@ const loop = new Loop({
     }
     const burning = fire.views();
     vfx?.update(dt, views, t, projectiles, burning);
-    world.update(stage.camera, t, dt, views, projectiles);
+    world.update(stage.camera, visualTime, dt, views, projectiles);
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
     hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens
@@ -1153,7 +1155,7 @@ const loop = new Loop({
 
     // (behind the boot veil, no scene draw until the parallel compile above has finished: see SCENE_COMPILE_CAP_MS)
     if (sceneCompiled || !awaitingStart) {
-      if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
+      if (post) post.render(stage.renderer, stage.scene, stage.camera, visualTime);
       else stage.renderer.render(stage.scene, stage.camera);
     }
     // His feet that came down in this frame, as `chars.sync` posed them: his steps are heard then, not by a clock. No map (another renderer): by the events.
