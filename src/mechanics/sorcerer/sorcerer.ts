@@ -1211,7 +1211,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         else this.flyTo(ctx, this.fightAt ?? this.post, SORCERER.fly, 0.5);
       }
       else if (this.aware === 'unaware') this.idle(ctx);
-      else if (this.aware === 'alert') this.fight(ctx);
+      else if (this.aware === 'alert' || (this.deckY !== null && this.aware === 'searching' && !!ctx.player?.alive() && ctx.player.pos.y >= this.deckY - 3.0)) { this.aware = 'alert'; this.fight(ctx); }
       else this.investigate(ctx, this.aware === 'searching');
     }
     this.fly(ctx);
@@ -1919,16 +1919,6 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       return true;
     }
     const obscured = !this.seenByCamera(ctx, this.pos);
-    if (this.deckStillFor >= 2.2 - 1e-6 && this.act === 'none') {
-      const to = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4) ?? this.deckWarpFallback(ctx, P);
-      if (to) {
-        this.deckAnchor = null;
-        this.deckStillFor = 0;
-        this.stats.deckWarps++;
-        this.vanish(ctx, to);
-        return true;
-      }
-    }
     const lingering = this.deckStillFor >= 1.1 - 1e-6;
     if (!obscured && !lingering) return false;
 
