@@ -4,9 +4,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { barredGateProblems } from '../../../core/barredGates';
 import { BODY_SIZE, type Level } from '../../../core/contract';
-import { box3 } from '../../../core/math';
+import { box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
-import { BossFights, healAtShrine, resumeYaw, SHRINE_RADIUS, shrineInReach, ShrineTracker, shrinesOf, validReturnPose } from '../../../game/resume';
+import { BossFights, healAtShrine, resumeYaw, retiredTo, SHRINE_RADIUS, shrineInReach, ShrineTracker, shrinesOf, validReturnPose } from '../../../game/resume';
 import { farPatches, shrineZoneProblems, shutGates } from '../../../game/shrineBarriers';
 import { shrineResumeProblems } from '../../ascent/validate';
 import { buildJourney } from '../../ascent/journey';
@@ -104,14 +104,22 @@ describe("what is placed in the temple's garden (seed 1), the hall before the la
 
   // THE PALACE's RULES FOR A SHRINE's PLACE (`shrines.test.ts` holds its four of today to them), for the two that stand elsewhere with the garden built
   describe('the entrance shrine keeps the palace’s rules for its place (needs the terrace)', () => {
-    it('it stands on the terrace, and nobody on the ground below takes it by coming near', () => {
-      const c = shrine(23), D = P.terrace.floor, took: string[] = [];
+    // (the landing is 1.5 m high, less than a shrine reaches up and down, so it takes him on the lawn beside it as well. That gives nobody anything in the middle of the fight: a shrine is
+    //  reached once, and whoever is on the lawn has come over the landing)
+    it('it stands on the landing, and whoever has come in over it gets nothing more from it on the lawn below', () => {
+      const c = shrine(23), D = P.terrace.floor, lawn: Vec3[] = [];
       expect([c.pos.x > D.x0, c.pos.x < D.x1, c.pos.z > D.z0, c.pos.z < D.z1, Math.abs(c.pos.y - UP - P.terrace.top) < 0.02]).toEqual([true, true, true, true, true]);
       for (let x = c.pos.x - SHRINE_RADIUS; x <= c.pos.x + SHRINE_RADIUS; x += 0.25) for (let z = c.pos.z - SHRINE_RADIUS; z <= c.pos.z + SHRINE_RADIUS; z += 0.25) {
         const y = ph.groundHeight(x, z, c.pos.y + 0.5).y;
-        if (y < P.floor + UP + 0.1 && shrineInReach({ x, y, z }, c, ph)) took.push(`(${x.toFixed(2)}, ${z.toFixed(2)})`);
+        if (y < P.floor + UP + 0.1 && shrineInReach({ x, y, z }, c, ph)) lawn.push({ x, y, z });
       }
-      expect(took).toEqual([]);
+      const at = (pos: Vec3) => ({ pos, alive: true, grounded: true });
+      const came = new ShrineTracker(shrinesOf(L).filter((q) => q.id === 23), ph), never = new ShrineTracker(shrinesOf(L).filter((q) => q.id === 23), ph);
+      expect(came.step(at({ x: (D.x0 + D.x1) / 2, y: P.terrace.top + UP, z: D.z0 + 1 }), false), 'the landing wakes it').toBeTruthy();
+      expect(lawn.filter((p) => came.step(at(p), false)).length).toBe(0);
+      // THE CONTROL: it would take him down there, had he never come over the landing
+      expect(lawn.length).toBeGreaterThan(0);
+      expect(never.step(at(lawn[0]), false)).toBeTruthy();
     });
     it('he can stand there, on level floor, and 4 m toward the way on are free', () => {
       const c = shrine(23), pose = validReturnPose(ph, c.pos), yaw = resumeYaw(L, c);
@@ -152,6 +160,10 @@ describe("what is placed in the temple's garden (seed 1), the hall before the la
       expect(far.filter((p) => p.dist <= 5 || p.counts).map((p) => `${p.shrineId}: ${p.dist.toFixed(2)} m, ${p.kind}, ${p.by}`)).toEqual([]);
     }, T);
     it('every place in its zones has a short way to it', () => expect(shrineZoneProblems({ ...L, checkpoints: [shrine(23)] })).toEqual([]), T);
+  });
+  it('a run saved at the old temple walk (21) or the old terrace (24) wakes at a shrine that stands: 25 and 23', () => {
+    expect(L.checkpoints.some((c) => c.id === 21 || c.id === 24)).toBe(false);
+    expect([retiredTo(L, 21), retiredTo(L, 24)]).toEqual([25, 23]);
   });
   it('whoever comes up the steps from gate 3 wakes the entrance shrine, whichever side he hugs (needs the terrace)', () => {
     const G = ARROW_WALK.g3, Q = P.terrace, r = BODY_SIZE.ninja.radius, missed: string[] = [], high = Q.floor.z0 + r;
