@@ -450,9 +450,7 @@ export class InkWorldRenderer implements WorldRenderer {
       if(plank) { batch(s.box.min,f=>drawWalk(f,plank)); continue; }
       if(shafts.has(s)) continue;
       // (the run on the gate tops: these pieces lie inside the drawn beams and only carry the player)
-<<<<<<< HEAD
-      if(s.tag==='torii-top' || (memorial && isMemorial(s))) continue;
-      if(summerFork?.parts.has(s)) continue;
+      if(s.tag==='torii-top'||tomb?.parts.has(s)||(memorial && isMemorial(s))||summerFork?.parts.has(s)) continue;
       if(leafGroup(s.tag)) { gardenDoors.push(s); continue; }
       if(s.tag?.startsWith('garden-tree-')) { garden=true; continue; }
       if(s.tag==='garden-set-rock') {
@@ -461,9 +459,6 @@ export class InkWorldRenderer implements WorldRenderer {
         batch(s.box.min,f=>f.litter(gravelStone(s),true));
         continue;
       }
-=======
-      if(s.tag==='torii-top'||tomb?.parts.has(s)||(memorial && isMemorial(s))||summerFork?.parts.has(s)) continue;
->>>>>>> origin/main
       if(s.tag==='find-stone'||s.tag==='heart-well'||s.tag==='heart-well-roof') continue;
       if(arches.parts.has(s)) continue;
       if (rampart?.parts.has(s)) continue;
@@ -949,13 +944,10 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   dispose() {
-<<<<<<< HEAD
     this.gardenView?.dispose(); this.gardenView = undefined;
-=======
     for(const off of this.coverListeners) off();
     this.coverListeners.length=0;
     this.grove?.bodyCover.reset();
->>>>>>> origin/main
     this.sealed?.dispose(); this.sealed = undefined;
     this.canes?.dispose(); this.canes=undefined;
     this.sight.dispose();
