@@ -737,6 +737,137 @@ describe('the caster\'s share of the far lane', () => {
   });
 });
 
+/** Everybody of `askers` who lives asks `turn` in every step (0.9 s of warning, over after 1 s), right after the runner's own step: whose each turn was, and when. */
+function asking(p: Play, turn: SharedTurn, askers: readonly number[]) {
+  const grants: { id: number; t: number }[] = [], open = new Map<number, number>(), lives = (id: number) => (p.men.get(id)?.hp ?? 0) > 0;
+  const step = (): void => {
+    const now = p.t - FIXED_DT;
+    for (const [id, until] of open) if (now >= until - 1e-9 || !lives(id)) {
+      turn.end(id, now);
+      open.delete(id);
+    }
+    for (const id of askers) {
+      if (open.has(id) || !lives(id) || !turn.ask(id, now, false, 0.9)) continue;
+      turn.begin(id, now, now + 2);
+      open.set(id, now + 1);
+      grants.push({ id, t: now });
+    }
+  };
+  /** Whose the turns begun within the next `secs` are. */
+  const run = (secs: number, each: () => void = () => {}): number[] => {
+    const from = grants.length;
+    for (let i = 0; i < Math.round(secs / FIXED_DT); i++) {
+      p.step();
+      step();
+      each();
+    }
+    return grants.slice(from).map((g) => g.id);
+  };
+  /** Until an archer has had the last turn and the next is `id`'s by his share. */
+  const untilDue = (id: number): boolean => {
+    for (let i = 0; i < 10 / FIXED_DT; i++) {
+      run(FIXED_DT);
+      if (TOWER.includes(grants.at(-1)?.id ?? NaN) && turn.farDue(id, p.t)) return true;
+    }
+    return false;
+  };
+  return { grants, step, run, untilDue };
+}
+/** From his first one on every second turn is `id`'s, and all three archers shoot in between. */
+const everySecond = (turns: readonly number[], id: number): void => {
+  expect(turns).toContain(id);
+  const his = turns.slice(turns.indexOf(id));
+  expect(his.length).toBeGreaterThan(7);
+  expect(his.map((k) => k === id), his.join()).toEqual(his.map((_, i) => i % 2 === 0));
+  expect(sorted(new Set(his.filter((k) => k !== id)))).toEqual(TOWER);
+};
+/** Nobody has a share: of any `n` turns running each is somebody else's. */
+const inTurn = (turns: readonly number[], n: number): void => {
+  expect(turns.length).toBeGreaterThan(n);
+  for (let i = n; i <= turns.length; i++) expect(new Set(turns.slice(i - n, i)).size, turns.join()).toBe(n);
+};
+
+describe('the far keeper\'s share, in an act that names no caster', () => {
+  // GUARDS Garden.step: `if (caster === undefined && this.fellT === null)`
+  const FAR = [...TOWER, K4];
+  const play = (acts: GardenAct[], far: number[] = FAR, climb = 0.5) => {
+    const p = new Play(climb, [], { acts, waves: [], lanes: { far } });
+    p.enter();
+    p.run(1); // (the hold on whoever has just joined is over)
+    return { p, turn: squadFor(p.w.sim.physics, G).turn! };
+  };
+  it('far keeper: placed from the start, he has every second far turn against three archers who always ask, and all of them still shoot', () => {
+    const { p, turn } = play([{ keeper: K4 }]);
+    everySecond(asking(p, turn, FAR).run(20), K4);
+    expect(p.calls.length + p.arrivals.length, 'he was never called').toBe(0);
+    expect(turn.stats).toMatchObject({ overran: 0, clashes: 0 });
+  });
+  it('far keeper: he falls and has no share from that step on, nor has anybody between the acts; then it is the next far keeper\'s, and nobody\'s once the keeper is a blade', () => {
+    const { p, turn } = play([{ keeper: K4 }, { keeper: K3 }, { keeper: K2 }], [...FAR, K3]), v = asking(p, turn, [...FAR, K3]);
+    for (const [id, next] of [[K4, 2], [K3, 3]] as const) {
+      expect(v.untilDue(id), `${id} is due`).toBe(true);
+      p.hp(id, 0);
+      v.run(FIXED_DT);
+      expect(turn.farDue(id, p.t), `${id} is down`).toBe(false);
+      const between = v.run(GARDEN.actGapSec - 0.5);
+      expect(between.length).toBeGreaterThan(0);
+      expect(between.every((k) => TOWER.includes(k)), between.join()).toBe(true);
+      v.run(1);
+      expect(p.entrances.at(-1)!.act).toBe(next);
+      if (next === 2) everySecond(v.run(20), K3);
+    }
+    inTurn(v.run(10), TOWER.length);
+  });
+  it('far keeper: while he stands by for his second he has no share, and has it again as he fights', () => {
+    const { p, turn } = play([{ keeper: K4, second: K2, ends: 'all' }]), v = asking(p, turn, FAR);
+    expect(v.untilDue(K4)).toBe(true);
+    for (const hp of [90, 80, 70]) {
+      p.hp(K4, hp);
+      v.run(FIXED_DT);
+    }
+    expect([p.fights(K4), turn.farDue(K4, p.t)]).toEqual([false, false]);
+    expect(v.run(5)).not.toContain(K4);
+    p.hp(K2, 0);
+    everySecond(v.run(20), K4);
+  });
+  it('without a far keeper the turns are, step for step, those of a turn that never heard of a share: a keeper who is a blade, and a second in the far lane who has taken over', () => {
+    const second: GardenAct = { keeper: K2, second: K4, ends: 'all' };
+    const cases: { act: GardenAct; far: number[]; asks: number[] }[] = [{ act: { keeper: K2 }, far: TOWER, asks: [...TOWER, K2] }, { act: second, far: FAR, asks: FAR }];
+    for (const { act, far, asks } of cases) {
+      const { p, turn } = play([act], far);
+      if (act === second) {
+        p.hp(K2, 0);
+        p.run(1);
+        expect(p.fights(K4)).toBe(true);
+      }
+      const his = asking(p, turn, asks), plain = asking(p, new SharedTurn({ gap: 0.4, lanes: { far } }), asks);
+      his.run(20, plain.step);
+      expect(sorted(new Set(his.grants.map((g) => g.id)))).toEqual(sorted(asks));
+      expect(his.grants).toEqual(plain.grants);
+    }
+  });
+  it('far keeper beside a named caster: he has no share while that one has not landed, is held or has fallen; landed, it is the caster\'s', () => {
+    for (const end of ['held', 'fallen'] as const) {
+      const act: GardenAct = { keeper: K4, company: [CASTER], caster: CASTER, casterHold: { caster: CASTER, whileAlive: K4, box: box3(-20, -1, 0, 20, 3, 40) } };
+      const { p, turn } = play([act], [...FAR, CASTER], 12), v = asking(p, turn, [...FAR, CASTER]);
+      const notHis = () => expect(turn.farDue(K4, p.t), end).toBe(false);
+      inTurn(v.run(10, notHis), FAR.length);
+      expect(p.men.has(CASTER), 'he is still on his way').toBe(false);
+      v.run(4, notHis);
+      const turns = v.run(20, notHis);
+      expect(turns).toContain(CASTER);
+      const his = turns.slice(turns.indexOf(CASTER));
+      expect(his.map((k) => k === CASTER), his.join()).toEqual(his.map((_, i) => i % 2 === 0));
+      if (end === 'fallen') p.hp(CASTER, 0);
+      else p.w.player.grounded = true; // (on the floor, in the hold's box)
+      const after = v.run(12, notHis);
+      if (end === 'held') expect(heldTo(turn).get(CASTER)).toBe(Infinity);
+      expect(after).not.toContain(CASTER);
+      inTurn(after, FAR.length);
+    }
+  });
+});
+
 // ------------------------------------------------------------------------------------------------ acts 1 and 3 with the real classes
 const who = (id: number, x: number, z: number, cls: NinjaClass = 'blade'): EnemySpawn => ({ id, kind: 'ninja', class: cls, pos: at(x, 0, z), yaw: PI, groupId: G });
 const hpOf = (a: Actor) => (a as unknown as { health: { hp: number; max: number } }).health;
@@ -1335,11 +1466,15 @@ describe('the garden by quarters: its grounds', () => {
       expect([p.state(), p.b.away(), p.resets, ...edges(), wrongSide(world, stranger, 0, 10)], `won, ${x}`).toEqual(['won', null, 0, false, false, false, false]);
     }
   });
-  it('the live battles of seed 1, which have none of the new fields: nothing is wrong with them, and their ground is the boxes it was, at every height', () => {
+  it('the live battles of seed 1: no far keeper inherits the caster’s share, and their ground is the boxes it was, at every height', () => {
     // GUARDS shared/battle.ts onActiveGround(), battleProblems(): each new line asks for its own field first
     const level = buildJourney(1), world = new PhysicsWorld(level);
     expect(battleProblems(level)).toEqual([]);
     expect(level.battles?.length ?? 0).toBeGreaterThan(0);
+    const inheritors = level.battles!.flatMap(({ groupId, lanes, acts }) => (acts ?? []).flatMap(({ caster, keeper }, i) =>
+      caster === undefined && keeper !== undefined && lanes?.far.includes(keeper) ? [{ groupId, act: i + 1, keeper }] : []));
+    console.log('[battle] seed 1 far keepers without a named caster:', inheritors);
+    expect(inheritors).toEqual([]);
     for (const raw of level.battles ?? []) {
       const b = battleOf(level, raw.groupId)!, ground = b.ground ?? [], off: string[] = [];
       expect([b.acts, b.starts, b.strip, b.passage, b.groundWhileAlive], `battle ${b.groupId}`).toEqual([undefined, undefined, undefined, undefined, undefined]);
