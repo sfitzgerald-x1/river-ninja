@@ -347,6 +347,7 @@ export const mournersAfterStretch: PostStretchJob = (level, _parts, stretch) => 
       leg: 4, id: p.id, kind: 'ninja', class: p.name as NinjaClass, pos: feet(p.x, p.z), yaw: p.yaw, groupId: group,
       // (their heights do not count: well under and over the floor, which lies at 62)
       ...(p.ground ? { ground: p.ground.map(([x0, x1, z0, z1]) => box3(x0, 58, z0, x1, 70, z1)) } : {}),
+      ...(p.name === 'phantom' ? { snowAssassin: true as const } : {}),
     }));
     if (!M.waiting.includes(M.wraith.name)) {
       const w = M.wraith;
