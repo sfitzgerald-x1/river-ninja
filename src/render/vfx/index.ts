@@ -20,6 +20,7 @@ import { HuntMarks } from './huntMarks';
 import { clearWhites, noteBodies, noteWhite, silent, WHITE_AMBUSH } from './whiteAmbush';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { across, bowOf, drawsBow, type FarSign, farness, flashes, paintSign, signHeight, swell } from './farSign';
+import { PeonySpells } from './peony';
 import { crookOf, cssOf, type Flame, flameOf, handFlame, isSorcerer, isTumbling, palmOf, type ChargeLight, chargeSize, paintCharge, staffLight, TUMBLE } from './sorcerer';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
@@ -78,6 +79,7 @@ const RETURN_OWNER = -7;
 const ink = new T.Color('#0d0e12'), red = new T.Color(P.enemyRed), gold = new T.Color(P.gold);
 /** The last smoke of a bolt that went out on him. */
 const wisp = new T.Color('#d9d0ec');
+const peony = new T.Color('#ff79d4'), peonyLight = new T.Color('#fff2fb');
 const paper = new T.Color('#fff9e3'), blue = new T.Color(P.washDeep), mist = new T.Color(P.washLight);
 const pink = new T.Color('#ff3926'), spectral = new T.Color('#69dafa'), ember = new T.Color('#ff8121');
 const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');
@@ -311,6 +313,7 @@ export class InkVfx implements VfxSystem {
       this.glint(this.p, 1.1 * (1 + 0.06 * Math.sin(time * 9)), ember);
     }
   }
+  private readonly peonySpells = new PeonySpells();
   private camera?: T.PerspectiveCamera;
   private towardEye = new T.Vector3();
   private portalZoom = 1;
@@ -497,6 +500,7 @@ export class InkVfx implements VfxSystem {
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
     this.farSigns.length = this.charges.length = this.glints = 0;
+    this.peonySpells.clear();
     this.gateDust.clear(); this.gateHeal.clear();
     this.endsAfter.clear(); this.warningsAfter.clear(); this.meteorsAfter.clear(); this.litAfter.clear(); this.strokesAfter.clear(); this.tellsAfter.clear();
     for (const m of this.fanMarkers) m.active = false; this.fanVolley.ids.length = 0;
@@ -1511,6 +1515,13 @@ export class InkVfx implements VfxSystem {
         this.ground(s, 0.035);
       }),
       bus.on('teleport', e => {
+        if (this.actor(e.actorId)?.ninjaClass === 'sorceress') {
+          if (e.phase === 'vanish') {
+            this.cancel('tell', e.actorId); this.cancel('mark', e.actorId);
+            this.peonySpells.slip(e, this.eventTime?.() ?? this.previousTime ?? 0);
+          }
+          return;
+        }
         // A hunter's marked arrival during a hunt: its spot and its cut drawn over the canes; its vanish withdraws it.
         if (e.phase === 'appear') this.huntMarks.appear(e, (this.actor(e.actorId)?.ninjaClass ?? 'phantom') === 'phantom');
         else this.huntMarks.withdraw(e.actorId);
@@ -1545,6 +1556,7 @@ export class InkVfx implements VfxSystem {
         this.huntMarks.withdraw(e.actorId); // (withdrawn on the step the hunt withdraws it)
         this.portals.cancel(e);
         this.closePortal(e.actorId, e.portalId);
+        this.peonySpells.cancelSlip(e.actorId);
         // A cancelled portal takes its own mark with it, whatever the reason (a feint's fake, or 'blocked' / 'moved' /
         // 'phase' / 'hit'): never another portal's (absent portalId = the actor's single portal, 0).
         this.cutMarks.clear(e.actorId, e.portalId ?? 0, true); // (a lit mark ends on its own groundTellEnd)
@@ -1664,7 +1676,7 @@ export class InkVfx implements VfxSystem {
           return;
         }
         this.fireBolts.delete(e.projectileId);
-        if (e.kind === 'cleaver') return;
+        if (e.kind === 'cleaver' || e.kind === 'light') return;
         const arrow = e.kind === 'arrow' || (!e.kind && this.actor(e.ownerId)?.ninjaClass === 'archer');
         const s = this.stroke('trail', e.pos, arrow ? 1.6 : 0.84, e.projectileId);
         s.dir.copy(e.vel); s.power = Number(arrow);
@@ -2360,6 +2372,7 @@ export class InkVfx implements VfxSystem {
         if (tell && (tk === 'rush' || tk === 'fire')) {
           const span = 0.9 + t * t * 1.2;
           // (The two with cleavers show it in their steel, see `cleavers`: a glint beside that would outshine it.)
+          if (tk === 'fire' && tell.ninjaClass === 'sorceress') break;
           if (tk === 'fire' && isSorcerer(tell) && crookOf(this.scene, tell)) break; // (his staff's light says it)
           if (tk === 'fire' || !(tell.ninjaClass === 'berserker' || tell.boss === 'banditKing')) this.glint(p.copy(s.pos), span, tk === 'fire' ? (isSorcerer(tell) ? flameOf(this.scene).spark : ember) : pink);
           // (No mark in front of him: where he will run, his body shows. The user: "remove this from all enemies, I dont like it
@@ -2990,7 +3003,16 @@ export class InkVfx implements VfxSystem {
     if (this.cutDecals) this.cutMarks.draw(time, this.cutDecals, this.casterDown);
     if (this.cutDecals) this.wispTells.draw(time, this.cutDecals, this.casterDown);
     if (this.decals) this.gateNudge.draw(time, this.views, this.decals);
-    if (!this.ended) for (const v of this.views) if (isSorcerer(v)) this.drawSorcerer(v, time); // (the run is over: he stands frozen under its results)
+    if (!this.ended) this.peonySpells.draw(this.stamps, this.camera, this.scene, views, projectiles, time);
+    if (!this.ended) for (const v of this.views) {
+      if (isSorcerer(v)) this.drawSorcerer(v, time);
+      // Distinguish the keeper from her balcony archers, never a warning over the duel.
+      if (v.ninjaClass === 'sorceress' && v.stage === 'perch' && v.castPattern && v.hp > 0 && (v.presence ?? 1) > 0) {
+        const at = this.p.set(v.pos.x, v.pos.y + 1.1, v.pos.z);
+        this.billboard(at, Stamp.Mist, 4.3, 4.8, 0, peony, .95);
+        this.billboard(at, Stamp.Mist, 2.6, 3.3, 1.7, peonyLight, .85);
+      }
+    }
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.
     for (const id of this.launched) if (this.actor(id)?.anim !== 'launched') this.launched.delete(id);
     for (const a of views) if (a.anim === 'launched' && !this.launched.has(a.id)) {

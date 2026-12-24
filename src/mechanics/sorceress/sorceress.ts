@@ -1,0 +1,1557 @@
+// THE SORCERESS (ninja class 'sorceress'), a mini-boss. The user: "it can deflect some of your shurikens, and fireballs with a magic
+// shield so you need to wait for the shield to drop after your first throw or attack while its attacking. However, if you run up and
+// jump to attack it, it works just fine."
+//
+//   She fights as the sorcerer does (his height, his distances, his opening, his way of giving ground), with one new question: after two
+//   THROWN hits in a row her WARD (spells.ts `Ward`) stands until the SWORD strikes her; the sword always counts, and only it kills her.
+//   Her spells: THREE LIGHTS that fly to where his chest is, hang there and come back; and, to one who stands under her, THE BURST.
+//   Every hit of his that costs her health WARPS her to another place of her ground, in his picture (sorcerer/warp.ts); in her opening the
+//   second sword blow does. So does no sight of him for 3 s. A charge under way waits for the warp and runs on from where she arrives.
+//   While he is in BERSERK (shared/berserkRespect.ts) she gives ground and begins nothing.
+//   With EnemySpawn.fightAt she waits and casts high up at `pos` (stage 'perch'), COMES DOWN once ('down', 2 s or more) and stays down ('ground').
+//
+// Written anew after sorcerer.ts, whose pieces are private (so that the two can be brought together later): perceive, know, setAwareness, notice,
+// shout, target, learnFromHit, strikeByDive, rebook, the tail of tryCast, settleTurn, takeWay, giveGround, dart, flyTo, fly, fall.
+// Left out here: his patrol, posts under a roof, two of him keeping apart, his hanging lower near a player who stands far below.
+import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
+import { BODY_SIZE } from '../../core/contract';
+import type { Box3, Vec3 } from '../../core/math';
+import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle, yawOf } from '../../core/math';
+import { bodyBox, type Body } from '../../core/physics';
+import { ARCHER_AI, shotBookFor } from '../archer';
+import { maySlot, noteArrow, stampEligible, type Eligibility, type PressureArcher, type PressureFacts } from '../archer/pressure';
+import { DROP_HIT_KIND, dropNumbers } from '../combat/drop';
+import { NinjaActor, squadFor, type Squad } from '../enemies';
+import { closedGround, edgeBetween, heldGround, onGround, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
+import { BERSERK_RESPECT, BerserkRespect, inBerserk, type Respect } from '../shared/berserkRespect';
+import { deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
+import { bossHoldsAlliesAt, classVariance, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
+import { applyGravity, isUnstandableTop, offTrunkTop } from '../shared/kinematics';
+import { canHear, canSee, detectionRate, isPhased } from '../shared/perception';
+import { bodyNearby } from '../shared/rest';
+import { chestOf, yawToward } from '../shared/targeting';
+import { AMBUSH, DROP, NINJA, STEALTH } from '../shared/tuning';
+import { CLOSE, FLIGHT, Ground, isSorcerer, SORCERER, SORCERER_AI } from '../sorcerer';
+import { Crossing } from '../sorcerer/flight';
+import { inGlade, nearShrine, wholeOnScreen } from '../sorcerer/spells';
+import { beginWarp, cancelWarp, pickWarpSpot, stepWarp, WARP, warpPresence, type WarpState } from '../sorcerer/warp';
+import { burst, isBlade, Light, SORCERESS, Ward, type SorceressSpell, type WardState } from './spells';
+
+const R = BODY_SIZE.ninja.radius;
+const H = BODY_SIZE.ninja.height;
+const deg = (d: number) => (d * Math.PI) / 180;
+/** s to either side of a light's arrival that the squad's schedule keeps free for it. */
+const LANDS = 0.1;
+/** m her chest is over her feet: the middle of the burst's ball */
+const MIDDLE = H / 2;
+/** Warps in one spell that its turn's time limit allows for. */
+const WARPS = 4;
+
+/** charge: the lights gather · cast: they leave · draw: the ward draws in for the burst */
+type Act = 'none' | 'charge' | 'cast' | 'draw';
+export type SorceressStage = 'perch' | 'down' | 'ground';
+export interface SorceressDebug {
+  act: Act;
+  actT: number;
+  stage: SorceressStage;
+  ward: WardState;
+  /** what she is doing about his Berserk */
+  respect: Respect;
+  awareness: Awareness;
+  /** her own lights in the air */
+  lights: number;
+  lift: number;
+  restLeft: number;
+  stillLeft: number;
+  /** sword blows since her last spell began */
+  blows: number;
+  gone: boolean;
+  waiting: string | null;
+}
+
+const LIVE = new WeakMap<object, Map<number, SorceressActor>>();
+
+export class SorceressActor implements EnemyActor, PressureArcher {
+  readonly id: number;
+  readonly kind = 'ninja' as const;
+  readonly faction = 'enemy' as const;
+  /** Never assassinated (perception.isMajorEnemy): a stealth strike is one heavy blow. */
+  readonly major = true;
+  readonly groupId: number;
+  readonly fortId: number | undefined;
+  readonly health = new Health(SORCERESS.hp);
+  pos: Vec3;
+  vel: Vec3 = { x: 0, y: 0, z: 0 };
+  yaw: number;
+
+  private readonly variance: { cooldown: number };
+  private readonly rng: Rng;
+  private readonly post: Vec3;
+  private readonly postYaw: number;
+  /** the middle of her ground */
+  private readonly home: Vec3;
+  /** she waits high up, away from her ground */
+  private readonly perched: boolean;
+  private readonly boxes: readonly Box3[] | null;
+  private readonly calls: readonly Box3[];
+
+  // where she is
+  private stage: SorceressStage;
+  private way: Crossing | null = null;
+  private wayT = 0;
+  /** s the whole of it takes */
+  private wayTime: number = SORCERESS.down.time;
+  private ground: Ground | null = null;
+  private lift = 0;
+  private wantYaw: number;
+  private wish = { x: 0, z: 0 };
+  private heading: { x: number; z: number } | null = null;
+  private planAt = 0;
+  private side: 1 | -1;
+  private dartUntil = -Infinity;
+  private dartAt = -Infinity;
+  private gave: number | null = null;
+  private gaveAt = { x: 0, z: 0 };
+  private stayUntil = -Infinity;
+  /** s a spell has been due while he is under her and does not see her whole */
+  private hiddenAbove = 0;
+  /** s he has been off her ground */
+  private offFor = 0;
+  /** the warp under way */
+  private slip: WarpState | null = null;
+  /** warps taken during the current spell (1st arrival waits 0.5 s, later arrivals wait 0.25 s) */
+  private chargeWarps = 0;
+  /** no place is looked for before this */
+  private slipAt = -Infinity;
+  /** a hit of his has earned a warp that found no place yet: tried until then */
+  private owedUntil = -Infinity;
+  private quietUntil = -Infinity;
+  private blows = 0;
+
+  // senses
+  private aware: Awareness = 'unaware';
+  private alertReason: AlertReason = 'sight';
+  private meter = 0;
+  private seen = false;
+  private heard = false;
+  private sinceSeen = Infinity;
+  private lastKnown: Vec3 | null = null;
+  private lastKnownVel: Vec3 = { x: 0, y: 0, z: 0 };
+  private lastKnownAt = -Infinity;
+  private prevPlayerPos: Vec3 | null = null;
+  private prevReturns: number | null = null;
+  private playerId: number | null = null;
+  /** where he last had something under his feet */
+  private stood: Vec3 | null = null;
+  /** s he has now been moving away from her */
+  private leavesFor = 0;
+  private stim: Vec3 | null = null;
+  private pauseT = 0;
+  private lookT = 0;
+  private lookBase = 0;
+  private arrived = false;
+  private stateT = 0;
+  private flourish = 0;
+  private shoutIn: number | null = null;
+  private readonly playerShots = new Set<number>();
+  private noiseAt: Vec3 | null = null;
+
+  // her spells
+  readonly ward = new Ward();
+  private act: Act = 'none';
+  private actT = 0;
+  private sent = 0;
+  private lights: Light[] = [];
+  private restLeft = 0;
+  private restFrom = 0;
+  private stillLeft = 0;
+  private setBack = 0;
+  private booked: { from: number; to: number } | null = null;
+  private slotTo: number | null = null;
+  private slotLeft = 0;
+  private readonly elig: Eligibility = { eligibleAt: -Infinity, eligibleSince: -Infinity, waitFor: null, admitAt: -Infinity };
+  private answers: number[] = [];
+  private waiting: string | null = null;
+  /** his Berserk, and from when on she may begin a spell after it */
+  private readonly respect = new BerserkRespect(this.health.max, 'sorceress');
+  private calmFrom = -Infinity;
+
+  // struck, dead, lifecycle
+  private struckT = 0;
+  private struckFor = 0;
+  private hard = false;
+  private dive: Vec3 | null = null;
+  private diveStruckAt = -Infinity;
+  private dead = false;
+  private landed = false;
+  private deadTime = 0;
+  private squad: Squad | null = null;
+  private admission: 'pending' | 'admitted' | 'inert' = 'pending';
+  private retired = false;
+  private unlisten: (() => void)[] = [];
+  private lastCtx: SimContext | null = null;
+  // in a heart battle (Level.battles)
+  private keeps = false;
+  private wokenAt: number | null = null;
+  private astray = false;
+  private anim: AnimState = 'idle';
+  private animTime = 0;
+
+  /** (benches, tests) */
+  readonly stats = { casts: { lights: 0, burst: 0 }, broken: 0, calledOff: 0, slips: { blows: 0, hider: 0 }, bounced: 0, cameDownAt: NaN, arrivedAt: NaN };
+
+  constructor(spawn: EnemySpawn) {
+    this.id = spawn.id;
+    this.groupId = spawn.groupId;
+    this.fortId = spawn.fortId;
+    this.pos = { ...spawn.pos };
+    this.post = { ...spawn.pos };
+    this.home = { ...(spawn.fightAt ?? spawn.pos) };
+    this.perched = !!spawn.fightAt && dist3(spawn.fightAt, spawn.pos) > 0.01;
+    this.stage = this.perched ? 'perch' : 'ground';
+    this.boxes = spawn.ground?.length ? spawn.ground : null;
+    this.calls = spawn.comesDownFor ?? [];
+    this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
+    this.rng = new Rng((Math.imul(spawn.id, 2654435761) ^ 0x7a11) >>> 0);
+    this.side = this.rng.chance(0.5) ? 1 : -1;
+    this.variance = classVariance(spawn.id);
+  }
+
+  // ---------------------------------------------------------------- what others ask
+  bounds(): Box3 {
+    return bodyBox({ pos: this.pos, radius: R, height: H });
+  }
+  alive(): boolean {
+    return !this.dead && !this.retired && this.admission !== 'inert';
+  }
+  hp(): number {
+    return this.health.hp;
+  }
+  maxHp(): number {
+    return this.health.max;
+  }
+  awareness(): Awareness {
+    return this.aware;
+  }
+  isDead(): boolean {
+    return this.dead;
+  }
+  isRetired(): boolean {
+    return this.retired;
+  }
+  corpseExpired(): boolean {
+    return this.dead && this.deadTime >= NINJA.corpseTime;
+  }
+  canBeAssassinatedBy(): boolean {
+    return false;
+  }
+  /** While she is between two places nothing aims at her and nothing meets her. */
+  get noBodyContact(): boolean {
+    return this.slip !== null;
+  }
+  /** Her wounds outlast his leaving her ground. (The place for the captain's line in the contract: a battle that keeps its wounds) */
+  keepsWounds(): boolean {
+    return false;
+  }
+  lightsOut(): boolean {
+    return this.lights.some((l) => l.alive());
+  }
+  /** A spell under way, or a light of hers in the air. */
+  casting(): boolean {
+    return (this.alive() && this.act !== 'none') || this.lightsOut();
+  }
+  /** Where her hand mirror is: the lights leave from it and come back to it. */
+  mirror(): Vec3 {
+    const r = rightFromYaw(this.yaw);
+    return { x: this.pos.x + r.x * SORCERESS.mirror.side, y: this.pos.y + SORCERESS.mirror.up, z: this.pos.z + r.z * SORCERESS.mirror.side };
+  }
+  debug(): SorceressDebug {
+    return { act: this.act, actT: this.actT, stage: this.stage, ward: this.ward.state(), respect: this.respect.state(), awareness: this.aware, lights: this.lights.filter((l) => l.alive()).length, lift: this.lift, restLeft: this.restLeft, stillLeft: this.stillLeft, blows: this.blows, gone: this.slip !== null, waiting: this.waiting };
+  }
+  pressureFacts(): PressureFacts {
+    const live = this.alive();
+    const busy = this.act !== 'none';
+    return {
+      shootingAt: live && busy ? this.slotTo : null,
+      coolingAt: live && !busy && this.slotLeft > 0 ? this.slotTo : null,
+      eligibleAt: live ? this.elig.eligibleAt : -Infinity,
+      eligibleSince: this.elig.eligibleSince,
+      waitsFor: this.elig.waitFor,
+      admitAt: live ? this.elig.admitAt : -Infinity,
+      fortBidAt: -Infinity,
+      fortBid: null,
+      fortGapAt: Infinity,
+    };
+  }
+
+  // ---------------------------------------------------------------- sleep
+  atRest(): boolean {
+    if (this.admission === 'inert' || this.retired) return true;
+    if (this.dead || !this.ground || this.casting() || this.slip || this.stage === 'down') return false;
+    if (this.aware !== 'unaware' || this.meter > 0 || this.struckFor > 0) return false;
+    if (this.vel.x !== 0 || this.vel.y !== 0 || this.vel.z !== 0 || (this.stage === 'ground' && this.lift > 0)) return false;
+    if (this.restLeft > 0 || this.slotLeft > 0 || this.flourish > 0 || this.shoutIn !== null || this.noiseAt) return false;
+    return Math.abs(wrapAngle(this.yaw - this.wantYaw)) <= 1e-9;
+  }
+  canSleep(ctx?: SimContext): boolean {
+    if (this.admission === 'inert' || this.retired) return true;
+    if (!ctx || this.admission !== 'admitted' || !this.squad) return false;
+    if (this.dead) return this.landed && this.corpseExpired();
+    if (!this.atRest() || bodyNearby(ctx, this)) return false;
+    // (from her balcony she notices him farther off than the game's sleep reckons with)
+    if (this.stage === 'perch' && ctx.player && dist3(ctx.player.pos, this.pos) < SORCERESS.sight + 10) return false;
+    this.squad.observe(ctx);
+    return this.squad.atRest(ctx.time);
+  }
+
+  // ---------------------------------------------------------------- lifecycle
+  /** The one admission step, before she acts or is acted on: one living Sorceress per id; an old instance is stood down. */
+  private admit(ctx: SimContext): boolean {
+    if (this.admission !== 'pending') return this.admission === 'admitted' && !this.retired;
+    if (this.retired) return false;
+    const owner = ctx.actors.find((a): a is SorceressActor => a instanceof SorceressActor && a.id === this.id && !a.dead && !a.retired && a.admission !== 'inert');
+    if (owner && owner !== this) {
+      this.admission = 'inert';
+      console.error(`[sorceress] a second living Sorceress with id ${this.id}: it is inert (a spawn id must be unique)`);
+      return false;
+    }
+    let reg = LIVE.get(ctx.physics);
+    if (!reg) LIVE.set(ctx.physics, (reg = new Map()));
+    const prev = reg.get(this.id);
+    if (prev && prev !== this && !ctx.actors.includes(prev)) prev.retire(ctx);
+    reg.set(this.id, this);
+    this.admission = 'admitted';
+    this.squad = squadFor(ctx.physics, this.groupId);
+    this.squad.join(this);
+    this.home.y = this.floor(ctx, this.home.x, this.home.z);
+    if (this.stage === 'ground') this.post.y = this.pos.y = this.home.y;
+    else this.lift = SORCERER.height;
+    this.ground = new Ground(ctx.level, { ...this.home });
+    this.ground.edge = (x, z) => (this.boxes !== null && !onGround(this.boxes, x, z)) || (!!ctx.level.battles && !this.astray && wrongSide(ctx.physics, this, x, z));
+    this.ground.held = this.boxes !== null;
+    if (this.ground.at(ctx, this.home.x, this.home.z) === null) console.error(`[sorceress] ${this.id}: the middle of her ground is closed to her (a wall, a bank, or outside her own boxes)`);
+    const now = () => this.lastCtx ?? ctx;
+    this.unlisten = [
+      ctx.events.on('playerDied', () => this.standDown(now())),
+      ctx.events.on('playerRespawn', () => {
+        this.standDown(now());
+        this.startAgain(now());
+      }),
+      ctx.events.on('dropStart', (e) => {
+        if (e.ownerId === this.playerId) this.dive = { ...e.from };
+      }),
+      ctx.events.on('throw', (e) => {
+        if (e.ownerId === this.playerId && (e.kind ?? 'shuriken') === 'shuriken') this.playerShots.add(e.projectileId);
+      }),
+      ctx.events.on('projectileImpact', (e) => {
+        if (this.playerShots.delete(e.projectileId) && !e.onEntity && dist3(e.pos, this.pos) <= STEALTH.noiseImpact) this.noiseAt = { ...e.pos };
+      }),
+    ];
+    return true;
+  }
+  /** The game removes her: nothing of hers stays behind. Safe twice. */
+  retire(ctx: SimContext): void {
+    if (this.retired) return;
+    // (the tell first: it is taken back while she is still there)
+    if (!this.dead) this.breakOff(ctx);
+    this.endSlip(ctx, 'removed');
+    this.cutLights();
+    this.retired = true;
+    const reg = LIVE.get(ctx.physics);
+    if (reg?.get(this.id) === this) reg.delete(this.id);
+    for (const u of this.unlisten) u();
+    this.unlisten = [];
+    if (this.squad?.members.get(this.id) !== this) return;
+    this.releaseClaims();
+    this.squad.turn?.drop(this.id, ctx.time);
+  }
+  private releaseClaims(): void {
+    this.slotTo = null;
+    this.slotLeft = 0;
+    this.releaseLanding();
+    this.squad?.release(this.id);
+  }
+  private releaseLanding(): void {
+    this.booked = null;
+    if (!this.squad) return;
+    this.squad.releaseInterval(`sorceress:${this.id}`);
+    this.squad.releaseInterval(`sorceress:${this.id}:back`);
+    shotBookFor(this.squad).cancel(this.id);
+    this.squad.releaseThrow(this.id);
+  }
+  private cutLights(): void {
+    for (const l of this.lights) l.cut();
+    this.lights = [];
+  }
+  /** The player fell, or the run resumes: her lights go out and she forgets him. */
+  private standDown(ctx: SimContext): void {
+    this.cutLights();
+    this.playerShots.clear();
+    if (this.dead || this.retired) return;
+    this.breakOff(ctx);
+    this.endSlip(ctx, 'player fell');
+    this.forgetBerserk();
+    this.prevPlayerPos = null;
+    this.stood = null;
+    this.shoutIn = null;
+    this.noiseAt = null;
+    if (this.aware !== 'unaware') this.becomeUnaware(ctx);
+    else this.meter = 0;
+  }
+  /** A new attempt: back at her post, whole. */
+  private startAgain(ctx: SimContext): void {
+    if (this.dead || this.retired) return;
+    this.health.hp = this.health.max;
+    this.ward.whole();
+    this.forgetBerserk();
+    this.pos = { ...this.post };
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.stage = this.perched ? 'perch' : 'ground';
+    this.lift = this.perched ? SORCERER.height : 0;
+    this.way = null;
+    this.yaw = this.wantYaw = this.postYaw;
+    this.restLeft = this.restFrom = this.struckT = this.struckFor = this.blows = this.offFor = this.leavesFor = 0;
+    this.quietUntil = this.slipAt = this.owedUntil = this.dartAt = -Infinity;
+    this.answers = [];
+    this.settleTurn(ctx);
+  }
+
+  // ---------------------------------------------------------------- awareness
+  private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
+    if (this.aware === level) return;
+    this.aware = level;
+    this.stateT = 0;
+    this.arrived = false;
+    this.planAt = 0;
+    this.heading = null;
+    this.dartUntil = -Infinity;
+    this.endGive(ctx);
+    ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level, reason });
+  }
+  private know(at: Vec3, vel: Vec3 | null, time: number): void {
+    if (time < this.lastKnownAt) return;
+    this.lastKnown = { ...at };
+    this.lastKnownVel = vel ? { x: vel.x, y: 0, z: vel.z } : { x: 0, y: 0, z: 0 };
+    this.lastKnownAt = time;
+  }
+  private becomeSuspicious(ctx: SimContext, at: Vec3, reason: AlertReason): void {
+    this.stim = { ...at };
+    this.stateT = 0;
+    this.arrived = false;
+    this.wantYaw = yawToward(this.pos, at);
+    if (this.aware === 'suspicious') return;
+    this.pauseT = SORCERER_AI.suspiciousPause;
+    this.setAwareness(ctx, 'suspicious', reason);
+  }
+  private becomeAlert(ctx: SimContext, reason: AlertReason, at: Vec3, vel: Vec3 | null = null): void {
+    this.know(at, vel, ctx.time);
+    this.meter = 1;
+    this.sinceSeen = 0;
+    if (this.aware === 'alert') return;
+    this.alertReason = reason;
+    this.flourish = this.struckFor > 0 ? 0 : SORCERER_AI.alertFlourish;
+    if (this.restLeft < SORCERESS.first) this.rest(SORCERESS.first);
+    this.wantYaw = yawToward(this.pos, at);
+    this.setAwareness(ctx, 'alert', reason);
+    if (reason !== 'group') this.shoutIn ??= NINJA.shoutDelay;
+  }
+  private becomeUnaware(ctx: SimContext): void {
+    this.meter = 0;
+    this.stim = null;
+    this.stillLeft = this.setBack = this.blows = 0;
+    this.releaseClaims();
+    this.setAwareness(ctx, 'unaware', this.alertReason);
+  }
+  notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
+    if (this.dead || !this.admit(ctx)) return;
+    if (reason === 'group' || reason === 'hit' || reason === 'boss') this.becomeAlert(ctx, reason, at);
+    else if (this.aware === 'searching') {
+      this.know(at, null, ctx.time);
+      this.stateT = 0;
+      this.arrived = false;
+    } else if (this.aware !== 'alert') this.becomeSuspicious(ctx, at, reason);
+  }
+  private shout(ctx: SimContext): void {
+    this.shoutIn = null;
+    const at = this.lastKnown ?? this.pos;
+    this.squad!.share(at, this.lastKnownAt, 0);
+    for (const a of ctx.actors) {
+      if (a === this || !a.alive() || !isEnemyActor(a) || a.groupId !== this.groupId || dist3(a.pos, this.pos) > NINJA.groupAlertRange) continue;
+      if (a instanceof NinjaActor) a.relay(ctx, at, this.lastKnownAt);
+      else a.notice(ctx, at, 'group');
+    }
+  }
+  private perceive(ctx: SimContext): void {
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    this.seen = this.heard = false;
+    this.playerId = p ? p.id : null;
+    const drain = () => {
+      this.sinceSeen += ctx.dt;
+      if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * ctx.dt);
+    };
+    const lost = () => this.aware === 'alert' && this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime && this.act === 'none';
+    if (!p) {
+      this.leavesFor = 0;
+      drain();
+      if (lost()) this.lose(ctx);
+      return;
+    }
+    // a hazard put the player back somewhere else: he is lost, and nothing aimed at the old place is kept
+    const n = (p as { hazardReturns?: number }).hazardReturns;
+    const was = this.prevPlayerPos;
+    const moved = n !== undefined ? this.prevReturns !== null && n !== this.prevReturns : !!was && dist3(was, p.pos) > SORCERER_AI.respawnJump;
+    this.prevReturns = n ?? null;
+    this.leavesFor = was && !moved && ctx.dt > 0 && distXZ(p.pos, this.pos) - distXZ(was, this.pos) > 0.5 * ctx.dt ? this.leavesFor + ctx.dt : 0;
+    this.prevPlayerPos = { ...p.pos };
+    if (p.view().grounded || !this.stood || moved) this.stood = { ...p.pos };
+    if (moved) {
+      this.breakOff(ctx);
+      this.cutLights();
+      if (this.aware === 'alert') this.lose(ctx);
+    }
+    const awake = this.aware === 'alert' || this.aware === 'searching';
+    // (from her balcony she looks out over the whole court; down on the ground she is a red ninja's eyes until she is roused)
+    const range = awake ? SORCERESS.sight : this.stage === 'perch' ? SORCERESS.perch.range : NINJA.visionRange;
+    const s = canSee(ctx, this, p, { range, halfAngleDeg: NINJA.visionHalfAngleDeg, upDeg: awake ? 90 : NINJA.visionUpDeg, downDeg: awake ? 90 : NINJA.visionDownDeg, eyeHeight: NINJA.eyeHeight });
+    this.heard = canHear(this.pos, p) && !edgeBetween(ctx, this, p);
+    if (s.seen) {
+      this.seen = true;
+      this.sinceSeen = 0;
+      this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * ctx.dt);
+      this.know(p.pos, p.vel, ctx.time);
+      if (this.aware === 'alert') this.squad!.share(p.pos, ctx.time, 3);
+    } else drain();
+    if (this.aware === 'alert') {
+      if (!s.seen && this.heard) this.know(p.pos, null, ctx.time);
+      if (lost()) this.lose(ctx);
+    } else if (this.aware === 'searching') {
+      if (s.seen) this.becomeAlert(ctx, 'sight', p.pos, p.vel);
+      else if (this.heard) {
+        this.know(p.pos, null, ctx.time);
+        this.stateT = 0;
+        this.arrived = false;
+      }
+    } else if (this.meter >= 1) this.becomeAlert(ctx, 'sight', p.pos, p.vel);
+    else if (s.seen && this.meter >= NINJA.suspiciousAt) this.becomeSuspicious(ctx, p.pos, 'sight');
+    else if (this.heard) this.becomeSuspicious(ctx, p.pos, 'noise');
+  }
+  private lose(ctx: SimContext): void {
+    this.meter = 0.5;
+    this.setAwareness(ctx, 'searching', this.alertReason);
+  }
+  /** Where she believes the player is: seen or heard now, else the last sighting carried on for a moment. */
+  private target(ctx: SimContext): Vec3 | null {
+    const p = ctx.player;
+    if (!p || !p.alive()) return null;
+    if (this.seen || this.heard) return { ...p.pos };
+    if (this.squad!.center && this.squad!.centerTime > this.lastKnownAt) return { ...this.squad!.center };
+    if (!this.lastKnown) return null;
+    const t = Math.min(ctx.time - this.lastKnownAt, NINJA.trackGrace);
+    return { x: this.lastKnown.x + this.lastKnownVel.x * t, y: this.lastKnown.y, z: this.lastKnown.z + this.lastKnownVel.z * t };
+  }
+
+  // ---------------------------------------------------------------- hits
+  receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    if (this.dead || !this.admit(ctx)) return NO_HIT;
+    if (this.slip) return EVADED;
+    const his = !!ctx.player && hit.attackerId === ctx.player.id;
+    return isBlade(hit) ? this.cut(ctx, hit, his) : this.shot(ctx, hit, his);
+  }
+  /** Something thrown, fire, or a hazard: her ward's business, and never her death. */
+  private shot(ctx: SimContext, hit: HitInfo, his: boolean): HitResultEx {
+    const thrown = isThrownHit(hit);
+    const dmg = this.ward.state() === 'up' ? 0 : Math.min(hit.damage, this.health.hp - SORCERESS.bladeOnly);
+    if (dmg <= 1e-9) {
+      if (thrown) this.stats.bounced++;
+      this.learnFromHit(ctx, hit, his);
+      return { applied: false, damage: 0, killed: false, deflected: true, swordOnly: true };
+    }
+    this.health.damage(dmg);
+    if (thrown) this.ward.threw();
+    if (his) {
+      this.respect.took(dmg);
+      this.answers.push(ctx.time);
+    }
+    if (thrown && this.struckFor <= 0) this.strike(SORCERER.reel, false);
+    this.learnFromHit(ctx, hit, his);
+    // (in her opening what is thrown lands and does not move her: that is the blade's)
+    const off = his && this.stillLeft <= 0 && this.warpOff(ctx);
+    if (!off && thrown) this.pushBack(ctx, hit.kind === 'shuriken' ? CLOSE.staff.shuriken : CLOSE.staff.light);
+    return { applied: true, damage: dmg, killed: false };
+  }
+  /** The blade. It lands whatever her ward does, and lowers it. */
+  private cut(ctx: SimContext, hit: HitInfo, his: boolean): HitResultEx {
+    if (hit.kind === 'drop' && ctx.time - this.diveStruckAt < 1) return EVADED; // (one dive strikes her once)
+    // a stealth strike is one heavy blow, and she lives
+    const stealth = hit.kind === 'assassination' || (his && (this.aware === 'unaware' || this.aware === 'suspicious'));
+    let dmg = hit.damage;
+    if (stealth) dmg = Math.min(hit.kind === 'assassination' ? SORCERESS.stealth : Math.max(SORCERESS.stealth, dmg * AMBUSH.damageMul), Math.max(0, this.health.hp - 1));
+    const heavy = hit.heavy || stealth;
+    const r = this.health.damage(dmg);
+    if (his && r.damage > 0) {
+      this.respect.took(r.damage);
+      this.answers.push(ctx.time);
+    }
+    if (r.killed) {
+      this.die(ctx, hit);
+      return { applied: true, damage: r.damage, killed: true };
+    }
+    this.ward.lower();
+    this.blows++;
+    const opening = this.stillLeft > 0;
+    // with weight it breaks the charge and puts out every light still there; any blow stops the drawing-in
+    const broke = this.act === 'draw' || (heavy && this.act !== 'none');
+    if (heavy) this.cutLights();
+    if (broke) {
+      this.stats.broken++;
+      this.breakOff(ctx);
+    }
+    if (heavy && this.stillLeft <= 0) this.dartAt = Math.min(this.dartAt, ctx.time); // (her dash out is ready when she has caught herself)
+    this.strike(heavy ? SORCERER.reelHard : SORCERER.reel, heavy);
+    const k = hit.knockback;
+    const l = Math.hypot(k.x, k.z);
+    if (l > 1e-3 && this.stage === 'ground' && this.stillLeft <= 0 && this.act === 'none') {
+      this.vel.x = (k.x / l) * SORCERER.shove;
+      this.vel.z = (k.z / l) * SORCERER.shove;
+    }
+    this.flourish = 0;
+    this.endGive(ctx);
+    this.learnFromHit(ctx, hit, his);
+    if (stealth) this.rest(Math.max(this.restLeft, SORCERER.shaken)); // (struck from hiding, her first charge begins late, once)
+    if (his) this.comeDown(ctx);
+    const off = his && r.damage > 0 && (!opening || this.blows >= WARP.openingBlows) && this.warpOff(ctx);
+    // (where nothing takes her away a light blow sets the charge back, as his staff's)
+    if (!off && !broke && !heavy) this.pushBack(ctx, CLOSE.staff.light);
+    return { applied: true, damage: r.damage, killed: false, ...(heavy ? { staggered: true } : {}) };
+  }
+  /** A light blow or a throw that landed: the charge goes back, never by more than CLOSE.staff.most in all. The drawing-in and lights that leave are not touched. */
+  private pushBack(ctx: SimContext, by: number): void {
+    const left = CLOSE.staff.most - this.setBack;
+    if (this.act === 'none') {
+      const back = Math.max(0, Math.min(by, left, this.restFrom - this.restLeft));
+      this.setBack += back;
+      this.restLeft += back;
+      return;
+    }
+    if (this.act !== 'charge' || this.actT <= 0) return;
+    const back = Math.min(by, left, this.actT);
+    if (back <= 0) return;
+    this.setBack += back;
+    this.actT -= back + this.rebook(ctx, back);
+    this.tell(ctx, SORCERESS.charge - this.actT);
+  }
+  /** Her spell comes `by` s later: the time booked for it with her mates goes along, and waits for a blow one of them has promised for then.
+   *  Returns by how much more (s). */
+  private rebook(ctx: SimContext, by: number): number {
+    const b = this.booked;
+    const sq = this.squad;
+    if (!b || !sq) return 0;
+    const free = (x: number): boolean => {
+      for (let t = b.from + by + x; t < b.to + by + x + 0.1; t += 0.1) if (!sq.canSlash(this.id, Math.min(t, b.to + by + x), ctx.time)) return false;
+      return true;
+    };
+    let more = 0;
+    while (more < SORCERER_AI.waits && !free(more)) more += 0.1;
+    if (!free(more)) more = 0;
+    this.book(ctx, b.from + by + more, b.to + by + more);
+    return more;
+  }
+  private book(ctx: SimContext, from: number, to: number): void {
+    const sq = this.squad!;
+    this.booked = { from, to };
+    shotBookFor(sq).reserve(this.id, from, to);
+    sq.reserveInterval(`sorceress:${this.id}`, this.id, from, to, ctx.time);
+  }
+  private tell(ctx: SimContext, duration: number): void {
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration });
+  }
+  private rest(s: number): void {
+    this.restLeft = this.restFrom = s;
+  }
+  private restTime(): number {
+    return SORCERESS.rest * Math.max(1, this.variance.cooldown);
+  }
+  private strike(seconds: number, hard: boolean): void {
+    this.struckT = 0;
+    this.struckFor = seconds;
+    this.hard = hard;
+  }
+  /** Whatever strikes her wakes her: to the player if he can be seen from up there, else to a point back along the blow. */
+  private learnFromHit(ctx: SimContext, hit: HitInfo, his: boolean): void {
+    const p = ctx.player;
+    if (his && p && !isPhased(p) && !edgeBetween(ctx, this, p) && dist3(p.pos, this.pos) <= SORCERESS.sight && ctx.physics.lineOfSight(chestOf(this), chestOf(p))) return this.becomeAlert(ctx, 'hit', p.pos);
+    const k = hit.knockback;
+    const l = Math.hypot(k.x, k.z) || 1;
+    const x = this.pos.x - (k.x / l) * SORCERER_AI.hitTraceBack;
+    const z = this.pos.z - (k.z / l) * SORCERER_AI.hitTraceBack;
+    this.becomeAlert(ctx, 'hit', { x, y: ctx.physics.terrainHeight(x, z), z });
+  }
+  private die(ctx: SimContext, hit: HitInfo): void {
+    this.breakOff(ctx);
+    this.cutLights();
+    this.forgetBerserk();
+    this.dead = true;
+    this.struckFor = this.stillLeft = 0;
+    this.shoutIn = null;
+    this.releaseClaims();
+    this.settleTurn(ctx);
+    const k = hit.knockback;
+    const l = Math.hypot(k.x, k.z);
+    this.vel = { x: l > 1e-3 ? (k.x / l) * 2 : 0, y: this.lift > 0.3 ? 1 : 0, z: l > 1e-3 ? (k.z / l) * 2 : 0 };
+    this.updateAnim(0);
+  }
+  /** Stop a spell that has not wholly left her: its warning, while it runs, is taken back once, and the pause before the next begins. The lights already in the
+   *  air are not its business. */
+  private breakOff(ctx: SimContext): void {
+    if (this.act === 'none') return;
+    if (this.act !== 'cast') this.tell(ctx, 0);
+    this.endAct();
+    this.releaseLanding();
+    this.slotTo = null;
+    this.rest(this.restTime());
+  }
+  private endAct(): void {
+    this.act = 'none';
+    this.actT = this.sent = this.setBack = 0;
+    this.ward.cast(false);
+  }
+  /** The player's dive passing through her body strikes her there (the kit itself only strikes where the dive lands). */
+  private strikeByDive(ctx: SimContext): void {
+    const p = ctx.player;
+    if (!this.dive || !p) return;
+    if (p.view().anim !== 'dropAttack') {
+      if (p.view().grounded) this.dive = null;
+      return;
+    }
+    if (this.slip || distXZ(p.pos, this.pos) > DROP.directRadius || p.pos.y > this.pos.y + H + 0.2 || p.pos.y < this.pos.y - 0.4) return;
+    const n = dropNumbers(this.dive.y - p.pos.y);
+    this.dive = null;
+    deliverHit(ctx, this, makeHit(p, this, { kind: DROP_HIT_KIND, damage: n.directDamage, knockback: 0, heavy: true, poiseDamage: n.directPoise, from: { ...p.pos } }));
+    this.diveStruckAt = ctx.time;
+  }
+
+  // ---------------------------------------------------------------- update
+  update(ctx: SimContext): void {
+    if (!this.admit(ctx)) return;
+    if (ctx.level.battles) this.stepBattle(ctx);
+    this.step(ctx);
+    this.settleTurn(ctx);
+  }
+  private stepBattle(ctx: SimContext): void {
+    // (up on her balcony and on her way down she may be outside the battle's ground: she is not astray)
+    this.astray = this.stage === 'ground' && wrongSide(ctx.physics, this, this.pos.x, this.pos.z);
+    this.ground!.held = this.boxes !== null || heldGround(ctx.physics, this) !== null;
+    this.keeps = this.alive() && standsBy(ctx.physics, this);
+    const blow = struckStandingBy(ctx.physics, this.id);
+    if (blow === null || blow === this.wokenAt) return;
+    this.wokenAt = blow;
+    if (this.alive() && ctx.player?.alive()) this.becomeAlert(ctx, 'hit', ctx.player.pos);
+  }
+  /** THE ONE PLACE WHERE HER TURN ENDS, whatever ended the spell: she casts no more and her last light is back or out. */
+  private settleTurn(ctx: SimContext): void {
+    const t = this.squad?.turn;
+    if (t && t.current() === this.id && this.act === 'none' && !this.lightsOut()) t.end(this.id, ctx.time);
+  }
+  /** Her battle has no ground and falls asleep: an open warning is over at once, no light leaves her any more. Those in the air end as they
+   *  would, and the turn is hers to the last of them. */
+  callOff(ctx: SimContext): void {
+    this.breakOff(ctx);
+    this.settleTurn(ctx);
+  }
+  private step(ctx: SimContext): void {
+    this.lastCtx = ctx;
+    const dt = ctx.dt;
+    this.squad!.join(this);
+    this.health.tick(dt);
+    this.lights = this.lights.filter((l) => l.alive());
+    this.wish = { x: 0, z: 0 };
+    if (!this.dead) {
+      this.strikeByDive(ctx);
+      if (!this.dead) this.perceive(ctx);
+    }
+    if (this.dead) {
+      this.fall(ctx);
+      this.updateAnim(dt);
+      return;
+    }
+    this.heed(ctx);
+    this.flourish = Math.max(0, this.flourish - dt);
+    this.stateT += dt;
+    // (dashing, or flying to a better place, she does not gather: as his staff)
+    if (this.stillLeft > 0 || Math.hypot(this.vel.x, this.vel.z) <= CLOSE.give.speed + 0.1) this.restLeft = Math.max(0, this.restLeft - dt);
+    this.stillLeft = Math.max(0, this.stillLeft - dt);
+    if (this.act === 'none' && this.slotLeft > 0 && (this.slotLeft -= dt) <= 0) this.slotTo = null;
+    if (this.noiseAt) {
+      if ((this.aware === 'unaware' || this.aware === 'suspicious') && !edgeBetween(ctx, this, ctx.player)) this.becomeSuspicious(ctx, this.noiseAt, 'noise');
+      this.noiseAt = null;
+    }
+    if (this.shoutIn !== null && (this.shoutIn -= dt) <= 0) this.shout(ctx);
+    if (this.struckFor > 0 && (this.struckT += dt) >= this.struckFor - 1e-9) this.struckFor = 0;
+    this.mend(ctx);
+    if (this.slip) {
+      this.stepSlip(ctx);
+      this.updateAnim(dt);
+      return;
+    }
+    if (this.stage === 'perch' && !this.keeps && ctx.player?.alive() && !edgeBetween(ctx, this, ctx.player) && this.called(ctx.player.pos)) this.comeDown(ctx);
+    if (this.stage === 'down') {
+      this.glide(ctx);
+      this.updateAnim(dt);
+      return;
+    }
+    if (!this.keeps && this.wantsSlip(ctx)) {
+      this.updateAnim(dt);
+      return;
+    }
+    if (this.act !== 'none') this.stepCast(ctx);
+    const P = this.target(ctx);
+    if (this.aware === 'alert' && (P ?? this.lastKnown)) this.wantYaw = yawToward(this.pos, (P ?? this.lastKnown)!);
+    if (this.stage === 'perch') this.watch(ctx, P);
+    else {
+      if (this.struckFor > 0 || this.stillLeft > 0 || this.act === 'cast' || this.act === 'draw') {
+        // (struck she is carried; in her opening, and while a spell leaves her, she hangs still)
+      } else if (this.act === 'charge') {
+        if (P && (distXZ(this.pos, P) < CLOSE.keepMin || this.ground!.bank(ctx, this.pos.x, this.pos.z))) this.keepAway(ctx, P, false);
+      } else if (this.astray && this.aware !== 'unaware') this.flyTo(ctx, this.home, SORCERER.drift, 0.5);
+      else if (this.aware === 'unaware') this.goHome(ctx);
+      else if (this.aware === 'alert' || this.respect.state() !== 'none') this.fight(ctx, P);
+      else this.investigate(ctx, this.aware === 'searching');
+      this.fly(ctx);
+    }
+    this.updateAnim(dt);
+  }
+  /** Six seconds off her ground, and she is whole again; not where her battle keeps its wounds. */
+  private mend(ctx: SimContext): void {
+    const p = ctx.player;
+    if (!p?.alive() || this.stage === 'down' || this.keepsWounds()) {
+      this.offFor = 0;
+      return;
+    }
+    // (while she is up there her ground is empty by itself: he has left when he is out of her reach)
+    const off = this.stage === 'perch' ? dist3(p.pos, this.pos) > SORCERESS.perch.range : this.boxes ? !onGround(this.boxes, p.pos.x, p.pos.z) : distXZ(p.pos, this.home) > SORCERER.leash;
+    this.offFor = off ? this.offFor + ctx.dt : 0;
+    if (this.offFor < SORCERESS.whole - 1e-9 || this.health.hp >= this.health.max) return;
+    this.health.hp = this.health.max;
+    this.ward.whole();
+  }
+
+  // ---------------------------------------------------------------- her spells
+  private stepCast(ctx: SimContext): void {
+    this.actT += ctx.dt;
+    if (this.act === 'draw') {
+      if (this.actT < SORCERESS.burst.draw - 1e-9) return;
+      this.endAct();
+      this.afterSpell();
+      this.stats.casts.burst++;
+      this.releaseLanding();
+      burst(ctx, this.id, { x: this.pos.x, y: this.pos.y + MIDDLE, z: this.pos.z });
+      return;
+    }
+    if (this.act === 'charge') {
+      if (this.actT < SORCERESS.charge - 1e-9) return;
+      if (!ctx.player?.alive() || this.sinceSeen > NINJA.trackGrace) {
+        this.stats.calledOff++; // the player is out of her sight: nothing leaves her mirror
+        this.breakOff(ctx);
+        return;
+      }
+      this.act = 'cast';
+      this.actT = this.sent = 0;
+      this.stats.casts.lights++;
+      this.endGive(ctx);
+    }
+    const L = SORCERESS.lights;
+    while (this.sent < L.count && this.actT >= this.sent * L.gap - 1e-9) if (!this.send(ctx)) return this.breakOff(ctx);
+    if (this.sent < L.count || this.actT < (L.count - 1) * L.gap + SORCERER.release - 1e-9) return;
+    this.endAct();
+    this.squad!.releaseThrow(this.id);
+  }
+  /** One light leaves the mirror, to where his chest is now. */
+  private send(ctx: SimContext): boolean {
+    const p = ctx.player;
+    const P = this.target(ctx) ?? this.lastKnown;
+    if (!p?.alive() || !P) return false;
+    const to = this.seen ? chestOf(p) : { x: P.x, y: P.y + 1, z: P.z };
+    const from = this.mirror();
+    if (this.seen && this.sent === SORCERESS.lights.ahead) {
+      // (where he will be as it gets there: its flight depends on that place in turn)
+      const [at, v] = [{ ...to }, this.lastKnownVel];
+      for (let i = 0; i < 4; i++) {
+        const t = dist3(from, to) / SORCERESS.lights.speed;
+        to.x = at.x + v.x * t;
+        to.z = at.z + v.z * t;
+      }
+    }
+    const l = new Light(ctx.nextId(), this.id, from, to, () => this.mirror(), this.sent + 1);
+    this.lights.push(l);
+    ctx.spawnProjectile(l);
+    noteArrow(ctx.physics, l, this, p.id);
+    ctx.events.emit('throw', { ownerId: this.id, projectileId: l.id, pos: { ...from }, vel: l.velocity(), kind: 'light' });
+    this.sent++;
+    if (this.sent === 1) this.booked = null; // (they leave her: from here on nothing moves them)
+    if (this.sent < SORCERESS.lights.count) return true;
+    this.afterSpell();
+    if (SORCERESS.lights.comeBack) {
+      const fly = dist3(from, to) / SORCERESS.lights.speed;
+      const back = ctx.time + 2 * fly + SORCERESS.lights.hang;
+      this.squad!.reserveInterval(`sorceress:${this.id}:back`, this.id, back - fly - 1, back, ctx.time);
+    }
+    return true;
+  }
+  /** Her last light has left, or the ring has burst: the pause, and his opening. */
+  private afterSpell(): void {
+    this.blows = 0; // (only blows in the opening count toward the two that send her off out of it)
+    this.owedUntil = -Infinity;
+    this.slotLeft = SORCERER.turnTail;
+    this.rest(this.restTime());
+    this.setBack = 0;
+    this.stillLeft = CLOSE.staff.still;
+  }
+  /** Another caster of her kind, or a sorcerer, casting or with fire in the air. */
+  private busyCaster(ctx: SimContext): boolean {
+    return ctx.actors.some((a) => a !== this && ((a instanceof SorceressActor && !a.retired && a.casting()) || (isSorcerer(a) && !a.isRetired() && a.casting())));
+  }
+  /** He is up where she came down from (or in a place that calls her down): from below she casts at nobody there. */
+  private upThere(): boolean {
+    const q = this.stood;
+    return !!q && this.perched && (this.called(q) || (!this.calls.length && q.y > this.post.y - 1.5));
+  }
+  private called(q: Vec3): boolean {
+    return this.calls.some((b) => q.x >= b.min.x && q.x <= b.max.x && q.y >= b.min.y - 0.05 && q.y <= b.max.y && q.z >= b.min.z && q.z <= b.max.z);
+  }
+  /** Start a spell if every rule allows it; else say what she waits for. */
+  private tryCast(ctx: SimContext, P: Vec3): boolean {
+    const p = ctx.player!;
+    const no = (why: string) => {
+      this.waiting = why;
+      return false;
+    };
+    if (!this.seen || edgeBetween(ctx, this, p)) return no('sight');
+    if (this.stillLeft > 0) return no('her opening');
+    if (this.respect.state() !== 'none' || ctx.time < this.calmFrom - 1e-9) return no('his Berserk');
+    if (ctx.time < this.quietUntil) return no('just arrived');
+    if (this.lightsOut()) return no('her lights');
+    if (this.lift < SORCERER.height - SORCERESS.stray) return no('taking off');
+    if (this.dartAt > -Infinity && ctx.time < this.dartAt - CLOSE.leave.every + CLOSE.afterDash) return no('just come out of her dash');
+    const d = distXZ(this.pos, P);
+    if (this.stage === 'perch') {
+      if (dist3(this.pos, P) > SORCERESS.perch.range) return no('range');
+      if (this.stood && ctx.physics.groundHeight(this.stood.x, this.stood.z, this.stood.y + 0.1).solid) return no('he is not on open ground');
+    } else if (this.upThere()) return no('he is up there');
+    if (d > SORCERESS.flees.beyond && this.leavesFor >= SORCERESS.flees.after) return no('he leaves');
+    if (this.fortId !== undefined && bossHoldsAlliesAt(ctx, this.fortId)) return no('the boss holds');
+    if (inGlade(ctx.level, P)) return no('glade');
+    this.answers = this.answers.filter((t) => ctx.time - t <= SORCERER_AI.answerFor);
+    const sheltered = nearShrine(ctx.level, P, ARCHER_AI.noDraw.shrineR, ARCHER_AI.noDraw.shrineDy);
+    if (sheltered && !this.answers.length) return no('shrine');
+    if (!ctx.physics.lineOfSight(this.mirror(), chestOf(p)) || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + SORCERESS.mirror.up, z: this.pos.z })) return no('line');
+    if (!wholeOnScreen(ctx, this.pos)) return no('his picture');
+    const spell: SorceressSpell = this.stage === 'ground' && d <= SORCERESS.burst.within ? 'burst' : 'lights';
+    // from here on she could really cast: she is a waiter in the shared queue
+    stampEligible(this.elig, ctx.time, ctx.dt, p.id);
+    if (this.busyCaster(ctx)) return no('another caster');
+    const L = SORCERESS.lights;
+    const warning = spell === 'burst' ? SORCERESS.burst.draw : SORCERESS.charge;
+    const at = ctx.time + warning;
+    const far = dist3(this.mirror(), chestOf(p));
+    const spread = (L.count - 1) * L.gap;
+    const win = spell === 'burst' ? { from: at - LANDS, to: at + LANDS } : { from: at + far / L.speed - LANDS, to: at + far / L.speed + spread + LANDS };
+    const sq = this.squad!;
+    // (in a heart battle the shared turn takes the place of the book: she asks on every step on which she could cast, or she loses her place in its queue)
+    if (sq.turn) {
+      if (!sq.turn.ask(this.id, ctx.time, sheltered && this.answers.length > 0, warning)) return no('the shared turn');
+    } else {
+      if (!shotBookFor(sq).canLand(this.id, win.from, win.to, SORCERER.shotSpacing)) return no('shot spacing');
+      for (let t = win.from; t < win.to + 0.1; t += 0.1) if (!sq.canSlash(this.id, Math.min(t, win.to), ctx.time)) return no('blow spacing');
+    }
+    this.elig.admitAt = ctx.time;
+    if (!maySlot(ctx.physics, ctx.actors, this, p.id, ctx.time, ctx.dt, false, warning + (spell === 'burst' ? 0 : spread) + SORCERER.turnTail)) return no('turn');
+    if (!sq.requestThrow(this.id)) return no('throw token');
+    if (sheltered) this.answers.shift();
+    this.waiting = null;
+    this.slotTo = p.id;
+    this.book(ctx, win.from, win.to);
+    // (at the latest: the warning set back as far as blows can set it, some warps on the way, and the last light there and back, wherever she has flown meanwhile)
+    const longest = spell === 'burst' ? warning + 0.3 : warning + WARPS * (WARP.gone + SORCERESS.charge - WARP.afterCharge) + CLOSE.staff.most + SORCERER_AI.waits + spread + (2 * L.far) / L.speed + L.hang + 0.3;
+    sq.turn?.begin(this.id, ctx.time, ctx.time + longest);
+    this.act = spell === 'burst' ? 'draw' : 'charge';
+    this.actT = this.sent = this.blows = this.chargeWarps = 0;
+    this.ward.cast(true);
+    this.wantYaw = yawToward(this.pos, P);
+    this.tell(ctx, warning);
+    return true;
+  }
+
+  // ---------------------------------------------------------------- his Berserk
+  /** Once a step, before she decides anything. */
+  private heed(ctx: SimContext): void {
+    const was = this.respect.state();
+    const now = this.respect.step(inBerserk(ctx.player), this.aware === 'alert' || this.aware === 'searching');
+    if (was !== 'none' && now === 'none') this.calmFrom = ctx.time + SORCERESS.calm;
+  }
+  /** (the shared rule has no reset: a step without Berserk ends its count, and the next one begins at nothing) */
+  private forgetBerserk(): void {
+    this.respect.step(false, false);
+    this.calmFrom = -Infinity;
+  }
+  /** m a warp of hers has to end from him: more than usual once this Berserk has cost her more than half, the very blow that did it included. */
+  private keepOff(): number {
+    const s = this.respect.state();
+    const flees = s === 'away' || (s === 'wary' && this.respect.cost() > this.health.max * BERSERK_RESPECT.share);
+    return flees ? BERSERK_RESPECT.keep : WARP.fromPlayer;
+  }
+
+  // ---------------------------------------------------------------- the warp
+  /** A hit of his has cost her health: she is off on this very step. False: she may not, or there is no place (it is tried again for a moment). */
+  private warpOff(ctx: SimContext): boolean {
+    const p = ctx.player;
+    if (this.dead || this.slip || this.keeps || this.stage === 'down' || !p?.alive()) return false;
+    const to = this.stage === 'perch' ? this.perchPlace(ctx, p.pos) : this.warpPlace(ctx, p.pos, false);
+    if (!to) {
+      this.owedUntil = ctx.time + SORCERESS.owed.time;
+      this.slipAt = ctx.time + SORCERESS.owed.retry;
+      return false;
+    }
+    this.beginSlip(ctx, to, false);
+    return true;
+  }
+  /** On her own clock: a warp still owed to her, or one to a hider. */
+  private wantsSlip(ctx: SimContext): boolean {
+    const p = ctx.player;
+    if (!p?.alive() || ctx.time < this.slipAt || edgeBetween(ctx, this, p)) return false;
+    if (ctx.time < this.owedUntil) return this.warpOff(ctx);
+    const awake = this.aware === 'alert' || this.aware === 'searching';
+    if (this.stage !== 'ground' || this.act !== 'none' || this.astray || !awake || this.respect.state() !== 'none') return false;
+    if (this.sinceSeen < SORCERESS.hider.unseen - 1e-9 || this.upThere()) return false;
+    const to = this.warpPlace(ctx, p.pos, true);
+    if (!to) {
+      this.slipAt = ctx.time + SORCERESS.hider.retry;
+      return false;
+    }
+    this.beginSlip(ctx, to, true);
+    return true;
+  }
+  private beginSlip(ctx: SimContext, to: Vec3, hider: boolean): void {
+    // (the burst is for one who stands under her: gone from there, she does not draw in any more. A charge, or lights still to leave, wait)
+    if (this.act === 'draw') this.breakOff(ctx);
+    else if (this.act === 'cast' && this.sent >= SORCERESS.lights.count) {
+      this.endAct();
+      this.squad!.releaseThrow(this.id);
+    }
+    this.blows = this.stillLeft = this.struckFor = 0;
+    this.struckFor = 0;
+    this.owedUntil = this.dartUntil = -Infinity;
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.endGive(ctx);
+    this.slip = beginWarp(ctx, this.id, this.pos, to, hider);
+    if (!hider && this.act !== 'none') this.chargeWarps++;
+    this.stats.slips[hider ? 'hider' : 'blows']++;
+  }
+  private warpPlace(ctx: SimContext, P: Vec3, hider: boolean): Vec3 | null {
+    const G = this.ground!;
+    // (she arrives in the air and roused, however she stood)
+    G.afoot = G.homeward = false;
+    return pickWarpSpot(ctx, {
+      pos: this.pos,
+      player: P,
+      height: SORCERER.height,
+      ground: G,
+      floor: (c, x, z) => this.floor(c, x, z),
+      sees: (c, x, z, q) => this.sees(c, x, z, q),
+      inside: (x, z) => this.insideEdge(x, z) && !wrongSide(ctx.physics, this, x, z),
+      rng: this.rng,
+      hider,
+      minFromPlayer: this.keepOff(),
+    });
+  }
+  /** Is x / z well inside her own boxes (true: she has none)? */
+  private insideEdge(x: number, z: number): boolean {
+    const b = this.boxes;
+    const e = SORCERESS.edge;
+    return !b || (onGround(b, x, z) && onGround(b, x - e, z) && onGround(b, x + e, z) && onGround(b, x, z - e) && onGround(b, x, z + e));
+  }
+  /** Struck by a throw on her balcony: another place along it, over the same floor, hanging as high over it as at her post. */
+  private perchPlace(ctx: SimContext, P: Vec3): Vec3 | null {
+    const S = SORCERESS.perchWarp;
+    const under = (x: number, z: number): number => ctx.physics.groundHeight(x, z, this.post.y + 0.1).y;
+    const over = this.post.y - under(this.post.x, this.post.z);
+    const l = distXZ(this.pos, P) || 1;
+    const u = { x: (this.pos.x - P.x) / l, z: (this.pos.z - P.z) / l };
+    let best: Vec3 | null = null;
+    let least = Infinity;
+    for (const r of [S.about, 3, 5, 2.5, 6, S.near])
+      for (let i = 0; i < 24; i++) {
+        const f = forwardFromYaw((i * Math.PI) / 12);
+        const x = this.pos.x + f.x * r;
+        const z = this.pos.z + f.z * r;
+        const y = under(x, z);
+        const to = { x, y: y + over, z };
+        if (Math.abs(to.y - this.post.y) > S.level || distXZ(to, this.post) > WARP.far || dist3(to, P) < this.keepOff()) continue;
+        // (floor under the whole of her, not only under her middle)
+        if ([[R, 0], [-R, 0], [0, R], [0, -R]].some(([a, b]) => Math.abs(under(x + a, z + b) - y) > 0.3)) continue;
+        if ((ctx.physics.waterAt(x, z)?.depth ?? 0) > 0.05 || !this.fits(ctx, to)) continue;
+        if (!ctx.physics.lineOfSight({ x, y: to.y + SORCERESS.mirror.up, z }, { x: P.x, y: P.y + 1, z: P.z }) || !wholeOnScreen(ctx, to)) continue;
+        const c = Math.abs(f.x * u.x + f.z * u.z) * 3 + Math.abs(r - S.about) * 0.5 + this.rng.next() * 0.5;
+        if (c >= least) continue;
+        least = c;
+        best = to;
+      }
+    return best;
+  }
+  private stepSlip(ctx: SimContext): void {
+    const s = this.slip!;
+    const there = stepWarp(ctx, this.id, s, (to) => {
+      this.pos = { ...to };
+      this.lift = SORCERER.height;
+      if (ctx.player?.alive()) this.yaw = this.wantYaw = yawToward(this.pos, ctx.player.pos);
+    });
+    if (!there) return;
+    this.slip = null;
+    this.dartAt = Math.max(this.dartAt, ctx.time);
+    if (s.hider) {
+      // (the pause is for one who has not struck her. Her ward stays as it is: hiding does not lower it)
+      this.quietUntil = ctx.time + SORCERESS.hider.quiet;
+      this.sinceSeen = 0;
+      if (ctx.player?.alive()) this.becomeAlert(ctx, 'sight', ctx.player.pos);
+      return;
+    }
+    this.quietUntil = ctx.time;
+    this.struckFor = 0;
+    if (this.act === 'none') this.restLeft = 0; // struck, she answers at once
+    else this.runOn(ctx, s.t);
+  }
+  /** Arrived in the middle of a spell: it runs on from here, and nothing leaves her sooner than WARP.afterCharge from now. */
+  private runOn(ctx: SimContext, gone: number): void {
+    const due = this.act === 'charge' ? SORCERESS.charge : this.sent * SORCERESS.lights.gap;
+    // (rule 2: the warp never costs her an attack — the charge runs on during the 0.35 s vanish;
+    //  nothing leaves sooner than 0.5 s after the 1st arrival, or 0.05 s after repeated warps in the same charge)
+    this.actT += gone;
+    const wait = this.chargeWarps <= 1 ? WARP.afterCharge : WARP.afterChargeLater;
+    const back = Math.max(0, this.actT - (due - wait));
+    this.actT -= back;
+    if (this.act !== 'charge') return;
+    this.actT -= this.rebook(ctx, back);
+    this.tell(ctx, SORCERESS.charge - this.actT);
+  }
+  private endSlip(ctx: SimContext, reason: string): void {
+    if (!this.slip) return;
+    this.slip = null;
+    cancelWarp(ctx, this.id, this.pos, reason);
+  }
+
+  // ---------------------------------------------------------------- high up, and down once
+  /** On her balcony: she stays exactly where she is, looks, and casts her lights at who stands in the open. */
+  private watch(ctx: SimContext, P: Vec3 | null): void {
+    this.vel = { x: 0, y: 0, z: 0 };
+    if (this.aware === 'unaware') this.wantYaw = this.postYaw;
+    else if (this.aware !== 'alert') this.investigate(ctx, this.aware === 'searching');
+    else if (P && !this.keeps && this.struckFor <= 0 && this.act === 'none' && this.flourish <= 0 && this.restLeft <= 0) this.tryCast(ctx, P);
+    this.turn(ctx.dt);
+  }
+  private comeDown(ctx: SimContext): void {
+    if (this.stage !== 'perch' || this.dead) return;
+    this.breakOff(ctx);
+    this.stillLeft = this.blows = 0;
+    this.stage = 'down';
+    this.wayT = 0;
+    this.stats.cameDownAt = ctx.time;
+    if (ctx.player?.alive() && this.aware !== 'alert') this.becomeAlert(ctx, 'sight', ctx.player.pos);
+    this.way = this.wayDown(ctx);
+    const { time, most, ease } = SORCERESS.down;
+    // (as long as it is in the air, its rise over the balcony's edge included)
+    let far = 0;
+    if (this.way) for (let s = 0.25; s < this.way.len + 0.25; s += 0.25) far += dist3(this.way.at(s - 0.25), this.way.at(Math.min(s, this.way.len)));
+    this.wayTime = Math.max(time, ease + far / most);
+  }
+  /** The way to the middle of her ground, or to the nearest place on it that a way round every solid leads to. */
+  private wayDown(ctx: SimContext): Crossing | null {
+    for (const r of [0, 1.5, 3, 4.5])
+      for (let i = 0; i < (r ? 8 : 1); i++) {
+        const f = forwardFromYaw((i * Math.PI) / 4);
+        const x = this.home.x + f.x * r;
+        const z = this.home.z + f.z * r;
+        if (this.ground!.at(ctx, x, z) === null) continue;
+        const way = new Crossing(ctx, { ...this.pos }, { x, y: this.floor(ctx, x, z) + SORCERER.height, z });
+        let free = way.len > 0.01;
+        for (let s = 0.1; s < way.len && free; s += 0.1) free = this.fits(ctx, way.at(s));
+        if (free) return way;
+      }
+    console.error(`[sorceress] ${this.id}: no free way from her place down to her ground (she appears there instead)`);
+    return null;
+  }
+  private fits(ctx: SimContext, pos: Vec3): boolean {
+    return ctx.physics.querySolids(bodyBox({ pos, radius: R, height: H })).length === 0;
+  }
+  /** One step of the way down: `wayTime` in all, its speed even but for the start and the stop. */
+  private glide(ctx: SimContext): void {
+    const [T, E] = [this.wayTime, SORCERESS.down.ease];
+    const was = { ...this.pos };
+    const share = (t: number): number => {
+      const v = 1 / (T - E); // (of the way, a second)
+      if (t < E) return (v * t * t) / (2 * E);
+      return t <= T - E ? v * (t - E / 2) : 1 - (v * (T - t) * (T - t)) / (2 * E);
+    };
+    const t = Math.min(T, this.wayT + ctx.dt);
+    const W = this.way;
+    this.waiting = 'coming down';
+    if (W) {
+      const to = W.at(W.len * share(t));
+      // (never into anything put in her way since: she waits before it)
+      if (this.fits(ctx, to) || !this.fits(ctx, was)) {
+        this.pos = to;
+        this.wayT = t;
+      }
+    } else this.wayT = t;
+    const P = this.target(ctx) ?? this.lastKnown;
+    if (P) this.wantYaw = yawToward(this.pos, P);
+    this.turn(ctx.dt);
+    this.vel = { x: (this.pos.x - was.x) / ctx.dt, y: (this.pos.y - was.y) / ctx.dt, z: (this.pos.z - was.z) / ctx.dt };
+    if (this.wayT < T - 1e-9) return;
+    if (!W) {
+      const to = { x: this.home.x, y: this.home.y + SORCERER.height, z: this.home.z };
+      ctx.events.emit('teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to: { ...to }, duration: 0 });
+      ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...this.pos }, to: { ...to }, duration: 0 });
+      this.pos = to;
+    }
+    this.stage = 'ground';
+    this.way = null;
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.lift = SORCERER.height;
+    this.blows = 0;
+    this.stats.arrivedAt = ctx.time;
+    this.rest(SORCERESS.first);
+  }
+
+  // ---------------------------------------------------------------- where she flies
+  private go(dir: { x: number; z: number } | null, speed: number): void {
+    this.heading = dir;
+    this.wish = dir ? { x: dir.x * speed, z: dir.z * speed } : { x: 0, z: 0 };
+  }
+  private fight(ctx: SimContext, P: Vec3 | null): void {
+    if (!P) return;
+    if (this.keeps) return this.go(null, 0);
+    const due = this.flourish <= 0 && this.restLeft <= 0;
+    if (due && this.tryCast(ctx, P)) return;
+    if (this.upThere()) return this.go(null, 0); // (she waits below)
+    if (this.respect.state() !== 'none') return this.yieldTo(ctx, P);
+    this.keepAway(ctx, P, due && this.waiting === 'his picture');
+  }
+  /** Is there a clear line between her mirror, were she hovering at x / z, and a player standing at `P`? */
+  private sees(ctx: SimContext, x: number, z: number, P: Vec3): boolean {
+    return ctx.physics.lineOfSight({ x, y: this.floor(ctx, x, z) + SORCERER.height + SORCERESS.mirror.up, z }, { x: P.x, y: P.y + 1, z: P.z });
+  }
+  /** GIVING GROUND to a player who is too near: a few metres, slower than he runs, then she stays for a while. */
+  private giveGround(ctx: SimContext, P: Vec3, d: number): void {
+    const G = CLOSE.give;
+    if (this.act === 'charge') {
+      this.gave = null;
+      return this.takeWay(ctx, P, d, G.charging);
+    }
+    const v = Math.hypot(this.vel.x, this.vel.z);
+    if (this.gave === null && (ctx.time < this.stayUntil || v > G.speed + 1e-6)) return this.go(null, 0);
+    if (this.gave !== null) {
+      this.gave += Math.hypot(this.pos.x - this.gaveAt.x, this.pos.z - this.gaveAt.z);
+      this.gaveAt = { x: this.pos.x, z: this.pos.z };
+      if (this.gave + (v * v) / (2 * SORCERER_AI.accel) >= G.far) {
+        this.endGive(ctx);
+        return this.go(null, 0);
+      }
+    }
+    this.takeWay(ctx, P, d, G.speed);
+    if (!this.heading) return this.endGive(ctx);
+    if (this.gave !== null) return;
+    this.gave = 0;
+    this.gaveAt = { x: this.pos.x, z: this.pos.z };
+  }
+  /** HIS BERSERK: she backs off from him, her face to him, slower than he runs (`away`: as fast as she gives ground in a charge), as far as her
+   *  ground, her line to him and his picture allow. Cornered she stays where she is. */
+  private yieldTo(ctx: SimContext, P: Vec3): void {
+    const G = this.ground!;
+    const d = distXZ(this.pos, P);
+    this.wantYaw = yawToward(this.pos, P);
+    this.endGive(ctx);
+    this.dartUntil = -Infinity;
+    this.hiddenAbove = 0;
+    if (d >= CLOSE.keepMax) return this.go(null, 0);
+    const speed = this.respect.state() === 'away' ? CLOSE.give.charging : BERSERK_RESPECT.giveGround;
+    if (ctx.time < this.planAt && this.heading && G.reach(ctx, this.pos, this.heading, 0.8) >= 0.8 - 1e-6) return this.go(this.heading, speed);
+    this.planAt = ctx.time + SORCERER_AI.replan;
+    let best: { x: number; z: number } | null = null;
+    let least = Infinity;
+    for (let i = 0; i < SORCERER_AI.bearings; i++) {
+      const f = forwardFromYaw((i / SORCERER_AI.bearings) * Math.PI * 2);
+      const len = G.reach(ctx, this.pos, f, SORCERER_AI.look);
+      if (len < 0.8) continue;
+      const x = this.pos.x + f.x * len;
+      const z = this.pos.z + f.z * len;
+      const q = Math.hypot(x - P.x, z - P.z);
+      if (q <= d + 0.3 || f.x * (P.x - this.pos.x) + f.z * (P.z - this.pos.z) > 0) continue; // (never toward him)
+      const c = Math.max(0, CLOSE.keepMax - q) * 3 + (this.sees(ctx, x, z, P) ? 0 : 8) + Math.max(0, this.aside(ctx, x, z) - 0.45) * 8 + (this.heading ? (1 - (this.heading.x * f.x + this.heading.z * f.z)) * 1.5 : 0);
+      if (c >= least) continue;
+      least = c;
+      best = { x: f.x, z: f.z };
+    }
+    this.go(best, speed);
+  }
+  private endGive(ctx: SimContext): void {
+    if (this.gave === null) return;
+    this.gave = null;
+    this.stayUntil = ctx.time + Math.hypot(this.vel.x, this.vel.z) / SORCERER_AI.accel + CLOSE.give.hold;
+  }
+  /** Keeping her distance, as the sorcerer. Under her a player is not left behind by a dash: her burst is the answer to him. Only when her spell is due and
+   *  he does not see her whole from there (`unseen`) does she dash out, once. */
+  private keepAway(ctx: SimContext, P: Vec3, unseen: boolean): void {
+    const G = this.ground!;
+    const d = distXZ(this.pos, P);
+    if (ctx.time < this.dartUntil && this.heading && G.reach(ctx, this.pos, this.heading, 1) >= 1 - 1e-6) return this.go(this.heading, CLOSE.leave.speed);
+    this.dartUntil = -Infinity;
+    this.hiddenAbove = unseen && d <= SORCERESS.burst.within ? this.hiddenAbove + ctx.dt : 0;
+    if (this.hiddenAbove >= SORCERESS.under && ctx.time >= this.dartAt && this.dart(ctx, P, d)) return;
+    if (G.bank(ctx, this.pos.x, this.pos.z)) return this.takeWay(ctx, P, d, SORCERER.fly);
+    if (d < CLOSE.keepMin) return this.giveGround(ctx, P, d);
+    this.endGive(ctx);
+    if (d > CLOSE.keepMax || !this.sees(ctx, this.pos.x, this.pos.z, P)) return this.takeWay(ctx, P, d, SORCERER.fly);
+    const out = { x: (this.pos.x - P.x) / d, z: (this.pos.z - P.z) / d };
+    if (!wholeOnScreen(ctx, this.pos)) {
+      // (cut off by the screen's edge: farther off, if that mends it; else round him, into his picture)
+      const more = CLOSE.keepMax - 0.3 - d;
+      if (more > 0 && wholeOnScreen(ctx, { x: this.pos.x + out.x * more, y: this.pos.y, z: this.pos.z + out.z * more }) && G.reach(ctx, this.pos, out, 1) >= 1 - 1e-6) return this.go(out, SORCERER.edge);
+      if (unseen) return this.takeWay(ctx, P, d, SORCERER.fly);
+    }
+    for (const side of [this.side, -this.side as 1 | -1]) {
+      const dir = { x: out.z * side, z: -out.x * side };
+      if (G.reach(ctx, this.pos, dir, 1) < 1 - 1e-6) continue;
+      this.side = side;
+      return this.go(dir, SORCERER.drift);
+    }
+    this.go(null, 0);
+  }
+  /** rad between the middle of his picture and a place. */
+  private aside(ctx: SimContext, x: number, z: number): number {
+    const c = ctx.input.cameraPos;
+    return Math.abs(wrapAngle(Math.atan2(x - c.x, z - c.z) - ctx.input.cameraYaw));
+  }
+  /** At `speed` along the bearing that best mends her distance, her line to the player and her place in his picture. */
+  private takeWay(ctx: SimContext, P: Vec3, d: number, speed: number): void {
+    const G = this.ground!;
+    if (ctx.time < this.planAt && this.heading && G.reach(ctx, this.pos, this.heading, 0.8) >= 0.8 - 1e-6) return this.go(this.heading, speed);
+    this.planAt = ctx.time + SORCERER_AI.replan;
+    const banked = G.bank(ctx, this.pos.x, this.pos.z);
+    const here = G.top(ctx, this.pos.x, this.pos.z);
+    // (0.45 rad: well inside the picture's half width)
+    const cost = (x: number, z: number): number => {
+      const q = Math.hypot(x - P.x, z - P.z);
+      return (q < CLOSE.keepMin ? (CLOSE.keepMin - q) * 3 : q > CLOSE.keepMax ? (q - CLOSE.keepMax) * 2 : 0) + (this.sees(ctx, x, z, P) ? 0 : 8) + (G.bank(ctx, x, z) ? 8 + 2 * (G.top(ctx, x, z) - here) : 0) + Math.max(0, this.aside(ctx, x, z) - 0.45) * 8;
+    };
+    let best: { x: number; z: number } | null = null;
+    let least = Infinity;
+    for (let i = 0; i < SORCERER_AI.bearings; i++) {
+      const f = forwardFromYaw((i / SORCERER_AI.bearings) * Math.PI * 2);
+      const len = G.reach(ctx, this.pos, f, SORCERER_AI.look);
+      if (len < 0.8) continue;
+      const x = this.pos.x + f.x * len;
+      const z = this.pos.z + f.z * len;
+      const c = cost(x, z) + (Math.hypot(x - P.x, z - P.z) < SORCERER_AI.tooClose ? 10 : 0) + (this.heading ? (1 - (this.heading.x * f.x + this.heading.z * f.z)) * 1.5 : 0);
+      if (c >= least) continue;
+      least = c;
+      best = { x: f.x, z: f.z };
+    }
+    if (best && (banked || d < CLOSE.keepMin - 1 || least < cost(this.pos.x, this.pos.z) - 0.3)) this.go(best, speed);
+    else this.go(null, 0);
+  }
+  /** One committed dash to wherever, within its reach, leaves the player farthest behind; never through him. */
+  private dart(ctx: SimContext, P: Vec3, d: number): boolean {
+    const D = CLOSE.leave;
+    let best: { x: number; z: number } | null = null;
+    let most = d + 2;
+    let far = 0;
+    for (let i = 0; i < SORCERER_AI.bearings; i++) {
+      const f = forwardFromYaw((i / SORCERER_AI.bearings) * Math.PI * 2);
+      const len = this.ground!.reach(ctx, this.pos, f, D.reach);
+      if (len < 3) continue;
+      const x = this.pos.x + f.x * len;
+      const z = this.pos.z + f.z * len;
+      const t = clamp((P.x - this.pos.x) * f.x + (P.z - this.pos.z) * f.z, 0, len);
+      const pass = Math.hypot(this.pos.x + f.x * t - P.x, this.pos.z + f.z * t - P.z);
+      if (d > 0.5 && t > 0 && pass < 1.5) continue;
+      const v = Math.hypot(x - P.x, z - P.z) - (this.sees(ctx, x, z, P) ? 0 : 6) - this.aside(ctx, x, z) * 2;
+      if (v <= most) continue;
+      most = v;
+      best = { x: f.x, z: f.z };
+      far = len;
+    }
+    if (!best) return false;
+    this.endGive(ctx);
+    this.hiddenAbove = 0;
+    this.dartUntil = ctx.time + far / D.speed;
+    this.dartAt = this.dartUntil + D.every;
+    this.vel.x = best.x * D.speed;
+    this.vel.z = best.z * D.speed;
+    this.go(best, D.speed);
+    return true;
+  }
+  /** Fly toward `to` as directly as her ground allows; true when there, or when no nearer point can be flown to. */
+  private flyTo(ctx: SimContext, to: Vec3, speed: number, arrive: number): boolean {
+    const d = distXZ(this.pos, to);
+    if (d <= arrive) return true;
+    let best: { x: number; z: number } | null = null;
+    let least = d - Math.min(0.2, d / 2);
+    const straight = yawToward(this.pos, to);
+    for (const off of [0, 25, -25, 50, -50, 75, -75]) {
+      const f = forwardFromYaw(straight + deg(off));
+      const len = this.ground!.reach(ctx, this.pos, f, Math.min(d, SORCERER_AI.look));
+      const q = Math.hypot(this.pos.x + f.x * len - to.x, this.pos.z + f.z * len - to.z);
+      if (q >= least) continue;
+      least = q;
+      best = { x: f.x, z: f.z };
+    }
+    if (!best) return true;
+    this.go(best, Math.min(speed, d * 4));
+    this.wantYaw = yawOf({ x: best.x, y: 0, z: best.z });
+    return false;
+  }
+  private investigate(ctx: SimContext, searching: boolean): void {
+    const at = searching ? (this.lastKnown ?? this.home) : (this.stim ?? this.pos);
+    if (!searching && this.pauseT > 0) {
+      this.pauseT -= ctx.dt;
+      this.stateT = 0;
+      this.wantYaw = yawToward(this.pos, at);
+      return;
+    }
+    if (!this.arrived) {
+      // (at her post she only turns and looks; aloft over her ground she goes to see)
+      if (this.stage !== 'ground' || this.lift <= 0.3 || this.flyTo(ctx, at, NINJA.investigateSpeed, 6)) {
+        this.arrived = true;
+        this.lookT = 0;
+        this.lookBase = yawToward(this.pos, at);
+        if (!searching) this.stateT = 0;
+      }
+    } else {
+      this.lookT += ctx.dt;
+      this.wantYaw = this.lookBase + Math.sin((this.lookT / SORCERER_AI.lookSweep) * Math.PI) * deg(SORCERER_AI.lookSweepDeg);
+    }
+    if (searching ? this.stateT >= NINJA.searchTime : this.arrived && this.stateT >= NINJA.suspiciousTime) this.becomeUnaware(ctx);
+  }
+  /** Calm: back to the middle of her ground, and down on her feet. Never back up to where she came down from. */
+  private calm = true;
+  private goHome(ctx: SimContext): void {
+    this.calm = this.flyTo(ctx, this.home, SORCERER.drift, 0.05);
+    if (this.calm) this.wantYaw = this.postYaw;
+  }
+
+  // ---------------------------------------------------------------- body
+  private fly(ctx: SimContext): void {
+    const dt = ctx.dt;
+    const G = this.ground!;
+    G.afoot = this.lift < 0.3;
+    G.homeward = this.aware === 'unaware';
+    const reels = this.struckFor > 0;
+    const want = reels ? { x: 0, z: 0 } : this.wish;
+    const rate = (reels && this.stillLeft <= 0 && this.act === 'none' ? SORCERER.shove / this.struckFor : SORCERER_AI.accel) * dt;
+    const dx = want.x - this.vel.x;
+    const dz = want.z - this.vel.z;
+    const l = Math.hypot(dx, dz);
+    this.vel.x = l <= rate ? want.x : this.vel.x + (dx / l) * rate;
+    this.vel.z = l <= rate ? want.z : this.vel.z + (dz / l) * rate;
+    const step = Math.hypot(this.vel.x, this.vel.z) * dt;
+    if (step > 0) {
+      const dir = { x: (this.vel.x * dt) / step, z: (this.vel.z * dt) / step };
+      // no step over any of her lines, whatever carries her; from a place she should not be in, she may go home by any
+      if (G.reach(ctx, this.pos, dir, step) >= step - 1e-9 || (G.at(ctx, this.pos.x, this.pos.z) === null && this.aware === 'unaware')) {
+        this.pos.x += this.vel.x * dt;
+        this.pos.z += this.vel.z * dt;
+      } else this.vel.x = this.vel.z = 0;
+    }
+    // up into the air when she is roused, down again only at home; the ground under her is followed smoothly, at one height
+    const up = !this.keeps && (this.aware === 'alert' || this.aware === 'searching' || (this.aware === 'unaware' ? !this.calm : this.lift > 0.3));
+    this.lift = clamp(this.lift + (up ? SORCERER.takeOff : -SORCERER_AI.climb) * dt, 0, SORCERER.height);
+    const rise = clamp(this.floor(ctx, this.pos.x, this.pos.z) + this.lift - this.pos.y, -SORCERER_AI.climb * dt, SORCERER.takeOff * dt);
+    this.pos.y += rise;
+    this.vel.y = Math.abs(rise) < 1e-9 ? 0 : rise / dt;
+    this.turn(dt);
+  }
+  private turn(dt: number): void {
+    this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
+    if (this.aware === 'unaware' && Math.abs(wrapAngle(this.yaw - this.wantYaw)) < 1e-3) this.yaw = this.wantYaw;
+  }
+  /** The ground (or a low solid she passes over, or the water) at x / z. */
+  private floor(ctx: SimContext, x: number, z: number): number {
+    const y = ctx.physics.groundHeight(x, z, ctx.physics.terrainHeight(x, z) + FLIGHT.low).y;
+    return Math.max(y, ctx.physics.waterAt(x, z)?.surfaceY ?? y);
+  }
+  /** Dead: she falls out of the sky and lies where she lands. */
+  private fall(ctx: SimContext): void {
+    if (this.landed) {
+      this.deadTime += ctx.dt;
+      return;
+    }
+    this.vel.y = applyGravity(this.vel.y, ctx.dt);
+    const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
+    const c = ctx.physics.moveAndCollide(body, ctx.dt, { wasGrounded: false, stepHeight: 0, snapDown: 0 });
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { home: this.home, shut: closedGround(ctx.physics, this) })) return;
+    const w = ctx.physics.waterAt(this.pos.x, this.pos.z);
+    const afloat = !!w && w.depth > 0.3 && this.pos.y <= w.surfaceY;
+    if (afloat) this.pos.y = w.surfaceY;
+    if (afloat || c.grounded || this.pos.y < ctx.level.bounds.min.y) {
+      this.landed = true;
+      this.vel = { x: 0, y: 0, z: 0 };
+    }
+  }
+
+  // ---------------------------------------------------------------- view
+  private currentAnim(): AnimState {
+    if (this.dead) return 'dead';
+    if (this.struckFor > 0 && (this.hard || this.act !== 'cast')) return this.hard ? 'stagger' : 'hurt';
+    if (this.act === 'cast') return 'cast';
+    if (this.lift > 0) return 'levitate';
+    return this.aware === 'suspicious' ? 'suspicious' : 'idle';
+  }
+  private updateAnim(dt: number): void {
+    const a = this.currentAnim();
+    this.animTime = a === this.anim ? this.animTime + dt : 0;
+    this.anim = a;
+  }
+  view(): CharacterView {
+    const act = this.dead ? 'none' : this.act;
+    const L = SORCERESS.lights;
+    const warns = act === 'charge' || act === 'draw';
+    const t = act === 'charge' ? this.actT / SORCERESS.charge : act === 'draw' ? this.actT / SORCERESS.burst.draw : act === 'cast' ? this.actT / ((L.count - 1) * L.gap + SORCERER.release) : 0;
+    const castT = clamp(t, 0, 1);
+    return {
+      id: this.id,
+      kind: 'ninja',
+      ninjaClass: 'sorceress',
+      pos: { ...this.pos },
+      vel: { ...this.vel },
+      yaw: this.yaw,
+      anim: this.anim,
+      animTime: this.animTime,
+      animProgress: this.dead ? clamp(this.deadTime / NINJA.corpseTime, 0, 1) : this.struckFor > 0 ? clamp(this.struckT / this.struckFor, 0, 1) : castT,
+      comboIndex: 0,
+      charge: 0,
+      grounded: this.dead ? this.landed : this.lift <= 0,
+      wallNormal: null,
+      climbDir: null,
+      height: H,
+      hp: this.health.hp,
+      maxHp: this.health.max,
+      invulnerable: this.slip !== null,
+      hitFlash: this.health.flash01,
+      awareness: this.aware,
+      hidden: false,
+      aim: null,
+      targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
+      finishable: false,
+      wounded: false,
+      // (no `wardLeft`: it comes back by his throws, not by a clock)
+      ...(this.dead ? {} : { ward: this.ward.state() }),
+      ...(this.dead ? {} : { stage: this.stage === 'perch' ? ('perch' as const) : this.stage === 'down' ? ('descent' as const) : ('duel' as const) }),
+      ...(!this.dead && this.stillLeft > 0 ? { openLeft: this.stillLeft } : {}),
+      ...(this.slip ? { presence: warpPresence(this.slip) } : {}),
+      ...(warns ? { telegraph: 'fire' as const } : {}),
+      ...(act !== 'none' ? { castPattern: act === 'draw' ? ('burst' as const) : ('lights' as const), castPhase: act === 'cast' ? ('release' as const) : ('charge' as const), castT } : {}),
+    };
+  }
+}
+
+export const createSorceress = (spawn: EnemySpawn, _level: Level, _deps: EnemyDeps): SorceressActor => new SorceressActor(spawn);
+export const isSorceress = (a: Actor): a is SorceressActor => a instanceof SorceressActor;
