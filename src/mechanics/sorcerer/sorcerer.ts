@@ -326,7 +326,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { /** spells that have left him. fan: every throw, a storm and a cage's last three too */ casts: { fan: 0, ring: 0 }, /** … of them storms (rains) */ storms: 0, /** … and cages that rose */ cages: 0, /** … and times he was gone before a blow landed */ warps: 0, deckWarps: 0, deckWarpNone: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
+  readonly stats = { /** spells that have left him. fan: every throw, a storm and a cage's last three too */ casts: { fan: 0, ring: 0 }, /** … of them storms (rains) */ storms: 0, /** … and cages that rose */ cages: 0, /** … and times he was gone before a blow landed */ warps: 0, deckWarps: 0, deckWarpNone: 0, safetyWarps: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
 
   constructor(
     spawn: EnemySpawn,
@@ -1210,7 +1210,38 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       else this.investigate(ctx, this.aware === 'searching');
     }
     this.fly(ctx);
+    this.stepSafetyNet(ctx);
     this.updateAnim(dt);
+  }
+  /** Outermost safety net (Captain 0b119d4b): no state (astray, waiting, act, ring aftermath) can stop or reset it. */
+  private stepSafetyNet(ctx: SimContext): void {
+    const p = ctx.player;
+    const casts = this.stats.casts.fan + this.stats.casts.ring;
+    const active = this.alive() && this.aware === 'alert' && !this.keeps && !this.warp && !!p?.alive() && !edgeBetween(ctx, this, p);
+    if (!p || !active || casts !== this.safetyLastCasts || this.act === 'charge' || this.throwing) {
+      this.safetyLastCasts = casts;
+      this.safetyAnchor = { ...this.pos };
+      this.safetyFor = 0;
+      return;
+    }
+    if (!this.safetyAnchor || distXZ(this.pos, this.safetyAnchor) > 1.0) {
+      this.safetyAnchor = { ...this.pos };
+      this.safetyFor = 0;
+      return;
+    }
+    this.safetyFor += ctx.dt;
+    if (this.safetyFor < 4.0 - 1e-6) return;
+    this.safetyFor = 0;
+    this.safetyAnchor = { ...this.pos };
+    if (this.act === 'cast') this.endThrow(false);
+    this.astray = false;
+    this.dartUntil = -Infinity;
+    this.deckCruiseUntil = -Infinity;
+    const to = this.warpSpot(ctx, p.pos, SORCERER.fan.near) ?? this.warpSpot(ctx, p.pos, 4) ?? (this.deckY !== null ? this.deckWarpFallback(ctx, p.pos) : null);
+    if (to) {
+      this.stats.safetyWarps++;
+      this.vanish(ctx, to);
+    }
   }
 
   // ---------------------------------------------------------------- his casts
@@ -2218,6 +2249,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private deckStuckFor = 0;
   /** s on a built deck with a cast due and none begun, whatever the reason (4 s outer limit, Lead d3566c01). */
   private deckIdleFor = 0;
+  /** Outermost safety-net clock (Captain 0b119d4b): alert + player on ground + neither new cast nor >1 m move for 4 s -> break & warp. */
+  private safetyAnchor: Vec3 | null = null;
+  private safetyFor = 0;
+  private safetyLastCasts = 0;
   /** Gallery circling anchor & dwell outside a cast (keeps moving, <= ~3 s per spot). */
   private deckAnchor: Vec3 | null = null;
   private deckStillFor = 0;
