@@ -1436,7 +1436,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private hasRoom(ctx: SimContext, P: Vec3): boolean {
     const d = distXZ(this.pos, P);
     const dashes = ctx.time < this.dartUntil;
-    if (d >= SORCERER.fan.near && !dashes) {
+    const nearMin = this.deckY !== null ? 4.5 : SORCERER.fan.near;
+    if (d >= nearMin && !dashes) {
       this.roomFor = 0;
       return true;
     }
@@ -1454,8 +1455,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     }
     if (dashes || this.onWay() || (begins && this.dart(ctx, P, d))) return false;
     if (!begins && this.roomFor < SORCERER.room.flies) return false;
-    const to = SORCERER.close && SORCERER.warp.on ? this.warpSpot(ctx, P, SORCERER.fan.near + 3.5) : null;
-    if (to && distXZ(to, P) >= SORCERER.fan.near) this.vanish(ctx, to);
+    const to = SORCERER.close && SORCERER.warp.on ? (this.warpSpot(ctx, P, SORCERER.fan.near + 3.5) ?? (this.deckY !== null ? this.warpSpot(ctx, P, 4.5) : null)) : null;
+    if (to && distXZ(to, P) >= nearMin) this.vanish(ctx, to);
     return false;
   }
 
@@ -1795,7 +1796,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     } else this.deckStillFor += ctx.dt;
 
     // Continue an active gallery cruise leg if clear and still moving away from anchor
-    if (ctx.time < this.deckCruiseUntil && this.heading && Math.hypot(this.vel.x, this.vel.z) >= 1.0 && G.reach(ctx, this.pos, this.heading, 1.0) >= 1.0 - 1e-6) {
+    if (ctx.time < this.deckCruiseUntil && this.heading && (this.deckCruiseUntil - ctx.time > 0.7 || Math.hypot(this.vel.x, this.vel.z) >= 1.0) && G.reach(ctx, this.pos, this.heading, 1.0) >= 1.0 - 1e-6) {
       this.go(this.heading, SORCERER.fly * 0.85);
       return true;
     }
@@ -1855,7 +1856,6 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         const score = d + (inFront > 0.25 ? 50 : inFront * 10);
         if (score > bestD) { bestD = score; best = to; }
       }
-      if (best) return best;
     }
     return best;
   }
