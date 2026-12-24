@@ -212,14 +212,14 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     sim.add(player);
     const sorc = new SorcererActor(sp2157, DEPS);
     sim.add(sorc);
-    const inp0 = chaseInput(sim, player.pos, 0); // looking north toward the shaft
+    const inp0 = chaseInput(sim, player.pos, -Math.PI / 2); // looking along the south gallery
     sim.step(inp0, FIXED_DT);
     Object.assign(sorc.pos, { x: 108, y: GALLERY_Y + SORCERER.height, z: 523 });
     sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'group');
     let chargeAt = Infinity;
     for (let k = 0; k < Math.round(20 / FIXED_DT); k++) {
       Object.assign(player.pos, { x: 108, y: GALLERY_Y, z: 505 });
-      sim.step(chaseInput(sim, player.pos, 0), FIXED_DT);
+      sim.step(chaseInput(sim, player.pos, -Math.PI / 2), FIXED_DT);
       if (chargeAt === Infinity && (sorc.view().telegraph === 'fire' || sorc.stats.casts.fan + sorc.stats.casts.ring > 0)) {
         chargeAt = sim.time;
         break;
@@ -233,7 +233,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
     const sim = new Sim(level);
     const player = createPlayer({ spawn: { x: 112, y: GALLERY_Y, z: 514 }, yaw: 0, maxHp: 5000 });
-    Object.assign(player.pos, { x: 114, y: GALLERY_Y, z: 514 });
+    Object.assign(player.pos, { x: 110, y: GALLERY_Y, z: 523 });
     sim.add(player);
     const sorc = new SorcererActor(sp2157, DEPS);
     sim.add(sorc);
