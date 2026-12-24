@@ -1223,7 +1223,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const casts = this.stats.casts.fan + this.stats.casts.ring;
     const onFloor = this.deckY === null || (!!p && p.pos.y >= this.deckY - 3.0);
     const active = this.alive() && this.aware === 'alert' && !this.keeps && !this.warp && !!p?.alive() && onFloor && !edgeBetween(ctx, this, p);
-    if (!p || !active || casts !== this.safetyLastCasts || this.act === 'charge' || this.throwing || this.fire.inAir()) {
+    if (!p || !active || casts !== this.safetyLastCasts || this.act === 'charge' || this.throwing || this.fire.inAir() || this.waiting === 'turn') {
       this.safetyLastCasts = casts;
       this.safetyAnchor = { ...this.pos };
       this.safetyFor = 0;
