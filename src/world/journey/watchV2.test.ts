@@ -1,6 +1,6 @@
-// THE WATCH, second version (watchV2.ts, `WATCH_V2_ON`, off by default) on the finished journey, seed 1: what stands there, that every piece can be
-// climbed, and that nothing else changes. Then the real player: up the stair, through all six lookouts, onto the gallery and onto the roof's
-// peak, never inside a piece of it; and up the shaft's bare face.
+// THE WATCH, second version (watchV2.ts, `WATCH_V2_ON`, off by default) on the finished journey, seed 1: what stands there, that its
+// bare stone cannot be climbed and its edges can, and that nothing else changes. Then the real player: up the stair, through all six lookouts,
+// onto the gallery and onto the roof's peak, never inside a piece of it; up each outside climb without the stair; and not up the bare shaft.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level, type Solid } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -9,7 +9,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { buildJourney } from '../ascent/journey';
-import { WATCH_V2 as W, WATCH_V2_TAGS as T, watchV2Flights } from './watchV2';
+import { BAND_STEP, WATCH_V2 as W, WATCH_V2_TAGS as T, watchV2Climbs, watchV2Flights } from './watchV2';
 import { WATCH_V2_ON } from './watchV2On';
 
 const LONG = 600_000;
@@ -45,12 +45,54 @@ describe('the watch, second version (seed 1)', () => {
     expect(off.solids.filter((s) => inRange(s) || s.group === W.group || tags.has(s.tag ?? '')).map(name)).toEqual([]);
   });
 
-  it('every piece can be climbed, has an id of its own from -3500 to -3999, and none sheds him', () => {
+  it('only its bare stone cannot be climbed; every piece has an id of its own from -4000 to -4499, and none sheds him', () => {
     console.log(`THE WATCH: ${mine.length} solids, ids ${W.firstId} to ${Math.min(...mine.map((s) => s.id))}: ${Object.values(T).map((t) => `${t} ${tagged(t).length}`).join(', ')}`);
     expect(mine.length).toBeGreaterThan(0);
     expect(mine.length).toBe(on.solids.filter((s) => s.group === W.group).length);
     expect(mine.map((s) => s.id).sort((a, b) => b - a)).toEqual(mine.map((_, i) => W.firstId - i));
-    expect(mine.filter((s) => s.climbable !== true || s.slideTop).map(name)).toEqual([]);
+    expect(mine.filter((s) => s.slideTop).map(name)).toEqual([]);
+    expect(tagged(T.shaft).map((s) => s.climbable)).toEqual(W.drums.map(() => false));
+    // (with the drums: the footings hidden in them, and the first flight, which is closed down to the ground)
+    const bare = (s: Solid) => s.tag === T.shaft || (s.tag === T.footing && s.material === 'stone') || (s.tag === T.stair && s.box.min.y === W.foot);
+    expect(mine.filter((s) => s.climbable !== !bare(s)).map(name)).toEqual([]);
+  });
+
+  it('has a climb of edges on each side, no two holds more than BAND_STEP apart, with room to stand on each', () => {
+    const climbs = watchV2Climbs();
+    expect(climbs.map((c) => c.side)).toEqual([1, 2, 3, 4]);
+    expect(tagged(T.band).length).toBeGreaterThan(0);
+    expect(tagged(T.ledge).length).toBeGreaterThan(0);
+    for (const { side, holds } of climbs) {
+      let was = ph.terrainHeight(holds[0].from.x, holds[0].from.z);
+      for (const [i, h] of holds.entries()) {
+        const at = `side ${side}, hold ${i} at ${h.top}`;
+        // (the meadow is not quite level: 0.1 m for the first)
+        expect(h.top - was, at).toBeLessThanOrEqual(BAND_STEP + (i ? 1e-6 : 0.1));
+        was = h.top;
+        const hit = ph.groundHeight(h.on.x, h.on.z, h.top + 0.05);
+        expect(hit.y, `${at}: its top`).toBeCloseTo(h.top, 2);
+        expect(hit.solid && inRange(hit.solid) && hit.solid.climbable && hit.solid.tag !== T.stair, `${at}: ${hit.solid && name(hit.solid)}`).toBe(true);
+        const { x, z } = h.on;
+        expect(ph.querySolids(box3(x - 0.35, h.top + 0.02, z - 0.35, x + 0.35, h.top + 1.72, z + 0.35)).map(name), `${at}: room to stand`).toEqual([]);
+      }
+    }
+    // each band and each foothold: at least 0.8 m clear of the drum behind it, 1.2 m wide
+    for (const { side, holds } of climbs) for (const { pieces: [p, ...more] } of holds) {
+      if (!p || more.length) continue;
+      const alongX = side % 2 === 1, { min, max } = p.box;
+      const outer = alongX ? Math.max(W.x - min.x, max.x - W.x) : Math.max(W.z - min.z, max.z - W.z);
+      const inner = alongX ? Math.min(Math.abs(W.x - min.x), Math.abs(max.x - W.x)) : Math.min(Math.abs(W.z - min.z), Math.abs(max.z - W.z));
+      const drum = W.drums.find((d) => max.y < d.top - 0.1)?.r ?? W.drums[W.drums.length - 1].r;
+      const label = `${p.tag}, side ${side}, top ${max.y}`;
+      expect(outer - (max.y > W.gallery.y ? inner : drum), `${label}: deep`).toBeGreaterThanOrEqual(0.8);
+      expect(alongX ? max.z - min.z : max.x - min.x, `${label}: wide`).toBeGreaterThanOrEqual(1.2 - 2e-3);
+    }
+    // under each lookout's lip, out past it: a foothold at most BAND_STEP below its floor, and one at most BAND_STEP below its cover's top
+    W.landings.forEach(({ y, r1 }, i) => {
+      const lip = r1 + W.bay.deep, tops = (u: number) => ph.groundHeight(out(i + 1, u).x, out(i + 1, u).z, y - 1).y;
+      expect(y - tops(r1 - 1), `lookout ${i + 1}`).toBeLessThanOrEqual(BAND_STEP);
+      expect(y + W.bay.cover - tops(lip + 1.35), `lookout ${i + 1}`).toBeLessThanOrEqual(BAND_STEP + 1e-6);
+    });
   });
 
   it('moves nothing else: only the trees and plants on its ground go', () => {
@@ -194,20 +236,55 @@ describe('the watch, second version (seed 1)', () => {
       expect([p.hp(), p.unstuckReturns, p.hazardReturns]).toEqual([hp, 0, 0]);
     }, LONG);
 
-    it("climbs the shaft's bare face from the ground, ledge by ledge", () => {
-      // (between the east and the north, where no flight passes under 67 m)
+    it.each([[1, 'west'], [2, 'south'], [3, 'east'], [4, 'north']] as const)('climbs the outside from the meadow, hold by hold, without the stair: side %i, the %s', (side: number, _name: string) => {
+      const { holds } = watchV2Climbs()[side - 1];
+      const { sim, p } = start(holds[0].from, yawOf({ x: W.x - holds[0].from.x, y: 0, z: W.z - holds[0].from.z }));
+      const hp = p.hp();
+      const noStair = () => {
+        const under = sim.physics.groundHeight(p.pos.x, p.pos.z, p.pos.y + 0.05);
+        if (p.body.grounded && under.solid?.tag === T.stair && p.pos.y - under.y < 0.1) throw new Error(`he is on the stair at ${where(p)}`);
+      };
+      holds.forEach((h, i) => {
+        const at = `side ${side}, hold ${i} at ${h.top}`;
+        go(sim, p, h.from, 0.3, 0.1);
+        for (let k = 0; k < 15; k++) step(sim, p, W, 0);
+        noStair();
+        if (h.walk) go(sim, p, h.on, WALK, 0.15);
+        else {
+          // one plain jump towards it, then press jump once in ledgeHang to mantle up
+          for (let k = 0; k < 240 && !(p.body.grounded && p.pos.y > h.top - 0.1); k++) step(sim, p, h.on, 1, { down: true, press: k === 0 || (p.body.mode === 'ledgeHang' && k % 10 === 0) });
+        }
+        for (let k = 0; k < 15; k++) step(sim, p, W, 0);
+        noStair();
+        expect(p.body.grounded, `${at}: ${where(p)}`).toBe(true);
+        expect(p.pos.y, `${at}: ${where(p)}`).toBeCloseTo(h.top, 1);
+      });
+      // (the south one ends on the gallery: the way in there has no block to take the eaves from)
+      if (side !== W.landings.length % 4) {
+        go(sim, p, W, WALK, 0.3);
+        expect(p.pos.y, `the peak: ${where(p)}`).toBeCloseTo(84, 1);
+      } else expect(p.pos.y).toBeCloseTo(77.6, 1);
+      expect([p.hp(), p.unstuckReturns, p.hazardReturns]).toEqual([hp, 0, 0]);
+    }, LONG);
+
+    it("does not climb the shaft's bare face", () => {
+      // (between the east and the north, where no flight passes under 67 m and there is no band)
       const a = (335 * Math.PI) / 180;
       const from = { x: W.x - Math.sin(a) * 10.4, z: W.z + Math.cos(a) * 10.4 };
       const { sim, p } = start(from, yawOf({ x: W.x - from.x, y: 0, z: W.z - from.z }));
       for (let k = 0; k < 20; k++) step(sim, p, W, 0);
-      const ledge = W.drums[1].top;
-      let up = 0;
-      for (let k = 0; k < 1200 && !(p.body.grounded && p.pos.y > ledge - 0.1); k++) {
+      let up = 0, high = -Infinity;
+      const modes = new Set<string>();
+      for (let k = 0; k < 1200; k++) {
         const press = p.body.grounded && k % 15 === 0;
         if (press) up = 12;
         step(sim, p, W, 1, { down: up-- > 0, press });
+        high = Math.max(high, p.pos.y);
+        modes.add(p.body.mode);
       }
-      expect(p.pos.y, where(p)).toBeCloseTo(ledge, 1);
+      expect([...modes]).not.toContain('climb');
+      // (the lowest drum's rim is an edge a jump may just reach: from there no face takes him further)
+      expect(high, where(p)).toBeLessThan(W.drums[0].top + 2.5);
       expect([p.unstuckReturns, p.hazardReturns]).toEqual([0, 0]);
     }, LONG);
   });
