@@ -41,7 +41,9 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
-export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker' | 'wanderer' | 'lieutenant' | 'sorcerer';
+export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker' | 'wanderer' | 'lieutenant' | 'sorcerer' | 'sorceress';
+// 'sorceress' — the mini-boss on the sorcerer's class (user, 2026-12-23): a ward turns shurikens and Ink Fire, never the blade.
+//                Look, spells and numbers: docs/mechanics/sorceress.md.
 // 'wanderer' — the ronin (user, 2026-12-22): a lone duelist in a straw hat, an ordinary enemy (the BOSS is 'hollowRonin').
 //              A draw slash from a distance that cuts as he slides past, a frontal guard (CharacterView.guard) that stops
 //              light blows unless he is staggered, and a shuriken for a player who runs away.
@@ -414,9 +416,20 @@ export interface EnemySpawn {
   /** Patrol route (feet positions) walked in a loop; absent = stand guard. */
   patrol?: Vec3[];
   /** HIS GROUND: he never leaves the union of these boxes (XZ; Y is ignored; edges count as inside), and his post (`pos`) must lie
-   *  inside it (the level check fails otherwise). Read by the ronin ('wanderer'). Absent = 30 m around his post; the boxes replace
+   *  inside it (the level check fails otherwise). Read by the ronin ('wanderer') and the Sorceress. Absent = 30 m around his post; the boxes replace
    *  the 30 m. */
   ground?: Box3[];
+  /** SHE JOINS LATE: she waits at her post, and begins nothing, until everyone in ANY ONE of these lists (spawn ids) has fallen, or she is
+   *  struck; once in, she stays in. An id that is not in the level, or an empty list, is a fault the level check reports: she would wait for
+   *  ever, and her gate with her. After a load that finds a list already fallen she still waits until the player is on her ground. Read by
+   *  the Sorceress. Absent = she fights as soon as she notices him. */
+  joinsWhenFallen?: number[][];
+  /** With `joinsWhenFallen`: she also joins when the player comes this close to her post (m, in XZ). Absent = nearness doesn't wake her. */
+  joinsWithin?: number;
+  /** SHE COMES DOWN: she waits and casts high up at `pos`; when the player's feet are inside one of these boxes, or he strikes her with the blade, she glides to
+   *  `fightAt` (no spell begins until she has arrived), fights there and never goes back up. Needs `fightAt`. Read by the Sorceress. Absent = only the blade
+   *  brings her down; without `fightAt` she fights where she stands. */
+  comesDownFor?: Box3[];
   /** For shoguns: the fort they guard. */
   fortId?: number;
   /** TEST BUILDS ONLY, never authored. The game sets it from `?bosshp=N`. For the two-stage Shogun it is the total
@@ -1437,6 +1450,20 @@ export type AnimState =
 
 export type Awareness = 'unaware' | 'suspicious' | 'alert' | 'searching';
 
+/** Snapshot of the Sorceress's crescent Petal Tsunami (reuses the wave's strips array; fixed at its starting line even if she warps). */
+export interface PetalWaveView {
+  from: Vec3;
+  yaw: number;
+  phase: 'swell' | 'rise' | 'roll';
+  t: number;
+  dist: number;
+  width: number;
+  height: number;
+  thick: number;
+  lead: number;
+  strips: readonly { u: number; at: number; floor: number; live: boolean }[];
+}
+
 export interface CharacterView {
   id: number;
   kind: CharacterKind;
@@ -1530,6 +1557,15 @@ export interface CharacterView {
   /** Seconds left in the current `exposed` window (recoveries included), when the producer knows it. Renderers drain
    *  their countdown from it. Absent = unknown: renderers show the window without a countdown. */
   exposedLeft?: number;
+  /** The Sorceress's ward. 'up': whole, it turns what is thrown; 'drawn': its light is in the mirror she holds, in the last part of a
+   *  charge and the release, and throws land; 'down': broken, throws land. The blade lands always. Absent = this actor has none. */
+  ward?: 'up' | 'drawn' | 'down';
+  /** Seconds until a broken ward is whole again (with ward 'down'); 0 or absent when it is not broken. */
+  wardLeft?: number;
+  /** The Sorceress alone: on her balcony ('perch'), on her way down from it ('descent', once), or in the duel on her ground ('duel'). */
+  stage?: 'perch' | 'descent' | 'duel';
+  /** The Sorceress alone: s for which she still hangs still after a spell, the player's opening. Absent = she does not. */
+  openLeft?: number;
   /** A boss's rage (the Shogun master's phase-3 rage — the Bandit King's power taken by the final boss; the Bandit
    *  King's own): seconds of rage left. Renderers draw the rage look and aura (red ink streaming off him) while
    *  present. Absent = not enraged. */
@@ -1537,8 +1573,9 @@ export interface CharacterView {
   /** The Shogun master's levitated fire cast in progress (the Dragon Empress's power): which pattern ('bolts', her
    *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting.
    *  The sorcerer publishes 'fan' or 'ring', and `castPhase` 'charge' ALL THE TIME between two spells (his staff filling, `castT` 0..1);
-   *  the warning itself is `telegraph`, the last 1.2 s of it. */
-  castPattern?: 'bolts' | 'line' | 'fan' | 'ring' | 'cage';
+   *  the warning itself is `telegraph`, the last 1.2 s of it.
+   *  The Sorceress's own: 'lights', three lights that leave one after another; 'burst', her ward draws in and bursts round her. */
+  castPattern?: 'bolts' | 'line' | 'fan' | 'ring' | 'cage' | 'lights' | 'burst';
   castPhase?: 'rise' | 'charge' | 'release' | 'land';
   /** 0..1 through the current `castPhase` (with `castPhase`; absent otherwise), like `footworkT`. */
   castT?: number;
@@ -1546,6 +1583,10 @@ export interface CharacterView {
    *  fired along, as it would be if released now (it tracks the target through the charge, fixed at release).
    *  Absent = renderers use `yaw`. */
   castAim?: number;
+  /** The Sorceress's crescent Petal Tsunami while active (absent = no wave; fixed at its start and stays if she warps). */
+  petalWave?: PetalWaveView;
+  /** With castPattern 'lights': 3 (usual) or 6 (≤ 50% health, every other light cast); absent otherwise. */
+  lightCount?: 3 | 6;
   /** Horizontal metres from his position to where the cast stops, clipped to the first solid (so a pillar that blocks a
    *  bolt shows as cover). 'fan': one entry per bolt, left to right (to its floor contact, or its range); 'line': one
    *  entry, the line's length to the first wall. Absent = renderers draw a short direction tell only. */
@@ -1668,7 +1709,11 @@ export interface CharacterView {
 export interface ProjectileView {
   id: number;
   /** 'fireBolt': a thrown flame (player Ink Fire, Dragon Empress, Shogun); 'cleaver': the Bandit King's thrown cleaver. */
-  kind: 'shuriken' | 'kunai' | 'arrow' | 'fireBolt' | 'cleaver';
+  kind: 'shuriken' | 'kunai' | 'arrow' | 'fireBolt' | 'cleaver' | 'light';
+  /** 'light' only (the Sorceress's): seconds until it flies back to her while it hangs in the air (`vel` is zero then, and it hurts whoever touches it).
+   *  Absent = it is flying. */
+  hangLeft?: number;
+  nth?: number; // Sorceress light only: 1, 2 (leads the runner), or 3 within this cast, through hang and return
   owner: Faction;
   pos: Vec3;
   vel: Vec3;
