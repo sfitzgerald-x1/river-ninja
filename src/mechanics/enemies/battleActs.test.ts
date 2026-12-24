@@ -2384,7 +2384,7 @@ describe('fodder outside the player\'s picture: the turn', () => {
     let front = 0;
     for (let i = 0; i < 600; i++) {
       const now = i * FIXED_DT;
-      t.setFodderView(new Set([1]), true, now);
+      t.setFodderView(new Set([1]), new Set([2]), now);
       expect(t.ask(1, now, i % 2 > 0, TURN.behindWarningSec), `at ${now}`).toBe(false);
       expect(t.behindWarning(1, now)).toBeNull();
       if (i >= 300 && !t.holds(2) && t.ask(2, now, false, 0.5)) {
@@ -2400,7 +2400,7 @@ describe('fodder outside the player\'s picture: the turn', () => {
     let first = 0;
     for (let i = 600; i < 700 && !first; i++) {
       const now = i * FIXED_DT;
-      t.setFodderView(new Set(), true, now);
+      t.setFodderView(new Set(), new Set([1, 2]), now);
       for (const id of [2, 1]) if (!first && t.ask(id, now, false, 0.5)) first = id;
     }
     expect(first).toBe(1);
@@ -2410,12 +2410,12 @@ describe('fodder outside the player\'s picture: the turn', () => {
     expect([TURN.behindGraceSec, TURN.behindWarningSec]).toEqual([3, 0.8]);
     const out = new Set([1, 2]), t = new SharedTurn({ gap: 0.4 });
     for (let i = 0; i < STEPS; i++) {
-      t.setFodderView(out, false, i * FIXED_DT);
+      t.setFodderView(out, new Set(), i * FIXED_DT);
       expect(t.ask(1, i * FIXED_DT, false, TURN.behindWarningSec), `step ${i}`).toBe(false);
       expect(t.behindWarning(1, i * FIXED_DT)).toBeNull();
     }
     for (let i = STEPS; i < STEPS + 60; i++) {
-      t.setFodderView(out, false, i * FIXED_DT);
+      t.setFodderView(out, new Set(), i * FIXED_DT);
       expect(t.ask(1, i * FIXED_DT, false, 0.5), `too short, step ${i}`).toBe(false);
       expect(t.behindWarning(1, i * FIXED_DT)).toBe(TURN.behindWarningSec);
     }
@@ -2425,16 +2425,45 @@ describe('fodder outside the player\'s picture: the turn', () => {
   it('one of them comes into it for a moment, or an entrance is shown: the 3 s begin anew', () => {
     // GUARDS turn.ts: `this.allOutSince = null` in setFodderView and pause
     const out = new Set([1]), t = new SharedTurn({ gap: 0.4 });
-    t.setFodderView(out, false, 0);
+    t.setFodderView(out, new Set(), 0);
     expect(t.behindWarning(1, 3)).toBe(TURN.behindWarningSec);
-    t.setFodderView(new Set(), true, 3);
-    t.setFodderView(out, false, 4);
+    t.setFodderView(new Set(), new Set([1]), 3);
+    t.setFodderView(out, new Set(), 4);
     expect([6.9, 7].map((now) => t.behindWarning(1, now))).toEqual([null, TURN.behindWarningSec]);
     t.pause(8);
     t.resume(9);
     expect(t.behindWarning(1, 20)).toBeNull();
-    t.setFodderView(out, false, 20);
+    t.setFodderView(out, new Set(), 20);
     expect([22.9, 23].map((now) => t.behindWarning(1, now))).toEqual([null, TURN.behindWarningSec]);
+  });
+  it('two lanes: all fodder blades behind him while a fodder archer is in his picture -> after 3 s a blade opens from behind (>= 0.8 s); and the mirror for archers (Lead ff03c227)', () => {
+    // GUARDS turn.ts setFodderView(): per-lane `lane.allOutSince`
+    const B1 = 1, B2 = 2, A1 = 8, A2 = 9;
+    // 1. All fodder blades (B1, B2) behind him, fodder archer A1 in picture: blades' 3 s clock runs independently!
+    const t1 = new SharedTurn({ gap: 0.4, lanes: { far: [A1, A2] } });
+    for (let i = 0; i < STEPS; i++) {
+      const now = i * FIXED_DT;
+      t1.setFodderView(new Set([B1, B2]), new Set([A1]), now);
+      expect(t1.ask(B1, now, false, TURN.behindWarningSec), `blade before 3 s (${i})`).toBe(false);
+      expect(t1.behindWarning(B1, now)).toBeNull();
+    }
+    const at3 = STEPS * FIXED_DT;
+    t1.setFodderView(new Set([B1, B2]), new Set([A1]), at3);
+    expect(t1.behindWarning(B1, at3)).toBe(TURN.behindWarningSec);
+    expect(t1.ask(B1, at3, false, 0.5), 'blade < 0.8 s refused').toBe(false);
+    expect([0, 1].map((k) => t1.ask(B1, at3 + k * FIXED_DT, false, TURN.behindWarningSec))).toEqual([false, true]);
+    // 2. Mirror: fodder blades (B1) in picture, all fodder archers (A1, A2) outside: far lane's 3 s clock runs independently!
+    const t2 = new SharedTurn({ gap: 0.4, lanes: { far: [A1, A2] } });
+    for (let i = 0; i < STEPS; i++) {
+      const now = i * FIXED_DT;
+      t2.setFodderView(new Set([A1, A2]), new Set([B1]), now);
+      expect(t2.ask(A1, now, false, TURN.behindWarningSec), `archer before 3 s (${i})`).toBe(false);
+      expect(t2.behindWarning(A1, now)).toBeNull();
+    }
+    t2.setFodderView(new Set([A1, A2]), new Set([B1]), at3);
+    expect(t2.behindWarning(A1, at3)).toBe(TURN.behindWarningSec);
+    expect(t2.ask(A1, at3, false, 0.5), 'archer < 0.8 s refused').toBe(false);
+    expect([0, 1].map((k) => t2.ask(A1, at3 + k * FIXED_DT, false, TURN.behindWarningSec))).toEqual([false, true]);
   });
   it('a main enemy is asked nothing of the kind, though fodder has waited longer', () => {
     // GUARDS turn.ts: `this.fodderOut.has(id)` in unseen and behindWarning
@@ -2442,7 +2471,7 @@ describe('fodder outside the player\'s picture: the turn', () => {
     let at = -1;
     for (let i = 0; i < 30 && at < 0; i++) {
       const now = i * FIXED_DT;
-      t.setFodderView(new Set([1, 2]), false, now);
+      t.setFodderView(new Set([1, 2]), new Set(), now);
       expect(t.ask(1, now, false, 0.5)).toBe(false);
       expect(t.behindWarning(3, now)).toBeNull();
       if (i >= 10 && t.ask(3, now, false, 0.42)) at = i;

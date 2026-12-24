@@ -84,8 +84,10 @@ interface Lane {
   /** when the last attack that may have hit was over, and whose it was */
   overAt: number;
   overBy: number;
+  /** (setFodderView) since when ALL living fodder of THIS lane are outside the player's picture (null: one is in it, or none are out) */
+  allOutSince: number | null;
 }
-const newLane = (): Lane => ({ holder: null, freeAt: -Infinity, next: null, overAt: -Infinity, overBy: NaN });
+const newLane = (): Lane => ({ holder: null, freeAt: -Infinity, next: null, overAt: -Infinity, overBy: NaN, allOutSince: null });
 /** What there is only with two lanes. */
 interface Far {
   lane: Lane;
@@ -144,9 +146,8 @@ export class SharedTurn {
   private quietTo = -Infinity;
   /** (setBladesHold) the player's hands are busy: no blade begins */
   private bladesHeld = false;
-  /** (setFodderView) the fodder outside the player's picture, and since when all of them are (null: one is in it, or there are none) */
+  /** (setFodderView) the fodder outside the player's picture */
   private fodderOut = new Set<number>();
-  private allOutSince: number | null = null;
 
   constructor(readonly spec: TurnSpec) {
     const l = spec.lanes;
@@ -208,10 +209,12 @@ export class SharedTurn {
   /** AN ENTRANCE BEGINS (enemies/battle.ts holdEntrance): every open turn is over, nobody begins or presses, and all clocks stand until `resume`. */
   pause(now: number): void {
     if (this.pausedAt !== null) return;
-    for (const lane of this.far ? [this.blades, this.far.lane] : [this.blades]) if (lane.holder) this.end(lane.holder.id, now);
+    for (const lane of this.far ? [this.blades, this.far.lane] : [this.blades]) {
+      if (lane.holder) this.end(lane.holder.id, now);
+      lane.allOutSince = null;
+    }
     this.wave = null;
     this.fodderOut.clear();
-    this.allOutSince = null;
     this.pausedAt = now;
   }
   /** It is over: every clock goes on from where it stood (but `hold`, which names a time), and nobody begins anything before `quietTo`. */
@@ -280,17 +283,31 @@ export class SharedTurn {
   setBladesHold(hold: boolean): void {
     this.bladesHeld = hold;
   }
-  /** FODDER WARNS ONLY INSIDE THE PLAYER'S PICTURE (the battle's runner, every step, only in a battle that has fodder): which of the living fodder are outside it, and is any in it?
-   *  Who is outside begins nothing until all of them have been outside for `behindGraceSec`; then only with a warning of `behindWarningSec` or more. */
-  setFodderView(outOfView: ReadonlySet<number>, anyInView: boolean, now: number): void {
+  /** FODDER WARNS ONLY INSIDE THE PLAYER'S PICTURE (the battle's runner, every step, only in a battle that has fodder; Lead ff03c227): which of the living fodder are
+   *  outside it (`outOfView`) and which are in it (`inView`). The 3 s clock runs PER LANE: who is outside begins nothing until all living fodder of HIS lane have been
+   *  outside for `behindGraceSec`; then only with a warning of `behindWarningSec` or more. */
+  setFodderView(outOfView: ReadonlySet<number>, inView: ReadonlySet<number>, now: number): void {
     this.fodderOut.clear();
     for (const id of outOfView) this.fodderOut.add(id);
-    if (anyInView || outOfView.size === 0) this.allOutSince = null;
-    else this.allOutSince ??= now;
+    const updateLane = (lane: Lane, mine: (id: number) => boolean) => {
+      let anyIn = false, anyOut = false;
+      for (const id of inView) if (mine(id)) { anyIn = true; break; }
+      for (const id of outOfView) if (mine(id)) { anyOut = true; break; }
+      if (anyIn || !anyOut) lane.allOutSince = null;
+      else lane.allOutSince ??= now;
+    };
+    if (!this.far) {
+      updateLane(this.blades, () => true);
+    } else {
+      updateLane(this.blades, (id) => !this.far!.ids.has(id));
+      updateLane(this.far.lane, (id) => this.far!.ids.has(id));
+    }
   }
   /** s of warning this one needs at the least to begin from behind the player now; null: he is not behind him, or may not begin from there yet. */
   behindWarning(id: number, now: number): number | null {
-    return this.fodderOut.has(id) && this.allOutSince !== null && now - this.allOutSince >= TURN.behindGraceSec - EPS ? TURN.behindWarningSec : null;
+    if (!this.fodderOut.has(id)) return null;
+    const since = this.laneOf(id).allOutSince;
+    return since !== null && now - since >= TURN.behindGraceSec - EPS ? TURN.behindWarningSec : null;
   }
   /** Is he fodder outside the picture who may not begin with this warning now? */
   private unseen(id: number, now: number, warning: number): boolean {

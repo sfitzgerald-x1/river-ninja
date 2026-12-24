@@ -1486,17 +1486,16 @@ export class Battles {
     for (const a of [...left, ...(run.coven?.active() ?? [])]) if (inPicture(ctx, boxCenter(a.bounds()))) seen.add(a.id);
     turn.look(seen);
   }
-  /** FODDER WARNS ONLY INSIDE HIS PICTURE (turn.ts setFodderView), each step of a fight that has any: which of those who fight are outside it, and is one in it? */
+  /** FODDER WARNS ONLY INSIDE HIS PICTURE (turn.ts setFodderView), each step of a fight that has any: which of those who fight are outside it and which are in it (per lane). */
   private fodderView(ctx: SimContext, run: Run, left: readonly Member[]): void {
     if (run.report.state !== 'fighting' || !ctx.player?.alive()) return;
-    const out = new Set<number>();
-    let anyIn = false;
+    const out = new Set<number>(), seen = new Set<number>();
     for (const a of left) {
       if (!run.fodderIds.has(a.id) || standsBy(ctx.physics, a) || run.garden?.aside(a.id)) continue;
-      if (inPicture(ctx, { x: a.pos.x, y: a.pos.y + BODY_SIZE.ninja.height * 0.5, z: a.pos.z })) anyIn = true;
+      if (inPicture(ctx, { x: a.pos.x, y: a.pos.y + BODY_SIZE.ninja.height * 0.5, z: a.pos.z })) seen.add(a.id);
       else out.add(a.id);
     }
-    squadFor(ctx.physics, run.spec.groupId).turn?.setFodderView(out, anyIn, ctx.time);
+    squadFor(ctx.physics, run.spec.groupId).turn?.setFodderView(out, seen, ctx.time);
   }
   /** Nobody of this battle stands by, and no company of it waits. */
   private dismiss(world: PhysicsWorld, run: Run): void {
@@ -1505,7 +1504,7 @@ export class Battles {
     run.standing.clear();
     if (run.bladesHeld) squadFor(world, run.spec.groupId).turn?.setBladesHold(false);
     run.bladesHeld = false;
-    if (run.fodderIds.size > 0) squadFor(world, run.spec.groupId).turn?.setFodderView(NOBODY, false, this.now);
+    if (run.fodderIds.size > 0) squadFor(world, run.spec.groupId).turn?.setFodderView(NOBODY, NOBODY, this.now);
     run.active = null;
     run.garden?.dismiss(world, this.now);
     if (!run.idle.size) return;
