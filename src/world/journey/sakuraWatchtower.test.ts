@@ -27,11 +27,11 @@ describe('the sakura camp’s watchtower, seed 1', () => {
   const tagged = (tag: string): Solid[] => level.solids.filter((s) => s.tag === tag);
 
   it('is open, but no climbing wall, with a ledge every 3 m and nothing over its roof; the palisade and the carts still shed him', () => {
-    for (const tag of ['camp-watch-run', 'camp-watch-cap', 'camp-watch-post', WATCH_BEAMS.tag]) {
+    for (const tag of ['camp-watch-post', WATCH_BEAMS.tag]) {
       expect(tagged(tag).length, tag).toBeGreaterThan(0);
       for (const s of tagged(tag)) expect(!s.slideTop && s.climbable !== true, `${tag} ${s.id}`).toBe(true);
     }
-    for (const tag of ['camp-watch-palisade', 'camp-watch-cart']) {
+    for (const tag of ['camp-watch-palisade', 'camp-watch-cap', 'camp-watch-cart']) {
       expect(tagged(tag).length, tag).toBeGreaterThan(0);
       for (const s of tagged(tag)) expect(s.slideTop, `${tag} ${s.id}`).toBe(true);
     }

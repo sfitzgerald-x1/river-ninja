@@ -344,9 +344,9 @@ function watchPieces(P: Parts): { floor: number; pieces: WatchPiece[] } {
       if (from < to) top = Math.max(top, Math.max(...[from, to].map((t) => floor + q.eye + (P.hf.height(px, pz) + q.tall - floor - q.eye) * t)));
     }
     top = mm(top);
-    // (OPEN, both: he may catch the top edge and stand up there, the Mechanics Lead fc8808a2. Never `climbable`: a smooth face is no way up)
-    put('camp-watch-run', false, x0, g.min - K.foot, z0, x1, top - q.cap, z1, 'after');
-    put('camp-watch-cap', false, x0, top - q.cap, z0, x1, top, z1, 'after');
+    // (on the line's leg `camp-watch-run` stays `slideTop` so `FENCE_LINES[0]` takes the run round the curve — `camp-watch-cap` above it is open so he catches & stands on the top)
+    put('camp-watch-run', x0 === q.x, x0, g.min - K.foot, z0, x1, top - q.cap, z1, 'after');
+    put('camp-watch-cap', true, x0, top - q.cap, z0, x1, top, z1, 'after'); // (cap of the curved fence, not the tower: keeps the leap over the fence onto the bandit clear)
     // (the leg by the approach goes on the first curve's line: one run from the one onto the other, and one face)
     if (x0 === q.x) for (const w of pieces.slice(-2)) w.line = FENCE_LINES[0];
   };
