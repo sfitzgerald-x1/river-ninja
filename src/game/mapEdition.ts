@@ -68,6 +68,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // heavy 3020 moved 10.8 m to face the new door; red 3021 only turned in place
     changed: { ids: [[3020, 3020]] },
   },
+  {
+    edition: 8,
+    news: 'A clearing with a camp fire and a great cherry lies open in the wood behind the Bandit King’s fort, where three guard a heart well.',
+    // the campfire's three: the berserker and two whites
+    changed: { groups: [345] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */

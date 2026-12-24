@@ -81,6 +81,9 @@ const timed = (key?: Action) => (p: Place): Script => {
 /** Held a little longer than the second it takes to charge (COMBAT.chargeFull), then let go. */
 const CHARGED: Script = { steps: 12 + 64 + s(1), keys: [{ key: 'attack', at: 12, hold: 64 }] };
 
+/** Bent low, four seconds, then half a second of standing */
+const SNEAKING = (): Script => ({ steps: 10 + s(4.5), stick: [{ from: 10, to: 10 + s(4), x: 0, y: 1 }], keys: [{ key: 'sneak', at: 2, hold: 10 + s(4.5) }] });
+
 /** To the end of the place, and there he stands. */
 const walk = (speed: number) => (p: Place): Script => {
   const to = 10 + Math.round(p.length / speed / FIXED_DT);
@@ -96,6 +99,14 @@ export const PARTS: readonly { id: Part; title: string }[] = [
 
 /** In the order of the page: a scene's number is its place in this list. */
 export const SCENES: readonly Scene[] = [
+  { id: 'brush', part: 'game', name: 'Running through the brush', sounds: ['rustle'], place: 'brush', aside: 0.6, script: straight(RUN) },
+  // (Space let go after 6 steps: a full jump comes down at 13.7 m/s, which is no soft landing)
+  { id: 'jump', part: 'game', name: 'Jump and a soft landing', sounds: ['jump', 'land-soft'], place: 'level', script: (p) => ({ ...straight(RUN)(p), keys: [{ key: 'jump', at: 55, hold: 6 }] }) },
+  { id: 'fall', part: 'game', name: 'A hard landing', sounds: ['land-hard'], place: 'drop', script: (p) => { const to = 20 + Math.ceil(p.length / RUN / FIXED_DT); return { steps: to + s(1), stick: [{ from: 20, to, x: 0, y: 1 }] }; } },
+  { id: 'roll', part: 'game', name: 'A roll', sounds: ['roll'], place: 'level', script: () => ({ steps: 150, stick: [{ from: 10, to: 125, x: 0, y: 1 }], keys: [{ key: 'dodge', at: 30, hold: 3 }, { key: 'dodge', at: 80, hold: 3 }] }) },
+  { id: 'star-wood', part: 'game', name: 'Shuriken into wood', sounds: ['shuriken-throw', 'shuriken-wood'], place: 'trunk', script: () => ({ steps: 130, keys: [{ key: 'throw', at: 25, hold: 3 }, { key: 'throw', at: 70, hold: 3 }] }) },
+  { id: 'star-stone', part: 'game', name: 'Shuriken into stone', sounds: ['shuriken-stone'], place: 'wall', script: () => ({ steps: 130, keys: [{ key: 'throw', at: 25, hold: 3 }, { key: 'throw', at: 70, hold: 3 }] }) },
+
   { id: 'strike', part: 'game', name: 'The blade strikes', sounds: ['sword-swish', 'hit-body'], place: 'open', aside: 0.6, cast: { id: 9901, class: 'blade', ahead: 3, wakes: 2 },
     script: () => ({ steps: 240, after: true, keys: Array.from({ length: 11 }, (_, i) => ({ key: 'attack' as const, at: 16 + i * 20, hold: 2 })) }) },
   // The press itself is a light cut, and 5 m are out of its reach; the charged blow steps up to 2 m and reaches 3.8 m. The red has his back to him,
@@ -107,21 +118,15 @@ export const SCENES: readonly Scene[] = [
   { id: 'wood', part: 'game', name: 'Running over wood', sounds: ['step-wood'], place: 'wood', script: straight(RUN) },
   { id: 'stone', part: 'game', name: 'Running on stone', sounds: ['step-stone'], place: 'stone', script: straight(RUN) },
   { id: 'snow', part: 'game', name: 'Running through snow', sounds: ['step-snow'], place: 'snow', script: straight(RUN) },
-  { id: 'dense', part: 'game', name: 'Thick undergrowth', sounds: ['step-earth'], place: 'dense', script: timed() },
-  { id: 'sneak', part: 'game', name: 'Sneaking', sounds: ['step-earth'], place: 'earth', script: () => ({ steps: 10 + s(4.5), stick: [{ from: 10, to: 10 + s(4), x: 0, y: 1 }], keys: [{ key: 'sneak', at: 2, hold: 10 + s(4.5) }] }) },
+  { id: 'dense', part: 'game', name: 'Thick undergrowth', sounds: ['step-earth', 'rustle'], place: 'dense', script: timed() },
+  { id: 'sneak', part: 'game', name: 'Sneaking', sounds: ['step-earth'], place: 'earth', script: SNEAKING },
   { id: 'water', part: 'game', name: 'Wading', sounds: ['step-water'], place: 'water', script: timed() },
   { id: 'skim', part: 'game', name: 'Running over water', sounds: ['step-skim'], place: 'skim', script: timed('sprint') },
-  { id: 'star-wood', part: 'game', name: 'Shuriken into wood', sounds: ['shuriken-throw'], place: 'trunk', script: () => ({ steps: 130, keys: [{ key: 'throw', at: 25, hold: 3 }, { key: 'throw', at: 70, hold: 3 }] }) },
   // An alert heavy turns every light cut from his front as long as he has begun nothing of his own, and for the 0.4 s after he takes notice he
   // begins nothing (heavy.ts, alertFlourish). He is told on step 8 and the cut is pressed on step 12; then the player steps out of reach.
   { id: 'steel', part: 'game', name: 'Steel on steel', sounds: ['blade-on-blade'], place: 'open', cast: { id: 9902, class: 'heavy', ahead: 2.2, wakes: 8 },
     script: () => ({ steps: 125, keys: [{ key: 'attack', at: 12, hold: 2 }], stick: [{ from: 46, to: 95, x: 0, y: -1 }] }) },
 
-  // (Space let go after 6 steps: a full jump comes down at 13.7 m/s, which is no soft landing)
-  { id: 'jump', part: 'next', name: 'Jump and a soft landing', sounds: ['jump', 'land-soft'], place: 'level', script: (p) => ({ ...straight(RUN)(p), keys: [{ key: 'jump', at: 55, hold: 6 }] }) },
-  { id: 'fall', part: 'next', name: 'A hard landing', sounds: ['land-hard'], place: 'drop', script: (p) => { const to = 20 + Math.ceil(p.length / RUN / FIXED_DT); return { steps: to + s(1), stick: [{ from: 20, to, x: 0, y: 1 }] }; } },
-  { id: 'roll', part: 'next', name: 'A roll', sounds: ['roll'], place: 'level', script: () => ({ steps: 150, stick: [{ from: 10, to: 125, x: 0, y: 1 }], keys: [{ key: 'dodge', at: 30, hold: 3 }, { key: 'dodge', at: 80, hold: 3 }] }) },
-  { id: 'star-stone', part: 'next', name: 'Shuriken into stone', sounds: ['shuriken-stone'], place: 'wall', script: () => ({ steps: 130, keys: [{ key: 'throw', at: 25, hold: 3 }, { key: 'throw', at: 70, hold: 3 }] }) },
 
   { id: 'warn-red', part: 'next', name: 'A red ninja announces his blow', sounds: ['warn-light'], place: 'open', aside: 0.6, cast: { id: 9903, class: 'blade', ahead: 3, wakes: 20 },
     script: () => ({ steps: 300, then: { steps: 70, stick: [{ from: 4, to: 40, x: 0, y: -1 }] } }) },
@@ -143,6 +148,7 @@ export const SCENES: readonly Scene[] = [
   { id: 'waterfall', part: 'next', name: 'Towards a waterfall', sounds: ['waterfall'], place: 'waterfall', lasts: true, script: walk(RUN) },
   { id: 'campfire', part: 'next', name: 'Towards a camp fire', sounds: ['campfire'], place: 'campfire', aside: 0.6, lasts: true, script: walk(WALK) },
   { id: 'wind', part: 'next', name: 'Wind on a height', sounds: ['wind'], place: 'height', lasts: true, script: walk(WALK) },
+
 ];
 
 /** The journey's own enemies and battles leave the level. After the renderers' `init`: they read the camps from the same list. */

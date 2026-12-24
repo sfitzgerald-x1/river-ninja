@@ -3,6 +3,7 @@ import type { BossId, CharacterView, GameEvents, HitKind, Level, NinjaClass, Sol
 import type { Box3, Vec3 } from '../core/math';
 import type { PhysicsWorld, WaterHit } from '../core/physics';
 import { createFooting, type Footing, type SnowOn } from './ground';
+import { Rustle } from './rustle';
 import { SOUNDS, dB, type SoundName } from './sounds';
 
 /** One sound to play. The listener reuses a single object: read it before the next event. */
@@ -110,10 +111,13 @@ export interface Listener {
   look(me: Walker | undefined, feet: boolean): void;
   /** One foot of his has touched down: the step, by what he stands on now. */
   tread(me: Walker): Cue | null;
+  /** Every frame that is not paused: he brushes through plants */
+  brush(me: Walker): Cue | null;
 }
 
-export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'> & Partial<Pick<PhysicsWorld, 'waterAt' | 'groundHeight'>>; playerId: () => number; overWater?: () => boolean; snowOn?: SnowOn; all?: boolean }): Listener {
+export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'> & Partial<Pick<PhysicsWorld, 'waterAt' | 'groundHeight'>>; playerId: () => number; growth?: (pos: Vec3) => number; overWater?: () => boolean; snowOn?: SnowOn; all?: boolean }): Listener {
   const footing = createFooting(o.level, o.snowOn);
+  const rustle = new Rustle(o.level, o.growth);
   const struck = createFooting(o.level); // a star goes through the snow and rings on what is under it
   const out: Cue = { name: 'step-earth', x: 0, y: 0, z: 0, owner: 0, own: false, gain: 1, speed: 1, after: 0 };
   const ids = new Float64Array(RING).fill(NaN);
@@ -170,7 +174,8 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       if (own && e.surface === 'water' && (o.overWater?.() ?? skims)) return cue('step-skim', e.pos, e.id, true);
       if (own && told) return null;
       const slow = e.run ? 0 : own && sneaks ? SNEAK : WALK;
-      return cue(STEP[footing(e.surface, e.pos.x, e.pos.y, e.pos.z)], e.pos, e.id, own, slow + (own ? 0 : threatens(e.id) ? THREAT : OTHERS));
+      const on = footing(e.surface, e.pos.x, e.pos.y, e.pos.z);
+      return cue(STEP[on], e.pos, e.id, own, slow + (own ? 0 : threatens(e.id) ? THREAT : OTHERS));
     },
     dodge: (e) => (e.air ? null : cue('roll', e.pos, e.id, e.id === o.playerId())),
     jump: (e) => cue('jump', e.pos, e.id, e.id === o.playerId(), 0, e.kind === 'double' || e.kind === 'wall' ? 1.12 : 1),
@@ -282,6 +287,11 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       sneaks = anim === 'sneak';
       if (feet) told = true;
     },
+    brush(me) {
+      if (!rustle.step(me.pos)) return null;
+      const anim = me.motorAnim ?? me.anim;
+      return cue('rustle', me.pos, o.playerId(), true, anim === 'sneak' ? SNEAK : anim === 'walk' ? WALK : 0);
+    },
     tread(me) {
       const anim = me.motorAnim ?? me.anim;
       if (anim === 'waterSkim') return null; // there his events count
@@ -290,7 +300,8 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       let surface: SurfaceKind = 'terrain';
       if (w && w.surfaceY >= y - WET) surface = 'water';
       else surface = o.physics.groundHeight?.(x, z, y + LIFT, under).solid?.material ?? 'terrain';
-      return cue(STEP[footing(surface, x, y, z)], me.pos, o.playerId(), true, anim === 'sneak' ? SNEAK : anim === 'walk' ? WALK : 0);
+      const on = footing(surface, x, y, z);
+      return cue(STEP[on], me.pos, o.playerId(), true, anim === 'sneak' ? SNEAK : anim === 'walk' ? WALK : 0);
     },
   };
 }
