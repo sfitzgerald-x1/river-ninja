@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { CharacterView, GroundSampler } from '../../core/contract';
 import { angleDiff, clamp, damp, smoothstep } from '../../core/math';
 import type { Contacts } from './contacts';
+import { towerStride } from './towerEntrance';
 
 const up = new T.Vector3(0, 1, 0), right = new T.Vector3(1, 0, 0);
 
@@ -83,6 +84,18 @@ export class HeavyStep {
   weight = 0;
   drive = 0;
   turn = 0;
+
+  tower(v: CharacterView, t: number, yaw: number) {
+    this.yaw = yaw;
+    this.last.copy(v.pos);
+    this.marching = false;
+    this.phase = this.impact = 1;
+    this.free = -1;
+    this.hipY = NaN; this.brace = false; this.dt = 0;
+    this.flight = this.interrupt = this.rate = this.vx = this.vz = this.stomp = 0;
+    this.drive = this.turn = this.weight = this.split = this.recoil = 0;
+    this.sink = towerStride(v, t, yaw, this.boots);
+  }
 
   update(v: CharacterView, dt: number, yaw: number, launch: number) {
     this.stomp = 0;

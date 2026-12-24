@@ -1,5 +1,6 @@
 import { KnightSkirt } from './knightSkirt';
 import * as T from 'three';
+import { towerTime } from './towerEntrance';
 import type {
   CharacterKind,
   CharacterView,
@@ -238,6 +239,7 @@ class ActorInk {
     }
     this.pending += dt;
     const quiet =
+      towerTime(v) === undefined &&
       (v.anim === 'idle' || v.anim === 'walk' || v.anim === 'sit') &&
       v.grounded &&
       this.unengaged &&
@@ -984,7 +986,10 @@ export class InkCharacterRenderer implements CharacterRenderer {
       }
       if (dt > 0) {
         if (!actor.root.visible) actor.plants?.reset();
-        else if (posed) (actor.plants ??= new FootPlants()).sample(v, time, actor.root, actor.rig, this.snowContacts);
+        else if (posed) {
+          // Simulation time is frozen during the rush. Deduplicate the three boot strikes on the shot clock.
+          (actor.plants ??= new FootPlants()).sample(v, towerTime(v) ?? time, actor.root, actor.rig, this.snowContacts);
+        }
       }
       if (v === player && actor.scarf?.mesh.visible) scarf = actor.scarf;
       if (actor.rig.peony) {

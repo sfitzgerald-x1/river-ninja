@@ -5,6 +5,7 @@ import type { Rig } from './pose';
 import type { Contacts } from './contacts';
 import { HeavyStep } from './heavyStep';
 import { katanaPointY, katanaPointZ } from './dimensions';
+import { towerTime, towerPose, towerNod } from './towerEntrance';
 
 // Actor space, +Z forward. Author the sword as a single rigid object, then
 // bring both wrists to it. The two grip marks are also used by the mesh.
@@ -238,7 +239,7 @@ export class Heavy {
     }
     if (k === 'thrust') this.launch = tell ? smoothstep(0.83, 1, p) : 1;
   }
-  private plant(rig: Rig, v: CharacterView) {
+  private plant(rig: Rig, v: CharacterView, tower?: number) {
     const n = this.bones, scene = rig.scene, key = this.frame;
     const { weight, drive, turn } = this.steps;
     const twist = key[5] + 0.11 * weight + turn;
@@ -255,6 +256,7 @@ export class Heavy {
       .multiply(this.q.setFromAxisAngle(right, lean));
     n.Head.quaternion.multiply(this.q.setFromAxisAngle(right, -lean * 0.58))
       .multiply(this.q.setFromAxisAngle(up, -twist * 0.73 + turn));
+    if (tower !== undefined) n.Head.quaternion.multiply(this.q.setFromAxisAngle(right, towerNod(tower)));
     scene.position.set(0.063 * weight, -0.067 - key[8] + 0.044 * Math.abs(weight) - this.steps.sink, key[7]);
     // Coming out of a stride, spread the weight transfer over the end
     // of the tell. Waiting for the blade to accelerate leaves too little
@@ -308,11 +310,16 @@ export class Heavy {
     this.yaw = rig.yaw;
     this.sample(v, dt);
     this.combat.update(v, dt, rig.yaw, this.launch);
-    this.steps.update(v, dt, rig.yaw, this.launch);
+    const tower = towerTime(v);
+    if (tower === undefined) this.steps.update(v, dt, rig.yaw, this.launch);
+    else {
+      this.roll = towerPose(this.frame, tower);
+      this.steps.tower(v, tower, rig.yaw);
+    }
     if (v.anim === 'windup') this.steps.join(this.combat, smoothstep(0.13, 0.34, Math.max(v.animTime, 0.6 * v.animProgress)));
     else if (v.anim === 'slam' || v.anim === 'thrust' || v.anim === 'shove' || v.anim === 'sweep' || v.anim === 'attack' || v.anim === 'recover')
       this.steps.join(this.combat, 1);
-    this.plant(rig, v);
+    this.plant(rig, v, tower);
     this.steps.plant(v, rig.scene, this.bones, ik, this.release, rig.groundSampler);
     this.alignHilt(rig);
     const { sword, handL, handR } = rig.parts;
