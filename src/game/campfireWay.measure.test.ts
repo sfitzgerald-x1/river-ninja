@@ -304,10 +304,11 @@ describe.skipIf(env.MEASURE !== '1')('the way to the campfire, and the watchmen 
       const start = must(xz(S.shrines.fort), 'behind the toll gate'), river = must(xz(V.river), 'by the river');
       const over = way([start, must(xz(V.deck), 'on the bridge', deck.box.max.y + 0.1), river], outside), first = over ?? way([start, river], outside);
       overBridge = !!over;
+      // (through the moat's water, as a player goes: on the narrow ledge south of it he has to jump at x 8, and this one never jumps)
       const lane = C.lane.line.map((p, i) => must(xz(p), `the lane's point ${i + 1}`, undefined, (x, z) => laneD(x, z) > C.lane.half));
       const mouthOfLane = lane[lane.length - 1], inward = yawTo(mouthOfLane, RING);
       const last = must({ x: mouthOfLane.x + Math.sin(inward) * 2, z: mouthOfLane.z + Math.cos(inward) * 2 }, 'inside the ring by the lane');
-      const along = way([river, corner, lane[0]], outside), inBy = way([...lane, last], inFort);
+      const along = way([river, corner, lane[0]], (x, z) => outside(x, z) || (z < -168.4 && x > -32 && x < 16)), inBy = way([...lane, last], inFort);
       if (!first || !along || !inBy) throw new Error('campfire way: there is no way on foot from the Fort shrine to the ring outside the fort');
       corners = [...first, ...along.slice(1), ...inBy.slice(1)];
       fromShrine = paces(corners);
