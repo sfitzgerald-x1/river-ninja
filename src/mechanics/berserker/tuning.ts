@@ -65,6 +65,17 @@ export const BERSERKER = {
     behindDeg: 60, // the waiting one keeps out of this half-angle straight behind the player, seen from the attacker
   },
   sitStandUp: 0.8,
+  /** HIS ENTRANCE into a battle (`enter`), poise + flight + settle = 2.4 s; none of it hurts anybody. */
+  entrance: {
+    poise: 0.35,
+    flight: 0.85,
+    settle: 1.2, // from the landing to the fight
+    land: 0.4, // of it in the landing pose; then he stands
+    apexes: [1.9, 1.2, 2.8, 0.6], // m above the higher end: the first that is clear of solids
+    shake: 0.25, // (the chop's is 0.4)
+    room: 0.15, // m of air between him and a body: with less he lands elsewhere ...
+    beside: 0.25, // ... this far from it
+  },
   /** m round a resume shrine's point: he starts no attack at a player standing there. */
   shrine: 3,
   /** A player he cannot reach (too high, no way, a shrine): after `after` s he goes where that player cannot see him; the
@@ -111,6 +122,33 @@ export const BERSERKER_AI = {
   hopFlight: 0.5,
   hopApex: 0.8,
   hopRecover: 0.15,
+  /** THE PLAYER'S BERSERK (shared/berserkRespect.ts has the rule's own numbers: how fast he may give ground, how far off he keeps). */
+  respect: {
+    cool: 0.5, // s after it ends before he opens a warning again
+    drift: 35, // degrees off straight away at which he gives ground, so he circles as he goes
+    ring: 6.5, // m: from here out, wary, he only circles (at ringSpeed)
+    lookAhead: 2.5, // m of ground he tries in each direction
+    rethink: 0.1, // s he keeps a direction that stays open
+    slack: 0.5, // m beyond the distance he keeps at which he stands still
+    leapMin: 3,
+    leapMax: 10, // m (the lead's ruling): how far the `away` leap may go, so that from beside a wall he still gets 9 m off; his chop's leap keeps its 8 m
+    leapLeast: 6, // m from the player: the least his FIRST leap settles for where the full distance is not to be had
+    leapCorner: 5, // m from the player: the least any leap settles for where no spot in the player's view will do (out of a corner, past him)
+    leapGain: 2, // m farther off than he stands: the least such a leap must win him
+    leapBetter: 1.5, // m farther off than a short spot in the player's view: what one out of it must win him (or the full distance)
+    leapWithin: 5.5, // m: a player who comes this near is leapt away from again
+    leapAgain: 1.75, // s on the ground between two leaps
+    leapOn: 0.25, // s on the ground after a leap that fell short of the full distance
+    leapRetry: 0.1, // s between two searches that found no spot
+    clearOfPlayer: 0.9, // m: a leap or a step past the player keeps this far from him (their bodies touch at less)
+    cornered: 2, // m: with less open ground than this straight behind him he gives way along the edge
+    flank: 115, // degrees off straight away that he may then turn
+    roomAhead: 5, // m of ground he then tries in each direction: the most open one draws him
+    lostFlank: 135, // degrees off straight away that he may turn to get back into the player's view ...
+    lostClear: 2.5, // m: ... if that way keeps this far from the player (a sword's reach)
+    lostAfter: 0.25, // s out of the player's view before getting back into it comes first (the rule allows 1)
+    posts: 24, // m: he comes no nearer to another group's posts
+  },
   footstep: 0.28,
   chopLit: 0.15,
 } as const;

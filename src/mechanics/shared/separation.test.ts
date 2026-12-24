@@ -18,8 +18,9 @@ import { HuntKeeper } from '../phantom/huntController';
 import { createPlayer } from '../player';
 import { createHollowRonin } from '../ronin';
 import { createSorcerer } from '../sorcerer';
+import { createSorceress } from '../sorceress';
 import { createWanderer } from '../wanderer';
-import { WispActor } from '../wisp';
+import { createWraith, WispActor } from '../wisp';
 import type { EnemyFactory } from './enemy';
 import { isPlayerActor } from './player';
 import { applySeparation, bodyWeightOf, passesThroughBodies, separationPush, WIDEST_BODY, type SeparationOptions } from './separation';
@@ -392,6 +393,7 @@ const NINJAS: Record<NinjaClass, () => Actor> = {
   wanderer: made(createWanderer, { class: 'wanderer' }),
   lieutenant: made(createLieutenant, { class: 'lieutenant' }),
   sorcerer: made(createSorcerer, { class: 'sorcerer' }),
+  sorceress: made(createSorceress, { class: 'sorceress' }),
   // (raised in the Hollow Ronin's fight, never by a factory; its host and coven are not asked for its box)
   wisp: () => new WispActor(50, { battleGroup: 1 } as never, at(0, 0, 0), {} as never, null, at(0, 0, 1)),
 };
@@ -405,6 +407,7 @@ const RUNTIME: Record<string, () => Actor> = {
   player: () => createPlayer({ spawn: at(0, 0, 0) }),
   'the old shogun (a spawn without a boss id)': boss(createShogun),
   "the shogun master's echo": () => new MasterEcho(50, {} as never, at(0, 0, 0), at(0, 0, 1), 0, 1),
+  "the mausoleum's wraith": made(createWraith, { class: 'wisp', ground: [{ min: { x: -16, y: 0, z: 522 }, max: { x: -2, y: 0, z: 538 } }] }),
 };
 const EVERY_BODY = Object.entries<() => Actor>({ ...NINJAS, ...BOSSES, ...RUNTIME });
 /** Actors that only run something and have no body at all: the row below makes them prove it. */

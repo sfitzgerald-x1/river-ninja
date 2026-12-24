@@ -19,6 +19,7 @@ import { LevelBuilder } from './builder';
 import { applyFallsHill, fallsHillRock, FALLS_HILL_ON } from './fallsHill';
 import { applyRingGround, RING_GROUND_LAST, RING_GROUND_ON } from './ringGround';
 import { applyEmpressDen, EMPRESS_DEN_FACES, EMPRESS_DEN_LAST, EMPRESS_DEN_ON } from './empressDen';
+import { applyAutumnBank, AUTUMN_BANK_ON } from './autumnBank';
 import { type TreeKind } from './forest';
 import { applySakuraGround, SAKURA_GROUND_ON } from './sakuraGround';
 import { applyCampfireGround, CAMPFIRE_GROUND_ON } from './campfireGround';
@@ -4502,6 +4503,8 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
         if (n) (info.declared ??= []).push(EMPRESS_DEN_FACES, ...EMPRESS_DEN_LAST.corners);
         return n;
       });
+      // (and the bench under the far bank's trail, where it climbs the valley's side: see `autumnBank.ts`)
+      deferLateTerrain(b, (bb) => applyAutumnBank(bb, !!journeyOf(info.layout), clearEditedCells));
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
   return hook;
@@ -9514,7 +9517,7 @@ export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
 /** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
  *  stands outside their cells must be identical. In the order they run (`ascentLandforms`). A new late edit adds its switch
  *  here and its row in `lateHooks.test`. */
-export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, FALLS_HILL_ON, VALLEY_EDGES_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, SAKURA_GROUND_ON, CAMPFIRE_GROUND_ON, RING_GROUND_ON, KING_ROCK_ON, BANDIT_MOAT_ON, EMPRESS_DEN_ON];
+export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, FALLS_HILL_ON, VALLEY_EDGES_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, SAKURA_GROUND_ON, CAMPFIRE_GROUND_ON, RING_GROUND_ON, KING_ROCK_ON, BANDIT_MOAT_ON, EMPRESS_DEN_ON, AUTUMN_BANK_ON];
 /** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
  *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
  *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay
@@ -11108,14 +11111,19 @@ export const LEG_BUDGET = {
   /** a leg's own limit where it differs */
   // (leg 3: 2,000 solids, was 1,600 — the captain, on Performance's word, 2026-12-23, with the fork in the thousand gates. Tree trunks are filed by
   // square, so more of them cost loading time and not a measurable amount per game step (1,600 more trunks measured). It guards the loading, not the frame)
-  legs: { 3: { solids: 2000 } } as Record<number, { solids?: number }>,
+  // (leg 2: 1,600, was 1,300 — the captain, 2026-12-23, Performance agrees: the summer maze, the walled village and the wood inside it)
+  legs: { 2: { solids: 1600, zones: 320 }, 3: { solids: 2000 } } as Record<number, { solids?: number; zones?: number }>,
+  // Zones: leg 2 raised from 160, the map from 600 (the captain, on the performance worker's measurement, 2026-12-23). The old limits bounded a lookup
+  // that walked every dense zone of the map with each question: 0.8 µs with 160 zones, 2.4 to 3.1 µs with 481. Since the lookup by squares
+  // (growth.ts) a question asks only the zones near him: 0.07 µs with 481, whatever stands elsewhere.
   // (decor: 30,000 and zones: 600, were 22,000 and 500 — the captain, 2026-12-22, for the woods and mazes to come. Scenery protects
   // LOAD TIME and memory, not frame time)
   // (solids: 4,200, was 3,500 — Performance, 2026-12-22, with the palace and leg 3's far bank in. It protects loading, not frame time:
   // crowding in one spot is what costs during play. Need more? Bring a load measurement)
   // (solids: 5,600, was 4,200 — the captain, 2026-12-23, on Performance's measurement: the sakura maze brings about 450 and costs 91 ms of loading on a normal
   // computer. In one step for all the woods and mazes to come)
-  map: { decor: 30000, canes: 6000, solids: 5600, zones: 600 },
+  // (decor: 34,000, was 30,000; zones: 800, was 600 — the captain on Performance's proposal, 2026-12-23, for the summer woods and the village)
+  map: { decor: 34000, canes: 6000, solids: 5600, zones: 800 },
   /**
    * How many pieces may stand within `r` metres of a path, a SAMPLED check (a point every 10 m or less along each path, `densestNearPaths`):
    * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The first numbers were the densest place that had been measured and passed
@@ -11187,7 +11195,7 @@ export function legBudgetProblems(level: Level): string[] {
   for (const z of level.zones) { const e = g(z.leg); if (e) e.zones++; }
   for (const [leg, e] of [...per].sort((a, c) => a[0] - c[0]))
     for (const k of ['decor', 'canes', 'trees', 'solids', 'zones'] as const) {
-      const most = (k === 'solids' ? LEG_BUDGET.legs[leg]?.solids : undefined) ?? LEG_BUDGET.leg[k];
+      const most = (k === 'solids' || k === 'zones' ? LEG_BUDGET.legs[leg]?.[k] : undefined) ?? LEG_BUDGET.leg[k];
       if (e[k] > most) out.push(`leg ${leg}: ${e[k]} ${k} (≤ ${most})`);
     }
   const mapN = { decor: level.decor.length, canes: level.decor.filter((d) => d.kind === 'bamboo').length, solids: level.solids.length, zones: level.zones.length };

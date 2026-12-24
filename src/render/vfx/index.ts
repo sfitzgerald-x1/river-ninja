@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { CalledMark } from './calledMark';
 import { elsewhere, OffscreenTells } from './offscreen';
 import { WellLights } from './wells';
 import type { BattleView, BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
@@ -19,6 +20,9 @@ import { HuntMarks } from './huntMarks';
 import { clearWhites, noteBodies, noteWhite, silent, WHITE_AMBUSH } from './whiteAmbush';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { across, bowOf, drawsBow, type FarSign, farness, flashes, paintSign, signHeight, swell } from './farSign';
+import { PeonySpells, crimson as peony, silver as peonyLight } from './peony';
+import { SakuraCrest } from './sakuraCrest';
+import { WaveTrack } from './sakuraWave';
 import { crookOf, cssOf, type Flame, flameOf, handFlame, isSorcerer, isTumbling, palmOf, type ChargeLight, chargeSize, paintCharge, staffLight, TUMBLE } from './sorcerer';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
@@ -310,6 +314,9 @@ export class InkVfx implements VfxSystem {
       this.glint(this.p, 1.1 * (1 + 0.06 * Math.sin(time * 9)), ember);
     }
   }
+  private readonly peonySpells = new PeonySpells();
+  private readonly wave = new WaveTrack();
+  private crest?: SakuraCrest;
   private camera?: T.PerspectiveCamera;
   private towardEye = new T.Vector3();
   private portalZoom = 1;
@@ -403,7 +410,7 @@ export class InkVfx implements VfxSystem {
     this.level = level; this.ownPhysics = undefined; this.wells.setLevel(level, y => snowAt(level, y));
     this.gateDust.clear(); this.gateDust.setGates(level.barredGates);
     this.gateHeal.clear(); this.gateHeal.setSolids(level.solids);
-    this.squads.clear(); this.roninSquads.clear();
+    this.squads.clear(); this.roninSquads.clear(); this.called.setTrees(level.decor);
     for (const e of level.spawns?.enemies ?? []) {
       this.squads.set(e.id, e.groupId);
       if (e.boss === 'hollowRonin') this.roninSquads.add(e.groupId);
@@ -460,6 +467,7 @@ export class InkVfx implements VfxSystem {
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
     scene.userData.pressed = this.encounters.pressed; scene.userData.hiddenMark = this.encounters.hidden; this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface; this.encounters.solids = () => (this.physics ?? this.ownPhysics)?.dynamicVersion?.() ?? 0;
+    this.wave.clear(); this.crest?.dispose(); this.crest = undefined;
     this.cages?.dispose(); this.cages = new FireCages(scene);
     this.lowFire?.dispose(); this.lowFire = this.encounters.low = new LowFire(scene); for (const w of this.warnings) w.low = this.lowFire;
   }
@@ -486,6 +494,9 @@ export class InkVfx implements VfxSystem {
   /** How every battle stands, each frame from the first one after a load. */
   setBattles(list: readonly BattleView[]) { this.wells.setBattles(list); }
   private readonly heart: Vec3 = { x: 0, y: 0, z: 0 };
+  /** A gate has called its guards, and he does not see them (see calledMark.ts). */
+  readonly called = (() => { const m = new CalledMark(); m.groupOf = id => this.squads.get(id); return m; })();
+  private readonly calledSight = (a: Vec3, b: Vec3) => (this.physics ?? this.levelPhysics())?.lineOfSight(a, b) ?? true;
   private frameDt = 0;
   /** The Empress's meteors in flight (two at most at once). */
   private meteors = [new MeteorTell(), new MeteorTell()];
@@ -493,13 +504,15 @@ export class InkVfx implements VfxSystem {
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
     this.farSigns.length = this.charges.length = this.glints = 0;
+    this.peonySpells.clear();
+    this.wave.clear(); this.crest?.dispose(); this.crest = undefined;
     this.gateDust.clear(); this.gateHeal.clear();
     this.endsAfter.clear(); this.warningsAfter.clear(); this.meteorsAfter.clear(); this.litAfter.clear(); this.strokesAfter.clear(); this.tellsAfter.clear();
     for (const m of this.fanMarkers) m.active = false; this.fanVolley.ids.length = 0;
     for (const m of this.meteors) m.active = false;
     this.pendingEnd = -1;
     for (const b of this.boltMarks) b.id = -1;
-    this.offscreen.clear();
+    this.offscreen.clear(); this.called.clear();
     this.encounters?.clear();
     this.wards?.clear(); this.masterSwipe?.clear();
     this.launched.clear();
@@ -1315,6 +1328,7 @@ export class InkVfx implements VfxSystem {
       ...this.offscreen.attach(bus), ...this.wells.attach(bus, () => this.eventTime?.() ?? this.previousTime ?? 0),
       // A battle starts over while he lives: one swipe of ink at each post, as whoever belongs there stands on it again.
       bus.on('battleReset', e => { for (const at of e.posts) this.stroke('anew', at, 0.6); }),
+      ...this.called.attach(bus),
       bus.on('runStart', () => { this.clear(); this.huntMarks.reset(); this.ended = false; }),
       bus.on('runEnd', () => { this.clear(); this.ended = true; }),
       // The boss ward rises over the gate's swing and is released when the gate opens again.
@@ -1506,6 +1520,13 @@ export class InkVfx implements VfxSystem {
         this.ground(s, 0.035);
       }),
       bus.on('teleport', e => {
+        if (this.actor(e.actorId)?.ninjaClass === 'sorceress') {
+          if (e.phase === 'vanish') {
+            this.cancel('tell', e.actorId); this.cancel('mark', e.actorId);
+            this.peonySpells.slip(e, this.eventTime?.() ?? this.previousTime ?? 0);
+          }
+          return;
+        }
         // A hunter's marked arrival during a hunt: its spot and its cut drawn over the canes; its vanish withdraws it.
         if (e.phase === 'appear') this.huntMarks.appear(e, (this.actor(e.actorId)?.ninjaClass ?? 'phantom') === 'phantom');
         else this.huntMarks.withdraw(e.actorId);
@@ -1540,6 +1561,7 @@ export class InkVfx implements VfxSystem {
         this.huntMarks.withdraw(e.actorId); // (withdrawn on the step the hunt withdraws it)
         this.portals.cancel(e);
         this.closePortal(e.actorId, e.portalId);
+        this.peonySpells.cancelSlip(e.actorId);
         // A cancelled portal takes its own mark with it, whatever the reason (a feint's fake, or 'blocked' / 'moved' /
         // 'phase' / 'hit'): never another portal's (absent portalId = the actor's single portal, 0).
         this.cutMarks.clear(e.actorId, e.portalId ?? 0, true); // (a lit mark ends on its own groundTellEnd)
@@ -1659,7 +1681,7 @@ export class InkVfx implements VfxSystem {
           return;
         }
         this.fireBolts.delete(e.projectileId);
-        if (e.kind === 'cleaver') return;
+        if (e.kind === 'cleaver' || e.kind === 'light') return;
         const arrow = e.kind === 'arrow' || (!e.kind && this.actor(e.ownerId)?.ninjaClass === 'archer');
         const s = this.stroke('trail', e.pos, arrow ? 1.6 : 0.84, e.projectileId);
         s.dir.copy(e.vel); s.power = Number(arrow);
@@ -2355,6 +2377,7 @@ export class InkVfx implements VfxSystem {
         if (tell && (tk === 'rush' || tk === 'fire')) {
           const span = 0.9 + t * t * 1.2;
           // (The two with cleavers show it in their steel, see `cleavers`: a glint beside that would outshine it.)
+          if (tk === 'fire' && tell.ninjaClass === 'sorceress') break;
           if (tk === 'fire' && isSorcerer(tell) && crookOf(this.scene, tell)) break; // (his staff's light says it)
           if (tk === 'fire' || !(tell.ninjaClass === 'berserker' || tell.boss === 'banditKing')) this.glint(p.copy(s.pos), span, tk === 'fire' ? (isSorcerer(tell) ? flameOf(this.scene).spark : ember) : pink);
           // (No mark in front of him: where he will run, his body shows. The user: "remove this from all enemies, I dont like it
@@ -2906,7 +2929,7 @@ export class InkVfx implements VfxSystem {
     // Stamped with the end of its step (the event clock); measured against the committed sim time of this render (the
     // HUD does the same): a 1 s hold holds through 60 ticks and ends on the 61st, in both.
     if (this.pendingEnd >= 0 && time - this.pendingAt >= DISENGAGE_HOLD - 1e-9) { const id = this.pendingEnd; this.pendingEnd = -1; this.endEncounter(id); }
-    this.offscreen.update(simDt, views, projectiles); this.frameDt = dt;
+    this.offscreen.update(simDt, views, projectiles); this.called.update(simDt, views, this.camera, this.calledSight); this.frameDt = dt;
     this.trauma = unit(this.trauma - dt * 2.63);
     // Handle the break before submitting any warning stamps or sampling this frame's camera kick.
     const boss = this.bossActor >= 0 ? this.actor(this.bossActor) : undefined;
@@ -2934,6 +2957,10 @@ export class InkVfx implements VfxSystem {
     this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
     const he = this.player; if (he) { this.heart.x = he.pos.x; this.heart.y = he.pos.y + 0.72 * he.height; this.heart.z = he.pos.z; } this.wells.update(time, he ? this.heart : undefined);
     this.wards?.update(time, this.player?.pos ?? null, views);
+    if (!he || this.ended) this.wave.clear();
+    const wave = this.wave.sample(he && !this.ended ? views.find(v => v.petalWave)?.petalWave : undefined, simDt);
+    if (wave && this.scene) this.crest ??= new SakuraCrest(this.scene);
+    this.crest?.update(this.camera, he?.pos ?? this.heart, wave);
     if (this.gateDust.active) this.gateDust.step(time, this.rand, this.gatePuff);
     if (this.gateHeal.active) this.gateHeal.step(time, this.rand, this.healPuff);
     if (!this.masterSwipe && this.scene?.userData.masterBlade) this.masterSwipe = new MasterSwipe(this.scene);
@@ -2985,7 +3012,16 @@ export class InkVfx implements VfxSystem {
     if (this.cutDecals) this.cutMarks.draw(time, this.cutDecals, this.casterDown);
     if (this.cutDecals) this.wispTells.draw(time, this.cutDecals, this.casterDown);
     if (this.decals) this.gateNudge.draw(time, this.views, this.decals);
-    if (!this.ended) for (const v of this.views) if (isSorcerer(v)) this.drawSorcerer(v, time); // (the run is over: he stands frozen under its results)
+    if (!this.ended) this.peonySpells.draw(this.stamps, this.camera, this.scene, views, projectiles, time);
+    if (!this.ended) for (const v of this.views) {
+      if (isSorcerer(v)) this.drawSorcerer(v, time);
+      // Distinguish the keeper from her balcony archers, never a warning over the duel.
+      if (v.ninjaClass === 'sorceress' && v.stage === 'perch' && v.castPattern && v.hp > 0 && (v.presence ?? 1) > 0) {
+        const at = this.p.set(v.pos.x, v.pos.y + 1.1, v.pos.z);
+        this.billboard(at, Stamp.Mist, 4.3, 4.8, 0, peony, .95);
+        this.billboard(at, Stamp.Mist, 2.6, 3.3, 1.7, peonyLight, .85);
+      }
+    }
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.
     for (const id of this.launched) if (this.actor(id)?.anim !== 'launched') this.launched.delete(id);
     for (const a of views) if (a.anim === 'launched' && !this.launched.has(a.id)) {
@@ -3173,7 +3209,7 @@ export class InkVfx implements VfxSystem {
     if (this.camera) {
       let player: CharacterView | undefined;
       for (let i = 0; i < this.views.length; i++) if (this.views[i].kind === 'player') { player = this.views[i]; break; }
-      this.offscreen.draw(c, w, h, _time, this.camera, player, this.frameDt);
+      this.offscreen.draw(c, w, h, _time, this.camera, player, this.frameDt); this.called.draw(c, w, h, this.camera, player, this.offscreen);
     }
     // The hunt's ground warnings, over the canes (and over every scene pass and post: this overlay is drawn last).
     if (this.huntMarks.active) this.huntMarks.draw(c, project, this.actorFn, this.player, this.camera?.position, this.views); // (he draws in front of a mark beyond him)

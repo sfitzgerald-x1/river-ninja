@@ -32,6 +32,7 @@ const right = new T.Vector3(1, 0, 0);
 const up = new T.Vector3(0, 1, 0);
 const mantleSize = new T.Vector3(0.74, 0.785, 0.77);
 const hoodSize = new T.Vector3(0.636, 0.68, 0.65);
+const cowlSize = new T.Vector3(0.566, 0.675, 0.588);
 
 // The shroud has no human legs or mannequin skin. Pose the same costume
 // sockets used by the other actors, in metres relative to the ground mark.
@@ -53,19 +54,29 @@ export class Wisp {
   slip = 0;
   elevation = 0;
   private emerged = 1;
+  private buried = 0;
+  // Lost lives, earth light, height of the ground in local space, remaining dye.
+  readonly cowl = new T.Vector4(0, 0, 0, 1);
 
   // A spirit becomes hittable halfway out of the ground. On interruption
   // never teleport the buried half into view or refill the missing ink.
   presence(v: CharacterView) {
     if (v.anim === 'dissolve') {
       const p = clamp(v.animProgress, 0, 1);
-      this.elevation = -1.38 * (1 - this.emerged) + 0.42 * p;
+      this.elevation = -this.buried + 0.42 * p;
+      this.cowl.y = 0;
+      this.cowl.w = 1 - p;
       return Math.min(clamp(v.presence ?? 1, 0, 1), this.emerged * (1 - p));
     }
     const rising = v.anim === 'rise';
     const amount = clamp(v.presence ?? (rising ? v.animProgress : 1), 0, 1);
     this.emerged = rising ? amount : 1;
-    this.elevation = -1.38 * (1 - this.emerged);
+    // Begin entirely buried; the glow leads the hood. Lift the eyes and
+    // breast clear before the halfway hit gate, then draw out the hands.
+    const p = this.emerged;
+    this.buried = v.maxHp === 3 ? 1.88 * (1 - smoothstep(0.09, 0.9, p)) : 1.38 * (1 - p);
+    this.elevation = -this.buried;
+    this.cowl.set(clamp(3 - v.hp, 0, 2), smoothstep(0, 0.1, p) * (1 - smoothstep(0.57, 1, p)), this.buried, 1);
     return v.anim === 'dead' ? 0 : amount;
   }
 
@@ -99,7 +110,9 @@ export class Wisp {
     this.charge = gathering || (a === 'attack' ? 1 - smoothstep(wispContact, 0.72, p) : 0);
     const active = cutting ? 1 - rest : gathering;
     const t = time * 2.75 + v.id * 1.23;
-    const lift = 0.308 + (1 - active) * 0.046 * Math.sin(t) - 0.064 * gathering * (1 - lunge);
+    const cowl = v.maxHp === 3;
+    // The taller crown needs a quieter hover to stay inside the hit silhouette.
+    const lift = 0.308 + (1 - active) * (cowl ? 0.018 : 0.046) * Math.sin(t) - 0.064 * gathering * (1 - lunge);
     const chamber = gathering * (1 - lunge);
     const lean = 0.43 * lunge - 0.135 * chamber + 0.095 * (1 - rest) * (1 - lunge) * Number(cutting);
     const { hips, chest, hood, neck, sword, offhand } = parts;
@@ -113,16 +126,22 @@ export class Wisp {
       this.rotation.setFromAxisAngle(right, lean),
       mantleSize,
     );
-    const head = this.offset.set(0, 1.481, 0.046).applyMatrix4(chest.matrixWorld);
+    const head = this.offset.set(0, cowl ? 1.526 : 1.481, 0.046).applyMatrix4(chest.matrixWorld);
     hood.matrixWorld.compose(
       head,
       this.rotation.setFromAxisAngle(right, 0.096 + 0.056 * Math.cos(t) + 0.17 * gathering),
-      hoodSize,
+      cowl ? cowlSize : hoodSize,
     );
-    const flame = 0.068 + 0.026 * this.charge + 0.007 * Math.cos(2.3 * t);
-    neck.matrixWorld
-      .makeScale(flame, flame, flame)
-      .setPosition(0.343, head.y + 0.058 + 0.039 * Math.sin(t * 1.41), head.z - 0.071);
+    if (cowl) {
+      const scale = (1 - this.cowl.x * 0.21) * (1 + 0.34 * this.charge);
+      const wick = this.offset.set(0, 1.022, 0.319).applyMatrix4(chest.matrixWorld);
+      neck.matrixWorld.makeScale(scale, scale * (1 + 0.075 * Math.sin(t * 3)), scale).setPosition(wick);
+    } else {
+      const flame = 0.068 + 0.026 * this.charge + 0.007 * Math.cos(2.3 * t);
+      neck.matrixWorld
+        .makeScale(flame, flame, flame)
+        .setPosition(0.343, head.y + 0.058 + 0.039 * Math.sin(t * 1.41), head.z - 0.071);
+    }
 
     // Interpolate between planted keys, never advance during a spacing
     // hold. Draw a cancelled guard directly to rest, not through tick 5.
@@ -147,17 +166,35 @@ export class Wisp {
     this.flat.crossVectors(this.edge, this.blade).normalize();
     this.edge.crossVectors(this.blade, this.flat);
     sword.matrixWorld.makeBasis(this.flat, this.edge, this.blade).setPosition(this.grip);
+    // The guardian summons the blade between its closing palms. Keep the
+    // exact same live guard, plant and cutting edge as the smaller spirits.
+    const close = cowl ? smoothstep(0.41, 0.86, active) : 1;
+    if (cowl) sword.matrixWorld.scale(this.scale.setScalar(close));
     for (const side of sides) {
       const r = side === 'R',
         sign = r ? -1 : 1;
       const hand = this.hand.copy(this.grip).addScaledVector(this.blade, wispGrip[side]);
+      if (cowl) {
+        const reach = 1 - smoothstep(0.52, 1, this.emerged);
+        const wrist = this.offset.set(
+          sign * (0.362 + 0.03 * reach + 0.01 * Math.cos(t + sign)),
+          lift + 0.474 + 0.286 * reach + 0.037 * Math.sin(t + sign),
+          0.105 + 0.222 * reach,
+        );
+        hand.lerp(wrist, 1 - smoothstep(0, 0.86, active));
+        const open = r ? parts.sash : parts.arrow;
+        open.matrixWorld
+          .makeRotationX(-0.07 - reach * 0.88 - 0.55 * active + 0.095 * Math.sin(t + sign))
+          .scale(this.scale.setScalar(1 - close))
+          .setPosition(hand);
+      }
       const palm = r ? parts.handR : parts.handL;
       palm.matrixWorld.copy(sword.matrixWorld).setPosition(hand);
       if (!r) offhand.matrixWorld.copy(palm.matrixWorld);
-      const shoulder = this.shoulder.set(0.284 * sign, 1.156, 0.022).applyMatrix4(chest.matrixWorld);
+      const shoulder = this.shoulder.set((cowl ? 0.366 : 0.284) * sign, 1.156, 0.022).applyMatrix4(chest.matrixWorld);
       const elbow = this.elbow.lerpVectors(shoulder, hand, 0.48);
       const bend = 1 - smoothstep(0.28, 0.75, hand.distanceTo(shoulder));
-      elbow.x += sign * (0.038 + 0.129 * bend);
+      elbow.x += sign * (0.038 + (cowl ? 0.035 : 0.129) * bend);
       elbow.y -= 0.046 + 0.108 * bend;
       elbow.z -= 0.066 * bend;
       this.sleeve((r ? parts.upperR : parts.upperL).matrixWorld, shoulder, elbow);

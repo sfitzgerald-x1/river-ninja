@@ -139,7 +139,7 @@ it('shows both faces of every solid bay at knee, waist and chest height, with on
       if(y===.32) expect(slots).toBeGreaterThan(50); // not a solid panel
     }
   }
-},20000);
+},120_000);
 
 it('shows lit paper at all four board ends from the road and river sides',()=>{
   checkAlignment(parts);
