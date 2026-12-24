@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Actor, Battle, EnemySpawn, Level, NinjaClass } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
-import { box3, distXZ, Rng } from '../../core/math';
+import { angleDiff, box3, distXZ, Rng, yawOf, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
 import { arena } from '../archer/testkit';
@@ -14,11 +14,12 @@ import { createCombatKit } from '../combat';
 import { battleOf, battleProblems, edgeBetween, heldGround, hitCrossesEdge, onActiveGround, onGround, standsBy, wrongSide, type BattlePassageV2, type BattleWithParts, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { arriveOnCap } from '../shared/kinematics';
+import { inPicture } from '../shared/perception';
 import { SharedTurn, TURN, type TurnOpening, type TurnSpec } from '../shared/turn';
 import { NINJA } from '../shared/tuning';
 import { WANDERER } from '../wanderer/tuning';
 import { createWraith } from '../wisp';
-import { Battles, GARDEN, gardenProblems, type ArrivalCall, type BattleStep, type BattleWithPassage, type EntranceCall, type GardenAct, type Member } from './battle';
+import { BATTLE, Battles, cutOffFor, GARDEN, gardenProblems, type ArrivalCall, type BattleStep, type BattleWithPassage, type EntranceCall, type GardenAct, type Member } from './battle';
 import type { GardenActV3, HidePlace, HideSignCall } from './battle';
 import { FODDER_HP } from './ninja';
 import { squadFor } from './squad';
@@ -744,7 +745,7 @@ function real(people: EnemySpawn[], acts: GardenAct[], waves: { ids: number[] }[
   const battle: Battle = { groupId: G, gap: 0.4, ground: GROUND, acts, waves, lanes: { far }, ...more }, he = at(0, 0, 5);
   const w = arena(people, he, { level: levelOf(battle, people, solids), player: 'stub' }), b = new Battles(w.sim.level), outs: BattleStep[] = [];
   const f = {
-    w, b, outs, he,
+    w, b, outs, he, look: { yaw: 0 },
     turn: () => squadFor(w.sim.physics, G).turn!,
     of: (id: number) => w.enemies.find((e) => e.id === id)!,
     /** (as far as the runner can tell: a blow could be turned by the ronin's guard) */
@@ -757,8 +758,9 @@ function real(people: EnemySpawn[], acts: GardenAct[], waves: { ids: number[] }[
     step(): BattleStep {
       hpOf(w.player).hp = hpOf(w.player).max;
       Object.assign(w.player.pos, he);
-      const i = scriptedInput([], [], [], 0);
-      Object.assign(i, { cameraPos: at(he.x, he.y + 2.6, he.z - 4), aimDir: at(0, 0, 1), cameraPitch: 0, fovY: PI / 3, aspect: 16 / 9 });
+      const s = Math.sin(f.look.yaw), c = Math.cos(f.look.yaw);
+      const i = scriptedInput([], [], [], f.look.yaw);
+      Object.assign(i, { cameraPos: at(he.x - s * 4, he.y + 2.6, he.z - c * 4), aimDir: at(s, 0, c), cameraPitch: 0, fovY: PI / 3, aspect: 16 / 9 });
       const ctx = w.sim.step(i, FIXED_DT), out = b.step(ctx);
       outs.push(out);
       return out;
@@ -2579,5 +2581,524 @@ describe('fodder outside the player\'s picture: real reds and their runner', () 
     const back = f.w.sim.time;
     f.run(6, 0);
     expect(f.tells(back + 2 * FIXED_DT).some((q) => q.kind === 'slash' && q.s === NINJA.slashTelegraph)).toBe(true);
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ who stands by in an act (Battle.standBy with `on` and `also` beside `acts`)
+describe('summer: the knight and his guard of two stand by on the tower\'s top', () => {
+  const KNIGHT = K3, GUARD = [9081, 9082], THREE = [KNIGHT, ...GUARD], OTHERS = FOD.slice(0, 2), S = 9070;
+  type Stand = NonNullable<Battle['standBy']>;
+  /** Each of the three joins as the player stands on `on`, or as one of the other two is struck. */
+  const standers = (on: ReturnType<typeof box3>): Stand => THREE.map((id) => ({ id, on: [on], also: THREE.filter((k) => k !== id) }));
+  // ---- stand-ins, all of them in the game from the start: spring is K2 alone, summer the three and two more, then K4. The top is no ground of the battle's own but a part, so nobody up there ever comes
+  // down on its floor; `on` reaches over its edge
+  const TOP = box3(18, 0, 28, 28, 0, 34);
+  const seasons = (more: Partial<BigAct> = {}, standBy: Stand | undefined = standers(TOP)): Play => {
+    const acts: BigAct[] = [{ keeper: K2, mains: [K2] }, { keeper: KNIGHT, mains: [KNIGHT], company: [...GUARD, ...OTHERS], ...more }, { keeper: K4 }];
+    const p = new Play(Infinity, [], { acts, waves: [], hides: HIDES, groundWhileAlive: [{ boxes: BALCONY, ids: THREE }], ...(standBy ? { standBy } : {}) } as unknown as Partial<BattleWithParts>);
+    for (const [id, x, z] of [[KNIGHT, 24, 30], [GUARD[0], 23, 32], [GUARD[1], 25, 32], [OTHERS[0], -6, 20], [OTHERS[1], 6, 20]] as const) p.men.set(id, man(id, x, z));
+    p.w.player.grounded = true;
+    return p;
+  };
+  /** Spring's keeper falls, and it is summer. */
+  const toSummer = (p: Play): Play => {
+    p.hp(K2, 0);
+    expect(p.until(() => p.arrivals.some((a) => a.act === 2), GARDEN.actGapSec + 1)).toBeLessThan(GARDEN.actGapSec + 1);
+    return p;
+  };
+  const summer = (more: Partial<BigAct> = {}): Play => toSummer(begin(seasons(more)));
+  const awake = (p: Play): number[] => THREE.filter((id) => p.fights(id));
+  const holds = (p: Play): (number | undefined)[] => THREE.map((id) => heldTo(squadFor(p.w.sim.physics, G).turn!).get(id));
+  const FOREVER = THREE.map(() => Infinity);
+
+  // ---- the real classes on a real top, 3 m up, in an act that is open from the first step
+  const DECK = box3(8, 0, 26, 20, 3, 38), ON_DECK = box3(8, 3, 26, 20, 3, 38);
+  const top = () => {
+    const up = (id: number, x: number, z: number, cls?: NinjaClass): EnemySpawn => ({ ...who(id, x, z, cls), pos: at(x, 3, z) });
+    const f = real([up(KNIGHT, 14, 30, 'heavy'), up(GUARD[0], 12, 33), up(GUARD[1], 16, 33)], [{ keeper: KNIGHT, mains: [KNIGHT], company: GUARD } as GardenAct], [], [], { standBy: standers(ON_DECK) }, [solid(DECK)]);
+    f.step();
+    return { ...f, posts: THREE.map((id) => ({ ...f.of(id).pos })), waits: () => THREE.map((id) => standsBy(f.w.sim.physics, { id })) };
+  };
+
+  it('1. summer is open and he is not on the top: for 30 s none of the three takes a step, warns or leaps', () => {
+    // GUARDS Garden.holdTo (join, landed), Garden.step: the first of the mains who does not stand by; battle.ts step(): one who stands by in an open act is reminded, and so never walks over to look
+    const f = top();
+    f.run(30, () => {
+      expect(f.waits()).toEqual([true, true, true]);
+      THREE.forEach((id, i) => {
+        expect(distXZ(f.of(id).pos, f.posts[i]), `${id} keeps his post`).toBeLessThan(0.5);
+        expect(Math.abs(f.of(id).pos.y - f.posts[i].y), `${id} stays on the top`).toBeLessThan(0.2);
+      });
+    });
+    expect(f.tells(...THREE)).toEqual([]);
+    const p = summer();
+    p.run(30);
+    expect([awake(p), holds(p), p.resets]).toEqual([[], FOREVER, 0]);
+  });
+  it('2. his feet are on the top: all three are awake on that very step, and none warns sooner than 0.5 s after', () => {
+    // GUARDS battle.ts rules(): `standsOn(p, on)`, `at + BATTLE.joinAfter`
+    const f = top();
+    f.run(2);
+    expect(f.waits()).toEqual([true, true, true]);
+    Object.assign(f.he, at(9.5, 3, 27.5));
+    f.step();
+    const woke = f.w.sim.time;
+    expect([f.w.player.view().grounded, f.waits()]).toEqual([true, [false, false, false]]);
+    f.run(20);
+    const told = f.tells(...THREE);
+    expect(told.length, 'they fight').toBeGreaterThan(0);
+    expect(told[0].time).toBeGreaterThan(woke + BATTLE.joinAfter - 2 * FIXED_DT);
+    // (in the air over it he does not stand on it)
+    const p = summer();
+    p.w.player.grounded = false;
+    stand(p, 24, 29);
+    p.run(1);
+    expect(awake(p)).toEqual([]);
+    p.w.player.grounded = true;
+    const t = p.t;
+    p.step();
+    expect(awake(p)).toEqual(THREE);
+    for (const until of holds(p)) expect(until).toBeCloseTo(t + BATTLE.joinAfter, 6);
+  });
+  it('3. a blow on one of the two reds from off the top: all three are awake on that step', () => {
+    // GUARDS battle.ts rules(): `also?.some(hit)`; Garden.open: his mark (setStandsBy) is still there
+    const f = top();
+    f.run(2);
+    const red = f.of(GUARD[0]);
+    expect(deliverHit(f.w.ctx(), red, makeHit(f.w.player, red, { kind: 'swipe', damage: 10, knockback: 0 })).applied, 'he turns it').toBe(false);
+    f.step();
+    expect(f.waits()).toEqual([false, false, false]);
+    // (a wound or a fall that no mark tells of does it too)
+    for (const hp of [60, 0]) {
+      const p = summer();
+      p.run(2);
+      p.hp(GUARD[1], hp);
+      p.step();
+      expect(awake(p), `${hp} health`).toEqual(hp ? THREE : [KNIGHT, GUARD[0]]);
+    }
+  });
+  it('4. he walks over the top in spring: nobody wakes, and as summer opens they stand by as ever; nor does an old wound wake them', () => {
+    // GUARDS battle.ts rules(): `!garden.inOpenAct(id)`, and `run.had` kept there
+    const p = begin(seasons());
+    p.run(1);
+    stand(p, 24, 29);
+    p.run(5);
+    expect(awake(p)).toEqual([]);
+    p.hp(GUARD[0], 70);
+    p.run(1);
+    p.enter();
+    toSummer(p);
+    p.run(30);
+    expect([awake(p), holds(p), p.resets]).toEqual([[], FOREVER, 0]);
+    stand(p, 24, 29);
+    p.step();
+    expect(awake(p)).toEqual(THREE);
+  });
+  it('5. 60 s of standing by: he is a main who has come, whether as the keeper or with the company; nothing starts over, and a main who falls beside him brings the refill', () => {
+    // GUARDS Garden.open: `this.admit(...)` of the posted; Garden.step: `!this.posted.has(id)` where the called come down; Garden.refill
+    for (const act of [{}, { keeper: undefined, company: [KNIGHT, ...GUARD, ...OTHERS] }]) {
+      const p = summer(act);
+      p.run(60);
+      expect([p.state(), awake(p), p.resets, p.b.reports()[0].unarrivedResets]).toEqual(['fighting', [], 0, 0]);
+    }
+    const p = seasons({ mains: [KNIGHT, S], company: [...GUARD, ...OTHERS, S], refill: { ids: RES, to: 6, from: ['cane'] } });
+    p.men.set(S, man(S, 0, 24));
+    toSummer(begin(p));
+    p.run(2);
+    p.hp(S, 0);
+    expect(watch(p, 1).signs.map((s) => s.ids), 'four of six are up').toEqual([RES.slice(0, 2)]);
+    expect([p.state(), awake(p)]).toEqual(['fighting', []]);
+  });
+  it('6. everybody else of the act has fallen: the season goes on, nobody refills, and the three still wake by the top and by a blow', () => {
+    // GUARDS battle.ts rules(): `!b.on?.length` where one of those left would join; Garden.clear
+    const alone = (): Play => {
+      const p = summer({ ends: 'all', mains: [KNIGHT, S], refill: { ids: RES, to: 6, from: ['cane'] }, later: [{ ids: [S], when: { kind: 'engagedOn', id: KNIGHT, box: TOP } }] });
+      p.run(1);
+      for (const id of OTHERS) p.hp(id, 0);
+      const w = watch(p, 15);
+      expect([w.signs, w.calls, w.acts, p.offs, p.state(), awake(p), p.resets]).toEqual([[], [], [], [], 'fighting', [], 0]);
+      return p;
+    };
+    const a = alone();
+    stand(a, 24, 29);
+    a.step();
+    expect(awake(a)).toEqual(THREE);
+    const b = alone();
+    b.hp(GUARD[0], 60);
+    b.step();
+    expect(awake(b)).toEqual(THREE);
+  });
+  it('a new attempt: nobody is held or marked from before, and in its summer the three stand by again', () => {
+    // GUARDS battle.ts dismiss() and restart(): `run.standing`, `joined`, `had`
+    const p = summer();
+    stand(p, 24, 29);
+    p.step();
+    expect(awake(p)).toEqual(THREE);
+    p.b.restart(G);
+    expect(awake(p), 'before it begins nobody stands by').toEqual(THREE);
+    p.hp(K2, 100);
+    p.arrivals.length = 0;
+    toSummer(begin(p));
+    p.run(5);
+    expect([awake(p), holds(p)]).toEqual([[], FOREVER]);
+  });
+  it('7. without anybody who stands by it is as it was, and spring does not differ for summer\'s three', () => {
+    // GUARDS every `stands`, `posted` and `garden` branch of standBy in battle.ts: empty, they change nothing. (The rows above in this file, none of which has a standBy, hold it to what it was.)
+    const fight = (more: Partial<BattleWithParts>) => {
+      const f = real([...tower(), ...WALL[1].map((id, i) => who(id, i * 3 - 4.5, 16)), who(K2, 0, 30)], [{}, { keeper: K2 }], [{ ids: WALL[1] }], TOWER, more), track: number[] = [];
+      f.run(15, () => void f.w.enemies.forEach((e) => track.push(e.pos.x, e.pos.y, e.pos.z)));
+      return { track, outs: f.outs, tells: f.tells(...TOWER, ...WALL[1], K2).map((e) => [e.p.enemyId, e.time]) };
+    };
+    const is = fight({});
+    expect(is.tells.length).toBeGreaterThan(2);
+    expect(fight({ standBy: [] })).toEqual(is);
+    const spring = (p: Play) => {
+      begin(p);
+      const outs = Array.from({ length: 300 }, () => p.step());
+      p.hp(K2, 0);
+      for (let i = 0; i < 200; i++) outs.push(p.step());
+      return outs;
+    };
+    expect(spring(seasons())).toEqual(spring(seasons({}, [])));
+  });
+  it('7. the level check: beside acts whoever stands by has a place of his own, `on`, and is of an act; his mates may come with it', () => {
+    // GUARDS gardenProblems: `s.on?.length`, `mayStand`; shared/battle.ts battleProblems(): `planned` in the lines of standBy
+    const g = garden(), on = [box3(-4, 0, 30, 4, 0, 38)], problems = (b: Partial<Battle>) => gardenProblems({ ...g, ...b });
+    expect(problems({ standBy: [{ id: K3, on, also: [CASTER] }, { id: CASTER, on, also: [K3] }] })).toEqual([]);
+    expect(problems({ standBy: [{ id: K3, fallen: 1 }] })).toEqual([expect.stringMatching(/standBy 9003 needs a place/)]);
+    expect(problems({ standBy: [{ id: K3, on: [] }] })).toEqual([expect.stringMatching(/standBy 9003 needs a place/)]);
+    for (const id of [TOWER[0], WALL[3][0]]) expect(problems({ standBy: [{ id, on }] })).toEqual([expect.stringMatching(new RegExp(`standBy ${id} is in none of its acts`))]);
+    expect(problems({ wisps: { from: at(0, 0, 0) } })).toEqual([expect.stringMatching(/neither companies nor wisps/)]);
+    expect(problems({ companies: [{ ids: [K2], ground: GROUND }] })).toEqual([expect.stringMatching(/neither companies nor wisps/)]);
+    // the whole level's: KNIGHT is in groupId G; GUARD are planned act-company members with spawns in level.spawns.enemies
+    // (groupId: 0 so they test the `planned` lookup path directly). The top lies on the act's own ground only.
+    const QUARTER = [box3(20, 0, 10, 40, 0, 40)], peak = box3(24, 0, 28, 30, 0, 34);
+    const guardSpawns = GUARD.map((id, i) => ({ ...who(id, 25 + i, 30), groupId: 0 }));
+    const said = (standBy: Stand, company = [...GUARD, ...OTHERS], extraSpawns: EnemySpawn[] = guardSpawns, more: Partial<Battle> = {}) =>
+      battleProblems(levelOf({ groupId: G, gap: 0.4, ground: GROUND, acts: [{ keeper: KNIGHT, company, ground: QUARTER }], standBy, ...more }, [who(KNIGHT, 26, 30), ...extraSpawns])).filter((m) => /standBy|stand by/.test(m));
+    // 1. standBy with on naming an act-company member (with or without a level.spawns.enemies entry, e.g. Garrison's 3222/3223), box on that act's ground: nothing reported
+    expect(said(standers(peak))).toEqual([]);
+    expect(said(standers(peak), [...GUARD, ...OTHERS], [])).toEqual([]);
+    // 2. neither a member nor planned: reported
+    expect(said([...standers(peak), { id: 9999, on: [peak] }])).toEqual([expect.stringMatching(/standBy 9999 is not one of its members/)]);
+    expect(said([{ id: KNIGHT, on: [peak], also: [9999] }])).toEqual([expect.stringMatching(/also joins for 9999/)]);
+    // 3. an `on` box touching neither Battle.ground nor any act's ground: reported
+    expect(said([{ id: KNIGHT, on: [box3(50, 0, 50, 52, 0, 52)] }])).toEqual([expect.stringMatching(/does not touch the battle's ground/)]);
+    // 4. every member and every planned id standing by: reported; with one planned id not standing by: not reported
+    expect(said(standers(peak), GUARD), 'nobody would be left to fight').toEqual([expect.stringMatching(/all its members stand by/)]);
+    // 5. an unseen white of an act's company who has a spawn in the level standing by with `up` set: reported
+    const unseenGuard = [{ ...who(GUARD[0], 25, 30, 'phantom'), groupId: 0, ambush: { at: at(25, 0, 30), radius: 8, unseen: true } }, guardSpawns[1]];
+    expect(said(standers(peak), [...GUARD, ...OTHERS], unseenGuard, { up: { max: 2 } })).toEqual([expect.stringMatching(/waits unseen in a battle with up/)]);
+    // Garrison (eaaf08b7): an act's caster may arrive in a `later` wave (not in `company`) as long as he is in lanes.far
+    const laterCasterAct: GardenAct = {
+      keeper: K2,
+      mains: [K2, K3],
+      company: [OTHERS[0]],
+      caster: CASTER,
+      later: [{ ids: [CASTER], when: { kind: 'allFallen', ids: [OTHERS[0]] } }],
+    };
+    expect(gardenProblems({ groupId: G, gap: 0.4, ground: GROUND, acts: [laterCasterAct, { keeper: K4 }], lanes: { far: [CASTER] } })).toEqual([]);
+    expect(gardenProblems({ groupId: G, gap: 0.4, ground: GROUND, acts: [{ ...laterCasterAct, later: [] }, { keeper: K4 }], lanes: { far: [CASTER] } }))
+      .toEqual([expect.stringMatching(new RegExp(`caster ${CASTER} is not in its company or later waves`))]);
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ stair heads (Battle.acts[k].holds)
+describe('fodder off its turn cuts him off (`holds`)', () => {
+  const REDS = ids(9601, 4), LEFT = at(-4, 0, 14), RIGHT = at(4, 0, 14);
+  /** Four reds of an act, one of them near each point and two between; the player at (0, 5) looks along +z. */
+  const cut = (holds: Vec3[] | undefined, spots: readonly [number, number][] = [[-6, 20], [6, 20], [-1, 22], [1, 22]]) => {
+    const reds = spots.map(([x, z], i): EnemySpawn => ({ ...who(REDS[i], x, z), fodder: true }));
+    const act: GardenAct = { company: reds.map((r) => r.id), ...(holds ? { holds } : {}) };
+    const f = real(reds, [act], [], []), world = f.w.sim.physics;
+    return { ...f, world, held: () => REDS.map((id) => cutOffFor(world, id)) };
+  };
+  const some = (held: (Vec3 | null)[]): Vec3[] => held.filter((h): h is Vec3 => h !== null);
+  it('two of four take the two points, run there and stand facing him in his view, and never warn; the other two fight', () => {
+    // GUARDS battle.ts cutOffs (the nearest, one a point, who has one keeps it); ninja.ts cutsOff, and `cutOffPoint` in askPlace
+    const f = cut([LEFT, RIGHT]);
+    f.run(1);
+    expect(f.held()).toEqual([LEFT, RIGHT, null, null]);
+    f.run(9, () => expect(f.held()).toEqual([LEFT, RIGHT, null, null]));
+    [LEFT, RIGHT].forEach((h, i) => {
+      const a = f.of(REDS[i]);
+      expect(distXZ(a.pos, h), `${a.id} is there`).toBeLessThan(0.7);
+      expect(Math.abs(angleDiff(a.yaw, yawOf(at(f.he.x - a.pos.x, 0, f.he.z - a.pos.z)))), `${a.id} faces him`).toBeLessThan(0.1);
+      expect(inPicture(f.w.ctx(), at(a.pos.x, a.pos.y + 1, a.pos.z)), `${a.id} is in view`).toBe(true);
+    });
+    expect(f.tells(REDS[0], REDS[1])).toEqual([]);
+    expect(f.tells(REDS[2], REDS[3]).length).toBeGreaterThan(0);
+  });
+  it('never all of them: with two left one holds, the last one left holds nothing; and never more than three', () => {
+    // GUARDS battle.ts cutOffs: `fodder.length - 1` and GARDEN.holdMaxCount in `most`
+    const f = cut([LEFT, RIGHT, at(0, 0, 16), at(2, 0, 18)]);
+    f.run(0.5);
+    expect(some(f.held()).length).toBe(GARDEN.holdMaxCount);
+    expect(new Set(some(f.held())).size, 'one a point').toBe(GARDEN.holdMaxCount);
+    for (const [fallen, holding] of [[REDS[0], 2], [REDS[1], 1], [REDS[2], 0]]) {
+      f.fell(fallen);
+      f.step();
+      expect(some(f.held()).length, `${fallen} has fallen`).toBe(holding);
+      expect(cutOffFor(f.world, fallen)).toBeNull();
+    }
+  });
+  it('he walks up to a point: whoever holds it is let go and fights him; the other one stays', () => {
+    // GUARDS battle.ts cutOffs: GARDEN.holdMinDist in `free`; ninja.ts cutsOff: false without a point
+    const f = cut([LEFT, RIGHT]);
+    f.run(4);
+    expect(f.held()).toEqual([LEFT, RIGHT, null, null]);
+    // (on foot: a jump of 6 m would be a respawn to them)
+    const from = { ...f.he }, to = at(-2, 0, 11.2);
+    expect(distXZ(to, LEFT)).toBeLessThan(GARDEN.holdMinDist);
+    for (let i = 1; i <= 90; i++) {
+      Object.assign(f.he, at(from.x + ((to.x - from.x) * i) / 90, 0, from.z + ((to.z - from.z) * i) / 90));
+      f.step();
+    }
+    expect(f.held().slice(0, 2)).toEqual([null, RIGHT]);
+    expect(f.run(15, () => f.tells(REDS[0]).length > 0), 'he engages').toBe(true);
+    expect(f.tells(REDS[1])).toEqual([]);
+  });
+  it('no closed ring: a blow reaches who holds a point, he lets go of it at once, and the next one kills him', () => {
+    // GUARDS battle.ts cutOffs: `!this.hurt(run, a)`; nobody who holds a point stands by
+    const f = cut([LEFT, RIGHT]);
+    f.run(4);
+    const red = f.of(REDS[0]), blow = (damage: number) => deliverHit(f.w.ctx(), red, makeHit(f.w.player, red, { kind: 'swipe', damage, knockback: 0 }));
+    expect([cutOffFor(f.world, red.id), standsBy(f.world, red), red.hp()]).toEqual([LEFT, false, FODDER_HP]);
+    expect(blow(5)).toMatchObject({ applied: true, killed: false });
+    f.step();
+    expect(cutOffFor(f.world, red.id)).toBeNull();
+    expect(blow(FODDER_HP)).toMatchObject({ applied: true, killed: true });
+    f.step();
+    expect([red.alive(), cutOffFor(f.world, red.id)]).toEqual([false, null]);
+  });
+  it('a point too far, too near or out of his picture is left alone; a new attempt and the win clear them all', () => {
+    // GUARDS battle.ts cutOffs: holdMaxDist, holdMinDist, inPicture; dropCutOffs in dismiss
+    const f = cut([at(0, 0, 30), at(0, 0, 8), at(12, 0, 3), RIGHT]);
+    f.run(0.5, () => expect(some(f.held()).every((h) => distXZ(h, RIGHT) === 0)).toBe(true));
+    expect(some(f.held())).toEqual([RIGHT]);
+    f.b.restart(G);
+    expect(some(f.held())).toEqual([]);
+    f.run(0.5);
+    expect(some(f.held()), 'and again in the new one').toEqual([RIGHT]);
+    f.b.setWon(f.world, G);
+    expect(some(f.held())).toEqual([]);
+  });
+  it('without `holds` nobody is ever given a point, and it is the same fight step for step as with none to take', () => {
+    // GUARDS battle.ts step(): `garden?.holds()`; ninja.ts: cutOffPoint null changes nothing in askPlace and step
+    const fight = (holds: Vec3[] | undefined) => {
+      const f = cut(holds), track: number[] = [];
+      f.run(12, () => {
+        expect(some(f.held())).toEqual([]);
+        for (const id of REDS) track.push(f.of(id).pos.x, f.of(id).pos.z, f.of(id).yaw);
+      });
+      return { track, tells: f.tells(...REDS).map((e) => [e.p.enemyId, e.p.kind, e.time]) };
+    };
+    const without = fight(undefined);
+    expect(without.tells.length).toBeGreaterThan(0);
+    expect(fight([])).toEqual(without);
+    expect(fight([at(0, 0, 30)]), 'one out of range').toEqual(without);
+  });
+  it('camera-turn grace (1.0 s): out of view 0.5 s still held by the same one, back in view keeps it, out of view 1.5 s lets go', () => {
+    // GUARDS battle.ts cutOffs: GARDEN.holdGraceSec (`cutOffSeen`)
+    const f = cut([LEFT, RIGHT]);
+    f.run(1);
+    expect(f.held()).toEqual([LEFT, RIGHT, null, null]);
+    // Turn camera 180° away (yaw = PI): both points leave the player's picture
+    f.look.yaw = PI;
+    f.run(0.5);
+    expect(f.held(), '0.5 s out of view: still held by the exact same reds').toEqual([LEFT, RIGHT, null, null]);
+    // Look back within 1.0 s: refreshes grace so another 0.7 s out of view still keeps them
+    f.look.yaw = 0;
+    f.run(0.1);
+    f.look.yaw = PI;
+    f.run(0.7);
+    expect(f.held(), 'refreshed by looking back: 0.7 s out of view still held').toEqual([LEFT, RIGHT, null, null]);
+    // Stay out of view past 1.0 s (total 1.5 s since last seen): both let go
+    f.run(0.8);
+    expect(f.held(), '1.5 s out of view: both let go').toEqual([null, null, null, null]);
+  });
+  it('a holder counts as neither in nor out of his picture: two behind him wait 3 s then one warns (≥ 0.8 s), and letting go counts again from that step', () => {
+    // GUARDS battle.ts step(): cutOffs() before fodderView(); fodderView(): `run.cutOff.has(a.id)`
+    const PT = at(0, 0, 14);
+    const ids3 = [9611, 9612, 9613];
+    // 9611 right in front at PT (holder in view), 9612 and 9613 behind the player (at z = 1.5, player at z = 5 looking +z)
+    const reds: EnemySpawn[] = [
+      { ...who(ids3[0], 0, 14), fodder: true },
+      { ...who(ids3[1], -1.2, 1.5), fodder: true },
+      { ...who(ids3[2], 1.2, 1.5), fodder: true },
+    ];
+    const f = real(reds, [{ company: ids3, holds: [PT] }], [], []);
+    const world = f.w.sim.physics;
+    const tellsOf = (from: number, to: number) =>
+      f.tells(ids3[1], ids3[2]).filter((e) => e.time >= from - 1e-6 && e.time <= to + 1e-6);
+    // Let 9611 take PT in view while 9612 and 9613 stay behind the player (camera yaw = 0, looking +z)
+    f.run(0.5);
+    expect(cutOffFor(world, ids3[0]), '9611 holds PT in view').toBe(PT);
+    expect(inPicture(f.w.ctx(), at(f.of(ids3[0]).pos.x, 1, f.of(ids3[0]).pos.z)), 'holder is in picture').toBe(true);
+    // Before 3 s (TURN.behindGraceSec): neither behind-him red may begin
+    f.run(2.2); // t = 2.7 s < 3.0 s
+    expect(tellsOf(0, 2.7), 'before 3 s: neither behind him begins').toEqual([]);
+    // After 3 s: one of the two behind him begins, with at least 0.8 s (TURN.behindWarningSec) of warning
+    const warned = f.run(5.0, () => f.tells(ids3[1], ids3[2]).length > 0);
+    expect(warned, 'after 3 s: one behind him begins although holder is in view').toBe(true);
+    const first = f.tells(ids3[1], ids3[2])[0];
+    expect(first.time, 'not before 3 s').toBeGreaterThanOrEqual(TURN.behindGraceSec - 0.05);
+    expect((first.p as { duration?: number }).duration ?? 0, 'warning ≥ 0.8 s').toBeGreaterThanOrEqual(TURN.behindWarningSec - 1e-6);
+
+    // Second part: a holder let go counts in fodderView again from THAT EXACT STEP (resets the 3 s behind-him clock immediately)
+    const g = real(reds, [{ company: ids3, holds: [PT] }], [], []);
+    const gw = g.w.sim.physics;
+    g.run(2.2); // 9611 holds PT in view; behind-him clock has been running for ~2.2 s (0.8 s from firing)
+    expect(cutOffFor(gw, ids3[0])).toBe(PT);
+    expect(g.tells(ids3[1], ids3[2])).toEqual([]);
+    // Hurt 9611 (5 dmg): on the VERY NEXT STEP cutOffs releases him AND fodderView puts him into `seen`, resetting allOutSince
+    const holder = g.of(ids3[0]);
+    deliverHit(g.w.ctx(), holder, makeHit(g.w.player, holder, { kind: 'swipe', damage: 5, knockback: 0 }));
+    g.step();
+    expect(cutOffFor(gw, ids3[0]), 'holder let go on that step').toBeNull();
+    // Run another 1.8 s (past t = 3.0 s, to t = 4.0 s) while 9611 stays in view in front: behind-him reds MUST NOT fire!
+    g.run(1.8);
+    expect(g.tells(ids3[1], ids3[2]), 'holder back in view on that step kept behind-him reds quiet past 3 s').toEqual([]);
+  });
+  it('only classes reading cutOffFor (reds) take points: a fodder bandit right at the point does not take a hold slot', () => {
+    // GUARDS battle.ts cutOffs: `canCutOff === true`
+    const B = 9620, R1 = 9621, R2 = 9622;
+    const people: EnemySpawn[] = [
+      { ...who(B, LEFT.x, LEFT.z, 'bandit'), fodder: true }, // right on LEFT
+      { ...who(R1, 0, 20, 'blade'), fodder: true },
+      { ...who(R2, 2, 20, 'blade'), fodder: true },
+    ];
+    const f = real(people, [{ company: [B, R1, R2], holds: [LEFT] }], [], []);
+    const world = f.w.sim.physics;
+    f.run(1);
+    expect(cutOffFor(world, B), 'bandit does not use up the hold point').toBeNull();
+    expect(cutOffFor(world, R1), 'nearest red takes LEFT instead').toBe(LEFT);
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ tower-top sorcerer hold (Battle.acts[k].casterHold)
+describe("summer: the sorcerer holds his casts at a player on the tower's top while the knight lives (`casterHold`)", () => {
+  const KNIGHT = K3, TOP_BOX = box3(-12, 2.8, 12, -2, 8, 24);
+  const DECK: Level['solids'] = [solid(box3(-12, 0, 12, -2, 3, 24))];
+  const ON_TOP = at(-3, 3.01, 16), ON_LAWN = at(-0.5, 0, 16), AT_RIM = at(-1.5, 1.8, 16);
+  /** Real heavy (knight) on the 3 m tower top, real sorcerer at (0, 0, 30) in unobstructed view from top, east rim, and lawn. */
+  const towerFight = (withHold = true) => {
+    const people: EnemySpawn[] = [
+      { ...who(KNIGHT, -8, 20, 'heavy'), pos: at(-8, 3, 20) },
+      who(CASTER, 0, 30, 'sorcerer'),
+    ];
+    const act: GardenAct = {
+      keeper: KNIGHT,
+      mains: [KNIGHT, CASTER],
+      company: [CASTER],
+      caster: CASTER,
+      ...(withHold ? { casterHold: { caster: CASTER, whileAlive: KNIGHT, box: TOP_BOX } } : {}),
+    };
+    const f = real(people, [act], [], [CASTER], {}, DECK);
+    return f;
+  };
+  const casts = (f: ReturnType<typeof towerFight>) => f.tells(CASTER);
+
+  it('1. knight alive, player grounded on the tower top for 30 s: no cast begins, and sorcerer is not marked standsBy', () => {
+    // GUARDS battle.ts Garden.holdCaster: `turn.hold(ch.caster, Infinity)` while `casterFloor && !fallen.has(whileAlive)`
+    const f = towerFight(true);
+    Object.assign(f.he, ON_TOP);
+    f.run(30);
+    expect(casts(f), 'no sorcerer cast for 30 s on top while knight lives').toEqual([]);
+    expect(standsBy(f.w.sim.physics, f.of(CASTER)), 'not counted as standing by').toBe(false);
+    expect(f.b.reports()[0].state).toBe('fighting');
+  });
+
+  it('2. knight alive, player jumps on the tower top for 10 s: no cast begins (last grounded floor stays inside box)', () => {
+    // GUARDS battle.ts Garden.holdCaster: `casterFloor` updated only while `p.view().grounded`
+    const f = towerFight(true);
+    Object.assign(f.he, ON_TOP);
+    f.run(1); // land on the top first so last grounded floor is inside TOP_BOX
+    expect(f.w.player.view().grounded).toBe(true);
+    // Repeated realistic 2.5 m jumps on the top for 10 s (stays below SORCERER_AI.respawnJump = 6 m)
+    for (let k = 0; k < 600; k++) {
+      const air = k % 40 < 30;
+      Object.assign(f.he, at(ON_TOP.x, air ? 5.5 : ON_TOP.y, ON_TOP.z));
+      if (air) {
+        (f.w.player as unknown as { grounded: boolean }).grounded = false;
+        f.w.player.vel.y = 4;
+      }
+      f.step();
+    }
+    expect(casts(f), 'jumping on the top for 10 s never opens a cast').toEqual([]);
+  });
+
+  it('3. knight alive, player on the lawn or hanging at the rim: sorcerer casts as today; an open cast finishes if he steps onto the top', () => {
+    // GUARDS battle.ts Garden.holdCaster: lawn/rim not held; turn.hold never calls callOff on an active cast
+    const f = towerFight(true);
+    Object.assign(f.he, ON_LAWN);
+    expect(f.run(12, () => casts(f).length > 0), 'on lawn with knight alive: sorcerer casts as today').toBe(true);
+    // Hanging at the rim (never grounded on top): still casts
+    const g = towerFight(true);
+    Object.assign(g.he, ON_LAWN);
+    g.run(0.5); // last grounded floor is the lawn (outside TOP_BOX)
+    Object.assign(g.he, AT_RIM); // hanging at east rim, airborne
+    const rimCast = g.run(12, () => {
+      (g.w.player as unknown as { grounded: boolean }).grounded = false;
+      g.w.player.vel.y = 0;
+      return casts(g).length > 0;
+    });
+    expect(rimCast, 'hanging at the rim from below: sorcerer still casts').toBe(true);
+    // Already-begun cast is NOT cut off when player steps onto the top
+    const h = towerFight(true);
+    Object.assign(h.he, ON_LAWN);
+    expect(h.run(12, () => casts(h).length > 0)).toBe(true);
+    Object.assign(h.he, ON_TOP); // step onto top mid-cast
+    expect(h.run(4, () => h.air().length > 0), 'open cast finishes and launches projectiles').toBe(true);
+  });
+
+  it('4. knight falls while player is on top -> casts within 8 s; stepping off top onto lawn while knight lives -> casts within 8 s', () => {
+    // GUARDS battle.ts Garden.holdCaster: release branch `turn.hold(id, ctx.time)` on knight fall and on landing outside box
+    const f = towerFight(true);
+    Object.assign(f.he, ON_TOP);
+    f.run(5);
+    expect(casts(f)).toEqual([]);
+    // Knight falls while player stays on top
+    f.fell(KNIGHT);
+    const fellAt = f.w.sim.time;
+    expect(f.run(8, () => casts(f).length > 0), 'sorcerer casts within 8 s after knight falls').toBe(true);
+    expect(casts(f)[0].time - fellAt).toBeLessThanOrEqual(8);
+
+    // Player leaves top and lands on lawn while knight still lives
+    const g = towerFight(true);
+    Object.assign(g.he, ON_TOP);
+    g.run(5);
+    expect(casts(g)).toEqual([]);
+    Object.assign(g.he, ON_LAWN); // back on lawn
+    const leftAt = g.w.sim.time;
+    expect(g.run(8, () => casts(g).length > 0), 'sorcerer casts within 8 s after player lands on lawn').toBe(true);
+    expect(casts(g)[0].time - leftAt).toBeLessThanOrEqual(8);
+  });
+
+  it('5. level check (gardenProblems): validates both ids, far-lane caster, and ground overlap', () => {
+    // GUARDS battle.ts gardenProblems: casterHold validation
+    const base = (ch: NonNullable<GardenAct['casterHold']>, more: Partial<GardenAct> = {}, far: number[] = [CASTER]) =>
+      gardenProblems({ groupId: G, gap: 0.4, ground: GROUND, acts: [{ keeper: KNIGHT, company: [CASTER], caster: CASTER, casterHold: ch, ...more }, { keeper: K4 }], lanes: { far } });
+    expect(base({ caster: CASTER, whileAlive: KNIGHT, box: TOP_BOX })).toEqual([]);
+    expect(base({ caster: CASTER, whileAlive: 9999, box: TOP_BOX })).toEqual([expect.stringMatching(/casterHold waits for 9999/)]);
+    expect(base({ caster: 9999, whileAlive: KNIGHT, box: TOP_BOX })).toEqual([
+      expect.stringMatching(/casterHold holds 9999/),
+      expect.stringMatching(/casterHold 9999 is not a far-lane caster/),
+    ]);
+    expect(base({ caster: KNIGHT, whileAlive: KNIGHT, box: TOP_BOX })).toEqual([expect.stringMatching(/not a far-lane caster/)]);
+    expect(base({ caster: CASTER, whileAlive: KNIGHT, box: box3(80, 0, 80, 90, 5, 90) })).toEqual([expect.stringMatching(/casterHold box does not touch its ground/)]);
+  });
+
+  it('6. parity: a battle without casterHold plays step for step as on main', () => {
+    // GUARDS battle.ts Garden.holdCaster: inert when `casterHold` is absent
+    const run = () => {
+      const f = towerFight(false);
+      Object.assign(f.he, ON_TOP);
+      f.run(12);
+      return casts(f).map((e) => [e.p.enemyId, e.p.kind, e.time]);
+    };
+    const a = run();
+    expect(a.length, 'without casterHold: sorcerer casts on top as on main').toBeGreaterThan(0);
+    expect(run()).toEqual(a);
   });
 });

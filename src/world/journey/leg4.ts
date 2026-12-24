@@ -40,7 +40,7 @@ import type { PostStretchJob } from '../ascent/journey';
 import { AUTUMN_PATH_MAPLES_ON, autumnPathMaplesAfterStretch } from './autumnPathMaples';
 import { bossExitsAfterStretch } from './bossExits';
 import { forestHuntAfterStretch } from './forestHunt';
-import { mournersAfterStretch } from './mourners';
+import { MOURNERS, mournersAfterStretch } from './mourners';
 import { addPostStretch } from './postStretch';
 import { newValleyAfterStretch } from '../newValley';
 import { yardGroveAfterStretch } from './yardGrove';
@@ -550,7 +550,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
         { name: "the gorge's entry deck", box: box3(GJ.faces.west.x0, 0, GJ.entry.z0, GJ.faces.east.x1, 200, GJ.entry.z1), d: 30 },
       ],
     };
-    P.out.checks.species = { kind: 'bamboo', exceptions: [sk.tag] };
+    P.out.checks.species = { kind: 'bamboo', exceptions: [sk.tag, ...(MOURNERS.on ? [MOURNERS.tree.tag] : [])] };
   }
 
   // ------------------------------------------------------------------------------------------ the gorge stair and THE GORGE

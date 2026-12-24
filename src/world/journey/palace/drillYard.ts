@@ -153,6 +153,7 @@ export function buildDrillYard(level: Level, lowLanding = true): Solid[] {
     heads.push([sx - 1.25, sx + 1.25]);
   }
   // (no perch: from the stones' tops, 3.7 m over the yard, nothing below could reach him)
+  // Outer rampart merlons stay shut: guard south yard wall & Gate 1 (91.7 m) — Movement Audit flew 1.67 m alone / 0.95 m beside a launched red (< 3.6 m bar).
   for (const [x0, x1] of [w1.west, w1.east]) for (const s of b.merlons(true, x0, x1, w1.z1 - 0.4, w1.z1, deck, heads)) s.slideTop = true;
   // W2, THE YARD's NORTH RAMPART (70.5) from G-D's east face: its rubble ramp at x −28 and its stair at x 52
   const w2 = D.w2;
