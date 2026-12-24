@@ -31,6 +31,8 @@ import { GRAVEYARD } from './journey/mournersOn';
 import { AUTUMN_PATCHES_ON } from './journey/autumnPatches';
 import { AUTUMN_PATH_MAPLES_ON } from './journey/autumnPathMaples';
 import { BOSS_EXITS_ON } from './journey/bossExits';
+import { CAMPFIRE_GROUND_ON } from './campfireGround';
+import { CAMPFIRE_ON } from './journey/campfire';
 import { CAMPFIRES_OPEN } from './journey/campfiresOn';
 import { DEN_WAY_ON, EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { FAR_BANK_ON } from './journey/farBank';
@@ -87,6 +89,8 @@ const LATER: Record<string, { on: boolean }> = {
   BANDIT_MOAT_ON,
   BOSS_EXITS_ON,
   CLEAR_CROWNS_ON,
+  CAMPFIRE_GROUND_ON,
+  CAMPFIRE_ON,
   CAMPFIRES_OPEN,
   DEN_ON,
   DEN_WAY_ON,
