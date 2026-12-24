@@ -1,4 +1,4 @@
-// WHAT IS PLACED IN THE TEMPLE's GARDEN (seed 1, both switches on for this file's one build): its grille waits for the three keepers by name, its eight stand
+// WHAT IS PLACED IN THE TEMPLE's GARDEN (seed 1, garden, ground and the hall before the lane on for this file's one build: the garden needs the hall there): its grille waits for the three keepers by name, its eight stand
 // at their posts, nobody is posted in what the garden shuts off, three shrines stand in his way, the entrance's on the terrace, each keeps the palace's rules and
 // heals him once, and the main way runs through it on the floor. Heights are written as the palace is built; `UP` (`palaceLift`) carries them to the finished level.
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -25,13 +25,11 @@ const along = (way: readonly P2[]): P2[] => way.slice(1).flatMap(([x1, z1], i) =
   const [x0, z0] = way[i], n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.1));
   return Array.from({ length: n + 1 }, (_, k): P2 => [x0 + ((x1 - x0) * k) / n, z0 + ((z1 - z0) * k) / n]);
 });
-// (twice: with the audience hall where it is, and with the hall before the lane, `HALL_FIRST_ON`: the two go live together)
-for (const hall of [false, true]) describe(`what is placed in the temple's garden (seed 1), ${hall ? 'the hall before the lane' : 'the hall where it was'}`, () => {
+describe("what is placed in the temple's garden (seed 1), the hall before the lane", () => {
   let L: Level, ph: PhysicsWorld, g: FortGraph, UP: number;
   beforeAll(() => {
     const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
-    TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = true;
-    HALL_FIRST_ON.on = hall;
+    TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = HALL_FIRST_ON.on = true;
     try { L = buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = shipped; }
     ph = new PhysicsWorld(L);
     g = fortGraph(L);
@@ -47,10 +45,10 @@ for (const hall of [false, true]) describe(`what is placed in the temple's garde
     expect(fills(B)).toBe(true);
     // THE CONTROL: half a metre too narrow, on either side, or half a metre short at the top
     expect([{ ...B, max: { ...B.max, x: B.max.x - 0.5 } }, { ...B, min: { ...B.min, x: B.min.x + 0.5 } }, { ...B, max: { ...B.max, y: B.max.y - 0.5 } }].map(fills)).toEqual([false, false, false]);
-    // (its court is the garden's bounds, in the east with the berserker's yard, and runs exactly to the bar: whoever stands at the shut grille is in it, whoever is
-    // behind is not)
+    // (its court is the battle's ground, in the east with the avenue and the berserker's yard, and runs exactly to the bar: whoever stands at the shut grille is in it,
+    // whoever is behind is not)
     const C = q.court;
-    expect([C.min.x, C.max.x, C.min.z]).toEqual([P.bounds.x0, P.berserkerGate.yard.x1, P.bounds.z0]);
+    expect([C.min.x, C.max.x, C.min.z]).toEqual([P.ground.x0, P.berserkerGate.yard.x1, P.ground.z0]);
     expect(C.max.z).toBeCloseTo(B.min.z, 6);
     // (no wall-walk's deck cuts its height)
     expect([C.min.y, C.max.y].map((y) => +(y - UP).toFixed(3))).toEqual([COURT_SPACE.y0, COURT_SPACE.y1]);
@@ -65,9 +63,8 @@ for (const hall of [false, true]) describe(`what is placed in the temple's garde
   });
   it('the gates on his way are the sanmon, G-D, gate 3, the grille and his doors; those of what the garden shuts off are gone', () => {
     const ids = (L.barredGates ?? []).filter((b) => inPalace(b.bar[0].min.z)).map((b) => b.id).sort((a, b) => a - b);
-    for (const id of [1, 2, 3, 4, 8]) expect(ids, `gate ${id}`).toContain(id);
-    // (gate 5 is the hall's way out: on his way with the hall first, shut off with it otherwise)
-    expect(ids.includes(5), 'gate 5').toBe(hall);
+    // (gate 5 is the hall's way out)
+    for (const id of [1, 2, 3, 4, 5, 8]) expect(ids, `gate ${id}`).toContain(id);
     for (const id of [6, 14, 15]) expect(ids, `gate ${id}`).not.toContain(id);
   });
   it('its eight stand at their posts, and nobody is posted where he cannot come', () => {
@@ -79,9 +76,13 @@ for (const hall of [false, true]) describe(`what is placed in the temple's garde
     }
     expect(E.filter((s) => s.groupId === 530).map((s) => s.id).sort(), 'nobody else in their group').toEqual(COURT_POSTS.map((p) => p.id).sort());
     const inHall = new Set(GARRISON.filter((p) => p.space === 'HALL' || p.space === 'W5').map((p) => p.group));
-    const shut = E.filter((s) => s.groupId !== undefined && [505, 506, 507, 508, 509, 510, 511, 512, 516, 517, 519, 521, 522].includes(s.groupId) && !(hall && inHall.has(s.groupId)));
+    const shut = E.filter((s) => s.groupId !== undefined && [505, 506, 507, 508, 509, 510, 511, 512, 516, 517, 519, 521, 522].includes(s.groupId) && !inHall.has(s.groupId));
     expect(shut.map((s) => s.id)).toEqual([]);
-    expect(E.filter((s) => inHall.has(s.groupId)).length > 0, "the hall's own people").toBe(hall);
+    // (by name: the heavy and the two squads whose rooms the garden takes)
+    const taken = [3023, 3024, 3025, 3026, 3027, 3028, 3029];
+    expect(E.filter((s) => taken.includes(s.id)).map((s) => s.id), 'gone with their rooms').toEqual([]);
+    expect(taken.filter((id) => !GARRISON.some((p) => p.id === id)), 'THE CONTROL: the palace without the garden posts every one of them').toEqual([]);
+    expect(E.filter((s) => inHall.has(s.groupId)).length, "the hall's own people").toBeGreaterThan(0);
     expect(new Set(E.map((s) => s.id)).size, 'every id once').toBe(E.length);
     // (the forecourt's two reds stand back, 16 m from the shrine)
     for (const id of [3033, 3034]) expect(Math.hypot(E.find((s) => s.id === id)!.pos.x - COURT_HEAD_SHRINE.x, E.find((s) => s.id === id)!.pos.z - COURT_HEAD_SHRINE.z)).toBeGreaterThan(16);
@@ -124,7 +125,14 @@ for (const hall of [false, true]) describe(`what is placed in the temple's garde
       }
     });
     // (the level's own rule, `SHRINE_OPEN`: 3 m to every solid; only named shrines have less)
-    it('open ground round it, and a way on foot from its zone', () => expect(shrineResumeProblems({ ...L, checkpoints: [shrine(23)] })).toEqual([]), T);
+    it('open ground round it, and a way on foot from its zones; the first begins at the steps’ foot', () => {
+      const c = shrine(23), G = ARROW_WALK.g3, Q = P.terrace;
+      expect(shrineResumeProblems({ ...L, checkpoints: [c] })).toEqual([]);
+      expect(Math.min(...c.activateZones!.map((b) => b.min.z)), 'none begins in the passage').toBe(Q.up.z0);
+      // THE CONTROL: a zone from gate 3's passage to the steps' head has its middle at the steps' foot, and from there the same rule finds no way up
+      const low = box3(G.passage[0], P.floor + UP - 0.5, P.bounds.z0 + 0.2, G.passage[1], Q.top + UP + 2.4, Q.floor.z0);
+      expect(shrineResumeProblems({ ...L, checkpoints: [{ ...c, activateZones: [low] }] }).join(), 'the passage').toContain('not walkable from its activation zone');
+    }, T);
     it('he wakes facing the way on, to 60 degrees', () => {
       const c = shrine(23), yaw = resumeYaw(L, c), [x, z] = ENTRANCE_SHRINE.toward, l = Math.hypot(x - c.pos.x, z - c.pos.z);
       expect((Math.sin(yaw) * (x - c.pos.x) + Math.cos(yaw) * (z - c.pos.z)) / l).toBeGreaterThanOrEqual(0.5);
@@ -182,11 +190,11 @@ for (const hall of [false, true]) describe(`what is placed in the temple's garde
   });
 
   it('the plan of ways: from the lane into the garden and through the grille into his court, and no space that is shut', () => {
-    expect(g.ways.main).toEqual(hall ? ['K0', 'KD', 'HALL', 'K3', 'K5', 'K8'] : ['K0', 'KD', 'K3', 'K5', 'K8']);
+    expect(g.ways.main).toEqual(['K0', 'KD', 'HALL', 'K3', 'K5', 'K8']);
     const ids = new Set(g.spaces.map((s) => s.id));
     for (const l of g.links) expect([ids.has(l.a), ids.has(l.b)], `${l.a} – ${l.b}`).toEqual([true, true]);
     const court = g.spaces.find((s) => s.id === 'K5')!;
-    expect([court.box.min.x, court.box.max.x, court.box.min.z, court.box.max.z], 'with the berserker’s yard').toEqual([P.bounds.x0, P.berserkerGate.yard.x1, P.bounds.z0, P.bounds.z1]);
+    expect([court.box.min.x, court.box.max.x, court.box.min.z, court.box.max.z], 'with the berserker’s yard').toEqual([P.ground.x0, P.berserkerGate.yard.x1, P.ground.z0, P.ground.z1]);
     expect(g.links.filter((l) => (l.a === 'K5' && l.b === 'K8') || (l.a === 'K8' && l.b === 'K5')).length).toBe(1);
   });
   it('the main way is the plan’s path, and lies on the floor he walks on, all through the garden', () => {

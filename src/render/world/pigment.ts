@@ -11,6 +11,7 @@ import { snowBand, snowGLSL } from './snow';
 import { gardenGLSL } from './gardenSeasons';
 import { iceWash } from './ice';
 import { hallWash } from './courtFloor';
+import { keepersWash } from './keepersWash';
 import { inkUniforms, inkWash } from '../ink/material';
 import { withNib } from '../ink/nib';
 import type { Backdrop, Fall, River, Solid } from '../../core/contract';
@@ -299,6 +300,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       #ifdef GARDEN_SEASONS
         ${gardenGLSL}
       #endif
+      ${keepersWash}
       #ifdef FROST
         ${snowGLSL}
         #ifdef WELDED
@@ -400,6 +402,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               return mix(base,granite,smoothstep(-.009,.0,edge));
             }
           #endif
+        #endif
+        #if defined(WALKING_PATHS) || defined(KEEPERS)
           // Staggered flags with chipped joints, a pale lip and diluted ink
           // in the recess. Fade the mortar before it becomes subpixel.
           vec3 flagstones(vec2 xz,vec2 tooth,float grain) {
@@ -587,7 +591,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
                        +season.g*mix(vec3(.55,.234,.048),vec3(.214,.092,.038),moss)
                        +season.b*mix(vec3(.39,.525,.165),vec3(.169,.298,.117),moss);
               turf*=.68+.52*dry.r+.43*grain+.27*pool-.36*marks;
-              turf+=flecks*(season.r*vec3(.084,.079,.011)+season.g*vec3(.34,.094,.008)+season.b*vec3(.57,.25,.35));
+              // Break up the drifts with patches of open moss; leave the
+              // larger, individually folded leaves to the moving tree batch.
+              float dabs=texture2D(gardenStrokes,p.xz*.185+.024*fine.r).r;
+              vec3 fallen=season.r*vec3(.53,.42,.079)+season.g*vec3(1.,.35,.014)+season.b*vec3(.95,.54,.59);
+              turf+=fallen*(dabs*(1.18-.75*clump)+.23*flecks);
               col+=.94*(1.-slope)*(1.-road)*(turf-(1.-season.a)*col);
             }
           #endif
@@ -690,6 +698,21 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           float streak=texture2D(field,p.xy*vec2(.64,.069)+p.zy*vec2(.6,.012)).g;
           paperInk*=1.-.89*smoothstep(.06,.25,.5-streak+.34*pool)*slope;
           float across=p.x+p.z;
+          #ifdef KEEPERS
+          if(finish< -7.5) {
+            paperInk=stonePaving(p,N,grain,pool);
+          } else if(finish< -6.5) {
+            // Grow moss on the shoulders of the single, faceted cover shell.
+            vec2 stain=texture2D(field,.32*p.xz+vec2(.19,-.23)*p.y).rg;
+            float height=clamp((p.y-pagodaFoot.y)*.52,0.,1.);
+            float moss=smoothstep(.52,.79,.49*N.y+.48*height+.84*(stain.g-.5)+.72*grain+.44*pool);
+            vec3 rock=mix(vec3(.108,.117,.139),vec3(.144,.181,.044),moss);
+            paperInk=rock*(.39+.47*stain.r+.53*level+.47*pool+.63*grain);
+          } else if(finish< -5.5) {
+            paperInk=blockFace(p-pagodaFoot,N,grain,pool);
+            nib=.64;
+          } else
+          #endif
           if(finish<-.5) {
             // Tilted mineral bands across the bank, not vertical streaks
             // around each cylinder. Lift the dry nib at the pale crown.
@@ -1218,6 +1241,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             snow*=season.a;
             paperInk*=vec3(1.)+season.r*vec3(.13,.036,-.074)+season.g*vec3(.092,.016,-.044)+season.b*vec3(.036,.018,.034);
           #endif
+          #ifdef KEEPERS
+            if(indoors(p-pagodaFoot)) snow=0.;
+          #endif
           #ifdef SHOGUN_HALL
             if (sheltered(p)) snow=0.;
           #endif
@@ -1257,7 +1283,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               rockFace*=1.-mask;
             #endif
           #else
-            float rockFace=(finish<-.5 || (finish>10.5 && finish<14.5))?slope:0.;
+            float rockFace=((finish<-.5 && finish> -5.5) || (finish>10.5 && finish<14.5))?slope:0.;
             if(finish>15.125 && tint.b>.25 && tint.b<.75)
               rockFace=slope*smoothstep(.12,.37,abs(tint.g-.58));
           #endif
@@ -1337,6 +1363,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           #endif
           float sunlit=clamp(.84*level+.22*N.y+.36*fleck+.61*sunlitRim,0.,1.);
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);
+          #if defined(KEEPERS) && defined(TERRAIN) && defined(RAKED_GRAVEL)
+            rake(paperInk,depth,p.xz,grain,pool,ground.r);
+          #endif
           paperInk=mix(paperInk,powder,depth);
           #if defined(CANE_FLOOR) && defined(WALKING_PATHS) && defined(TERRAIN)
             // Scallop the bank in world space. Wide, soft blue shadows on
@@ -1375,7 +1404,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             }
           #endif
           #if defined(DRIFT_LEDGE) && !defined(TERRAIN)
-            if (finish < -3.5) {
+            if (finish < -3.5 && finish> -5.5) {
               // Split the white crest too, or a flat disc reads as masonry
               // from the road below. Blue is height within the outcrop.
               float fault=.19*(p.x-p.z)-.39*tint.b+.25*abs(tint.b-.66)+.054*pool+.034*grain;
@@ -1431,6 +1460,39 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           }
         #endif
         gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);
+        #ifdef KEEPERS
+          vec3 room=p-pagodaFoot;
+          #ifdef TERRAIN
+            vec2 gardenUV=(p.xz-gardenRect.xy)/gardenRect.zw;
+            if(all(lessThan(abs(gardenUV-.5),vec2(.5))) && abs(room.y)<.6) {
+              vec3 plate=texture2D(gardenPaving,gardenUV).rgb;
+              if(plate.b>.04) {
+                float stepEdge=plate.b+.28*grain+.13*pool;
+                vec3 stone=vec3(.31,.296,.251)*(.96+.36*pool+.49*grain);
+                stone*=.46+.54*smoothstep(.45,.71,stepEdge);
+                gl_FragColor.rgb=mix(gl_FragColor.rgb,stone*shadow*ground.r,smoothstep(.32,.51,stepEdge));
+              }
+              float edge=plate.r+.24*grain+.12*pool;
+              float laid=smoothstep(.39,.61,edge);
+              vec3 flags=flagstones(p.xz,fine.rg,grain)*vec3(.79,.72,.67);
+              flags*=mix(.64,1.,smoothstep(.58,.76,edge))*(.9+.18*grain+.32*pool);
+              gl_FragColor.rgb=mix(gl_FragColor.rgb,flags*shadow*ground.r,.92*laid);
+              gl_FragColor.rgb+=vec3(.88,.34,.066)*plate.g;
+            }
+            if(indoors(room)) gl_FragColor.rgb=cedarFloor(room,grain);
+          #elif defined(FROST) && defined(WELDED)
+            if(plank>.5 && N.y>.9) {
+              if(indoors(room)) gl_FragColor.rgb=cedarFloor(room,grain);
+              else if(abs(room.y-4.765)<.01 && abs(room.x)<9.41 && abs(room.z)<8.01) {
+                float board=room.z*2.;
+                float width=max(.001,fwidth(board));
+                float seam=1.-smoothstep(.0,.024+width,.5-abs(fract(board)-.5));
+                gl_FragColor.rgb*=1.-.39*seam*.024/(.024+width);
+              }
+            }
+          #endif
+          gl_FragColor.rgb=curtainLight(gl_FragColor.rgb,room,grain);
+        #endif
         ${sightAlpha}
         #ifdef YARD_LAMPS
           // Static pools on the actual snow and wall, not billboards over

@@ -1,6 +1,8 @@
 import * as T from 'three';
 import { afterEach, expect, it, vi } from 'vitest';
-import { Heightfield } from '../../core/terrain';
+import { Heightfield, terrainFromFn } from '../../core/terrain';
+import { makeTestLevel } from '../../core/testLevel';
+import { box3 } from '../../core/math';
 import { parsePrebuilt, prebuiltJson } from '../../game/prebuiltLevel';
 import { buildJourney } from '../../world/ascent/journey';
 import { NORTH_LIFT, NORTH_LIFT_OF } from '../../world/northLift';
@@ -9,6 +11,33 @@ import { audienceHall } from './audienceHall';
 import { ground } from './ground';
 
 afterEach(() => { vi.restoreAllMocks(); });
+
+it('removes the burnt wing and its bare-ground mask only behind the garden wall', async () => {
+  const level = makeTestLevel();
+  level.terrain = terrainFromFn(-45, 830, 1, 21, 45, () => 68);
+  level.drawn = [{ kind: 'roof', tag: 'palace-hall-roof', id: 1, box: box3(-41,80.4,833,-29,81,851) }];
+  level.solids = [{ id: 1, tag: 'walk-stair', material: 'stone', box: box3(-35,68,864,-34,69,865) }];
+  vi.spyOn(T.TextureLoader.prototype, 'load').mockImplementation((_url, onLoad) => {
+    const atlas = new T.Texture<HTMLImageElement>();
+    onLoad?.(atlas);
+    return atlas;
+  });
+  for (const garden of [false, true]) {
+    if (garden) level.solids.push({ id: 2, tag: 'garden-edge', material: 'stone', box: box3(-27,68,855,-26,70,862) });
+    const snow = ground(level.terrain, new T.MeshBasicMaterial(), level.solids);
+    const { mesh, bare, ready } = audienceHall(level, new Heightfield(level.terrain), snow.geometry)!;
+    await ready;
+    mesh.geometry.computeBoundingBox();
+    const extent = mesh.geometry.boundingBox!;
+    expect(extent.min.z).toBeCloseTo(832.971, 2);
+    expect(extent.max.z).toBeGreaterThan(851);
+    expect(extent.max.z <= 852).toBe(garden);
+    expect(bare.every(b => b.max.z <= 852)).toBe(garden);
+    expect(bare.some(b => b.max.z === 851)).toBe(true);
+    snow.geometry.dispose(); snow.material.dispose();
+    mesh.geometry.dispose(); mesh.material.dispose();
+  }
+});
 
 it.each([false, true])('dresses the hall in one draw without changing the level (north lift: %s)', async (lift) => {
   const previous = NORTH_LIFT.on;

@@ -1,4 +1,4 @@
-// THE PAGODA IN THE MIDDLE OF THE TEMPLE's GARDEN (`courtPagoda.ts`), seed 1, garden and ground switched on for this file's one build only. Main's shape with a
+// THE PAGODA IN THE MIDDLE OF THE TEMPLE's GARDEN (`courtPagoda.ts`), seed 1, garden, ground and the hall before the lane switched on for this file's one build only. Main's shape with a
 // way up inside: eight pieces are main's as they were; door, stair, stairwell and balcony are open enough for him, his camera and whoever follows him; the
 // railing is closed all round; nothing up there holds him; nothing stands near it, and he walks all the way round it; the archers see the path to the gate.
 // EVERY PLACE is counted from the pagoda's middle or read from `GARDEN_PLAN`; heights are the ones it was built at, plus `palaceLift`. Written for the JOINED
@@ -18,6 +18,7 @@ import { COURT_POSTS } from './courtKeepers';
 import { PAGODA, pagodaAt } from './courtPagoda';
 import { GARDEN_PLAN } from './gardenPlan';
 import { palaceLift } from './graph';
+import { HALL_FIRST_ON } from './hallIsFirst';
 import { TEMPLE_COURT_OF, TEMPLE_COURT_ON, type TempleCourtBuilt } from './templeCourt';
 
 const T = 3_600_000, EPS = 1e-6;
@@ -53,13 +54,13 @@ const onBalcony = (p: Vec3) => p.y > TOP - 0.1 && p.x > B.x0 && p.x < B.x1 && p.
 describe("the pagoda in the temple's garden (seed 1)", () => {
   let L: Level, off: Level, C: TempleCourtBuilt, ph: PhysicsWorld, near: Solid[], mine: Solid[];
   beforeAll(() => {
-    const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on];
+    const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
     try {
-      TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = true;
+      TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = HALL_FIRST_ON.on = true;
       L = buildJourney(1);
-      TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = false;
+      TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = HALL_FIRST_ON.on = false;
       off = buildJourney(1);
-    } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on] = shipped; }
+    } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = shipped; }
     C = TEMPLE_COURT_OF.get(L)!;
     lift = palaceLift(L);
     [LOW, UNDER, TOP] = [LOW + lift, UNDER + lift, TOP + lift];
@@ -198,22 +199,32 @@ describe("the pagoda in the temple's garden (seed 1)", () => {
       if (who && (far || hit)) blind.push(`${who} to (${f2(to[0])}, ${f2(to[1])}): ${far ? 'too far' : hit!.solid ? show(hit!.solid) : 'the ground'}`);
       return !far && !hit;
     };
-    const shares = (places: readonly P2[], tell: boolean) => {
-      const n = places.map((p) => ARCHERS.filter((a, i) => sees(tell ? `archer ${i + 1}` : '', a, p, 0)).length), hers = places.filter((p) => sees(tell ? 'she' : '', SHE, p, 1)).length;
-      const of = (k: number) => (100 * k) / places.length;
-      return { one: of(n.filter((k) => k >= 1).length), two: of(n.filter((k) => k >= 2).length), three: of(n.filter((k) => k >= 3).length), she: of(hers) };
+    /** `one` … `four`: of the four together, she among them; `archer`: at least one of the three; `dark`: the longest row of places one after the other that none of the
+     *  four sees */
+    const shares = (places: readonly P2[], tell: boolean, archers: readonly P2[] = ARCHERS, she: P2 = SHE) => {
+      const bows = places.map((p) => archers.filter((a, i) => sees(tell ? `archer ${i + 1}` : '', a, p, 0)).length), hers = places.map((p) => sees(tell ? 'she' : '', she, p, 1));
+      const all = bows.map((k, i) => k + (hers[i] ? 1 : 0)), of = (hit: readonly unknown[]) => (100 * hit.length) / places.length, least = (k: number) => of(all.filter((v) => v >= k));
+      let dark = 0, run = 0;
+      for (const v of all) { run = v ? 0 : run + 1; dark = Math.max(dark, run); }
+      return { one: least(1), two: least(2), three: least(3), four: least(4), archer: of(bows.filter((k) => k >= 1)), she: of(hers.filter(Boolean)), dark };
     };
     const O = GARDEN_PLAN.open, open: P2[] = [];
     // (where a cover rock or anything else stands he cannot be)
     for (let x = O.x0 + 0.5; x < O.x1; x++) for (let z = O.z0 + 0.5; z < O.z1; z++) if (ph.isFree(box3(x - 0.35, LOW + 0.35, z - 0.35, x + 0.35, LOW + 1.7, z + 0.35))) open.push([x, z]);
     const path = shares(WAY, true), ground = shares(open, false);
-    const say = (s: typeof path) => `one archer ${f2(s.one)}, two ${f2(s.two)}, three ${f2(s.three)}, the sorceress ${f2(s.she)} %`;
+    const say = (s: typeof path) => `one of the four ${f2(s.one)}, two ${f2(s.two)}, three ${f2(s.three)}, all ${f2(s.four)}, an archer ${f2(s.archer)}, the sorceress ${f2(s.she)} %; at most ${s.dark} places on end seen by none`;
     console.log(`SEEN of the path (${WAY.length} places): ${say(path)}\nSEEN of the open ground (${open.length} places): ${say(ground)}\n  not, on the path: ${blind.join('\n  ')}`);
     expect(open.length).toBeGreaterThan(500);
-    expect.soft(path.one, 'one archer').toBeGreaterThanOrEqual(95);
-    expect.soft(path.two, 'two archers').toBeGreaterThanOrEqual(80);
-    expect.soft(path.three, 'all three').toBeGreaterThanOrEqual(65);
-    expect.soft(path.she, 'the sorceress').toBeGreaterThanOrEqual(95);
+    // (THE LEAD: at least three of the four on most of the path, and nowhere all of them blind for long. Calculated for these posts: one of the four 100 %, two 94.3,
+    // three 70.7, an archer 95.1, the sorceress 99.2, no place unseen. Each bar lies just under its number; the places are half a metre apart)
+    expect.soft(path.three, 'three of the four').toBeGreaterThanOrEqual(70);
+    expect.soft(path.two, 'two of the four').toBeGreaterThanOrEqual(94);
+    expect.soft(path.archer, 'an archer').toBeGreaterThanOrEqual(95);
+    expect.soft(path.she, 'the sorceress').toBeGreaterThanOrEqual(98);
+    expect.soft(path.dark, 'places on end, a metre at most').toBeLessThanOrEqual(2);
+    // THE CONTROL: the same four on the balcony's other side
+    const mirrored = ([x, z]: P2): P2 => [2 * A.x - x, z], behind = shares(WAY, false, ARCHERS.map(mirrored), mirrored(SHE));
+    expect([behind.three < 70, behind.dark > 2], `from the west side: ${say(behind)}`).toEqual([true, true]);
   });
 
   it('from every half metre of the path before the door, from z 852 on, he sees at least 90 % of the lower door’s opening', () => {
@@ -234,7 +245,7 @@ describe("the pagoda in the temple's garden (seed 1)", () => {
   /** THE TWO WHO FOLLOW HIM, posted here and not by the garrison's lists: an archer on the balcony, a red on the ground before the pagoda */
   const FOES: Record<number, () => EnemySpawn> = {
     3082: () => ({ id: 3082, leg: 4, kind: 'ninja', class: 'blade', groupId: 531, pos: { x: A.x + 16.5, y: LOW, z: A.z + 12 }, yaw: -Math.PI / 2 }),
-    3085: () => ({ id: 3085, leg: 4, kind: 'ninja', class: 'archer', groupId: 530, pos: { x: ARCHERS[1][0], y: TOP, z: ARCHERS[1][1] }, yaw: Math.PI / 2 }),
+    3085: () => ({ id: 3085, leg: 4, kind: 'ninja', class: 'archer', groupId: 530, pos: { x: ARCHERS[0][0], y: TOP, z: ARCHERS[0][1] }, yaw: Math.PI / 2 }),
   };
   const world = (from: P3, yaw: number, foes: number[] = []) => {
     const M: Level = { ...L, spawns: { ...L.spawns, player: { x: from[0], y: ph.groundHeight(from[0], from[2], from[1] + 0.3).y, z: from[2] }, playerYaw: yaw, enemies: [] } };
@@ -431,9 +442,12 @@ describe("the pagoda in the temple's garden (seed 1)", () => {
   });
 
   // ------------------------------------------------------------------------------------------------ whoever follows him in
-  describe('an enemy who has followed him finds his way out within 20 s of his leaving', () => {
+  describe('an enemy who has followed him finds his way out within 20 s of his being back on the terrace', () => {
     // [where the player stands, where the enemy is put if he does not come by himself, the player's way out to the path]
-    const FROM_ROOM: P2[] = [rel(4.5, 0.2), rel(4.4, 2.6), rel(7.1, 2.6), before(9)], AWAY = before(17);
+    const FROM_ROOM: P2[] = [rel(4.5, 0.2), rel(4.4, 2.6), rel(7.1, 2.6), before(9)];
+    /** back up the path to the middle of the terrace, off the battle's ground: while he waits below in their sight they stay and shoot at him from where they are */
+    const { floor: DECK } = GARDEN_PLAN.terrace;
+    const HOME: P2[] = [...GARDEN_PLAN.path.filter(([x, z]) => x > before(9)[0] && z >= DECK.z1).map(([x, z]): P2 => [x, z]).reverse(), [GARDEN_PLAN.wayIn[0], (DECK.z0 + DECK.z1) / 2]];
     const DOWNSTAIRS: P2[] = [rel(3.9, -2.3), rel(-4, 0), rel(-4, 2.67), rel(7.1, 2.67), before(9)];
     const TRIES: Record<string, [P2, P2, P2[]][]> = {
       'the lower room': [[rel(4.5, -3), rel(2.5, -2.5), FROM_ROOM], [rel(-0.5, -1.5), rel(-2.5, -2.5), FROM_ROOM], [rel(-5, 0.8), rel(-3.5, -1), FROM_ROOM]],
@@ -452,17 +466,17 @@ describe("the pagoda in the temple's garden (seed 1)", () => {
         for (let k = 0; k < 20 * 60 && !came; k++) { if (k % 60 === 0) stir(); w.sim.step(emptyInput(), FIXED_DT); came = here(); }
         // (an archer does not run after him: she is put where she would have to find her way out from)
         if (!came) { Object.assign(foe.pos, { x: by[0], y: y + 0.01, z: by[1] }); Object.assign(foe.vel, { x: 0, y: 0, z: 0 }); stir(); for (let k = 0; k < 30; k++) w.sim.step(emptyInput(), FIXED_DT); }
-        const held = walks(w, way, 'sprint');
+        const held = walks(w, [...way, ...HOME], 'sprint');
         if (held) { bad.push(`try ${n}: the player himself, ${held}`); return; }
         // (out: off the balcony or down from it; from the lower room: through its door)
         const inside = () => (up ? foe.pos.y > TOP - 0.5 && foe.pos.x > B.x0 && foe.pos.x < B.x1 && foe.pos.z > B.z0 && foe.pos.z < B.z1 : foe.pos.x > G.x0 && foe.pos.x < G.x1 && foe.pos.z > G.z0 && foe.pos.z < G.z1), home = () => id === 3085 && Math.hypot(foe.pos.x - post.x, foe.pos.y - post.y, foe.pos.z - post.z) < 1;
         const t0 = w.sim.time, track: string[] = [];
         let out = !inside() || home();
-        // (the player goes on up the path and stands there, 17 m before the door and in sight of it)
+        expect(w.p.pos.y, 'he is on the terrace').toBeGreaterThan(GARDEN_PLAN.terrace.top + lift - 0.1);
+        // (there he stands and waits)
         for (let k = 0; k < 20 * 60 && !out; k++) {
           if (k % 120 === 0) track.push(at3(foe.pos));
-          const p = w.p.pos;
-          w.sim.step(Math.hypot(p.x - AWAY[0], p.z - AWAY[1]) >= 0.4 ? toward(p, AWAY[0], AWAY[1], 'sprint') : emptyInput(), FIXED_DT);
+          w.sim.step(emptyInput(), FIXED_DT);
           out = !inside() || home();
         }
         console.log(`FOLLOWED ${who}, ${place}, try ${n}: ${came ? 'came by himself' : `put at (${by.join(', ')})`}, ${out ? `out after ${f2(w.sim.time - t0)} s at ${at3(foe.pos)}` : `STILL IN at ${at3(foe.pos)}, ${foe.awareness()}`}${track.length ? `; every 2 s: ${track.join(' ')}` : ''}`);

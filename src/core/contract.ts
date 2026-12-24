@@ -2515,6 +2515,8 @@ export interface WorldRenderer {
    *  covered walkways), which may reach past the collision solids. The game passes them to `VfxSystem.setWeatherCover`
    *  once after `init`, so sky particles (snow) never fall under a drawn roof. Static for the level's life. */
   weatherCover?(): readonly Box3[];
+  /** World-owned static linear RGBA (summer, autumn, spring, winter). UV = (xz - bounds.xy) * bounds.zw. */
+  gardenSeasons?(): { texture: THREE.DataTexture; bounds: THREE.Vector4 } | undefined;
   /** Snow lying on the drawn surface at a ground contact, not falling snow at that altitude. */
   snowOnSurface?(x: number, y: number, z: number): boolean;
   dispose(): void;
@@ -2578,6 +2580,8 @@ export interface VfxSystem {
   /** Optional: the world renderer's drawn overhead cover (`WorldRenderer.weatherCover`). Sky particles must not fall
    *  under these boxes, in addition to whatever the physics solids cover. The game calls it once after `setPhysics`. */
   setWeatherCover?(cover: readonly Box3[], snowOnSurface?: (x: number, y: number, z: number) => boolean): void;
+  /** Borrow the world’s seasonal weather mask for this level. */
+  setGardenSeasons?(field?: { texture: THREE.DataTexture; bounds: THREE.Vector4 }): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */

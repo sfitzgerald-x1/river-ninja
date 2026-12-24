@@ -22,7 +22,7 @@ import { across, bowOf, drawsBow, type FarSign, farness, flashes, paintSign, sig
 import { crookOf, cssOf, type Flame, flameOf, handFlame, isSorcerer, isTumbling, palmOf, type ChargeLight, chargeSize, paintCharge, staffLight, TUMBLE } from './sorcerer';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
-import { Pollen, Snow } from './snow';
+import { Pollen, Snow, gardenContact, type GardenField } from './snow';
 import { GateDust, GatePuff } from './barredGate';
 import { GateHeal, HealPuff } from './gateHeal';
 import { Wards } from './ward';
@@ -164,11 +164,13 @@ const ghostPose = [
   [-0.6, 0.57, 0.06, 0.16, 1.76, 0.19], [-0.52, 0.87, -0.09, -0.14, 1.53, 0.06],
 ];
 /** Kicked-up earth, and the shade of kicked-up snow. */
+const maple = [new T.Color('#9f4522'), new T.Color('#d57a23')], blossom = [new T.Color('#ef9fa5'), new T.Color('#ffe1da')];
 const earth = new T.Color('#6d5133'), snowShade = new T.Color('#9db0c4');
 class Fleck {
   pos = new T.Vector3(); vel = new T.Vector3();
   life = 0; age = 0; size = 0; stretch = 0; gravity = 0; rotation = 0; tilt = 0;
   color = ink; tile = Stamp.Bead; depthGuard = false; glow = false;
+  litter = false; // Rise and Bead share an atlas index; only leaves and petals turn as flat stamps.
   /** The actor whose effect spawned it, when it must go when that actor's fight ends; else -1. */
   owner = -1;
 }
@@ -395,6 +397,12 @@ export class InkVfx implements VfxSystem {
     this.weatherCover = cover; this.snow?.roof?.setCover(cover);
     this.snowOnSurface = snowOnSurface;
   }
+  private garden?: GardenField;
+  setGardenSeasons(field?: GardenField) {
+    this.garden = field;
+    this.snow?.setGarden(field);
+    this.pollen?.setGarden(field);
+  }
   private snowOnSurface?: (x: number, y: number, z: number) => boolean;
   private weatherCover: readonly Box3[] = [];
   /** The visible surface under a ward, from the ground sampler (sampled once per ward column when the level is set). */
@@ -449,6 +457,7 @@ export class InkVfx implements VfxSystem {
     this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.snow.roof?.setCover(this.weatherCover);
     this.enemySwipes?.dispose(); this.enemySwipes = new EnemySwipes(scene, camera, this.strokes.length);
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
+    this.setGardenSeasons(this.garden);
     this.wards?.dispose(); this.wards = new Wards(scene); this.wells.init(scene);
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
     if (this.level) this.wards.setLevel(this.level.forts ?? [], this.level.spawns?.enemies ?? [], (this.level.solids ?? []).map(o => o.box), this.wardGround);
@@ -472,7 +481,7 @@ export class InkVfx implements VfxSystem {
     this.lowFire?.dispose(); this.lowFire = undefined;
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
-    this.snow = this.pollen = undefined; this.scene = undefined;
+    this.snow = this.pollen = undefined; this.scene = undefined; this.garden = undefined;
   }
   /** Edge marks for enemy wind-ups whose source is off screen (see offscreen.ts). */
   readonly offscreen = (() => {
@@ -556,7 +565,7 @@ export class InkVfx implements VfxSystem {
   private particle(pos: Vec3, tile: Stamp, color: T.Color, size: number, life: number) {
     const f = this.flecks[this.head]; this.head = (this.head + 1) % this.flecks.length;
     f.pos.copy(pos); f.vel.setScalar(0); f.age = 0; f.life = life; f.tile = tile; f.color = color; f.size = size;
-    f.rotation = this.rand.next() * tau; f.stretch = 1; f.gravity = 0; f.depthGuard = false; f.glow = false; f.owner = this.tagOwner;
+    f.rotation = this.rand.next() * tau; f.stretch = 1; f.gravity = 0; f.depthGuard = false; f.glow = false; f.litter = false; f.owner = this.tagOwner;
     return f;
   }
   /** `open`: the spray stays on the open side of the surface `dir` is the normal of (it never flies into, or
@@ -887,6 +896,23 @@ export class InkVfx implements VfxSystem {
     }
   }
 
+  // Only the runner stirs the garden. Water, raised platforms and bare ice take no litter.
+  private stir(pos: Vec3, count: number) {
+    if (!this.garden) return;
+    const { x, y, z } = pos, season = gardenContact(this.garden, x, z);
+    if (!season || this.waterSurface(x, z) >= y - .02) return;
+    const snow = season === 3;
+    if (snow ? !this.snowOnSurface?.(x, y, z) : this.physics?.groundHeight(x, z, y + .2).solid) return;
+    const colors = season === 1 ? maple : blossom, r = this.rand;
+    for (let i = 0; i < count; i++) {
+      const f = this.particle(pos, snow ? Stamp.Mist : Stamp.Rise, snow ? (i % 2 ? snowShade : paper) : colors[i % 2],
+        snow ? .44 : season === 1 ? .18 : .125, snow ? .32 : .54);
+      f.pos.y += .06;
+      f.vel.set(r.range(-1.4, 1.4), r.range(1.2, 2), r.range(-1.4, 1.4));
+      f.gravity = 6; f.depthGuard = true; f.litter = !snow;
+    }
+  }
+
   // A low fan receding from the heel. The character rig owns the tiny toe-local accents.
   private kick(pos: Vec3, dir: Vec3, power: number, air = false) {
     const r = this.rand;
@@ -984,6 +1010,7 @@ export class InkVfx implements VfxSystem {
     const pace = this.player?.id === e.id ? rush(this.lastSpeed) : 0;
     const power = clamp(e.impact / 10 + pace * 0.32, 0.31, 2);
     this.dust(e.pos, power, false, false);
+    if (this.player?.id === e.id) this.stir(e.pos, 5);
     const s = this.stroke('wave', e.pos, 0.4);
     this.ground(s, 0.056); s.arc = this.rand.next() * tau;
     s.radius = 1.28 * power; s.power = unit((power - 0.6) * 1.4);
@@ -1595,7 +1622,10 @@ export class InkVfx implements VfxSystem {
         const flash = this.sparks(e.pos, up);
         if (arrow) flash.power = 1;
       }),
-      bus.on('jump', e => this.dust(e.pos, e.kind === 'double' ? 1.13 : 0.71)),
+      bus.on('jump', e => {
+        this.dust(e.pos, e.kind === 'double' ? 1.13 : 0.71);
+        if (e.kind === 'ground' && this.player?.id === e.id) this.stir(e.pos, 3);
+      }),
       bus.on('land', e => this.land(e)),
       bus.on('splash', e => {
         if (this.stepActor !== -1 && this.skimStep.x === e.pos.x && this.skimStep.z === e.pos.z
@@ -1610,6 +1640,7 @@ export class InkVfx implements VfxSystem {
           this.stepActor = e.id; this.skimStep.copy(e.pos); return;
         }
         if (this.player?.id === e.id) {
+          if (e.run) this.stir(e.pos, 2);
           if (this.wasRunning && this.lastSpeed > 8.5) {
             this.kick(e.pos, this.travel, 0.52 + 0.22 * rush(this.lastSpeed)); return;
           }
@@ -1632,6 +1663,7 @@ export class InkVfx implements VfxSystem {
       bus.on('dodge', e => {
         this.cancel('window', e.id);
         this.kick(e.pos, e.dir, 1.32, e.air);
+        if (!e.air && this.player?.id === e.id) this.stir(e.pos, 4);
         const s = this.stroke('dodge', e.pos, 0.22, e.id); s.dir.copy(e.dir); s.power = e.air ? 1 : 0;
       }),
       bus.on('perfectDodge', e => {
@@ -2931,7 +2963,14 @@ export class InkVfx implements VfxSystem {
     // Under a roof (the live physics' solids, else the level's) it never falls.
     const snow = this.stockSnowIntensity;
     this.snow?.update(snow, time, this.camera, this.scene?.fog, snow > 0 ? this.physics ?? this.levelPhysics() : undefined);
-    this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
+    let pollen = this.pollenIntensity;
+    if (this.garden && this.pollenOverride === undefined) {
+      const b = this.garden.bounds, { x, z } = this.camera.position;
+      // Summer is above the snow line. Keep the stock valley count everywhere else.
+      const edge = Math.min(x - b.x, z - b.y, b.x + 1 / b.z - x, b.y + 1 / b.w - z);
+      pollen = Math.max(pollen, .16 * T.MathUtils.smoothstep(edge, 0, 6));
+    }
+    this.pollen?.update(pollen, time, this.camera, this.scene?.fog);
     const he = this.player; if (he) { this.heart.x = he.pos.x; this.heart.y = he.pos.y + 0.72 * he.height; this.heart.z = he.pos.z; } this.wells.update(time, he ? this.heart : undefined);
     this.wards?.update(time, this.player?.pos ?? null, views);
     if (this.gateDust.active) this.gateDust.step(time, this.rand, this.gatePuff);
@@ -3125,6 +3164,11 @@ export class InkVfx implements VfxSystem {
       if (depth <= 0.65) continue;
       const visibility = f.depthGuard ? T.MathUtils.smoothstep(depth, 0.65, 3.5) : 1;
       const limit = f.depthGuard ? 0.12 * depth / (this.portalZoom * f.stretch) : Infinity;
+      if (f.litter) {
+        const a = f.rotation + f.age * 8;
+        this.billboard(f.pos, f.tile, f.size * (.3 + .65 * Math.abs(Math.cos(a))), f.size, a, f.color, fade * visibility);
+        continue;
+      }
       if (f.tile === Stamp.Mist) {
         const size = Math.min(f.size * (1.72 - fade), limit * 2);
         this.billboard(f.pos, f.tile, size * f.stretch, size, f.rotation, f.color, 0.49 * fade * visibility);

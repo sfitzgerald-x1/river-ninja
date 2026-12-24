@@ -1,6 +1,6 @@
-// THE TEMPLE GARDEN's BUILDING BLOCKS (`gardenParts.ts`), seed 1. Most rows build them alone, on level ground with the plan's two lakes, and measure the solids
-// against the plan: they need nothing else of the court. The rows on foot run there and once more in the finished level, both switches on: those are WRITTEN FOR
-// THE JOINED GARDEN, and stay red until World Terrain's ice and spring lake are in.
+// THE TEMPLE GARDEN's BUILDING BLOCKS (`gardenParts.ts`), seed 1, with the trees and the small pieces of `gardenLayouts.ts` among them. Most rows build them alone, on
+// level ground with the plan's two lakes, and measure the solids against the plan: they need nothing else of the court. The rows on foot run there and once more in the
+// finished level, garden, ground and the hall before the lane all on: those are WRITTEN FOR THE JOINED GARDEN, and stay red until World Terrain's ice and spring lake are in.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FIXED_DT, type InputState, type Level, type Solid } from '../../../core/contract';
 import { emptyInput } from '../../../core/input';
@@ -18,9 +18,11 @@ import { trunkBaseRadius } from '../../trunks';
 import { LEG4 } from '../leg4';
 import { ARROW_WALK } from './arrowWalk';
 import { PAGODA } from './courtPagoda';
-import { GARDEN_DECOR_OF, GARDEN_PARTS, gardenBamboo, gardenParts, gardenPaths, gardenTrees, type Season } from './gardenParts';
-import { GARDEN_PLAN as P, type P2, type Rect } from './gardenPlan';
+import { bigTrees, bigTrunkRadius, gardenLayouts } from './gardenLayouts';
+import { GARDEN_DECOR_OF, GARDEN_PARTS, gardenBamboo, gardenParts, gardenPaths, type Season } from './gardenParts';
+import { GARDEN_PLAN as P, type GardenTreeAt, type P2, type Rect } from './gardenPlan';
 import { palaceLift } from './graph';
+import { HALL_FIRST_ON } from './hallIsFirst';
 import { PalaceBuilder } from './kit';
 import { MAINS, TEMPLE_COURT_ON, type Site } from './templeCourt';
 
@@ -57,12 +59,15 @@ const GATES: Record<string, Rect> = {
   "the berserker's gate": { x0: P.berserkerGate.x, z0: P.berserkerGate.z - P.berserkerGate.half, x1: P.berserkerGate.x, z1: P.berserkerGate.z + P.berserkerGate.half },
 };
 const DESCENTS = P.descents.map(({ name, at: [x, z], into }): Rect & { name: string } =>
-  into === '-x' ? { name, x0: x - P.descentDeep, z0: z - P.descentClear, x1: x, z1: z + P.descentClear } : { name, x0: x - P.descentClear, z0: z - P.descentDeep, x1: x + P.descentClear, z1: z });
+  ({ name, x0: x - P.descentClear, z0: into === '+z' ? z : z - P.descentDeep, x1: x + P.descentClear, z1: into === '+z' ? z + P.descentDeep : z }));
 
 /** THE STAGE: level ground at the plan's floor, the great lake's ice as ground with a bank sloping down to it, the spring lake as water, and what main hands over
  *  (the snow cherry with its column, one lantern). `BANK`: how far out from the lake's middle its bank begins, 1 its edge */
 const BANK = 0.7;
+/** the ground's cells are this wide, and it reaches this far round the garden */
+const CELL = 2, ROUND = 14;
 function stage(): Level {
+  const { x0, z0, x1, z1 } = P.bounds, [gx, gz] = [x0, z0].map((v) => CELL * Math.floor((v - ROUND) / CELL)), [nx, nz] = [Math.ceil((x1 + ROUND - gx) / CELL), Math.ceil((z1 + ROUND - gz) / CELL)];
   const { lake: O, shallow: Q } = P, M = MAINS, r = trunkBaseRadius(M.cherry.kind, M.cherry.scale, M.cherry.seed)!, c = M.cherry.pos;
   const ground = (x: number, z: number) => {
     const e = inLake(O, x, z);
@@ -71,8 +76,8 @@ function stage(): Level {
   };
   return {
     name: 'the garden alone',
-    bounds: box3(-44, 40, 820, 74, 120, 910),
-    terrain: terrainFromFn(-44, 820, 2, 60, 46, ground),
+    bounds: box3(gx, 40, gz, gx + CELL * nx, 120, gz + CELL * nz),
+    terrain: terrainFromFn(gx, gz, CELL, nx + 1, nz + 1, ground),
     solids: [{ id: 1, box: box3(c.x - r, c.y - 0.6, c.z - r, c.x + r, c.y + 1.8, c.z + r), material: 'wood', tag: 'trunk', shape: 'cylinder', leg: 4 }],
     zones: [],
     rivers: [{ points: [{ x: Q.x - Q.rx, y: Q.z }, { x: Q.x + Q.rx, y: Q.z }], widths: [2 * Q.rz, 2 * Q.rz], surfaceY: [Q.surface, Q.surface], flow: 0 }],
@@ -86,6 +91,7 @@ function stage(): Level {
 function built(): Level {
   const level = stage(), S: Site = { level, b: new PalaceBuilder(level), changed: [], removed: [], stairs: [], coped: new Set() };
   gardenParts(S);
+  gardenLayouts(S);
   return level;
 }
 
@@ -100,7 +106,7 @@ describe("the temple garden's building blocks, alone on level ground", () => {
     const near = (s: Solid, [x, z]: P2) => Math.hypot(middle(s)[0] - x, middle(s)[1] - z) < 0.6;
     for (const [tag, list, each] of [['garden-rock', P.rocks, 2], ['garden-stone', P.stones, 1], ['garden-lantern', P.lanterns, 1], ...SEASONS.map((q) => [treeTag(q), P.trees[q], 1] as const)] as const) {
       expect(tagged(tag).length, tag).toBe(each * list.length);
-      for (const at of list) expect(tagged(tag).filter((s) => near(s, at)).length, `${tag} at (${at.join(', ')})`).toBe(each);
+      for (const [x, z] of list) expect(tagged(tag).filter((s) => near(s, [x, z])).length, `${tag} at (${x}, ${z})`).toBe(each);
     }
     expect(L.decor.filter((d) => d.kind === MAINS.lantern.kind).length).toBe(P.lanterns.length);
     for (const at of P.lanterns) {
@@ -117,13 +123,13 @@ describe("the temple garden's building blocks, alone on level ground", () => {
   });
 
   it("the trees: the plan's places in its order, each a round column as thick as the trunk is drawn, `trunk` m high, its top shedding", () => {
-    const trees = gardenTrees(), bad: string[] = [];
-    expect(trees.map((t) => [t.season, t.x, t.z])).toEqual(SEASONS.flatMap((q) => P.trees[q].map(([x, z]) => [q, x, z])));
+    const trees = bigTrees(), bad: string[] = [];
+    expect(trees.map((t) => [t.season, t.x, t.z, t.kind])).toEqual(SEASONS.flatMap((q) => P.trees[q].map(([x, z, kind]) => [q, x, z, kind])));
     for (const t of trees) {
       const s = tagged(treeTag(t.season)).find((q) => Math.hypot(middle(q)[0] - t.x, middle(q)[1] - t.z) < 0.001), what = `${t.season} (${t.x}, ${t.z})`;
       if (!s) { bad.push(`${what}: no column`); continue; }
       if (s.shape !== 'cylinder' || !s.slideTop || s.material !== 'wood') bad.push(`${what}: ${s.shape}, ${s.material}, ${s.slideTop ? 'sheds' : 'he stands on it'}`);
-      if (Math.abs((s.box.max.x - s.box.min.x) / 2 - trunkBaseRadius('blossom', t.scale, t.seed)!) > 0.002) bad.push(`${what}: not the size drawn, ${show(s)}`);
+      if (Math.abs((s.box.max.x - s.box.min.x) / 2 - bigTrunkRadius(t)) > 0.002) bad.push(`${what}: not the size drawn, ${show(s)}`);
       if (Math.abs(s.box.max.y - ph.terrainHeight(t.x, t.z) - P.trunk) > 0.002 || s.box.min.y > ph.terrainHeight(t.x, t.z) - 0.5) bad.push(`${what}: its height, ${show(s)}`);
     }
     expect(bad).toEqual([]);
@@ -160,14 +166,44 @@ describe("the temple garden's building blocks, alone on level ground", () => {
     expect(bad).toEqual([]);
   });
 
-  it('the stones at the water are low enough to step over, on every side', () => {
-    const bad: string[] = [];
-    for (const s of tagged('garden-stone')) {
+  it('the stones at the water are 0.2 m high, low enough to step over on every side', () => {
+    const high = 0.2;
+    const problems = (stones: readonly Solid[]) => stones.flatMap((s) => {
       // (on a bank its upper side may lie in the ground, not the whole of it)
       const rises = [s.box.min.x, s.box.max.x].flatMap((x) => [s.box.min.z, s.box.max.z].map((z) => s.box.max.y - ph.terrainHeight(x, z))), most = Math.max(...rises);
-      if (most > Math.min(KNEE, ENVELOPE.autoStep) + EPS || most < 0.2) bad.push(`${show(s)}: ${f2(most)} m`);
-    }
-    expect(bad).toEqual([]);
+      return most > Math.min(KNEE, ENVELOPE.autoStep) + EPS || Math.abs(most - high) > 0.002 ? [`${show(s)}: ${f2(most)} m`] : [];
+    });
+    expect(problems(tagged('garden-stone'))).toEqual([]);
+    // THE CONTROL: 0.15 m higher he steps over them still, and each is told
+    expect(problems(tagged('garden-stone').map((s) => ({ ...s, box: { ...s.box, max: { ...s.box.max, y: s.box.max.y + 0.15 } } }))).length).toBe(P.stones.length);
+  });
+
+  it('no lantern stands on the open ground, and none within 3 m of the balcony', () => {
+    const problems = (places: readonly P2[]) => places.flatMap(([x, z]) => {
+      const r = DECOR_SIZE.stoneLantern.w / 2, open = apart(point([x, z]), P.open) - r, balcony = apart(point([x, z]), BALCONY) - r;
+      return [...(open <= 0 ? [`(${x}, ${z}) on the open ground`] : []), ...(balcony < 3 - EPS ? [`(${x}, ${z}): ${f2(balcony)} m from the balcony`] : [])];
+    });
+    expect(problems(P.lanterns)).toEqual([]);
+    // THE CONTROL: one just inside the open ground's edge, and one 3 m from the balcony by its middle, so nearer by its side
+    expect(problems([[P.open.x0 + 0.1, P.open.z0 + 0.1], [BALCONY.x1 + 3, P.pagoda[1]]]).length).toBe(2);
+  });
+
+  // (places half a metre apart. Between two of them it is a little more on the ground's east line, at the avenue's mouth: 36.7 m at (64, 869.2))
+  it('from everywhere on the battle’s ground a descent is within 36.5 m', () => {
+    const farthest = (descents: readonly { at: P2 }[]): { d: number; at: string } => {
+      const G = P.ground;
+      let d = 0, at = '';
+      for (let x = G.x0; x <= G.x1; x += 0.5) for (let z = G.z0; z <= G.z1; z += 0.5) {
+        const near = Math.min(...descents.map((q) => Math.hypot(q.at[0] - x, q.at[1] - z)));
+        if (near > d) (d = near), (at = `(${x}, ${z})`);
+      }
+      return { d, at };
+    };
+    const got = farthest(P.descents);
+    console.log(`DESCENTS: the farthest place, ${got.at}, has one within ${f2(got.d)} m`);
+    expect(got.d, got.at).toBeLessThanOrEqual(36.5 + EPS);
+    // THE CONTROL: without the one in the south-east (G) the east side is too far from every other
+    expect(farthest(P.descents.filter((q) => q.name !== 'G')).d).toBeGreaterThan(36.5 + 1);
   });
 
   it('on the open ground nothing but the cover rocks is taller than his knee', () => {
@@ -208,7 +244,7 @@ describe("the temple garden's building blocks, alone on level ground", () => {
   // (that none stands in a descent's clear ground, on the open ground, on the main path or near the balcony: the rows for every solid say so)
   it('no tree stands on the terrace or its steps, nor in either lake', () => {
     const { up, floor, down } = P.terrace, trees = L.solids.filter(isTree), bad: string[] = [];
-    expect(trees.length).toBe(gardenTrees().length);
+    expect(trees.length).toBe(bigTrees().length);
     for (const s of trees) {
       for (const [name, r] of Object.entries({ 'the way up': up, 'the terrace': floor, 'its steps': down })) if (fromSolid(s, r) <= 0) bad.push(`on ${name}: ${show(s)}`);
       const [x, z] = middle(s), r = (s.box.max.x - s.box.min.x) / 2;
@@ -300,8 +336,8 @@ describe("the temple garden's building blocks, alone on level ground", () => {
 
   it('moving works: another place in the list moves exactly that piece', () => {
     // (one rock and one maple, 1.3 m and 0.9 m aside)
-    const rocks = P.rocks as unknown as P2[], maples = P.trees.autumn as unknown as P2[], R = 4, C = 3, was = [rocks[R], maples[C]] as const;
-    const moved: [P2, P2] = [[was[0][0] + 1.3, was[0][1]], [was[1][0], was[1][1] + 0.9]];
+    const rocks = P.rocks as unknown as P2[], maples = P.trees.autumn as unknown as GardenTreeAt[], R = 4, C = 3, was = [rocks[R], maples[C]] as const;
+    const moved: [P2, GardenTreeAt] = [[was[0][0] + 1.3, was[0][1]], [was[1][0], was[1][1] + 0.9, was[1][2]]];
     let M: Level;
     try {
       [rocks[R], maples[C]] = moved;
@@ -339,6 +375,10 @@ describe("the temple garden's building blocks, alone on level ground", () => {
     const lines = gardenPaths(), B = P.bridge, bad: string[] = [];
     expect(lines.map((l) => l.main)).toEqual([true, ...P.sidePaths.map(() => false)]);
     expect(lines[0].width).toBe(P.pathWide);
+    // (each by its place in the plan's list, not by how many there are: were the main path counted with them, the next one would have the stones)
+    const stepping = (all: typeof lines) => P.sidePaths.flatMap((line, i) => (all.find((l) => !l.main && [0, 1].every((c) => l.points[0][c] === line[0][c] && l.points[l.points.length - 1][c] === line[line.length - 1][c]))?.stepping ? [i] : []));
+    expect([lines[0].stepping, stepping(lines)], 'the ones of stepping stones').toEqual([false, [...P.steppingPaths]]);
+    expect(stepping(lines.map((l, i) => ({ ...l, stepping: lines[i - 1]?.stepping ?? false }))), 'THE CONTROL: one line off').not.toEqual([...P.steppingPaths]);
     lines.forEach((l, i) => {
       for (const q of i ? P.sidePaths[i - 1] : P.path) if (!l.points.some((o) => Math.hypot(o[0] - q[0], o[1] - q[1]) < 0.002)) bad.push(`line ${i} misses (${q.join(', ')})`);
       for (let k = 1; k < l.points.length; k++) {
@@ -388,9 +428,11 @@ function dropped(level: Level, from: Vec3, d: number, late = false): { on: boole
   }
   return { on, down, back, at: p.pos };
 }
-/** what stops him where he would stand at (x, z), beyond a step's height and with 0.1 m over his head */
+/** what stops him where he would stand at (x, z), beyond a step's height and with 0.1 m over his head. HE STANDS ON THE HIGHEST GROUND UNDER HIS FEET, the middle or
+ *  a corner, as the motor has it: on a bank that is higher than under his middle, and beneath the arch it takes his head up to the planks */
 const inHisWay = (ph: PhysicsWorld, x: number, z: number): Solid | undefined => {
-  const g = ph.terrainHeight(x, z), r = BODY.player.radius + 0.05;
+  const c = 0.9 * BODY.player.radius, r = BODY.player.radius + 0.05;
+  const g = Math.max(ph.terrainHeight(x, z), ...[-c, c].flatMap((dx) => [-c, c].map((dz) => ph.terrainHeight(x + dx, z + dz))));
   return ph.querySolids(box3(x - r, g + ENVELOPE.autoStep + 0.05, z - r, x + r, g + BODY.player.height + 0.1, z + r))[0];
 };
 
@@ -399,14 +441,21 @@ for (const where of ['alone', 'in the finished level'] as const) describe(`on hi
   beforeAll(() => {
     if (where === 'alone') L = built();
     else {
-      const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on];
-      TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = true;
-      try { L = buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on] = shipped; }
+      const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
+      TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = HALL_FIRST_ON.on = true;
+      try { L = buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = shipped; }
     }
     ph = new PhysicsWorld(L);
     up = palaceLift(L);
   }, T);
   const stands = () => expect(L.solids.some((s) => s.tag === 'garden-bridge'), 'the bridge is built').toBe(true);
+  if (where !== 'alone') it('nothing of the old ward grows in it any more: no snowy grass, no reeds, no cane, but outside its walls they stand as before', () => {
+    const old = L.decor.filter((d) => d.kind === 'grass' || d.kind === 'reeds' || d.kind === 'bamboo'), B = P.bounds, H = P.hallCorner;
+    // (the south-west corner is the audience hall's)
+    const inside = old.filter((d) => d.pos.x > B.x0 && d.pos.x < B.x1 && d.pos.z > B.z0 && d.pos.z < B.z1 && !(d.pos.x < H.x && d.pos.z < H.z));
+    expect(inside.map((d) => `#${d.id} ${d.kind} ${d.tag ?? ''} (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)})`)).toEqual([]);
+    expect(old.length).toBeGreaterThan(1000);
+  });
   /** on dry ground past a lake's edge */
   const ashore = (o: Parameters<typeof inLake>[0], x: number, z: number, y: number) => inLake(o, x, z) > 1 && y > P.floor + up - 0.1;
   /** the first thing in his way on a straight line out of a lake */
@@ -454,6 +503,9 @@ for (const where of ['alone', 'in the finished level'] as const) describe(`on hi
     }
     const z0 = free[0], z1 = free[free.length - 1];
     expect(z1 - z0, 'how wide the way under it is').toBeGreaterThanOrEqual(6);
+    console.log(`UNDER THE BRIDGE, ${where}: free from z ${f2(z0)} to ${f2(z1)}`);
+    // (THE CONTROL: where the bank carries his head against the planks, there is no room. The ends of the arch are such places wherever the bank runs)
+    expect([z0 - 0.5, z1 + 0.5].map((z) => Array.from({ length: 41 }, (_, k) => inHisWay(ph, B.x0 + ((B.x1 - B.x0) * k) / 40, z)?.tag).some((tag) => tag === 'garden-bridge')), 'just beside the way').toEqual([true, true]);
     expect(free.length, 'one way, not two').toBe(Math.round((z1 - z0) / 0.25) + 1);
     for (const east of [true, false]) for (let n = 0; n < 10; n++) {
       const z = z0 + ((z1 - z0) * n) / 9, [x0, x1] = east ? [B.x0 - before, B.x1 + before] : [B.x1 + before, B.x0 - before];
@@ -515,22 +567,29 @@ for (const where of ['alone', 'in the finished level'] as const) describe(`on hi
     expect(bad).toEqual([]);
   }, T);
 
-  it('the spring lake: he wades across its middle and gets out on every side, without a jump and without swimming', () => {
+  it('the spring lake: he wades through it and gets out on every side, without a jump and without swimming', () => {
     stands();
     const Q = P.shallow, bad: string[] = [];
     let tried = 0;
     for (let n = 0; n < 24; n++) {
-      // (from the water on the other side, straight through the middle)
-      const a = (n * Math.PI) / 12, ex = Q.rx * Math.sin(a), ez = Q.rz * Math.cos(a), l = Math.hypot(ex, ez), x = Q.x - 0.7 * ex, z = Q.z - 0.7 * ez;
-      if (!wet({ x, y: ph.terrainHeight(x, z), z })) { bad.push(`no water at (${f2(x)}, ${f2(z)})`); continue; }
-      const s = blocked(Q, x, z, ex / l, ez / l);
-      // (a lantern stands on the waterline: he goes round it)
-      if (s) { if (s.tag !== 'garden-lantern') bad.push(`toward (${f2(Q.x + ex)}, ${f2(Q.z + ez)}): ${show(s)} in his way`); continue; }
+      // (straight through the middle, from as far on the other side as nothing stands in his way: the little bridge lies across the middle, too low to go under, and
+      // there he starts from the water beside it)
+      const a = (n * Math.PI) / 12, ex = Q.rx * Math.sin(a), ez = Q.rz * Math.cos(a), l = Math.hypot(ex, ez);
+      const from = Array.from({ length: 33 }, (_, k): P2 => [Q.x + (k * 0.05 - 0.7) * ex, Q.z + (k * 0.05 - 0.7) * ez]).filter(([x, z]) => wet({ x, y: ph.terrainHeight(x, z), z }));
+      if (!from.length) { bad.push(`no water toward (${f2(Q.x + ex)}, ${f2(Q.z + ez)})`); continue; }
+      const start = from.find(([x, z]) => !blocked(Q, x, z, ex / l, ez / l));
+      if (!start) {
+        // (along the little bridge he comes to its end: he steps onto it there. A lantern on the waterline he goes round)
+        const s = blocked(Q, ...from[from.length - 1], ex / l, ez / l)!;
+        if (s.tag !== 'garden-lantern' && s.tag !== 'garden-little-bridge') bad.push(`toward (${f2(Q.x + ex)}, ${f2(Q.z + ez)}): ${show(s)} in his way`);
+        continue;
+      }
       tried++;
-      const why = runsOut(Q, x, z, ex / l, ez / l);
+      const why = runsOut(Q, ...start, ex / l, ez / l);
       if (why) bad.push(why);
     }
-    expect(tried).toBeGreaterThanOrEqual(22);
+    // (at most the two directions of the little bridge's ends, each with its neighbour, have no way of their own)
+    expect(tried).toBeGreaterThanOrEqual(20);
     expect(bad).toEqual([]);
   }, T);
 

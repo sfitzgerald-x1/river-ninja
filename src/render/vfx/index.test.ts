@@ -12,6 +12,7 @@ import { DISENGAGE_HOLD, InkVfx } from './index';
 import { BurstMask } from './cover';
 import { PALETTE as P } from '../../core/palette';
 import { Stamp } from './ink';
+import { gardenContact } from './snow';
 
 const pos = v3(3, 2, 1);
 const up = v3(0, 1, 0);
@@ -39,6 +40,52 @@ afterEach(() => vi.unstubAllGlobals());
 const runner = (anim: CharacterView['anim'], speed: number, grounded = true) => ({
   kind: 'player', id: 1, pos: v3(0, 0, -6.5), anim, vel: v3(0, 0, -speed), height: 1.7, hp: 5, grounded,
 } as CharacterView);
+
+describe('garden weather', () => {
+  it('samples texel centres, blends both axes and leaves the rest of the valley alone', () => {
+    const data = new Uint8Array(16);
+    data[0] = data[5] = data[10] = data[15] = 255;
+    const field = { texture: new T.DataTexture(data, 2, 2), bounds: new T.Vector4(20, 40, .5, .5) };
+    expect(gardenContact(field, 21.4, 40.6)).toBe(1);
+    expect(gardenContact(field, 20.6, 41.4)).toBe(2);
+    expect(gardenContact(field, 21.4, 41.4)).toBe(3);
+    expect(gardenContact(field, 21, 41)).toBeUndefined();
+    expect(gardenContact(field, 19, 41)).toBeUndefined();
+  });
+  it('borrows the field for both draws, restores the stock shaders and never disposes the map', () => {
+    const { scene, vfx } = harness(), texture = new T.DataTexture(new Uint8Array(16), 2, 2);
+    const dispose = vi.spyOn(texture, 'dispose');
+    const fields = ['Ink snow', 'Ink pollen'].map(name => (scene.getObjectByName(name) as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material);
+    const before = fields.map(m => ({ ...m.defines }));
+    vfx.setGardenSeasons({ texture, bounds: new T.Vector4(-20, -20, .025, .025) });
+    vfx.setSnowIntensity(1); vfx.update(.01, [], .01);
+    expect(scene.getObjectByName('Ink pollen')?.visible).toBe(true);
+    for (const m of fields) expect(m.uniforms.gardenMap.value).toBe(texture);
+    vfx.setGardenSeasons(); vfx.update(.01, [], .02);
+    expect(scene.getObjectByName('Ink pollen')?.visible).toBe(false);
+    expect(fields.map(m => m.defines)).toEqual(before);
+    vfx.dispose(); expect(dispose).not.toHaveBeenCalled();
+  });
+  it('stirs two leaves or petals per running step, snow only where it lies, never on summer grass', () => {
+    const { bus, vfx } = harness(), p = runner('run', 6), data = new Uint8Array(16);
+    vfx.setGardenSeasons({ texture: new T.DataTexture(data, 2, 2), bounds: new T.Vector4(-20, -20, .025, .025) });
+    vfx.update(.01, [p], .01);
+    const pool = vfx as unknown as { head: number; flecks: { tile: Stamp; litter: boolean }[] };
+    const step = (channel: number, snow = false) => {
+      vfx.setWeatherCover([], () => snow);
+      data.fill(0); for (let i = channel; i < 16; i += 4) data[i] = 255;
+      const head = pool.head;
+      bus.emit('footstep', { id: p.id, pos: p.pos, surface: 'terrain', run: true });
+      return pool.flecks.slice(head, pool.head).map(f => f.litter ? 'litter' : f.tile);
+    };
+    const grass = step(0);
+    expect(grass).not.toContain('litter');
+    expect(step(1)).toEqual(['litter', 'litter', ...grass]);
+    expect(step(2)).toEqual(['litter', 'litter', ...grass]);
+    expect(step(3)).toEqual(grass);
+    expect(step(3, true)).toEqual([Stamp.Mist, Stamp.Mist, ...grass]);
+  });
+});
 
 describe('sorcerer fire cage', () => {
   const key = { ownerId: 8, tellId: 3 };
