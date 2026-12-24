@@ -100,7 +100,7 @@ describe("the temple's garden is closed, and its descents (seed 1)", () => {
     expect(all.filter((p) => !inside(p)).slice(0, 5).map(show)).toEqual([]);
     expect(all.length, 'most of its cells').toBeGreaterThan(0.75 * ((P.x1 - P.x0) * (P.z1 - P.z0) - (HC.x - P.x0) * (HC.z - P.z0)) / STEP ** 2);
     const reached = (q: { x: number; z: number }, y = floor) => all.some((p) => Math.abs(p.y - y) < 0.1 && Math.hypot(p.x - q.x, p.z - q.z) < 0.75);
-    expect(reached({ x: (g3.min.x + g3.max.x) / 2, z: g3.max.z + R }), 'gate 3').toBe(true);
+    expect(reached({ x: (g3.min.x + g3.max.x) / 2, z: g3.max.z + R }, GARDEN_PLAN.terrace.top + up), 'gate 3, at the height of its raised passage').toBe(true);
     expect(reached({ x: (g4.min.x + g4.max.x) / 2, z: g4.min.z - R }), 'the gate').toBe(true);
     expect(descents.filter((d) => !reached(d.foot)).map((d) => d.name), 'descents out of reach').toEqual([]);
     for (const [x, z] of [[P.x0 + 1, HC.z + 1], [P.x1 - 1, P.z0 + 1], [P.x1 - 1, P.z1 - 1]]) expect(all.some((p) => Math.abs(p.y - floor) < 0.1 && Math.hypot(p.x - x, p.z - z) < 2), `the corner at (${x}, ${z})`).toBe(true);

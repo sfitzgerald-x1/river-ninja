@@ -2741,9 +2741,9 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.dropWay();
       return false;
     }
-    // (drops no deeper than the rises a body walks: asked from the top down, the way must do for the way up)
+    // (drops no deeper than the rises a body walks, and `backwards`: asked from the top down, the way must do for the way up)
     const high = this.standsHigh(ctx, at);
-    const ground = high ? (this.highGround ??= gentlePlanner(ctx.physics, R, this.stand, GRID.maxRise, true)) : (this.wayGround ??= gentlePlanner(ctx.physics, R, this.stand, GRID.maxRise));
+    const ground = high ? (this.highGround ??= gentlePlanner(ctx.physics, R, this.stand, GRID.maxRise, true, 1, true)) : (this.wayGround ??= gentlePlanner(ctx.physics, R, this.stand, GRID.maxRise, false, 1, true));
     const gen = ground.sync();
     if (high !== this.askedHigh) this.wayAsk.held = null; // (a question put to the other map)
     this.askedHigh = high;

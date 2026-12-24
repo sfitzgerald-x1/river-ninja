@@ -128,7 +128,7 @@ export const SUMMER_WOOD = {
   /** THE LEFT PATH's FOUR, the quiet side (the Mechanics Lead, 2026-12-22: "a player who sneaks gets assassinations; one who runs gets
    *  found"): each a group of his own (213 to 216), taken one at a time. A switch of their own */
   quiet: {
-    on: false as boolean,
+    on: true as boolean,
     /** BESIDE the path, on its east side, 2.6 to 3.6 m off it: on the way north he walks ahead of a player from the bridge, his back to
      *  him. He stops three times on the way: he walks as fast as a sneaker (2.2 m/s), so only his stops let one catch up; back
      *  he goes without a stop. `open`: the strip he walks in, no growth and no trunk [x0, z0, x1, z1]. `box`: his own ground (`guardBox`),

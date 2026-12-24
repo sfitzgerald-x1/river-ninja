@@ -46,9 +46,9 @@ function paintStone() {
         const a=(i+rand()*.3)*Math.PI/8,c=Math.cos(a),s=Math.sin(a),r=.90+rand()*.12;
         points.push([x+w/2+Math.sign(c)*Math.abs(c)**.67*r*(w-4)/2, cy+Math.sign(s)*Math.abs(s)**.74*r*(h-2)/2]);
       }
-      const stone=new Path2D(); points.forEach(([a,b],i)=>{const [n,m]=points[(i+1)%16];if(!i)stone.moveTo(points[0][0],points[0][1]);stone.quadraticCurveTo(a,b,(a+n)/2,(b+m)/2)});stone.closePath();
+      ctx.beginPath(); points.forEach(([a,b],i)=>{const [n,m]=points[(i+1)%16];if(!i)ctx.moveTo(points[0][0],points[0][1]);ctx.quadraticCurveTo(a,b,(a+n)/2,(b+m)/2)});ctx.closePath();
       const g=ctx.createLinearGradient(x,cy-h/2,x+6,cy+h/2); g.addColorStop(0,shade(v+45));g.addColorStop(.15,shade(v+13));g.addColorStop(.8,shade(v-3));g.addColorStop(1,shade(v-54));
-      ctx.fillStyle=g;ctx.fill(stone);ctx.save();ctx.clip(stone);
+      ctx.fillStyle=g;ctx.fill();ctx.save();ctx.clip();
       for(let k=0;k<21;k++) {ctx.fillStyle=rand()<.5?'#3928201b':'#fff4dd1d';ctx.fillRect(x+rand()*w,cy+(rand()-.5)*h,rand()*35,rand()*8);}
       ctx.restore(); x+=w;
     }

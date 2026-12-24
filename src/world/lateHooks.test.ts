@@ -17,6 +17,7 @@ import { FALLS_HILL_ON } from './fallsHill';
 import { FORK_BANK_ON } from './forkBank';
 import { KING_ROCK_ON } from './kingRock';
 import { GATEKEEPERS_ON } from './journey/gatekeepers';
+import { SUMMER_TOWN_ON } from './journey/summerTown';
 import { PALACE_CREASE_ON } from './palaceGround';
 import { PALACE_RIM_ON } from './palaceRim';
 import { PALACE_SLOPE_ON } from './palaceSlope';
@@ -59,9 +60,10 @@ afterAll(() => EDITS.forEach((e, i) => (e.on.on = were[i])));
 function ground(off?: { on: boolean }): TerrainData {
   for (const e of EDITS) e.on.on = e.on !== off;
   // (the guards of the fortress's main gate move no ground, and without the fortress's there is no such gate: the build throws)
-  const guards = GATEKEEPERS_ON.on;
+  const guards = GATEKEEPERS_ON.on, town = SUMMER_TOWN_ON.on;
   if (off === FORTRESS_GROUND_ON) GATEKEEPERS_ON.on = false;
-  try { return buildJourney(1).terrain; } finally { GATEKEEPERS_ON.on = guards; }
+  if (off === FALLS_HILL_ON || off === RING_GROUND_ON) SUMMER_TOWN_ON.on = false;
+  try { return buildJourney(1).terrain; } finally { GATEKEEPERS_ON.on = guards; SUMMER_TOWN_ON.on = town; }
 }
 let whole: TerrainData | null = null;
 

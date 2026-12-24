@@ -9,6 +9,7 @@ import { markRim } from './architecture';
 import { crestRock } from './crestRock';
 import { masonry } from './collapsedBridge';
 import { snowCrag } from './snowCrag';
+import { winterSpur } from './winterSpur';
 import { shrineStage, stele } from './sunken';
 import { TempleKit, limestone, warm, limewash } from './templeCourtArt';
 import { courtStone, gardenRock } from './gardenKit';
@@ -736,6 +737,7 @@ export class Forms extends TempleKit {
   }
 
   private drawSolid(s: Solid, ground?:Heightfield) {
+    if(s.group===2610 && s.tag?.startsWith('winter-find-')) return this.litter(winterSpur(s),true);
     if(ground && (s.tag==='waystation-cart'||s.tag==='waystation-firewood')) return this.litter(waystationLoad(s,ground),true);
     if(s.tag?.startsWith('summer-tower')||s.tag==='garden-ledge') {
       const g=summerTower(s,this.summerWalls,this.gardenFloor);

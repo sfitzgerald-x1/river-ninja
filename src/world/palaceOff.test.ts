@@ -45,6 +45,7 @@ import { WAYSTATION_VILLAGE_ON } from './journey/waystationVillageOn';
 import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
 import { WOOD_BRIDGE_ON } from './journey/woodBridge';
+import { WINTER_FIND_ON } from './journey/winterFind';
 import { DEN_ON } from './journey/den';
 import { EMPRESS_DEN_ON } from './empressDen';
 import { POND_CROSSING_ON, POND_SOUTH_ON } from './journey/pondCrossing';
@@ -57,6 +58,10 @@ import { MAUSOLEUM_ON } from './journey/mausoleum';
 import { KING_ROCK_ON } from './kingRock';
 import { PALACE_GROUND_ON } from './relief';
 import { RING_GROUND_ON } from './ringGround';
+import { SUMMER_KEEPERS, SUMMER_WOOD_ON } from './journey/summerFights';
+import { SUMMER_SIDE_ON } from './journey/summerSide';
+import { SUMMER_TOWN_ON } from './journey/summerTown';
+import { SUMMER_WOOD } from './journey/summerWood';
 import { SAKURA_BANK_ON } from './sakuraBank';
 import { SAKURA_GROUND_ON } from './sakuraGround';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
@@ -114,6 +119,7 @@ const LATER: Record<string, { on: boolean }> = {
   SAKURA_MAZE_ON,
   WAYSTATION_SHRINE_GONE,
   WAYSTATION_VILLAGE_ON,
+  WINTER_FIND_ON,
   WOOD_BRIDGE_ON,
 };
 /** each with what it is as played: one that is off by default stays off in the played level */
@@ -153,7 +159,7 @@ const both = async (l: Level) => `${await digest(l)} ${await rest(l)}`;
 
 const stages = PALACE_STAGES as Record<string, boolean>;
 /** the valley's switches, each with what it is as played: off with what came later */
-const VALLEY = [FOREST_GROUND_ON, NEW_VALLEY, NORTH_LIFT, FOREST_HUNT_ON, YARD_GROVE_ON, GRAVEYARD].map((q: { on: boolean }) => ({ q, played: q.on }));
+const VALLEY = [FOREST_GROUND_ON, NEW_VALLEY, NORTH_LIFT, FOREST_HUNT_ON, YARD_GROVE_ON, GRAVEYARD, SUMMER_TOWN_ON, SUMMER_SIDE_ON, SUMMER_WOOD_ON, SUMMER_KEEPERS, SUMMER_WOOD.quiet].map((q: { on: boolean }) => ({ q, played: q.on }));
 function set(stretch: boolean, palace: boolean, later = true): void {
   for (const { q, played } of VALLEY) q.on = later && played;
   for (const { q, played } of LATER_PLAYED) q.on = later && played;

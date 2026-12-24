@@ -156,6 +156,15 @@ function checkGuards(manifest, retired) {
   validateRequiredWatches(manifest, Object.keys(requiredWatches));
   const contract = readCases();
   const policies = fileCasePolicies(contract, { nightlySeedRepeats: true });
+  const namedOnly = contract.prNamedCaseFiles ?? [];
+  const repeats = seedRepeatPolicies(contract);
+  if (!Array.isArray(namedOnly) || new Set(namedOnly).size !== namedOnly.length) throw new Error('invalid prNamedCaseFiles');
+  for (const path of namedOnly) {
+    if (!Object.hasOwn(contract.required, path) || Object.hasOwn(repeats, path)
+      || !manifest.some(({ test, tier }) => test === path && tier === 'pr')) {
+      throw new Error(`PR named-case file must be a required proof with named cases and no repeat filter: ${path}`);
+    }
+  }
   const caseName = (name) => typeof name === 'string' && name.trim() && !/[\r\n]/.test(name);
   for (const path of new Set([...ALWAYS_ACTIVE, ...Object.values(requiredWatches).flat(), ...Object.keys(policies)])) {
     const names = policies[path]?.required;
@@ -600,8 +609,17 @@ async function main() {
       if (sentinel) for (const spec of picked) spec.testNames = sentinelCases[pathOf(vitest, spec)].required;
       if (prSeedRepeats) {
         const omitted = [];
+        const witnesses = [];
+        const namedOnly = new Set(command === 'pr' ? contract.prNamedCaseFiles : []);
         for (const spec of picked) {
           const file = pathOf(vitest, spec);
+          if (namedOnly.has(file)) {
+            const required = contract.required[file];
+            casePolicy[file] = { required, filtered: true };
+            spec.testNames = required;
+            witnesses.push(...required.map((name) => `\`${file}\` — ${name}`));
+            continue;
+          }
           const names = repeats[file]?.defer ?? [];
           const roninPart = file === roninProof ? longPart : 0;
           if (roninPart === 1) {
@@ -612,7 +630,8 @@ async function main() {
           }
           if (names.length && roninPart !== 1) omitted.push(`${file}: ${names.length} case(s)`);
         }
-        if (omitted.length) summarize('Repeated seed cases deferred to Nightly', 'Seed 1 and unlisted cases still run', omitted);
+        if (omitted.length) summarize('Repeated proof cases deferred to Nightly', 'Their named witnesses and unlisted cases still run', omitted);
+        if (witnesses.length) summarize('Named PR proofs', 'Only these cases run here; the full files run in Nightly', witnesses);
       }
       await run(vitest, picked, {
         budget: values.budget, casePolicy, manifest: command === 'slow' ? roster : manifest, part, longSearch, successors,

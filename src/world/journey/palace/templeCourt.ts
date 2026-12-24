@@ -110,7 +110,11 @@ export const COURT = {
   inner: { z0: GROUND.z1, z1: GROUND.z1 + 1, top: 79, west: [GROUND.x0, -9] as Span, east: [9, GROUND.x1] as Span,
     /** OVER THE SPRING IT IS HIGHER: the raised path comes within 7 m of it, 4.5 m up. At 79 the Movement Audit left 0.17 m there, at 83 more than 4 m, and nobody gets round `from` to the
      *  lower part (4.88 m, 24 Dec) */
-    spring: { from: 24, top: 83.4 } },
+    spring: { from: 24, top: 83.4 },
+    /** AND IN THE FAR WEST, by the reach table and flown (24 Dec): from the round stone's top at winter's gate, 5.45 m up, his feet can come 7.3 m higher at a built wall beside a launched enemy, and 3.6 m stay over that. At 79
+     *  0.81 m were left in that corner, at 82.2 no more than 3.16 (the higher the wall, the higher he climbs in the corner). The stone stays a place to stand (the Mechanics Lead). It steps down over a second piece, for the look
+     *  of it; east of that the temple is seen over the wall from the garden's steps */
+    winter: [{ to: -30, top: 85 }, { to: -24, top: 82 }] },
   /** THE WEST WALL's south end: from the step's outside, so that the corner is closed, to the storehouses' own west wall, on its line and to its top */
   west: { x0: WEST.west.x0, z0: STEP_OUT, x1: WEST.west.x1, z1: WEST.west.z0, top: WEST.top },
   /** THE STEP AT THE HALL: from the west wall to the hall's west wall, in line with the wall across the hall */
@@ -391,7 +395,7 @@ const besideStair = (S: Site) => { for (const r of COURT.beside.walls) wall(S, r
 // ---------------------------------------------------------------------------------------------- the closing walls
 function innerWall(S: Site): void {
   const I = COURT.inner;
-  for (const [x0, x1, top] of [[...I.west, I.top], [I.east[0], I.spring.from, I.top], [I.spring.from, I.east[1], I.spring.top]]) wall(S, { x0, z0: I.z0, x1, z1: I.z1 }, top);
+  for (const [x0, x1, top] of [[I.west[0], I.winter[0].to, I.winter[0].top], [I.winter[0].to, I.winter[1].to, I.winter[1].top], [I.winter[1].to, I.west[1], I.top], [I.east[0], I.spring.from, I.top], [I.spring.from, I.east[1], I.spring.top]]) wall(S, { x0, z0: I.z0, x1, z1: I.z1 }, top);
 }
 
 /** THE WEST WALL up to the storehouses' own, which stands on the garden's edge from there to the inner wall and beyond */
