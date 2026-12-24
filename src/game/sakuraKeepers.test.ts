@@ -45,7 +45,8 @@ describe("the sakura maze's keepers and the game's own gate", () => {
       idle(1);
       for (const [k, id] of order.entries()) {
         const man = sim.actors.find((a) => a.id === id)!;
-        for (let n = 0; n < 12 && man.alive(); n++) { man.receiveHit({ attackerId: p.id, kind: 'heavy', damage: 999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...man.pos }, heavy: true }, sim.context(emptyInput(), FIXED_DT)); idle(0.5); }
+        const was = { ...p.pos }; Object.assign(p.pos, { x: man.pos.x, y: man.pos.y, z: man.pos.z - 2 });
+        try { for (let n = 0; n < 12 && man.alive(); n++) { man.receiveHit({ attackerId: p.id, kind: 'heavy', damage: 999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...man.pos }, heavy: true }, sim.context(emptyInput(), FIXED_DT)); idle(0.5); } } finally { Object.assign(p.pos, was); }
         idle(3);
         expect(man.alive(), `${id}`).toBe(false);
         expect(gates.isOpen(gate.id), `after ${k + 1} of 3, order ${order}`).toBe(k === 2);
@@ -99,7 +100,8 @@ describe("the sakura maze's keepers and the game's own gate", () => {
     const idle = (secs: number) => { for (let i = 0; i < secs * 60; i++) { sim.step(inp({ yaw: 0 }), FIXED_DT); gates.step(); } };
     const fell = (id: number) => {
       const man = sim.actors.find((a) => a.id === id)!;
-      for (let n = 0; n < 12 && man.alive(); n++) { man.receiveHit({ attackerId: p.id, kind: 'heavy', damage: 999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...man.pos }, heavy: true }, sim.context(emptyInput(), FIXED_DT)); idle(1); }
+      const was = { ...p.pos }; Object.assign(p.pos, { x: man.pos.x, y: man.pos.y, z: man.pos.z - 2 });
+      try { for (let n = 0; n < 12 && man.alive(); n++) { man.receiveHit({ attackerId: p.id, kind: 'heavy', damage: 999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...man.pos }, heavy: true }, sim.context(emptyInput(), FIXED_DT)); idle(1); } } finally { Object.assign(p.pos, was); }
       idle(3);
     };
     idle(1);
