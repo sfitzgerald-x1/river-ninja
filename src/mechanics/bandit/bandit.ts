@@ -18,6 +18,7 @@ import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFrom
 import { bodyBox, type Body, type PhysicsWorld, type WallContact } from '../../core/physics';
 import { groundTopY } from '../enemies/steer';
 import { keepOnSide } from '../enemies/edge';
+import { FODDER_HP } from '../enemies/ninja';
 import { JUMP_CLEARANCE, NinjaActor, Squad, squadFor, STEER, Steering, type SteerResult } from '../enemies';
 import { gentlePlanner, GRID, GroundPlanner, isPartial, PENDING, warmUpSearch } from './groundPath';
 import { battleOf, closedGround, edgeBetween, heldGround, keepsToEdge, ownGround, standsBy, wrongSide } from '../shared/battle';
@@ -182,6 +183,8 @@ export const BANDIT_AI = {
 
 /** Its swing as the shared table defines it (attackPhase durations). */
 const SWING = BANDIT.swing;
+/** (the turn's rule for who may warn from behind the player's back is not on main yet) */
+type BehindTurn = { behindWarning?(id: number, now: number): number | null };
 
 type Action = 'none' | 'windup' | 'active' | 'recover' | 'hurt' | 'stagger' | 'down' | 'getUp' | 'standUp' | 'vault';
 
@@ -442,6 +445,8 @@ export class BanditActor implements EnemyActor, HoldMember {
   readonly faction = 'enemy' as const;
   groupId: number;
   readonly health = new Health(BANDIT.hp);
+  /** One of the garden's many (EnemySpawn.fodder): FODDER_HP health, and a longer warning from behind the player's back. */
+  readonly fodder: boolean;
   /** UNSEEN THROW: what hits thrown from farther off than he can see have cost him since he last saw the player. */
   private readonly unseenThrow = new UnseenThrow();
   pos: Vec3;
@@ -639,6 +644,9 @@ export class BanditActor implements EnemyActor, HoldMember {
   ) {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
+    this.fodder = spawn.fodder === true && spawn.class !== 'lieutenant'; // (he has his own health)
+    // (as the red's: where `debugHp` is set it is a test's, and his health is left alone)
+    if (this.fodder && spawn.debugHp === undefined) this.health.hp = this.health.max = Math.min(this.health.max, FODDER_HP);
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.topHome = { ...spawn.pos };
@@ -4088,6 +4096,8 @@ export class BanditActor implements EnemyActor, HoldMember {
     purgeStale(sq, ctx.actors);
     if (this.silent(ctx)) return false;
     const turn = sq.turn; // (a battle's: it is instead of the bandits' own pairing)
+    // one of the many behind the player's back warns longer (turn.ts behindWarning)
+    if (this.fodder && turn) telegraph = Math.max(telegraph, (turn as BehindTurn).behindWarning?.(this.id, ctx.time) ?? 0);
     const landAt = ctx.time + telegraph;
     if (ctx.time < this.rearmAt && !sq.melee.has(this.id)) return false;
     if (ctx.time < this.standUpUntil - 1e-9) return false; // S2: a flinch during the stand-up never shortens it
@@ -4285,7 +4295,8 @@ export class BanditActor implements EnemyActor, HoldMember {
 
   /** Past BANDIT.commitFrac of its tell (or striking): a light hit no longer stops the swing. */
   committedSwing(): boolean {
-    return (this.action === 'windup' && this.actionT >= BANDIT.commitFrac * SWING.telegraph - 1e-9) || this.action === 'active';
+    // (counted back from the blow: a longer warning is stopped for longer, and commits as late as the ordinary one)
+    return (this.action === 'windup' && this.actionLen - this.actionT <= (1 - BANDIT.commitFrac) * SWING.telegraph + 1e-9) || this.action === 'active';
   }
 
   // ---------------------------------------------------------------- body
