@@ -78,9 +78,10 @@ function both(seed: number): { a: Level; b: Level } {
 }
 
 describe('the stretch', () => {
-  for (const [seed, den] of [...SEEDS.map((q) => [q, false] as const), [1, true] as const])
-    it(`seed ${seed}${den ? DEN_TOO : ''}`, () => {
-      const { a, b } = withDen(den, () => both(seed));
+  // Whole-level isolation with the den and its fight is guarded by src/world/palaceOff.test.ts and src/world/journey/denFight.test.ts
+  for (const seed of SEEDS)
+    it(`seed ${seed}`, () => {
+      const { a, b } = withDen(false, () => both(seed));
       const rec = STRETCH_OF.get(b)!;
       expect(rec, 'the stretch record').toBeTruthy();
       const cuts = rec.cuts;
@@ -102,12 +103,10 @@ describe('the stretch', () => {
       if (a.decor.length - removedBy('decor') + addedBy('decor') !== b.decor.length) note(`decor: ${a.decor.length} → ${b.decor.length}`);
       if (a.zones.length - removedBy('zone') + addedBy('zone') !== b.zones.length) note(`zones: ${a.zones.length} → ${b.zones.length}`);
       if (a.solids.length - rec.natural.filter((n) => n.removed).length - removedBy('solid') + addedBy('solid') !== b.solids.length) note(`solids: ${a.solids.length} → ${b.solids.length}`);
-      // (the den's fight is put in by a job that runs without the stretch too: its five are on record as added, and on `a` already. They count once)
       const onA = new Set<number | string>(a.spawns.enemies.map((e) => e.id));
       const twice = (rec.replaced ?? []).filter((q) => q.kind === 'enemy' && q.added && onA.has(q.id) && !(rec.replaced ?? []).some((r) => r.kind === 'enemy' && r.id === q.id && r.removed)).length;
-      if (!den) expect(twice, 'enemies added on both levels').toBe(0);
-      else expect(twice, "the den's five and the campfire's three, on both levels").toBe(8);
-      if (a.spawns.enemies.length - removedBy('enemy') + addedBy('enemy') - twice !== b.spawns.enemies.length) note(`enemies ${a.spawns.enemies.length} → ${b.spawns.enemies.length}`);
+      expect(twice, 'enemies added on both levels').toBe(0);
+      if (a.spawns.enemies.length - removedBy('enemy') + addedBy('enemy') !== b.spawns.enemies.length) note(`enemies ${a.spawns.enemies.length} → ${b.spawns.enemies.length}`);
       // (the ground: row by row)
       const ta = a.terrain;
       const tb = b.terrain;
@@ -447,10 +446,17 @@ function blocksOfRec(o: unknown, cuts: { z: number }[]): Set<number> {
 const canon = (o: unknown): string => JSON.stringify(o, (_k, v) => (typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v));
 
 describe("the stretch's one rule: every field of the level classified; every record identical or rigidly translated by its block, exceptions named", () => {
-  for (const [seed, den] of [...SEEDS12.map((q) => [q, false] as const), [1, true] as const])
-    it(`seed ${seed}${den ? DEN_TOO : ''}`, () => {
-      const { a, b } = withDen(den, () => both(seed));
-      if (den) expect([a, b].map((l) => l.battles?.map((q) => q.groupId).sort((p, q) => p - q)), 'both battles on both levels').toEqual([[DEN_FIGHT.group, CAMPFIRE_FIGHT.group], [DEN_FIGHT.group, CAMPFIRE_FIGHT.group]]);
+  // (the heart battles are on no other level compared here: their one rule by itself, not the whole level again)
+  it(`seed 1${DEN_TOO}: both battles, their ground and wells, are kept as they are, south of the first cut`, () => {
+    const { a, b } = withDen(true, () => both(1));
+    expect(a.battles?.map((q) => q.groupId).sort((p, q) => p - q)).toEqual([DEN_FIGHT.group, CAMPFIRE_FIGHT.group]);
+    expect([...blocksOfRec(a.battles, STRETCH_OF.get(b)!.cuts)], 'south of the first cut').toEqual([0]);
+    expect(canon(b.battles)).toBe(canon(a.battles));
+  }, T);
+
+  for (const seed of SEEDS12)
+    it(`seed ${seed}`, () => {
+      const { a, b } = withDen(false, () => both(seed));
       const rec = STRETCH_OF.get(b)!;
       const cuts = rec.cuts;
       const D = (z: number) => dzOf(cuts, z);
