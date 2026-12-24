@@ -170,7 +170,7 @@ describe("spring's walk in two stages", () => {
     expect(gaps(W.rail.thick / 2, rails.filter((s) => s !== one)).length, 'the control: without its south rail').toBeGreaterThan(20);
   });
 
-  it('the climbs: no step over 2.7 m, room to stand on each, and two or more on different sides of either arm and of the high stage', () => {
+  it('the climbs: no step over 2.7 m, room to stand on each, two or more on different sides of either arm, and none under the high stage', () => {
     const climbs = walkLayout().piers.filter((p) => p.grips.length), wrong: string[] = [];
     const built = (tag: string, r: Rect, top: number) => L.solids.some((s) => s.tag === tag && s.material === 'wood' && near(s.box.max.y, top) && within(rectOf(s), r) && within(r, rectOf(s)));
     const middle = (r: Rect) => ({ x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2 });
@@ -201,9 +201,42 @@ describe("spring's walk in two stages", () => {
     expect(wrong).toEqual([]);
     // (the stair from the seal comes up between the two arms: what lies south of it leads to the southern one)
     const seal = STAIRS.find((s) => s.to === 'mid' && s.rises === '+x')!.rect;
-    const parts: [string, WalkPier[]][] = [['south arm', climbs.filter((p) => p.on === 'mid' && p.box.z1 < seal.z0)], ['north arm', climbs.filter((p) => p.on === 'mid' && p.box.z0 > seal.z1)], ['high stage', climbs.filter((p) => p.on === 'high')]];
+    const parts: [string, WalkPier[]][] = [['south arm', climbs.filter((p) => p.on === 'mid' && p.box.z1 < seal.z0)], ['north arm', climbs.filter((p) => p.on === 'mid' && p.box.z0 > seal.z1)]];
+    expect(climbs.filter((p) => p.on === 'high')).toEqual([]);
     for (const [name, of] of parts) expect(new Set(of.map((p) => p.side)).size, `${name}: ${of.map((p) => `${p.side} ${show(p.box)}`).join('; ')}`).toBeGreaterThanOrEqual(2);
   });
+
+  it('NO PLACE TO REST under the high stage: where its ten edges were the real player is on the lawn within 2 s, nothing else there holds him either, and its two stairs are the way up', () => {
+    const were = walkLayout(true).piers.filter((p) => p.on === 'high').flatMap((p) => p.grips), F = ground(), high = DECKS.filter((d) => d.on === 'high').map((d) => d.rect);
+    expect(were.length).toBe(10);
+    expect(walkLayout().piers.map((p) => p.box), 'every pier stands where it stood').toEqual(walkLayout(true).piers.map((p) => p.box));
+    expect(STAIRS.filter((s) => s.to === 'high').map((s) => s.name)).toEqual(['the near steps to the high stage', 'the far steps to the high stage']);
+    /** set down there: how high over the ground he is 2 s later */
+    const after = (level: Level, x: number, y: number, z: number) => {
+      const at = { x, y: y + 0.02, z }, sim = new Sim({ ...level, spawns: { player: at, playerYaw: 0, enemies: [] } }), p = createPlayer({ spawn: at, yaw: 0 });
+      sim.add(p);
+      for (let k = 0; k < 2 / FIXED_DT; k++) sim.step(emptyInput(), FIXED_DT);
+      return p.pos.y - ph.terrainHeight(p.pos.x, p.pos.z);
+    };
+    const mid = (r: Rect) => ({ x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2 });
+    expect(were.map(({ box, top }) => after(L, mid(box).x, top + up, mid(box).z)).filter((h) => h > 0.4)).toEqual([]);
+    const id = Math.max(...L.solids.map((s) => s.id)), back: Level = { ...L, solids: [...L.solids, ...were.map(({ box: q, top }, i): Solid => ({ id: id + 1 + i, tag: K.edge.tag, material: 'wood', box: box3(q.x0, top + up - K.edge.thick, q.z0, q.x1, top + up, q.z1) }))] };
+    expect(were.map(({ box, top }) => after(back, mid(box).x, top + up, mid(box).z)).filter((h) => h > 2).length, 'the control: with its edges it holds him').toBe(10);
+    // EVERYTHING ELSE under it and 1.2 m round it whose top lies between a step and the stage: not the stages, the stairs and the lower deck's own edges, which stay.
+    // (Does the piece itself hold him? The lower deck's rails shed him onto their deck)
+    const edges = walkLayout().piers.flatMap((p) => p.grips.map((g) => g.box)), found = (level: Level) => {
+      const out = new Set<string>(), w = new PhysicsWorld(level);
+      for (const s of level.solids) {
+        const r = rectOf(s), y = s.box.max.y;
+        if (y < F + 0.6 || y > height('high') - 0.6 || s.tag === K.path.deck || s.tag === 'court-stair' || edges.some((e) => within(r, e) && within(e, r))) continue;
+        for (const d of high) for (let x = Math.max(r.x0, d.x0 - 1.2) + 0.1; x < Math.min(r.x1, d.x1 + 1.2); x += 0.5) for (let z = Math.max(r.z0, d.z0 - 1.2) + 0.1; z < Math.min(r.z1, d.z1 + 1.2); z += 0.5)
+          if (w.isFree(box3(x - BODY.player.radius, y + 0.01, z - BODY.player.radius, x + BODY.player.radius, y + BODY.player.height, z + BODY.player.radius)) && after(level, x, y, z) > y - ph.terrainHeight(x, z) - 0.3) out.add(`${s.tag} at (${f2(x)}, ${f2(y - up)}, ${f2(z)})`);
+      }
+      return [...out];
+    };
+    expect(found(back).length, 'the control: it finds the edges').toBeGreaterThanOrEqual(10);
+    expect(found(L)).toEqual([]);
+  }, T);
 
   it('every deck stands on two piers or leans on a neighbour that does', () => {
     const piers = walkLayout().piers, touch = (a: Rect, b: Rect) => a.x0 <= b.x1 + EPS && b.x0 <= a.x1 + EPS && a.z0 <= b.z1 + EPS && b.z0 <= a.z1 + EPS;
