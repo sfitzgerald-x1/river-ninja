@@ -3,6 +3,7 @@ import { Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 import { GARDEN_PLAN as plan, type P2, type Rect } from '../../world/journey/palace/gardenPlan';
 import { gardenPaths, gardenBamboo, type Season } from '../../world/journey/palace/gardenParts';
+import { ARROW_WALK } from '../../world/journey/palace/arrowWalk';
 import { gardenWeight, type GardenSeasons } from './gardenSeasons';
 import { gardenBelt } from './gardenBelt';
 import { gardenMoss } from './gardenMoss';
@@ -11,7 +12,9 @@ import type { Forms } from './forms';
 import { Strokes } from './trees';
 
 const {bounds,open,gate,berserkerGate:yard,descentClear:w,descentDeep:d,terrace,stream}=plan;
-const keep:Rect[]=[plan.avenue,plan.gravel,terrace.up,terrace.floor,terrace.down,
+// Gate 3 extends into the garden before the first stair. Keep the entire
+// gatehouse clear, including the camera's approach between its jambs.
+const keep:Rect[]=[plan.avenue,plan.gravel,ARROW_WALK.g3,terrace.up,terrace.floor,terrace.down,
   {x0:gate.x0,x1:gate.x1,z0:gate.z-8,z1:bounds.z1},
   {x0:yard.x-d,x1:yard.back,z0:yard.front.z0,z1:yard.front.z1},
   {x0:bounds.x0,x1:plan.hallCorner.x,z0:bounds.z0,z1:plan.hallCorner.z},

@@ -6,6 +6,7 @@ import { terrainFromFn, Heightfield } from '../../core/terrain';
 import type { Level } from '../../core/contract';
 import { GARDEN_PLAN as p, type Rect } from '../../world/journey/palace/gardenPlan';
 import { gardenPaths } from '../../world/journey/palace/gardenParts';
+import { ARROW_WALK } from '../../world/journey/palace/arrowWalk';
 
 it('banks all four walls without filling a landing, gate, walkway or the arena',()=>{
   const tall=new Forms(),low=new Forms(),y=p.floor+12;
@@ -39,6 +40,7 @@ it('banks all four walls without filling a landing, gate, walkway or the arena',
         }
       }
       if(inside(x,z,p.avenue)||inside(x,z,yard.yard)||(z>gate.z-8&&x>gate.x0&&x<gate.x1)) throw Error(`at gate ${x},${z}`);
+      if(inside(x,z,ARROW_WALK.g3)) throw Error(`inside entry gatehouse at ${x},${z} height ${h}`);
       if(inside(x,z,p.terrace.down)||inside(x,z,p.terrace.floor)||inside(x,z,p.terrace.up)) throw Error(`on steps at ${x},${z}`);
       if(h>p.trunk||h<0) continue;
       for(const {u,v,dx,dz,r} of lanes) {
