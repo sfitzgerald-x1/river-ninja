@@ -157,7 +157,7 @@ export interface GardenGroupsBattle extends GardenBattle {
 interface Lead { man: Actor; path: Vec3[]; leaps: boolean; len: number; wait: number; secs: number; t: number; hp: number }
 /** The entrance under way. `wait`: s until his door is open, `secs`: how long his own part takes, `t`: how much of it has run. `watches`: spring's opening, in which he only looks on.
  *  `amid`: he comes into a fight under way, and nobody else moves meanwhile. */
-interface EntranceCue { at: number; cue: 'leap' | 'land' | 'scrape' | 'roar' | 'draw' | 'swipe' | 'wave'; seconds?: number; pos?: Vec3; fired?: boolean }
+interface EntranceCue { at: number; cue: 'leap' | 'land' | 'scrape' | 'roar' | 'run' | 'draw' | 'swipe' | 'slide' | 'wave'; seconds?: number; pos?: Vec3; fired?: boolean }
 interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true; /** Butcher's mid-fight hold: faces the chosen camera from landing to end of hold (never his back). */ faceYaw?: number; /** Timed audio/VFX cues fired on the entrance's own clock (never on load/reset). */ cues?: EntranceCue[]; cueSkipped?: boolean; /** Lord of the Tower 4-shot entrance (Captain 14d0f6e8 / 46fdf41a): 4.30 s total, no climbing. */ towerLord?: { start: Vec3; edge: Vec3; yaw: number; elapsed: number; gateOpened: boolean }; }
 /** A white on its way down a wall; `t`: for how many s. */
 interface Drop { man: Actor; from: Vec3; to: Vec3; t: number }
@@ -978,13 +978,16 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       put(keeper, start);
       opts.placed?.(id);
       const shots = [
-        { until: 0.9, camPos: [L(56, 70.5, 864), L(60, 74.5, 861)], lookAt: [L(90, 74.5, 845.5), L(90, 76.5, 845.5)], fov: 50 },
+        // Shot 1 (0.00..0.90 s): wide rising shot from lawn; lookAt stays OUTSIDE the r=9 stone drum so clearCamera never pulls in
+        { until: 0.9, camPos: [L(62, 71.0, 862), L(64, 75.5, 860)], lookAt: [L(81.5, 73.5, 850.5), L(83.5, 77.5, 849.5)], fov: 52 },
         { until: 2.1, camPos: [L(84.8, 77.8, 851.0), L(85.2, 78.0, 850.5)], lookAt: [L(88.6, 80.2, 847.8)], fov: 42 },
-        { until: 3.2, camPos: [L(74, 72.5, 856.5), L(76, 73.5, 855.5)], lookAt: [L(88.4, 77.5, 847.9)], fov: 50 },
+        // Shot 3 (2.10..3.20 s): wider low shot showing Lord + all 3 ledges; lookAt y=79.8 stays ABOVE the top drum floor (78.5)
+        { until: 3.2, camPos: [L(72, 75.5, 858), L(74, 77.0, 856.5)], lookAt: [L(87.2, 79.8, 848.8)], fov: 50 },
         { until: 4.0, camPos: [L(52.9, 70.9, 845.6), L(53.3, 70.6, 843.4)], lookAt: [L(54, 70.2, 834)], fov: 48 },
       ];
       const duration = 4.0;
       const cues: EntranceCue[] = [
+        { at: 0.9, cue: 'run', seconds: 0.65 },
         { at: 1.55, cue: 'draw', seconds: 0.3, pos: swipePos },
         { at: 1.85, cue: 'swipe', seconds: 0.45, pos: swipePos },
         { at: 1.85, cue: 'roar', seconds: 0.75, pos: swipePos },
