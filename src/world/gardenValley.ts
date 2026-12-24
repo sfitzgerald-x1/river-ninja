@@ -62,6 +62,7 @@ export const GARDEN_VALLEY = {
    *  Their low floors end inside the closed pockets' zones (`templeCourt.ts`), which give a strayed player back: north at z 916, east at x 136, west at x -90. Behind that they hang, out of reach */
   gorges: [
     { line: [[66, 899], [65, 918], [58, 934], [63, 956]], from: 6, to: 3, head: 15 },
+    { line: [[50, 914], [52, 924], [48, 932]], from: 3.5, to: 2, head: 24 },
     { line: [[85, 914], [89, 928], [86, 948]], from: 2.5, to: 1.5, head: 34, floor: 93 },
     { line: [[113, 893], [122, 889], [134, 882]], from: 4.5, to: 3, head: 14 },
     { line: [[113, 867], [124, 867], [134, 871]], from: 4, to: 3, head: 13 },
@@ -73,6 +74,29 @@ export const GARDEN_VALLEY = {
   scree: { rise: 0.68, top: 75.4, walkTop: 80 },
   /** the first band's lip, over what he climbs to from the highest coping or roof beside it (8.2 m): the garden's walls are 81 and 86, by the forecourt the yard's 86.6 and the hall's 87 */
   lip: { garden: 95, court: 96 },
+  /** the first shoulder is no ruler's line: how much higher than `lip` it lies (never lower: `lip` is what keeps him in), from corner to corner; the shoulders over it go with it.
+   *  `east` along z, `north` along x. `ribs`: the rock runs up through the shoulders there, and no snow line crosses it */
+  tilt: {
+    east: [[836, 0], [844, 9], [852, 16], [861, 3], [868, 0], [877, 14], [884, 5], [891, 11], [900, 0]] as readonly P2[],
+    north: [[26, 0], [34, 3], [41, 5], [47, 0], [53, 1], [57, 6], [64, 0]] as readonly P2[],
+    ribs: [
+      { line: [[115, 857], [128, 859], [146, 864]], from: 2.5, to: 4 },
+      { line: [[121, 882], [132, 880], [146, 875]], from: 2.5, to: 3.5 },
+    ] as readonly Line[],
+  },
+  /** THE MOUNTAIN OVER THE OLD TEMPLE WALK: staggered shoulders in place of one wedge. Each a crest (x, z, height), `flat` m wide on either side before it falls off;
+   *  low ones by the wall, two or three in the middle, and a broken ridge that runs back into the massif */
+  oldWalk: {
+    area: { x0: 24, x1: 64, z0: 900, z1: 960 },
+    shoulders: [
+      { line: [[34, 908, 99], [37, 918, 101], [41, 928, 104]], flat: 3 },
+      { line: [[58, 924, 99], [56, 931, 103]], flat: 2.5 },
+      { line: [[38, 933, 112], [36, 943, 118]], flat: 3 },
+      { line: [[49, 935, 113], [46, 944, 120]], flat: 4 },
+      { line: [[60, 937, 115], [59, 944, 119]], flat: 3 },
+      { line: [[33, 951, 132], [39, 947, 142], [45, 953, 134], [55, 949, 150], [65, 956, 139]], flat: 2 },
+    ] as readonly { line: readonly P3[]; flat: number }[],
+  },
   /** ridge lines behind: x, z, and the crest's height there */
   mid: [
     [[-146, 902, 140], [-122, 920, 157], [-106, 940, 144], [-88, 948, 162], [-68, 952, 146], [-50, 958, 153]],
@@ -139,6 +163,12 @@ function along(line: readonly (readonly number[])[], x: number, z: number): { di
   }
   return best;
 }
+/** the height at `v` on a line of corners */
+function corners(line: readonly P2[], v: number): number {
+  const k = line.findIndex((q) => v <= q[0]);
+  if (k <= 0) return line[k < 0 ? line.length - 1 : 0][1];
+  return mix(line[k - 1][1], line[k][1], (v - line[k - 1][0]) / (line[k][0] - line[k - 1][0]));
+}
 
 /** may this vertex change? */
 export function gardenValleyKept(x: number, z: number): boolean {
@@ -193,14 +223,25 @@ function foreground(x: number, z: number): number {
   const flank = side < F.wide && z <= FALL.z1 + 2 ? F.y - F.fall * side - 3 * facet(x, z, 7, 25) : 0;
   return Math.max(flank, wall(x, z, s, scree, court));
 }
+/** how much higher the shoulders lie here, and how far the rock runs through them (0 … 1) */
+function tilt(x: number, z: number): { rise: number; rib: number } {
+  const T = GARDEN_VALLEY.tilt, A = GARDEN_VALLEY.oldWalk.area;
+  if (x > GARDEN.x1 && z > 836 && z < 900) {
+    const wander = 3 * (facet(x, z, 11, 81) - 0.5) * ease(836, 840, z) * (1 - ease(896, 900, z));
+    const rib = Math.max(...T.ribs.map((r) => { const q = along(r.line, x, z), w = mix(r.from, r.to, q.at); return 1 - ease(0.6 * w, 1.4 * w, q.dist); }));
+    return { rise: corners(T.east, z + wander), rib };
+  }
+  return { rise: x > A.x0 && x < A.x1 && z >= A.z0 && z < A.z1 ? corners(T.north, x) : 0, rib: 0 };
+}
 function wall(x: number, z: number, s: number, scree: number, court: number): number {
   if (s <= 0) return scree;
   const L = GARDEN_VALLEY.lip;
   const [a, b, c] = [facet(x, z, 17, 21), facet(x, z, 19, 22), facet(x, z, 15, 23)];
-  const lip = mix(L.garden, L.court, court) + 4 * a;
+  const { rise: up, rib } = tilt(x, z);
+  const lip = mix(L.garden, L.court, court) + 4 * a + up;
   // (each piece: how long it is, and to what height it leads)
   let y = scree, from = 0;
-  const top = 111 + 25 * facet(x, z, 21, 24);
+  const top = 111 + 25 * facet(x, z, 21, 24) + up;
   // (the first band is two, a ledge of 60 degrees between them: nobody stands on it)
   const first = Math.max(8, lip - scree) - 3.6, low = first * (0.4 + 0.2 * c);
   const pieces: [long: number, rise: number][] = [
@@ -209,12 +250,31 @@ function wall(x: number, z: number, s: number, scree: number, court: number): nu
     [2.5, 7 + 6 * b], [5 + 4 * c, 2.2],
     [3, 6 + 6 * a],
   ];
+  // (a rib: the three shoulders are as steep as rock)
+  if (rib > 0) for (const k of [3, 5, 7]) pieces[k][1] = mix(pieces[k][1], 1.6 * pieces[k][0], rib);
   for (const [long, rise] of pieces) {
     if (s < from + long) return Math.min(y + (rise * (s - from)) / long, top);
     from += long;
     y += rise;
   }
   return Math.min(y, top) - 0.45 * (s - from);
+}
+
+/** The mountain over the old temple walk, in place of `y`. Its first band stays the wall's own, up to the lip (he does not get over it); the shoulders stand behind that */
+function oldWalk(x: number, z: number, y: number): number {
+  const { area: A, shoulders } = GARDEN_VALLEY.oldWalk, band = 6;
+  if (x <= A.x0 || x >= A.x1 || z < A.z0 || z > A.z1) return y;
+  const { s, scree, court } = foot(x, z);
+  if (s <= band) return y;
+  const lip = wall(x, z, band, scree, court), fan = lip + 0.6 * (s - band);
+  let to = fan;
+  for (const { line, flat } of shoulders) {
+    const q = along(line, x, z), d = q.dist + 2.5 * (facet(x, z, 7, 82) - 0.5);
+    to = Math.max(to, mix(line[q.k][2], line[q.k + 1][2], q.u) - 0.35 * clamp(d, 0, flat) - 2.3 * Math.max(0, d - flat));
+  }
+  // (over the lip a snow shelf, here wide and there narrow, before the next rise)
+  to = Math.min(to, fan + 3.4 * Math.max(0, s - band - 1 - 8 * facet(x, z, 12, 83)));
+  return mix(y, to, (1 - ease(57, A.x1, x)) * (1 - ease(950, A.z1 + 1, z)));
 }
 
 /** ground that would rise evenly, broken into beds: a shoulder, then a band. The beds dip, and no two stretches share a height */
@@ -290,6 +350,7 @@ export function applyGardenValley(level: Level): readonly number[] {
       let y = Math.max(...ranges);
       // (the walls' strip, the gorges' floors, the first band and its shoulder are the foreground's alone; the ranges behind come up from there on, `V.behind.k` a metre)
       y = Math.min(y, ranges[0] + V.behind.k * Math.max(0, foot(x, z).s - V.behind.from));
+      y = oldWalk(x, z, y);
       const [ex, ez] = [Math.min(x - t.originX, xEnd - x) / cs, (zEnd - z) / cs];
       y = Math.min(y, was[index(x < 0 ? t.originX : xEnd, z)] + V.edgeStep * ex, was[index(x, zEnd)] + V.edgeStep * ez);
       const [f0, f1] = x > 0 ? V.fade.east : V.fade.west;
@@ -335,6 +396,9 @@ export function dressGardenValley(level: Level): void {
       t.paint[i] = steepest(t, i) > V.face ? 2 : 0;
       if (t.paint[i] === 2) L.paintedRock++;
     }
+  // (the old temple walk's path lies under the mountain now, and its earth would be drawn up over the snow. It keeps its place in the list and its points, but no width: nothing is drawn)
+  const O = V.oldWalk.area;
+  level.paths = level.paths?.map((p) => (p.points.every((q) => outside(O, q.x, q.z) === 0) ? { ...p, width: 0 } : p));
   // (in an order of their own, so that they lie scattered and not row by row; the nearest ranges first get none of the others' share)
   const spots = changed
     .filter((i) => t.heights[i] >= D.from + 1 && Z(i) > 838 && Math.abs(X(i)) < 144 && Z(i) < 984)
