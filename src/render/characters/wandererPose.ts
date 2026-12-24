@@ -324,7 +324,9 @@ export class Wanderer {
     // Both cuts travel to the swordsman's left. Turn the flat out of
     // the way while drawing, pivoting about the grip-to-point line so
     // the tip keeps its authored reach and the saya still fits at rest.
-    const roll = guard ? 0 : (slash || pass) * (1 - sheath);
+    // A guarded counter chambers during the tell too. Finish the turn
+    // before guard drops; the first active sample must not add 90°.
+    const roll = (guard ? loadGuard : slash || pass) * (1 - sheath);
     if (roll) handle.multiply(this.turn.makeRotationAxis(pointAxis, roll * Math.PI / 2));
     r.drawn = sheath < 1;
     steel.copy(handle);

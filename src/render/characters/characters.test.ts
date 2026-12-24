@@ -101,6 +101,17 @@ describe('Red star evasion', () => {
     renderer.init(scene);
     await renderer.ready;
     const v: CharacterView = { ...hero(), kind: 'ninja', anim: 'recoil', yaw: 1.2, awareness: 'alert' };
+    const mesh = model('ninja', 'blade');
+    const { position, swatch } = mesh.attributes;
+    const ridge = new T.Line3();
+    for (let i = 0; i < position.count; i++) {
+      if (swatch.getX(i) !== joints.indexOf('sword') || swatch.getY(i) !== 4) continue;
+      const z = position.getZ(i);
+      if (z < 0.53 || z > 0.69) continue;
+      const end = z < 0.62 ? ridge.start : ridge.end;
+      if (position.getY(i) > end.y) end.fromBufferAttribute(position, i);
+    }
+    mesh.dispose();
     try {
       for (const i of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
         v.animProgress = i / 21;
@@ -111,6 +122,11 @@ describe('Red star evasion', () => {
         if (i < 3) expect(tip.x).toBeGreaterThan(0.04);
         expect(tip.y).toBeLessThan(1.35);
         expect(contact.z).toBeGreaterThan(0.32);
+        const actor = renderer['actors'].get(v.id)!;
+        const local = contact.clone().sub(actor.root.position).applyQuaternion(actor.root.quaternion.clone().invert())
+          .applyMatrix4(actor.rig.parts.sword.matrixWorld.clone().invert());
+        // Intersect the outermost ivory ridge between its two middle mesh rings.
+        expect(local.distanceTo(ridge.closestPointToPoint(local, true, new T.Vector3()))).toBeLessThan(0.004);
         if (i < 3) expect(Math.abs(contact.x)).toBeLessThan(0.18);
         if (i >= 6) expect(contact.x).toBeLessThan(-0.13);
         expect(contact.y).toBeGreaterThan(0.96);

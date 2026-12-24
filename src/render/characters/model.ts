@@ -12,7 +12,7 @@ import { paperVow } from './paperVow';
 import { conjurer } from './conjurer';
 import { peony } from './peony';
 import { bindRobe } from './robe';
-import { katanaBow, masterSwordScale } from './dimensions';
+import { katanaBow, katanaWidth, masterSwordScale } from './dimensions';
 import { lining, scored } from './fracture';
 import { templeArmour, templeBlade, templeGreaves, templeStroke } from './shogun';
 
@@ -466,7 +466,7 @@ function sword(b: Brush, boss: boolean, spirit = false, temple = false, player =
     flat: Ring[] = [];
   for (let i = 0; i <= 9; i++) {
     const u = i / 9,
-      w = i === 9 ? 0.001 : (0.043 - 0.012 * u) * k;
+      w = i === 9 ? 0.001 : katanaWidth(u) * k;
     const z = k * (0.154 + u * 0.905),
       y = boss ? 0 : k * (player ? 0.096 * u * u + (i === 9 ? 0.026 : 0) : katanaBow(u));
     flat.push([0, y, z, w, 0.017 * k]);
