@@ -3111,31 +3111,49 @@ describe('3D character renderer', () => {
       r.dispose();
     }
   });
-  it.each([30, 60, 144])('keeps the trailing arms taut through the stride at %i Hz', (hz) => {
+  it.each([30, 60, 144])('holds both sprint elbows bent and quiet, with more swing at a run at %i Hz', (hz) => {
     const rig = new Rig(library, 'player');
     const v = hero();
     const dt = 1 / hz;
     for (const anim of ['run', 'sprint', 'waterSkim'] as const) {
       v.anim = anim;
       v.vel.z = anim === 'run' ? 8.5 : 12.5;
-      let min = Infinity,
-        max = -Infinity;
+      const bounds = { L: new T.Box3(), R: new T.Box3() };
+      const point = (o: T.Object3D) => new T.Vector3().setFromMatrixPosition(o.matrixWorld);
       for (let i = 0; i < hz * 2; i++) {
         v.pos.z += dt * v.vel.z;
         v.animTime = i * dt;
         rig.pose(v, dt);
-        const hand = rig.parts.handR;
         if (i < hz / 2) continue;
-        const y = hand.matrixWorld.elements[13] - hand.parent!.parent!.matrixWorld.elements[13];
-        min = Math.min(min, y);
-        max = Math.max(max, y);
+        for (const side of ['L', 'R'] as const) {
+          const wrist = point(rig.parts[`hand${side}`]);
+          const elbow = point(rig.parts[`arm${side}`]);
+          const shoulder = point(rig.parts[`upper${side}`]);
+          if (anim === 'sprint') {
+            const bend = elbow.clone().sub(shoulder).angleTo(wrist.clone().sub(elbow));
+            expect(bend).toBeGreaterThan(1.30);
+            expect(bend).toBeLessThan(1.42);
+          }
+          bounds[side].expandByPoint(wrist.sub(shoulder));
+        }
       }
-      expect(max - min).toBeLessThan(anim === 'run' ? 0.15 : 0.29);
-      expect(max - min).toBeGreaterThan(anim === 'run' ? 0.1 : 0.22);
+      for (const box of Object.values(bounds)) {
+        const span = box.getSize(new T.Vector3());
+        if (anim === 'sprint') {
+          expect(span.length()).toBeLessThan(0.055);
+          expect(span.z).toBeGreaterThan(0.02); // still a small beat
+        } else if (anim === 'run') {
+          expect(span.z).toBeGreaterThan(0.29);
+          expect(span.z).toBeLessThan(0.35);
+        } else {
+          expect(span.y).toBeGreaterThan(0.22);
+          expect(span.y).toBeLessThan(0.29);
+        }
+      }
     }
     rig.dispose();
   });
-  it('drives the torso forward, sweeps back the arms and keeps the stance foot in place at full speed', () => {
+  it('keeps the sprint lean and stance foot with hands tucked between hips and shoulders', () => {
     const v = hero(),
       rig = new Rig(library, 'player');
     const sample = (anim: 'sprint' | 'run', speed: number) => {
@@ -3157,8 +3175,11 @@ describe('3D character renderer', () => {
         pitch += Math.atan2(head[14] - hip[14], head[13] - hip[13]);
         span = Math.max(span, Math.abs(foot[14] - rig.parts.footR.matrixWorld.elements[14]));
         if (anim === 'sprint') {
-          expect(rig.parts.handL.matrixWorld.elements[14]).toBeLessThan(hip[14]);
-          expect(rig.parts.handR.matrixWorld.elements[14]).toBeLessThan(hip[14]);
+          for (const side of ['L', 'R'] as const) {
+            const hand = rig.parts[`hand${side}`].matrixWorld.elements[14];
+            expect(hand).toBeGreaterThan(hip[14]);
+            expect(hand).toBeLessThan(rig.parts[`upper${side}`].matrixWorld.elements[14]);
+          }
           if (foot[13] < 0.01 && lastY < 0.01) {
             planted++;
             drift += Math.abs(foot[14] - lastZ + speed * FIXED_DT);
@@ -4461,6 +4482,36 @@ describe('3D character renderer', () => {
       }
     }
     expect(toes[24][0].distanceTo(toes[23][0])).toBeLessThan(0.003);
+    rig.dispose();
+  });
+  it.each(['slide', 'sprintAttack', 'jump', 'wallRun'] as const)('carries the sprint arms into %s', (next) => {
+    const rig = new Rig(library, 'player');
+    const v = hero();
+    v.anim = 'sprint';
+    v.vel.z = 12.5;
+    for (let i = 0; i < 40; i++) {
+      v.pos.z += v.vel.z * FIXED_DT;
+      v.animTime = i * FIXED_DT;
+      rig.pose(v, FIXED_DT);
+    }
+    // Compare in rig space to remove the slide's whole-body compression.
+    const relative = (side: 'L' | 'R') => {
+      const p = (o: T.Object3D) => rig.scene.worldToLocal(new T.Vector3().setFromMatrixPosition(o.matrixWorld));
+      return p(rig.parts[`hand${side}`]).sub(p(rig.parts[`upper${side}`]));
+    };
+    const left = relative('L'),
+      right = relative('R');
+    v.anim = next;
+    v.animTime = v.animProgress = 0;
+    v.grounded = next === 'slide' || next === 'sprintAttack';
+    if (next === 'slide') v.height = 0.85;
+    if (next === 'jump') v.vel.y = 10;
+    if (next === 'wallRun') v.wallNormal = { x: -1, y: 0, z: 0 };
+    v.pos.z += v.vel.z * FIXED_DT;
+    rig.pose(v, FIXED_DT);
+    const max = next === 'wallRun' ? 0.18 : 0.1;
+    expect(relative('L').distanceTo(left)).toBeLessThan(max);
+    expect(relative('R').distanceTo(right)).toBeLessThan(max);
     rig.dispose();
   });
   it.each(['skid', 'throw'] as const)('blends sprint offsets into %s without dropping the hand or hood', (next) => {
