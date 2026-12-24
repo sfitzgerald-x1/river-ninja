@@ -448,6 +448,8 @@ export interface EnemySpawn {
   /** For ninjas: their class (default 'blade'). Never 'wisp' in level data: wisps are runtime actors of the Hollow
    *  Ronin's fight (the game rejects an authored wisp spawn). */
   class?: NinjaClass;
+  /** Render a non-ambush phantom in the white snow-assassin look (white robe, dark scarf; Mourners' graveyard). */
+  snowAssassin?: true;
   /** Unalerted idle: 'sit' = resting (e.g. around a camp fire, facing `yaw`); stands up when it becomes suspicious /
    *  alerted. Absent = stand / patrol as usual. */
   rest?: 'sit';
