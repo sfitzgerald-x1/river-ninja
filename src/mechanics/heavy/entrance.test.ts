@@ -320,10 +320,10 @@ describe('6. where nobody calls it', () => {
       w.step();
     }
     expect(asks, 'asked for a climb route').toBeGreaterThanOrEqual(1);
-    expect((h as B).climbRoute, 'climbRoute active before restart').not.toBeNull();
+    expect((h as unknown as { climbRoute: unknown }).climbRoute, 'climbRoute active before restart').not.toBeNull();
     // Put the battle back: restart() must put him behind his door whole with no climbRoute left
     h.restart(w.ctx());
-    expect((h as B).climbRoute, 'climbRoute cleared by dropAll on restart').toBeNull();
+    expect((h as unknown as { climbRoute: unknown }).climbRoute, 'climbRoute cleared by dropAll on restart').toBeNull();
     expect(distXZ(h.pos, POST), 'back at post behind door').toBeLessThan(0.1);
     expect(h.hp(), 'whole').toBe(h.maxHp());
     // Enter and alert again: asks afresh
