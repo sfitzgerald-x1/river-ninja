@@ -534,6 +534,9 @@ export class FoliageFade {
             vCaneCoverage=caneCoverage(instanceMatrix[3].xyz);
           #endif`);
       }
+      // Only leaves and grafted crown twigs get the original cut at the
+      // camera. Never bisect trunks or canes, or cut the low pressure brush.
+      const veil=tree && !cane && (material.alphaTest>0 || material.defines?.INK_CROWN_END);
       shader.fragmentShader = 'flat varying vec2 vGroveBand;\n' + (tree ? 'uniform float groveStrength;\n'+treeSight : screenDoor) + (cherry ? 'flat varying float vCherryCoverage;' : '') + (cane ? 'flat varying float vCaneCoverage;' : '') + '\n' + shader.fragmentShader.replace(shaderMain, `$&
         #ifdef INK_TREE_DOOR
           // Finish 6 is wood, 7 bamboo, 7.25 a snow-loaded cane.
@@ -545,7 +548,8 @@ export class FoliageFade {
           #endif
           // Ease only the trigger. At full strength every original Bayer
           // comparison, including the guard veto, is unchanged.
-          float threshold=groveStrength>0. ? 1.-(1.-groveThreshold())/groveStrength : 0.;
+          float openingStrength=${veil ? 'max(groveStrength,1.-smoothstep(2.25,4.,dot(groveRay,groveRay)))' : 'groveStrength'};
+          float threshold=openingStrength>0. ? 1.-(1.-groveThreshold())/openingStrength : 0.;
           // A graft or spray can cross the depth plane independently of
           // its trunk. Keep the authored coverage separate from LOD.
           ${cherry ? `if(vCherryCoverage<threshold && beforePlayer(groveRay,groveChest.xyz-cameraPosition)) discard;` : ''}
