@@ -290,7 +290,7 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
     level.rivers.push({
       leg: 4,
       points: [{ x: Sh.x - half, y: Sh.z }, { x: Sh.x + half, y: Sh.z }],
-      widths: [Sh.rz * 2, Sh.rz * 2],
+      widths: [(Sh.rz + 1) * 2, (Sh.rz + 1) * 2],
       surfaceY: [Sh.surface, Sh.surface],
       flow: 0,
     });
