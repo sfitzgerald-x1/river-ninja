@@ -5,38 +5,56 @@ All recordings are CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/);
   Author:  Kenney
   Address: https://opengameart.org/content/50-rpg-sound-effects
   Licence: CC0 1.0
-  Used in: step-earth/b, step-wood/a, step-wood/b, step-stone/b, jump/a, jump/b, land-soft/a, land-hard/a, roll/a, hit-body/a, blade-on-blade/b, shuriken-wood/a, shuriken-stone/a
+  Used in: blade-on-blade/b, step-earth/b, step-wood/b, step-stone/b, step-snow/b, jump/a, land-soft/a, land-hard/a, roll/a, sword-swish/b, sword-swish-heavy/b, hit-body/b, hit-body/c, hit-body-heavy/b, hit-body-heavy/c, shuriken-throw/a, shuriken-wood/a, shuriken-stone/a
 
 "100 CC0 SFX"
   Author:  rubberduck
   Address: https://opengameart.org/content/100-cc0-sfx
   Licence: CC0 1.0
-  Used in: step-wood/b, step-water/a, land-hard/a, hit-body/b, shuriken-stone/a
+  Used in: step-water/a, shuriken-throw/b, shuriken-stone/a
+
+"Footsteps Leather, Cloth, Armor"
+  Author:  HaelDB
+  Address: https://opengameart.org/content/footsteps-leather-cloth-armor
+  Licence: CC0 1.0 (offered under OGA-BY 3.0 or CC0 1.0; used here under CC0 1.0)
+  Used in: step-earth/a, step-earth/b, step-wood/a, step-wood/b, step-stone/a, step-stone/b, step-snow/a, step-snow/b, land-soft/a, land-hard/a
 
 "Fantozzi's Footsteps (Grass/Sand & Stone)"
   Author:  Fantozzi (submitted by qubodup)
   Address: https://opengameart.org/content/fantozzis-footsteps-grasssand-stone
   Licence: CC0 1.0
-  Used in: step-earth/a, step-earth/b, step-stone/a, step-stone/b, step-snow/b, land-hard/b, shuriken-stone/a
+  Used in: step-stone/a, step-stone/b, shuriken-stone/a
 
-"Swishes Sound Pack"
-  Author:  artisticdude
-  Address: https://opengameart.org/content/swishes-sound-pack
-  Licence: CC0 1.0
-  Used in: sword-swish/a, shuriken-throw/a
-
-"Swish - bamboo stick weapon swhoshes"
+"Impact"
   Author:  qubodup
-  Address: https://opengameart.org/content/swish-bamboo-stick-weapon-swhoshes
+  Address: https://opengameart.org/content/impact
   Licence: CC0 1.0
-  Used in: sword-swish/b
+  Used in: hit-body/a, hit-body-heavy/a
+
+"Punch"
+  Author:  qubodup
+  Address: https://opengameart.org/content/punch
+  Licence: CC0 1.0
+  Used in: hit-body/a, hit-body/b, hit-body/c, hit-body-heavy/a, hit-body-heavy/b, hit-body-heavy/c
+
+"12 wet towel hitting/falling/punching floor sounds"
+  Author:  qubodup
+  Address: https://opengameart.org/content/12-wet-towel-hittingfallingpunching-floor-sounds
+  Licence: CC0 1.0
+  Used in: hit-body/b, hit-body-heavy/b
+
+"Ripping Into Meat"
+  Author:  Eldritch Grim
+  Address: https://opengameart.org/content/ripping-into-meat
+  Licence: CC0 1.0
+  Used in: hit-body/c, hit-body-heavy/c
 
 "20 Sword Sound Effects (Attacks and Clashes)"
   Author:  StarNinjas
   Address: https://opengameart.org/content/20-sword-sound-effects-attacks-and-clashes
   Licence: CC0 1.0
-  Used in: blade-on-blade/a, shuriken-wood/a
+  Used in: blade-on-blade/a, sword-swish/c, sword-swish-heavy/c, shuriken-wood/a
 
 Synthesised by the script
-  Wholly:  step-snow/a, shuriken-throw/b
-  In part: step-wood/a, jump/b, land-hard/b, sword-swish/a, sword-swish/b, hit-body/b, blade-on-blade/b, shuriken-wood/a
+  Wholly:  sword-swish/a, sword-swish-heavy/a
+  In part: blade-on-blade/b, step-wood/a, step-wood/b, step-snow/a, step-snow/b, land-soft/a, land-hard/a, sword-swish/b, sword-swish/c, sword-swish-heavy/b, sword-swish-heavy/c, hit-body/b, hit-body/c, hit-body-heavy/b, hit-body-heavy/c, shuriken-throw/a, shuriken-throw/b, shuriken-wood/a

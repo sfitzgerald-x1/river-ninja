@@ -1,7 +1,7 @@
 // Which event makes which sound. No Web Audio, no DOM: it reads the event and the level and changes neither.
-import type { BossId, GameEvents, HitKind, Level, NinjaClass } from '../core/contract';
+import type { BossId, CharacterView, GameEvents, HitKind, Level, NinjaClass, Solid, SurfaceKind } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
-import type { PhysicsWorld } from '../core/physics';
+import type { PhysicsWorld, WaterHit } from '../core/physics';
 import { createFooting, type Footing, type SnowOn } from './ground';
 import { SOUNDS, dB, type SoundName } from './sounds';
 
@@ -23,7 +23,7 @@ export interface Cue {
 }
 
 export const LISTENED = [
-  'footstep', 'dodge', 'jump', 'land', 'swipe', 'hit', 'deflect', 'throw', 'projectileImpact',
+  'footstep', 'dodge', 'jump', 'land', 'swipe', 'chargeRelease', 'hit', 'deflect', 'throw', 'projectileImpact',
   'enemyTelegraph', 'barredGate', 'barredGateShut', 'gate', 'abilityUsed', 'teleport',
 ] as const satisfies readonly (keyof GameEvents)[];
 export type Listened = (typeof LISTENED)[number];
@@ -84,18 +84,43 @@ const SOFT = 5; // m/s: slower landings are only a step
 const HARD = 13;
 const RING = 64; // thrown blades remembered: more than are ever in the air
 const PROBE = 0.3; // m either side of an impact
+// dB, all against his own step at a run
+const WALK = -4;
+const SNEAK = -8;
+const OVER_WATER = -12; // against wading
+const OTHERS = -3;
+const THREAT = 8; // the heavy samurai and the bosses
+const UNSEEN = -5; // a kill from behind, against an ordinary blow
+const WET = 0.05; // m: water counts up to so far under his feet, as in the player's motor (groundTick)
+const LIFT = 0.2; // m: he is drawn between two steps of the simulation, so a stair may lie a little over his feet
+
+/** The player's feet that touched down in this frame, as the character renderer posed them (the source of the footprints in the snow). `landing`: both feet after a fall. */
+export interface FootDown {
+  landing: boolean;
+}
+/** As much of the player's view as his steps need. */
+export type Walker = Pick<CharacterView, 'pos' | 'anim' | 'motorAnim'>;
 
 export interface Listener {
   hear<K extends Listened>(type: K, e: GameEvents[K]): Cue | null;
+  /** Every frame, before `tread`. `feet`: the frame says which feet touched down, if any. From the first such frame on, his own `footstep` events are silent, but over water. */
+  look(me: Walker | undefined, feet: boolean): void;
+  /** One foot of his has touched down: the step, by what he stands on now. */
+  tread(me: Walker): Cue | null;
 }
 
-export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'>; playerId: () => number; snowOn?: SnowOn; all?: boolean }): Listener {
+export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'> & Partial<Pick<PhysicsWorld, 'waterAt' | 'groundHeight'>>; playerId: () => number; snowOn?: SnowOn; all?: boolean }): Listener {
   const footing = createFooting(o.level, o.snowOn);
   const struck = createFooting(o.level); // a star goes through the snow and rings on what is under it
   const out: Cue = { name: 'step-earth', x: 0, y: 0, z: 0, owner: 0, own: false, gain: 1, speed: 1, after: 0 };
   const ids = new Float64Array(RING).fill(NaN);
   const throwers = new Float64Array(RING);
   let next = 0;
+  let told = false; // his steps come from his feet
+  let skims = false; // he runs over water
+  let sneaks = false;
+  const water: Partial<WaterHit> = {};
+  const under: { y: number; solid: Solid | null } = { y: 0, solid: null };
   const from: Vec3 = { x: 0, y: 0, z: 0 };
   const to: Vec3 = { x: 0, y: 0, z: 0 };
 
@@ -110,6 +135,10 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
     out.speed = speed;
     out.after = 0;
     return out;
+  };
+  const threatens = (id: number): boolean => {
+    for (const s of o.level.spawns.enemies) if (s.id === id) return s.kind !== 'ninja' || s.class === 'heavy';
+    return false;
   };
   const isHeavy = (id: number, kind: Tell, duration: number): boolean => {
     for (const s of o.level.spawns.enemies) {
@@ -132,7 +161,10 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
   const hears: { [K in Listened]: (e: GameEvents[K]) => Cue | null } = {
     footstep(e) {
       const own = e.id === o.playerId();
-      return cue(STEP[footing(e.surface, e.pos.x, e.pos.y, e.pos.z)], e.pos, e.id, own, (e.run ? 0 : -5) + (own ? 0 : -4));
+      if (own && skims && e.surface === 'water') return cue('step-water', e.pos, e.id, true, OVER_WATER, 1.25); // (no foot is reported there)
+      if (own && told) return null;
+      const slow = e.run ? 0 : own && sneaks ? SNEAK : WALK;
+      return cue(STEP[footing(e.surface, e.pos.x, e.pos.y, e.pos.z)], e.pos, e.id, own, slow + (own ? 0 : threatens(e.id) ? THREAT : OTHERS));
     },
     dodge: (e) => (e.air ? null : cue('roll', e.pos, e.id, e.id === o.playerId())),
     jump: (e) => cue('jump', e.pos, e.id, e.id === o.playerId(), 0, e.kind === 'double' || e.kind === 'wall' ? 1.12 : 1),
@@ -143,16 +175,19 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       return cue('land-soft', e.pos, e.id, own, -8 * (1 - (e.impact - SOFT) / (HARD - SOFT)));
     },
     swipe(e) {
-      const big = e.style === 'heavy' || e.style === 'wide' || e.style === 'launcher';
-      return cue('sword-swish', e.pos, e.ownerId, e.ownerId === o.playerId(), big ? 2 : 0, big ? 0.85 : e.air ? 1.06 : 1);
+      const big = e.style === 'heavy' || e.style === 'wide' || e.style === 'launcher' || threatens(e.ownerId);
+      return cue(big ? 'sword-swish-heavy' : 'sword-swish', e.pos, e.ownerId, e.ownerId === o.playerId(), 0, !big && e.air ? 1.06 : 1);
     },
+    // (the spin says no `swipe`: this is its only sound in the air)
+    chargeRelease: (e) => cue('sword-swish-heavy', e.pos, e.ownerId, e.ownerId === o.playerId()),
     hit(e) {
       const how = HIT[e.kind];
       if (how === 'none') return null;
       const me = o.playerId();
-      const big = e.heavy || e.killed;
+      const unseen = e.kind === 'assassination'; // (sent as heavy; but a ninja's kill from behind is quiet)
+      const big = !unseen && (e.heavy || e.kind === 'spin');
       // a star that strikes far away is heard from there, though it is his
-      return cue('hit-body', e.pos, e.attackerId, e.targetId === me || (how === 'near' && e.attackerId === me), big ? 2 : 0, big ? 0.9 : 1);
+      return cue(big ? 'hit-body-heavy' : 'hit-body', e.pos, e.attackerId, e.targetId === me || (how === 'near' && e.attackerId === me), unseen ? UNSEEN : !big && e.killed ? 2 : 0);
     },
     deflect(e) {
       // `guard` is also set on a star he rolled or stepped away from, so `by` is asked first
@@ -234,6 +269,22 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
     hear(type, e) {
       const c = hears[type](e);
       return c && (o.all || SOUNDS[c.name].game) ? c : null;
+    },
+    look(me, feet) {
+      const anim = me && (me.motorAnim ?? me.anim);
+      skims = anim === 'waterSkim';
+      sneaks = anim === 'sneak';
+      if (feet) told = true;
+    },
+    tread(me) {
+      const anim = me.motorAnim ?? me.anim;
+      if (anim === 'waterSkim') return null; // there his events count
+      const { x, y, z } = me.pos;
+      const w = o.physics.waterAt?.(x, z, water);
+      let surface: SurfaceKind = 'terrain';
+      if (w && w.surfaceY >= y - WET) surface = 'water';
+      else surface = o.physics.groundHeight?.(x, z, y + LIFT, under).solid?.material ?? 'terrain';
+      return cue(STEP[footing(surface, x, y, z)], me.pos, o.playerId(), true, anim === 'sneak' ? SNEAK : anim === 'walk' ? WALK : 0);
     },
   };
 }

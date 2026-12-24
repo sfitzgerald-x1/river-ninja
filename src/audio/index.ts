@@ -5,12 +5,13 @@ import type { PhysicsWorld } from '../core/physics';
 import { Engine } from './engine';
 import type { SnowOn } from './ground';
 import { Places, type Heard } from './lasting';
-import { LISTENED, createListener, type Listened } from './listen';
+import { LISTENED, createListener, type FootDown, type Listened } from './listen';
 import { createSettings, type SoundSettings } from './settings';
-import type { LastingName, SoundName } from './sounds';
+import type { LastingName, SoundName, Version } from './sounds';
 
 export type { Heard } from './lasting';
-export { SOUNDS, type LastingName, type SoundName } from './sounds';
+export type { FootDown } from './listen';
+export { SOUNDS, type LastingName, type SoundName, type Version } from './sounds';
 export type { SoundSettings } from './settings';
 
 export interface GameAudio {
@@ -18,14 +19,15 @@ export interface GameAudio {
   load(): void;
   /** every drawn frame. `m`: the camera's matrixWorld.elements (right = 0..2, position = 12..14). `me`: the player's view (any
    *  CharacterView; with the HUD's `fireCharge` on it the held charge is heard too), `fires`: the burning ground, both as the game
-   *  draws them this frame */
-  frame(m: ArrayLike<number>, paused: boolean, me?: Heard, fires?: readonly FireZoneView[]): void;
+   *  draws them this frame. `feet`: which of his feet touched down in this frame; null or an empty list: none. Once it is given, his
+   *  steps come from it; left out, from his `footstep` events. */
+  frame(m: ArrayLike<number>, paused: boolean, me?: Heard, fires?: readonly FireZoneView[], feet?: readonly FootDown[] | null): void;
   readonly settings: SoundSettings;
   /** true once the files are decoded and the context runs */
   readonly ready: boolean;
   /** The last sounds started, newest last, 16 at most; of a lasting sound, when it begins to be heard. `silent`: it has no files yet, so
    *  nothing was played. `at`: performance.now() in ms. The array and its entries are reused: copy what you keep. */
-  readonly heard: readonly { name: SoundName; version: 'a' | 'b'; at: number; silent: boolean }[];
+  readonly heard: readonly { name: SoundName; version: Version; at: number; silent: boolean }[];
   /** How loud each lasting sound is now, 0..1 before the volume. One object; `frame` keeps it up to date while `ready`. */
   readonly lasting: Readonly<Record<LastingName, number>>;
   dispose(): void;
@@ -72,9 +74,20 @@ export function createAudio(o: {
       return engine.ready;
     },
     load: () => safely(() => engine.load()),
-    frame(m, paused, me, fires) {
+    frame(m, paused, me, fires, feet) {
       try {
         engine.frame(m, paused, me, fires);
+      } catch (e) {
+        engine.complain(e);
+      }
+      try {
+        // (feet without a view: nobody can tell what they stand on, so his events go on)
+        listener.look(me, me !== undefined && feet !== undefined);
+        if (paused || !me || !feet) return;
+        for (let i = 0; i < feet.length; i++) {
+          const cue = feet[i].landing ? null : listener.tread(me);
+          if (cue) engine.play(cue);
+        }
       } catch (e) {
         engine.complain(e);
       }

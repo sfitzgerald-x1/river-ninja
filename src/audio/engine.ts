@@ -4,7 +4,7 @@ import { Rng } from '../core/math';
 import { GLIDE, LASTING, type Heard, type Places } from './lasting';
 import type { Cue } from './listen';
 import type { SoundSettings } from './settings';
-import { SOUNDS, SOUND_NAMES, dB, type LastingName, type SoundName } from './sounds';
+import { SOUNDS, SOUND_NAMES, VERSIONS, dB, type LastingName, type SoundName, type Version } from './sounds';
 
 const VOICES = 24;
 const SAME = 4; // of one sound
@@ -18,6 +18,7 @@ const PAN = 0.7;
 const PAN_FIRST = 1;
 const PAN_OWN = 0.15;
 const ONSET = dB(-50); // MP3 decoders may put silence first: the sound starts where this is passed …
+const ONSET_SOFT = dB(-36); // … or this much of its own peak, if that is less: a step is so soft that the first one would cut into it …
 const LEAD = 0.002; // … less this much (s)
 const KEPT = 16;
 const EVERY = 0.1; // s: how often the lasting sounds are worked out
@@ -34,6 +35,7 @@ interface Take {
 interface Bank {
   a: Take[];
   b: Take[];
+  c: Take[];
   last: number;
 }
 interface Voice {
@@ -55,7 +57,7 @@ interface Voice {
 }
 export interface HeardSound {
   name: SoundName;
-  version: 'a' | 'b';
+  version: Version;
   /** performance.now() at its start, ms. */
   at: number;
   /** Without files: nothing was played. */
@@ -68,7 +70,7 @@ interface Long {
   gain: GainNode | null;
   pan: StereoPannerNode | null;
   src: AudioBufferSourceNode | null;
-  version: 'a' | 'b';
+  version: Version;
   /** Heard, or silent for less than REST. */
   on: boolean;
   /** Where loudness and side glide to, as last sent. */
@@ -218,7 +220,8 @@ export class Engine {
     } else if ((full && !out) || (out && out.loud >= loud)) return;
     if (!free) return;
 
-    const version = this.settings.pick(cue.name) === 'b' && bank.b.length ? 'b' : 'a';
+    const wanted = this.settings.pick(cue.name);
+    const version = bank[wanted].length ? wanted : 'a';
     const takes = bank[version];
     if (!takes.length) return;
     let n = 0;
@@ -259,7 +262,7 @@ export class Engine {
     this.note(cue.name, version, false);
   }
 
-  private note(name: SoundName, version: 'a' | 'b', silent: boolean): void {
+  private note(name: SoundName, version: Version, silent: boolean): void {
     const h = this.blank.pop() ?? this.heard.shift()!;
     h.name = name;
     h.version = version;
@@ -361,7 +364,7 @@ export class Engine {
   private loop(l: Long): boolean {
     const bank = this.banks.get(l.name);
     l.version = this.settings.pick(l.name);
-    const take = bank && (l.version === 'b' && bank.b.length ? bank.b[0] : bank.a[0]);
+    const take = bank && (bank[l.version][0] ?? bank.a[0]);
     if (!take || !l.gain) return false;
     l.src?.stop();
     l.src?.disconnect();
@@ -516,9 +519,8 @@ export class Engine {
   private async decodeAll(ctx: AudioContext, index: Record<string, unknown>, bin: ArrayBuffer): Promise<void> {
     let any = false;
     for (const name of SOUND_NAMES) {
-      const bank: Bank = { a: [], b: [], last: 0 };
-      for (const version of ['a', 'b'] as const) {
-        if (version === 'b' && SOUNDS[name].versions === 1) continue;
+      const bank: Bank = { a: [], b: [], c: [], last: 0 };
+      for (const version of VERSIONS.slice(0, SOUNDS[name].versions)) {
         const rows = index[`${name}/${version}`];
         if (!Array.isArray(rows)) {
           this.complain(new Error(`first.json has no ${name}/${version}`));
@@ -551,9 +553,12 @@ function decodeOne(ctx: AudioContext, bytes: ArrayBuffer): Promise<AudioBuffer> 
   });
 }
 
-/** Where to start in a decoded file (s). */
+/** Where to start in a decoded file (s). tools/make.py measures the start in the same way. */
 function onset(b: AudioBuffer): number {
   const x = b.getChannelData(0);
-  for (let i = 0; i < x.length; i++) if (Math.abs(x[i]) > ONSET) return Math.max(0, i / b.sampleRate - LEAD);
+  let peak = 0;
+  for (let i = 0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]));
+  const least = Math.min(ONSET, peak * ONSET_SOFT);
+  for (let i = 0; i < x.length; i++) if (Math.abs(x[i]) > least) return Math.max(0, i / b.sampleRate - LEAD);
   return 0;
 }

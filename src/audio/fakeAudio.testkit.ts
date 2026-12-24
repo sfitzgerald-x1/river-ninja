@@ -95,14 +95,13 @@ export function fakeBrowser(stub: (name: string, value: unknown) => void, names:
   FakeContext.all = [];
   const index: Record<string, [number, number][]> = {};
   names.forEach((n, i) => {
-    index[`${n}/a`] = [[i * 8, 4]];
-    index[`${n}/b`] = [[i * 8 + 4, 4]];
+    ['a', 'b', 'c'].forEach((v, k) => (index[`${n}/${v}`] = [[i * 12 + k * 4, 4]]));
   });
   stub('window', new EventTarget());
   stub('document', Object.assign(new EventTarget(), { hidden: false }));
   stub('localStorage', { getItem: () => null, setItem: () => undefined });
   stub('AudioContext', FakeContext);
-  stub('fetch', (url: string) => Promise.resolve(url.endsWith('.json') ? new Response(JSON.stringify(index)) : new Response(new ArrayBuffer(names.length * 8))));
+  stub('fetch', (url: string) => Promise.resolve(url.endsWith('.json') ? new Response(JSON.stringify(index)) : new Response(new ArrayBuffer(names.length * 12))));
 }
 
 export const camera = (x = 0, y = 0, z = 0): number[] => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];

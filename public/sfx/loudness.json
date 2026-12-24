@@ -1,0 +1,95 @@
+{
+ "blade-on-blade/a": {
+  "db": 0.0
+ },
+ "blade-on-blade/b": {
+  "db": 1.1
+ },
+ "step-earth/a": {
+  "db": -26.0
+ },
+ "step-earth/b": {
+  "db": -26.0
+ },
+ "step-wood/a": {
+  "db": -26.0
+ },
+ "step-wood/b": {
+  "db": -26.0
+ },
+ "step-stone/a": {
+  "db": -26.0
+ },
+ "step-stone/b": {
+  "db": -26.0
+ },
+ "step-snow/a": {
+  "db": -24.0
+ },
+ "step-snow/b": {
+  "db": -24.0
+ },
+ "step-water/a": {
+  "db": -14.0
+ },
+ "jump/a": {
+  "db": -26.0
+ },
+ "land-soft/a": {
+  "db": -22.0
+ },
+ "land-hard/a": {
+  "db": -14.0
+ },
+ "roll/a": {
+  "db": -24.0
+ },
+ "sword-swish/a": {
+  "db": -15.0
+ },
+ "sword-swish/b": {
+  "db": -15.0
+ },
+ "sword-swish/c": {
+  "db": -15.0
+ },
+ "sword-swish-heavy/a": {
+  "db": -10.9
+ },
+ "sword-swish-heavy/b": {
+  "db": -11.0
+ },
+ "sword-swish-heavy/c": {
+  "db": -11.0
+ },
+ "hit-body/a": {
+  "db": -5.0
+ },
+ "hit-body/b": {
+  "db": -5.0
+ },
+ "hit-body/c": {
+  "db": -5.0
+ },
+ "hit-body-heavy/a": {
+  "db": -2.0
+ },
+ "hit-body-heavy/b": {
+  "db": -2.1
+ },
+ "hit-body-heavy/c": {
+  "db": -2.1
+ },
+ "shuriken-throw/a": {
+  "db": -22.0
+ },
+ "shuriken-throw/b": {
+  "db": -22.0
+ },
+ "shuriken-wood/a": {
+  "db": -11.1
+ },
+ "shuriken-stone/a": {
+  "db": -10.0
+ }
+}

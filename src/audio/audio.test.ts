@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { Engine } from './engine';
-import { FIXED_DT, type Actor, type GameEvents, type Level, type SimContext } from '../core/contract';
+import { FIXED_DT, type Actor, type CharacterView, type GameEvents, type Level, type SimContext } from '../core/contract';
 import { EventBus } from '../core/events';
 import { scriptedInput } from '../core/input';
 import { v3 } from '../core/math';
@@ -8,7 +8,7 @@ import { PhysicsWorld } from '../core/physics';
 import { Sim } from '../core/sim';
 import { makeTestLevel } from '../core/testLevel';
 import { createAudio, type GameAudio } from './index';
-import { SOUNDS, SOUND_NAMES, type SoundName } from './sounds';
+import { SOUNDS, SOUND_NAMES, VERSIONS, type SoundName, type Version } from './sounds';
 
 type FS = { existsSync(p: URL): boolean; readFileSync(p: URL, e: string): string; readdirSync(p: URL): string[]; statSync(p: URL): { size: number } };
 const { existsSync, readFileSync, readdirSync, statSync } = (await import(/* @vite-ignore */ 'node:fs' as string)) as FS;
@@ -119,7 +119,7 @@ function files(): { index: Record<string, [number, number][]>; bin: ArrayBuffer 
   const index: Record<string, [number, number][]> = {};
   let at = 0;
   for (const n of SOUND_NAMES)
-    for (const v of SOUNDS[n].versions === 2 ? ['a', 'b'] : ['a'])
+    for (const v of VERSIONS.slice(0, SOUNDS[n].versions))
       index[`${n}/${v}`] = Array.from({ length: SOUNDS[n].takes }, () => [(at += 4) - 4, 4] as [number, number]);
   return { index, bin: new ArrayBuffer(at) };
 }
@@ -180,6 +180,7 @@ function every(events: EventBus<GameEvents>, id = ME): void {
   events.emit('jump', { id, pos, kind: 'double' });
   events.emit('land', { id, pos, impact: 15 });
   events.emit('swipe', { ownerId: id, pos, dir: up, planeNormal: up, radius: 2, arc: 2, comboIndex: 0, air: false });
+  events.emit('chargeRelease', { ownerId: id, pos, radius: 2, charge: 1 });
   events.emit('hit', { attackerId: id, targetId: 9, pos, damage: 1, kind: 'swipe', dir: up, killed: false, heavy: false });
   events.emit('deflect', { attackerId: id, targetId: 9, pos, guard: true, kind: 'swipe' });
   events.emit('throw', { ownerId: id, projectileId: 5, pos, vel: up });
@@ -416,32 +417,60 @@ describe('frame and settings', () => {
     expect(g.calls.at(-1)![1]).toBeCloseTo(0.7);
   });
 
-  it('volume, mute and A or B take effect at once and are kept', async () => {
+  it('volume, mute and the version take effect at once and are kept', async () => {
     const { events, audio, ctx } = await playing();
     const s = audio.settings;
     let told = 0;
     const off = s.onChange(() => told++);
-    expect([s.volume, s.muted, s.pick('jump')]).toEqual([0.7, false, 'a']);
+    expect([s.volume, s.muted, s.pick('hit-body')]).toEqual([0.7, false, 'a']);
     s.volume = 0.4;
     expect(ctx.master.gain.value).toBeCloseTo(0.4);
     s.muted = true;
     expect(ctx.master.gain.value).toBe(0);
-    s.choose('jump', 'b');
+    s.choose('hit-body', 'c');
     s.choose('roll', 'b'); // it has one version
-    events.emit('jump', jump(ME));
-    expect(audio.heard.at(-1)).toMatchObject({ name: 'jump', version: 'b' });
+    s.choose('blade-on-blade', 'c'); // it has two
+    s.choose('step-snow', 'b'); // it is like another one
+    events.emit('hit', { attackerId: ME, targetId: 9, pos: v3(), damage: 1, kind: 'swipe', dir: v3(), killed: false, heavy: false });
+    expect(audio.heard.at(-1)).toMatchObject({ name: 'hit-body', version: 'c' });
     expect(told).toBe(3);
     off();
     const again = make().audio.settings;
-    expect([again.volume, again.muted, again.pick('jump'), again.pick('roll'), again.pick('step-snow')]).toEqual([0.4, true, 'b', 'a', 'a']);
+    const names: SoundName[] = ['hit-body', 'hit-body-heavy', 'roll', 'blade-on-blade', 'step-snow', 'step-earth'];
+    expect([again.volume, again.muted, ...names.map((n) => again.pick(n))]).toEqual([0.4, true, 'c', 'c', 'a', 'a', 'a', 'a']);
+    s.choose('hit-body', 'a');
+    expect(make().audio.settings.pick('hit-body')).toBe('a');
     s.volume = 7;
     s.volume = NaN;
     expect(s.volume).toBe(1);
     expect(told).toBe(3);
   });
 
+  it('a sound that is like another one follows its choice at once, and has as many versions', () => {
+    const s = make().audio.settings;
+    const like = SOUND_NAMES.filter((n) => SOUNDS[n].like);
+    expect([...like].sort()).toEqual(['hit-body-heavy', 'step-snow', 'step-stone', 'step-wood', 'sword-swish-heavy']);
+    for (const n of like) {
+      const other = SOUNDS[n].like!;
+      expect(SOUNDS[n].versions, n).toBe(SOUNDS[other].versions);
+      expect(SOUNDS[other].like, 'no chains').toBeUndefined();
+      for (const v of [...VERSIONS.slice(0, SOUNDS[n].versions), 'a'] as Version[]) {
+        s.choose(other, v);
+        expect(s.pick(n), n).toBe(v);
+      }
+    }
+  });
+
+  it('the choices between the first sounds are dropped, volume and mute are kept', () => {
+    store.set('river-ninja-sound', '{"volume":0.3,"muted":true,"b":["step-earth","hit-body","sword-swish"]}');
+    const s = make().audio.settings;
+    expect([s.volume, s.muted, ...SOUND_NAMES.map((n) => s.pick(n))]).toEqual([0.3, true, ...SOUND_NAMES.map(() => 'a')]);
+    s.volume = 0.5;
+    expect(JSON.parse(store.get('river-ninja-sound')!)).toEqual({ volume: 0.5, muted: true, picked: {} });
+  });
+
   it('damaged settings are the defaults', () => {
-    for (const bad of ['{', 'null', '[]', '{"volume":9,"muted":"x","b":["nonsense",3]}']) {
+    for (const bad of ['{', 'null', '[]', '{"volume":9,"muted":"x","b":["nonsense",3]}', '{"picked":null}', '{"picked":{"nonsense":"b","jump":"b","hit-body":"d","sword-swish":3,"step-snow":"b"}}']) {
       store.set('river-ninja-sound', bad);
       const s = make().audio.settings;
       expect([s.volume, s.muted, ...SOUND_NAMES.map((n) => s.pick(n))]).toEqual([0.7, false, ...SOUND_NAMES.map(() => 'a')]);
@@ -557,7 +586,7 @@ describe('it only listens', () => {
         sim.step(scriptedInput(['forward', ...side], i % 70 === 40 ? ['jump'] : []), FIXED_DT);
         const p = sim.player!.pos;
         log.push(`${p.x} ${p.y} ${p.z}`);
-        audio?.frame(camera(p.x, p.y + 2, p.z - 5), false);
+        audio?.frame(camera(p.x, p.y + 2, p.z - 5), false, { pos: p, anim: 'run' } as CharacterView, undefined, i % 15 === 0 ? [{ landing: false }] : null);
         if (sound) FakeContext.all[0].currentTime += FIXED_DT;
       }
       return log;
@@ -590,7 +619,7 @@ describe('public/sfx', () => {
   const made = existsSync(json) && existsSync(bin);
   it.skipIf(!made)(made ? 'first.json names every take and fits first.bin' : 'SKIPPED, the files are not made yet: python3 src/audio/tools/make.py <raw folder> public/sfx', () => {
     const index = JSON.parse(readFileSync(json, 'utf8')) as Record<string, [number, number][]>;
-    const want = SOUND_NAMES.flatMap((n: SoundName) => (SOUNDS[n].versions === 2 ? [`${n}/a`, `${n}/b`] : [`${n}/a`]));
+    const want = SOUND_NAMES.flatMap((n: SoundName) => VERSIONS.slice(0, SOUNDS[n].versions).map((v) => `${n}/${v}`));
     expect(Object.keys(index).sort()).toEqual([...want].sort());
     let end = 0;
     for (const key of Object.keys(index)) {
@@ -602,5 +631,18 @@ describe('public/sfx', () => {
       }
     }
     expect(end).toBe(statSync(bin).size);
+  });
+
+  const loud = new URL('../../public/sfx/loudness.json', import.meta.url);
+  const told = existsSync(loud);
+  it.skipIf(!told)(told ? 'loudness.json has every version, as loud to the ear as the table says' : 'SKIPPED, loudness.json is not made yet: python3 src/audio/tools/make.py <raw folder> public/sfx', () => {
+    const rows = JSON.parse(readFileSync(loud, 'utf8')) as Record<string, { db: number }>;
+    expect(Object.keys(rows).sort()).toEqual(SOUND_NAMES.flatMap((n) => VERSIONS.slice(0, SOUNDS[n].versions).map((v) => `${n}/${v}`)).sort());
+    expect(rows['blade-on-blade/a'].db).toBe(0);
+    for (const [key, { db }] of Object.entries(rows)) {
+      const name = key.split('/')[0] as SoundName;
+      if (name === 'blade-on-blade') continue; // (made to a plain level)
+      expect(Math.abs(db - (SOUNDS[name].level - SOUNDS['blade-on-blade'].level)), key).toBeLessThanOrEqual(1);
+    }
   });
 });

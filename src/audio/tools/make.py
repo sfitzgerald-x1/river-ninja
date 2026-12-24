@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes public/sfx/first.bin, first.json and CREDITS.txt from the raw packs.
+"""Makes public/sfx/first.bin, first.json, loudness.json and CREDITS.txt from the raw packs.
 
     python3 make.py <raw folder> <public/sfx>
 
@@ -19,20 +19,26 @@ import numpy as np
 SR = 44100
 BITRATE = "80k"
 PEAK = -3.0  # dBFS, of the decoded file
-OFF = 1.0  # dB, how far the level may be off
+OFF = 1.0  # dB, how far the loudness may be off
 QUIET_START = 0.005  # s
 LONGEST = 0.6  # s
 ALL = 600_000  # bytes
-SILENCE = 10 ** (-50 / 20)  # the game looks for the start with the same threshold
+SILENCE = 10 ** (-50 / 20)  # the game looks for the start with the same threshold …
+SOFT = 10 ** (-36 / 20)  # … or with this much of the peak, if that is less
 
-# folder: title, author, address
+# folder: title, author, address, what else there is to say of the licence
+STARNINJAS = ("20 Sword Sound Effects (Attacks and Clashes)", "StarNinjas", "https://opengameart.org/content/20-sword-sound-effects-attacks-and-clashes", "")
 PACKS = {
-    "kenney-rpg": ("50 RPG sound effects", "Kenney", "https://opengameart.org/content/50-rpg-sound-effects"),
-    "rubberduck-100": ("100 CC0 SFX", "rubberduck", "https://opengameart.org/content/100-cc0-sfx"),
-    "fantozzi-steps": ("Fantozzi's Footsteps (Grass/Sand & Stone)", "Fantozzi (submitted by qubodup)", "https://opengameart.org/content/fantozzis-footsteps-grasssand-stone"),
-    "artisticdude-swishes": ("Swishes Sound Pack", "artisticdude", "https://opengameart.org/content/swishes-sound-pack"),
-    "qubodup-swoshes": ("Swish - bamboo stick weapon swhoshes", "qubodup", "https://opengameart.org/content/swish-bamboo-stick-weapon-swhoshes"),
-    "starninjas-clash": ("20 Sword Sound Effects (Attacks and Clashes)", "StarNinjas", "https://opengameart.org/content/20-sword-sound-effects-attacks-and-clashes"),
+    "kenney-rpg": ("50 RPG sound effects", "Kenney", "https://opengameart.org/content/50-rpg-sound-effects", ""),
+    "rubberduck-100": ("100 CC0 SFX", "rubberduck", "https://opengameart.org/content/100-cc0-sfx", ""),
+    "haeldb-steps": ("Footsteps Leather, Cloth, Armor", "HaelDB", "https://opengameart.org/content/footsteps-leather-cloth-armor", " (offered under OGA-BY 3.0 or CC0 1.0; used here under CC0 1.0)"),
+    "fantozzi-steps": ("Fantozzi's Footsteps (Grass/Sand & Stone)", "Fantozzi (submitted by qubodup)", "https://opengameart.org/content/fantozzis-footsteps-grasssand-stone", ""),
+    "qubodup-impact": ("Impact", "qubodup", "https://opengameart.org/content/impact", ""),
+    "qubodup-punch": ("Punch", "qubodup", "https://opengameart.org/content/punch", ""),
+    "qubodup-towel": ("12 wet towel hitting/falling/punching floor sounds", "qubodup", "https://opengameart.org/content/12-wet-towel-hittingfallingpunching-floor-sounds", ""),
+    "eldritch-meat": ("Ripping Into Meat", "Eldritch Grim", "https://opengameart.org/content/ripping-into-meat", ""),
+    "starninjas-clash": STARNINJAS,
+    "starninjas-sword": STARNINJAS,  # the same pack: its swings
 }
 
 
@@ -98,28 +104,51 @@ def kenney(stem):
     return raw("kenney-rpg", stem)
 
 
-def step(n):
-    return kenney(f"footstep{n:02d}")
+def cloth(i):
+    return kenney(f"cloth{i % 4 + 1}")
 
 
 def duck(stem):
     return raw("rubberduck-100", stem)
 
 
-def sand(i):
-    return raw("fantozzi-steps", "Fantozzi-Sand" + ("L1", "L2", "L3", "R2", "R3")[i % 5])
+def cloth_step(i):
+    return raw("haeldb-steps", f"step_cloth{i % 4 + 1}")
 
 
 def stone(i):
     return raw("fantozzi-steps", "Fantozzi-Stone" + ("L1", "L2", "L3", "R1", "R2")[i % 5])
 
 
-def swish(n):
-    return raw("artisticdude-swishes", f"swish-{n}")
+def meat_blow(i):
+    return raw("qubodup-impact", "qubodupImpactMeat" + ("02", "01")[i % 2])
 
 
-def swosh(n):
-    return raw("qubodup-swoshes", f"swosh-{n:02d}")
+def punch(i):
+    return raw("qubodup-punch", f"qubodupPunch{i % 4 + 2:02d}")
+
+
+def towel(n):
+    return raw("qubodup-towel", f"wet_towel_on_floor-{n:02d}")
+
+
+MEAT = [(3.61, 3.79), (7.70, 7.86), (14.80, 14.93), (26.92, 27.10), (2.98, 3.17), (1.82, 2.03)]  # s, in the whole recording
+
+
+def meat(i):
+    pack, stem = "eldritch-meat", "rippingintomeat_0"
+    used.setdefault(pack, set()).add(KEY)
+    if (pack, stem) not in cache:
+        cache[pack, stem] = decode(find(pack, stem))  # (whole: the times count from its start)
+    a, b = MEAT[i]
+    x = cache[pack, stem][sec(a) : sec(b)]
+    if not len(x):
+        raise SystemExit(f"{pack}/{stem} is shorter than {b} s")
+    return unit(x)
+
+
+def edge(i):
+    return raw("starninjas-sword", ("sword.1", "sword.10")[i % 2])
 
 
 def clash(n):
@@ -136,6 +165,19 @@ def loudest(x):
         x = np.concatenate([x, np.zeros(w - len(x))])
     c = np.concatenate([[0.0], np.cumsum(x * x)])
     return math.sqrt(max(0.0, float(np.max(c[w:] - c[:-w])) / w))
+
+
+def a_curve(f):
+    """The A-weighting as a factor, before it is set to 1 at 1 kHz."""
+    f2 = np.asarray(f, dtype=np.float64) ** 2
+    return 12194.0**2 * f2 * f2 / ((f2 + 20.6**2) * np.sqrt((f2 + 107.7**2) * (f2 + 737.9**2)) * (f2 + 12194.0**2))
+
+
+def ear(x):
+    """As `loudest`, after A-weighting: how loud it is to the ear."""
+    n = len(x) + sec(0.3)  # room, so that the end does not run into the start
+    curve = a_curve(np.fft.rfftfreq(n, 1 / SR)) / a_curve(1000.0)
+    return loudest(np.fft.irfft(np.fft.rfft(x, n) * curve, n))
 
 
 def unit(x):
@@ -203,6 +245,34 @@ def high(x, f):
     return biquad(x, "high", f)
 
 
+def dull(x, f):
+    """24 dB an octave."""
+    return low(low(x, f), f)
+
+
+def middle(x, lo, hi):
+    return high(low(x, hi), lo)
+
+
+def attack(x, rise):
+    """From its first strong moment on, swelling in for `rise` s: no lead-in, no click."""
+    x = x[max(0, int(np.argmax(np.abs(x) >= 0.5 * np.max(np.abs(x)))) - sec(0.001)) :].copy()
+    n = min(sec(rise), len(x))
+    x[:n] *= np.sin(np.linspace(0, np.pi / 2, n)) ** 2
+    return x
+
+
+def piece(x, length, at=0.0):
+    """As `cut`, but never from behind its end."""
+    return cut(x, length, max(0.0, min(at, len(x) / SR - length)))
+
+
+def rounded(x, over=9.0):
+    """Rounds off what stands more than `over` dB above its loudest 50 ms, so that a dull sound can be loud."""
+    top = loudest(x) * db(over)
+    return top * np.tanh(x / top)
+
+
 # ------------------------------------------------------------------ synthesis
 
 
@@ -251,130 +321,240 @@ def knock(*freqs):
     return sines(0.06, freqs, [0.016, 0.009], [1, 0.6])
 
 
-def thump(f0, f1, length):
-    t = time(length)
-    f = f0 * (f1 / f0) ** (t / length)
-    return fades(np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t / (length * 0.4)), 0.001, 0.02)
-
-
 # ------------------------------------------------------------------ the sounds: (take 0.., random) -> samples
+# What he does is quiet: nothing in it knocks, clicks or rings. Phones play nothing under 300 Hz, so every step keeps some of 400 to 1500 Hz.
 
 
-def step_earth_a(i, rng):
-    return low(sand(i), 2200)
+def sole(i, rng, top=2800):
+    """A bare cloth sole."""
+    x = dull(speed(cloth_step(i), (1, 0.94, 1.05, 0.98, 1.1)[i % 5]), top)
+    rise = rng.uniform(0.006, 0.01)
+    return mix((attack(x, rise), 1), (attack(middle(x, 400, 1500), rise), 0.35))
 
 
-def step_earth_b(i, rng):
-    return mix((step((0, 1, 2, 6, 7)[i]), 1), (sand(i), 0.25))
+def brush(i, rng, top=1700):
+    """Hardly more than the brush of cloth."""
+    x = attack(dull(speed(cloth(i), (1, 1.08, 0.94, 1.04, 0.88)[i % 5]), top), 0.012)
+    return mix((cut(x, 0.13, 0, 0.07), 1), (sole(i + 2, rng, top), 0.2))
 
 
-def step_wood_a(i, rng):
-    p = 1 + 0.04 * (i - 2)
-    return mix((step((3, 4, 5, 8, 9)[i]), 1), (knock(190 * p, 410 * p), 0.55))
+def on_earth(x):
+    return low(x, 1200)
 
 
-def step_wood_b(i, rng):
-    """A thin dry plank, clearly brighter than A: the wood carries it, the step lies under it."""
-    wood = high(speed(cut(duck(("wooden_02", "wooden_03")[i % 2]), 0.13), 0.92 + 0.05 * i), 500)
-    return mix((cut(wood, 0.12), 1), (step((3, 4, 5, 8, 9)[i]), 0.3))
+def on_wood(x, i, rng):
+    """A trace of the hollow under the board: noise, so that it does not knock."""
+    body = band(rng, 0.09, [188 + 5 * (i - 2), 172 + 5 * (i - 2)], 3)
+    return mix((x, 1), (body * hump(len(body), 0.3), 0.25))
 
 
-def step_stone_a(i, rng):
-    return low(stone(i), 4500)
+def on_stone(x, i, grit):
+    return mix((cut(x, 0.11, 0, 0.05), 1), (attack(cut(dull(stone(i), 2800), 0.06, 0, 0.03), 0.006), grit))
 
 
-def step_stone_b(i, rng):
-    return mix((step(i), 1), (cut(stone(i), 0.04), 0.7))
-
-
-def step_snow_a(i, rng):
+def on_snow(x, rng, crunch):
+    """A few soft grains over the cloth."""
     n = sec(0.17)
     out = np.zeros(n)
-    for _ in range(int(rng.integers(14, 25))):
-        at = rng.random() ** 1.7 * 0.155  # denser at first
-        g = band(rng, rng.uniform(0.004, 0.011), [rng.uniform(900, 3200)] * 2, 1.6)
-        g = unit(g * hump(len(g), 0.3)) * rng.uniform(0.35, 1) * (1 - 0.6 * at / 0.155)
+    for _ in range(int(rng.integers(7, 12))):
+        at = rng.random() ** 1.5 * 0.13  # denser at first
+        g = band(rng, rng.uniform(0.008, 0.016), [rng.uniform(800, 2300)] * 2, 1.4)
+        g = unit(g * hump(len(g), 0.4)) * rng.uniform(0.35, 1) * (1 - 0.6 * at / 0.13)
         k = sec(at)
         g = g[: n - k]
         out[k : k + len(g)] += g
-    t = time(0.17)
-    press = np.sin(2 * np.pi * rng.uniform(130, 150) * t) * hump(n, 0.25)
-    return mix((out, 1), (press, 0.35))
+    return mix((x, 1), (dull(out, 2600), crunch, 0.006))
+
+
+def step_earth_a(i, rng):
+    return on_earth(sole(i, rng))
+
+
+def step_earth_b(i, rng):
+    return on_earth(brush(i, rng))
+
+
+def step_wood_a(i, rng):
+    return on_wood(sole(i, rng), i, rng)
+
+
+def step_wood_b(i, rng):
+    return on_wood(brush(i, rng), i, rng)
+
+
+def step_stone_a(i, rng):
+    return on_stone(sole(i, rng), i, 0.14)
+
+
+def step_stone_b(i, rng):
+    return on_stone(brush(i, rng, 2200), i, 0.1)
+
+
+def step_snow_a(i, rng):
+    return on_snow(sole(i, rng), rng, 0.25)
 
 
 def step_snow_b(i, rng):
-    x = cut(low(speed(sand(i), 0.7), 1800), 0.24)
-    t = np.arange(len(x)) / SR
-    swell = 0.12 + np.exp(-(((t - 0.035) / 0.028) ** 2)) + rng.uniform(0.6, 0.85) * np.exp(-(((t - rng.uniform(0.12, 0.14)) / 0.035) ** 2))
-    return x * swell
+    return on_snow(brush(i, rng), rng, 0.22)
 
 
 def step_water(i, rng):
-    x = duck(("splash_01", "splash_02")[i % 2])
-    need = 0.22 * 1.15
-    at = 0 if i < 2 else min(0.18, max(0, len(x) / SR - need))
-    x = speed(cut(x, need, at), 1.15 if i < 2 else 1.2)
-    return x * np.exp(-np.arange(len(x)) / SR / 0.09)
+    """A leg through shallow water: a soft push, then a trickle."""
+    one, other = duck(("splash_01", "splash_02")[i % 2]), duck(("splash_02", "splash_01")[i % 2])
+    push = attack(dull(speed(piece(one, 0.27, (0, 0, 0.07, 0.07)[i]), (0.8, 0.75, 0.7, 0.78)[i]), 750), 0.03)
+    push = push * np.exp(-np.arange(len(push)) / SR / 0.12)
+    trickle = attack(middle(speed(piece(other, 0.24, 0.15), (0.85, 0.9, 0.8, 0.88)[i]), 700, 1900), 0.05)
+    return mix((push, 1), (trickle, 0.3, 0.06))
 
 
-def jump_a(i, rng):
-    if i < 2:
-        x = speed(kenney(("cloth2", "cloth3")[i]), 1.3)
-    else:
-        x = mix((speed(kenney("cloth3"), 1.42), 1), (speed(kenney("cloth2"), 1.2), 0.6, 0.02))
-    return high(x, 200)
+def jump(i, rng):
+    x = attack(dull(speed(cloth(i + 1), (1.15, 1.08, 1.2)[i]), 2400), 0.012)
+    return mix((x, 1), (attack(dull(speed(cloth(i + 2), 1), 1600), 0.02), 0.4, 0.02))
 
 
-def jump_b(i, rng):
-    breath = band(rng, 0.14, [450 + 60 * i, 900, 1700 + 150 * i], 0.9)
-    return mix((cut(speed(step(7), (1, 0.93, 1.08)[i]), 0.1), 0.8), (breath * hump(len(breath), 0.6), 0.6))
+def weight(rng, f, length, rise=0.01):
+    """A dull weight that comes down: no edge at its start, no note in it."""
+    t = time(length)
+    tone = np.sin(2 * np.pi * np.cumsum(f * (1.08 - 0.16 * t / length)) / SR)
+    x = unit(tone) + 0.6 * unit(band(rng, length, [f * 1.2, f], 2))
+    n = min(sec(rise), len(x))
+    env = np.exp(-t / (length * 0.35))
+    env[:n] *= np.sin(np.linspace(0, np.pi / 2, n)) ** 2
+    return fades(x * env, 0.001, length * 0.3)
 
 
 def land_soft(i, rng):
-    return mix((speed(kenney("dropLeather"), (1, 0.93, 1.07)[i]), 1), (step((0, 6, 2)[i]), 0.6))
+    return mix((sole(i, rng, 2200), 1), (attack(dull(cloth(i), 1800), 0.012), 0.6, 0.004), (weight(rng, (92, 86, 98)[i], 0.16), 0.9))
 
 
-def land_hard_a(i, rng):
-    return mix((low(speed(duck("slam_04"), (1, 0.93, 1.08)[i]), 900), 1), (speed(kenney("dropLeather"), (1, 1.06, 0.94)[i]), 0.5, 0.004 * i))
-
-
-def land_hard_b(i, rng):
-    p = (1, 0.94, 1.06)[i]
-    return mix((thump(95 * p, 55 * p, 0.14), 1), (sand(i + 1), 0.45))
+def land_hard(i, rng):
+    x = mix((weight(rng, (84, 78, 90)[i], 0.28, 0.012), 1), (attack(dull(speed(cloth(i + 1), 0.9), 1800), 0.012), 0.4), (sole(i, rng, 1500), 0.4, 0.005))
+    return rounded(x)
 
 
 def roll(i, rng):
-    a, b = kenney("cloth1"), kenney("clothBelt")
-    x = (
-        mix((a, 1), (b, 0.6, 0.1)),
-        mix((speed(b, 0.93), 0.8), (speed(a, 1.06), 1, 0.07)),
-        mix((speed(a, 0.93), 1), (speed(b, 1.08), 0.5, 0.17)),
-    )[i]
-    return low(x, 2500)
+    s = (1, 0.93, 1.06)[i]
+    parts = [(attack(dull(speed(cloth(i + k), s * (0.95 + 0.05 * k)), 2000), 0.03), (0.7, 1, 0.6)[k], (0, 0.11, 0.23)[k] / s) for k in range(3)]
+    return mix(*parts)
 
 
-def sword_swish_a(i, rng):
-    p = 1 + 0.05 * (i - 2)
-    air = band(rng, 0.15, [1200 * p, 3800 * p, 1800 * p], 2.2)
-    return mix((swish((1, 4, 7, 9, 13)[i]), 0.8), (air * hump(len(air), 0.45), 1))
+def swing(i, rng, heavy, sleeve=0.0, steel=0.0):
+    """Broad air that swells and falls with the arc, and what goes with it."""
+    p = 1 + 0.06 * (i % 5 - 2)
+    length = (0.31 if heavy else 0.19) * rng.uniform(0.96, 1.04)
+    if heavy:
+        air = band(rng, length, [f * p for f in (300, 620, 900, 520, 420, 700, 320)], 0.6)
+        n = len(air)
+        a, b = int(n * 0.68), int(n * 0.5)
+        env = np.zeros(n)
+        env[:a] += hump(a, 0.5)
+        env[b:] += 0.55 * hump(n - b, 0.45)  # it swells once more at the end
+        air = low(air, 3000)
+    else:
+        air = band(rng, length, [f * p for f in (500, 1050, 1600, 1050, 500)], 0.7)
+        env = hump(len(air), rng.uniform(0.44, 0.54))
+        air = low(air, 4500)
+    parts = [(air * env, 1)]
+    if sleeve:
+        parts.append((along(middle(speed(cloth(i), 0.75 if heavy else 0.95), 400, 1800 if heavy else 2800), env), sleeve))
+    if steel:
+        parts.append((along(edge(i), env), steel))
+    return mix(*parts)
 
 
-def sword_swish_b(i, rng):
-    x = high(swosh((8, 11, 12, 17, 22)[i]), 350)
-    freqs = np.array([5200, 6150, 7400, 8700]) * rng.uniform(0.97, 1.03, 4)
-    shimmer = sines(0.22, freqs, [0.09, 0.07, 0.05, 0.04], [1, 0.8, 0.6, 0.4])
-    return mix((x, 1), (shimmer * hump(len(shimmer), 0.3), 0.1, 0.02))
+def along(x, env):
+    """x, from its first strong moment on, under the swell `env`."""
+    x = attack(x, 0.002)[: len(env)]
+    return x * env[: len(x)]
 
 
-def hit_body_a(i, rng):
-    s = (1, 0.92, 1.08, 0.97)[i]
-    return low(mix((speed(kenney("chop"), s), 1), (speed(kenney("dropLeather"), 2 - s), (0.7, 0.9, 0.6, 1.1)[i], (0, 0.004, 0.002, 0.008)[i])), 2500)
+def swish_a(i, rng):
+    return swing(i, rng, False)
 
 
-def hit_body_b(i, rng):
-    s = (1, 1, 0.92, 0.93)[i]
-    f = 110 * (1, 1.05, 0.94, 0.98)[i]
-    return mix((speed(duck(("hit_03", "hit_04")[i % 2]), s), 1), (thump(f * 1.1, f * 0.9, 0.12), 0.7))
+def swish_b(i, rng):
+    return swing(i, rng, False, sleeve=0.6)
+
+
+def swish_c(i, rng):
+    return swing(i, rng, False, steel=db(-17))
+
+
+def swish_heavy_a(i, rng):
+    return swing(i + 1, rng, True)
+
+
+def swish_heavy_b(i, rng):
+    return swing(i + 1, rng, True, sleeve=0.6)
+
+
+def swish_heavy_c(i, rng):
+    return swing(i + 1, rng, True, steel=db(-19))
+
+
+def body(i, heavy):
+    """The blow under the cut: a punch at 50 Hz, raised to where it is felt (about 110 Hz, heavy 95)."""
+    return attack(dull(speed(punch(i), (1.9 if heavy else 2.2) * (1, 1.06, 0.94, 1.03)[i % 4]), 320), 0.006)
+
+
+def tear(i, rng, length):
+    """Cloth that is cut: short, from high to low."""
+    x = attack(high(speed(cloth(i), 1.35), 1200), 0.002)[: sec(length)]
+    x = low(x, 5000) * hump(len(x), 0.25)
+    n = band(rng, length, [4000, 2600, 1500], 1)
+    return mix((x, 1), (low(n, 5500) * hump(len(n), 0.2), 0.7))
+
+
+def blow_meat(i, rng, heavy):
+    s = (1, 0.94, 1.07, 0.9)[i] * (0.82 if heavy else 1)
+    parts = [(attack(low(speed(meat_blow(i), s), 4500), 0.004), 1), (body(i, heavy), 1.1 if heavy else 0.8, 0.004)]
+    if heavy:
+        parts.append((attack(dull(speed(meat_blow(i + 1), 0.65), 1500), 0.03), 0.4, 0.09))
+    return rounded(mix(*parts))
+
+
+def blow_towel(i, rng, heavy):
+    n = ((10, 7, 3) if heavy else (3, 5, 7, 8))[i]
+    x = attack(low(speed(cut(towel(n), 0.45), (0.85 if heavy else 1) * (1, 1.04, 0.95, 1)[i]), 2200), 0.01)
+    parts = [(tear(i, rng, 0.05), 0.45), (x, 1, 0.012), (body(i, heavy), 1 if heavy else 0.7, 0.014)]
+    if heavy:
+        parts.append((attack(dull(speed(towel(8), 0.7), 900), 0.04), 0.4, 0.1))
+    return rounded(mix(*parts))
+
+
+def blow_cut(i, rng, heavy):
+    parts = [
+        (tear(i, rng, 0.07 if heavy else 0.06), 0.8),
+        (attack(low(speed(meat(((4, 5, 0) if heavy else (0, 1, 2, 3))[i]), 0.85 if heavy else 1), 5000), 0.005), 1, 0.045),
+        (body(i, heavy), 1 if heavy else 0.7, 0.045),
+    ]
+    if heavy:
+        parts.append((attack(dull(speed(meat((1, 3, 2)[i]), 0.7), 1500), 0.03), 0.4, 0.14))
+    return rounded(mix(*parts))
+
+
+def hit_a(i, rng):
+    return blow_meat(i, rng, False)
+
+
+def hit_b(i, rng):
+    return blow_towel(i, rng, False)
+
+
+def hit_c(i, rng):
+    return blow_cut(i, rng, False)
+
+
+def hit_heavy_a(i, rng):
+    return blow_meat(i, rng, True)
+
+
+def hit_heavy_b(i, rng):
+    return blow_towel(i, rng, True)
+
+
+def hit_heavy_c(i, rng):
+    return blow_cut(i, rng, True)
 
 
 def blade_a(i, rng):
@@ -387,18 +567,19 @@ def blade_b(i, rng):
     return mix((steel, 1), (speed(kenney("metalLatch"), (1, 0.94, 1.06, 0.9, 1.1)[i]), 0.6))
 
 
+def breath(rng, length, p):
+    x = low(band(rng, length, [650 * p, 1400 * p, 700 * p], 0.8), 3500)
+    return x * hump(len(x), 0.4)
+
+
 def throw_a(i, rng):
-    x = swish((10, 11, 12, 11)[i])
-    if i == 3:
-        x = mix((x, 1), (swish(10), 0.7, 0.015))
-    return high(speed(x, (1.2, 1.2, 1.2, 1.32)[i]), 500)
+    sleeve = attack(dull(speed(cloth(i), 1.2), 2400), 0.008)
+    return mix((breath(rng, 0.09, (1, 1.08, 0.93, 1.04)[i]), 1), (cut(sleeve, 0.05, 0, 0.03), 0.4, (0.02, 0.026, 0.016, 0.03)[i]))
 
 
 def throw_b(i, rng):
-    p = (1, 1.06, 0.95, 1.02)[i]
-    x = band(rng, 0.16, [2500 * p, 5000 * p, 3300 * p], 2.5)
-    t = np.arange(len(x)) / SR
-    return x * (0.55 - 0.45 * np.cos(2 * np.pi * 38 * t + 0.6 * i)) * hump(len(x), 0.3)
+    paper = attack(dull(speed(duck(f"paper_{i + 1:02d}"), 0.9), 1900), 0.006)
+    return mix((breath(rng, 0.09, (1, 0.94, 1.07, 0.97)[i]), 1), (cut(paper, 0.06, 0, 0.035), 0.5, (0.018, 0.024, 0.014, 0.028)[i]))
 
 
 def shuriken_wood(i, rng):
@@ -416,51 +597,67 @@ def shuriken_stone(i, rng):
     )
 
 
-# name/version: recipe, takes, level (dBFS), length (s), fade out (s)
+# The steel comes first: it is made to a plain level (dBFS), and the others are measured against it.
+STEEL = ("blade-on-blade/a", "blade-on-blade/b")
+
+# name/version: recipe, takes, how loud (dB to the ear against blade-on-blade/a; the steel: dBFS), length (s), fade out (s)
 TABLE = {
-    "step-earth/a": (step_earth_a, 5, -31, 0.16, 0.05),
-    "step-earth/b": (step_earth_b, 5, -31, 0.18, 0.05),
-    "step-wood/a": (step_wood_a, 5, -29, 0.18, 0.05),
-    "step-wood/b": (step_wood_b, 5, -29, 0.18, 0.05),
-    "step-stone/a": (step_stone_a, 5, -30, 0.14, 0.04),
-    "step-stone/b": (step_stone_b, 5, -30, 0.16, 0.05),
-    "step-snow/a": (step_snow_a, 5, -31, 0.17, 0.03),
-    "step-snow/b": (step_snow_b, 5, -31, 0.22, 0.05),
-    "step-water/a": (step_water, 4, -28, 0.22, 0.06),
-    "jump/a": (jump_a, 3, -31, 0.16, 0.05),
-    "jump/b": (jump_b, 3, -31, 0.14, 0.03),
-    "land-soft/a": (land_soft, 3, -27, 0.2, 0.06),
-    "land-hard/a": (land_hard_a, 3, -20, 0.32, 0.12),
-    "land-hard/b": (land_hard_b, 3, -20, 0.24, 0.08),
-    "roll/a": (roll, 3, -28, 0.35, 0.08),
-    "sword-swish/a": (sword_swish_a, 5, -25, 0.16, 0.03),
-    "sword-swish/b": (sword_swish_b, 5, -25, 0.25, 0.05),
-    "hit-body/a": (hit_body_a, 4, -19, 0.18, 0.05),
-    "hit-body/b": (hit_body_b, 4, -19, 0.16, 0.04),
     "blade-on-blade/a": (blade_a, 5, -19, 0.3, 0.1),
     "blade-on-blade/b": (blade_b, 5, -19, 0.25, 0.05),
-    "shuriken-throw/a": (throw_a, 4, -26, 0.16, 0.03),
-    "shuriken-throw/b": (throw_b, 4, -26, 0.16, 0.03),
-    "shuriken-wood/a": (shuriken_wood, 4, -22, 0.16, 0.05),
-    "shuriken-stone/a": (shuriken_stone, 4, -23, 0.12, 0.03),
+    "step-earth/a": (step_earth_a, 5, -26, 0.18, 0.07),
+    "step-earth/b": (step_earth_b, 5, -26, 0.18, 0.07),
+    "step-wood/a": (step_wood_a, 5, -26, 0.18, 0.07),
+    "step-wood/b": (step_wood_b, 5, -26, 0.18, 0.07),
+    "step-stone/a": (step_stone_a, 5, -26, 0.13, 0.05),
+    "step-stone/b": (step_stone_b, 5, -26, 0.13, 0.05),
+    "step-snow/a": (step_snow_a, 5, -24, 0.19, 0.06),
+    "step-snow/b": (step_snow_b, 5, -24, 0.19, 0.06),
+    "step-water/a": (step_water, 4, -14, 0.35, 0.12),
+    "jump/a": (jump, 3, -26, 0.17, 0.07),
+    "land-soft/a": (land_soft, 3, -22, 0.2, 0.08),
+    "land-hard/a": (land_hard, 3, -14, 0.3, 0.12),
+    "roll/a": (roll, 3, -24, 0.45, 0.12),
+    "sword-swish/a": (swish_a, 5, -15, 0.2, 0.03),
+    "sword-swish/b": (swish_b, 5, -15, 0.2, 0.03),
+    "sword-swish/c": (swish_c, 5, -15, 0.2, 0.03),
+    "sword-swish-heavy/a": (swish_heavy_a, 3, -11, 0.33, 0.05),
+    "sword-swish-heavy/b": (swish_heavy_b, 3, -11, 0.33, 0.05),
+    "sword-swish-heavy/c": (swish_heavy_c, 3, -11, 0.33, 0.05),
+    "hit-body/a": (hit_a, 4, -5, 0.2, 0.08),
+    "hit-body/b": (hit_b, 4, -5, 0.2, 0.08),
+    "hit-body/c": (hit_c, 4, -5, 0.22, 0.08),
+    "hit-body-heavy/a": (hit_heavy_a, 3, -2, 0.3, 0.14),
+    "hit-body-heavy/b": (hit_heavy_b, 3, -2, 0.32, 0.14),
+    "hit-body-heavy/c": (hit_heavy_c, 3, -2, 0.32, 0.14),
+    "shuriken-throw/a": (throw_a, 4, -22, 0.1, 0.03),
+    "shuriken-throw/b": (throw_b, 4, -22, 0.1, 0.03),
+    "shuriken-wood/a": (shuriken_wood, 4, -11, 0.16, 0.05),
+    "shuriken-stone/a": (shuriken_stone, 4, -10, 0.12, 0.03),
 }
 
 
 # ------------------------------------------------------------------ the finished take
 
 
-def finish(x, level, length, fade):
+def silence(x):
+    """Under this it is silence, as the game has it (engine.ts, onset)."""
+    return min(SILENCE, float(np.max(np.abs(x), initial=0)) * SOFT)
+
+
+def finish(x, level, length, fade, loud):
+    """`loud`: the measure the level is meant by, `loudest` or `ear`."""
     x = high(x, 30)
-    x = x * db(level) / max(loudest(x), 1e-9)
+    x = x * db(level) / max(loud(x), 1e-9)
+    quiet = SILENCE if loud is loudest else silence(x)
     # a little above the threshold it is measured by, since the fade in takes some away
-    first = np.flatnonzero(np.abs(x) > SILENCE * 1.6)
+    first = np.flatnonzero(np.abs(x) > quiet * 1.6)
     if not len(first):
         raise SystemExit(f"{KEY}: nothing left of it")
     x = x[max(0, first[0] - sec(0.001)) :][: sec(length)]
-    x = x[: np.flatnonzero(np.abs(x) > SILENCE / 4)[-1] + 1]
+    x = x[: np.flatnonzero(np.abs(x) > quiet / 4)[-1] + 1]
     x = fades(x - np.mean(x), 0.002, max(0.015, min(fade, len(x) / SR / 2)))
     x -= np.mean(x) * hump(len(x)) * 2  # what the fades brought back of it, without a step at the ends
-    return x * db(level) / loudest(x)
+    return x * db(level) / loud(x)
 
 
 def encode(x, folder):
@@ -474,40 +671,43 @@ def encode(x, folder):
 
 
 def measure(x):
-    loud = np.flatnonzero(np.abs(x) > SILENCE)
+    loud = np.flatnonzero(np.abs(x) > silence(x))
     if not len(loud):
-        return {"length": len(x) / SR, "peak": -180.0, "level": -180.0, "start": len(x) / SR, "end": 0.0}
+        return {"length": len(x) / SR, "peak": -180.0, "level": -180.0, "ear": -180.0, "start": len(x) / SR, "end": 0.0}
     return {
         "length": len(x) / SR,
         "peak": to_db(float(np.max(np.abs(x)))),
         "level": to_db(loudest(x)),
+        "ear": to_db(ear(x)),
         "start": loud[0] / SR,
         "end": (len(x) - 1 - loud[-1]) / SR,
     }
 
 
-def settle(x, level, folder):
-    """Encode, listen to the result, correct the gain by it. The peak bound comes before the level."""
+def settle(x, level, by, folder):
+    """Encode, listen to the result, correct the gain by it. `by`: which measure, "level" or "ear". The peak bound comes first."""
     down = 0.0
     for _ in range(6):
         data, back = encode(x, folder)
         m = measure(back)
-        want = level - m["level"]
+        want = level - m[by]
         room = PEAK - 0.1 - m["peak"]
-        by = min(want, room)
+        more = min(want, room)
         down = max(0.0, want - room) if room < want else 0.0
-        if m["peak"] <= PEAK and abs(by) < 0.15:
+        if m["peak"] <= PEAK and abs(more) < 0.15:
             break
-        x = x * db(by)
+        x = x * db(more)
     return data, m, down
 
 
 def credits():
     lines = ["Sound effects of River Ninja (first.bin), made by src/audio/tools/make.py.", "All recordings are CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/); they are cut, filtered and mixed.", ""]
-    for pack, (title, author, url) in PACKS.items():
-        if pack not in used:
+    for pack in dict.fromkeys(PACKS.values()):  # (two folders can hold one pack)
+        keys = set().union(*(used.get(folder, set()) for folder in PACKS if PACKS[folder] == pack))
+        if not keys:
             continue
-        lines += [f'"{title}"', f"  Author:  {author}", f"  Address: {url}", "  Licence: CC0 1.0", "  Used in: " + ", ".join(k for k in TABLE if k in used[pack]), ""]
+        title, author, url, note = pack
+        lines += [f'"{title}"', f"  Author:  {author}", f"  Address: {url}", f"  Licence: CC0 1.0{note}", "  Used in: " + ", ".join(k for k in TABLE if k in keys), ""]
     raws = set().union(*used.values())
     lines += ["Synthesised by the script"]
     lines += ["  Wholly:  " + (", ".join(k for k in TABLE if k in made and k not in raws) or "none")]
@@ -522,22 +722,28 @@ def main():
     RAW, out = Path(sys.argv[1]), Path(sys.argv[2])
     blob = b""
     index = {}
+    loudness = {}
+    steel = 0.0  # blade-on-blade/a to the ear, dBFS
     wrong = []
     seen = {}
-    print(f"{'name':<20}{'take':>5}{'length':>9}{'peak':>8}{'level':>8}{'start':>8}{'end':>8}{'bytes':>8}")
+    print("ear: dB to the ear, against blade-on-blade/a")
+    print(f"{'name':<22}{'take':>5}{'length':>9}{'peak':>8}{'level':>8}{'ear':>8}{'start':>8}{'end':>8}{'bytes':>8}")
     with tempfile.TemporaryDirectory() as tmp:
-        for KEY, (recipe, takes, level, length, fade) in TABLE.items():
+        for KEY, (recipe, takes, aim, length, fade) in TABLE.items():
+            plain = KEY in STEEL
+            loud, by, level = (loudest, "level", aim) if plain else (ear, "ear", steel + aim)
             index[KEY] = []
+            rows = []
             for i in range(takes):
                 rng = np.random.Generator(np.random.PCG64(zlib.crc32(f"{KEY}/{i}".encode())))
-                data, m, down = settle(finish(recipe(i, rng), level, length, fade), level, Path(tmp))
+                data, m, down = settle(finish(recipe(i, rng), level, length, fade, loud), level, by, Path(tmp))
                 note = f"  turned down {down:.1f} dB for its peak" if down > 0.15 else ""
-                print(f"{KEY:<20}{i + 1:>5}{m['length'] * 1000:>6.0f} ms{m['peak']:>8.1f}{m['level']:>8.1f}{m['start'] * 1000:>5.1f} ms{m['end'] * 1000:>5.0f} ms{len(data):>8}{note}")
+                rows.append((i, m, len(data), note))
                 take = f"{KEY} take {i + 1}"
                 if m["peak"] > PEAK:
                     wrong.append(f"{take}: peak {m['peak']:.1f} dBFS")
-                if abs(m["level"] - level) > OFF and not note:
-                    wrong.append(f"{take}: level {m['level']:.1f} instead of {level} dBFS")
+                if abs(m[by] - level) > OFF and not note:
+                    wrong.append(f"{take}: {by} {m[by]:.1f} instead of {level:.1f} dBFS")
                 if m["start"] > QUIET_START:
                     wrong.append(f"{take}: {m['start'] * 1000:.1f} ms of silence at the start")
                 if m["length"] > LONGEST:
@@ -547,6 +753,15 @@ def main():
                 seen[data] = take
                 index[KEY].append([len(blob), len(data)])
                 blob += data
+            mean = sum(m["ear"] for _, m, _, _ in rows) / takes
+            if KEY == STEEL[0]:
+                steel = mean
+            loudness[KEY] = {"db": round(mean - steel, 1) + 0.0}
+            for i, m, size, note in rows:
+                print(f"{KEY:<22}{i + 1:>5}{m['length'] * 1000:>6.0f} ms{m['peak']:>8.1f}{m['level']:>8.1f}{m['ear'] - steel:>8.1f}{m['start'] * 1000:>5.1f} ms{m['end'] * 1000:>5.0f} ms{size:>8}{note}")
+    print("\nto the ear, mean of the takes")
+    for key, row in loudness.items():
+        print(f"{key:<22}{row['db']:>8.1f}")
     print(f"{len(seen)} takes, {len(blob) / 1000:.0f} kB")
     if len(blob) > ALL:
         wrong.append(f"{len(blob)} bytes in all, {ALL} allowed")
@@ -556,6 +771,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     (out / "first.bin").write_bytes(blob)
     (out / "first.json").write_text(json.dumps(index, separators=(",", ":")) + "\n", encoding="utf8")
+    (out / "loudness.json").write_text(json.dumps(loudness, indent=1) + "\n", encoding="utf8")
     (out / "CREDITS.txt").write_text(credits(), encoding="utf8")
 
 

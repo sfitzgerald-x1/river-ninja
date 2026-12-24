@@ -14,7 +14,9 @@ export type SoundName =
   | 'land-hard'
   | 'roll'
   | 'sword-swish'
+  | 'sword-swish-heavy'
   | 'hit-body'
+  | 'hit-body-heavy'
   | 'blade-on-blade'
   | 'shuriken-throw'
   | 'shuriken-wood'
@@ -34,15 +36,21 @@ export type SoundName =
   | 'breath-burst'
   | LastingName;
 
+export type Version = 'a' | 'b' | 'c';
+/** The versions in their order; a sound has the first `versions` of them. */
+export const VERSIONS: readonly Version[] = ['a', 'b', 'c'];
+
 export interface Sound {
   /** The readable name. */
   says: string;
   /** Its files are in public/sfx. Without them nothing plays, but `heard` lists it as silent. */
   made: boolean;
-  versions: 1 | 2;
+  versions: 1 | 2 | 3;
+  /** It follows the other one's choice and has none of its own. It has as many versions as that one. */
+  like?: SoundName;
   /** Takes per version. */
   takes: number;
-  /** Loudness the file is made to: RMS of its loudest 50 ms, dBFS. */
+  /** What voices are compared by (dB): for those that are made, how loud they are to the ear. */
   level: number;
   /** Nothing is heard beyond this distance from the camera (m). */
   reach: number;
@@ -57,23 +65,27 @@ export interface Sound {
 
 const BODY = 0.06; // steps, landings, hits
 const STEEL = 0.03; // a blade that changes its pitch much sounds like another blade
+/** Blade on blade: the measure for the others. Their levels say how far under it they are to the ear. */
+const BLADE = -19;
 
 export const SOUNDS: Record<SoundName, Sound> = {
-  'step-earth': { says: 'Step on earth', made: true, versions: 2, takes: 5, level: -31, reach: 18, game: true, vary: BODY },
-  'step-wood': { says: 'Step on wood', made: true, versions: 2, takes: 5, level: -29, reach: 18, game: true, vary: BODY },
-  'step-stone': { says: 'Step on stone', made: true, versions: 2, takes: 5, level: -30, reach: 18, game: true, vary: BODY },
-  'step-snow': { says: 'Step on snow', made: true, versions: 2, takes: 5, level: -31, reach: 16, game: true, vary: BODY },
-  'step-water': { says: 'Step in water', made: true, versions: 1, takes: 4, level: -28, reach: 20, game: true, vary: BODY },
-  jump: { says: 'Jump', made: true, versions: 2, takes: 3, level: -31, reach: 14, game: true, vary: BODY },
-  'land-soft': { says: 'Soft landing', made: true, versions: 1, takes: 3, level: -27, reach: 18, game: true, vary: BODY },
-  'land-hard': { says: 'Hard landing', made: true, versions: 2, takes: 3, level: -20, reach: 30, game: true, vary: BODY },
-  roll: { says: 'Roll', made: true, versions: 1, takes: 3, level: -28, reach: 14, game: false, vary: BODY },
-  'sword-swish': { says: 'Sword swish', made: true, versions: 2, takes: 5, level: -25, reach: 24, game: true, vary: STEEL },
-  'hit-body': { says: 'Blow on a body', made: true, versions: 2, takes: 4, level: -19, reach: 28, game: true, vary: BODY },
-  'blade-on-blade': { says: 'Blade on blade', made: true, versions: 2, takes: 5, level: -19, reach: 36, game: true, vary: STEEL },
-  'shuriken-throw': { says: 'Shuriken thrown', made: true, versions: 2, takes: 4, level: -26, reach: 20, game: true, vary: STEEL },
-  'shuriken-wood': { says: 'Shuriken in wood', made: true, versions: 1, takes: 4, level: -22, reach: 30, game: true, vary: STEEL },
-  'shuriken-stone': { says: 'Shuriken on stone', made: true, versions: 1, takes: 4, level: -23, reach: 30, game: true, vary: STEEL },
+  'step-earth': { says: 'Step on earth', made: true, versions: 2, takes: 5, level: BLADE - 26, reach: 18, game: true, vary: BODY },
+  'step-wood': { says: 'Step on wood', made: true, versions: 2, like: 'step-earth', takes: 5, level: BLADE - 26, reach: 18, game: true, vary: BODY },
+  'step-stone': { says: 'Step on stone', made: true, versions: 2, like: 'step-earth', takes: 5, level: BLADE - 26, reach: 18, game: true, vary: BODY },
+  'step-snow': { says: 'Step on snow', made: true, versions: 2, like: 'step-earth', takes: 5, level: BLADE - 24, reach: 16, game: true, vary: BODY },
+  'step-water': { says: 'Step in water', made: true, versions: 1, takes: 4, level: BLADE - 14, reach: 20, game: true, vary: BODY },
+  jump: { says: 'Jump', made: true, versions: 1, takes: 3, level: BLADE - 26, reach: 14, game: true, vary: BODY },
+  'land-soft': { says: 'Soft landing', made: true, versions: 1, takes: 3, level: BLADE - 22, reach: 18, game: true, vary: BODY },
+  'land-hard': { says: 'Hard landing', made: true, versions: 1, takes: 3, level: BLADE - 14, reach: 30, game: true, vary: BODY },
+  roll: { says: 'Roll', made: true, versions: 1, takes: 3, level: BLADE - 24, reach: 14, game: false, vary: BODY },
+  'sword-swish': { says: 'Sword swish', made: true, versions: 3, takes: 5, level: BLADE - 15, reach: 24, game: true, vary: STEEL },
+  'sword-swish-heavy': { says: 'Heavy sword swish', made: true, versions: 3, like: 'sword-swish', takes: 3, level: BLADE - 11, reach: 28, game: true, vary: STEEL },
+  'hit-body': { says: 'Blow on a body', made: true, versions: 3, takes: 4, level: BLADE - 5, reach: 28, game: true, vary: BODY },
+  'hit-body-heavy': { says: 'Heavy blow on a body', made: true, versions: 3, like: 'hit-body', takes: 3, level: BLADE - 2, reach: 32, game: true, vary: BODY },
+  'blade-on-blade': { says: 'Blade on blade', made: true, versions: 2, takes: 5, level: BLADE, reach: 36, game: true, vary: STEEL },
+  'shuriken-throw': { says: 'Shuriken thrown', made: true, versions: 2, takes: 4, level: BLADE - 22, reach: 20, game: true, vary: STEEL },
+  'shuriken-wood': { says: 'Shuriken in wood', made: true, versions: 1, takes: 4, level: BLADE - 11, reach: 30, game: true, vary: STEEL },
+  'shuriken-stone': { says: 'Shuriken on stone', made: true, versions: 1, takes: 4, level: BLADE - 10, reach: 30, game: true, vary: STEEL },
 
   // No files yet: `takes` is filled in and `level` settled when they are made. The lasting ones work out their own distance (lasting.ts).
   'warn-light': { says: 'Warning: a light blow', made: false, versions: 1, takes: 0, level: -20, reach: 70, game: true, vary: STEEL, first: true },

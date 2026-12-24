@@ -80,11 +80,11 @@ describe('footsteps', () => {
     expect(hear('footstep', step('terrain', v3(20, 0, 20)))?.name).toBe('step-earth');
   });
 
-  it('walking is 5 dB softer, another’s step 4 dB', () => {
+  it('told by the event: walking is 4 dB softer, another’s step 3 dB', () => {
     const hear = ears();
     expect(hear('footstep', step('wood'))).toMatchObject({ gain: 1, own: true, owner: ME });
-    expect(hear('footstep', step('wood', v3(), ME, false))?.gain).toBeCloseTo(dB(-5));
-    expect(hear('footstep', step('wood', v3(), FOE))?.gain).toBeCloseTo(dB(-4));
+    expect(hear('footstep', step('wood', v3(), ME, false))?.gain).toBeCloseTo(dB(-4));
+    expect(hear('footstep', step('wood', v3(), FOE))?.gain).toBeCloseTo(dB(-3));
     expect(hear('footstep', step('wood', v3(), FOE, false))).toMatchObject({ own: false, owner: FOE });
   });
 
@@ -141,17 +141,33 @@ describe('blades', () => {
     const hear = ears();
     expect(hear('swipe', swipe())).toMatchObject({ name: 'sword-swish', speed: 1, gain: 1, own: true });
     expect(hear('swipe', swipe({ air: true }))?.speed).toBe(1.06);
-    for (const style of ['heavy', 'wide', 'launcher'] as const) expect(hear('swipe', swipe({ style }))).toMatchObject({ speed: 0.85, gain: dB(2) });
-    for (const style of ['thrust', 'back'] as const) expect(hear('swipe', swipe({ style }))).toMatchObject({ speed: 1, gain: 1 });
+    for (const style of ['heavy', 'wide', 'launcher'] as const) expect(hear('swipe', swipe({ style }))).toMatchObject({ name: 'sword-swish-heavy', speed: 1, gain: 1 });
+    for (const style of ['thrust', 'back'] as const) expect(hear('swipe', swipe({ style }))).toMatchObject({ name: 'sword-swish', speed: 1, gain: 1 });
     expect(hear('swipe', swipe({ ownerId: FOE }))?.own).toBe(false);
+  });
+
+  it('the release of a charge is a heavy swish, his own or another’s', () => {
+    const hear = ears();
+    const e = { ownerId: ME, pos: v3(1, 2, 3), radius: 3, charge: 1 };
+    expect(hear('chargeRelease', e)).toMatchObject({ name: 'sword-swish-heavy', x: 1, own: true, owner: ME, gain: 1, speed: 1 });
+    expect(hear('chargeRelease', { ...e, ownerId: FOE })?.own).toBe(false);
   });
 
   it('every blade and body that hits is heard; fire and hazards are not', () => {
     const hear = ears({ all: true });
-    const loud: HitKind[] = ['swipe', 'spin', 'shuriken', 'assassination', 'enemySlash', 'enemyShuriken', 'enemyArrow', 'drop', 'shogunHeavy', 'rush', 'enemyRush', 'sprintSlash', 'legSweep', 'heavy', 'launcher', 'finisher'];
-    for (const k of loud) expect(hear('hit', hit(k)), k).toMatchObject({ name: 'hit-body', gain: 1, speed: 1 });
+    const loud: HitKind[] = ['swipe', 'spin', 'shuriken', 'enemySlash', 'enemyShuriken', 'enemyArrow', 'drop', 'shogunHeavy', 'rush', 'enemyRush', 'sprintSlash', 'legSweep', 'heavy', 'launcher', 'finisher'];
+    for (const k of loud) expect(hear('hit', hit(k)), k).toMatchObject({ name: k === 'spin' ? 'hit-body-heavy' : 'hit-body', gain: 1, speed: 1 });
     for (const k of ['fire', 'enemyFire', 'hazard'] as const) expect(hear('hit', hit(k, { killed: true })), k).toBeNull();
-    for (const more of [{ heavy: true }, { killed: true }, { heavy: true, killed: true }]) expect(hear('hit', hit('swipe', more))).toMatchObject({ gain: dB(2), speed: 0.9 });
+    for (const more of [{ heavy: true }, { heavy: true, killed: true }]) expect(hear('hit', hit('swipe', more))).toMatchObject({ name: 'hit-body-heavy', gain: 1, speed: 1 });
+    expect(hear('hit', hit('swipe', { killed: true })), 'a light blow that kills').toMatchObject({ name: 'hit-body', gain: dB(2), speed: 1 });
+  });
+
+  it('a kill from behind is quiet, though it is sent as heavy; a heavy samurai’s and a boss’s swing is heard as heavy', () => {
+    const hear = ears();
+    expect(hear('hit', hit('assassination', { heavy: true, killed: true }))).toMatchObject({ name: 'hit-body', gain: dB(-5), speed: 1 });
+    const enemies = [{ id: 70, class: 'heavy' as const }, { id: 71, boss: 'shogun' as const, kind: 'shogun' as const }, { id: 72, class: 'blade' as const }].map((e) => ({ kind: 'ninja' as const, pos: v3(), yaw: 0, groupId: 1, ...e }));
+    const among = ears({ level: { spawns: { ...makeTestLevel().spawns, enemies } } });
+    expect([70, 71, 72].map((ownerId) => among('swipe', swipe({ ownerId }))?.name)).toEqual(['sword-swish-heavy', 'sword-swish-heavy', 'sword-swish']);
   });
 
   it('a hit on him or by his sword is close, his star is heard from where it strikes', () => {
