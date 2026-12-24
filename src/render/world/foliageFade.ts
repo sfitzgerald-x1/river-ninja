@@ -31,11 +31,15 @@ export const treeSight = screenDoor + bodySight + `
   #endif
   float treeCoverage(vec3 ray) {
     vec3 chest=groveChest.xyz-cameraPosition;
-    float lead=sightLead(ray,chest);
-    if(lead<=0.) return 1.;
+    float gap=sightGap(ray,chest);
+    // A sloping card can cross the depth stop within one stroke. Lift
+    // the nib across those taps only; coverage still stops at gap zero.
+    if(gap <= -min(.13,4.*fwidth(gap))) return 1.;
+    float lead=smoothstep(0.,.13,gap);
     float d2=dot(ray,ray);
     float lens=1.-smoothstep(4.,9.,d2);
     float cut=max(lens,roundOpening(ray,chest,groveFringe));
+    if(d2<9.) sightNib=0.;
     #ifdef INK_SAKURA
       // The maze fence can press the eye into its cherry screen. Keep
       // the shorter pre-802 clearance on rays into that disk alone.

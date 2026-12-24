@@ -1,26 +1,36 @@
 import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 
+// Choose once at page load: no program change when a player enters cover.
+const rimCell = new URLSearchParams(globalThis.location?.search).get('rim') === 'coarse' ? 7 : 3;
+
 // Test actual bent surfaces, not placement bounds. A pitched camera can
 // see a low bough on the near side in plan but beyond the runner in depth.
 // Both limits feather on the camera side; neither extends the opening.
 export const bodySight=`
   #ifndef INK_BODY_SIGHT
   #define INK_BODY_SIGHT
-  // The post pass reads pressure from the nearest tap on either side
-  // of a depth jump. Lift the nib by the first missing Bayer sample:
-  // those holes are not the silhouette of the bark or planks.
+  // One screen-locked rank through every layer. Neither the world-space
+  // wind nor an instance's seed moves the pattern across the screen.
+  float sightPixel(float cut) {
+    const mat4 ranks=mat4(0.,12.,3.,15., 8.,4.,11.,7., 2.,14.,1.,13., 10.,6.,9.,5.);
+    ivec2 cell=ivec2(gl_FragCoord.xy/${rimCell}.)&3;
+    return step((ranks[cell.x][cell.y]+.5)/16.,cut);
+  }
   float sightNib=1.;
   float sightCoverage(float cut) {
-    sightNib=1.-smoothstep(0.,.5/16.,cut);
-    return 1.-cut;
+    sightNib*=1.-smoothstep(0.,.5/16.,cut);
+    return 1.-sightPixel(cut);
   }
-  float sightLead(vec3 ray, vec3 chest) {
+  float sightGap(vec3 ray, vec3 chest) {
     float span=dot(chest.xz,chest.xz);
     float along=dot(ray.xz,chest.xz);
-    if(along<=0. || along>=span || span<.0001) return 0.;
+    if(along<=0. || span<.0001) return -1.;
     float lead=(mat3(viewMatrix)*(ray-chest)).z;
-    return smoothstep(0.,.13,min(lead,(span-along)/sqrt(span)));
+    return min(lead,(span-along)/sqrt(span));
+  }
+  float sightLead(vec3 ray, vec3 chest) {
+    return smoothstep(0.,.13,sightGap(ray,chest));
   }
   // Original round opening: perpendicular distance from the chest to
   // this viewing ray. Moving a branch along the ray cannot resize it.
@@ -32,7 +42,12 @@ export const bodySight=`
     // slot. Stop shrinking at the old mandatory foot clearance (.74 m
     // below the chest + .30 m radius), keeping the same soft rim.
     float inset=min(2.4*(1.-fringe),1.55-(.74+.30));
-    return 1.-smoothstep(1.55,2.4,sqrt(offset2)+inset);
+    float r=sqrt(offset2)+inset;
+    // The largest ink tap reaches 3.8 pixels beyond a hole. Lift only
+    // the pen there, not coverage: a solid neighbour isn't a silhouette.
+    float pad=4.*fwidth(r);
+    sightNib=smoothstep(2.4+pad,2.4+pad+max(.001,pad),r);
+    return 1.-smoothstep(1.55,2.4,r);
   }
   #endif`;
 
@@ -85,7 +100,7 @@ export const sightAlpha=`
       // the uninterrupted foreground and vary only its wash opacity.
       if((sightPass>1.5)!=(lead>0.)) discard;
       if(sightPass>1.5) {
-        float fade=max(.82*vGhost,-vGhost)*lead*roundOpening(sightRay,chest,1.);
+        float fade=max(.82*vGhost,-vGhost)*lead*sightPixel(roundOpening(sightRay,chest,1.));
         if(fade>=1.) discard;
         gl_FragColor.a=1.-fade;
       }

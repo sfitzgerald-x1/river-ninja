@@ -141,9 +141,7 @@ export class LooseCover {
         .replace('#include <colorspace_fragment>','gl_FragColor.a*=sightNib;\n#include <colorspace_fragment>')
         .replace(main,`$&
         if(looseFeet.w>0. && vLoose.w>.5) {
-          const mat4 ranks=mat4(0.,12.,3.,15., 8.,4.,11.,7., 2.,14.,1.,13., 10.,6.,9.,5.);
-          ivec2 pixel=ivec2(gl_FragCoord.xy)&3;
-          if(sightCoverage(opening(vLoose.xyz))<1.-(ranks[pixel.x][pixel.y]+.5)/16.) discard;
+          if(sightCoverage(opening(vLoose.xyz))<.5) discard;
         }`);
     };
   }

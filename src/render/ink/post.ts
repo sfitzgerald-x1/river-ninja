@@ -71,6 +71,15 @@ const composite = `
     // foremost tap on both sides of a silhouette: a character in front of
     // a chipped rock still gets its full outline. Reuse the bleed samples.
     float nib=z<=front ? mid.a : front==l ? left.a : front==r ? right.a : front==b ? down.a : up.a;
+    // Depth is nearest-filtered, pigment bilinear. At an opening the
+    // latter can borrow pen pressure from the sky through a missing cell.
+    // Match depth's exact texel for mixed taps; keep the colour bleed.
+    if(front<z && nib>0. && nib<1.) {
+      vec2 tap=front==l ? -x : front==r ? x : front==b ? -y : y;
+      ivec2 size=textureSize(pigment,0);
+      ivec2 at=clamp(ivec2((st+tap)*vec2(size)),ivec2(0),size-1);
+      nib=texelFetch(pigment,at,0).a;
+    }
     // Either side of a skyline can own the centre tap. Only release the
     // broken bank stroke against sky or a much more distant backdrop, never
     // between neighbouring folds (e.g. 15.61 m against 18.67 m).

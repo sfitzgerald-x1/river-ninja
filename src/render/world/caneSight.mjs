@@ -97,12 +97,17 @@ async function probe() {
   // the player's depth, even when the camera is pulled into a wall.
   const twig=new T.Mesh(new T.PlaneGeometry(.18,.18),new T.MeshLambertMaterial());
   fade.bindTree(twig.material);scene.add(twig);
+  // The small twig was only ~7 pixels across. Sample several full
+  // ordered cells at either preview size without enlarging the twig.
+  const side=896, sample=new Uint8Array(side*side*4);
+  renderer.setRenderTarget(null);target.setSize(side,side);renderer.setRenderTarget(target);
   const count=(depth,y=1)=>{
     fade.chest.value.set(0,y,6-depth,1.7);
     renderer.render(scene,camera);
-    const pixels=new Uint8Array(128*128*4);
-    renderer.readRenderTargetPixels(target,0,0,128,128,pixels);
-    return new Uint32Array(pixels.buffer).filter(p=>p!==0xffffffff).length;
+    renderer.readRenderTargetPixels(target,0,0,side,side,sample);
+    let hits=0;
+    for(const p of new Uint32Array(sample.buffer)) if(p!==0xffffffff) hits++;
+    return hits;
   };
   const lensCuts=[];
   for(const d of [1.6,2.2,2.5,2.8,3.1]) {
@@ -153,6 +158,7 @@ async function probe() {
   });
   if(tiltCuts[0]!==1 || !(tiltCuts[1]>0 && tiltCuts[1]<1) || tiltCuts[2]!==0)
     throw Error('Tilted lens feather: '+tiltCuts);
+  renderer.setRenderTarget(null);target.setSize(128,128);renderer.setRenderTarget(target);
   camera.fov=40;camera.updateProjectionMatrix();
   scene.remove(twig);twig.material.dispose();twig.geometry.dispose();
   const { PhantomActor }=await import('/src/mechanics/phantom/phantom.ts');
@@ -238,6 +244,38 @@ async function probe() {
     scene.remove(mesh);
   }
   chars.dispose();
+  // Compare finished colour, not the depth mask. On a broad planar card
+  // there are no real silhouettes, even when viewed obliquely. The result
+  // should match the same card with the post pen lifted unconditionally.
+  const { InkPost }=await import('/src/render/ink/post.ts');
+  const post=new InkPost(), flat=new T.Scene(), lift={value:false};
+  post.setSize(320,320,1);
+  const surface=new T.MeshLambertMaterial({color:0x97836b});
+  surface.onBeforeCompile=s=>{
+    s.uniforms.lift=lift;
+    s.fragmentShader='uniform bool lift;\n'+s.fragmentShader.replace('#include <opaque_fragment>',
+      '#include <opaque_fragment>\n if(lift) gl_FragColor.a=0.;');
+  };
+  fade.bindTree(surface);
+  const card=new T.Mesh(new T.PlaneGeometry(20,20),surface);
+  flat.add(card,new T.AmbientLight(0xffffff,Math.PI));
+  camera.fov=70;camera.updateProjectionMatrix();
+  camera.position.set(0,0,4);camera.lookAt(0,0,0);fade.fringe.value=1;
+  const finished=(off)=>{
+    lift.value=off;
+    post.render(renderer,flat,camera,0);
+    const pixels=new Uint8Array(320*320*4);
+    renderer.readRenderTargetPixels(target,0,0,320,320,pixels);
+    return pixels;
+  };
+  for(const angle of [0,.28,-.31,.43]) {
+    card.rotation.y=angle;
+    // The last card crosses the depth stop inside the feather.
+    fade.chest.value.set(angle*.4,0,angle===.43?-.78:-2,1.7);
+    const normal=finished(false), unlined=finished(true);
+    if(normal.some((v,i)=>unlined[i]-v>2)) throw Error('Ink around a cut at '+angle);
+  }
+  card.geometry.dispose();surface.dispose();post.dispose();
   return {rows,hunters,lensCuts,tiltCuts,disk};
 }
 
@@ -255,7 +293,8 @@ try {
   const page=await browser.newPage(),errors=[];
   page.on('pageerror',error=>errors.push(error));
   page.on('console',m=>{if(m.type()==='error') errors.push(m.text());});
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/src/render/world/foliageFade.ts`);
+  const rim=process.argv.includes('--coarse')?'coarse':'fine';
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/src/render/world/foliageFade.ts?rim=${rim}`);
   const {rows,hunters,lensCuts,tiltCuts,disk}=await page.evaluate(probe);
   console.log('Radial removal (horizontal / vertical, then guarded horizontal / vertical):',disk);
   console.log('Tilted lens removal (near / feather / deeper):',tiltCuts);
