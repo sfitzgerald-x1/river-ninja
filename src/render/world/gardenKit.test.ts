@@ -11,6 +11,7 @@ import { LADDER, PalaceBuilder } from '../../world/journey/palace/kit';
 import { terrainFromFn } from '../../core/terrain';
 import { gardenEdge, edgeGates } from '../../world/journey/palace/gardenEdge';
 import { gardenLayouts } from '../../world/journey/palace/gardenLayouts';
+import { gardenDoors } from '../../world/journey/palace/gardenDoors';
 import { gardenParts } from '../../world/journey/palace/gardenParts';
 
 const gate:Solid={id:1,tag:'temple-gatehouse',material:'stone',box:box3(-9,67,895,-5,79,900)};
@@ -183,8 +184,10 @@ it('lands on every plank and stepping stone and keeps the arch hollow underneath
   mesh.geometry.dispose();mesh.material.dispose();
 });
 
-it('draws four open, round reveals from both sides and closes the freestanding yard behind the archers',()=>{
+it('draws winter’s open round gate from both sides without the old freestanding yard',()=>{
   const parts=build(gardenEdge),mesh=draw(parts);
+  expect(edgeGates()).toHaveLength(1);
+  expect(parts.some(s=>s.tag==='berserker-yard'||s.tag==='court-stair')).toBe(false);
   for(const {at:[x,z],wide,high} of edgeGates()) for(const side of [-1,1]) {
     const across=(height:number,offset:number)=>new Raycaster(new Vector3(x-side*2,plan.floor+height,z+offset),new Vector3(side,0,0),0,4).intersectObject(mesh);
     for(const h of [.03,1.18,1.92,high-.04]) expect(across(h,0)).toHaveLength(0);
@@ -194,33 +197,23 @@ it('draws four open, round reveals from both sides and closes the freestanding y
       expect(across(1.05,s*(wide/2+.24)).length).toBeGreaterThan(0);
     }
   }
-  const {back,z,x,walk,stair}=plan.berserkerGate;
-  const rear=new Raycaster(new Vector3(back+2,plan.floor+2,z+1),new Vector3(-1,0,0));
-  expect(rear.intersectObject(mesh)[0].point.x).toBeCloseTo(back,3);
-  for(const step of parts.filter(s=>s.tag==='court-stair')) {
-    const {min,max}=step.box;
-    const down=new Raycaster(new Vector3(min.x+.1,walk.top+2,(min.z+max.z)/2),new Vector3(0,-1,0));
-    expect(down.intersectObject(mesh)[0].point.y).toBeCloseTo(max.y,3);
-  }
-  const landing=new Raycaster(new Vector3((stair.x1+x)/2,walk.top+1,stair.z0+.4),new Vector3(0,-1,0));
-  expect(landing.intersectObject(mesh)[0].point.y).toBeCloseTo(walk.top,3);
   mesh.geometry.dispose();mesh.material.dispose();
 });
 
-it('opens the gate below the archers, leaving the frame on the parapet and the warm walk flush',()=>{
-  const {x,head,z,half,walk,stair}=plan.berserkerGate;
-  const lintel={...gate,tag:'archers-parapet',box:box3(x,head,stair.z1,x+.25,walk.top+.7,walk.z1)};
-  const floor={...gate,tag:'archers-walk',box:box3(x+.25,head,stair.z1,walk.x1,walk.top,walk.z1)};
-  const leaves=[z-half,z].map((v,i)=>({...gate,id:i+2,tag:'berserker-gate',box:box3(x,67.4,v,x+.3,head,v+half)}));
-  const shut=draw([lintel,floor,...leaves]),open=draw([lintel,floor]);
-  for(const [u,v] of walk.archers) {
-    const down=new Raycaster(new Vector3(u,walk.top+2,v),new Vector3(0,-1,0));
-    expect(down.intersectObject(open)[0].point.y).toBeCloseTo(walk.top,4);
+it('faces the spring lintel west and keeps both beam ends and roof courses underfoot',()=>{
+  const {x,head,z,half}=plan.berserkerGate;
+  const parts=build(gardenDoors).filter(s=>s.box.max.x>=x);
+  const shut=draw(parts),open=draw(parts.filter(s=>s.tag!=='berserker-gate'));
+  const holds=parts.filter(s=>s.tag==='garden-ledge'||s.material==='roof');
+  expect(holds).toHaveLength(5);
+  for(const {box:{min,max}} of holds) {
+    const down=new Raycaster(new Vector3(min.x+.17,max.y+.3,(min.z+max.z)/2),new Vector3(0,-1,0));
+    expect(Math.abs(down.intersectObject(open)[0].point.y-max.y)).toBeLessThan(.1);
   }
   const frame=new Raycaster(new Vector3(x-2,head+.2,z),new Vector3(1,0,0));
   expect(frame.intersectObject(open)[0].point.x).toBeLessThan(x);
   for(const q of [-half+.01,-.04,.04,half-.01]) {
-    const ray=new Raycaster(new Vector3(x-2,head-.1,z+q),new Vector3(1,0,0));
+    const ray=new Raycaster(new Vector3(x-2,head-.1,z+q),new Vector3(1,0,0),0,4);
     expect(ray.intersectObject(shut).length).toBeGreaterThan(0);
     expect(ray.intersectObject(open)).toHaveLength(0);
   }

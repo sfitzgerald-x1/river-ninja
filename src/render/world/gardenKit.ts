@@ -105,20 +105,21 @@ export abstract class GardenKit extends TollKit {
   private doorHouse(s:Solid,w:number,h:number,d:number) {
     const ledge=s.tag==='garden-ledge';
     if(ledge && s.material!=='wood') return false;
-    const {min}=s.box;
-    const house=plan.doors.places.find(({into,at:[x,z]})=>{
-      const front=into==='+z'?z:x;
-      const u=into==='+z'?this.origin.x-x:z-this.origin.z;
-      const back=into==='+z'?min.z:min.x;
-      return Math.abs(u)<plan.doors.wide/2 && (ledge?Math.abs(back-front)<.001:
-        back>=front-plan.doors.deep-.001 && back<front);
+    const {min,max}=s.box;
+    // Spring faces west: the back edge of each beam is its maximum X.
+    const spring={group:1,into:'-x',at:[plan.berserkerGate.x,plan.berserkerGate.z]} as const;
+    const house=[spring,...plan.doors.places].find(({into,at:[x,z]})=>{
+      const u=into==='+z'?this.origin.x-x:this.origin.z-z;
+      const depth=into==='+z'?z-min.z:into==='+x'?x-min.x:max.x-x;
+      return Math.abs(u)<plan.doors.wide/2 && (ledge?Math.abs(depth)<.001:
+        depth>0 && depth<=plan.doors.deep+.001);
     });
     if(!house) return false;
     const {group,into,at:[x,z]}=house;
-    if(into==='+x') {this.yaw=Math.PI/2;[w,d]=[d,w];}
-    const side=Math.sign(into==='+z'?this.origin.x-x:z-this.origin.z);
+    if(into!=='+z') {this.yaw=into==='+x'?Math.PI/2:-Math.PI/2;[w,d]=[d,w];}
+    const side=Math.sign(into==='+z'?this.origin.x-x:into==='+x'?z-this.origin.z:this.origin.z-z);
     const [,wood,trim,metal]=leafColours[group-1];
-    const frame=group===2?'#23403b':group===3?'#9b3924':'#263244';
+    const frame=group===1?'#69231e':group===2?'#23403b':group===3?'#9b3924':'#263244';
     const front=d*.5;
     if(ledge) {
       this.box(frame,0,h/2,0,w,h,d);
