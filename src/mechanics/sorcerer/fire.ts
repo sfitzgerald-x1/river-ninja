@@ -199,6 +199,19 @@ export class Fireballs {
     for (const { ball } of this.flying.values()) if (ball.alive() && !ball.isStuck?.()) return true;
     return false;
   }
+  /** (lull, Lead 09a3b765) True if any live ball could still hit `P`: any rain ball, any ball still homing, within patch+1.5 m, or still moving toward `P`. */
+  canStillHit(P: Vec3): boolean {
+    const near = SORCERER.patch.radius + 1.5;
+    for (const f of this.flying.values()) {
+      if (!f.ball.alive() || f.ball.isStuck?.()) continue;
+      if (f.rain) return true;
+      const v = f.ball.view();
+      const dx = P.x - v.pos.x, dz = P.z - v.pos.z;
+      if (dx * dx + dz * dz <= near * near) return true;
+      if (dx * v.vel.x + dz * v.vel.z > 0) return true;
+    }
+    return false;
+  }
 
   /** One ball from `from` at a player whose feet are at `at`. */
   throwAt(ctx: SimContext, deps: EnemyDeps, from: Vec3, at: Vec3, volley: Volley): Ball {

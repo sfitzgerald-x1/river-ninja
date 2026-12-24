@@ -482,6 +482,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     }
     this.ground = new Ground(ctx.level, { ...(this.fightAt ?? this.post) });
     this.ground.deckY = this.deckY;
+    this.battleLull = ctx.level.battles?.find((b) => b.groupId === this.groupId)?.lull !== undefined;
     this.fire.deckY = this.deckY;
     (this.fire as unknown as { balls: { deckY: number | null } }).balls.deckY = this.deckY;
     this.fire.shut = (at) => wrongSide(ctx.physics, this, at.x, at.z);
@@ -1146,7 +1147,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
    *  and no fire of his is still in the air, a dead one's bolts included. What burns on the ground afterwards holds nobody up. */
   private settleTurn(ctx: SimContext): void {
     const t = this.squad?.turn;
-    if (t && t.current() === this.id && this.act !== 'charge' && !this.throwing && !this.fire.inAir()) t.end(this.id, ctx.time);
+    if (!t || t.current() !== this.id || this.act === 'charge' || this.throwing) return;
+    const held = this.battleLull && ctx.player ? this.fire.canStillHit(ctx.player.pos) : this.fire.inAir();
+    if (!held) t.end(this.id, ctx.time);
   }
 
   /** His battle has no ground and falls asleep (enemies/battle.ts): an open warning, the staff's and the ring's on the ground, is over at once, and the turn
@@ -1821,6 +1824,20 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.wantYaw = yawToward(this.pos, P);
     if (this.keeps) return this.go(null, 0);
     if (this.respect.state() !== 'none') return this.holdBack(ctx, P);
+    // (lull, Lead 09a3b765) Only in a battle that carries `lull`: while hovering idle between casts with a spell ready, report `rests` and answer the first `called`.
+    const turn = this.squad?.turn;
+    if (this.battleLull && turn && this.act === 'none' && !this.keeps && !this.warp && !this.way && this.respect.state() === 'none' && this.flourish <= 0 && (this.restLeft > 0 || ctx.time < this.threwAt + SORCERER.fan.pace) && ctx.time >= this.holdUntil - SAME && ctx.player?.alive()) {
+      const canCast = this.seen && distXZ(this.pos, P) <= SORCERER.castRange && ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chestOf(ctx.player)) && this.pickSpell(ctx, P).length > 0;
+      if (canCast) {
+        this.lullRestSince ??= ctx.time;
+        turn.rests(this.id, ctx.time, this.lullRestSince);
+        if (turn.called(this.id, ctx.time)) {
+          this.restLeft = 0;
+          this.threwAt = -Infinity;
+          this.lullRestSince = null;
+        }
+      } else this.lullRestSince = null;
+    } else this.lullRestSince = null;
     const castDue = ctx.time >= this.holdUntil - SAME && this.flourish <= 0 && this.restLeft <= 0 && this.act === 'none';
     if (this.deckY !== null && castDue && this.aware === 'alert' && this.cameraRaysClear(ctx, this.pos) && !wholeOnScreen(ctx, this.pos)) {
       this.deckOffScreenFor += ctx.dt;
@@ -2359,6 +2376,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private deckIdleFor = 0;
   /** s unobscured by solids on a deck while outside the player's camera frame (3 s before off-frame charge allowed, Lead 03348d23). */
   private deckOffScreenFor = 0;
+  /** True only when his heart battle carries `lull` (Lead 09a3b765; false everywhere else). */
+  private battleLull = false;
+  /** Sim time when he began hovering idle between casts ready to answer a `lull` call. */
+  private lullRestSince: number | null = null;
   private astrayStuckFor = 0;
   private ringStreak = 0;
   /** Outermost safety-net clock (Captain 0b119d4b): alert + player on ground + neither new cast nor >1 m move for 4 s -> break & warp. */
