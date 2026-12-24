@@ -24,6 +24,7 @@ import type { Level } from '../core/contract';
 import { buildAscent } from './ascent/build';
 import { buildJourney } from './ascent/journey';
 import { AUTUMN_BANK_ON } from './autumnBank';
+import { BANDIT_MOAT_ON } from './banditMoat';
 import { FOREST_GROUND_ON, NEW_VALLEY } from './forestGround';
 import { FOREST_HUNT_ON } from './journey/forestHunt';
 import { GRAVEYARD } from './journey/mournersOn';
@@ -49,6 +50,8 @@ import { CLEAR_CROWNS_ON } from './journey/sakuraBlend';
 import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
 import { FALLS_HILL_ON } from './fallsHill';
 import { FORK_BANK_ON } from './forkBank';
+import { COVE_RIM_ON } from './coveRim';
+import { MAUSOLEUM_ON } from './journey/mausoleum';
 import { KING_ROCK_ON } from './kingRock';
 import { PALACE_GROUND_ON } from './relief';
 import { RING_GROUND_ON } from './ringGround';
@@ -81,12 +84,15 @@ const LATER: Record<string, { on: boolean }> = {
   AUTUMN_BANK_ON,
   AUTUMN_PATCHES_ON,
   AUTUMN_PATH_MAPLES_ON,
+  BANDIT_MOAT_ON,
   BOSS_EXITS_ON,
   CLEAR_CROWNS_ON,
   CAMPFIRES_OPEN,
   DEN_ON,
   DEN_WAY_ON,
   EMPRESS_DEN_ON,
+  COVE_RIM_ON,
+  MAUSOLEUM_ON,
   EMPRESS_WOODS_ON,
   FALLS_HILL_ON,
   FAR_BANK_ON,

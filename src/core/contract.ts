@@ -430,6 +430,8 @@ export interface EnemySpawn {
    *  `fightAt` (no spell begins until she has arrived), fights there and never goes back up. Needs `fightAt`. Read by the Sorceress. Absent = only the blade
    *  brings her down; without `fightAt` she fights where she stands. */
   comesDownFor?: Box3[];
+  /** Sorceress dress and spells. Absent = she keeps her red. */
+  sorceressSeason?: 'autumn';
   /** For shoguns: the fort they guard. */
   fortId?: number;
   /** TEST BUILDS ONLY, never authored. The game sets it from `?bosshp=N`. For the two-stage Shogun it is the total
@@ -1210,16 +1212,20 @@ export interface Battle {
    *  While it is neither won nor asleep the ground also takes the place of each member's own leash, unless his spawn has a narrower box of
    *  its own. Absent = none of this (the turn alone). */
   ground?: Box3[];
+  /** Vertical platform leap pairs (Summer's stacked-platform tower): each pair connects a lower and higher ledge (3.5 m).
+   *  Absent means nobody leaps; `low` and `high` mark the middle of a stretch of rim, not a single spot. */
+  leaps?: readonly { readonly low: Vec3; readonly high: Vec3 }[];
   /** GROUND ONLY WHILE ONE OF THEM LIVES, besides `ground` (the garden's tower and its three archers): each part's `boxes` count as `ground` does while any of its `ids`
    *  (members) lives. From the step after the last of them has fallen the player is outside there: the 10 s run, his hits from there are turned, nothing is begun at him.
    *  `above` (optional): only feet at or above this y are on the part (e.g. 1 m below the balcony floor, clear of double jumps beneath it); feet below it are on whatever
    *  `ground` says at that x/z. Whoever else stands there does not keep it, but may stay and fight on. A new attempt gives it back. Needs `ground`; never with `companies`.
    *  Absent = every box counts always. */
   groundWhileAlive?: { boxes: Box3[]; ids: number[]; above?: number }[];
-  /** OUTSIDE WITH A FREE FIRST STRETCH (the pagoda's lower rooms and stair, below `below`): not part of `ground` (so no attack begins at him there and his throws
-   *  cost nobody health), and the 10 s outside clock runs there except that the first `grace` s (absent: 2.5) of each visit do not count. Going up to the archers and
-   *  back down (~2 s each way) then costs nothing; lingering adds to his 10 s as anywhere outside. Absent = no passage. */
-  passage?: { boxes: Box3[]; below?: number; grace?: number }[];
+  /** OUTSIDE WITH A FREE FIRST STRETCH (the pagoda's lower rooms and stair, below `below`, or climbable roofs at or above `above`): not part of `ground` (so no attack
+   *  begins at him there and his throws cost nobody health), and the 10 s outside clock runs there except that the first `grace` s (absent: 2.5) of each visit do not count.
+   *  `above` (optional): m; only feet at or above it are in the passage (below it falls through to `ground`).
+   *  `refill` (optional): s on the ground before the free stretch comes back; absent = at once as today. Absent = no passage. */
+  passage?: { boxes: Box3[]; below?: number; above?: number; grace?: number; refill?: number }[];
   /** ITS WOUNDS ARE KEPT: whoever has fallen in it stays down and whoever is hurt stays hurt, however often he leaves. Outside nothing new begins, what is
    *  in the air or already warned of still lands; after the 10 s open warnings are called off and its members go back to their posts, nobody healed and
    *  nobody brought back. In a boss's fight it sleeps, and wakes as it was. Only his death or a load makes it whole again. A member killed in it is never
@@ -1247,7 +1253,22 @@ export interface Battle {
   /** IN ACTS, in their order (the garden): it begins as he steps on its ground, seen or not. `keeper`: a member's id, who stands by, turning every blow, until
    *  his act opens; only the first act may have none. Act 2 opens with two of wave 1 left or 40 s after act 1, each later one 4 s after a keeper's fall. Won
    *  as the last keeper falls: the reds still up break off. Needs `ground`; never with `companies`, `wisps` or `standBy`. Absent = one fight from first to last. */
-  acts?: { keeper?: number; company?: number[]; caster?: number }[];
+  acts?: {
+    keeper?: number; company?: number[]; caster?: number;
+    /** This act's own ground (the middle and its quarter), in the place of Battle.ground while it is open. As it opens he has 4 s to walk over. Absent = Battle.ground. */
+    ground?: Box3[];
+    /** A second ronin (a member's id, in no company, there from the start as the keeper is): stands by while the keeper fights; swaps after 3 hits, 12 s, strike on second, or fall. Absent = single keeper. */
+    second?: number;
+    /** 'all': the act is over when everybody of it is down (keeper, second, company, wave). Absent = ends when its keeper falls. */
+    ends?: 'all';
+    /** `pressing.max` while this act is open. Absent = the battle's own. */
+    press?: number;
+  }[];
+  /** (acts) THE MARK IN THE MIDDLE, seen from above: the battle begins as he steps in here and not anywhere on its ground. Until then no member sees him from off the mark, nor can he hurt one from there. Absent = begins anywhere on ground. */
+  starts?: Box3;
+  /** (acts) THE WARNING STRIP: so many m beyond the open act's ground he is still in the fight, they press him, his hits count, and the 10 s stand; `Battles.away()` says so with
+   *  `warning`. A `passage` and a closed `groundWhileAlive` part stay outside, however near. Absent = none. */
+  strip?: number;
   /** The waves of a battle in acts, at most one an act, waves[k] in acts[k]: `ids` are its reds (six, of this group, in no other wave). The first comes as act 1
    *  opens, each other one at half its keeper's health or when few reds are left, descending 2 at a time while fewer than 8 reds are on the floor. */
   waves?: { ids: number[] }[];
@@ -1470,6 +1491,16 @@ export interface PetalWaveView {
   strips: readonly { u: number; at: number; floor: number; live: boolean }[];
 }
 
+/** One landing-spot cue for the Sorcerer's 24-ball sky-rain (published from hang through fall; absent if blocked by a roof/tree). */
+export interface RainMarkView {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  left: number;
+  of: number;
+}
+
 export interface CharacterView {
   id: number;
   kind: CharacterKind;
@@ -1478,6 +1509,8 @@ export interface CharacterView {
   boss?: BossId;
   /** Ninja class (archer / phantom look + animations); absent = 'blade'. */
   ninjaClass?: NinjaClass;
+  /** Sorceress dress and spells. Absent = she keeps her red. */
+  sorceressSeason?: 'autumn';
   /** Snow-forest phantom from an ambush spawn (the white, stronger assassin variant; user 2026-12-19); retained after
    *  springing, including phase and death. Absent = an ordinary actor. */
   snowAssassin?: boolean;
@@ -1593,6 +1626,8 @@ export interface CharacterView {
   petalWave?: PetalWaveView;
   /** With castPattern 'lights': 3 (usual) or 6 (≤ 50% health, every other light cast); absent otherwise. */
   lightCount?: 3 | 6;
+  /** Sky-rain landing cues while the Sorcerer's rain balls hang or fall (reused array; absent otherwise). */
+  rainMarks?: readonly RainMarkView[];
   /** Horizontal metres from his position to where the cast stops, clipped to the first solid (so a pillar that blocks a
    *  bolt shows as cover). 'fan': one entry per bolt, left to right (to its floor contact, or its range); 'line': one
    *  entry, the line's length to the first wall. Absent = renderers draw a short direction tell only. */
@@ -1720,6 +1755,8 @@ export interface ProjectileView {
    *  Absent = it is flying. */
   hangLeft?: number;
   nth?: number; // Sorceress light only: 1, 2 (leads the runner), or 3 within this cast, through hang and return
+  /** A light carries the colours of the Sorceress who cast it. */
+  sorceressSeason?: 'autumn';
   owner: Faction;
   pos: Vec3;
   vel: Vec3;
@@ -1848,8 +1885,8 @@ export interface HudView {
     living: { id: number; pos: Vec3 }[];
     open: boolean;
   } | null;
-  /** Seconds left before leaving a battle's ground resets it (shown from the 2nd second outside as "Return to the fight" with a brush stroke beneath it; null/absent when inside or before 1 s). */
-  battleAway?: { left: number; of: number } | null;
+  /** Seconds left before leaving a battle's ground resets it (shown from the 2nd second outside as "Return to the fight" with a brush stroke beneath it; null/absent when inside or before 1 s). `warning`: on a battle's outer strip (Battle.strip), where the sign shows from the first step while the clock stands still. */
+  battleAway?: { left: number; of: number; warning?: boolean } | null;
 }
 
 // ---------------------------------------------------------------------------

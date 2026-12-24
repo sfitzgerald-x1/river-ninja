@@ -38,18 +38,7 @@
     <!-- Painted with the HTML, before the module runs: the level build (about 2–3 s for the ascent) and the asset
          warm-up happen behind it. main.ts fades it out as the player steps out of the ink swipe. -->
     <div id="boot-veil" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#efe9dc;color:#151515;font:600 28px Georgia,serif;letter-spacing:.08em;transition:opacity .6s ease">
-      <!-- The scene behind the title (style.css .rn-boot-*, src/game/loadingScenes.ts): quiet paper, mist and distant
-           hills at once; the script below fades in the scene's rendered layers and places the leaves. -->
-      <div id="boot-scene" aria-hidden="true">
-        <div id="boot-frame" class="rn-boot-frame">
-          <div class="rn-boot-ink rn-boot-ink-bg"></div>
-          <div id="boot-crown" class="rn-boot-crown"></div>
-        </div>
-        <div class="rn-boot-leaves">
-          <div id="boot-gust-0" class="rn-boot-gust rn-boot-gust-0"></div>
-          <div id="boot-gust-1" class="rn-boot-gust rn-boot-gust-1"></div>
-        </div>
-      </div>
+      <div id="boot-scene" aria-hidden="true"><img id="boot-still" alt="" /></div>
       <div class="rn-boot-ui">River Ninja
         <!-- Loading progress (user: "We should show a loading screen to help signal progress"): an ink stroke that fills
              as each boot step starts (main.ts bootStage). It moves by CSS transform transitions, which the compositor
@@ -62,86 +51,100 @@
       </div>
     </div>
     <script id="boot-scene-script">
-      // Dresses the loading scene before the game's module is downloaded. It only places things: all motion is CSS
-      // (style.css), because scripts stand still while the level is built. The readable original of the scene list, the
-      // turn-taking and the leaf numbers is src/game/loadingScenes.ts; its test runs this script and compares.
       (function () {
         try {
-          // the APPROVED scenes only (strict JSON: the test reads it)
-          var SCENES = [
-            { "id": "den-maple", "painted": true, "focus": [50, 50], "crownPivot": [54, 54], "fg": false, "leafCount": 3, "leafColors": ["#8f1d18", "#a82a20", "#c2432f", "#6b1613"] },
-            { "id": "graveyard-tree", "painted": true, "focus": [48, 50], "crownPivot": [55, 53], "fg": false, "leafCount": 3, "leafColors": ["#f7f4ec", "#d9d8d2", "#8b8a84"] }
-          ];
-          var KEY = 'rn:loading-scene', scene = SCENES[0], i;
-          // a different scene each start, in turn
-          try {
-            var last = localStorage.getItem(KEY);
-            for (i = 0; i < SCENES.length; i++) if (SCENES[i].id === last) scene = SCENES[(i + 1) % SCENES.length];
-          } catch (e) { /* blocked storage: the first scene */ }
-          try { localStorage.setItem(KEY, scene.id); } catch (e) { /* not remembered */ }
-
-          var frame = document.getElementById('boot-frame'), crown = document.getElementById('boot-crown');
-          var dir = './loading/' + scene.id + '/';
-          frame.style.setProperty('--focus-x', scene.focus[0] + '%');
-          frame.style.setProperty('--focus-y', scene.focus[1] + '%');
-          frame.style.setProperty('--crown-ox', scene.crownPivot[0] + '%');
-          frame.style.setProperty('--crown-oy', scene.crownPivot[1] + '%');
-
-          // The images (fetched only when painted is true, so missing assets never log HTTP 404s). The drawn picture
-          // stays until the background and the crown are BOTH in; a missing one is removed.
-          var waiting = 2;
-          function painted() { if (--waiting === 0) frame.className += ' rn-boot-painted'; }
-          function image(file, cls, onload) {
-            var img = document.createElement('img');
-            img.className = 'rn-boot-layer ' + cls;
-            img.alt = '';
-            img.decoding = 'async';
-            img.onload = onload;
-            img.onerror = function () { if (img.parentNode) img.parentNode.removeChild(img); };
-            img.src = dir + file;
-            return img;
+          // Read only the save. No game imports, no waiting for main.ts, no changes to the run.
+          function bootSeason() {
+            try {
+              var q = new URLSearchParams(location.search);
+              if (q.has('newrun') || q.has('at') || q.has('skip') || q.has('bosshp') || q.has('test') || q.get('level') === 'ascent') return 'spring';
+              var n = Math.floor(Number(q.get('seed')));
+              var seed = Number.isFinite(n) && n > 0 ? n : 1;
+              var save = JSON.parse(localStorage.getItem('river-ninja.run.journey.' + seed));
+              // Required fields of runSave.parseSave. Every map edition counts: the game carries older saves on.
+              if (!save || save.v !== 1 || save.level !== 'journey' || save.seed !== seed) return 'spring';
+              function numbers(a) { return Array.isArray(a) && a.every(Number.isFinite); }
+              if (!numbers([save.time, save.kills, save.deaths, save.bosses]) ||
+                  ![save.shrines, save.killed, save.counted, save.spent].every(numbers) ||
+                  !Array.isArray(save.beaten) || !save.beaten.every(function (b) { return b && Number.isFinite(b.fortId); }) ||
+                  (save.shrine !== null && !Number.isFinite(save.shrine))) return 'spring';
+              // The saved position wins over the last shrine. Borders are the three forts' north exits.
+              var p = save.pose;
+              if (p && numbers([p.x, p.y, p.z, p.yaw])) {
+                return p.z >= 521 ? 'winter' : p.z >= 247 ? 'autumn' : p.z >= -118 ? 'summer' : 'spring';
+              }
+              // A death clears the pose. The shrine, not the old position, is the next start.
+              var shrines = { 8: 'summer', 10: 'summer', 15: 'autumn', 18: 'winter', 21: 'winter', 22: 'winter', 23: 'winter', 24: 'winter', 25: 'winter' };
+              return shrines[save.shrine] || 'spring';
+            } catch (_) { return 'spring'; }
           }
-          if (scene.painted) {
-            frame.insertBefore(image('bg.webp', 'rn-boot-bg', painted), crown);
-            crown.appendChild(image('crown.webp', 'rn-boot-crown-img', painted));
-            if (scene.fg) frame.appendChild(image('fg.webp', 'rn-boot-fg', null));
-          }
-
-          // The leaves (buildLeafSpecs): drawn maple leaves, each exchanged for its sprite once that has loaded.
-          function spread(i, from, step) { var v = from + i * step; return v - Math.floor(v); }
-          function r2(v) { return Math.round(v * 100) / 100; }
-          function drawn(color) {
-            return 'url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path fill="' + color +
-              '" d="M16 2L18.5 8L22 6.5L21 13L25 10.5L26 13L30.5 12.5L27.5 17L29 19L22 22.5L22.5 25L16.6 24L16.9 30.5H15.1L15.4 24L9.5 25L10 22.5L3 19L4.5 17L1.5 12.5L6 13L7 10.5L11 13L10 6.5L13.5 8Z"/></svg>') + '")';
-          }
-          var gusts = [document.getElementById('boot-gust-0'), document.getElementById('boot-gust-1')], arts = [];
-          for (i = 0; i < 20; i++) {
-            var fall = r2(7 + 8 * spread(i, 0.13, 0.754878)), delay = -r2(fall * (0.02 + 0.96 * spread(i, 0.07, 0.56984)));
-            var leaf = document.createElement('div'), art = document.createElement('div');
-            leaf.className = i < 12 ? 'rn-leaf' : 'rn-leaf rn-leaf-extra'; // the last 8: wide screens only
-            leaf.style.cssText = 'left:' + r2(-8 + 116 * spread(i, 0.5, 0.618034)) + 'vw;--rn-leaf-drift:' + r2(8 + 14 * spread(i, 0.21, 0.302776)) +
-              'vw;--rn-leaf-scale:' + r2(0.65 + 0.6 * spread(i, 0.42, 0.732051)) + ';--rn-leaf-opacity:' + r2(0.65 + 0.3 * spread(i, 0.77, 0.236068)) +
-              ';animation-duration:' + fall + 's;animation-delay:' + delay + 's';
-            art.className = 'rn-leaf-art';
-            art.style.cssText = 'animation-duration:' + r2(2.6 + 2.6 * spread(i, 0.31, 0.414214)) + 's;animation-delay:' + delay + 's';
-            art.style.backgroundImage = drawn(scene.leafColors[i % scene.leafColors.length]);
-            leaf.appendChild(art);
-            gusts[i % 2].appendChild(leaf);
-            arts.push(art);
-          }
-          if (scene.painted) {
-            function sprite(n) { // one request for each sprite, however many leaves wear it
-              var img = document.createElement('img');
-              img.decoding = 'async';
-              img.onload = function () {
-                for (var k = n - 1; k < arts.length; k += scene.leafCount) arts[k].style.backgroundImage = 'url("' + img.src + '")';
-              };
-              img.src = dir + 'leaf-' + n + '.webp';
+          var scenes = { spring: 'sakura', summer: 'ridge', autumn: 'maple', winter: 'winter' };
+          var scene = scenes[bootSeason()];
+          var still = document.getElementById('boot-still');
+          var offline = null; // replaced by scripts/single-file.mjs: one wide WebP per season, no video
+          var upright = matchMedia('(orientation: portrait)').matches;
+          var net = navigator.connection;
+          var limited = net && (net.saveData || /2g|3g/.test(net.effectiveType));
+          // Small and portrait screens keep the original byte budget, including landscape phones.
+          var large = !upright && !limited && innerWidth >= 1000;
+          var path = './loading/' + scene + (upright ? '-phone' : large ? '-hd' : '');
+          still.fetchPriority = 'high';
+          still.src = offline ? offline[scene] : path + '.webp';
+          // Start decoding in parallel. Waiting for image.onload lets the level build delay playback by seconds.
+          if (!offline && !limited && !matchMedia('(prefers-reduced-motion: reduce)').matches) startFilm();
+          function startFilm() {
+            var film = document.createElement('video');
+            // The 1440p encode is High@5.0. Older decoders may support only the small Main@3.1 film.
+            var main = 'video/mp4; codecs="avc1.4D401F"';
+            var movie = path + '.mp4';
+            if (!film.canPlayType(large ? 'video/mp4; codecs="avc1.640032"' : main)) {
+              if (film.canPlayType('video/webm; codecs="vp9"')) movie = path + '.webm';
+              else if (large && film.canPlayType(main)) movie = './loading/' + scene + '.mp4';
+              else return;
             }
-            for (i = 1; i <= scene.leafCount; i++) sprite(i);
+            film.muted = film.loop = film.playsInline = true;
+            film.disablePictureInPicture = true;
+            film.onplaying = function () { film.className = 'playing'; };
+            // Release the decoder on removal (including startup failure), not just at the next navigation.
+            var observer = new MutationObserver(function () { if (!film.isConnected) stop(); });
+            function stop() {
+              if (!film.parentNode) return;
+              observer.disconnect();
+              film.onerror = film.onplaying = null;
+              film.remove();
+              film.removeAttribute('src');
+              film.load();
+            }
+            still.parentNode.appendChild(film);
+            observer.observe(document.body, { childList: true, subtree: true });
+            // canPlayType is only a hint. Retry a failed HD source once on the same element and boot timer.
+            var small = './loading/' + scene;
+            var retry = '';
+            if (large && movie !== small + '.mp4') {
+              if (film.canPlayType(main)) retry = small + '.mp4';
+              else if (film.canPlayType('video/webm; codecs="vp9"')) retry = small + '.webm';
+            }
+            function play(src) {
+              film.className = '';
+              film.onerror = function () {
+                if (!retry || !film.isConnected) return stop();
+                var next = retry;
+                retry = '';
+                play(next);
+              };
+              film.src = src;
+              var failed = film.onerror;
+              film.play().catch(function (error) {
+                if (film.onerror !== failed) return; // old play promise settled after retry or teardown
+                if (error && error.name === 'NotSupportedError') failed();
+                else stop(); // low-power mode or autoplay disabled: leave the still
+              });
+            }
+            play(movie);
           }
+
           // Optional preview hold (?bootHold=10): keeps the loading screen visible for up to 30 s so a reviewer can
-          // watch the wind and leaves without touching main.ts. Never active on ordinary visits.
+          // watch a full loop without touching main.ts. Never active on ordinary visits.
           var holdM = typeof location !== 'undefined' && /[?&]bootHold=(\d+)/.exec(location.search);
           if (holdM) {
             var holdMs = Math.min(30, Math.max(1, Number(holdM[1]))) * 1000, veil = document.getElementById('boot-veil');
@@ -183,12 +186,29 @@
         window.__rnBootFail = fail;
         window.addEventListener('error', function (e) { fail(e && e.message); });
         window.addEventListener('unhandledrejection', function (e) { fail(e && e.reason && (e.reason.message || e.reason)); });
-        // The entry module sets window.__rnBooted as its first statement. 'load' fires after module scripts have run (or
-        // failed to download), so if the flag is missing then, the game never started (the bundler drops an onerror
-        // attribute on the entry script, so this is the reliable check).
-        window.addEventListener('load', function () { if (!window.__rnBooted) fail('The game files could not be downloaded.'); });
+        // A failed bootstrap module never runs. The dynamic import below handles failures after that.
+        window.addEventListener('load', function () { if (!window.__rnStarting && !window.__rnBooted) fail('The game files could not be downloaded.'); });
       })();
     </script>
-    <script type="module" src="./src/game/main.ts"></script>
+    <script type="module">
+      // A static import puts every game chunk ahead of the opening picture and video on a cold connection.
+      // Give the selected media a head start, never wait on a failed download or a hidden tab.
+      window.__rnStarting = true;
+      const film = document.querySelector('#boot-scene video');
+      if (film && !document.hidden && !film.error && film.readyState < 1) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(done, 260);
+          function done() {
+            clearTimeout(timer);
+            film.removeEventListener('loadedmetadata', done);
+            film.removeEventListener('error', done);
+            resolve();
+          }
+          film.addEventListener('loadedmetadata', done);
+          film.addEventListener('error', done);
+        });
+      }
+      import('./src/game/main.ts').catch((error) => window.__rnBootFail(error.message));
+    </script>
   </body>
 </html>

@@ -1,7 +1,7 @@
 // The fast / slow split of the test suite. scripts/slow-tests.tsv is the only slow roster; every other test file that
 // vitest discovers is fast, so a new test file is fast without being listed anywhere.
 //
-//   node scripts/test-suites.mjs fast [--shard=N/M] [--budget] [exact test paths]
+//   node scripts/test-suites.mjs fast [--shard=N/M] [--budget] [--affected | exact test paths]
 //   node scripts/test-suites.mjs slow [--shard=N/M] [exact test paths]     the whole roster, whatever changed
 //   node scripts/test-suites.mjs pr [--shard=N/M]                          exact "pr" rows touched by the pull request
 //   node scripts/test-suites.mjs pr-long [--long-part=1|2]                 the "pr-long" row when touched
@@ -25,7 +25,9 @@ import { roninFirst, roninPartPolicy, roninProof } from './ronin-pr-parts.mjs';
 const ROOT = resolve(import.meta.dirname, '..');
 const MANIFEST = 'scripts/slow-tests.tsv';
 const PROOF_CASES = 'scripts/proof-cases.json';
+const RETIRED_PROOFS = 'scripts/retired-proofs.json';
 const readCases = () => JSON.parse(readFileSync(resolve(ROOT, PROOF_CASES), 'utf8'));
+const readRetiredProofs = () => JSON.parse(readFileSync(resolve(ROOT, RETIRED_PROOFS), 'utf8'));
 const BUDGET_TARGET_MS = 30_000; // per fast test file, with --budget
 const BUDGET_MS = 60_000; // conspicuous warning, never an assertion failure
 const MAX_CRITICAL_JOBS = 8; // regular slow jobs; Ronin parts and short sentinels are separate
@@ -41,6 +43,21 @@ const MEASUREMENT_ONLY = new Map([
 // the count and the mutation control; the short movement form intentionally executes only named cases.
 const ALWAYS_ACTIVE = new Set(['runSave', 'resume', 'shrineResume', 'mapEdition', 'mapEditionPalace'].map((name) => `src/game/${name}.test.ts`));
 const GATE_PRESS = 'src/world/journey/palace/gatePress.test.ts';
+// Keep the Lead's fast safety floor while the narrower, named seed-1 proof inventory is prepared.
+const PR_FAST_FLOOR = new Set([...ALWAYS_ACTIVE,
+  'src/mechanics/bandit/kingWade.test.ts',
+  'src/mechanics/enemies/battleActs.test.ts',
+  'src/mechanics/enemies/battleOutsider.test.ts',
+  'src/mechanics/enemies/battleRules.test.ts',
+  'src/mechanics/enemies/turn.test.ts',
+  'src/mechanics/player/arrivalScan.test.ts',
+  'src/mechanics/player/returnSide.test.ts',
+  'src/mechanics/player/wallRunAudit.test.ts',
+  'src/mechanics/shared/berserkRespect.test.ts',
+  'src/mechanics/shared/kinematicsTop.test.ts',
+  'src/mechanics/shared/shrineQuiet.test.ts',
+  'src/mechanics/shared/turn.test.ts',
+]);
 
 const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0); // code units: the same order on every machine
 const stat = (path) => lstatSync(resolve(ROOT, path), { throwIfNoEntry: false });
@@ -103,14 +120,38 @@ function priorityOf({ test, guards }, changed) {
   return undefined;
 }
 
+function validateRetiredProofs(retired) {
+  const testPath = (path) => typeof path === 'string' && /^src\/.+\.test\.ts$/.test(path) && cleanPath(path);
+  if (!retired || typeof retired !== 'object' || Array.isArray(retired)) {
+    throw new Error(`${RETIRED_PROOFS}: expected an object keyed by retired test path`);
+  }
+  for (const [file, entry] of Object.entries(retired)) {
+    const bad = (reason) => { throw new Error(`${RETIRED_PROOFS}: ${file}: ${reason}`); };
+    if (!testPath(file)) bad('expected a src/….test.ts path');
+    if (stat(file)) bad('retired test file still exists');
+    if (typeof entry?.reason !== 'string' || !entry.reason.trim() || /[\r\n]/.test(entry.reason)) bad('give a one-line reason');
+    const successors = entry.successors;
+    if (!Array.isArray(successors) || !successors.length || new Set(successors).size !== successors.length) {
+      bad('give at least one successor, with no duplicates');
+    }
+    for (const successor of successors) {
+      if (!testPath(successor) || !stat(successor)?.isFile()) bad(`successor test does not exist: ${successor}`);
+    }
+  }
+}
+
 /** Mechanical invariants, not an import-closure check: importing a fixture does not make it the mechanic under test. */
-function checkGuards(manifest) {
+function checkGuards(manifest, retired) {
+  validateRetiredProofs(retired);
   validatePlayerMovementCoverage(git('ls-files', '-z', '--', 'src/mechanics/player/').split('\0'));
   for (const source of new Set([...movement, ...Object.keys(requiredWatches)])) {
     if (!stat(source)?.isFile()) throw new Error(`required proof trigger does not exist: ${source}`);
   }
   for (const path of ALWAYS_ACTIVE) {
     if (!stat(path)?.isFile() || manifest.some(({ test }) => test === path)) throw new Error(`required save proof must stay in the fast suite: ${path}`);
+  }
+  for (const path of PR_FAST_FLOOR) {
+    if (!stat(path)?.isFile() || manifest.some(({ test }) => test === path)) throw new Error(`required PR safety proof must stay in the fast suite: ${path}`);
   }
   validateRequiredWatches(manifest, Object.keys(requiredWatches));
   const contract = readCases();
@@ -143,10 +184,12 @@ function changedInMerge() {
 }
 
 /** Shared by the CI planner, the actual sharded worker and the historical replay. */
-export function makePrPlan(entries, changed, { previous, runtimeContract = true } = {}) {
+export function makePrPlan(entries, changed, { previous, runtimeContract = true, retired = readRetiredProofs() } = {}) {
   validateRequiredWatches(entries, changed);
+  validateRetiredProofs(retired);
   const byFile = new Map(entries.map((entry) => [entry.test, entry]));
   const keep = new Map();
+  const retirements = new Set(changed.filter((file) => Object.hasOwn(retired, file)));
   // Adding a required proof must run it even if the PR only moves it out of fast CI or promotes it from nightly.
   // A standalone watch query without a baseline is not a roster migration.
   if (previous) {
@@ -158,13 +201,26 @@ export function makePrPlan(entries, changed, { previous, runtimeContract = true 
   for (const old of previous ?? []) {
     if (old.tier === 'nightly') continue;
     const current = byFile.get(old.test);
-    if (!current) throw new Error(`required proof ${old.test} was removed; keep it in the roster so this PR can prove the change`);
+    if (!current) {
+      if (!Object.hasOwn(retired, old.test)) throw new Error(`required proof ${old.test} was removed; keep it in the roster so this PR can prove the change`);
+      retirements.add(old.test);
+      continue;
+    }
     // #594 is the migration from broad legacy watches. Modern watch edits must exercise the affected proof once.
     const changedWatch = old.mechanic && (old.guards.length !== current.guards.length
       || old.guards.some((path) => !current.guards.includes(path)));
     const samePrMatch = old.mechanic && priorityOf(old, changed) !== undefined;
     if (current.tier !== old.tier || changedWatch || samePrMatch) {
       keep.set(old.test, current.tier === 'nightly' || old.tier === 'pr-long' ? old.tier : current.tier);
+    }
+  }
+  const fastSuccessors = new Set();
+  for (const file of retirements) {
+    for (const successor of retired[file].successors) {
+      const row = byFile.get(successor);
+      // The three required fast jobs already include every discovered unrostered file; don't run it twice.
+      if (!row) fastSuccessors.add(successor);
+      else keep.set(successor, keep.get(successor) ?? (row.tier === 'nightly' ? 'pr' : row.tier));
     }
   }
   const touched = entries.map((entry) => keep.has(entry.test)
@@ -180,7 +236,8 @@ export function makePrPlan(entries, changed, { previous, runtimeContract = true 
   const selected = new Set(required.map(({ test }) => test));
   const notSelected = entries.filter(({ test }) => !selected.has(test)).map(({ test }) => test);
   const partial = [...new Set(sentinels.flatMap((name) => Object.keys(cases[name])))];
-  return { required, optional, shards, long, jobs: planPr(shards, long[0]?.test), sentinels, notSelected, partial };
+  return { required, optional, shards, long, jobs: planPr(shards, long[0]?.test), sentinels, notSelected, partial,
+    fastSuccessors: [...fastSuccessors].sort(byName) };
 }
 
 const emptyShards = (count) => Array.from({ length: count }, () => ({ seconds: 0, tests: [] }));
@@ -284,7 +341,7 @@ function parseShard(text) {
 }
 
 /** Runs exactly these specifications. Sets process.exitCode on any failure, and never back to 0. */
-async function run(vitest, specs, { budget, slowTiers, casePolicy, report, part, manifest, longSearch }) {
+async function run(vitest, specs, { budget, slowTiers, casePolicy, report, part, manifest, longSearch, successors }) {
   await vitest.standalone(); // initializes the reporters
   const { unhandledErrors } = await vitest.runTestSpecifications(specs);
   const problems = [];
@@ -330,6 +387,7 @@ async function run(vitest, specs, { budget, slowTiers, casePolicy, report, part,
         if (reason) log(`NOTHING RAN allowed for ${path}: ${reason}`);
         else failure(path, 'no test ran in a selected slow file');
       } else if (ALWAYS_ACTIVE.has(path)) failure(path, 'no test ran in a required save proof');
+      else if (successors.has(path)) failure(path, 'no test ran in a successor proof');
     }
     // `duration` starts after the import, so the three don't overlap; collect holds the level builds done at import
     const { setupDuration, collectDuration, duration } = module.diagnostic();
@@ -368,6 +426,7 @@ async function main() {
       maxWorkers: { type: 'string' },
       list: { type: 'boolean' },
       budget: { type: 'boolean' },
+      affected: { type: 'boolean' },
       'journey-long': { type: 'boolean' },
       'long-part': { type: 'string' },
     },
@@ -407,13 +466,15 @@ async function main() {
     throw new Error(sentinel ? 'expected sentinel movement or sentinel world-geometry' : `${command} takes no paths`);
   }
   if (values.budget && command !== 'fast') throw new Error('--budget is only for fast');
+  if (values.affected && (command !== 'fast' || only.length)) throw new Error('--affected is only for fast without explicit paths');
   if (values.maxWorkers !== undefined && !/^[1-9]\d*$/.test(values.maxWorkers)) throw new Error('--maxWorkers must be a positive integer');
   const shard = parseShard(values.shard);
 
   process.chdir(ROOT); // vite.config.ts resolves its paths from the current folder
   const manifest = loadManifest();
+  const retired = readRetiredProofs();
   const fast = command === 'fast';
-  if (command === 'guards' || (fast && (shard?.index ?? 1) === 1)) checkGuards(manifest);
+  if (command === 'guards' || (fast && (shard?.index ?? 1) === 1)) checkGuards(manifest, retired);
   if (command === 'guards') return;
   let roster = manifest;
   let planned; // the shards of pr
@@ -425,12 +486,13 @@ async function main() {
     });
     const runtimeContract = changed.includes(contractPath)
       && contractRuntimeChanged(git('show', `HEAD^1:${contractPath}`), readFileSync(contractPath, 'utf8'));
-    const { required, optional, shards, long, jobs, sentinels, notSelected, partial } = makePrPlan(manifest, changed, { previous, runtimeContract });
+    const { required, optional, shards, long, jobs, sentinels, notSelected, partial, fastSuccessors } = makePrPlan(manifest, changed, { previous, runtimeContract, retired });
     log(`${changed.length} changed files select ${required.length} required slow files and ${sentinels.length} sentinel sets`);
     if (planning) {
       reportOptional(optional);
       if (command === 'plan-ci') summarize('Required PR proofs', 'Selected by their exact watches or a short sentinel trigger',
-        [...required.map(({ test, mechanic }) => `\`${test}\` — ${mechanic}`), ...sentinels.map((name) => `sentinel: ${name}`)]);
+        [...required.map(({ test, mechanic }) => `\`${test}\` — ${mechanic ?? 'retirement successor'}`),
+          ...fastSuccessors.map((test) => `\`${test}\` — retirement successor in fast CI`), ...sentinels.map((name) => `sentinel: ${name}`)]);
       console.log(JSON.stringify(command === 'plan-ci' ? { jobs, sentinels, optional: optional.map(({ test }) => test), notSelected, partial } : jobs));
       return;
     }
@@ -482,9 +544,30 @@ async function main() {
     const specs = Map.groupBy(await vitest.globTestSpecifications(), (spec) => pathOf(vitest, spec));
     const lost = manifest.filter(({ test }) => !specs.has(test));
     if (lost.length) throw new Error(lost.map(({ test }) => `${MANIFEST}: vitest doesn't discover ${test}`).join('\n'));
+    const successors = new Set(Object.values(retired).flatMap(({ successors }) => successors));
+    const undiscovered = [...successors].filter((test) => !specs.has(test));
+    if (undiscovered.length) throw new Error(`${RETIRED_PROOFS}: vitest doesn't discover ${undiscovered.join(', ')}`);
 
     const slow = new Set(manifest.map(({ test }) => test));
     let tier = fast ? [...specs.keys()].filter((test) => !slow.has(test)).map((test) => ({ test })) : roster;
+    if (values.affected) {
+      if ((shard?.index ?? 1) === 1) {
+        const absent = [...PR_FAST_FLOOR].filter((test) => !specs.has(test));
+        if (absent.length) throw new Error(`vitest didn't discover required fast safety proofs: ${absent.join(', ')}`);
+      }
+      const { selectAffectedFast } = await import('./affected-fast.mjs');
+      const files = git('ls-files', '-z', '--', 'src/', 'public/').split('\0').filter(Boolean);
+      const changed = changedInMerge();
+      const affected = new Set(selectAffectedFast(tier.map(({ test }) => test), changed, files));
+      log(`${changed.length} changed path(s) select ${affected.size} affected fast file(s), plus the protected fast floor`);
+      // An explicitly retired proof can name an unrelated fast successor. Keep it on the retirement PR.
+      const retirementList = resolve(ROOT, 'scripts/retired-proofs.json');
+      if (existsSync(retirementList)) {
+        const retired = JSON.parse(readFileSync(retirementList, 'utf8'));
+        for (const path of changed) for (const successor of retired[path]?.successors ?? []) affected.add(successor);
+      }
+      tier = tier.filter(({ test }) => affected.has(test) || PR_FAST_FLOOR.has(test));
+    }
     const paths = sentinel ? [] : only;
     const strangers = paths.filter((path) => !tier.some(({ test }) => test === path));
     if (strangers.length) throw new Error(strangers.map((path) => `not a ${command} test file: ${path}`).join('\n'));
@@ -499,7 +582,10 @@ async function main() {
     else if (planned) tests = shard ? planned[shard.index - 1] : planned.flat();
     else tests = balanceShard(tier, part);
     log(`${command} ${part.index}/${part.count}: ${tests.length} of ${tier.length} test files`);
-    if (!tests.length) throw new Error('no test file is selected: this is not a pass');
+    if (!tests.length) {
+      if (values.affected) return; // a valid scoped inventory can be empty, including on only one of its shards
+      throw new Error('no test file is selected: this is not a pass');
+    }
     const absent = tests.filter((test) => !specs.has(test));
     if (absent.length) throw new Error(`vitest didn't discover selected files: ${absent.join(', ')}`);
     if (values.list) console.log(tests.sort(byName).join('\n'));
@@ -529,7 +615,7 @@ async function main() {
         if (omitted.length) summarize('Repeated seed cases deferred to Nightly', 'Seed 1 and unlisted cases still run', omitted);
       }
       await run(vitest, picked, {
-        budget: values.budget, casePolicy, manifest: command === 'slow' ? roster : manifest, part, longSearch,
+        budget: values.budget, casePolicy, manifest: command === 'slow' ? roster : manifest, part, longSearch, successors,
         slowTiers: fast || sentinel ? undefined : new Map(tier.map(({ test, tier }) => [test, tier])),
         report: command === 'slow' ? process.env.RN_SLOW_REPORT : undefined,
       });

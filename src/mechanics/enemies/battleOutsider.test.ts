@@ -142,7 +142,7 @@ describe('whoever goes in the middle of his warning gives the shared turn back i
     expect(held(s, he, null, 25, () => turn.current() === IN && !!e.view().telegraph && (how !== 'killed by the player' || e.alive())), 'he warns, and the turn is his').toBe(true);
     const t = w.sim.time;
     if (how === 'killed by the player') {
-      for (const kind of ['swipe', 'shuriken', 'fire', 'spin'] as const) if (e.hp() > 0) hit(s, e, kind, 999, he);
+      for (const kind of ['shuriken', 'swipe', 'fire', 'spin'] as const) if (e.hp() > 0) hit(s, e, kind, 999, he);
       expect(e.hp(), 'dead').toBeLessThanOrEqual(0);
     } else {
       (e as unknown as { retire(ctx: SimContext): void }).retire(w.ctx());
@@ -168,6 +168,7 @@ describe('a class may have its part only if its own looks ask for it', () => {
       const w = arena(spawns, he, { level, player: 'real' }), s: Stage = { w, player: w.player as Player, out: w.enemies[0], member: w.enemies[0] };
       const noticed = held(s, he, null, 6, () => w.enemies[0].awareness?.() === 'alert');
       expect(noticed, battle ? 'beside the battle' : 'the control').toBe(!battle);
+      if (!battle && cls === 'sorcerer') held(s, he, null, 8, () => !!s.out.view().telegraph);
       const r = hit(s, s.out, 'shuriken', 5, he);
       expect(r.applied || r.deflected === true, battle ? 'beside the battle' : 'the control').toBe(!battle);
     }

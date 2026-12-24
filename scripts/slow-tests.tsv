@@ -104,14 +104,10 @@ src/mechanics/player/vineMap.test.ts	63	src/core/physics.ts src/mechanics/player
 src/mechanics/ronin/deckstall.test.ts	75	src/core/gates.ts src/mechanics/ronin/ src/mechanics/ronin/ronin.ts	nightly
 src/mechanics/ronin/leash.test.ts	39	src/core/gates.ts src/mechanics/ronin/ronin.ts src/world/ascent/arena3.ts	pr	ronin-leash
 src/mechanics/sorcerer/cage.test.ts	147	src/mechanics/sorcerer/bots.ts src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	pr	sorcerer
-src/mechanics/sorcerer/disc.test.ts	64	src/core/gates.ts src/core/physics.ts src/mechanics/combat/shuriken.ts src/mechanics/sorcerer/mark.ts src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	pr	sorcerer-marks
-src/mechanics/sorcerer/fan.test.ts	265	src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	pr	sorcerer-fan
-src/mechanics/sorcerer/marks.test.ts	32	src/core/gates.ts src/core/physics.ts src/mechanics/combat/shuriken.ts src/mechanics/sorcerer/mark.ts src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	pr	sorcerer-marks
 src/mechanics/sorcerer/reach.test.ts	94	src/mechanics/sorcerer/ src/mechanics/shared/damage.ts src/mechanics/shared/enemy.ts src/mechanics/shared/perception.ts src/mechanics/shared/tuning.ts	nightly
 src/mechanics/sorcerer/schedule.test.ts	61	src/mechanics/bandit/bandit.ts src/mechanics/enemies/squad.ts src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	pr	sorcerer
 src/mechanics/sorcerer/shelter.test.ts	229	src/mechanics/enemies/battle.ts src/mechanics/enemies/ninja.ts src/mechanics/enemies/squad.ts src/mechanics/shared/battle.ts src/mechanics/shared/turn.ts src/mechanics/sorcerer/flight.ts src/mechanics/sorcerer/shelter.testkit.ts src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts	nightly
 src/mechanics/sorcerer/sorcerer.test.ts	80	src/mechanics/sorcerer/ src/mechanics/shared/damage.ts src/mechanics/shared/enemy.ts src/mechanics/shared/perception.ts src/mechanics/shared/tuning.ts	nightly
-src/mechanics/sorcerer/stance.test.ts	140	src/mechanics/sorcerer/ src/mechanics/shared/damage.ts src/mechanics/shared/enemy.ts src/mechanics/shared/perception.ts src/mechanics/shared/tuning.ts	nightly
 src/mechanics/wanderer/battle.test.ts	73	src/mechanics/wanderer/wanderer.ts src/mechanics/wanderer/tuning.ts src/mechanics/wanderer/index.ts src/mechanics/enemies/battle.ts src/mechanics/enemies/edge.ts src/mechanics/enemies/squad.ts src/mechanics/enemies/ninja.ts src/mechanics/shared/battle.ts src/mechanics/shared/turn.ts src/mechanics/shared/damage.ts src/mechanics/shared/perception.ts src/mechanics/shared/kinematics.ts src/mechanics/shared/fire.ts	pr	heart-battle-ronin
 src/mechanics/wanderer/measure.test.ts	52	src/mechanics/wanderer/ src/mechanics/wanderer/bench.ts src/mechanics/wanderer/tuning.ts src/mechanics/wanderer/wanderer.ts src/mechanics/shared/damage.ts src/mechanics/shared/enemy.ts src/mechanics/shared/perception.ts src/mechanics/shared/tuning.ts	nightly
 src/mechanics/wanderer/wanderer.test.ts	205	src/mechanics/wanderer/ src/mechanics/wanderer/tuning.ts src/mechanics/wanderer/wanderer.ts src/mechanics/shared/damage.ts src/mechanics/shared/enemy.ts src/mechanics/shared/perception.ts src/mechanics/shared/tuning.ts src/core/camera.ts	nightly
@@ -121,7 +117,6 @@ src/perf/riverEquivalence.test.ts	53	src/core/testLevel.ts src/perf/	nightly
 src/perf/shimmerScene.test.ts	34	src/render/world/ src/world/ src/perf/shimmerScene.ts src/perf/shimmerKnown.ts src/perf/coplanar.ts src/perf/shimmer.known.json src/perf/headless.ts	nightly
 src/perf/standStart.test.ts	23	src/perf/route.ts src/perf/standStart.ts	nightly
 src/poc/characters/abilities.test.ts	30	src/mechanics/combat/testing.ts src/poc/characters/ src/render/characters/paint.ts src/render/characters/pose.ts src/render/characters/scarf.ts	nightly
-src/poc/sorcerer/throw.test.ts	62	src/core/gates.ts src/core/physics.ts src/mechanics/combat/shuriken.ts src/mechanics/sorcerer/mark.ts src/mechanics/sorcerer/sorcerer.ts src/mechanics/sorcerer/spells.ts src/render/vfx/encounters.ts src/render/vfx/index.ts	pr	sorcerer-marks
 src/poc/terrain/camp.health.test.ts	45	src/poc/terrain/ src/poc/terrain/flowDriver.ts src/world/relief.draft.ts src/world/relief.ts	nightly
 src/poc/terrain/containment.search.test.ts	36	src/world/ascent/layout.ts src/world/landforms.ts src/world/relief.draft.ts src/world/relief.ts	pr	terrain-containment
 src/poc/terrain/falls.test.ts	61	src/poc/terrain/ src/world/relief.draft.ts src/world/relief.ts	nightly
@@ -363,6 +358,7 @@ src/world/valleyShelf.test.ts	525	src/world/forestGround.ts src/world/newValley.
 src/world/views.test.ts	44	src/world/ascent/layout.ts src/world/relief.ts	nightly
 src/world/waterRun.test.ts	43	src/world/relief.draft.ts src/world/relief.ts src/world/water.ts	nightly
 src/world/autumnBank.test.ts	65	src/world/autumnBank.ts src/world/journey/farBank.ts src/world/relief.ts	nightly
+src/world/coveRim.test.ts	55	src/world/coveRim.ts src/world/relief.ts	nightly
 src/game/sakuraHiddenWall.test.ts	301	src/world/journey/sakuraHidden.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-hidden-wall
 src/game/sakuraKeepers.test.ts	96	src/core/barredGates.ts src/game/registry.ts src/game/runSave.ts src/game/worldReset.ts src/mechanics/bandit/lieutenant.ts src/mechanics/berserker/index.ts src/mechanics/heavy/heavy.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-gate-keepers
 src/game/sakuraSave.test.ts	375	src/core/barredGates.ts src/game/mapEdition.ts src/game/mapRosters/edition5.json src/game/mapRosters/shrines.json src/game/resume.ts src/game/runSave.ts src/game/shrineBarriers.ts src/game/worldReset.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-save-migration
@@ -386,3 +382,4 @@ src/game/sakuraTower.test.ts	127	src/core/camera.ts src/core/physics.ts src/mech
 src/world/journey/sakuraRules.test.ts	208	src/core/physics.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/ascent/validate.ts src/world/banditMoat.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts src/world/shrines.ts src/world/slideTop.ts	pr	sakura-gate-and-shrine-rules
 src/world/forkBank.test.ts	65	src/world/forkBank.ts src/world/journey/gatesFork.ts src/world/journey/farBank.ts src/world/relief.ts	nightly
 src/world/sakuraBank.test.ts	65	src/world/sakuraBank.ts src/world/journey/sakuraMaze.ts src/world/relief.ts	nightly
+src/world/journey/mausoleum.test.ts	140	src/world/journey/mausoleum.ts src/world/journey/cemetery.ts src/world/coveRim.ts src/world/slideTop.ts	nightly

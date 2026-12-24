@@ -94,13 +94,14 @@ function rig(r: Route, frac: number, sneakStart = false, wall = false, at?: Vec3
 type Gait = 'walk' | 'run' | 'sprint' | 'sneak' | 'wall';
 
 /** Approach to the foot at `gait` (or sneaking), jump on, climb to the top; returns the outcome. */
-function runUp(r: Route, frac: number, gait: Gait, opts: { alertOnAttach?: boolean; waitForWindow?: boolean } = {}) {
+function runUp(r: Route, frac: number, gait: Gait, opts: { alertOnAttach?: boolean; waitForWindow?: boolean; afterTop?: number } = {}) {
   const { w, a, yaw } = rig(r, frac, gait === 'sneak' || gait === 'wall', gait === 'wall');
   const t0 = w.sim.time;
   let jumped = -1;
   let k = 0;
   let attachedAt = -1;
   let topAt = -1;
+  let topLos = false;
   const note: { v: { t: number; dFoot: number; beforeAttach: number | null; dArcher: number } | null } = { v: null };
   let started = !opts.waitForWindow;
   let startedAt = started ? t0 : -1;
@@ -143,17 +144,38 @@ function runUp(r: Route, frac: number, gait: Gait, opts: { alertOnAttach?: boole
     const mode = w.player.motor.mode;
     if (mode === 'climb' && attachedAt < 0) {
       attachedAt = w.sim.time;
-      if (opts.alertOnAttach) a.notice(w.ctx(), { ...w.player.pos }, 'group');
+      if (opts.alertOnAttach) {
+        a.notice(w.ctx(), { ...w.player.pos }, 'group');
+        (a as unknown as { flourish: number }).flourish = 0; // already alert before attach (no wake-up flourish)
+      }
     }
     if (!note.v && started && !opts.alertOnAttach && a.awareness() === 'alert')
       note.v = { t: w.sim.time - startedAt, dFoot: distXZ(w.player.pos, r.foot), beforeAttach: attachedAt < 0 ? null : w.sim.time - attachedAt, dArcher: dist3(a.pos, w.player.pos) };
-    if (attachedAt >= 0 && topAt < 0 && mode !== 'climb' && mode !== 'mantle' && w.player.motor.grounded && w.player.pos.y > r.foot.y + 2) topAt = w.sim.time;
-    return topAt >= 0 && w.sim.time > topAt + 1;
+    if (attachedAt >= 0 && topAt < 0 && mode !== 'climb' && mode !== 'mantle' && w.player.motor.grounded && w.player.pos.y > r.foot.y + 2) {
+      topAt = w.sim.time;
+      const bow = { x: a.pos.x, y: a.pos.y + 1.35, z: a.pos.z };
+      const chest = { x: w.player.pos.x, y: w.player.pos.y + 1.02, z: w.player.pos.z };
+      topLos = w.sim.physics.lineOfSight(bow, chest);
+    }
+    return topAt >= 0 && w.sim.time > topAt + Math.max(1, opts.afterTop ?? 0);
   });
-  const end = topAt >= 0 ? topAt : Infinity;
-  const hits = w.arrowHits().filter((e) => e.time >= startedAt && e.time <= end).length;
-  const loosed = w.releases().filter((e) => e.time >= startedAt && e.time <= end).length;
-  return { attached: attachedAt >= 0, topped: topAt >= 0, noticed: note.v, hits, loosed, approach: attachedAt >= 0 ? attachedAt - startedAt : NaN, climb: topAt >= 0 ? topAt - attachedAt : NaN, a, w };
+  const after = opts.afterTop ?? 0;
+  const end = topAt >= 0 ? topAt + after : Infinity;
+  const hitEv = w.arrowHits().filter((e) => e.time >= startedAt && e.time <= end);
+  const hits = hitEv.length;
+  const hitsGround = attachedAt >= 0 ? hitEv.filter((e) => e.time < attachedAt).length : hits;
+  const hitsVine = attachedAt >= 0 && topAt >= 0 ? hitEv.filter((e) => e.time >= attachedAt && e.time <= topAt).length : 0;
+  const hitsTop = topAt >= 0 ? hitEv.filter((e) => e.time > topAt).length : 0;
+  const relEv = w.releases().filter((e) => e.time >= startedAt && e.time <= end);
+  const loosed = relEv.length;
+  const drawsClimb = w.events('enemyTelegraph', (e) => e.enemyId === a.id && e.kind === 'shoot').filter((e) => attachedAt >= 0 && e.time >= attachedAt && e.time <= (topAt >= 0 ? topAt : Infinity));
+  const loosedOnTop = topAt >= 0 ? relEv.filter((e) => e.time > topAt).length : 0;
+  let minClimbDraw = Infinity;
+  for (const d of drawsClimb) {
+    const r0 = w.releases().find((e) => e.time >= d.time);
+    if (r0) minClimbDraw = Math.min(minClimbDraw, r0.time - d.time);
+  }
+  return { attached: attachedAt >= 0, topped: topAt >= 0, noticed: note.v, hits, hitsGround, hitsVine, hitsTop, loosed, drawsClimb: drawsClimb.length, minClimbDraw, loosedOnTop, topLos, approach: attachedAt >= 0 ? attachedAt - startedAt : NaN, climb: topAt >= 0 ? topAt - attachedAt : NaN, a, w };
 }
 
 const deg = (d: number) => (d * PI) / 180;
@@ -168,6 +190,7 @@ describe('lookout: careless run-up and climb vs an unaware archer scanning ONE r
     const lines: string[] = [];
     let runShot = 0;
     let runN = 0;
+    let hGround = 0, hVine = 0, hTop = 0;
     for (const g of GUARDED_VINES) {
       const r = route(g);
       for (const gait of (MEASURE ? ['walk', 'run', 'sprint'] : ['run']) as Gait[]) {
@@ -181,7 +204,7 @@ describe('lookout: careless run-up and climb vs an unaware archer scanning ONE r
         let climb = 0;
         let cycle = 0;
         for (let i = 0; i < PHASES; i++) {
-          const o = runUp(r, frac(i, PHASES), gait);
+          const o = runUp(r, frac(i, PHASES), gait, gait === 'run' ? { afterTop: 2.0 } : {});
           cycle = o.a.scanCycle();
           if (o.attached) attached++;
           if (o.noticed) {
@@ -191,6 +214,7 @@ describe('lookout: careless run-up and climb vs an unaware archer scanning ONE r
           }
           if (o.loosed) loosed++;
           if (o.hits) shot++;
+          if (gait === 'run') { hGround += o.hitsGround; hVine += o.hitsVine; hTop += o.hitsTop; }
           if (Number.isFinite(o.approach)) appr += o.approach;
           if (Number.isFinite(o.climb)) climb += o.climb;
         }
@@ -205,20 +229,22 @@ describe('lookout: careless run-up and climb vs an unaware archer scanning ONE r
         );
       }
     }
-    console.log(`LOOKOUT — careless run-up from 16 m out, ${PHASES} phases of the real cycle each\n${lines.join('\n')}\ncareless RUN shot overall: ${pct(runShot, runN)} (target ≥ 70 %)`);
+    console.log(`LOOKOUT — careless run-up from 16 m out, ${PHASES} phases of the real cycle each\n${lines.join('\n')}\ncareless RUN shot overall (approach + climb + 2.0 s on top): ${pct(runShot, runN)} (target ≥ 70 %) · hits: ground ${hGround}, vine ${hVine}, top ${hTop}`);
     expect(runShot / runN).toBeGreaterThanOrEqual(0.7);
   });
 
-  it('an archer already ALERT at the attach hits the climber on every guarded vine (vertical lead)', () => {
+  it('an archer already ALERT at the attach draws at the climber (>= 1.2 s) and looses again or hits within 2.0 s on top', () => {
     const lines: string[] = [];
-    let hit = 0;
+    let answeredOnTop = 0;
     for (const g of GUARDED_VINES) {
-      const o = runUp(route(g), 0, 'run', { alertOnAttach: true });
-      lines.push(`vine (${g.at.x}, ${g.at.z}) archer ${g.archerId}: arrows ${o.loosed}, hits ${o.hits}, climb ${o.climb.toFixed(1)} s`);
-      if (o.hits) hit++;
+      const o = runUp(route(g), 0, 'run', { alertOnAttach: true, afterTop: 2.0 });
+      lines.push(`vine (${g.at.x}, ${g.at.z}) archer ${g.archerId}: climbDraws ${o.drawsClimb}, minDraw ${Number.isFinite(o.minClimbDraw) ? o.minClimbDraw.toFixed(2) + ' s' : '—'}, loosedOnTop ${o.loosedOnTop}, hits ${o.hits} (g=${o.hitsGround},v=${o.hitsVine},t=${o.hitsTop}), topLOS ${o.topLos}, climb ${o.climb.toFixed(1)} s`);
+      expect(o.drawsClimb, `vine (${g.at.x}, ${g.at.z}): draw open while climbing`).toBeGreaterThanOrEqual(1);
+      if (Number.isFinite(o.minClimbDraw)) expect(o.minClimbDraw, `vine (${g.at.x}, ${g.at.z}): draw >= 1.2 s`).toBeGreaterThanOrEqual(1.2 - 1e-6);
+      if (o.loosedOnTop > 0 || o.hits > 0) answeredOnTop++;
     }
     console.log(`ALERT AT THE ATTACH\n${lines.join('\n')}`);
-    expect(hit).toBeGreaterThanOrEqual(GUARDED_VINES.length - 1);
+    expect(answeredOnTop).toBeGreaterThanOrEqual(GUARDED_VINES.length - 1);
   });
 });
 

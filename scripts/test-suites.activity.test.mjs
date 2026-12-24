@@ -22,7 +22,7 @@ const decidingName = `${rewindSuite} > ${decidingCase}`;
 const newGate = "a keeper's new gate case";
 const newGateName = `${rewindSuite} > ${newGate}`;
 
-function fixture(t, { rewind, extraGate, optional = {}, repeat, slowFast, ronin = false } = {}) {
+function fixture(t, { rewind, extraGate, optional = {}, repeat, slowFast, ronin = false, retirement, affected } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'slow-test-activity-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (path, contents, options) => {
@@ -31,9 +31,11 @@ function fixture(t, { rewind, extraGate, optional = {}, repeat, slowFast, ronin 
     writeFileSync(file, contents, options);
   };
   const row = (path, tier) => `${path}\t1\t${path}\t${tier}\tfixture\n`;
-  const roster = ronin ? row(roninProof, 'pr-long') : repeat ? row(partial, 'pr') : rewind ? row(worldReset, 'pr') : row(runtimeSkip, 'pr') + row(declaredSkip, 'pr-long')
+  const retiredTest = 'src/old.test.ts';
+  const roster = retirement ? row(partial, 'nightly') : ronin ? row(roninProof, 'pr-long') : repeat ? row(partial, 'pr') : rewind ? row(worldReset, 'pr') : row(runtimeSkip, 'pr') + row(declaredSkip, 'pr-long')
     + row(partial, 'pr') + row(measurement, 'nightly') + row(gatePress, 'nightly');
-  const changed = ronin ? [roninProof] : repeat ? [partial] : rewind ? [worldReset] : [runtimeSkip, declaredSkip, partial];
+  const previous = retirement ? roster + row(retiredTest, 'pr') : roster;
+  const changed = affected ?? (retirement ? [retiredTest] : ronin ? [roninProof] : repeat ? [partial] : rewind ? [worldReset] : [runtimeSkip, declaredSkip, partial]);
   if (ronin) {
     const namedCase = (name, marker, fail = false) => {
       const [suite, title] = name.split(' > ');
@@ -50,6 +52,9 @@ function fixture(t, { rewind, extraGate, optional = {}, repeat, slowFast, ronin 
       it${ronin === 'skipped-new' ? '.skip' : ''}('new gate control', () => console.log('NEW CASE'));`);
   }
   put('scripts/slow-tests.tsv', roster);
+  put('scripts/retired-proofs.json', JSON.stringify(retirement ? {
+    [retiredTest]: { reason: 'Replaced by the new mechanic.', successors: [partial, fastSibling] },
+  } : {}));
   // Inject a measured duration via Vitest's reporter hook; exercise the real runner without spending a minute.
   put('vite.config.mjs', `export default { test: { include: ["src/**/*.test.ts"]${slowFast ? `,
     reporters: [{ onTestModuleEnd(module) {
@@ -62,8 +67,8 @@ function fixture(t, { rewind, extraGate, optional = {}, repeat, slowFast, ronin 
   put(measurement, 'import { it } from "vitest"; it.runIf(process.env.MEASURE === "1")("rows", () => { throw Error("measurement failed"); });\n');
   put(gatePress, 'import { it } from "vitest"; it("has 12 gates", () => {}); for (let i = 0; i < 13; i++) it.skip(`gate ${i}`, () => {});');
   put(runSave, 'import { it } from "vitest"; it.skip("saves", () => {});');
-  put(fastSibling, `import { it } from "vitest"; it("checks gameplay", () => { ${slowFast === 'fail' ? 'throw Error("gameplay failed");' : ''} });`);
-  if (slowFast) put('src/0.test.ts', 'import { it } from "vitest"; it("runs in the other shard", () => {});');
+  put(fastSibling, `import { it } from "vitest"; it${retirement === 'skip' ? '.skip' : ''}("checks gameplay", () => { ${slowFast === 'fail' ? 'throw Error("gameplay failed");' : ''} });`);
+  if (slowFast || retirement) put('src/0.test.ts', 'import { it } from "vitest"; it("runs in the other shard", () => {});');
   if (repeat) {
     const repeated = `import { describe, it } from 'vitest';
       describe('inventories (trim only named cases)', () => {
@@ -87,11 +92,12 @@ function fixture(t, { rewind, extraGate, optional = {}, repeat, slowFast, ronin 
   put('bin/git', `#!${process.execPath}\nconst args = process.argv.slice(2).join(' ');
 if (args === 'rev-list --parents -n 1 HEAD') console.log('merge base head');
 else if (args === 'diff --name-only --no-renames -z HEAD^1 HEAD') process.stdout.write(${JSON.stringify(changed.join('\0') + '\0')});
-else if (args === 'show HEAD^1:scripts/slow-tests.tsv') process.stdout.write(${JSON.stringify(roster)});
+else if (args === 'show HEAD^1:scripts/slow-tests.tsv') process.stdout.write(${JSON.stringify(previous)});
+else if (args === 'ls-files -z -- src/ public/') process.stdout.write(${JSON.stringify(`${fastSibling}\0${runSave}\0`)});
 else process.exit(2);
 `, { mode: 0o755 });
   symlinkSync(fileURLToPath(new URL('../node_modules', import.meta.url)), join(root, 'node_modules'), 'dir');
-  for (const file of ['test-suites.mjs', 'mechanic-proofs.mjs', 'slow-report.mjs', 'ronin-pr-parts.mjs']) {
+  for (const file of ['test-suites.mjs', 'mechanic-proofs.mjs', 'slow-report.mjs', 'ronin-pr-parts.mjs', 'affected-fast.mjs']) {
     copyFileSync(new URL(`./${file}`, import.meta.url), join(root, 'scripts', file));
   }
   const sentinel = 'src/short-proof.test.ts';
@@ -173,6 +179,30 @@ test('every selected slow file must run a test, not just every shard', (t) => {
   const save = run(['fast', '--shard=2/2', fastSibling, runSave]);
   assert.equal(save.status, 1, save.log);
   assert.match(save.log, /no test ran in a required save proof/);
+});
+
+test('retirement runs the promoted Nightly successor and cannot silently skip the fast successor', (t) => {
+  const run = fixture(t, { retirement: 'active' });
+  const slow = run(['pr', '--shard=1/1']);
+  assert.equal(slow.status, 0, slow.log);
+  assert.ok(slow.log.includes(partial), slow.log);
+  const fastArgs = ['fast', '--shard=2/2', 'src/0.test.ts', fastSibling];
+  const fast = run(fastArgs);
+  assert.equal(fast.status, 0, fast.log);
+  assert.ok(fast.log.includes(fastSibling), fast.log);
+  const skipped = fixture(t, { retirement: 'skip' })(fastArgs);
+  assert.equal(skipped.status, 1, skipped.log);
+  assert.ok(skipped.log.includes(`FAILED ${fastSibling}: no test ran in a successor proof`), skipped.log);
+});
+
+test('an affected-empty PR shard is green but the full fast lane sees the unrelated failure', (t) => {
+  const run = fixture(t, { slowFast: 'fail', affected: ['docs/guide.md'] });
+  const scoped = run(['fast', '--shard=2/2', '--affected']);
+  assert.equal(scoped.status, 0, scoped.log);
+  assert.match(scoped.log, /select 0 affected fast file/);
+  const full = run(['fast', '--shard=2/2', 'src/0.test.ts', fastSibling]);
+  assert.equal(full.status, 1, full.log);
+  assert.ok(full.log.includes(`FAILED ${fastSibling}: failed`), full.log);
 });
 
 test('a fast file over 60 seconds warns without passing a real test failure', (t) => {

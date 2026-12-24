@@ -29,7 +29,7 @@ export const GATES_FORK = {
    *  rail as he sees it from the wood's edge (the captain, 2026-12-23) */
   mouthTree: [92.2, 414.8] as XZ,
   /** its red rails, to the measure of the stream bridge's (World Art's drawing): the rail's line from the deck's middle, its top over the
-   *  deck, half its thickness, how far short of the deck's ends. Their tops are slide-off: at 0.93 m he would vault them into the river.
+   *  deck, half its thickness, how far short of the deck's ends. He may climb and stand on them.
    *  Their tag is their own, `fork-rail`: the drawing leaves out leg 3's `bridge-rail`s, which it draws with the stream bridge (`gateBridge`) */
   rail: { v: 1.61, top: 0.933, r: 0.15, end: 0.12 },
   top: { width: 3.2, line: [[74.2, 416.5], [73.4, 420.5], [69.5, 424.4], [64, 425.8], [60, 426]] as XZ[] },
@@ -152,7 +152,7 @@ export function journeyGatesFork(ctx: JourneyCtx): LegStructures {
     P.out.paths.push({ id: 'fork-footbridge', points: [{ x: B.x1, y: top, z: B.z }, { x: B.x0, y: top, z: B.z }], width: B.walk, surface: 'boards' });
     const R = F.rail;
     for (const side of [-1, 1])
-      Object.assign(P.solid(box3(B.x0 + R.end, top - 0.32, B.z + side * R.v - R.r, B.x1 - R.end, r3(top + R.top), B.z + side * R.v + R.r), 'wood', { tag: 'fork-rail' }), { climbable: false, slideTop: true });
+      P.solid(box3(B.x0 + R.end, top - 0.32, B.z + side * R.v - R.r, B.x1 - R.end, r3(top + R.top), B.z + side * R.v + R.r), 'wood', { tag: 'fork-rail' });
   }
   // ------------------------------------------------------------------------------------------------ the link's stones
   // (last of the fork's solids: none of its others takes a new id)
