@@ -61,6 +61,8 @@ export interface GardenStage {
 }
 
 const G = P.berserkerGate, WEST = -Math.PI / 2;
+/** the middle of the ground before the pagoda where the sorceress fights */
+const DUEL: P2 = [(P.duel.x0 + P.duel.x1) / 2, (P.duel.z0 + P.duel.z1) / 2];
 /** the sorceress's post on the balcony, as built */
 const HER = COURT_POSTS.find((p) => p.id === GARDEN_PEOPLE.sorceress)!.at;
 /** the ronin's bridge: its middle line, and where it is highest */
@@ -115,7 +117,7 @@ export function gardenStage(level: Level): GardenStage | null {
       // way, and his class refuses the place)
       ...(battle.acts.length > 2 ? { 3: { keeper: W.ronin, from: onDeck(BRIDGE.x, BRIDGE.crown + 2.2), to: onDeck(BRIDGE.x, BRIDGE.crown), yaw: Math.PI / 2 } } : {}),
       // (down from the balcony to the middle of her duel's ground, before the pagoda)
-      ...(battle.acts.length > 3 ? { 4: { keeper: W.sorceress, from: at([HER[0], HER[2]], HER[1]), to: at([(P.duel.x0 + P.duel.x1) / 2, (P.duel.z0 + P.duel.z1) / 2]), yaw: Math.PI / 2 } } : {}),
+      ...(battle.acts.length > 3 ? { 4: { keeper: W.sorceress, from: at([HER[0], HER[2]], HER[1]), to: at(DUEL), yaw: Math.PI / 2 } } : {}),
     },
     arrivals: {
       2: [
@@ -152,5 +154,8 @@ export function placeGardenBattle(level: Level, acts: GardenActs, noWave = false
     ...(noWave && acts === 2 ? {} : { waves: [{ ids: noWave ? [] : [...W.wave1] }, { ids: [] }, ...(acts > 2 ? [{ ids: [...W.wave3.reds, ...W.wave3.whites] }] : []), ...(acts > 3 ? [{ ids: [...W.wave4.whites, ...W.wave4.reds] }] : [])] }),
   };
   level.battles = [...(level.battles ?? []).filter((b) => b.groupId !== GARDEN_BATTLE_GROUP), battle];
+  // (WITHOUT A FIGHTING PLACE OF HER OWN her class would put her down in the garden at once: she waits on the balcony, and fights in the middle of her duel's ground)
+  const her = level.spawns.enemies.find((e) => e.id === W.sorceress);
+  if (her) her.fightAt = { x: DUEL[0], y: P.floor + up, z: DUEL[1] };
   return battle;
 }
