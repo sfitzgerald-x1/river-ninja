@@ -266,6 +266,127 @@ canvas#overlay {
 /* Touch: New run is always at least a 44px target; pauseLayout reserves the room. */
 @media (pointer: coarse) { .rn-newrun { box-sizing: border-box; min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .rn-moregames, .rn-moregames-arrow { transition: none; } .rn-moregames:hover, .rn-moregames:hover .rn-moregames-arrow { transform: none; } }
+/* Sound (pause screen, bottom left): mute and volume, the paper twin of More games. It stays narrow, because the
+   sheet's last line ("Resume") is centred on the same row. */
+.rn-sound {
+  --thumb: 16px;
+  position: fixed;
+  left: max(18px, env(safe-area-inset-left));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 26;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 14px 2px 4px;
+  color: #15120f;
+  background: rgba(244, 239, 227, 0.94);
+  border: 1px solid #15120f;
+  border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(21, 18, 15, 0.16);
+}
+.rn-sound[hidden] { display: none; }
+.rn-sound-mute {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.15s ease;
+}
+.rn-sound-mute svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.rn-sound-mute .rn-sound-body { fill: currentColor; stroke-width: 1.2; }
+.rn-sound-mute .rn-sound-slash { stroke: #b22a1a; stroke-width: 2.6; }
+.rn-sound:not(.muted) .rn-sound-slash, .rn-sound.muted .rn-sound-waves { display: none; }
+@media (hover: hover) { .rn-sound-mute:hover { background: rgba(21, 18, 15, 0.1); } }
+.rn-sound-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  width: 104px;
+  height: 32px;
+  margin: 0;
+  background: none;
+  border-radius: 6px;
+  cursor: pointer;
+  touch-action: none; /* a drag moves the volume, never the page */
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity 0.15s ease;
+}
+.rn-sound.muted .rn-sound-slider { opacity: 0.45; }
+.rn-sound-mute:focus-visible, .rn-sound-slider:focus-visible { outline: 2px solid #b22a1a; outline-offset: 1px; }
+/* The track: ink up to the thumb (--fill, menuWiring.ts), a pale wash after it. Each engine needs its own rule. */
+.rn-sound-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, #15120f var(--fill, 0%), rgba(21, 18, 15, 0.24) var(--fill, 0%));
+}
+.rn-sound-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, #15120f var(--fill, 0%), rgba(21, 18, 15, 0.24) var(--fill, 0%));
+}
+.rn-sound-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: calc((4px - var(--thumb)) / 2);
+  background: #15120f;
+  border: 2px solid #f4efe3;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #15120f;
+}
+.rn-sound-slider::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--thumb);
+  height: var(--thumb);
+  background: #15120f;
+  border: 2px solid #f4efe3;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #15120f;
+}
+/* A narrow window: the sheet's centred lines reach further left. */
+@media (max-width: 760px) {
+  .rn-sound { left: max(10px, env(safe-area-inset-left)); gap: 0; padding-right: 10px; }
+  .rn-sound-slider { width: 52px; }
+}
+/* Touch: 44px targets and a thumb a finger can find. */
+@media (pointer: coarse) {
+  .rn-sound { --thumb: 22px; min-height: 44px; gap: 2px; padding: 0 14px 0 2px; }
+  .rn-sound-mute { width: 44px; height: 44px; min-width: 44px; min-height: 44px; margin: -1px 0; } /* (the pill's border is in its 44px) */
+  .rn-sound-mute svg { width: 22px; height: 22px; }
+  .rn-sound-slider { width: 108px; height: 42px; }
+}
+/* A phone on its side: New run and the secrets end just above. (The home indicator is centred, so not in this corner.) */
+@media (max-height: 460px) { .rn-sound { bottom: max(4px, calc(env(safe-area-inset-bottom) - 17px)); } }
+/* A phone held upright: "Tap the play button … to resume" is centred at the foot, too wide to stand beside. The pill
+   runs the width of the page and covers that whole line; the resume button itself is at the top. */
+@media (pointer: coarse) and (orientation: portrait) and (max-width: 700px) {
+  .rn-sound {
+    left: 10px;
+    right: 10px;
+    bottom: max(6px, env(safe-area-inset-bottom));
+    padding-right: 18px;
+    background: #f4efe3;
+  }
+  .rn-sound-slider { flex: 1; width: auto; min-width: 0; }
+}
+/* …and on a long one there is room between the lists and that line (its letters start 4.5% up: controls.ts, pauseLayout). */
+@media (pointer: coarse) and (orientation: portrait) and (max-width: 700px) and (max-aspect-ratio: 10/21) {
+  .rn-sound { right: auto; bottom: calc(4.5% + 8px); }
+  .rn-sound-slider { flex: none; width: 132px; }
+}
+@media (prefers-reduced-motion: reduce) { .rn-sound-mute, .rn-sound-slider { transition: none; } }
 /* The live count (pause screen, top right): "12 ninjas ascending", the quiet answer to More games across the sheet.
    Plain ink text on the same line as that pill (it is not a button), with a small seal-red dot. Even-width digits and a
    fixed right edge, so a changing number moves nothing. */

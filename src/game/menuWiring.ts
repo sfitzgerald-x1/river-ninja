@@ -1,5 +1,6 @@
 // The page's own buttons and lines over the game's end screen and pause sheet: what they are, and when they show.
 // main.ts decides what the run does and hands in the facts of each frame; nothing here knows of the store or the save.
+import type { SoundSettings } from '../audio';
 import type { HudView } from '../core/contract';
 import { pauseLayout } from '../ui/controls';
 import { AscendingCount, counterUrl, type CounterSocket } from './ascending';
@@ -42,8 +43,70 @@ export function endLinks(o: { playAgain: () => void }): {
   };
 }
 
-/** What lies over the pause sheet, and the cue for it. `newRun` forgets the saved run and starts over. */
-export function pauseMenu(o: { newRun: () => void }): {
+/** Keys the volume slider and the mute button use themselves, and the game would take (input.ts: Space, the arrows). */
+const SOUND_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+
+/** Volume and mute, one paper pill (style.css, .rn-sound). The settings keep themselves across visits (src/audio). */
+function soundPill(sound: SoundSettings): HTMLElement {
+  const pill = document.createElement('div');
+  pill.className = 'rn-sound';
+  pill.setAttribute('role', 'group');
+  pill.setAttribute('aria-label', 'Sound');
+  pill.hidden = true;
+
+  const mute = document.createElement('button');
+  mute.type = 'button';
+  mute.className = 'rn-sound-mute';
+  // inline SVG, no external asset: style.css shows the waves, or the slash when muted
+  mute.innerHTML =
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="rn-sound-body" d="M3.2 9.3 7 9l5-4.4.4 14.8L7 15.1l-3.9-.3Z"/>' +
+    '<path class="rn-sound-waves" d="M15.4 9.1c1.5 1.7 1.5 4.1 0 5.8M18 6.4c3 3.2 3 8 0 11.2"/>' +
+    '<path class="rn-sound-slash" d="M4.2 20.2 20 3.8"/></svg>';
+  mute.addEventListener('click', () => { sound.muted = !sound.muted; });
+
+  const slider = document.createElement('input');
+  slider.type = 'range';
+  slider.className = 'rn-sound-slider';
+  slider.min = '0';
+  slider.max = '100';
+  slider.step = '1';
+  slider.setAttribute('aria-label', 'Volume');
+  slider.addEventListener('input', () => {
+    const v = Number(slider.value) / 100;
+    sound.volume = v;
+    if (v > 0 && sound.muted) sound.muted = false; // turning it up asks to hear it
+  });
+  pill.append(mute, slider);
+
+  // The game cancels its own keys at the window, and with them the slider's arrows and the button's Space: here those
+  // stay with the control. A key already down when the control got the focus still comes up in the game.
+  const ours = new Set<string>();
+  pill.addEventListener('keydown', (e) => {
+    if (!SOUND_KEYS.has(e.code)) return;
+    if (!e.repeat) ours.add(e.code);
+    e.stopPropagation();
+  });
+  pill.addEventListener('keyup', (e) => {
+    if (ours.delete(e.code)) e.stopPropagation();
+  });
+  pill.addEventListener('focusout', () => ours.clear());
+
+  const sync = () => {
+    const { muted } = sound;
+    const value = String(Math.min(100, Math.max(0, Math.round(sound.volume * 100))));
+    pill.classList.toggle('muted', muted);
+    mute.setAttribute('aria-pressed', String(muted));
+    mute.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
+    if (slider.value !== value) slider.value = value;
+    slider.style.setProperty('--fill', `${value}%`);
+  };
+  sound.onChange(sync); // (for as long as the page: the pill is never taken down)
+  sync();
+  return pill;
+}
+
+/** What lies over the pause sheet, and the cue for it. `sound`: its volume and mute (none given, no control). `newRun` forgets the saved run and starts over. */
+export function pauseMenu(o: { newRun: () => void; sound?: SoundSettings }): {
   /** New run's question is up, and keeps its keys. */
   readonly asking: boolean;
   /** The live count joins (where this build has a counter). */
@@ -101,6 +164,10 @@ export function pauseMenu(o: { newRun: () => void }): {
     window.addEventListener('pagehide', () => ascending.stop());
   }
 
+  // Volume and mute (pause screen, bottom left, where the menu cue is while the sheet is closed).
+  const sound = o.sound ? soundPill(o.sound) : null;
+  if (sound) document.body.appendChild(sound);
+
   // The cue itself: a quiet ink line, bottom left, desktop only, while a run is live and the sheet is closed. Touch
   // players open the menu with the pause button under the dials (labelled by the touch layer), so no key cue there.
   const menuCue = document.createElement('div');
@@ -120,6 +187,7 @@ export function pauseMenu(o: { newRun: () => void }): {
       if (menuCue.hidden === showMenuCue) menuCue.hidden = !showMenuCue;
       const showMoreGames = paused && !runEnded;
       if (moreGamesLink.hidden === showMoreGames) moreGamesLink.hidden = !showMoreGames;
+      if (sound && sound.hidden === showMoreGames) sound.hidden = !showMoreGames;
       // the live count, beside it on the same screen: shown only while a count is known; its words are written, and set
       // level with the touch layer's resume button, only when it appears or the number changes (ascendingLine.ts)
       ascendingWords.show(showMoreGames && ascending ? ascending.count : null, touch);

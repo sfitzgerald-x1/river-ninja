@@ -679,6 +679,7 @@ const menu = pauseMenu({
     store.clear(); // closed: the reload's pagehide must not write this run back
     location.reload();
   },
+  sound: sound.settings,
 });
 
 let paused = false;
