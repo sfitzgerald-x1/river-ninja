@@ -94,6 +94,8 @@ export class WraithActor implements EnemyActor {
   private cooldown: number = WISP.charge.first;
   private inPictureT = 0;
   private unseenT = 0;
+  private blockedSightT = 0;
+  private sightTarget: Vec3 | null = null;
   private orbitDir: 1 | -1;
   private anim: AnimState = 'idle';
   private animTime = 0;
@@ -404,6 +406,8 @@ export class WraithActor implements EnemyActor {
   private setSeq(s: WraithSeq): void {
     this.seq = s;
     this.t = 0;
+    this.blockedSightT = 0;
+    this.sightTarget = null;
   }
 
   private mark(ctx: SimContext, tellId: number, dangerAt: number): void {
@@ -663,9 +667,18 @@ export class WraithActor implements EnemyActor {
       this.setSeq('return'); // (its company or its act waits: back to its post, and nothing begins)
       return;
     }
-    const canSee = !!p && this.inGround(p.pos) && this.seesPlayer(ctx, p, 30);
-    if (!canSee) {
+    const onOwnGround =
+      !!p &&
+      p.alive() &&
+      this.inGround(p.pos) &&
+      !this.across(ctx, p) &&
+      !stealthOf(p).hidden &&
+      !stealthOf(p).phased;
+    const canSee = onOwnGround && this.seesPlayer(ctx, p, 30);
+    if (!onOwnGround) {
       this.unseenT += ctx.dt;
+      this.blockedSightT = 0;
+      this.sightTarget = null;
       if (this.unseenT >= WRAITH.disengageTime) {
         // Lead 624fd9c7: disengage keeps remaining lives, drifts back between the lanterns unaware.
         this.setSeq('return');
@@ -700,6 +713,24 @@ export class WraithActor implements EnemyActor {
     const band = ring ? { min: ring.min, max: ring.max, ideal: (ring.min + ring.max) / 2 } : WISP.hover;
 
     const driftSpeed = WRAITH.drift[this.stage()];
+    // Lead 09cb2dac: on its own ground with no sight or clear charge lane for 0.8 s, seek the nearest hover spot that can charge him.
+    const wantsLine = onOwnGround && (!canSee || (ready && mayCharge));
+    if (wantsLine) this.blockedSightT += ctx.dt;
+    else if (this.blockedSightT < 0.8 - 1e-9) this.blockedSightT = 0;
+    if (onOwnGround && this.blockedSightT >= 0.8 - 1e-9) {
+      if (
+        !this.sightTarget ||
+        distXZ(this.pos, this.sightTarget) < 0.6 ||
+        !this.seesFrom(ctx, this.sightTarget, p) ||
+        !this.planCharge(ctx, p.pos, this.sightTarget)
+      ) {
+        this.sightTarget = this.findSightSpot(ctx, p, band);
+      }
+      if (this.sightTarget) {
+        this.drift(ctx, yawToward(this.pos, this.sightTarget), driftSpeed);
+        return;
+      }
+    }
     const ax = (this.pos.x - p.pos.x) / (d || 1);
     const az = (this.pos.z - p.pos.z) / (d || 1);
     let wx = 0;
@@ -719,6 +750,40 @@ export class WraithActor implements EnemyActor {
     if (len < 1e-6) return;
     const speed = d < band.min || d > band.max ? driftSpeed : Math.min(driftSpeed, driftSpeed * len);
     if (!this.drift(ctx, Math.atan2(wx, wz), speed)) this.orbitDir = this.orbitDir === 1 ? -1 : 1;
+  }
+
+  private seesFrom(ctx: SimContext, spot: Vec3, p: Actor): boolean {
+    return ctx.physics.lineOfSight(
+      { x: spot.x, y: spot.y + WISP.chest, z: spot.z },
+      { x: p.pos.x, y: p.pos.y + 1.0, z: p.pos.z },
+    );
+  }
+
+  /** Nearest valid spot on its ground at hover distance around the player with clear line of sight to him. */
+  private findSightSpot(ctx: SimContext, p: Actor, band: { min: number; max: number; ideal: number }): Vec3 | null {
+    const baseYaw = yawToward(p.pos, this.pos);
+    let best: Vec3 | null = null;
+    let bestDist = Infinity;
+    for (const r of [band.ideal, Math.max(band.min, band.ideal - 1.5), Math.min(band.max, band.ideal + 1.5)]) {
+      for (let k = 0; k < 24; k++) {
+        const a = baseYaw + ((k % 2 === 0 ? 1 : -1) * Math.ceil(k / 2) * Math.PI) / 12;
+        const f = forwardFromYaw(a);
+        const rx = p.pos.x + f.x * r;
+        const rz = p.pos.z + f.z * r;
+        if (!this.inGround({ x: rx, y: p.pos.y, z: rz })) continue;
+        const g = ctx.physics.groundHeight(rx, rz, Math.max(this.pos.y, p.pos.y) + 2.0);
+        if (!Number.isFinite(g.y)) continue;
+        const spot = { x: rx, y: g.y, z: rz };
+        if (!ghostSpotOk(ctx, this.host, spot) || !this.seesFrom(ctx, spot, p) || !this.planCharge(ctx, p.pos, spot)) continue;
+        const d = distXZ(this.pos, spot);
+        if (d < bestDist) {
+          bestDist = d;
+          best = spot;
+        }
+      }
+      if (best) return best;
+    }
+    return null;
   }
 
   private drift(ctx: SimContext, yaw: number, speed: number): boolean {
@@ -797,11 +862,11 @@ export class WraithActor implements EnemyActor {
     return true;
   }
 
-  private planCharge(ctx: SimContext, aim: Vec3): { len: number; yaw: number; end: Vec3 } | null {
-    const len = distXZ(this.pos, aim) - WISP.charge.short;
+  private planCharge(ctx: SimContext, aim: Vec3, from: Vec3 = this.pos): { len: number; yaw: number; end: Vec3 } | null {
+    const len = distXZ(from, aim) - WISP.charge.short;
     if (len < WISP.charge.minLen || len > WISP.charge.maxLen) return null;
-    const yaw = yawToward(this.pos, aim);
-    const end = chargeIsClear(ctx, this.host, this.pos, yaw, len);
+    const yaw = yawToward(from, aim);
+    const end = chargeIsClear(ctx, this.host, from, yaw, len);
     return end ? { len, yaw, end } : null;
   }
 

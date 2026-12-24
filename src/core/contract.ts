@@ -448,6 +448,8 @@ export interface EnemySpawn {
   /** For ninjas: their class (default 'blade'). Never 'wisp' in level data: wisps are runtime actors of the Hollow
    *  Ronin's fight (the game rejects an authored wisp spawn). */
   class?: NinjaClass;
+  /** Render a non-ambush phantom in the white snow-assassin look (white robe, dark scarf; Mourners' graveyard). */
+  snowAssassin?: true;
   /** Unalerted idle: 'sit' = resting (e.g. around a camp fire, facing `yaw`); stands up when it becomes suspicious /
    *  alerted. Absent = stand / patrol as usual. */
   rest?: 'sit';
@@ -1281,6 +1283,12 @@ export interface Battle {
     refill?: { ids: number[]; for?: number[]; to: number; from: string[]; batch?: number; signSec?: number };
     /** Later sub-waves in this season triggered by engagement on a box (`engagedOn`) or named ids falling (`allFallen`), optional `after` s delay. Absent = none. */
     later?: { ids: number[]; from?: string[]; after?: number; when: { kind: 'engagedOn'; id: number; box: Box3; fallbackSec?: number } | { kind: 'allFallen'; ids: number[] } }[];
+    /** Stair heads, bridges and feet of climbs (feet positions): blade fodder off its turn takes them and stands there in his view, at most 3 at once, one always left free. Absent = none. */
+    holds?: Vec3[];
+    /** Holds `caster` (far-lane turn.hold): he begins nothing while `whileAlive` lives and the player's last grounded floor lies inside `box` (a jump on the top keeps the hold; hanging at the rim does not). Absent = none. */
+    casterHold?: { caster: number; whileAlive: number; box: Box3 };
+    /** Max active white (phantom) ninjas in this act while a main still lives (excess whites stay hidden in their hiding place, never waiting in plain view). Absent = 1 (GARDEN.whitesUp). */
+    whitesUp?: number;
   }[];
   /** (acts) Hiding places fodder emerge from, 3 s after a sign shown there (Garrison gardenWaves.ts). Absent = none. */
   hides?: { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'door' }[];
@@ -1304,6 +1312,8 @@ export interface Battle {
    *  To be drawn it needs a decor 'routeMarker' tagged 'heart-well' on that spot; its solids are tagged 'heart-well' and
    *  'heart-well-roof', and its body stands over the spot, or he cannot drink through it. */
   well?: Vec3;
+  /** Reds who press him go through doors and up inner stairs after him, at most 3 inside (the garden's pagoda). Absent = false, as today. */
+  indoors?: boolean;
 }
 
 /** A battle as it stands, for the picture and the HUD: the game hands over the list of all of them every frame, right from the first one

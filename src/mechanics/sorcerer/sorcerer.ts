@@ -74,7 +74,7 @@ import { chestOf, yawToward } from '../shared/targeting';
 import { DROP, KNOCKDOWN, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { newStorm, newVolley, rainEvery, type Rain, type Storm, type Volley } from './fire';
 import { Crossing, FLIGHT, Ground } from './flight';
-import { CAGE_HALF, CLOSE, Fire, inGlade, nearestOn, nearShrine, onSteps, PALM, RAIN_LANDS, roofOver, SORCERER, terrainUnder, throwsFor, warningOf, wholeOnScreen, type Cage, type Spell } from './spells';
+import { CAGE_HALF, CLOSE, Fire, floorUnder, inGlade, nearestOn, nearShrine, onSteps, PALM, RAIN_LANDS, roofOver, SORCERER, terrainUnder, throwsFor, warningOf, wholeOnScreen, type Cage, type Spell } from './spells';
 import { beginWarp, cancelWarp, pickWarpSpot, stepWarp, WARP, warpPresence, type WarpSpotOpts, type WarpState } from './warp';
 
 const R = BODY_SIZE.ninja.radius;
@@ -326,7 +326,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { /** spells that have left him. fan: every throw, a storm and a cage's last three too */ casts: { fan: 0, ring: 0 }, /** … of them storms (rains) */ storms: 0, /** … and cages that rose */ cages: 0, /** … and times he was gone before a blow landed */ warps: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
+  readonly stats = { /** spells that have left him. fan: every throw, a storm and a cage's last three too */ casts: { fan: 0, ring: 0 }, /** … of them storms (rains) */ storms: 0, /** … and cages that rose */ cages: 0, /** … and times he was gone before a blow landed */ warps: 0, deckWarps: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
 
   constructor(
     spawn: EnemySpawn,
@@ -463,6 +463,13 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     }
     this.lift = SORCERER.calmAloft || this.perched ? SORCERER.height : 0;
     if (!this.perched) {
+      const terr = ctx.physics.terrainHeight(this.post.x, this.post.z);
+      if (this.post.y > terr + FLIGHT.low) {
+        const top = ctx.physics.groundHeight(this.post.x, this.post.z, this.post.y + 0.5);
+        if (top.y > terr + FLIGHT.low && !top.solid?.slideTop && !arriveOnCap(ctx.physics, this.post.x, top.y, this.post.z, R, H)) {
+          this.deckY = top.y;
+        }
+      }
       this.post.y = this.floor(ctx, this.post.x, this.post.z);
       // (a post on a top nobody can stand on: he waits beside it. No physics moves him while he lives, so nothing else would take him off)
       if (arriveOnCap(ctx.physics, this.post.x, this.post.y, this.post.z, R, H)) {
@@ -474,6 +481,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.pos.y = this.post.y + this.lift;
     }
     this.ground = new Ground(ctx.level, { ...(this.fightAt ?? this.post) });
+    this.ground.deckY = this.deckY;
+    this.fire.deckY = this.deckY;
     this.fire.shut = (at) => wrongSide(ctx.physics, this, at.x, at.z);
     this.fire.announced = (c, r, until) => [...this.tells.values()].some((q) => q.until > until && distXZ(nearestOn(q.a, q.b, c), c) <= q.r + r);
     if (ctx.level.battles) this.ground.edge = (x, z) => !this.astray && wrongSide(ctx.physics, this, x, z);
@@ -892,7 +901,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       player: P,
       height: SORCERER.height,
       ground: G,
-      floor: (c, x, z) => this.floor(c, x, z),
+      floor: (c, x, z) => { const fy = this.floor(c, x, z); return fy + this.raiseOver(fy); },
       // (he arrives at his full height, and in a warning he keeps it; else he sinks to where the player reaches him, and must see him from there)
       sees: (c, x, z, p) => this.sees(c, x, z, p, this.act === 'charge' ? 0 : undefined),
       rng: this.rng,
@@ -1115,6 +1124,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
     if (!this.admit(ctx)) return;
+    this.astray = this.deckY !== null && this.ground!.at(ctx, this.pos.x, this.pos.z) === null;
     if (!ctx.level.battles) return this.step(ctx);
     this.stepBattle(ctx);
     this.step(ctx);
@@ -1122,7 +1132,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   }
   // ---- a heart battle (shared/battle.ts, shared/turn.ts). He flies: he takes no place among those who press the player on foot.
   private stepBattle(ctx: SimContext): void {
-    this.astray = wrongSide(ctx.physics, this, this.pos.x, this.pos.z);
+    if (wrongSide(ctx.physics, this, this.pos.x, this.pos.z)) this.astray = true;
     this.ground!.held = heldGround(ctx.physics, this) !== null;
     this.keeps = this.alive() && standsBy(ctx.physics, this);
     // (the blow that woke him was turned by the shared code, `receiveHit` never saw it)
@@ -1464,10 +1474,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     for (const a of ctx.actors) if (a !== this && isEnemyActor(a) && a.groupId === this.groupId && ((a as { hp?(): number }).hp?.() ?? (a.alive() ? 1 : 0)) > 0) n++;
     return n;
   }
-  /** Bare dry ground at `P`, where a ring may lie with no flame on steps; else null. */
+  /** Bare dry ground at `P` (or his built floor when `deckY` is set, within 2 m of it), with no flame on steps; else null. */
   private ringGround(ctx: SimContext, P: Vec3): Vec3 | null {
-    const g = terrainUnder(ctx.physics, P);
-    return g && (ctx.physics.waterAt(P.x, P.z)?.depth ?? 0) <= 0.05 && !onSteps(ctx.physics, g, SORCERER.ring.outer) ? g : null;
+    const g = this.deckY !== null ? floorUnder(ctx.physics, P) : terrainUnder(ctx.physics, P);
+    if (!g) return null;
+    if (this.deckY !== null && Math.abs(g.y - this.deckY) > FLIGHT.cliff) return null;
+    return (ctx.physics.waterAt(P.x, P.z)?.depth ?? 0) <= 0.05 && !onSteps(ctx.physics, g, SORCERER.ring.outer) ? g : null;
   }
   /** WHICH SPELL, the one place that says so: those he may cast at a player at `P` now, the one he wants first; the next only if his mates' blows leave
    *  no room for it. Empty: none. */
@@ -1693,6 +1705,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.crossed = true;
       this.lift = SORCERER.height;
       this.raised = 0;
+      this.highMode = false;
+      this.highModeAt = -Infinity;
       this.dip = 0;
       this.trail = [{ ...W.end }];
     }
@@ -1721,8 +1735,18 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.wantYaw = yawToward(this.pos, P);
     if (this.keeps) return this.go(null, 0);
     if (this.respect.state() !== 'none') return this.holdBack(ctx, P);
-    if (ctx.time >= this.holdUntil - SAME && this.flourish <= 0 && this.restLeft <= 0 && this.act === 'none' && this.tryCast(ctx, P)) return;
+    const castDue = ctx.time >= this.holdUntil - SAME && this.flourish <= 0 && this.restLeft <= 0 && this.act === 'none';
+    if (castDue && this.tryCast(ctx, P)) { this.deckStuckFor = 0; return; }
     this.keepAway(ctx, P);
+    // Built deck only (Lead 73555233): when a cast is due (waiting === 'no spell', never during cooldown), seen, and no heading for 2.0 s, warp to a clear spot on his deck in view.
+    if (this.deckY !== null && castDue && this.seen && this.waiting === 'no spell') {
+      this.deckStuckFor += ctx.dt;
+      if (this.deckStuckFor >= 2.0 - 1e-6) {
+        this.deckStuckFor = 0;
+        const to = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4);
+        if (to) { this.stats.deckWarps++; this.vanish(ctx, to); }
+      }
+    } else this.deckStuckFor = 0;
   }
   /** Is there a clear line between him, hovering at x / z, and a player standing at `P`? Asked from the height at which he really hangs there, `low` m under
    *  his full one: over ground higher than the player's he sinks (SORCERER.near), and from up where he does not hang he saw over a bank that hid the player. */
@@ -1730,7 +1754,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const g = this.floor(ctx, x, z);
     // (in a warning he neither sinks nor rises: `level`. The way he moved before is left as it was)
     const dip = low ?? (!SORCERER.close ? 0 : this.act === 'charge' ? this.dip : this.dipOver(g, SORCERER.height, Math.hypot(x - P.x, z - P.z)));
-    return ctx.physics.lineOfSight({ x, y: g + SORCERER.height - dip + PALM, z }, { x: P.x, y: P.y + 1, z: P.z });
+    return ctx.physics.lineOfSight({ x, y: g + this.raiseOver(g) + SORCERER.height - dip + PALM, z }, { x: P.x, y: P.y + 1, z: P.z });
+  }
+  /** m he rises above ground `g` when the player stands high above it (hysteresis: on > 3.0 m, off < 2.0 m, 2.0 s dwell, 14 m safety cap). */
+  private raiseOver(g: number): number {
+    if (!this.highMode || this.aware !== 'alert' || !Number.isFinite(this.footing)) return 0;
+    return clamp(this.footing - g, 0, 14);
   }
   /** m he hangs lower than `lift` over ground at the height `g`, with the player `away` m off (over the ground) from him (SORCERER.near). */
   private dipOver(g: number, lift: number, away: number): number {
@@ -2041,8 +2070,15 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.aware === 'unaware' && Math.abs(wrapAngle(this.yaw - this.wantYaw)) < 1e-3) this.yaw = this.wantYaw;
   }
   /** Where the player last stood: a fighter on a rock is out of his reach as one on the ground is. */
+  /** Walkable high built floor height if spawned on a deck/gallery above terrain + FLIGHT.low; null on terrain. */
+  private deckY: number | null = null;
+  /** s on a built deck with a cast due (`waiting === 'no spell'`) and no heading (Lead 73555233). */
+  private deckStuckFor = 0;
   private footing = -Infinity;
   private raised = 0;
+  /** High-perch follow mode (Lead 9af82bb9): on > 3.0 m above his ground, off < 2.0 m, 2.0 s dwell, 14 m safety cap. */
+  private highMode = false;
+  private highModeAt = -Infinity;
   /** s he has made no headway on his way home */
   private held = 0;
   /** m he hangs lower than that, near a player who stands well below the ground under him (SORCERER.near); 0 on level ground */
@@ -2052,15 +2088,27 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private level(ctx: SimContext): void {
     const dt = ctx.dt;
     const p = ctx.player;
-    if (this.aware !== 'alert') this.footing = -Infinity;
-    else if (p?.alive() && p.view().grounded) this.footing = p.pos.y;
+    if (this.aware !== 'alert') {
+      this.footing = -Infinity;
+      this.highMode = false;
+    } else if (p?.alive() && p.view().grounded) this.footing = p.pos.y;
     const g = this.floor(ctx, this.pos.x, this.pos.z);
     // (in the last of a charge neither changes: he only follows the ground)
     const settled = this.act === 'charge' && warningOf(this.spell) - this.actT <= SORCERER_AI.settled;
-    // (the player's footing, never his feet in a jump; eased over about half a second. The way he moved before is left as it was)
-    // (as he fights now he is to be reached, and a player who stands higher does not raise him: from up a slope he sank by as much again as
-    // that player came down to him)
-    if (!settled || !SORCERER.close) this.raised = damp(this.raised, this.lift > 1 && !SORCERER.close ? clamp(this.footing - g, 0, FLIGHT.follow) : 0, 8, dt);
+    // High-perch follow (Lead 9af82bb9): hysteresis on > 3.0 m, off < 2.0 m, 2.0 s dwell, 14 m safety cap; frozen during charge.
+    if (SORCERER.close) {
+      if (this.act !== 'charge') {
+        const above = Number.isFinite(this.footing) ? this.footing - g : -Infinity;
+        if (ctx.time - this.highModeAt >= 2.0 - 1e-6) {
+          if (!this.highMode && above > 3.0) { this.highMode = true; this.highModeAt = ctx.time; }
+          else if (this.highMode && above < 2.0) { this.highMode = false; this.highModeAt = ctx.time; }
+        }
+        const aimRaise = this.lift > 1 ? this.raiseOver(g) : 0;
+        this.raised = damp(this.raised, aimRaise, 8, dt);
+      }
+    } else {
+      this.raised = damp(this.raised, this.lift > 1 ? clamp(this.footing - g, 0, FLIGHT.follow) : 0, 8, dt);
+    }
     // (nor does his height over the ground change while his warning runs, the lead: what the player must never see again is him dropping while he charges)
     if (!SORCERER.close ? !settled : this.act !== 'charge') {
       const aim = this.aware === 'alert' && p?.alive() ? this.dipOver(g, this.lift, distXZ(p.pos, this.pos)) : 0;
@@ -2080,6 +2128,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   }
   /** The ground (or a low solid he passes over) at x / z. */
   private floor(ctx: SimContext, x: number, z: number): number {
+    if (this.deckY !== null) return Math.max(ctx.physics.groundHeight(x, z, this.deckY + FLIGHT.low).y, this.deckY);
     const y = ctx.physics.groundHeight(x, z, ctx.physics.terrainHeight(x, z) + FLIGHT.low).y;
     return SORCERER.overWater ? Math.max(y, ctx.physics.waterAt(x, z)?.surfaceY ?? y) : y;
   }

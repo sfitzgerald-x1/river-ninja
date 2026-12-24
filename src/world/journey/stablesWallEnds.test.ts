@@ -28,10 +28,12 @@ describe('the fortress wall has no way round it', () => {
     const starts = [...STARTS.map(([x, z]) => ({ x, z, y: hf.height(x, z) })), ...back];
     const look = (doors: typeof gate.bar) => {
       // (with Phase everywhere: he may go back south with it)
-      const was = CLOSURE_OPTS.phase;
+      const was = CLOSURE_OPTS.phase, wasSlide = CLOSURE_OPTS.slideTops;
       CLOSURE_OPTS.phase = 'always';
+      // Do not stand on shedding tops (specifically winter-find-wall #-3402 & rock-face-cap #5797/#5830: flown by Movement Audit on bf5ea0d9d, shuriken704EastCap.test.ts / sh860_run.txt, 0/3,000 with Berserk + Phase + fire + roll + wall runs, 4.66 m margin under cap #5797, control 5/500). Move to slideTops:'touch' once 'touch' lands on main.
+      CLOSURE_OPTS.slideTops = 'none';
       let cl: ReturnType<typeof reachClosure>;
-      try { cl = reachClosure(L, dom, starts, [...doors]); } finally { CLOSURE_OPTS.phase = was; }
+      try { cl = reachClosure(L, dom, starts, [...doors]); } finally { CLOSURE_OPTS.phase = was; CLOSURE_OPTS.slideTops = wasSlide; }
       const got = cl.nodes.map((n, i) => ({ ...n, i })).filter((n) => cl.reached[n.i]);
       /** the hills beside the wall's ends: as high as its top or nearly, up to 50 m before it */
       const hill = (n: { x: number; y: number; z: number }) => (n.x < x0 + 3 || n.x > x1 - 3) && n.z > z0 - 50 && n.z <= z1 && n.y > top - 5;

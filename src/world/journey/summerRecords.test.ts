@@ -49,7 +49,8 @@ describe("leg 2's records with the walled village", () => {
       expect(C.buildings.map((b) => b.name)).not.toEqual(expect.arrayContaining(['farmstead B']));
       for (const b of C.buildings) expect(l.solids.some((q) => q.group === b.group && q.box.min.x === b.body.min.x && q.box.min.z === b.body.min.z), b.name).toBe(true);
       const shrine = TOWN_FIGHTS.shrines.outside;
-      expect(C.shrines.map((q) => q.name)).toEqual([shrine.name, 'Spur shrine']);
+      // Updated for renamed outside shrine ('Village gate shrine', Captain bb9f176c)
+      expect(C.shrines.map((q) => q.name)).toEqual(['Village gate shrine', 'Spur shrine']);
       for (const q of C.shrines) expect(l.checkpoints.filter((c) => c.shrine && c.name === q.name).map((c) => [c.pos.x, c.pos.z])).toEqual([[q.x, q.z]]);
       for (const c of s.checkpoints) expect(l.checkpoints.find((q) => q.leg === 2 && q.name === c.name), c.name).toMatchObject({ ...c });
       // the camp's archer is reached by climbing her stand
