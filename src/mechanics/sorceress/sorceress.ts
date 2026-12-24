@@ -1181,10 +1181,14 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (this.lift < SORCERER.height - SORCERESS.stray) return no('taking off');
     if (this.dartAt > -Infinity && ctx.time < this.dartAt - CLOSE.leave.every + CLOSE.afterDash) return no('just come out of her dash');
     const d = distXZ(this.pos, P);
+    const up = this.stage !== 'perch' && this.upThere();
     if (this.stage === 'perch') {
       if (dist3(this.pos, P) > SORCERESS.perch.range) return no('range');
       if (this.stood && ctx.physics.groundHeight(this.stood.x, this.stood.z, this.stood.y + 0.1).solid) return no('he is not on open ground');
-    } else if (this.upThere()) return no('he is up there');
+    } else if (up) {
+      // Only lights, and only at someone standing above her. `held` requires a live battle; edgeBetween checked his feet on its active ground.
+      if (this.stage !== 'ground' || !this.held || !battleOf(ctx.level, this.groupId)?.sorceressCastsUp || !p.view().grounded || p.pos.y <= this.pos.y) return no('he is up there');
+    }
     if (d > SORCERESS.flees.beyond && this.leavesFor >= SORCERESS.flees.after) return no('he leaves');
     if (this.fortId !== undefined && bossHoldsAlliesAt(ctx, this.fortId)) return no('the boss holds');
     if (inGlade(ctx.level, P)) return no('glade');
@@ -1195,13 +1199,13 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (!wholeOnScreen(ctx, this.pos)) return no('his picture');
     const W = SORCERESS.wave;
     // (the wave: when it is due, on her own ground, for one who stands on it before the line it rises from, and with its way there open)
-    const wave = this.stage === 'ground' && !this.astray && d > SORCERESS.burst.within && d < W.ahead + W.travel && ctx.time >= this.waveAt - 1e-9 && this.hers(ctx, P.x, P.z) ? this.newWave(ctx, P) : null;
-    const spell: SorceressSpell = this.stage === 'ground' && d <= SORCERESS.burst.within ? 'burst' : wave?.runsAhead() ? 'wave' : 'lights';
+    const wave = !up && this.stage === 'ground' && !this.astray && d > SORCERESS.burst.within && d < W.ahead + W.travel && ctx.time >= this.waveAt - 1e-9 && this.hers(ctx, P.x, P.z) ? this.newWave(ctx, P) : null;
+    const spell: SorceressSpell = !up && this.stage === 'ground' && d <= SORCERESS.burst.within ? 'burst' : wave?.runsAhead() ? 'wave' : 'lights';
     // from here on she could really cast: she is a waiter in the shared queue
     stampEligible(this.elig, ctx.time, ctx.dt, p.id);
     if (this.busyCaster(ctx)) return no('another caster');
     const L = SORCERESS.lights;
-    const six = spell === 'lights' && this.sixDue();
+    const six = spell === 'lights' && !up && this.sixDue(); // Only one fan on the narrow balcony.
     const warning = spell === 'burst' ? SORCERESS.burst.draw : spell === 'wave' ? W.swell + W.rise : SORCERESS.charge;
     const at = ctx.time + warning;
     const far = dist3(this.mirror(), chestOf(p));
