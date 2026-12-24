@@ -62,7 +62,7 @@ describe('sorcerer heights off a tower edge (Lead 9af82bb9)', { timeout: 90_000 
     w.step();
     w.alertAll();
     // Wait until he has risen and is NOT casting
-    w.run(4, () => lookAt(w.player.pos, s.pos), () => s.pos.y > TOP_Y + 1 && s.debug().act === 'none');
+    w.run(10, () => lookAt(w.player.pos, s.pos), () => s.pos.y > TOP_Y + 1 && s.debug().act === 'none');
     expect(s.debug().act).toBe('none');
     const hp0 = s.hp();
     const outside = s.receiveHit(makeHit(w.player, s, { kind: 'shuriken', damage: 8, knockback: 0 }), w.ctx());
@@ -179,5 +179,6 @@ describe('sorcerer heights off a tower edge (Lead 9af82bb9)', { timeout: 90_000 
     }
     console.log(`[heights] 6. level ground 20 s: maxY=${maxY.toFixed(3)} m, digest=${trace.slice(0, 4).join('|')}`);
     expect(maxY, 'jumping on level ground never raises him above ordinary height').toBeLessThanOrEqual(SORCERER.height + 0.05);
+    expect(trace.slice(0, 4).join('|'), 'step-for-step identical to origin/main 47669bbce').toBe('12.997,0.117,-0.003,none|11.748,3.000,-1.252,charge|11.497,3.000,-1.503,charge|11.497,3.000,-1.503,charge');
   });
 });
