@@ -1,30 +1,38 @@
 import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 
-// A candidate is not a cut. Project each actual surface sample (including
-// wind, leaning branches and independent crowns) onto the upright plane
-// through the runner. The feather ends INSIDE the eye-to-body segment.
-// Only vegetation and gate screens also clear the space at the lens.
-// Both openings share the same depth test and feather at the runner.
+// Test actual bent surfaces, not placement bounds. A pitched camera can
+// see a low bough on the near side in plan but beyond the runner in depth.
+// Both limits feather on the camera side; neither extends the opening.
 export const bodySight=`
   #ifndef INK_BODY_SIGHT
   #define INK_BODY_SIGHT
-  float surfaceOpening(vec3 ray, vec3 chest, float height, float fringe, bool clearLens) {
+  // The post pass reads pressure from the nearest tap on either side
+  // of a depth jump. Lift the nib by the first missing Bayer sample:
+  // those holes are not the silhouette of the bark or planks.
+  float sightNib=1.;
+  float sightCoverage(float cut) {
+    sightNib=1.-smoothstep(0.,.5/16.,cut);
+    return 1.-cut;
+  }
+  float sightLead(vec3 ray, vec3 chest) {
     float span=dot(chest.xz,chest.xz);
     float along=dot(ray.xz,chest.xz);
     if(along<=0. || along>=span || span<.0001) return 0.;
-    float t=along/span;
-    vec3 gap=ray/t-chest;
-    gap.y-=clamp(gap.y,-.60*height,.40*height);
-    float edge=.48+.26*fringe; // shoulders, then the sword arm when clear
-    float width=1.-smoothstep(edge-.12,edge,length(gap));
-    // The lens is spherical, not a flat near plane. Fully clear to 2 m,
-    // then feather to solid at 3 m, including at the corners of the image.
-    if(clearLens) width=max(width,1.-smoothstep(4.,9.,dot(ray,ray)));
-    return width*smoothstep(0.,.13,(1.-t)*sqrt(span));
+    float lead=(mat3(viewMatrix)*(ray-chest)).z;
+    return smoothstep(0.,.13,min(lead,(span-along)/sqrt(span)));
   }
-  float bodyOpening(vec3 ray, vec3 chest, float height, float fringe) {
-    return surfaceOpening(ray,chest,height,fringe,false);
+  // Original round opening: perpendicular distance from the chest to
+  // this viewing ray. Moving a branch along the ray cannot resize it.
+  float roundOpening(vec3 ray, vec3 chest, float fringe) {
+    float d2=dot(ray,ray), depth=dot(ray,chest);
+    if(depth<=0.) return 0.;
+    float offset2=max(0.,dot(chest,chest)-depth*depth/d2);
+    // Even with a sentry nearby, never fall back to a narrow vertical
+    // slot. Stop shrinking at the old mandatory foot clearance (.74 m
+    // below the chest + .30 m radius), keeping the same soft rim.
+    float inset=min(2.4*(1.-fringe),1.55-(.74+.30));
+    return 1.-smoothstep(1.55,2.4,sqrt(offset2)+inset);
   }
   #endif`;
 
@@ -70,16 +78,23 @@ export const sightAlpha=`
       #else
         vec3 sightRay=-vViewPosition*mat3(viewMatrix);
       #endif
-      float cut=bodyOpening(sightRay,sightBody.xyz-cameraPosition,sightBody.w,1.);
-      float fade=max(.82*vGhost,-vGhost)*cut;
-      if(fade>=1. || (sightPass>1.5)!=(fade>0.)) discard;
-      if(sightPass>1.5) gl_FragColor.a=1.-fade;
+      vec3 chest=sightBody.xyz-cameraPosition;
+      float lead=sightLead(sightRay,chest);
+      // Never split the depth attachments at the circle. The two ink
+      // passes would both trace that seam as a real silhouette. Keep
+      // the uninterrupted foreground and vary only its wash opacity.
+      if((sightPass>1.5)!=(lead>0.)) discard;
+      if(sightPass>1.5) {
+        float fade=max(.82*vGhost,-vGhost)*lead*roundOpening(sightRay,chest,1.);
+        if(fade>=1.) discard;
+        gl_FragColor.a=1.-fade;
+      }
     }
   #endif`;
 
 /** Broad phase only. A placement may enter the envelope without any of
  * its pixels fading. A wider exit band prevents chatter as the camera moves;
- * bodyOpening still rejects every fragment outside the finite body rays. */
+ * sightLead still rejects every fragment at or past the runner. */
 export class Occluder {
   private held=false;
   private amount=0;
