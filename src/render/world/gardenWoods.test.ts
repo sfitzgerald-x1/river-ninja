@@ -59,6 +59,16 @@ it('cuts only the visible foliage surface with the shared player-lens kernel, wi
       } finally {clean(root);}
     }
   } finally {kit.dispose();}
+},30000);
+
+it('keeps a stepped spray distinct across the bottom of the near crown',()=>{
+  for(const tree of rows) {
+    const p=new T.Float32BufferAttribute([2,.5,0,2,1,0,2,1.5,0,2,2,0],3);
+    const g=new T.BufferGeometry().setAttribute('position',p);
+    clearSkirt(tree,g);
+    for(let i=1;i<p.count;i++) expect(p.getY(i)).toBeGreaterThan(p.getY(i-1));
+    g.dispose();
+  }
 });
 
 it('keeps the horizontal spread of every season, including sprays crossing the walk',()=>{

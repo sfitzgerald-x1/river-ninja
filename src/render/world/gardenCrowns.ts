@@ -8,6 +8,7 @@ import { gardenBole, ginkgo, pondCherry, seatCrown, snowyFork } from './gardenSp
 import { branchBrush, sprig } from './sprig';
 import { sakura, sakuraFork } from './sakura';
 import { plantGeometry } from './trees';
+import { lowSpray } from './gardenTreeLod';
 
 export type GardenForest=Awaited<ReturnType<typeof readForest>>;
 const heights:Record<GardenKind,number>={summerWood:10.7,summer:9,cedar:12.1,red:10,gold:10,den:10,ginkgo:11.15,
@@ -141,7 +142,7 @@ export function clearSkirt(t:BigTree,g:T.BufferGeometry) {
       if(((u-s.x)/s.rx)**2+((v-s.z)/s.rz)**2<.87 &&
         Math.abs((u-ax)*dz-(v-az)*dx)>Math.hypot(dx,dz)*(b.wide/2+.45)) continue;
     }
-    p.setY(i,Math.max(h,root+.18+.22*Math.max(0,h-root)));
+    p.setY(i,lowSpray(p.getY(i),root+.01));
   }
 }
 
