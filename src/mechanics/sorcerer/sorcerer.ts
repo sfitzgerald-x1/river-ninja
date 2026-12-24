@@ -1822,9 +1822,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.keeps) return this.go(null, 0);
     if (this.respect.state() !== 'none') return this.holdBack(ctx, P);
     const castDue = ctx.time >= this.holdUntil - SAME && this.flourish <= 0 && this.restLeft <= 0 && this.act === 'none';
-    if (this.deckY !== null && castDue && this.aware === 'alert' && this.cameraRaysClear(ctx, this.pos) && !wholeOnScreen(ctx, this.pos)) {
-      this.deckOffScreenFor += ctx.dt;
-    } else if (this.deckY !== null && (!castDue || wholeOnScreen(ctx, this.pos) || !this.cameraRaysClear(ctx, this.pos))) {
+    if (this.deckY !== null && castDue && this.aware === 'alert' && !wholeOnScreen(ctx, this.pos)) {
+      if (this.cameraRaysClear(ctx, this.pos)) this.deckOffScreenFor += ctx.dt;
+      else this.deckOffScreenFor = Math.max(0, this.deckOffScreenFor - ctx.dt * 0.5);
+    } else if (this.deckY !== null && (!castDue || wholeOnScreen(ctx, this.pos))) {
       this.deckOffScreenFor = 0;
     }
     if (castDue && this.tryCast(ctx, P)) {
@@ -1985,7 +1986,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const G = this.ground!;
     let best: Vec3 | null = null;
     let bestD = -1;
-    for (const r of [9, 8, 7, 6, 5, 4.2, 3.5]) {
+    for (const r of [9, 8, 7, 6, 5, 4.8, 3.5]) {
       for (let i = 0; i < 24; i++) {
         const f = forwardFromYaw((i * Math.PI) / 12);
         const x = P.x + f.x * r;

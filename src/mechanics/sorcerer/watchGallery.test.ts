@@ -129,6 +129,8 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     let flownM = 0;
     let flyDueSec = 0;
     let lastCastEnd = 0, maxCastGap = 0;
+    const mateWaitMax: Record<string, number> = { turn: 0, busy: 0, token: 0, slot: 0 };
+    const mateWaitCur: Record<string, number> = { turn: 0, busy: 0, token: 0, slot: 0 };
     let prevPos: Vec3 = { ...sorc.pos };
 
     for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
@@ -161,6 +163,14 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       if (charging && !wasCharging) { maxCastGap = Math.max(maxCastGap, sim.time - lastCastEnd); }
       if (sorc.debug().act !== 'none') lastCastEnd = sim.time;
       if (sorc.debug().act === 'none' && Math.hypot(sorc.vel.x, sorc.vel.z) > 0.5) flyDueSec += FIXED_DT;
+      const wReason = sorc.debug().waiting ?? '';
+      const roninWarn = sim.actors.some((a) => a.id !== sorc.id && a.id !== player.id && 'view' in a && typeof (a as { view?: () => { telegraph?: string } }).view === 'function' && (a as { view: () => { telegraph?: string } }).view().telegraph !== undefined);
+      for (const k of ['turn', 'busy', 'token', 'slot'] as const) {
+        if (wReason === k && !roninWarn && sorc.debug().act === 'none') {
+          mateWaitCur[k] += FIXED_DT;
+          if (mateWaitCur[k] > mateWaitMax[k]) mateWaitMax[k] = mateWaitCur[k];
+        } else mateWaitCur[k] = 0;
+      }
       wasCharging = charging;
 
       if (sorc.debug().act === 'none') {
@@ -197,6 +207,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     expect(casts, 'at least 8 casts in a minute (Lead 30547e21)').toBeGreaterThanOrEqual(8);
     expect((sorc.stats as unknown as { safetyWarps: number }).safetyWarps, 'safety net never fires in ordinary 60 s fight').toBe(0);
     const st2 = sorc.stats as unknown as { safetyCastWarps: number; hiddenCharges: number; ringsRunning: number; volleysIntoCover: number; shiftsBeforeVolley: number };
+    console.log(`[watchGallery] 2c. mate waits w/o warning (Lead 587dbc5c): turn=${mateWaitMax.turn.toFixed(2)}s, busy=${mateWaitMax.busy.toFixed(2)}s, token=${mateWaitMax.token.toFixed(2)}s, slot=${mateWaitMax.slot.toFixed(2)}s`);
     console.log(`[watchGallery] 2b. deck mix & rulings: fan=${sorc.stats.casts.fan}, ring=${sorc.stats.casts.ring}, storms=${sorc.stats.storms}, ringsRunning=${st2.ringsRunning}, hiddenCharges=${st2.hiddenCharges}, volleysIntoCover=${st2.volleysIntoCover}, shiftsBeforeVolley=${st2.shiftsBeforeVolley}`);
     expect(st2.safetyCastWarps, '8 s cast-only net never fires in ordinary 60 s fight').toBe(0);
     expect(st2.hiddenCharges, '0 hidden charges (rings included, Lead 03348d23)').toBe(0);
@@ -340,27 +351,40 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     expect(st.safetyCastWarps, '8 s cast-only net fired').toBeGreaterThanOrEqual(1);
   });
 
-  it('8. standing still on the gallery gets a ring, and never two rings running (prints casts by kind, Lead 6e16ca67)', () => {
+  it('8. standing still on the gallery gets a ring, never two running, and <= 8 s between casts (Lead 6e16ca67 / 587dbc5c)', () => {
     const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
     const sim = new Sim(level);
-    const player = createPlayer({ spawn: { x: 114, y: GALLERY_Y, z: 514 }, yaw: 0, maxHp: 5000 });
-    Object.assign(player.pos, { x: 114, y: GALLERY_Y, z: 514 });
+    const player = createPlayer({ spawn: { x: 113, y: GALLERY_Y, z: 521 }, yaw: Math.PI / 2, maxHp: 5000 });
+    Object.assign(player.pos, { x: 113, y: GALLERY_Y, z: 521 });
     sim.add(player);
     const sorc = new SorcererActor(sp2157, DEPS);
     sim.add(sorc);
-    const inp0 = chaseInput(sim, player.pos, 0);
+    const inp0 = chaseInput(sim, player.pos, Math.PI / 2);
     sim.step(inp0, FIXED_DT);
-    Object.assign(sorc.pos, { x: 114, y: GALLERY_Y + SORCERER.height, z: 522 });
+    Object.assign(sorc.pos, { x: 104, y: GALLERY_Y + SORCERER.height, z: 521 });
     sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'group');
     (sorc as unknown as { restLeft: number }).restLeft = 1.2;
+    const chargeTimes: number[] = [];
+    let wasCharging = false;
+    let maxGap = 0;
+    let lastCastEnd = 0;
     for (let k = 0; k < Math.round(35 / FIXED_DT); k++) {
-      Object.assign(player.pos, { x: 114, y: GALLERY_Y, z: 514 });
-      sim.step(chaseInput(sim, player.pos, 0), FIXED_DT);
+      Object.assign(player.pos, { x: 113, y: GALLERY_Y, z: 521 });
+      const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
+      sim.step(chaseInput(sim, player.pos, yaw), FIXED_DT);
+      const ch = sorc.debug().act === 'charge';
+      if (ch && !wasCharging) {
+        if (chargeTimes.length > 0) maxGap = Math.max(maxGap, sim.time - lastCastEnd);
+        chargeTimes.push(Number(sim.time.toFixed(2)));
+      }
+      if (sorc.debug().act !== 'none') lastCastEnd = sim.time;
+      wasCharging = ch;
     }
-    const st = sorc.stats as unknown as { ringsRunning: number; casts: { fan: number; ring: number }; storms: number };
-    console.log(`[watchGallery] 8. standing still on gallery (35 s): fan=${st.casts.fan}, ring=${st.casts.ring}, storms=${st.storms}, ringsRunning=${st.ringsRunning}`);
+    const st = sorc.stats as unknown as { ringsRunning: number; casts: { fan: number; ring: number }; storms: number; safetyWarps: number; safetyCastWarps: number };
+    console.log(`[watchGallery] 8. standing still on gallery (35 s): fan=${st.casts.fan}, ring=${st.casts.ring}, storms=${st.storms}, ringsRunning=${st.ringsRunning}, maxCastGap=${maxGap.toFixed(2)} s, sw=${st.safetyWarps}, scw=${st.safetyCastWarps}, charges=[${chargeTimes.join(',')}]`);
     expect(st.casts.ring, 'standing player on gallery gets at least one ring').toBeGreaterThanOrEqual(1);
     expect(st.ringsRunning, 'never two rings running').toBeLessThanOrEqual(1);
     expect(st.casts.ring * 3, 'rings at most a third of casts').toBeLessThanOrEqual(st.casts.fan + st.casts.ring + 1);
+    expect(maxGap, 'no more than 8 s between cast end and next charge begun over 35 s').toBeLessThanOrEqual(8.0);
   });
 });
