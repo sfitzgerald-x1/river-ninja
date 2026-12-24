@@ -52,7 +52,7 @@ const ARROW_R = 0.12;
 export const PULSE_LOW = 0.8;
 const RECTS = 24;
 /** Not an actor: the id of a mark to a landing spot. */
-const SPOT = -2, VOLLEY = -3;
+const SPOT = -2, VOLLEY = -3, FIRE_GAP = Math.PI / 9; // separate incoming directions over 20°
 
 interface Tell { /** her arrow is in the air (its projectile, else -1): from 40 m it takes over a second to him, and the mark stays with it */ shot: number; /** s until it is with him */ eta: number; /** she draws again while it flies: one mark for both, the arrow's first; the new draw keeps its own time until then */ again: boolean; /** his view says so itself (`signHidden`): his warning runs and nothing of it can be read */ sign: boolean; nextKind: Kind; nextAge: number; nextDuration: number; /** meant for somebody else for now: kept, not painted */ aside: boolean; /** in the picture (its place there, px), and for how long yet its mark hangs there */ over: boolean; sx: number; sy: number; held: number; live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean; /** s left at most of the leap it has become, and that landing's tell id */ air: number; landing: number; /** has he had a view since this began? */ viewed: boolean; /** where a thrown fire will land, not an attacker: whose it is, and that landing's tell id */ spot: boolean; owner: number; tell: number; angle: number; alpha: number; /** where on the edge it was last drawn (screen angle; NaN: nowhere yet) */ at: number }
 
@@ -120,7 +120,7 @@ export class OffscreenTells {
   private order: Tell[] = [];
   // Later volleys have no wind-up. Keep their ids separately from the caster's
   // sign, which belongs only to the time he is gathering fire.
-  private balls = new Map<number, { ids: number[]; flying: ProjectileView[]; mark?: Tell }>();
+  private balls = new Map<number, { ids: number[]; flying: ProjectileView[]; marks: Tell[] }>();
   /** This frame's marks, the most important first (`shown` of them); the first MAX_MARKS are painted in full. Read by tests. */
   readonly marks = Array.from({ length: MAX_MARKS }, newMark);
   shown = 0;
@@ -167,7 +167,7 @@ export class OffscreenTells {
       bus.on('throw', e => {
         if (e.kind !== 'fireBolt') return;
         let volley = this.balls.get(e.ownerId);
-        if (!volley) this.balls.set(e.ownerId, volley = { ids: [], flying: [] });
+        if (!volley) this.balls.set(e.ownerId, volley = { ids: [], flying: [], marks: [] });
         volley.ids.push(e.projectileId);
       }),
       // She has let go: the warning she drew under goes over to her arrow. (One meant for somebody else has none.)
@@ -270,13 +270,6 @@ export class OffscreenTells {
         const caster = views.find(v => v.id === owner);
         if (caster?.ninjaClass !== 'sorcerer' || caster.castPattern === 'fan' || elsewhere(caster, me?.id)) volley.ids.length = old;
       }
-      let t = volley.mark;
-      if (!t) {
-        if (!volley.ids.length) { this.balls.delete(owner); continue; }
-        t = this.tells.find(q => !q.live);
-        if (!t) this.tells.push(t = newTell());
-        volley.mark = Object.assign(t, newTell(), { id: VOLLEY, kind: 'fire', live: true, checked: true, age: 1, duration: 1 });
-      }
       let count = 0;
       if (me && shots) for (const id of volley.ids) {
         const q = shots.find(s => s.id === id);
@@ -288,7 +281,10 @@ export class OffscreenTells {
         volley.ids[count++] = id;
       }
       volley.flying.length = volley.ids.length = count;
-      if (!count) { t.live = false; this.balls.delete(owner); }
+      if (!count) {
+        for (const t of volley.marks) t.live = false;
+        this.balls.delete(owner);
+      }
     }
   }
 
@@ -300,21 +296,28 @@ export class OffscreenTells {
     const v = this.v;
     // Visibility belongs to this camera, not the simulation update. A visible
     // ball must not hide another coming from behind.
-    for (const { mark: t, flying } of this.balls.values()) {
-      if (!t) continue;
-      t.checked = false;
-      let nearest = Infinity;
+    for (const { marks, flying } of this.balls.values()) {
+      const distance = (q: ProjectileView) => {
+        v.copy(q.pos).sub(player.pos); v.y -= (player.height ?? BODY_SIZE.player.height)/2;
+        return v.lengthSq();
+      };
+      flying.sort((a,b) => distance(a)-distance(b));
+      let n = 0;
       for (const q of flying) {
         v.copy(q.pos).project(camera);
         if (v.z >= -1 && v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1) continue;
-        v.copy(q.pos).sub(player.pos); v.y -= (player.height ?? BODY_SIZE.player.height)/2;
-        const d = v.lengthSq();
-        if (d >= nearest) continue;
-        nearest = d;
-        if (q.id !== t.shot) t.at = NaN;
-        t.checked = true; t.shot = q.id; t.eta = Math.sqrt(d) / Math.hypot(q.vel.x,q.vel.y,q.vel.z);
+        const bearing = Math.atan2(q.pos.x-player.pos.x, q.pos.z-player.pos.z);
+        if (marks.some((m,i) => i < n && Math.abs(round(bearing,Math.atan2(m.x-player.pos.x,m.z-player.pos.z))) <= FIRE_GAP)) continue;
+        let t = marks[n++];
+        if (!t) {
+          t = this.tells.find(s => !s.live) ?? newTell();
+          if (!this.tells.includes(t)) this.tells.push(t);
+          marks.push(Object.assign(t, newTell(), { id: VOLLEY, kind: 'fire', live: true, checked: true, age: 1, duration: 1 }));
+        }
+        t.at = NaN; t.shot = q.id; t.eta = Math.sqrt(distance(q)) / Math.hypot(q.vel.x,q.vel.y,q.vel.z);
         t.x = q.pos.x; t.y = q.pos.y - CHEST; t.z = q.pos.z;
       }
+      while (marks.length > n) marks.pop()!.live = false;
     }
     // Camera heading on the ground (pitch-free): forward, and its right.
     camera.getWorldDirection(this.fwd); this.fwd.y = 0;
@@ -359,7 +362,7 @@ export class OffscreenTells {
       let k = this.marks[0], shared = false;
       for (let i = 0; i < this.shown && !shared; i++) {
         const m = this.marks[i]; if (m.over !== t.over) continue;
-        if (t.over ? Math.hypot(m.sx - t.sx, m.sy - t.sy) < 1.5 * markSize(w, h) : Math.abs(round(m.angle, t.angle)) < MERGE_ANGLE) { k = this.marks[i]; shared = true; }
+        if (t.over ? Math.hypot(m.sx - t.sx, m.sy - t.sy) < 1.5 * markSize(w, h) : Math.abs(round(m.angle, t.angle)) < (t.id === VOLLEY ? FIRE_GAP : MERGE_ANGLE)) { k = this.marks[i]; shared = true; }
       }
       if (shared) { k.count++; k.alpha = Math.max(k.alpha, t.alpha); k.urgency = Math.max(k.urgency, urgency); continue; }
       if (this.shown === this.marks.length) this.marks.push(newMark());

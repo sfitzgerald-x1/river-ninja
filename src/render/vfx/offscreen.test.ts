@@ -435,9 +435,10 @@ describe('sorcerer fire in flight, independent of his gather sign', () => {
   });
   it('one mark follows the nearest; no mark while in frame, then the next ball takes over', () => {
     const { tells,launch,see } = cast();
-    const far = launch(1), near = launch(2,v3(10,1,0),v3(-14,0,0));
+    const far = launch(1,v3(21,1,5),v3(-14,0,0)), near = launch(2,v3(10,1,0),v3(-14,0,0));
     expect(see(far,near)).toBe(1); expect(tells.marks[0].count).toBe(1);
     expect(Math.cos(angleOf(tells))).toBeGreaterThan(.95);
+    far.pos = v3(0,1,21); far.vel = v3(0,0,-14);
     near.pos = v3(0,1,-4); near.vel = v3(0,0,14); expect(see(far,near)).toBe(1);
     expect(Math.sin(angleOf(tells))).toBeGreaterThan(.95);
     near.stuck = true; expect(see(far,near)).toBe(1); expect(Math.sin(angleOf(tells))).toBeGreaterThan(.95);
@@ -449,6 +450,14 @@ describe('sorcerer fire in flight, independent of his gather sign', () => {
     q.pos = v3(15,1,-2); expect(see(q)).toBe(0);
     const r = launch(2); expect(see(r)).toBe(1); r.stuck = true; expect(see(r)).toBe(0);
     const last = launch(3); expect(see(last)).toBe(1); bus.emit('runStart',{at:0}); expect(see(last)).toBe(0);
+  });
+  it('one sorcerer gets one mark at 19 degrees, two at 21 degrees, even inside the ordinary merge angle', () => {
+    const { launch,see } = cast();
+    const a = launch(1), b = launch(2);
+    for (const degrees of [19,21,19]) {
+      b.pos.x = b.pos.z*Math.tan(degrees*Math.PI/180);
+      expect(see(a,b)).toBe(degrees > 20 ? 2 : 1);
+    }
   });
   it('a visible ball alone has no mark; a ball 10 m behind flying away has none either', () => {
     const { launch,see } = cast();
