@@ -3,26 +3,29 @@
 //  - it turns by at most SORCERER.fan.turn, and no more at all once it has been within `straight` m of him: the last of its way is a line he can step off;
 //  - it never rises: its fall is fixed as it is thrown, to come to his chest where he then stands;
 //  - it harms nobody before it has been CLOSE.flight s in the air, however fast he runs into it (he is never thrown at from nearer than fan.near either);
-//  - a volley of three costs one heart, a storm two, SORCERER.storm.apart s from one to the next (the storm's flames on the ground counted in);
+//  - a three costs one heart, a cast two, SORCERER.hurts.apart s from one to the next (the cast's flames on the ground counted in);
 //  - what it leaves on the ground: `lightPatch`, below.
-// (Every number: SORCERER.fan, .storm and .patch in spells.ts. That file and this one import each other: nothing here reads it before it is called)
+// THE RAIN (his storm) flies by a clock of its own (`Rain`): 24 balls climb, each to straight over its own spot of ground; they stop, all in the same
+// step, and hang there: the lights in the sky are the warning and the map. Then they fall straight down, eight at a time. Once they hang, no spot moves.
+// Whatever solid one of them meets on its way, up or down, it goes out there and leaves no flames.
+// (Every number: SORCERER.fan, .storm, .hurts and .patch in spells.ts. That file and this one import each other: nothing here reads it before it is called)
 import type { Actor, GameEvents, ProjectileLike, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
-import { clamp, distXZ, wrapAngle, yawOf } from '../../core/math';
+import { clamp, distXZ, wrapAngle, yawOf, type Rng } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
 import { throwShuriken, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
 import { isPhased } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
 import { FIRE } from '../shared/tuning';
-import { CLOSE, patchAllowed, SORCERER } from './spells';
+import { CLOSE, patchAllowed, SORCERER, terrainUnder } from './spells';
 
 /** Sim times are sums of steps: two that are this near (s) are the same step. */
 const SAME = 1e-6;
 /** A surface whose normal rises at least so far is a floor, not a wall. */
 const FLOOR = 0.5;
 
-/** One storm: what it has cost the player so far, by its balls and by the flames they left. */
+/** One cast, the twelve or the rain: what it has cost the player so far, by its balls and by the flames they left. */
 export interface Storm {
   hearts: number;
   last: number;
@@ -35,8 +38,110 @@ export interface Volley {
 }
 export const newStorm = (): Storm => ({ hearts: 0, last: -Infinity });
 export const newVolley = (storm: Storm | null): Volley => ({ spent: false, storm });
-/** May this storm cost him another heart now? */
-const mayHurt = (s: Storm | null, now: number): boolean => !s || (s.hearts < SORCERER.storm.hearts && now - s.last >= SORCERER.storm.apart - SAME);
+/** May this cast cost him another heart now? */
+const mayHurt = (s: Storm | null, now: number): boolean => !s || (s.hearts < SORCERER.hurts.hearts && now - s.last >= SORCERER.hurts.apart - SAME);
+
+/** Where a light may come down at x / z (its ground there), or null. `near`: also off the sorcerer's own ground, as those round the player's feet may. */
+export type RainGround = (ctx: SimContext, x: number, z: number, near: boolean) => Vec3 | null;
+/** One light of a rain, and the spot under it. */
+interface Light {
+  /** m from the player to its spot; all of them go along with him until they hang */
+  dx: number;
+  dz: number;
+  /** its spot, on the ground */
+  at: Vec3;
+  /** which eight it falls with: 0, 1, 2 */
+  eight: number;
+}
+export interface Rain {
+  readonly storm: Storm;
+  /** the nearest to the player first: [0] is the one over his head */
+  readonly lights: Light[];
+  /** balls that have still to leave the sorcerer */
+  left: number;
+  /** s since the first of them left, to the end of this step; and when they stop climbing */
+  clock: number;
+  top: number;
+  /** they hang, or fall: every spot is fixed */
+  set: boolean;
+  middle: Vec3;
+  readonly ground: RainGround;
+  readonly rng: Rng;
+}
+const gap = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
+/** A spot between `least` and `most` m from the player, clear of every other light but `but`; null: none was found. */
+function findSpot(ctx: SimContext, r: Rain, least: number, most: number, but: Light | null = null): Omit<Light, 'eight'> | null {
+  for (let n = 0; n < SORCERER.storm.tries; n++) {
+    const a = r.rng.next() * 2 * Math.PI;
+    const d = Math.sqrt(r.rng.range(least * least, most * most)); // (even over the ground, not over the distance)
+    const spot = spotAt(ctx, r, Math.sin(a) * d, Math.cos(a) * d, but);
+    if (spot) return spot;
+  }
+  return null;
+}
+function spotAt(ctx: SimContext, r: Rain, dx: number, dz: number, but: Light | null = null): Omit<Light, 'eight'> | null {
+  const q = { x: r.middle.x + dx, z: r.middle.z + dz };
+  if (r.lights.some((l) => l !== but && gap(l.at, q) < SORCERER.storm.apart)) return null;
+  const at = r.ground(ctx, q.x, q.z, Math.hypot(dx, dz) <= SORCERER.storm.near.within);
+  return at && { dx, dz, at };
+}
+/** The ground under the player's feet, a floor too: over it hangs the light in the middle. */
+const footing = (ctx: SimContext, p: Vec3): Vec3 => ({ x: p.x, y: ctx.physics.groundHeight(p.x, p.z, p.y + 0.3).y, z: p.z });
+/** THE MAP OF A RAIN round a player at `P`: one light over him, `near.many` round him, the others over the rest of the ground. (On cramped ground there are
+ *  fewer: never two nearer to each other than storm.apart) */
+export function layRain(ctx: SimContext, P: Vec3, ground: RainGround, rng: Rng): Rain {
+  const S = SORCERER.storm;
+  const r: Rain = { storm: newStorm(), lights: [], left: 0, clock: ctx.dt, top: S.climb, set: false, middle: { ...P }, ground, rng };
+  const add = (l: Omit<Light, 'eight'> | null) => void (l && r.lights.push({ ...l, eight: 0 }));
+  add({ dx: 0, dz: 0, at: footing(ctx, P) });
+  // (those near him one to each part of the circle, so that they always find room: thrown at random, the seventh sometimes had none)
+  const part = (2 * Math.PI) / S.near.many;
+  const turned = rng.next() * part;
+  for (let i = 0; i < S.near.many; i++) {
+    const a = turned + i * part + rng.range(-S.near.sway, S.near.sway);
+    const d = rng.range(S.near.from, S.near.within - 0.1);
+    add(spotAt(ctx, r, Math.sin(a) * d, Math.cos(a) * d) ?? findSpot(ctx, r, S.apart, S.near.within));
+  }
+  while (r.lights.length < S.balls) {
+    const spot = findSpot(ctx, r, S.near.within, S.within);
+    if (!spot) break;
+    add(spot);
+  }
+  r.lights.sort((a, b) => Math.hypot(a.dx, a.dz) - Math.hypot(b.dx, b.dz));
+  r.lights.forEach((l, i) => (l.eight = i % S.eights)); // (near and far ones in each)
+  r.left = r.lights.length;
+  return r;
+}
+/** Until they hang the lights go along with the player. One whose spot is no ground of his any more takes another. In the last storm.settle s none does, or it
+ *  would have to leap across the sky: it may go along past the edge of his own ground, and where no light may come down it stays over the last good spot. */
+function follow(ctx: SimContext, r: Rain): void {
+  const S = SORCERER.storm;
+  const p = ctx.player?.alive() && !isPhased(ctx.player) ? ctx.player : null; // (they cannot follow whom nobody sees)
+  if (p) r.middle = { ...p.pos };
+  for (const [i, l] of r.lights.entries()) {
+    if (i === 0) {
+      if (p) l.at = footing(ctx, p.pos);
+      continue;
+    }
+    const near = Math.hypot(l.dx, l.dz) <= S.near.within;
+    const settles = r.top - r.clock <= S.settle;
+    const at = r.ground(ctx, r.middle.x + l.dx, r.middle.z + l.dz, near || settles);
+    if (at) l.at = at;
+    else if (!settles) {
+      const other = near ? findSpot(ctx, r, S.apart, S.near.within, l) : findSpot(ctx, r, S.near.within, S.within, l);
+      if (other) Object.assign(l, other);
+    }
+  }
+}
+/** The velocity of a ball of this rain at `pos`, in the step that begins at `t` on its clock. */
+function rainVel(r: Rain, l: Light, pos: Vec3, t: number, dt: number): Vec3 {
+  const S = SORCERER.storm;
+  if (t < r.top - SAME) {
+    const left = Math.max(r.top - t, dt, SAME);
+    return { x: (l.at.x - pos.x) / left, y: (l.at.y + S.height - pos.y) / left, z: (l.at.z - pos.z) / left };
+  }
+  return { x: 0, y: t < r.top + S.hang + l.eight * S.every - SAME ? 0 : -S.fall, z: 0 };
+}
 
 /** (`vel`: the thrown thing's own velocity, which it flies by: combat/shuriken.ts) */
 export type Ball = ProjectileLike & { cut?(): void; isStuck?(): boolean; readonly vel?: Vec3 };
@@ -45,16 +150,19 @@ interface Flying {
   volley: Volley;
   /** it has been near him, and turns no more */
   straight: boolean;
+  /** it is a ball of a rain, and this is its light */
+  rain?: { of: Rain; light: Light };
 }
 
 export class Fireballs {
   private readonly flying = new Map<number, Flying>();
+  private rains: Rain[] = [];
   /** the time of his last step (a ball asks while it flies, without a context of its own) */
   private now = 0;
 
   constructor(
     private readonly ownerId: number,
-    /** a ball of `storm` (null: of an ordinary three) has met the floor at this place */
+    /** a ball of this cast has met the floor at this place */
     private readonly landed: (ctx: SimContext, at: Vec3, storm: Storm | null) => void,
   ) {}
 
@@ -89,9 +197,58 @@ export class Fireballs {
     return ball;
   }
 
-  /** Every step, before they fly: each turns after him, and goes out on water. */
+  /** The next ball of `rain` leaves him, from `from`: the farthest first, they have the longest way. */
+  throwRain(ctx: SimContext, deps: EnemyDeps, from: Vec3, rain: Rain): Ball {
+    const S = SORCERER.storm;
+    if (!this.rains.includes(rain)) this.rains.push(rain);
+    this.now = ctx.time;
+    const light = rain.lights[--rain.left];
+    const ball = throwShuriken(ctx, deps.shuriken, {
+      kind: 'fireBolt',
+      ownerId: this.ownerId,
+      faction: 'enemy',
+      pos: { ...from },
+      vel: rainVel(rain, light, from, rain.clock - ctx.dt, ctx.dt),
+      damage: SORCERER.fan.damage,
+      hitKind: 'enemyFire',
+      radius: SORCERER.fan.radius,
+      gravity: 0,
+      flatTime: 0,
+      life: S.life,
+      harms: () => rain.set && rain.clock - rain.top >= S.soonest - SAME && mayHurt(rain.storm, this.now),
+    }) as Ball;
+    this.flying.set(ball.id, { ball, volley: newVolley(rain.storm), straight: true, rain: { of: rain, light } });
+    return ball;
+  }
+  /** One step of a rain's clock: its lights go along with the player, or they stop. */
+  private advance(ctx: SimContext, r: Rain): void {
+    const S = SORCERER.storm;
+    if (!r.set) {
+      // (held up, by a warp, they stop later: the last one too needs its time to climb)
+      if (r.left > 0) r.top = Math.max(r.top, r.clock + r.left * rainEvery() + S.rises);
+      follow(ctx, r);
+      if (r.top - r.clock <= ctx.dt + SAME) {
+        r.set = true;
+        r.top = r.clock + ctx.dt;
+        // (one that stayed behind may have come too near to another: it goes out, for a lane between any two is promised)
+        const kept: Light[] = [];
+        for (const l of r.lights) {
+          if (kept.every((k) => gap(k.at, l.at) >= S.apart - SAME)) kept.push(l);
+          else for (const [id, f] of [...this.flying]) if (f.rain?.light === l) this.flying.delete(id), f.ball.cut?.();
+        }
+      }
+    }
+    r.clock += ctx.dt;
+  }
+
+  /** Every step, before they fly: each turns after him (or goes by its rain's clock), and goes out on water. */
   step(ctx: SimContext): void {
     this.now = ctx.time;
+    if (this.rains.length) {
+      const up = new Set([...this.flying.values()].map((f) => f.rain?.of));
+      this.rains = this.rains.filter((r) => up.has(r));
+      for (const r of this.rains) this.advance(ctx, r);
+    }
     const F = SORCERER.fan;
     const p = ctx.player?.alive() ? ctx.player : null;
     for (const [id, f] of [...this.flying]) {
@@ -105,6 +262,10 @@ export class Fireballs {
       if (w && w.depth > FIRE.waterDepth && pos.y <= w.surfaceY && pos.y >= w.surfaceY - w.depth) {
         this.flying.delete(id);
         ball.cut?.();
+        continue;
+      }
+      if (f.rain && ball.vel) {
+        Object.assign(ball.vel, rainVel(f.rain.of, f.rain.light, pos, f.rain.of.clock - ctx.dt, ctx.dt));
         continue;
       }
       if (!p || f.straight || !ball.vel) continue;
@@ -131,35 +292,41 @@ export class Fireballs {
       if (e.harmless) return;
       f.volley.spent = true;
       if (f.volley.storm) hurtBy(f.volley.storm, ctx.time);
-    } else if (e.normal.y >= FLOOR) this.landed(ctx, e.pos, f.volley.storm);
+    } else if (f.rain && !(f.rain.of.set && terrainUnder(ctx.physics, e.pos))) return; // (a roof, a tree, a deck: it goes out there)
+    else if (e.normal.y >= FLOOR) this.landed(ctx, e.pos, f.volley.storm);
   }
 
   /** All of them are taken out of the air. */
   cut(): void {
     for (const { ball } of this.flying.values()) if (ball.alive()) ball.cut?.();
     this.flying.clear();
+    this.rains = [];
   }
 }
+/** s from one ball of a rain to the next, as they leave him. */
+export const rainEvery = (): number => SORCERER.storm.leaves / (SORCERER.storm.balls - 1);
 
-/** The storm has cost him a heart. */
+/** The cast has cost him a heart. */
 export function hurtBy(s: Storm, now: number): void {
   s.hearts++;
   s.last = now;
 }
 
 /** The patches of every sorcerer in this world, the oldest first. */
-const LIT = new WeakMap<PhysicsWorld, number[]>();
+const LIT = new WeakMap<PhysicsWorld, { id: number; owner: number }[]>();
 export interface PatchOwner {
   id: number;
   /** may a tick of it be delivered to `victim` now? */
   admit: (ctx: SimContext, victim: Actor) => boolean;
-  /** the storm it comes from: its ticks count among that storm's hearts */
+  /** the cast it comes from: its ticks count among that cast's hearts */
   storm: Storm | null;
-  /** a tick of a storm's patch is about to be delivered */
+  /** how many of HIS may burn at once, when that is fewer than SORCERER.patch.most */
+  most?: number;
+  /** a tick of a cast's patch is about to be delivered */
   asks?: (storm: Storm) => void;
 }
 /** THE FLAMES ON THE GROUND at `at`, or null: not where fire may not lie (`patchAllowed`), not within SORCERER.patch.apart of flames that burn already, and
- *  never more than SORCERER.patch.most at once, all sorcerers together: the oldest goes out for a new one. */
+ *  never more than SORCERER.patch.most at once, all sorcerers together (nor more than `by.most` of his own): the oldest goes out for a new one. */
 export function lightPatch(ctx: SimContext, at: Vec3, by: PatchOwner): number | null {
   const P = SORCERER.patch;
   const g = patchAllowed(ctx, at, true);
@@ -167,8 +334,10 @@ export function lightPatch(ctx: SimContext, at: Vec3, by: PatchOwner): number | 
   const field = fireField(ctx.physics);
   const live = field.views().filter((v) => v.faction === 'enemy');
   if (live.some((v) => distXZ(v.pos, g) < P.apart)) return null;
-  const lit = (LIT.get(ctx.physics) ?? []).filter((id) => live.some((v) => v.id === id));
-  while (lit.length >= P.most) field.quench(ctx, lit.shift()!);
+  const lit = (LIT.get(ctx.physics) ?? []).filter((q) => live.some((v) => v.id === q.id));
+  const oldestOut = (at: number) => field.quench(ctx, lit.splice(at, 1)[0].id);
+  while (lit.length >= P.most) oldestOut(0);
+  while (by.most !== undefined && lit.filter((q) => q.owner === by.id).length >= Math.max(1, by.most)) oldestOut(lit.findIndex((q) => q.owner === by.id));
   const onTerrain = Math.abs(g.y - ctx.physics.terrainHeight(g.x, g.z)) < 0.05;
   const id = field.ignite(ctx, {
     ownerId: by.id,
@@ -187,7 +356,7 @@ export function lightPatch(ctx: SimContext, at: Vec3, by: PatchOwner): number | 
       return true;
     },
   });
-  if (id !== null) lit.push(id);
+  if (id !== null) lit.push({ id, owner: by.id });
   LIT.set(ctx.physics, lit);
   return id;
 }

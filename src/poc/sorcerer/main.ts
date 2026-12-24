@@ -218,22 +218,23 @@ function drawOverlay(ctx: CanvasRenderingContext2D): void {
   ctx.fillStyle = '#151515';
   const cleared = enemies.every((e) => !e.alive());
   ctx.fillText(`Scene ${SCENES[scene].name}${cleared ? '. Cleared: N again, T other scene' : '. N: again, T: other scene'}${frozen ? ' (frozen, Z)' : ''}`, 20, y + 18);
-  if (s) ctx.fillText(`Spells: ${s.stats.casts.fan} throws (${s.stats.storms} storms), ${s.stats.casts.ring} rings, ${s.stats.cages} cages. Warps: ${s.stats.warps}. Health: ${s.hp()} of ${s.maxHp()}`, 20, y + 36);
+  if (s) ctx.fillText(`Spells: ${s.stats.casts.fan} throws (${s.stats.storms} sky-rains), ${s.stats.casts.ring} rings, ${s.stats.cages} cages. Warps: ${s.stats.warps}. Health: ${s.hp()} of ${s.maxHp()}`, 20, y + 36);
 }
 
 pocOverlay('The Sorcerer', [
   'Click the view to capture the mouse; Esc releases it. W A S D move, Space jump, Shift tap: dodge roll, hold: sprint, C / Ctrl: sneak',
   'Left click: sword, E: shuriken, Q: lock on. You start with four hearts, as in the game.',
   'Outside a cast he warps away in violet smoke before any blow, shuriken or fire lands, as often as you like: no cooldown, no charges, during the ring of fire and right after a storm too.',
-  'Mid-cast (from the pale star that flashes in the light of his staff, 1.2 seconds of warning, until the last fireball has left his hand) ONE shuriken a cast lands, and the spell goes on. A sword mid-cast makes him warp and finish casting from the new spot.',
-  'No recharge: after a spell he neither hangs still nor charges his staff. He flies on, free to warp. A warp costs him nothing: where he comes out he begins his next spell at once.',
+  'Mid-cast (from the pale star that flashes in the light of his staff, 1.7 seconds of warning, until the last fireball has left his hand) ONE shuriken a cast lands, and the spell goes on. A sword mid-cast makes him warp and finish casting from the new spot.',
+  'No recharge: after a spell he neither hangs still nor charges his staff. He flies on, free to warp. Where he comes out of a warp he begins his next spell at once, but never sooner than 1.5 seconds after his last fireball left him.',
   'Six shurikens fell him, one a cast. You start with three (?hand=5 for five), and one comes back every 2.5 seconds, even in a fight.',
   'He takes off when he sees you and keeps 10 to 12 m away. While he stands calm at his post and has not seen you, a throw counts double and he can be assassinated.',
-  'THREE FIREBALLS, his usual attack: they sink slowly and turn a little after you. Nothing is marked on the ground: watch the balls. In the last 3 m they fly straight, so step aside or roll late. One heart at most for the three. If you stand nearer than about 9 m he makes room before he throws.',
+  'TWELVE FIREBALLS, his usual attack from full health on: 1.7 seconds of warning, then four threes. They sink slowly and turn a little after you. Nothing is marked on the ground: watch the balls. In the last 3 m they fly straight, so step aside or roll late, or keep running across. One heart at most for a three, two for all twelve. If you stand nearer than about 9 m he makes room before he throws.',
   'A ball that meets the ground leaves flames for 3 seconds: one heart for standing in them.',
-  'THE STORM, at half his health or less: a longer warning (1.7 seconds), then twelve fireballs in four threes. Two hearts at most. Never twice running, never with the cage or right after it.',
+  'THE SKY-RAIN STORM, at half his health or less (22 of 44): a longer warning (2.2 seconds), then twenty-four fireballs climb to 14 m, spread out and hang there for a moment. Each will fall straight down from where it hangs, eight at a time: one is right over you, so walk out from under it into the nearest gap. Two hearts at most. His first cast below half, then every third at most, never with the ring or the cage.',
+  'A roof, a tree, anything solid stops the rain and nothing burns under it. While you stand under a roof he throws the twelve instead. He rains only where at most three of his group are alive.',
   'Ring, if you stand still: a marked circle where you stood closes in, so run or roll out of it.',
-  'THE CAGE, if you keep running: a circle of small flames goes along with you, then stops. Roll back at once and you are out. Otherwise it rises to a ring of fire round you for 4.5 seconds. Inside, only his fireballs hurt, three at a time. Out again: roll through the fire, double jump, Phase, or wait.',
+  'THE CAGE, if you keep running: a circle of small flames goes along with you, then stops. Roll back at once and you are out. Otherwise it rises to a ring of fire round you for 4.5 seconds. Inside, only his fireballs hurt: six of them, in two threes, and never the rain. Out again: roll through the fire, double jump, Phase, or wait.',
   'All the while the cage stands and he still has fireballs to throw into it, he is mid-cast: a shuriken reaches him. He never cages a player who runs at him, nor while others of his are alive (scene 2).',
   'He never begins a throw from outside your view.',
   '?warp=0 in the address: he takes every blow, as before. ?far=1: the way he moved before that (15 to 18 m away, always out of reach).',

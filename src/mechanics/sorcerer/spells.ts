@@ -1,12 +1,12 @@
-// THE SORCERER's numbers and spells: THREE FIREBALLS that turn after the player (fire.ts), at half his health a STORM of twelve, a small closing
-// RING, and THE CAGE. Written from the contract's text (groundTell / fireZone) and the shared fire field; nothing of the Dragon Empress's is used.
+// THE SORCERER's numbers and spells: TWELVE FIREBALLS in four threes that turn after the player (fire.ts), at half his health a RAIN of twenty-four out of
+// the sky, a small closing RING, and THE CAGE. Written from the contract's text (groundTell / fireZone) and the shared fire field; nothing of the Dragon Empress's is used.
 // Where his fire may lie is decided here (`patchAllowed`), so a level author cannot make it unfair by placement alone.
 import type { Actor, GameEvents, InputState, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
-import { clamp, dist3, distXZ, forwardFromYaw } from '../../core/math';
+import { clamp, dist3, distXZ, forwardFromYaw, type Rng } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
-import { Fireballs, hurtBy, lightPatch, type Ball, type Storm, type Volley } from './fire';
+import { Fireballs, hurtBy, layRain, lightPatch, type Ball, type Rain, type Storm, type Volley } from './fire';
 import { nextTellId } from '../boss/groundTells';
 import { hazardAt } from '../enemies';
 import { deliverHit, makeHit } from '../shared/damage';
@@ -38,9 +38,9 @@ export const SORCERER = {
   apart: 8 as number, // m two of him keep between them, where they can (0 = no such rule; one alone never asks)
   leash: 22, // m from his post: his own ground (see `Ground` in flight.ts for the lines he never crosses)
   // --- his rhythm ---
-  charge: 1.2, // the tell, as long as the Empress's
+  charge: 1.7, // the tell, of the twelve and of the ring and the cage too (1.2 while he threw three)
   release: 0.35, // the casting pose
-  rest: 3.0, // s at least from a cast to the next charge; he flies on meanwhile, and a warp ends it at once
+  rest: 3.0, // s at least from the release of a cast to the next charge; he flies on meanwhile, and a warp ends it at once (but never `fan.pace`)
   early: false as boolean, // OFF, kept for his next version (the Captain): his first charge begins while he is still rising, as soon as he has seen somebody
   ready: 0.3, // s from noticing the player to his first charge at the soonest (1.0: alone, a player with nothing but his sword felled him before a spell in 30 of 40 fights)
   // --- struck ---
@@ -50,11 +50,15 @@ export const SORCERER = {
   shaken: 2.0, // s at least from a hit to his next charge
   shove: 6, // m/s
   // --- spells ---
-  // THE FIREBALLS, his ordinary spell (castPattern 'bolts'): three, one after the other, each at where the player then stands. Nothing is marked on the
-  // ground: the ball in flight is the warning (fire.ts)
+  // THE FIREBALLS, his ordinary spell (castPattern 'bolts'): `threes` times three, one after the other, each at where the player then stands. Nothing is
+  // marked on the ground: the ball in flight is the warning (fire.ts)
   fan: {
-    balls: 3,
+    balls: 3, // in a three
     apart: 0.15, // s from one to the next
+    threes: 4,
+    every: 0.35, // s from the last ball of a three to the first of the next (from first to first they would run into each other: a three takes 0.3)
+    caged: 2, // threes into his ring of fire, while it holds the player: six balls, never twelve
+    pace: 2.5, // s at least from the last ball that leaves him to his next charge, a warp or not
     speed: 14, // m/s over the ground
     turn: (25 * Math.PI) / 180, // rad/s at most, after the player …
     straight: 3, // … and never again once it has been this near to him (m, over the ground)
@@ -66,17 +70,33 @@ export const SORCERER = {
     // could never hurt one who stands. So this is where CLOSE.flight s are really kept)
     near: 9.3,
     radius: 0.25,
-    damage: 1, // and one heart for the whole volley, however many meet him
+    damage: 1, // and one heart for a whole three, however many meet him
   },
-  // THE STORM (castPattern 'fan'), at `under` of his health or less: `threes` such volleys in one cast, after a longer warning. Never two running, never
-  // while a cage stands, nor as the next cast after one
+  // what ONE CAST of fireballs may cost him, the twelve or the rain, its flames on the ground included: hearts at most, and s at least from one to the next
+  hurts: { hearts: 2, apart: 0.8 },
+  // THE STORM (castPattern 'fan'), at `under` of his health or less: A RAIN OUT OF THE SKY, after a longer warning. His first cast there, then every third at
+  // most; never while a ring or a cage stands, never at a player under a roof, never where more than `among` of his battle live
   storm: {
     under: 0.5,
-    longer: 0.5, // s of warning more than `charge`
-    threes: 4,
-    every: 0.35, // s from the last ball of a three to the first of the next (from first to first they would run into each other: a three takes 0.3)
-    hearts: 2, // at most, for all of it, its flames on the ground included …
-    apart: 0.8, // … and s at least from one to the next
+    longer: 0.5, // s of warning more than `charge`: 2.2
+    pause: 2, // other casts at least between two of them
+    among: 3, // living members of his battle, himself counted
+    balls: 24,
+    climb: 1.2, // s from the first ball that leaves him until all of them hang …
+    leaves: 0.7, // … s of it in which they leave him, one after the other …
+    rises: 0.45, // … and s that the last of them has at least to climb in, also when a warp has held it up
+    height: 14, // m over the ground, where they hang
+    hang: 0.8, // s they stand still there, straight over the places where they will come down: that is the warning
+    fall: 9, // m/s, straight down
+    eights: 3, // they fall in so many parts …
+    every: 0.4, // … s apart
+    soonest: 1.5, // s after they stopped climbing, before which none hurts anybody (on level ground none is down before 2.3)
+    within: 20, // m from the player: all of them
+    near: { many: 7, within: 6, from: 4.4, sway: 0.07 }, // so many within so many m of him, besides the one over him; laid evenly round him, from `from` m on, give or take `sway` rad
+    apart: 3.2, // m between any two spots: 0.8 m of free ground is left between their flames, so he is never walled in
+    settle: 0.25, // s before they hang from which no light looks for a new spot
+    tries: 60, // at random for one spot, before it is given up
+    life: 10, // s, longer than any of them flies
   },
   room: { most: 2, flies: 0.6 }, // s he looks for room for a throw, all in all, before he gives it up; and for how long of it by flying: then he goes in smoke
   ring: { outer: 2.0, closeTime: 0.5, thickness: 0.8, damage: 1, knockback: 2 }, // 2.0 m (the Lead's ruling): from its centre, 0.35 s after the mark, moving or rolling straight out gets clear; sneaking out is not promised (he has been seen)
@@ -102,7 +122,7 @@ export const SORCERER = {
     every: 2.5, // s from one burn to the next: who keeps running into it is held back all the time, and it costs him two hearts at most (at 2.0 a stubborn sprinter lost 3 of his 4)
     holds: 12, // m/s for each metre he is in it, and at most …
     back: 4, // … m/s, away from the fire: so it holds one who neither rolls nor phases, also in the moment he is safe after a hit
-    fans: { most: 2, first: 0.5, every: 2.2 }, // how many; s from the rise to the first, and from one to the next
+    fans: { most: 1, first: 0.5, every: 2.2 }, // how many throws (of `fan.caged` threes each); s from the rise to the first, and from one to the next
     turn: 4, // rad/s: the sharpest curve he believes of a player inside (along the fire at a run it is about 2.7)
     again: 8, // s at least from the fall of one to the warning of the next
     moves: 3, // m/s: nobody slower than this as it begins
@@ -119,7 +139,8 @@ export const SORCERER = {
     damage: 1,
     every: 1.5, // s from one heart to the next for who stays in it
     apart: 1.5, // m from the middle of any other flames: nearer, a ball only goes out
-    most: 12, // burning at once: the oldest goes out for the next
+    most: 24, // burning at once: the oldest goes out for the next
+    crowd: { over: 4, most: 6 }, // … and at most so many of his where more than `over` members of his battle live
     hurtHeight: 0.6,
     wide: 0.6, touch: 0.85, astray: 0.4, // (of the older bolts, whose landing places were marked: only tests still read them)
   },
@@ -147,12 +168,19 @@ export const CLOSE = {
   afterDash: 0.3, // s from the end of his dash to his next charge at the soonest: its warning is seen whole from where he stops
 } as const;
 
-/** By the names of CharacterView.castPattern. 'bolts': the three fireballs; 'fan': the storm. */
+/** By the names of CharacterView.castPattern. 'bolts': the twelve fireballs; 'fan': the rain. */
 export type Spell = 'bolts' | 'fan' | 'ring' | 'cage';
 /** s of warning before a spell leaves him. */
 export const warningOf = (q: Spell | null): number => SORCERER.charge + (q === 'fan' ? SORCERER.storm.longer : 0);
 /** s from the first to the last ball of `threes` volleys. */
-export const throwsFor = (threes: number): number => threes * (SORCERER.fan.balls - 1) * SORCERER.fan.apart + (threes - 1) * SORCERER.storm.every;
+export const throwsFor = (threes: number): number => threes * (SORCERER.fan.balls - 1) * SORCERER.fan.apart + (threes - 1) * SORCERER.fan.every;
+/** s from the first ball of a rain that leaves him until the first of them can touch a player on the ground, and until the last is down. */
+export const RAIN_LANDS = {
+  from: SORCERER.storm.climb + SORCERER.storm.hang + (SORCERER.storm.height - 2) / SORCERER.storm.fall,
+  to: SORCERER.storm.climb + SORCERER.storm.hang + (SORCERER.storm.eights - 1) * SORCERER.storm.every + SORCERER.storm.height / SORCERER.storm.fall,
+} as const;
+/** Is there a roof, or anything else that is solid, over a player at `P`, lower than a rain hangs? */
+export const roofOver = (ctx: SimContext, P: Vec3): boolean => !!ctx.physics.raycast({ x: P.x, y: P.y + 1, z: P.z }, { x: P.x, y: P.y + SORCERER.storm.height, z: P.z })?.solid;
 /** A feet centre this far past the flame still counts as touched: published in the ring's half-width. */
 const FEET_REACH = 0.3;
 export const RING_HALF = SORCERER.ring.thickness / 2 + FEET_REACH;
@@ -303,7 +331,7 @@ export class Fire {
   ring: Ring | null = null;
   cage: Cage | null = null;
   private readonly balls: Fireballs;
-  /** a storm's flames are about to burn somebody: the hit that follows at once counts for it */
+  /** a cast's flames are about to burn somebody: the hit that follows at once counts for it */
   private asking: Storm | null = null;
   private readonly patches = new Set<number>();
 
@@ -339,6 +367,25 @@ export class Fire {
   /** One ball of `volley` from `from`, at a player whose feet are at `at`. */
   throwBall(ctx: SimContext, deps: EnemyDeps, from: Vec3, at: Vec3, volley: Volley): Ball {
     return this.balls.throwAt(ctx, deps, from, at, volley);
+  }
+  /** A rain over a player at `at`: laid out here, thrown ball by ball (`throwRain`), and from then on on its own, whatever becomes of him. */
+  layRain(ctx: SimContext, at: Vec3, rng: Rng): Rain {
+    return layRain(ctx, at, (c, x, z, near) => this.rainGround(c, x, z, near), rng);
+  }
+  throwRain(ctx: SimContext, deps: EnemyDeps, from: Vec3, rain: Rain): Ball {
+    return this.balls.throwRain(ctx, deps, from, rain);
+  }
+  /** (set by its owner) does this place belong to his own ground? */
+  his: (at: Vec3) => boolean = () => true;
+  /** The ground at x / z if a light may come down there: dry, no hazard, clear of shrines and glades, inside a battle's edge; far from the player only on
+   *  his own ground. (A roof over it does not matter: the light goes out on it) */
+  private rainGround(ctx: SimContext, x: number, z: number, near: boolean): Vec3 | null {
+    const b = ctx.level.bounds;
+    if (x <= b.min.x || x >= b.max.x || z <= b.min.z || z >= b.max.z) return null;
+    const g = { x, y: ctx.physics.terrainHeight(x, z), z };
+    if ((!near && !this.his(g)) || this.shut(g) || wet(ctx, g) || hazardAt(ctx.physics, g)) return null;
+    const r = SORCERER.patch.radius;
+    return nearShrine(ctx.level, g, SORCERER.shrineClear + r) || inGlade(ctx.level, g, r) ? null : g;
   }
   onImpact(ctx: SimContext, e: GameEvents['projectileImpact']): void {
     this.balls.impact(ctx, e);
@@ -578,6 +625,8 @@ export class Fire {
   // ---- burning ground
   /** (set by his owner) holds a burn tick back while a squad-mate's blow is about to land */
   admit: (ctx: SimContext, victim: Actor) => boolean = () => true;
+  /** (set by his owner) how many of his patches may burn at once now; undefined: SORCERER.patch.most */
+  mostPatches: (ctx: SimContext) => number | undefined = () => undefined;
   /** (set by his owner) may the ground at `at` burn, with him where he now is? */
   mayBurn: (at: Vec3) => boolean = () => true;
   /** … and never in his cage, nor right outside it, where who rolls out comes to stand. */
@@ -588,7 +637,7 @@ export class Fire {
   /** Flames where a ball came down, or in the middle of a closed ring (the ring itself announced that place). */
   private ignite(ctx: SimContext, at: Vec3, storm: Storm | null = null): void {
     if (!this.mayLie(at)) return;
-    const id = lightPatch(ctx, at, { id: this.ownerId, admit: (c, v) => this.admit(c, v), storm, asks: (s) => (this.asking = s) });
+    const id = lightPatch(ctx, at, { id: this.ownerId, admit: (c, v) => this.admit(c, v), storm, most: this.mostPatches(ctx), asks: (s) => (this.asking = s) });
     if (id !== null) this.patches.add(id);
   }
   onZoneEnd(id: number): void {
