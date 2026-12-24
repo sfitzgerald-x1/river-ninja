@@ -647,6 +647,12 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             float mortar=apron*(1.-smoothstep(.36,.81,track.g));
             flags*=1.-mortar*vec3(.23,.26,.41)*(.69+.72*stain);
             vec3 surface=mix(clay,flags,smoothstep(.04,.51,track.g));
+            #ifdef DEN_WAY
+              // Warm the existing turf, preserving its dappled shade and
+              // letting green flecks break through the pressed centre.
+              float bent=ground.g*(1.-slope)*(.73+.24*dry.r-.4*shale);
+              col=mix(col,col*vec3(1.56,.88,.62)+vec3(.046,.014,.0),bent);
+            #endif
             col=mix(col,surface,mask);
             #ifdef GATE_BORDERS
               col=vergeStones(col,flags,p,grain);

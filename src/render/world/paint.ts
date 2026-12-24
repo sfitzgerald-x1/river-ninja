@@ -1,6 +1,6 @@
 import type { DecorKind, Level } from '../../core/contract';
 import { Heightfield } from '../../core/terrain';
-import { Rng } from '../../core/math';
+import { Rng, type Vec3 } from '../../core/math';
 import { brush, dab } from '../ink/brush';
 import { type CoverageInput, packCoverage } from './coverage';
 
@@ -12,7 +12,7 @@ const groundWash = new Set<DecorKind>([
 ]);
 
 type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
-type PaintData = Pick<Level, 'terrain' | 'decor' | 'solids' | 'backdrop'>;
+type PaintData = Pick<Level, 'terrain' | 'decor' | 'solids' | 'backdrop'> & { denWay?: readonly Vec3[] };
 export type PaintJob = Omit<CoverageInput, 'data' | 'pixels'> & { level: PaintData };
 
 /** A baked wash of ambient ink under grounded objects. Map in XZ so it hugs the heightfield,
@@ -60,13 +60,25 @@ export function paint(c: Context, level: PaintData, preview = false) {
     if (kind === 'blossom') {
       dab(c, pos.x, pos.z, 5 * scale, 4 * scale, '#ff0', .72);
       dab(c, pos.x + 1, pos.z, 6 * scale, 5 * scale, '#ff0', .42);
-    } else if (kind === 'torii') {
+    } else if (kind === 'torii' && !level.denWay) {
       c.save(); c.translate(pos.x, pos.z); c.rotate(-yaw);
       for (let i = 0; i < 25; i++) {
         const x = r.range(-1.4, 1.4) * scale;
         brush(c, r, '#f0f', x, -r.range(11, 24), x, r.range(34, 90), r.range(.45, 2.1), .5, r.range(-1.2, 1.2), .28);
       }
       c.restore();
+    }
+  }
+  // With authored roads the guessed torii wash is unused. Reuse G for
+  // foot pressure, feathered in metres in both preview and worker atlases.
+  if (level.denWay) {
+    c.beginPath();
+    for (const {x,z} of level.denWay) c.lineTo(x,z);
+    c.lineJoin = c.lineCap = 'round';
+    c.strokeStyle = '#f0f'; c.globalAlpha = .11;
+    for (let i=0; i<8; i++) {
+      c.lineWidth = 2.14 - .19*i;
+      c.stroke();
     }
   }
 }
