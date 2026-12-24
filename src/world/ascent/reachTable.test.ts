@@ -177,7 +177,10 @@ const PARENT: { today: Record<number, Record<number, string>>; journey: Record<n
 //  they had stood or beside a new one; all on the ground. Measured on main before and after that commit, without the sakura maze)
 // (2026-12-23, #716 autumnPatches: 45 / 51 / 41 places lost on seeds 1–3, 0 gained, every lost cell within 0.82 m of a new trunk; World Construction approved)
 // (2026-12-23, #745 maple den switched on: clearing cells at x 48..56.5, z 227..264 re-heighted to y 29.90; net -5 on seed 1 = 6 new summer trunks #3581-#3586 minus 1 uncovered rock (-0.5, 31.06, 194.5); nothing new near fort 2)
-const WOOD_PINS: Record<number, string> = { 1: 'a456bb27ce07fd89:14845', 2: '5e894150de8855a2:14899', 3: '87d5bb0955b2f3eb:14909' };
+// (2026-12-24, #776 Empress's court arched bridge + #795 way to the maple wellspring: +25 / +18 / +17 net on seeds 1–3, standing = crouched, 0 past Fort 2's gate:
+//  +13 / +13 / +13 from WOOD_BRIDGE_ON along x -22.15..-17.15, z 197..210 (y 28.1..29.2, nearest 5.2 m south of her gate, Movement Audit 0/10,000 over);
+//  +10 / +4 / +4 from DEN_WAY_ON where cleared sightline trunks stood (nearest 31.1..31.9 m from her gate); +2 / +1 / 0 from earlier base changes)
+const WOOD_PINS: Record<number, string> = { 1: 'a9615f7f12ab4a65:14870', 2: '87fa4ebb26b6fba1:14917', 3: 'f2337083b3fed04d:14926' };
 /** Fort 3 on the journey with the new valley (the Mechanics Lead's 15274e01): its ground up to z 598 lies in the counted area, and the places that came and went are all in the
  *  river bed before the Hollow Ronin's seal. The same standing and crouched.
  *  Taken again on 2026-12-23 after #490 took out the practice walls on his road: on every seed 79 places gone and 71 new, all at
