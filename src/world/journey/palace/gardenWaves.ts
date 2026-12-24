@@ -18,11 +18,12 @@ export interface GardenCrowd { refill: { members: CrowdMember[]; for: number[]; 
 
 const HIGH = P.tiers.high, MID = P.tiers.mid, G = P.berserkerGate, WEST = -Math.PI / 2;
 /** SPRING's NINE BOWS, each with a post of her own: five on the high stage and at the heads of its steps, four on the lower arms. One arrow in the air at a time; what nine of them change is that the lawn has no corner without
- *  a bow over it, and that the walk has to be taken. THE PLACES ARE SEARCHED, not chosen: of all 582 along the decks the nine that see most of the lawn together, 5 m apart and off the stairs' heads (94 % of it, most of it twice).
- *  They stand 0.8 m from the rail: from a deck's middle one sees planks. The first and the fifth see the seal too, where he stands as it begins */
+ *  a bow over it, and that the walk has to be taken. THE PLACES ARE SEARCHED, not chosen (24 Dec, the Mechanics Lead): of 1312 along the decks the nine with the most
+ *  shots at him that still leave less than a tenth of the lawn without a bow: five have one at the seal, five in the lawn's middle, four on the plaza, and 93 % of the lawn is seen. (Five at each left 11.5 % of it bare. Those before were searched
+ *  for the lawn alone: two, two and five, and at the seal nobody shot for up to 34 s.) All 4.5 m apart and off the stairs' heads. The first and the fifth see the seal, where he stands as it begins */
 const BOWS: readonly { id: number; at: P2; top: number }[] = [
-  { id: 3088, at: [46.8, 872.6], top: MID }, { id: 3089, at: [62.8, 888.2], top: MID }, { id: 3130, at: [75.5, 874.2], top: MID }, { id: 3131, at: [82, 885.6], top: MID },
-  { id: 3125, at: [56.9, 875.8], top: HIGH }, { id: 3126, at: [66.8, 880.9], top: HIGH }, { id: 3127, at: [73.2, 881.7], top: HIGH }, { id: 3128, at: [85.9, 878.2], top: HIGH }, { id: 3129, at: [85.6, 871.8], top: HIGH },
+  { id: 3088, at: [47, 882], top: MID }, { id: 3089, at: [65.5, 886], top: MID }, { id: 3130, at: [61, 868.5], top: MID }, { id: 3131, at: [82.5, 886.5], top: MID },
+  { id: 3125, at: [56.5, 876], top: HIGH }, { id: 3126, at: [69, 881.5], top: HIGH }, { id: 3127, at: [69, 875.5], top: HIGH }, { id: 3128, at: [64.5, 876], top: HIGH }, { id: 3129, at: [86, 878], top: HIGH },
 ];
 /** THE NINE BANDITS (the user, 24 Dec: the walk first, half bandits and half bows): three stand on the walk from the start, four storm out of the gate as it bursts, two up the plaza's stairs onto the walk's lower arms and two
  *  onto the plaza, and two follow through the gate as soon as there is room (at most 16 up). The three stand near the head of the stair from the seal: he is pressed within 4 to 5 s of having control (the captain; from the far
