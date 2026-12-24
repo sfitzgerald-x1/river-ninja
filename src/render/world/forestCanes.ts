@@ -118,7 +118,6 @@ uniform sampler2D spray;
   varying float spill;
 #endif
 void main(){
-  if(groveChest.w>0. && treeCoverage(caneRay)<groveThreshold()) discard;
   #ifdef LEAF
     vec4 m=texture2D(spray,ink);
     // Let the snow stroke fall through its own spray card. No new mesh,
@@ -133,6 +132,9 @@ void main(){
       }
     }
     if(m.a<.42) discard;
+  #endif
+  if(groveChest.w>0. && treeCoverage(caneRay)<groveThreshold()) discard;
+  #ifdef LEAF
     vec3 col=m.rgb+vec3(.55,.34,.047)*tint.r*(.38+.62*m.g);
   #else
     float node=fract(ink.y);
