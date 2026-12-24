@@ -12,6 +12,11 @@ export interface GardenSeasons { texture: T.DataTexture; bounds: T.Vector4 }
 // Inside faces of the temple garden walls. The wall itself stays in winter;
 // clamping to the outer row gives the old altitude rule everywhere outside.
 const {x0:left,x1:right,z0:near,z1:far}=GARDEN_PLAN.bounds;
+const hall=GARDEN_PLAN.hallCorner;
+// The audience hall cuts a rectangular notch out of the south-west corner.
+function wallDistance(x:number,z:number) {
+  return Math.min(x-left,right-x,z-near,far-z,Math.max(x-hall.x,z-hall.z));
+}
 const step=.5;
 const width=1+(right-left)/step, height=1+(far-near)/step;
 const smooth=T.MathUtils.smoothstep;
@@ -28,23 +33,32 @@ export function gardenSeasons(level:Level):GardenSeasons|undefined {
   const {summer,autumn,spring,winter,blend}=GARDEN_PLAN.seasons;
   const half=blend/2;
   const data=new Uint8Array(width*height*4);
-  for(let j=0;j<height;j++) for(let i=0;i<width;i++) {
-    const x=left+i*step,z=near+j*step;
-    const rim=smooth(Math.min(x-left,right-x,z-near,far-z),0,1.25);
-    // Let the two walks meander past the pagoda and along the east bank of
-    // the frozen lake. A ten-metre blend avoids a cross through the duel.
-    const bend=smooth(z,summer[1],winter[1]);
-    const bank=T.MathUtils.lerp((summer[0]+autumn[0])/2,(spring[0]+winter[0])/2+4,bend)+1.5*Math.sin((z-851)*.15);
-    const east=smooth(x,bank-half,bank+half);
-    const walk=T.MathUtils.lerp((autumn[1]+winter[1])/2-2,(summer[1]+spring[1])/2+2,east)+1.4*Math.sin(x*.18);
-    const north=smooth(z,walk-half,walk+half);
-    const k=4*(i+j*width);
-    // Quantize cumulative weights so that the four bytes sum to exactly 255.
-    const south=Math.round(255*rim*(1-north));
-    data[k]=Math.round(south*east);
-    data[k+1]=south-data[k];
-    data[k+2]=Math.round(255*rim*(1-north+east*north))-south;
-    data[k+3]=255-south-data[k+2];
+  // The central bank curls round the entrance cedars, then follows the
+  // east shore of the ice. Further west the pine grove wraps the gravel
+  // and turns south between the den maple and the pair of wall pines.
+  const shore=(spring[0]+winter[0])/2+4;
+  const banks=Array.from({length:height},(_,j)=>{
+    const z=near+j*step;
+    return T.MathUtils.lerp(16,shore,smooth(z,839,855))+5.5*(1-smooth(z,near,839))+Math.sin((z-855)*.15);
+  });
+  for(let i=0;i<width;i++) {
+    const x=left+i*step;
+    const ice=(autumn[1]+winter[1])/2+1+Math.cos((x+23)*.19)-2.5*(1-smooth(x,-38,-23));
+    const orchard=(summer[1]+spring[1])/2+1.5+.45*Math.sin((x-90)*.14);
+    const pines=1-smooth(x,-39-half,-39+half);
+    for(let j=0;j<height;j++) {
+      const z=near+j*step,rim=smooth(wallDistance(x,z),0,1.25);
+      const east=smooth(x,banks[j]-half,banks[j]+half);
+      const walk=T.MathUtils.lerp(ice,orchard,east);
+      const north=T.MathUtils.lerp(smooth(z,walk-half,walk+half),1,pines);
+      const k=4*(i+j*width);
+      // Quantize cumulative weights so that the four bytes sum to exactly 255.
+      const south=Math.round(255*rim*(1-north));
+      data[k]=Math.round(south*east);
+      data[k+1]=south-data[k];
+      data[k+2]=Math.round(255*rim*(1-north+east*north))-south;
+      data[k+3]=255-south-data[k+2];
+    }
   }
   const texture=new T.DataTexture(data,width,height,T.RGBAFormat);
   texture.name='Temple garden seasons';
@@ -54,7 +68,7 @@ export function gardenSeasons(level:Level):GardenSeasons|undefined {
 }
 
 export function insideGarden(x:number,z:number,pad=0) {
-  return x>left+pad && z>near+pad && x<right-pad && z<far-pad;
+  return wallDistance(x,z)>pad;
 }
 
 /** Match the GPU's bilinear filter at ground contacts, without allocations. */

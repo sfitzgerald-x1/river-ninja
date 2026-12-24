@@ -6,8 +6,9 @@ import { gardenGrass } from './gardenGrass';
 import { WalkingPaths } from './paths';
 import { box3 } from '../../core/math';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
+import { bigTrees, rakedGravel } from '../../world/journey/palace/gardenLayouts';
 import { gardenPaths } from '../../world/journey/palace/gardenParts';
-import { bindGarden, gardenSeasons, gardenWeight } from './gardenSeasons';
+import { bindGarden, gardenSeasons, gardenWeight, insideGarden } from './gardenSeasons';
 import { SnowTracks } from './snowTracks';
 import { mapleLeaves } from './leaves';
 
@@ -16,7 +17,7 @@ function court() {
   const level=makeTestLevel();
   level.solids=[{id:1,tag:'temple-gatehouse',box:box3(-2,83,895,2,87,897),material:'stone'}];
   level.decor=[];level.paths=[];level.rivers=[];level.drawn=[];
-  level.terrain=terrainFromFn(-40,820,1,120,100,()=>80);
+  level.terrain=terrainFromFn(-65,820,1,190,100,()=>80);
   level.backdrop.snow={line:48,full:62};
   return level;
 }
@@ -34,10 +35,16 @@ it('allocates nothing for the old court; both washes borrow one clamped field on
   for(let j=0;j<height;j++) for(let i=0;i<width;i++) {
     const k=4*(i+j*width);
     if(data[k]+data[k+1]+data[k+2]+data[k+3]!==255) errors++;
-    if((!j||!i||j===height-1||i===width-1) && data[k+3]!==255) errors++;
+    const x=plan.bounds.x0+i*.5,z=plan.bounds.z0+j*.5;
+    const hall=x<=plan.hallCorner.x && z<=plan.hallCorner.z;
+    if((hall||!j||!i||j===height-1||i===width-1) && data[k+3]!==255) errors++;
   }
   expect(errors).toBe(0);
-  for(const [x,z] of [[44,832],[-29,860],[62,843],[0,899]]) expect(gardenWeight(field,x,z,3)).toBe(1);
+  for(const [x,z] of [[44,832],[-58,860],[113,843],[0,899],[-29,852.99],[-35,849]]) {
+    expect(insideGarden(x,z)).toBe(false);
+    expect(gardenWeight(field,x,z,3)).toBe(1);
+  }
+  expect(insideGarden(-35,854,1.5)).toBe(false);
 });
 
 it('only stamps the garden terrain and keeps open moss between mip-filtered strokes',()=>{
@@ -60,15 +67,27 @@ it('only stamps the garden terrain and keeps open moss between mip-filtered stro
   map.dispose();field.texture.dispose();soil.dispose();roof.dispose();
 });
 
-it('keeps every planted tree in its season, including the eastmost winter pine',()=>{
-  const field=gardenSeasons(court())!;
+it('keeps all four groves on their side of the blend, including the den and the wall pines',()=>{
+  const field=gardenSeasons(court())!,trees=bigTrees();
+  const misplaced:string[]=[];
   for(const c of [0,1,2,3] as const) {
     const s=order[c];
     expect(gardenWeight(field,...plan.seasons[s],c)).toBe(1);
-    for(const [x,z] of plan.trees[s]) expect(gardenWeight(field,x,z,c),`${s} at ${x},${z}`).toBeGreaterThan(.5);
+    const grove=trees.filter(t=>t.season===s);
+    expect(grove.length).toBeGreaterThan(0);
+    for(const {x,z} of grove) {
+      const w=gardenWeight(field,x,z,c);
+      if(w<=.5) misplaced.push(`${s} at ${x},${z}: ${w}`);
+    }
   }
-  expect(gardenWeight(field,plan.shallow.x,plan.shallow.z,3)).toBe(0);
+  expect(misplaced).toEqual([]);
+  expect(gardenWeight(field,plan.shallow.x,plan.shallow.z,2)).toBe(1);
   expect(gardenWeight(field,plan.lake.x,plan.lake.z,3)).toBe(1);
+  for(const [x,z] of plan.stream.line) if(insideGarden(x,z,1.5)) expect(gardenWeight(field,x,z,3)).toBe(0);
+  const {outline,rocks}=rakedGravel();
+  const samples=[...outline];
+  for(const {x0,x1,z0,z1} of rocks) samples.push([x0,z0],[x0,z1],[x1,z0],[x1,z1]);
+  expect(Math.min(...samples.map(([x,z])=>gardenWeight(field,x,z,3)))).toBeGreaterThan(.65);
 });
 
 it('gives ground contacts the same half-texel filtered winter threshold, leaving the snow outside intact',()=>{
@@ -87,24 +106,32 @@ it('gives ground contacts the same half-texel filtered winter threshold, leaving
     const row=(k:number)=>T.MathUtils.lerp(data[k],data[k+4],u-i);
     const alpha=T.MathUtils.lerp(row(k),row(k+width*4),v-j)/255;
     expect(gardenWeight(field,x,z,3)).toBeCloseTo(alpha,6);
-    expect(tracks.snowOnSurface(x,80,z)).toBe(alpha>=.45);
+    // At (-9.875, 862.375) the exact sample is .45, but undoing the
+    // normalized UV scale in double precision gives .4499999999999999.
+    expect(tracks.snowOnSurface(x,80,z)).toBe(Math.fround(alpha)>=Math.fround(.45));
     if(alpha>0 && alpha<1) slope+=.25;
   }
   expect(slope).toBeGreaterThan(8);expect(slope).toBeLessThan(12);
 });
 
-it('keeps every grass blade inside the walls, clear of the paving, ice and shallows',()=>{
+it('keeps grass inside the walls and off the paving, ice, shallows, stream and gatehouse',()=>{
   const level=court(),field=gardenSeasons(level)!;
   const grass=gardenGrass(field,new Heightfield(level.terrain),new WalkingPaths([]));
-  const p=grass.getAttribute('position'),b=plan.bounds;
-  const paths=gardenPaths();
+  const p=grass.getAttribute('position');
+  const paths=gardenPaths(),gate=plan.berserkerGate;
+  const points=plan.stream.line.map(([x,z])=>new T.Vector3(x,0,z));
+  const stream=points.slice(1).map((p,i)=>new T.Line3(points[i],p));
+  const tip=new T.Vector3(),near=new T.Vector3();
   let outside=0;
   for(let i=0;i<p.count;i++) {
     const x=p.getX(i),z=p.getZ(i);
-    if(x<=b.x0 || x>=b.x1 || z<=b.z0 || z>=b.z1) outside++;
+    if(!insideGarden(x,z)) outside++;
+    if(x>=gate.x && x<=gate.back && z>=gate.front.z0 && z<=gate.front.z1) outside++;
+    tip.set(x,0,z);
+    for(const segment of stream) if(segment.closestPointToPoint(tip,true,near).distanceTo(tip)<plan.stream.wide/2) outside++;
     for(const path of paths) for(const q of path.points)
       if((q[0]-x)**2+(q[1]-z)**2<path.width**2/4) outside++;
-    for(const lake of [plan.lake,plan.shallow]) if(Math.hypot((x-lake.x)/lake.rx,(z-lake.z)/lake.rz)<1) outside++;
+    for(const lake of [plan.lake,plan.shallow,plan.stream.basin]) if(Math.hypot((x-lake.x)/lake.rx,(z-lake.z)/lake.rz)<1) outside++;
   }
   expect(p.count).toBeGreaterThan(0);
   expect(outside).toBe(0);
