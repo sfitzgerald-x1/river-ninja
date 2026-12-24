@@ -317,7 +317,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
   it('7. cast-only watchdog proof: a sorcerer drifting continuously (>1 m every 2 s) with no cast is freed at 8 s and counted in safetyCastWarps', () => {
     const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
     const sim = new Sim(level);
-    const player = createPlayer({ spawn: { x: 114, y: GALLERY_Y, z: 514 }, yaw: 0, maxHp: 5000 });
+    const player = createPlayer({ spawn: { x: 112, y: GALLERY_Y, z: 523 }, yaw: 0, maxHp: 5000 });
     sim.add(player);
     const sorc = new SorcererActor(sp2157, DEPS);
     sim.add(sorc);
