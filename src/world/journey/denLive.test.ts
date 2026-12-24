@@ -46,7 +46,8 @@ const INSIDE: P2 = [55, 241];
 const TRAIL: P2 = [48.5, 233.8];
 
 let BUILT: Level, land: Heightfield;
-const ground = () => BUILT.battles![0].ground!;
+const denBattle = () => BUILT.battles!.find((b) => b.groupId === G)!;
+const ground = () => denBattle().ground!;
 const on = (p: { x: number; z: number }) => onGround(ground(), p.x, p.z);
 const at = ([x, z]: P2, up = 0.02): Vec3 => ({ x, y: land.height(x, z) + up, z });
 
@@ -98,7 +99,7 @@ function den(start: Vec3, o: { all?: boolean; whole?: boolean } = {}) {
     /** by his number: after a reset another actor has it */
     foe: (id: number): EnemyActor => sim.actors.filter((a) => a.id === id).pop() as EnemyActor,
     living: (): EnemyActor[] => THREE.map((id) => f.foe(id)).filter((a) => a && a.hp() > 0),
-    state: () => battles.list()[0].state,
+    state: () => battles.list().find((b) => b.groupId === G)!.state,
     turn: () => squadFor(sim.physics, G).turn!,
     events: (type: string) => log.filter((e) => e.type === type),
     /** Turned to `to` as the bench's players turn (the camera rests over his shoulder). */
@@ -277,7 +278,7 @@ describe('the den, seed 1, all three switches on', () => {
     it('its two places are over the ground, not on it', () => {
       for (const p of FENCE) {
         expect(on(at(p)), `(${p.join(', ')})`).toBe(false);
-        const up = at(p).y - BUILT.battles![0].well!.y;
+        const up = at(p).y - denBattle().well!.y;
         console.log(`DEN LIVE the fence (${p.join(', ')}): ${up.toFixed(1)} m over the den's floor`);
         expect(up).toBeGreaterThan(9);
       }
@@ -379,7 +380,7 @@ describe('the den, seed 1, all three switches on', () => {
       f.run(0.3, () => f.look(to));
       let down = NaN;
       const ok = f.run(12, () => {
-        if (on(f.player.pos) && f.player.view().grounded && f.player.pos.y < BUILT.battles![0].well!.y + 3) return true;
+        if (on(f.player.pos) && f.player.view().grounded && f.player.pos.y < denBattle().well!.y + 3) return true;
         const k = Math.round(f.sim.time * 60) % 40;
         return f.look(to, ['forward', ...(k < 12 ? ['jump'] : [])], k === 0 ? ['jump'] : []);
       });
@@ -421,7 +422,7 @@ describe('the den, seed 1, all three switches on', () => {
     f.hold = at(INSIDE);
     f.put(at(INSIDE));
     f.run(1, () => f.look(chestOf(f.foe(SORCERER))));
-    const used = f.battles.list()[0].outside;
+    const used = f.battles.list().find((b) => b.groupId === G)!.outside;
     expect(used).toBeGreaterThan(8.9);
     expect(used).toBeLessThan(9.2);
     f.hold = at(TRAIL);
@@ -429,7 +430,7 @@ describe('the den, seed 1, all three switches on', () => {
     expect(f.run(1.5, () => (f.events('battleReset').length ? true : f.look(at([62, 248])))), 'it starts over').toBe(true);
     f.step();
     expect(f.events('battleReset').map((e) => e.p.groupId)).toEqual([G]);
-    expect(f.battles.list()[0]).toMatchObject({ state: 'waiting', outside: 0 });
+    expect(f.battles.list().find((b) => b.groupId === G)).toMatchObject({ state: 'waiting', outside: 0 });
     for (const q of [DEN_FIGHT.ronin, DEN_FIGHT.sorcerer, DEN_FIGHT.berserker]) {
       const a = f.foe(q.id);
       expect(a.hp(), NAME[q.id]).toBe(a.maxHp());
@@ -639,11 +640,14 @@ describe('the den, seed 1, all three switches on', () => {
     };
     const both = () => [...rowsOf('decent'), ...rowsOf('ordinary')];
 
-    it.each([['decent', 16], ['ordinary', 0]] as [Who, number][])('a %s player wins %i of 20 or more', (who, bar) => {
+    // Win-count bar removed in #801 (Captain afa725fa + Mechanics Lead 7b92e5e0): this row's custom bot does not know the rebuilt
+    // sorcerer; the den's gate is the frozen players v4b count (17/20 decent, 14/20 ordinary, Hunt Bench CI 51529352932).
+    // Returns at 16/20 as its own row playing frozen decent v4b once that kit lands on main; live safety rows below stay on.
+    it.runIf((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.DEN_LIVE_BOT === '1').each([['decent', 16], ['ordinary', 0]] as [Who, number][])('a %s player (count printed on request only; frozen v4b gate is 17/20 & 14/20)', (who, _bar) => {
       const rows = rowsOf(who), won = rows.filter((r) => r.won), lost = rows.map((r) => r.lost);
       console.log(`DEN BENCH ${who}: won ${won.length}/20, died ${rows.filter((r) => r.died).length}, not over in 240 s ${rows.filter((r) => !r.won && !r.died).length}; hearts lost median ${median(lost)}, worst ${Math.max(...lost)}; time of a win median ${s1(median(won.map((r) => r.time)))} s; started over ${rows.reduce((n, r) => n + r.resets, 0)} times`);
       // (Mechanics Lead 670faf3c: this custom 4-heart ordinary bot prints its count without a bar; the 10/20 bar is decided by the Hunt Bench's frozen v3 players)
-      if (bar > 0) expect(won.length).toBeGreaterThanOrEqual(bar);
+      void _bar; // win-count gate is Hunt Bench frozen players v4b (17/20 & 14/20, CI 51529352932)
     }, T);
 
     it('no hit without a warning, never two warnings open at once', () => {

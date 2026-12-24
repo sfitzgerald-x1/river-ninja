@@ -4,6 +4,7 @@ import { clamp, forwardFromYaw, lerp, Rng, smoothstep } from '../../core/math';
 type Point = { x: number; y: number; z: number };
 export interface SakuraFrame {
   age: number;
+  autumn?: boolean;
   distance?: number;
   yaw: number;
   width: number;
@@ -18,6 +19,35 @@ const colors = [
   '#460a20', '#710b28', '#ac0927', '#d70632', '#f22742', '#ffa7b5',
   '#c4cfde', '#fff1f1', '#ffe0ea', '#80505a', '#9e7476', '#ba9391',
 ].map(hex => new T.Color(hex));
+
+const leaves = [
+  '#792b19', '#a3230e', '#dc3210', '#e7500d', '#ff7810', '#ffad1a',
+  '#f4b442', '#ffe4a0', '#ff9618', '#9c3011', '#db591d', '#eaae42',
+].map(hex => new T.Color(hex));
+
+// Fold five pointed lobes about a raised spine. A narrow stalk joins the
+// heel, so the silhouette stays legible edge-on and in the fallen leaves.
+function mapleLeaf() {
+  const half = [[0,1],[.08,.72],[.13,.75],[.105,.52],[.21,.64],[.21,.58],[.46,.78],
+    [.34,.54],[.39,.55],[.2,.36],[.35,.4],[.33,.35],[.54,.36],[.33,.22],[.36,.18],[.12,.19],[0,.23]];
+  const rim = [...half, ...half.slice(1,-1).reverse().map(([x,y]) => [-x,y])];
+  const pos = [0,.34,.09], rgb = [1.22,1.05,.82], indices = [];
+  for (let i=0; i<rim.length; i++) {
+    const [x,y] = rim[i], tone = .42 + .6*y + .13*Math.sin(8*i);
+    pos.push(x,y,.13*x*x + .18*y*y);
+    rgb.push(tone,tone,tone);
+    indices.push(0, i+1, (i+1)%rim.length+1);
+  }
+  const j = rim.length+1;
+  pos.push(-.022,0,0, .012,0,0, .014,.31,.075, -.014,.31,.075);
+  for (let i=0;i<4;i++) rgb.push(.47,.29,.13);
+  indices.push(j,j+1,j+2, j,j+2,j+3);
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(pos,3));
+  g.setAttribute('color', new T.Float32BufferAttribute(rgb,3));
+  g.setIndex(indices); g.computeBoundingBox();
+  return g;
+}
 
 // Curl the margins and pinch the tip down between two rounded lobes.
 function blade() {
@@ -60,6 +90,7 @@ export class SakuraCrest {
   private readonly mesh = new T.InstancedMesh(blade(), new T.MeshBasicMaterial({
     side: T.DoubleSide, vertexColors: true,
   }), capacity);
+  private autumn = false;
   private readonly pose = new T.Object3D();
   private readonly eye = new T.Vector3();
 
@@ -78,6 +109,12 @@ export class SakuraCrest {
     m.visible = false;
     m.count = 0;
     if (!wave?.strips.length || wave.width <= 0) return;
+    if (this.autumn !== !!wave.autumn) {
+      this.autumn = !!wave.autumn;
+      m.geometry.dispose();
+      m.geometry = this.autumn ? mapleLeaf() : blade();
+    }
+    const palette = this.autumn ? leaves : colors;
     const { strips, width, height: h, depth, age, yaw } = wave;
     const forward = forwardFromYaw(yaw);
     const eye = camera.getWorldPosition(this.eye);
@@ -184,7 +221,7 @@ export class SakuraCrest {
         && Math.abs((wx - eye.x) * dz - (wz - eye.z) * dx) < (.45 + .45 * s) * distance) continue;
       p.matrix.setPosition(wx, wy, wz);
       m.setMatrixAt(m.count, p.matrix);
-      m.setColorAt(m.count++, colors[color]);
+      m.setColorAt(m.count++, palette[color]);
     }
     m.visible = m.count > 0;
     m.instanceMatrix.needsUpdate = true;

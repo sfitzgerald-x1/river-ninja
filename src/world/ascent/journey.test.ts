@@ -82,13 +82,13 @@ describe('the thin journey (preview)', () => {
       const old = walked.filter((c) => !fresh.has(c.name ?? ''));
       // (the Fort shrine behind the sakura maze's gate has a number of its own; its old one leads back before the maze)
       const { was: gone, fort, to: back } = SAKURA_MAZE.shrineIds;
-      expect(old.map((c) => c.id)).toEqual(old.map((_, i) => (i + 1 === gone ? fort : i + 1 < 13 ? i + 1 : i + 2)));
-      expect([...(l.retiredShrines ?? [])].sort((a, b) => a.id - b.id)).toEqual([{ id: gone, to: back }, { id: 13, to: 92 }]);
+      expect(old.map((c) => c.id)).toEqual(old.map((_, i) => (i + 1 === gone ? fort : i + 1 === 8 ? 94 : i + 1 < 13 ? i + 1 : i + 2)));
+      expect([...(l.retiredShrines ?? [])].sort((a, b) => a.id - b.id)).toEqual([{ id: gone, to: back }, { id: 8, to: 91 }, { id: 13, to: 92 }]);
       expect(walked.filter((c) => fresh.has(c.name ?? '')).map((c) => c.id)).toEqual(PALACE_SHRINES.map((_, i) => old.length + 2 + i));
       expect(l.checkpoints.filter((c) => c.bossExit !== undefined).map((c) => [c.id, c.bossExit])).toEqual([[91, 1], [92, 2], [93, 3]]);
       const k = l.checkpoints.findIndex((c) => c.pos.z >= JOURNEY_CUT);
       expect(l.checkpoints.slice(0, k).every((c) => c.pos.z < JOURNEY_CUT)).toBe(true);
-      expect(l.checkpoints.filter((c) => c.shrine).map((c) => c.name)).toEqual(['Sakura shrine', 'Fort shrine', 'Hamlet shrine', 'Spur shrine', 'Gorge shrine', STABLES_ON.on ? 'Stables shrine' : 'Village shrine', ...PALACE_SHRINES.map((s) => s.name), 'Temple walk shrine']);
+      expect(l.checkpoints.filter((c) => c.shrine).map((c) => c.name)).toEqual(['Sakura shrine', 'Fort shrine', 'Village gate shrine', 'Spur shrine', 'Gorge shrine', STABLES_ON.on ? 'Stables shrine' : 'Village shrine', ...PALACE_SHRINES.map((s) => s.name), 'Temple walk shrine']);
       console.log(`journey seed ${seed}: ${l.solids.length} solids, ${l.decor.length} decor, ${l.spawns.enemies.length} enemies; checkpoints ${l.checkpoints.map((c) => `${c.id}${c.shrine ? `:${c.name}` : ''}`).join(' ')}`);
     });
 

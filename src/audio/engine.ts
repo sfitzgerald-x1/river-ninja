@@ -1,0 +1,561 @@
+// The Web Audio side: the context, the files, the voices, the volume.
+import type { FireZoneView } from '../core/contract';
+import { Rng } from '../core/math';
+import { GLIDE, LASTING, type Heard, type Places } from './lasting';
+import type { Cue } from './listen';
+import type { SoundSettings } from './settings';
+import { SOUNDS, SOUND_NAMES, VERSIONS, dB, type LastingName, type SoundName, type Version } from './sounds';
+
+const VOICES = 24;
+const SAME = 4; // of one sound
+const SPARE = 8; // more nodes, so that a replaced voice can fade while its successor already sounds
+const AGAIN = 0.035; // s: the same sound of the same owner plays once
+const CUT = 0.005; // s: fade of a replaced voice
+const PAUSE = 0.06; // s: master ramp
+const NEAR = 5; // m: full loudness up to here
+const FAR = 0.35; // a warning loses no more than this by its distance
+const PAN = 0.7;
+const PAN_FIRST = 1;
+const PAN_OWN = 0.15;
+const ONSET = dB(-50); // MP3 decoders may put silence first: the sound starts where this is passed …
+const ONSET_SOFT = dB(-36); // … or this much of its own peak, if that is less: a step is so soft that the first one would cut into it …
+const LEAD = 0.002; // … less this much (s)
+const KEPT = 16;
+const EVERY = 0.1; // s: how often the lasting sounds are worked out
+const STEP = 0.01; // a smaller change is not sent
+const REST = 2; // s of silence, then a lasting voice is stopped
+const GONE = 0.001; // so near to its aim, a glide is over
+/** The gestures that may start sound; iOS can interrupt a running context, so they stay subscribed. */
+const GESTURES = ['pointerup', 'touchend', 'click', 'keydown'] as const;
+
+interface Take {
+  buffer: AudioBuffer;
+  from: number;
+}
+interface Bank extends Record<Version, Take[]> {
+  last: number;
+}
+interface Voice {
+  gain: GainNode;
+  pan: StereoPannerNode | null;
+  src: AudioBufferSourceNode | null;
+  name: SoundName | null;
+  owner: number;
+  start: number;
+  /** Which start of all it was: many may share one tick of the audio clock. */
+  nth: number;
+  end: number;
+  /** Gain as set on the node. */
+  level: number;
+  /** Gain times how loud the file is made: what voices are compared by. */
+  loud: number;
+  /** Already replaced, fading out. */
+  leaving: boolean;
+}
+export interface HeardSound {
+  name: SoundName;
+  version: Version;
+  /** performance.now() at its start, ms. */
+  at: number;
+  /** Without files: nothing was played. */
+  silent: boolean;
+}
+/** A lasting sound: its own nodes, outside the voices. */
+interface Long {
+  name: LastingName;
+  /** null: no files, so no nodes. */
+  gain: GainNode | null;
+  pan: StereoPannerNode | null;
+  src: AudioBufferSourceNode | null;
+  version: Version;
+  /** Heard, or silent for less than REST. */
+  on: boolean;
+  /** Where loudness and side glide to, as last sent. */
+  to: number;
+  side: number;
+  /** Time constant of the glide (s). */
+  glide: number;
+  /** The last time it was not silent. */
+  soundedAt: number;
+}
+
+export class Engine {
+  /** Newest last. The entries are reused once there are 16. */
+  readonly heard: HeardSound[] = [];
+  private readonly blank: HeardSound[] = Array.from({ length: KEPT }, () => ({ name: 'jump', version: 'a', at: 0, silent: false }));
+  /** How loud each lasting sound is now: the same curve as its node's. */
+  readonly lasting = Object.fromEntries(LASTING.map((n) => [n, 0])) as Record<LastingName, number>;
+  private readonly longs: Long[] = LASTING.map((name) => ({ name, gain: null, pan: null, src: null, version: 'a', on: false, to: 0, side: 0, glide: 1, soundedAt: 0 }));
+  private starts = 0;
+  private askAt = 0;
+  private glidedAt = 0;
+  private lost = false; // the level could not be read: not tried again
+  private readonly rng = new Rng(0x50f7);
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private readonly voices: Voice[] = [];
+  private readonly banks = new Map<SoundName, Bank>();
+  private files: { index: Record<string, unknown>; bin: ArrayBuffer } | null = null;
+  private asked = false; // load() was called
+  private decoded = false;
+  private hidden = false;
+  private paused = false;
+  private failed = false; // no Web Audio here: not tried again
+  private gone = false;
+  private told = false;
+  private unhear: (() => void) | null = null; // from the settings
+  // the master's last ramp, to continue from where it is (a node's own `value` is not reliable during a ramp in every browser)
+  private ramp = { from: 0, to: 0, at: 0, time: 0 };
+  // the camera
+  private rx = 1;
+  private ry = 0;
+  private rz = 0;
+  private px = 0;
+  private py = 0;
+  private pz = 0;
+
+  constructor(
+    private readonly settings: SoundSettings,
+    private readonly places: Places | null = null,
+  ) {}
+
+  /** Wait for a gesture. Starts nothing. */
+  arm(): void {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    this.hidden = document.hidden;
+    for (const g of GESTURES) window.addEventListener(g, this.gesture, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', this.shown);
+    this.unhear = this.settings.onChange(this.volume);
+  }
+
+  get ready(): boolean {
+    return this.decoded && !this.hidden && this.ctx?.state === 'running';
+  }
+
+  /** One console line in all: sound that is missing must not fill the log. */
+  complain(e: unknown): void {
+    if (this.told || this.gone) return;
+    this.told = true;
+    console.warn('[sound] off, or partly off:', e);
+  }
+
+  load(): void {
+    if (this.asked || this.gone) return;
+    this.asked = true;
+    this.fetchFiles().catch((e) => this.complain(e));
+  }
+
+  frame(m: ArrayLike<number>, paused: boolean, me?: Heard, fires?: readonly FireZoneView[]): void {
+    this.rx = m[0];
+    this.ry = m[1];
+    this.rz = m[2];
+    this.px = m[12];
+    this.py = m[13];
+    this.pz = m[14];
+    if (paused !== this.paused) {
+      this.paused = paused;
+      this.fadeMaster();
+    }
+    if (!paused && this.places && !this.lost && this.ready) this.surround(this.places, m, me, fires);
+  }
+
+  play(cue: Cue): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.ready) return;
+    const now = ctx.currentTime;
+    const sound = SOUNDS[cue.name];
+    const bank = this.banks.get(cue.name);
+    if (sound.made && !bank) return;
+    const first = sound.first === true;
+
+    const dx = cue.x - this.px;
+    const dy = cue.y - this.py;
+    const dz = cue.z - this.pz;
+    const d = Math.hypot(dx, dy, dz);
+    if (!bank) {
+      if (cue.own || d <= sound.reach) this.note(cue.name, 'a', true);
+      return;
+    }
+    let level = cue.gain * dB(-2 * this.rng.next());
+    if (!cue.own) {
+      if (!(d <= sound.reach)) return;
+      if (d > NEAR) level *= first ? Math.max(FAR, NEAR / d) : NEAR / d;
+    }
+    const loud = level * dB(sound.level);
+
+    let free: Voice | null = null;
+    let quietest: Voice | null = null;
+    let quietestSame: Voice | null = null;
+    let leaving: Voice | null = null;
+    let oldest: Voice | null = null;
+    let running = 0;
+    let same = 0;
+    for (let i = 0; i < this.voices.length; i++) {
+      const v = this.voices[i];
+      if (v.name === cue.name && v.owner === cue.owner && now - v.start < AGAIN) return;
+      if (now >= v.end) {
+        free = v;
+        continue;
+      }
+      if (v.leaving) {
+        leaving = v;
+        continue;
+      }
+      running++;
+      if (!oldest || v.nth < oldest.nth) oldest = v;
+      // (a warning that sounds gives its place to nothing)
+      if (!(v.name && SOUNDS[v.name].first) && (!quietest || v.loud < quietest.loud)) quietest = v;
+      if (v.name !== cue.name) continue;
+      same++;
+      if (!quietestSame || v.loud < quietestSame.loud) quietestSame = v;
+    }
+    const full = running >= VOICES;
+    let out = same >= SAME && !first ? quietestSame : full ? quietest : null;
+    if (first) {
+      free ??= leaving ?? quietest ?? oldest; // (no node to spare: one that fades already, else any but a warning, else the oldest warning)
+      if (out === free) out = null;
+    } else if ((full && !out) || (out && out.loud >= loud)) return;
+    if (!free) return;
+
+    const wanted = this.settings.pick(cue.name);
+    const version = bank[wanted].length ? wanted : 'a';
+    const takes = bank[version];
+    if (!takes.length) return;
+    let n = 0;
+    if (takes.length > 1) {
+      // any but the last one
+      const last = bank.last < takes.length ? bank.last : 0;
+      n = Math.floor(this.rng.next() * (takes.length - 1));
+      if (n >= last) n++;
+    }
+    bank.last = n;
+    const take = takes[n];
+
+    const speed = cue.speed * (1 + sound.vary * (2 * this.rng.next() - 1));
+    const src = ctx.createBufferSource();
+    src.buffer = take.buffer;
+    src.playbackRate.value = speed;
+    if (out) this.cut(out, now);
+    free.src?.disconnect();
+    src.connect(free.gain);
+    const g = free.pan ? level : level * Math.SQRT1_2; // a centred panner takes 3 dB off: the same without one
+    free.gain.gain.cancelScheduledValues(0);
+    free.gain.gain.setValueAtTime(g, now);
+    if (free.pan) {
+      const side = d > 1e-6 ? (dx * this.rx + dy * this.ry + dz * this.rz) / d : 0;
+      free.pan.pan.value = Math.min(1, Math.max(-1, side)) * (cue.own ? PAN_OWN : first ? PAN_FIRST : PAN);
+    }
+    src.start(cue.after > 0 ? now + cue.after : 0, take.from);
+    free.src = src;
+    free.name = cue.name;
+    free.owner = cue.owner;
+    free.start = now;
+    free.nth = ++this.starts;
+    free.end = now + cue.after + (take.buffer.duration - take.from) / speed;
+    free.level = g;
+    free.loud = loud;
+    free.leaving = false;
+
+    this.note(cue.name, version, false);
+  }
+
+  private note(name: SoundName, version: Version, silent: boolean): void {
+    const h = this.blank.pop() ?? this.heard.shift()!;
+    h.name = name;
+    h.version = version;
+    h.at = performance.now();
+    h.silent = silent;
+    this.heard.push(h);
+  }
+
+  dispose(): void {
+    if (this.gone) return;
+    this.gone = true;
+    this.decoded = false;
+    if (typeof window !== 'undefined') for (const g of GESTURES) window.removeEventListener(g, this.gesture, { capture: true });
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.shown);
+    this.unhear?.();
+    this.unhear = null;
+    const ctx = this.ctx;
+    this.ctx = null;
+    this.master = null;
+    this.voices.length = 0;
+    this.banks.clear();
+    this.files = null;
+    if (ctx) ctx.close().catch(() => undefined);
+  }
+
+  private cut(v: Voice, now: number): void {
+    v.leaving = true;
+    v.end = now + CUT * 2;
+    const g = v.gain.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(v.level, now);
+    g.linearRampToValueAtTime(0, now + CUT);
+    v.src?.stop(now + CUT * 2);
+  }
+
+  // ---------------------------------------------------------------- what lasts
+
+  private surround(places: Places, m: ArrayLike<number>, me: Heard | undefined, fires: readonly FireZoneView[] | undefined): void {
+    const now = this.ctx!.currentTime;
+    const dt = now - this.glidedAt;
+    this.glidedAt = now;
+    for (let i = 0; i < this.longs.length; i++) {
+      const l = this.longs[i];
+      const at = this.lasting[l.name];
+      if (at === l.to) continue;
+      const v = l.to + (at - l.to) * Math.exp(-dt / l.glide);
+      this.lasting[l.name] = Math.abs(v - l.to) < GONE ? l.to : v;
+    }
+    if (now < this.askAt) return;
+    this.askAt = now + EVERY;
+    try {
+      places.ask(m, now, me, fires);
+    } catch (e) {
+      this.lost = true;
+      for (const l of this.longs) {
+        this.aim(l, 0, 0, now);
+        this.lasting[l.name] = 0;
+        l.src?.stop(now + REST);
+      }
+      throw e;
+    }
+    for (let i = 0; i < this.longs.length; i++) {
+      const l = this.longs[i];
+      this.aim(l, places.loud[l.name], places.side[l.name], now);
+    }
+  }
+
+  private aim(l: Long, want: number, side: number, now: number): void {
+    const to = want > 0 ? Math.min(1, want) : 0; // (also of NaN)
+    const moved = Math.abs(to - l.to) >= STEP || (to === 0 && l.to !== 0);
+    if (moved && !l.on) {
+      l.on = true;
+      l.side = side;
+      l.pan?.pan.setValueAtTime(side * PAN, now);
+      if (!SOUNDS[l.name].made) this.note(l.name, 'a', true);
+      else if (this.loop(l)) this.note(l.name, l.version, false);
+    }
+    if (!l.on) return;
+    if (l.src && l.version !== this.settings.pick(l.name)) this.loop(l);
+    if (moved) {
+      l.glide = GLIDE[l.name][to > l.to ? 0 : 1];
+      l.to = to;
+      l.gain?.gain.setTargetAtTime(l.pan ? to : to * Math.SQRT1_2, now, l.glide);
+    }
+    if (l.to > 0 && Math.abs(side - l.side) >= STEP) {
+      l.side = side;
+      l.pan?.pan.setTargetAtTime(side * PAN, now, l.glide);
+    }
+    if (l.to > 0 || this.lasting[l.name] > 0) l.soundedAt = now;
+    else if (now - l.soundedAt >= REST) {
+      l.on = false;
+      l.src?.stop();
+      l.src?.disconnect();
+      l.src = null;
+    }
+  }
+
+  /** Starts its loop in the chosen version, also in place of the other one. The loudness is the node's and goes on. */
+  private loop(l: Long): boolean {
+    const bank = this.banks.get(l.name);
+    l.version = this.settings.pick(l.name);
+    const take = bank && (bank[l.version][0] ?? bank.a[0]);
+    if (!take || !l.gain) return false;
+    l.src?.stop();
+    l.src?.disconnect();
+    const src = this.ctx!.createBufferSource();
+    src.buffer = take.buffer;
+    src.loop = true;
+    src.loopStart = take.from;
+    src.loopEnd = take.buffer.duration;
+    src.connect(l.gain);
+    src.start(0, take.from);
+    l.src = src;
+    return true;
+  }
+
+  // ---------------------------------------------------------------- context
+
+  private readonly gesture = (): void => {
+    try {
+      if (this.gone || this.failed) return;
+      if (!this.ctx) this.open();
+      this.wake();
+    } catch (e) {
+      this.failed = !this.ctx;
+      this.complain(e);
+    }
+  };
+
+  private readonly shown = (): void => {
+    try {
+      this.hidden = document.hidden;
+      if (!this.ctx) return;
+      if (this.hidden) this.ctx.suspend().catch((e) => this.complain(e));
+      else this.wake();
+    } catch (e) {
+      this.complain(e);
+    }
+  };
+
+  /** Also out of iOS's 'interrupted'. A refusal is no fault: the next gesture asks again. */
+  private wake(): void {
+    if (this.ctx && !this.hidden && this.ctx.state !== 'running') this.ctx.resume().catch(() => undefined);
+  }
+
+  private open(): void {
+    const g = globalThis as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext };
+    const Context = g.AudioContext ?? g.webkitAudioContext;
+    if (!Context) throw new Error('no Web Audio in this browser');
+    const ctx = new Context();
+    let master: GainNode;
+    try {
+      master = this.wire(ctx);
+    } catch (e) {
+      // half built, it would stay open for good: nobody else knows it
+      this.voices.length = 0;
+      ctx.close().catch(() => undefined);
+      throw e;
+    }
+    this.ctx = ctx;
+    this.master = master;
+    const to = this.wanted();
+    master.gain.value = to;
+    this.ramp = { from: to, to, at: ctx.currentTime, time: PAUSE };
+    this.decode();
+  }
+
+  /** Voices, their mix and the limiter. */
+  private wire(ctx: AudioContext): GainNode {
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -8;
+    limiter.ratio.value = 8;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.12;
+    limiter.connect(ctx.destination);
+    const master = ctx.createGain();
+    master.connect(limiter);
+    const pans = typeof ctx.createStereoPanner === 'function'; // (not in old Safari)
+    for (let i = 0; i < VOICES + SPARE; i++) {
+      const gain = ctx.createGain();
+      const pan = pans ? ctx.createStereoPanner() : null;
+      if (pan) {
+        gain.connect(pan);
+        pan.connect(master);
+      } else gain.connect(master);
+      this.voices.push({ gain, pan, src: null, name: null, owner: 0, start: 0, nth: 0, end: 0, level: 0, loud: 0, leaving: false });
+    }
+    for (const l of this.longs) {
+      if (!SOUNDS[l.name].made) continue;
+      l.gain = ctx.createGain();
+      l.gain.gain.value = 0;
+      l.pan = pans ? ctx.createStereoPanner() : null;
+      if (l.pan) {
+        l.gain.connect(l.pan);
+        l.pan.connect(master);
+      } else l.gain.connect(master);
+    }
+    return master;
+  }
+
+  // ---------------------------------------------------------------- volume
+
+  private wanted(): number {
+    return this.paused || this.settings.muted ? 0 : this.settings.volume;
+  }
+
+  private readonly volume = (): void => {
+    try {
+      this.fadeMaster();
+    } catch (e) {
+      this.complain(e);
+    }
+  };
+
+  private fadeMaster(): void {
+    if (!this.ctx || !this.master) return;
+    const now = this.ctx.currentTime;
+    const r = this.ramp;
+    const at = r.from + (r.to - r.from) * Math.min(1, Math.max(0, (now - r.at) / r.time));
+    r.from = at;
+    r.to = this.wanted();
+    r.at = now;
+    const g = this.master.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(at, now);
+    g.linearRampToValueAtTime(r.to, now + r.time);
+  }
+
+  // ---------------------------------------------------------------- files
+
+  private async fetchFiles(): Promise<void> {
+    // a relative build shares one chunk between game.html and pages/*.html: from that chunk, not from the page
+    const base = import.meta.env.BASE_URL;
+    const dir = base === './' ? new URL(/* @vite-ignore */ '../sfx/', import.meta.url).href : `${base}sfx/`;
+    const [index, bin] = await Promise.all([
+      fetch(`${dir}first.json`).then((r) => (r.ok ? (r.json() as Promise<unknown>) : Promise.reject(new Error(`first.json: ${r.status}`)))),
+      fetch(`${dir}first.bin`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`first.bin: ${r.status}`)))),
+    ]);
+    if (this.gone) return;
+    if (!index || typeof index !== 'object') throw new Error('first.json: not a table');
+    this.files = { index: index as Record<string, unknown>, bin };
+    this.decode();
+  }
+
+  /** Runs once, when both the files and the context are there. */
+  private decode(): void {
+    const { files, ctx } = this;
+    if (!files || !ctx) return;
+    this.files = null;
+    this.decodeAll(ctx, files.index, files.bin).catch((e) => this.complain(e));
+  }
+
+  /** One after another, so that no frame has to take them all. */
+  private async decodeAll(ctx: AudioContext, index: Record<string, unknown>, bin: ArrayBuffer): Promise<void> {
+    let any = false;
+    for (const name of SOUND_NAMES) {
+      const bank: Bank = { a: [], b: [], c: [], d: [], last: 0 };
+      for (const version of VERSIONS.slice(0, SOUNDS[name].versions)) {
+        const rows = index[`${name}/${version}`];
+        if (!Array.isArray(rows)) {
+          this.complain(new Error(`first.json has no ${name}/${version}`));
+          continue;
+        }
+        for (const row of rows as unknown[]) {
+          try {
+            const [at, bytes] = row as [number, number];
+            if (!(at >= 0 && bytes > 0 && at + bytes <= bin.byteLength)) throw new Error(`${name}/${version}: outside first.bin`);
+            const buffer = await decodeOne(ctx, bin.slice(at, at + bytes));
+            if (this.gone) return;
+            bank[version].push({ buffer, from: onset(buffer) });
+            any = true;
+          } catch (e) {
+            this.complain(e);
+          }
+        }
+      }
+      this.banks.set(name, bank);
+    }
+    this.decoded = any && !this.gone;
+  }
+}
+
+/** Old Safari knows only the callbacks, newer browsers also return a promise: whichever comes first. */
+function decodeOne(ctx: AudioContext, bytes: ArrayBuffer): Promise<AudioBuffer> {
+  return new Promise((done, fail) => {
+    const p = ctx.decodeAudioData(bytes, done, fail) as Promise<AudioBuffer> | undefined;
+    p?.then(done, fail);
+  });
+}
+
+/** Where to start in a decoded file (s). tools/make.py measures the start in the same way. */
+function onset(b: AudioBuffer): number {
+  const x = b.getChannelData(0);
+  let peak = 0;
+  for (let i = 0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]));
+  const least = Math.min(ONSET, peak * ONSET_SOFT);
+  for (let i = 0; i < x.length; i++) if (Math.abs(x[i]) > least) return Math.max(0, i / b.sampleRate - LEAD);
+  return 0;
+}

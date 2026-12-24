@@ -106,7 +106,7 @@ export class SwingGate {
       panel.position.copy(hinge);
       panel.rotation.y=open;
       panel.castShadow=panel.receiveShadow=true;
-      sight?.staticBatch(panel,[new PanelSight(panel)]);
+      sight?.staticBatch(panel,[new PanelSight(panel)],'panel');
       this.leaves.push(panel);
       this.hinges.push({open,turn:angleDiff(open,shut)});
     }

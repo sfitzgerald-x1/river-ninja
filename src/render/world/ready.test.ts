@@ -27,6 +27,29 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('drops the previous shot on short Phase steps, rescues and level replacement, and retires its listeners',()=>{
+  const level=makeTestLevel(),scene=new T.Scene(),bus=new EventBus<GameEvents>();
+  const camera=new T.PerspectiveCamera(),renderer={shadowMap:{}} as T.WebGLRenderer;
+  level.zones=[];level.forts=[];level.rivers=[];level.decor=[];level.paths=[];level.solids=[];
+  const pos={x:0,y:0,z:0},to={x:1,y:0,z:0};
+  const player={id:1,kind:'player',pos,vel:pos,height:1.7,hp:5} as CharacterView;
+  const wisp:CharacterView={...player,kind:'ninja',id:2,ninjaClass:'wisp',pos:to,targetId:null,telegraph:'rush'};
+  camera.position.set(0,2,6);
+  world.init(level,scene,renderer,bus);
+  const cover=world['grove']!.bodyCover;
+  const warn=()=>{world.update(camera,1,1/60,[player,wisp]);expect(cover.strength.value).toBe(1);};
+  const phase=()=>bus.emit('abilityUsed',{ownerId:1,id:'phase',pos,dir:to,to});
+  warn();world.update(camera,1,0,[player]);expect(cover.strength.value).toBe(1);
+  phase();expect(cover.strength.value).toBe(0);
+  warn();bus.emit('playerReturned',{pos,reason:'water'});expect(cover.strength.value).toBe(0);
+  warn();bus.emit('playerDied',{pos});expect(cover.strength.value).toBe(0);
+  warn();world.init(level,scene,renderer);
+  expect(cover.strength.value).toBe(0);
+  const next=world['grove']!.bodyCover;
+  expect(next.strength.value).toBe(0);
+  world.update(camera,1,1/60,[player,wisp]);phase();expect(next.strength.value).toBe(1);
+});
+
 it('passes a hidden sorcerer landing from VFX to the intervening crate material',()=>{
   const level=makeTestLevel(),scene=new T.Scene(),camera=new T.PerspectiveCamera();
   level.terrain=terrainFromFn(-8,-8,1,17,17,()=>0);
@@ -217,7 +240,8 @@ it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passe
     openings.push(shader.uniforms.openCount);
     canes.push(shader.uniforms.openCane);
     expect(shader.uniforms.openCount.value).toBe(1);
-    expect(shader.uniforms.openCane.value[0].w).toBe(0);
+    // This isolated, off-centre stalk is a candidate, not whole-body cover.
+    expect(shader.uniforms.openCane.value[0].w).toBe(1);
     expect(shader.uniforms.openCane.value[0].y).toBeCloseTo(shaft?-.6:0);
     expect(shader.uniforms.groveChest.value).toEqual(new T.Vector4(0,1.08,.5,1));
     if(mesh.name.endsWith('-near')) {
@@ -250,6 +274,13 @@ it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passe
   }
   world.update(camera,1,1/60,[aside,bandit]);
   for(const uniform of openings) expect(uniform.value).toBe(1);
+  for(const uniform of canes) expect(uniform.value[0].w).toBe(0);
+  // A warning aimed elsewhere does not open it; one at the player
+  // restores the whole original opening on frame one, tips included.
+  camera.position.z=-1.4;
+  world.update(camera,1,1/60,[player,{...bandit,targetId:4}]);
+  for(const uniform of canes) expect(uniform.value[0].w).toBe(1);
+  world.update(camera,1,1/60,[player,{...bandit,telegraph:'leap',attackPhase:'startup'}]);
   for(const uniform of canes) expect(uniform.value[0].w).toBe(0);
 });
 
@@ -323,8 +354,16 @@ it('grafts the campfire cherry to one camera-aware trunk, with only low roots ou
   level.solids=[{id:1,material:'wood',tag:'trunk',shape:'cylinder',
     box:box3(-radius,5.4,-radius,radius,12,radius)}];
   await stubForestAssets();
+  let impressions=0;
+  const ctx={setTransform(){},stroke(){},fill(){},drawImage(){impressions++;}};
+  vi.stubGlobal('Path2D',class {});vi.stubGlobal('document',{createElement:()=>({getContext:()=>ctx})});
   world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer);
   await world.ready;
+  expect(impressions).toBeGreaterThan(12000);
+  const floor=scene.getObjectsByProperty('isMesh',true).map(m=>(m as T.Mesh).material as T.ShaderMaterial)
+    .find(m=>m.uniforms?.cherryCarpet)!;
+  const release=vi.fn();
+  (floor.uniforms.cherryCarpet.value as T.CanvasTexture).addEventListener('dispose',release);
   const camera=new T.PerspectiveCamera(60,1.6,.1,500);
   camera.position.set(0,8,-5); camera.lookAt(0,7,1);
   world.update(camera,1,1/60,[{kind:'player',height:1.8,pos:{x:0,y:6,z:2}} as CharacterView]);
@@ -358,6 +397,8 @@ it('grafts the campfire cherry to one camera-aware trunk, with only low roots ou
   });
   expect(sprays).toBe(3);
   expect(triangles).toBeLessThanOrEqual(20_000);
+  world.dispose();
+  expect(release).toHaveBeenCalledTimes(1);
 });
 
 function stalledForest(fetchOnly = false) {
@@ -402,6 +443,43 @@ it.each(['dispose','reinit'])('settles captured readiness on %s without waiting 
   expect(vi.getTimerCount()).toBe(0);
   await expect(world.ready).resolves.toBeUndefined();
   await load.late();
+});
+
+it('prints a seamless maple floor only for the Watch gallery and releases it with the ground',()=>{
+  const level=makeTestLevel();
+  level.terrain=terrainFromFn(76,418,2,25,57,()=>50.6);
+  level.zones=[];level.forts=[];level.rivers=[];level.paths=[];level.decor=[];
+  const stamps:number[][]=[];
+  const ctx={setTransform(){},stroke(){},fill(){},drawImage(_img:unknown,...args:number[]){stamps.push(args);}};
+  vi.stubGlobal('Path2D',class {});vi.stubGlobal('document',{createElement:()=>({getContext:()=>ctx})});
+  function floor(tag:string) {
+    const scene=new T.Scene();
+    level.solids=[{id:1,material:'wood',tag,box:box3(107,77,513,109,78,515)}];
+    world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer);
+    return scene.getObjectsByProperty('isMesh',true).map(m=>(m as T.Mesh).material as T.ShaderMaterial)
+      .find(m=>m.defines?.TERRAIN)!;
+  }
+  const old=floor('watch-post');
+  expect(old.defines.WATCH_BASIN).toBeUndefined();
+  expect(old.uniforms.watchLitter).toBeUndefined();
+  expect(stamps).toHaveLength(0);
+  world.dispose();
+  const watch=floor('watch-gallery');
+  expect(watch.defines.WATCH_BASIN).toBe(1);
+  const tile=watch.uniforms.watchLitter.value as T.CanvasTexture;
+  expect(tile.wrapS).toBe(T.RepeatWrapping);expect(tile.wrapT).toBe(T.RepeatWrapping);
+  // drawImage args after the atlas: sx,sy,sw,sh,x,z,width,height.
+  const size=tile.image.width, impressions=new Set(stamps.map(s=>s.join(',')));
+  for(const axis of [4,5]) {
+    const crossing=stamps.filter(s=>s[axis]+s[6]>size);
+    expect(crossing.length).toBeGreaterThan(0);
+    for(const stamp of crossing) {
+      const copy=stamp.slice();copy[axis]-=size;
+      expect(impressions.has(copy.join(','))).toBe(true);
+    }
+  }
+  const released=vi.fn();tile.addEventListener('dispose',released);
+  world.dispose();expect(released).toHaveBeenCalledTimes(1);
 });
 
 it('replaces only the tagged den post, keeping the lens fade and the passage to its east clear',async()=>{

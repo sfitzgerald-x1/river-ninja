@@ -159,8 +159,9 @@ export class Contacts {
         // The leading shoe rolls onto its outside edge as the skid settles.
         const braking = v.anim === 'skid';
         const slowBrake = braking && v.vel.x * v.vel.x + v.vel.z * v.vel.z < 5 * 5;
-        // Jog_Fwd_Loop can first touch at 22–28 mm before rolling flat.
-        if (foot.y < (slowBrake ? 0.032 : v.anim === 'run' ? 0.03 : 0.017)) {
+        // The jog touches at 22–28 mm. Catch the crouched toe just before
+        // vertical compression rolls the shoe flat, not a frame afterwards.
+        if (foot.y < (slowBrake ? 0.032 : v.anim === 'run' || v.anim === 'sneak' ? 0.03 : 0.017)) {
           state.lock = true;
           state.braking = braking;
           state.point.x = x;
@@ -179,7 +180,10 @@ export class Contacts {
       // Sprint_Exit leaves the left toe behind the hips. Let the leading
       // shoe push off first while this foot supports the initial turn.
       const pivot = state.braking && i === 0 && this.stance[1].lock && this.stance[1].step < 0.19;
-      const reach = pivot ? 0.64 : 0.24;
+      // At full sneak the left toe crosses 24 cm mid-stance and reaches
+      // 28 cm just before push-off. Don't take a recovery step while the
+      // other foot is still in the air. Keep the anchor until toe-off.
+      const reach = pivot ? 0.64 : v.anim === 'sneak' ? 0.32 : 0.24;
       if (i === support) {
         w = 1;
         dy = state.point.y - foot.y;

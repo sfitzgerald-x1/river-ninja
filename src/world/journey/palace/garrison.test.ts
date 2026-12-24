@@ -77,10 +77,11 @@ describe("the palace fortress's garrison (seed 1)", () => {
     placeGarrison(bare);
     const byHand = new Map(low.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522).map((e) => [e.id, raised(e, up)]));
     // (the four gatekeepers at the stables join a level last, after the lift: in the build behind the palace's, on the level posted by hand before them. So they are
-    // compared by themselves, and everybody else in the list's own order. So do the maple den's three keepers and its two scouts, groups 271 to 273)
-    const LATE = new Set([GATEKEEPERS.group, 271, 272, 273]), four = (es: EnemySpawn[]) => es.filter((e) => LATE.has(e.groupId)), rest = (es: EnemySpawn[]) => es.filter((e) => !LATE.has(e.groupId));
+    // compared by themselves, and everybody else in the list's own order. So do the maple den's three keepers and its two scouts, groups 271 to 273,
+    // and the campfire's three, group 345)
+    const LATE = new Set([GATEKEEPERS.group, 271, 272, 273, 345, 7701]), four = (es: EnemySpawn[]) => es.filter((e) => LATE.has(e.groupId)), rest = (es: EnemySpawn[]) => es.filter((e) => !LATE.has(e.groupId));
     expect(rest(L.spawns.enemies), 'the build posts the same garrison').toEqual(rest(bare.spawns.enemies).map((e) => byHand.get(e.id) ?? e));
-    expect(four(L.spawns.enemies), 'the four gatekeepers and the den\'s five are the same').toEqual(four(bare.spawns.enemies));
+    expect(four(L.spawns.enemies), 'the four gatekeepers, the den\'s five and the campfire\'s three are the same').toEqual(four(bare.spawns.enemies));
     expect(ours.length).toBe(48);
     expect(count).toEqual({ blade: 31, heavy: 5, archer: 3, phantom: 9 });
     expect(ours.every((e) => e.kind === 'ninja' && e.leg === 4)).toBe(true);
@@ -197,7 +198,7 @@ describe("the palace fortress's garrison (seed 1)", () => {
     const court: Record<number, string> = { 502: 'KD', 507: 'K5', 514: 'K8', 517: 'K9' };
     expect([...new Set(ours.filter((e) => e.ambush && !WAITERS[e.id]).map((e) => e.groupId))].sort()).toEqual([502, 507, 514, 517]);
     // (not there until they rise: every member of the three courts' groups; his doors' three, and everyone else on the level, are)
-    expect(L.spawns.enemies.filter((e) => e.ambush?.unseen).map((e) => e.id)).toEqual(ours.filter((e) => [502, 507, 517].includes(e.groupId)).map((e) => e.id));
+    expect(L.spawns.enemies.filter((e) => e.ambush?.unseen && e.groupId !== 345).map((e) => e.id)).toEqual(ours.filter((e) => [502, 507, 517].includes(e.groupId)).map((e) => e.id)); // (345: the campfire's two whites wait unseen as well)
     const bad: string[] = [];
     for (const [g, id] of Object.entries(court)) {
       const es = ours.filter((e) => e.groupId === +g), a = es[0].ambush!, r = RISERS[+g];

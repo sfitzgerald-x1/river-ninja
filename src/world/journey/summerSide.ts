@@ -20,7 +20,7 @@ import { TOWN_ROAD, TOWN_TAKES } from './summerRoad';
 import type { JourneyCtx, LegStructures } from './types';
 
 /** Off by default: the village as it was without it. With the village off it is never built */
-export const SUMMER_SIDE_ON = { on: false };
+export const SUMMER_SIDE_ON = { on: true };
 
 export const SUMMER_SIDE = {
   /** its own seed's salt: the trees', the undergrowth's */

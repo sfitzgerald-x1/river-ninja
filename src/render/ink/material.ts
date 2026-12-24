@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { sightAlpha, sightSelect, sightVertex } from './sight';
+import { sightAlpha, sightFragment, sightSelect, sightVertex } from './sight';
 import { Rng, clamp } from '../../core/math';
 import { pigment } from './brush';
 
@@ -124,16 +124,14 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
       #endif`);
     if(material.userData.sight) {
       shader.uniforms.sightPass=material.userData.sight;
+      shader.uniforms.sightBody=material.userData.sightBody;
       // Instance green is coverage, not a tint. Retain the authored vertex colour.
       shader.vertexShader=sightVertex+'\n'+shader.vertexShader
         .replace('#include <color_vertex>', T.ShaderChunk.color_vertex.replace('vColor.rgb *= instanceColor.rgb;', ''))
         .replace('#include <project_vertex>',`#include <project_vertex>\n${sightSelect}`);
     }
     shader.fragmentShader = `${inkWash}
-      #ifdef INK_SIGHT
-        uniform float sightPass;
-        varying float vGhost;
-      #endif
+      ${sightFragment}
       ${fan}
       ${spray}
       varying vec3 inkPos;

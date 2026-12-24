@@ -84,6 +84,53 @@ async function probe() {
       rows.push({label,name,covered,changed,struck});
     }
   }
+  // A tilted view through the original two-metre lens opening. All three
+  // boughs lie in front in plan; the last is behind the runner in view depth.
+  camera.layers.set(0);camera.fov=65;camera.updateProjectionMatrix();camera.lookAt(0,.1,5.1);
+  const twig=new T.Mesh(new T.PlaneGeometry(.18,.18),new T.MeshLambertMaterial());
+  fade.bindTree(twig.material);scene.add(twig);
+  function count(enabled) {
+    fade.chest.value.set(0,.1,5.1,enabled);
+    renderer.render(scene,camera);
+    const pixels=new Uint8Array(128*128*4);
+    renderer.readRenderTargetPixels(target,0,0,128,128,pixels);
+    return new Uint32Array(pixels.buffer).filter(p=>p!==0xffffffff).length;
+  }
+  // All corners are within 2 m. At z=5.3 the depth plane cuts y=-.1.
+  const cuts=[.1,-.1,-.3].map(y=>{
+    twig.position.set(.55,y,5.3);
+    const solid=count(0);
+    if(!solid) throw Error('Missing tilted bough');
+    return 1-count(1)/solid;
+  });
+  if(cuts[0]!==1 || !(cuts[1]>0 && cuts[1]<1) || cuts[2]!==0) throw Error('Tilted lens depth: '+cuts);
+  camera.fov=40;camera.updateProjectionMatrix();
+  scene.remove(twig);twig.material.dispose();twig.geometry.dispose();
+  // Only the lens veil is active. The same leaf must keep every pixel
+  // alongside the runner, and lose both pigment and nib out at the lens.
+  const {nibTargets}=await import('/src/render/ink/nib.ts');
+  const leaf=new T.Mesh(new T.PlaneGeometry(.16,.16),new T.MeshLambertMaterial({alphaTest:.33}));
+  fade.strength.value=0;fade.bindTree(leaf.material);scene.add(leaf);
+  camera.lookAt(0,1,0);camera.fov=65;camera.updateProjectionMatrix();
+  const probeLeaf=(reach,x,d,pigment)=>{
+    leaf.position.set(x,1,6-d);
+    fade.chest.value.set(0,1,6-reach,1);fade.updateFringe(camera.position,[]);
+    if(pigment) nibTargets.add(target);else nibTargets.delete(target);
+    renderer.render(scene,camera);
+    const pixels=new Uint8Array(128*128*4),ink=[];
+    renderer.readRenderTargetPixels(target,0,0,128,128,pixels);
+    for(let i=0;i<pixels.length;i+=4) if(pixels[i]===0) ink.push(pixels[i+3]);
+    return ink;
+  };
+  const beside=probeLeaf(1.2,.45,1,true),control=probeLeaf(.7,.45,1,true);
+  const feather=probeLeaf(6,0,1.75,true),opaque=probeLeaf(6,0,1.75,false);
+  if(!control.length || control.length!==beside.length || beside.some(a=>a!==255)) throw Error('Pulled-in leaf clipped');
+  if(!feather.length || feather.length!==opaque.length || opaque.some(a=>a!==255) || feather.some(a=>a<105 || a>125))
+    throw Error('Wrong canopy pressure: '+feather);
+  const canopy={control:control.length,beside:beside.length,nib:feather[0],ordinary:opaque[0]};
+  fade.strength.value=1;
+  scene.remove(leaf);leaf.material.dispose();leaf.geometry.dispose();
+  camera.fov=40;camera.updateProjectionMatrix();
   const { PhantomActor }=await import('/src/mechanics/phantom/phantom.ts');
   const { InkCharacterRenderer }=await import('/src/render/characters/index.ts');
   const { buildJourney }=await import('/src/world/index.ts');
@@ -99,7 +146,7 @@ async function probe() {
   for(const near of [false,true]) {
     lens.position.set(x-(near?1.12:2),y+1.6,z-(near?1.45:0));
     lens.lookAt(near?x-1.12:x,y+1.6,near?z+5:z);
-    field.update(lens,0,[{kind:'player',pos:{x:x-1.12,y,z:z+5},vel:{x:0,z:0}}]);
+    field.update(lens,0,[{kind:'player',height:1.7,pos:{x:x-1.12,y,z:z+5},vel:{x:0,z:0}}]);
     renderer.render(scene,lens);
     const pixels=new Uint8Array(128*128*4);
     renderer.readRenderTargetPixels(target,0,0,128,128,pixels);
@@ -165,7 +212,7 @@ async function probe() {
     scene.remove(mesh);
   }
   chars.dispose();
-  return {rows,hunters};
+  return {rows,hunters,canopy};
 }
 
 const server=await createServer({
@@ -183,7 +230,8 @@ try {
   page.on('pageerror',error=>errors.push(error));
   page.on('console',m=>{if(m.type()==='error') errors.push(m.text());});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/src/render/world/foliageFade.ts`);
-  const {rows,hunters}=await page.evaluate(probe);
+  const {rows,hunters,canopy}=await page.evaluate(probe);
+  console.log({canopy});
   assert.deepEqual(errors,[]);
   console.table(hunters);
   for(const h of hunters) {

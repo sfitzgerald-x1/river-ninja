@@ -13,7 +13,7 @@ import { inShort, levelDiff } from '../featureOnly.testkit';
 import { chainStep, CHAINS, realPlayer } from '../realTries.testkit';
 import { legBudgetProblems } from '../relief';
 import { lateFaults, lateOwn, within, without, type LateOwn } from './latePieces.testkit';
-import { TOWN_FIGHTS } from './summerFights';
+import { SUMMER_KEEPERS, TOWN_FIGHTS } from './summerFights';
 import { TOWN_ROAD_ID } from './summerRoad';
 import { SUMMER_SIDE_ON } from './summerSide';
 import { townSwitches } from './summerTown.testkit';
@@ -30,7 +30,7 @@ const AREAS: readonly Rect[] = [[49.5, 91, 72, 125], [14, 124, 72, 151]];
 const INSIDE: Rect = [-20, 85, 72, 156.5];
 const SQUAD: Rect = [25, 103, 40, 116];
 const PADDIES: Rect = [-16.5, 89, 1, 116];
-const SHRINE: XZ = [-32, 140.5];
+const SHRINE: XZ = [...SUMMER_KEEPERS.shrine.at] as XZ;
 const RINGS: readonly (readonly [string, number, number, number])[] = [
   ['the berserker', -8, 144.2, 12],
   ...TOWN_FIGHTS.duel.trees.map(([x, z], k) => [`his tree ${k + 1}`, x, z, 4] as const),

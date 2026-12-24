@@ -1,4 +1,6 @@
 import * as T from 'three';
+import { bodySight } from '../../ink/sight';
+import { playerView } from '../looseCover';
 import { Rng,type Vec3 } from '../../../core/math';
 import type { CharacterView } from '../../../core/contract';
 
@@ -108,26 +110,32 @@ export function winterTree(pos:Vec3,field:T.Texture,height=21,radius=1.32) {
   geometry.setAttribute('position',new T.Float32BufferAttribute(points,3));
   geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));geometry.computeVertexNormals();
   const material=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide});
-  const targets=Array.from({length:7},()=>new V()), count={value:0};
+  const targets=Array.from({length:7},()=>new V()), count={value:0}, player=new V();
+  let strength={value:1};
   material.onBeforeCompile=s=>{
+    s.uniforms.groveStrength=strength;
+    s.uniforms.chest={value:player};
     s.uniforms.paper={value:field}; s.uniforms.fighters={value:targets};s.uniforms.count=count;
     s.vertexShader='varying vec3 at;\n'+s.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\n at=(modelMatrix*vec4(transformed,1.)).xyz;');
-    s.fragmentShader='uniform sampler2D paper; varying vec3 at;uniform vec3 fighters[7];uniform int count;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+    s.fragmentShader=bodySight+'\nuniform vec3 chest;uniform float groveStrength;uniform sampler2D paper; varying vec3 at;uniform vec3 fighters[7];uniform int count;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
       vec2 q=vec2(at.x+.49*at.z,at.z+at.y*.4);
       float wash=texture2D(paper,q*.52).r;float grain=texture2D(paper,q*.87+at.y*.25).g;
       float ice=smoothstep(.11,.6,diffuseColor.g+.09*grain);
       diffuseColor.rgb*=mix(clamp(.25+wash*1.36+grain*.42,.41,1.61),.74+.34*wash+.18*grain,ice);
       totalEmissiveRadiance+=vec3(.12,.144,.169)*ice;
-      for(int i=0;i<count;i++) {
+      if(beforePlayer(at-cameraPosition,chest-cameraPosition)) for(int i=0;i<count;i++) {
         vec3 to=fighters[i]-cameraPosition, ray=at-cameraPosition;
         float u=dot(to,ray)/max(.001,dot(to,to));
         if(u<0.||u>1.) continue;
         vec3 gap=ray-u*to; gap.y*=.7;
-        if(smoothstep(1.4,2.12,length(gap))<fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))) discard;
+        if(mix(1.,smoothstep(1.4,2.12,length(gap)),groveStrength)<fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))) discard;
       }`);
   };
   const mesh=new T.Mesh(geometry,material);mesh.name='Snow elder';mesh.position.copy(pos);mesh.castShadow=mesh.receiveShadow=true;
-  return {mesh,update(actors:readonly CharacterView[]){count.value=0;
+  return {mesh,set strength(value:T.IUniform<number>) {strength=value;},update(actors:readonly CharacterView[]){count.value=0;
+    const hero=playerView(actors);
+    if(!hero) return;
+    player.copy(hero.pos).y+=.6*hero.height;
     for(const a of actors) if(a.hp>0 && Math.hypot(a.pos.x-pos.x,a.pos.z-pos.z)<24) {
       targets[count.value++].copy(a.pos).y+=1.12;if(count.value===targets.length)break;
     }

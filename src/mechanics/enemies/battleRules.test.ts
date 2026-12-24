@@ -1,21 +1,27 @@
 // The rules a battle may add: who stands by (Battle.standBy), how it opens (Battle.opening), the ground in place of a leash, and the
 // level check. Real reds and the real player; what they begin is read from the published telegraphs, where they stand from their positions.
 import { afterEach, describe, expect, it } from 'vitest';
-import { FIXED_DT, type Battle, type EnemySpawn, type HitKind, type InputState, type Level, type SimContext } from '../../core/contract';
-import { emptyInput } from '../../core/input';
-import { box3, boxCenter, distXZ, Rng, type Vec3 } from '../../core/math';
-import { battleProblems, heldGround, setBattleAsleep, standsBy } from '../shared/battle';
+import { FIXED_DT, type Battle, type CharacterView, type EnemySpawn, type HitKind, type InputState, type Level, type SimContext } from '../../core/contract';
+import { emptyInput, scriptedInput } from '../../core/input';
+import { box3, boxCenter, distXZ, Rng, type Box3, type Vec3 } from '../../core/math';
+import { battleProblems, heldGround, setBattleAsleep, standsBy, type StandByV2 } from '../shared/battle';
 import { deliverHit, makeHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { findAssassinationTarget, inFrame, inPicture, inPlayerView, VIEW_HALF_DEG } from '../shared/perception';
+import { SharedTurn } from '../shared/turn';
+import { NINJA } from '../shared/tuning';
+import { arena, archerSpawn } from '../archer/testkit';
 import { isWisp } from '../wisp';
 import { Battles } from './battle';
+import { squadFor } from './squad';
 import type { NinjaActor } from './index';
 import { at, flatLevel, setupReal, solid, spawn, type World } from './testkit';
 
 const PI = Math.PI;
 const G = 78;
 type Rules = Partial<Omit<Battle, 'groupId' | 'gap'>>;
+/** Battle.standBy with `on` and `also` (until they are in the contract). */
+const bays = (...s: StandByV2[]) => s as Battle['standBy'];
 const red = (id: number, x: number, z: number, extra: Partial<EnemySpawn> = {}) => spawn(id, at(x, 0, z), Math.atan2(-x, -z), { groupId: G, ...extra });
 const levelOf = (enemies: EnemySpawn[], rules: Rules | null = {}): Level => {
   const l: Level = { ...flatLevel([]), ...(rules ? { battles: [{ groupId: G, gap: 0.4, ...rules }] } : {}) };
@@ -363,12 +369,18 @@ describe('the level check', () => {
   it('a sound battle and a level without battles: nothing', () => {
     expect(problems({ ground, wisps: { from: at(0, 0, 0) }, well: at(0, 0, 0), standBy: [{ id: 7802, fallen: 1 }], opening: { quiet: 1, first: 7801, alone: 5 } })).toEqual([]);
     expect(battleProblems(levelOf(two, null))).toEqual([]);
+    // GUARDS shared/battle.ts battleProblems(): `fallen` left out where there is an `on`; the two together
+    expect(problems({ ground, standBy: bays({ id: 7802, on: ground, also: [7801] }) })).toEqual([]);
+    expect(problems({ ground, standBy: bays({ id: 7802, fallen: 1, on: ground, also: [7801] }) })).toEqual([]);
   });
   const wrong: { name: string; rules: Rules; says: RegExp }[] = [
     { name: 'a first one who is no member', rules: { opening: { quiet: 1, first: 7999, alone: 5 } }, says: /first 7999/ },
     { name: 'one who stands by and is no member', rules: { standBy: [{ id: 7999, fallen: 1 }] }, says: /standBy 7999/ },
     { name: 'nobody need fall', rules: { standBy: [{ id: 7802, fallen: 0 }] }, says: /0 fallen/ },
     { name: 'more must fall than there are others', rules: { standBy: [{ id: 7802, fallen: 2 }] }, says: /2 fallen/ },
+    { name: 'one who waits for nothing', rules: { standBy: bays({ id: 7802, on: [] }) }, says: /standBy 7802 has neither/ },
+    { name: 'a mate who is no member', rules: { standBy: bays({ id: 7802, on: ground, also: [7999] }) }, says: /7802 also joins for 7999/ },
+    { name: 'a place, but a number nobody can reach', rules: { standBy: bays({ id: 7802, fallen: 2, on: ground }) }, says: /2 fallen/ },
     { name: 'a member of a class without its part', rules: {}, says: /7802 \(noPartYet\)/ },
     { name: 'wisps from a point off the ground', rules: { ground, wisps: { from: at(0, 0, 30) } }, says: /outside its ground/ },
     { name: 'a ground too small for wisps', rules: { ground: [box3(-0.5, 0, 7.5, 3.5, 0, 9.5)], wisps: { from: at(1, 0, 8) } }, says: /too small/ },
@@ -405,5 +417,224 @@ describe('off means off', () => {
     expect(standsBy(f.w.sim.physics, f.w.ninjas[0])).toBe(false);
     expect(heldGround(f.w.sim.physics, f.w.ninjas[0])).toBeNull();
     expect(battleProblems(f.w.sim.level)).toEqual([]);
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ THE WATCH TOWER'S BAYS
+/** Reds and archers with the runner. `he`: where the player is put before every step (null: he moves himself). `pose`: what his view says of him instead of the truth. */
+function tower(enemies: EnemySpawn[], solids: Box3[], he: Vec3, rules: Rules, player: 'stub' | 'real' = 'stub') {
+  const level: Level = { ...flatLevel(solids.map((b) => solid(b))), battles: [{ groupId: G, gap: 0.4, ...rules }] };
+  level.spawns = { ...level.spawns, enemies };
+  const w = arena(enemies, he, { level, player }), b = new Battles(level), own = w.player.view.bind(w.player);
+  begun.push(b);
+  const health = (w.player as unknown as { health: { hp: number; max: number } }).health, of = (id: number) => w.enemies.find((e) => e.id === id)!;
+  const f = {
+    w, b, of, he: { ...he } as Vec3 | null, pose: null as Partial<CharacterView> | null,
+    waits: (id: number) => standsBy(w.sim.physics, { id }),
+    tells: (id: number) => w.events('enemyTelegraph', (p) => p.enemyId === id),
+    step(input: InputState = emptyInput()): void {
+      health.hp = health.max;
+      if (f.he) Object.assign(w.player.pos, f.he);
+      w.step(input);
+      b.step(w.ctx());
+    },
+    run(secs: number, each: () => void = () => {}): void {
+      for (let i = 0; i < Math.round(secs * 60); i++) {
+        f.step();
+        each();
+      }
+    },
+    notice: (id: number) => of(id).notice(w.ctx(), { ...w.player.pos }, 'group'),
+    swipe: (id: number, damage: number) => deliverHit(w.ctx(), of(id), makeHit(w.player, of(id), { kind: 'swipe', damage, knockback: 0 })),
+  };
+  w.player.view = () => ({ ...own(), ...f.pose });
+  f.step(); // (everybody is placed)
+  return f;
+}
+
+describe('one who keeps a bay (standBy `on`, `also`)', () => {
+  const CAMP = 7801, BAY = 7803, HER = 7804, post = at(-3, 3, 14);
+  const deck = box3(-6, 0, 10, 6, 3, 16), bay = box3(-6, 3, 10, 6, 3, 16), onIt = at(0, 3, 11);
+  const make = (standBy: Rules['standBy'], archer = true) => tower([
+    red(CAMP, 0, 5), spawn(BAY, post, PI, { groupId: G }), ...(archer ? [archerSpawn(HER, at(4, 3, 15), PI, { groupId: G })] : []),
+  ], [deck], at(0, 0, 0), { standBy, lanes: { far: [HER] } });
+  type Tower = ReturnType<typeof make>;
+  /** The camp's red is awake and fights, and the alarm has reached the bay; the one in it stands by. */
+  const camp = (standBy = bays({ id: BAY, on: [bay], also: [HER] }), archer = true): Tower => {
+    const f = make(standBy, archer);
+    f.notice(CAMP);
+    f.notice(BAY);
+    f.run(0.5);
+    expect(f.b.reports()[0].state).toBe('fighting');
+    expect(f.waits(BAY)).toBe(true);
+    return f;
+  };
+  const keeps = (f: Tower, why: string) => () => {
+    expect(f.waits(BAY), why).toBe(true);
+    expect(distXZ(f.of(BAY).pos, post), why).toBeLessThan(0.6);
+    expect(f.of(BAY).pos.y, why).toBeGreaterThan(2.9);
+  };
+
+  // GUARDS battle.ts rules(): `fallen ?? Infinity`, and standsOn()'s x/z: neither the alarm nor the fight below brings him down
+  it('the camp fights below and its alarm has reached him: he keeps his landing', () => {
+    const f = camp();
+    f.run(10, keeps(f, 'the camp fights'));
+    expect(f.tells(BAY)).toEqual([]);
+    expect(f.tells(CAMP).length, 'the camp does fight').toBeGreaterThan(0);
+  });
+  it('the control: the same red, who does not stand by, leaves it', () => {
+    const f = make(undefined);
+    f.notice(CAMP);
+    f.notice(BAY);
+    let far = 0;
+    f.run(10, () => { far = Math.max(far, distXZ(f.of(BAY).pos, post)); });
+    expect(far).toBeGreaterThan(0.6);
+  });
+  // GUARDS battle.ts standsOn(): `he.view().grounded` (the place and the height are the bay's: only his hands hold him)
+  it('hanging at the bay does not wake him; the player\'s feet on it do, at once, and he attacks no sooner than 0.5 s after', () => {
+    const f = camp();
+    f.he = { ...onIt };
+    f.pose = { anim: 'ledgeHang', grounded: false };
+    f.run(3, keeps(f, 'he hangs'));
+    expect(f.tells(BAY)).toEqual([]);
+    f.pose = { anim: 'idle', grounded: true };
+    f.step();
+    const stood = f.w.sim.time;
+    expect(f.waits(BAY), 'his feet are on it').toBe(false);
+    f.run(20);
+    expect(f.tells(BAY).length, 'he attacks').toBeGreaterThan(0);
+    expect(f.tells(BAY)[0].time).toBeGreaterThan(stood + 0.5 - 1e-6);
+  });
+  // GUARDS battle.ts standsOn(): the height
+  it('on the ground right under a bay that hangs over him, the player is not in it', () => {
+    const high = box3(-6, 3, -6, 6, 3, 16), f = camp(bays({ id: BAY, on: [high], also: [HER] }));
+    f.run(3, keeps(f, 'he stands under it'));
+  });
+  // GUARDS battle.ts rules(): `also?.some(hit)`, a wound and a fall
+  it.each([{ name: 'struck', damage: 1 }, { name: 'felled', damage: 999 }])('his archer $name: he wakes at once, with the player far off his bay', ({ damage }) => {
+    const f = camp();
+    expect(f.swipe(CAMP, 1).applied, 'a blow on the camp').toBe(true);
+    f.run(0.1, keeps(f, 'that is no mate of his'));
+    expect(f.swipe(HER, damage).applied).toBe(true);
+    f.step();
+    expect(f.waits(BAY)).toBe(false);
+    f.run(25);
+    expect(f.tells(BAY).length, 'he fights').toBeGreaterThan(0);
+  });
+  // GUARDS battle.ts rules(): `!b.on?.length` where one of those left would join
+  it('the camp is down and only he is left: he keeps his bay until the player stands on it', () => {
+    const f = camp(bays({ id: BAY, on: [bay] }), false);
+    expect(f.swipe(CAMP, 999).killed).toBe(true);
+    f.run(3, keeps(f, 'nobody else is left'));
+    f.he = { ...onIt };
+    f.pose = { anim: 'idle', grounded: true };
+    f.step();
+    expect(f.waits(BAY)).toBe(false);
+  });
+});
+
+describe('while his hands are busy the blades hold', () => {
+  // GUARDS turn.ts ask(): `this.bladesHeld && !this.far?.ids.has(id)`, and its place after the queue's bookkeeping
+  it('the turn alone: the blade is refused and keeps his place, the far lane is not; let go, he begins with the next step', () => {
+    const t = new SharedTurn({ gap: 0.4, lanes: { far: [2] } });
+    let blade = 0, far = 0;
+    t.setBladesHold(true);
+    for (let i = 1; i <= 60; i++) {
+      if (t.ask(1, i * FIXED_DT, false, 0.5)) blade++;
+      if (t.ask(2, i * FIXED_DT, false, 0.9)) far++;
+    }
+    expect(blade).toBe(0);
+    expect(far).toBeGreaterThan(0);
+    expect(t.waited(1, 60 * FIXED_DT)).toBeCloseTo(59 * FIXED_DT, 6);
+    t.setBladesHold(false);
+    expect(t.ask(1, 61 * FIXED_DT, false, 0.5)).toBe(true);
+  });
+
+  const BLADE = 7801, HER = 7804;
+  const beside = (anim: CharacterView['anim'], grounded: boolean) => {
+    const f = tower([red(BLADE, -1.6, 0), archerSpawn(HER, at(9, 0, 14), Math.atan2(-9, -14), { groupId: G })], [], at(0, 0, 0), { lanes: { far: [HER] } });
+    f.pose = { anim, grounded };
+    f.notice(BLADE);
+    f.notice(HER);
+    f.run(10);
+    expect(f.b.reports()[0].state).toBe('fighting');
+    return f;
+  };
+  // GUARDS battle.ts step(): setBladesHold, and every pose in HANDS_BUSY
+  it.each(['ledgeHang', 'climb', 'mantle'] as const)('%s, 10 s beside a red who is awake: he opens no warning, the archer still draws', (anim) => {
+    const f = beside(anim, false);
+    expect(f.tells(BLADE)).toEqual([]);
+    expect(f.tells(HER).length).toBeGreaterThan(0);
+  });
+  it('the control: standing there, he is attacked', () => {
+    expect(beside('idle', true).tells(BLADE).length).toBeGreaterThan(0);
+  });
+  // GUARDS battle.ts dismiss(): the hold is taken back
+  it('started over while he hangs, nothing is held any more', () => {
+    const f = beside('ledgeHang', false), turn = squadFor(f.w.sim.physics, G).turn!, now = f.w.sim.time + 30;
+    f.b.restart(G);
+    // (3 s: a draw of hers still open is over first, and nothing lands within 1 s of it)
+    let got = false;
+    for (let k = 0; k < 180 && !got; k++) got = turn.ask(BLADE, now + k * FIXED_DT, false, NINJA.slashTelegraph);
+    expect(got).toBe(true);
+  });
+
+  // GUARDS battle.ts step(): the hold ends the step the last far-lane archer falls (Lead d8f0949d)
+  it('the last archer falls while he hangs: the hold ends and a blade warning opens', () => {
+    const f = beside('ledgeHang', false);
+    expect(f.tells(BLADE)).toEqual([]);
+    const bow = f.w.sim.actors.find((a) => a.id === HER)!;
+    deliverHit(f.w.ctx(), bow, makeHit(f.w.player, bow, { kind: 'swipe', damage: 500, knockback: 0 }));
+    const fellAt = f.w.sim.time;
+    f.run(3);
+    const after = f.tells(BLADE).filter((e) => e.time >= fellAt - 1e-6);
+    expect(after.length, 'blade opens warning once last far-lane archer falls').toBeGreaterThan(0);
+  });
+  // GUARDS turn.ts ask() + battle.ts step(): one-lane battle never holds blades while hanging (Lead d8f0949d)
+  it('a one-lane battle (no lanes.far) with the player hanging 10 s: the hold is never set and the blade attacks as today', () => {
+    const f = tower([red(BLADE, -1.6, 0)], [], at(0, 0, 0), {});
+    f.pose = { anim: 'ledgeHang', grounded: false };
+    f.notice(BLADE);
+    f.run(10);
+    expect(f.tells(BLADE).length, 'one-lane battle never holds blades').toBeGreaterThan(0);
+  });
+  // GUARDS shared/battle.ts battleProblems(): standBy.on box must touch the battle's ground (Lead d8f0949d)
+  it('battleProblems reports a standBy.on place that does not touch the battle ground', () => {
+    const sp = [red(7801, 0, 4), red(7802, 2, 4)];
+    const l: Level = {
+      ...flatLevel([]),
+      spawns: { player: at(0, 0, -4), playerYaw: 0, enemies: sp },
+      battles: [{ groupId: G, gap: 0.4, ground: [box3(-10, 0, 0, 10, 0, 20)], standBy: [{ id: 7802, on: [box3(40, 0, 40, 46, 2, 46)] }] }],
+    };
+    expect(battleProblems(l).some((m) => m.includes('does not touch'))).toBe(true);
+  });
+
+  // GUARDS battle.ts step(): the hold lasts to the end of the mantle (the real player's own hang and mantle, with a live far-lane archer)
+  it('pulling himself over into a bay that is awake: no warning before his feet are down, no hit sooner than its whole warning after', () => {
+    const f = tower([spawn(BLADE, at(0, 3, 14.5), 0, { groupId: G }), archerSpawn(HER, at(12, 3, 24), Math.atan2(-12, -14), { groupId: G })], [box3(-6, 0, 10, 6, 3, 20)], at(0, 0, 9.3), { lanes: { far: [HER] } }, 'real');
+    f.he = null;
+    f.run(0.5);
+    const anim = () => f.w.player.view().anim, creep = (pressed: boolean) => ({ ...scriptedInput(['jump'], pressed ? ['jump'] : []), move: { x: 0, y: 0.3 } });
+    f.step(creep(true));
+    for (let i = 0; i < 90 && anim() !== 'ledgeHang'; i++) f.step(creep(false));
+    expect(anim()).toBe('ledgeHang');
+    f.notice(BLADE);
+    f.notice(HER);
+    let mantled = false;
+    for (let i = 0; i < 90 && !f.w.player.view().grounded; i++) {
+      f.step(scriptedInput(['forward']));
+      mantled ||= anim() === 'mantle';
+    }
+    expect(mantled).toBe(true);
+    expect(f.w.player.view().grounded).toBe(true);
+    expect(f.w.player.pos.y).toBeCloseTo(3, 1);
+    const down = f.w.sim.time;
+    f.run(10);
+    const first = f.tells(BLADE)[0], hits = f.w.events('hit', (p) => p.attackerId === BLADE && p.targetId === f.w.player.id);
+    expect(first, 'he attacks').toBeDefined();
+    // (an event carries its step's start, `down` is the end of the step in which his feet came down: the very next step at the soonest)
+    expect(first.time).toBeGreaterThan(down - 1e-6);
+    expect(hits.length, 'and hits one who stands still').toBeGreaterThan(0);
+    expect(hits[0].time).toBeGreaterThan(first.time + (first.p.duration as number) - FIXED_DT - 1e-6);
   });
 });

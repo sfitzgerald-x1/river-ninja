@@ -13,6 +13,8 @@ import { battleProblems, onGround } from '../../mechanics/shared/battle';
 import { buildJourney } from '../ascent/journey';
 import { EMPRESS_DEN_ON } from '../empressDen';
 import { STRETCH_OF } from '../stretch';
+import { CAMPFIRE_GROUND_ON } from '../campfireGround';
+import { CAMPFIRE_ON } from './campfire';
 import { DEN, DEN_ON } from './den';
 import { DEN_FIGHT, DEN_FIGHT_ON, denGround } from './denFight';
 import { along, EMPRESS_WOODS } from './empressWoods';
@@ -48,7 +50,9 @@ const toSolid = (s: Solid, p: P2): number => {
 };
 
 function build(seed: number, place: boolean, fight: boolean): Level {
-  const switches = [DEN_ON, DEN_FIGHT_ON, EMPRESS_DEN_ON], was = switches.map((s) => s.on);
+  const switches = [DEN_ON, DEN_FIGHT_ON, EMPRESS_DEN_ON, CAMPFIRE_ON, CAMPFIRE_GROUND_ON], was = switches.map((s) => s.on);
+  // (without the campfire, the other heart battle: here the den's is the only one)
+  CAMPFIRE_ON.on = CAMPFIRE_GROUND_ON.on = false;
   DEN_ON.on = place;
   DEN_FIGHT_ON.on = fight;
   // (the clearing's levelled ground comes with the den: in every state here, so that it is no difference between them)
@@ -77,7 +81,8 @@ for (const seed of [1, 2, 3])
     const note = (what: string, m: number) => { least.push(`${what} ${Number.isFinite(m) ? `${m.toFixed(2)} m` : 'none'}`); };
     const h = (x: number, z: number) => ph.terrain.height(x, z);
     const spawn = (id: number): EnemySpawn => on.spawns.enemies.find((e) => e.id === id)!;
-    const ground = () => on.battles![0].ground!;
+    const denBattle = () => on.battles!.find((b) => b.groupId === DEN_FIGHT.group)!;
+    const ground = () => denBattle().ground!;
     beforeAll(() => {
       off = build(seed, true, false);
       on = build(seed, true, true);
@@ -122,7 +127,7 @@ for (const seed of [1, 2, 3])
 
     // (c)
     it('c. the entry: the group, who stands by, the well, and no other rule', () => {
-      const { ground: boxes, well, ...rest } = on.battles![0];
+      const { ground: boxes, well, ...rest } = denBattle();
       expect(rest).toEqual({ groupId: 271, gap: 0.4, pressing: { max: 2, within: 6 }, opening: { quiet: 1.5, alone: 5 }, standBy: [{ id: 2254, fallen: 1 }] });
       expect(Object.keys(rest).sort()).toEqual(['gap', 'groupId', 'opening', 'pressing', 'standBy']);
       expect(well).toEqual({ x: 66.5, y: Math.round(h(...WELL) * 1000) / 1000, z: 248 });
@@ -130,7 +135,7 @@ for (const seed of [1, 2, 3])
     });
 
     it('c. the ground: 6 to 10 boxes that cover the whole circle but for the strip by the river, no corner farther than 16.5 m, no gap between two; the posts and the well 1 m inside', () => {
-      const G = ground(), y = on.battles![0].well!.y;
+      const G = ground(), y = denBattle().well!.y;
       expect(G.length).toBeGreaterThanOrEqual(6);
       expect(G.length).toBeLessThanOrEqual(10);
       // (the west edge is the test's own number: x 50.75, 3.75 m inside the circle. West of it no box, east of it no gap)

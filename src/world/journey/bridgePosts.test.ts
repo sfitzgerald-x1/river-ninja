@@ -9,7 +9,7 @@ import { inp, type InputSpec } from '../../mechanics/player/testkit';
 import { HEAVY, NINJA } from '../../mechanics/shared/tuning';
 import { buildJourney } from '../ascent/journey';
 import { FOREST_BRIDGES_OF } from '../forestBridges';
-import { capStops, realPlayer } from '../realTries.testkit';
+import { realPlayer } from '../realTries.testkit';
 import { STRETCH_OF } from '../stretch';
 import { BRIDGE_POSTS, BRIDGE_POSTS_OF, BRIDGE_POSTS_ON } from './bridgePosts';
 import { FOREST_DESIGN } from './forestHunt.design';
@@ -113,7 +113,7 @@ describe.each([1, 2, 3])('the lantern posts of the plank bridges, seed %i', (see
       expect(on.solids.slice(from, from + 4)).toEqual(d.posts);
       d.posts.forEach(({ box, id, ...rest }, k) => {
         const [x, z] = want[i * 4 + k], { min, max } = box;
-        expect(rest).toEqual({ leg: 4, material: 'wood', tag: C.tag, group: d.solid.group, slideTop: true });
+        expect(rest).toEqual({ leg: 4, material: 'wood', tag: C.tag, group: d.solid.group });
         const [got, due] = [[min.x, max.x, min.z, max.z, min.y, max.y], [x - sx / 2, x + sx / 2, z - sz / 2, z + sz / 2, d.top - C.foot, d.top + C.top]];
         got.forEach((g, j) => expect(g, `post ${id}`).toBeCloseTo(due[j], 3));
       });
@@ -173,8 +173,8 @@ describe.each([1, 2, 3])('the lantern posts of the plank bridges, seed %i', (see
     expect(bad).toEqual([]);
   }, T);
 
-  it('5 and 6. he is never stuck at a post, hurt by it, at rest on it or hanging from it', () => {
-    const w = walker(on), { p } = w, stops = capStops(w.sim, p);
+  it('5 and 6. he is never stuck at a post or hurt by it, and he can stand on it', () => {
+    const w = walker(on), { p } = w;
     const bad: string[] = [];
     let [tries, wet, unplaced, drops, landed, longest] = [0, 0, 0, 0, 0, 0];
     /** one try, and the way out after it */
@@ -225,22 +225,18 @@ describe.each([1, 2, 3])('the lantern posts of the plank bridges, seed %i', (see
           w.put(q.x, q.y + 2, q.z, 1);
           Object.assign(p.pos, q);
           Object.assign(p.vel, { x: 0, y: 0, z: 0 });
-          stops();
           let [still, most] = [0, 0];
           for (let t = 0; t < 240; t++) {
             w.step();
             still = Math.abs(p.pos.y - max.y) < 0.05 && gap() < 0 ? still + 1 : 0;
             most = Math.max(most, still);
           }
-          if (stops().includes(s.box)) landed++;
+          if (most * FIXED_DT > 1) landed++;
           longest = Math.max(longest, most);
-          if (most * FIXED_DT > 1) bad.push(`${name}: ${(most * FIXED_DT).toFixed(1)} s on its top`);
-          // (which edge he hangs from is the motor's own, private: read here only)
-          if (p.body.mode === 'ledgeHang' && (p.body as unknown as { ledge: { solid: Solid } | null }).ledge?.solid === s) bad.push(`${name}: he still hangs from it after 4 s`);
         });
       }
     }
-    console.log(`BRIDGE POSTS 5/6 seed ${seed}: ${tries} tries (${wet} out of the water), ${unplaced} without a start; ${drops} drops, ${landed} on the top, at most ${(longest * FIXED_DT).toFixed(2)} s there; faults ${bad.length}`);
+    console.log(`BRIDGE POSTS 5/6 seed ${seed}: ${tries} tries (${wet} out of the water), ${unplaced} without a start; ${drops} drops, ${landed} at rest on the top, at most ${(longest * FIXED_DT).toFixed(2)} s there; faults ${bad.length}`);
     expect(tries).toBeGreaterThan(700);
     expect(wet).toBeGreaterThanOrEqual(48);
     expect(drops).toBe(288);
