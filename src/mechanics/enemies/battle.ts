@@ -110,8 +110,10 @@ export interface ActLater {
     | { readonly kind: 'engagedOn'; readonly id: number; readonly box: Box3; readonly fallbackSec?: number }
     | { readonly kind: 'allFallen'; readonly ids: readonly number[] };
 }
+/** Holds `caster` (far-lane turn.hold) while `whileAlive` lives and the player's last grounded floor lies inside `box`. */
+export interface ActCasterHold { readonly caster: number; readonly whileAlive: number; readonly box: Box3 }
 /** `mains`: the act is over when all of these have fallen, not its keeper alone; whoever else is left then runs. `maxAlive`: how many of the acts' people are up at once. */
-export type GardenActV3 = GardenActV2 & { mains?: readonly number[]; maxAlive?: number; swell?: ActSwell; refill?: ActRefill; later?: readonly ActLater[] };
+export type GardenActV3 = GardenActV2 & { mains?: readonly number[]; maxAlive?: number; swell?: ActSwell; refill?: ActRefill; later?: readonly ActLater[]; casterHold?: ActCasterHold };
 export type GardenBattleV3 = Omit<GardenBattleV2, 'acts'> & { hides?: readonly HidePlace[]; acts?: GardenActV3[] };
 /** Has it any of those fields? Only then does anything of them run. */
 const isV3 = (a: GardenActV3 | undefined): boolean => !!a && (!!a.mains?.length || a.maxAlive !== undefined || !!a.swell || !!a.refill || !!a.later?.length);
@@ -190,9 +192,21 @@ export function gardenProblems(b: Battle, spawned: Iterable<number> = []): strin
       if (i === 0 && a.keeper === undefined && waves[i] && wall !== GARDEN.act1WaveSize) out.push(`${name}: wave ${i + 1} is ${wall} reds, not ${GARDEN.act1WaveSize}.`);
       if (all > GARDEN.floorRedsCap) out.push(`${name}: act ${i + 1} is ${all} people, but the floor takes ${GARDEN.floorRedsCap}.`);
     }
-    if (a.caster === undefined) return;
-    if (!a.company?.includes(a.caster) && !a.later?.some((l) => l.ids.includes(a.caster!))) out.push(`${name}: act ${i + 1}'s caster ${a.caster} is not in its company or later waves.`);
-    if (!b.lanes?.far.includes(a.caster)) out.push(`${name}: act ${i + 1}'s caster ${a.caster} is not in the far lane.`);
+    if (a.caster !== undefined) {
+      if (!a.company?.includes(a.caster) && !a.later?.some((l) => l.ids.includes(a.caster!))) out.push(`${name}: act ${i + 1}'s caster ${a.caster} is not in its company or later waves.`);
+      if (!b.lanes?.far.includes(a.caster)) out.push(`${name}: act ${i + 1}'s caster ${a.caster} is not in the far lane.`);
+    }
+    const ch = a.casterHold;
+    if (ch) {
+      const actIds = new Set([a.keeper, a.second, ...(a.company ?? []), ...(a.mains ?? []), ...reservesOf(a), ...(waves[i]?.ids ?? [])].filter((id): id is number => id !== undefined));
+      if (!actIds.has(ch.whileAlive)) out.push(`${name}: act ${i + 1}'s casterHold waits for ${ch.whileAlive}, who is not in it.`);
+      if (!actIds.has(ch.caster)) out.push(`${name}: act ${i + 1}'s casterHold holds ${ch.caster}, who is not in it.`);
+      if (!b.lanes?.far.includes(ch.caster) || (a.caster !== undefined && a.caster !== ch.caster))
+        out.push(`${name}: act ${i + 1}'s casterHold ${ch.caster} is not a far-lane caster of the act.`);
+      const g = a.ground ?? b.ground;
+      if (g && !g.some((r) => ch.box.min.x <= r.max.x && ch.box.max.x >= r.min.x && ch.box.min.z <= r.max.z && ch.box.max.z >= r.min.z))
+        out.push(`${name}: act ${i + 1}'s casterHold box does not touch its ground.`);
+    }
   });
   const mains = acts.flatMap((a) => a.mains ?? []);
   if (new Set(mains).size !== mains.length) out.push(`${name} names one of its mains twice.`);
@@ -343,6 +357,9 @@ class Garden {
   /** waiting in hiding, and whose sign is shown */
   private streams: { ids: number[]; from: string[]; batch: number; signSec: number }[] = [];
   private signs: { ids: number[]; hideId: string; at: number }[] = [];
+  /** (casterHold) whether the player's last grounded floor lay inside the open act's casterHold.box, and which caster is currently held */
+  private casterFloor = false;
+  private casterHeld: number | null = null;
   /** who has come out of which hiding place; and of them, who has not been seen long enough yet: s in the picture, s there */
   private readonly outOf = new Map<number, string>();
   private readonly unseen = new Map<number, { seen: number; t: number }>();
@@ -435,6 +452,8 @@ class Garden {
     this.signs = [];
     this.outOf.clear();
     this.unseen.clear();
+    this.casterFloor = false;
+    this.casterHeld = null;
   }
   /** Is `id` in any act's company or wave (brought in when its act opens, not pre-spawned at level load)? */
   deferred(id: number): boolean {
@@ -491,9 +510,9 @@ class Garden {
     return [keeper, second].every((id) => id === undefined || fallen.has(id))
       && this.roster(k).every((id) => fallen.has(id) || (this.called.has(id) && !this.landed.has(id) && !up.has(id) && !this.coming(id, fallen)));
   }
-  /** Is he kept from beginning anything by the garden itself, though he does not wait: the second, an archer whose turn it is not? */
+  /** Is he kept from beginning anything by the garden itself, though he does not wait: the second, an archer whose turn it is not, or a caster held off the top? */
   kept(id: number): boolean {
-    return this.standing?.id === id || this.benched.has(id);
+    return this.standing?.id === id || this.benched.has(id) || this.casterHeld === id;
   }
   /** Does he already wait, or has he broken off? Then an entrance changes nothing for him. */
   aside(id: number): boolean {
@@ -522,6 +541,11 @@ class Garden {
   /** Nobody of it waits any more (it is won, at rest or starts over), and no act's ground is the battle's. */
   dismiss(world: PhysicsWorld, now: number): void {
     if (this.moves) setActiveActGround(world, this.groupId, null);
+    if (this.casterHeld !== null) {
+      squadFor(world, this.groupId).turn?.hold(this.casterHeld, now);
+      this.casterHeld = null;
+    }
+    this.casterFloor = false;
     if (this.quarters) {
       const { turn } = squadFor(world, this.groupId);
       for (const id of [...this.benched, ...(this.standing ? [this.standing.id] : [])]) turn?.hold(id, now);
@@ -598,6 +622,7 @@ class Garden {
       this.loose(ctx, up, turn);
     }
     if (this.unseen.size) this.untilSeen(ctx, up, fallen, turn);
+    this.holdCaster(ctx, up, fallen, turn);
     // THE TURN: whose act it is, who needs a place near him, and whose every second far turn is
     // (the keeper is down and others of its mains are not: the first of them has his place. Whoever has it must not be one of the ring too, or he would wait for a place for ever)
     let now = this.duel?.on ?? this.keeper();
@@ -606,7 +631,25 @@ class Garden {
     if (now !== undefined && this.stands.has(now)) now = undefined;
     if (big && (now === undefined || !up.has(now))) now = this.acts[this.act - 1].mains?.find((id) => up.has(id) && !this.stands.has(id) && !this.waiting.has(id) && !this.broken.has(id) && !this.far.has(id));
     turn?.stage(now !== undefined && up.has(now) ? now : null, new Set([...this.called.keys()].filter((id) => id !== now && !this.broken.has(id) && !this.far.has(id) && (!up.has(id) || onFoot(up.get(id)!)))), this.acts[this.act - 1]?.press);
-    turn?.farShare(caster !== undefined && up.has(caster) && this.landed.has(caster) && !this.broken.has(caster) && !this.stands.has(caster) ? caster : null);
+    turn?.farShare(caster !== undefined && this.casterHeld !== caster && up.has(caster) && this.landed.has(caster) && !this.broken.has(caster) && !this.stands.has(caster) ? caster : null);
+  }
+  /** TOWER-TOP CASTER HOLD (act.casterHold; Lead b85e9590, 50d35525): while `whileAlive` lives and the player's last grounded
+   *  floor lies inside `box`, hold `caster` on the far lane (a jump on the top keeps the hold; hanging at the rim does not;
+   *  an already-open cast is not cut off). Releases on the exact step `whileAlive` falls or the player lands outside `box`. */
+  private holdCaster(ctx: SimContext, up: ReadonlyMap<number, Member>, fallen: ReadonlySet<number>, turn: SharedTurn | null): void {
+    const ch = this.act > 0 && this.fellT === null ? this.acts[this.act - 1].casterHold : undefined;
+    const p = ctx.player;
+    if (ch && p?.alive() && p.view().grounded) this.casterFloor = standsOn(p, [ch.box]);
+    const ready = !!ch && (!this.actOf.has(ch.caster) || this.landed.has(ch.caster));
+    const hold = !!ch && ready && this.casterFloor && !fallen.has(ch.whileAlive) && up.has(ch.whileAlive) && up.has(ch.caster) && !this.waiting.has(ch.caster) && !this.broken.has(ch.caster) && !this.stands.has(ch.caster);
+    if (hold) {
+      this.casterHeld = ch.caster;
+      turn?.hold(ch.caster, Infinity);
+    } else if (this.casterHeld !== null) {
+      const id = this.casterHeld;
+      this.casterHeld = null;
+      if (!this.waiting.has(id) && !this.broken.has(id) && !this.stands.has(id) && (!this.actOf.has(id) || this.landed.has(id))) turn?.hold(id, ctx.time);
+    }
   }
   private claim(world: PhysicsWorld): void {
     if (this.moves && this.act > 0) setActiveActGround(world, this.groupId, this.between() ? this.floor : this.here());
@@ -945,6 +988,11 @@ class Garden {
     this.actT = 0;
     this.fellT = null;
     this.duel = null;
+    if (this.casterHeld !== null) {
+      turn?.hold(this.casterHeld, ctx.time);
+      this.casterHeld = null;
+    }
+    this.casterFloor = false;
     this.claim(ctx.physics);
     if (act.ground) {
       this.grace = GARDEN.actGraceSec;

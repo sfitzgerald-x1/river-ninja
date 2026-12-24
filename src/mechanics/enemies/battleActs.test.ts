@@ -2800,3 +2800,130 @@ describe('summer: the knight and his guard of two stand by on the tower\'s top',
       .toEqual([expect.stringMatching(new RegExp(`caster ${CASTER} is not in its company or later waves`))]);
   });
 });
+
+// ------------------------------------------------------------------------------------------------ tower-top sorcerer hold (Battle.acts[k].casterHold)
+describe("summer: the sorcerer holds his casts at a player on the tower's top while the knight lives (`casterHold`)", () => {
+  const KNIGHT = K3, TOP_BOX = box3(-12, 2.8, 12, -2, 8, 24);
+  const DECK: Level['solids'] = [solid(box3(-12, 0, 12, -2, 3, 24))];
+  const ON_TOP = at(-3, 3.01, 16), ON_LAWN = at(-0.5, 0, 16), AT_RIM = at(-1.5, 1.8, 16);
+  /** Real heavy (knight) on the 3 m tower top, real sorcerer at (0, 0, 30) in unobstructed view from top, east rim, and lawn. */
+  const towerFight = (withHold = true) => {
+    const people: EnemySpawn[] = [
+      { ...who(KNIGHT, -8, 20, 'heavy'), pos: at(-8, 3, 20) },
+      who(CASTER, 0, 30, 'sorcerer'),
+    ];
+    const act: GardenAct = {
+      keeper: KNIGHT,
+      mains: [KNIGHT, CASTER],
+      company: [CASTER],
+      caster: CASTER,
+      ...(withHold ? { casterHold: { caster: CASTER, whileAlive: KNIGHT, box: TOP_BOX } } : {}),
+    };
+    const f = real(people, [act], [], [CASTER], {}, DECK);
+    return f;
+  };
+  const casts = (f: ReturnType<typeof towerFight>) => f.tells(CASTER);
+
+  it('1. knight alive, player grounded on the tower top for 30 s: no cast begins, and sorcerer is not marked standsBy', () => {
+    // GUARDS battle.ts Garden.holdCaster: `turn.hold(ch.caster, Infinity)` while `casterFloor && !fallen.has(whileAlive)`
+    const f = towerFight(true);
+    Object.assign(f.he, ON_TOP);
+    f.run(30);
+    expect(casts(f), 'no sorcerer cast for 30 s on top while knight lives').toEqual([]);
+    expect(standsBy(f.w.sim.physics, f.of(CASTER)), 'not counted as standing by').toBe(false);
+    expect(f.b.reports()[0].state).toBe('fighting');
+  });
+
+  it('2. knight alive, player jumps on the tower top for 10 s: no cast begins (last grounded floor stays inside box)', () => {
+    // GUARDS battle.ts Garden.holdCaster: `casterFloor` updated only while `p.view().grounded`
+    const f = towerFight(true);
+    Object.assign(f.he, ON_TOP);
+    f.run(1); // land on the top first so last grounded floor is inside TOP_BOX
+    expect(f.w.player.view().grounded).toBe(true);
+    // Repeated realistic 2.5 m jumps on the top for 10 s (stays below SORCERER_AI.respawnJump = 6 m)
+    for (let k = 0; k < 600; k++) {
+      const air = k % 40 < 30;
+      Object.assign(f.he, at(ON_TOP.x, air ? 5.5 : ON_TOP.y, ON_TOP.z));
+      if (air) {
+        (f.w.player as unknown as { grounded: boolean }).grounded = false;
+        f.w.player.vel.y = 4;
+      }
+      f.step();
+    }
+    expect(casts(f), 'jumping on the top for 10 s never opens a cast').toEqual([]);
+  });
+
+  it('3. knight alive, player on the lawn or hanging at the rim: sorcerer casts as today; an open cast finishes if he steps onto the top', () => {
+    // GUARDS battle.ts Garden.holdCaster: lawn/rim not held; turn.hold never calls callOff on an active cast
+    const f = towerFight(true);
+    Object.assign(f.he, ON_LAWN);
+    expect(f.run(12, () => casts(f).length > 0), 'on lawn with knight alive: sorcerer casts as today').toBe(true);
+    // Hanging at the rim (never grounded on top): still casts
+    const g = towerFight(true);
+    Object.assign(g.he, ON_LAWN);
+    g.run(0.5); // last grounded floor is the lawn (outside TOP_BOX)
+    Object.assign(g.he, AT_RIM); // hanging at east rim, airborne
+    const rimCast = g.run(12, () => {
+      (g.w.player as unknown as { grounded: boolean }).grounded = false;
+      g.w.player.vel.y = 0;
+      return casts(g).length > 0;
+    });
+    expect(rimCast, 'hanging at the rim from below: sorcerer still casts').toBe(true);
+    // Already-begun cast is NOT cut off when player steps onto the top
+    const h = towerFight(true);
+    Object.assign(h.he, ON_LAWN);
+    expect(h.run(12, () => casts(h).length > 0)).toBe(true);
+    Object.assign(h.he, ON_TOP); // step onto top mid-cast
+    expect(h.run(4, () => h.air().length > 0), 'open cast finishes and launches projectiles').toBe(true);
+  });
+
+  it('4. knight falls while player is on top -> casts within 8 s; stepping off top onto lawn while knight lives -> casts within 8 s', () => {
+    // GUARDS battle.ts Garden.holdCaster: release branch `turn.hold(id, ctx.time)` on knight fall and on landing outside box
+    const f = towerFight(true);
+    Object.assign(f.he, ON_TOP);
+    f.run(5);
+    expect(casts(f)).toEqual([]);
+    // Knight falls while player stays on top
+    f.fell(KNIGHT);
+    const fellAt = f.w.sim.time;
+    expect(f.run(8, () => casts(f).length > 0), 'sorcerer casts within 8 s after knight falls').toBe(true);
+    expect(casts(f)[0].time - fellAt).toBeLessThanOrEqual(8);
+
+    // Player leaves top and lands on lawn while knight still lives
+    const g = towerFight(true);
+    Object.assign(g.he, ON_TOP);
+    g.run(5);
+    expect(casts(g)).toEqual([]);
+    Object.assign(g.he, ON_LAWN); // back on lawn
+    const leftAt = g.w.sim.time;
+    expect(g.run(8, () => casts(g).length > 0), 'sorcerer casts within 8 s after player lands on lawn').toBe(true);
+    expect(casts(g)[0].time - leftAt).toBeLessThanOrEqual(8);
+  });
+
+  it('5. level check (gardenProblems): validates both ids, far-lane caster, and ground overlap', () => {
+    // GUARDS battle.ts gardenProblems: casterHold validation
+    const base = (ch: NonNullable<GardenAct['casterHold']>, more: Partial<GardenAct> = {}, far: number[] = [CASTER]) =>
+      gardenProblems({ groupId: G, gap: 0.4, ground: GROUND, acts: [{ keeper: KNIGHT, company: [CASTER], caster: CASTER, casterHold: ch, ...more }, { keeper: K4 }], lanes: { far } });
+    expect(base({ caster: CASTER, whileAlive: KNIGHT, box: TOP_BOX })).toEqual([]);
+    expect(base({ caster: CASTER, whileAlive: 9999, box: TOP_BOX })).toEqual([expect.stringMatching(/casterHold waits for 9999/)]);
+    expect(base({ caster: 9999, whileAlive: KNIGHT, box: TOP_BOX })).toEqual([
+      expect.stringMatching(/casterHold holds 9999/),
+      expect.stringMatching(/casterHold 9999 is not a far-lane caster/),
+    ]);
+    expect(base({ caster: KNIGHT, whileAlive: KNIGHT, box: TOP_BOX })).toEqual([expect.stringMatching(/not a far-lane caster/)]);
+    expect(base({ caster: CASTER, whileAlive: KNIGHT, box: box3(80, 0, 80, 90, 5, 90) })).toEqual([expect.stringMatching(/casterHold box does not touch its ground/)]);
+  });
+
+  it('6. parity: a battle without casterHold plays step for step as on main', () => {
+    // GUARDS battle.ts Garden.holdCaster: inert when `casterHold` is absent
+    const run = () => {
+      const f = towerFight(false);
+      Object.assign(f.he, ON_TOP);
+      f.run(12);
+      return casts(f).map((e) => [e.p.enemyId, e.p.kind, e.time]);
+    };
+    const a = run();
+    expect(a.length, 'without casterHold: sorcerer casts on top as on main').toBeGreaterThan(0);
+    expect(run()).toEqual(a);
+  });
+});

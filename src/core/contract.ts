@@ -1283,6 +1283,8 @@ export interface Battle {
     refill?: { ids: number[]; for?: number[]; to: number; from: string[]; batch?: number; signSec?: number };
     /** Later sub-waves in this season triggered by engagement on a box (`engagedOn`) or named ids falling (`allFallen`), optional `after` s delay. Absent = none. */
     later?: { ids: number[]; from?: string[]; after?: number; when: { kind: 'engagedOn'; id: number; box: Box3; fallbackSec?: number } | { kind: 'allFallen'; ids: number[] } }[];
+    /** Holds `caster` (far-lane turn.hold): he begins nothing while `whileAlive` lives and the player's last grounded floor lies inside `box` (a jump on the top keeps the hold; hanging at the rim does not). Absent = none. */
+    casterHold?: { caster: number; whileAlive: number; box: Box3 };
   }[];
   /** (acts) Hiding places fodder emerge from, 3 s after a sign shown there (Garrison gardenWaves.ts). Absent = none. */
   hides?: { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'door' }[];
