@@ -183,6 +183,7 @@ describe("the battle's edge and the berserker's gatehouse, alone on level ground
   });
 
   it("he may run along it only where the plan says, on the battle's side; everywhere else it is closed to a run", () => {
+    const r1 = (v: number) => Math.round(v * 10) / 10;
     const pieces = tagged(EDGE_PARTS.tag), open = pieces.filter((s) => s.runSide), runs = B.edge.runs;
     expect(pieces.filter((s) => !s.slideTop).map(show), 'a plain piece would carry him on both sides').toEqual([]);
     expect(open.filter((s) => s.material === 'roof').map(show), 'never on its tiles').toEqual([]);
@@ -193,8 +194,10 @@ describe("the battle's edge and the berserker's gatehouse, alone on level ground
     // (and it is open over nearly the whole of every stretch: its gates are the rest)
     const long = (s: Solid) => Math.max(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
     expect(open.reduce((n, s) => n + long(s), 0)).toBeGreaterThan(0.85 * runs.reduce((n, q) => n + q.to - q.from, 0));
-    // toward the temple's wall nothing is open within 25 m of it
-    expect(Math.max(...open.map((s) => s.box.max.z))).toBeLessThanOrEqual(B.bounds.z1 - 24);
+    // toward the temple's wall exactly the two stretches the Movement Audit has flown
+    const near = open.filter((s) => s.box.max.z > B.bounds.z1 - 24);
+    expect([...new Set(near.map((s) => `${r1((s.box.min.x + s.box.max.x) / 2)} ${s.runSide}`))].sort()).toEqual(['-26 +x', '64 -x']);
+    expect(near.filter((s) => s.box.min.z < 870.9).map(show)).toEqual([]);
   });
 
   it('nothing to stand on but the stair and the walk', () => {
