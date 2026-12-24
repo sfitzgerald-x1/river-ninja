@@ -153,7 +153,7 @@ export class FireTell {
   /** Whether it burns at this spot; its height into `fy`. Between samples that agree it is the plane through them; where they do not (a bank, a
    *  step, a kerb) the spot itself is asked. */
   private floor(x: number, z: number) {
-    if (this.deck) { this.fy = this.deck.y; return this.deck.open(x, z); }
+    if (this.deck) { this.fy = this.deck.height(x, z); return Number.isFinite(this.fy); }
     let h00: number, h10: number, h01: number, h11: number, c0: number, same: boolean, wet: boolean, fu: number, fv: number, du: number, dv: number;
     if (this.diameter) {
       const dx = x - this.centre.x, dz = z - this.centre.z, r = Math.hypot(dx, dz), wedge = Math.PI * 2 / this.edges, turn = (Math.atan2(dz, dx) + Math.PI * 2) % (Math.PI * 2) / wedge, f = Math.min(r / this.wide, 1) * radialSteps;

@@ -56,6 +56,7 @@ class Ring {
   radius = 0;
   halfWidth = 0;
   height = 0;
+  deckY?: number;
   dirty = false;
   readonly center = new T.Vector3();
   readonly mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
@@ -84,7 +85,7 @@ class Ring {
     const u = this.mesh.material.uniforms;
     u.clock.value = time; u.lit.value = +this.lit; u.height.value = this.lit ? this.height : Math.min(.55, this.height);
     if (this.dirty) {
-      const deck = deckAt?.(this.center, this.radius + this.halfWidth);
+      const deck = deckAt?.(this.center, this.radius + this.halfWidth, this.deckY);
       const geometry = this.mesh.geometry, p = geometry.getAttribute('position'), indices = geometry.index!;
       let count = 0;
       for (let layer = 0; layer < 2; layer++) {
@@ -95,10 +96,10 @@ class Ring {
           const offset = .46 + .11 * Math.sin(13*a + layer) + .05 * Math.sin(31*a);
           const r = this.radius + (layer ? -1 : 1) * this.halfWidth * offset;
           const x = this.center.x + r * Math.sin(a), z = this.center.z + r * Math.cos(a);
-          const y = deck?.y ?? ground(x, z, this.center.y);
+          const floor = deck ? deck.height(x,z) : ground(x, z, this.center.y);
           // Omit the span rather than stretch a skin down a cliff or across a post.
-          const open = !deck || deck.open(x, z);
-          if (previousOpen && open && (!deck || deck.open((x + p.getX(j-2)) / 2, (z + p.getZ(j-2)) / 2))) {
+          const open = Number.isFinite(floor), y = open ? floor : this.center.y;
+          if (previousOpen && open && (!deck || Number.isFinite(deck.height((x + p.getX(j-2)) / 2, (z + p.getZ(j-2)) / 2)))) {
             indices.setXYZ(count, j-2, j-1, j); indices.setXYZ(count + 3, j, j-1, j+1); count += 6;
           }
           previousOpen = open;
@@ -123,6 +124,7 @@ export class FireCages {
     let r = this.rings.find(k => k.ownerId < 0);
     if (!r) this.rings.push(r = new Ring(this.scene));
     r.ownerId = e.ownerId; r.tellId = e.tellId; r.lit = false;
+    r.deckY = e.deckY;
     r.radius = e.radius; r.halfWidth = e.halfWidth; r.height = e.hurtHeight; r.move(e.a);
   }
   move(e: GameEvents['groundTellMove']) { const r = this.find(e); if (r && !r.lit) r.move(e.a); }

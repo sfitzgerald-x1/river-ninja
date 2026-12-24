@@ -2419,10 +2419,10 @@ describe('enemy weapon trails', () => {
       const terrain = terrainFromFn(-24, -24, 1, 49, 49, () => 0);
       const solids = [{ box: { min: v3(-16,y-.3,-22), max: v3(16,y,10) }, id: 1, material: 'wood' }];
       vfx.setPhysics(new PhysicsWorld({ terrain, solids, zones: [], rivers: [] } as unknown as Level));
-      caster.rainMarks = Array.from({ length: rain }, (_, i) => ({ x: 3*(i%6)-8, y, z: 3*Math.floor(i/6)-10, radius: 1.2, of: 1, left: .5 }));
+      caster.rainMarks = Array.from({ length: rain }, (_, i) => ({ x: 3*(i%6)-8, y, deckY:y, z: 3*Math.floor(i/6)-10, radius: 1.2, of: 1, left: .5 }));
     }
     vfx.update(0, views, 0);
-    bus.emit('groundTell', { ownerId: 20, kind: 'fireRing', a: v3(0,y,-6), radius: 8, halfWidth: 1.1, duration: 2, dangerStart: 1.5 });
+    bus.emit('groundTell', { ownerId: 20, kind: 'fireRing', a: v3(0,y,-6), deckY: rain ? y : undefined, radius: 8, halfWidth: 1.1, duration: 2, dangerStart: 1.5 });
     const ring = vfx['warnings'].find(w => w.remaining)!;
     const draw = ring.draw.bind(ring);
     let written = 0;
