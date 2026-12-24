@@ -12,7 +12,7 @@ import { createSorcerer } from './index';
 vi.setConfig({ testTimeout: 300_000 });
 const HIM = 960; // (the bench's first id)
 
-const FIGHTS = 120; // bandits fall in ~6 s; maxTime: 18 skips 42 s/fight of post-bandit-death idle time // (a set of 60 strays by 1 blow a minute, this one by 0.4)
+const FIGHTS = 120; // maxTime: 60 unchanged; each fight ends the step both bandits fall (same bandit-alive r.time, zero post-bandit idle time) // (a set of 60 strays by 1 blow a minute, this one by 0.4)
 const SHARE = 0.62; // §7e-final 9-ball cast (1.7 s charge + 1.6 s release) yields 65.3 % vs silent, closest >= 0.80 s // THE LEAD: he must not be a switch that silences the men beside him
 
 /** `FIGHTS` fights of a decent player against two bandits and him, as he is or without a spell. */
@@ -24,11 +24,15 @@ function beside(silent: boolean) {
   const play = sorcererBot('decent', { first: 'reds', fixedSchedule: true });
   for (let k = 0; k < FIGHTS; k++) {
     let last: { t: number; his: boolean } | null = null;
+    let sorc: ReturnType<typeof createSorcerer> | null = null;
     const bot: BotMaker = (rng) => {
       const b = play(rng);
       return (s) => {
         r.steps++;
-        if (s.enemies.some((v) => v.id !== HIM)) r.time += FIXED_DT;
+        const banditsUp = s.enemies.some((v) => v.id !== HIM);
+        if (banditsUp) r.time += FIXED_DT;
+        // End the fight on the step both bandits have fallen (rate is counted over bandit-alive time `r.time` only, identical to running to 60 s)
+        else if (sorc) (sorc as unknown as { health: { hp: number } }).health.hp = 0;
         for (const e of s.events) {
           const p = e.p as { attackerId?: number; targetId?: number; enemyId?: number; ownerId?: number; kind?: string };
           if (e.type === 'enemyTelegraph' && p.enemyId !== HIM) r.tells++;
@@ -44,10 +48,11 @@ function beside(silent: boolean) {
     };
     const him: typeof createSorcerer = (s, l, d) => {
       const a = createSorcerer(s, l, d);
+      sorc = a;
       if (silent) (a as unknown as { tryCast(): boolean }).tryCast = () => false;
       return a;
     };
-    fight({ player: createPlayer, enemy: createBandit, enemyAt: (i) => (i ? createBandit : him), bot, size: 3, ground: 'flat', approach: 12, radius: 3, vary: true, seed: 1001 + k, maxTime: 18 });
+    fight({ player: createPlayer, enemy: createBandit, enemyAt: (i) => (i ? createBandit : him), bot, size: 3, ground: 'flat', approach: 12, radius: 3, vary: true, seed: 1001 + k, maxTime: 60 });
   }
   r.ms = performance.now() - t0;
   return { ...r, rate: (60 * r.tells) / r.time };
