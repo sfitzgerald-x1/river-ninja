@@ -444,6 +444,8 @@ export interface EnemySpawn {
   debugHp?: number;
   /** Fodder enemy (garden's big battle): 20 health; fills the player's abilities by a quarter of a kill. Counts as a whole kill in the score. Absent = ordinary enemy. */
   fodder?: boolean;
+  /** His class's health times this (garden leaders: e.g. 2 for berserker, 1.5 for knight/Sorceress/ronins); absent = 1. Rounded up to at least 1; ignored on `fodder: true`. */
+  hpMul?: number;
   /** The Shogun only (`kind: 'shogun'` with `boss: 'shogun'` or absent). Finite and greater than zero; default 1.
    *  Multiply the normal stage-one pool, round to the nearest integer with ties up, and clamp to at least 1 HP. The
    *  palace's 1.1 changes 340 to 374. The normal stage-two pool and all fractional thresholds are unchanged;
