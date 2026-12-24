@@ -27,7 +27,10 @@ import { GARDEN } from './garden';
 import { gardenDoors } from './gardenDoors';
 import { gardenEdge } from './gardenEdge';
 import { gardenLayouts } from './gardenLayouts';
+import { gardenBorder } from './gardenBorder';
 import { gardenScenes } from './gardenScenes';
+import { gardenTower } from './gardenTower';
+import { gardenWalk } from './gardenWalk';
 import { gardenParts } from './gardenParts';
 import { GARDEN_PLAN, type Rect } from './gardenPlan';
 import { GORGE_FILL, gorgeRocks } from './gorgeFill';
@@ -97,9 +100,14 @@ export const COURT = {
   west: { x0: WEST.west.x0, z0: STEP_OUT, x1: WEST.west.x1, z1: WEST.west.z0, top: WEST.top },
   /** THE STEP AT THE HALL: from the west wall to the hall's west wall, in line with the wall across the hall */
   step: { x0: GROUND.x0, z0: STEP_OUT, x1: GARDEN.hall.west[0], z1: CORNER.z, top: 85 },
-  east: { x0: GROUND.x1, z0: GROUND.z0, x1: EAST_OUT, z1: GROUND.z1 + 1, top: 86 },
+  east: { x0: GROUND.x1, z0: GROUND.z0, x1: EAST_OUT, z1: GROUND.z1 + 1, top: 86,
+    /** BEHIND SUMMER's TOWER IT IS HIGHER, and goes down to the rest in a step: [to this z, top]. From the tower's roofs the player comes 16.5 m up at it, and 3.6 m have to be left (the Movement Audit, 24 Dec) */
+    higher: [[860, 88.5], [864, 87.3]] as [number, number][] },
   /** THE SOUTH WALL from the lane's old east end on, as high as beside it. `grille`: where the stream comes in, shut, so high */
-  south: { x0: ARROW_WALK.gardenWall.x1, z0: ARROW_WALK.gardenWall.z0, x1: EAST_OUT, z1: ARROW_WALK.gardenWall.z1, top: LADDER.barrierSpine, grille: { head: LADDER.floor + 1.4, tag: 'garden-water-gate' } },
+  south: { x0: ARROW_WALK.gardenWall.x1, z0: ARROW_WALK.gardenWall.z0, x1: EAST_OUT, z1: ARROW_WALK.gardenWall.z1, top: LADDER.barrierSpine,
+    /** HIGHER BEHIND SUMMER's TOWER, with a step on either side: [from, to, top]. Off a launched archer he comes 19 m up at it there */
+    higher: [[66, 70, 88.6], [70, 100, 91], [100, 104, 88.6]] as [number, number, number][],
+    grille: { head: LADDER.floor + 1.4, tag: 'garden-water-gate' } },
   /** THE HALL's EAST WALL GIVES NO HOLD: 20 m plain toward the inner wall. The last `deep` of every piece whose face is `x` is a solid of its own that sheds
    *  him, on the same face; `pieces`: how many stand there.
    *  `on`: ITS OWN SWITCH, read when the garden is built (the Movement Audit flies it with and without). Off, the wall is whole and he can run along it */
@@ -368,8 +376,10 @@ function stepAtHall(S: Site): void {
   wall(S, r, top);
 }
 function eastWall(S: Site): void {
-  const { top, ...r } = COURT.east;
-  wall(S, r, top);
+  const { top, higher, ...r } = COURT.east;
+  let from = r.z0;
+  for (const [to, high] of higher) { wall(S, { ...r, z0: from, z1: to }, high); from = to; }
+  wall(S, { ...r, z0: from }, top);
 }
 
 /** where the stream passes under the south wall: as wide as it is, round its first point */
@@ -379,10 +389,14 @@ export function waterGate(): Rect {
 }
 /** (its corner behind the east wall is a piece of its own: the drawing puts its tiles on what looks into the garden) */
 function southWall(S: Site): void {
-  const { top, grille, ...r } = COURT.south, G = waterGate();
-  wall(S, { ...r, x1: G.x0 }, top);
-  wall(S, G, top, grille.head);
-  wall(S, { ...r, x0: G.x1, x1: GROUND.x1 }, top);
+  const { top, grille, higher, ...r } = COURT.south, G = waterGate();
+  // (cut where its top steps and on either side of the grille, which lies under one of the pieces)
+  const cuts = [...new Set([r.x0, ...higher.flatMap(([a, b]) => [a, b]), G.x0, G.x1, GROUND.x1])].sort((p, q) => p - q);
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const [x0, x1] = [cuts[i], cuts[i + 1]], m = (x0 + x1) / 2, high = higher.find(([a, b]) => m > a && m < b)?.[2] ?? top;
+    if (m > G.x0 && m < G.x1) wall(S, G, high, grille.head);
+    else wall(S, { ...r, x0, x1 }, high);
+  }
   wall(S, { ...r, x0: GROUND.x1 }, top);
 }
 /** THE STREAM's GRILLE, shut, as thick as the wall and flush with it. It gives no hold: its upper edge, flush under the wall, would be one */
@@ -394,8 +408,9 @@ function waterGrille(S: Site): void {
 
 /** THE PIERS: they break the long walls' faces toward the inner wall. As high as their wall, and shedding him as it does. */
 function eastPiers(S: Site): void {
-  const { deep, wide, east } = GARDEN_PLAN.buttresses, { x0: face, top } = COURT.east;
-  for (const z of east) wall(S, { x0: r3(face - deep), z0: z, x1: face, z1: r3(z + wide) }, top);
+  const { deep, wide, east } = GARDEN_PLAN.buttresses, { x0: face, top, higher } = COURT.east;
+  // (as high as the wall behind them)
+  for (const z of east) wall(S, { x0: r3(face - deep), z0: z, x1: face, z1: r3(z + wide) }, higher.find(([to]) => z + wide <= to)?.[1] ?? top);
 }
 function westPiers(S: Site): void {
   const { deep, wide, west } = GARDEN_PLAN.buttresses, { x1: face, top } = COURT.west;
@@ -530,6 +545,9 @@ const PARTS: [string, (S: Site) => void][] = [
   ['edge', (S) => gardenEdge(S)],
   ['doors', (S) => gardenDoors(S)],
   ['scenes', (S) => gardenScenes(S)],
+  ["spring's walk", (S) => gardenWalk(S)],
+  ["summer's tower", (S) => gardenTower(S)],
+  ['river', (S) => gardenBorder(S)],
   ['layouts', (S) => gardenLayouts(S)],
   ['pagoda', (S) => pagoda(S)],
   ['garden', (S) => gardenParts(S)],

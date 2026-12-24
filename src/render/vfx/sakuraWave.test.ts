@@ -9,6 +9,12 @@ const wave = (): PetalWaveView => ({
 });
 
 describe('the crescent follows the live wave, not the caster', () => {
+  it('keeps the fallen leaves after the autumn caster vanishes, then resets to blossom', () => {
+    const track = new WaveTrack();
+    track.sample(wave(), 0, true);
+    expect(track.sample(undefined, .6)?.autumn).toBe(true);
+    expect(track.sample(wave(), .1)?.autumn).toBe(false);
+  });
   it('puts both tips ahead and the body behind the front, including on a rotated slope', () => {
     const track = new WaveTrack(), w = wave();
     const a = track.sample(w, 0)!;

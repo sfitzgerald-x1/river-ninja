@@ -47,10 +47,13 @@ import { Pond, stillWater } from './pond';
 import { Koi } from './koi';
 import { cobbleBridges } from './cobbleBridge';
 import { waterfall } from './falls';
+import { borderFall } from './gardenBorder';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost, matchingPost, portalPosts } from './portal';
 import { treeSight } from './foliageFade';
 import { SwingGate } from './gate';
+import { gardenSeal, type SealSeason } from './gardenSeal';
+import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 import { GardenCues } from './gardenCues';
 import { leafGroup } from './gardenLeaves';
 import { SealedRooms } from './sealedRoom';
@@ -114,8 +117,9 @@ export class InkWorldRenderer implements WorldRenderer {
   private stables: T.Mesh[] = [];
   private tracks?: SnowTracks;
   private seasons?: GardenSeasons;
+  private seal?: ReturnType<typeof gardenSeal>;
   private gardenCues?: GardenCues;
-  private gardenTrees?: (eye:T.Vector3)=>void;
+  private gardenTrees?: (eye:T.Vector3,dt:number,actors?:readonly CharacterView[])=>void;
   private snowBanks?: ReturnType<typeof snowBanks>;
   private hearth?: ReturnType<typeof campfires>;
   private rustle?: ReturnType<typeof ambushRustle>;
@@ -433,6 +437,8 @@ export class InkWorldRenderer implements WorldRenderer {
       for(const gate of tunnel) f.decor(gate,terrain,portalSolids);
     }]);
     for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)&&!patio?.handled.has(s)&&!gates.sakura?.handled.has(s)) {
+      // The great cherry's upper collider shares the bole in gardenWoods.
+      if(s.tag==='cherry-walk-trunk') continue;
       const plank=walk?.get(s);
       if(plank) { batch(s.box.min,f=>drawWalk(f,plank)); continue; }
       if(shafts.has(s)) continue;
@@ -755,13 +761,26 @@ export class InkWorldRenderer implements WorldRenderer {
     const joins=tributaries(level);
     const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll,
       riverMouths(r,surfaces), joins.get(r)));
-    for (const m of [...water, ...falls.flatMap(f=>waterfall(f,field,level.rivers,terrain)), mist(level, field, toll)]) {
+    const cascade=seasons&&walls.find(s=>s.tag==='border-cascade'&&s.slideTop);
+    const spring=cascade?waterfall(borderFall(cascade),field):[];
+    // Four soft blooms suffice for the 2 m garden spill. The broad river’s
+    // fifteen overlap into solid white here. Keep every fourth spray quad.
+    if(spring.length) {
+      const spray=spring[1].geometry;
+      spray.setIndex(Array.from(spray.index!.array).filter((_,i)=>i%24<6));
+    }
+    for (const m of [...water,...spring,...falls.flatMap(f=>waterfall(f,field,level.rivers,terrain)), mist(level, field, toll)]) {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);
     }
     for(const item of this.root.children) if(item instanceof T.Light) item.layers.enable(GHOST_LAYER);
     scene.add(this.root);
     const grove = this.grove;
+    if(garden && seasons) {
+      const seal=this.seal=gardenSeal(terrain.height(...GARDEN_PLAN.seal.at));
+      this.root.add(seal.mesh);
+      this.ready=Promise.all([this.ready,seal.ready]).then(()=>{});
+    }
     if(this.snowBanks) this.ready=Promise.all([this.ready,this.snowBanks.ready]).then(()=>{});
     // Use the forest’s own cutouts for the 16 garden cultivars; no second fetch.
     const plant=(forest:Promise<Awaited<ReturnType<typeof readForest>>|undefined>)=>{
@@ -838,6 +857,7 @@ export class InkWorldRenderer implements WorldRenderer {
 
   setBerserkerGateOpen(open:boolean) { this.setGardenDoorOpen(1,open); }
   setGardenDoorOpen(group:1|2|3|4,open:boolean) { this.gardenCues?.setGateOpen(open,group); }
+  setGardenSeal(season:SealSeason,strength:number) { this.seal?.set(season,strength); }
   setPagodaLit(lit:boolean) { this.gardenCues?.setLit(lit); }
 
   setBattles(list:readonly BattleView[]) {
@@ -876,7 +896,7 @@ export class InkWorldRenderer implements WorldRenderer {
       far.visible = !near.visible;
     }
     if (this.grove?.update(camera, dt, actors, simDt, this.root.parent?.userData.pressed)) this.stems?.update(camera.position,camera.userData.overview);
-    this.gardenTrees?.(camera.position);
+    this.gardenTrees?.(camera.position,dt,actors);
     this.canes?.update(camera,dt,actors);
     this.sight.update(camera,dt,actors);
     // After the gates and Sight: a panel that turns see-through on this frame shows the valley on this frame.
@@ -930,6 +950,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(this.seasons) resources.add(this.seasons.texture);
     this.seasons=undefined;
     this.gardenTrees=undefined;
+    this.seal=undefined;
     this.gardenCues=undefined;
     // The original owns the inkMap lease even if only its clones were drawn.
     if (this.formMaterial) resources.add(this.formMaterial);

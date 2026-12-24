@@ -30,38 +30,37 @@ export function gardenRidge(level:Level) {
 
 export function gardenSeasons(level:Level):GardenSeasons|undefined {
   if(!courtStands(level)) return;
-  const {summer,autumn,spring,winter,blend}=GARDEN_PLAN.seasons;
-  const half=blend/2, {gravel,berserkerGate}=GARDEN_PLAN;
-  const bowl=(gravel.x0+gravel.x1)/2;
+  const {seal:{at:[cx,cz],r},border,gravel}=GARDEN_PLAN;
   const data=new Uint8Array(width*height*4);
-  // The central bank curls round the entrance cedars, then follows the
-  // east shore of the ice. Further west the pine grove wraps the gravel
-  // and turns south between the den maple and the pair of wall pines.
-  const shore=(spring[0]+winter[0])/2+4;
-  const banks=Array.from({length:height},(_,j)=>{
-    const z=near+j*step;
-    return T.MathUtils.lerp(20,shore,smooth(z,842,855))+Math.sin((z-855)*.15);
-  });
+  // The carved axes continue to the edge of the seal. To the west the
+  // frost falls to the hall corner. To the east both banks take their
+  // colour from the river, leaving one filter step inside each bank.
+  const line=[...border.line,[cx+r,cz]];
+  const snow=gravel.z0-2.5;
   for(let i=0;i<width;i++) {
-    const x=left+i*step;
-    // Follow the oval's south lip up to the lake. Two maples stand in the
-    // narrow strip of autumn between the gravel and the audience hall.
-    const u=Math.max(0,(x-bowl)/(gravel.x1-bowl));
-    const lip=gravel.z0-2.5+10*u*u;
-    const lake=(autumn[1]+winter[1])/2-.5+Math.cos((x+23)*.19);
-    const ice=T.MathUtils.lerp(lip,lake,smooth(x,gravel.x1-4,gravel.x1+3));
-    const pines=1-smooth(x,bowl-5,bowl+2);
-    // Spring bends down the avenue to the gate, but not over the summer
-    // stream. Keep the colour changes across the open fight legible.
-    const gate=berserkerGate.x;
-    const avenue=smooth(x,gate-20,gate-6)*(1-smooth(x,gate+4,gate+14));
-    const orchard=(summer[1]+spring[1])/2+1.5+.45*Math.sin((x-90)*.14)-5*avenue;
-    const band=2+3*smooth(x,gravel.x1,gravel.x1+10)-2*smooth(x,0,15);
+    const x=left+i*step,dx=x-cx;
+    const east=smooth(dx,-2.5,2.5);
+    let divide=cz,band=2.5;
+    if(x<hall.x) {
+      // The wall pines flank the den maple. Leave a narrow strip of
+      // autumn between the eastern pine and the hall so the den connects.
+      const den=T.MathUtils.lerp(hall.z,snow,smooth(x,-43,-35));
+      const pine=smooth(x,-35,-30.5)-smooth(x,-30.5,hall.x);
+      divide=T.MathUtils.lerp(den,hall.z+2,pine);
+      band=2;
+    } else if(dx < -r) {
+      divide=T.MathUtils.lerp(snow,cz,T.MathUtils.inverseLerp(hall.x,cx-r,x));
+      band=2+.5*smooth(x,hall.x,hall.x+6);
+    } else if(dx>r) {
+      let j=1;
+      while(j<line.length-1 && x<line[j][0]) j++;
+      const [a,b]=line[j], [u,v]=line[j-1];
+      divide=T.MathUtils.lerp(b,v,T.MathUtils.inverseLerp(a,u,Math.min(x,u)));
+      band=T.MathUtils.lerp(band,border.wide/2-step,smooth(dx,r,border.pool.x-cx));
+    }
     for(let j=0;j<height;j++) {
       const z=near+j*step,rim=smooth(wallDistance(x,z),0,1.25);
-      const east=smooth(x,banks[j]-.6*half,banks[j]+.6*half);
-      const walk=T.MathUtils.lerp(ice,orchard,east);
-      const north=T.MathUtils.lerp(smooth(z,walk-band,walk+band),1,pines);
+      const north=smooth(z,divide-band,divide+band);
       const k=4*(i+j*width);
       // Quantize cumulative weights so that the four bytes sum to exactly 255.
       const south=Math.round(255*rim*(1-north));

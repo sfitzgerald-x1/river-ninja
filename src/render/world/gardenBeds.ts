@@ -6,6 +6,7 @@ import { gardenPaths, gardenBamboo, type Season } from '../../world/journey/pala
 import { ARROW_WALK } from '../../world/journey/palace/arrowWalk';
 import { gardenWeight, type GardenSeasons } from './gardenSeasons';
 import { gardenMoss } from './gardenMoss';
+import { summerCanes } from './gardenCanes';
 import { autumnPlant } from './gardenAutumn';
 import type { Forms } from './forms';
 import { Strokes } from './trees';
@@ -33,6 +34,8 @@ function clearances() {
   const paths=gardenPaths().flatMap(p=>segments(p.points,p.width));
   const lanes=[...paths,...segments(stream.line,stream.wide)];
   function clear(x:number,z:number,r:number,tall:boolean) {
+    const {at,r:radius}=plan.seal;
+    if((x-at[0])**2+(z-at[1])**2<(radius+r)**2) return false;
     if(x-r<bounds.x0||x+r>bounds.x1||z-r<bounds.z0||z+r>bounds.z1) return false;
     if(tall&&(overlaps(x,z,r,open)||overlaps(x,z,r,plan.duel))) return false;
     if(keep.some(b=>overlaps(x,z,r,b))||plan.lanterns.some(([u,v])=>Math.hypot(u-x,v-z)<r+.4)) return false;
@@ -168,6 +171,7 @@ export function plantBeds(ground:Heightfield,tall:Forms,low:Forms,field:GardenSe
   corners(low,ground,field,beds.clear);
   const groups=new Map<number,{season:Season;roots:V[]}>();
   for(const {clump:id,season,x,z} of gardenBamboo()) {
+    if(season==='summer') continue;
     if(Math.min(x-bounds.x0,bounds.x1-x,z-bounds.z0,bounds.z1-z)<3) continue;
     if(!beds.clear(x,z,season==='spring'?.53:1,true)) continue;
     if(!groups.has(id)) groups.set(id,{season,roots:[]});
@@ -179,4 +183,5 @@ export function plantBeds(ground:Heightfield,tall:Forms,low:Forms,field:GardenSe
   }
   gardenMoss(low,ground,field,beds.clear);
   autumn(low,ground,field,beds);
+  return summerCanes(ground,tall,low,beds.clear);
 }

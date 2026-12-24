@@ -61,12 +61,14 @@ describe("the 169 m temple garden's ground", () => {
         ['open ground', GARDEN_BIG.open.x0, GARDEN_BIG.open.x1, GARDEN_BIG.open.z0, GARDEN_BIG.open.z1],
         ['west winter garden', -57, -28, 853, 896],
         ['berserker gatehouse', 74, 84, 859, 875],
-        ['east garden to x 112', 86, 112, 836, 896],
+        ['east garden to x 112', 86, 112, 836, 858],
       ] as const)
         for (let x = x0; x <= x1 + 1e-6; x += 2)
           for (let z = z0; z <= z1 + 1e-6; z += 2) {
             const xx = Math.min(x, x1), zz = Math.min(z, z1);
             if (name === 'open ground' && Math.hypot((xx - GARDEN_BIG.shallow.x) / (GARDEN_BIG.shallow.rx + 1.5), (zz - GARDEN_BIG.shallow.z) / (GARDEN_BIG.shallow.rz + 1.5)) < 1) continue;
+            // (border arm & end pool run along z 861..863, x 42..110; skip points inside the new river arm/pool)
+            if (zz >= 858 && zz <= 866 && xx >= 41) continue;
             if (Math.abs(h(xx, zz) - GARDEN_PLAN.floor) > 0.05) bad.push(`${name} (${xx.toFixed(1)}, ${zz.toFixed(1)}) at ${h(xx, zz).toFixed(2)}`);
           }
 
@@ -109,6 +111,38 @@ describe("the 169 m temple garden's ground", () => {
       }
       if (phOff.waterAt(B.x, B.z)) bad.push('summer stream basin water leaked when off');
 
+      // 5a. Second river arm (border) + end pool + junction at (72, 862) + dry & flat seal (31, 866, r 8) & berserker's lane (107, 880) -> (38, 868)
+      const Br = G.border, BP = Br.pool;
+      for (const [label, px, pz, lo, hi] of [
+        ['border arm mid', 78, 863, 0.25, 0.48],
+        ['border arm spring', 110, 862, 0.25, 0.48],
+        ['stream-border junction', 72, 862, 0.25, 0.48],
+        ['border end pool', BP.x, BP.z, 0.42, 0.58],
+      ] as const) {
+        const w = phOn.waterAt(px, pz);
+        if (!w) bad.push(`${label} has no water at (${px}, ${pz})`);
+        else {
+          const d = w.surfaceY - hf.height(px, pz);
+          if (d < lo || d > hi) bad.push(`${label} depth ${d.toFixed(2)} m at (${px}, ${pz})`);
+        }
+      }
+      // Seal: round, middle (31, 866), radius 7 + 1 = 8 m, dry & flat at 68
+      for (let x = 23; x <= 39; x += 1)
+        for (let z = 858; z <= 874; z += 1) {
+          if (Math.hypot(x - 31, z - 866) > 8) continue;
+          if (phOn.waterAt(x, z)) bad.push(`seal wet at (${x}, ${z})`);
+          if (Math.abs(h(x, z) - 68) > 0.05) bad.push(`seal not 68 at (${x}, ${z}): ${h(x, z).toFixed(2)}`);
+        }
+      // Berserker's lane: 5 m wide (half 2.5 m) along (107, 880) -> (38, 868), dry & flat at 68
+      for (let k = 0; k <= 34; k++) {
+        const u = k / 34, lx = 107 + (38 - 107) * u, lz = 880 + (868 - 880) * u;
+        for (const off of [-2.5, 0, 2.5]) {
+          const px = lx, pz = lz + off;
+          if (phOn.waterAt(px, pz)) bad.push(`berserker lane wet at (${px.toFixed(1)}, ${pz.toFixed(1)})`);
+          if (Math.abs(h(px, pz) - 68) > 0.05) bad.push(`berserker lane not 68 at (${px.toFixed(1)}, ${pz.toFixed(1)}): ${h(px, pz).toFixed(2)}`);
+        }
+      }
+
       // 5b. No stray water anywhere else in the garden (old palace river removed between z 833 and z 898; brook south of z 833 stays)
       const distLine = (pts: readonly (readonly [number, number])[], x: number, z: number) => {
         let best = Infinity;
@@ -125,9 +159,11 @@ describe("the 169 m temple garden's ground", () => {
           if (z < GARDEN_BIG.hallCorner.z && x < GARDEN_BIG.hallCorner.x) continue;
           if (!phOn.waterAt(x, z)) continue;
           const inSpring = Math.hypot((x - Sh.x) / (Sh.rx + 0.5), (z - Sh.z) / (Sh.rz + 0.5)) <= 1.05;
-          const inStream = distLine(Stm.line, x, z) <= G.streamCutWide / 2 + 0.5;
+          const inStream = distLine(G.streamLine, x, z) <= G.streamCutWide / 2 + 0.5;
           const inBasin = Math.hypot((x - B.x) / (B.rx + 0.5), (z - B.z) / (B.rz + 0.5)) <= 1.05;
-          if (!inSpring && !inStream && !inBasin) {
+          const inBorder = distLine(Br.line, x, z) <= Br.wide / 2 + 0.5;
+          const inPool = Math.hypot((x - BP.x) / (BP.rx + 0.5), (z - BP.z) / (BP.rz + 0.5)) <= 1.05;
+          if (!inSpring && !inStream && !inBasin && !inBorder && !inPool) {
             strayWater++;
             if (strayWater <= 5) bad.push(`stray water inside garden at (${x}, ${z})`);
           }

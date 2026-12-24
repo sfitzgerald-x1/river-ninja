@@ -77,9 +77,10 @@ export function shrinesOf(level: Level): readonly PalaceShrine[] {
   // shrine's way starts walking at a zone's MIDDLE (`shrineResumeProblems`): on the steps or before them it finds no way up, on the terrace it stands at the shrine's height
   // (it begins behind gate 3's bar: before it, in the lane, a fight may still be on)
   const wayUp = box3(G3.passage[0], T.top - 0.5, T.passage.z0 + 1.5, G3.passage[1], T.top + 2.4, T.floor.z1);
-  // ITS QUIET IS THE TERRACE AND BOTH ITS FLIGHTS, and ends where the battle's ground begins, at the steps' foot: a circle round it would be a safe place in the
-  // battle. High enough for his jumps (the Mechanics Lead: 5 m over the terrace, 1 m under it)
-  const quiet = [{ ...T.passage, z0: T.passage.z0 + 1.5 }, T.floor, T.down].map((q) => box3(q.x0, GARDEN_PLAN.floor - 1, q.z0, q.x1, T.top + 5, q.z1));
+  // ITS QUIET IS THE LANDING HE COMES IN OVER AND THE PASSAGE BEHIND IT, not the steps down into the garden: round a fight's ground runs a strip 4 m wide in which he is still
+  // pressed, and that may not reach into a shrine's quiet (the Mechanics Lead). A circle round it would be a safe place in the battle. High enough for his jumps (the Mechanics
+  // Lead: 5 m over the landing, 1 m under it)
+  const quiet = [{ ...T.passage, z0: T.passage.z0 + 1.5 }, T.floor].map((q) => box3(q.x0, GARDEN_PLAN.floor - 1, q.z0, q.x1, T.top + 5, q.z1));
   const terraceFloor = over(T.floor.x0, T.floor.z0, T.floor.x1, T.floor.z1, T.top);
   return PALACE_SHRINES.filter((s) => s.key !== 'TERRACE').map((s): PalaceShrine => {
     if (s.key === 'GARDEN GATE') return { ...s, x: E.x, z: E.z, toward: E.toward, lantern: [1.1, -0.5], zones: [wayUp, terraceFloor], quiet };

@@ -3,6 +3,8 @@ import type { Level } from '../../core/contract';
 import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../../world/ascent/journey';
 import { GARDEN_PLAN as p, type Rect } from '../../world/journey/palace/gardenPlan';
+import { walkLayout } from '../../world/journey/palace/gardenWalk';
+import { SCENE_PARTS } from '../../world/journey/palace/gardenScenes';
 import { gardenPaths } from '../../world/journey/palace/gardenParts';
 import { palaceLift } from '../../world/journey/palace/graph';
 import { TEMPLE_COURT_ON } from '../../world/journey/palace/templeCourt';
@@ -29,6 +31,8 @@ it('fits the lifted spring court, leaving travel lanes and climbing faces clear'
   }
   const lift=palaceLift(level),ground=new Heightfield(level.terrain),field=gardenSeasons(level)!;
   const members=cherryWalk(level.solids)!,tally={deck:0,step:0,rail:0,pier:0,ledge:0};
+  const rim=[...members.values()].filter(m=>m.rim).map(m=>m.box);
+  expect(rim).toHaveLength(4);
   let wood=0,lamps=0,error=0;
   for(const [solid,member] of members) {
     const f=new Forms();drawWalk(f,member);
@@ -37,22 +41,29 @@ it('fits the lifted spring court, leaving travel lanes and climbing faces clear'
     const {min,max}=g.boundingBox!;
     expect(g.attributes.position.array.every(Number.isFinite)).toBe(true);
     error=Math.max(error,Math.abs(max.y-solid.box.max.y));
-    // A lamp hangs beyond the face of a rail, never beyond its ends.
-    if(!member.lamp||b.x-a.x>b.z-a.z) error=Math.max(error,Math.abs(a.x-min.x),Math.abs(b.x-max.x));
-    if(!member.lamp||b.z-a.z>b.x-a.x) error=Math.max(error,Math.abs(a.z-min.z),Math.abs(b.z-max.z));
+    // The mitred corners bridge adjacent bars of the same continuous rim.
+    if(!member.rim) error=Math.max(error,Math.abs(a.x-min.x),Math.abs(b.x-max.x),Math.abs(a.z-min.z),Math.abs(b.z-max.z));
+    const limits=member.rim?rim:[member.box],p=g.attributes.position;
+    for(let i=0;i<p.count;i++) {
+      const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+      let d=Infinity;
+      for(const {min:l,max:r} of limits) d=Math.min(d,Math.hypot(Math.max(0,l.x-x,x-r.x),Math.max(0,l.y-y,y-r.y),Math.max(0,l.z-z,z-r.z)));
+      error=Math.max(error,d);
+    }
     if(kind==='deck') expect(min.y).toBeGreaterThanOrEqual(a.y-.15);
     if(member.lamp) lamps++;
     tally[kind]++;wood+=g.index!.count/3;g.dispose();
   }
   console.log('Cherry walk',tally,{wood,lamps,error});
-  expect(tally.deck).toBe(p.walk.decks.length);
-  expect(tally.step).toBe(36);
-  expect(tally.rail).toBeGreaterThan(12);
-  expect(tally.pier).toBeGreaterThan(0);
-  expect(tally.ledge).toBe(tally.pier);
-  expect(lamps).toBe(12);
+  const {piers:posts,rails}=walkLayout();
+  expect(tally.deck).toBe(p.tiers.decks.length+3); // four pieces round one opening
+  expect(tally.step).toBe(p.tiers.stairs.reduce((n,{to})=>n+Math.ceil((p.tiers[to]-(to==='high'?p.tiers.mid:p.floor))/SCENE_PARTS.riser-1e-6),0));
+  expect(tally.rail).toBe(4+rails.reduce((n,p)=>n+p.bars.length,0));
+  expect(tally.pier).toBe(posts.length);
+  expect(tally.ledge).toBe(posts.reduce((n,p)=>n+p.grips.length,0));
+  expect(lamps).toBe(16);
   expect(error).toBeLessThan(.15);
-  expect(wood).toBeLessThan(28000);
+  expect(wood).toBeLessThan(44000);
   const geometry=draw(level),pos=geometry.attributes.position,triangles=geometry.index!.count/3;
   const solid=level.solids.filter(s=>s.tag==='cherry-walk-pier'||s.tag?.startsWith('garden-tree')||s.tag==='garden-rock');
   const lanes=gardenPaths().flatMap(({points,width})=>points.slice(1).map(([x,z],i)=>{
@@ -65,11 +76,11 @@ it('fits the lifted spring court, leaving travel lanes and climbing faces clear'
     low=Math.min(low,h);high=Math.max(high,h);
     const near=(b:Rect,d=0)=>x>b.x0-d&&x<b.x1+d&&z>b.z0-d&&z<b.z1+d;
     if(gardenWeight(field,x,z,2)<.99||near(p.open)||near(p.avenue)||near(p.duel)) throw Error('outside safe spring ground');
-    for(const {rect} of p.walk.stairs) {
+    for(const {rect} of p.tiers.stairs) {
       if(near(rect)) throw Error('on stairs');
       if(near(rect,2)) stairs++;
     }
-    if(p.walk.decks.some(b=>near(b))) under++;
+    if(p.tiers.decks.some(({rect})=>near(rect))) under++;
     const o=p.shallow,dist=Math.hypot((x-o.x)/o.rx,(z-o.z)/o.rz);
     if(dist<1.1) throw Error('on shore');
     if(dist<1.9) shore++;

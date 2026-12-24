@@ -2,15 +2,16 @@ import { Raycaster, Vector3 } from 'three';
 import { expect, it } from 'vitest';
 import { parsePrebuilt, prebuiltJson } from '../../game/prebuiltLevel';
 import { buildJourney } from '../../world';
-import { WOOD_BRIDGES, WOOD_BRIDGE_TAGS as tag } from '../../world/journey/woodBridge';
+import { activeWoodBridges, WOOD_BRIDGES, WOOD_BRIDGE_TAGS as tag } from '../../world/journey/woodBridge';
 import { timberBridges } from './timberBridges';
 
 it.each([1,2,3])('fits all four spans to the saved walking surfaces, rails and lamps (seed %i)',seed=>{
   const level=buildJourney(seed), saved=parsePrebuilt(prebuiltJson(level)).solids;
   const built=timberBridges(level.solids), {spans,parts}=timberBridges(saved);
-  expect(spans.map(s=>s.group)).toEqual(WOOD_BRIDGES.map(b=>b.group));
+  const active=activeWoodBridges();
+  expect(spans.map(s=>s.group)).toEqual(active.map(b=>b.group));
   const ray=new Raycaster(new Vector3(),new Vector3(0,-1,0));
-  for(const [i,spec] of WOOD_BRIDGES.entries()) {
+  for(const [i,spec] of active.entries()) {
     const old=saved.find(spec.match)!, group=saved.filter(s=>s.group===spec.group);
     expect([old,...group].every(s=>parts.has(s))).toBe(true);
     const axis=spec.axis, across=axis==='x'?'z':'x';

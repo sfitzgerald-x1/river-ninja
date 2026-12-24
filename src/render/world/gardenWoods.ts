@@ -6,7 +6,7 @@ import { GARDEN_BIG as plan } from '../../world/journey/palace/gardenBig';
 import { createInkMaterial } from '../ink/material';
 import { fanBrush } from './foliage';
 import { treeSight, type FoliageFade } from './foliageFade';
-import { nearCrown, clearSkirt, gardenHeight, type GardenForest } from './gardenCrowns';
+import { nearCrown, clearSkirt, gardenHeight, gardenYaw, type GardenForest } from './gardenCrowns';
 import { gardenTreeLod, gardenTreeTier } from './gardenTreeLod';
 
 type Tier=ReturnType<typeof gardenTreeTier>;
@@ -127,7 +127,7 @@ export function gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:Ga
   }
   const counts=new Map<string,number>();
   for(const tree of trees) {
-    const {kind,width,yaw}=tree,variant=(counts.get(kind)??0)%3;
+    const {kind,width}=tree,yaw=gardenYaw(tree),variant=(counts.get(kind)??0)%3;
     counts.set(kind,variant+1);
     if(kit) {
       const {wood,leaf}=nearCrown(tree,kit,variant);

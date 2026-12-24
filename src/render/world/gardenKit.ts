@@ -4,6 +4,7 @@ import { Rng } from '../../core/math';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
 import { TollKit } from './toll';
 import { gardenCover } from './gardenCover';
+import { fallenBole, springRock } from './gardenBorder';
 import { gardenLeaf, leafGroup } from './gardenLeaves';
 
 const red='#c7301c', pitch='#291e25', cinnabar='#982418', gold='#e29f42', iron='#312730';
@@ -56,6 +57,10 @@ export abstract class GardenKit extends TollKit {
   private deck?:Solid;
   private bridgeRail?:Solid;
   private springY=0;
+  private borderDeck?:Solid;
+  private borderRail?:Solid;
+  private borderY=0;
+  private borderTree?:Solid;
   protected fitGarden(walls:readonly Solid[]) {
     this.rocks.clear();
     const rocks=walls.filter(s=>s.tag==='garden-rock');
@@ -70,6 +75,12 @@ export abstract class GardenKit extends TollKit {
     this.deck=deck[Math.floor(deck.length/2)];
     this.bridgeRail=walls.find(s=>s.tag==='garden-bridge-rail');
     this.springY=deck.length>1 ? deck[0].box.max.y : this.gardenFloor;
+    const border=walls.filter(s=>s.tag==='border-bridge').sort((a,b)=>a.box.min.z-b.box.min.z);
+    this.borderDeck=border[Math.floor(border.length/2)];
+    this.borderRail=walls.find(s=>s.tag==='border-bridge-rail' && this.borderDeck &&
+      Math.abs(s.box.min.z-this.borderDeck.box.min.z)<.002);
+    this.borderY=border[0]?.box.max.y??this.gardenFloor;
+    this.borderTree=walls.find(s=>s.tag==='border-trunk');
   }
 
   protected gardenPiece(s:Solid,w:number,h:number,d:number) {
@@ -77,7 +88,16 @@ export abstract class GardenKit extends TollKit {
       case 'garden-door-house': case 'garden-ledge': return this.doorHouse(s,w,h,d);
       case 'garden-little-bridge': this.littlePlank(w,h,d); break;
       case 'garden-step-stone': this.streamStone(w,h,d); break;
-      case 'garden-bridge': if(s===this.deck) this.arch(); break;
+      case 'garden-bridge': if(s===this.deck) this.arch(s,plan.bridge,this.springY,this.bridgeRail); break;
+      case 'border-bridge': if(s===this.borderDeck) this.arch(s,plan.border.bridge,this.borderY,this.borderRail,true); break;
+      case 'border-bridge-rail': break;
+      case 'border-trunk': case 'border-cascade': {
+        if(s.tag==='border-trunk'&&s!==this.borderTree) break;
+        const g=s.tag==='border-trunk'?fallenBole(s.box.max.y):springRock(s);
+        g.setAttribute('patina',g.attributes.color);
+        this.origin.set(0,0,0);
+        this.add(g,gold,0,0,0,1,1,1);g.dispose();break;
+      }
       case 'garden-bridge-rail': case 'garden-lantern': break; // arch and stoneLantern decor own the skins
       case 'garden-rock': case 'garden-stone': {
         const other=this.rocks.get(s)??s;
@@ -204,15 +224,19 @@ export abstract class GardenKit extends TollKit {
 
   /** Bend each longitudinal timber as a single strip. The parabola passes
    * through the tread centres; the two half planks beyond them lie flat. */
-  private arch() {
-    const {x0,x1,z0,z1,crown}=plan.bridge, run=z1-z0, width=x1-x0;
-    const {min,max}=this.deck!.box, step=max.z-min.z, thick=max.y-min.y;
-    const rail=this.bridgeRail?.box, wide=rail?rail.max.x-rail.min.x:.2, high=rail?rail.max.y-rail.min.y:.7;
-    const rise=this.gardenFloor+crown-this.springY;
+  private arch(deck:Solid,shape:{x0:number;x1:number;z0:number;z1:number;crown:number},foot:number,railSolid?:Solid,border=false) {
+    const {x0,x1,z0,z1,crown}=shape, run=z1-z0, width=x1-x0;
+    const {min,max}=deck.box, step=max.z-min.z, thick=max.y-min.y;
+    // The brook rails stand beside the deck from the second tread, with
+    // their boxes extending down to the underside. The lake rails sit on it.
+    const rail=railSolid?.box, wide=rail?rail.max.x-rail.min.x:.2;
+    const high=rail?rail.max.y-(border?max.y:rail.min.y):.7, span=border?run-2*step:run;
+    const rise=this.gardenFloor+crown-foot;
     this.origin.set((x0+x1)/2,this.gardenFloor,(z0+z1)/2);
     const height=(z:number)=>crown-rise*Math.min(1,(2*z/(run-step))**2);
     const curve=(color:string,x:number,y:number,w:number,h:number)=>{
-      const g=new T.BoxGeometry(w,h,run,1,1,Math.round(run/step)*2),p=g.attributes.position;
+      const length=x===0?run:span;
+      const g=new T.BoxGeometry(w,h,length,1,1,Math.round(length/step)*2),p=g.attributes.position;
       for(let i=0;i<p.count;i++) p.setY(i,p.getY(i)+height(p.getZ(i)));
       this.add(g,color,x,y,0,1,1,1);g.dispose();
     };
@@ -222,17 +246,19 @@ export abstract class GardenKit extends TollKit {
       const a=run*(i/n-.5),b=a+run/n;
       const plank=new T.BoxGeometry(width,thick*.36,run/n),p=plank.attributes.position;
       for(let j=0;j<p.count;j++) p.setY(j,p.getY(j)+height(p.getZ(j)>0?b:a));
-      this.add(plank,i%3?'#924137':'#a74b32',0,-thick*.18,(a+b)/2,1,1,1);plank.dispose();
+      const colour=border?(i%3?'#a96642':'#b67749'):(i%3?'#924137':'#a74b32');
+      this.add(plank,colour,0,-thick*.18,(a+b)/2,1,1,1);plank.dispose();
     }
     for(const side of [-1,1]) {
-      const x=side*(width-wide)/2;
+      const x=side*(width+(border?wide:-wide))/2;
+      if(border) curve(cinnabar,x,-thick/2,wide,thick);
       curve(cinnabar,x,.071,wide,.142);
-      curve(red,x,.31,wide*.52,.07);
+      curve(red,x,border?.24:.31,wide*.52,.07);
       curve(red,x,high-.088,wide*.78,.116);
       curve(pitch,x,high-.015,wide,.03);
-      const count=Math.ceil(run/2.1);
+      const count=Math.ceil(span/2.1);
       for(let i=0;i<=count;i++) {
-        const z=(run-.35)*(i/count-.5),y=height(z);
+        const z=(span-.35)*(i/count-.5),y=height(z);
         // Mortise the uprights into the rails. Keep both end faces inside
         // the timbers on the steepest incline; fit each cap to that incline.
         this.box(red,x,y+high*.5,z,wide+.038,high-.154,.18);
@@ -241,9 +267,14 @@ export abstract class GardenKit extends TollKit {
           for(let j=0;j<p.count;j++) p.setY(j,p.getY(j)+height(z+p.getZ(j)));
           this.add(g,color,x,high+base,z,1,1,1);g.dispose();
         };
-        cap(iron,.029,wide+.06,.058);
-        cap('#76563d',.07,wide+.06,.024);
-        this.add(bud,gold,x,y+high+.159,z,.163,.187,.163);
+        if(border) {
+          cap(iron,.003,wide+.04,.035);
+          this.add(bud,gold,x,y+high+.046,z,.11,.088,.11);
+        } else {
+          cap(iron,.029,wide+.06,.058);
+          cap('#76563d',.07,wide+.06,.024);
+          this.add(bud,gold,x,y+high+.159,z,.163,.187,.163);
+        }
       }
     }
   }

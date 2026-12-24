@@ -430,6 +430,8 @@ export interface EnemySpawn {
    *  `fightAt` (no spell begins until she has arrived), fights there and never goes back up. Needs `fightAt`. Read by the Sorceress. Absent = only the blade
    *  brings her down; without `fightAt` she fights where she stands. */
   comesDownFor?: Box3[];
+  /** Sorceress dress and spells. Absent = she keeps her red. */
+  sorceressSeason?: 'autumn';
   /** For shoguns: the fort they guard. */
   fortId?: number;
   /** TEST BUILDS ONLY, never authored. The game sets it from `?bosshp=N`. For the two-stage Shogun it is the total
@@ -1214,10 +1216,11 @@ export interface Battle {
    *  `ground` says at that x/z. Whoever else stands there does not keep it, but may stay and fight on. A new attempt gives it back. Needs `ground`; never with `companies`.
    *  Absent = every box counts always. */
   groundWhileAlive?: { boxes: Box3[]; ids: number[]; above?: number }[];
-  /** OUTSIDE WITH A FREE FIRST STRETCH (the pagoda's lower rooms and stair, below `below`): not part of `ground` (so no attack begins at him there and his throws
-   *  cost nobody health), and the 10 s outside clock runs there except that the first `grace` s (absent: 2.5) of each visit do not count. Going up to the archers and
-   *  back down (~2 s each way) then costs nothing; lingering adds to his 10 s as anywhere outside. Absent = no passage. */
-  passage?: { boxes: Box3[]; below?: number; grace?: number }[];
+  /** OUTSIDE WITH A FREE FIRST STRETCH (the pagoda's lower rooms and stair, below `below`, or climbable roofs at or above `above`): not part of `ground` (so no attack
+   *  begins at him there and his throws cost nobody health), and the 10 s outside clock runs there except that the first `grace` s (absent: 2.5) of each visit do not count.
+   *  `above` (optional): m; only feet at or above it are in the passage (below it falls through to `ground`).
+   *  `refill` (optional): s on the ground before the free stretch comes back; absent = at once as today. Absent = no passage. */
+  passage?: { boxes: Box3[]; below?: number; above?: number; grace?: number; refill?: number }[];
   /** ITS WOUNDS ARE KEPT: whoever has fallen in it stays down and whoever is hurt stays hurt, however often he leaves. Outside nothing new begins, what is
    *  in the air or already warned of still lands; after the 10 s open warnings are called off and its members go back to their posts, nobody healed and
    *  nobody brought back. In a boss's fight it sleeps, and wakes as it was. Only his death or a load makes it whole again. A member killed in it is never
@@ -1491,6 +1494,8 @@ export interface CharacterView {
   boss?: BossId;
   /** Ninja class (archer / phantom look + animations); absent = 'blade'. */
   ninjaClass?: NinjaClass;
+  /** Sorceress dress and spells. Absent = she keeps her red. */
+  sorceressSeason?: 'autumn';
   /** Snow-forest phantom from an ambush spawn (the white, stronger assassin variant; user 2026-12-19); retained after
    *  springing, including phase and death. Absent = an ordinary actor. */
   snowAssassin?: boolean;
@@ -1733,6 +1738,8 @@ export interface ProjectileView {
    *  Absent = it is flying. */
   hangLeft?: number;
   nth?: number; // Sorceress light only: 1, 2 (leads the runner), or 3 within this cast, through hang and return
+  /** A light carries the colours of the Sorceress who cast it. */
+  sorceressSeason?: 'autumn';
   owner: Faction;
   pos: Vec3;
   vel: Vec3;
@@ -2659,8 +2666,8 @@ export interface WorldRenderer {
   /** THE GARDEN's BATTLE, drawing only (the captain, 24 Dec). The berserker's gate swings open in one second as act 2 begins, and is shut again at once as
    *  the battle starts over. The game takes its solids away itself. Safe to repeat every frame before update. Never called = shut. */
   setBerserkerGateOpen?(open: boolean): void;
-  /** The group's place in the garden battle: 1 spring, 2 summer, 3 autumn, 4 winter. */
-  setGardenDoorOpen?(group: 1 | 2 | 3 | 4, open: boolean): void;
+  /** Spring to winter: true opens in 0.85/1.25/1/2.4 s; closing reverses, waiting cues the shut door and false resets instantly. */
+  setGardenDoorOpen?(group: 1 | 2 | 3 | 4, open: boolean | 'waiting' | 'closing'): void;
   /** The pagoda's lamps go out within a second as its last archer falls: from then on it counts as outside the battle (the Mechanics Lead). They are lit again
    *  at once as the battle starts over. Safe to repeat every frame before update. Never called = lit. */
   setPagodaLit?(lit: boolean): void;

@@ -1,5 +1,5 @@
-import type { Material, Mesh, Object3D } from 'three';
-import type { Level } from '../../core/contract';
+import { DynamicDrawUsage, type BufferAttribute, type Material, type Mesh, type Object3D, type Scene, type Vector3 } from 'three';
+import type { CharacterView, Level } from '../../core/contract';
 import type { Heightfield } from '../../core/terrain';
 import { courtStands } from '../../world/journey/palace/templeCourt';
 import type { Sight } from '../ink/sight';
@@ -20,7 +20,7 @@ export function plantCourt(level:Level,ground:Heightfield,ink:Material,sight:Sig
   const update=gardenWoods(level,fade,root,kit);
   if(!update||!field) return update;
   const tall=new Forms(),low=new Forms();
-  plantBeds(ground,tall,low,field);
+  const sway=plantBeds(ground,tall,low,field);
   plantBanks(level,ground,low,field);
   cherryMoss(level,ground,low);
   const screen=tall.mesh(ink),beds=low.mesh(ink);
@@ -33,5 +33,11 @@ export function plantCourt(level:Level,ground:Heightfield,ink:Material,sight:Sig
   beds.geometry.computeBoundingSphere();
   rubble.push(beds,screen);
   root.add(screen,beds);
-  return update;
+  if(!sway) return update;
+  const pos=screen.geometry.attributes.position as BufferAttribute;
+  pos.setUsage(DynamicDrawUsage);
+  return (eye:Vector3,dt=0,actors?:readonly CharacterView[])=>{
+    update(eye);
+    sway(pos,eye,dt,actors,root.parent as Scene);
+  };
 }

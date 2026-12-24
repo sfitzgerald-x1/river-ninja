@@ -9,7 +9,7 @@ import { gardenWeight, type GardenSeasons } from './gardenSeasons';
 
 const arc=(a:number,d:number,y:number)=>new V(d*Math.cos(a),y,d*Math.sin(a));
 const greens=['#9aca48','#bfdc64','#a3c75a','#78aa49'];
-function fern(g:Strokes,p:V,s:number) {
+export function fern(g:Strokes,p:V,s:number) {
   const r=g.detail;
   for(let i=0;i<6;i++) {
     const a=p.x+i*2.4, spread=r.range(.46,.73)*s, lift=r.range(.51,.87)*s;

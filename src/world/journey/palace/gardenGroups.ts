@@ -89,16 +89,18 @@ function pagoda(up: number): { rooms: Box3; whole: Box3 } {
   const A = pagodaAt(), B = A.balcony, y0 = P.floor + up - 0.5, y1 = P.floor + up + 9.3;
   return { rooms: box3(A.x - ROOMS.x, y0, A.z - ROOMS.z, A.x + ROOMS.x, y1, A.z + ROOMS.z), whole: flat(B, y0, y1) };
 }
-/** a ground less what is never part of one: the pagoda's rooms (a passage), and the way in with its steps, where the entrance shrine's quiet is */
-const less = (ground: readonly Box3[], up: number): Box3[] => [pagoda(up).rooms, flat(P.terrace.floor, 0, 1), flat(P.terrace.down, 0, 1)].reduce<Box3[]>((g, hole) => without(g, hole), [...ground]);
-/** (from 1.6 m under the floor, for the ice and the small lake lie lower, to over the ruin's and the path's highest place) */
-const groundOf = (g: GardenGroup, up: number): Box3[] => less(P.grounds[g].map((r) => flat(r, P.floor + up - 1.6, P.floor + up + 9.3)), up);
+/** a ground less what is never part of one: the pagoda's rooms (a passage), and the way in from gate 3's house to the foot of its steps, where the entrance shrine's quiet is */
+const less = (ground: readonly Box3[], up: number): Box3[] => [pagoda(up).rooms, flat({ ...P.terrace.floor, z0: P.bounds.z0 }, 0, 1), flat(P.terrace.down, 0, 1)].reduce<Box3[]>((g, hole) => without(g, hole), [...ground]);
+/** how high a ground reaches over the floor: over the tower's top and a jump from there */
+const OVER = 15;
+/** (from 1.6 m under the floor, for the ice and the waters lie lower) */
+const groundOf = (g: GardenGroup, up: number): Box3[] => less(P.grounds[g].map((r) => flat(r, P.floor + up - 1.6, P.floor + up + OVER)), up);
 
 /** The groups' places on this level, or null if the garden is not built. */
 export function groupStage(level: Level): GardenGroups | null {
   const leavesOf = (g: GardenGroup) => level.solids.filter((s) => s.tag === doorTag(g)).map((s) => s.box);
   if (!leavesOf(2).length) return null;
-  const up = palaceLift(level), G = P.berserkerGate, walk = G.walk, ph = new PhysicsWorld(level);
+  const up = palaceLift(level), G = P.berserkerGate, ph = new PhysicsWorld(level);
   const at = ([x, z]: P2, y: number = P.floor): Vec3 => ({ x, y: y + up, z }), onDeck = (x: number, z: number): Vec3 => ({ x, y: ph.groundHeight(x, z, P.floor + up + 4).y, z });
   const come = (id: number, from: Vec3, to: Vec3, yaw: number, after = 0, more: Partial<GardenCome> = {}): GardenCome => ({ id, class: CLASS.get(id)!, from, to, yaw, after, ...more });
   const doors = {} as Record<GardenGroup, GardenDoor>;
@@ -111,10 +113,16 @@ export function groupStage(level: Level): GardenGroups | null {
   const by = (g: 2 | 3 | 4, u: number, m: number): Vec3 => { const d = doorPlaces().find((q) => q.group === g)!; return at(d.into === '+z' ? [d.mid + u, d.face + m] : [d.face + m, d.mid + u]); };
 
   const files: readonly [number, number, number, number][] = [[1.6, -1.6, 5.4, -1.9], [1.6, 1.6, 5.4, 1.9], [3.4, -1.6, 3.4, -1.9], [3.4, 1.6, 3.4, 1.9]];
-  const ends: readonly P2[] = [[walk.archers[0][0], walk.z0 + 0.7], [walk.archers[1][0], walk.z1 - 0.7]];
-  // THE RUIN's ARCHERS leap in over its broken wall, from its top on the east side onto the upper floor's edge toward the middle: he can get to each of them by stair and rubble
-  const [rx, rz] = P.ruin.at, F = P.ruin.floor, brink: readonly P2[] = [[F.x0 + 0.9, rz + 4.9], [F.x0 + 0.9, rz + 1.2], [F.x0 + 0.9, rz - 2.3]];
-  const wallTop = (z: number): Vec3 => { const x = rx + P.ruin.r - P.ruin.wall / 2 - 0.3; return { x, y: ph.groundHeight(x, z, P.floor + up + 12).y, z }; };
+  // SPRING's ARCHERS run out along the two lower arms of the walk to its near end, within bowshot of the seal: their first draw is the fight's first warning (the Mechanics Lead)
+  const mid = P.tiers.mid, arms: readonly { from: P2; by: P2; to: P2 }[] = [{ from: [72, 870], by: [58, 869.5], to: [48, 869.5] }, { from: [72, 887], by: [58, 886.5], to: [48, 885.5] }];
+  // THE TOWER's ARCHERS come from its far side: up the first flight to stage 1, down the third to stage 2, over the top into the pavilion. From all three places they see the seal
+  const [rx, rz] = P.tower.at, mouth = (P.tower.core + P.tower.ring) / 2, [s1, s2, s3] = P.tower.stages, loft = P.tower.roofs[2].rect, nest: P2 = [(loft.x0 + loft.x1) / 2, (loft.z0 + loft.z1) / 2];
+  const tower: readonly { from: Vec3; by: Vec3[]; to: Vec3 }[] = [
+    // (over the two ends of the flight, for between them the way slopes)
+    { from: at([rx + mouth, rz + mouth]), by: [at([rx + P.tower.core, rz + mouth]), at([rx - P.tower.core, rz + mouth], s1)], to: at([rx - mouth, rz + mouth], s1) },
+    { from: at([rx + mouth, rz - mouth], s3), by: [at([rx + P.tower.core, rz - mouth], s3), at([rx - P.tower.core, rz - mouth], s2)], to: at([rx - mouth, rz - mouth], s2) },
+    { from: at([rx + 3.2, rz - 1], s3), by: [at([rx + 1.5, nest[1]], s3)], to: at(nest, s3) },
+  ];
   // THE PAGODA's come out of the upper room by its door in the east, and round the balcony to the side toward the garden's middle
   const A = pagodaAt(), sill = HER[1], [ax, az] = P.pagoda, doorZ = (A.upperDoor.z0 + A.upperDoor.z1) / 2, high = (x: number, z: number): Vec3 => at([x, z], sill);
   const out = high(ax + 7.4, doorZ), corner = high(ax + 7.4, az + 6.2), stands: readonly [P2, boolean][] = [[[ax + 4, az + 7.3], true], [[ax + 6.4, az + 7.3], true], [[ax + 8.7, az + 5], false], [[ax + 8.7, az + 1.6], false]];
@@ -126,7 +134,7 @@ export function groupStage(level: Level): GardenGroups | null {
     doors,
     entrances: {
       // (from his door's roof, 5 m up, down before it)
-      1: [come(3081, at([G.x + 0.75, G.z], walk.top), at([G.x - 8, G.z]), WEST)],
+      1: [come(3081, at([G.x + 0.75, G.z], G.walk.top), at([G.x - 8, G.z]), WEST)],
       2: [come(3110, by(2, 0, -2.2), by(2, 0, 5.5), NORTH)],
       3: [come(3084, at([HER[0], HER[2]], HER[1]), at(DUEL), EAST)],
       4: [come(3080, by(4, -1, -2), by(4, -1, 3), EAST), come(3115, by(4, 1.4, -3), by(4, 2.2, 1.6), EAST, 1.2)],
@@ -135,11 +143,11 @@ export function groupStage(level: Level): GardenGroups | null {
       1: [
         ...C[1].door.slice(0, 4).map((id, i) => { const [a, u, b, v] = files[i]; return come(id, at([G.x + a, G.z + u]), at([G.x - b, G.z + v]), WEST); }),
         come(3098, at([G.x + 2.5, G.z]), at([G.x - 4.4, G.z]), WEST),
-        ...C[1].posted.map((id, i) => come(id, at(ends[i], walk.top), at(walk.archers[i], walk.top), WEST)),
+        ...C[1].posted.map((id, i) => come(id, at(arms[i].from, mid), at(arms[i].to, mid), WEST, 0, { by: [at(arms[i].by, mid)] })),
       ],
       2: [
         come(3090, by(2, -1.7, -3), by(2, -2.6, 3.4), NORTH, 0.8), come(3091, by(2, 1.7, -3), by(2, 2.6, 3.4), NORTH, 0.8),
-        ...C[2].posted.map((id, i) => come(id, wallTop(rz + [2.5, 0.5, -1.5][i]), at(brink[i], F.top), WEST, 1.5 + i * 0.5, { leap: true })),
+        ...C[2].posted.map((id, i) => come(id, tower[i].from, tower[i].to, WEST, 0.4 + i * 0.3, { by: tower[i].by })),
       ],
       3: [
         come(3106, by(3, -1.2, -3), by(3, -1.8, 4), NORTH, 0.6), come(3108, by(3, 1.2, -3), by(3, 2, 4), NORTH, 0.6),
@@ -150,8 +158,8 @@ export function groupStage(level: Level): GardenGroups | null {
       4: [come(3103, by(4, -2.2, -3), by(4, -3.4, 2.6), EAST, 0.8, { by: [by(4, -2.2, 0.8)] }), come(3104, by(4, 2.4, -3.6), by(4, 4.4, 3), EAST, 1.6, { by: [by(4, 2.4, 0.8)] })],
     },
     descents: ((all) => ({ 1: [], 2: all.filter((d) => d.group === 2), 3: all.filter((d) => d.group === 3), 4: all.filter((d) => d.group === 4) }))(gardenDescents(level)),
-    // (before the ruin toward the middle, on its upper floor and beside it: from each he sees the middle)
-    warps: [at([50, 856.5]), at([F.x0 + 2, rz + 3], F.top), at([40, 851]), at([54, 866])],
+    // (between the river and the tower, all within its archers' 40 m: whoever hunts him comes under their bows, the Mechanics Lead)
+    warps: [at([82.5, 855.4]), at([66, 848.5]), at([62.5, 857.6]), at([70, 840.5])],
     wisps: P.wispsRise.map(([x, z]) => onDeck(x, z)),
     graves: P.graves.map(([x, z]) => onDeck(x, z)),
     classOf: classOfGroups,
@@ -167,7 +175,7 @@ export function placeGardenGroups(level: Level): Battle {
   // each keeper behind his own shut door, facing it; the Sorceress on her balcony, and WITHOUT A FIGHTING PLACE OF HER OWN her class would put her down in the garden at once
   const keepers = GROUPS.map((g): EnemySpawn => {
     const id = first[g - 1], own = E.find((e) => e.id === id), base = own ?? { ...like, id }, d = stage.doors[g];
-    if (g === 3) return { ...base, groupId: GARDEN_GROUP, class: 'sorceress', fightAt: { x: DUEL[0], y: P.floor + up, z: DUEL[1] } };
+    if (g === 3) return { ...base, groupId: GARDEN_GROUP, class: 'sorceress', sorceressSeason: 'autumn', fightAt: { x: DUEL[0], y: P.floor + up, z: DUEL[1] } };
     return { ...base, groupId: GARDEN_GROUP, class: CLASS.get(id), ...(g === 1 ? {} : { pos: { ...d.inside }, yaw: d.yaw }) };
   });
   level.spawns.enemies = [...E.filter((e) => !posted.includes(e.id)), ...keepers];
@@ -177,9 +185,10 @@ export function placeGardenGroups(level: Level): Battle {
   const battle: Battle = {
     groupId: GARDEN_GROUP, gap: 0.4, starts: stage.mark, strip: 4,
     // (all four together: whoever reads only this one still knows where the battle can be)
-    ground: less([flat({ ...P.bounds, x0: P.hallCorner.x }, P.floor + up - 1.6, P.floor + up + 9.3), flat({ ...P.bounds, x1: P.hallCorner.x, z0: P.hallCorner.z }, P.floor + up - 1.6, P.floor + up + 9.3)], up),
+    ground: less([flat({ ...P.bounds, x0: P.hallCorner.x }, P.floor + up - 1.6, P.floor + up + OVER), flat({ ...P.bounds, x1: P.hallCorner.x, z0: P.hallCorner.z }, P.floor + up - 1.6, P.floor + up + OVER)], up),
     // THE PAGODA: its inside, up to 1 m under the balcony's floor, is a passage, the first 2.5 s of each visit free; over that line it is ground while one of autumn's archers lives
-    passage: [{ boxes: [T.rooms], below: up + LINE, grace: 2.5 }],
+    // THE TOWER's ROOFS are for getting across and for striking down from: from 2 m over the stage beneath, a metre under the eaves, and the free stretch comes back after 4 s on the ground
+    passage: [{ boxes: [T.rooms], below: up + LINE, grace: 2.5 }, ...P.tower.roofs.map(({ on, rect }) => ({ boxes: [flat(rect, P.tower.stages[on] + up + 2, P.tower.stages[on] + up + 8)], above: P.tower.stages[on] + up + 2, grace: 2.5, refill: 4 }))],
     groundWhileAlive: [{ boxes: [T.whole], ids: [...C[3].posted], above: up + LINE }],
     lanes: { far: [...far, 3084] },
     acts: GROUPS.map((g) => ({

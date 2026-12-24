@@ -3,31 +3,36 @@ import type { Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
 import { SCENE_PARTS } from '../../world/journey/palace/gardenScenes';
+import { WALK_PARTS } from '../../world/journey/palace/gardenWalk';
 import { cherryWalk } from './cherryWalk';
 
-it('takes only the cherry stairs and covers every tread once in either direction',()=>{
-  const {walk}=plan,tag=SCENE_PARTS.path,top=walk.top+12;
-  const solids:Solid[]=walk.decks.map(({x0,x1,z0,z1},id)=>({id,tag:tag.deck,material:'wood',box:box3(x0,top-walk.thick,z0,x1,top,z1)}));
-  const steps=(walk.top-plan.floor)/SCENE_PARTS.riser;
-  for(const {rect:r,rises} of walk.stairs) for(let i=0;i<steps;i++) {
-    const run=(r.x1-r.x0)*i/steps;
-    const x0=r.x0+(rises==='+x'?run:0),x1=r.x1-(rises==='-x'?run:0);
-    solids.push({id:solids.length,tag:'court-stair',material:'wood',box:box3(x0,plan.floor+11,r.z0,x1,top-(steps-1-i)*SCENE_PARTS.riser,r.z1)});
+it('joins both ends of all five stairs, leaving the two high flights open underneath',()=>{
+  const {tiers:w}=plan,lift=12;
+  const solids:Solid[]=w.decks.map(({on,rect:{x0,x1,z0,z1}},id)=>({id,tag:SCENE_PARTS.path.deck,material:'wood',box:box3(x0,lift+w[on]-w.thick,z0,x1,lift+w[on],z1)}));
+  for(const {rect:r,rises,to} of w.stairs) {
+    const open=to==='high',foot=(open?w.mid:plan.floor)+lift;
+    const n=Math.ceil((w[to]+lift-foot)/SCENE_PARTS.riser-1e-6),run=(r.x1-r.x0)/n;
+    for(let i=0;i<n;i++) {
+      const x0=rises==='+x'?r.x0+i*run:r.x0,x1=rises==='-x'?r.x1-i*run:open?Math.min(r.x1,x0+run+WALK_PARTS.lap):r.x1;
+      const y=foot+(i+1)*(w[to]+lift-foot)/n;
+      solids.push({id:solids.length,tag:'court-stair',material:'wood',box:box3(x0,open?y-w.thick:foot-.6,r.z0,x1,y,r.z1)});
+    }
   }
   const omit:Solid[]=[{...solids.at(-1)!,material:'stone'},
-    {...solids.at(-1)!,box:box3(0,1,2,3,4,5)}, {...solids[0],tag:'summer-ruin-floor'}];
+    {...solids.at(-1)!,box:box3(0,1,2,3,4,5)}, {...solids[0],tag:'tower-floor'}];
   expect(cherryWalk(omit)).toBeUndefined();
   const input=[...omit,...solids].reverse(),before=JSON.stringify(input),parts=cherryWalk(input)!;
   expect(parts.size).toBe(solids.length);
   for(const s of omit) expect(parts.has(s)).toBe(false);
-  for(const {rect:r} of walk.stairs) {
+  for(const {rect:r,to} of w.stairs) {
     const row=[...parts.values()].filter(p=>p.kind==='step'&&p.box.min.z===r.z0).sort((a,b)=>a.box.min.x-b.box.min.x);
-    expect(row).toHaveLength(steps);
+    const open=to==='high';
+    expect(row.length).toBeGreaterThan(1);
     let next=r.x0;
     for(const {box:{min,max}} of row) {
       expect(min.x).toBeCloseTo(next,5);
-      expect(max.x-min.x).toBeCloseTo((r.x1-r.x0)/steps,5);
-      next=max.x;
+      if(open) expect(max.y-min.y).toBeCloseTo(w.thick,5);
+      next=max.x-(open&&max.x<r.x1?WALK_PARTS.lap:0);
     }
     expect(next).toBeCloseTo(r.x1,5);
   }

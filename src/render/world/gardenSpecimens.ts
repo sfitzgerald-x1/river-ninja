@@ -17,7 +17,7 @@ const offset=(a:number,d:number,y:number)=>new V(Math.sin(a)*d,y,Math.cos(a)*d);
 
 // Fluted bark follows the scaffold above the solid column. Buttress toes stay
 // inside the 10 cm visual allowance; no loose root sprays along the shore.
-export function gardenBole(seed:number,radius:number,height:number,leader:V,winter:boolean) {
+export function gardenBole(seed:number,radius:number,height:number,leader:V,winter:boolean,throughDeck=false) {
   const rng=new Rng(seed^0x45fe),n=16,phase=rng.range(0,6.28);
   const xyz:number[]=[],rgb:number[]=[],index:number[]=[];
   const ash=new Color(winter?'#382f35':'#483433');
@@ -32,7 +32,12 @@ export function gardenBole(seed:number,radius:number,height:number,leader:V,wint
       const toe=(i%2===0 ? .068+.026*Math.cos(i*2.4) : -.018);
       const width=radius*(.98-.13*t+.055*Math.sin(a*3+t*3))+(toe+.02)*flare-.15*lift;
       const q=bend.clone().add(offset(a,width,0)),distance=Math.hypot(q.x,q.z);
-      if(t<=1 && distance>radius+.095) {q.x*=(radius+.095)/distance;q.z*=(radius+.095)/distance;}
+      // The platform cherry has a second, 55 cm radius column up to
+      // head height over the boards. Let the flutes run to its fork.
+      if(throughDeck&&t>=.19) {
+        const reach=(t>1.15?.32:.59)+.024*Math.sin(3*a+2*t);
+        q.x*=reach/distance;q.z*=reach/distance;
+      } else if(t<=1 && distance>radius+.095) {q.x*=(radius+.095)/distance;q.z*=(radius+.095)/distance;}
       xyz.push(q.x,q.y,q.z);
       const value=furrows[i]*rng.range(.86,1.14)*(1-.25*flare);
       rgb.push(ash.r*value,ash.g*value,ash.b*value);
