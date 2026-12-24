@@ -116,8 +116,12 @@ for (const seed of SEEDS)
       for (const st of stones) expect(st.box.max.y).toBeLessThan(ph.terrainHeight((st.box.min.x + st.box.max.x) / 2, (st.box.min.z + st.box.max.z) / 2));
       const [a, b] = [STRETCH_OF.get(on)!.replaced ?? [], STRETCH_OF.get(off)!.replaced ?? []];
       const from = a.findIndex((r) => r.by === 'the pond crossing');
-      expect(a.slice(from, from + mine.length)).toEqual(mine.map((s) => ({ kind: 'solid', id: s.id, by: 'the pond crossing', added: true })));
-      expect([...a.slice(0, from), ...a.slice(from + mine.length)]).toEqual(b);
+      const want = [
+        ...[...stones, landing].map((s) => ({ kind: 'solid', id: s.id, by: 'the pond crossing' })),
+        ...mine.map((s) => ({ kind: 'solid', id: s.id, by: 'the pond crossing', added: true })),
+      ];
+      expect(a.slice(from, from + want.length)).toEqual(want);
+      expect([...a.slice(0, from), ...a.slice(from + want.length)]).toEqual(b);
       console.log(`POND a seed ${seed}: ${mine.length} pieces (${deck.length} treads), ${off.solids.length} other solids kept their ids`);
     }, T);
 

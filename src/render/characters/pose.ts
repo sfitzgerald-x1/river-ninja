@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { Sorcerer } from './sorcerer';
+import { Peony } from './peonyPose';
 import { Guard } from './guard';
 import { TempleDraw } from './draw';
 import { PlayerAbilities } from './abilities';
@@ -299,6 +300,7 @@ export class Rig {
   readonly parts = {} as Record<Joint | 'handR' | 'handL' | 'footR' | 'footL', T.Object3D>;
   readonly matrices: T.Matrix4[];
   readonly sorcerer?: Sorcerer;
+  readonly peony?: Peony;
   readonly wisp?: Wisp;
   private berserker?: BerserkerPose;
   private lieutenant?: LieutenantPose;
@@ -348,6 +350,10 @@ export class Rig {
       this.abilities = new PlayerAbilities(this.nodes);
       this.fall = new DeathFall(body.geometry, geometry);
     }
+    if (variant === 'sorceress') {
+      this.scale = 1;
+      this.peony = new Peony();
+    }
     if (variant === 'wanderer') {
       this.scale = 0.98;
       this.wanderer = new Wanderer();
@@ -390,7 +396,7 @@ export class Rig {
     socket(
       'hood',
       'Head',
-      b ? 0.396 : this.sorcerer ? 1 : variant === 'hollowRonin' ? 0.656 : 0.437,
+      b ? 0.396 : this.sorcerer || this.peony ? 1 : variant === 'hollowRonin' ? 0.656 : 0.437,
       b ? -0.022 : 0.097,
       0.015,
     ).rotation.x = -0.155;
@@ -448,6 +454,7 @@ export class Rig {
     const a = v.anim;
     // Even the Heavy must bypass his usual idle base on the kill tick.
     if (a === 'finished') return actions.finished!;
+    if (this.peony?.floats(v)) return 'Idle_Loop';
     if (this.wanderer) return this.wanderer.clip(v) ?? actions[a] ?? 'Idle_Loop';
     if (this.fall?.active) return this.fall.clip;
     if (this.guard?.active || (this.guard?.planting && a === 'windup' && v.telegraph === 'slam')) return 'Idle_Loop';
@@ -589,8 +596,12 @@ export class Rig {
       this.closing = this.ground?.approach(v, this.groundSampler) ?? -v.vel.y;
       this.landing += clamp(smoothstep(3, 8, this.closing) - this.landing, -limit, limit);
     } else this.flight = this.landing = 0;
-    const fallenMage = this.sorcerer?.fell && a === 'dead' && v.grounded;
+    const fallenMage = (this.sorcerer ?? this.peony)?.fell && a === 'dead' && v.grounded;
     if (fallenMage) seconds = Math.max(1.23, v.animTime);
+    // One breath across every spell: a new action must not restart the loop.
+    // prepare() advances the clock after the clip; sample the same instant
+    // here so a zero-dt hit stop cannot advance the fan by one idle frame.
+    else if (this.peony && name === 'Idle_Loop') seconds = this.peony.clock + dt;
     else if (this.fall?.active) seconds = this.fall.seconds;
     else if (this.guard?.active) seconds = 0;
     else if (stroke(a) || a === 'finisher') seconds = 0.15;
@@ -1469,6 +1480,14 @@ export class Rig {
       this.scene.scale.x *= this.variant ? 0.9 : 0.79;
       this.scene.scale.z *= this.variant ? 0.92 : 0.82;
     }
+    if (this.peony) {
+      this.peony.prepare(v, dt, this.parts);
+      // A finisher has already bent and saved the spine for itself.
+      if (!this.restoreTorso) {
+        this.tilt(0, 0);
+        this.peony.torso(this.nodes.spine_01, this.nodes.Head);
+      }
+    }
     // Stow the sheath along the thigh rather than sticking out of the river.
     this.parts.sash.rotation.x = a === 'swim' ? -1.52 : -0.26;
     this.scene.updateMatrixWorld(true);
@@ -1643,6 +1662,8 @@ export class Rig {
     }
     if (raider) {
       if (!fitting) raider.rest(v, this, dt);
+    } else if (this.peony) {
+      // Her spells, slips and rushes are posed below, not by a swordsman.
     } else if (a === 'finisher') (this.disciplines ??= new Disciplines()).finishCut(v, this, this.contacts);
     else if (
       (this.boss && (this.variant || this.guard)) ||
@@ -1746,6 +1767,7 @@ export class Rig {
     // GroundFit can refresh the skeleton and hide the old sword socket.
     // Attach the open palm and the hem to the final, fitted pose.
     this.sorcerer?.advance(this, v, this.contacts, dt);
+    this.peony?.advance(this, v, this.contacts, dt);
     if (raider && fitting) raider.rest(v, this, dt);
     this.guard?.remember(v, this.scene, this.nodes, this.yaw);
   }
