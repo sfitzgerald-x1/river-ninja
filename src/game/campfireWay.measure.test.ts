@@ -952,7 +952,8 @@ describe.skipIf(env.MEASURE !== '1')('the way to the campfire, and the watchmen 
 
   // 8: THE GREAT CHERRY IS NO REST (the Mechanics Lead 1830e725). The fight has begun, and he puts the trunk between himself and the nearest of the three. Judged only while he is on the ring:
   // off it the battle tells nobody anything (the edge's rule), and a player who stands there and takes the blows is sometimes pushed off. That time is printed apart.
-  // CHERRY_CONTROL=1 holds the three still once he is behind the trunk: then both rows must fail.
+  // Two controls, from the moment he is behind the trunk. CHERRY_CONTROL=still holds the three still: both rows fail on every bar about striking and moving. CHERRY_CONTROL=blind takes every
+  // line of sight away: standing, they must all lose him once their memory runs out (1830e725, ccef2f7f). With a battle that keeps its members told, that one needs the rule off as well.
   describe('8: behind the great cherry, the three after him', () => {
     const C = ROW.cherry;
     interface Rest { on: number; off: number; dark: number; darkOff: number; idle: number; still: number; one: number; who: string; blow: number; lost: number }
@@ -990,7 +991,8 @@ describe.skipIf(env.MEASURE !== '1')('the way to the campfire, and the watchmen 
         if (!begun || !nearest()) { none++; continue; }
         const place = shade(nearest().pos);
         f.run(5, () => (flat(f.player.pos, place) < 0.4 ? true : f.pace('run', round(f.player.pos, place))));
-        if (env.CHERRY_CONTROL) f.still(THREE);
+        if (env.CHERRY_CONTROL === 'still') f.still(THREE);
+        if (env.CHERRY_CONTROL === 'blind') Object.assign(f.sim.physics, { lineOfSight: () => false });
         const rest: Rest = { on: 0, off: 0, dark: 0, darkOff: 0, idle: 0, still: 0, one: 0, who: '', blow: 0, lost: 0 }, mark = new Map<number, { d: number; at: XZ }>(), own = new Map<number, number>(), lost0 = f.lost;
         let [k, tick, dark, gain, step, blow] = [f.tells.length, 0, 0, f.sim.time, f.sim.time, f.sim.time];
         f.run(C.secs, () => {
