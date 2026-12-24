@@ -1943,6 +1943,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         const x = this.pos.x + f.x * step;
         const z = this.pos.z + f.z * step;
         if (G.at(ctx, x, z) === null) continue;
+        if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.9, z: this.pos.z }, { x, y: this.pos.y + 0.9, z })) continue;
         const dg = Math.hypot(x - goal.x, z - goal.z);
         if (dg < bestDist) { bestDist = dg; best = f; }
         break;
@@ -1963,7 +1964,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         if (G.at(ctx, x, z) === null || G.parted(this.pos, { x, z })) continue;
         if (!this.sees(ctx, x, z, P)) continue;
         const fg = this.floor(ctx, x, z);
-        const to = { x, y: Math.min(fg + SORCERER.height, this.ceilingAt(ctx, x, z, fg)), z };
+        const to = { x, y: Math.min(fg + SORCERER.height, this.ceilingAt(ctx, x, z, fg) - H), z };
         if (!this.cameraRaysClear(ctx, to)) continue;
         if (!ctx.physics.lineOfSight({ x, y: to.y + 1.55, z }, { x: P.x, y: P.y + 1.1, z: P.z })) continue;
         if (ctx.physics.querySolids(bodyBox({ pos: to, radius: R, height: H })).length > 0) continue;
