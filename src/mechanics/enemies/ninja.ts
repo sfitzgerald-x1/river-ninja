@@ -2,7 +2,7 @@
 // Senses the player ONLY through shared/perception (canSee / canHear) or positions communicated through notice();
 // it never reads the player's live position otherwise. Deals every hit through shared/damage deliverHit.
 // Numbers come from shared/tuning NINJA / MOVE; NINJA_AI holds the few behaviour timings the table does not cover.
-import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, ProjectileLike, SimContext, SurfaceKind } from '../../core/contract';
+import type { Actor, AnimState, Awareness, Battle, CharacterView, EnemySpawn, HitInfo, Level, ProjectileLike, SimContext, SurfaceKind } from '../../core/contract';
 import { battleOf, closedGround, edgeBetween, feetOfThrow, standsBy, wrongSide } from '../shared/battle';
 import { TURN } from '../shared/turn';
 import { ACTIVATION, BODY_SIZE, FIXED_DT } from '../../core/contract';
@@ -26,8 +26,9 @@ import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from '
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
 import { HOLD, squadFor, type Squad, type SquadMember } from './squad';
 import { slashReach, swipeReach, TACTICS } from './tactics';
-import type { WayPlanner } from '../shared/wayOnFoot';
-import { footPlanner, mayWalk, RouteLook, Trail, WAY, WayHome } from './wayHome';
+import { GRID, GroundPlanner, isPartial, PENDING } from '../bandit/groundPath';
+import { newWayAsker, wayOnFoot, type WayAsker, type WayPlanner } from '../shared/wayOnFoot';
+import { footPlanner, mayWalk, RouteLook, Trail, WAY, WayHome, type Limits } from './wayHome';
 import { starFree, starPlace, starWay, type StarBounds, type StarOwed, type StarRoll } from './starRed';
 import { groundTopY, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel, canWalk } from './steer';
 
@@ -103,6 +104,71 @@ export const NINJA_AI = {
   footstepWalk: 0.32,
   footstepRun: 0.24,
 } as const;
+
+/** INDOORS (Battle.indoors; the Lead, 6cdf4000): a pressing red who gets no nearer to the player asks for the way ON FOOT, through doorways and up inner stairs, and walks it. */
+export const INDOORS = {
+  stuckSec: 1.5, // s without getting nearer to him, or following a wall, before he asks
+  nearer: 0.3, // m: less than this is not nearer
+  maxRouted: 3, // reds of one squad who ask, walk such a way, or have come to him by one and are with him still
+  reaskAimMove: 2, // m the player may move before the way is asked for again (the old one is walked meanwhile)
+  arrive: 0.45, // m: at a point of the way
+  noRouteCd: 2.5, // s before he asks again where there was no way, or none was proven
+  askMax: 10, // s one question may stay open before it counts as 'unproven'
+  beside: 2.2, // m (XZ) from him, in sight and…
+  besideDy: 1, // …within this height: he is there, and fights as ever
+  legStall: 1.5, // s without getting nearer to the next point: this way is given up
+  stalls: 2, // ways given up one after the other before he waits noRouteCd
+  joinAhead: 4, // the way was asked for from where he stood then: he joins it at one of its first points, the farthest he can walk straight to
+  lapse: 0.1, // s without a step of this: he was struck, attacked, lost him …; all of it but the pause after a "no" is forgotten
+} as const;
+/** The two-floor planner in the words of the question. One for each red (it keeps its own searches; the cells they all share). */
+export const indoorPlanner = (phys: SimContext['physics']): WayPlanner => {
+  const g = new GroundPlanner(phys, R, H, GRID.maxRise, WAY.wade, GRID.deckTwo, false, 2, false);
+  g.gentle = true;
+  return {
+    path: (from, to, now) => {
+      const r = g.path(from, to, 1, now);
+      return r === PENDING ? 'unknown' : isPartial(r) ? 'unproven' : (r ?? 'none');
+    },
+  };
+};
+/** One red's way indoors: how long he has been stuck, his question, and the way he walks. */
+interface IndoorWay {
+  /** Sim time of its last step. */
+  at: number;
+  planner: WayPlanner | null;
+  asker: WayAsker;
+  askedAt: number;
+  /** Where the player was when he asked, and when the way he walks was asked for. */
+  askedFor: Vec3;
+  aim: Vec3;
+  route: Vec3[] | null;
+  idx: number;
+  legBest: number;
+  legT: number;
+  stalls: number;
+  /** The nearest he has been to the player (who was at `stuckFor` then), and s since that got better. */
+  best: number;
+  stuckFor: Vec3;
+  stuckT: number;
+  noRouteUntil: number;
+  /** He has come to him by such a way once. */
+  came: boolean;
+}
+const indoorTickets = new WeakMap<object, { served: number; queue: { who: object; at: number }[] }>();
+/** One asker per step in a world, in turn: whoever has been served goes to the back of the queue. */
+function indoorTicket(phys: object, who: object, now: number): boolean {
+  let t = indoorTickets.get(phys);
+  if (!t) indoorTickets.set(phys, (t = { served: NaN, queue: [] }));
+  t.queue = t.queue.filter((q) => now - q.at <= INDOORS.lapse);
+  const mine = t.queue.find((q) => q.who === who);
+  if (mine) mine.at = now;
+  else t.queue.push({ who, at: now });
+  if (t.served === now || t.queue[0].who !== who) return false;
+  t.queue.shift();
+  t.served = now;
+  return true;
+}
 
 /** Source ranks of a known player position: at equal observation time a higher rank wins. */
 export const KNOW = { relayed: 0, hit: 1, heard: 2, sight: 3 } as const;
@@ -528,6 +594,8 @@ export class NinjaActor implements EnemyActor {
    *  end; `over` = where he stood and when it did. Only a new nearest renews it, so nothing he does can renew it without end; it is
    *  forgotten when the blade climbs, lets him go, or he has gone elsewhere. No look touches it. */
   private footTry: { best: number; until: number; cap: number; over: { at: Vec3; time: number } | null } | null = null;
+  /** Battle.indoors: his way through doors and up stairs (goIndoors); null: never needed one, or the battle has no such rule. */
+  private indoor: IndoorWay | null = null;
   private kickIdx = 0;
   private pincerNoSpot = 0;
   private pincerSpot = false; // this step's movement heads for a pincer flank point (a defensive move)
@@ -2742,6 +2810,7 @@ export class NinjaActor implements EnemyActor {
     // PURSUIT (v3): the player is on a surface walking does not reach — follow by nav links
     const aim = target ?? (p ? this.lastKnown : null);
     if (this.guardBox !== null && aim && !this.guardReaches(ctx, aim, this.seen)) return this.holdGround(ctx, aim);
+    if (aim && this.indoorsOn(ctx) && this.goIndoors(ctx, aim)) return;
     if (aim && this.pursue(ctx, aim)) return;
     // footing: a ninja that just arrived (on the player's surface) needs PURSUIT.footing before it may attack
     if (this.footingT > 0) {
@@ -2893,6 +2962,167 @@ export class NinjaActor implements EnemyActor {
     // a ring move never leaves the current surface either (S35); with no ring slot it closes in on the player
     const slot = ring ? this.onSurface(ctx, ring).goal : target;
     if (this.moveTo(ctx, slot, NINJA.chaseSpeed, 0.35) !== 'moving') this.wantYaw = yawToward(this.pos, target);
+  }
+
+  // ---------------------------------------------------------------- indoors (Battle.indoors)
+  /** (until the field is in the contract) */
+  private indoorsOn(ctx: SimContext): boolean {
+    return (battleOf(ctx.level, this.groupId) as (Battle & { indoors?: boolean }) | undefined)?.indoors === true;
+  }
+  /** Does he ask for a way indoors, or walk one, at `now`? (the squad's count; tests) */
+  indoorWay(now: number): 'asking' | 'walking' | null {
+    const w = this.indoor;
+    return !w || now - w.at > INDOORS.lapse ? null : w.route ? 'walking' : w.asker.held ? 'asking' : null;
+  }
+  /** Toward `aim` through doorways and up inner stairs, once he is stuck. True: he walks such a way, this step is decided; while he only asks he goes on as ever. */
+  private goIndoors(ctx: SimContext, aim: Vec3): boolean {
+    const now = ctx.time;
+    let w = this.indoor;
+    if (w === null || now - w.at > INDOORS.lapse)
+      w = this.indoor = {
+        at: now, planner: w?.planner ?? null, asker: newWayAsker(), askedAt: now, askedFor: { ...aim }, aim: { ...aim }, route: null, idx: 0, legBest: Infinity, legT: 0, stalls: 0,
+        best: Infinity, stuckFor: { ...aim }, stuckT: 0, noRouteUntil: w?.noRouteUntil ?? -Infinity, came: w?.came ?? false,
+      };
+    w.at = now;
+    // (beside him only if he sees him: one on the other side of the wall is not there)
+    if (!this.mayClose || (distXZ(this.pos, aim) <= INDOORS.beside && Math.abs(this.pos.y - aim.y) <= INDOORS.besideDy && this.openTo(ctx, aim))) {
+      w.came ||= this.mayClose && w.route !== null;
+      this.dropIndoorWay(w);
+      return false;
+    }
+    // (until he has his answer he does not give him up: under a balcony that takes a third of a second (overheadRate), and he would back off and lose his place)
+    if (now >= w.noRouteUntil && (w.asker.held === null || now - w.askedAt < NINJA_AI.unreachableTime)) this.noProgress = 0;
+    if (w.route === null) {
+      const d = dist3(this.pos, aim);
+      if (w.best === Infinity || dist3(w.stuckFor, aim) > INDOORS.reaskAimMove) {
+        w.best = d;
+        w.stuckFor = { ...aim };
+      }
+      const nearer = d <= w.best - INDOORS.nearer;
+      if (nearer) w.best = d;
+      w.stuckT = nearer && !this.steer.following ? 0 : w.stuckT + ctx.dt;
+    }
+    if (w.asker.held !== null || (w.route !== null ? dist3(w.aim, aim) > INDOORS.reaskAimMove : w.stuckT >= INDOORS.stuckSec)) this.askIndoors(ctx, w, aim);
+    return w.route !== null && this.walkIndoors(ctx, w, w.route);
+  }
+  private dropIndoorWay(w: IndoorWay): void {
+    if (w.route !== null) this.steer.resetEpisode();
+    w.route = null;
+    w.asker.held = null;
+    w.best = Infinity;
+    w.stuckT = 0;
+    w.stalls = 0;
+  }
+  /** No way, or none he can walk: as on any other ground for a while (he climbs, covers, throws). */
+  private noIndoorWay(w: IndoorWay, now: number): void {
+    this.dropIndoorWay(w);
+    w.stuckT = INDOORS.stuckSec; // (the pause alone holds the next question back)
+    w.noRouteUntil = now + INDOORS.noRouteCd;
+  }
+  /** Nothing between his chest and that of one who stands at `at`? */
+  private openTo(ctx: SimContext, at: Vec3): boolean {
+    return ctx.physics.lineOfSight(chestOf(this), { x: at.x, y: at.y + BODY_SIZE.player.height * 0.6, z: at.z });
+  }
+  private askIndoors(ctx: SimContext, w: IndoorWay, aim: Vec3): void {
+    const phys = ctx.physics, now = ctx.time, fresh = w.asker.held === null;
+    if (fresh) {
+      if (now < w.noRouteUntil || !this.grounded) return;
+      // (on his way to a take-off, and still getting nearer to it: he climbs)
+      if (w.route === null && this.link !== null && this.link.kind !== 'walk' && this.apprT < INDOORS.stuckSec) return;
+      let routed = 0;
+      for (const m of this.squad!.members.values()) if (m !== this && m instanceof NinjaActor && m.alive() && (m.indoorWay(now) !== null || (!w.came && m.indoor?.came && m.openTo(ctx, aim)))) routed++;
+      if (routed >= INDOORS.maxRouted) {
+        w.noRouteUntil = now + INDOORS.noRouteCd; // (enough are with him: he holds off outside, as on any other ground)
+        return;
+      }
+    }
+    if (!indoorTicket(phys, this, now)) return;
+    // (the floor under him: he may be in the middle of a jump)
+    const to = { x: aim.x, y: groundTopY(phys, aim.x, aim.z, aim.y + MOVE.stepHeight), z: aim.z };
+    if (fresh) {
+      // nothing stands between them: he keeps his distance (the ring, a flank, his turn to come), he is not stuck
+      if (w.route === null && this.openTo(ctx, aim) && canWalk(phys, this.pos, to)) {
+        w.best = Infinity;
+        w.stuckT = 0;
+        return;
+      }
+      w.askedAt = now;
+      w.askedFor = { ...aim };
+    }
+    const r = wayOnFoot(w.asker, (w.planner ??= indoorPlanner(phys)), this.pos, to, now, GRID.stairRise + 0.1);
+    if (r === 'unknown') {
+      if (now - w.askedAt >= INDOORS.askMax) this.noIndoorWay(w, now);
+      return;
+    }
+    if (r === 'none' || r === 'unproven') return this.noIndoorWay(w, now);
+    const box = this.guardBox;
+    const lim: Limits = { closed: this.steer.closed, inBox: box && ((x: number, z: number) => insideBox({ x, y: 0, z }, box)) };
+    let k = Math.min(r.length - 1, INDOORS.joinAhead);
+    while (k >= 0 && !(Math.abs(r[k].y - this.pos.y) <= INDOORS.besideDy && distXZ(r[k], this.pos) <= WAY.leg && mayWalk(phys, this.pos, [r[k]], lim))) k--;
+    if (k < 0) {
+      // (he has gone too far from where he asked: once more, from here)
+      if (++w.stalls >= INDOORS.stalls) this.noIndoorWay(w, now);
+      return;
+    }
+    const route = r.slice(k);
+    if (!mayWalk(phys, this.pos, route, lim)) return this.noIndoorWay(w, now); // (over the edge of the battle's ground, his box, deep water)
+    w.route = route;
+    w.idx = 0;
+    w.aim = { ...w.askedFor };
+    w.legBest = Infinity;
+    w.legT = 0;
+    w.best = Infinity;
+    w.stuckT = 0;
+    this.clearRoute();
+    this.steer.resetEpisode();
+  }
+  private walkIndoors(ctx: SimContext, w: IndoorWay, route: readonly Vec3[]): boolean {
+    while (w.idx < route.length && distXZ(this.pos, route[w.idx]) <= INDOORS.arrive && Math.abs(this.pos.y - route[w.idx].y) <= INDOORS.besideDy) {
+      w.idx++;
+      w.legBest = Infinity;
+      w.legT = 0;
+    }
+    if (w.idx >= route.length) {
+      w.came = true;
+      this.dropIndoorWay(w);
+      return false;
+    }
+    const wp = route[w.idx], d = distXZ(this.pos, wp);
+    if (d < w.legBest - 0.1) {
+      w.legBest = d;
+      w.legT = 0;
+    } else w.legT += ctx.dt;
+    if (w.legT > INDOORS.legStall) {
+      const stalls = w.stalls + 1;
+      if (stalls >= INDOORS.stalls) this.noIndoorWay(w, ctx.time);
+      else {
+        this.dropIndoorWay(w);
+        w.stalls = stalls;
+        w.stuckT = INDOORS.stuckSec; // (he asks at once, from here)
+      }
+      return false;
+    }
+    const squad = this.squad!;
+    squad.releaseMelee(this.id);
+    squad.releaseThrow(this.id);
+    squad.leaveRing(this.id);
+    this.throwHold = 0;
+    this.role = 'chase';
+    this.unreachable = false;
+    this.resetProgress();
+    // (`capDirect`: a point right in front of a wall is a corner of the way, and what stands behind it is not in it)
+    const r = this.moveTo(ctx, wp, NINJA.chaseSpeed, INDOORS.arrive, true);
+    this.steer.jump = false; // (every riser of the way is one his feet take: no hopping up a stair, under a ceiling)
+    // ON A STAIR the steerer's look ahead sees the upper treads, or the floor's edge over his head, as a wall. The planner has climbed this leg tread by
+    // tread: he walks it straight
+    const from = w.idx > 0 ? route[w.idx - 1] : this.pos;
+    if (!this.yielded && (r === 'blocked' || this.steer.following) && Math.abs(wp.y - from.y) > MOVE.stepHeight) {
+      const ux = (wp.x - this.pos.x) / (d || 1), uz = (wp.z - this.pos.z) / (d || 1);
+      const shut = this.steer.closed?.(this.pos, this.pos.x + ux * STEER.probeClose, this.pos.z + uz * STEER.probeClose);
+      this.steer.wish = shut ? { x: 0, y: 0, z: 0 } : { x: ux * NINJA.chaseSpeed, y: 0, z: uz * NINJA.chaseSpeed };
+      this.wantYaw = yawToward(this.pos, wp);
+    }
+    return true;
   }
 
   /**
