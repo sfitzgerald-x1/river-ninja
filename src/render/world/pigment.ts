@@ -295,6 +295,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       ${shadowFragment}
       ${inkWash}
       ${hallWash}
+      #ifdef FORTRESS_SNOW
+        uniform sampler2D fortressCeiling;
+        uniform vec4 fortressBounds;
+      #endif
       #ifdef FROST
         ${snowGLSL}
         #ifdef WELDED
@@ -1208,6 +1212,15 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           float snow=snowAt(p.y);
           #ifdef SHOGUN_HALL
             if (sheltered(p)) snow=0.;
+          #endif
+          #ifdef FORTRESS_SNOW
+            vec2 room=(p.xz-fortressBounds.xy)*fortressBounds.zw;
+            if (all(greaterThanEqual(room,vec2(0.))) && all(lessThan(room,vec2(1.)))) {
+              // Bilinear coverage softens one half-metre cell. Compare against
+              // the *covered* height, not a height interpolated down to zero.
+              vec2 roof=texture2D(fortressCeiling,room).rg;
+              if (p.y*roof.g < roof.r) snow*=1.-smoothstep(.0,.72,roof.g);
+            }
           #endif
           float fleck=grain+.56*pool+.35*(f.g-.5);
           float settle=smoothstep(.51,.93,N.y+.37*fleck);
