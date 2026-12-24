@@ -92,7 +92,7 @@ export const SORCERER = {
     every: 0.4, // … s apart
     soonest: 1.5, // s after they stopped climbing, before which none hurts anybody (on level ground none is down before 2.3)
     within: 20, // m from the player: all of them
-    near: { many: 7, within: 6, from: 4.4, sway: 0.07 }, // so many within so many m of him, besides the one over him; laid evenly round him, from `from` m on, give or take `sway` rad
+    near: { many: 5, within: 6, from: 4.4, sway: 0.07 }, // so many within so many m of him, besides the one over him; laid evenly round him, from `from` m on, give or take `sway` rad
     apart: 3.2, // m between any two spots: 0.8 m of free ground is left between their flames, so he is never walled in
     settle: 0.25, // s before they hang from which no light looks for a new spot
     tries: 60, // at random for one spot, before it is given up
