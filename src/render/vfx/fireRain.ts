@@ -90,7 +90,7 @@ export class FireRain {
     }
     if (!this.power || !sample) return;
     this.light.multiplyScalar(1 / this.power);
-    // Only the actors' shadows belong on the ground; keep the glow on the flames.
+    // Cast shadows from the cluster. Only published landing spots get embers (RainMarks).
     const strength = Math.min(1, this.power / 12);
     for (const v of views) {
       if (v.hp <= 0 || !v.grounded || v.presence === 0) continue;
