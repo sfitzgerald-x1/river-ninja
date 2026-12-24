@@ -1062,6 +1062,10 @@ export interface Checkpoint {
    *  A PLAIN checkpoint: the player's feet inside any box (alive) arm it as his hazard-return anchor, exactly as his
    *  checkpoint radius does, a zone hit winning over proximity; it is never saved and never a resume point. */
   activateZones?: Box3[];
+  /** A SHRINE's OWN QUIET, in place of every class's circle round it (the Mechanics Lead, 2026-12-23): inside these boxes, height
+   *  included, no enemy begins anything at the player, and outside them this shrine shelters nobody. Absent = each class's own
+   *  radius, as ever. Read by `inShrineQuiet` in src/mechanics/shared/shrineQuiet.ts. */
+  quiet?: Box3[];
   /** Facing on resume (radians). Absent = toward the next point of the main path. */
   yaw?: number;
   /** Shown when it is reached and on resume, e.g. 'Hamlet shrine'. */
@@ -1204,6 +1208,16 @@ export interface Battle {
    *  While it is neither won nor asleep the ground also takes the place of each member's own leash, unless his spawn has a narrower box of
    *  its own. Absent = none of this (the turn alone). */
   ground?: Box3[];
+  /** GROUND ONLY WHILE ONE OF THEM LIVES, besides `ground` (the garden's tower and its three archers): each part's `boxes` count as `ground` does while any of its `ids`
+   *  (members) lives. From the step after the last of them has fallen the player is outside there: the 10 s run, his hits from there are turned, nothing is begun at him.
+   *  `above` (optional): only feet at or above this y are on the part (e.g. 1 m below the balcony floor, clear of double jumps beneath it); feet below it are on whatever
+   *  `ground` says at that x/z. Whoever else stands there does not keep it, but may stay and fight on. A new attempt gives it back. Needs `ground`; never with `companies`.
+   *  Absent = every box counts always. */
+  groundWhileAlive?: { boxes: Box3[]; ids: number[]; above?: number }[];
+  /** OUTSIDE WITH A FREE FIRST STRETCH (the pagoda's lower rooms and stair, below `below`): not part of `ground` (so no attack begins at him there and his throws
+   *  cost nobody health), and the 10 s outside clock runs there except that the first `grace` s (absent: 2.5) of each visit do not count. Going up to the archers and
+   *  back down (~2 s each way) then costs nothing; lingering adds to his 10 s as anywhere outside. Absent = no passage. */
+  passage?: { boxes: Box3[]; below?: number; grace?: number }[];
   /** ITS WOUNDS ARE KEPT: whoever has fallen in it stays down and whoever is hurt stays hurt, however often he leaves. Outside nothing new begins, what is
    *  in the air or already warned of still lands; after the 10 s open warnings are called off and its members go back to their posts, nobody healed and
    *  nobody brought back. In a boss's fight it sleeps, and wakes as it was. Only his death or a load makes it whole again. A member killed in it is never
@@ -1832,6 +1846,8 @@ export interface HudView {
     living: { id: number; pos: Vec3 }[];
     open: boolean;
   } | null;
+  /** Seconds left before leaving a battle's ground resets it (shown from the 2nd second outside as "Return to the fight" with a brush stroke beneath it; null/absent when inside or before 1 s). */
+  battleAway?: { left: number; of: number } | null;
 }
 
 // ---------------------------------------------------------------------------

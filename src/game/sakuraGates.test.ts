@@ -5,6 +5,7 @@ import { barredGateProblems, memberIds } from '../core/barredGates';
 import type { Level } from '../core/contract';
 import { buildJourney } from '../world/ascent/journey';
 import { PALACE_GATES } from '../world/journey/palace/gates';
+import { hallIsFirst } from '../world/journey/palace/hallIsFirst';
 import { SAKURA_MAZE as S, SAKURA_MAZE_ON } from '../world/journey/sakuraMaze';
 import { duplicateIds } from '../world/validate';
 
@@ -36,8 +37,13 @@ describe("the sakura maze's toll gate among the journey's gates", () => {
     expect(gates.filter((g) => g.groups.includes(S.camps.berserker.group)).map((g) => g.id), 'the toll gate').toEqual([S.gateId]);
     for (const spec of PALACE_GATES) {
       const g = gates.find((q) => q.id === spec.id);
+      if (spec.id === 14 && hallIsFirst(level)) { // (the hall before the lane has no door there)
+        expect(g, spec.gate).toBeUndefined();
+        continue;
+      }
       expect(g, spec.gate).toBeDefined();
-      expect(g!.look, spec.gate).toBe(spec.look);
+      // (with the audience hall before the lane, gate 5 is the hall's own way out: doors, no barricade)
+      expect(g!.look, spec.gate).toBe(spec.id === 5 && hallIsFirst(level) ? 'doors' : spec.look);
       expect(g!.bar, spec.gate).toHaveLength(1);
     }
     const bars = gates.flatMap((g) => g.bar.map((b) => JSON.stringify(b)));

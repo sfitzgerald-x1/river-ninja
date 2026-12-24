@@ -29,7 +29,7 @@
 // ctx.input (core/input.ts owns the bindings): dodge = Shift PRESS / gamepad B (Shift still held ≥ MOVE.sprintHold →
 // sprint), sneak / slide = C or Ctrl, attack = LMB (assassinate when the prompt shows), heavy = RMB / gamepad RB,
 // throw = E, lock = Q / MMB, abilities = X (Berserk) / R (Fire) / F (Phase). `interact` is gamepad-only and unused.
-import type { AbilityId, AbilityView, Actor, AnimState, ControlCue, GameEvents, ProjectileLike, SimContext } from '../../core/contract';
+import type { AbilityId, AbilityView, Actor, AnimState, ControlCue, GameEvents, HudView, ProjectileLike, SimContext } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Vec3 } from '../../core/math';
 import type { ShurikenFactory } from './enemy';
@@ -282,6 +282,10 @@ export interface CombatHud {
   fireTarget?: Vec3 | null;
   /** The boss abilities, always all three in ABILITY_ORDER (HudView.abilities); absent = no ability system. */
   abilities?: AbilityView[];
+  /** The kill streak: count, tier, and run best (HudView.streak); absent = no reward system. */
+  streak?: HudView['streak'];
+  /** Dragon's Breath charge state while R is held (HudView.fireCharge); absent when not holding. */
+  fireCharge?: HudView['fireCharge'];
 }
 
 /** 'hazard': the Player was returned to safe ground by a hazard (deep water, kill volume) — it ends a still Phase. */

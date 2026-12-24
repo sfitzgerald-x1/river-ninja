@@ -7,6 +7,7 @@ import type { GameEvents, HudView, ScreenProjector } from '../core/contract';
 import { clamp, type Vec3 } from '../core/math';
 import { PALETTE as P } from '../core/palette';
 import { streak } from '../render/vfx/brush';
+import { AWAY_LINE, drawBattleAway } from './gates';
 
 type Ctx = CanvasRenderingContext2D;
 type Keepers = NonNullable<HudView['keepers']>;
@@ -121,8 +122,8 @@ export class KeeperMarks {
   private widths = new Map<string, number>(); private blocks = new Map<string, Block | null>(); private laid = '';
   /** Where the line goes, whole: all of its rows on the screen, clear of the buttons (and under `foot`, the power card's, while that is there). If it
    *  does not fit in letters as large as it has without the court's name, that name goes first; only then do the letters get smaller. */
-  private lay(c: Ctx, k: Keepers, w: number, h: number, top: number, foot?: number): Block | null {
-    const parts = this.hint ? SWORD_HINT : gateLine(k, this.touch); if (!parts.length) return null;
+  private lay(c: Ctx, k: Keepers | undefined, w: number, h: number, top: number, foot?: number): Block | null {
+    const parts = !k ? [AWAY_LINE] : this.hint ? SWORD_HINT : gateLine(k, this.touch); if (!parts.length) return null;
     const screen = `${w}x${h}*${top}/${this.room.all.join()}/${this.room.bar}`, id = `${parts.join('|')}@${foot ?? ''}`;
     if (screen !== this.laid || this.blocks.size > 12) { this.laid = screen; this.blocks.clear(); this.widths.clear(); }
     const kept = this.blocks.get(id); if (kept !== undefined) return kept;
@@ -148,7 +149,7 @@ export class KeeperMarks {
     };
     const plain = (t: string[]) => { const row = below([t.join(' ')]); if (t.length < 2 || (row && row.fit >= top * LEAST)) return row; const broken = below(t); return !row || (broken && broken.fit > row.fit) ? broken : row; };
     let b: Block | null;
-    if (!this.hint && k.says?.kind === 'all' && parts.length > 2) {
+    if (!this.hint && k?.says?.kind === 'all' && parts.length > 2) {
       b = above(parts, LEAST_NAMED);
       if (!b) {
         const bare = gateLine({ ...k, says: { kind: 'all', left: k.says.left } }), least = plain(bare)?.fit ?? Infinity;
@@ -170,8 +171,8 @@ export class KeeperMarks {
   }
   /** `now`: this frame's field; the marks stand on it alone (never on one that has gone). `top`: the HUD's own scale. `card`: the new
    *  power's card, how far it is there and where its foot is: the line's lower row would lie on it, so it stands under it meanwhile. */
-  draw(c: Ctx, w: number, h: number, time: number, project: ScreenProjector, now: Keepers | null | undefined, player: Vec3 | undefined, top: number, touch = false, card?: { there: number; foot: number }) {
-    this.touch = touch; if (!touch) this.room = FREE; else if ((now || this.last) && (this.size !== `${w}x${h}` || Math.abs(time - this.measured) > 1)) { this.room = taken(); this.measured = time; this.size = `${w}x${h}`; }
+  draw(c: Ctx, w: number, h: number, time: number, project: ScreenProjector, now: Keepers | null | undefined, player: Vec3 | undefined, top: number, touch = false, card?: { there: number; foot: number }, away?: HudView['battleAway']) {
+    this.touch = touch; if (!touch) this.room = FREE; else if ((away || now || this.last) && (this.size !== `${w}x${h}` || Math.abs(time - this.measured) > 1)) { this.room = taken(); this.measured = time; this.size = `${w}x${h}`; }
     const room = this.room;
     const s = clamp(h / 720, 0.8, 1.35);
     if (now && !now.open) {
@@ -200,12 +201,17 @@ export class KeeperMarks {
       for (const m of edge) { const p = place(m.at); c.save(); c.translate(p.x, p.y); c.scale(s, s); pointed(c, 9, m.hx); c.restore(); }
     }
     if (card && card.there > 0) this.low = 1; // (for as long as any of it shows, however faint)
-    const k = this.last; if (!k || this.alpha <= 0) return;
+    const k = away ? undefined : this.last; if (!away && (!k || this.alpha <= 0)) return;
     c.save(); c.font = `italic bold 23px ${type}`; c.textAlign = 'left';
     // Under the power card for as long as any of it shows (not drawn if there is no room there), then it glides back to its own place.
     const rest = this.lay(c, k, w, h, top), under = this.low > 0 && card && !rest?.up ? this.lay(c, k, w, h, top, card.foot) : null, there = !!card && card.there > 0 && !rest?.up, b = there ? under : rest; if (!b) { c.restore(); return; }
     const g = !there && under && under.rows.join() === b.rows.join() ? this.low * this.low * (3 - 2 * this.low) : 0, to = (at: number, from?: number) => at + ((from ?? at) - at) * g;
     const { rows, wide, all } = b, fit = to(b.fit, under?.fit), more = rows.length - 1;
+    if (!k) {
+      c.translate(to(b.x, under?.x), to(b.y, under?.y)); c.scale(fit, fit);
+      if (away) drawBattleAway(c, away, wide);
+      c.restore(); return;
+    }
     c.translate(to(b.x, under?.x), to(b.y, under?.y) - (1 - this.alpha) * 6); c.scale(fit, fit); c.translate(-all / 2, 0); c.globalAlpha = this.alpha;
     c.save(); c.translate(-0.15 * all - 26, 13 * more); c.globalAlpha = this.alpha * 0.9; streak(c, 1.3 * all + 52, 42 + 34 * more, P.paper, 611); c.restore(); // (a brush's ends run dry: the words lie on its full middle)
     c.save(); c.translate(12, 13 * more); if (this.hint) blade(c, 12); else seal(c, 12, k.open || k.says?.kind === 'wellOpen', atWell(k)); c.restore();

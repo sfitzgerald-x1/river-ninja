@@ -21,11 +21,12 @@
 // within a category a deterministic seeded jitter (actor id + search counter) — no Math.random.
 import { HUNT_GROUND, HuntGround } from '../shared/huntGround';
 import { arriveOnCap, isUnstandableTop, onCapAt } from '../shared/kinematics';
-import type { Actor, SimContext } from '../../core/contract';
+import type { Actor, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { angleDiff, boxesOverlap, forwardFromYaw, Rng } from '../../core/math';
 import { passesThroughBodies, type BodyContact } from '../shared/separation';
+import { inShrineQuiet, type ShrineQuiet } from '../shared/shrineQuiet';
 import { bodyBox, solidOverlaps } from '../../core/physics';
 import { groundTop, hazardAt, safeFooting } from '../enemies';
 import { inPlayerView, type PlayerCamera } from '../shared/perception';
@@ -543,13 +544,19 @@ export function strikeLands(ctx: SimContext, feet: Vec3, target: Vec3): boolean 
 
 /** NO ARRIVAL ON A SHRINE (the Mechanics Lead's ruling): no white assassin appears within `clear` m (XZ) of a RESUME shrine
  *  (`Checkpoint.shrine`), nor over or under one within `dy` m (a roof over a shrine is still the shrine), whoever it is: a hunter,
- *  a road or a court ambusher. Plain checkpoints do not count. */
+ *  a road or a court ambusher. Plain checkpoints do not count. A shrine that names its own quiet: in its boxes, and nowhere else. */
 export const SHRINE_CLEAR = { clear: 3, dy: 6 };
-const SHRINES = new WeakMap<object, readonly Vec3[]>();
+const SHRINES = new WeakMap<object, { readonly plain: readonly Vec3[]; readonly boxed: Level }>();
 export function nearShrine(ctx: SimContext, p: Vec3): boolean {
   let l = SHRINES.get(ctx.level);
-  if (!l) SHRINES.set(ctx.level, (l = (ctx.level.checkpoints ?? []).filter((c) => c.shrine).map((c) => ({ ...c.pos }))));
-  for (const q of l) if (Math.hypot(p.x - q.x, p.z - q.z) < SHRINE_CLEAR.clear && Math.abs(p.y - q.y) <= SHRINE_CLEAR.dy) return true;
+  if (!l) {
+    const all = (ctx.level.checkpoints ?? []).filter((c) => c.shrine);
+    const boxed = { checkpoints: all.filter((c) => (c as ShrineQuiet).quiet) } as unknown as Level;
+    SHRINES.set(ctx.level, (l = { plain: all.filter((c) => !(c as ShrineQuiet).quiet).map((c) => ({ ...c.pos })), boxed }));
+  }
+  if (inShrineQuiet(l.boxed, p, 0)) return true;
+  // (the circle is asked here: its edge lies outside it, and inShrineQuiet counts the edge in)
+  for (const q of l.plain) if (Math.hypot(p.x - q.x, p.z - q.z) < SHRINE_CLEAR.clear && Math.abs(p.y - q.y) <= SHRINE_CLEAR.dy) return true;
   return false;
 }
 

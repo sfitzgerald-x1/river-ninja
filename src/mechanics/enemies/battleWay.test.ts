@@ -33,6 +33,23 @@ it('one whose way lies on it is not, over a seam between two pieces neither; nor
   expect(said([box3(-4, 0, -6, 0.55, 0, 6), box3(3, 0, -6, 14, 0, 6)], [0, 0], [8, 0], 'blade')).toEqual([]);
 });
 
+describe("a battle's ground and a shrine", () => {
+  // GUARDS shared/battle.ts groundProblems(): a shrine that names its own quiet (shared/shrineQuiet.ts) keeps every member's attacks out of it
+  const ground = box3(-10, 0, 0, 10, 0, 20);
+  const problems = (quiet?: ReturnType<typeof box3>[], shrine = true) =>
+    battleProblems({ ...flatLevel(), battles: [{ groupId: G, gap: 0.4, ground: [ground] }], checkpoints: [{ id: 5, pos: at(2, 0, 23), shrine, name: 'terrace', ...(quiet ? { quiet } : {}) }] } as Level);
+  it('outside its boxes it passes, however near, and touching them; reaching into one it is refused, whatever its height', () => {
+    expect(problems([box3(-6, 13, 20.01, 11, 16, 28.5)])).toEqual([]);
+    expect(problems([box3(-6, 13, 20, 11, 16, 28.5)])).toEqual([]);
+    expect(problems([box3(-6, 13, 19.9, 11, 16, 28.5)])).toEqual([expect.stringContaining('reaches into the quiet of shrine 5')]);
+    expect(problems([box3(-6, 13, 24, 11, 16, 28.5), box3(0, 0, 5, 1, 2, 6)])).toHaveLength(1);
+  });
+  it('a shrine without boxes says nothing about it, nor does a checkpoint that is no shrine', () => {
+    expect(problems()).toEqual([]);
+    expect(problems([box3(-6, 13, 10, 11, 16, 28.5)], false)).toEqual([]);
+  });
+});
+
 describe('two pieces of a ground that do not quite meet', () => {
   // GUARDS shared/battle.ts seamIn(): a step may jump over a few millimetres, and nobody who only asks where he stands ever sees them (Sol f73a3334; narrower than a body: the Mechanics Lead 73810bed)
   const seams = (...ground: ReturnType<typeof box3>[]) => battleProblems({ ...flatLevel(), battles: [{ groupId: G, gap: 0.4, ground }] }).filter((p) => p.includes('mm apart'));
