@@ -32,6 +32,25 @@ it('restores the court alone, with warm screens and four lamps below the intact 
   for(const g of [old,roof,lit,hung,stairs,again]) g.dispose();
 });
 
+it('ends the lane wall and its coping behind the garden face and recesses the hall trim',()=>{
+  const kit=new Waymarks(true);
+  kit.dressTempleCourt([gate]);
+  const masonry=(tag:string,box:Solid['box'])=>{
+    kit.solid({...gate,tag,box});
+    const g=kit.geometry();g.computeBoundingBox();
+    const bounds=g.boundingBox!;g.dispose();
+    return bounds;
+  };
+  const wall=masonry('court-wall',box3(61.5,67.4,812,62.5,85.9,833));
+  const cap=masonry('court-coping',box3(61.5,85.9,812,62.5,86.2,833));
+  const face=masonry('court-wall',box3(61.5,67.4,831.5,76.2,85.9,833));
+  expect(wall.max.z).toBe(face.min.z);
+  expect(cap.max.z).toBe(face.min.z);
+  expect(masonry('court-wall',box3(-42,67,833,-41,81.7,853)).max.x).toBeLessThan(-41);
+  expect(masonry('court-wall',box3(-29,67,835.5,-28.5,81.7,853)).min.x).toBeGreaterThan(-29);
+  expect(masonry('hall-edge',box3(-30,67.4,836.5,-29,67.94,853)).max.y).toBeCloseTo(67.94);
+});
+
 it('leaves both openings clear, the flight on its treads and the well open beneath covering eaves',()=>{
   const cover:Box3[]=[], kit=new Waymarks(true,cover);
   const draw=(s:Solid)=>{kit.solid(s);return kit.geometry();};

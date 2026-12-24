@@ -11,6 +11,7 @@ import { LADDER, PalaceBuilder } from '../../world/journey/palace/kit';
 import { terrainFromFn } from '../../core/terrain';
 import { gardenEdge, edgeGates } from '../../world/journey/palace/gardenEdge';
 import { gardenLayouts } from '../../world/journey/palace/gardenLayouts';
+import { gardenParts } from '../../world/journey/palace/gardenParts';
 
 const gate:Solid={id:1,tag:'temple-gatehouse',material:'stone',box:box3(-9,67,895,-5,79,900)};
 function draw(walls:Solid[],lift=0) {
@@ -127,6 +128,46 @@ function build(assemble:typeof gardenEdge) {
   return b.added;
 }
 
+it('keeps each distinct outcrop at arrow height and its loose stones below the knee',()=>{
+  const cover=build(gardenParts).filter(s=>s.tag==='garden-rock');
+  const profiles=new Set<string>();
+  for(const [x,z] of plan.rocks) {
+    const pair=cover.filter(({box:{min,max}})=>min.x<=x&&max.x>=x&&min.z<=z&&max.z>=z);
+    expect(pair).toHaveLength(2);
+    const mesh=draw(pair),p=mesh.geometry.attributes.position;
+    const rx=Math.max(...pair.map(s=>s.box.max.x))-x,rz=Math.max(...pair.map(s=>s.box.max.z))-z;
+    const floor=plan.floor, crown=mesh.geometry.boundingBox!.max.y-floor;
+    expect(crown).toBeCloseTo(2.3,1);
+    let skirts=0;
+    for(let i=0;i<p.count;i++) {
+      const extra=Math.max(Math.abs(p.getX(i)-x)-rx,Math.abs(p.getZ(i)-z)-rz);
+      if(extra>.4) {skirts++;expect(p.getY(i)-floor).toBeLessThanOrEqual(.35);}
+    }
+    expect(skirts).toBeGreaterThan(0);
+    // The low stone is not just in the vertex buffer: a player looking
+    // down beside the cover must actually see its front-facing cap.
+    let visible=false;
+    for(let i=0;i<60&&!visible;i++) {
+      const angle=i*Math.PI/30;
+      const down=new Raycaster(new Vector3(x+(rx+.52)*Math.cos(angle),floor+1,z+(rz+.52)*Math.sin(angle)),new Vector3(0,-1,0));
+      const hit=down.intersectObject(mesh)[0];
+      visible=!!hit && hit.point.y>floor+.18 && hit.point.y<=floor+.35;
+    }
+    expect(visible).toBe(true);
+    const outline=[];
+    for(const [u,v] of [[1,0],[0,1],[-1,0],[0,-1]]) {
+      const ray=new Raycaster(new Vector3(x+u*4,floor+1.65,z+v*4),new Vector3(-u,0,-v));
+      const distance=ray.intersectObject(mesh)[0].distance;
+      expect(Math.abs(4-distance-(u?rx:rz))).toBeLessThan(.23);
+      const above=new Raycaster(new Vector3(x+u*rx*.6,floor+4,z+v*rz*.6),new Vector3(0,-1,0));
+      outline.push(above.intersectObject(mesh)[0].distance.toFixed(1));
+    }
+    profiles.add(outline.join('/'));
+    mesh.geometry.dispose();mesh.material.dispose();
+  }
+  expect(profiles.size).toBe(plan.rocks.length);
+});
+
 it('lands on every plank and stepping stone and keeps the arch hollow underneath',()=>{
   const parts=build(gardenLayouts).filter(s=>s.tag==='garden-little-bridge'||s.tag==='garden-step-stone');
   expect(parts.filter(s=>s.tag==='garden-step-stone')).toHaveLength(plan.stream.crossing.stones);
@@ -136,7 +177,8 @@ it('lands on every plank and stepping stone and keeps the arch hollow underneath
     expect(ray.intersectObject(mesh)[0].point.y).toBeCloseTo(b.y,4);
   }
   const {from,to}=plan.littleBridge;
-  const underneath=new Raycaster(new Vector3((from[0]+to[0])/2,plan.floor+.05,from[1]-1),new Vector3(0,0,1));
+  // At the 10 cm crown the underside clears the water by 15 cm.
+  const underneath=new Raycaster(new Vector3((from[0]+to[0])/2,plan.floor-.025,from[1]-1),new Vector3(0,0,1));
   expect(underneath.intersectObject(mesh)).toHaveLength(0);
   mesh.geometry.dispose();mesh.material.dispose();
 });

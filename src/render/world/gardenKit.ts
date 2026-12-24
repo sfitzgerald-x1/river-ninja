@@ -3,34 +3,30 @@ import type { Solid } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
 import { TollKit } from './toll';
+import { gardenCover } from './gardenCover';
 
 const red='#c7301c', pitch='#291e25', cinnabar='#982418', gold='#e29f42', iron='#312730';
 const bud=new T.SphereGeometry(.5,8,5), stud=new T.IcosahedronGeometry(.5);
 export const courtStone='#757984', gardenRock='#606571';
 
-/** Draw the eight outer corners of the intersecting cover boxes as one
- * broken stone. No pair of overlapping flat caps, even on level ground. */
-function rockShell(a:Solid,b:Solid) {
-  const low=a===b, r=new Rng(a.id), A=a.box,B=b.box;
-  const [wide,deep]=A.max.x-A.min.x>B.max.x-B.min.x?[A,B]:[B,A];
-  const x0=wide.min.x,x1=wide.max.x,z0=deep.min.z,z1=deep.max.z;
-  const x=(x0+x1)/2,z=(z0+z1)/2,y=Math.min(A.min.y,B.min.y),h=Math.max(A.max.y,B.max.y)-y;
-  const inset=low?.16:.09;
-  const outline=[[x0,wide.min.z+inset],[deep.min.x+inset,z0],[deep.max.x-inset,z0],[x1,wide.min.z+inset],
-    [x1,wide.max.z-inset],[deep.max.x-inset,z1],[deep.min.x+inset,z1],[x0,wide.max.z-inset]];
+function bankStone(s:Solid) {
+  const r=new Rng(s.id),{min,max}=s.box;
+  const x0=min.x,x1=max.x,z0=min.z,z1=max.z;
+  const x=(x0+x1)/2,z=(z0+z1)/2,y=min.y,h=max.y-y;
+  const inset=.16;
+  const outline=[[x0,z0+inset],[x0+inset,z0],[x1-inset,z0],[x1,z0+inset],
+    [x1,z1-inset],[x1-inset,z1],[x0+inset,z1],[x0,z1-inset]];
   const xyz:number[]=[],tri:number[]=[];
-  // Lean the shoulders into a rounded crown. Broaden only the skirt of
-  // cover stones, by less than 40 cm; the bank stones keep their footprint.
-  const n=outline.length*2, lean=r.range(-.22,.22),tilt=r.range(-.17,.17);
+  // Small shoreline stones keep their compact footprint and rounded tops.
+  const n=outline.length*2;
   for(let i=0;i<n;i++) {
     const j=i>>1,[u,v]=outline[j],[u1,v1]=outline[(j+1)%outline.length];
     const dx=(i%2?(u+u1)/2:u)-x, dz=(i%2?(v+v1)/2:v)-z;
-    const foot=1+(low?0:r.range(.24,.39)/Math.hypot(dx,dz));
-    const shoulder=r.range(.75,.91), cut=r.range(.36,.49), shift=low?0:1;
-    xyz.push(dx*foot,0,dz*foot,
-      dx*(foot-.02),h*r.range(.29,.42),dz*(foot-.02),
-      dx*shoulder+lean*.6*shift,h*r.range(.61,.78),dz*shoulder+tilt*.6*shift,
-      dx*cut+lean*shift,h*r.range(.92,.985),dz*cut+tilt*shift);
+    const shoulder=r.range(.75,.91), cut=r.range(.36,.49);
+    xyz.push(dx,0,dz,
+      dx*.98,h*r.range(.29,.42),dz*.98,
+      dx*shoulder,h*r.range(.61,.78),dz*shoulder,
+      dx*cut,h*r.range(.92,.985),dz*cut);
     const k=i*4,l=(i+1)%n*4;
     for(let m=0;m<3;m++) tri.push(k+m,k+m+1,l+m,l+m,k+m+1,l+m+1);
     tri.push(k+3,n*4,l+3);
@@ -72,7 +68,7 @@ export abstract class GardenKit extends TollKit {
       case 'garden-rock': case 'garden-stone': {
         const other=this.rocks.get(s)??s;
         if(other.id<s.id) break;
-        const {g,x,y,z}=rockShell(s,other);
+        const {g,x,y,z}=s===other?bankStone(s):gardenCover(s,other);
         this.origin.set(x,y,z);
         this.add(g,gardenRock,0,0,0,1,1,1);
         g.dispose();
@@ -93,10 +89,11 @@ export abstract class GardenKit extends TollKit {
       for(let i=0;i<p.count;i++) p.setZ(i,p.getZ(i)+grade*p.getX(i));
       this.add(g,color,0,y,z,1,1,1);g.dispose();
     };
-    plank(pitch,0,h-.104,w,.092,d-.344);
-    plank('#956347',0,h-.029,w-.018,.058,d);
+    // The low crossing has only 10 cm of timber above the water.
+    plank(pitch,0,h-.07,w,.06,d-.344);
+    plank('#956347',0,h-.02,w-.018,.04,d);
     for(const sign of [-1,1]) {
-      plank(cinnabar,sign*(d/2-.112),h-.103,w,.09,.12);
+      plank(cinnabar,sign*(d/2-.112),h-.069,w,.058,.12);
       this.add(stud,iron,0,h,sign*(d/2-.112),.055,.012,.055);
     }
   }

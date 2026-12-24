@@ -178,6 +178,13 @@ export abstract class TempleKit extends GardenEdgeKit {
 
   private boundary(s:Solid,w:number,h:number,d:number) {
     const {min:a,max:b}=s.box, {x0,x1,z0,z1}=plan.bounds, piers=plan.buttresses;
+    const {x:hallX,z:hallZ}=plan.hallCorner;
+    // The hall has moved inside the expanded boundary. Recess its side
+    // walls behind the cedar trim instead of drawing over the roof edges.
+    if(a.z>=z0 && b.z<=hallZ && (b.x===hallX-.5 || (a.x===-42 && b.x===-41))) {
+      this.box(masonry,b.x===hallX-.5?.015:-.015,h/2,0,w-.03,h,d);
+      return true;
+    }
     const west=b.x===x0 && a.z>=z0 && b.z<=z1, east=a.x===x1 && a.z>=z0 && b.z<=z1+1;
     const north=a.z===z1 && b.z<=z1+1 && a.x>=x0 && b.x<=x1;
     const south=b.z===z0 && b.x>x0 && b.x<=x1;
@@ -185,7 +192,9 @@ export abstract class TempleKit extends GardenEdgeKit {
     const pier=left || (b.x===x1 && a.x===x1-piers.deep && piers.east.includes(a.z));
     if(west||east||north||south||pier) {
       this.yaw=west||left?Math.PI/2:east||pier?-Math.PI/2:north?Math.PI:0;
-      if(south && a.x<x0) {
+      if(south && a.x>=-42 && b.x<=hallX) {
+        this.box(masonry,0,h/2,-.03,w,h,d-.06);
+      } else if(south && a.x<x0) {
         // This single solid continues through the audience hall. Only the
         // garden span gets tiles; recess the rest behind the hall's trim.
         this.box(masonry,(x0-b.x)/2,h/2,-.03,x0-a.x,h,d-.06);
@@ -203,11 +212,6 @@ export abstract class TempleKit extends GardenEdgeKit {
       // The tower's south edge, split for movement, not for painting.
       const inset=b.x===-37?-.065:a.x===-32?.065:0;
       this.box(masonry,inset/2,h/2,0,w-Math.abs(inset),h,d);
-    } else if(a.x===-42 && b.z===869 && a.z<866) {
-      this.box(masonry,0,(h-.04)/2,-1.5,w-.06,h-.04,d-3);
-    } else if(b.x===x0-.5 && a.z>=z0 && b.z<=z1) {
-      // Leave the painted hall and its lintels the inside return.
-      this.box(masonry,.015,h/2,0,w-.03,h,d);
     } else if(a.z>=z1 && b.z<=916 && a.x>=x0 && b.x<=x1) {
       const lip=a.z===903.6?.04:0;
       this.box(masonry,0,(h-lip)/2,0,w-2*lip,h-lip,d);
@@ -217,6 +221,14 @@ export abstract class TempleKit extends GardenEdgeKit {
 
   protected courtPiece(s:Solid,w:number,h:number,d:number) {
     const {min:a,max:b}=s.box;
+    // The lane wall continues 1.5 m inside the new south wall. Its end
+    // face and coping must stop at the back of that wall, not the front.
+    if((s.tag==='court-wall'||s.tag==='court-coping') && b.z===plan.bounds.z0 &&
+      a.x>plan.wayIn[0] && b.x<plan.bounds.x1 && d>1.5 && w<d) {
+      if(s.tag==='court-coping') this.capBox(tile,0,h/2,-.75,w,h,d-1.5);
+      else this.box(masonry,0,h/2,-.75,w,h,d-1.5);
+      return true;
+    }
     switch(s.tag) {
       case 'garden-water-gate': this.waterGrille(w,h,d);break;
       case 'garden-edge': this.gardenEdge(s,w,h,d);break;
@@ -252,10 +264,10 @@ export abstract class TempleKit extends GardenEdgeKit {
         break;
       case 'pagoda-rail':this.rail(w,h,d);break;
       case 'hall-edge':case 'door-sill':
-        if(b.x>plan.bounds.x0 || a.x<plan.bounds.x0-2 || b.y>this.gardenFloor || a.z<plan.bounds.z0 || b.z>869) return false;
+        if(b.x>plan.hallCorner.x || a.x<plan.hallCorner.x-2 || b.y>this.gardenFloor || a.z<plan.bounds.z0 || b.z>plan.hallCorner.z) return false;
         // Keep the threshold a finger above the snowy hall floor.
         if(s.tag==='door-sill') this.box(masonry,.025,(h+.04)/2,0,w+.05,h+.04,d);
-        else this.box(masonry,0,(h+.1)/2,0,w,h+.1,d);
+        else this.box(masonry,0,h/2,0,w,h,d);
         break;
       case 'forecourt-floor':
         // The threshold bridges the terrain cut. Keep the lip clear of
@@ -283,6 +295,10 @@ export abstract class TempleKit extends GardenEdgeKit {
         this.box(tile,0,h-.14,0,w,.28,d+.26);
         break;
       case 'court-coping':
+        if(a.z>=plan.bounds.z0 && b.z<=plan.hallCorner.z && a.x>=-42 && b.x<=plan.hallCorner.x) {
+          this.capBox(tile,0,h/2,0,w,h,d);
+          break;
+        }
         if(a.z<plan.gate.z || b.z>900 || a.x< -9 || b.x>9) return false;
         // Slide-off strips span all three gatehouse pieces. Butt them
         // together, without a projecting rim around each collision cut.
