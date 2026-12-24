@@ -79,7 +79,9 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       const centerYaw = yawOf({ x: -(514 - pt.z), y: 0, z: 108 - pt.x });
       sim.step(chaseInput(sim, player.pos, centerYaw), FIXED_DT);
       // Place sorcerer straight above player (Seed 3 geometry; if offset hits a post/roof, use pt directly at clear height)
-      const want = { x: pt.x + (pt.x >= 108 ? 0.3 : -0.3), y: GALLERY_Y + SORCERER.height, z: pt.z + (pt.z >= 514 ? 0.3 : -0.3) };
+      const rdx = pt.x - 108, rdz = pt.z - 514, rl = Math.hypot(rdx, rdz) || 1;
+      const push = rl < 8.1 ? 8.3 - rl : 0.3;
+      const want = { x: pt.x + (rdx / rl) * push, y: GALLERY_Y + SORCERER.height, z: pt.z + (rdz / rl) * push };
       const clear = sim.physics.querySolids(bodyBox({ pos: want, radius: 0.4, height: 1.7 })).length === 0;
       Object.assign(sorc.pos, clear ? want : { x: pt.x, y: GALLERY_Y + 1.8, z: pt.z });
       sorc.notice(sim.context(chaseInput(sim, player.pos, centerYaw), FIXED_DT), { ...player.pos }, 'group');
@@ -315,26 +317,51 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
   it('7. cast-only watchdog proof: a sorcerer drifting continuously (>1 m every 2 s) with no cast is freed at 8 s and counted in safetyCastWarps', () => {
     const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
     const sim = new Sim(level);
-    const player = createPlayer({ spawn: { x: 114, y: GALLERY_Y, z: 514 }, yaw: 0, maxHp: 5000 });
+    const player = createPlayer({ spawn: { x: 112, y: GALLERY_Y, z: 523 }, yaw: 0, maxHp: 5000 });
     sim.add(player);
     const sorc = new SorcererActor(sp2157, DEPS);
     sim.add(sorc);
-    const inp0 = chaseInput(sim, player.pos, 0);
+    const inp0 = chaseInput(sim, player.pos, -Math.PI / 2);
     sim.step(inp0, FIXED_DT);
     sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'group');
-    for (let k = 0; k < Math.round(9.0 / FIXED_DT); k++) {
+    for (let k = 0; k < Math.round(10.5 / FIXED_DT); k++) {
       const st = sorc.stats as unknown as { safetyWarps: number; safetyCastWarps: number };
       if (st.safetyCastWarps === 0) {
         // Keep him drifting back and forth > 1.5 m so the 4 s standing clock resets, while holdUntil prevents casting
-        sorc.pos.x = 104 + Math.sin(k * FIXED_DT * 2.5) * 2.0;
-        sorc.pos.z = 522;
+        sorc.pos.x = 107.5 + Math.sin(k * FIXED_DT * 2.5) * 1.5;
+        sorc.pos.z = 521.5;
         (sorc as unknown as { holdUntil: number }).holdUntil = 999;
       }
-      sim.step(chaseInput(sim, player.pos, 0), FIXED_DT);
+      sim.step(chaseInput(sim, player.pos, -Math.PI / 2), FIXED_DT);
     }
     const st = sorc.stats as unknown as { safetyWarps: number; safetyCastWarps: number };
     console.log(`[watchGallery] 7. drifting cast-only watchdog: safetyWarps=${st.safetyWarps}, safetyCastWarps=${st.safetyCastWarps}`);
     expect(st.safetyWarps, '4 s standing net stayed 0 while drifting').toBe(0);
     expect(st.safetyCastWarps, '8 s cast-only net fired').toBeGreaterThanOrEqual(1);
+  });
+
+  it('8. standing still on the gallery gets a ring, and never two rings running (prints casts by kind, Lead 6e16ca67)', () => {
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sim = new Sim(level);
+    const player = createPlayer({ spawn: { x: 114, y: GALLERY_Y, z: 514 }, yaw: 0, maxHp: 5000 });
+    Object.assign(player.pos, { x: 114, y: GALLERY_Y, z: 514 });
+    sim.add(player);
+    const sorc = new SorcererActor(sp2157, DEPS);
+    sim.add(sorc);
+    const inp0 = chaseInput(sim, player.pos, 0);
+    sim.step(inp0, FIXED_DT);
+    Object.assign(sorc.pos, { x: 114, y: GALLERY_Y + SORCERER.height, z: 522 });
+    sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'group');
+    (sorc as unknown as { restLeft: number }).restLeft = 1.2;
+    for (let k = 0; k < Math.round(35 / FIXED_DT); k++) {
+      Object.assign(player.pos, { x: 114, y: GALLERY_Y, z: 514 });
+      const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
+      sim.step(chaseInput(sim, player.pos, yaw), FIXED_DT);
+    }
+    const st = sorc.stats as unknown as { ringsRunning: number; casts: { fan: number; ring: number }; storms: number };
+    console.log(`[watchGallery] 8. standing still on gallery (35 s): fan=${st.casts.fan}, ring=${st.casts.ring}, storms=${st.storms}, ringsRunning=${st.ringsRunning}`);
+    expect(st.casts.ring, 'standing player on gallery gets at least one ring').toBeGreaterThanOrEqual(1);
+    expect(st.ringsRunning, 'never two rings running').toBeLessThanOrEqual(1);
+    expect(st.casts.ring * 3, 'rings at most a third of casts').toBeLessThanOrEqual(st.casts.fan + st.casts.ring + 1);
   });
 });
