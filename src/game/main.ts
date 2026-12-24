@@ -30,7 +30,7 @@ import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { HeartTracker, enterWithHearts } from './hearts';
 import { HeartBattles } from './battles';
 import { createGardenBattle, prepareGardenGate, type GardenBattle } from './gardenBattle';
-import { GARDEN_BATTLE_GROUP, GARDEN_BATTLE_ON, GARDEN_PEOPLE, placeGardenBattle } from '../world/journey/palace/gardenBattle';
+import { GARDEN_BATTLE_GROUP, GARDEN_BATTLE_ON, placeGardenBattle } from '../world/journey/palace/gardenBattle';
 import { PLAYER } from '../mechanics/shared/tuning';
 import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
@@ -70,9 +70,15 @@ const chapter = chapterEnd(level);
 // activation (contract ACTIVATION, Actor.canSleep): far, unaware actors that may sleep are thinned (60–120 m) or skipped
 // (beyond 120 m); bosses, their guards, anything engaged or within 60 m update every step. Boss fights are unchanged
 // (src/perf/activationTrace.test.ts compares them step by step with it off and on).
+// (read here already: the garden's battle has to know of a practice start before the Sim is built. Any ?at= counts, so every debug start does)
+const params = gatedParams(location.search);
+const PRACTICE = isPractice(params);
 // the battle in the temple's garden (gardenBattle.ts), where the level has the garden's people. Its switch is off: then nothing here is touched and `garden` stays null.
-// Its gate's leaves leave the level before the Sim takes the solids in: they open and shut as dynamic ones
-if (GARDEN_BATTLE_ON.acts && level.spawns.enemies.some((e) => e.groupId === GARDEN_BATTLE_GROUP)) placeGardenBattle(level, GARDEN_BATTLE_ON.acts);
+// Its gate's leaves leave the level before the Sim takes the solids in: they open and shut as dynamic ones.
+// &act=2 and &act=3 (practice starts only) preview a later act: act 1 has no wave then, and `opensAt` passes over the acts between
+const gardenAct = PRACTICE ? params.get('act') : null;
+const noWave = gardenAct === '2' || gardenAct === '3';
+if (GARDEN_BATTLE_ON.acts && level.spawns.enemies.some((e) => e.groupId === GARDEN_BATTLE_GROUP)) placeGardenBattle(level, GARDEN_BATTLE_ON.acts, noWave);
 const gardenSetup = prepareGardenGate(level);
 let garden: GardenBattle | null = null; // (made once the world is there to show its gate)
 const sim = new Sim(level, { activation: true });
@@ -90,7 +96,6 @@ input.camera = cam;
 // Debug starts (user: "test the other sections without having to play linearly while debugging locally"): ?at=<section>
 // moves the player spawn, skips the bosses behind it and opens their seals. Must run before the player / enemies exist.
 // The deployed site ignores every debug parameter and never mounts the menu (debugGate.ts).
-const params = gatedParams(location.search);
 const DEBUG_UI = debugAllowed() && (import.meta.env.DEV || params.has('debug'));
 const debugStart = resolveDebugStart(params, level, sim.physics);
 if (debugStart) applyDebugStart(level, debugStart);
@@ -100,7 +105,6 @@ if (debugStart) applyDebugStart(level, debugStart);
 // read or write it (on the public site ?at= and ?skip= are stripped from the address, so such a link is an ordinary run);
 // ?newrun (or the pause screen's New run) clears it. Applied to the level like a debug start: BEFORE the
 // player, enemies, gates and renderers exist (dead spawns removed, beaten forts' seals open, spent pickups gone).
-const PRACTICE = !!debugStart || isPractice(params);
 setTrueAmbush(trueAmbushFor(PRACTICE, params)); // white ninjas unannounced, and arriving in view: off until the hunters come (whiteAmbush.ts)
 const storage = ((): SaveStorage | null => {
   try {
@@ -211,13 +215,6 @@ const thresholdHeal = new ThresholdHeal(level, sim.events, sim.physics);
 // the hint at a crossing that needs a power (Level.crossings): when it shows, and which are crossed
 const crossings = new CrossingHints(level.crossings ?? [], sim.events, saved?.crossed);
 components.spawnEnemies(sim, level);
-// Preview shortcut (&act=2, practice starts only): clear Act 1's three balcony archers so entering the garden opens Act 2 at once.
-if (gardenSetup && PRACTICE && params.get('act') === '2') {
-  for (const id of GARDEN_PEOPLE.tower) {
-    const a = sim.actors.find((x) => x.id === id && x.faction === 'enemy');
-    if (a) a.receiveHit({ attackerId: player.id, kind: 'assassination', damage: 999, knockback: { x: 0, y: 0, z: 0 }, pos: a.pos, heavy: true }, sim.context(emptyInput(), FIXED_DT));
-  }
-}
 const worldSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e, pos: { ...e.pos } })); // everyone this page started with
 // what opens the shut gate before him: its keepers with their marks, a court to clear, or the boss whose seal it is
 const keepers = new GateKeepers(barred?.facts() ?? [], () => sim.actors, sim.physics, saved?.reached, sealsOf(level), sealSpeaks((fortId) => gates.isSealed(fortId), fights));
@@ -305,6 +302,7 @@ if (gardenSetup) {
     onGateChange: (open) => world.setBerserkerGateOpen?.(open),
     onPagodaLit: (lit) => world.setPagodaLit?.(lit),
     seen: saved?.seenEntrances,
+    opensAt: noWave ? Number(gardenAct) : undefined,
     reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
   });
 }

@@ -1,9 +1,10 @@
-// The battle in the temple's garden in the game's own hands (gardenBattle.ts), acts 1 and 2, on the finished level (seed 1): the real level, player, enemies,
-// runner and gates, wired and stepped in main.ts's order. The reds come down the walls, the Berserker comes in over his open gate while time stands still, his
-// fall opens the temple's; ten seconds outside or a death shut his gate again and take everybody out who came later, and it can all be fought once more.
-import { beforeAll, describe, expect, it } from 'vitest';
+// The battle in the temple's garden in the game's own hands (gardenBattle.ts), on the finished level (seed 1): the real level, player, enemies, runner and gates,
+// wired and stepped in main.ts's order. In two acts: the reds come down the walls, the Berserker comes in over his open gate while time stands still, his fall
+// opens the temple's; ten seconds outside or a death shut his gate again and take everybody out who came later, and it can all be fought once more. In three: the
+// Ronin draws on the ice, his reds and whites come down the walls, his sorcerer warps in. Each keeper's fall gives hearts, the archers' puts the pagoda's lamps out.
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { BarredGates } from '../core/barredGates';
-import type { Actor, InputState, Level, SimContext } from '../core/contract';
+import type { Actor, GameEvents, InputState, Level, SimContext } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { GateController } from '../core/gates';
 import { emptyInput } from '../core/input';
@@ -22,7 +23,7 @@ import { HALL_FIRST_ON } from '../world/journey/palace/hallIsFirst';
 import { TEMPLE_COURT_ON } from '../world/journey/palace/templeCourt';
 import { TEMPLE_COURT_GROUND_ON } from '../world/palaceGround';
 import { HeartBattles } from './battles';
-import { createGardenBattle, prepareGardenGate, type GardenBattle } from './gardenBattle';
+import { DROP_S, KEEPER_HEAL_PIPS, createGardenBattle, prepareGardenGate, type GardenBattle } from './gardenBattle';
 import mainText from './main.ts?raw';
 import { components } from './registry';
 import { dropInFlightProjectiles, resumePlayer } from './resume';
@@ -32,10 +33,11 @@ import { pointOf, resetWorld } from './worldReset';
 const T = 600_000;
 const LEAF = 'berserker-gate';
 const COMPANY: readonly number[] = [...W.bandits, W.lieutenant, ...W.walk];
-const LATE: readonly number[] = [...W.wave1, ...COMPANY];
+const ACT3: readonly number[] = [...W.wave3.reds, ...W.wave3.whites, W.sorcerer];
+const LATE: readonly number[] = [...W.wave1, ...COMPANY, ...ACT3];
 const off = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
-describe("the garden's battle in the game (acts 1 and 2, seed 1)", () => {
+describe("the garden's battle in the game (seed 1)", () => {
   let built: Level, up: number;
   beforeAll(() => {
     const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
@@ -49,10 +51,11 @@ describe("the garden's battle in the game (acts 1 and 2, seed 1)", () => {
   /** In the middle of the open ground. */
   const middle = (): Vec3 => ({ x: (P.open.x0 + P.open.x1) / 2, y: P.floor + up, z: (P.open.z0 + P.open.z1) / 2 });
 
-  /** One page of the game, he on the terrace. `won`: from a save that has won the battle. (The registry has one combat kit: use a page only until the next is made.) */
-  function page(won = false) {
+  /** One page of the game, he on the terrace. `won`: from a save that has won the battle. `noWave`, `opensAt`: a practice start's. (The registry has one combat kit: use a page only until the next is made.) */
+  function page({ won = false, acts = 2, noWave = false, opensAt }: { won?: boolean; acts?: 2 | 3; noWave?: boolean; opensAt?: number } = {}) {
     const level: Level = { ...built, spawns: { ...built.spawns, player: outside(), playerYaw: 0, enemies: [...built.spawns.enemies] } };
-    placeGardenBattle(level, 2);
+    placeGardenBattle(level, acts, noWave);
+    const keepers: readonly number[] = acts > 2 ? [W.berserker, W.ronin] : [W.berserker];
     // (the garden alone: its people, its battle, its gate)
     level.spawns.enemies = level.spawns.enemies.filter((e) => e.groupId === G);
     level.battles = level.battles!.filter((b) => b.groupId === G);
@@ -77,11 +80,19 @@ describe("the garden's battle in the game (acts 1 and 2, seed 1)", () => {
     prepareNav(sim.physics);
     /** what the renderer is told of the Berserker's gate */
     const told: boolean[] = [];
-    const garden = (made.garden = createGardenBattle({ sim, setup, battles, spawn, onGateChange: (open) => void told.push(open) }));
+    /** what it is told of the pagoda's lamps */
+    const lamps: boolean[] = [];
+    const garden = (made.garden = createGardenBattle({ sim, setup, battles, spawn, opensAt, onGateChange: (open) => void told.push(open), onPagodaLit: (lit) => void lamps.push(lit) }));
     if (won) barred.restore();
     const count = { resets: 0, wins: 0, entrances: 0 };
     sim.events.on('battleReset', () => count.resets++);
     sim.events.on('bossEntrance', () => count.entrances++);
+    /** hearts given for a boss or a keeper, who has landed, who has warped, and who has warned of something, in their order */
+    const heals: number[] = [], lands: { id: number; pos: Vec3 }[] = [], warps: GameEvents['teleport'][] = [], warned: number[] = [];
+    sim.events.on('heal', ({ amount, source }) => void (source === 'boss' && heals.push(amount)));
+    sim.events.on('land', ({ id, pos }) => void lands.push({ id, pos: { ...pos } }));
+    sim.events.on('teleport', (e) => void (e.actorId === W.sorcerer && warps.push(e)));
+    sim.events.on('enemyTelegraph', ({ enemyId }) => void warned.push(enemyId));
 
     const ctx = (): SimContext => sim.context(emptyInput(), FIXED_DT);
     /** He looks north, the camera behind and above him. */
@@ -121,9 +132,17 @@ describe("the garden's battle in the game (acts 1 and 2, seed 1)", () => {
     const lives = (id: number): boolean => (enemy(id)?.hp() ?? 0) > 0;
     /** Of these, who lives in the sim. */
     const living = (ids: readonly number[]): number[] => ids.filter(lives);
-    /** His blade, on each of these who lives. */
+    /** His blade, on each of these who lives. (The Ronin's guard stops a light one.) */
     const strike = (ids: readonly number[]): void => {
-      for (const id of living(ids)) deliverHit(ctx(), enemy(id)!, makeHit(player, enemy(id)!, { kind: 'swipe', damage: 9999, knockback: 0 }));
+      for (const id of living(ids)) deliverHit(ctx(), enemy(id)!, makeHit(player, enemy(id)!, { kind: 'swipe', damage: 9999, knockback: 0, heavy: id === W.ronin }));
+    };
+    /** All of these fall, and the step after is done: what their fall brings has happened. */
+    const fell = (ids: readonly number[]): void => {
+      until(() => {
+        strike(ids);
+        return !living(ids).length;
+      }, 15, `${ids.join(', ')} fall`);
+      step();
     };
     /** Act 1's reds fall, until the step in which the Berserker's entrance begins (it does so with one of them left). */
     const endAct1 = (): void => {
@@ -147,12 +166,12 @@ describe("the garden's battle in the game (acts 1 and 2, seed 1)", () => {
       toEntrance();
       until(() => !garden.entrance.active, 4, 'the entrance ends');
     };
-    /** The Berserker falls, and the temple's gate opens. */
+    /** The last keeper falls, and the temple's gate opens. */
     const winIt = (): void => {
-      const before = count.wins;
+      const before = count.wins, last = keepers[keepers.length - 1];
       until(() => {
-        strike([W.berserker]);
-        return !lives(W.berserker);
+        strike([last]);
+        return !lives(last);
       }, 15, 'he falls');
       until(() => count.wins > before, 1, 'his fall wins the battle');
       expect(state()).toBe('won');
@@ -172,17 +191,20 @@ describe("the garden's battle in the game (acts 1 and 2, seed 1)", () => {
       resumePlayer(player, outside(), ctx());
       expect(player.alive()).toBe(true);
     };
-    return { level, sim, stage, barred, battles, garden, player, told, count, step, until, enemy, living, endAct1, leaves, go, state, toEntrance, toAct2, winIt, die };
+    return { level, sim, stage, barred, battles, garden, player, keepers, told, lamps, heals, lands, warps, warned, count, step, until, enemy, living, fell, endAct1, leaves, go, state, toEntrance, toAct2, winIt, die };
   }
   type Page = ReturnType<typeof page>;
-  /** As at the start: his gate shut for the world and for the picture, nobody there who comes later, the Berserker whole behind it. */
+  /** As at the start: his gate shut for the world and for the picture, nobody there who comes later, every keeper whole at his post, the pagoda lit. */
   function asBefore(p: Page, why: string): void {
     expect([p.garden.gateOpen, p.leaves(), p.told.at(-1) ?? false], `${why}: his gate is shut`).toEqual([false, 2, false]);
     expect(p.sim.actors.filter((a) => LATE.includes(a.id)).map((a) => a.id), `${why}: nobody of the acts is there, not even a body`).toEqual([]);
-    expect(p.living([W.berserker, ...W.tower]), `${why}: he and the archers stand`).toEqual([W.berserker, ...W.tower]);
-    const him = p.enemy(W.berserker)!, post = p.level.spawns.enemies.find((e) => e.id === W.berserker)!.pos;
-    expect(him.hp(), why).toBe(him.maxHp());
-    expect(off(him.pos, post), `${why}: at his post`).toBeLessThan(0.5);
+    expect(p.living([...p.keepers, ...W.tower]), `${why}: the keepers and the archers stand`).toEqual([...p.keepers, ...W.tower]);
+    for (const id of p.keepers) {
+      const him = p.enemy(id)!, post = p.level.spawns.enemies.find((e) => e.id === id)!.pos;
+      expect(him.hp(), `${why}: ${id}`).toBe(him.maxHp());
+      expect(off(him.pos, post), `${why}: ${id} at his post`).toBeLessThan(0.5);
+    }
+    expect([p.garden.pagodaLit, p.lamps.at(-1) ?? true], `${why}: the pagoda's lamps`).toEqual([true, true]);
     expect(p.barred.isOpen(COURT_GATE.id), `${why}: the temple's gate`).toBe(false);
   }
 
@@ -193,6 +215,11 @@ describe("the garden's battle in the game (acts 1 and 2, seed 1)", () => {
     expect(prepareGardenGate(built)).toBeNull();
     expect(built.solids).toBe(solids);
     expect(solids.filter((s) => s.tag === LEAF).length).toBe(2);
+  });
+  it('main.ts: a preview of a later act takes the wave out, and kills nobody', () => {
+    expect(mainText).toContain('placeGardenBattle(level, GARDEN_BATTLE_ON.acts, noWave)');
+    expect(mainText).toContain('opensAt: noWave ? Number(gardenAct) : undefined');
+    expect(mainText).not.toContain('GARDEN_PEOPLE');
   });
   it('main.ts: the battle is placed and its leaves are out before the Sim takes the solids in', () => {
     const at = (what: string) => { expect(mainText.split(what).length, what).toBe(2); return mainText.indexOf(what); };
@@ -298,10 +325,125 @@ describe("the garden's battle in the game (acts 1 and 2, seed 1)", () => {
   }, T);
 
   it('a run that has won it finds his gate open from the start, in the world and in the picture', () => {
-    const p = page(true);
+    const p = page({ won: true });
     expect([p.state(), p.leaves(), p.garden.gateOpen, p.told]).toEqual(['won', 0, true, [true]]);
     p.go(middle());
     for (let n = 0; n < 120; n++) p.step();
     expect([p.leaves(), p.living([W.berserker, ...W.tower, ...LATE]), p.count]).toEqual([0, [], { resets: 0, wins: 0, entrances: 0 }]);
+  }, T);
+
+  it('three acts, a death before the last keeper falls, and all three again: hearts for each keeper, the whites and the sorcerer, the gates and the lamps', () => {
+    const p = page({ acts: 3 }), { sim, garden, player, stage } = p, ronin = stage.entrances[3]!, floor = P.floor + up;
+    for (const last of [false, true]) {
+      const round = last ? 'after the death' : 'the first time';
+      p.heals.length = p.lands.length = p.warps.length = p.warned.length = 0;
+
+      // ACTS 1 AND 2: nobody but a keeper is worth a heart
+      p.toAct2();
+      p.fell(W.tower);
+      expect([garden.pagodaLit, p.lamps.at(-1), p.heals], `${round}: the archers' lamps`).toEqual([false, false, []]);
+      player.health.hp = 1;
+      p.fell([W.berserker]);
+      expect([p.heals, player.hp()], `${round}: the Berserker's hearts`).toEqual([[KEEPER_HEAL_PIPS], 1 + KEEPER_HEAL_PIPS]);
+      expect([p.state(), p.barred.isOpen(COURT_GATE.id)], `${round}: the battle goes on`).toEqual(['fighting', false]);
+
+      // THE RONIN: quiet and low, and nobody of his is there before he has drawn
+      p.until(() => garden.entrance.active, 3, `${round}: act 3 opens with his entrance`);
+      const spec = garden.entrance.current!;
+      expect(spec).toMatchObject({ id: 'garden-ronin', keeperId: W.ronin });
+      expect(spec.duration).toBeGreaterThanOrEqual(2.3);
+      expect(off(spec.camPos, { x: ronin.to.x + Math.sin(ronin.yaw) * 2.8, y: ronin.to.y + 0.72, z: ronin.to.z + Math.cos(ronin.yaw) * 2.8 })).toBeLessThan(1e-6);
+      expect(off(spec.lookAt, { ...ronin.to, y: ronin.to.y + 1.38 })).toBeLessThan(1e-6);
+      expect(garden.entranceActors.has(W.ronin)).toBe(true);
+      const at = sim.time;
+      p.until(() => !garden.entrance.active, 4, `${round}: it ends`);
+      expect([sim.time, p.living(ACT3), garden.gateOpen], `${round}: time stood still`).toEqual([at, [], true]);
+      expect(off(p.enemy(W.ronin)!.pos, ronin.to), `${round}: he stands on the ice`).toBeLessThan(0.6);
+
+      // HIS SORCERER: in smoke from above, at one of his posts, and quiet at first
+      p.step();
+      expect(p.living([W.sorcerer]), `${round}: the sorcerer has come`).toEqual([W.sorcerer]);
+      expect(p.warps.length).toBe(1);
+      expect(p.warps[0].phase).toBe('vanish');
+      expect(p.warps[0].from.y).toBeGreaterThan(p.warps[0].to.y + 1);
+      expect(stage.warps.some((w) => off(w, p.warps[0].to) < 1e-6), 'at a post of the plan').toBe(true);
+      for (let n = 0; n < 1.4 / FIXED_DT; n++) p.step();
+      expect(p.warned.includes(W.sorcerer), `${round}: he warns of nothing for 1.5 s`).toBe(false);
+
+      // HIS WAVE: four reds two at a time, then two whites from the walls' tops in sight
+      p.until(() => p.living(W.wave3.reds).length === 4, 40, `${round}: four reds`);
+      p.until(() => p.living(W.wave3.whites).length > 0, 20, `${round}: a white`);
+      const [white] = p.living(W.wave3.whites), man = p.enemy(white)!;
+      expect(man.pos.y, `${round}: ${white} starts from the wall's top`).toBeGreaterThan(floor + 4);
+      const down = () => p.lands.find((l) => l.id === white);
+      expect(p.until(() => !!down(), 3, `${round}: ${white} lands`)).toBeCloseTo(DROP_S, 1);
+      expect(Math.min(...stage.descents.map((d) => off(d.foot, down()!.pos))), 'at the foot of a descent').toBeLessThan(0.05);
+      p.until(() => W.wave3.whites.every((id) => p.lands.some((l) => l.id === id)), 20, `${round}: both whites`);
+      expect(p.lands.filter((l) => l.id === white).length, 'one puff each').toBe(1);
+      expect([p.heals.length, p.living([W.ronin, W.sorcerer])], `${round}: still one keeper's hearts`).toEqual([1, [W.ronin, W.sorcerer]]);
+
+      if (last) break;
+      p.die();
+      asBefore(p, 'after a death in act 3');
+      expect([p.state(), p.lamps, p.told]).toEqual(['waiting', [false, true], [true, false]]);
+    }
+    // HE FALLS: with one heart missing he gives one
+    player.health.hp = player.maxHp() - 1;
+    p.winIt();
+    expect([p.heals, player.hp()], 'never above the most he can have').toEqual([[KEEPER_HEAL_PIPS, 1], player.maxHp()]);
+    expect(p.battles.saved().battles).toEqual([G]);
+    p.until(() => !p.living(LATE).length, 4, 'whoever is left has gone');
+    // (won: a death takes nothing back, and those who lie there pay nobody again)
+    player.health.hp = 1;
+    p.battles.rewind();
+    for (let n = 0; n < 30; n++) p.step();
+    expect([p.heals.length, garden.gateOpen, p.count]).toEqual([2, true, { resets: 0, wins: 1, entrances: 4 }]);
+  }, T);
+
+  it("the pagoda's lamps: lit until the last of the three archers falls, and lit again as the battle starts over", () => {
+    const p = page();
+    expect([p.garden.pagodaLit, p.lamps]).toEqual([true, []]);
+    p.go(middle());
+    p.until(() => p.state() === 'fighting', 1, 'it begins');
+    p.fell(W.tower.slice(0, 2));
+    expect([p.garden.pagodaLit, p.lamps], 'one archer is left').toEqual([true, []]);
+    p.fell(W.tower);
+    expect([p.garden.pagodaLit, p.lamps]).toEqual([false, [false]]);
+    p.go(outside());
+    p.until(() => p.count.resets > 0, 11, 'it starts over');
+    expect(p.lamps).toEqual([false, true]);
+    asBefore(p, 'after ten seconds outside');
+    p.step();
+    expect(p.lamps, 'and they stay lit').toEqual([false, true]);
+  }, T);
+
+  it('the previews &act=2 and &act=3: that act opens as he steps in, the archers alive, nobody missing, also after a death', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      for (const act of [2, 3] as const) {
+        const p = page({ acts: act, noWave: true, opensAt: act }), before = act > 2 ? [W.berserker] : [];
+        for (const again of [false, true]) {
+          const why = `&act=${act}${again ? ', after a death' : ''}`;
+          asBefore(p, why);
+          p.player.health.hp = 1;
+          p.go(middle());
+          p.until(() => p.garden.entrance.active, 2, `${why}: it opens`);
+          expect(p.garden.entrance.current!.keeperId, why).toBe(act > 2 ? W.ronin : W.berserker);
+          expect([p.garden.gateOpen, p.living(W.tower), p.living(W.wave1)], why).toEqual([true, [...W.tower], []]);
+          expect([p.living(COMPANY), p.living(before)], `${why}: of the act before nobody`).toEqual([act > 2 ? [] : [...COMPANY], []]);
+          p.until(() => !p.garden.entrance.active, 4, `${why}: the entrance ends`);
+          // (longer than a member may be missing)
+          for (let n = 0; n < 4 / FIXED_DT; n++) p.step();
+          expect([p.state(), p.count.resets, p.heals, p.garden.pagodaLit], why).toEqual(['fighting', 0, [], true]);
+          if (!again) p.die();
+        }
+        p.player.health.hp = 1;
+        p.winIt();
+        expect(p.heals, 'only the keeper he fought').toEqual([KEEPER_HEAL_PIPS]);
+      }
+      expect(errors.mock.calls.filter(([m]) => String(m).startsWith('[battle'))).toEqual([]);
+    } finally {
+      errors.mockRestore();
+    }
   }, T);
 });
