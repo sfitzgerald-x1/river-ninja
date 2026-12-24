@@ -133,8 +133,9 @@ function setRocks({ b }: Site): void {
 }
 
 // ---------------------------------------------------------------------------------------------- the two ways over the water
-/** The ground on both banks: the bridge and the stones lie on it, wherever the finished level has it. */
-const banks = ({ b }: Site, from: P2, to: P2): [number, number] => [b.ph.terrainHeight(...from), b.ph.terrainHeight(...to)];
+/** How high the two banks count for what lies on them: never under the garden's floor. The banks are cut soft, and an end that stood on their slope took the last
+ *  stone under the water with it. */
+const banks = ({ b }: Site, from: P2, to: P2): [number, number] => [Math.max(b.ph.terrainHeight(...from), GARDEN_BIG.floor), Math.max(b.ph.terrainHeight(...to), GARDEN_BIG.floor)];
 
 /** One slab per plank, each a little beside the one before it: solids lie along x and z, the bridge does not. The water under it stays free; only the ends go
  *  down into the bank. It runs more along x than along z. */

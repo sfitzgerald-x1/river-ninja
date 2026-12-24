@@ -1,6 +1,6 @@
 // THE ENTRANCE SHRINE (23) IS A PLACE TO REST. It stands on the terrace he comes in over, outside the battle's ground. On the other side of the south wall runs the
 // lane, whose gallery's archer 3013 stands 20 m off: no line, nobody notices, no way round, and nobody arms it from their side. The garden's own eight, the nearest
-// archer 31 m off on the balcony, do not notice him there either, though he stands 2.4 m over their floor. Seed 1, both switches on. Heights are written as the palace is built; `UP` (`palaceLift`) carries them to the finished level.
+// archer 33 m off on the balcony, do not notice him there either, though he stands 2.4 m over their floor. Seed 1, garden, ground and the hall before the lane on. Heights are written as the palace is built; `UP` (`palaceLift`) carries them to the finished level.
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Actor, EnemySpawn, Level } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
@@ -16,6 +16,7 @@ import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
 import { ARROW_WALK } from './arrowWalk';
+import { sorceressFightsAt } from './courtBattle';
 import { GARDEN_PLAN as P } from './gardenPlan';
 import { fortGraph, palaceLift } from './graph';
 import { HALL_FIRST_ON } from './hallIsFirst';
@@ -32,14 +33,15 @@ const BEHIND = [3011, 3012, 3013], EIGHT = COURT_POSTS.map((p) => p.id);
 type Foe = Actor & { groupId?: number };
 const show = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})`;
 
-for (const hall of [false, true]) describe(`shrine 23 at the garden's entrance, the lane alive behind its wall, ${hall ? 'the hall before the lane' : 'the hall where it was'}`, () => {
+describe("shrine 23 at the garden's entrance, the lane alive behind its wall, the hall before the lane", () => {
   /** `ph`: every gate open; `shut`: every gate shut, as they are while anybody of the lane's floor lives */
   let L: Level, ph: PhysicsWorld, shut: PhysicsWorld, UP: number, S: Vec3;
   beforeAll(() => {
     const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
-    TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = true;
-    HALL_FIRST_ON.on = hall;
+    TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = HALL_FIRST_ON.on = true;
     try { L = buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = shipped; }
+    // (her battle is not placed here: its floor for her is, or her class puts her down under the balcony at once, 4.8 m off her post)
+    L.spawns.enemies.find((e) => e.id === 3084)!.fightAt = sorceressFightsAt(L);
     ph = new PhysicsWorld(L);
     shut = new PhysicsWorld(L);
     shut.setDynamicSolids(shutGates(L));
@@ -142,8 +144,8 @@ for (const hall of [false, true]) describe(`shrine 23 at the garden's entrance, 
     console.log(`SHRINE 23 ${sprint ? 'sprint' : 'run'}: ${RUNS - bad.length} of ${RUNS} quiet${bad.length ? ` | ${bad.slice(0, 3).join(' | ')}` : ''}`);
     expect(bad).toEqual([]);
   }, T);
-  // (standing only: once he walks on into the garden they are meant to see him. In the build that goes live, the hall before the lane, to keep this file short)
-  if (hall) it(`after a death he wakes on the terrace with the garden's eight and the lane's people alive: ${RUNS} of ${RUNS} unnoticed for ${STAND} s`, () => {
+  // (standing only: once he walks on into the garden they are meant to see him)
+  it(`after a death he wakes on the terrace with the garden's eight and the lane's people alive: ${RUNS} of ${RUNS} unnoticed for ${STAND} s`, () => {
     const c = L.checkpoints.find((q) => q.id === ENTRANCE_SHRINE.id)!, pose = resolveResumePose(shut, resumePoint(L, c.id, { pos: c.pos, yaw: 0 }), null, c.pos, previousShrinePos(L, c.id));
     expect([pose.source, Math.abs(pose.pos.y - UP - P.terrace.top) < 0.05], `he wakes at ${show(pose.pos)}`).toEqual(['point', true]);
     const bad: string[] = [];
@@ -151,7 +153,7 @@ for (const hall of [false, true]) describe(`shrine 23 at the garden's entrance, 
     console.log(`SHRINE 23 after a death: ${RUNS - bad.length} of ${RUNS} quiet for ${STAND} s${bad.length ? ` | ${bad.join(' | ')}` : ''}`);
     expect(bad).toEqual([]);
   }, T);
-  if (hall) it(`he rests there ${REST} s, the garden's eight at their posts, the lane's people at their rounds: ${RUNS} of ${RUNS} nobody notices`, () => {
+  it(`he rests there ${REST} s, the garden's eight at their posts, the lane's people at their rounds: ${RUNS} of ${RUNS} nobody notices`, () => {
     // WHO HAS A CLEAR LINE to him there, and from where: told, not forbidden, as long as nobody notices
     for (const p of COURT_POSTS) {
       const e = L.spawns.enemies.find((q) => q.id === p.id)!, eye = { x: e.pos.x, y: e.pos.y + 1.55, z: e.pos.z };

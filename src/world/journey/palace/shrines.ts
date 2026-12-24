@@ -70,9 +70,10 @@ export const PALACE_SHRINES: readonly PalaceShrine[] = [
 export function shrinesOf(level: Level): readonly PalaceShrine[] {
   if (!courtStands(level)) return PALACE_SHRINES;
   const E = ENTRANCE_SHRINE, T = GARDEN_PLAN.terrace;
-  // THE ENTRANCE's ZONES: gate 3's passage with the steps out of it, for everybody comes that way whichever side he hugs, and the whole terrace, for whoever
-  // jumps the first. (By its reach alone the shrine misses who keeps to the terrace's west side)
-  const wayUp = box3(G3.passage[0], GARDEN_PLAN.floor - 0.5, 833.2, G3.passage[1], T.top + 2.4, T.floor.z0);
+  // THE ENTRANCE's ZONES: the way up from the steps' foot on, as wide as gate 3's passage, for everybody comes that way whichever side he hugs, and the whole terrace,
+  // for whoever jumps the first. (By its reach alone the shrine misses who keeps to the terrace's west side.) The first runs on over the terrace, because the rule for a
+  // shrine's way starts walking at a zone's MIDDLE (`shrineResumeProblems`): on the steps or before them it finds no way up, on the terrace it stands at the shrine's height
+  const wayUp = box3(G3.passage[0], GARDEN_PLAN.floor, T.up.z0, G3.passage[1], T.top + 2.4, T.floor.z1);
   const terraceFloor = over(T.floor.x0, T.floor.z0, T.floor.x1, T.floor.z1, T.top);
   return PALACE_SHRINES.filter((s) => s.key !== 'TERRACE').map((s): PalaceShrine => {
     if (s.key === 'GARDEN GATE') return { ...s, x: E.x, z: E.z, toward: E.toward, lantern: [1.1, -0.5], zones: [wayUp, terraceFloor] };

@@ -1,31 +1,36 @@
 // THE TEMPLE's GARDEN: ITS WALLS AND WHAT THEY CLOSE, solids and return zones only, behind `TEMPLE_COURT_ON` (off). Stretched coordinates, seed 1. It takes
-// the garden of still water out (its island, bridges and flights, the moat's steps, the wall walk along its south wall, the slot gorge south of z 912) and
-// closes the ground in its place: he comes out of gate 3 onto the floor (68), over a terrace into the garden, and leaves by the gatehouse and up the great stair to the forecourt (78).
-// Along the west side he finds no hold: its outer half metre is ice (`westIce`, a switch of its own in `COURT.ice`).
+// the garden of still water out (its island, bridges and flights, the moat's steps, the wall walk along its south wall, the slot gorge south of z 912), the west
+// wing's south half and the audience hall's north end, and closes the ground in their place: he comes out of gate 3 onto the floor (68), over a terrace into the
+// garden, and leaves by the gatehouse and up the great stair to the forecourt (78).
 // EVERY PLACE AND SIZE OF THE GARDEN IS READ FROM `gardenPlan.ts`; here stand only the measures of the walls themselves.
 // THE GROUND IS WORLD TERRAIN's (`TEMPLE_COURT_GROUND_ON`, palaceGround.ts): both switches belong together.
 //
-// The last call of the palace's build, so no built id moves. The pagoda is built in courtPagoda.ts; the posts, the gate and the shrines are lists in courtKeepers.ts.
+// The last call of the palace's build, so no built id moves. The pagoda is built in courtPagoda.ts, the battle's edge and the berserker's house in gardenEdge.ts, the
+// trees and rocks in gardenLayouts.ts and gardenParts.ts; the posts, the gate and the shrines are lists in courtKeepers.ts.
 //
-// WHAT THE WALLS FOLLOW IN THE BUILT LEVEL:
-//  - the south wall is the lane's (`ARROW_WALK.gardenWall`): it already runs from the hall to the east wall, whole but for gate 3, so nothing is added to it;
-//  - the audience hall's east wall runs to z 869, then the stair tower S3 to z 876: over z 853 … 866 the west wall is that wall, raised to
-//    85, from z 876 a wall of its own. The drawbridge's doorway in it (z 854 … 858) is walled up, or the garden would have a hole;
+// WHAT THE WALLS FOLLOW IN THE BUILT LEVEL (the audience hall comes before the lane, `hallFirst.ts`: without that this file builds nothing and throws):
+//  - the audience hall stands in the garden's south-west corner. Its own walls close it: the east wall up to z 853, whose garden side gives no hold (`westIce`, a
+//    switch of its own in `COURT.ice`), and the wall across it (z 852 to 853). West of it a wall goes on along the same line;
 //  - the wall walk's door into the hall (z 833.5 … 835.5) is walled up from its foot: with the walk gone its sill would be a step in the face;
-//  - the west wall ends at z 903, against the last stairwell's south wall: z 903.6 … 906 is that stairwell's inside;
-//  - the east wall's first 9 m are the palace's own (`GARDEN.east`, top 86.2): the garden's goes on from its end, on the same face. The berserker's yard lies
-//    behind it in the rock, and over his gate the archers' walk is let into its face.
+//  - the west wall is the storehouses' own (`WEST.west`); only its south end is built here, to the same top;
+//  - the south wall is the lane's (`ARROW_WALK.gardenWall`), whole but for gate 3; from its east end on it is built here, over the stream's shut grille;
+//  - what still stands of the storehouses and alleys north of the inner wall is closed ground: it gives him back (`COURT.pockets`).
 import type { Decor, Level, Solid } from '../../../core/contract';
 import { box3, yawOf, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { SLIDE_TOP_MAX_WIDTH } from '../../slideTop';
 import { STRETCH_OF } from '../../stretch';
+import { ARROW_WALK } from './arrowWalk';
 import { copeWalls, COPING, COPINGS_OF, POCKET } from './copings';
 import { pagoda } from './courtPagoda';
 import { GARDEN } from './garden';
+import { gardenEdge } from './gardenEdge';
+import { gardenLayouts } from './gardenLayouts';
 import { gardenParts } from './gardenParts';
 import { GARDEN_PLAN, type Rect } from './gardenPlan';
 import { GORGE_FILL, gorgeRocks } from './gorgeFill';
+import { hallIsFirst } from './hallIsFirst';
+import { HILLSIDE } from './hillsideReturn';
 import { LADDER, PALACE_BY, PalaceBuilder } from './kit';
 import { WEST } from './westWing';
 
@@ -36,15 +41,16 @@ export const TEMPLE_COURT_ON = { on: false };
 
 type Span = [number, number];
 
-/** the plan's ground, its gate and the berserker's (as plain numbers) */
+/** the plan's ground and its gate (as plain numbers) */
 const GROUND: Rect = GARDEN_PLAN.bounds;
+/** the audience hall's corner: south of `z` the garden begins at `x` */
+const CORNER: { x: number; z: number } = GARDEN_PLAN.hallCorner;
 const GATE: { x0: number; x1: number; z: number } = GARDEN_PLAN.gate;
-const BERSERKER: { z: number; half: number; head: number; yard: { x1: number; z0: number; z1: number }; walk: { top: number; x1: number; z0: number; z1: number }; stair: { x0: number; z0: number; z1: number; landing: number } } = GARDEN_PLAN.berserkerGate;
 const TERRACE: { top: number; up: Rect; floor: Rect; down: Rect; steps: number } = GARDEN_PLAN.terrace;
-/** the garden's own east wall: its outer face and its top */
-const EAST = { out: GROUND.x1 + 1.5, top: 86 };
-/** the stone round the berserker's yard and round the archers' walk: how thick it is, and the heights of the two ceilings */
-const HOUSING = { wall: 1, yard: 74, walk: BERSERKER.walk.top + 3.5 };
+/** the east wall's outer face; it is as thick as the lane's garden wall, which it meets */
+const EAST_OUT = GROUND.x1 + ARROW_WALK.gardenWall.z1 - ARROW_WALK.gardenWall.z0;
+/** the outside of the wall across the hall, and of the two that go on from it to the west */
+const STEP_OUT = CORNER.z - 1;
 
 /** EVERY MEASURE of the walls. What the plan holds is read from it. */
 export const COURT = {
@@ -78,38 +84,39 @@ export const COURT = {
 
   // the closing walls
   inner: { z0: GROUND.z1, z1: GROUND.z1 + 1, top: 79, west: [GROUND.x0, -9] as Span, east: [9, GROUND.x1] as Span },
-  /** the hall's wall is raised over `raised`, its old doorway closed over `door`; a wall of its own over `own` */
-  west: { top: 85, hall: GARDEN.hall.east as Span, raised: [853, 866] as Span, door: { z0: 854, z1: 858, head: 73 }, own: { x0: GROUND.x0 - 1.5, z0: 876, x1: GROUND.x0, z1: 903 } },
-  /** THE WEST SIDE GIVES NO HOLD: along it he ran to the top of the inner wall. The last `deep` of every piece whose face is `x`, from the south wall to the
-   *  inner wall, is a solid of its own that sheds him, on the same face; `pieces`: how many stand there. The stair tower's south edge likewise.
+  /** THE WEST WALL's south end: from the step's outside, so that the corner is closed, to the storehouses' own west wall, on its line and to its top */
+  west: { x0: WEST.west.x0, z0: STEP_OUT, x1: WEST.west.x1, z1: WEST.west.z0, top: WEST.top },
+  /** THE STEP AT THE HALL: from the west wall to the hall's west wall, in line with the wall across the hall */
+  step: { x0: GROUND.x0, z0: STEP_OUT, x1: GARDEN.hall.west[0], z1: CORNER.z, top: 85 },
+  east: { x0: GROUND.x1, z0: GROUND.z0, x1: EAST_OUT, z1: GROUND.z1 + 1, top: 86 },
+  /** THE SOUTH WALL from the lane's old east end on, as high as beside it. `grille`: where the stream comes in, shut, so high */
+  south: { x0: ARROW_WALK.gardenWall.x1, z0: ARROW_WALK.gardenWall.z0, x1: EAST_OUT, z1: ARROW_WALK.gardenWall.z1, top: LADDER.barrierSpine, grille: { head: LADDER.floor + 1.4, tag: 'garden-water-gate' } },
+  /** THE HALL's EAST WALL GIVES NO HOLD: 20 m plain toward the inner wall. The last `deep` of every piece whose face is `x` is a solid of its own that sheds
+   *  him, on the same face; `pieces`: how many stand there.
    *  `on`: ITS OWN SWITCH, read when the garden is built (the Movement Audit flies it with and without). Off, the wall is whole and he can run along it */
-  ice: { on: true, x: GROUND.x0, deep: 0.5, z: [GROUND.z0, GROUND.z1] as Span, pieces: 10, tag: 'court-ice' },
-  /** on the face of the palace's own wall (`GARDEN.east`), from its end to the inner wall's outer face */
-  east: { x0: GROUND.x1, z0: GARDEN.east.z1, x1: EAST.out, z1: GROUND.z1 + 1, top: EAST.top },
-  /** THE BERSERKER's GATE in it: two shut leaves flush with the wall's face, `door` thick; behind them his yard, a closed room as wide as the walk over it, its
-   *  ceiling at `ceiling` (under the walk at the gate's head). The leaves are the only solids with `tag`: whoever opens it takes them out */
-  berserker: { z0: BERSERKER.z - BERSERKER.half, z1: BERSERKER.z + BERSERKER.half, head: BERSERKER.head, door: 0.3, yard: BERSERKER.yard, ceiling: HOUSING.yard, wall: HOUSING.wall, tag: 'berserker-gate' },
-  /** THE ARCHERS' WALK over it: its floor at `top`, its ceiling at `roof`. The way in is open from its south end to the stair's `landing`, the parapet runs on from there */
-  walk: { top: BERSERKER.walk.top, x1: BERSERKER.walk.x1, z0: BERSERKER.walk.z0, z1: BERSERKER.walk.z1, roof: HOUSING.walk, landing: BERSERKER.stair.landing },
-  /** the walk's parapet and the terrace's balustrade: he looks and shoots over it, and its top sheds him */
+  ice: { on: true, x: CORNER.x, deep: 0.5, z: [GROUND.z0, CORNER.z] as Span, pieces: 4, tag: 'court-ice' },
+  /** THE BERSERKER's LEAVES (`gardenEdge.ts`): `door` thick. They are the only solids with `tag`: whoever opens his gate takes them out */
+  berserker: { door: 0.3, tag: 'berserker-gate' },
+  /** the archers' parapet and the terrace's balustrade: he looks and shoots over it, and its top sheds him */
   parapet: { high: 0.7, thick: 0.25 },
   /** a descent's two points stand this far behind and before the wall's face: up there the middle of the metre he stands up in */
   descent: 0.5,
 
-  /** closed ground that gives him back to the court. All but the stairwell's and the two roofs' end below every floor beside them (78), and all lie half a metre
-   *  or more, through the wall, from any place he can stand on this side */
+  /** closed ground that gives him back to the garden. All but the stairwell's end below every floor beside them (78), and all lie half a metre or more, through
+   *  the wall, from any place he can stand on this side */
   pockets: [
-    // west of the great stair, between the inner wall and the last stairwell / the forecourt's south wall
-    box3(GROUND.x0, 55, GROUND.z1 + 1, -21.3, 77, 903),
+    // between the inner wall and the last stairwell / the forecourt's south wall
+    box3(GROUND.x0, 55, GROUND.z1 + 1, -21.3, 77, WEST.s4.z0),
     box3(-21.3, 55, GROUND.z1 + 1, -10, 77, 906),
-    // east of it, out to the east wall's face: the low ground behind the inner wall and what is left of the slot gorge (its floor 70), up to the upper ward's edge
-    box3(10, 55, GROUND.z1 + 1, GROUND.x1, 77, 906),
-    box3(30, 55, 906, GROUND.x1, 77, 916),
+    // what is left of the storehouse alleys and the yard north of them, up to the stairwell's wall
+    box3(GROUND.x0, 55, WEST.s4.z0, WEST.s4.x0, 77, WEST.west.z1),
+    // east of the great stair, out to the east wall's outer face: the low ground behind the inner wall and what is left of the slot gorge (its floor 70), up to the upper ward's edge
+    box3(10, 55, GROUND.z1 + 1, EAST_OUT, 77, 906),
+    box3(30, 55, 906, EAST_OUT, 77, 916),
     // the last stairwell over its filling (78), its walls 89.2, the forecourt's 81.5 and 0.6 m thick
     box3(-32.6, 77.5, 903.6, -22.3, 81.2, 934.4),
-    // on the roofs of the archers' walk and of the berserker's yard: a pit between the rock and the east wall, whose top (86) nobody up there touches it from
-    box3(EAST.out, HOUSING.walk + HOUSING.wall, BERSERKER.walk.z0 - HOUSING.wall, BERSERKER.walk.x1 + HOUSING.wall, EAST.top - 1, BERSERKER.walk.z1 + HOUSING.wall),
-    box3(BERSERKER.walk.x1 + HOUSING.wall, HOUSING.yard + HOUSING.wall, BERSERKER.yard.z0 - HOUSING.wall, BERSERKER.yard.x1 + HOUSING.wall, EAST.top - 1, BERSERKER.yard.z1 + HOUSING.wall),
+    // outside the west wall's south end, as beside the rest of it (`HILLSIDE`); south of here that zone's own strip lies beside the hall
+    box3(HILLSIDE.x0, HILLSIDE.y0, STEP_OUT, WEST.west.x0, HILLSIDE.y1, WEST.west.z0),
   ],
 };
 
@@ -138,6 +145,8 @@ export const MAINS: Record<'cherry' | 'pagoda' | 'lantern', Omit<Decor, 'id' | '
 export const r3 = (v: number) => Math.round(v * 1000) / 1000;
 export const mid = (b: Box3) => ({ x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2 });
 const within = (b: Box3, r: Rect) => { const c = mid(b); return c.x > r.x0 && c.x < r.x1 && c.z > r.z0 && c.z < r.z1; };
+/** inside the garden's outer walls: in the bounds' south-west corner stands the audience hall, which stays as it is */
+const inGarden = (x: number, z: number) => x > GROUND.x0 && x < GROUND.x1 && z > GROUND.z0 && z < GROUND.z1 && !(x < CORNER.x && z < CORNER.z);
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
 
 /** What every building function works on. */
@@ -226,6 +235,56 @@ export function flight(S: Site, r: Rect, rises: '+x' | '+z' | '-z', n: number, f
 export const rail = (S: Site, x0: number, z0: number, x1: number, z1: number, y: number, high: number) => S.b.solid(box3(x0, y, z0, x1, r3(y + high), z1), 'wood', 'court-rail', { slideTop: true });
 
 // ---------------------------------------------------------------------------------------------- what goes
+/** WHAT STANDS IN THE TWO BOXES, by tag, copings beside their walls. Another number means that the palace has changed there, and somebody has to look */
+const OLD: Record<'west' | 'east', { box: Rect; pieces: Record<string, number> }> = {
+  // the stair tower and its flight; the storehouses G1, G3 and G5; the hall's two walls north of z 853 with the wall across the pocket beside them, the drawbridge's
+  // doorway (lintel, sill) and the floor along the wall
+  west: {
+    box: { x0: GROUND.x0, z0: CORNER.z, x1: CORNER.x, z1: GROUND.z1 },
+    pieces: { 'stair-tower': 3, 'walk-stair': Math.ceil((WEST.terrace - LADDER.floor) / LADDER.riser), granary: 3, 'court-wall': 4, lintel: 1, 'court-coping': 5, 'door-sill': 1, 'hall-edge': 1 },
+  },
+  // the old garden's east wall and the short one across the strip behind it
+  east: { box: { x0: GARDEN.east.x0, z0: GROUND.z0, x1: GROUND.x1, z1: GROUND.z1 }, pieces: { 'court-wall': 2, 'court-coping': 2 } },
+};
+
+/** Everything in one of these boxes goes. What reaches out of it stands on from the outer walls: from the inner wall's outer face north, from the hall's corner
+ *  south, from the west wall's outer face west. */
+function clearBox(S: Site, side: keyof typeof OLD): void {
+  const { level, b } = S, { box: R, pieces } = OLD[side], caps = COPINGS_OF.get(level);
+  b.clearAround(R.x0, R.z0, R.x1, R.z1, 0.01, 0.01);
+  const inIt = ({ box: { min, max } }: Solid) => max.x > R.x0 + 1e-6 && min.x < R.x1 - 1e-6 && max.z > R.z0 + 1e-6 && min.z < R.z1 - 1e-6;
+  removeSolids(S, (s) => s.tag === undefined && s.material === 'rock' && inIt(s));
+  b.removeDecor((d) => d.kind !== 'mist' && d.pos.x > R.x0 && d.pos.x < R.x1 && d.pos.z > R.z0 && d.pos.z < R.z1);
+
+  const old = level.solids.filter(inIt), found: Record<string, number> = {};
+  for (const s of old) { const tag = s.tag ?? s.material; found[tag] = (found[tag] ?? 0) + 1; }
+  const wrong = [...new Set([...Object.keys(pieces), ...Object.keys(found)])].filter((tag) => (found[tag] ?? 0) !== (pieces[tag] ?? 0));
+  if (wrong.length) throw new Error(`the temple's garden, its ${side}: ${wrong.map((tag) => `${found[tag] ?? 0} ${tag}, not ${pieces[tag] ?? 0}`).join('; ')}`);
+
+  const north = COURT.inner.z1, west = COURT.west.x0, gone = new Set<Solid>();
+  for (const s of old) {
+    const { min, max } = s.box, rest: Box3[] = [];
+    if (max.z > north + 1e-6) rest.push(box3(min.x, min.y, north, max.x, max.y, max.z));
+    if (min.z < R.z0 - 1e-6) rest.push(box3(min.x, min.y, min.z, max.x, max.y, R.z0));
+    if (min.x < west - 1e-6) rest.push(box3(min.x, min.y, min.z, west, max.y, max.z));
+    if (rest.length > 1) throw new Error(`the temple's garden: solid ${s.id} (${s.tag}) reaches out of the ground on ${rest.length} sides`);
+    if (rest.length) reshape(S, s, rest[0]);
+    else { gone.add(s); caps?.delete(s.id); }
+  }
+  removeSolids(S, (s) => gone.has(s));
+}
+
+/** THE HILLSIDE's STRIP BESIDE THE HALL (`HILLSIDE`) gave him back as far as the hall reached, z 869. It ends at the garden's walls: behind them is winter now. */
+function hillside(S: Site): void {
+  const all = S.level.zones.filter((q) => q.tag === HILLSIDE.tag);
+  if (!all.length) return; // (that stage of the palace is switched off)
+  const over = all.filter(({ box: q }) => q.max.x > GROUND.x0 && q.min.z < CORNER.z && q.max.z > CORNER.z);
+  if (over.length !== 1) throw new Error(`the temple's garden: ${over.length} of the hillside's return zones reach over its west, not one`);
+  const [q] = over, { min, max } = q.box, rec = STRETCH_OF.get(S.level);
+  q.box = box3(min.x, min.y, min.z, max.x, max.y, STEP_OUT);
+  if (rec) (rec.replaced ??= []).push({ kind: 'zone', id: q.id, by: PALACE_BY });
+}
+
 const GARDEN_TAGS = new Set(['bridge', 'lake-bridge', 'walk-stair', 'moat-landing', 'walk-deck', 'merlon']);
 const GORGE_TAGS = new Set(['temple-step', 'run-rock', GORGE_FILL.tag, 'bridge-span', 'bridge-abutment', 'broken-bridge', 'broken-bridge-post']);
 
@@ -233,10 +292,11 @@ const GORGE_TAGS = new Set(['temple-step', 'run-rock', GORGE_FILL.tag, 'bridge-s
 function clearSite(S: Site): void {
   const { level, b } = S, C = COURT, G = C.gorge, F = C.forecourt;
   // THE GARDEN OF STILL WATER: its bridges and flights, and the wall walk along its south wall with its flights and merlons. (Its island is ground)
-  removeSolids(S, (s) => within(s.box, GROUND) && GARDEN_TAGS.has(s.tag ?? ''));
+  removeSolids(S, (s) => inGarden(mid(s.box).x, mid(s.box).z) && GARDEN_TAGS.has(s.tag ?? ''));
   // what grew and lay in it, and its lanterns: everything in the new garden stands where the plan says
-  b.clearAround(GROUND.x0, GROUND.z0, GROUND.x1, GROUND.z1, 0.01, 0.01);
-  b.removeDecor((d) => d.kind === MAINS.lantern.kind && d.tag === MAINS.lantern.tag && d.pos.x > GROUND.x0 && d.pos.x < GROUND.x1 && d.pos.z > GROUND.z0 && d.pos.z < GROUND.z1);
+  b.clearAround(GROUND.x0, CORNER.z, GROUND.x1, GROUND.z1, 0.01, 0.01);
+  b.clearAround(CORNER.x, GROUND.z0, GROUND.x1, CORNER.z, 0.01, 0.01);
+  b.removeDecor((d) => d.kind === MAINS.lantern.kind && d.tag === MAINS.lantern.tag && inGarden(d.pos.x, d.pos.z));
   // THE SLOT GORGE south of z 912: its stair, its run-walls and their fill, the entry deck's planks; what runs on north of it is cut there
   const rocks: readonly Solid[] = gorgeRocks(level) ?? [];
   for (const s of level.solids)
@@ -286,57 +346,49 @@ function innerWall(S: Site): void {
   for (const [x0, x1] of [I.west, I.east]) wall(S, { x0, z0: I.z0, x1, z1: I.z1 }, I.top);
 }
 
-/** THE EAST WALL, in three pieces on one face: either side of the archers' walk, and over it. What closes it under the walk is the gate's (`berserkerGate`). */
+/** THE WEST WALL up to the storehouses' own, which stands on the garden's edge from there to the inner wall and beyond */
+function westWall(S: Site): void {
+  const { top, ...r } = COURT.west;
+  if (!near(r.x1, GROUND.x0)) throw new Error(`the temple's garden: the storehouses' west wall ends at x ${r.x1}, the garden begins at ${GROUND.x0}`);
+  wall(S, r, top);
+}
+function stepAtHall(S: Site): void {
+  const { top, ...r } = COURT.step;
+  wall(S, r, top);
+}
 function eastWall(S: Site): void {
-  const { top, ...r } = COURT.east, W = COURT.walk;
-  wall(S, { ...r, z1: W.z0 }, top);
-  wall(S, { ...r, z0: W.z0, z1: W.z1 }, top, W.roof);
-  wall(S, { ...r, z0: W.z1 }, top);
+  const { top, ...r } = COURT.east;
+  wall(S, r, top);
 }
 
-/** THE BERSERKER's GATE, HIS YARD AND THE ARCHERS' WALK OVER THEM (`COURT.berserker`, `COURT.walk`): one house of stone behind the wall's face. The yard has no way in
- *  but the leaves; the walk has none but its open front. The walk's floor carries a tag of its own: from the highest `walk-deck` the palace reads how far the
- *  valley has lifted it (`palaceLift`). */
-function berserkerGate(S: Site): void {
-  const { b } = S, E = COURT.east, D = COURT.berserker, Y = D.yard, W = COURT.walk, p = COURT.parapet, t = D.wall, tag = 'berserker-yard', deck = 'archers-walk';
-  if (W.z0 !== Y.z0 || W.z1 !== Y.z1) throw new Error("the temple's garden: the archers' walk and the berserker's yard under it are not equally wide");
-  const back = r3(W.x1 + t), end = r3(Y.x1 + t), z0 = r3(Y.z0 - t), z1 = r3(Y.z1 + t), m = (D.z0 + D.z1) / 2, face = r3(E.x0 + D.door), inner = r3(E.x0 + p.thick);
-  b.clearAround(E.x0, z0, end, z1);
-  b.removeDecor((d) => d.kind !== 'mist' && d.pos.x > E.x1 && d.pos.x < end && d.pos.z > z0 && d.pos.z < z1);
-  // the wall itself on either side of the opening
-  b.block(E.x0, W.z0, E.x1, D.z0, D.head, 'stone', 'court-wall');
-  b.block(E.x0, D.z1, E.x1, W.z1, D.head, 'stone', 'court-wall');
-  // round the walk: its two ends from the ground up, its back from the yard's ceiling up, its roof
-  b.block(E.x1, z0, back, W.z0, W.roof, 'stone', tag);
-  b.block(E.x1, W.z1, back, z1, W.roof, 'stone', tag);
-  b.slab(W.x1, D.head, W.z0, back, W.roof, W.z1, 'stone', tag);
-  b.slab(E.x1, W.roof, z0, back, r3(W.roof + t), z1, 'stone', tag);
-  // round the rest of the yard, and its roof
-  b.block(back, z0, end, Y.z0, D.ceiling, 'stone', tag);
-  b.block(back, Y.z1, end, z1, D.ceiling, 'stone', tag);
-  b.block(Y.x1, Y.z0, end, Y.z1, D.ceiling, 'stone', tag);
-  b.slab(back, D.ceiling, z0, end, r3(D.ceiling + t), z1, 'stone', tag);
-  // the walk's floor. (The parapet is that floor's edge too, from its underside up: a floor's edge flush under a wall is a ledge he hangs on)
-  b.slab(E.x0, D.head, W.z0, W.x1, W.top, W.landing, 'stone', deck);
-  b.slab(inner, D.head, W.landing, W.x1, W.top, W.z1, 'stone', deck);
-  b.slab(E.x0, D.head, W.landing, inner, r3(W.top + p.high), W.z1, 'stone', 'archers-parapet').slideTop = true;
-  // the shut leaves
-  b.block(E.x0, D.z0, face, m, D.head, 'wood', D.tag);
-  b.block(E.x0, m, face, D.z1, D.head, 'wood', D.tag);
+/** where the stream passes under the south wall: as wide as it is, round its first point */
+export function waterGate(): Rect {
+  const { line: [[x]], wide } = GARDEN_PLAN.stream, { z0, z1 } = COURT.south;
+  return { x0: r3(x - wide / 2), z0, x1: r3(x + wide / 2), z1 };
+}
+/** (its corner behind the east wall is a piece of its own: the drawing puts its tiles on what looks into the garden) */
+function southWall(S: Site): void {
+  const { top, grille, ...r } = COURT.south, G = waterGate();
+  wall(S, { ...r, x1: G.x0 }, top);
+  wall(S, G, top, grille.head);
+  wall(S, { ...r, x0: G.x1, x1: GROUND.x1 }, top);
+  wall(S, { ...r, x0: GROUND.x1 }, top);
+}
+/** THE STREAM's GRILLE, shut, as thick as the wall and flush with it. It gives no hold: its upper edge, flush under the wall, would be one */
+function waterGrille(S: Site): void {
+  const { b } = S, { head, tag } = COURT.south.grille, G = waterGate();
+  b.clearAround(G.x0, G.z0, G.x1, G.z1);
+  b.solid(box3(G.x0, Math.min(COURT.foot, r3(b.low(G.x0, G.z0, G.x1, G.z1) - 0.6)), G.z0, G.x1, head, G.z1), 'wood', tag, { slideTop: true });
 }
 
-/** HIS WAY UP TO THE ARCHERS, along the wall's face: a flight and its landing, solid to the ground. From the landing he turns into the walk. */
-function archersStair(S: Site): void {
-  const { b } = S, G = BERSERKER.stair, x1 = COURT.east.x0, { top } = COURT.walk, n = Math.ceil((top - COURT.floor) / LADDER.riser - 1e-9);
-  const y0 = r3(b.low(G.x0, G.z0, x1, G.landing) - 0.6);
-  S.stairs.push({ name: "archers' stair", foot: COURT.floor, top, steps: flight(S, { x0: G.x0, z0: G.z0, x1, z1: G.z1 }, '+z', n, COURT.floor, top, y0, 'stone') });
-  b.solid(box3(G.x0, y0, G.z1, x1, top, G.landing), 'stone', 'court-stair');
+/** THE PIERS: they break the long walls' faces toward the inner wall. As high as their wall, and shedding him as it does. */
+function eastPiers(S: Site): void {
+  const { deep, wide, east } = GARDEN_PLAN.buttresses, { x0: face, top } = COURT.east;
+  for (const z of east) wall(S, { x0: r3(face - deep), z0: z, x1: face, z1: r3(z + wide) }, top);
 }
-
-/** THE BUTTRESSES: they break the wall's face toward the inner wall. As high as the wall, and shedding him as it does. */
-function buttresses(S: Site): void {
-  const { deep, wide, z: at } = GARDEN_PLAN.buttresses, E = COURT.east;
-  for (const z of at) wall(S, { x0: r3(E.x0 - deep), z0: r3(z - wide / 2), x1: E.x0, z1: r3(z + wide / 2) }, E.top);
+function westPiers(S: Site): void {
+  const { deep, wide, west } = GARDEN_PLAN.buttresses, { x1: face, top } = COURT.west;
+  for (const z of west) wall(S, { x0: face, z0: z, x1: r3(face + deep), z1: r3(z + wide) }, top);
 }
 
 // ---------------------------------------------------------------------------------------------- the terrace
@@ -344,8 +396,12 @@ function buttresses(S: Site): void {
  *  ground between it and the south wall stays open: 7 m deep, as wide as the terrace reaches past the gatehouse, and open to the garden. */
 function terrace(S: Site): void {
   const { b } = S, { top, floor: F, up: U, down: D, steps: n } = TERRACE, p = COURT.parapet, foot = COURT.floor;
-  const base = (r: Rect) => r3(b.low(r.x0, r.z0, r.x1, r.z1) - 0.6);
-  S.stairs.push({ name: 'terrace, the way up', foot, top, steps: flight(S, U, '+z', n, foot, top, base(U), 'stone') });
+  const base = (r: Rect) => r3(b.low(r.x0, r.z0, r.x1, r.z1) - 0.6), y0 = base(U), up = flight(S, U, '+z', n, foot, top, y0, 'stone');
+  // GATE 3's HOUSE stands before the flight on either side of its passage, and a step's face less than a metre from it leaves a slot that holds him: stone
+  // fills it up to that step
+  const G = ARROW_WALK.g3, close = up.filter((s) => s.box.min.z - G.z1 < 1 - 1e-6), last = close[close.length - 1].box;
+  if (last.min.z > G.z1) for (const [x0, x1] of [[G.x0, G.passage[0]], [G.passage[1], G.x1]]) up.push(b.solid(box3(x0, y0, G.z1, x1, last.max.y, last.min.z), 'stone', 'court-stair'));
+  S.stairs.push({ name: 'terrace, the way up', foot, top, steps: up });
   S.stairs.push({ name: 'terrace, the way down', foot, top, steps: flight(S, D, '-z', n, foot, top, base(D), 'stone') });
   b.solid(box3(F.x0, base(F), F.z0, F.x1, top, F.z1), 'stone', 'garden-terrace');
   const south = r3(F.z0 + p.thick), north = r3(F.z1 - p.thick), west = r3(F.x0 + p.thick), east = r3(F.x1 - p.thick);
@@ -357,69 +413,29 @@ function terrace(S: Site): void {
   for (const r of rails) b.solid(box3(r.x0, top, r.z0, r.x1, r3(top + p.high), r.z1), 'stone', 'garden-balustrade', { slideTop: true });
 }
 
-/** THE WEST WALL: the hall's own over z 853 … 866, raised whole (its old coping goes, so that no slide-off strip lies across the new face); then the
- *  stair tower S3 stands there; then a wall of its own to the last stairwell. */
-function westWall(S: Site): void {
-  const { level, b } = S, W = COURT.west, [x0, x1] = W.hall, [z0, z1] = W.raised, D = W.door;
-  const pieces = level.solids.filter((s) => (s.tag === 'court-wall' || s.tag === 'lintel') && !s.slideTop && near(s.box.min.x, x0) && near(s.box.max.x, x1) && s.box.min.z < z1 && s.box.max.z > z0 && s.box.max.y > COPING.over);
-  if (pieces.length !== 3) throw new Error(`the temple's court: the audience hall's east wall has ${pieces.length} pieces between z ${z0} and ${z1}, not 3`);
-  const caps = COPINGS_OF.get(level);
-  for (const s of pieces) {
-    const { min, max } = s.box, capId = [...(caps ?? [])].find(([, w]) => w === s.id)?.[0], cap = level.solids.find((q) => q.id === capId);
-    if (min.z < z0) {
-      // (the piece that begins south of the court keeps its height and its coping there)
-      reshape(S, s, box3(min.x, min.y, min.z, max.x, max.y, z0));
-      if (cap) reshape(S, cap, box3(min.x, cap.box.min.y, min.z, max.x, cap.box.max.y, z0));
-      wall(S, { x0, z0, x1, z1: max.z }, W.top);
-      continue;
-    }
-    // (its north end stood inside the stair tower: it ends at the tower's face)
-    reshape(S, s, box3(min.x, min.y, min.z, max.x, W.top, Math.min(max.z, z1)));
-    S.coped.add(s.id);
-    if (cap) { removeSolids(S, (q) => q === cap); caps!.delete(cap.id); }
-  }
-  b.slab(x0, COURT.floor, D.z0, x1, D.head, D.z1, 'stone', 'court-wall');
-  // THE WALL WALK's DOOR INTO THE HALL, over its whole height, in one piece from its sill's foot: the sill goes. (Where the hall comes first the opening over
-  // the sill is shut already: that piece grows down)
-  const G = GARDEN.w4Door, at = (s: Solid) => near(s.box.min.x, x0) && near(s.box.max.x, x1) && near(s.box.min.z, G.z0) && near(s.box.max.z, G.z1);
+/** THE WALL WALK's DOOR INTO THE HALL, over its whole height, in one piece from its sill's foot: the sill goes. The opening over it is shut already
+ *  (`hallFirst.ts`): that piece grows down. */
+function hallDoor(S: Site): void {
+  const { level } = S, [x0, x1] = GARDEN.hall.east, G = GARDEN.w4Door, at = (s: Solid) => near(s.box.min.x, x0) && near(s.box.max.x, x1) && near(s.box.min.z, G.z0) && near(s.box.max.z, G.z1);
   const sill = level.solids.find((s) => s.tag === 'door-sill' && at(s)), shut = level.solids.find((s) => s.tag === 'court-wall' && at(s) && near(s.box.max.y, G.head));
-  if (!sill) throw new Error("the temple's garden: the wall walk's door into the hall has no sill");
-  const foot = sill.box.min.y;
+  if (!sill || !shut) throw new Error(`the temple's garden: the wall walk's door into the hall has no ${sill ? 'filling' : 'sill'}`);
+  reshape(S, shut, box3(x0, sill.box.min.y, G.z0, x1, G.head, G.z1));
   removeSolids(S, (s) => s === sill);
-  if (shut) reshape(S, shut, box3(x0, foot, G.z0, x1, G.head, G.z1));
-  else b.slab(x0, foot, G.z0, x1, G.head, G.z1, 'stone', 'court-wall');
-  // (in two at the inner wall's face: ice only as far as the garden reaches)
-  const end = COURT.ice.z[1];
-  wall(S, { ...W.own, z1: end }, W.top);
-  wall(S, { ...W.own, z0: end }, W.top);
 }
 
-/** THE ICE ON THE WEST SIDE (`COURT.ice`). Found by place, after `westWall`: the hall's wall in its pieces, what fills its two doorways, the stair tower's east
- *  block, the court's own wall. Each ends half a metre earlier, its coping with it, and the layer stands in that half metre from the same foot to the same top:
- *  no face moves, nothing is hollow behind it. */
+/** THE ICE ON THE HALL's EAST WALL (`COURT.ice`). Found by place, after `hallDoor`: the wall in its pieces and what fills its doorway. Each ends half a metre
+ *  earlier, its coping with it, and the layer stands in that half metre from the same foot to the same top: no face moves, nothing is hollow behind it. */
 function westIce(S: Site): void {
   if (!COURT.ice.on) return;
-  const { level, b } = S, I = COURT.ice, cut = r3(I.x - I.deep), [z0, z1] = I.z, T = WEST.s3;
-  // (a piece the court built itself is no changed one)
-  const resize = (s: Solid, box: Box3): void => { if (b.added.includes(s)) s.box = box; else reshape(S, s, box); };
-  const layer = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => b.solid(box3(x0, y0, z0, x1, y1, z1), 'stone', I.tag, { slideTop: true });
-  const TAGS = new Set(['court-wall', 'lintel', 'stair-tower']), caps = COPINGS_OF.get(level);
+  const { level, b } = S, I = COURT.ice, cut = r3(I.x - I.deep), [z0, z1] = I.z;
+  const TAGS = new Set(['court-wall', 'lintel']), caps = COPINGS_OF.get(level);
   const pieces = level.solids.filter((s) => TAGS.has(s.tag ?? '') && !s.slideTop && near(s.box.max.x, I.x) && s.box.min.z > z0 - 1e-6 && s.box.max.z < z1 + 1e-6);
-  if (pieces.length !== I.pieces) throw new Error(`the temple's court: ${pieces.length} pieces stand along its west side between z ${z0} and ${z1}, not ${I.pieces}`);
+  if (pieces.length !== I.pieces) throw new Error(`the temple's garden: ${pieces.length} pieces stand along the hall's side between z ${z0} and ${z1}, not ${I.pieces}`);
   for (const s of pieces) {
     const { min, max } = s.box, capId = [...(caps ?? [])].find(([, w]) => w === s.id)?.[0], cap = level.solids.find((q) => q.id === capId);
-    // (a wall raised by the court has no coping yet: `copeWalls` cuts it from the narrowed piece, whose top is the layer's)
-    layer(cut, min.y, min.z, I.x, cap ? cap.box.max.y : max.y, max.z);
-    resize(s, box3(min.x, min.y, min.z, cut, max.y, max.z));
-    if (cap) resize(cap, box3(cap.box.min.x, cap.box.min.y, cap.box.min.z, cut, cap.box.max.y, cap.box.max.z));
-  }
-  // THE STAIR TOWER's SOUTH EDGE, over its whole width; its passage stays open under the roof's underside
-  const tower = level.solids.filter((s) => s.tag === 'stair-tower' && near(s.box.min.z, T.z0));
-  if (tower.length !== 3) throw new Error(`the temple's court: the stair tower has ${tower.length} pieces along z ${T.z0}, not 3`);
-  for (const s of tower) {
-    const { min, max } = s.box, back = r3(T.z0 + I.deep);
-    layer(min.x, min.y, T.z0, max.x, max.y, back);
-    resize(s, box3(min.x, min.y, back, max.x, max.y, max.z));
+    b.solid(box3(cut, min.y, min.z, I.x, cap ? cap.box.max.y : max.y, max.z), 'stone', I.tag, { slideTop: true });
+    reshape(S, s, box3(min.x, min.y, min.z, cut, max.y, max.z));
+    if (cap) reshape(S, cap, box3(cap.box.min.x, cap.box.min.y, cap.box.min.z, cut, cap.box.max.y, cap.box.max.z));
   }
 }
 
@@ -441,8 +457,7 @@ function stairwellFoot(S: Site): void {
   S.b.solid(box3(x0, WEST.terrace, g6.z0, r3(x0 + t), g6.head, g6.z1), 'stone', 'court-wall');
 }
 
-/** THE LAST STAIRWELL's WAY INTO THE FORECOURT, SHUT: it came up behind the gate, and the terrace strip outside the west wall still leads to its foot
- *  through the alleys. One piece like the wall on either side of it, their height and their shedding top. */
+/** THE LAST STAIRWELL's WAY INTO THE FORECOURT, SHUT: it came up behind the gate, and what is left of the alleys leads to its foot. One piece like the wall on either side of it, their height and their shedding top. */
 function westGap(S: Site): void {
   const G = WEST.gap, on = S.level.solids.filter((s) => s.tag === 'temple-wall' && near(s.box.min.x, -22) && near(s.box.max.x, -21.4) && (near(s.box.max.z, G.z0) || near(s.box.min.z, G.z1)));
   if (on.length !== 2 || !near(on[0].box.max.y, on[1].box.max.y)) throw new Error(`the temple's court: ${on.length} pieces of wall beside the west gap, not two of one height`);
@@ -459,7 +474,7 @@ export interface GardenDescent { name: string; top: Vec3; foot: Vec3; into: Vec3
 export function gardenDescents(level: Level): GardenDescent[] {
   const ph = new PhysicsWorld(level), d = COURT.descent;
   return GARDEN_PLAN.descents.map(({ name, at: [x, z], into: way }) => {
-    const into: Vec3 = way === '-x' ? { x: -1, y: 0, z: 0 } : { x: 0, y: 0, z: -1 };
+    const into: Vec3 = { x: 0, y: 0, z: way === '+z' ? 1 : -1 };
     const tx = x - into.x * d, tz = z - into.z * d, fx = x + into.x * d, fz = z + into.z * d;
     const top = Math.max(...level.solids.filter(({ box: q }) => tx > q.min.x && tx < q.max.x && tz > q.min.z && tz < q.max.z).map((s) => s.box.max.y));
     if (!Number.isFinite(top)) throw new Error(`the temple's garden: no wall stands at descent ${name} (${x}, ${z})`);
@@ -479,8 +494,12 @@ function returnFromPockets(level: Level): void {
   }
 }
 
+// (the pieces of the other files through a function of our own: they import this one, and may not be read while it loads)
 const PARTS: [string, (S: Site) => void][] = [
+  ['remains in the west', (S) => clearBox(S, 'west')],
+  ['remains in the east', (S) => clearBox(S, 'east')],
   ['forecourt remains', clearSite],
+  ['hillside', hillside],
   ['gatehouse', gatehouse],
   ['great stair', greatStair],
   ['head of the great stair', stairHead],
@@ -489,20 +508,26 @@ const PARTS: [string, (S: Site) => void][] = [
   ['walls beside the great stair', besideStair],
   ['inner wall', innerWall],
   ['west wall', westWall],
-  ['west ice', westIce],
+  ['step at the hall', stepAtHall],
   ['east wall', eastWall],
-  ["berserker's gate", berserkerGate],
-  ["archers' stair", archersStair],
-  ['buttresses', buttresses],
+  ['south wall', southWall],
+  ['water gate', waterGrille],
+  ['door into the hall', hallDoor],
+  ['west ice', westIce],
+  ['east piers', eastPiers],
+  ['west piers', westPiers],
   ['terrace', terrace],
   ['west gap', westGap],
   ["the last stairwell's foot", stairwellFoot],
   ["the last stairwell's filling", stairwellFilling],
+  ['edge', (S) => gardenEdge(S)],
+  ['layouts', (S) => gardenLayouts(S)],
   ['pagoda', (S) => pagoda(S)],
   ['garden', (S) => gardenParts(S)],
 ];
 
 export function buildTempleCourt(level: Level): TempleCourtBuilt {
+  if (!hallIsFirst(level)) throw new Error("the temple's garden: the audience hall does not come before the lane (`hallFirst.ts`), and the garden takes the rooms behind it");
   // (the builder is made before anything goes: its fresh ids start past every id there was)
   const b = new PalaceBuilder(level);
   const S: Site = { level, b, changed: [], removed: [], stairs: [], coped: new Set() };
@@ -513,7 +538,6 @@ export function buildTempleCourt(level: Level): TempleCourtBuilt {
     for (const s of b.added.slice(n)) partOf.set(s.id, name);
   }
   for (const f of S.stairs) for (const s of f.steps) partOf.set(s.id, f.name);
-  for (const id of S.coped) if (!partOf.has(id)) partOf.set(id, 'west wall'); // (the hall's own pieces, raised)
   for (const s of S.changed) if (s.tag?.startsWith('pagoda') && !partOf.has(s.id)) partOf.set(s.id, 'pagoda'); // (main's pieces, moved or turned into rooms)
 
   // (what was drawn on the ground where a new piece or the pagoda stands now. Only what lay there before: a record this build moved or set up has its place)
