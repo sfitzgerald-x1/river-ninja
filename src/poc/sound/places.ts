@@ -2,7 +2,7 @@
 // time, and the physics is asked whether he can stand there and run on. Candidates are sorted by a stated measure (`score`)
 // and the first that passes every check is taken. Nothing found = null: the scene's button says so.
 import { createFooting } from '../../audio/ground';
-import type { Level, LevelPath, PathSurface, Solid } from '../../core/contract';
+import type { BarredGate, EnemySpawn, Fort, Level, LevelPath, PathSurface, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { boxesOverlap, box3, forwardFromYaw, inflateBox, yawOf, type Box3, type Vec3 } from '../../core/math';
 import type { Body, PhysicsWorld } from '../../core/physics';
@@ -11,7 +11,7 @@ import { validReturnPose } from '../../game/resume';
 import { denseDepth } from '../../mechanics/shared/growth';
 
 export type Ground = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'grass';
-export type PlaceKey = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'level' | 'open' | 'drop' | 'trunk' | 'wall';
+export type PlaceKey = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'level' | 'open' | 'drop' | 'trunk' | 'wall' | 'blast' | 'river' | 'waterfall' | 'campfire' | 'height' | 'bars' | 'fort';
 export interface Place {
   pos: Vec3;
   yaw: number;
@@ -20,6 +20,11 @@ export interface Place {
   /** what he throws at: a point on the solid's face */
   target?: Vec3;
   solid?: Solid;
+  /** what he walks up to: the bank, the fall's foot, the fire */
+  goal?: Vec3;
+  /** the gate before him */
+  barred?: BarredGate;
+  fort?: Fort;
   /** m he falls */
   fall?: number;
   /** for the test's line and the report */
@@ -30,7 +35,10 @@ export type Places = Record<PlaceKey, Place | null>;
 /** m/s, as the player's motor has them: a run, a wade, and how fast he falls */
 export const RUN = 8.5;
 export const WADE = 5.1;
+/** the stick at 0.6 (under 0.5 he creeps along at less than 2 m/s) */
+export const WALK = 0.6 * RUN;
 const FALL_G = 43;
+const DEG = Math.PI / 180;
 const R = 0.35;
 const H = 1.8;
 /** m, chest over feet */
@@ -46,8 +54,11 @@ export class PlaceFinder {
   private readonly paved: LevelPath[];
   /** gates and seals are drawn shut here but nothing makes them solid: he must not run through one */
   private readonly shut: Box3[];
+  /** the level's own enemies, kept from before `emptyLevel` */
+  readonly roster: readonly EnemySpawn[];
 
   constructor(private readonly level: Level, private readonly ph: PhysicsWorld) {
+    this.roster = level.spawns.enemies;
     this.paved = (level.paths ?? []).filter((p) => p.surface === 'stone');
     this.shut = [...(level.barredGates ?? []).flatMap((g) => g.bar), ...level.forts.flatMap((f) => [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])])].map((b) => inflateBox(b, 0.5));
   }
@@ -78,9 +89,9 @@ export class PlaceFinder {
     return snowAt(this.level, p.y) >= 0.5 ? 'snow' : 'earth';
   }
 
-  /** A body run along the line at `speed`: does it stay on its feet, on `ground` all the way, touch nothing and arrive?
+  /** A body run along the line at `speed`: does it stay on its feet, on `ground` all the way ('dry': on any but water), touch nothing and arrive?
    *  `tall`: m that must be free over the ground (a jump). */
-  private runs(start: Vec3, yaw: number, length: number, ground: Ground, speed: number, tall = 2.2): boolean {
+  private runs(start: Vec3, yaw: number, length: number, ground: Ground | 'dry', speed: number, tall = 2.2): boolean {
     const f = forwardFromYaw(yaw);
     const body: Body = { pos: { ...start }, vel: { x: 0, y: 0, z: 0 }, radius: R, height: H };
     let grounded = true, next = 0;
@@ -89,7 +100,8 @@ export class PlaceFinder {
       const gone = flat(start, body.pos);
       if (gone >= next) {
         next += 0.5;
-        if (this.groundAt(body.pos) !== ground || !this.clear(body.pos, tall, ground)) return false;
+        const here = this.groundAt(body.pos);
+        if ((ground === 'dry' ? here === 'water' : here !== ground) || !this.clear(body.pos, tall, ground)) return false;
       }
       body.vel.x = f.x * speed;
       body.vel.z = f.z * speed;
@@ -103,7 +115,7 @@ export class PlaceFinder {
 
   /** Room round him at `p`: nothing at shoulder height, no growth that slows him, no shut gate, no hazard; and the ground is
    *  plainly of its kind (an earth path well off the paving and below the snow line, a paved way not under snow). */
-  private clear(p: Vec3, tall: number, ground: Ground): boolean {
+  private clear(p: Vec3, tall: number, ground: Ground | 'dry'): boolean {
     if (this.ph.querySolids(bodyAt(p, 0.6, 0.6, tall)).length) return false;
     if (denseDepth({ level: this.level, physics: this.ph }, p) > 0) return false;
     const b = bodyAt(p, 1, -0.5, H);
@@ -293,16 +305,16 @@ export class PlaceFinder {
     return null;
   }
 
-  /** A solid to throw at: he stands on a path and 5 to 9 m off is one of the right stuff that reaches from the ground to over his head,
+  /** A solid to throw at: he stands on a path and 5 to 9 m off (`o`) is one of the right stuff that reaches from the ground to over his head,
    *  with a free line from his chest. Score: how wide it is (at most 1.5 m), less its distance from 7 m; `more` adds to it. */
-  private mark(is: (s: Solid) => boolean, more: (s: Solid) => number): Place | null {
+  private mark(is: (s: Solid) => boolean, more: (s: Solid) => number, o: Throw = STAR): Place | null {
     const list: (Candidate & { s: Solid; aim: Vec3 })[] = [];
     for (const path of this.level.paths ?? []) {
       if (path.surface === 'stairs') continue;
       const pts = resample(path.points);
       for (let i = 0; i < pts.length; i += 4) {
         const p = pts[i];
-        for (const s of this.ph.querySolids(box3(p.x - 9, p.y + 0.8, p.z - 9, p.x + 9, p.y + 1.4, p.z + 9))) {
+        for (const s of this.ph.querySolids(box3(p.x - o.to, p.y + 0.8, p.z - o.to, p.x + o.to, p.y + 1.4, p.z + o.to))) {
           if (!is(s)) continue;
           const { min: a, max: b } = s.box;
           if (a.y > p.y + 0.5 || b.y < p.y + 2.2) continue;
@@ -310,8 +322,8 @@ export class PlaceFinder {
           const near = (v: number, lo: number, hi: number): number => { const e = Math.min(0.5, (hi - lo) / 2); return Math.max(lo + e, Math.min(hi - e, v)); };
           const aim = { x: near(p.x, a.x, b.x), y: p.y + CHEST, z: near(p.z, a.z, b.z) };
           const d = flat(p, aim), wide = Math.max(b.x - a.x, b.z - a.z);
-          if (d < 5 || d > 9 || wide < 0.35) continue;
-          list.push({ s, aim, start: p, yaw: yawOf({ x: aim.x - p.x, y: 0, z: aim.z - p.z }), length: 0, score: Math.min(1.5, wide) - Math.abs(d - 7) * 0.3 + more(s), where: `solid ${s.id} '${s.tag ?? s.material}' from path '${path.id}'` });
+          if (d < o.from || d > o.to || wide < 0.35) continue;
+          list.push({ s, aim, start: p, yaw: yawOf({ x: aim.x - p.x, y: 0, z: aim.z - p.z }), length: 0, score: Math.min(1.5, wide) - Math.abs(d - o.best) * 0.3 + more(s), where: `solid ${s.id} '${s.tag ?? s.material}' from path '${path.id}'` });
         }
       }
     }
@@ -322,8 +334,8 @@ export class PlaceFinder {
       const aim = { ...c.aim, y: chest.y };
       const hit = this.ph.raycast(chest, aim);
       if (!hit || hit.solid !== c.s) continue;
-      // (a star has a width: the two lines beside the middle one must reach it too)
-      const beside = [-0.12, 0.12].every((v) => this.ph.raycast(at(chest, c.yaw, 0, v), at(aim, c.yaw, 0, v))?.solid === c.s);
+      // (what flies has a width: the lines beside the middle one must reach it too)
+      const beside = o.beside.every(([v, up]) => this.ph.raycast({ ...at(chest, c.yaw, 0, v), y: chest.y + up }, { ...at(aim, c.yaw, 0, v), y: aim.y + up })?.solid === c.s);
       if (beside) return { pos, yaw: c.yaw, length: 0, target: hit.point, solid: c.s, where: c.where };
     }
     return null;
@@ -331,15 +343,168 @@ export class PlaceFinder {
 
   trunk = (): Place | null => this.mark((s) => s.material === 'wood' && WOODEN.test(s.tag ?? ''), () => 0);
   /** a built wall before a rock */
-  wall = (): Place | null => this.mark((s) => (s.material === 'stone' || s.material === 'rock') && s.tag !== 'ward', (s) => (/wall/.test(s.tag ?? '') ? 1 : 0));
+  wall = (): Place | null => this.mark(STONY, WALLS_FIRST);
+
+  /** A rock or a built wall 11 to 14 m off, with room for the bolt all the way: it is wider than a star. */
+  blast = (): Place | null => this.mark(STONY, WALLS_FIRST, { from: 11, to: 14, best: 12, beside: [[-0.35, 0], [0.35, 0], [0, -0.35], [0, 0.35]] });
+
+  /** The best way of the list that is free and dry from end to end. */
+  private way(list: (Candidate & { goal: Vec3 })[], speed: number, sees: (pos: Vec3, c: Candidate) => boolean = () => true): Place | null {
+    for (const c of ranked(list)) {
+      const pos = validReturnPose(this.ph, c.start);
+      if (pos && Math.abs(pos.y - c.start.y) < 1 && sees(pos, c) && this.runs(pos, c.yaw, c.length, 'dry', speed)) return { pos, yaw: c.yaw, length: c.length, goal: c.goal, where: c.where };
+    }
+    return null;
+  }
+  private onGround(p: Vec3): Vec3 {
+    return { ...p, y: this.ph.terrainHeight(p.x, p.z) };
+  }
+
+  /** Straight at a river, from 25 m to 1.2 m before its water. The wide and level ones first; none by a waterfall, which would drown it. */
+  river = (): Place | null => {
+    const list: (Candidate & { goal: Vec3 })[] = [];
+    this.level.rivers.forEach((r, n) => {
+      for (let i = 0; i + 1 < r.points.length; i++) {
+        const a = r.points[i], b = r.points[i + 1], l = Math.hypot(b.x - a.x, b.y - a.y);
+        if (l < 0.01 || r.widths[i] < 5) continue;
+        const along = Math.atan2(b.x - a.x, b.y - a.y); // (Vec2.y holds z)
+        for (let d = 0; d < l; d += 8) for (const side of [-1, 1]) {
+          const mid = { x: a.x + ((b.x - a.x) * d) / l, y: 0, z: a.y + ((b.y - a.y) * d) / l }, out = along + (side * Math.PI) / 2;
+          let wet = -1;
+          for (let q = 0; q <= r.widths[i]; q += 0.25) { const p = at(mid, out, q); if (this.ph.waterAt(p.x, p.z)) wet = q; else break; }
+          if (wet < 0) continue;
+          const bank = this.onGround(at(mid, out, wet + 0.25)), end = this.onGround(at(bank, out, 1.2)), start = this.onGround(at(bank, out, 25));
+          if (end.y - r.surfaceY[i] > 1.5 || (this.level.falls ?? []).some((f) => flat(f.foot, bank) < 60)) continue;
+          list.push({ start, yaw: out + Math.PI, length: 23.8, goal: bank, score: Math.min(14, r.widths[i]) - Math.abs(start.y - end.y), where: `river ${n}` });
+        }
+      }
+    });
+    return this.way(list, WALK);
+  };
+
+  /** Up to a waterfall from below, 49 m (or 44 m) to 15 m, heading at most 24 degrees past its foot, the falling water in free view at the
+   *  start, half way and at the end. The highest falls first, and the straightest way. */
+  waterfall = (): Place | null => {
+    const list: (Candidate & { goal: Vec3; sheet: Vec3 })[] = [];
+    for (const [n, f] of (this.level.falls ?? []).entries()) {
+      if (f.drop < 3) continue;
+      const down = Math.atan2(f.dir.x, f.dir.z), sheet = { ...at(f.foot, down, 1), y: f.foot.y + f.drop * 0.6 };
+      for (let a = -75; a <= 75; a += 15) for (const turn of [0, -12, 12, -24, 24]) for (const length of [35, 30]) {
+        const out = down + a * DEG, heading = out + turn * DEG;
+        const start = this.onGround(at(at(f.foot, out, 15), heading, length));
+        list.push({ start, yaw: heading + Math.PI, length, goal: f.foot, sheet, score: Math.min(12, f.drop) - Math.abs(a) / 30 - Math.abs(turn) / 12 - (length < 35 ? 2 : 0), where: `fall ${n}, ${f.drop.toFixed(1)} m high` });
+      }
+    }
+    return this.way(list, RUN, (pos, c) => [0, 0.5, 1].every((t) => {
+      const q = this.onGround(at(pos, c.yaw, c.length * t));
+      return !this.ph.raycast({ ...q, y: q.y + 2 }, (c as Candidate & { sheet: Vec3 }).sheet);
+    }));
+  };
+
+  /** Up to a camp fire on the ground, 14 m to 2 m, from the side where the ground is most level. */
+  campfire = (): Place | null => {
+    const list: (Candidate & { goal: Vec3 })[] = [];
+    for (const d of this.level.decor) {
+      if (d.kind !== 'campfire' || d.tag === 'brazier') continue;
+      for (let a = 0; a < 24; a++) {
+        const out = (a / 24) * 2 * Math.PI, start = this.onGround(at(d.pos, out, 14));
+        list.push({ start, yaw: out + Math.PI, length: 12, goal: d.pos, score: -Math.abs(start.y - d.pos.y), where: `camp fire ${d.id}` });
+      }
+    }
+    return this.way(list, WALK);
+  };
+
+  /** A high edge beside a path: 3 to 9 m on, the ground breaks off and lies 5 m and more lower 8 m farther out; from there he sees 80 m
+   *  over 100 degrees, and the sky over him. Above the snow line before below it, then the highest. */
+  height = (): Place | null => {
+    const list: Candidate[] = [];
+    for (const path of this.level.paths ?? []) {
+      if (path.surface === 'stairs') continue;
+      const pts = resample(path.points);
+      for (let i = 0; i < pts.length; i += 3) list.push({ start: pts[i], yaw: 0, length: 0, score: pts[i].y + (snowAt(this.level, pts[i].y) > 0 ? 1000 : 0), where: `beside path '${path.id}'` });
+    }
+    for (const c of ranked(list)) {
+      const pos = validReturnPose(this.ph, c.start);
+      if (!pos) continue;
+      let best: { yaw: number; length: number; low: number } | null = null;
+      for (let a = 0; a < 16; a++) {
+        const yaw = (a / 16) * 2 * Math.PI, ground = (d: number): number => { const q = at(pos, yaw, d); return this.ph.groundHeight(q.x, q.z, pos.y + 1).y; };
+        let edge = 0;
+        while (edge <= 9.5 && ground(edge) - ground(edge + 1.5) <= 1.2) edge += 0.5;
+        const length = edge - 0.5, low = ground(edge + 8);
+        if (edge > 9.5 || length < 3 || pos.y - low < 5 || (best && low >= best.low)) continue;
+        const eye = { ...at(pos, yaw, length), y: ground(length) + 1.7 };
+        const wide = [-50, -25, 0, 25, 50].every((v) => !this.ph.raycast(eye, at(eye, yaw + v * DEG, 80)));
+        if (wide && !this.ph.raycast(eye, { ...eye, y: eye.y + 25 }) && this.runs(pos, yaw, length, 'dry', WALK)) best = { yaw, length, low };
+      }
+      if (best) return { pos, yaw: best.yaw, length: best.length, where: c.where };
+    }
+    return null;
+  };
+
+  /** Straight before the middle of a gate, `m` from it on the side `side` (+1: where x or z grows), looking at it; nothing between. */
+  private before(gate: Box3, side: number, m: number): { pos: Vec3; yaw: number } | null {
+    const mid = middle(gate), alongX = gate.max.x - gate.min.x < gate.max.z - gate.min.z; // (its thin way is the way through)
+    const pos = validReturnPose(this.ph, { x: mid.x + (alongX ? side * m : 0), y: gate.min.y + 0.2, z: mid.z + (alongX ? 0 : side * m) });
+    if (!pos || Math.abs(pos.y - gate.min.y) > 1.5 || !this.clear(pos, 2.2, 'wood')) return null;
+    const chest = { ...pos, y: pos.y + CHEST };
+    return this.ph.raycast(chest, { ...mid, y: chest.y }) ? null : { pos, yaw: yawOf({ x: mid.x - pos.x, y: 0, z: mid.z - pos.z }) };
+  }
+
+  /** A barred gate that gatekeepers hold, the widest first: 5.5 to 9.5 m before it, on the side its court lies if that is free. (Only their
+   *  gate needs nothing but their fall; the others also ask how the court's floor hangs together.) */
+  bars = (): Place | null => {
+    const gates = (this.level.barredGates ?? []).filter((g) => g.keepers && !g.shutsBehind && g.bar.length).map((g) => ({ g, box: around(g.bar) }));
+    const width = (b: Box3): number => Math.max(b.max.x - b.min.x, b.max.z - b.min.z);
+    for (const { g, box } of gates.sort((a, b) => width(b.box) - width(a.box) || a.g.id - b.g.id)) {
+      const inner = inward(box, g.court);
+      for (const side of [inner, -inner]) for (const m of [6.5, 7.5, 5.5, 8.5, 9.5]) {
+        const p = this.before(box, side, m);
+        if (p) return { ...p, length: 0, barred: g, where: `barred gate ${g.id}` };
+      }
+    }
+    return null;
+  };
+
+  /** Inside a boss's fort, 6 to 10 m from its open gate and looking at it. The boss whose post is farthest from the gate, so that he stays
+   *  out of it; no fort with a barred gate at its door, whose bars would stand in the picture. */
+  fort = (): Place | null => {
+    const forts = this.level.forts.flatMap((f) => {
+      const boss = this.roster.find((e) => e.id === f.bossSpawnId);
+      if (!f.gate || !boss || (this.level.barredGates ?? []).some((g) => g.bar.some((b) => boxesOverlap(b, inflateBox(f.gate!, 10))))) return [];
+      return [{ f, gate: f.gate, far: flat(boss.pos, middle(f.gate)) }];
+    });
+    for (const { f, gate } of forts.sort((a, b) => b.far - a.far || a.f.id - b.f.id)) {
+      const court = f.sealInside ?? f.courtyard;
+      for (const m of [8, 9, 7, 10, 6]) {
+        const p = this.before(gate, inward(gate, court), m);
+        if (p && p.pos.x > court.min.x && p.pos.x < court.max.x && p.pos.z > court.min.z && p.pos.z < court.max.z) return { ...p, length: 0, fort: f, where: `fort ${f.id} '${f.name}'` };
+      }
+    }
+    return null;
+  };
 
   find(key: PlaceKey): Place | null {
     return key === 'level' ? this.flat() : this[key]();
   }
 }
 
-export const PLACE_KEYS: readonly PlaceKey[] = ['earth', 'wood', 'stone', 'snow', 'water', 'level', 'open', 'drop', 'trunk', 'wall'];
+export const PLACE_KEYS: readonly PlaceKey[] = ['earth', 'wood', 'stone', 'snow', 'water', 'level', 'open', 'drop', 'trunk', 'wall', 'blast', 'river', 'waterfall', 'campfire', 'height', 'bars', 'fort'];
 const WOODEN = /trunk|post|pillar|gate/;
+
+/** m from him to the mark, and the lines beside the middle one: m to the side, m up. */
+interface Throw { from: number; to: number; best: number; beside: readonly (readonly [number, number])[] }
+const STAR: Throw = { from: 5, to: 9, best: 7, beside: [[-0.12, 0], [0.12, 0]] };
+const STONY = (s: Solid): boolean => (s.material === 'stone' || s.material === 'rock') && s.tag !== 'ward';
+const WALLS_FIRST = (s: Solid): number => (/wall/.test(s.tag ?? '') ? 1 : 0);
+
+const middle = (b: Box3): Vec3 => ({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: (b.min.z + b.max.z) / 2 });
+const around = (l: readonly Box3[]): Box3 => box3(Math.min(...l.map((b) => b.min.x)), Math.min(...l.map((b) => b.min.y)), Math.min(...l.map((b) => b.min.z)), Math.max(...l.map((b) => b.max.x)), Math.max(...l.map((b) => b.max.y)), Math.max(...l.map((b) => b.max.z)));
+/** On which side of the gate the court lies, along the way through it. */
+function inward(gate: Box3, court: Box3): 1 | -1 {
+  const g = middle(gate), c = middle(court);
+  return (gate.max.x - gate.min.x < gate.max.z - gate.min.z ? c.x - g.x : c.z - g.z) >= 0 ? 1 : -1;
+}
 
 /** May anybody stand on it? */
 const footing = (s: Solid): boolean => !s.slideTop && s.tag !== 'trunk' && s.tag !== 'ward' && s.material !== 'vine' && s.shape !== 'cylinder';
