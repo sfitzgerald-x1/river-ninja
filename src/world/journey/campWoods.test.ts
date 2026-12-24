@@ -10,6 +10,8 @@ import { inp } from '../../mechanics/player/testkit';
 import { DENSE_FULL_DEPTH, denseDepth, denseShare } from '../../mechanics/shared/growth';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { LEG_BUDGET, legBudgetProblems } from '../relief';
+import { CAMPFIRE_GROUND_ON } from '../campfireGround';
+import { CAMPFIRE_ON } from './campfire';
 import { CAMP_WOODS, CAMP_WOODS_ON, inCampWoods } from './campWoods';
 import { longForm } from './mode';
 import { CLEAR_CROWNS_ON } from './sakuraBlend';
@@ -35,16 +37,18 @@ const SHELF_Y = 16.5;
 
 function build(seed: number) {
   // (without the rule that no cane stands in a cherry's crown: these cherries clear a cane or two just outside their wood, and that rule has a test of its own, sakuraBlend.test.ts)
-  const crowns = CLEAR_CROWNS_ON.on;
+  // (and without the campfire's clearing, which plants a wood of its own in this one's place: campfire.test.ts)
+  const crowns = CLEAR_CROWNS_ON.on, fire = [CAMPFIRE_ON.on, CAMPFIRE_GROUND_ON.on];
   let off: Level, on: Level;
   try {
-    CLEAR_CROWNS_ON.on = CAMP_WOODS_ON.on = false;
+    CAMPFIRE_ON.on = CAMPFIRE_GROUND_ON.on = CLEAR_CROWNS_ON.on = CAMP_WOODS_ON.on = false;
     off = buildJourney(seed);
     CAMP_WOODS_ON.on = true;
     on = buildJourney(seed);
   } finally {
     CAMP_WOODS_ON.on = true;
     CLEAR_CROWNS_ON.on = crowns;
+    [CAMPFIRE_ON.on, CAMPFIRE_GROUND_ON.on] = fire;
   }
   // (its own pieces by the ids it was given, not by being last: other plantings are built after it — latePieces.testkit.ts)
   const ids = lateOwn(on, (q) => q.decor.some((d) => d.tag === 'camp-woods'), 'camp woods');

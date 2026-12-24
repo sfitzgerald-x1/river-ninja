@@ -358,15 +358,22 @@ export class Forest {
           for(let i=0;i<p.count;i++) cut=Math.min(cut,p.getY(i));
         }
         const scale=matrix.elements[5], x=matrix.elements[12], z=matrix.elements[14];
-        // A high fan, trailing limbs and a fourth spray folded down toward
-        // the camp. Shear begins at the joint; all four still share draws.
-        const limbs=glade ? [
+        // The named clearing gets one broader crown, not copies of a tree.
+        // Keep each tier's Y and socket, retaining opposing east/west forks.
+        // The west bough bends north of the fire; the upper fan opens the
+        // same sky gap. All three still use the kit's shared geometry/draws.
+        const leaderRise=(height+matrix.elements[13]-stem.top+.39)/(scale*(1-cut));
+        const limbs=tag==='campfire-cherry' ? [
+          [-2.79,20.1,leaderRise,20.1,2.2,2.04],
+          [1.93,13.8,5.8,12.6,6.27,0],
+          [-1.93,13.8,6.5,12.6,-5,4],
+        ] : glade ? [
           [0,13.6,12.4,12.8,-1,1],
           [-1.97,10.8,8.6,9.6,-3.2,-2.9],
           [2.32,11,7.2,10.2,4.5,2.6],
           [.87,8.3,5.4,8.6,2.5,-3.7],
         ] : [
-          [0,13.4,(height+matrix.elements[13]-stem.top+.39)/(scale*(1-cut)),13.4,0,0],
+          [0,13.4,leaderRise,13.4,0,0],
           [1.93,9.2,5.8,8.4,4.18,0],
           [-1.93,9.2,6.5,8.4,-4.68,0],
         ];

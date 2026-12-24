@@ -4,14 +4,18 @@ import { describe, expect, it } from 'vitest';
 import { CLOSURE_OPTS } from '../ascent/closure';
 import { buildJourney } from '../ascent/journey';
 import { reachedPins } from '../ascent/reachPins.testkit';
+import { CAMPFIRE_GROUND_ON } from '../campfireGround';
+import { CAMPFIRE_ON } from './campfire';
 import { CAMP_WOODS_ON } from './campWoods';
 import { lateOwn, within } from './latePieces.testkit';
 import { TRUNK_TAKES, woodReach } from './woodReach.testkit';
 
 describe('the woods behind the bandit camp only take places away, each at a trunk', () => {
   it.each([1, 2, 3])('seed %i', { timeout: 900_000 }, (seed) => {
-    const was = { ...CLOSURE_OPTS };
+    // (judged without the campfire's clearing, which plants a wood of its own in this one's place)
+    const was = { ...CLOSURE_OPTS }, fire = [CAMPFIRE_ON.on, CAMPFIRE_GROUND_ON.on];
     try {
+      CAMPFIRE_ON.on = CAMPFIRE_GROUND_ON.on = false;
       CAMP_WOODS_ON.on = false;
       const off = buildJourney(seed);
       CAMP_WOODS_ON.on = true;
@@ -39,6 +43,7 @@ describe('the woods behind the bandit camp only take places away, each at a trun
     } finally {
       Object.assign(CLOSURE_OPTS, was);
       CAMP_WOODS_ON.on = true;
+      [CAMPFIRE_ON.on, CAMPFIRE_GROUND_ON.on] = fire;
     }
   });
 });

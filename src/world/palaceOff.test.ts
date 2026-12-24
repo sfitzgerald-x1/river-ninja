@@ -31,6 +31,8 @@ import { GRAVEYARD } from './journey/mournersOn';
 import { AUTUMN_PATCHES_ON } from './journey/autumnPatches';
 import { AUTUMN_PATH_MAPLES_ON } from './journey/autumnPathMaples';
 import { BOSS_EXITS_ON } from './journey/bossExits';
+import { CAMPFIRE_GROUND_ON } from './campfireGround';
+import { CAMPFIRE_ON } from './journey/campfire';
 import { CAMPFIRES_OPEN } from './journey/campfiresOn';
 import { DEN_WAY_ON, EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { FAR_BANK_ON } from './journey/farBank';
@@ -59,6 +61,7 @@ import { RING_GROUND_ON } from './ringGround';
 import { SAKURA_BANK_ON } from './sakuraBank';
 import { SAKURA_GROUND_ON } from './sakuraGround';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
+import { WATCH_CRAGS_ON } from './watchCrags';
 
 const T = { timeout: 3_600_000 };
 // (all nine recorded again, 2026-12-23, their first halves only: the two rails of the first bridge, `beam` in group 1320, reach down to the deck's underside, y 2.70 and not
@@ -73,7 +76,8 @@ const MAIN = {
   journey: ['10c9a693a774bf82 82402380843d60bf', '21dcc63b932b4139 b607e4c0cae6dd7c', 'b92fac41e0ad5016 6174c6cfa2d3050a'],
 };
 /** main's own level with the far bank and without anything later, on b4ff5d12 + #675 (7367d37e, moved gorge-deck checkpoint) + #668 (Bandit King's gate): what `GATES_FORK_ON` off gives back */
-const BANK = ['97b8564d24401f5a a7af406566200fa5', '8c425828b9ab2214 a89df3a749ac88c8', '51aa686176afdb12 fb3c0ee2890f1ff2'];
+// Updated for #792 (df767acf3: autumn climb wide bend in farBank.ts; df767acf3^1 passed 3/3, hashes identical from df767acf3 through main)
+const BANK = ['d0ba9ab2208a5bfd 2f6920ae050abbbf', 'efc0b8b405226662 6416e13619a55fe4', '583ecb2d3cd705e1 353be3700fe703a0'];
 const STRETCHED = ['be93a794cceab5a6 24185c1c4149c8cd', 'a61765ec7ee4696a 5fc2ce7686b2ee41', 'f74f177f3bb0aefe 773067a9344ee7b5'];
 
 /** WHAT CAME AFTER THESE PINS, each with a switch of its own (the captain, 2026-12-22: no new numbers for a new feature). It is off where a pin is
@@ -88,6 +92,8 @@ const LATER: Record<string, { on: boolean }> = {
   BANDIT_MOAT_ON,
   BOSS_EXITS_ON,
   CLEAR_CROWNS_ON,
+  CAMPFIRE_GROUND_ON,
+  CAMPFIRE_ON,
   CAMPFIRES_OPEN,
   DEN_ON,
   DEN_WAY_ON,
@@ -108,6 +114,7 @@ const LATER: Record<string, { on: boolean }> = {
   SAKURA_BANK_ON,
   SAKURA_GROUND_ON,
   SAKURA_MAZE_ON,
+  WATCH_CRAGS_ON,
   WATCH_V2_ON,
   WAYSTATION_SHRINE_GONE,
   WAYSTATION_VILLAGE_ON,
