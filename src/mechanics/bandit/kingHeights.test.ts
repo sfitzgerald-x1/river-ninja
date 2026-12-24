@@ -15,7 +15,7 @@ let built: Level | null = null;
 const journey = (): Level => (built ??= buildJourney(1));
 const theKing = (l: Level): EnemySpawn => l.spawns.enemies.find((e) => e.boss === 'banditKing')!;
 afterEach(() => {
-  KING_TEST.heights = true;
+  KING_TEST.heights = KING_TEST.stream = true;
 });
 
 interface Play {
@@ -161,7 +161,7 @@ describe('the Bandit King and a player in the slot by the south tower, 1.0 m wid
     expect(throws[0] - a.there, 's from there to his first warning').toBeLessThanOrEqual(0.5);
     for (const [i, t] of throws.entries()) expect((throws[i + 1] ?? 32) - t, `s from the warning at ${t.toFixed(1)} s to the next, or to the end`).toBeLessThanOrEqual(pause + 0.3);
     expect(a.hits.length, 'hits').toBeGreaterThanOrEqual(3);
-    KING_TEST.heights = false;
+    KING_TEST.heights = KING_TEST.stream = false; // (out of the stream he gets by another rule, kingStream.test.ts)
     const b = play(journey(), theKing(journey()), [x, 6, -155.5], king, 32);
     console.log(told(`slot ${x}, from ${name}, the rule off`, b));
     expect(b.attacks.length, 'the rule off: never').toBe(0);
