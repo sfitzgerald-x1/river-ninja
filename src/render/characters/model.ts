@@ -1,3 +1,4 @@
+import { knightSkirt } from './knightSkirt';
 import * as T from 'three';
 import { playerCloth, playerHood } from './playerInk';
 import { rivalHood, wearsJacket } from './rivals';
@@ -439,7 +440,7 @@ function armor(b: Brush) {
   kabuto(b);
 }
 
-function sword(b: Brush, boss: boolean, spirit = false, temple = false, player = false) {
+function sword(b: Brush, boss: boolean, spirit = false, temple = false) {
   // Leave the Ronin's hilt and tsuba visible when the edge is in the saya.
   b.joint = spirit ? 'arrow' : 'sword';
   const k = boss ? masterSwordScale : 1;
@@ -468,7 +469,7 @@ function sword(b: Brush, boss: boolean, spirit = false, temple = false, player =
     const u = i / 9,
       w = i === 9 ? 0.001 : katanaWidth(u) * k;
     const z = k * (0.154 + u * 0.905),
-      y = boss ? 0 : k * (player ? 0.096 * u * u + (i === 9 ? 0.026 : 0) : katanaBow(u));
+      y = boss ? 0 : k * katanaBow(u);
     flat.push([0, y, z, w, 0.017 * k]);
     edge.push([0, y + w * 0.84, z, w * 0.22, 0.009 * k]);
   }
@@ -685,7 +686,9 @@ function sentry(b: Brush, armoured: boolean) {
     }
   }
   b.joint = 'hips';
-  for (let i = 0; i < 4; i++) course(0, -0.218 + 0.064 * i, 0, 0.348 - i * 0.025, 0.077, 0.249 - 0.019 * i);
+  if (armoured) knightSkirt(b, black, blue, gold);
+  else for (let i = 0; i < 4; i++) course(0, -0.218 + 0.064 * i, 0, 0.348 - i * 0.025, 0.077, 0.249 - 0.019 * i);
+  b.joint = 'hips';
   b.plate(black, 0, 0.035, 0, 0.235, 0.077, 0.19, 0.94);
   b.oval(gold, 0, 0.071, 0.18, 0.045, 0.037, 0.014);
   for (const side of ['R', 'L'] as const) {
@@ -936,7 +939,7 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
     }
   }
   if (variant === 'archer') archer(b);
-  else sword(b, boss, false, temple, kind === 'player');
+  else sword(b, boss, false, temple);
   if (variant === 'shogun') {
     if (armoured) {
       // Lacquered saya. The existing sash socket is unused by the master;

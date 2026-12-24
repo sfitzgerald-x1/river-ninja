@@ -179,13 +179,13 @@ describe('Red star evasion', () => {
         plant = shoe.z;
         head = point(hood).z;
         if (last.y < 0.035) expect(plant).toBeCloseTo(last.z, 3);
-        expect(new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld).x).toBeGreaterThan(0.04);
+        expect(new T.Vector3(0, -0.122, 1.059).applyMatrix4(sword.matrixWorld).x).toBeGreaterThan(0.04);
       }
       if (i <= 6) {
         expect(shoe.z).toBeCloseTo(plant, 3);
         expect(head - point(hood).z).toBeLessThan(0.1);
       }
-      if (i < 11) expect(new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld).y).toBeLessThan(1.35);
+      if (i < 11) expect(new T.Vector3(0, -0.122, 1.059).applyMatrix4(sword.matrixWorld).y).toBeLessThan(1.35);
       if (i === 6) expect(shoe.y).toBeLessThan(0.035);
       if (i === 12) expect(shoe.y).toBeGreaterThan(0.08);
       if (i >= 18) {
@@ -628,10 +628,38 @@ describe('Paper Vow wisp', () => {
   });
 });
 
+it.each([0.28, 0.2, 0.08])('leads the heavy cut with the bevel after a %s s tell', startup => {
+  const rig = new Rig(library, 'player');
+  const v = hero();
+  const previous = new T.Vector3();
+  const end = startup + 0.1;
+  let speed = 0, alignment = -1;
+  for (let i = -20; i / 60 < end; i++) {
+    if (i >= 0) {
+      v.anim = 'heavyAttack';
+      v.animTime = i / 60;
+      v.animProgress = v.animTime / (end + 0.42);
+      v.attackPhase = v.animTime < startup ? 'startup' : 'active';
+      v.plantAt = 0.4 * end / (end + 0.42);
+    }
+    rig.pose(v, FIXED_DT);
+    const sword = rig.parts.sword.matrixWorld;
+    const tip = new T.Vector3(0, -0.122, 1.059).applyMatrix4(sword);
+    const step = tip.clone().sub(previous);
+    if ((i - 1) / 60 >= startup && step.length() > speed) {
+      speed = step.length();
+      alignment = step.normalize().dot(new T.Vector3().setFromMatrixColumn(sword, 1).normalize());
+    }
+    previous.copy(tip);
+  }
+  rig.dispose();
+  expect(alignment).toBeGreaterThan(0.65);
+});
+
 describe.each([30, 60, 144])('ability poses at %i Hz', (hz) => {
   const dt = 1 / hz;
   const point = (part: T.Object3D) => new T.Vector3().setFromMatrixPosition(part.matrixWorld);
-  const tip = (r: Rig) => new T.Vector3(0, 0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
+  const tip = (r: Rig) => new T.Vector3(0, -0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
 
   it('crosses centre once after the approach and holds both world plants', () => {
     const rig = new Rig(library, 'player');
@@ -985,7 +1013,7 @@ describe('3D character renderer', () => {
       for (const m of layers) expect(m.uniforms.fade.value).toBe(1);
       if (i === 14) {
         const rig = renderer['actors'].get(v.id)!.rig;
-        const tip = new T.Vector3(0, 0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
+        const tip = new T.Vector3(0, -0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
         expect(tip.z).toBeGreaterThan(1.5);
         expect(tip.y).toBeGreaterThan(0);
         expect(tip.y).toBeLessThan(0.45);
@@ -1018,7 +1046,7 @@ describe('3D character renderer', () => {
       }
       rig.pose(v, FIXED_DT, FIXED_DT, tick * FIXED_DT);
       const hand = new T.Vector3().setFromMatrixPosition(rig.parts.handR.matrixWorld);
-      const end = new T.Vector3(0, 0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
+      const end = new T.Vector3(0, -0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
       const handTravel = hand.clone().sub(wrist);
       const tipTravel = end.clone().sub(tip);
       if (v.comboIndex) {
@@ -2005,7 +2033,7 @@ describe('3D character renderer', () => {
       const v: CharacterView = heavy ? { ...hero(), kind: 'ninja', ninjaClass: 'heavy', height: 2.05 }
         : { ...hero(), kind: 'shogun', boss: 'shogun', height: 2.5, stance: 'guard' };
       const { sword, footR, footL } = rig.parts;
-      const tip = () => new T.Vector3(0, heavy ? 0.122 : 0, heavy ? 1.059 : 1.059 * 1.85).applyMatrix4(sword.matrixWorld);
+      const tip = () => new T.Vector3(0, heavy ? -0.122 : 0, heavy ? 1.059 : 1.059 * 1.85).applyMatrix4(sword.matrixWorld);
       const heel = () => new T.Vector3().setFromMatrixPosition((heavy ? footL : footR).matrixWorld);
       const duration = heavy ? 15 : 12;
       const prev = new T.Vector3();
@@ -3094,7 +3122,7 @@ describe('3D character renderer', () => {
         v.animProgress = i / frames;
         r.pose(v, FIXED_DT);
         const blade = r.parts.sword.matrixWorld;
-        point.set(0, 0.122, 1.059).applyMatrix4(blade);
+        point.set(0, -0.122, 1.059).applyMatrix4(blade);
         expect(r.drawn).toBe(true);
         if (!v.grounded) {
           expect(blade.elements[13] - point.y).toBeGreaterThan(0.65);
@@ -3205,7 +3233,7 @@ describe('3D character renderer', () => {
       for (let i = 0; i < frames; i++) {
         const animTime = i * FIXED_DT;
         r.pose({ ...v, anim, comboIndex, animTime, animProgress: animTime / duration }, FIXED_DT);
-        const tip = new T.Vector3(0, 0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
+        const tip = new T.Vector3(0, -0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
         distances.push(i ? tip.distanceTo(prev) : 0);
         if (i === tick) expect(tip.z).toBeGreaterThan(0.7);
         prev.copy(tip);
@@ -3735,7 +3763,7 @@ describe('3D character renderer', () => {
         v.pos.z = speed * i * FIXED_DT;
         v.animTime = 1 + i * FIXED_DT;
         r.pose(v, FIXED_DT);
-        const tip = new T.Vector3(0, 0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
+        const tip = new T.Vector3(0, -0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
         // Weight compresses into the knee, but no sword travel relative
         // to the torso and no cycling of the arms or the blade.
         high = Math.max(high, tip.y);
@@ -3843,7 +3871,7 @@ describe('3D character renderer', () => {
           last[j].copy(toe);
         }
         if (t >= (low ? 0.06 : 0.1) && t < (low ? 0.18 : 0.2)) {
-          const tip = new T.Vector3(0, 0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
+          const tip = new T.Vector3(0, -0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
           expect(tip.y).toBeGreaterThan(0.05);
           if (low) {
             expect(tip.y).toBeLessThan(0.55);
@@ -4025,7 +4053,7 @@ describe('3D character renderer', () => {
             wrists[j].copy(hand);
           }
           if (active) flight = Math.max(flight, Math.min(prev[0].y, prev[1].y));
-          const next = new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld);
+          const next = new T.Vector3(0, -0.122, 1.059).applyMatrix4(sword.matrixWorld);
           // An active wide cut can cover more than a metre between slow
           // renders. Check its speed, and still cap every draw/recovery step.
           if (anim === 'wideSlash' && active && v.animProgress <= 0.75) {
@@ -4318,7 +4346,7 @@ describe('3D character renderer', () => {
           // Measure in actor space, not after subtracting pelvis motion: a
           // disconnected shoulder frame must not conceal a one-frame catch-up.
           for (const [i, part] of [handL, handR, sword, sword].entries()) {
-            const point = i === 3 ? new T.Vector3(0, 0.122, 1.059) : new T.Vector3();
+            const point = i === 3 ? new T.Vector3(0, -0.122, 1.059) : new T.Vector3();
             point.applyMatrix4(part.matrixWorld);
             const step = point.distanceTo(prev[i]);
             if (tick >= 0) {
@@ -4367,7 +4395,7 @@ describe('3D character renderer', () => {
             if (i === 0 || i === end) edge = Math.max(edge, d);
             prev[j].copy(wrist);
           }
-          const tip = new T.Vector3(0, 0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
+          const tip = new T.Vector3(0, -0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
           if (i >= 0) jump = Math.max(jump, tip.distanceTo(oldTip));
           oldTip.copy(tip);
         }
@@ -4913,6 +4941,31 @@ describe('3D character renderer', () => {
       rig.dispose();
     }
   });
+  it('aims the ordinary ninja’s untagged slash exactly like an explicit blade', () => {
+    const live = new Rig(library, 'ninja', 'blade'), explicit = new Rig(library, 'ninja', 'blade');
+    const v: CharacterView = { ...hero(), kind: 'ninja', anim: 'attack', awareness: 'alert' };
+    for (let tick = 0; tick < 8; tick++) {
+      v.animTime = tick * FIXED_DT;
+      v.animProgress = v.animTime / 0.12;
+      live.pose(v, FIXED_DT);
+      explicit.pose({ ...v, ninjaClass: 'blade' }, FIXED_DT);
+      expect(live.parts.sword.matrixWorld.elements).toEqual(explicit.parts.sword.matrixWorld.elements);
+    }
+    live.dispose();
+    explicit.dispose();
+  });
+  it('keeps the untagged valley Shogun’s sweep on the outer ribbon line', () => {
+    const brush = brushTexture(), traces = new Traces(brush, false), rig = new Rig(library, 'shogun');
+    const v: CharacterView = { ...hero(), kind: 'shogun', anim: 'sweep', height: 2.9 };
+    rig.pose(v, FIXED_DT);
+    traces.update(v, rig, new T.Group(), FIXED_DT);
+    const line = new T.Vector3(0, 0.122 * 1.85, 1.059 * 1.85).applyMatrix4(rig.parts.sword.matrixWorld);
+    const { position } = traces.mesh.geometry.attributes;
+    expect(new T.Vector3().fromBufferAttribute(position, position.count - 1).distanceTo(line)).toBeLessThan(1e-5);
+    traces.dispose();
+    brush.dispose();
+    rig.dispose();
+  });
   it('does not bridge adjacent swipes with stale brush history', () => {
     const brush = brushTexture(),
       traces = new Traces(brush, false),
@@ -5154,6 +5207,33 @@ describe('3D character renderer', () => {
     }
     r.dispose();
   });
+  it('respawns a same-ID knight with a fresh skirt, stride and interrupted step', async () => {
+    const renderer = new InkCharacterRenderer(), events = new EventBus<GameEvents>();
+    renderer.init(new T.Scene());
+    renderer.attach(events);
+    await renderer.ready;
+    const post: CharacterView = { ...hero(), id: 41, kind: 'ninja', ninjaClass: 'heavy', height: 2.05, guard: 'deflect' };
+    const walking: CharacterView = { ...post, anim: 'walk', vel: { x: 0, y: 0, z: 3.6 }, pos: { ...post.pos } };
+    try {
+      for (let i = 0; i < 72; i++) {
+        walking.animTime = i * FIXED_DT;
+        walking.pos.z += walking.vel.z * FIXED_DT;
+        renderer.sync([walking], FIXED_DT, walking.animTime);
+      }
+      renderer.sync([{ ...walking, anim: 'stagger', animTime: 0, vel: post.vel }], FIXED_DT, 1.2);
+      const old = renderer['actors'].get(post.id)!.rig;
+      events.emit('playerRespawn', { pos: post.pos });
+      renderer.sync([post, { ...post, id: 42 }], FIXED_DT, 1.22);
+      const replacement = renderer['actors'].get(post.id)!.rig;
+      const fresh = renderer['actors'].get(42)!.rig;
+      expect(replacement === old).toBe(false);
+      for (const joint of ['hips', 'footL', 'footR', 'bow', 'arrow', 'topString', 'bottomString', 'sash'] as const)
+        expect(replacement.parts[joint].matrixWorld.equals(fresh.parts[joint].matrixWorld), joint).toBe(true);
+      expect(replacement.heavy!.stomp).toBe(fresh.heavy!.stomp);
+    } finally {
+      renderer.dispose();
+    }
+  });
   it('caches a front-only cuirass separately from the legacy heavy on reused IDs', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();
@@ -5201,7 +5281,7 @@ describe('3D character renderer', () => {
       player.pos.z = distance * Math.cos(yaw);
       for (let i = 0; i < 20; i++) renderer.sync([v, player], FIXED_DT, time += FIXED_DT);
       const blade = renderer['actors'].get(2)!.rig.parts.sword.matrixWorld;
-      return new T.Vector3(0, 0.122, 1.059).applyMatrix4(blade);
+      return new T.Vector3(0, -0.122, 1.059).applyMatrix4(blade);
     }
     expect(stance(0, 7).z).toBeLessThan(0);
     expect(stance(-56, 2).z).toBeLessThan(0);
@@ -5253,6 +5333,122 @@ describe('3D character renderer', () => {
     expect(crossing).toBe(true);
     r.dispose();
   });
+  it.each(['start', 'brake', 'turn', 'slam', 'sweep', 'thrust', 'slash', 'stagger', 'dead'] as const)(
+    'keeps knight hips and boot heights continuous into %s', (event) => {
+      const r = new Rig(library, 'ninja', 'heavy');
+      const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'heavy', guard: 'deflect', height: 2.05 };
+      const at = (p: T.Object3D) => new T.Vector3().setFromMatrixPosition(p.matrixWorld).applyAxisAngle(T.Object3D.DEFAULT_UP, r.yaw);
+      const enter = event === 'start' ? 5 : event === 'stagger' || event === 'dead' ? 95 : 75;
+      let hip = new T.Vector3(), feet: T.Vector3[] = [], jump = 0, lift = 0;
+      for (let i = 0; i < enter + (event === 'start' ? 43 : event === 'turn' ? 36 : 24); i++) {
+        const k = i - enter, t = k * FIXED_DT;
+        v.anim = i < 5 ? 'idle' : 'walk';
+        v.animTime = i * FIXED_DT;
+        let speed = i < 5 ? 0 : 3.6;
+        if (k >= 0) {
+          if (event === 'start') speed *= Math.min(1, (k + 1) / 16);
+          else if (event === 'turn') v.yaw = Math.min(Math.PI, 6 * t);
+          else if (event === 'brake') { speed = 0; v.anim = 'idle'; }
+          else if (event === 'stagger' || event === 'dead') {
+            v.anim = event; v.animProgress = k / 28; v.animTime = t;
+            v.guard = 'heavy'; speed = -Math.max(0, 3 - k / 4);
+            if (event === 'dead') v.hp = 0;
+          } else {
+            v.anim = 'windup'; v.telegraph = event; v.guard = 'heavy'; v.animTime = t;
+            v.animProgress = t / (event === 'slam' ? 0.8 : event === 'sweep' ? 0.7 : 0.6);
+            speed = !k || event === 'thrust' ? 0 : event === 'slash' ? 1 / 0.6 : 1 / 0.65;
+          }
+        }
+        v.pos.z += (v.vel.z = speed) * FIXED_DT;
+        r.pose(v, FIXED_DT);
+        const next = at(r.parts.hips), pair = [at(r.parts.footL), at(r.parts.footR)];
+        if (k >= 0) {
+          jump = Math.max(jump, next.distanceTo(hip));
+          lift = Math.max(lift, ...pair.map((p, j) => Math.abs(p.y - feet[j].y)));
+        }
+        hip = next; feet = pair;
+      }
+      expect(jump).toBeLessThanOrEqual(0.04);
+      expect(lift).toBeLessThanOrEqual(0.06);
+      r.dispose();
+    },
+  );
+  it('lands an interrupted knight stride from every phase of a double step', () => {
+    const up = T.Object3D.DEFAULT_UP;
+    const previous = [new T.Vector3(), new T.Vector3(), new T.Vector3()];
+    const now = new T.Vector3();
+    let hip = 0, boot = 0;
+    for (const cue of ['idle', 'stagger', 'slam', 'sweep', 'thrust', 'slash'] as const) {
+      // Both foot leads, including the lifted hold and the final drop.
+      for (let start = 66; start < 116; start++) {
+        const r = new Rig(library, 'ninja', 'heavy');
+        const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'heavy', height: 2.05, guard: 'deflect' };
+        const parts = [r.parts.hips, r.parts.footL, r.parts.footR];
+        for (let i = 0; i < start + 17; i++) {
+          const k = i - start;
+          v.anim = i < 5 ? 'idle' : 'walk';
+          v.animTime = i / 60;
+          v.vel.z = i < 5 ? 0 : 3.6;
+          if (k >= 0) {
+            v.anim = cue === 'idle' || cue === 'stagger' ? cue : 'windup';
+            v.animTime = k / 60;
+            v.vel.z = 0;
+            if (cue !== 'idle') {
+              v.guard = 'heavy';
+              if (cue === 'stagger') {
+                v.animProgress = k / 28;
+                v.vel.z = -Math.max(0, 3 - k / 4);
+              } else {
+                v.telegraph = cue;
+                v.animProgress = k / (cue === 'slam' ? 48 : cue === 'sweep' ? 42 : 36);
+                if (k && cue !== 'thrust') v.vel.z = 1 / (cue === 'slash' ? .6 : .65);
+              }
+            }
+          }
+          v.pos.z += v.vel.z / 60;
+          r.pose(v, FIXED_DT);
+          for (let j = 0; j < parts.length; j++) {
+            now.setFromMatrixPosition(parts[j].matrixWorld).applyAxisAngle(up, r.yaw);
+            if (k >= 0) {
+              if (!j) hip = Math.max(hip, now.distanceTo(previous[j]));
+              else boot = Math.max(boot, Math.abs(now.y - previous[j].y));
+            }
+            previous[j].copy(now);
+          }
+        }
+        r.dispose();
+      }
+    }
+    expect(hip).toBeLessThanOrEqual(.04);
+    expect(boot).toBeLessThanOrEqual(.06);
+  }, 30000);
+  it.each(['stairs', 'uphill'] as const)('keeps knight footfalls continuous on %s', (terrain) => {
+    const r = new Rig(library, 'ninja', 'heavy');
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'heavy', height: 2.05, guard: 'deflect' };
+    const floor = (z: number) => terrain === 'stairs' ? 0.2 * Math.floor(z / 0.6) : 0.344 * z;
+    const normal = new T.Vector3(0, 1, terrain === 'stairs' ? 0 : -0.344).normalize();
+    r.groundSampler = (_, z) => ({ y: floor(z), normal });
+    const parts = [r.parts.hips, r.parts.footL, r.parts.footR];
+    let last: number[] = [], contacts = 0;
+    for (let i = 0; i < 150; i++) {
+      v.anim = i < 5 ? 'idle' : 'walk';
+      v.animTime = i / 60;
+      v.pos.z += (v.vel.z = i < 5 ? 0 : 3.6) / 60;
+      v.pos.y = floor(v.pos.z);
+      r.pose(v, FIXED_DT);
+      // Include the actual root step; local compensation must not count as a jump.
+      const y = parts.map(part => part.matrixWorld.elements[13] + v.pos.y);
+      if (i) y.forEach((h, j) => expect(Math.abs(h - last[j])).toBeLessThanOrEqual(j ? 0.06 : 0.04));
+      last = y;
+      if (r.heavy!.stomp) {
+        const toe = parts[r.heavy!.stomp < 0 ? 1 : 2].matrixWorld.elements;
+        expect(Math.abs(toe[13] + v.pos.y - floor(toe[14] + v.pos.z))).toBeLessThan(0.034);
+        contacts++;
+      }
+    }
+    expect(contacts).toBeGreaterThan(4);
+    r.dispose();
+  });
   it.each([30, 60, 144])('plants heavy toes on a 19° cross-slope at %i Hz', (hz) => {
     const r = new Rig(library, 'ninja', 'heavy');
     const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'heavy', height: 2.05, anim: 'walk', yaw: 0.55 };
@@ -5284,14 +5480,23 @@ describe('3D character renderer', () => {
       const mesh = model(variant === 'hollowRonin' ? 'shogun' : 'ninja', variant);
       const { position, swatch } = mesh.attributes;
       let back = Infinity, front = -Infinity;
+      let firstLow = Infinity, firstHigh = -Infinity, tip = Infinity;
       for (let i = 0; i < position.count; i++) {
         if (swatch.getX(i) !== joints.indexOf('sword')) continue;
         const z = position.getZ(i);
+        if (z > 1.05) tip = Math.min(tip, position.getY(i));
+        if (Math.abs(z - 0.25) < 0.024) {
+          firstLow = Math.min(firstLow, position.getY(i));
+          firstHigh = Math.max(firstHigh, position.getY(i));
+        }
         if (Math.abs(z - 0.607) > 0.06) continue;
-        const y = position.getY(i) - 0.122 * (z - 0.154) / 0.905;
+        const y = position.getY(i) + 0.122 * (z - 0.154) / 0.905;
         back = Math.min(y, back);
         front = Math.max(y, front);
       }
+      // The first ring stays on the hilt axis, not 3 cm above it.
+      expect(Math.abs((firstLow + firstHigh) / 2)).toBeLessThan(0.009);
+      expect(tip).toBeCloseTo(-0.122, 2);
       expect((front + back) / 2).toBeGreaterThan(0.025);
       mesh.dispose();
     },
@@ -5305,10 +5510,10 @@ describe('3D character renderer', () => {
   ] as const)('%s leads with the cutting edge at peak speed after %s', (variant, tell, cut, ticks) => {
     const v: CharacterView = variant === 'hollowRonin'
       ? { ...hero(), kind: 'shogun', boss: variant, height: 2 }
-      : { ...hero(), kind: 'ninja', ninjaClass: variant, height: variant === 'heavy' ? 2.05 : 1.7 };
+      : { ...hero(), kind: 'ninja', ninjaClass: variant === 'blade' ? undefined : variant, height: variant === 'heavy' ? 2.05 : 1.7 };
     const rig = new Rig(library, v.kind, variant);
     const point = variant === 'lieutenant' ? new T.Vector3(0, 0.29, 1.101)
-      : variant === 'wisp' ? new T.Vector3(0, -0.059, 1.064) : new T.Vector3(0, 0.122, 1.059);
+      : variant === 'wisp' ? new T.Vector3(0, -0.059, 1.064) : new T.Vector3(0, -0.122, 1.059);
     let speed = 0, alignment = 0;
     const prior = new T.Vector3();
     for (let i = -48; i < ticks; i++) {
@@ -5351,7 +5556,7 @@ describe('3D character renderer', () => {
       v.animProgress = loading ? tick / tell : v.animTime / live;
       r.pose(v, 1 / 144);
       const sword = r.parts.sword.matrixWorld;
-      const tip = new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword);
+      const tip = new T.Vector3(0, -0.122, 1.059).applyMatrix4(sword);
       if (!loading) {
         const velocity = tip.clone().sub(prior);
         const edge = new T.Vector3(0, 1, 0).transformDirection(sword);
@@ -5361,7 +5566,7 @@ describe('3D character renderer', () => {
           expect(edge.dot(velocity.normalize())).toBeGreaterThan(0.96);
         }
         r.pose(v, 0); // paused game keeps the exact last displayed pose
-        expect(new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword).distanceTo(tip)).toBeLessThan(1e-5);
+        expect(new T.Vector3(0, -0.122, 1.059).applyMatrix4(sword).distanceTo(tip)).toBeLessThan(1e-5);
       }
       prior.copy(tip);
     }
@@ -5420,7 +5625,7 @@ describe('3D character renderer', () => {
         }
         prior = a;
         if (a !== anim) return;
-        const tip = point(1.059, 0.122);
+        const tip = point(1.059, -0.122);
         const end = anim === 'shove' ? point(-0.266) : tip;
         maxReach = Math.max(maxReach, Math.hypot(end.x, end.z));
         const deg = Math.atan2(end.x, end.z) * 180 / Math.PI;
@@ -5480,7 +5685,7 @@ describe('3D character renderer', () => {
       const left = new T.Vector3(0, 0.074, 0).applyMatrix4(handL.matrixWorld);
       expect(left.distanceTo(new T.Vector3().setFromMatrixPosition(offhand.matrixWorld))).toBeLessThan(0.001);
       if (!v.guardBroken) expect(left.distanceTo(point(-0.098))).toBeLessThan(0.008);
-      return point(1.059, 0.122);
+      return point(1.059, -0.122);
     };
     for (let i = 0; i < hz; i++) {
       v.yaw = (2 * i) / hz;
@@ -5547,7 +5752,7 @@ describe('3D character renderer', () => {
         expect(new T.Vector3(0, 0.074, 0).applyMatrix4(handL.matrixWorld).distanceTo(point(-0.098))).toBeLessThan(
           0.008,
         );
-        return sweep ? point(1.059, 0.122) : point(-0.266);
+        return sweep ? point(1.059, -0.122) : point(-0.266);
       }
       let last = frame(sweep ? 'slam' : 'thrust', sweep ? 0.91 : 0.08);
       if (sweep) {
@@ -5574,7 +5779,7 @@ describe('3D character renderer', () => {
     const rig = new Rig(library, 'player');
     const v = hero();
     const blade = rig.parts.sword.matrixWorld;
-    const tip = () => new T.Vector3(0, 0.122, 1.059).applyMatrix4(blade);
+    const tip = () => new T.Vector3(0, -0.122, 1.059).applyMatrix4(blade);
     for (let i = 0; i <= 6; i++) {
       v.anim = 'swipe';
       v.animTime = i / 60;
@@ -5609,7 +5814,7 @@ describe('3D character renderer', () => {
       const r = new Rig(library, 'ninja', 'heavy');
       const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'heavy', height: 2.05 };
       const sword = r.parts.sword.matrixWorld;
-      const tip = () => new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword);
+      const tip = () => new T.Vector3(0, -0.122, 1.059).applyMatrix4(sword);
       const checkGrip = () => {
         const root = new T.Vector3(0, 0, 0.154).applyMatrix4(sword);
         expect(root.distanceTo(tip())).toBeCloseTo(1.5, 2);
@@ -5718,7 +5923,7 @@ describe('3D character renderer', () => {
       v.animProgress = i / 42;
       r.pose(v, FIXED_DT);
       const blade = r.parts.sword.matrixWorld;
-      expect(new T.Vector3(0, 0.122, 1.059).applyMatrix4(blade).y).toBeGreaterThan(0.03);
+      expect(new T.Vector3(0, -0.122, 1.059).applyMatrix4(blade).y).toBeGreaterThan(0.03);
       if (i >= 12)
         expect(
           new T.Vector3()
@@ -7148,14 +7353,14 @@ describe('3D character renderer', () => {
       expect(grip.distanceTo(expected(view.boss === 'hollowRonin' ? 'arrow' : joint))).toBeLessThan(1e-6);
       expect(tip.distanceTo(expected(joint, y, z))).toBeLessThan(1e-6);
     };
-    check({}, 'sword', 0.122, 1.059);
-    check({ ninjaClass: 'phantom' }, 'sword', 0.122, 1.059);
+    check({}, 'sword', -0.122, 1.059);
+    check({ ninjaClass: 'phantom' }, 'sword', -0.122, 1.059);
     check({ ninjaClass: 'wisp' }, 'sword', -0.059, 1.064);
     check({ ninjaClass: 'bandit' }, 'sword', 0.292, 1.106);
-    check({ ninjaClass: 'heavy', guard: 'heavy', height: 2.05 }, 'sword', 0.122, 1.059);
+    check({ ninjaClass: 'heavy', guard: 'heavy', height: 2.05 }, 'sword', -0.122, 1.059);
     const boss = { kind: 'shogun', height: 2.5 } as const;
     check({ ...boss, boss: 'shogun' }, 'sword', 0, masterPointZ);
-    check({ ...boss, boss: 'hollowRonin', anim: 'thrust' }, 'sword', 0.122, 1.059);
+    check({ ...boss, boss: 'hollowRonin', anim: 'thrust' }, 'sword', -0.122, 1.059);
     check({ ...boss, boss: 'banditKing' }, 'sword', 0.259, 1.035);
     check({ ...boss, boss: 'banditKing', comboIndex: 1 }, 'offhand', 0.259, 1.035);
     check({ ...boss, boss: 'banditKing', comboIndex: 2 }, 'sword', 0.259, 1.035);
@@ -7366,7 +7571,7 @@ describe('3D character renderer', () => {
     const rig = new Rig(library, 'shogun', 'hollowRonin');
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'hollowRonin', height: 1.85 };
     const { footL, footR, sword, handR } = rig.parts;
-    const tip = () => new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld);
+    const tip = () => new T.Vector3(0, -0.122, 1.059).applyMatrix4(sword.matrixWorld);
     rig.pose(v, FIXED_DT);
     expect(footL.matrixWorld.elements[12] - footR.matrixWorld.elements[12]).toBeGreaterThan(0.74);
     expect(tip().y).toBeGreaterThan(0);

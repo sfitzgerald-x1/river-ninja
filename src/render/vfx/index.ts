@@ -17,6 +17,7 @@ import { LowFire } from './lowFire';
 import { fireDeck } from './fireDeck';
 import { FireRain } from './fireRain';
 import { RainMarks } from './rainMarks';
+import { EntranceWind, type Slider } from './entranceWind';
 import { FireCages } from './fireCage';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { HuntMarks } from './huntMarks';
@@ -269,6 +270,18 @@ export class InkVfx implements VfxSystem {
   private lowFire?: LowFire;
   private rain?: FireRain;
   private rainMarks?: RainMarks;
+  private warmWind?: ReturnType<typeof EntranceWind.prepare>;
+  private readonly gusts = new Set<EntranceWind>();
+  private readonly slides = new Map<number, EntranceWind>();
+  private skippedWind = false;
+  private winterCuts = 0;
+  private stopWind() {
+    this.winterCuts = 0;
+    for (const spray of this.slides.values()) spray.release();
+    this.slides.clear();
+    for (const gust of this.gusts) gust.release();
+    this.gusts.clear();
+  }
   private cages?: FireCages;
   private readonly deckAt = (at: Vec3, radius: number, deckY?: number) =>
     deckY === undefined ? undefined : fireDeck(this.physics ?? this.levelPhysics(), at, radius, deckY);
@@ -432,6 +445,9 @@ export class InkVfx implements VfxSystem {
   /** The visible surface under a ward, from the ground sampler (sampled once per ward column when the level is set). */
   private readonly wardGround = (x: number, z: number, fromY: number) => this.sample ? this.sample(x, z, fromY)?.y : undefined;
   setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns' | 'barredGates' | 'battles' | 'decor'>>) {
+    if (this.level?.solids !== level.solids && this.warmWind) {
+      this.stopWind(); this.warmWind.dispose(); this.warmWind = undefined;
+    }
     this.level = level; this.ownPhysics = undefined; this.wells.setLevel(level, y => snowAt(level, y));
     this.gateDust.clear(); this.gateDust.setGates(level.barredGates);
     this.gateHeal.clear(); this.gateHeal.setSolids(level.solids);
@@ -483,6 +499,7 @@ export class InkVfx implements VfxSystem {
   }
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
+    this.stopWind();
     this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.snow.roof?.setCover(this.weatherCover);
     this.enemySwipes?.dispose(); this.enemySwipes = new EnemySwipes(scene, camera, this.strokes.length);
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
@@ -507,6 +524,7 @@ export class InkVfx implements VfxSystem {
   dispose() {
     for (const unsub of this.off) unsub();
     this.off.length = 0; this.clear(); this.lines.dispose(); this.wells.dispose(); this.flashWindows.dispose();
+    this.warmWind?.dispose(); this.warmWind = undefined;
     this.enemySwipes?.dispose(); this.enemySwipes = undefined;
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
     this.cages?.dispose(); this.cages = undefined;
@@ -537,6 +555,7 @@ export class InkVfx implements VfxSystem {
   /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
+    this.stopWind();
     this.farSigns.length = this.charges.length = this.glints = 0;
     this.peonySpells.clear();
     this.wave.clear(); this.crest?.dispose(); this.crest = undefined;
@@ -1129,6 +1148,12 @@ export class InkVfx implements VfxSystem {
         name: 'tip trails',
         apply: () => {
           if (this.enemySwipes) undo.push(this.enemySwipes.warmIn());
+          // Share this post-target draw; no extra scene pass or live entrance cue.
+          if (this.garden && this.scene) {
+            const { group } = this.warmWind ??= EntranceWind.prepare(this.level?.solids ?? []);
+            undo.push(() => group.removeFromParent());
+            this.scene.add(group);
+          }
           // the Shogun's trail is created now for good (hidden; without a master blade it draws nothing, as before): a
           // temporary one disposed after the warm draw would release its program, and the real one compile it again
           if (!this.masterSwipe && this.scene) this.masterSwipe = new MasterSwipe(this.scene);
@@ -1380,6 +1405,17 @@ export class InkVfx implements VfxSystem {
     for (const unsub of this.off) unsub();
     this.clear();
     this.off = [
+      bus.on('bossEntrance', () => { this.stopWind(); this.skippedWind = false; }),
+      bus.on('bossEntranceCue', e => {
+        if (e.cue === 'skipped') { this.stopWind(); this.skippedWind = true; }
+        if (this.skippedWind || !this.scene) return;
+        if ((e.cue === 'swipe' && (e.id === 'garden-samurai' || e.id === 'garden-ronin')) ||
+            (e.cue === 'wave' && e.id === 'garden-sorceress')) {
+          // Warm blade cuts low first, then Ash high as their slides cross.
+          const high = e.id === 'garden-ronin' && this.winterCuts++ === 1;
+          this.gusts.add(EntranceWind.start(this.scene, e, this.warmWind?.pool, this.level?.solids, high));
+        }
+      }),
       ...this.offscreen.attach(bus), ...this.wells.attach(bus, () => this.eventTime?.() ?? this.previousTime ?? 0),
       // A battle starts over while he lives: one swipe of ink at each post, as whoever belongs there stands on it again.
       bus.on('battleReset', e => {
@@ -3046,6 +3082,24 @@ export class InkVfx implements VfxSystem {
     this.huntMarks.follow(this.actorFn);
     const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
     this.previousTime = time;
+    // Entrance holds the simulation clock; frame time still runs unless paused.
+    if (this.camera?.userData.cinematic === false) {
+      if (this.gusts.size || this.slides.size) this.stopWind();
+    } else if (this.camera?.userData.cinematic && this.scene && !this.skippedWind) {
+      for (const v of views) {
+        const s = (v as Slider).winterEntranceS;
+        if (s === undefined || s < 0 || s > .95) continue;
+        let spray = this.slides.get(v.id);
+        if (!spray) this.slides.set(v.id, spray = EntranceWind.start(this.scene, { id: 'slide', pos: v.pos }, this.warmWind?.pool));
+        spray.slide(v,s);
+      }
+      for (const [id,spray] of this.slides) if (!spray.advance(dt)) {
+        spray.release(); this.slides.delete(id);
+      }
+    }
+    for (const gust of this.gusts) if (!gust.advance(dt,views)) {
+      gust.release(); this.gusts.delete(gust);
+    }
     // Stamped with the end of its step (the event clock); measured against the committed sim time of this render (the
     // HUD does the same): a 1 s hold holds through 60 ticks and ends on the 61st, in both.
     if (this.pendingEnd >= 0 && time - this.pendingAt >= DISENGAGE_HOLD - 1e-9) { const id = this.pendingEnd; this.pendingEnd = -1; this.endEncounter(id); }

@@ -4,6 +4,9 @@ import { smoothstep } from '../../core/math';
 import type { Rig } from './pose';
 import type { Contacts } from './contacts';
 import { stroke } from './strikes';
+import { katanaPitch } from './dimensions';
+
+const gripPitch = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), katanaPitch);
 
 // Display-sample limits, not speeds. A one-metre blade travels about half
 // a metre through a 29-degree turn, in addition to the wrist's travel.
@@ -193,7 +196,8 @@ export class UpperBlend {
       if (load) this.turn.lerp(back ? this.hand.set(0.26, 1, 0.3) : this.hand.set(-0.19, 0.98, 0.3), load);
       this.goalR.lerp(this.turn, this.reach);
       this.turn.set(x, lift - 0.14, z).normalize();
-      this.parent.setFromUnitVectors(this.hand.set(0, 0, 1), this.turn);
+      // Match the grip convention of the incoming and outgoing clips.
+      this.parent.setFromUnitVectors(this.hand.set(0, 0, 1), this.turn).multiply(gripPitch);
       this.q.slerp(this.parent, this.reach);
       this.offset.lerp(this.turn.multiplyScalar(0.072), this.reach);
     }

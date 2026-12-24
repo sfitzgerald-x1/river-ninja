@@ -41,6 +41,39 @@ function walking(a: AnimState) {
   return a === 'walk' || a === 'run' || a === 'sprint' || a === 'skid';
 }
 
+/** The Lady rides the shell's path. Only the pose is keyed here. */
+class AutumnEntrance {
+  weight = 0;
+  glide = 0;
+  gather = 0;
+  spread = 0;
+
+  sample(v: CharacterView & { autumnEntranceS?: number }) {
+    const t = v.autumnEntranceS;
+    this.weight = 0;
+    if (v.sorceressSeason !== 'autumn' || t === undefined || !(t >= 0 && t < 3.6) ||
+        v.grounded || v.hp <= 0 || v.anim !== 'idle' || v.castPhase) return;
+    this.weight = 1 - smoothstep(2.72, 3.6, t);
+    this.glide = smoothstep(0.3, 0.68, t) * (1 - smoothstep(1.4, 1.88, t));
+    this.gather = smoothstep(1.4, 1.98, t);
+    this.spread = smoothstep(1.98, 2.3, t);
+  }
+
+  wrist(w: T.Vector3, to: T.Vector3, side: number) {
+    if (!this.weight) return;
+    const { glide, gather, spread } = this;
+    const x = 0.38 + 0.08 * glide;
+    const z = 0.1 - 0.32 * glide;
+    // Stagger the hands as they meet, then lead the wave with both palms.
+    to.set(
+      side * (x + (0.15 - x) * gather + 0.55 * spread),
+      0.99 - 0.04 * side + 0.34 * gather + 0.14 * spread,
+      z + (0.4 - z) * gather - 0.23 * spread,
+    );
+    w.lerp(to, this.weight);
+  }
+}
+
 /** Poses the shared UAL rig as the Peony Fan and carries her cloth and anchors. */
 export class Peony {
   readonly cloth = new PeonyCloth();
@@ -69,7 +102,13 @@ export class Peony {
   private sink = 0;
   private limp = 0;
   private pulse = 0;
-  private pitch = 0;
+  private readonly entrance = new AutumnEntrance();
+  private travelPitch = 0;
+  private get pitch() {
+    const { weight, glide, gather, spread } = this.entrance;
+    if (!weight) return this.travelPitch;
+    return (1 - weight) * this.travelPitch + weight * (0.11 + 0.14 * glide - 0.17 * gather + 0.08 * spread);
+  }
   private bank = 0;
   private spin = 0;
   private openLeft = 0;
@@ -183,7 +222,8 @@ export class Peony {
       cos = Math.cos(v.yaw);
     const forward = v.vel.x * sin + v.vel.z * cos,
       side = v.vel.x * cos - v.vel.z * sin;
-    this.pitch = this.ease(this.pitch, clamp(forward * 0.034, -0.24, 0.24), 7, dt);
+    this.entrance.sample(v);
+    this.travelPitch = this.ease(this.travelPitch, clamp(forward * 0.034, -0.24, 0.24), 7, dt);
     this.bank = this.ease(this.bank, clamp(-side * 0.042, -0.28, 0.28), 7, dt);
     this.fresh = false;
   }
@@ -238,7 +278,14 @@ export class Peony {
     seat.sub(this.to).y += hoverLift * this.flight;
     this.turn.setPosition(seat);
     for (const m of r.matrices) m.premultiply(this.turn);
-    this.cloth.advance(v, r.parts, dt, this.clock, this.flight, 0.75 * this.push - 0.3 * this.draw);
+    const { weight, glide, gather, spread } = this.entrance;
+    // The shell can seek the path with zero velocity. Give only the silk a headwind.
+    if (weight && glide) {
+      const speed = 6 * glide;
+      v = { ...v, vel: { x: speed * Math.sin(v.yaw), y: v.vel.y, z: speed * Math.cos(v.yaw) } };
+    }
+    const gust = weight ? weight * (1.05 * spread - 0.3 * gather) : 0.75 * this.push - 0.3 * this.draw;
+    this.cloth.advance(v, r.parts, dt, this.clock, this.flight, gust);
   }
 
   /** `s` is +1 on the fan side: that leg hangs long, the other bends behind. */
@@ -296,6 +343,7 @@ export class Peony {
     w.x -= 0.03 * hurt;
     w.y -= 0.1 * hurt + 0.018 * pulse;
     w.z += 0.055 * pulse - 0.08 * hurt;
+    this.entrance.wrist(w, this.to, 1);
     this.reach(handL, armL, 1, c);
 
     // Cant is the lean of the middle rib away from her head.
@@ -307,7 +355,9 @@ export class Peony {
     cant += (0.8 - cant) * push;
     cant += (1.9 - cant) * reel;
     cant += 0.2 * hurt - 0.07 * pulse + 0.012 * breath;
-    const tip = 0.06 * high + 0.42 * pulse + 0.22 * push - 0.16 * hurt - 0.06;
+    const { weight, gather, spread } = this.entrance;
+    if (weight) cant += weight * (1.65 - 0.29 * gather - 0.68 * spread - cant);
+    const tip = 0.06 * high + 0.42 * pulse + 0.22 * push - 0.16 * hurt - 0.06 + 0.24 * weight * spread;
     const rotation = this.rotation.setFromEuler(this.angles.set(tip, 0.35 - 0.2 * draw, -cant, 'YXZ'));
     // `goal` holds the solved wrist, `dir` the forearm.
     const grip = this.goal.addScaledVector(this.dir, 0.045);
@@ -342,6 +392,7 @@ export class Peony {
     w.lerp(this.to.set(-0.53, 1.02, -0.14), reel);
     w.y -= 0.07 * hurt;
     w.z += 0.08 * hurt;
+    this.entrance.wrist(w, this.to, -1);
     this.reach(handR, armR, -1, c);
 
     const forearm = this.dir;
