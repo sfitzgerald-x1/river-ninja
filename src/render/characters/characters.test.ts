@@ -2437,11 +2437,11 @@ describe('3D character renderer', () => {
         if (x <= 0) continue;
         expect(x).toBeGreaterThan(.045);
         if (x < .09) {
-          expect(position.getY(i)).toBeLessThan(.06);
+          expect(position.getY(i)).toBeLessThan(.104);
           roots++;
         }
         if (x > .19 && uv.getX(i) === 0 && uv.getY(i) === 1) {
-          expect(position.getY(i)).toBeGreaterThan(.065);
+          expect(position.getY(i)).toBeGreaterThan(.109);
           tips++;
         }
         if (x > .11 && x < .14) middle.expandByPoint(new T.Vector3().fromBufferAttribute(position, i));

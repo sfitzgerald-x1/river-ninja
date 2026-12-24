@@ -21,19 +21,21 @@ export function fitShinWrap(matrix: Matrix4, wall: number) {
 // inside the opening. The lower half tucks inside the existing neck wrap.
 export function playerHood(b: Brush) {
   b.joint = 'hood';
-  const depth = 0;
+  // Lift the face a finger above the wrap. Leave the hem inside it and
+  // put the extra height above the eyes, not in the rig or the eye marks.
+  const rise = .044, crownHeight = .10;
   // Fore/aft, half width, crown, lower edge, ease left in the folds.
   const rows = [
     [-.329, .002, .094, .09, 0],
-    [-.298, .175, .242, -.114, .44],
-    [-.218, .292, .337, -.222, .9],
-    [-.115, .354, .395, -.29, 1],
-    [.014, .37, .408, -.306, 1],
-    [.145 + .021 * depth, .359, .392, -.299, .89],
-    [.253 + .044 * depth, .337, .346, -.254, .68],
-    [.337 + .061 * depth, .309, .296, -.213, .54],
-    [.381 + .071 * depth, .282, .254, -.197, .35],
-    [.358 + .071 * depth, .263, .232, -.179, .22],
+    [-.298, .16, .242, -.114, .44],
+    [-.218, .265, .337, -.222, .9],
+    [-.115, .326, .395, -.29, 1],
+    [.014, .346, .408, -.306, 1],
+    [.166, .344, .392, -.299, .89],
+    [.297, .332, .346, -.254, .68],
+    [.398, .309, .296, -.213, .54],
+    [.452, .282, .254, -.197, .35],
+    [.429, .263, .232, -.179, .22],
     [.215, .228, .181, -.155, 0],
   ];
   b.playerRows(cloth, 36, rows.length, .009, (a, i) => {
@@ -43,20 +45,21 @@ export function playerHood(b: Brush) {
     const brim = max(0, (i - 4) / 5);
     const crown = max(0, y) * ease;
     return [
-      x * (w + fold + .031 * depth * crown) * (1 - .4 * below * below),
-      (top + hem) * .5 + y * ((top - hem) * .5 + fold) - .033 * brim * x * x + .016 * depth * crown,
-      z + fold * .55 + brim * (.047 * y - .128 * below - .04 * x * x) + z * .31 * depth * crown,
+      x * (w + fold + .031 * crown) * (1 - .4 * below * below),
+      (top + hem) * .5 + y * ((top - hem) * .5 + fold) - .033 * brim * x * x
+        + rise * (1 - below) + (.016 + .73 * crownHeight) * crown,
+      z + fold * .55 + brim * (.047 * y - .128 * below - .04 * x * x) + z * .31 * crown,
     ];
   });
 
   // Two loaded brush strokes on the recessed mask. Break each outer end
   // into finer hairs; leave the centre black even at chase distance.
   const black = 3, ivory = 4;
-  b.oval(black, 0, .018, .113, .315, .276, .238, 0, 28);
+  b.oval(black, 0, .018 + rise, .113, .315, .276, .238, 0, 28);
   for (const side of [-1, 1]) {
     const stroke = (path: [number, number, number][], color = ivory) => {
       const z = color === ivory ? .362 : .371;
-      const rings: Ring[] = path.map(([x, y, r]) => [side * x, y, z - 1.3 * x * x, r, .003]);
+      const rings: Ring[] = path.map(([x, y, r]) => [side * x, y + rise, z - 1.3 * x * x, r, .003]);
       b.loft(color, rings, 6, 0, [0, 1, 0]);
     };
     stroke([[.058, .042, .0005], [.092, .041, .014], [.123, .048, .02],
