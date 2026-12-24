@@ -1,0 +1,158 @@
+import { describe, expect, it } from 'vitest';
+import { emptyInput } from '../core/input';
+import { box3 } from '../core/math';
+import { BossEntrance, type BossEntranceSpec } from './bossEntrance';
+import { createGardenOpening, GARDEN_OPENING_ID, OPENING_TIMES, type OpeningShot } from './gardenOpening';
+
+const SHOTS: readonly [OpeningShot, OpeningShot, OpeningShot, OpeningShot, OpeningShot] = [
+  { until: OPENING_TIMES.a, camPos: [{ x: 0, y: 1.5, z: 10 }], lookAt: [{ x: 0, y: 1.8, z: 0 }] },
+  { until: OPENING_TIMES.b, camPos: [{ x: 0, y: 2.2, z: -4 }], lookAt: [{ x: 0, y: 1.5, z: 20 }] },
+  { until: OPENING_TIMES.cVanish, camPos: [{ x: 2, y: 2.0, z: 6 }], lookAt: [{ x: 0, y: 1.8, z: 0 }] },
+  { until: OPENING_TIMES.cAppear, camPos: [{ x: 0, y: 2.0, z: -26 }], lookAt: [{ x: 0, y: 2.2, z: -34 }] },
+  {
+    until: OPENING_TIMES.d,
+    camPos: [{ x: 0, y: 3.0, z: -28 }, { x: 0, y: 3.0, z: -28 }],
+    lookAt: [{ x: 0, y: 2.5, z: -34 }, { x: 0, y: 7.5, z: -40 }],
+  },
+];
+
+const TRIGGER = box3(-4, 0, 18, 4, 2, 22);
+const SPRING_SPEC: BossEntranceSpec = {
+  id: 'garden-berserker',
+  keeperId: 3081,
+  camPos: { x: 20, y: 0.72, z: 0 },
+  lookAt: { x: 24, y: 1.55, z: 0 },
+  duration: 2.3,
+};
+
+function setup(opts: { seen?: string[]; alreadyPast?: boolean } = {}) {
+  const events: string[] = [];
+  let opening!: ReturnType<typeof createGardenOpening>;
+  const entrance = new BossEntrance({
+    seen: opts.seen,
+    hooks: {
+      onStep: (spec, progress) => {
+        if (spec.id === GARDEN_OPENING_ID) opening.step(progress * spec.duration);
+      },
+      onEnd: (spec) => {
+        if (spec.id === GARDEN_OPENING_ID) opening.finish();
+      },
+    },
+  });
+  opening = createGardenOpening(entrance, {
+    trigger: TRIGGER,
+    shots: SHOTS,
+    alreadyPast: opts.alreadyPast,
+    onVanish: () => events.push('vanish'),
+    onAppear: () => events.push('appear'),
+    onGateShut: () => events.push('gateShut'),
+    onStartSpring: () => {
+      events.push('spring');
+      entrance.trigger(SPRING_SPEC);
+    },
+  });
+  return { entrance, opening, events };
+}
+
+describe('gardenOpening (Shogun opening scene A–D -> Spring E)', () => {
+  it('ignores player above the steps or airborne; starts only grounded at the bottom of the steps', () => {
+    const { entrance, opening } = setup();
+    // Looking in from top of steps (y = 5, outside trigger)
+    expect(opening.checkTrigger({ x: 0, y: 5, z: 20 }, true)).toBe(false);
+    // Airborne inside trigger
+    expect(opening.checkTrigger({ x: 0, y: 0.5, z: 20 }, false)).toBe(false);
+    expect(entrance.active).toBe(false);
+    // Grounded at bottom of steps -> starts Shots A–D
+    expect(opening.checkTrigger({ x: 0, y: 0, z: 20 }, true)).toBe(true);
+    expect(entrance.active).toBe(true);
+    expect(entrance.current?.id).toBe(GARDEN_OPENING_ID);
+    expect(entrance.skippable).toBe(true); // skipFirst: true works on first viewing
+  });
+
+  it('plays Shots A–D with hard cut at 3.6 s, fires vanish/appear/gateShut cues, and chains directly into Shot E without returning to player', () => {
+    const { entrance, opening, events } = setup();
+    const cam = { position: { x: 0, y: 2.5, z: 25 }, target: { x: 0, y: 1.5, z: 20 }, yaw: Math.PI };
+    opening.checkTrigger({ x: 0, y: 0, z: 20 }, true);
+
+    // Shot A (0..2.0 s)
+    entrance.step(1.0, emptyInput());
+    entrance.applyCamera(cam, null);
+    expect(cam.position).toEqual(SHOTS[0].camPos[0]);
+
+    // Shot B (2.0..3.0 s)
+    entrance.step(1.5, emptyInput()); // elapsed 2.5
+    entrance.applyCamera(cam, null);
+    expect(cam.position).toEqual(SHOTS[1].camPos[0]);
+
+    // Shot C1 (3.0..3.6 s): vanish fires at 3.0 s
+    entrance.step(0.7, emptyInput()); // elapsed 3.2
+    entrance.applyCamera(cam, null);
+    expect(cam.position).toEqual(SHOTS[2].camPos[0]);
+    expect(events).toEqual(['vanish']);
+
+    // Hard cut at 3.6 s -> Shot C2 (3.6..4.2 s): appear fires at 3.6 s
+    entrance.step(0.5, emptyInput()); // elapsed 3.7
+    entrance.applyCamera(cam, null);
+    expect(cam.position).toEqual(SHOTS[3].camPos[0]);
+    expect(events).toEqual(['vanish', 'appear']);
+
+    // Shot D (4.2..6.7 s): gate shuts at 5.0 s
+    entrance.step(1.5, emptyInput()); // elapsed 5.2
+    entrance.applyCamera(cam, null);
+    expect(cam.position).toEqual(SHOTS[4].camPos[0]);
+    expect(events).toEqual(['vanish', 'appear', 'gateShut']);
+    expect(opening.gateShut).toBe(true);
+
+    // At 6.7 s: chains directly into Shot E (Berserker) with NO return to player between them
+    entrance.step(1.5, emptyInput()); // elapsed 6.7 -> finishes A–D and starts Spring E immediately
+    expect(entrance.active).toBe(true);
+    expect(entrance.current?.id).toBe(SPRING_SPEC.id);
+    expect(events).toEqual(['vanish', 'appear', 'gateShut', 'spring']);
+    // First frame of Shot E cuts straight into Berserker's camera (NOT player's z = 25)
+    entrance.step(0.05, emptyInput());
+    entrance.applyCamera(cam, null);
+    expect(cam.position.x).toBeGreaterThan(19);
+    expect(cam.target).toEqual(SPRING_SPEC.lookAt);
+
+    // When Shot E ends, player gets their saved camera back cleanly
+    entrance.step(2.3, emptyInput());
+    expect(entrance.active).toBe(false);
+    entrance.applyCamera(cam, null);
+    expect(cam.position).toEqual({ x: 0, y: 2.5, z: 25 });
+    expect(cam.target).toEqual({ x: 0, y: 1.5, z: 20 });
+  });
+
+  it('skipping on first viewing shuts the temple gate and jumps straight to Shot E', () => {
+    const { entrance, opening, events } = setup();
+    const cam = { position: { x: 0, y: 2.5, z: 25 }, target: { x: 0, y: 1.5, z: 20 }, yaw: Math.PI };
+    opening.checkTrigger({ x: 0, y: 0, z: 20 }, true);
+    entrance.step(0.5, emptyInput());
+    entrance.applyCamera(cam, null);
+
+    const skip = emptyInput();
+    skip.pressed.jump = true;
+    entrance.step(0.05, skip);
+    expect(opening.gateShut).toBe(true);
+    expect(events).toEqual(['gateShut', 'spring']);
+    expect(entrance.active).toBe(true);
+    expect(entrance.current?.id).toBe(SPRING_SPEC.id);
+    expect(entrance.seen.has(GARDEN_OPENING_ID)).toBe(true);
+  });
+
+  it('plays once per run: after a death, stepping onto the bottom-of-steps trigger goes straight to Shot E', () => {
+    const { entrance, opening, events } = setup({ seen: [GARDEN_OPENING_ID] });
+    opening.resetAttempt();
+    expect(opening.checkTrigger({ x: 0, y: 0, z: 20 }, true)).toBe(true);
+    expect(events).toEqual(['spring']);
+    expect(entrance.current?.id).toBe(SPRING_SPEC.id);
+  });
+
+  it('a save already inside the garden or behind the temple gate never starts the opening scene', () => {
+    const { entrance, opening, events } = setup({ alreadyPast: true });
+    expect(opening.checkTrigger({ x: 0, y: 0, z: 20 }, true)).toBe(false);
+    expect(entrance.active).toBe(false);
+    expect(events).toEqual([]);
+    opening.resetAttempt();
+    expect(opening.checkTrigger({ x: 0, y: 0, z: 20 }, true)).toBe(false);
+  });
+});

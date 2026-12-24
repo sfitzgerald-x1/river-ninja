@@ -127,6 +127,8 @@ export class BossEntrance {
   private home: { position: Vec3; target: Vec3; endPos?: Vec3; endYaw?: number } | null = null;
   /** When a multi-shot entrance ends (or is skipped) before `applyCamera` ran, remember the last `lookAt` so the next `applyCamera` still aims the player's camera at it. */
   private pendingLookAt: Vec3 | null = null;
+  /** True when the current entrance followed a `chain: true` entrance directly (hard cut in, no glide from player). */
+  private chainedIn = false;
 
   constructor(opts: { seen?: Iterable<string>; reducedMotion?: boolean; hooks?: BossEntranceHooks; skipHint?: string; jolt?: EntranceJolt } = {}) {
     this.seen = new Set(opts.seen ?? []);
@@ -148,9 +150,9 @@ export class BossEntrance {
     if (!this.spec) return 0;
     return this.spec.duration > 0 ? clamp(this.elapsed / this.spec.duration, 0, 1) : 1;
   }
-  /** The first viewing plays to its end. */
+  /** The first viewing plays to its end unless `skipFirst` is set. */
   get skippable(): boolean {
-    return this.spec !== null && this.seen.has(this.spec.id);
+    return this.spec !== null && (!!this.spec.skipFirst || this.seen.has(this.spec.id));
   }
   /** For RunSave.seenEntrances: sorted, each once. */
   seenIds(): string[] {
@@ -245,8 +247,10 @@ export class BossEntrance {
     const p = this.progress;
     const drift = this.reducedMotion ? 0 : SHOT.dolly * p;
     const shot = clearCamera(physics, spec.lookAt, lerp3(spec.camPos, spec.lookAt, drift), { bounds });
-    // 0 = the player's camera, 1 = the shot
-    const w = this.reducedMotion ? 1 : easeInOutCubic(clamp(Math.min(p, 1 - p) / SHOT.glide, 0, 1));
+    // 0 = the player's camera, 1 = the shot (chainedIn skips the glide-in; chain skips the glide-out)
+    const inEdge = this.chainedIn ? 1 : p;
+    const outEdge = spec.chain ? 1 : 1 - p;
+    const w = this.reducedMotion ? 1 : easeInOutCubic(clamp(Math.min(inEdge, outEdge) / SHOT.glide, 0, 1));
     if (w >= 1) {
       cam.position = shot;
       cam.target = copy3(spec.lookAt);
@@ -261,7 +265,8 @@ export class BossEntrance {
   }
 
   /** Multi-shot playback (`spec.shots`): hard cuts between shots, even point-to-point motion within each shot,
-   *  and from the last shot's `until` to `duration` a smooth return behind the player aimed at the last `lookAt`. */
+   *  and from the last shot's `until` to `duration` a smooth return behind the player aimed at the last `lookAt`
+   *  (skipped when `spec.chain` is true, so the next entrance hard-cuts straight in while keeping `home`). */
   private applyMultiShot(
     spec: BossEntranceSpec,
     shots: readonly NonNullable<BossEntranceSpec['shots']>[number][],
@@ -273,7 +278,7 @@ export class BossEntrance {
     const lastShot = shots[shots.length - 1];
     const lastLookAt = lastShot.lookAt[lastShot.lookAt.length - 1] ?? spec.lookAt;
     const lastEye = lastShot.camPos[lastShot.camPos.length - 1] ?? spec.camPos;
-    if (!home.endPos) {
+    if (!spec.chain && !home.endPos) {
       const end = aimedBehind(home, lastLookAt);
       home.endPos = end.position;
       home.endYaw = end.yaw;
@@ -294,16 +299,22 @@ export class BossEntrance {
       }
       start = s.until;
     }
+    // Chained entrance: hold the final shot's end frame until the next entrance takes over (no return glide to player)
+    if (spec.chain) {
+      cam.position = clearCamera(physics, lastLookAt, lastEye, { bounds });
+      cam.target = copy3(lastLookAt);
+      return;
+    }
     // Return leg: from lastShot.until to spec.duration, glide back behind the player looking toward lastLookAt
     const retSpan = Math.max(1e-6, spec.duration - lastShot.until);
     const r = this.reducedMotion ? 1 : easeInOutCubic(clamp((t - lastShot.until) / retSpan, 0, 1));
     const fromEye = clearCamera(physics, lastLookAt, lastEye, { bounds });
     if (r >= 1) {
-      cam.position = copy3(home.endPos);
+      cam.position = copy3(home.endPos!);
       cam.target = copy3(home.target);
     } else {
       const target = lerp3(lastLookAt, home.target, r);
-      const way = lerp3(fromEye, home.endPos, r);
+      const way = lerp3(fromEye, home.endPos!, r);
       cam.position = lerp3(way, clearCamera(physics, target, way, { bounds }), Math.min(1, (1 - r) / SHOT.clearFrom));
       cam.target = target;
     }
@@ -335,15 +346,17 @@ export class BossEntrance {
   private mayStart(): boolean {
     return this.hooks.canStart?.() ?? true;
   }
-  private begin(spec: BossEntranceSpec, beat: EntranceBeat): void {
+  private begin(spec: BossEntranceSpec, beat: EntranceBeat, chainedIn = false): void {
     this.spec = spec;
     this.beat = beat;
     this.elapsed = 0;
+    this.chainedIn = chainedIn;
     this.hooks.onStart?.(spec);
   }
   private finish(spec: BossEntranceSpec, skipped: boolean): void {
     this.seen.add(spec.id);
-    if (spec.shots && spec.shots.length > 0) {
+    const chaining = !!spec.chain;
+    if (!chaining && spec.shots && spec.shots.length > 0) {
       const last = spec.shots[spec.shots.length - 1];
       const look = last.lookAt[last.lookAt.length - 1] ?? spec.lookAt;
       if (this.home && !this.home.endPos) {
@@ -356,7 +369,14 @@ export class BossEntrance {
     }
     this.spec = null;
     this.elapsed = 0;
+    this.chainedIn = false;
     this.hooks.onEnd?.(spec, skipped);
+    // If `onEnd` triggered a follow-up entrance directly during a chain, mark it chainedIn so it hard-cuts in with no player glide.
+    if (chaining && this.spec) this.chainedIn = true;
+    else if (chaining && !this.spec && this.waiting.length && this.mayStart()) {
+      const next = this.waiting.shift()!;
+      this.begin(next.spec, next.beat, true);
+    }
   }
 }
 
