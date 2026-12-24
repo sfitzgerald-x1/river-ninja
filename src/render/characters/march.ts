@@ -2,6 +2,9 @@ import * as T from 'three';
 import type { CharacterView, GroundSampler } from '../../core/contract';
 import { angleDiff, smoothstep } from '../../core/math';
 
+const toeRoom = 0.112; // ball to next riser, in rig units
+const toeOut = (i: number) => i ? -0.16 : 0.16;
+
 interface Shoe {
   toe: T.Vector3;
   from: T.Vector3;
@@ -25,6 +28,9 @@ export class March {
   private distance = 0;
   private moving = 1;
   private takeoffYaw = 0;
+  private pitch = 0;
+  private entryTwist = 0;
+  roll(i: number) { return this.moving === i ? this.pitch : 0; }
   weight = 0;
   twist = 0;
   lift = 0;
@@ -54,8 +60,29 @@ export class March {
     this.origin.y = y;
     // Put the ball of the foot just short of the next riser. The boot
     // projects 0.094 rig units in front of the ball; the heel can overhang.
-    this.lead = front - 0.112 * scale;
-    this.start = back;
+    this.lead = front - toeRoom * scale;
+    return back;
+  }
+
+  // Probe at takeoff: waiting for positive root velocity misses the first
+  // riser by an entire boot length on a continuous approach. Keep the last
+  // flat plant and land the next heel as the root reaches the first edge.
+  private approach(landing: T.Vector3, scale: number, ground: GroundSampler) {
+    const lead = this.lead;
+    const reach = this.stride + toeRoom * scale;
+    const samples = Math.ceil(reach / 0.28);
+    for (let n = 1; n <= samples; n++) {
+      const ahead = reach * n / samples;
+      this.origin.copy(landing).addScaledVector(this.heading, ahead)
+        .addScaledVector(this.across, (this.moving ? -0.15 : 0.15) * scale);
+      if (ground(this.origin.x, this.origin.z, landing.y + 0.5).y < landing.y + 0.12) continue;
+      const edge = this.stairs(scale, ground);
+      if (edge !== undefined) {
+        this.length = lead + ahead + edge;
+        this.entryTwist = this.twist;
+      }
+      break;
+    }
   }
 
   begin(v: CharacterView, scale: number, boots: Shoe[], reset: boolean, ground?: GroundSampler) {
@@ -66,16 +93,16 @@ export class March {
     // Aim the midpoint under the loaded pelvis (ankle-to-ball + forward
     // lean). A centred ankle split keeps the rear knee within reach.
     this.lead = this.stride * 0.5 + 0.198 * scale;
-    this.distance = this.rise = this.start = 0;
+    this.distance = this.rise = this.start = this.entryTwist = 0;
     this.moving = 1;
-    if (ground && v.vel.y > 0.1) this.stairs(scale, ground);
+    if (ground && v.vel.y > 0.1) this.start = this.stairs(scale, ground) ?? 0;
     this.length = this.stride;
     for (const [i, b] of boots.entries()) {
       if (reset || this.climbing) {
         b.toe.copy(this.origin).addScaledVector(this.across, (i ? -0.15 : 0.15) * scale)
           .addScaledVector(this.heading, this.lead - i * this.stride);
         b.toe.y -= i * this.rise;
-        b.angle = v.yaw;
+        b.angle = v.yaw + toeOut(i);
       } else {
         // Leave the gate guard on its actual supporting boot. A shorter
         // first step gathers the wide stance before the full stride.
@@ -86,9 +113,15 @@ export class March {
       b.returning = false;
     }
     this.takeoffYaw = boots[this.moving].angle;
+    if (this.climbing) this.nextTread();
   }
 
-  advance(v: CharacterView, scale: number, boots: Shoe[], travelMetres: number) {
+  private nextTread() {
+    this.origin.addScaledVector(this.heading, this.stride);
+    this.origin.y += this.rise;
+  }
+
+  advance(v: CharacterView, scale: number, boots: Shoe[], travelMetres: number, ground?: GroundSampler) {
     const d = this.heading;
     // A guard can steer slightly during an ordinary approach. Only steer
     // the empty boot; don't rotate an existing plant around the root.
@@ -105,38 +138,52 @@ export class March {
       const phase = (distance - this.start) / this.length;
       const u = smoothstep(0.04, 0.96, phase);
       // Accelerate off the rear sole without pausing at full extension.
-      const t = Math.min(1, Math.max(0, (phase - 0.026) / 0.948));
+      const t = Math.min(1, Math.max(0, (phase - 0.026) / 0.92));
       const ramp = 0.12;
       const flat = t < ramp ? t * t / (2 * ramp) : t > 1 - ramp
         ? 1 - ramp - (1 - t) ** 2 / (2 * ramp) : t - ramp / 2;
       const travel = this.climbing ? smoothstep(0.24, 0.94, phase) : flat / (1 - ramp);
       if (this.climbing) {
-        b.landing.copy(b.from).addScaledVector(d, 2 * this.stride);
-        b.landing.y += 2 * this.rise;
+        b.landing.copy(this.origin).addScaledVector(d, this.lead)
+          .addScaledVector(this.across, (i ? -0.15 : 0.15) * scale);
       } else {
         b.landing.copy(v.pos).addScaledVector(d, this.start + this.length + this.lead - distance)
           .addScaledVector(this.across, (i ? -0.15 : 0.15) * scale);
       }
       b.toe.lerpVectors(b.from, b.landing, travel);
-      b.angle = this.takeoffYaw + angleDiff(this.takeoffYaw, v.yaw) * u;
+      b.angle = this.takeoffYaw + angleDiff(this.takeoffYaw, v.yaw + toeOut(i)) * u;
       const arc = Math.sin(Math.PI * u);
       if (this.climbing) {
         // Lift before advancing past either nosing; the final descent is
         // vertical, not a diagonal through the leading corner of the step.
-        b.toe.y = b.from.y + this.rise * (smoothstep(0.03, 0.29, phase) + smoothstep(0.3, 0.6, phase));
+        b.toe.y = b.from.y + this.rise * smoothstep(0.03, 0.29, phase) +
+          (b.landing.y - b.from.y - this.rise) * smoothstep(0.3, 0.6, phase);
       }
-      b.toe.y += (this.climbing ? 0.078 : 0.092) * scale * arc;
+      // Roll off the toe, then lower the heel before the forefoot. The IK
+      // target is the ball, so raise it by the lifted end's lever arm.
+      const push = smoothstep(0.04, 0.24, phase) * (1 - smoothstep(0.24, 0.58, phase));
+      const land = smoothstep(0.53, 0.8, phase) * (1 - smoothstep(0.88, 0.98, phase));
+      this.pitch = (this.climbing ? 0.16 : 0.32) * push - (this.climbing ? 0.12 : 0.22) * land;
+      // A stair supports the heel only as far back as the tread edge.
+      const heel = this.climbing ? this.stride / scale - toeRoom : 0.211;
+      const pivot = (this.pitch > 0 ? 0.094 : -heel) * Math.sin(this.pitch);
+      b.toe.y += scale * (pivot + (this.climbing ? 0.078 : 0.092) * arc);
       b.phase = u;
       if (phase < 1) {
         this.lift = arc;
         this.weight = (i ? 1 : -1) * Math.sin(Math.PI * phase);
-        this.twist = this.climbing ? 0 : (i ? -1 : 1) * 0.22 * Math.cos(Math.PI * phase) * smoothstep(0, 0.45, distance);
+        this.twist = this.climbing ? this.entryTwist * (1 - u)
+          : (i ? -1 : 1) * 0.22 * Math.cos(Math.PI * phase) * smoothstep(0, 0.45, distance);
         return;
       }
       this.start += this.length;
       this.length = this.stride;
       b.from.copy(b.landing);
       this.moving = 1 - i;
+      if (this.climbing) {
+        this.entryTwist = 0;
+        this.nextTread();
+      } else if (ground) this.approach(b.landing, scale, ground);
       this.takeoffYaw = boots[this.moving].angle;
     }
   }

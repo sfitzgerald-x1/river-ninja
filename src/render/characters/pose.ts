@@ -853,6 +853,12 @@ export class Rig {
       ? Math.max(this.disciplines.extension, this.disciplines.rushArm, this.guard?.drawFreedom ?? 0)
       : 0;
     for (const { joint, margin } of this.reach) {
+      // The long stride already plants the ankle outside the combat radius.
+      // Pulling only the knee back detaches the greave and inverts the bend.
+      if (
+        this.guard?.onMarch &&
+        (joint === this.parts.shinL || joint === this.parts.shinR || joint === this.nodes.calf_l || joint === this.nodes.calf_r)
+      ) continue;
       const limit = Math.max(0.059 * size, body - margin * size);
       const e = joint.matrixWorld.elements;
       const radius = Math.hypot(e[12], e[14]);

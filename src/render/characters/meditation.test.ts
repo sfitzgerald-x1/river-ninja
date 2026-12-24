@@ -155,6 +155,73 @@ describe('Shogun on the garden seal', () => {
     rig.dispose();
   });
 
+  it.each([30, 60, 144])('keeps the displayed legs facing forward through the continuous gate-to-stair walk at %i Hz', hz => {
+    const rig = new Rig(lib, 'shogun', 'shogun', armour);
+    const run = 12.3 / 34, rise = 10 / 34;
+    const floor = (z: number) => z < 900 ? 80 : 80 + rise * (1 + Math.floor((z - 900) / run));
+    // PhysicsWorld.groundHeight samples a 1 cm radius; clearance below is
+    // measured against the mesh edge, not the expanded physics query.
+    rig.groundSampler = (_x, z) => ({ y: floor(z + 0.01), normal: { x: 0, y: 1, z: 0 } });
+    const gates: CharacterView = { ...seal, anim: 'idle', yaw: 0, stance: 'guard', pos: { x: 0, y: 80, z: 893 } };
+    rig.pose(gates, 1 / hz);
+    const { position, swatch } = armour.attributes;
+    const soles = (['L', 'R'] as const).map(side => {
+      const boot = rig.parts[`boot${side}`], vertices: T.Vector3[] = [];
+      for (let i = 0; i < position.count; i++) {
+        if (swatch.getX(i) === joints.indexOf(`boot${side}`)) vertices.push(new T.Vector3().fromBufferAttribute(position, i));
+      }
+      return { side, boot, vertices, strikes: [0, 0, 0], raised: false };
+    });
+    const point = new T.Vector3();
+    let worst = 0, splay = Infinity, bend = Infinity, clearance = Infinity, support = 0;
+    const planted = new Set<number>();
+    for (let frame = 0; frame < 5.5 * hz; frame++) {
+      const t = frame / hz, stair = t >= 4.375;
+      const z = stair ? 900 + (t - 4.375) * 0.52 : 893 + t * 1.6;
+      const pos = { x: 0, y: 80 + Math.max(0, z - 900) * rise / run, z };
+      const vel = { x: 0, y: stair ? 0.52 * rise / run : 0, z: stair ? 0.52 : 1.6 };
+      rig.pose({ ...gates, anim: 'walk', animTime: t, pos, vel }, 1 / hz);
+      let nearest = Infinity;
+      for (const sole of soles) {
+        const { side, boot, vertices } = sole;
+        // The boot loft runs along (.86 Y, -.51 Z), not the ankle's local Z.
+        // Measure the final costume matrices: reach fitting runs AFTER leg IK.
+        const axis = point.set(0, 0.86, -0.51).transformDirection(boot.matrixWorld);
+        worst = Math.max(worst, Math.acos(axis.z));
+        splay = Math.min(splay, axis.x * (side === 'L' ? 1 : -1));
+        const hip = at(rig.parts[`thigh${side}`]), knee = at(rig.parts[`shin${side}`]), ankle = at(boot);
+        bend = Math.min(bend, knee.z - hip.z - (ankle.z - hip.z) * (knee.y - hip.y) / (ankle.y - hip.y));
+        const toeUp = axis.y;
+        let gap = Infinity;
+        for (const vertex of vertices) {
+          point.copy(vertex).applyMatrix4(boot.matrixWorld).add(pos);
+          gap = Math.min(gap, point.y - floor(point.z));
+        }
+        if (gap > 0.05) sole.raised = true;
+        // Count where the boot arrives, not where the pelvis is: the
+        // first heel reaches the step before the root starts to climb.
+        const tread = Math.round((floor(ankle.z + z) - 80) / rise);
+        if (gap < 0.02 && sole.raised) {
+          if (toeUp > 0.025) sole.strikes[tread]++;
+          sole.raised = false;
+        }
+        if (gap < 0.01) planted.add(tread);
+        nearest = Math.min(nearest, gap);
+      }
+      clearance = Math.min(clearance, nearest);
+      support = Math.max(support, nearest);
+    }
+    rig.dispose();
+    expect(worst).toBeLessThan(Math.PI / 6);
+    expect(bend).toBeGreaterThan(0);
+    expect(splay).toBeGreaterThan(0.05);
+    expect(clearance).toBeGreaterThan(-0.001);
+    expect(support).toBeLessThan(0.01);
+    expect([...planted]).toEqual([0, 1, 2]);
+    for (const sole of soles) expect(sole.strikes[0]).toBeGreaterThanOrEqual(2);
+    for (const tread of [1, 2]) expect(soles[0].strikes[tread] + soles[1].strikes[tread]).toBe(1);
+  });
+
   it('dissolves seated, then arrives standing on the first visible frame, even if zero presence was skipped', () => {
     const rig = new Rig(lib, 'shogun', 'shogun', armour);
     const { hood, hips, sword, bootL, bootR } = rig.parts;
