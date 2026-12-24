@@ -5,7 +5,6 @@
 // Seeds 1 – 3; JOURNEY_LONG=1: 1 – 12.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FIXED_DT, MAX_WALK_SLOPE_DEG, type DecorKind, type Level, type Solid } from '../../core/contract';
-import { VALLEY_RECESS_OF } from '../valleyRecess';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { forwardFromYaw, yawOf } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -196,20 +195,7 @@ for (const seed of SEEDS)
       expect(MOURNERS_OF.has(off)).toBe(false);
     }, T);
 
-    it('1c. off: the far bank as it was before the graveyard: no hollow, no clearing, both dead ends, bamboo over the rest', () => {
-      expect(VALLEY_RECESS_OF.has(off), 'the hollow is not cut').toBe(false);
-      expect(VALLEY_RECESS_OF.has(L), 'with the graveyard it is').toBe(true);
-      expect([...off.solids, ...off.decor].filter((q) => /^mourners-/.test(q.tag ?? '') || (/^heart-well/.test(q.tag ?? '') && ('pos' in q ? inMourners(q.pos.x, q.pos.z) : inMourners((q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2)))).map((q) => `${q.id} ${q.tag}`)).toEqual([]);
-      const end = (l: Level, id: string) => { const q = (l.paths ?? []).find((p) => p.id === `forest-trail-${id}`)?.points.at(-1); return q && [Math.round(q.x), Math.round(q.z)]; };
-      expect([end(off, 'J19-D9'), end(off, 'J19-D10')]).toEqual([[95, 586], [102, 567]]);
-      expect([end(L, 'J19-D9'), end(L, 'J19-D10')]).toEqual([undefined, [106, 578]]);
-      const hunt = (l: Level) => l.hunts!.find((h) => h.id === FOREST_HUNT.id)!;
-      // (19 discs and one dead end less: the way in takes the place of the other)
-      expect(hunt(L).clearings!.length - hunt(off).clearings!.length).toBe(18);
-      expect(hunt(off).clearings!.filter((c) => c.pos.x > 85 && c.pos.z < 590).map((c) => [Math.round(c.pos.x), Math.round(c.pos.z)])).toEqual([[95, 586], [102, 567]]);
-      const [h, w] = [new Heightfield(off.terrain), new PhysicsWorld(off)];
-      expect(denseDepth({ level: off, physics: w }, { x: 92, y: h.height(92, 571), z: 571 }), 'bamboo over the clearing').toBeGreaterThan(1.5);
-    });
+    // Off-state isolation is guarded by src/world/palaceOff.test.ts and src/world/lateHooks.test.ts
 
     it('1b. on: only what its record names is new or gone', () => {
       const bad: string[] = [];

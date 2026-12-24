@@ -1,0 +1,105 @@
+{
+  "shards": [
+    [
+      "src/mechanics/archer/roster.test.ts",
+      "src/world/journey/palace/garrisonArchers.test.ts",
+      "src/game/battles.test.ts"
+    ],
+    [
+      "src/world/journey/denLive.test.ts",
+      "src/world/journey/palace/gates.test.ts",
+      "src/game/mapEditionSummer.test.ts"
+    ],
+    [
+      "src/mechanics/archer/starguard.test.ts",
+      "src/world/journey/heartWell.test.ts",
+      "src/world/journey/validate.test.ts"
+    ],
+    [
+      "src/world/ascent/shrineResume.test.ts",
+      "src/world/journey/palace/shrines.test.ts",
+      "src/poc/world/sealJumps.test.ts",
+      "src/world/journey/knightPosts.test.ts"
+    ],
+    [
+      "src/game/mapEditionValley.test.ts",
+      "src/world/journey/denSave.test.ts",
+      "src/mechanics/heavy/leashStretch.test.ts",
+      "src/game/fullOnLoad.test.ts"
+    ],
+    [
+      "src/mechanics/archer/arrival.test.ts",
+      "src/world/journey/leg1Ambush.test.ts",
+      "src/game/mapRoster.test.ts",
+      "src/game/chapter.test.ts"
+    ],
+    [
+      "src/mechanics/archer/starhidden.test.ts",
+      "src/world/journey/archerFields.test.ts",
+      "src/game/mapEdition.test.ts",
+      "src/game/bossExit.test.ts"
+    ],
+    [
+      "src/mechanics/archer/nodraw.test.ts",
+      "src/world/journey/palace/courtGroups.test.ts",
+      "src/game/mapEditionPalace.test.ts",
+      "src/game/ambushRises.test.ts"
+    ],
+    [
+      "src/world/ascent/journeyA3.test.ts",
+      "src/game/mapShrines.test.ts",
+      "src/game/sealLine.test.ts",
+      "src/game/debugStart.test.ts"
+    ],
+    [
+      "src/world/pursuitValidate.test.ts",
+      "src/game/shrineBarriers.test.ts",
+      "src/poc/world/kingSeal.movement.test.ts",
+      "src/game/runSave.test.ts"
+    ]
+  ],
+  "cases": {
+    "src/mechanics/archer/starguard.test.ts": [
+      "her other rules > the King's fort, whose archers keep the 30 m bow: no star from beyond it hurts them (the lead) > his opening from beyond her bow counts once: a star every 9 s, she unaware again each time, takes 16 and no more; after his death it lands once again",
+      "her other rules > the King's fort, whose archers keep the 30 m bow: no star from beyond it hurts them (the lead) > from 29 m all is as at any other archer: seen, the first lands and the next is evaded"
+    ],
+    "src/world/journey/denLive.test.ts": [
+      "the den, seed 1, all three switches on > 2254 is struck before it begins: the others are awake within 0.5 s, the first warning comes in the player's view, and the berserker's only after 0.5 s of him",
+      "the den, seed 1, all three switches on > 2254 is assassinated before it begins: the others are awake within 0.5 s, the first warning comes in the player's view, and the berserker's only after 0.5 s of him",
+      "the den, seed 1, all three switches on > 2255 is struck before it begins: the others are awake within 0.5 s, the first warning comes in the player's view, and the berserker's only after 0.5 s of him",
+      "the den, seed 1, all three switches on > 2255 is assassinated before it begins: the others are awake within 0.5 s, the first warning comes in the player's view, and the berserker's only after 0.5 s of him",
+      "the den, seed 1, all three switches on > 2256 is struck before it begins: the others are awake within 0.5 s, the first warning comes in the player's view, and the berserker's only after 0.5 s of him"
+    ],
+    "src/world/ascent/journeyA3.test.ts": [
+      "the journey, HEAD 2: the Ronin's court live > seed 1: the closure — from his approach, door shut: nothing in his court; from inside, barrier up: nothing outside his fort; from leg 4's side, exit shut: nothing in his court"
+    ],
+    "src/poc/world/sealJumps.test.ts": [
+      "A3: the recorded seal-top long jumps (real motor, replayed) > seed 1, spot 0 (49.40, 134.00), jitter 7: lands neither on the line nor beyond it",
+      "A3: the recorded seal-top long jumps (real motor, replayed) > seed 1, spot 1 (49.40, 134.60), jitter 7: lands neither on the line nor beyond it"
+    ],
+    "src/game/sealLine.test.ts": [
+      "the line at a mini-boss’s seal, on the journey > wherever he can stand within 4.5 m of it, on its level or on the way up to it"
+    ],
+    "src/game/shrineBarriers.test.ts": [
+      "the one exception: the Fort shrine by the sakura maze’s toll gate > seed 1, the maze on: the level passes, though the far side of the gate is nearer than 5 m",
+      "the one exception: the Fort shrine by the sakura maze’s toll gate > the gate’s bar and wall 0.3 m nearer to it: under 4.05 m, so it fails",
+      "the one exception: the Fort shrine by the sakura maze’s toll gate > another shrine on the very same spot fails"
+    ],
+    "src/world/journey/palace/gates.test.ts": [
+      "the barred gates (I-2) > the records: seven main gates and the four side doors, each fitted to its opening",
+      "the barred gates (I-2) > (1) shut means shut: no body fits in, over, under or beside a bar, and none is pushed through one",
+      "the barred gates (I-2) > (3) no bar overlaps a spawn post, and every group a gate names has its posts on the counted floor",
+      "the barred gates (I-2) > (4) no court or bar touches a boss's ground, but the one gate with a heal, on the Shogun's own doors",
+      "the barred gates (I-2) > (5) opened one at a time, the main way walks to each next gate",
+      "the barred gates (I-2) > every gate names its court, and the gates of one court the same one"
+    ],
+    "src/world/journey/palace/shrines.test.ts": [
+      "the palace's shrines > seed 1: ids and order — every built id kept, the four 22 to 25, in route order before the Temple walk shrine",
+      "the palace's shrines > seed 1: no shrine arms from ground before the gate that leads to it",
+      "the palace's shrines > seed 1: the west gap's zone holds only forecourt floor past the stair, no standing place of the stairwell or beyond the walls; and he who lights the shrine there, over 4 m off, resumes at the same spot as everyone else"
+    ],
+    "src/world/pursuitValidate.test.ts": [
+      "the level validator reports the pursuit authoring rule > today (seed 1) and the journey (seed 1): no pursuit problems"
+    ]
+  }
+}
