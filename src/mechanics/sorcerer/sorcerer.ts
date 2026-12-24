@@ -1547,7 +1547,6 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       || (this.fightAt !== null && this.offHisBank(ctx, P));
     if (sheltered && !this.answers.length) return no('shrine, or off his ground');
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chestOf(p))) return no('line');
-    if (this.deckY !== null && !this.cameraRaysClear(ctx, this.pos)) return no('occluded');
     const picks = this.pickSpell(ctx, P);
     if (!picks.length) return no('no spell');
     // from here on he could really cast: he is a waiter in the shared queue
@@ -1801,7 +1800,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       return true;
     }
     const obscured = !this.seenByCamera(ctx, this.pos);
-    const lingering = this.deckStillFor >= 2.2 - 1e-6;
+    const lingering = this.deckStillFor >= 1.5 - 1e-6;
     if (!obscured && !lingering) return false;
 
     let best: { x: number; z: number } | null = null;

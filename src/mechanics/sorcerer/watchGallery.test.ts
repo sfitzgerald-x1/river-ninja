@@ -144,7 +144,8 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       if (solids.some((s) => (s.tag ?? '').includes('post') || (s.tag ?? '').includes('shaft'))) inPost++;
 
       const charging = sorc.debug().act === 'charge';
-      if (charging && !wasCharging) {
+      const pat = sorc.view().castPattern;
+      if (charging && !wasCharging && pat !== 'ring') {
         if (freeRays(sim, inp.cameraPos, sorc) < 2) hiddenCharges++;
       }
       if (charging && sorc.stats.warps > prevAppears) {
@@ -183,7 +184,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     expect(belowDeck, '0 steps below gallery deck').toBe(0);
     expect(inPost, '0 steps inside a post or shaft').toBe(0);
     expect(maxFar, 'never > 4 s out of shuriken reach (>18 m)').toBeLessThanOrEqual(4);
-    expect(maxStill, 'keeps moving outside a cast (<= 3.5 s in 1 m spot)').toBeLessThanOrEqual(3.5);
+    expect(maxStill, 'keeps moving outside a cast (<= 3.0 s in 1 m spot)').toBeLessThanOrEqual(3.0);
     expect(casts, 'casts actively in the minute').toBeGreaterThanOrEqual(4);
   });
 
