@@ -2984,9 +2984,11 @@ export class NinjaActor implements EnemyActor {
         best: Infinity, stuckFor: { ...aim }, stuckT: 0, noRouteUntil: w?.noRouteUntil ?? -Infinity, came: w?.came ?? false,
       };
     w.at = now;
-    // (beside him only if he sees him: one on the other side of the wall is not there)
-    if (!this.mayClose || (distXZ(this.pos, aim) <= INDOORS.beside && Math.abs(this.pos.y - aim.y) <= INDOORS.besideDy && this.openTo(ctx, aim))) {
-      w.came ||= this.mayClose && w.route !== null;
+    // (beside him only if he sees him: one on the other side of the wall is not there; one who came inside may also route back out even if he lost mayClose)
+    const mayAsk = this.mayClose || (w.came && !this.openTo(ctx, aim));
+    if (!mayAsk || (distXZ(this.pos, aim) <= INDOORS.beside && Math.abs(this.pos.y - aim.y) <= INDOORS.besideDy && this.openTo(ctx, aim))) {
+      if (this.mayClose && w.route !== null) w.came = true;
+      else if (!this.mayClose && this.openTo(ctx, aim)) w.came = false;
       this.dropIndoorWay(w);
       return false;
     }
@@ -3029,11 +3031,13 @@ export class NinjaActor implements EnemyActor {
       if (now < w.noRouteUntil || !this.grounded) return;
       // (on his way to a take-off, and still getting nearer to it: he climbs)
       if (w.route === null && this.link !== null && this.link.kind !== 'walk' && this.apprT < INDOORS.stuckSec) return;
-      let routed = 0;
-      for (const m of this.squad!.members.values()) if (m !== this && m instanceof NinjaActor && m.alive() && (m.indoorWay(now) !== null || (!w.came && m.indoor?.came && m.openTo(ctx, aim)))) routed++;
-      if (routed >= INDOORS.maxRouted) {
-        w.noRouteUntil = now + INDOORS.noRouteCd; // (enough are with him: he holds off outside, as on any other ground)
-        return;
+      if (!w.came) {
+        let routed = 0;
+        for (const m of this.squad!.members.values()) if (m !== this && m instanceof NinjaActor && m.alive() && (m.indoorWay(now) !== null || (m.indoor?.came && m.openTo(ctx, aim)))) routed++;
+        if (routed >= INDOORS.maxRouted) {
+          w.noRouteUntil = now + INDOORS.noRouteCd; // (enough are with him: he holds off outside, as on any other ground)
+          return;
+        }
       }
     }
     if (!indoorTicket(phys, this, now)) return;
