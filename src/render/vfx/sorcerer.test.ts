@@ -65,18 +65,26 @@ describe('gallery fire', () => {
     expect(low().n).toBeGreaterThan(6); expect(low().at.every(valid)).toBe(true);
   });
   it.each([3,26])('cage spans and rain never bridge a drop or solid on a %i m deck', y => {
-    const {bus,frame,scene,a,caster,valid,low,small} = gallery(y,.55);
+    const {bus,frame,scene,a,caster,valid,low} = gallery(y,.55);
     bus.emit('groundTell', { ...ring(5,0), a, kind:'fireCage', radius:2, halfWidth:.3, hurtHeight:2.8 });
     caster.rainMarks = [{...a, radius:2, left:1, of:2}]; frame([caster]);
-    const hearts = () => small(FLAMES.ochre.heart,0,-6,3,y+1);
-    expect(hearts().length).toBeGreaterThan(3); expect(hearts().every(p => valid(p) && p.y > y)).toBe(true);
+    const discs = scene.getObjectByName('Deck rain discs') as T.Mesh<T.InstancedBufferGeometry, T.ShaderMaterial>;
+    const feet = discs.geometry.getAttribute('foot');
+    expect(discs.geometry.instanceCount).toBe(1);
+    expect(feet.getY(0)).toBeCloseTo(y + .025); expect(feet.getW(0)).toBe(2);
+    const bounds = discs.material.uniforms.bounds.value.image.data as Float32Array;
+    const shapes = Array.from({ length: discs.geometry.getAttribute('state').getY(0) }, (_, i) => bounds.slice(i*4,i*4+4));
+    expect(shapes.some(([x,,w,h]) => h>0 && Math.abs(x+w-.55)<.001)).toBe(true); // lip
+    expect(shapes.some(([,z,w,h]) => h<0 && w>0 && z>-5)).toBe(true); // post
+    expect(shapes.some(([,z,w,h]) => h<0 && w===-1 && z===-6)).toBe(true); // round well
+    expect(scene.getObjectByName('Rain embers')!.visible).toBe(false);
     expect(low().n).toBe(0);
     const g = (scene.getObjectByName('Fire cage') as T.Mesh).geometry, p = g.getAttribute('position');
     expect(g.drawRange.count).toBeGreaterThan(12); expect(g.drawRange.count).toBeLessThan(g.index!.count);
     for (let i=0; i<g.drawRange.count; i++) {
       const j=g.index!.getX(i); expect(p.getY(j)).toBeCloseTo(y); expect(valid({x:p.getX(j),z:p.getZ(j)})).toBe(true);
     }
-    caster.rainMarks = []; frame([caster]); expect(hearts()).toHaveLength(0);
+    caster.rainMarks = []; frame([caster]); expect(discs.visible).toBe(false);
   });
 });
 const CRIMSON = new T.Color('#a3241a'), LINE_RED = new T.Color('#e3310b'), HER_GOLD = new T.Color('#ffbd42');

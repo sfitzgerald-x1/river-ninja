@@ -12,7 +12,7 @@ export function fireDeck(physics: PhysicsWorld | undefined, at: Vec3, radius: nu
   const r = radius + 1, nearby = physics.querySolids(box3(at.x-r, y-.05, at.z-r, at.x+r, y+.5, at.z+r));
   const probe = box3(0, y-.05, 0, 0, y+.5, 0);
   return {
-    y,
+    y, nearby,
     open(x: number, z: number) {
       probe.min.x = probe.max.x = x; probe.min.z = probe.max.z = z;
       let supported = false;

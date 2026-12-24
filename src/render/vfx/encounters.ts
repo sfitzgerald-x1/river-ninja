@@ -556,17 +556,6 @@ export class Encounters {
     }
     if (zone.tint) this.tongues(zone.tint);
   }
-  /** Same three strokes as a bolt, never a burning patch before impact. */
-  rainWarning(at: Vec3, radius: number, heat: number, deck: NonNullable<FireDeck>, tint: Flame) {
-    for (let j = 0; j < 24; j++) {
-      const angle = j * Math.PI / (j < 16 ? 8 : 4), r = (j < 16 ? .87 : .43) * radius;
-      const x = at.x + Math.cos(angle) * r, z = at.z + Math.sin(angle) * r;
-      if (!deck.open(x, z)) continue;
-      const h = .18 + heat * .2 + .08 * Math.sin(this.t * 12 + j);
-      this.tongue(this.p.set(x, deck.y + h / 2, z), .18, h, 1, deck.y);
-    }
-    this.tongues(tint);
-  }
   /** One small flame of his, `w` wide and `h` high, to be painted with the others of its place by `tongues`. What of it would lie under the `floor`
    *  is not cut off by the ground (a straight edge, seen from near): its tip stays where it is, and it ends whole and round on the floor. */
   private tongue(p: Vec3, w: number, h: number, alpha: number, floor: number) { const tip = p.y + h / 2; if (tip - h < floor) { h = Math.max(0.02, tip - floor); p.y = tip - h / 2; } if (6 * this.lit + 6 > this.lick.length) return; const o = 6 * this.lit++, q = this.lick; q[o] = p.x; q[o + 1] = p.y; q[o + 2] = p.z; q[o + 3] = w; q[o + 4] = h; q[o + 5] = alpha; }

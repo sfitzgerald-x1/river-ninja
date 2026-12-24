@@ -3128,7 +3128,7 @@ export class InkVfx implements VfxSystem {
     this.rain?.finish(simDt, views, flameOf(this.scene), this.sample);
     if (!this.ended && this.scene) {
       if (!this.rainMarks && views.some(v => v.rainMarks?.length)) this.rainMarks = new RainMarks(this.scene);
-      this.rainMarks?.update(views, this.sample, this.deckAt, this.encounters);
+      this.rainMarks?.update(views, this.sample, this.deckAt);
     }
     this.drawFanMarker(time, projectiles);
     this.enemySwipes!.begin(time, player);
