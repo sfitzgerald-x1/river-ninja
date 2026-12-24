@@ -8,6 +8,7 @@ import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { createPlayer } from '../player';
+import { buildHudView } from '../shared/enemy';
 import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import { ABILITY, COMBAT, MOVE } from '../shared/tuning';
@@ -126,6 +127,19 @@ describe('A9 FIRE: hold to charge', () => {
     expect(fc).toMatchObject({ level: 2, holding: true });
     expect(hud(w).affordances).toContain(CUE_FIRE_CHARGE);
     expect(hud(w).throwTarget?.z).toBeCloseTo(chestOf(w.ds[0]).z, 6);
+  });
+  it('buildHudView forwards fireCharge while R is held and omits it when not held', () => {
+    const w = arena([dummy(50, AT(-20, 10), ALERT)]);
+    expect(buildHudView(w.sim.actors, w.p).fireCharge).toBeUndefined();
+    w.step(view(w, [R], [R]));
+    w.step(view(w, [R]), Math.round(F.levelTimes[0] / FIXED_DT) + 2);
+    const held = buildHudView(w.sim.actors, w.p).fireCharge;
+    expect(held?.holding).toBe(true);
+    expect(held?.level).toBe(2);
+    // release R: field disappears once no longer holding
+    w.step(view(w));
+    w.step(view(w), 5);
+    expect(buildHudView(w.sim.actors, w.p).fireCharge).toBeUndefined();
   });
   it("a burst's reach is clipped by a wall (projectileImpact.reach < radius toward it)", () => {
     const w = arena([dummy(50, AT(-20, 10), ALERT)], (l) => l.solids.push(wall(9993, -18.6, 0, 7, -18.2, 4, 13) as never));

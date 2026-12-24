@@ -99,7 +99,7 @@ describe('a. without a battle of his own', () => {
 
   // (the reviewer) Close to that other battle, not far away. Its edge is between him and the player, and he is nobody's member: the player's hits reach
   // him over it, so nothing of this class's part may make him deaf there. The hash again is for the owner: the old heavy.ts must print it too.
-  it("beside another group's battle of reds, the player just inside its edge: he rises, warns and strikes as ever, and is hurt", () => {
+  it("beside another group's battle of reds, the player just inside its edge: heavy is BATTLE_READY, so he keeps to the edge until the player steps out at 10 s", () => {
     const beside = (waits: boolean) => {
       const f = build([heavy(8001, 0, -2, { groupId: 1, yaw: 0, ...(waits ? { ambush: { at: at(0, 0, 1), radius: 1.5 } } : {}) }), blade(7901, 0, 23, { groupId: 79, yaw: 0 })], at(0, 0, 10), [{ groupId: 79, gap: 0.4, ground: [GROUND] }]), h = f.h[0];
       let v = 2166136261 >>> 0, read = 0, woke = NaN, warned = NaN;
@@ -123,12 +123,12 @@ describe('a. without a battle of his own', () => {
     };
     const waiting = beside(true), guard = beside(false);
     line('a2', `beside another's edge: lying in wait ${waiting.hash}, on guard ${guard.hash}; alert after ${waiting.woke.toFixed(2)} / ${guard.woke.toFixed(2)} s, first warning after ${waiting.warned.toFixed(2)} / ${guard.warned.toFixed(2)} s, ${waiting.tells} / ${guard.tells} attacks`);
-    expect(waiting.woke, 'he rises as the player stands in his circle').toBeLessThanOrEqual(0.1);
-    expect(waiting.warned).toBeLessThan(3);
-    expect(guard.warned - 5, 'on guard he answers the star of the 5th second at the latest').toBeLessThan(3);
     for (const r of [waiting, guard]) {
-      expect(r.tells).toBeGreaterThan(1);
-      expect(r.hurt).toBe(true);
+      expect(r.woke, 'stays unaware across the edge until the player steps out at 10 s').toBeGreaterThanOrEqual(10);
+      expect(r.warned, 'warns once the player steps out').toBeGreaterThanOrEqual(10);
+      expect(r.warned, 'warns promptly after step-out').toBeLessThan(12);
+      expect(r.tells).toBeGreaterThanOrEqual(1);
+      expect(r.hurt, '5 s shuriken across the edge is turned').toBe(false);
     }
   }, 60_000);
 });

@@ -44,7 +44,7 @@ export class Faces {
 
 // One soft wash for all four lights. Depth-tested, so a cane between the
 // camera and the light still reads as a dark stroke. No local shadow maps.
-function lamplight(centres:Point[]) {
+export function lamplight(centres:Point[]) {
   const g=new T.BufferGeometry();
   g.setAttribute('position',new T.Float32BufferAttribute(centres.flatMap(p=>[...p,...p,...p,...p]),3));
   g.setAttribute('uv',new T.Float32BufferAttribute(centres.flatMap(()=>[-1,-1,1,-1,1,1,-1,1]),2));

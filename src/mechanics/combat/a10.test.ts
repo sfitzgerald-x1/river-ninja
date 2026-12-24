@@ -6,6 +6,7 @@ import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { createPlayer } from '../player';
 import { deliverHit, makeHit } from '../shared/damage';
+import { buildHudView } from '../shared/enemy';
 import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import { ABILITY, REWARD } from '../shared/tuning';
@@ -429,5 +430,15 @@ describe('A10 rulings: recovery-cancel finishers, Berserk spill from tier 2, lau
     expect(ev(v, 'finisher')).toHaveLength(0);
     expect(ev(v, 'swipe').length).toBeGreaterThanOrEqual(1);
     expect(e.alive()).toBe(true);
+  });
+  it('buildHudView forwards streak (count and best >= 1 after a kill)', () => {
+    const w = arena([dummy(50, AT(-20, 1.6), { hp: 10, ...ALERT })]);
+    expect(buildHudView(w.sim.actors, w.p).streak).toEqual({ count: 0, tier: 0, best: 0 });
+    w.step(view(w, ['attack']));
+    w.step(view(w), 25);
+    expect(w.ds[0].alive()).toBe(false);
+    const s = buildHudView(w.sim.actors, w.p).streak;
+    expect(s?.best).toBeGreaterThanOrEqual(1);
+    expect(s?.count).toBe(1);
   });
 });
