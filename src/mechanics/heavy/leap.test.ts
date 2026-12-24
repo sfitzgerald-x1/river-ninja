@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type Battle, type Level } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
-import { box3, distXZ, type Box3, type Vec3 } from '../../core/math';
+import { angleDiff, box3, distXZ, type Box3, type Vec3 } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { squadFor } from '../enemies';
 import { Battles } from '../enemies/battle';
@@ -32,11 +32,12 @@ const line = (row: string, text: string) => console.log(`[heavy leap] ${row}: ${
 const leapOf = (h: HeavyActor) => (h as unknown as { leap: { phase: Phase; t: number; to: Vec3 } | null }).leap;
 const phaseOf = (h: HeavyActor): Phase | null => leapOf(h)?.phase ?? null;
 
-interface Setting { tower?: [number, number][]; leaps?: BattleLeap[]; ground?: Box3; battle?: 'his' | 'none' | 'other' }
+interface Setting { extra?: Box3[]; tower?: [number, number][]; leaps?: BattleLeap[]; ground?: Box3; battle?: 'his' | 'none' | 'other' }
 /** One knight at `post`, alert to a player who is heard wherever he is, kept on his `spot` and unhurt. */
 function scene(post: Vec3, spot: Vec3, o: Setting = {}, alert = true) {
   const tower = o.tower ?? TOWER, whose = o.battle ?? 'his';
   const level: Level = flatLevel(tower.map(([half, y]) => solid(box3(-half, 0, -half, half, y, half))));
+  for (const b of o.extra ?? []) level.solids.push(solid(b));
   if (whose !== 'none') level.battles = [{ groupId: whose === 'his' ? G : 79, gap: 0.4, ground: [whose === 'his' ? o.ground ?? GROUND : box3(42, 0, 42, 58, 0, 58)], leaps: o.leaps ?? LEAPS } as Battle];
   const s = spawn(ID, up(post), 0, 'heavy', { groupId: G });
   level.spawns = { ...level.spawns, enemies: [s] };
@@ -219,6 +220,50 @@ it('2. the player on the top, the knight on the ground: under way within 4 s, on
   expect(under).toBeLessThanOrEqual(4);
   expect(top).toBeLessThanOrEqual(12);
 }, 60_000);
+
+describe('a separate perch is not a terrace', () => {
+  const post = LEAPS[2].high, ground = box3(-40, 0, -40, 40, 0, 40);
+  it.each([2.7, 3.5])('comes to the foot of a %s m ledge 30 m away and holds outside plunge range', (height) => {
+    const spot = at(0, height, -30), edge = -28;
+    const { h, w, run } = scene(post, spot, { ground, extra: [box3(-3, 0, -32, 3, height, edge)] });
+    const start = w.sim.time;
+    let moving = Infinity, arrived = Infinity, nearest = Infinity;
+    run(20, () => {
+      if (distXZ(h.pos, post) > 0.5) moving = Math.min(moving, w.sim.time - start);
+      nearest = Math.min(nearest, distXZ(h.pos, spot));
+      if (h.pos.z - edge <= 3) arrived = Math.min(arrived, w.sim.time - start);
+    });
+    const distance = distXZ(h.pos, spot);
+    line('foot', `${height} m: moving ${moving.toFixed(2)} s, arrived ${arrived.toFixed(2)} s; cannot strike: ${distance.toFixed(2)} m from player, ${(h.pos.z - edge).toFixed(2)} m from foot`);
+    expect(moving).toBeLessThanOrEqual(4);
+    expect(arrived).toBeLessThanOrEqual(20);
+    expect(nearest).toBeGreaterThanOrEqual(HEAVY_AI.plungeClear);
+    expect(distance).toBeLessThanOrEqual(HEAVY_AI.plungeClear + 0.5);
+    expect(h.pos.y).toBeCloseTo(0, 1);
+    expect(Math.abs(angleDiff(h.yaw, yawToward(h.pos, spot)))).toBeLessThan(0.1);
+    expect(tells(w)).toEqual([]);
+    standsFree(w, h);
+  });
+
+  it.each([['landing', 5], ['west stair', 8]] as const)('walks up the %s and warns within four seconds of reaching the player', (name, count) => {
+    const spot = at(0, count * 0.3, -30);
+    const steps = Array.from({ length: count }, (_, i) => box3(-2, 0, -32, 2, (i + 1) * 0.3, -29.25 + (count - i - 1) * 0.75));
+    const { h, w, run } = scene(post, spot, { ground, extra: steps });
+    const start = w.sim.time;
+    let arrived = Infinity, moving = Infinity;
+    run(24, () => {
+      if (distXZ(h.pos, post) > 0.5) moving = Math.min(moving, w.sim.time - start);
+      if (distXZ(h.pos, spot) <= 3 && Math.abs(h.pos.y - spot.y) <= HEAVY_AI.overhead) arrived = Math.min(arrived, w.sim.time - start);
+      // He can telegraph a thrust from farther away and close the last metre during it.
+      return Number.isFinite(arrived) && tells(w).length > 0;
+    });
+    const warned = (tells(w)[0]?.time ?? Infinity) - start;
+    line('foot', `${name}: moving ${moving.toFixed(2)} s, beside him ${arrived.toFixed(2)} s, first warning ${warned.toFixed(2)} s`);
+    expect(moving).toBeLessThanOrEqual(4);
+    expect(arrived).toBeLessThanOrEqual(20);
+    expect(Math.abs(warned - arrived)).toBeLessThanOrEqual(4);
+  });
+});
 
 // ------------------------------------------------------------------------------------------------------------------ 3
 it('3. the player stands on the mark above him and throws: within 6 s he lands beside him along the rim, 2 m off at the least', () => {

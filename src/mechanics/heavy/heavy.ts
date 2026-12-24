@@ -29,7 +29,7 @@ import { restoreStep, snapStep } from '../boss/shared/stepguard';
 import { armourMul } from '../shared/damage';
 import { LeashStretch } from '../shared/leashStretch';
 import { angleDiff, box3, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
-import { bodyBox, type Body } from '../../core/physics';
+import { bodyBox, solidOverlaps, type Body } from '../../core/physics';
 import { hazardAt, NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { keepOnSide } from '../enemies/edge';
 import { BERSERK_RESPECT, BerserkRespect, inBerserk } from '../shared/berserkRespect';
@@ -162,8 +162,8 @@ const CLIMB = {
 /** The one heavy of a world that steps his planner in this step. */
 const climbBudget = new WeakMap<object, { time: number; id: number }>();
 /** The ground planner in the words of the shared question (as the bandits'), for his body, high floors too. */
-const climbPlanner = (phys: SimContext['physics']): WayPlanner => {
-  const g = gentlePlanner(phys, R, H, STEP_DOWN, true);
+const climbPlanner = (phys: SimContext['physics'], floors: 1 | 2): WayPlanner => {
+  const g = gentlePlanner(phys, R, H, STEP_DOWN, true, floors);
   return {
     path: (from, to, now) => {
       const r = g.path(from, to, 1, now);
@@ -559,7 +559,7 @@ export class HeavyActor implements EnemyActor {
   // UP AFTER A PLAYER OVERHEAD
   /** Another planner than his own (tests). */
   wayPlanner: ((phys: SimContext['physics']) => WayPlanner) | null = null;
-  private wayPlan: { phys: SimContext['physics']; plan: WayPlanner } | null = null; // his own, never shared
+  private wayPlan: { phys: SimContext['physics']; floors: 1 | 2; plan: WayPlanner } | null = null; // his own, never shared
   private readonly wayAsker: WayAsker = newWayAsker();
   /** The route he walks, the point he is walking to, and where the player stood when it was asked for. */
   private climbRoute: Vec3[] | null = null;
@@ -2093,7 +2093,7 @@ export class HeavyActor implements EnemyActor {
     // a player last seen beyond the leash is searched for from its post (it never wanders out after him)
     const lk = !this.lastKnown || this.outOfLeash(this.lastKnown) ? this.post : this.leashed(this.lastKnown);
     if (!this.arrived) {
-      if (this.moveTo(ctx, lk, 0.8) !== 'moving') {
+      if (this.moveTo(ctx, lk, this.searchDistance(ctx, lk)) !== 'moving') {
         this.arrived = true;
         this.startLook();
       }
@@ -2109,6 +2109,12 @@ export class HeavyActor implements EnemyActor {
     return null;
   }
 
+  /** The tower can hide him between sightings. Don't walk inside the plunge clearance
+   * on the way to the last known ledge, only to back out again when he reappears. */
+  private searchDistance(ctx: SimContext, at: Vec3): number {
+    return this.leaps(ctx).length && at.y - this.pos.y > HEAVY_AI.overhead ? HEAVY_AI.plungeClear + 0.5 : 0.8;
+  }
+
   private combat(ctx: SimContext): void {
     const p = this.target(ctx);
     if (!p) {
@@ -2120,7 +2126,11 @@ export class HeavyActor implements EnemyActor {
         // last seen beyond its leash: hold the edge, then walk back to its post (it does not chase out of sight)
         this.leashOut += ctx.dt;
         this.moveTo(ctx, this.leashOut >= HEAVY_AI.leashHold ? this.post : this.leashed(this.lastKnown), 0.4);
-      } else if (this.lastKnown) this.moveTo(ctx, this.leashed(this.lastKnown), this.mayClose ? 0.8 : Math.max(0.8, this.offAt(ctx) + 1)); // (no place near him: he looks from outside)
+      } else if (this.lastKnown) {
+        const stop = this.searchDistance(ctx, this.lastKnown);
+        this.moveTo(ctx, this.leashed(this.lastKnown), this.mayClose ? stop : Math.max(stop, this.offAt(ctx) + 1));
+        if (stop > 0.8) this.wantYaw = yawToward(this.pos, this.lastKnown);
+      }
       return;
     }
     const tp = p.pos;
@@ -2171,8 +2181,8 @@ export class HeavyActor implements EnemyActor {
         const l = Math.hypot(away.x, away.z) || 1;
         const goal = this.leashed({ x: tp.x + (away.x / l) * (HEAVY_AI.plungeClear + 0.5), y: this.pos.y, z: tp.z + (away.z / l) * (HEAVY_AI.plungeClear + 0.5) });
         this.moveTo(ctx, goal, 0.3);
-      } else if (this.leashStretch.stretched(ctx.time) && !this.held && this.mayClose && dxz > HEAVY_AI.plungeClear + 0.5) {
-        // struck from up there, beyond his leash: he comes as near as he may, and asks for the way up from there
+      } else if (this.mayClose && dxz > HEAVY_AI.plungeClear + 0.5 && (this.leaps(ctx).length || (!this.held && this.leashStretch.stretched(ctx.time)))) {
+        // In the tower fight or struck from beyond his leash: come as near as he may and ask for the way up from there.
         this.fightPace = true;
         this.moveTo(ctx, this.leashed(tp), HEAVY_AI.plungeClear + 0.2);
       }
@@ -2230,10 +2240,17 @@ export class HeavyActor implements EnemyActor {
     const b = climbBudget.get(ctx.physics);
     if (b && b.time === ctx.time && b.id !== this.id) return; // (another heavy's turn: the next step)
     climbBudget.set(ctx.physics, { time: ctx.time, id: this.id });
-    if (this.wayPlan?.phys !== ctx.physics) this.wayPlan = { phys: ctx.physics, plan: (this.wayPlanner ?? climbPlanner)(ctx.physics) };
     const to = this.wayAsker.held?.to ?? { ...tp }; // (the answer is about the place first asked for)
     const askedFrom = this.wayAsker.held?.from;
-    const r = wayOnFoot(this.wayAsker, this.wayPlan!.plan, this.pos, to, ctx.time, GRID.stairRise + 0.1);
+    // Spring's raised walk has lawn underneath. Only a goal above the tower's approach
+    // floor needs both layers; ordinary guards and the marked terraces keep their map.
+    const leaps = this.leaps(ctx);
+    const floors = leaps.length && to.y - this.approachHeight(ctx, to, BODY_SIZE.player.radius, leaps) > HEAVY_AI.overhead ? 2 : 1;
+    if (this.wayPlan?.phys !== ctx.physics || this.wayPlan.floors !== floors) {
+      const plan = this.wayPlanner?.(ctx.physics) ?? climbPlanner(ctx.physics, floors);
+      this.wayPlan = { phys: ctx.physics, floors, plan };
+    }
+    const r = wayOnFoot(this.wayAsker, this.wayPlan.plan, this.pos, to, ctx.time, GRID.stairRise + 0.1);
     if (r === 'unknown') return;
     this.climbAskAt = ctx.time + CLIMB.askEvery;
     if (r === 'unproven') return;
@@ -2312,12 +2329,29 @@ export class HeavyActor implements EnemyActor {
     this.leapLandUntil = -Infinity;
     this.forgetLeap();
   }
+  /** A separate roof at a terrace's height is not that terrace. Find the highest marked
+   * platform under the player's footprint (including a step or a prop on it). Outside
+   * the tower he must descend to the lawn; the walking planner still gets the real feet. */
+  private approachHeight(ctx: SimContext, feet: Vec3, radius: number, leaps: readonly BattleLeap[]): number {
+    let y = Infinity;
+    for (const l of leaps) y = Math.min(y, l.low.y);
+    if (feet.y <= y + HEAVY_LEAP.levelTol) return feet.y;
+    const column = bodyBox({ pos: { ...feet, y: y - 0.1 }, radius, height: feet.y - y + 0.2 });
+    for (const { high } of leaps) {
+      if (high.y <= y || high.y > feet.y + 0.1) continue;
+      const floor = ctx.physics.groundHeight(high.x, high.z, high.y + 0.1);
+      if (floor.solid && Math.abs(floor.y - high.y) <= 0.1 && solidOverlaps(floor.solid, column)) y = high.y;
+    }
+    return y;
+  }
   /** Does the player (at `tp`, or last known there) stand on another platform of his ground, above or below him? */
   private otherFloor(ctx: SimContext, tp: Vec3 | null): boolean {
-    if (!this.leaps(ctx).length) return false;
-    if (tp && this.standsOn(ctx, tp)) this.leapFloor = { ...tp };
+    const leaps = this.leaps(ctx);
+    if (!leaps.length) return false;
+    if (tp && this.standsOn(ctx, tp)) this.leapFloor = { ...tp, y: this.approachHeight(ctx, tp, BODY_SIZE.player.radius, leaps) };
     const at = this.leapFloor;
-    if (at && Math.abs(at.y - this.pos.y) > HEAVY_LEAP.levelTol && !this.outOfLeash(at)) {
+    // Once on the separate stair himself, he must not head back to a tower take-off.
+    if (at && !this.outOfLeash(at) && Math.abs(at.y - this.approachHeight(ctx, this.pos, R, leaps)) > HEAVY_LEAP.levelTol) {
       this.leapSince ??= ctx.time;
       return true;
     }
