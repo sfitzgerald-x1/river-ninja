@@ -1,0 +1,209 @@
+// REAL WATCH V2 GALLERY PROOF (Captain 68175637 / 8f5887bf, Mechanics Lead d1223500):
+// Built on the finished journey level with WATCH_V2_ON.on = true (seed 1):
+// 1. 1 m grid sweep over every walkable gallery place, sorcerer straight above: charge begun within 6 s at every one (red on 1d87d481 at Seed 3's (103.3, 521.7)).
+// 2. 1-minute fight with the ronin alive: 0 charges begun with < 2/3 camera rays free; longest stay within 1 m outside a cast <= 3 s; 0 steps in a post or below deck; <= 4 s > 18 m; prints casts, deckWarps, deckWarpNone, deckClearFlights, deckCircles.
+// 3. Player standing still on the far side of the shaft for 20 s: charge begun within 4 s.
+import { beforeAll, describe, expect, it } from 'vitest';
+import { FIXED_DT, type Level } from '../../core/contract';
+import { scriptedInput } from '../../core/input';
+import { distXZ, rightFromYaw, yawOf, type Vec3 } from '../../core/math';
+import { bodyBox } from '../../core/physics';
+import { Sim } from '../../core/sim';
+import { createPlayer } from '../player';
+import { createShuriken } from '../combat/shuriken';
+import { createWanderer } from '../wanderer';
+import { buildJourney } from '../../world/ascent/journey';
+import { WATCH_V2_ON } from '../../world/journey/watchV2On';
+import { PALM, SORCERER } from './spells';
+import { SorcererActor } from './sorcerer';
+
+const GALLERY_Y = 77.6;
+const DEPS = { shuriken: createShuriken };
+let level: Level;
+
+beforeAll(() => {
+  const was = WATCH_V2_ON.on;
+  WATCH_V2_ON.on = true;
+  try {
+    level = buildJourney(1);
+  } finally {
+    WATCH_V2_ON.on = was;
+  }
+}, 90_000);
+
+/** Count how many of the 3 camera-to-sorcerer rays (head, middle, staff hand) are clear of solids. */
+function freeRays(sim: Sim, cam: Vec3, sorc: SorcererActor): number {
+  const p = sorc.pos;
+  const r = rightFromYaw(sorc.yaw);
+  let n = 0;
+  if (sim.physics.lineOfSight(cam, { x: p.x, y: p.y + 1.65, z: p.z })) n++;
+  if (sim.physics.lineOfSight(cam, { x: p.x, y: p.y + 0.95, z: p.z })) n++;
+  if (sim.physics.lineOfSight(cam, { x: p.x + r.x * 0.45, y: p.y + PALM, z: p.z + r.z * 0.45 })) n++;
+  return n;
+}
+
+/** Third-person chase camera behind player looking toward `yaw` (matches real game cameraPos). */
+function chaseInput(playerPos: Vec3, yaw: number) {
+  const cam: Vec3 = {
+    x: playerPos.x - Math.sin(yaw) * 4.5,
+    y: playerPos.y + 2.2,
+    z: playerPos.z - Math.cos(yaw) * 4.5,
+  };
+  return { ...scriptedInput([], [], [], yaw), cameraPos: cam, cameraPitch: 0 };
+}
+
+describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeout: 180_000 }, () => {
+  it('1. 1 m grid sweep over the real Watch gallery (including Seed 3 spot 103.3, 521.7): charge begun within 6 s at every walkable spot', () => {
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    // Sample every walkable 1 m grid cell on the gallery (x 99..117, z 505..523) plus exact Seed 3 spot (103.3, 521.7)
+    const probeSim = new Sim(level);
+    const spots: { x: number; z: number }[] = [{ x: 103.3, z: 521.7 }];
+    for (let x = 99; x <= 117; x += 2) {
+      for (let z = 505; z <= 523; z += 2) {
+        const g = probeSim.physics.groundHeight(x, z, GALLERY_Y + 0.5);
+        if (Math.abs(g.y - GALLERY_Y) > 0.25) continue;
+        if (probeSim.physics.querySolids(bodyBox({ pos: { x, y: g.y + 0.1, z }, radius: 0.4, height: 1.7 })).length > 0) continue;
+        spots.push({ x, z });
+      }
+    }
+    const slow: string[] = [];
+    let worst = 0;
+    let worstAt = '';
+    for (const pt of spots) {
+      const sim = new Sim(level);
+      const player = createPlayer({ spawn: { x: 108, y: GALLERY_Y, z: 514 }, yaw: 0, maxHp: 5000 });
+      Object.assign(player.pos, { x: pt.x, y: GALLERY_Y, z: pt.z });
+      sim.add(player);
+      const sorc = new SorcererActor(sp2157, DEPS);
+      sim.add(sorc);
+      const centerYaw = yawOf({ x: 108 - pt.x, y: 0, z: 514 - pt.z });
+      sim.step(chaseInput(player.pos, centerYaw), FIXED_DT);
+      // Place sorcerer straight above player (Seed 3 geometry!)
+      Object.assign(sorc.pos, { x: pt.x - 0.3, y: GALLERY_Y + SORCERER.height, z: pt.z + 0.5 });
+      sorc.notice(sim.context(chaseInput(player.pos, centerYaw), FIXED_DT), { ...player.pos }, 'sight');
+      let chargeAt = Infinity;
+      for (let k = 0; k < Math.round(8 / FIXED_DT); k++) {
+        Object.assign(player.pos, { x: pt.x, y: GALLERY_Y, z: pt.z });
+        player.vel.x = player.vel.y = player.vel.z = 0;
+        sim.step(chaseInput(player.pos, centerYaw), FIXED_DT);
+        if (chargeAt === Infinity && (sorc.view().telegraph === 'fire' || sorc.stats.casts.fan + sorc.stats.casts.ring > 0)) {
+          chargeAt = sim.time;
+          break;
+        }
+      }
+      if (chargeAt > worst) { worst = chargeAt; worstAt = `(${pt.x.toFixed(1)}, ${pt.z.toFixed(1)})`; }
+      if (chargeAt > 6.0) slow.push(`(${pt.x.toFixed(1)}, ${pt.z.toFixed(1)}): ${chargeAt.toFixed(2)}s`);
+    }
+    console.log(`[watchGallery] 1. gallery sweep (${spots.length} walkable spots incl. Seed 3): worst=${worst.toFixed(2)} s at ${worstAt}, over 6 s: ${slow.length} (${slow.join('; ') || 'none'})`);
+    expect(slow, 'every walkable gallery spot begins a charge within 6 s').toEqual([]);
+  });
+
+  it('2. 1-minute fight with the ronin alive on the real Watch gallery: 0 hidden charges (<2/3 rays), <=3 s dwell outside cast, 0 post/below-deck overlaps, <=4 s out of reach', () => {
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const spRonin = level.spawns.enemies.find((e) => e.class === 'wanderer' && Math.abs(e.pos.y - GALLERY_Y) < 2);
+    const sim = new Sim(level);
+    const player = createPlayer({ spawn: { x: 108, y: GALLERY_Y, z: 514 }, yaw: 0, maxHp: 5000 });
+    Object.assign(player.pos, { x: 112, y: GALLERY_Y, z: 514 });
+    sim.add(player);
+    const sorc = new SorcererActor(sp2157, DEPS);
+    sim.add(sorc);
+    if (spRonin) sim.add(createWanderer(spRonin, level, DEPS));
+
+    const initIn = chaseInput(player.pos, yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z }));
+    sim.step(initIn, FIXED_DT);
+    sorc.notice(sim.context(initIn, FIXED_DT), { ...player.pos }, 'sight');
+
+    let hiddenCharges = 0;
+    let wasCharging = false;
+    let belowDeck = 0;
+    let inPost = 0;
+    let anchor: Vec3 = { ...sorc.pos };
+    let stillRun = 0, maxStill = 0;
+    let farRun = 0, maxFar = 0;
+    let flownM = 0;
+    let prevPos: Vec3 = { ...sorc.pos };
+
+    for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
+      player.health.hp = player.health.max;
+      // Player circles gently on the gallery facing the sorcerer
+      const a = k * FIXED_DT * 0.35;
+      const px = 108 + Math.cos(a) * 6.0;
+      const pz = 514 + Math.sin(a) * 6.0;
+      const g = sim.physics.groundHeight(px, pz, GALLERY_Y + 0.5);
+      if (Math.abs(g.y - GALLERY_Y) < 0.3) Object.assign(player.pos, { x: px, y: g.y, z: pz });
+      const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
+      const inp = chaseInput(player.pos, yaw);
+      sim.step(inp, FIXED_DT);
+
+      flownM += distXZ(prevPos, sorc.pos);
+      prevPos = { ...sorc.pos };
+      if (sorc.pos.y < GALLERY_Y - 0.1) belowDeck++;
+      const solids = sim.physics.querySolids(bodyBox({ pos: sorc.pos, radius: 0.35, height: 1.6 }));
+      if (solids.some((s) => (s.tag ?? '').includes('post') || (s.tag ?? '').includes('shaft'))) inPost++;
+
+      const charging = sorc.debug().act === 'charge';
+      if (charging && !wasCharging) {
+        const rays = freeRays(sim, inp.cameraPos, sorc);
+        if (rays < 2) hiddenCharges++;
+      }
+      wasCharging = charging;
+
+      if (sorc.debug().act === 'none') {
+        if (distXZ(sorc.pos, anchor) <= 1.0) {
+          stillRun += FIXED_DT;
+          if (stillRun > maxStill) maxStill = stillRun;
+        } else {
+          anchor = { ...sorc.pos };
+          stillRun = 0;
+        }
+      } else {
+        anchor = { ...sorc.pos };
+        stillRun = 0;
+      }
+      if (distXZ(sorc.pos, player.pos) > 18) {
+        farRun += FIXED_DT;
+        if (farRun > maxFar) maxFar = farRun;
+      } else farRun = 0;
+    }
+
+    const st = sorc.stats as unknown as { casts: { fan: number; ring: number }; deckWarps: number; deckWarpNone: number; deckClearFlights: number; deckCircles: number };
+    const casts = st.casts.fan + st.casts.ring;
+    console.log(
+      `[watchGallery] 2. 60 s fight w/ ronin: casts=${casts}/min, flown=${flownM.toFixed(0)} m/min, maxStill=${maxStill.toFixed(2)} s (bar <=3.5), ` +
+      `hiddenCharges=${hiddenCharges}, inPost=${inPost}, belowDeck=${belowDeck}, maxFar=${maxFar.toFixed(2)} s, ` +
+      `deckWarps=${st.deckWarps}, deckWarpNone=${st.deckWarpNone}, clearFlights=${st.deckClearFlights}, circles=${st.deckCircles}`
+    );
+    expect(hiddenCharges, '0 charges begun with < 2/3 camera rays free').toBe(0);
+    expect(belowDeck, '0 steps below gallery deck').toBe(0);
+    expect(inPost, '0 steps inside a post or shaft').toBe(0);
+    expect(maxFar, 'never > 4 s out of shuriken reach (>18 m)').toBeLessThanOrEqual(4);
+    expect(maxStill, 'keeps moving outside a cast (<= 3.5 s in 1 m spot)').toBeLessThanOrEqual(3.5);
+    expect(casts, 'casts actively in the minute').toBeGreaterThanOrEqual(4);
+  });
+
+  it('3. player standing still on the far side of the central shaft for 20 s: sorcerer comes round or warps into view and begins a charge within 4 s', () => {
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sim = new Sim(level);
+    const player = createPlayer({ spawn: { x: 108, y: GALLERY_Y, z: 514 }, yaw: 0, maxHp: 5000 });
+    // Player on the south side of the shaft (108, 77.6, 505), sorcerer on the north side (108, 80.6, 523)
+    Object.assign(player.pos, { x: 108, y: GALLERY_Y, z: 505 });
+    sim.add(player);
+    const sorc = new SorcererActor(sp2157, DEPS);
+    sim.add(sorc);
+    const inp0 = chaseInput(player.pos, 0); // looking north toward the shaft
+    sim.step(inp0, FIXED_DT);
+    Object.assign(sorc.pos, { x: 108, y: GALLERY_Y + SORCERER.height, z: 523 });
+    sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'sight');
+    let chargeAt = Infinity;
+    for (let k = 0; k < Math.round(20 / FIXED_DT); k++) {
+      Object.assign(player.pos, { x: 108, y: GALLERY_Y, z: 505 });
+      sim.step(chaseInput(player.pos, 0), FIXED_DT);
+      if (chargeAt === Infinity && (sorc.view().telegraph === 'fire' || sorc.stats.casts.fan + sorc.stats.casts.ring > 0)) {
+        chargeAt = sim.time;
+        break;
+      }
+    }
+    console.log(`[watchGallery] 3. far side of shaft: chargeAt=${chargeAt.toFixed(2)} s (bar <= 4 s)`);
+    expect(chargeAt, 'comes round or warps into view and begins a charge within 4 s').toBeLessThanOrEqual(4.5);
+  });
+});

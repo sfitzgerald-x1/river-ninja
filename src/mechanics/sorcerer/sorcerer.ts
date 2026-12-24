@@ -57,7 +57,7 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { approach, clamp, damp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf } from '../../core/math';
+import { approach, clamp, damp, dampAngle, dist3, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle, yawOf } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { ARCHER_AI, shotBookFor } from '../archer';
 import { maySlot, noteArrow, stampEligible, type Eligibility, type PressureArcher, type PressureFacts } from '../archer/pressure';
@@ -326,7 +326,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { /** spells that have left him. fan: every throw, a storm and a cage's last three too */ casts: { fan: 0, ring: 0 }, /** … of them storms (rains) */ storms: 0, /** … and cages that rose */ cages: 0, /** … and times he was gone before a blow landed */ warps: 0, deckWarps: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
+  readonly stats = { /** spells that have left him. fan: every throw, a storm and a cage's last three too */ casts: { fan: 0, ring: 0 }, /** … of them storms (rains) */ storms: 0, /** … and cages that rose */ cages: 0, /** … and times he was gone before a blow landed */ warps: 0, deckWarps: 0, deckWarpNone: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
 
   constructor(
     spawn: EnemySpawn,
@@ -906,7 +906,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       sees: (c, x, z, p) => this.sees(c, x, z, p, this.act === 'charge' ? 0 : undefined),
       rng: this.rng,
       // (never to the other side of a gate or a seal; and one who waits up on a roof goes home by the way he came: never past a wall he could not fly back round)
-      inside: (x, z) => !G.parted(this.pos, { x, z }) && (!(this.way || this.perched) || G.open(ctx, this.pos, { x, y: 0, z })),
+      inside: (x, z) => !G.parted(this.pos, { x, z }) && (!(this.way || this.perched) || G.open(ctx, this.pos, { x, y: 0, z })) && (this.deckY === null || this.seenByCamera(ctx, { x, y: this.floor(ctx, x, z) + SORCERER.height, z })),
       // (mid-cast he comes out where he can throw from)
       ...(Math.max(minFromPlayer ?? 0, this.respect.state() === 'away' ? BERSERK_RESPECT.keep : this.act !== 'none' ? SORCERER.keepMin : 0) > 0 ? { minFromPlayer: Math.max(minFromPlayer ?? 0, this.respect.state() === 'away' ? BERSERK_RESPECT.keep : this.act !== 'none' ? SORCERER.keepMin : 0) } : {}),
     };
@@ -1488,7 +1488,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.freeAt ??= ctx.time;
     // (never the same one three times running, but for the bolts. Not in a heart battle: waiting there, he would leave his share of the turns to the others)
     const had = (q: Spell) => !this.squad?.turn && this.last.length >= R.running && this.last.every((l) => l === q) && ctx.time - this.freeAt! < R.lapse;
-    const whole = wholeOnScreen(ctx, this.pos);
+    const whole = this.deckY !== null ? this.seenByCamera(ctx, this.pos) : wholeOnScreen(ctx, this.pos);
     // (no ring inside a cage that still stands after a broken cast: its way out would lead into the fire)
     const ground = this.fire.cage ? null : this.ringGround(ctx, P);
     const ring: Cast | null = ground && !(R.on && had('ring')) ? { spell: 'ring', ground } : null;
@@ -1734,17 +1734,116 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.keeps) return this.go(null, 0);
     if (this.respect.state() !== 'none') return this.holdBack(ctx, P);
     const castDue = ctx.time >= this.holdUntil - SAME && this.flourish <= 0 && this.restLeft <= 0 && this.act === 'none';
-    if (castDue && this.tryCast(ctx, P)) { this.deckStuckFor = 0; return; }
-    this.keepAway(ctx, P);
-    // Built deck only (Lead 73555233): when a cast is due (waiting === 'no spell', never during cooldown), seen, and no heading for 2.0 s, warp to a clear spot on his deck in view.
-    if (this.deckY !== null && castDue && this.seen && this.waiting === 'no spell') {
-      this.deckStuckFor += ctx.dt;
-      if (this.deckStuckFor >= 2.0 - 1e-6) {
+    if (castDue && this.tryCast(ctx, P)) {
+      this.deckStuckFor = 0;
+      this.deckIdleFor = 0;
+      this.deckAnchor = null;
+      this.deckStillFor = 0;
+      return;
+    }
+    // Built deck only (Lead d3566c01): keep flying round the gallery / out from behind the shaft, and enforce 2 s stall + 4 s outer cast-due clocks on the result (not on waiting reason).
+    if (this.deckY !== null) {
+      if (!this.deckMove(ctx, P)) this.keepAway(ctx, P);
+      if (castDue && this.aware === 'alert' && (this.seen || this.heard)) {
+        this.deckIdleFor += ctx.dt;
+        if (Math.hypot(this.vel.x, this.vel.z) < 0.5) this.deckStuckFor += ctx.dt;
+        else this.deckStuckFor = 0;
+        if (this.deckStuckFor >= 2.0 - 1e-6 || this.deckIdleFor >= 4.0 - 1e-6) {
+          this.deckStuckFor = 0;
+          this.deckIdleFor = 0;
+          // warpSpot at fan.near (or >= 4 m fallback) checks both seenByCamera (2 of 3 clear) and sorcerer's own sees() — never overhead
+          const to = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4);
+          if (to) {
+            this.stats.deckWarps++;
+            this.deckAnchor = null;
+            this.deckStillFor = 0;
+            this.vanish(ctx, to);
+          } else {
+            this.stats.deckWarpNone++;
+            this.deckFlyFar(ctx, P);
+          }
+        }
+      } else {
         this.deckStuckFor = 0;
-        const to = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4);
-        if (to) { this.stats.deckWarps++; this.vanish(ctx, to); }
+        this.deckIdleFor = 0;
       }
-    } else this.deckStuckFor = 0;
+      return;
+    }
+    this.keepAway(ctx, P);
+  }
+  /** Built-deck visibility test (Captain 8f5887bf, Lead d3566c01): on screen AND at least 2 of 3 camera rays (head, middle, staff hand) clear of solids. */
+  private seenByCamera(ctx: SimContext, pos: Vec3): boolean {
+    if (!wholeOnScreen(ctx, pos)) return false;
+    const cam = ctx.input.cameraPos;
+    if (!cam) return true;
+    const r = rightFromYaw(this.yaw);
+    let free = 0;
+    if (ctx.physics.lineOfSight(cam, { x: pos.x, y: pos.y + 1.65, z: pos.z })) free++;
+    if (ctx.physics.lineOfSight(cam, { x: pos.x, y: pos.y + 0.95, z: pos.z })) free++;
+    if (ctx.physics.lineOfSight(cam, { x: pos.x + r.x * 0.45, y: pos.y + PALM, z: pos.z + r.z * 0.45 })) free++;
+    return free >= 2;
+  }
+  /** Built-deck active flight (Lead d3566c01): fly at once when obscured by shaft/post, and take a fresh circling bearing after 2.2 s within 1 m of one place. */
+  private deckMove(ctx: SimContext, P: Vec3): boolean {
+    const G = this.ground!;
+    if (!this.deckAnchor || distXZ(this.pos, this.deckAnchor) > 1.0) {
+      this.deckAnchor = { ...this.pos };
+      this.deckStillFor = 0;
+    } else this.deckStillFor += ctx.dt;
+
+    // Continue an active gallery cruise leg if clear and still moving away from anchor
+    if (ctx.time < this.deckCruiseUntil && this.heading && G.reach(ctx, this.pos, this.heading, 1.0) >= 1.0 - 1e-6) {
+      this.go(this.heading, SORCERER.fly * 0.75);
+      return true;
+    }
+    const obscured = !this.seenByCamera(ctx, this.pos);
+    const lingering = this.deckStillFor >= 2.2 - 1e-6;
+    if (!obscured && !lingering) return false;
+
+    let best: { x: number; z: number } | null = null;
+    let bestScore = -Infinity;
+    for (let i = 0; i < SORCERER_AI.bearings; i++) {
+      const f = forwardFromYaw((i / SORCERER_AI.bearings) * Math.PI * 2);
+      const len = G.reach(ctx, this.pos, f, 6);
+      if (len < 1.5) continue;
+      const step = Math.min(len, 4.5);
+      const x = this.pos.x + f.x * step;
+      const z = this.pos.z + f.z * step;
+      const d = Math.hypot(x - P.x, z - P.z);
+      if (d > 16) continue; // stay within shuriken reach
+      const at = { x, y: this.floor(ctx, x, z) + SORCERER.height, z };
+      const vis = this.seenByCamera(ctx, at);
+      const hasLos = this.sees(ctx, x, z, P);
+      // Prefer unobscured + sorcerer LOS + comfortable 7..13 m range + orbiting perpendicular to player
+      const perp = d > 0.5 ? Math.abs((f.x * (P.z - this.pos.z) - f.z * (P.x - this.pos.x)) / Math.max(0.5, distXZ(this.pos, P))) : 1;
+      const score = (vis ? 40 : 0) + (hasLos ? 15 : 0) + (d >= 4.5 && d <= 14 ? 10 : -Math.abs(d - 9)) + perp * 4 + len * 0.5;
+      if (score > bestScore) { bestScore = score; best = f; }
+    }
+    if (!best) return false;
+    if (obscured) this.stats.deckClearFlights++;
+    else this.stats.deckCircles++;
+    this.deckStillFor = 0;
+    this.deckAnchor = { ...this.pos };
+    this.deckCruiseUntil = ctx.time + 1.1;
+    this.go(best, SORCERER.fly * 0.75);
+    return true;
+  }
+  /** Fallback when warpSpot finds no place on the deck: fly toward the farthest reachable deck bearing from P. */
+  private deckFlyFar(ctx: SimContext, P: Vec3): void {
+    const G = this.ground!;
+    let best: { x: number; z: number } | null = null;
+    let far = -1;
+    for (let i = 0; i < SORCERER_AI.bearings; i++) {
+      const f = forwardFromYaw((i / SORCERER_AI.bearings) * Math.PI * 2);
+      const len = G.reach(ctx, this.pos, f, 8);
+      if (len < 1.2) continue;
+      const d = Math.hypot(this.pos.x + f.x * len - P.x, this.pos.z + f.z * len - P.z);
+      if (d > far) { far = d; best = f; }
+    }
+    if (best) {
+      this.deckCruiseUntil = ctx.time + 1.2;
+      this.go(best, SORCERER.fly);
+    }
   }
   /** Is there a clear line between him, hovering at x / z, and a player standing at `P`? Asked from the height at which he really hangs there, `low` m under
    *  his full one: over ground higher than the player's he sinks (SORCERER.near), and from up where he does not hang he saw over a bank that hid the player. */
@@ -2065,8 +2164,14 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   /** Where the player last stood: a fighter on a rock is out of his reach as one on the ground is. */
   /** Walkable high built floor height if spawned on a deck/gallery above terrain + FLIGHT.low; null on terrain. */
   private deckY: number | null = null;
-  /** s on a built deck with a cast due (`waiting === 'no spell'`) and no heading (Lead 73555233). */
+  /** s on a built deck with a cast due and neither casting nor moving (Lead d3566c01). */
   private deckStuckFor = 0;
+  /** s on a built deck with a cast due and none begun, whatever the reason (4 s outer limit, Lead d3566c01). */
+  private deckIdleFor = 0;
+  /** Gallery circling anchor & dwell outside a cast (keeps moving, <= ~3 s per spot). */
+  private deckAnchor: Vec3 | null = null;
+  private deckStillFor = 0;
+  private deckCruiseUntil = -Infinity;
   private footing = -Infinity;
   private raised = 0;
   /** s he has made no headway on his way home */
