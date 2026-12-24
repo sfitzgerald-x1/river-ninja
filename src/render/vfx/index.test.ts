@@ -72,13 +72,34 @@ describe('blade warnings behind solid cover', () => {
     camera.position.x = 106; expect(frame()).toHaveLength(1);
     a.telegraph = undefined; a.anim = 'idle'; expect(frame()).toHaveLength(0);
   });
-  it('ordinary 3: the timber eave covers the rush at 0.15 s even outside the collision drum', () => {
+  it('ordinary 3: the trimmed eave no longer covers the rush outside the collision drum', () => {
     const { warn, frame, camera } = watch(), a = warn('rush', 112.657);
     a.pos.z = 519.719; a.height = 1.85;
     camera.position.set(108.210, 80.745, 510.988);
-    expect(frame()).toMatchObject([{ over: true, alpha: 1 }]);
+    expect(frame()).toHaveLength(0);
     camera.position.set(109.020, 80.792, 512.777);
     expect(frame()).toHaveLength(0);
+  });
+  it('a narrow post hides the middle only; a wider one hides him, still with one grid visit', () => {
+    const post = (width: number): Solid => ({ id: 9, material: 'wood', box: box3(112-width,y,513.99,112+width,y+5,514.01) });
+    for (const width of [.04, .3]) {
+      const { warn, frame, camera, physics } = watch([post(width)]);
+      camera.position.x = 112;
+      warn('slash', 112);
+      const calls = vi.spyOn(physics, 'queryInto');
+      expect(frame()).toHaveLength(width < .1 ? 0 : 1);
+      expect(calls).toHaveBeenCalledTimes(1);
+    }
+  });
+  it('signHidden keeps the ronin’s warning unless a wall stops the blow', () => {
+    const wall: Solid = { id: 3, material: 'stone', box: box3(108,y,517,116,y+4,517.5) };
+    for (const solids of [[], [wall]]) {
+      const { warn, frame, physics } = watch(solids);
+      warn('rush').signHidden = true;
+      const calls = vi.spyOn(physics, 'queryInto');
+      expect(frame()).toHaveLength(solids.length ? 0 : 1);
+      expect(calls).toHaveBeenCalledTimes(1);
+    }
   });
   it('leaves the open field untouched for every blade warning', () => {
     const { warn, frame } = watch([]);

@@ -105,6 +105,8 @@ const left = (t: Tell) => t.shot >= 0 ? t.eta : Math.max(0, t.air > 0 ? t.air - 
 /** Whether `a` matters more than `b`: a warning still live before one that fades, then the one that strikes sooner (they all run
  *  down together, so the order holds while they live), then what flies before a blade, then the older. */
 const before = (a: Tell, b: Tell) => {
+  // Projected blades take only the space and pulse slots left by the existing marks.
+  if (a.blade !== b.blade) return !a.blade;
   if (a.ended < 0 !== b.ended < 0) return a.ended < 0;
   const d = left(a) - left(b); if (Math.abs(d) > 1e-6) return d < 0;
   return flies(a.kind) !== flies(b.kind) ? flies(a.kind) : a.age > b.age;
@@ -136,7 +138,7 @@ export class OffscreenTells {
   hidden: (id: number) => boolean = () => false;
   /** An attacker in the picture of whose warning nothing can be seen: its mark hangs there. */
   unseen: (id: number) => boolean = () => false;
-  bladeCovered: (id: number, eye: T.Vector3, player: CharacterView) => boolean = () => false;
+  bladeCovered: (id: number, eye: T.Vector3, player: CharacterView, sign: boolean) => boolean = (_, _eye, _player, sign) => sign;
   /** Whether the camera sees that point past everything solid: an arrow in the picture tells of itself only then. */
   sees: (x: number, y: number, z: number) => boolean = () => true;
   private v = new T.Vector3();
@@ -190,6 +192,10 @@ export class OffscreenTells {
         t.air = (e.dangerStart ?? e.duration) + AIR_SPARE; t.landing = e.tellId ?? -1; t.seen = true; t.ended = -1;
       }),
       bus.on('groundTellLit', e => { down(e.ownerId, e.tellId); landed(e.ownerId, e.tellId); }), bus.on('groundTellEnd', e => { down(e.ownerId, e.tellId); landed(e.ownerId, e.tellId); settle(e.ownerId, e.tellId); }), bus.on('groundTellCancel', e => { down(e.ownerId, e.tellId); landed(e.ownerId, e.tellId); settle(e.ownerId, e.tellId); }),
+      // The knight plants before cutting. The swipe is the contact tick even on a miss.
+      bus.on('swipe', e => {
+        for (const t of this.tells) if (t.live && t.id === e.ownerId && t.kind === 'thrust' && t.ended < 0) t.ended = 0;
+      }),
       bus.on('hit', e => { if (e.killed) drop(e.targetId); }),
       bus.on('assassinate', e => drop(e.targetId)),
       bus.on('playerDied', () => this.clear()),
@@ -255,6 +261,7 @@ export class OffscreenTells {
         else if (!t.seen) { t.live = false; continue; }
         // The view shows the tell's end (its blow, or a hit that cancelled it); a committed tell keeps `telegraph`. A charge is not over
         // as it starts: its mark stays for as long as he runs, or thrusts (the Hollow Ronin's dash): no lane on the ground says that he comes.
+        else if (t.kind === 'thrust' && (a.anim === 'thrust' || (a.ninjaClass === 'heavy' && a.anim === 'attack'))) continue;
         else if (t.kind !== 'rush' || (a.anim !== 'rush' && a.anim !== 'thrust')) t.ended = simDt;
       } else if (t.age >= t.duration) {
         // A view that never publishes its wind-up (or no view): the event's own duration, fading from when it ran out.
@@ -343,7 +350,9 @@ export class OffscreenTells {
         v.set(t.x, t.y + (t.spot ? 0.2 : CHEST), t.z).project(camera);
         t.over = v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1;
       }
-      t.blade = t.over && !flies(t.kind) && t.ended < 0 && t.viewed && (t.sign || this.bladeCovered(t.id, camera.position, player));
+      const blade = !flies(t.kind) && t.ended < 0 && t.viewed;
+      if (blade && t.sign && !this.bladeCovered(t.id, camera.position, player, true)) { t.held = 0; t.at = NaN; continue; }
+      t.blade = t.over && blade && (t.sign || this.bladeCovered(t.id, camera.position, player, false));
       if (t.over) { // on screen: its own tell shows it (at a landing spot, the small flames), or the mark does (and stays a moment, for one who slips in and out of sight)
         t.at = NaN;
         // A blade has no afterglow. Re-evaluate cover on this picture alone.
