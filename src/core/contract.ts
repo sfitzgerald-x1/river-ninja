@@ -1938,6 +1938,15 @@ export interface HudView {
     progress: number;
     skippable: boolean;
     skipHint?: string;
+    /** Optional inscription over the shot. Without it only the skip cue can appear. */
+    title?: {
+      name: string;
+      line?: string;
+      season?: 1 | 2 | 3 | 4;
+      /** Leader's shot in entrance fractions; defaults to the whole entrance. */
+      from?: number;
+      to?: number;
+    };
   } | null;
   /** Seconds left before leaving a battle's ground resets it (shown from the 2nd second outside as "Return to the fight" with a brush stroke beneath it; null/absent when inside or before 1 s). `warning`: on a battle's outer strip (Battle.strip), where the sign shows from the first step while the clock stands still. */
   battleAway?: { left: number; of: number; warning?: boolean } | null;
