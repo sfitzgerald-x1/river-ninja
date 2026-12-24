@@ -58,6 +58,6 @@ export function springCrowd(level: Level): GardenCrowd | null {
     refill: { members: back, for: crowd.map((m) => m.id), from: ['spring-door'] },
     swells: [arm1, arm2, first1, first2, 3098, ...rest, ...bandits(back)],
     hides: [{ id: 'spring-door', at: { ...door.inside }, exit: { ...door.out }, maxAtOnce: 4, sign: 'door' }],
-    maxAlive: 16, swell: { of: 3081, at: [2 / 3, 1 / 3], caps: [4, 6, 9] }, batch: 3,
+    maxAlive: 16, swell: { of: 3081, at: [2 / 3, 1 / 3], caps: [4, 6, 6] }, batch: 3, // (PREVIEW: six at once until the bandits' cure on the walk is in; the data says nine)
   };
 }
