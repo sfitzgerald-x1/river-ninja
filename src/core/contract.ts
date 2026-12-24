@@ -434,6 +434,8 @@ export interface EnemySpawn {
   comesDownFor?: Box3[];
   /** Sorceress dress and spells. Absent = she keeps her red. */
   sorceressSeason?: 'autumn';
+  /** Garden leader costume only: pink berserker, green heavy, or warm/cold white wanderer. Absent = ordinary colours. */
+  gardenLeader?: 'spring' | 'summer' | 'winter' | 'winterAsh';
   /** For shoguns: the fort they guard. */
   fortId?: number;
   /** TEST BUILDS ONLY, never authored. The game sets it from `?bosshp=N`. For the two-stage Shogun it is the total
@@ -1553,6 +1555,8 @@ export interface CharacterView {
   ninjaClass?: NinjaClass;
   /** Sorceress dress and spells. Absent = she keeps her red. */
   sorceressSeason?: 'autumn';
+  /** Costume from the leader's spawn, independent of the current season. */
+  gardenLeader?: EnemySpawn['gardenLeader'];
   /** Snow-forest phantom from an ambush spawn (the white, stronger assassin variant; user 2026-12-19); retained after
    *  springing, including phase and death. Absent = an ordinary actor. */
   snowAssassin?: boolean;

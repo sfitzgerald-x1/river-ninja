@@ -147,8 +147,30 @@ function cleaver(b: Brush) {
     [0.592, 0.309], [0.581, 0.343], [0.314, 0.307], [0.21, 0.266]], 0.049);
 }
 
+// A few slivers caught on the moving locks and in the shoulder fur. They
+// share those sockets and the body pass; swatch 99 is invisible without spring.
+function caughtPetals(b: Brush) {
+  for (const [joint, x, y, z, tilt, q] of [
+    ['bow', -.29, .76, -.68, .6, .058], ['bow', -.184, .91, -.73, -.25, .047],
+    ['bow', .48, .57, -.79, .5, .06], ['bow', -.476, .46, -.95, -.72, .071],
+    ['bow', .18, .87, -1.12, -.52, .07], ['bow', .37, .78, -1.21, .1, .054],
+    ['hood', -.21, .31, .29, .75, .053],
+    ['chest', .231, .418, .182, .6, .028], ['chest', .26, .398, .201, -.5, .021],
+    ['chest', .397, .3, .146, .3, .029], ['chest', .355, .386, -.168, -.3, .03],
+    ['chest', .245, .338, -.214, .4, .022],
+  ] as const) {
+    b.joint = joint;
+    b.loft(99, [
+      [x - q * tilt, y - q, z, .001], [x, y, z, q * .54, q * .18],
+      [x + q * tilt * .55, y + q * .6, z - .004, q * .59, q * .146],
+      [x + tilt * q, y + q, z - .007, .001],
+    ], 5, 0, [1, -tilt, 0]);
+  }
+}
+
 export function berserker(b: Brush) {
   crown(b);
+  caughtPetals(b);
   mantle(b);
   breeches(b);
   b.joint = 'sword';
