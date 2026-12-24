@@ -6,7 +6,7 @@ import { EventBus } from '../../core/events';
 import { InkCharacterRenderer } from './index';
 import { joints, model } from './model';
 import { fanRadius, fanSocket, fanSpread } from './peony';
-import { drapePoints, plume, tails } from './peonyCloth';
+import { drapePoints, PeonyCloth, plume, tails } from './peonyCloth';
 import type { PeonyWard } from './peonyPose';
 
 beforeAll(async () => {
@@ -296,6 +296,20 @@ describe('Peony Fan renderer', () => {
       maple.chars.dispose();
     }
   });
+
+  it('restarts the silk at rest when the same visible Lady rewinds from the leaf wave', () =>
+    staged(({ pose, view }) => {
+      const entry = (autumnEntranceS: number) => ({ anim: 'idle', sorceressSeason: 'autumn', autumnEntranceS } as const);
+      const { rig } = pose(entry(2.3), 12);
+      const clean = new PeonyCloth();
+      // Compare several ticks: stale velocity can hide behind a clean first position.
+      for (const t of [0, 0, FIXED_DT, 2 * FIXED_DT]) {
+        expect(pose(entry(t)).rig).toBe(rig);
+        const lady = rig.peony!;
+        clean.advance(view, rig.parts, FIXED_DT, lady.clock, 1, 0);
+        expect(lady.cloth.offsets).toEqual(clean.offsets);
+      }
+    }));
 
   it('clears the autumn arch with the dressed mesh and trailing silk', () =>
     staged(({ pose }) => {
