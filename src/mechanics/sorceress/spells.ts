@@ -166,6 +166,7 @@ export class Light implements ProjectileLike {
     private readonly nth: number,
     /** one of six: what they have cost so far, and which three it belongs to */
     private readonly six: { hits: SixHits; three: number } | null = null,
+    private readonly season?: 'autumn',
   ) {
     this.pos = { ...from };
   }
@@ -278,6 +279,7 @@ export class Light implements ProjectileLike {
       stuck: false,
       nth: this.nth,
       ...(this.phase === 'hang' ? { hangLeft: Math.max(0, SORCERESS.lights.hang - this.hung) } : {}),
+      ...(this.season ? { sorceressSeason: this.season } : {}),
     };
   }
 }

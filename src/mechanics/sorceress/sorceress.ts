@@ -91,6 +91,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   /** Never assassinated (perception.isMajorEnemy): a stealth strike is one heavy blow. */
   readonly major = true;
   readonly groupId: number;
+  private readonly season?: 'autumn';
   readonly fortId: number | undefined;
   readonly health = new Health(SORCERESS.hp);
   pos: Vec3;
@@ -235,6 +236,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   constructor(spawn: EnemySpawn) {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
+    this.season = spawn.sorceressSeason;
     this.fortId = spawn.fortId;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
@@ -1001,7 +1003,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   /** Six seconds off her ground, and she is whole again; not where her battle keeps its wounds. */
   private mend(ctx: SimContext): void {
     const p = ctx.player;
-    if (!p?.alive() || this.stage === 'down' || this.keepsWounds()) {
+    // In any battle, only the battle's own restart() makes a member whole (never her 6 s offFor clock)
+    if (!p?.alive() || this.stage === 'down' || this.keepsWounds() || !!battleOf(ctx.level, this.groupId)) {
       this.offFor = 0;
       return;
     }
@@ -1127,7 +1130,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         to.z = at.z + v.z * t;
       }
     }
-    const l = new Light(ctx.nextId(), this.id, from, to, () => this.mirror(), nth + 1, this.six ? { hits: this.sixHits, three } : null);
+    const l = new Light(ctx.nextId(), this.id, from, to, () => this.mirror(), nth + 1, this.six ? { hits: this.sixHits, three } : null, this.season);
     this.lights.push(l);
     ctx.spawnProjectile(l);
     noteArrow(ctx.physics, l, this, p.id);
@@ -1830,6 +1833,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       ...(warns ? { telegraph: 'fire' as const } : {}),
       ...(act !== 'none' ? { castPattern: act === 'draw' ? ('burst' as const) : w ? ('line' as const) : ('lights' as const), castPhase: warns ? ('charge' as const) : ('release' as const), castT } : {}),
       ...(act === 'charge' || act === 'cast' ? { lightCount: this.six ? (6 as const) : (3 as const) } : {}),
+      ...(this.season ? { sorceressSeason: this.season } : {}),
       ...(w ? { castAim: w.yaw } : {}),
     };
   }

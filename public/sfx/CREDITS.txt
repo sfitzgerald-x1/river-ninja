@@ -1,0 +1,18 @@
+Sound effects of River Ninja (first.bin), made by src/audio/tools/make.py.
+All recordings are CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/); they are cut, filtered and mixed. What is made with OpenAI is no recording and not under CC0: see the end.
+
+"20 Sword Sound Effects (Attacks and Clashes)"
+  Author:  StarNinjas
+  Address: https://opengameart.org/content/20-sword-sound-effects-attacks-and-clashes
+  Licence: CC0 1.0
+  Used in: blade-on-blade/a
+
+Synthesised by the script
+  Wholly:  none
+  In part: none
+
+Made with OpenAI
+  AI-generated sound effects using OpenAI Sound via Codex, 2026-12-24 UTC: cloth-wrapped footfalls; fabric, straw, rope and paper; shallow water and drops; the air of blades, fans, cuffs and puffs. Cut, layered, filtered and level-matched for River Ninja.
+  Licence: NOT CC0. No licence for further use is granted here.
+  Terms:   https://openai.com/policies/terms-of-use/ and https://openai.com/policies/service-terms/
+  Used in: step-earth/a, step-wood/a, step-stone/a, step-snow/a, step-water/a, step-skim/a, sword-swish/a, sword-swish-heavy/a, hit-body/a, hit-body-heavy/a, shuriken-throw/a

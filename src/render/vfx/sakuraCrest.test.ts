@@ -17,6 +17,19 @@ function setup() {
   return { scene, camera, crest, mesh, wave, draw };
 }
 
+it('switches from folded petals to maple leaves in the same batch and back', () => {
+  const { mesh, wave, draw, scene } = setup();
+  draw(wave);
+  const pink = mesh.instanceColor!.array.slice(), petal = mesh.geometry;
+  draw({ ...wave, autumn:true });
+  expect(mesh.geometry).not.toBe(petal);
+  expect(mesh.instanceColor!.array.slice(0,3)).not.toEqual(pink.slice(0,3));
+  expect(mesh.geometry.index!.count).toBeLessThan(petal.index!.count);
+  draw(wave);
+  expect(mesh.instanceColor!.array).toEqual(pink);
+  expect(scene.children).toHaveLength(1);
+});
+
 it('cups both sides and splits the tip into two lobes', () => {
   const { mesh } = setup();
   const pos = mesh.geometry.getAttribute('position');

@@ -408,6 +408,7 @@ export class Grove {
         } else if (rigid.bamboo) {
           this.canes.push(this.springs.add(rigid,matrix,p.x,p.z));
         }
+        if(rigid.bamboo) this.fade.screens.plant(rigid.transform,matrix,snow);
       }
       if (rigid) {
         if(kind==='cedar') { rigid.bark=3; rigid.grow(seed,p.y,yaw,scale); }
@@ -552,6 +553,7 @@ export class Grove {
         materials.set(materialKey, material);
       }
       const meshes=stand.build(materials.get(materialKey)!, templates, terrain,occlusion);
+      if(key==='bamboo') this.fade.screens.setSprays(meshes[0].geometry);
       this.meshes.push(...meshes);
       if(brush(stand.kind)) {
         // One program and eye uniform for all base casters. The shadow map
@@ -590,7 +592,7 @@ export class Grove {
   }
 
   install(kit: Awaited<ReturnType<typeof readForest>>) {
-    this.forest = new Forest(this.trees, kit, this.terrain,this.occlusion,this.sun,this.walls);
+    this.forest = new Forest(this.trees, kit, this.terrain,this.occlusion,this.sun,this.walls,this.fade);
     this.crest=crestStand(this.rim,kit);
     for (const [key, stand] of this.stands) {
       if (stand.kind === 'pine' || maple(stand.kind) || stand.kind === 'blossom') {
@@ -621,9 +623,14 @@ export class Grove {
       const actor=actors[i];
       if(actor.kind!=='player') continue;
       const p=actor.pos;
-      chest.set(p.x,p.y+actor.height*.60,p.z,actor.height); // same target as Sight
+      chest.set(p.x,p.y+actor.height*.60,p.z,1); // same target as Sight
       if((chest.x-eye.x)**2+(chest.y-eye.y)**2+(chest.z-eye.z)**2>256) chest.w=0;
       break;
+    }
+    if(chest.w && camera) this.fade.screens.update(camera,actors,dt,chest);
+    else {
+      this.fade.screens.resetStrikes();
+      this.fade.cherries.count.value=0;
     }
     const moved = survey!==this.fade.survey.value || this.eye.distanceToSquared(eye) >= 1;
     this.fade.survey.value=survey;
@@ -642,6 +649,7 @@ export class Grove {
       if(chest.w) {
         const clearing=this.hiddenClearing;
         const visible=clearing && this.frustum.intersectsSphere(clearing) ? clearing : undefined;
+        this.fade.cherries.update(eye,chest,this.fade.screens,visible);
         this.fade.updateFringe(eye,actors,visible);
       }
       if(reuse) return false;
