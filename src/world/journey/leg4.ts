@@ -47,6 +47,8 @@ import { palaceAfterStretch } from './palace/palace';
 import { pondCrossingAfterStretch } from './pondCrossing';
 import { woodBridgesAfterStretch } from './woodBridge';
 import { bridgePostsAfterStretch } from './bridgePosts';
+import { watchV2AfterStretch } from './watchV2';
+import { WATCH_V2_ON } from './watchV2On';
 import { Heightfield } from '../../core/terrain';
 
 type XZ = [number, number];
@@ -718,6 +720,9 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // ONLY AUTUMN TREES ALONG THE GATES' PATHS (leg 3's; autumnPathMaples.ts): pines turned to maples where they stand, after all that plants or clears.
   // It takes no id
   if (AUTUMN_PATH_MAPLES_ON.on) addPostStretch(P.out, autumnPathMaplesAfterStretch);
+  // THE WATCH on the meadow below the falls (leg 3's; watchV2.ts), off by default: after all that plants, so its ground stays clear; ids of its own,
+  // so no other id moves
+  if (WATCH_V2_ON.on) addPostStretch(P.out, watchV2AfterStretch);
   return P.out;
 }
 

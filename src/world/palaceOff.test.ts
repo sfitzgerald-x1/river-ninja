@@ -38,6 +38,7 @@ import { GATES_FORK_ON } from './journey/gatesFork';
 import { KNIGHT_POSTS_ON, WAYSTATION_SHRINE_GONE } from './journey/leg3';
 import { LESSON_GONE } from './journey/lesson';
 import { PALACE_STAGES } from './journey/palace/palace';
+import { WATCH_V2_ON } from './journey/watchV2On';
 import { WAYSTATION_VILLAGE_ON } from './journey/waystationVillageOn';
 import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
@@ -99,6 +100,7 @@ const LATER: Record<string, { on: boolean }> = {
   RING_GROUND_ON,
   SAKURA_GROUND_ON,
   SAKURA_MAZE_ON,
+  WATCH_V2_ON,
   WAYSTATION_SHRINE_GONE,
   WAYSTATION_VILLAGE_ON,
   WOOD_BRIDGE_ON,
