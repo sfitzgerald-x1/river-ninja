@@ -6,6 +6,8 @@ import { templeWash, plume, steel } from './shogun';
 import { wandererWash } from './wanderer';
 import { shatter } from './fracture';
 import { bendRobe, robePoints } from './robe';
+import { peonyWash } from './peony';
+import { bendDrape, drapePoints } from './peonyCloth';
 
 // A seeded dry brush: broken parallel bristles over a mottled wash. Generated once for
 // the entire cast, including the scarves. Coordinates follow each piece's sweep.
@@ -241,6 +243,10 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
         uniform vec4 staffPlane;
         attribute vec4 weave;
       #endif
+      #ifdef PEONY
+        uniform vec3 drape[${drapePoints}];
+        attribute vec4 weave;
+      #endif
       attribute vec3 swatch;
       varying vec3 dye,n;
       varying float grazing;
@@ -325,6 +331,14 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
               joint=belt*(1.-t)+joint*t;
             }
             ${bendRobe}
+          #endif
+          #ifdef PEONY
+            // Sewn to the belt at the top, hanging free of the pelvis below.
+            if(swatch.x==${sockets.indexOf('topString')}.) {
+              float t=smoothstep(-.02,.28,-position.y);
+              joint=sockets[${sockets.indexOf('hips')}]*(1.-t)+joint*t;
+            }
+            ${bendDrape}
           #endif
           // Lift only the trailing ends of the Empress's robe. Pin the sash
           // and let each gore catch the ascending current at a different time.
@@ -538,6 +552,9 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
               finishInk(mix(vec3(.62,.31,1.),vec3(1.,.96,1.),core));
               return;
             }
+          #endif
+          #ifdef PEONY
+            ${peonyWash}
           #endif
           #ifdef WANDERER
             ${wandererWash}

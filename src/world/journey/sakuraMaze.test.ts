@@ -8,7 +8,7 @@ import { TEACHING_WAY, teachingHeavyProblems } from '../ascent/validate';
 import { expectCaught, lateOwn, within, type LateOwn } from './latePieces.testkit';
 import { SAKURA_GROUND_ON } from '../sakuraGround';
 import { SAKURA_HIDDEN_ON } from './sakuraHidden';
-import { SAKURA_MAZE as S, SAKURA_MAZE_ON, SAKURA_STEPS_ON, sakuraTrail } from './sakuraMaze';
+import { KING_WALL, SAKURA_MAZE as S, SAKURA_MAZE_ON, SAKURA_STEPS_ON, sakuraTrail } from './sakuraMaze';
 
 const d2 = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const mid = (s: Level['solids'][number]) => [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2] as const;
@@ -39,7 +39,9 @@ describe('the sakura maze', () => {
     const old = off.solids.filter((s) => !rib(s)), gone = old.filter((s) => !now.has(s.id)), had = new Set(old.map((s) => s.id));
     console.log(`SAKURA MAZE seed 1 removes: ${JSON.stringify(gone.reduce((m: Record<string, number>, s) => ({ ...m, [s.tag ?? s.material]: (m[s.tag ?? s.material] ?? 0) + 1 }), {}))}`);
     expect(gone.filter((s) => s.tag !== 'trunk' && s.tag !== 'rock' && s.tag !== 'outcrop')).toEqual([]); // (loose boulders on the trail or beside the wall go too)
-    expect([...now.keys()].filter((id) => !had.has(id)), 'a piece nobody planted').toEqual([]);
+    // (the King's wall's last piece, `closeKingWall`: after every other solid, so outside the maze's own numbers, with a fixed one below nought)
+    expect(on.solids.filter((s) => s.id === KING_WALL.back.id).map((s) => s.tag)).toEqual(['king-wall']);
+    expect([...now.keys()].filter((id) => !had.has(id)), 'a piece nobody planted').toEqual([KING_WALL.back.id]);
     for (const s of old) if (now.has(s.id)) expect(now.get(s.id)!.box).toEqual(s.box);
     const foes = new Map(on.spawns.enemies.map((e) => [e.id, e]));
     for (const e of off.spawns.enemies) expect(foes.get(e.id)).toEqual(e);
