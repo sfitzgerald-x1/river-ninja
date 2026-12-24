@@ -1,4 +1,4 @@
-// THE FIGHT FOR THE WATCH (watchV2Fight.ts, `WATCH_V2_ON`, off by default) on the finished journey, seed 1: eighteen posts with dry, free footing, the
+// THE FIGHT FOR THE WATCH (watchV2Fight.ts, `WATCH_V2_ON`, on by default) on the finished journey, seed 1: eighteen posts with dry, free footing, the
 // camp's open fire and its distance to the lookouts, one sleeping battle the level check accepts, the well on the gallery (locked while one of the
 // eighteen lives, one heart, once, kept by the save), the places the other threads ask for (printed), and nothing of it with the switch off.
 // NO FIGHTING here: the well's row runs the game's own battle code over stand-ins that only live or die.
@@ -11,13 +11,13 @@ import { Sim } from '../../core/sim';
 import { DRINK_S, HeartBattles, LID_S } from '../../game/battles';
 import { HeartTracker } from '../../game/hearts';
 import { applySaveToLevel, parseSave, serializeSave, type RunSave } from '../../game/runSave';
-import { battleProblems, battleWarnings, onGround } from '../../mechanics/shared/battle';
+import { battleProblems, battleWarnings, onGround, standsBy } from '../../mechanics/shared/battle';
 import { NINJA, PLAYER } from '../../mechanics/shared/tuning';
 import { buildJourney, type PostStretchJob } from '../ascent/journey';
 import { STRETCH_OF } from '../stretch';
 import { HEART_WELL } from './heartWell';
-import { WATCH_V2 as W, WATCH_V2_TAGS as T, watchV2Flights, watchV2Walk } from './watchV2';
-import { WATCH_V2_FIGHT as F, watchV2BayPosts, watchV2FightAfterStretch, watchV2StandBy } from './watchV2Fight';
+import { WATCH_V2 as W, WATCH_V2_TAGS as T, watchV2Flights, watchV2Routes, watchV2Walk } from './watchV2';
+import { WATCH_V2_FIGHT as F, watchV2BayPosts, watchV2FightAfterStretch, watchV2GalleryBox, watchV2StandBy } from './watchV2Fight';
 import { WATCH_V2_ON } from './watchV2On';
 
 const LONG = 600_000;
@@ -83,13 +83,15 @@ describe('the fight for the watch (seed 1)', () => {
     });
   };
 
-  it('switched off it changes nothing: no id, no enemy, no battle of it, and its job leaves the level as it was', () => {
-    expect(WATCH_V2_ON.on).toBe(false);
+  it('is switched on by default; switched off it changes nothing: no id, no enemy, no battle of it, and its job leaves the level as it was', () => {
+    expect(WATCH_V2_ON.on).toBe(true);
     expect([...off.solids, ...off.decor].filter(inRange)).toEqual([]);
     expect(off.spawns.enemies.filter((e) => ALL.includes(e.id) || e.groupId === GROUP)).toEqual([]);
     expect((off.battles ?? []).filter((b) => b.groupId === GROUP)).toEqual([]);
     const copy = structuredClone(off), record = structuredClone(STRETCH_OF.get(off)!), was = structuredClone(record);
-    watchV2FightAfterStretch(copy, {} as Parameters<PostStretchJob>[1], record);
+    const prev = WATCH_V2_ON.on;
+    WATCH_V2_ON.on = false;
+    try { watchV2FightAfterStretch(copy, {} as Parameters<PostStretchJob>[1], record); } finally { WATCH_V2_ON.on = prev; }
     expect(copy).toEqual(off);
     expect(record).toEqual(was);
   }, LONG);
@@ -133,17 +135,20 @@ describe('the fight for the watch (seed 1)', () => {
       standBy: watchV2StandBy(),
     });
     expect(well).toEqual({ x: 108, y: DECK, z: 514 });
+    // (whoever steals up to the camp from the south is on the ground before he is there: no "Return to the fight")
+    expect(Math.min(...ground!.map((b) => b.min.z))).toBe(424);
+    expect(onGround(ground!, 99, 432), 'the way up to the camp, (99, 432)').toBe(true);
     console.log(`THE WATCH's GROUND, west edges from z ${ground![0].min.z} up: ${ground!.map((b) => b.min.x.toFixed(2)).join(', ')}. Warnings: ${battleWarnings(on).join(' ') || 'none'}`);
     expect(battleProblems(on)).toEqual([]);
   }, LONG);
 
   it('each red keeps his lookout and the two the gallery until he comes there or strikes there; and the table for the Mechanics Lead', () => {
-    const { standBy, lanes, ground } = battle(), wakes = standBy!, posts = watchV2BayPosts(), top = posts[5].landingBox;
+    const { standBy, lanes, ground } = battle(), wakes = standBy!, posts = watchV2BayPosts(), top = posts[5].landingBox, floor = watchV2GalleryBox();
     expect(lanes!.far).toEqual([2144, 2145, 2146, 2147, 2148, 2149, 2157]);
     expect(wakes).toEqual([
       ...posts.map((q, i) => ({ id: 2150 + i, on: [q.landingBox, q.stairBox], also: [2144 + i] })),
-      { id: 2156, on: [top], also: [2157] },
-      { id: 2157, on: [top], also: [2156] },
+      { id: 2156, on: [top, floor], also: [2157] },
+      { id: 2157, on: [top, floor], also: [2156] },
     ]);
     for (const { id, on: places } of wakes) for (const q of places!)
       expect(ground!.some((g) => q.min.x < g.max.x && g.min.x < q.max.x && q.min.z < g.max.z && g.min.z < q.max.z), `${id}: ${at(q.min)} to ${at(q.max)} is on the ground`).toBe(true);
@@ -170,7 +175,7 @@ describe('the fight for the watch (seed 1)', () => {
     console.log([
       'THE TABLE FOR THE MECHANICS LEAD, (x, y, z):',
       `top deck: middle (${W.x}, ${deck.y}, ${W.z}), floor ${deck.r.toFixed(2)} m in radius, clear to ${deck.clear.toFixed(2)} m (the rim); on it, m from the middle: ${[...deck.least].map(([tag, m]) => `${tag} ${m.toFixed(2)}`).join(', ')}`,
-      `ronin ${at(spawn(RONIN).pos)}, sorcerer ${at(spawn(SORCERER).pos)}; both wake on ${size(top)}`,
+      `ronin ${at(spawn(RONIN).pos)}, sorcerer ${at(spawn(SORCERER).pos)}; both wake on ${size(top)} and on the gallery's floor ${size(floor)}`,
       ...posts.map((q, i) => `bay ${i + 1}: archer ${ARCHERS[i]} ${at(spawn(ARCHERS[i]).pos)}, red ${REDS[i]} ${at(spawn(REDS[i]).pos)}; landing ${size(q.landingBox)}, stair ${size(q.stairBox)}`),
       `camp alarm ${at(fire)}; its four ${CAMP.map((id) => at(spawn(id).pos)).join(' ')}`,
       'from the tower to the rims:',
@@ -252,7 +257,8 @@ describe('the fight for the watch (seed 1)', () => {
       const body = (p: Vec3) => ({ kind: 'ninja' as const, pos: { ...p }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, bounds: () => box3(p.x - 0.35, p.y, p.z - 0.35, p.x + 0.35, p.y + 1.7, p.z + 0.35), update: () => undefined });
       for (const e of level.spawns.enemies)
         sim.actors.push({ ...body(e.pos), id: e.id, faction: 'enemy', groupId: GROUP, hp: () => hp.get(e.id)!, maxHp: () => 1, alive: () => hp.get(e.id)! > 0, awareness: () => 'unaware' } as unknown as Actor);
-      const he = { ...body({ x: 108, y: DECK, z: 511.8 }), kind: 'player' as const, id: 1, faction: 'player' as const, hp: () => hearts.maxHp, maxHp: () => hearts.maxHp, alive: () => true, awareness: () => 'unaware' as const, view: () => ({ grounded: true }), heal: () => 0 };
+      const stance = { grounded: true };
+      const he = { ...body({ x: 108, y: DECK, z: 511.8 }), kind: 'player' as const, id: 1, faction: 'player' as const, hp: () => hearts.maxHp, maxHp: () => hearts.maxHp, alive: () => true, awareness: () => 'unaware' as const, view: () => ({ ...stance }), heal: () => 0 };
       sim.player = he as unknown as Actor;
       sim.actors.unshift(sim.player);
       const seen: string[] = [];
@@ -274,9 +280,39 @@ describe('the fight for the watch (seed 1)', () => {
         return parseSave(serializeSave(s), { level: 'journey', seed: 1 })!;
       };
       const line = () => battles.line(he as unknown as Parameters<HeartBattles['line']>[0], null)?.says;
-      return { battles, hearts, removed, hp, seen, wait, save, line, won: () => won, state: () => battles.list()[0] };
+      /** he is at `pos` from now on, on his feet or not */
+      const put = (pos: Vec3, grounded: boolean): void => {
+        Object.assign(he.pos, pos);
+        stance.grounded = grounded;
+      };
+      const waits = (id: number): boolean => standsBy(sim.physics, { id });
+      return { put, waits, battles, hearts, removed, hp, seen, wait, save, line, won: () => won, state: () => battles.list()[0] };
     };
     const FULL = LID_S + DRINK_S + 0.5;
+
+    it('over the cornice: hanging at the gallery’s rim wakes neither of the top’s two, his feet on its floor wake both', () => {
+      const p = page(null), two = () => [p.waits(RONIN), p.waits(SORCERER)];
+      const [, beam, rim, floor] = watchV2Routes().find((r) => r.name === 'cornice')!.holds;
+      const asleep: [string, Vec3, boolean][] = [
+        ['on the beam under the rim', { ...beam.on, y: beam.top }, true],
+        ['hanging at the rim', { ...rim.from, y: rim.top - BODY_SIZE.player.height }, false],
+        ['in the air over the floor', { ...floor.on, y: DECK + 0.2 }, false],
+      ];
+      p.put(asleep[0][1], true);
+      p.wait(0.1, false);
+      // (one of the camp falls: the battle begins for all of them, and the two on the gallery stand by)
+      p.hp.set(CAMP[0], 0);
+      for (const [what, pos, grounded] of asleep) {
+        p.put(pos, grounded);
+        p.wait(0.5, false);
+        expect([p.state().state, ...two()], what).toEqual(['fighting', true, true]);
+      }
+      // (this place is not on the last landing: the floor alone wakes them)
+      expect(onGround([watchV2BayPosts()[5].landingBox], floor.on.x, floor.on.z)).toBe(false);
+      p.put({ ...floor.on, y: DECK }, true);
+      p.wait(0.1, false);
+      expect(two(), 'his feet on the floor').toEqual([false, false]);
+    }, LONG);
 
     it('one closed body, its roof and its mark, over the battle’s well', () => {
       const pieces = on.solids.filter((s) => s.tag?.startsWith(HEART_WELL.tag) && inRange(s));

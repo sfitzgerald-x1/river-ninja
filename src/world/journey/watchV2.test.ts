@@ -1,4 +1,4 @@
-// THE WATCH, second version (watchV2.ts, `WATCH_V2_ON`, off by default) on the finished journey, seed 1: what stands there, that its
+// THE WATCH, second version (watchV2.ts, `WATCH_V2_ON`, on by default) on the finished journey, seed 1: what stands there, that its
 // bare stone cannot be climbed and its edges can, and that nothing else changes. Then the real player: up the stair, along the walk round its fallen
 // flight and up its one sill, through all six lookouts, onto the gallery and onto the roof's peak, never inside a piece of it; the break and each of
 // the two outside routes ten times over, his head never against anything; and not up the bare shaft.
@@ -53,8 +53,8 @@ describe('the watch, second version (seed 1)', () => {
   const tagged = (tag: string) => mine.filter((s) => s.tag === tag);
   const ground = ({ x, z }: XZ, from: number) => ph.groundHeight(x, z, from).y;
 
-  it('is switched off by default, and then nothing of it exists', () => {
-    expect(WATCH_V2_ON.on).toBe(false);
+  it('is switched on by default; switched off, nothing of it exists', () => {
+    expect(WATCH_V2_ON.on).toBe(true);
     const tags = new Set<string>(Object.values(T));
     expect(off.solids.filter((s) => inRange(s) || s.group === W.group || tags.has(s.tag ?? '')).map(name)).toEqual([]);
   });

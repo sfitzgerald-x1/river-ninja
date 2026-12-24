@@ -74,6 +74,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // the campfire's three: the berserker and two whites
     changed: { groups: [345] },
   },
+  {
+    edition: 9,
+    news: 'A great watchtower stands below the falls, its camp and lookouts manned, with a heart well on its top gallery.',
+    // the Watch's eighteen (group 245): four in the camp, twelve in the six lookouts, a ronin and a sorcerer on the gallery
+    changed: { ids: [[2140, 2157]] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */

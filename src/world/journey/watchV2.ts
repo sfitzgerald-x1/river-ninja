@@ -1,4 +1,4 @@
-// THE WATCH, second version (watchV2On.ts, off by default), step 1: a bare tower of stone and wood on the flat meadow east of the river, below
+// THE WATCH, second version (watchV2On.ts, on by default), step 1: a bare tower of stone and wood on the flat meadow east of the river, below
 // the falls' cliff. A round shaft, a stair round its outside with six lookout bays, an open gallery on top and a solid roof he can stand on.
 // Solids only.
 //
@@ -155,7 +155,8 @@ export const WATCH_V2 = {
    *  `flat`: up to here from a side's middle the rim is as good as straight, one long piece */
   parapet: { r: 9.7, side: 0.4, height: 0.55, gap: 1.9, flat: 1.39 },
   well: { r: 1.5, height: 0.8 },
-  posts: { n: 8, at: 6.5, r: 0.3 },
+  /** the roof's round posts: at most 0.4 m thick (the Lead), so that they hide little of the fight between them */
+  posts: { n: 8, at: 6.5, r: 0.2 },
   /** swept: wide low courses at the eaves, narrow ones at the top. `first`: the eave's own height, an edge to catch; each further course is a step he
    *  walks up (0.39 m: at 0.4 rounding would decide). `r`: the lowest of the `radii` */
   roof: { r: 8.2, eaves: 81.2, first: 0.51, peak: 86, radii: [8.2, 7.2, 6.25, 5.4, 4.6, 3.9, 3.25, 2.65, 2.1, 1.65, 1.3, 1] },
