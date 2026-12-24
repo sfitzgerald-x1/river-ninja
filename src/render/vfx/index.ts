@@ -115,7 +115,7 @@ const burstChecksPerFrame = 10 * 2 * 96;
 /** Room in the stamps for several casters' fire at once: a full buffer drops strokes, and what will hurt must be seen. The rings and lanes have
  *  `GREAT_FIRES` between them (two rings of 8 m whole; more are thinned evenly, each keeping its part), the places where fire lands their own. */
 const GREAT_FIRES = 5200, WARNING_STAMPS = GREAT_FIRES + SMALL_FLAMES;
-type Type = 'violetWarp' | 'gutter' | 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'anew' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+type Type = 'violetWarp' | 'sealOut' | 'gateIn' | 'gutter' | 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'anew' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 /** Cleanups that must wait until the frame carrying their step is drawn (a hit's own frame is always drawn, death or not):
  *  queued while a frame's sim steps run (events), made due when that frame is drawn, run at the next frame's start. The
  *  loop batches several fixed steps per render frame, so a hit in step 1 and a death, disengage or defeat in step 2 would
@@ -1560,6 +1560,14 @@ export class InkVfx implements VfxSystem {
         this.ground(s, 0.035);
       }),
       bus.on('teleport', e => {
+        if (e.entrance === 'seatedShogun') {
+          this.cancel('sealOut', e.actorId); this.cancel('gateIn', e.actorId);
+          // Scene strokes use render dt, not the frozen battle clock. Never open a
+          // combat portal (arrival eye, warning paint and impact burst).
+          const arrive = e.phase === 'appear';
+          if (e.duration > 0) this.stroke(arrive ? 'gateIn' : 'sealOut', arrive ? e.to : e.from, e.duration, e.actorId);
+          return;
+        }
         if (this.actor(e.actorId)?.ninjaClass === 'sorceress') {
           if (e.phase === 'vanish') {
             this.cancel('tell', e.actorId); this.cancel('mark', e.actorId);
@@ -1609,6 +1617,7 @@ export class InkVfx implements VfxSystem {
         s.pos.y += 1.05;
       }),
       bus.on('teleportCancelled', e => {
+        this.cancel('sealOut', e.actorId); this.cancel('gateIn', e.actorId);
         this.huntMarks.withdraw(e.actorId); // (withdrawn on the step the hunt withdraws it)
         this.cancel('violetWarp', e.actorId);
         this.portals.cancel(e);
@@ -2300,6 +2309,7 @@ export class InkVfx implements VfxSystem {
         break;
       }
       case 'spawn': if (s.id === RETURN_OWNER) this.tagOwner = RETURN_OWNER; this.entrance(s, t); this.tagOwner = -1; break;
+      case 'sealOut': case 'gateIn': this.encounters!.gardenWarp(s.pos, t, s.type === 'gateIn'); break;
       case 'appear': case 'vanish': this.portal(s, t); break;
       case 'crush': {
         const size = Math.min(1.45 + 3.51 * (1 - fade ** 4), Math.max(0, 1.18 * this.depth(s.pos) / this.portalZoom));

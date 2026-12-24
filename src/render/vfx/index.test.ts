@@ -37,6 +37,34 @@ function harness() {
 }
 afterEach(() => vi.unstubAllGlobals());
 
+it('garden warp sinks seated, rises standing and skips without combat cues on a stopped sim clock', () => {
+  const { bus, vfx, stamps, ribbons, drops, scene, ctx } = harness();
+  const warp = { actorId: 2, from: v3(1, 0, -8), to: v3(-1, 0, -9), duration: 0.6, entrance: 'seatedShogun' } as const;
+  const eye = vi.spyOn(vfx as unknown as { portalCue(): void }, 'portalCue');
+  const frame = (dt: number) => {
+    vfx.update(dt, [], 10);
+    vfx.drawScreen(ctx, 800, 600, 10, () => ({ visible: true, x: 400, y: 300, depth: 8 }));
+    expect(eye).not.toHaveBeenCalled();
+    expect((scene.getObjectByName('Ink decals') as T.InstancedMesh).count + ribbons.count + drops.count).toBe(0);
+    const m = new T.Matrix4();
+    if (stamps.count) stamps.getMatrixAt(0, m);
+    return m.elements;
+  };
+  frame(0);
+  bus.emit('teleport', { ...warp, phase: 'vanish' });
+  const low = frame(0.2);
+  expect(low[12]).toBe(1); expect(low[0]).toBeGreaterThan(low[5]);
+  expect(frame(0)[13]).toBe(low[13]);
+  expect(frame(0.2)[13]).toBeLessThan(low[13]);
+  bus.emit('teleport', { ...warp, phase: 'appear' });
+  const rising = frame(0.2), high = frame(0.2);
+  expect(high[12]).toBe(-1); expect(high[13]).toBeGreaterThan(rising[13]); expect(high[5]).toBeGreaterThan(high[0]);
+  frame(0.21); expect(stamps.count).toBe(0);
+  bus.emit('teleport', { ...warp, phase: 'vanish' }); frame(0.1);
+  bus.emit('teleportCancelled', { actorId: 2, pos: warp.from, reason: 'skip' });
+  frame(0); expect(stamps.count).toBe(0);
+});
+
 const runner = (anim: CharacterView['anim'], speed: number, grounded = true) => ({
   kind: 'player', id: 1, pos: v3(0, 0, -6.5), anim, vel: v3(0, 0, -speed), height: 1.7, hp: 5, grounded,
 } as CharacterView);
