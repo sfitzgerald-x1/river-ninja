@@ -1120,6 +1120,7 @@ const loop = new Loop({
       vfx?.setBattles?.(list);
     }
     const burning = fire.views();
+    if (vfx && 'setWeatherTime' in vfx && typeof vfx.setWeatherTime === 'function') vfx.setWeatherTime(visualTime);
     vfx?.update(dt, views, t, projectiles, burning);
     world.update(stage.camera, visualTime, dt, views, projectiles);
     const hv: HudView = components.hudView(sim, paused);
