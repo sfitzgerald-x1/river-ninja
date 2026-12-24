@@ -380,3 +380,90 @@ describe('RunSave.seenEntrances', () => {
     expect(serializeSave(save({ seenEntrances: ['a'] }))).toContain('"seenEntrances":["a"]');
   });
 });
+
+describe('BossEntrance multi-shot (shots?)', () => {
+  const summer = (): BossEntranceSpec => spec({
+    id: 'summer-tower',
+    duration: 3.0,
+    shots: [
+      { until: 0.8, camPos: [{ x: 10, y: 2, z: 0 }], lookAt: [{ x: 10, y: 2, z: 10 }] },
+      {
+        until: 2.5,
+        camPos: [{ x: 20, y: 1, z: 20 }, { x: 20, y: 6, z: 20 }, { x: 20, y: 11, z: 20 }],
+        lookAt: [{ x: 30, y: 2, z: 30 }, { x: 30, y: 7, z: 30 }, { x: 30, y: 12, z: 30 }],
+      },
+    ],
+  });
+
+  it('hard cuts at shot boundaries, interpolates evenly within a shot, and returns behind the player facing the last lookAt', () => {
+    const e = new BossEntrance();
+    // Player target at (0, 1.5, 0), camera initially behind looking +Z (yaw = 0) at (0, 2.5, -5)
+    const cam = { position: { x: 0, y: 2.5, z: -5 }, target: { x: 0, y: 1.5, z: 0 }, yaw: 0 };
+    e.trigger(summer());
+
+    // Shot 1 (0..0.8 s): single point holds still
+    e.step(0.4, emptyInput());
+    e.applyCamera(cam, null);
+    expect(cam.position).toEqual({ x: 10, y: 2, z: 0 });
+    expect(cam.target).toEqual({ x: 10, y: 2, z: 10 });
+
+    // Hard cut right at 0.8 s -> start of shot 2
+    e.step(0.4, emptyInput()); // elapsed = 0.8
+    e.applyCamera(cam, null);
+    expect(cam.position.x).toBeCloseTo(20, 5);
+    expect(cam.position.y).toBeCloseTo(1, 5);
+    expect(cam.target.y).toBeCloseTo(2, 5);
+
+    // Midpoint of shot 2 (0.8 + 0.85 = 1.65 s) -> middle point (20, 6, 20) -> (30, 7, 30)
+    e.step(0.85, emptyInput()); // elapsed = 1.65
+    e.applyCamera(cam, null);
+    expect(cam.position.y).toBeCloseTo(6, 5);
+    expect(cam.target.y).toBeCloseTo(7, 5);
+
+    // Return leg (2.5..3.0 s): midway back at 2.75 s
+    e.step(1.1, emptyInput()); // elapsed = 2.75
+    e.applyCamera(cam, null);
+    expect(cam.target.x).toBeGreaterThan(0);
+    expect(cam.target.x).toBeLessThan(30);
+
+    // Finished at 3.0 s: camera sits behind (0, 1.5, 0) at distance 5, looking toward (30, 12, 30) (yaw = pi/4)
+    expect(e.step(0.25, emptyInput()).ended).toBe(true);
+    e.applyCamera(cam, null);
+    const wantYaw = Math.atan2(30, 30);
+    expect(cam.yaw).toBeCloseTo(wantYaw, 5);
+    expect(cam.target).toEqual({ x: 0, y: 1.5, z: 0 });
+    expect(cam.position.x).toBeCloseTo(-Math.sin(wantYaw) * 5, 5);
+    expect(cam.position.y).toBeCloseTo(2.5, 5);
+    expect(cam.position.z).toBeCloseTo(-Math.cos(wantYaw) * 5, 5);
+  });
+
+  it('skipping a seen multi-shot entrance produces the exact same end camera behind the player looking at the last lookAt', () => {
+    const e = new BossEntrance({ seen: ['summer-tower'] });
+    const cam = { position: { x: 0, y: 2.5, z: -5 }, target: { x: 0, y: 1.5, z: 0 }, yaw: 0 };
+    e.trigger(summer());
+    e.step(0.1, emptyInput());
+    e.applyCamera(cam, null);
+    const skip = emptyInput();
+    skip.pressed.jump = true;
+    expect(e.step(0.05, skip).skipped).toBe(true);
+    e.applyCamera(cam, null);
+    const wantYaw = Math.atan2(30, 30);
+    expect(cam.yaw).toBeCloseTo(wantYaw, 5);
+    expect(cam.target).toEqual({ x: 0, y: 1.5, z: 0 });
+    expect(cam.position.x).toBeCloseTo(-Math.sin(wantYaw) * 5, 5);
+    expect(cam.position.z).toBeCloseTo(-Math.cos(wantYaw) * 5, 5);
+  });
+
+  it('absent shots leaves single-shot entrances step-for-step unchanged (never touches yaw)', () => {
+    const e = new BossEntrance();
+    const cam = { position: { x: 0, y: 2.5, z: -5 }, target: { x: 0, y: 1.5, z: 0 }, yaw: 0.7 };
+    e.trigger(spec({ duration: 1 }));
+    e.step(0.5, emptyInput());
+    e.applyCamera(cam, null);
+    e.step(0.5, emptyInput());
+    e.applyCamera(cam, null);
+    expect(cam.position).toEqual({ x: 0, y: 2.5, z: -5 });
+    expect(cam.target).toEqual({ x: 0, y: 1.5, z: 0 });
+    expect(cam.yaw).toBe(0.7);
+  });
+});
