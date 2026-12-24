@@ -258,6 +258,8 @@ function cramped(ground: readonly Box3[]): boolean {
 
 /** m of water nobody of a battle may be knocked into, and how near its ground such water may not lie. */
 const DEEP = 0.9, BESIDE = 2;
+/** m a zone that only gives back (`returnOnly`) may reach onto a ground before it counts as water there: on open floor it would take him out of the fight (the Mechanics Lead). */
+const RETURN_IN = 0.5;
 /** A place with deep water (a river's, or a 'deepWater' zone) on this ground or beside it. Zones exactly; rivers every half metre, the edges
  *  included (a deep spot smaller than that is not found: nobody could stand in it). The land under
  *  the water is the terrain alone: ground on a deck or a bridge over deep water is refused too, though nobody could fall in there. */
@@ -265,7 +267,10 @@ function deepWater(level: Level, ground: readonly Box3[]): { x: number; z: numbe
   const land = new Heightfield(level.terrain);
   for (const b of ground) {
     const x0 = b.min.x - BESIDE, x1 = b.max.x + BESIDE, z0 = b.min.z - BESIDE, z1 = b.max.z + BESIDE;
-    for (const { kind, box: q } of level.zones) if (kind === 'deepWater' && q.min.x <= x1 && q.max.x >= x0 && q.min.z <= z1 && q.max.z >= z0) return { x: Math.max(q.min.x, x0), z: Math.max(q.min.z, z0) };
+    // (a zone that only gives back whoever comes down behind a wall, Zone.returnOnly, is passed over, as by everything that looks ahead: but not where it reaches onto the ground itself)
+    const onto = (q: Box3, k: 'x' | 'z') => Math.min(q.max[k], b.max[k]) - Math.max(q.min[k], b.min[k]) > Math.min(RETURN_IN, (b.max[k] - b.min[k]) / 2);
+    for (const { kind, box: q, returnOnly } of level.zones) if (kind === 'deepWater' && q.min.x <= x1 && q.max.x >= x0 && q.min.z <= z1 && q.max.z >= z0 && (!returnOnly || (onto(q, 'x') && onto(q, 'z'))))
+      return { x: Math.max(q.min.x, x0), z: Math.max(q.min.z, z0) };
     const nx = Math.ceil((x1 - x0) / 0.5), nz = Math.ceil((z1 - z0) / 0.5);
     for (let i = 0; i <= nx; i++) for (let k = 0; k <= nz; k++) {
       const x = Math.min(x0 + i * 0.5, x1), z = Math.min(z0 + k * 0.5, z1);
