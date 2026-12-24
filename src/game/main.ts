@@ -35,6 +35,7 @@ import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
 import { loadLevel } from './prebuiltLevel';
 import { BOOT, fillTarget, type BootStep } from './bootProgress';
+import { waitBootVideo, yieldFrame } from './bootYield';
 /** Prebuilt level assets by level id (vite.config.ts prebuiltLevels; absent in the dev server and tests). */
 declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
 const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
@@ -57,9 +58,12 @@ import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, 
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
 const stage = createStage();
+// Give an already-started, visible #boot-scene <video> a bounded chance to present its first playing frame before heavy work begins.
+await waitBootVideo(document);
 await bootStage('shaping the valley…', BOOT.level);
 // the prebuilt default level when the build shipped one (prebuiltLevel.ts), else built here as before
 const { level, source: levelSource } = await loadLevel(new URLSearchParams(gatedSearch()), components.buildLevel, PREBUILT_LEVELS);
+await yieldFrame();
 // the archers' no-draw zones use the AUTHORED ambush triggers (#423 review): snapshot them before a save reload or a
 // debug start prunes level.spawns.enemies (applySaveToLevel / applyDebugStart below)
 rememberAuthoredZones(level);
@@ -204,6 +208,7 @@ const keepers = new GateKeepers(barred?.facts() ?? [], () => sim.actors, sim.phy
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
 await bootStage('planting the forest…', BOOT.scene);
 prepareNav(sim.physics);
+await yieldFrame();
 // burning ground (boss fire, the player's Fire ability): one registry per Sim; the game passes its views to the VFX
 const fire = fireField(sim.physics);
 // The run (user: "You defeat the following bosses in a run without dying."): timer + kills + bosses; a death ends it.
@@ -273,15 +278,18 @@ cam.snap(player.pos, level.spawns.playerYaw);
 let stepDt = FIXED_DT;
 const world = components.createWorldRenderer();
 world.init(level, stage.scene, stage.renderer, sim.events, () => sim.time + stepDt); // same event clock as chars / VFX
+await yieldFrame();
 sim.events.on('gate', ({ fortId, closed, seal, closeIn }) =>
   seal ? world.setSealOpen?.(fortId) : closeIn !== undefined ? world.setGateClosing?.(fortId, closeIn, sim.time) : world.setGateClosed?.(fortId, closed),
 );
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
 chars.attach?.(sim.events, () => sim.time + stepDt); // teleport / abilityUsed: the Phase launch and the Fire release, for the player's pose
+await yieldFrame();
 const vfx = components.createVfx();
 vfx?.attach(sim.events, () => sim.time + stepDt); // same event clock as the characters: the Berserk eruption peaks on the brace frame
 vfx?.init(stage.scene, stage.camera);
+await yieldFrame();
 const groundSampler: GroundSampler = (x, z, nearY) => {
   const g = sim.physics.groundHeight(x, z, nearY + 0.5);
   return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : sim.physics.terrain.normal(x, z) };

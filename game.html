@@ -84,10 +84,15 @@
           var offline = null; // replaced by scripts/single-file.mjs: one wide WebP per season, no video
           var upright = matchMedia('(orientation: portrait)').matches;
           var path = './loading/' + scene + (upright ? '-phone' : '');
-          still.onload = function () {
-            if (offline || !still.isConnected || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-            var net = navigator.connection;
-            if (net && (net.saveData || /2g|3g/.test(net.effectiveType))) return;
+          var net = navigator.connection;
+          var limited = net && (net.saveData || /2g|3g/.test(net.effectiveType));
+          // Small and portrait screens keep the original byte budget, including landscape phones.
+          var large = !upright && !limited && innerWidth >= 1000;
+          still.fetchPriority = 'high';
+          still.src = offline ? offline[scene] : path + (large ? '-hd.webp' : '.webp');
+          // Start decoding in parallel. Waiting for image.onload lets the level build delay playback by seconds.
+          if (!offline && !limited && !matchMedia('(prefers-reduced-motion: reduce)').matches) startFilm();
+          function startFilm() {
             var film = document.createElement('video');
             var ext = film.canPlayType('video/mp4; codecs="avc1.4D401F"') ? '.mp4' : '.webm';
             if (ext === '.webm' && !film.canPlayType('video/webm; codecs="vp9"')) return;
@@ -109,8 +114,7 @@
             observer.observe(document.body, { childList: true, subtree: true });
             film.src = path + ext;
             film.play().catch(stop); // low-power mode or autoplay disabled: leave the still
-          };
-          still.src = offline ? offline[scene] : path + '.webp';
+          }
 
           // Optional preview hold (?bootHold=10): keeps the loading screen visible for up to 30 s so a reviewer can
           // watch a full loop without touching main.ts. Never active on ordinary visits.
@@ -155,12 +159,29 @@
         window.__rnBootFail = fail;
         window.addEventListener('error', function (e) { fail(e && e.message); });
         window.addEventListener('unhandledrejection', function (e) { fail(e && e.reason && (e.reason.message || e.reason)); });
-        // The entry module sets window.__rnBooted as its first statement. 'load' fires after module scripts have run (or
-        // failed to download), so if the flag is missing then, the game never started (the bundler drops an onerror
-        // attribute on the entry script, so this is the reliable check).
-        window.addEventListener('load', function () { if (!window.__rnBooted) fail('The game files could not be downloaded.'); });
+        // A failed bootstrap module never runs. The dynamic import below handles failures after that.
+        window.addEventListener('load', function () { if (!window.__rnStarting && !window.__rnBooted) fail('The game files could not be downloaded.'); });
       })();
     </script>
-    <script type="module" src="./src/game/main.ts"></script>
+    <script type="module">
+      // A static import puts every game chunk ahead of the opening picture and video on a cold connection.
+      // Give the selected media a head start, never wait on a failed download or a hidden tab.
+      window.__rnStarting = true;
+      const film = document.querySelector('#boot-scene video');
+      if (film && !document.hidden && !film.error && film.readyState < 1) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(done, 260);
+          function done() {
+            clearTimeout(timer);
+            film.removeEventListener('loadedmetadata', done);
+            film.removeEventListener('error', done);
+            resolve();
+          }
+          film.addEventListener('loadedmetadata', done);
+          film.addEventListener('error', done);
+        });
+      }
+      import('./src/game/main.ts').catch((error) => window.__rnBootFail(error.message));
+    </script>
   </body>
 </html>
