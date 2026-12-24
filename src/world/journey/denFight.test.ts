@@ -13,6 +13,8 @@ import { battleProblems, onGround } from '../../mechanics/shared/battle';
 import { buildJourney } from '../ascent/journey';
 import { EMPRESS_DEN_ON } from '../empressDen';
 import { STRETCH_OF } from '../stretch';
+import { CAMPFIRE_GROUND_ON } from '../campfireGround';
+import { CAMPFIRE_ON } from './campfire';
 import { DEN, DEN_ON } from './den';
 import { DEN_FIGHT, DEN_FIGHT_ON, denGround } from './denFight';
 import { along, EMPRESS_WOODS } from './empressWoods';
@@ -48,7 +50,9 @@ const toSolid = (s: Solid, p: P2): number => {
 };
 
 function build(seed: number, place: boolean, fight: boolean): Level {
-  const switches = [DEN_ON, DEN_FIGHT_ON, EMPRESS_DEN_ON], was = switches.map((s) => s.on);
+  const switches = [DEN_ON, DEN_FIGHT_ON, EMPRESS_DEN_ON, CAMPFIRE_ON, CAMPFIRE_GROUND_ON], was = switches.map((s) => s.on);
+  // (without the campfire, the other heart battle: here the den's is the only one)
+  CAMPFIRE_ON.on = CAMPFIRE_GROUND_ON.on = false;
   DEN_ON.on = place;
   DEN_FIGHT_ON.on = fight;
   // (the clearing's levelled ground comes with the den: in every state here, so that it is no difference between them)

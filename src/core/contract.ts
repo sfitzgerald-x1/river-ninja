@@ -1210,6 +1210,9 @@ export interface Battle {
    *  While it is neither won nor asleep the ground also takes the place of each member's own leash, unless his spawn has a narrower box of
    *  its own. Absent = none of this (the turn alone). */
   ground?: Box3[];
+  /** Vertical platform leap pairs (Summer's stacked-platform tower): each pair connects a lower and higher ledge (3.5 m).
+   *  Absent means nobody leaps; `low` and `high` mark the middle of a stretch of rim, not a single spot. */
+  leaps?: readonly { readonly low: Vec3; readonly high: Vec3 }[];
   /** GROUND ONLY WHILE ONE OF THEM LIVES, besides `ground` (the garden's tower and its three archers): each part's `boxes` count as `ground` does while any of its `ids`
    *  (members) lives. From the step after the last of them has fallen the player is outside there: the 10 s run, his hits from there are turned, nothing is begun at him.
    *  `above` (optional): only feet at or above this y are on the part (e.g. 1 m below the balcony floor, clear of double jumps beneath it); feet below it are on whatever
@@ -1237,10 +1240,18 @@ export interface Battle {
    *  circle does not call it, a free place does. Absent = all at once. */
   up?: { max: number };
   /** Who stands by at first: awake, in plain sight at his post, his guard up, starting nothing. He joins when `fallen` of the others are
-   *  down, or when the player attacks him: then he joins at once. Any blow of the player's that reaches him counts as an attack, also one
-   *  meant for somebody else: a shuriken, fire, the circle. He turns it, takes nothing from it and joins. While he stands by nothing takes
-   *  health from him. He counts as living. Each `id` is a member's; `fallen` is at least 1 and at most the number of the others. Absent = nobody. */
-  standBy?: { id: number; fallen: number }[];
+   *  down, when the player's grounded feet step onto `on`, or when the player attacks him (or any member in `also`): then he joins at once.
+   *  Any blow of the player's that reaches him counts as an attack, also one meant for somebody else: a shuriken, fire, the circle. He turns
+   *  it, takes nothing from it and joins. While he stands by nothing takes health from him. He counts as living. Each `id` is a member's. Absent = nobody. */
+  standBy?: {
+    id: number;
+    /** Join once this many other members have fallen. Absent = joins only on `on` or a blow. */
+    fallen?: number;
+    /** Join when the player's grounded feet are on any of these boxes (never while hanging under it). Absent = fallen/blow only. */
+    on?: Box3[];
+    /** Also join when any of these member ids is struck (e.g. a bay's paired archer). Absent = own blow only. */
+    also?: number[];
+  }[];
   /** How it begins. For `quiet` s nothing of theirs starts, not even an answer to a blow. The first turn is `first`'s (a member's id;
    *  absent = anyone's). Until `alone` s after the beginning at most one of them is within 6 m of him, and only one in his view begins
    *  anything. `mourning`: until it begins its members stand as mourners (CharacterView.mourning). Absent = like any fight. */
@@ -1486,6 +1497,16 @@ export interface PetalWaveView {
   strips: readonly { u: number; at: number; floor: number; live: boolean }[];
 }
 
+/** One landing-spot cue for the Sorcerer's 24-ball sky-rain (published from hang through fall; absent if blocked by a roof/tree). */
+export interface RainMarkView {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  left: number;
+  of: number;
+}
+
 export interface CharacterView {
   id: number;
   kind: CharacterKind;
@@ -1611,6 +1632,8 @@ export interface CharacterView {
   petalWave?: PetalWaveView;
   /** With castPattern 'lights': 3 (usual) or 6 (≤ 50% health, every other light cast); absent otherwise. */
   lightCount?: 3 | 6;
+  /** Sky-rain landing cues while the Sorcerer's rain balls hang or fall (reused array; absent otherwise). */
+  rainMarks?: readonly RainMarkView[];
   /** Horizontal metres from his position to where the cast stops, clipped to the first solid (so a pillar that blocks a
    *  bolt shows as cover). 'fan': one entry per bolt, left to right (to its floor contact, or its range); 'line': one
    *  entry, the line's length to the first wall. Absent = renderers draw a short direction tell only. */

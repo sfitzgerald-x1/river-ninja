@@ -422,3 +422,53 @@ describe('7. outside a battle', () => {
     expect(far).toEqual(off);
   }, 120_000);
 });
+
+// ------------------------------------------------------------------------------------------------------------------ 8
+describe('8. two-lane battle (far lane settleTurn)', () => {
+  const twoLane = (far: number[]) => ({ ground: [GROUND], lanes: { far } });
+
+  it('callOff while a blade holds the blades lane frees the far lane at once (red before !t.holds fix)', () => {
+    const f = build([archer(7801, -4, 14), bladeSpawn(7803, at(0, 0, 4), PI, { groupId: G })], at(0, 0, 3), twoLane([7801]));
+    f.w.alertAll();
+    const t = squadFor(f.w.sim.physics, G).turn!;
+    // Wait until archer 7801 holds the far lane (drawing)
+    expect(f.run(6, () => t.holds(7801))).toBe(true);
+    // Blade 7803 holds the blades lane at the same moment (so t.current() === 7803 !== 7801)
+    t.begin(7803, f.w.sim.time, f.w.sim.time + 2);
+    expect(t.current()).toBe(7803);
+    expect(t.holds(7801)).toBe(true);
+    // Calling off the archer's draw must free the far lane immediately even while blade 7803 holds the blades lane
+    f.a[0].callOff(f.w.ctx());
+    expect(t.holds(7801), 'far lane freed immediately on callOff while blade holds blades lane').toBe(false);
+    expect(t.holds(7803), 'blade still holds blades lane').toBe(true);
+  });
+
+  it('two archers and a blade in a two-lane battle for 30 s: far lane frees within one step of every arrow landing and never has two holders', () => {
+    const f = build([archer(7801, -5, 16), archer(7802, 5, 16), bladeSpawn(7803, at(0, 0, 5), PI, { groupId: G })], at(0, 0, 4), twoLane([7801, 7802]));
+    f.w.alertAll();
+    const t = squadFor(f.w.sim.physics, G).turn!;
+    let maxBowOpen = 0, farStuck = 0, arrows = 0;
+    const endedArrows = new Map<number, number>(); // archerId -> step when its arrow became dead/stuck
+    for (let i = 0; i < 30 * 60; i++) {
+      f.step();
+      const openDraws = f.a.filter((a) => a.debug().shot === 'draw').length;
+      if (openDraws > maxBowOpen) maxBowOpen = openDraws;
+      for (const a of f.a) {
+        const raw = a as unknown as { turnArrow: { alive(): boolean; view(): { stuck?: boolean } } | null; shot: string };
+        const busy = raw.shot === 'draw' || raw.shot === 'jab' || raw.shot === 'jabStrike' || (raw.turnArrow !== null && raw.turnArrow.alive() && !raw.turnArrow.view().stuck);
+        if (!busy && t.holds(a.id)) {
+          const prev = endedArrows.get(a.id);
+          if (prev === undefined) endedArrows.set(a.id, i);
+          else if (i - prev >= 1) farStuck++;
+        } else endedArrows.delete(a.id);
+      }
+      arrows = f.w.releases().length;
+    }
+    const stats = t.stats;
+    line('8', `two-lane 30 s: maxBowOpen=${maxBowOpen}, arrows=${arrows}, farStuck=${farStuck}, stats=${JSON.stringify(stats)}`);
+    expect(arrows, 'archers shoot in two-lane battle').toBeGreaterThan(0);
+    expect(maxBowOpen, 'never two far warnings open at once').toBeLessThanOrEqual(1);
+    expect(farStuck, 'far lane always freed within 1 step of arrow landing/abort').toBe(0);
+    expect(stats.overran, 'no far-lane overrun').toBe(0);
+  }, 60_000);
+});
