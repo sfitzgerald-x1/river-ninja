@@ -10,6 +10,7 @@ import { fireField } from '../shared/fire';
 import { LAUNCH } from '../shared/tuning';
 import { aimedAt } from '../ronin/bots';
 import { createBerserker } from '../berserker';
+import { createCombatKit } from '../combat';
 import { createSorcerer } from '../sorcerer';
 import { isWisp, WispCoven } from '../wisp';
 import { Battles, BATTLE } from './battle';
@@ -1151,7 +1152,7 @@ describe('keepTold: every running battle keeps its living members told while the
     ];
     l.spawns = { ...l.spawns, enemies: sp };
     const w = setupReal([], at(0, 0, 3), l, 0);
-    const deps = { shuriken: w.kit.shuriken };
+    const deps = { shuriken: createCombatKit().shuriken };
     const ber = createBerserker(sp[0], l, deps), sor = createSorcerer(sp[1], l, deps);
     w.sim.add(ber);
     w.sim.add(sor);
