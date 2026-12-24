@@ -128,13 +128,20 @@ describe("the garden's battle on the finished level (seed 1)", () => {
     const sim = new Sim(M), p = components.createPlayer(sim, M), i = looking(p.pos, yaw), { shuriken } = createCombatKit();
     // (two at a time, as the runner calls them)
     const wave = new WallWave({ groupId: GARDEN_BATTLE_GROUP, ids: W.wave1.slice(0, 2), points: S.descents.map((d) => ({ top: d.top, floor: d.foot, yaw: d.yaw })) }, (s) => new NinjaActor(s, { shuriken }, M));
-    for (let n = 0; n < 12 / FIXED_DT && wave.state().phase !== 'down'; n++) { wave.step(sim.context(i, FIXED_DT)); sim.step(i, FIXED_DT); }
+    // (where he lands is read in the step he lands in: the first one down goes on while the other still comes)
+    const landed = new Map<number, Vec3>();
+    for (let n = 0; n < 12 / FIXED_DT && wave.state().phase !== 'down'; n++) {
+      wave.step(sim.context(i, FIXED_DT));
+      sim.step(i, FIXED_DT);
+      for (const m of wave.members) if (m.landedAt !== null && !landed.has(m.ninja.id)) landed.set(m.ninja.id, { ...m.ninja.pos });
+    }
     expect(wave.state().phase, `${wave.members.length} on the wall`).toBe('down');
     for (const m of wave.members) {
       const stood = m.leftAt! - wave.state().signAt!, fell = m.landedAt! - m.leftAt!;
       expect(stood, `${m.ninja.id} was off the wall after ${stood.toFixed(2)} s`).toBeGreaterThan(WALL_WAVE.signTime - 0.05);
       expect(fell, `${m.ninja.id} on his way down`).toBeLessThan(WALL_WAVE.descentMax + 0.3);
-      expect(Math.hypot(m.ninja.pos.x - m.point.floor.x, m.ninja.pos.z - m.point.floor.z), `${m.ninja.id} landed at ${show(m.ninja.pos)}, not ${show(m.point.floor)}`).toBeLessThan(2.5);
+      const q = landed.get(m.ninja.id)!;
+      expect(Math.hypot(q.x - m.point.floor.x, q.z - m.point.floor.z), `${m.ninja.id} landed at ${show(q)}, not ${show(m.point.floor)}`).toBeLessThan(0.7);
     }
   }, T);
 });
