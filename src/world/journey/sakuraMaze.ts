@@ -6,6 +6,7 @@
 import type { BarredGate, Growth, Level } from '../../core/contract';
 import { box3, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
+import { SAKURA_BANK_BEFORE } from '../sakuraBank';
 import { plantBlend, SAKURA_BLEND_ON } from './sakuraBlend';
 import { finishHidden, plantHidden, SAKURA_HIDDEN_ON } from './sakuraHidden';
 import { Parts } from './kit';
@@ -364,7 +365,9 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   const P = new Parts(ctx.terrain, 1, S.group);
   const h = (x: number, z: number) => P.hf.height(x, z);
   const at = ([x, z]: P2): Vec3 => ({ x, y: h(x, z), z });
-  const slope = (x: number, z: number) => (Math.atan(Math.hypot(h(x + 1, z) - h(x - 1, z), h(x, z + 1) - h(x, z - 1)) / 2) * 180) / Math.PI;
+  const preBank = SAKURA_BANK_BEFORE.get(ctx.terrain);
+  const hs = (x: number, z: number) => (preBank ? preBank.hf.height(x, z) : h(x, z));
+  const slope = (x: number, z: number) => (Math.atan(Math.hypot(hs(x + 1, z) - hs(x - 1, z), hs(x, z + 1) - hs(x, z - 1)) / 2) * 180) / Math.PI;
   const phys = new PhysicsWorld({ terrain: ctx.terrain, solids: [], zones: [], rivers: [...ctx.ground.rivers] } as unknown as Level);
   const wet = (x: number, z: number, m: number) => [[0, 0], [m, 0], [-m, 0], [0, m], [0, -m]].some(([a, b]) => !!phys.waterAt(x + a, z + b));
   const trail = sakuraTrail();
@@ -431,7 +434,10 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   // --- solids that were there and stay, and the ones this file stands
   const goes = (b: Box3) => P.out.clear.some((c) => { const x = (b.min.x + b.max.x) / 2, z = (b.min.z + b.max.z) / 2; return x >= c.box.min.x && x <= c.box.max.x && z >= c.box.min.z && z <= c.box.max.z; });
   const standing = ctx.ground.solids.filter((s) => !(s.tag === 'trunk' && goes(s.box)) && s.box.max.x > 0 && s.box.min.x < 130 && s.box.max.z > -262 && s.box.min.z < -60).map((s) => s.box);
-  const clearOf = (x: number, z: number, m: number) => standing.every((b) => Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z)) > m);
+  const preRemoved = (preBank?.removed ?? []).filter((s) => !(s.tag === 'trunk' && goes(s.box)) && s.box.max.x > 0 && s.box.min.x < 130 && s.box.max.z > -262 && s.box.min.z < -60).map((s) => s.box);
+  const clearOf = (x: number, z: number, m: number) =>
+    standing.every((b) => Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z)) > m) &&
+    preRemoved.every((b) => Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z)) > m);
   const wall = (x0: number, x1: number, z0: number, z1: number, y0: number, y1: number, tag: string) => {
     const s = P.solid(box3(x0, y0, z0, x1, y1, z1), tag === 'sakura-water-grate' ? 'wood' : 'stone', { tag, group: S.group });
     s.climbable = false;
@@ -588,9 +594,9 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   // (on a slope the line may pass over a trunk or under its foot: only one that it meets counts)
   for (const from of men('camp2')) for (const to of [...men('hollow'), S.caches.gate]) {
     const run = Math.hypot(to[0] - from[0], to[1] - from[1]), [ux, uz] = [(to[0] - from[0]) / run, (to[1] - from[1]) / run];
-    const [ya, yb] = [h(...from) + 1.55, h(...to) + (to === S.caches.gate ? 1.2 : 1.55)];
+    const [ya, yb] = [hs(...from) + 1.55, hs(...to) + (to === S.caches.gate ? 1.2 : 1.55)];
     const meets = (x: number, z: number, top: number) => {
-      const s = (x - from[0]) * ux + (z - from[1]) * uz, over = ya + ((yb - ya) * s) / run - h(x, z);
+      const s = (x - from[0]) * ux + (z - from[1]) * uz, over = ya + ((yb - ya) * s) / run - hs(x, z);
       return s > 0.5 && s < run - 0.5 && segD(x, z, from, to) < 0.3 && over > -0.4 && over < top - 0.15;
     };
     if (cherries.some(([x, z], i) => meets(x, z, tops[i]))) continue;
