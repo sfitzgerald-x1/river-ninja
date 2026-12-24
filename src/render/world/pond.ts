@@ -4,6 +4,7 @@ import { withNib } from '../ink/nib';
 import type { Fall, River } from '../../core/contract';
 import type { Grove } from './grove';
 import { riverGeometry } from './river';
+import { gardenWater } from './gardenWater';
 import { confluence, fanWash, moatStrip, mouthWash } from './confluence';
 import type { Heightfield } from '../../core/terrain';
 
@@ -47,26 +48,26 @@ export class Pond {
   private readonly bole=new T.CylinderGeometry(.43,.5,1,7).translate(0,.5,0);
 
   /** Only the King's two strips share a pass. Preserve each mouth and its own wash. */
-  static planes(still:readonly River[],field:T.Texture,rivers:readonly River[],terrain?:Heightfield,falls?:readonly Fall[]) {
+  static planes(still:readonly River[],field:T.Texture,rivers:readonly River[],terrain?:Heightfield,falls?:readonly Fall[],garden=false) {
     const ring=still.find(r=>moatStrip(r,'ring'));
     const east=ring && still.find(r=>r.surfaceY[0]===ring.surfaceY[0] && moatStrip(r,'east'));
     return still.filter(r=>r!==east).map(r=>{
-      const pond=new Pond(r,field,rivers,terrain,falls);
+      const pond=new Pond(r,field,rivers,terrain,falls,garden);
       if(r===ring && east) pond.addStrip(east,field,rivers,terrain,falls);
       return pond;
     });
   }
 
-  constructor(r:River, field:T.Texture,rivers:readonly River[]=[],terrain?:Heightfield,falls?:readonly Fall[]) {
+  constructor(r:River, field:T.Texture,rivers:readonly River[]=[],terrain?:Heightfield,falls?:readonly Fall[],garden=false) {
     this.y=r.surfaceY[0];
     this.mirror.scale.y=-1;
     this.mirror.position.y=2*this.y;
     this.scene.add(this.mirror);
     this.scene.background=new T.Color('#dae3e0');
-    this.addStrip(r,field,rivers,terrain,falls);
+    this.addStrip(r,field,rivers,terrain,falls,garden);
   }
 
-  private addStrip(r:River,field:T.Texture,rivers:readonly River[],terrain?:Heightfield,falls?:readonly Fall[]) {
+  private addStrip(r:River,field:T.Texture,rivers:readonly River[],terrain?:Heightfield,falls?:readonly Fall[],garden=false) {
     const mouth=terrain && confluence(r,rivers,terrain,falls);
     const geometry=riverGeometry(r);
     const mesh=new T.Mesh(geometry,new T.ShaderMaterial({
@@ -105,7 +106,7 @@ export class Pond {
           vec3 image=texture2D(pool,clamp(uv+delta,.002,.998)).rgb;
           float glancing=1.-abs(normalize(cameraPosition-p).y);
           vec3 water=mix(vec3(.041,.157,.176),vec3(.26,.414,.42),.56+brush.r);
-          vec3 tint=mix(water,image,.41+glancing*.31);
+          vec3 tint=mix(water,image,.41+glancing*.31);${garden ? gardenWater(r) : ''}
           tint+=vec3(.13,.16,.19)*brush.g;
           tint+=vec3(.83,.85,.79)*(.32*circle+.26*smoothstep(.27,.43,brush.g+ripple*.12));
           float nib=1.;
