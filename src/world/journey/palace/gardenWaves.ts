@@ -25,8 +25,9 @@ const BOWS: readonly { id: number; at: P2; top: number }[] = [
   { id: 3125, at: [56.9, 875.8], top: HIGH }, { id: 3126, at: [66.8, 880.9], top: HIGH }, { id: 3127, at: [73.2, 881.7], top: HIGH }, { id: 3128, at: [85.9, 878.2], top: HIGH }, { id: 3129, at: [85.6, 871.8], top: HIGH },
 ];
 /** THE NINE BANDITS (the user, 24 Dec: the walk first, half bandits and half bows): three stand on the walk from the start, four storm out of the gate as it bursts, two up the plaza's stairs onto the walk's lower arms and two
- *  onto the plaza, and two follow through the gate as soon as there is room (at most 16 up) */
-const ON_THE_WALK: readonly { id: number; at: P2; top: number }[] = [{ id: 3120, at: [55, 869.3], top: MID }, { id: 3121, at: [55, 886], top: MID }, { id: 3122, at: [59.2, 877.9], top: HIGH }];
+ *  onto the plaza, and two follow through the gate as soon as there is room (at most 16 up). The three stand near the head of the stair from the seal: he is pressed within 4 to 5 s of having control (the captain; from the far
+ *  arms and the gate it took them 10) */
+const ON_THE_WALK: readonly { id: number; at: P2; top: number }[] = [{ id: 3120, at: [48.9, 880.4], top: MID }, { id: 3121, at: [46.9, 870.4], top: MID }, { id: 3122, at: [59.2, 877.9], top: HIGH }];
 /** up the two plaza stairs: where they run to, over the stair's foot and head */
 const UP_THE_STAIRS: Readonly<Record<number, { foot: P2; head: P2; post: P2 }>> = {
   3094: { foot: [91.2, 869], head: [83.4, 869], post: [80, 869.2] }, 3095: { foot: [91.2, 886], head: [83.4, 886], post: [79.5, 886.3] },
