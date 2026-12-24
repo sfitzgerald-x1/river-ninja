@@ -3,7 +3,8 @@
 // He is drawn by the characters renderer; ?chars=grey (or B) shows the simple stand-in made here instead.
 // ?ground=journey: the same two scenes on the real ground of the journey.
 // URL options (screenshots): ?scene=1|2 · ?alert=1 · ?freeze=charge|ring|cagewarn|cage|fan|hit|fall|splash (&after=<s from his landing>) · ?view=side · ?chase=run|sprint|round · ?near=1 · ?turn=1 · ?debug=1 · ?hp=500
-// ?far=1: the way he moved before (SORCERER.close = false: 15 to 18 m away, no opening after a spell).
+// ?far=1: the way he moved before (SORCERER.close = false: 15 to 18 m away, and no warp).
+// ?warp=0: he takes every blow, as before (SORCERER.warp.on = false).
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
@@ -34,6 +35,7 @@ import { buildJourney } from '../../world';
 
 const params = new URLSearchParams(location.search);
 if (params.get('far') === '1') (SORCERER as { close: boolean }).close = false; // (before anything is spawned)
+if (params.get('warp') === '0') (SORCERER.warp as { on: boolean }).on = false;
 const stage = createStage();
 // ?ground=journey: the REAL ground of the journey, drawn as in the game, with his spawns alone on it (this page only: he is
 // placed in no level). SPOT: open road after the first boss with room for his flight (`Ground`).
@@ -205,7 +207,7 @@ function drawOverlay(ctx: CanvasRenderingContext2D): void {
     ctx.fillStyle = '#151515';
     if (isSorcerer(a)) {
       const d = a.debug();
-      ctx.fillText(`${d.awareness} ${d.struck ?? (d.darting ? 'darts' : d.act)}${d.spell ? ` ${d.spell}` : ''} ${v.hp} hp${d.waiting ? ` (waits: ${d.waiting})` : ''}`, head.x, head.y - 8);
+      ctx.fillText(`${d.awareness} ${d.struck ?? (d.warping ? 'warps' : d.darting ? 'darts' : d.act)}${d.spell ? ` ${d.spell}` : ''} ${v.hp} hp${d.waiting ? ` (waits: ${d.waiting})` : ''}`, head.x, head.y - 8);
     }
   }
   ctx.textAlign = 'left';
@@ -216,21 +218,25 @@ function drawOverlay(ctx: CanvasRenderingContext2D): void {
   ctx.fillStyle = '#151515';
   const cleared = enemies.every((e) => !e.alive());
   ctx.fillText(`Scene ${SCENES[scene].name}${cleared ? '. Cleared: N again, T other scene' : '. N: again, T: other scene'}${frozen ? ' (frozen, Z)' : ''}`, 20, y + 18);
-  if (s) ctx.fillText(`Spells: ${s.stats.casts.fan} fans, ${s.stats.casts.ring} rings, ${s.stats.cages} cages. Casts you broke: ${s.stats.broken}`, 20, y + 36);
+  if (s) ctx.fillText(`Spells: ${s.stats.casts.fan} throws (${s.stats.storms} storms), ${s.stats.casts.ring} rings, ${s.stats.cages} cages. Warps: ${s.stats.warps}. Health: ${s.hp()} of ${s.maxHp()}`, 20, y + 36);
 }
 
 pocOverlay('The Sorcerer', [
   'Click the view to capture the mouse; Esc releases it. W A S D move, Space jump, Shift tap: dodge roll, hold: sprint, C / Ctrl: sneak',
   'Left click: sword, E: shuriken, Q: lock on. You start with four hearts, as in the game.',
-  'He takes off when he sees you and keeps 8 to 12 m away, where an ordinary jump reaches him. Run at him: he backs off slower than you run, and only a few metres at a time.',
-  'After every spell he hangs still and charges his staff for the next: dodge it, run in, jump and strike. The fuller the light at its tip, the nearer the next spell.',
-  'Shurikens reach him at any time. You start with three, as in the game to come, and one comes back every 2.5 seconds, even in a fight.',
-  'A light blow or a shuriken sets his charge back a little; a drop attack or Ink Fire breaks it. Six shurikens fell him. A throw from hiding, while he stands calm at his post, counts double.',
-  'Fan: three bolts from above, sidestep or roll. Ring, if you stand still: a marked circle where you stood closes in, so run or roll out of it.',
-  'THE CAGE, if you keep running: a circle of small flames goes along with you, then stops. Roll back at once and you are out. Otherwise it rises to a ring of fire round you for 4.5 seconds. Inside, only his bolts hurt. Out again: roll through the fire, double jump, Phase, or wait.',
-  'When the fire falls he hangs still for about two seconds: that is your moment. He never cages a player who runs at him, nor while others of his are alive (scene 2).',
-  'He never throws a fan from outside your view.',
-  '?far=1 in the address: the way he moved before (15 to 18 m away, always out of reach).',
+  'Outside a cast he warps away in violet smoke before any blow, shuriken or fire lands, as often as you like: no cooldown, no charges, during the ring of fire and right after a storm too.',
+  'Mid-cast (from the pale star that flashes in the light of his staff, 1.2 seconds of warning, until the last fireball has left his hand) ONE shuriken a cast lands, and the spell goes on. A sword mid-cast makes him warp and finish casting from the new spot.',
+  'No recharge: after a spell he neither hangs still nor charges his staff. He flies on, free to warp. A warp costs him nothing: where he comes out he begins his next spell at once.',
+  'Six shurikens fell him, one a cast. You start with three (?hand=5 for five), and one comes back every 2.5 seconds, even in a fight.',
+  'He takes off when he sees you and keeps 10 to 12 m away. While he stands calm at his post and has not seen you, a throw counts double and he can be assassinated.',
+  'THREE FIREBALLS, his usual attack: they sink slowly and turn a little after you. Nothing is marked on the ground: watch the balls. In the last 3 m they fly straight, so step aside or roll late. One heart at most for the three. If you stand nearer than about 9 m he makes room before he throws.',
+  'A ball that meets the ground leaves flames for 3 seconds: one heart for standing in them.',
+  'THE STORM, at half his health or less: a longer warning (1.7 seconds), then twelve fireballs in four threes. Two hearts at most. Never twice running, never with the cage or right after it.',
+  'Ring, if you stand still: a marked circle where you stood closes in, so run or roll out of it.',
+  'THE CAGE, if you keep running: a circle of small flames goes along with you, then stops. Roll back at once and you are out. Otherwise it rises to a ring of fire round you for 4.5 seconds. Inside, only his fireballs hurt, three at a time. Out again: roll through the fire, double jump, Phase, or wait.',
+  'All the while the cage stands and he still has fireballs to throw into it, he is mid-cast: a shuriken reaches him. He never cages a player who runs at him, nor while others of his are alive (scene 2).',
+  'He never begins a throw from outside your view.',
+  '?warp=0 in the address: he takes every blow, as before. ?far=1: the way he moved before that (15 to 18 m away, always out of reach).',
   'T: other scene, N: start again, V: alert them, F1: what he is thinking, Z: freeze, B: simple figure.',
 ]);
 
@@ -265,7 +271,7 @@ const loop = new Loop({
     const d = enemies.find(isSorcerer)?.debug();
     if (!freeze || !d) return;
     if (freeze === 'charge' && d.act === 'charge' && d.actT > 0.8) frozen = true;
-    if (freeze === 'hit' && enemies.some((e) => isSorcerer(e) && e.view().anim === 'hurt' && e.view().animProgress > 0.3)) frozen = true;
+    if (freeze === 'hit' && enemies.some((e) => isSorcerer(e) && e.view().hitFlash > 0)) frozen = true;
     if (freeze === 'fall' && enemies.some((e) => isSorcerer(e) && e.isDead() && e.pos.y > 1 && e.pos.y < 5)) frozen = true;
     if (freeze === 'splash') {
       // (a screenshot: he is struck down over the nearest deep water 15 m off, the camera on him, and stopped as he lands)
@@ -277,6 +283,7 @@ const loop = new Loop({
           if ((sim.physics.waterAt(q.x, q.z)?.depth ?? 0) < 0.4) continue;
           Object.assign(h.pos, q);
           cam.yaw = a;
+          (SORCERER.warp as { on: boolean }).on = false; // (a set-up death, wherever he is in his rhythm)
           h.receiveHit(makeHit(player, h, { kind: 'shuriken', damage: 99, knockback: 0, heavy: false }), now());
           break;
         }
@@ -296,7 +303,8 @@ const loop = new Loop({
       .map((a) => {
         const v = a.view();
         const p = prev.get(v.id);
-        if (p && !frozen) v.pos = { x: lerp(p.x, v.pos.x, alpha), y: lerp(p.y, v.pos.y, alpha), z: lerp(p.z, v.pos.z, alpha) };
+        // (a warp is a jump: he is never drawn on the way between its two ends)
+        if (p && !frozen && Math.hypot(v.pos.x - p.x, v.pos.z - p.z) < 2) v.pos = { x: lerp(p.x, v.pos.x, alpha), y: lerp(p.y, v.pos.y, alpha), z: lerp(p.z, v.pos.z, alpha) };
         return v;
       });
     trauma = Math.max(0, trauma - frameDt * 1.6);

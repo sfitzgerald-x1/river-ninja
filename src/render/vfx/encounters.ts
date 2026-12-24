@@ -346,16 +346,31 @@ export class Encounters {
   sorcererBolt(pos: Vec3, vel: Vec3, f: Flame) {
     const dir = this.axis.copy(vel); if (dir.lengthSq() < 1e-8) dir.copy(this.right); dir.normalize();
     const angle = Math.atan2(dir.dot(this.up), dir.dot(this.right)) - Math.PI / 2;
+    // Heat rises even when looking straight down the flight path.
+    const phase = this.t * 17 + pos.x * 1.3 + pos.z * 0.4;
+    const back = Math.PI + angle, face = Math.abs(dir.dot(this.eye));
+    const lean = Math.atan2(Math.sin(back), Math.cos(back) + face ** 5 * 1.3);
     for (let i = 5; i >= 1; i--) {
-      const p = this.p.copy(pos).addScaledVector(dir, -i * 0.19), s = Math.sin(15 * this.t + i * 1.2); p.addScaledVector(this.up, s * i * 0.018);
-      this.brush(p, Stamp.Rise, 0.7 - i * 0.075, 0.95 - i * 0.08, angle + Math.PI + 0.3 * s, f.edge, 1 - i * 0.1);
-      if (i < 4) this.brush(p, Stamp.Rise, 0.38 - i * 0.06, 0.6 - i * 0.08, angle + Math.PI - 0.2 * s, f.body, 1);
+      const s = Math.sin(phase + i * 1.6), u = i / 5;
+      const p = this.p.copy(pos).addScaledVector(dir, -u * 0.85);
+      p.y += u * u * (0.32 + 0.46 * face); p.addScaledVector(this.right, s * u * 0.09);
+      if (i > 2) this.brush(p, Stamp.Mist, 0.65, 0.8, s, smoke, 0.55);
+      this.brush(p, Stamp.Rise, 0.48 - u * 0.34, 0.62 - u * 0.34, lean + 0.32 * s, f.spark, 1 - u * 0.74);
+      if (i > 2) this.brush(p.addScaledVector(this.right, s * 0.24), Stamp.Orb, 0.061, 0.115, s, f.small, 0.95);
     }
     this.p.copy(pos);
-    this.brush(this.p, Stamp.Bead, 0.76, 0.76, 0, fireInk, 1);
-    this.brush(this.p, Stamp.Bead, 0.68, 0.68, 0, f.edge, 1);
-    this.brush(this.p, Stamp.Bead, 0.5, 0.5, 0, f.body, 1);
-    this.brush(this.p, Stamp.Bead, 0.3, 0.3, 0, f.heart, 1);
+    // ProjectileView carries no radius. The Sorcerer's fireBolt hits at 0.25 m.
+    const flick = Math.sin(phase) * 0.24;
+    this.brush(this.p, Stamp.Orb, 0.5, 0.5, lean, f.body);
+    this.brush(this.p, Stamp.Orb, 0.47, 0.47, lean + flick, f.edge);
+    for (let i = -1; i <= 1; i++) {
+      const p = this.p.copy(pos).addScaledVector(dir, -0.17);
+      p.y += 0.18 * face; p.addScaledVector(this.right, i * 0.105 * face);
+      this.brush(p, Stamp.Rise, 0.27, 0.56 + 0.12 * Math.sin(phase + i), lean + i * 0.48 + flick, i ? f.spark : f.small);
+    }
+    this.p.copy(pos);
+    this.brush(this.p, Stamp.Orb, 0.36, 0.39, lean - flick, f.spark);
+    this.brush(this.p, Stamp.Orb, 0.21, 0.32 + flick * 0.2, lean + flick, f.heart);
   }
   /** Held up by nothing: a few dry strokes of ink turning slowly under his feet while he hovers. No ring on the ground: a
    *  ring there would read as a place that hurts. */
@@ -495,14 +510,16 @@ export class Encounters {
     const tall = Math.min(1.05, zone.hurt * 0.95), c = zone.pos;
     for (let k = 0; k < zone.count; k++) {
       const o = 4 * k, i = zone.spots[o + 3], edge = i >= 0, s = (edge ? i : -1 - i) * 13 + c.x * 3.1 + c.z * 7.7;
-      const w = 0.3 + 0.34 * fixed(s + 4); let px = zone.spots[o], pz = zone.spots[o + 2];
+      // Keep the sampled perimeter and cover tests, thin only the interior of his lit pools.
+      if (zone.tint && !edge && zone.radius > 1 && i % 2 === 0) continue;
+      const w = zone.tint ? 0.34 + 0.14 * fixed(s + 4) : 0.3 + 0.34 * fixed(s + 4); let px = zone.spots[o], pz = zone.spots[o + 2];
       if (edge) { // (in by as much of its own half width as reaches over the rim from here)
         const dx = (px - c.x) / zone.radius, dz = (pz - c.z) / zone.radius, d = Math.min(zone.radius, 0.04 + 0.47 * w * Math.abs(dx * this.right.x + dz * this.right.z) + 0.14 * fixed(s + 1)); px -= dx * d; pz -= dz * d;
         if (this.within(px, pz, c, 0.3, true)) continue; // (another patch burns there: no rim)
       }
-      const h = 1.08 * tall * (edge ? 0.48 + 0.52 * fixed(s + 3) ** 1.2 : 0.32 + 0.36 * fixed(s + 3));
+      const h = zone.tint ? tall * (0.64 + 0.36 * fixed(s + 3)) : 1.08 * tall * (edge ? 0.48 + 0.52 * fixed(s + 3) ** 1.2 : 0.32 + 0.36 * fixed(s + 3));
       const rx = px - c.x, rz = pz - c.z, far = Math.hypot(rx, rz) || 1, side = (rx * this.right.x + rz * this.right.z) / far, room = Math.max(0, zone.radius - far) / Math.max(1e-3, Math.abs(side)); // (nothing of it drawn past the patch)
-      this.low?.add(px, zone.spots[o + 1] + 0.035, pz, s, w, h, h * 0.6 * (fixed(s + 5) - 0.5), side < 0 ? room : 99, side > 0 ? room : 99, zone.tint);
+      this.low?.add(px, zone.spots[o + 1] + 0.035, pz, s, w, h, h * (zone.tint ? 0.18 * Math.sin(this.t * 4 + px * 1.2 + pz) : 0.6 * (fixed(s + 5) - 0.5)), side < 0 ? room : 99, side > 0 ? room : 99, zone.tint);
     }
   }
   /** An enemy's patch about to burn (`left`: s until it does): small flames break out all over it, wherever it will burn, and light the stone
