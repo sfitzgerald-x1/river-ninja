@@ -54,10 +54,19 @@ it('frames both lakes below the player, leaving every landing, walk, wisp and op
   const walks=paths.flatMap(({points,width})=>points.slice(1).map(([x,z],i)=>{
     const [u,w]=points[i];return {u,w,dx:x-u,dz:z-w,r:width/2};
   }));
+  // Both ends of the removed plank must read as wet garden again, even
+  // with the court lifted. Count violet petals and brown reed heads, not turf.
+  const ends=[[49.2,888.4],[62,891.8]].map(([x,z])=>({x,z,flags:0,rushes:0}));
+  const tint=geometry.attributes.color;
   let spring=0,winter=0,high=0;
   for(let i=0;i<v.count;i++) {
     const x=v.getX(i),z=v.getZ(i),h=v.getY(i)-ground.height(x,z);
     high=Math.max(high,h);
+    if(h>.38) for(const end of ends) if(Math.hypot(x-end.x,z-end.z)<1.35) {
+      const r=tint.getX(i),g=tint.getY(i),b=tint.getZ(i);
+      if(b>r*1.5&&b>g*1.7) end.flags++;
+      if(r>g*2&&g>b*1.5&&r<.45) end.rushes++;
+    }
     const bank=(o:typeof p.shallow|typeof p.lake)=>Math.hypot((x-o.x)/o.rx,(z-o.z)/o.rz);
     if(h>.3&&Math.abs(bank(p.shallow)-.92)<.17) spring++;
     if(h>.3&&Math.abs(bank(p.lake)-.86)<.13) winter++;
@@ -75,6 +84,10 @@ it('frames both lakes below the player, leaving every landing, walk, wisp and op
   }
   const triangles=geometry.index!.count/3;
   console.log('Bank triangles, high mark (m), spring and winter tips:',triangles,high,spring,winter);
+  for(const end of ends) {
+    expect(end.flags,`iris petals at ${end.x}`).toBeGreaterThan(20);
+    expect(end.rushes,`reed heads at ${end.x}`).toBeGreaterThan(6);
+  }
   expect(triangles).toBeLessThan(70000);
   expect(high).toBeLessThan(1.2);
   expect(Math.min(spring,winter)).toBeGreaterThan(200);

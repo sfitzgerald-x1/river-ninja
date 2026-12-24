@@ -15,7 +15,7 @@ const offset=(v:V,a:number,r:number,h:number)=>new V(v.x+r*Math.cos(a),v.y+h,v.z
 // petals and low leaves show their painted side from above the water.
 const leaf=(g:Strokes,u:V,v:V,a:number,w:number,c:string)=>g.blade(u,v,a+Math.PI,w,c);
 const {open,descentDeep:d,gate}=p;
-// The aisle, and the bare gravel are reserved when
+// The aisle and the bare gravel are reserved when
 // present on the map; the smaller court has only a gatehouse.
 const extra: { gravel?:Rect; avenue?:Rect }=p;
 const lanes:Rect[]=[...clearings,open,p.duel,p.bridge,{...gate,z0:gate.z-d,z1:p.bounds.z1},
@@ -211,6 +211,19 @@ export function plantBanks(level:Level,ground:Heightfield,low:Forms,field?:Garde
           }
         } else reeds(g,q,ice,!ice&&i%3!==1);
       }
+    }
+  }
+  // Two wet shoulders on the long axis: violet flags above the waterline,
+  // brown rush heads just below it. Follow the bank rather than a straight
+  // cut across the pond. Paint last so the winter drifts keep their seeds.
+  const pond=p.shallow;
+  for(const [start,count] of [[Math.PI+.46,11],[.31,8]]) {
+    for(let j=0;j<count;j++) {
+      const a=start+.29*Math.cos(j*turn)*Math.sqrt(j/count);
+      const iris=j%3!==1,depth=(iris?1.047:.948)+.047*Math.sin(j*turn);
+      const q=foot(pond.x+pond.rx*depth*Math.cos(a),pond.z+pond.rz*depth*Math.sin(a));
+      if(!north(q)||!clear(q.x,q.z,.43)) continue;
+      reeds(g,q,false,iris);
     }
   }
   low.litter(g.finish(),true);
