@@ -470,4 +470,42 @@ describe('BossEntrance multi-shot (shots?)', () => {
     expect(cam.target).toEqual({ x: 0, y: 1.5, z: 0 });
     expect(cam.yaw).toBe(0.7);
   });
+
+  it('cinematic flag (`entrance.active`): true during entrance, false on natural end, after Space skip, and after cancel (death)', () => {
+    const e = new BossEntrance();
+    const s = spec({ id: 'cin-test', duration: 1.0, skipFirst: true });
+    const cam = { position: { x: 0, y: 2, z: 0 }, target: { x: 0, y: 1, z: 5 }, yaw: 0, fov: 60 };
+    const stageCam: { userData: { cinematic?: boolean } } = { userData: {} };
+    const sync = () => { stageCam.userData.cinematic = e.active; };
+    sync();
+    expect(stageCam.userData.cinematic).toBe(false);
+    // Natural end
+    e.trigger(s);
+    sync();
+    expect(stageCam.userData.cinematic).toBe(true);
+    e.step(0.5, emptyInput());
+    e.applyCamera(cam, null);
+    sync();
+    expect(stageCam.userData.cinematic).toBe(true);
+    e.step(0.6, emptyInput());
+    sync();
+    expect(stageCam.userData.cinematic).toBe(false);
+    // Space skip
+    e.trigger(s);
+    sync();
+    expect(stageCam.userData.cinematic).toBe(true);
+    const skip = emptyInput();
+    skip.pressed.jump = true;
+    e.step(0.05, skip);
+    sync();
+    expect(stageCam.userData.cinematic).toBe(false);
+    // Cancel (death mid-entrance)
+    e.trigger(s);
+    sync();
+    expect(stageCam.userData.cinematic).toBe(true);
+    e.requestSkip();
+    e.step(0, emptyInput(), true);
+    sync();
+    expect(stageCam.userData.cinematic).toBe(false);
+  });
 });
