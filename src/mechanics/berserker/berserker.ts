@@ -23,7 +23,7 @@
 // the player; once it has cost him more than half his health he is AWAY: he leaps off and keeps his distance. Always on his own ground, his face to
 // the player, in the player's view where he can; cornered he stands and takes it. It draws no dice, and off the rule's list nothing differs.
 // Not supported (nothing asks for it): EnemySpawn.ambush, Squad 'hold' dormancy, climbing, throwing.
-import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, SimContext, Solid } from '../../core/contract';
+import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle } from '../../core/math';
@@ -44,6 +44,7 @@ import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround
 import { assassinationOpening, canSee, detectionRate, inPlayerView, isPhased, isUnawareForAssassination, stealthOf, walkerSpeed, type PlayerCamera, type Sighting } from '../shared/perception';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { applySeparation } from '../shared/separation';
+import { inShrineQuiet, type ShrineQuiet } from '../shared/shrineQuiet';
 import { yawToward } from '../shared/targeting';
 import { TURN } from '../shared/turn';
 import { AMBUSH, ARCHER, ENEMY_WADE_DEPTH, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
@@ -1062,7 +1063,23 @@ export class BerserkerActor implements EnemyActor {
   }
   /** Is `at` on a resume shrine's ground? (no attack starts at a player there) */
   private atShrine(ctx: SimContext, at: Vec3): boolean {
-    return (ctx.level.checkpoints ?? []).some((c) => c.shrine && distXZ(c.pos, at) <= B.shrine && Math.abs(c.pos.y - at.y) <= 3);
+    return inShrineQuiet(ctx.level, at, B.shrine, 3);
+  }
+  /** Would a charge from here along `f` lead through the own boxes of a shrine that names them (his feet on the ground under the line, as he would run it)? */
+  private chargeIntoQuiet(ctx: SimContext, f: Vec3): boolean {
+    const own = (ctx.level.checkpoints ?? []).filter((c) => c.shrine && (c as ShrineQuiet).quiet);
+    if (!own.length) return false;
+    const boxed = { checkpoints: own } as unknown as Level;
+    const at = { ...this.pos };
+    for (let s = 0; s <= B.rush.maxDistance + 1e-9; s += 0.1) {
+      const x = this.pos.x + f.x * s;
+      const z = this.pos.z + f.z * s;
+      const y = ctx.physics.groundHeight(x, z, at.y + MOVE.stepHeight + 0.05).y;
+      if (y > at.y + MOVE.stepHeight + 0.05 || y < at.y - AI.rushDrop) return false; // (a bank or a lip: no charge goes past it)
+      Object.assign(at, { x, y, z });
+      if (inShrineQuiet(boxed, at, 0)) return true;
+    }
+    return false;
   }
   /**
    * HIGH GROUND IS NO FREE KILL: a player out of his reach (`barred`: too high or at a shrine; else no headway toward him
@@ -1369,7 +1386,7 @@ export class BerserkerActor implements EnemyActor {
     }
     // nor across a resume shrine's ground
     const end = { x: this.pos.x + f.x * B.rush.maxDistance, y: this.pos.y, z: this.pos.z + f.z * B.rush.maxDistance };
-    if ((ctx.level.checkpoints ?? []).some((c) => c.shrine && segmentDistXZ(this.pos, end, c.pos) <= B.shrine && Math.abs(c.pos.y - this.pos.y) <= 3)) return false;
+    if (this.chargeIntoQuiet(ctx, f) || (ctx.level.checkpoints ?? []).some((c) => c.shrine && !(c as ShrineQuiet).quiet && segmentDistXZ(this.pos, end, c.pos) <= B.shrine && Math.abs(c.pos.y - this.pos.y) <= 3)) return false;
     for (const o of ctx.actors) {
       if (o === this || !o.alive() || o.faction !== this.faction || Math.abs(o.pos.y - this.pos.y) > H) continue;
       const dx = o.pos.x - this.pos.x;

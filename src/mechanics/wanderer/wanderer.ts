@@ -42,6 +42,7 @@ import { DENSE_FULL_DEPTH, denseDepth, denseSpeed, denseTouched } from '../share
 import { assassinationOpening, canSee, detectionRate, inPicture, isPhased, isUnawareForAssassination, stealthOf, walkerSpeed } from '../shared/perception';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { applySeparation } from '../shared/separation';
+import { inShrineQuiet } from '../shared/shrineQuiet';
 import { BERSERK_RESPECT, BerserkRespect, inBerserk } from '../shared/berserkRespect';
 import { chestOf, leadPoint, yawToward } from '../shared/targeting';
 import { TURN } from '../shared/turn';
@@ -1230,7 +1231,7 @@ export class WandererActor implements EnemyActor {
   }
   /** The player stands on a resume shrine's ground: no attack starts there. */
   private onShrine(ctx: SimContext, at: Vec3): boolean {
-    return (ctx.level.checkpoints ?? []).some((c) => c.shrine === true && distXZ(c.pos, at) <= AI.shrineClear && Math.abs(c.pos.y - at.y) <= 3);
+    return inShrineQuiet(ctx.level, at, AI.shrineClear, 3);
   }
 
   private combat(ctx: SimContext): void {
@@ -2290,7 +2291,7 @@ export class WandererActor implements EnemyActor {
   }
   /** The player is where no shuriken may be thrown at him: near a resume shrine, or in a hunt's lantern glade. */
   private sheltered(ctx: SimContext, at: Vec3): boolean {
-    if ((ctx.level.checkpoints ?? []).some((c) => c.shrine === true && distXZ(c.pos, at) <= W.flee.shrineClear)) return true;
+    if (inShrineQuiet(ctx.level, at, W.flee.shrineClear)) return true;
     return (ctx.level.hunts ?? []).some((h) => (h.glades ?? []).some((g) => distXZ(g.pos, at) <= g.radius));
   }
   private mayThrow(ctx: SimContext, at: Vec3): boolean {

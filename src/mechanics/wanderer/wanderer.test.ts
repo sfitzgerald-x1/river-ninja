@@ -865,6 +865,50 @@ describe('a player he cannot answer', () => {
     }, 120_000);
 });
 
+describe("a shrine's quiet", () => {
+  type Asks = { onShrine(c: unknown, at: Vec3): boolean; sheltered(c: unknown, at: Vec3): boolean };
+  const withShrine = (pos: Vec3, quiet?: ReturnType<typeof box3>[]): Level => ({ ...flatLevel(), checkpoints: [{ id: 42, name: 'shrine', pos, shrine: true, ...(quiet ? { quiet } : {}) }] }) as Level;
+  it('one that names its own: he begins nothing at a player in its boxes, and attacks one outside them, at the shrine itself', () => {
+    const fight = (quiet: ReturnType<typeof box3>) => {
+      const w = mk([ronin(50, P(0, 6))], P(0, 0), withShrine(P(0, 0), [quiet]));
+      manyHearts(w);
+      w.alertAll();
+      w.run(10);
+      const s = w.r[0].stats;
+      return s.draws + s.cuts + s.throws;
+    };
+    expect(fight(box3(-3, -1, -3, 3, 3, 3))).toBe(0);
+    expect(fight(box3(-3, -1, -12, 3, 3, -9))).toBeGreaterThan(0);
+  });
+  it('one that names its own is the whole answer for his attacks and for his throws', () => {
+    const w = mk([ronin(50, P(0, 40))], P(0, 30), withShrine(P(0, 0), [box3(-3, -1, 4, 3, 3, 9)]));
+    const r = w.r[0] as unknown as Asks;
+    for (const [at, quiet] of [[P(0, 6), true], [P(0, 0), false], [P(0, 10), false], [P(0, 6, 3.5), false]] as const) {
+      expect(r.onShrine(w.ctx(), at), `${at.z}, ${at.y} m up: attacks`).toBe(quiet);
+      expect(r.sheltered(w.ctx(), at), `${at.z}, ${at.y} m up: throws`).toBe(quiet);
+    }
+  });
+  it('one without boxes: the old answers at 200 random places round it, for his attacks (3 m, ± 3 m) and his throws (15 m, any height)', () => {
+    const S = P(5, -4, 1);
+    const w = mk([ronin(50, P(0, 40))], P(0, 30), withShrine(S));
+    const r = w.r[0] as unknown as Asks;
+    const rng = new Rng(13);
+    const count = { near: 0, far: 0 };
+    for (let i = 0; i < 200; i++) {
+      const wide = i % 2 ? 20 : 4;
+      const at = P(S.x + rng.range(-wide, wide), S.z + rng.range(-wide, wide), S.y + rng.range(-5, 5));
+      const d = Math.hypot(at.x - S.x, at.z - S.z);
+      const near = d <= W_SHRINE && Math.abs(at.y - S.y) <= 3, far = d <= W.flee.shrineClear;
+      if (near) count.near++;
+      if (far) count.far++;
+      expect(r.onShrine(w.ctx(), at)).toBe(near);
+      expect(r.sheltered(w.ctx(), at)).toBe(far);
+    }
+    expect(count.near).toBeGreaterThan(10);
+    expect(count.far).toBeLessThan(190);
+  });
+});
+
 describe('his post and the shrines', () => {
   const place = (post: Vec3, solids: Parameters<typeof flatLevel>[0] = []): Level => {
     const l = { ...flatLevel(solids), checkpoints: [{ id: 42, name: 'shrine', pos: P(0, 0), shrine: true }] } as Level;
@@ -878,6 +922,17 @@ describe('his post and the shrines', () => {
     expect(roninPostProblems(place(P(0, 15), [solid(box3(-8, 0, 7, 8, 6, 8))]))).toHaveLength(0); // out of its sight
     const reds = place(P(0, 9));
     expect(roninPostProblems({ ...reds, spawns: { ...reds.spawns, enemies: [{ id: 61, kind: 'ninja', class: 'blade', pos: P(0, 9), yaw: 0, groupId: 5 }] } })).toHaveLength(0);
+  });
+  it('of a shrine that names its own quiet the level check looks from its boxes, not from round the shrine', () => {
+    const own = (l: Level, quiet: ReturnType<typeof box3>) => ({ ...l, checkpoints: l.checkpoints.map((c) => ({ ...c, quiet: [quiet] })) }) as Level;
+    // (a wall hides him from the shrine and what is round it, not from a box off to the side)
+    const hidden = place(P(0, 15), [solid(box3(-8, 0, 7, 8, 6, 8))]);
+    expect(roninPostProblems(hidden)).toHaveLength(0);
+    expect(roninPostProblems(own(hidden, box3(-20, -1, -2, -16, 3, 2)))).toHaveLength(1);
+    // (and the other way round: he is seen from the shrine, but not from its box behind a wall)
+    const open = place(P(0, 9), [solid(box3(-20, 0, -6, 20, 6, -5))]);
+    expect(roninPostProblems(open)).toHaveLength(1);
+    expect(roninPostProblems(own(open, box3(-2, -1, -12, 2, 3, -10)))).toHaveLength(0);
   });
   it('at a lawful post nothing thrown from the shrine\'s ground reaches him', () => {
     const reach: string[] = [];

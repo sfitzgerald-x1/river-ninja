@@ -1047,6 +1047,10 @@ export interface Checkpoint {
    *  A PLAIN checkpoint: the player's feet inside any box (alive) arm it as his hazard-return anchor, exactly as his
    *  checkpoint radius does, a zone hit winning over proximity; it is never saved and never a resume point. */
   activateZones?: Box3[];
+  /** A SHRINE's OWN QUIET, in place of every class's circle round it (the Mechanics Lead, 2026-12-23): inside these boxes, height
+   *  included, no enemy begins anything at the player, and outside them this shrine shelters nobody. Absent = each class's own
+   *  radius, as ever. Read by `inShrineQuiet` in src/mechanics/shared/shrineQuiet.ts. */
+  quiet?: Box3[];
   /** Facing on resume (radians). Absent = toward the next point of the main path. */
   yaw?: number;
   /** Shown when it is reached and on resume, e.g. 'Hamlet shrine'. */

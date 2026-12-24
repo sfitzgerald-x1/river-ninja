@@ -5,13 +5,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Actor, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
-import { box3, distXZ } from '../../core/math';
+import { box3, distXZ, Rng } from '../../core/math';
 import { makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { chestOf } from '../shared/targeting';
 import { COMBAT, MOVE } from '../shared/tuning';
 import { FLIGHT, Ground } from './flight';
-import { RING_HALF, SORCERER, leavesWay, patchAllowed } from './spells';
+import { RING_HALF, SORCERER, leavesWay, nearShrine, patchAllowed } from './spells';
 import { arena, at, flat, solid, spawn, type Arena } from './testkit';
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -848,6 +848,26 @@ describe('where his fire may burn', () => {
     expect(patchAllowed(ctxOf({ extra: { checkpoints: [{ pos: at(3, 0, 0), yaw: 0, shrine: true } as never] } }), at(0, 0, 0))).toBeNull();
     expect(patchAllowed(ctxOf({ extra: { hunts: [{ glades: [{ pos: at(0, 0, 0), radius: 3 }] } as never] } }), at(2, 0, 0))).toBeNull();
   });
+  it('a shrine that names its own quiet: not in its boxes, but beside the shrine outside them', () => {
+    const own = { extra: { checkpoints: [{ pos: at(3, 0, 0), yaw: 0, shrine: true, quiet: [box3(5, -1, -3, 9, 3, 3)] } as never] } };
+    expect(patchAllowed(ctxOf(own), at(7, 0, 0))).toBeNull();
+    expect(patchAllowed(ctxOf(own), at(0, 0, 0))).not.toBeNull();
+  });
+  it('nearShrine at a shrine without boxes: the old answer at 200 random places round it, for each of its three users', () => {
+    const level = flat({ extra: { checkpoints: [{ pos: at(4, 1, -6), yaw: 0, shrine: true } as never, { pos: at(10, 0, 0), yaw: 0 } as never] } });
+    const rng = new Rng(11);
+    for (const [r, dy] of [[15, 6], [SORCERER.shrineClear + SORCERER.patch.radius, Infinity], [SORCERER.cage.radius + SORCERER.cage.ground.shrine, Infinity]]) {
+      let near = 0;
+      for (let i = 0; i < 200; i++) {
+        const p = at(4 + rng.range(-1.3, 1.3) * r, 1 + rng.range(-9, 9), -6 + rng.range(-1.3, 1.3) * r);
+        const old = Math.hypot(p.x - 4, p.z + 6) <= r && Math.abs(p.y - 1) <= dy;
+        if (old) near++;
+        expect(nearShrine(level, p, r, dy), `${r} m: ${p.x}, ${p.y}, ${p.z}`).toBe(old);
+      }
+      expect(near).toBeGreaterThan(20);
+      expect(near).toBeLessThan(180);
+    }
+  });
   it('never across a trail too narrow to pass it; allowed where 1.5 m stays open', () => {
     const walls = (half: number) => ({ solids: [solid(box3(-20, 0, -30, -half, 4, 30)), solid(box3(half, 0, -30, 20, 4, 30))] });
     expect(leavesWay(ctxOf(walls(1.5)), at(0, 0, 0), SORCERER.patch.radius)).toBe(false);
@@ -880,6 +900,17 @@ describe('beside others', () => {
       expect(w.sorcerers[0].stats.casts).toEqual({ fan: 0, ring: 0 });
     }
   });
+});
+
+it('a shrine that names its own quiet: no cast at a player in its boxes, casts at one outside them, 2 m from the shrine', () => {
+  const casts = (z0: number, z1: number) => {
+    const w = watcher({ level: flat({ extra: { checkpoints: [{ pos: at(0, 0, 2), yaw: 0, shrine: true, quiet: [box3(-3, -1, z0, 3, 3, z1)] } as never] } }) });
+    w.run(12);
+    expect(w.sorcerers[0].debug().awareness).toBe('alert');
+    return w.sorcerers[0].stats.casts.fan + w.sorcerers[0].stats.casts.ring;
+  };
+  expect(casts(-3, 3)).toBe(0);
+  expect(casts(-12, -9)).toBeGreaterThan(0);
 });
 
 describe('the basics', () => {
