@@ -4,10 +4,12 @@ import { smoothstep } from '../../core/math';
 import type { Contacts } from './contacts';
 import type { Rig } from './pose';
 import { WandererSteps } from './wandererSteps';
+import { katanaPitch, katanaPointY, katanaPointZ } from './dimensions';
 
 const up = new T.Vector3(0, 1, 0),
   xAxis = new T.Vector3(1, 0, 0);
 const reach = 0.94;
+const pointAxis = new T.Vector3(0, katanaPointY, katanaPointZ).normalize();
 
 // Mechanics also carries 'planted' through open cuts and the draw slash.
 // It changes the guard, never the attack itself.
@@ -319,6 +321,16 @@ export class Wanderer {
       this.rot.setFromRotationMatrix(this.turn.extractRotation(handle));
       this.rot.slerp(this.pitch.setFromRotationMatrix(this.turn.extractRotation(saya)), sheath);
       handle.compose(this.right.lerp(this.left, sheath), this.rot, this.goal.setScalar(reach));
+    }
+    // Both cuts travel to the swordsman's left. Turn the flat out of
+    // the way while drawing, pivoting about the grip-to-point line so
+    // the tip keeps its authored reach and the saya still fits at rest.
+    // A guarded counter chambers during the tell too. Finish the turn
+    // before guard drops; the first active sample must not add 90°.
+    const roll = (guard ? loadGuard : slash || pass) * (1 - sheath);
+    if (roll) {
+      handle.multiply(this.turn.makeRotationX(katanaPitch * roll));
+      handle.multiply(this.turn.makeRotationAxis(pointAxis, roll * Math.PI / 2));
     }
     r.drawn = sheath < 1;
     steel.copy(handle);

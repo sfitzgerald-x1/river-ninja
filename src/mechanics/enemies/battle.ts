@@ -300,11 +300,16 @@ export function warpPost(ctx: SimContext, posts: readonly Vec3[]): Vec3 | null {
   return (he && posts.find((p) => distXZ(p, he.pos) >= GARDEN.warpMinDist && inPicture(ctx, { x: p.x, y: p.y + BODY_SIZE.ninja.height / 2, z: p.z }))) ?? null;
 }
 
+const inMemberPicture = (ctx: SimContext, a: Member): boolean =>
+  inPicture(ctx, { x: a.pos.x, y: a.pos.y + BODY_SIZE.ninja.height * 0.5, z: a.pos.z });
+
 /** What the runner asks of a member. `enter` and `skipEnter` are a KEEPER's (agreed with the Berserker, the Ronin and the Sorceress): the game calls `enter` as it shows his entrance, and gets
  *  the s it takes; the runner calls `skipEnter` as the entrance is released: whatever is left of it is over and he stands at `to`. After its end that must do nothing. */
 export type Member = Actor & {
   /** Watching his platforms: still a main, but asking for neither the keeper's place nor a place in the ring. */
   holdsOff?(): boolean;
+  /** Her own draw checks, independent of whether the runner has given her the turn. */
+  couldDraw?(ctx: SimContext): boolean;
   /** one of many (EnemySpawn.fodder), where his class says so itself */
   readonly fodder?: boolean;
   groupId?: number; hp?(): number; maxHp?(): number; awareness?(): string; notice?(ctx: SimContext, at: Vec3, reason: 'group'): void; rouse?(ctx: SimContext, at: Vec3): void; callOff?(ctx: SimContext): void;
@@ -380,6 +385,8 @@ class Garden {
   /** the archer whose turn to shoot it is, since when, and is she at it; the others are held */
   private bow: { id: number; t: number; shot: boolean } | null = null;
   private readonly benched = new Set<number>();
+  private readonly bowTurns = new Map<number, { joinAt: number; last: number }>();
+  private lastBow: number | null = null;
   /** the whites who have been let go at him */
   private readonly whites = new Set<number>();
   // THE BIG WAVES (GardenActV3). In an act without any of its fields all of these stay empty.
@@ -495,6 +502,8 @@ class Garden {
     this.grace = 0;
     this.met = true;
     this.duel = this.bow = null;
+    this.bowTurns.clear();
+    this.lastBow = null;
     this.whites.clear();
     this.from = this.fromNext;
     this.refilled.clear();
@@ -769,25 +778,55 @@ class Garden {
     }
     turn?.hold(rest, Infinity);
   }
-  /** ONE ARCHER OF AN ACT SHOOTS AT A TIME. The others may begin nothing (the turn's hold alone: they can be hurt as ever). The next one's turn comes when she has shot, has fallen, or found no shot for a while. */
+  /** ONE ARCHER OF AN ACT SHOOTS AT A TIME. Losing the line gives up a nomination, never an open draw. */
   private bows(ctx: SimContext, up: ReadonlyMap<number, Member>, turn: SharedTurn | null): void {
-    // (who has been called and is not down yet is held too, and has no turn before she is)
-    const order = this.roster(this.act - 1), all = order.filter((id) => !this.stands.has(id) && this.called.has(id) && !this.broken.has(id) && up.has(id) && isArcher(up.get(id)!)), ready = all.filter((id) => this.landed.has(id)), b = this.bow;
-    let over = true;
-    if (b && ready.includes(b.id)) {
-      const busy = !!turn?.holds(b.id);
-      b.t += ctx.dt;
-      over = !busy && (b.shot || b.t >= GARDEN.archerSec - 1e-9);
-      b.shot = busy;
-    }
-    if (over) {
-      const i = b ? order.indexOf(b.id) + 1 : 0, id = [...order.slice(i), ...order.slice(0, i)].find((k) => ready.includes(k));
-      this.bow = id === undefined ? null : { id, t: 0, shot: false };
+    const order = this.roster(this.act - 1), b = this.bow;
+    const all = order.filter((id) => !this.stands.has(id) && this.called.has(id) && !this.broken.has(id) && up.has(id) && isArcher(up.get(id)!));
+    const landed = all.filter((id) => this.landed.has(id));
+    for (const id of landed) if (!this.bowTurns.has(id)) this.bowTurns.set(id, { joinAt: ctx.time + BATTLE.joinAfter, last: -Infinity });
+    if (b && landed.includes(b.id) && turn?.holds(b.id)) {
+      if (!b.shot) {
+        this.lastBow = b.id;
+        this.bowTurns.get(b.id)!.last = this.t;
+        b.shot = true;
+      }
+    } else {
+      if (b) b.t += ctx.dt;
+      const expired = !!b && !b.shot && b.t >= GARDEN.archerSec - 1e-9;
+      const keep = b && !b.shot && !expired && landed.includes(b.id);
+      let next: number | undefined;
+      if (!landed.some((id) => up.get(id)!.couldDraw)) {
+        // Original roster rotation for actors without the question.
+        const i = b ? order.indexOf(b.id) + 1 : 0;
+        next = keep ? b.id : [...order.slice(i), ...order.slice(0, i)].find((id) => landed.includes(id));
+      } else {
+        const could = (id: number) => up.get(id)!.couldDraw?.(ctx) ?? true;
+        const visible = (id: number) => inMemberPicture(ctx, up.get(id)!);
+        // A visible nominee keeps her turn. Reconsider an unseen one as soon as another comes into view.
+        const incumbent = keep && could(b.id) ? b.id : undefined;
+        if (incumbent !== undefined && incumbent !== this.lastBow && visible(incumbent)) next = incumbent;
+        else {
+          const ready = landed.filter((id) => keep && id === b.id ? id === incumbent : could(id)), seen = ready.filter(visible);
+          // When he looks away, leave the grace and minimum warning to the turn, not a permanent veto.
+          const pool = seen.length ? seen : ready;
+          // A capped nomination sits out the hand-off; only a real shot changes the waiting order.
+          if (expired) this.lastBow = b.id;
+          // Oldest actual turn first; never served before any served; roster order on ties.
+          for (const id of pool) {
+            if (pool.length > 1 && id === this.lastBow) continue;
+            if (next === undefined || this.bowTurns.get(id)!.last < this.bowTurns.get(next)!.last) next = id;
+          }
+        }
+      }
+      if (!keep || next !== b.id) this.bow = next === undefined ? null : { id: next, t: 0, shot: false };
     }
     for (const id of all) if (id !== this.bow?.id) {
       this.benched.add(id);
       turn?.hold(id, Infinity);
-    } else if (this.benched.delete(id)) turn?.hold(id, ctx.time + BATTLE.joinAfter);
+    } else if (this.benched.delete(id)) {
+      // Keep the original arrival delay, not a fresh delay for each hand-off.
+      turn?.hold(id, up.get(id)!.couldDraw ? this.bowTurns.get(id)!.joinAt : ctx.time + BATTLE.joinAfter);
+    }
     for (const id of this.benched) if (!all.includes(id)) this.benched.delete(id);
   }
   /** Is `id` a white (phantom) ninja (known from level spawns or live actor view)? */
@@ -1226,7 +1265,7 @@ interface Run {
   /** who has really FALLEN in this attempt: SEEN DEAD here, hp 0, by whatever it was: the player's hand or throw, his fire, a kill zone, a
    *  fall out of the world. All of them leave a body, and the sim keeps the dead. Never concluded from a member's not being there. */
   fallen: Set<number>;
-  /** Who has STOOD ALIVE in this attempt, the actor himself and not his id (old and fresh may be there together for a step): only he can fall in it. (A dead one still lying there from the attempt before, because the game has not
+  /** Who has STOOD ALIVE in this attempt, the actor himself and not his id (old and fresh may be there together for a step). A garden arrival can also fall before we first see him alive. (A dead one still lying there from the attempt before, because the game has not
    *  brought him back yet, is no fallen of this one: Sol, e441bd46. So this runner needs nothing done between two of its steps.) */
   stood: Set<Actor>;
   /** (without a ground, or `keeps`) his health as a NEW attempt, or the end of a rest, found him: nobody is brought back for it, so an old wound is no new blow. Empty in the first attempt: there everybody came whole,
@@ -1256,6 +1295,8 @@ const NOBODY: ReadonlySet<number> = new Set();
 
 export class Battles {
   private readonly runs: Run[];
+  /** The shell can spawn a wave after step() and kill it before the next one. Remember bodies across restarts, not ids: a fresh arrival can fall at once, an old corpse cannot. */
+  private readonly seenInGarden = new WeakSet<Actor>();
   private now = 0;
   private physics: PhysicsWorld | null = null;
   private bossUntil = -Infinity;
@@ -1342,9 +1383,13 @@ export class Battles {
       const here = ctx.actors.filter((a): a is Member => ids.has(a.id));
       // (hp, not alive(): a white between two portals is there)
       const left = here.filter((a) => (a.hp ? a.hp() > 0 : a.alive()));
-      for (const a of here) if (!left.includes(a) && run.stood.has(a)) {
-        run.fallen.add(a.id);
-        run.away.delete(a.id);
+      for (const a of here) {
+        const fresh = garden && !this.seenInGarden.has(a);
+        if (fresh) this.seenInGarden.add(a);
+        if (!left.includes(a) && (fresh || run.stood.has(a))) {
+          run.fallen.add(a.id);
+          run.away.delete(a.id);
+        }
       }
       for (const a of left) {
         run.stood.add(a);
@@ -1770,7 +1815,7 @@ export class Battles {
     for (const a of left) {
       // (a holder counts as neither in nor out of his picture, as one who stands by: Lead b419865f)
       if (!run.fodderIds.has(a.id) || standsBy(ctx.physics, a) || run.idle.has(a.id) || run.cutOff.has(a.id) || (run.garden && !run.garden.activeInAct(a.id))) continue;
-      if (inPicture(ctx, { x: a.pos.x, y: a.pos.y + BODY_SIZE.ninja.height * 0.5, z: a.pos.z })) seen.add(a.id);
+      if (inMemberPicture(ctx, a)) seen.add(a.id);
       else out.add(a.id);
     }
     squadFor(ctx.physics, run.spec.groupId).turn?.setFodderView(out, seen, ctx.time);

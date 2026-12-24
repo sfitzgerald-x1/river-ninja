@@ -1,8 +1,10 @@
 import * as T from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import type { CharacterView, GameEvents, ProjectileView } from '../../core/contract';
+import type { CharacterView, GameEvents, Level, ProjectileView } from '../../core/contract';
 import { EventBus } from '../../core/events';
-import { v3, type Vec3 } from '../../core/math';
+import { box3, v3, type Vec3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { terrainFromFn } from '../../core/terrain';
 import { END_FADE, EXPIRE_FADE, MAX_MARKS, MERGE_ANGLE, OffscreenTells, markEllipse, markReach, markSize } from './offscreen';
 import { PALETTE } from '../../core/palette';
 
@@ -402,6 +404,136 @@ describe('a thrown fire that will land outside the picture (the sorcerer\'s fan 
   it('two spots on the same side share one, doubled; the thrower outside the picture keeps his own as well', () => {
     const same = fan([[5, -1, 0.95], [6, -1, 0.95]]); for (let i = 0; i < 6; i++) same.see(); expect(same.see()).toBe(1); expect(same.tells.marks[0].count).toBe(2);
     const { views, see } = fan(); views([him({ pos: v3(0, 4, 20) })]); see(); expect(see()).toBe(3);
+  });
+});
+
+describe('sorcerer fire in flight, independent of his gather sign', () => {
+  function cast() {
+    const { bus, tells, tell } = setup(), cam = chase();
+    const caster = enemy(5, v3(0, 3, 21)); caster.ninjaClass = 'sorcerer';
+    const launch = (id: number, pos = v3(0, 4, 21), vel = v3(0,-2,-14)): ProjectileView => {
+      bus.emit('throw', { ownerId:5, projectileId:id, kind:'fireBolt', pos, vel });
+      return { id, kind:'fireBolt', owner:'enemy', pos, vel, spin:0, stuck:false };
+    };
+    const see = (...shots: ProjectileView[]) => {
+      tells.update(1/60,[player,caster],shots); tells.layout(W,H,cam,player); return tells.shown;
+    };
+    return { bus,tells,tell,caster,launch,see,cam };
+  }
+  it('marks the ball at its projection behind a post until the player steps clear', () => {
+    const { tells,launch,see,cam,caster } = cast();
+    const world = new PhysicsWorld({
+      terrain: terrainFromFn(-16,-16,1,33,33,() => 0),
+      solids: [{ id: 1, box: box3(-0.2,0,-2,0.2,5,-1.8), material: 'wood' }],
+    } as unknown as Level);
+    tells.sees = (x,y,z) => world.lineOfSight(cam.position,v3(x,y,z));
+    const q = launch(1,v3(0,1,-6),v3(0,0,14));
+    for (let i=0; i<6; i++) {
+      q.pos.z += 14/60;
+      expect(see(q)).toBe(1);
+      const projected = new T.Vector3().copy(q.pos).project(cam);
+      expect(tells.marks[0]).toMatchObject({ over:true, alpha:1, count:1, color:'#e8481c' });
+      expect(tells.marks[0].sx).toBeCloseTo((1+projected.x)*W/2);
+      expect(tells.marks[0].sy).toBeCloseTo((1-projected.y)*H/2);
+    }
+    const moved = { ...player, pos:v3(2,0,0) };
+    cam.position.x = 2; cam.updateMatrixWorld();
+    tells.update(0.05,[moved,caster],[q]); tells.layout(W,H,cam,moved);
+    expect(tells.shown).toBe(0);
+  });
+  it('warns for all 12 frames of a covered 0.2 s flight and stops on impact', () => {
+    const { tells,launch,see } = cast();
+    tells.sees = () => false;
+    const q = launch(1,v3(0,1,-2.8),v3(0,0,14));
+    for (let i=0; i<12; i++) {
+      q.pos.z = -2.8 + i*14/60;
+      expect(see(q)).toBe(1); expect(tells.marks[0].over).toBe(true);
+    }
+    q.stuck = true; expect(see(q)).toBe(0);
+  });
+  it('bridges a glimpse at the post edge, then clears within 50 ms', () => {
+    const { tells,launch,see } = cast();
+    const q = launch(1,v3(0,1,-6),v3(0,0,14));
+    let clear = true; tells.sees = () => clear;
+    expect(see(q)).toBe(0);
+    for (const visible of [false,true,false,true]) {
+      clear = visible; expect(see(q)).toBe(1);
+    }
+    see(q); expect(see(q)).toBe(0);
+  });
+  it('keeps overlap with its ball and switches between local and edge without doubling', () => {
+    const { tells,launch,see } = cast();
+    const q = launch(1,v3(0,1,-4),v3(0,0,14)), other = launch(2,v3(2,1,-6),v3(0,0,14));
+    tells.sees = x => x !== 0;
+    expect(see(q,other)).toBe(1);
+    other.pos.z = -2;
+    expect(see(q,other)).toBe(1); expect(tells.marks[0].sx).toBeCloseTo(W/2);
+    q.pos.x = 14;
+    expect(see(q,other)).toBe(1); expect(tells.marks[0].over).toBe(false);
+    q.pos.x = 0;
+    expect(see(q,other)).toBe(1); expect(tells.marks[0].over).toBe(true);
+    expect(see(other)).toBe(0);
+  });
+  it('the third volley behind him warns for at least half a second with the gather already out', () => {
+    const { tells,tell,caster,launch,see } = cast();
+    caster.telegraph = 'fire'; tell(5,caster.pos,'fire'); expect(see()).toBe(1);
+    caster.telegraph = undefined;
+    for (let f=0; f<30; f++) see(); // the gather and its ordinary fade have ended
+    for (let i=0; i<3; i++) {
+      const q = launch(i+1); let frames = 0;
+      for (let f=0; f<90; f++) {
+        q.pos.z = 21-14*f/60; q.pos.y = 4-2*f/60;
+        if (see(q)) { frames++; expect(tells.marks[0].count).toBe(1); }
+      }
+      expect(frames).toBeGreaterThanOrEqual(30);
+      expect(see()).toBe(0);
+    }
+  });
+  it('one mark follows the nearest; no mark while in frame, then the next ball takes over', () => {
+    const { tells,launch,see } = cast();
+    const far = launch(1,v3(21,1,5),v3(-14,0,0)), near = launch(2,v3(10,1,0),v3(-14,0,0));
+    expect(see(far,near)).toBe(1); expect(tells.marks[0].count).toBe(1);
+    expect(Math.cos(angleOf(tells))).toBeGreaterThan(.95);
+    far.pos = v3(0,1,21); far.vel = v3(0,0,-14);
+    near.pos = v3(0,1,-4); near.vel = v3(0,0,14); expect(see(far,near)).toBe(1);
+    expect(Math.sin(angleOf(tells))).toBeGreaterThan(.95);
+    near.stuck = true; expect(see(far,near)).toBe(1); expect(Math.sin(angleOf(tells))).toBeGreaterThan(.95);
+    expect(see()).toBe(0);
+  });
+  it('ends on passing, impact or reset even with the caster gone', () => {
+    const { bus,caster,launch,see } = cast();
+    const q = launch(1); caster.hp = 0; expect(see(q)).toBe(1);
+    q.pos = v3(15,1,-2); expect(see(q)).toBe(0);
+    const r = launch(2); expect(see(r)).toBe(1); r.stuck = true; expect(see(r)).toBe(0);
+    const last = launch(3); expect(see(last)).toBe(1); bus.emit('runStart',{at:0}); expect(see(last)).toBe(0);
+  });
+  it('one sorcerer gets one mark at 19 degrees, two at 21 degrees, even inside the ordinary merge angle', () => {
+    const { launch,see } = cast();
+    const a = launch(1), b = launch(2);
+    for (const degrees of [19,21,19]) {
+      b.pos.x = b.pos.z*Math.tan(degrees*Math.PI/180);
+      expect(see(a,b)).toBe(degrees > 20 ? 2 : 1);
+    }
+  });
+  it('a visible ball alone has no mark; a ball 10 m behind flying away has none either', () => {
+    const { launch,see } = cast();
+    expect(see(launch(1,v3(0,1,-4),v3(0,0,14)),launch(2,v3(0,1,10),v3(0,0,14)))).toBe(0);
+  });
+  it('an active cage keeps its ground sign after his pose ends, just as before', () => {
+    const { bus,tell,caster,see } = cast();
+    caster.telegraph = 'fire'; tell(5,caster.pos,'fire'); expect(see()).toBe(1);
+    bus.emit('groundTell',{ownerId:5,tellId:7,kind:'fireCage',a:caster.pos,radius:5,duration:2});
+    caster.telegraph = undefined;
+    for (let f=0; f<60; f++) expect(see()).toBe(1);
+  });
+  it('uphill bolts warn; rain from the same caster never does, even when it turns down', () => {
+    const { caster,launch,see } = cast();
+    caster.castPattern = 'bolts';
+    const bolt = launch(1,v3(0,-4,15),v3(0,5,-14)); expect(see(bolt)).toBe(1);
+    caster.castPattern = 'fan';
+    const rain = launch(2,v3(0,-4,15),v3(0,5,-14)); expect(see(bolt,rain)).toBe(1);
+    caster.castPattern = undefined; rain.pos.y = 6; rain.vel.y = -5; expect(see(rain)).toBe(0);
+    caster.ninjaClass = 'blade'; expect(see(launch(3))).toBe(0);
   });
 });
 

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { Group, Vector3 } from 'three';
+import { Group, Matrix4, Quaternion, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FIXED_DT, type CharacterView, type NinjaClass } from '../../core/contract';
 import { Library } from './library';
@@ -51,7 +51,7 @@ const sample = (rig: Rig, anim: CharacterView['anim'], p: number, changes: Parti
     dt,
   );
   const { sword, arrow, hood, armR } = rig.parts;
-  const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld);
+  const tip = new Vector3(0, -0.122, 1.059).applyMatrix4(sword.matrixWorld);
   const grip = new Vector3().setFromMatrixPosition(arrow.matrixWorld);
   const fist = new Vector3(0, 0.359, 0).applyMatrix4(armR.matrixWorld);
   return { tip, grip, fist, height: hood.matrixWorld.elements[13] };
@@ -89,6 +89,21 @@ it('presents steel across the guard, recoils, and drops it on a guard break', ()
   const broken = sample(rig, 'stagger', 0.22, { guard: 'open', guardBroken: true });
   expect(broken.tip.x).toBeLessThan(-1);
   expect(broken.tip.y).toBeLessThan(broken.grip.y);
+  rig.dispose();
+});
+
+it('chambers the edge before releasing a guarded counter', () => {
+  const rig = new Rig(library, 'ninja', 'wanderer');
+  const rotation = () => new Quaternion().setFromRotationMatrix(new Matrix4().extractRotation(rig.parts.sword.matrixWorld));
+  let previous: Quaternion | undefined;
+  for (let tick = 0; tick < 24; tick++) {
+    sample(rig, 'windup', tick / 24, { stance: 'planted', guard: 'deflect', telegraph: 'slash' });
+    const current = rotation();
+    if (previous) expect(current.angleTo(previous)).toBeLessThan(0.4);
+    previous = current;
+  }
+  sample(rig, 'attack', 0, { stance: 'planted', guard: 'open', attackPhase: 'active' });
+  expect(rotation().angleTo(previous!)).toBeLessThan(0.36);
   rig.dispose();
 });
 
