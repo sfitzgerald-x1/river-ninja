@@ -230,7 +230,7 @@ describe('the Watch, its lookouts’ front lips', () => {
           w.run(8, undefined, () => {
             w.alertAll();
             const e = drawsOf(w, id)[0];
-            if (e && firstAt === Infinity) { firstAt = e.time; firstDur = e.p.duration; }
+            if (e && firstAt === Infinity) { firstAt = e.time; firstDur = Number(e.p.duration); }
             const hh = w.arrowHits()[0];
             if (hh && hitAt === Infinity) hitAt = hh.time;
             const lb = a.view().leanOverBow;
