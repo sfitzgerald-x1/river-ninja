@@ -552,7 +552,7 @@ export class Battles {
         if (off?.length) (out.breakOff ??= []).push({ groupId: spec.groupId, ids: off });
         continue;
       }
-      const p = ctx.player, inside = !!p && onActiveGround(ctx.physics, spec, p.pos.x, p.pos.z);
+      const p = ctx.player, inside = !!p && onActiveGround(ctx.physics, spec, p.pos.x, p.pos.z, p.pos.y);
       this.closeParts(ctx.physics, run); // (after that look: the step in which the last of them falls still counts as inside)
       // (with companies, the 10 s outside count only on ground of NO company: standing on a fallen company's ground is inside the battle; the Lead c274c8a6)
       if (!spec.ground || !p || !p.alive() || inside) continue;
@@ -668,7 +668,7 @@ export class Battles {
   /** Is this place on its ground? With companies: on that of one that has not fallen (a fallen one's is ordinary ground); in a battle with wisps, which
    *  roam all of it to the end, on that of any. */
   private on(run: Run, p: Vec3): boolean {
-    return run.companies && !run.coven ? run.companies.some((c) => !c.down && onGround(c.ground, p.x, p.z)) : onActiveGround(this.physics!, run.spec, p.x, p.z);
+    return run.companies && !run.coven ? run.companies.some((c) => !c.down && onGround(c.ground, p.x, p.z)) : onActiveGround(this.physics!, run.spec, p.x, p.z, p.y);
   }
   /** Does it begin by itself, without a blow: does one of them know of him? One at rest (`keeps`) goes on only when he is back on its ground: whoever still
    *  looks for him as it comes to rest begins nothing. And with nobody left but its wisps his coming is enough. */
