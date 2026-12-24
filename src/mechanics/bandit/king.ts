@@ -45,6 +45,8 @@ export const KING_R = K.radius;
 export const KING_H = K.height;
 const CHEST = 1.6;
 
+/** PROOF ONLY: his kept goal off and on, and how often he got an answer to a goal that had moved on. */
+export const KING_ROUTE = { on: true, used: 0 };
 /** King behaviour values not in the shared table. */
 /**
  * THE CHOP LANDING's published reach (its groundTell radius): the least disc round the landing point that contains every
@@ -1481,7 +1483,7 @@ export class BanditKing implements BossActor {
     const p0 = this.plan;
     const wait = p0 && !p0.path ? 2 : 1;
     if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) {
-      const a = this.planAsk;
+      const a = KING_ROUTE.on ? this.planAsk : null;
       const asked = a && ctx.time - a.at <= GRID.staleAfter && distXZ(a.want, goal) <= KING_AI.goalJump ? a : { goal: { ...goal }, want: goal, at: 0 };
       asked.want = { ...goal };
       asked.at = ctx.time;
@@ -1493,6 +1495,7 @@ export class BanditKing implements BossActor {
       } else {
         const path = isPartial(r) ? (r.partial.length ? r.partial : null) : r;
         // (no way to where the goal was: that says nothing about where it is now, and he asks for that at once)
+        if (KING_ROUTE.on && distXZ(asked.goal, goal) > 0.01) KING_ROUTE.used++;
         this.plan = { goal: asked.goal, path, at: path || distXZ(asked.goal, goal) <= 3 ? ctx.time : -Infinity };
         this.planFull = Array.isArray(r);
       }
