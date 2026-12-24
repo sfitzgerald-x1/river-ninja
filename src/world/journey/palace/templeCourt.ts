@@ -100,9 +100,10 @@ export const COURT = {
   /** beside the great stair and the gatehouse: walls of 1 m each */
   /** THE FORECOURT's LOW WALLS (3 m) and the ones beside the great stair rise to the hall's own wall: over them he came onto closed ground and was put back (the user: "its clearly reachable within the jump skill of
    *  the ninja, but we have made it a no-go zone. Just make it not reachable physically"). `gone`: the steps in its two corners, and the basin before the doors ("idk what this does"): the shrine at the head of the stair heals */
-  /** `west`: only what stands west of the great stair rises. EAST OF IT THE TEMPLE IS SEEN FROM THE GARDEN's STEPS, over the low walls and nothing else (the most important view there is): there the ground behind them is filled to the forecourt's floor
-   *  instead, a ledge he may stand on and come back from, as far as a wall at its end, where the inner wall is higher too */
-  yard: { top: 87.1, west: -8, gone: ['guardian-plinth', 'forecourt-basin'], gate: 8, ledge: { x0: 10, z0: GROUND.z1 + 1, x1: 24, z1: 906, top: 78 }, end: { x0: 24, z0: GROUND.z1 + 1, x1: 25, z1: 906 } },
+  /** THE SOUTH WALL EAST OF THE STAIR STAYS LOW: over it, from the garden's steps, he sees the temple, the most important view there is. There the ground behind it is filled to the forecourt's floor instead, a ledge he may stand on
+   *  and come back from, as far as a wall at its end. `low`: that stretch. All the others rise, the east wall too (from the steps it covers the last 1.5 m of the hall's front), and its doorway is walled up (`door`): it led to the
+   *  temple walk, which lies under the mountain now. `joint`: from the ledge's north-east corner to its end wall */
+  yard: { top: 87.1, west: -8, low: [10, 22] as Span, door: { x0: 21.4, z0: 917.5, x1: 22, z1: 922.5 }, joint: { x0: 22, z0: 906, x1: 25, z1: 906.6 }, gone: ['guardian-plinth', 'forecourt-basin'], gate: 8, ledge: { x0: 10, z0: GROUND.z1 + 1, x1: 24, z1: 906, top: 78 }, end: { x0: 24, z0: GROUND.z1 + 1, x1: 25, z1: 906 } },
   beside: { top: 81, walls: [{ x0: -10, z0: 900, x1: -9, z1: 916 }, { x0: -9, z0: 900, x1: -8, z1: 916 }, { x0: 8, z0: 900, x1: 9, z1: 916 }, { x0: 9, z0: 900, x1: 10, z1: 916 }, { x0: -10, z0: 898, x1: -9, z1: 900 }, { x0: 9, z0: 898, x1: 10, z1: 900 }] as Rect[] },
 
   // the closing walls
@@ -509,15 +510,26 @@ function westGap(S: Site): void {
 
 /** After the west gap, which is filled as high as the walls beside it. */
 function closedYard(S: Site): void {
-  const { top, west, gone, gate, ledge, end } = COURT.yard, C = FORECOURT.court, level = S.level;
+  const { top, low: keeps, door, joint, gone, gate, ledge, end } = COURT.yard, C = FORECOURT.court, level = S.level;
   removeSolids(S, (s) => gone.includes(s.tag ?? ''));
   const low = level.solids.filter(({ tag, slideTop, box: { min, max } }) => (tag === 'temple-wall' || tag === 'wall-post') && slideTop && max.y < 81.5
     && max.x > C.x0 - 0.2 && min.x < C.x1 + 0.2 && max.z > C.z0 - 0.2 && min.z < C.z1 + 0.2);
   if (!low.length) throw new Error("the temple's garden: the forecourt has no low walls");
-  for (const s of low) { const { min, max } = s.box; if (max.x <= west) reshape(S, s, box3(min.x, min.y, min.z, max.x, r3(top + (s.tag === 'wall-post' ? 0.1 : 0)), max.z)); }
+  // (the south wall's stretch east of the stair, with nothing of the corner post at its end)
+  const stays = ({ box: { min, max } }: Solid) => min.x > keeps[0] - 0.5 && max.x <= keeps[1] + 1e-6 && max.z < C.z0 + 0.7;
+  for (const s of low) { const { min, max } = s.box; if (!stays(s)) reshape(S, s, box3(min.x, min.y, min.z, max.x, r3(top + (s.tag === 'wall-post' ? 0.1 : 0)), max.z)); }
   S.b.clearAround(ledge.x0, ledge.z0, end.x1, ledge.z1);
   S.b.solid(box3(ledge.x0, Math.min(COURT.foot, S.b.low(ledge.x0, ledge.z0, ledge.x1, ledge.z1) - 0.6), ledge.z0, ledge.x1, ledge.top, ledge.z1), 'stone', 'forecourt-floor');
   wall(S, end, top);
+  wall(S, joint, top);
+  S.b.solid(box3(door.x0, 77.4, door.z0, door.x1, top, door.z1), 'stone', 'temple-wall', { slideTop: true });
+  // THE OLD TEMPLE WALK's last pieces: what the gorge left north of the garden, its way, and the place a start begins at
+  removeSolids(S, (s) => s.box.min.x > 45 && s.box.max.x < 70 && s.box.min.z > 911 && s.box.max.z < 925 && GORGE_TAGS.has(s.tag ?? ''));
+  S.b.removeDecor((d) => d.pos.x > 24 && d.pos.x < 70 && d.pos.z > 898 && d.pos.z < 960);
+  level.paths = level.paths.filter((p) => p.id !== 'gorge-far');
+  for (const p of level.paths) if (p.id === 'A4-floor') p.points = p.points.filter((v) => v.x < door.x0);
+  const start = level.sections?.find((q) => q.id === 'A4-entry'), T = GARDEN_PLAN.terrace;
+  if (start) { start.pos = { x: T.view[0], y: T.top, z: T.view[1] }; start.yaw = 0; }
   const doors = (level.barredGates ?? []).find((g) => g.id === gate);
   if (doors) delete doors.heal;
 }
