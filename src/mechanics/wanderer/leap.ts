@@ -41,11 +41,12 @@ export const WANDERER_LEAP = {
   stuck: 2.5, // s without headway toward take-off before skipping mark
   skipFor: 4.0, // s a failed mark is deprioritised
   arrive: 0.65, // m waypoint arrival radius on multi-floor stairs
-  reaskMove: 2.0, // m target move before replanning 3D stair path
+  reaskMove: 3.0, // m target move before replanning 3D stair path
+  replanMinGap: 0.5, // s minimum gap between replans while player walks continuously
   cell: 0.75, // m horizontal grid spacing for 3D layered A*
   maxStepUp: 0.65, // m max riser up per 0.75 m step (handles 0.25–0.35 m spiral treads)
   maxStepDown: 0.9, // m max step down per 0.75 m step (stairs & low curbs; never sheer drops)
-  expansionsPerStep: 80, // bounded A* expansions per sim step (< 0.5 ms)
+  expansionsPerStep: 40, // bounded A* expansions per sim step
   maxExpansions: 6000, // cap per search so unreachable targets fail cleanly
   lags: [0, 0.25, 0.4] as readonly number[],
 } as const;
@@ -100,6 +101,14 @@ interface ActiveSearch {
   bestG: Map<string, number>;
   closed: Set<string>;
   expanded: number;
+  steps: number;
+}
+
+export interface LeapSearchStats {
+  maxQueriesStep: number;
+  maxStepsSearch: number;
+  searches: number;
+  totalExpansions: number;
 }
 
 const DIRS: readonly [number, number, number][] = [
@@ -122,15 +131,44 @@ export class WandererLeaper {
   private plan: PlanStep[] | null = null;
   private planIdx = 0;
   private planAim: Vec3 | null = null;
+  private planAt = -Infinity;
   private noPlanAt = -Infinity;
   private noPlanFor: Vec3 | null = null;
+  private stats: LeapSearchStats = { maxQueriesStep: 0, maxStepsSearch: 0, searches: 0, totalExpansions: 0 };
 
   inMotion(): boolean {
     return this.leap !== null;
   }
 
+  crouching(): boolean {
+    return this.leap?.phase === 'windup';
+  }
+
   airborne(): boolean {
     return this.leap?.phase === 'flight';
+  }
+
+  /** Cancel an in-progress crouch (e.g. struck by blade or shuriken during windup) without moving the actor. */
+  cancelWindup(): void {
+    if (this.leap?.phase === 'windup') {
+      this.leap = null;
+      this.stuckT = 0;
+    }
+  }
+
+  searchStats(): Readonly<LeapSearchStats> {
+    return this.stats;
+  }
+
+  /** Run the exact same 3D A* to completion from `host.pos` to `at` (for reachability verification). */
+  canReach(ctx: SimContext, host: WandererLeapHost, marks: readonly WandererLeapMark[], at: Vec3): boolean {
+    this.reset();
+    for (let i = 0; i < Math.ceil(WANDERER_LEAP.maxExpansions / WANDERER_LEAP.expansionsPerStep) + 2; i++) {
+      this.stepSearch(ctx, host, marks, at);
+      if (this.plan) return true;
+      if (!this.search) return false;
+    }
+    return false;
   }
 
   anim(): AnimState | null {
@@ -230,15 +268,21 @@ export class WandererLeaper {
     }
     if (!host.grounded) return false;
 
-    // Keep or refresh 3D stair + leap plan toward `at`
-    const stale = !this.planAim || dist3(this.planAim, at) > WANDERER_LEAP.reaskMove;
-    if ((!this.plan || stale) && (!this.noPlanFor || dist3(this.noPlanFor, at) > WANDERER_LEAP.reaskMove || ctx.time - this.noPlanAt >= 1.5)) {
+    // Keep or refresh 3D stair + leap plan toward `at` (avoid resetting an in-progress search while player walks)
+    const stale = !this.planAim || (dist3(this.planAim, at) > WANDERER_LEAP.reaskMove && ctx.time - this.planAt >= WANDERER_LEAP.replanMinGap);
+    const failedHere = this.noPlanFor !== null && dist3(this.noPlanFor, at) <= WANDERER_LEAP.reaskMove && ctx.time - this.noPlanAt < 4.0;
+    if ((this.search !== null || !this.plan || stale) && !failedHere) {
       this.stepSearch(ctx, host, marks, at);
     }
 
     if (!this.plan || this.planIdx >= this.plan.length) {
-      host.wantYaw = yawToward(host.pos, at);
-      return true;
+      // Only hold while an incremental search is still running; once a search fails with no way, return false so
+      // wanderer.ts falls back to its normal pre-change behavior instead of standing frozen.
+      if (this.search !== null) {
+        host.wantYaw = yawToward(host.pos, at);
+        return true;
+      }
+      return false;
     }
 
     // Advance arrived walk waypoints
@@ -298,16 +342,22 @@ export class WandererLeaper {
   /** Incremental 3D layered A*: walks intact stairs at any height and jumps across marked breaks as graph edges. */
   private stepSearch(ctx: SimContext, host: WandererLeapHost, marks: readonly WandererLeapMark[], at: Vec3): void {
     const phys = ctx.physics;
+    let queries = 0;
     const to = { x: at.x, y: phys.groundHeight(at.x, at.z, at.y + 0.4).y, z: at.z };
+    queries++;
     if (!Number.isFinite(to.y)) return;
-    if (!this.search || dist3(this.search.goal, to) > WANDERER_LEAP.reaskMove) {
+    if (!this.search) {
       const startPt = { x: host.pos.x, y: phys.groundHeight(host.pos.x, host.pos.z, host.pos.y + 0.4).y, z: host.pos.z };
+      queries++;
       const k0 = nodeKey(startPt);
       const h0 = dist3(startPt, to);
       const root: SearchNode = { key: k0, pt: startPt, g: 0, f: h0, parent: null };
-      this.search = { goal: to, open: [root], bestG: new Map([[k0, 0]]), closed: new Set(), expanded: 0 };
+      this.search = { goal: to, open: [root], bestG: new Map([[k0, 0]]), closed: new Set(), expanded: 0, steps: 0 };
+      this.stats.searches++;
     }
     const s = this.search;
+    s.steps++;
+    if (s.steps > this.stats.maxStepsSearch) this.stats.maxStepsSearch = s.steps;
     const cell = WANDERER_LEAP.cell;
     for (let iter = 0; iter < WANDERER_LEAP.expansionsPerStep && s.open.length && s.expanded < WANDERER_LEAP.maxExpansions; iter++) {
       // Pop lowest f
@@ -319,13 +369,16 @@ export class WandererLeaper {
       if (s.closed.has(cur.key)) continue;
       s.closed.add(cur.key);
       s.expanded++;
+      this.stats.totalExpansions++;
 
       if (distXZ(cur.pt, s.goal) <= cell * 1.4 && Math.abs(cur.pt.y - s.goal.y) <= WANDERER_LEAP.levelTol) {
         this.plan = this.reconstruct(cur, s.goal);
         this.planIdx = 0;
-        this.planAim = { ...at };
+        this.planAim = { ...s.goal };
+        this.planAt = ctx.time;
         this.search = null;
         this.noPlanFor = null;
+        if (queries > this.stats.maxQueriesStep) this.stats.maxQueriesStep = queries;
         return;
       }
 
@@ -334,19 +387,21 @@ export class WandererLeaper {
         const nx = cur.pt.x + dx * cell, nz = cur.pt.z + dz * cell;
         if (host.offGround(ctx, { x: nx, y: cur.pt.y, z: nz })) continue;
         const ny = phys.groundHeight(nx, nz, cur.pt.y + WANDERER_LEAP.maxStepUp).y;
+        queries++;
         if (!Number.isFinite(ny)) continue;
         const dy = ny - cur.pt.y;
         if (dy > WANDERER_LEAP.maxStepUp || dy < -WANDERER_LEAP.maxStepDown) continue;
         const np = { x: nx, y: ny, z: nz };
         const nk = nodeKey(np);
         if (s.closed.has(nk)) continue;
-        if (!phys.isFree(bodyBox({ pos: { x: nx, y: ny + MOVE.stepHeight + 0.02, z: nz }, radius: R * 0.85, height: H - MOVE.stepHeight - 0.05 }))) continue;
-        if (hazardAt(phys, np, 0)) continue;
         const ng = cur.g + len * cell + Math.abs(dy) * 0.5;
-        if (ng < (s.bestG.get(nk) ?? Infinity)) {
-          s.bestG.set(nk, ng);
-          s.open.push({ key: nk, pt: np, g: ng, f: ng + dist3(np, s.goal), parent: cur });
-        }
+        if (ng >= (s.bestG.get(nk) ?? Infinity)) continue;
+        queries++;
+        if (!phys.isFree(bodyBox({ pos: { x: nx, y: ny + MOVE.stepHeight + 0.02, z: nz }, radius: R * 0.85, height: H - MOVE.stepHeight - 0.05 }))) continue;
+        queries++;
+        if (hazardAt(phys, np, 0)) continue;
+        s.bestG.set(nk, ng);
+        s.open.push({ key: nk, pt: np, g: ng, f: ng + dist3(np, s.goal), parent: cur });
       }
 
       // Marked leap edges (both directions) when near either end of a mark
@@ -355,6 +410,7 @@ export class WandererLeaper {
         for (const [from, dst] of [[mark.high, mark.low], [mark.low, mark.high]] as const) {
           if (distXZ(cur.pt, from) > cell * 1.8 || Math.abs(cur.pt.y - from.y) > WANDERER_LEAP.endTol) continue;
           const gy = phys.groundHeight(dst.x, dst.z, dst.y + 0.4).y;
+          queries++;
           if (!Number.isFinite(gy) || Math.abs(gy - dst.y) > 0.4) continue;
           const np = { x: dst.x, y: gy, z: dst.z };
           const nk = nodeKey(np);
@@ -368,6 +424,7 @@ export class WandererLeaper {
       }
     }
 
+    if (queries > this.stats.maxQueriesStep) this.stats.maxQueriesStep = queries;
     if (!s.open.length || s.expanded >= WANDERER_LEAP.maxExpansions) {
       this.search = null;
       this.noPlanAt = ctx.time;

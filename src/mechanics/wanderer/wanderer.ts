@@ -376,7 +376,7 @@ export class WandererActor implements EnemyActor {
   }
   /** What a light blow from the front meets now. */
   guard(): 'deflect' | 'open' {
-    if (this.entrance || !this.alive() || this.aware !== 'alert' || this.flourish > 0 || this.leaper?.airborne() || (!this.grounded && this.action !== 'leap' && !this.hop) || this.chase) return 'open';
+    if (this.entrance || !this.alive() || this.aware !== 'alert' || this.flourish > 0 || this.leaper?.inMotion() || (!this.grounded && this.action !== 'leap' && !this.hop) || this.chase) return 'open';
     // between attacks, stepping back out of one — and behind the blade as he winds up his ANSWER to a masher, or anything while WARY
     return this.action === 'none' || this.action === 'block' || this.action === 'leap' || this.action === 'skid' || this.shielded() || (this.action === 'cutTell' && this.answering) || (this.action === 'drawTell' && this.wary) ? 'deflect' : 'open';
   }
@@ -719,8 +719,10 @@ export class WandererActor implements EnemyActor {
     if (!p || !p.alive()) return done;
     this.becomeAlert(ctx, 'hit', byPlayer && distXZ(p.pos, this.pos) <= AI.hitRevealRange ? p.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
     if (isBurnTick(hit)) return done;
+    const hitInCrouch = r.damage > 0 && !!this.leaper?.crouching();
+    if (hitInCrouch) this.leaper!.cancelWindup();
     if (byPlayer && !this.cover && this.beyond(ctx, p.pos) && (isThrownHit(hit) || hit.kind === 'fire')) this.cover = { from: { ...p.pos }, until: ctx.time + W.cover.memory, spot: null, next: 0, bad: [], clear: 0 };
-    if (unseen) {
+    if (unseen && !hitInCrouch) {
       this.ghost = 0;
       // (into a stagger, on the ground, in a strike already under way: it only hurts)
       if (this.action === 'stagger' || this.action === 'down' || this.action === 'getUp' || this.striking() || (this.telling() && this.committed())) return done;
@@ -866,6 +868,7 @@ export class WandererActor implements EnemyActor {
   }
   private die(silent: boolean, hit: HitInfo | null): void {
     this.dropAttack();
+    this.leaper?.reset();
     this.dead = true;
     this.assassinated = silent;
     this.deadTime = 0;
@@ -2977,10 +2980,10 @@ export class WandererActor implements EnemyActor {
       set wantYaw(v) { self.wantYaw = v; },
       held: this.held,
       offGround: (c, q) => this.offGround(c, q),
-      walkTo: (c, wp, speed, arrive, stair) => {
+      walkTo: (c, wp, speed, arrive, _stair) => {
         const r = this.go(c, wp, speed, arrive);
         this.jumpWish = false;
-        if (stair && (r === 'blocked' || this.steer.following)) {
+        if (r === 'blocked' || this.steer.following) {
           this.wish = stairWish(this.pos, wp, speed, this.steer.closed);
           this.wantYaw = yawToward(this.pos, wp);
         }
