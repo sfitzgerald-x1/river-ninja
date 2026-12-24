@@ -111,6 +111,7 @@ const PRACTICE = isPractice(params);
 // &act=2, &act=3 and &act=4 (practice starts only) preview a later act: act 1 has no wave then, and `opensAt` passes over the acts between
 const gardenAct = PRACTICE ? params.get('act') : null;
 const noWave = gardenAct === '2' || gardenAct === '3' || gardenAct === '4';
+if (/[?&]walk=1\b/.test(location.search)) level.spawns.enemies = level.spawns.enemies.filter((e) => !(e.pos.x > -66 && e.pos.x < 120 && e.pos.z > 833 && e.pos.z < 897)); // NEVER MERGE: &walk=1, the garden without anybody
 // In four seasons (gardenGroups.ts) it has a switch of its own, off as well: then that battle takes the place of the first one, and all four doors' leaves leave the level.
 const inSeasons = GARDEN_GROUPS_ON.on && level.spawns.enemies.some((e) => e.groupId === GARDEN_BATTLE_GROUP);
 if ((springFirst || summerFirst) && !inSeasons) console.warn('[debug start] &spring=1 / &summer=1: the garden is not fought in seasons here (GARDEN_GROUPS_ON); no season opens');
