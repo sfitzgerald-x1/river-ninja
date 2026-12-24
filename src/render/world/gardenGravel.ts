@@ -12,14 +12,15 @@ export function gravelBed({outline,rocks}:RakedGravel) {
     const a=x[i],b=z[i],dx=u-a,dz=v-b;
     return {a,b,dx,dz,scale:1/(dx*dx+dz*dz||1)};
   });
-  function contains(u:number,v:number,r=0) {
+  // Ordinary queries include the margin; a whole foot must fit inside it.
+  function contains(u:number,v:number,r=0,inset=false) {
     if(u<left-r || u>right+r || v<near-r || v>far+r) return false;
     let inside=false;
     for(const {a,b,dx,dz,scale} of sides) {
       if((b>v)!==(b+dz>v) && u<a+dx*(v-b)/dz) inside=!inside;
       if(r>0) {
         const t=Math.max(0,Math.min(1,((u-a)*dx+(v-b)*dz)*scale));
-        if((u-a-t*dx)**2+(v-b-t*dz)**2<r*r) return true;
+        if((u-a-t*dx)**2+(v-b-t*dz)**2<r*r) return !inset;
       }
     }
     return inside;
