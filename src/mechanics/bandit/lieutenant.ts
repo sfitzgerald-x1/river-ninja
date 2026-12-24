@@ -248,6 +248,9 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   private shunAt: Vec3 | null = null;
   private hiddenT = 0;
   private seenAt: Vec3 | null = null;
+  /** IN A BATTLE (Level.battles) he may have to wait for his turn: is the reaping swing next (drawn once, null: not yet), and is he due? */
+  private choice: boolean | null = null;
+  private asking = false;
   /** Bench counters. */
   readonly stats = { guards: 0, breaks: 0, bounces: 0, reaps: 0, swings: 0, sieges: 0 };
 
@@ -273,7 +276,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   private thrownFromUp: Vec3 | null = null;
   protected override keepAfter(ctx: SimContext, from?: Readonly<Vec3>): void {
     super.keepAfter(ctx);
-    if (!from) return;
+    if (!from || this.deaf(ctx)) return;
     // (the ground he threw from, not where he is by the time it strikes)
     const y = groundTopY(ctx.physics, from.x, from.z, from.y);
     if (y - this.pos.y > BANDIT_AI.overhead) this.thrownFromUp = { x: from.x, y, z: from.z };
@@ -421,7 +424,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   protected override moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
     if (ctx.player && distXZ(goal, ctx.player.pos) < 0.5) this.wentAt = ctx.time;
     // (in water he is slowed already, and by no more than that)
-    const v = this.starWalk && wadeSpeed(ctx.physics, this.pos) === 1 ? Math.min(speed, this.starBack ? LIEUTENANT.stars.walkBack : LIEUTENANT.stars.walkIn) : speed;
+    const v = this.starWalk && !this.sentOff() && wadeSpeed(ctx.physics, this.pos) === 1 ? Math.min(speed, this.starBack ? LIEUTENANT.stars.walkBack : LIEUTENANT.stars.walkIn) : speed;
     return super.moveTo(ctx, goal, v, arrive);
   }
   private stalls(ctx: SimContext, at: Readonly<Vec3>): void {
@@ -484,8 +487,10 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   }
   override evadeStar(ctx: SimContext, star: StarThrow): StarEvasion | null {
     super.evadeStar(ctx, star); // (it tells him where the thrower is, and keeps him after one who throws at him)
-    this.starFrom = { ...star.from };
-    this.starFar = !star.near;
+    if (!this.deaf(ctx)) {
+      this.starFrom = { ...star.from };
+      this.starFar = !star.near;
+    }
     return star.landed ? null : { kind: 'guard', time: STAR.evade };
   }
   /** NOBODY IS KILLED BY SHURIKENS ALONE (the user; the Mechanics Lead's limit, in the captain's strict form): one who backs away and throws just as his
@@ -529,11 +534,11 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     const his = !!p && hit.attackerId === p.id;
     // (he stands below a player his swing cannot reach, and is hit from up there: no more waiting whether he can climb it. Told by
     // the hit itself: a player who hops up, throws and drops is gone by the next step, and is met by the guard the next time)
-    if (his && this.grounded && p.view().grounded && p.pos.y - this.pos.y > BANDIT_AI.swingDy && distXZ(this.pos, p.pos) <= LIEUTENANT.perch.stepNear && !this.walksInto(ctx, p.pos, BANDIT_AI.swingDy)) this.stepSpot = { at: { ...p.pos } };
+    if (his && !this.deaf(ctx) && this.grounded && p.view().grounded && p.pos.y - this.pos.y > BANDIT_AI.swingDy && distXZ(this.pos, p.pos) <= LIEUTENANT.perch.stepNear && !this.walksInto(ctx, p.pos, BANDIT_AI.swingDy)) this.stepSpot = { at: { ...p.pos } };
     if (his && this.guardLevel() === 'deflect' && this.inFront(p.pos) && hit.kind !== 'assassination' && (hit.kind !== 'fire' || breaksGuard(hit))) {
       if (!breaksGuard(hit) || (this.siege && hit.kind === 'fire')) {
         this.squad?.wake();
-        this.becomeAlert(ctx, 'hit', { ...p.pos });
+        if (!this.sentOff()) this.becomeAlert(ctx, 'hit', this.apart(ctx, p) ? null : { ...p.pos });
         this.keepAfter(ctx, (hit as MechanicsHitInfo).thrownFrom); // LETS GO: a hit he turns keeps him after the player as one that lands does
         this.stats.bounces++;
         if (hit.kind !== 'shuriken') {
@@ -552,6 +557,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
         if (LIEUTENANT.answers) {
           this.answer = LIEUTENANT.answerWithin;
           if (this.stats.reaps === 0 || this.swings > 0) this.swings = 2; // the reaping swing, unless it was his last attack
+          this.choice = null;
         }
         return { ...r, staggered: true };
       }
@@ -596,9 +602,10 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (this.action !== 'none') this.leap = null; // (struck in the air: the blow carries him now)
     if (!reeling && this.answer > 0) this.answer = Math.max(0, this.answer - ctx.dt);
     if (this.squad && LEADER_OF_SQUAD.get(this.squad) !== this) LEADER_OF_SQUAD.set(this.squad, this);
-    if (this.aware !== 'alert' || this.dead) this.siege = null;
+    if (this.aware !== 'alert' || this.dead || this.keeps) this.siege = null;
     if (this.aware === 'unaware') {
       // (the fight is over, by the player's death too: nothing of it is remembered)
+      this.forgetChoice();
       this.stepSpot = this.thrownFromUp = null;
       this.useless = 0;
       this.leftBelow();
@@ -610,9 +617,29 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (this.action !== 'stagger') this.broken = false;
     if (this.action !== 'windup' && this.action !== 'active' && this.action !== 'recover') this.reaping = false;
   }
+  // ---------------------------------------------------------------- a battle (bandit.ts; shared/turn.ts)
+  private forgetChoice(): void {
+    this.choice = null;
+    this.asking = false;
+  }
+  /** While the player's Berserk holds him off, and until he begins again after it, he asks for no place, and gives back what he has. */
+  protected override wantsPlace(ctx: SimContext): boolean {
+    return this.respect.state() === 'none' && ctx.time >= this.calmUntil - 1e-9;
+  }
+  protected override owes(): boolean {
+    return this.answer > 0;
+  }
+  protected override cutTime(kind: 'slash' | 'sweep'): number {
+    return kind === 'sweep' ? LIEUTENANT.reap.active : super.cutTime(kind);
+  }
+  override callOff(ctx: SimContext): void {
+    super.callOff(ctx);
+    if (this.action === 'none') this.reaping = false;
+  }
   /** LETS GO (bandit.ts): all he holds against this player is dropped, so that a new fight opens like the first, and his men turn
    *  round with him. (`stats` are the bench's; `wayUp` is only the map.) */
   protected override onLetGo(ctx: SimContext): void {
+    this.forgetChoice();
     this.reaping = this.broken = this.opened = this.guardUp = false;
     this.swings = LIEUTENANT.opensWithReap ? 2 : 0;
     this.guardT = this.guardLen = 0;
@@ -631,8 +658,10 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     this.calmUntil = -Infinity;
     for (const m of this.squad!.members.values()) if (m instanceof BanditActor && m !== this) m.letGoWithLeader(ctx);
   }
+  /** (in a battle others fight beside him: his men are the bandits) */
   private menAlive(): boolean {
-    for (const m of this.squad!.members.values()) if ((m as unknown) !== this && m.alive()) return true;
+    const all = !this.squad!.turn;
+    for (const m of this.squad!.members.values()) if ((m as unknown) !== this && m.alive() && (all || (m instanceof BanditActor && !m.isFleeing()))) return true;
     return false;
   }
 
@@ -643,9 +672,12 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     const d = t ? distXZ(this.pos, t.at) : Infinity;
     if (!this.opened) {
       this.opened = true;
-      if (LIEUTENANT.menFirst > 0) this.yieldUntil = Math.max(this.yieldUntil, ctx.time + LIEUTENANT.menFirst);
+      if (LIEUTENANT.menFirst > 0 && !this.squad!.turn) this.yieldUntil = Math.max(this.yieldUntil, ctx.time + LIEUTENANT.menFirst);
     }
-    this.watchPerch(ctx, t);
+    if (!t) this.forgetChoice();
+    const out = this.apart(ctx, ctx.player); // (beyond the edge of a battle's ground: no perch either)
+    if (out) this.siege = null;
+    else this.watchPerch(ctx, t);
     this.starWalk = false;
     if (this.leap) {
       if (!this.grounded) {
@@ -656,11 +688,22 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       this.leap = null;
       this.vel.x = this.vel.z = 0; // (he lands on the spot he has looked at, and does not slide on from it)
     }
+    if (out) {
+      this.lower(ctx);
+      super.combat(ctx);
+      return;
+    }
     if (this.siege) {
       this.holdPerch(ctx, this.siege);
       return;
     }
     if (this.shuns(ctx, t)) return;
+    if (this.holdsRing(ctx, t ? t.at : null)) {
+      this.lower(ctx);
+      this.outT = 0;
+      this.runUntil = -Infinity;
+      return;
+    }
     // HIS ANSWER to a broken guard: the next attack, before any new guard
     if (this.answer > 0 && t && level && !this.guardUp) {
       this.wantYaw = yawToward(this.pos, t.at);
@@ -693,6 +736,11 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       }
       this.runUntil = -Infinity;
     }
+    // (due, and still waiting for his turn: he asks on every step, his guard up or down for a moment, or he would lose his place in the queue with each guard)
+    if (this.asking && t && level && this.attack(ctx, t.actor, t.at, d, this.bounced.length >= G.bounces)) {
+      this.lower(ctx);
+      return;
+    }
     const theirs = !this.guardUp && ctx.time < this.yieldUntil && this.menAlive();
     if (!t || !level || d > (theirs ? LIEUTENANT.stepBack + 1 : G.range + (this.guardUp ? 0.8 : 0))) {
       this.lower(ctx);
@@ -724,10 +772,12 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     }
     this.guardT += ctx.dt;
     const drawn = this.bounced.length >= G.bounces;
-    if ((drawn || this.guardT >= this.guardLen) && this.attack(ctx, t.actor, t.at, d, drawn)) {
+    const due = drawn || this.guardT >= this.guardLen;
+    if (due && !this.asking && this.attack(ctx, t.actor, t.at, d, drawn)) {
       this.lower(ctx);
       return;
     }
+    if (due && this.squad!.turn) this.asking = true;
     this.outT = d > BANDIT_AI.swingStart ? this.outT + ctx.dt : 0;
     if (LIEUTENANT.runIn.on && this.outT >= LIEUTENANT.runIn.after - 1e-9) {
       this.lower(ctx);
@@ -764,6 +814,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     this.releaseMelee();
     this.answer = this.outT = 0;
     this.runUntil = -Infinity;
+    this.forgetChoice();
     this.starFar = false;
     this.bounced = [];
     if (t) this.shunAt = { ...t.at };
@@ -995,11 +1046,11 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     });
     return free >= LIEUTENANT.berserk.ahead - 1e-6;
   }
-  /** Inside the world and his border, and not at the post of others. Out there already: no farther out, no nearer to them. */
+  /** Inside the world and his border (and his battle's ground), and not at the post of others. Out there already: no farther out, no nearer to them. */
   private mayBeAt(ctx: SimContext, x: number, z: number): boolean {
     const B = LIEUTENANT.berserk;
     const w = ctx.level.bounds;
-    if (x < w.min.x + R || x > w.max.x - R || z < w.min.z + R || z > w.max.z - R) return false;
+    if (x < w.min.x + R || x > w.max.x - R || z < w.min.z + R || z > w.max.z - R || this.barred(x, z)) return false;
     const q = { x, y: 0, z };
     const post = this.postOf();
     const off = distXZ(q, post);
@@ -1031,10 +1082,13 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     this.rearmAt = -Infinity;
     // (no attack started that he knows cannot arrive: nothing solid between them, for either swing)
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 1, z: this.pos.z }, { x: at.x, y: at.y + 1, z: at.z })) return false;
-    const due = this.swings > 0 && (this.swings >= 2 || d > BANDIT_AI.swingStart || this.rng.chance(LIEUTENANT.reapChance));
+    const next = () => this.swings >= 2 || d > BANDIT_AI.swingStart || this.rng.chance(LIEUTENANT.reapChance);
+    // (in a battle it is settled once and kept until he has begun: refused the turn, he would draw again on every step)
+    const due = this.swings > 0 && (this.squad!.turn ? (this.choice ??= next()) : next());
     const reap = due && (!riposte || LIEUTENANT.drawnAny);
     if (reap) {
       if (!this.canReach(ctx, foe, at, d) || !this.openStrike(ctx, at, LIEUTENANT.reap.telegraph, 'sweep')) return false;
+      this.forgetChoice();
       this.reaping = true;
       this.swings = 0;
       this.stats.reaps++;
@@ -1042,6 +1096,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     }
     if (d > BANDIT_AI.swingStart || Math.abs(angleDiff(this.yaw, yawToward(this.pos, at))) > (BANDIT_AI.swingConeDeg * Math.PI) / 180) return false;
     if (!this.openStrike(ctx, at, BANDIT.swing.telegraph, 'slash')) return false;
+    this.forgetChoice();
     this.reaping = false;
     this.swings++;
     this.stats.swings++;
@@ -1101,6 +1156,12 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     }
   }
   private giveWay(ctx: SimContext, recover: number): void {
+    if (this.squad!.turn) {
+      // (in a battle the turn decides who is next)
+      this.yieldUntil = -Infinity;
+      this.guardAgain = ctx.time + recover;
+      return;
+    }
     this.yieldUntil = ctx.time + recover + (this.menAlive() ? LIEUTENANT.yieldMen : LIEUTENANT.yieldAlone);
     this.guardAgain = ctx.time + recover + (this.menAlive() ? 0 : LIEUTENANT.yieldAlone);
   }

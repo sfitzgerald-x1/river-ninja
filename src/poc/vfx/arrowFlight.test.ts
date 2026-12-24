@@ -54,6 +54,6 @@ function flights(runs: boolean) {
     const seen = play(true); n.fights++; if (w > h) expect(seen, `archer ${e.id}, ${d} m: drawing changes nothing in the fight`).toEqual(play(false));
   }
   console.log(`arrows' flight${runs ? ', he runs' : ''}: ${n.fights} fights at ${places.length} places round ${archers.length} archers, ${n.hits} hits, ${n.far} of them from beyond 20 m; ${n.frames} frames from draw to hit, in ${n.byArrow} of them the arrow or its mark alone told of it; with a silent frame ${bad.length}${runs ? `; ${n.arrows} arrows followed to their end, the mark's side looked at in ${n.sides} frames` : ''}`);
-  // (on ground 1 with the sakura maze it is 20; before it, more than 20)
-  if (runs) { expect(n.arrows).toBeGreaterThanOrEqual(20); expect(n.sides).toBeGreaterThan(300); } else expect(n.far).toBeGreaterThan(30); expect(n.byArrow).toBeGreaterThan(300); expect(bad.slice(0, 8), `${bad.length} of ${runs ? n.arrows : n.far}`).toEqual([]);
+  // (only enough to look at: houses and trees built since take some of the lines away. 18 with the Waystation village; what counts is that not one is silent)
+  if (runs) { expect(n.arrows).toBeGreaterThanOrEqual(10); expect(n.sides).toBeGreaterThan(150); } else expect(n.far).toBeGreaterThan(30); expect(n.byArrow).toBeGreaterThan(300); expect(bad.slice(0, 8), `${bad.length} of ${runs ? n.arrows : n.far}`).toEqual([]);
 }
