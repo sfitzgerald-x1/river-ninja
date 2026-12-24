@@ -12,6 +12,8 @@
 //   No sight of him for 3 s warps her too. A charge under way waits for the warp and runs on from where she arrives; the wave does not wait.
 //   While he is in BERSERK (shared/berserkRespect.ts) she gives ground and begins nothing.
 //   With EnemySpawn.fightAt she waits and casts high up at `pos` (stage 'perch'), COMES DOWN once ('down', 2 s or more) and stays down ('ground').
+//   IN A HEART BATTLE (shared/battle.ts, shared/turn.ts) she takes her turn, keeps to its ground and stands by until her act; as its keeper she may ENTER
+//   in three warps (`enter`, `skipEnter`). None of it runs in a level without battles.
 //
 // Written anew after sorcerer.ts, whose pieces are private (so that the two can be brought together later): perceive, know, setAwareness, notice,
 // shout, target, learnFromHit, strikeByDive, rebook, the tail of tryCast, settleTurn, takeWay, giveGround, dart, flyTo, fly, fall.
@@ -19,13 +21,13 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle, yawOf } from '../../core/math';
+import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, lerp, rightFromYaw, Rng, wrapAngle, yawOf } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { ARCHER_AI, shotBookFor } from '../archer';
 import { maySlot, noteArrow, stampEligible, type Eligibility, type PressureArcher, type PressureFacts } from '../archer/pressure';
 import { DROP_HIT_KIND, dropNumbers } from '../combat/drop';
 import { NinjaActor, squadFor, type Squad } from '../enemies';
-import { keepsToEdge, closedGround, edgeBetween, heldGround, onGround, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
+import { battleOf, keepsToEdge, closedGround, edgeBetween, heldGround, onGround, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
 import { BERSERK_RESPECT, BerserkRespect, inBerserk, type Respect } from '../shared/berserkRespect';
 import { deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { bossHoldsAlliesAt, classVariance, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
@@ -49,6 +51,14 @@ const LANDS = 0.1;
 const MIDDLE = H / 2;
 /** Warps in one spell that its turn's time limit allows for. */
 const WARPS = 4;
+
+/** Her entrance under way: where its warps end (the last: where she fights), which of them is next or under way, and s she still hangs before it. */
+interface Entrance {
+  from: Vec3;
+  to: Vec3;
+  t: number;
+  dur: number;
+}
 
 /** charge: the lights gather · cast: they leave · draw: the ward draws in for the burst · wave: the tsunami, from its swelling until it has broken */
 type Act = 'none' | 'charge' | 'cast' | 'draw' | 'wave';
@@ -124,6 +134,9 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private slip: WarpState | null = null;
   /** warps taken during the current spell (1st arrival waits 0.5 s, later arrivals wait 0.25 s) */
   private chargeWarps = 0;
+  private entrance: Entrance | null = null;
+  /** she has entered: if she stands by after that (the game still shows it) she stays in the air */
+  private entered = false;
   /** no place is looked for before this */
   private slipAt = -Infinity;
   /** a hit of his has earned a warp that found no place yet: tried until then */
@@ -209,6 +222,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private lastCtx: SimContext | null = null;
   // in a heart battle (Level.battles)
   private keeps = false;
+  /** the battle's (or her company's) ground that takes the place of her leash; null: none does */
+  private held: readonly Box3[] | null = null;
   private wokenAt: number | null = null;
   private astray = false;
   private anim: AnimState = 'idle';
@@ -262,13 +277,15 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   canBeAssassinatedBy(): boolean {
     return false;
   }
-  /** While she is between two places nothing aims at her and nothing meets her. */
+  /** While she is between two places, and all through her entrance, nothing aims at her and nothing meets her. */
   get noBodyContact(): boolean {
-    return this.slip !== null;
+    return this.slip !== null || this.entrance !== null;
   }
-  /** Her wounds outlast his leaving her ground. (The place for the captain's line in the contract: a battle that keeps its wounds) */
+  /** Her wounds outlast his leaving her ground: her battle keeps them (Battle.keeps, which means nothing without a ground). */
   keepsWounds(): boolean {
-    return false;
+    const level = this.lastCtx?.level;
+    const b = level && battleOf(level, this.groupId);
+    return !!b?.keeps && !!b.ground;
   }
   lightsOut(): boolean {
     return this.lights.some((l) => l.alive());
@@ -376,6 +393,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     // (the tell first: it is taken back while she is still there)
     if (!this.dead) this.breakOff(ctx);
     this.endSlip(ctx, 'removed');
+    this.entrance = null;
     this.cutLights();
     this.retired = true;
     const reg = LIVE.get(ctx.physics);
@@ -409,6 +427,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.cutLights();
     this.playerShots.clear();
     if (this.dead || this.retired) return;
+    this.skipEnter(ctx);
     this.breakOff(ctx);
     this.endSlip(ctx, 'player fell');
     this.forgetBerserk();
@@ -436,7 +455,28 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.restLeft = this.restFrom = this.struckT = this.struckFor = this.offFor = this.leavesFor = 0;
     this.quietUntil = this.slipAt = this.owedUntil = this.dartAt = -Infinity;
     this.answers = [];
+    this.entered = false;
     this.settleTurn(ctx);
+  }
+  /** Her battle starts over with her still in it: back at her post, unaware, her shield up, nothing of the last fight kept and the turn free. Whole again,
+   *  unless her battle keeps its wounds. (His death makes her whole in any battle: 'playerRespawn'.) */
+  restart(ctx: SimContext): void {
+    if (this.dead || this.retired || !this.admit(ctx)) return;
+    this.lastCtx = ctx;
+    const hp = this.health.hp;
+    this.callOff(ctx);
+    this.standDown(ctx);
+    this.startAgain(ctx);
+    if (this.keepsWounds()) this.health.hp = hp;
+    this.stillLeft = this.flourish = this.hiddenAbove = this.chargeWarps = 0;
+    this.six = this.braced = this.hard = false;
+    this.sixNext = this.calm = true;
+    this.fan = this.dive = this.lastKnown = this.stim = this.heading = this.gave = null;
+    this.lastKnownAt = this.stayUntil = this.dartUntil = -Infinity;
+    this.sinceSeen = Infinity;
+    Object.assign(this.elig, { eligibleAt: -Infinity, eligibleSince: -Infinity, waitFor: null, admitAt: -Infinity });
+    this.squad!.turn?.drop(this.id, ctx.time);
+    this.updateAnim(0);
   }
 
   // ---------------------------------------------------------------- awareness
@@ -578,7 +618,9 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   // ---------------------------------------------------------------- hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (this.dead || !this.admit(ctx)) return NO_HIT;
-    if (this.slip) return EVADED;
+    if (this.slip || this.entrance) return EVADED;
+    // (the player's blows are turned before they get here, shared/damage.ts; nothing else takes health from one who stands by either)
+    if (ctx.level.battles && standsBy(ctx.physics, this)) return { ...NO_HIT, deflected: true };
     const his = !!ctx.player && hit.attackerId === ctx.player.id;
     return isBlade(hit) ? this.cut(ctx, hit, his) : this.shot(ctx, hit, his);
   }
@@ -769,6 +811,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
     if (!this.admit(ctx)) return;
+    if (this.entrance) return this.stepEntrance(ctx, this.entrance);
     if (ctx.level.battles) this.stepBattle(ctx);
     this.step(ctx);
     this.settleTurn(ctx);
@@ -776,23 +819,117 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private stepBattle(ctx: SimContext): void {
     // (up on her balcony and on her way down she may be outside the battle's ground: she is not astray)
     this.astray = this.stage === 'ground' && keepsToEdge(ctx.physics, this) && wrongSide(ctx.physics, this, this.pos.x, this.pos.z);
-    this.ground!.held = this.boxes !== null || heldGround(ctx.physics, this) !== null;
+    this.held = heldGround(ctx.physics, this);
+    this.ground!.held = this.boxes !== null || this.held !== null;
     this.keeps = this.alive() && standsBy(ctx.physics, this);
     const blow = struckStandingBy(ctx.physics, this.id);
     if (blow === null || blow === this.wokenAt) return;
     this.wokenAt = blow;
     if (this.alive() && ctx.player?.alive()) this.becomeAlert(ctx, 'hit', ctx.player.pos);
   }
-  /** THE ONE PLACE WHERE HER TURN ENDS, whatever ended the spell: she casts no more and her last light is back or out. */
+  /** THE ONE PLACE WHERE HER TURN ENDS, whatever ended the spell: she casts no more, her wave has broken and her last light is back or out. */
   private settleTurn(ctx: SimContext): void {
     const t = this.squad?.turn;
-    if (t && t.current() === this.id && this.act === 'none' && !this.lightsOut()) t.end(this.id, ctx.time);
+    if (t && t.holds(this.id) && this.act === 'none' && !this.lightsOut()) t.end(this.id, ctx.time);
   }
-  /** Her battle has no ground and falls asleep: an open warning is over at once, no light leaves her any more. Those in the air end as they
-   *  would, and the turn is hers to the last of them. */
+  /** (two lanes) May what she lets go now, and which lands `flight` s from now, land? False: it would be too near a blade's cut. She holds it and asks again. */
+  private mayLand(ctx: SimContext, flight: number): boolean {
+    return this.squad?.turn?.mayRelease(this.id, ctx.time, flight) ?? true;
+  }
+  /** Her battle falls asleep, comes to rest, or shows an entrance: a warning, her lights, her wave and a warp are gone in this very step, and the turn is free.
+   *  (A warp is over where she is; an entrance, where it leads.) */
   callOff(ctx: SimContext): void {
+    this.skipEnter(ctx);
     this.breakOff(ctx);
+    this.cutLights();
+    this.carry = null;
+    this.endSlip(ctx, 'called off');
+    this.owedUntil = -Infinity;
+    this.releaseClaims();
     this.settleTurn(ctx);
+  }
+
+  // ---------------------------------------------------------------- her entrance (the garden's act 4): a picture and no fight
+  /** She comes down from `from` to over `to` in three warps. She neither hurts nor can be hurt, begins nothing and holds no turn. Returns how long it takes
+   *  (s); 0: she is dead or gone. */
+  enter(ctx: SimContext, from: Vec3, to: Vec3): number {
+    if (this.dead || !this.admit(ctx)) return 0;
+    this.lastCtx = ctx;
+    this.callOff(ctx);
+    this.forgetBerserk();
+    this.endGive(ctx);
+    this.stage = 'down'; // fan open while floating down (peonyPose)
+    this.way = null;
+    this.wayT = 0;
+    this.stats.cameDownAt = ctx.time;
+    const start = { x: from.x, y: from.y + SORCERER.height, z: from.z };
+    const end = { x: to.x, y: this.floor(ctx, to.x, to.z) + SORCERER.height, z: to.z };
+    this.pos = { ...start };
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.lift = SORCERER.height;
+    this.struckT = this.struckFor = this.stillLeft = this.flourish = 0;
+    this.heading = null;
+    this.dartUntil = -Infinity;
+    this.ward.raise();
+    this.meetPlayer(ctx);
+    const dur = SORCERESS.down.time;
+    this.entrance = { from: start, to: end, t: 0, dur };
+    this.updateAnim(0);
+    return dur;
+  }
+  /** The entrance is over at once: she hangs where it leads, ready. Nothing, if none is under way. */
+  skipEnter(ctx: SimContext): void {
+    const e = this.entrance;
+    if (!e) return;
+    this.pos = { ...e.to };
+    this.endEntrance(ctx);
+  }
+  /** One step of her smooth float down from the balcony, in place of `step`. */
+  private stepEntrance(ctx: SimContext, e: Entrance): void {
+    this.lastCtx = ctx;
+    this.squad!.join(this);
+    this.health.tick(ctx.dt);
+    e.t = Math.min(e.dur, e.t + ctx.dt);
+    const u = e.dur > 1e-6 ? e.t / e.dur : 1;
+    const s = u * u * (3 - 2 * u); // smoothstep float
+    const x = lerp(e.from.x, e.to.x, s);
+    const z = lerp(e.from.z, e.to.z, s);
+    const y = Math.max(lerp(e.from.y, e.to.y, s), this.floor(ctx, x, z) + SORCERER.height);
+    this.vel = { x: (x - this.pos.x) / ctx.dt, y: (y - this.pos.y) / ctx.dt, z: (z - this.pos.z) / ctx.dt };
+    this.pos = { x, y, z };
+    this.meetPlayer(ctx);
+    if (e.t >= e.dur - 1e-9) {
+      this.pos = { ...e.to };
+      this.vel = { x: 0, y: 0, z: 0 };
+      return this.endEntrance(ctx);
+    }
+    this.updateAnim(ctx.dt);
+  }
+  private endEntrance(ctx: SimContext): void {
+    this.entrance = null;
+    this.stage = 'ground';
+    this.entered = true;
+    this.stats.arrivedAt = ctx.time;
+    this.ward.raise();
+    this.dive = this.noiseAt = null;
+    // (he has moved since she last looked: that is no hazard's return)
+    this.prevPlayerPos = this.prevReturns = this.stood = null;
+    this.leavesFor = 0;
+    this.meetPlayer(ctx);
+    this.flourish = 0;
+    this.quietUntil = ctx.time;
+    // her fight begins here, however long she has watched him from above
+    this.rest(SORCERESS.first);
+    this.waveAt = ctx.time + SORCERESS.wave.first;
+    this.settleTurn(ctx);
+    this.updateAnim(0);
+  }
+  /** She knows where he is and faces him (nothing is perceived during the entrance). */
+  private meetPlayer(ctx: SimContext): void {
+    const p = ctx.player;
+    if (!p?.alive()) return;
+    this.becomeAlert(ctx, 'group', p.pos, p.vel);
+    this.yaw = this.wantYaw = yawToward(this.pos, p.pos);
   }
   private step(ctx: SimContext): void {
     this.lastCtx = ctx;
@@ -869,7 +1006,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       return;
     }
     // (while she is up there her ground is empty by itself: he has left when he is out of her reach)
-    const off = this.stage === 'perch' ? dist3(p.pos, this.pos) > SORCERESS.perch.range : this.boxes ? !onGround(this.boxes, p.pos.x, p.pos.z) : distXZ(p.pos, this.home) > SORCERER.leash;
+    const off = this.stage === 'perch' ? dist3(p.pos, this.pos) > SORCERESS.perch.range : this.boxes ? !onGround(this.boxes, p.pos.x, p.pos.z) : this.held ? !onGround(this.held, p.pos.x, p.pos.z) : distXZ(p.pos, this.home) > SORCERER.leash;
     this.offFor = off ? this.offFor + ctx.dt : 0;
     if (this.offFor < SORCERESS.whole - 1e-9 || this.health.hp >= this.health.max) return;
     this.health.hp = this.health.max;
@@ -896,7 +1033,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private stepWave(ctx: SimContext): void {
     if (this.carry && !this.carry.step(ctx)) this.carry = null;
     const w = this.wave;
-    if (!w) return;
+    if (!w || this.holdsWave(ctx, w)) return;
     w.update(ctx, (a) => (this.carry = new Carry(a, w.dir, (x, z) => this.hers(this.lastCtx ?? ctx, x, z))));
     // (his death has put it out already)
     if (this.wave !== w || w.phase() !== 'over' || this.slip) return;
@@ -906,10 +1043,23 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.stillLeft = SORCERESS.wave.open;
     this.ward.open(SORCERESS.wave.open);
   }
+  /** Its warning is over with this step, and it may not roll yet (mayLand)? Then it stands where it is. */
+  private holdsWave(ctx: SimContext, w: Tsunami): boolean {
+    const W = SORCERESS.wave;
+    const p = ctx.player;
+    if (!p || !w.warns() || w.t + ctx.dt < W.swell + W.rise - 1e-9) return false;
+    // (at the soonest: its ends run ahead of its middle)
+    const along = (p.pos.x - w.from.x) * w.dir.x + (p.pos.z - w.from.z) * w.dir.z - W.lead - R;
+    return !this.mayLand(ctx, Math.max(0, along) / W.speed);
+  }
   private stepCast(ctx: SimContext): void {
     this.actT += ctx.dt;
     if (this.act === 'draw') {
       if (this.actT < SORCERESS.burst.draw - 1e-9) return;
+      if (!this.mayLand(ctx, 0)) {
+        this.actT = SORCERESS.burst.draw;
+        return;
+      }
       this.endAct();
       this.afterSpell();
       this.stats.casts.burst++;
@@ -922,6 +1072,10 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       if (!ctx.player?.alive() || this.sinceSeen > NINJA.trackGrace) {
         this.stats.calledOff++; // the player is out of her sight: nothing leaves her mirror
         this.breakOff(ctx);
+        return;
+      }
+      if (!this.mayLand(ctx, dist3(this.mirror(), chestOf(ctx.player)) / SORCERESS.lights.speed)) {
+        this.actT = SORCERESS.charge;
         return;
       }
       this.act = 'cast';
@@ -1053,23 +1207,24 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     const lasts = spell === 'burst' ? 0 : spell === 'wave' ? W.travel / W.speed : spread;
     const meets = at + (d - W.ahead) / W.speed;
     const win = spell === 'burst' ? { from: at - LANDS, to: at + LANDS } : spell === 'wave' ? { from: meets - LANDS, to: meets + W.thick / W.speed + LANDS } : { from: at + far / L.speed - LANDS, to: at + far / L.speed + spread + LANDS };
+    // (at the latest: the warning set back as far as blows can set it, some warps on the way, and the last light there and back, wherever she has flown meanwhile)
+    const longest = spell === 'burst' ? warning + 0.3 : spell === 'wave' ? warning + lasts + WARP.gone + 0.3 : warning + WARPS * (WARP.gone + SORCERESS.charge - WARP.afterCharge) + CLOSE.staff.most + SORCERER_AI.waits + spread + (2 * L.far) / L.speed + L.hang + 0.3;
     const sq = this.squad!;
     // (in a heart battle the shared turn takes the place of the book: she asks on every step on which she could cast, or she loses her place in its queue)
     if (sq.turn) {
-      if (!sq.turn.ask(this.id, ctx.time, sheltered && this.answers.length > 0, warning)) return no('the shared turn');
+      if (!sq.turn.ask(this.id, ctx.time, sheltered && this.answers.length > 0, warning, longest)) return no('the shared turn');
     } else {
       if (!shotBookFor(sq).canLand(this.id, win.from, win.to, SORCERER.shotSpacing)) return no('shot spacing');
       for (let t = win.from; t < win.to + 0.1; t += 0.1) if (!sq.canSlash(this.id, Math.min(t, win.to), ctx.time)) return no('blow spacing');
     }
     this.elig.admitAt = ctx.time;
-    if (!maySlot(ctx.physics, ctx.actors, this, p.id, ctx.time, ctx.dt, false, warning + lasts + SORCERER.turnTail)) return no('turn');
+    // (the far lane's next turn is hers by the caster's share: the archers' budget does not keep her from it)
+    if (!sq.turn?.farDue(this.id, ctx.time) && !maySlot(ctx.physics, ctx.actors, this, p.id, ctx.time, ctx.dt, false, warning + lasts + SORCERER.turnTail)) return no('turn');
     if (!sq.requestThrow(this.id)) return no('throw token');
     if (sheltered) this.answers.shift();
     this.waiting = null;
     this.slotTo = p.id;
     this.book(ctx, win.from, win.to);
-    // (at the latest: the warning set back as far as blows can set it, some warps on the way, and the last light there and back, wherever she has flown meanwhile)
-    const longest = spell === 'burst' ? warning + 0.3 : spell === 'wave' ? warning + lasts + WARP.gone + 0.3 : warning + WARPS * (WARP.gone + SORCERESS.charge - WARP.afterCharge) + CLOSE.staff.most + SORCERER_AI.waits + spread + (2 * L.far) / L.speed + L.hang + 0.3;
     sq.turn?.begin(this.id, ctx.time, ctx.time + longest);
     this.act = spell === 'burst' ? 'draw' : spell === 'wave' ? 'wave' : 'charge';
     this.actT = this.sent = this.chargeWarps = 0;
@@ -1170,17 +1325,19 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       ground: G,
       floor: (c, x, z) => this.floor(c, x, z),
       sees: (c, x, z, q) => this.sees(c, x, z, q),
-      inside: (x, z) => this.insideEdge(x, z) && (!keepsToEdge(ctx.physics, this) || !wrongSide(ctx.physics, this, x, z)),
+      inside: (x, z) => this.insideEdge(ctx, x, z),
       rng: this.rng,
       hider,
       minFromPlayer: this.keepOff(),
     });
   }
-  /** Is x / z well inside her own boxes (true: she has none)? */
-  private insideEdge(x: number, z: number): boolean {
+  /** Is x / z well inside her own boxes (true: she has none), and as far on her side of every battle's edge? */
+  private insideEdge(ctx: SimContext, x: number, z: number): boolean {
     const b = this.boxes;
     const e = SORCERESS.edge;
-    return !b || (onGround(b, x, z) && onGround(b, x - e, z) && onGround(b, x + e, z) && onGround(b, x, z - e) && onGround(b, x, z + e));
+    const all = (ok: (x: number, z: number) => boolean) => ok(x, z) && ok(x - e, z) && ok(x + e, z) && ok(x, z - e) && ok(x, z + e);
+    if (b && !all((a, c) => onGround(b, a, c))) return false;
+    return !ctx.level.battles || !keepsToEdge(ctx.physics, this) || all((a, c) => !wrongSide(ctx.physics, this, a, c));
   }
   /** Struck by a throw on her balcony: another place along it, over the same floor, hanging as high over it as at her post. */
   private perchPlace(ctx: SimContext, P: Vec3): Vec3 | null {
@@ -1189,6 +1346,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     const over = this.post.y - under(this.post.x, this.post.z);
     const l = distXZ(this.pos, P) || 1;
     const u = { x: (this.pos.x - P.x) / l, z: (this.pos.z - P.z) / l };
+    // (a balcony on her battle's ground is not left either)
+    const kept = !!ctx.level.battles && keepsToEdge(ctx.physics, this) && !wrongSide(ctx.physics, this, this.post.x, this.post.z);
     let best: Vec3 | null = null;
     let least = Infinity;
     for (const r of [S.about, 3, 5, 2.5, 6, S.near])
@@ -1199,6 +1358,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         const y = under(x, z);
         const to = { x, y: y + over, z };
         if (Math.abs(to.y - this.post.y) > S.level || distXZ(to, this.post) > WARP.far || dist3(to, P) < this.keepOff()) continue;
+        if (kept && wrongSide(ctx.physics, this, x, z)) continue;
         // (floor under the whole of her, not only under her middle)
         if ([[R, 0], [-R, 0], [0, R], [0, -R]].some(([a, b]) => Math.abs(under(x + a, z + b) - y) > 0.3)) continue;
         if ((ctx.physics.waterAt(x, z)?.depth ?? 0) > 0.05 || !this.fits(ctx, to)) continue;
@@ -1263,7 +1423,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.turn(ctx.dt);
   }
   private comeDown(ctx: SimContext): void {
-    if (this.stage !== 'perch' || this.dead) return;
+    if (this.stage !== 'perch' || this.dead || (ctx.level.battles && standsBy(ctx.physics, this))) return;
     this.breakOff(ctx);
     this.stillLeft = 0;
     this.stage = 'down';
@@ -1580,7 +1740,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       } else this.vel.x = this.vel.z = 0;
     }
     // up into the air when she is roused, down again only at home; the ground under her is followed smoothly, at one height
-    const up = !this.keeps && (this.aware === 'alert' || this.aware === 'searching' || (this.aware === 'unaware' ? !this.calm : this.lift > 0.3));
+    const up = (!this.keeps || this.entered) && (this.aware === 'alert' || this.aware === 'searching' || (this.aware === 'unaware' ? !this.calm : this.lift > 0.3));
     this.lift = clamp(this.lift + (up ? SORCERER.takeOff : -SORCERER_AI.climb) * dt, 0, SORCERER.height);
     const rise = clamp(this.floor(ctx, this.pos.x, this.pos.z) + this.lift - this.pos.y, -SORCERER_AI.climb * dt, SORCERER.takeOff * dt);
     this.pos.y += rise;
@@ -1653,7 +1813,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       height: H,
       hp: this.health.hp,
       maxHp: this.health.max,
-      invulnerable: this.slip !== null,
+      invulnerable: this.slip !== null || this.entrance !== null,
       hitFlash: this.health.flash01,
       awareness: this.aware,
       hidden: false,

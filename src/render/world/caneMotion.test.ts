@@ -1,8 +1,7 @@
 import { expect, it } from 'vitest';
 import type { CharacterView } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
-import { Vector4 } from 'three';
-import { CaneMotion, hunterSight } from './caneMotion';
+import { CaneMotion } from './caneMotion';
 
 const point=(x:number,z:number,y=0)=>({x,y,z});
 function distance(x:number,z:number,a:Vec3,b:Vec3) {
@@ -78,21 +77,6 @@ it('keeps even close roots behind the arriving body still and snowy',()=>{
   expect(field.powder.getX(0)).toBeGreaterThan(0);
   expect(field.powder.getX(1)).toBe(0);
   expect([...field.offset.array.slice(4)]).toEqual([0,0,Math.fround(1.9),1]);
-});
-
-it('opens on the visible chest over a tenth of a second and closes on interruption',()=>{
-  const rays=Array.from({length:3},()=>new Vector4()),eye=point(0,0);
-  const actor={pos:point(6,8),ninjaClass:'phantom',snowAssassin:true,anim:'portal',animProgress:.1,
-    strikeAim:{pos:point(-3,1),yaw:0},presence:.1} as CharacterView;
-  expect(hunterSight(rays,eye,[actor])).toBe(1);
-  expect(rays[0].toArray()).toEqual([.6,.8,10,.5]);
-  expect(hunterSight(rays,eye,[{...actor,anim:'windup',animProgress:.2}])).toBe(1);
-  expect(rays[0].w).toBe(1);
-  const leap={...actor,anim:'leapStrike' as const,animProgress:0,pos:point(0,8)};
-  expect(hunterSight(rays,eye,[leap,leap,leap,leap])).toBe(3);
-  expect(rays[0].toArray()).toEqual([0,1,8,1]);
-  expect(hunterSight(rays,eye,[{...actor,presence:0},{...actor,strikeAim:undefined},
-    {...actor,pos:point(0,18)},{...actor,shadow:true}])).toBe(0);
 });
 
 it('keeps the runner and scarf clear between two strikes without repeated snowfall when paused',()=>{

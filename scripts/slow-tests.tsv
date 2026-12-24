@@ -381,3 +381,4 @@ src/world/journey/campfireTree.test.ts	131	src/core/physics.ts src/mechanics/pla
 src/game/sakuraTower.test.ts	127	src/core/camera.ts src/core/physics.ts src/mechanics/bandit/bandit.ts src/mechanics/bandit/groundPath.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-tower
 src/world/journey/sakuraRules.test.ts	208	src/core/physics.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/ascent/validate.ts src/world/banditMoat.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts src/world/shrines.ts src/world/slideTop.ts	pr	sakura-gate-and-shrine-rules
 src/world/forkBank.test.ts	65	src/world/forkBank.ts src/world/journey/gatesFork.ts src/world/journey/farBank.ts src/world/relief.ts	nightly
+src/world/sakuraBank.test.ts	65	src/world/sakuraBank.ts src/world/journey/sakuraMaze.ts src/world/relief.ts	nightly
