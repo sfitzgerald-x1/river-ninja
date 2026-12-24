@@ -155,4 +155,36 @@ describe('gardenOpening (Shogun opening scene A–D -> Spring E)', () => {
     opening.resetAttempt();
     expect(opening.checkTrigger({ x: 0, y: 0, z: 20 }, true)).toBe(false);
   });
+
+  it('standalone walk-through without a battle: plays Shots A–D, shuts temple gate, bursts Spring door open, and returns player camera cleanly', () => {
+    const events: string[] = [];
+    let opening!: ReturnType<typeof createGardenOpening>;
+    const entrance = new BossEntrance({
+      hooks: {
+        onStep: (spec, progress) => {
+          if (spec.id === GARDEN_OPENING_ID) opening.step(progress * spec.duration);
+        },
+        onEnd: (spec) => {
+          if (spec.id === GARDEN_OPENING_ID) opening.finish();
+        },
+      },
+    });
+    opening = createGardenOpening(entrance, {
+      trigger: TRIGGER,
+      shots: SHOTS,
+      onGateShut: () => events.push('gateShut'),
+      onStartSpring: () => events.push('door1Open'), // no battle -> no chained Shot E
+    });
+    const cam = { position: { x: 0, y: 2.5, z: 25 }, target: { x: 0, y: 1.5, z: 20 }, yaw: Math.PI, fov: 60 };
+    expect(opening.checkTrigger({ x: 0, y: 0, z: 20 }, true)).toBe(true);
+    entrance.step(1.0, emptyInput());
+    entrance.applyCamera(cam, null);
+    entrance.step(6.0, emptyInput()); // finishes at 6.7 s
+    expect(entrance.active).toBe(false);
+    expect(events).toEqual(['gateShut', 'door1Open']);
+    entrance.applyCamera(cam, null);
+    expect(cam.position).toEqual({ x: 0, y: 2.5, z: 25 });
+    expect(cam.target).toEqual({ x: 0, y: 1.5, z: 20 });
+    expect(cam.fov).toBe(60);
+  });
 });

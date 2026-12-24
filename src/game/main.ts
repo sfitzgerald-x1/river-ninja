@@ -79,11 +79,11 @@ const chapter = chapterEnd(level);
 const params = gatedParams(location.search);
 // &opening=1 (debug builds only): a practice start for the Shogun's opening scene in the temple's garden. Without an ?at= he starts at the foot of the steps, where it begins
 if (debugAllowed() && params.get('opening') === '1' && !params.has('at')) {
-  if (GARDEN_BATTLE_ON.acts && level.spawns.enemies.some((e) => e.groupId === GARDEN_BATTLE_GROUP)) {
+  if (level.barredGates?.some((g) => g.id === COURT_GATE.id)) {
     const { x, y, z } = boxCenter(openingFromPlan(level).trigger);
     params.set('at', `${x},${y},${z}`);
     if (!params.has('yaw')) params.set('yaw', '0'); // (toward the seal)
-  } else console.warn('[debug start] &opening=1: this level has no garden battle (TEMPLE_COURT_ON, GARDEN_BATTLE_ON); starting normally');
+  } else console.warn('[debug start] &opening=1: this level has no temple court gate (TEMPLE_COURT_ON); starting normally');
 }
 const PRACTICE = isPractice(params);
 // the battle in the temple's garden (gardenBattle.ts), where the level has the garden's people. Its switch is off: then nothing here is touched and `garden` stays null.
