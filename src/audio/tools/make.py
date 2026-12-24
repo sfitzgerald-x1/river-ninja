@@ -24,6 +24,8 @@ QUIET_START = 0.005  # s
 LONGEST = 0.6  # s
 ALL = 600_000  # bytes
 SILENCE = 10 ** (-50 / 20)  # the game looks for the start with the same threshold …
+MARGIN = 0.25  # s of the round before and after it in the file of a loop: decoders may put silence first, and the game loops from inside it (engine.ts, LOOP_FROM)
+LOOPS_ALL = 1_500_000  # bytes
 SOFT = 10 ** (-36 / 20)  # … or with this much of the peak, if that is less
 
 # folder: title, author, address, what else there is to say of the licence
@@ -52,6 +54,7 @@ RAW = Path()
 KEY = ""  # the version being made, "name/a": for the credits
 used = {}  # pack -> versions
 made = set()  # versions with a synthesised part
+rounds = []  # versions of what lasts
 cache = {}
 
 
@@ -201,6 +204,11 @@ GIVEN = {
 }
 
 
+# What lasts, in a file of its own that the game fetches after the first: <raw folder>/openai/<sound>/<letter>/loop.wav, exactly one round whose end runs on
+# into its beginning. sound: letters, dB to the ear against the steel. One letter: chosen; it is "a" in the game.
+LOOPS = {}
+
+
 def given():
     """Their rows of the table: as many takes as lie there."""
     for sound, (letters, aim, length, fade) in GIVEN.items():
@@ -280,6 +288,25 @@ def settle(x, level, by, folder):
     return data, m, down
 
 
+def turn(x, aim, folder):
+    """One round of a loop -> its file, how loud it is to the ear, and how far the end is from running on into the beginning (dB under itself)."""
+    n, m = len(x), sec(MARGIN)
+    if n < 4 * m:
+        raise SystemExit(f"{KEY}: a round of {n / SR:.1f} s is too short")
+    x = high(np.concatenate([x, x, x]), 30)[n : 2 * n]  # (filtered within its own neighbours, or the filter would make a seam)
+    x = x * db(aim) / ear(x)
+    for _ in range(4):
+        data, back = encode(np.concatenate([x[-m:], x, x[:m]]), folder)
+        off = aim - to_db(ear(back[m : m + n]))
+        if abs(off) < 0.15:
+            break
+        x = x * db(off)
+    at, k = sec(0.15), sec(0.1)
+    a, b = back[at : at + k], back[at + n : at + n + k]
+    seam = to_db(float(np.sqrt(np.mean((a - b) ** 2)))) - to_db(float(np.sqrt(np.mean(a**2))))
+    return data, to_db(float(np.max(np.abs(back)))), to_db(ear(back[m : m + n])), seam
+
+
 def credits():
     lines = ["Sound effects of River Ninja (first.bin), made by src/audio/tools/make.py.", "All recordings are CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/); they are cut, filtered and mixed." + (" What is made with OpenAI is no recording and not under CC0: see the end." if any(folder.startswith(OPENAI + "/") for folder in used) else ""), ""]
     for pack in dict.fromkeys(PACKS.values()):  # (two folders can hold one pack)
@@ -294,7 +321,7 @@ def credits():
     lines += ["  Wholly:  " + (", ".join(k for k in TABLE if k in made and k not in raws) or "none")]
     lines += ["  In part: " + (", ".join(k for k in TABLE if k in made and k in raws - apart) or "none")]
     if apart:
-        lines += ["", "Made with OpenAI", "  AI-generated sound effects using OpenAI Sound via Codex, 2026-12-24 UTC: cloth-wrapped footfalls; fabric, straw, rope and paper; shallow water and drops; the air of blades, fans, cuffs and puffs. Cut, layered, filtered and level-matched for River Ninja.", "  Licence: NOT CC0. No licence for further use is granted here.", "  Terms:   https://openai.com/policies/terms-of-use/ and https://openai.com/policies/service-terms/", "  Used in: " + ", ".join(k for k in TABLE if k in apart)]
+        lines += ["", "Made with OpenAI", "  AI-generated sound effects using OpenAI Sound via Codex, 2026-12-24 UTC: cloth-wrapped footfalls; fabric, straw, rope and paper; shallow water and drops; the air of blades, fans, cuffs and puffs. Cut, layered, filtered and level-matched for River Ninja.", "  Licence: NOT CC0. No licence for further use is granted here.", "  Terms:   https://openai.com/policies/terms-of-use/ and https://openai.com/policies/service-terms/", "  Used in: " + ", ".join(k for k in [*TABLE, *rounds] if k in apart)]
     return "\n".join(lines) + "\n"
 
 
@@ -349,12 +376,36 @@ def main():
     print(f"{len(seen)} takes, {len(blob) / 1000:.0f} kB")
     if len(blob) > ALL:
         wrong.append(f"{len(blob)} bytes in all, {ALL} allowed")
+    turns, whole = {}, b""
+    with tempfile.TemporaryDirectory() as tmp:
+        for sound, (letters, aim) in LOOPS.items():
+            for name, v in zip("abcd", letters):
+                KEY = f"{sound}/{name}"
+                x = decode(RAW / OPENAI / sound / v / "loop.wav")
+                used.setdefault(f"{OPENAI}/{sound}/{v}", set()).add(KEY)
+                rounds.append(KEY)
+                data, peak, loud, seam = turn(x, steel + aim, Path(tmp))
+                print(f"{KEY:<22} loop {len(x) / SR:>6.2f} s{peak:>8.1f}{loud - steel:>8.1f}   seam {seam:.0f} dB{len(data):>8}")
+                if peak > PEAK:
+                    wrong.append(f"{KEY}: peak {peak:.1f} dBFS")
+                if abs(loud - steel - aim) > OFF:
+                    wrong.append(f"{KEY}: {loud - steel:.1f} instead of {aim} dB")
+                if seam > -12:
+                    wrong.append(f"{KEY}: its end does not run on into its beginning ({seam:.0f} dB)")
+                turns[KEY] = [[len(whole), len(data), round(len(x) / SR, 5)]]
+                loudness[KEY] = {"db": round(loud - steel, 1) + 0.0}
+                whole += data
+    if len(whole) > LOOPS_ALL:
+        wrong.append(f"{len(whole)} bytes of loops, {LOOPS_ALL} allowed")
     if wrong:
         print("\nNothing written:\n  " + "\n  ".join(wrong), file=sys.stderr)
         raise SystemExit(1)
     out.mkdir(parents=True, exist_ok=True)
     (out / "first.bin").write_bytes(blob)
     (out / "first.json").write_text(json.dumps(index, separators=(",", ":")) + "\n", encoding="utf8")
+    if turns:
+        (out / "loops.bin").write_bytes(whole)
+        (out / "loops.json").write_text(json.dumps(turns, separators=(",", ":")) + "\n", encoding="utf8")
     (out / "loudness.json").write_text(json.dumps(loudness, indent=1) + "\n", encoding="utf8")
     (out / "CREDITS.txt").write_text(credits(), encoding="utf8")
 
