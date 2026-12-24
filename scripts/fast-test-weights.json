@@ -215,7 +215,6 @@
     "src/mechanics/sorcerer/measure.test.ts": 2.0,
     "src/mechanics/sorcerer/review.test.ts": 10.4,
     "src/mechanics/sorcerer/roof.test.ts": 7.6,
-    "src/mechanics/sorcerer/staff.test.ts": 23.2,
     "src/mechanics/wisp/wisp.test.ts": 9.8,
     "src/perf/losEquivalence.test.ts": 3.0,
     "src/perf/riverReach.test.ts": 38.1,
