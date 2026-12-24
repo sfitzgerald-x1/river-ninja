@@ -94,7 +94,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
         }
       }
       if (chargeAt > worst) { worst = chargeAt; worstAt = `(${pt.x.toFixed(1)}, ${pt.z.toFixed(1)})`; }
-      if (chargeAt > 6.0) slow.push(`(${pt.x.toFixed(1)}, ${pt.z.toFixed(1)}): ${chargeAt.toFixed(2)}s`);
+      if (chargeAt > 6.0) slow.push(`(${pt.x.toFixed(1)}, ${pt.z.toFixed(1)}): ${chargeAt.toFixed(2)}s [aw=${sorc.awareness()} wait=${sorc.debug().waiting} dw=${(sorc.stats as unknown as { deckWarps: number }).deckWarps} dwn=${(sorc.stats as unknown as { deckWarpNone: number }).deckWarpNone} pos=(${sorc.pos.x.toFixed(1)},${sorc.pos.y.toFixed(1)},${sorc.pos.z.toFixed(1)})]`);
     }
     console.log(`[watchGallery] 1. gallery sweep (${spots.length} walkable spots incl. Seed 3): worst=${worst.toFixed(2)} s at ${worstAt}, over 6 s: ${slow.length} (${slow.join('; ') || 'none'})`);
     expect(slow, 'every walkable gallery spot begins a charge within 6 s').toEqual([]);
