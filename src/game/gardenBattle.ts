@@ -1,15 +1,14 @@
 // THE BATTLE IN THE TEMPLE's GARDEN, THE GAME's SIDE. Owned by the captain. WHO and WHERE is the level's (world/journey/palace/gardenBattle.ts), WHEN is the
 // runner's (mechanics/enemies/battle.ts, through battles.ts); here it is done: the reds of act 1 come down the walls, the Berserker's gate opens and he comes in
-// over it with his company, the Ronin draws on the ice, his reds and whites come down the walls and his sorcerer warps in, whoever is left as a keeper falls goes,
-// each keeper's fall gives the player hearts, and all of it is as before when the battle starts over. No Three.js, no DOM.
-//
-// ACTS 1 TO 3. The Sorceress's is not here yet: a level with a fourth act is refused.
+// over it with his company, the Ronin draws on the ice, his reds and whites come down the walls and his sorcerer warps in, the Sorceress floats down from the
+// balcony and wisps rise at the lake's edge, whoever is left as a keeper falls goes, each keeper's fall gives the player hearts, and all of it is as before when
+// the battle starts over. No Three.js, no DOM.
 //
 // HIS GATE's TWO LEAVES are taken out of the level before the Sim is built (`prepareGardenGate`), or they would stand in the static ground for good. While the
 // gate is shut they are dynamic solids. THAT LIST HAS ANOTHER OWNER (GateController): whoever composes it anew has to ask `solids()` too.
 //
 // TIME STANDS STILL while he comes in (bossEntrance.ts): the caller does not step the sim, only he is updated here and his people are led to their places.
-import type { Actor, CharacterView, EnemySpawn, Level, SimContext, Solid } from '../core/contract';
+import type { Actor, CharacterView, EnemySpawn, Level, ProjectileLike, SimContext, Solid } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { emptyInput } from '../core/input';
 import { clamp, copy3, dist3, lerp3, yawOf, type Vec3 } from '../core/math';
@@ -19,6 +18,7 @@ import { warpPost, type BattleStep, type Member } from '../mechanics/enemies/bat
 import { WALL_WAVE, WallWave, chooseDescent, type DescentPoint } from '../mechanics/enemies/wallWave';
 import { setStandsBy } from '../mechanics/shared/battle';
 import { SORCERER } from '../mechanics/sorcerer';
+import { GardenWisps, isWisp } from '../mechanics/wisp';
 import { GARDEN_PEOPLE, gardenStage, type GardenArrival, type GardenStage } from '../world/journey/palace/gardenBattle';
 import type { HeartBattles } from './battles';
 import { BossEntrance, type BossEntranceSpec, type EntranceBeat } from './bossEntrance';
@@ -33,11 +33,15 @@ interface Shot { id: string; ahead: number; up: number; at: number; beat: Entran
 const SHOTS: Readonly<Record<number, Shot>> = {
   // the Berserker: his landing shakes the picture
   2: { id: 'garden-berserker', ahead: 3.4, up: 0.72, at: 1.55, beat: { jolt: { at: 0.46, duration: 0.1, amount: 0.2 } } },
-  // the Ronin: quiet, he only draws
-  3: { id: 'garden-ronin', ahead: 2.8, up: 0.72, at: 1.38, beat: { jolt: null } },
+  // the Ronin: quiet, he only draws. The eye is over his bridge's handrail (0.7 m), so he is seen down to his sandals
+  3: { id: 'garden-ronin', ahead: 3, up: 1.6, at: 1.15, beat: { jolt: null } },
+  // the Sorceress: from low on the open ground up at her, who hangs 3 m over it, the pagoda behind her
+  4: { id: 'garden-sorceress', ahead: 4.5, up: 0.75, at: 2.8, beat: { jolt: null } },
 };
 /** The last act the game can show. */
-const LAST_ACT = 3;
+const LAST_ACT = 4;
+/** The act in which the wisps rise. */
+const WISPS_ACT = 4;
 /** The part of the entrance in which his people walk to their places. */
 const WALK = { from: 0.15, till: 0.75 } as const;
 /** m/s from which one of them is drawn running. */
@@ -115,7 +119,7 @@ export interface GardenBattle {
 /** One of the company on his way in; `t`: s he has walked. */
 interface Cue { man: Actor; from: Vec3; to: Vec3; anim: 'walk' | 'run'; u: number; t: number }
 /** The entrance under way. `secs`: how long his own part takes, `t`: how much of it has run. */
-interface Shown { keeper: Member; secs: number; t: number; cues: Map<number, Cue> }
+interface Shown { act: number; keeper: Member; secs: number; t: number; cues: Map<number, Cue> }
 /** A white on its way down a wall; `t`: for how many s. */
 interface Drop { man: Actor; from: Vec3; to: Vec3; t: number }
 
@@ -148,6 +152,11 @@ export function createGardenBattle(opts: GardenBattleOptions): GardenBattle {
   const paid = new Set<number>();
   /** Who has broken off, and for how many s. */
   const leaving = new Map<number, { man: Actor; t: number }>();
+  /** Act 4's wisps (null: this level has no such act). `wispsDue`: her entrance is over, and they rise in the next step of the fight. */
+  const wisps = (battle.acts?.length ?? 0) >= WISPS_ACT && stage.wisps.length
+    ? new GardenWisps(sim.level, { groupId, spots: stage.wisps, members: battle.waves?.[WISPS_ACT - 1]?.ids ?? [], keeper: GARDEN_PEOPLE.sorceress })
+    : null;
+  let wispsDue = false;
   let shown: Shown | null = null;
   let open = false;
   let lit = true;
@@ -220,7 +229,7 @@ export function createGardenBattle(opts: GardenBattleOptions): GardenBattle {
     choosing = choosing.filter(({ wave }) => !wave.members.length);
   }
 
-  // ---------------------------------------------------------------- act 3's whites
+  // ---------------------------------------------------------------- the whites of acts 3 and 4
   /** Where it is after the share `u` of its way: over the edge first, then down before the wall's face. */
   function dropAt({ from, to }: Drop, u: number): Vec3 {
     const o = clamp(u / DROP.out, 0, 1), out = o * o * (3 - 2 * o), fall = clamp((u - DROP.falls) / (1 - DROP.falls), 0, 1) ** 2;
@@ -288,6 +297,16 @@ export function createGardenBattle(opts: GardenBattleOptions): GardenBattle {
     warping = null;
   }
 
+  // ---------------------------------------------------------------- act 4's wisps
+  /** Once per step of the fight. They ask what is in his picture, so it takes the step's own context: an entrance has none. (`step` ends them by itself as
+   *  the Sorceress falls or he dies.) */
+  function stepWisps(ctx: SimContext): void {
+    if (!wisps) return;
+    if (wispsDue) wisps.start(ctx);
+    else wisps.step(ctx);
+    wispsDue = false;
+  }
+
   // ---------------------------------------------------------------- a keeper falls
   /** In the step he falls, once in an attempt, and only for a player who lives. (One who lies there from before is not seen alive: he pays nothing.) */
   function payForKeepers(ctx: SimContext): void {
@@ -336,6 +355,20 @@ export function createGardenBattle(opts: GardenBattleOptions): GardenBattle {
   }
 
   // ---------------------------------------------------------------- the entrance
+  /** Nothing of an enemy's stays in the air, whoever let it go, or it would fly on at him as time runs again. Silently, and cut first: its owner may still
+   *  hold it. (What sticks in a wall is harmless and stays, and so do the player's own.) */
+  function dropEnemyShots(): void {
+    sim.projectiles = sim.projectiles.filter((p: ProjectileLike & { cut?(): void }) => {
+      const { owner, stuck } = p.view();
+      if (owner !== 'enemy' || stuck) return true;
+      p.cut?.();
+      return false;
+    });
+  }
+  /** The fight of this act begins: its entrance is over, or there was none. */
+  function fightOpens(act: number): void {
+    if (act === WISPS_ACT) wispsDue = true;
+  }
   const put = (man: Actor, p: Vec3, vel: Vec3 = { x: 0, y: 0, z: 0 }): void => {
     Object.assign(man.pos, p);
     Object.assign(man.vel, vel);
@@ -375,10 +408,11 @@ export function createGardenBattle(opts: GardenBattleOptions): GardenBattle {
       },
       onEnd: () => {
         if (!shown) return;
-        const { cues, keeper } = shown;
+        const { act, cues, keeper } = shown;
         shown = null;
         settle(cues);
         battles.releaseEntrance(context(), groupId);
+        fightOpens(act);
         for (const id of [keeper.id, ...cues.keys()]) opts.placed?.(id);
       },
     },
@@ -395,15 +429,17 @@ export function createGardenBattle(opts: GardenBattleOptions): GardenBattle {
     }));
     const keeper = inSim(id) as Member | undefined, ctx = context();
     battles.holdEntrance(ctx, groupId); // (after they are in: it holds whoever is there)
+    dropEnemyShots();
     const secs = keeper?.enter?.(ctx, copy3(from), copy3(to)) ?? 0;
     if (!keeper || !(secs > 0)) {
       // (he cannot come in: no shot, and the fight goes on)
       settle(cues);
       battles.releaseEntrance(context(), groupId);
+      fightOpens(act);
       return;
     }
     opts.placed?.(id);
-    shown = { keeper, secs, t: 0, cues };
+    shown = { act, keeper, secs, t: 0, cues };
     const spec: BossEntranceSpec = {
       id: shot.id,
       keeperId: id,
@@ -437,7 +473,9 @@ export function createGardenBattle(opts: GardenBattleOptions): GardenBattle {
     leaving.clear();
     seenUp.clear();
     paid.clear();
-    remove(new Set(sim.actors.filter((a) => a.faction === 'enemy' && latecomers.has(a.id))));
+    wispsDue = false;
+    wisps?.reset(context()); // (it ends them first)
+    remove(new Set(sim.actors.filter((a) => a.faction === 'enemy' && (latecomers.has(a.id) || (isWisp(a) && a.groupId === groupId)))));
     setGateOpen(won());
     setPagodaLit(!hasPagodaRule || !won());
   }
@@ -469,9 +507,13 @@ export function createGardenBattle(opts: GardenBattleOptions): GardenBattle {
         for (const a of stage.arrivals[act] ?? []) if (ids.includes(a.id)) arrive(a);
         if (caster !== undefined) warping = caster;
       }
-      for (const { ids } of mine(out.waves)) callWave(ids);
-      for (const { ids } of mine(out.breakOff)) breakOff(ids);
+      for (const { wave, ids } of mine(out.waves)) if (wave >= opensAt) callWave(ids);
+      for (const { ids } of mine(out.breakOff)) {
+        breakOff(ids);
+        wisps?.leaves(ids);
+      }
       stepArrivals(ctx);
+      stepWisps(ctx);
       setPagodaLit(pagodaShouldLight());
     },
     stepEntrance(input, dt, tapSkip = false) {
