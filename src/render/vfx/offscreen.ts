@@ -251,18 +251,6 @@ export class OffscreenTells {
     }
   }
 
-  /** The depth pass is not a detector: only live, directed close attacks. Never
-   * reveal a feint, a wind-up that ended this tick, or duplicate the Ronin sign. */
-  blades(views: readonly CharacterView[], playerId: number, visit: (v: CharacterView) => void) {
-    for (const t of this.tells) {
-      if (!t.live || !t.checked || t.ended >= 0 || t.spot || flies(t.kind) || t.sign || this.hidden(t.id)) continue;
-      for (const v of views) if (v.id === t.id) {
-        if (v.hp > 0 && !v.hidden && !elsewhere(v, playerId) && v.id !== playerId) visit(v);
-        break;
-      }
-    }
-  }
-
   private lapse = 0;
   /** Decide this frame's marks (no drawing). `dt`: s since the last frame's (by itself: the sim time gone by). */
   layout(w: number, h: number, camera: T.Camera, player: CharacterView | undefined, dt = this.lapse) {
@@ -282,12 +270,9 @@ export class OffscreenTells {
       t.over = v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1;
       if (t.over) { // on screen: its own tell shows it (at a landing spot, the small flames), or the mark does (and stays a moment, for one who slips in and out of sight)
         t.at = NaN;
-        // No hold for melee: the fallback ends the first frame depth is available.
+        // Mechanics already handles brief occlusion for signHidden. Never add a second hold.
         if (t.sign) t.held = 0;
-        else if (!flies(t.kind)) {
-          t.held = 0;
-          if (!this.unseen(t.id)) continue;
-        } else {
+        else {
           t.held = (t.shot >= 0 ? !this.sees(t.x, t.y + CHEST, t.z) : this.unseen(t.id)) ? HOLD : t.held - dt;
           if (t.held <= 0) continue;
         }
