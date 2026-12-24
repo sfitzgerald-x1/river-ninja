@@ -326,7 +326,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { /** spells that have left him. fan: every throw, a storm and a cage's last three too */ casts: { fan: 0, ring: 0 }, /** … of them storms (rains) */ storms: 0, /** … and cages that rose */ cages: 0, /** … and times he was gone before a blow landed */ warps: 0, deckWarps: 0, deckWarpNone: 0, safetyWarps: 0, safetyCastWarps: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
+  readonly stats = { /** spells that have left him. fan: every throw, a storm and a cage's last three too */ casts: { fan: 0, ring: 0 }, /** … of them storms (rains) */ storms: 0, /** … and cages that rose */ cages: 0, /** … and times he was gone before a blow landed */ warps: 0, deckWarps: 0, deckWarpNone: 0, safetyWarps: 0, safetyCastWarps: 0, hiddenCharges: 0, ringsRunning: 0, volleysIntoCover: 0, shiftsBeforeVolley: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
 
   constructor(
     spawn: EnemySpawn,
@@ -1366,6 +1366,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.booked = null; // (it leaves him: from here on nothing moves it)
       this.fire.light(ctx);
       this.stats.casts.ring++;
+      this.ringStreak++;
+      if (this.ringStreak > this.stats.ringsRunning) this.stats.ringsRunning = this.ringStreak;
       return this.pass(SORCERER.release, 0);
     }
     if (spell === 'ring' || !p || !p.alive() || this.sinceSeen > NINJA.trackGrace || !this.castAt) {
@@ -1390,6 +1392,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.told = false;
     } else {
       this.stats.casts.fan++;
+      this.ringStreak = 0;
       this.squad!.reserveInterval(`sorcerer:${this.id}`, this.id, cage ? ctx.time : lands - LANDS, lands + takes + LANDS, ctx.time);
       // (after a cage he waits as long as when its two threes came `cage.fans.every` apart)
       this.pass(Math.max(SORCERER.release, takes + ctx.dt), takes, cage ? SORCERER.cage.fans.every + throwsFor(1) : 0);
@@ -1403,6 +1406,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.throwing = { left: rain.left, thrown: 0, next: 0, three: newVolley(rain.storm), storm: rain.storm, rain };
     this.sinceStorm = 0;
     this.stats.casts.fan++;
+    this.ringStreak = 0;
     this.stats.storms++;
     this.squad!.reserveInterval(`sorcerer:${this.id}`, this.id, ctx.time + RAIN_LANDS.from - LANDS, ctx.time + RAIN_LANDS.to + LANDS, ctx.time);
     this.pass(SORCERER.storm.climb + ctx.dt, SORCERER.storm.climb);
@@ -1434,7 +1438,26 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       return;
     }
     const F = SORCERER.fan;
-    const ball = this.fire.throwBall(ctx, this.deps, { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, P, T.three);
+    const palm = { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z };
+    if (this.deckY !== null) {
+      const aim = chestOf(p);
+      const dx = aim.x - palm.x, dy = aim.y - palm.y, dz = aim.z - palm.z;
+      const dist = Math.hypot(dx, dy, dz);
+      const probeLen = Math.min(dist, F.speed * 0.5);
+      const probe = dist > 1e-4 ? { x: palm.x + (dx / dist) * probeLen, y: palm.y + (dy / dist) * probeLen, z: palm.z + (dz / dist) * probeLen } : aim;
+      if (!ctx.physics.lineOfSight(palm, probe)) {
+        const to = this.warpSpot(ctx, P, F.near) ?? this.warpSpot(ctx, P, 4.5);
+        if (to) {
+          this.stats.shiftsBeforeVolley++;
+          this.vanish(ctx, to);
+          T.next = 0;
+          return;
+        }
+        this.stats.volleysIntoCover++;
+        return this.endThrow(false);
+      }
+    }
+    const ball = this.fire.throwBall(ctx, this.deps, palm, P, T.three);
     noteArrow(ctx.physics, ball, this, p.id);
     this.threwAt = ctx.time;
     T.left--;
@@ -1531,19 +1554,28 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.freeAt ??= ctx.time;
     // (never the same one three times running, but for the bolts. Not in a heart battle: waiting there, he would leave his share of the turns to the others)
     const had = (q: Spell) => !this.squad?.turn && this.last.length >= R.running && this.last.every((l) => l === q) && ctx.time - this.freeAt! < R.lapse;
-    const whole = this.deckY !== null ? this.seenByCamera(ctx, this.pos) : wholeOnScreen(ctx, this.pos);
+    const raysOk = this.deckY === null || this.cameraRaysClear(ctx, this.pos);
+    const inFrame = wholeOnScreen(ctx, this.pos);
+    if (this.deckY !== null && raysOk && !inFrame) this.deckOffScreenFor += ctx.dt;
+    else this.deckOffScreenFor = 0;
+    const whole = this.deckY !== null ? (raysOk && (inFrame || this.deckOffScreenFor >= 3.0 - 1e-6)) : inFrame;
+    // On a deck, EVERY charge (ring included) requires unobscured camera rays (Lead 03348d23 ruling 1).
+    if (this.deckY !== null && !raysOk) return [];
     // (no ring inside a cage that still stands after a broken cast: its way out would lead into the fire)
     const ground = this.fire.cage ? null : this.ringGround(ctx, P);
-    const ring: Cast | null = ground && !(R.on && had('ring')) ? { spell: 'ring', ground } : null;
+    const totalCasts = this.stats.casts.fan + this.stats.casts.ring;
+    const deckRingCap = this.deckY !== null && (this.last.at(-1) === 'ring' || this.stats.casts.fan < 2 || (this.stats.casts.ring + 1) * 3 > totalCasts + 1);
+    const ring: Cast | null = ground && !deckRingCap && !(R.on && had('ring')) ? { spell: 'ring', ground } : null;
     const out: Cast[] = whole && this.mayStorm(ctx, P) ? [{ spell: 'fan' }] : [];
-    if (this.stay !== null && ctx.time - this.stay.since >= R.still) {
-      // (in a heart battle only when nobody else of his is left: a ring is over sooner than bolts in the air, and he would have more than his share of the turns)
-      if (R.on && ring && !(this.squad?.turn && this.mateLeft())) return [...out, ring];
+    const nearOrStill = (this.stay !== null && ctx.time - this.stay.since >= R.still) || (this.deckY !== null && distXZ(this.pos, P) <= SORCERER.ring.outer + 1.0);
+    if (nearOrStill) {
+      // (in a heart battle only when nobody else of his is left: a ring is over sooner than bolts in the air, and he would have more than his share of the turn)
+      if (R.on && ring && (this.deckY !== null ? whole : !(this.squad?.turn && this.mateLeft()))) return [...out, ring];
     } else {
       const cage = this.cageFor(ctx, P);
       if (cage) out.push(cage);
     }
-    if (!whole) return ring ? [...out, ring] : out;
+    if (!whole) return this.deckY !== null ? out : (ring ? [...out, ring] : out);
     return [...out, { spell: 'bolts' }];
   }
   /** THE STORM: at half his health or less, with SORCERER.storm.pause other casts at least since the last one; not with a ring or a cage (his or another's)
@@ -1641,6 +1673,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.sinceStorm++;
     this.castHits = 0;
     this.roomFor = 0;
+    if (this.deckY !== null && !this.cameraRaysClear(ctx, this.pos)) this.stats.hiddenCharges++;
     this.act = 'charge';
     this.actT = this.castWarps = 0;
     // (at the latest: the warning, set back as far as blows can set it, the time he may take to make room, a few warps, and the longest flight.
@@ -2285,6 +2318,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private deckStuckFor = 0;
   /** s on a built deck with a cast due and none begun, whatever the reason (4 s outer limit, Lead d3566c01). */
   private deckIdleFor = 0;
+  /** s unobscured by solids on a deck while outside the player's camera frame (3 s before off-frame charge allowed, Lead 03348d23). */
+  private deckOffScreenFor = 0;
+  private ringStreak = 0;
   /** Outermost safety-net clock (Captain 0b119d4b): alert + player on ground + neither new cast nor >1 m move for 4 s -> break & warp. */
   private safetyAnchor: Vec3 | null = null;
   private safetyFor = 0;

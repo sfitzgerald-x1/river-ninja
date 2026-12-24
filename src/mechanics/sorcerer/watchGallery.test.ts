@@ -194,7 +194,13 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     expect(maxStill, 'keeps moving outside a cast (<= 3.5 s in 1 m spot; measured 3.15 s with 10 casts/min)').toBeLessThanOrEqual(3.5);
     expect(casts, 'at least 8 casts in a minute (Lead 30547e21)').toBeGreaterThanOrEqual(8);
     expect((sorc.stats as unknown as { safetyWarps: number }).safetyWarps, 'safety net never fires in ordinary 60 s fight').toBe(0);
-    expect((sorc.stats as unknown as { safetyCastWarps: number }).safetyCastWarps, '8 s cast-only net never fires in ordinary 60 s fight').toBe(0);
+    const st2 = sorc.stats as unknown as { safetyCastWarps: number; hiddenCharges: number; ringsRunning: number; volleysIntoCover: number; shiftsBeforeVolley: number };
+    console.log(`[watchGallery] 2b. deck mix & rulings: fan=${sorc.stats.casts.fan}, ring=${sorc.stats.casts.ring}, storms=${sorc.stats.storms}, ringsRunning=${st2.ringsRunning}, hiddenCharges=${st2.hiddenCharges}, volleysIntoCover=${st2.volleysIntoCover}, shiftsBeforeVolley=${st2.shiftsBeforeVolley}`);
+    expect(st2.safetyCastWarps, '8 s cast-only net never fires in ordinary 60 s fight').toBe(0);
+    expect(st2.hiddenCharges, '0 hidden charges (rings included, Lead 03348d23)').toBe(0);
+    expect(st2.ringsRunning, 'never 2 rings running on gallery').toBeLessThanOrEqual(1);
+    expect(st2.volleysIntoCover, '0 volleys thrown into cover').toBe(0);
+    expect(sorc.stats.casts.ring * 3, 'rings at most 1/3 of casts').toBeLessThanOrEqual(sorc.stats.casts.fan + sorc.stats.casts.ring);
   });
 
   it('3. player standing still on the far side of the central shaft for 20 s: sorcerer comes round or warps into view and begins a charge within 4 s', () => {
