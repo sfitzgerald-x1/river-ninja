@@ -40,6 +40,30 @@ const runner = (anim: CharacterView['anim'], speed: number, grounded = true) => 
   kind: 'player', id: 1, pos: v3(0, 0, -6.5), anim, vel: v3(0, 0, -speed), height: 1.7, hp: 5, grounded,
 } as CharacterView);
 
+describe('sorcerer warp', () => {
+  it('shows the destination before arrival, without a portal, and clears on cancellation or completion', () => {
+    const { bus, vfx, stamps } = harness();
+    const from = v3(-4, 2, -25), to = v3(4, 2, -25);
+    const caster = { ...windup(), ninjaClass: 'sorcerer', pos: from, presence: 0 } as CharacterView;
+    const warp = { actorId: caster.id, from, to, duration: .175 };
+    const frame = (t: number) => vfx.update(.01, [caster], t);
+    const positions = () => Array.from({ length: stamps.count }, (_, i) => {
+      const matrix = new T.Matrix4(); stamps.getMatrixAt(i, matrix); return matrix.elements[12];
+    });
+    frame(1);
+    bus.emit('teleport', { ...warp, phase: 'vanish' }); frame(1.09);
+    expect(positions().some(x => x < -2)).toBe(true);
+    expect(positions().some(x => x > 2)).toBe(true);
+    bus.emit('teleportCancelled', { actorId: caster.id, pos: from, reason: 'hit' }); frame(1.1);
+    expect(stamps.count).toBe(0);
+    bus.emit('teleport', { ...warp, phase: 'vanish' }); frame(1.27);
+    bus.emit('teleport', { ...warp, phase: 'appear' }); frame(1.39);
+    expect(stamps.count).toBeGreaterThan(0);
+    expect(positions().every(x => x > 2)).toBe(true);
+    frame(1.46); expect(stamps.count).toBe(0);
+  });
+});
+
 describe('sorcerer fire cage', () => {
   const key = { ownerId: 8, tellId: 3 };
   const tell: GameEvents['groundTell'] = { ...key, kind: 'fireCage', a: v3(), radius: 5.5, halfWidth: .4, hurtHeight: 2.8, dangerStart: 1.2, duration: 5.7, litEvent: true };
