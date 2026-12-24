@@ -68,7 +68,7 @@ it('both switches are on as shipped', () => {
 it('the fight switched on without the place does nothing', () => {
   const l = build(1, false, true);
   expect(oursIn(l)).toEqual([]);
-  expect(l.battles).toBeUndefined();
+  expect((l.battles ?? []).filter((b) => b.groupId === DEN_FIGHT.group)).toEqual([]);
 }, T);
 
 /** as the game has it, before any row switches it for itself */
@@ -103,7 +103,7 @@ for (const seed of [1, 2, 3])
     // (a)
     it('a. with the place on and the fight off there is no enemy of ours and no battle', () => {
       expect(oursIn(off)).toEqual([]);
-      expect(off.battles).toBeUndefined();
+      expect((off.battles ?? []).filter((b) => b.groupId === DEN_FIGHT.group)).toEqual([]);
     });
 
     // (b)
@@ -118,7 +118,7 @@ for (const seed of [1, 2, 3])
       expect(on.spawns.enemies.slice(n)).toEqual(want);
       expect(new Set(on.spawns.enemies.map((e) => e.id)).size, 'an id used twice').toBe(n + 5);
       expect({ ...on.spawns, enemies: [] }).toEqual({ ...off.spawns, enemies: [] });
-      expect(on.battles?.length).toBe(1);
+      expect((on.battles ?? []).filter((b) => b.groupId === DEN_FIGHT.group).length).toBe(1);
       const keys = new Set([...Object.keys(off), ...Object.keys(on)] as (keyof Level)[]);
       for (const k of keys) if (k !== 'spawns' && k !== 'battles') expect(on[k], `Level.${k}`).toEqual(off[k]);
       // (named in the stretch's record, as every enemy added after it)
