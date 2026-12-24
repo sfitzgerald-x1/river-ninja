@@ -202,8 +202,9 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
         solid(box3(3.2, DECK_Y, 3.2, 5.5, DECK_Y + 0.6, 5.5), { tag: 'step' }),
         solid(box3(3.9, DECK_Y, 3.9, 5.5, DECK_Y + 0.9, 5.5), { tag: 'step' }),
         // Roof-post pillars pinning him in the corner (so !this.heading holds and only the 2 s stall warp frees him!)
-        solid(box3(2.6, DECK_Y, 3.4, 3.2, DECK_Y + 6, 5.8), { tag: 'trunk' }),
-        solid(box3(3.4, DECK_Y, 2.6, 5.8, DECK_Y + 6, 3.2), { tag: 'trunk' }),
+        // Low parapet curbs (1.5 m) inside the corner block Ground.at without blocking LOS across the deck!
+        solid(box3(3.0, DECK_Y, 3.6, 3.4, DECK_Y + 1.5, 5.8), { tag: 'trunk' }),
+        solid(box3(3.6, DECK_Y, 3.0, 5.8, DECK_Y + 1.5, 3.4), { tag: 'trunk' }),
       ],
     });
     const w = arena([spawn(2165, at(4.4, DECK_Y, 4.4), -Math.PI * 0.75)], at(4.0, DECK_Y + 0.9, 4.0), { level, maxHp: 5000 });
@@ -218,7 +219,7 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
       if (warpAt < Infinity && castAfter === Infinity && (s.view().telegraph === 'fire' || s.stats.casts.fan + s.stats.casts.ring > 0)) castAfter = w.sim.time - warpAt;
       return warpAt < Infinity && castAfter < Infinity;
     });
-    console.log(`[highFloor] 10. underfoot on stair steps: warpAt=${warpAt.toFixed(2)} s, castAfterWarp=${castAfter.toFixed(2)} s (bar <= 4 s)`);
+    console.log(`[highFloor] 10. underfoot on stair steps: warpAt=${warpAt.toFixed(2)} s, castAfterWarp=${castAfter.toFixed(2)} s, waiting=${s.debug().waiting}, casts=${JSON.stringify(s.stats.casts)}, pos=(${s.pos.x.toFixed(1)},${s.pos.z.toFixed(1)}), deckWarps=${(s.stats as unknown as { deckWarps: number }).deckWarps}`);
     expect(warpAt, 'warps out of no-spell stall').toBeLessThanOrEqual(5);
     expect(castAfter, 'casts within 4 s after warp').toBeLessThanOrEqual(4);
   });
