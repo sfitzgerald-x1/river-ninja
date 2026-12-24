@@ -8,7 +8,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken } from '../shared/enemy';
 import { inPicture } from '../shared/perception';
 import { COMBAT } from '../shared/tuning';
-import { NinjaActor, prepareNav } from './index';
+import { NinjaActor } from './index';
 import { at, flatLevel, setupReal, solid, type World } from './testkit';
 import { chooseDescent, headAt, WALL_WAVE, WallWave, type DescentPoint } from './wallWave';
 
@@ -228,7 +228,6 @@ describe('a wave down a wall', () => {
     // GUARDS drive() slideTop sign hold + standing view + ninja.ts pinnedOnWall (skips offTrunkTop during sign) + sign() leap without physics grounded
     const wall = { ...solid(box3(-30, 0, 20, 30, 11, 21)), slideTop: true };
     const level: Level = { ...flatLevel([wall]), battles: [{ groupId: GROUP, gap: 0.4 }] };
-    prepareNav(level); // (as the real game does at level load, so the count below measures per-step cost alone)
     const pts: DescentPoint[] = ALONG.map((x) => ({ top: at(x, 11, 20.5), floor: at(x, 0, 17.5), yaw: Math.PI }));
     const w = setupReal([], at(0, 0, 0), level) as unknown as World;
     const shuriken = createCombatKit().shuriken;
