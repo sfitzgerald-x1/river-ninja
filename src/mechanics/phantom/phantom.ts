@@ -40,6 +40,7 @@ import { assassinationOpening, canHear, canSee, detectionRate, inPicture, isPhas
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM, STEALTH } from '../shared/tuning';
+import { inShrineQuiet, type ShrineQuiet } from '../shared/shrineQuiet';
 import { APPEAR, nearShrine, arrivalRank, arrivalStays, groundTier, NOTICED_WITHIN, restedAt, searchAhead, searchInFrame, WHITE_ARRIVAL, edgeToleranceFor, HUNT_EDGE_TOLERANCE, checkAppear, playerView, type AppearCandidate, strikeLineAndHeight, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, strikeLands, strikeReaches, leapClear, leapPoint, leapSubsteps, sweptSolidsFree, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { closePending, inDoorway, inwardOf } from '../boss/shared/doorline';
@@ -1089,7 +1090,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
   /** (the Mechanics Lead) He is at a shrine, or where the game goes on after a boss: only its circle or his hit wakes a waiting one there. */
   private atRestPlace(ctx: SimContext, p: Actor): boolean {
-    return (ctx.level.checkpoints ?? []).some((c) => (c.shrine && distXZ(c.pos, p.pos) <= PHANTOM_AI.noticeShrine) || (c.bossExit !== undefined && distXZ(c.pos, p.pos) <= PHANTOM_AI.noticeBossExit));
+    return inShrineQuiet(ctx.level, p.pos, PHANTOM_AI.noticeShrine) || (ctx.level.checkpoints ?? []).some((c) => c.bossExit !== undefined && distXZ(c.pos, p.pos) <= PHANTOM_AI.noticeBossExit);
   }
   /** Discovery for EVERY hidden member at the player's pose now (found within ambushFound, kept within ambushKeep). One that
    *  notices him on this step, or stands by, is not found: he found it only by coming unnoticed (sneaking, or standing or walking behind it). */
@@ -1768,7 +1769,8 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (grounded && !bossFight)
       for (const c of ctx.level.checkpoints ?? []) {
         if (!c.shrine) continue;
-        if (distXZ(c.pos, at) <= PHANTOM_AI.shrineReach || (c.activateZones ?? []).some((z) => inside(z, at))) return true;
+        // (a shrine that names its own quiet shelters him there and nowhere else: not in its zones either)
+        if ((c as ShrineQuiet).quiet ? inShrineQuiet({ checkpoints: [c] } as unknown as Level, at, 0) : distXZ(c.pos, at) <= PHANTOM_AI.shrineReach || (c.activateZones ?? []).some((z) => inside(z, at))) return true;
       }
     return false;
   }
@@ -1837,7 +1839,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
   /** (pursuit) `q` inside a fort's box or a shrine's shelter: no arrival is led there. */
   private shelteredPlace(ctx: SimContext, q: Vec3): boolean {
-    return (ctx.level.forts ?? []).some((f) => inBoxXZ(f.sealInside ?? f.courtyard, q)) || (ctx.level.checkpoints ?? []).some((c) => c.shrine && distXZ(c.pos, q) <= PHANTOM_AI.shrineReach);
+    return (ctx.level.forts ?? []).some((f) => inBoxXZ(f.sealInside ?? f.courtyard, q)) || inShrineQuiet(ctx.level, q, PHANTOM_AI.shrineReach);
   }
   /** (pursuit) an arrival's lead: a point AHEAD of a fast-moving player along the path, or null (today's search). */
   private leadPoint(ctx: SimContext, p: Actor): Vec3 | null {

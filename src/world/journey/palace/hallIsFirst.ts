@@ -3,7 +3,7 @@
 import type { Level } from '../../../core/contract';
 
 /** THE SWITCH, off for now. Not one of `PALACE_STAGES`: tests that compare builds turn every stage on again when they are done. */
-export const HALL_FIRST_ON = { on: false };
+export const HALL_FIRST_ON = { on: true };
 
 export type Span = readonly [number, number];
 /** a built piece, found by its tag and its plan (and its top, where one is given) */
@@ -97,7 +97,7 @@ export const HALL_FIRST = {
   added: [
     { name: 'fill of side gate 14\'s door', tag: 'court-wall', x: [-29, -28], z: [833.5, 835.5], foot: 70.5, top: 73.5 },
     { name: 'wall across the hall', tag: 'court-wall', x: [-41, -29], z: [852, 853], foot: 66.45, top: 82, ground: true, coped: true },
-    { name: 'wall across the lane', tag: 'court-wall', x: [-32, -31], z: [823.5, 831.5], foot: 67.16, top: 80, ground: true, coped: true },
+    { name: 'wall across the lane', tag: 'court-wall', x: [-32, -31], z: [823.5, 831.5], foot: 67.16, top: 82, ground: true, coped: true },
     // (each step runs to the wall: no undercut)
     ...Array.from({ length: FLIGHT.n }, (_, k): HallPart => ({
       name: `step ${k + 1} from the top`, tag: 'walk-stair', x: OUT.x, z: [r3(831.5 - FLIGHT.tread * (k + 1)), 831.5],

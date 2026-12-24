@@ -25,13 +25,24 @@ export function barrierTop(L: Level, s: Solid): number {
   return cap ? cap.box.max.y : B.max.y;
 }
 
+/** The solid that lies on the WHOLE of this one's top, face to face, so that nobody ever stands on that top or takes hold of its edge. (The fill of side
+ *  gate 14's old door under its lintel, with the hall before the lane.) A gap over the top, or a part of it left bare, and there is none. */
+export function buriedUnder(L: Level, s: Solid): Solid | undefined {
+  const B = s.box;
+  return L.solids.find((q) => q !== s && Math.abs(q.box.min.y - B.max.y) < E && q.box.min.x <= B.min.x + E && q.box.max.x >= B.max.x - E && q.box.min.z <= B.min.z + E && q.box.max.z >= B.max.z - E);
+}
+
 /** (A) every palace barrier in `barrierArea` ≥ 8.2 m over the highest standable non-barrier top in `court` */
 export function ladder(L: Level, court: Rect, barrierArea: Rect, leaveOut: (s: Solid) => boolean = () => false): { highest: number; topTag: string; low: string[]; barriers: number } {
   const { ours } = palaceSolids(L);
   const tops = L.solids.filter((s) => centreIn(s, court) && !leaveOut(s) && !isUnstandableTop(s) && !BARRIER_TAGS.has(s.tag ?? ''));
   const highest = Math.max(...tops.map((s) => s.box.max.y));
+  const need = highest + LADDER.margin - E;
+  // (a low `court-wall` buried under another solid is that one's foot: the two are one wall, which must itself be high enough. So a low wall under a
+  // low lintel is still found, though a lintel is not among the barriers)
+  const foot = (s: Solid) => { const over = s.tag === 'court-wall' ? buriedUnder(L, s) : undefined; return !!over && barrierTop(L, over) >= need; };
   const barriers = L.solids.filter((s) => ours.has(s.id) && BARRIER_TAGS.has(s.tag ?? '') && s.tag !== 'lintel' && centreIn(s, barrierArea));
-  return { highest, topTag: tops.find((s) => s.box.max.y === highest)?.tag ?? '?', barriers: barriers.length, low: barriers.filter((s) => barrierTop(L, s) < highest + LADDER.margin - E).map((s) => `#${s.id} ${s.tag} ${s.box.max.y}`) };
+  return { highest, topTag: tops.find((s) => s.box.max.y === highest)?.tag ?? '?', barriers: barriers.length, low: barriers.filter((s) => barrierTop(L, s) < need && !foot(s)).map((s) => `#${s.id} ${s.tag} ${s.box.max.y}`) };
 }
 
 /** (C) a deck meets ≥ 1 flight (≥ 2 m wide, its top at the deck) and no point of the deck lies > 30 m along it from one */
