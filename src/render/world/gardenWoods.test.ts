@@ -8,7 +8,7 @@ import { FoliageFade, treeSight } from './foliageFade';
 import { stubForestAssets } from './forestTestKit';
 import { readForest } from './nature';
 import { gardenWoods } from './gardenWoods';
-import { nearCrown } from './gardenCrowns';
+import { clearSkirt, nearCrown } from './gardenCrowns';
 
 const rows=bigTrees();
 const solids:Solid[]=rows.map((t,id)=>{
@@ -61,6 +61,21 @@ it('cuts only the visible foliage surface with the shared player-lens kernel, wi
   } finally {kit.dispose();}
 });
 
+it('keeps the horizontal spread of every season, including sprays crossing the walk',()=>{
+  // All three tiers go through clearSkirt. Probe a fan in both directions
+  // at and above the rail; the old deck fit squeezed it into a flat wall.
+  for(const tree of rows) {
+    const p=new T.Float32BufferAttribute([3,4.5,-3,-3,5,3,2,6,3,-2,7,-3],3);
+    const g=new T.BufferGeometry().setAttribute('position',p),before=p.array.slice();
+    clearSkirt(tree,g);
+    for(let i=0;i<p.count;i++) {
+      expect(p.getX(i)).toBe(before[3*i]);
+      expect(p.getZ(i)).toBe(before[3*i+2]);
+    }
+    g.dispose();
+  }
+});
+
 it('fits all planned crowns and 16 kinds to their real trunk radii, including the bank of the pond',async()=>{
   await stubForestAssets();
   const kit=await readForest().finally(()=>vi.unstubAllGlobals());
@@ -102,7 +117,7 @@ it('fits all planned crowns and 16 kinds to their real trunk radii, including th
     }
     console.log('Spring vertices overhead and clearance (m)',overDeck,lowest);
     expect(overDeck).toBeGreaterThan(100);
-    expect(lowest).toBeGreaterThanOrEqual(3);
+    expect(lowest).toBeLessThan(3); // natural low blossom is welcome over the platform
     expect(overhang).toBeLessThan(.1);
     expect(tips).toBeGreaterThan(0);
     const update=gardenWoods(level,fade,root,kit)!;

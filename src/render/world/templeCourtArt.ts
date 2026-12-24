@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { Solid } from '../../core/contract';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
+import { ARROW_WALK } from '../../world/journey/palace/arrowWalk';
 import { courtStone as masonry } from './gardenKit';
 import { GardenEdgeKit } from './gardenEdgeArt';
 
@@ -144,6 +145,9 @@ export abstract class TempleKit extends GardenEdgeKit {
     this.box(warm,0,(h-.14)/2,0,w,h-.14,d);
     this.box(beam,0,h-.12,0,w,.04,d);
     this.box(limestone,0,h-.05,0,w,.1,d);
+    // The short return beside the cherry walk shares the parapet tag,
+    // not the portal. Only the span over the door carries its frame.
+    if(Math.abs(gate.z-this.origin.z)>d/2) return;
     this.yaw=-Math.PI/2;
     const middle=gate.z-this.origin.z, span=gate.half*2;
     this.box(beam,middle,.21,w/2+.04,span+.51,.42,.08);
@@ -230,6 +234,14 @@ export abstract class TempleKit extends GardenEdgeKit {
       return true;
     }
     switch(s.tag) {
+      case 'gatehouse': {
+        // Gate 3 faces along the long axis of its jambs. The generic gate's
+        // short ends are ink backing, so continue the lane wall around them.
+        const {g3}=ARROW_WALK;
+        if(a.z!==g3.z0 || b.z!==g3.z1 || (b.x!==g3.passage[0] && a.x!==g3.passage[1])) return false;
+        this.box(masonry,0,h/2,0,w,h,d);
+        break;
+      }
       case 'garden-water-gate': this.waterGrille(w,h,d);break;
       case 'garden-edge': this.gardenEdge(s,w,h,d);break;
       case 'garden-edge-gate': break; // the lintel draws both posts

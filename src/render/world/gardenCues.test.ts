@@ -4,6 +4,7 @@ import type { Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { makeTestLevel } from '../../core/testLevel';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
+import { doorPlaces, doorTag, DOOR_PARTS } from '../../world/journey/palace/gardenDoors';
 import { Sight } from '../ink/sight';
 import { GardenCues } from './gardenCues';
 import { InkWorldRenderer } from './index';
@@ -50,6 +51,42 @@ it('opens both leaves during the frozen-sim entrance, stops on pause and resets 
   expect(blocked(-.1)).toBe(true);
   expect(leaves).toEqual(before);
   for(const panel of panels) panel.geometry.dispose();
+  sight.dispose();material.dispose();
+});
+
+it('opens each seasonal pair independently, parking both leaves inside the house',()=>{
+  const forms=new Waymarks(true),sight=new Sight(),material=new MeshBasicMaterial();
+  forms.dressTempleCourt([{id:1,tag:'temple-gatehouse',material:'stone',box:box3(-9,67,895,-5,79,900)}]);
+  const cues=new GardenCues({value:1}),world=new InkWorldRenderer();
+  Object.assign(world,{gardenCues:cues});
+  const pairs=doorPlaces().map(({mid,group,into,face})=>{
+    const alongX=into==='+z',base=plan.floor+12,head=base+plan.doors.high;
+    const inner=face-DOOR_PARTS.leaf,half=plan.doors.half;
+    const panels=[mid-half,mid].map((u,i)=>{
+      const box=alongX?box3(u,base,inner,u+half,head,face):box3(inner,base,u,face,head,u+half);
+      return cues.addLeaf({id:2*group+i,box,tag:doorTag(group),material:'wood'},forms,material,sight);
+    });
+    const blocked=(offset:number)=>{
+      const ray=new Raycaster();
+      if(alongX) ray.set(new Vector3(mid+offset,head-2,face+2),new Vector3(0,0,-1));
+      else ray.set(new Vector3(face+2,head-2,mid+offset),new Vector3(-1,0,0));
+      for(const panel of panels) panel.updateMatrixWorld();
+      return ray.intersectObjects(panels).length>0;
+    };
+    return {panels,blocked,group,alongX,face};
+  });
+  for(const pair of pairs) {
+    world.setGardenDoorOpen(pair.group,true);
+    cues.update(1);
+    for(const other of pairs) for(const u of [-2.75,-.01,.01,2.75]) expect(other.blocked(u)).toBe(other!==pair);
+    for(const panel of pair.panels) {
+      const bounds=new Box3().setFromObject(panel);
+      expect(pair.alongX?bounds.min.z:bounds.min.x).toBeCloseTo(pair.face-.06-plan.doors.half,3);
+    }
+    world.setGardenDoorOpen(pair.group,false);
+    expect(pair.blocked(.1)).toBe(true);
+  }
+  for(const {panels} of pairs) for(const panel of panels) panel.geometry.dispose();
   sight.dispose();material.dispose();
 });
 
