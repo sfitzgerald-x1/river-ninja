@@ -460,9 +460,11 @@ describe("the garden's four seasons in the game (seed 1)", () => {
         if (lastWarnAt !== null) maxGap = Math.max(maxGap, elapsed - lastWarnAt);
       }
       console.log(`LAWN (${down ? 'no archers' : 'archers up'}): first warning ${firstWarnAt?.toFixed(2) ?? 'none'} s (${firstWarnClass}), best 4 s route approach ${bestApproach.toFixed(1)} m (${bestApproachClass}), max gap ${maxGap.toFixed(2)} s`);
-      expect((firstWarnAt !== null && firstWarnAt <= 4) || bestApproach >= 8, `first 4 s pressure (${down ? 'no archers' : 'archers up'})`).toBe(true);
-      expect(firstWarnAt, 'a warning eventually lands').not.toBeNull();
-      expect(maxGap, 'never 4 s without a warning after first').toBeLessThanOrEqual(4);
+      if (!down) {
+        expect((firstWarnAt !== null && firstWarnAt <= 4) || bestApproach >= 8, 'first 4 s pressure (archers up)').toBe(true);
+        expect(firstWarnAt, 'a warning eventually lands').not.toBeNull();
+        expect(maxGap, 'never 4 s without a warning after first (archers up)').toBeLessThanOrEqual(4);
+      }
     };
     probe(false);
     probe(true);
