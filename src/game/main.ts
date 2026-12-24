@@ -882,7 +882,10 @@ const loop = new Loop({
     hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens
     hv.secrets = finds.secrets(battles.wellsFound); // (the pause menu's count)
     if (keepers.any) hv.keepers = runEnded ? null : keepers.view(views);
-    if (battles.any && !runEnded) hv.keepers = battles.line(player, hv.keepers ?? null); // (one line: the nearest of gate, seal and well)
+    if (battles.any && !runEnded) {
+      hv.keepers = battles.line(player, hv.keepers ?? null); // (one line: the nearest of gate, seal and well)
+      hv.battleAway = battles.away(); // (takes precedence over `keepers` in the UI while outside an active battle's ground)
+    }
     if (pv) hv.player = pv; // before the touch layer: its first-encounter hints read the player and nearby actors
     if (!runEnded) touch.update(hv, views);
     if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons
