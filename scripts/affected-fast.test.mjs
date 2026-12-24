@@ -9,7 +9,25 @@ const modules = {
   'src/boss/warn.test.ts': '',
   'src/fort/door.ts': 'const load = () => import("../boss");',
   'src/fort/close.test.ts': '',
+  'src/boss/direct.test.ts': 'import { start } from "../move/run.js";',
+  'src/boss/computed.test.ts': 'const x = import(input);',
+  'src/world/ascent/journey.ts': '',
+  'src/world/journey/sakuraScene.ts': '',
+  'src/world/journey/sakuraScene.test.ts': '',
+  'src/world/journey/summerScene.test.ts': 'import "../ascent/journey";',
+  'src/world/journey/budget.measure.test.ts': '',
+  'src/world/journey/checkpointRoom.test.ts': 'import "../ascent/journey";',
+  'src/world/sakuraBank.ts': '',
+  'src/level/types.ts': 'export type { Level } from "../world/ascent/journey";',
+  'src/level/tiny.ts': 'import type { Level } from "./types"; export const tiny = {};',
+  'src/level/tiny.test.ts': 'import { tiny } from "./tiny"; import { type Level } from "../world/ascent/journey"; import "../move/run";',
+  'src/level/fixture.ts': 'export { buildJourney } from "../world/ascent/journey";',
+  'src/level/full.test.ts': 'import "../move/run"; import "./fixture";',
+  'src/outside/directWorld.test.ts': 'import "../world/journey/sakuraScene";',
+  'src/game/sakuraFence.test.ts': 'import "../world/journey/sakuraScene"; import "../world/ascent/journey";',
+  'src/game/unrelated.test.ts': '',
   'src/render/world.ts': 'import type { Feet } from "../move/run";',
+  'src/render/directType.test.ts': 'import type { Feet } from "../move/run";',
   'src/render/paint.test.ts': '',
   'src/other/world.test.ts': '',
   'src/raw/main.test.ts': 'import.meta.glob(["../move/**/*.ts", "!../move/**/*.test.ts"], { query: "?raw" });',
@@ -22,11 +40,30 @@ const files = Object.keys(modules);
 const tests = files.filter((file) => file.endsWith('.test.ts'));
 const select = (...changed) => selectAffectedFast(tests, changed, files, (file) => modules[file]).sort();
 
-test('a changed module runs its folder and transitive importer folders but not unrelated folders', () => {
-  assert.deepEqual(select('src/move/run.ts'), [
-    'src/boss/warn.test.ts', 'src/fort/close.test.ts', 'src/move/jump.test.ts', 'src/raw/main.test.ts', 'src/render/paint.test.ts',
-  ]);
+test('a changed module runs its folder and direct test importers, not other importers’ folders', () => {
+  assert.deepEqual(select('src/move/run.ts'), ['src/boss/direct.test.ts', 'src/level/tiny.test.ts', 'src/move/jump.test.ts', 'src/raw/main.test.ts', 'src/render/directType.test.ts']);
   assert.deepEqual(select('src/move/jump.test.ts'), ['src/move/jump.test.ts']);
+});
+
+test('full-world imports do not select their tests; their own changes still do', () => {
+  assert.ok(!select('src/move/run.ts').includes('src/level/full.test.ts'));
+  assert.ok(select('src/move/run.ts').includes('src/level/tiny.test.ts'));
+  assert.deepEqual(select('src/level/fixture.ts'), ['src/level/full.test.ts', 'src/level/tiny.test.ts']);
+});
+
+test('world changes keep relevant own-folder tests, not outside imports, measurements, or known other seasons', () => {
+  assert.deepEqual(select('src/world/journey/summerScene.test.ts'), ['src/world/journey/summerScene.test.ts']);
+  assert.deepEqual(select('src/world/journey/sakuraScene.test.ts'), ['src/world/journey/sakuraScene.test.ts']);
+});
+
+test('a Sakura route edit selects its one named cross-folder proof, even though it builds Journey', () => {
+  assert.deepEqual(select('src/world/journey/sakuraScene.ts', 'src/world/ascent/journey.ts'), [
+    'src/game/sakuraFence.test.ts', 'src/world/journey/sakuraScene.test.ts',
+  ]);
+  assert.deepEqual(select('src/world/sakuraGround.ts'), ['src/game/sakuraFence.test.ts']);
+  assert.deepEqual(select('src/world/sakuraBank.ts'), ['src/game/sakuraFence.test.ts']);
+  assert.throws(() => selectAffectedFast(tests.filter((file) => file !== 'src/game/sakuraFence.test.ts'),
+    ['src/world/journey/sakuraScene.ts'], files, (file) => modules[file]), /changed player route requires its fast proof: src\/game\/sakuraFence\.test\.ts/);
 });
 
 test('deletion, rename and public assets can still reach local importers', () => {
@@ -34,7 +71,7 @@ test('deletion, rename and public assets can still reach local importers', () =>
     'src/move/jump.test.ts', 'src/other/world.test.ts', 'src/raw/main.test.ts',
   ]);
   assert.deepEqual(select('public/nature/tree.glb'), ['src/files/model.test.ts']);
-  assert.deepEqual(select('game.html'), ['src/loader/builtins.test.ts', 'src/loader/html.test.ts']);
+  assert.deepEqual(select('game.html'), ['src/loader/html.test.ts']);
 });
 
 test('docs and CI scripts can select no Vitest tests; resolution changes keep all fast tests', () => {
