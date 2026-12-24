@@ -1722,6 +1722,8 @@ export interface ProjectileView {
    *  Absent = it is flying. */
   hangLeft?: number;
   nth?: number; // Sorceress light only: 1, 2 (leads the runner), or 3 within this cast, through hang and return
+  /** A light carries the colours of the Sorceress who cast it. */
+  sorceressSeason?: 'autumn';
   owner: Faction;
   pos: Vec3;
   vel: Vec3;
