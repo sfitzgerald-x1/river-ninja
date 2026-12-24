@@ -225,8 +225,9 @@ export function placeGardenGroups(level: Level): Battle {
       ...(C[g].caster === undefined ? {} : { caster: C[g].caster as number }), ...(g === 4 ? { ends: 'all' as const } : {}),
       // (the mains by the Mechanics Lead's table, both ronins at once. Summer's, autumn's and winter's crowds follow; until then these are the companies the user named first)
       // (THE SIEGE: when the knight is engaged on the top, or falls before that. Out of the wood and the bamboo, only the sorcerer by himself; its fodder is restored once, as the first of the two mains falls)
+      // (whitesUp: the user asked for the siege "with 2 white ninjas", so both take part while the knight lives; every other act keeps to one)
       // (casterHold: the top is 12 m across, so the sorcerer casts nothing at a player up there while the knight lives, the Mechanics Lead)
-      ...(g === 2 ? { casterHold: { caster: M.caster, whileAlive: M.mains[0], box: M.top }, refill: { ids: M.refill.ids, for: M.refill.for, to: M.refill.ids.length, from: M.refill.from, batch: M.batch }, later: [
+      ...(g === 2 ? { whitesUp: 2, casterHold: { caster: M.caster, whileAlive: M.mains[0], box: M.top }, refill: { ids: M.refill.ids, for: M.refill.for, to: M.refill.ids.length, from: M.refill.from, batch: M.batch }, later: [
         // (the whites first: twelve reds would take all the room. From a hiding place he sees them come; they reach him by their own vanishing, the Mechanics Lead)
         { ids: M.siege.whites, from: M.hides.map((h) => h.id), when: { kind: 'engagedOn' as const, id: M.mains[0], box: M.top } },
         { ids: M.siege.reds, from: M.hides.map((h) => h.id), when: { kind: 'engagedOn' as const, id: M.mains[0], box: M.top } },
