@@ -269,7 +269,7 @@ function mantle(b: Brush) {
 // luminous +Y cutting edge. Both faces have the same bevel, never a decal.
 export const wispPoint = [0, -0.059, 1.064] as const;
 export const wispGrip = { R: 0.068, L: -0.092 } as const;
-function katana(b: Brush) {
+export function katana(b: Brush, cowl = false) {
   b.joint = 'sword';
   b.loft(
     ink,
@@ -347,6 +347,7 @@ function katana(b: Brush) {
     b.oval(ink, 0, 0, z, 0.069, 0.065, 0.065, 0.005);
     for (let i = -1; i <= 1; i++) b.oval(shade, s * 0.029, 0.021, z + i * 0.029, 0.042, 0.039, 0.017, 0.002, 8);
     b.oval(ash, s * 0.008, 0.056, z + 0.031, 0.04, 0.014, 0.014, 0, 8);
+    if (cowl) continue; // Its open hands and long bell sleeves are separate sockets.
     b.joint = side === 'R' ? 'upperR' : 'upperL';
     b.loft(
       ash,

@@ -28,6 +28,7 @@ import { FootPlants, type SnowContact } from './snowContacts';
 import { WandererLight } from './wandererLight';
 import { spectralPaint, vapor } from './paperVow';
 import type { PeonyWard } from './peonyPose';
+import { cowlPaint, emptyCowl } from './emptyCowl';
 
 /** Horizontal metres from the player. At 300 m a ninja is only ~5 px tall at 1080p. */
 export const CHARACTER_DRAW_DISTANCE = 300;
@@ -279,11 +280,14 @@ class ActorInk {
     scene: T.Scene,
     readonly armoured: boolean,
     veil?: T.BufferGeometry,
+    readonly guardian = false,
   ) {
     this.rig = new Rig(lib, kind, variant, g);
     this.wash = washes(brush);
     this.coats = veil
-      ? (['body', 'line', 'veil'] as const).map((pass) => spectralPaint(this.wash, this.rig.matrices, pass))
+      ? (['body', 'line', 'veil'] as const).map((pass) => guardian
+        ? cowlPaint(this.wash, this.rig.matrices, pass, this.rig.wisp!.cowl)
+        : spectralPaint(this.wash, this.rig.matrices, pass))
       : [false, true].map((hull) => paint(this.wash, this.rig.matrices, hull));
     this.root.name = kind;
     if (kind !== 'player' && !this.rig.sorcerer && !this.rig.peony) this.weapon = new WeaponTip();
@@ -639,6 +643,12 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private localRotation = new T.Quaternion();
   private iron = new T.MeshBasicMaterial({ vertexColors: true });
   private readonly wispWarm: T.ShaderMaterial[] = [];
+  private cowl(veil: boolean) {
+    const key = veil ? 'cowl-veil' : 'cowl';
+    const shape = this.shapes.get(key) ?? emptyCowl(veil);
+    this.shapes.set(key, shape);
+    return shape;
+  }
   private wispVeil() {
     let veil = this.shapes.get('wisp-veil');
     if (!veil) {
@@ -852,13 +862,16 @@ export class InkCharacterRenderer implements CharacterRenderer {
       const variant = v.kind === 'shogun' ? v.boss : v.kind === 'ninja' ? (v.ninjaClass ?? 'blade') : undefined;
       const temple = variant === 'shogun' && v.height > 2;
       const armoured = temple || (variant === 'heavy' && v.guard !== undefined);
-      if (!actor || actor.kind !== v.kind || actor.variant !== variant || actor.armoured !== armoured) {
+      // The tomb guardian retains maxHp 3 even on its final life. A summoned
+      // Paper Vow has maxHp 1, including when it inherits a recycled actor id.
+      const guardian = variant === 'wisp' && v.maxHp === 3;
+      if (!actor || actor.kind !== v.kind || actor.variant !== variant || actor.armoured !== armoured || actor.guardian !== guardian) {
         actor?.dispose();
         const key = temple ? 'templeMaster' : armoured ? 'armouredHeavy' : (variant ?? v.kind);
-        const shape = this.shapes.get(key) ?? model(v.kind, variant, armoured);
-        this.shapes.set(key, shape);
-        const veil = variant === 'wisp' ? this.wispVeil() : undefined;
-        actor = new ActorInk(v.kind, variant, this.library, this.bindMesh, shape, this.brush, this.scene, armoured, veil);
+        const shape = guardian ? this.cowl(false) : this.shapes.get(key) ?? model(v.kind, variant, armoured);
+        if (!guardian) this.shapes.set(key, shape);
+        const veil = guardian ? this.cowl(true) : variant === 'wisp' ? this.wispVeil() : undefined;
+        actor = new ActorInk(v.kind, variant, this.library, this.bindMesh, shape, this.brush, this.scene, armoured, veil, guardian);
         if (v.kind === 'player') {
           // The load-time exposure pass draws hidden children. Use the real
           // cleaver geometry and iron program, never a projectile-pool entry.
