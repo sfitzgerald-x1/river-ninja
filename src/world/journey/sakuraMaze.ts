@@ -184,8 +184,8 @@ export const KING_WALL = {
     // watchtower's roof the rule is up to 1.4 m short here, `roofShort`: 35 m off, and he never gets that far, sakuraTower.test.ts)
     { key: 'cliff', run: [24, -84, 24, -58], top: 16.25 },
   ] as { key: string; run: readonly [number, number, number, number]; top: number }[],
-  /** from the south run to the river arch, against its west end (whose masonry is drawn for a wall to cover it) and off its front: both its feet stand free. `closeKingWall` adds it after every other solid, so that none changes its number; its foot is fixed, for the moat's mouth digs beside it */
-  back: { run: [24.75, -178, 24.75, -168.75] as readonly [number, number, number, number], top: 15.2, foot: 2 },
+  /** from the south run to the river arch, against its west end (whose masonry is drawn for a wall to cover it) and off its front: both its feet stand free. `closeKingWall` adds it after every other solid, with a number below nought (`id`) as the moat's fronts have, so that it takes none a later piece may want; its foot is fixed, for the moat's mouth digs beside it */
+  back: { run: [24.75, -178, 24.75, -168.75] as readonly [number, number, number, number], top: 15.2, foot: 2, id: -2200 },
   /** over the gates' own masonry */
   overGate: 15.2,
   /** the one exception to the rule, from the watchtower's roof alone (35 m off): the runs, and by how much each at most. He arrives 8 m under their tops: sakuraTower.test.ts */
@@ -680,10 +680,11 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
 }
 
 /** THE KING'S WALL, ITS LAST PIECE: from the south run to the river arch (`KING_WALL.back`). A call of its own at the very end of `buildJourney`, for pieces are still built after the maze's last step, and each
- *  takes the next free number */
+ *  takes the next free number. It stands beside the wall's other pieces in the list, so the last solid stays the last */
 export function closeKingWall(level: Level): void {
-  const { back: { run: [x, z0, , z1], top, foot }, thick } = KING_WALL;
-  level.solids.push({ id: 1 + Math.max(...level.solids.map((s) => s.id)), box: box3(x - thick / 2, foot, z0, x + thick / 2, top, z1), material: 'stone', tag: 'king-wall', group: SAKURA_MAZE.group, climbable: false, slideTop: true });
+  const { back: { run: [x, z0, , z1], top, foot, id }, thick } = KING_WALL;
+  if (level.solids.some((s) => s.id === id)) throw new Error(`the King's wall's last piece: solid ${id} is taken`);
+  level.solids.splice(level.solids.map((s) => s.tag).lastIndexOf('king-wall') + 1, 0, { id, box: box3(x - thick / 2, foot, z0, x + thick / 2, top, z1), material: 'stone', tag: 'king-wall', group: SAKURA_MAZE.group, climbable: false, slideTop: true });
 }
 
 /** What only the assembly can do, once every piece is on (one call at the end of `buildJourney`): the old road ends at the glade
