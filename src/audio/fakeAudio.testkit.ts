@@ -92,12 +92,12 @@ export class FakeContext {
   }
 }
 
-/** Puts the browser's parts in place; `stub` is vi.stubGlobal. Every name gets one take a version. */
-export function fakeBrowser(stub: (name: string, value: unknown) => void, names: readonly string[]): void {
+/** Puts the browser's parts in place; `stub` is vi.stubGlobal. Every name gets one take a version. `round`: s, of every loop. */
+export function fakeBrowser(stub: (name: string, value: unknown) => void, names: readonly string[], round?: number): void {
   FakeContext.all = [];
-  const index: Record<string, [number, number][]> = {};
+  const index: Record<string, number[][]> = {};
   names.forEach((n, i) => {
-    VERSIONS.forEach((v, k) => (index[`${n}/${v}`] = [[(i * VERSIONS.length + k) * 4, 4]]));
+    VERSIONS.forEach((v, k) => (index[`${n}/${v}`] = [[(i * VERSIONS.length + k) * 4, 4, ...(round ? [round] : [])]]));
   });
   stub('window', new EventTarget());
   stub('document', Object.assign(new EventTarget(), { hidden: false }));

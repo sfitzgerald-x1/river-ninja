@@ -13,9 +13,8 @@ import { slashReach, TACTICS } from './tactics';
 import { at, flatLevel, setup, setupReal, solid, spawn, zone } from './testkit';
 import { createBandit } from '../bandit';
 import { buildAscent, buildJourney } from '../../world/ascent';
-// trace hashes of the two UNCHANGED cases, recorded on main 8c1412f5 (before the alert fix)
+// trace hash of the UNCHANGED group-300 case, recorded on main 8c1412f5 (before the alert fix)
 const PIN_300 = 'daa41d51';
-const PIN_201 = '74134c30'; // (group 201 is the guard 2002 + ONE ambusher 2003 — 2004 retired, the lead's ruling; re-pinned)
 import { stubShuriken } from '../shared/testing/stubs';
 import type { Action } from '../../core/contract';
 
@@ -1383,22 +1382,28 @@ describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group spri
     expect(t0).toBeGreaterThan(0);
     expect(h.toString(16)).toBe(PIN_300);
   });
-  it('a controlled NO-SIGHT spring at group 201 is UNCHANGED (seed 1: the player put on the trigger for one tick, then 40 m back): its ambusher SUSPICIOUS; the trace pinned', () => {
-    const L = cachedLevel('journey', 1);
-    const w = setupReal(L.spawns.enemies.filter((e) => e.groupId === 201 && e.ambush), at(-1.5, 21.022, 30), L, 0, { autoRespawn: false });
+  // (group 201 was retired by #861 (summerFights.ts); fixed-level replacement carrying its no-sight rule without a map or trace pin)
+  it('a controlled NO-SIGHT road-level spring (fixed level: one tick on the trigger, then 40 m back): 1 ambush event, ambusher SUSPICIOUS, and in 20 s never alerts or begins a strike', () => {
+    const w = setup([amb(900, -4, 6)], at(0, 0, -40), flatLevel([solid(box3(-6, 0, 3.6, -2, 3, 4))]));
     w.run(0.05);
-    Object.assign(w.player.pos, at(-1.5, 21.022, 57));
+    const n = w.ninjas[0];
+    Object.assign(w.player.pos, at(0, 0, 0));
     w.step();
     expect(w.events('ambush')).toHaveLength(1);
-    Object.assign(w.player.pos, at(-1.5, w.sim.physics.groundHeight(-1.5, 17, 30).y, 17));
-    let h = 2166136261;
-    for (let i = 0; i < 10 * 60; i++) {
+    Object.assign(w.player.pos, at(0, 0, -40));
+    let sawSusp = false;
+    for (let i = 0; i < 20 * 60; i++) {
       w.player.health.invuln = 5;
-      w.step(scriptedInput(['sneak']));
-      h = traceHash(w, [2003], h);
-      if (i === 40) for (const n of w.ninjas) expect(n.awareness(), `${n.id} after the rise`).toBe('suspicious');
+      w.step();
+      if (i === 40) {
+        expect(n.awareness(), 'suspicious after the rise').toBe('suspicious');
+        expect(distXZ((n['stim'] as Vec3 | null) ?? at(99, 0, 99), road.at)).toBeLessThan(0.01);
+        sawSusp = true;
+      }
+      expect(n.awareness(), `step ${i}: never alerts`).not.toBe('alert');
+      expect(strikeStart(n), `step ${i}: never strikes`).toBe(false);
     }
-    expect(h.toString(16)).toBe(PIN_201);
+    expect(sawSusp).toBe(true);
   });
   it('a sprung ambush whose road trigger did NOT fire (a struck lurker) rises as before: the struck one knows from the blow; an UNSEEN mate is suspicious at the road point', () => {
     const w = setup([amb(900, -4, 6), amb(901, 4, 6, { pos: at(4, 0, 6) })], at(0, 0, -20), flatLevel([solid(box3(2, 0, 3.6, 6, 3, 4))])); // a wall before 901

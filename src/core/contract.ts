@@ -1281,12 +1281,21 @@ export interface Battle {
     swell?: { of: number; at: [number, number]; caps: [number, number, number]; ids?: number[] };
     /** One-time fodder refill when a main enemy falls and another main still stands, by `batch` (default 3) after `signSec` (default 3 s). `for`: parallel to `ids` — `ids[i]` comes only if `for[i]` has fallen; absent = first missing count. Absent = no refill. */
     refill?: { ids: number[]; for?: number[]; to: number; from: string[]; batch?: number; signSec?: number };
-    /** Later sub-waves in this season triggered by engagement on a box (`engagedOn`) or named ids falling (`allFallen`), optional `after` s delay. Absent = none. */
-    later?: { ids: number[]; from?: string[]; after?: number; when: { kind: 'engagedOn'; id: number; box: Box3; fallbackSec?: number } | { kind: 'allFallen'; ids: number[] } }[];
+    /** Later sub-waves in this season triggered by engagement on a box (`engagedOn`) or named ids falling (`allFallen`), optional `after` s delay. Absent = none.
+     *  `fallbackBox` limits only the standing timer, defaulting to the engagement box. */
+    later?: { ids: number[]; from?: string[]; after?: number; when:
+      | { kind: 'engagedOn'; id: number; box: Box3; fallbackSec?: number; fallbackBox?: Box3 }
+      | { kind: 'allFallen'; ids: number[] }
+      /** Count distinct falls in this act, or wait after the last of the alternate list falls. `orStruck` also calls the wave on a standby's first turned hit. */
+      | { kind: 'fallenCount'; ids: number[]; count: number; orAll?: { ids: number[]; afterSec: number }; orStruck?: number }
+      | { kind: 'healthAt'; id: number; fraction: number }
+    }[];
     /** Stair heads, bridges and feet of climbs (feet positions): blade fodder off its turn takes them and stands there in his view, at most 3 at once, one always left free. Absent = none. */
     holds?: Vec3[];
     /** Holds `caster` (far-lane turn.hold): he begins nothing while `whileAlive` lives and the player's last grounded floor lies inside `box` (a jump on the top keeps the hold; hanging at the rim does not). Absent = none. */
     casterHold?: { caster: number; whileAlive: number; box: Box3 };
+    /** Max active white (phantom) ninjas in this act while a main still lives (excess whites stay hidden in their hiding place, never waiting in plain view). Absent = 1 (GARDEN.whitesUp). */
+    whitesUp?: number;
   }[];
   /** (acts) Hiding places fodder emerge from, 3 s after a sign shown there (Garrison gardenWaves.ts). Absent = none. */
   hides?: { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'door' }[];
@@ -1312,6 +1321,8 @@ export interface Battle {
   well?: Vec3;
   /** Reds who press him go through doors and up inner stairs after him, at most 3 inside (the garden's pagoda). Absent = false, as today. */
   indoors?: boolean;
+  /** After descending, the Sorceress may cast her lights at a player standing above her on this battle’s active ground. Absent: she still waits below. */
+  sorceressCastsUp?: boolean;
 }
 
 /** A battle as it stands, for the picture and the HUD: the game hands over the list of all of them every frame, right from the first one

@@ -61,6 +61,10 @@ export function sakuraWatch(s: Solid) {
         stamp(log,off===.90?iron:straw,x,b.y-off,z,w+.032,.061,d+.032);
       break;
     }
+    case 'camp-watch-beam': {
+      board(wood(),x,y,z,w,h,d);
+      break;
+    }
     case 'camp-watch-post': {
       // Keep the whole two-metre shooting window open. No cross rails or
       // braces above the deck, just rope and black iron on the uprights.

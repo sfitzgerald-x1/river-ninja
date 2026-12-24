@@ -24,7 +24,7 @@ describe('the bandits’ wooden lookout',()=>{
   it('draws each kind as finite batched timber with no extra material groups',()=>{
     const steps=camp.filter(s=>s.tag==='camp-watch-steps');
     expect([0,9]).toContain(steps.length);
-    expect(new Set(camp.map(s=>s.tag)).size).toBe(steps.length?10:9);
+    expect(new Set(camp.map(s=>s.tag)).size).toBe(steps.length?11:10);
     let triangles=0;
     for(const {s,m} of pieces) {
       expect(s.group).toBe(901);
@@ -144,5 +144,10 @@ describe('the bandits’ wooden lookout',()=>{
         for(const hit of hits) expect(hit.point.x).toBeGreaterThanOrEqual(deck.max.x);
       } else expect(hits).toHaveLength(0);
     }
+  });
+
+  it('draws every camp-watch-* solid built by the tower',()=>{
+    expect(camp.some(s=>s.tag==='camp-watch-beam')).toBe(true);
+    for(const {s,m} of pieces) expect(m.geometry.attributes.position.count,`${s.tag}#${s.id}`).toBeGreaterThan(0);
   });
 });

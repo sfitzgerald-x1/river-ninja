@@ -178,7 +178,7 @@ jobs:
         id: plan-edition
         env:
           EVENT: ${{ github.event_name }}
-          MAP_EDITION_ENABLED: 'false' # Enable only after the Captain confirms the baseline fixes are green.
+          MAP_EDITION_ENABLED: 'true'
         run: |
           shards='[]'
           if [[ "$EVENT" == pull_request && "$MAP_EDITION_ENABLED" == true ]]; then

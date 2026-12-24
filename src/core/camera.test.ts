@@ -591,11 +591,23 @@ describe('the camera over his shoulder beside a wall', () => {
     }
   });
 
+  it('comes no nearer while it makes room: two posts one after the other leave it at its full distance', () => {
+    const cam = new ThirdPersonCamera(), physics = world(box3(-1, 0, 4, -0.38, 8, 4.3), box3(-1, 0, 5.2, -0.42, 8, 5.5));
+    cam.snap(FEET, 0);
+    let last = 6.5, jump = 0;
+    for (let i = 0; i < 200; i++) {
+      cam.follow({ x: 0, y: 0, z: i * 0.05 }, 1 / 60, physics);
+      const d = Math.hypot(cam.position.x - cam.target.x, cam.position.y - cam.target.y, cam.position.z - cam.target.z);
+      jump = Math.max(jump, last - d); last = d;
+    }
+    expect(jump).toBeLessThan(0.05);
+  });
+
   it('slides in and out as he runs past a post, never in a jump, and is back in its place after it', () => {
     const cam = new ThirdPersonCamera(), physics = world(box3(-1.2, 0, 4, -0.4, 8, 4.8));
     cam.snap(FEET, 0);
     let x = NaN, most = 0, least = Infinity;
-    for (let i = 0; i < 240; i++) {
+    for (let i = 0; i < 360; i++) {
       cam.follow({ x: 0, y: 0, z: i * 0.05 }, 1 / 60, physics);
       if (i) most = Math.max(most, Math.abs(cam.target.x - x));
       x = cam.target.x; least = Math.min(least, -x);
