@@ -440,7 +440,9 @@ export class GroundPlanner {
   private step(a: Cell, b: Cell): boolean {
     if (!b.ok) return false;
     const dy = b.y - a.y;
-    if (this.gentle && Math.abs(dy) > GRID.maxRise && Math.abs(dy) <= GRID.stairRise && (a.top || b.top) && (dy > 0 ? this.climbs(a, b) : this.climbs(b, a))) return true;
+    // (…and DOWN one, whatever he drops at once: two cells catch two or three risers of 0.25 m, 0.75 m between them, and the blue knight, who drops 0.45 m, found every built
+    // stair's way up and none down)
+    if (this.gentle && (Math.abs(dy) > GRID.maxRise || -dy > this.maxDrop) && Math.abs(dy) <= GRID.stairRise && (a.top || b.top) && (dy > 0 ? this.climbs(a, b) : this.climbs(b, a))) return true;
     // a rise onto a SOLID's top is climbed step by step as his feet do it (each riser no taller than his step: a stair or
     // a rubble ramp climbs, a 0.75 m deck's edge is a wall to him — the reviewer's retry loop); a terrain slope rises up
     // to maxRise over a cell
