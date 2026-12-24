@@ -1752,7 +1752,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
           this.deckStuckFor = 0;
           this.deckIdleFor = 0;
           // warpSpot at fan.near (or >= 4 m fallback) checks both seenByCamera (2 of 3 clear) and sorcerer's own sees() — never overhead
-          const to = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4);
+          const to = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4) ?? this.deckWarpFallback(ctx, P);
           if (to) {
             this.stats.deckWarps++;
             this.deckAnchor = null;
@@ -1816,6 +1816,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       if (d > 16) continue; // stay within shuriken reach
       const fg = this.floor(ctx, x, z);
       const at = { x, y: Math.min(fg + SORCERER.height, this.ceilingAt(ctx, x, z, fg)), z };
+      if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.9, z: this.pos.z }, { x: at.x, y: at.y + 0.9, z: at.z })) continue;
       const vis = this.seenByCamera(ctx, at);
       const hasLos = this.sees(ctx, x, z, P);
       // Prefer unobscured + sorcerer LOS + comfortable 7..13 m range + orbiting perpendicular to player
@@ -1831,6 +1832,28 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.deckCruiseUntil = ctx.time + 1.0;
     this.go(best, SORCERER.fly * 0.85);
     return true;
+  }
+  /** Last-resort deck warp when player stares straight into the shaft (no wholeOnScreen spot): any clear deck spot >= 4 m from P with LOS to P so he exits the overhead blind spot and casts a ground-warned ring. */
+  private deckWarpFallback(ctx: SimContext, P: Vec3): Vec3 | null {
+    const G = this.ground!;
+    let best: Vec3 | null = null;
+    let bestD = -1;
+    for (const r of [9, 8, 7, 6, 5, 4.2]) {
+      for (let i = 0; i < 24; i++) {
+        const f = forwardFromYaw((i * Math.PI) / 12);
+        const x = P.x + f.x * r;
+        const z = P.z + f.z * r;
+        if (G.at(ctx, x, z) === null || G.parted(this.pos, { x, z })) continue;
+        if (!this.sees(ctx, x, z, P)) continue;
+        const fg = this.floor(ctx, x, z);
+        const to = { x, y: Math.min(fg + SORCERER.height, this.ceilingAt(ctx, x, z, fg)), z };
+        if (ctx.physics.querySolids(bodyBox({ pos: to, radius: R, height: H })).length > 0) continue;
+        const d = distXZ(to, P);
+        if (d > bestD) { bestD = d; best = to; }
+      }
+      if (best) return best;
+    }
+    return best;
   }
   /** Fallback when warpSpot finds no place on the deck: fly toward the farthest reachable deck bearing from P. */
   private deckFlyFar(ctx: SimContext, P: Vec3): void {
