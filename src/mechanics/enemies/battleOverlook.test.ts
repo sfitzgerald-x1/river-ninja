@@ -1,6 +1,6 @@
 // WHO COULD ATTACK INTO A BATTLE FROM OUTSIDE (shared/battleOverlook.ts, the Mechanics Lead 859f8e5e, 727ea890, 875948b6): the level check refuses a battle onto whose
 // ground an enemy without a battle part can see from wherever he may stand, and names those whom nothing holds.
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level, NinjaClass, Solid } from '../../core/contract';
 import { box3, type Vec3 } from '../../core/math';
 import { ARCHER_AI } from '../archer/archer';
@@ -182,10 +182,11 @@ describe('named, not refused: nothing holds him', () => {
 describe('a battle on a hunt\'s ground', () => {
   const hunt = (quiet?: { pos: Vec3; radius: number }[]) => ({ hunts: [{ id: 5, bounds: [{ x: -40, z: -40 }, { x: 40, z: -40 }, { x: 40, z: 40 }, { x: -40, z: 40 }], trails: [], ...(quiet ? { quiet } : {}) }] }) as Partial<Level>;
   const hunter = (cls: NinjaClass, more: Partial<Level>) => battleProblems(level(cls, at(0, 0, -38), { ambush: { at: at(0, 0, -38), radius: 3, hunt: 5 } }, [], more)).filter((p) => p.includes('hunt 5'));
-  it('refused, whatever quiet places the level declares, as long as no hunter reads them', () => {
-    // GUARDS QUIET_PLACES.read. The change that teaches the hunters to keep out of them turns it on and this row round, with a row that one really does
-    expect(QUIET_PLACES.read).toBe(false);
-    expect(hunter('phantom', hunt([{ pos: at(0, 0, 10), radius: 15 }]))).toEqual([expect.stringMatching(/no hunter reads quiet places yet/)]);
+  it('hunters read quiet places on main: a battle covered by them passes, while one without them is refused', () => {
+    // GUARDS QUIET_PLACES.read (phantom/huntController.ts + huntquiet.test.ts read Hunt.quiet on main)
+    expect(QUIET_PLACES.read).toBe(true);
+    expect(hunter('phantom', hunt([{ pos: at(0, 0, 10), radius: 15 }]))).toEqual([]);
+    expect(hunter('phantom', hunt())).toEqual([expect.stringMatching(/in none of that hunt's quiet places/)]);
   });
   it.each([['along it', [{ x: -30, z: 5.4 }, { x: 30, z: 5.4 }, { x: 30, z: 5.7 }, { x: -30, z: 5.7 }]], ['across it', [{ x: 3.4, z: -30 }, { x: 3.7, z: -30 }, { x: 3.7, z: 30 }, { x: 3.4, z: 30 }]], ['a corner of it', [{ x: 9.8, z: 19.8 }, { x: 30, z: 19.8 }, { x: 30, z: 40 }, { x: 9.8, z: 40 }]]] as const)('a strip of a hunt 0.3 m wide, %s, is found', (_n, bounds) => {
     // GUARDS bareSpot(): the shapes themselves, no grid
@@ -195,8 +196,6 @@ describe('a battle on a hunt\'s ground', () => {
     expect(hunter('phantom', { hunts: [{ id: 5, bounds: [{ x: -30, z: -30 }, { x: 30, z: -30 }, { x: 30, z: 0 }, { x: -30, z: 0 }], trails: [] }] } as Partial<Level>)).toEqual([]);
   });
   it('once they read them: a gap of 0.3 m between two quiet places is found', () => {
-    QUIET_PLACES.read = true;
-    onTestFinished(() => void (QUIET_PLACES.read = false));
     const R = 1000, two = (gap: number) => hunt([{ pos: at(0, 0, 9 - R), radius: R }, { pos: at(0, 0, 9 + gap + R), radius: R }]);
     expect(hunter('phantom', two(0.3))).toHaveLength(1);
     expect(hunter('phantom', two(-0.3)), 'they overlap').toEqual([]);
@@ -205,36 +204,26 @@ describe('a battle on a hunt\'s ground', () => {
     // GUARDS bareSpot(): the middles of the edges' pieces, not round their corners (Sol on d3c301a1)
     const triangle = [{ x: 0, z: 5 }, { x: 2, z: 5 }, { x: 1, z: 5 + Math.sqrt(3) }];
     const three = (radius: number) => ({ hunts: [{ id: 5, bounds: triangle, trails: [], quiet: triangle.map((q) => ({ pos: at(q.x, 0, q.z), radius })) }] }) as Partial<Level>;
-    const on = () => {
-      QUIET_PLACES.read = true;
-      onTestFinished(() => void (QUIET_PLACES.read = false));
-    };
     it('three of 1 m round the corners of a triangle of 2 m: the hole between them is found, and its spot lies in it', () => {
-      on();
       expect(hunter('phantom', three(1))).toEqual([expect.stringMatching(/at \((0\.[5-9]|1\.[0-5]), 5\.[0-9]\)/)]);
       expect(hunter('phantom', three(1.15)), 'the hole 5 mm round').toHaveLength(1);
     });
     it('the same three meeting in the middle: covered, and it passes', () => {
-      on();
       expect(hunter('phantom', three(2 / Math.sqrt(3) + 1e-6))).toEqual([]);
       expect(hunter('phantom', three(1.2))).toEqual([]);
     });
     it('one circle through the four corners of the ground: covered; a hand\'s breadth smaller: a corner is bare', () => {
-      on();
       const round = (radius: number) => hunt([{ pos: at(0, 0, 10), radius }]);
       expect(hunter('phantom', round(10 * Math.SQRT2 + 1e-6))).toEqual([]);
       expect(hunter('phantom', round(10 * Math.SQRT2 - 0.1))).toHaveLength(1);
     });
     it('two that touch each other on the way across the ground, a third over the place where they do: covered', () => {
-      on();
       const R = 1000, z = 10, far = [{ pos: at(0, 0, z - R), radius: R }, { pos: at(0, 0, z + R), radius: R }];
       expect(hunter('phantom', hunt(far)), 'they touch in one point, and gape beside it').toHaveLength(1);
       expect(hunter('phantom', hunt([...far, { pos: at(0, 0, z), radius: 10.5 }]))).toEqual([]);
     });
   });
   it('once they do: refused unless its quiet places together cover the ground; the message names a spot outside', () => {
-    QUIET_PLACES.read = true;
-    onTestFinished(() => void (QUIET_PLACES.read = false));
     expect(hunter('phantom', hunt())).toHaveLength(1);
     expect(hunter('phantom', hunt([{ pos: at(0, 0, 10), radius: 15 }]))).toEqual([]);
     const halves = [{ pos: at(0, 0, 4), radius: 12 }, { pos: at(0, 0, 16), radius: 12 }];
