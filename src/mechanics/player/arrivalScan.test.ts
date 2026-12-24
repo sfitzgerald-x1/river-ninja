@@ -152,6 +152,11 @@ const TABLE: Record<string, Row> = {
   'wisp/wisp.ts::constructor': { n: 1, cats: ["never-grounds"], why: "a wisp hovers" },
   'wisp/wisp.ts::drift': { n: 3, cats: ["never-grounds"], why: "a wisp hovers" },
   'wisp/wisp.ts::runDash': { n: 5, cats: ["never-grounds"], why: "a wisp hovers" },
+  'wisp/wraith.ts::constructor': { n: 1, cats: ["never-grounds"], why: "a wisp hovers" },
+  'wisp/wraith.ts::runReturn': { n: 6, cats: ["never-grounds"], why: "a wisp hovers (returns to authored post)" },
+  'wisp/wraith.ts::beginRise': { n: 3, cats: ["never-grounds"], why: "a wisp hovers (rise spot checked by ghostSpotOk)" },
+  'wisp/wraith.ts::drift': { n: 3, cats: ["never-grounds"], why: "a wisp hovers" },
+  'wisp/wraith.ts::runDash': { n: 5, cats: ["never-grounds"], why: "a wisp hovers" },
 };
 
 /** Gate C: every "is it supported / may it rest here" predicate, and the test that fails when its cap call is deleted. */
