@@ -2,6 +2,7 @@
 // time, and the physics is asked whether he can stand there and run on. Candidates are sorted by a stated measure (`score`)
 // and the first that passes every check is taken. Nothing found = null: the scene's button says so.
 import { createFooting } from '../../audio/ground';
+import { Rustle } from '../../audio/rustle';
 import type { BarredGate, EnemySpawn, Fort, Level, LevelPath, PathSurface, River, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { boxesOverlap, box3, forwardFromYaw, inflateBox, yawOf, type Box3, type Vec3 } from '../../core/math';
@@ -14,7 +15,7 @@ import { MOVE } from '../../mechanics/shared/tuning';
 export type Ground = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'grass';
 /** What a way must be under his feet: `dry` = anything but water, `growth` = bare earth or grass, thick or not. */
 type Want = Ground | 'dry' | 'growth' | 'any';
-export type PlaceKey = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'skim' | 'dense' | 'level' | 'open' | 'drop' | 'trunk' | 'wall' | 'blast' | 'river' | 'waterfall' | 'campfire' | 'height' | 'bars' | 'fort';
+export type PlaceKey = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'skim' | 'dense' | 'brush' | 'level' | 'open' | 'drop' | 'trunk' | 'wall' | 'blast' | 'river' | 'waterfall' | 'campfire' | 'height' | 'bars' | 'fort';
 export interface Place {
   pos: Vec3;
   yaw: number;
@@ -313,6 +314,33 @@ export class PlaceFinder {
     return true;
   }
 
+  /** From an earth path 15 m straight through bushes and ferns that stand in the open: no thick growth, bare earth, and the plants not all at one end. */
+  brush = (): Place | null => {
+    const LONG = 15, list: Candidate[] = [], ctx = { level: this.level, physics: this.ph };
+    const rustle = new Rustle({ decor: this.level.decor, zones: [] });
+    for (const path of this.level.paths ?? []) {
+      if (path.surface !== 'earth') continue;
+      const pts = resample(path.points);
+      for (let i = 0; i < pts.length; i += 4) for (let a = 0; a < 12; a++) {
+        const yaw = a * 30 * DEG, half = [0, 0], ys: number[] = [];
+        let free = true;
+        rustle.step(at(pts[i], yaw, -50));
+        for (let d = 0; d <= LONG && free; d += 0.15) {
+          const p = this.onGround(at(pts[i], yaw, d));
+          ys.push(p.y);
+          if (rustle.step(p)) half[d < LONG / 2 ? 0 : 1]++;
+          free = denseDepth(ctx, p) === 0;
+        }
+        if (free && Math.min(...half) >= 3) list.push({ start: pts[i], yaw, length: LONG, score: half[0] + half[1] - (Math.max(...ys) - Math.min(...ys)), where: `beside path '${path.id}', ${half[0] + half[1]} rustles` });
+      }
+    }
+    for (const c of ranked(list)) {
+      const pos = validReturnPose(this.ph, c.start);
+      if (pos && Math.abs(pos.y - c.start.y) < 1 && this.runs(pos, c.yaw, c.length, 'growth', RUN)) return { pos, yaw: c.yaw, length: c.length, where: c.where };
+    }
+    return null;
+  };
+
   /** Off a path, over 2 to 8 m of open ground and straight on into dense growth, 3.3 s at the speed it leaves him: on bare earth, no trunk in his
    *  way, and on average at least 0.6 of its whole brake. Where it slows him most, then the most level. Every kind of growth that
    *  mechanics/shared/growth.ts knows counts. */
@@ -584,7 +612,7 @@ export class PlaceFinder {
   }
 }
 
-export const PLACE_KEYS: readonly PlaceKey[] = ['earth', 'wood', 'stone', 'snow', 'water', 'skim', 'dense', 'level', 'open', 'drop', 'trunk', 'wall', 'blast', 'river', 'waterfall', 'campfire', 'height', 'bars', 'fort'];
+export const PLACE_KEYS: readonly PlaceKey[] = ['earth', 'wood', 'stone', 'snow', 'water', 'skim', 'dense', 'brush', 'level', 'open', 'drop', 'trunk', 'wall', 'blast', 'river', 'waterfall', 'campfire', 'height', 'bars', 'fort'];
 const WOODEN = /trunk|post|pillar|gate/;
 
 /** m from him to the mark, and the lines beside the middle one: m to the side, m up. */
