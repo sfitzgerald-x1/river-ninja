@@ -3,6 +3,7 @@ import { Sorcerer } from './sorcerer';
 import { Peony } from './peonyPose';
 import { Guard } from './guard';
 import { TempleDraw } from './draw';
+import { meditate } from './meditation';
 import { PlayerAbilities } from './abilities';
 import { CampSeat } from './camp';
 import { BerserkerPose } from './berserkerPose';
@@ -181,6 +182,7 @@ export class Rig {
   private bow?: Bow;
   private archerStep?: ArcherStep;
   private seat?: CampSeat;
+  private blendFromSeat = false;
   ambushRise = false;
   readonly heavy?: Heavy;
   readonly king?: KingStep;
@@ -666,6 +668,8 @@ export class Rig {
     if (this.motion?.rolling) seconds = this.motion.rollPhase * clip.duration;
     if (this.starCatch !== undefined) seconds = 0; // stationary stance under the wrist flick
     const changed = this.active?.getClip() !== clip;
+    const seal = this.variant === 'shogun' && v.height > 2 && a === 'sit';
+    if (seal) seconds = 0;
     if (changed || this.blended) {
       for (const { bone, from, pos, raw, rawPos } of this.blend) {
         if (changed && !this.fall?.active && !this.executed) {
@@ -710,6 +714,9 @@ export class Rig {
     // A delayed render may sample the action for the first time at impact.
     if (a === 'swipe' || a === 'airSwipe' || a === 'dropAttack') this.fade = Math.max(this.fade, Math.min(1, p / 0.16));
     if (fallenMage) this.fade = 1; // never stand up into the opening of Death01 on impact
+    // He teleports between poses; never crossfade a seated pelvis into the gate guard.
+    if (seal || (this.variant === 'shogun' && v.height > 2 && changed && this.blendFromSeat)) this.fade = 1;
+    this.blendFromSeat = seal;
     if (this.fall?.active) this.fade = this.fall.weight;
     if (this.executed) {
       this.fade =
@@ -1406,6 +1413,12 @@ export class Rig {
     this.scene.scale.setScalar(this.scale);
     if (a !== 'dead') this.executed = a === 'finished';
     this.animate(v, dt, right);
+    if (this.blendFromSeat) {
+      this.drawn = false;
+      this.tilt(0, 0); // save the mixer spine and head before posing
+      meditate(v, this, this.nodes, this.contacts);
+      return;
+    }
     const swept = a === 'knockdown' || a === 'getUp' || a === 'launched';
     const technique = stroke(a);
     this.drawn =

@@ -1,16 +1,19 @@
 import * as T from 'three';
 import { WATER_BOX, waterCalm, waterEdge } from '../../world/journey/palace/gardenWaters';
 
-// Cut each cell triangle once at the bed's zero contour. Shared vertices on
-// both the grid and its clipped edges keep the surface watertight even at
-// the three-way junction. The river records remain available to fish/physics.
+// The 2 m heightfield leaves wet ground up to .85 m outside the analytic
+// bank near the koi basin. Run a metre under the bank and let terrain end
+// the visible water. Shared cut vertices keep the junction watertight.
+export const bankOverlap=1;
 export function gardenSurface(y:number) {
-  const {x0,z0,x1,z1}=WATER_BOX;
+  const {x0,z1}=WATER_BOX;
+  const x1=WATER_BOX.x1+bankOverlap;
+  const z0=WATER_BOX.z0-1/3; // one row into the recessed grille
   const step=1/3, nx=Math.round((x1-x0)/step)+1, nz=Math.round((z1-z0)/step)+1;
   const dist=new Float32Array(nx*nz), vertices=new Map<number,number>();
   const pos:number[]=[], tint:number[]=[], indices:number[]=[];
   const x=(i:number)=>x0+(i%nx)*step, z=(i:number)=>z0+Math.floor(i/nx)*step;
-  for(let i=0;i<dist.length;i++) dist[i]=waterEdge(x(i),z(i));
+  for(let i=0;i<dist.length;i++) dist[i]=waterEdge(x(i),z(i))-bankOverlap;
   function point(a:number,b=a) {
     if(a>b) [a,b]=[b,a];
     if(dist[a]===0) b=a;

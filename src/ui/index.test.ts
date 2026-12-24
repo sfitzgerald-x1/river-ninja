@@ -76,6 +76,10 @@ it('dismisses only the engaged boss title on first attack, not the ability cerem
   const blink = (actorId: number) => bus.emit('teleport', { actorId, phase: 'vanish', from: pos, to: pos, duration: 0.4 });
   engage(); blink(5); expect(labels()).not.toContain('The Hollow Ronin'); // 3 → click, before first draw
   engage(); blink(1); expect(labels()).toContain('The Hollow Ronin');
+  for (const phase of ['vanish', 'appear'] as const) {
+    bus.emit('teleport', { actorId: 5, phase, from: pos, to: pos, duration: 0.6, entrance: 'seatedShogun' });
+    expect(labels()).toContain('The Hollow Ronin'); // scene events are not a first attack
+  }
   bus.emit('enemyTelegraph', { enemyId: 5, kind: 'fire', duration: 1, pos });
   expect(labels()).not.toContain('The Hollow Ronin');
   engage(); bus.emit('abilityUsed', { ownerId: 5, id: 'fire', pos, dir: pos });

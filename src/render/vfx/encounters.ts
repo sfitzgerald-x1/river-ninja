@@ -1007,6 +1007,24 @@ export class Encounters {
       this.brush(this.p, Stamp.Rise, 0.5, 1.26, -0.18 + 0.44 * Math.sin(angle), i % 3 ? blue : ice, 0.83 * strength);
     }
   }
+  /** The same lacquer and gold as his shadow step, drawn into a low fold
+   * over crossed knees, then unfurled at the gate. No cut or landing ring. */
+  gardenWarp(pos: Vec3, t: number, arriving: boolean) {
+    const gather = arriving ? 1 - t : t, veil = Math.sin(Math.PI * t);
+    const height = (arriving ? 2.8 : 1.55) * (1 - 0.94 * gather ** 2), width = arriving ? 1.25 : 1.86;
+    const p = this.center.copy(pos); p.y += height * 0.5;
+    this.brush(p, Stamp.Mist, width * 1.65, height * 1.52, 0, lacquer, 0.8 * veil);
+    this.brush(p, Stamp.Rift, width * (1.1 - 0.65 * gather), height * 1.26, 0, lacquer, veil);
+    this.brush(p, Stamp.Rift, 0.11, height * 1.16, 0, leaf, veil);
+    for (let i = 0; i < 14; i++) {
+      const a = i * 2.4 + t, u = (i + 0.5) / 14;
+      const r = width * (0.6 - 0.46 * gather) * (1 - 0.42 * u);
+      this.p.copy(pos); this.p.x += Math.sin(a) * r; this.p.z += Math.cos(a) * r;
+      this.p.y += height * (0.06 + 0.74 * u + 0.18 * (1 - gather));
+      this.brush(this.p, Stamp.Rise, width * 0.34, height * 0.48, 0.32 * Math.sin(a), lacquer, 0.74 * veil);
+      if (!(i % 2)) this.brush(this.p, Stamp.Bead, 0.065, 0.09, a, leaf, veil);
+    }
+  }
   /** The Shogun's shadow step: a black-lacquer rift with a thin gold-leaf seam, ink strands pulled into it as he
    * goes (thrown back out as he arrives) and a few gold flecks rising. The same portal as the Ronin's, mastered:
    * his colours, not the Ronin's. Drawn exactly where the mechanics open it. */

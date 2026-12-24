@@ -7,6 +7,7 @@ import { Pond } from './pond';
 import { gardenWater } from './gardenWater';
 import { WATER_BOX, waterEdge } from '../../world/journey/palace/gardenWaters';
 import { riverGeometry } from './river';
+import { bankOverlap } from './gardenSurface';
 
 const {stream, shallow} = GARDEN_PLAN;
 const still = (line: readonly (readonly [number,number])[], width:number):River => ({
@@ -36,6 +37,7 @@ it('draws the four garden courses once across every row; putting the old basin b
       if(!det) continue;
       for(let j=Math.floor(4*(z+Math.min(0,v,t)-z0));j<4*(z+Math.max(0,v,t)-z0);j++)
         for(let i=Math.floor(4*(x+Math.min(0,u,s)-x0));i<4*(x+Math.max(0,u,s)-x0);i++) {
+          if(i<0 || i>=nx || j<0 || j>=nz) continue;
           const dx=x0+.053+i/4-x,dz=z0+.137+j/4-z;
           const q=(dx*t-dz*s)/det,r=(dz*u-dx*v)/det;
           if(q>=0 && r>=0 && q+r<=1) cover[j*nx+i]++;
@@ -46,7 +48,7 @@ it('draws the four garden courses once across every row; putting the old basin b
   expect(cover.some(n=>n>1)).toBe(false);
   let holes=0;
   for(let j=0;j<nz;j++) for(let i=0;i<nx;i++) {
-    const d=waterEdge(x0+.053+i/4,z0+.137+j/4);
+    const d=waterEdge(x0+.053+i/4,z0+.137+j/4)-bankOverlap;
     if(Math.abs(d)>.05 && cover[j*nx+i]!==Number(d<0)) holes++;
   }
   expect(holes).toBe(0);

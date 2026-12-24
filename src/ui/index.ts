@@ -365,6 +365,7 @@ export class InkHud implements Hud {
       }),
       bus.on('enemyTelegraph', e => this.run.dismissIntro(e.enemyId)),
       bus.on('teleport', e => {
+        if (e.entrance === 'seatedShogun') return;
         if (this.portals.teleport(e)) this.run.dismissIntro(e.actorId);
       }),
       bus.on('teleportCancelled', e => this.portals.cancel(e)),
