@@ -124,7 +124,7 @@ export class BossEntrance {
   /** Space skipped it and has not been let go since: the player must not jump with it. */
   private swallowJump = false;
   /** The player's camera as the entrance found it (null: none taken, or given back). */
-  private home: { position: Vec3; target: Vec3; endPos?: Vec3; endYaw?: number } | null = null;
+  private home: { position: Vec3; target: Vec3; fov?: number; endPos?: Vec3; endYaw?: number } | null = null;
   /** When a multi-shot entrance ends (or is skipped) before `applyCamera` ran, remember the last `lookAt` so the next `applyCamera` still aims the player's camera at it. */
   private pendingLookAt: Vec3 | null = null;
   /** True when the current entrance followed a `chain: true` entrance directly (hard cut in, no glide from player). */
@@ -218,13 +218,14 @@ export class BossEntrance {
 
   /** Put the camera where the shot has it. Call it in every frame while active, and once more after it has ended, which gives
    *  the player's camera back as it was (or, for multi-shot entrances, behind the player looking toward the last `lookAt` point). */
-  applyCamera(cam: Pick<CameraRig, 'position' | 'target'> & { yaw?: number }, physics: Pick<PhysicsWorld, 'raycast' | 'groundHeight'> | null, bounds?: Box3): void {
+  applyCamera(cam: Pick<CameraRig, 'position' | 'target'> & { yaw?: number; fov?: number }, physics: Pick<PhysicsWorld, 'raycast' | 'groundHeight'> | null, bounds?: Box3): void {
     const spec = this.spec;
     if (!spec) {
       if (this.home) {
         cam.position = this.home.endPos ?? this.home.position;
         cam.target = this.home.target;
         if (this.home.endYaw !== undefined && typeof cam.yaw === 'number') cam.yaw = this.home.endYaw;
+        if (this.home.fov !== undefined && typeof cam.fov === 'number') cam.fov = this.home.fov;
         this.home = null;
         this.pendingLookAt = null;
       } else if (this.pendingLookAt) {
@@ -236,13 +237,14 @@ export class BossEntrance {
       return;
     }
     // (one that follows straight on another finds the first one's shot in `cam`, and keeps the camera already taken)
-    const home = (this.home ??= { position: copy3(cam.position), target: copy3(cam.target) });
+    const home = (this.home ??= { position: copy3(cam.position), target: copy3(cam.target), ...(typeof cam.fov === 'number' ? { fov: cam.fov } : {}) });
     this.pendingLookAt = null;
 
     if (spec.shots && spec.shots.length > 0) {
       this.applyMultiShot(spec, spec.shots, home, cam, physics, bounds);
       return;
     }
+    if (home.fov !== undefined && typeof cam.fov === 'number') cam.fov = home.fov;
 
     const p = this.progress;
     const drift = this.reducedMotion ? 0 : SHOT.dolly * p;
@@ -270,8 +272,8 @@ export class BossEntrance {
   private applyMultiShot(
     spec: BossEntranceSpec,
     shots: readonly NonNullable<BossEntranceSpec['shots']>[number][],
-    home: { position: Vec3; target: Vec3; endPos?: Vec3; endYaw?: number },
-    cam: Pick<CameraRig, 'position' | 'target'> & { yaw?: number },
+    home: { position: Vec3; target: Vec3; fov?: number; endPos?: Vec3; endYaw?: number },
+    cam: Pick<CameraRig, 'position' | 'target'> & { yaw?: number; fov?: number },
     physics: Pick<PhysicsWorld, 'raycast' | 'groundHeight'> | null,
     bounds?: Box3,
   ): void {
@@ -294,6 +296,7 @@ export class BossEntrance {
         const eye = samplePath(s.camPos, u, spec.camPos);
         cam.position = clearCamera(physics, look, eye, { bounds });
         cam.target = look;
+        if (typeof cam.fov === 'number' && home.fov !== undefined) cam.fov = s.fov ?? home.fov;
         this.applyJolt(cam, this.progress);
         return;
       }
@@ -303,6 +306,7 @@ export class BossEntrance {
     if (spec.chain) {
       cam.position = clearCamera(physics, lastLookAt, lastEye, { bounds });
       cam.target = copy3(lastLookAt);
+      if (typeof cam.fov === 'number' && home.fov !== undefined) cam.fov = lastShot.fov ?? home.fov;
       return;
     }
     // Return leg: from lastShot.until to spec.duration, glide back behind the player looking toward lastLookAt
@@ -319,6 +323,10 @@ export class BossEntrance {
       cam.target = target;
     }
     if (home.endYaw !== undefined && typeof cam.yaw === 'number') cam.yaw = home.endYaw;
+    if (home.fov !== undefined && typeof cam.fov === 'number') {
+      const fromFov = lastShot.fov ?? home.fov;
+      cam.fov = fromFov + (home.fov - fromFov) * r;
+    }
   }
 
   private applyJolt(cam: Pick<CameraRig, 'position' | 'target'>, p: number): void {

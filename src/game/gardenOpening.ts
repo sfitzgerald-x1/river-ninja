@@ -51,7 +51,12 @@ const UNDER_FLOOR = 0.1;
 export function openingFromPlan(level: Level): OpeningPlaces {
   const { floor, seal, opening } = GARDEN_PLAN, up = palaceLift(level), ground = floor + up, t = opening.trigger;
   const lifted = ([x, y, z]: readonly [number, number, number]): Vec3 => ({ x, y: y + up, z });
-  const [a, b, c1, c2, d] = opening.shots.map((s): OpeningShot => ({ until: s.until, camPos: s.camPos.map(lifted), lookAt: s.lookAt.map(lifted) }));
+  const [a, b, c1, c2, d] = opening.shots.map((s): OpeningShot => ({
+    until: s.until,
+    camPos: s.camPos.map(lifted),
+    lookAt: s.lookAt.map(lifted),
+    ...('fov' in s && s.fov !== undefined ? { fov: s.fov } : {}),
+  }));
   const before = c2.lookAt[0];
   return {
     trigger: box3(t.x0, ground - UNDER_FLOOR, t.z0, t.x1, ground + t.up, t.z1),

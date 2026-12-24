@@ -30,6 +30,7 @@ import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { HeartTracker, enterWithHearts } from './hearts';
 import { HeartBattles } from './battles';
 import { createGardenBattle, prepareGardenGate, type GardenBattle } from './gardenBattle';
+import { BossEntrance } from './bossEntrance';
 import { GARDEN_OPENING_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, overTrigger } from './gardenOpening';
 import { GARDEN_SEAL_XZ, gardenOpeningSeenBySave, gardenResumePose, type GardenSeason } from './gardenSeasonSave';
 import { GardenIntroShogun } from '../mechanics/boss/master/gardenIntro';
@@ -334,21 +335,26 @@ if (gardenSetup) {
 // THE SHOGUN's OPENING SCENE (gardenOpening.ts). He sits on the seal and the temple's gate is told to stand open, until the player stands at the foot of the steps. Then Shots A to D play
 // while time stands still, and the battle opens its first act in the step after them. He is a picture (GardenIntroShogun): no actor of the sim, no bar, no target.
 const courtGate = level.barredGates?.find((g) => g.id === COURT_GATE.id);
-const openingPlaces = garden && courtGate ? openingFromPlan(level) : null;
+const openingPlaces = courtGate ? openingFromPlan(level) : null;
 const openingPast = gardenOpeningSeenBySave(saved) || battles.held.won.has(GARDEN_BATTLE_GROUP) || !!saved?.opened?.includes(COURT_GATE.id) || pastGarden(shrineTracker.last);
 const introShogun = openingPlaces && !openingPast ? new GardenIntroShogun({ seal: openingPlaces.seal, gate: openingPlaces.gate }) : null;
+/** Entrance controller for the garden: uses the battle's controller when active, or a standalone one for a walk-through garden with no enemies. */
+const sceneEntrance = garden?.entrance ?? (openingPlaces ? new BossEntrance({ seen: saved?.seenEntrances, reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches }) : null);
 /** Only the picture: the bars themselves are solid throughout (BarredGates). */
 function tellCourtGate(e: Pick<GameEvents['barredGateShut'], 'state' | 'shutIn' | 'restored'>): void {
   if (courtGate) sim.events.emit('barredGateShut', { gateId: courtGate.id, pos: boxCenter(courtGate.bar[0]), ...e });
 }
-const gardenOpening = garden && openingPlaces
-  ? createGardenOpening(garden.entrance, {
+const gardenOpening = sceneEntrance && openingPlaces
+  ? createGardenOpening(sceneEntrance, {
       trigger: openingPlaces.trigger,
       shots: openingPlaces.shots,
       shogunId: introShogun?.id,
       alreadyPast: openingPast, // (its id goes into the seen ones, and so into the save)
       onGateShut: () => tellCourtGate({ state: 'shutting', shutIn: 0.6 }),
-      onStartSpring: () => introShogun?.skip(sim.events), // (gone, also when it was cut short. The battle's runner opens the first act by itself: he stands on its ground)
+      onStartSpring: () => {
+        introShogun?.skip(sim.events); // (gone, also when it was cut short)
+        if (!garden) world.setGardenDoorOpen?.(1, true); // walk-through garden without enemies: burst Spring's gate open and hand control back
+      },
     })
   : null;
 /** He sits on the seal, and the scene may begin. */
@@ -356,7 +362,7 @@ let openingDue = false;
 /** At the load, and again after a death that came before the scene. */
 function armOpening(): void {
   gardenOpening?.resetAttempt();
-  openingDue = !!introShogun && !!garden && !garden.entrance.seen.has(GARDEN_OPENING_ID) && !battles.held.won.has(GARDEN_BATTLE_GROUP);
+  openingDue = !!introShogun && !!sceneEntrance && !sceneEntrance.seen.has(GARDEN_OPENING_ID) && !battles.held.won.has(GARDEN_BATTLE_GROUP);
   if (!openingDue) return;
   introShogun?.reset();
   tellCourtGate({ state: 'open', restored: true });
@@ -368,7 +374,8 @@ function stepOpening(dt: number, free: boolean): { begins: boolean; held: boolea
   introShogun?.step(dt, null, sim.events);
   if (!overTrigger(openingPlaces.trigger, player.pos)) return { begins: false, held: false };
   const { grounded } = player.view();
-  const begins = free && player.alive() && gardenState() === 'waiting' && gardenOpening.checkTrigger(player.pos, grounded);
+  const ready = !garden || gardenState() === 'waiting';
+  const begins = free && player.alive() && ready && gardenOpening.checkTrigger(player.pos, grounded);
   if (begins) openingDue = false;
   return { begins, held: begins || !free || !grounded };
 }
@@ -920,20 +927,25 @@ const loop = new Loop({
     // run clock). Without this an enemy could act — even kill — during a slow load.
     if (awaitingStart) return;
     // an entrance plays: time stands still for him and for everybody else, only those who come in move
-    if (garden) {
-      const opening = garden.entrance.current?.id === GARDEN_OPENING_ID;
-      const { still, ended } = garden.stepEntrance(i, FIXED_DT, tapSkip);
+    if (sceneEntrance) {
+      const opening = sceneEntrance.current?.id === GARDEN_OPENING_ID;
+      const { still, ended } = garden
+        ? garden.stepEntrance(i, FIXED_DT, tapSkip)
+        : (() => {
+            const r = sceneEntrance.step(FIXED_DT, i, tapSkip);
+            return { still: sceneEntrance.active || r.ended, ended: r.ended };
+          })();
       tapSkip = false;
       if (opening) { // the Shogun's scene: its cues, and its end, whether it ran out or was skipped
         if (ended) gardenOpening?.finish();
         else {
-          const t = garden.entrance.progress * OPENING_TIMES.d;
+          const t = sceneEntrance.progress * OPENING_TIMES.d;
           introShogun?.step(FIXED_DT, t, sim.events);
           gardenOpening?.step(t);
         }
       }
       if (ended) {
-        garden.entrance.applyCamera(cam, sim.physics, level.bounds); // (his own camera is back before he aims with it)
+        sceneEntrance.applyCamera(cam, sim.physics, level.bounds); // (his own camera is back before he aims with it)
         saveDue = true; // (seen: written at the end of the next step)
       }
       if (still) return;
@@ -945,7 +957,7 @@ const loop = new Loop({
       const use = k.dodge || k.ability1 || k.ability2 || k.ability3 || k.throw ? 'end' : k.attack || k.heavy || !RUNNING.has(player.view().anim) ? 'busy' : 'run';
       i.move = swing.steer(i.move, i.cameraYaw, dt, use);
     }
-    let si: InputState = garden ? garden.entrance.filterInput(i) : i; // (the Space that skipped an entrance is no jump)
+    let si: InputState = sceneEntrance ? sceneEntrance.filterInput(i) : i; // (the Space that skipped an entrance is no jump)
     if (spawnT > 0 || run.falling) {
       spawnT = Math.max(0, spawnT - dt);
       // stepping out of the swipe: no player input yet (the camera still looks around)
@@ -998,7 +1010,7 @@ const loop = new Loop({
     const t = sim.time;
     const look = input.takeLook(frameDt);
     const wheel = input.takeWheel();
-    const entering = !!garden?.entrance.active;
+    const entering = !!sceneEntrance?.active;
     if (!runEnded && !entering) {
       cam.look(look.x, look.y); // the frozen end-of-run view and an entrance ignore look / zoom
       cam.zoom(wheel);
@@ -1018,7 +1030,7 @@ const loop = new Loop({
     if (pv && deathDir && pv.anim === 'dead') pv.deathDir = deathDir;
     if (pv && (spawnT > 0 || awaitingStart)) pv.presence = awaitingStart ? 0 : Math.min(pv.presence ?? 1, 1 - spawnT / SPAWN_DURATION);
     if (vfx) cam.shake = vfx.shakeOffset();
-    if (entering) garden?.entrance.applyCamera(cam, sim.physics, level.bounds);
+    if (entering) sceneEntrance?.applyCamera(cam, sim.physics, level.bounds);
     else if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv, frameDt), passes: lensPasses, headroom: lensHeadroom, screens: doorScreens.screens() });
     stage.applyCamera(cam);
 

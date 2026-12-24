@@ -386,33 +386,36 @@ describe('BossEntrance multi-shot (shots?)', () => {
     id: 'summer-tower',
     duration: 3.0,
     shots: [
-      { until: 0.8, camPos: [{ x: 10, y: 2, z: 0 }], lookAt: [{ x: 10, y: 2, z: 10 }] },
+      { until: 0.8, camPos: [{ x: 10, y: 2, z: 0 }], lookAt: [{ x: 10, y: 2, z: 10 }], fov: 51 },
       {
         until: 2.5,
         camPos: [{ x: 20, y: 1, z: 20 }, { x: 20, y: 6, z: 20 }, { x: 20, y: 11, z: 20 }],
         lookAt: [{ x: 30, y: 2, z: 30 }, { x: 30, y: 7, z: 30 }, { x: 30, y: 12, z: 30 }],
+        fov: 50,
       },
     ],
   });
 
-  it('hard cuts at shot boundaries, interpolates evenly within a shot, and returns behind the player facing the last lookAt', () => {
+  it('hard cuts at shot boundaries, interpolates evenly within a shot, applies per-shot fov, and returns behind the player facing the last lookAt with original fov', () => {
     const e = new BossEntrance();
     // Player target at (0, 1.5, 0), camera initially behind looking +Z (yaw = 0) at (0, 2.5, -5)
-    const cam = { position: { x: 0, y: 2.5, z: -5 }, target: { x: 0, y: 1.5, z: 0 }, yaw: 0 };
+    const cam = { position: { x: 0, y: 2.5, z: -5 }, target: { x: 0, y: 1.5, z: 0 }, yaw: 0, fov: 60 };
     e.trigger(summer());
 
-    // Shot 1 (0..0.8 s): single point holds still
+    // Shot 1 (0..0.8 s): single point holds still, fov 51
     e.step(0.4, emptyInput());
     e.applyCamera(cam, null);
     expect(cam.position).toEqual({ x: 10, y: 2, z: 0 });
     expect(cam.target).toEqual({ x: 10, y: 2, z: 10 });
+    expect(cam.fov).toBe(51);
 
-    // Hard cut right at 0.8 s -> start of shot 2
+    // Hard cut right at 0.8 s -> start of shot 2, fov 50
     e.step(0.4, emptyInput()); // elapsed = 0.8
     e.applyCamera(cam, null);
     expect(cam.position.x).toBeCloseTo(20, 5);
     expect(cam.position.y).toBeCloseTo(1, 5);
     expect(cam.target.y).toBeCloseTo(2, 5);
+    expect(cam.fov).toBe(50);
 
     // Midpoint of shot 2 (0.8 + 0.85 = 1.65 s) -> middle point (20, 6, 20) -> (30, 7, 30)
     e.step(0.85, emptyInput()); // elapsed = 1.65
@@ -426,11 +429,12 @@ describe('BossEntrance multi-shot (shots?)', () => {
     expect(cam.target.x).toBeGreaterThan(0);
     expect(cam.target.x).toBeLessThan(30);
 
-    // Finished at 3.0 s: camera sits behind (0, 1.5, 0) at distance 5, looking toward (30, 12, 30) (yaw = pi/4)
+    // Finished at 3.0 s: camera sits behind (0, 1.5, 0) at distance 5, looking toward (30, 12, 30) (yaw = pi/4), original fov 60 restored
     expect(e.step(0.25, emptyInput()).ended).toBe(true);
     e.applyCamera(cam, null);
     const wantYaw = Math.atan2(30, 30);
     expect(cam.yaw).toBeCloseTo(wantYaw, 5);
+    expect(cam.fov).toBe(60);
     expect(cam.target).toEqual({ x: 0, y: 1.5, z: 0 });
     expect(cam.position.x).toBeCloseTo(-Math.sin(wantYaw) * 5, 5);
     expect(cam.position.y).toBeCloseTo(2.5, 5);
