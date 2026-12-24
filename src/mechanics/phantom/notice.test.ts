@@ -839,6 +839,7 @@ describe('a white ninja who lies in wait looks and listens', () => {
     const rose = (i: number, touched: boolean) => {
       const rng = new Rng(41_001 + i * 59), l = linePast(((i + rng.next()) * 2 * Math.PI) / SEEDS.length, 15, (i % 2 ? 1 : -1) * (0.5 + 3.5 * rng.next()));
       const w = rig([white(501, -30, 0, { at: OVERHEAD }, 5), white(601, 30, 0, { at: i % 2 ? OVERHEAD : FAR }, 6)]), a = w.phantoms[0];
+      put(w, -30, -12); // Throw from within the first post’s leash, not the 101 m setup point.
       if (touched) a.receiveHit(makeHit(w.player, a, { kind: 'shuriken', damage: 1, knockback: 0 }), w.ctx());
       w.step(input('stand', 0));
       expect([i, cues(w, 5), a.awareness()]).toEqual([i, touched ? 1 : 0, touched ? 'alert' : 'unaware']);

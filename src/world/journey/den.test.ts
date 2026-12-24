@@ -1,5 +1,5 @@
-// THE DEN's PLACE (den.ts) on the finished journey, built with it off and on: off, the level has no trace of it; on, only what its record
-// names is gone and only its own pieces are new; the great red crown is alone and in sight; the ring round it is free; and the real
+// THE DEN's PLACE (den.ts) on the finished journey, built with it off and on: off, the level has no trace of it; on,
+// the great red crown is alone and in sight; the ring round it is free; and the real
 // player finds no foothold on the well's roof (the shared drop test) or on the trunk, and from between them always walks away.
 // Seeds 1–3; 1–12 in the long form (`JOURNEY_LONG=1`).
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -10,14 +10,12 @@ import { inp } from '../../mechanics/player/testkit';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { capDrops, DROP_FROM, realPlayer, RETURN_SHARE, type RealPlayer } from '../realTries.testkit';
 import { EMPRESS_DEN_ON } from '../empressDen';
-import { legBudgetProblems } from '../relief';
 import { slideTopProblems } from '../slideTop';
 import * as den from './den';
 import { DEN_FIGHT_ON } from './denFight';
-import { clearRemovesDecor } from './apply';
 import { along, EMPRESS_WOODS, EMPRESS_WOODS_TAG, empressOpen, inCrownLane } from './empressWoods';
 import { HEART_WELL } from './heartWell';
-import { lateFaults, lateOwn, within, without } from './latePieces.testkit';
+import { lateOwn, within } from './latePieces.testkit';
 import { longForm } from './mode';
 
 const { DEN, DEN_ON } = den;
@@ -82,31 +80,7 @@ for (const seed of SEEDS)
       plants = on.decor.filter((q) => within(q, own.decor));
     }, T);
 
-    it('only its own pieces are new and only what its record names is gone; the rest is as it was, ids and all; the budgets are as before', () => {
-      const R = rec();
-      const noStone = R.boulders.filter((b) => !off.solids.some((s) => s.id === b.id));
-      console.log(`DEN seed ${seed}: ${JSON.stringify(R.counts)}; no place for ${R.noPlace.length}; replacements at most ${Math.max(0, ...R.again.map((q) => q.off)).toFixed(1)} m off; the last of the further trees had ${R.more.at(-1)?.room ?? '-'} m round it; ${noStone.length} boulders named that the assembly had dropped`);
-      const goneSolids = new Set([...R.boulders.map((q) => q.id), ...[...R.maples, ...R.greened].flatMap((q) => q.trunk ?? [])]);
-      const goneDecor = new Set([...R.maples, ...R.greened].map((q) => q.id));
-      // (the bamboo valley's front rib stone takes the first unused number (valleyGorge.ts), and the den frees some: that one stone is compared whole but for its
-      //  number, which must have been free without the den or be one the den has freed. A level without the valley has no such stone)
-      const rib = (q: Solid) => q.tag === 'gorge-rib' && q.id < own.solids[0];
-      const ribs = [off, on].map((l) => l.solids.filter(rib));
-      expect(ribs[0].length, 'rib stones with a number from before the den').toBeLessThanOrEqual(1);
-      expect(ribs[1].length, 'and with the den').toBe(ribs[0].length);
-      for (const { id } of ribs[1]) expect(goneSolids.has(id) || !off.solids.some((q) => q.id === id && !rib(q)), `the rib's number ${id} was free`).toBe(true);
-      const unnumbered = (l: readonly Solid[]) => l.map((q) => (rib(q) ? { ...q, id: 0 } : q));
-      expect(unnumbered(without(on.solids, own.solids))).toEqual(unnumbered(off.solids.filter((q) => rib(q) || !goneSolids.has(q.id))));
-      const wayCleared = (q: Level['decor'][number]) => clearRemovesDecor(own.structure.clear.filter((c) => c.undergrowth), q);
-      expect(without(on.decor, own.decor)).toEqual(off.decor.filter((q) => !goneDecor.has(q.id) && !wayCleared(q)));
-      for (const k of Object.keys(off) as (keyof Level)[]) if (k !== 'solids' && k !== 'decor') expect(on[k], `Level.${k}`).toEqual(off[k]);
-      // (what is named was what its rule says: maples, trunks and round boulders, nothing else)
-      for (const s of off.solids) if (goneSolids.has(s.id)) expect(s.tag === 'trunk' || (s.tag === 'rock' && s.shape === 'cylinder'), `solid ${s.id} ${s.tag}`).toBe(true);
-      for (const d of off.decor) if (goneDecor.has(d.id)) expect([d.kind, d.tag === 'shrub'], `decor ${d.id}`).toEqual(['maple', false]);
-      // (the palace is built after it, so its pieces move up by the den's count: `without` allows for that and for nothing else. Each piece as planted)
-      expect(lateFaults(on, own)).toEqual([]);
-      expect(legBudgetProblems(on)).toEqual(legBudgetProblems(off));
-    }, T);
+    // Whole-map isolation and roster are guarded by src/world/palaceOff.test.ts and src/game/mapRoster.test.ts
 
     it('the great tree and the well are what was ordered; at least 1.4 m between trunk and well, and nothing in it', () => {
       const [ty, wy] = [h(...TREE), h(...WELL)];

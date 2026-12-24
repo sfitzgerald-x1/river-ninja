@@ -159,6 +159,10 @@ describe('the four groups of the garden', () => {
     expect([...S.arrivals[1], ...S.returns[1]!].filter((c) => !c.fodder).map((c) => c.id)).toEqual([3098]);
     expect(B.hides!.map((h) => h.id).filter((id) => id.startsWith('spring'))).toEqual(R.from);
     expect(B.hides!.map((h) => h.id).filter((id) => !id.startsWith('spring')), 'the others are the siege’s').toEqual(B.acts![1].later![0].from);
+    const [whites, reds, bows, caster] = B.acts![1].later!;
+    expect([whites.ids.map(classOfGroups), reds.ids.length, bows.ids.length, caster.ids], 'the whites first in line').toEqual([['phantom', 'phantom'], 12, 2, [3105]]);
+    expect(B.acts![1].casterHold, 'the sorcerer is silent at a player on the top while the knight lives').toMatchObject({ caster: 3105, whileAlive: 3110 });
+    expect([whites, reds, bows].every((l) => l.from!.length > 1) && caster.from === undefined, 'all out of hiding places but him').toBe(true);
   });
   it('the runner takes the battle as it stands: its own check of the level finds nothing', () => {
     expect(gardenProblems(B)).toEqual([]);
