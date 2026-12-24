@@ -2130,17 +2130,22 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
 
   // ---------------------------------------------------------------- unaware / suspicious / searching (on foot)
-  private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number, face = true): SteerResult {
+  private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number, face = true, inBox = false): SteerResult {
     speed = walkerSpeed(ctx, this.pos, speed); // (dense growth slows every walk it chooses as it slows the player; elsewhere the same number)
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed, arrive, ctx.dt);
     this.wish = { ...this.steer.wish };
     if (this.keepsPost() && (this.wish.x || this.wish.z)) {
       // the step ahead (body radius + a short look-ahead) must stay on the post's surface; else it holds here
+      // (at bay inside guardBox: stay on her level floor inside guardBox rather than stopping at the 2.5 m postRadius circle)
       const l = Math.hypot(this.wish.x, this.wish.z);
-      const ax = this.pos.x + (this.wish.x / l) * (R + 0.25);
-      const az = this.pos.z + (this.wish.z / l) * (R + 0.25);
+      const ahead = inBox && this.guardBox ? R + 0.05 : R + 0.25;
+      const ax = this.pos.x + (this.wish.x / l) * ahead;
+      const az = this.pos.z + (this.wish.z / l) * ahead;
       const g = this.standY(ctx.physics, ax, az, this.pos.y + 0.5);
-      if (!this.onPostSurface(ctx.physics, { x: ax, y: g, z: az })) {
+      const ok = inBox && this.guardBox
+        ? inBoxes([this.guardBox], ax, az) && Math.abs(g - this.pos.y) <= ARCHER_AI.postSurfaceDy
+        : this.onPostSurface(ctx.physics, { x: ax, y: g, z: az });
+      if (!ok) {
         this.steer.clearOutputs(); // ALL steering outputs: move, jump (no hop / vault onto another surface either)
         this.wish = { x: 0, z: 0 };
         this.postHeld = true;
@@ -2522,7 +2527,12 @@ export class ArcherActor implements EnemyActor, PressureArcher {
           const spot = this.boxLineSpot(ctx, P);
           if (spot && distXZ(this.pos, spot) > 0.15) {
             this.role = 'reposition';
-            this.moveTo(ctx, spot, speed, 0.15);
+            if (this.moveTo(ctx, spot, speed, 0.15, true, true) === 'blocked') {
+              const c1 = { x: this.pos.x, y: spot.y, z: spot.z };
+              const c2 = { x: spot.x, y: spot.y, z: this.pos.z };
+              if (distXZ(this.pos, c1) > 0.2 && this.moveTo(ctx, c1, speed, 0.15, true, true) !== 'blocked') return;
+              if (distXZ(this.pos, c2) > 0.2) this.moveTo(ctx, c2, speed, 0.15, true, true);
+            }
             return;
           }
           this.role = 'cornered';
