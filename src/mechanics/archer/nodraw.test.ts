@@ -85,21 +85,25 @@ describe('NO-DRAW ZONES: the rule at each zone', () => {
     expect(draws(s.w)).toBe(0);
     expect(s.a.zoneStats.refused).toBeGreaterThan(0);
   });
-  it("a COURT's group (its ambush carries a `leash`) keeps its ground only from an archer posted inside that box: one outside draws, with the full tell; a road ambush in the same place still holds its fire", () => {
+  it("a COURT's group (its ambush carries a `leash`) keeps its ZONE only from an archer posted inside that box: one outside may answer his hit as on any group's ground, with the full tell; a road ambush in the same place still holds its fire", () => {
     const court = { ...ambusher, ambush: { ...ambusher.ambush!, radius: 40, leash: { min: at(5, -1, -20), max: at(45, 4, 20) } } }; // (the archer at (0, 0, 0) is outside it, the player at (14, 0, 2) inside)
     const own = { ...court, ambush: { ...court.ambush, leash: { min: at(-5, -1, -20), max: at(45, 4, 20) } } }; // (the archer inside it too)
     const road = { ...ambusher, ambush: { ...ambusher.ambush!, radius: 40 } };
-    const count = (spawns: Level['spawns']['enemies']) => {
+    const count = (spawns: Level['spawns']['enemies'], hits = false) => {
       const L = zoned();
       L.spawns.enemies = spawns;
       const w = arena([archerSpawn(10, at(0, 0, 0), 0)], at(14, 0, 2), { level: L });
       w.run(0.05);
       w.alertAll();
+      if (hits) deliverHit(w.ctx(), w.archers[0], makeHit(w.player, w.archers[0], { kind: 'swipe', damage: 1, knockback: 0, lift: 0 }));
       w.run(6);
       for (const e of w.events('enemyTelegraph', (p) => p.enemyId === 10 && p.kind === 'shoot')) expect(e.p.duration).toBe(ARCHER.drawTelegraph);
-      return { drew: draws(w), refused: (w.archers[0] as unknown as A).zoneStats.refused };
+      const a = w.archers[0] as unknown as A;
+      return { drew: draws(w), refused: a.zoneStats.refused, zone: a.inNoDrawZone(w.ctx(), at(14, 0, 2)) };
     };
-    expect(count([court]).drew).toBeGreaterThan(0);
+    // (he stands 7 m from that group's man, on its ground: the lead's a36d7fe8 holds her there without any zone, until he hits her)
+    expect(count([court])).toMatchObject({ drew: 0, zone: false });
+    expect(count([court], true).drew).toBeGreaterThan(0);
     const inCourt = count([own]);
     expect(inCourt.drew).toBe(0);
     expect(inCourt.refused).toBeGreaterThan(0);
@@ -183,9 +187,9 @@ describe('NO-DRAW ZONES: a PATROLLING archer (not only a posted one) — its fie
       Object.assign(ARCHER_AI.noDraw, was);
     }
   };
-  it("the reviewer's fixture: a patrol (0,0,0) ↔ (2,0,0), another group's trigger at (20,0,0) radius 3, the player at (14, 0.001, 2): 0 draws", () => {
-    expect(run(at(14, 0.001, 2), patrol)).toBe(0);
-    expect(run(at(14, 0.001, 2), patrol, true), "(with the rule off it draws: the fixture exercises the rule)").toBeGreaterThan(0);
+  it("the reviewer's fixture: a patrol (0,0,0) ↔ (2,0,0), another group's trigger at (20,0,0) radius 3, the player at (8, 0.001, 2) (inside 16 m no-draw, outside 10 m ground): 0 draws", () => {
+    expect(run(at(8, 0.001, 2), patrol)).toBe(0);
+    expect(run(at(8, 0.001, 2), patrol, true), "(with the rule off it draws: the fixture exercises the rule)").toBeGreaterThan(0);
   });
   it('the same patrol, the player 1 m OUTSIDE the zone: exactly the draws it makes with the rule off (main\'s)', () => {
     const P = at(20, 0.001, 17.1); // 17.1 m from the trigger, 1.1 m outside its 16 m ground
@@ -336,7 +340,7 @@ describe('NO-DRAW ZONES on the real levels: which archers change at all', () => 
     const village = L.hunts?.length && L.spawns.enemies.some((e) => e.id === 2209) ? [2209] : [];
     // (the sakura maze: 114 has the Fort shrine's disc some 38 m off since the shrine stands at the maze's gate; 2509, on the watchtower, has the circle of the white by the
     // hidden shuriken in her camp)
-    expect(table('journey', L).changed).toEqual([113, 114, 115, 2008, 2101, ...village, 2509, 3012, 3013, 3014]);
+    expect(table('journey', L).changed).toEqual([113, 114, 115, 124, 125, 2008, 2023, 2051, 2101, ...village, 2509, 3012, 3013, 3014]);
   }, 300_000);
   it("today's layout (seed 1): within 30 m only 113, 115, 125 and 143 (125 and 143: a shrine's disc edge just inside it); the 40 m bow adds at most 124 and 131", () => {
     const { changed, near } = table('today', buildAscent(1));

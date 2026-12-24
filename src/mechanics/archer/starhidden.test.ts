@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { angleDiff, box3, dist3, distXZ, Rng, type Vec3 } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
+import { hitCrossesEdge } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { stealthOf } from '../shared/perception';
 import { STAR_RULE_OFF } from '../shared/starGuard';
@@ -61,6 +62,7 @@ function places(id: number, n: number, line: boolean, lo: number, hi: number): V
     const c = { x, y: g.y + 1.1, z };
     if (dist3(bowOf(stands[0], c), c) > hi || !ph.isFree({ min: { x: x - 0.35, y: g.y + 0.05, z: z - 0.35 }, max: { x: x + 0.35, y: g.y + 1.75, z: z + 0.35 } })) continue;
     if (line ? !ph.lineOfSight(bowOf(stands[0], c), c) : stands.some((s) => ph.lineOfSight(bowOf(s, c), c))) continue;
+    if (hitCrossesEdge(w.ctx(), w.archers[0], w.player.id, c)) continue;
     out.push({ x, y: g.y, z });
   }
   return out;
