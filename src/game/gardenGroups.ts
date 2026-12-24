@@ -158,7 +158,7 @@ interface Lead { man: Actor; path: Vec3[]; leaps: boolean; len: number; wait: nu
 /** The entrance under way. `wait`: s until his door is open, `secs`: how long his own part takes, `t`: how much of it has run. `watches`: spring's opening, in which he only looks on.
  *  `amid`: he comes into a fight under way, and nobody else moves meanwhile. */
 interface EntranceCue { at: number; cue: 'leap' | 'land' | 'scrape' | 'roar' | 'run' | 'draw' | 'swipe' | 'slide' | 'wave'; seconds?: number; pos?: Vec3; fired?: boolean }
-interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true; /** Butcher's mid-fight hold: faces the chosen camera from landing to end of hold (never his back). */ faceYaw?: number; /** Timed audio/VFX cues fired on the entrance's own clock (never on load/reset). */ cues?: EntranceCue[]; cueSkipped?: boolean; /** Lord of the Tower 4-shot entrance (Captain 14d0f6e8 / cbbf2486): 4.10 s total, no climbing. */ towerLord?: { start: Vec3; edge: Vec3; yaw: number; elapsed: number; gateOpened: boolean; pendingCalls: readonly { ids: readonly number[]; caster?: number }[] }; /** Snowbound Blades slide-cut entrance (Captain cbbf2486): 3.60 s total, both Ronins (3080, 3115) cross out of Winter's stone gate. */ snowBlades?: { elapsed: number; gateOpened: boolean; r1: { id: number; start: Vec3; end: Vec3; slideYaw: number; faceYaw: number; at: number }; r2: { id: number; start: Vec3; end: Vec3; slideYaw: number; faceYaw: number; at: number } }; }
+interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true; /** Butcher's mid-fight hold: faces the chosen camera from landing to end of hold (never his back). */ faceYaw?: number; /** Timed audio/VFX cues fired on the entrance's own clock (never on load/reset). */ cues?: EntranceCue[]; cueSkipped?: boolean; /** Lord of the Tower 4-shot entrance (Captain 14d0f6e8 / cbbf2486): 4.10 s total, no climbing. */ towerLord?: { start: Vec3; edge: Vec3; yaw: number; elapsed: number; gateOpened: boolean; pendingCalls: readonly { ids: readonly number[]; caster?: number }[] }; /** Lady of Leaves gate-glide + rise + show leaf wave (Captain d0a8a1f1 / cbbf2486): 4.20 s total. */ autumnLady?: { elapsed: number; gateOpened: boolean; fightersCalled: boolean; start: Vec3; lowOut: Vec3; highOut: Vec3; yaw: number; pendingCalls: readonly { ids: readonly number[]; caster?: number }[] }; /** Snowbound Blades slide-cut entrance (Captain cbbf2486): 3.60 s total, both Ronins (3080, 3115) cross out of Winter's stone gate. */ snowBlades?: { elapsed: number; gateOpened: boolean; r1: { id: number; start: Vec3; end: Vec3; slideYaw: number; faceYaw: number; at: number }; r2: { id: number; start: Vec3; end: Vec3; slideYaw: number; faceYaw: number; at: number } }; }
 /** A white on its way down a wall; `t`: for how many s. */
 interface Drop { man: Actor; from: Vec3; to: Vec3; t: number }
 /** A door that says somebody is about to come out of it. */
@@ -766,6 +766,23 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
             openDoor(2);
             for (const { ids, caster } of tl.pendingCalls) arrive(2, ids, caster, undefined, true);
           }
+        } else if (shown.autumnLady && shown.keeper) {
+          const al = shown.autumnLady;
+          al.elapsed += dt;
+          if (!al.gateOpened && al.elapsed >= 0.15 - 1e-9) {
+            al.gateOpened = true;
+            openDoor(3);
+          }
+          if (al.elapsed < 0.3) put(shown.keeper, al.start);
+          else if (al.elapsed < 1.4) put(shown.keeper, lerp3(al.start, al.lowOut, (al.elapsed - 0.3) / 1.1));
+          else if (al.elapsed < 2.3) {
+            const u = (al.elapsed - 1.4) / 0.9, ease = u * u * (3 - 2 * u);
+            put(shown.keeper, lerp3(al.lowOut, al.highOut, ease));
+          } else put(shown.keeper, al.highOut);
+          if (!al.fightersCalled && al.elapsed >= 2.45 - 1e-9) {
+            al.fightersCalled = true;
+            for (const { ids, caster } of al.pendingCalls) arrive(3, ids, caster, undefined, false);
+          }
         } else if (shown.snowBlades) {
           const sb = shown.snowBlades;
           sb.elapsed += dt;
@@ -841,9 +858,9 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   /** A season opens: its first keeper comes in, its door opens if he or any of them comes through it, and `called`, whoever the runner lets in with him. */
   function begin(act: Season, called: readonly { ids: readonly number[]; caster?: number }[]): void {
     const { id, from } = stage.entrances[act][0];
-    if (act === 2) {
-      // Summer's gate stays shut & silent during Shots 1–3; `called` (reds 3090/3091) are deferred to Shot 4 (t = 3.45 s) so the gate bursts open ONCE (Trails coder 7074cf9a).
-      showKeeper(2, undefined, called);
+    if (act === 2 || act === 3) {
+      // Summer's gate stays shut until Shot 4 (3.45 s); Autumn's fighters stay behind the gate until after the Lady's leaf wave (2.45 s).
+      showKeeper(act, undefined, called);
       return;
     }
     if (inSim(id) && inDoorway(act, from, DOOR_BODY)) openDoor(act);
@@ -1021,11 +1038,38 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       sim.events.emit('bossEntrance', spec);
       return;
     }
+    if (act === 3 && keeper) {
+      // Lady of Leaves gate-glide + rise + show leaf wave (Captain d0a8a1f1 / cbbf2486): 4.20 s total, anchored to stage.doors[3].
+      const door = stage.doors[3], gy = door.out.y, gx = door.out.x, outZ = door.out.z, inZ = door.inside.z;
+      const start: Vec3 = { x: door.inside.x, y: gy + 0.35, z: inZ };
+      const lowOut: Vec3 = { x: gx, y: gy + 0.35, z: outZ + 2.5 };
+      const highOut: Vec3 = { x: gx, y: gy + 3.0, z: outZ + 2.5 };
+      const wavePos: Vec3 = { x: gx, y: gy, z: outZ }; // gate floor so low leaf wave hides pouring fighters (VFX 9ef1edf0)
+      put(keeper, start);
+      opts.placed?.(id);
+      const shots = [
+        // Shot 1 (0.00..1.40 s): low in front of Autumn's gate; gate opens at 0.15 s, she glides out low under the arch
+        { until: 1.4, camPos: [{ x: gx, y: gy + 1.1, z: outZ + 8.5 }, { x: gx, y: gy + 1.1, z: outZ + 9.5 }], lookAt: [{ x: gx, y: gy + 1.3, z: outZ - 1.0 }, { x: gx, y: gy + 1.3, z: outZ + 2.0 }], fov: 48 },
+        // Shot 2 (1.40..4.20 s): tilts up as she rises outside to fighting height & casts show leaf wave (2.30 s) while fighters pour out behind it; hard cut back at 4.20 s
+        { until: 4.2, camPos: [{ x: gx, y: gy + 1.1, z: outZ + 9.5 }, { x: gx, y: gy + 1.4, z: outZ + 11.5 }], lookAt: [{ x: gx, y: gy + 1.6, z: outZ + 2.5 }, { x: gx, y: gy + 3.0, z: outZ + 2.5 }], fov: 50 },
+      ];
+      const duration = 4.2;
+      const cues: EntranceCue[] = [{ at: 2.3, cue: 'wave', seconds: 1.4, pos: wavePos }];
+      shown = {
+        act: 3, keeper, wait: duration, secs: 0, t: 0, cues,
+        autumnLady: { elapsed: 0, gateOpened: false, fightersCalled: false, start, lowOut, highOut, yaw: door.yaw, pendingCalls: deferredCalls },
+      };
+      const spec: BossEntranceSpec = { id: shot.id, keeperId: id, camPos: shots[0].camPos[0], lookAt: shots[0].lookAt[0], duration, shots };
+      entrance.trigger(spec, { jolt: null, title: { ...shot.title, from: 1.4 / duration, to: 1 } });
+      sim.events.emit('bossEntrance', spec);
+      return;
+    }
     if (act === 4 && keeper) {
       // Snowbound Blades slide-cut entrance (Captain cbbf2486 / 6a67e627, Sorcerer artist d78027d9): 3.60 s total, anchored to stage.doors[4].
       const door = stage.doors[4], gy = door.out.y, gz = door.out.z, outX = door.out.x, inX = door.inside.x;
-      const r1Start: Vec3 = { x: inX, y: gy, z: gz - 1.0 }, r1End: Vec3 = { x: outX + 7.0, y: gy, z: gz + 2.4 };
-      const r2Start: Vec3 = { x: inX, y: gy, z: gz + 1.0 }, r2End: Vec3 = { x: outX + 7.0, y: gy, z: gz - 2.4 };
+      // Stone rolls toward -Z so +Z side clears first: r1 (3080) exits +Z -> -Z, r2 (3115) follows -Z -> +Z once stone is clear (Sorcerer artist 656f7e26).
+      const r1Start: Vec3 = { x: inX, y: gy, z: gz + 1.0 }, r1End: Vec3 = { x: outX + 7.0, y: gy, z: gz - 2.4 };
+      const r2Start: Vec3 = { x: inX, y: gy, z: gz - 1.0 }, r2End: Vec3 = { x: outX + 7.0, y: gy, z: gz + 2.4 };
       const r1SlideYaw = yawOf({ x: r1End.x - r1Start.x, y: 0, z: r1End.z - r1Start.z });
       const r2SlideYaw = yawOf({ x: r2End.x - r2Start.x, y: 0, z: r2End.z - r2Start.z });
       const faceYaw = Math.PI / 2; // east (+X) toward player on the snowy field / seal
@@ -1218,6 +1262,12 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         } else {
           v.yaw = tl.yaw;
         }
+      }
+      const al = shown?.autumnLady;
+      if (al && v.id === shown!.keeper?.id) {
+        (v as { autumnEntranceS?: number }).autumnEntranceS = al.elapsed;
+        // Keep invulnerable=true while inside the gate (< 1.15 s) so her magic ring never pokes through closed wood!
+        Object.assign(v, { anim: 'idle', animTime: al.elapsed, animProgress: 0, grounded: false, yaw: al.yaw, invulnerable: al.elapsed < 1.15, vel: { x: 0, y: 0, z: 0 } });
       }
       const sb = shown?.snowBlades;
       if (sb && (v.id === sb.r1.id || v.id === sb.r2.id)) {
