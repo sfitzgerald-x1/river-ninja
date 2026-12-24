@@ -1,17 +1,15 @@
 // STRUCK FROM BEYOND HIS LEASH, HE COMES (shared/leashStretch.ts), as the heavy and the blue knight have it: the three worst places the
 // Arena Audit found round the summer heavy, a blow from too far off, the 6 s and the way home, and what holds him all the same (his guard
 // box, another group's fight, his battle's ground). Real heavies against the stub player, who is put on his spot before every step.
-import { beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { Battle, EnemySpawn, Level } from '../../core/contract';
 import { box3, distXZ, type Vec3 } from '../../core/math';
-import { bodyBox } from '../../core/physics';
-import { buildJourney } from '../../world/ascent/journey';
 import { onGround } from '../shared/battle';
 import { deliverHit, makeHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { LEASH_STRETCH } from '../shared/leashStretch';
 import { HEAVY } from '../shared/tuning';
 import { HEAVY_AI, HEAVY_V2, STRETCH_OTHER_POSTS, type HeavyActor } from './heavy';
-import { alertOn, at, flatLevel, setup, spawn } from './testkit';
+import { alertOn, at, flatLevel, setup, solid, spawn } from './testkit';
 
 const LEASH = HEAVY.guardLeash, FAR = LEASH * LEASH_STRETCH.factor;
 const POST = at(0, 0, 0);
@@ -54,39 +52,27 @@ function fight(spawns: EnemySpawn[], he: Vec3, base: Level = flatLevel(), battle
 const heavy = (extra: Partial<EnemySpawn> = {}, yaw = 0) => spawn(301, { ...POST }, yaw, 'heavy', extra);
 
 // ------------------------------------------------------------------------------------------------------------------ the audit's places
-describe('the summer heavy #2009, from the three worst places of the audit', () => {
-  let level: Level, own: EnemySpawn;
-  beforeAll(() => {
-    level = buildJourney(1);
-    own = level.spawns.enemies.find((e) => e.id === 2009)!;
-  }, 120_000);
-
-  /** He stands at his leash's end toward the striker, where the audit wore him down: the outermost free, level spot there. */
+describe('the three worst places of the summer leash audit', () => {
+  // Keep the original plan offsets from the retired post (-8, 24.2, 144.5).
+  // Level the two open approaches, but keep the striker on a real 5.7 m wall.
   function atTheEnd(he: Vec3) {
-    const f = fight([own], he, level);
-    const phys = f.w.sim.physics, yaw = Math.atan2(he.x - f.post.x, he.z - f.post.z);
-    for (let r = LEASH - 0.5; r >= LEASH - 4; r -= 0.5)
-      for (const turn of [0, 10, -10, 20, -20]) {
-        const a = yaw + (turn * Math.PI) / 180, x = f.post.x + Math.sin(a) * r, z = f.post.z + Math.cos(a) * r;
-        const y = phys.groundHeight(x, z, f.post.y + 1.5).y;
-        if (!Number.isFinite(y) || Math.abs(y - f.post.y) > 2.5) continue;
-        if (!phys.isFree(bodyBox({ pos: { x, y: y + 0.4, z }, radius: HEAVY.radius, height: HEAVY.height }))) continue;
-        Object.assign(f.h.pos, { x, y: y + 0.01, z });
-        f.h.yaw = a;
-        return f;
-      }
-    throw new Error(`no free spot at the leash's end toward (${he.x}, ${he.z})`);
+    const level = flatLevel(he.y > 0 ? [solid(box3(he.x - 2, 0, he.z - 1, he.x + 2, he.y, he.z + 1))] : []);
+    const yaw = Math.atan2(he.x - POST.x, he.z - POST.z);
+    const f = fight([heavy({}, yaw)], he, level);
+    const r = LEASH - 0.5;
+    Object.assign(f.h.pos, at(POST.x + Math.sin(yaw) * r, POST.y, POST.z + Math.cos(yaw) * r));
+    f.h.yaw = yaw;
+    return f;
   }
 
   for (const [name, he, wall] of [
-    ['the floor east of him', at(15.5, 23.85, 137), false],
-    ['the floor west of him', at(-31.5, 22.73, 137), false],
-    ['the wall', at(5.5, 29.9, 130.5), true],
+    ['the floor east of him', at(23.5, 0, -7.5), false],
+    ['the floor west of him', at(-23.5, 0, -7.5), false],
+    ['the wall', at(13.5, 5.7, -14), true],
   ] as const) {
     it(`${name}: struck every 2 s he is past his leash within 4 s, and closes`, () => {
-      expect(own, 'spawn 2009 is in the level').toBeTruthy();
-      expect(distXZ(own.pos, he)).toBeGreaterThan(LEASH);
-      expect(distXZ(own.pos, he)).toBeLessThanOrEqual(FAR);
+      expect(distXZ(POST, he)).toBeGreaterThan(LEASH);
+      expect(distXZ(POST, he)).toBeLessThanOrEqual(FAR);
       const f = atTheEnd(he), from = f.off();
       let crossed = Infinity, near = from, far = 0;
       f.run(12, 2, (t) => {
@@ -105,13 +91,16 @@ describe('the summer heavy #2009, from the three worst places of the audit', () 
       }
     });
 
-    it(`${name}, control: not struck, he keeps to his leash`, () => {
+    it(`${name}, control: he keeps to his leash until struck`, () => {
       const f = atTheEnd(he);
       let far = 0;
       alertOn(f.w, f.h as never);
       f.run(8, undefined, () => void (far = Math.max(far, f.out())));
       expect(far).toBeLessThanOrEqual(LEASH + 1e-6);
       expect(f.w.events('enemyTelegraph', (p) => p.enemyId === f.h.id)).toHaveLength(0);
+      // Same guard, same spot: waiting did not free him, but the blows must.
+      f.run(8, 2, () => void (far = Math.max(far, f.out())));
+      expect(far).toBeGreaterThan(LEASH + 0.1);
     });
   }
 });

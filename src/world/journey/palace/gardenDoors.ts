@@ -24,10 +24,13 @@ export const DOOR_PARTS = {
   tag: 'garden-door-house',
   /** what closes the berserker's niche behind the wall */
   niche: 'garden-door-niche',
+  /** THE SHUTTER before the berserker's niche, the only solid that has it: shut in the level as it is built, open from before spring until he has leapt out (the captain, 24 Dec: no place he can reach and is then sent back from).
+   *  Whoever brings him in takes it out, and puts it back when the player is clear of it and of the niche */
+  shutter: 'garden-door-shutter',
   /** a leaf's thickness, and summer's stone door's */
   leaf: 0.3, stone: 0.4,
   /** the trunks beside spring's gate */
-  trunk: 'spring-door-tree',
+  trunk: 'spring-door-tree', // (their tops shed him: nobody could follow him up there)
 } as const;
 
 /** A gate seen from above. `face`: the wall's face it lies in; `leaf`: the shut leaves' front; both on the axis of `into`. `mid`: its middle along the face. `room`: all the ground from the
@@ -173,7 +176,7 @@ function room(S: Site, D: DoorPlace): void {
   }
 }
 
-/** THE BERSERKER's NICHE, what of it lies behind the wall: its sides, its back and its lid. It is open toward the garden only. */
+/** THE BERSERKER's NICHE, what of it lies behind the wall: its sides, its back and its lid, and the shutter that closes it toward the garden. */
 function niche({ b }: Site, D: DoorPlace, thick: number): void {
   const { shell } = GARDEN_PLAN.doors, N = GARDEN_PLAN.berserkerGate.walk, deep = r3(N.x1 - D.face), y1 = r3(N.top + N.high);
   const piece = (u0: number, u1: number, w0: number, from: number, to: number) => { const r = behind(D, u0, u1, w0, deep + shell); b.slab(r.x0, from, r.z0, r.x1, to, r.z1, 'stone', DOOR_PARTS.niche); };
@@ -181,6 +184,9 @@ function niche({ b }: Site, D: DoorPlace, thick: number): void {
   piece(N.z1, N.z1 + shell, thick, N.top, y1);
   piece(N.z0, N.z1, deep, N.top, y1);
   piece(N.z0 - shell, N.z1 + shell, thick, y1, r3(y1 + shell));
+  // (in the wall's own face, like the leaves under it: no sill, nothing to stand on before it)
+  const q = behind(D, N.z0, N.z1, 0, DOOR_PARTS.leaf);
+  b.solid(box3(q.x0, N.top, q.z0, q.x1, y1, q.z1), 'wood', DOOR_PARTS.shutter);
 }
 
 /** THE STONE's WAY, for its drawing and its solid alike: how far it has rolled along z, `s` seconds after it began (the gates artist's curve: it starts and stops softly). Shut again it goes the same way back */
@@ -206,7 +212,7 @@ function trunks({ b }: Site): void {
   for (const [x, z] of at) {
     const q: Rect = { x0: r3(x - r), z0: r3(z - r), x1: r3(x + r), z1: r3(z + r) };
     b.clearAround(q.x0, q.z0, q.x1, q.z1, 0.5, 0.5);
-    b.solid(box3(q.x0, r3(b.low(q.x0, q.z0, q.x1, q.z1) - 0.6), q.z0, q.x1, r3(GARDEN_PLAN.floor + high), q.z1), 'wood', DOOR_PARTS.trunk, { shape: 'cylinder' });
+    b.solid(box3(q.x0, r3(b.low(q.x0, q.z0, q.x1, q.z1) - 0.6), q.z0, q.x1, r3(GARDEN_PLAN.floor + high), q.z1), 'wood', DOOR_PARTS.trunk, { shape: 'cylinder', slideTop: true });
   }
 }
 

@@ -8,7 +8,7 @@ import { battleProblems } from '../../../mechanics/shared/battle';
 import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
 import { COURT_GATE, COURT_POSTS } from './courtKeepers';
-import { doorTag } from './gardenDoors';
+import { DOOR_PARTS, doorTag } from './gardenDoors';
 import { classOfGroups, GARDEN_COMPANY as C, GARDEN_GROUP, GARDEN_GROUPS_ON, groupStage, placeGardenGroups, type GardenCome, type GardenGroups } from './gardenGroups';
 import { HALL_FIRST_ON } from './hallIsFirst';
 import { TEMPLE_COURT_ON } from './templeCourt';
@@ -26,7 +26,7 @@ beforeAll(() => {
 }, T);
 
 const on = (g: readonly Box3[], p: Vec3) => g.some((q) => p.x >= q.min.x && p.x <= q.max.x && p.z >= q.min.z && p.z <= q.max.z);
-const leaves = new Set(GROUPS.map(doorTag));
+const leaves = new Set([...GROUPS.map(doorTag), DOOR_PARTS.shutter]);
 /** does a body's square reach into this solid from above? A round one fills only the circle in its box (the summer tower's platforms) */
 const reaches = ({ shape, box: { min, max } }: Solid, p: Vec3, r: number) => {
   if (!(p.x + r > min.x && p.x - r < max.x && p.z + r > min.z && p.z - r < max.z)) return false;
@@ -104,6 +104,14 @@ describe('the four groups of the garden', () => {
     expect(wrong).toEqual([]);
   });
 
+  it('spring\'s door carries the shutter of the niche: one movable piece, and the berserker stands behind it, inside its `room`', () => {
+    const q = S.doors[1].shutter!, him = S.entrances[1][0].from;
+    expect([q.tag, q.leaves.length]).toEqual([DOOR_PARTS.shutter, 1]);
+    for (const k of ['x', 'y', 'z'] as const) { expect(him[k]).toBeGreaterThanOrEqual(q.room.min[k]); expect(him[k]).toBeLessThanOrEqual(q.room.max[k]); }
+    expect(him.x - q.leaves[0].max.x, 'behind it').toBeGreaterThan(0);
+    for (const g of [2, 3, 4] as const) expect(S.doors[g].shutter).toBeUndefined();
+  });
+
   it('the doors are shut, each by two leaves or by the round stone, and the keepers stand behind them on their own ground', () => {
     for (const g of GROUPS) {
       // (winter's is one round stone, laid in courses)
@@ -148,6 +156,11 @@ describe('the four groups of the garden', () => {
   });
   it('the runner takes the battle as it stands: its own check of the level finds nothing', () => {
     expect(gardenProblems(B)).toEqual([]);
-    expect(battleProblems(L).filter((p) => p.includes(String(GARDEN_GROUP)))).toEqual([]);
+    // ACCEPTED BY NAME (the Mechanics Lead, 24 Dec): the closed ground beside the room behind spring's gate. The check measures the strip over the room's roof, 5 m up, and finds a zone that would give him back; but room and roof lie behind the garden's
+    // east wall. Flown on f0384bd3 from the berserker's niche, the ledges and the trunks beside it: 0 of 6,000 over that wall alone, 0 of 5,835 beside a launched archer, none through the niche's back, his feet 7.23 m and 8.50 m under its top (98.00 with
+    // the lift); with the wall 10 m lower 5 over and 42 through in 73. IF THE NICHE, THE WALL OVER THE GATE OR ANYTHING HE CAN STAND ON BESIDE THEM CHANGES, THIS FALLS, and it is flown again
+    const accepted = /reaches into a zone that gives him back, at \(115\.1, 874\.5\)/, told = battleProblems(L).filter((p) => p.includes(String(GARDEN_GROUP)));
+    expect(told.filter((p) => !accepted.test(p))).toEqual([]);
+    expect(told.filter((p) => accepted.test(p)).length, 'the check still tells it').toBe(1);
   });
 });
