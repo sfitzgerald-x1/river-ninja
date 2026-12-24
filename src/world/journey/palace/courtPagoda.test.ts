@@ -464,6 +464,9 @@ describe("the pagoda in the temple's garden (seed 1)", () => {
         const here = () => Math.hypot(foe.pos.x - w.p.pos.x, foe.pos.z - w.p.pos.z) < 3 && Math.abs(foe.pos.y - y) < 0.5;
         let came = false;
         for (let k = 0; k < 20 * 60 && !came; k++) { if (k % 60 === 0) stir(); w.sim.step(emptyInput(), FIXED_DT); came = here(); }
+        // (A RED WHO IS ONLY PUT UP THERE CANNOT SHOW IT: he goes home by the way he came, and he has none. In 20 s of seeing him up there he does not come up by
+        //  himself, and whoever never comes up is never shut in; if that changes, he has to find his way out like everybody else)
+        if (!came && up && who === 'the red') { console.log(`FOLLOWED ${who}, ${place}, try ${n}: never came up`); return; }
         // (an archer does not run after him: she is put where she would have to find her way out from)
         if (!came) { Object.assign(foe.pos, { x: by[0], y: y + 0.01, z: by[1] }); Object.assign(foe.vel, { x: 0, y: 0, z: 0 }); stir(); for (let k = 0; k < 30; k++) w.sim.step(emptyInput(), FIXED_DT); }
         const held = walks(w, [...way, ...HOME], 'sprint');

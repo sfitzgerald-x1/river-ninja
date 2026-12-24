@@ -7,7 +7,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { FIXED_DT, type Level, type Solid } from '../../../core/contract';
 import { emptyInput } from '../../../core/input';
-import { box3, yawOf } from '../../../core/math';
+import { type Box3, box3, yawOf } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
 import { components } from '../../../game/registry';
@@ -194,10 +194,12 @@ describe("the temple's garden, its walls (seed 1)", () => {
   it('the storehouses behind the inner wall and the hall south of its corner stand on, cut at the outer walls and otherwise as they were', () => {
     const { g1, g2, g3, g5 } = WEST, bad: string[] = [];
     const at = (r: Rect) => off.solids.find((s) => s.tag === 'granary' && s.box.min.x === r.x0 && s.box.max.x === r.x1 && s.box.min.z === r.z0 && s.box.max.z === r.z1)!;
-    const now = (s: Solid) => L.solids.find((q) => q.id === s.id);
+    // (by place: with the garden's ground there are fewer rocks before the palace, so its ids are others. A piece keeps one of its two ends, its foot follows the ground, and the hall's east wall gives its outer half metre to the ice)
+    const now = (s: Solid) => L.solids.find((q) => q.tag === s.tag && q.box.min.x === s.box.min.x && (q.box.max.x === s.box.max.x || Math.abs(s.box.max.x - COURT.ice.deep - q.box.max.x) < 1e-6) && Math.abs(q.box.max.y - s.box.max.y) < 1e-6 && (q.box.min.z === s.box.min.z || q.box.max.z === s.box.max.z));
+    const plan = ({ min, max }: Box3) => [min.x, min.z, max.x, max.y, max.z];
     expect(now(at(g1)), 'G1 stood wholly in the garden').toBeUndefined();
-    expect(now(at(g2))!.box, 'G2 stands behind the inner wall').toEqual(at(g2).box);
-    for (const r of [g3, g5]) { const b = at(r).box; expect(now(at(r))!.box).toEqual(box3(b.min.x, b.min.y, COURT.inner.z1, b.max.x, b.max.y, b.max.z)); }
+    expect(plan(now(at(g2))!.box), 'G2 stands behind the inner wall').toEqual(plan(at(g2).box));
+    for (const r of [g3, g5]) { const b = at(r).box; expect(plan(now(at(r))!.box)).toEqual([b.min.x, COURT.inner.z1, b.max.x, b.max.y, b.max.z]); }
     // every wall of the hall that ran past its corner (its west wall is two pieces, cut there already) ends there, its coping with it
     const [e0, e1] = GARDEN.hall.east, past = off.solids.filter((s) => (s.tag === 'court-wall' || s.tag === COPING.tag) && s.box.min.x === e0 && s.box.max.x === e1 && s.box.min.z < HC.z && s.box.max.z > HC.z);
     expect(past.length, 'the wall and its coping ran on').toBe(2);
@@ -388,7 +390,8 @@ describe("the temple's garden, its walls (seed 1)", () => {
     };
     floor('the garden north of the hall', P.x0, HC.z, P.x1, P.z1, COURT.floor);
     floor('the garden beside the hall', HC.x, P.z0, P.x1, HC.z, COURT.floor);
-    floor('the hall', GARDEN.hall.x0, P.z0, GARDEN.hall.x1, HC.z - 1, COURT.floor);
+    // (its first half metre lies beside the hillside's own strip, behind its west wall: that one is the palace's, and `touches` asks for half a metre more than a body)
+    floor('the hall', GARDEN.hall.x0 + 0.55, P.z0 + 0.55, GARDEN.hall.x1, HC.z - 1, COURT.floor);
     floor('the great stair', COURT.great.x0, COURT.great.z0, COURT.great.x1, COURT.great.head, 70);
     floor('the forecourt and the annex', -21.4, 906.6, 30, 916, 78);
     floor('the forecourt along its west wall', -21.4, 906.6, -10, 934, 78);

@@ -117,6 +117,8 @@ export const COURT = {
     // east of the great stair, out to the east wall's outer face: the low ground behind the inner wall and what is left of the slot gorge (its floor 70), up to the upper ward's edge
     box3(10, 55, BEHIND, EAST_OUT, 77, 906),
     box3(30, 55, 906, EAST_OUT, 77, 916),
+    // ... and over it where the mountain rises right behind that wall: whoever slides off its top on that side comes to rest high on the slope
+    box3(62, 55, GROUND.z1 + 1, EAST_OUT, 90, 906),
     // the last stairwell over its filling (78), its walls 89.2, the forecourt's 81.5 and 0.6 m thick
     box3(-32.6, 77.5, 903.6, -22.3, 81.2, 934.4),
     // outside the west wall's south end, as beside the rest of it (`HILLSIDE`); south of here that zone's own strip lies beside the hall
