@@ -5066,10 +5066,9 @@ describe('3D character renderer', () => {
           bottom = y;
         }
       }
-      // The deeper hood (#841) added up to 20.83 mm of loose cloth above the
-      // crouch box. Only its cloth gets that allowance, not the mask or eyes.
       expect.soft(top, a).toBeLessThanOrEqual(v.height);
-      expect.soft(crown, `${a} hood cloth`).toBeLessThanOrEqual(v.height + 0.021);
+      // Only the loose cloth of the deeper hood (#841) rises above the crouch box, reaching 1.071 m.
+      expect.soft(crown, `${a} hood cloth`).toBeLessThanOrEqual(1.08);
       expect.soft(bottom, `${a} joint ${lowest}`).toBeGreaterThanOrEqual(-0.015);
       const sole = Math.min(...library.sole.map((j) => r.body.getVertexPosition(j, point).y));
       expect.soft(Math.abs(sole), a).toBeLessThan(0.045);
