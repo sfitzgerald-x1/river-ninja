@@ -131,7 +131,6 @@ export class BerserkerActor implements EnemyActor {
   readonly faction = 'enemy' as const;
   private readonly gardenLeader: EnemySpawn['gardenLeader'];
   readonly groupId: number;
-  private readonly gardenLeader: EnemySpawn['gardenLeader'];
   readonly bodyWeight = B.bodyWeight;
   /** Shared isMajorEnemy: never assassinated. */
   readonly major = B.major;
