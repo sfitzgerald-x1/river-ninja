@@ -29,7 +29,7 @@ import { DROP_HIT_KIND, dropNumbers } from '../combat/drop';
 import { NinjaActor, squadFor, type Squad } from '../enemies';
 import { battleOf, keepsToEdge, closedGround, edgeBetween, heldGround, onGround, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
 import { BERSERK_RESPECT, BerserkRespect, inBerserk, type Respect } from '../shared/berserkRespect';
-import { deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
+import { deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, scaledHp, type HitResultEx } from '../shared/damage';
 import { bossHoldsAlliesAt, classVariance, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { applyGravity, isUnstandableTop, offTrunkTop } from '../shared/kinematics';
 import { canHear, canSee, detectionRate, isPhased } from '../shared/perception';
@@ -93,7 +93,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   readonly groupId: number;
   private readonly season?: 'autumn';
   readonly fortId: number | undefined;
-  readonly health = new Health(SORCERESS.hp);
+  readonly health: Health;
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
@@ -200,7 +200,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private answers: number[] = [];
   private waiting: string | null = null;
   /** his Berserk, and from when on she may begin a spell after it */
-  private readonly respect = new BerserkRespect(this.health.max, 'sorceress');
+  private readonly respect: BerserkRespect;
   private calmFrom = -Infinity;
   /** this Berserk has cost her more than she bears, and she has broken away from it */
   private fled = false;
@@ -234,6 +234,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   readonly stats = { casts: { lights: 0, burst: 0, wave: 0 }, broken: 0, calledOff: 0, slips: { blows: 0, hider: 0 }, bounced: 0, cameDownAt: NaN, arrivedAt: NaN };
 
   constructor(spawn: EnemySpawn) {
+    this.health = new Health(scaledHp(SORCERESS.hp, spawn));
+    this.respect = new BerserkRespect(this.health.max, 'sorceress');
     this.id = spawn.id;
     this.groupId = spawn.groupId;
     this.season = spawn.sorceressSeason;
@@ -1099,7 +1101,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   }
   /** Would a cast of lights that begins now be of six? (Above half her health never, and the first below it is) */
   private sixDue(): boolean {
-    if (this.health.hp <= SORCERESS.hp * SORCERESS.lights.sixAt) return this.sixNext;
+    if (this.health.hp <= this.health.max * SORCERESS.lights.sixAt) return this.sixNext;
     this.sixNext = true;
     return false;
   }

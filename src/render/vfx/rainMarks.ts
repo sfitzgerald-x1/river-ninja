@@ -90,11 +90,12 @@ function deckDiscs(scene: T.Scene, marks: number, width: number) {
     owners[i] = deck;
     foot.setXYZW(i, m.x, deck.y + .025, m.z, m.radius);
     let k = i * width * 4;
-    for (const {box: {min, max}, shape} of deck.nearby) {
+    for (const solid of deck.nearby) {
+      const {box: {min, max}, shape} = solid;
       const x = (max.x-min.x)/2, z = (max.z-min.z)/2;
       data[k++] = min.x+x; data[k++] = min.z+z;
       data[k++] = shape === 'cylinder' ? -Math.min(x,z) : x;
-      data[k++] = max.y > deck.y ? -z : z;
+      data[k++] = max.y > deck.y || !deck.supports(solid) ? -z : z;
     }
     bounds.needsUpdate = foot.needsUpdate = true;
   }
@@ -168,8 +169,7 @@ export class RainMarks {
         const deck = deckAt?.(m, m.radius, m.deckY);
         // Each higher top masks the layer below it. No matching floor means
         // no quad, never a fallback landing in the valley below.
-        const layers = deck && [...new Set(deck.nearby.map(s => s.box.max.y))]
-          .filter(y => y <= deck.y + .5)
+        const layers = deck && [...new Set(deck.nearby.filter(deck.supports).map(s => s.box.max.y))]
           .map(y => ({ ...deck, y, nearby: deck.nearby.filter(s => s.box.max.y >= y) }));
         this.slots[i] = { ...m, used: true, layers, tile: -1, heat: 0 };
       }

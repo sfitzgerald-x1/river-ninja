@@ -15,7 +15,7 @@ let built: Level | null = null;
 const journey = (): Level => (built ??= buildJourney(1));
 const theKing = (l: Level): EnemySpawn => l.spawns.enemies.find((e) => e.boss === 'banditKing')!;
 afterEach(() => {
-  KING_TEST.heights = true;
+  KING_TEST.heights = KING_TEST.stream = true;
 });
 
 interface Play {
@@ -85,7 +85,7 @@ describe('the Bandit King and a player on another floor', () => {
     expect(a.hits.length, 'hits').toBeGreaterThanOrEqual(3);
     expect(a.off, 'm off at the end').toBeLessThanOrEqual(3);
     expect(a.hits.filter((t) => t <= within).length, `hits within ${within} s`).toBeGreaterThanOrEqual(1);
-    KING_TEST.heights = false;
+    KING_TEST.heights = KING_TEST.stream = false;
     const b = play(journey(), theKing(journey()), player, king, 20);
     console.log(told(`${name}, the rule off`, b));
     expect(b.attacks.length, 'the rule off: he stands under him').toBe(0);
@@ -101,7 +101,7 @@ describe('the Bandit King and a player on another floor', () => {
     expect(a.attacks.some((t) => t <= first), `an attack within ${first} s`).toBe(true);
     expect(a.idle, 's idle').toBeLessThanOrEqual(4);
     expect(a.hits.length, 'hits').toBeGreaterThanOrEqual(3);
-    KING_TEST.heights = false;
+    KING_TEST.heights = KING_TEST.stream = false;
     const b = play(journey(), theKing(journey()), [24.5, 3.22, -145.5], king, 26);
     console.log(told(`in the stream, he ${name}, the rule off`, b));
     expect(b.idle, 'the rule off: he stands over him').toBeGreaterThan(15);
@@ -161,7 +161,7 @@ describe('the Bandit King and a player in the slot by the south tower, 1.0 m wid
     expect(throws[0] - a.there, 's from there to his first warning').toBeLessThanOrEqual(0.5);
     for (const [i, t] of throws.entries()) expect((throws[i + 1] ?? 32) - t, `s from the warning at ${t.toFixed(1)} s to the next, or to the end`).toBeLessThanOrEqual(pause + 0.3);
     expect(a.hits.length, 'hits').toBeGreaterThanOrEqual(3);
-    KING_TEST.heights = false;
+    KING_TEST.heights = KING_TEST.stream = false; // (out of the stream he gets by another rule, kingStream.test.ts)
     const b = play(journey(), theKing(journey()), [x, 6, -155.5], king, 32);
     console.log(told(`slot ${x}, from ${name}, the rule off`, b));
     expect(b.attacks.length, 'the rule off: never').toBe(0);
@@ -190,13 +190,18 @@ describe('what stays as it was', () => {
   }, T);
   // (his rule for another floor once had him ask for a way up there again and again, and lose the one he was on: 403 m in a minute instead of 204, and no attack either way)
   // (from the second of the two he now finds a place to throw from: 4 throws that hit where he had none, for 215 m instead of 205)
-  it.each([[14.5, 15.01, -159.5], [13, 15.81, -161.7]] as P3[])('the tower at his fort, (%f, %f, %f), no way up and no line from below: he runs no more than without the rules', (...at) => {
+  it.each([[14.5, 15.01, -159.5], [13, 15.81, -161.7]] as P3[])('the tower at his fort, (%f, %f, %f), no way up: he runs no more than without the rules, and loses no throw he has without them', (...at) => {
     const a = play(journey(), theKing(journey()), at, null, 60);
     KING_TEST.heights = false;
     const b = play(journey(), theKing(journey()), at, null, 60);
     console.log(told('on the tower', a), told('on the tower, the rules off', b));
     expect(a.walked, 'm run in a minute').toBeLessThanOrEqual(b.walked * 1.1);
-    expect(a.attacks.length, 'attacks').toBeGreaterThanOrEqual(b.attacks.length);
+    // (nor may he lose the throws he has there without the stream's rule: on the second he stands in the stream south of the tower for them)
+    KING_TEST.heights = true;
+    KING_TEST.stream = false;
+    const c = play(journey(), theKing(journey()), at, null, 60);
+    console.log(told('on the tower, the stream\'s rule off', c));
+    expect(a.attacks.length, 'attacks').toBeGreaterThanOrEqual(Math.max(b.attacks.length, c.attacks.length));
   }, T);
   it('a roof in the west of his fort, no way up: he finds a place from which he throws, farther off than his range', () => {
     const a = play(journey(), theKing(journey()), [-23.5, 12.01, -121.5], null, 40);

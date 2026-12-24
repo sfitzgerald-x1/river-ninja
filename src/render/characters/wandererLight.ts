@@ -2,14 +2,15 @@ import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import { clamp, smoothstep } from '../../core/math';
 import type { Rig } from './pose';
+import { katanaPointY, katanaPointZ } from './dimensions';
 
 // Character-local endpoints shared by the painted edge and VFX sockets.
 export function wandererBlade(rig: Rig, guard: T.Vector3, tip: T.Vector3, settling: boolean) {
   const { arrow, bow, sword } = rig.parts;
   if (!settling && !rig.drawn) return false;
   guard.set(0, settling ? 0.055 : 0.032, 0.155).applyMatrix4(arrow.matrixWorld);
-  if (settling) tip.set(0, 0.143, 1.06).applyMatrix4(bow.matrixWorld);
-  else tip.set(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld);
+  if (settling) tip.set(0, katanaPointY + 0.021, 1.06).applyMatrix4(bow.matrixWorld);
+  else tip.set(0, katanaPointY, katanaPointZ).applyMatrix4(sword.matrixWorld);
   return true;
 }
 
@@ -94,7 +95,7 @@ export class WandererLight {
       if (!this.mesh.visible) return;
       const sword = rig.parts.sword.matrixWorld;
       this.start.set(0, 0, 0.154).applyMatrix4(sword);
-      this.tip.set(0, 0.122, 1.059).applyMatrix4(sword);
+      this.tip.set(0, katanaPointY, katanaPointZ).applyMatrix4(sword);
       this.cue.set(1, 0, fade * (1 - smoothstep(0.24, 0.5, t)), -1);
       return;
     }

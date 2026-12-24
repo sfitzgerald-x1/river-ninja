@@ -223,20 +223,22 @@ describe('3. the edge, and standing by', () => {
 // ------------------------------------------------------------------------------------------------------------------ 4
 describe('4. where she is silent', () => {
   /** She stands on a pillar 2.5 m high, so that she holds her place however near he comes; he is `d` m from her, feet to feet. */
-  const pillar = (d: number, rules: Rules | null) => {
+  const pillar = (d: number, rules: Rules | null, secs = 10) => {
     const top = 2.5, f = build([archer(7801, 0, 14, {}, top)], at(0, 0, 14 - Math.sqrt(d * d - top * top)), rules, { solids: [solid(box3(-0.6, 0, 13.4, 0.6, top, 14.6))] });
     expect(dist3(f.a[0].pos, f.w.player.pos)).toBeCloseTo(d, 1);
     f.w.alertAll();
-    f.run(10);
+    f.run(secs);
     return f.draws().length;
   };
-  it('within 6 m of her: nothing at 4 and 5.9 m, where she shoots without a battle; at 8 m she draws', () => {
-    const row = [4, 5.9, 8].map((d) => ({ d, on: pillar(d, { ground: [GROUND] }), off: pillar(d, null) }));
-    line('4', row.map((r) => `${r.d} m: ${r.on} draws (without a battle ${r.off})`).join('; '));
+  it('within 6 m of her (Lead 521f54e0): silent before 2 s at 4 and 5.9 m; cornered with no retreat she turns at bay after 2 s; at 8 m she draws at once', () => {
+    const row = [4, 5.9, 8].map((d) => ({ d, early: pillar(d, { ground: [GROUND] }, 1.9), on: pillar(d, { ground: [GROUND] }, 10), off: pillar(d, null, 10) }));
+    line('4', row.map((r) => `${r.d} m: early=${r.early}, 10s=${r.on} draws (without a battle ${r.off})`).join('; '));
     for (const r of row) expect(r.off, `the control at ${r.d} m`).toBeGreaterThan(0);
-    expect(row[0].on).toBe(0);
-    expect(row[1].on).toBe(0);
-    expect(row[2].on).toBeGreaterThan(0);
+    expect(row[0].early, 'silent before 2 s at 4 m').toBe(0);
+    expect(row[1].early, 'silent before 2 s at 5.9 m').toBe(0);
+    expect(row[0].on, 'cornered on pillar turns at bay after 2 s at 4 m').toBeGreaterThan(0);
+    expect(row[1].on, 'cornered on pillar turns at bay after 2 s at 5.9 m').toBeGreaterThan(0);
+    expect(row[2].on, 'at 8 m draws as before').toBeGreaterThan(0);
   });
   it('at a shrine: nothing, and there she would shoot without it', () => {
     const draws = (shrine: boolean) => {
