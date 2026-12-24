@@ -60,6 +60,7 @@ export class Wanderer {
   }
 
   private slide?: WandererSlide;
+  private strideBlend = 1;
   readonly steps = new WandererSteps();
   private readonly lastPos = new T.Vector3();
   private lastTime?: number;
@@ -112,14 +113,20 @@ export class Wanderer {
     const walk = !slide && !holdPlant && this.striding(v) && v.grounded && v.footwork !== 'hop' && !(braced(v) && v.footwork === 'backstep');
     if (walk) this.steps.update(v, dt, braced(v), sprint);
     else this.steps.reset();
+    // Let the stride find its world-space anchors while the wide slide stance
+    // gives way. The entrance clock can stay pinned at 1.15 or disappear.
+    if (slide) this.strideBlend = 0;
+    else if (this.strideBlend < 1)
+      this.strideBlend = walk && !chasing && !this.discontinuous ? Math.min(1, this.strideBlend + dt / 0.25) : 1;
+    const stride = smoothstep(0, 1, this.strideBlend);
     // A stationary catch gives ground on one foot. In retreat the stride
     // already does that: adding a second step drags the support sandal.
     const yieldTarget = walk && (this.steps.lift > 0.001 || v.vel.x*v.vel.x + v.vel.z*v.vel.z > 0.01) ? 0 : 1;
     if (!this.parry.z) this.yieldWeight = yieldTarget;
     else this.yieldWeight += (yieldTarget - this.yieldWeight) * Math.min(1, dt * 20);
     const { x: side, y: high, z: catchWeight } = this.parry;
-    const moving = this.steps.moving * (1 - brake);
-    const sway = this.steps.sway * (1 - brake);
+    const moving = this.steps.moving * (1 - brake) * stride;
+    const sway = this.steps.sway * (1 - brake) * stride;
     const a = v.anim,
       p = v.animProgress;
     const { hood, arrow, bow, sword, armL, armR, handL, handR, hips } = r.parts;
@@ -197,7 +204,7 @@ export class Wanderer {
       }
       // Turn the UAL pelvis under a counter-rotated spine. Restore both
       // local rotations after posing: the next animation sample is absolute.
-      const bearing = this.steps.heading * (1 - brake) + (walk && !chasing ? this.steps.hipLead(v) : 0);
+      const bearing = stride * (this.steps.heading * (1 - brake) + (walk && !chasing ? this.steps.hipLead(v) : 0));
       const pelvis = hips.parent!, spine = r.parts.chest.parent!;
       if (bearing) {
         this.pelvisRest.copy(pelvis.quaternion);
@@ -222,7 +229,7 @@ export class Wanderer {
           const stepYaw = this.steps.ankle(i, v, this.goal);
           // Catch the weight on the forward foot, then bring the back foot
           // into exactly the starting stance of the sheathed draw.
-          const plant = smoothstep(i ? 0.42 : 0.18, i ? 1 : 0.79, brake);
+          const plant = stride < 1 ? 1 - stride : smoothstep(i ? 0.42 : 0.18, i ? 1 : 0.79, brake);
           this.goal.lerp(this.axis, plant);
           yaw = stepYaw + plant * (yaw - stepYaw);
         }

@@ -48,11 +48,19 @@ class AutumnEntrance {
   gather = 0;
   spread = 0;
 
-  sample(v: CharacterView & { autumnEntranceS?: number }) {
+  private lastTime?: number;
+
+  sample(v: CharacterView & { autumnEntranceS?: number }, cloth: PeonyCloth) {
     const t = v.autumnEntranceS;
     this.weight = 0;
     if (v.sorceressSeason !== 'autumn' || t === undefined || !(t >= 0 && t < 3.6) ||
-        v.grounded || v.hp <= 0 || v.anim !== 'idle' || v.castPhase) return;
+        v.grounded || v.hp <= 0 || v.anim !== 'idle' || v.castPhase) {
+      this.lastTime = undefined;
+      return;
+    }
+    // Rebuild the hanging silk with zero spring velocity once per replay, not on held frames.
+    if (this.lastTime === undefined || t < this.lastTime) cloth.reset();
+    this.lastTime = t;
     this.weight = 1 - smoothstep(2.72, 3.6, t);
     this.glide = smoothstep(0.3, 0.68, t) * (1 - smoothstep(1.4, 1.88, t));
     this.gather = smoothstep(1.4, 1.98, t);
@@ -222,7 +230,7 @@ export class Peony {
       cos = Math.cos(v.yaw);
     const forward = v.vel.x * sin + v.vel.z * cos,
       side = v.vel.x * cos - v.vel.z * sin;
-    this.entrance.sample(v);
+    this.entrance.sample(v, this.cloth);
     this.travelPitch = this.ease(this.travelPitch, clamp(forward * 0.034, -0.24, 0.24), 7, dt);
     this.bank = this.ease(this.bank, clamp(-side * 0.042, -0.28, 0.28), 7, dt);
     this.fresh = false;
@@ -280,12 +288,10 @@ export class Peony {
     for (const m of r.matrices) m.premultiply(this.turn);
     const { weight, glide, gather, spread } = this.entrance;
     // The shell can seek the path with zero velocity. Give only the silk a headwind.
-    if (weight && glide) {
-      const speed = 6 * glide;
-      v = { ...v, vel: { x: speed * Math.sin(v.yaw), y: v.vel.y, z: speed * Math.cos(v.yaw) } };
-    }
+    const speed = weight ? 6 * glide : 0;
+    const velocity = speed ? this.to.set(speed * Math.sin(v.yaw), v.vel.y, speed * Math.cos(v.yaw)) : v.vel;
     const gust = weight ? weight * (1.05 * spread - 0.3 * gather) : 0.75 * this.push - 0.3 * this.draw;
-    this.cloth.advance(v, r.parts, dt, this.clock, this.flight, gust);
+    this.cloth.advance(v, r.parts, dt, this.clock, this.flight, gust, velocity);
   }
 
   /** `s` is +1 on the fan side: that leg hangs long, the other bends behind. */

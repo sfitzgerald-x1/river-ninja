@@ -116,6 +116,30 @@ it('cuts through the forward line in the first third of the close strike', () =>
   rig.dispose();
 });
 
+it('eases both ronins into a moving stride without snapping the boots or dropping the hips', () => {
+  for (const gardenLeader of ['winter', 'winterAsh'] as const) {
+    const rig = new Rig(library, 'ninja', 'wanderer');
+    try {
+      const point = (joint: 'bootL' | 'bootR' | 'hips') => new Vector3().setFromMatrixPosition(rig.parts[joint].matrixWorld);
+      let last: Vector3[] | undefined;
+      for (let i = -1; i <= 15; i++) {
+        const t = i * FIXED_DT;
+        sample(rig, 'idle', 1.15 + t, { gardenLeader, winterEntranceS: Math.min(1.15, 1.15 + t),
+          pos: { x: 0, y: 0, z: 1.35 * t }, vel: { x: 0, y: 0, z: 1.35 } });
+        const now = [point('bootL'), point('bootR'), point('hips')];
+        if (last) {
+          for (const foot of [0, 1]) expect(now[foot].distanceTo(last[foot])).toBeLessThan(0.065);
+          expect(Math.abs(now[2].y - last[2].y)).toBeLessThan(0.012);
+        }
+        if (i === 15) expect(now[0].x - now[1].x).toBeLessThan(0.26);
+        last = now;
+      }
+    } finally {
+      rig.dispose();
+    }
+  }
+});
+
 it('slides only the Snowbound Blades, cuts edge first, then returns continuously to drawn guard', () => {
   const rig = new Rig(library, 'ninja', 'wanderer');
   const point = (joint: keyof Rig['parts']) => new Vector3().setFromMatrixPosition(rig.parts[joint].matrixWorld);
