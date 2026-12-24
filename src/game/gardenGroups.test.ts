@@ -505,6 +505,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(cues).toEqual([
       { id: LEAP, cue: 'leap', seconds: 1.08 },
       { id: LEAP, cue: 'land' },
+      { id: LEAP, cue: 'roar', seconds: 0.7 },
       { id: LEAP, cue: 'scrape', seconds: 0.9 },
     ]);
     // Reset/rewind is completely silent
