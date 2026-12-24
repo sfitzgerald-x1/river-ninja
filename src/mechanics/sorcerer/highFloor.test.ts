@@ -201,6 +201,9 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
         solid(box3(2.5, DECK_Y, 2.5, 5.5, DECK_Y + 0.3, 5.5), { tag: 'step' }),
         solid(box3(3.2, DECK_Y, 3.2, 5.5, DECK_Y + 0.6, 5.5), { tag: 'step' }),
         solid(box3(3.9, DECK_Y, 3.9, 5.5, DECK_Y + 0.9, 5.5), { tag: 'step' }),
+        // Roof-post pillars pinning him in the corner (so !this.heading holds and only the 2 s stall warp frees him!)
+        solid(box3(2.6, DECK_Y, 3.4, 3.2, DECK_Y + 6, 5.8), { tag: 'trunk' }),
+        solid(box3(3.4, DECK_Y, 2.6, 5.8, DECK_Y + 6, 3.2), { tag: 'trunk' }),
       ],
     });
     const w = arena([spawn(2165, at(4.4, DECK_Y, 4.4), -Math.PI * 0.75)], at(4.0, DECK_Y + 0.9, 4.0), { level, maxHp: 5000 });
