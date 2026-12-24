@@ -12,6 +12,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { Heightfield } from '../../core/terrain';
 import { rig } from '../../mechanics/player/testkit';
+import { battleProblems, onGround } from '../../mechanics/shared/battle';
 import { denseDepth } from '../../mechanics/shared/growth';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { TREE_KINDS } from '../metrics';
@@ -89,9 +90,9 @@ const HOLLOW = [[552, 112], [554, 116], [556, 118], [558, 122], [560, 122], [562
 const FLOOR = { x0: 88, x1: 106, z0: 565.5, z1: 577.5 };
 
 /** `f` with the switches set so, and put back whatever happens */
-function switched<R>(on: boolean, guards: boolean, f: () => R): R {
-  const was = { on: MOURNERS.on, guards: MOURNERS.guards };
-  Object.assign(MOURNERS, { on, guards });
+function switched<R>(on: boolean, guards: boolean, f: () => R, waiting: string[] = []): R {
+  const was = { on: MOURNERS.on, guards: MOURNERS.guards, waiting: MOURNERS.waiting };
+  Object.assign(MOURNERS, { on, guards, waiting });
   try {
     return f();
   } finally {
@@ -104,8 +105,8 @@ function lower(L: Level): void {
   const at = (x: number, z: number) => Math.round((z - t.originZ) / t.cellSize) * t.cols + Math.round((x - t.originX) / t.cellSize);
   for (const [z, reach] of HOLLOW) for (let x = 112; x <= reach; x += 2) t.heights[at(x, z)] = t.heights[at(110, z)];
 }
-/** the finished level with the place on it, and whether its hollow had to be cut here */
-const built = (seed: number, guards: boolean): { L: Level; cut: boolean } =>
+/** the finished level with the place on it, and whether its hollow had to be cut here. `waiting`: the classes that stay away (none: all five) */
+const built = (seed: number, guards: boolean, waiting: string[] = []): { L: Level; cut: boolean } =>
   switched(true, guards, () => {
     const L = buildJourney(seed);
     expect(MOURNERS_OF.has(L), 'leg 4 calls the job').toBe(true);
@@ -115,7 +116,7 @@ const built = (seed: number, guards: boolean): { L: Level; cut: boolean } =>
       mournersAfterStretch(L, JOURNEY_PARTS.get(L)!, STRETCH_OF.get(L));
     }
     return { L, cut };
-  });
+  }, waiting);
 const placeOf = (L: Level): MournersPlace => {
   const r = MOURNERS_OF.get(L);
   if (!r || r.missing) throw new Error(`the graveyard was not built: ${r?.missing ?? 'no record'}`);
@@ -198,7 +199,7 @@ for (const seed of SEEDS)
     it('1c. off: the far bank as it was before the graveyard: no hollow, no clearing, both dead ends, bamboo over the rest', () => {
       expect(VALLEY_RECESS_OF.has(off), 'the hollow is not cut').toBe(false);
       expect(VALLEY_RECESS_OF.has(L), 'with the graveyard it is').toBe(true);
-      expect([...off.solids, ...off.decor].filter((q) => /^(mourners-|heart-well)/.test(q.tag ?? '')).map((q) => `${q.id} ${q.tag}`)).toEqual([]);
+      expect([...off.solids, ...off.decor].filter((q) => /^mourners-/.test(q.tag ?? '') || (/^heart-well/.test(q.tag ?? '') && ('pos' in q ? inMourners(q.pos.x, q.pos.z) : inMourners((q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2)))).map((q) => `${q.id} ${q.tag}`)).toEqual([]);
       const end = (l: Level, id: string) => { const q = (l.paths ?? []).find((p) => p.id === `forest-trail-${id}`)?.points.at(-1); return q && [Math.round(q.x), Math.round(q.z)]; };
       expect([end(off, 'J19-D9'), end(off, 'J19-D10')]).toEqual([[95, 586], [102, 567]]);
       expect([end(L, 'J19-D9'), end(L, 'J19-D10')]).toEqual([undefined, [106, 578]]);
@@ -393,6 +394,8 @@ for (const seed of SEEDS)
       expect([MOURNERS.wisps.x, MOURNERS.wisps.z]).toEqual([...WISPS]);
       for (const [name, x, z] of FIVE) expect(from(x, z), `${name} at (${x}, ${z})`).toBeGreaterThanOrEqual(5);
       expect(from(...WISPS), 'the wisps').toBeGreaterThanOrEqual(8);
+      expect(from(MOURNERS.wraith.x, MOURNERS.wraith.z), 'the 3-life wraith grave').toBeGreaterThanOrEqual(8);
+      expect(inMourners(MOURNERS.wraith.x, MOURNERS.wraith.z), 'wraith on mourners ground').toBe(true);
     });
 
     it('8. nobody stays on top: from the trunk and the roof of the well the real player is on the ground within 4 s, and walks away', () => {
@@ -660,24 +663,79 @@ for (const seed of SEEDS)
       const { L: G } = built(seed, true);
       const g = placeOf(G).guards!;
       const n = bare.spawns.enemies.length;
-      expect(G.spawns.enemies.slice(0, n)).toEqual(bare.spawns.enemies);
-      const five = G.spawns.enemies.slice(n);
-      expect(five.map((e) => String(e.class))).toEqual(['sorcerer', 'heavy', 'phantom', 'wanderer', 'sorcerer']);
+      expect(G.spawns.enemies.filter((e) => e.groupId !== g.group)).toEqual(bare.spawns.enemies);
+      const five = G.spawns.enemies.filter((e) => e.groupId === g.group);
+      expect(five.map((e) => String(e.class))).toEqual(['sorcerer', 'heavy', 'phantom', 'wanderer', 'sorcerer', 'wisp']);
       expect(five.map((e) => e.id)).toEqual(g.ids);
-      expect(new Set(G.spawns.enemies.map((e) => e.id)).size, 'every id once').toBe(n + 5);
+      expect(new Set(G.spawns.enemies.map((e) => e.id)).size, 'every id once').toBe(n + 6);
       expect(Math.max(...g.ids)).toBeLessThan(10_000);
       expect(five.every((e) => e.groupId === g.group)).toBe(true);
       expect(g.group, 'fixed for good: the save keeps the fight by it').toBe(7701);
       expect(bare.spawns.enemies.some((e) => e.groupId === g.group)).toBe(false);
-      five.forEach((e, i) => {
+      five.slice(0, 5).forEach((e, i) => {
         expect([e.kind, e.patrol, e.ambush]).toEqual(['ninja', undefined, undefined]);
         const p = MOURNERS.five[i];
         expect([e.pos.x, e.pos.z, e.yaw]).toEqual([p.x, p.z, p.yaw]);
         expect([e.pos.x, e.pos.z], `the ${i + 1}. of the five`).toEqual([FIVE[i][1], FIVE[i][2]]);
         expect(Math.abs(e.pos.y - hf.height(p.x, p.z))).toBeLessThanOrEqual(0.01);
       });
+      const w = five[5];
+      expect([w.kind, w.id, w.pos.x, w.pos.z, w.yaw]).toEqual(['ninja', MOURNERS.wraith.id, MOURNERS.wraith.x, MOURNERS.wraith.z, MOURNERS.wraith.yaw]);
+      expect(w.ground?.length).toBeGreaterThan(0);
+      expect(w.patrol?.length).toBe(2);
       // (the place itself is the same with them)
       expect(JSON.stringify([G.solids, G.decor, G.hunts]) === JSON.stringify([L.solids, L.decor, L.hunts])).toBe(true);
+    }, T);
+
+    it('12b. their fight is one battle: its ground is the clearing with its hollow and the floor of the ronin, its rules are the plan, nothing speaks against it but the missing classes', () => {
+      expect((L.battles ?? []).some((b) => b.groupId === 7701), 'without the five no battle').toBe(false);
+      const { L: G } = built(seed, true);
+      const mine = (G.battles ?? []).filter((b) => b.groupId === 7701);
+      expect(mine.length).toBe(1);
+      const { ground, wisps, well, ...rules } = mine[0];
+      // (7712: the knight)
+      expect(rules).toEqual({ groupId: 7701, gap: 0.4, pressing: { max: 2, within: 6 }, opening: { quiet: 1.5, first: 7712, alone: 5, mourning: true } });
+      expect([wisps!.from.x, wisps!.from.z]).toEqual([...WISPS]);
+      expect([well!.x, well!.z]).toEqual([95.2, 563.1]);
+      for (const p of [wisps!.from, well!]) expect(Math.abs(p.y - hf.height(p.x, p.z))).toBeLessThanOrEqual(CM);
+      // the ground: all of the drawn one and of the ronin's floor; past them only at the narrow ends, and not far
+      const line = mournersOutline();
+      const toLine = (x: number, z: number) => Math.min(...line.map((a, i) => {
+        const b = line[(i + 1) % line.length];
+        const [dx, dz] = [b.x - a.x, b.z - a.z];
+        const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+        return Math.hypot(x - a.x - t * dx, z - a.z - t * dz);
+      }));
+      const missed: string[] = [];
+      let past = 0;
+      for (let x = 80; x <= 128; x += 0.25)
+        for (let z = 540; z <= 586; z += 0.25) {
+          const on = onGround(ground!, x, z);
+          const drawn = inMourners(x, z) || (x >= FLOOR.x0 && x <= FLOOR.x1 && z >= FLOOR.z0 && z <= FLOOR.z1);
+          if (drawn && !on) missed.push(`(${x}, ${z})`);
+          if (on && !drawn) past = Math.max(past, toLine(x, z));
+        }
+      expect(missed.slice(0, 10)).toEqual([]);
+      // (the ronin steps back, away from him: 8 m to the south and to the east of his post)
+      for (let k = 0; k <= 8; k += 0.5) expect([onGround(ground!, 109.3 + k, 562.5), onGround(ground!, 109.3, 562.5 - k)], `${k} m from the ronin's post`).toEqual([true, true]);
+      expect(onGround(ground!, ...START), 'he is on it where it begins').toBe(true);
+      // what the battles' own check says: only the classes that have no part yet, and exactly these wait in the data. RED HERE when a class is
+      // ready: take it from `MOURNERS.waiting`
+      const says = battleProblems(G).filter((t) => t.startsWith('Battle 7701'));
+      const lacks = says.flatMap((t) => /: \d+ \((\w+)\) is of a class that has no part/.exec(t)?.[1] ?? []);
+      console.log(`MOURNERS seed ${seed} the battle: ${ground!.length} boxes, at most ${past.toFixed(2)} m past the drawn ground; still without a part: ${[...new Set(lacks)].join(', ') || 'nobody'}`);
+      // (while QUIET_PLACES.read is still false on main, battleProblems warns that hunters do not read quiet places yet; once hunters read them, any overlap fails here)
+      expect(says.filter((t) => !/is of a class that has no part|no hunter reads quiet places yet/.test(t))).toEqual([]);
+      expect(past).toBeLessThanOrEqual(2.6);
+      expect([...new Set(lacks)].sort()).toEqual([...MOURNERS.waiting].sort());
+      if (seed !== 1) return;
+      // who waits stays away, one by one; with all of them waiting there is neither an enemy nor a battle
+      const knight = built(seed, true, ['sorcerer', 'phantom', 'wanderer', 'wisp']).L;
+      expect(knight.spawns.enemies.filter((e) => e.groupId === 7701).map((e) => e.id)).toEqual([7712]);
+      expect(knight.battles?.find((b) => b.groupId === 7701)?.opening?.first).toBe(7712);
+      const nobody = built(seed, true, ['sorcerer', 'heavy', 'phantom', 'wanderer', 'wisp']).L;
+      expect(nobody.spawns.enemies).toEqual(bare.spawns.enemies);
+      expect((nobody.battles ?? []).some((b) => b.groupId === 7701)).toBe(false);
     }, T);
 
     it("13. the growth does not overlap the hunt, and the ronin's floor is clear of both", () => {
