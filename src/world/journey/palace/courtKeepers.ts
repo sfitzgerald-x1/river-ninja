@@ -42,7 +42,7 @@ const [walkSouth, walkNorth] = GATE.walk.archers;
 const onWalk = (id: number, [x, z]: P2) => post(id, 'archer', x, GATE.walk.top, z, { walk: true, to: [(P.open.x0 + P.open.x1) / 2, (P.open.z0 + P.open.z1) / 2] });
 
 /** THE SORCERESS's CLASS: the Mechanics Lead's stand-in until the class `sorceress` is on main. Then this one word changes. */
-const SORCERESS: GarrisonPost['class'] = 'sorcerer';
+const SORCERESS: GarrisonPost['class'] = 'archer'; // WALK-THROUGH ONLY (never merge): held still, a sorcerer takes one blow and no second, and the gate would never open
 /** how far behind his gate the berserker stands, from the leaves' face in the wall */
 const BEHIND_HIS_GATE = 3;
 
