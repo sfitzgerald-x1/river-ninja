@@ -91,36 +91,6 @@ function crown(t:BigTree,kit:GardenForest,variant:number):{branch:T.BufferGeomet
   }
 }
 
-// Keep low fans beside the rail. Narrow the crown as a whole on the
-// path-facing side: bending individual leaf cards up creates pink streaks.
-function besideWalk(t:BigTree,g:T.BufferGeometry) {
-  const {decks,stairs}=plan.walk;
-  const p=g.attributes.position,r=bigTrunkRadius(t)+.11;
-  if(t.kind==='weeping') {
-    // This tree leans lengthwise above the pond. Preserve the whole reach
-    // of its trailing branches beyond the corner of the deck.
-    const lip=Math.max(...decks.map(b=>b.z1))-t.z+.09;
-    for(let i=0;i<p.count;i++) {
-      const u=p.getX(i),v=p.getZ(i);
-      if(u>r&&v<0) p.setZ(i,T.MathUtils.lerp(v,lip*Math.tanh(v/lip),T.MathUtils.smoothstep(u,r,2)));
-    }
-    return;
-  }
-  for(const b of [...decks,...stairs.map(s=>s.rect)]) {
-    const dx=Math.max(b.x0-t.x,t.x-b.x1),dz=Math.max(b.z0-t.z,t.z-b.z1);
-    const alongX=dx>dz,room=Math.max(dx,dz)-.08;
-    if(room>t.width*.72||room<=r) continue;
-    const sign=alongX?(t.x<b.x0?1:-1):(t.z<b.z0?1:-1);
-    for(let i=0;i<p.count;i++) {
-      const a=sign*(alongX?p.getX(i):p.getZ(i));
-      if(a<=r) continue;
-      const k=room-r;
-      const value=sign*(r+k*Math.tanh((a-r)/k));
-      if(alongX) p.setX(i,value); else p.setZ(i,value);
-    }
-  }
-}
-
 // The two inside cherries carry long leaders. Rise inside the rail first,
 // then fork outward into distinct bunches with daylight between them. Same
 // brush, atlas, lens test and draw as their lower, untouched blossom.
@@ -151,7 +121,8 @@ function highBoughs(t:BigTree) {
 // Bring the skirt up gradually rather than clipping the hanging ends in a
 // horizontal plane. The cherry can hang over the pond, never over its bridge.
 export function clearSkirt(t:BigTree,g:T.BufferGeometry) {
-  if(t.season==='spring') besideWalk(t,g);
+  // Ground clearance only. Let whole sprays cross the rail at every LOD;
+  // the shared sight shader opens the foreground, not the crown geometry.
   const p=g.attributes.position,r=bigTrunkRadius(t)+.096;
   const {shallow:s,littleBridge:b}=plan;
   const top=wallTree(t)?gardenHeight(t):0;
