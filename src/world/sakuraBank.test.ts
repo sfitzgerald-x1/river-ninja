@@ -84,7 +84,7 @@ describe("the earth bench under the sakura maze's trail", () => {
       expect(cross(w1)).toBeLessThanOrEqual(6);
       // (no step at z -148 or z -100, nor anywhere between)
       expect(grade(w1)).toBeLessThanOrEqual(A.maxGrade + 0.04);
-      expect(steep(h1), "camp 2's side path can be walked").toBeLessThanOrEqual(38);
+      expect(steep(h1), "camp 2's side path stays inside the bandit planner's 0.90 m / 1.5 m limit (<= 30 deg)").toBeLessThanOrEqual(30);
 
       expect(faces(on)).toEqual(faces(off));
       expect(newRibs).toEqual([]);
@@ -108,6 +108,7 @@ describe("the earth bench under the sakura maze's trail", () => {
         Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z));
       const nearWall = raisedOverHalf.map((q) => ({ ...q, dWall: Math.min(...wallBoxes.map((wb) => distBox(q.x, q.z, wb))) }));
       console.log(`SAKURA BANK RISE seed ${seed}: maxUp +${maxUp.toFixed(2)} m at ${maxUpAt}; cells >+0.5 m: ${nearWall.length} (min dist to wall/fence: ${nearWall.length ? Math.min(...nearWall.map((q) => q.dWall)).toFixed(1) + ' m' : 'none'})`, nearWall.slice(0, 6).map((q) => `(${q.x},${q.z}) +${q.dy.toFixed(2)}m d=${q.dWall.toFixed(1)}m`).join(', '));
+      expect(raisedOverHalf, 'no cell raised > 0.5 m near the King wall').toEqual([]);
 
       // (Sakura coder's pre-bank slope check: 0 cherries or undergrowth shifted outside our stretch, 0 trunks hanging/buried on it)
       const inStretch = (x: number, z: number) => x >= 55 && z >= -150 && z <= -98;
