@@ -378,7 +378,7 @@ export const ARCHER_AI = {
   farRadii: [11, 15] as readonly number[], // m: the wider ring searched when no near point has a line
   farReplan: 1.5, // s between wide searches
   /** Hard cap on groundTop probes in a single planBand call (bounds worst-case step time on stacked floors). */
-  planMaxProbes: 80,
+  planMaxProbes: 360,
   arrive: 0.5,
   stepDown: 1.5, // m: the deepest voluntary step down (never off a roof / perch)
   walkSample: 0.3, // m between path samples of the reachability check
@@ -2206,15 +2206,27 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    * drop deeper than ARCHER_AI.stepDown between samples, no rise above the jump clearance (or up unwalkable terrain), no
    * hazard, the body volume free of solids.
    */
-  walkLen(phys: PhysicsWorld, from: Vec3, dir: Vec3, maxLen: number, budget?: { left: number }): number {
+  walkLen(phys: PhysicsWorld, from: Vec3, dir: Vec3, maxLen: number, budget?: { left: number }, stops?: readonly number[]): number {
     const keep = this.keepsPost(from);
     let prevY = from.y;
     let ok = 0;
     const st = ARCHER_AI.walkSample;
-    const n = Math.ceil(maxLen / st - 1e-6);
     const shut = this.steer.closed;
+    // Build sample distances so every radius in `stops` is tested at its exact distance (bit-exact with per-radius walkLen)
+    const steps: number[] = [];
+    const n = Math.ceil(maxLen / st - 1e-6);
+    let si = 0;
     for (let i = 1; i <= n; i++) {
       const s = i === n ? maxLen : i * st;
+      while (stops && si < stops.length && stops[si] < s - 1e-6) {
+        if (stops[si] > 1e-6) steps.push(stops[si]);
+        si++;
+      }
+      steps.push(s);
+      while (stops && si < stops.length && stops[si] <= s + 1e-6) si++;
+    }
+    for (let idx = 0; idx < steps.length; idx++) {
+      const s = steps[idx];
       const x = from.x + dir.x * s;
       const z = from.z + dir.z * s;
       if (shut?.({ x: from.x + dir.x * ok, y: prevY, z: from.z + dir.z * ok }, x, z)) break; // (a battle's edge, or her own box)
@@ -2298,7 +2310,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       if (budget.left <= 0) break;
       const k = (startK + step) % ARCHER_AI.ringBearings;
       const dir = forwardFromYaw((k / ARCHER_AI.ringBearings) * Math.PI * 2 + this.id * 0.37);
-      const len = this.walkLen(phys, this.pos, dir, maxR, budget);
+      const len = this.walkLen(phys, this.pos, dir, maxR, budget, radii);
       for (const r of radii) {
         if (len < r - 1e-6) continue;
         const x = this.pos.x + dir.x * r;
@@ -2490,9 +2502,11 @@ export class ArcherActor implements EnemyActor, PressureArcher {
 
     // POSITION
     // (Lead aead858b part 3: an archer with a level post does not search at all while she holds it; she plans only once she has left it)
+    const hasShotHere = this.seen && range <= this.reachNow(ctx) && ctx.physics.lineOfSight(bow, Pc);
     const holdsAuthoredPost =
       (this.watch.length > 0 || this.guardBox !== null || this.fortId !== undefined) &&
       !this.fleeing &&
+      hasShotHere &&
       distXZ(this.pos, this.post) <= 0.6 &&
       Math.abs(this.pos.y - this.post.y) <= ARCHER_AI.postSurfaceDy;
     if (holdsAuthoredPost) {
