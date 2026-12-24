@@ -94,8 +94,41 @@ describe("the earth bench under the sakura maze's trail", () => {
       expect(fence(off).length).toBeGreaterThan(1000);
       expect(fence(on) === fence(off), 'the curving fence and its camp').toBe(true);
 
-      // (the Mechanics Lead's standing row)
+      // (the Mechanics Lead's standing row + rise check)
       expect(posts.filter((q) => q.d < 3), 'posts and patrols within 3 m of an edited cell').toEqual([]);
+      let maxUp = 0, maxUpAt = '';
+      const raisedOverHalf: { x: number; z: number; dy: number }[] = [];
+      for (const [qx, qz] of moved) {
+        const dy = h1.height(qx, qz) - h0.height(qx, qz);
+        if (dy > maxUp) { maxUp = dy; maxUpAt = `(${qx}, ${qz})`; }
+        if (dy > 0.5) raisedOverHalf.push({ x: qx, z: qz, dy });
+      }
+      const wallBoxes = on.solids.filter((s) => s.tag === 'king-wall' || s.tag === 'sakura-toll-wall' || s.tag === 'sakura-hidden-fence').map((s) => s.box);
+      const distBox = (x: number, z: number, b: { min: { x: number; z: number }; max: { x: number; z: number } }) =>
+        Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z));
+      const nearWall = raisedOverHalf.map((q) => ({ ...q, dWall: Math.min(...wallBoxes.map((wb) => distBox(q.x, q.z, wb))) }));
+      console.log(`SAKURA BANK RISE seed ${seed}: maxUp +${maxUp.toFixed(2)} m at ${maxUpAt}; cells >+0.5 m: ${nearWall.length} (min dist to wall/fence: ${nearWall.length ? Math.min(...nearWall.map((q) => q.dWall)).toFixed(1) + ' m' : 'none'})`, nearWall.slice(0, 6).map((q) => `(${q.x},${q.z}) +${q.dy.toFixed(2)}m d=${q.dWall.toFixed(1)}m`).join(', '));
+
+      // (Sakura coder's pre-bank slope check: 0 cherries or undergrowth shifted outside our stretch, 0 trunks hanging/buried on it)
+      const inStretch = (x: number, z: number) => x >= 55 && z >= -150 && z <= -98;
+      const keyXZ = (x: number, z: number) => `${x.toFixed(2)},${z.toFixed(2)}`;
+      const blossoms = (l: Level) => new Set(l.decor.filter((d) => d.kind === 'blossom' && !inStretch(d.pos.x, d.pos.z)).map((d) => keyXZ(d.pos.x, d.pos.z)));
+      const bOff = blossoms(off), bOn = blossoms(on);
+      const bGone = [...bOff].filter((k) => !bOn.has(k)), bNew = [...bOn].filter((k) => !bOff.has(k));
+      const under = (l: Level) => new Set(l.decor.filter((d) => d.kind === 'grass' && d.tag !== 'sakura-bank' && !inStretch(d.pos.x, d.pos.z)).map((d) => keyXZ(d.pos.x, d.pos.z)));
+      const uOff = under(off), uOn = under(on);
+      const uGone = [...uOff].filter((k) => !uOn.has(k)), uNew = [...uOn].filter((k) => !uOff.has(k));
+      const badTrunks = on.solids.filter((s) => s.tag === 'trunk' && inStretch((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2)).filter((s) => {
+        const mx = (s.box.min.x + s.box.max.x) / 2, mz = (s.box.min.z + s.box.max.z) / 2, gy = h1.height(mx, mz);
+        return s.box.min.y > gy - 0.1 || s.box.min.y < gy - 1.2;
+      });
+      console.log(`SAKURA BANK WOOD seed ${seed}: outside stretch cherries gone=${bGone.length} new=${bNew.length}, undergrowth gone=${uGone.length} new=${uNew.length}, bad trunks on stretch=${badTrunks.length}`);
+      expect(bGone, 'cherries gone outside stretch').toEqual([]);
+      expect(bNew, 'cherries new outside stretch').toEqual([]);
+      expect(uGone, 'undergrowth gone outside stretch').toEqual([]);
+      expect(uNew, 'undergrowth new outside stretch').toEqual([]);
+      expect(badTrunks.map((s) => s.id), 'hanging or buried trunks on stretch').toEqual([]);
+
       expect(bankDecor).toBeGreaterThan(10);
       expect(stones).toBeGreaterThan(0);
     }, 600_000);

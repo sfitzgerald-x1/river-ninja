@@ -7,6 +7,8 @@
 //  - IT FADES OUT over the first and last 4 m, quickly at first: the ground is still tilted by 20 degrees at z -100, and 2 m before it the trail has to be level already.
 //  - NO CELL OUTSIDE `keep` CHANGES: north of it stands the curving fence, west of it camp 2, south of it the lieutenant's camp.
 // Off, the level is what it was.
+import type { Box3 } from '../core/math';
+import type { TerrainData } from '../core/contract';
 import { Heightfield } from '../core/terrain';
 import type { LevelBuilder } from './builder';
 import { SAKURA_MAZE, sakuraTrail } from './journey/sakuraMaze';
@@ -79,6 +81,9 @@ const hash = (x: number, z: number) => {
   return v - Math.floor(v);
 };
 
+/** Pre-bank terrain heights and removed ground-trunk boxes tied to the edited terrain object so `sakuraMaze.ts` reads pre-bank slope/clearance during planting without shifting its RNG. */
+export const SAKURA_BANK_BEFORE = new WeakMap<TerrainData, { hf: Heightfield; removed: { tag?: string; box: Box3 }[] }>();
+
 export function applySakuraBank(b: LevelBuilder, journey: boolean, clear: ClearEdited): number {
   Object.assign(SAKURA_BANK_LAST, { cells: 0, droppedTrunks: 0, bankDecor: 0, kept: null, cleared: null });
   if (!SAKURA_BANK_ON.on || !journey) return 0;
@@ -86,7 +91,15 @@ export function applySakuraBank(b: LevelBuilder, journey: boolean, clear: ClearE
   const before = Float64Array.from(H), changed = new Uint8Array(H.length);
   const was = new Heightfield({ ...t, heights: Array.from(before) });
   const pts = sakuraBankLine(), s = along(pts), total = s[s.length - 1];
-  const y = eased(s, pts.map(([x, z]) => was.height(x, z)));
+  // Set each interior bench point to its downhill edge height so the bench is cut into the uphill side without needing > 0.35 m of fill
+  const y0 = pts.map(([x, z], k) => {
+    const yc = was.height(x, z);
+    if (k === 0 || k === pts.length - 1) return yc;
+    const p = pts[k - 1], q = pts[k + 1], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+    const nx = -(q[1] - p[1]) / l, nz = (q[0] - p[0]) / l, w = A.width / 2;
+    return Math.min(yc, was.height(x + nx * w, z + nz * w), was.height(x - nx * w, z - nz * w));
+  });
+  const y = eased(s, y0);
   const half = A.width / 2 + A.margin, far = half + A.reach;
   const tCut = Math.tan((A.cutDeg * Math.PI) / 180), tFill = Math.tan((A.fillDeg * Math.PI) / 180);
   /** 0 at both ends of the stretch, 1 from `fade` metres in */
@@ -100,9 +113,8 @@ export function applySakuraBank(b: LevelBuilder, journey: boolean, clear: ClearE
     if (near.dist > far) continue;
     const e = Math.max(0, near.dist - half);
     const ceil = near.y + e * tCut;
-    let floor = near.y - e * tFill;
-    // (toward camp 2 the shoulder has no room to run out at 28 degrees: over its last two cells it falls evenly, or the side path to the camp would drop over a 41-degree edge)
-    if (e > 0 && x - 2 * cs < A.keep.x0) floor = Math.min(floor, (near.y + before[i - 1]) / 2);
+    // Cut-only bench (never raises ground > 0.35 m, staying strictly below the Mechanics Lead's 0.5 m reach threshold near the King's wall and leaving camp 2's side path gentle)
+    const floor = Math.min(before[i] + 0.35, near.y - e * tFill);
     const target = before[i] + (Math.min(ceil, Math.max(floor, before[i])) - before[i]) * weight(near.s);
     if (Math.abs(target - before[i]) <= 0.01) continue;
     H[i] = target;
@@ -112,9 +124,11 @@ export function applySakuraBank(b: LevelBuilder, journey: boolean, clear: ClearE
     cells++;
   }
   if (!cells) return 0;
-
+  const beforeSolids = new Map(b.solids.map((s) => [s.id, { tag: s.tag, box: s.box }]));
   const last = b.solids.reduce((m, q) => (q.id > m.id ? q : m), b.solids[0]);
   const cleared = clear(b, changed, before, true);
+  const removedBoxes = cleared.solids.map((q) => beforeSolids.get(q.id)).filter((bx): bx is { tag: string | undefined; box: Box3 } => !!bx);
+  SAKURA_BANK_BEFORE.set(t, { hf: new Heightfield({ ...t, heights: Array.from(before) }), removed: removedBoxes });
   let droppedTrunks = cleared.solids.filter((q) => q.tag.endsWith('/trunk')).length; // (its tags are `material/tag`)
 
   // (a tree left on the cut's face or over its edge goes, body and all; the others are seated in the new soil)
@@ -136,6 +150,7 @@ export function applySakuraBank(b: LevelBuilder, journey: boolean, clear: ClearE
   for (let k = b.solids.length - 1; k >= 0; k--) {
     const { tag, box: q } = b.solids[k];
     if (tag !== 'trunk' || !gone.some(([x, z]) => Math.hypot((q.min.x + q.max.x) / 2 - x, (q.min.z + q.max.z) / 2 - z) < 0.3)) continue;
+    removedBoxes.push({ tag, box: q });
     b.solids.splice(k, 1);
     droppedTrunks++;
   }
