@@ -392,7 +392,9 @@ export const ARCHER_AI = {
    *  for it at most, if nothing comes of it. */
   harried: { after: 3, turn: 1 },
   noDraw: { shrineR: 15, shrineDy: 6, ambushMargin: 13, answerFor: 3 }, // (ambushMargin sized on leg 3's terrace: at 10 m K2's archer 2101 still hit a player fighting K3 13.1–14.0 m from its trigger (33 pips in 20 fights); at 13 m and above, nothing (0 arrows in 20); 13 m covers K3's whole fight square (± 6 m round its 3 m trigger) and stops 5 m short of K2's ground)
-  battleSilent: 6, // m (3D, feet to feet): a member of a battle begins no draw at a player this near
+  battleSilent: 6, // m (3D, feet to feet): a member of a battle begins no draw at a player this near while stepping back
+  battleAtBay: 2.0, // s inside battleSilent without gaining > battleGainDist m: turns at bay and draws on the battle's turn (Lead 521f54e0)
+  battleGainDist: 0.25, // m of distance gained inside battleSilent needed to reset the battleAtBay clock
   bowHeight: 1.35, // m above the feet: where the arrow leaves
   bowForward: 0.45, // m in front of the body axis
   friendlyClear: 0.6, // m: a living squad-mate this close to the solved path (anywhere before the target) blocks the shot
@@ -828,6 +830,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** s he has been close behind her since her last shot, and since when she has stood at bay for one (turnsAtBay). */
   private harriedT = 0;
   private atBayAt: number | null = null;
+  /** Seconds spent inside `battleSilent` in a battle without gaining distance (`battleAtBay` -> turns at bay). */
+  private battleCornerT = 0;
+  private battleCornerBestD = Infinity;
   /** Every other group's ground, for the rule beyond 30 m and for the one within it (each built once), and whether he has hit her since she last lost him. */
   private grounds: readonly Ground[] | null = null;
   private nearGrounds: HerGrounds | null = null;
@@ -1713,9 +1718,36 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (!this.bound(ctx)) return false;
     return standsBy(ctx.physics, this) || this.edge(ctx, ctx.player) || wrongSide(ctx.physics, this, this.pos.x, this.pos.z);
   }
-  /** A member of a battle begins no draw at one this near. */
+  /** True once a battle archer inside `battleSilent` (6 m) has not gained distance for `battleAtBay` (2 s). */
+  private battleAtBay(): boolean {
+    return this.battleCornerT >= ARCHER_AI.battleAtBay - 1e-9;
+  }
+  /** A member of a battle begins no draw at one this near — lifted once she turns at bay after 2 s without gaining distance. */
   private tooNear(ctx: SimContext): boolean {
-    return !!ctx.player && !!battleOf(ctx.level, this.groupId) && dist3(this.pos, ctx.player.pos) <= ARCHER_AI.battleSilent;
+    return !!ctx.player && !!battleOf(ctx.level, this.groupId) && dist3(this.pos, ctx.player.pos) <= ARCHER_AI.battleSilent && !this.battleAtBay();
+  }
+  /** Nearest standable spot inside `this.guardBox` from which `lineOfSight(bow, chest, isOpenRail)` is clear, or null. */
+  private boxLineSpot(ctx: SimContext, P: Vec3): Vec3 | null {
+    const gb = this.guardBox;
+    if (!gb) return null;
+    const chest = this.chestAt(P);
+    const phys = ctx.physics;
+    const pad = BODY_SIZE.ninja.radius + 0.05;
+    const R = BODY_SIZE.ninja.radius, H = BODY_SIZE.ninja.height;
+    let best: Vec3 | null = null, bestD = Infinity;
+    for (let x = gb.min.x + pad; x <= gb.max.x - pad + 1e-6; x += 0.4) {
+      for (let z = gb.min.z + pad; z <= gb.max.z - pad + 1e-6; z += 0.4) {
+        const g = phys.groundHeight(x, z, this.pos.y + 0.6);
+        if (Math.abs(g.y - this.pos.y) > 0.35 || phys.waterAt(x, z)) continue;
+        const c = { x, y: g.y, z };
+        if (!phys.isFree({ min: { x: x - R, y: g.y + 0.05, z: z - R }, max: { x: x + R, y: g.y + H, z: z + R } })) continue;
+        const bow = this.bowAt(c, yawToward(c, P));
+        if (!phys.lineOfSight(bow, chest, isOpenRail)) continue;
+        const dd = distXZ(this.pos, c);
+        if (dd < bestD) { bestD = dd; best = c; }
+      }
+    }
+    return best;
   }
   /** One warning at a time: may hers begin now? The last check before one. */
   private myTurn(ctx: SimContext, warning: number): boolean {
@@ -2451,6 +2483,24 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     // perched: ≥ perchHeight above his feet; once perched it holds (hysteresis) while he climbs toward it, until he
     // stands on its surface within perchBreak
     this.perched = dy >= ARCHER.perchHeight - 0.05 || (this.perched && dy > -ARCHER_AI.surfaceDy && !onMySurface);
+    // BATTLE AT-BAY CLOCK (Lead 521f54e0): inside 6 m in a battle, track whether she is gaining distance.
+    // `battleCornerBestD` only grows while inside 6 m, so stepping in and out cannot reset her clock.
+    const inBat = !!battleOf(ctx.level, this.groupId);
+    if (inBat && ctx.player) {
+      const d3 = dist3(this.pos, ctx.player.pos);
+      if (d3 <= ARCHER_AI.battleSilent) {
+        if (this.battleCornerBestD === Infinity) this.battleCornerBestD = d3;
+        if (d3 > this.battleCornerBestD + ARCHER_AI.battleGainDist) {
+          this.battleCornerBestD = d3;
+          this.battleCornerT = 0;
+        } else {
+          this.battleCornerT += dt;
+        }
+      } else {
+        this.battleCornerT = 0;
+        this.battleCornerBestD = Infinity;
+      }
+    }
     const threat = d < ARCHER.retreatWithin && Math.abs(dy) < ARCHER.perchHeight + 2;
     const mayFlee = !this.perched || onMySurface;
     const speed = ARCHER.chaseSpeed * this.variance.speed;
@@ -2458,6 +2508,25 @@ export class ArcherActor implements EnemyActor, PressureArcher {
 
     // RETREAT / CORNERED
     if (mayFlee && (threat || (this.fleeing && d < ARCHER.retreatWithin + ARCHER_AI.fleeHysteresis))) {
+      if (inBat && this.battleAtBay()) {
+        // Cornered inside 6 m in a battle: keep jab at arm's length, step within guardBox if cover/edge blocks her line,
+        // and fall through to SHOOT once she has a line (asked of the battle's turn with her full draw).
+        if (this.seen && d <= ARCHER.jabRange + 0.2 && Math.abs(dy) < 1.2) { this.tryJab(ctx); return; }
+        const bowHere = this.bowAt(this.pos, yawToward(this.pos, P));
+        const chestHere = this.chestAt(P);
+        if (!ctx.physics.lineOfSight(bowHere, chestHere, isOpenRail)) {
+          const spot = this.boxLineSpot(ctx, P);
+          if (spot && distXZ(this.pos, spot) > 0.15) {
+            this.role = 'reposition';
+            this.moveTo(ctx, spot, speed, 0.15);
+            return;
+          }
+          this.role = 'cornered';
+          this.wantYaw = yawToward(this.pos, P);
+          return;
+        }
+        // Clear line while at bay in a battle: fall through to SHOOT!
+      } else {
       if (this.turnsAtBay(ctx, P)) return;
       if (!this.fleeing || this.nextPlan <= 0 || (this.retreatTo && distXZ(this.pos, this.retreatTo) < ARCHER_AI.arrive)) {
         const plan = this.planRetreat(ctx, P);
@@ -2476,6 +2545,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       const r = this.moveTo(ctx, this.retreatTo, speed, ARCHER_AI.arrive);
       if (r !== 'moving') this.nextPlan = Math.min(this.nextPlan, 0.1);
       return;
+      }
     }
     if (this.fleeing) {
       this.fleeing = false;
@@ -2915,6 +2985,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.shot = 'draw';
     this.harriedT = 0;
     this.atBayAt = null;
+    this.battleCornerT = 0;
+    this.battleCornerBestD = Infinity;
     this.drawAt = ctx.time;
     this.drawDur = drawDur;
     this.late = 0;

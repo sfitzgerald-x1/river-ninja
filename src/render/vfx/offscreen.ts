@@ -42,6 +42,8 @@ export const EXPIRE_FADE = 0.3;
 const AIR_SPARE = 0.5;
 /** How long a mark in the picture outlasts the last frame on which nothing of her could be seen (s). */
 const HOLD = 0.2;
+/** Bridge a single clear frame at a post's edge, even at 30 Hz. */
+const BALL_HOLD = 0.04;
 /** The ways it may point at her place: down, from the left, from the right, up. */
 const OVER = [Math.PI / 2, 0, Math.PI, -Math.PI / 2];
 const CHEST = 1.2;
@@ -52,7 +54,7 @@ const ARROW_R = 0.12;
 export const PULSE_LOW = 0.8;
 const RECTS = 24;
 /** Not an actor: the id of a mark to a landing spot. */
-const SPOT = -2;
+const SPOT = -2, VOLLEY = -3, FIRE_GAP = Math.PI / 9; // separate incoming directions over 20°
 
 interface Tell { /** her arrow is in the air (its projectile, else -1): from 40 m it takes over a second to him, and the mark stays with it */ shot: number; /** s until it is with him */ eta: number; /** she draws again while it flies: one mark for both, the arrow's first; the new draw keeps its own time until then */ again: boolean; /** his view says so itself (`signHidden`): his warning runs and nothing of it can be read */ sign: boolean; nextKind: Kind; nextAge: number; nextDuration: number; /** meant for somebody else for now: kept, not painted */ aside: boolean; /** in the picture (its place there, px), and for how long yet its mark hangs there */ over: boolean; sx: number; sy: number; held: number; live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean; /** s left at most of the leap it has become, and that landing's tell id */ air: number; landing: number; /** has he had a view since this began? */ viewed: boolean; /** where a thrown fire will land, not an attacker: whose it is, and that landing's tell id */ spot: boolean; owner: number; tell: number; angle: number; alpha: number; /** where on the edge it was last drawn (screen angle; NaN: nowhere yet) */ at: number }
 
@@ -118,6 +120,9 @@ const colour = (k: Kind) => (k === 'sweep' || k === 'slam' || k === 'thrust' ? P
 export class OffscreenTells {
   private tells: Tell[] = Array.from({ length: TELLS }, newTell);
   private order: Tell[] = [];
+  // Later volleys have no wind-up. Keep their ids separately from the caster's
+  // sign, which belongs only to the time he is gathering fire.
+  private balls = new Map<number, { ids: number[]; flying: ProjectileView[]; marks: Tell[] }>();
   /** This frame's marks, the most important first (`shown` of them); the first MAX_MARKS are painted in full. Read by tests. */
   readonly marks = Array.from({ length: MAX_MARKS }, newMark);
   shown = 0;
@@ -161,6 +166,12 @@ export class OffscreenTells {
     const down = (id: number, landing: number) => { for (const t of this.tells) if (t.live && t.id === id && t.air > 0 && t.landing === landing) { t.air = 0; t.ended = 0; } };
     return [
       bus.on('enemyTelegraph', e => { open(e.enemyId, e.kind, e.pos, e.duration); }),
+      bus.on('throw', e => {
+        if (e.kind !== 'fireBolt') return;
+        let volley = this.balls.get(e.ownerId);
+        if (!volley) this.balls.set(e.ownerId, volley = { ids: [], flying: [], marks: [] });
+        volley.ids.push(e.projectileId);
+      }),
       // She has let go: the warning she drew under goes over to her arrow. (One meant for somebody else has none.)
       bus.on('throw', e => { if (e.kind !== 'arrow') return; for (const t of this.tells) if (t.live && t.id === e.ownerId && t.kind === 'shoot' && !t.aside && !t.spot) { t.shot = e.projectileId; t.eta = 0; t.again = false; t.ended = -1; t.seen = t.checked = true; } }),
       // He has leapt (his `telegraph` clears as he takes off): the mark holds from his announced landing until that settles.
@@ -188,7 +199,7 @@ export class OffscreenTells {
     ];
   }
 
-  clear() { for (const t of this.tells) t.live = false; for (const g of this.strikes) g.left = 0; this.shown = 0; }
+  clear() { this.balls.clear(); for (const t of this.tells) t.live = false; for (const g of this.strikes) g.left = 0; this.shown = 0; }
   /** Strikes announced on the ground and not over yet, by their owner (`left`: s at most, should no end ever come). */
   private strikes: { owner: number; id: number; left: number }[] = [];
   private striking(owner: number) { for (const g of this.strikes) if (g.left > 0 && g.owner === owner) return true; return false; }
@@ -198,8 +209,9 @@ export class OffscreenTells {
     this.lapse += simDt;
     for (const g of this.strikes) if (g.left > 0) g.left -= simDt;
     let him: number | undefined, me: CharacterView | undefined; for (let i = 0; i < views.length; i++) if (views[i].kind === 'player') { me = views[i]; him = me.id; break; }
+    if (this.balls.size) this.followFire(views, shots, me);
     for (const t of this.tells) {
-      if (!t.live) continue;
+      if (!t.live || t.id === VOLLEY) continue;
       if (t.spot) { // (its thrower may fall meanwhile: it comes down all the same)
         if (t.ended >= 0) { if ((t.ended += simDt) > END_FADE) t.live = false; } else if ((t.age += simDt) > t.duration + (t.tell < 0 ? 0 : AIR_SPARE)) t.ended = 0;
         continue;
@@ -251,12 +263,72 @@ export class OffscreenTells {
     }
   }
 
+  private followFire(views: readonly CharacterView[], shots?: readonly ProjectileView[], me?: CharacterView) {
+    for (const [owner, volley] of this.balls) {
+      // Only classify the new ids. 'fan' is his sky rain, with landing marks of
+      // its own. A change of spell never reclassifies a bolt already in flight.
+      const old = volley.flying.length;
+      if (volley.ids.length > old) {
+        const caster = views.find(v => v.id === owner);
+        if (caster?.ninjaClass !== 'sorcerer' || caster.castPattern === 'fan' || elsewhere(caster, me?.id)) volley.ids.length = old;
+      }
+      let count = 0;
+      if (me && shots) for (const id of volley.ids) {
+        const q = shots.find(s => s.id === id);
+        if (!q || q.stuck || q.owner !== 'enemy' || q.kind !== 'fireBolt') continue;
+        const { pos, vel } = q, chest = me.pos.y + (me.height ?? BODY_SIZE.player.height) / 2;
+        const closing = (me.pos.x-pos.x)*vel.x + (chest-pos.y)*vel.y + (me.pos.z-pos.z)*vel.z;
+        if (!(closing > 0)) continue;
+        volley.flying[count] = q;
+        volley.ids[count++] = id;
+      }
+      volley.flying.length = volley.ids.length = count;
+      if (!count) {
+        for (const t of volley.marks) t.live = false;
+        this.balls.delete(owner);
+      }
+    }
+  }
+
   private lapse = 0;
   /** Decide this frame's marks (no drawing). `dt`: s since the last frame's (by itself: the sim time gone by). */
   layout(w: number, h: number, camera: T.Camera, player: CharacterView | undefined, dt = this.lapse) {
     this.shown = 0; this.lapse = 0;
     if (!player || player.hp <= 0) return;
     const v = this.v;
+    // Visibility belongs to this camera, not the simulation update. A visible
+    // ball must not hide another coming from behind.
+    for (const { marks, flying } of this.balls.values()) {
+      const distance = (q: ProjectileView) => {
+        v.copy(q.pos).sub(player.pos); v.y -= (player.height ?? BODY_SIZE.player.height)/2;
+        return v.lengthSq();
+      };
+      flying.sort((a,b) => distance(a)-distance(b));
+      let n = 0;
+      for (const q of flying) {
+        v.copy(q.pos).project(camera);
+        const over = v.z >= -1 && v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1;
+        if (!over) {
+          const bearing = Math.atan2(q.pos.x-player.pos.x, q.pos.z-player.pos.z);
+          if (marks.some((m,i) => i < n && !m.over && Math.abs(round(bearing,Math.atan2(m.x-player.pos.x,m.z-player.pos.z))) <= FIRE_GAP)) continue;
+        }
+        // Keep the overlap with its projectile when distance order changes.
+        let old = marks.findIndex((m,i) => i >= n && m.shot === q.id);
+        if (old < 0) {
+          old = marks.length;
+          const t = this.tells.find(s => !s.live) ?? newTell();
+          if (!this.tells.includes(t)) this.tells.push(t);
+          marks.push(Object.assign(t, newTell(), { id: VOLLEY, kind: 'fire', live: true, checked: true, age: 1, duration: 1 }));
+        }
+        const t = marks[old];
+        marks[old] = marks[n];
+        marks[n++] = t;
+        t.over = over; t.sx = (v.x + 1) / 2 * w; t.sy = (1 - v.y) / 2 * h;
+        t.at = NaN; t.shot = q.id; t.eta = Math.sqrt(distance(q)) / Math.hypot(q.vel.x,q.vel.y,q.vel.z);
+        t.x = q.pos.x; t.y = q.pos.y - CHEST; t.z = q.pos.z;
+      }
+      while (marks.length > n) marks.pop()!.live = false;
+    }
     // Camera heading on the ground (pitch-free): forward, and its right.
     camera.getWorldDirection(this.fwd); this.fwd.y = 0;
     if (this.fwd.lengthSq() < 1e-8) this.fwd.set(0, 0, -1);
@@ -266,17 +338,22 @@ export class OffscreenTells {
     const order = this.order; order.length = 0;
     for (const t of this.tells) {
       if (!t.live || !t.checked || t.aside || this.hidden(t.id)) { t.at = NaN; t.held = 0; continue; }
-      v.set(t.x, t.y + (t.spot ? 0.2 : CHEST), t.z).project(camera);
-      t.over = v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1;
+      if (t.id !== VOLLEY) {
+        v.set(t.x, t.y + (t.spot ? 0.2 : CHEST), t.z).project(camera);
+        t.over = v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1;
+      }
       if (t.over) { // on screen: its own tell shows it (at a landing spot, the small flames), or the mark does (and stays a moment, for one who slips in and out of sight)
         t.at = NaN;
         // Mechanics already handles brief occlusion for signHidden. Never add a second hold.
         if (t.sign) t.held = 0;
         else {
-          t.held = (t.shot >= 0 ? !this.sees(t.x, t.y + CHEST, t.z) : this.unseen(t.id)) ? HOLD : t.held - dt;
+          const covered = t.shot >= 0 ? !this.sees(t.x, t.y + CHEST, t.z) : this.unseen(t.id);
+          t.held = covered ? (t.id === VOLLEY ? BALL_HOLD : HOLD) : t.held - dt;
           if (t.held <= 0) continue;
         }
-        t.sx = (v.x + 1) / 2 * w; v.set(t.x, t.y + 2.1, t.z).project(camera); t.sy = (1 - v.y) / 2 * h;
+        if (t.id !== VOLLEY) {
+          t.sx = (v.x + 1) / 2 * w; v.set(t.x, t.y + 2.1, t.z).project(camera); t.sy = (1 - v.y) / 2 * h;
+        }
       } else t.held = 0;
       const dx = t.x - player.pos.x, dz = t.z - player.pos.z;
       const side = dx * rx + dz * rz, ahead = dx * fx + dz * fz;
@@ -300,7 +377,7 @@ export class OffscreenTells {
       let k = this.marks[0], shared = false;
       for (let i = 0; i < this.shown && !shared; i++) {
         const m = this.marks[i]; if (m.over !== t.over) continue;
-        if (t.over ? Math.hypot(m.sx - t.sx, m.sy - t.sy) < 1.5 * markSize(w, h) : Math.abs(round(m.angle, t.angle)) < MERGE_ANGLE) { k = this.marks[i]; shared = true; }
+        if (t.over ? Math.hypot(m.sx - t.sx, m.sy - t.sy) < 1.5 * markSize(w, h) : Math.abs(round(m.angle, t.angle)) < (t.id === VOLLEY ? FIRE_GAP : MERGE_ANGLE)) { k = this.marks[i]; shared = true; }
       }
       if (shared) { k.count++; k.alpha = Math.max(k.alpha, t.alpha); k.urgency = Math.max(k.urgency, urgency); continue; }
       if (this.shown === this.marks.length) this.marks.push(newMark());
