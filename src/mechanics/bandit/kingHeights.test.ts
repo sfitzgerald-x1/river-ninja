@@ -111,7 +111,7 @@ describe('the Bandit King and a player on another floor', () => {
 describe('the Bandit King and a player who steps off a roof he had no way to', () => {
   // (that no way led to the roof must not outlast the step: he asks for a way to where the player is now)
   it.each([
-    ['onto the east bridge', [22.5, 6.02, -145], null],
+    ['onto the east bridge, he in his court (what must not change: so it was without the rule too)', [22.5, 6.02, -145], null],
     ['into the stream', [24.5, 3.22, -145.5], null],
     ['onto the east bridge, he in the stream beside it', [22.5, 6.02, -145], [22, 2.95, -143]],
   ] as [string, P3, P3 | null][])('%s: within 4 s he is 2 m nearer or has begun an attack, and he hits', (name, to, king) => {
@@ -189,6 +189,7 @@ describe('what stays as it was', () => {
     expect(a).toEqual(b);
   }, T);
   // (his rule for another floor once had him ask for a way up there again and again, and lose the one he was on: 403 m in a minute instead of 204, and no attack either way)
+  // (from the second of the two he now finds a place to throw from: 4 throws that hit where he had none, for 215 m instead of 205)
   it.each([[14.5, 15.01, -159.5], [13, 15.81, -161.7]] as P3[])('the tower at his fort, (%f, %f, %f), no way up and no line from below: he runs no more than without the rules', (...at) => {
     const a = play(journey(), theKing(journey()), at, null, 60);
     KING_TEST.heights = false;
