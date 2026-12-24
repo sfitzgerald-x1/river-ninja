@@ -681,11 +681,13 @@ export class InkCharacterRenderer implements CharacterRenderer {
   // every frame. A sync stamp also works for repeated paused redraws.
   private stamp = 0;
   private retire = (actor: ActorInk, id: number) => {
-    if (actor.seen === this.stamp) return;
+    if (actor.seen !== this.stamp) this.discard(actor, id);
+  };
+  private discard(actor: ActorInk, id: number) {
     actor.dispose();
     this.actors.delete(id);
     this.weaponTips.delete(id);
-  };
+  }
   private projectileIDs = new Set<number>();
   private star = throwingStar();
   private arrow = arrowGeometry();
@@ -829,6 +831,10 @@ export class InkCharacterRenderer implements CharacterRenderer {
       this.cleaverTips.clear();
       this.snowContacts.clear();
       for (const [id, actor] of this.actors) {
+        if (actor.variant === 'shogun' && actor.armoured) {
+          this.discard(actor, id);
+          continue;
+        }
         actor.plants?.reset();
         if (actor.variant !== 'berserker' && actor.variant !== 'lieutenant') continue;
         actor.dispose();

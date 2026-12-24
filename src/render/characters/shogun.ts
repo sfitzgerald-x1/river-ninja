@@ -178,8 +178,13 @@ function kabuto(b: Brush) {
 
 function skirt(b: Brush) {
   b.joint = 'hips';
-  // Keep the lining inside the belt so it cannot bridge the moving seams.
-  b.plate(black, 0, -0.115, 0, 0.92, 0.202, 0.71, 0.87);
+  // Fold the lining under the seat, not across the moving front seams.
+  // The rear hem bears his weight on the garden stone (0.345 m / 0.32).
+  b.loft(black, [
+    [0, -1.058, -.36, .001], [0, -1.052, -.36, .38, .31],
+    [0, -.7, -.36, .51, .36], [0, -.115, -.27, .72, .41],
+    [0, .087, -.27, .001],
+  ], 14, 0);
   // Eight independent fans of sliding lames. Shorten the two side
   // panels to expose the knee as it passes the supporting leg.
   for (let j = 0; j < 8; j++) {
