@@ -770,10 +770,10 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         if (shown.towerLord && shown.keeper) {
           const tl = shown.towerLord;
           tl.elapsed += dt;
-          if (tl.elapsed < 0.9) put(shown.keeper, tl.start);
-          else if (tl.elapsed < 1.55) put(shown.keeper, lerp3(tl.start, tl.edge, (tl.elapsed - 0.9) / 0.65));
+          if (tl.elapsed < 0.6) put(shown.keeper, tl.start);
+          else if (tl.elapsed < 1.25) put(shown.keeper, lerp3(tl.start, tl.edge, (tl.elapsed - 0.6) / 0.65));
           else put(shown.keeper, tl.edge);
-          if (!tl.gateOpened && tl.elapsed >= 3.45 - 1e-9) {
+          if (!tl.gateOpened && tl.elapsed >= 3.15 - 1e-9) {
             tl.gateOpened = true;
             openDoor(2);
             for (const { ids, caster } of tl.pendingCalls) {
@@ -1091,25 +1091,25 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       put(keeper, start);
       opts.placed?.(id);
       const shots = [
-        // Shot 1 (0.00..0.90 s): wide rising shot from lawn; lookAt stays OUTSIDE the r=9 stone drum so clearCamera never pulls in
-        { until: 0.9, camPos: [L(62, 71.0, 862), L(64, 75.5, 860)], lookAt: [L(81.5, 73.5, 850.5), L(83.5, 77.5, 849.5)], fov: 52 },
-        // Shot 2 (0.90..2.45 s): stays close until the full 1.85..2.30 s air swipe finishes and the blade stands still (Captain 6a67e627)
-        { until: 2.45, camPos: [L(84.8, 77.8, 851.0), L(85.2, 78.0, 850.5)], lookAt: [L(88.6, 80.2, 847.8)], fov: 42 },
-        // Shot 3 (2.45..3.30 s): wider low shot showing Lord + all 3 ledges as gust runs down the tower; lookAt y=79.8 stays ABOVE the top drum floor (78.5)
-        { until: 3.3, camPos: [L(72, 75.5, 858), L(74, 77.0, 856.5)], lookAt: [L(87.2, 79.8, 848.8)], fov: 50 },
-        // Shot 4 (3.30..4.10 s): gate seen shut for ~2 frames, then bursts open at 3.45 s with reds storming out; hard cut back at 4.10 s
-        { until: 4.1, camPos: [L(52.9, 70.9, 845.6), L(53.3, 70.6, 843.4)], lookAt: [L(54, 70.2, 834)], fov: 48 },
+        // Shot 1 (0.00..0.60 s): shorter wide rising shot of all 3 tower platforms & guards (Captain 73fb8298)
+        { until: 0.6, camPos: [L(62, 71.0, 862), L(64, 75.5, 860)], lookAt: [L(81.5, 73.5, 850.5), L(83.5, 77.5, 849.5)], fov: 52 },
+        // Shot 2 (0.60..2.15 s): above the 78.5 stone rim (y = 79.6 -> 79.1) so he is seen WHOLE from frame 1 as he rushes forward, plants, and cuts wide (Captain 73fb8298)
+        { until: 2.15, camPos: [L(84.2, 79.6, 851.6), L(85.0, 79.1, 850.6)], lookAt: [L(89.8, 79.9, 847.0), L(88.6, 80.1, 847.8)], fov: 44 },
+        // Shot 3 (2.15..3.00 s): wider low shot showing Lord + all 3 ledges as gust runs down the tower
+        { until: 3.0, camPos: [L(72, 75.5, 858), L(74, 77.0, 856.5)], lookAt: [L(87.2, 79.8, 848.8)], fov: 50 },
+        // Shot 4 (3.00..3.80 s): gate seen shut for ~2 frames, then bursts open at 3.15 s with reds charging straight out; hard cut back at 3.80 s
+        { until: 3.8, camPos: [L(52.9, 70.9, 845.6), L(53.3, 70.6, 843.4)], lookAt: [L(54, 70.2, 834)], fov: 48 },
       ];
-      const duration = 4.1;
+      const duration = 3.8;
       const cues: EntranceCue[] = [
-        { at: 0.9, cue: 'run', seconds: 0.65 },
-        { at: 1.55, cue: 'draw', seconds: 0.3, pos: swipePos },
-        { at: 1.85, cue: 'swipe', seconds: 0.45, pos: swipePos },
-        { at: 1.85, cue: 'roar', seconds: 0.75, pos: swipePos },
+        { at: 0.6, cue: 'run', seconds: 0.65 },
+        { at: 1.25, cue: 'draw', seconds: 0.3, pos: swipePos },
+        { at: 1.55, cue: 'swipe', seconds: 0.45, pos: swipePos },
+        { at: 1.55, cue: 'roar', seconds: 0.75, pos: swipePos },
       ];
       shown = { act: 2, keeper, wait: duration, secs: 0, t: 0, cues, towerLord: { start, edge, yaw: faceYaw, elapsed: 0, gateOpened: false, pendingCalls: deferredCalls } };
       const spec: BossEntranceSpec = { id: shot.id, keeperId: id, camPos: shots[0].camPos[0], lookAt: shots[0].lookAt[0], duration, shots };
-      entrance.trigger(spec, { jolt: { at: 1.9 / duration, duration: 0.1, amount: 0.2 }, title: { ...shot.title, from: 1.85 / duration, to: 3.3 / duration } });
+      entrance.trigger(spec, { jolt: { at: 1.6 / duration, duration: 0.1, amount: 0.2 }, title: { ...shot.title, from: 1.55 / duration, to: 3.0 / duration } });
       sim.events.emit('bossEntrance', spec);
       return;
     }
@@ -1327,11 +1327,11 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       }
       const tl = shown?.towerLord;
       if (tl && (v.id === shown!.keeper?.id || v.id === 3222 || v.id === 3223)) {
-        (v as { towerEntranceS?: number }).towerEntranceS = tl.elapsed;
+        // Offset +0.30 s because Shot 1 shortened from 0.90 s -> 0.60 s (keeps Characters' 0.90..1.55 rush & 1.85..2.30 swipe 100% in sync!).
+        (v as { towerEntranceS?: number }).towerEntranceS = tl.elapsed + 0.3;
         v.yaw = tl.yaw;
         if (v.id === shown!.keeper?.id) {
-          // Keep 'idle' under Characters' towerEntranceS draw/swipe performance (Characters 0a43bef3); only 'run' during 0.90..1.55 s rush.
-          if (tl.elapsed >= 0.9 && tl.elapsed < 1.55) Object.assign(v, { anim: 'run', animTime: tl.elapsed - 0.9, animProgress: 0, grounded: true });
+          if (tl.elapsed >= 0.6 && tl.elapsed < 1.25) Object.assign(v, { anim: 'run', animTime: tl.elapsed - 0.6, animProgress: 0, grounded: true });
           else Object.assign(v, { anim: 'idle', animTime: tl.elapsed, animProgress: 0, grounded: true });
         } else {
           Object.assign(v, { anim: 'idle', animTime: tl.elapsed, animProgress: 0, grounded: true });
