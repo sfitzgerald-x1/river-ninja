@@ -2,7 +2,7 @@
 // the ford (z 416) up to the falls, pines at the falls, and undergrowth between the trunks where bare sand lay. From the river at `eye` only the
 // tower's gallery and roof stand over the crowns.
 //
-// WHAT STAYS OPEN: the camp's clearing, and the meadow round the tower. Everything an archer in a lookout must see of the stair and the
+// WHAT STAYS OPEN: the camp's clearing, the place where the water wheel turns (of trunks), and the meadow round the tower. Everything an archer in a lookout must see of the stair and the
 // meadow lies inside that round meadow, and a straight line between two places in a circle never leaves it: so no trunk can stand in his way.
 //
 // THE CROWNS UNDER THE SIGHT LINE: a tree near the eye hides more than its height. In the view from `eye` to the tower a tree is only as tall as the
@@ -29,7 +29,7 @@ import { Heightfield } from '../../core/terrain';
 import type { PostStretchJob } from '../ascent/journey';
 import { DECOR_SIZE, TREE } from '../metrics';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
-import { WATCH_V2 } from './watchV2';
+import { WATCH_V2, WATCH_V2_WHEEL } from './watchV2';
 import { WATCH_V2_ON } from './watchV2On';
 
 type Rect = { x0: number; z0: number; x1: number; z1: number };
@@ -51,6 +51,8 @@ export const WATCH_V2_WOODS = {
   camp: { x: 104, z: 443, r: 9 },
   meadow: { x: WATCH_V2.x, z: WATCH_V2.z, r: 19 },
   reveal: { x: 103, z: 493, r: 10 },
+  /** where the water wheel turns, seen from above, and 1.5 m round it: no trunk's bark comes in, old or new */
+  wheel: { x: WATCH_V2_WHEEL.center.x, z: WATCH_V2_WHEEL.center.z, r: WATCH_V2_WHEEL.r + 1.5 },
   tree: {
     /** one spot to a cell this wide; the closest two trunks, middle to middle (and never under TREE.minGap between their boxes) */
     cell: 0.9,
@@ -109,6 +111,8 @@ const TREES: ReadonlySet<string> = new Set(['pine', 'maple', 'blossom', 'bamboo'
 const r3 = (v: number): number => Math.round(v * 1000) / 1000;
 const inRect = (q: Rect, x: number, z: number): boolean => x >= q.x0 && x <= q.x1 && z >= q.z0 && z <= q.z1;
 const inOpen = (x: number, z: number, m = 0): boolean => [W.camp, W.meadow, W.reveal].some((c) => Math.hypot(x - c.x, z - c.z) < c.r + m);
+/** a trunk `r` m thick to each side reaches in where the wheel turns */
+const inWheel = (x: number, z: number, r: number): boolean => Math.hypot(x - W.wheel.x, z - W.wheel.z) < W.wheel.r + r;
 /** the area a place belongs to */
 export const watchV2WoodsArea = (x: number, z: number): Area | undefined => W.areas.find((a) => inRect(a, x, z));
 
@@ -175,24 +179,24 @@ export const watchV2WoodsAfterStretch: PostStretchJob = (level, parts, stretch) 
   const replaced = (stretch.replaced ??= []);
   const seed = Math.imul(parts.ctx.seed, 73856093);
 
-  // 1. THE OPEN GROUND: the trees that stood in the clearing, on the meadow and in the hidden trail, each with its trunk; and the trail's old low plants
+  // 1. THE OPEN GROUND: the trees that stood in the clearing, on the meadow, in the wheel and in the hidden trail, each with its trunk; and the trail's old low plants
   const H = W.trail;
   const middle = ({ box: { min, max } }: Solid): XZ => ({ x: (min.x + max.x) / 2, z: (min.z + max.z) / 2 });
-  const onTrail = level.solids.filter((s) => {
+  const inWay = level.solids.filter((s) => {
     if (s.tag !== 'trunk') return false;
     const m = middle(s), r = (s.box.max.x - s.box.min.x) / 2;
-    return toTrail(m.x, m.z) < H.half + r || toLantern(m.x, m.z) < H.lantern.old + r;
+    return inWheel(m.x, m.z, r) || toTrail(m.x, m.z) < H.half + r || toLantern(m.x, m.z) < H.lantern.old + r;
   }).map(middle);
   const lowPlant = (d: Decor): boolean => d.kind === 'grass' || d.tag === 'shrub' || (d.kind === 'rock' && d.tag === 'moss');
   const goneTree = level.decor.filter((d) => {
     const { x, z } = d.pos;
     if (lowPlant(d)) return toTrail(x, z) < H.half + H.low || toLantern(x, z) < H.lantern.old;
-    return TREES.has(d.kind) && (inOpen(x, z) || onTrail.some((m) => Math.hypot(m.x - x, m.z - z) <= 0.01));
+    return TREES.has(d.kind) && (inOpen(x, z) || inWay.some((m) => Math.hypot(m.x - x, m.z - z) <= 0.01));
   });
   const goneTrunk = level.solids.filter((s) => {
     if (s.tag !== 'trunk') return false;
     const m = middle(s);
-    return inOpen(m.x, m.z, -0.02) || onTrail.some((t) => t.x === m.x && t.z === m.z) || goneTree.some((d) => TREES.has(d.kind) && d.tag !== 'shrub' && Math.hypot(d.pos.x - m.x, d.pos.z - m.z) <= 0.01);
+    return inOpen(m.x, m.z, -0.02) || inWay.some((t) => t.x === m.x && t.z === m.z) || goneTree.some((d) => TREES.has(d.kind) && d.tag !== 'shrub' && Math.hypot(d.pos.x - m.x, d.pos.z - m.z) <= 0.01);
   });
   const [offDecor, offSolid] = [new Set(goneTree), new Set(goneTrunk)];
   level.decor = level.decor.filter((d) => !offDecor.has(d));
@@ -260,7 +264,7 @@ export const watchV2WoodsAfterStretch: PostStretchJob = (level, parts, stretch) 
     const thin = area.name === 'east' && z >= A.z0;
     if (thin && (r < A.r || trunks.some((t) => Math.hypot(t.x - x, t.z - z) < A.space) || views.some((v) => segD(x, z, v.a, v.b) < A.clear + r))) continue;
     if (toTrail(x, z) < H.half + r || toLantern(x, z) < H.lantern.trunk + r) continue;
-    if (inOpen(x, z, r) || hf.slopeDeg(x, z) > T.slope || wet(x, z, area.water)) continue;
+    if (inOpen(x, z, r) || inWheel(x, z, r) || hf.slopeDeg(x, z) > T.slope || wet(x, z, area.water)) continue;
     if (trunks.some((t) => Math.hypot(t.x - x, t.z - z) < T.space || Math.max(Math.abs(t.x - x), Math.abs(t.z - z)) < t.r + r + TREE.minGap + 0.01)) continue;
     if (toBuilt(x, z) < T.solid + r || toPath(x, z) < T.path + r || toPost(x, z) < T.post + r) continue;
     trunks.push({ x, z, r });
