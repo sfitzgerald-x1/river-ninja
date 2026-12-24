@@ -47,7 +47,7 @@ describe("the earth bench under the far bank's trail", () => {
     it(`seed ${seed}: cross-slope, grade, bounds, no sheer faces or blades`, () => {
       const off = built(seed, false), was = JSON.stringify(off);
       const on = built(seed, true);
-      const cleared = AUTUMN_BANK_LAST.cleared;
+      const { cleared, minSouthX, droppedTrunks, bankDecor } = { ...AUTUMN_BANK_LAST };
       expect(JSON.stringify(built(seed, false)) === was, 'off again after on').toBe(true);
 
       const t = on.terrain, h0 = new Heightfield(off.terrain), h1 = new Heightfield(t);
@@ -80,7 +80,7 @@ describe("the earth bench under the far bank's trail", () => {
       const newBlades = terrainRibs(on, reliefFeatures(RELIEF_OF.get(on)!).ribExempt).filter((q) => !oldBlades.has(`${q.x},${q.z}`)).map((q) => `(${q.x}, ${q.z}) ${q.drop.toFixed(1)} m`);
 
       console.log(
-        `AUTUMN BANK seed ${seed}: ${moved} vertices (max ${maxDy.toFixed(2)} m, outside ${outside}); ` +
+        `AUTUMN BANK seed ${seed}: ${moved} vertices (max ${maxDy.toFixed(2)} m, outside ${outside}, minSouthX ${minSouthX}, droppedTrunks ${droppedTrunks}, bankDecor ${bankDecor}); ` +
         `south-loop cross ${south0.maxCross.toFixed(1)}°->${south1.maxCross.toFixed(1)}° grade ${(south0.maxGrade * 100).toFixed(0)}%->${(south1.maxGrade * 100).toFixed(0)}%; ` +
         `north-climb cross ${north0.maxCross.toFixed(1)}°->${north1.maxCross.toFixed(1)}° grade ${(north0.maxGrade * 100).toFixed(0)}%->${(north1.maxGrade * 100).toFixed(0)}%; ` +
         `faces ${faces(on).length}, new blades ${newBlades.length}, structures ${cleared?.structures.length ?? 0}`,
@@ -88,6 +88,8 @@ describe("the earth bench under the far bank's trail", () => {
 
       expect(moved).toBeGreaterThan(50);
       expect(outside).toBe(0);
+      expect(minSouthX, 'south loop stays clear of pre-ronin camp (x <= 82)').toBeGreaterThanOrEqual(88);
+      expect(bankDecor, 'bank dressed with stones, ferns, and shrubs').toBeGreaterThan(20);
       expect(south1.maxCross).toBeLessThanOrEqual(6);
       expect(north1.maxCross).toBeLessThanOrEqual(6);
       expect(south1.maxGrade).toBeLessThanOrEqual(AUTUMN_BANK.maxGrade + 0.03);

@@ -93,10 +93,10 @@ function nearest(benches: readonly Bench[], x: number, z: number): { dist: numbe
 /** What `clearEditedCells` (relief.ts) does: passed in, so this file reads nothing of the relief's. */
 type ClearEdited = (b: LevelBuilder, changed: Uint8Array, before: ArrayLike<number>, withTrees?: boolean) => { decor: number; solids: { id: number; tag: string; at: [number, number, number] }[]; structures: number[] };
 /** The last build's edit, for the tests. */
-export const AUTUMN_BANK_LAST: { cells: number; cleared: ReturnType<ClearEdited> | null } = { cells: 0, cleared: null };
+export const AUTUMN_BANK_LAST: { cells: number; minSouthX: number; droppedTrunks: number; bankDecor: number; cleared: ReturnType<ClearEdited> | null } = { cells: 0, minSouthX: Infinity, droppedTrunks: 0, bankDecor: 0, cleared: null };
 
 export function applyAutumnBank(b: LevelBuilder, journey: boolean, clear: ClearEdited): number {
-  Object.assign(AUTUMN_BANK_LAST, { cells: 0, cleared: null });
+  Object.assign(AUTUMN_BANK_LAST, { cells: 0, minSouthX: Infinity, droppedTrunks: 0, bankDecor: 0, cleared: null });
   if (!AUTUMN_BANK_ON.on || !journey) return 0;
   const A = AUTUMN_BANK;
   const t = b.terrain;
@@ -148,11 +148,14 @@ export function applyAutumnBank(b: LevelBuilder, journey: boolean, clear: ClearE
       H[i] = target;
       changed[i] = 1;
       n++;
+      if (z <= 320 && x < AUTUMN_BANK_LAST.minSouthX) AUTUMN_BANK_LAST.minSouthX = x;
       // (the bank he sees above the trail is bare earth)
       if (t.paint && e > 0 && target < before[i] - 0.1) t.paint[i] = 0;
     }
   AUTUMN_BANK_LAST.cells = n;
-  AUTUMN_BANK_LAST.cleared = clear(b, changed, before, true);
+  const cleared = clear(b, changed, before, true);
+  AUTUMN_BANK_LAST.cleared = cleared;
+  let droppedTrunks = cleared.solids.filter((s) => s.tag === 'trunk').length;
   // Captain's mend #1: remove any tree/trunk left perched on the steep cut face (> 42 deg) or overhanging the cut edge (> 0.6 m),
   // and seat surviving trees near edited cells cleanly into the new soil so no trunk ends flat above the ground.
   const hfNew = new Heightfield(t);
@@ -185,7 +188,44 @@ export function applyAutumnBank(b: LevelBuilder, journey: boolean, clear: ClearE
       const s = b.solids[i];
       if (s.tag !== 'trunk') continue;
       const mx = (s.box.min.x + s.box.max.x) / 2, mz = (s.box.min.z + s.box.max.z) / 2;
-      if (dropAt.some(([tx, tz]) => Math.hypot(mx - tx, mz - tz) < 1.2)) b.solids.splice(i, 1);
+      if (dropAt.some(([tx, tz]) => Math.hypot(mx - tx, mz - tz) < 1.2)) {
+        b.solids.splice(i, 1);
+        droppedTrunks++;
+      }
     }
+  AUTUMN_BANK_LAST.droppedTrunks = droppedTrunks;
+  // Captain's mend #2: dress the bare cut bank & foot with stones, ferns, and tufts, and the downhill shoulder with small autumn shrubs (visual decor only, no solids).
+  const hash = (x: number, z: number) => {
+    const v = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  let bankDecor = 0;
+  for (let r = r0; r <= r1; r++)
+    for (let c = c0; c <= c1; c++) {
+      const i = r * t.cols + c;
+      if (!changed[i]) continue;
+      const x = t.originX + c * t.cellSize, z = t.originZ + r * t.cellSize;
+      const { dist, y: benchY } = nearest(benches, x, z);
+      if (dist < A.width / 2 + 0.5 || dist > A.width / 2 + A.margin + 4.5) continue;
+      const k = hash(x, z);
+      if (k > 0.55) continue;
+      const jx = x + (hash(x + 3, z) - 0.5) * 1.1, jz = z + (hash(x, z + 7) - 0.5) * 1.1;
+      const jy = hfNew.height(jx, jz);
+      const yaw = hash(x + 11, z + 5) * Math.PI * 2;
+      const seed = Math.floor(hash(x + 19, z + 23) * 1e6);
+      const uphill = H[i] > benchY + 0.25;
+      if (uphill) {
+        if (k < 0.2) b.decorAt('rock', jx, jz, { y: jy - 0.1, yaw, scale: 0.35 + k * 1.4, seed, tag: 'autumn-bank' });
+        else if (k < 0.4) b.decorAt('grass', jx, jz, { y: jy - 0.05, yaw, scale: 0.75 + k * 0.6, seed, tag: 'fern' });
+        else b.decorAt('grass', jx, jz, { y: jy - 0.05, yaw, scale: 0.7 + k * 0.5, seed, tag: 'bush' });
+      } else {
+        // Downhill shoulder or bank foot: small autumn shrubs, bushes, and ferns
+        if (k < 0.22) b.decorAt('maple', jx, jz, { y: jy - 0.08, yaw, scale: 0.45 + k * 1.1, seed, tag: 'shrub' });
+        else if (k < 0.4) b.decorAt('grass', jx, jz, { y: jy - 0.05, yaw, scale: 0.8 + k * 0.5, seed, tag: 'bush' });
+        else b.decorAt('grass', jx, jz, { y: jy - 0.05, yaw, scale: 0.75 + k * 0.5, seed, tag: 'fern' });
+      }
+      bankDecor++;
+    }
+  AUTUMN_BANK_LAST.bankDecor = bankDecor;
   return n;
 }
