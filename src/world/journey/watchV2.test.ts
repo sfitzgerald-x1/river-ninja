@@ -231,7 +231,7 @@ describe('the watch, second version (seed 1)', () => {
   });
 
   it('has a wheel clear of the first lookout, on an axle and a frame of its own', () => {
-    expect(WHEEL).toEqual({ center: { x: 91.8, y: 56, z: 514 }, r: 5.8, paddleWidth: 1.8 });
+    expect(WHEEL).toEqual({ center: { x: 88.5, y: 55.2, z: 514 }, r: 5.8, paddleWidth: 1.8 });
     const bay = tagged(T.bay).find((s) => s.box.max.y === 55)!, half = WHEEL.paddleWidth / 2;
     expect(bay.box.min.x).toBeCloseTo(93.8, 3);
     // (1.4 m from the wheel's middle plane; its paddles reach 0.9 m nearer, to 1.1 m from the lookout)
@@ -239,13 +239,13 @@ describe('the watch, second version (seed 1)', () => {
     expect(bay.box.min.x - (WHEEL.center.x + half)).toBeGreaterThan(1.05);
     const [axle] = tagged(T.axle);
     expect(tagged(T.axle).length).toBe(1);
-    expect([(axle.box.min.y + axle.box.max.y) / 2, (axle.box.min.z + axle.box.max.z) / 2]).toEqual([expect.closeTo(56, 3), expect.closeTo(514, 3)]);
+    expect([(axle.box.min.y + axle.box.max.y) / 2, (axle.box.min.z + axle.box.max.z) / 2]).toEqual([expect.closeTo(WHEEL.center.y, 3), expect.closeTo(514, 3)]);
     expect(axle.box.min.x < WHEEL.center.x - half && axle.box.max.x > WHEEL.center.x).toBe(true);
     expect(tagged(T.frame).length).toBe(6);
     // nothing solid where it turns but its axle and (KNOWN: the wheel's place is the lead's) the end of the west climb's first foothold
     const c = WHEEL.center;
     const swept = on.solids.filter(({ box: b }) => b.max.x > c.x - half && b.min.x < c.x + half && Math.hypot(Math.max(b.min.y - c.y, 0, c.y - b.max.y), Math.max(b.min.z - c.z, 0, c.z - b.max.z)) < WHEEL.r);
-    expect([...new Set(swept.map((s) => s.tag))].sort()).toEqual([T.axle, T.ledge].sort());
+    expect([...new Set(swept.map((s) => s.tag))].sort()).toEqual([T.axle]);
   });
 
   it("has a flume that falls from the sluice to the wheel's top without a gap", () => {
@@ -255,7 +255,7 @@ describe('the watch, second version (seed 1)', () => {
     expect(water(parts[0])).toBeCloseTo(62.5, 3);
     expect(mid(parts[0])).toBeCloseTo(86, 3);
     const end = parts[parts.length - 1];
-    expect(water(end)).toBeCloseTo(62, 3);
+    expect(water(end)).toBeCloseTo(W.flume.to.y, 3);
     expect(end.box.min.z).toBeCloseTo(514, 3);
     expect(end.box.min.x < WHEEL.center.x && end.box.max.x > WHEEL.center.x).toBe(true);
     expect(end.box.min.y, 'over the wheel').toBeGreaterThan(WHEEL.center.y + WHEEL.r);

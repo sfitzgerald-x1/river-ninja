@@ -54,7 +54,7 @@ export const WATCH_V2_TAGS = {
 export const BAND_STEP = 3.0;
 
 /** The water wheel, for the renderer: it turns in the plane x = center.x, `paddleWidth` along the axle. No solid of its own */
-export const WATCH_V2_WHEEL = { center: { x: 91.8, y: 56.0, z: 514.0 }, r: 5.8, paddleWidth: 1.8 } as const;
+export const WATCH_V2_WHEEL = { center: { x: 88.5, y: 55.2, z: 514.0 }, r: 5.8, paddleWidth: 1.8 } as const;
 
 /** m, world heights */
 export const WATCH_V2 = {
@@ -118,9 +118,9 @@ export const WATCH_V2 = {
   block: { u0: 9.3, u1: 10.15, half: 0.65, top: 78.9 },
   /** the wheel's axle and its two trestles, all on the river's side of it: the west climb's foothold lies on the other (he jumps from x 92.45, so the
    *  axle ends before it). `bents`: the trestles' middles; `foot`: under the lowest ground there and under the flume's legs */
-  wheel: { axle: { x0: 88.3, x1: 91.95, half: 0.25 }, bents: [88.8, 90.4], post: 0.4, spread: 0.6, foot: 48.5 },
+  wheel: { axle: { x0: 85.8, x1: 91.2, half: 0.25 }, bents: [86.3, 90.7], post: 0.4, spread: 0.6, foot: 48.0 },
   /** the flume's water line from the sluice down to the wheel's top; the trough reaches `under` m below it and `rim` m above. `legs`: its trestles */
-  flume: { from: { x: 86, y: 62.5, z: 530 }, to: { x: 91.8, y: 62, z: 514 }, parts: 8, wide: 1.2, under: 0.12, rim: 0.3, legs: [521, 526.5], leg: 0.24 },
+  flume: { from: { x: 86, y: 62.5, z: 530 }, to: { x: 88.5, y: 61.2, z: 514 }, parts: 8, wide: 1.2, under: 0.12, rim: 0.3, legs: [521, 526.5], leg: 0.24 },
   /** the sluice, x 78 … 88, z 530 … 536, from under the river's bed up: over the reach of a jump from the flume. Every top sheds him, so each is at most
    *  1.5 m across (`SLIDE_TOP_MAX_WIDTH`, world/slideTop.ts) and has a lower one or open air beside it.
    *  `rock`: x0, x1, top of each upright; `arch`: z0, z1 of the pieces over the mouth; `gate`: closed boards; `bars`: the timbers across them */
