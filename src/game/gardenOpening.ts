@@ -102,13 +102,13 @@ export function openingFromPlan(level: Level): OpeningPlaces {
   }));
   // Shot C2 re-forms at z = 893 (2 m before the gate) so Shot D walks continuously through the gate and onto the lowest stairs with zero jump.
   const c2: OpeningShot = { ...c2Raw, camPos: [lifted([0, 70.2, 886.8])], lookAt: [lifted([0, 69.5, 893])] };
-  // Shot D hangs low and tilts up gently so the Shogun stays whole from helmet horns to soles in the lower third, with the open gate, falling grille, and stairs above him.
+  // Shot D hangs low, closer past the stone lantern (z = 886..888, fov 38), so the Shogun fills ~1/3 of the picture's height from helmet horns to soles with the lantern out of frame.
   const d: OpeningShot = {
     ...dRaw,
     until: OPENING_TIMES.d,
-    camPos: [lifted([0, 69.0, 882.5]), lifted([0, 69.0, 884.5])],
-    lookAt: [lifted([0, 69.9, 895.0]), lifted([0, 70.5, 895.0])],
-    fov: 46,
+    camPos: [lifted([0, 69.0, 886.0]), lifted([0, 69.0, 888.0])],
+    lookAt: [lifted([0, 69.6, 895.0]), lifted([0, 70.1, 895.0])],
+    fov: 38,
   };
   const rawGate = (opening as { gate?: typeof DEFAULT_OPENING_GATE }).gate ?? DEFAULT_OPENING_GATE;
   const gateShot: OpeningGateShot = {
