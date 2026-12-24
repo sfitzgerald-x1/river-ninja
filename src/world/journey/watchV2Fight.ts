@@ -241,7 +241,7 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
     void enemies.push({ id, leg, kind: 'ninja', class: cls, pos, yaw: toward(pos, to), groupId: F.group, ...more });
   for (const { id, at: [x, z], faces, sits } of C.reds) add(id, 'blade', feet(h, x, z), { x: faces[0], z: faces[1] }, sits ? { rest: 'sit' } : {});
   const posts = watchV2BayPosts();
-  posts.forEach((q, i) => add(B.archers[i], 'archer', q.archer, q.faces, { watch: q.watch, guardBox: q.archerBox }));
+  posts.forEach((q, i) => add(B.archers[i], 'archer', q.archer, q.faces, { watch: q.watch, guardBox: q.archerBox, tightFriendArc: true }));
   posts.forEach((q, i) => add(B.reds[i], 'blade', q.red, q.faces, { guardBox: q.redBox }));
   /** where he comes onto the gallery: from the last landing, in the south */
   const entry = { x: W.x, z: W.z - W.gallery.r };
