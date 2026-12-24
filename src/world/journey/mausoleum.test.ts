@@ -58,7 +58,8 @@ describe.each([1, 2, 3])("the mausoleum in the Ronin's cemetery cove, seed %i", 
     expect(on.solids.at(-1)).toEqual(off.solids.at(-1));
 
     const all = STRETCH_OF.get(on)!.replaced ?? [], listed = all.filter((r) => r.by === M.by);
-    expect(listed.filter((r) => r.added).map((r) => r.id)).toEqual(mine.map((s) => s.id));
+    expect(listed.filter((r) => r.added && r.kind === 'solid').map((r) => r.id)).toEqual(mine.map((s) => s.id));
+    expect(listed.filter((r) => r.added && r.kind === 'enemy').map((r) => r.id)).toEqual([M.wraith.id]);
     expect(all.filter((r) => r.by !== M.by)).toEqual(STRETCH_OF.get(off)!.replaced ?? []);
     const gone = (kind: string) => new Set(listed.filter((r) => r.kind === kind && r.removed).map((r) => r.id));
     const [solids, decor] = [gone('solid'), gone('decor')];
@@ -68,7 +69,10 @@ describe.each([1, 2, 3])("the mausoleum in the Ronin's cemetery cove, seed %i", 
     for (const d of off.decor) if (decor.has(d.id)) expect(inCove(d.pos), `decor ${d.id}`).toBe(true);
     expect(on.solids.filter((s) => !mine.includes(s))).toEqual(off.solids.filter((s) => !solids.has(s.id)));
     expect(on.decor).toEqual(off.decor.filter((d) => !decor.has(d.id)));
-    for (const k of Object.keys(off) as (keyof Level)[]) if (k !== 'solids' && k !== 'decor') expect(on[k], `Level.${k}`).toEqual(off[k]);
+    for (const k of Object.keys(off) as (keyof Level)[]) if (k !== 'solids' && k !== 'decor' && k !== 'spawns') expect(on[k], `Level.${k}`).toEqual(off[k]);
+    expect(on.spawns.enemies.filter((e) => e.id !== M.wraith.id)).toEqual(off.spawns.enemies);
+    const w = on.spawns.enemies.find((e) => e.id === M.wraith.id)!;
+    expect(w).toBeTruthy(); expect([w.class, w.groupId, w.pos.x, w.pos.z]).toEqual(['wisp', M.group, M.wraith.x, M.wraith.z]); expect(w.ground?.length).toBe(2); expect(w.patrol?.length).toBe(2);
   }, T);
 
   it("2. its tops keep the level's slide-off rules; the terrace and the stair are floors; no slot behind it", () => {
@@ -144,7 +148,7 @@ describe.each([1, 2, 3])("the mausoleum in the Ronin's cemetery cove, seed %i", 
   }, T);
 
   it('5. no enemy, checkpoint or old solid is in its way, and the opening in the wall stays clear', () => {
-    expect(on.spawns.enemies.filter((e) => inCove(e.pos)).map((e) => e.id)).toEqual([]);
+    expect(on.spawns.enemies.filter((e) => inCove(e.pos) && e.id !== M.wraith.id).map((e) => e.id)).toEqual([]);
     expect(on.checkpoints.filter((c) => inCove(c.pos)).map((c) => c.id)).toEqual([]);
     const old = on.solids.filter((s) => !mine.includes(s));
     expect(mine.flatMap((s) => old.filter((q) => solidOverlaps(q, s.box)).map((q) => `${s.tag} ${s.id} stands in solid ${q.id} ${q.tag ?? q.material}`))).toEqual([]);
