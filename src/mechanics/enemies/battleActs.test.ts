@@ -18,7 +18,7 @@ import { SharedTurn, TURN, type TurnOpening, type TurnSpec } from '../shared/tur
 import { NINJA } from '../shared/tuning';
 import { WANDERER } from '../wanderer/tuning';
 import { createWraith } from '../wisp';
-import { Battles, GARDEN, gardenProblems, type ArrivalCall, type BattleStep, type BattleWithPassage, type EntranceCall, type GardenAct, type Member } from './battle';
+import { BATTLE, Battles, GARDEN, gardenProblems, type ArrivalCall, type BattleStep, type BattleWithPassage, type EntranceCall, type GardenAct, type Member } from './battle';
 import type { GardenActV3, HidePlace, HideSignCall } from './battle';
 import { FODDER_HP } from './ninja';
 import { squadFor } from './squad';
@@ -2579,5 +2579,224 @@ describe('fodder outside the player\'s picture: real reds and their runner', () 
     const back = f.w.sim.time;
     f.run(6, 0);
     expect(f.tells(back + 2 * FIXED_DT).some((q) => q.kind === 'slash' && q.s === NINJA.slashTelegraph)).toBe(true);
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ who stands by in an act (Battle.standBy with `on` and `also` beside `acts`)
+describe('summer: the knight and his guard of two stand by on the tower\'s top', () => {
+  const KNIGHT = K3, GUARD = [9081, 9082], THREE = [KNIGHT, ...GUARD], OTHERS = FOD.slice(0, 2), S = 9070;
+  type Stand = NonNullable<Battle['standBy']>;
+  /** Each of the three joins as the player stands on `on`, or as one of the other two is struck. */
+  const standers = (on: ReturnType<typeof box3>): Stand => THREE.map((id) => ({ id, on: [on], also: THREE.filter((k) => k !== id) }));
+  // ---- stand-ins, all of them in the game from the start: spring is K2 alone, summer the three and two more, then K4. The top is no ground of the battle's own but a part, so nobody up there ever comes
+  // down on its floor; `on` reaches over its edge
+  const TOP = box3(18, 0, 28, 28, 0, 34);
+  const seasons = (more: Partial<BigAct> = {}, standBy: Stand | undefined = standers(TOP)): Play => {
+    const acts: BigAct[] = [{ keeper: K2, mains: [K2] }, { keeper: KNIGHT, mains: [KNIGHT], company: [...GUARD, ...OTHERS], ...more }, { keeper: K4 }];
+    const p = new Play(Infinity, [], { acts, waves: [], hides: HIDES, groundWhileAlive: [{ boxes: BALCONY, ids: THREE }], ...(standBy ? { standBy } : {}) } as unknown as Partial<BattleWithParts>);
+    for (const [id, x, z] of [[KNIGHT, 24, 30], [GUARD[0], 23, 32], [GUARD[1], 25, 32], [OTHERS[0], -6, 20], [OTHERS[1], 6, 20]] as const) p.men.set(id, man(id, x, z));
+    p.w.player.grounded = true;
+    return p;
+  };
+  /** Spring's keeper falls, and it is summer. */
+  const toSummer = (p: Play): Play => {
+    p.hp(K2, 0);
+    expect(p.until(() => p.arrivals.some((a) => a.act === 2), GARDEN.actGapSec + 1)).toBeLessThan(GARDEN.actGapSec + 1);
+    return p;
+  };
+  const summer = (more: Partial<BigAct> = {}): Play => toSummer(begin(seasons(more)));
+  const awake = (p: Play): number[] => THREE.filter((id) => p.fights(id));
+  const holds = (p: Play): (number | undefined)[] => THREE.map((id) => heldTo(squadFor(p.w.sim.physics, G).turn!).get(id));
+  const FOREVER = THREE.map(() => Infinity);
+
+  // ---- the real classes on a real top, 3 m up, in an act that is open from the first step
+  const DECK = box3(8, 0, 26, 20, 3, 38), ON_DECK = box3(8, 3, 26, 20, 3, 38);
+  const top = () => {
+    const up = (id: number, x: number, z: number, cls?: NinjaClass): EnemySpawn => ({ ...who(id, x, z, cls), pos: at(x, 3, z) });
+    const f = real([up(KNIGHT, 14, 30, 'heavy'), up(GUARD[0], 12, 33), up(GUARD[1], 16, 33)], [{ keeper: KNIGHT, mains: [KNIGHT], company: GUARD } as GardenAct], [], [], { standBy: standers(ON_DECK) }, [solid(DECK)]);
+    f.step();
+    return { ...f, posts: THREE.map((id) => ({ ...f.of(id).pos })), waits: () => THREE.map((id) => standsBy(f.w.sim.physics, { id })) };
+  };
+
+  it('1. summer is open and he is not on the top: for 30 s none of the three takes a step, warns or leaps', () => {
+    // GUARDS Garden.holdTo (join, landed), Garden.step: the first of the mains who does not stand by; battle.ts step(): one who stands by in an open act is reminded, and so never walks over to look
+    const f = top();
+    f.run(30, () => {
+      expect(f.waits()).toEqual([true, true, true]);
+      THREE.forEach((id, i) => {
+        expect(distXZ(f.of(id).pos, f.posts[i]), `${id} keeps his post`).toBeLessThan(0.5);
+        expect(Math.abs(f.of(id).pos.y - f.posts[i].y), `${id} stays on the top`).toBeLessThan(0.2);
+      });
+    });
+    expect(f.tells(...THREE)).toEqual([]);
+    const p = summer();
+    p.run(30);
+    expect([awake(p), holds(p), p.resets]).toEqual([[], FOREVER, 0]);
+  });
+  it('2. his feet are on the top: all three are awake on that very step, and none warns sooner than 0.5 s after', () => {
+    // GUARDS battle.ts rules(): `standsOn(p, on)`, `at + BATTLE.joinAfter`
+    const f = top();
+    f.run(2);
+    expect(f.waits()).toEqual([true, true, true]);
+    Object.assign(f.he, at(9.5, 3, 27.5));
+    f.step();
+    const woke = f.w.sim.time;
+    expect([f.w.player.view().grounded, f.waits()]).toEqual([true, [false, false, false]]);
+    f.run(20);
+    const told = f.tells(...THREE);
+    expect(told.length, 'they fight').toBeGreaterThan(0);
+    expect(told[0].time).toBeGreaterThan(woke + BATTLE.joinAfter - 2 * FIXED_DT);
+    // (in the air over it he does not stand on it)
+    const p = summer();
+    p.w.player.grounded = false;
+    stand(p, 24, 29);
+    p.run(1);
+    expect(awake(p)).toEqual([]);
+    p.w.player.grounded = true;
+    const t = p.t;
+    p.step();
+    expect(awake(p)).toEqual(THREE);
+    for (const until of holds(p)) expect(until).toBeCloseTo(t + BATTLE.joinAfter, 6);
+  });
+  it('3. a blow on one of the two reds from off the top: all three are awake on that step', () => {
+    // GUARDS battle.ts rules(): `also?.some(hit)`; Garden.open: his mark (setStandsBy) is still there
+    const f = top();
+    f.run(2);
+    const red = f.of(GUARD[0]);
+    expect(deliverHit(f.w.ctx(), red, makeHit(f.w.player, red, { kind: 'swipe', damage: 10, knockback: 0 })).applied, 'he turns it').toBe(false);
+    f.step();
+    expect(f.waits()).toEqual([false, false, false]);
+    // (a wound or a fall that no mark tells of does it too)
+    for (const hp of [60, 0]) {
+      const p = summer();
+      p.run(2);
+      p.hp(GUARD[1], hp);
+      p.step();
+      expect(awake(p), `${hp} health`).toEqual(hp ? THREE : [KNIGHT, GUARD[0]]);
+    }
+  });
+  it('4. he walks over the top in spring: nobody wakes, and as summer opens they stand by as ever; nor does an old wound wake them', () => {
+    // GUARDS battle.ts rules(): `!garden.inOpenAct(id)`, and `run.had` kept there
+    const p = begin(seasons());
+    p.run(1);
+    stand(p, 24, 29);
+    p.run(5);
+    expect(awake(p)).toEqual([]);
+    p.hp(GUARD[0], 70);
+    p.run(1);
+    p.enter();
+    toSummer(p);
+    p.run(30);
+    expect([awake(p), holds(p), p.resets]).toEqual([[], FOREVER, 0]);
+    stand(p, 24, 29);
+    p.step();
+    expect(awake(p)).toEqual(THREE);
+  });
+  it('5. 60 s of standing by: he is a main who has come, whether as the keeper or with the company; nothing starts over, and a main who falls beside him brings the refill', () => {
+    // GUARDS Garden.open: `this.admit(...)` of the posted; Garden.step: `!this.posted.has(id)` where the called come down; Garden.refill
+    for (const act of [{}, { keeper: undefined, company: [KNIGHT, ...GUARD, ...OTHERS] }]) {
+      const p = summer(act);
+      p.run(60);
+      expect([p.state(), awake(p), p.resets, p.b.reports()[0].unarrivedResets]).toEqual(['fighting', [], 0, 0]);
+    }
+    const p = seasons({ mains: [KNIGHT, S], company: [...GUARD, ...OTHERS, S], refill: { ids: RES, to: 6, from: ['cane'] } });
+    p.men.set(S, man(S, 0, 24));
+    toSummer(begin(p));
+    p.run(2);
+    p.hp(S, 0);
+    expect(watch(p, 1).signs.map((s) => s.ids), 'four of six are up').toEqual([RES.slice(0, 2)]);
+    expect([p.state(), awake(p)]).toEqual(['fighting', []]);
+  });
+  it('6. everybody else of the act has fallen: the season goes on, nobody refills, and the three still wake by the top and by a blow', () => {
+    // GUARDS battle.ts rules(): `!b.on?.length` where one of those left would join; Garden.clear
+    const alone = (): Play => {
+      const p = summer({ ends: 'all', mains: [KNIGHT, S], refill: { ids: RES, to: 6, from: ['cane'] }, later: [{ ids: [S], when: { kind: 'engagedOn', id: KNIGHT, box: TOP } }] });
+      p.run(1);
+      for (const id of OTHERS) p.hp(id, 0);
+      const w = watch(p, 15);
+      expect([w.signs, w.calls, w.acts, p.offs, p.state(), awake(p), p.resets]).toEqual([[], [], [], [], 'fighting', [], 0]);
+      return p;
+    };
+    const a = alone();
+    stand(a, 24, 29);
+    a.step();
+    expect(awake(a)).toEqual(THREE);
+    const b = alone();
+    b.hp(GUARD[0], 60);
+    b.step();
+    expect(awake(b)).toEqual(THREE);
+  });
+  it('a new attempt: nobody is held or marked from before, and in its summer the three stand by again', () => {
+    // GUARDS battle.ts dismiss() and restart(): `run.standing`, `joined`, `had`
+    const p = summer();
+    stand(p, 24, 29);
+    p.step();
+    expect(awake(p)).toEqual(THREE);
+    p.b.restart(G);
+    expect(awake(p), 'before it begins nobody stands by').toEqual(THREE);
+    p.hp(K2, 100);
+    p.arrivals.length = 0;
+    toSummer(begin(p));
+    p.run(5);
+    expect([awake(p), holds(p)]).toEqual([[], FOREVER]);
+  });
+  it('7. without anybody who stands by it is as it was, and spring does not differ for summer\'s three', () => {
+    // GUARDS every `stands`, `posted` and `garden` branch of standBy in battle.ts: empty, they change nothing. (The rows above in this file, none of which has a standBy, hold it to what it was.)
+    const fight = (more: Partial<BattleWithParts>) => {
+      const f = real([...tower(), ...WALL[1].map((id, i) => who(id, i * 3 - 4.5, 16)), who(K2, 0, 30)], [{}, { keeper: K2 }], [{ ids: WALL[1] }], TOWER, more), track: number[] = [];
+      f.run(15, () => void f.w.enemies.forEach((e) => track.push(e.pos.x, e.pos.y, e.pos.z)));
+      return { track, outs: f.outs, tells: f.tells(...TOWER, ...WALL[1], K2).map((e) => [e.p.enemyId, e.time]) };
+    };
+    const is = fight({});
+    expect(is.tells.length).toBeGreaterThan(2);
+    expect(fight({ standBy: [] })).toEqual(is);
+    const spring = (p: Play) => {
+      begin(p);
+      const outs = Array.from({ length: 300 }, () => p.step());
+      p.hp(K2, 0);
+      for (let i = 0; i < 200; i++) outs.push(p.step());
+      return outs;
+    };
+    expect(spring(seasons())).toEqual(spring(seasons({}, [])));
+  });
+  it('7. the level check: beside acts whoever stands by has a place of his own, `on`, and is of an act; his mates may come with it', () => {
+    // GUARDS gardenProblems: `s.on?.length`, `mayStand`; shared/battle.ts battleProblems(): `planned` in the lines of standBy
+    const g = garden(), on = [box3(-4, 0, 30, 4, 0, 38)], problems = (b: Partial<Battle>) => gardenProblems({ ...g, ...b });
+    expect(problems({ standBy: [{ id: K3, on, also: [CASTER] }, { id: CASTER, on, also: [K3] }] })).toEqual([]);
+    expect(problems({ standBy: [{ id: K3, fallen: 1 }] })).toEqual([expect.stringMatching(/standBy 9003 needs a place/)]);
+    expect(problems({ standBy: [{ id: K3, on: [] }] })).toEqual([expect.stringMatching(/standBy 9003 needs a place/)]);
+    for (const id of [TOWER[0], WALL[3][0]]) expect(problems({ standBy: [{ id, on }] })).toEqual([expect.stringMatching(new RegExp(`standBy ${id} is in none of its acts`))]);
+    expect(problems({ wisps: { from: at(0, 0, 0) } })).toEqual([expect.stringMatching(/neither companies nor wisps/)]);
+    expect(problems({ companies: [{ ids: [K2], ground: GROUND }] })).toEqual([expect.stringMatching(/neither companies nor wisps/)]);
+    // the whole level's: KNIGHT is in groupId G; GUARD are planned act-company members with spawns in level.spawns.enemies
+    // (groupId: 0 so they test the `planned` lookup path directly). The top lies on the act's own ground only.
+    const QUARTER = [box3(20, 0, 10, 40, 0, 40)], peak = box3(24, 0, 28, 30, 0, 34);
+    const guardSpawns = GUARD.map((id, i) => ({ ...who(id, 25 + i, 30), groupId: 0 }));
+    const said = (standBy: Stand, company = [...GUARD, ...OTHERS], extraSpawns: EnemySpawn[] = guardSpawns, more: Partial<Battle> = {}) =>
+      battleProblems(levelOf({ groupId: G, gap: 0.4, ground: GROUND, acts: [{ keeper: KNIGHT, company, ground: QUARTER }], standBy, ...more }, [who(KNIGHT, 26, 30), ...extraSpawns])).filter((m) => /standBy|stand by/.test(m));
+    // 1. standBy with on naming an act-company member (with or without a level.spawns.enemies entry, e.g. Garrison's 3222/3223), box on that act's ground: nothing reported
+    expect(said(standers(peak))).toEqual([]);
+    expect(said(standers(peak), [...GUARD, ...OTHERS], [])).toEqual([]);
+    // 2. neither a member nor planned: reported
+    expect(said([...standers(peak), { id: 9999, on: [peak] }])).toEqual([expect.stringMatching(/standBy 9999 is not one of its members/)]);
+    expect(said([{ id: KNIGHT, on: [peak], also: [9999] }])).toEqual([expect.stringMatching(/also joins for 9999/)]);
+    // 3. an `on` box touching neither Battle.ground nor any act's ground: reported
+    expect(said([{ id: KNIGHT, on: [box3(50, 0, 50, 52, 0, 52)] }])).toEqual([expect.stringMatching(/does not touch the battle's ground/)]);
+    // 4. every member and every planned id standing by: reported; with one planned id not standing by: not reported
+    expect(said(standers(peak), GUARD), 'nobody would be left to fight').toEqual([expect.stringMatching(/all its members stand by/)]);
+    // 5. an unseen white of an act's company who has a spawn in the level standing by with `up` set: reported
+    const unseenGuard = [{ ...who(GUARD[0], 25, 30, 'phantom'), groupId: 0, ambush: { at: at(25, 0, 30), radius: 8, unseen: true } }, guardSpawns[1]];
+    expect(said(standers(peak), [...GUARD, ...OTHERS], unseenGuard, { up: { max: 2 } })).toEqual([expect.stringMatching(/waits unseen in a battle with up/)]);
+    // Garrison (eaaf08b7): an act's caster may arrive in a `later` wave (not in `company`) as long as he is in lanes.far
+    const laterCasterAct: GardenAct = {
+      keeper: K2,
+      mains: [K2, K3],
+      company: [OTHERS[0]],
+      caster: CASTER,
+      later: [{ ids: [CASTER], when: { kind: 'allFallen', ids: [OTHERS[0]] } }],
+    };
+    expect(gardenProblems({ groupId: G, gap: 0.4, ground: GROUND, acts: [laterCasterAct, { keeper: K4 }], lanes: { far: [CASTER] } })).toEqual([]);
+    expect(gardenProblems({ groupId: G, gap: 0.4, ground: GROUND, acts: [{ ...laterCasterAct, later: [] }, { keeper: K4 }], lanes: { far: [CASTER] } }))
+      .toEqual([expect.stringMatching(new RegExp(`caster ${CASTER} is not in its company or later waves`))]);
   });
 });
