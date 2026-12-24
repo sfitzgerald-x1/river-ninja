@@ -17,6 +17,7 @@
 // (normalise `vel` when `stuck`; nothing moves at 1 mm/s).
 import type { Actor, ProjectileLike, ProjectileView, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
+import { isOpenRail } from '../../core/physics';
 import { boxCenter, closestPointOnBox, inflateBox, segmentBox } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import type { ShurikenFactory, ShurikenSpec } from '../shared/enemy';
@@ -137,11 +138,14 @@ export class Shuriken implements Cuttable {
     for (let i = 0; i < BURST_RAYS; i++) {
       const a = (2 * Math.PI * i) / BURST_RAYS;
       const end = { x: at.x + Math.cos(a) * r, y: at.y, z: at.z + Math.sin(a) * r };
-      const h = ctx.physics.raycast(at, end);
+      const h = ctx.physics.raycast(at, end, this.railSkip());
       reach.push(h ? h.t * r : r);
     }
     return { level: this.level ?? 1, radius: r, reach };
   }
+
+  /** Player shurikens and archer arrows pass open rails both ways (Rule A); enemy stars left for follow-up. */
+  private railSkip() { return this.kind === 'arrow' || this.spec.faction === 'player' ? isOpenRail : undefined; }
 
   alive(): boolean {
     return this.live;
@@ -186,7 +190,7 @@ export class Shuriken implements Cuttable {
     const f = this.flightStep(ctx.dt);
     if (!f) return null;
     const end = { x: this.pos.x + f.d.x, y: this.pos.y + f.d.y, z: this.pos.z + f.d.z };
-    const wall = ctx.physics.raycast(this.pos, end);
+    const wall = ctx.physics.raycast(this.pos, end, this.railSkip());
     let tMax = wall ? wall.t : 1;
     const body = this.earliestBody(ctx, f.d, tMax);
     if (body) tMax = Math.min(tMax, body.t);
@@ -212,7 +216,7 @@ export class Shuriken implements Cuttable {
     this.vel.z = f.vel.z;
     const d = f.d;
     const next = { x: this.pos.x + d.x, y: this.pos.y + d.y, z: this.pos.z + d.z };
-    const wall = ctx.physics.raycast(this.pos, next);
+    const wall = ctx.physics.raycast(this.pos, next, this.railSkip());
     // the earliest body contact; a body that evades it (i-frames) is passed and the sweep resolves again without it
     for (;;) {
       const contact = this.earliestBody(ctx, d, wall ? wall.t : Infinity);
@@ -342,7 +346,7 @@ export class Shuriken implements Cuttable {
       // (the solid raycast t still competes, so cover in front of that direct hit wins)
       const entry = { x: this.pos.x + d.x * h.t, y: this.pos.y + d.y * h.t, z: this.pos.z + d.z * h.t };
       let t = h.t;
-      if (!ctx.physics.lineOfSight(entry, closestPointOnBox(body, entry))) {
+      if (!ctx.physics.lineOfSight(entry, closestPointOnBox(body, entry), this.railSkip())) {
         const direct = segmentBox(this.pos, d, body);
         if (!direct || direct.t >= bestT) continue;
         t = direct.t;

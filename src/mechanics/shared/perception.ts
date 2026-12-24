@@ -2,7 +2,7 @@
 // Owned by the mechanics lead. Ninjas and the shogun sense the player ONLY through these helpers, and player
 // combat finds assassination targets ONLY through findAssassinationTarget(), so stealth rules live in one place.
 import { edgeBetween, hitCrossesEdge, standsBy } from './battle';
-import type { Actor, Awareness, InputState, SimContext } from '../../core/contract';
+import type { Actor, Awareness, InputState, SimContext, Solid } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { boxCenter, clamp, forwardFromYaw, lerp } from '../../core/math';
 import { denseDepth, denseSpeed, denseTouched } from './growth';
@@ -63,7 +63,7 @@ export interface PlayerCamera {
  * the camera, with a clear line from the camera? Phantoms pick appear points for which this is FALSE. Falls back to
  * the body (feet + eye height, body yaw) for a player without a camera.
  */
-export function inPlayerView(ctx: SimContext, player: Actor & { yaw?: number }, point: Vec3, halfDeg: number): boolean {
+export function inPlayerView(ctx: SimContext, player: Actor & { yaw?: number }, point: Vec3, halfDeg: number, skip?: (s: Solid) => boolean): boolean {
   const cam = (player as Partial<{ camera(): PlayerCamera | null }>).camera?.() ?? null;
   const b = player.bounds();
   const from = cam ? cam.pos : { x: (b.min.x + b.max.x) / 2, y: b.max.y - 0.15, z: (b.min.z + b.max.z) / 2 };
@@ -75,7 +75,7 @@ export function inPlayerView(ctx: SimContext, player: Actor & { yaw?: number }, 
     const f = forwardFromYaw(yaw);
     if ((dx * f.x + dz * f.z) / flat < Math.cos((halfDeg * Math.PI) / 180)) return false;
   }
-  return ctx.physics.lineOfSight(from, point);
+  return ctx.physics.lineOfSight(from, point, skip);
 }
 
 /** Half the angle (degrees, level) of what counts as in the picture where no projection is published: just inside 60° at 16 : 9. */
@@ -98,9 +98,9 @@ export function inFrame(input: InputState, point: Vec3, scale = 1): boolean {
  * IN HIS VIEW, the one meaning of it: in the picture (inFrame) and with a clear line from the camera. Where no projection is published
  * (scripted inputs, whose camera may stand anywhere): inPlayerView with VIEW_HALF_DEG. A whole figure: ask for his head and his feet.
  */
-export function inPicture(ctx: SimContext, point: Vec3, scale = 1): boolean {
-  if (!(ctx.input.aspect! > 0)) return !!ctx.player && inPlayerView(ctx, ctx.player, point, VIEW_HALF_DEG);
-  return inFrame(ctx.input, point, scale) && ctx.physics.lineOfSight(ctx.input.cameraPos, point);
+export function inPicture(ctx: SimContext, point: Vec3, scale = 1, skip?: (s: Solid) => boolean): boolean {
+  if (!(ctx.input.aspect! > 0)) return !!ctx.player && inPlayerView(ctx, ctx.player, point, VIEW_HALF_DEG, skip);
+  return inFrame(ctx.input, point, scale) && ctx.physics.lineOfSight(ctx.input.cameraPos, point, skip);
 }
 
 export const LOUD: Readonly<StealthProfile> = Object.freeze({ sneaking: false, hidden: false, noiseRadius: STEALTH.noiseRun });
@@ -149,7 +149,7 @@ function sightPoints(target: Actor): Vec3[] {
  * capped at its hiddenRange, else STEALTH.hiddenRevealRange, for a `hidden` target); the target's centre inside the horizontal cone
  * (± halfAngleDeg around yaw) and between −downDeg and +upDeg of elevation; an unobstructed ray to head, chest or shins.
  */
-export function canSee(ctx: SimContext, observer: { pos: Vec3; yaw: number }, target: Actor, p: VisionParams): Sighting {
+export function canSee(ctx: SimContext, observer: { pos: Vec3; yaw: number }, target: Actor, p: VisionParams, skip?: (s: Solid) => boolean): Sighting {
   const eye = { x: observer.pos.x, y: observer.pos.y + p.eyeHeight, z: observer.pos.z };
   const tb = target.bounds();
   const tc = boxCenter(tb);
@@ -173,7 +173,7 @@ export function canSee(ctx: SimContext, observer: { pos: Vec3; yaw: number }, ta
     if (elev > p.upDeg || elev < -p.downDeg) return out;
   }
   for (const pt of sightPoints(target)) {
-    if (ctx.physics.lineOfSight(eye, pt)) {
+    if (ctx.physics.lineOfSight(eye, pt, skip)) {
       out.seen = true;
       break;
     }
