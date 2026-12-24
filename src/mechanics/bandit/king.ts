@@ -45,6 +45,8 @@ export const KING_R = K.radius;
 export const KING_H = K.height;
 const CHEST = 1.6;
 
+/** PROOF ONLY: his step aside off and on, and how often he was held. */
+export const KING_BANK = { on: true, used: 0 };
 /** King behaviour values not in the shared table. */
 /**
  * THE CHOP LANDING's published reach (its groundTell radius): the least disc round the landing point that contains every
@@ -3173,7 +3175,8 @@ export class BanditKing implements BossActor {
     // (only on his way: pivoting onto an attack's target he stands, and in an attack he is `rooted`)
     const pushes = !rooted && this.aimPivotYaw === null && !this.campTarget && this.alive() && this.grounded && c.grounded && wl >= 0.5 && !c.walls.some((q) => q.solid);
     this.heldT = pushes && Math.hypot(this.pos.x - at.x, this.pos.z - at.z) < 0.001 ? this.heldT + dt : 0;
-    if (this.heldT >= KING_AI.heldAfter) {
+    if (KING_BANK.on && this.heldT >= KING_AI.heldAfter) {
+      KING_BANK.used++;
       this.heldT = 0;
       const q = this.asideAt;
       const near = q && ctx.time - q.t <= KING_AI.stallTime && Math.hypot(q.x - this.pos.x, q.z - this.pos.z) <= KING_AI.asideNear ? q : { x: this.pos.x, z: this.pos.z, n: 0 };
