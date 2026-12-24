@@ -1,6 +1,6 @@
 import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
-import { masterPointZ } from './dimensions';
+import { katanaBow, katanaWidth, masterPointZ } from './dimensions';
 import type { Rig } from './pose';
 import { wispPoint } from './paperVow';
 import { wandererBlade } from './wandererLight';
@@ -60,7 +60,8 @@ export class WeaponTip {
     }
     if (rig.starCatch !== undefined) {
       // Cutting edge a little past mid-blade, on the same curve as model.sword.
-      this.contact = (this.starPoint ??= new T.Vector3()).set(0, 0.055, 0.62)
+      const u = (0.62 - 0.154) / 0.905;
+      this.contact = (this.starPoint ??= new T.Vector3()).set(0, katanaBow(u) + katanaWidth(u), 0.62)
         .applyMatrix4(sword.matrixWorld).applyQuaternion(root.quaternion).add(root.position);
     }
     grip.applyQuaternion(root.quaternion).add(root.position);

@@ -1,5 +1,10 @@
 import { BODY_SIZE, type CharacterView } from '../../core/contract';
 
+// Keep the guard and measured point fixed. The ivory bevel is +Y, so
+// the steel must bow above their chord for the outside to lead a cut.
+export const katanaBow = (u: number) => 0.122 * u + 0.19 * u * (1 - u);
+export const katanaWidth = (u: number) => 0.043 - 0.012 * u;
+
 // The run master shares a kind with the 2.9 m valley boss, not his body.
 // Only the master scales uniformly. A crouching player's radius stays put.
 export function masterScale(v: CharacterView) {

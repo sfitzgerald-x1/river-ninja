@@ -434,6 +434,8 @@ export interface EnemySpawn {
   comesDownFor?: Box3[];
   /** Sorceress dress and spells. Absent = she keeps her red. */
   sorceressSeason?: 'autumn';
+  /** Garden leader costume only: pink berserker, green heavy, or warm/cold white wanderer. Absent = ordinary colours. */
+  gardenLeader?: 'spring' | 'summer' | 'winter' | 'winterAsh';
   /** For shoguns: the fort they guard. */
   fortId?: number;
   /** TEST BUILDS ONLY, never authored. The game sets it from `?bosshp=N`. For the two-stage Shogun it is the total
@@ -1283,8 +1285,15 @@ export interface Battle {
     swell?: { of: number; at: [number, number]; caps: [number, number, number]; ids?: number[] };
     /** One-time fodder refill when a main enemy falls and another main still stands, by `batch` (default 3) after `signSec` (default 3 s). `for`: parallel to `ids` — `ids[i]` comes only if `for[i]` has fallen; absent = first missing count. Absent = no refill. */
     refill?: { ids: number[]; for?: number[]; to: number; from: string[]; batch?: number; signSec?: number };
-    /** Later sub-waves in this season triggered by engagement on a box (`engagedOn`) or named ids falling (`allFallen`), optional `after` s delay. Absent = none. */
-    later?: { ids: number[]; from?: string[]; after?: number; when: { kind: 'engagedOn'; id: number; box: Box3; fallbackSec?: number } | { kind: 'allFallen'; ids: number[] } }[];
+    /** Later sub-waves in this season triggered by engagement on a box (`engagedOn`) or named ids falling (`allFallen`), optional `after` s delay. Absent = none.
+     *  `fallbackBox` limits only the standing timer, defaulting to the engagement box. */
+    later?: { ids: number[]; from?: string[]; after?: number; when:
+      | { kind: 'engagedOn'; id: number; box: Box3; fallbackSec?: number; fallbackBox?: Box3 }
+      | { kind: 'allFallen'; ids: number[] }
+      /** Count distinct falls in this act, or wait after the last of the alternate list falls. `orStruck` also calls the wave on a standby's first turned hit. */
+      | { kind: 'fallenCount'; ids: number[]; count: number; orAll?: { ids: number[]; afterSec: number }; orStruck?: number }
+      | { kind: 'healthAt'; id: number; fraction: number }
+    }[];
     /** Stair heads, bridges and feet of climbs (feet positions): blade fodder off its turn takes them and stands there in his view, at most 3 at once, one always left free. Absent = none. */
     holds?: Vec3[];
     /** Holds `caster` (far-lane turn.hold): he begins nothing while `whileAlive` lives and the player's last grounded floor lies inside `box` (a jump on the top keeps the hold; hanging at the rim does not). Absent = none. */
@@ -1527,6 +1536,7 @@ export interface PetalWaveView {
 
 /** One landing-spot cue for the Sorcerer's 24-ball sky-rain (published from hang through fall; absent if blocked by a roof/tree). */
 export interface RainMarkView {
+  deckY?: number; // Height of the built floor he fights on; marks lie on floors at this height. Absent = on the ground as ever.
   x: number;
   y: number;
   z: number;
@@ -1545,6 +1555,8 @@ export interface CharacterView {
   ninjaClass?: NinjaClass;
   /** Sorceress dress and spells. Absent = she keeps her red. */
   sorceressSeason?: 'autumn';
+  /** Costume from the leader's spawn, independent of the current season. */
+  gardenLeader?: EnemySpawn['gardenLeader'];
   /** Snow-forest phantom from an ambush spawn (the white, stronger assassin variant; user 2026-12-19); retained after
    *  springing, including phase and death. Absent = an ordinary actor. */
   snowAssassin?: boolean;
@@ -2008,6 +2020,7 @@ export interface RunView {
 /** A burning ground patch (Dragon Empress / Shogun / player Ink Fire), from the shared fire-field registry. Never on
  *  water. The game passes these to VfxSystem.update each frame; GameEvents.fireZone / fireZoneEnd bracket its life. */
 export interface FireZoneView {
+  deckY?: number; // As on fireZone; absent on ordinary ground.
   id: number;
   pos: Vec3;
   radius: number;
@@ -2195,6 +2208,7 @@ export interface GameEvents {
    *  0.5 s, with no wall between by then. Anybody else it
    *  meets it does no harm (`projectileImpact.harmless`), and one that can touch nobody who stands is not announced. */
   groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane' | 'fireDisc' | 'fireCage'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+    deckY?: number; // Height of the built floor he fights on; marks lie on floors at this height. Absent = on the ground as ever.
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
@@ -2510,6 +2524,7 @@ export interface GameEvents {
   maxShurikenUp: { shurikenMax: number; gained: boolean };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
+    deckY?: number; // Height of the built floor he fights on; marks lie on floors at this height. Absent = on the ground as ever.
     /** As in FireZoneView: scheduled activation in seconds after this event (the warning is included in `duration`),
      *  and low fire's hurt height above the terrain. The view's `lit`, when present, is authoritative for the current
      *  frame. Omitted: existing behaviour. */

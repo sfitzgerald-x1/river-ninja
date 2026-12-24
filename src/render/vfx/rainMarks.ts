@@ -1,4 +1,5 @@
 import * as T from 'three';
+import type { DeckAt, FireDeck } from './fireDeck';
 import type { CharacterView, GroundSampler, RainMarkView } from '../../core/contract';
 
 // One batch for the whole storm. Sample each little square independently: a step
@@ -21,10 +22,30 @@ const vertexShader = /* glsl */ `
   }`;
 const fragmentShader = /* glsl */ `
   varying vec2 at; varying float hot;
+  #ifdef DECK
+    uniform sampler2D bounds;
+    varying vec2 worldXZ;
+    flat varying ivec2 row;
+    bool onFloor() {
+      bool floorHere = false;
+      for (int i = 0; i < row.y; i++) {
+        vec4 b = texelFetch(bounds, ivec2(i, row.x), 0);
+        vec2 d = abs(worldXZ - b.xy);
+        bool hit = b.z < 0. ? dot(d,d) < b.z*b.z : d.x <= b.z && d.y <= abs(b.w);
+        if (!hit) continue;
+        if (b.w < 0.) return false;
+        floorHere = true;
+      }
+      return floorHere;
+    }
+  #endif
   float hash(vec2 p) { return fract(sin(dot(p, vec2(31.3, 79.7))) * 43758.54); }
   void main() {
     float r = length(at);
     if (r >= 1.) discard;
+    #ifdef DECK
+      if (!onFloor()) discard;
+    #endif
     // Fixed, broken ash edge at the patch radius. Only the light inside draws in.
     float grain = hash(floor(at * 45. + vec2(2.*sin(at.y*17.), 3.*cos(at.x*13.))));
     float vein = sin(19.*at.x + 4.*sin(8.*at.y)) * cos(22.*at.y - 6.*at.x);
@@ -38,18 +59,61 @@ const fragmentShader = /* glsl */ `
     #include <colorspace_fragment>
   }`;
 
+// One quad per distinct floor height crossed by a mark, with the terrain pigment above.
+// One texture row per instance holds nearby solid footprints, uploaded only
+// when landings change. Signed half extents: negative X = circle, Z = blocker.
+function deckDiscs(scene: T.Scene, marks: number, width: number) {
+  const geometry = new T.InstancedBufferGeometry(), plane = new T.PlaneGeometry();
+  geometry.setAttribute('position', plane.getAttribute('position')); geometry.setIndex(plane.index);
+  const foot = new T.InstancedBufferAttribute(new Float32Array(marks * 4), 4);
+  const state = new T.InstancedBufferAttribute(new Float32Array(marks * 2), 2).setUsage(T.DynamicDrawUsage);
+  geometry.setAttribute('foot', foot); geometry.setAttribute('state', state);
+  const data = new Float32Array(marks * width * 4), owners: FireDeck[] = [];
+  const bounds = new T.DataTexture(data, width, marks, T.RGBAFormat, T.FloatType);
+  const material = new T.ShaderMaterial({
+    defines: { DECK: 1 }, uniforms: { bounds: { value: bounds } }, fragmentShader,
+    vertexShader: `attribute vec4 foot; attribute vec2 state;
+      varying vec2 at, worldXZ; varying float hot; flat varying ivec2 row;
+      void main() {
+        at = position.xy * 2.; hot = state.x; row = ivec2(gl_InstanceID, int(state.y));
+        worldXZ = foot.xz + at * foot.w;
+        gl_Position = projectionMatrix * viewMatrix * vec4(worldXZ.x, foot.y, worldXZ.y, 1.);
+      }`,
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
+    side: T.DoubleSide, forceSinglePass: true,
+  });
+  const mesh = new T.Mesh(geometry, material);
+  mesh.name = 'Deck rain discs'; mesh.frustumCulled = false; scene.add(mesh);
+  function add(i: number, m: RainMarkView, deck: NonNullable<FireDeck>, heat: number) {
+    state.setXY(i, heat, deck.nearby.length);
+    if (owners[i] === deck) return;
+    owners[i] = deck;
+    foot.setXYZW(i, m.x, deck.y + .025, m.z, m.radius);
+    let k = i * width * 4;
+    for (const {box: {min, max}, shape} of deck.nearby) {
+      const x = (max.x-min.x)/2, z = (max.z-min.z)/2;
+      data[k++] = min.x+x; data[k++] = min.z+z;
+      data[k++] = shape === 'cylinder' ? -Math.min(x,z) : x;
+      data[k++] = max.y > deck.y ? -z : z;
+    }
+    bounds.needsUpdate = foot.needsUpdate = true;
+  }
+  return { mesh, state, width, add, dispose() { mesh.removeFromParent(); bounds.dispose(); material.dispose(); geometry.dispose(); } };
+}
+
 export class RainMarks {
+  private discs?: ReturnType<typeof deckDiscs>;
   private readonly geometry = new T.InstancedBufferGeometry();
   private readonly material = new T.ShaderMaterial({ vertexShader, fragmentShader, transparent: true, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, side: T.DoubleSide, forceSinglePass: true });
   readonly mesh = new T.Mesh(this.geometry, this.material);
-  private readonly slots: { x: number; y: number; z: number; radius: number; used: boolean }[] = [];
+  private readonly slots: (RainMarkView & { used: boolean; layers?: NonNullable<FireDeck>[]; tile: number; heat: number })[] = [];
   private foot!: T.InstancedBufferAttribute;
   private tileData!: T.InstancedBufferAttribute;
   private corners!: T.InstancedBufferAttribute;
   private heights = new Float32Array((N + 1) ** 2);
   private heat!: T.InstancedBufferAttribute;
-  constructor(scene: T.Scene) {
+  constructor(private scene: T.Scene) {
     const plane = new T.PlaneGeometry();
     this.geometry.setAttribute('position', plane.getAttribute('position')); this.geometry.setIndex(plane.index);
     this.mesh.name = 'Rain embers'; this.mesh.frustumCulled = this.mesh.visible = false;
@@ -61,9 +125,9 @@ export class RainMarks {
     this.tileData = new T.InstancedBufferAttribute(new Float32Array(n * cells * 2), 2);
     this.corners = new T.InstancedBufferAttribute(new Float32Array(n * cells * 4), 4);
     this.geometry.setAttribute('corners', this.corners);
-    this.heat = new T.InstancedBufferAttribute(new Float32Array(n), 1, false, cells);
+    this.heat = new T.InstancedBufferAttribute(new Float32Array(n).fill(-1), 1, false, cells);
     this.geometry.setAttribute('foot', this.foot); this.geometry.setAttribute('tileData', this.tileData); this.geometry.setAttribute('heat', this.heat);
-    this.slots.length = 0;
+    for (const s of this.slots) s.tile = -1;
   }
   private lay(i: number, m: RainMarkView, sample?: GroundSampler) {
     const half = m.radius / N, stride = N + 1;
@@ -87,27 +151,57 @@ export class RainMarks {
     }
     this.foot.needsUpdate = this.tileData.needsUpdate = this.corners.needsUpdate = true;
   }
-  update(views: readonly CharacterView[], sample?: GroundSampler) {
+  update(views: readonly CharacterView[], sample?: GroundSampler, deckAt?: DeckAt) {
     let count = 0;
     for (const v of views) count += v.rainMarks?.length ?? 0;
     if (!count) { this.clear(); return; }
-    if (!this.heat || count > this.heat.count) this.reserve(Math.max(24, count));
+    if (this.heat && count > this.heat.count) this.reserve(count);
+    else this.heat?.array.fill(-1);
     // Keep surviving spots in their slots when an earlier group lands. Only the
     // clock changes per frame; no more terrain queries until a new spot appears.
     for (const s of this.slots) s.used = false;
-    this.heat.array.fill(-1);
+    let drawn = 0, terrainSlots = 0, widest = 0, planes = 0;
     for (const v of views) if (v.rainMarks) for (const m of v.rainMarks) {
-      let i = this.slots.findIndex(s => !s.used && s.x === m.x && s.y === m.y && s.z === m.z && s.radius === m.radius);
+      let i = this.slots.findIndex(s => !s.used && s.x === m.x && s.y === m.y && s.z === m.z && s.radius === m.radius && s.deckY === m.deckY);
       if (i < 0) {
-        i = this.slots.length < this.heat.count ? this.slots.length : this.slots.findIndex(s => !s.used);
-        this.slots[i] = { x: m.x, y: m.y, z: m.z, radius: m.radius, used: true };
-        this.lay(i, m, sample);
+        i = this.slots.length < Math.max(24, count) ? this.slots.length : this.slots.findIndex(s => !s.used);
+        const deck = deckAt?.(m, m.radius, m.deckY);
+        // Each higher top masks the layer below it. No matching floor means
+        // no quad, never a fallback landing in the valley below.
+        const layers = deck && [...new Set(deck.nearby.map(s => s.box.max.y))]
+          .filter(y => y <= deck.y + .5)
+          .map(y => ({ ...deck, y, nearby: deck.nearby.filter(s => s.box.max.y >= y) }));
+        this.slots[i] = { ...m, used: true, layers, tile: -1, heat: 0 };
       }
-      this.slots[i].used = true;
-      this.heat.setX(i, 1 - T.MathUtils.clamp(m.left / Math.max(.001, m.of), 0, 1));
+      const slot = this.slots[i];
+      slot.used = true; slot.heat = 1 - T.MathUtils.clamp(m.left / Math.max(.001, m.of), 0, 1);
+      if (slot.layers) for (const layer of slot.layers) { planes++; widest = Math.max(widest, layer.nearby.length); }
     }
-    this.heat.needsUpdate = true; this.geometry.instanceCount = this.slots.length * cells; this.mesh.visible = true;
+    if (widest && (!this.discs || this.discs.state.count < planes || this.discs.width < widest)) {
+      this.discs?.dispose(); this.discs = deckDiscs(this.scene, Math.max(24, planes), Math.max(16, widest));
+    }
+    for (let i = 0; i < this.slots.length; i++) {
+      const m = this.slots[i];
+      if (!m.used) continue;
+      const { heat, layers } = m;
+      if (!layers) {
+        if (!this.heat) this.reserve(Math.max(24, count));
+        const tile = widest ? terrainSlots : i;
+        if (this.slots[i].tile !== tile) {
+          for (const s of this.slots) if (s.tile === tile) s.tile = -1;
+          this.lay(tile, m, sample); this.slots[i].tile = tile;
+        }
+        this.heat.setX(tile, heat); terrainSlots = Math.max(terrainSlots, tile+1); continue;
+      }
+      for (const layer of layers) this.discs!.add(drawn++, m, layer, heat);
+    }
+    if (this.discs) {
+      this.discs.mesh.visible = drawn > 0; this.discs.mesh.geometry.instanceCount = drawn;
+      if (drawn) this.discs.state.needsUpdate = true;
+    }
+    this.geometry.instanceCount = terrainSlots * cells; this.mesh.visible = terrainSlots > 0;
+    if (terrainSlots) this.heat.needsUpdate = true;
   }
-  clear() { this.mesh.visible = false; this.slots.length = 0; }
-  dispose() { this.mesh.removeFromParent(); this.material.dispose(); this.geometry.dispose(); }
+  clear() { this.mesh.visible = false; if (this.discs) this.discs.mesh.visible = false; this.slots.length = 0; }
+  dispose() { this.discs?.dispose(); this.mesh.removeFromParent(); this.material.dispose(); this.geometry.dispose(); }
 }
