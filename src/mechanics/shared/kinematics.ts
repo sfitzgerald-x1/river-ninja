@@ -324,8 +324,25 @@ const EXIT_SAFE = 0;
 const EXIT_ON_UNSTANDABLE = 5; // lands on another trunk / ward top (it will slide off that one too)
 const EXIT_TOO_DEEP = 10; // + the drop: deeper than the class may take
 const EXIT_WALLED = 500; // a wall within the body's width: no way off this way
+const EXIT_TOO_LONG = 600; // keeps the footprint over a long top (> 4 m) for > 6 m: worse than leaving sooner or walled, better than a hazard
 const EXIT_WATER = 1000; // into deep water (a class that avoids it)
 const EXIT_KILL = 2000; // into a kill volume
+
+/** Tops whose longest horizontal span is at most this (m) keep the exact full-span sweep (trunks, wards, the den's great maple). */
+const EXIT_LONG_TOP_SPAN = 4;
+/** On a longer top, a bearing that keeps the body's footprint over the top for more than this (m) is not swept. */
+const EXIT_LONG_TOP_MAX_EXIT = 6;
+
+/** Distance (m) along unit `(dx, dz)` from `(px, pz)` until the body's footprint `[x - R, x + R] × [z - R, z + R]`
+ *  is completely clear of `top` (matching `overTop` in `exitBadness`). Returns 0 if already clear. */
+function topClearDist(top: Box3, px: number, pz: number, R: number, dx: number, dz: number): number {
+  const minX = top.min.x - R, maxX = top.max.x + R;
+  const minZ = top.min.z - R, maxZ = top.max.z + R;
+  if (px <= minX || px >= maxX || pz <= minZ || pz >= maxZ) return 0;
+  const tx = dx > 1e-9 ? (maxX - px) / dx : dx < -1e-9 ? (minX - px) / dx : Infinity;
+  const tz = dz > 1e-9 ? (maxZ - pz) / dz : dz < -1e-9 ? (minZ - pz) / dz : Infinity;
+  return Math.min(tx, tz);
+}
 
 /** m between the samples of an exit's sweep. Each sample's hazard column is the box swept by the body's FULL footprint
  *  from the previous sample to this one, so a diagonal move leaves no notch between two axis-aligned samples. */
@@ -353,9 +370,21 @@ function exitHazardIn(phys: PhysicsWorld, cx: number, cz: number, yMin: number, 
 }
 
 function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: number; height: number }, dx: number, dz: number, maxDrop: number, avoidWater: boolean, shut: TopExitOptions['shut'], extra = 0): number {
-  // where the body stands once off the top: from where it is, along (dx, dz), past the solid's whole footprint by its
-  // own radius (it is somewhere on the top, so this always clears it); + `extra` (a committed exit's margin)
-  const reach = Math.max(top.max.x - top.min.x, top.max.z - top.min.z) + body.radius + 0.1 + extra;
+  // Tops ≤ EXIT_LONG_TOP_SPAN (4 m: every trunk, ward, and the den's great maple) keep the exact full-span sweep by
+  // construction. Longer tops (wall copings, garden edges) sweep only to where the footprint clears `top` along (dx, dz)
+  // plus 0.1 + extra, and skip bearings that would keep the body over the top for more than EXIT_LONG_TOP_MAX_EXIT (6 m).
+  const span = Math.max(top.max.x - top.min.x, top.max.z - top.min.z);
+  let reach: number;
+  if (span <= EXIT_LONG_TOP_SPAN) {
+    reach = span + body.radius + 0.1 + extra;
+  } else {
+    const clear = topClearDist(top, body.pos.x, body.pos.z, body.radius, dx, dz);
+    if (clear > EXIT_LONG_TOP_MAX_EXIT) {
+      EXIT_WAY.clear = Infinity;
+      return EXIT_TOO_LONG;
+    }
+    reach = clear + 0.1 + extra;
+  }
   const ex = body.pos.x + dx * reach;
   const ez = body.pos.z + dz * reach;
   const r = body.radius * 0.96;
