@@ -1290,7 +1290,7 @@ export interface Battle {
     /** Swelling fodder cap tied to `of`'s health fraction (`at: [2/3, 1/3]`, `caps: [4, 6, 9]` or `[6, 9, 12]`). `ids`: the members this cap counts and holds back; absent = all fodder. Absent = fixed cap. */
     swell?: { of: number; at: [number, number]; caps: [number, number, number]; ids?: number[] };
     /** One-time fodder refill when a main enemy falls and another main still stands, by `batch` (default 3) after `signSec` (default 3 s). `for`: parallel to `ids` — `ids[i]` comes only if `for[i]` has fallen; absent = first missing count. Absent = no refill. */
-    refill?: { ids: number[]; for?: number[]; to: number; from: string[]; batch?: number; signSec?: number };
+    refill?: { ids: number[]; for?: number[]; own?: number[]; to: number; from: string[]; batch?: number; signSec?: number };
     /** Later sub-waves in this season triggered by engagement on a box (`engagedOn`) or named ids falling (`allFallen`), optional `after` s delay. Absent = none.
      *  `fallbackBox` limits only the standing timer, defaulting to the engagement box. */
     later?: { ids: number[]; from?: string[]; after?: number; when:
