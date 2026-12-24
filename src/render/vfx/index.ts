@@ -3364,6 +3364,8 @@ export class InkVfx implements VfxSystem {
     // First overlay pass: beginOverlay resets the transform but not a previous scene's fade.
     // The shell applies this frame's intentional HUD fade *after* the screen warnings.
     c.globalAlpha = 1;
+    // The entrance owns the picture. Hide combat overlays, but keep live warnings for handback.
+    if (this.camera?.userData.cinematic) return;
     if (!this.vignette) {
       // Made once, on the first screen draw, so the first perfect dodge, hit or Berserk allocates nothing.
       this.vignette = c.createRadialGradient(0, 0, 0.53, 0, 0, 1.34);
