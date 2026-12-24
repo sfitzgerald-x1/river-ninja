@@ -110,8 +110,8 @@ class Store {
   /** per neighbour direction (bit d): passage probed / passage clear (which entry: `edge`) */
   readonly eKnown: Uint8Array;
   readonly eOk: Uint8Array;
-  /** Legs down that a planner asked `backwards` has looked over for a ridge, by `edge` slot: bit d = looked at, bit d + 8 = one stands there. Apart from
-   *  eKnown / eOk, which the planners asked forwards share; sparse, for few legs drop by more than a step. */
+  /** Legs a planner has looked over for a ridge (`barredUp`), by `edge` slot: bit d = looked at, bit d + 8 = one stands there. Apart from
+   *  eKnown / eOk, which every planner of the shape shares; sparse, for few legs rise or drop by more than a step. */
   readonly ridges = new Map<number, number>();
   sampled = 0;
   /** Bumped whenever a dynamic solid's state changed (a gate or seal opening or closing): its cells were re-opened. */
@@ -692,19 +692,21 @@ export class GroundPlanner {
     return ok;
   }
   /**
-   * Asked `backwards`, is the leg a -> b (walked b -> a) barred by something that only shows from below? Only a leg down by more than a step is looked at:
-   * on any other the box of `passable` sees it. A drop with nothing on it stays a way, he jumps up there. Paid for once a leg, like a passage probe, and
-   * kept in `Store.ridges`; `ai` null = an uncached end (the start, the goal itself). null = no budget left.
+   * Is the leg a -> b barred by something that only shows from below? The box of `passable` stands at the leg's HIGHER end: from the second tread of a flight
+   * it passes over a rail beside it. Only a leg that is CLIMBED by more than a step is looked at (asked `backwards`, one that leads down: he walks b -> a);
+   * asked forwards, only where something built is at one of its ends: bare hills are as they were. A riser with nothing on it stays what `step` says.
+   * Paid for once a leg, like a passage probe, and kept in `Store.ridges`; `ai` null = an uncached end (the start, the goal itself). null = no budget left.
    */
   private barredUp(a: Cell, b: Cell, ai: number | null, aj: number, d: number, fa: number, fb: number): boolean | null {
-    if (!this.backwards || a.y - b.y <= MOVE.stepHeight) return false;
+    const [low, high] = this.backwards ? [b, a] : [a, b];
+    if (high.y - low.y <= MOVE.stepHeight || (!this.backwards && !a.top && !b.top)) return false;
     const S = this.store;
     const n = ai === null ? -1 : S.index(ai, aj);
     const slot = S.edge(n, fa, fb); // (used only where n >= 0)
     const bits = n >= 0 ? (S.ridges.get(slot) ?? 0) : 0;
     if (bits & (1 << d)) return (bits & (256 << d)) !== 0;
     if (!this.spend(GRID.edgeWork)) return null;
-    const barred = this.ridge(a, b);
+    const barred = this.ridge(high, low);
     if (n >= 0) S.ridges.set(slot, bits | (1 << d) | (barred ? 256 << d : 0));
     return barred;
   }
@@ -968,7 +970,8 @@ export class GroundPlanner {
       if (Math.abs(i - gi) <= 1 && Math.abs(j - gj) <= 1 && Math.abs((k === start ? this.startY(self, from) : self.y) - to.y) <= goalDy && ((!this.gentle && !this.backwards) || this.passable(self, { ...to, ok: true }, null, 0, 0))) {
         // (that last leg is the first he walks when asked `backwards`: barred, he is not there yet, and the search goes on.
         // From the start it is judged from where his feet are: his cell's floor may be another step of the stair)
-        const barred = this.barredUp(k === start ? { ...from, ok: true } : self, { ...to, ok: true }, null, 0, 0, 0, 0);
+        // (one who is neither gentle nor asked `backwards` has arrived beside his goal, as ever: he does not walk this leg)
+        const barred = (this.gentle || this.backwards) && this.barredUp(k === start ? { ...from, ok: true } : self, { ...to, ok: true, top: true }, null, 0, 0, 0, 0);
         if (barred === null) return suspend(k, f);
         if (!barred) {
           found = k;
@@ -1016,8 +1019,8 @@ export class GroundPlanner {
               at = slope;
             }
             // (no second try from the ground under a slope's start: a ridge more than a step over the lower floor bars him from there as well.
-            // From the start not from higher than his feet: his cell's floor may be the next step of the stair)
-            const barred = this.barredUp(sc && at.y > from.y ? { ...at, y: from.y } : at, nc, k === start ? null : i, j, d, fl, nf);
+            // From the start not from higher than his feet: his cell's floor may be the next step of the stair. Asked forwards, from his feet)
+            const barred = this.barredUp(sc && (at.y > from.y || !this.backwards) ? { ...at, y: from.y } : at, nc, k === start ? null : i, j, d, fl, nf);
             if (barred === null) return suspend(k, f);
             if (barred) continue;
             // a diagonal needs both orthogonal neighbours (no corner cutting past a post)
