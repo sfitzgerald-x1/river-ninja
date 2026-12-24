@@ -368,6 +368,12 @@ describe('an arrow flies past', () => {
     expect([7, 8, 7].map((id) => fly(1, { l, more: { id } }).length)).toEqual([1, 1, 0]);
   });
 
+  it('one that flies past him and sticks behind him before the next picture is heard; one that has stuck since before is not', () => {
+    const l = listener();
+    expect([l.pass(arrow(5, 1), him), l.pass(arrow(-4, 1, { stuck: true }), him)?.name, l.pass(arrow(-4, 1, { stuck: true }), him)]).toEqual([null, 'arrow-pass', null]);
+    for (const at of [4, 0, -4]) expect(l.pass(arrow(at, 1, { id: 9, stuck: true }), him), `${at}`).toBeNull();
+  });
+
   it('silent: one that hits him or sticks before him, his own, and what is no arrow', () => {
     expect(fly(0, { to: 0.4 })).toHaveLength(0);
     const l = listener();

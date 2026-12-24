@@ -122,6 +122,8 @@ export class Engine {
   private world: GainNode | null = null;
   private foughtAt = -Infinity;
   private back = false; // the places have stepped back
+  /** Who let one of many go (`Sound.volley`), and when his last one began. */
+  private readonly volleys = Array.from({ length: 8 }, () => ({ owner: NaN, last: -Infinity }));
   private readonly voices: Voice[] = [];
   private readonly banks = new Map<SoundName, Bank>();
   private files: Files | null = null;
@@ -237,7 +239,9 @@ export class Engine {
     }
     const begins = now + after;
     const his = cue.his ?? cue.own;
-    if (sound.volley !== undefined && this.oneOfMany(cue, begins)) level *= dB(sound.volley);
+    /** till when it has to be heard: a warning, as long as it warns */
+    const needed = cue.ends === undefined ? now : now + cue.ends;
+    if (sound.volley !== undefined && this.oneOfMany(cue.owner, begins)) level *= dB(sound.volley);
     const loud = level * dB(sound.level);
 
     let free: Voice | null = null;
@@ -249,7 +253,8 @@ export class Engine {
     let same = 0;
     for (let i = 0; i < this.voices.length; i++) {
       const v = this.voices[i];
-      if (v.name === cue.name && v.his === his && Math.abs(begins - v.begins) < TOGETHER && !Number.isNaN(v.owner)) {
+      // (only one that still sounds can stand for another, and only a warning that lasts as long as the other's)
+      if (v.name === cue.name && v.his === his && !v.leaving && now < v.end && v.end > needed - TOGETHER && Math.abs(begins - v.begins) < TOGETHER) {
         if (sound.calledOff && v.owner !== cue.owner && !v.others.includes(cue.owner)) v.others.push(cue.owner);
         return;
       }
@@ -321,13 +326,21 @@ export class Engine {
     this.world?.gain.setTargetAtTime(BACK.to, now, BACK.glide);
   }
 
-  /** The same of the same owner has begun just before: this is one more of a volley. */
-  private oneOfMany(cue: Cue, begins: number): boolean {
-    for (let i = 0; i < this.voices.length; i++) {
-      const v = this.voices[i];
-      if (v.name === cue.name && v.owner === cue.owner && begins - v.begins >= 0 && begins - v.begins < VOLLEY) return true;
+  /** He has let one go just before: this is one more of a volley. (Asked of him and not of the voices: his first may have been one with another's.) */
+  private oneOfMany(owner: number, begins: number): boolean {
+    let his = this.volleys[0];
+    for (let i = 0; i < this.volleys.length; i++) {
+      const v = this.volleys[i];
+      if (v.owner === owner) {
+        his = v;
+        break;
+      }
+      if (v.last < his.last) his = v; // (nobody's yet, or longest ago)
     }
-    return false;
+    const more = his.owner === owner && begins - his.last < VOLLEY;
+    his.owner = owner;
+    his.last = begins;
+    return more;
   }
 
   /** Any take but the last one played; of plenty, also not the one before it. */

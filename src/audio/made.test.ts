@@ -118,6 +118,54 @@ describe('no sound twice the same', () => {
     his.forEach((db, i) => expect(db - strangers[i], `ball ${i + 1}`).toBeCloseTo([0, -6, -6, 0, -6, 0][i], 6));
   });
 
+  it('a volley is his own: the second sorcerer’s next ball is softer too, though his first was one with the other’s', async () => {
+    const last = async (owners: [number, number, number]): Promise<number> => {
+      const { e, ctx } = await engine(3, 5);
+      ctx.currentTime += 5;
+      e.play(cue('fireball', owners[0]));
+      e.play(cue('fireball', owners[1]));
+      ctx.currentTime += 0.15;
+      e.play(cue('fireball', owners[2]));
+      expect(ctx.sources, 'the first two are one').toHaveLength(2);
+      return 20 * Math.log10(ctx.sources[1].to!.gain.value);
+    };
+    const stranger = await last([20, 21, 22]);
+    expect((await last([20, 21, 21])) - stranger).toBeCloseTo(-6, 6);
+    expect((await last([20, 21, 20])) - stranger).toBeCloseTo(-6, 6);
+  });
+
+  it('two warnings of one moment are one only if it lasts as long as each of them warns', async () => {
+    for (const [first, second, sounds] of [[0.2, 2.2, 2], [2.2, 0.2, 1], [1.2, 1.2, 1], [1.2, 1.25, 1]] as const) {
+      const { e, ctx } = await engine(3, 5);
+      ctx.currentTime += 5;
+      e.play(cue('cast-charge', 20, { ends: first }));
+      e.play(cue('cast-charge', 21, { ends: second }));
+      expect(ctx.sources, `${first} s and ${second} s`).toHaveLength(sounds);
+      e.hush(20); // (the first is called off: the second warns on, to its own end)
+      const his = ctx.sources.at(-1)!;
+      expect(his.stopped, `${first} s and ${second} s`).toBe(false);
+      expect((3 - his.offset) / his.playbackRate.value, 'the test’s takes are 3 s long').toBeGreaterThan(second - 0.08);
+    }
+  });
+
+  it('a voice that has given its place away stands for nobody', async () => {
+    const { e, ctx } = await engine(3, 5);
+    const loud = (Object.keys(SOUNDS) as SoundName[]).filter((n) => !SOUNDS[n].first && !(LASTING as readonly SoundName[]).includes(n) && n !== 'roll' && n !== 'jump');
+    ctx.currentTime += 5;
+    // as many as may sound at once, the last of them the softest
+    let k = 0;
+    while (ctx.sources.length < 23) e.play(cue(loud[k % loud.length], 100 + k, { gain: 50, after: 0.1 * Math.floor(k++ / loud.length) }));
+    e.play(cue('roll', 1, { gain: 0.001 }));
+    expect(ctx.sources).toHaveLength(24);
+    ctx.currentTime += 0.02;
+    e.play(cue('jump', 2, { gain: 50 }));
+    expect(ctx.sources, 'it takes the softest one’s place').toHaveLength(25);
+    expect(ctx.sources[23].stopped).toBe(true);
+    ctx.currentTime += 0.02;
+    e.play(cue('roll', 3, { gain: 50 }));
+    expect(ctx.sources, 'and the same sound of somebody else is heard').toHaveLength(26);
+  });
+
   it('createAudio hands its seed on', async () => {
     const run = async (seed: number) => {
       fakeBrowser((n, v) => vi.stubGlobal(n, v), SOUND_NAMES, undefined, 5);
@@ -191,8 +239,10 @@ describe('two of one sound', () => {
     e.play(cue('cast-charge', 10, { ends: 5 })); // (3 s long: it waits two)
     e.play(cue('cast-charge', 11, { ends: 1 }));
     expect(ctx.sources).toHaveLength(2);
-    e.play(cue('cast-charge', 12, { ends: 2 }));
-    expect(ctx.sources).toHaveLength(2);
+    e.play(cue('cast-charge', 12, { ends: 1 }));
+    expect(ctx.sources, 'as the second').toHaveLength(2);
+    e.play(cue('cast-charge', 13, { ends: 2 }));
+    expect(ctx.sources, 'the second would be over a second too early').toHaveLength(3);
   });
 });
 

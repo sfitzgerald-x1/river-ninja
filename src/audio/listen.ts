@@ -466,12 +466,13 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       return cue(anim === 'sneak' ? 'rustle-sneak' : 'rustle', me.pos, o.playerId(), true, anim === 'walk' ? WALK : 0);
     },
     pass(p, me) {
-      if (p.kind !== 'arrow' || p.owner !== 'enemy' || p.stuck) return null;
+      if (p.kind !== 'arrow' || p.owner !== 'enemy') return null;
       const { x, y, z } = p.pos;
       const dx = x - me.pos.x, dy = y - me.pos.y - CHEST, dz = z - me.pos.z;
       let a: (typeof arrows)[number] | null = null;
       for (const q of arrows) if (q.id === p.id) a = q;
       if (!a) {
+        if (p.stuck) return null; // (one that has flown before he came)
         a = arrows[nextArrow];
         nextArrow = (nextArrow + 1) % RING;
         a.id = p.id;
