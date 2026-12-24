@@ -1,0 +1,192 @@
+// The summer tower, not a stack of boxes. Reproduce the runner's stand-by and
+// release; the player is pinned so the knight's responses can be measured alone.
+import { beforeAll, expect, it } from 'vitest';
+import { FIXED_DT, type Level } from '../../core/contract';
+import { emptyInput } from '../../core/input';
+import { box3, distXZ, type Vec3 } from '../../core/math';
+import { courtLevel } from '../../world/journey/palace/courtBattle.testkit';
+import { placeGardenGroups } from '../../world/journey/palace/gardenGroups';
+import { HALL_FIRST_ON } from '../../world/journey/palace/hallIsFirst';
+import { setActiveActGround, setStandsBy } from '../shared/battle';
+import { deliverHit, makeHit } from '../shared/damage';
+import { inPicture } from '../shared/perception';
+import { H, HEAVY_AI, HEAVY_LEAP } from './heavy';
+import { alertOn, at, setup } from './testkit';
+
+let level: Level, top: Vec3, terrace: Vec3, lawn: Vec3;
+beforeAll(() => {
+  const before = HALL_FIRST_ON.on;
+  HALL_FIRST_ON.on = true;
+  try { level = courtLevel(1, false); } finally { HALL_FIRST_ON.on = before; }
+  const b = placeGardenGroups(level);
+  level.battles = [b];
+  const leaps = b.leaps!;
+  top = leaps[2].high;
+  terrace = leaps[2].low;
+  lawn = at(65, leaps[0].low.y, 865);
+  const drum = (q: Vec3) => {
+    const { min, max } = level.solids.find(s => s.tag === 'summer-tower' && s.box.max.y === q.y)!.box;
+    return box3(min.x, q.y - 0.5, min.z, max.x, q.y + 3, max.z);
+  };
+  b.towerHold ??= { id: 3110, top: drum(top), terrace: drum(terrace), belowSec: 25 };
+}, 120_000);
+
+function watch(start = top) {
+  const b = level.battles![0], post = level.spawns.enemies.find(s => s.id === 3110)!;
+  const w = setup([{ ...post, pos: { ...start }, yaw: Math.atan2(lawn.x - start.x, lawn.z - start.z) }], { ...lawn }, level);
+  const h = w.heavies[0], p = w.player;
+  setActiveActGround(w.sim.physics, b.groupId, b.acts![1].ground!);
+  // Leave pose and grounding under the test's control, including mid-jump and hangs.
+  p.update = () => {};
+  function pin(q: Vec3, grounded = true) {
+    Object.assign(p.pos, q, { y: q.y + 0.001 });
+    p.grounded = grounded;
+    p.yaw = Math.atan2(h.pos.x - q.x, h.pos.z - q.z);
+    p.health.hp = p.health.max;
+  }
+  pin(lawn);
+  setStandsBy(w.sim.physics, h.id, true);
+  w.step();
+  setStandsBy(w.sim.physics, h.id, false);
+  const wake = w.sim.time;
+  function run(q: Vec3, seconds: number, each?: () => void, grounded = true) {
+    for (let i = 0; i < Math.round(seconds / FIXED_DT); i++) {
+      pin(q, grounded);
+      if (i % 30 === 0) alertOn(w, h);
+      w.step();
+      each?.();
+    }
+  }
+  const star = (damage: number) => deliverHit(w.ctx(), h, makeHit(p, h, { kind: 'shuriken', damage, knockback: 0 }));
+  const tells = () => w.events('enemyTelegraph', e => e.enemyId === h.id);
+  return { w, h, p, wake, pin, run, star, tells };
+}
+
+it('lawn: visible on the upper platforms through 24 s, starts the descent by 26 s', () => {
+  const { w, h, wake, run } = watch();
+  const input = { ...emptyInput(), aspect: 16 / 9, cameraPos: at(lawn.x - 3, lawn.y + 2.2, lawn.z + 3), aimDir: at(25, 9, -16) };
+  let lowest = Infinity, visible = 0, crouch = Infinity, flight = Infinity;
+  run(lawn, 27.1, () => {
+    const t = w.sim.time - wake;
+    if (t <= 24 + 1e-8) {
+      lowest = Math.min(lowest, h.pos.y);
+      if (inPicture({ ...w.ctx(), input }, { ...h.pos, y: h.pos.y + H - 0.1 })) visible++;
+    }
+    if (h.view().anim === 'crouch') crouch = Math.min(crouch, t);
+    if (!h.view().grounded) flight = Math.min(flight, t);
+  });
+  console.log('WATCH lawn', { lowest, visible, crouch, flight });
+  expect(lowest).toBeGreaterThanOrEqual(terrace.y - 0.01);
+  expect(visible).toBe(24 / FIXED_DT);
+  expect(crouch).toBeGreaterThanOrEqual(25 - 1e-8);
+  expect(crouch).toBeLessThanOrEqual(26);
+  expect(flight - crouch).toBeGreaterThanOrEqual(HEAVY_LEAP.windup - FIXED_DT);
+  expect(flight - crouch).toBeLessThanOrEqual(HEAVY_LEAP.windup + 2 * FIXED_DT);
+});
+
+it('a blocked or zero-cost star leaves the watch intact; a damaging star starts pursuit', () => {
+  const { h, star, run, w } = watch();
+  run(lawn, 2);
+  const hp = h.hp();
+  expect(star(6).deflected).toBe(true);
+  run(lawn, 1);
+  h.yaw += Math.PI;
+  expect(star(0).damage).toBe(0);
+  run(lawn, 2);
+  expect(h.hp()).toBe(hp);
+  expect(h.holdsOff()).toBe(true);
+  h.yaw += Math.PI;
+  expect(star(6).damage).toBeGreaterThan(0);
+  expect(h.hp()).toBeLessThan(hp);
+  expect(h.holdsOff()).toBe(false);
+  const t = w.sim.time;
+  let flight = Infinity;
+  run(lawn, 4, () => { if (!h.view().grounded) flight = Math.min(flight, w.sim.time - t); });
+  console.log('WATCH star to flight', flight);
+  expect(flight).toBeLessThanOrEqual(4);
+  expect(h.pos.y).toBeLessThan(top.y - 1);
+});
+
+it('a jump cannot release him; one step on top does, until death or restart', () => {
+  const { h, w, run, tells } = watch();
+  const beside = at(top.x + 2, top.y, top.z);
+  run(beside, 1, undefined, false);
+  expect(h.holdsOff()).toBe(true);
+  const t = w.sim.time;
+  run(beside, 4);
+  expect(tells()[0].time - t).toBeLessThanOrEqual(4);
+  expect(h.holdsOff()).toBe(false);
+  run(lawn, 6);
+  expect(h.holdsOff()).toBe(false);
+  expect(h.pos.y).toBeLessThan(top.y - 1);
+  h.restart(w.ctx());
+  run(lawn, 2);
+  expect(h.holdsOff()).toBe(true);
+  run(beside, FIXED_DT);
+  run(lawn, FIXED_DT);
+  expect(h.holdsOff()).toBe(false);
+  w.sim.events.emit('playerRespawn', { pos: lawn });
+  run(lawn, FIXED_DT);
+  expect(h.holdsOff()).toBe(true);
+});
+
+it('fights on the middle terrace without descending farther; the time on the lawn adds up', () => {
+  const { h, run, tells } = watch();
+  run(lawn, 20);
+  const across = at(86.3, terrace.y, 849.5);
+  let lowest = Infinity;
+  run(across, 10, () => { lowest = Math.min(lowest, h.pos.y); });
+  expect(lowest).toBeCloseTo(terrace.y, 2);
+  expect(tells().length).toBeGreaterThan(0);
+  expect(h.holdsOff()).toBe(false);
+  run(lawn, 5 - FIXED_DT);
+  expect(h.holdsOff()).toBe(true);
+  expect(h.pos.y).toBeCloseTo(terrace.y, 2);
+  run(lawn, FIXED_DT);
+  expect(h.holdsOff()).toBe(false);
+  run(lawn, 6);
+  expect(h.pos.y).toBeLessThan(terrace.y - 1);
+});
+
+it('a cut at the terrace rim releases him even if the player drops away', () => {
+  const { h, w, run, p } = watch(terrace);
+  const edge = at(87.1, terrace.y, 851.4);
+  run(edge, FIXED_DT);
+  h.yaw = p.yaw;
+  const r = deliverHit(w.ctx(), h, makeHit(p, h, { kind: 'swipe', damage: 6, knockback: 0 }));
+  expect(r.damage).toBeGreaterThan(0);
+  run(lawn, 5);
+  expect(h.holdsOff()).toBe(false);
+  expect(h.pos.y).toBeLessThan(terrace.y - 1);
+});
+
+it.each(['top', 'terrace'] as const)('a hang 1.8 m under the %s rim takes no turn or unannounced blow', name => {
+  const upper = name === 'top', mark = upper ? top : terrace;
+  // Stand just inside the lip above the hanging player, not across the platform.
+  const above = upper ? at(91.15, mark.y, 850.2) : at(84.4, mark.y, 844.55);
+  const { w, h, run, tells } = watch(above);
+  const rim = upper ? at(91.15, mark.y - 1.8, 851.13) : at(83.55, mark.y - 1.8, 844.55);
+  run(rim, 8, undefined, false);
+  const hits = w.events('hit', e => e.attackerId === h.id);
+  console.log('WATCH hang', name, 'warnings', tells().length, 'hits', hits.length, 'drift', distXZ(h.pos, above));
+  expect(h.holdsOff()).toBe(true);
+  expect(tells()).toHaveLength(0);
+  expect(hits).toHaveLength(0);
+  expect(distXZ(h.pos, above)).toBeLessThan(0.1);
+});
+
+it('inside the top box at the right height but without drum support is not a stand', () => {
+  const { h, run } = watch();
+  const b = level.battles![0].towerHold!.top;
+  run(at(b.min.x + 0.1, top.y, b.max.z - 0.1), 1);
+  expect(h.holdsOff()).toBe(true);
+});
+
+it('a top stand does not skip the joining grace', () => {
+  const { run, wake, tells } = watch();
+  run(at(top.x + 2, top.y, top.z), 4);
+  const warning = tells()[0].time - wake;
+  console.log('WATCH top to warning', warning);
+  expect(warning).toBeGreaterThanOrEqual(HEAVY_AI.joinHold - FIXED_DT - 1e-9);
+  expect(warning).toBeLessThanOrEqual(4);
+});

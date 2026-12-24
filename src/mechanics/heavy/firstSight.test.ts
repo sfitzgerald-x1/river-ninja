@@ -22,7 +22,8 @@ beforeAll(() => {
   const before = HALL_FIRST_ON.on;
   HALL_FIRST_ON.on = true;
   try { level = courtLevel(1, false); } finally { HALL_FIRST_ON.on = before; }
-  level.battles = [placeGardenGroups(level)];
+  // Already pursuing: measure the first warning, not the time stationed on the tower.
+  level.battles = [{ ...placeGardenGroups(level), towerHold: undefined }];
 }, 120_000);
 
 function tower(width: 'narrow' | 'wide', lawn: number) {
