@@ -55,7 +55,13 @@ const mask=bodySight+`
   uniform vec4 guardRay[${guards}];
   float opening(vec3 ray) {
     vec3 chest=looseFeet.xyz+vec3(0.,.6*looseHeight,0.);
-    float amount=looseFeet.w*bodyOpening(ray,chest,looseHeight,1.);
+    float lead=sightLead(ray,chest);
+    if(lead<=0.) return 0.;
+    // The original low circle about the warning, not a full-height slot.
+    float t=dot(ray.xz,chest.xz)/dot(chest.xz,chest.xz);
+    vec3 gap=ray/t-looseFeet.xyz;
+    gap.y=(gap.y-.45)*.84;
+    float amount=looseFeet.w*lead*(1.-smoothstep(1.28,2.2,length(gap)));
     if(amount<=0.) return 0.;
     for(int i=0;i<${guards};i++) {
       if(i>=guardCount) break;
@@ -100,10 +106,10 @@ export class LooseCover {
       if(a.kind==='player' || a.awareness==='alert' || a.hp<=0 || a.presence===0) continue;
       const x=a.pos.x-eye.x, y=a.pos.y+a.height*.5-eye.y, z=a.pos.z-eye.z;
       // Reject spheres outside the cone before using a uniform. At the
-      // player's plane this conservative cone includes the full rig.
+      // player's plane the widest opening fits a radius of 2.2/.84.
       const radius=guardRadius(a), r=radius+.18, far=((x*fx+z*fz)/side+r)/side;
       const t=Math.max(0,(x*fx+y*fy+z*fz)/d2);
-      if(far<=0 || (x-fx*t)**2+(y-fy*t)**2+(z-fz*t)**2>(r+far*(this.height.value+.74))**2) continue;
+      if(far<=0 || (x-fx*t)**2+(y-fy*t)**2+(z-fz*t)**2>(r+far*2.2/.84)**2) continue;
       if(this.count.value===guards) { this.feet.w=0; return; }
       this.rigs[this.count.value++].set(x,y,z,radius);
     }
@@ -114,9 +120,8 @@ export class LooseCover {
     const x=point.x-this.eye.x,y=point.y-this.eye.y,z=point.z-this.eye.z,f=this.feet;
     const d2=f.x*f.x+f.z*f.z,t=(x*f.x+z*f.z)/Math.max(.001,d2);
     if(!f.w || t<=0 || t>=1) return 0;
-    const dy=y/t-f.y;
-    const gap=Math.hypot(x/t-f.x,dy-MathUtils.clamp(dy,0,this.height.value),z/t-f.z);
-    let amount=f.w*(1-MathUtils.smoothstep(gap,.62,.74))*MathUtils.smoothstep((1-t)*Math.sqrt(d2),0,.13);
+    const gap=Math.hypot(x/t-f.x,(y/t-f.y-.45)*.84,z/t-f.z);
+    let amount=f.w*(1-MathUtils.smoothstep(gap,1.28,2.2))*MathUtils.smoothstep((1-t)*Math.sqrt(d2),0,.13);
     for(let i=0;i<this.count.value;i++) {
       const r=this.rigs[i],along=Math.max(0,(r.x*x+r.y*y+r.z*z)/(x*x+y*y+z*z));
       amount*=MathUtils.smoothstep(Math.hypot(r.x-along*x,r.y-along*y,r.z-along*z),r.w,r.w+.18);
@@ -132,11 +137,13 @@ export class LooseCover {
       shader.uniforms.guardRay={value:this.rigs};
       shader.vertexShader='attribute float loose; varying vec4 vLoose;\n'+shader.vertexShader.replace(main,`$&
         vLoose=vec4(position-cameraPosition,loose);`);
-      shader.fragmentShader=mask+shader.fragmentShader.replace(main,`$&
+      shader.fragmentShader=mask+shader.fragmentShader
+        .replace('#include <colorspace_fragment>','gl_FragColor.a*=sightNib;\n#include <colorspace_fragment>')
+        .replace(main,`$&
         if(looseFeet.w>0. && vLoose.w>.5) {
           const mat4 ranks=mat4(0.,12.,3.,15., 8.,4.,11.,7., 2.,14.,1.,13., 10.,6.,9.,5.);
           ivec2 pixel=ivec2(gl_FragCoord.xy)&3;
-          if(opening(vLoose.xyz)>(ranks[pixel.x][pixel.y]+.5)/16.) discard;
+          if(sightCoverage(opening(vLoose.xyz))<1.-(ranks[pixel.x][pixel.y]+.5)/16.) discard;
         }`);
     };
   }
