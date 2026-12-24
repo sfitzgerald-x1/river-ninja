@@ -38,7 +38,7 @@ export const GARDEN_PARTS = {
     spring: { scales: [1.2, 1, 1.3, 1.1], seed: 11 },
     winter: { scales: [1.1, 1.25, 1], seed: 7001 },
   },
-  bamboo: { clumps: 150, canes: [2, 3] as [number, number], /** m between a clump's middle and its canes */ spread: 0.4, /** and between its middle and the grove's edge; in a grove too narrow for either they stand in a row along it */ edge: 0.5, seed: 0x6a2d },
+  bamboo: { clumps: 24, canes: [2, 3] as [number, number], /** m between a clump's middle and its canes */ spread: 0.4, /** and between its middle and the grove's edge; in a grove too narrow for either they stand in a row along it */ edge: 0.5, seed: 0x6a2d },
 } as const;
 
 /** The drawn records that stand in a solid of the garden's (a lantern in its column): `buildTempleCourt` takes out what is drawn inside

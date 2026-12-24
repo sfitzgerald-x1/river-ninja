@@ -61,19 +61,19 @@ it('opens each seasonal pair independently, parking both leaves inside the house
   Object.assign(world,{gardenCues:cues});
   const pairs=doorPlaces().map(({mid,group,into,face})=>{
     const alongX=into==='+z',base=plan.floor+12,head=base+plan.doors.high;
-    const inner=face-DOOR_PARTS.leaf,half=plan.doors.half;
+    const sign=into==='-x'?-1:1,inner=face-sign*DOOR_PARTS.leaf,half=plan.doors.half;
     const panels=[mid-half,mid].map((u,i)=>{
-      const box=alongX?box3(u,base,inner,u+half,head,face):box3(inner,base,u,face,head,u+half);
+      const box=alongX?box3(u,base,inner,u+half,head,face):box3(Math.min(inner,face),base,u,Math.max(inner,face),head,u+half);
       return cues.addLeaf({id:2*group+i,box,tag:doorTag(group),material:'wood'},forms,material,sight);
     });
     const blocked=(offset:number)=>{
       const ray=new Raycaster();
       if(alongX) ray.set(new Vector3(mid+offset,head-2,face+2),new Vector3(0,0,-1));
-      else ray.set(new Vector3(face+2,head-2,mid+offset),new Vector3(-1,0,0));
+      else ray.set(new Vector3(face+2*sign,head-2,mid+offset),new Vector3(-sign,0,0));
       for(const panel of panels) panel.updateMatrixWorld();
       return ray.intersectObjects(panels).length>0;
     };
-    return {panels,blocked,group,alongX,face};
+    return {panels,blocked,group,alongX,face,sign};
   });
   for(const pair of pairs) {
     world.setGardenDoorOpen(pair.group,true);
@@ -81,7 +81,8 @@ it('opens each seasonal pair independently, parking both leaves inside the house
     for(const other of pairs) for(const u of [-2.75,-.01,.01,2.75]) expect(other.blocked(u)).toBe(other!==pair);
     for(const panel of pair.panels) {
       const bounds=new Box3().setFromObject(panel);
-      expect(pair.alongX?bounds.min.z:bounds.min.x).toBeCloseTo(pair.face-.06-plan.doors.half,3);
+      const back=pair.alongX?bounds.min.z:pair.sign===1?bounds.min.x:bounds.max.x;
+      expect(back).toBeCloseTo(pair.face-pair.sign*(.06+plan.doors.half),3);
     }
     world.setGardenDoorOpen(pair.group,false);
     expect(pair.blocked(.1)).toBe(true);

@@ -1,7 +1,15 @@
 import { expect, it } from 'vitest';
 import { Vector3, type BufferGeometry } from 'three';
 import type { GardenKind } from '../../world/journey/palace/gardenBig';
-import { gardenTreeLod, gardenTreeTier } from './gardenTreeLod';
+import { gardenTreeLod, gardenTreeTier, lowSpray } from './gardenTreeLod';
+
+it('keeps hanging tips distinct below the first fork without flattening the skirt',()=>{
+  const levels=[.1,.8,1.5,1.9,2,2.1,2.2,2.4,2.7,2.71,3,4.5];
+  const tips=levels.map(y=>lowSpray(y,2.21));
+  expect(tips[0]).toBeGreaterThan(2.2);
+  expect(tips.every((y,i)=>!i||y>tips[i-1])).toBe(true);
+  expect(tips.slice(-3)).toEqual(levels.slice(-3));
+});
 
 const sizes: Record<GardenKind, [number,number]> = {
   summerWood: [8.5,10.7], summer: [7.3,9], cedar: [9,12.1], red: [7.7,10],

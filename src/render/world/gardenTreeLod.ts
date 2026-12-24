@@ -30,6 +30,14 @@ const forms: Record<GardenKind, [number, number, number, number, number]> = {
 const polar = (a: number, r: number, y: number) => new V(Math.sin(a)*r, y, Math.cos(a)*r);
 const snow = new Color(0xf3f7fb);
 
+// A hard minimum gives low sprays a flat bottom, especially when a tree
+// swaps to its distant fans. Roll off the last half metre continuously;
+// higher branches are untouched, and no two tips land on the same plane.
+export function lowSpray(y: number, floor: number) {
+  const knee = floor + .5;
+  return y >= knee ? y : floor + .5 * Math.exp(2 * (y - knee));
+}
+
 export function gardenTreeLod(kind: GardenKind, variant: number, tier: 'mid' | 'far',
                               width: number, radius: number): BufferGeometry {
   const [aspect, skirt, size, dark, light] = forms[kind];
@@ -225,7 +233,7 @@ export function gardenTreeLod(kind: GardenKind, variant: number, tier: 'mid' | '
     const fitted = neck+(y-neck)*(h-neck)/(bounds.y-neck);
     const overWater = pond && z*scale>width*.5;
     const lift = !overWater && Math.hypot(x,z)*scale>radius+.095;
-    pos.setXYZ(i,x*scale,lift ? Math.max(2.21,fitted) : fitted,z*scale);
+    pos.setXYZ(i,x*scale,lift ? lowSpray(fitted,2.21) : fitted,z*scale);
   }
   g.computeBoundingBox();
   g.computeVertexNormals();

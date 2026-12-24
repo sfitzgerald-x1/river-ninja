@@ -1,18 +1,20 @@
 // The four groups on the real level: each place is a place to stand on, each way is free, and everybody fights on his own group's ground.
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { Level, Solid } from '../../../core/contract';
+import type { Battle, Level, Solid } from '../../../core/contract';
 import type { Box3, Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
+import { gardenProblems } from '../../../mechanics/enemies/battle';
+import { battleProblems } from '../../../mechanics/shared/battle';
 import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
 import { COURT_GATE, COURT_POSTS } from './courtKeepers';
 import { doorTag } from './gardenDoors';
-import { classOfGroups, GARDEN_COMPANY as C, GARDEN_GROUP, GARDEN_GROUPS_ON, groupStage, placeGardenGroups, type GardenCome, type GardenGroups, type GroupsBattle } from './gardenGroups';
+import { classOfGroups, GARDEN_COMPANY as C, GARDEN_GROUP, GARDEN_GROUPS_ON, groupStage, placeGardenGroups, type GardenCome, type GardenGroups } from './gardenGroups';
 import { HALL_FIRST_ON } from './hallIsFirst';
 import { TEMPLE_COURT_ON } from './templeCourt';
 
 const T = 600_000, GROUPS = [1, 2, 3, 4] as const;
-let L: Level, S: GardenGroups, B: GroupsBattle, ph: PhysicsWorld, before: number[];
+let L: Level, S: GardenGroups, B: Battle, ph: PhysicsWorld, before: number[];
 beforeAll(() => {
   const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
   [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = [true, true, true];
@@ -116,5 +118,10 @@ describe('the four groups of the garden', () => {
   it('two ways down the walls in summer, autumn and winter, none in spring', () => {
     expect(GROUPS.map((g) => S.descents[g].length)).toEqual([0, 2, 2, 2]);
     for (const g of GROUPS) for (const d of S.descents[g]) { expect(on(S.grounds[g], d.foot), d.name).toBe(true); expect(inside(d.foot, 0.35, 1.75), d.name).toEqual([]); }
+  });
+
+  it('the runner takes the battle as it stands: its own check of the level finds nothing', () => {
+    expect(battleProblems(L).filter((p) => p.includes(String(GARDEN_GROUP)))).toEqual([]);
+    expect(gardenProblems(B)).toEqual([]);
   });
 });

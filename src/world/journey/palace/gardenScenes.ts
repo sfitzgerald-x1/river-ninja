@@ -52,7 +52,7 @@ function flightWest(S: Site, r: Rect, n: number, foot: number, top: number, y0: 
 }
 
 // ---------------------------------------------------------------------------------------------- spring
-/** THE RAISED PATH through the cherry crowns: a zigzag walk of planks, level, joined to the walk over the berserker's gate. */
+/** THE RAISED PATH through the cherry crowns: a zigzag walk of planks, level. */
 function raisedPath(S: Site): void {
   const { b } = S, W = GARDEN_PLAN.walk, K = SCENE_PARTS, foot = GARDEN_PLAN.floor, under = r3(W.top - W.thick);
   for (const r of W.decks) {

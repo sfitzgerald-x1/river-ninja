@@ -89,8 +89,10 @@ function pagoda(up: number): { rooms: Box3; whole: Box3 } {
   const A = pagodaAt(), B = A.balcony, y0 = P.floor + up - 0.5, y1 = P.floor + up + 9.3;
   return { rooms: box3(A.x - ROOMS.x, y0, A.z - ROOMS.z, A.x + ROOMS.x, y1, A.z + ROOMS.z), whole: flat(B, y0, y1) };
 }
+/** a ground less what is never part of one: the pagoda's rooms (a passage), and the way in with its steps, where the entrance shrine's quiet is */
+const less = (ground: readonly Box3[], up: number): Box3[] => [pagoda(up).rooms, flat(P.terrace.floor, 0, 1), flat(P.terrace.down, 0, 1)].reduce<Box3[]>((g, hole) => without(g, hole), [...ground]);
 /** (from 1.6 m under the floor, for the ice and the small lake lie lower, to over the ruin's and the path's highest place) */
-const groundOf = (g: GardenGroup, up: number): Box3[] => without(P.grounds[g].map((r) => flat(r, P.floor + up - 1.6, P.floor + up + 9.3)), pagoda(up).rooms);
+const groundOf = (g: GardenGroup, up: number): Box3[] => less(P.grounds[g].map((r) => flat(r, P.floor + up - 1.6, P.floor + up + 9.3)), up);
 
 /** The groups' places on this level, or null if the garden is not built. */
 export function groupStage(level: Level): GardenGroups | null {
@@ -99,17 +101,16 @@ export function groupStage(level: Level): GardenGroups | null {
   const up = palaceLift(level), G = P.berserkerGate, walk = G.walk, ph = new PhysicsWorld(level);
   const at = ([x, z]: P2, y: number = P.floor): Vec3 => ({ x, y: y + up, z }), onDeck = (x: number, z: number): Vec3 => ({ x, y: ph.groundHeight(x, z, P.floor + up + 4).y, z });
   const come = (id: number, from: Vec3, to: Vec3, yaw: number, after = 0, more: Partial<GardenCome> = {}): GardenCome => ({ id, class: CLASS.get(id)!, from, to, yaw, after, ...more });
-  // (spring's door is the berserker's gate; the others from the plan)
-  const doors = { 1: { tag: doorTag(1), leaves: leavesOf(1), inside: at([(G.yard.x0 + G.yard.x1) / 2, G.z]), out: at([G.x - 4, G.z]), yaw: WEST } } as Record<GardenGroup, GardenDoor>;
+  const doors = {} as Record<GardenGroup, GardenDoor>;
   for (const d of doorPlaces()) {
-    const ahead = (m: number): P2 => (d.into === '+z' ? [d.mid, d.face + m] : [d.face + m, d.mid]);
-    doors[d.group] = { tag: doorTag(d.group), leaves: leavesOf(d.group), inside: at(ahead(-2.2)), out: at(ahead(4)), yaw: d.into === '+z' ? NORTH : EAST };
+    const ahead = (m: number): P2 => (d.into === '+z' ? [d.mid, d.face + m] : [d.face + (d.into === '+x' ? m : -m), d.mid]);
+    doors[d.group] = { tag: doorTag(d.group), leaves: leavesOf(d.group), inside: at(ahead(-2.2)), out: at(ahead(4)), yaw: d.into === '+z' ? NORTH : d.into === '+x' ? EAST : WEST };
   }
   for (const g of GROUPS) if (doors[g].leaves.length !== 2) throw new Error(`the garden's groups: door ${g} has ${doors[g].leaves.length} leaves, not 2`);
   /** beside the middle line of a door by `u` m, `m` m before its face (inside: negative) */
   const by = (g: 2 | 3 | 4, u: number, m: number): Vec3 => { const d = doorPlaces().find((q) => q.group === g)!; return at(d.into === '+z' ? [d.mid + u, d.face + m] : [d.face + m, d.mid + u]); };
 
-  const files: readonly [number, number, number, number][] = [[3.5, -1.6, 5.4, -1.9], [3.5, 1.6, 5.4, 1.9], [5.5, -1.6, 3.4, -1.9], [5.5, 1.6, 3.4, 1.9]];
+  const files: readonly [number, number, number, number][] = [[1.6, -1.6, 5.4, -1.9], [1.6, 1.6, 5.4, 1.9], [3.4, -1.6, 3.4, -1.9], [3.4, 1.6, 3.4, 1.9]];
   const ends: readonly P2[] = [[walk.archers[0][0], walk.z0 + 0.7], [walk.archers[1][0], walk.z1 - 0.7]];
   // THE RUIN's ARCHERS leap in over its broken wall, from its top on the east side onto the upper floor's edge toward the middle: he can get to each of them by stair and rubble
   const [rx, rz] = P.ruin.at, F = P.ruin.floor, brink: readonly P2[] = [[F.x0 + 0.9, rz + 4.9], [F.x0 + 0.9, rz + 1.2], [F.x0 + 0.9, rz - 2.3]];
@@ -124,8 +125,8 @@ export function groupStage(level: Level): GardenGroups | null {
     grounds: { 1: groundOf(1, up), 2: groundOf(2, up), 3: groundOf(3, up), 4: groundOf(4, up) },
     doors,
     entrances: {
-      // (from the walk over his gate, over its parapet and down before it. From the walk's back: his shoulders are wide, and nearer he brushes the parapet in his first step)
-      1: [come(3081, at([walk.x1 - 1.3, G.z], walk.top), at([G.x - 8, G.z]), WEST)],
+      // (from his door's roof, 5 m up, down before it)
+      1: [come(3081, at([G.x + 0.75, G.z], walk.top), at([G.x - 8, G.z]), WEST)],
       2: [come(3110, by(2, 0, -2.2), by(2, 0, 5.5), NORTH)],
       3: [come(3084, at([HER[0], HER[2]], HER[1]), at(DUEL), EAST)],
       4: [come(3080, by(4, -1, -2), by(4, -1, 3), EAST), come(3115, by(4, 1.4, -3), by(4, 2.2, 1.6), EAST, 1.2)],
@@ -133,7 +134,7 @@ export function groupStage(level: Level): GardenGroups | null {
     arrivals: {
       1: [
         ...C[1].door.slice(0, 4).map((id, i) => { const [a, u, b, v] = files[i]; return come(id, at([G.x + a, G.z + u]), at([G.x - b, G.z + v]), WEST); }),
-        come(3098, at([G.x + 4.5, G.z]), at([G.x - 4.4, G.z]), WEST),
+        come(3098, at([G.x + 2.5, G.z]), at([G.x - 4.4, G.z]), WEST),
         ...C[1].posted.map((id, i) => come(id, at(ends[i], walk.top), at(walk.archers[i], walk.top), WEST)),
       ],
       2: [
@@ -157,11 +158,8 @@ export function groupStage(level: Level): GardenGroups | null {
   };
 }
 
-/** What `Battle` has for the four groups as soon as the runner's branch is on main (agreed with the Enemies coder, 24 Dec); until then this says it. */
-export type GroupsBattle = Battle & { starts?: Box3; strip?: number; acts?: (NonNullable<Battle['acts']>[number] & { ground?: Box3[]; second?: number; ends?: 'all'; press?: number })[] };
-
 /** On the finished level with the garden built: the four keepers at their places, the battle, and the temple's gate waiting for them. Returns the battle. */
-export function placeGardenGroups(level: Level): GroupsBattle {
+export function placeGardenGroups(level: Level): Battle {
   const stage = groupStage(level), gate = level.barredGates?.find((g) => g.id === COURT_GATE.id), posted = COURT_POSTS.map((p) => p.id), E = level.spawns.enemies;
   if (!stage || E.filter((e) => posted.includes(e.id)).length !== posted.length || !gate?.keepers) throw new Error("the garden's groups: its doors, its posts or its gate are not on this level");
   if (E.some((e) => CLASS.has(e.id) && !posted.includes(e.id))) throw new Error("the garden's groups: somebody has one of their ids");
@@ -176,10 +174,10 @@ export function placeGardenGroups(level: Level): GroupsBattle {
   // THE GATE waits for the four by name. THAT ALONE IS NOT ENOUGH IN WINTER, which ends when all seven are down: the game opens it as the battle is won
   level.barredGates = level.barredGates!.map((g) => (g === gate ? { ...g, groups: [GARDEN_GROUP], only: first } : g));
   const T = pagoda(up), far = GROUPS.flatMap((g): number[] => [...C[g].posted, ...(C[g].caster === undefined ? [] : [C[g].caster as number])]);
-  const battle: GroupsBattle = {
+  const battle: Battle = {
     groupId: GARDEN_GROUP, gap: 0.4, starts: stage.mark, strip: 4,
     // (all four together: whoever reads only this one still knows where the battle can be)
-    ground: without([flat({ ...P.bounds, x0: P.hallCorner.x }, P.floor + up - 1.6, P.floor + up + 9.3), flat({ ...P.bounds, x1: P.hallCorner.x, z0: P.hallCorner.z }, P.floor + up - 1.6, P.floor + up + 9.3)], T.rooms),
+    ground: less([flat({ ...P.bounds, x0: P.hallCorner.x }, P.floor + up - 1.6, P.floor + up + 9.3), flat({ ...P.bounds, x1: P.hallCorner.x, z0: P.hallCorner.z }, P.floor + up - 1.6, P.floor + up + 9.3)], up),
     // THE PAGODA: its inside, up to 1 m under the balcony's floor, is a passage, the first 2.5 s of each visit free; over that line it is ground while one of autumn's archers lives
     passage: [{ boxes: [T.rooms], below: up + LINE, grace: 2.5 }],
     groundWhileAlive: [{ boxes: [T.whole], ids: [...C[3].posted], above: up + LINE }],
