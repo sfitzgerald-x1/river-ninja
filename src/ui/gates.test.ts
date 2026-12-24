@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { InkHud } from './index';
-import { BATTLE_LINE, GATE_LINE, GATE_LINE_TIME } from './gates';
+import { AWAY_LINE, BATTLE_LINE, GATE_LINE, GATE_LINE_TIME, drawBattleAway } from './gates';
+import { PALETTE } from '../core/palette';
 import type { GameEvents, HudView } from '../core/contract';
 import { EventBus } from '../core/events';
 
@@ -26,6 +27,30 @@ function rig() {
   return { bus, frame };
 }
 const lift = (restored?: boolean) => ({ gateId: 3, pos: { x: 0, y: 3, z: 0 }, liftIn: 1.2, ...(restored ? { restored } : {}) });
+
+describe('outside the fight', () => {
+  it('takes the slot even without keepers, then yields immediately on return', () => {
+    const hud = new InkHud('test.away'), bus = new EventBus<GameEvents>(); hud.attach(bus);
+    const draw = (battleAway: HudView['battleAway'], keepers?: HudView['keepers']) => {
+      const { c, texts } = paper(); hud.update(.3, { ...view, battleAway, keepers });
+      hud.draw(c, 390, 844, 0, () => ({ visible: false, x: 0, y: 0 })); return texts;
+    };
+    const away = { left: 3, of: 10 }, gate = { gateId: 2, total: 1, fallen: 0, living: [], open: false };
+    expect(draw(away)).toContain(AWAY_LINE);
+    bus.emit('barredGate', lift());
+    expect(draw(away, gate).filter(s => [AWAY_LINE, GATE_LINE, 'Defeat the gatekeeper'].includes(s))).toEqual([AWAY_LINE]);
+    const back = draw(null, gate); expect(back).not.toContain(AWAY_LINE); expect(back).toContain('Defeat the gatekeeper');
+  });
+  it('draws exactly the remaining fraction, clamped, with no numeric text', () => {
+    function length(left: number) {
+      const { c, texts } = paper(); let end = 0;
+      c.lineTo = x => { if (c.fillStyle === PALETTE.scarfRed) end = Math.max(end, x); };
+      drawBattleAway(c, { left, of: 10 }, 180); expect(texts).toEqual([AWAY_LINE]); return end;
+    }
+    const full = length(10); expect(full).toBeGreaterThan(0); expect(length(12)).toBe(full);
+    expect(length(3)).toBeCloseTo(.3 * full); expect(length(2.95)).toBeCloseTo(.295 * full); expect(length(-1)).toBe(0);
+  });
+});
 
 describe('a barred gate lifted: the HUD says the way is open', () => {
   it('a live lift shows the line, quietly, for its time, then it is gone', () => {

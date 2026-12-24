@@ -5,13 +5,18 @@ import { scriptedInput } from '../../core/input';
 import { distXZ, type Vec3 } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
 import type { SimContext } from '../../core/contract';
+import { BANDIT_MOAT_ON } from '../../world/banditMoat';
 import { BANDIT_KING } from '../shared/tuning';
 import { KING_AI } from './king';
 import { setupReal } from './kingkit';
 
 describe('the Bandit King at the limit of the water he wades', () => {
-  it('he comes out of it and gets to the player, and goes no deeper on the way', () => {
+  // (with the moat its bank is a wall to one edge of his body, too steep to walk: without `wayAside` he pushes against it for 8 s)
+  it.each([['as the ground was', false], ['with the moat round his fort', true]] as const)('%s: he comes out of it and gets to the player, and goes no deeper on the way', (_name, moat) => {
+    const was = BANDIT_MOAT_ON.on;
+    BANDIT_MOAT_ON.on = moat;
     const lv = buildJourney(1);
+    BANDIT_MOAT_ON.on = was;
     const spawn = lv.spawns.enemies.find((e) => e.boss === 'banditKing')!;
     const wrong: string[] = [];
     for (const [name, from, to, near, time] of [
