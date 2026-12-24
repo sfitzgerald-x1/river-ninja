@@ -4913,6 +4913,31 @@ describe('3D character renderer', () => {
       rig.dispose();
     }
   });
+  it('aims the ordinary ninja’s untagged slash exactly like an explicit blade', () => {
+    const live = new Rig(library, 'ninja', 'blade'), explicit = new Rig(library, 'ninja', 'blade');
+    const v: CharacterView = { ...hero(), kind: 'ninja', anim: 'attack', awareness: 'alert' };
+    for (let tick = 0; tick < 8; tick++) {
+      v.animTime = tick * FIXED_DT;
+      v.animProgress = v.animTime / 0.12;
+      live.pose(v, FIXED_DT);
+      explicit.pose({ ...v, ninjaClass: 'blade' }, FIXED_DT);
+      expect(live.parts.sword.matrixWorld.elements).toEqual(explicit.parts.sword.matrixWorld.elements);
+    }
+    live.dispose();
+    explicit.dispose();
+  });
+  it('keeps the untagged valley Shogun’s sweep on the outer ribbon line', () => {
+    const brush = brushTexture(), traces = new Traces(brush, false), rig = new Rig(library, 'shogun');
+    const v: CharacterView = { ...hero(), kind: 'shogun', anim: 'sweep', height: 2.9 };
+    rig.pose(v, FIXED_DT);
+    traces.update(v, rig, new T.Group(), FIXED_DT);
+    const line = new T.Vector3(0, 0.122 * 1.85, 1.059 * 1.85).applyMatrix4(rig.parts.sword.matrixWorld);
+    const { position } = traces.mesh.geometry.attributes;
+    expect(new T.Vector3().fromBufferAttribute(position, position.count - 1).distanceTo(line)).toBeLessThan(1e-5);
+    traces.dispose();
+    brush.dispose();
+    rig.dispose();
+  });
   it('does not bridge adjacent swipes with stale brush history', () => {
     const brush = brushTexture(),
       traces = new Traces(brush, false),
@@ -5314,7 +5339,7 @@ describe('3D character renderer', () => {
   ] as const)('%s leads with the cutting edge at peak speed after %s', (variant, tell, cut, ticks) => {
     const v: CharacterView = variant === 'hollowRonin'
       ? { ...hero(), kind: 'shogun', boss: variant, height: 2 }
-      : { ...hero(), kind: 'ninja', ninjaClass: variant, height: variant === 'heavy' ? 2.05 : 1.7 };
+      : { ...hero(), kind: 'ninja', ninjaClass: variant === 'blade' ? undefined : variant, height: variant === 'heavy' ? 2.05 : 1.7 };
     const rig = new Rig(library, v.kind, variant);
     const point = variant === 'lieutenant' ? new T.Vector3(0, 0.29, 1.101)
       : variant === 'wisp' ? new T.Vector3(0, -0.059, 1.064) : new T.Vector3(0, -0.122, 1.059);
