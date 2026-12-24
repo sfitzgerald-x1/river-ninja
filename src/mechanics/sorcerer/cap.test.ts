@@ -35,19 +35,24 @@ const aiming = (w: Arena, pressed: string[] = []): InputState => {
   return scriptedInput([], pressed as never, [], Math.atan2(c.x - o.x, c.z - o.z));
 };
 
-/** He is held `d` m from the player over ground `rise` m higher; the player throws twelve times. */
+/** He is held `d` m from the player over ground `rise` m higher; the player throws twelve times. He is MID-CAST all the while (outside a cast he would be gone
+ *  before any of them landed), and each throw meets a cast in which none has landed yet: only the first in a cast costs him health. */
 function throwAt(rise: number, d: number, way: Way): { thrown: number; hits: number; height: number } {
   const w = arena([spawn(301, at(0, 0, d))], at(0, 0, 0), { level: flat({ height: (_, z) => (z >= 2 ? rise : 0) }), maxHp: 500 });
   w.step(); // (he sets himself up on his own first step)
   const s = w.sorcerers[0];
-  const self = s as unknown as { level(c: SimContext): void; aware: string; lift: number };
+  const self = s as unknown as { level(c: SimContext): void; aware: string; lift: number; act: string; castHits: number };
   s.update = (c: SimContext) => {
     s.health.hp = s.health.max;
     self.aware = 'alert';
     self.lift = SORCERER.height;
     Object.assign(s.pos, { x: 0, z: d });
     Object.assign(s.vel, { x: 0, z: 0 }); // (a hit's shove does not move him here, so no throw may lead it)
+    // (in a warning he keeps the height he has: it is found first, as between two casts)
+    self.act = 'none';
     self.level(c);
+    self.act = 'charge';
+    self.castHits = 0;
   };
   let [thrown, hits, last, locked] = [0, 0, -Infinity, -1];
   w.sim.events.on('throw', (e) => {
@@ -96,6 +101,8 @@ interface Moment {
   overGround: number;
   overFooting: number;
   dip: number;
+  /** he came out of a warp in this step: he is in another place, and has not moved there */
+  arrived: boolean;
 }
 /** 40 s against a player who runs him down at a sprint, with pauses; every step of it. */
 function fight(): Moment[] {
@@ -110,6 +117,10 @@ function fight(): Moment[] {
   let near = 0;
   let charges = 0;
   let was = 'none';
+  let arrived = false;
+  w.sim.events.on('teleport', (e) => {
+    if (e.actorId === s.id && e.phase === 'appear') arrived = true;
+  });
   w.run(40, (t) => facing(w, t % 8 < 6 ? ['forward', 'sprint'] : []), () => {
     if (w.player.view().grounded) foot = w.player.pos.y;
     if (distXZ(s.pos, w.player.pos) < SORCERER.near.within) near++;
@@ -121,7 +132,9 @@ function fight(): Moment[] {
       overGround: s.pos.y - w.sim.physics.terrainHeight(s.pos.x, s.pos.z),
       overFooting: s.pos.y - foot,
       dip: (s as unknown as { dip: number }).dip,
+      arrived,
     });
+    arrived = false;
     return false;
   });
   const low = steps.filter((m) => m.dip > 0.05);
@@ -146,7 +159,8 @@ it('in the last half second of a charge his height over the ground under him doe
 
 it('at all other times he eases from one height to the other: no step moves him by more than 0.25 m against the player\'s footing', () => {
   const steps = fight();
-  const step = most(steps, (m) => m.overFooting, (m) => !m.settled);
-  console.log(`[sorcerer] over waves, the most his height above the player's footing changes in one step: ${step.toFixed(3)} m`);
+  // (but for the one step in which he comes out of a warp somewhere else)
+  const step = most(steps, (m) => m.overFooting, (m) => !m.settled && !m.arrived);
+  console.log(`[sorcerer] over waves, the most his height above the player's footing changes in one step: ${step.toFixed(3)} m (${steps.filter((m) => m.arrived).length} warps left out)`);
   expect(step).toBeLessThanOrEqual(0.25);
 });

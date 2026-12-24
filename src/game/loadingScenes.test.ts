@@ -18,7 +18,7 @@ const save = (shrine: number | null, z?: number, seed = 1) => {
 
 interface Options {
   width?: number; query?: string; raw?: string; blocked?: boolean; portrait?: boolean; reduced?: boolean;
-  net?: { saveData?: boolean; effectiveType?: string }; webm?: boolean; offline?: boolean;
+  net?: { saveData?: boolean; effectiveType?: string }; webm?: boolean; offline?: boolean; mainOnly?: boolean;
 }
 function boot(opts: Options = {}) {
   const reads: string[] = [];
@@ -29,7 +29,10 @@ function boot(opts: Options = {}) {
   } };
   const film = {
     src: '', muted: false, loop: false, playsInline: false, className: '', isConnected: true,
-    canPlayType: (codec: string) => opts.webm && codec.includes('mp4') ? '' : 'probably',
+    canPlayType: (codec: string) => {
+      if (opts.mainOnly) return codec.includes('4D401F') ? 'probably' : '';
+      return opts.webm && codec.includes('mp4') ? '' : 'probably';
+    },
     play: async () => {}, onplaying: () => {}, onerror: () => {}, parentNode: {},
     remove: () => { film.isConnected = false; }, removeAttribute: () => { film.src = ''; }, load: () => {},
   };
@@ -109,7 +112,9 @@ describe('the scene before the game module', () => {
       const { still, film } = boot({ raw: save(8, z), width: 2000 });
       expect(still.fetchPriority).toBe('high');
       expect(still.src).toBe(`./loading/${id}-hd.webp`);
-      expect(film.src).toBe(`./loading/${id}.mp4`);
+      expect(film.src).toBe(`./loading/${id}-hd.mp4`);
+      expect(boot({ raw: save(8, z), width: 1000, webm: true }).film.src).toBe(`./loading/${id}-hd.webm`);
+      expect(boot({ raw: save(8, z), width: 1920, mainOnly: true }).film.src).toBe(`./loading/${id}.mp4`);
     }
     expect(boot({ width: 1920, reduced: true }).still.src).toBe('./loading/sakura-hd.webp');
     expect(boot({ width: 1920, net: { saveData: true } }).still.src).toBe('./loading/sakura.webp');
@@ -117,6 +122,22 @@ describe('the scene before the game module', () => {
     expect(boot({ width: 1920, offline: true }).still.src).toMatch(/^data:image/);
     expect(boot({ width: 1920, portrait: true }).still.src).toBe('./loading/sakura-phone.webp');
     expect(boot({ width: 932 }).still.src).toBe('./loading/sakura.webp');
+  });
+
+  it('retries a failed HD decode at small resolution once, leaving the HD still underneath', () => {
+    for (const webm of [false, true]) {
+      const { film, still } = boot({ width: 1920, webm });
+      film.onplaying();
+      film.onerror();
+      expect(film.className).toBe('');
+      expect(film.src).toBe(`./loading/sakura.${webm ? 'webm' : 'mp4'}`);
+      expect(still.src).toBe('./loading/sakura-hd.webp');
+      film.onerror();
+      expect(film.isConnected).toBe(false);
+    }
+    const { film } = boot({ width: 1920, mainOnly: true });
+    film.onerror();
+    expect(film.isConnected).toBe(false);
   });
 
   it('opens the game once even if the movie is unavailable or does not answer', async () => {
@@ -154,17 +175,13 @@ describe('the scene before the game module', () => {
 
   it('ships a small first frame and both codecs for each framing', async () => {
     const fs = await import(/* @vite-ignore */ 'node:fs' as string) as { statSync(path: URL): { size: number } };
-    for (const id of ids) {
-      const path = `../../public/loading/${id}-hd.webp`;
-      const { size } = fs.statSync(new URL(path, import.meta.url));
-      expect(size, path).toBeGreaterThan(0);
-      expect(size, path).toBeLessThan(600_000);
-    }
-    for (const id of ids) for (const suffix of ['', '-phone']) for (const format of ['webp', 'mp4', 'webm']) {
+    for (const id of ids) for (const suffix of ['', '-phone', '-hd']) for (const format of ['webp', 'mp4', 'webm']) {
       const path = `../../public/loading/${id}${suffix}.${format}`;
       const { size } = fs.statSync(new URL(path, import.meta.url));
       expect(size, path).toBeGreaterThan(0);
-      expect(size, path).toBeLessThan(format === 'webp' ? 80_000 : suffix ? 1_000_000 : 2_000_000);
+      const poster = suffix === '-hd' ? 600_000 : 80_000;
+      const video = suffix === '-hd' ? 6_000_000 : suffix === '-phone' ? 1_000_000 : 2_000_000;
+      expect(size, path).toBeLessThan(format === 'webp' ? poster : video);
     }
   });
 });

@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { BODY_SIZE, type CharacterView } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
+import type { BodyCover } from './bodyCover';
 import type { forestScarf } from '../ink/forest';
 
 type Player = Pick<CharacterView, 'pos'|'vel'|'anim'>;
@@ -74,6 +75,20 @@ export class CaneMotion {
       values[i+2]=maxWidth; values[i+3]=1;
     }
     this.offset=new T.InstancedBufferAttribute(values,4).setUsage(T.DynamicDrawUsage);
+  }
+
+  // Same bins as the spring solver. Read displaced axes, not the row of
+  // planted roots the runner has already pushed out of the way.
+  sample(cover:BodyCover,eye:Vec3) {
+    const o=this.offset.array,r=this.roots;
+    for(let z=Math.floor((eye.z-19)/4);z<=Math.floor((eye.z+19)/4);z++)
+      for(let x=Math.floor((eye.x-19)/4);x<=Math.floor((eye.x+19)/4);x++) {
+        const bin=this.bins.get(x+z*65536);
+        if(bin) for(const i of bin) {
+          const seed=r[i+3],h=6.6+5.8*((seed*17.3)%1);
+          cover.column(r[i]+o[i]-eye.x,r[i+1]-eye.y,r[i+2]+o[i+1]-eye.z,h,.054+.061*seed);
+        }
+      }
   }
 
   private include(p:Vec3) {
