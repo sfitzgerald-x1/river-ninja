@@ -72,6 +72,8 @@ export const KING_AI = {
   waveRetry: 0.5, // s between entry searches while no vault entry is valid
   runInFloorBand: 1.5, // m: an entrance box whose bottom is within this of his floor is a RUN-IN (ground level), else a VAULT (wall top)
   runInOutside: 1.2, // m outside the courtyard edge where a run-in reinforcement appears
+  noFloorWayFor: 4, // s: no way ends on the player's own floor: he does not ask for one again for this long
+  farSpots: [11, 13, 16, 20], // m: rings round a player he cannot reach on which he looks for a cleaver lane when there is none within unreachable.holdRange
   perchDy: 1.2, // m the target's feet above his: PERCHED — no ground attacks; he throws (and leaps onto the perch)
   perchThrowCooldown: 2.5, // s between cleavers while the target stays perched (else cleaverThrow.cooldown)
   belowThrowMin: 1.2, // m: at a target below his floor (down the bank) he throws from as close as this (over the lip)
@@ -217,7 +219,8 @@ export const KING_AI = {
  * limited tracking, the centre hold): the "old" side of the bench's same-run old / new comparison. Not a tunable; the
  * game never sets it.
  */
-export const KING_TEST = { legacyCamp: false };
+/** (`heights` false: near in plan is near, and no throwing place beyond his range: the King before both rules, for the rows that show what they are for) */
+export const KING_TEST = { legacyCamp: false, heights: true };
 /** m round the last known position he and his henchmen search while the player is lost (Phased / invisible). */
 const SEARCH_RADIUS = 6;
 
@@ -1108,7 +1111,8 @@ export class BanditKing implements BossActor {
     if (!this.campTarget) {
       // a far goal: by the ground planner's route (round the river, a ridge, his camp's wall); near, or no route in the
       // budget: the straight line (his camp's wall rounded by its open entrances)
-      const wp = distXZ(this.pos, goal) > 6 && !this.stallTurn ? this.planWaypoint(ctx, goal) : null;
+      // (a goal on another floor is not near, however near it is in plan: under a bridge he stood right below the player for good)
+      const wp = (distXZ(this.pos, goal) > 6 || this.onAnotherFloor(ctx, goal)) && !this.stallTurn ? this.planWaypoint(ctx, goal) : null;
       if (wp) return this.walkOpen(ctx, wp, 0.5, speed);
       const cw = this.campWaypoint(ctx, this.pos, goal);
       return this.walkOpen(ctx, cw, cw === goal ? arrive : 0.5, speed); // a waypoint is walked to, not stopped short of
@@ -1481,6 +1485,15 @@ export class BanditKing implements BossActor {
    *  that takes several begins anew each time and never ends (he stood some 4 s so, his way to a place long left). Only while the goal he WANTS moves on, though: he has
    *  others in turn with the player (a place to throw from), and a goal that jumps is another one, asked for at once. */
   private planAsk: { goal: Vec3; want: Vec3; at: number } | null = null;
+  /** Where no way ends on the goal's own floor, and until when he takes that for proven. */
+  private noFloorWay: { goal: Vec3; until: number } | null = null;
+  /** Does `goal` lie on a floor more than perchDy above or below his feet? Both it and the floor under it: a player in the middle of a jump is on his own
+   *  floor, and so is one who rests on the rim of a bank with his middle over the drop. */
+  private onAnotherFloor(ctx: SimContext, goal: Vec3): boolean {
+    if (this.campTarget || KING_TEST.legacyCamp || !KING_TEST.heights) return false;
+    if (Math.abs(goal.y - this.pos.y) <= KING_AI.perchDy) return false;
+    return Math.abs(ctx.physics.groundHeight(goal.x, goal.z, goal.y + 0.1).y - this.pos.y) > KING_AI.perchDy;
+  }
   /** The ground planner's next waypoint toward `goal` (replanned every second, or when the goal moved 3 m; a query with
    *  no route waits 2 s), about 4 m ahead along the route; null without a route. */
   private planWaypoint(ctx: SimContext, goal: Vec3): Vec3 | null {
@@ -1491,7 +1504,14 @@ export class BanditKing implements BossActor {
       const asked = a && ctx.time - a.at <= GRID.staleAfter && distXZ(a.want, goal) <= KING_AI.goalJump ? a : { goal: { ...goal }, want: goal, at: 0 };
       asked.want = { ...goal };
       asked.at = ctx.time;
-      const r = this.findWay(ctx, 'plan', asked.goal, Infinity, true);
+      // a goal on another floor: a way that ends on THAT floor first; a proven "no" to it, and he asks as ever (a way to right below it, to throw or leap from)
+      const no = this.noFloorWay;
+      const other = this.onAnotherFloor(ctx, asked.goal) && !(no && ctx.time < no.until && distXZ(no.goal, asked.goal) <= 3);
+      let r = this.findWay(ctx, 'plan', asked.goal, other ? KING_AI.perchDy : Infinity, true);
+      if (other && r === null) {
+        this.noFloorWay = { goal: { ...asked.goal }, until: ctx.time + KING_AI.noFloorWayFor };
+        r = PENDING; // (the other question from the next step on)
+      }
       this.planAsk = r === PENDING ? asked : null;
       // PENDING (the step's sampling budget ran out): keep the old route, ask the same again next step
       if (r === PENDING) {
@@ -1644,7 +1664,8 @@ export class BanditKing implements BossActor {
     if (Math.abs(dy) <= KING_AI.perchDy && d <= KING_AI.flurryStart) return true;
     // a leap that actually brings his ring onto the player (a landing within chop.radius of him, in leaping range)
     const land = d <= KING_AI.leapRangeMax + 1.2 ? this.leapLanding(ctx, at, Math.abs(dy) > KING_AI.perchDy) : null;
-    if (land && distXZ(land, at) <= K.chop.radius) return true;
+    // (…and nothing between: he leapt at a palisade for good, the player 2 m behind it)
+    if (land && distXZ(land, at) <= K.chop.radius && (!KING_TEST.heights || ctx.physics.lineOfSight({ x: land.x, y: land.y + 1.2, z: land.z }, this.targetChest(ctx, at)))) return true;
     const r = this.findWay(ctx, 'reach', at, KING_AI.perchDy, false);
     // only a PROVEN none is a failure: a limit (the cap, a clipped window) keeps him pursuing
     return r === PENDING ? null : r !== null;
@@ -1754,6 +1775,9 @@ export class BanditKing implements BossActor {
         return lane(q) && lane({ x: q.x + ux * 0.3, y: q.y, z: q.z + uz * 0.3 }) && lane({ x: q.x - ux * 0.3, y: q.y, z: q.z - uz * 0.3 });
       };
       this.holdSpot = this.findSpot(ctx, at, [range - 0.5, range - 2.5, 5, 3.5], (q) => distXZ(q, at) <= range && robust(q));
+      // nowhere within his range (a player in a slot too narrow for him): from farther off, as far as the cleaver is thrown; he ran to and fro between his camp's gates
+      // (on the player's floor where his own has none: from the bed of a stream he goes up there by his route)
+      if (!this.holdSpot && KING_TEST.heights) this.holdSpot = this.findSpot(ctx, at, KING_AI.farSpots, robust) ?? this.findSpot(ctx, at, KING_AI.farSpots, robust, ctx.physics.groundHeight(at.x, at.z, at.y + 0.1).y);
       this.holdSpotUntil = ctx.time + 1;
     }
     // (walked onto exactly: a spot's lane was tested at the spot — stopping 0.5 m short of it left him laneless, for good)
@@ -1960,16 +1984,16 @@ export class BanditKing implements BossActor {
     this.walkTo(ctx, this.perchSpot, 0.5);
     return true;
   }
-  /** The nearest standable spot on his own floor at one of `radii` round `at` that passes `ok` (tested nearest first). */
-  private findSpot(ctx: SimContext, at: Vec3, radii: number[], ok: (q: Vec3) => boolean): Vec3 | null {
+  /** The nearest standable spot on his own floor (or on `floor`) at one of `radii` round `at` that passes `ok` (tested nearest first). */
+  private findSpot(ctx: SimContext, at: Vec3, radii: number[], ok: (q: Vec3) => boolean, floor = this.pos.y): Vec3 | null {
     const cands: Vec3[] = [];
     for (const r of radii)
       for (let k = 0; k < 16; k++) {
         const a = (k / 16) * Math.PI * 2;
-        const q = { x: at.x + Math.sin(a) * r, y: this.pos.y, z: at.z + Math.cos(a) * r };
+        const q = { x: at.x + Math.sin(a) * r, y: floor, z: at.z + Math.cos(a) * r };
         const c = this.campTarget ? this.clampInside(q) : q;
-        const spot = standable(ctx.physics, c.x, c.z, this.pos.y, KING_R, KING_H);
-        if (spot && Math.abs(spot.y - this.pos.y) <= MOVE.stepHeight) cands.push(spot);
+        const spot = standable(ctx.physics, c.x, c.z, floor, KING_R, KING_H);
+        if (spot && Math.abs(spot.y - floor) <= MOVE.stepHeight) cands.push(spot);
       }
     cands.sort((a, b) => distXZ(a, this.pos) - distXZ(b, this.pos));
     for (const q of cands) if (ok(q)) return q;
