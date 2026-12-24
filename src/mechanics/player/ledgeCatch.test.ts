@@ -101,6 +101,27 @@ describe('ledge catch: no floor-underside hangs and no railed-rim dead hangs', (
     expect(landed, 'plain rim mantles').toBe(true);
   });
 
+  it('round platform at 45° diagonals (inside AABB corners, outside real disc): catches and mantles cleanly', () => {
+    const rad = 9.0, topY = 2.8;
+    const cyl: Solid = { id: 1, box: box3(-rad, -1, -rad, rad, topY, rad), material: 'stone', shape: 'cylinder' };
+    for (const deg of [45, 135, 225, 315]) {
+      const th = (deg * Math.PI) / 180;
+      const sx = Math.cos(th) * (rad + 1.2), sz = Math.sin(th) * (rad + 1.2);
+      const yaw = Math.atan2(-sx, -sz);
+      const r = rig({ x: sx, y: 0, z: sz }, { yaw, level: flatLevel([cyl]) });
+      let landed = false;
+      for (let k = 0; k < 180; k++) {
+        const down: ('forward' | 'sprint' | 'jump')[] = ['forward', 'sprint'];
+        const pressed: ('jump')[] = [];
+        if (k === 6) pressed.push('jump');
+        if (k >= 6 && k < 22) down.push('jump');
+        r.step(inp({ yaw, down, pressed }));
+        if (r.p.pos.y >= topY - 0.05 && r.p.motor.mode === 'ground') { landed = true; break; }
+      }
+      expect(landed, `45° diagonal bearing ${deg}° on r=9m cylinder must catch and mantle`).toBe(true);
+    }
+  });
+
   it('seed 1 pier-or-wall-under-thin-slab pairs: jumping beside every pier never ends in an un-mantleable hang', () => {
     const L = buildJourney(1);
     const pairs: { pier: Solid; deck: Solid }[] = [];

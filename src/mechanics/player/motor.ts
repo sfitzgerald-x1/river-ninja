@@ -4388,11 +4388,13 @@ export class Motor implements MotorView {
     cands.sort((a, c) => c.box.max.y - a.box.max.y);
     for (const o of cands) {
       // No hang through an overhead floor/deck (spring garden walk): candidate must present an outer face in front of
-      // the player, not already cover his body centre overhead in XZ.
-      if (
-        this.pos.x > o.box.min.x + 0.02 && this.pos.x < o.box.max.x - 0.02 &&
-        this.pos.z > o.box.min.z + 0.02 && this.pos.z < o.box.max.z - 0.02
-      ) continue;
+      // the player, not already cover his body centre overhead in XZ (use real disc for cylinders so 45° rims catch).
+      const insideOverhead =
+        o.shape === 'cylinder'
+          ? Math.hypot(this.pos.x - (o.box.min.x + o.box.max.x) * 0.5, this.pos.z - (o.box.min.z + o.box.max.z) * 0.5) <
+            Math.min(o.box.max.x - o.box.min.x, o.box.max.z - o.box.min.z) * 0.5 - 0.02
+          : this.pos.x > o.box.min.x + 0.02 && this.pos.x < o.box.max.x - 0.02 && this.pos.z > o.box.min.z + 0.02 && this.pos.z < o.box.max.z - 0.02;
+      if (insideOverhead) continue;
       const T = o.box.max.y;
       for (const dd of [2 * BODY_R + 0.05, BODY_R + 0.05, 0.05, 0]) {
         const cx = this.pos.x + fwd.x * dd;
