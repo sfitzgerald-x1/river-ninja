@@ -1687,8 +1687,12 @@ export class Rig {
       (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale, this.templeCuts?.active, dt, time);
     // The Ronin draws hilt and blade separately. Aim both before splitting
     // their sockets. The ordinary swordsmen's clips also aim the old point.
-    if (this.ronin || (v.kind === 'ninja' && (v.ninjaClass === 'blade' || v.ninjaClass === 'phantom')))
-      this.parts.sword.matrixWorld.multiply(this.toLocal.makeRotationX(katanaPitch));
+    if (this.ronin || (v.kind === 'ninja' && ((v.ninjaClass ?? 'blade') === 'blade' || v.ninjaClass === 'phantom'))) {
+      // The Ronin's grip seats in the saya mouth before the draw. Only
+      // turn through the exposed fraction; full pitch at the actual hit.
+      const pitch = katanaPitch * (1 - (this.ronin?.sheathed ?? 0));
+      this.parts.sword.matrixWorld.multiply(this.toLocal.makeRotationX(pitch));
+    }
     this.ronin?.dress(this);
     if (this.king) this.parts.sash.matrixWorld.identity();
     if (this.guard?.active) {

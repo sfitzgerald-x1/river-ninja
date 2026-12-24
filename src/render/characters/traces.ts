@@ -2,7 +2,7 @@ import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import type { Rig } from './pose';
 import { StrokeWeight } from './paint';
-import { katanaPointY, katanaPointZ, masterPointZ } from './dimensions';
+import { katanaPointY, katanaPointZ, masterPointZ, masterScale, masterSwordScale } from './dimensions';
 import { stroke, sweepBearing, swing } from './strikes';
 
 // The last stroke has unique radial expansion; leave the blade last.
@@ -150,9 +150,9 @@ export class Traces {
     const { position, tangent } = this.mesh.geometry.attributes;
     // The scaled master's point is on-axis. The final socket already
     // shortens it to the base blade length; don't scale it a second time.
-    const straight = v.kind === 'shogun' && v.boss !== 'hollowRonin';
-    const tipY = straight ? 0 : katanaPointY;
-    const tipZ = straight ? masterPointZ : katanaPointZ;
+    // The legacy guard has no boss tag; keep its ribbon on the outer edge.
+    const tipY = rig.guard ? (masterScale(v) === 1 ? 0.122 * masterSwordScale : 0) : katanaPointY;
+    const tipZ = rig.guard ? masterPointZ : katanaPointZ;
     for (let i = 0; i < ends.length; i++) {
       const joint = ends[i],
         blade = joint === 'sword',
