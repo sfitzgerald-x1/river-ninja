@@ -84,8 +84,9 @@ describe('a player who rests on a slope', () => {
     for (const b of [BANDIT]) {
       const p = gentlePlanner(ph, b.r, b.h, b.drop), feet = gentlePlanner(other, b.r, b.h, b.drop);
       inside(feet).restsOnSlope = () => null;
-      // (round enemies' posts, where ways are asked for; the first two are among those that were lost)
-      const spots: [number, number][] = [[65.1, -393.7], [-7.1, -115.0]];
+      // (round enemies' posts, where ways are asked for. The first two are among those that were lost, the next two among those the second start is for: up to
+      // 50 degrees they are rare, and without one gained this row would not show that it was asked at all)
+      const spots: [number, number][] = [[65.1, -393.7], [-7.1, -115.0], PLACES[0], PLACES[1]];
       const posts = journey.spawns.enemies;
       for (let n = 0; spots.length < 150 && n < 6000; n++) {
         const e = posts[(n * 37) % posts.length].pos, a = n * 2.399963, d = 3 + (n % 23), x = e.x + Math.sin(a) * d, z = e.z + Math.cos(a) * d;
