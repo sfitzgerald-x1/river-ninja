@@ -72,6 +72,14 @@ describe("the temple's garden is closed, and its seven descents (seed 1)", () =>
     return all;
   };
 
+  it("gate 3's house has no top to stand on: every piece over its passage's lintel sheds, and it is covered whole", () => {
+    const up = palaceLift(L), box = { x0: 28, x1: 36, z0: 831.5, z1: 836.5 }, ph3 = new PhysicsWorld(L), plain: string[] = [];
+    for (let x = box.x0 + 0.05; x < box.x1; x += 0.25) for (let z = box.z0 + 0.05; z < box.z1; z += 0.25) {
+      const g = ph3.groundHeight(x, z);
+      if (!(g.y > 86.8 + up && g.solid?.slideTop)) plain.push(`(${x.toFixed(2)}, ${z.toFixed(2)}) at ${(g.y - up).toFixed(2)}`);
+    }
+    expect(plain).toEqual([]);
+  });
   it('the garden is closed: from the terrace a walker fills it and nothing else, as far as gate 3, the temple’s gate, all seven descents, both far corners and the archers’ walk', () => {
     expect(hallIsFirst(L), 'the garden brings the hall before the lane').toBe(true);
     const from = { ...START, y: START.y + up }, W = GARDEN_PLAN.berserkerGate.walk, g3 = bar(3), g4 = bar(4), [p0, p1] = ARROW_WALK.g3.passage;

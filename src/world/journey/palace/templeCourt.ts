@@ -500,6 +500,13 @@ function returnFromPockets(level: Level): void {
   }
 }
 
+/** GATE 3's HOUSE GETS A ROOF: its flat top (86.8) lies 7.8 m over the temple's wall, 60 m from it, and somebody who had gone back out into the lane could get up there (World
+ *  Construction's search, 24 Dec). Five courses along x, the middle one the highest: whoever comes down on it slides off into the lane or before the terrace. */
+function wayInRoof(S: Site): void {
+  const { x0, x1, z0, z1 } = ARROW_WALK.g3;
+  stepped(S, { x0, z0, x1, z1 }, 'x', r3(LADDER.thickG3 + COURT.eave), [[1, 0], [1, 1], [1, 2], [1, 1], [1, 0]]);
+}
+
 // (the pieces of the other files through a function of our own: they import this one, and may not be read while it loads)
 const PARTS: [string, (S: Site) => void][] = [
   ['remains in the west', (S) => clearBox(S, 'west')],
@@ -518,6 +525,7 @@ const PARTS: [string, (S: Site) => void][] = [
   ['east wall', eastWall],
   ['south wall', southWall],
   ['water gate', waterGrille],
+  ["roof of gate 3's house", wayInRoof],
   ['door into the hall', hallDoor],
   ['west ice', westIce],
   ['east piers', eastPiers],

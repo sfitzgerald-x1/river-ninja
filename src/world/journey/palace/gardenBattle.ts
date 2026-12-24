@@ -8,7 +8,9 @@
 // one the palace was built at; `palaceLift` carries it to the finished level.
 import type { Battle, EnemySpawn, Level } from '../../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../../core/math';
+import { PhysicsWorld } from '../../../core/physics';
 import { COURT_GATE, COURT_POSTS, GARDEN_GROUND } from './courtKeepers';
+import { pagodaAt } from './courtPagoda';
 import { GARDEN_PLAN as P, type P2 } from './gardenPlan';
 import { palaceLift } from './graph';
 import { COURT, gardenDescents, type GardenDescent } from './templeCourt';
@@ -54,6 +56,8 @@ export interface GardenStage {
 }
 
 const G = P.berserkerGate, WEST = -Math.PI / 2;
+/** the ronin's bridge: its middle line, and where it is highest */
+const BRIDGE = { x: (P.bridge.x0 + P.bridge.x1) / 2, crown: (P.bridge.z0 + P.bridge.z1) / 2 };
 /** before the gate, in the avenue: the berserker first, his people in two files behind him, the lieutenant between them */
 const LANDS: P2 = [G.x - 8, G.z];
 const FILES: readonly { from: P2; to: P2 }[] = [
@@ -61,12 +65,34 @@ const FILES: readonly { from: P2; to: P2 }[] = [
   { from: [G.x + 5.5, G.z - 1.6], to: [G.x - 3.4, G.z - 1.9] }, { from: [G.x + 5.5, G.z + 1.6], to: [G.x - 3.4, G.z + 1.9] },
 ];
 
+/** 1 m under the balcony's floor, as built: no jump from the floor below brings his feet there, and whoever stands on the balcony is over it */
+const LINE = 71.5;
+/** the pagoda seen from above: its closed walls' outer faces, and the balcony's outline */
+function tower(up: number): { rooms: Box3; whole: Box3 } {
+  const A = pagodaAt(), B = A.balcony, y0 = P.floor + up - 0.5, y1 = P.floor + up + 9.3;
+  return { rooms: box3(A.x - ROOMS.x, y0, A.z - ROOMS.z, A.x + ROOMS.x, y1, A.z + ROOMS.z), whole: box3(B.x0, y0, B.z0, B.x1, y1, B.z1) };
+}
+/** half the lower storey, main's, to its outer faces (`courtPagoda.test.ts` holds it against what is built) */
+const ROOMS = { x: 5.92, z: 4.854 };
+
+/** a ground's boxes without what lies in `hole`, seen from above; the pieces share their edges exactly, so that no seam opens between them */
+function without(ground: readonly Box3[], hole: Box3): Box3[] {
+  return ground.flatMap(({ min: a, max: b }) => {
+    const x0 = Math.max(a.x, hole.min.x), x1 = Math.min(b.x, hole.max.x), z0 = Math.max(a.z, hole.min.z), z1 = Math.min(b.z, hole.max.z);
+    if (x0 >= x1 || z0 >= z1) return [box3(a.x, a.y, a.z, b.x, b.y, b.z)];
+    const pieces: [number, number, number, number][] = [[a.x, a.z, x0, b.z], [x1, a.z, b.x, b.z], [x0, a.z, x1, z0], [x0, z1, x1, b.z]];
+    return pieces.filter(([p, q, r, s]) => r > p && s > q).map(([p, q, r, s]) => box3(p, a.y, q, r, b.y, s));
+  });
+}
+
 /** The battle's people and places on this level, or null if it has no garden battle. */
 export function gardenStage(level: Level): GardenStage | null {
   const battle = level.battles?.find((b) => b.groupId === GARDEN_BATTLE_GROUP);
   if (!battle?.acts) return null;
   const up = palaceLift(level), at = ([x, z]: P2, y: number = P.floor): Vec3 => ({ x, y: y + up, z });
   const company = (id: number, from: P2, to: P2, out: P2, y?: number): GardenArrival => ({ id, class: CLASS.get(id)!, from: at(from, y), to: at(to, y), out: at(out, y), yaw: WEST });
+  // (the bridge is an arch: its height is read from what is built)
+  const ph = new PhysicsWorld(level), onDeck = (x: number, z: number): Vec3 => ({ x, y: ph.groundHeight(x, z, P.floor + up + 4).y, z });
   const back: P2 = [G.x + 6.5, G.z], walk = G.walk, ends: readonly P2[] = [[walk.archers[0][0], walk.z0 + 0.7], [walk.archers[1][0], walk.z1 - 0.7]];
   const leaves = level.solids.filter((s) => s.tag === COURT.berserker.tag).map((s) => s.box);
   if (leaves.length !== 2) throw new Error(`the garden's battle: the berserker's gate has ${leaves.length} leaves, not 2`);
@@ -78,7 +104,9 @@ export function gardenStage(level: Level): GardenStage | null {
       // (from the walk over his gate, over its parapet and down into the avenue)
       // (from its back: his shoulders are wide, and nearer he brushes the parapet in his first step)
       2: { keeper: W.berserker, from: at([walk.x1 - 1.3, G.z], walk.top), to: at(LANDS), yaw: WEST },
-      ...(battle.acts.length > 2 ? { 3: { keeper: W.ronin, from: at(P.ronin, P.lake.ice), to: at(P.ronin, P.lake.ice), yaw: Math.PI / 2 } } : {}),
+      // (a few calm steps to the crown of his bridge, and he draws there; until then he stands on the ice beside it. Farther down the arch the next higher board is in his body's
+      // way, and his class refuses the place)
+      ...(battle.acts.length > 2 ? { 3: { keeper: W.ronin, from: onDeck(BRIDGE.x, BRIDGE.crown + 2.2), to: onDeck(BRIDGE.x, BRIDGE.crown), yaw: Math.PI / 2 } } : {}),
     },
     arrivals: {
       2: [
@@ -92,8 +120,9 @@ export function gardenStage(level: Level): GardenStage | null {
   };
 }
 
-/** On the finished level with the garden built: the people of the first `acts` acts, the battle, and the temple's gate waiting for their keepers. Returns the battle. */
-export function placeGardenBattle(level: Level, acts: 2 | 3): Battle {
+/** On the finished level with the garden built: the people of the first `acts` acts, the battle, and the temple's gate waiting for their keepers. Returns the battle.
+ *  `noWave` (a practice start at act 2): act 1 has nobody to come down the walls, so act 2 opens in the step after he comes onto the ground. */
+export function placeGardenBattle(level: Level, acts: 2 | 3, noWave = false): Battle {
   const E = level.spawns.enemies, gate = level.barredGates?.find((g) => g.id === COURT_GATE.id), posted = COURT_POSTS.map((p) => p.id);
   if (E.filter((e) => posted.includes(e.id)).length !== posted.length || !gate?.keepers) throw new Error('the garden\'s battle: its eight or its gate are not on this level');
   if (E.some((e) => e.id >= 3090 && e.id <= 3105)) throw new Error('the garden\'s battle: somebody has one of its ids');
@@ -102,11 +131,16 @@ export function placeGardenBattle(level: Level, acts: 2 | 3): Battle {
   level.spawns.enemies = E.filter((e) => !posted.includes(e.id) || there.has(e.id)).map((e) => (there.has(e.id) ? { ...e, groupId: GARDEN_BATTLE_GROUP } : e));
   level.barredGates = level.barredGates!.map((g) => (g === gate ? { ...g, groups: [GARDEN_BATTLE_GROUP], only: keepers } : g));
   const up = palaceLift(level), lifted = (q: Box3) => box3(q.min.x, q.min.y + up, q.min.z, q.max.x, q.max.y + up, q.max.z);
-  const battle: Battle = {
-    groupId: GARDEN_BATTLE_GROUP, gap: GAP, ground: GARDEN_GROUND.map(lifted),
+  // (`passage` is on its way into the contract: the captain has the line)
+  const battle: Battle & { passage?: { boxes: Box3[]; below?: number; grace?: number }[] } = {
+    groupId: GARDEN_BATTLE_GROUP, gap: GAP, ground: without(GARDEN_GROUND.map(lifted), tower(up).rooms),
+    // THE PAGODA (the Mechanics Lead, 24 Dec; the runner asks the ordinary ground first, so its rooms are cut out of that): its inside, up to 1 m under the balcony's floor, is a passage: outside, but the first 2.5 s of each visit are free, so that going up
+    // to the archers costs him nothing. Over that line the tower is ground while one of its three archers lives. (The floor under the balcony is ordinary ground, always)
+    passage: [{ boxes: [tower(up).rooms], below: up + LINE, grace: 2.5 }],
+    groundWhileAlive: [{ boxes: [tower(up).whole], ids: [...W.tower], above: up + LINE }],
     lanes: { far: [...W.tower, ...W.walk, ...(acts > 2 ? [W.sorcerer] : [])] },
     acts: [{}, { keeper: W.berserker, company: [...W.bandits, W.lieutenant, ...W.walk] }, ...(acts > 2 ? [{ keeper: W.ronin, company: [W.sorcerer], caster: W.sorcerer }] : [])],
-    waves: [{ ids: [...W.wave1] }, { ids: [] }, ...(acts > 2 ? [{ ids: [...W.wave3.reds, ...W.wave3.whites] }] : [])],
+    ...(noWave && acts === 2 ? {} : { waves: [{ ids: noWave ? [] : [...W.wave1] }, { ids: [] }, ...(acts > 2 ? [{ ids: [...W.wave3.reds, ...W.wave3.whites] }] : [])] }),
   };
   level.battles = [...(level.battles ?? []).filter((b) => b.groupId !== GARDEN_BATTLE_GROUP), battle];
   return battle;

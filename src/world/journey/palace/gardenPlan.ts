@@ -81,11 +81,15 @@ export const GARDEN_PLAN = {
   /** THE EDGE, something he sees: a garden wall on the ground's west and east side and along both sides of the avenue, `high` over the floor, its tiled top sheds
    *  him. `gates`: the middles of its round gates, `gateWide` clear and `gateHigh` high */
   edge: { high: 2.2, thick: 0.4, gates: [[-26, 858.5], [-26, 888], [64, 852], [64, 880]] as readonly P2[], gateWide: 3.2, gateHigh: 2.6,
-    /** WHERE HE MAY RUN ALONG IT, on the battle's side alone (`side`: that face): `line` the wall's middle, `from` … `to` along it. Everywhere else it is closed: its
-     *  outer face, and the stretches toward the temple's wall until the Movement Audit has flown them (3.6 m left under that wall's top) */
+    /** WHERE HE MAY RUN ALONG IT, on the battle's side alone (`side`: that face): `line` the wall's middle, `from` … `to` along it. Everywhere else it is closed, its
+     *  outer face too. The last two run toward the temple's wall: from a run and a kick along them, beside a launched archer, 4.2 m are left under that wall's top (the
+     *  Movement Audit, 24 Dec; the Mechanics Lead asks for 3.6) */
     runs: [
       { along: 'z', line: 64, from: 833, to: 861.5, side: '-x' }, { along: 'z', line: -26, from: 860, to: 871, side: '+x' },
       { along: 'x', line: 861.5, from: 63.8, to: 66.2, side: '+z' }, { along: 'x', line: 872.5, from: 63.8, to: 74, side: '-z' },
+      // (these two end 2 m before the round gates beside them, and the short pieces on the gates' other sides stay closed: of 400 runs there 1 to 2 went out through a
+      // gate, and in the winter corner a tree stands in his way back in)
+      { along: 'z', line: 64, from: 883.6, to: 897, side: '-x' }, { along: 'z', line: -26, from: 871, to: 884.4, side: '+x' },
     ] as readonly EdgeRun[] },
   /** the ronin on the ice, where the bridge doesn't hide him from the terrace */
   ronin: [-8, 869.2] as P2,

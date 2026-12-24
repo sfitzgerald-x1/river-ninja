@@ -1,6 +1,6 @@
 // THE FOUR-SEASONS GARDEN's EDGE WALL, RUN ALONG (the Mechanics Lead's two rows): the real player with the real sword on the real journey, seed 1, the garden's two
-// switches on for this file's one build. The wall is 2.2 m high and may be run along on the battle's side of the four stretches of `GARDEN_PLAN.edge.runs`.
-//   ROW 1  200 wall runs along them, ended by the wall's own end, letting go, a strike, a kick, a kick + air strike or a kick + dive, NEVER a jump off the ground or a
+// switches on for this file's one build. The wall is 2.2 m high and may be run along on the battle's side of the six stretches of `GARDEN_PLAN.edge.runs`.
+//   ROW 1  300 wall runs along them, ended by the wall's own end, letting go, a strike, a kick, a kick + air strike or a kick + dive, NEVER a jump off the ground or a
 //          double jump: nobody gets outside, nobody stays on the tiles. Its control: a double jump over each stretch, seen by the same detector.
 //   ROW 2  from 20 places outside, where such a double jump really came down: back inside within 3 s by a run and a double jump, the outer face closed to a run.
 // "Outside" is his middle beyond the battle's ground and its avenue (both end on the walls' middle lines); going out through an open round gate is told apart from
@@ -205,8 +205,8 @@ function landings(): NonNullable<typeof found> {
 }
 
 describe('the garden’s edge wall, run along (seed 1)', () => {
-  it('the four stretches of the plan are built and open to a run on the battle’s side', () => {
-    expect(stretches.length).toBe(4);
+  it('the six stretches of the plan are built and open to a run on the battle’s side', () => {
+    expect(stretches.length).toBe(6);
     for (const s of stretches) {
       expect(s.pieces.length, s.name).toBeGreaterThan(0);
       for (const q of s.pieces) {
@@ -217,12 +217,12 @@ describe('the garden’s edge wall, run along (seed 1)', () => {
     }
   }, T);
 
-  it('ROW 1: 200 runs along it with kicks and strikes, no jump over it: nobody gets outside, nobody stays on its tiles', () => {
+  it('ROW 1: 300 runs along it with kicks and strikes, no jump over it: nobody gets outside, nobody stays on its tiles', () => {
     const rng = new Rng(20261224), bad: string[] = [], per: number[] = [], finishes: Record<string, number> = {};
     let runs = 0, tries = 0, kicks = 0, strikes = 0, dives = 0, jumps = 0, overWall = 0, gate = 0, perched = 0, tiles = 0, unsettled = 0, returned = 0, ranTicks = 0, high = 0;
     for (const s of stretches) {
       let mine = 0;
-      // (only a try with a real wall run counts toward the 200; the others are watched all the same)
+      // (only a try with a real wall run counts toward the 300; the others are watched all the same)
       for (let d = 0, n = 0; d < 5000 && n < 3 * RUNS_EACH && mine < RUNS_EACH; d++) {
         const o = draw(s, rng, mine);
         if (!o) continue;
@@ -244,7 +244,7 @@ describe('the garden’s edge wall, run along (seed 1)', () => {
       per.push(mine);
     }
     const { cleared } = landings(), control = cleared.every((n) => n > 0);
-    console.log(`GARDEN_EDGE: runs ${runs}/${4 * RUNS_EACH} (tries ${tries}), wall-runs by stretch ${per.join('/')}, mean ${f2((ranTicks * FIXED_DT) / Math.max(1, runs))} s, ended by ${JSON.stringify(finishes)}`);
+    console.log(`GARDEN_EDGE: runs ${runs}/${stretches.length * RUNS_EACH} (tries ${tries}), wall-runs by stretch ${per.join('/')}, mean ${f2((ranTicks * FIXED_DT) / Math.max(1, runs))} s, ended by ${JSON.stringify(finishes)}`);
     console.log(`GARDEN_EDGE: kicks ${kicks}, strikes ${strikes}, dives ${dives}, highest feet ${f2(high)} m; outside crossings over the wall = ${overWall}, through a gate = ${gate}, on the tiles ${tiles} (perched steps ${perched}), not at rest ${unsettled}, put back ${returned}`);
     console.log(`GARDEN_EDGE: control cleared = ${control} (double jumps over, by stretch ${cleared.join('/')})`);
     if (bad.length) console.log(`GARDEN_EDGE: ${bad.length} bad tries\n  ${bad.slice(0, 10).join('\n  ')}`);
@@ -259,7 +259,7 @@ describe('the garden’s edge wall, run along (seed 1)', () => {
     expect(control, `cleared by stretch ${cleared.join('/')}`).toBe(true);
   }, T);
 
-  it('ROW 2: from 20 places outside, where a jump over it comes down, he is back inside within 3 s', () => {
+  it('ROW 2: from 30 places outside, where a jump over it comes down, he is back inside within 3 s', () => {
     const { places, tried } = landings(), bad: string[] = [], seconds: number[] = [];
     let ranOutside = 0, gate = 0, lowest = Infinity, again = 0;
     for (const { s, pos } of places) {
@@ -276,7 +276,7 @@ describe('the garden’s edge wall, run along (seed 1)', () => {
       if (r.ticks >= 0) seconds.push(r.ticks * FIXED_DT);
       else bad.push(`${s.name} from ${show(pos)}: at ${show(r.pos)} after ${BACK_TICKS} ticks, ${r.w.p.motor.mode}, crossed ${JSON.stringify(r.w.crossed)}`);
     }
-    const want = 4 * PLACES_EACH, most = seconds.length ? Math.max(...seconds) : NaN;
+    const want = stretches.length * PLACES_EACH, most = seconds.length ? Math.max(...seconds) : NaN;
     console.log(`GARDEN_EDGE: returns ${seconds.length}/${want}, max time ${f2(most)} s; places by stretch ${stretches.map((s) => places.filter((q) => q.s === s).length).join('/')} (of ${tried} jumps over tried), lowest ground outside ${f2(lowest)} m from the floor, second attempts ${again}, through a gate ${gate}, wall-run steps outside ${ranOutside}`);
     console.log(`GARDEN_EDGE: places ${places.map((q) => show(q.pos)).join(' ')}`);
     if (bad.length) console.log(`GARDEN_EDGE: not back\n  ${bad.join('\n  ')}`);

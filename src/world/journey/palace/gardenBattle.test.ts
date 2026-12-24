@@ -12,7 +12,7 @@ import { components } from '../../../game/registry';
 import { BERSERKER } from '../../../mechanics/berserker';
 import { createCombatKit } from '../../../mechanics/combat';
 import { NinjaActor } from '../../../mechanics/enemies';
-import { GARDEN, gardenProblems, type Member } from '../../../mechanics/enemies/battle';
+import { Battles, GARDEN, gardenProblems, type Member } from '../../../mechanics/enemies/battle';
 import { WALL_WAVE, WallWave } from '../../../mechanics/enemies/wallWave';
 import { battleProblems } from '../../../mechanics/shared/battle';
 import { inShrineQuiet } from '../../../mechanics/shared/shrineQuiet';
@@ -80,6 +80,87 @@ describe("the garden's battle on the finished level (seed 1)", () => {
     expect(battleProblems({ ...L, battles: [{ ...b, ground: [...b.ground!, box3(F.x0, foot, F.z0, F.x1, top + 3, F.z1)] }] }).filter((m) => m.includes('quiet of shrine 23')).length).toBe(1);
   });
 
+  // THE PAGODA: a passage inside, and its tower ground while an archer lives (the Mechanics Lead). The real player, the runner and nobody who does anything
+  const TOWER = { x: P.pagoda[0], z: P.pagoda[1] };
+  const visit = (from: [number, number, number]) => {
+    const L = fought(2), M: Level = { ...L, spawns: { ...L.spawns, player: { x: TOWER.x + from[0], y: P.floor + up + from[1], z: TOWER.z + from[2] }, enemies: L.spawns.enemies.filter((e) => e.groupId === GARDEN_BATTLE_GROUP) } };
+    const battles = new Battles(M), sim = new Sim(M), p = components.createPlayer(sim, M);
+    components.spawnSome(sim, M, M.spawns.enemies);
+    for (const a of sim.actors) if (a.id !== p.id) a.update = () => {};
+    /** the tower's three archers fall (once the battle is on: who falls before it begins is missed, and it starts over) */
+    const fell = () => { for (const a of sim.actors) if ((W.tower as readonly number[]).includes(a.id)) a.receiveHit({ attackerId: p.id, kind: 'assassination', damage: 999, knockback: { x: 0, y: 0, z: 0 }, pos: a.pos, heavy: true }, sim.context(emptyInput(), FIXED_DT)); };
+    let within = 0;
+    const step = (i: InputState) => {
+      sim.step(i, FIXED_DT);
+      battles.step(sim.context(i, FIXED_DT));
+      if (Math.abs(p.pos.x - TOWER.x) < 5.92 && Math.abs(p.pos.z - TOWER.z) < 4.854 && p.pos.y < 71.5 + up) within += FIXED_DT;
+    };
+    const out = () => battles.reports().find((r) => r.groupId === GARDEN_BATTLE_GROUP)!.outside;
+    const walk = (way: readonly (readonly [number, number])[], sprint: boolean) => {
+      for (const [dx, dz] of way) {
+        let n = 0;
+        for (; n < 1200 && Math.hypot(p.pos.x - TOWER.x - dx, p.pos.z - TOWER.z - dz) > 0.4; n++) {
+          const i = looking(p.pos, yawOf({ x: TOWER.x + dx - p.pos.x, y: 0, z: TOWER.z + dz - p.pos.z }));
+          i.move = { x: 0, y: 1 }; i.down.forward = true; if (sprint) i.down.sprint = true;
+          step(i);
+        }
+        expect(n, `held at ${show(p.pos)} before (${dx}, ${dz})`).toBeLessThan(1200);
+      }
+    };
+    const wait = (s: number) => { for (let n = Math.round(s / FIXED_DT); n > 0; n--) step(looking(p.pos, 0)); };
+    /** the battle is on: without that nothing here would count, and every "costs nothing" would be true */
+    const on = () => expect(battles.reports().find((r) => r.groupId === GARDEN_BATTLE_GROUP)!.state).toBe('fighting');
+    return { p, step, out, walk, wait, on, fell, within: () => within };
+  };
+  const UP = [[7.1, 2.67], [-4, 2.67], [-4, 0], [3.9, -2.3], [7.3, -2.3]] as const, DOWN = [[3.9, -2.3], [-4, 0], [-4, 2.67], [7.1, 2.67], [10.5, 2.67]] as const;
+  for (const sprint of [false, true]) it(`through the door, up to the archers and back again ${sprint ? 'at a sprint' : 'at a run'} costs him nothing of the ten seconds`, () => {
+    const v = visit([11, 0.05, 2.67]);
+    v.wait(0.2);
+    v.on();
+    v.walk(UP, sprint);
+    expect(v.p.pos.y, 'he is on the balcony').toBeGreaterThan(P.floor + up + 4.6);
+    v.wait(3);
+    expect(v.out(), 'up, and 3 s beside the archers').toBeLessThan(0.05);
+    v.walk(DOWN, sprint);
+    expect(v.out(), 'and down again').toBeLessThan(0.05);
+    // THE CONTROL: he was in there each time, and a longer stay is counted
+    expect(v.within(), 's inside on both ways').toBeGreaterThan(0.8);
+    v.walk([[7.1, 2.67], [4.6, 2.67]], sprint);
+    v.wait(4);
+    expect(v.out(), 'and staying is not free').toBeGreaterThan(1);
+  }, T);
+  it('six seconds in the lower room cost three and a half; on the floor under the balcony nothing; on the balcony, its archers dead, every second counts', () => {
+    // (the battle begins on its ground: he comes in from outside, and his seconds inside are counted here as the runner has to count them)
+    const inside = visit([11, 0.05, 2.67]);
+    inside.wait(0.5);
+    inside.on();
+    inside.walk([[4.6, 2.67], [4.6, -2], [0, -2]], true);
+    const been = inside.within();
+    expect(been).toBeGreaterThan(0.3);
+    expect(inside.out(), 'the first 2.5 s are free').toBeLessThan(0.05);
+    inside.wait(6 - been);
+    expect(inside.out()).toBeGreaterThan(3.3);
+    expect(inside.out()).toBeLessThan(3.7);
+    for (const dead of [false, true]) {
+      const under = visit([7.7, 0.05, -4]);
+      under.wait(0.5);
+      under.on();
+      if (dead) under.fell();
+      under.wait(5);
+      under.on();
+      expect(under.out(), `under the balcony, archers ${dead ? 'dead' : 'alive'}`).toBeLessThan(0.05);
+    }
+    // (he comes in over the floor, and the archers fall while he fights: the battle has begun)
+    const over = visit([11, 0.05, 2.67]);
+    over.wait(0.5);
+    over.on();
+    over.fell();
+    over.walk(UP, true);
+    const at = over.out();
+    over.wait(4);
+    expect(over.out() - at).toBeGreaterThan(3.8);
+  }, T);
+
   /** the level with the berserker's leaves taken out, or standing */
   const world = (L: Level, S: GardenStage, open: boolean) => new PhysicsWorld(open ? { ...L, solids: L.solids.filter((s) => s.tag !== S.gate.tag) } : L);
   it('everybody of the company stands free on a floor at both ends of his way, and 1.2 m from the next one', () => {
@@ -122,6 +203,22 @@ describe("the garden's battle on the finished level (seed 1)", () => {
     expect(hit).toEqual([]);
     expect(top, 'he leaps from the walk').toBeGreaterThan(E.from.y);
     expect(Math.hypot(him.pos.x - E.to.x, him.pos.y - E.to.y, him.pos.z - E.to.z), show(him.pos)).toBeLessThan(0.6);
+  }, T);
+  it('the ronin walks up onto the crown of his bridge, over nothing but its boards, and draws there', () => {
+    const L = fought(3), S = gardenStage(L)!, E = S.entrances[3]!, M: Level = { ...L, spawns: { ...L.spawns, player: mid(), enemies: L.spawns.enemies.filter((e) => e.id === W.ronin) } };
+    const sim = new Sim(M), p = components.createPlayer(sim, M), i = looking(p.pos, yawOf({ x: -1, y: 0, z: 0 }));
+    components.spawnSome(sim, M, M.spawns.enemies);
+    expect(E.to.y, 'to the crown').toBeGreaterThan(P.floor + up + P.bridge.crown - 0.15);
+    const him = sim.actors.find((a) => a.id === W.ronin) as Member, secs = him.enter!(sim.context(i, FIXED_DT), E.from, E.to), off: string[] = [];
+    expect(secs).toBeGreaterThan(1.9);
+    expect(Math.hypot(him.pos.x - E.from.x, him.pos.y - E.from.y, him.pos.z - E.from.z), `he begins at ${show(him.pos)}`).toBeLessThan(0.1);
+    for (let n = 0; n < secs / FIXED_DT; n++) {
+      sim.step(i, FIXED_DT);
+      const g = sim.physics.groundHeight(him.pos.x, him.pos.z, him.pos.y + 0.3);
+      if (Math.abs(him.pos.y - g.y) > 0.35 || him.pos.y < E.from.y - 0.3) off.push(show(him.pos));
+    }
+    expect(off).toEqual([]);
+    expect(Math.hypot(him.pos.x - E.to.x, him.pos.y - E.to.y, him.pos.z - E.to.z), show(him.pos)).toBeLessThan(0.5);
   }, T);
   for (const [name, yaw] of [['the north wall', 0], ['the south wall', Math.PI]] as const) it(`a wave stands on ${name} as its sign, whatever sheds up there, and lands where the plan says`, () => {
     const L = fought(2), S = gardenStage(L)!, M: Level = { ...L, spawns: { ...L.spawns, player: mid(), enemies: [] } };
