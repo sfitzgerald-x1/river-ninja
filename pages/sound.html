@@ -21,8 +21,8 @@
       .tools label { display: flex; flex: 1 1 160px; align-items: center; gap: 10px; min-height: 44px; }
       .tools input { flex: 1; min-width: 80px; height: 44px; margin: 0; accent-color: #151515; touch-action: pan-x; }
       #list h2 { margin: 22px 0 8px; font-size: 19px; font-weight: 600; }
-      #scenes, #next { list-style: none; margin: 0; padding: 0; }
-      #scenes li, #next li { padding: 8px 0; border-top: 1px solid rgba(21, 21, 21, .14); }
+      #scenes ol { list-style: none; margin: 0; padding: 0; }
+      #scenes li { padding: 8px 0; border-top: 1px solid rgba(21, 21, 21, .14); }
       .scene { width: 100%; text-align: left; border-color: transparent; font-size: 19px; }
       .scene[aria-current='true'] { border-color: transparent; border-left: 4px solid #b22a1a; background: rgba(21, 21, 21, .05); }
       .versions { display: flex; align-items: center; gap: 8px; margin: 6px 0 0 14px; }
@@ -31,6 +31,12 @@
       .meter { width: 72px; height: 4px; background: rgba(21, 21, 21, .14); }
       .meter i { display: block; height: 100%; background: #b22a1a; transform: scaleX(0); transform-origin: left; }
       #choices { display: block; margin-top: 8px; font-size: 16px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+      #loudness table { width: 100%; border-collapse: collapse; font-size: 16px; font-variant-numeric: tabular-nums; }
+      #loudness th, #loudness td { padding: 4px 8px 4px 0; border-top: 1px solid rgba(21, 21, 21, .14); text-align: left; font-weight: inherit; }
+      #loudness th:nth-child(3), #loudness td:nth-child(3) { text-align: right; }
+      #loudness td:last-child { width: 72px; padding-right: 0; }
+      #loudness tr.chosen { font-weight: 700; }
+      #loudness i { display: block; height: 4px; background: #151515; }
       #caption { position: fixed; z-index: 5; left: 0; right: var(--side); bottom: calc(var(--below) + 14px); padding: 0 16px; text-align: center; pointer-events: none; text-shadow: 0 0 6px #f2eee4, 0 0 6px #f2eee4, 0 0 3px #f2eee4; }
       #title { font-size: 20px; }
       #heard { min-height: 1.4em; font-size: 16px; }
@@ -45,19 +51,23 @@
     <div id="caption"><div id="title"></div><div id="heard"></div></div>
     <aside id="list">
       <h1>The sounds, seen</h1>
-      <p>Pick a scene. Where there are two versions, choose the one that fits.</p>
+      <p>Pick a scene. Where there are versions, choose the one that fits.</p>
       <p id="state" role="status">Opening the page…</p>
       <div class="tools">
         <button id="all" type="button" disabled>Play all</button>
         <button id="mute" type="button" aria-pressed="false" disabled>Mute</button>
         <label>Volume <input id="volume" type="range" min="0" max="1" step="0.01" disabled /></label>
       </div>
-      <ol id="scenes"></ol>
-      <section id="later" hidden>
-        <h2>Next: the picture is ready, the sound is not</h2>
-        <ol id="next"></ol>
-      </section>
+      <div id="scenes"></div>
       <div><button id="copy" type="button" disabled>Copy my choices</button><output id="choices"></output></div>
+      <section id="loudness" hidden>
+        <h2>How loud each sound is</h2>
+        <p>0 dB is steel on steel. Ten dB less sounds about half as loud.</p>
+        <table>
+          <thead><tr><th scope="col">Sound</th><th scope="col">Version</th><th scope="col">dB</th><td></td></tr></thead>
+          <tbody></tbody>
+        </table>
+      </section>
     </aside>
     <script type="module" src="../src/poc/sound/main.ts"></script>
   </body>

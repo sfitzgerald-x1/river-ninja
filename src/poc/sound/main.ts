@@ -1,6 +1,7 @@
 // THE SOUNDS, SEEN: a small stage on the real journey. Each button plays a real scene, and the sound engine hears the simulation's
 // events as it does in the game. This page never plays a sound itself and has no timer for one.
-//   ?scene=<1 … 26>&at=<seconds>   starts a scene without a click and holds the picture there (<html data-held> is then set)
+//   ?scene=<n>&at=<seconds>   starts a scene without a click and holds the picture there (<html data-held> is then set)
+//   ?next                     shows the scenes whose sounds are still to be made; ?scene finds them without it
 import { SOUNDS, createAudio, type GameAudio, type SoundName } from '../../audio';
 import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../../core/camera';
 import type { CharacterView, GroundSampler, HudView, Solid } from '../../core/contract';
@@ -13,9 +14,10 @@ import { prepareNav } from '../../mechanics/enemies';
 import { fireField } from '../../mechanics/shared/fire';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../../perf/warmup';
 import { windStartsAt } from '../../render/vfx/wind';
+import type { SnowContact } from '../../render/characters/snowContacts';
 import { cemeterySolids } from '../../render/world/cemetery';
 import { buildJourney } from '../../world';
-import { SCENES, SceneStage, emptyLevel } from './scenes';
+import { PARTS, SCENES, SceneStage, emptyLevel } from './scenes';
 
 declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
 const PREBUILT: Record<string, string> = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
@@ -24,8 +26,10 @@ const PREBUILT: Record<string, string> = typeof __PREBUILT_LEVELS__ === 'undefin
 const SOUND_WAIT = 5, BETWEEN = 0.8, LASTS = 2, LOAD_CAP = 15_000;
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const say = (text: string): void => void ($('state').textContent = text);
-/** a choice to make: there are two versions, and they can be heard */
-const chosen = (n: SoundName): boolean => SOUNDS[n].made && SOUNDS[n].versions === 2;
+type Version = GameAudio['heard'][number]['version'];
+const VERSIONS = ['a', 'b', 'c'] as Version[];
+/** a choice to make: there are versions, they can be heard, and no other sound's choice decides */
+const chosen = (n: SoundName): boolean => SOUNDS[n].made && SOUNDS[n].versions > 1 && !SOUNDS[n].like;
 const NAMES = (Object.keys(SOUNDS) as SoundName[]).filter(chosen);
 
 let audio: GameAudio | null = null;
@@ -41,12 +45,23 @@ let holdAt: number | null = null;
 
 // ------------------------------------------------------------------------------------------------ the list (there before the level is)
 const missing = new Set<number>();
+const showNext = new URLSearchParams(location.search).has('next');
+/** "Play all" goes only through what the page shows */
+const playable = (n: number): boolean => !missing.has(n) && (showNext || SCENES[n].part !== 'next');
+const lists = new Map(PARTS.map(({ id, title }) => {
+  const section = document.createElement('section'), h = document.createElement('h2'), ol = document.createElement('ol');
+  section.hidden = id === 'next' && !showNext;
+  h.textContent = title;
+  section.append(h, ol);
+  $('scenes').append(section);
+  return [id, ol] as const;
+}));
 /** a line under a scene's button, with the sound's readable name */
-const rowOf = (li: HTMLElement, name: SoundName): HTMLElement => {
+const rowOf = (li: HTMLElement, name: SoundName, more = ''): HTMLElement => {
   const row = document.createElement('div');
   row.className = 'versions';
   const label = document.createElement('span');
-  label.textContent = SOUNDS[name].says;
+  label.textContent = more ? `${SOUNDS[name].says}, ${more}` : SOUNDS[name].says;
   row.append(label);
   li.append(row);
   return row;
@@ -61,10 +76,15 @@ const sceneButtons = SCENES.map((scene, n) => {
   b.addEventListener('click', () => pick(n));
   li.append(b);
   for (const name of scene.sounds) {
+    const { made, like, versions } = SOUNDS[name];
+    if (made && like) {
+      rows[n].set(name, rowOf(li, name, `goes with: ${SOUNDS[like].says}`));
+      continue;
+    }
     if (!chosen(name)) continue;
     const row = rowOf(li, name);
     rows[n].set(name, row);
-    for (const v of ['a', 'b'] as const) {
+    for (const v of VERSIONS.slice(0, versions)) {
       const c = document.createElement('button');
       c.type = 'button';
       c.disabled = true;
@@ -79,9 +99,7 @@ const sceneButtons = SCENES.map((scene, n) => {
       row.append(c);
     }
   }
-  const later = scene.sounds.some((name) => !SOUNDS[name].made);
-  if (later) $('later').hidden = false;
-  $(later ? 'next' : 'scenes').append(li);
+  lists.get(scene.part)!.append(li);
   return b;
 });
 const versionButtons = [...document.querySelectorAll<HTMLButtonElement>('.versions button')];
@@ -112,10 +130,47 @@ function showLasting(lasting: Readonly<Record<string, number>>): void {
   }
 }
 
+/** How loud each sound is to the ear: a table under the scenes, or none if the file is not there. */
+const loudness: { name: SoundName; version: Version; tr: HTMLElement }[] = [];
+async function showLoudness(): Promise<void> {
+  let file: unknown;
+  try {
+    const r = await fetch(new URL('../sfx/loudness.json', location.href)); // (the page lies in pages/, in a build too)
+    if (!r.ok) return;
+    file = await r.json(); // (the dev server answers a missing file with a page, which is no JSON)
+  } catch {
+    return;
+  }
+  const list = Object.entries((file ?? {}) as Record<string, { db?: unknown } | null>).flatMap(([key, v]) => {
+    const [name, version] = key.split('/') as [SoundName, Version], db = v?.db;
+    return Object.hasOwn(SOUNDS, name) && VERSIONS.includes(version) && typeof db === 'number' && Number.isFinite(db) ? [{ name, version, db }] : [];
+  }).sort((a, b) => b.db - a.db);
+  if (!list.length) return;
+  for (const { name, version, db } of list) {
+    const tr = document.createElement('tr'), bar = document.createElement('i');
+    for (const text of [SOUNDS[name].says, version.toUpperCase(), db.toFixed(1)]) {
+      const td = document.createElement('td');
+      td.textContent = text;
+      tr.append(td);
+    }
+    // (as the ear has it: half as long is half as loud)
+    bar.style.width = `${100 * 2 ** ((db - list[0].db) / 10)}%`;
+    const td = document.createElement('td');
+    td.setAttribute('aria-hidden', 'true');
+    td.append(bar);
+    tr.append(td);
+    $('loudness').querySelector('tbody')!.append(tr);
+    loudness.push({ name, version, tr });
+  }
+  $('loudness').hidden = false;
+  showSettings();
+}
+
 function showSettings(): void {
   if (!audio) return;
   const s = audio.settings;
   for (const b of versionButtons) b.setAttribute('aria-pressed', String(s.pick(b.dataset.sound as SoundName) === b.dataset.version));
+  for (const { name, version, tr } of loudness) tr.classList.toggle('chosen', s.pick(name) === version);
   $<HTMLInputElement>('volume').value = String(s.volume);
   $('mute').setAttribute('aria-pressed', String(s.muted));
   $('mute').textContent = s.muted ? 'Sound on' : 'Mute';
@@ -127,7 +182,7 @@ $('list').addEventListener('click', (e) => { if (e.detail > 0) (e.target as HTML
 $('volume').addEventListener('input', (e) => { if (audio) audio.settings.volume = Number((e.target as HTMLInputElement).value); });
 $('mute').addEventListener('click', () => { if (audio) audio.settings.muted = !audio.settings.muted; });
 $('all').addEventListener('click', () => {
-  const first = SCENES.findIndex((_, n) => !missing.has(n));
+  const first = SCENES.findIndex((_, n) => playable(n));
   if (first < 0) return;
   pick(first);
   all = true;
@@ -183,6 +238,7 @@ async function build(): Promise<void> {
   audio = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, all: true });
   audio.settings.onChange(showSettings);
   showSettings();
+  void showLoudness();
   addMeters(audio.lasting);
   for (const b of versionButtons) b.disabled = false;
   for (const id of ['mute', 'volume', 'copy']) $<HTMLButtonElement>(id).disabled = false;
@@ -267,8 +323,12 @@ async function build(): Promise<void> {
     if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
     else stage.renderer.render(stage.scene, stage.camera);
     vfx?.drawScreen(stage.beginOverlay(), stage.width, stage.height, t, stage.project);
+    // His feet of this frame; null: none came down. The renderer marks no foot while he runs ON the water, so nobody can tell there: his steps
+    // are then the simulation's events.
+    const contacts = stage.scene.userData.snowContacts as Map<number, readonly SnowContact[]> | undefined;
+    const feet = !contacts || (pv?.motorAnim ?? pv?.anim) === 'waterSkim' ? undefined : (contacts.get(player.id) ?? null);
     // (the held charge is the HUD's field: the player's view has none)
-    audio!.frame(stage.camera.matrixWorld.elements, held, pv && Object.assign(pv, { fireCharge: (player.hud() as Partial<HudView>).fireCharge }), fires);
+    audio!.frame(stage.camera.matrixWorld.elements, held, pv && Object.assign(pv, { fireCharge: (player.hud() as Partial<HudView>).fireCharge }), fires, feet);
     showLasting(audio!.lasting);
   };
 
@@ -313,7 +373,7 @@ async function build(): Promise<void> {
     if (Object.is(last, newest) && now === sounding) return;
     newest = last;
     sounding = now;
-    const once = audio!.heard.filter((h) => h.at > heardBefore && !(h.name in audio!.lasting)).map((h) => (h.silent ? `(${h.name})` : SOUNDS[h.name].versions === 2 ? `${h.name} ${h.version.toUpperCase()}` : h.name)); // (a name once, however often it was heard)
+    const once = audio!.heard.filter((h) => h.at > heardBefore && !(h.name in audio!.lasting)).map((h) => (h.silent ? `(${h.name})` : SOUNDS[h.name].versions > 1 ? `${h.name} ${h.version.toUpperCase()}` : h.name)); // (a name once, however often it was heard)
     const on = lasting.filter((_, i) => now & (1 << i)).map((n) => (SOUNDS[n].made ? n : `(${n})`));
     $('heard').textContent = [...new Set(once), ...on].join(' · ');
   };
@@ -333,7 +393,7 @@ async function build(): Promise<void> {
       if (!all || !show.done) return;
       rest += frameDt;
       if (rest < (SCENES[current].lasts ? LASTS : BETWEEN)) return;
-      const next = SCENES.findIndex((_, n) => n > current && !missing.has(n));
+      const next = SCENES.findIndex((_, n) => n > current && playable(n));
       if (next < 0) all = false;
       else start(next);
     },
