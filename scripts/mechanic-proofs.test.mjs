@@ -67,6 +67,19 @@ test('the sakura maze case uses only the world sentinel by folder, save and moti
     'src/world/journey/sakuraRules.test.ts']);
 });
 
+test('live slide-top changes require only the recovery sentinel cases, not the full battery', () => {
+  const file = 'src/mechanics/player/slideTop.test.ts';
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  assert.equal(roster.find((row) => row.test === file).tier, 'nightly');
+  assert.equal(contract.sentinels.movement[file].required.length, 5);
+  for (const source of ['src/core/physics.ts', 'src/mechanics/player/motor.ts', 'src/world/slideTop.ts']) {
+    const plan = makePrPlan(roster, [source]);
+    assert.ok(plan.sentinels.includes('movement'), source);
+    assert.ok(plan.partial.includes(file), source);
+    assert.ok(!tests(plan).includes(file), source);
+  }
+});
+
 test('shared movement dependencies trigger the short set, but type-only contract changes do not', () => {
   for (const source of ['src/mechanics/shared/tuning.ts', 'src/core/terrain.ts', 'src/mechanics/player/enclosure.ts',
     'src/mechanics/combat/abilities.ts', 'src/mechanics/combat/playerCombat.ts']) {
@@ -260,7 +273,7 @@ test('#513 names farBank as optional rather than assigning it to a required job'
 
 test('the real closing shell names optional omissions but never accepts a cancelled or missing required set', (t) => {
   const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
-  const check = workflow.match(/\n  check:\n[\s\S]+?\n        run: \|\n([\s\S]+?)\n  waiting-ready:/)?.[1];
+  const check = workflow.match(/\n  check:\n[\s\S]+?\n        run: \|\n([\s\S]+?)(?=\n      -|\n  waiting-ready:)/)?.[1];
   assert.ok(check, 'locate the actual required-check shell body');
   const dir = mkdtempSync(join(tmpdir(), 'closing-proof-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -288,7 +301,15 @@ test('the real closing shell names optional omissions but never accepts a cancel
   assert.equal(unknown.status, 1);
   assert.doesNotMatch(unknown.stdout, /PR_CI_INPUTS/);
   assert.match(unknown.stdout, /ended before both the PR head and main commits were known/);
-  assert.equal(run({ EVENT: 'push', PIN: 'skipped', PR_HEAD: '', PR_MAIN: '', PR_MERGE: '' }).status, 0);
+  const mainRun = { PIN: 'skipped', PR_HEAD: '', PR_MAIN: '', PR_MERGE: '' };
+  assert.equal(run({ ...mainRun, EVENT: 'push', FAST: 'skipped' }).status, 0);
+  assert.equal(run({ ...mainRun, EVENT: 'push', FAST: 'skipped', BUILD: 'failure' }).status, 1);
+  for (const EVENT of ['schedule', 'workflow_dispatch']) {
+    assert.equal(run({ ...mainRun, EVENT, GITHUB_SHA: main }).status, 0);
+    assert.equal(run({ ...mainRun, EVENT, FAST: 'skipped' }).status, 1);
+    assert.equal(run({ ...mainRun, EVENT, FAST: 'failure' }).status, 1);
+  }
+  assert.equal(run({ FAST: 'skipped' }).status, 1);
   const required = run({ SENTINELS: '["world-geometry"]', SENTINEL: 'cancelled' });
   assert.equal(required.status, 1);
   assert.match(required.stdout, /expected success, got cancelled/);

@@ -180,6 +180,7 @@ class ActorInk {
     }
     const peony = this.rig.peony;
     if (peony) {
+      this.coats[0].uniforms.autumn.value = v.sorceressSeason === 'autumn';
       const presence = peony.presence(v);
       this.root.visible = presence > 0 && this.coverage > 0;
       this.wash.presence.value = presence;
@@ -304,6 +305,7 @@ class ActorInk {
       return;
     }
     if (this.rig.peony) {
+      this.coats[0].uniforms.autumn = { value: false };
       for (const m of this.coats) {
         m.defines.PEONY = 1;
         m.uniforms.drape = { value: this.rig.peony.cloth.offsets };

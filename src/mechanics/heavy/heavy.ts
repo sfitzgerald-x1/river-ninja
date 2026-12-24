@@ -18,6 +18,7 @@
 //   IN A BATTLE (Level.battles names his group) he takes the shared turn (shared/turn.ts) and a place near the player, and the battle's
 //   ground takes the place of his leash; he sees, hears, steps and begins no attack across its edge. Beside another group's battle he is the
 //   ordinary enemy he always was, until his class has its part (`bound`): never one who is deaf over an edge the player's hits cross.
+//   HIS ENTRANCE (`enter` / `skipEnter`: a battle's keeper): he walks out of his door and raises his guard, harmless and unharmed.
 import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
@@ -35,8 +36,8 @@ import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResu
 import { classVariance, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, isUnstandableTop, offTrunkTop, onCapAt, placeOnGround } from '../shared/kinematics';
-import { canHear, canSee, detectionRate, inPicture, isUnawareForAssassination, type Sighting, walkerSpeed } from '../shared/perception';
+import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, onCapAt, placeOnGround } from '../shared/kinematics';
+import { canHear, canSee, detectionRate, inPicture, isPhased, isUnawareForAssassination, type Sighting, walkerSpeed } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { planCovers, RunLedger, RUN_LEDGER_STATS } from '../boss/shared/runledger';
 import { yawToward } from '../shared/targeting';
@@ -79,6 +80,22 @@ export const HEAVY_AI = {
   evadeMargin: 0.4, // m beyond a drop attack's landing ring it steps to
   evadeRearm: 1.5, // s after an evasion ends before it reacts to another dive
 } as const;
+
+/** HIS ENTRANCE as a battle's keeper (`enter`): the walk out of his door, then his guard comes up; 3 s at most. */
+export const HEAVY_ENTRANCE = {
+  speed: 3.0, // m/s: heavy steps (a longer way is walked faster, so that walkMax holds)
+  walkMax: 2.6, // s
+  raise: HEAVY_AI.alertFlourish, // s: the guard comes up ('alerted')
+  clear: 6.01, // m (centre to centre) he keeps from the player: 6, and a little for rounding (the runner moves whoever stands nearer than 6)
+} as const;
+/** The entrance under way: s since it began, s of its walk and its speed, where he stops, and whether he has stopped. */
+interface Entrance {
+  t: number;
+  walk: number;
+  speed: number;
+  end: Vec3;
+  up: boolean;
+}
 
 /** The largest drop under its centre it steps down (a step, as the physics snaps down; anything deeper is a gap). */
 const STEP_DOWN = Math.max(MOVE.stepHeight, MOVE.snapDown) + 0.05;
@@ -490,6 +507,9 @@ export class HeavyActor implements EnemyActor {
   private keptAt = 0;
   /** He may be near the player on foot (turn.mayPress). */
   private mayClose = true;
+  /** His entrance (`enter`), and where it left him: standing by after it he keeps that place, not his post. Both null unless `enter` is called. */
+  private entrance: Entrance | null = null;
+  private stand: Vec3 | null = null;
 
   // UP AFTER A PLAYER OVERHEAD
   /** Another planner than his own (tests). */
@@ -548,6 +568,10 @@ export class HeavyActor implements EnemyActor {
   }
   awareness(): Awareness {
     return this.aware;
+  }
+  /** Shared (combat/lockOn.ts): nothing aims at him during his entrance. */
+  untargetableNow(): boolean {
+    return this.entrance !== null;
   }
   /** A major enemy is never assassinated (see AMBUSH in receiveHit instead). */
   canBeAssassinatedBy(_attacker: Actor): boolean {
@@ -638,7 +662,7 @@ export class HeavyActor implements EnemyActor {
     if (this.retired) return; // (H-RETIRE) a stale reference's notice reaches nothing
     if (!this.claimId(ctx)) return;
     if (ctx.player && !ctx.player.alive()) return; // (B-RESUME.3) no alarm is taken while the player is dead (the death beat)
-    if (this.dead) return;
+    if (this.dead || this.entrance) return; // (his entrance ends with him alert to the player)
     if (reason === 'group' || reason === 'hit' || reason === 'boss') {
       this.becomeAlert(ctx, reason, at);
       return;
@@ -658,7 +682,7 @@ export class HeavyActor implements EnemyActor {
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (this.retired) return NO_HIT; // (H-RETIRE) a stale reference's hit lands on nothing
     if (!this.claimId(ctx)) return NO_HIT;
-    if (this.dead) return NO_HIT;
+    if (this.dead || this.entrance) return NO_HIT;
     // (job 3.6) a filter its boss installed is asked FIRST: true = refuse — not applied (the shared delivery emits one
     // `deflect`), no damage, no poise, no alert, no awareness change, no reaction
     if (this.hitFilter && this.hitFilter(hit, ctx)) return NO_HIT;
@@ -1224,6 +1248,7 @@ export class HeavyActor implements EnemyActor {
   retire(ctx: SimContext): void {
     if (this.retired) return;
     this.retired = true;
+    this.entrance = null;
     if (this.inert) return; // an inert duplicate holds nothing — and must never release the original's claims
     if (!this.dead) {
       this.abortAttack();
@@ -1250,6 +1275,7 @@ export class HeavyActor implements EnemyActor {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    if (this.entrance) return this.runEntrance(ctx, this.entrance);
     if (!ctx.level.battles || this.retired || this.inert || !this.bound(ctx)) return this.step(ctx);
     const from = { ...this.pos };
     this.held = heldGround(ctx.physics, this);
@@ -1356,8 +1382,163 @@ export class HeavyActor implements EnemyActor {
     this.clearClimb();
     this.evadeTo = null;
     this.squad?.release(this.id);
-    if (distXZ(this.pos, this.post) > 0.4) this.moveTo(ctx, this.post, 0.3);
+    const place = this.stand ?? this.post;
+    if (distXZ(this.pos, place) > 0.4) this.moveTo(ctx, place, 0.3);
     if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
+  }
+
+  // ---------------------------------------------------------------- HIS ENTRANCE (a battle's keeper): a picture and no fight
+  /** He walks out of his door from `from` to `to`, or as far as he stays HEAVY_ENTRANCE.clear from the player, and raises his guard: harmless
+   *  and unharmed. Returns how long it takes (s); 0: he is dead or gone, and nothing begins. */
+  enter(ctx: SimContext, from: Vec3, to: Vec3): number {
+    if (this.retired || this.dead || !this.claimId(ctx)) return 0;
+    const E = HEAVY_ENTRANCE;
+    this.now = ctx.time;
+    this.dropAll(ctx);
+    this.waiting = false;
+    this.placed = true;
+    this.setDown(ctx, from);
+    if (distXZ(this.pos, to) > 1e-3) this.yaw = yawToward(this.pos, to);
+    this.wantYaw = this.yaw;
+    const end = this.entryStop(ctx, to), way = distXZ(this.pos, end);
+    const walk = way > 1e-3 ? Math.min(way / E.speed, E.walkMax) : 0;
+    this.entrance = { t: 0, walk, speed: walk > 0 ? way / walk : 0, end, up: walk === 0 };
+    this.flourish = walk === 0 ? E.raise : 0;
+    this.setAwareness(ctx, 'alert', 'group');
+    this.meetPlayer(ctx);
+    this.updateAnim(0);
+    return walk + E.raise;
+  }
+  /** The entrance is over in this very step: he stands where it would have left him, guard up. Nothing happens if there is none. */
+  skipEnter(ctx: SimContext): void {
+    const e = this.entrance;
+    if (!e) return;
+    this.now = ctx.time;
+    if (!e.up) e.end = this.entryStop(ctx, e.end);
+    this.endEntrance(ctx, e);
+  }
+  /** One step of it, in place of `step`: he perceives, decides and begins nothing. */
+  private runEntrance(ctx: SimContext, e: Entrance): void {
+    const dt = ctx.dt, total = e.walk + HEAVY_ENTRANCE.raise;
+    this.now = ctx.time;
+    this.squad?.join(this);
+    this.health.tick(dt);
+    e.t += dt;
+    this.vel.x = this.vel.z = 0;
+    if (!e.up) {
+      // (asked again each step: the player may have come nearer)
+      const stop = this.entryStop(ctx, e.end), left = distXZ(this.pos, stop);
+      if (left > 1e-6) {
+        const v = Math.min(e.speed, left / dt), vx = ((stop.x - this.pos.x) / left) * v, vz = ((stop.z - this.pos.z) / left) * v;
+        // (never off a drop or into deep water)
+        if (this.supported(ctx, this.pos, this.pos.x + vx * dt, this.pos.z + vz * dt)) {
+          this.vel.x = vx;
+          this.vel.z = vz;
+        }
+      }
+    }
+    // (no applySeparation: nobody moves him, and he pushes nobody)
+    this.vel.y = applyGravity(this.vel.y, dt);
+    const c = ctx.physics.moveAndCollide({ pos: this.pos, vel: this.vel, radius: R, height: H }, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    this.grounded = c.grounded;
+    if (!e.up && e.t >= e.walk - 1e-9) {
+      e.up = true;
+      this.plant();
+      if (distXZ(this.pos, e.end) > 0.05) e.end = { ...this.pos }; // (held up on the way: his place is here)
+    }
+    if (e.up) this.flourish = Math.max(0, total - e.t);
+    if (e.t >= total - 1e-9) return this.endEntrance(ctx, e);
+    this.updateAnim(dt);
+  }
+  /** The one end of it, run out or skipped. */
+  private endEntrance(ctx: SimContext, e: Entrance): void {
+    this.setDown(ctx, e.end);
+    this.entrance = null;
+    this.stand = { ...this.pos };
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.wantYaw = this.yaw;
+    this.flourish = 0;
+    this.pendingDrop = null; // (a dive begun meanwhile is no concern of his)
+    this.meetPlayer(ctx);
+    this.updateAnim(0);
+    this.animTime = 0;
+  }
+  /** The farthest point from where he is toward `to` with the player never nearer than HEAVY_ENTRANCE.clear: `to` itself if that is free, his
+   *  own place if the player is that near already. */
+  private entryStop(ctx: SimContext, to: Vec3): Vec3 {
+    const p = ctx.player?.alive() ? ctx.player : null, way = distXZ(this.pos, to);
+    if (!p || way < 1e-6) return { ...to };
+    const ux = (to.x - this.pos.x) / way, uz = (to.z - this.pos.z) / way;
+    const x = p.pos.x - this.pos.x, z = p.pos.z - this.pos.z, along = x * ux + z * uz, d2 = x * x + z * z, clear2 = HEAVY_ENTRANCE.clear ** 2;
+    const half = clear2 - (d2 - along * along);
+    const room = d2 <= clear2 ? 0 : along <= 0 || half <= 0 ? Infinity : Math.max(0, along - Math.sqrt(half));
+    if (room >= way - 1e-6) return { ...to };
+    return { x: this.pos.x + ux * room, y: this.pos.y + ((to.y - this.pos.y) * room) / way, z: this.pos.z + uz * room };
+  }
+  /** Set on the ground at `at`; he stays where he is if his body has no room there, and is never grounded on a slide-off top. */
+  private setDown(ctx: SimContext, at: Vec3): void {
+    const g = ctx.physics.groundHeight(at.x, at.z, at.y + 1.5);
+    const s = placeOnGround(ctx.physics, { x: at.x, y: Math.min(at.y, g.y), z: at.z }, R);
+    if (!ctx.physics.isFree(bodyBox({ pos: { x: s.x, y: s.y + 0.02, z: s.z }, radius: R, height: H - 0.05 }))) return;
+    this.pos = s;
+    this.grounded = !arriveOnCap(ctx.physics, s.x, s.y, s.z, R, H);
+  }
+  /** He knows the player as if he had watched him all along (nothing is perceived during the entrance). */
+  private meetPlayer(ctx: SimContext): void {
+    const p = ctx.player?.alive() ? ctx.player : null;
+    this.meter = 1;
+    this.sinceSeen = 0;
+    this.playerId = p ? p.id : null;
+    this.prevPlayerPos = p ? { ...p.pos } : null; // (however far he ran meanwhile, that is no respawn)
+    if (p && !isPhased(p)) this.know(p.pos, ctx.time);
+  }
+  /** Whatever he was at is over, and all he held of his squad goes back: the start of an entrance, and of a fight begun over. */
+  private dropAll(ctx: SimContext): void {
+    this.entrance = this.stand = null;
+    this.clearClimb();
+    this.clearFireDetour();
+    this.clearRiposte();
+    this.abortAttack();
+    this.endAction(); // (a stagger too)
+    this.buckled = false;
+    const sq = this.squad;
+    if (sq && sq.members.get(this.id) === (this as unknown)) {
+      sq.release(this.id);
+      sq.cancelSlash(this.id);
+      sq.turn?.drop(this.id, ctx.time);
+    }
+    this.fw = this.evadeTo = this.pendingDrop = this.stim = this.shoutIn = this.homeRoute = null;
+    this.fwHalt = this.topExit = this.homeAfterReset = this.seen = this.heard = false;
+    this.cooldown = this.pivotCd = this.stepInCd = this.leashOut = this.flourish = 0;
+    this.lightHits = [];
+    this.poise = HEAVY.poise;
+    this.poiseIdle = Infinity;
+    this.wish = { x: 0, z: 0 };
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.steer.resetEpisode();
+  }
+  /** His battle starts over with him still in it: at his post again as at the start of the level, whole and unaware, nothing of the last fight
+   *  kept, and the turn free. Nothing for a dead one: the game puts a fresh one in his place. */
+  restart(ctx: SimContext): void {
+    if (this.dead || this.retired || !this.claimId(ctx)) return;
+    this.dropAll(ctx);
+    this.resetPost(ctx);
+    this.health.reset();
+    this.poiseIdle = Infinity;
+    this.respect.step(false, false);
+    this.homeAfterReset = this.keeps = this.fresh = this.respawned = this.waitAgain = this.wasRolling = false;
+    this.waiting = !!this.wait;
+    this.prevPlayerPos = null;
+    this.sinceSeen = Infinity;
+    this.lastKnownTime = this.berserkEndedAt = this.buckleImmuneUntil = this.evadeRearmAt = this.rollEndAt = -Infinity;
+    this.lastDive = '';
+    this.history = [];
+    this.keptAt = 0;
+    this.pos = { ...this.post };
+    this.yaw = this.wantYaw = this.postYaw;
+    this.placed = this.grounded = false; // (his next step places him, as at the start)
+    this.anim = 'idle';
+    this.animTime = 0;
   }
 
   // ---------------------------------------------------------------- the player's Berserk (HEAVY_BERSERK; shared/berserkRespect.ts)
@@ -3692,6 +3873,7 @@ export class HeavyActor implements EnemyActor {
       hidden: false,
       aim: null,
       targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
+      ...(this.entrance ? { untargetable: true } : null),
       ...(this.action === 'windup' && this.attack ? { telegraph: this.attack.telegraphKind } : {}),
       // commit cue: its wind-ups are never interrupted by light hits
       telegraphCommitted: !this.dead && this.action === 'windup',
@@ -3709,7 +3891,7 @@ export class HeavyActor implements EnemyActor {
   /** Tests / POC: alert and start `id` at the player right now (squad rules still apply; returns whether it started). */
   debugStartAttack(id: HeavyAttack, ctx: SimContext): boolean {
     const p = ctx.player;
-    if (!p || this.dead || this.action === 'stagger') return false;
+    if (!p || this.dead || this.entrance || this.action === 'stagger') return false;
     this.becomeAlert(ctx, 'hit', p.pos);
     this.flourish = 0;
     this.endAction();
