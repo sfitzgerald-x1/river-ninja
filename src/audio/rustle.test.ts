@@ -44,6 +44,18 @@ describe('the brush', () => {
     walk(r, 0, 10);
     for (let i = 0; i < 300; i++) expect(r.step(v3(0, 0, 10))).toBe(false);
     expect(r.step(v3(0, 0, 20))).toBe(false);
+    // set down out of the air into the middle of it, hardly to the side; then he walks on
+    const from = new Rustle({ decor: bed(40), zones: [] });
+    walk(from, 0, 3);
+    for (let z = 3; z <= 10; z += 0.14) from.step(v3(0, 10, z));
+    expect(from.step(v3(0, 0, 10.2))).toBe(false);
+    expect(from.step(v3(0, 0, 10.4))).toBe(true);
+    // falling into it, as fast as he can fall, is no such leap
+    const falls = new Rustle({ decor: bed(40), zones: [] });
+    let y = 10, heard = 0;
+    falls.step(v3(0, y, 10));
+    for (let z = 10; y > 0; z += 0.1) { y = Math.max(0, y - 1.4); if (falls.step(v3(0, y, z + 0.1))) heard++; }
+    expect(heard).toBe(1);
   });
 
   it('bushes are wider than ferns, and grow with their scale; trees and flowers are none', () => {

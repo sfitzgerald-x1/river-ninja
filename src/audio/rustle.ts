@@ -20,6 +20,7 @@ export class Rustle {
   private readonly cells = new Map<number, number[]>();
   private readonly zones: Level['zones'];
   private x = NaN;
+  private y = 0;
   private z = 0;
   private way = EVERY; // m since the last one
   private within = false;
@@ -43,9 +44,11 @@ export class Rustle {
   /** Every drawn frame with his feet: does a rustle begin now? */
   step(pos: Vec3): boolean {
     const gone = Math.hypot(pos.x - this.x, pos.z - this.z);
+    const set = !(Math.hypot(gone, pos.y - this.y) <= LEAP); // (the first frame too)
     this.x = pos.x;
+    this.y = pos.y;
     this.z = pos.z;
-    if (!(gone <= LEAP)) { // (the first frame too)
+    if (set) {
       this.within = false;
       this.way = EVERY;
       return false;

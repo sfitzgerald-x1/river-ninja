@@ -238,7 +238,7 @@ async function build(): Promise<void> {
   const { level } = await loadLevel(new URLSearchParams(), () => buildJourney(1), PREBUILT);
   const show = new SceneStage(level);
   const { sim, player } = show;
-  audio = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, growth: (p) => denseDepth({ level, physics: sim.physics }, p), overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, all: true });
+  audio = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, growth: (p) => denseDepth(sim, p), overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, all: true });
   audio.settings.onChange(showSettings);
   showSettings();
   void showLoudness();
