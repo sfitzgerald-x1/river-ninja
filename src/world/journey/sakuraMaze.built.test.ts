@@ -175,6 +175,8 @@ for (const seed of SEEDS)
         const over = (y: number, m: number, what: string) => { const left = top - y - W.over + (m > W.within ? W.farther : 0); worst = Math.min(worst, left); if (left < -0.05) low.push(`${key}: ${what} at y ${y.toFixed(1)}, ${m.toFixed(0)} m off, leaves ${(top - y).toFixed(1)} m`); };
         for (let x = 12; x < 76; x++) for (let z = -212; z < -60; z++) { const m = away(x, z); if (m > 1 && m <= W.reach && front(x, z) && slope(x, z) < 46 && h(x, z) < 14.5) over(h(x, z), m, `ground (${x}, ${z})`); }
         for (const s of level.solids) if (!s.slideTop && s.tag !== 'camp-watch-run' && s.tag !== 'trunk' && s.tag !== 'king-wall' && !s.tag?.startsWith('sakura-')) {
+          // Skip tops with no standing headroom (< 1 m clear under a covering solid, e.g. camp-watch-post top 12.10 directly under camp-watch-roof 12.11..12.31; the roof itself is checked by W.roofShort and flown at 5.64 m margin)
+          if (level.solids.some((u) => u !== s && u.box.min.x <= s.box.min.x + 0.05 && u.box.max.x >= s.box.max.x - 0.05 && u.box.min.z <= s.box.min.z + 0.05 && u.box.max.z >= s.box.max.z - 0.05 && u.box.min.y >= s.box.max.y - 0.05 && u.box.min.y < s.box.max.y + 1.0)) continue;
           const [x, z] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2], m = away(x, z) - Math.max(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2;
           if ((s.tag === 'camp-watch-roof' || s.tag === 'camp-watch-steps') && key in W.roofShort) continue; // (by name: the row on the tower's roof, and the steps up to it, all lower)
           if (m <= W.reach && front(x, z) && z < -60 && z > -212 && s.box.max.y < 22) over(s.box.max.y, m, `${s.tag} ${s.id} (${x.toFixed(0)}, ${z.toFixed(0)})`);
@@ -352,7 +354,9 @@ for (const seed of SEEDS)
     });
 
     it('nobody rests on its palisade or carts, its straight fence and posts are open, and no trunk or plant crowds it', () => {
-      const shed = ['palisade', 'cart'].flatMap(watch), open = ['run', 'cap', 'post'].flatMap(watch), all = [...shed, ...open, ...watch('roof'), ...watch('floor'), ...watch('stair')];
+      // Named exception for drawn route sakura-fence-in (src/game/sakuraFence.test.ts): cap and curved-line run keep slideTop:true; off-line run and all posts stay open.
+      const lineOf0 = (s: Solid): string | undefined => (s as { runLineId?: string }).runLineId;
+      const shed = ['palisade', 'cart', 'cap'].flatMap(watch).concat(watch('run').filter((r) => !!lineOf0(r))), open = watch('run').filter((r) => !lineOf0(r)).concat(watch('post')), all = [...shed, ...open, ...watch('roof'), ...watch('floor'), ...watch('stair')];
       // (the straight fence: a wall he can run along, wide enough for it, and on each piece a cap of the same plan. Both are open, the Mechanics Lead fc8808a2: he may catch the top and stand on it, but
       // the face is no climbing wall. A piece on a drawn line, `Level.runLines`, names the same one as its cap, and the level has it)
       const lineOf = (s: Solid): string | undefined => (s as { runLineId?: string }).runLineId, lines = ((level as { runLines?: { id: string }[] }).runLines ?? []).map((q) => q.id);
