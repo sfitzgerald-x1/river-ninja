@@ -108,7 +108,7 @@ export function groupStage(level: Level): GardenGroups | null {
     const ahead = (m: number): P2 => (d.into === '+z' ? [d.mid, d.face + m] : [d.face + (d.into === '+x' ? m : -m), d.mid]);
     doors[d.group] = { tag: doorTag(d.group), leaves: leavesOf(d.group), opens: P.doors.opens[d.group], inside: at([(d.inside.x0 + d.inside.x1) / 2, (d.inside.z0 + d.inside.z1) / 2]), out: at(ahead(4)), yaw: d.into === '+z' ? NORTH : d.into === '+x' ? EAST : WEST };
   }
-  for (const g of GROUPS) if (doors[g].leaves.length !== 2) throw new Error(`the garden's groups: door ${g} has ${doors[g].leaves.length} leaves, not 2`);
+  for (const g of GROUPS) if (g === 4 ? doors[g].leaves.length < 2 : doors[g].leaves.length !== 2) throw new Error(`the garden's groups: door ${g} has ${doors[g].leaves.length} leaves, ${g === 4 ? "not winter's stone" : 'not 2'}`);
   /** beside the middle line of a door by `u` m, `m` m before its face (inside: negative) */
   const by = (g: 2 | 3 | 4, u: number, m: number): Vec3 => { const d = doorPlaces().find((q) => q.group === g)!; return at(d.into === '+z' ? [d.mid + u, d.face + m] : [d.face + m, d.mid + u]); };
 
