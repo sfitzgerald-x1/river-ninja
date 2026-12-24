@@ -453,8 +453,8 @@ export class InkHud implements Hud {
     // respawn sheet is only for builds without a run.
     if (v.dead && !v.run) return defeated(c, width, height, this.run.touch);
     if (v.paused) return pauseSheet(c, width, height, this.cues.resetShown, v.abilities, this.run.touch, v.secrets);
-    c.save();
     if (v.bossEntrance) return entrance(c, width, height, v.bossEntrance, this.run.touch);
+    c.save();
     this.danger.draw(c, width, height);
     if (this.conceal > 0.01) {
       // Paint under the HUD. A cool, diffuse wash rather than the red hit flash.

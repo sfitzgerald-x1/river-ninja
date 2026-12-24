@@ -358,3 +358,22 @@ it('draws two bars for a two-stage boss: the armour drains, then cracks as the s
   expect(fillRect).toHaveBeenCalledWith(0, -6, span, 13);
   expect(fillRect).not.toHaveBeenCalledWith(seg + 14, -6, seg, 13);
 });
+
+it('balances the HUD canvas while the opening fades into Spring, before the away warning', () => {
+  const hud = new InkHud(), stack: number[] = [];
+  const view = { bossEntrance: { progress: .3, skippable: false }, hp: 5, maxHp: 5 } as HudView;
+  const c = {
+    globalAlpha: 1,
+    save() { stack.push(this.globalAlpha); },
+    restore() { this.globalAlpha = stack.pop()!; },
+  };
+  for (let i = 1; i <= 15; i++) {
+    hud.update(1 / 60, view);
+    // The shell wraps only the partially faded frames. beginOverlay resets transforms, not alpha.
+    if (i < 15) { c.save(); c.globalAlpha *= i / 15; }
+    hud.draw(c as unknown as CanvasRenderingContext2D, 1440, 810, 0, vi.fn());
+    if (i < 15) c.restore();
+    expect(c.globalAlpha).toBe(1);
+    expect(stack).toHaveLength(0);
+  }
+});
