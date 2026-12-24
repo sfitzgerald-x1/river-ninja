@@ -191,24 +191,81 @@ describe("the garden's walk: bandits come along, up and down to the player", () 
     for (const [a, p] of Object.entries(all)) for (const [b, q] of Object.entries(all)) if (a !== b && left(p, q) === null) none.push(`${a} from ${b}`);
     expect(none).toEqual([]);
   }, 60_000);
-  for (const n of [1, 8]) {
-    const men = n === 1 ? 'one' : 'eight';
+  // (nine is the most the garden's spring ever has up at once)
+  for (const n of [1, 8, 9]) {
+    const men = n === 1 ? 'one' : n === 8 ? 'eight' : 'nine', row = n === 9 ? 5 : 4;
     it(`${men} from the lawn in the west, the player on the south arm`, { timeout: 300_000 }, () => {
-      expect(chase('along', troop(n, 41.4, 0, 872.4, 4, 1.2, -1.3), [SOUTH], 30)).toEqual([]);
+      expect(chase('along', troop(n, 41.4, 0, 872.4, row, 1.2, -1.3), [SOUTH], 30)).toEqual([]);
     });
     it(`${men} on the high stage, the player on the lawn`, { timeout: 300_000 }, () => {
-      expect(chase('down', troop(n, 60, HIGH + ON, 876.3, 4, 1.2, 1.4), [LAWN], 30)).toEqual([]);
+      expect(chase('down', troop(n, 60, HIGH + ON, 876.3, row, 1.2, 1.4), [LAWN], 30)).toEqual([]);
     });
     it(`${men} on the south arm, the player on the north arm`, { timeout: 300_000 }, () => {
-      expect(chase('across', troop(n, 64, LOW + ON, 869.2, 4, 1.3, 1.4), [NORTH], 30)).toEqual([]);
+      expect(chase('across', troop(n, 64, LOW + ON, 869.2, row, 1.3, 1.4), [NORTH], 30)).toEqual([]);
     });
     it(`${men} from the east, up by the far steps, the player on the high stage`, { timeout: 300_000 }, () => {
-      expect(chase('far steps', troop(n, 100, 0, 878, 4, 1.2, 1.4), [STAGE], 30)).toEqual([]);
+      expect(chase('far steps', troop(n, 100, 0, 878, row, 1.2, 1.4), [STAGE], 30)).toEqual([]);
     });
     it(`${men}, and the player on the move: 20 s each on the north arm, the high stage, the lawn, the high stage in the west and the south arm`, { timeout: 600_000 }, () => {
-      expect(chase('on the move', troop(n, 41.4, 0, 872.4, 4, 1.2, -1.3), [NORTH, STAGE, LAWN, WEST, SOUTH], 20)).toEqual([]);
+      expect(chase('on the move', troop(n, 41.4, 0, 872.4, row, 1.2, -1.3), [NORTH, STAGE, LAWN, WEST, SOUTH], 20)).toEqual([]);
     });
   }
+});
+
+describe('nobody waits for one who waits for him', () => {
+  // (how they stand at the start decides how they come to the corner before the far steps: pushed past it, one has to go back through his mates)
+  it.each([[6, 3], [8, 4], [8, 5], [9, 3], [9, 4], [9, 5], [9, 9]])('%i in ranks of %i, up by the far steps: all beside the player within 20 s', { timeout: 120_000 }, (n, row) => {
+    const s = stage(flatLevel(WALK), troop(n, 100, 0, 878, row, 1.2, 1.4), STAGE);
+    const men = s.bs.map((b) => ({ b, there: Infinity, from: { ...b.pos }, still: 0, longest: 0 }));
+    for (let i = 1; i <= 24 * 60; i++) {
+      s.step(STAGE);
+      for (const m of men) {
+        if (m.there < Infinity) continue;
+        if (distXZ(m.b.pos, STAGE) <= BAR.near && Math.abs(m.b.pos.y - STAGE.y) <= BAR.level) m.there = i * FIXED_DT;
+        if (distXZ(m.b.pos, m.from) >= 1) {
+          m.from = { ...m.b.pos };
+          m.still = 0;
+        } else m.longest = Math.max(m.longest, (m.still += FIXED_DT));
+      }
+    }
+    const last = Math.max(...men.map((m) => m.there)), stood = Math.max(...men.map((m) => m.longest));
+    console.log(`[walk] ${n} in ranks of ${row}: the last beside him ${last.toFixed(1)} s, on one metre at most ${stood.toFixed(1)} s`);
+    expect(last).toBeLessThanOrEqual(20);
+    expect(stood).toBeLessThanOrEqual(4);
+  });
+
+  /** A deck over open ground, 1.5 m between its rail and its edge; two on it, each with his way through the other. */
+  it('two face to face in a passage 1.5 m wide, a rail on one side: both through within 5 s, neither stands for more than 1.5 s', { timeout: 60_000 }, () => {
+    const deck = solid(box3(-12, LOW - THICK, 0, 12, LOW, 1.7), 'wood'), rail = railed(box3(-12, LOW, 1.5, 12, LOW + RAIL.high, 1.7));
+    const Y = LOW + ON, HE = at(11, Y, 0.75), s = stage(flatLevel([deck, rail]), [at(-3, Y, 0.75), at(3, Y, 0.75)], HE);
+    for (let i = 0; i < 60; i++) s.step(HE);
+    const men = s.bs.map((b, k) => {
+      const dir = k === 0 ? 1 : -1, x0 = -3 * dir, path = Array.from({ length: 5 }, (_, i) => ({ x: x0 + 1.5 * dir * (i + 1), y: Y, z: 0.75, rest: 1.5 * (4 - i), tight: false }));
+      const own = b as unknown as { way: unknown; standsHigh(c: unknown, at: Vec3): boolean; firstMap(c: unknown, high: boolean): { sync(): number }; twoMap(c: unknown): { sync(): number } };
+      Object.assign(b.pos, at(x0, Y, 0.75));
+      Object.assign(b.vel, at(0, 0, 0));
+      const high = own.standsHigh(s.w.ctx(), HE);
+      own.way = { at: { ...HE }, high, path, i: 0, gen: own.firstMap(s.w.ctx(), high).sync(), twoGen: own.twoMap(s.w.ctx()).sync(), best: 7.5, stuck: 0, round: false };
+      return { b, dir, x0, through: Infinity, still: 0, longest: 0, from: { ...b.pos } };
+    });
+    for (let i = 1; i <= 8 * 60 && men.some((m) => m.through === Infinity); i++) {
+      s.step(HE);
+      for (const [k, m] of men.entries()) {
+        if (m.through < Infinity) continue;
+        if ((m.b.pos.x - men[1 - k].b.pos.x) * m.dir > 0.7) m.through = i * FIXED_DT;
+        if (distXZ(m.b.pos, m.from) >= 0.3) {
+          m.from = { ...m.b.pos };
+          m.still = 0;
+        } else m.longest = Math.max(m.longest, (m.still += FIXED_DT));
+      }
+    }
+    console.log(`[walk] face to face: through after ${men.map((m) => m.through.toFixed(1)).join(' and ')} s, stood ${men.map((m) => m.longest.toFixed(1)).join(' and ')} s, at ${men.map((m) => where(m.b)).join(' and ')}`);
+    for (const m of men) {
+      expect(m.through).toBeLessThanOrEqual(5);
+      expect(m.longest).toBeLessThanOrEqual(1.5);
+      expect(m.b.pos.y).toBeGreaterThan(LOW - 0.1);
+    }
+  });
 });
 
 describe("the rail's end", () => {
