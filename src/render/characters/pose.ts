@@ -23,7 +23,7 @@ import { joints, type Costume, type Joint } from './model';
 import { fitShinWrap } from './playerInk';
 import { Disciplines, masterBlade } from './disciplines';
 import { TempleCuts } from './templeCuts';
-import { bladeY, bodyRadius, katanaPitch, katanaPointZ, masterPointZ, masterScale } from './dimensions';
+import { katanaPointY, bodyRadius, katanaPitch, katanaPointZ, masterPointZ, masterScale } from './dimensions';
 import { Silks } from './silks';
 import { Wanderer } from './wandererPose';
 import { Ronin } from './ronin';
@@ -1257,7 +1257,7 @@ export class Rig {
     const tip =
       this.master || size !== 1
         ? this.diff.set(0, 0, masterPointZ / size)
-        : this.diff.set(0, bladeY(v), katanaPointZ);
+        : this.diff.set(0, v.kind === 'player' ? -katanaPointY : katanaPointY, katanaPointZ);
     tip.applyMatrix4(sword.matrixWorld);
     if (tip.y < 0.135) {
       const dy = 0.135 - grip.y;
@@ -1746,7 +1746,25 @@ export class Rig {
         this.guard!.endCutFrame(this.parts.handR, this.toLocal.copy(steel).scale(this.diff.set(1, 1, size)));
       }
     }
+    if (v.kind === 'player' && a !== 'wideSlash') {
+      // Turn the whole hilt in the hand. The mirrored point is below +Z,
+      // so a pitch of twice the old offset preserves authored reach.
+      const steel = this.parts.sword.matrixWorld;
+      steel.multiply(this.toLocal.makeRotationX(katanaPitch));
+      const p = v.animProgress;
+      let roll = 0;
+      if (a === 'heavyAttack') roll = Math.PI * smoothstep(0, 0.16, p) * (1 - smoothstep(0.54, 0.94, p));
+      else if (a === 'rush') roll = -2.08 * smoothstep(0, 0.24, p) * (1 - smoothstep(0.5, 1, p));
+      else if (a === 'chargeSpin') roll = -0.85 * (1 - smoothstep(0, 0.4, v.charge)) * (1 - smoothstep(0.06, 0.25, p));
+      if (roll) steel.multiply(this.toLocal.makeRotationAxis(this.diff.set(0, katanaPointY, katanaPointZ).normalize(), roll));
+    }
     if (!this.fall?.active) this.upper?.finish(this, this.contacts);
+    // Berserk links turn the displayed wrist after the clip. Correct the
+    // remaining roll here, not on the unblended hand of the next swing.
+    if (view.anim === 'swipe' && this.linkedSwipe) {
+      const roll = (view.comboIndex === 1 ? 0.92 : -0.55) * smoothstep(0, 0.38, view.animProgress) * (1 - smoothstep(0.42, 0.76, view.animProgress));
+      this.parts.sword.matrixWorld.multiply(this.toLocal.makeRotationAxis(this.diff.set(0, katanaPointY, katanaPointZ).normalize(), roll));
+    }
     this.abilities?.apply(view, this, this.contacts, dt);
     if (this.fall?.active) {
       this.chestRest.copy(this.nodes.spine_01.quaternion);
