@@ -36,7 +36,7 @@ vi.mock('./forestCanes', (load) => counted(load, 'forestCanes'));
 
 const DRAWINGS = ['stablePieces', 'drawStables', 'stoneCrossing', 'trodden', 'snowBanks', 'isCrag', 'scarpShade', 'forestReeds', 'forestCanes'];
 const MESHES = ['Fortress stables', 'Stable trail cover', 'Snow furrows', 'Snow tracks', 'Cane shafts', 'Cane sprays'];
-const PIECES = ['bridge', 'bridge-span', 'bridge-pillar', 'climb-face', 'snow-crag', 'stable-barn', 'stable-long', 'stable-shed',
+const PIECES = ['bridge', 'wood-bridge-deck', 'bridge-span', 'bridge-pillar', 'climb-face', 'snow-crag', 'stable-barn', 'stable-long', 'stable-shed',
   'stable-fence', 'stable-trough', 'stable-cart', 'stable-hay', 'stable-crates'];
 
 const world = new InkWorldRenderer();
@@ -58,7 +58,9 @@ it('draws the valley: its own drawings are called, its meshes are there, and no 
   expect(MESHES.filter((n) => !scene.getObjectByName(n)), 'meshes that are not in the scene').toEqual([]);
 
   const mid = (b: { min: T.Vector3Like; max: T.Vector3Like }) => ({ x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2 });
-  const pieces = level.solids.filter((s) => PIECES.includes(s.tag ?? '') && mid(s.box).z > 545 && mid(s.box).z < 748);
+  // (an old plank deck under a new arch keeps its id and is sunk under the river bed, `woodBridge.ts`: nobody sees it)
+  const buried = (s: { box: { min: T.Vector3Like; max: T.Vector3Like } }) => s.box.max.y < field.height(mid(s.box).x, mid(s.box).z);
+  const pieces = level.solids.filter((s) => PIECES.includes(s.tag ?? '') && mid(s.box).z > 545 && mid(s.box).z < 748 && !buried(s));
   expect(PIECES.filter((t) => !pieces.some((s) => s.tag === t)), 'pieces the level no longer has').toEqual([]);
   const missing = new Set(pieces), v = new T.Vector3(), M = 0.4;
   scene.updateMatrixWorld(true);
