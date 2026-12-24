@@ -25,6 +25,11 @@ export function dressGarden(level:Level,ground:T.ShaderMaterial,forms:T.ShaderMa
   return lift;
 }
 
+function gateFace(group:2|3) {
+  const {at:[x,z]}=GARDEN_PLAN.doors.places.find(p=>p.group===group)!;
+  return `vec2(${x.toFixed(3)},${z.toFixed(3)})`;
+}
+
 // Pagoda-local light, on the actual snow and stair. Combat marks and
 // footprints still follow the walking field; there is no extra depth pass.
 export const keepersWash=`
@@ -75,6 +80,42 @@ export const keepersWash=`
         vec3 unlit=mix(vec3(.034,.043,.064),vec3(.14,.153,.164),tint.g);
         if(tint.g<.08) unlit=vec3(.096,.013,.012); // unlit vermilion silk
         base=mix(unlit*(.91+.36*grain),base,pagodaLight);
+      }
+    #endif
+    // Pool light on the actual roots and dark wood; the paper lamps
+    // stay lit when the pagoda dims. Petals continue over the path.
+    vec2 binding=v.xz+pagodaFoot.xz-vec2(${GARDEN_PLAN.berserkerGate.x.toFixed(2)},${GARDEN_PLAN.berserkerGate.z.toFixed(2)});
+    #ifdef TERRAIN
+      vec2 garden=v.xz+pagodaFoot.xz;
+      vec2 autumn=garden-${gateFace(3)},summer=garden-${gateFace(2)};
+      // The east room lies outside the field's snow border. Stain its
+      // actual ground rather than laying planks through the spawn floor.
+      if(binding.x>.0 && binding.x<${(GARDEN_PLAN.berserkerGate.back-GARDEN_PLAN.berserkerGate.x).toFixed(2)} && abs(binding.y)<${GARDEN_PLAN.berserkerGate.half.toFixed(2)}) {
+        float shade=smoothstep(.0,4.,binding.x);
+        base=cedarFloor(v,grain)*(.84-.59*shade);
+      }
+      if(abs(binding.x+5.5)<7. && abs(binding.y)<8.) {
+        float noise=texture2D(field,binding*.14).r-.5;
+        float reach=length(binding*vec2(.91,1.2))+2.9*noise+grain;
+        float cover=(1.-smoothstep(3.7,10.1,reach))*smoothstep(-1.5,0.,-binding.x);
+        base=mix(base,vec3(.81,.32,.35)*(.85+.57*grain+.51*noise),cover);
+      } else if(abs(autumn.x)<7. && abs(autumn.y-1.5)<8.) {
+        vec2 q=autumn;
+        float noise=texture2D(field,q*.18).r-.5;
+        float cover=1.-smoothstep(3.1,8.,length(q*vec2(1.26,.86))+noise*2.6+grain);
+        float hall=1.-smoothstep(-.6,.15,q.y);
+        cover=max(cover,hall*(1.-smoothstep(2.8,3.,abs(q.x))));
+        base=mix(base,vec3(.52,.087,.017)*(.77+.48*grain+noise*.38)*(1.-.56*hall),cover);
+      } else if(abs(summer.x)<6. && abs(summer.y-3.)<4.) {
+        vec2 q=summer;
+        float wet=1.-smoothstep(1.5,5.8,length(vec2(abs(q.x)-3.,q.y))+grain);
+        base=mix(base,vec3(.09,.135,.048)*(.52+grain),wet*smoothstep(1.3,2.6,abs(q.x)));
+      }
+    #else
+      if(abs(binding.x+3.)<4. && abs(binding.y)<7.) {
+        vec3 d=vec3(binding.x+.14,v.y-1.98,abs(binding.y)-3.79);
+        float glow=max(0.,1./(.43+dot(d,d)*9.)-.072);
+        base+=vec3(1.,.53,.136)*glow*(.77+.36*grain);
       }
     #endif
     if(v.x< -6. || v.x>10.5 || abs(v.z)>5. || v.y>9.39 || v.y<-.04) return base;

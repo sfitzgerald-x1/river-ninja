@@ -590,7 +590,7 @@ export class InkWorldRenderer implements WorldRenderer {
       if(walls.some(s=>s.tag==='pagoda-stair')) {
         forms.dressTempleCourt(walls,dressGarden(level,wash,formMaterial));
         const cues=this.gardenCues=new GardenCues(formMaterial.uniforms.pagodaLight);
-        for(const door of gardenDoors) this.root.add(cues.addLeaf(door,forms,formMaterial,this.sight));
+        this.root.add(...cues.panels(gardenDoors,forms,formMaterial,this.sight));
       }
       if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
       formMaterial.defines.INK_SIGHT=1;
@@ -863,7 +863,7 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   setBerserkerGateOpen(open:boolean) { this.setGardenDoorOpen(1,open); }
-  setGardenDoorOpen(group:1|2|3|4,open:boolean) { this.gardenCues?.setGateOpen(open,group); }
+  setGardenDoorOpen(group:1|2|3|4,open:boolean|'waiting'|'closing') { this.gardenCues?.setGateOpen(open,group); }
   setGardenSeal(season:SealSeason,strength:number) { this.seal?.set(season,strength); }
   setPagodaLit(lit:boolean) { this.gardenCues?.setLit(lit); }
 

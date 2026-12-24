@@ -191,7 +191,9 @@ export abstract class TempleKit extends GardenEdgeKit {
     }
     const west=b.x===x0 && a.z>=z0 && b.z<=z1, east=a.x===x1 && a.z>=z0 && b.z<=z1+1;
     const north=a.z===z1 && b.z<=z1+1 && a.x>=x0 && b.x<=x1;
-    const south=b.z===z0 && b.x>x0 && b.x<=x1;
+    const step=plan.doors.places.find(p=>p.group===3)!;
+    const stepped=step.forward && b.z===step.at[1] && a.x>=step.forward.x0 && b.x<=step.forward.x1;
+    const south=(b.z===z0 && b.x>x0 && b.x<=x1)||stepped;
     const left=a.x===x0 && b.x===x0+piers.deep && piers.west.includes(a.z);
     const pier=left || (b.x===x1 && a.x===x1-piers.deep && piers.east.includes(a.z));
     if(west||east||north||south||pier) {
@@ -207,6 +209,7 @@ export abstract class TempleKit extends GardenEdgeKit {
       } else if(b.y>this.gardenFloor+10 && h>1.54) this.crown(west||east||pier?d:w,h,west||east||pier?w:d);
       else this.box(masonry,0,h/2,0,west||east?d:w,h,west||east?w:d);
       this.yaw=0;
+      if(s.tag==='court-wall') this.gateTrim(s);
     } else if((a.z===z1 && b.x===x0) || (a.x>=x1 && a.z>=z0 && b.z<=z1 && w>d) ||
       (a.x===x1 && b.z===z0) || (b.z===z0-1.5 && a.x>plan.wayIn[0] && b.x<x1 && w<d)) {
       // Butt the perpendicular continuations against the crowned walls;
