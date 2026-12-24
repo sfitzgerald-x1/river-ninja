@@ -44,7 +44,7 @@ const CLASS: ReadonlyMap<number, Class> = new Map<number, Class>([
 export const classOfGroups = (id: number): Class | undefined => CLASS.get(id);
 
 /** One who comes in, his feet: he stands at `from` first and goes to `to`, over the points `by` (round a wall's corner). `leap`: he jumps down instead. `after`: s after his door has opened. */
-export interface GardenCome { id: number; class: Class; from: Vec3; by?: Vec3[]; to: Vec3; yaw: number; after: number; leap?: true; /** one of the crowd: 20 health, a quarter of a kill for his abilities (`EnemySpawn.fodder`) */ fodder?: true }
+export interface GardenCome { id: number; class: Class; from: Vec3; by?: Vec3[]; to: Vec3; yaw: number; after: number; leap?: true; /** one of the crowd: 20 health, a quarter of a kill for his abilities (`EnemySpawn.fodder`) */ fodder?: true; /** an archer who asks for friends along her arrow's own arc (`EnemySpawn.tightFriendArc`) */ tightFriendArc?: true }
 /** A season's door: `tag` its two shut leaves, `leaves` their boxes; `opens`: s from the start until its way is free, for so long they stay solid, and `after` counts from then; `inside` and `out`: the middle of the ground behind it and before it, `yaw` the way out */
 export interface GardenDoor { tag: string; leaves: Box3[]; /** what of them stays solid while it stands open, where it is then drawn: winter's stone, rolled aside, course for course like `leaves`; nothing of the others, which go into the walls */ open: Box3[]; opens: number; inside: Vec3; out: Vec3; yaw: number; /** spring's: what closes the berserker's niche once he is out, movable like the leaves (`DOOR_PARTS.shutter`), and `room`, the niche behind it: it stays open while the player is in either */ shutter?: { tag: string; leaves: Box3[]; room: Box3 } }
 /** Everything the game needs to bring them in, on the finished level. */
@@ -135,7 +135,7 @@ export function groupStage(level: Level): GardenGroups | null {
   /** summer's room and autumn's are only about 2 m deep behind their doors: whoever waits there stands in one row in the room's middle, this far behind the door's front */
   const row = (g: 2 | 3): number => { const d = doorPlaces().find((q) => q.group === g)!; return d.leaf - (d.inside.z0 + d.inside.z1) / 2; }, ROW = row(2), ROW3 = row(3);
   // SPRING's CROWD: whoever has a post from the start stands at it as the door opens (the camera is on the door then); the others run out, the lieutenant when his step has come
-  const spring = springCrowd(level)!, one = (m: CrowdMember): GardenCome => come(m.id, m.from ?? m.post, m.post, m.yaw, 0, { fodder: true, ...(m.by ? { by: m.by } : {}) });
+  const spring = springCrowd(level)!, one = (m: CrowdMember): GardenCome => come(m.id, m.from ?? m.post, m.post, m.yaw, 0, { fodder: true, ...(m.class === 'archer' ? { tightFriendArc: true as const } : {}), ...(m.by ? { by: m.by } : {}) });
   // THE TOWER's ARCHERS stand on its two terraces and see the seal (the Mechanics Lead). It has no stair: they step out along their own terrace
   const tower: readonly { from: Vec3; by: Vec3[]; to: Vec3 }[] = P.tower.archers.map(({ at: [x, z], top }, i) => {
     const { at: [cx, cz], r } = P.tower.platforms[i ? 1 : 0], a = Math.atan2(z - cz, x - cx) + 1.8 / r, d = Math.hypot(x - cx, z - cz);
@@ -174,7 +174,14 @@ export function groupStage(level: Level): GardenGroups | null {
       // (straight through the door, then to the side)
       4: [come(3103, by(4, -2, -3), by(4, -3.4, 3), EAST, 0.8, { by: [by(4, -2, 1.4)] }), come(3104, by(4, 2, -3.6), by(4, 4.4, 3), EAST, 1.6, { by: [by(4, 2, 1.4)] })],
     },
-    returns: { 1: spring.refill.members.map(one) },
+    // (THE ARCHERS among them come over the north wall, at the reds' two places, the western posts first, and do not wait at the gate behind the lieutenant's company (the Mechanics Lead). "At the seal the archers can be silent for up to about 16 s round the Butcher's fall; in those
+    // seconds the Butcher, then a red and the lieutenant's company press him." Three abreast, the next three 0.6 s later)
+    returns: { 1: spring.refill.members.map((m) => {
+      const bows = spring.refill.members.filter((q) => q.class === 'archer').sort((a, b) => a.post.x - b.post.x), k = bows.indexOf(m);
+      if (k < 0) return one(m);
+      const ways = gardenDescents(level).filter((d) => d.group === 1), d = ways[m.post.x < 72 ? 0 : 1], u = ((k % 3) - 1) * 1.1;
+      return { ...one(m), from: { x: d.top.x + u, y: d.top.y, z: d.top.z }, by: [{ x: d.foot.x + u, y: d.foot.y, z: d.foot.z }], after: Math.floor(k / 3) * 0.6 };
+    }) },
     hides: spring.hides,
     descents: ((all) => ({ 1: all.filter((d) => d.group === 1), 2: all.filter((d) => d.group === 2), 3: all.filter((d) => d.group === 3), 4: all.filter((d) => d.group === 4) }))(gardenDescents(level)),
     // (between the river and the tower, all within its archers' 40 m: whoever hunts him comes under their bows, the Mechanics Lead)
@@ -220,7 +227,7 @@ export function placeGardenGroups(level: Level): Battle {
       // (the mains by the Mechanics Lead's table, both ronins at once. Summer's, autumn's and winter's crowds follow; until then these are the companies the user named first)
       ...(g === 1 ? {} : { mains: g === 2 ? [3110, 3105] : g === 3 ? [3084] : [...C[4].keepers], maxAlive: 16 }),
       // (SPRING, the user's order: the walk first, then the Butcher, then the lieutenant; the Butcher's fall restores the crowd once. No keeper from the start: he stands in his niche, seen, not counted, until he is called)
-      ...(g === 1 ? { mains: W.mains, maxAlive: W.maxAlive, refill: { ids: W.refill.members.map((m) => m.id), for: W.refill.for, to: W.refill.members.length, from: W.refill.from, batch: W.batch }, later: [
+      ...(g === 1 ? { mains: W.mains, maxAlive: W.maxAlive, refill: { ids: W.refill.members.map((m) => m.id), for: W.refill.for, to: W.refill.members.length, from: W.refill.from, batch: W.batch, own: bowsBack }, later: [
         { ids: [W.mains[0]], when: called }, { ids: [...SPRING_REDS.gate], from: ['spring-door'], when: called }, { ids: [...SPRING_REDS.wall], when: called },
         { ids: [...SPRING_REDS.half], when: { kind: 'healthAt' as const, id: W.mains[0], fraction: 0.5 } },
         { ids: [W.mains[1]], when: { kind: 'allFallen' as const, ids: [W.mains[0]] } }, ...SPRING_REDS.fall.map((ids) => ({ ids: [...ids], from: ['spring-door'], when: { kind: 'allFallen' as const, ids: [W.mains[0]] } })),

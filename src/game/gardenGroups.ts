@@ -459,7 +459,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   function comeIn(act: Season, c: GardenCome, opening: boolean): void {
     if (inSim(c.id)) return;
     // (he is made at his post: he goes home to where he was made)
-    const man = bringIn({ id: c.id, kind: 'ninja', class: c.class, pos: copy3(c.to), yaw: c.yaw, groupId, ...(c.fodder ? { fodder: true } : {}), ...(c.class === 'archer' ? { patrol: [copy3(c.to)] } : {}) });
+    const man = bringIn({ id: c.id, kind: 'ninja', class: c.class, pos: copy3(c.to), yaw: c.yaw, groupId, ...(c.fodder ? { fodder: true } : {}), ...(c.tightFriendArc ? { tightFriendArc: true } : {}), ...(c.class === 'archer' ? { patrol: [copy3(c.to)] } : {}) });
     // (an archer's post is where she first lands, unless it is named: without this it would be the room behind the door)
     if (dist3(c.from, c.to) < 0.05) return;
     const through = inDoorway(act, c.from, DOOR_BODY);

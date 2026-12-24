@@ -203,6 +203,8 @@ describe('the four groups of the garden', () => {
     expect(S.returns[1]!.map((c) => c.id)).toEqual(R.ids);
     // whoever is of the crowd says so, and no main does
     expect([...S.arrivals[1], ...S.returns[1]!].filter((c) => !c.fodder).map((c) => c.id)).toEqual([3098]);
+    // (spring's small archers, and nobody else, ask for friends along the arrow's own arc: the Mechanics Lead, after six starts with it and without)
+    expect([...S.arrivals[1], ...S.returns[1]!].filter((c) => !!c.tightFriendArc !== (c.class === 'archer')).map((c) => c.id)).toEqual([]);
     expect(B.hides!.map((h) => h.id)).toEqual(R.from);
   });
   it('the runner takes the battle as it stands: its own check of the level finds nothing', () => {
