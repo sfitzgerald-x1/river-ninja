@@ -1,4 +1,4 @@
-// THE BIGGER TEMPLE GARDEN's OWN PIECES: a tree of its kind on every place, winter's set rocks in the raked gravel, spring's little bridge and summer's
+// THE BIGGER TEMPLE GARDEN's OWN PIECES: a tree of its kind on every place, winter's set rocks in the raked gravel, summer's
 // stepping stones. Every place and size of the plan is read from `gardenBig.ts` when the garden is built, never while the modules load: a thing moves by its
 // own line there. NOTHING CALLS `gardenLayouts` YET; it is built like `gardenParts.ts`.
 //
@@ -31,7 +31,6 @@ export const GARDEN_LAYOUTS = {
   gravel: { points: 72, uneven: 0.04 },
   /** `plank`: about so long each. `lip`: the ends lie this much over the bank, so that ground and wood are not drawn in one plane. `thick`: more than a
    *  riser, so that no daylight shows between two planks */
-  bridge: { plank: 0.5, lip: 0.02, thick: 0.1 },
   /** `gap`: under half his body's width, so one stone always bears him. `deep`: across the way, stone by stone; `off`: each one's middle beside the line */
   step: { gap: 0.3, lip: 0.02, deep: [0.9, 0.8, 1, 0.85, 0.95], off: [0.04, -0.06, 0.03, 0.07, -0.05] },
 } as const;
@@ -137,22 +136,6 @@ function setRocks({ b }: Site): void {
  *  stone under the water with it. */
 const banks = ({ b }: Site, from: P2, to: P2): [number, number] => [Math.max(b.ph.terrainHeight(...from), GARDEN_BIG.floor), Math.max(b.ph.terrainHeight(...to), GARDEN_BIG.floor)];
 
-/** One slab per plank, each a little beside the one before it: solids lie along x and z, the bridge does not. The water under it stays free; only the ends go
- *  down into the bank. It runs more along x than along z. */
-function littleBridge(S: Site): void {
-  const { b } = S, { from, to, wide, crown } = GARDEN_BIG.littleBridge, K = GARDEN_LAYOUTS.bridge;
-  const dx = to[0] - from[0], dz = to[1] - from[1], long = Math.hypot(dx, dz), [g0, g1] = banks(S, from, to);
-  // (an odd number: one plank is the crown. Measured along z a slanting bridge is wider than across itself)
-  const half = Math.round(long / K.plank / 2), n = 2 * half + 1, across = ((wide / 2) * long) / Math.abs(dx);
-  for (let i = 0; i < n; i++) {
-    const xa = r3(from[0] + (dx * i) / n), xb = r3(from[0] + (dx * (i + 1)) / n), t = (i + 0.5) / n, z = from[1] + dz * t;
-    const x0 = Math.min(xa, xb), x1 = Math.max(xa, xb), z0 = r3(z - across), z1 = r3(z + across), ground = g0 + (g1 - g0) * t;
-    const top = r3(ground + K.lip + (crown - K.lip) * (1 - ((i - half) / half) ** 2)), under = r3(top - K.thick);
-    // (only the two ends go down into the banks: all between them leaves the water free)
-    b.solid(box3(x0, i > 0 && i < n - 1 ? under : r3(b.low(x0, z0, x1, z1) - 0.6), z0, x1, top, z1), 'wood', 'garden-little-bridge');
-  }
-}
-
 /** The first and the last stone lie on the banks, the plan's two ends in their middles. The way runs along x. */
 function steppingStones(S: Site): void {
   const { b } = S, { from, to, stones } = GARDEN_BIG.stream.crossing, K = GARDEN_LAYOUTS.step, [g0, g1] = banks(S, from, to);
@@ -167,17 +150,16 @@ function steppingStones(S: Site): void {
 // ---------------------------------------------------------------------------------------------- the build
 /** The journey's own trees and rocks go first, wherever a piece will stand. */
 function clearGround({ b }: Site): void {
-  const { littleBridge: B, stream: { crossing: C } } = GARDEN_BIG;
+  const { stream: { crossing: C } } = GARDEN_BIG;
   const clear = (x0: number, z0: number, x1: number, z1: number) => b.clearAround(Math.min(x0, x1), Math.min(z0, z1), Math.max(x0, x1), Math.max(z0, z1), 1.5, 1.5);
   for (const { x, z } of bigTrees()) clear(x - 0.5, z - 0.5, x + 0.5, z + 0.5);
   for (const { x0, z0, x1, z1 } of rakedGravel().rocks) clear(x0, z0, x1, z1);
-  for (const { from, to } of [B, C]) clear(from[0], from[1], to[0], to[1]);
+  clear(C.from[0], C.from[1], C.to[0], C.to[1]);
 }
 
 export function gardenLayouts(S: Site): void {
   clearGround(S);
   trees(S);
   setRocks(S);
-  littleBridge(S);
   steppingStones(S);
 }

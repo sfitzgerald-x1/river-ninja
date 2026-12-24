@@ -55,7 +55,9 @@ import { SwingGate } from './gate';
 import { gardenSeal, type SealSeason } from './gardenSeal';
 import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 import { GardenCues } from './gardenCues';
+import { waterGuardian } from './waterGuardian';
 import { leafGroup } from './gardenLeaves';
+import { GardenView } from './gardenView';
 import { SealedRooms } from './sealedRoom';
 import { CourtBars } from './palaceGates';
 import { VillageGates } from './villageGates';
@@ -119,6 +121,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private seasons?: GardenSeasons;
   private seal?: ReturnType<typeof gardenSeal>;
   private gardenCues?: GardenCues;
+  private guardian?: ReturnType<typeof waterGuardian>;
   private gardenTrees?: (eye:T.Vector3,dt:number,actors?:readonly CharacterView[])=>void;
   private snowBanks?: ReturnType<typeof snowBanks>;
   private hearth?: ReturnType<typeof campfires>;
@@ -131,6 +134,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private cover: T.Box3[] = [];
   private gates = new Map<number, SwingGate>();
   private sealed?: SealedRooms;
+  private gardenView?: GardenView;
   private wells?: ReturnType<typeof drinkingWells>;
   private finds?: FindStones;
   private patio?: ReturnType<typeof forecourt>;
@@ -420,6 +424,8 @@ export class InkWorldRenderer implements WorldRenderer {
     const walk=cherryWalk(walls);
     const arches=cobbleBridges(walls,level.rivers);
     for(const span of arches.spans) batch(span.anchor.box.min,f=>f.litter(span.draw(),true));
+    const guardian=this.guardian=waterGuardian(walls,field);
+    if(guardian) this.root.add(guardian.body,guardian.veil);
     const gardenDoors:Solid[]=[];
     let garden=false,curb=false;
     const rampart = kingWall(walls, terrain);
@@ -588,7 +594,7 @@ export class InkWorldRenderer implements WorldRenderer {
       if(walls.some(s=>s.tag==='pagoda-stair')) {
         forms.dressTempleCourt(walls,dressGarden(level,wash,formMaterial));
         const cues=this.gardenCues=new GardenCues(formMaterial.uniforms.pagodaLight);
-        for(const door of gardenDoors) this.root.add(cues.addLeaf(door,forms,formMaterial,this.sight));
+        this.root.add(...cues.panels(gardenDoors,forms,formMaterial,this.sight));
       }
       if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
       formMaterial.defines.INK_SIGHT=1;
@@ -791,7 +797,12 @@ export class InkWorldRenderer implements WorldRenderer {
     const sealed = this.sealed = new SealedRooms(level, this.gates);
     // Also after a failed load: the fallback forest is final then. Once
     // disposed the rooms are gone and a late call lists nothing.
-    const list = () => sealed.list(this.root, { sky: this.sky, grove, stems: this.stems, village: this.village });
+    const view = this.gardenView = garden ? new GardenView(level) : undefined;
+    const list = () => {
+      const planted = { sky: this.sky, grove, stems: this.stems, village: this.village };
+      sealed.list(this.root, planted);
+      view?.list(this.root, planted);
+    };
     if (!grove.trees.length) {
       plant(Promise.resolve(undefined));
       void this.ready.then(list, list); return;
@@ -856,7 +867,7 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   setBerserkerGateOpen(open:boolean) { this.setGardenDoorOpen(1,open); }
-  setGardenDoorOpen(group:1|2|3|4,open:boolean) { this.gardenCues?.setGateOpen(open,group); }
+  setGardenDoorOpen(group:1|2|3|4,open:boolean|'waiting'|'closing') { this.gardenCues?.setGateOpen(open,group); }
   setGardenSeal(season:SealSeason,strength:number) { this.seal?.set(season,strength); }
   setPagodaLit(lit:boolean) { this.gardenCues?.setLit(lit); }
 
@@ -872,6 +883,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.bars?.update(time);
     // The berserker's entrance freezes sim time, not the shot. A real pause zeroes dt.
     this.gardenCues?.update(dt);
+    this.guardian?.update(time,this.gardenCues?.doorProgress ?? 0);
     if(this.finds?.any) this.finds.update(camera,time);
     this.patio?.update(time);
     this.rites?.update(dt);
@@ -901,6 +913,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.sight.update(camera,dt,actors);
     // After the gates and Sight: a panel that turns see-through on this frame shows the valley on this frame.
     this.sealed?.update(camera);
+    this.gardenView?.update(camera, this.sealed?.inside);
     if(camera.userData.overview) this.loose.reset();
     else this.loose.update(camera.position,actors,dt,this.root.parent?.userData.hiddenMark);
     if (this.sun) {
@@ -919,6 +932,7 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   dispose() {
+    this.gardenView?.dispose(); this.gardenView = undefined;
     this.sealed?.dispose(); this.sealed = undefined;
     this.canes?.dispose(); this.canes=undefined;
     this.sight.dispose();
@@ -952,6 +966,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.gardenTrees=undefined;
     this.seal=undefined;
     this.gardenCues=undefined;
+    this.guardian=undefined;
     // The original owns the inkMap lease even if only its clones were drawn.
     if (this.formMaterial) resources.add(this.formMaterial);
     this.formMaterial = null;

@@ -2269,7 +2269,7 @@ export interface GameEvents {
    *  `duration` is the phase length in seconds; VFX draws the swipe/portal, characters dissolve via CharacterView.presence. */
   /** `portalId` distinguishes several simultaneous portals of ONE actor (the Hollow Ronin's feint: 0 / 1 / 2; the fakes
    *  end with teleportCancelled reason 'feint'). Omitted = the actor's single portal. Key portals by (actorId, portalId ?? 0). */
-  teleport: { actorId: number; phase: 'vanish' | 'appear'; from: Vec3; to: Vec3; duration: number; portalId?: number };
+  teleport: { actorId: number; phase: 'vanish' | 'appear'; from: Vec3; to: Vec3; duration: number; portalId?: number; /** ABSENT = as ever. The meditating Shogun of the garden's opening scene: drawn sitting and on the frame's clock, no danger sign. */ entrance?: 'seatedShogun' };
   /** A phantom's teleport was aborted (killed / interrupted mid-vanish, no valid appear point): VFX closes its portal. */
   teleportCancelled: { actorId: number; pos: Vec3; reason: string; portalId?: number };
   /** A drop attack (dive) begins: `to` = predicted landing point, `radius` = shockwave radius, `duration` = time to impact.
@@ -2491,6 +2491,18 @@ export interface GameEvents {
     lookAt: Vec3;
     /** Total duration in seconds (typically 2..2.5 s). */
     duration: number;
+    /**
+     * SEVERAL SHOTS, one after the other with a hard cut between them (a squad bursts out of a door and is next seen climbing
+     * a tower). ABSENT = ONE SHOT, as ever: `camPos` and `lookAt` above.
+     * `until`: when a shot ends, in s from the start, rising. `camPos` / `lookAt`: the points the eye and the look pass, evenly
+     * spread over the shot; one point stands still. From the last shot's `until` to `duration` the camera goes back behind the
+     * player and then looks toward the last `lookAt` point, so that he knows where to go.
+     */
+    shots?: { until: number; camPos: Vec3[]; lookAt: Vec3[]; /** vertical field of view in degrees; ABSENT = the player's own */ fov?: number }[];
+    /** When true, another entrance follows immediately (no return glide to the player at the end, and the next entrance cuts straight in while keeping the player's saved camera for its own return). */
+    chain?: boolean;
+    /** When true, Space/tap skips this entrance even on the first viewing (e.g. the Shogun's opening scene, jumping straight to Spring's entrance). */
+    skipFirst?: boolean;
   };
   /** Camera shake request (0..1 trauma). */
   shake: { trauma: number };

@@ -62,12 +62,9 @@ describe("the garden's one water", () => {
     const lane: [number, number][] = [];
     for (let k = 0; k <= 200; k++) lane.push([107 - (69 * k) / 200, 880 - (12 * k) / 200 - 2.5]);
     expect(least(lane)).toBeGreaterThan(0.3);
-    // (the tower's round trunk and its first flight, the only stone on the ground: under the hanging second flight the bank may run)
+    // (the tower's foot: 3 m or more stay free round it)
     const [cx, cz] = T.at;
-    expect(least(Array.from({ length: 72 }, (_, k): [number, number] => [cx + T.core * Math.cos((k * Math.PI) / 36), cz + T.core * Math.sin((k * Math.PI) / 36)]))).toBeGreaterThan(2);
-    const flight: [number, number][] = [];
-    for (let u = -T.core; u <= T.ring; u += 0.25) flight.push([cx + u, cz + T.ring], [cx + u, cz + T.core]);
-    expect(least(flight)).toBeGreaterThan(1);
+    expect(least(Array.from({ length: 360 }, (_, k): [number, number] => [cx + T.ring * Math.cos((k * Math.PI) / 180), cz + T.ring * Math.sin((k * Math.PI) / 180)]))).toBeGreaterThan(3);
     expect(waterEdge(P.stream.basin.x, P.stream.basin.z), 'the control').toBeLessThan(-2);
   });
 });

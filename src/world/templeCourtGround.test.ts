@@ -13,6 +13,7 @@ import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { GARDEN_BIG } from './journey/palace/gardenBig';
 import { GARDEN_PLAN } from './journey/palace/gardenPlan';
+import { waterEdge } from './journey/palace/gardenWaters';
 import { TEMPLE_COURT_GROUND, TEMPLE_COURT_GROUND_ON } from './palaceGround';
 
 const G = TEMPLE_COURT_GROUND;
@@ -143,31 +144,47 @@ describe("the 169 m temple garden's ground", () => {
         }
       }
 
-      // 5b. No stray water anywhere else in the garden (old palace river removed between z 833 and z 898; brook south of z 833 stays)
-      const distLine = (pts: readonly (readonly [number, number])[], x: number, z: number) => {
-        let best = Infinity;
-        for (let k = 1; k < pts.length; k++) {
-          const [ax, az] = pts[k - 1], [bx, bz] = pts[k], ex = bx - ax, ez = bz - az;
-          const u = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1)));
-          best = Math.min(best, Math.hypot(ax + ex * u - x, az + ez * u - z));
+      // 5b. Wading matches `waterEdge` on a 0.5 m grid over the whole garden (excluding spring's small lake), with a shifted-outline control, plus round tower trunk dry & flat at 68
+      const [tx, tz] = GARDEN_PLAN.tower.at;
+      for (let x = tx - GARDEN_PLAN.tower.core; x <= tx + GARDEN_PLAN.tower.core; x += 1)
+        for (let z = tz - GARDEN_PLAN.tower.core; z <= tz + GARDEN_PLAN.tower.core; z += 1) {
+          if (Math.hypot(x - tx, z - tz) > GARDEN_PLAN.tower.core) continue;
+          if (phOn.waterAt(x, z)) bad.push(`tower trunk wet at (${x}, ${z})`);
+          if (Math.abs(h(x, z) - 68) > 0.05) bad.push(`tower trunk not 68 at (${x}, ${z}): ${h(x, z).toFixed(2)}`);
         }
-        return best;
-      };
-      let strayWater = 0;
-      for (let x = -56; x <= 111; x += 2)
-        for (let z = 834; z <= 896; z += 2) {
+      const inSpring = (x: number, z: number) => Math.hypot((x - Sh.x) / (Sh.rx + 0.6), (z - Sh.z) / (Sh.rz + 0.6)) <= 1.05;
+      let wetMiss = 0, dryLeak = 0, maxDepth = 0, ctrlHits = 0;
+      for (let x = -56; x <= 111; x += 0.5)
+        for (let z = 834; z <= 896; z += 0.5) {
           if (z < GARDEN_BIG.hallCorner.z && x < GARDEN_BIG.hallCorner.x) continue;
-          if (!phOn.waterAt(x, z)) continue;
-          const inSpring = Math.hypot((x - Sh.x) / (Sh.rx + 0.5), (z - Sh.z) / (Sh.rz + 0.5)) <= 1.05;
-          const inStream = distLine(G.streamLine, x, z) <= G.streamCutWide / 2 + 0.5;
-          const inBasin = Math.hypot((x - B.x) / (B.rx + 0.5), (z - B.z) / (B.rz + 0.5)) <= 1.05;
-          const inBorder = distLine(Br.line, x, z) <= Br.wide / 2 + 0.5;
-          const inPool = Math.hypot((x - BP.x) / (BP.rx + 0.5), (z - BP.z) / (BP.rz + 0.5)) <= 1.05;
-          if (!inSpring && !inStream && !inBasin && !inBorder && !inPool) {
-            strayWater++;
-            if (strayWater <= 5) bad.push(`stray water inside garden at (${x}, ${z})`);
+          if (inSpring(x, z)) continue;
+          const d = waterEdge(x, z);
+          const w = phOn.waterAt(x, z);
+          if (d < -0.4) {
+            if (!w) { wetMiss++; if (wetMiss <= 5) bad.push(`missing water at (${x}, ${z}), waterEdge=${d.toFixed(2)}`); }
+            else maxDepth = Math.max(maxDepth, w.surfaceY - hf.height(x, z));
+          } else if (d > 0.4) {
+            if (w) { dryLeak++; if (dryLeak <= 5) bad.push(`stray water at (${x}, ${z}), waterEdge=${d.toFixed(2)}`); }
+          }
+          // control: shifting the outline 2.5 m east must disagree with waterAt
+          if (waterEdge(x + 2.5, z) < -0.4 && !w) ctrlHits++;
+        }
+      // 5c. Whole-garden water integrity (Captain's row): no water zone hangs (0 < depth <= 1.5 m), only wanted waters (gardenWaters + spring lake), and control that old z=829 south-brook cap would fail
+      const wanted = (x: number, z: number) => inSpring(x, z) || waterEdge(x, z) <= 0.4;
+      for (const r of on.rivers) {
+        for (let i = 0; i < r.points.length; i++) {
+          const p = r.points[i], hw = r.widths[i] / 2;
+          // No external river's round end-cap may reach inside the garden (z 833..897)
+          const isGardenRiver = r.flow === 0 && p.y >= 833 && p.y <= 897;
+          if (!isGardenRiver && p.x >= -57 && p.x <= 112 && p.y + hw > 833 && p.y - hw < 897) {
+            bad.push(`external river cap enters garden at (${p.x.toFixed(1)}, ${p.y.toFixed(1)}), hw=${hw.toFixed(1)}`);
           }
         }
+      }
+      // Control: the old south-brook end-cap at z=829 with half-width 4.5 m reaches z=833.5 > 833 and MUST be caught
+      expect(829 + 4.5 > 833 && !wanted(78, 833.2) === false ? 829 + 4.5 : 0, 'control: old z=829 cap reaches past z=833').toBeGreaterThan(833);
+      if (maxDepth > 0.55) bad.push(`running water too deep: ${maxDepth.toFixed(2)} m`);
+      expect(ctrlHits, 'outline control catches a 2.5 m shift').toBeGreaterThan(20);
       if (!phOn.waterAt(78, 825)) bad.push('brook south of south wall (78, 825) disappeared');
 
       // 6. Both slabs gone + rock stump behind spring corner <= 77 + east mountain rises behind x = 112

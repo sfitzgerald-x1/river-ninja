@@ -9,6 +9,8 @@ import { branchBrush, sprig } from './sprig';
 import { sakura, sakuraFork } from './sakura';
 import { plantGeometry } from './trees';
 import { lowSpray } from './gardenTreeLod';
+import { hangingCherry } from './cherryBoughs';
+import { cherryTrunk } from './cherryTrunk';
 
 export type GardenForest=Awaited<ReturnType<typeof readForest>>;
 const heights:Record<GardenKind,number>={summerWood:10.7,summer:9,cedar:12.1,red:10,gold:10,den:10,ginkgo:11.15,
@@ -41,7 +43,7 @@ export function gardenHeight(t:BigTree) {
 // lateral arms of the den tree, but on the garden's smaller scale.
 function hardwood(t:BigTree,seed:number) {
   const pink=t.season==='spring',light=t.kind==='summerWood';
-  const graft=sprig(seed,pink,light);
+  const graft=sprig(seed,pink,light,true);
   const limbs=[0,-1,1].map(side=>{
     const rise=side?(pink?4.9:5.3)+.47*side:pink?8:9.1;
     const spread=(pink?10.7:11.8)*(side?.68:1)*(t.kind==='den'&&side?1.25:1);
@@ -138,15 +140,15 @@ function highBoughs(t:BigTree) {
   return finish();
 }
 
-// Bring the skirt up gradually rather than clipping the hanging ends in a
-// horizontal plane. The cherry can hang over the pond, never over its bridge.
+// The pond cherry grows its low branches only on the water side. Never
+// decide how high to lift a vertex by which side of the shore it lands on:
+// a single stamp (or twig ring) can straddle the edge.
 export function clearSkirt(t:BigTree,g:T.BufferGeometry) {
+  if(t.kind==='weeping') return;
   // Ground clearance only. Let whole sprays cross the rail at every LOD;
   // the shared sight shader opens the foreground, not the crown geometry.
   const p=g.attributes.position,r=bigTrunkRadius(t)+.096;
-  const {shallow:s,littleBridge:b}=plan;
   const top=wallTree(t)?gardenHeight(t):0;
-  const [ax,az]=b.from,dx=b.to[0]-ax,dz=b.to[1]-az;
   for(let i=0;i<p.count;i++) {
     const x=p.getX(i),z=p.getZ(i),h=p.getY(i);
     // Keep the first forks down in the screen rather than stretching the
@@ -156,11 +158,6 @@ export function clearSkirt(t:BigTree,g:T.BufferGeometry) {
       p.setY(i,root+(h-root)*(.52+.48*f));
     }
     if(h>3.4||Math.hypot(x,z)<=r) continue;
-    if(t.kind==='weeping') {
-      const u=t.x+x,v=t.z+z;
-      if(((u-s.x)/s.rx)**2+((v-s.z)/s.rz)**2<.87 &&
-        Math.abs((u-ax)*dz-(v-az)*dx)>Math.hypot(dx,dz)*(b.wide/2+.45)) continue;
-    }
     p.setY(i,lowSpray(p.getY(i),root+.01));
   }
 }
@@ -175,17 +172,26 @@ export function nearCrown(t:BigTree,kit:GardenForest,variant:number) {
   for(const g of [branch,leaf]) if(g) {g.computeBoundingBox();size.union(g.boundingBox!);}
   const span=size.getSize(new T.Vector3()),w=t.width/Math.max(span.x,span.z),h=(gardenHeight(t)-fork)/size.max.y;
   const lead=t.kind==='weeping'?new T.Vector3(-.15,0,.82):new T.Vector3();
-  const bole=gardenBole(t.seed,r,fork,lead,t.season==='winter',t.kind==='great').rotateY(yaw);
+  const bole=t.kind==='great'?cherryTrunk(t.seed,plan.tiers.high-plan.floor):
+    gardenBole(t.seed,r,fork,lead,t.season==='winter').rotateY(yaw);
   const foot=bole.attributes.position;
   for(let i=0;i<foot.count;i++) if(foot.getY(i)===0) foot.setY(i,-.12);
   for(const g of [branch,leaf]) if(g) {
-    g.scale(w,h,w);
+    if(t.kind==='weeping'&&g===leaf) {
+      // Raise the centres with the scaffold, not the ink. branchBrush
+      // stamps four corners per blossom, with a little hand-drawn skew.
+      g.scale(w,w,w);
+      const p=g.attributes.position;
+      for(let i=0;i<p.count;i+=4) {
+        const dy=(p.getY(i)+p.getY(i+1)+p.getY(i+2)+p.getY(i+3))*.25*(h/w-1);
+        for(let j=i;j<i+4;j++) p.setY(j,p.getY(j)+dy);
+      }
+    } else g.scale(w,h,w);
     if(g===branch) seatCrown(branch,r,1);
     g.rotateY(yaw).translate(0,fork,0);
     clearSkirt(t,g);
   }
-  const high=highBoughs(t);
-  if(high&&leaf) {
+  for(const high of [highBoughs(t),hangingCherry(t,fork)]) if(high&&leaf) {
     branch=mergeGeometries([branch,high.branch])!;
     leaf=mergeGeometries([leaf,high.leaf])!;
   }

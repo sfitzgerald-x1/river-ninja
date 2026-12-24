@@ -1,4 +1,4 @@
-import { BufferGeometry, Color, Float32BufferAttribute, Vector3 as V } from 'three';
+import { BufferGeometry, CatmullRomCurve3, Color, Float32BufferAttribute, Vector3 as V } from 'three';
 import { Rng } from '../../core/math';
 import { branchBrush } from './sprig';
 import { Strokes } from './trees';
@@ -17,7 +17,7 @@ const offset=(a:number,d:number,y:number)=>new V(Math.sin(a)*d,y,Math.cos(a)*d);
 
 // Fluted bark follows the scaffold above the solid column. Buttress toes stay
 // inside the 10 cm visual allowance; no loose root sprays along the shore.
-export function gardenBole(seed:number,radius:number,height:number,leader:V,winter:boolean,throughDeck=false) {
+export function gardenBole(seed:number,radius:number,height:number,leader:V,winter:boolean) {
   const rng=new Rng(seed^0x45fe),n=16,phase=rng.range(0,6.28);
   const xyz:number[]=[],rgb:number[]=[],index:number[]=[];
   const ash=new Color(winter?'#382f35':'#483433');
@@ -32,12 +32,7 @@ export function gardenBole(seed:number,radius:number,height:number,leader:V,wint
       const toe=(i%2===0 ? .068+.026*Math.cos(i*2.4) : -.018);
       const width=radius*(.98-.13*t+.055*Math.sin(a*3+t*3))+(toe+.02)*flare-.15*lift;
       const q=bend.clone().add(offset(a,width,0)),distance=Math.hypot(q.x,q.z);
-      // The platform cherry has a second, 55 cm radius column up to
-      // head height over the boards. Let the flutes run to its fork.
-      if(throughDeck&&t>=.19) {
-        const reach=(t>1.15?.32:.59)+.024*Math.sin(3*a+2*t);
-        q.x*=reach/distance;q.z*=reach/distance;
-      } else if(t<=1 && distance>radius+.095) {q.x*=(radius+.095)/distance;q.z*=(radius+.095)/distance;}
+      if(t<=1 && distance>radius+.095) {q.x*=(radius+.095)/distance;q.z*=(radius+.095)/distance;}
       xyz.push(q.x,q.y,q.z);
       const value=furrows[i]*rng.range(.86,1.14)*(1-.25*flare);
       rgb.push(ash.r*value,ash.g*value,ash.b*value);
@@ -65,11 +60,13 @@ export function pondCherry(seed:number) {
   const root=new V(0,-.16,0), fork=new V(-.17,.93,.87), wrist=new V(.29,1.65,2.43);
   const reach=new V(-.28,2.09,4.95);
   stroke([root,fork,wrist,new V(.16,1.56,3.68),reach],.345,true);
-  const high=new V(-.53,3.93,1.39);
-  stroke([fork,new V(-.69,2.31,.93),high],.205);
+  const leader=[fork,new V(-.69,2.31,.93),new V(-.53,3.93,1.39)];
+  stroke(leader,.205);
+  const spine=new CatmullRomCurve3(leader).getPoints(6);
+  const sprays:V[][]=[];
   // The pond side has longer hanging sprays. Lift the bank side clear of heads.
   for(let i=0;i<16;i++) {
-    const a=i*2.4,upper=i<5,base=upper?high.clone().lerp(fork,r.range(.14,.39)):i<9?fork:i<13?wrist:reach;
+    const a=i*2.4,upper=i<5,base=upper?spine[r.int(4,5)]:i<9?fork:i<13?wrist:reach;
     const end=base.clone().add(offset(a,upper?1.76:r.range(2.17,2.99),r.range(.29,.83)));
     if(i>=13) end.z=5.64+r.range(0,.45);
     const elbow=base.clone().lerp(end,.49).add(offset(a+1.57,.19,r.range(.24,.52)));
@@ -80,14 +77,25 @@ export function pondCherry(seed:number) {
       const t=a+k*.64;
       const bend=end.clone().add(offset(t,.52,-.17));
       const overPond=bend.z>4.65&&Math.abs(bend.x)<1.6;
-      const drop=Math.min(end.y+(overPond?1.14:-.53),r.range(1.04,2.6)+(overPond?1.28:0));
-      const tip=bend.clone().add(offset(t,.29,-drop));
-      stroke([end,bend,tip],.027);
+      const drop=Math.min(bend.y+(overPond?.46:-.53),r.range(1.04,2.6)+(overPond?.95:0));
+      // Bow back toward the water. Give the long sprays their own curved
+      // twigs and place the little clusters at actual knots of the stroke.
+      const knots=[end,bend];
       for(let j=1;j<=4;j++) {
-        const p=bend.clone().lerp(tip,j*.25);
-        tuft(p,t,.38-j*.039,7,1.65);
+        const f=j*.25;
+        knots.push(bend.clone().add(offset(t+k*f,(overPond?.78:.39)*Math.sin(2.5*f),-drop*f)));
       }
+      stroke(knots,overPond?.066:.044);
+      for(let j=1;j<=4;j++) tuft(knots[j+1],t,.31-j*.03,7,1.08);
+      if(overPond) sprays.push(new CatmullRomCurve3(knots).getPoints(15));
     }
+  }
+  // Short flowering spurs on alternate sides break the long dark line
+  // against the water. Add them last, preserving the scaffold's seed.
+  for(const points of sprays) for(let i=5;i<=15;i+=2) {
+    const a=i*1.74, bud=points[i].clone().add(offset(a,r.range(.15,.32),-.09));
+    stroke([points[i],bud],.021);
+    tuft(bud,a,r.range(.18,.32),22,.84);
   }
   return finish();
 }

@@ -2,7 +2,7 @@ import { Color, Float32BufferAttribute, SphereGeometry, Vector3 as V } from 'thr
 import type { Level } from '../../core/contract';
 import { Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
-import { GARDEN_PLAN as p, type P2, type Rect } from '../../world/journey/palace/gardenPlan';
+import { GARDEN_PLAN as p, type Rect } from '../../world/journey/palace/gardenPlan';
 import { gardenPaths } from '../../world/journey/palace/gardenParts';
 import type { Forms } from './forms';
 import { gardenWeight, insideGarden, type GardenSeasons } from './gardenSeasons';
@@ -15,17 +15,13 @@ const offset=(v:V,a:number,r:number,h:number)=>new V(v.x+r*Math.cos(a),v.y+h,v.z
 // petals and low leaves show their painted side from above the water.
 const leaf=(g:Strokes,u:V,v:V,a:number,w:number,c:string)=>g.blade(u,v,a+Math.PI,w,c);
 const {open,descentDeep:d,gate}=p;
-// The aisle, the bare gravel and the second crossing are reserved when
+// The aisle and the bare gravel are reserved when
 // present on the map; the smaller court has only a gatehouse.
-const extra: { gravel?:Rect; avenue?:Rect; littleBridge?:{from:P2;to:P2;wide:number} }=p;
+const extra: { gravel?:Rect; avenue?:Rect }=p;
 const lanes:Rect[]=[...clearings,open,p.duel,p.bridge,{...gate,z0:gate.z-d,z1:p.bounds.z1},
   ...[extra.gravel,extra.avenue].filter((v):v is Rect=>!!v),
 ];
 const paths=gardenPaths().map(({points,width,main})=>({points,width,main}));
-if(extra.littleBridge) {
-  const {from,to,wide}=extra.littleBridge;
-  paths.push({points:[from,to],width:wide,main:false});
-}
 const walks=paths.flatMap(({points,width})=>points.slice(1).map(([x,z],i)=>{
   const [u,v]=points[i],dx=x-u,dz=z-v,len=Math.hypot(dx,dz);
   return {u,v,dx:dx/(len||1),dz:dz/(len||1),len,r:width*.5};
@@ -215,6 +211,19 @@ export function plantBanks(level:Level,ground:Heightfield,low:Forms,field?:Garde
           }
         } else reeds(g,q,ice,!ice&&i%3!==1);
       }
+    }
+  }
+  // Two wet shoulders on the long axis: violet flags above the waterline,
+  // brown rush heads just below it. Follow the bank rather than a straight
+  // cut across the pond. Paint last so the winter drifts keep their seeds.
+  const pond=p.shallow;
+  for(const [start,count] of [[Math.PI+.46,11],[.31,8]]) {
+    for(let j=0;j<count;j++) {
+      const a=start+.29*Math.cos(j*turn)*Math.sqrt(j/count);
+      const iris=j%3!==1,depth=(iris?1.047:.948)+.047*Math.sin(j*turn);
+      const q=foot(pond.x+pond.rx*depth*Math.cos(a),pond.z+pond.rz*depth*Math.sin(a));
+      if(!north(q)||!clear(q.x,q.z,.43)) continue;
+      reeds(g,q,false,iris);
     }
   }
   low.litter(g.finish(),true);

@@ -91,10 +91,10 @@ export function walkEdges(): WalkEdge[] {
 export function walkLayout(): { rails: WalkRail[]; piers: WalkPier[] } {
   const G = GARDEN_PLAN, W = G.tiers, K = SCENE_PARTS, Q = WALK_PARTS, E = K.edge, P = K.pier, edges = walkEdges(), piers: WalkPier[] = [];
   const grounded = [...W.stairs.filter((s) => s.to === 'mid').map((s) => s.rect), G.border.bridge];
-  const L = G.littleBridge, planks: readonly P2[] = [L.from, L.to], ways: [readonly P2[], number][] = [[G.path, G.pathWide], ...G.sidePaths.map((line): [readonly P2[], number] => [line, G.sidePathWide])];
+  const ways: [readonly P2[], number][] = [[G.path, G.pathWide], ...G.sidePaths.map((line): [readonly P2[], number] => [line, G.sidePathWide])];
   const roomy = (r: Rect) => piers.every((p) => [p.box, ...p.grips.map((q) => q.box)].every((q) => apart(r, q) >= Q.clear));
   const inLane = (r: Rect) => lineApart(r, G.lane.line) < G.lane.half;
-  const stands = (r: Rect) => !inLane(r) && ways.every(([line, wide]) => lineApart(r, line) >= wide / 2) && lineApart(r, planks) >= L.wide / 2 + Q.clear && roomy(r) && grounded.every((q) => apart(r, q) >= Q.clear);
+  const stands = (r: Rect) => !inLane(r) && ways.every(([line, wide]) => lineApart(r, line) >= wide / 2) && roomy(r) && grounded.every((q) => apart(r, q) >= Q.clear);
   const wet = (r: Rect) => { const S = G.shallow, x = Math.max(r.x0, Math.min(S.x, r.x1)), z = Math.max(r.z0, Math.min(S.z, r.z1)); return Math.hypot((x - S.x) / (S.rx + Q.bank), (z - S.z) / (S.rz + Q.bank)) < 1; };
   const hangs = ({ box, top }: WalkGrip) => !(inLane(box) && top - E.thick < G.floor + Q.laneAir) && !wet(box) && roomy(box) && ![...W.decks, ...W.stairs].some((q) => overlap(box, q.rect));
 

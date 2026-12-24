@@ -14,8 +14,10 @@
 //  - the wall walk's door into the hall (z 833.5 … 835.5) is walled up from its foot: with the walk gone its sill would be a step in the face;
 //  - the west wall is the storehouses' own (`WEST.west`); only its south end is built here, to the same top;
 //  - the south wall is the lane's (`ARROW_WALK.gardenWall`), whole but for gate 3; from its east end on it is built here, over the stream's shut grille;
+//  - behind the openings of the four seasons' gates (`gateOpenings`) lie closed rooms, outside the garden's bounds; round autumn's the south wall steps forward into the garden, from x 7 to the way in;
 //  - what still stands of the storehouses and alleys north of the inner wall is closed ground: it gives him back (`COURT.pockets`).
 import type { Decor, Level, Solid } from '../../../core/contract';
+import { FORECOURT } from './forecourt';
 import { box3, yawOf, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { SLIDE_TOP_MAX_WIDTH } from '../../slideTop';
@@ -24,7 +26,7 @@ import { ARROW_WALK } from './arrowWalk';
 import { copeWalls, COPING, COPINGS_OF, POCKET } from './copings';
 import { pagoda } from './courtPagoda';
 import { GARDEN } from './garden';
-import { gardenDoors } from './gardenDoors';
+import { gardenDoors, gateOpenings } from './gardenDoors';
 import { gardenEdge } from './gardenEdge';
 import { gardenLayouts } from './gardenLayouts';
 import { gardenBorder } from './gardenBorder';
@@ -56,6 +58,13 @@ const TERRACE: { top: number; up: Rect; passage: Rect; floor: Rect; down: Rect; 
 const EAST_OUT = GROUND.x1 + ARROW_WALK.gardenWall.z1 - ARROW_WALK.gardenWall.z0;
 /** the outside of the wall across the hall, and of the two that go on from it to the west */
 const STEP_OUT = CORNER.z - 1;
+
+/** THE ROOMS BEHIND SPRING's AND WINTER's GATES reach out of the garden, their own walls with them: no closed ground may lie in them, or it would take whoever waits there. (Reckoned from the plan alone, for this is read while
+ *  the module loads) */
+const [SPRING_ROOM, WINTER_ROOM] = ((): [Rect, Rect] => {
+  const { places, shell, stone } = GARDEN_PLAN.doors, G = GARDEN_PLAN.berserkerGate, { at: [x, z], room = 0 } = places.find((p) => p.group === 4)!, a = G.half + shell, c = stone.mouth + shell;
+  return [{ x0: EAST_OUT, z0: G.z - a, x1: G.back + shell, z1: G.z + a }, { x0: x - room - shell, z0: z - c, x1: WEST.west.x0, z1: z + c }];
+})();
 
 /** the pockets behind the inner wall begin a quarter of a metre inside it: in the east the mountain rises right behind that wall, and whoever hung flush between the
  *  two never touched a zone that began at its face */
@@ -89,7 +98,10 @@ export const COURT = {
   /** on the landing: they leave 7 m open before the broken torii, so that whoever walks up passes the shrine within its reach (`COURT_HEAD_SHRINE`) */
   headScreens: { z0: 914, z1: 914.6, top: 81.5, x: [[-8, -3.5], [3.5, 8]] as Span[] },
   /** beside the great stair and the gatehouse: walls of 1 m each */
-  beside: { top: 81, walls: [{ x0: -10, z0: 900, x1: -9, z1: 916 }, { x0: -9, z0: 900, x1: -8, z1: 916 }, { x0: 8, z0: 900, x1: 9, z1: 916 }, { x0: 9, z0: 900, x1: 10, z1: 916 }, { x0: -10, z0: 898, x1: -9, z1: 900 }, { x0: 9, z0: 898, x1: 10, z1: 900 }] as Rect[] },
+  /** THE FORECOURT's LOW WALLS (3 m) and the ones beside the great stair rise to the hall's own wall: over them he came onto closed ground and was put back (the user: "its clearly reachable within the jump skill of
+   *  the ninja, but we have made it a no-go zone. Just make it not reachable physically"). `gone`: the steps in its two corners, and the basin before the doors ("idk what this does"): the shrine at the head of the stair heals */
+  yard: { top: 86.6, gone: ['guardian-plinth', 'forecourt-basin'], gate: 8 },
+  beside: { top: 86.6, walls: [{ x0: -10, z0: 900, x1: -9, z1: 916 }, { x0: -9, z0: 900, x1: -8, z1: 916 }, { x0: 8, z0: 900, x1: 9, z1: 916 }, { x0: 9, z0: 900, x1: 10, z1: 916 }, { x0: -10, z0: 898, x1: -9, z1: 900 }, { x0: 9, z0: 898, x1: 10, z1: 900 }] as Rect[] },
 
   // the closing walls
   inner: { z0: GROUND.z1, z1: GROUND.z1 + 1, top: 79, west: [GROUND.x0, -9] as Span, east: [9, GROUND.x1] as Span,
@@ -137,8 +149,12 @@ export const COURT = {
     // outside the west wall's south end, as beside the rest of it (`HILLSIDE`); south of here that zone's own strip lies beside the hall
     box3(HILLSIDE.x0, HILLSIDE.y0, STEP_OUT, WEST.west.x0, HILLSIDE.y1, WEST.west.z0),
     // outside the east wall, on the mountain's slope, as far as it can be climbed: behind summer's tower nobody should ever get over that wall, and whoever does would stand out there for good (the Mechanics
-    // Lead, 24 Dec). It begins at the wall's outer face
-    box3(EAST_OUT, 55, GROUND.z0 - 6, EAST_OUT + 22, 112, GROUND.z1 + 1),
+    // Lead, 24 Dec). It begins at the wall's outer face, and goes round the room behind spring's gate. NONE OVER A ROOM's CEILING: a battle's ground is held against these zones seen from above, at any height
+    box3(EAST_OUT, 55, GROUND.z0 - 6, EAST_OUT + 22, 112, SPRING_ROOM.z0),
+    box3(EAST_OUT, 55, SPRING_ROOM.z1, EAST_OUT + 22, 112, GROUND.z1 + 1),
+    box3(SPRING_ROOM.x1, 55, SPRING_ROOM.z0, EAST_OUT + 22, 112, SPRING_ROOM.z1),
+    // outside the storehouses' west wall, behind the room of winter's gate: what `hillside` takes from that strip
+    box3(HILLSIDE.x0, HILLSIDE.y0, WEST.west.z0, WINTER_ROOM.x0, HILLSIDE.y1, WINTER_ROOM.z1),
   ],
 };
 
@@ -296,7 +312,8 @@ function clearBox(S: Site, side: keyof typeof OLD): void {
   removeSolids(S, (s) => gone.has(s));
 }
 
-/** THE HILLSIDE's STRIP BESIDE THE HALL (`HILLSIDE`) gave him back as far as the hall reached, z 869. It ends at the garden's walls: behind them is winter now. */
+/** THE HILLSIDE's STRIP BESIDE THE HALL (`HILLSIDE`) gave him back as far as the hall reached, z 869. It ends at the garden's walls: behind them is winter now. The next one, beside the storehouses, begins north of the
+ *  room behind winter's gate; what it loses behind that room is one of `COURT.pockets`. */
 function hillside(S: Site): void {
   const all = S.level.zones.filter((q) => q.tag === HILLSIDE.tag);
   if (!all.length) return; // (that stage of the palace is switched off)
@@ -305,6 +322,12 @@ function hillside(S: Site): void {
   const [q] = over, { min, max } = q.box, rec = STRETCH_OF.get(S.level);
   q.box = box3(min.x, min.y, min.z, max.x, max.y, STEP_OUT);
   if (rec) (rec.replaced ??= []).push({ kind: 'zone', id: q.id, by: PALACE_BY });
+
+  const beside = all.filter(({ box: p }) => near(p.max.x, WEST.west.x0) && near(p.min.z, WEST.west.z0));
+  if (beside.length !== 1) throw new Error(`the temple's garden: ${beside.length} of the hillside's return zones lie behind winter's gate, not one`);
+  const [w] = beside, { min: a, max: c } = w.box;
+  w.box = box3(a.x, a.y, WINTER_ROOM.z1, c.x, c.y, c.z);
+  if (rec) (rec.replaced ??= []).push({ kind: 'zone', id: w.id, by: PALACE_BY });
 }
 
 const GARDEN_TAGS = new Set(['bridge', 'lake-bridge', 'walk-stair', 'moat-landing', 'walk-deck', 'merlon']);
@@ -482,6 +505,18 @@ function westGap(S: Site): void {
   S.b.solid(box3(w.min.x, y0, G.z0, w.max.x, w.max.y, G.z1), on[0].material, 'temple-wall', on[0].slideTop ? { slideTop: true } : undefined);
 }
 
+/** After the west gap, which is filled as high as the walls beside it. */
+function closedYard(S: Site): void {
+  const { top, gone, gate } = COURT.yard, C = FORECOURT.court, level = S.level;
+  removeSolids(S, (s) => gone.includes(s.tag ?? ''));
+  const low = level.solids.filter(({ tag, slideTop, box: { min, max } }) => (tag === 'temple-wall' || tag === 'wall-post') && slideTop && max.y < 81.5
+    && max.x > C.x0 - 0.2 && min.x < C.x1 + 0.2 && max.z > C.z0 - 0.2 && min.z < C.z1 + 0.2);
+  if (!low.length) throw new Error("the temple's garden: the forecourt has no low walls");
+  for (const s of low) { const { min, max } = s.box; reshape(S, s, box3(min.x, min.y, min.z, max.x, r3(top + (s.tag === 'wall-post' ? 0.1 : 0)), max.z)); }
+  const doors = (level.barredGates ?? []).find((g) => g.id === gate);
+  if (doors) delete doors.heal;
+}
+
 // ---------------------------------------------------------------------------------------------- the descents
 /** One place where a wave comes down: where he stands up on the wall's top, where he lands on the floor before it (both the middle of his feet), and the
  *  way he faces into the garden. */
@@ -541,8 +576,10 @@ const PARTS: [string, (S: Site) => void][] = [
   ['west ice', westIce],
   ['east piers', eastPiers],
   ['west piers', westPiers],
+  ["gates' openings in the walls", (S) => gateOpenings(S)],
   ['terrace', terrace],
   ['west gap', westGap],
+  ['closed forecourt', closedYard],
   ["the last stairwell's foot", stairwellFoot],
   ["the last stairwell's filling", stairwellFilling],
   ['edge', (S) => gardenEdge(S)],

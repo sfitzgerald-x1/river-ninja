@@ -108,6 +108,7 @@ describe("the temple's garden, its walls (seed 1)", () => {
         const [a, b] = [mine[i], mine[j]];
         if (flight.has(a.id) && flight.get(a.id) === flight.get(b.id)) continue;
         if (a.tag === 'garden-rock' && b.tag === 'garden-rock' && Math.hypot(a.box.min.x + a.box.max.x - b.box.min.x - b.box.max.x, a.box.min.z + a.box.max.z - b.box.min.z - b.box.max.z) < 4) continue; // (the two crossed boxes of one cover rock)
+        if (a.tag?.startsWith('summer-tower') && b.tag?.startsWith('summer-tower') && [a, b].some((s) => s.tag === 'summer-tower-tree')) continue; // (the great tree has grown into the tower's wall)
         if (beside(a, b) || beside(b, a)) continue; // (in the corner of the round tower's box, or no deeper in its wall than a tread's end)
         if (over(a, b, 'x') > 0.02 && over(a, b, 'y') > 0.02 && over(a, b, 'z') > 0.02) bad.push(`${show(a)} — ${show(b)}`);
       }
@@ -224,7 +225,7 @@ describe("the temple's garden, its walls (seed 1)", () => {
 
   it('nothing to stand on in the garden over 68.3 but in the pagoda, on its balcony, on the bridges, on the terrace, on the archers’ stair and walk and on winter’s rocks', () => {
     const MAY = new Set(['pagoda', 'pagoda stair', 'terrace', 'terrace, the way up', 'terrace, the way down', "spring's walk", "summer's tower", 'river', 'doors', 'scenes', ...C.stairs.map((f) => f.name)]);
-    const TAGS = new Set(['court-stair', 'garden-set-rock', 'garden-little-bridge']);
+    const TAGS = new Set(['court-stair', 'garden-set-rock']);
     // (the arched bridge, up to its crown; gate 3's gatehouse stands into the garden with a top nobody reaches)
     const A: Rect & { crown: number } = GARDEN_PLAN.bridge;
     const bridge = (s: Solid) => s.box.min.x >= A.x0 - 0.5 && s.box.max.x <= A.x1 + 0.5 && s.box.min.z >= A.z0 - 0.5 && s.box.max.z <= A.z1 + 0.5 && s.box.max.y <= COURT.floor + A.crown + EPS;
