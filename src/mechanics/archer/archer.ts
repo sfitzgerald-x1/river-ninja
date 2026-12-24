@@ -2872,15 +2872,16 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    *  archer is neither shooting nor cooling (its arrow in the air is read from the world's arrow records). */
   pressureFacts(): PressureFacts {
     const live = !this.dead && !this.retired;
+    const held = live && !!this.lastCtx && !!this.squad?.turn?.heldBack(this.id, this.lastCtx.time);
     if (this.slotTurn && !(this.cooldown > 0) && this.shot === 'none') this.slotTurn = false;
     return {
       shootingAt: live && (this.shot === 'draw' || this.shot === 'release') ? this.slotTo : null,
       coolingAt: live && this.slotTurn && this.cooldown > 0 ? this.slotTo : null,
-      eligibleAt: live ? this.elig.eligibleAt : -Infinity,
+      eligibleAt: live && !held ? this.elig.eligibleAt : -Infinity,
       eligibleSince: this.elig.eligibleSince,
       waitsFor: this.elig.waitFor,
       waitRange: this.elig.waitRange,
-      admitAt: live ? this.elig.admitAt : -Infinity,
+      admitAt: live && !held ? this.elig.admitAt : -Infinity,
       fortBidAt: live ? this.fortBidAt : -Infinity,
       fortBid: this.fortBid,
       fortGapAt: this.fortGapAt,
