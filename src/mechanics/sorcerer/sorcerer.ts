@@ -2080,7 +2080,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         const aimRaise = this.lift > 1 ? this.raiseOver(g) : 0;
         this.raised = damp(this.raised, aimRaise, 8, dt);
       }
-    } else if (!settled) {
+    } else {
       this.raised = damp(this.raised, this.lift > 1 ? clamp(this.footing - g, 0, FLIGHT.follow) : 0, 8, dt);
     }
     // (nor does his height over the ground change while his warning runs, the lead: what the player must never see again is him dropping while he charges)
