@@ -1891,24 +1891,26 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private returnToDeck(ctx: SimContext): void {
     const G = this.ground!;
     const goal = this.fightAt ?? this.post;
-    // Always pick the clearest open bearing that lands on G.at !== null (never fly straight into a parapet/post toward post!)
-    const eye = { x: this.pos.x, y: this.pos.y + 0.9, z: this.pos.z };
+    // First try normal flyTo(goal); only if flyTo has no clear bearing (blocked by a post/parapet!) pick the clearest capsule-open bearing back onto G.at !== null.
+    if (this.flyTo(ctx, goal, SORCERER.fly, 0.5) && this.heading) return;
     let best: { x: number; z: number } | null = null;
     let bestScore = -Infinity;
     for (let i = 0; i < SORCERER_AI.bearings; i++) {
       const f = forwardFromYaw((i / SORCERER_AI.bearings) * Math.PI * 2);
-      for (const dist of [2.5, 4.0, 1.5]) {
-        const x = this.pos.x + f.x * dist;
-        const z = this.pos.z + f.z * dist;
-        if (G.at(ctx, x, z) === null) continue;
-        if (!ctx.physics.lineOfSight(eye, { x, y: this.pos.y + 0.9, z })) continue;
-        const score = -Math.hypot(x - goal.x, z - goal.z) + dist * 0.5;
-        if (score > bestScore) { bestScore = score; best = f; }
-        break;
-      }
+      const r = G.reach(ctx, this.pos, f, 3.0);
+      if (r < 1.2) continue;
+      const x = this.pos.x + f.x * Math.min(r, 2.5);
+      const z = this.pos.z + f.z * Math.min(r, 2.5);
+      if (G.at(ctx, x, z) === null) continue;
+      const score = -Math.hypot(x - goal.x, z - goal.z) + r * 0.5;
+      if (score > bestScore) { bestScore = score; best = f; }
     }
-    if (best) this.go(best, SORCERER.fly);
-    else this.flyTo(ctx, goal, SORCERER.fly, 0.5);
+    if (best) { this.go(best, SORCERER.fly); return; }
+    const p = ctx.player;
+    if (p?.alive()) {
+      const to = this.warpSpot(ctx, p.pos, SORCERER.fan.near) ?? this.warpSpot(ctx, p.pos, 4) ?? this.deckWarpFallback(ctx, p.pos);
+      if (to) { this.astray = false; this.vanish(ctx, to); }
+    }
   }
   /** Last-resort deck warp when player stares straight into the shaft (no wholeOnScreen spot): any clear deck spot >= 4 m from P with LOS to P so he exits the overhead blind spot and casts a ground-warned ring. */
   private deckWarpFallback(ctx: SimContext, P: Vec3): Vec3 | null {
