@@ -33,11 +33,13 @@ import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { HeartTracker, enterWithHearts } from './hearts';
 import { HeartBattles } from './battles';
 import { createGardenBattle, prepareGardenGate, type GardenBattle } from './gardenBattle';
+import { createGardenGroupsBattle, prepareGardenGroupDoors, type GardenGroupsBattle } from './gardenGroups';
 import { BossEntrance } from './bossEntrance';
 import { GARDEN_OPENING_ID, GARDEN_SPRING_GATE_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, overTrigger, springGateSpec } from './gardenOpening';
 import { GARDEN_SEAL_XZ, gardenOpeningSeenBySave, gardenResumePose, type GardenSeason } from './gardenSeasonSave';
 import { GardenIntroShogun } from '../mechanics/boss/master/gardenIntro';
 import { GARDEN_BATTLE_GROUP, GARDEN_BATTLE_ON, placeGardenBattle } from '../world/journey/palace/gardenBattle';
+import { GARDEN_GROUPS_ON, placeGardenGroups } from '../world/journey/palace/gardenGroups';
 import { COURT_GATE, COURT_HEAD_SHRINE } from '../world/journey/palace/courtKeepers';
 import { PLAYER } from '../mechanics/shared/tuning';
 import { LocalLeaderboard, boardKey } from './leaderboard';
@@ -85,12 +87,14 @@ const chapter = chapterEnd(level);
 // (read here already: the garden's battle has to know of a practice start before the Sim is built. Any ?at= counts, so every debug start does)
 const params = gatedParams(location.search);
 // &opening=1 (debug builds only): a practice start for the Shogun's opening scene in the temple's garden. Without an ?at= he starts at the foot of the steps, where it begins
-if (debugAllowed() && params.get('opening') === '1' && !params.has('at')) {
+// &spring=1 (debug builds only): the same place, but the scene counts as seen, so the garden's first season opens at once
+const springFirst = debugAllowed() && params.get('spring') === '1';
+if (debugAllowed() && (params.get('opening') === '1' || springFirst) && !params.has('at')) {
   if (level.barredGates?.some((g) => g.id === COURT_GATE.id)) {
     const { x, y, z } = boxCenter(openingFromPlan(level).trigger);
     params.set('at', `${x},${y},${z}`);
     if (!params.has('yaw')) params.set('yaw', '0'); // (toward the seal)
-  } else console.warn('[debug start] &opening=1: this level has no temple court gate (TEMPLE_COURT_ON); starting normally');
+  } else console.warn('[debug start] &opening=1 / &spring=1: this level has no temple court gate (TEMPLE_COURT_ON); starting normally');
 }
 const PRACTICE = isPractice(params);
 // the battle in the temple's garden (gardenBattle.ts), where the level has the garden's people. Its switch is off: then nothing here is touched and `garden` stays null.
@@ -98,9 +102,17 @@ const PRACTICE = isPractice(params);
 // &act=2, &act=3 and &act=4 (practice starts only) preview a later act: act 1 has no wave then, and `opensAt` passes over the acts between
 const gardenAct = PRACTICE ? params.get('act') : null;
 const noWave = gardenAct === '2' || gardenAct === '3' || gardenAct === '4';
-if (GARDEN_BATTLE_ON.acts && level.spawns.enemies.some((e) => e.groupId === GARDEN_BATTLE_GROUP)) placeGardenBattle(level, GARDEN_BATTLE_ON.acts, noWave);
-const gardenSetup = prepareGardenGate(level);
+// In four seasons (gardenGroups.ts) it has a switch of its own, off as well: then that battle takes the place of the first one, and all four doors' leaves leave the level.
+const inSeasons = GARDEN_GROUPS_ON.on && level.spawns.enemies.some((e) => e.groupId === GARDEN_BATTLE_GROUP);
+if (springFirst && !inSeasons) console.warn('[debug start] &spring=1: the garden is not fought in seasons here (GARDEN_GROUPS_ON); no season opens');
+if (inSeasons) placeGardenGroups(level);
+else if (GARDEN_BATTLE_ON.acts && level.spawns.enemies.some((e) => e.groupId === GARDEN_BATTLE_GROUP)) placeGardenBattle(level, GARDEN_BATTLE_ON.acts, noWave);
+const seasonsSetup = inSeasons ? prepareGardenGroupDoors(level) : null;
+const gardenSetup = seasonsSetup ? null : prepareGardenGate(level); // (both battles have the same number: never the two of them)
+/** The leaves that stand shut until the battle is made; null: this level has none. */
+const gardenLeaves: Solid[] | null = seasonsSetup ? Object.values(seasonsSetup.doorSolids).flat() : (gardenSetup?.gateSolids ?? null);
 let garden: GardenBattle | null = null; // (made once the world is there to show its gate)
+let seasons: GardenGroupsBattle | null = null; // (the same one, where it is fought in seasons)
 const sim = new Sim(level, { activation: true });
 const cam = new ThirdPersonCamera();
 /** The cemetery's three old trees are drawn as part of the graves and never fade: they stop the camera like a wall. */
@@ -176,8 +188,8 @@ const battles = new HeartBattles(level, saved, {
   onReset: (groupId) => garden?.onReset(groupId),
   onRewind: () => garden?.rewind(),
 });
-/** Seasons of the garden's battle won in this run. Today's battle has no seasons yet (its acts are in their first order), so nothing raises it here: it is carried as it was loaded. */
-const gardenSeasons = (saved?.gardenSeasons ?? 0) as 0 | GardenSeason;
+/** Seasons of the garden's battle won in this run. Only the battle in seasons raises it (`onSeasonWon`); with the first one it is carried as it was loaded. */
+let gardenSeasons = (saved?.gardenSeasons ?? 0) as 0 | GardenSeason;
 /** Is this resume point beyond the temple's gate? */
 function pastGarden(id: number | null): boolean {
   const order = resumePointsOf(level).map((c) => c.id), first = order.indexOf(COURT_HEAD_SHRINE.id);
@@ -185,7 +197,7 @@ function pastGarden(id: number | null): boolean {
 }
 /** With a season won he resumes on the garden's seal, looking at the next season's door, until he has reached a point beyond the temple's gate. */
 function sealPoint(): ResumePoint | null {
-  if (!gardenSetup || gardenSeasons === 0 || pastGarden(shrineTracker.last)) return null;
+  if (!gardenLeaves || gardenSeasons === 0 || pastGarden(shrineTracker.last)) return null;
   const { x, z } = GARDEN_SEAL_XZ;
   return { ...gardenResumePose(gardenSeasons, sim.physics.groundHeight(x, z, openingFromPlan(level).seal.y + 1).y), shrineId: shrineTracker.last };
 }
@@ -220,7 +232,7 @@ if (saved) {
 const camSeg = { from: cam.target, to: { x: 0, y: 0, z: 0 } };
 const gates = new GateController(sim, {
   swing: true,
-  ...(barred || gardenSetup ? { extraSolids: () => [...(barred?.solids() ?? []), ...(garden?.solids() ?? gardenSetup?.gateSolids ?? [])] } : {}),
+  ...(barred || gardenLeaves ? { extraSolids: () => [...(barred?.solids() ?? []), ...(garden?.solids() ?? gardenLeaves ?? [])] } : {}),
   camera: () => {
     camSeg.from = cam.target;
     cam.idealEye(camSeg.to);
@@ -323,10 +335,10 @@ cam.snap(player.pos, level.spawns.playerYaw);
 // the sim time an in-step event belongs to (the end of that step; slow-motion steps are shorter than FIXED_DT)
 let stepDt = FIXED_DT;
 const world = components.createWorldRenderer();
-if (gardenSetup) level.solids.push(...gardenSetup.gateSolids); // (the world draws the garden's gate from the level, so it is in it for this one call)
+if (gardenLeaves) level.solids.push(...gardenLeaves); // (the world draws the garden's doors from the level, so they are in it for this one call)
 world.init(level, stage.scene, stage.renderer, sim.events, () => sim.time + stepDt); // same event clock as chars / VFX
+if (gardenLeaves) level.solids.splice(level.solids.length - gardenLeaves.length);
 if (gardenSetup) {
-  level.solids.splice(-gardenSetup.gateSolids.length);
   garden = createGardenBattle({
     sim,
     setup: gardenSetup,
@@ -340,11 +352,29 @@ if (gardenSetup) {
     reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
   });
 }
+if (seasonsSetup) {
+  garden = seasons = createGardenGroupsBattle({
+    sim,
+    setup: seasonsSetup,
+    battles,
+    spawn: (spawns) => components.spawnSome(sim, level, spawns),
+    placed: (id) => prevPos.delete(id),
+    onDoorChange: (group, state) => world.setGardenDoorOpen?.(group, state),
+    onPagodaLit: (lit) => world.setPagodaLit?.(lit),
+    wonSeasons: gardenSeasons,
+    onSeasonWon: (won) => {
+      gardenSeasons = won;
+      saveDue = true; // (he is healed: written at the end of this very step)
+    },
+    seen: saved?.seenEntrances,
+    reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+  });
+}
 // THE SHOGUN's OPENING SCENE (gardenOpening.ts). He sits on the seal and the temple's gate is told to stand open, until the player stands at the foot of the steps. Then Shots A to D play
 // while time stands still, and the battle opens its first act in the step after them. He is a picture (GardenIntroShogun): no actor of the sim, no bar, no target.
 const courtGate = level.barredGates?.find((g) => g.id === COURT_GATE.id);
 const openingPlaces = courtGate ? openingFromPlan(level) : null;
-const openingPast = gardenOpeningSeenBySave(saved) || battles.held.won.has(GARDEN_BATTLE_GROUP) || !!saved?.opened?.includes(COURT_GATE.id) || pastGarden(shrineTracker.last);
+const openingPast = springFirst || gardenOpeningSeenBySave(saved) || battles.held.won.has(GARDEN_BATTLE_GROUP) || !!saved?.opened?.includes(COURT_GATE.id) || pastGarden(shrineTracker.last);
 const introShogun = openingPlaces && !openingPast ? new GardenIntroShogun({ seal: openingPlaces.seal, gate: openingPlaces.gate }) : null;
 /** Entrance controller for the garden: uses the battle's controller when active, or a standalone one for a walk-through garden with no enemies. */
 const sceneEntrance = garden?.entrance ?? (openingPlaces ? new BossEntrance({ seen: saved?.seenEntrances, reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches }) : null);
@@ -738,7 +768,10 @@ function rewind(si: SimContext['input']): void {
     shut: (opened) => barred?.reset(opened) ?? [],
     refill: (spent) => pickups.reset(spent),
     spawn: (spawns) => components.spawnSome(sim, level, spawns),
-    settle: () => barred?.restore(),
+    settle: () => {
+      seasons?.settle(); // (first: the keepers of the seasons he has won hold no gate)
+      barred?.restore();
+    },
   }, battles.held);
   components.forgetKills(garden ? [...back, ...garden.latecomers] : back); // a stealth kill or a finisher on one who came back heals him again (score and hearts: never twice)
   killedIds.clear();
