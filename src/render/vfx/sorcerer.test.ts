@@ -93,8 +93,8 @@ describe('gallery fire', () => {
       const solids = [{box:box3(-width/2,y-.3,-depth/2,width/2,y,depth/2)}];
       const physics = new PhysicsWorld({terrain,solids,zones:[],rivers:[]} as unknown as Level);
       expect(fireDeck(physics,v3(0,y,0),2.2)).toBeUndefined();
-      for (const dy of [-.5,0,.5]) expect(fireDeck(physics,v3(0,y,0),1.2,y+dy)!.height(0,0)).toBe(y);
-      for (const dy of [-.51,.51]) expect(fireDeck(physics,v3(0,y,0),1.2,y+dy)!.height(0,0)).toBeNaN();
+      for (const dy of [-.25,0,.25]) expect(fireDeck(physics,v3(0,y,0),1.2,y+dy)!.height(0,0)).toBe(y);
+      for (const dy of [-.26,.26]) expect(fireDeck(physics,v3(0,y,0),1.2,y+dy)!.height(0,0)).toBeNaN();
     }
   });
   it('marks the Watch gallery, narrow stair head and lookout at their own heights, not the well cap or roof', () => {
@@ -110,9 +110,11 @@ describe('gallery fire', () => {
     const floor = fireDeck(physics, v3(W.x,y,W.z), 16, y)!;
     expect(floor.height(W.x,W.z)).toBeNaN(); // well
     expect(floor.height(W.x+4,W.z)).toBe(y); // below roof
-    expect(floor.height(landing.x,landing.z)).toBeCloseTo(landing.y);
+    expect(floor.height(landing.x,landing.z)).toBeNaN(); // stair head needs its own height
     expect(floor.height(bay.x,bay.z)).toBeNaN(); // 0.6 m lower: separate announcement
-    const marks = [v3(W.x+4,y,W.z),landing,bay].map((p,i) => ({...p,deckY:i===2?bay.y:y,radius:1.2,left:.5,of:1}));
+    const rim = centre(tags.cover);
+    expect(fireDeck(physics,bay,2,bay.y)!.height(rim.x,rim.z)).toBeNaN();
+    const marks = [v3(W.x+4,y,W.z),landing,bay].map(p => ({...p,deckY:p.y,radius:1.2,left:.5,of:1}));
     const caster = him({pos:marks[0],rainMarks:marks});
     const zones = marks.map((pos,id) => ({id,pos,deckY:pos.deckY,radius:1.2,age:.5,duration:2,faction:'enemy' as const}));
     frame([caster],[],zones);
@@ -122,7 +124,13 @@ describe('gallery fire', () => {
       expect(feet.some(h => Math.abs(h-p.y)<.001)).toBe(true);
       expect(low().at.some(f => Math.hypot(f.x-p.x,f.z-p.z)<1 && Math.abs(f.y-p.y)<.1)).toBe(true);
     }
-    expect(feet.every(h => h < centre(tags.well).y && h < centre(tags.roof).y)).toBe(true);
+    expect(feet.every(h => h < rim.y && h < centre(tags.well).y && h < centre(tags.roof).y)).toBe(true);
+    for (const tag of [tags.rail,tags.breakRail]) {
+      const rail = centre(tag);
+      expect(fireDeck(physics,rail,1.2,rail.y)!.height(rail.x,rail.z)).toBeNaN();
+      caster.rainMarks = [{...rail,deckY:rail.y,radius:1.2,left:.5,of:1}]; frame([caster]);
+      for (let i=0; i<discs.instanceCount; i++) expect(foot.getY(i)-.025).not.toBeCloseTo(rail.y);
+    }
     expect(scene.getObjectByName('Rain embers')!.visible).toBe(false);
     caster.rainMarks = marks.map(({deckY,...m}) => m); frame([caster]);
     expect(scene.getObjectByName('Rain embers')!.visible).toBe(true);

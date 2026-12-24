@@ -106,6 +106,7 @@ export const LIEUTENANT = {
     lost: 4, // s without a sight of him: over
     stepNear: 3.5, // m: he stands this close below him…
     stepWait: 1.5, // …this long in vain: out of reach, though less than BANDIT_AI.overhead up
+    askNear: 1, // m from where he asked last: right below the player he asks again
     stepKeep: 3, // m round that place in which it stays so: up there again, the guard is up at once…
     stepLose: 3.5, // …and, once it is up, stays up this far from it
     gain: 0.5, // m nearer to the player than ever in this try: that is headway, less is not
@@ -200,8 +201,9 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   private upT = 0;
   /** THE END OF A WAY that is none for his legs (a bank too steep between two points of the maps: he got 0.4 m up it, within his swing's height and 2 m short of
    *  the player, and neither struck nor guarded). `to`: the place it led to; `near`: the nearest he has come; `t`: s since; `ends`: how often since then a way
-   *  was over by its height alone, he within his swing's height and still away from the player (`on`: he had one a step ago). */
-  private wayEnd: { to: Vec3; near: number; t: number; ends: number; on: boolean } | null = null;
+   *  was over by its height alone, he within his swing's height and still away from the player (`on`: he had one a step ago;
+   *  `began`: how far off he was at its start). */
+  private wayEnd: { to: Vec3; near: number; t: number; ends: number; on: boolean; began: number } | null = null;
   /** …and the place given up for it, until the player has left it. */
   private spent: Vec3 | null = null;
   /** s the player has been up there without standing. */
@@ -317,12 +319,48 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   /** Above his swing, though less than BANDIT_AI.overhead up, and he stands below that place, or has stood there in vain: he asks for a way there too, or he
    *  would neither walk nor guard. (From the moment he stands there: put only after perch.stepWait, the question's time came on top of that wait.) */
   protected override outOfSwing(at: Readonly<Vec3>, dy: number): boolean {
-    const S = LIEUTENANT.perch, by = (p: Readonly<Vec3> | null | undefined): boolean => !!p && distXZ(p, at) <= S.stepKeep;
-    return dy > BANDIT_AI.swingDy && (by(this.stepSpot?.at) || by(this.belowAt));
+    return dy > BANDIT_AI.swingDy && (this.isBy(this.stepSpot?.at, at) || this.isBy(this.belowAt, at));
+  }
+  private isBy(p: Readonly<Vec3> | null | undefined, at: Readonly<Vec3>): boolean {
+    return !!p && distXZ(p, at) <= LIEUTENANT.perch.stepKeep;
+  }
+  /** A way the early question has found, kept and not walked. */
+  private held: object | null = null;
+  /** THE EARLY QUESTION ONLY PREPARES THE ANSWER. Till he has stood there in vain he goes on by himself, as ever: half-way up a bank already, a way led him back
+   *  down to a worse place (1.3 m, 53 degrees: 17 blows instead of 39). Then the way is asked for from where he stands. */
+  protected override follows(at: Readonly<Vec3>, dy: number): boolean {
+    if (!this.way) {
+      this.held = null;
+      return true;
+    }
+    const early = dy > BANDIT_AI.swingDy && dy <= BANDIT_AI.overhead && !this.onSolid && !this.isBy(this.stepSpot?.at, at) && this.isBy(this.belowAt, at);
+    if (early && (this.held || !this.walked)) {
+      this.held = this.way;
+      return false;
+    }
+    if (this.held) {
+      this.held = null;
+      this.dropWay();
+      return false;
+    }
+    this.walked = true;
+    return true;
+  }
+  /** Has he walked a way since he last had none? */
+  private walked = false;
+  protected override dropWay(): void {
+    super.dropWay();
+    this.held = null;
+    this.walked = false;
+  }
+  protected override wayTo(at: Readonly<Vec3>): 'way' | 'none' | 'open' {
+    return this.held && this.held === this.way ? 'open' : super.wayTo(at);
   }
   /** What his own legs have given up stays given up as long as his guard stays up for it: a new try at wayMoved, and it would come down before. */
   protected override leftPlace(at: Readonly<Vec3>, no: { readonly at: Vec3; readonly from: Vec3 | null }): boolean {
-    return no.from ? super.leftPlace(at, no) : dist3(at, no.at) > LIEUTENANT.perch.stepLose;
+    if (!no.from) return dist3(at, no.at) > LIEUTENANT.perch.stepLose;
+    // (right below him a no from farther off counts no more: from 3.4 m away there was none, from the bank's foot there was)
+    return super.leftPlace(at, no) || (!this.siege && distXZ(this.pos, at) <= BANDIT_AI.engageDistance + 0.3 && distXZ(this.pos, no.from) > LIEUTENANT.perch.askNear);
   }
   /** A way that leaves his own ground is none: his border, or in its place the ground of his battle (`barred`, everybody's). Nor is one through water
    *  his legs refuse. */
@@ -488,7 +526,8 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     if (this.spent && distXZ(this.spent, at) > S.stepLose) this.spent = null;
     if (this.spent) return dy > MOVE.stepHeight;
     if (this.wayEnd && distXZ(this.wayEnd.to, at) > S.stepLose) this.wayEnd = null;
-    if (this.wayTo(at) === 'way') this.wayEnd ??= { to: { ...at }, near: Infinity, t: 0, ends: 0, on: true };
+    // (…or he has stood there in vain and got up a little by himself: level with the player, too far to strike, and no nearer)
+    if (this.wayTo(at) === 'way' || (this.isBy(this.stepSpot?.at, at) && dy <= BANDIT_AI.swingDy)) this.wayEnd ??= { to: { ...at }, near: Infinity, t: 0, ends: 0, on: false, began: off };
     const e = this.wayEnd, on = this.wayTo(at) === 'way';
     if (!e) return false;
     if (this.action === 'windup' || off <= BANDIT_AI.swingStart || off < e.near - S.gain) {
@@ -497,8 +536,9 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     } else if (this.grounded && !this.onSolid && dy > MOVE.stepHeight) {
       if (off <= S.stepNear) e.t += ctx.dt;
       // (0.4 m up a bank of 53 degrees, 7 m beside the player: over, back along its foot, the same way again, and so for good)
-      if (e.on && !on && dy <= BANDIT_AI.swingDy) e.ends++;
+      if (e.on && !on && dy <= BANDIT_AI.swingDy) e.ends += e.began <= S.stepNear && e.began - off < S.gain ? S.wayEnds : 1; // (from right below him: once is enough)
     }
+    if (on && !e.on) e.began = off;
     e.on = on;
     // (his way is over, and he is still no nearer: that is known sooner than on one he still walks, where a man of his may be before him)
     if (e.ends < S.wayEnds && e.t < (on ? S.noBlow : S.wayOver)) return false;

@@ -6,6 +6,7 @@ import { scriptedInput } from '../../core/input';
 import { angleDiff, box3 } from '../../core/math';
 import { at, engage, graveyard, roninSpawns, setup, setupReal, solid } from '../../mechanics/ronin/testkit';
 import { RONIN } from '../../mechanics/shared/tuning';
+import { katanaBow, katanaPointY, katanaPointZ } from '../../render/characters/dimensions';
 import { Library } from '../../render/characters/library';
 import { joints, model } from '../../render/characters/model';
 import { Rig } from '../../render/characters/pose';
@@ -33,7 +34,7 @@ it('recovers from the displayed partial iai when a grave stops the live dash on 
     w.step();
     const v = w.ronin.view();
     rig.pose(v, FIXED_DT);
-    const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
+    const tip = new Vector3(0, katanaPointY, katanaPointZ).applyMatrix4(rig.parts.sword.matrixWorld);
     if (v.anim === 'thrust') {
       thrust++;
       expect(v.animProgress).toBeCloseTo(0.093, 2);
@@ -109,7 +110,7 @@ it.each(['step', 'feint', 'dash'] as const)('draws clear through live Ronin %s c
     const v = w.ronin.view();
     rig.pose(v, FIXED_DT);
     const m = rig.parts.sword.matrixWorld;
-    const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(m);
+    const tip = new Vector3(0, katanaPointY, katanaPointZ).applyMatrix4(m);
     planted(rig);
     if (prev) expect(tip.distanceTo(prev), `tip step at ${tick}`).toBeLessThan(dash ? 0.54 : 0.33);
     const collar = new Vector3(0.224, 0.015, 0.398).applyMatrix4(rig.parts.hips.matrixWorld);
@@ -130,7 +131,10 @@ it.each(['step', 'feint', 'dash'] as const)('draws clear through live Ronin %s c
     // shawl is behind the shoulder; the cut must stay on the open side.
     for (let i = 0; i <= 16; i++) {
       const f = i / 16;
-      const edge = new Vector3(0, 0.122 * f * f, 0.154 + 0.905 * f).applyMatrix4(m);
+      // Interpolate the rendered rings, including the steeper final segment.
+      const ring = Math.min(8, Math.floor(f * 9));
+      const y = katanaBow(ring / 9) * (ring + 1 - f * 9) + katanaBow((ring + 1) / 9) * (f * 9 - ring);
+      const edge = new Vector3(0, y, 0.154 + 0.905 * f).applyMatrix4(m);
       // The collar sits 40 cm off centre. Only a point actually inside
       // the mouth/guard can fall inside the free-blade clearance circle.
       if (edge.distanceTo(collar) > 0.08) expect(Math.hypot(edge.x, edge.z)).toBeGreaterThan(0.44);
@@ -176,7 +180,7 @@ it.each([0, 7, 14])('centres the actual enemyRush hit against a player advancing
     const v = w.ronin.view();
     rig.pose(v, FIXED_DT);
     const m = rig.parts.sword.matrixWorld;
-    const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(m);
+    const tip = new Vector3(0, katanaPointY, katanaPointZ).applyMatrix4(m);
     const steel = tip.distanceTo(new Vector3(0, 0, 0.154).applyMatrix4(m));
     if (v.anim === 'windup' && v.animProgress > 0.8) {
       expect(steel).toBeGreaterThan(length);
@@ -219,7 +223,7 @@ it.each([6, 8, 9, 9.6, 9.94])(
       w.step();
       const v = w.ronin.view();
       rig.pose(v, FIXED_DT);
-      const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
+      const tip = new Vector3(0, katanaPointY, katanaPointZ).applyMatrix4(rig.parts.sword.matrixWorld);
       if (!hitAt && w.events('hit', (h) => h.kind === 'enemyRush' && h.targetId === w.player.id).length) {
         expect(v.anim).toBe('thrust');
         hitAt = v.animProgress;
@@ -346,7 +350,7 @@ it.each([30, 60, 144])('leaves a trailing wake but stays guarded through a live 
     w.ctx(),
   );
   rig.pose(before, 1 / hz);
-  const last = new Vector3(0, 0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
+  const last = new Vector3(0, katanaPointY, katanaPointZ).applyMatrix4(rig.parts.sword.matrixWorld);
   let tick = 0,
     arrived = false,
     folded = false;
@@ -359,7 +363,7 @@ it.each([30, 60, 144])('leaves a trailing wake but stays guarded through a live 
     const v = r.view();
     rig.pose(v, 1 / hz);
     const { bow, chest, offhand, handL, handR, sword } = rig.parts;
-    const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld);
+    const tip = new Vector3(0, katanaPointY, katanaPointZ).applyMatrix4(sword.matrixWorld);
     expect(tip.distanceTo(last)).toBeLessThan(0.08);
     last.copy(tip);
     expect(v.exposed).toBe(false);

@@ -10,6 +10,8 @@ import { at, engage, masterSpawn, pastEngageBeat, setup, setupReal } from '../..
 import { MASTER_AI, MH } from '../../mechanics/boss/master/master';
 import { Library } from '../../render/characters/library';
 import { Rig } from '../../render/characters/pose';
+import { model } from '../../render/characters/model';
+import { lastSection, steel as templeSteel, stroke as templeStroke } from '../../render/characters/shogun';
 import { Scarf } from '../../render/characters/scarf';
 import { Traces } from '../../render/characters/traces';
 import { bodyRadius, masterPointZ } from '../../render/characters/dimensions';
@@ -727,6 +729,72 @@ it.each(['approach', 'chain', 'rush', 'step'] as const)(
     rig.dispose();
   },
 );
+
+// Last steel chord and first ink chord, taken from the actual ring centres.
+// As the tip closes, the join slides back along the last chord.
+function seamChords() {
+  const g = model('shogun', 'shogun', true);
+  const { position, swatch, uv } = g.attributes;
+  const chord = (dye: number, last: boolean) => {
+    const rows: Vector3[] = [];
+    for (let i = 0; i < position.count; i++) {
+      if (swatch.getY(i) !== dye) continue;
+      if (uv.getX(i) === 0) rows.push(new Vector3().fromBufferAttribute(position, i));
+      if (uv.getX(i) === 0.5) rows.at(-1)!.lerp(new Vector3().fromBufferAttribute(position, i), 0.5);
+    }
+    const end = last ? rows.length - 1 : 1;
+    return rows[end].sub(rows[end - 1]);
+  };
+  const pair = [chord(templeSteel, true), chord(templeStroke, false)];
+  g.dispose();
+  return pair;
+}
+
+it.each([false, true])('continues the blade through all eleven swings and fades (cracked %s)', (cracked) => {
+  const [steel, ink] = seamChords();
+  for (const move of ['chain', 'dashChain', 'counter', 'antiAir', 'step', 'heavyStep', 'rush'] as const) {
+    const kind = move === 'dashChain' ? 'chain' : move === 'heavyStep' ? 'step' : move;
+    const w = setup(at(0, 0, kind === 'step' ? -3 : kind === 'rush' ? -4 : kind === 'chain' ? 1 : 4));
+    const rig = new Rig(library, 'shogun', 'shogun');
+    w.sim.events.on('swipe', (e) => rig.swipe(e));
+    let max = 0, visible = 0, widthError = 0;
+    for (let tick = -54; tick < 150; tick++) {
+      if (!tick) expect(w.master.debugStartAttack(kind, w.ctx())).toBe(true);
+      if (tick >= 0) w.step();
+      const v = w.master.view();
+      v.armourCracked = cracked;
+      if (move === 'dashChain' && tick < 0 && tick >= -13) {
+        v.footwork = 'dashIn';
+        v.footworkT = (tick + 13) / 13;
+      }
+      if (move === 'heavyStep' && v.anim === 'shadowStep') v.heavyCut = true;
+      rig.pose(v, FIXED_DT);
+      const edge = rig.parts.offhand.matrixWorld;
+      if (edge.determinant()) {
+        const blade = rig.parts.sword.matrixWorld;
+        const tangent = steel.clone().transformDirection(blade);
+        const span = new Vector3().setFromMatrixColumn(edge, 2);
+        const t = Math.min(1, span.length() / 0.09);
+        const close = 1 - t * t * (3 - 2 * t);
+        const inset = new Vector3(0, lastSection.y, lastSection.z).applyMatrix4(blade)
+          .sub(new Vector3().setFromMatrixPosition(blade));
+        const first = span.addScaledVector(inset, -close).multiplyScalar(ink.z);
+        max = Math.max(max, tangent.angleTo(first) * 180 / Math.PI);
+        for (const axis of [0, 1]) {
+          const delta = new Vector3().setFromMatrixColumn(edge, axis).sub(new Vector3().setFromMatrixColumn(blade, axis));
+          widthError = Math.max(widthError, delta.length());
+        }
+        visible++;
+      }
+      if (tick > 5 && (v.anim === 'walk' || v.anim === 'idle')) break;
+    }
+    expect(w.events('swipe').length, move).toBe(kind === 'chain' ? 3 : 1);
+    expect(visible > 0, move).toBe(kind !== 'antiAir'); // vertical cut has no ink
+    expect(max, move).toBeLessThan(2);
+    expect(widthError, move).toBeLessThan(1e-6);
+    rig.dispose();
+  }
+});
 
 it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the swipe tick during %s', (kind) => {
   const w = setup(at(0, 0, kind === 'step' ? -3 : kind === 'chain' ? 1 : 4));

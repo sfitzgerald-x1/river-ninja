@@ -1221,4 +1221,65 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
     expect(most).toBeLessThanOrEqual(2);
     expect(soonest).toBeGreaterThanOrEqual(L.apart - 1e-6);
   });
+
+  describe('EnemySpawn.hpMul', () => {
+    it('absent plays step for step as today; 1.5x scales full health, rounds up fractional hits, scales sixDue() half-health share, Berserk respect share, and respawn restore', () => {
+      const trace = (hpMul?: number) => {
+        const d = duel(at(0, 0, 0), at(0, 0, 9), hpMul === undefined ? {} : { extra: { hpMul } });
+        const out: string[] = [];
+        for (let i = 0; i < Math.round(4 / FIXED_DT); i++) {
+          d.w.player.health.hp = d.w.player.health.max;
+          d.step();
+          const v = d.she.view();
+          out.push(`${v.hp}/${v.maxHp}:${d.she.pos.x.toFixed(3)},${d.she.pos.z.toFixed(3)}:${v.anim}`);
+        }
+        return out;
+      };
+      expect(trace(undefined)).toEqual(trace(1));
+
+      // Fractional multiplier rounds up (Math.ceil)
+      const dFrac = duel(at(0, 0, 0), at(0, 0, 9), { extra: { hpMul: 1.2 } });
+      expect(dFrac.she.maxHp()).toBe(Math.ceil(SORCERESS.hp * 1.2));
+
+      // 1.5x: 132 HP (14 ten-dmg blows vs 9 at 88 HP); sixDue() stays false at 69 HP and turns true at <= 66 HP
+      const expected = Math.ceil(SORCERESS.hp * 1.5);
+      const d = duel(at(0, 0, 0), at(0, 0, 9), { extra: { hpMul: 1.5 } });
+      const s = d.she;
+      expect(s.maxHp()).toBe(expected);
+      expect(s.view().maxHp).toBe(expected);
+      const sixDue = () => (s as unknown as { sixDue(): boolean }).sixDue();
+      s.health.hp = SORCERESS.hp * SORCERESS.lights.sixAt + 25; // 69 > 66 (old half was 44)
+      expect(sixDue(), 'above half of 1.5x health: still 3 lights').toBe(false);
+      s.health.hp = expected * SORCERESS.lights.sixAt; // 66 == half of 132
+      expect(sixDue(), 'at half of 1.5x health: 6 lights due').toBe(true);
+
+      // Berserk respect scales with 1.5x maxHp
+      const respect = (s as unknown as { respect: { step(on: boolean, aware: boolean): string; took(d: number): void } }).respect;
+      expect(respect.step(true, true)).toBe('wary');
+      respect.took(SORCERESS.hp * 0.5 + 5); // 49 > 44 (old half), < 66 (1.5x half)
+      expect(respect.step(true, true)).toBe('wary');
+      respect.took(30); // 79 > 66
+      expect(respect.step(true, true)).toBe('away');
+
+      // Blow count with 10-dmg sword hits (14 vs 9 at 1x) & restore after playerRespawn
+      const countBlows = (hpMul?: number) => {
+        const dx = duel(at(0, 0, 0), at(0, 0, 9), hpMul === undefined ? {} : { extra: { hpMul } });
+        let hits = 0;
+        while (dx.she.alive() && hits < 50) {
+          if (dx.she.debug().gone) back(dx);
+          land(dx, 'swipe', 10);
+          hits++;
+        }
+        return { max: dx.she.maxHp(), hits };
+      };
+      expect(countBlows(undefined)).toEqual({ max: SORCERESS.hp, hits: Math.ceil(SORCERESS.hp / 10) });
+      expect(countBlows(1.5)).toEqual({ max: expected, hits: Math.ceil(expected / 10) });
+      const d2 = duel(at(0, 0, 0), at(0, 0, 9), { extra: { hpMul: 1.5 } });
+      d2.she.health.damage(50);
+      expect(d2.she.hp()).toBe(expected - 50);
+      d2.w.sim.events.emit('playerRespawn', { pos: { ...d2.w.player.pos } });
+      expect(d2.she.hp()).toBe(expected);
+      expect(d2.she.maxHp()).toBe(expected);
+    });
+  });
 });

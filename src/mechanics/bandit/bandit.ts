@@ -2849,7 +2849,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
 
   // ---------------------------------------------------------------- a way on foot to a player above its reach
-  private way: Way | null = null;
+  protected way: Way | null = null;
   private wayGround: GroundPlanner | null = null;
   private wayPlan: WayPlanner | null = null;
   private readonly wayAsk = newWayAsker();
@@ -3004,7 +3004,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     if ((above || this.replan) && !this.wayRefused && (!this.way || stale || dist3(at, this.way.at) > BANDIT_AI.wayMoved)) this.askWay(ctx, at, t ? t.actor : null, gen, high);
     else this.wayAsk.held = this.second = null;
-    if (!walks) return false;
+    if (!walks || !this.follows(at, dy)) return false;
     if (this.way && t && this.strikesFromStair(ctx, this.way, at)) return true;
     if (this.way) return this.walkWay(ctx, this.way, at);
     if (this.toMap?.there && (this.wayAsk.held || this.second)) {
@@ -3038,6 +3038,10 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** (the lieutenant's: a player `dy` over him, less than BANDIT_AI.overhead, below whom he stands and can't strike) */
   protected outOfSwing(_at: Readonly<Vec3>, _dy: number): boolean {
     return false;
+  }
+  /** Does he walk the way he has, or only keep the answer for now? (the lieutenant's) */
+  protected follows(_at: Readonly<Vec3>, _dy: number): boolean {
+    return true;
   }
   /** On a raised walk, he on the player's height and more than a swing away: does a rail or an edge bar the straight line to him? */
   protected railBetween(ctx: SimContext, t: { actor: Actor; at: Vec3 }, d: number): boolean {
