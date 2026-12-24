@@ -279,3 +279,55 @@ describe('offTrunkTop EXIT COMMITMENT (TopExitOptions.memo): a chosen exit is ke
     }
   });
 });
+
+describe('bounded sweep on long tops (> 4 m): Rules 1–3 and cost bound', () => {
+  it('Rule 1: a top with span ≤ 4 m keeps the exact full-span sweep', () => {
+    const cap = { id: nextId++, box: box3(-2, -1, -0.4, 2, 2, 0.4), material: 'stone', slideTop: true } as Solid;
+    // Wall 3.5 m south (-Z): inside full-span reach (4 + 0.35 + 0.1 = 4.45 m), so -Z is walled and +Z is chosen
+    const farSouth = { id: nextId++, box: box3(-5, -1, -4.0, 5, 5, -3.5), material: 'stone' } as Solid;
+    const phys = new PhysicsWorld(level([cap, farSouth]));
+    const body = { pos: { x: 0, y: 2, z: 0 }, vel: { x: 0, y: 0, z: -2 }, radius: 0.35, height: 1.7 };
+    offTrunkTop({ grounded: false, groundSolid: null, capStop: cap } as { grounded: boolean; groundSolid: Solid | null }, body, { physics: phys, time: 1 });
+    expect(Math.abs(body.vel.x), 'span 4 m still sees wall 3.5 m away and refuses straight -Z').toBeGreaterThan(1);
+  });
+
+  it('Rule 2: on a long coping (> 4 m), a far wall on the narrow side does not block stepping off the narrow side', () => {
+    const coping = { id: nextId++, box: box3(-15, -1, -0.4, 15, 2, 0.4), material: 'stone', slideTop: true } as Solid;
+    // Unrelated wall 10 m south (-Z): far past clearDist (0.75 m), so -Z stays clear and safe
+    const farSouth = { id: nextId++, box: box3(-20, -1, -11, 20, 5, -10), material: 'stone' } as Solid;
+    const phys = new PhysicsWorld(level([coping, farSouth]));
+    const body = { pos: { x: 0, y: 2, z: 0 }, vel: { x: 0, y: 0, z: -2 }, radius: 0.35, height: 1.7 };
+    offTrunkTop({ grounded: false, groundSolid: null, capStop: coping } as { grounded: boolean; groundSolid: Solid | null }, body, { physics: phys, time: 1 });
+    expect(body.vel.z, 'long coping ignores wall 10 m away and exits -Z').toBeLessThan(-2);
+  });
+
+  it('Rule 3: a body with home on a 30 m coping walled on both narrow sides is sent home, never slid 30 m along the coping', () => {
+    const coping = { id: nextId++, box: box3(-15, -1, -0.4, 15, 2, 0.4), material: 'stone', slideTop: true } as Solid;
+    const north = { id: nextId++, box: box3(-16, -1, 0.4, 16, 5, 1.4), material: 'stone' } as Solid;
+    const south = { id: nextId++, box: box3(-16, -1, -1.4, 16, 5, -0.4), material: 'stone' } as Solid;
+    const phys = new PhysicsWorld(level([coping, north, south]));
+    const home = { x: 0, y: 0, z: 8 };
+    const body = { pos: { x: 0, y: 2, z: 0 }, vel: { x: 0, y: 0, z: 0 }, radius: 0.35, height: 1.7 };
+    for (let i = 0; i < 60; i++) {
+      offTrunkTop({ grounded: false, groundSolid: null, capStop: coping } as { grounded: boolean; groundSolid: Solid | null }, body, { physics: phys, time: i * FIXED_DT }, { home });
+      if (Math.hypot(body.pos.x - home.x, body.pos.z - home.z) < 0.5) break;
+    }
+    expect(Math.hypot(body.pos.x - home.x, body.pos.z - home.z), 'returned to home instead of sliding along 30 m coping').toBeLessThan(0.5);
+  });
+
+  it('cost bound: 4 bodies on a 66 m coping, 60 steps — every step stays well under 16 ms', () => {
+    const coping = { id: nextId++, box: box3(-33, -1, -0.5, 33, 2, 0.5), material: 'stone', slideTop: true } as Solid;
+    const phys = new PhysicsWorld(level([coping]));
+    let maxMs = 0;
+    for (let step = 0; step < 60; step++) {
+      const t0 = performance.now();
+      for (let k = 0; k < 4; k++) {
+        const body = { pos: { x: -25 + k * 16, y: 2, z: 0 }, vel: { x: 0, y: 0, z: 0 }, radius: 0.35, height: 1.7 };
+        offTrunkTop({ grounded: false, groundSolid: null, capStop: coping } as { grounded: boolean; groundSolid: Solid | null }, body, { physics: phys, time: step * FIXED_DT });
+      }
+      const dt = performance.now() - t0;
+      if (dt > maxMs) maxMs = dt;
+    }
+    expect(maxMs, `max step ${maxMs.toFixed(2)} ms`).toBeLessThan(16);
+  });
+});
