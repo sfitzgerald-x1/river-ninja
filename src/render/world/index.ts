@@ -57,6 +57,7 @@ import { forecourt, paving } from './forecourt';
 import { drillYard } from './drillYard';
 import { audienceHall } from './audienceHall';
 import { kingWall } from './kingWall';
+import { watchTower } from './watchTower';
 import { sakuraWatch } from './sakuraWatch';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
@@ -128,7 +129,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private ponds: Pond[] = [];
   private koi?: Koi;
   private renderer?: T.WebGLRenderer;
-  private vineMeshes: { near: T.Mesh; far: T.Mesh; bounds: T.Box3 }[] = [];
+  private detailPairs: { near: T.Mesh; far: T.Mesh; bounds: T.Box3 }[] = [];
   private restore?: () => void;
   /** GPU warm-up waits for this level’s forest and hall decoration. */
   ready: Promise<void> = Promise.resolve();
@@ -397,6 +398,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const patio=this.patio=forecourt(level,events,eventTime);
     const arches=cobbleBridges(walls,level.rivers);
     for(const span of arches.spans) batch(span.anchor.box.min,f=>f.litter(span.draw(),true));
+    const watch=watchTower(walls);
     const rampart = kingWall(walls, terrain);
     if (rampart) this.root.add(rampart.mesh);
     // Only the thousand gates share this opening. Keep the original solid
@@ -418,7 +420,7 @@ export class InkWorldRenderer implements WorldRenderer {
       if(summerFork?.parts.has(s)) continue;
       if(s.tag==='find-stone'||s.tag==='heart-well'||s.tag==='heart-well-roof') continue;
       if(arches.parts.has(s)) continue;
-      if (rampart?.parts.has(s)) continue;
+      if (rampart?.parts.has(s)||watch?.handled.has(s)) continue;
       if (s.tag?.startsWith('camp-watch-')) { batch(s.box.min, f=>f.litter(sakuraWatch(s))); continue; }
       const face=gorge?.faces.get(s);
       if(face!==undefined) {
@@ -478,7 +480,7 @@ export class InkWorldRenderer implements WorldRenderer {
         near.receiveShadow = near.castShadow = true;
         far.visible = false;
         const bounds = new T.Box3(new T.Vector3().copy(route.box.min), new T.Vector3().copy(route.box.max));
-        this.vineMeshes.push({ near, far, bounds });
+        this.detailPairs.push({ near, far, bounds });
         this.root.add(near, far);
       }
     }
@@ -540,7 +542,7 @@ export class InkWorldRenderer implements WorldRenderer {
     finds.queue(batch,this.root);
     const hasRites = level.forts.some(f => f.seal?.length);
     const wellMarks=level.decor.filter(d=>d.kind==='routeMarker' && d.tag==='heart-well');
-    const formMaterial = this.formMaterial = wellMarks.length || hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
+    const formMaterial = this.formMaterial = watch || wellMarks.length || hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
     this.papers=events && alarmPapers(level,events);
     forms.paperRanges=this.papers?.ranges;
@@ -551,6 +553,11 @@ export class InkWorldRenderer implements WorldRenderer {
       formMaterial.defines.INK_SIGHT=1;
       formMaterial.uniforms.sightPass=this.sight.pass;
       Object.assign(formMaterial.defaultAttributeValues,{sightFade:[0]});
+    }
+    if(watch&&formMaterial) {
+      const tower=watch.mesh(formMaterial);
+      this.root.add(tower.near,tower.far);
+      this.detailPairs.push(tower);
     }
     if(wellMarks.length) this.wells=drinkingWells(this.root,wellMarks,level.battles,formMaterial!);
     this.sight.attach(scene);
@@ -809,8 +816,8 @@ export class InkWorldRenderer implements WorldRenderer {
     const simDt=this.rustle?.update(time);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
-    // prevents oscillating foliage when standing on the transition radius.
-    for (const { near, far, bounds } of this.vineMeshes) {
+    // keeps foliage and tower detail steady near the transition radius.
+    for (const { near, far, bounds } of this.detailPairs) {
       near.visible = bounds.distanceToPoint(camera.position) < (near.visible ? 58 : 52);
       far.visible = !near.visible;
     }
@@ -885,7 +892,7 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const item of resources) item.dispose();
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
     this.cover = [];
-    this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.vineMeshes = [];
+    this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.detailPairs = [];
     this.snowBanks=undefined;
     this.hearth = undefined; this.village=undefined; this.stables=[]; this.tracks=undefined;
     this.clouds = undefined;
