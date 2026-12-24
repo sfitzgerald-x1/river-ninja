@@ -297,9 +297,9 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     return this.siege;
   }
   /** Is there no way to walk to `at`? (null: not known yet) Asked from up there DOWN to him, with drops no deeper than the
-   *  rises a body walks: the same ways both ways, and a perch's few cells are searched at once where his whole ground is not. */
+   *  rises a body walks and `backwards` (the last argument): a way down that he can walk up, and a perch's few cells are searched at once where his whole ground is not. */
   private noWayTo(ctx: SimContext, at: Vec3): boolean | null {
-    this.wayUp ??= wayPlanner(new GroundPlanner(ctx.physics, R, this.stand, GRID.maxRise));
+    this.wayUp ??= wayPlanner(new GroundPlanner(ctx.physics, R, this.stand, GRID.maxRise, Infinity, GRID.deckAbove, false, 1, true));
     const way = wayOnFoot(this.perchAsk, this.wayUp, at, this.pos, ctx.time, GRID.maxRise + 0.1);
     if (way === 'unknown') return null;
     // HIS OWN GUESS, not the shared answer's: none proven, so near by he takes it as none, farther off he goes and sees
