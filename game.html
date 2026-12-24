@@ -37,18 +37,130 @@
     <canvas id="game"></canvas>
     <!-- Painted with the HTML, before the module runs: the level build (about 2–3 s for the ascent) and the asset
          warm-up happen behind it. main.ts fades it out as the player steps out of the ink swipe. -->
-    <div id="boot-veil" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:#efe9dc;color:#151515;font:600 28px Georgia,serif;letter-spacing:.08em;transition:opacity .6s ease">
-      <div style="text-align:center">River Ninja
+    <div id="boot-veil" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#efe9dc;color:#151515;font:600 28px Georgia,serif;letter-spacing:.08em;transition:opacity .6s ease">
+      <!-- The scene behind the title (style.css .rn-boot-*, src/game/loadingScenes.ts): quiet paper, mist and distant
+           hills at once; the script below fades in the scene's rendered layers and places the leaves. -->
+      <div id="boot-scene" aria-hidden="true">
+        <div id="boot-frame" class="rn-boot-frame">
+          <div class="rn-boot-ink rn-boot-ink-bg"></div>
+          <div id="boot-crown" class="rn-boot-crown"></div>
+        </div>
+        <div class="rn-boot-leaves">
+          <div id="boot-gust-0" class="rn-boot-gust rn-boot-gust-0"></div>
+          <div id="boot-gust-1" class="rn-boot-gust rn-boot-gust-1"></div>
+        </div>
+      </div>
+      <div class="rn-boot-ui">River Ninja
         <!-- Loading progress (user: "We should show a loading screen to help signal progress"): an ink stroke that fills
              as each boot step starts (main.ts bootStage). It moves by CSS transform transitions, which the compositor
              runs even while a long step (the level build) blocks the main thread, so it keeps creeping instead of
              freezing; each step's transition is sized to that step's typical length. -->
-        <div id="boot-bar" role="progressbar" aria-label="Loading River Ninja" style="position:relative;width:240px;height:7px;margin:18px auto 0;border-radius:4px;background:rgba(21,21,21,.12);overflow:hidden">
+        <div id="boot-bar" role="progressbar" aria-label="Loading River Ninja" style="position:relative;width:240px;height:7px;border-radius:4px;background:rgba(21,21,21,.16);overflow:hidden">
           <div id="boot-fill" style="position:absolute;inset:0;border-radius:4px;background:linear-gradient(90deg,#151515 0%,#2b2b2b 70%,#151515 100%);transform-origin:0 50%;transform:scaleX(.06);transition:transform 2.5s cubic-bezier(.2,.7,.3,1)"></div>
         </div>
-        <div id="boot-stage" style="font:400 15px Georgia,serif;opacity:.6;margin-top:12px;letter-spacing:.04em">opening the scroll…</div>
+        <div id="boot-stage" style="font-weight:400;font-size:15px;opacity:.78;letter-spacing:.04em">opening the scroll…</div>
       </div>
     </div>
+    <script id="boot-scene-script">
+      // Dresses the loading scene before the game's module is downloaded. It only places things: all motion is CSS
+      // (style.css), because scripts stand still while the level is built. The readable original of the scene list, the
+      // turn-taking and the leaf numbers is src/game/loadingScenes.ts; its test runs this script and compares.
+      (function () {
+        try {
+          // the APPROVED scenes only (strict JSON: the test reads it)
+          var SCENES = [
+            { "id": "den-maple", "painted": true, "focus": [50, 50], "crownPivot": [54, 54], "fg": false, "leafCount": 3, "leafColors": ["#8f1d18", "#a82a20", "#c2432f", "#6b1613"] },
+            { "id": "graveyard-tree", "painted": true, "focus": [48, 50], "crownPivot": [55, 53], "fg": false, "leafCount": 3, "leafColors": ["#f7f4ec", "#d9d8d2", "#8b8a84"] }
+          ];
+          var KEY = 'rn:loading-scene', scene = SCENES[0], i;
+          // a different scene each start, in turn
+          try {
+            var last = localStorage.getItem(KEY);
+            for (i = 0; i < SCENES.length; i++) if (SCENES[i].id === last) scene = SCENES[(i + 1) % SCENES.length];
+          } catch (e) { /* blocked storage: the first scene */ }
+          try { localStorage.setItem(KEY, scene.id); } catch (e) { /* not remembered */ }
+
+          var frame = document.getElementById('boot-frame'), crown = document.getElementById('boot-crown');
+          var dir = './loading/' + scene.id + '/';
+          frame.style.setProperty('--focus-x', scene.focus[0] + '%');
+          frame.style.setProperty('--focus-y', scene.focus[1] + '%');
+          frame.style.setProperty('--crown-ox', scene.crownPivot[0] + '%');
+          frame.style.setProperty('--crown-oy', scene.crownPivot[1] + '%');
+
+          // The images (fetched only when painted is true, so missing assets never log HTTP 404s). The drawn picture
+          // stays until the background and the crown are BOTH in; a missing one is removed.
+          var waiting = 2;
+          function painted() { if (--waiting === 0) frame.className += ' rn-boot-painted'; }
+          function image(file, cls, onload) {
+            var img = document.createElement('img');
+            img.className = 'rn-boot-layer ' + cls;
+            img.alt = '';
+            img.decoding = 'async';
+            img.onload = onload;
+            img.onerror = function () { if (img.parentNode) img.parentNode.removeChild(img); };
+            img.src = dir + file;
+            return img;
+          }
+          if (scene.painted) {
+            frame.insertBefore(image('bg.webp', 'rn-boot-bg', painted), crown);
+            crown.appendChild(image('crown.webp', 'rn-boot-crown-img', painted));
+            if (scene.fg) frame.appendChild(image('fg.webp', 'rn-boot-fg', null));
+          }
+
+          // The leaves (buildLeafSpecs): drawn maple leaves, each exchanged for its sprite once that has loaded.
+          function spread(i, from, step) { var v = from + i * step; return v - Math.floor(v); }
+          function r2(v) { return Math.round(v * 100) / 100; }
+          function drawn(color) {
+            return 'url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path fill="' + color +
+              '" d="M16 2L18.5 8L22 6.5L21 13L25 10.5L26 13L30.5 12.5L27.5 17L29 19L22 22.5L22.5 25L16.6 24L16.9 30.5H15.1L15.4 24L9.5 25L10 22.5L3 19L4.5 17L1.5 12.5L6 13L7 10.5L11 13L10 6.5L13.5 8Z"/></svg>') + '")';
+          }
+          var gusts = [document.getElementById('boot-gust-0'), document.getElementById('boot-gust-1')], arts = [];
+          for (i = 0; i < 20; i++) {
+            var fall = r2(7 + 8 * spread(i, 0.13, 0.754878)), delay = -r2(fall * (0.02 + 0.96 * spread(i, 0.07, 0.56984)));
+            var leaf = document.createElement('div'), art = document.createElement('div');
+            leaf.className = i < 12 ? 'rn-leaf' : 'rn-leaf rn-leaf-extra'; // the last 8: wide screens only
+            leaf.style.cssText = 'left:' + r2(-8 + 116 * spread(i, 0.5, 0.618034)) + 'vw;--rn-leaf-drift:' + r2(8 + 14 * spread(i, 0.21, 0.302776)) +
+              'vw;--rn-leaf-scale:' + r2(0.65 + 0.6 * spread(i, 0.42, 0.732051)) + ';--rn-leaf-opacity:' + r2(0.65 + 0.3 * spread(i, 0.77, 0.236068)) +
+              ';animation-duration:' + fall + 's;animation-delay:' + delay + 's';
+            art.className = 'rn-leaf-art';
+            art.style.cssText = 'animation-duration:' + r2(2.6 + 2.6 * spread(i, 0.31, 0.414214)) + 's;animation-delay:' + delay + 's';
+            art.style.backgroundImage = drawn(scene.leafColors[i % scene.leafColors.length]);
+            leaf.appendChild(art);
+            gusts[i % 2].appendChild(leaf);
+            arts.push(art);
+          }
+          if (scene.painted) {
+            function sprite(n) { // one request for each sprite, however many leaves wear it
+              var img = document.createElement('img');
+              img.decoding = 'async';
+              img.onload = function () {
+                for (var k = n - 1; k < arts.length; k += scene.leafCount) arts[k].style.backgroundImage = 'url("' + img.src + '")';
+              };
+              img.src = dir + 'leaf-' + n + '.webp';
+            }
+            for (i = 1; i <= scene.leafCount; i++) sprite(i);
+          }
+          // Optional preview hold (?bootHold=10): keeps the loading screen visible for up to 30 s so a reviewer can
+          // watch the wind and leaves without touching main.ts. Never active on ordinary visits.
+          var holdM = typeof location !== 'undefined' && /[?&]bootHold=(\d+)/.exec(location.search);
+          if (holdM) {
+            var holdMs = Math.min(30, Math.max(1, Number(holdM[1]))) * 1000, veil = document.getElementById('boot-veil');
+            if (veil) {
+              var origRemove = veil.remove.bind(veil), until = Date.now() + holdMs;
+              veil.className = (veil.className ? veil.className + ' ' : '') + 'rn-boot-hold';
+              veil.remove = function () {
+                var left = Math.max(0, until - Date.now());
+                setTimeout(function () {
+                  veil.className = veil.className.replace(/\brn-boot-hold\b/, '').trim();
+                  veil.style.opacity = '0';
+                  setTimeout(origRemove, 650);
+                }, left);
+              };
+            }
+          }
+        } catch (e) { /* the scene is only scenery: it never stops the game from loading */ }
+      })();
+    </script>
     <script>
       // the first stretch (downloading the game's scripts) creeps the stroke before the module runs
       // (the stroke only moves forward: if the module has already set a later step, this leaves it alone)

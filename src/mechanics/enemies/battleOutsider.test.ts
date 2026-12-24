@@ -26,11 +26,12 @@ const hasPart = (cls: Cls): boolean => {
 };
 const READY = CLASSES.filter(hasPart), OTHERS = CLASSES.filter((c) => !hasPart(c));
 
-/** The ground is x -12 … 12, z 0 … 22, its one member far back at z 20; an outsider of `cls` at `e`, the player at `he`. */
-const build = (cls: Cls, e: Vec3, he: Vec3, wisps = false) => {
+/** The ground is x -12 … 12, z 0 … 22, its one member far back at z 20; an outsider of `cls` at `e`, the player at `he`. `known` false: the level has no spawn
+ *  of his, so nobody knows his class, and he keeps to no edge (shared/battle.ts keepsToEdge). */
+const build = (cls: Cls, e: Vec3, he: Vec3, wisps = false, known = true) => {
   const level: Level = { ...flatLevel(), battles: [{ groupId: G, gap: 0.4, ground: [box3(-12, 0, 0, 12, 0, 22)], ...(wisps ? { wisps: { from: at(0, 0, 12) } } : {}) }] };
   const spawns = [bladeSpawn(OUT, e, he.z < e.z ? PI : 0, { groupId: 79, class: cls }), bladeSpawn(IN, at(0, 0, 20), 0, { groupId: G })];
-  level.spawns.enemies = spawns;
+  level.spawns.enemies = known ? spawns : spawns.slice(1);
   const w = arena(spawns, he, { level, player: 'real' });
   return { w, player: w.player as Player, out: w.enemies[0], member: w.enemies[1] };
 };
@@ -251,8 +252,8 @@ describe('the assassination asks the same question', () => {
   it('across the edge: an ordinary enemy can be, a red of another group and a member cannot', () => {
     // GUARDS shared/perception.ts findAssassinationTarget(): hitCrossesEdge
     // (he sneaks up from behind: `z` his place, its back to him 1.2 m on; the member's side is z > 0)
-    const found = (cls: Cls, member: boolean, z: number) => {
-      const e = at(0, 0, member ? z + 1.2 : z - 1.2), he = at(0, 0, z), s = build(cls, member ? at(0, 0, -30) : e, he), t = member ? s.member : s.out;
+    const found = (cls: Cls, member: boolean, z: number, known = true) => {
+      const e = at(0, 0, member ? z + 1.2 : z - 1.2), he = at(0, 0, z), s = build(cls, member ? at(0, 0, -30) : e, he, false, known), t = member ? s.member : s.out;
       for (let i = 0; i < 30; i++) {
         Object.assign(s.player.pos, he);
         Object.assign(t.pos, e);
@@ -265,7 +266,9 @@ describe('the assassination asks the same question', () => {
     };
     expect(found('blade', false, -1), 'the control, both outside').toBe(OUT);
     expect(found('blade', true, 2), 'the control, both on the ground').toBe(IN);
-    expect(found('bandit', false, 0.6), 'an ordinary enemy, across it').toBe(OUT);
+    // (every class that can be assassinated has its part by now: the ordinary enemy is one the level does not know)
+    expect(found('blade', false, 0.6, false), 'an ordinary enemy, across it').toBe(OUT);
+    expect(found('bandit', false, 0.6), 'a bandit, across it').toBeNull();
     expect(found('blade', false, 0.6), 'a red of another group, across it').toBeNull();
     expect(found('blade', true, -0.6), 'a member, across it').toBeNull();
   });

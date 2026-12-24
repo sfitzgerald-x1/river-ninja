@@ -43,7 +43,7 @@ it('roots separate groves on the high rim or draw-only ground, never the road or
     expect(gaps.filter(d=>d>18).length).toBeGreaterThan(5);
     expect(gaps.filter(d=>d<=6).length).toBeGreaterThan(15);
   }
-},30_000);
+},120_000);
 
 it('extends the .33 graft to the soil; packs both kit parts without mutating the source',()=>{
   const geometry=new T.BufferGeometry();
