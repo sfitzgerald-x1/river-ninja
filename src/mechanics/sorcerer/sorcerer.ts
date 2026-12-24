@@ -1867,8 +1867,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   }
   /** At least 2 of 3 camera rays (head, middle, staff hand) clear of solids. */
   private cameraRaysClear(ctx: SimContext, pos: Vec3): boolean {
-    const cam = ctx.input.cameraPos;
-    if (!cam) return true;
+    const cam0 = ctx.input.cameraPos;
+    if (!cam0) return true;
+    const dx0 = pos.x - cam0.x, dy0 = pos.y + 1.0 - cam0.y, dz0 = pos.z - cam0.z, dl0 = Math.hypot(dx0, dy0, dz0);
+    const nudge = dl0 > 0.5 ? 0.2 / dl0 : 0;
+    const cam = { x: cam0.x + dx0 * nudge, y: cam0.y + dy0 * nudge, z: cam0.z + dz0 * nudge };
     const r = rightFromYaw(this.yaw);
     let free = 0;
     if (ctx.physics.lineOfSight(cam, { x: pos.x, y: pos.y + 1.65, z: pos.z })) free++;
