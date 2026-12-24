@@ -1,84 +1,186 @@
-// THE GARDEN's FOUR DOORS (the user, 2026-12-24: "each section has a door where an enemy group pops out to battle"): one house to a season, standing inside the outer
-// wall, its leaves shut until its group's turn. Spring's is the berserker's (`berserkerGate` in the plan), between two cherries: he leaps down from its roof. Summer's is a guardian's face, a cave behind
-// its mouth and a stone door at the cave's end; autumn's a passage with a double door at its end, winter's a round stone that rolls aside. Every place comes from `gardenPlan.ts` and is read when the garden is built, never while the modules load.
+// THE GARDEN's FOUR GATES (the user, 2026-12-24: "each section has a door where an enemy group pops out to battle"), one to a season, its leaves shut until its group's turn. ALL FOUR LIE FLUSH IN THE GARDEN's
+// OUTER WALL (the user: "make sure all spawn gates are flush with walls"): the wall runs on beside and above the opening, and the passage goes straight back behind it into a closed room. Spring's is the
+// berserker's (`berserkerGate` in the plan), between two cherries: he leaps down from a niche over it. Summer's is a cave with a stone door at its end, winter's a round stone that rolls aside. Round autumn's the south
+// wall itself steps forward over a broad stretch, in its full height (`stretch`), for right behind that wall runs the lane's gallery; its passage has a double door at its end.
+// Every place comes from `gardenPlan.ts` and is read when the garden is built, never while the modules load.
 //
-// Part of `buildTempleCourt`, called from there; the two files import each other, so nothing of templeCourt.ts may be read here while the module loads.
+// Two parts of `buildTempleCourt`, called from there: `gateOpenings` cuts the walls, `gardenDoors` builds what lies behind and before them. The two files import each other, so nothing of templeCourt.ts may be read here
+// while the module loads.
 //
-// NOBODY GETS THROUGH FROM THIS SIDE, and what stops him he sees: a door or, behind it, the outer wall itself.
+// NOBODY GETS OUT THROUGH A GATE, and what stops him he sees: a door or, behind it, the room's own walls.
+import type { Solid } from '../../../core/contract';
 import { box3 } from '../../../core/math';
+import { ARROW_WALK } from './arrowWalk';
+import { COPINGS_OF } from './copings';
 import { GARDEN_PLAN, type Rect } from './gardenPlan';
 import { SCENE_PARTS } from './gardenScenes';
-import { r3, type Site } from './templeCourt';
+import { COURT, r3, reshape, stepped, type Site } from './templeCourt';
 
 export type GardenGroup = 1 | 2 | 3 | 4;
 /** the tag of a door's two shut leaves, the only solids that have it: whoever opens the door takes them out. (Spring's keeps the one the renderer knows, `COURT.berserker.tag`) */
 export const doorTag = (group: GardenGroup): string => (group === 1 ? 'berserker-gate' : `garden-door-${group}`);
 export const DOOR_PARTS = {
-  /** the house's own walls and its roof */
+  /** a room's own walls and ceiling (autumn's has none: it lies in the wall's mass) */
   tag: 'garden-door-house',
-  /** a leaf's thickness, and the guardian's stone door's */
+  /** what closes the berserker's niche behind the wall */
+  niche: 'garden-door-niche',
+  /** a leaf's thickness, and summer's stone door's */
   leaf: 0.3, stone: 0.4,
-  /** the trunks beside spring's gate, the guardian's brow and shoulders */
-  trunk: 'spring-door-tree', guardian: 'water-guardian',
-  /** from the opening's head to the eaves */
-  lintel: 0.8,
-  /** the roof: `rise` from course to course, from the eaves over the door back to the outer wall. Nothing on it sheds: he may climb and stand up there */
-  roof: { rise: 0.35, courses: 3 },
+  /** the trunks beside spring's gate */
+  trunk: 'spring-door-tree',
 } as const;
 
-/** A door's house seen from above; `inside`: the room behind its shut leaves; `face` and `leaf`: where its front stands and the leaves' front, on the axis of `into`; `mid`: its middle along the face. */
-export interface DoorPlace { group: GardenGroup; house: Rect; inside: Rect; face: number; leaf: number; mid: number; into: '+z' | '+x' | '-x' }
+/** A gate seen from above. `face`: the wall's face it lies in; `leaf`: the shut leaves' front; both on the axis of `into`. `mid`: its middle along the face. `room`: all the ground from the
+ *  face back to its end; `inside`: what of it lies behind the shut leaves; `house`: its outline with its walls. `forward`: from where to
+ *  where along x the wall steps forward to that face; without it the face is the garden's own edge */
+export interface DoorPlace { group: GardenGroup; forward?: { x0: number; x1: number }; house: Rect; room: Rect; inside: Rect; face: number; leaf: number; mid: number; into: '+z' | '+x' | '-x' }
+
+/** from u0 to u1 along a gate's face, and from w0 to w1 m BEHIND it (less than nothing: before it, in the garden) */
+const behind = ({ into, face }: Pick<DoorPlace, 'into' | 'face'>, u0: number, u1: number, w0: number, w1: number): Rect =>
+  into === '+z' ? { x0: r3(u0), z0: r3(face - w1), x1: r3(u1), z1: r3(face - w0) }
+    : into === '+x' ? { x0: r3(face - w1), z0: r3(u0), x1: r3(face - w0), z1: r3(u1) }
+      : { x0: r3(face + w0), z0: r3(u0), x1: r3(face + w1), z1: r3(u1) };
+
 export function doorPlaces(): DoorPlace[] {
-  const { half, wide, places } = GARDEN_PLAN.doors, K = DOOR_PARTS, B = GARDEN_PLAN.bounds, G = GARDEN_PLAN.berserkerGate;
-  const spring: DoorPlace = { group: 1, into: '-x', face: G.x, leaf: G.x, mid: G.z, house: { x0: G.x, z0: G.z - wide / 2, x1: B.x1, z1: G.z + wide / 2 }, inside: { x0: r3(G.x + K.leaf), z0: G.z - half, x1: B.x1, z1: G.z + half } };
-  return [spring, ...places.map(({ group, at: [x, z], into, side, leaf }): DoorPlace => {
-    const w = half + side, room = group === 4 ? GARDEN_PLAN.doors.stone.mouth : half, thick = group === 2 ? K.stone : group === 4 ? GARDEN_PLAN.doors.stone.thick : K.leaf;
-    return into === '+z'
-      ? { group, into, face: z, leaf: r3(B.z0 + leaf), mid: x, house: { x0: x - w, z0: B.z0, x1: x + w, z1: z }, inside: { x0: x - half, z0: B.z0, x1: x + half, z1: r3(B.z0 + leaf - thick) } }
-      : { group, into, face: x, leaf: r3(B.x0 + leaf), mid: z, house: { x0: B.x0, z0: z - w, x1: x, z1: z + w }, inside: { x0: B.x0, z0: z - room, x1: r3(B.x0 + leaf - thick), z1: z + room } };
+  const { half, shell, places, stone: Q } = GARDEN_PLAN.doors, K = DOOR_PARTS, G = GARDEN_PLAN.berserkerGate;
+  /** (`leaf`: how far before the face the leaves' front stands, `deep`: how far the room reaches behind it, `back`: the wall behind that) */
+  const gate = (group: GardenGroup, into: DoorPlace['into'], face: number, mid: number, leaf: number, deep: number, back: number = shell): DoorPlace => {
+    const at = { into, face }, wide = group === 4 ? Q.mouth : half, thick = group === 2 ? K.stone : group === 4 ? Q.thick : K.leaf, a = mid - wide, c = mid + wide;
+    return { group, into, face, mid, leaf: r3(into === '-x' ? face - leaf : face + leaf), room: behind(at, a, c, 0, deep), inside: behind(at, a, c, Math.max(0, thick - leaf), deep), house: behind(at, a - shell, c + shell, 0, deep + back) };
+  };
+  return [gate(1, '-x', G.x, G.z, 0, G.back - G.x), ...places.map(({ group, at: [x, z], into, leaf, room, back, forward }): DoorPlace => {
+    const D = into === '+z' ? gate(group, into, z, x, leaf, room, back) : gate(group, into, x, z, leaf, room, back);
+    return forward ? { ...D, forward } : D;
   })];
 }
 
-function house(S: Site, D: DoorPlace): void {
-  const { b } = S, { guardian: M, ridge, stone: Q } = GARDEN_PLAN.doors, winter = D.group === 4, half = winter ? Q.mouth : GARDEN_PLAN.doors.half, high = winter ? Q.axle + Q.mouth : GARDEN_PLAN.doors.high;
-  const K = DOOR_PARTS, H = D.house, B = GARDEN_PLAN.bounds, floor = GARDEN_PLAN.floor, head = r3(floor + high), eaves = r3(head + (winter ? Q.lintel : K.lintel)), alongX = D.into === '+z';
-  b.clearAround(H.x0, H.z0, H.x1, H.z1, 1, 1.5);
-  b.removeDecor((d) => d.kind !== 'mist' && d.pos.x > H.x0 && d.pos.x < H.x1 && d.pos.z > H.z0 && d.pos.z < H.z1);
-  /** a piece from u0 to u1 along the face, and from w0 to w1 into the garden, counted from the outer wall */
-  const piece = (u0: number, u1: number, w0: number, w1: number): Rect =>
-    alongX ? { x0: r3(u0), z0: r3(B.z0 + w0), x1: r3(u1), z1: r3(B.z0 + w1) } : D.into === '+x' ? { x0: r3(B.x0 + w0), z0: r3(u0), x1: r3(B.x0 + w1), z1: r3(u1) } : { x0: r3(B.x1 - w1), z0: r3(u0), x1: r3(B.x1 - w0), z1: r3(u1) };
-  const [u0, u1] = alongX ? [H.x0, H.x1] : [H.z0, H.z1], from = D.into === '+z' ? B.z0 : D.into === '+x' ? B.x0 : B.x1, w1 = r3(Math.abs(D.face - from)), front = r3(Math.abs(D.leaf - from));
-  const cave = D.group === 2, passage = D.group === 3;
-  for (const [p, q] of [[u0, D.mid - half], [D.mid + half, u1]]) { const r = piece(p, q, 0, w1); b.block(r.x0, r.z0, r.x1, r.z1, head, 'stone', K.tag); }
-  b.slab(H.x0, head, H.z0, H.x1, eaves, H.z1, cave ? 'stone' : 'wood', K.tag);
-  const E = SCENE_PARTS.edge, sill = r3(floor + E.up);
-  /** an edge he catches, before the front, from p to q along it */
-  const edge = (p: number, q: number, w: number, material: 'wood' | 'stone') => { const r = piece(p, q, w, w + E.deep); b.solid(box3(r.x0, r3(sill - E.thick), r.z0, r.x1, sill, r.z1), material, E.tag); };
-  if (cave) {
-    // THE BROW over the mouth, and A SHOULDER on either side with a stone that juts out of it: from the ground onto the stone, from it onto the shoulder and the rock over the cave, from there onto the brow
-    const Q = M.shoulder, brow = piece(u0, u1, w1 - M.brow.front, w1), w = w1 - Q.short;
-    b.slab(brow.x0, eaves, brow.z0, brow.x1, r3(floor + M.brow.high), brow.z1, 'stone', K.guardian);
-    for (const [p, q] of [[u0 - Q.wide, u0], [u1, u1 + Q.wide]]) {
-      const r = piece(p, q, 0, w), m = (p + q) / 2;
-      b.clearAround(r.x0, r.z0, r.x1, r.z1, 1, 1.5);
-      b.block(r.x0, r.z0, r.x1, r.z1, r3(floor + Q.high), 'stone', K.guardian);
-      edge(m - E.wide / 2, m + E.wide / 2, w, 'stone');
+/** half the clear width of a gate's opening, and its height over the floor */
+function mouthOf(D: DoorPlace): { half: number; high: number } {
+  const { half, high, stone: Q } = GARDEN_PLAN.doors;
+  return D.group === 4 ? { half: Q.mouth, high: r3(Q.axle + Q.mouth) } : { half, high };
+}
+/** half the width of a circle round winter's axle, `y` m over the floor */
+const across = (r: number, y: number): number => Math.sqrt(Math.max(0, r * r - (y - GARDEN_PLAN.doors.stone.axle) ** 2));
+/** a piece that stands on the ground, or in it: its foot never higher than under the garden's floor, whatever the hill behind the walls does */
+function standing({ b }: Site, r: Rect, top: number, material: Solid['material'], tag: string): Solid {
+  return b.solid(box3(r.x0, r3(Math.min(GARDEN_PLAN.floor, b.low(r.x0, r.z0, r.x1, r.z1)) - 0.6), r.z0, r.x1, top, r.z1), material, tag);
+}
+
+// ---------------------------------------------------------------------------------------------- in the walls
+/** The outer wall a gate looks out of: how thick it is, and which end of the piece it is cut from stays the old solid: the one that meets the next wall, for that one was built on to it. */
+function wallOf(into: DoorPlace['into']): { thick: number; keeps: 'low' | 'high' } {
+  const { south, east, west } = COURT;
+  return into === '+z' ? { thick: r3(south.z1 - south.z0), keeps: 'high' } : into === '-x' ? { thick: r3(east.x1 - east.x0), keeps: 'high' } : { thick: r3(west.x1 - west.x0), keeps: 'low' };
+}
+/** the same gate seen from the outer wall it is cut into: its face there is the garden's own edge, whether the wall steps forward before it or not */
+function atWall(D: DoorPlace): DoorPlace {
+  const { x0, x1, z0 } = GARDEN_PLAN.bounds;
+  return { ...D, face: D.into === '+z' ? z0 : D.into === '+x' ? x0 : x1 };
+}
+/** Takes the opening's whole width out of the wall, from its foot to its top; returns that top. The south wall and the west wall are older pieces that have their coping already: it is cut with them. The new end gets its own
+ *  (`S.coped`). */
+function cutWall(S: Site, D: DoorPlace): number {
+  const { b, level } = S, { half } = mouthOf(D), { thick, keeps } = wallOf(D.into), O = behind(D, D.mid - half, D.mid + half, 0, thick), k = D.into === '+z' ? 'x' : 'z', e = 1e-6;
+  const over = level.solids.filter(({ tag, slideTop, box: { min, max } }) => tag === 'court-wall' && !slideTop && Math.abs(max.y - min.y) > GARDEN_PLAN.doors.high
+    && min.x < O.x0 + e && max.x > O.x1 - e && min.z < O.z0 + e && max.z > O.z1 - e);
+  if (over.length !== 1) throw new Error(`the garden's gate ${D.group}: ${over.length} pieces of wall over its whole opening, not one`);
+  const [w] = over, capId = [...(COPINGS_OF.get(level) ?? [])].find(([, of]) => of === w.id)?.[0], cap = level.solids.find((s) => s.id === capId), { min, max } = w.box, top = cap ? cap.box.max.y : max.y;
+  const [a, c] = [D.mid - half, D.mid + half].map(r3), part = (from: number, to: number, y0: number, y1: number) => (k === 'x' ? box3(from, y0, min.z, to, y1, max.z) : box3(min.x, y0, from, max.x, y1, to));
+  const [old, fresh] = keeps === 'high' ? [[c, max[k]], [min[k], a]] : [[min[k], a], [c, max[k]]];
+  S.coped.add(b.solid(part(fresh[0], fresh[1], min.y, top), 'stone', 'court-wall').id);
+  // (a piece of this same build is not one that stood before)
+  const cut = (s: Solid) => { const q = part(old[0], old[1], s.box.min.y, s.box.max.y); if (b.added.includes(s)) s.box = q; else reshape(S, s, q); };
+  cut(w);
+  if (cap) cut(cap);
+  return top;
+}
+
+/** THE OPENINGS: the wall is cut, and over the opening it runs on in its own material and as thick. Over spring's there is the berserker's niche; winter's is round up to its crown. */
+export function gateOpenings(S: Site): void {
+  const { b } = S, floor = GARDEN_PLAN.floor, N = GARDEN_PLAN.berserkerGate.walk, Q = GARDEN_PLAN.doors.stone;
+  for (const D of doorPlaces()) {
+    const top = cutWall(S, atWall(D));
+    if (D.forward) { stretch(S, D, D.forward, top); continue; }
+    const { half, high } = mouthOf(D), { thick } = wallOf(D.into), head = r3(floor + high), a = D.mid - half, c = D.mid + half;
+    const piece = (u0: number, u1: number, y0: number, y1: number) => { const r = behind(D, u0, u1, 0, thick); return b.solid(box3(r.x0, r3(y0), r.z0, r.x1, r3(y1), r.z1), 'stone', 'court-wall'); };
+    let from = head;
+    if (D.group === 1) {
+      from = r3(N.top + N.high);
+      piece(a, c, head, N.top);
+      piece(a, N.z0, N.top, from);
+      piece(N.z1, c, N.top, from);
     }
-  } else {
-    // A BEAM's END sticks out of the front on either side of the opening: from the ground onto it, from it over the eaves
-    for (const [p, q] of [[u0, D.mid - half], [D.mid + half, u1]]) {
-      if (winter) continue; // (`winterStone`: beside the stone and its way)
-      const m = passage ? (p < D.mid ? q - E.wide / 2 : p + E.wide / 2) : (p + q) / 2;
-      edge(m - E.wide / 2, m + E.wide / 2, w1, 'wood');
-    }
-    // THE ROOF. Over the passage a ridge along it, over the others every course a third of their depth farther back, up against the outer wall: no groove holds him, and he stands level on every one
-    for (let i = 0; i < K.roof.courses; i++) {
-      const r = passage ? piece(D.mid - ridge[i] / 2, D.mid + ridge[i] / 2, 0, w1) : piece(u0, u1, 0, w1 - (i * w1) / K.roof.courses), y = r3(eaves + i * K.roof.rise);
-      b.slab(r.x0, y, r.z0, r.x1, r3(y + K.roof.rise), r.z1, 'roof', K.tag);
+    S.coped.add(piece(a, c, from, top).id);
+    if (D.group !== 4) continue;
+    // what the circle leaves of the square opening, in courses
+    const rows = 26, m = high / rows;
+    for (let i = 0; i < rows; i++) {
+      const y = i * m, w = across(Q.mouth, y + m / 2);
+      if (w >= Q.mouth - 0.02) continue;
+      for (const [p, q] of [[a, D.mid - w], [D.mid + w, c]]) piece(p, q, floor + (i ? y : -0.6), floor + y + m);
     }
   }
-  if (winter) return winterStone(S, D);
-  for (const [p, q] of [[D.mid - half, D.mid], [D.mid, D.mid + half]]) { const r = piece(p, q, front - (cave ? K.stone : K.leaf), front); b.block(r.x0, r.z0, r.x1, r.z1, head, cave ? 'stone' : 'wood', doorTag(D.group)); }
+}
+
+/** WHERE THE WALL STEPS FORWARD (autumn's; the user must not see a house in front of a wall again): from the old south wall to the gate's face one solid mass, but for the passage and the room. Its front is a wall like the old
+ *  one, as thick and as high, `top`, with the same coping. BEHIND THAT THE TOP RISES in courses to the old wall and sheds him toward the garden: were the front its lowest course, he would have a metre less to climb from the
+ *  pagoda's balcony, 3 m before it. In the east it fills the nook between itself, the landing of the way in and gate 3's house too, flush with that house: a shaft 2 m wide between two high walls would be a way up. */
+function stretch(S: Site, D: DoorPlace, F: { x0: number; x1: number }, top: number): void {
+  const { b } = S, W = atWall(D), { half, high } = mouthOf(D), { thick } = wallOf(D.into), G = ARROW_WALK.g3, T = 'court-wall', head = r3(GARDEN_PLAN.floor + high), a = r3(D.mid - half), c = r3(D.mid + half);
+  const wall = W.face, lip = r3(D.face - thick), outer = r3(wall - thick);
+  clearFor(S, { x0: F.x0, z0: wall, x1: G.x0, z1: D.face });
+  // the old wall: whole over the opening's head; under it only what stays behind the room
+  standing(S, { x0: a, z0: outer, x1: c, z1: D.room.z0 }, head, 'stone', T);
+  S.coped.add(b.solid(box3(a, head, outer, c, top, wall), 'stone', T).id);
+  // the front
+  for (const [x0, x1] of [[F.x0, a], [c, F.x1]]) S.coped.add(standing(S, { x0, z0: lip, x1, z1: D.face }, top, 'stone', T).id);
+  S.coped.add(b.solid(box3(a, head, lip, c, top, D.face), 'stone', T).id);
+  // the courses behind it, each as wide as the wall is thick, and the mass under them
+  const low = r3(top + COURT.roofStep), under = stepped(S, { x0: F.x0, z0: wall, x1: F.x1, z1: lip }, 'x', low, [[thick, 2], [thick, 1], [r3(lip - wall - 2 * thick), 0]]);
+  stepped(S, { x0: F.x1, z0: wall, x1: G.x0, z1: G.z1 }, 'x', low, [[thick, 2], [thick, 1], [r3(G.z1 - wall - 2 * thick), 0]]);
+  for (const [x0, x1, z1] of [[F.x0, a, lip], [c, F.x1, lip], [F.x1, G.x0, G.z1]]) standing(S, { x0, z0: wall, x1, z1 }, under, 'stone', T);
+  b.solid(box3(a, head, wall, c, under, lip), 'stone', T);
+}
+
+// ---------------------------------------------------------------------------------------------- behind them
+function clearFor({ b }: Site, r: Rect): void {
+  b.clearAround(r.x0, r.z0, r.x1, r.z1, 1, 1.5);
+  b.removeDecor((d) => d.kind !== 'mist' && d.pos.x > r.x0 && d.pos.x < r.x1 && d.pos.z > r.z0 && d.pos.z < r.z1);
+}
+
+/** THE ROOM behind a gate, closed on every side and from above; its floor is the ground. (Where the wall steps forward its mass is the room's walls and ceiling.) Its shut leaves, and an edge he catches on either side of it: over that the wall goes on smoothly, for it is an outer one. */
+function room(S: Site, D: DoorPlace): void {
+  const { b } = S, { shell, ledges } = GARDEN_PLAN.doors, K = DOOR_PARTS, E = SCENE_PARTS.edge, floor = GARDEN_PLAN.floor, { half, high } = mouthOf(D), { thick } = wallOf(D.into), head = r3(floor + high);
+  const a = D.mid - half, c = D.mid + half, deep = D.into === '+z' ? D.room.z1 - D.room.z0 : D.room.x1 - D.room.x0;
+  clearFor(S, D.house);
+  if (!D.forward) {
+    for (const [u0, u1, w0] of [[a - shell, a, thick], [c, c + shell, thick], [a, c, deep]]) standing(S, behind(D, u0, u1, w0, deep + shell), head, 'stone', K.tag);
+    // (spring's ceiling is the niche's floor too)
+    const lid = behind(D, a - shell, c + shell, thick, deep + shell);
+    b.slab(lid.x0, head, lid.z0, lid.x1, D.group === 1 ? GARDEN_PLAN.berserkerGate.walk.top : r3(head + shell), lid.z1, 'stone', K.tag);
+  }
+  if (D.group === 1) niche(S, D, thick);
+  if (D.group === 4) roundStone(S, D);
+  else {
+    const front = Math.abs(D.leaf - D.face), t = D.group === 2 ? K.stone : K.leaf;
+    for (const [u0, u1] of [[a, D.mid], [D.mid, c]]) standing(S, behind(D, u0, u1, front, front + t), head, D.group === 2 ? 'stone' : 'wood', doorTag(D.group));
+  }
+  const sill = r3(floor + E.up);
+  for (const u of ledges[D.group]) {
+    const r = behind(D, u, u + E.wide, -E.deep, 0);
+    clearFor(S, r);
+    b.solid(box3(r.x0, r3(sill - E.thick), r.z0, r.x1, sill, r.z1), D.group === 1 ? 'wood' : 'stone', E.tag);
+  }
+}
+
+/** THE BERSERKER's NICHE, what of it lies behind the wall: its sides, its back and its lid. It is open toward the garden only. */
+function niche({ b }: Site, D: DoorPlace, thick: number): void {
+  const { shell } = GARDEN_PLAN.doors, N = GARDEN_PLAN.berserkerGate.walk, deep = r3(N.x1 - D.face), y1 = r3(N.top + N.high);
+  const piece = (u0: number, u1: number, w0: number, from: number, to: number) => { const r = behind(D, u0, u1, w0, deep + shell); b.slab(r.x0, from, r.z0, r.x1, to, r.z1, 'stone', DOOR_PARTS.niche); };
+  piece(N.z0 - shell, N.z0, thick, N.top, y1);
+  piece(N.z1, N.z1 + shell, thick, N.top, y1);
+  piece(N.z0, N.z1, deep, N.top, y1);
+  piece(N.z0 - shell, N.z1 + shell, thick, y1, r3(y1 + shell));
 }
 
 /** THE STONE's WAY, for its drawing and its solid alike: how far it has rolled along z, `s` seconds after it began (the gates artist's curve: it starts and stops softly). Shut again it goes the same way back */
@@ -88,31 +190,16 @@ export function stoneRolled(s: number): number {
 }
 
 /** WINTER's ROUND STONE (the user: "a stone that rolls out of the way"), shut before its round mouth, as a stack of courses that keeps to the disc's outline: no corner of it is felt that is not seen. All of it has
- *  the door's tag and goes with the stone. Its wing wall, so that it leans on something along its whole way; the edges he catches, clear of that way on either side. */
-function winterStone({ b }: Site, D: DoorPlace): void {
-  const { high, stone: Q } = GARDEN_PLAN.doors, K = DOOR_PARTS, B = GARDEN_PLAN.bounds, H = D.house, E = SCENE_PARTS.edge, floor = GARDEN_PLAN.floor, y0 = floor + Q.axle;
-  /** half the width of a circle round the axle at the height y */
-  const across = (r: number, y: number) => Math.sqrt(Math.max(0, r * r - (y - y0) * (y - y0)));
-  const x0 = r3(D.face + Q.gap), x1 = r3(x0 + Q.thick), top = y0 + Q.r, n = 16, h = (top - floor) / n;
+ *  the door's tag and goes with the stone. It leans on the garden's own wall along its whole way. */
+function roundStone({ b }: Site, D: DoorPlace): void {
+  const { stone: Q } = GARDEN_PLAN.doors, floor = GARDEN_PLAN.floor, x0 = r3(D.face + Q.gap), x1 = r3(x0 + Q.thick), n = 16, h = (Q.axle + Q.r) / n;
   for (let i = 0; i < n; i++) {
-    const a = floor + i * h, w = r3(across(Q.r, a + h / 2));
-    b.solid(box3(x0, r3(i ? a : floor - 0.6), r3(D.mid - w), x1, r3(a + h), r3(D.mid + w)), 'stone', doorTag(D.group));
+    const y = i * h, w = across(Q.r, y + h / 2);
+    b.solid(box3(x0, r3(floor + (i ? y : -0.6)), r3(D.mid - w), x1, r3(floor + y + h), r3(D.mid + w)), 'stone', doorTag(D.group));
   }
-  // THE MOUTH, round up to its crown: what the circle leaves of the square front, in courses
-  const rows = 26, m = (Q.axle + Q.mouth) / rows;
-  for (let i = 0; i < rows; i++) {
-    const y = floor + i * m, w = r3(across(Q.mouth, y + m / 2)), y1 = y + m, low = i ? y : floor - 0.6;
-    if (w >= Q.mouth - 0.02) continue;
-    for (const [p, q] of [[D.mid - Q.mouth, D.mid - w], [D.mid + w, D.mid + Q.mouth]]) b.solid(box3(r3(D.face - Q.front), r3(low), r3(p), D.face, r3(y1), r3(q)), 'stone', K.tag);
-  }
-  // THE WING, as high as the other gates' walls: a step up to this one's eaves
-  b.clearAround(B.x0, Q.wing, x1, H.z0, 0.5, 1);
-  b.removeDecor((d) => d.kind !== 'mist' && d.pos.x > B.x0 && d.pos.x < x1 && d.pos.z > Q.wing && d.pos.z < D.mid + Q.r);
-  b.block(B.x0, Q.wing, D.face, H.z0, r3(floor + high + K.lintel), 'stone', K.tag);
-  const sill = r3(floor + E.up);
-  for (const [p, q] of [[Q.wing, r3(Q.wing + E.wide)], [r3(D.mid + Q.r + 0.1), H.z1]]) b.solid(box3(D.face, r3(sill - E.thick), p, r3(D.face + E.deep), sill, q), 'stone', E.tag);
 }
 
+// ---------------------------------------------------------------------------------------------- before them
 /** THE TWO CHERRIES that bind spring's gate with their roots: only their trunks are solid */
 function trunks({ b }: Site): void {
   const { at, r, high } = GARDEN_PLAN.doors.trunks;
@@ -124,6 +211,6 @@ function trunks({ b }: Site): void {
 }
 
 export function gardenDoors(S: Site): void {
-  for (const D of doorPlaces()) house(S, D);
+  for (const D of doorPlaces()) room(S, D);
   trunks(S);
 }
