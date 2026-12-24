@@ -4033,6 +4033,33 @@ describe('KEEPER ENTRANCE (garden battle: enter / skipEnter)', () => {
           },
         };
       });
+
+      // 3e. Missed step restarts `since` to now (stepping out of reach for > 1.5 steps does not preserve old rest time)
+      const { w: wr, b: br } = mkBattle([ronin(69, P(0, 1.8), Math.PI)], P(0, 0), 5.0);
+      wr.alertAll();
+      const rr = wr.r[0];
+      const tr = squadFor(wr.sim.physics, G).turn!;
+      const restingMap = (tr as unknown as { resting: Map<number, { since: number; last: number }> }).resting;
+      const stepR = (at: Vec3) => {
+        (rr as unknown as { decideIn: number }).decideIn = 5;
+        Object.assign(wr.player.pos, at);
+        const inp = wr.input();
+        inp.cameraYaw = 0; inp.cameraPos = { x: at.x, y: 2.2, z: at.z - 4 }; inp.aimDir = { x: 0, y: 0, z: 1 };
+        wr.sim.step(inp, FIXED_DT);
+        br.step(wr.ctx());
+      };
+      for (let i = 0; i < 60; i++) stepR(P(0, 0)); // resting in reach for 1 s
+      const firstSince = restingMap.get(69)?.since ?? NaN;
+      expect(Number.isFinite(firstSince), 'registered initial rest').toBe(true);
+      for (let i = 0; i < 60; i++) stepR(P(0, -15)); // out of reach for 1 s (misses steps)
+      const backAt = wr.sim.time;
+      Object.assign(rr.pos, P(0, 1.8));
+      rr.yaw = Math.PI;
+      for (let i = 0; i < 30; i++) stepR(P(0, 0)); // returns into reach
+      const rec = restingMap.get(69);
+      expect(rec?.last ?? -Infinity, 're-registered rest after returning').toBeGreaterThanOrEqual(backAt - 1e-6);
+      expect(rec?.since ?? NaN, 'missed steps restarted `since` to return time').toBeGreaterThanOrEqual(backAt - 1e-6);
+      expect(rec!.since).toBeGreaterThan(firstSince + 0.5);
     });
 
     it('4. `lull: 1.0` with two wanderers & a player who stands and rolls: worst quiet spell while one is in reach & past recovery <= 1.0 s + 2 steps (plus turn); every warning full length; never two warnings at once', () => {

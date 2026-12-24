@@ -23,7 +23,7 @@
 // (shared/turn.ts; the contact gate and the archers' spacing stay), he fights beside them, and without boxes of his own the battle's ground takes the place of his leash. PLACEMENT's "alone" does not hold there: a battle is measured whole.
 // Not supported (nothing asks for it): EnemySpawn.rest, EnemySpawn.ambush, Squad 'hold' dormancy, climbing.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, ProjectileLike, SimContext, Solid } from '../../core/contract';
-import { BODY_SIZE } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, clamp, dist3, distXZ, forwardFromYaw, norm3, rightFromYaw, Rng, sub3, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
@@ -174,8 +174,9 @@ export class WandererActor implements EnemyActor {
   private stepRun = 0;
   private drawsInARow = 0;
   private decideIn = 0;
-  /** (Battle.lull) when his last attack recovery ended (or he first became alert), for `turn.rests(id, now, since)`. */
-  private restedAt = 0;
+  /** (Battle.lull) continuous rest start (`restSince`) and last step reported (`restLast`); restarts if a step is missed. */
+  private restSince = 0;
+  private restLast = -Infinity;
   private waiting = false;
   /** Leaving the player to the others (standBy): the spot he holds, and when it was last looked for. */
   private standing = false;
@@ -512,7 +513,6 @@ export class WandererActor implements EnemyActor {
     this.meter = 1;
     this.sinceSeen = 0;
     if (this.aware === 'alert') return;
-    this.restedAt = time;
     if (this.action === 'none') this.flourish = AI.alertFlourish;
     if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
     this.setAwareness(ctx, 'alert', reason);
@@ -1451,7 +1451,9 @@ export class WandererActor implements EnemyActor {
       inReach &&
       this.choose(ctx, at, d, partners) !== null;
     if (canRest) {
-      turn.rests(this.id, ctx.time, this.restedAt);
+      if (ctx.time - this.restLast > 1.5 * FIXED_DT) this.restSince = ctx.time;
+      this.restLast = ctx.time;
+      turn.rests(this.id, ctx.time, this.restSince);
       if (turn.called(this.id, ctx.time)) this.decideIn = 0;
     }
     if (myTurn && ctx.time >= this.quietTo - 1e-9 && this.grounded && !this.topExit && !this.onShrine(ctx, at)) {
@@ -2695,7 +2697,6 @@ export class WandererActor implements EnemyActor {
   }
   private ready(): void {
     this.setAction('none', 0);
-    this.restedAt = this.now;
     this.aim = null;
     this.decideIn = (W.decideMin + this.rng.next() * (W.decideMax - W.decideMin)) * this.variance.cooldown + (this.struck ? W.afterHit : 0);
     if (this.struck) this.noAnswer = this.decideIn;
