@@ -3,8 +3,10 @@
 // (battleProblems, battleWarnings), never while playing: it looks along every line, which no step could pay for.
 // A PASS IS NO PROOF: it tries places 2 to 3 m apart, so a line through a gap narrower than that can be missed. What proves a battle is its own row in its well's tests: 20 fights on
 // its real ground with every outsider alive, in which nothing outside begins an attack on a player who stands on it.
-// KNOWN, AND LEFT (the captain 2fc05ab2): of the places HE may stand on, one narrower than STEP can be missed. And it refuses too much: a cap nobody can stand on (Solid.slideTop)
-// counts as a floor, and a diagonal gap between two pieces of a ground is measured per axis (battle.ts seamIn).
+// A TOP THAT SHEDS (Solid.slideTop) IS NO PLACE (the Mechanics Lead 484df082, for the temple's garden between its high walls): nobody stands on it, not he and not the player. The floor
+// under it still counts, an enemy's own post always does, whatever it is on, and so does the air a sorcerer hovers in over it.
+// KNOWN, AND LEFT (the captain 2fc05ab2): of the places HE may stand on, one narrower than STEP can be missed. And it refuses too much: a diagonal gap between two pieces of a ground
+// is measured per axis (battle.ts seamIn).
 import { BODY_SIZE, CROUCH_HEIGHT, type EnemySpawn, type Level, type Solid } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -56,9 +58,11 @@ function stands(phys: PhysicsWorld, e: EnemySpawn, cls: string): { at: Vec3[]; h
   /** on every floor there on which his body has room, as in the ground's column (floors): also under a canopy (Sol on d3c301a1). `level`: only one that near to the height `y` */
   const add = (x: number, z: number, y: number, up = 0, level = Infinity): void => {
     const earth = phys.terrainHeight(x, z);
-    for (let floor = phys.groundHeight(x, z).y; ; floor = phys.groundHeight(x, z, floor - 0.05).y) {
-      const feet = { x, y: floor + up, z };
-      if (Math.abs(floor - y) <= level && phys.isFree(box3(x - 0.3, feet.y + 0.45, z - 0.3, x + 0.3, feet.y + 1.7, z + 0.3))) at.push(feet);
+    // (`lid`: the underside of the last top that sheds, above. A wall's own top right under its coping is no floor, though his body has room over both: the room asked for begins 0.45 m up)
+    for (let g = phys.groundHeight(x, z), lid = Infinity; ; g = phys.groundHeight(x, z, g.y - 0.05)) {
+      const floor = g.y, feet = { x, y: floor + up, z }, sheds = !!g.solid?.slideTop;
+      if (sheds) lid = g.solid!.box.min.y;
+      if ((up > 0 || (!sheds && lid >= floor + 0.45)) && Math.abs(floor - y) <= level && phys.isFree(box3(x - 0.3, feet.y + 0.45, z - 0.3, x + 0.3, feet.y + 1.7, z + 0.3))) at.push(feet);
       if (floor <= earth + 0.05) break;
     }
   };
@@ -105,8 +109,9 @@ function floors(phys: PhysicsWorld, ground: readonly Box3[], solids: readonly So
   }
   for (const { x, z } of tries) {
     const earth = phys.terrainHeight(x, z);
-    for (let y = phys.groundHeight(x, z).y; ; y = phys.groundHeight(x, z, y - 0.05).y) {
-      if (phys.isFree(box3(x - 0.05, y + 0.1, z - 0.05, x + 0.05, y + CROUCH_HEIGHT, z + 0.05))) out.push({ x, y, z });
+    for (let g = phys.groundHeight(x, z); ; g = phys.groundHeight(x, z, g.y - 0.05)) {
+      const { y } = g;
+      if (!g.solid?.slideTop && phys.isFree(box3(x - 0.05, y + 0.1, z - 0.05, x + 0.05, y + CROUCH_HEIGHT, z + 0.05))) out.push({ x, y, z });
       if (y <= earth + 0.05) break;
     }
   }
