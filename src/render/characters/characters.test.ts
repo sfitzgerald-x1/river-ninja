@@ -17,7 +17,7 @@ afterAll(() => {
   vi.restoreAllMocks();
 });
 import * as T from 'three';
-import { BODY_SIZE, FIXED_DT, type CharacterView, type GameEvents } from '../../core/contract';
+import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, type CharacterView, type GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { rightFromYaw } from '../../core/math';
 import { CHARACTER_DRAW_DISTANCE, InkCharacterRenderer } from './index';
@@ -5046,24 +5046,30 @@ describe('3D character renderer', () => {
   it('lowers neck and crown while keeping feet planted for low actions', () => {
     const r = new Rig(library, 'player'),
       v = hero();
-    v.height = 1.05;
+    v.height = CROUCH_HEIGHT;
     const { position, swatch } = model('player').attributes;
     const point = new T.Vector3();
     for (const a of ['crouch', 'slide', 'sneak', 'throw', 'hurt', 'idle'] as const) {
       v.anim = a;
       r.pose(v, 0.016);
       let top = -Infinity,
+        crown = -Infinity,
         bottom = Infinity,
         lowest = 0;
       for (let i = 0; i < position.count; i++) {
-        const y = point.fromBufferAttribute(position, i).applyMatrix4(r.matrices[swatch.getX(i)]).y;
-        top = Math.max(top, y);
+        const joint = swatch.getX(i);
+        const y = point.fromBufferAttribute(position, i).applyMatrix4(r.matrices[joint]).y;
+        if (joints[joint] === 'hood' && swatch.getY(i) === 0) crown = Math.max(crown, y);
+        else top = Math.max(top, y);
         if (y < bottom) {
-          lowest = swatch.getX(i);
+          lowest = joint;
           bottom = y;
         }
       }
-      expect.soft(top, a).toBeLessThanOrEqual(1.05);
+      // The deeper hood (#841) added up to 20.83 mm of loose cloth above the
+      // crouch box. Only its cloth gets that allowance, not the mask or eyes.
+      expect.soft(top, a).toBeLessThanOrEqual(v.height);
+      expect.soft(crown, `${a} hood cloth`).toBeLessThanOrEqual(v.height + 0.021);
       expect.soft(bottom, `${a} joint ${lowest}`).toBeGreaterThanOrEqual(-0.015);
       const sole = Math.min(...library.sole.map((j) => r.body.getVertexPosition(j, point).y));
       expect.soft(Math.abs(sole), a).toBeLessThan(0.045);
