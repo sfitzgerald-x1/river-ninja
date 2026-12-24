@@ -54,6 +54,7 @@ import { PALACE_GROUND_ON } from './relief';
 import { RING_GROUND_ON } from './ringGround';
 import { SAKURA_GROUND_ON } from './sakuraGround';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
+import { WATCH_CRAGS_ON } from './watchCrags';
 
 const T = { timeout: 3_600_000 };
 // (all nine recorded again, 2026-12-23, their first halves only: the two rails of the first bridge, `beam` in group 1320, reach down to the deck's underside, y 2.70 and not
@@ -99,6 +100,7 @@ const LATER: Record<string, { on: boolean }> = {
   RING_GROUND_ON,
   SAKURA_GROUND_ON,
   SAKURA_MAZE_ON,
+  WATCH_CRAGS_ON,
   WAYSTATION_SHRINE_GONE,
   WAYSTATION_VILLAGE_ON,
   WOOD_BRIDGE_ON,
