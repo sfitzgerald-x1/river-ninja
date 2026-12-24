@@ -57,7 +57,8 @@ describe('the four groups of the garden', () => {
       for (const id of ids) by[classOfGroups(id)!] = (by[classOfGroups(id)!] ?? 0) + 1;
       return by;
     };
-    expect(count(1)).toEqual({ berserker: 1, bandit: 4, lieutenant: 1, archer: 2 });
+    // (the crowd, half bandits and half bows, the user on 24 Dec: "a ton of enemies")
+    expect(count(1)).toEqual({ berserker: 1, bandit: 9, lieutenant: 1, archer: 9 });
     expect(count(2)).toEqual({ heavy: 1, blade: 4, archer: 3, sorcerer: 1 });
     expect(count(3)).toEqual({ sorceress: 1, phantom: 2, blade: 2, archer: 4 });
     expect(count(4)).toEqual({ wanderer: 2, phantom: 4, wisp: 1 });
@@ -131,8 +132,22 @@ describe('the four groups of the garden', () => {
     for (const g of GROUPS) for (const d of S.descents[g]) { expect(on(S.grounds[g], d.foot), d.name).toBe(true); expect(inside(d.foot, 0.35, 1.75), d.name).toEqual([]); }
   });
 
+  it('spring’s act: two mains, never more than 16 alive, a swell that counts the bandits alone, and a replacement for each who falls', () => {
+    const A = B.acts![0], cls = (id: number) => S.classOf(id);
+    expect([A.mains, A.maxAlive, A.swell?.of, A.swell?.caps]).toEqual([[3081, 3098], 16, 3081, [4, 6, 9]]);
+    // (the lieutenant waits for the second step: he stands behind the first four in the swell's list)
+    expect(A.swell!.ids!.map(cls).filter((c) => c !== 'bandit')).toEqual(['lieutenant']);
+    expect(A.swell!.ids!.indexOf(3098)).toBe(4);
+    const R = A.refill!;
+    expect(R.ids.map(cls)).toEqual(R.for!.map(cls));
+    expect(R.for!.every((id) => A.company!.includes(id)) && R.ids.every((id) => !A.company!.includes(id))).toBe(true);
+    expect(S.returns[1]!.map((c) => c.id)).toEqual(R.ids);
+    // whoever is of the crowd says so, and no main does
+    expect([...S.arrivals[1], ...S.returns[1]!].filter((c) => !c.fodder).map((c) => c.id)).toEqual([3098]);
+    expect(B.hides!.map((h) => h.id)).toEqual(R.from);
+  });
   it('the runner takes the battle as it stands: its own check of the level finds nothing', () => {
-    expect(battleProblems(L).filter((p) => p.includes(String(GARDEN_GROUP)))).toEqual([]);
     expect(gardenProblems(B)).toEqual([]);
+    expect(battleProblems(L).filter((p) => p.includes(String(GARDEN_GROUP)))).toEqual([]);
   });
 });

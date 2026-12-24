@@ -4,7 +4,7 @@
 import type { Level } from '../../../core/contract';
 import type { Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
-import { groupStage } from './gardenGroups';
+import { doorPlaces, doorTag } from './gardenDoors';
 import { GARDEN_PLAN as P, type P2 } from './gardenPlan';
 import { palaceLift } from './graph';
 
@@ -34,9 +34,9 @@ const FILES: readonly { id: number; file: readonly [number, number, number, numb
 
 /** Spring's crowd on the finished level, or null if the garden is not built. */
 export function springCrowd(level: Level): GardenCrowd | null {
-  const stage = groupStage(level);
-  if (!stage) return null;
-  const up = palaceLift(level), ph = new PhysicsWorld(level), floor = P.floor + up, door = stage.doors[1];
+  if (!level.solids.some((s) => s.tag === doorTag(1))) return null;
+  const up = palaceLift(level), ph = new PhysicsWorld(level), floor = P.floor + up, D = doorPlaces().find((q) => q.group === 1)!;
+  const door = { inside: { x: (D.inside.x0 + D.inside.x1) / 2, y: floor, z: (D.inside.z0 + D.inside.z1) / 2 }, out: { x: D.face - 4, y: floor, z: D.mid } };
   const on = ([x, z]: P2, top: number): Vec3 => ({ x, y: ph.groundHeight(x, z, top + up + 0.6).y, z });
   const toSeal = (p: Vec3) => Math.atan2((P.mark.x0 + P.mark.x1) / 2 - p.x, (P.mark.z0 + P.mark.z1) / 2 - p.z);
   const posted = (id: number, cls: 'bandit' | 'archer', at: P2, top: number): CrowdMember => { const post = on(at, top); return { id, class: cls, post, yaw: toSeal(post) }; };
