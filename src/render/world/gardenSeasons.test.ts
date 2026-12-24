@@ -100,8 +100,35 @@ it('keeps all four groves on their side of the blend, including the den and the 
   expect(Math.min(...samples.map(([x,z])=>gardenWeight(field,x,z,3)))).toBeGreaterThan(.65);
 });
 
+it('continues the seal axes to both walls and splits the two banks at the river',()=>{
+  const field=gardenSeasons(court())!,{border,seal:{at:[cx,cz]}}=plan;
+  for(const z of [839,850,858,875,885,895]) {
+    const spring=z>cz;
+    expect(gardenWeight(field,cx-3,z,spring?3:1)).toBe(1);
+    expect(gardenWeight(field,cx+3,z,spring?2:0)).toBe(1);
+    expect(gardenWeight(field,cx,z,spring?2:0)).toBeCloseTo(.5,2);
+  }
+  const west=plan.hallCorner.x,lip=plan.gravel.z0-2.5;
+  for(let i=0;i<=52;i++) {
+    const x=T.MathUtils.lerp(west,cx-plan.seal.r,i/52),z=T.MathUtils.lerp(lip,cz,i/52);
+    expect(gardenWeight(field,x,z,3)).toBeCloseTo(.5,2);
+    if(insideGarden(x,z-3,1.5)) expect(gardenWeight(field,x,z-3,1)).toBe(1);
+    expect(gardenWeight(field,x,z+3,3)).toBe(1);
+  }
+  for(let i=1;i<border.line.length;i++) {
+    const [a,b]=border.line[i-1],[u,v]=border.line[i];
+    for(let j=0;j<=10;j++) {
+      const x=T.MathUtils.lerp(a,u,j/10),z=T.MathUtils.lerp(b,v,j/10);
+      expect(gardenWeight(field,x,z-border.wide/2,0)).toBeGreaterThan(.98);
+      expect(gardenWeight(field,x,z+border.wide/2,2)).toBeGreaterThan(.98);
+      expect(gardenWeight(field,x,z,2)).toBeCloseTo(.5,1);
+    }
+  }
+  field.texture.dispose();
+});
+
 it('gives each fight its door and four metres of clear ground in its own colour',()=>{
-  const field=gardenSeasons(court())!,{doors,berserkerGate,ruin,lake}=plan;
+  const field=gardenSeasons(court())!,{doors,berserkerGate,tower,lake}=plan;
   const {x,z}=berserkerGate;
   for(let out=0;out<=4;out+=.5) for(let across=-doors.half;across<=doors.half;across+=.5) {
     for(const {group,at:[u,v],into} of doors.places) {
@@ -110,15 +137,17 @@ it('gives each fight its door and four metres of clear ground in its own colour'
     }
     expect(gardenWeight(field,x-out,z+across,2)).toBeGreaterThan(.65);
   }
-  for(const {x0,x1,z0,z1} of plan.walk.decks) for(const u of [x0,x1]) for(const v of [z0,z1])
+  for(let u=91;u<=107;u++) for(let v=z-4;v<=z+4;v++) expect(gardenWeight(field,u,v,2)).toBe(1);
+  for(const {rect:{x0,x1,z0,z1}} of plan.tiers.decks) for(const u of [x0,x1]) for(const v of [z0,z1])
     expect(gardenWeight(field,u,v,2)).toBe(1);
   for(let i=0;i<180;i++) {
     const a=Math.PI*i/90,dx=Math.cos(a),dz=Math.sin(a);
-    expect(gardenWeight(field,ruin.at[0]+ruin.r*dx,ruin.at[1]+ruin.r*dz,0)).toBe(1);
+    expect(gardenWeight(field,tower.at[0]+tower.ring*dx,tower.at[1]+tower.ring*dz,0)).toBe(1);
     expect(gardenWeight(field,lake.x+lake.rx*dx,lake.z+lake.rz*dz,3)).toBeGreaterThan(.65);
   }
   expect(gardenWeight(field,...plan.pagoda,1)).toBe(1);
   expect(gardenWeight(field,-35,855,1)).toBe(1);
+  for(let x=-35;x<=-27;x+=.25) expect(gardenWeight(field,x,854.5,1)).toBeGreaterThan(.5);
   field.texture.dispose();
 });
 
@@ -138,12 +167,11 @@ it('gives ground contacts the same half-texel filtered winter threshold, leaving
     const row=(k:number)=>T.MathUtils.lerp(data[k],data[k+4],u-i);
     const alpha=T.MathUtils.lerp(row(k),row(k+width*4),v-j)/255;
     expect(gardenWeight(field,x,z,3)).toBeCloseTo(alpha,6);
-    // At (-9.875, 862.375) the exact sample is .45, but undoing the
-    // normalized UV scale in double precision gives .4499999999999999.
+    // Compare at the renderer's precision near the .45 snow threshold.
     expect(tracks.snowOnSurface(x,80,z)).toBe(Math.fround(alpha)>=Math.fround(.45));
     if(alpha>0 && alpha<1) slope+=.25;
   }
-  expect(slope).toBeGreaterThan(8);expect(slope).toBeLessThan(12);
+  expect(slope).toBeGreaterThan(4);expect(slope).toBeLessThanOrEqual(6);
 });
 
 it('keeps grass inside the walls and off the paving, ice, shallows, stream and gatehouse',()=>{
