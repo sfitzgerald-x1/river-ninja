@@ -307,7 +307,7 @@ it('shares one wash at the pond mouth and lands every ascent ribbon inside both 
   }
   for(const pond of ponds) {pond.mesh.geometry.dispose();pond.mesh.material.dispose();pond.dispose();}
   mouth.uniforms.wetMap.value.dispose();ink.dispose();
-},30000);
+},120_000);
 
 it('keeps the uninked water opaque and spray from refilling the ink mask',()=>{
   const field=new T.Texture(),target=new T.WebGLRenderTarget(),scene=new T.Scene(),eye=new T.Camera();

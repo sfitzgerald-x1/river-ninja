@@ -1,11 +1,12 @@
 // The battles of a level (shared/battle.ts), run by the game: one step() per sim step. It keeps each attempt's clock and says which
 // group is to start over and which battle is won; taking the members out and spawning them fresh is the game's (then forgetSquad).
 import type { Actor, Battle, BattleView, Level, SimContext } from '../../core/contract';
-import { boxCenter, type Vec3 } from '../../core/math';
+import { boxCenter, type Box3, type Vec3 } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
 import { battleOf, companiesOf, edgeBetween, onGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setStandsBy, struckStandingBy, type BattleCompany } from '../shared/battle';
 import { isBossActor } from '../shared/enemy';
 import { inPicture } from '../shared/perception';
+import { TURN, type SharedTurn } from '../shared/turn';
 import { isWisp, WispCoven, type Escort } from '../wisp';
 import { squadFor } from './squad';
 // (imported by its own path, not through ./index: the wisps import that)
@@ -23,13 +24,223 @@ export const BATTLE = {
   visitor: { s: 60, dy: 4 },
 } as const;
 
+/** THE GARDEN (the Mechanics Lead's garden-battle.md, 1, 2 and 7B): a battle in acts, each with its keeper, and waves of reds over the wall. */
+export const GARDEN = {
+  /** reds in a wave, waves at most, and so reds in all */
+  waveSize: 6,
+  maxWaves: 4,
+  totalWaveReds: 24,
+  /** Act 2 opens with so many of wave 1 left, or this many s after act 1 opened. */
+  act2AtReds: 2,
+  act1FallbackSec: 40,
+  /** s from a keeper's fall to the next act. */
+  actGapSec: 4,
+  /** An act's wave comes as its keeper is down to this share of his health. */
+  waveAtHealth: 0.5,
+  /** ... or early: fewer reds than this have been on the floor for so many s. */
+  earlyWaveFloorReds: 3,
+  earlyWaveWaitSec: 6,
+  /** At most so many wave reds on the floor at once (4 pressing + 4 in the ring; Lead be64d225). */
+  floorRedsCap: 8,
+  /** A wave descends this many at a time as places free below floorRedsCap; the rest wait on the wall in plain view. */
+  waveStep: 2,
+  /** s one of a wave may take to the floor. Until then he counts as living and the next pair waits; after it nobody waits for him any more. */
+  arriveSec: 10,
+  /** (shared/turn.ts: at most so many press within so many m, the rest hold the ring; s between hits of different enemies) */
+  maxPressing: TURN.pressing.max,
+  pressWithin: TURN.pressing.within,
+  ring: TURN.ring,
+  laneSepSec: TURN.laneSepSec,
+} as const;
+/** A wave comes now: the game (wallWave.ts) brings these in. `wave` counts from 1. */
+export interface WaveCall { groupId: number; wave: number; ids: readonly number[] }
+/** What a step hands the game. `waves` and `breakOff` (the reds still up as a garden is won: they fight no more, let them leave) are there only when there are any. */
+export interface BattleStep { reset: number[]; won: number[]; waves?: WaveCall[]; breakOff?: { groupId: number; ids: number[] }[] }
+/** What is wrong with a battle's acts and waves, a plain sentence each (for shared/battle.ts battleProblems); empty: nothing, or it has none. */
+export function gardenProblems(b: Battle): string[] {
+  if (!b.acts && !b.waves) return [];
+  const out: string[] = [], name = `Battle ${b.groupId}`, acts = b.acts ?? [], waves = b.waves ?? [], reds = waves.flatMap((w) => w.ids);
+  const keepers = acts.flatMap((a) => (a.keeper === undefined ? [] : [a.keeper]));
+  if (!b.ground) out.push(`${name} has acts but no ground.`);
+  if (b.companies || b.wisps || b.standBy) out.push(`${name} has acts, so it can have neither companies nor wisps nor anyone who stands by.`);
+  if (!acts.length) out.push(`${name} has waves but no acts.`);
+  acts.forEach((a, i) => i > 0 && a.keeper === undefined && out.push(`${name}: act ${i + 1} has no keeper; only the first may do without.`));
+  if (!keepers.length) out.push(`${name} has no keeper, so it can never be won.`);
+  if (waves.length > Math.min(GARDEN.maxWaves, acts.length)) out.push(`${name} has ${waves.length} waves, but at most ${GARDEN.maxWaves}, and one an act.`);
+  waves.forEach((w, i) => w.ids.length !== GARDEN.waveSize && out.push(`${name}: wave ${i + 1} is ${w.ids.length} reds, not ${GARDEN.waveSize}.`));
+  if (reds.length > GARDEN.totalWaveReds) out.push(`${name} has ${reds.length} reds in its waves, more than ${GARDEN.totalWaveReds}.`);
+  if (new Set([...keepers, ...reds]).size !== keepers.length + reds.length) out.push(`${name}: somebody is in two of its waves or acts.`);
+  return out;
+}
+
 type Member = Actor & { hp?(): number; maxHp?(): number; awareness?(): string; notice?(ctx: SimContext, at: Vec3, reason: 'group'): void; rouse?(ctx: SimContext, at: Vec3): void; callOff?(ctx: SimContext): void };
 /** He knows of the player now, also if he lies in wait (rouse: the red; the whites' `notice` springs their group itself). */
 const tell = (ctx: SimContext, a: Member, at: Vec3): void => void (a.rouse ? a.rouse(ctx, at) : a.notice?.(ctx, at, 'group'));
+/** The acts and waves of one battle in the attempt under way. Its clocks run only while it is fought. */
+class Garden {
+  readonly keepers: ReadonlySet<number>;
+  readonly reds: ReadonlySet<number>;
+  /** acts opened, waves called */
+  private act = 0;
+  private called = 0;
+  /** s since the act opened, since the last wave was called, since the act's keeper fell (null: he has not), and with too few reds on the floor */
+  private actT = 0;
+  private calledT = 0;
+  private fellT: number | null = null;
+  private fewT = 0;
+  /** the reds who have come down on the floor */
+  private readonly landed = new Set<number>();
+  /** reds of the active wave still waiting on the wall to descend 2 at a time as places free below floorRedsCap */
+  private readonly pending: { wave: number; ids: number[] } = { wave: 0, ids: [] };
+  /** ids released to descend in the current pair (until they land or arriveSec expires) */
+  private readonly descending = new Set<number>();
+  /** whose act or wave has not come: they stand by, and no blow makes them join (setCompanyWaits) */
+  private readonly waiting = new Set<number>();
+  constructor(private readonly groupId: number, private readonly ground: readonly Box3[], private readonly acts: readonly { keeper?: number }[], private readonly waves: readonly { ids: readonly number[] }[]) {
+    this.keepers = new Set(acts.flatMap((a) => (a.keeper === undefined ? [] : [a.keeper])));
+    this.reds = new Set(waves.flatMap((w) => w.ids));
+  }
+  reset(): void {
+    this.act = this.called = this.actT = this.calledT = this.fewT = 0;
+    this.fellT = null;
+    this.landed.clear();
+    this.pending.wave = 0;
+    this.pending.ids.length = 0;
+    this.descending.clear();
+  }
+  /** Is it a fault if this one is not in the game? (A red comes with his wave, and takes his time over the wall.) */
+  expects(id: number): boolean {
+    return !this.reds.has(id) || this.landed.has(id);
+  }
+  /** Its last keeper has fallen: whoever is left of the waves does not matter. */
+  done(fallen: ReadonlySet<number>): boolean {
+    if (!this.keepers.size) return false;
+    for (const id of this.keepers) if (!fallen.has(id)) return false;
+    return true;
+  }
+  /** Nobody of it waits any more (it is won, at rest or starts over). */
+  dismiss(world: PhysicsWorld, now: number): void {
+    if (!this.waiting.size) return;
+    const { turn } = squadFor(world, this.groupId);
+    for (const id of this.waiting) {
+      setCompanyWaits(world, id, false);
+      turn?.hold(id, now);
+    }
+    this.waiting.clear();
+  }
+  /** Each step of the fight. The wave that comes in it, if one does: never two. */
+  step(ctx: SimContext, left: readonly Member[], fallen: ReadonlySet<number>, turn: SharedTurn | null): WaveCall | null {
+    const up = new Map(left.map((a) => [a.id, a]));
+    this.actT += ctx.dt;
+    this.calledT += ctx.dt;
+    // who has come down, and is after him from then on (only those released to descend, never those still waiting on the wall)
+    for (let k = 0; k < this.called; k++) for (const id of this.waves[k].ids) {
+      const a = up.get(id);
+      if (!a || !this.descending.has(id) || this.landed.has(id) || !onGround(this.ground, a.pos.x, a.pos.z)) continue;
+      this.landed.add(id);
+      this.descending.delete(id);
+      this.rouse(ctx, a);
+    }
+    if (this.descending.size > 0 && this.calledT >= GARDEN.arriveSec - 1e-9) {
+      this.descending.clear();
+      this.pending.ids.length = 0; // (a wave that never came holds nothing up for good)
+    }
+    const coming = (id: number) => this.descending.has(id) && !this.landed.has(id) && !fallen.has(id);
+    const queued = (id: number) => this.pending.ids.includes(id) && !fallen.has(id);
+    const living = (k: number) => this.waves[k].ids.filter((id) => up.has(id) || coming(id) || queued(id)).length;
+    // THE ACTS
+    if (this.act === 0) this.open(ctx, up, turn);
+    else {
+      const { keeper } = this.acts[this.act - 1], down = keeper === undefined || fallen.has(keeper);
+      if (down) this.fellT = this.fellT === null ? 0 : this.fellT + ctx.dt;
+      const thinned = this.called > 0 && living(0) <= GARDEN.act2AtReds;
+      const over = down && (this.act === 1 ? thinned || this.actT >= GARDEN.act1FallbackSec - 1e-9 : this.fellT! >= GARDEN.actGapSec - 1e-9);
+      if (over && this.act < this.acts.length) this.open(ctx, up, turn);
+    }
+    // whose act or wave has not come yet waits (also after a rest, or put there by the level)
+    this.acts.forEach(({ keeper }, i) => i >= this.act && keeper !== undefined && up.has(keeper) && this.wait(ctx, keeper, turn));
+    for (let k = this.called; k < this.waves.length; k++) for (const id of this.waves[k].ids) if (up.has(id)) this.wait(ctx, id, turn);
+    // THE WAVES, in their order and one at a time; once a wave opens, it descends waveStep (2) at a time as places free below floorRedsCap (8)
+    let floor = 0, onWall = false;
+    for (let k = 0; k < this.called; k++) {
+      for (const id of this.waves[k].ids) {
+        const a = up.get(id);
+        if (a && this.landed.has(id) && onGround(this.ground, a.pos.x, a.pos.z)) floor++;
+        else if (coming(id)) onWall = true;
+      }
+    }
+    if (!onWall) this.descending.clear();
+    const busy = onWall || this.pending.ids.length > 0;
+    this.fewT = this.called > 0 && !busy && floor < GARDEN.earlyWaveFloorReds ? this.fewT + ctx.dt : 0;
+    const n = this.called, wave = this.waves[n];
+    if (wave && n < this.act && !busy && (n === 0 || this.halved(n, up, fallen) || this.fewT >= GARDEN.earlyWaveWaitSec - 1e-9)) {
+      this.called++;
+      this.fewT = 0;
+      this.pending.wave = this.called;
+      this.pending.ids.push(...wave.ids);
+    }
+    let call: WaveCall | null = null;
+    if (this.pending.ids.length > 0 && !onWall && floor < GARDEN.floorRedsCap) {
+      const take = Math.min(GARDEN.waveStep, GARDEN.floorRedsCap - floor, this.pending.ids.length);
+      const batch = this.pending.ids.splice(0, take);
+      this.calledT = 0;
+      for (const id of batch) {
+        this.descending.add(id);
+        this.join(ctx, id, up.get(id), turn);
+      }
+      call = { groupId: this.groupId, wave: this.pending.wave, ids: batch };
+    }
+    const now = this.acts[this.act - 1]?.keeper;
+    turn?.stage(now !== undefined && up.has(now) ? now : null, this.reds);
+    return call;
+  }
+  /** WON: whoever is left of the waves breaks off. An open warning is over, he begins nothing more, and the game lets him go. */
+  breakOff(ctx: SimContext, left: readonly Member[], turn: SharedTurn | null): number[] {
+    const ids: number[] = [];
+    for (const a of left) if (this.reds.has(a.id)) {
+      a.callOff?.(ctx);
+      turn?.hold(a.id, Infinity);
+      ids.push(a.id);
+    }
+    return ids;
+  }
+  private halved(act: number, up: ReadonlyMap<number, Member>, fallen: ReadonlySet<number>): boolean {
+    const { keeper } = this.acts[act];
+    if (keeper === undefined) return false;
+    const a = up.get(keeper);
+    return a ? !!a.hp && !!a.maxHp && a.hp() <= a.maxHp() * GARDEN.waveAtHealth : fallen.has(keeper);
+  }
+  private open(ctx: SimContext, up: ReadonlyMap<number, Member>, turn: SharedTurn | null): void {
+    const act = this.acts[this.act];
+    if (!act) return;
+    this.act++;
+    this.actT = 0;
+    this.fellT = null;
+    if (act.keeper === undefined) return;
+    const a = up.get(act.keeper);
+    this.join(ctx, act.keeper, a, turn);
+    if (a) this.rouse(ctx, a);
+  }
+  private wait(ctx: SimContext, id: number, turn: SharedTurn | null): void {
+    if (this.waiting.has(id)) return;
+    this.waiting.add(id);
+    setCompanyWaits(ctx.physics, id, true);
+    turn?.hold(id, Infinity);
+  }
+  private join(ctx: SimContext, id: number, a: Member | undefined, turn: SharedTurn | null): void {
+    if (this.waiting.delete(id)) setCompanyWaits(ctx.physics, id, false);
+    if (a) turn?.hold(id, ctx.time + BATTLE.joinAfter);
+  }
+  private rouse(ctx: SimContext, a: Member): void {
+    if (ctx.player?.alive() && a.awareness?.() !== 'alert' && !edgeBetween(ctx, a, ctx.player)) tell(ctx, a, { ...ctx.player.pos });
+  }
+}
 /** A company in the attempt under way. `down`: all of its members have fallen in it, and its ground is ordinary ground. */
 interface Company { ids: ReadonlySet<number>; ground: BattleCompany['ground']; down: boolean }
 interface Run {
   spec: Battle;
+  /** its acts and waves; null: it has none */
+  garden: Garden | null;
   /** Battle.keeps: it is never put back but by restart() (his death, a load) */
   keeps: boolean;
   /** Battle.companies; null: it has none */
@@ -85,6 +296,7 @@ export class Battles {
     this.runs = groups.flatMap((groupId) => {
       const spec = battleOf(level, groupId);
       if (!spec) return [];
+      const garden = spec.acts?.length && spec.ground && !spec.companies?.length ? new Garden(spec.groupId, spec.ground, spec.acts, spec.waves ?? []) : null;
       const ids = level.spawns.enemies.filter((e) => e.groupId === groupId).map((e) => e.id), report: BattleView = { groupId: spec.groupId, state: 'waiting', outside: 0 };
       const ground = spec.ground, keeps = !!spec.keeps && !!ground, rested = { on: false, fallen: 0 };
       const companies = companiesOf(spec)?.map((c): Company => ({ ids: new Set(c.ids), ground: c.ground, down: false })) ?? null;
@@ -101,7 +313,7 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, keeps, companies, active: null, idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, away: new Set<number>(), everGone: 0 }];
+      return [{ spec, garden, keeps, companies, active: null, idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.keepers, ...garden.reds] : ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -112,8 +324,8 @@ export class Battles {
    * life of the world each member heals him at most once, however often its battle starts over; only a death or a reload clears that
    * (else he kills one with a finisher, steps out for ten seconds, and does it again).
    */
-  step(ctx: SimContext): { reset: number[]; won: number[] } {
-    const out = { reset: [] as number[], won: [] as number[] };
+  step(ctx: SimContext): BattleStep {
+    const out: BattleStep = { reset: [], won: [] };
     this.physics = ctx.physics;
     this.now = ctx.time;
     // A BOSS'S FIGHT OUTRANKS A HEART BATTLE: while one is on, every battle not yet won sleeps. One he had begun starts over as it falls
@@ -148,7 +360,7 @@ export class Battles {
       setBattleAsleep(ctx.physics, spec.groupId, asleep);
     }
     for (const run of this.runs) {
-      const { spec, ids, report, coven, escorts } = run;
+      const { spec, ids, report, coven, escorts, garden } = run;
       if (report.state === 'won' || report.state === 'asleep') continue;
       const here = ctx.actors.filter((a): a is Member => ids.has(a.id));
       // (hp, not alive(): a white between two portals is there)
@@ -166,12 +378,13 @@ export class Battles {
       if (!spec.ground) for (const id of ids) if (!left.some((a) => a.id === id)) run.fallen.add(id);
       // ONE IS GONE WITHOUT HAVING FALLEN (or not in the sim yet): the battle neither begins nor is won for it; it starts over after a while, and
       // the game brings him back with the others. So the well neither opens for nothing nor stays shut for good.
-      if ([...ids].every((id) => run.fallen.has(id) || left.some((a) => a.id === id))) run.gone = 0;
+      const missed = (id: number) => !run.fallen.has(id) && !left.some((a) => a.id === id) && (!garden || garden.expects(id));
+      if (![...ids].some(missed)) run.gone = 0;
       else {
         const he = ctx.player, near = !!he?.alive() && !!spec.ground && this.on(run, he.pos);
         if ((near || report.state === 'fighting') && !run.lost) run.gone += ctx.dt;
         if (run.gone >= BATTLE.missing - 1e-9) {
-          for (const id of ids) if (!run.fallen.has(id) && !run.away.has(id) && !left.some((a) => a.id === id)) {
+          for (const id of ids) if (!run.away.has(id) && missed(id)) {
             run.away.add(id);
             run.everGone++;
           }
@@ -184,10 +397,11 @@ export class Battles {
       }
       if (report.state === 'waiting') {
         // (after a rest its old dead are no new fall)
-        const fell = run.rested.on ? run.fallen.size > run.rested.fallen : spec.ground ? left.length !== ids.size : here.some((a) => !left.includes(a) && run.stood.has(a));
+        const fell = run.rested.on ? run.fallen.size > run.rested.fallen : spec.ground && !garden ? left.length !== ids.size : here.some((a) => !left.includes(a) && run.stood.has(a));
         if (!spec.ground && run.again) for (const a of left) if (a.hp && !run.had.has(a.id)) run.had.set(a.id, a.hp());
         const struck = fell || left.some((a) => this.hurt(run, a));
-        if (!struck && !this.meets(ctx, run, left)) continue;
+        // (one in acts begins as he steps on its floor, seen or not)
+        if (!struck && !(garden ? !!ctx.player?.alive() && this.on(run, ctx.player.pos) : this.meets(ctx, run, left))) continue;
         report.state = 'fighting';
         run.rested.on = false;
         coven?.arm(ctx.time);
@@ -212,11 +426,18 @@ export class Battles {
         report.wisps!.risen = coven.risenNow();
       }
       if (spec.standBy || spec.opening) this.rules(ctx, run, left);
-      if (run.fallen.size === ids.size && !coven?.pending(escorts)) {
+      const done = garden ? garden.done(run.fallen) : run.fallen.size === ids.size;
+      if (garden && !done) {
+        const call = garden.step(ctx, left, run.fallen, squadFor(ctx.physics, spec.groupId).turn);
+        if (call) (out.waves ??= []).push(call);
+      }
+      if (done && !coven?.pending(escorts)) {
         report.state = 'won';
         setBattleWon(ctx.physics, spec.groupId, true);
         this.dismiss(ctx.physics, run);
         out.won.push(spec.groupId);
+        const off = garden?.breakOff(ctx, left, squadFor(ctx.physics, spec.groupId).turn);
+        if (off?.length) (out.breakOff ??= []).push({ groupId: spec.groupId, ids: off });
         continue;
       }
       const p = ctx.player;
@@ -284,7 +505,7 @@ export class Battles {
     if (!run.active) return;
     for (const { id } of left) {
       const waits = !run.active.ids.has(id);
-      if (waits === run.idle.has(id) || (waits && turn?.current() === id)) continue;
+      if (waits === run.idle.has(id) || (waits && turn?.holds(id))) continue;
       setCompanyWaits(ctx.physics, id, waits);
       if (waits) run.idle.add(id);
       else run.idle.delete(id);
@@ -301,7 +522,8 @@ export class Battles {
     // (also one still waiting: a throw from out of their sight may fell its only member before it has begun. With wisps one is always still to rise then)
     if (run.report.state === 'waiting' ? run.coven : run.report.state !== 'fighting') return false;
     if (run.lost || !ctx.player?.alive()) return false;
-    for (const id of run.ids) {
+    if (run.garden && (run.report.state !== 'fighting' || !run.garden.keepers.size)) return false;
+    for (const id of run.garden?.keepers ?? run.ids) {
       const his = ctx.actors.filter((a): a is Member => a.id === id);
       if (his.some((a) => (a.hp ? a.hp() > 0 : a.alive())) || !(run.fallen.has(id) || his.some((a) => run.stood.has(a)))) return false;
     }
@@ -363,6 +585,7 @@ export class Battles {
     for (const { id } of run.spec.standBy ?? []) setStandsBy(world, id, false);
     run.standing.clear();
     run.active = null;
+    run.garden?.dismiss(world, this.now);
     if (!run.idle.size) return;
     const turn = squadFor(world, run.spec.groupId).turn;
     for (const id of run.idle) {
@@ -391,6 +614,7 @@ export class Battles {
       r.had.clear();
       r.again = true;
       r.joined.clear();
+      r.garden?.reset();
       Object.assign(r.rested, { on: false, fallen: 0 });
       r.companies?.forEach((c, i) => {
         c.down = false;
