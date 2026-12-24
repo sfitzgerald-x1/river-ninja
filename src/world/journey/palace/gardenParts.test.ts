@@ -203,7 +203,7 @@ describe("the temple garden's building blocks, alone on level ground", () => {
     console.log(`DESCENTS: the farthest place, ${got.at}, has one within ${f2(got.d)} m`);
     expect(got.d, got.at).toBeLessThanOrEqual(36.5 + EPS);
     // THE CONTROL: without the one in the south-east (G) the east side is too far from every other
-    expect(farthest(P.descents.filter((q) => q.name !== 'G')).d).toBeGreaterThan(36.5 + 1);
+    expect(farthest(P.descents.filter((q) => q.name !== 'S2')).d).toBeGreaterThan(36.5 + 1);
   });
 
   it('on the open ground nothing but the cover rocks is taller than his knee', () => {
