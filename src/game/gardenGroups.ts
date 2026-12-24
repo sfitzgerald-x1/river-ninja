@@ -156,7 +156,7 @@ export interface GardenGroupsBattle extends GardenBattle {
 interface Lead { man: Actor; path: Vec3[]; dropSecs: number; leaps: boolean; len: number; wait: number; secs: number; t: number; hp: number }
 /** The entrance under way. `wait`: s until his door is open, `secs`: how long his own part takes, `t`: how much of it has run. `watches`: spring's opening, in which he only looks on.
  *  `amid`: he comes into a fight under way, and nobody else moves meanwhile. */
-interface EntranceCue { at: number; cue: 'leap' | 'land' | 'scrape' | 'draw' | 'slam'; seconds?: number; fired?: boolean }
+interface EntranceCue { at: number; cue: 'leap' | 'land' | 'scrape' | 'draw'; seconds?: number; fired?: boolean }
 /** Derived Butcher mid-fight entrance timings (s): crouch in niche -> heavy 1.30 s flight -> landing impact & roaring hold (Captain 4e93e88f). */
 const BUTCHER_CROUCH_S = 0.55;
 const BUTCHER_FLIGHT_S = 1.3;
