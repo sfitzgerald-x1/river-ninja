@@ -1891,12 +1891,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private returnToDeck(ctx: SimContext): void {
     const G = this.ground!;
     const goal = this.fightAt ?? this.post;
-    // Try straight line to post if hover-height LOS is clear; otherwise pick the clearest open bearing that lands on G.at !== null!
+    // Always pick the clearest open bearing that lands on G.at !== null (never fly straight into a parapet/post toward post!)
     const eye = { x: this.pos.x, y: this.pos.y + 0.9, z: this.pos.z };
-    if (ctx.physics.lineOfSight(eye, { x: goal.x, y: this.pos.y + 0.9, z: goal.z })) {
-      this.flyTo(ctx, goal, SORCERER.fly, 0.5);
-      return;
-    }
     let best: { x: number; z: number } | null = null;
     let bestScore = -Infinity;
     for (let i = 0; i < SORCERER_AI.bearings; i++) {
