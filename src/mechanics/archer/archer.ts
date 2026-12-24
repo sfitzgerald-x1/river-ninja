@@ -314,6 +314,8 @@ const WALK_GT: GroundTop = { y: 0, solid: false, trunk: false, yOther: 0, otherS
 
 /** Archer timings / geometry not in the shared tuning table (proposals for ARCHER are marked). */
 export const ARCHER_AI = {
+  /** Health of a garden/siege fodder archer (`EnemySpawn.fodder`: two light swipes, 20 vs 28; Lead 5db9317c). */
+  fodderHp: 20,
   /** FORT VOLLEY (the lead, from the fort bench: the posts are to be TAKEN and to matter around the King's fight, not
    *  decide it): while its fort's boss is ENGAGED, ONE draw at a time per fort, at least this long (s) after the fort's
    *  last release, the longest-waiting post that sees the player next. Before he engages and after he falls or
@@ -625,7 +627,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   readonly fortId: number | undefined;
   /** Where the level posted it (never moved, unlike `post`): which courts' ambush ground holds it (zonesOf). */
   private readonly authoredPost: Vec3;
-  readonly health = new Health(ARCHER.hp);
+  /** Garden/siege fodder mark (`EnemySpawn.fodder`; read by `PlayerCombat.onKill` for quarter kills). */
+  readonly fodder: boolean;
+  readonly health: Health;
   /** STRUCK BY A STAR, SHE MOVES (shared/starGuard.ts): the rule's state, the evasion under way, and the move she owes after a star that landed. */
   readonly starGuard = makeStarGuard('archer');
   /** Was she sent reeling by a star of his (a heavy one, out of Phase), and has no other hit reached her since? */
@@ -859,6 +863,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
     this.fortId = spawn.fortId;
+    this.fodder = !!spawn.fodder;
+    this.health = new Health(spawn.debugHp ?? (this.fodder ? ARCHER_AI.fodderHp : ARCHER.hp));
     this.guardBox = spawn.guardBox ?? null;
     this.authoredPost = { ...spawn.pos };
     this.pos = { ...spawn.pos };
