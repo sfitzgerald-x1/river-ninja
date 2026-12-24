@@ -35,7 +35,7 @@ vi.mock('./forestReeds', (load) => counted(load, 'forestReeds'));
 vi.mock('./forestCanes', (load) => counted(load, 'forestCanes'));
 
 const DRAWINGS = ['stablePieces', 'drawStables', 'stoneCrossing', 'trodden', 'snowBanks', 'isCrag', 'scarpShade', 'forestReeds', 'forestCanes'];
-const MESHES = ['Fortress stables', 'Stable trail cover', 'Snow furrows', 'Snow tracks', 'Cane shafts', 'Cane sprays'];
+const MESHES = ['Fortress stables', 'Snow furrows', 'Snow tracks', 'Cane shafts', 'Cane sprays'];
 const PIECES = ['bridge', 'wood-bridge-deck', 'bridge-span', 'bridge-pillar', 'climb-face', 'snow-crag', 'stable-barn', 'stable-long', 'stable-shed',
   'stable-fence', 'stable-trough', 'stable-cart', 'stable-hay', 'stable-crates'];
 

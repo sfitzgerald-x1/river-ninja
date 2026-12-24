@@ -65,7 +65,7 @@ import { Village, runFaces, villageDecor, villageSolid } from './village';
 import { stablePieces, drawStables } from './stables';
 import { paddies, plantRice, terraceWash } from './paddies';
 import { Grove, upright } from './grove';
-import { campfireCherry } from './campfireCherry';
+import { campfireCherry, cherryCarpet } from './campfireCherry';
 import { denCarpet, denMaple } from './denMaple';
 import { denWay, pressedGrass } from './denWay';
 import { STRETCH_OF } from '../../world/stretch';
@@ -226,6 +226,12 @@ export class InkWorldRenderer implements WorldRenderer {
       wash.defines.DEN_MAPLE=1;
       wash.uniforms.denRoot={value:new T.Vector3().copy(denTree.pos)};
       wash.uniforms.denCarpet={value:denCarpet(denTree,level.decor)};
+    }
+    const hearthTree=level.decor.find(d=>d.kind==='blossom' && d.tag==='campfire-cherry');
+    if(hearthTree) {
+      wash.defines.CHERRY_FALL=1;
+      wash.uniforms.cherryCarpet={value:cherryCarpet(hearthTree.seed)};
+      wash.uniforms.cherryRoot={value:new T.Vector3().copy(hearthTree.pos)};
     }
     if (camp) {
       const tree=camp.tree.pos, fire=camp.fire.pos;
@@ -656,9 +662,7 @@ export class InkWorldRenderer implements WorldRenderer {
         const lacquer=formMaterial!.clone(), {chest,fringe}=this.grove.fade;
         lacquer.uniforms={...formMaterial!.uniforms,groveChest:chest,groveFringe:fringe};
         Object.assign(lacquer.defaultAttributeValues,{sightFade:[0]});
-        lacquer.fragmentShader=treeSight+lacquer.fragmentShader
-          .replace('#include <colorspace_fragment>','gl_FragColor.a*=sightNib;\n#include <colorspace_fragment>')
-          .replace(/void main\s*\(\s*\)\s*\{/,`$&
+        lacquer.fragmentShader=treeSight+lacquer.fragmentShader.replace(/void main\s*\(\s*\)\s*\{/,`$&
           if(groveChest.w>0. && treeCoverage(p-cameraPosition)<groveThreshold()) discard;`);
         mesh.name='Thousand gates';
         mesh.material=lacquer;
@@ -804,7 +808,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.sky?.position.copy(camera.position);
     if (this.clouds) this.clouds.material.uniforms.aboveActors.value = clearElevation(camera.position, actors);
     this.updateFog?.(camera.position.y, camera.userData.overview);
-    this.leaves?.update(camera.position, time);
+    this.leaves?.update(camera.position, time, actors);
     this.hearth?.update(camera.position,time);
     this.village?.update(camera,time);
     this.villageGates?.update(time);

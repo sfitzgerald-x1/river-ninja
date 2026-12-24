@@ -70,6 +70,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
   },
   {
     edition: 8,
+    news: 'A clearing with a camp fire and a great cherry lies open in the wood behind the Bandit King’s fort, where three guard a heart well.',
+    // the campfire's three: the berserker and two whites
+    changed: { groups: [345] },
+  },
+  {
+    edition: 9,
     news: 'The summer wood is now a maze full of camps, and the village beyond it has a wall around it.',
     // the ford's ambush (201) and the bend's two (203), both gone; the village squad (202); the rice camp (205), the berserker (206),
     // the maze's camps and gatekeepers (210-212, 217), and the left path's four (213-216)

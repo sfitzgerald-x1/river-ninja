@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Build ONE self-contained HTML file of the game (game.html) for publishing as a single shareable artifact:
 // the bundled JS, the CSS, the coverage worker and the runtime assets (models/*.glb, models/clips.json,
-// nature/*.glb) are all inlined. A tiny shim in the page serves the inlined assets to fetch() and the inlined
+// nature/*.glb, sfx/*) are all inlined. A tiny shim in the page serves the inlined assets to fetch() and the inlined
 // worker to `new Worker(...)` by file name, so the game code runs unchanged.
 //
 // Usage: node scripts/single-file.mjs [out.html] [--param key=value ...]   (default dist-single/river-ninja.html)
@@ -50,10 +50,10 @@ html = html.replace(marker, () => `var offline = ${JSON.stringify(posters)};`);
 
 // Runtime assets the game fetches by URL (GLTFLoader / fetch), keyed "<dir>/<file>".
 const assets = {};
-for (const dir of ['models', 'nature']) {
+for (const dir of ['models', 'nature', 'sfx']) {
   let files = [];
   try { files = readdirSync(join(tmp, dir)); } catch { continue; }
-  for (const f of files) if (/\.(glb|json)$/.test(f)) assets[`${dir}/${f}`] = read(join(dir, f)).toString('base64');
+  for (const f of files) if (/\.(glb|json|bin)$/.test(f)) assets[`${dir}/${f}`] = read(join(dir, f)).toString('base64');
 }
 // Worker bundles (self-contained IIFEs), keyed by emitted file name.
 const workers = {};
