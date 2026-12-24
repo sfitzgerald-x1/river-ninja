@@ -66,7 +66,7 @@ export const STABLES = {
    *  hidden from the enemy it is named for. [tag, x0, z0, x1, z1, height, round]. `slideTop` (contract #470, ≤ 1.5 m across): no
    *  place to stand and no hold, so none shortens the climb up the rock face */
   cover: [
-    ['stable-cart', -5.55, 671.1, -4.05, 674.1, 1.3], // blue 3, (8, 669.9)
+    ['stable-cart', -5.55, 671.1, -4.05, 674.1, 1.3, false], // blue 3, (8, 669.9)
   ] as [string, number, number, number, number, number, boolean][],
   /** the village's snow reeds, both strips, drawn and hiding alike: before the teahouse, where the stalls open, and along the bank
    *  between the barn and the well, a sneaking line past a square nobody watched (the captain: out of place on trampled ground) */
@@ -197,7 +197,6 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
   for (const [tag, x0, z0, x1, z1, h, round] of S.cover) {
     low(tag, x0, z0, x1, z1, h);
     const s = P.out.solids[P.out.solids.length - 1];
-    s.slideTop = true;
     if (round) s.shape = 'cylinder';
   }
   const barn = houseAt('farmhouse', barnAt);
