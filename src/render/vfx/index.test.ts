@@ -2186,7 +2186,7 @@ describe('InkVfx', () => {
     expect(tiles()).toEqual(locked);
     const snap = new T.Matrix4(), held = new T.Matrix4(); stamps.getMatrixAt(0, snap);
     bus.emit('hit', { attackerId: 1, targetId: a.id, pos: a.pos, damage: 1, kind: 'swipe', dir: up, killed: false, heavy: false });
-    vfx.update(0.61, [a], 0.2); stamps.getMatrixAt(0, held);
+    vfx.update(0.61, [a], 0.2); stamps.getMatrixAt(tiles().indexOf(Stamp.Seal), held);
     // The light hit's own ink mark (Mist bloom, Brush strokes) also holds through hit-stop.
     // Everything else is exactly the locked seal and its glints.
     expect(held.equals(snap)).toBe(true);
@@ -2366,6 +2366,51 @@ describe('enemy weapon trails', () => {
   function vertex(mesh: T.Mesh, i: number) {
     return new T.Vector3().fromBufferAttribute(mesh.geometry.getAttribute('position'), i);
   }
+  it.each(['wanderer', 'heavy', 'blade'] as const)('keeps the %s flash ahead of a heavy without changing its strokes or world depth test', ninjaClass => {
+    const { vfx, stamps, ribbons, drops, bus } = harness(), control = harness();
+    const foe = enemy(2, ninjaClass), hero = runner('heavyAttack', 0);
+    foe.anim = 'windup'; foe.telegraph = 'slash'; foe.animProgress = 0.1;
+    const views = [hero, foe];
+    bus.emit('enemyTelegraph', { enemyId: 2, kind: 'slash', pos: foe.pos, duration: 0.51 });
+    for (const b of [bus, control.bus]) b.emit('swipe', { ...swipe(hero.id), style: 'heavy' });
+    const [core, wash] = ribbons.material as T.ShaderMaterial[];
+    expect(core.depthWrite).toBe(true); expect(wash.depthWrite).toBe(false);
+    expect((stamps.material as T.Material).depthTest).toBe(true);
+    expect(stamps.renderOrder).toBeGreaterThan(Math.max(ribbons.renderOrder, drops.renderOrder));
+    for (let tick = 1; tick <= 30; tick++) {
+      for (const fx of [vfx, control.vfx]) fx.update(1 / 60, views, tick / 60);
+      expect(ribbons.count).toBe(control.ribbons.count);
+      const n = ribbons.count * 16;
+      expect(ribbons.instanceMatrix.array.slice(0, n)).toEqual(control.ribbons.instanceMatrix.array.slice(0, n));
+      if (tick !== 3) continue;
+      expect(ribbons.count).toBeGreaterThan(0); expect(drops.count).toBeGreaterThan(0);
+      for (const mesh of [ribbons, drops]) {
+        expect(mesh.geometry.getAttribute('playerAttack').getX(0)).toBe(1);
+        for (const mat of mesh.material as T.ShaderMaterial[]) expect(mat.uniforms.flashCount.value).toBe(ninjaClass === 'heavy' ? 5 : 2);
+      }
+      const last = stamps.geometry.getAttribute('params').getY(stamps.count - 1);
+      expect(last).toBe(ninjaClass === 'heavy' ? Stamp.Brush : Stamp.Star);
+    }
+    expect(ribbons.count).toBe(0);
+    foe.anim = 'hurt'; foe.telegraph = undefined;
+    vfx.update(1 / 60, views, 0.52);
+    expect(core.uniforms.flashCount.value).toBe(0);
+  });
+  it('does not give another attack’s pigment away or keep windows for a flash behind the camera', () => {
+    const { vfx, ribbons, bus, camera } = harness();
+    const hero = runner('heavyAttack', 0), foe = { ...enemy(2), anim: 'windup', telegraph: 'slash' } as CharacterView;
+    const views = [hero, foe];
+    bus.emit('enemyTelegraph', { enemyId: 2, kind: 'slash', pos: foe.pos, duration: 0.51 });
+    bus.emit('swipe', { ...swipe(1), style: 'heavy' });
+    bus.emit('swipe', swipe(99)); // not the player, not in this frame's roster
+    vfx.update(0.05, views, 0.05);
+    const flags = ribbons.geometry.getAttribute('playerAttack'), uniforms = (ribbons.material as T.ShaderMaterial[])[0].uniforms;
+    expect(flags.getX(0)).toBe(1); expect(flags.getX(ribbons.count - 1)).toBe(0);
+    expect(uniforms.flashCount.value).toBe(2);
+    camera.rotation.y = Math.PI;
+    vfx.update(0, views, 0.05);
+    expect(uniforms.flashCount.value).toBe(0);
+  });
   it('routes every non-master weapon away from filled ribbons even on the very first frame; clips every corner to the event reach', () => {
     const { bus, vfx, scene, ribbons } = harness();
     const actors = [enemy(2), enemy(3, 'bandit'), enemy(4, 'archer'), enemy(5, 'phantom'), enemy(6, 'heavy'),

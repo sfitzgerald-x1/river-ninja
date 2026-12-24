@@ -199,6 +199,37 @@ type Kind = 'ribbons' | 'stamps' | 'decals' | 'drops';
 /** Added to a clip's start to mark it exact (no pixel margin at its rays); the stamp shader decodes it. */
 export const EXACT_CLIP = 1000;
 
+/** Only the actual pigment of a warning gets priority, not the rectangle
+ * around it. Two texels per stamp describe its inverse screen transform;
+ * the ink passes sample the very same atlas as the camera-facing stamp. */
+export class FlashWindows {
+  readonly count = { value: 0 };
+  readonly transforms: T.DataTexture;
+  private readonly data: Float32Array;
+  private readonly m = new T.Matrix4();
+  constructor(capacity: number) {
+    this.data = new Float32Array(8 * capacity);
+    this.transforms = new T.DataTexture(this.data, 2, capacity, T.RGBAFormat, T.FloatType);
+  }
+  include(camera: T.PerspectiveCamera, stamps: T.InstancedMesh, first: number) {
+    const params = stamps.geometry.getAttribute('params'), a = this.data;
+    for (let i = first; i < stamps.count; i++) {
+      stamps.getMatrixAt(i, this.m);
+      const m = this.m.premultiply(camera.matrixWorldInverse).premultiply(camera.projectionMatrix).elements;
+      // A billboard has constant clip w. Invert its two projected axes to
+      // recover centred UVs even for narrow, rotated brush hairs.
+      const w = m[15], det = m[0] * m[5] - m[1] * m[4];
+      if (w < camera.near || w > camera.far || !det ||
+          Math.abs(m[12]) > w + (Math.abs(m[0]) + Math.abs(m[4])) / 2 ||
+          Math.abs(m[13]) > w + (Math.abs(m[1]) + Math.abs(m[5])) / 2) continue;
+      const j = this.count.value++ * 8, k = w / det;
+      a[j] = m[12] / w; a[j+1] = m[13] / w; a[j+2] = w; a[j+3] = params.getY(i);
+      a[j+4] = m[5] * k; a[j+5] = -m[1] * k; a[j+6] = -m[4] * k; a[j+7] = m[0] * k;
+    }
+    if (this.count.value) this.transforms.needsUpdate = true;
+  }
+}
+
 export class Batch {
   readonly mesh: T.InstancedMesh<T.BufferGeometry, T.ShaderMaterial | T.ShaderMaterial[]>;
   private params: T.InstancedBufferAttribute;
@@ -207,7 +238,9 @@ export class Batch {
   private clip?: T.InstancedBufferAttribute;
   private texture?: T.Texture;
   // Decals borrow the air stamps' atlas. Only the batch that painted it owns its lifetime.
-  constructor(scene: T.Scene, readonly capacity: number, kind: Kind, stamps?: Batch) {
+  private attack?: T.InstancedBufferAttribute;
+  playerAttack = false;
+  constructor(scene: T.Scene, readonly capacity: number, kind: Kind, stamps?: Batch, windows?: FlashWindows) {
     const ribbon = kind === 'ribbons', drop = kind === 'drops';
     if (ribbon) this.texture = pull();
     else if (kind === 'stamps') this.texture = atlas();
@@ -215,6 +248,10 @@ export class Batch {
     this.params = new T.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.DynamicDrawUsage);
     geometry.setAttribute('params', this.params);
     const volume = ribbon || drop;
+    if (windows) {
+      this.attack = new T.InstancedBufferAttribute(new Uint8Array(capacity), 1).setUsage(T.DynamicDrawUsage);
+      geometry.setAttribute('playerAttack', this.attack);
+    }
     if (!volume) {
       this.clip = new T.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.DynamicDrawUsage);
       geometry.setAttribute('clip', this.clip);
@@ -222,9 +259,10 @@ export class Batch {
     const makePass = (core: boolean) => {
       const mat = new T.ShaderMaterial({
         transparent: !core, depthWrite: core, side: drop ? T.FrontSide : T.DoubleSide, forceSinglePass: true, toneMapped: false,
-        uniforms: { brush: { value: stamps?.texture ?? this.texture } },
+        uniforms: { brush: { value: this.texture ?? stamps?.texture } },
         vertexShader: `
         attribute vec4 params;
+        ${windows ? 'attribute float playerAttack; varying vec4 attackClip;' : ''}
         varying vec4 dye;
         varying vec2 st;
         varying vec3 world, rest;
@@ -264,9 +302,30 @@ export class Batch {
           rest = position + vec3(0.,0.,${drop ? 'params.z' : '0.'});
           world = (modelMatrix * instanceMatrix * vec4(p, 1.)).xyz;
           gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.);
+          ${windows ? 'attackClip = vec4(gl_Position.xyw, playerAttack);' : ''}
         }`,
         fragmentShader: `
         uniform sampler2D brush;
+        ${windows ? `varying vec4 attackClip;
+        uniform int flashCount;
+        uniform highp sampler2D flashTransforms, flashAtlas;
+        bool coversFlash() {
+          if (attackClip.w < .5 || flashCount == 0) return false;
+          vec2 p = attackClip.xy / attackClip.z;
+          vec2 dx = dFdx(p), dy = dFdy(p);
+          for (int i = 0; i < flashCount; ++i) {
+            vec4 mark = texelFetch(flashTransforms, ivec2(0,i), 0);
+            if (attackClip.z >= mark.z) continue;
+            mat2 toUV = mat2(texelFetch(flashTransforms, ivec2(1,i), 0));
+            vec2 uv = toUV * (p - mark.xy);
+            if (any(greaterThan(abs(uv),vec2(.5)))) continue;
+            vec2 tile = vec2(mod(mark.w,4.), 1.-floor(mark.w/4.));
+            vec2 scale = vec2(.25,.5);
+            vec2 at = (tile + .5 + .98 * uv) * scale;
+            if (textureGrad(flashAtlas, at, scale*.98*(toUV*dx), scale*.98*(toUV*dy)).a >= .012) return true;
+          }
+          return false;
+        }` : ''}
         ${volume ? inkWash : ''}
         varying vec4 dye;
         varying vec2 st;
@@ -320,7 +379,12 @@ export class Batch {
           a *= mix(.11,1.,smoothstep(.22,.76,wet));
           `}
           // Only the densest pigment writes depth. Translucent hairs, ghosts and bleed never do.
-          ${core ? 'if(a<.93) discard; a=1.;' : 'if(a>=.93) discard;'}
+          // Inside a flash, move the player's solid pigment into its existing
+          // wash pass at FULL opacity. It still tests world depth, but no longer
+          // writes depth over the later warning. No hole even behind a wall.
+          ${windows ? 'bool shift = coversFlash();' : ''}
+          ${core ? `if(a<.93${windows ? ' || shift' : ''}) discard; a=1.;`
+            : windows ? 'if(a>=.93) { if(!shift) discard; a=1.; }' : 'if(a>=.93) discard;'}
           ` : `// Orb is below the atlas. Tear its trailing half into tongues inside the hit radius.
           if (st.y < 0.) {
             vec2 p = rest.xy * 2.;
@@ -337,6 +401,7 @@ export class Batch {
         }`,
       });
       if (volume) Object.assign(mat.uniforms, inkUniforms(mat, 0.88, 3));
+      if (windows) Object.assign(mat.uniforms, { flashCount: windows.count, flashTransforms: { value: windows.transforms }, flashAtlas: { value: stamps!.texture } });
       return mat;
     };
     // Share instance streams between the core and wash, so each stroke is uploaded once.
@@ -351,7 +416,7 @@ export class Batch {
     this.mesh.count = 0; this.mesh.frustumCulled = false;
     // Ground decals (stains, burning ground, the Empress's charge mark) go down before every
     // ribbon, drop and stamp, so tells and spray always paint over them.
-    this.mesh.renderOrder = stamps ? 5 : ribbon ? 6 : drop ? 7 : 8;
+    this.mesh.renderOrder = kind === 'decals' ? 5 : ribbon ? 6 : drop ? 7 : 8;
     this.mesh.name = `Ink ${kind}`;
     scene.add(this.mesh);
   }
@@ -363,6 +428,7 @@ export class Batch {
     const i = this.mesh.count++;
     this.mesh.setMatrixAt(i, m); this.mesh.setColorAt(i, color);
     this.params.setXYZW(i, alpha, a, b, c);
+    this.attack?.setX(i, +this.playerAttack);
     this.clip?.setXYZW(i, 0, 0, 0, 0);
     return i;
   }
@@ -383,7 +449,7 @@ export class Batch {
     this.mesh.visible = this.mesh.count > 0;
     if (!this.mesh.visible) return;
     // Only the strokes in use are sent to the GPU, so a roomy buffer costs nothing on an ordinary frame.
-    for (const a of [this.mesh.instanceMatrix, this.mesh.instanceColor!, this.params, this.clip]) {
+    for (const a of [this.mesh.instanceMatrix, this.mesh.instanceColor!, this.params, this.clip, this.attack]) {
       if (!a || !this.mesh.count) continue;
       a.clearUpdateRanges(); a.addUpdateRange(0, this.mesh.count * a.itemSize); a.needsUpdate = true;
     }
