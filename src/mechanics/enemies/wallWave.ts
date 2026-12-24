@@ -205,7 +205,11 @@ export class WallWave {
     if (m.phase === 'coming') this.outward(ctx, m);
     turn?.hold(n.id, Infinity);
     setStandsBy(ctx.physics, n.id, true);
-    const pin = m.phase === 'sign' && n.alive() && (n.debug().action === 'none' || n.debug().action === 'standUp');
+    const act = n.debug().action;
+    const pin = n.alive() && (
+      (m.phase === 'sign' && (act === 'none' || act === 'standUp'))
+      || (m.phase === 'coming' && act === 'none')
+    );
     n.pinnedOnWall = pin;
     try {
       own(ctx);
