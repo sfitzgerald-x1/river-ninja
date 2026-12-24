@@ -102,6 +102,8 @@ export interface WatchBayPosts {
   redBox: Box3;
   /** where the player's feet wake the red (`Battle.standBy.on`; there the height counts): the landing with its lookout, up to the cover's top ... */
   landingBox: Box3;
+  /** ... and where hanging on the outside of the cover or under the bay's edge wakes him (`Battle.standBy.handsOn`: #972) */
+  hangBox: Box3;
   /** ... and the last `bays.wakes` m of the way up to it (to the fifth: of the walk round the break) */
   stairBox: Box3;
 }
@@ -134,6 +136,7 @@ export function watchV2BayPosts(): WatchBayPosts[] {
       archerBox: sideBox(i, wall, r1 + B.room.out, -B.room.v, B.room.v, y - 1, y + 3),
       redBox: sideBox(i, wall, r1 + B.room.out, -down, up, y - 3, y + 4),
       landingBox: sideBox(i, wall, r1 + W.bay.deep, -half, half, y, y + W.bay.cover),
+      hangBox: sideBox(i, wall, r1 + W.bay.deep + 1, -half, half, y - 2, y + W.bay.cover),
       stairBox: endBox(way, B.wakes, fallen ? W.broken.walk.disc : W.stair.disc),
     };
   });
@@ -150,7 +153,7 @@ export function watchV2GalleryBox(): Box3 {
 export function watchV2StandBy(): NonNullable<Battle['standBy']> {
   const { bays: B, top: { ronin, sorcerer } } = F, posts = watchV2BayPosts(), top = [posts[posts.length - 1].landingBox, watchV2GalleryBox()];
   return [
-    ...posts.map((q, i) => ({ id: B.reds[i], on: [q.landingBox, q.stairBox], also: [B.archers[i]] })),
+    ...posts.map((q, i) => ({ id: B.reds[i], on: [q.landingBox, q.stairBox], handsOn: [q.hangBox], also: [B.archers[i]] })),
     { id: ronin.id, on: top, also: [sorcerer.id] },
     { id: sorcerer.id, on: top, also: [ronin.id] },
   ];
