@@ -5,7 +5,7 @@ import { boxCenter, boxContains, distXZ, forwardFromYaw, yawOf, type Box3, type 
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { isArcher } from '../archer';
 import { isPhantom } from '../phantom';
-import { battleOf, companiesOf, edgeBetween, groundParts, inPassage, onActiveGround, onGround, setActiveActGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, standsBy, struckStandingBy, type BattleCompany, type BattlePassageV2, type GardenActV2, type GardenBattleV2, type StandByV2 } from '../shared/battle';
+import { battleOf, companiesOf, edgeBetween, groundParts, inPassage, onActiveGround, onGround, setActiveActGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, standsBy, struckStandingBy, type BattleCompany, type BattlePassageV2, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
 import type { HitResultEx } from '../shared/damage';
 import { isBossActor } from '../shared/enemy';
 import { arriveOnCap } from '../shared/kinematics';
@@ -1767,7 +1767,7 @@ export class Battles {
   /** Each step of it: who joins now, and, as it opens, whom the player sees. In a battle in acts nobody joins before his act is open and he is there, whatever the player does at his place
    *  or he has suffered until then. */
   private rules(ctx: SimContext, run: Run, left: readonly Member[]): void {
-    const { opening } = run.spec, standBy: readonly StandByV2[] | undefined = run.spec.standBy, { garden } = run, p = ctx.player, turn = squadFor(ctx.physics, run.spec.groupId).turn, lives = (id: number) => left.some((a) => a.id === id);
+    const { opening, standBy } = run.spec, { garden } = run, p = ctx.player, turn = squadFor(ctx.physics, run.spec.groupId).turn, lives = (id: number) => left.some((a) => a.id === id);
     // (`come`: he has come to this one's own place, or struck his mate there: told where he is even if he knows of him already)
     const join = (id: number, struck: number | null, at: number, come = false): void => {
       run.standing.delete(id);
@@ -1779,7 +1779,7 @@ export class Battles {
       if (he && p && (come || he.awareness?.() !== 'alert') && !edgeBetween(ctx, he, p)) remind(ctx, he, { ...p.pos });
     };
     const hit = (id: number): boolean => run.fallen.has(id) || struckStandingBy(ctx.physics, id) !== null || left.some((a) => a.id === id && this.hurt(run, a));
-    for (const { id, fallen, on, also } of standBy ?? []) {
+    for (const { id, fallen, on, handsOn, also } of standBy ?? []) {
       if (!run.standing.has(id)) continue;
       if (garden) {
         const he = left.find((a) => a.id === id);
@@ -1790,7 +1790,8 @@ export class Battles {
         if (!he && !run.fallen.has(id)) continue; // (called, and not in the game yet)
       }
       const struck = struckStandingBy(ctx.physics, id), enough = [...run.fallen].filter((k) => k !== id && (!garden || garden.inOpenAct(k))).length >= (fallen ?? Infinity);
-      const come = standsOn(p, on) || !!also?.some(hit) || (!!garden && hit(id));
+      const come = standsOn(p, on) || (!!handsOn?.length && !!p && handsBusy(p) && handsOn.some((b) => boxContains(b, p.pos)))
+        || !!also?.some(hit) || (!!garden && hit(id));
       if (struck !== null || enough || come) join(id, struck, struck === null || enough || come ? ctx.time : struck, come);
     }
     // (when all who are due have joined and everyone alive still stands by: ONE of them joins, or nobody would fight)

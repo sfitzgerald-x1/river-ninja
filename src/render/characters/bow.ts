@@ -63,19 +63,35 @@ export class Bow {
     const nock = this.nock.set(0, 0.029, -0.195).applyMatrix4(bow.matrixWorld);
     this.end.set(0, 0.064, 0).applyMatrix4(handR.matrixWorld);
     nock.lerp(this.end, drawn);
-    for (const sign of [-1, 1]) {
-      const delta = this.end
-        .set(0, sign * 0.685, -0.194)
-        .applyMatrix4(bow.matrixWorld)
-        .sub(nock);
-      this.unit.z = delta.length();
-      const socket = sign > 0 ? parts.topString : parts.bottomString;
-      socket.matrixWorld.compose(nock, this.q.setFromUnitVectors(forward, delta.normalize()), this.unit);
-    }
+    this.strings(parts, nock);
     if (loading && p > 0.19) {
       const delta = this.end.set(0, 0.043, 0).applyMatrix4(bow.matrixWorld).sub(nock);
       this.unit.z = 0.97;
       arrow.matrixWorld.compose(nock, this.q.setFromUnitVectors(forward, delta.normalize()), this.unit);
     } else arrow.matrixWorld.makeScale(0, 0, 0);
+  }
+
+  overCover(parts: Rig['parts'], rotation: T.Quaternion, tension: number, span: number) {
+    const grip = this.grip.set(0, 0.069, 0).applyMatrix4(parts.handL.matrixWorld);
+    const bow = parts.bow.matrixWorld.makeRotationFromQuaternion(rotation).setPosition(grip);
+    const nock = this.nock.set(0, 0, -0.195).applyMatrix4(bow);
+    this.end.set(0, 0.064, 0).applyMatrix4(parts.handR.matrixWorld);
+    nock.lerp(this.end, tension);
+    this.strings(parts, nock);
+    // The costume arrow runs from 0 to 1 along local Z, with its origin at the string.
+    if (span) parts.arrow.matrixWorld.copy(bow).setPosition(nock).scale(this.unit.set(1, 1, span));
+    else parts.arrow.matrixWorld.makeScale(0, 0, 0);
+  }
+
+  private strings(parts: Rig['parts'], nock: T.Vector3) {
+    for (let sign = -1; sign <= 1; sign += 2) {
+      const delta = this.end
+        .set(0, sign * 0.685, -0.194)
+        .applyMatrix4(parts.bow.matrixWorld)
+        .sub(nock);
+      this.unit.z = delta.length();
+      const socket = sign > 0 ? parts.topString : parts.bottomString;
+      socket.matrixWorld.compose(nock, this.q.setFromUnitVectors(forward, delta.normalize()), this.unit);
+    }
   }
 }
