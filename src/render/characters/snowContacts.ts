@@ -61,9 +61,8 @@ export class FootPlants {
       this.last = 0;
       return;
     }
-    // A knight stamps in double support. Heights alone report the old
-    // boot until it lifts, several frames after the actual impact.
-    if (rig.heavy && !this.airborne && (v.anim === 'walk' || v.anim === 'run' || v.anim === 'idle')) {
+    // The last stride can touch down during braking, a tell or recoil.
+    if (rig.heavy && !this.airborne) {
       const side = rig.heavy.stomp;
       if (side && time !== this.at) {
         this.contacts.length = 0;

@@ -5253,6 +5253,46 @@ describe('3D character renderer', () => {
     expect(crossing).toBe(true);
     r.dispose();
   });
+  it.each(['start', 'brake', 'turn', 'slam', 'sweep', 'thrust', 'slash', 'stagger', 'dead'] as const)(
+    'keeps knight hips and boot heights continuous into %s', (event) => {
+      const r = new Rig(library, 'ninja', 'heavy');
+      const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'heavy', guard: 'deflect', height: 2.05 };
+      const at = (p: T.Object3D) => new T.Vector3().setFromMatrixPosition(p.matrixWorld).applyAxisAngle(T.Object3D.DEFAULT_UP, r.yaw);
+      const enter = event === 'start' ? 5 : event === 'stagger' || event === 'dead' ? 95 : 75;
+      let hip = new T.Vector3(), feet: T.Vector3[] = [], jump = 0, lift = 0;
+      for (let i = 0; i < enter + (event === 'start' ? 43 : event === 'turn' ? 36 : 24); i++) {
+        const k = i - enter, t = k * FIXED_DT;
+        v.anim = i < 5 ? 'idle' : 'walk';
+        v.animTime = i * FIXED_DT;
+        let speed = i < 5 ? 0 : 3.6;
+        if (k >= 0) {
+          if (event === 'start') speed *= Math.min(1, (k + 1) / 16);
+          else if (event === 'turn') v.yaw = Math.min(Math.PI, 6 * t);
+          else if (event === 'brake') { speed = 0; v.anim = 'idle'; }
+          else if (event === 'stagger' || event === 'dead') {
+            v.anim = event; v.animProgress = k / 28; v.animTime = t;
+            v.guard = 'heavy'; speed = -Math.max(0, 3 - k / 4);
+            if (event === 'dead') v.hp = 0;
+          } else {
+            v.anim = 'windup'; v.telegraph = event; v.guard = 'heavy'; v.animTime = t;
+            v.animProgress = t / (event === 'slam' ? 0.8 : event === 'sweep' ? 0.7 : 0.6);
+            speed = !k || event === 'thrust' ? 0 : event === 'slash' ? 1 / 0.6 : 1 / 0.65;
+          }
+        }
+        v.pos.z += (v.vel.z = speed) * FIXED_DT;
+        r.pose(v, FIXED_DT);
+        const next = at(r.parts.hips), pair = [at(r.parts.footL), at(r.parts.footR)];
+        if (k >= 0) {
+          jump = Math.max(jump, next.distanceTo(hip));
+          lift = Math.max(lift, ...pair.map((p, j) => Math.abs(p.y - feet[j].y)));
+        }
+        hip = next; feet = pair;
+      }
+      expect(jump).toBeLessThanOrEqual(0.04);
+      expect(lift).toBeLessThanOrEqual(0.06);
+      r.dispose();
+    },
+  );
   it.each([30, 60, 144])('plants heavy toes on a 19° cross-slope at %i Hz', (hz) => {
     const r = new Rig(library, 'ninja', 'heavy');
     const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'heavy', height: 2.05, anim: 'walk', yaw: 0.55 };

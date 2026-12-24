@@ -60,7 +60,11 @@ export class Heavy {
   private release = 0;
   private launch = 0;
   private steps = new HeavyStep();
+  private combat = new HeavyStep(false);
   get stomp() { return this.steps.stomp; }
+  fall(v: CharacterView, rig: Rig, ik: Contacts) {
+    this.steps.fall(v, rig.scene, this.bones, ik);
+  }
   private hipRest = new T.Quaternion();
   private spineRest = new T.Quaternion();
   private headRest = new T.Quaternion();
@@ -286,7 +290,11 @@ export class Heavy {
       rig.yaw = this.yaw + clamp(angleDiff(this.yaw, v.yaw), -8 * dt, 8 * dt);
     this.yaw = rig.yaw;
     this.sample(v, dt);
+    this.combat.update(v, dt, rig.yaw, this.launch);
     this.steps.update(v, dt, rig.yaw, this.launch);
+    if (v.anim === 'windup') this.steps.join(this.combat, smoothstep(0.13, 0.34, Math.max(v.animTime, 0.6 * v.animProgress)));
+    else if (v.anim === 'slam' || v.anim === 'thrust' || v.anim === 'shove' || v.anim === 'sweep' || v.anim === 'attack' || v.anim === 'recover')
+      this.steps.join(this.combat, 1);
     this.plant(rig);
     this.steps.plant(v, rig.scene, this.bones, ik, this.release, rig.groundSampler);
     this.alignHilt(rig);
