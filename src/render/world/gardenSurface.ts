@@ -44,7 +44,7 @@ export function gardenSurface(y:number) {
   g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
   g.setAttribute('bank',new T.Float32BufferAttribute(tint,2));
   g.setIndex(indices);
-  g.computeBoundingBox();
-  g.computeBoundingSphere();
+  // The reflection collects nearby banks before Three's first culling pass.
+  g.computeBoundingBox();g.computeBoundingSphere();
   return g;
 }

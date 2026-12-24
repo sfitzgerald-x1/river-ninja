@@ -22,6 +22,7 @@ it('draws the four garden courses once across every row; putting the old basin b
   const field=new T.Texture(), planes=Pond.planes(courses,field,courses,undefined,undefined,true);
   expect(planes).toHaveLength(1);
   const joined=planes[0].mesh.geometry;
+  expect(joined.boundingBox?.containsPoint(new T.Vector3(73.5,Math.fround(79.85),846.5))).toBe(true);
   const {x0,z0,x1,z1}=WATER_BOX;
   const nx=(x1-x0)*4, nz=(z1-z0)*4, cover=new Uint8Array(nx*nz);
   // Off the grid diagonals. Count positive-area intersections in XZ,
