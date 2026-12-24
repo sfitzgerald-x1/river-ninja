@@ -1,12 +1,13 @@
 // THE PROOF THAT EACH BUTTON OF THE SOUND PAGE SHOWS WHAT IT SAYS (journey, seed 1, the real player and enemies, no renderer): every
 // scene's place is found on the level, and its script makes the simulation emit the very events its sounds need.
 import { beforeAll, describe, expect, it } from 'vitest';
-import { SOUNDS, type Heard } from '../../audio';
+import { SOUNDS, type Heard, type SoundName } from '../../audio';
 import { DRAWN_AS_STONE, createFooting } from '../../audio/ground';
-import { SLAM_IN_RAGE, WAVE_WARNS } from '../../audio/listen';
+import { LASTING, Places } from '../../audio/lasting';
+import { LISTENED, SLAM_IN_RAGE, WAVE_WARNS, createListener, type Listened } from '../../audio/listen';
 import { Rustle } from '../../audio/rustle';
 import { memberIds } from '../../core/barredGates';
-import { FIXED_DT, type Action, type GameEvents, type SolidMaterial } from '../../core/contract';
+import { FIXED_DT, type Action, type GameEvents, type HudView, type SolidMaterial } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { angleDiff, yawOf, type Vec3 } from '../../core/math';
 import { snowAt } from '../../core/snow';
@@ -19,8 +20,8 @@ import type { Ground } from './places';
 import { PARTS, SCENES, SceneStage, emptyLevel, type Scene } from './scenes';
 
 const T = 600_000;
-interface Seen { k: number; type: string; what: string; impact?: number; far?: number }
-/** What one sees of a scene without any event. */
+interface Seen { round: number; k: number; type: string; what: string; impact?: number; far?: number }
+/** What one sees of one round of a scene without any event. */
 interface Watch {
   /** steps in Berserk, and in Phase */
   berserk: number;
@@ -42,10 +43,16 @@ interface Watch {
   later: Vec3;
   /** gates that were solid at the start, and at the end */
   gates: [number, number];
+  /** the boss as he enters a phase: m from the player, and radians off the way the scene looks */
+  boss: { far: number; aside: number } | null;
 }
 
 let stage: SceneStage;
 let seen: Watch;
+/** one for each round of the scene played last */
+let watches: Watch[] = [];
+/** what the sound engine's own ear made of that scene */
+let heard = new Set<SoundName>();
 beforeAll(() => {
   const level = buildJourney(1);
   stage = new SceneStage(level); // (the page's order: the stage keeps the list of enemies for the gates)
@@ -66,12 +73,31 @@ const solidGates = (): number => stage.sim.physics.dynamicSolids().filter((s) =>
 function play(scene: Scene): Seen[] {
   expect(stage.reset(scene), `${scene.name}: a place on the level`).toBe(true);
   const me = stage.player.id, foe = scene.cast?.id, list: Seen[] = [];
-  const add = (type: string, what = '', impact?: number, far?: number): void => { list.push({ k: stage.k, type, what, impact, far }); };
+  // (between two rounds the stage is cleared, which is no part of either: `over`, and yet not done)
+  const add = (type: string, what = '', impact?: number, far?: number): void => { if (!stage.over || stage.done) list.push({ round: stage.round, k: stage.k, type, what, impact, far }); };
   const spot = (): Vec3 => ({ ...stage.player.pos });
-  seen = { berserk: 0, phased: 0, sneaks: 0, skims: 0, rustles: 0, growth: [], fastest: 0, charge: 0, start: spot(), end: spot(), later: spot(), gates: [solidGates(), 0] };
+  const begin = (): void => void watches.push((seen = { berserk: 0, phased: 0, sneaks: 0, skims: 0, rustles: 0, growth: [], fastest: 0, charge: 0, start: spot(), end: spot(), later: spot(), gates: [solidGates(), 0], boss: null }));
+  heard = new Set();
+  watches = [];
+  begin();
+  stage.onRound = begin;
+  const marks = new Map<number, string>();
   const plants = new Rustle({ decor: stage.level.decor, zones: [] });
+  const ear = createListener({ level: stage.level, physics: stage.sim.physics, playerId: () => me });
+  const hear = <K extends Listened>(type: K): (() => void) => stage.sim.events.on(type, (e) => {
+    for (let c = ear.hear(type, e); c; c = ear.next()) heard.add(c.name);
+  });
+  // (what lasts is no event: the engine works it out from the frame, as here)
+  const places = scene.sounds.some((n) => (LASTING as readonly SoundName[]).includes(n)) ? new Places(stage.level, stage.sim.physics) : null;
   const step = (): void => {
+    ear.look(stage.player.view(), false); // (as in every frame: a shrine's `heal` names no place)
     stage.step();
+    if (places) {
+      const { x, y, z } = stage.player.pos;
+      places.ask([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y + 2, z, 1], stage.sim.time, { ...stage.player.view(), fireCharge: (stage.player.hud() as Partial<HudView>).fireCharge });
+      for (const n of LASTING) if (places.loud[n] > 0) heard.add(n);
+    }
+    for (const q of stage.sim.projectiles) if (ear.pass(q.view(), stage.player.view())) { heard.add('arrow-pass'); add('passes'); }
     if (plants.step(stage.player.pos)) seen.rustles++;
     const v = stage.player.view();
     if (v.berserk) seen.berserk++;
@@ -82,9 +108,18 @@ function play(scene: Scene): Seen[] {
     seen.fastest = Math.max(seen.fastest, speed);
     if (speed > 2 && denseDepth({ level: stage.level, physics: stage.sim.physics }, stage.player.pos) > 0) seen.growth.push(speed);
     if (v.anim === 'cast') seen.charge = Math.max(seen.charge, v.charge);
+    seen.later = spot();
+    seen.gates[1] = solidGates();
   };
   const ev = stage.sim.events;
   const off = [
+    ...LISTENED.map((type) => hear(type)),
+    ev.on('swipe', (e) => { if (e.ownerId === foe) add('foe swings'); }),
+    ev.on('throw', (e) => { if (e.ownerId === foe) add('foe looses', e.kind ?? 'shuriken'); }),
+    ev.on('groundTell', (e) => { if (e.ownerId === foe && e.tellId !== undefined) marks.set(e.tellId, e.kind); }),
+    ev.on('groundTellLit', (e) => { if (e.ownerId === foe) add('lit', marks.get(e.tellId)); }),
+    ev.on('shake', (e) => add('shake', e.trauma.toFixed(2))),
+    ev.on('enemyTelegraph', (e) => { if (e.enemyId === foe) add('told', e.duration.toFixed(1)); }),
     ev.on('footstep', (e) => { if (e.id === me) add('footstep', ground(e.surface, e.pos)); }),
     ev.on('jump', (e) => { if (e.id === me) add('jump', e.kind); }),
     ev.on('land', (e) => { if (e.id === me) add('land', '', e.impact); }),
@@ -104,14 +139,21 @@ function play(scene: Scene): Seen[] {
     ev.on('teleport', (e) => { if (e.actorId === me) add('teleport', e.phase); }),
     ev.on('projectileImpact', (e) => { if (e.level) add('burst', `level ${e.level}`, undefined, flat(e.pos, stage.player.pos)); }),
     ev.on('fireZone', () => add('burning ground')),
+    ev.on('heal', (e) => add('healed', e.source)),
+    ev.on('bossPhase', (e) => {
+      const him = stage.sim.actors.find((a) => a.id === e.enemyId)!.pos, me = stage.player.pos;
+      seen.boss = { far: flat(me, him), aside: Math.abs(angleDiff(stage.place!.yaw, yawOf({ x: him.x - me.x, y: 0, z: him.z - me.z }))) };
+      add('phase', `${e.boss} ${e.phase}`);
+    }),
   ];
   try {
-    while (!stage.done) step();
-    seen.end = spot();
+    while (!stage.done) {
+      step();
+      seen.end = spot();
+    }
     if (!stage.foeUp) for (let i = 0; i < (scene.lasts ? 120 : 30); i++) step(); // (as on the page: with an enemy up the picture stops)
-    seen.later = spot();
-    seen.gates[1] = solidGates();
   } finally {
+    stage.onRound = null;
     for (const f of off) f();
   }
   return list;
@@ -123,6 +165,8 @@ function ground(surface: GameEvents['footstep']['surface'], pos: Vec3): Ground {
   if (surface === 'bamboo') return 'wood';
   return surface === 'terrain' || surface === 'earth' ? stage.finder.groundAt(pos) : 'stone';
 }
+/** They come from his feet and the plants as drawn, not from an event: nothing is drawn here. */
+const OF_HIS_FEET: ReadonlySet<SoundName> = new Set(['sneak-earth', 'sneak-wood', 'sneak-stone', 'sneak-snow', 'rustle', 'rustle-sneak']);
 const count = (l: Seen[], type: string, what?: string): number => l.filter((e) => e.type === type && (what === undefined || e.what === what)).length;
 const steps = (g: Ground) => (l: Seen[]): void => {
   expect(count(l, 'footstep', g), `footsteps on ${g}`).toBeGreaterThanOrEqual(6);
@@ -134,6 +178,16 @@ const warned = (kinds: string[]) => (l: Seen[]): void => {
   expect(what(l, 'warned').length, 'he announces a blow').toBeGreaterThanOrEqual(1);
   expect(kinds.map((k) => `foe ${k}`), 'the first one').toContain(what(l, 'warned')[0]);
   expect(count(l, 'hurt'), 'the player is out of its reach').toBe(0);
+};
+/** … and then he strikes, and misses. */
+const swung = (kind: string) => (l: Seen[]): void => {
+  warned([kind])(l);
+  expect(count(l, 'foe swings')).toBeGreaterThanOrEqual(1);
+};
+/** He begins with this kind of warning, takes nothing back, and does not hit. */
+const casts = (kind: string) => (l: Seen[]): void => {
+  warned([kind])(l);
+  expect(what(l, 'told'), 'none called off').not.toContain('0.0');
 };
 /** From `from` m to `to` m (each at least and at most), and there he stays for the 2 s. */
 const nears = (from: [number, number], to: [number, number]): void => {
@@ -204,6 +258,15 @@ const NEEDS: Record<string, (l: Seen[]) => void> = {
     expect([...seen.growth].sort((a, b) => a - b)[seen.growth.length >> 1], 'm/s in it, the median: it slows him').toBeLessThan(6.5);
   },
   sneak: sneaking('earth'),
+  'sneak-wood': sneaking('wood'),
+  'sneak-stone': sneaking('stone'),
+  'sneak-snow': sneaking('snow'),
+  'brush-sneak': (l) => {
+    dry(l);
+    expect(seen.rustles, 'rustles on his way').toBeGreaterThanOrEqual(3);
+    expect(seen.sneaks).toBeGreaterThanOrEqual(200);
+    expect(seen.fastest, 'm/s').toBeLessThan(3);
+  },
   brush: (l) => {
     dry(l);
     expect(seen.rustles, 'rustles on his way').toBeGreaterThanOrEqual(6);
@@ -263,6 +326,41 @@ const NEEDS: Record<string, (l: Seen[]) => void> = {
     expect(count(l, 'impact', 'stone') + count(l, 'impact', 'rock')).toBe(2);
   },
   'warn-red': warned(['slash']),
+  'foe-short': swung('slash'),
+  'foe-long': swung('rush'),
+  'foe-heavy': swung('sweep'),
+  bow: (l) => {
+    casts('shoot')(l);
+    expect(what(l, 'foe looses')).toEqual(['arrow']);
+    expect(count(l, 'passes'), 'it flies past him').toBe(1);
+  },
+  fan: (l) => {
+    casts('fire')(l);
+    const at = l.filter((e) => e.type === 'foe looses').map((e) => e.k * FIXED_DT);
+    expect(what(l, 'foe looses'), 'all nine').toEqual(Array.from({ length: 9 }, () => 'fireBolt'));
+    // (so near one another the engine takes them for a volley, and each three for a new one: `volley` in sounds.ts)
+    at.slice(1).forEach((s, i) => (i % 3 === 2 ? expect(s - at[i], `s to ball ${i + 2}`).toBeGreaterThan(0.3) : expect(s - at[i], `s to ball ${i + 2}`).toBeLessThan(0.2)));
+  },
+  'fire-ring': (l) => {
+    casts('fire')(l);
+    expect(what(l, 'lit')).toEqual(['fireRing']);
+    expect(count(l, 'foe looses'), 'his first spell').toBe(0);
+  },
+  'fire-rain': (l) => {
+    casts('fire')(l);
+    expect(what(l, 'lit')[0]).toBe('fireCage');
+    expect(l.find((e) => e.type === 'lit')!.k, 'before any bolt').toBeLessThan(l.find((e) => e.type === 'foe looses')?.k ?? Infinity);
+  },
+  lights: (l) => {
+    casts('fire')(l);
+    expect(what(l, 'foe looses')).toEqual(['light', 'light', 'light']);
+  },
+  wave: (l) => {
+    casts('fire')(l);
+    expect(what(l, 'told'), 'the wave, and nothing else').toEqual([WAVE_WARNS.toFixed(1)]);
+    expect(count(l, 'foe looses')).toBe(0);
+    expect(stage.k * FIXED_DT, 's: time for it to roll').toBeGreaterThan(3);
+  },
   // ('slash' from a heavy is his shove, no heavy blow)
   'warn-heavy': (l) => {
     warned(['slam'])(l);
@@ -279,6 +377,25 @@ const NEEDS: Record<string, (l: Seen[]) => void> = {
     expect(what(l, 'gate')).toEqual(['swings', 'shut', 'opens']);
     expect(seen.gates, 'open before and after').toEqual([0, 0]);
     expect(count(l, 'hurt'), 'nobody has struck him').toBe(0);
+  },
+  shrine: (l) => {
+    expect(stage.place!.shrine?.shrine, 'a resume shrine, no plain checkpoint').toBe(true);
+    nears([11, 13], [1.8, 3.9]);
+    dry(l);
+    expect(what(l, 'healed'), 'the game says so once, however long he stands there').toEqual(['shrine']);
+    expect(count(l, 'hurt')).toBe(0);
+  },
+  'cry-berserker': (l) => {
+    warned(['rush'])(l);
+    expect(what(l, 'warned'), 'the rush, and nothing after it').toEqual(['foe rush']);
+  },
+  // (whether one of the henchmen reaches him is not what the scene promises)
+  'cry-king': (l) => {
+    expect(what(l, 'phase')).toEqual(['banditKing 2']);
+    expect(seen.boss!.far, 'm: he is near').toBeLessThan(12);
+    expect(seen.boss!.far, 'm: and not upon him').toBeGreaterThan(3.5);
+    expect(seen.boss!.aside, 'radians: before him, in the picture').toBeLessThan(0.5);
+    expect(stage.k - l.find((e) => e.type === 'phase')!.k, 'steps: the picture goes on until the cry is over').toBeGreaterThanOrEqual(1.45 * 60);
   },
   berserk: (l) => {
     expect(what(l, 'power')).toEqual(['berserk']);
@@ -363,6 +480,22 @@ const NEEDS: Record<string, (l: Seen[]) => void> = {
   },
 };
 
+/** Where an enemy strikes, shoots or casts, what of it is his blow and no warning of one. */
+const BLOW: Record<string, [type: string, what?: string]> = {
+  'foe-long': ['foe swings'],
+  bow: ['foe looses', 'arrow'],
+  fan: ['foe looses', 'fireBolt'],
+  lights: ['foe looses', 'light'],
+  wave: ['told', WAVE_WARNS.toFixed(1)], // (it says no more than that; the scene goes on until it has rolled, see NEEDS)
+  'warn-red': ['foe swings'],
+  'foe-short': ['foe swings'],
+  'warn-heavy': ['shake', '0.25'], // (his overhead blow says no `swipe`: the ground shakes)
+  'foe-heavy': ['foe swings'],
+  'fire-ring': ['lit', 'fireRing'],
+  'fire-rain': ['lit', 'fireCage'],
+  'cry-berserker': ['lit', 'rushLane'], // (he runs)
+};
+
 it('the old Shogun announces the slam that costs two hearts for a shorter time than the other: the sound tells them apart by it', () => {
   expect([SHOGUN.slam.damage, SHOGUN.slam.damageEnraged]).toEqual([1, 2]);
   expect(SHOGUN.slam.telegraph).toBeGreaterThan(SLAM_IN_RAGE);
@@ -379,8 +512,13 @@ describe('the scenes of the sound page', () => {
 
   it('stand under their headings in the order the user hears them, each once', () => {
     const under = Object.fromEntries(PARTS.map(({ id }) => [id, SCENES.filter((s) => s.part === id).map((s) => s.id)]));
-    expect(under.game).toEqual(['stream', 'river', 'waterfall', 'campfire', 'wind-bamboo', 'wind-leaves', 'wind-snow', 'brush', 'jump', 'fall', 'roll', 'star-wood', 'star-stone', 'strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'sneak', 'water', 'skim', 'steel']);
-    expect(under.next).toHaveLength(11);
+    expect(PARTS.map((p) => p.id)).toEqual(['new', 'kept', 'game', 'next', 'waits']);
+    expect(PARTS[1].title).toBe('Kept: you liked these');
+    expect(under.new ?? []).toEqual([]);
+    expect(under.kept ?? []).toEqual([]);
+    expect(under.waits ?? []).toEqual([]);
+    expect(under.game ?? []).toEqual(['stream', 'river', 'waterfall', 'campfire', 'wind-bamboo', 'wind-leaves', 'wind-snow', 'foe-long', 'bow', 'fan', 'lights', 'wave', 'breath', 'sneak', 'sneak-wood', 'sneak-stone', 'sneak-snow', 'brush-sneak', 'fire-ring', 'fire-rain', 'brush', 'jump', 'fall', 'roll', 'star-wood', 'star-stone', 'strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'water', 'skim', 'steel']);
+    expect(under.next ?? []).toEqual(['warn-red', 'foe-short', 'warn-heavy', 'foe-heavy', 'bar-lift', 'gate', 'shrine', 'berserk', 'cry-berserker', 'cry-king', 'phase-step', 'phase-still', 'breath-held', 'rain', 'storm']);
     const there = new Set(SCENES.filter((s) => s.part !== 'next').flatMap((s) => s.sounds));
     for (const n of Object.keys(SOUNDS) as (keyof typeof SOUNDS)[]) expect(there.has(n), n).toBe(SOUNDS[n].made);
     // (the numbers on the buttons count through the list: it must run as the page does)
@@ -388,6 +526,40 @@ describe('the scenes of the sound page', () => {
     expect(new Set(SCENES.map((s) => s.id)).size).toBe(SCENES.length);
     for (const s of SCENES) for (const n of s.sounds) expect(SOUNDS[n].made, `${s.name}: ${n}`).toBe(s.part !== 'next');
   });
+
+  it('five rounds where an enemy strikes, shoots or casts and for three of his powers and places, three for four others, one for the rest', () => {
+    const of = (n: number) => SCENES.filter((s) => (s.rounds ?? 1) === n).map((s) => s.id).sort();
+    expect(of(5)).toEqual([...Object.keys(BLOW), 'breath', 'phase-step', 'shrine'].sort());
+    expect(of(3)).toEqual(['bar-lift', 'berserk', 'cry-king', 'gate']);
+    expect(of(5).length + of(3).length + of(1).length).toBe(SCENES.length);
+  });
+
+  it('each scene with a warning of an enemy’s own promises it', () => {
+    const sounds = (id: string) => SCENES.find((s) => s.id === id)!.sounds;
+    expect(sounds('foe-long')).toEqual(['ronin-draw']);
+    expect(sounds('bow')).toEqual(['bow-draw', 'bow-release', 'arrow-pass']);
+    expect(sounds('lights')).toEqual(['cast-light', 'light-throw']);
+    expect(sounds('fan')).toEqual(['cast-charge', 'fireball']);
+  });
+
+  it('a round follows the one before it on the very next step, from the beginning; done is it only after the last', () => {
+    const scene = SCENES.find((s) => s.id === 'breath')!;
+    expect(stage.reset(scene)).toBe(true);
+    const start = { ...stage.player.pos }, begun: number[] = [], places: number[] = [];
+    stage.onRound = () => { begun.push(stage.round); places.push(flat(start, stage.player.pos), stage.k); };
+    let n = 0;
+    const one = scene.script(stage.place!).steps;
+    for (; !stage.done && n < 10_000; n++) stage.step();
+    stage.onRound = null;
+    expect(begun).toEqual([2, 3, 4, 5]);
+    for (const d of places) expect(d).toBeCloseTo(0);
+    expect(n, 'steps: five rounds and nothing between them').toBe(5 * one);
+    expect(stage.seconds).toBeCloseTo(5 * one * FIXED_DT);
+    stage.step();
+    expect([stage.round, stage.done], 'after the last one he only stands').toEqual([5, true]);
+    stage.reset(scene);
+    expect([stage.round, stage.k, stage.seconds, stage.done]).toEqual([1, 0, 0, false]);
+  }, T);
 
   // (the engine knows these bridges by name: a renamed one, or one that is stone in the level by now, shows here)
   it('the bridges drawn in stone slabs stand on the journey, their decks are wood there, and he hears stone', () => {
@@ -420,14 +592,14 @@ describe('the scenes of the sound page', () => {
   }, T);
 
   it('after a scene with a power or a gate the stage is as before', () => {
-    const [plain, ...odd] = ['earth', 'berserk', 'phase-still', 'breath-held', 'gate', 'bar-lift'].map((id) => SCENES.find((s) => s.id === id)!);
+    const [plain, ...odd] = ['earth', 'berserk', 'phase-still', 'breath-held', 'gate', 'bar-lift', 'shrine', 'cry-king'].map((id) => SCENES.find((s) => s.id === id)!);
     for (const scene of odd) for (const part of [0.5, 1]) {
       expect(stage.reset(scene), scene.name).toBe(true);
       for (let k = 0; k < 160 || (part === 1 && !stage.done); k++) stage.step(); // (left half way, and at its end)
       expect(stage.reset(plain), plain.name).toBe(true);
       stage.step();
       const { sim, player } = stage, v = player.view();
-      expect([!!v.berserk, !!v.phased, v.charge, sim.actors.length, sim.projectiles.length, sim.physics.dynamicSolids().length], scene.name).toEqual([false, false, 0, 1, 0, 0]);
+      expect([!!v.berserk, !!v.phased, v.charge, sim.actors.length, sim.projectiles.length, sim.physics.dynamicSolids().length, player.maxHp() - player.hp()], scene.name).toEqual([false, false, 0, 1, 0, 0, 0]);
       let used = 0;
       const off = sim.events.on('abilityUsed', () => void used++);
       for (const key of ['ability1', 'ability2', 'ability3'] as Action[]) for (let k = 0; k < 20; k++) {
@@ -448,12 +620,26 @@ describe('the scenes of the sound page', () => {
       for (const e of first) { const t = `${e.type}${e.what && ` ${e.what}`}${e.impact === undefined ? '' : ` ${e.impact.toFixed(1)} m/s`}`; tally.set(t, (tally.get(t) ?? 0) + 1); }
       console.log(`SOUND SCENE ${n + 1} ${scene.name}: ${p.where} at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}) yaw ${p.yaw.toFixed(2)}, ${p.length.toFixed(1)} m${p.fall ? `, falls ${p.fall.toFixed(1)} m` : ''}${p.goal ? `, ${flat(seen.start, p.goal).toFixed(1)} m to ${flat(seen.end, p.goal).toFixed(1)} m from it` : ''}; ${stage.seconds.toFixed(1)} s; ${[...tally].map(([t, c]) => `${c}x ${t}`).join(', ')}`);
       expect(count(first, 'died')).toBe(0);
-      NEEDS[scene.id](first);
+      // every round shows what the scene promises
+      const rounds = scene.rounds ?? 1;
+      expect(watches).toHaveLength(rounds);
+      watches.forEach((w, i) => {
+        seen = w;
+        NEEDS[scene.id](first.filter((e) => e.round === i + 1));
+      });
+      const blow = BLOW[scene.id];
+      if (blow) {
+        const struck = first.filter((e) => e.type === blow[0] && (blow[1] === undefined || e.what === blow[1]));
+        expect(struck.length, 'his blows').toBeGreaterThanOrEqual(5);
+        expect(new Set(struck.map((e) => e.round)).size, 'one in every round').toBe(rounds);
+      }
+      if (scene.part === 'new' || scene.part === 'kept' || scene.part === 'waits') for (const n of scene.sounds) if (!OF_HIS_FEET.has(n)) expect(heard, 'the sound engine hears it').toContain(n);
       // A and B are compared on the same picture: after another scene in between, the same events on the same steps
       const other = SCENES[(n + 1) % SCENES.length];
       if (stage.placeOf(other)) play(other);
       const again = play(scene);
-      expect(again.map((e) => `${e.k} ${e.type} ${e.what}`)).toEqual(first.map((e) => `${e.k} ${e.type} ${e.what}`));
+      const told = (l: Seen[]): string[] => l.map((e) => `${e.round}/${e.k} ${e.type} ${e.what}`);
+      expect(told(again)).toEqual(told(first));
     }, T);
 });
 

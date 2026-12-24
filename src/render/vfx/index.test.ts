@@ -2484,12 +2484,20 @@ describe('enemy weapon trails', () => {
     for (let i = capacity - 80; i < capacity; i++) expect(params.getX(i)).toBeGreaterThan(0);
     expect(scene.getObjectByName('Ink stamps')).toBe(stamps);
   });
-  it('keeps a sorcerer ring, perfect dodge and sixteen knight warnings together under full decoration load', () => {
-    const { vfx, bus, stamps } = harness();
+  it.each([0, 24])('keeps a sorcerer ring, perfect dodge and sixteen knight warnings under full decoration load with %i deck rain marks', rain => {
+    const { vfx, bus, stamps, scene } = harness();
     const foes = Array.from({ length: 16 }, (_, i) => ({ ...enemy(i+2, 'heavy'), anim: 'windup', telegraph: 'slash' } as CharacterView));
-    const views = [runner('idle', 0), ...foes, enemy(20, 'sorcerer')];
+    const caster = enemy(20, 'sorcerer');
+    const views = [runner('idle', 0), ...foes, caster];
+    const y = rain ? 26 : 0;
+    if (rain) {
+      const terrain = terrainFromFn(-24, -24, 1, 49, 49, () => 0);
+      const solids = [{ box: { min: v3(-16,y-.3,-22), max: v3(16,y,10) }, id: 1, material: 'wood' }];
+      vfx.setPhysics(new PhysicsWorld({ terrain, solids, zones: [], rivers: [] } as unknown as Level));
+      caster.rainMarks = Array.from({ length: rain }, (_, i) => ({ x: 3*(i%6)-8, y, deckY:y, z: 3*Math.floor(i/6)-10, radius: 1.2, of: 1, left: .5 }));
+    }
     vfx.update(0, views, 0);
-    bus.emit('groundTell', { ownerId: 20, kind: 'fireRing', a: v3(0,0,-6), radius: 8, halfWidth: 1.1, duration: 2, dangerStart: 1.5 });
+    bus.emit('groundTell', { ownerId: 20, kind: 'fireRing', a: v3(0,y,-6), deckY: rain ? y : undefined, radius: 8, halfWidth: 1.1, duration: 2, dangerStart: 1.5 });
     const ring = vfx['warnings'].find(w => w.remaining)!;
     const draw = ring.draw.bind(ring);
     let written = 0;
@@ -2502,6 +2510,11 @@ describe('enemy weapon trails', () => {
     bus.emit('perfectDodge', { id: 1, pos: v3(0,0,-1) });
     for (const foe of foes) bus.emit('enemyTelegraph', { enemyId: foe.id, kind: 'slash', pos: foe.pos, duration: .51 });
     vfx.update(.05, views, .05);
+    if (rain) {
+      const discs = scene.getObjectByName('Deck rain discs') as T.Mesh<T.InstancedBufferGeometry>;
+      expect(discs.visible).toBe(true); expect(discs.geometry.instanceCount).toBe(24);
+      expect(scene.getObjectByName('Rain embers')!.visible).toBe(false);
+    }
     expect(written).toBe(405);
     const params = stamps.geometry.getAttribute('params');
     expect([params.getY(8720), params.getY(8721)]).toEqual([Stamp.Star, Stamp.Star]);

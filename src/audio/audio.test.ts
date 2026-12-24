@@ -8,6 +8,7 @@ import { PhysicsWorld } from '../core/physics';
 import { Sim } from '../core/sim';
 import { makeTestLevel } from '../core/testLevel';
 import { createAudio, type GameAudio } from './index';
+import { LASTING } from './lasting';
 import { SOUNDS, SOUND_NAMES, VERSIONS, type SoundName } from './sounds';
 
 type FS = { existsSync(p: URL): boolean; readFileSync(p: URL, e: string): string; readdirSync(p: URL): string[]; statSync(p: URL): { size: number } };
@@ -171,6 +172,14 @@ async function playing(o: { all?: boolean } = {}) {
 }
 const step = (id = ME, pos = v3()): GameEvents['footstep'] => ({ id, pos, run: true, surface: 'wood' });
 const jump = (id: number, pos = v3()): GameEvents['jump'] => ({ id, pos, kind: 'ground' });
+/** Its sounds last 2.2 s: several that begin one after another still sound together. */
+class LongContext extends FakeContext {
+  override decodeAudioData(_b: ArrayBuffer) {
+    const x = new Float32Array(2300).fill(0.1);
+    x.fill(0, 0, 100);
+    return Promise.resolve({ duration: 2.3, sampleRate: 1000, getChannelData: () => x });
+  }
+}
 /** One of every listened event, all of them audible. */
 function every(events: EventBus<GameEvents>, id = ME): void {
   const pos = v3(0, 1, 2);
@@ -197,7 +206,7 @@ describe('when sound may start', () => {
     audio.load();
     audio.load();
     await settle();
-    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(fetch).toHaveBeenCalledTimes(4); // (two files, each with its table)
     expect(FakeContext.all).toHaveLength(0);
     expect(audio.ready).toBe(false);
   });
@@ -275,44 +284,59 @@ describe('when sound may start', () => {
 });
 
 describe('voices', () => {
-  it('the same sound of the same owner plays once within 35 ms', async () => {
+  it('two of one sound within 80 ms are one, also of two enemies; his own and an enemy’s are two', async () => {
     const { events, ctx } = await playing();
-    events.emit('footstep', step(1));
-    events.emit('footstep', step(1));
-    expect(ctx.sources).toHaveLength(1);
-    events.emit('footstep', step(2));
+    events.emit('footstep', step(10));
+    events.emit('footstep', step(11));
+    events.emit('footstep', step(10));
+    expect(ctx.sources, 'two enemies').toHaveLength(1);
+    events.emit('footstep', step(ME));
+    expect(ctx.sources, 'and he').toHaveLength(2);
+    ctx.currentTime = 0.079;
+    events.emit('footstep', step(11));
+    events.emit('footstep', step(ME));
     expect(ctx.sources).toHaveLength(2);
-    ctx.currentTime = 0.034;
-    events.emit('footstep', step(1));
-    expect(ctx.sources).toHaveLength(2);
-    ctx.currentTime = 0.036;
-    events.emit('footstep', step(1));
-    expect(ctx.sources).toHaveLength(3);
+    ctx.currentTime = 0.09;
+    events.emit('footstep', step(11));
+    expect(ctx.sources, 'an enemy, 90 ms after the first').toHaveLength(3);
+    events.emit('footstep', step(ME));
+    expect(ctx.sources, 'and he, 90 ms after his own').toHaveLength(4);
   });
 
   it('four of one sound: a louder one replaces the quietest with a fade, a quieter one is dropped', async () => {
+    vi.stubGlobal('AudioContext', LongContext);
     const { events, ctx } = await playing();
-    for (let i = 0; i < 4; i++) events.emit('footstep', step(10 + i, v3(0, 0, i === 2 ? 14 : 8)));
+    // (far enough apart that 2 dB more or less change nothing in the order)
+    for (let i = 0; i < 4; i++) {
+      ctx.currentTime = i * 0.1;
+      events.emit('footstep', step(10 + i, v3(0, 0, i === 2 ? 9.5 : 5)));
+    }
     expect(ctx.sources).toHaveLength(4);
+    ctx.currentTime = 0.4;
     events.emit('footstep', step(20, v3(0, 0, 17.9)));
     expect(ctx.sources).toHaveLength(4);
+    ctx.currentTime = 0.5;
     events.emit('footstep', step(21, v3(0, 0, 1)));
     expect(ctx.sources).toHaveLength(5);
     expect(ctx.sources.map((s) => s.stopped !== null)).toEqual([false, false, true, false, false]);
     const faded = ctx.sources[2].to!.gain.calls.at(-1)!;
     expect(faded[0]).toBe('ramp');
     expect(faded[1]).toBe(0);
-    expect(faded[2]).toBeCloseTo(0.005);
+    expect(faded[2]).toBeCloseTo(0.505);
     expect(ctx.sources[4].to).not.toBe(ctx.sources[2].to);
   });
 
   it('24 at most, and a finished one gives its place back', async () => {
+    vi.stubGlobal('AudioContext', LongContext);
     const { events, ctx } = await playing({ all: true });
-    for (let id = 100; id < 110; id++) every(events, id);
+    for (let id = 100; id < 110; id++) {
+      ctx.currentTime += 0.1;
+      every(events, id);
+    }
     const sounding = () => ctx.sources.filter((s) => s.stopped === null).length;
     expect(sounding()).toBeLessThanOrEqual(24);
     expect(sounding()).toBeGreaterThan(20);
-    ctx.currentTime = 1;
+    ctx.currentTime = 10;
     const before = ctx.sources.length;
     events.emit('footstep', step(1));
     expect(ctx.sources).toHaveLength(before + 1);
@@ -341,7 +365,7 @@ describe('voices', () => {
       expect(s.playbackRate.value).toBeGreaterThanOrEqual(0.94);
       expect(s.playbackRate.value).toBeLessThanOrEqual(1.06);
       expect(s.to!.gain.value).toBeGreaterThan(0.79);
-      expect(s.to!.gain.value).toBeLessThanOrEqual(1);
+      expect(s.to!.gain.value).toBeLessThan(1.26);
     }
   });
 
@@ -355,7 +379,7 @@ describe('voices', () => {
       return s && { gain: s.to!.gain.value, pan: s.to!.to!.pan.value };
     };
     const far = at(5, v3(10, 0, 0));
-    expect(far.gain).toBeLessThanOrEqual(0.5);
+    expect(far.gain).toBeLessThan(0.63);
     expect(far.gain).toBeGreaterThan(0.39);
     expect(far.pan).toBeCloseTo(0.7);
     expect(at(5, v3(-3, 0, 0)).pan).toBeCloseTo(-0.7);
@@ -582,34 +606,40 @@ describe('it only listens', () => {
 // ---------------------------------------------------------------- the files made by tools/make.py
 
 describe('public/sfx', () => {
-  const json = new URL('../../public/sfx/first.json', import.meta.url);
-  const bin = new URL('../../public/sfx/first.bin', import.meta.url);
-  const made = existsSync(json) && existsSync(bin);
-  it.skipIf(!made)(made ? 'first.json and loops.json name every take and fit their bins' : 'SKIPPED, the files are not made yet: python3 src/audio/tools/make.py <raw folder> public/sfx', () => {
-    const firstIndex = JSON.parse(readFileSync(json, 'utf8')) as Record<string, [number, number][]>;
-    const loopsJson = new URL('../../public/sfx/loops.json', import.meta.url);
-    const loopsBin = new URL('../../public/sfx/loops.bin', import.meta.url);
-    const loopsIndex = existsSync(loopsJson) ? (JSON.parse(readFileSync(loopsJson, 'utf8')) as Record<string, [number, number, number][]>) : {};
-    const want = SOUND_NAMES.flatMap((n: SoundName) => VERSIONS.slice(0, SOUNDS[n].versions).map((v) => `${n}/${v}`));
-    expect([...Object.keys(firstIndex), ...Object.keys(loopsIndex)].sort()).toEqual([...want].sort());
-    for (const [index, file] of [[firstIndex, bin], ...(existsSync(loopsJson) ? [[loopsIndex, loopsBin] as const] : [])] as const) {
-      let end = 0;
-      for (const key of Object.keys(index)) {
-        expect(index[key].length, key).toBeGreaterThanOrEqual(SOUNDS[key.split('/')[0] as SoundName].takes);
-        for (const [at, bytes] of index[key]) {
-          expect(at, key).toBe(end);
-          expect(bytes, key).toBeGreaterThan(0);
-          end = at + bytes;
-        }
+  const sfx = (name: string) => new URL(`../../public/sfx/${name}`, import.meta.url);
+  const made = existsSync(sfx('first.json')) && existsSync(sfx('first.bin'));
+  const lasts = (n: SoundName) => (LASTING as readonly SoundName[]).includes(n);
+  /** Every version of these sounds has its rows in the table, and the rows fill the file without a gap. Returns the rows. */
+  const fits = (file: 'first' | 'loops', names: SoundName[]) => {
+    const index = JSON.parse(readFileSync(sfx(`${file}.json`), 'utf8')) as Record<string, [number, number, number?][]>;
+    expect(Object.keys(index).sort()).toEqual(names.flatMap((n) => VERSIONS.slice(0, SOUNDS[n].versions).map((v) => `${n}/${v}`)).sort());
+    let end = 0;
+    for (const key of Object.keys(index)) {
+      expect(index[key].length, key).toBeGreaterThanOrEqual(SOUNDS[key.split('/')[0] as SoundName].takes);
+      for (const [at, bytes] of index[key]) {
+        expect(at, key).toBe(end);
+        expect(bytes, key).toBeGreaterThan(0);
+        end = at + bytes;
       }
-      expect(end).toBe(statSync(file).size);
+    }
+    expect(end).toBe(statSync(sfx(`${file}.bin`)).size);
+    return index;
+  };
+  it.skipIf(!made)(made ? 'first.json names every take and fits first.bin' : 'SKIPPED, the files are not made yet: python3 src/audio/tools/make.py <raw folder> public/sfx', () => {
+    fits('first', SOUND_NAMES.filter((n) => !lasts(n)));
+  });
+
+  it.skipIf(!made)('loops.json names every sound that lasts, each with the length of its round, and fits loops.bin', () => {
+    for (const [key, rows] of Object.entries(fits('loops', SOUND_NAMES.filter(lasts)))) {
+      expect(rows, key).toHaveLength(1);
+      expect(rows[0][2], `${key}: s`).toBeGreaterThan(1); // (make.py takes none shorter: four times its MARGIN)
     }
   });
 
   it.skipIf(!made)('the credits name what is made with OpenAI, and never among the CC0 recordings', () => {
     const text = readFileSync(new URL('../../public/sfx/CREDITS.txt', import.meta.url), 'utf8'), [cc0, rest] = text.split('Made with OpenAI');
     const theirs = SOUND_NAMES.filter((n) => SOUNDS[n].openai).flatMap((n) => VERSIONS.slice(0, SOUNDS[n].versions).map((v) => `${n}/${v}`));
-    expect(theirs).toHaveLength(26);
+    expect(theirs).toHaveLength(44);
     for (const key of theirs) {
       expect(cc0.split(/[\s,]+/), key).not.toContain(key);
       expect(rest.split(/[\s,]+/), key).toContain(key);

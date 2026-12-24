@@ -411,6 +411,7 @@ export class HeavyActor implements EnemyActor {
   readonly faction = 'enemy' as const;
   private readonly gardenLeader: EnemySpawn['gardenLeader'];
   readonly groupId: number;
+  private readonly gardenLeader: EnemySpawn['gardenLeader'];
   readonly health: Health;
   /** His answer to the player's Berserk ('none' always while his class is not on BERSERK_RESPECT.classes), and when the last one he answered ended. */
   private readonly respect: BerserkRespect;

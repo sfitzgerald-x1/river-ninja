@@ -12,7 +12,7 @@ import { paperVow } from './paperVow';
 import { conjurer } from './conjurer';
 import { peony } from './peony';
 import { bindRobe } from './robe';
-import { masterSwordScale } from './dimensions';
+import { katanaBow, katanaWidth, masterSwordScale } from './dimensions';
 import { lining, scored } from './fracture';
 import { templeArmour, templeBlade, templeGreaves, templeStroke } from './shogun';
 
@@ -439,7 +439,7 @@ function armor(b: Brush) {
   kabuto(b);
 }
 
-function sword(b: Brush, boss: boolean, spirit = false, temple = false) {
+function sword(b: Brush, boss: boolean, spirit = false, temple = false, player = false) {
   // Leave the Ronin's hilt and tsuba visible when the edge is in the saya.
   b.joint = spirit ? 'arrow' : 'sword';
   const k = boss ? masterSwordScale : 1;
@@ -466,9 +466,9 @@ function sword(b: Brush, boss: boolean, spirit = false, temple = false) {
     flat: Ring[] = [];
   for (let i = 0; i <= 9; i++) {
     const u = i / 9,
-      w = i === 9 ? 0.001 : (0.043 - 0.012 * u) * k;
+      w = i === 9 ? 0.001 : katanaWidth(u) * k;
     const z = k * (0.154 + u * 0.905),
-      y = boss ? 0 : k * (0.096 * u * u + (i === 9 ? 0.026 : 0));
+      y = boss ? 0 : k * (player ? 0.096 * u * u + (i === 9 ? 0.026 : 0) : katanaBow(u));
     flat.push([0, y, z, w, 0.017 * k]);
     edge.push([0, y + w * 0.84, z, w * 0.22, 0.009 * k]);
   }
@@ -936,7 +936,7 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
     }
   }
   if (variant === 'archer') archer(b);
-  else sword(b, boss, false, temple);
+  else sword(b, boss, false, temple, kind === 'player');
   if (variant === 'shogun') {
     if (armoured) {
       // Lacquered saya. The existing sash socket is unused by the master;

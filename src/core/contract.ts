@@ -228,6 +228,8 @@ export interface Solid {
   group?: number;
   /** Optional id of a `Level.runLines` polyline: allows wall-running along that guide even when `slideTop` is true or each piece is narrower than `wallRunMinWidth`. */
   runLineId?: string;
+  /** Open-work rail or low parapet that blocks movement/climbing but lets sight, arrows and shurikens pass both ways. */
+  openRail?: boolean;
   /** Explicit opt-in along-only wall-run permission on a `slideTop` solid (`true` = all upright faces ≥ wallRunMinWidth, or specific outward face labels). */
   runSide?: boolean | readonly ('+x' | '-x' | '+z' | '-z')[];
   /**
@@ -1539,6 +1541,7 @@ export interface PetalWaveView {
 
 /** One landing-spot cue for the Sorcerer's 24-ball sky-rain (published from hang through fall; absent if blocked by a roof/tree). */
 export interface RainMarkView {
+  deckY?: number; // Height of the built floor he fights on; marks lie on floors at this height. Absent = on the ground as ever.
   x: number;
   y: number;
   z: number;
@@ -2029,6 +2032,7 @@ export interface RunView {
 /** A burning ground patch (Dragon Empress / Shogun / player Ink Fire), from the shared fire-field registry. Never on
  *  water. The game passes these to VfxSystem.update each frame; GameEvents.fireZone / fireZoneEnd bracket its life. */
 export interface FireZoneView {
+  deckY?: number; // As on fireZone; absent on ordinary ground.
   id: number;
   pos: Vec3;
   radius: number;
@@ -2216,6 +2220,7 @@ export interface GameEvents {
    *  0.5 s, with no wall between by then. Anybody else it
    *  meets it does no harm (`projectileImpact.harmless`), and one that can touch nobody who stands is not announced. */
   groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane' | 'fireDisc' | 'fireCage'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+    deckY?: number; // Height of the built floor he fights on; marks lie on floors at this height. Absent = on the ground as ever.
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
@@ -2533,6 +2538,7 @@ export interface GameEvents {
   maxShurikenUp: { shurikenMax: number; gained: boolean };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number;
+    deckY?: number; // Height of the built floor he fights on; marks lie on floors at this height. Absent = on the ground as ever.
     /** As in FireZoneView: scheduled activation in seconds after this event (the warning is included in `duration`),
      *  and low fire's hurt height above the terrain. The view's `lit`, when present, is authoritative for the current
      *  frame. Omitted: existing behaviour. */

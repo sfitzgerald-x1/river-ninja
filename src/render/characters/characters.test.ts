@@ -101,6 +101,17 @@ describe('Red star evasion', () => {
     renderer.init(scene);
     await renderer.ready;
     const v: CharacterView = { ...hero(), kind: 'ninja', anim: 'recoil', yaw: 1.2, awareness: 'alert' };
+    const mesh = model('ninja', 'blade');
+    const { position, swatch } = mesh.attributes;
+    const ridge = new T.Line3();
+    for (let i = 0; i < position.count; i++) {
+      if (swatch.getX(i) !== joints.indexOf('sword') || swatch.getY(i) !== 4) continue;
+      const z = position.getZ(i);
+      if (z < 0.53 || z > 0.69) continue;
+      const end = z < 0.62 ? ridge.start : ridge.end;
+      if (position.getY(i) > end.y) end.fromBufferAttribute(position, i);
+    }
+    mesh.dispose();
     try {
       for (const i of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
         v.animProgress = i / 21;
@@ -111,6 +122,11 @@ describe('Red star evasion', () => {
         if (i < 3) expect(tip.x).toBeGreaterThan(0.04);
         expect(tip.y).toBeLessThan(1.35);
         expect(contact.z).toBeGreaterThan(0.32);
+        const actor = renderer['actors'].get(v.id)!;
+        const local = contact.clone().sub(actor.root.position).applyQuaternion(actor.root.quaternion.clone().invert())
+          .applyMatrix4(actor.rig.parts.sword.matrixWorld.clone().invert());
+        // Intersect the outermost ivory ridge between its two middle mesh rings.
+        expect(local.distanceTo(ridge.closestPointToPoint(local, true, new T.Vector3()))).toBeLessThan(0.004);
         if (i < 3) expect(Math.abs(contact.x)).toBeLessThan(0.18);
         if (i >= 6) expect(contact.x).toBeLessThan(-0.13);
         expect(contact.y).toBeGreaterThan(0.96);
@@ -5260,6 +5276,63 @@ describe('3D character renderer', () => {
     }
     expect(calls).toBeLessThan(65); // cached across a plant, not two queries per display frame
     r.dispose();
+  });
+  // A bevel facing into the cut is still backwards if it's on the inside
+  // of the curve. Check the rendered belly against the guard-to-tip chord.
+  it.each(['heavy', 'blade', 'phantom', 'wanderer', 'hollowRonin'] as const)(
+    'bows the %s sword out toward its cutting edge', (variant) => {
+      const mesh = model(variant === 'hollowRonin' ? 'shogun' : 'ninja', variant);
+      const { position, swatch } = mesh.attributes;
+      let back = Infinity, front = -Infinity;
+      for (let i = 0; i < position.count; i++) {
+        if (swatch.getX(i) !== joints.indexOf('sword')) continue;
+        const z = position.getZ(i);
+        if (Math.abs(z - 0.607) > 0.06) continue;
+        const y = position.getY(i) - 0.122 * (z - 0.154) / 0.905;
+        back = Math.min(y, back);
+        front = Math.max(y, front);
+      }
+      expect((front + back) / 2).toBeGreaterThan(0.025);
+      mesh.dispose();
+    },
+  );
+  it.each([
+    ['heavy', 'slam', 'slam', 7.2], ['heavy', 'sweep', 'sweep', 8.4], ['heavy', 'thrust', 'attack', 15],
+    ['blade', 'slash', 'attack', 15], ['phantom', 'leap', 'attack', 15],
+    ['wanderer', 'slash', 'attack', 15], ['wanderer', 'rush', 'rush', 24],
+    ['lieutenant', 'slash', 'attack', 7.2], ['lieutenant', 'sweep', 'attack', 9],
+    ['wisp', 'rush', 'attack', 16], ['hollowRonin', 'thrust', 'attack', 15],
+  ] as const)('%s leads with the cutting edge at peak speed after %s', (variant, tell, cut, ticks) => {
+    const v: CharacterView = variant === 'hollowRonin'
+      ? { ...hero(), kind: 'shogun', boss: variant, height: 2 }
+      : { ...hero(), kind: 'ninja', ninjaClass: variant, height: variant === 'heavy' ? 2.05 : 1.7 };
+    const rig = new Rig(library, v.kind, variant);
+    const point = variant === 'lieutenant' ? new T.Vector3(0, 0.29, 1.101)
+      : variant === 'wisp' ? new T.Vector3(0, -0.059, 1.064) : new T.Vector3(0, 0.122, 1.059);
+    let speed = 0, alignment = 0;
+    const prior = new T.Vector3();
+    for (let i = -48; i < ticks; i++) {
+      const charging = tell === 'thrust' && i >= -12;
+      v.anim = i >= 0 ? cut : charging ? 'thrust' : 'windup';
+      v.telegraph = v.anim === 'windup' ? tell : undefined;
+      v.comboIndex = variant === 'lieutenant' && tell === 'sweep' ? 1 : 0;
+      v.attackPhase = i < 0 ? 'startup' : 'active';
+      v.animTime = (i >= 0 ? i : charging ? i + 12 : i + 48) / 60;
+      v.animProgress = v.animTime * 60 / (i >= 0 ? ticks : charging ? 12 : 48);
+      rig.pose(v, FIXED_DT);
+      const blade = rig.parts.sword.matrixWorld;
+      const tip = point.clone().applyMatrix4(blade);
+      const velocity = tip.clone().sub(prior);
+      // Compare successive frames of the cut, not the release from its tell.
+      if (i > 0 && velocity.length() > speed) {
+        speed = velocity.length();
+        alignment = new T.Vector3().setFromMatrixColumn(blade, 1).normalize().dot(velocity.normalize());
+      }
+      prior.copy(tip);
+    }
+    expect(speed).toBeGreaterThan(0.05);
+    expect(alignment).toBeGreaterThan(0.8);
+    rig.dispose();
   });
   it.each(['sweep', 'slam'] as const)('leads with the edge through a fixed 60 Hz %s rendered at 144 Hz', (anim) => {
     const r = new Rig(library, 'ninja', 'heavy');
