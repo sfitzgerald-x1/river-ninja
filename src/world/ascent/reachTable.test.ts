@@ -194,7 +194,8 @@ const WOOD_PINS: Record<number, string> = { 1: 'f6b50912da6cc10c:14884', 2: 'a14
  *  Seed 1 updated for #653 (the fork in the thousand gates — World Construction's yes, 2026-12-23): one point at (63.5, 429.5) shifted 0.35 m
  *  aside at the same height, count unchanged at 9,414; seeds 2 and 3 keep the valley's values above. */
 // Updated for #804 (mausoleum): under default slideTops:'stand', all +6,102 extra places (z 523.6..620.8, past the Ronin's seal z 538.1..544.3) are reached by standing on the mausoleum's shedding roof; with slideTops:'none', 0 places lie past his seal (seed 1: 9,357 vs 9,414 off). WARNING: the mausoleum roof's slideTop and its 3.83 m flown margin (Movement Audit, 10,000 tries, 0 over) are all that hold that way past the Ronin's seal shut.
-const RONIN_PINS: Record<number, string> = { 1: '81cacb04c7ee3136:15516', 2: '8d937b452bca8ab3:15516', 3: 'bd3f4d09aaefa6c7:15532' };
+// + #877 (Mourners' graveyard): under default slideTops:'stand', +266/-146 (net +120, 15636), +269/-150 (+119, 15635), +250/-139 (+111, 15643), all at x 86.5..121.5, y 61.8..66.5, z 546.5..579.9 (the graveyard hollow, reached in 'stand' only via #804's shedding mausoleum roof); under slideTops:'none', 0 places lie past the Ronin's seal on seeds 1-3.
+const RONIN_PINS: Record<number, string> = { 1: '74e3d339b0a81e37:15636', 2: '04b78a80474fa9d6:15635', 3: 'fbc57443af1bd685:15643' };
 /** THE WOODS BEHIND THE BANDIT CAMP (#502) round the journey's fort 1, in place of both tables' value there: its trunks stand on 32 /
  *  32 / 33 of the parent's surfaces on seeds 1 / 2 / 3. `journey/campWoods.reach.test.ts` proves it cell by cell: nothing new is
  *  reached, nothing is cut off, every lost one is a cell whose footing a trunk blocks. (Counts under the reach model of 2026-12-22.)
@@ -213,9 +214,10 @@ const RONIN_PINS: Record<number, string> = { 1: '81cacb04c7ee3136:15516', 2: '8d
  *  fort with it, which takes 23 standing and 17 crouched on every seed; these values hold all three. After #806 (the bridges' rails no longer shed him) every count is the same
  *  and only the fingerprints are new; so it is after #835 (0.2 m less rail at the bridge's low end). */
 // + #861 (Summer Town) on main: -45/-52/-56 standing (-45/-52/-56 crouched) all in the northern edge of Fort 1's domain (0 gained, 0 lost within 60 m of Fort 1; 0 past King's seal under slideTops:'none' on seeds 1-3).
+// + #821 (sakura watchtower open + watch-beams): -1 standing, +4 crouched on every seed 1-3 (all on/under the tower's crossbeams, 0 past the King's seal).
 const CAMP_PINS: Record<'standing' | 'crouched', Record<number, string>> = {
-  standing: { 1: '772db01163c5cadb:18271', 2: '5ff18f092323e3b3:18259', 3: '8866663b92d8e405:18198' },
-  crouched: { 1: '04461ef05e10c356:18282', 2: 'f733a5f2d19a6dac:18270', 3: '1a9898a6adc05854:18209' },
+  standing: { 1: '863117ae08828bb8:18270', 2: '02b11f2bb7fed54d:18258', 3: '20047d60ae8c2eaa:18197' },
+  crouched: { 1: 'fdbd415bf68fe8ed:18286', 2: 'd5d02d2a263c8fdc:18274', 3: 'a92d1fc59ad45b87:18213' },
 };
 /** With the crouched body (default): the same domains, Phase off, from fresh builds (as PARENT). EVERY DIFFERENCE FROM THE PARENT IS A CROUCH PLACE (measured, seeds 1–2): round fort 1 the
  *  ground under the toll bridge (#483 / #484 today, #307 / #308 journey; 1.24 … 1.79 m of headroom): + 10 reached, and the six

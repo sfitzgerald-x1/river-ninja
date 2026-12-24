@@ -901,7 +901,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       player: P,
       height: SORCERER.height,
       ground: G,
-      floor: (c, x, z) => { const fy = this.floor(c, x, z); return this.deckY !== null ? Math.min(fy, this.ceilingAt(c, x, z, fy) - SORCERER.height) : fy; },
+      floor: (c, x, z) => { const fy = this.floor(c, x, z); return this.deckY !== null ? Math.min(fy, this.ceilingAt(c, x, z, fy) - SORCERER.height) : fy + this.raiseOver(fy); },
       // (he arrives at his full height, and in a warning he keeps it; else he sinks to where the player reaches him, and must see him from there)
       sees: (c, x, z, p) => this.sees(c, x, z, p, this.act === 'charge' ? 0 : undefined),
       rng: this.rng,
@@ -1706,6 +1706,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.crossed = true;
       this.lift = SORCERER.height;
       this.raised = 0;
+      this.highMode = false;
+      this.highModeAt = -Infinity;
       this.dip = 0;
       this.trail = [{ ...W.end }];
     }
@@ -1771,6 +1773,15 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       return;
     }
     this.keepAway(ctx, P);
+    // Built deck only (Lead 73555233): when a cast is due (waiting === 'no spell', never during cooldown), seen, and no heading for 2.0 s, warp to a clear spot on his deck in view.
+    if (this.deckY !== null && castDue && this.seen && this.waiting === 'no spell') {
+      this.deckStuckFor += ctx.dt;
+      if (this.deckStuckFor >= 2.0 - 1e-6) {
+        this.deckStuckFor = 0;
+        const to = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4);
+        if (to) { this.stats.deckWarps++; this.vanish(ctx, to); }
+      }
+    } else this.deckStuckFor = 0;
   }
   /** At least 2 of 3 camera rays (head, middle, staff hand) clear of solids. */
   private cameraRaysClear(ctx: SimContext, pos: Vec3): boolean {
@@ -1882,7 +1893,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const g = this.floor(ctx, x, z);
     // (in a warning he neither sinks nor rises: `level`. The way he moved before is left as it was)
     const dip = low ?? (!SORCERER.close ? 0 : this.act === 'charge' ? this.dip : this.dipOver(g, SORCERER.height, Math.hypot(x - P.x, z - P.z)));
-    return ctx.physics.lineOfSight({ x, y: g + SORCERER.height - dip + PALM, z }, { x: P.x, y: P.y + 1, z: P.z });
+    return ctx.physics.lineOfSight({ x, y: g + this.raiseOver(g) + SORCERER.height - dip + PALM, z }, { x: P.x, y: P.y + 1, z: P.z });
+  }
+  /** m he rises above ground `g` when the player stands high above it (hysteresis: on > 3.0 m, off < 2.0 m, 2.0 s dwell, 14 m safety cap). */
+  private raiseOver(g: number): number {
+    if (!this.highMode || this.aware !== 'alert' || !Number.isFinite(this.footing)) return 0;
+    return clamp(this.footing - g, 0, 14);
   }
   /** m he hangs lower than `lift` over ground at the height `g`, with the player `away` m off (over the ground) from him (SORCERER.near). */
   private dipOver(g: number, lift: number, away: number): number {
@@ -2208,6 +2224,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private deckCruiseUntil = -Infinity;
   private footing = -Infinity;
   private raised = 0;
+  /** High-perch follow mode (Lead 9af82bb9): on > 3.0 m above his ground, off < 2.0 m, 2.0 s dwell, 14 m safety cap. */
+  private highMode = false;
+  private highModeAt = -Infinity;
   /** s he has made no headway on his way home */
   private held = 0;
   /** m he hangs lower than that, near a player who stands well below the ground under him (SORCERER.near); 0 on level ground */
@@ -2217,15 +2236,27 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private level(ctx: SimContext): void {
     const dt = ctx.dt;
     const p = ctx.player;
-    if (this.aware !== 'alert') this.footing = -Infinity;
-    else if (p?.alive() && p.view().grounded) this.footing = p.pos.y;
+    if (this.aware !== 'alert') {
+      this.footing = -Infinity;
+      this.highMode = false;
+    } else if (p?.alive() && p.view().grounded) this.footing = p.pos.y;
     const g = this.floor(ctx, this.pos.x, this.pos.z);
     // (in the last of a charge neither changes: he only follows the ground)
     const settled = this.act === 'charge' && warningOf(this.spell) - this.actT <= SORCERER_AI.settled;
-    // (the player's footing, never his feet in a jump; eased over about half a second. The way he moved before is left as it was)
-    // (as he fights now he is to be reached, and a player who stands higher does not raise him: from up a slope he sank by as much again as
-    // that player came down to him)
-    if (!settled || !SORCERER.close) this.raised = damp(this.raised, this.lift > 1 && !SORCERER.close ? clamp(this.footing - g, 0, FLIGHT.follow) : 0, 8, dt);
+    // High-perch follow (Lead 9af82bb9): hysteresis on > 3.0 m, off < 2.0 m, 2.0 s dwell, 14 m safety cap; frozen during charge.
+    if (SORCERER.close) {
+      if (this.act !== 'charge') {
+        const above = Number.isFinite(this.footing) ? this.footing - g : -Infinity;
+        if (ctx.time - this.highModeAt >= 2.0 - 1e-6) {
+          if (!this.highMode && above > 3.0) { this.highMode = true; this.highModeAt = ctx.time; }
+          else if (this.highMode && above < 2.0) { this.highMode = false; this.highModeAt = ctx.time; }
+        }
+        const aimRaise = this.lift > 1 ? this.raiseOver(g) : 0;
+        this.raised = damp(this.raised, aimRaise, 8, dt);
+      }
+    } else {
+      this.raised = damp(this.raised, this.lift > 1 ? clamp(this.footing - g, 0, FLIGHT.follow) : 0, 8, dt);
+    }
     // (nor does his height over the ground change while his warning runs, the lead: what the player must never see again is him dropping while he charges)
     if (!SORCERER.close ? !settled : this.act !== 'charge') {
       const aim = this.aware === 'alert' && p?.alive() ? this.dipOver(g, this.lift, distXZ(p.pos, this.pos)) : 0;

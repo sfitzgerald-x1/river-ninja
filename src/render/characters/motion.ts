@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import { clamp, damp, smoothstep } from '../../core/math';
 import { align } from './align';
+import { wearsJacket } from './rivals';
 
 const xAxis = new T.Vector3(1, 0, 0);
 const zAxis = new T.Vector3(0, 0, 1);
@@ -21,10 +22,11 @@ export class Motion {
   private readonly spine: Offset;
   private readonly head: Offset;
   private readonly limbs;
-  private readonly changed = new Array<Offset>(11);
+  private readonly sleeves?: { shoulder: Offset; palm: Offset }[];
+  private readonly changed: Offset[];
   private count = 0;
   private readonly offsets: Offset[];
-  private sprintBeat = 0;
+  private drawPace = -1;
   private slideCarry = 0;
   private blend = 1;
   private lastState: CharacterView['anim'] | undefined;
@@ -61,7 +63,7 @@ export class Motion {
   get rollPhase() {
     return (0.68 * Math.max(0, this.roll - 0.04)) / (rollDuration - 0.04);
   }
-  constructor(n: Record<string, T.Object3D>) {
+  constructor(n: Record<string, T.Object3D>, player: boolean) {
     this.pelvis = new Offset(n.pelvis);
     this.spine = new Offset(n.spine_01);
     this.head = new Offset(n.Head);
@@ -82,7 +84,17 @@ export class Motion {
       },
     ];
     this.offsets = [this.pelvis, this.spine, this.head];
-    for (const arm of this.limbs) this.offsets.push(arm.thigh, arm.calf, arm.upper, arm.lower);
+    if (player) {
+      this.sleeves = [
+        { shoulder: new Offset(n.clavicle_l), palm: new Offset(n.hand_l) },
+        { shoulder: new Offset(n.clavicle_r), palm: new Offset(n.hand_r) },
+      ];
+    }
+    for (const [i, arm] of this.limbs.entries()) {
+      this.offsets.push(arm.thigh, arm.calf, arm.upper, arm.lower);
+      if (this.sleeves) this.offsets.push(this.sleeves[i].palm, this.sleeves[i].shoulder);
+    }
+    this.changed = new Array<Offset>(this.offsets.length);
   }
 
   // Cache the displayed delta, not the whole pose: the UAL mixer already
@@ -91,6 +103,12 @@ export class Motion {
     const changed = this.lastState !== anim;
     if (changed) {
       this.slideCarry = anim === 'slide' && this.lastState === 'sprint' && dt > 0 ? 0.14 : 0;
+      // A cut can brake to zero in one tick. Start its draw at the last
+      // displayed arm angle, not the unmodified gait underneath it.
+      this.drawPace =
+        this.sleeves && anim === 'swipe' && dt > 0 && dt < 0.15 && (this.lastState === 'sprint' || this.lastState === 'run')
+          ? smoothstep(8.5, 12.5, this.speed)
+          : -1;
       this.blend =
         dt > 0 && dt < 0.15 && this.lastState && transitions.has(this.lastState) && transitions.has(anim) ? 0 : 1;
       if (this.blend === 0) for (let i = 0; i < this.offsets.length; i++) this.offsets[i].previous.identity();
@@ -215,6 +233,10 @@ export class Motion {
       return;
     }
     if (v.height < 1.35) return;
+    if (this.drawPace >= 0 && v.animProgress < 0.16 && v.attackPhase !== 'active') {
+      this.sprintArms(1 - smoothstep(0, 0.16, v.animProgress), this.drawPace);
+      return;
+    }
     this.style(v, phase, right, fade);
     if (this.blend < 1) {
       const weight = 1 - smoothstep(0, 1, this.blend);
@@ -226,14 +248,37 @@ export class Motion {
       }
     }
   }
-  // Aim both segments in the actor frame. A small counter-swing at the
-  // shoulder keeps the elbow bent instead of pumping a straight arm.
-  private sprintArms(weight: number) {
+  // Rake from vertical. The run keeps the sprint's slight elbow bend,
+  // but trails lower. Move the shoulders under the fixed scarf socket.
+  private sprintArms(weight: number, pace = smoothstep(8.5, 12.5, this.speed)) {
+    if (!this.sleeves) return;
+    const rake = 1.38 * (0.75 + 0.25 * pace);
+    const upper = rake + 0.075, lower = rake - 0.075;
+    this.weight = weight;
+    for (let i = 0; i < 2; i++) {
+      const arm = this.limbs[i], sign = i ? -1 : 1;
+      const { shoulder, palm } = this.sleeves[i];
+      this.angle = sign * weight * -0.23 * (0.6 + 0.4 * pace);
+      this.rotate(shoulder, T.Object3D.DEFAULT_UP);
+      this.dir.set(sign * 0.33, -Math.cos(upper), -Math.sin(upper));
+      this.aim(arm.upper, arm.lower.bone);
+      this.dir.set(sign * 0.16, -Math.cos(lower), -Math.sin(lower));
+      this.aim(arm.lower, arm.hand);
+      // UAL points the fingers along local +Y, thumb along +Z.
+      this.save(palm);
+      this.rot.copy(arm.lower.bone.getWorldQuaternion(this.inv)).invert();
+      this.rot.multiply(this.inv.setFromAxisAngle(zAxis, Math.PI));
+      this.rot.multiply(this.inv.setFromAxisAngle(xAxis, -lower));
+      arm.hand.quaternion.slerp(this.rot, weight);
+    }
+  }
+  // Enemy pursuit keeps its bent elbows and small counter-swing.
+  private pursuitArms(weight: number, swing: number) {
     this.weight = 0.995 * weight;
     for (let side = 0; side < 2; side++) {
       const arm = this.limbs[side];
       const sign = side === 0 ? 1 : -1;
-      const beat = sign * this.sprintBeat;
+      const beat = sign * swing;
       this.dir.set(sign * 0.22, -0.46 + beat, -1);
       this.aim(arm.upper, arm.lower.bone);
       this.dir.set(sign * 0.24, -1, 0.22 - beat);
@@ -310,20 +355,25 @@ export class Motion {
       this.weight = 0.84 * fade;
       this.dir.set(wallSide * 0.7, 0.2, -0.58);
       this.aim(arm.lower, arm.hand);
+    } else if (this.sleeves && (a === 'run' || a === 'sprint' || (a === 'throw' && v.grounded && speed > 4))) {
+      const p = v.animProgress;
+      const carry = a === 'throw' ? 1 - smoothstep(0, 0.16, p) + smoothstep(0.73, 1, p) : 1;
+      if (carry) this.sprintArms(smoothstep(2.5, 6, speed) * carry);
     } else if (fast || air) {
       const p = v.animProgress;
       const sweep = a === 'throw' || a === 'cast' ? 1 - smoothstep(0, 0.16, p) + smoothstep(0.73, 1, p) : 1;
       if (!sweep) return;
       // A moving throw/cast borrows the gait at either end of its envelope.
-      if (v.kind === 'player' && (a === 'sprint' || ((a === 'throw' || a === 'cast') && speed > 8.5))) {
-        this.sprintBeat = 0.06 * Math.sin(cycle);
+      if (red && wearsJacket(v.ninjaClass ?? 'blade') && (a === 'run' || a === 'sprint')) {
+        this.pursuitArms(smoothstep(0, 0.08, fast) * sweep, 0.06 * Math.sin(cycle));
+        return;
+      }
+      if (this.sleeves && a === 'cast' && speed > 8.5) {
         this.sprintArms(smoothstep(0, 0.08, fast) * sweep);
         return;
       }
       const tense = !red && (a === 'run' || a === 'sprint' || a === 'waterSkim');
-      // The jog still comes mostly from the clip; trim only its widest swing.
-      const trim = v.kind === 'player' && a === 'run' ? 0.25 : 0.15;
-      const trail = tense ? fast + trim * (1 - fast) * smoothstep(0, 0.08, fast) : fast;
+      const trail = tense ? fast + 0.15 * (1 - fast) * smoothstep(0, 0.08, fast) : fast;
       this.weight = air ? airborne * 0.78 : trail * 0.98 * sweep;
       const swing = Math.sin(cycle) * (tense ? 0.75 * fast : 1);
       const low = 1.35 * (1 - fast);

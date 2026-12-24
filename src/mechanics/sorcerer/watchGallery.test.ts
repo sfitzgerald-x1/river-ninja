@@ -218,7 +218,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       }
     }
     console.log(`[watchGallery] 3. far side of shaft: chargeAt=${chargeAt.toFixed(2)} s (bar <= 4 s)`);
-    expect(chargeAt, 'comes round or warps into view and begins a charge within 4 s').toBeLessThanOrEqual(4.5);
+    expect(chargeAt, 'comes round or warps into view and begins a charge within 4 s').toBeLessThanOrEqual(4.0);
   });
 
   it('4. fireRing on the built Watch gallery: groundTell lies at GALLERY_Y with reach > 0 on deck rays and clipped at the rim (drawn === burned)', () => {

@@ -6,6 +6,8 @@ const modules = {
   'src/move/run.ts': '',
   'src/move/jump.test.ts': '',
   'src/boss/index.ts': 'export { start } from "../move/run.js";',
+  'src/mechanics/boss/reviewer/resume3Review.test.ts': '',
+  'src/mechanics/boss/reviewer/unrelated.test.ts': '',
   'src/boss/warn.test.ts': '',
   'src/fort/door.ts': 'const load = () => import("../boss");',
   'src/fort/close.test.ts': '',
@@ -63,7 +65,51 @@ test('a Sakura route edit selects its one named cross-folder proof, even though 
   assert.deepEqual(select('src/world/sakuraGround.ts'), ['src/game/sakuraFence.test.ts']);
   assert.deepEqual(select('src/world/sakuraBank.ts'), ['src/game/sakuraFence.test.ts']);
   assert.throws(() => selectAffectedFast(tests.filter((file) => file !== 'src/game/sakuraFence.test.ts'),
-    ['src/world/journey/sakuraScene.ts'], files, (file) => modules[file]), /changed player route requires its fast proof: src\/game\/sakuraFence\.test\.ts/);
+    ['src/world/journey/sakuraScene.ts'], files, (file) => modules[file]), /missing watched fast proof: src\/game\/sakuraFence\.test\.ts/);
+});
+
+test('the five resume rig classes select only the watched cross-folder proof', () => {
+  const proof = 'src/mechanics/boss/reviewer/resume3Review.test.ts';
+  // The complete first-parent path diff of #894 (fc639830c), not just the watched Phantom source.
+  assert.deepEqual(select(
+    'src/mechanics/phantom/leashStretch.test.ts', 'src/mechanics/phantom/notice.test.ts',
+    'src/mechanics/phantom/phantom.ts', 'src/mechanics/phantom/sleep.test.ts',
+    'src/mechanics/player/arrivalScan.test.ts', 'src/mechanics/shared/battle.ts',
+  ), [proof]);
+  for (const path of ['phantom/appear', 'heavy/heavy', 'ronin/ronin', 'boss/shogun', 'boss/master/master', 'boss/shared/liveIds',
+    'shared/leashStretch', 'enemies/index', 'enemies/squad', 'wisp/index', 'wisp/wisp']) {
+    assert.deepEqual(select(`src/mechanics/${path}.ts`), [proof], path);
+  }
+  assert.deepEqual(select('src/mechanics/phantom/testkit.ts', 'src/mechanics/phantom/sleep.test.ts', 'src/mechanics/archer/ballistics.ts'), []);
+  assert.throws(() => selectAffectedFast(tests.filter((file) => file !== proof), ['src/mechanics/phantom/phantom.ts'], files,
+    (file) => modules[file]), /missing watched fast proof:.*resume3Review/);
+});
+
+test('only the Archer implementation and factory barrel watch the cross-folder pursuit proof', () => {
+  const proof = 'src/mechanics/phantom/pursuearea.test.ts';
+  const archer = 'src/mechanics/archer/archer.ts';
+  const barrel = 'src/mechanics/archer/index.ts';
+  const fixture = {
+    [proof]: 'import { createArcher } from "../archer"; import "./testkit";',
+    [archer]: '',
+    [barrel]: 'export { createArcher } from "./archer";',
+    'src/mechanics/archer/ascent.test.ts': '',
+    'src/mechanics/archer/ballistics.ts': '',
+    'src/mechanics/phantom/unrelated.test.ts': '',
+    'src/mechanics/phantom/testkit.ts': 'import "../../world/northLift";',
+    'src/world/northLift.ts': 'import "./ascent/build";',
+    'src/world/ascent/build.ts': '',
+  };
+  const paths = Object.keys(fixture);
+  const localTests = paths.filter((file) => file.endsWith('.test.ts'));
+  const own = 'src/mechanics/archer/ascent.test.ts';
+  const pick = (file) => selectAffectedFast(localTests, [file], paths, (path) => fixture[path]).sort();
+  assert.deepEqual(pick(archer), [own, proof]);
+  assert.deepEqual(pick(barrel), [own, proof]);
+  assert.deepEqual(pick('src/mechanics/archer/ballistics.ts'), [own]);
+  assert.deepEqual(pick(own), [own]);
+  assert.throws(() => selectAffectedFast(localTests.filter((file) => file !== proof), [archer], paths,
+    (path) => fixture[path]), /missing watched fast proof:.*pursuearea/);
 });
 
 test('deletion, rename and public assets can still reach local importers', () => {

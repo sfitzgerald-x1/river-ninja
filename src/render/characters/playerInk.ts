@@ -71,7 +71,7 @@ export function playerHood(b: Brush) {
   }
 }
 
-function jacket(b: Brush) {
+function jacket(b: Brush, floating: boolean) {
   b.joint = 'chest';
   // The vertex pass follows the neck at the top and the pelvis at the hem.
   const rows = [
@@ -127,6 +127,7 @@ function jacket(b: Brush) {
       [s * .269, -.196 + s * .025, -.204, .0005],
     ], 6, .002);
   }
+  if (floating) return; // Paper Vow has its own vapor trail.
   // Small tapered spatters share the existing socket batch. The shader
   // collapses them to a point at rest and carries them off in a sprint.
   for (let i = 0; i < 4; i++) {
@@ -134,8 +135,8 @@ function jacket(b: Brush) {
   }
 }
 
-export function playerCloth(b: Brush) {
-  jacket(b);
+export function playerCloth(b: Brush, floating = false) {
+  jacket(b, floating);
   for (const side of ['L', 'R'] as const) {
     b.joint = `upper${side}`;
     // One pull from the shoulder into the elbow, not a separate puff.

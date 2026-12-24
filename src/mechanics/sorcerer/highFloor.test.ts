@@ -252,4 +252,33 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
     console.log(`[highFloor] 12. 15 m standing still looking away on deck: ringAt=${ringAt.toFixed(2)} s (bar <= 4 s)`);
     expect(ringAt, 'opens a ring within 4 s when player stands still offscreen on deck').toBeLessThanOrEqual(4);
   });
+
+  it('13. at 4.5 m on a deck (nearMin): a player who rolls aside as the charge ends takes 0 of the three (prints flight time)', () => {
+    const w = arena([spawn(2168, at(4.5, DECK_Y, 0), -Math.PI / 2)], at(0, DECK_Y, 0), { level: deckLevel(), maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    let chargeEnded = Infinity;
+    let firstThrow = Infinity;
+    let firstProjId = -1;
+    let firstImpact = Infinity;
+    let rolled = false;
+    let hits = 0;
+    w.sim.events.on('hit', (e) => { if (e.targetId === w.player.id && e.attackerId === s.id) hits++; });
+    w.sim.events.on('throw', (e) => { if (e.ownerId === s.id && firstThrow === Infinity) { firstThrow = w.sim.time; firstProjId = e.projectileId; } });
+    w.sim.events.on('projectileImpact', (e) => { if (e.projectileId === firstProjId && firstImpact === Infinity) firstImpact = w.sim.time; });
+    w.run(8, () => {
+      const base = lookAt(w.player.pos, s.pos);
+      if (s.debug().act === 'cast' && !rolled) {
+        rolled = true;
+        chargeEnded = w.sim.time;
+        return { ...scriptedInput(['right'], ['dodge'], [], base.cameraYaw), cameraPitch: base.cameraPitch };
+      }
+      return base;
+    }, () => rolled && w.sim.time > chargeEnded + 2.0);
+    const flight = firstImpact - firstThrow;
+    console.log(`[highFloor] 13. 4.5 m on deck: rolled=${rolled}, flight=${flight.toFixed(2)} s, hits=${hits}`);
+    expect(rolled, 'threw from deck').toBe(true);
+    expect(hits, 'rolling as charge ends takes 0 of the three').toBe(0);
+  });
 });
