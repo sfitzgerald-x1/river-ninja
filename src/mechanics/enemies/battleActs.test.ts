@@ -3102,3 +3102,123 @@ describe("summer: the sorcerer holds his casts at a player on the tower's top wh
     expect(run()).toEqual(a);
   });
 });
+
+// ------------------------------------------------------------------------------------------------ summer's second white (Battle.acts[k].whitesUp)
+describe("summer: the siege's second white (`whitesUp` per act, excess whites stay hidden in their hiding place)", () => {
+  const KNIGHT = K3, W1 = 9701, W2 = 9702, B1 = 9703;
+  const TOP_BOX = box3(-8, 2.8, 12, 8, 8, 28);
+  const DECK: Level['solids'] = [solid(box3(-8, 0, 12, 8, 3, 28))];
+  const ON_TOP = at(0, 3.01, 16);
+  const TWO_HIDES = [
+    { id: 'h1', at: at(-12, 0, 20), exit: at(-10, 0, 20), maxAtOnce: 2, sign: 'bamboo' as const },
+    { id: 'h2', at: at(12, 0, 20), exit: at(10, 0, 20), maxAtOnce: 2, sign: 'bamboo' as const },
+  ];
+
+  const siege = (whitesUp?: number) => {
+    const people: EnemySpawn[] = [
+      { ...who(KNIGHT, -3, 24, 'heavy'), pos: at(-3, 3, 24) },
+      { ...who(W1, -12, 20, 'phantom'), pos: at(-12, 0, 20) },
+      { ...who(W2, 12, 20, 'phantom'), pos: at(12, 0, 20) },
+      who(B1, 0, 30, 'blade'),
+    ];
+    const act: GardenAct = {
+      keeper: KNIGHT,
+      mains: [KNIGHT],
+      company: [B1],
+      ground: GROUND,
+      later: [{ ids: [W1, W2], from: ['h1', 'h2'], when: { kind: 'engagedOn', id: KNIGHT, box: TOP_BOX, fallbackSec: 0.2 } }],
+      ...(whitesUp === undefined ? {} : { whitesUp }),
+    };
+    const f = real(people, [act], [], [], { hides: TWO_HIDES }, DECK);
+    Object.assign(f.he, ON_TOP);
+    return f;
+  };
+
+  it('1. summer siege (`whitesUp: 2`), player on top 90 s felling nobody: both whites out, under way within 4 s, each warns or reaches view on top within 20 s, never two white warnings open at once', () => {
+    // GUARDS battle.ts Garden.whitesLimit / Garden.loose / Garden.emerge: `act.whitesUp`
+    const f = siege(2);
+    const outAt = new Map<number, number>(), startPos = new Map<number, Vec3>();
+    const movedAt = new Map<number, number>(), seenOrWarnedAt = new Map<number, number>();
+    const openEnd = new Map<number, number>();
+    let twoOpen = false;
+    let prevTells = 0;
+    for (let i = 0; i < Math.round(90 / FIXED_DT); i++) {
+      const step = f.step();
+      const t = f.w.sim.time;
+      for (const a of step.arrivals ?? []) {
+        for (const id of a.ids) if (id === W1 || id === W2) {
+          outAt.set(id, t);
+          startPos.set(id, { ...f.of(id).pos });
+        }
+      }
+      const tells = f.tells(W1, W2);
+      for (let j = prevTells; j < tells.length; j++) {
+        const e = tells[j];
+        const id = e.p.enemyId as number, dur = (e.p as { duration?: number }).duration ?? 0;
+        if (dur > 0) {
+          openEnd.set(id, t + dur);
+          if (!seenOrWarnedAt.has(id) && outAt.has(id)) seenOrWarnedAt.set(id, t - outAt.get(id)!);
+        } else {
+          openEnd.delete(id);
+        }
+      }
+      prevTells = tells.length;
+      const liveOpen = [...openEnd.entries()].filter(([, until]) => until > t + 1e-6);
+      if (liveOpen.length >= 2) twoOpen = true;
+      for (const id of [W1, W2]) {
+        if (!outAt.has(id)) continue;
+        const n = f.of(id);
+        const dt = t - outAt.get(id)!;
+        if (!movedAt.has(id) && distXZ(n.pos, startPos.get(id)!) > 1) movedAt.set(id, dt);
+        if (!seenOrWarnedAt.has(id) && n.pos.y >= 2.5 && inPicture(f.w.ctx(), at(n.pos.x, n.pos.y + 1, n.pos.z))) seenOrWarnedAt.set(id, dt);
+      }
+    }
+    console.log(`[whitesUp] out=${JSON.stringify([...outAt])} moved=${JSON.stringify([...movedAt])} seenOrWarned=${JSON.stringify([...seenOrWarnedAt])} tells=${f.tells(W1, W2).length}`);
+    for (const id of [W1, W2]) {
+      expect(outAt.has(id), `white ${id} stepped out`).toBe(true);
+      expect(standsBy(f.w.sim.physics, { id }), `white ${id} not held waiting in view`).toBe(false);
+      expect(movedAt.get(id) ?? Infinity, `white ${id} under way within 4 s`).toBeLessThanOrEqual(4);
+      expect(seenOrWarnedAt.get(id) ?? Infinity, `white ${id} warned or on top in view within 20 s`).toBeLessThanOrEqual(20);
+    }
+    expect(twoOpen, 'never two white warnings open at once').toBe(false);
+  });
+
+  it('2. `whitesUp: 1` (default) with two whites in a later wave: second stays hidden (no sign, no arrival) until first falls, then gets sign and steps out', () => {
+    // GUARDS battle.ts Garden.emerge: `whiteRoom` keeps excess whites inside their hiding place
+    const f = siege(1);
+    const signed: number[] = [], arrived: number[] = [];
+    const record = (s: BattleStep) => {
+      for (const h of s.hideSigns ?? []) signed.push(...h.ids);
+      for (const a of s.arrivals ?? []) arrived.push(...a.ids);
+    };
+    for (let i = 0; i < Math.round(12 / FIXED_DT); i++) record(f.step());
+    expect(signed.filter((id) => id === W1 || id === W2), 'only 1st white gets a sign while alive').toEqual([W1]);
+    expect(arrived.filter((id) => id === W1 || id === W2), 'only 1st white steps out while alive').toEqual([W1]);
+    // 1st white falls: 2nd white now gets its sign and steps out
+    f.fell(W1);
+    for (let i = 0; i < Math.round(6 / FIXED_DT); i++) record(f.step());
+    expect(signed.filter((id) => id === W1 || id === W2), '2nd white gets sign after 1st falls').toEqual([W1, W2]);
+    expect(arrived.filter((id) => id === W1 || id === W2), '2nd white steps out after sign').toEqual([W1, W2]);
+  });
+
+  it('3. level check (`gardenProblems`) and parity without `whitesUp`', () => {
+    // GUARDS battle.ts gardenProblems: whitesUp >= 1 and <= whites in act; inert when absent
+    const whiteSet = new Set([W1, W2]);
+    const probs = (whitesUp: number) =>
+      gardenProblems({ groupId: G, gap: 0.4, ground: GROUND, hides: TWO_HIDES, acts: [{ keeper: KNIGHT, mains: [KNIGHT], company: [B1], later: [{ ids: [W1, W2], from: ['h1', 'h2'], when: { kind: 'engagedOn', id: KNIGHT, box: TOP_BOX } }], whitesUp }, { keeper: K4 }] }, [], whiteSet);
+    expect(probs(1)).toEqual([]);
+    expect(probs(2)).toEqual([]);
+    expect(probs(0)).toEqual([expect.stringMatching(/whitesUp is 0/)]);
+    expect(probs(-1)).toEqual([expect.stringMatching(/whitesUp is -1/)]);
+    expect(probs(1.5)).toEqual([expect.stringMatching(/whitesUp is 1.5/)]);
+    expect(probs(3)).toEqual([expect.stringMatching(/whitesUp is 3, but it has only 2 white/)]);
+    // Without whitesUp: behaves identically to whitesUp: 1 (default GARDEN.whitesUp.kept)
+    const run = (w?: number) => {
+      const f = siege(w);
+      const out: number[] = [];
+      for (let i = 0; i < Math.round(10 / FIXED_DT); i++) for (const a of f.step().arrivals ?? []) out.push(...a.ids);
+      return out;
+    };
+    expect(run(undefined)).toEqual(run(1));
+  });
+});
