@@ -30,6 +30,14 @@ const forms: Record<GardenKind, [number, number, number, number, number]> = {
 const polar = (a: number, r: number, y: number) => new V(Math.sin(a)*r, y, Math.cos(a)*r);
 const snow = new Color(0xf3f7fb);
 
+// A hard minimum gives low sprays a flat bottom, especially when a tree
+// swaps to its distant fans. Roll off the last half metre continuously;
+// higher branches are untouched, and no two tips land on the same plane.
+export function lowSpray(y: number, floor: number) {
+  const knee = floor + .5;
+  return y >= knee ? y : floor + .5 * Math.exp(2 * (y - knee));
+}
+
 export function gardenTreeLod(kind: GardenKind, variant: number, tier: 'mid' | 'far',
                               width: number, radius: number): BufferGeometry {
   const [aspect, skirt, size, dark, light] = forms[kind];
@@ -100,9 +108,41 @@ export function gardenTreeLod(kind: GardenKind, variant: number, tier: 'mid' | '
     }
   }
 
+  // A whorl of descending boughs round the leader. Split the load of snow
+  // over dark needle tips, rather than painting the broadleaf shape white.
+  function pine(p:V,a:number,r:number,tint:number) {
+    const tip=p.clone().add(polar(a,-.41*r,.21*r));
+    for(let j=0;j<5;j++) {
+      const theta=a+j*2.4, reach=r*(j===0?1.6:1.13);
+      const wing=polar(theta+Math.PI/2,r*.62,0);
+      const v=polar(theta,reach,-r*(.52+.13*j));
+      const start=tip.clone().add(polar(theta,reach*.29,.075*r*j));
+      const base=vertex(start.clone().sub(wing).sub(v),snow,tint,.23,.93);
+      vertex(start.clone().add(wing).sub(v),snow,tint,.95,.93);
+      vertex(start.clone().add(wing).add(v),shade,tint,.95,.07);
+      vertex(start.clone().sub(wing).add(v),shade,tint,.23,.07);
+      indices.push(base,base+1,base+2,base,base+2,base+3);
+      if(mid) for(let k=-1;k<=1;k++) {
+        const end=start.clone().addScaledVector(v,.56).addScaledVector(wing,k*.67);
+        pad(end,theta+.55*k,r*.36,r*.21,3,tint);
+      }
+    }
+  }
+
   function tuft(p: V, a: number, r: number, tint: number) {
+    if(snowy) { pine(p,a,r,tint); return; }
     const depth = r*(upright ? 1.18 : conifer ? .56 : .65);
-    pad(p,a,r*(mid ? .93 : 1.09),depth,mid ? 9 : 5,tint);
+    // Five smaller impressions even in the final band; fan edges stay broken
+    // from a high viewpoint instead of showing a single large panel.
+    for(let j=0;j<5;j++) {
+      const b=a+j*2.4,center=p.clone().add(polar(b,.48*r,depth*(j%3-1)*.5));
+      const u=polar(b,.73*r,.1*depth),v=polar(b+Math.PI/2,.56*r,.71*depth);
+      const base=vertex(center.clone().sub(u).sub(v),shade,tint,.23,.07);
+      vertex(center.clone().add(u).sub(v),shade,tint,.95,.07);
+      vertex(center.clone().add(u).add(v),sun,tint,.95,.93);
+      vertex(center.clone().sub(u).add(v),sun,tint,.23,.93);
+      indices.push(base,base+1,base+2,base,base+2,base+3);
+    }
     if (!mid) return;
     for (let j=0; j<3; j++) {
       const b = a+j*2.1+detail.range(-.4,.4);
@@ -136,7 +176,7 @@ export function gardenTreeLod(kind: GardenKind, variant: number, tier: 'mid' | '
     const t = i/count;
     let a = phase+i*2.4+rng.range(-.36,.36);
     const lift = skirt+(.87-skirt)*t+rng.range(-.044,.044);
-    const spread = (bare ? .41 : .32)*(1-(conifer ? .73*t : upright ? .62*t*t : .44*t*t));
+    const spread = (bare ? .41 : snowy ? .235 : .32)*(1-(conifer ? .73*t : upright ? .62*t*t : .44*t*t));
     let tip = polar(a,width*spread*rng.range(.84,1.12),h*lift);
     const level = 2+t*(conifer ? 3.7 : bare ? 3.3 : 2.8);
     const k = Math.floor(level);
@@ -193,7 +233,7 @@ export function gardenTreeLod(kind: GardenKind, variant: number, tier: 'mid' | '
     const fitted = neck+(y-neck)*(h-neck)/(bounds.y-neck);
     const overWater = pond && z*scale>width*.5;
     const lift = !overWater && Math.hypot(x,z)*scale>radius+.095;
-    pos.setXYZ(i,x*scale,lift ? Math.max(2.21,fitted) : fitted,z*scale);
+    pos.setXYZ(i,x*scale,lift ? lowSpray(fitted,2.21) : fitted,z*scale);
   }
   g.computeBoundingBox();
   g.computeVertexNormals();

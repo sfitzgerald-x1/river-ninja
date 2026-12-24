@@ -46,7 +46,7 @@ test('a missing or wrong gate proof fails even when another gate proof and the m
 });
 
 test('the sakura maze case uses only the world sentinel by folder, save and motion remain independent', () => {
-  // (a file of the maze no long proof watches; the maze's own file has six, below)
+  // A maze file no required slow proof watches; the maze's own file has the exact list below.
   const source = 'src/world/journey/sakuraBlend.ts';
   const plan = makePrPlan(roster, [source]);
   assert.deepEqual(plan.sentinels, ['world-geometry']);
@@ -63,7 +63,8 @@ test('the sakura maze case uses only the world sentinel by folder, save and moti
   const maze = makePrPlan(roster, ['src/world/journey/sakuraMaze.ts']);
   assert.deepEqual(maze.sentinels, ['world-geometry']);
   assert.deepEqual(tests(maze).filter((name) => /sakura/.test(name)).sort(), ['src/game/sakuraHiddenWall.test.ts', 'src/game/sakuraKeepers.test.ts', 'src/game/sakuraSave.test.ts',
-    'src/game/sakuraShrine.test.ts', 'src/game/sakuraWallTop.test.ts', 'src/world/journey/sakuraMaze.built.test.ts']);
+    'src/game/sakuraShrine.test.ts', 'src/game/sakuraTower.test.ts', 'src/game/sakuraWallTop.test.ts', 'src/world/journey/sakuraMaze.built.test.ts',
+    'src/world/journey/sakuraRules.test.ts']);
 });
 
 test('shared movement dependencies trigger the short set, but type-only contract changes do not', () => {
@@ -173,7 +174,7 @@ test('the three fast timing outliers run on roster migration and when their mech
   const additions = {
     'src/game/mapShrines.test.ts': ['map-shrine-retirement', 2, 'src/game/mapRosters/shrines.json', 'src/game/resume.ts'],
     'src/mechanics/player/vineMap.test.ts': ['vine-climb-map', 3, 'src/mechanics/player/motor.ts', 'src/world/structures.ts'],
-    'src/world/journey/palace/twoGates.test.ts': ['palace-shared-court-gates', 12, 'src/core/barredGates.ts', 'src/world/journey/palace/gates.ts'],
+    'src/world/journey/palace/twoGates.test.ts': ['palace-shared-court-gates', 10, 'src/core/barredGates.ts', 'src/world/journey/palace/gates.ts'],
   };
   const files = Object.keys(additions);
   const previous = roster.filter(({ test }) => !files.includes(test));
@@ -327,7 +328,7 @@ test('the policy pins the same-tick save regression and the full palace gate con
   const rewind = policy['src/game/worldReset.test.ts'].required;
   assert.ok(rewind.some((name) => name.includes('a boss falls in the very step in which he comes back, and a gate’s lift is due in it')));
   const gate = policy['src/world/journey/palace/gatePress.test.ts'].required;
-  assert.equal(gate.filter((name) => /> gate \d+:/.test(name)).length, 12);
+  assert.equal(gate.filter((name) => /> gate \d+:/.test(name)).length, 11);
   assert.ok(gate.some((name) => name.includes('the control: a bar')));
 });
 

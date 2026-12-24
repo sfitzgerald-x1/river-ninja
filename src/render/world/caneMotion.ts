@@ -12,22 +12,6 @@ function arriving(a:Arrival) {
   return a.ninjaClass==='phantom' && a.snowAssassin && a.strikeAim && !a.shadow && a.summonedBy===undefined;
 }
 
-/** Same three simultaneous hunters as the hunt. Camera to current body only:
- * a vanished, interrupted or already landed hunter cannot leave a window. */
-export function hunterSight(rays:T.Vector4[],eye:Vec3,actors:readonly CharacterView[]) {
-  let count=0;
-  for(const a of actors) {
-    if(!arriving(a) || a.presence===0) continue;
-    const x=a.pos.x-eye.x,z=a.pos.z-eye.z,d=Math.hypot(x,z);
-    if(d<.01 || d>17) continue;
-    // First fifth of the half-second tell. The leap restarts animProgress,
-    // but the body is already clear then. No second clock during a pause.
-    const weight=a.anim==='portal'||a.anim==='windup' ? T.MathUtils.smoothstep(a.animProgress,0,.2) : 1;
-    rays[count++].set(x/d,z/d,d,weight);
-    if(count===rays.length) break;
-  }
-  return count;
-}
 const cell=(x:number,z:number)=>Math.floor(x/4)+Math.floor(z/4)*65536;
 const maxWidth=1.9, shaft=.116, bow=.12;
 const omega=24;

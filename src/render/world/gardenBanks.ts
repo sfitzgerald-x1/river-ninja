@@ -7,27 +7,21 @@ import { gardenPaths } from '../../world/journey/palace/gardenParts';
 import type { Forms } from './forms';
 import { gardenWeight, insideGarden, type GardenSeasons } from './gardenSeasons';
 import { Strokes } from './trees';
+import { clearings } from './gardenClearings';
 
 const turn=2.39996;
 const offset=(v:V,a:number,r:number,h:number)=>new V(v.x+r*Math.cos(a),v.y+h,v.z+r*Math.sin(a));
 // Forms culls the back face of a Strokes blade. Reverse the spread so
 // petals and low leaves show their painted side from above the water.
 const leaf=(g:Strokes,u:V,v:V,a:number,w:number,c:string)=>g.blade(u,v,a+Math.PI,w,c);
-const {open,descents,descentClear:w,descentDeep:d,gate}=p;
+const {open,descentDeep:d,gate}=p;
 // The aisle, the bare gravel and the second crossing are reserved when
 // present on the map; the smaller court has only a gatehouse.
 const extra: { gravel?:Rect; avenue?:Rect; littleBridge?:{from:P2;to:P2;wide:number} }=p;
-const yard=p.berserkerGate;
-const lanes:Rect[]=[open,p.duel,p.bridge,{...gate,z0:gate.z-d,z1:p.bounds.z1},
-  {x0:yard.x-d,x1:yard.x,z0:yard.z-yard.half,z1:yard.z+yard.half},
+const lanes:Rect[]=[...clearings,open,p.duel,p.bridge,{...gate,z0:gate.z-d,z1:p.bounds.z1},
   ...[extra.gravel,extra.avenue].filter((v):v is Rect=>!!v),
-  ...descents.map(({at:[x,z],into}:{at:P2;into:string})=>{
-    if(into==='-x') return {x0:x-d,x1:x,z0:z-w,z1:z+w};
-    const end=z+(into==='-z'?-d:d);
-    return {x0:x-w,x1:x+w,z0:Math.min(z,end),z1:Math.max(z,end)};
-  }),
 ];
-const paths=gardenPaths();
+const paths=gardenPaths().map(({points,width,main})=>({points,width,main}));
 if(extra.littleBridge) {
   const {from,to,wide}=extra.littleBridge;
   paths.push({points:[from,to],width:wide,main:false});
@@ -135,35 +129,17 @@ function snowbank(low:Forms,ground:Heightfield,center:V,size:number) {
   low.litter(dome,true);
 }
 
-// Fan a few light shoots through gaps in the tall bamboo. Each spray owns
-// a sight fade, so a camera pressed against the wall can see through it.
-function screen(tall:Forms,root:V,r:Rng,cold:number) {
-  const g=new Strokes(true,r),h=r.range(1.36,2.6),winter=cold>.5;
-  const greens=winter?['#254040','#4f6563','#6c8285']:['#315438','#5f8131','#89a949'];
-  for(let j=0;j<4;j++) {
-    const a=root.x+j*turn,tip=offset(root,a,.42,h*(1-j*.18));
-    g.stem(root,tip,.041,.011,winter?'#463938':'#585734',4);
-    for(let i=0;i<3;i++) {
-      const at=root.clone().lerp(tip,1-.17*i),b=a+2.1*i;
-      for(let k=0;k<5;k++) {
-        const side=b+k*turn;
-        leaf(g,at,offset(at,side,r.range(.2,.43),r.range(-.23,.19)),side,.092,r.pick(greens));
-      }
-      if(winter&&r.chance(cold*.63)) g.pad(offset(at,b,.07,.075),.28,.106,.24,'#c6d8de',7);
-    }
-  }
-  tall.markProp(()=>tall.litter(g.finish(),true));
-}
-
 /** Fold both banks into the garden's existing batches. The partners meet
  * halfway across the same ten-metre wash as the ground. */
-export function plantBanks(level:Level,ground:Heightfield,low:Forms,field?:GardenSeasons,tall?:Forms) {
+export function plantBanks(level:Level,ground:Heightfield,low:Forms,field?:GardenSeasons) {
   if(!field) return;
   const r=new Rng(1879),g=new Strokes(true,r),planted:V[]=[];
   const foot=(x:number,z:number)=>new V(x,ground.height(x,z)-.035,z);
   const frost=(v:V)=>gardenWeight(field,v.x,v.z,3);
   const north=(v:V)=>insideGarden(v.x,v.z,1.25)&&frost(v)+gardenWeight(field,v.x,v.z,2)>=.5;
   function shrub(x:number,z:number,size:number) {
+    const b=p.bounds;
+    if(Math.min(x-b.x0,b.x1-x,z-b.z0,b.z1-z)<size+2.4) return;
     const v=foot(x,z);
     if(!north(v)||!clear(x,z,size*.84)||planted.some(q=>q.distanceToSquared(v)<1.05*size*size)) return;
     if([p.shallow,p.lake].some(o=>Math.hypot((x-o.x)/o.rx,(z-o.z)/o.rz)<1.008)) return;
@@ -242,25 +218,4 @@ export function plantBanks(level:Level,ground:Heightfield,low:Forms,field?:Garde
     }
   }
   low.litter(g.finish(),true);
-  if(!tall) return;
-  const b=p.bounds,screenRng=new Rng(240),row:V[]=[];
-  // Plant only behind an authored tree or cane row. Use a strip parallel
-  // to the nearest outer face, not a second map of garden coordinates.
-  const strip=(x:number,z:number,span:number)=>{
-    const sides=[x-b.x0,b.x1-x,b.z1-z],gap=Math.min(...sides);
-    if(gap>4.5) return;
-    const face=sides.indexOf(gap);
-    for(let u=-span;u<=span;u+=screenRng.range(1.32,1.9)) {
-      const depth=screenRng.range(1.36,2.04);
-      const v=face===2?foot(x+u,b.z1-depth):foot(face===0?b.x0+depth:b.x1-depth,z+u);
-      if(!north(v)||!clear(v.x,v.z,.94)||row.some(t=>t.distanceToSquared(v)<1.62)) continue;
-      if(p.rocks.some(([a,b])=>Math.hypot(a-v.x,b-v.z)<3.5)) continue;
-      if([p.shallow,p.lake].some(o=>Math.hypot((v.x-o.x)/(o.rx+1.1),(v.z-o.z)/(o.rz+1.1))<1)) continue;
-      screen(tall,v,screenRng,frost(v));row.push(v);
-    }
-  };
-  for(const season of ['spring','winter'] as const) {
-    for(const [x,z] of p.trees[season]) strip(x,z,2.3);
-    for(const {x0,x1,z0,z1} of p.bamboo[season]) strip((x0+x1)*.5,(z0+z1)*.5,.5*Math.max(x1-x0,z1-z0));
-  }
 }

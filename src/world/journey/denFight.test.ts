@@ -57,8 +57,8 @@ function build(seed: number, place: boolean, fight: boolean): Level {
 }
 const oursIn = (l: Level) => l.spawns.enemies.filter((e) => IDS.includes(e.id) || [271, 272, 273].includes(e.groupId));
 
-it('both switches are off as shipped', () => {
-  expect([DEN_ON.on, DEN_FIGHT_ON.on]).toEqual([false, false]);
+it('both switches are on as shipped', () => {
+  expect([DEN_ON.on, DEN_FIGHT_ON.on]).toEqual([true, true]);
 });
 
 it('the fight switched on without the place does nothing', () => {

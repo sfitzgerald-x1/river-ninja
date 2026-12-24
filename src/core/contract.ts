@@ -41,7 +41,9 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
-export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker' | 'wanderer' | 'lieutenant' | 'sorcerer';
+export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit' | 'wisp' | 'berserker' | 'wanderer' | 'lieutenant' | 'sorcerer' | 'sorceress';
+// 'sorceress' — the mini-boss on the sorcerer's class (user, 2026-12-23): a ward turns shurikens and Ink Fire, never the blade.
+//                Look, spells and numbers: docs/mechanics/sorceress.md.
 // 'wanderer' — the ronin (user, 2026-12-22): a lone duelist in a straw hat, an ordinary enemy (the BOSS is 'hollowRonin').
 //              A draw slash from a distance that cuts as he slides past, a frontal guard (CharacterView.guard) that stops
 //              light blows unless he is staggered, and a shuriken for a player who runs away.
@@ -224,6 +226,10 @@ export interface Solid {
   cameraTag?: 'duel-tree' | 'fades';
   /** Optional group id so renderers can merge parts of one structure (e.g. a fort's pieces share its fort id). */
   group?: number;
+  /** Optional id of a `Level.runLines` polyline: allows wall-running along that guide even when `slideTop` is true or each piece is narrower than `wallRunMinWidth`. */
+  runLineId?: string;
+  /** Explicit opt-in along-only wall-run permission on a `slideTop` solid (`true` = all upright faces ≥ wallRunMinWidth, or specific outward face labels). */
+  runSide?: boolean | readonly ('+x' | '-x' | '+z' | '-z')[];
   /**
    * Collision shape (default 'box'). 'cylinder' = a vertical cylinder inscribed in the box's x/z footprint
    * (radius = min(half-width x, half-width z), centred, full box height) — round tree trunks / bamboo stems / posts,
@@ -410,9 +416,20 @@ export interface EnemySpawn {
   /** Patrol route (feet positions) walked in a loop; absent = stand guard. */
   patrol?: Vec3[];
   /** HIS GROUND: he never leaves the union of these boxes (XZ; Y is ignored; edges count as inside), and his post (`pos`) must lie
-   *  inside it (the level check fails otherwise). Read by the ronin ('wanderer'). Absent = 30 m around his post; the boxes replace
+   *  inside it (the level check fails otherwise). Read by the ronin ('wanderer') and the Sorceress. Absent = 30 m around his post; the boxes replace
    *  the 30 m. */
   ground?: Box3[];
+  /** SHE JOINS LATE: she waits at her post, and begins nothing, until everyone in ANY ONE of these lists (spawn ids) has fallen, or she is
+   *  struck; once in, she stays in. An id that is not in the level, or an empty list, is a fault the level check reports: she would wait for
+   *  ever, and her gate with her. After a load that finds a list already fallen she still waits until the player is on her ground. Read by
+   *  the Sorceress. Absent = she fights as soon as she notices him. */
+  joinsWhenFallen?: number[][];
+  /** With `joinsWhenFallen`: she also joins when the player comes this close to her post (m, in XZ). Absent = nearness doesn't wake her. */
+  joinsWithin?: number;
+  /** SHE COMES DOWN: she waits and casts high up at `pos`; when the player's feet are inside one of these boxes, or he strikes her with the blade, she glides to
+   *  `fightAt` (no spell begins until she has arrived), fights there and never goes back up. Needs `fightAt`. Read by the Sorceress. Absent = only the blade
+   *  brings her down; without `fightAt` she fights where she stands. */
+  comesDownFor?: Box3[];
   /** For shoguns: the fort they guard. */
   fortId?: number;
   /** TEST BUILDS ONLY, never authored. The game sets it from `?bosshp=N`. For the two-stage Shogun it is the total
@@ -462,6 +479,14 @@ export interface EnemySpawn {
    *  hold back. When the others have let the player go, those holding back go home with them, and the next alarm chooses
    *  afresh. Unaware, every member is an ordinary guard. Absent = today's rules exactly. */
   reserve?: { hold: number; joinAfter: number };
+  /** CALLED BY A GATE ('blade' only; other classes ignore it). The first step on which the player's feet are inside one of `gates` while he is
+   *  neither sneaking nor in Phase calls every living member of the group to that spot, as a mate's shout does, with the usual sign on them.
+   *  They run there before they begin to search. Each can be called again once he is back at
+   *  his post and calm, and after a death; not while one of them has the player in sight. Until then they are ordinary, visible guards. Every spawn
+   *  of the group carries the same field. A Phase step across a gate is going through it, in the state in which he began it
+   *  (sneaking: unnoticed; upright: not). Ignored on a spawn with `ambush`,
+   *  `guardBox` or `reserve`: those say where he stays. Absent = today's rules exactly. */
+  alarm?: { gates: Box3[] };
   /** Lies in wait hidden in cover, passive (blind to sight, ordinary noise and its group's shouts) until its group springs.
    *  - Trigger: the player's feet within `radius` m of the road point `at`, measured horizontally (XZ) and only when the
    *    player stands within 3 m vertically of `at` (so a route above or below does not spring it); or any ambusher of the
@@ -1037,6 +1062,10 @@ export interface Checkpoint {
    *  A PLAIN checkpoint: the player's feet inside any box (alive) arm it as his hazard-return anchor, exactly as his
    *  checkpoint radius does, a zone hit winning over proximity; it is never saved and never a resume point. */
   activateZones?: Box3[];
+  /** A SHRINE's OWN QUIET, in place of every class's circle round it (the Mechanics Lead, 2026-12-23): inside these boxes, height
+   *  included, no enemy begins anything at the player, and outside them this shrine shelters nobody. Absent = each class's own
+   *  radius, as ever. Read by `inShrineQuiet` in src/mechanics/shared/shrineQuiet.ts. */
+  quiet?: Box3[];
   /** Facing on resume (radians). Absent = toward the next point of the main path. */
   yaw?: number;
   /** Shown when it is reached and on resume, e.g. 'Hamlet shrine'. */
@@ -1077,6 +1106,16 @@ export interface Fall {
   drop: number;
 }
 
+/** A smooth wall-run guide along a curving or segmented structure (e.g. a palisade built of short boxes).
+ *  Solids carrying `runLineId` allow wall-running along this polyline and count as one face for freshness and kicks. */
+export interface RunLine {
+  id: string;
+  /** Ordered points along the runnable outer face (world XZ in m; topY = max runnable height at that point). */
+  pts: readonly { x: number; z: number; topY: number }[];
+  /** Which side of the polyline (p[i] -> p[i+1]) is runnable: +1 = left normal (-dz, dx), -1 = right normal (dz, -dx), or 'both'. */
+  side: 1 | -1 | 'both';
+}
+
 export interface Level {
   name: string;
   bounds: Box3; // playable volume (camera & physics clamp)
@@ -1097,6 +1136,8 @@ export interface Level {
    *  it, and it never moves a solid or a random draw of the level it surrounds. Absent = none. */
   farTerrain?: TerrainData[];
   solids: Solid[];
+  /** Optional smooth wall-run polylines referenced by `Solid.runLineId`. */
+  runLines?: RunLine[];
   zones: Zone[];
   rivers: River[];
   /** Optional waterfalls between river reaches. `Level.rivers` holds separate surface reaches that never interpolate across
@@ -1167,6 +1208,16 @@ export interface Battle {
    *  While it is neither won nor asleep the ground also takes the place of each member's own leash, unless his spawn has a narrower box of
    *  its own. Absent = none of this (the turn alone). */
   ground?: Box3[];
+  /** GROUND ONLY WHILE ONE OF THEM LIVES, besides `ground` (the garden's tower and its three archers): each part's `boxes` count as `ground` does while any of its `ids`
+   *  (members) lives. From the step after the last of them has fallen the player is outside there: the 10 s run, his hits from there are turned, nothing is begun at him.
+   *  `above` (optional): only feet at or above this y are on the part (e.g. 1 m below the balcony floor, clear of double jumps beneath it); feet below it are on whatever
+   *  `ground` says at that x/z. Whoever else stands there does not keep it, but may stay and fight on. A new attempt gives it back. Needs `ground`; never with `companies`.
+   *  Absent = every box counts always. */
+  groundWhileAlive?: { boxes: Box3[]; ids: number[]; above?: number }[];
+  /** OUTSIDE WITH A FREE FIRST STRETCH (the pagoda's lower rooms and stair, below `below`): not part of `ground` (so no attack begins at him there and his throws
+   *  cost nobody health), and the 10 s outside clock runs there except that the first `grace` s (absent: 2.5) of each visit do not count. Going up to the archers and
+   *  back down (~2 s each way) then costs nothing; lingering adds to his 10 s as anywhere outside. Absent = no passage. */
+  passage?: { boxes: Box3[]; below?: number; grace?: number }[];
   /** ITS WOUNDS ARE KEPT: whoever has fallen in it stays down and whoever is hurt stays hurt, however often he leaves. Outside nothing new begins, what is
    *  in the air or already warned of still lands; after the 10 s open warnings are called off and its members go back to their posts, nobody healed and
    *  nobody brought back. In a boss's fight it sleeps, and wakes as it was. Only his death or a load makes it whole again. A member killed in it is never
@@ -1191,6 +1242,31 @@ export interface Battle {
    *  absent = anyone's). Until `alone` s after the beginning at most one of them is within 6 m of him, and only one in his view begins
    *  anything. `mourning`: until it begins its members stand as mourners (CharacterView.mourning). Absent = like any fight. */
   opening?: { quiet: number; first?: number; alone: number; mourning?: true };
+  /** IN ACTS, in their order (the garden): it begins as he steps on its ground, seen or not. `keeper`: a member's id, who stands by, turning every blow, until
+   *  his act opens; only the first act may have none. Act 2 opens with two of wave 1 left or 40 s after act 1, each later one 4 s after a keeper's fall. Won
+   *  as the last keeper falls: the reds still up break off. Needs `ground`; never with `companies`, `wisps` or `standBy`. Absent = one fight from first to last. */
+  acts?: {
+    keeper?: number; company?: number[]; caster?: number;
+    /** This act's own ground (the middle and its quarter), in the place of Battle.ground while it is open. As it opens he has 4 s to walk over. Absent = Battle.ground. */
+    ground?: Box3[];
+    /** A second ronin (a member's id, in no company, there from the start as the keeper is): stands by while the keeper fights; swaps after 3 hits, 12 s, strike on second, or fall. Absent = single keeper. */
+    second?: number;
+    /** 'all': the act is over when everybody of it is down (keeper, second, company, wave). Absent = ends when its keeper falls. */
+    ends?: 'all';
+    /** `pressing.max` while this act is open. Absent = the battle's own. */
+    press?: number;
+  }[];
+  /** (acts) THE MARK IN THE MIDDLE, seen from above: the battle begins as he steps in here and not anywhere on its ground. Until then no member sees him from off the mark, nor can he hurt one from there. Absent = begins anywhere on ground. */
+  starts?: Box3;
+  /** (acts) THE WARNING STRIP: so many m beyond the open act's ground he is still in the fight, they press him, his hits count, and the 10 s stand; `Battles.away()` says so with
+   *  `warning`. A `passage` and a closed `groundWhileAlive` part stay outside, however near. Absent = none. */
+  strip?: number;
+  /** The waves of a battle in acts, at most one an act, waves[k] in acts[k]: `ids` are its reds (six, of this group, in no other wave). The first comes as act 1
+   *  opens, each other one at half its keeper's health or when few reds are left, descending 2 at a time while fewer than 8 reds are on the floor. */
+  waves?: { ids: number[] }[];
+  /** TWO TURNS side by side instead of one: `far` are the members (ids) who shoot, all others are the blades. One warning open in each, and no two hits of
+   *  different members within `sep` s (absent: 1). Absent = one turn for all. */
+  lanes?: { far: number[]; sep?: number };
   /** Wisps of a battle: one rises as it begins, one from `from` (a point on the ground) after each member's fall, two at a time at
    *  most. Never a kill. The battle is won when the last member AND the last wisp are gone. Needs `ground`. Absent = none. */
   wisps?: { from: Vec3 };
@@ -1393,6 +1469,20 @@ export type AnimState =
 
 export type Awareness = 'unaware' | 'suspicious' | 'alert' | 'searching';
 
+/** Snapshot of the Sorceress's crescent Petal Tsunami (reuses the wave's strips array; fixed at its starting line even if she warps). */
+export interface PetalWaveView {
+  from: Vec3;
+  yaw: number;
+  phase: 'swell' | 'rise' | 'roll';
+  t: number;
+  dist: number;
+  width: number;
+  height: number;
+  thick: number;
+  lead: number;
+  strips: readonly { u: number; at: number; floor: number; live: boolean }[];
+}
+
 export interface CharacterView {
   id: number;
   kind: CharacterKind;
@@ -1486,6 +1576,15 @@ export interface CharacterView {
   /** Seconds left in the current `exposed` window (recoveries included), when the producer knows it. Renderers drain
    *  their countdown from it. Absent = unknown: renderers show the window without a countdown. */
   exposedLeft?: number;
+  /** The Sorceress's ward. 'up': whole, it turns what is thrown; 'drawn': its light is in the mirror she holds, in the last part of a
+   *  charge and the release, and throws land; 'down': broken, throws land. The blade lands always. Absent = this actor has none. */
+  ward?: 'up' | 'drawn' | 'down';
+  /** Seconds until a broken ward is whole again (with ward 'down'); 0 or absent when it is not broken. */
+  wardLeft?: number;
+  /** The Sorceress alone: on her balcony ('perch'), on her way down from it ('descent', once), or in the duel on her ground ('duel'). */
+  stage?: 'perch' | 'descent' | 'duel';
+  /** The Sorceress alone: s for which she still hangs still after a spell, the player's opening. Absent = she does not. */
+  openLeft?: number;
   /** A boss's rage (the Shogun master's phase-3 rage — the Bandit King's power taken by the final boss; the Bandit
    *  King's own): seconds of rage left. Renderers draw the rage look and aura (red ink streaming off him) while
    *  present. Absent = not enraged. */
@@ -1493,8 +1592,9 @@ export interface CharacterView {
   /** The Shogun master's levitated fire cast in progress (the Dragon Empress's power): which pattern ('bolts', her
    *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting.
    *  The sorcerer publishes 'fan' or 'ring', and `castPhase` 'charge' ALL THE TIME between two spells (his staff filling, `castT` 0..1);
-   *  the warning itself is `telegraph`, the last 1.2 s of it. */
-  castPattern?: 'bolts' | 'line' | 'fan' | 'ring' | 'cage';
+   *  the warning itself is `telegraph`, the last 1.2 s of it.
+   *  The Sorceress's own: 'lights', three lights that leave one after another; 'burst', her ward draws in and bursts round her. */
+  castPattern?: 'bolts' | 'line' | 'fan' | 'ring' | 'cage' | 'lights' | 'burst';
   castPhase?: 'rise' | 'charge' | 'release' | 'land';
   /** 0..1 through the current `castPhase` (with `castPhase`; absent otherwise), like `footworkT`. */
   castT?: number;
@@ -1502,6 +1602,10 @@ export interface CharacterView {
    *  fired along, as it would be if released now (it tracks the target through the charge, fixed at release).
    *  Absent = renderers use `yaw`. */
   castAim?: number;
+  /** The Sorceress's crescent Petal Tsunami while active (absent = no wave; fixed at its start and stays if she warps). */
+  petalWave?: PetalWaveView;
+  /** With castPattern 'lights': 3 (usual) or 6 (≤ 50% health, every other light cast); absent otherwise. */
+  lightCount?: 3 | 6;
   /** Horizontal metres from his position to where the cast stops, clipped to the first solid (so a pillar that blocks a
    *  bolt shows as cover). 'fan': one entry per bolt, left to right (to its floor contact, or its range); 'line': one
    *  entry, the line's length to the first wall. Absent = renderers draw a short direction tell only. */
@@ -1624,7 +1728,11 @@ export interface CharacterView {
 export interface ProjectileView {
   id: number;
   /** 'fireBolt': a thrown flame (player Ink Fire, Dragon Empress, Shogun); 'cleaver': the Bandit King's thrown cleaver. */
-  kind: 'shuriken' | 'kunai' | 'arrow' | 'fireBolt' | 'cleaver';
+  kind: 'shuriken' | 'kunai' | 'arrow' | 'fireBolt' | 'cleaver' | 'light';
+  /** 'light' only (the Sorceress's): seconds until it flies back to her while it hangs in the air (`vel` is zero then, and it hurts whoever touches it).
+   *  Absent = it is flying. */
+  hangLeft?: number;
+  nth?: number; // Sorceress light only: 1, 2 (leads the runner), or 3 within this cast, through hang and return
   owner: Faction;
   pos: Vec3;
   vel: Vec3;
@@ -1753,6 +1861,15 @@ export interface HudView {
     living: { id: number; pos: Vec3 }[];
     open: boolean;
   } | null;
+  /** Cinematic boss entrance active (bossEntrance.ts): quiet skip cue from the second viewing on. */
+  bossEntrance?: {
+    /** 0..1 over the entrance duration. */
+    progress: number;
+    skippable: boolean;
+    skipHint?: string;
+  } | null;
+  /** Seconds left before leaving a battle's ground resets it (shown from the 2nd second outside as "Return to the fight" with a brush stroke beneath it; null/absent when inside or before 1 s). */
+  battleAway?: { left: number; of: number } | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1954,6 +2071,10 @@ export interface GameEvents {
   assassinate: { attackerId: number; targetId: number; pos: Vec3; yaw: number };
   /** reason (optional): what changed the awareness — VFX/HUD may mark 'body' (found a corpse) differently from 'sight'. */
   awareness: { enemyId: number; pos: Vec3; level: Awareness; reason?: 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss' };
+  /** A gate has called its guards (EnemySpawn.alarm): once per alarm, on the step they are called. `gate`: the middle of the box he crossed;
+   *  `from`: the middle of the group that is called, where it was. Never when he goes through in stealth, nor while one of
+   *  them is after him with him in sight. */
+  gateAlarm: { groupId: number; gate: Vec3; from: Vec3 };
   enemyTelegraph: { enemyId: number; pos: Vec3; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust' | 'shoot' | 'leap' | 'rush' | 'fire'; duration: number };
   bossEngaged: { enemyId: number; fortId: number; name: string; /** which boss (absent: legacy shogun) */ boss?: BossId };
   bossDefeated: { enemyId: number; fortId: number; boss?: BossId };
@@ -2351,6 +2472,19 @@ export interface GameEvents {
   /** The run ended: victory over the Shogun, or the player died (a run allows no deaths). */
   /** `rank`: null when unranked (death, or slower than the top entries), else 1-based. */
   runEnd: { result: RunResult; rank: number | null };
+  /** A cinematic boss/keeper entrance begins (bossEntrance.ts). */
+  bossEntrance: {
+    /** Unique entrance id (remembered in the save once seen, so Space/tap skips on retry). */
+    id: string;
+    /** Keeper actor id. */
+    keeperId: number;
+    /** Camera eye position (m) for the heroic shot. */
+    camPos: Vec3;
+    /** Camera look-at target (m). */
+    lookAt: Vec3;
+    /** Total duration in seconds (typically 2..2.5 s). */
+    duration: number;
+  };
   /** Camera shake request (0..1 trauma). */
   shake: { trauma: number };
   /** Request brief time slow (hit-stop / perfect dodge). */
@@ -2493,7 +2627,7 @@ export interface WorldRenderer {
   init(level: Level, scene: THREE.Scene, renderer: THREE.WebGLRenderer, events?: EventBus<GameEvents>, eventTime?: () => number): void;
   /** Per frame: animate water/foliage, stream detail near the camera. `actors` (optional): this frame's character
    *  views, so foliage can react to bodies (bamboo canes bend out of a body's way and spring back; grass parts). */
-  update(camera: THREE.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]): void;
+  update(camera: THREE.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[], projectiles?: readonly ProjectileView[]): void;
   /** Optional: a fort's gate door (Fort.gate) is now solid-shut (`true`) or open (`false`). The game calls it on
    *  GameEvents.gate without `closeIn`. A renderer without setGateClosing snaps the door here. */
   setGateClosed?(fortId: number, closed: boolean): void;
@@ -2522,6 +2656,14 @@ export interface WorldRenderer {
   dispose(): void;
   /** The battles as they stand, every frame before it is drawn (the Mourners' candles). */
   setBattles?(list: readonly BattleView[]): void;
+  /** THE GARDEN's BATTLE, drawing only (the captain, 24 Dec). The berserker's gate swings open in one second as act 2 begins, and is shut again at once as
+   *  the battle starts over. The game takes its solids away itself. Safe to repeat every frame before update. Never called = shut. */
+  setBerserkerGateOpen?(open: boolean): void;
+  /** The group's place in the garden battle: 1 spring, 2 summer, 3 autumn, 4 winter. */
+  setGardenDoorOpen?(group: 1 | 2 | 3 | 4, open: boolean): void;
+  /** The pagoda's lamps go out within a second as its last archer falls: from then on it counts as outside the battle (the Mechanics Lead). They are lit again
+   *  at once as the battle starts over. Safe to repeat every frame before update. Never called = lit. */
+  setPagodaLit?(lit: boolean): void;
 }
 
 /**

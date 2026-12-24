@@ -203,5 +203,7 @@ export function buildHudView(actors: readonly Actor[], player: Actor | null, pau
     ...(p?.throwTarget !== undefined ? { throwTarget: p.throwTarget } : {}),
     ...(p?.fireTarget ? { fireTarget: p.fireTarget } : {}),
     ...(p?.lockOutOfReach ? { lockOutOfReach: true } : {}),
+    ...(p?.streak ? { streak: p.streak } : {}),
+    ...(p?.fireCharge ? { fireCharge: p.fireCharge } : {}),
   };
 }

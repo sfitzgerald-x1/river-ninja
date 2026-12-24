@@ -182,6 +182,24 @@ describe("the battle's edge and the berserker's gatehouse, alone on level ground
     expect(capExitProblems(pit, new PhysicsWorld(pit)).length).toBeGreaterThan(0);
   });
 
+  it("he may run along it only where the plan says, on the battle's side; everywhere else it is closed to a run", () => {
+    const r1 = (v: number) => Math.round(v * 10) / 10;
+    const pieces = tagged(EDGE_PARTS.tag), open = pieces.filter((s) => s.runSide), runs = B.edge.runs;
+    expect(pieces.filter((s) => !s.slideTop).map(show), 'a plain piece would carry him on both sides').toEqual([]);
+    expect(open.filter((s) => s.material === 'roof').map(show), 'never on its tiles').toEqual([]);
+    for (const s of open) {
+      const { min, max } = s.box, z = max.z - min.z > max.x - min.x, line = z ? (min.x + max.x) / 2 : (min.z + max.z) / 2, [a, b] = z ? [min.z, max.z] : [min.x, max.x];
+      expect(runs.some((q) => q.along === (z ? 'z' : 'x') && Math.abs(q.line - line) < 0.01 && a > q.from - 0.01 && b < q.to + 0.01 && JSON.stringify(s.runSide) === JSON.stringify([q.side])), show(s)).toBe(true);
+    }
+    // (and it is open over nearly the whole of every stretch: its gates are the rest)
+    const long = (s: Solid) => Math.max(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
+    expect(open.reduce((n, s) => n + long(s), 0)).toBeGreaterThan(0.85 * runs.reduce((n, q) => n + q.to - q.from, 0));
+    // toward the temple's wall exactly the two stretches the Movement Audit has flown
+    const near = open.filter((s) => s.box.max.z > B.bounds.z1 - 24);
+    expect([...new Set(near.map((s) => `${r1((s.box.min.x + s.box.max.x) / 2)} ${s.runSide}`))].sort()).toEqual(['-26 +x', '64 -x']);
+    expect(near.filter((s) => s.box.min.z < 870.9).map(show)).toEqual([]);
+  });
+
   it('nothing to stand on but the stair and the walk', () => {
     const open = (l: Level): string[] => {
       const world = new PhysicsWorld(l), out: string[] = [];
@@ -410,7 +428,7 @@ describe('on foot from the battle’s ground', () => {
 describe('nobody stays up there', () => {
   /** 20 places spread evenly over the whole length of the edge's tops, clear of each piece's ends */
   const edgeTops = ((): Vec3[] => {
-    const caps = tagged(EDGE_PARTS.tag).filter((s) => s.slideTop), long = (s: Solid) => Math.max(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z), all = caps.reduce((n, s) => n + long(s), 0);
+    const caps = tagged(EDGE_PARTS.tag).filter((s) => s.material === 'roof'), long = (s: Solid) => Math.max(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z), all = caps.reduce((n, s) => n + long(s), 0);
     return Array.from({ length: 20 }, (_, i) => {
       let u = ((i + 0.5) * all) / 20, k = 0;
       while (u > long(caps[k])) u -= long(caps[k++]);

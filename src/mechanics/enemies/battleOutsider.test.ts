@@ -26,11 +26,12 @@ const hasPart = (cls: Cls): boolean => {
 };
 const READY = CLASSES.filter(hasPart), OTHERS = CLASSES.filter((c) => !hasPart(c));
 
-/** The ground is x -12 … 12, z 0 … 22, its one member far back at z 20; an outsider of `cls` at `e`, the player at `he`. */
-const build = (cls: Cls, e: Vec3, he: Vec3, wisps = false) => {
+/** The ground is x -12 … 12, z 0 … 22, its one member far back at z 20; an outsider of `cls` at `e`, the player at `he`. `known` false: the level has no spawn
+ *  of his, so nobody knows his class, and he keeps to no edge (shared/battle.ts keepsToEdge). */
+const build = (cls: Cls, e: Vec3, he: Vec3, wisps = false, known = true) => {
   const level: Level = { ...flatLevel(), battles: [{ groupId: G, gap: 0.4, ground: [box3(-12, 0, 0, 12, 0, 22)], ...(wisps ? { wisps: { from: at(0, 0, 12) } } : {}) }] };
   const spawns = [bladeSpawn(OUT, e, he.z < e.z ? PI : 0, { groupId: 79, class: cls }), bladeSpawn(IN, at(0, 0, 20), 0, { groupId: G })];
-  level.spawns.enemies = spawns;
+  level.spawns.enemies = known ? spawns : spawns.slice(1);
   const w = arena(spawns, he, { level, player: 'real' });
   return { w, player: w.player as Player, out: w.enemies[0], member: w.enemies[1] };
 };
@@ -47,6 +48,12 @@ const held = (s: Stage, he: Vec3, e: Vec3 | null, secs: number, each: () => bool
     if (each() === true) return true;
   }
   return false;
+};
+/** Third-person chase camera behind `he` looking at `target` (needed for classes like sorceress that require wholeOnScreen). */
+const eyeAt = (he: Vec3, target: Vec3, move?: { x: number; y: number }) => {
+  const yaw = Math.atan2(target.x - he.x, target.z - he.z);
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  return { ...emptyInput(), ...(move ? { move } : {}), cameraYaw: yaw, cameraPitch: -0.1, cameraPos: { x: he.x - sy * 6, y: he.y + 2.4, z: he.z - cy * 6 }, aimDir: { x: sy, y: 0, z: cy } };
 };
 const hit = (s: Stage, target: Actor, kind: HitKind, damage: number, from?: Vec3) =>
   deliverHit(s.w.ctx(), target, { ...makeHit(s.player, target, { kind, damage, knockback: 0 }), ...(from ? { thrownFrom: { ...from } } : {}) });
@@ -86,8 +93,8 @@ describe.each(OTHERS)('beside a battle he answers as anywhere: %s', (cls) => {
     for (let i = 0; i < 20 * 60; i++) {
       player.health.hp = player.health.max;
       Object.assign(player.pos, he);
-      if (i % 180 === 0 && deliverHit(w.ctx(), e, { ...makeHit(player, e, { kind: 'shuriken', damage: 1, knockback: 0 }), thrownFrom: { ...he } }).applied) hits++;
-      w.step();
+      if (i % 180 === 0) { const r = deliverHit(w.ctx(), e, { ...makeHit(player, e, { kind: 'shuriken', damage: 1, knockback: 0 }), thrownFrom: { ...he } }); if (r.applied || r.deflected) hits++; }
+      w.step(cls === 'sorceress' ? eyeAt(player.pos, e.pos) : undefined);
       const v = e.view(), t = (i + 1) / 60;
       if (e.awareness?.() === 'alert') alert = Math.min(alert, t);
       if (v.telegraph) warned = Math.min(warned, t);
@@ -251,8 +258,8 @@ describe('the assassination asks the same question', () => {
   it('across the edge: an ordinary enemy can be, a red of another group and a member cannot', () => {
     // GUARDS shared/perception.ts findAssassinationTarget(): hitCrossesEdge
     // (he sneaks up from behind: `z` his place, its back to him 1.2 m on; the member's side is z > 0)
-    const found = (cls: Cls, member: boolean, z: number) => {
-      const e = at(0, 0, member ? z + 1.2 : z - 1.2), he = at(0, 0, z), s = build(cls, member ? at(0, 0, -30) : e, he), t = member ? s.member : s.out;
+    const found = (cls: Cls, member: boolean, z: number, known = true) => {
+      const e = at(0, 0, member ? z + 1.2 : z - 1.2), he = at(0, 0, z), s = build(cls, member ? at(0, 0, -30) : e, he, false, known), t = member ? s.member : s.out;
       for (let i = 0; i < 30; i++) {
         Object.assign(s.player.pos, he);
         Object.assign(t.pos, e);
@@ -265,7 +272,9 @@ describe('the assassination asks the same question', () => {
     };
     expect(found('blade', false, -1), 'the control, both outside').toBe(OUT);
     expect(found('blade', true, 2), 'the control, both on the ground').toBe(IN);
-    expect(found('bandit', false, 0.6), 'an ordinary enemy, across it').toBe(OUT);
+    // (every class that can be assassinated has its part by now: the ordinary enemy is one the level does not know)
+    expect(found('blade', false, 0.6, false), 'an ordinary enemy, across it').toBe(OUT);
+    expect(found('bandit', false, 0.6), 'a bandit, across it').toBeNull();
     expect(found('blade', false, 0.6), 'a red of another group, across it').toBeNull();
     expect(found('blade', true, -0.6), 'a member, across it').toBeNull();
   });
@@ -293,7 +302,7 @@ describe('THE RULE', () => {
         s.player.health.hp = s.player.health.max;
         Object.assign(s.player.pos, he); // (he runs on the spot along the edge: they hear him)
         // (but he stands still for the archer: it aims ahead of one who runs, and he is held to his place)
-        s.w.step(shoots ? emptyInput() : { ...emptyInput(), move: { x: i % 120 < 60 ? 1 : -1, y: 0 } });
+        s.w.step(cls === 'sorceress' ? eyeAt(s.player.pos, s.out.pos, shoots ? undefined : { x: i % 120 < 60 ? 1 : -1, y: 0 }) : shoots ? emptyInput() : { ...emptyInput(), move: { x: i % 120 < 60 ? 1 : -1, y: 0 } });
         const hits = s.w.events('hit', (h) => h.targetId === s.player.id && h.attackerId !== s.player.id);
         for (const h of hits.slice(seen)) {
           const by = s.w.sim.actors.find((a) => a.id === h.p.attackerId);

@@ -369,7 +369,7 @@ describe('the level check', () => {
     { name: 'one who stands by and is no member', rules: { standBy: [{ id: 7999, fallen: 1 }] }, says: /standBy 7999/ },
     { name: 'nobody need fall', rules: { standBy: [{ id: 7802, fallen: 0 }] }, says: /0 fallen/ },
     { name: 'more must fall than there are others', rules: { standBy: [{ id: 7802, fallen: 2 }] }, says: /2 fallen/ },
-    { name: 'a member of a class without its part', rules: {}, says: /7802 \(bandit\)/ },
+    { name: 'a member of a class without its part', rules: {}, says: /7802 \(noPartYet\)/ },
     { name: 'wisps from a point off the ground', rules: { ground, wisps: { from: at(0, 0, 30) } }, says: /outside its ground/ },
     { name: 'a ground too small for wisps', rules: { ground: [box3(-0.5, 0, 7.5, 3.5, 0, 9.5)], wisps: { from: at(1, 0, 8) } }, says: /too small/ },
     { name: 'wisps without a ground', rules: { wisps: { from: at(0, 0, 0) } }, says: /wisps/ },
@@ -377,7 +377,7 @@ describe('the level check', () => {
     { name: 'a post off the ground', rules: { ground: [box3(-2, 0, 0, 2, 0, 20)] }, says: /7802/ },
   ];
   it.each(wrong)('$name: one sentence', ({ name, rules, says }) => {
-    const p = name.includes('class') ? battleProblems(levelOf([two[0], { ...two[1], class: 'bandit' }], rules)) : problems(rules);
+    const p = name.includes('class') ? battleProblems(levelOf([two[0], { ...two[1], class: 'noPartYet' as never }], rules)) : problems(rules);
     expect(p.length).toBe(1);
     expect(p[0]).toMatch(says);
   });

@@ -42,6 +42,18 @@ export function gardenPath(paths:readonly {points:readonly P2[]; width:number; s
     }
   }
   for(const p of plan.lanterns) mark(p,p,2.35,1);
+  // The gatehouse is roofed: carry the stone threshold across its yard
+  // on the existing terrain, without a second floor under the fighters.
+  const gate=plan.berserkerGate, yard=gate.yard;
+  for(let j=Math.floor((yard.z0-z0)*sz);j<Math.ceil((yard.z1-z0)*sz);j++) {
+    const door=Math.abs(z0+(j+.5)/sz-gate.z)<gate.half;
+    const left=Math.floor(((door?gate.x:yard.x0)-x0)*sx);
+    for(let i=left;i<Math.ceil((yard.x1-x0)*sx);i++) data[4*(j*w+i)]=255;
+  }
+  for(const side of [-1,1]) {
+    const p:P2=[yard.x1-.25,gate.z+side*3.2];
+    mark(p,p,2.7,1);
+  }
   const map=new T.DataTexture(data,w,h,T.RGBAFormat);
   map.magFilter=map.minFilter=T.LinearFilter;
   map.needsUpdate=true;

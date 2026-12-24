@@ -50,6 +50,41 @@
     }
   },
   "required": {
+    "src/game/sakuraTower.test.ts": [
+      "the watchtower camp in the sakura maze > passing by on the path, at any pace, he is no business of hers",
+      "the watchtower camp in the sakura maze > the planner finds a way on foot from the fire to the middle of the floor",
+      "the watchtower camp in the sakura maze > the tower is no perch: each bandit by himself walks up to him and strikes, and down again to him at the fire; both together too",
+      "the watchtower camp in the sakura maze > he walks up her stair to her, without a jump",
+      "the watchtower camp in the sakura maze > a shuriken from the open ground of the clearing reaches her, from most places on it; where one does not, he sees why",
+      "the watchtower camp in the sakura maze > her roof carries him: set down on it at 13 places, he stands there 3 s later",
+      "the watchtower camp in the sakura maze > and he walks up there without a jump: her stair, the landing, the second flight, the place to turn, the roof; and down again",
+      "the watchtower camp in the sakura maze > he gets up there by himself, from her stair",
+      "the watchtower camp in the sakura maze > from her roof and her floor nobody gets up to the shelf behind it, which leads past the Bandit King, with Phase or without",
+      "the watchtower camp in the sakura maze > nor over the King’s wall or the toll gate: off the roof to the west, with everything he has; and over a wall moved nearer he does get",
+      "the watchtower camp in the sakura maze > she can be had from her roof: he jumps off its front edge, turns and strikes on the way down"
+    ],
+    "src/world/journey/sakuraRules.test.ts": [
+      "the sakura maze's exceptions, seed 1 > the Fort shrine: 1.5 m of open ground where the maze puts it, 3 m anywhere else",
+      "the sakura maze's exceptions, seed 1 > with the maze off nothing changes: the shrine passes at the bridge head, and 1.6 m is not enough there",
+      "the sakura maze's exceptions, seed 1 > the toll gate’s entry is for three pieces, the water gate’s for one; the rules for slide-off tops name nothing the maze has built",
+      "the sakura maze's exceptions, seed 1 > … nor a boulder the maze has made a slide-off top",
+      "the sakura maze's exceptions, seed 1 > the wide boulder by the lieutenant’s camp: the entry is for that one stone; wider, elsewhere or half a metre on it is reported; and it sheds him from everywhere",
+      "the sakura maze's exceptions, seed 1 > without the King’s wall on them the four are reported again",
+      "the sakura maze's exceptions, seed 2 > the Fort shrine: 1.5 m of open ground where the maze puts it, 3 m anywhere else",
+      "the sakura maze's exceptions, seed 2 > with the maze off nothing changes: the shrine passes at the bridge head, and 1.6 m is not enough there",
+      "the sakura maze's exceptions, seed 2 > the toll gate’s entry is for three pieces, the water gate’s for one; the rules for slide-off tops name nothing the maze has built",
+      "the sakura maze's exceptions, seed 2 > … nor a boulder the maze has made a slide-off top",
+      "the sakura maze's exceptions, seed 2 > without the King’s wall on them the four are reported again",
+      "the sakura maze's exceptions, seed 3 > the Fort shrine: 1.5 m of open ground where the maze puts it, 3 m anywhere else",
+      "the sakura maze's exceptions, seed 3 > with the maze off nothing changes: the shrine passes at the bridge head, and 1.6 m is not enough there",
+      "the sakura maze's exceptions, seed 3 > the toll gate’s entry is for three pieces, the water gate’s for one; the rules for slide-off tops name nothing the maze has built",
+      "the sakura maze's exceptions, seed 3 > … nor a boulder the maze has made a slide-off top",
+      "the sakura maze's exceptions, seed 3 > without the King’s wall on them the four are reported again",
+      "the real player let go on the four wide tops, seed 1 > all over them, on both sides of the wall (`capDrops`): no foothold, no rest, never put back",
+      "the real player let go on the four wide tops, seed 1 > the inner corners, where the toll gate’s thick masonry meets the thin wall: 40 drops within 0.6 m of each",
+      "the real player let go on the four wide tops, seed 1 > … and with his double jump unspent, pressed right after the touch, in eight directions (World Construction)",
+      "the real player let go on the four wide tops, seed 1 > off the water gate he comes down free, into the stream or beside it: where, and how deep it is there (printed)"
+    ],
     "src/game/sakuraSave.test.ts": [
       "a run saved before the sakura maze > the two shrines: the old map’s Fort shrine has the number that leads back now, the new one its own",
       "a run saved before the sakura maze > saved at the old Fort shrine, the King alive (asked, he goes on): he starts before the maze and the gate is shut",
@@ -636,10 +671,10 @@
       "(1) over the forecourt’s south wall in the middle of its fight > come by the slot gorge, every gate still shut and every court alive: he goes over, and in 30 s no gate opens or shuts and none of the five follows",
       "(3) he dies down there > having taken the Garden gate shrine and not the Forecourt’s: the hop, the landing and the garden take no shrine he skipped, and his death puts him back at the Garden gate",
       "(2) from W5’s deck into the hall, its gate shut and its fight not begun > gate 5 waits for exactly these two",
-      "(2) from W5’s deck into the hall, its gate shut and its fight not begun > by the north gallery, every gate shut: the heavy waits, rises at 6 m, and the gate opens when both are dead, whichever dies last; then he walks out",
-      "(2) from W5’s deck into the hall, its gate shut and its fight not begun > by the north gallery, the gates before it open: the heavy waits, rises at 6 m, and the gate opens when both are dead, whichever dies last; then he walks out",
-      "(2) from W5’s deck into the hall, its gate shut and its fight not begun > by the landing at W4’s door, every gate shut: the heavy waits, rises at 6 m, and the gate opens when both are dead, whichever dies last; then he walks out",
-      "(2) from W5’s deck into the hall, its gate shut and its fight not begun > by the landing at W4’s door, the gates before it open: the heavy waits, rises at 6 m, and the gate opens when both are dead, whichever dies last; then he walks out"
+      "(2) from W5’s deck into the hall, its gate shut and its fight not begun > by the south door, every gate shut: the heavy waits, rises at 6 m, and the gate opens when both are dead, whichever dies last; then he walks out",
+      "(2) from W5’s deck into the hall, its gate shut and its fight not begun > by the south door, the gates before it open: the heavy waits, rises at 6 m, and the gate opens when both are dead, whichever dies last; then he walks out",
+      "(2) from W5’s deck into the hall, its gate shut and its fight not begun > by the landing, every gate shut: the heavy waits, rises at 6 m, and the gate opens when both are dead, whichever dies last; then he walks out",
+      "(2) from W5’s deck into the hall, its gate shut and its fight not begun > by the landing, the gates before it open: the heavy waits, rises at 6 m, and the gate opens when both are dead, whichever dies last; then he walks out"
     ],
     "src/world/journey/palace/garrison.test.ts": [
       "the palace fortress's garrison (seed 1) > the gates' floor groups stand inside the court that counts them; the gallery's and the pagoda's archers in none",
@@ -672,7 +707,7 @@
       "no gate opens with its whites alive, wherever he stands and they follow > gate 4: 60 s on every kind of place over or under its floor"
     ],
     "src/world/journey/palace/gatePress.test.ts": [
-      "every barred gate holds the real player > the palace has its twelve",
+      "every barred gate holds the real player > the palace has its eleven",
       "every barred gate holds the real player > gate 8: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 1: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 2: tries from both sides, none beyond it, none in it, none held",
@@ -683,7 +718,6 @@
       "every barred gate holds the real player > gate 11: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 12: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 13: tries from both sides, none beyond it, none in it, none held",
-      "every barred gate holds the real player > gate 14: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 15: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > the control: a bar 0.8 m narrower than its opening lets him through, at every gate and either edge"
     ],
@@ -706,7 +740,7 @@
       "gate 6 > a member stranded on a ledge (pinned there): off the reachable floor in the band it is let go within the times; higher up it holds the gate until the watchdog, unless it fights"
     ],
     "src/world/journey/palace/gates.test.ts": [
-      "the barred gates (I-2) > the records: seven main gates and the five side doors, each fitted to its opening",
+      "the barred gates (I-2) > the records: seven main gates and the four side doors, each fitted to its opening",
       "the barred gates (I-2) > (1) shut means shut: no body fits in, over, under or beside a bar, and none is pushed through one",
       "the barred gates (I-2) > (1b) and round it: with a gate shut, walking and dropping never leads from its approach to its far side",
       "the barred gates (I-2) > (2) no trap: every approach, every shrine and every place he can stand leads to a court still to clear, crossing no bar",
@@ -716,7 +750,7 @@
       "the barred gates (I-2) > (7) the hidden whites can always be made to rise after a respawn, every bar shut"
     ],
     "src/world/journey/palace/hallFirst.test.ts": [
-      "the audience hall before the lane > as the game ships the switch is off, and no piece of it stands",
+      "the audience hall before the lane > as the game ships the switch is on; with it off no piece of it stands",
       "the audience hall before the lane > with it on every piece of the list stands exactly once, what goes is gone, every other solid is as it was, and the rules for slide-off tops hold",
       "the audience hall before the lane > the ground in the way in is level with both floors, to a step",
       "the audience hall before the lane > the gates: 5 closes the new way out and ends the hall's court, 14 is gone, every other bar is where it was",
@@ -747,8 +781,6 @@
       "two gates of one court (palace, seed 1) > court of gates 1+11+12, its last member behind gate 12",
       "two gates of one court (palace, seed 1) > court of gates 2+13, its last member behind gate 2",
       "two gates of one court (palace, seed 1) > court of gates 2+13, its last member behind gate 13",
-      "two gates of one court (palace, seed 1) > court of gates 4+14, its last member behind gate 4",
-      "two gates of one court (palace, seed 1) > court of gates 4+14, its last member behind gate 14",
       "two gates of one court (palace, seed 1) > court of gates 6+15, its last member behind gate 6",
       "two gates of one court (palace, seed 1) > court of gates 6+15, its last member behind gate 15",
       "a red of the garden who has lost his way (the lead’s bench: 19 of 60 runs) > alive at the west end of the Arrow Walk, behind the garden’s wall, with the way back open: he holds the gate until he is dead, and is marked, also once the player has left the garden",

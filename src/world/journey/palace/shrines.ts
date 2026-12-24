@@ -29,6 +29,8 @@ export interface PalaceShrine {
   /** the lantern, this far from him, on the side away from the way */
   lantern: [number, number];
   zones: Box3[];
+  /** its own quiet (`Checkpoint.quiet`) in place of every enemy's circle round it */
+  quiet?: Box3[];
 }
 
 const fl = LADDER.floor, deck = LADDER.deck, terrace = WEST.terrace;
@@ -73,10 +75,14 @@ export function shrinesOf(level: Level): readonly PalaceShrine[] {
   // THE ENTRANCE's ZONES: the way up from the steps' foot on, as wide as gate 3's passage, for everybody comes that way whichever side he hugs, and the whole terrace,
   // for whoever jumps the first. (By its reach alone the shrine misses who keeps to the terrace's west side.) The first runs on over the terrace, because the rule for a
   // shrine's way starts walking at a zone's MIDDLE (`shrineResumeProblems`): on the steps or before them it finds no way up, on the terrace it stands at the shrine's height
-  const wayUp = box3(G3.passage[0], GARDEN_PLAN.floor, T.up.z0, G3.passage[1], T.top + 2.4, T.floor.z1);
+  // (it begins behind gate 3's bar: before it, in the lane, a fight may still be on)
+  const wayUp = box3(G3.passage[0], T.top - 0.5, T.passage.z0 + 1.5, G3.passage[1], T.top + 2.4, T.floor.z1);
+  // ITS QUIET IS THE TERRACE AND BOTH ITS FLIGHTS, and ends where the battle's ground begins, at the steps' foot: a circle round it would be a safe place in the
+  // battle. High enough for his jumps (the Mechanics Lead: 5 m over the terrace, 1 m under it)
+  const quiet = [{ ...T.passage, z0: T.passage.z0 + 1.5 }, T.floor, T.down].map((q) => box3(q.x0, GARDEN_PLAN.floor - 1, q.z0, q.x1, T.top + 5, q.z1));
   const terraceFloor = over(T.floor.x0, T.floor.z0, T.floor.x1, T.floor.z1, T.top);
   return PALACE_SHRINES.filter((s) => s.key !== 'TERRACE').map((s): PalaceShrine => {
-    if (s.key === 'GARDEN GATE') return { ...s, x: E.x, z: E.z, toward: E.toward, lantern: [1.1, -0.5], zones: [wayUp, terraceFloor] };
+    if (s.key === 'GARDEN GATE') return { ...s, x: E.x, z: E.z, toward: E.toward, lantern: [1.1, -0.5], zones: [wayUp, terraceFloor], quiet };
     if (s.key === 'FORECOURT') return { ...s, x: COURT_HEAD_SHRINE.x, z: COURT_HEAD_SHRINE.z, toward: [0, 930], lantern: [-1.3, -0.4], zones: [] };
     return s;
   });
@@ -102,7 +108,7 @@ export function placeShrines(level: Level): void {
     const yaw = r3(yawOf({ x: s.toward[0] - s.x, y: 0, z: s.toward[1] - s.z }));
     const lx = r3(s.x + s.lantern[0]), lz = r3(s.z + s.lantern[1]);
     b.addDecor({ kind: 'stoneLantern', tag: 'resume-shrine', pos: { x: lx, y: ground(lx, lz, y), z: lz }, yaw, scale: 1, seed: s.id });
-    return { id: s.id, leg: 4, shrine: true, name: s.name, yaw, pos: { x: s.x, y: ground(s.x, s.z, y), z: s.z }, ...(s.zones.length ? { activateZones: structuredClone(s.zones) } : {}) }; // (a copy: what is done to a finished level, the valley's lift, must not reach the constants)
+    return { id: s.id, leg: 4, shrine: true, name: s.name, yaw, pos: { x: s.x, y: ground(s.x, s.z, y), z: s.z }, ...(s.zones.length ? { activateZones: structuredClone(s.zones) } : {}), ...(s.quiet ? { quiet: structuredClone(s.quiet) } : {}) }; // (a copy: what is done to a finished level, the valley's lift, must not reach the constants)
   });
   // (before the Temple walk shrine, the last on the level; were it ever gone, at the end)
   const temple = level.checkpoints.findIndex((c) => c.shrine && c.name === 'Temple walk shrine');

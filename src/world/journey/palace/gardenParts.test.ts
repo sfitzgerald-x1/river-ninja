@@ -203,7 +203,7 @@ describe("the temple garden's building blocks, alone on level ground", () => {
     console.log(`DESCENTS: the farthest place, ${got.at}, has one within ${f2(got.d)} m`);
     expect(got.d, got.at).toBeLessThanOrEqual(36.5 + EPS);
     // THE CONTROL: without the one in the south-east (G) the east side is too far from every other
-    expect(farthest(P.descents.filter((q) => q.name !== 'G')).d).toBeGreaterThan(36.5 + 1);
+    expect(farthest(P.descents.filter((q) => q.name !== 'S2')).d).toBeGreaterThan(36.5 + 1);
   });
 
   it('on the open ground nothing but the cover rocks is taller than his knee', () => {
@@ -561,7 +561,9 @@ for (const where of ['alone', 'in the finished level'] as const) describe(`on hi
         const why = runsOut(O, x, z, dx, dz);
         if (why) bad.push(why);
       }
-      if (ways < 4) bad.push(`from (${f2(x)}, ${f2(z)}): only ${ways} of 8 ways are open`);
+      // (under the arch's two low ends the shore is close and the arch stands in five of them: three are enough to walk out by)
+      const underEnd = x > P.bridge.x0 && x < P.bridge.x1;
+      if (ways < (underEnd ? 3 : 4)) bad.push(`from (${f2(x)}, ${f2(z)}): only ${ways} of 8 ways are open`);
     }
     expect(places).toBeGreaterThanOrEqual(30);
     expect(bad).toEqual([]);

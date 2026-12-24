@@ -5,7 +5,7 @@ import { bigTrees, bigTrunkRadius, type BigTree } from '../../world/journey/pala
 import { GARDEN_BIG as plan } from '../../world/journey/palace/gardenBig';
 import { createInkMaterial } from '../ink/material';
 import { fanBrush } from './foliage';
-import { Occluder, type Sight } from '../ink/sight';
+import { treeSight, type FoliageFade } from './foliageFade';
 import { nearCrown, clearSkirt, gardenHeight, type GardenForest } from './gardenCrowns';
 import { gardenTreeLod, gardenTreeTier } from './gardenTreeLod';
 
@@ -13,40 +13,53 @@ type Tier=ReturnType<typeof gardenTreeTier>;
 interface Tree extends BigTree { foot:T.Vector3; tier?:Tier }
 interface Part { tree:Tree; tier:Tier; geometry:T.BufferGeometry }
 
-// Continuous vertex ranges keep a tree's sight fade even when its index
-// range moves. Only repack when a tree crosses a distance band.
-function batch(name:string,parts:Part[],root:T.Object3D,sight:Sight,map?:T.Texture|null) {
+// Only repack when a tree crosses a distance band. The lens opening is
+// per fragment, never a change to this tree's index range or shadow.
+function batch(name:string,parts:Part[],root:T.Object3D,fade:FoliageFade,map?:T.Texture|null) {
   const ink=createInkMaterial({color:0xffffff,vertexColors:true,side:T.DoubleSide,scale:1.7,strength:.85});
-  ink.userData.sight=sight.pass;
-  ink.defines={...ink.defines,INK_SIGHT:1,WELDED:1};
+  ink.defines={...ink.defines,GARDEN_TREE:1,WELDED:1};
+  const paint=ink.onBeforeCompile;
+  ink.onBeforeCompile=(shader,renderer)=>{
+    paint.call(ink,shader,renderer);
+    shader.uniforms.groveChest=fade.chest;
+    shader.uniforms.groveFringe=fade.fringe;
+    // inkPos is already world space: each instance was turned and
+    // translated before the merge. Use the forest's own lens and depth test.
+    shader.fragmentShader=treeSight+'\n'+shader.fragmentShader.replace('#include <alphatest_fragment>',`$&
+      if(groveChest.w>0. && treeCoverage(inkPos-cameraPosition)<groveThreshold()) discard;
+    `);
+  };
   if(map) {ink.map=map;ink.alphaTest=map instanceof T.DataTexture ? .17 : .33;}
-  if(name==='mid'||name==='far') {
+  if(name!=='wood') {
+    // Near batches have a separate bole draw. Only the two cheaper bands
+    // need to reserve the opaque strip at the left of the fan atlas.
+    if(name==='mid'||name==='far') ink.defines.GARDEN_MIXED=1;
     // The fan brush is rose-tinted. Use its opacity, not its red wash, for
     // snow. A whole spray takes one light wash instead of a black contour
-    // per leaf. This runs before the sight pass writes its ghost opacity.
+    // per leaf.
     const compile=ink.onBeforeCompile;
     ink.onBeforeCompile=(shader,renderer)=>{
       compile.call(ink,shader,renderer);
       shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>', `
-        if(vMapUv.x>.15) {
+        #ifdef GARDEN_MIXED
+          bool spray=vMapUv.x>.15;
+        #else
+          bool spray=true;
+        #endif
+        if(spray) {
           float pigment=texture2D(inkMap,inkPos.xz*.5+inkPos.y*.17).r;
           vec3 wash=vColor.rgb*(.94+.35*pigment);
           outgoingLight=mix(outgoingLight,wash,.82);
         }
         #include <opaque_fragment>
-        if(vMapUv.x>.15) gl_FragColor.a=.24;
+        if(spray) gl_FragColor.a=.24;
       `);
     };
   }
   if(name==='far') ink.addEventListener('dispose',()=>map?.dispose());
-  const rows:Occluder[]=[];
-  let vertices=0,indices=0;
+  let indices=0;
   const slices=parts.map(({tree,tier,geometry:g})=>{
     g.translate(tree.x,tree.foot.y,tree.z);
-    g.computeBoundingBox();
-    const count=g.attributes.position.count;
-    rows.push(new Occluder(g.boundingBox!,vertices,vertices+count));
-    vertices+=count;
     const start=indices;
     indices+=g.index!.count;
     return {tree,tier,start,end:indices};
@@ -57,7 +70,6 @@ function batch(name:string,parts:Part[],root:T.Object3D,sight:Sight,map?:T.Textu
   mesh.name='Garden '+name;
   mesh.receiveShadow=true;
   mesh.castShadow=name!=='far';
-  sight.staticBatch(mesh,rows);
   root.add(mesh);
   const buffer=geometry.index!.setUsage(T.DynamicDrawUsage),source=buffer.array.slice();
   geometry.setDrawRange(0,0);
@@ -80,7 +92,8 @@ const tints={summerWood:['#235640','#b6dc61'],summer:['#164533','#88bc44'],red:[
   wall:['#ba3857','#ffa7a9'],trail:['#e68297','#ffeada'],weeping:['#d06f84','#ffdbc9'],pine:['#173e37','#edf5ff'],giantPine:['#15342e','#ebf3ff']};
 function leafInk(t:Tree,g:T.BufferGeometry) {
   const [low,high]=tints[t.kind as keyof typeof tints];
-  const a=new T.Color(low),b=new T.Color(high),c=new T.Color();
+  const frame=t.kind==='summerWood'&&Math.abs(t.x-plan.terrace.floor.x1)<2&&Math.abs(t.z-plan.terrace.floor.z1)<4;
+  const a=new T.Color(frame?'#598841':low),b=new T.Color(frame?'#cfed72':high),c=new T.Color();
   const {position:p,sprayLight:light,normal}=g.attributes;
   const colors=new T.Float32BufferAttribute(new Float32Array(3*p.count),3);
   const top=gardenHeight(t);
@@ -98,7 +111,7 @@ function leafInk(t:Tree,g:T.BufferGeometry) {
   return t.season==='spring'?'CherryBlossom_1':'Maple_1';
 }
 
-export function gardenWoods(level:Level,sight:Sight,root:T.Object3D,kit?:GardenForest) {
+export function gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:GardenForest) {
   const columns=level.solids.filter(s=>s.tag?.startsWith('garden-tree-'));
   const trees:Tree[]=[];
   for(const t of bigTrees()) {
@@ -132,7 +145,7 @@ export function gardenWoods(level:Level,sight:Sight,root:T.Object3D,kit?:GardenF
   const fan=fanBrush(true);
   const refresh=Array.from(groups,([name,parts])=>{
     const leaf=kit?.variants.get(name)?.find(p=>p.material.alphaTest);
-    return batch(name,parts,root,sight,(leaf?.material as T.MeshLambertMaterial|undefined)?.map??fan);
+    return batch(name,parts,root,fade,(leaf?.material as T.MeshLambertMaterial|undefined)?.map??fan);
   });
   groups.clear();
   return (eye:T.Vector3)=>{

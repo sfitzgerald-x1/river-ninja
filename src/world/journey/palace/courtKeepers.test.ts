@@ -224,7 +224,8 @@ describe("the keepers of the temple's garden (seed 1)", () => {
       "the balcony's north-east corner": [{ x: C.x1, y: BALCONY + PAGODA.rail.hand[1] + 0.02, z: C.z1 }],
       // (its middle and its head: a cover rock stands before its foot)
       "the berserker's gate": [(F + G.head) / 2, G.head - 0.05].map((y) => ({ x: G.x - 0.05, y, z: G.z })),
-      "the spring lake's middle": [{ x: Q.x, y: Q.surface + 0.01, z: Q.z }],
+      // (its water this side of the little bridge, which lies across its middle)
+      "the spring lake": [{ x: Q.x - 0.4 * Q.rx, y: Q.surface + 0.01, z: Q.z - 0.55 * Q.rz }],
     };
     const eye = (): Vec3 => ({ x: P.terrace.view[0], y: TOP + UP + 2.5, z: P.terrace.view[1] });
     const hidden = (w: PhysicsWorld, points: readonly Vec3[]) => points.flatMap((q) => {

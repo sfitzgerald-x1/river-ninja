@@ -3,7 +3,9 @@ import type { Level, Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { GARDEN_PLAN as p, type P2, type Rect } from '../../world/journey/palace/gardenPlan';
-import { gardenPaths, gardenTrees } from '../../world/journey/palace/gardenParts';
+import { gardenPaths } from '../../world/journey/palace/gardenParts';
+import { clearings } from './gardenClearings';
+import { bigTrees, bigTrunkRadius } from '../../world/journey/palace/gardenLayouts';
 import { templeCourtHeight } from '../../world/palaceGround';
 import { Forms } from './forms';
 import { plantBanks } from './gardenBanks';
@@ -17,7 +19,7 @@ function court(lift:number) {
     const h=ground.height(x,z);
     solids.push({id:solids.length,tag,material:'stone',box:box3(x-r,h-.6,z-r,x+r,h+.3,z+r)});
   };
-  for(const {x,z,season} of gardenTrees()) add(x,z,'garden-tree-'+season,.3);
+  for(const t of bigTrees()) add(t.x,t.z,'garden-tree-'+t.season,bigTrunkRadius(t));
   for(const [x,z] of p.stones) add(x,z,'garden-stone',.55);
   for(const [x,z] of p.rocks) add(x,z,'garden-rock',1.3);
   add(0,p.gate.z,'temple-gatehouse',1);
@@ -44,12 +46,10 @@ it('adds nothing without a season field, and samples the lifted ground without e
 });
 
 it('frames both lakes below the player, leaving every landing, walk, wisp and open fight clear',()=>{
-  const {level,ground,field}=court(12),low=new Forms(),tall=new Forms();
-  plantBanks(level,ground,low,field,tall);
-  const geometry=low.geometry(),screen=tall.geometry();
-  expect(tall.props.length).toBeGreaterThan(0);
-  expect(tall.props.at(-1)!.end).toBe(screen.attributes.position.count);
-  const paths=gardenPaths();
+  const {level,ground,field}=court(12),low=new Forms();
+  plantBanks(level,ground,low,field);
+  const geometry=low.geometry(),v=geometry.attributes.position;
+  const paths=gardenPaths().map(({points,width,main})=>({points,width,main}));
   const extra:{littleBridge?:{from:P2;to:P2;wide:number};gravel?:Rect;avenue?:Rect}=p;
   if(extra.littleBridge) {
     const {from,to,wide}=extra.littleBridge;
@@ -59,15 +59,15 @@ it('frames both lakes below the player, leaving every landing, walk, wisp and op
     const [u,w]=points[i];return {u,w,dx:x-u,dz:z-w,r:width/2};
   }));
   let spring=0,winter=0,high=0;
-  for(const v of [geometry.attributes.position,screen.attributes.position]) for(let i=0;i<v.count;i++) {
+  for(let i=0;i<v.count;i++) {
     const x=v.getX(i),z=v.getZ(i),h=v.getY(i)-ground.height(x,z);
-    if(v===geometry.attributes.position) high=Math.max(high,h);
+    high=Math.max(high,h);
     const bank=(o:typeof p.shallow|typeof p.lake)=>Math.hypot((x-o.x)/o.rx,(z-o.z)/o.rz);
     if(h>.3&&Math.abs(bank(p.shallow)-.92)<.17) spring++;
     if(h>.3&&Math.abs(bank(p.lake)-.86)<.13) winter++;
-    for(const zone of [p.open,p.duel,extra.gravel,extra.avenue]) if(zone&&x>zone.x0&&x<zone.x1&&z>zone.z0&&z<zone.z1) throw Error(`in fight or on gravel ${x},${z}`);
+    for(const zone of [p.open,p.duel,extra.gravel,extra.avenue,...clearings]) if(zone&&x>zone.x0&&x<zone.x1&&z>zone.z0&&z<zone.z1) throw Error(`in fight or on gravel ${x},${z}`);
     for(const {at:[u,v],into} of p.descents as readonly {at:P2;into:string}[]) {
-      const [d,w]=into==='-x'?[u-x,z-v]:[into==='-z'?v-z:z-v,x-u];
+      const [d,w]=into==='+x'?[x-u,z-v]:[into==='-z'?v-z:z-v,x-u];
       if(d>=0&&d<p.descentDeep&&Math.abs(w)<p.descentClear) throw Error(`on drop ${x},${z}`);
     }
     if(p.wispsRise.some(([u,v])=>Math.hypot(u-x,v-z)<1)) throw Error(`on wisp ${x},${z}`);
@@ -77,10 +77,10 @@ it('frames both lakes below the player, leaving every landing, walk, wisp and op
       if(Math.hypot(x-u-t*dx,z-w-t*dz)<r) throw Error(`on path ${x},${z}`);
     }
   }
-  const triangles=(geometry.index!.count+screen.index!.count)/3;
-  console.log('Bank + screen triangles, high mark (m), spring and winter tips:',triangles,high,spring,winter);
+  const triangles=geometry.index!.count/3;
+  console.log('Bank triangles, high mark (m), spring and winter tips:',triangles,high,spring,winter);
   expect(triangles).toBeLessThan(70000);
   expect(high).toBeLessThan(1.2);
   expect(Math.min(spring,winter)).toBeGreaterThan(200);
-  field.texture.dispose();geometry.dispose();screen.dispose();
+  field.texture.dispose();geometry.dispose();
 });

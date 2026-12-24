@@ -24,8 +24,10 @@ import { ARROW_WALK } from './arrowWalk';
 import { copeWalls, COPING, COPINGS_OF, POCKET } from './copings';
 import { pagoda } from './courtPagoda';
 import { GARDEN } from './garden';
+import { gardenDoors } from './gardenDoors';
 import { gardenEdge } from './gardenEdge';
 import { gardenLayouts } from './gardenLayouts';
+import { gardenScenes } from './gardenScenes';
 import { gardenParts } from './gardenParts';
 import { GARDEN_PLAN, type Rect } from './gardenPlan';
 import { GORGE_FILL, gorgeRocks } from './gorgeFill';
@@ -46,11 +48,15 @@ const GROUND: Rect = GARDEN_PLAN.bounds;
 /** the audience hall's corner: south of `z` the garden begins at `x` */
 const CORNER: { x: number; z: number } = GARDEN_PLAN.hallCorner;
 const GATE: { x0: number; x1: number; z: number } = GARDEN_PLAN.gate;
-const TERRACE: { top: number; up: Rect; floor: Rect; down: Rect; steps: number } = GARDEN_PLAN.terrace;
+const TERRACE: { top: number; up: Rect; passage: Rect; floor: Rect; down: Rect; steps: number } = GARDEN_PLAN.terrace;
 /** the east wall's outer face; it is as thick as the lane's garden wall, which it meets */
 const EAST_OUT = GROUND.x1 + ARROW_WALK.gardenWall.z1 - ARROW_WALK.gardenWall.z0;
 /** the outside of the wall across the hall, and of the two that go on from it to the west */
 const STEP_OUT = CORNER.z - 1;
+
+/** the pockets behind the inner wall begin a quarter of a metre inside it: in the east the mountain rises right behind that wall, and whoever hung flush between the
+ *  two never touched a zone that began at its face */
+const BEHIND = GROUND.z1 + 0.75;
 
 /** EVERY MEASURE of the walls. What the plan holds is read from it. */
 export const COURT = {
@@ -83,7 +89,10 @@ export const COURT = {
   beside: { top: 81, walls: [{ x0: -10, z0: 900, x1: -9, z1: 916 }, { x0: -9, z0: 900, x1: -8, z1: 916 }, { x0: 8, z0: 900, x1: 9, z1: 916 }, { x0: 9, z0: 900, x1: 10, z1: 916 }, { x0: -10, z0: 898, x1: -9, z1: 900 }, { x0: 9, z0: 898, x1: 10, z1: 900 }] as Rect[] },
 
   // the closing walls
-  inner: { z0: GROUND.z1, z1: GROUND.z1 + 1, top: 79, west: [GROUND.x0, -9] as Span, east: [9, GROUND.x1] as Span },
+  inner: { z0: GROUND.z1, z1: GROUND.z1 + 1, top: 79, west: [GROUND.x0, -9] as Span, east: [9, GROUND.x1] as Span,
+    /** OVER THE SPRING IT IS HIGHER: the raised path comes within 7 m of it, 4.5 m up. At 79 the Movement Audit left 0.17 m there, at 83 more than 4 m, and nobody gets round `from` to the
+     *  lower part (4.88 m, 24 Dec) */
+    spring: { from: 24, top: 83.4 } },
   /** THE WEST WALL's south end: from the step's outside, so that the corner is closed, to the storehouses' own west wall, on its line and to its top */
   west: { x0: WEST.west.x0, z0: STEP_OUT, x1: WEST.west.x1, z1: WEST.west.z0, top: WEST.top },
   /** THE STEP AT THE HALL: from the west wall to the hall's west wall, in line with the wall across the hall */
@@ -106,13 +115,15 @@ export const COURT = {
    *  the wall, from any place he can stand on this side */
   pockets: [
     // between the inner wall and the last stairwell / the forecourt's south wall
-    box3(GROUND.x0, 55, GROUND.z1 + 1, -21.3, 77, WEST.s4.z0),
-    box3(-21.3, 55, GROUND.z1 + 1, -10, 77, 906),
+    box3(GROUND.x0, 55, BEHIND, -21.3, 77, WEST.s4.z0),
+    box3(-21.3, 55, BEHIND, -10, 77, 906),
     // what is left of the storehouse alleys and the yard north of them, up to the stairwell's wall
     box3(GROUND.x0, 55, WEST.s4.z0, WEST.s4.x0, 77, WEST.west.z1),
     // east of the great stair, out to the east wall's outer face: the low ground behind the inner wall and what is left of the slot gorge (its floor 70), up to the upper ward's edge
-    box3(10, 55, GROUND.z1 + 1, EAST_OUT, 77, 906),
+    box3(10, 55, BEHIND, EAST_OUT, 77, 906),
     box3(30, 55, 906, EAST_OUT, 77, 916),
+    // ... and over it where the mountain rises right behind that wall: whoever slides off its top on that side comes to rest high on the slope
+    box3(62, 55, GROUND.z1 + 1, EAST_OUT, 90, 906),
     // the last stairwell over its filling (78), its walls 89.2, the forecourt's 81.5 and 0.6 m thick
     box3(-32.6, 77.5, 903.6, -22.3, 81.2, 934.4),
     // outside the west wall's south end, as beside the rest of it (`HILLSIDE`); south of here that zone's own strip lies beside the hall
@@ -343,7 +354,7 @@ const besideStair = (S: Site) => { for (const r of COURT.beside.walls) wall(S, r
 // ---------------------------------------------------------------------------------------------- the closing walls
 function innerWall(S: Site): void {
   const I = COURT.inner;
-  for (const [x0, x1] of [I.west, I.east]) wall(S, { x0, z0: I.z0, x1, z1: I.z1 }, I.top);
+  for (const [x0, x1, top] of [[...I.west, I.top], [I.east[0], I.spring.from, I.top], [I.spring.from, I.east[1], I.spring.top]]) wall(S, { x0, z0: I.z0, x1, z1: I.z1 }, top);
 }
 
 /** THE WEST WALL up to the storehouses' own, which stands on the garden's edge from there to the inner wall and beyond */
@@ -392,25 +403,13 @@ function westPiers(S: Site): void {
 }
 
 // ---------------------------------------------------------------------------------------------- the terrace
-/** THE TERRACE he comes in over: one mass of stone with a flight on either side, a balustrade along every edge that has none. On both sides of the way up the
- *  ground between it and the south wall stays open: 7 m deep, as wide as the terrace reaches past the gatehouse, and open to the garden. */
+/** THE WAY IN (`GARDEN_PLAN.terrace`): steps in the lane up to gate 3's passage, the passage's own floor and the landing behind it, broad steps down into the garden. The gates are placed
+ *  after this, so gate 3's bar fits itself over the raised floor. */
 function terrace(S: Site): void {
-  const { b } = S, { top, floor: F, up: U, down: D, steps: n } = TERRACE, p = COURT.parapet, foot = COURT.floor;
-  const base = (r: Rect) => r3(b.low(r.x0, r.z0, r.x1, r.z1) - 0.6), y0 = base(U), up = flight(S, U, '+z', n, foot, top, y0, 'stone');
-  // GATE 3's HOUSE stands before the flight on either side of its passage, and a step's face less than a metre from it leaves a slot that holds him: stone
-  // fills it up to that step
-  const G = ARROW_WALK.g3, close = up.filter((s) => s.box.min.z - G.z1 < 1 - 1e-6), last = close[close.length - 1].box;
-  if (last.min.z > G.z1) for (const [x0, x1] of [[G.x0, G.passage[0]], [G.passage[1], G.x1]]) up.push(b.solid(box3(x0, y0, G.z1, x1, last.max.y, last.min.z), 'stone', 'court-stair'));
-  S.stairs.push({ name: 'terrace, the way up', foot, top, steps: up });
-  S.stairs.push({ name: 'terrace, the way down', foot, top, steps: flight(S, D, '-z', n, foot, top, base(D), 'stone') });
-  b.solid(box3(F.x0, base(F), F.z0, F.x1, top, F.z1), 'stone', 'garden-terrace');
-  const south = r3(F.z0 + p.thick), north = r3(F.z1 - p.thick), west = r3(F.x0 + p.thick), east = r3(F.x1 - p.thick);
-  const rails: Rect[] = [
-    { x0: F.x0, z0: F.z0, x1: U.x0, z1: south }, { x0: U.x1, z0: F.z0, x1: F.x1, z1: south },
-    { x0: F.x0, z0: north, x1: D.x0, z1: F.z1 }, { x0: D.x1, z0: north, x1: F.x1, z1: F.z1 },
-    { x0: F.x0, z0: south, x1: west, z1: north }, { x0: east, z0: south, x1: F.x1, z1: north },
-  ];
-  for (const r of rails) b.solid(box3(r.x0, top, r.z0, r.x1, r3(top + p.high), r.z1), 'stone', 'garden-balustrade', { slideTop: true });
+  const { b } = S, { top, floor: F, up: U, down: D, passage: Q, steps: n } = TERRACE, foot = COURT.floor, base = (r: Rect) => r3(b.low(r.x0, r.z0, r.x1, r.z1) - 0.6);
+  S.stairs.push({ name: 'way in, up', foot, top, steps: flight(S, U, '+z', n, foot, top, base(U), 'stone') });
+  for (const r of [Q, F]) b.solid(box3(r.x0, base(r), r.z0, r.x1, top, r.z1), 'stone', 'garden-terrace');
+  S.stairs.push({ name: 'way in, down', foot, top, steps: flight(S, D, '-z', n, foot, top, base(D), 'stone') });
 }
 
 /** THE WALL WALK's DOOR INTO THE HALL, over its whole height, in one piece from its sill's foot: the sill goes. The opening over it is shut already
@@ -468,17 +467,17 @@ function westGap(S: Site): void {
 // ---------------------------------------------------------------------------------------------- the descents
 /** One place where a wave comes down: where he stands up on the wall's top, where he lands on the floor before it (both the middle of his feet), and the
  *  way he faces into the garden. */
-export interface GardenDescent { name: string; top: Vec3; foot: Vec3; into: Vec3; yaw: number }
+export interface GardenDescent { name: string; /** whose way down it is: summer 2, autumn 3, winter 4 */ group: 2 | 3 | 4; top: Vec3; foot: Vec3; into: Vec3; yaw: number }
 /** THE DESCENTS OF THIS LEVEL (`GARDEN_PLAN.descents`), their heights read from what is built: on the finished level the lifted ones. For the waves' builder.
  *  THE WALLS' TOPS SHED (`slideTop`): nobody can be set down there as on a floor, whoever stands up there has to be held by the wave itself. */
 export function gardenDescents(level: Level): GardenDescent[] {
   const ph = new PhysicsWorld(level), d = COURT.descent;
-  return GARDEN_PLAN.descents.map(({ name, at: [x, z], into: way }) => {
-    const into: Vec3 = { x: 0, y: 0, z: way === '+z' ? 1 : -1 };
+  return GARDEN_PLAN.descents.map(({ name, group, at: [x, z], into: way }) => {
+    const into: Vec3 = { x: way === '+x' ? 1 : 0, y: 0, z: way === '+z' ? 1 : way === '-z' ? -1 : 0 };
     const tx = x - into.x * d, tz = z - into.z * d, fx = x + into.x * d, fz = z + into.z * d;
     const top = Math.max(...level.solids.filter(({ box: q }) => tx > q.min.x && tx < q.max.x && tz > q.min.z && tz < q.max.z).map((s) => s.box.max.y));
     if (!Number.isFinite(top)) throw new Error(`the temple's garden: no wall stands at descent ${name} (${x}, ${z})`);
-    return { name, top: { x: tx, y: top, z: tz }, foot: { x: fx, y: ph.groundHeight(fx, fz, top).y, z: fz }, into, yaw: yawOf(into) };
+    return { name, group, top: { x: tx, y: top, z: tz }, foot: { x: fx, y: ph.groundHeight(fx, fz, top).y, z: fz }, into, yaw: yawOf(into) };
   });
 }
 
@@ -492,6 +491,13 @@ function returnFromPockets(level: Level): void {
     level.zones.push({ id, kind: 'deepWater', box: box3(q.min.x, q.min.y, q.min.z, q.max.x, q.max.y, q.max.z), tag: POCKET.tag, returnOnly: true });
     if (rec) (rec.replaced ??= []).push({ kind: 'zone', id, by: PALACE_BY, added: true });
   }
+}
+
+/** GATE 3's HOUSE GETS A ROOF: its flat top (86.8) lies 7.8 m over the temple's wall, 60 m from it, and somebody who had gone back out into the lane could get up there (World
+ *  Construction's search, 24 Dec). Five courses along x, the middle one the highest: whoever comes down on it slides off into the lane or before the terrace. */
+function wayInRoof(S: Site): void {
+  const { x0, x1, z0, z1 } = ARROW_WALK.g3;
+  stepped(S, { x0, z0, x1, z1 }, 'x', r3(LADDER.thickG3 + COURT.eave), [[1, 0], [1, 1], [1, 2], [1, 1], [1, 0]]);
 }
 
 // (the pieces of the other files through a function of our own: they import this one, and may not be read while it loads)
@@ -512,6 +518,7 @@ const PARTS: [string, (S: Site) => void][] = [
   ['east wall', eastWall],
   ['south wall', southWall],
   ['water gate', waterGrille],
+  ["roof of gate 3's house", wayInRoof],
   ['door into the hall', hallDoor],
   ['west ice', westIce],
   ['east piers', eastPiers],
@@ -521,6 +528,8 @@ const PARTS: [string, (S: Site) => void][] = [
   ["the last stairwell's foot", stairwellFoot],
   ["the last stairwell's filling", stairwellFilling],
   ['edge', (S) => gardenEdge(S)],
+  ['doors', (S) => gardenDoors(S)],
+  ['scenes', (S) => gardenScenes(S)],
   ['layouts', (S) => gardenLayouts(S)],
   ['pagoda', (S) => pagoda(S)],
   ['garden', (S) => gardenParts(S)],

@@ -10,7 +10,7 @@
 import type { Solid } from '../../core/contract';
 import { box3, Rng } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
-import { EMPRESS_DEN_LAST } from '../empressDen';
+import { empressDenOn } from '../empressDen';
 import { trunkBaseRadius } from '../trunks';
 import { denseCover } from './denseCover';
 import { Parts } from './kit';
@@ -21,6 +21,17 @@ type Rect = { x0: number; z0: number; x1: number; z1: number };
 const mm = (v: number) => Math.round(v * 1000) / 1000;
 
 export const EMPRESS_WOODS_ON = { on: true };
+/** The user's wish for the way to the maple wellspring (Captain 7585018d): direct sightline cleared, subtle trail stones, more bank cover. */
+export const DEN_WAY_ON = { on: true };
+export const DEN_WAY = {
+  line: [[27, 211], [36, 220], [45, 229], [52, 237], [62, 248]] as readonly P2[],
+  clear: 4.0,
+  /** Five trees flagged by World Art 2 (baf8a761) as hiding the wider maple crown from glade edge, trail and road */
+  crownSpots: [[48.271, 238.284], [53.698, 232.713], [20.7, 225.9], [13.552, 220.708], [37.364, 227.09]] as readonly P2[],
+  spotR: 1.8,
+} as const;
+export const inDirectWay = (x: number, z: number, m = 0): boolean =>
+  DEN_WAY_ON.on && (along(DEN_WAY.line, x, z) < DEN_WAY.clear + m || DEN_WAY.crownSpots.some(([cx, cz]) => Math.hypot(x - cx, z - cz) < DEN_WAY.spotR + m));
 /** her trees' decor tag: World Art's light summer crowns (`summer summer-wood`), and this wood's own name for its tests */
 export const EMPRESS_WOODS_TAG = 'summer summer-wood empress-woods';
 
@@ -64,7 +75,7 @@ export const EMPRESS_WOODS = {
    *  (Captain 6d6e7113; World Art 2 verified). Moved in place after planting so counts, ids and all other trees stay unchanged.
    *  (At (20.7, 225.9) scale 1.419 clips `inCrownLane` from the trail start by ~0.04 m; capping to 1.38 clears it.) */
   bendMoves: [
-    { from: [35.74, 224.857] as P2, to: [20.7, 225.9] as P2, maxScale: 1.38 },
+    { from: [35.74, 224.857] as P2, to: [11.0, 229.0] as P2, maxScale: 1.38 },
     { from: [38.698, 228.727] as P2, to: [30.2, 239.2] as P2, maxScale: Infinity },
   ],
 } as const;
@@ -90,6 +101,7 @@ const inPoly = (P: readonly P2[], x: number, z: number): boolean => {
 export function empressOpen(x: number, z: number, m = 0): boolean {
   const W = EMPRESS_WOODS;
   return inPoly(W.sight, x, z) || W.road.lines.some((l) => along(l, x, z) < W.road.clear + m) || along(W.trail.line, x, z) < W.trail.clear + m
+    || inDirectWay(x, z, m)
     || Math.hypot(x - W.glade.at[0], z - W.glade.at[1]) < W.glade.r + m || Math.hypot(x - W.shrine.at[0], z - W.shrine.at[1]) < W.shrine.clear + m;
 }
 
@@ -172,11 +184,11 @@ export function journeyEmpressWoods(ctx: JourneyCtx, late: readonly SolidSpec[] 
   // more or fewer would move the ids of all that is built later, up to the palace, and the thickets are laid one by one, each by those before it
   // (empressDen.test.ts, lateEdits.test.ts). Without the clearing `moved` is empty, and this is the ground itself
   const T = ctx.terrain;
-  const moved = EMPRESS_DEN_LAST.moved.every((m) => Math.abs(T.heights[m.i] - m.now) < 0.002) ? EMPRESS_DEN_LAST.moved : [];
+  const { moved, gone: taken } = empressDenOn(T);
   const heights = moved.length ? Array.from(T.heights) : T.heights;
   for (const m of moved) heights[m.i] = mm(m.was);
   // (only their boxes are asked: no piece of the level, so no id of it)
-  const gone = EMPRESS_DEN_LAST.gone.map(({ box }): Solid => ({ id: -1, box, material: 'wood', tag: 'trunk' }));
+  const gone = taken.map(({ box }): Solid => ({ id: -1, box, material: 'wood', tag: 'trunk' }));
   const { h, slope, whole, off, walls, toCastle, settled, clearOf, toWater, inside, treeAt, treeFits } = empressGround(moved.length ? { ...ctx, terrain: { ...T, heights }, ground: { ...ctx.ground, solids: [...ctx.ground.solids, ...gone] } } : ctx, late);
   const rng = new Rng(ctx.seed * 7727 + 41);
   // (each with its own four numbers, 0 … 1)

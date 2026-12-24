@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { HitInfo, Level, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
-import { angleDiff, distXZ, type Vec3 } from '../../core/math';
+import { angleDiff, box3, clamp, distXZ, Rng, type Box3, type Vec3 } from '../../core/math';
 import { findAssassinationTarget, isMajorEnemy } from '../shared/perception';
 import { AMBUSH, BANDIT_KING, KNOCKDOWN, MOVE } from '../shared/tuning';
 import { arenaLevel, arenaSpawns } from './arena';
@@ -663,6 +663,67 @@ describe('ground', () => {
     alert(w, w.berserkers()[0]);
     w.run(8, immortal(w));
     expect(w.events('enemyTelegraph')).toEqual([]);
+  });
+});
+
+describe("a shrine's quiet", () => {
+  type Asks = { atShrine(c: unknown, at: Vec3): boolean; laneClear(c: unknown, at: Vec3): boolean };
+  const withShrine = (pos: Vec3, quiet?: Box3[]) => {
+    const level = flat();
+    level.checkpoints = [{ id: 1, pos, radius: 4, shrine: true, ...(quiet ? { quiet } : {}) } as never];
+    return level;
+  };
+  it('one that names its own: no attack at a player in its boxes; one outside them is attacked, at the shrine itself', () => {
+    const tells = (quiet: Box3) => {
+      const w = setup([spawn(701, at(0, 0, 6))], at(0, 0, 0), withShrine(at(0, 0, 0), [quiet]));
+      w.step();
+      alert(w, w.berserkers()[0]);
+      w.run(8, immortal(w, at(0, 0, 0)));
+      return w.events('enemyTelegraph').length;
+    };
+    expect(tells(box3(-2, -1, -2, 2, 3, 2))).toBe(0);
+    expect(tells(box3(20, -1, -2, 24, 3, 2))).toBeGreaterThan(0);
+  });
+  it('one that names its own: no charge whose line leads through its boxes; past them, under them or short of them it may', () => {
+    const clear = (quiet: Box3) => {
+      const w = setup([spawn(701, at(0, 0, 8))], at(0, 0, -1.5), withShrine(at(0, 0, 3), [quiet]));
+      w.step();
+      const b = w.berserkers()[0];
+      Object.assign(b.pos, at(0, 0, 8));
+      return (b as unknown as Asks).laneClear(w.ctx(), at(0, 0, -1.5));
+    };
+    expect(clear(box3(-1, -1, 2, 1, 3, 4)), 'between them').toBe(false);
+    expect(clear(box3(-1, -1, -1.9, 1, 3, -1.7)), 'behind the player, before the end of the line').toBe(false);
+    expect(clear(box3(2, -1, 2, 4, 3, 4)), 'beside the line, within 3 m of the shrine').toBe(true);
+    expect(clear(box3(-1, 2.9, 2, 1, 6, 4)), 'over it').toBe(true);
+    expect(clear(box3(-1, -1, -6, 1, 3, -3)), 'beyond its end').toBe(true);
+  });
+  it('one without boxes: the old answers at 200 random places round it, for the player and for the line of a charge', () => {
+    const level = withShrine(at(0, 0, 0));
+    const w = setup([spawn(701, at(0, 0, 8))], at(0, 0, 30), level);
+    w.step();
+    const b = w.berserkers()[0], asks = b as unknown as Asks, S = level.checkpoints[0].pos;
+    const rng = new Rng(17);
+    const count = { near: 0, crossed: 0 };
+    for (let i = 0; i < 200; i++) {
+      S.y = rng.range(-4, 4);
+      const p = at(rng.range(-4, 4), rng.range(-2, 2), rng.range(-4, 4));
+      const near = Math.hypot(p.x, p.z) <= B.shrine && Math.abs(S.y - p.y) <= 3;
+      if (near) count.near++;
+      expect(asks.atShrine(w.ctx(), p)).toBe(near);
+      // the line: from a random place toward a random player, B.rush.maxDistance long, as near to the shrine as it comes
+      const from = at(rng.range(-12, 12), 0, rng.range(-12, 12)), to = at(rng.range(-12, 12), 0, rng.range(-12, 12));
+      Object.assign(b.pos, from);
+      const d = distXZ(from, to), f = { x: (to.x - from.x) / d, z: (to.z - from.z) / d };
+      const s = clamp(-(from.x * f.x + from.z * f.z), 0, B.rush.maxDistance);
+      const crossed = Math.hypot(from.x + f.x * s, from.z + f.z * s) <= B.shrine && Math.abs(S.y) <= 3;
+      if (crossed) count.crossed++;
+      expect(asks.laneClear(w.ctx(), to), `from ${from.x}, ${from.z} to ${to.x}, ${to.z}, the shrine at ${S.y}`).toBe(!crossed);
+    }
+    for (const n of [count.near, count.crossed]) {
+      expect(n).toBeGreaterThan(10);
+      expect(n).toBeLessThan(190);
+    }
   });
 });
 

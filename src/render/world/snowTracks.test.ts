@@ -107,6 +107,37 @@ it('follows gentle slopes and rejects rock, ice, shore, wood, paving, water, ste
   flags.step(1); expect(flags.g.instanceCount).toBe(0);
 });
 
+it('prints on exposed snapped ends and spans at deck height, never over the lip or on bare boards',()=>{
+  for(const [tag,material,snow] of [
+    ['broken-bridge','wood',true], ['bridge-span','wood',true], ['bridge-span','stone',true],
+    ['bridge','wood',true], ['lake-bridge','wood',true], ['broken-bridge-post','wood',false],
+    ['walk-stair','stone',true], ['temple-step','stone',true],
+  ] as const) {
+    const {tracks,plant,step,g,attr}=setup(l=>{
+      l.solids=[{id:1,material,tag,box:box3(-2,68.53,-.6,2,69,.6)}];
+      l.rivers=[{points:[{x:0,y:-4},{x:0,y:4}],widths:[3,3],surfaceY:[67,67],flow:1}];
+    },undefined,[new T.Box3(new T.Vector3(1,72,-1),new T.Vector3(2,73,1))]);
+    const pos={x:0,y:69,z:0};
+    expect(tracks.snowOnSurface(0,69,0),tag).toBe(snow);
+    expect(tracks.snowOnSurface(0,66,0)).toBe(false);
+    expect(tracks.snowOnSurface(1.5,69,0)).toBe(false);
+    step(1,{pos});
+    if(snow) expect(attr.origin.getY(0)).toBeCloseTo(tag==='bridge' ? 69.03 : 69);
+    for(const x of [-1.9,.9,1.5,2.5]) { plant.x=x; step(2,{pos}); }
+    expect(g.instanceCount,tag).toBe(snow ? 1 : 0);
+  }
+});
+
+it('leaves the bare red deck between four forest lantern posts dry',()=>{
+  const {tracks,step,g}=setup(l=>{
+    l.solids=[{id:1,material:'wood',leg:4,group:42,tag:'bridge',box:box3(-2,65,-1,2,66,1)}];
+    for(const x of [-1.8,1.8]) for(const z of [-1.2,1.2]) l.solids.push({id:l.solids.length+1,
+      material:'wood',leg:4,group:42,tag:'forest-bridge-post',box:box3(x-.1,65,z-.1,x+.1,67,z+.1)});
+  });
+  expect(tracks.snowOnSurface(0,66,0)).toBe(false);
+  step(1); expect(g.instanceCount).toBe(0);
+});
+
 it('keeps steps, landings and the whole roll brush off covered floors without sheltering the roof itself',()=>{
   const eave=new T.Box3(new T.Vector3(0,70,-1),new T.Vector3(3,71,1));
   const carpet=new T.Box3(new T.Vector3(-4,66.012,-1),new T.Vector3(-3,66.012,1));

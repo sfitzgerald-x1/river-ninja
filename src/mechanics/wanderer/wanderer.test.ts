@@ -1,15 +1,19 @@
 // THE RONIN (class 'wanderer'): the draw slash and its lane, the guard, the shuriken at a runner, two at once, the basics.
-import { afterEach, describe, expect, it } from 'vitest';
-import type { EnemySpawn, HitKind, Level, Solid, Zone } from '../../core/contract';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { Action, EnemySpawn, HitKind, Level, Solid, Zone } from '../../core/contract';
+import { BODY_SIZE } from '../../core/contract';
 import { angleDiff, box3, norm3, Rng, sub3, type Vec3 } from '../../core/math';
 import { arena, flatLevel, solid } from '../archer/testkit';
 import { GameEye } from '../combat/fighter';
+import { squadFor } from '../enemies';
+import { BERSERK_RESPECT, BerserkRespect } from '../shared/berserkRespect';
 import { deliverHit, makeHit, type MechanicsHitInfo } from '../shared/damage';
 import { DENSE_FULL_DEPTH, denseDepth } from '../shared/growth';
 import { onCap } from '../shared/kinematics';
 import { findAssassinationTarget, stealthOf } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
 import { ABILITY } from '../shared/tuning';
+import { setWord, WORD } from './bench';
 import { RONIN_POST_CLEAR, roninPostProblems, WANDERER as W, WANDERER_AI, WANDERER_ROW, WandererActor } from './index';
 
 const W_SHRINE = WANDERER_AI.shrineClear;
@@ -51,6 +55,7 @@ const setUnseen = (s: number) => void ((W.view as { unseen: number }).unseen = s
 const TRUNK = { ...W.trunk };
 const setTrunk = (o: Partial<{ after: number; clear: number }>) => void Object.assign(W.trunk, o);
 afterEach(() => {
+  setWord(WORD);
   setTrunk(TRUNK);
   (W.chase as { on: boolean }).on = true;
   setUnseen(UNSEEN);
@@ -861,6 +866,50 @@ describe('a player he cannot answer', () => {
     }, 120_000);
 });
 
+describe("a shrine's quiet", () => {
+  type Asks = { onShrine(c: unknown, at: Vec3): boolean; sheltered(c: unknown, at: Vec3): boolean };
+  const withShrine = (pos: Vec3, quiet?: ReturnType<typeof box3>[]): Level => ({ ...flatLevel(), checkpoints: [{ id: 42, name: 'shrine', pos, shrine: true, ...(quiet ? { quiet } : {}) }] }) as Level;
+  it('one that names its own: he begins nothing at a player in its boxes, and attacks one outside them, at the shrine itself', () => {
+    const fight = (quiet: ReturnType<typeof box3>) => {
+      const w = mk([ronin(50, P(0, 6))], P(0, 0), withShrine(P(0, 0), [quiet]));
+      manyHearts(w);
+      w.alertAll();
+      w.run(10);
+      const s = w.r[0].stats;
+      return s.draws + s.cuts + s.throws;
+    };
+    expect(fight(box3(-3, -1, -3, 3, 3, 3))).toBe(0);
+    expect(fight(box3(-3, -1, -12, 3, 3, -9))).toBeGreaterThan(0);
+  });
+  it('one that names its own is the whole answer for his attacks and for his throws', () => {
+    const w = mk([ronin(50, P(0, 40))], P(0, 30), withShrine(P(0, 0), [box3(-3, -1, 4, 3, 3, 9)]));
+    const r = w.r[0] as unknown as Asks;
+    for (const [at, quiet] of [[P(0, 6), true], [P(0, 0), false], [P(0, 10), false], [P(0, 6, 3.5), false]] as const) {
+      expect(r.onShrine(w.ctx(), at), `${at.z}, ${at.y} m up: attacks`).toBe(quiet);
+      expect(r.sheltered(w.ctx(), at), `${at.z}, ${at.y} m up: throws`).toBe(quiet);
+    }
+  });
+  it('one without boxes: the old answers at 200 random places round it, for his attacks (3 m, ± 3 m) and his throws (15 m, any height)', () => {
+    const S = P(5, -4, 1);
+    const w = mk([ronin(50, P(0, 40))], P(0, 30), withShrine(S));
+    const r = w.r[0] as unknown as Asks;
+    const rng = new Rng(13);
+    const count = { near: 0, far: 0 };
+    for (let i = 0; i < 200; i++) {
+      const wide = i % 2 ? 20 : 4;
+      const at = P(S.x + rng.range(-wide, wide), S.z + rng.range(-wide, wide), S.y + rng.range(-5, 5));
+      const d = Math.hypot(at.x - S.x, at.z - S.z);
+      const near = d <= W_SHRINE && Math.abs(at.y - S.y) <= 3, far = d <= W.flee.shrineClear;
+      if (near) count.near++;
+      if (far) count.far++;
+      expect(r.onShrine(w.ctx(), at)).toBe(near);
+      expect(r.sheltered(w.ctx(), at)).toBe(far);
+    }
+    expect(count.near).toBeGreaterThan(10);
+    expect(count.far).toBeLessThan(190);
+  });
+});
+
 describe('his post and the shrines', () => {
   const place = (post: Vec3, solids: Parameters<typeof flatLevel>[0] = []): Level => {
     const l = { ...flatLevel(solids), checkpoints: [{ id: 42, name: 'shrine', pos: P(0, 0), shrine: true }] } as Level;
@@ -874,6 +923,17 @@ describe('his post and the shrines', () => {
     expect(roninPostProblems(place(P(0, 15), [solid(box3(-8, 0, 7, 8, 6, 8))]))).toHaveLength(0); // out of its sight
     const reds = place(P(0, 9));
     expect(roninPostProblems({ ...reds, spawns: { ...reds.spawns, enemies: [{ id: 61, kind: 'ninja', class: 'blade', pos: P(0, 9), yaw: 0, groupId: 5 }] } })).toHaveLength(0);
+  });
+  it('of a shrine that names its own quiet the level check looks from its boxes, not from round the shrine', () => {
+    const own = (l: Level, quiet: ReturnType<typeof box3>) => ({ ...l, checkpoints: l.checkpoints.map((c) => ({ ...c, quiet: [quiet] })) }) as Level;
+    // (a wall hides him from the shrine and what is round it, not from a box off to the side)
+    const hidden = place(P(0, 15), [solid(box3(-8, 0, 7, 8, 6, 8))]);
+    expect(roninPostProblems(hidden)).toHaveLength(0);
+    expect(roninPostProblems(own(hidden, box3(-20, -1, -2, -16, 3, 2)))).toHaveLength(1);
+    // (and the other way round: he is seen from the shrine, but not from its box behind a wall)
+    const open = place(P(0, 9), [solid(box3(-20, 0, -6, 20, 6, -5))]);
+    expect(roninPostProblems(open)).toHaveLength(1);
+    expect(roninPostProblems(own(open, box3(-2, -1, -12, 2, 3, -10)))).toHaveLength(0);
   });
   it('at a lawful post nothing thrown from the shrine\'s ground reaches him', () => {
     const reach: string[] = [];
@@ -1218,7 +1278,8 @@ describe('the basics', () => {
     console.log(`parries of a player who only swings: ${sides.join(' ')}`);
     expect(new Set(sides).size).toBe(3);
   });
-  describe('the player is berserk: he gives ground and parries', () => {
+  describe('the player is berserk: he gives ground and parries (as long as his word is not on the shared list)', () => {
+    beforeEach(() => setWord(false));
     const rage = (at: Vec3, level?: Level) => {
       const w = mk([ronin(50, P(0, 0), Math.PI)], at, level);
       w.player.grantAbility?.('berserk');
@@ -1299,6 +1360,305 @@ describe('the basics', () => {
       expect(spins).toBeGreaterThan(2);
       expect(hurt).toBe(1);
       expect(r.hp()).toBeGreaterThanOrEqual(r.maxHp() - 40);
+    });
+  });
+  describe('BERSERK, THE SHARED RULE (his word on the list): wary, then away', () => {
+    /** Him at the middle, alert, on guard; the player turns berserk when `s.on` says so, and looks at him through a camera 5 m behind. */
+    const meet = (at: Vec3, o: { level?: Level; id?: number; extra?: Partial<EnemySpawn>; others?: EnemySpawn[]; word?: boolean } = {}) => {
+      setWord(o.word ?? true);
+      const w = mk([ronin(o.id ?? 50, P(0, 0), Math.PI, o.extra), ...(o.others ?? [])], at, o.level);
+      manyHearts(w);
+      const r = w.r[0];
+      const s = { on: false };
+      const view = w.player.view.bind(w.player);
+      w.player.view = () => ({ ...view(), berserk: s.on });
+      const look = (down: Action[] = []) => {
+        const p = w.player.pos;
+        const a = yawToward(p, r.pos);
+        w.setCamera(a);
+        return Object.assign(w.input(down), { cameraPos: P(p.x - Math.sin(a) * 5, p.z - Math.cos(a) * 5, p.y + 2), fovY: Math.PI / 3, aspect: 16 / 9 });
+      };
+      r.notice(w.ctx(), { ...w.player.pos }, 'group');
+      expect(until(w, () => r.guard() === 'deflect', 3, look)).toBe(true);
+      const respect = (r as unknown as { respect: BerserkRespect }).respect;
+      const gap = () => Math.hypot(r.pos.x - w.player.pos.x, r.pos.z - w.player.pos.z);
+      /** The player `m` from him, on the side he faces (`behind`: at his back). */
+      const put = (m: number, behind = false) => {
+        const k = behind ? -m : m;
+        Object.assign(w.player.pos, { x: r.pos.x + Math.sin(r.yaw) * k, z: r.pos.z + Math.cos(r.yaw) * k });
+      };
+      const off = () => Math.abs(angleDiff(r.yaw, yawToward(r.pos, w.player.pos)));
+      const tells = () => w.events('enemyTelegraph', (p) => p.enemyId === r.id).map((e) => e.time);
+      /** More than half of his health in one light blow at his back. */
+      const half = () => {
+        put(1.4, true);
+        const hp = r.hp();
+        strike(w, r, 'swipe', { damage: 56 });
+        expect(hp - r.hp()).toBe(56);
+      };
+      return { w, r, s, look, respect, gap, put, off, tells, half };
+    };
+    const rage = (f: ReturnType<typeof meet>) => {
+      f.s.on = true;
+      f.w.step(f.look());
+      expect(f.respect.state()).toBe('wary');
+    };
+
+    it('WARY: he gives ground with his own evasions, his face to the player, and begins nothing', () => {
+      const f = meet(P(0, -3));
+      const { w, r } = f;
+      rage(f);
+      const before = f.tells().length;
+      let farthest = 0;
+      for (let k = 0; k < 280; k++) {
+        if (k % 40 === 0) f.put(2.5);
+        w.step(f.look());
+        expect(act(r).endsWith('Tell'), act(r)).toBe(false);
+        expect(f.off(), `step ${k}`).toBeLessThan(0.5);
+        farthest = Math.max(farthest, f.gap());
+      }
+      expect(farthest).toBeGreaterThan(4.5);
+      expect(f.tells().length).toBe(before);
+      expect(f.respect.state()).toBe('wary');
+    });
+    it('WARY: his parry stays as it is today: front blows glance off, one at his back lands and counts toward the half', () => {
+      const f = meet(P(0, -3));
+      const { w, r } = f;
+      rage(f);
+      expect(until(w, () => r.guard() === 'deflect' && act(r) === 'none', 2, f.look)).toBe(true);
+      f.put(1.6);
+      strike(w, r, 'swipe');
+      expect(r.hp()).toBe(r.maxHp());
+      expect(act(r), 'he parries on the move').toBe('none');
+      f.put(1.6);
+      strike(w, r, 'heavy', { heavy: true, pierce: true, damage: 22 });
+      expect(r.hp(), 'front heavy parried as today').toBe(r.maxHp());
+      f.put(1.4, true);
+      strike(w, r, 'swipe');
+      expect(r.hp()).toBe(r.maxHp() - 10);
+      expect(f.respect.cost()).toBe(10);
+    });
+    it('a warning whose line is not fixed is taken back; one whose line is fixed runs out, and nothing follows it', () => {
+      for (const fixed of [false, true]) {
+        const f = meet(P(0, -7));
+        const { w, r } = f;
+        expect(until(w, () => act(r) === 'drawTell' && (!fixed || !!r.debug().lane?.locked), 8, f.look)).toBe(true);
+        const before = f.tells().length;
+        rage(f);
+        if (!fixed) expect(act(r)).not.toBe('drawTell');
+        let ran = false;
+        w.run(4, () => f.look(), () => void (ran ||= act(r) === 'lunge'));
+        expect(ran, fixed ? 'fixed' : 'not fixed').toBe(fixed);
+        expect(f.tells().length).toBe(before);
+      }
+    });
+    it('in a battle he gives the turn back with the warning he drops', () => {
+      const level: Level = { ...flatLevel(), battles: [{ groupId: 5, gap: 0.4 }] };
+      level.spawns = { ...level.spawns, enemies: [ronin(50, P(0, 0))] };
+      const f = meet(P(0, -7), { level });
+      const { w, r } = f;
+      const turn = squadFor(w.sim.physics, 5).turn!;
+      expect(until(w, () => act(r) === 'drawTell', 10, f.look)).toBe(true);
+      expect(turn.current()).toBe(r.id);
+      rage(f);
+      expect(turn.current()).toBeNull();
+      w.run(2, () => f.look(), () => expect(turn.current()).toBeNull());
+      expect(turn.stats).toMatchObject({ overran: 0, clashes: 0 });
+    });
+
+    it('AWAY: more than half of his health gone, he is off to 9 m, and off again each time the player is within 5 m, his face to him', () => {
+      const f = meet(P(0, -3));
+      const { w, r } = f;
+      rage(f);
+      f.half();
+      let quick = 0;
+      const each = () => {
+        if (++quick > 40) expect(f.off(), act(r)).toBeLessThan(0.6);
+        expect(act(r).endsWith('Tell')).toBe(false);
+      };
+      const out = () => {
+        for (let k = 0; k < 150 && f.gap() < BERSERK_RESPECT.keep; k++) {
+          w.step(f.look());
+          each();
+        }
+        expect(f.gap()).toBeGreaterThanOrEqual(BERSERK_RESPECT.keep);
+        expect(f.respect.state()).toBe('away');
+        expect(until(w, () => act(r) === 'none', 1, f.look)).toBe(true);
+        w.run(0.1, () => f.look()); // (he has landed, and sees that he is far enough)
+      };
+      out();
+      expect(r.stats.breakAways).toBeGreaterThan(0);
+      for (let n = 0; n < 3; n++) {
+        const leaps = r.stats.breakAways;
+        f.put(7); // (not near enough yet)
+        for (let k = 0; k < 10; k++) {
+          w.step(f.look());
+          each();
+        }
+        expect(r.stats.breakAways, 'at 7 m').toBe(leaps);
+        f.put(4.5);
+        out();
+        expect(r.stats.breakAways, 'at 4.5 m').toBeGreaterThan(leaps);
+      }
+      expect(r.hp(), 'nothing heals him').toBe(r.maxHp() - 56);
+    });
+    it('AWAY: he does not leap behind cover: a player who looks at him has him out of the picture for 1 s at most', () => {
+      // (`half` puts the player at his back, so the straight way out is toward -z: the pillar stands before the place he would land)
+      const f = meet(P(0, -3), { level: flatLevel([solid(box3(-1, 0, -6, 1, 5, -5))]) });
+      const { w, r } = f;
+      rage(f);
+      f.half();
+      let hid = 0;
+      let longest = 0;
+      let last = f.look();
+      w.run(4, () => (last = f.look()), () => {
+        hid = w.sim.physics.lineOfSight(last.cameraPos, P(r.pos.x, r.pos.z, r.pos.y + 1.2)) ? 0 : hid + 1 / 60;
+        longest = Math.max(longest, hid);
+      });
+      expect(r.stats.breakAways).toBeGreaterThan(0);
+      expect(f.gap()).toBeGreaterThan(W.respect.near);
+      expect(longest).toBeLessThanOrEqual(BERSERK_RESPECT.unseen + 1e-6);
+    });
+    it('AWAY: from a player who turns his back on him he comes round into the picture again by himself', () => {
+      // (9 m behind that back, and 4 m behind the camera, no leap of his ends in the picture: NOT within 1 s. That bar is for a player who looks for him)
+      const f = meet(P(0, -3));
+      const { w, r } = f;
+      rage(f);
+      f.half();
+      w.run(2, () => f.look());
+      const turned = w.camera() + Math.PI;
+      let hid = 0;
+      let longest = 0;
+      for (let k = 0; k < 240; k++) {
+        const p = w.player.pos;
+        w.setCamera(turned);
+        w.step(Object.assign(w.input(), { aimDir: { x: Math.sin(turned), y: -1e-6, z: Math.cos(turned) }, cameraPos: P(p.x - Math.sin(turned) * 5, p.z - Math.cos(turned) * 5, 2), fovY: Math.PI / 3, aspect: 16 / 9 }));
+        const c = P(p.x - Math.sin(turned) * 5, p.z - Math.cos(turned) * 5);
+        const depth = (r.pos.x - c.x) * Math.sin(turned) + (r.pos.z - c.z) * Math.cos(turned);
+        const side = Math.abs((r.pos.x - c.x) * Math.cos(turned) - (r.pos.z - c.z) * Math.sin(turned));
+        hid = depth > 0 && side <= depth * Math.tan(Math.PI / 6) * (16 / 9) ? 0 : hid + 1 / 60;
+        longest = Math.max(longest, hid);
+      }
+      console.log(`a player who turns his back on him: ${longest.toFixed(2)} s until he is in the picture`);
+      expect(longest).toBeLessThanOrEqual(3);
+    });
+    it('AWAY: chased for a whole Berserk he never leaves his ground nor enters deep water', () => {
+      const ground = [box3(-9, -1, -9, 9, 4, 9)];
+      const level = flatLevel([], [zone('deepWater', box3(4, -3, -9, 9, 0.5, 9))]);
+      for (const id of [50, 57, 64]) {
+        const f = meet(P(0, -3), { level, id, extra: { ground } });
+        const { w, r } = f;
+        rage(f);
+        f.half();
+        w.run(4.5, () => f.look(['forward']), () => {
+          expect(r.pos.x, 'the water').toBeLessThanOrEqual(4);
+          expect(r.pos.x).toBeGreaterThanOrEqual(-9);
+          expect(Math.abs(r.pos.z)).toBeLessThanOrEqual(9);
+        });
+        expect(r.stats.breakAways, `${id}`).toBeGreaterThan(0);
+      }
+    });
+    it('AWAY: he leads the player nowhere within 24 m of the post of another group', () => {
+      const red: EnemySpawn = { id: 60, kind: 'ninja', class: 'blade', pos: P(0, -34), yaw: Math.PI, groupId: 6 }; // (on his straight way out, see `half`)
+      const level = flatLevel();
+      level.spawns = { ...level.spawns, enemies: [red] };
+      const f = meet(P(0, -3), { level, others: [red] });
+      const { w, r } = f;
+      rage(f);
+      f.half();
+      let nearest = Infinity;
+      w.run(4.5, () => f.look(['forward']), () => void (nearest = Math.min(nearest, Math.hypot(r.pos.x, r.pos.z + 34))));
+      expect(r.stats.breakAways).toBeGreaterThan(0);
+      expect(nearest).toBeGreaterThanOrEqual(W.respect.others - 0.3);
+    });
+    it('AWAY, and no way out: he stands on his ground, guards as he can, and blows land', () => {
+      const ground = [box3(-1.6, -1, -2, 1.6, 4, 1.6)];
+      const f = meet(P(0, -1.8), { extra: { ground } });
+      const { w, r } = f;
+      rage(f);
+      f.half();
+      Object.assign(w.player.pos, { x: 0, z: -1.8 });
+      expect(until(w, () => f.respect.state() === 'away' && act(r) === 'none' && r.guard() === 'deflect' && f.off() < 0.3, 2, f.look)).toBe(true);
+      w.run(0.5, () => f.look());
+      expect(r.stats.breakAways).toBe(0);
+      expect(Math.abs(r.pos.x)).toBeLessThanOrEqual(1.6);
+      expect(r.pos.z).toBeLessThanOrEqual(1.6);
+      const hp = r.hp();
+      f.put(1.5);
+      strike(w, r, 'swipe');
+      expect(r.hp(), 'a light one').toBe(hp);
+      strike(w, r, 'heavy', { heavy: true, pierce: true, damage: 22 });
+      expect(r.hp(), 'a heavy one').toBeLessThan(hp);
+    });
+
+    it('BERSERK ENDS: nothing of his begins for 0.5 s, whatever hurries him, then he fights on with the health he has', () => {
+      for (const id of [50, 57, 64, 71])
+        for (const [name, hurry] of [['left alone', false], ['two light blows at his guard', true]] as const) {
+          const f = meet(P(0, -3), { id });
+          const { w, r } = f;
+          rage(f);
+          w.run(1.5, () => f.look());
+          const hp = r.hp();
+          f.s.on = false;
+          const end = w.sim.time; // (the step on which he first sees that it is over)
+          const n = f.tells().length;
+          w.step(f.look());
+          expect(f.respect.state()).toBe('none');
+          if (hurry) {
+            f.put(1.8);
+            for (let k = 0; k < 2; k++) strike(w, r, 'swipe');
+          }
+          expect(until(w, () => f.tells().length > n, 8, f.look), `${id}, ${name}: he goes on`).toBe(true);
+          expect(f.tells()[n] - end, `${id}, ${name}`).toBeGreaterThanOrEqual(W.respect.after - 1e-6);
+          expect(r.hp()).toBeLessThanOrEqual(hp);
+        }
+    });
+
+    // THE CONTROL. Without his word none of the rule's code runs at all; and the print of these fights is to be the same with main's own
+    // wanderer.ts: `git checkout origin/main -- src/mechanics/wanderer/wanderer.ts`, run this row, compare the line it logs
+    it('CONTROL: without his word none of it is ever asked, and a fight with Berserk is the old one, step for step', () => {
+      const proto = WandererActor.prototype as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>;
+      const rule = BerserkRespect.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
+      const names = ['watchRespect', 'inFrameNow', 'yieldGround', 'backStep', 'breakAway', 'nearStrangers'];
+      const own = names.map((n) => proto[n]);
+      const step = rule.step;
+      let calls = 0;
+      names.forEach((n, k) => {
+        const f = own[k];
+        if (f) proto[n] = function (this: unknown, ...a: unknown[]) { calls++; return f.apply(this, a); };
+      });
+      rule.step = function (this: unknown, ...a: unknown[]) { calls++; return step.apply(this, a); };
+      const fights = (word: boolean) => {
+        let print = 2166136261;
+        for (const id of [50, 57, 64]) {
+          const f = meet(P(0, -5), { id, word });
+          const { w, r } = f;
+          for (let k = 0; k < 1500; k++) {
+            f.s.on = k >= 240 && k < 540; // (5 s of it, the player on him with both buttons all the while)
+            const i = f.look(f.gap() > 1.6 ? ['forward'] : []);
+            const press = k % 36 ? 'attack' : 'heavy';
+            if (k % 12 === 0) i.pressed[press] = i.down[press] = true;
+            w.step(i);
+            for (const c of `${r.pos.x} ${r.pos.y} ${r.pos.z} ${r.yaw} ${act(r)} ${r.hp()} ${r.guard()};`) print = Math.imul(print ^ c.charCodeAt(0), 16777619) >>> 0;
+          }
+        }
+        return print.toString(16);
+      };
+      try {
+        const old = fights(false);
+        console.log(`RONIN CONTROL, his word not on the list: ${old}`);
+        expect(calls).toBe(0);
+        expect(fights(false), 'the same fights again').toBe(old);
+        if (own[0]) {
+          expect(fights(true), 'with his word').not.toBe(old); // (this print does see the rule)
+          expect(calls).toBeGreaterThan(0);
+        }
+      } finally {
+        names.forEach((n, k) => {
+          if (own[k]) proto[n] = own[k];
+        });
+        rule.step = step;
+      }
     });
   });
   it('unaware: he can be assassinated, and his guard is down', () => {
@@ -2322,8 +2682,8 @@ describe('the basics', () => {
     /** WHO CAN END A TELL: every method that calls `dropAttack` or `takeBack`, read from the source, and the way below that asks it. */
     const ENDERS: Record<string, string> = {
       lockLane: 'feet, seen', step: 'runs', react: 'heavy', becomeSearching: 'lost', becomeUnaware: 'calm', playerDown: 'down',
-      watchFury: 'berserk', receiveHit: 'dropped (struck out of hiding)', furyHit: 'dropped (a heavy blow while he is berserk)', takeBack: 'all who call it',
-      runAction: 'a throw: no tell of a slash', die: 'dies', retire: 'retired', callOff: 'off',
+      watchFury: 'berserk', watchRespect: 'berserk (with his word on the shared list)', receiveHit: 'dropped (struck out of hiding)', furyHit: 'dropped (a heavy blow while he is berserk)', takeBack: 'all who call it',
+      runAction: 'a throw: no tell of a slash', die: 'dies', retire: 'retired', callOff: 'off', enter: 'entrance (enter calls off any open warning)',
     };
     it('each method that can end a tell has its way below', () => {
       const found = new Set<string>();
@@ -3306,5 +3666,166 @@ describe('the basics', () => {
     });
     expect(w.r[0].stats.draws).toBeGreaterThan(1);
     expect(w.r[0].stats.cuts).toBeGreaterThan(0);
+  });
+});
+
+describe('KEEPER ENTRANCE (garden battle: enter / skipEnter)', () => {
+  const CLEAR = W.radius + BODY_SIZE.player.radius;
+  /** The bridge: a deck 0.5 m up, 4 m wide, its middle at z = 0. */
+  const bridge = () => flatLevel([solid(box3(-2, 0, -9, 2, 0.5, 9))]);
+  const MID = P(0, 0, 0.5);
+  const steps = (secs: number) => Math.ceil(secs * 60 - 1e-6);
+  const apart = (w: World, r: WandererActor) => Math.hypot(w.player.pos.x - r.pos.x, w.player.pos.z - r.pos.z);
+  const facing = (w: World, r: WandererActor) => Math.abs(angleDiff(r.yaw, yawToward(r.pos, w.player.pos)));
+  /** Over, and ready to fight: nothing has begun yet. */
+  const ready = (w: World, r: WandererActor, what: string) => {
+    expect(r.awareness(), what).toBe('alert');
+    expect(r.guard(), what).toBe('deflect');
+    expect(r.view().stance, what).toBe('guard');
+    expect(act(r), what).toBe('none');
+    expect(r.attacking(), what).toBe(false);
+    expect(Math.hypot(r.vel.x, r.vel.y, r.vel.z), what).toBe(0);
+    expect(facing(w, r), what).toBeLessThan(0.2);
+  };
+  /** A light blow glances off his guard, a heavy one breaks it: as ever. */
+  const fights = (w: World, r: WandererActor, what: string) => {
+    const hp = r.hp();
+    expect(strike(w, r, 'swipe'), what).toMatchObject({ applied: false, deflected: true });
+    expect(strike(w, r, 'heavy', { heavy: true, pierce: true }), what).toMatchObject({ applied: true, damage: 10 });
+    expect(r.hp(), what).toBe(hp - 10);
+    expect(act(r), what).toBe('stagger');
+  };
+  const BLOWS: [HitKind, Partial<MechanicsHitInfo>][] = [['swipe', {}], ['heavy', { heavy: true, pierce: true }], ['shuriken', {}], ['spin', {}], ['legSweep', {}], ['launcher', { pierce: true }], ['fire', { thrown: true }]];
+
+  it('20 plays with the player on the middle of the bridge: nobody is hurt, nothing is parried or announced, he stops short, and then he fights', () => {
+    for (let k = 0; k < 20; k++) {
+      const side = k % 2 ? -1 : 1;
+      const from = P(((k % 5) - 2) * 0.5, side * (1.8 + k * 0.33), 0.5);
+      const swings = k % 4 >= 2; // (the player's own sword; else blows of every kind delivered to him)
+      const what = `play ${k}`;
+      const w = mk([ronin(50 + k, P(0, 8, 0.5))], MID, bridge());
+      const r = w.r[0];
+      if (k >= 10) w.run(0.5); // (some have stood there for a while, some have never taken a step)
+      const dur = r.enter(w.ctx(), from, MID);
+      expect(dur, what).toBeGreaterThanOrEqual(2 - 1e-9);
+      expect(dur, what).toBeLessThanOrEqual(3 + 1e-9);
+      expect(Math.hypot(r.pos.x - from.x, r.pos.z - from.z), what).toBeLessThan(1e-6);
+      const hp = r.hp();
+      const log = w.log.length;
+      const anims = new Set<string>();
+      const n = steps(dur);
+      let drawn = 0;
+      for (let i = 0; i < n; i++) {
+        w.step(swings && i % 20 === 0 ? w.input(['attack'], ['attack']) : w.input());
+        const d = apart(w, r);
+        if (!swings) expect(d, `${what}, step ${i}`).toBeGreaterThanOrEqual(CLEAR + 0.3);
+        else if (d < CLEAR + 0.39) // (the swing's own step brought the player nearer: he comes no nearer himself)
+          expect((r.vel.x * (w.player.pos.x - r.pos.x) + r.vel.z * (w.player.pos.z - r.pos.z)) / d, `${what}, step ${i}`).toBeLessThanOrEqual(1e-6);
+        expect(r.attacking(), what).toBe(false);
+        expect(r.pos.y, what).toBeGreaterThan(0.45);
+        if (i === n - 1) break; // (over on this very step)
+        const v = r.view();
+        anims.add(v.anim);
+        if (v.anim === 'alerted') {
+          expect(v.animProgress, what).toBeGreaterThanOrEqual(drawn);
+          drawn = v.animProgress;
+          expect(Math.hypot(r.vel.x, r.vel.z), what).toBe(0);
+        }
+        expect(r.guard(), what).toBe('open');
+        expect(v.signHidden, what).toBeUndefined();
+        expect(v.telegraph, what).toBeUndefined();
+        expect(v.parry, what).toBeUndefined();
+        if (!swings && i % 6 === 0) {
+          const [kind, extra] = BLOWS[(i / 6) % BLOWS.length];
+          const res = strike(w, r, kind, extra);
+          expect(res, `${what}, ${kind}`).toMatchObject({ applied: false, damage: 0 });
+          expect(res.deflected, `${what}, ${kind}`).toBeFalsy();
+        }
+      }
+      expect(anims.has('walk'), what).toBe(true);
+      expect(drawn, what).toBeGreaterThan(0.9);
+      const seen = w.log.slice(log);
+      expect(seen.filter((e) => e.type === 'enemyTelegraph'), what).toHaveLength(0);
+      expect(seen.filter((e) => e.type === 'hit' && (e.p.targetId === w.player.id || e.p.targetId === r.id)), what).toHaveLength(0);
+      expect(seen.filter((e) => e.type === 'deflect' && e.p.guard === true), what).toHaveLength(0);
+      expect(r.hp(), what).toBe(hp);
+      expect(r.stats.blocks, what).toBe(0);
+      ready(w, r, what);
+      fights(w, r, what);
+    }
+  });
+
+  it('nobody in the way: he walks all the way, and turns to the player', () => {
+    const w = mk([ronin(50, P(0, 8, 0.5))], P(0, -5, 0.5), bridge());
+    const r = w.r[0];
+    const dur = r.enter(w.ctx(), P(0, 5, 0.5), MID);
+    for (let i = 0; i < steps(dur); i++) w.step();
+    expect(Math.hypot(r.pos.x - MID.x, r.pos.z - MID.z)).toBeLessThan(0.05);
+    ready(w, r, 'the free bridge');
+  });
+
+  it('skipEnter: at any moment of it he stands at its end, short of a player who is there, and fights at once', () => {
+    for (const he of [MID, P(0, -4, 0.5)])
+      for (const after of [0, 0.3, 1, 1.9]) {
+        const what = `player at z ${he.z}, after ${after} s`;
+        const w = mk([ronin(50, P(0, 8, 0.5))], he, bridge());
+        const r = w.r[0];
+        r.enter(w.ctx(), P(0, 4, 0.5), MID);
+        w.run(after);
+        r.skipEnter(w.ctx());
+        if (he === MID) {
+          expect(apart(w, r), what).toBeGreaterThanOrEqual(CLEAR + 0.3);
+          expect(apart(w, r), what).toBeLessThan(CLEAR + 0.6);
+        } else expect(Math.hypot(r.pos.x - MID.x, r.pos.z - MID.z), what).toBeLessThan(1e-6);
+        expect(r.pos.y, what).toBeCloseTo(0.5, 1);
+        ready(w, r, what);
+        fights(w, r, what);
+      }
+  });
+
+  it('begun in the middle of a warning, it takes the warning back and frees the shared turn', () => {
+    const spawn = ronin(50, P(0, 8));
+    const level: Level = { ...flatLevel(), battles: [{ groupId: 5, gap: 0.4 }] };
+    level.spawns = { ...level.spawns, enemies: [spawn] };
+    const w = mk([spawn], P(0, 0), level);
+    const r = w.r[0];
+    w.alertAll();
+    expect(until(w, () => act(r) === 'drawTell')).toBe(true);
+    const turn = squadFor(w.sim.physics, 5).turn!;
+    expect(turn.current()).toBe(r.id);
+    const dur = r.enter(w.ctx(), P(0, 6), P(0, 2));
+    expect(r.attacking()).toBe(false);
+    expect(turn.current()).toBeNull();
+    const n = hurts(w).length;
+    for (let i = 0; i < steps(dur); i++) {
+      w.step();
+      expect(turn.current()).toBeNull();
+    }
+    expect(hurts(w)).toHaveLength(n);
+    ready(w, r, 'after a warning');
+    expect(until(w, () => r.attacking(), 12)).toBe(true); // (and his turn comes again)
+    expect(turn.stats).toMatchObject({ overran: 0, clashes: 0 });
+  });
+
+  it('CONTROL: without an entrance nothing of it is ever run: the duel is the same step for step', () => {
+    const duel = (skip: boolean) => {
+      const w = mk([ronin(50, P(0, 8))], P(0, 0));
+      const r = w.r[0];
+      manyHearts(w);
+      w.alertAll();
+      const trace: string[] = [];
+      let k = 0;
+      w.run(20, () => (k++ % 45 === 0 ? w.input(['attack'], ['attack']) : w.input()), () => {
+        const c = w.ctx();
+        if (skip) r.skipEnter(c); // (none under way: it must change nothing)
+        const v = r.view();
+        trace.push([r.awareness(), act(r), r.guard(), v.anim, v.animProgress, v.stance, r.pos.x, r.pos.y, r.pos.z, r.vel.x, r.vel.z, r.yaw, r.hp()].join(' '));
+      });
+      expect((r as unknown as { entrance: unknown }).entrance).toBeNull();
+      return { trace, stats: JSON.stringify(r.stats), events: w.log.map((e) => `${e.type} ${e.time}`) };
+    };
+    const plain = duel(false);
+    expect(duel(true)).toEqual(plain);
+    expect(plain.trace.some((t) => t.includes('drawTell') || t.includes('cutTell'))).toBe(true);
   });
 });

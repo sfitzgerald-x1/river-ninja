@@ -3,34 +3,43 @@ import type { Solid } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
 import { TollKit } from './toll';
+import { gardenCover } from './gardenCover';
+import { gardenLeaf, leafGroup } from './gardenLeaves';
 
 const red='#c7301c', pitch='#291e25', cinnabar='#982418', gold='#e29f42', iron='#312730';
 const bud=new T.SphereGeometry(.5,8,5), stud=new T.IcosahedronGeometry(.5);
+// Only the two swept faces and end of each roll show; the roof bed and
+// next course close the underside and back. Local depth runs down to +Z.
+const roll=new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute([
+  -.5,0,0, 0,1,0, .5,0,0, -.5,0,1, 0,1,1, .5,0,1,
+],3)).setIndex([0,3,4,0,4,1,1,4,5,1,5,2,3,5,4]);
+// Paired plank colours, meeting stile, boss and studs, in battle order.
+const leafColours=[
+  ['#69352b','#703528',cinnabar,gold],
+  ['#304440','#394e47','#675c42','#b8b88d'],
+  ['#6b422e','#82543c','#a84025','#e2ad60'],
+  ['#303a49','#384654','#202a35','#c5d3df'],
+];
 export const courtStone='#757984', gardenRock='#606571';
 
-/** Draw the eight outer corners of the intersecting cover boxes as one
- * broken stone. No pair of overlapping flat caps, even on level ground. */
-function rockShell(a:Solid,b:Solid) {
-  const low=a===b, r=new Rng(a.id), A=a.box,B=b.box;
-  const [wide,deep]=A.max.x-A.min.x>B.max.x-B.min.x?[A,B]:[B,A];
-  const x0=wide.min.x,x1=wide.max.x,z0=deep.min.z,z1=deep.max.z;
-  const x=(x0+x1)/2,z=(z0+z1)/2,y=Math.min(A.min.y,B.min.y),h=Math.max(A.max.y,B.max.y)-y;
-  const inset=low?.16:.09;
-  const outline=[[x0,wide.min.z+inset],[deep.min.x+inset,z0],[deep.max.x-inset,z0],[x1,wide.min.z+inset],
-    [x1,wide.max.z-inset],[deep.max.x-inset,z1],[deep.min.x+inset,z1],[x0,wide.max.z-inset]];
+function bankStone(s:Solid) {
+  const r=new Rng(s.id),{min,max}=s.box;
+  const x0=min.x,x1=max.x,z0=min.z,z1=max.z;
+  const x=(x0+x1)/2,z=(z0+z1)/2,y=min.y,h=max.y-y;
+  const inset=.16;
+  const outline=[[x0,z0+inset],[x0+inset,z0],[x1-inset,z0],[x1,z0+inset],
+    [x1,z1-inset],[x1-inset,z1],[x0+inset,z1],[x0,z1-inset]];
   const xyz:number[]=[],tri:number[]=[];
-  // Lean the shoulders into a rounded crown. Broaden only the skirt of
-  // cover stones, by less than 40 cm; the bank stones keep their footprint.
-  const n=outline.length*2, lean=r.range(-.22,.22),tilt=r.range(-.17,.17);
+  // Small shoreline stones keep their compact footprint and rounded tops.
+  const n=outline.length*2;
   for(let i=0;i<n;i++) {
     const j=i>>1,[u,v]=outline[j],[u1,v1]=outline[(j+1)%outline.length];
     const dx=(i%2?(u+u1)/2:u)-x, dz=(i%2?(v+v1)/2:v)-z;
-    const foot=1+(low?0:r.range(.24,.39)/Math.hypot(dx,dz));
-    const shoulder=r.range(.75,.91), cut=r.range(.36,.49), shift=low?0:1;
-    xyz.push(dx*foot,0,dz*foot,
-      dx*(foot-.02),h*r.range(.29,.42),dz*(foot-.02),
-      dx*shoulder+lean*.6*shift,h*r.range(.61,.78),dz*shoulder+tilt*.6*shift,
-      dx*cut+lean*shift,h*r.range(.92,.985),dz*cut+tilt*shift);
+    const shoulder=r.range(.75,.91), cut=r.range(.36,.49);
+    xyz.push(dx,0,dz,
+      dx*.98,h*r.range(.29,.42),dz*.98,
+      dx*shoulder,h*r.range(.61,.78),dz*shoulder,
+      dx*cut,h*r.range(.92,.985),dz*cut);
     const k=i*4,l=(i+1)%n*4;
     for(let m=0;m<3;m++) tri.push(k+m,k+m+1,l+m,l+m,k+m+1,l+m+1);
     tri.push(k+3,n*4,l+3);
@@ -65,6 +74,7 @@ export abstract class GardenKit extends TollKit {
 
   protected gardenPiece(s:Solid,w:number,h:number,d:number) {
     switch(s.tag) {
+      case 'garden-door-house': case 'garden-ledge': return this.doorHouse(s,w,h,d);
       case 'garden-little-bridge': this.littlePlank(w,h,d); break;
       case 'garden-step-stone': this.streamStone(w,h,d); break;
       case 'garden-bridge': if(s===this.deck) this.arch(); break;
@@ -72,15 +82,95 @@ export abstract class GardenKit extends TollKit {
       case 'garden-rock': case 'garden-stone': {
         const other=this.rocks.get(s)??s;
         if(other.id<s.id) break;
-        const {g,x,y,z}=rockShell(s,other);
+        const {g,x,y,z}=s===other?bankStone(s):gardenCover(s,other);
         this.origin.set(x,y,z);
         this.add(g,gardenRock,0,0,0,1,1,1);
         g.dispose();
         break;
       }
-      case 'berserker-gate': this.leaf(w,h,d); break;
-      default: return false;
+      default: {
+        const group=leafGroup(s.tag);
+        if(!group) return false;
+        const {side,yaw}=gardenLeaf(s,group);
+        this.yaw=yaw;
+        this.leaf(Math.min(w,d),h,Math.max(w,d),side,group);
+        break;
+      }
     }
+    return true;
+  }
+
+  // Work in the same frame as the moving panels. Associate only the two
+  // catch beams touching this front; the cherry walk has ledges of its own.
+  private doorHouse(s:Solid,w:number,h:number,d:number) {
+    const ledge=s.tag==='garden-ledge';
+    if(ledge && s.material!=='wood') return false;
+    const {min}=s.box;
+    const house=plan.doors.places.find(({into,at:[x,z]})=>{
+      const front=into==='+z'?z:x;
+      const u=into==='+z'?this.origin.x-x:z-this.origin.z;
+      const back=into==='+z'?min.z:min.x;
+      return Math.abs(u)<plan.doors.wide/2 && (ledge?Math.abs(back-front)<.001:
+        back>=front-plan.doors.deep-.001 && back<front);
+    });
+    if(!house) return false;
+    const {group,into,at:[x,z]}=house;
+    if(into==='+x') {this.yaw=Math.PI/2;[w,d]=[d,w];}
+    const side=Math.sign(into==='+z'?this.origin.x-x:z-this.origin.z);
+    const [,wood,trim,metal]=leafColours[group-1];
+    const frame=group===2?'#23403b':group===3?'#9b3924':'#263244';
+    const front=d*.5;
+    if(ledge) {
+      this.box(frame,0,h/2,0,w,h,d);
+      this.box(wood,0,h/2,front+.009,w-.09,h-.075,.018);
+      this.box(metal,0,h-.018,front+.023,w,.036,.026);
+      for(const side of [-1,1]) this.box(iron,side*(w/2-.073),h*.5,.004,.052,h+.012,d+.035);
+    } else if(s.material==='roof') {
+      const start=this.indices.length;
+      const pitch=plan.doors.deep/3;
+      // Only the exposed breadth carries the fluted tile ends. The next
+      // course sits on the plain backing, never on a second roof mesh.
+      this.box('#303a42',0,h/2-.035,0,w,h-.07,d);
+      this.box('#192332',0,h-.094,front+.039,w+.14,.106,.078);
+      this.box('#40515e',0,h-.035,front-pitch/2+.045,w,.07,pitch+.09);
+      const n=Math.ceil(w/.36),step=w/n;
+      for(let j=0;j<n;j++) {
+        const u=(j+.5)*step-w/2;
+        const end=Math.min(j,n-j-1);
+        this.add(roll,j%3?'#526573':'#465967',u,h-.014,front-pitch,.11,.061,pitch+.112);
+        if(end<3) this.box('#354653',u,h+.012,front-pitch/2+.027,step,.045*(3-end),pitch+.081);
+      }
+      this.recordRoof(start);
+    } else if(s.material==='wood') {
+      this.box(pitch,0,h/2,0,w,h,d);
+      this.box(frame,0,.23,front+.045,w-.21,.42,.09);
+      this.box(trim,0,.475,front+.066,w-.1,.09,.132);
+      for(let i=-8;i<=8;i++) this.box(wood,i*.507,.648,front+.06,.16,.17,.12);
+      this.box(iron,0,.268,front+.107,.33,.33,.035,Math.PI/4);
+      this.box(metal,0,.268,front+.133,.147,.147,.027,Math.PI/4);
+      // A lined recess behind the open leaves, with a battened timber
+      // screen against the existing rear wall and a flush threshold.
+      const high=plan.doors.high,span=plan.doors.half*2;
+      this.box('#44332f',0,-high/2,-front+.04,span,high,.08);
+      for(let i=-3;i<=3;i++) this.box(frame,i*.92,-high/2,-front+.096,.085,high,.045);
+      this.box(iron,0,-high*.68,-front+.122,span,.15,.05);
+      this.box('#737674',0,-high+.008,0,span,.024,d);
+    } else {
+      const foot=h-plan.doors.high+.86;
+      this.box(courtStone,0,foot/2,0,w,foot,d);
+      this.box('#d2c9b4',0,(h+foot)/2,0,w,h-foot,d);
+      for(const sign of [-1,1]) this.box(frame,sign*(w*.5-.094),h/2,front+.04,.188,h,.08);
+      this.box(trim,-side*(w/2-.096),h/2,front+.09,.077,h,.033);
+      // Paper lanterns below the catch beam, away from its landing face.
+      const u=side*.04,y=h-plan.doors.high+1.98;
+      this.box(iron,u,y+.414,front+.083,.047,.39,.104);
+      this.box('#ffcf7f',u,y,front+.071,.218,.425,.126);
+      for(const sign of [-1,1]) {
+        this.box(iron,u+sign*.119,y,front+.076,.022,.45,.147);
+        this.box(iron,u,y+sign*.228,front+.073,.31,.048,.146);
+      }
+    }
+    this.yaw=0;
     return true;
   }
 
@@ -93,10 +183,11 @@ export abstract class GardenKit extends TollKit {
       for(let i=0;i<p.count;i++) p.setZ(i,p.getZ(i)+grade*p.getX(i));
       this.add(g,color,0,y,z,1,1,1);g.dispose();
     };
-    plank(pitch,0,h-.104,w,.092,d-.344);
-    plank('#956347',0,h-.029,w-.018,.058,d);
+    // The low crossing has only 10 cm of timber above the water.
+    plank(pitch,0,h-.07,w,.06,d-.344);
+    plank('#956347',0,h-.02,w-.018,.04,d);
     for(const sign of [-1,1]) {
-      plank(cinnabar,sign*(d/2-.112),h-.103,w,.09,.12);
+      plank(cinnabar,sign*(d/2-.112),h-.069,w,.058,.12);
       this.add(stud,iron,0,h,sign*(d/2-.112),.055,.012,.055);
     }
   }
@@ -158,19 +249,19 @@ export abstract class GardenKit extends TollKit {
 
   // Each leaf carries its own straps, bosses and half of the centre seam.
   // Its removal opens exactly that half of the built recess.
-  private leaf(w:number,h:number,d:number) {
-    this.yaw=-Math.PI/2;
-    const side=Math.sign(this.origin.z-plan.berserkerGate.z), front=w/2;
+  private leaf(w:number,h:number,d:number,side:number,group:number) {
+    const front=w/2;
+    const [a,b,seam,metal]=leafColours[group-1];
     this.box(pitch,0,h/2,-.019,d,h,w-.038);
-    for(let i=0;i<7;i++) this.box(i%2?'#69352b':'#703528',(i-3)*d/7,h/2,front-.019,d/7-.014,h,.038);
-    this.box(cinnabar,-side*(d/2-.103),h/2,front+.02,.112,h,.04);
+    for(let i=0;i<7;i++) this.box(i%2?a:b,(i-3)*d/7,h/2,front-.019,d/7-.014,h,.038);
+    this.box(seam,-side*(d/2-.103),h/2,front+.02,.112,h,.04);
     for(const y of [h-.38,h-1.1,h-2.46,h-3.55]) {
       this.box(iron,0,y,front+.047,d-.035,.175,.075);
-      for(let i=1;i<=5;i++) this.add(stud,gold,(i-3)*d/5,y,front+.094,.084,.084,.055);
+      for(let i=1;i<=5;i++) this.add(stud,metal,(i-3)*d/5,y,front+.094,.084,.084,.055);
     }
     const x=-side*(d/2-.43);
     this.box(iron,x,h-2.03,front+.065,.42,.42,.072,Math.PI/4);
-    this.add(bud,gold,x,h-2.03,front+.119,.205,.205,.115);
+    this.add(bud,metal,x,h-2.03,front+.119,.205,.205,.115);
     this.yaw=0;
   }
 }

@@ -1,0 +1,382 @@
+// Cinematic entrances (bossEntrance.ts). The first three groups are the Mechanics Lead's required rows (garden-battle.md, 3):
+// nobody is hurt during one, Berserk keeps its time, and the Space that skipped it does not make him jump.
+import { describe, expect, it, vi } from 'vitest';
+import type { HitInfo, InputState, Level, SimContext, Solid } from '../core/contract';
+import { FIXED_DT } from '../core/contract';
+import { emptyInput, scriptedInput } from '../core/input';
+import { box3, dist3, type Vec3 } from '../core/math';
+import { PhysicsWorld } from '../core/physics';
+import { Sim } from '../core/sim';
+import { terrainFromFn } from '../core/terrain';
+import { makeTestLevel } from '../core/testLevel';
+import { createCombatKit } from '../mechanics/combat';
+import { createPlayer } from '../mechanics/player';
+import { TrainingDummy } from '../mechanics/shared/testing/stubs';
+import { BossEntrance, clearCamera, type BossEntranceSpec } from './bossEntrance';
+import { parseSave, serializeSave, type RunSave } from './runSave';
+
+const spec = (over: Partial<BossEntranceSpec> = {}): BossEntranceSpec => ({
+  id: 'keeper',
+  keeperId: 7,
+  camPos: { x: 4, y: 1.5, z: 6 },
+  lookAt: { x: 0, y: 1.8, z: 12 },
+  duration: 2.5,
+  ...over,
+});
+
+/** Flat, empty ground at y 0, 80 m square, with these solids on it. */
+function flatLevel(solids: Solid[] = []): Level {
+  return {
+    ...makeTestLevel(),
+    bounds: box3(-40, -5, -40, 40, 40, 40),
+    terrain: terrainFromFn(-40, -40, 2, 41, 41, () => 0),
+    solids,
+    zones: [],
+    rivers: [],
+    decor: [],
+    forts: [],
+    checkpoints: [],
+    spawns: { player: { x: 0, y: 0, z: 0 }, playerYaw: 0, enemies: [] },
+  };
+}
+
+/** The real player with the real combat kit, settled on his feet. */
+function world() {
+  const sim = new Sim(flatLevel());
+  const kit = createCombatKit();
+  const player = createPlayer({ spawn: { x: 0, y: 0, z: 0 }, yaw: 0.4, combat: kit.combat });
+  sim.add(player);
+  for (let i = 0; i < 30; i++) sim.step(emptyInput(), FIXED_DT);
+  return { sim, kit, player };
+}
+
+/** One fixed step as the caller's loop runs it: no sim step while an entrance plays, nor in the step it ends in. */
+function frame(sim: Sim, entrance: BossEntrance, input: InputState = emptyInput(), tap = false) {
+  const r = entrance.step(FIXED_DT, input, tap);
+  if (!entrance.active && !r.ended) sim.step(entrance.filterInput(input), FIXED_DT);
+  return r;
+}
+/** Play the entrance under way to its end; how many steps it took. */
+function playOut(sim: Sim, entrance: BossEntrance): number {
+  let n = 0;
+  while (entrance.active) {
+    frame(sim, entrance);
+    if (++n > 1000) throw new Error('the entrance never ends');
+  }
+  return n;
+}
+
+/** Hits the player and is hit himself, in every single step. */
+class Brawler extends TrainingDummy {
+  update(ctx: SimContext): void {
+    super.update(ctx);
+    const blow = (attackerId: number, kind: HitInfo['kind'], pos: Vec3): HitInfo => ({ attackerId, kind, damage: 1, knockback: { x: 0, y: 0, z: 0 }, pos: { ...pos }, heavy: false });
+    if (ctx.player) ctx.player.receiveHit(blow(this.id, 'enemySlash', ctx.player.pos), ctx);
+    this.receiveHit(blow(ctx.player?.id ?? 0, 'swipe', this.pos), ctx);
+  }
+}
+
+describe('nobody takes or deals damage during an entrance', () => {
+  it('the health of both is the same from onStart to onEnd, and changes on either side of it', () => {
+    const { sim, player } = world();
+    const enemy = new Brawler({ id: 50, pos: { x: 0, y: 0, z: 3 }, hp: 10_000 });
+    sim.add(enemy);
+    const health = () => [player.hp(), enemy.hp()];
+    const at: { start?: number[]; end?: number[] } = {};
+    const entrance = new BossEntrance({ hooks: { onStart: () => (at.start = health()), onEnd: () => (at.end = health()) } });
+
+    const whole = health();
+    frame(sim, entrance);
+    const struck = health();
+    expect(struck[0]).toBeLessThan(whole[0]); // (they do fight)
+    expect(struck[1]).toBeLessThan(whole[1]);
+
+    const time = sim.time;
+    entrance.trigger(spec());
+    while (entrance.active) {
+      frame(sim, entrance);
+      expect(health()).toEqual(struck);
+    }
+    expect(at).toEqual({ start: struck, end: struck });
+    expect(sim.time).toBe(time);
+
+    frame(sim, entrance);
+    expect(enemy.hp()).toBeLessThan(struck[1]);
+  });
+});
+
+describe('time stands still for the player', () => {
+  it('Berserk has as much time left after a 2.5 s entrance as before it, and he stands where he stood', () => {
+    const { sim, kit, player } = world();
+    kit.combat.grantAbility('berserk');
+    const left = () => kit.combat.hud().abilities?.find((a) => a.id === 'berserk')?.active ?? 0;
+    const entrance = new BossEntrance();
+    frame(sim, entrance, scriptedInput([], ['ability1']));
+    for (let i = 1; i < Math.round(2 / FIXED_DT); i++) frame(sim, entrance);
+    expect(Math.abs(left() - 3)).toBeLessThan(0.05);
+
+    const before = { left: left(), pos: { ...player.pos }, yaw: player.yaw };
+    entrance.trigger(spec({ duration: 2.5 }));
+    expect(playOut(sim, entrance)).toBe(Math.round(2.5 / FIXED_DT));
+    expect(Math.abs(left() - 3)).toBeLessThan(0.05);
+    expect({ left: left(), pos: { ...player.pos }, yaw: player.yaw }).toEqual(before);
+  });
+
+  it('while it plays his input is empty but for the camera', () => {
+    const entrance = new BossEntrance();
+    const input = { ...scriptedInput(['forward', 'attack'], ['jump', 'dodge'], [], 0.7), cameraPos: { x: 1, y: 2, z: 3 }, fovY: 1, aspect: 1.5 };
+    expect(entrance.filterInput(input)).toBe(input);
+    entrance.trigger(spec());
+    const f = entrance.filterInput(input);
+    expect(f.move).toEqual({ x: 0, y: 0 });
+    expect([...Object.values(f.down), ...Object.values(f.pressed), ...Object.values(f.released)].some(Boolean)).toBe(false);
+    expect([f.cameraPos, f.aimDir, f.cameraYaw, f.fovY, f.aspect]).toEqual([input.cameraPos, input.aimDir, 0.7, 1, 1.5]);
+  });
+});
+
+describe('the Space that skips it is no jump', () => {
+  it('held on, he stays on the ground; let go and pressed again, he jumps', () => {
+    const { sim, player } = world();
+    const entrance = new BossEntrance({ seen: ['keeper'] });
+    entrance.trigger(spec());
+    frame(sim, entrance);
+    expect(entrance.active).toBe(true);
+
+    const y0 = player.pos.y;
+    const press = () => scriptedInput([], ['jump']); // (down and pressed)
+    expect(frame(sim, entrance, press())).toEqual({ skipped: true, ended: true });
+    // even if the caller did step the sim with the very input that skipped it
+    sim.step(entrance.filterInput(press()), FIXED_DT);
+    for (let i = 0; i < 40; i++) {
+      frame(sim, entrance, scriptedInput(['jump']));
+      expect(player.pos.y).toBeCloseTo(y0, 4);
+      expect(player.motor.grounded).toBe(true);
+    }
+
+    frame(sim, entrance, scriptedInput([], [], ['jump']));
+    expect(player.motor.grounded).toBe(true);
+    frame(sim, entrance, press());
+    for (let i = 0; i < 6; i++) frame(sim, entrance, scriptedInput(['jump']));
+    expect(player.motor.grounded).toBe(false);
+    expect(player.pos.y).toBeGreaterThan(0.2);
+  });
+});
+
+describe('watching it once, then skipping it', () => {
+  const hooks = () => ({ onStart: vi.fn(), onStep: vi.fn(), onSkip: vi.fn(), onEnd: vi.fn() });
+
+  it('the first viewing cannot be skipped, by Space, a tap or requestSkip', () => {
+    const h = hooks();
+    const entrance = new BossEntrance({ hooks: h });
+    const s = spec({ duration: 0.5 });
+    entrance.trigger(s);
+    entrance.trigger(s); // (the same one again: once)
+    expect(entrance.skippable).toBe(false);
+    expect(entrance.requestSkip()).toBe(false);
+    expect(entrance.step(0.1, scriptedInput([], ['jump']), true)).toEqual({ skipped: false, ended: false });
+    expect(entrance.progress).toBeCloseTo(0.2);
+    expect(entrance.hudView()).toEqual({ progress: entrance.progress, skippable: false });
+    expect(entrance.seenIds()).toEqual([]);
+
+    let last = { skipped: false, ended: false };
+    for (let i = 0; i < 4; i++) last = entrance.step(0.1, emptyInput());
+    expect(last).toEqual({ skipped: false, ended: true });
+    expect([entrance.active, entrance.current, entrance.progress]).toEqual([false, null, 0]);
+    expect(entrance.seenIds()).toEqual(['keeper']);
+    expect(h.onStart).toHaveBeenCalledTimes(1);
+    expect(h.onStep).toHaveBeenCalledTimes(5);
+    expect(h.onStep.mock.calls[4][1]).toBeCloseTo(1);
+    expect(h.onSkip).not.toHaveBeenCalled();
+    expect(h.onEnd.mock.calls).toEqual([[s, false]]);
+    expect(entrance.step(0.1, emptyInput())).toEqual({ skipped: false, ended: false });
+  });
+
+  it('the second one ends on a tap: onSkip, then onEnd, and the lettering is gone', () => {
+    const h = hooks();
+    const entrance = new BossEntrance({ seen: ['keeper', 'another', 'keeper'], hooks: h, skipHint: 'Tap' });
+    const s = spec();
+    entrance.trigger(s);
+    entrance.step(FIXED_DT, emptyInput());
+    expect(entrance.skippable).toBe(true);
+    expect(entrance.hudView()?.skipHint).toBe('Tap');
+    expect(entrance.hudView('Space')?.skipHint).toBe('Space');
+
+    expect(entrance.step(FIXED_DT, emptyInput(), true)).toEqual({ skipped: true, ended: true });
+    expect(h.onSkip.mock.calls).toEqual([[s]]);
+    expect(h.onEnd.mock.calls).toEqual([[s, true]]);
+    expect(h.onSkip.mock.invocationCallOrder[0]).toBeLessThan(h.onEnd.mock.invocationCallOrder[0]);
+    expect(entrance.hudView()).toBeNull();
+    expect(entrance.seenIds()).toEqual(['another', 'keeper']);
+    // no Space was in it, so none is swallowed
+    const jump = scriptedInput([], ['jump']);
+    expect(entrance.filterInput(jump)).toBe(jump);
+  });
+  it('jolt shakes only when motion is allowed', () => {
+    const e = new BossEntrance({ jolt: { at: 0.4, duration: 0.1, amount: 0.25 } });
+    const s = spec({ duration: 1 });
+    const cam = { position: { x: 0, y: 2, z: -5 }, target: { x: 0, y: 1.5, z: 0 } };
+    e.trigger(s);
+    e.step(0.45, emptyInput()); // progress = 0.45, mid-jolt
+    e.applyCamera(cam, null);
+    const joltedY = cam.position.y;
+    const still = new BossEntrance({ reducedMotion: true, jolt: { at: 0.4, duration: 0.1, amount: 0.25 } });
+    const camStill = { position: { x: 0, y: 2, z: -5 }, target: { x: 0, y: 1.5, z: 0 } };
+    still.trigger(s);
+    still.step(0.45, emptyInput());
+    still.applyCamera(camStill, null);
+    expect(Math.abs(joltedY - camStill.position.y)).toBeGreaterThan(0.01);
+  });
+  it('a beat given to trigger() is for that entrance alone; the next one, which had to wait, has the constructor\'s', () => {
+    const eyeY = (of: BossEntrance): number => {
+      const cam = { position: { x: 0, y: 2, z: -5 }, target: { x: 0, y: 1.5, z: 0 } };
+      of.applyCamera(cam, null);
+      return cam.position.y;
+    };
+    const bare = new BossEntrance();
+    bare.trigger(spec({ duration: 1 }));
+    bare.step(0.45, emptyInput());
+    const still = eyeY(bare);
+    const e = new BossEntrance({ jolt: { at: 0.4, duration: 0.1, amount: 0.25 } });
+    e.trigger(spec({ id: 'quiet', duration: 1 }), { jolt: null });
+    e.trigger(spec({ id: 'loud', duration: 1 }));
+    e.step(0.45, emptyInput());
+    expect(eyeY(e)).toBeCloseTo(still, 9);
+    expect(e.step(0.55, emptyInput()).ended).toBe(true);
+    e.step(0.45, emptyInput());
+    expect(e.current?.id).toBe('loud');
+    expect(Math.abs(eyeY(e) - still)).toBeGreaterThan(0.01);
+  });
+});
+
+describe('the camera', () => {
+  const wall: Solid = { id: 1, box: box3(-5, 0, 4, 5, 6, 5), material: 'stone' };
+  const lookAt = { x: 0, y: 1.8, z: 0 };
+
+  it('a wall in the way holds the eye in front of it', () => {
+    const want = { x: 0, y: 1.5, z: 10 };
+    expect(clearCamera(new PhysicsWorld(flatLevel()), lookAt, want)).toEqual(want);
+    const eye = clearCamera(new PhysicsWorld(flatLevel([wall])), lookAt, want);
+    expect(eye.z).toBeLessThan(4 - 0.3);
+    expect(eye.z).toBeGreaterThan(3);
+    // however near the wall, it keeps 0.8 m from what it looks at
+    const near = { x: 0, y: 1.8, z: 3.2 };
+    expect(dist3(near, clearCamera(new PhysicsWorld(flatLevel([wall])), near, { x: 0, y: 1.8, z: 10 }))).toBeCloseTo(0.8);
+  });
+
+  it('it stays over the ground, and inside the bounds', () => {
+    const physics = new PhysicsWorld(flatLevel());
+    expect(clearCamera(physics, lookAt, { x: 0, y: 0.1, z: 8 }).y).toBeCloseTo(0.4);
+    expect(clearCamera(physics, lookAt, { x: 0, y: -3, z: 8 }).y).toBeGreaterThanOrEqual(0.4 - 1e-9);
+    const bounds = box3(-10, -5, -10, 10, 20, 10);
+    expect(clearCamera(physics, lookAt, { x: 14, y: 2, z: 30 }, { bounds })).toEqual({ x: 9.5, y: 2, z: 9.5 });
+    expect(clearCamera(null, lookAt, { x: 14, y: 2, z: -30 }, { bounds })).toEqual({ x: 9.5, y: 2, z: -9.5 });
+  });
+
+  const player = { position: { x: 0, y: 3, z: -6 }, target: { x: 0, y: 1.4, z: 0 } };
+  const rig = () => ({ yaw: 0.3, pitch: -0.2, distance: 6.5, position: { ...player.position }, target: { ...player.target } });
+
+  it('glides out, holds the shot and glides back to the very camera it left', () => {
+    const entrance = new BossEntrance();
+    const s = spec({ duration: 2 });
+    const cam = rig();
+    entrance.trigger(s);
+    entrance.applyCamera(cam, null);
+    expect(dist3(cam.position, player.position)).toBeCloseTo(0);
+
+    entrance.step(0.2, emptyInput()); // (half of the glide)
+    entrance.applyCamera(cam, null);
+    expect(dist3(cam.position, player.position)).toBeGreaterThan(1);
+    expect(dist3(cam.position, s.camPos)).toBeGreaterThan(1);
+
+    entrance.step(0.8, emptyInput());
+    entrance.applyCamera(cam, null);
+    expect(dist3(cam.position, s.camPos)).toBeLessThan(0.5); // (it drifts a little)
+    expect(cam.target).toEqual(s.lookAt);
+
+    entrance.step(0.99, emptyInput());
+    entrance.applyCamera(cam, null);
+    expect(dist3(cam.position, player.position)).toBeLessThan(0.1);
+    expect(entrance.step(0.1, emptyInput()).ended).toBe(true);
+    entrance.applyCamera(cam, null);
+    expect(cam).toEqual(rig()); // (yaw, pitch and distance too)
+
+    // given back once: from then on the camera is the player's own
+    cam.position.x = 9;
+    entrance.applyCamera(cam, null);
+    expect(cam.position.x).toBe(9);
+  });
+
+  it('a skip gives it back at once', () => {
+    const entrance = new BossEntrance({ seen: ['keeper'] });
+    const cam = rig();
+    entrance.trigger(spec());
+    entrance.step(1, emptyInput());
+    entrance.applyCamera(cam, null);
+    entrance.step(FIXED_DT, emptyInput(), true);
+    entrance.applyCamera(cam, null);
+    // (taken at the first frame drawn, which was here a second in)
+    expect(cam).toEqual(rig());
+  });
+
+  it('with reduced motion it cuts there and back', () => {
+    const entrance = new BossEntrance({ reducedMotion: true });
+    const s = spec({ duration: 2 });
+    const cam = rig();
+    entrance.trigger(s);
+    entrance.step(0.1, emptyInput());
+    expect(entrance.progress).toBeCloseTo(0.05);
+    entrance.applyCamera(cam, null);
+    expect([cam.position, cam.target]).toEqual([s.camPos, s.lookAt]);
+    entrance.step(1.85, emptyInput());
+    expect(entrance.progress).toBeGreaterThan(0.95);
+    entrance.applyCamera(cam, null);
+    expect([cam.position, cam.target]).toEqual([s.camPos, s.lookAt]);
+    entrance.step(0.1, emptyInput());
+    entrance.applyCamera(cam, null);
+    expect(cam).toEqual(rig());
+  });
+});
+
+describe('canStart', () => {
+  it('while it says false the entrance waits, and time runs on', () => {
+    let safe = false;
+    const onStart = vi.fn();
+    const entrance = new BossEntrance({ hooks: { canStart: () => safe, onStart } });
+    const s = spec();
+    entrance.trigger(s);
+    entrance.trigger(s);
+    for (let i = 0; i < 10; i++) expect(entrance.step(FIXED_DT, emptyInput())).toEqual({ skipped: false, ended: false });
+    expect([entrance.active, entrance.hudView()]).toEqual([false, null]);
+    expect(onStart).not.toHaveBeenCalled();
+
+    safe = true;
+    entrance.step(FIXED_DT, emptyInput());
+    expect(entrance.active).toBe(true);
+    expect(onStart.mock.calls).toEqual([[s]]);
+  });
+});
+
+describe('RunSave.seenEntrances', () => {
+  const KEY = { level: 'ascent', seed: 3 };
+  const save = (over: Partial<RunSave> = {}): RunSave => ({
+    v: 1, ...KEY, shrine: null, shrines: [], pose: null, time: 10, kills: 0, deaths: 0, bosses: 0, beaten: [], rung: [], abilities: [], killed: [], counted: [], spent: [], savedAt: 0, ...over,
+  });
+  /** What is read back of a stored save whose list is this. */
+  const read = (seenEntrances: unknown) => parseSave(JSON.stringify({ ...save(), seenEntrances }), KEY);
+
+  it('comes back sorted, each once', () => {
+    expect(parseSave(serializeSave(save({ seenEntrances: ['b', 'a', 'b'] })), KEY)?.seenEntrances).toEqual(['a', 'b']);
+  });
+  it('what is damaged in it is passed over, and never costs the run', () => {
+    expect(read(['b', 3, '', null, 'a', {}])?.seenEntrances).toEqual(['a', 'b']);
+    for (const bad of ['a', 5, null, {}, [], [1, '']]) {
+      const s = read(bad);
+      expect(s).not.toBeNull();
+      expect(s).not.toHaveProperty('seenEntrances');
+    }
+  });
+  it('an empty list is not written', () => {
+    expect(serializeSave(save({ seenEntrances: [] }))).toBe(serializeSave(save()));
+    expect(serializeSave(save({ seenEntrances: ['a'] }))).toContain('"seenEntrances":["a"]');
+  });
+});

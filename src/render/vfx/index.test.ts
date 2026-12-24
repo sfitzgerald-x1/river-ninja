@@ -87,6 +87,30 @@ describe('garden weather', () => {
   });
 });
 
+describe('sorcerer warp', () => {
+  it('shows the destination before arrival, without a portal, and clears on cancellation or completion', () => {
+    const { bus, vfx, stamps } = harness();
+    const from = v3(-4, 2, -25), to = v3(4, 2, -25);
+    const caster = { ...windup(), ninjaClass: 'sorcerer', pos: from, presence: 0 } as CharacterView;
+    const warp = { actorId: caster.id, from, to, duration: .175 };
+    const frame = (t: number) => vfx.update(.01, [caster], t);
+    const positions = () => Array.from({ length: stamps.count }, (_, i) => {
+      const matrix = new T.Matrix4(); stamps.getMatrixAt(i, matrix); return matrix.elements[12];
+    });
+    frame(1);
+    bus.emit('teleport', { ...warp, phase: 'vanish' }); frame(1.09);
+    expect(positions().some(x => x < -2)).toBe(true);
+    expect(positions().some(x => x > 2)).toBe(true);
+    bus.emit('teleportCancelled', { actorId: caster.id, pos: from, reason: 'hit' }); frame(1.1);
+    expect(stamps.count).toBe(0);
+    bus.emit('teleport', { ...warp, phase: 'vanish' }); frame(1.27);
+    bus.emit('teleport', { ...warp, phase: 'appear' }); frame(1.39);
+    expect(stamps.count).toBeGreaterThan(0);
+    expect(positions().every(x => x > 2)).toBe(true);
+    frame(1.46); expect(stamps.count).toBe(0);
+  });
+});
+
 describe('sorcerer fire cage', () => {
   const key = { ownerId: 8, tellId: 3 };
   const tell: GameEvents['groundTell'] = { ...key, kind: 'fireCage', a: v3(), radius: 5.5, halfWidth: .4, hurtHeight: 2.8, dangerStart: 1.2, duration: 5.7, litEvent: true };
@@ -125,6 +149,20 @@ describe('sorcerer fire cage', () => {
 });
 
 describe('combat variety', () => {
+  it('gives only a casting balcony keeper the crimson and silver glow', () => {
+    const { vfx, stamps } = harness();
+    const keeper: CharacterView = { ...windup(), ninjaClass: 'sorceress', castPattern: 'lights', stage: 'perch' };
+    let t = 0;
+    function colors(v: CharacterView) {
+      vfx.update(.016, [v], t += .016);
+      const c = new T.Color(), result: number[] = [];
+      for (let i = 0; i < stamps.count; i++) { stamps.getColorAt(i, c); result.push(c.getHex()); }
+      return result.filter(k => k === 0xcf0831 || k === 0xe1f4ff);
+    }
+    expect(colors(keeper)).toEqual([0xcf0831, 0xe1f4ff]);
+    for (const v of [{ ...keeper, stage: 'duel' as const }, { ...keeper, stage: 'descent' as const }, { ...keeper, castPattern: undefined },
+      { ...keeper, ninjaClass: 'archer' as const }, { ...keeper, hp: 0 }, { ...keeper, presence: 0 }]) expect(colors(v)).toEqual([]);
+  });
   it('falls with the level snow line at the player’s height, and costs nothing below it', () => {
     const { vfx, scene } = harness(), flakes = () => (scene.getObjectByName('Ink snow') as T.Mesh<T.InstancedBufferGeometry>);
     const at = (y: number) => ({ ...runner('idle', 0), pos: v3(0, y, -6) } as CharacterView);

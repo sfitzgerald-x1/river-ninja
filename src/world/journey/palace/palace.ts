@@ -151,7 +151,7 @@ export function rerouteMainWay(level: Level, legs: LegStructures[]): void {
 export function flagPagoda(level: Level): number[] {
   const b = new PalaceBuilder(level);
   const roofs = pagodaRoofs(level);
-  return roofs.length === 6 ? roofs.slice(1).map((s) => b.flag(s).id) : [];
+  return roofs.length === 6 ? roofs.slice(1).map((s) => Object.assign(b.flag(s), { runSide: true }).id) : [];
 }
 
 /** THE PAGODA's FOOTING: the moat's bank was cut up to its west wall, whose foot then hung up to 0.9 m over the slope. Plain stone,

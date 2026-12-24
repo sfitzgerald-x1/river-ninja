@@ -9,7 +9,9 @@ import { winterGravel } from './gardenGravel';
 export function dressGarden(level:Level,ground:T.ShaderMaterial,forms:T.ShaderMaterial) {
   const lift=palaceLift(level), [x,z]=GARDEN_PLAN.pagoda;
   const origin=new T.Vector3(x,GARDEN_PLAN.floor+lift,z);
+  const light={value:1};
   for(const material of [ground,forms]) {
+    material.uniforms.pagodaLight=light;
     material.defines.KEEPERS=1;
     material.uniforms.pagodaFoot={value:origin};
   }
@@ -28,6 +30,7 @@ export function dressGarden(level:Level,ground:T.ShaderMaterial,forms:T.ShaderMa
 export const keepersWash=`
 #ifdef KEEPERS
   uniform vec3 pagodaFoot;
+  uniform float pagodaLight;
   #ifdef TERRAIN
     uniform vec4 gardenRect;
     uniform sampler2D gardenPaving;
@@ -64,13 +67,22 @@ export const keepersWash=`
     return vec3(.34,.161,.073)*tone*(.38+.62*seam);
   }
   vec3 curtainLight(vec3 base, vec3 v, float grain) {
+    #ifndef TERRAIN
+      // The lit paper, including the screens and all five ranks of corner
+      // lanterns, shares finish 5 with other lamps. Confine dusk to the tower.
+      if(abs(finish-5.)<.5 && abs(v.x)<9.41 && abs(v.z)<8.01 && v.y>0.) {
+        vec3 unlit=mix(vec3(.034,.043,.064),vec3(.14,.153,.164),tint.g);
+        if(tint.g<.08) unlit=vec3(.096,.013,.012); // unlit vermilion silk
+        base=mix(unlit*(.91+.36*grain),base,pagodaLight);
+      }
+    #endif
     if(v.x< -6. || v.x>10.5 || abs(v.z)>5. || v.y>9.39 || v.y<-.04) return base;
     vec3 q=v-vec3(5.92,0.,2.67);
     float z=abs(q.z);
     if(q.x>=0. && q.y<.1) {
       float cone=1.-smoothstep(1.0,1.42+.15*q.x,z+grain*.23);
       float spill=cone*(1.-smoothstep(0.,4.1,q.x));
-      return mix(base,vec3(1.45,.66,.16)*(.9+.47*grain),spill*.77);
+      return mix(base,vec3(1.45,.66,.16)*(.9+.47*grain),spill*.77*pagodaLight);
     }
     vec3 d=vec3(q.x,q.y-2.75,z-1.61);
     float door=max(0.,1.-dot(d,d)*.28);
@@ -79,7 +91,10 @@ export const keepersWash=`
       float well=1.-smoothstep(.87,2.15,z);
       float high=smoothstep(.3,5.8,q.y)*(1.-smoothstep(6.,9.,q.y));
       float shaft=well*(1.-smoothstep(-7.5,-1.,q.x));
-      base*=vec3(.91,.75,.59)*(.59+.41*high);
+      // Window light leaves a cool separation between cedar risers and
+      // pale treads even when the three paper lamps have gone out.
+      base=mix(base*vec3(.55,.68,.82)+vec3(.012,.019,.029),
+               base*vec3(.91,.75,.59)*(.59+.41*high),pagodaLight);
       light+=shaft*(.065+high*high*1.36);
       // Three paper shades on the north wall above the cedar flight.
       vec3 s=v-vec3(4.1,3.66,3.83);
@@ -92,7 +107,7 @@ export const keepersWash=`
         if(tint.g>.62 && tint.r>.93) light+=1.4;
       }
     }
-    return base+vec3(1.,.44,.081)*light*(.92+.5*grain);
+    return base+vec3(1.,.44,.081)*light*pagodaLight*(.92+.5*grain);
   }
   #ifndef TERRAIN
   uniform vec4 terraceEdges;

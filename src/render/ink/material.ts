@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { sightAlpha, sightSelect, sightVertex } from './sight';
+import { sightAlpha, sightFragment, sightSelect, sightVertex } from './sight';
 import { Rng, clamp } from '../../core/math';
 import { pigment } from './brush';
 
@@ -124,16 +124,14 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
       #endif`);
     if(material.userData.sight) {
       shader.uniforms.sightPass=material.userData.sight;
+      shader.uniforms.sightBody=material.userData.sightBody;
       // Instance green is coverage, not a tint. Retain the authored vertex colour.
       shader.vertexShader=sightVertex+'\n'+shader.vertexShader
         .replace('#include <color_vertex>', T.ShaderChunk.color_vertex.replace('vColor.rgb *= instanceColor.rgb;', ''))
         .replace('#include <project_vertex>',`#include <project_vertex>\n${sightSelect}`);
     }
     shader.fragmentShader = `${inkWash}
-      #ifdef INK_SIGHT
-        uniform float sightPass;
-        varying float vGhost;
-      #endif
+      ${sightFragment}
       ${fan}
       ${spray}
       varying vec3 inkPos;
@@ -168,6 +166,11 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
           vec3 gold = mix(vec3(.27,.033,.003),vec3(1.,.447,.054),i);
           float tip = smoothstep(.22,.79,wet.b+diffuse.g-.18);
           outgoingLight = mix(mix(red,gold,tip),outgoingLight,.2);
+          #ifdef INK_WINTER_VEIL
+            float veil=(1.-smoothstep(26.,44.,distance(cameraPosition,vec3(98.,63.,563.))))
+              *smoothstep(16.,28.,length(vViewPosition));
+            outgoingLight=mix(outgoingLight,vec3(.53,.57,.6)*(.82+.18*i),veil);
+          #endif
         #elif defined(INK_BLOOM)
           vec3 rose=mix(vec3(.31,.052,.096),vec3(1.,.48,.47),smoothstep(.02,.68,i));
           vec3 petals=mix(rose,vec3(1.,.917,.826),smoothstep(.54,.97,i));

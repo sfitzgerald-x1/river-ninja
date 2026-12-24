@@ -5,9 +5,10 @@ import { GARDEN_BIG as plan } from '../../world/journey/palace/gardenBig';
 import { bigTrunkRadius, type BigTree } from '../../world/journey/palace/gardenLayouts';
 import type { readForest } from './nature';
 import { gardenBole, ginkgo, pondCherry, seatCrown, snowyFork } from './gardenSpecimens';
-import { sprig } from './sprig';
+import { branchBrush, sprig } from './sprig';
 import { sakura, sakuraFork } from './sakura';
 import { plantGeometry } from './trees';
+import { lowSpray } from './gardenTreeLod';
 
 export type GardenForest=Awaited<ReturnType<typeof readForest>>;
 const heights:Record<GardenKind,number>={summerWood:10.7,summer:9,cedar:12.1,red:10,gold:10,den:10,ginkgo:11.15,
@@ -91,9 +92,38 @@ function crown(t:BigTree,kit:GardenForest,variant:number):{branch:T.BufferGeomet
   }
 }
 
+// The two inside cherries carry long leaders. Rise inside the rail first,
+// then fork outward into distinct bunches with daylight between them. Same
+// brush, atlas, lens test and draw as their lower, untouched blossom.
+function highBoughs(t:BigTree) {
+  const {decks,top}=plan.walk;
+  const lanes=decks.filter(b=>b.x0<t.x&&t.x<b.x1);
+  if(t.season!=='spring'||t.kind!=='cherry'||!lanes.some(b=>b.z1<t.z)||!lanes.some(b=>b.z0>t.z)) return;
+  const {stroke,tuft,rng,finish}=branchBrush(t.seed,true);
+  for(const b of lanes) {
+    const z=(b.z0+b.z1)/2-t.z,edge=z>0?b.z0-t.z:b.z1-t.z;
+    const y=top-plan.floor+4.4+rng.range(0,.48),dx=rng.range(-1.45,1.45);
+    const base=new T.Vector3(0,root-.09,0),fork=new T.Vector3(dx*.38,y-.24,edge*.68);
+    const tip=new T.Vector3(dx,y+.35,z+.85*Math.sign(z));
+    const knots=[base,new T.Vector3(-dx*.3,4.8,edge*.22),fork,new T.Vector3(dx*.84,y+.16,z*.84),tip];
+    stroke(knots,.177,true);
+    const leader=new T.CatmullRomCurve3(knots).getPoints(12);
+    for(let i=0;i<7;i++) {
+      const start=leader[6+i],side=i%2?1:-1;
+      const bud=start.clone().add(new T.Vector3(side*rng.range(.78,1.7),rng.range(-.16,.5),rng.range(-.33,.66)));
+      stroke([start,start.clone().lerp(bud,.56).add(new T.Vector3(0,.18,.16)),bud],.056);
+      tuft(bud,rng.range(0,6.28),rng.range(.82,1.19),57,.64);
+    }
+    tuft(tip,dx,1.12,75,.7);
+  }
+  return finish();
+}
+
 // Bring the skirt up gradually rather than clipping the hanging ends in a
 // horizontal plane. The cherry can hang over the pond, never over its bridge.
 export function clearSkirt(t:BigTree,g:T.BufferGeometry) {
+  // Ground clearance only. Let whole sprays cross the rail at every LOD;
+  // the shared sight shader opens the foreground, not the crown geometry.
   const p=g.attributes.position,r=bigTrunkRadius(t)+.096;
   const {shallow:s,littleBridge:b}=plan;
   const top=wallTree(t)?gardenHeight(t):0;
@@ -112,14 +142,15 @@ export function clearSkirt(t:BigTree,g:T.BufferGeometry) {
       if(((u-s.x)/s.rx)**2+((v-s.z)/s.rz)**2<.87 &&
         Math.abs((u-ax)*dz-(v-az)*dx)>Math.hypot(dx,dz)*(b.wide/2+.45)) continue;
     }
-    p.setY(i,Math.max(h,root+.18+.22*Math.max(0,h-root)));
+    p.setY(i,lowSpray(p.getY(i),root+.01));
   }
 }
 
 /** Local, turned but not yet translated. The full tree uses the kit's own
  * cutout maps. A separate opaque batch carries wood and snow in all seasons. */
 export function nearCrown(t:BigTree,kit:GardenForest,variant:number) {
-  const r=bigTrunkRadius(t),{branch,leaf}=crown(t,kit,variant);
+  const r=bigTrunkRadius(t);
+  let {branch,leaf}=crown(t,kit,variant);
   const size=new T.Box3();
   for(const g of [branch,leaf]) if(g) {g.computeBoundingBox();size.union(g.boundingBox!);}
   const span=size.getSize(new T.Vector3()),w=t.width/Math.max(span.x,span.z),h=(gardenHeight(t)-root)/size.max.y;
@@ -132,6 +163,11 @@ export function nearCrown(t:BigTree,kit:GardenForest,variant:number) {
     if(g===branch) seatCrown(branch,r,1);
     g.rotateY(t.yaw).translate(0,root,0);
     clearSkirt(t,g);
+  }
+  const high=highBoughs(t);
+  if(high&&leaf) {
+    branch=mergeGeometries([branch,high.branch])!;
+    leaf=mergeGeometries([leaf,high.leaf])!;
   }
   if(!branch.attributes.color) {
     const a=new T.Float32BufferAttribute(new Float32Array(3*branch.attributes.position.count),3);

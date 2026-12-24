@@ -1,10 +1,9 @@
 import * as T from 'three';
 import { afterEach, expect, it, vi } from 'vitest';
-import { Heightfield, terrainFromFn } from '../../core/terrain';
-import { makeTestLevel } from '../../core/testLevel';
-import { box3 } from '../../core/math';
+import { Heightfield } from '../../core/terrain';
 import { parsePrebuilt, prebuiltJson } from '../../game/prebuiltLevel';
 import { buildJourney } from '../../world/ascent/journey';
+import { HALL_FIRST, HALL_FIRST_ON, hallIsFirst } from '../../world/journey/palace/hallIsFirst';
 import { NORTH_LIFT, NORTH_LIFT_OF } from '../../world/northLift';
 import { RoofMask } from '../vfx/snow';
 import { audienceHall } from './audienceHall';
@@ -12,42 +11,18 @@ import { ground } from './ground';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
-it('removes the burnt wing and its bare-ground mask only behind the garden wall', async () => {
-  const level = makeTestLevel();
-  level.terrain = terrainFromFn(-45, 830, 1, 21, 45, () => 68);
-  level.drawn = [{ kind: 'roof', tag: 'palace-hall-roof', id: 1, box: box3(-41,80.4,833,-29,81,851) }];
-  level.solids = [{ id: 1, tag: 'walk-stair', material: 'stone', box: box3(-35,68,864,-34,69,865) }];
-  vi.spyOn(T.TextureLoader.prototype, 'load').mockImplementation((_url, onLoad) => {
-    const atlas = new T.Texture<HTMLImageElement>();
-    onLoad?.(atlas);
-    return atlas;
-  });
-  for (const garden of [false, true]) {
-    if (garden) level.solids.push({ id: 2, tag: 'garden-edge', material: 'stone', box: box3(-27,68,855,-26,70,862) });
-    const snow = ground(level.terrain, new T.MeshBasicMaterial(), level.solids);
-    const { mesh, bare, ready } = audienceHall(level, new Heightfield(level.terrain), snow.geometry)!;
-    await ready;
-    mesh.geometry.computeBoundingBox();
-    const extent = mesh.geometry.boundingBox!;
-    expect(extent.min.z).toBeCloseTo(832.971, 2);
-    expect(extent.max.z).toBeGreaterThan(851);
-    expect(extent.max.z <= 852).toBe(garden);
-    expect(bare.every(b => b.max.z <= 852)).toBe(garden);
-    expect(bare.some(b => b.max.z === 851)).toBe(true);
-    snow.geometry.dispose(); snow.material.dispose();
-    mesh.geometry.dispose(); mesh.material.dispose();
-  }
-});
-
-it.each([false, true])('dresses the hall in one draw without changing the level (north lift: %s)', async (lift) => {
-  const previous = NORTH_LIFT.on;
+it.each([[false, false], [false, true], [true, false], [true, true]])('dresses the hall in one draw without changing the level (hall first: %s, north lift: %s)', async (first, lift) => {
+  const prevFirst = HALL_FIRST_ON.on, previous = NORTH_LIFT.on;
   let level: ReturnType<typeof buildJourney>;
   try {
+    HALL_FIRST_ON.on = first;
     NORTH_LIFT.on = lift;
     level = buildJourney(1);
   } finally {
+    HALL_FIRST_ON.on = prevFirst;
     NORTH_LIFT.on = previous;
   }
+  expect(hallIsFirst(level)).toBe(first);
   const field = new Heightfield(level.terrain);
   const dy = lift ? NORTH_LIFT.dy : 0;
   expect(NORTH_LIFT_OF.get(level)?.dy ?? 0).toBe(dy);
@@ -79,6 +54,7 @@ it.each([false, true])('dresses the hall in one draw without changing the level 
   expect(g.index!.count).toBeGreaterThan(0);
   expect(g.attributes.uv.array.every(Number.isFinite)).toBe(true);
   const roof = level.drawn!.find(d => d.tag === 'palace-hall-roof')!.box;
+  const end = first ? HALL_FIRST.hall[3] : roof.max.z;
   // Through a hoop and bare paper on each wall, the front facet must
   // stand clear of the next layer rather than flicker down the middle.
   for (const side of [-1, 1]) for (const y of [73.05, 73.22]) {
@@ -92,7 +68,7 @@ it.each([false, true])('dresses the hall in one draw without changing the level 
   for (let i = 0; i < pos.count; ++i) {
     if (oldY[i] === pos.getY(i)) continue;
     const x = pos.getX(i), z = pos.getZ(i);
-    expect(x >= roof.min.x && x <= roof.max.x && z >= roof.min.z && z < roof.max.z).toBe(true);
+    expect(x >= roof.min.x && x <= roof.max.x && z >= roof.min.z && z < end).toBe(true);
     expect(oldY[i] - pos.getY(i)).toBeCloseTo(.05, 4);
     expect(field.height(x, z)).toBeCloseTo(oldY[i], 4);
     ++recessed;
@@ -120,7 +96,8 @@ it.each([false, true])('dresses the hall in one draw without changing the level 
     reach = Math.max(reach, gap);
   }
   expect(boards).toBeGreaterThan(0);
-  expect(ash).toBeGreaterThan(0);
+  if (first) expect(ash).toBe(0);
+  else expect(ash).toBeGreaterThan(0);
   expect(error).toBeLessThan(1e-4);
   expect(reach).toBeLessThanOrEqual(.25);
 
@@ -139,7 +116,9 @@ it.each([false, true])('dresses the hall in one draw without changing the level 
   // Shoot down just behind the nose of each stair, not under the next
   // (overlapping) solid. Cover both the cedar flight and the burnt steps.
   const ray = new T.Raycaster(undefined, new T.Vector3(0, -1, 0), 0, .1);
-  for (const [x, z] of [[-35.15, 835], [-34, 864.15]]) {
+  const stairs = [[-35.15, 835]];
+  if (!first) stairs.push([-34, 864.15]);
+  for (const [x, z] of stairs) {
     const tread = level.solids.find(s => s.tag === 'walk-stair' && s.box.min.x <= x && s.box.max.x >= x &&
       s.box.min.z <= z && s.box.max.z >= z)!;
     ray.ray.origin.set(x, tread.box.max.y + .05, z);
@@ -162,19 +141,44 @@ it.each([false, true])('dresses the hall in one draw without changing the level 
     expect(hits, `actor ${id}`).toBe(0);
   }
 
-  // The upper edge of the silk beside the burnt doorway must move with
-  // the northern plateau. A buried screen can pass the support check.
-  const silkTop = new T.Vector3(-39.08 + 1.05, 71.5 + 7.05 + dy, 865.86);
-  let nearest = Infinity;
-  for (let i = 0; i < position.count; ++i) nearest = Math.min(nearest, p.fromBufferAttribute(position, i).distanceTo(silkTop));
-  expect(nearest).toBeLessThan(.0001);
+  // The sunset must be the first surface facing the player at the far end.
+  const toward = new T.Vector3(0, 0, first ? 1 : -1);
+  const wall = new T.Raycaster(new T.Vector3(-35, 73 + dy, 842), toward).intersectObject(mesh)[0];
+  expect(wall.point.z).toBeCloseTo(first ? end - .09 : roof.min.z + .09, 3);
+  if (first) {
+    // Check the whole opening, not just the middle ray. Ignore the 12 mm
+    // tread and floor skins at the sills. Gate leaves are a separate mesh.
+    for (const door of [HALL_FIRST.wayIn, HALL_FIRST.wayOut]) {
+      const clear = new T.Box3(new T.Vector3(door.x[0], door.y[0] + dy + .02, door.z[0]),
+        new T.Vector3(door.x[1], door.y[1] + dy, door.z[1] + .25));
+      let blocked = 0;
+      for (let i = 0; i < index.count; i += 3) {
+        tri.setFromAttributeAndIndices(position, index.getX(i), index.getX(i + 1), index.getX(i + 2));
+        if (clear.intersectsTriangle(tri)) ++blocked;
+      }
+      expect(blocked).toBe(0);
+    }
+    g.computeBoundingBox();
+    expect(g.boundingBox!.max.z).toBeLessThan(HALL_FIRST.stairHall[1]);
+    for (const x of [-40.95, -35, -29.05]) {
+      const ceiling = new T.Raycaster(new T.Vector3(x, 80.35 + dy, end - .02), new T.Vector3(0, 1, 0));
+      expect(ceiling.intersectObject(mesh)[0].point.y).toBeLessThan(82 + dy);
+    }
+  } else {
+    // The upper edge of the silk beside the burnt doorway must move with
+    // the northern plateau. A buried screen can pass the support check.
+    const silkTop = new T.Vector3(-39.08 + 1.05, 71.5 + 7.05 + dy, 865.86);
+    let nearest = Infinity;
+    for (let i = 0; i < position.count; ++i) nearest = Math.min(nearest, p.fromBufferAttribute(position, i).distanceTo(silkTop));
+    expect(nearest).toBeLessThan(.0001);
+  }
   const mask = new RoofMask();
   mask.setCover([cover]);
   mask.build(undefined, -35, 70 + dy, 842);
   for (let x = roof.min.x; x <= roof.max.x; x += .5) {
-    for (let z = roof.min.z; z <= roof.max.z; z += .5) expect(mask.covered(x, 80 + dy, z)).toBe(1);
+    for (let z = roof.min.z; z <= end; z += .5) expect(mask.covered(x, 80 + dy, z)).toBe(1);
   }
-  expect(mask.covered(-35, 70 + dy, 852)).toBe(0);
+  expect(mask.covered(-35, 70 + dy, end + 1)).toBe(0);
   expect(mask.covered(-35, roof.max.y + 1, 842)).toBe(0);
   mask.dispose();
   // The public build parses a fresh object without the builder's WeakMap.

@@ -6,6 +6,7 @@
 import type { BarredGate, Growth, Level } from '../../core/contract';
 import { box3, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
+import { SAKURA_BANK_BEFORE } from '../sakuraBank';
 import { plantBlend, SAKURA_BLEND_ON } from './sakuraBlend';
 import { finishHidden, plantHidden, SAKURA_HIDDEN_ON } from './sakuraHidden';
 import { Parts } from './kit';
@@ -72,7 +73,7 @@ export const SAKURA_MAZE = {
      *  that overlap (`step`: none leans in nearer than 1.9 m) */
     palisade: { off: 2.6, high: 3.4, thick: 0.3, from: -98, to: -93, step: 0.5 },
     /** … but by the approach it runs straight, and there he can run along it (the user: "I cannot wall run the fence near the bandit camp, which is strange - and ruins and oppertunity for a cool
-     *  entrance with a strike downward"). No wall that sheds him can be run on, and neither can a piece under 1.2 m wide: so long pieces from the curve at z `z0` north along `x` to the corner at `z1`,
+     *  entrance with a strike downward"). No wall that sheds him can be run on but along a drawn line (`FENCE_LINES`: the curve, and this leg with it), and neither can a piece under 1.2 m wide: so long pieces from the curve at z `z0` north along `x` to the corner at `z1`,
      *  and from there west along `z1` to the opening at `x0`. Only their uppermost `cap` metres shed him: nobody stands on this fence either. He kicks off the first leg to the north-west, over the
      *  second, and comes down at the fire. The second lies farther from the path and lower than the curve did, so it is as much higher as it must be: the archer (`eye` over her floor) sees nobody `tall` on
      *  his way to the opening. `jamb`: from its west end a short piece like the curve's leads back to the opening's old edge, so the way in is no wider than it was. (Five places were tried, twelve kinds of player each: from this one all of them hit in 44 to 54 of 60, from x 63 and z -78.6 in 19 to 48: sakuraFence.test.ts) */
@@ -161,7 +162,9 @@ export const KING_WALL = {
   reach: 40,
   farther: 3,
   runs: [
-    { key: 'south', run: [-6, -169.5, 25.5, -169.5], top: 15.2 },
+    // (behind the south bank of the moat round the Bandit King's fort and its mouth into the river, `banditMoat.ts`, with the moat and without: it stood across the mouth, whose look the user chose. Its north
+    // face is at z -178, where the moat's digging ends, so the ground under it is the same in both. West of it the hill is too steep to stand on)
+    { key: 'south', run: [11, -178.75, 25.5, -178.75], top: 15.2 },
     // (the corner by the river arch stands 5.5 m out, so the arch is whole, both feet clear of the side wall: the user, "could we make this sit
     // a bit cleaner?")
     { key: 'arch-side', run: [33.5, -169.5, 37.5, -169.5], top: 15.2 },
@@ -182,17 +185,19 @@ export const KING_WALL = {
     // watchtower's roof the rule is up to 1.4 m short here, `roofShort`: 35 m off, and he never gets that far, sakuraTower.test.ts)
     { key: 'cliff', run: [24, -84, 24, -58], top: 16.25 },
   ] as { key: string; run: readonly [number, number, number, number]; top: number }[],
+  /** from the south run to the river arch, against its west end (whose masonry is drawn for a wall to cover it) and off its front: both its feet stand free. `closeKingWall` adds it after every other solid, with a number below nought (`id`) as the moat's fronts have, so that it takes none a later piece may want; its foot is fixed, for the moat's mouth digs beside it */
+  back: { run: [24.75, -178, 24.75, -168.75] as readonly [number, number, number, number], top: 15.2, foot: 2, id: -2200 },
   /** over the gates' own masonry */
   overGate: 15.2,
   /** the one exception to the rule, from the watchtower's roof alone (35 m off): the runs, and by how much each at most. He arrives 8 m under their tops: sakuraTower.test.ts */
   roofShort: { cliff: 1.45, meadow: 0.3, 'meadow-step': 0.3 } as Record<string, number>,
-  towers: [[12, -169.5], [32, -128], [32, -104]] as P2[],
+  towers: [[15, -178.75], [32, -128], [32, -104]] as P2[],
   tower: { side: 3.6, over: 1.8 },
   /** ground cleared of trees and rocks this far each side of it */
   clear: 4,
 } as const;
 /** metres from the wall's line */
-export const wallD = (x: number, z: number): number => Math.min(...KING_WALL.runs.map(({ run: [a, b, c, d] }) => segD(x, z, [a, b], [c, d])), segD(x, z, [25.5, -169.5], [33.5, -169.5]), segD(x, z, [32, -149.5], [32, -140.5]));
+export const wallD = (x: number, z: number): number => Math.min(...KING_WALL.runs.map(({ run: [a, b, c, d] }) => segD(x, z, [a, b], [c, d])), segD(x, z, [24.75, -178], [24.75, -168.75]), segD(x, z, [25.5, -169.5], [33.5, -169.5]), segD(x, z, [32, -149.5], [32, -140.5]));
 
 /** World Art 2's trunk under a full cherry */
 const trunkRadius = (trail: boolean, scale: number, seed: number) => mm((trail ? 0.382 : 0.48) * (0.9 + 0.13 * scale) + 0.023 * (seed % 3));
@@ -242,8 +247,48 @@ const inSteps = (line: readonly P2[], step: number): P2[] => line.flatMap((p, i)
 /** metres from a box, in plan */
 const boxD = (b: Box3, x: number, z: number): number => Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z));
 
+/** THE LINES HE CAN RUN ALONG ON THE CURVED PALISADE (the user, version 11: "You should be able to wall run the curving fence along the trail"). Its pieces are boxes along the grid, none 1.2 m wide,
+ *  each a step out from the last, and all of them shed him: no wall run holds on those. So the motor follows a drawn line on the solids that name one (`Level.runLines`, `Solid.runLineId`), and on no
+ *  other wall that sheds him. Two: from the fence's first post onto the straight leg, to its corner; and from the camp's opening on, round the bend */
+export const FENCE_LINES = ['sakura-fence-in', 'sakura-fence-on'] as const;
+type Seg = readonly [P2, P2];
+/** the curve's built pieces, one after another, by the line they belong to */
+const curveRuns = (): { id: string; segs: Seg[] }[] => {
+  const { palisade: { thick }, opening: [ox, oz, clear] } = SAKURA_MAZE.watch, half = thick / 2, line = watchCurve(), runs: Seg[][] = [[]];
+  for (let i = 1; i < line.length; i++) {
+    const [a, b] = [line[i - 1], line[i]], x0 = Math.min(a[0], b[0]) - half, x1 = Math.max(a[0], b[0]) + half, z0 = Math.min(a[1], b[1]) - half, z1 = Math.max(a[1], b[1]) + half;
+    if (boxD(box3(x0, 0, z0, x1, 0, z1), ox, oz) < clear || inStraight([(x0 + x1) / 2, (z0 + z1) / 2])) { if (runs.at(-1)!.length) runs.push([]); }
+    else runs.at(-1)!.push([a, b]);
+  }
+  // (a stub of a post or two beside the opening is no wall to run on)
+  const out = runs.filter((r) => r.length > 4);
+  if (out.length !== FENCE_LINES.length) throw new Error(`sakura maze: the palisade's curve has ${out.length} parts, not ${FENCE_LINES.length}: ${runs.map((r) => (r.length ? `${r.length} from (${r[0][0].map((v) => v.toFixed(1)).join(', ')})` : 'none')).join('; ')}`);
+  return out.map((segs, i) => ({ id: FENCE_LINES[i], segs }));
+};
+/** the lines on the finished fence, on its side towards the trail (the left one of their direction: `side` 1), outside every corner of its boxes by `EDGE`. HIS BODY IS A BOX along the grid too, and the
+ *  motor holds its middle one half-width off the line: where the line runs aslant his corner reaches farther than that, so the line lies out by as much, or he catches on the next piece */
+const EDGE = 0.01, BODY = 0.35;
+export function fenceLines(level: Level): { id: string; pts: { x: number; z: number; topY: number }[]; side: 1 }[] {
+  const { palisade: { thick }, straight: q } = SAKURA_MAZE.watch, half = thick / 2;
+  return curveRuns().map(({ id, segs }, k) => {
+    const mine = level.solids.filter((s) => (s as { runLineId?: string }).runLineId === id);
+    const topAt = (x: number, z: number): number => Math.min(...mine.filter(({ box: b, slideTop }) => slideTop && x > b.min.x - 0.02 && x < b.max.x + 0.02 && z > b.min.z - 0.02 && z < b.max.z + 0.02).map(({ box: b }) => b.max.y));
+    // (a piece's reach towards the trail, from its middle: the corner of its box that stands out farthest)
+    const out = segs.map(([a, b]) => { const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz), n: P2 = [-dz / l, dx / l]; return { a, b, n, m: (Math.abs(dx) / 2 + half) * Math.abs(n[0]) + (Math.abs(dz) / 2 + half) * Math.abs(n[1]) + BODY * (Math.abs(n[0]) + Math.abs(n[1]) - 1) + EDGE }; });
+    const pts = [...out.map((o, i) => ({ at: o.a, p: out[Math.max(0, i - 1)], o })), { at: out.at(-1)!.b, p: out.at(-1)!, o: out.at(-1)! }].map(({ at, p, o }) => {
+      const m = Math.max(p.m, o.m), nx = p.n[0] + o.n[0], nz = p.n[1] + o.n[1], l = Math.hypot(nx, nz);
+      return { x: at[0] + (nx / l) * m, z: at[1] + (nz / l) * m, topY: topAt(at[0], at[1]) };
+    });
+    if (k === 0) {
+      while (pts.length && pts.at(-1)!.z > q.z0 - 0.3) pts.pop();
+      for (const { box: b } of mine.filter((s) => s.tag === 'camp-watch-cap').sort((s, o) => s.box.min.z - o.box.min.z)) for (const z of [b.min.z + 0.02, b.max.z - 0.02]) pts.push({ x: q.x - EDGE, z: Math.min(z, q.z1 - 0.5), topY: b.max.y });
+    }
+    return { id, side: 1 as const, pts: pts.map(({ x, z, topY }) => ({ x: mm(x), z: mm(z), topY: mm(topY) })).filter((p, i, all) => !i || Math.hypot(p.x - all[i - 1].x, p.z - all[i - 1].z) > 0.01) };
+  });
+}
+
 /** `plant`: 'before', it is never built, the wood is only planted round it; 'after', it is built, and does not count while the wood is planted */
-interface WatchPiece { box: Box3; tag: string; slide: boolean; plant?: 'before' | 'after' }
+interface WatchPiece { box: Box3; tag: string; slide: boolean; plant?: 'before' | 'after'; /** the line he can run along on it (`fenceLines`) */ line?: string }
 /** the watchtower camp's solids on this ground, and the height of the tower's floor */
 function watchPieces(P: Parts): { floor: number; pieces: WatchPiece[] } {
   const K = SAKURA_MAZE.watch, pieces: WatchPiece[] = [];
@@ -282,6 +327,7 @@ function watchPieces(P: Parts): { floor: number; pieces: WatchPiece[] } {
       if (gap && boxD(box3(x0, 0, z0, x1, 0, z1), ox, oz) < clear) continue;
       stand('camp-watch-palisade', K.palisade.high, x0, z0, x1, z1);
       if (gap && inStraight([(x0 + x1) / 2, (z0 + z1) / 2])) pieces[pieces.length - 1].plant = 'before';
+      else if (gap) pieces[pieces.length - 1].line = curveRuns().find(({ segs }) => segs.some(([p]) => p === a || (p[0] === a[0] && p[1] === a[1])))?.id;
     }
   };
   fence(watchCurve(), true);
@@ -296,8 +342,11 @@ function watchPieces(P: Parts): { floor: number; pieces: WatchPiece[] } {
       if (from < to) top = Math.max(top, Math.max(...[from, to].map((t) => floor + q.eye + (P.hf.height(px, pz) + q.tall - floor - q.eye) * t)));
     }
     top = mm(top);
-    put('camp-watch-run', false, x0, g.min - K.foot, z0, x1, top - q.cap, z1, 'after');
+    // (on the line's leg this one sheds him as well: there he runs along the line only, or the plain wall's own run takes him first, dead straight, and ends where the curve begins)
+    put('camp-watch-run', x0 === q.x, x0, g.min - K.foot, z0, x1, top - q.cap, z1, 'after');
     put('camp-watch-cap', true, x0, top - q.cap, z0, x1, top, z1, 'after');
+    // (the leg by the approach goes on the first curve's line: one run from the one onto the other, and one face)
+    if (x0 === q.x) for (const w of pieces.slice(-2)) w.line = FENCE_LINES[0];
   };
   for (const [from, to, along] of [[q.z0, q.z1 + 2 * half, true], [q.x0, q.x, false]] as const) {
     const n = Math.round((to - from) / q.piece);
@@ -316,7 +365,9 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   const P = new Parts(ctx.terrain, 1, S.group);
   const h = (x: number, z: number) => P.hf.height(x, z);
   const at = ([x, z]: P2): Vec3 => ({ x, y: h(x, z), z });
-  const slope = (x: number, z: number) => (Math.atan(Math.hypot(h(x + 1, z) - h(x - 1, z), h(x, z + 1) - h(x, z - 1)) / 2) * 180) / Math.PI;
+  const preBank = SAKURA_BANK_BEFORE.get(ctx.terrain);
+  const hs = (x: number, z: number) => (preBank ? preBank.hf.height(x, z) : h(x, z));
+  const slope = (x: number, z: number) => (Math.atan(Math.hypot(hs(x + 1, z) - hs(x - 1, z), hs(x, z + 1) - hs(x, z - 1)) / 2) * 180) / Math.PI;
   const phys = new PhysicsWorld({ terrain: ctx.terrain, solids: [], zones: [], rivers: [...ctx.ground.rivers] } as unknown as Level);
   const wet = (x: number, z: number, m: number) => [[0, 0], [m, 0], [-m, 0], [0, m], [0, -m]].some(([a, b]) => !!phys.waterAt(x + a, z + b));
   const trail = sakuraTrail();
@@ -383,7 +434,10 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   // --- solids that were there and stay, and the ones this file stands
   const goes = (b: Box3) => P.out.clear.some((c) => { const x = (b.min.x + b.max.x) / 2, z = (b.min.z + b.max.z) / 2; return x >= c.box.min.x && x <= c.box.max.x && z >= c.box.min.z && z <= c.box.max.z; });
   const standing = ctx.ground.solids.filter((s) => !(s.tag === 'trunk' && goes(s.box)) && s.box.max.x > 0 && s.box.min.x < 130 && s.box.max.z > -262 && s.box.min.z < -60).map((s) => s.box);
-  const clearOf = (x: number, z: number, m: number) => standing.every((b) => Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z)) > m);
+  const preRemoved = (preBank?.removed ?? []).filter((s) => !(s.tag === 'trunk' && goes(s.box)) && s.box.max.x > 0 && s.box.min.x < 130 && s.box.max.z > -262 && s.box.min.z < -60).map((s) => s.box);
+  const clearOf = (x: number, z: number, m: number) =>
+    standing.every((b) => Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z)) > m) &&
+    preRemoved.every((b) => Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z)) > m);
   const wall = (x0: number, x1: number, z0: number, z1: number, y0: number, y1: number, tag: string) => {
     const s = P.solid(box3(x0, y0, z0, x1, y1, z1), tag === 'sakura-water-grate' ? 'wood' : 'stone', { tag, group: S.group });
     s.climbable = false;
@@ -434,11 +488,12 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   }
 
   // --- the watchtower camp: up before the cherries, so the wood grows round it
-  for (const { box, tag, slide: off, plant } of watch.pieces) {
+  for (const { box, tag, slide: off, plant, line } of watch.pieces) {
     if (plant === 'before') { standing.push(box); continue; }
     const s = P.solid(box, 'wood', { tag, group: S.group });
-    if (off) Object.assign(s, { climbable: false, slideTop: true });
+    if (off) Object.assign(s, { climbable: false, slideTop: true, ...(tag === 'camp-watch-cart' ? { runSide: true } : {}) });
     else if (tag === 'camp-watch-run') s.climbable = false;
+    if (line) Object.assign(s, { runLineId: line });
     // (the roof, and the place to turn beside it, one riser under it: a heavy blow or a rush carries a bandit over the rim, the Mechanics Lead b7914a6f)
     const W = S.watch, turn = watch.floor + (W.roof.top * (W.steps.risers - 1)) / W.steps.risers;
     if (tag === 'camp-watch-roof' || (tag === 'camp-watch-steps' && box.max.y > turn - 0.01)) s.throwOff = true;
@@ -539,9 +594,9 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   // (on a slope the line may pass over a trunk or under its foot: only one that it meets counts)
   for (const from of men('camp2')) for (const to of [...men('hollow'), S.caches.gate]) {
     const run = Math.hypot(to[0] - from[0], to[1] - from[1]), [ux, uz] = [(to[0] - from[0]) / run, (to[1] - from[1]) / run];
-    const [ya, yb] = [h(...from) + 1.55, h(...to) + (to === S.caches.gate ? 1.2 : 1.55)];
+    const [ya, yb] = [hs(...from) + 1.55, hs(...to) + (to === S.caches.gate ? 1.2 : 1.55)];
     const meets = (x: number, z: number, top: number) => {
-      const s = (x - from[0]) * ux + (z - from[1]) * uz, over = ya + ((yb - ya) * s) / run - h(x, z);
+      const s = (x - from[0]) * ux + (z - from[1]) * uz, over = ya + ((yb - ya) * s) / run - hs(x, z);
       return s > 0.5 && s < run - 0.5 && segD(x, z, from, to) < 0.3 && over > -0.4 && over < top - 0.15;
     };
     if (cherries.some(([x, z], i) => meets(x, z, tops[i]))) continue;
@@ -630,6 +685,14 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
   return P.out;
 }
 
+/** THE KING'S WALL, ITS LAST PIECE: from the south run to the river arch (`KING_WALL.back`). A call of its own at the very end of `buildJourney`, for pieces are still built after the maze's last step, and each
+ *  takes the next free number. It stands beside the wall's other pieces in the list, so the last solid stays the last */
+export function closeKingWall(level: Level): void {
+  const { back: { run: [x, z0, , z1], top, foot, id }, thick } = KING_WALL;
+  if (level.solids.some((s) => s.id === id)) throw new Error(`the King's wall's last piece: solid ${id} is taken`);
+  level.solids.splice(level.solids.map((s) => s.tag).lastIndexOf('king-wall') + 1, 0, { id, box: box3(x - thick / 2, foot, z0, x + thick / 2, top, z1), material: 'stone', tag: 'king-wall', group: SAKURA_MAZE.group, climbable: false, slideTop: true });
+}
+
 /** What only the assembly can do, once every piece is on (one call at the end of `buildJourney`): the old road ends at the glade
  *  and picks up again on the bridge; the Fort shrine and its lantern move behind the gate, before the bridge, and the
  *  bare checkpoint before the bridge moves half-way along the trail, bare; the ink caches are set; the toll bridge's gate is barred; the growth is laid. */
@@ -654,6 +717,7 @@ export function finishSakuraMaze(level: Level): void {
   if (fort.id !== ids.was || level.checkpoints.some((c) => c.id === ids.fort) || !level.checkpoints.some((c) => c.shrine && c.id === ids.to)) throw new Error('the sakura maze: the shrines are not numbered as they were');
   fort.id = ids.fort;
   level.retiredShrines = [...(level.retiredShrines ?? []), { id: ids.was, to: ids.to }];
+  Object.assign(level, { runLines: [...((level as { runLines?: unknown[] }).runLines ?? []), ...fenceLines(level)] });
   fort.pos = at(S.shrines.fort); fort.yaw = mm(-Math.PI / 2); // (over the bridge, to the King: it stands behind the gate, where the trail has ended)
   bare.pos = at(S.caches.half); bare.yaw = facing(S.caches.half);
   level.pickups = [...(level.pickups ?? []), ...Object.entries(S.caches).map(([k, q]) => ({ id: S.cacheIds[k], leg: 1 as const, pos: at(q), kind: 'pip' as const }))];

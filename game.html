@@ -37,18 +37,102 @@
     <canvas id="game"></canvas>
     <!-- Painted with the HTML, before the module runs: the level build (about 2–3 s for the ascent) and the asset
          warm-up happen behind it. main.ts fades it out as the player steps out of the ink swipe. -->
-    <div id="boot-veil" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:#efe9dc;color:#151515;font:600 28px Georgia,serif;letter-spacing:.08em;transition:opacity .6s ease">
-      <div style="text-align:center">River Ninja
+    <div id="boot-veil" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#efe9dc;color:#151515;font:600 28px Georgia,serif;letter-spacing:.08em;transition:opacity .6s ease">
+      <div id="boot-scene" aria-hidden="true"><img id="boot-still" alt="" /></div>
+      <div class="rn-boot-ui">River Ninja
         <!-- Loading progress (user: "We should show a loading screen to help signal progress"): an ink stroke that fills
              as each boot step starts (main.ts bootStage). It moves by CSS transform transitions, which the compositor
              runs even while a long step (the level build) blocks the main thread, so it keeps creeping instead of
              freezing; each step's transition is sized to that step's typical length. -->
-        <div id="boot-bar" role="progressbar" aria-label="Loading River Ninja" style="position:relative;width:240px;height:7px;margin:18px auto 0;border-radius:4px;background:rgba(21,21,21,.12);overflow:hidden">
+        <div id="boot-bar" role="progressbar" aria-label="Loading River Ninja" style="position:relative;width:240px;height:7px;border-radius:4px;background:rgba(21,21,21,.16);overflow:hidden">
           <div id="boot-fill" style="position:absolute;inset:0;border-radius:4px;background:linear-gradient(90deg,#151515 0%,#2b2b2b 70%,#151515 100%);transform-origin:0 50%;transform:scaleX(.06);transition:transform 2.5s cubic-bezier(.2,.7,.3,1)"></div>
         </div>
-        <div id="boot-stage" style="font:400 15px Georgia,serif;opacity:.6;margin-top:12px;letter-spacing:.04em">opening the scroll…</div>
+        <div id="boot-stage" style="font-weight:400;font-size:15px;opacity:.78;letter-spacing:.04em">opening the scroll…</div>
       </div>
     </div>
+    <script id="boot-scene-script">
+      (function () {
+        try {
+          // Read only the save. No game imports, no waiting for main.ts, no changes to the run.
+          function bootSeason() {
+            try {
+              var q = new URLSearchParams(location.search);
+              if (q.has('newrun') || q.has('at') || q.has('skip') || q.has('bosshp') || q.has('test') || q.get('level') === 'ascent') return 'spring';
+              var n = Math.floor(Number(q.get('seed')));
+              var seed = Number.isFinite(n) && n > 0 ? n : 1;
+              var save = JSON.parse(localStorage.getItem('river-ninja.run.journey.' + seed));
+              // Required fields of runSave.parseSave. Every map edition counts: the game carries older saves on.
+              if (!save || save.v !== 1 || save.level !== 'journey' || save.seed !== seed) return 'spring';
+              function numbers(a) { return Array.isArray(a) && a.every(Number.isFinite); }
+              if (!numbers([save.time, save.kills, save.deaths, save.bosses]) ||
+                  ![save.shrines, save.killed, save.counted, save.spent].every(numbers) ||
+                  !Array.isArray(save.beaten) || !save.beaten.every(function (b) { return b && Number.isFinite(b.fortId); }) ||
+                  (save.shrine !== null && !Number.isFinite(save.shrine))) return 'spring';
+              // The saved position wins over the last shrine. Borders are the three forts' north exits.
+              var p = save.pose;
+              if (p && numbers([p.x, p.y, p.z, p.yaw])) {
+                return p.z >= 521 ? 'winter' : p.z >= 247 ? 'autumn' : p.z >= -118 ? 'summer' : 'spring';
+              }
+              // A death clears the pose. The shrine, not the old position, is the next start.
+              var shrines = { 8: 'summer', 10: 'summer', 15: 'autumn', 18: 'winter', 21: 'winter', 22: 'winter', 23: 'winter', 24: 'winter', 25: 'winter' };
+              return shrines[save.shrine] || 'spring';
+            } catch (_) { return 'spring'; }
+          }
+          var scenes = { spring: 'sakura', summer: 'ridge', autumn: 'maple', winter: 'winter' };
+          var scene = scenes[bootSeason()];
+          var still = document.getElementById('boot-still');
+          var offline = null; // replaced by scripts/single-file.mjs: one wide WebP per season, no video
+          var upright = matchMedia('(orientation: portrait)').matches;
+          var path = './loading/' + scene + (upright ? '-phone' : '');
+          still.onload = function () {
+            if (offline || !still.isConnected || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+            var net = navigator.connection;
+            if (net && (net.saveData || /2g|3g/.test(net.effectiveType))) return;
+            var film = document.createElement('video');
+            var ext = film.canPlayType('video/mp4; codecs="avc1.4D401F"') ? '.mp4' : '.webm';
+            if (ext === '.webm' && !film.canPlayType('video/webm; codecs="vp9"')) return;
+            film.muted = film.loop = film.playsInline = true;
+            film.disablePictureInPicture = true;
+            film.onplaying = function () { film.className = 'playing'; };
+            // Release the decoder on removal (including startup failure), not just at the next navigation.
+            var observer = new MutationObserver(function () { if (!film.isConnected) stop(); });
+            function stop() {
+              if (!film.parentNode) return;
+              observer.disconnect();
+              film.onerror = film.onplaying = null;
+              film.remove();
+              film.removeAttribute('src');
+              film.load();
+            }
+            film.onerror = stop;
+            still.parentNode.appendChild(film);
+            observer.observe(document.body, { childList: true, subtree: true });
+            film.src = path + ext;
+            film.play().catch(stop); // low-power mode or autoplay disabled: leave the still
+          };
+          still.src = offline ? offline[scene] : path + '.webp';
+
+          // Optional preview hold (?bootHold=10): keeps the loading screen visible for up to 30 s so a reviewer can
+          // watch a full loop without touching main.ts. Never active on ordinary visits.
+          var holdM = typeof location !== 'undefined' && /[?&]bootHold=(\d+)/.exec(location.search);
+          if (holdM) {
+            var holdMs = Math.min(30, Math.max(1, Number(holdM[1]))) * 1000, veil = document.getElementById('boot-veil');
+            if (veil) {
+              var origRemove = veil.remove.bind(veil), until = Date.now() + holdMs;
+              veil.className = (veil.className ? veil.className + ' ' : '') + 'rn-boot-hold';
+              veil.remove = function () {
+                var left = Math.max(0, until - Date.now());
+                setTimeout(function () {
+                  veil.className = veil.className.replace(/\brn-boot-hold\b/, '').trim();
+                  veil.style.opacity = '0';
+                  setTimeout(origRemove, 650);
+                }, left);
+              };
+            }
+          }
+        } catch (e) { /* the scene is only scenery: it never stops the game from loading */ }
+      })();
+    </script>
     <script>
       // the first stretch (downloading the game's scripts) creeps the stroke before the module runs
       // (the stroke only moves forward: if the module has already set a later step, this leaves it alone)

@@ -26,6 +26,7 @@ import { angleDiff, box3, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle }
 import { bodyBox, type Body } from '../../core/physics';
 import { hazardAt, NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { keepOnSide } from '../enemies/edge';
+import { BERSERK_RESPECT, BerserkRespect, inBerserk } from '../shared/berserkRespect';
 import { battleOf, closedGround, edgeBetween, heldGround, keepsToEdge, onGround, standsBy, wrongSide } from '../shared/battle';
 import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
@@ -175,10 +176,15 @@ export const HEAVY_V2 = {
   pivot: { time: 0.47, dist: 0.74, turnRate: 6.0, cooldown: 3.0, offDeg: 65, within: 4 }, // turnRate 4.5 → 6.0 and offDeg 70 → 65 (measured: at 4.5 / 70 a player RUNNING round him at 1.6 m hit his flank in 36 of 40; at 6.0 / 65 in 0; the roll past unchanged at 21 of 40)
   stepIn: { dist: 1.2, time: 0.4, cooldown: 2.0, min: 3.1, max: 6, frontDeg: 35 },
 } as const;
-/** Is `a` in Berserk right now (its published view state)? */
-function isBerserk(a: Actor): boolean {
-  return !!(a.view() as { berserk?: boolean }).berserk;
-}
+/** THE PLAYER'S BERSERK (shared/berserkRespect.ts; docs/mechanics/berserk-respect.md): how HE gives ground. He cannot run, so once it
+ *  has cost him more than half he does not flee: he plants himself and closes his front to every blow; his back stays open. */
+export const HEAVY_BERSERK = {
+  speed: Math.min(HEAVY_V2.walkSpeed, BERSERK_RESPECT.giveGround), // m/s backward at most
+  faceDeg: 60, // he steps back only with the player this near his facing (else he turns first): never a walk with his back to him
+  ahead: 0.3, // m of room for his body he wants behind him (a wall there: he is cornered, and stands)
+  otherPosts: 24, // m: he backs no nearer than this to another group's post
+  after: 0.5, // s from its end to his next warning, at the least
+} as const;
 /** A fire patch the detour refers to (the fire field's id; its centre and radius when it was met). */
 export type FirePatchRef = { id: number; x: number; z: number; r: number };
 /** HEAVY v2 fix pass 6: all of a heavy's wait / detour state, in one object. */
@@ -309,6 +315,12 @@ export class HeavyActor implements EnemyActor {
   readonly faction = 'enemy' as const;
   readonly groupId: number;
   readonly health = new Health(HEAVY.hp);
+  /** His answer to the player's Berserk ('none' always while his class is not on BERSERK_RESPECT.classes), and when the last one he answered ended. */
+  private readonly respect = new BerserkRespect(this.health.max, 'heavy');
+  private berserkEndedAt = -Infinity;
+  /** EnemySpawn.guardBox, read only as he backs away from a Berserk; and the posts of the other groups (looked up once). */
+  private readonly guardBox: Box3 | null;
+  private otherPosts: readonly Vec3[] | null = null;
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
@@ -452,11 +464,12 @@ export class HeavyActor implements EnemyActor {
   ) {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
+    this.guardBox = spawn.guardBox ?? null;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.rng = new Rng((Math.imul(spawn.id, 3266489917) ^ 0x51a3) >>> 0);
-    this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
+    this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1, { radius: HEAVY.radius, height: HEAVY.height, jumps: false });
     this.variance = classVariance(spawn.id);
     this.wait = spawn.ambush ? { at: { ...spawn.ambush.at }, radius: spawn.ambush.radius, after: spawn.ambush.armAfter ?? [] } : null;
     this.waiting = !!this.wait;
@@ -620,6 +633,8 @@ export class HeavyActor implements EnemyActor {
     // HEAVY-GUARD: his FRONT (± HEAVY_GUARD.arcDeg) against the PLAYER's hits, by what he is doing (see HEAVY_GUARD)
     const pl = ctx.player;
     const front = !!pl && hit.attackerId === pl.id && !ambush && this.action !== 'stagger' && this.inFront(pl.pos);
+    // (this Berserk has cost him more than half: his front turns EVERYTHING of the player's, guard breakers too, and answers nothing)
+    if (front && this.respect.state() === 'away') return this.deflect(ctx, hit);
     let armoured: 'heavy' | 'light' | undefined;
     let frontMul = 1;
     // HEAVY v2: FROM HIS FRONT, A BERSERK HIT NEVER BUILDS POISE; FROM HIS FLANK OR BACK IT ALWAYS DOES (the Ronin's /
@@ -628,19 +643,23 @@ export class HeavyActor implements EnemyActor {
     let berserkFront = false;
     if (front) {
       const level = this.guardLevel();
-      berserkFront = isBerserk(pl!);
+      berserkFront = inBerserk(pl!);
       const m = hit as MechanicsHitInfo;
       const directFire = hit.kind === 'fire' && isThrownHit(hit) && m.splash !== true;
       const fullSpin = hit.kind === 'spin' && poiseOf(hit) >= COMBAT.spin.poiseMax - 1e-6;
       const breaker = fullSpin || directFire || (hit.kind === 'drop' && !!hit.heavy) || hit.kind === 'legSweep';
       const light = !hit.heavy && !breaker && hit.kind !== 'fire';
       if (level === 'deflect' && breaker) return this.breakGuard(ctx, hit);
-      if (level === 'deflect' && light) return this.deflect(ctx, hit);
+      // (while he backs away from a Berserk its light cuts LAND on his front, armoured and without poise: he begins nothing then, so his
+      // front would otherwise never open, and the first cut's bounce would keep the combo from ever reaching its heavy third)
+      const gives = berserkFront && this.respect.state() === 'wary';
+      if (level === 'deflect' && light && !gives) return this.deflect(ctx, hit);
       if (level === 'heavy') {
         // hyper-armour in front: × windupMul of the armoured damage, 0 poise, no flinch, no interruption
         const projectileW = hit.kind === 'shuriken';
         const armourW = projectileW ? HEAVY.shurikenTaken : armourMul(hit, HEAVY.damageTaken);
         const rw = this.health.damage(hit.damage * armourW * HEAVY_GUARD.windupMul);
+        this.respect.took(rw.damage);
         this.poiseIdle = 0;
         this.becomeAlert(ctx, 'hit', { ...pl!.pos });
         if (rw.killed) {
@@ -659,6 +678,7 @@ export class HeavyActor implements EnemyActor {
     const armour = projectile ? HEAVY.shurikenTaken : armourMul(hit, HEAVY.damageTaken); // the heavy stroke / launcher pierce it
     const open = this.action === 'stagger' && !this.buckled ? HEAVY.staggeredTaken : 1;
     const r = this.health.damage(hit.damage * armour * open * frontMul * (ambush ? AMBUSH.damageMul : 1));
+    this.respect.took(r.damage);
     this.poiseIdle = 0;
     const p = ctx.player;
     const seenAttacker = !!p && p.alive() && p.id === hit.attackerId && distXZ(p.pos, this.pos) <= HEAVY_AI.hitRevealRange;
@@ -748,6 +768,7 @@ export class HeavyActor implements EnemyActor {
     const projectile = hit.kind === 'shuriken';
     const armour = projectile ? HEAVY.shurikenTaken : armourMul(hit, HEAVY.damageTaken);
     const r = this.health.damage(hit.damage * armour);
+    this.respect.took(r.damage);
     this.poiseIdle = 0;
     const p = ctx.player;
     this.becomeAlert(ctx, 'hit', p ? { ...p.pos } : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
@@ -881,12 +902,7 @@ export class HeavyActor implements EnemyActor {
    * the player (holdMin … holdMax), or at least does not leave it further.
    */
   private boundOk(ctx: SimContext, from: Vec3, next: Vec3): boolean {
-    if (this.held) {
-      if (!onGround(this.held, next.x, next.z) && onGround(this.held, from.x, from.z)) return false;
-    } else {
-      const dn = distXZ(next, this.post);
-      if (dn > HEAVY.guardLeash + 1e-9 && dn > distXZ(from, this.post) - 1e-9) return false;
-    }
+    if (!this.leashOk(from, next)) return false;
     const p = ctx.player;
     if (this.escortBoss && p && p.alive() && !this.squad?.melee.has(this.id)) {
       const E = HEAVY.escort;
@@ -896,6 +912,12 @@ export class HeavyActor implements EnemyActor {
       if (b > E.holdMax + 0.05 && b > a) return false;
     }
     return true;
+  }
+  /** boundOk's first half: his leash, or in a battle its ground. */
+  private leashOk(from: Vec3, next: Vec3): boolean {
+    if (this.held) return onGround(this.held, next.x, next.z) || !onGround(this.held, from.x, from.z);
+    const dn = distXZ(next, this.post);
+    return !(dn > HEAVY.guardLeash + 1e-9 && dn > distXZ(from, this.post) - 1e-9);
   }
   /** A move from `from` to `next` that goes INTO player-burning fire: into a patch he is not in, or deeper into one he is in. */
   private fireInto(ctx: SimContext, from: Vec3, next: Vec3): boolean {
@@ -1173,7 +1195,7 @@ export class HeavyActor implements EnemyActor {
   private askPlace(ctx: SimContext): void {
     const t = this.squad?.turn, p = ctx.player;
     this.mayClose = true;
-    if (!t || this.dead || this.keeps || !p || !p.alive() || this.aware !== 'alert') return;
+    if (!t || this.dead || this.keeps || !p || !p.alive() || this.aware !== 'alert' || this.respect.state() !== 'none') return; // (backing away from a Berserk he wants no place)
     this.mayClose = t.mayPress(this.id, ctx.time, distXZ(this.pos, p.pos));
   }
   /** m from the player outside which he holds off without a place; 0: he has one, or there is no such limit. */
@@ -1240,6 +1262,61 @@ export class HeavyActor implements EnemyActor {
     if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
   }
 
+  // ---------------------------------------------------------------- the player's Berserk (HEAVY_BERSERK; shared/berserkRespect.ts)
+  /** Once every step, before he decides anything. One who does not know of him, stands by or has stood down is 'none'. */
+  private heedBerserk(ctx: SimContext): void {
+    const p = ctx.player, was = this.respect.state();
+    const knows = !this.keeps && !this.stoodDown && (this.aware === 'alert' || this.aware === 'searching');
+    const now = this.respect.step(!!p && p.alive() && inBerserk(p), knows);
+    if (was === 'none' && now === 'none') return;
+    this.clearRiposte(); // (what he turns or takes meanwhile earns no riposte, then or later)
+    if (now === 'none') this.berserkEndedAt = ctx.time;
+  }
+  /** Does he begin nothing now: it runs, or has only just ended? (Asked by startAttack, where every attack of his begins.) */
+  private holdsBack(ctx: SimContext): boolean {
+    return this.respect.state() !== 'none' || ctx.time < this.berserkEndedAt + HEAVY_BERSERK.after - 1e-9;
+  }
+  /** WARY: he walks backward, his guard to the player, as far as his own ground goes; cornered, he stands. AWAY: he stands planted and turns
+   *  with him at his own slow rate. One he has lost: he stands and faces the place he last knew. */
+  private answerBerserk(ctx: SimContext): void {
+    this.cancelFootwork(false);
+    this.clearFireDetour();
+    this.releaseMelee();
+    this.evadeTo = null;
+    this.leashOut = 0;
+    const p = this.target(ctx);
+    const him = p && (this.seen || this.heard) ? p.pos : this.lastKnown;
+    if (him) {
+      this.wantYaw = yawToward(this.pos, him);
+      const l = distXZ(this.pos, him);
+      if (p && this.respect.state() === 'wary' && this.grounded && l > 1e-6 && Math.abs(angleDiff(this.yaw, this.wantYaw)) <= deg(HEAVY_BERSERK.faceDeg)) {
+        const speed = Math.min(HEAVY_BERSERK.speed, walkerSpeed(ctx, this.pos, HEAVY_V2.walkSpeed * this.variance.speed));
+        const dir = { x: (this.pos.x - him.x) / l, z: (this.pos.z - him.z) / l };
+        if (this.backOk(ctx, dir, speed * ctx.dt)) {
+          this.wish = { x: dir.x * speed, z: dir.z * speed };
+          return;
+        }
+      }
+    }
+    if (this.grounded) this.plant(); // (he stops where he is: nothing carries him over the edge he stopped at)
+  }
+  /** May he take this step backward: inside his leash or his battle's ground and his box, no nearer another group's post, on safe footing, out
+   *  of fire, with room behind him? */
+  private backOk(ctx: SimContext, dir: { x: number; z: number }, step: number): boolean {
+    const from = this.pos;
+    const next = { x: from.x + dir.x * step, y: from.y, z: from.z + dir.z * step };
+    if (!this.leashOk(from, next)) return false;
+    if (this.guardBox && !onGround([this.guardBox], next.x, next.z) && onGround([this.guardBox], from.x, from.z)) return false;
+    this.otherPosts ??= ctx.level.spawns.enemies.filter((e) => e.groupId !== this.groupId).map((e) => e.pos);
+    for (const q of this.otherPosts) {
+      const d = distXZ(next, q);
+      if (d < HEAVY_BERSERK.otherPosts && d < distXZ(from, q)) return false;
+    }
+    if (this.fireInto(ctx, from, next) || !this.supported(ctx, from, next.x, next.z)) return false;
+    const room = { x: from.x + dir.x * HEAVY_BERSERK.ahead, y: from.y + MOVE.stepHeight + 0.01, z: from.z + dir.z * HEAVY_BERSERK.ahead };
+    return ctx.physics.isFree(bodyBox({ pos: room, radius: R, height: H - MOVE.stepHeight - 0.05 }));
+  }
+
   private step(ctx: SimContext): void {
     if (this.retired) return;
     if (!this.claimId(ctx)) return;
@@ -1300,6 +1377,7 @@ export class HeavyActor implements EnemyActor {
       this.updateAnim(dt);
       return;
     }
+    this.heedBerserk(ctx);
     if (this.groupBossId === null) this.groupBossId = this.findGroupBossId(ctx);
     if (this.groupBossId !== null && this.groupBoss?.id !== this.groupBossId) this.groupBoss = ctx.actors.find((a) => a.id === this.groupBossId) ?? null;
     if (this.resetDue) this.resetPost(ctx);
@@ -1389,6 +1467,7 @@ export class HeavyActor implements EnemyActor {
     if (this.action !== 'none') this.runAction(ctx);
     else if (this.keeps && ctx.player?.alive()) this.keepPost(ctx, ctx.player);
     else if (this.bound(ctx) && this.comeIn(ctx)) this.evadeTo = null;
+    else if (this.respect.state() !== 'none' && this.flourish <= 0) this.answerBerserk(ctx);
     else if (this.evadeTo && ctx.time <= this.evadeUntil) {
       if (this.moveTo(ctx, this.evadeTo, 0.15) !== 'moving') this.endEvade(ctx);
     } else if (this.evadeTo) {
@@ -2316,7 +2395,7 @@ export class HeavyActor implements EnemyActor {
    */
   attackSet(target: Actor | null = null): readonly HeavyAttack[] | null {
     if (!this.escortBoss) return null;
-    return target && this.seen && isBerserk(target) ? HEAVY_V2.escortVsBerserk : HEAVY_V2.escortAttacks;
+    return target && this.seen && inBerserk(target) ? HEAVY_V2.escortVsBerserk : HEAVY_V2.escortAttacks;
   }
   private choose(ctx: SimContext, p: Actor, dxz: number, off: number): HeavyAttack | null {
     const set = this.attackSet(p);
@@ -2340,6 +2419,7 @@ export class HeavyActor implements EnemyActor {
    * and only in his turn (`owed`: an answer to the player's blows goes first; refused, he stays as he is, guard up, and asks again).
    */
   private startAttack(ctx: SimContext, id: HeavyAttack, p: Actor, owed = id === 'shove'): boolean {
+    if (this.holdsBack(ctx)) return false; // (the player's Berserk; before the turn is asked for)
     if (this.bound(ctx) && (this.keeps || edgeBetween(ctx, this, p) || this.strayed(ctx))) return false;
     // NOTHING of his STARTS while he slides off a trunk / ward top (an attack or a queued riposte waits for real ground;
     // a riposte whose window has passed by then is simply dropped)
@@ -3242,6 +3322,7 @@ export class HeavyActor implements EnemyActor {
     if (!this.dead && this.action !== 'stagger' && this.action !== 'active' && this.action !== 'recover') {
       let rate: number = this.action === 'windup' ? (this.attack?.id === 'cleave' ? HEAVY.cleaveTurnRate : HEAVY.turnRateWindup) : HEAVY_V2.turnRate;
       if (this.action === 'none' && this.fw?.kind === 'pivot') rate = HEAVY_V2.pivot.turnRate;
+      if (this.action === 'none' && this.respect.state() !== 'none') rate = HEAVY_GUARD.turnRate; // (the player's Berserk: whoever runs round him beats it)
       // HEAVY v2 THE GUARD: a ROLL breaks his read — while the player rolls (and rollLag s after) he turns no faster
       // than in a wind-up
       if (this.action === 'none' && this.readBroken(ctx)) rate = Math.min(rate, HEAVY_V2.rollTurnRate);
@@ -3412,6 +3493,7 @@ export class HeavyActor implements EnemyActor {
     // (a dead heavy is open; an inert duplicate or a retired heavy is not in the encounter and its receiver refuses
     // everything — its VIEW stays exactly as it was: the duplicate-id rule is that it never changes, inside or out)
     if (this.dead) return 'open';
+    if (this.respect.state() === 'away' && this.action !== 'stagger') return 'deflect'; // (closed, whatever he is doing: receiveHit)
     switch (this.action) {
       case 'none':
         return 'deflect';

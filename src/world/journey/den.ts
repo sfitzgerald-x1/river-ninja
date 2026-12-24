@@ -9,7 +9,7 @@
 import type { Decor, Solid } from '../../core/contract';
 import { box3, Rng } from '../../core/math';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
-import { along, EMPRESS_WOODS, EMPRESS_WOODS_TAG, empressGround, inCrownLane, summerLook, summerTree } from './empressWoods';
+import { along, DEN_WAY_ON, EMPRESS_WOODS, EMPRESS_WOODS_TAG, empressGround, inCrownLane, inDirectWay, summerLook, summerTree } from './empressWoods';
 import { heartWell } from './heartWell';
 import { Parts } from './kit';
 import type { JourneyCtx, LegStructures, SolidSpec } from './types';
@@ -17,7 +17,7 @@ import type { JourneyCtx, LegStructures, SolidSpec } from './types';
 type P2 = readonly [number, number];
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
-export const DEN_ON = { on: false };
+export const DEN_ON = { on: true };
 
 export const DEN = {
   /** the great maple, in the glade's middle. `scale`: 27 m tall (a maple is `lane.maple` m at scale 1), its crown 9 m over the lane's
@@ -76,7 +76,7 @@ export function journeyDen(ctx: JourneyCtx, late: readonly SolidSpec[] = []): Le
   const trunks = ground.solids.filter((s) => s.tag === 'trunk');
   const trunkOf = (d: Decor) => trunks.find((s) => apart(mid(s), place(d)) <= 0.01);
   const maples = ground.decor.filter((d) => d.kind === 'maple' && d.tag !== 'shrub' && d.scale > D.grown);
-  const taken = maples.filter((d) => apart(place(d), T) > D.lane.near && inCrownLane(h, d.pos.x, d.pos.y, d.pos.z, d.scale));
+  const taken = maples.filter((d) => apart(place(d), T) > D.lane.near && (inCrownLane(h, d.pos.x, d.pos.y, d.pos.z, d.scale) || inDirectWay(d.pos.x, d.pos.z)));
   const outOfLane = new Set(taken);
   const autumn = maples.filter((d) => !outOfLane.has(d) && !d.tag?.includes('summer') && apart(place(d), T) < D.green.r && d.pos.y < D.green.top);
   // (a clear with `rocks` takes only solids tagged 'rock' that are cylinders: the round scenery boulders, never rock work)
@@ -180,6 +180,66 @@ export function journeyDen(ctx: JourneyCtx, late: readonly SolidSpec[] = []): Le
     summerTree(P, ...best.q, best.look);
     more.push({ x: best.q[0], z: best.q[1], room: r3(best.room) });
     open = open.map((c) => ({ ...c, room: Math.min(c.room, apart(c.q, best.q)) })).filter((c) => c.room >= D.meadow.space);
+  }
+
+  // 6b. subtle trodden-grass path (groups of 2-3 half-sunk flat stepping stones + narrow undergrowth clear, no road or lanterns) & extra bank cover (Captain 7585018d, bedc1ca1, b0f5ebf1)
+  if (DEN_WAY_ON.on) {
+    const wayRng = new Rng(ctx.seed * 8831 + 17);
+    const trailPts: readonly P2[] = [...W.trail.line, [60, 245]];
+    // Sample a continuous polyline with arc-length s, placing organic groups of 2-3 half-sunk stones (~1.05 m apart in a group, ~2.2 m gap between groups)
+    const segs: { a: P2; b: P2; len: number; s0: number; nx: number; nz: number }[] = [];
+    let total = 0;
+    for (let i = 1; i < trailPts.length; i++) {
+      const a = trailPts[i - 1], b = trailPts[i], len = apart(a, b);
+      if (len < 1e-4) continue;
+      segs.push({ a, b, len, s0: total, nx: -(b[1] - a[1]) / len, nz: (b[0] - a[0]) / len });
+      total += len;
+    }
+    const atS = (s: number): P2 => {
+      const seg = segs.find((g) => s <= g.s0 + g.len) ?? segs[segs.length - 1];
+      const t = Math.max(0, Math.min(1, (s - seg.s0) / seg.len));
+      const sway = Math.sin(s * 0.28) * 0.4;
+      return [r3(seg.a[0] + (seg.b[0] - seg.a[0]) * t + seg.nx * sway), r3(seg.a[1] + (seg.b[1] - seg.a[1]) * t + seg.nz * sway)];
+    };
+    // Narrow trodden undergrowth clear every 1.8 m along the winding line
+    for (let s = 1; s < total - 0.5; s += 1.8) {
+      const [px, pz] = atS(s);
+      P.clear(px - 1.3, pz - 1.3, px + 1.3, pz + 1.3, { trees: false, undergrowth: true, zones: false, rocks: false });
+    }
+    // Groups of 2-3 larger half-sunk flat stepping stones (decor only, no collision)
+    let s = 1.5, grp = 0;
+    while (s < total - 1.0) {
+      const count = grp++ % 2 === 0 ? 3 : 2;
+      for (let k = 0; k < count && s < total - 0.8; k++) {
+        const [px, pz] = atS(s);
+        const sx = r3(px + wayRng.range(-0.2, 0.2)), sz = r3(pz + wayRng.range(-0.2, 0.2));
+        P.decor('rock', sx, sz, { y: h(sx, sz) - 0.14, scale: r3(wayRng.range(0.72, 0.95)), yaw: r3(wayRng.range(0, Math.PI * 2)), seed: Math.floor(wayRng.next() * 1e9), tag: 'den-way-stone' });
+        s += wayRng.range(0.95, 1.2);
+      }
+      s += wayRng.range(1.9, 2.5);
+    }
+    // Loose riverside clusters of extra summer trees & dry-bank reeds along both banks (including nearer the river on the right side; outside sightline, glade, and trail reds)
+    const reds: readonly P2[] = [[19, 201], [36.5, 218]];
+    const bankSpots: readonly P2[] = [
+      // left/west bank clusters
+      [10, 206], [14, 212], [22, 217], [24, 223], [28, 229], [32, 234], [38, 239], [44, 243],
+      // right/east bank clusters nearer the river
+      [16, 195], [22, 199], [28, 205], [34, 208], [39, 212], [44, 217], [48, 223], [52, 228],
+      [42, 203], [47, 208], [52, 214], [56, 220], [58, 226],
+    ];
+    for (const q of bankSpots) {
+      const look = summerLook([wayRng.next(), wayRng.next(), wayRng.next()]);
+      if (reds.some((r) => apart(q, r) < 4.5) || apart(q, T) < W.glade.r + 1.5 || inDirectWay(q[0], q[1], 0.6)) continue;
+      if (G.inside(...q, 0.7) && roomAt(q) >= 2.9 && G.treeAt(...q) && G.treeFits(...q, look)) {
+        summerTree(P, ...q, look);
+        others.push(q);
+      }
+      // companion bank reeds strictly on dry bank (G.inside keeps off water)
+      const rx = r3(q[0] + wayRng.range(-1.6, 1.6)), rz = r3(q[1] + wayRng.range(-1.6, 1.6));
+      if (G.inside(rx, rz, 0.5) && !inDirectWay(rx, rz, 0.8) && apart([rx, rz], T) > W.glade.r + 1 && reds.every((r) => apart([rx, rz], r) > 3.5)) {
+        P.decor('reeds', rx, rz, { y: h(rx, rz), scale: r3(wayRng.range(0.9, 1.35)), yaw: r3(wayRng.range(0, Math.PI * 2)), seed: Math.floor(wayRng.next() * 1e9), tag: 'den-bank-reeds' });
+      }
+    }
   }
 
   // 7. the record

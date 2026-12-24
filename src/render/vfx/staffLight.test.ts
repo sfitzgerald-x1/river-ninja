@@ -49,6 +49,13 @@ describe('the light in the sorcerer\'s staff', () => {
     const { over } = rig(); for (const d of [8, 11, 13, 25, 40, 60]) { const at = (castT: number) => mean(() => over(him(6 - d, { castT }))); expect(at(1), `${d} m, full`).toBeGreaterThan(Math.max(13, 1.4 * 0.45 * 720 / (2 * d * Math.tan(Math.PI / 6)))); /* (his crook: 0.45 m) */ expect(at(0.15)).toBeLessThan(0.55 * at(0.5)); expect(at(0.5)).toBeLessThan(0.62 * at(1)); expect(at(0)).toBeGreaterThan(2); let was = 0; for (const t of [0, 0.25, 0.5, 0.75, 1]) { const now = at(t); expect(now).toBeGreaterThan(was + 0.6); was = now; } }
     for (const d of [2, 3.9]) expect(over(him(6 - d, { castT: 1 })), `${d} m`).toBe(0); expect(over(him(-20, { castT: 1, castPhase: 'release' }))).toBe(0); expect(rig(16 / 9, () => false).over(him(-20, { castT: 1 })), 'behind a wall').toBe(0);
   });
+  it('distinguishes the storm at the crook and on the distant overlay without leaving a recharge light', () => {
+    const { see, over } = rig();
+    const cast = (z: number, castPattern: string) => him(z, { castPattern, telegraph: 'fire', castT: 0.8 });
+    expect(mean(() => see(cast(3, 'fan')).core)).toBeGreaterThan(1.5 * mean(() => see(cast(3, 'bolts')).core));
+    expect(mean(() => over(cast(-10, 'fan')))).toBeGreaterThan(1.5 * mean(() => over(cast(-10, 'bolts'))));
+    expect(over(him(-10, { castPhase: undefined, castPattern: undefined }))).toBe(0);
+  });
   it('is out as soon as he no longer charges: released, struck out of it, dead, hidden, or without his staff', () => {
     for (const o of [{ castPhase: 'release' }, { castPhase: undefined }, { hp: 0 }, { hidden: true }, { presence: 0 }, { anim: 'stagger', grounded: false }]) expect(staffLight(him(-6, { telegraph: 'fire', ...o })), JSON.stringify(o)).toBeNull();
     const { see } = rig(); expect(see(him(-6, { telegraph: 'fire' })).share).toBeGreaterThan(0); expect(see(him(-6, { telegraph: 'fire', castPhase: 'release' })).share).toBe(0); expect(see(him(-6, { telegraph: 'fire' }), false).core).toBe(0);

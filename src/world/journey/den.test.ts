@@ -13,6 +13,8 @@ import { EMPRESS_DEN_ON } from '../empressDen';
 import { legBudgetProblems } from '../relief';
 import { slideTopProblems } from '../slideTop';
 import * as den from './den';
+import { DEN_FIGHT_ON } from './denFight';
+import { clearRemovesDecor } from './apply';
 import { along, EMPRESS_WOODS, EMPRESS_WOODS_TAG, empressOpen, inCrownLane } from './empressWoods';
 import { HEART_WELL } from './heartWell';
 import { lateFaults, lateOwn, within, without } from './latePieces.testkit';
@@ -41,23 +43,26 @@ const at = (p: P2) => `(${p[0].toFixed(1)}, ${p[1].toFixed(1)})`;
 const TREES = ['maple', 'pine', 'blossom', 'bamboo'];
 
 function build(seed: number, on: boolean): Level {
-  const was = DEN_ON.on;
-  // (its ground is level in both: World Terrain's clearing, empressDen.ts, comes with the den and has a test of its own)
+  const was = DEN_ON.on, fight = DEN_FIGHT_ON.on;
+  // (its ground is level in both: World Terrain's clearing, empressDen.ts, comes with the den and has a test of its own; the fight has denFight.test.ts)
   const ground = EMPRESS_DEN_ON.on;
   DEN_ON.on = on;
+  DEN_FIGHT_ON.on = false;
   EMPRESS_DEN_ON.on = true;
-  try { return buildJourney(seed); } finally { DEN_ON.on = was; EMPRESS_DEN_ON.on = ground; }
+  try { return buildJourney(seed); } finally { DEN_ON.on = was; DEN_FIGHT_ON.on = fight; EMPRESS_DEN_ON.on = ground; }
 }
 
-it('it is off by default, and then the level is built without the call', () => {
-  expect(DEN_ON.on).toBe(false);
+it('is on by default, and switched off builds without the call', () => {
+  expect(DEN_ON.on).toBe(true);
   const called = vi.spyOn(den, 'journeyDen');
+  DEN_ON.on = false;
   try {
     const plain = buildJourney(1);
     expect(called).not.toHaveBeenCalled();
     expect(JOURNEY_PARTS.get(plain)!.legs.flatMap((l) => l.late ?? []).filter((a) => a.structures.checks.den)).toEqual([]);
     expect([...plain.decor, ...plain.solids].filter((q) => q.tag?.startsWith('den-') || ('cameraTag' in q && q.cameraTag))).toEqual([]);
   } finally {
+    DEN_ON.on = true;
     called.mockRestore();
   }
 }, T);
@@ -92,7 +97,8 @@ for (const seed of SEEDS)
       for (const { id } of ribs[1]) expect(goneSolids.has(id) || !off.solids.some((q) => q.id === id && !rib(q)), `the rib's number ${id} was free`).toBe(true);
       const unnumbered = (l: readonly Solid[]) => l.map((q) => (rib(q) ? { ...q, id: 0 } : q));
       expect(unnumbered(without(on.solids, own.solids))).toEqual(unnumbered(off.solids.filter((q) => rib(q) || !goneSolids.has(q.id))));
-      expect(without(on.decor, own.decor)).toEqual(off.decor.filter((q) => !goneDecor.has(q.id)));
+      const wayCleared = (q: Level['decor'][number]) => clearRemovesDecor(own.structure.clear.filter((c) => c.undergrowth), q);
+      expect(without(on.decor, own.decor)).toEqual(off.decor.filter((q) => !goneDecor.has(q.id) && !wayCleared(q)));
       for (const k of Object.keys(off) as (keyof Level)[]) if (k !== 'solids' && k !== 'decor') expect(on[k], `Level.${k}`).toEqual(off[k]);
       // (what is named was what its rule says: maples, trunks and round boulders, nothing else)
       for (const s of off.solids) if (goneSolids.has(s.id)) expect(s.tag === 'trunk' || (s.tag === 'rock' && s.shape === 'cylinder'), `solid ${s.id} ${s.tag}`).toBe(true);

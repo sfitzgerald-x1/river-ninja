@@ -17,8 +17,10 @@ import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type PhysicsWorld, type WallContact } from '../../core/physics';
 import { groundTopY } from '../enemies/steer';
+import { keepOnSide } from '../enemies/edge';
 import { JUMP_CLEARANCE, NinjaActor, Squad, squadFor, STEER, Steering, type SteerResult } from '../enemies';
 import { gentlePlanner, GRID, GroundPlanner, isPartial, PENDING, warmUpSearch } from './groundPath';
+import { battleOf, closedGround, edgeBetween, heldGround, keepsToEdge, ownGround, standsBy, wrongSide } from '../shared/battle';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo, isThrownHit } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -170,6 +172,12 @@ export const BANDIT_AI = {
   slipTime: 0.3, // s, thrown from near by: he slips it where he stands…
   slipSpeed: 1, // m/s across its line (0.3 m in all)…
   slipRoom: 0.35, // m of footing that takes
+  // A BATTLE (Level.battles)
+  ringMin: 8, // m from the player: without a place near him he holds between this…
+  ringMax: 12, // …and this
+  walkInNear: 0.6, // m: walking in (walkIn) he is there…
+  walkInStuck: 1.5, // s without getting nearer, and he stops where he is…
+  walkInMax: 8, // …as after this long
 } as const;
 
 /** Its swing as the shared table defines it (attackPhase durations). */
@@ -396,7 +404,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   protected wish = { x: 0, z: 0 };
   protected jumpWish = false;
   /** COMING DOWN: the deepest drop this step's own walk may take (moveTo sets it; every update starts at maxDrop). */
-  private dropLimit: number = BANDIT_AI.maxDrop;
+  protected dropLimit: number = BANDIT_AI.maxDrop;
   /** It last stood on a solid's top (a block, a deck), not on terrain. */
   private onSolid = false;
   /** The height its feet last STOOD at: how far below it he is never counts its own jump. */
@@ -404,7 +412,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** s it has stood above him without a break; on a ledge (trackLedge). */
   private ledgeT = 0;
   private ledged = false;
-  private pushing = false;
+  protected pushing = false;
   /** …by a blow that may carry it over the rim of a roof marked for it (Solid.throwOff), and the solid it last stood on. */
   private hurled = false;
   private stoodOn: Solid | null = null;
@@ -521,7 +529,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** Edge-follow state (B2): the goal it is for, the committed side, time without progress, side flips. */
   private edge: { goal: Vec3; side: 1 | -1; stuck: number; flips: number } | null = null;
   /** LETS GO (EnemySpawn.letGo): the distances; null: he never does, and nothing below is ever touched. */
-  private readonly letGo: { readonly post: number; readonly gap: number } | null;
+  protected readonly letGo: { readonly post: number; readonly gap: number } | null;
   /** He has let go and is on his way to his post ('searching' to everybody else): ended by whatever changes his awareness. */
   private goingHome = false;
   /** CUT OFF: where he found no way home. Until he is home he is never unaware (nor whole): he searches, tries the way again, and searches; and on his
@@ -546,6 +554,20 @@ export class BanditActor implements EnemyActor, HoldMember {
   private starRise = false;
   /** The way he slips a near star (unit); null: no room, he does it on the spot. */
   private slip: { x: number; z: number } | null = null;
+
+  // A BATTLE (Level.battles): nothing here is ever touched without one
+  /** He stands by in this step; may he go near the player in it (SharedTurn.mayPress)? */
+  protected keeps = false;
+  private mayClose = true;
+  /** Walking in from outside (walkIn): where to, the nearest he has come, s since, and when he stops anyway. */
+  private arriving: { to: Vec3; near: number; stuck: number; until: number } | null = null;
+  /** He begins no warning before this (walkIn). */
+  private quietTo = -Infinity;
+  /** THE RING: is he backing away or coming on; the side he yields to; where he sees the player from, and when he looks for it again. */
+  private ringGo: 'back' | 'on' | null = null;
+  private ringSide = 1;
+  private ringSpot: Vec3 | null = null;
+  private ringAt = -Infinity;
 
   constructor(
     spawn: EnemySpawn,
@@ -699,6 +721,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
     if (!this.admit(ctx) || this.dead) return;
     if (!ctx.player || !ctx.player.alive()) return; // K-RESUME: a dead player is nobody's quarry
+    if (this.sentOff() || (reason !== 'body' && this.apart(ctx, ctx.player))) return; // (a body is no word of him)
     if (this.lurking && reason !== 'hit') return; // lying in wait: deaf to shouts and stirs
     if (this.goingHome && reason !== 'hit' && reason !== 'boss') return; // LETS GO: deaf on his way home
     if (reason === 'group') {
@@ -728,6 +751,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (this.dead) return;
     if (this.lurking) return;
     if (this.goingHome) return; // LETS GO: deaf on his way home
+    if (this.deaf(ctx)) return;
     // the squad may share a fresher — or an equally fresh but better-ranked (a mate's direct sighting) — observation:
     // take that with its own rank (the blades' (time, rank) precedence)
     const sq = this.squad;
@@ -846,6 +870,13 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** UNSEEN THROW: alert, with what the hit tells him of the player (alive). One that says where it was thrown from: that place, on
    *  the ground there (unless he sees him: then where he is). Any other: where he is, from close by, else the place it struck. */
   private learnFromHit(ctx: SimContext, hit: HitInfo): void {
+    if (this.sentOff()) return;
+    if (this.apart(ctx, ctx.player)) {
+      // (thrown before he stepped out: it wakes him, and tells him and his mates nothing)
+      this.becomeAlert(ctx, 'hit', null);
+      this.shoutIn = null;
+      return;
+    }
     const p = ctx.player;
     const his = !!p && p.id === hit.attackerId && p.alive();
     const from = his && BANDIT_AI.throwTellsWhere && this.placesThrows() ? hitCameFrom(hit, (x, z, y) => ctx.physics.groundHeight(x, z, y).y) : null;
@@ -858,7 +889,8 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
   /** UNSEEN THROW: may he swing at the place he takes the player to be at? A place he only has from a throw or from a mate is
    *  one to go to: there he must see or hear him first. */
-  private strikesThere(): boolean {
+  private strikesThere(ctx: SimContext): boolean {
+    if (this.apart(ctx, ctx.player)) return false;
     return !BANDIT_AI.throwTellsWhere || !this.placesThrows() || this.seen || this.heard || this.lastKnownRank > BANDIT_KNOW.thrown;
   }
   /** Every push begins here: whether it may carry him over the rim of a roof is this hit's own, never one before it. */
@@ -883,7 +915,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   evadeStar(ctx: SimContext, star: StarThrow): StarEvasion | null {
     // (one that lands has told him already, learnFromHit; one he evades tells him the same: where it was thrown from, a place to go to and not to
     // strike at, unless he sees him)
-    if (!star.landed && (!this.seen || this.aware !== 'alert') && ctx.player && !this.ignorePlayer?.(ctx.player.pos)) {
+    if (!star.landed && (!this.seen || this.aware !== 'alert') && ctx.player && !this.ignorePlayer?.(ctx.player.pos) && !this.deaf(ctx)) {
       const woken = this.aware !== 'alert';
       this.becomeAlert(ctx, 'hit', { x: star.from.x, y: groundTopY(ctx.physics, star.from.x, star.from.z, star.from.y), z: star.from.z }, ctx.time, BANDIT_KNOW.thrown);
       if (woken) this.flourish = 0; // (as after a hit: it would root him)
@@ -909,7 +941,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     for (const l of [0.1, 0.2, BANDIT_AI.slipRoom]) {
       const x = this.pos.x + d.x * l;
       const z = this.pos.z + d.z * l;
-      if (!supportedAt(ctx.physics, this.pos, x, z, R, this.stand, MOVE.stepHeight)) return false;
+      if (!supportedAt(ctx.physics, this.pos, x, z, R, this.stand, MOVE.stepHeight) || this.barred(x, z)) return false;
       const w = waterAtNear(ctx.physics, x, z);
       if (w && w.surfaceY - ctx.physics.groundHeight(x, z, this.pos.y + MOVE.stepHeight).y > BANDIT_KING.pursuit.wadeDepth) return false;
     }
@@ -1090,6 +1122,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     // every tick the player spends outside the trigger counts as the exit an entry needs
     const inside = distXZ(p.pos, this.ambush.at) <= this.ambush.radius && Math.abs(p.pos.y - this.ambush.at.y) <= BANDIT_AI.ambushBand;
     if (!inside && this.squad) needExitGroups.delete(this.squad);
+    if (this.apart(ctx, p)) return;
     this.updateFound(p.pos);
     // in DENSE growth his gait decides (perception.ts springsWaiting, every class's rule): one he has found still notices
     // him from the front, or hears him run
@@ -1203,6 +1236,8 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.abortSwing(true);
     this.shoutIn = null;
     this.seated = false;
+    this.arriving = null;
+    this.mine()?.turn?.drop(this.id, ctx.time); // (in a battle: his turn, his place and his wait; he counts for nobody)
     this.fleeTo = { ...exit };
     this.fleeUntil = ctx.time + BANDIT_AI.fleeMax;
     this.flourish = 0;
@@ -1215,8 +1250,9 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** Leave without a corpse (an extra henchman on an arena reset; a fleeing one at its exit). */
   despawn(): void {
     if (this.dead) return;
-    this.fleeTo = null;
+    this.fleeTo = this.arriving = null;
     this.abortSwing(true);
+    this.mine()?.turn?.drop(this.id);
     this.mine()?.cancelSlash(this.id);
     this.mine()?.release(this.id);
     this.mine()?.members.delete(this.id); // S4: a body that left is no squad member
@@ -1253,6 +1289,8 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.abortSwing(true);
     this.dropWay();
     this.dropHome();
+    this.steer.closed = undefined; // (another group, another ground)
+    this.mine()?.turn?.drop(this.id);
     this.mine()?.cancelSlash(this.id);
     this.mine()?.release(this.id);
     this.mine()?.members.delete(this.id);
@@ -1285,6 +1323,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.abortSwing(true);
     const own = this.mine();
     if (own) {
+      own.turn?.drop(this.id, ctx.time);
       own.cancelSlash(this.id);
       own.release(this.id);
       own.members.delete(this.id);
@@ -1314,6 +1353,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.stim = null;
     const own = this.mine();
     if (own) {
+      own.turn?.drop(this.id, ctx.time);
       own.cancelSlash(this.id);
       own.release(this.id);
       windupsOf(own).delete(this.id);
@@ -1553,7 +1593,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (this.route !== null || this.aware !== 'unaware' || this.action !== 'none' || !this.grounded) return false;
     if (this.vel.x !== 0 || this.vel.z !== 0 || this.wish.x !== 0 || this.wish.z !== 0 || this.pushing || Math.abs(angleDiff(this.yaw, this.wantYaw)) > 1e-9) return false;
     if (this.flourish > 0 || this.shoutIn !== null || this.stim !== null || this.bodyAt !== null || this.meter > 0) return false;
-    if (this.riseFrames > 0 || this.rearm || this.fleeTo || (this.lurking && this.found)) return false;
+    if (this.riseFrames > 0 || this.rearm || this.fleeTo || this.arriving || (this.lurking && this.found)) return false;
     if (!this.lurking && !this.seated) {
       if (ctx ? !this.atPost(ctx) : distXZ(this.pos, this.post) > 0.4) return false;
       // (its squad's hold asks without a world: a floor more than 1 m over or under its post's is not home either, or it would be held there)
@@ -1623,6 +1663,234 @@ export class BanditActor implements EnemyActor, HoldMember {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    if (!ctx.level.battles || !this.bound(ctx)) return this.step(ctx);
+    const from = { ...this.pos };
+    // (one who breaks runs out over it)
+    this.steer.closed = this.fleeTo ? undefined : (this.steer.closed ?? closedGround(ctx.physics, this));
+    this.keeps = !this.dead && standsBy(ctx.physics, this);
+    this.askPlace(ctx);
+    this.step(ctx);
+    if (this.left || this.retired) return;
+    keepOnSide(ctx, this.steer.closed, from, this, R, this.stand);
+    if (this.evading() || this.starFlinch) this.mine()?.turn?.keep(this.id, ctx.time);
+    this.settleTurn(ctx);
+  }
+
+  // ---------------------------------------------------------------- a battle (Level.battles; shared/battle.ts, shared/turn.ts)
+  /** Has an edge, or a shared turn, anything to say to him: a member of a battle, or one whose class keeps to the edges? */
+  private bound(ctx: SimContext): boolean {
+    return !!battleOf(ctx.level, this.groupId) || keepsToEdge(ctx.physics, this);
+  }
+  /** Does the edge of a battle's ground lie between him and the player? (Without battles: no, at once.) */
+  protected apart(ctx: SimContext, him: Actor | null): boolean {
+    return edgeBetween(ctx, this, him);
+  }
+  /** Would a step to here take him over the edge? */
+  protected barred(x: number, z: number): boolean {
+    return !!this.steer.closed?.(this.pos, x, z);
+  }
+  /** On his way in, or, in a battle, out of it for good: no senses, no word, no blow of his. */
+  protected sentOff(): boolean {
+    return !!this.arriving || (!!this.fleeTo && !!this.squad?.turn);
+  }
+  /** Nothing tells him of the player now, his blows neither. */
+  protected deaf(ctx: SimContext): boolean {
+    return this.sentOff() || this.apart(ctx, ctx.player);
+  }
+  /** He begins no swing now, whatever the turn says. */
+  private silent(ctx: SimContext): boolean {
+    if (ctx.time < this.quietTo - 1e-9) return true;
+    if (!ctx.level.battles || !this.bound(ctx)) return false;
+    return this.keeps || !this.mayClose || this.deaf(ctx) || wrongSide(ctx.physics, this, this.pos.x, this.pos.z);
+  }
+  /** (the lieutenant's: in the player's Berserk he wants no place) */
+  protected wantsPlace(_ctx: SimContext): boolean {
+    return true;
+  }
+  /** (the lieutenant's: his next swing answers a broken guard) */
+  protected owes(): boolean {
+    return false;
+  }
+  /** s a cut of this kind falls. */
+  protected cutTime(_kind: 'slash' | 'sweep'): number {
+    return SWING.active;
+  }
+  /** May he be near the player in this step? Asked once a step, before anything else in it. */
+  private askPlace(ctx: SimContext): void {
+    this.mayClose = true;
+    const t = this.mine()?.turn;
+    const p = ctx.player;
+    if (!t || !p || !p.alive() || this.dead || this.aware !== 'alert' || this.keeps || this.sentOff() || this.lurking || this.riseFrames > 0) return;
+    if (this.apart(ctx, p) || wrongSide(ctx.physics, this, this.pos.x, this.pos.z)) return;
+    if (!this.wantsPlace(ctx)) {
+      // (a swing already warned of is finished first)
+      if (this.action !== 'windup' && this.action !== 'active') t.drop(this.id, ctx.time);
+      this.mayClose = false;
+      return;
+    }
+    this.mayClose = t.mayPress(this.id, ctx.time, distXZ(this.pos, p.pos)) || !t.limit(ctx.time);
+  }
+  /** THE ONE PLACE WHERE HIS TURN ENDS: he holds it and is in no swing any more, whatever has ended that. */
+  private settleTurn(ctx: SimContext): void {
+    const t = this.mine()?.turn;
+    if (!t) return;
+    if (this.dead) t.drop(this.id, ctx.time);
+    else if (t.current() === this.id && this.action !== 'windup' && this.action !== 'active') t.end(this.id, ctx.time);
+  }
+  /** The battle calls him off: an open warning is over in this very call; a cut already falling still lands. */
+  callOff(ctx: SimContext): void {
+    if (this.action === 'windup') this.abortSwing(true);
+    this.settleTurn(ctx);
+  }
+  /**
+   * ARRIVING: from where he stands, outside the ground too, he walks to `to`, with no senses, no shout and no swing; a blow on the way is no
+   * reason to stop. There (or where he can get no nearer) he is alert to the player, and begins no warning before `quietTo` (sim time).
+   */
+  walkIn(ctx: SimContext, to: Vec3, quietTo: number): void {
+    if (!this.admit(ctx) || this.dead) return;
+    this.abortSwing(true);
+    this.mine()?.turn?.drop(this.id, ctx.time);
+    this.shoutIn = null;
+    this.flourish = 0;
+    this.seated = false;
+    this.lurking = false;
+    this.riseFrames = 0;
+    this.fleeTo = null;
+    this.becomeUnaware(ctx);
+    this.steer.resetEpisode();
+    this.quietTo = quietTo;
+    this.arriving = { to: { ...to }, near: Infinity, stuck: 0, until: ctx.time + BANDIT_AI.walkInMax };
+  }
+  /** One step of it. */
+  private walksIn(ctx: SimContext, a: { to: Vec3; near: number; stuck: number; until: number }): void {
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    // (what perceive() keeps from step to step)
+    this.heard = false;
+    this.playerId = p ? p.id : null;
+    if (p) this.prevPlayerPos = { ...p.pos };
+    this.sinceSeen += ctx.dt;
+    if (this.action !== 'none') this.runAction(ctx); // (struck: the time on his back does not count as standing still)
+    else {
+      if (this.moveTo(ctx, a.to, BANDIT.chaseSpeed, BANDIT_AI.walkInNear) === 'blocked') this.steer.resetEpisode();
+      const d = distXZ(this.pos, a.to);
+      if (d < a.near - BANDIT_AI.wayHeadway) {
+        a.near = d;
+        a.stuck = 0;
+      } else a.stuck += ctx.dt;
+    }
+    if (distXZ(this.pos, a.to) > BANDIT_AI.walkInNear && a.stuck < BANDIT_AI.walkInStuck - 1e-9 && ctx.time < a.until - 1e-9) return;
+    this.arriving = null;
+    this.wish = { x: 0, z: 0 };
+    this.jumpWish = false;
+    this.steer.resetEpisode();
+    // (one posted off his own ground has no way back there: his post is where he was sent)
+    if (wrongSide(ctx.physics, this, this.post.x, this.post.z)) {
+      this.post = { ...a.to };
+      Object.assign(this.topHome, a.to);
+    }
+    if (!p || this.apart(ctx, p)) return;
+    this.becomeAlert(ctx, 'group', p.pos);
+  }
+  /** OUTSIDE HIS GROUND all the same (put there, thrown there): straight back in, before anything else. */
+  private comeIn(ctx: SimContext): boolean {
+    const own = wrongSide(ctx.physics, this, this.pos.x, this.pos.z) ? ownGround(ctx.level, this) : undefined;
+    if (!own) return false;
+    let to: Vec3 | null = null;
+    for (const b of own) {
+      const mx = Math.min(0.3, (b.max.x - b.min.x) / 2);
+      const mz = Math.min(0.3, (b.max.z - b.min.z) / 2);
+      const q = { x: clamp(this.pos.x, b.min.x + mx, b.max.x - mx), y: this.pos.y, z: clamp(this.pos.z, b.min.z + mz, b.max.z - mz) };
+      if (!to || distXZ(q, this.pos) < distXZ(to, this.pos)) to = q;
+    }
+    if (!to) return false;
+    this.seated = false;
+    this.leavesOff();
+    this.dropHome(); // (a walk home begins afresh from in there)
+    if (this.moveTo(ctx, to, BANDIT.chaseSpeed, 0.1) === 'blocked') this.steer.resetEpisode();
+    return true;
+  }
+  /** STANDING BY: at his post, his eyes on the player once he knows of him, nothing begun. */
+  private keepPost(ctx: SimContext): boolean {
+    if (!this.keeps || this.aware === 'unaware') return false;
+    this.leavesOff();
+    if (distXZ(this.pos, this.post) > 0.4 && this.moveTo(ctx, this.post, BANDIT.walkSpeed, 0.3) === 'blocked') this.steer.resetEpisode();
+    const at = this.aware === 'suspicious' ? (this.bodyAt ?? this.stim) : (this.target(ctx)?.at ?? this.lastKnown);
+    if (at) this.wantYaw = yawToward(this.pos, at);
+    // (his doubt, or his search, ends here as it would out there)
+    if (this.aware === 'suspicious' && (this.suspTime += ctx.dt) >= NINJA.suspiciousTime) this.becomeUnaware(ctx);
+    else if (this.aware === 'searching' && (this.searchT += ctx.dt) >= NINJA.searchTime) this.becomeUnaware(ctx);
+    return true;
+  }
+  /** The player is beyond the edge: he stands and looks after him until he has lost him (perceive). */
+  private looksAfter(): void {
+    this.leavesOff();
+    if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
+  }
+  /** What he was about in the chase is over. */
+  private leavesOff(): void {
+    this.releaseMelee();
+    this.dropWay();
+    this.resetStuck();
+    this.detour = null;
+    this.holdAnchor = null;
+  }
+  /**
+   * NO PLACE NEAR THE PLAYER FOR HIM NOW (SharedTurn.mayPress): he holds between ringMin and ringMax m from him, on foot, facing him, and where
+   * nothing solid is between them. True: this step's walking is done.
+   */
+  protected holdsRing(ctx: SimContext, at: Readonly<Vec3> | null): boolean {
+    if (this.mayClose || !at) return false;
+    const A = BANDIT_AI;
+    this.leavesOff();
+    const d = distXZ(this.pos, at);
+    // (half a metre in, or one, before he stops: or he would take a step at every one of the player's)
+    this.ringGo = d < A.ringMin + (this.ringGo === 'back' ? 0.5 : 0) ? 'back' : d > A.ringMax - (this.ringGo === 'on' ? 1 : 0) ? 'on' : null;
+    if (this.ringGo === 'back') this.backsOff(ctx, at);
+    else if (this.ringGo === 'on') {
+      if (this.moveTo(ctx, { ...at }, BANDIT.chaseSpeed, A.ringMax - 1) === 'blocked') this.steer.resetEpisode();
+    } else if (!this.clearFrom(ctx, this.pos, at)) {
+      if (ctx.time >= this.ringAt) {
+        this.ringAt = ctx.time + 0.5;
+        this.ringSpot = this.openSpot(ctx, at, d);
+      }
+      if (this.ringSpot && this.moveTo(ctx, this.ringSpot, BANDIT.walkSpeed, 0.3) !== 'moving') this.ringSpot = null;
+    }
+    this.wantYaw = yawToward(this.pos, at);
+    return true;
+  }
+  /** Away from him at walking speed: straight back, else to a side, as far as there is footing and ground of his. */
+  private backsOff(ctx: SimContext, at: Readonly<Vec3>): void {
+    const back = yawToward(at, this.pos);
+    for (const a of [0, 25, 50, 75, 90])
+      for (const s of a ? [this.ringSide, -this.ringSide] : [this.ringSide]) {
+        const y = back + s * deg(a);
+        const dir = { x: Math.sin(y), y: 0, z: Math.cos(y) };
+        if (!this.pathOk(ctx, dir) || !this.bodyFreeAhead(ctx, dir)) continue;
+        this.ringSide = s;
+        const v = this.pace(ctx, BANDIT.walkSpeed);
+        this.wish = { x: dir.x * v, z: dir.z * v };
+        return;
+      }
+  }
+  /** Nothing solid between a body at `q` and the player at `at`? */
+  private clearFrom(ctx: SimContext, q: Readonly<Vec3>, at: Readonly<Vec3>): boolean {
+    return ctx.physics.lineOfSight(setV(LOS_A, q.x, q.y + BANDIT_AI.eyeHeight, q.z), setV(LOS_B, at.x, at.y + CHEST, at.z));
+  }
+  /** The place on the ring nearest round to his own from which he sees the player. */
+  private openSpot(ctx: SimContext, at: Readonly<Vec3>, d: number): Vec3 | null {
+    const own = yawToward(at, this.pos);
+    for (let a = 15; a <= 105; a += 15)
+      for (const s of [this.ringSide, -this.ringSide])
+        for (const r of [d, BANDIT_AI.ringMin + 1, BANDIT_AI.ringMax - 1]) {
+          const b = own + s * deg(a);
+          const q = standable(ctx.physics, at.x + Math.sin(b) * r, at.z + Math.cos(b) * r, this.pos.y, R, this.stand);
+          if (q && !this.barred(q.x, q.z) && this.clearFrom(ctx, q, at)) return q;
+        }
+    return null;
+  }
+
+  /** One step of his own, in a battle or not. */
+  private step(ctx: SimContext): void {
     const dt = ctx.dt;
     if (!this.placed) {
       this.placed = true;
@@ -1673,6 +1941,12 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.updateAnim(dt);
       return;
     }
+    if (this.arriving) {
+      this.walksIn(ctx, this.arriving);
+      this.integrate(ctx);
+      this.updateAnim(dt);
+      return;
+    }
     if (this.lurking || this.riseFrames > 0) {
       this.lurk(ctx);
       this.integrate(ctx);
@@ -1680,7 +1954,8 @@ export class BanditActor implements EnemyActor, HoldMember {
       return;
     }
     // LETS GO: on his way home none of what follows runs (no senses, no shout, no fight, none of their timers)
-    if (this.letGo && this.lettingGo(ctx, this.letGo)) {
+    // (a battle's ground takes the place of his own leash)
+    if (this.letGo && (!this.squad!.turn || heldGround(ctx.physics, this) === null) && this.lettingGo(ctx, this.letGo)) {
       this.integrate(ctx);
       this.updateAnim(dt);
       return;
@@ -1692,6 +1967,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       if (this.shoutIn <= 0) this.shout(ctx);
     }
     if (this.action !== 'none') this.runAction(ctx);
+    else if (this.squad!.turn && (this.comeIn(ctx) || this.keepPost(ctx))) this.flourish = 0;
     else if (this.flourish > 0) {
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
     } else {
@@ -1719,7 +1995,8 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
 
   /** Hears the player: its noise radius × BANDIT.hearingMul (× sitHearingMul while seated) reaches its head. */
-  private hears(p: Actor): boolean {
+  private hears(ctx: SimContext, p: Actor): boolean {
+    if (this.apart(ctx, p)) return false; // (canSee asks the same itself)
     const r = stealthOf(p).noiseRadius * BANDIT.hearingMul * (this.seated ? BANDIT_AI.sitHearingMul : 1);
     if (r <= 0) return false;
     const b = p.bounds();
@@ -1753,7 +2030,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       downDeg: NINJA.visionDownDeg,
       eyeHeight: this.seated ? 1.0 : BANDIT_AI.eyeHeight,
     });
-    this.heard = this.hears(p);
+    this.heard = this.hears(ctx, p);
     // OPEN CAMP (arena 1): while its King is engaged a henchman always knows where a DETECTABLE player is — sight lost
     // never sends it searching or home (a Phased / invisible player: it searches round his last known position)
     const tracked = !!this.pursuingKing() && !isPhased(p) && !stealthOf(p).untargetable;
@@ -1772,7 +2049,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.sinceSeen += dt;
       if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
     }
-    const told = !this.seen && alertish && this.toldAbove(ctx);
+    const told = !this.seen && alertish && !this.apart(ctx, p) && this.toldAbove(ctx);
     if (told) this.know(told, ctx.time, BANDIT_KNOW.relayed);
     if (this.seen) this.unseenThrow.saw(); // UNSEEN THROW: he saw him (or his King's pursuit made him know)
     switch (this.aware) {
@@ -1871,7 +2148,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       return this.steerTo(ctx, goal, speed, arrive);
     }
     const g = { x: dx / gd, y: 0, z: dz / gd };
-    if (!this.grounded || this.pathOk(ctx, g)) {
+    if (!this.grounded || this.pathOk(ctx, g, gd)) {
       if (this.edge) this.steer.resetEpisode(); // round the edge: a fresh steering episode (its old give-up is stale)
       this.edge = null;
       const r = this.steerTo(ctx, goal, speed, arrive);
@@ -1879,7 +2156,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       if (r === 'blocked' && this.grounded && this.outFromUnder(ctx, g, speed)) return 'moving';
       if (r !== 'moving' || l < 1e-6 || !this.grounded) return r;
       const dir = { x: this.wish.x / l, y: 0, z: this.wish.z / l };
-      if (this.pathOk(ctx, dir)) return r;
+      if (this.pathOk(ctx, dir, gd)) return r;
       this.reject(ctx, dir); // the steerer's detour leads off an edge: fall through to the edge-follow
     } else this.reject(ctx, g);
     if (!this.edge || distXZ(this.edge.goal, goal) > 1) this.edge = { goal: { ...goal }, side: this.pickSide(ctx, g), stuck: 0, flips: 0 };
@@ -1979,7 +2256,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     for (let i = 1; i <= n; i++) {
       const x = this.pos.x + ((q.x - this.pos.x) * i) / n;
       const z = this.pos.z + ((q.z - this.pos.z) * i) / n;
-      if (!this.supported(ctx, this.pos, x, z)) return false;
+      if (!this.supported(ctx, this.pos, x, z) || this.barred(x, z)) return false;
       if (!ctx.physics.isFree(bodyBox({ pos: { x, y: this.pos.y + 0.05, z }, radius: R * 0.9, height: this.stand - 0.1 }))) return false;
       if (Math.hypot(x - tp.x, z - tp.z) < Math.min(start, 2 * R) - 0.05) return false;
     }
@@ -2011,7 +2288,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       for (let d = 0.5; d < Math.min(bestD, BANDIT_AI.comeDownReach); d += 0.5) {
         const x = this.pos.x + dx * d;
         const z = this.pos.z + dz * d;
-        if (!this.supported(ctx, this.pos, x, z)) break;
+        if (!this.supported(ctx, this.pos, x, z) || this.barred(x, z)) break;
         const g = ctx.physics.groundHeight(x, z, this.pos.y + MOVE.stepHeight + 0.05).y;
         if (this.pos.y - g <= BANDIT_AI.swingDy) continue; // (still up)
         const q = standable(ctx.physics, x, z, g, R, this.stand);
@@ -2031,7 +2308,7 @@ export class BanditActor implements EnemyActor, HoldMember {
    * On its feet in WATER it is as slow as the player (water.ts); growth in the water: the lower of the two, as for him.
    * (Only one with a border: bordered.)
    */
-  private pace(ctx: SimContext, speed: number): number {
+  protected pace(ctx: SimContext, speed: number): number {
     const k = this.variance.speed;
     const wade = this.grounded && this.bordered() ? wadeSpeed(ctx.physics, this.pos) : 1;
     if (wade < 1) return Math.min(this.dryPace(ctx, speed), speed * k * wade);
@@ -2046,7 +2323,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** The plain steerer (walls, jumps, hazards), with the motor's refusals as extra blocking contacts. */
   private steerTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
     this.steer.observeWalls(this.contacts());
-    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, this.pace(ctx, speed), arrive, ctx.dt);
+    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, this.pace(ctx, speed), arrive, ctx.dt, !!this.squad?.turn); // (a member's: whoever only lives in a level with a battle walks as ever)
     this.wish = { x: this.steer.wish.x, z: this.steer.wish.z };
     this.jumpWish = this.steer.jump;
     if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
@@ -2091,9 +2368,14 @@ export class BanditActor implements EnemyActor, HoldMember {
     return false;
   }
 
-  /** The motor's footing rule along `dir` over the next 0.75 m (sampled from 3 cm: a cut corner is refused too). */
-  private pathOk(ctx: SimContext, dir: Vec3): boolean {
-    for (const d of [0.03, 0.1, 0.3, 0.5, 0.75]) if (!this.supported(ctx, this.pos, this.pos.x + dir.x * d, this.pos.z + dir.z * d)) return false;
+  /** The motor's footing rule along `dir` over the next 0.75 m (sampled from 3 cm: a cut corner is refused too). A battle's edge
+   *  counts no farther than `far`, where he is going: a place just inside it can be reached. */
+  private pathOk(ctx: SimContext, dir: Vec3, far = Infinity): boolean {
+    for (const d of [0.03, 0.1, 0.3, 0.5, 0.75]) {
+      const x = this.pos.x + dir.x * d;
+      const z = this.pos.z + dir.z * d;
+      if (!this.supported(ctx, this.pos, x, z) || (d <= far && this.barred(x, z))) return false;
+    }
     return true;
   }
   /** A refused move becomes a blocking contact (facing it) for the steerer, for BANDIT_AI.rejectMemory s. */
@@ -2117,7 +2399,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     return Math.abs(this.pos.y - g.y) <= MOVE.stepHeight || (!g.solid && this.pos.y - ctx.physics.terrainHeight(this.pos.x, this.pos.z) <= MOVE.stepHeight);
   }
   private idle(ctx: SimContext): void {
-    if (this.letGo && this.health.hp < this.health.max && this.atPost(ctx)) this.mendAtPost(); // (home, and unaware: however the fight has ended)
+    if (this.letGo && !this.squad?.turn && this.health.hp < this.health.max && this.atPost(ctx)) this.mendAtPost(); // (home, and unaware: however the fight has ended)
     if (this.seated) {
       this.wantYaw = this.postYaw;
       return;
@@ -2178,7 +2460,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.suspPause -= ctx.dt;
       this.wantYaw = yawToward(this.pos, stim);
     } else if (!this.arrived) {
-      const r = this.moveTo(ctx, stim, NINJA.investigateSpeed, this.bodyAt ? 1.2 : 0.8);
+      const r = this.barred(stim.x, stim.z) ? 'blocked' : this.moveTo(ctx, stim, NINJA.investigateSpeed, this.bodyAt ? 1.2 : 0.8);
       if (r !== 'moving') {
         this.arrived = true;
         this.startLook();
@@ -2199,7 +2481,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.searchT += ctx.dt;
     const lk = this.lastKnown ?? this.post;
     if (!this.arrived) {
-      if (this.moveTo(ctx, lk, NINJA.investigateSpeed, 0.8) !== 'moving') {
+      if (this.barred(lk.x, lk.z) || this.moveTo(ctx, lk, NINJA.investigateSpeed, 0.8) !== 'moving') {
         this.arrived = true;
         this.startLook();
       }
@@ -2225,6 +2507,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     return lead && lead.id !== this.id && lead.alive() ? lead.besieged() : null;
   }
   protected combat(ctx: SimContext): void {
+    if (this.apart(ctx, ctx.player)) return this.looksAfter();
     const perch = this.leadersPerch();
     if (perch) {
       this.dropWay(); // (it stands elsewhere when the siege ends)
@@ -2233,6 +2516,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     const t = this.target(ctx);
     if (this.stepsIn(ctx)) return;
+    if (this.holdsRing(ctx, t?.at ?? this.lastKnown)) return;
     if (this.takeWayUp(ctx, t)) return;
     if (!t) {
       this.releaseMelee();
@@ -2267,7 +2551,8 @@ export class BanditActor implements EnemyActor, HoldMember {
       return;
     }
     // SPREAD: a second bandit swings only from ≥ spreadDeg round the player from one already swinging; it flanks first
-    const spread = this.flankGoal(ctx, tp);
+    // (in a battle the shared turn is instead of it)
+    const spread = this.squad!.turn ? null : this.flankGoal(ctx, tp);
     const flank = spread?.goal ?? null;
     if (spread && !flank) {
       // no standable flank right now: it waits its turn where it is (no swing, no pressing)
@@ -2275,7 +2560,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.wantYaw = want;
       return;
     }
-    if (!spread && this.cooldown <= 0 && this.grounded && dxz <= BANDIT_AI.swingStart && Math.abs(dy) <= BANDIT_AI.swingDy && off <= BANDIT_AI.swingConeDeg && this.strikesThere() && this.startSwing(ctx, tp)) {
+    if (!spread && this.cooldown <= 0 && this.grounded && dxz <= BANDIT_AI.swingStart && Math.abs(dy) <= BANDIT_AI.swingDy && off <= BANDIT_AI.swingConeDeg && this.strikesThere(ctx) && this.startSwing(ctx, tp)) {
       this.resetStuck();
       return;
     }
@@ -2286,7 +2571,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       return;
     }
     const sq = this.squad!;
-    const mayToken = sq.melee.has(this.id) || (sq.melee.size < NINJA.meleeTokens && ctx.time >= this.rearmAt);
+    const mayToken = !!sq.turn || sq.melee.has(this.id) || (sq.melee.size < NINJA.meleeTokens && ctx.time >= this.rearmAt);
     const stop = mayToken ? BANDIT_AI.engageDistance : BANDIT.holdDistance;
     // S4: stuck → detours, then a hold at range
     if (ctx.time < this.holdUntil && this.holdAnchor && distXZ(this.holdAnchor, tp) < BANDIT_AI.holdMoved) {
@@ -2341,7 +2626,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     let goal = this.cover;
     if (!goal) {
       let k = 1;
-      for (const m of this.squad!.members.values()) if (m.id !== lead.id && m.id < this.id && m.alive()) k++;
+      for (const m of this.squad!.members.values()) if (m.id !== lead.id && m.id < this.id && m.alive() && (!this.squad!.turn || (m instanceof BanditActor && !m.isFleeing()))) k++;
       const dx = lead.pos.x - perch.x;
       const dz = lead.pos.z - perch.z;
       const l = Math.max(Math.hypot(dx, dz), 1e-3);
@@ -2609,6 +2894,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     // its own copy (the route is the planner's), turned round: from beside it (the last point is where it stood) up to him
     const path: WayPoint[] = [];
     for (let k = r.length - 2; k >= -1; k--) this.addWayPoint(ctx, path, k >= 0 ? r[k] : from);
+    if (path.some((q) => this.barred(q.x, q.z))) return this.refuseWay(from, gen, null, high);
     for (let k = path.length - 2; k >= 0; k--) path[k].rest = path[k + 1].rest + distXZ(path[k], path[k + 1]);
     // it has walked on while the search ran: in at the nearest point of the open ground before the first tight one
     let i = 0;
@@ -2991,7 +3277,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     for (let k = 1; k <= n; k++) {
       const x = a.x + ((b.x - a.x) * k) / n;
       const z = a.z + ((b.z - a.z) * k) / n;
-      if (!supportedAt(ctx.physics, f, x, z, R, this.stand, BANDIT_AI.maxDrop)) return false;
+      if (!supportedAt(ctx.physics, f, x, z, R, this.stand, BANDIT_AI.maxDrop) || this.steer.closed?.(a, x, z)) return false;
       f.x = x;
       f.y = groundTopY(ctx.physics, x, z, f.y + MOVE.stepHeight);
       f.z = z;
@@ -3027,7 +3313,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.sinceSeen += ctx.dt;
     // (a player nobody can perceive, Phase, is not met by coming near; nor one behind a wall or high above him who makes no noise)
     // (one who has been cut off before is not deaf again with every try)
-    if (p && (!away || this.cutAt) && !isPhased(p) && !stealthOf(p).untargetable && (this.seesRound(ctx, p) || this.hears(p))) {
+    if (p && (!away || this.cutAt) && !isPhased(p) && !stealthOf(p).untargetable && (this.seesRound(ctx, p) || this.hears(ctx, p))) {
       this.becomeAlert(ctx, 'sight', p.pos);
       return false;
     }
@@ -3064,7 +3350,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
   /** A hit from the player: he stays after him for a while, however far he is. (`_from`: where it was thrown from, if it was; the lieutenant's.) */
   protected keepAfter(ctx: SimContext, _from?: Readonly<Vec3>): void {
-    if (!this.letGo) return;
+    if (!this.letGo || this.deaf(ctx)) return;
     this.letGoKept = ctx.time + BANDIT_AI.letGoHit;
     this.letGoT = 0;
   }
@@ -3162,6 +3448,9 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** The ground planner's next waypoint toward `goal` (replanned every second or when the goal moved 3 m; no route:
    *  retried after 2 s), about 4 m ahead; null without a route. */
   private planGen = 0;
+  /** What he has asked the planner for and has no answer about yet. A search takes several steps: whoever asks for a RUNNING player's new place on each of them begins a new one
+   *  every time and never gets an answer (three of the King's men stood 11 to 19 s so, their route for a place long left). */
+  private routeAsk: { goal: Vec3; at: number } | null = null;
   private routeWaypoint(ctx: SimContext, goal: Vec3): Vec3 | null {
     if (!this.planner) this.planner = new GroundPlanner(ctx.physics, R, this.stand, BANDIT_AI.maxDrop);
     // a gate or seal opened or closed since this route was made: it is void
@@ -3169,15 +3458,19 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (g !== this.planGen) {
       this.planGen = g;
       this.plan = null;
+      this.routeAsk = null;
     }
     const p0 = this.plan;
     const wait = p0 && !p0.path ? 2 : 1;
     if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) {
-      const r = this.planner.path(this.pos, goal, Infinity, ctx.time);
-      // PENDING (the step's sampling budget ran out): keep the old route, ask again next step
+      const asked = this.routeAsk && ctx.time - this.routeAsk.at <= GRID.staleAfter ? this.routeAsk : { goal: { ...goal }, at: 0 };
+      asked.at = ctx.time;
+      const r = this.planner.path(this.pos, asked.goal, Infinity, ctx.time);
+      this.routeAsk = r === PENDING ? asked : null;
+      // PENDING (the step's sampling budget ran out): keep the old route, ask the same again next step
       if (r === PENDING) {
         if (!p0) this.plan = { goal: { ...goal }, path: null, at: -Infinity };
-      } else this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time };
+      } else this.plan = { goal: asked.goal, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time };
     }
     const path = this.plan?.path;
     if (!path || !path.length) return null;
@@ -3243,7 +3536,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** A side goal it can walk to: on its own level (± 1 m), supported, a clear line at knee height. */
   private reachable(ctx: SimContext, q: Vec3): boolean {
     if (Math.abs(q.y - this.pos.y) > 1.0) return false;
-    if (!this.supported(ctx, this.pos, q.x, q.z)) return false;
+    if (!this.supported(ctx, this.pos, q.x, q.z) || this.barred(q.x, q.z)) return false;
     return ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.6, z: this.pos.z }, { x: q.x, y: q.y + 0.6, z: q.z });
   }
 
@@ -3319,10 +3612,10 @@ export class BanditActor implements EnemyActor, HoldMember {
     } else this.stallT = 0;
   }
 
-  /** Is a living squad-mate in a swing it has begun: its warning, or the cut itself? */
+  /** Is a living squad-mate in a swing it has begun: its warning, or the cut itself? (In a battle the shared turn asks instead.) */
   protected mateStriking(): boolean {
     const sq = this.squad;
-    if (!sq) return false;
+    if (!sq || sq.turn) return false;
     for (const id of windupsOf(sq)) if (id !== this.id && sq.members.get(id)?.alive()) return true;
     return false;
   }
@@ -3338,6 +3631,8 @@ export class BanditActor implements EnemyActor, HoldMember {
     // K9.4: nothing of a mate REMOVED from the sim (without retire, and with no same-id successor to purge it) holds a
     // token, a wind-up, a reservation or a slash echo any more
     purgeStale(sq, ctx.actors);
+    if (this.silent(ctx)) return false;
+    const turn = sq.turn; // (a battle's: it is instead of the bandits' own pairing)
     const landAt = ctx.time + telegraph;
     if (ctx.time < this.rearmAt && !sq.melee.has(this.id)) return false;
     if (ctx.time < this.standUpUntil - 1e-9) return false; // S2: a flinch during the stand-up never shortens it
@@ -3345,12 +3640,15 @@ export class BanditActor implements EnemyActor, HoldMember {
     const w = windupsOf(sq);
     for (const id of w) if (!sq.members.get(id)?.alive()) w.delete(id);
     if (BANDIT_KING.henchmen.holdInOpenings && KING_OF_SQUAD.get(sq)?.inOpening()) return false; // K9: his openings are his own
-    if (w.size >= BANDIT.maxWindups) return false;
+    if (!turn && w.size >= BANDIT.maxWindups) return false;
     const lead = LEADER_OF_SQUAD.get(sq);
     if (lead && lead.alive() && lead.besieged()) return false;
-    if (lead && (w.size > 0 || (lead.id !== this.id && lead.alive() && lead.holds()))) return false;
+    if (!turn && lead && (w.size > 0 || (lead.id !== this.id && lead.alive() && lead.holds()))) return false;
     if (!sq.canSlash(this.id, landAt)) return false;
+    // (asked last: one who is handed the turn and then refuses holds everybody up)
+    if (turn && !turn.ask(this.id, ctx.time, this.owes(), telegraph)) return false;
     if (!sq.requestMelee(this.id)) return false;
+    turn?.begin(this.id, ctx.time, landAt + this.cutTime(kind) + 0.1);
     sq.reserveSlash(this.id, landAt);
     w.add(this.id);
     this.setAction('windup', telegraph);
@@ -3612,7 +3910,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     // NOTREE (shared rule, the blade's and the player's too): a tree trunk's (or a ward's) TOP is no support — a grunt
     // that comes to rest on one (knocked, shoved, fallen) is not grounded there and slides off by the shared helper's
     // clear, safe exit; its own footing guards stand aside until it is on real ground again (topExit)
-    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.topHome })) this.topExit = true;
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.topHome, shut: this.steer.closed })) this.topExit = true;
     else if (c.grounded) this.topExit = false;
     this.grounded = c.grounded;
     if (c.grounded) {

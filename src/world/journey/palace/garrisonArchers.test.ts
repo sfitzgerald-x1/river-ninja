@@ -40,7 +40,7 @@ describe("the palace's archers (seed 1)", () => {
   });
 
   it("3014 never draws first: every place on the garden's floor and the drawbridge is in his no-draw ground, and alerted he holds his fire; a hit is answered", T, () => {
-    const g = fortGraph(L), K5 = g.spaces.find((s) => s.id === 'K5')!.box, bridge = g.links.find((l) => l.a === 'K5' && l.b === 'HALL')!.at;
+    const g = fortGraph(L), K5 = g.spaces.find((s) => s.id === 'K5')!.box, bridge = g.links.find((l) => l.a === 'K5' && (l.b === 'HALL' || l.b === 'STAIRHALL'))!.at;
     const s = at(3014, 0, 862, 68.6), a = s.w.archers[0], c = s.w.ctx(), open: string[] = [];
     let cells = 0;
     for (const b of [K5, bridge]) for (let x = b.min.x; x <= b.max.x; x += 1) for (let z = b.min.z; z <= b.max.z; z += 1) {

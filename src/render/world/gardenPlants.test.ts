@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { Group, Mesh, MeshBasicMaterial, Vector3 } from 'three';
 import { Sight } from '../ink/sight';
+import { FoliageFade } from './foliageFade';
 import type { Level, Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { terrainFromFn, Heightfield } from '../../core/terrain';
@@ -21,7 +22,7 @@ const level=(solids:Solid[])=>({solids,terrain,decor:[]} as unknown as Level);
 
 it('leaves the original level and a court without seasonal columns untouched',()=>{
   const ink=new MeshBasicMaterial(),root=new Group(),sight=new Sight();
-  for(const solids of [[],[gate],trees]) plantCourt(level(solids),ground,ink,sight,root,[]);
+  for(const solids of [[],[gate],trees]) plantCourt(level(solids),ground,ink,sight,new FoliageFade(),root,[]);
   expect(root.children).toHaveLength(0);
   ink.dispose();sight.dispose();
 });
@@ -29,18 +30,22 @@ it('leaves the original level and a court without seasonal columns untouched',()
 it('sets a fade on each lifted trunk even without the forest download',()=>{
   const ink=new MeshBasicMaterial(),root=new Group(),sight=new Sight(),rubble:Mesh[]=[];
   const source=level([gate,...trees]),field=gardenSeasons(source)!;
-  const update=plantCourt(source,ground,ink,sight,root,rubble,field)!;
+  const update=plantCourt(source,ground,ink,sight,new FoliageFade(),root,rubble,field)!;
   update(new Vector3(32,floor+4,841));
   expect(source.solids).toHaveLength(trees.length+1);
   expect(source.decor).toHaveLength(0);
   const batches=(root.children as Mesh[]).filter(m=>m.name.startsWith('Garden '));
   expect(batches).toHaveLength(2);
-  expect(rubble).toHaveLength(1);
-  expect(rubble[0].geometry.boundingSphere).not.toBeNull();
   const screen=root.getObjectByName('Seasonal wall screens') as Mesh;
+  expect(rubble).toEqual([root.getObjectByName('Seasonal understory'),screen]);
+  for(const detail of rubble) {
+    const sphere=detail.geometry.boundingSphere!;
+    expect(sphere.distanceToPoint(new Vector3(35,floor+5,841))).toBeLessThan(55);
+    expect(sphere.distanceToPoint(new Vector3(0,floor+3,710))).toBeGreaterThan(55);
+  }
   expect(screen.geometry.hasAttribute('sightFade')).toBe(true);
   for(const mesh of batches) {
-    expect(mesh.geometry.hasAttribute('sightFade')).toBe(true);
+    expect(mesh.geometry.hasAttribute('sightFade')).toBe(false);
     mesh.geometry.computeBoundingBox();
     expect(mesh.geometry.boundingBox!.min.y).toBeCloseTo(floor,3);
   }

@@ -23,6 +23,7 @@ import { FORECOURT } from './forecourt';
 import { GARDEN } from './garden';
 import { fortGraph, palaceLift, type FortSpace } from './graph';
 import { asBuilt } from './lift.testkit';
+import { HALL_FIRST, hallIsFirst } from './hallIsFirst';
 import { PALACE_STAGES } from './palace';
 
 const T = { timeout: 1_800_000 };
@@ -76,10 +77,10 @@ describe("the palace fortress's garrison (seed 1)", () => {
     placeGarrison(bare);
     const byHand = new Map(low.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522).map((e) => [e.id, raised(e, up)]));
     // (the four gatekeepers at the stables join a level last, after the lift: in the build behind the palace's, on the level posted by hand before them. So they are
-    // compared by themselves, and everybody else in the list's own order)
-    const four = (es: EnemySpawn[]) => es.filter((e) => e.groupId === GATEKEEPERS.group), rest = (es: EnemySpawn[]) => es.filter((e) => e.groupId !== GATEKEEPERS.group);
+    // compared by themselves, and everybody else in the list's own order. So do the maple den's three keepers and its two scouts, groups 271 to 273)
+    const LATE = new Set([GATEKEEPERS.group, 271, 272, 273]), four = (es: EnemySpawn[]) => es.filter((e) => LATE.has(e.groupId)), rest = (es: EnemySpawn[]) => es.filter((e) => !LATE.has(e.groupId));
     expect(rest(L.spawns.enemies), 'the build posts the same garrison').toEqual(rest(bare.spawns.enemies).map((e) => byHand.get(e.id) ?? e));
-    expect(four(L.spawns.enemies), 'the four gatekeepers are the same').toEqual(four(bare.spawns.enemies));
+    expect(four(L.spawns.enemies), 'the four gatekeepers and the den\'s five are the same').toEqual(four(bare.spawns.enemies));
     expect(ours.length).toBe(48);
     expect(count).toEqual({ blade: 31, heavy: 5, archer: 3, phantom: 9 });
     expect(ours.every((e) => e.kind === 'ninja' && e.leg === 4)).toBe(true);
@@ -140,7 +141,9 @@ describe("the palace fortress's garrison (seed 1)", () => {
     for (const id of [3020, 3030]) {
       const e = by(id), a = e.ambush!, w = WAITERS[id];
       expect(a.unseen ?? false).toBe(false); // (seen from the start: a sequence, not a trap)
-      expect(a.leash).toEqual(raised(w.leash, up));
+      // (with the hall before the lane 3020's ground ends at the wall across it)
+      const own = id === HALL_FIRST.heavy.id && hallIsFirst(L) ? { ...w.leash, max: { ...w.leash.max, z: HALL_FIRST.heavy.to } } : w.leash;
+      expect(a.leash).toEqual(raised(own, up));
       expect(inXZ(e.pos, a.leash!), at(e)).toBe(true);
       expect(Math.abs(e.pos.y - a.at.y)).toBeLessThanOrEqual(3);
     }

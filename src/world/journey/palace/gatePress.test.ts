@@ -119,7 +119,7 @@ function press(level: Level, g: BarredGate, tries: number, edge: -1 | 0 | 1 = 0,
 
 describe('every barred gate holds the real player', () => {
   const gates = LEVEL.barredGates!;
-  it('the palace has its twelve', () => expect(gates.map((g) => g.id).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 8, 11, 12, 13, 14, 15]));
+  it('the palace has its eleven', () => expect(gates.map((g) => g.id).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 8, 11, 12, 13, 15]));
 
   for (const g of gates) {
     const { o, w, lap } = opening(g);
