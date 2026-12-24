@@ -9,7 +9,8 @@
 //        · the LIVE archers in the cooldown that follows their own arrow at him (a turn INCLUDES THE COOLDOWN, so k
 //          archers shoot at k archers' rate whatever their number; a shooter's death ends this part, never the flight).
 //      At most PRESSURE.k turns at one target. FROM AFAR (more than PRESSURE.far.beyond m) an archer takes a turn only while
-//      fewer than PRESSURE.far.k are in use, by anyone at any distance: never a second one from out there.
+//      fewer than PRESSURE.far.k are in use, by anyone at any distance: never a second one from out there. AT ONE WHOSE HANDS
+//      ARE BUSY (he climbs, hangs, or is in the air over a drop: archer.ts isBusyHands) it is the same at any range (`single`).
 //  (2) THE QUEUE: an archer is a WAITER on a step iff it is ELIGIBLE on that step — seen, in range, its cooldown done,
 //      not in a shot, the zones and the fort's hold allowing it, its lane clear of allies. Its waiting AGE is the time
 //      since it last became eligible: kept across the squad's shot-book refusals (those are not part of eligibility),
@@ -151,9 +152,10 @@ export function slotHolders(world: PhysicsWorld, target: number): number[] {
  * May archer `me` start a turn at `target` now? Yes when the turns in use (others') plus the eligible waiters OLDER than
  * `me` leave one free (oldest first; equal ages by id). A fort post in its fort's live volley (`fortPost`, awarded by its
  * fort's order) is judged by the same rule against everyone but its own fort's posts. While no more than k archers want a
- * target, nobody is ever refused — but from afar (`range`, m: PRESSURE.far), where one turn in use is enough to wait.
+ * target, nobody is ever refused — but from afar (`range`, m: PRESSURE.far), where one turn in use is enough to wait, and
+ * likewise at any range with `single` (one turn at a time at this target).
  */
-export function maySlot(world: PhysicsWorld, actors: Actor[], me: PressureArcher, target: number, now: number, dt: number, fortPost = false, turnLen = 0, range = 0): boolean {
+export function maySlot(world: PhysicsWorld, actors: Actor[], me: PressureArcher, target: number, now: number, dt: number, fortPost = false, turnLen = 0, range = 0, single = false): boolean {
   if (!PRESSURE_SWITCH.budget) return true;
   const used = turns(world, actors, target, me).size;
   // ONE AWARD DECISION for field archers and fort nominees alike (Sol #446 re-read (1)): the older eligible bidders who can
@@ -203,6 +205,7 @@ export function maySlot(world: PhysicsWorld, actors: Actor[], me: PressureArcher
   };
   for (const w of waiters) count(w);
   for (const [fort, fa] of fortAge) if (fort !== myFort) count({ ...fa, far: false });
+  if (single) return used + near + far < 1;
   if (range > PRESSURE.far.beyond) return used + near + far < PRESSURE.far.k;
   // a far waiter stands before a near one only while it could take a turn itself: none in use, and it the first in the queue
   const farTurn = used < PRESSURE.far.k && (first as (Bid & { far: boolean }) | null)?.far ? 1 : 0;
