@@ -43,7 +43,7 @@ const TERRACE: { top: number; up: Rect; passage: Rect; floor: Rect; down: Rect; 
 const PIERS: { deep: number; wide: number; east: readonly number[]; west: readonly number[] } = GARDEN_PLAN.buttresses;
 const LEDGE: Rect & { top: number } = COURT.yard.ledge;
 /** what the outer walls are built up to at one place along them: they are higher over the raised path and behind summer's tower */
-const innerTop = (x: number): number => (x > COURT.inner.spring.from ? COURT.inner.spring.top : x < COURT.inner.winter.to ? COURT.inner.winter.top : COURT.inner.top);
+const innerTop = (x: number): number => (x > COURT.inner.spring.from ? COURT.inner.spring.top : COURT.inner.winter.find((w) => x < w.to)?.top ?? COURT.inner.top);
 const eastTop = (z: number): number => COURT.east.higher.find(([to]) => z < to)?.[1] ?? COURT.east.top;
 const southTop = (x: number): number => COURT.south.higher.find(([a, b]) => x > a && x < b)?.[2] ?? COURT.south.top;
 const show = (s: Solid) => `#${s.id} ${s.tag} (${s.box.min.x}, ${s.box.min.y.toFixed(2)}, ${s.box.min.z}) … (${s.box.max.x}, ${s.box.max.y.toFixed(2)}, ${s.box.max.z})`;

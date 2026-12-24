@@ -12,7 +12,9 @@ import { palaceLift } from './graph';
 export interface CrowdMember { id: number; class: 'bandit' | 'archer'; post: Vec3; yaw: number; from?: Vec3; by?: Vec3[] }
 /** Where somebody comes from who is not there yet: `at` he appears, unseen, and leaves by `exit`; `sign`: what is seen there before (3 s, the runner's). */
 export interface CrowdHide { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'door' }
-export interface GardenCrowd { mains: number[]; crowd: CrowdMember[]; hides: CrowdHide[]; maxAlive: number; swell: { of: number; at: [number, number] }; batch: number }
+/** `refill`: who comes back, once, as one of the two mains falls with the other up: each for one of the first crowd (`for`), to his post, out of the door. `swells`: the runner counts only these against the caps of the swell, and holds them
+ *  back: the bandits, not the bows (the Mechanics Lead: 4, 6 and 9 bandits, the two on the arms among the four); the lieutenant, though a main, comes with its second step */
+export interface GardenCrowd { refill: { members: CrowdMember[]; for: number[]; from: string[] }; swells: number[]; mains: number[]; crowd: CrowdMember[]; hides: CrowdHide[]; maxAlive: number; swell: { of: number; at: [number, number]; caps: [number, number, number] }; batch: number }
 
 const HIGH = P.tiers.high, MID = P.tiers.mid, G = P.berserkerGate, WEST = -Math.PI / 2;
 /** SPRING's NINE BOWS, each with a post of her own: five on the high stage and at the heads of its steps, four on the lower arms. One arrow in the air at a time; what nine of them change is that the lawn has no corner without
@@ -38,16 +40,24 @@ export function springCrowd(level: Level): GardenCrowd | null {
   const on = ([x, z]: P2, top: number): Vec3 => ({ x, y: ph.groundHeight(x, z, top + up + 0.6).y, z });
   const toSeal = (p: Vec3) => Math.atan2((P.mark.x0 + P.mark.x1) / 2 - p.x, (P.mark.z0 + P.mark.z1) / 2 - p.z);
   const posted = (id: number, cls: 'bandit' | 'archer', at: P2, top: number): CrowdMember => { const post = on(at, top); return { id, class: cls, post, yaw: toSeal(post) }; };
-  return {
-    mains: [3081, 3098],
-    crowd: [
+  const crowd: CrowdMember[] = [
       ...BOWS.map((b) => posted(b.id, 'archer', b.at, b.top)),
       ...ON_THE_ARMS.map((b) => posted(b.id, 'bandit', b.at, MID)),
       ...FILES.map(({ id, file: [a, u, b, v] }): CrowdMember => ({
         id, class: 'bandit', yaw: WEST, from: { x: G.x + a, y: floor, z: G.z + u }, by: [{ x: G.x - 1, y: floor, z: G.z + u }], post: { x: G.x - b, y: floor, z: G.z + v },
       })),
-    ],
+    ];
+  // (new numbers: the runner and the heal for a kill know everybody by his own. They wait in the room behind the door and run to the post of the one they stand for)
+  const FIRST_NEW = 3132, back = crowd.map((m, i): CrowdMember => {
+    const [a, u] = FILES[i % 4].file; // (four abreast at most, each from a place of his own, straight out before he turns)
+    return { ...m, id: FIRST_NEW + i, post: { ...m.post }, from: { x: G.x + a, y: floor, z: G.z + u }, by: [{ x: G.x - 1, y: floor, z: G.z + u }, { x: door.out.x, y: floor, z: G.z + u }] };
+  });
+  const bandits = (list: readonly CrowdMember[]) => list.filter((m) => m.class === 'bandit').map((m) => m.id), [arm1, arm2, first1, first2, ...rest] = bandits(crowd);
+  return {
+    mains: [3081, 3098], crowd,
+    refill: { members: back, for: crowd.map((m) => m.id), from: ['spring-door'] },
+    swells: [arm1, arm2, first1, first2, 3098, ...rest, ...bandits(back)],
     hides: [{ id: 'spring-door', at: { ...door.inside }, exit: { ...door.out }, maxAtOnce: 4, sign: 'door' }],
-    maxAlive: 16, swell: { of: 3081, at: [2 / 3, 1 / 3] }, batch: 3,
+    maxAlive: 16, swell: { of: 3081, at: [2 / 3, 1 / 3], caps: [4, 6, 9] }, batch: 3,
   };
 }
