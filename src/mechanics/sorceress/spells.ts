@@ -63,7 +63,10 @@ export const SORCERESS = {
     wet: 0.05, // m of water it pushes nobody into
   },
   perchWarp: { near: 2, level: 0.6, about: 4 }, // m: struck by a throw on her balcony she goes at least so far along it, to a place no more than so much higher or lower, and about so far if she can
-  edge: 1.5, // m inside the edge of her own ground that every warp ends
+  edge: 1.5, // m inside the edge of her own ground, or of her battle's, that every warp ends
+  // HER ENTRANCE (enemies/battle.ts `Member.enter`): so many warps from the balcony to her ground, each as long as any (WARP.gone), s she hangs between two,
+  // * m each place between lies off the straight way (one to either side), and * m it is raised by, step by step, where something solid stands
+  enter: { warps: 3, pause: 0.25, curve: 1.5, clear: [0, 1, 2, 3] },
   owed: { time: 1.0, retry: 0.1 }, // s for which a warp that found no place is still tried, and between two tries
   calm: 0.5, // s from the end of his Berserk to her next charge at the soonest
   hider: { unseen: 3.0, quiet: 1.0, retry: 0.5 }, // s without seeing him; s in which she begins nothing after arriving; s between two looks for a place
