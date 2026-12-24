@@ -28,6 +28,8 @@
 // a two-floor planner) and takes the stair; he hides (`takeCover`) only where there is none on his own ground. With the player within his leap
 // and no climb begun none of it runs. ONE WHO HANGS OVERHEAD: the combo goes for him up to COMBO_HIGH, where its blow still reaches; higher, with
 // no chop that lands at him, the way leads to the top he hangs from (`climbGoal`), and without one he hides as from any other he cannot reach.
+// THE LULL (Battle.lull, shared/turn.ts; `rest`): only waiting out his own `decideIn` with a move he could make, he says so; called, he ends that wait and
+// attacks with his whole warning. Never in an opening, and never one with `hpMul` or `boss` (a garden leader). Without `lull` none of it runs.
 // Not supported (nothing asks for it): EnemySpawn.ambush, Squad 'hold' dormancy, climbing, throwing.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
@@ -53,7 +55,7 @@ import { bodyNearby, memberAtRest } from '../shared/rest';
 import { applySeparation } from '../shared/separation';
 import { inShrineQuiet, type ShrineQuiet } from '../shared/shrineQuiet';
 import { yawToward } from '../shared/targeting';
-import { TURN } from '../shared/turn';
+import { TURN, type SharedTurn } from '../shared/turn';
 import { AMBUSH, ARCHER, ENEMY_WADE_DEPTH, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
 import { isFarThrow, UnseenThrow } from '../shared/unseenThrow';
 import { nearestDry, tooDeep as waterTooDeep } from '../shared/water';
@@ -131,6 +133,8 @@ export class BerserkerActor implements EnemyActor {
   readonly faction = 'enemy' as const;
   readonly groupId: number;
   private readonly gardenLeader: EnemySpawn['gardenLeader'];
+  /** A garden leader or a boss: the fight's lull never calls him. */
+  private readonly isWarden: boolean;
   readonly bodyWeight = B.bodyWeight;
   /** Shared isMajorEnemy: never assassinated. */
   readonly major = B.major;
@@ -262,6 +266,12 @@ export class BerserkerActor implements EnemyActor {
    *  next check is due: the only time he may search again. Else null. */
   private dry: { goal: Vec3 | null; from: Vec3; left: number; retry: number } | null = null;
 
+  /** (lull) Since when he has only been resting, and the last step he said so: a step missed, for whatever reason, and it counts afresh. */
+  private restSince = -Infinity;
+  private restLast = -Infinity;
+  /** (lull) Until when he answers a call: he does not spring back instead. */
+  private answerUntil = -Infinity;
+
   // ---- THE PLAYER'S BERSERK (each stays as it is here while his class is not on the list)
   private readonly respect: BerserkRespect;
   private lastRespect: Respect = 'none';
@@ -296,6 +306,7 @@ export class BerserkerActor implements EnemyActor {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
     this.gardenLeader = spawn.gardenLeader;
+    this.isWarden = spawn.hpMul !== undefined || spawn.boss !== undefined;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
@@ -1264,8 +1275,10 @@ export class BerserkerActor implements EnemyActor {
     const turn = this.squad?.turn;
     // (without a place near the player: only a combo, at one who has come up to him and leaves him no way back)
     const cornered = !this.mayClose && d <= B.combo.start && !this.roomBehind(ctx, at);
+    const hasLull = !this.isWarden && turn?.spec.lull !== undefined;
+    if (turn && hasLull && this.decideIn > 0 && myTurn && !outside && !onWay && !this.holdsBack(ctx) && (this.mayClose || cornered) && this.grounded && !this.topExit && !edgeBetween(ctx, this, ctx.player) && this.hasMove(ctx, at, d, dy, cornered)) this.rest(ctx, turn);
     if (myTurn && !this.holdsBack(ctx) && (this.mayClose || cornered) && this.decideIn <= 0 && this.grounded && !this.topExit && !edgeBetween(ctx, this, ctx.player)) {
-      if (!cornered && B.springBack > 0 && ctx.time >= this.springAt && d < 4 && Math.abs(dy) <= AI.sameLevel && this.history.length >= 2 && !this.history.includes('rush') && this.spring(ctx, at)) return;
+      if (!cornered && B.springBack > 0 && ctx.time >= this.answerUntil && ctx.time >= this.springAt && d < 4 && Math.abs(dy) <= AI.sameLevel && this.history.length >= 2 && !this.history.includes('rush') && this.spring(ctx, at)) return;
       // the rush after a spring back starts only while he is on the player's screen, and in a battle every rush does: out of view he
       // stands and waits for it outside one; in one he goes on below, to another attack or toward the player
       const shown = (!turn && this.rushOwed === null) || this.onScreen(ctx);
@@ -1302,6 +1315,25 @@ export class BerserkerActor implements EnemyActor {
     if (!near || walled) this.go(ctx, at, d > 5 ? B.chaseSpeed : 4.5, level && !walled ? B.combo.stand : 0.3);
     else if (turn) this.prog = null; // (he waits beside him for his turn: that is not being stuck)
     if (d <= 5 && !(walled && this.routeUntil > ctx.time)) this.wantYaw = want;
+  }
+
+  /** (lull) Past his recovery, in reach, and only waiting out `decideIn`: he says so, and called he waits no longer. The first `ask` is always refused (a turn
+   *  goes to one who asked in the step before), so his answer holds for more than this one step. */
+  private rest(ctx: SimContext, turn: SharedTurn): void {
+    if (ctx.time - this.restLast > 1.5 * ctx.dt) this.restSince = ctx.time;
+    this.restLast = ctx.time;
+    turn.rests(this.id, ctx.time, this.restSince);
+    if (!turn.called(this.id, ctx.time)) return;
+    this.decideIn = 0;
+    this.answerUntil = ctx.time + TURN.callFor;
+  }
+  /** (lull) Would he find an attack at a player at `at` now, were his rest over? What `combat` and `choose` would allow; it draws no dice. */
+  private hasMove(ctx: SimContext, at: Vec3, d: number, dy: number, cornered: boolean): boolean {
+    const clear = this.clearLine(ctx, at);
+    if (this.fits(ctx, 'combo', at, d, dy, false, clear)) return true;
+    if (cornered) return false;
+    if (!this.spent('chop') && this.fits(ctx, 'chop', at, d, dy, false, clear)) return true;
+    return !this.spent('rush') && this.fits(ctx, 'rush', at, d, dy, this.onScreen(ctx), clear);
   }
 
   /** Nothing solid between his chest and a player at `at`. */
