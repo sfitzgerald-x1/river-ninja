@@ -225,7 +225,7 @@ export const GARDEN_PLAN = {
       { until: 3, camPos: [[31.9, 69.68, 867.8]], lookAt: [[31, 69.1, 853.5]], fov: 50 },
       { until: 3.6, camPos: [[32.2, 69.5, 862]], lookAt: [[31, 68.8, 866]], fov: 50 },
       { until: 4.2, camPos: [[0, 70.2, 884.8]], lookAt: [[0, 69.5, 891]], fov: 50 },
-      { until: 6.7, camPos: [[0, 70.6, 882.5], [0, 70.6, 884]], lookAt: [[0, 70.4, 894.4], [0, 73.1, 894.4]] },
+      { until: 6.7, camPos: [[0, 69.6, 883], [0, 69.6, 885]], lookAt: [[0, 70.7, 894.4], [0, 74, 894.4]], fov: 42 },
     ] as readonly { until: number; camPos: readonly [number, number, number][]; lookAt: readonly [number, number, number][]; fov?: number }[],
     /** ... and then spring's gate bursts open, where no battle's own entrance shows it: `opens`, s into this shot. Afterwards he looks at that gate */
     gate: { group: 1, until: 2, opens: 0.35, camPos: [[96, 70.4, 878.4], [98.5, 70.4, 879.2]] as readonly [number, number, number][], lookAt: [[111.4, 70.6, 880]] as readonly [number, number, number][], fov: 50 },
