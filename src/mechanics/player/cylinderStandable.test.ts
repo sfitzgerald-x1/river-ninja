@@ -62,11 +62,11 @@ describe('cylinder standable disc (wide round platforms)', () => {
       expect(standable(Math.cos(th) * outEdge, Math.sin(th) * outEdge), `past 15% rim overhang at ${deg}° must NOT be standable`).toBe(false);
       expect(standable(Math.cos(th) * outClear, Math.sin(th) * outClear), `body 0.1 m outside rim at ${deg}° must NOT be standable`).toBe(false);
     }
-    // Also verify qualifyStanding restores double jump 0.37 m inside the east cardinal rim (where old 0.886*r square gave 0%)
+    // Also verify qualifyStanding restores air-move budget (standTicks === 2) 0.37 m inside the east cardinal rim (where old 0.886*r square gave 0%)
     const r2 = rig({ x: rad - 0.37, y: topY, z: 0 }, { level: flatLevel([cylSolid(rad, topY)]) });
     for (let k = 0; k < 5; k++) r2.step(inp({}));
     expect(r2.p.motor.mode).toBe('ground');
-    expect((r2.p.motor as unknown as { airJumps: number }).airJumps).toBeGreaterThan(0);
+    expect((r2.p.motor as unknown as { standTicks: number }).standTicks).toBeGreaterThanOrEqual(2);
   });
 
   it('square platform and a narrow ledge play identically to before', () => {
