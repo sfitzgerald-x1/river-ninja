@@ -45,7 +45,7 @@ it('allocates nothing for the old court; both washes borrow one clamped field on
   for(let j=0;j<height;j++) for(let i=0;i<width;i++) {
     const k=4*(i+j*width);
     if(data[k]+data[k+1]+data[k+2]+data[k+3]!==255) errors++;
-    const x=plan.bounds.x0+i*.5,z=plan.bounds.z0+j*.5;
+    const x=field.bounds.x+(i+.5)*.5,z=field.bounds.y+(j+.5)*.5;
     const hall=x<=plan.hallCorner.x && z<=plan.hallCorner.z;
     if((hall||!j||!i||j===height-1||i===width-1) && data[k+3]!==255) errors++;
   }
@@ -137,6 +137,9 @@ it('gives each fight its door and four metres of clear ground in its own colour'
     }
     expect(gardenWeight(field,x-out,z+across,2)).toBeGreaterThan(.65);
   }
+  const [sx,sz]=doors.places.find(p=>p.group===2)!.at;
+  expect(gardenWeight(field,sx,sz-.5,3)).toBe(1);
+  expect(gardenWeight(field,x+.5,z,3)).toBe(1);
   for(let u=91;u<=107;u++) for(let v=z-4;v<=z+4;v++) expect(gardenWeight(field,u,v,2)).toBe(1);
   for(const {rect:{x0,x1,z0,z1}} of plan.tiers.decks) for(const u of [x0,x1]) for(const v of [z0,z1])
     expect(gardenWeight(field,u,v,2)).toBe(1);

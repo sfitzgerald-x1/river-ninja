@@ -7,6 +7,7 @@ import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
 import { gardenDoors } from '../../world/journey/palace/gardenDoors';
 import { gardenEdge } from '../../world/journey/palace/gardenEdge';
 import { gardenScenes } from '../../world/journey/palace/gardenScenes';
+import { gardenTower } from '../../world/journey/palace/gardenTower';
 import { PalaceBuilder } from '../../world/journey/palace/kit';
 import { Waymarks } from './waymarks';
 
@@ -16,6 +17,7 @@ function scene() {
   const b=new PalaceBuilder(level);
   const site={level,b,stairs:[],changed:[],removed:[],coped:new Set<number>()};
   gardenScenes(site);
+  gardenTower(site);
   gardenEdge(site);
   gardenDoors(site);
   const lift=12,forms=new Waymarks(true);
@@ -25,33 +27,27 @@ function scene() {
   return {forms,parts:b.added,lift};
 }
 
-it('fits the stone flags to the lifted floor and rear stair with the headroom and breach left open',()=>{
-  const {forms,parts,lift}=scene(),{stair,floor,at}=plan.ruin;
-  const pieces=parts.filter(s=>s.tag==='summer-ruin-floor' || (s.tag==='court-stair' && s.box.min.z===stair.z0));
+it('fits the three fieldstone platforms to their lifted floors',()=>{
+  const {forms,parts,lift}=scene();
+  const pieces=parts.filter(s=>s.tag==='summer-tower');
+  expect(pieces).toHaveLength(3);
+  expect(pieces.every(s=>s.material==='stone'&&s.shape==='cylinder')).toBe(true);
   const original=structuredClone(pieces);
   for(const s of pieces) forms.solid(s);
   expect(pieces).toEqual(original);
   const mesh=forms.mesh(new MeshBasicMaterial()),g=mesh.geometry;
   expect(g.groups).toHaveLength(0);
-  expect(g.index!.count/3).toBeLessThan(10000);
+  expect(g.index!.count/3).toBeLessThan(33000);
   const color=g.attributes.color;
   expect(color.count).toBeGreaterThan(0);
   for(let i=0;i<color.count;i++) if(Math.round(color.getW(i)*255)!==5) throw Error('non-stone finish');
   const ray=new Raycaster(new Vector3(),new Vector3(0,-1,0),0,.34);
-  for(const {tag,box:{min,max}} of pieces) {
-    const x=tag==='court-stair'?min.x+.19:(min.x+max.x)/2;
+  for(const {box:{min,max}} of pieces) {
+    const x=(min.x+max.x)/2;
     ray.ray.origin.set(x,max.y+.25,(min.z+max.z)/2);
     expect(ray.intersectObject(mesh).some(h=>Math.abs(h.point.y-max.y)<.04)).toBe(true);
   }
-  ray.ray.direction.set(1,0,0);
-  ray.far=10;
-  for(const y of [1.55,floor.top-plan.floor-floor.thick-.05]) {
-    ray.ray.origin.set(at[0]-4,plan.floor+lift+y,at[1]);
-    expect(ray.intersectObject(mesh)).toHaveLength(0);
-  }
-  ray.ray.direction.set(0,-1,0);
-  ray.ray.origin.set(floor.x0-.4,floor.top+lift+2,at[1]);
-  expect(ray.intersectObject(mesh)).toHaveLength(0);
+  expect(Math.max(...pieces.map(s=>s.box.max.y))).toBeCloseTo(plan.tower.platforms[2].top+lift);
   g.dispose();mesh.material.dispose();
 });
 
@@ -74,16 +70,9 @@ it('renders each ring fragment, catchable stone and door beam at the authored he
   expect(count).toBeLessThan(32000);
 });
 
-it('packs the dry finish only on the three mild roofs and keeps each doorway open underneath',()=>{
+it('keeps each lifted doorway open without any freestanding roof',()=>{
   const {parts,forms,lift}=scene();
-  for(const s of parts.filter(s=>s.material==='roof' && (s.tag==='court-roof'||s.tag==='garden-door-house'))) {
-    forms.solid(s);
-    const g=forms.geometry(),c=g.attributes.color;
-    const winter=plan.doors.places.find(p=>p.group===4)!;
-    const dry=Math.abs(s.box.min.z-winter.at[1])>plan.doors.wide;
-    for(let i=0;i<c.count;i++) if((Math.round(c.getW(i)*255)===21)!==dry) throw Error(`roof ${s.id} season`);
-    g.dispose();
-  }
+  expect(parts.filter(s=>s.tag==='garden-door-house'&&s.material==='roof')).toHaveLength(0);
   for(const s of parts.filter(s=>s.tag==='garden-door-house')) forms.solid(s);
   const mesh=forms.mesh(new MeshBasicMaterial());
   expect(mesh.geometry.index!.count/3).toBeLessThan(9000);
