@@ -96,12 +96,14 @@ describe('the Forecourt shrine: 60 s of rest, 20 of 20', () => {
     'a page reload does': (n, dead) => world(cp.pos, facing(n), dead ? [WHITES, STAIR] : [REDS, WHITES, STAIR]),
   };
 
+  // Trial 0 proves each distinct route on PRs; Nightly also runs every original phase/facing from 1 to 19.
+  const batches = [[0, 1, ''], [1, RUNS, ' (19 repeat trials)']] as const;
   for (const [way, make] of Object.entries(ways))
-    for (const dead of [false, true])
-      it(`${way}, the reds ${dead ? 'dead' : 'alive'}`, T, () => {
+    for (const dead of [false, true]) for (const [start, end, label] of batches)
+      it(`${way}, the reds ${dead ? 'dead' : 'alive'}${label}`, T, () => {
         const bad: string[] = [];
         let off = 0;
-        for (let n = 0; n < RUNS; n++) {
+        for (let n = start; n < end; n++) {
           const w = make(n, dead);
           expect(w.foes().filter((a) => a.groupId === REDS).length, 'reds standing').toBe(dead ? 0 : 2);
           expect(w.foes().filter((a) => a.groupId === WHITES).length, 'whites standing').toBe(3);
@@ -109,16 +111,17 @@ describe('the Forecourt shrine: 60 s of rest, 20 of 20', () => {
           off = Math.max(off, Math.hypot(w.player.pos.x - cp.pos.x, w.player.pos.z - cp.pos.z));
           if (what) bad.push(`run ${n}: ${what}`);
         }
-        console.log(`FORECOURT REST ${way}, reds ${dead ? 'dead' : 'alive'}: ${RUNS - bad.length} of ${RUNS} quiet for ${REST} s; at most ${off.toFixed(2)} m from the shrine's spot${bad.length ? ` | ${bad.slice(0, 3).join(' | ')}` : ''}`);
+        const count = end - start;
+        console.log(`FORECOURT REST ${way}, reds ${dead ? 'dead' : 'alive'}: ${count - bad.length} of ${count} quiet for ${REST} s; at most ${off.toFixed(2)} m from the shrine's spot${bad.length ? ` | ${bad.slice(0, 3).join(' | ')}` : ''}`);
         expect(off).toBeLessThan(0.6);
         expect(bad).toEqual([]);
       });
 
   // (with the reds dead his first 4 m from the spot raise the whites, by the contract: that row is his fight, not his rest)
-  it(`put back there, the reds alive, he walks the shrine's open ground (3 m round it) for ${REST} s: none of the five notices him`, T, () => {
+  for (const [start, end, label] of batches) it(`put back there, the reds alive, he walks the shrine's open ground (3 m round it) for ${REST} s: none of the five notices him${label}`, T, () => {
     const bad: string[] = [];
     let steps = 0, reach = 0;
-    for (let n = 0; n < RUNS; n++) {
+    for (let n = start; n < end; n++) {
       const w = world(far, 0, [REDS, WHITES, STAIR]), rng = new Rng(0x5e17 + n * 977), ph = w.sim.physics;
       w.wait(phase(n));
       resumePlayer(w.player, back(w).pos, w.sim.context(emptyInput(), FIXED_DT));
@@ -132,7 +135,8 @@ describe('the Forecourt shrine: 60 s of rest, 20 of 20', () => {
       }
       if (seen().length) bad.push(`run ${n}: ${(w.sim.time - t0).toFixed(1)} s in, he at ${show(w.player.pos)}, by ${seen().map((a) => `${a.id} (group ${a.groupId})`).join(', ')}`);
     }
-    console.log(`FORECOURT REST walking the open ground, reds alive: ${RUNS - bad.length} of ${RUNS} unnoticed for ${REST} s; ${steps} steps walked, up to ${reach.toFixed(2)} m off${bad.length ? ` | ${bad.slice(0, 4).join(' | ')}` : ''}`);
+    const count = end - start;
+    console.log(`FORECOURT REST walking the open ground, reds alive: ${count - bad.length} of ${count} unnoticed for ${REST} s; ${steps} steps walked, up to ${reach.toFixed(2)} m off${bad.length ? ` | ${bad.slice(0, 4).join(' | ')}` : ''}`);
     expect(reach).toBeGreaterThan(2);
     expect(bad).toEqual([]);
   });

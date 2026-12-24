@@ -167,7 +167,9 @@ describe('(II) climbing starts only from the air', () => {
     expect(r.p.motor.grounded).toBe(true);
     expect(r.p.pos.y).toBeCloseTo(5.5, 1);
     expect(r.sim.physics.isFree(r.p.bounds())).toBe(true);
-    r.until(() => r.p.pos.y < 0.1 && r.p.motor.grounded, { down: ['forward'] }, 200); // drop off
+    r.until(() => r.p.pos.y < 0.1 && r.p.motor.grounded, { down: ['forward'] }, 200); // drop off (5.5 m fall triggers auto-roll)
+    expect(r.p.motor.mode).toBe('dodge');
+    r.run(25); // auto-roll finishes into ground
     expect(r.p.motor.mode).toBe('ground');
   });
   for (const [side, spawn, yaw] of [

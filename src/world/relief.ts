@@ -11138,7 +11138,8 @@ export const LEG_BUDGET = {
   // computer. In one step for all the woods and mazes to come)
   // (decor: 34,000, was 30,000; zones: 800, was 600 — the captain on Performance's proposal, 2026-12-23, for the summer woods and the village)
   // (solids: 6,000, was 5,600 — Performance, 2026-12-23: summer + sakura + maple den + both cobbled arches reach ~5,690; indexed in spatial grid, no per-step cost)
-  map: { decor: 34000, canes: 6000, solids: 6000, zones: 800 },
+  // (solids: 6,800, was 6,000 — Captain & Performance, 2026-12-24: campfire clearing + mausoleum + summer reached 6,047, with graveyard and Watch to follow; no measurable per-step cost, < 40 ms estimated load, room to ~7,500 without a new check)
+  map: { decor: 34000, canes: 6000, solids: 6800, zones: 800 },
   /**
    * How many pieces may stand within `r` metres of a path, a SAMPLED check (a point every 10 m or less along each path, `densestNearPaths`):
    * this one protects FRAME TIME, because what stands around the camera is what costs while playing. The first numbers were the densest place that had been measured and passed

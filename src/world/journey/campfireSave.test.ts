@@ -53,8 +53,8 @@ const NEXT: MapEdition = MAP_EDITIONS.find((e) => e.changed.groups?.includes(G))
 const EDITIONS: readonly MapEdition[] = [...MAP_EDITIONS.filter((e) => e.edition < NEXT.edition), NEXT];
 
 function build(): Level {
-  const on = [CAMPFIRE_ON, CAMPFIRE_GROUND_ON, CAMPFIRE_FIGHT_ON, GRAVEYARD];
-  const off: { on: boolean }[] = [FALLS_HILL_ON, RING_GROUND_ON, SUMMER_TOWN_ON, SUMMER_SIDE_ON, SUMMER_WOOD_ON, SUMMER_KEEPERS as { on: boolean }, SUMMER_WOOD.quiet as { on: boolean }];
+  const on = [CAMPFIRE_ON, CAMPFIRE_GROUND_ON, CAMPFIRE_FIGHT_ON];
+  const off: { on: boolean }[] = [FALLS_HILL_ON, RING_GROUND_ON, SUMMER_TOWN_ON, SUMMER_SIDE_ON, SUMMER_WOOD_ON, SUMMER_KEEPERS as { on: boolean }, SUMMER_WOOD.quiet as { on: boolean }, GRAVEYARD];
   const wasOn = on.map((s) => s.on), wasOff = off.map((s) => s.on);
   for (const s of on) s.on = true;
   for (const s of off) s.on = false;

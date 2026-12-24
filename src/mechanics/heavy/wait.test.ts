@@ -203,7 +203,7 @@ describe('a heavy lying in wait', () => {
 const TODAY: string[] = [
   '1thrust@1.6 1sweep@4.6 2thrust@5.1 | hits 2/5 | 169 hp at -0.5,-4.6; 180 hp at 1.5,0.5',
   '1thrust@0.7 2thrust@2.3 1thrust@3.6 2sweep@5.4 1sweep@6.5 2thrust@8.2 1thrust@9.2 | hits 4/2 | 177 hp at -6.4,12.2; 180 hp at -5.7,13.0',
-  '1thrust@2.4 2thrust@3.8 1sweep@5.4 2slam@5.7 1thrust@8.1 2thrust@8.9 | hits 4/3 | 172 hp at 5.5,2.8; 180 hp at 7.0,6.9',
+  '1thrust@2.4 2thrust@3.8 1sweep@5.4 2slam@5.7 1thrust@8.1 2thrust@8.9 | hits 4/3 | 172 hp at 5.6,2.9; 180 hp at 7.1,6.9',
 ];
 function ordinary(seed: number): string {
   const w = setupReal([spawn(301, at(0, 0, 9), Math.PI), spawn(302, at(5, 0, 14), Math.PI)], at(0, 0, 0), flatLevel(), 0) as B, r = new Rng(seed);

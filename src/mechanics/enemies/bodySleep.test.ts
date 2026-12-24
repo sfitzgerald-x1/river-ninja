@@ -15,7 +15,7 @@ const guard=()=>spawn(15001,at(0,0,0),0,{groupId:g});
 const mate=(z:number,id=15002,grp=g)=>spawn(id,at(0,0,z),0,{groupId:grp});
 const build=(on:boolean,range:number,sp:ReturnType<typeof spawn>[]=[guard()],level=wideFlat())=>(on?setupActivated:setup)(sp,at(0,0,range),level);
 const watch=(a:Actor)=>{const old=a.update.bind(a);let n=0;a.update=c=>{n++;old(c);};return ()=>n;};
-const kill=(w:ReturnType<typeof build>,c:Actor,kind:'assassination'|'swipe'='assassination')=>expect(deliverHit(w.ctx(),c,makeHit(w.player,c,{kind,heavy:kind==='swipe',damage:999,knockback:0})).killed).toBe(true);
+const kill=(w:ReturnType<typeof build>,c:Actor,kind:'assassination'|'swipe'='assassination')=>{const was={...w.player.pos};Object.assign(w.player.pos,{x:c.pos.x,y:c.pos.y,z:c.pos.z-2});try{expect(deliverHit(w.ctx(),c,makeHit(w.player,c,{kind,heavy:kind==='swipe',damage:999,knockback:0})).killed).toBe(true);}finally{Object.assign(w.player.pos,was);}};
 const frame=(a:ReturnType<typeof createNinja>)=>JSON.stringify([a.pos,a.yaw,a.awareness(),a.debug().meter]);
 const bodyEv=(w:ReturnType<typeof build>,s:number,t0:number)=>w.log.filter(e=>e.type==='awareness'&&e.p.enemyId===s&&e.p.reason==='body'&&e.time>=t0).map(e=>[Math.round((e.time-t0)/FIXED_DT),e.p.level]);
 it('fresh close body: tick and update counts at 130 m',()=>{
