@@ -1787,10 +1787,8 @@ export interface HudView {
     living: { id: number; pos: Vec3 }[];
     open: boolean;
   } | null;
-  /** Cinematic boss entrance active (bossEntrance.ts): brush-stroke name lettering and optional skip cue. */
+  /** Cinematic boss entrance active (bossEntrance.ts): quiet skip cue from the second viewing on. */
   bossEntrance?: {
-    name: string;
-    subtitle?: string;
     /** 0..1 over the entrance duration. */
     progress: number;
     skippable: boolean;
@@ -2408,10 +2406,7 @@ export interface GameEvents {
     camPos: Vec3;
     /** Camera look-at target (m). */
     lookAt: Vec3;
-    /** Display name for brush-stroke lettering. */
-    name: string;
-    subtitle?: string;
-    /** Total duration in seconds (typically 2..3 s). */
+    /** Total duration in seconds (typically 2..2.5 s). */
     duration: number;
   };
   /** Camera shake request (0..1 trauma). */

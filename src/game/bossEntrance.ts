@@ -101,6 +101,12 @@ export interface EntranceJolt {
   amount: number;
 }
 
+/** What one entrance does its own way; whatever is left out is as the constructor was told. */
+export interface EntranceBeat {
+  /** null: none in this one. */
+  jolt?: EntranceJolt | null;
+}
+
 export class BossEntrance {
   /** Ids of the entrances already watched or skipped: only these can be skipped. */
   readonly seen: Set<string>;
@@ -108,23 +114,23 @@ export class BossEntrance {
   reducedMotion: boolean;
   private readonly hooks: BossEntranceHooks;
   private readonly skipHint: string;
-  private readonly nameFrom: number;
   private readonly jolt: EntranceJolt | null;
   private spec: BossEntranceSpec | null = null;
+  /** The playing one's own. */
+  private beat: EntranceBeat = {};
   /** Triggered, not begun yet, in their order. */
-  private readonly waiting: BossEntranceSpec[] = [];
+  private readonly waiting: { spec: BossEntranceSpec; beat: EntranceBeat }[] = [];
   private elapsed = 0;
   /** Space skipped it and has not been let go since: the player must not jump with it. */
   private swallowJump = false;
   /** The player's camera as the entrance found it (null: none taken, or given back). */
   private home: { position: Vec3; target: Vec3 } | null = null;
 
-  constructor(opts: { seen?: Iterable<string>; reducedMotion?: boolean; hooks?: BossEntranceHooks; skipHint?: string; nameFrom?: number; jolt?: EntranceJolt } = {}) {
+  constructor(opts: { seen?: Iterable<string>; reducedMotion?: boolean; hooks?: BossEntranceHooks; skipHint?: string; jolt?: EntranceJolt } = {}) {
     this.seen = new Set(opts.seen ?? []);
     this.reducedMotion = opts.reducedMotion ?? false;
     this.hooks = opts.hooks ?? {};
     this.skipHint = opts.skipHint ?? 'Space: skip';
-    this.nameFrom = clamp(opts.nameFrom ?? 0, 0, 0.95);
     this.jolt = opts.jolt ?? null;
   }
 
@@ -150,11 +156,11 @@ export class BossEntrance {
   }
 
   /** Begin this entrance now, or as soon as `canStart` allows and those before it are over. One that plays or waits already is
-   *  not taken twice. */
-  trigger(spec: BossEntranceSpec): void {
-    if (this.spec?.id === spec.id || this.waiting.some((w) => w.id === spec.id)) return;
-    if (!this.spec && !this.waiting.length && this.mayStart()) this.begin(spec);
-    else this.waiting.push(spec);
+   *  not taken twice. `beat` is for this one alone. */
+  trigger(spec: BossEntranceSpec, beat: EntranceBeat = {}): void {
+    if (this.spec?.id === spec.id || this.waiting.some((w) => w.spec.id === spec.id)) return;
+    if (!this.spec && !this.waiting.length && this.mayStart()) this.begin(spec, beat);
+    else this.waiting.push({ spec, beat });
   }
 
   /** Skip it at once, outside step() (a touch button); call applyCamera() after it. True if it was skipped. */
@@ -171,7 +177,8 @@ export class BossEntrance {
     if (!this.spec) {
       if (this.swallowJump && !input.down.jump && !input.pressed.jump) this.swallowJump = false;
       if (!this.waiting.length || !this.mayStart()) return { skipped: false, ended: false };
-      this.begin(this.waiting.shift()!);
+      const next = this.waiting.shift()!;
+      this.begin(next.spec, next.beat);
     }
     const spec = this.current;
     if (!spec) return { skipped: false, ended: false };
@@ -234,27 +241,22 @@ export class BossEntrance {
       cam.position = lerp3(way, clearCamera(physics, target, way, { bounds }), Math.min(1, w / SHOT.clearFrom));
       cam.target = target;
     }
-    if (!this.reducedMotion && this.jolt && p >= this.jolt.at && p < this.jolt.at + this.jolt.duration) {
-      const u = (p - this.jolt.at) / this.jolt.duration;
+    const jolt = this.beat.jolt === undefined ? this.jolt : this.beat.jolt;
+    if (!this.reducedMotion && jolt && p >= jolt.at && p < jolt.at + jolt.duration) {
+      const u = (p - jolt.at) / jolt.duration;
       const decay = (1 - u) * (1 - u);
-      const dy = -Math.sin(u * Math.PI * 3) * this.jolt.amount * decay;
-      const dx = Math.sin(u * Math.PI * 5) * this.jolt.amount * 0.35 * decay;
+      const dy = -Math.sin(u * Math.PI * 3) * jolt.amount * decay;
+      const dx = Math.sin(u * Math.PI * 5) * jolt.amount * 0.35 * decay;
       cam.position = { x: cam.position.x + dx, y: cam.position.y + dy, z: cam.position.z };
       cam.target = { x: cam.target.x + dx * 0.5, y: cam.target.y + dy * 0.6, z: cam.target.z };
     }
   }
 
-  /** For HudView.bossEntrance; null when idle or before `nameFrom` (so the name can wait for the landing beat). */
+  /** For HudView.bossEntrance; null when idle. */
   hudView(skipHint?: string): HudView['bossEntrance'] {
-    const spec = this.spec;
-    if (!spec) return null;
-    const p = this.progress;
-    if (this.nameFrom > 0 && p < this.nameFrom) return null;
-    const shown = this.nameFrom > 0 ? clamp((p - this.nameFrom) / (1 - this.nameFrom), 0, 1) : p;
+    if (!this.spec) return null;
     return {
-      name: spec.name,
-      ...(spec.subtitle ? { subtitle: spec.subtitle } : {}),
-      progress: shown,
+      progress: this.progress,
       skippable: this.skippable,
       ...(this.skippable ? { skipHint: skipHint ?? this.skipHint } : {}),
     };
@@ -263,8 +265,9 @@ export class BossEntrance {
   private mayStart(): boolean {
     return this.hooks.canStart?.() ?? true;
   }
-  private begin(spec: BossEntranceSpec): void {
+  private begin(spec: BossEntranceSpec, beat: EntranceBeat): void {
     this.spec = spec;
+    this.beat = beat;
     this.elapsed = 0;
     this.hooks.onStart?.(spec);
   }

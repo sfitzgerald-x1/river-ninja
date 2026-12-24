@@ -6,14 +6,16 @@
 // URL options (screenshots): ?level=ascent · ?spot=0..n start at a teleport spot · ?alert=<groupId> alert a group at load ·
 // ?view=high raise the camera · ?view=cliff side camera on the cliff face ·
 // ?mode=garden&act=1..4 THE GARDEN BATTLE from that act on (acts, companies, entrances: mechanics/enemies/battle.ts) ·
+// &entrance=1 (act 2 or 3) it begins by itself once the models are in, for captures; window.__rnEntrance() tells how far it is ·
 // ?view=wall camera on the fort wall-walk · ?ghost=1 ghost mode · ?sneak=1 hold sneak · ?chars=grey greybox.
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
-import type { Battle, CharacterView, EnemySpawn, GameEvents, Level, NinjaClass, SimContext } from '../../core/contract';
+import type { AnimState, Battle, CharacterView, EnemySpawn, GameEvents, Level, NinjaClass, SimContext } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { GreyboxCharacters, GreyboxWorld } from '../../core/greybox';
 import { terrainFromFn } from '../../core/terrain';
+import { BossEntrance, type EntranceBeat } from '../../game/bossEntrance';
 import { createCombatKit } from '../../mechanics/combat';
 import { createArcher } from '../../mechanics/archer';
 import { createBandit, createLieutenant } from '../../mechanics/bandit';
@@ -28,7 +30,7 @@ import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
 import { emptyInput, Input } from '../../core/input';
 import { Loop } from '../../core/loop';
-import { box3, distXZ, forwardFromYaw, lerp, type Vec3 } from '../../core/math';
+import { box3, clamp, distXZ, forwardFromYaw, lerp, lerp3, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
 import { buildAscent } from '../../world';
@@ -62,6 +64,33 @@ const GARDEN_CLASS = new Map<number, NinjaClass>([
   ...run(9220, 4).map((id): [number, NinjaClass] => [id, 'bandit']), [9224, 'lieutenant'], [9225, 'archer'], [9226, 'archer'],
   [9234, 'phantom'], [9235, 'phantom'], [GARDEN_CASTER, 'sorcerer'], [9240, 'phantom'], [9241, 'phantom'],
 ]);
+/** THE KEEPERS WHOSE ENTRANCE IS A SHOT (game/bossEntrance.ts): his way in, the picture, and its temper. The Sorceress has none yet (`entering`). */
+interface GardenShot { from: Vec3; to: Vec3; spec: Omit<GameEvents['bossEntrance'], 'duration'>; beat: EntranceBeat }
+const GARDEN_SHOTS: ReadonlyMap<number, GardenShot> = new Map<number, GardenShot>([
+  [GARDEN_K2, {
+    from: { x: -10, y: GARDEN_WALL_H, z: 20.2 }, to: { x: -10, y: 0, z: 14 },
+    spec: { id: 'garden-berserker', keeperId: GARDEN_K2, camPos: { x: -10, y: 0.72, z: 10.6 }, lookAt: { x: -10, y: 1.55, z: 14 } },
+    beat: { jolt: { at: 0.46, duration: 0.1, amount: 0.2 } },
+  }],
+  [GARDEN_K3, {
+    from: { x: 10, y: 0, z: 18 }, to: { x: 10, y: 0, z: 13.5 },
+    spec: { id: 'garden-ronin', keeperId: GARDEN_K3, camPos: { x: 10, y: 0.85, z: 9.9 }, lookAt: { x: 10, y: 1.48, z: 13.5 } },
+    beat: { jolt: null },
+  }],
+]);
+/** s an entrance lasts at least (trimmed slightly now that no title has to be read). */
+const SHOT_SECS = 2.3;
+/** Act 2's people on the floor: they step in at z 18.5 and stop here, left and right behind him. Its two archers take the towers. */
+const GARDEN_STEP_IN = 18.5;
+const GARDEN_FLANKS: ReadonlyMap<number, Vec3> = new Map<number, Vec3>([
+  [9224, { x: -11.9, y: 0, z: 16.5 }], [9220, { x: -8.1, y: 0, z: 16.5 }], [9221, { x: -13.6, y: 0, z: 16.8 }], [9222, { x: -6.4, y: 0, z: 16.8 }], [9223, { x: -15.2, y: 0, z: 17.1 }],
+]);
+const GARDEN_PERCHES: ReadonlyMap<number, Vec3> = new Map<number, Vec3>([[9225, { x: -23, y: 8, z: 9.3 }], [9226, { x: 23, y: 8, z: 9.3 }]]);
+/** Act 3's sorcerer appears here, from this progress on, in so many s. */
+const GARDEN_CASTER_AT: Vec3 = { x: 10, y: 0, z: 17.5 };
+const CASTER_FROM = 0.4, CASTER_SECS = 0.45;
+/** Whoever arrives in such a shot: the picture says that he is there, so no "!" hangs over him. */
+const entranceActors: ReadonlySet<number> = new Set<number>([...GARDEN_SHOTS.keys(), ...[1, 2].flatMap((k) => [...(GARDEN_ACTS[k].company ?? []), ...GARDEN_WALL[k]])]);
 /** Where the act's sorcerer may warp in: the corners of the floor and the foot of the wall. */
 const GARDEN_WARPS: readonly Vec3[] = [[0, 16], [-14, 15], [14, 15], [-17, -14], [17, -14], [0, -15]].map(([x, z]) => ({ x, y: 0, z }));
 function makeGardenLevel(): Level {
@@ -216,6 +245,166 @@ const place = (a: { pos: Vec3; vel: Vec3 }, x: number, y: number, z: number): vo
   Object.assign(a.pos, { x, y, z });
   Object.assign(a.vel, { x: 0, y: 0, z: 0 });
 };
+/** Act 3's people on the wall stand over the places where they come down in the Ronin's shot, left and right of him. (manWall spreads them along all of it.) */
+function closeUp(act: number): void {
+  if (act === 3) GARDEN_WALL[2].forEach((id, i) => {
+    const st = wallStanders.get(id);
+    if (st) st.x = GARDEN_CASTER_AT.x + (i % 2 ? 1 : -1) * (2 + Math.floor(i / 2) * 1.6);
+  });
+}
+
+// ---- A KEEPER'S ENTRANCE AS A SHOT. No sim step runs while it plays: only the keeper is updated, and those who come with him are led by these cues.
+/** One of them on his way: `at` to `till` in the shot's progress, on foot or down off the wall. `u`: how far he is, `t`: s in the pose he shows. */
+interface Cue { a: EnemyActor; from: Vec3; to: Vec3; at: number; till: number; drop: boolean; u: number; t: number }
+/** `secs`: how long the keeper's own entrance takes, `t`: how much of it has run. */
+interface Shown { keeper: Member; secs: number; t: number; landed: boolean; cues: Map<number, Cue>; caster: { id: number; t: number | null } | null }
+let shown: Shown | null = null;
+/** s all entrances have taken: the drawn clock runs on by them (else no dust would settle and no smoke clear while the sim's stands). */
+let shownFor = 0;
+const SEEN_KEY = 'rn:poc-seen-entrances';
+function loadSeen(): string[] {
+  try {
+    const ids: unknown = JSON.parse(sessionStorage.getItem(SEEN_KEY) ?? '[]');
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+function saveSeen(ids: string[]): void {
+  try {
+    sessionStorage.setItem(SEEN_KEY, JSON.stringify(ids));
+  } catch {
+    // (no storage: every entrance is a first one)
+  }
+}
+/** Those of the act who come with him: `ids` are the ones the runner has called by the gate or a warp in this step (fewer than the act has, if the floor was full). */
+function gather(keeper: Member, ids: readonly number[], casterId: number | undefined): Shown {
+  const cues = new Map<number, Cue>();
+  if (keeper.id === GARDEN_K2) for (const id of ids) {
+    const to = GARDEN_FLANKS.get(id), perch = GARDEN_PERCHES.get(id);
+    if (to) {
+      const from = { ...to, z: GARDEN_STEP_IN };
+      cues.set(id, { a: gardenSpawn(id, { ...from }), from, to: { ...to }, at: 0.06, till: 0.6, drop: false, u: 0, t: 0 });
+    } else if (perch) gardenSpawn(id, { ...perch });
+  }
+  if (keeper.id === GARDEN_K3) GARDEN_WALL[2].forEach((id, i) => {
+    // (all six, two at a time: the runner calls the later pairs as soon as it goes on, and finds them on the floor)
+    const st = wallStanders.get(id), pair = Math.floor(i / 2);
+    if (!st || st.a.hp() <= 0) return;
+    wallStanders.delete(id);
+    cues.set(id, { a: st.a, from: { x: st.x, y: GARDEN_WALL_H, z: 20.5 }, to: { x: st.x, y: 0, z: 16 + pair * 0.6 }, at: 0.08 + pair * 0.05, till: 0.36 + pair * 0.05, drop: true, u: 0, t: 0 });
+  });
+  return { keeper, secs: 0, t: 0, landed: false, cues, caster: casterId === undefined ? null : { id: casterId, t: null } };
+}
+/** Off the edge first, then down before the face; or straight across the floor. */
+function cuePos(c: Cue, u: number): Vec3 {
+  if (!c.drop) return lerp3(c.from, c.to, u);
+  const down = Math.max(0, (u - 0.2) / 0.8);
+  return { x: c.to.x, y: lerp(c.from.y, c.to.y, down * down), z: u < 0.2 ? lerp(c.from.z, 19, u / 0.2) : lerp(19, c.to.z, down) };
+}
+function moveCues(s: Shown, progress: number, dt: number): void {
+  for (const c of s.cues.values()) {
+    const was = c.u, u = clamp((progress - c.at) / (c.till - c.at), 0, 1);
+    if (u <= 0) continue;
+    c.t += dt;
+    if (was >= 1) continue;
+    const p = cuePos(c, u), q = { ...c.a.pos };
+    place(c.a, p.x, p.y, p.z);
+    c.u = u;
+    if (u < 1) Object.assign(c.a.vel, { x: (p.x - q.x) / dt, y: (p.y - q.y) / dt, z: (p.z - q.z) / dt });
+    else {
+      c.t = 0;
+      if (c.drop) sim.events.emit('land', { id: c.a.id, pos: { ...p }, impact: 6 });
+    }
+  }
+}
+function showCaster(s: Shown): void {
+  if (!s.caster || s.caster.t !== null) return;
+  s.caster.t = 0;
+  gardenSpawn(s.caster.id, { ...GARDEN_CASTER_AT });
+  sim.events.emit('teleport', { actorId: s.caster.id, phase: 'appear', from: { ...GARDEN_CASTER_AT }, to: { ...GARDEN_CASTER_AT }, duration: CASTER_SECS });
+}
+/** Everybody who comes with him is where his cue ends, and the sorcerer is there. */
+function settle(s: Shown): void {
+  for (const c of s.cues.values()) {
+    if (c.u < 1) place(c.a, c.to.x, c.to.y, c.to.z);
+    c.u = 1;
+  }
+  showCaster(s);
+}
+/** What the actors of a shot show in it: nobody but the keeper is updated, so their own views stand still. */
+function poseCue(v: CharacterView): void {
+  if (!shown) return;
+  if (shown.caster?.id === v.id && shown.caster.t !== null) v.presence = clamp(shown.caster.t / CASTER_SECS, 0, 1);
+  const c = shown.cues.get(v.id);
+  if (!c || c.u <= 0) return;
+  const pose = (anim: AnimState, progress = 0): void => void Object.assign(v, { anim, animTime: c.t, animProgress: progress });
+  if (c.u < 1) {
+    pose(c.drop ? 'fall' : 'walk');
+    v.grounded = !c.drop;
+  } else {
+    v.grounded = true;
+    if (c.drop && c.t < 0.35) pose('land', c.t / 0.35);
+  }
+}
+const gardenEntrance: BossEntrance = new BossEntrance({
+  seen: loadSeen(),
+  reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+  hooks: {
+    onStep: (_spec, progress, dt) => {
+      const s = shown;
+      if (!s) return;
+      shownFor += dt;
+      // (only as long as his own entrance: the shot is a little longer, and in the rest of it he would already stand by and walk to his post)
+      if (s.t < s.secs - 1e-9) {
+        s.t += dt;
+        // (the clock moves on by next to nothing: both keepers advance their pose only when it has moved since their last step)
+        s.keeper.update({ ...sim.context(emptyInput(), dt), time: sim.time + s.t * 1e-6 });
+      }
+      if (s.keeper.id === GARDEN_K2 && !s.landed && s.keeper.pos.y < 0.01) {
+        s.landed = true;
+        const { x, y, z } = s.keeper.pos;
+        sim.events.emit('land', { id: GARDEN_K2, pos: { x, y: y + 0.05, z }, impact: 18 });
+        if (!gardenEntrance.reducedMotion) trauma = Math.max(trauma, 0.42);
+      }
+      if (s.caster && s.caster.t !== null) s.caster.t += dt;
+      else if (progress >= CASTER_FROM) showCaster(s);
+      moveCues(s, progress, dt);
+    },
+    onSkip: () => {
+      if (!shown) return;
+      shown.keeper.skipEnter?.(sim.context(emptyInput(), FIXED_DT));
+      settle(shown);
+    },
+    onEnd: () => {
+      if (shown) settle(shown);
+      shown = null;
+      gardenBattles?.releaseEntrance(sim.context(emptyInput(), FIXED_DT), GARDEN_GROUP);
+      prevPos.clear(); // (whoever was put somewhere is there, not on his way)
+      saveSeen(gardenEntrance.seenIds());
+      tagText();
+    },
+  },
+});
+sim.events.on('bossEntrance', (spec) => gardenEntrance.trigger(spec, GARDEN_SHOTS.get(spec.keeperId)?.beat));
+/** The runner has opened his act: the battle is held, he and his company come in, and the shot begins. */
+function beginShot(ctx: SimContext, battles: Battles, keeper: Member, shot: GardenShot, ids: readonly number[], caster: number | undefined): void {
+  const s = gather(keeper, ids, caster);
+  const c: SimContext = { ...ctx, actors: sim.actors }; // (gardenRemove may have replaced the list since this step's own was made)
+  battles.holdEntrance(c, GARDEN_GROUP);
+  const secs = keeper.enter?.(c, { ...shot.from }, { ...shot.to });
+  prevPos.delete(keeper.id);
+  if (secs === 0) {
+    // (he cannot come in: no shot, and the fight goes on)
+    settle(s);
+    battles.releaseEntrance(c, GARDEN_GROUP);
+    return;
+  }
+  s.secs = secs ?? SHOT_SECS;
+  shown = s;
+  tagText('enters');
+  sim.events.emit('bossEntrance', { ...shot.spec, duration: Math.max(SHOT_SECS, s.secs) });
+}
 /** After each step of the sim: whoever is on the wall, on his way down or out, or entering is where he should be. */
 function gardenMoves(ctx: SimContext): void {
   for (const [id, st] of wallStanders) {
@@ -265,7 +454,11 @@ function gardenAnswer(ctx: SimContext, out: BattleStep): void {
   for (const e of out.entrance ?? []) {
     actShown = actOf(e.act);
     manWall(actShown);
+    closeUp(actShown);
   }
+  // the act that opens with a shot in this step: whoever is called with it comes in there, not by the side gate or a warp
+  const opens = out.entrance?.find((e) => GARDEN_SHOTS.has(e.keeper) && sim.actors.some((q) => q.id === e.keeper && q.hp() > 0));
+  const withHim = opens && out.arrivals?.find((c) => c.act === opens.act);
   for (const w of out.waves ?? []) {
     manWall(actOf(w.wave));
     for (const id of w.ids) {
@@ -274,6 +467,7 @@ function gardenAnswer(ctx: SimContext, out: BattleStep): void {
     }
   }
   for (const c of out.arrivals ?? []) {
+    if (c === withHim) continue;
     // (by the gate on the side he is farther from, in two files)
     const side = player.pos.x > 0 ? -1 : 1;
     c.ids.filter((id) => id !== c.caster).forEach((id, i) => gardenSpawn(id, { x: side * (20.5 - (i % 2) * 1.6), y: 0, z: -6 + Math.floor(i / 2) * 1.8 }));
@@ -291,6 +485,11 @@ function gardenAnswer(ctx: SimContext, out: BattleStep): void {
   for (const e of out.entrance ?? []) {
     const a = sim.actors.find((q) => q.id === e.keeper) as Member | undefined;
     if (!a || !gardenBattles) continue;
+    const shot = GARDEN_SHOTS.get(e.keeper);
+    if (shot && e === opens) {
+      beginShot(ctx, gardenBattles, a, shot, withHim?.ids ?? [], withHim?.caster);
+      continue;
+    }
     const from = { ...a.pos }, to = e.keeper === GARDEN_K4 ? { x: 0, y: 0, z: 15 } : { ...a.pos };
     gardenBattles.holdEntrance(ctx, e.groupId);
     const secs = a.enter?.(ctx, from, to);
@@ -299,7 +498,10 @@ function gardenAnswer(ctx: SimContext, out: BattleStep): void {
   }
   if (out.won.length) tagText('WON');
 }
-if (gardenMode) manWall(gardenAct);
+if (gardenMode) {
+  manWall(gardenAct);
+  closeUp(gardenAct);
+}
 
 const cam = new ThirdPersonCamera();
 if (params.get('view') === 'high') {
@@ -321,7 +523,15 @@ const inkChars = new InkCharacterRenderer();
 inkChars.init(stage.scene);
 let inkMode = params.get('chars') !== 'grey';
 const vfx = new InkVfx();
-vfx.attach(sim.events);
+/** The sim's events, without the alarm of whoever arrives in an entrance: vfx draws no "!" for him. */
+const vfxEvents = Object.assign(Object.create(sim.events), {
+  on: <K extends keyof GameEvents>(type: K, fn: (e: GameEvents[K]) => void): (() => void) =>
+    sim.events.on(type, type !== 'awareness' ? fn : (e: GameEvents[K]) => {
+      const { enemyId, level: now } = e as GameEvents['awareness'];
+      if (now !== 'alert' || !entranceActors.has(enemyId)) fn(e);
+    }),
+}) as typeof sim.events;
+vfx.attach(vfxEvents);
 vfx.init(stage.scene, stage.camera);
 vfx.setGroundSampler((x, z, nearY) => {
   const g = sim.physics.groundHeight(x, z, nearY + 0.5);
@@ -356,6 +566,24 @@ window.addEventListener('keydown', (e) => {
   }
 });
 let alertAt = params.get('alert');
+/** ?entrance=1: s until the garden begins by itself, counted from when the models are in (else the shot would be of an empty floor). */
+let startIn = params.get('entrance') === '1' && gardenMode && GARDEN_SHOTS.has(GARDEN_ACTS[gardenAct - 1].keeper ?? -1) ? 0.25 : Infinity;
+let modelsIn = false;
+const onModels = (): void => void (modelsIn = true);
+if (inkChars.ready) void inkChars.ready.then(onModels, onModels);
+else modelsIn = true;
+/** A finger on the screen skips an entrance that may be skipped, with the next step. */
+let tapped = false;
+window.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'mouse' && gardenEntrance.skippable) tapped = true;
+});
+(window as unknown as { __rnEntrance: () => unknown }).__rnEntrance = () => ({
+  active: gardenEntrance.active,
+  id: gardenEntrance.current?.id ?? null,
+  progress: gardenEntrance.progress,
+  skippable: gardenEntrance.skippable,
+  seen: gardenEntrance.seenIds(),
+});
 
 // ------------------------------------------------------------------ feel: hit-stop + shake
 let slowT = 0;
@@ -523,7 +751,7 @@ function drawOverlay(ctx: CanvasRenderingContext2D, views: CharacterView[]): voi
       continue;
     }
     // ? / ! mark
-    const mark = d.awareness === 'alert' ? '!' : d.awareness === 'suspicious' ? '?' : d.awareness === 'searching' ? '?!' : '';
+    const mark = d.awareness === 'alert' ? (entranceActors.has(v.id) ? '' : '!') : d.awareness === 'suspicious' ? '?' : d.awareness === 'searching' ? '?!' : '';
     if (mark) {
       ctx.font = 'bold 22px serif';
       ctx.fillStyle = AW_COLOR[d.awareness];
@@ -609,17 +837,27 @@ if (gardenMode) {
 const prevPos = new Map<number, Vec3>();
 const loop = new Loop({
   step(dt) {
-    const i = input.sample(dt);
-    if (stickySneak) i.down.sneak = true;
-    if (i.pressed.debug) debug = !debug;
+    const raw = input.sample(dt);
+    if (stickySneak) raw.down.sneak = true;
+    if (raw.pressed.debug) debug = !debug;
+    for (const a of sim.actors) prevPos.set(a.id, { ...a.pos });
+    // AN ENTRANCE PLAYS: the sim does not step, so nothing of the player's or of the fight's runs on
+    const tap = tapped;
+    tapped = false;
+    const { ended } = gardenEntrance.step(dt, raw, tap);
+    if (gardenEntrance.active || ended) {
+      if (ended) gardenEntrance.applyCamera(cam, sim.physics, level.bounds); // (his own camera is back before he aims with it)
+      return;
+    }
+    const i = gardenEntrance.filterInput(raw);
     let scale = 1;
     if (slowT > 0) {
       slowT -= dt;
       scale = slowScale;
     }
-    for (const a of sim.actors) prevPos.set(a.id, { ...a.pos });
     if (gardenMode) {
-      if (!gardenStarted && (Math.hypot(i.move.x, i.move.y) > 0.1 || distXZ(player.pos, startSpot.pos) > 0.2)) {
+      if (modelsIn) startIn -= dt;
+      if (!gardenStarted && (startIn <= 0 || Math.hypot(i.move.x, i.move.y) > 0.1 || distXZ(player.pos, startSpot.pos) > 0.2)) {
         gardenStarted = true;
         applyGhost();
         tagText();
@@ -642,17 +880,22 @@ const loop = new Loop({
     }
   },
   render(alpha, frameDt) {
-    const look = input.takeLook(frameDt);
-    cam.look(look.x, look.y);
-    cam.zoom(input.takeWheel());
+    // (taken in every frame: what he moves the mouse during an entrance is dropped, not saved up)
+    const look = input.takeLook(frameDt), wheel = input.takeWheel();
+    if (!gardenEntrance.active) {
+      cam.look(look.x, look.y);
+      cam.zoom(wheel);
+    }
     const views: CharacterView[] = renderableViews(sim.actors).map((v) => {
       const p = prevPos.get(v.id);
       if (p) v.pos = { x: lerp(p.x, v.pos.x, alpha), y: lerp(p.y, v.pos.y, alpha), z: lerp(p.z, v.pos.z, alpha) };
+      poseCue(v);
       return v;
     });
     trauma = Math.max(0, trauma - frameDt * 1.6);
     const pv = views.find((v) => v.id === player.id);
-    if (pv) cam.follow(pv.pos, frameDt, sim.physics);
+    if (gardenEntrance.active) gardenEntrance.applyCamera(cam, sim.physics, level.bounds);
+    else if (pv) cam.follow(pv.pos, frameDt, sim.physics);
     stage.applyCamera(cam);
     if (viewCliff) {
       stage.camera.position.set(26, 7, 70);
@@ -666,7 +909,7 @@ const loop = new Loop({
     const s = trauma * trauma * 0.35;
     const vs = vfx.shakeOffset();
     if (s > 0 || vs.x || vs.y || vs.z) stage.camera.position.add(new THREE.Vector3((Math.random() * 2 - 1) * s + vs.x, (Math.random() * 2 - 1) * s + vs.y, (Math.random() * 2 - 1) * s + vs.z));
-    const t = sim.time;
+    const t = sim.time + shownFor;
     const ps = sim.projectiles.map((p) => p.view());
     if (inkMode) {
       greyChars.sync([]);
@@ -680,7 +923,7 @@ const loop = new Loop({
       greyChars.syncProjectiles(ps);
     }
     vfx.update(frameDt, views, t);
-    hud.update(frameDt, buildHudView(sim.actors, sim.player ?? player, false));
+    hud.update(frameDt, { ...buildHudView(sim.actors, sim.player ?? player, false), bossEntrance: gardenEntrance.hudView() });
     updateDebugMeshes();
     stage.renderer.render(stage.scene, stage.camera);
     const ctx = stage.beginOverlay();

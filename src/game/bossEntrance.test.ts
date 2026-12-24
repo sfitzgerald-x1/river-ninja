@@ -18,8 +18,6 @@ import { parseSave, serializeSave, type RunSave } from './runSave';
 const spec = (over: Partial<BossEntranceSpec> = {}): BossEntranceSpec => ({
   id: 'keeper',
   keeperId: 7,
-  name: 'The Keeper',
-  subtitle: 'Of the Test',
   camPos: { x: 4, y: 1.5, z: 6 },
   lookAt: { x: 0, y: 1.8, z: 12 },
   duration: 2.5,
@@ -177,7 +175,7 @@ describe('watching it once, then skipping it', () => {
     expect(entrance.requestSkip()).toBe(false);
     expect(entrance.step(0.1, scriptedInput([], ['jump']), true)).toEqual({ skipped: false, ended: false });
     expect(entrance.progress).toBeCloseTo(0.2);
-    expect(entrance.hudView()).toEqual({ name: 'The Keeper', subtitle: 'Of the Test', progress: entrance.progress, skippable: false });
+    expect(entrance.hudView()).toEqual({ progress: entrance.progress, skippable: false });
     expect(entrance.seenIds()).toEqual([]);
 
     let last = { skipped: false, ended: false };
@@ -213,14 +211,12 @@ describe('watching it once, then skipping it', () => {
     const jump = scriptedInput([], ['jump']);
     expect(entrance.filterInput(jump)).toBe(jump);
   });
-  it('nameFrom holds the lettering until the landing beat, and jolt shakes only when motion is allowed', () => {
-    const e = new BossEntrance({ nameFrom: 0.5, jolt: { at: 0.4, duration: 0.1, amount: 0.25 } });
+  it('jolt shakes only when motion is allowed', () => {
+    const e = new BossEntrance({ jolt: { at: 0.4, duration: 0.1, amount: 0.25 } });
     const s = spec({ duration: 1 });
     const cam = { position: { x: 0, y: 2, z: -5 }, target: { x: 0, y: 1.5, z: 0 } };
     e.trigger(s);
-    e.step(0.3, emptyInput());
-    expect(e.hudView()).toBeNull();
-    e.step(0.15, emptyInput()); // progress = 0.45, mid-jolt
+    e.step(0.45, emptyInput()); // progress = 0.45, mid-jolt
     e.applyCamera(cam, null);
     const joltedY = cam.position.y;
     const still = new BossEntrance({ reducedMotion: true, jolt: { at: 0.4, duration: 0.1, amount: 0.25 } });
@@ -229,8 +225,26 @@ describe('watching it once, then skipping it', () => {
     still.step(0.45, emptyInput());
     still.applyCamera(camStill, null);
     expect(Math.abs(joltedY - camStill.position.y)).toBeGreaterThan(0.01);
-    e.step(0.3, emptyInput()); // progress = 0.75 -> shown = 0.5
-    expect(e.hudView()?.progress).toBeCloseTo(0.5, 4);
+  });
+  it('a beat given to trigger() is for that entrance alone; the next one, which had to wait, has the constructor\'s', () => {
+    const eyeY = (of: BossEntrance): number => {
+      const cam = { position: { x: 0, y: 2, z: -5 }, target: { x: 0, y: 1.5, z: 0 } };
+      of.applyCamera(cam, null);
+      return cam.position.y;
+    };
+    const bare = new BossEntrance();
+    bare.trigger(spec({ duration: 1 }));
+    bare.step(0.45, emptyInput());
+    const still = eyeY(bare);
+    const e = new BossEntrance({ jolt: { at: 0.4, duration: 0.1, amount: 0.25 } });
+    e.trigger(spec({ id: 'quiet', duration: 1 }), { jolt: null });
+    e.trigger(spec({ id: 'loud', duration: 1 }));
+    e.step(0.45, emptyInput());
+    expect(eyeY(e)).toBeCloseTo(still, 9);
+    expect(e.step(0.55, emptyInput()).ended).toBe(true);
+    e.step(0.45, emptyInput());
+    expect(e.current?.id).toBe('loud');
+    expect(Math.abs(eyeY(e) - still)).toBeGreaterThan(0.01);
   });
 });
 
