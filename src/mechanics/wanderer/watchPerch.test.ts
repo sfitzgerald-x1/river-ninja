@@ -110,7 +110,7 @@ describe('Watch ronin unstandable-spot pursuit & perch throw (436c2b4b / eed0644
     };
 
     const rows: string[] = [];
-    const results: { name: string; movedAt: number; arriveAt: number; warnAt: number; afterArrive: number; hits: number; windowDrops: number[]; maxQ: number; maxSteps: number }[] = [];
+    const results: { name: string; movedAt: number; arriveAt: number; warnAt: number; afterArrive: number; starHits: number; windowDrops: number[]; maxQ: number; maxSteps: number }[] = [];
     let worstQ = 0, worstSteps = 0;
     for (const { name, pt } of spots) {
       const { w, r, step } = makeWatchStage();
@@ -162,7 +162,9 @@ describe('Watch ronin unstandable-spot pursuit & perch throw (436c2b4b / eed0644
       }
 
       const throws = w.events('throw', (e) => e.ownerId === 2156).length - throws0;
-      const hits = w.events('hit', (e) => e.targetId === w.player.id).length - hits0;
+      const allHits = w.log.filter((e) => e.type === 'hit' && e.time >= t0 && (e.p as { targetId?: number }).targetId === w.player.id);
+      const starHits = allHits.filter((e) => (e.p as { kind?: string }).kind === 'enemyShuriken').length;
+      const bladeHits = allHits.length - starHits;
       const lp = (r as unknown as { leaper: WandererLeaper | null }).leaper;
       const st = lp!.searchStats();
       if (st.maxQueriesStep > worstQ) worstQ = st.maxQueriesStep;
@@ -170,8 +172,8 @@ describe('Watch ronin unstandable-spot pursuit & perch throw (436c2b4b / eed0644
 
       const afterArrive = arriveAt >= 0 ? warnAt - arriveAt : 0;
       const dropsStr = windowDrops.length ? windowDrops.map((d) => d.toFixed(1)).join(',') : 'arrived<4s';
-      rows.push(`${name}: moved=${movedAt.toFixed(2)}s travel=${arriveAt.toFixed(2)}s warn=${warnAt.toFixed(2)}s (+${afterArrive.toFixed(2)}s ${warnKind}) throws=${throws} hits=${hits} firstHit=${firstHitAt.toFixed(2)}s drops=[${dropsStr}] q=${st.maxQueriesStep} steps=${st.maxStepsSearch} endD=${dist3(r.pos, pt).toFixed(2)}m`);
-      results.push({ name, movedAt, arriveAt, warnAt, afterArrive, hits, windowDrops, maxQ: st.maxQueriesStep, maxSteps: st.maxStepsSearch });
+      rows.push(`${name}: moved=${movedAt.toFixed(2)}s travel=${arriveAt.toFixed(2)}s warn=${warnAt.toFixed(2)}s (+${afterArrive.toFixed(2)}s ${warnKind}) throws=${throws} starHits=${starHits} bladeHits=${bladeHits} firstHit=${firstHitAt.toFixed(2)}s drops=[${dropsStr}] q=${st.maxQueriesStep} steps=${st.maxStepsSearch} endD=${dist3(r.pos, pt).toFixed(2)}m`);
+      results.push({ name, movedAt, arriveAt, warnAt, afterArrive, starHits, windowDrops, maxQ: st.maxQueriesStep, maxSteps: st.maxStepsSearch });
     }
     console.log(`[watch-perch] 16/16 spots (worst maxQueriesStep=${worstQ}, worst maxStepsSearch=${worstSteps}):\n  ${rows.join('\n  ')}`);
     for (const res of results) {
@@ -180,7 +182,7 @@ describe('Watch ronin unstandable-spot pursuit & perch throw (436c2b4b / eed0644
       expect(res.arriveAt, `${res.name}: reached nearest standable spot`).toBeGreaterThan(0);
       expect(res.warnAt, `${res.name}: opened warning`).toBeGreaterThan(0);
       expect(res.afterArrive, `${res.name}: warning within 3 s of arrival`).toBeLessThanOrEqual(3.0);
-      expect(res.hits, `${res.name}: at least the first throw landed on stationary player`).toBeGreaterThanOrEqual(1);
+      expect(res.starHits, `${res.name}: at least the first throw landed on stationary player`).toBeGreaterThanOrEqual(1);
       for (const drop of res.windowDrops) {
         expect(drop, `${res.name}: every 4 s travel window shortened remaining way by >= 8 m`).toBeGreaterThanOrEqual(8.0);
       }
