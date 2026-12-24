@@ -7,7 +7,7 @@ import type { EventBus } from '../../core/events';
 import { clamp, forwardFromYaw, rightFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
 import { crescent, finisher, glint, mark, cutFlick, portalFlick } from './brush';
-import { Batch, ROUND, Stamp } from './ink';
+import { Batch, FlashWindows, ROUND, Stamp } from './ink';
 import { SpeedLines, rush } from './rush';
 import { Encounters, empressPalm, SMALL_FLAMES } from './encounters';
 import { PortalWarnings } from './portals';
@@ -176,7 +176,7 @@ const earth = new T.Color('#6d5133'), snowShade = new T.Color('#9db0c4');
 class Fleck {
   pos = new T.Vector3(); vel = new T.Vector3();
   life = 0; age = 0; size = 0; stretch = 0; gravity = 0; rotation = 0; tilt = 0;
-  color = ink; tile = Stamp.Bead; depthGuard = false; glow = false;
+  color = ink; tile = Stamp.Bead; depthGuard = false; glow = false; playerAttack = false;
   /** The actor whose effect spawned it, when it must go when that actor's fight ends; else -1. */
   owner = -1;
 }
@@ -333,6 +333,12 @@ export class InkVfx implements VfxSystem {
   private projectiles?: readonly ProjectileView[];
   private off: (() => void)[] = [];
   private strokes = Array.from({length: 80}, () => new Stroke());
+  // At most five marks per stroke (the knight), plus the Shogun's blade.
+  // Extra capacity, not carved out of the existing ring, dodge and spark budget.
+  private readonly flashSlots = 5 * (this.strokes.length + 1);
+  private readonly flashWindows = new FlashWindows(this.flashSlots);
+  private readonly pendingFlashes: Stroke[] = [];
+  private masterFlash?: CharacterView;
   private enemySwipes?: EnemySwipes;
   private flecks = Array.from({length: 640}, () => new Fleck());
   private head = 0; private next = 0;
@@ -467,11 +473,11 @@ export class InkVfx implements VfxSystem {
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
     if (this.level) this.wards.setLevel(this.level.forts ?? [], this.level.spawns?.enemies ?? [], (this.level.solids ?? []).map(o => o.box), this.wardGround);
     this.lines.init();
-    this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length + WARNING_STAMPS, 'stamps');
-    this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons');
+    this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length + WARNING_STAMPS + this.flashSlots, 'stamps');
+    this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons', this.stamps, this.flashWindows);
     this.decals = new Batch(scene, 3 * this.strokes.length, 'decals', this.stamps);
     this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
-    this.drops = new Batch(scene, this.flecks.length, 'drops');
+    this.drops = new Batch(scene, this.flecks.length, 'drops', this.stamps, this.flashWindows);
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
     this.rain = new FireRain(camera, this.stamps, this.decals);
     this.rainMarks?.dispose(); this.rainMarks = undefined;
@@ -482,7 +488,7 @@ export class InkVfx implements VfxSystem {
   }
   dispose() {
     for (const unsub of this.off) unsub();
-    this.off.length = 0; this.clear(); this.lines.dispose(); this.wells.dispose();
+    this.off.length = 0; this.clear(); this.lines.dispose(); this.wells.dispose(); this.flashWindows.dispose();
     this.enemySwipes?.dispose(); this.enemySwipes = undefined;
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
     this.cages?.dispose(); this.cages = undefined;
@@ -581,6 +587,7 @@ export class InkVfx implements VfxSystem {
     const f = this.flecks[this.head]; this.head = (this.head + 1) % this.flecks.length;
     f.pos.copy(pos); f.vel.setScalar(0); f.age = 0; f.life = life; f.tile = tile; f.color = color; f.size = size;
     f.rotation = this.rand.next() * tau; f.stretch = 1; f.gravity = 0; f.depthGuard = false; f.glow = false; f.owner = this.tagOwner;
+    f.playerAttack = this.ribbons?.playerAttack ?? false;
     return f;
   }
   /** `open`: the spray stays on the open side of the surface `dir` is the normal of (it never flies into, or
@@ -1618,7 +1625,7 @@ export class InkVfx implements VfxSystem {
       }),
       bus.on('chargeRelease', e => {
         this.cancel('charge', e.ownerId);
-        const s = this.stroke('spin', e.pos, 0.41 + 0.11 * e.charge);
+        const s = this.stroke('spin', e.pos, 0.41 + 0.11 * e.charge, e.ownerId);
         this.ground(s, 0.09); s.radius = e.radius; s.power = unit(e.charge);
         this.dust(s.pos, 1.52, false, false); this.shake(0.39 + s.power * 0.27);
       }),
@@ -2923,7 +2930,7 @@ export class InkVfx implements VfxSystem {
       if (!raging && this.masterRaging) this.rageBurst(a); // rage spent: the stagger burst
       this.masterRaging = raging;
       if (a.castPattern === 'fan' && a.castPhase === 'charge') this.fanTell(a);
-      if (a.heavyCut && a.hp > 0 && !a.hidden && a.presence !== 0) this.heavyGlint(a, time);
+      if (a.heavyCut && a.hp > 0 && !a.hidden && a.presence !== 0) this.masterFlash = a;
     }
     if (a.exposed) {
       const opening = this.exposedAt === undefined;
@@ -2996,6 +3003,8 @@ export class InkVfx implements VfxSystem {
     this.rage = 0; this.rageKick = 0; // set again by a live activation stroke, on its own sim-time age
     if (!this.stamps || !this.ribbons || !this.decals || !this.drops || !this.camera) { this.framesDrawn(); return; }
     this.drops.mesh.count = this.decals.mesh.count = this.stamps.mesh.count = this.ribbons.mesh.count = 0;
+    // Protect every possible five-stamp windup before even the first mist or fire batch.
+    this.stamps.reserved = this.flashSlots;
     if (this.cutDecals) this.cutDecals.mesh.count = 0;
     // The game may have just moved or turned the camera (applyCamera sets only position and
     // quaternion). Projections such as the hit mark's read matrixWorldInverse: refresh it once.
@@ -3103,6 +3112,7 @@ export class InkVfx implements VfxSystem {
       this.stroke('stepIn', player.pos, 0.27, player.id).dir.setScalar(0);
     }
     this.veiled = player?.phased ? player.id : -1;
+    this.masterFlash = undefined;
     this.bossPaint(time, simDt, boss);
     this.stamps.held = 0; this.encounters!.hazards(simDt, fireZones, this.sample, this.fireHeld, this.tintOf); if (this.ended) this.encounters!.pressed.count = 0; else this.encounters!.press(this.player?.pos); this.encounters!.conceal(this.ended ? undefined : this.player?.pos, this.cameraClear);
     this.rain?.begin(time);
@@ -3133,6 +3143,8 @@ export class InkVfx implements VfxSystem {
     this.drawFanMarker(time, projectiles);
     this.enemySwipes!.begin(time, player);
     this.burstFillAll(simDt);
+    this.flashWindows.count.value = this.pendingFlashes.length = 0;
+    let attackInk = false;
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i];
       if (!s.life) continue;
@@ -3205,7 +3217,17 @@ export class InkVfx implements VfxSystem {
         }
       }
       if ((s.type === 'tell' || s.type === 'mark') && silent(s.id)) continue;
+      // Player mist shares the air-stamp batch. Paint the flash after it,
+      // retaining the original world position, depth test and strike frame.
+      const cleavers = s.type === 'flash' && s.color === ember && s.id >= 0;
+      if (s.type === 'tell' || cleavers) { this.pendingFlashes.push(s); continue; }
+      // Each player cue owns its stroke's slots too; it never needs to
+      // compete with ordinary ink even when the old budget is exhausted.
+      if (s.type === 'window' || s.type === 'flash') this.stamps.reserved -= 5;
+      this.ribbons.playerAttack = s.id === player?.id && (s.type === 'spin' || s.type === 'swipe' || s.type === 'charge');
+      attackInk ||= this.ribbons.playerAttack;
       this.drawStroke(s, time, dt, actor);
+      this.ribbons.playerAttack = false;
     }
     this.enemySwipes!.end();
     if (this.gateHeal.active) this.gateHeal.eachFlare(time, this.healFlare);
@@ -3213,11 +3235,18 @@ export class InkVfx implements VfxSystem {
       // Berserk's kick, from its activation's own age: it holds through hit-stop with the rest of the eruption.
       this.offset.set(Math.sin(time * 105), Math.cos(time * 76) * 0.78, Math.sin(time * 61) * 0.45).multiplyScalar(0.23 * this.rageKick ** 2);
     }
+    // Return unused slots to spray. Even direct writes to the instance stream
+    // cannot keep the last slots if a warning needs them.
+    this.stamps.reserved = 0;
+    this.stamps.held = 5 * (this.pendingFlashes.length + Number(!!this.masterFlash));
+    this.stamps.mesh.count = Math.min(this.stamps.mesh.count, this.stamps.capacity - this.stamps.held);
     for (let i = 0; i < this.flecks.length; i++) {
       const f = this.flecks[i]; if (!f.life) continue;
       f.age += dt;
       if (f.age >= f.life) { f.life = 0; continue; }
       const fade = 1 - f.age / f.life;
+      this.drops.playerAttack = f.playerAttack;
+      attackInk ||= f.playerAttack;
       if (f.tile === Stamp.Ghost) {
         this.q.setFromAxisAngle(up, -f.rotation).multiply(this.roll.setFromAxisAngle(front, f.tilt));
         this.m.compose(f.pos, this.q, this.scale.set(f.stretch, f.size, f.size));
@@ -3257,6 +3286,12 @@ export class InkVfx implements VfxSystem {
         this.stamps.add(this.m, f.color, alpha * 0.69, Stamp.Brush);
       }
     }
+    this.drops.playerAttack = false;
+    this.stamps.held = 0;
+    const first = this.stamps.mesh.count;
+    for (const s of this.pendingFlashes) this.drawStroke(s, time, dt, this.actor(s.id));
+    if (this.masterFlash) this.heavyGlint(this.masterFlash, time);
+    if (attackInk) this.flashWindows.include(this.camera, this.stamps.mesh, first);
     this.cages?.draw(time, this.cageGround, this.deckAt);
     this.decals.flush(); this.cutDecals?.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush(); this.lowFire?.flush(this.camera, time);
     this.framesDrawn(); // (the frame carrying their steps is drawn: they end before the next)
