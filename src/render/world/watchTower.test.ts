@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { describe, expect, it } from 'vitest';
 import type { Solid } from '../../core/contract';
-import { WATCH_V2, watchV2Pieces } from '../../world/journey/watchV2';
+import { WATCH_V2, watchV2Pieces, watchV2Walk } from '../../world/journey/watchV2';
 import { watchTower } from './watchTower';
 
 const solids:Solid[]=watchV2Pieces().map((p,i)=>({...p,id:WATCH_V2.firstId-i,group:WATCH_V2.group}));
@@ -30,6 +30,44 @@ describe('the Watch below the falls',()=>{
     expect(solids.filter(s=>s.tag==='watch-bay')).toHaveLength(6);
     expect(solids.filter(s=>s.tag==='watch-footing').every(s=>tower.handled.has(s))).toBe(true);
     expect(solids.filter(s=>s.tag==='watch-well').some(s=>tower.handled.has(s))).toBe(false);
+  });
+
+  it('owns the whole collapse and follows the exposed course to its one boost sill',()=>{
+    const broken=solids.filter(s=>s.tag?.startsWith('watch-break'));
+    expect(broken.length).toBeGreaterThan(0);
+    expect(broken.every(s=>tower.handled.has(s))).toBe(true);
+    const sill=broken.find(s=>s.tag==='watch-break-sill')!.box;
+    const {x,z,broken:{walk:{line}}}=WATCH_V2;
+    const steps=watchV2Walk().steps;
+    const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0),0,.42);
+    for(const mesh of [near,far]) {
+      // Each collision sample has a slab underfoot and a worn edge. A
+      // chipped corner can dip below the slab but must stay within 15 cm.
+      for(const {x:u,y,z:v} of steps) {
+        const angle=Math.atan2(x-u,v-z)-.037;
+        for(const r of [line,line+.28]) {
+          ray.ray.origin.set(x-r*Math.sin(angle),y+.25,z+r*Math.cos(angle));
+          const hit=ray.intersectObject(mesh)[0];
+          expect(Math.abs(hit?.point.y-y)).toBeLessThan(r===line?.05:.15);
+        }
+      }
+      // Between the sample centres there are no visible risers. Check
+      // the sloping tops against the actual upper envelope of all discs.
+      const {a0,a1,disc}=WATCH_V2.broken.walk;
+      for(let i=0;i<=200;i++) {
+        const angle=(a0+(a1-a0)*i/200)*Math.PI/180;
+        const X=x-line*Math.sin(angle),Z=z+line*Math.cos(angle);
+        const height=Math.max(...steps.filter(s=>Math.hypot(s.x-X,s.z-Z)<=disc).map(s=>s.y));
+        ray.ray.origin.set(X,height+.21,Z);
+        const hits=ray.intersectObject(mesh);
+        const top=hits[0]?.point.y;
+        expect(Math.abs(top-height)).toBeLessThan(.15);
+        // Adjacent triangles share an edge; no second layer under them.
+        expect(hits.some(hit=>top-hit.point.y>1e-5 && top-hit.point.y<.03)).toBe(false);
+      }
+      ray.ray.origin.set((sill.min.x+sill.max.x)/2,sill.max.y+.25,(sill.min.z+sill.max.z)/2);
+      expect(ray.intersectObject(mesh)[0]?.point.y).toBeCloseTo(sill.max.y,3);
+    }
   });
 
   it('keeps both silhouettes within 15 cm and one indexed draw per distance',()=>{

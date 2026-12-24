@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { Solid } from '../../core/contract';
 import { WatchBrush, type Point, edge, gold, lacquer, oak, sumi, turn } from './watchBrush';
 import { watchStone } from './watchStone';
+import { boost, brokenRail, joist, rubble, wallWalk } from './watchBreak';
 
 const cx=({box:{min,max}}:Solid)=>(max.x+min.x)/2;
 const cz=({box:{min,max}}:Solid)=>(max.z+min.z)/2;
@@ -9,7 +10,7 @@ const radius=(s:Solid)=>s.box.max.x-cx(s);
 const bottomFirst=(a:Solid,b:Solid)=>a.box.min.y-b.box.min.y;
 const tags=new Set(['watch-shaft','watch-stair','watch-landing','watch-bay','watch-bay-cover','watch-bracket',
   'watch-beam','watch-gallery','watch-parapet','watch-post','watch-roof','watch-footing','watch-band','watch-ledge',
-  'watch-axle','watch-wheel-frame']);
+  'watch-axle','watch-wheel-frame','watch-broken','watch-break-walk','watch-break-rail','watch-break-rubble','watch-break-sill']);
 const boards=['#ad7444','#996038','#915331','#a7693b','#925b39'];
 const slate=['#414951','#4b5663','#3e444d','#49515b'];
 
@@ -25,12 +26,30 @@ export function watchTower(walls:readonly Solid[]) {
   const parapet=parts('watch-parapet'),tiles=parts('watch-roof');
   function draw(near:boolean) {
     const b=new WatchBrush(near);
+    const walk=parts('watch-break-walk');
     watchStone(b,x,z,drums,stairs);
+    wallWalk(b,walk,x,z);
     flights(b,stairs,parts('watch-landing'));
+    const debris=parts('watch-break-rubble');
+    if(debris.length) rubble(b,debris);
     for(const s of all) switch(s.tag) {
       case 'watch-landing': planking(b,s);break;
       case 'watch-bay': planking(b,s,Math.sign(cx(s)-x||cz(s)-z));break;
-      case 'watch-band': case 'watch-ledge': hold(b,s);break;
+      case 'watch-band': hold(b,s);break;
+      case 'watch-ledge': joist(b,s,x,z);break;
+      case 'watch-break-rail': brokenRail(b,s);break;
+      case 'watch-break-sill': boost(b,s);break;
+      case 'watch-broken': {
+        if(s.material==='stone') hold(b,s);
+        else {
+          const {min,max}=s.box;
+          b.beam(oak,[cx(s),min.y+.1,cz(s)],[cx(s),max.y,cz(s)],.28);
+          if(b.near) for(const dz of [-.09,0,.09]) {
+            b.beam(edge,[cx(s),min.y+.12,cz(s)+dz],[cx(s)-.04,min.y+dz,cz(s)+dz],.074);
+          }
+        }
+        break;
+      }
       case 'watch-beam': case 'watch-bracket': timber(b,s);break;
       case 'watch-bay-cover': bayRail(b,s);break;
       case 'watch-post': pillar(b,s);break;
@@ -238,7 +257,7 @@ function bayRail(b:WatchBrush,s:Solid) {
     }
     return;
   }
-  board(lacquer,high-.063,.126,depth+.033);
+  board(lacquer,high-.063,.126,depth);
   board(oak,low+.12,.24,depth);
   board(edge,high-.145,.044,depth-.05);
   board(oak,low+.44,.075,.128);
@@ -248,7 +267,7 @@ function bayRail(b:WatchBrush,s:Solid) {
     b.beam(sumi,p(u,low+.2),p(u,high-.08),.155);
     if(!outer || (i!==0&&i!==n)) continue;
     const [x,,z]=p(u,0);
-    lamp(b,x,z,high-.394,.186);
+    lamp(b,x,z,high-.428,.186);
   }
 }
 function lamp(b:WatchBrush,x:number,z:number,y:number,r:number) {
