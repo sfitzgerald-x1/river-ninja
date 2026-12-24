@@ -376,7 +376,7 @@ export class WandererLeaper {
     const g: LeapStep = { mark: cur.mark, from: cur.from, to: cur.to };
     this.goalLeap = g;
     const d = distXZ(host.pos, g.from), dy = Math.abs(host.pos.y - g.from.y);
-    const close = d <= 0.35 && dy <= WANDERER_LEAP.endTol;
+    const close = d <= 0.15 && dy <= WANDERER_LEAP.endTol;
     if (d <= WANDERER_LEAP.startWithin && dy <= WANDERER_LEAP.endTol && ctx.time >= this.askAt - 1e-9) {
       const land = this.pickLand(ctx, host, g, close);
       if (land) {
@@ -391,11 +391,11 @@ export class WandererLeaper {
         return true;
       }
     }
-    if (d <= 0.2 && dy <= WANDERER_LEAP.endTol) {
+    if (d <= 0.12 && dy <= WANDERER_LEAP.endTol) {
       host.wantYaw = yawToward(host.pos, g.to);
       return true;
     }
-    const r = host.walkTo(ctx, g.from, W.chaseSpeed, 0.2, Math.abs(g.from.y - host.pos.y) > MOVE.stepHeight * 0.5);
+    const r = host.walkTo(ctx, g.from, W.chaseSpeed, 0.1, Math.abs(g.from.y - host.pos.y) > MOVE.stepHeight * 0.5);
     this.stuckT = !close && (r !== 'moving' || Math.hypot(host.vel.x, host.vel.z) < 0.25) ? this.stuckT + ctx.dt : 0;
     if (this.stuckT > WANDERER_LEAP.stuck) this.skipMark(ctx, g);
     return true;
@@ -442,7 +442,10 @@ export class WandererLeaper {
       const cur = s.open[bi];
       s.open[bi] = s.open[s.open.length - 1];
       s.open.pop();
-      if (s.closed.has(cur.key)) continue;
+      if (s.closed.has(cur.key)) {
+        iter--;
+        continue;
+      }
       s.closed.add(cur.key);
       s.expanded++;
       this.stats.totalExpansions++;

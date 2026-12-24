@@ -81,52 +81,112 @@ function makeWatchStage() {
   return { w, r, b, step };
 }
 
-describe('Watch ronin unstandable-spot pursuit & perch throw (436c2b4b)', () => {
-  it('1. all 14 narrow collapse walk steps & both low pockets: under way <= 4 s, closes toward nearest standable node, warns within 3 s of arrival', () => {
+describe('Watch ronin unstandable-spot pursuit & perch throw (436c2b4b / eed06448)', () => {
+  it('1. all 14 narrow collapse walk steps & both low pockets: under way <= 4 s, closes >= 8 m every 4 s, warns within 3 s of arrival, throw lands (hits >= 1), and search cost <= 600 q/step & <= 150 steps', () => {
     const spots: { name: string; pt: Vec3 }[] = [
       ...walkSteps.map((pt, i) => ({ name: `walk[${i}]`, pt })),
       ...POCKETS,
     ];
+    type PlanStep = { kind: 'walk'; pt: Vec3 } | { kind: 'leap'; from: Vec3; to: Vec3 };
+    const remainingMeters = (pos: Vec3, lp: WandererLeaper | null, fallbackGoal: Vec3): number => {
+      const priv = lp as unknown as { plan: PlanStep[] | null; planIdx: number } | null;
+      if (!priv?.plan || priv.planIdx >= priv.plan.length) return dist3(pos, fallbackGoal);
+      let rem = 0;
+      let cur = pos;
+      for (let k = priv.planIdx; k < priv.plan.length; k++) {
+        const s = priv.plan[k];
+        if (s.kind === 'walk') {
+          rem += dist3(cur, s.pt);
+          cur = s.pt;
+        } else if (k === priv.planIdx && lp?.airborne()) {
+          rem += dist3(cur, s.to);
+          cur = s.to;
+        } else {
+          rem += dist3(cur, s.from) + dist3(s.from, s.to);
+          cur = s.to;
+        }
+      }
+      return rem;
+    };
+
     const rows: string[] = [];
+    const results: { name: string; movedAt: number; arriveAt: number; warnAt: number; afterArrive: number; hits: number; windowDrops: number[]; maxQ: number; maxSteps: number }[] = [];
+    let worstQ = 0, worstSteps = 0;
     for (const { name, pt } of spots) {
       const { w, r, step } = makeWatchStage();
       const startPos = { ...r.pos };
       const t0 = w.sim.time;
       const tells0 = w.events('enemyTelegraph', (e) => e.enemyId === 2156).length;
+      const throws0 = w.events('throw', (e) => e.ownerId === 2156).length;
+      const hits0 = w.events('hit', (e) => e.targetId === w.player.id).length;
       let movedAt = -1, arriveAt = -1, warnAt = -1, warnKind = '';
-      // Track way-remaining progress every 4 s until arrival
-      const samples: number[] = [];
-      for (let i = 0; i < Math.round(42 / FIXED_DT); i++) {
+      let firstHitAt = -1;
+      let lastWinT = -1, lastWinRem = Infinity;
+      let minDrop = Infinity;
+      const windowDrops: number[] = [];
+
+      // Run 30 s (or up to arriveAt + 5 s for lower pockets that take ~23 s to reach) so at least 1-2 throws fly and land
+      const maxTicks = Math.round(32 / FIXED_DT);
+      for (let i = 0; i < maxTicks; i++) {
         step(pt);
         const dt = w.sim.time - t0;
         const lp = (r as unknown as { leaper: WandererLeaper | null }).leaper;
         if (movedAt < 0 && distXZ(r.pos, startPos) > 1) movedAt = dt;
         const held = lp?.holdingUnstandable();
         if (arriveAt < 0 && held) arriveAt = dt;
-        if (arriveAt < 0 && i > 0 && i % Math.round(4 / FIXED_DT) === 0) {
-          const plan = (lp as unknown as { plan: unknown[] | null; planIdx: number } | null);
-          const rem = plan?.plan ? plan.plan.length - plan.planIdx : dist3(r.pos, pt);
-          samples.push(rem);
+
+        // Per-4s-window remaining path length check while traveling (starts once plan is active)
+        const priv = lp as unknown as { plan: PlanStep[] | null } | null;
+        if (arriveAt < 0 && priv?.plan) {
+          if (lastWinT < 0) {
+            lastWinT = dt;
+            lastWinRem = remainingMeters(r.pos, lp, pt);
+          } else if (dt - lastWinT >= 4.0 - 1e-6) {
+            const curRem = remainingMeters(r.pos, lp, pt);
+            const drop = lastWinRem - curRem;
+            windowDrops.push(drop);
+            if (drop < minDrop) minDrop = drop;
+            lastWinT = dt;
+            lastWinRem = curRem;
+          }
         }
+
         const tells = w.events('enemyTelegraph', (e) => e.enemyId === 2156);
         if (warnAt < 0 && tells.length > tells0) {
           warnAt = dt;
           warnKind = String((tells[tells.length - 1] as { kind?: string }).kind ?? r.debug().action);
-          break;
         }
+        const hitsNow = w.events('hit', (e) => e.targetId === w.player.id).length - hits0;
+        if (firstHitAt < 0 && hitsNow >= 1) firstHitAt = dt;
+        if (arriveAt >= 0 && warnAt >= 0 && dt >= Math.max(30, arriveAt + 5)) break;
       }
+
+      const throws = w.events('throw', (e) => e.ownerId === 2156).length - throws0;
+      const hits = w.events('hit', (e) => e.targetId === w.player.id).length - hits0;
+      const lp = (r as unknown as { leaper: WandererLeaper | null }).leaper;
+      const st = lp!.searchStats();
+      if (st.maxQueriesStep > worstQ) worstQ = st.maxQueriesStep;
+      if (st.maxStepsSearch > worstSteps) worstSteps = st.maxStepsSearch;
+
       const afterArrive = arriveAt >= 0 ? warnAt - arriveAt : 0;
-      rows.push(`${name}: moved=${movedAt.toFixed(2)}s travel=${arriveAt.toFixed(2)}s warn=${warnAt.toFixed(2)}s (+${afterArrive.toFixed(2)}s ${warnKind}) endD=${dist3(r.pos, pt).toFixed(2)}m`);
-      expect(movedAt, `${name}: under way within 4 s`).toBeGreaterThanOrEqual(0);
-      expect(movedAt, `${name}: under way within 4 s`).toBeLessThanOrEqual(4.05);
-      expect(arriveAt, `${name}: reached nearest standable spot`).toBeGreaterThan(0);
-      expect(warnAt, `${name}: opened warning`).toBeGreaterThan(0);
-      expect(afterArrive, `${name}: warning within 3 s of arrival`).toBeLessThanOrEqual(3.0);
-      if (samples.length >= 2) {
-        expect(samples[samples.length - 1], `${name}: way remaining shortened during approach`).toBeLessThan(samples[0]);
-      }
+      const dropsStr = windowDrops.length ? windowDrops.map((d) => d.toFixed(1)).join(',') : 'arrived<4s';
+      rows.push(`${name}: moved=${movedAt.toFixed(2)}s travel=${arriveAt.toFixed(2)}s warn=${warnAt.toFixed(2)}s (+${afterArrive.toFixed(2)}s ${warnKind}) throws=${throws} hits=${hits} firstHit=${firstHitAt.toFixed(2)}s drops=[${dropsStr}] q=${st.maxQueriesStep} steps=${st.maxStepsSearch} endD=${dist3(r.pos, pt).toFixed(2)}m`);
+      results.push({ name, movedAt, arriveAt, warnAt, afterArrive, hits, windowDrops, maxQ: st.maxQueriesStep, maxSteps: st.maxStepsSearch });
     }
-    console.log(`[watch-perch] 16/16 spots:\n  ${rows.join('\n  ')}`);
+    console.log(`[watch-perch] 16/16 spots (worst maxQueriesStep=${worstQ}, worst maxStepsSearch=${worstSteps}):\n  ${rows.join('\n  ')}`);
+    for (const res of results) {
+      expect(res.movedAt, `${res.name}: under way within 4 s`).toBeGreaterThanOrEqual(0);
+      expect(res.movedAt, `${res.name}: under way within 4 s`).toBeLessThanOrEqual(4.05);
+      expect(res.arriveAt, `${res.name}: reached nearest standable spot`).toBeGreaterThan(0);
+      expect(res.warnAt, `${res.name}: opened warning`).toBeGreaterThan(0);
+      expect(res.afterArrive, `${res.name}: warning within 3 s of arrival`).toBeLessThanOrEqual(3.0);
+      expect(res.hits, `${res.name}: at least the first throw landed on stationary player`).toBeGreaterThanOrEqual(1);
+      for (const drop of res.windowDrops) {
+        expect(drop, `${res.name}: every 4 s travel window shortened remaining way by >= 8 m`).toBeGreaterThanOrEqual(8.0);
+      }
+      expect(res.maxQ, `${res.name}: maxQueriesStep <= 600`).toBeLessThanOrEqual(600);
+      expect(res.maxSteps, `${res.name}: maxStepsSearch <= 150`).toBeLessThanOrEqual(150);
+    }
   }, LONG);
 
   it('2. crossing the 14 narrow collapse steps at a walk loses at most 2 hearts', () => {
