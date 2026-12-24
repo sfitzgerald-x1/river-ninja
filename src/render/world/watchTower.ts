@@ -14,9 +14,43 @@ const tags=new Set(['watch-shaft','watch-stair','watch-landing','watch-bay','wat
 const boards=['#ad7444','#996038','#915331','#a7693b','#925b39'];
 const slate=['#414951','#4b5663','#3e444d','#49515b'];
 
-/** Only claim the Watch when its drum is present. Claim but don't draw the
- * mantle footings or the collision wall behind the falls: the stonework and
- * waterfall already cover them, and a generic box rises above the roof. */
+/** The fall's back wall is part of the snowy ridge, not tower masonry. Use
+ * the ground wash, including the same world-space seams and powder drifts.
+ * The lip is 30 cm in front: cut the rock back into the solid, never out
+ * across the water. Keep the combined crest and face offset under 15 cm. */
+export function watchCliff({box:{min,max}}:Solid,wash:T.Material) {
+  const w=max.x-min.x,h=max.y-min.y,d=max.z-min.z;
+  const g=new T.BoxGeometry(w,h,d,Math.ceil(w/.94),Math.ceil(h/2.45),2);
+  const p=g.attributes.position,stone=new T.Color('#84919c');
+  const colors=new T.Float32BufferAttribute(new Float32Array(p.count*3),3);
+  const paint=new T.Uint8BufferAttribute(new Uint8Array(p.count*4),4,true);
+  for(let i=0;i<p.count;i++) {
+    // The six grids meet at repeated vertices. Deform by position alone
+    // so a fracture continues over the crest without opening a seam.
+    const x=min.x+w/2+p.getX(i),y=min.y+h/2+p.getY(i),z=p.getZ(i);
+    const bed=Math.sin(.91*x-.34*y),chip=Math.sin(4.1*x+.68*y)*Math.sin(2.7*y-.31*x);
+    const inset=.068+.031*bed+.024*chip;
+    const crest=.062*Math.sin(2.4*x+.8*z)+.02*Math.sin(5.7*x-3*z);
+    const u=x+.17*chip*Math.min(1,x-min.x,max.x-x);
+    const v=y+(.24*bed+.1*chip)*Math.min(1,y-min.y,max.y-y)+crest*Math.max(0,1+y-max.y);
+    p.setXYZ(i,u,v,min.z+d/2+z*(1-2*inset/d));
+    colors.setXYZ(i,stone.r,stone.g,stone.b);
+    paint.setZ(i,1);
+  }
+  g.computeVertexNormals();
+  g.setAttribute('color',colors);
+  g.setAttribute('paintMix',paint);
+  g.setAttribute('canopy',new T.Uint8BufferAttribute(new Uint8Array(p.count*4),4,true));
+  g.setAttribute('ice',new T.Uint8BufferAttribute(new Uint8Array(p.count*2),2,true));
+  g.setAttribute('damp',new T.Uint8BufferAttribute(new Uint8Array(p.count),1,true));
+  const cliff=new T.Mesh(g,wash);
+  cliff.name='Watch · rock behind the falls';
+  cliff.receiveShadow=true;
+  return cliff;
+}
+
+/** The mantle footings duplicate horizontal surfaces. The cliff is drawn
+ * separately with the ridge, not as part of the tower's two detail levels. */
 export function watchTower(walls:readonly Solid[]) {
   const shaft=walls.find(s=>s.tag==='watch-shaft');
   if(!shaft) return;
@@ -60,7 +94,7 @@ export function watchTower(walls:readonly Solid[]) {
     tiles.forEach((tile,i)=>roof(b,tile,tiles[i+1],i===0));
     return b.geometry();
   }
-  return {handled:new Set(all),mesh(material:T.Material) {
+  return {handled:new Set(all),cliffs:parts('watch-cliff'),mesh(material:T.Material) {
     const near=new T.Mesh(draw(true),material),far=new T.Mesh(draw(false),material);
     near.name='Watch · stair';far.name='Watch · across the river';
     near.castShadow=near.receiveShadow=true;far.visible=false;
