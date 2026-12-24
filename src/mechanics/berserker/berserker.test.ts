@@ -810,4 +810,72 @@ describe('the basics', () => {
     w2.run(0.2);
     expect(again.alive()).toBe(true);
   });
+
+  describe('EnemySpawn.hpMul', () => {
+    it('absent plays step for step as today; 2x doubles full health, blow count, wounded share, Berserk respect share, and fresh respawn, while charged blows stay as strong', () => {
+      const trace = (hpMul?: number) => {
+        const w = setup([{ ...spawn(710, at(0, 0, 8)), ...(hpMul === undefined ? {} : { hpMul }) }], at(0, 0, 0));
+        const b = w.berserkers()[0];
+        alert(w, b);
+        const out: string[] = [];
+        w.run(5, () => {
+          immortal(w)();
+          const v = b.view();
+          out.push(`${v.hp}/${v.maxHp}:${b.pos.x.toFixed(3)},${b.pos.z.toFixed(3)}:${v.anim}:${b.awareness()}`);
+        });
+        return out;
+      };
+      expect(trace(undefined)).toEqual(trace(1));
+
+      // Invalid & fodder hpMul fall back to base B.hp
+      for (const extra of [{ hpMul: 0 }, { hpMul: -2 }, { hpMul: NaN }, { hpMul: Infinity }, { hpMul: 2, fodder: true }]) {
+        const w = setup([{ ...spawn(711, at(0, 0, 8)), ...extra }], at(0, 0, -20));
+        expect(w.berserkers()[0].maxHp(), JSON.stringify(extra)).toBe(B.hp);
+      }
+
+      // 2x: 400 HP, 40 light 10-dmg blows (vs 20 at 1x), charged 45-dmg blow still deals 45
+      const countBlows = (hpMul: number | undefined, dmg: number) => {
+        const w = setup([{ ...spawn(712, at(0, 0, 6)), ...(hpMul === undefined ? {} : { hpMul }) }], at(0, 0, 0));
+        const b = w.berserkers()[0];
+        alert(w, b);
+        let hits = 0;
+        while (b.alive() && hits < 100) {
+          b.receiveHit(hitOf(w, { damage: dmg }), w.ctx());
+          hits++;
+        }
+        return { max: b.maxHp(), viewMax: b.view().maxHp, hits };
+      };
+      const base10 = countBlows(undefined, 10), dbl10 = countBlows(2, 10);
+      expect(base10).toEqual({ max: B.hp, viewMax: B.hp, hits: Math.ceil(B.hp / 10) });
+      expect(dbl10).toEqual({ max: B.hp * 2, viewMax: B.hp * 2, hits: Math.ceil((B.hp * 2) / 10) });
+      expect(countBlows(2, 45).hits).toBe(Math.ceil((B.hp * 2) / 45));
+
+      // Wounded share (B.finishHpFrac) and Berserk respect share (> 50% of scaled max) scale with hpMul
+      const w2 = setup([{ ...spawn(713, at(0, 0, 6)), hpMul: 2 }], at(0, 0, 0));
+      const b2 = w2.berserkers()[0];
+      alert(w2, b2);
+      b2.health.hp = b2.maxHp() * B.finishHpFrac + 1;
+      expect(b2.view().wounded).toBe(false);
+      b2.health.hp = b2.maxHp() * B.finishHpFrac;
+      expect(b2.view().wounded).toBe(true);
+      // Berserk respect: losing 110 HP (> half of old 200, < half of 400) stays 'wary'; losing 205 HP (> half of 400) turns 'away'
+      const respect = (b2 as unknown as { respect: { step(on: boolean, aware: boolean): string; took(d: number): void } }).respect;
+      expect(respect.step(true, true)).toBe('wary');
+      respect.took(110);
+      expect(respect.step(true, true)).toBe('wary');
+      respect.took(95);
+      expect(respect.step(true, true)).toBe('away');
+
+      // After death, respawning from the same spawn restores full 2x health
+      const sp = { ...spawn(714, at(0, 0, 6)), hpMul: 2 };
+      const w3 = setup([sp], at(0, 0, 0));
+      const b3 = w3.berserkers()[0];
+      alert(w3, b3);
+      b3.receiveHit(hitOf(w3, { damage: B.hp * 2 }), w3.ctx());
+      expect(b3.alive()).toBe(false);
+      const w4 = setup([sp], at(0, 0, 0));
+      expect(w4.berserkers()[0].hp()).toBe(B.hp * 2);
+      expect(w4.berserkers()[0].maxHp()).toBe(B.hp * 2);
+    });
+  });
 });
