@@ -324,7 +324,7 @@ const EXIT_SAFE = 0;
 const EXIT_ON_UNSTANDABLE = 5; // lands on another trunk / ward top (it will slide off that one too)
 const EXIT_TOO_DEEP = 10; // + the drop: deeper than the class may take
 const EXIT_WALLED = 500; // a wall within the body's width: no way off this way
-const EXIT_TOO_LONG = 600; // keeps the footprint over a long top (> 4 m) for > 6 m: worse than leaving sooner or walled, better than a hazard
+const EXIT_TOO_LONG = 600; // keeps the footprint over a long top (> 4 m) for > 6 m: worse than leaving sooner or walled, better than a hazard (a class that calls offTrunkTop without `home` is not sent anywhere from a long top)
 const EXIT_WATER = 1000; // into deep water (a class that avoids it)
 const EXIT_KILL = 2000; // into a kill volume
 
