@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { emptyInput } from '../core/input';
 import { box3 } from '../core/math';
 import { BossEntrance, type BossEntranceSpec } from './bossEntrance';
-import { createGardenOpening, GARDEN_OPENING_ID, GARDEN_SPRING_GATE_ID, OPENING_TIMES, springGateSpec, type OpeningGateShot, type OpeningShot } from './gardenOpening';
+import { SceneOnlyEntrance } from './gardenGroups';
+import { createGardenOpening, GARDEN_OPENING_ID, OPENING_TIMES, SPRING_GATE_RETURN_S, type OpeningShot } from './gardenOpening';
+import mainText from './main.ts?raw';
 
 const SHOTS: readonly [OpeningShot, OpeningShot, OpeningShot, OpeningShot, OpeningShot] = [
   { until: OPENING_TIMES.a, camPos: [{ x: 0, y: 1.5, z: 10 }], lookAt: [{ x: 0, y: 1.8, z: 0 }] },
@@ -156,81 +158,72 @@ describe('gardenOpening (Shogun opening scene A–D -> Spring E)', () => {
     expect(opening.checkTrigger({ x: 0, y: 0, z: 20 }, true)).toBe(false);
   });
 
-  it('standalone walk-through without a battle: Shot D hard-cuts into Shot E (Spring gate opens at 0.35 s, fov 50), then returns behind player looking at Spring gate; skip gives the same end', () => {
-    const gateShot: OpeningGateShot = {
-      group: 1,
-      until: 2,
-      opens: 0.35,
-      shot: { until: 2, camPos: [{ x: 96, y: 82.4, z: 878.4 }, { x: 98.5, y: 82.4, z: 879.2 }], lookAt: [{ x: 111.4, y: 82.6, z: 880 }], fov: 50 },
-    };
+  it('without a battle: Shot D ends behind the player, and so does a skip; nothing follows, and no gate opens', () => {
     const run = (doSkip: boolean) => {
-      const events: string[] = [];
-      let opened = false;
+      const events: string[] = [], played = new Set<string>();
+      let doorOpenCalls = 0;
       let opening!: ReturnType<typeof createGardenOpening>;
-      const entrance = new BossEntrance({
+      const entrance = new SceneOnlyEntrance({
         hooks: {
-          onStep: (spec, progress) => {
-            if (spec.id === GARDEN_OPENING_ID) opening.step(progress * spec.duration);
-            else if (spec.id === GARDEN_SPRING_GATE_ID && !opened && progress * spec.duration >= gateShot.opens - 1e-9) {
-              opened = true;
-              events.push('door1Open');
-            }
+          onStart: (spec) => {
+            played.add(spec.id);
+            if (spec.id !== GARDEN_OPENING_ID) doorOpenCalls++; // (a gate only ever opened in a shot after the scene)
           },
-          onEnd: (spec, skipped) => {
-            if (spec.id === GARDEN_OPENING_ID) opening.finish(skipped);
-            else if (spec.id === GARDEN_SPRING_GATE_ID && !opened) {
-              opened = true;
-              events.push('door1Open');
-            }
-          },
+          onStep: (spec, progress) => opening.step(progress * spec.duration),
+          onEnd: (_spec, skipped) => opening.finish(skipped),
         },
       });
       opening = createGardenOpening(entrance, {
         trigger: TRIGGER,
         shots: SHOTS,
         onGateShut: () => events.push('gateShut'),
-        onStartSpring: (skipped) => {
-          entrance.trigger(springGateSpec(gateShot));
-          if (skipped) {
-            entrance.requestSkip();
-            entrance.step(0, emptyInput(), true);
-          }
-        },
+        onStartSpring: () => events.push('over'),
       });
-      const cam = { position: { x: 31, y: 82.5, z: 851 }, target: { x: 31, y: 81.5, z: 856 }, yaw: 0, fov: 60 };
+      const home = { position: { x: 0, y: 2.5, z: 25 }, target: { x: 0, y: 1.5, z: 20 } };
+      const cam = { ...structuredClone(home), yaw: 0, fov: 60 };
       opening.checkTrigger({ x: 0, y: 0, z: 20 }, true);
       entrance.step(0.5, emptyInput());
       entrance.applyCamera(cam, null);
+      expect(cam.position).toEqual(SHOTS[0].camPos[0]);
       if (doSkip) {
         const skip = emptyInput();
         skip.pressed.jump = true;
-        entrance.step(0.05, skip);
+        expect(entrance.step(0.05, skip)).toEqual({ skipped: true, ended: true });
       } else {
-        entrance.step(8.2, emptyInput()); // Shot D ends (8.7 s) -> chains straight into Shot E
-        expect(entrance.current?.id).toBe(GARDEN_SPRING_GATE_ID);
-        // At 0.2 s into Shot E: gate is still shut, fov is 50
-        entrance.step(0.2, emptyInput());
+        // the end of Shot D: the camera sets out from it, and is on its way back half of SPRING_GATE_RETURN_S later
+        entrance.step(OPENING_TIMES.d - 0.5, emptyInput());
         entrance.applyCamera(cam, null);
-        expect(opened).toBe(false);
-        expect(cam.fov).toBe(50);
-        // At 0.4 s into Shot E: gate bursts open!
-        entrance.step(0.2, emptyInput());
-        expect(opened).toBe(true);
-        // Finish Shot E + 0.5 s return glide
-        entrance.step(2.2, emptyInput());
+        expect(entrance.current?.id).toBe(GARDEN_OPENING_ID);
+        expect(cam.position.z).toBeCloseTo(SHOTS[4].camPos[1].z, 5);
+        entrance.step(SPRING_GATE_RETURN_S / 2, emptyInput());
+        entrance.applyCamera(cam, null);
+        expect(cam.position.z).toBeGreaterThan(SHOTS[4].camPos[1].z + 1);
+        expect(cam.position.z).toBeLessThan(home.position.z - 1);
+        expect(entrance.step(SPRING_GATE_RETURN_S, emptyInput()).ended).toBe(true);
       }
       expect(entrance.active).toBe(false);
       entrance.applyCamera(cam, null);
-      return { events, cam };
+      // (nothing waits to begin after it either)
+      entrance.step(1, emptyInput());
+      expect(entrance.active).toBe(false);
+      for (const k of ['x', 'y', 'z'] as const) {
+        expect(cam.position[k], `behind him: ${k}`).toBeCloseTo(home.position[k], 5);
+        expect(cam.target[k]).toBeCloseTo(home.target[k], 5);
+      }
+      expect(Math.abs(cam.yaw), 'looking the way Shot D looked').toBeCloseTo(Math.PI, 5);
+      expect(cam.fov).toBe(60);
+      expect(events).toEqual(['gateShut', 'over']);
+      expect([...played]).toEqual([GARDEN_OPENING_ID]);
+      expect(doorOpenCalls).toBe(0);
     };
-    const wantYaw = Math.atan2(111.4 - 31, 880 - 856);
-    const full = run(false);
-    const skipped = run(true);
-    expect(full.events).toEqual(['gateShut', 'door1Open']);
-    expect(skipped.events).toEqual(['gateShut', 'door1Open']);
-    expect(full.cam.yaw).toBeCloseTo(wantYaw, 5);
-    expect(skipped.cam.yaw).toBeCloseTo(wantYaw, 5);
-    expect(full.cam.fov).toBe(60);
-    expect(skipped.cam.fov).toBe(60);
+    run(false);
+    run(true);
+  });
+
+  it("main.ts: only the battle in seasons ever moves a garden gate, and the scene without a battle has the controller above", () => {
+    expect(mainText.match(/setGardenDoorOpen/g)).toHaveLength(1);
+    expect(mainText).toContain('onDoorChange: (group, state) => world.setGardenDoorOpen?.(group, state)');
+    expect(mainText).toContain('garden?.entrance ?? (openingPlaces ? new SceneOnlyEntrance(');
+    expect(mainText).not.toContain('springGateSpec');
   });
 });
