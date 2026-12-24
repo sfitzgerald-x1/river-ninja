@@ -9,6 +9,7 @@ import { box3, forwardFromYaw, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { DRINK_S, HeartBattles, LID_S } from '../../game/battles';
+import { arena } from '../../mechanics/sorcerer/testkit';
 import { HeartTracker } from '../../game/hearts';
 import { applySaveToLevel, parseSave, serializeSave, type RunSave } from '../../game/runSave';
 import { battleProblems, battleWarnings, onGround, standsBy } from '../../mechanics/shared/battle';
@@ -359,4 +360,17 @@ describe('the fight for the watch (seed 1)', () => {
       expect([again.wait(FULL), again.hearts.maxHp, again.seen]).toEqual([0, PLAYER.hearts.start + 1, []]);
     }, LONG);
   });
+
+  it('sorcerer 2157 stands on the real gallery at his post and hovers ~3 m above it when alert', () => {
+    const sp = spawn(SORCERER);
+    const w = arena([sp], { x: sp.pos.x + Math.sin(sp.yaw) * 4, y: DECK, z: sp.pos.z + Math.cos(sp.yaw) * 4 }, { level: on, maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    expect(s.pos.y, 'at his post on the gallery, never snapped to ground below').toBeGreaterThanOrEqual(DECK - 0.1);
+    expect(s.pos.y).toBeLessThanOrEqual(DECK + 0.5);
+    for (let i = 0; i < Math.round(3 / FIXED_DT); i++) w.step();
+    expect(s.awareness()).toBe('alert');
+    expect(s.pos.y, 'hovers ~3 m above the gallery when alert').toBeGreaterThanOrEqual(DECK + 1.5);
+    expect(s.pos.y).toBeLessThanOrEqual(DECK + 5.0);
+  }, LONG);
 });
