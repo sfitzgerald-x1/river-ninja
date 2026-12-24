@@ -159,7 +159,19 @@ export class WallWave {
       const ninja = this.make({ id: ids[i], kind: 'ninja', pos: { ...point.top }, yaw: point.yaw, groupId, rest: 'sit' });
       const m: Member = { ninja, point, phase: 'sign', leftAt: null, landedAt: null, quietTo: Infinity, signAt: null, seenSince: null, countsFrom: null, descentTime: descentDuration(Math.max(1, point.top.y - point.floor.y)) };
       const own = ninja.update.bind(ninja);
+      const ownView = ninja.view.bind(ninja);
+      const reeling = (): boolean => {
+        const a = ninja.debug().action;
+        return a !== 'none' && a !== 'standUp';
+      };
       ninja.update = (c: SimContext): void => this.drive(c, m, own);
+      // (on a slideTop wall top he is held as the sign: show him standing, never falling)
+      ninja.view = () => {
+        const v = ownView();
+        return m.phase === 'sign' && ninja.alive() && !reeling()
+          ? { ...v, grounded: true, anim: v.anim === 'fall' || v.anim === 'jump' ? 'idle' : v.anim }
+          : v;
+      };
       this.wave.push(m);
       ctx.spawnActor(ninja);
     });
@@ -198,6 +210,11 @@ export class WallWave {
     } finally {
       setStandsBy(ctx.physics, n.id, false);
     }
+    // (a wall top that sheds the player (slideTop) must still hold the wave during its sign, including standUp; a blow's action lets him fall off)
+    if (m.phase === 'sign' && n.alive() && (n.debug().action === 'none' || n.debug().action === 'standUp')) {
+      Object.assign(n.pos, m.point.top);
+      Object.assign(n.vel, { x: 0, y: 0, z: 0 });
+    }
     // his feet touch the floor (or whatever he was knocked onto below the top: from there he goes on as any red)
     if (m.phase === 'coming' && n.alive() && n.pos.y <= m.point.top.y - WALL_WAVE.offTop && n.view().grounded) {
       m.phase = 'down';
@@ -227,7 +244,7 @@ export class WallWave {
     if (now < this.signOver(m) - EPS) return;
     // (his sign seen and over, he still goes only where the player sees it, until the longest wait is up)
     if (!seen && now < m.signAt! + WALL_WAVE.signMaxWait - EPS) return;
-    if (n.debug().action !== 'none' || !n.view().grounded) return; // (he reels from a blow: when he stands again)
+    if (n.debug().action !== 'none') return; // (he reels from a blow: when he stands again)
     m.phase = 'coming';
     m.leftAt = now;
     n.vel.y = WALL_WAVE.leapUp;
