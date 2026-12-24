@@ -103,7 +103,7 @@ export const GARDEN_PLAN = {
   /** SUMMER's RUINED TOWER, round: `r` its outer half width, `breach` its open side toward the garden's middle, in degrees (0 east, 90 north). `floor`: the upper one, over the
    *  half east of `x0`. `high`: the wall's highest place (degrees), falling to `low` over `fall` degrees; `ragged`: what is broken off or left over, box by box */
   ruin: {
-    at: [59, 846.5] as P2, r: 8.5, wall: 1.1, breach: [100, 200] as readonly [number, number],
+    at: [59, 846.5] as P2, r: 8.5, wall: 1.1, breach: [100, 225] as readonly [number, number],
     floor: { x0: 60, top: 72.5, thick: 0.4 }, high: { top: 8.2, low: 5.2, at: 315, fall: 125 }, ragged: [0.25, -0.3, 0.1, -0.15, 0.3, -0.25, 0] as readonly number[],
     stair: { x0: 54.7, z0: 840, x1: 62.2, z1: 843 } as Rect, rubble: { x0: 60, z0: 855, x1: 63, z1: 862.6 } as Rect,
   },

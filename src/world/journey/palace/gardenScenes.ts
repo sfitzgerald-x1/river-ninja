@@ -8,7 +8,6 @@
 import { box3 } from '../../../core/math';
 import type { Solid } from '../../../core/contract';
 import { GARDEN_PLAN, type Rect } from './gardenPlan';
-import { LADDER } from './kit';
 import { flight, r3, type Site } from './templeCourt';
 
 export const SCENE_PARTS = {
@@ -16,6 +15,8 @@ export const SCENE_PARTS = {
   ruin: { wall: 'summer-ruin', floor: 'summer-ruin-floor', rubble: 'summer-ruin-rubble' },
   /** a rail's bars and the gaps to leap from between them */
   bar: 3.5, gap: 1.5,
+  /** a step of every stair here is 0.25 m high and 0.41 to 0.43 m deep: the blue knight and the bandits follow him up and down them */
+  riser: 0.25,
   /** a pier under a gap: he climbs its outer face up to the deck */
   pier: { wide: 1.4, deep: 0.8 },
 } as const;
@@ -57,7 +58,7 @@ function raisedPath(S: Site): void {
   }
   for (const { name, rect: r, rises } of W.stairs) {
     b.clearAround(r.x0, r.z0, r.x1, r.z1, 0.5, 0.5);
-    const n = Math.ceil((W.top - foot) / LADDER.riser - 1e-9), y0 = r3(b.low(r.x0, r.z0, r.x1, r.z1) - 0.6);
+    const n = Math.ceil((W.top - foot) / SCENE_PARTS.riser - 1e-9), y0 = r3(b.low(r.x0, r.z0, r.x1, r.z1) - 0.6);
     S.stairs.push({ name, foot, top: W.top, steps: rises === '+x' ? flight(S, r, '+x', n, foot, W.top, y0, 'wood') : flightWest(S, r, n, foot, W.top, y0) });
   }
   for (const { side, at, a, b: end } of openEdges()) {
@@ -112,7 +113,7 @@ function ruin(S: Site): void {
     const x0 = z0 >= T.z0 - 1e-6 && z1 <= T.z1 + 1e-6 ? T.x1 : F.x0, x1 = r3(cx + Math.sqrt(inner * inner - m * m));
     if (x1 - x0 > 0.2) b.slab(x0, r3(F.top - F.thick), z0, x1, F.top, z1, 'stone', K.floor);
   }
-  const n = Math.ceil((F.top - foot) / LADDER.riser - 1e-9), base = (r: Rect) => r3(b.low(r.x0, r.z0, r.x1, r.z1) - 0.6);
+  const n = Math.ceil((F.top - foot) / SCENE_PARTS.riser - 1e-9), base = (r: Rect) => r3(b.low(r.x0, r.z0, r.x1, r.z1) - 0.6);
   S.stairs.push({ name: "the ruin's stair", foot, top: F.top, steps: flight(S, T, '+x', n, foot, F.top, base(T), 'stone') });
   b.clearAround(U.x0, U.z0, U.x1, U.z1, 1, 1);
   const rubble = flight(S, U, '-z', n, foot, F.top, base(U), 'stone');
