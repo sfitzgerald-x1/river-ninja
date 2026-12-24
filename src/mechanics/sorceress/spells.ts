@@ -20,6 +20,12 @@ export const SORCERESS = {
   lights: {
     count: 3,
     gap: 0.6, // s between two that leave (ruled; at 0.5 one roll took him past two)
+    // SIX LIGHTS, two threes, in every other cast (the first of them included) while she has no more than this share of her health
+    sixAt: 0.5,
+    sixGap: 0.15, // s between two of one three
+    secondGap: 0.6, // s from the first light of the first three to the first of the second
+    step: 28, // * degrees between two of one three, as a fan with its middle where he stood as the first left. The second three is turned by half of it: at 8.5 m the six come down 2 m apart
+    apart: 0.8, // s at least between two hits of one such cast; each three hits him once at the most, so it costs two hearts at the most
     ahead: 1, // which of them (0 = the first) is laid where he will be if he goes on as he does; the others where he stands (ruled). -1: none
     speed: 14, // m/s, out and back (ruled)
     hang: 0.6, // s
@@ -35,12 +41,12 @@ export const SORCERESS = {
   wave: {
     first: 8, // s into the fight before the first …
     every: 12, // … and s at least from the beginning of one to the beginning of the next
-    swell: 1.2, // s, knee-high: the warning …
+    swell: 0.7, // s, knee-high: the warning …
     rise: 0.3, // … and s in which it stands up. It hurts nobody before it rolls
     knee: 0.5, // * m high while it swells (looks only)
-    width: 12, // m from end to end while it swells and as it begins to roll …
-    endWidth: 9, // … and m as it breaks: it closes in evenly over its whole way
-    lead: 2.0, // m its ends run ahead of its middle: one even curve, round him (the user: "it should curve on the ends slightly so it collapses around you")
+    width: 18, // m from end to end while it swells and as it begins to roll: from its middle nobody gets out sideways …
+    endWidth: 13.5, // … and m as it breaks: it closes in evenly over its whole way
+    lead: 3.0, // m its ends run ahead of its middle: one even curve, round him (the user: "it should curve on the ends slightly so it collapses around you")
     endBreak: 0.3, // s its ends break sooner than its middle
     ahead: 2, // * m from her to the line it rises from
     high: 2.8, // m: over a single jump (2.2), under a double one (3.8)
@@ -106,6 +112,31 @@ export class Ward {
   }
 }
 
+/** s from the first light of a cast to the one with this index (0 …). */
+export function leavesAt(index: number, six: boolean): number {
+  const L = SORCERESS.lights;
+  return six ? Math.floor(index / L.count) * L.secondGap + (index % L.count) * L.sixGap : index * L.gap;
+}
+/** s from the first light of a cast until she has done with it. (Six: counted from the second three's first light, as the six are drawn; its last has left by then) */
+export const releaseTime = (six: boolean): number => (six ? SORCERESS.lights.secondGap : leavesAt(SORCERESS.lights.count - 1, false)) + SORCERER.release;
+
+/** WHAT SIX LIGHTS MAY COST HIM together: one hit from either three, and no two within `SORCERESS.lights.apart` s. */
+export class SixHits {
+  private readonly had = new Map<number, { threes: Set<number>; at: number }>();
+  /** May a light of this three (0, 1) hit him now? */
+  may(id: number, three: number, now: number): boolean {
+    const h = this.had.get(id);
+    return !h || (!h.threes.has(three) && now - h.at >= SORCERESS.lights.apart - 1e-9);
+  }
+  took(id: number, three: number, now: number): void {
+    const h = this.had.get(id);
+    if (h) {
+      h.threes.add(three);
+      h.at = now;
+    } else this.had.set(id, { threes: new Set([three]), at: now });
+  }
+}
+
 export type LightPhase = 'out' | 'hang' | 'back';
 
 /** ONE LIGHT: out to where his chest was, still for a moment, and straight back to the mirror. */
@@ -128,8 +159,10 @@ export class Light implements ProjectileLike {
     private to: Vec3,
     /** where the mirror is now */
     private readonly home: () => Vec3,
-    /** the 1st, 2nd or 3rd of its cast */
+    /** the 1st, 2nd or 3rd of its cast (of six: of its three) */
     private readonly nth: number,
+    /** one of six: what they have cost so far, and which three it belongs to */
+    private readonly six: { hits: SixHits; three: number } | null = null,
   ) {
     this.pos = { ...from };
   }
@@ -203,6 +236,12 @@ export class Light implements ProjectileLike {
         t = h.t;
       }
       if (!first) return false;
+      if (this.six && !this.six.hits.may(first.id, this.six.three, ctx.time)) {
+        // (it passes through him, as through one who is safe after a hit)
+        this.passed.add(first.id);
+        this.evaded.add(first.id);
+        continue;
+      }
       const at = { x: this.pos.x + d.x * t, y: this.pos.y + d.y * t, z: this.pos.z + d.z * t };
       const u = norm3(d);
       const hit = makeHit({ id: this.ownerId, pos: this.pos }, first, { kind: 'enemyFire', damage: L.damage, knockback: L.knockback, from: this.phase === 'hang' ? this.pos : { x: first.pos.x - u.x, y: first.pos.y, z: first.pos.z - u.z }, pos: at, lift: 0.2 });
@@ -215,7 +254,10 @@ export class Light implements ProjectileLike {
         continue;
       }
       // (his death may have put it out already: it is his hit all the same)
-      if (res.applied) this.struck = phase;
+      if (res.applied) {
+        this.struck = phase;
+        this.six?.hits.took(first.id, this.six.three, ctx.time);
+      }
       Object.assign(this.pos, at);
       this.live = false;
       ctx.events.emit('projectileImpact', { projectileId: this.id, pos: at, normal: { x: -u.x, y: -u.y, z: -u.z }, onEntity: true });

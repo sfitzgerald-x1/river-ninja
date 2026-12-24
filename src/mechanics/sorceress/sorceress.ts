@@ -6,8 +6,9 @@
 //   (spells.ts `Ward`) is up as the fight begins and turns whatever is thrown. A blow of his blade costs her its damage, breaks it and does not move
 //   her; for 2 s she is open, and THE NEXT HIT, thrown or struck, lands and WARPS her to another place of her ground, in his picture
 //   (sorcerer/warp.ts), where the shield is up again. If none comes it is up again where she is.
-//   Her spells: THREE LIGHTS that fly to where his chest is, hang there and come back; to one who stands under her, THE BURST; and, 30 s into the
-//   fight and then every 20 s at most, THE PETAL TSUNAMI (spells.ts `Tsunami`), after which her shield is down for 2 s.
+//   Her spells: THREE LIGHTS that fly to where his chest is, hang there and come back (from half her health down every other cast is of SIX: two fans of
+//   three, the second through the gaps of the first); to one who stands under her, THE BURST; and, 8 s into the fight and then every 12 s at most, THE
+//   PETAL TSUNAMI (spells.ts `Tsunami`), after which her shield is down for 2 s.
 //   No sight of him for 3 s warps her too. A charge under way waits for the warp and runs on from where she arrives; the wave does not wait.
 //   While he is in BERSERK (shared/berserkRespect.ts) she gives ground and begins nothing.
 //   With EnemySpawn.fightAt she waits and casts high up at `pos` (stage 'perch'), COMES DOWN once ('down', 2 s or more) and stays down ('ground').
@@ -37,7 +38,7 @@ import { CLOSE, FLIGHT, Ground, isSorcerer, SORCERER, SORCERER_AI } from '../sor
 import { Crossing } from '../sorcerer/flight';
 import { inGlade, nearShrine, wholeOnScreen } from '../sorcerer/spells';
 import { beginWarp, cancelWarp, pickWarpSpot, stepWarp, WARP, warpPresence, type WarpState } from '../sorcerer/warp';
-import { burst, Carry, isBlade, Light, SORCERESS, Tsunami, Ward, type SorceressSpell, type WardState } from './spells';
+import { burst, Carry, isBlade, leavesAt, Light, releaseTime, SixHits, SORCERESS, Tsunami, Ward, type SorceressSpell, type WardState } from './spells';
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
@@ -163,6 +164,12 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private actT = 0;
   private sent = 0;
   private lights: Light[] = [];
+  /** the cast under way is of six lights; the next one is, if she has no more than half her health by then */
+  private six = false;
+  private sixNext = true;
+  /** the six under way: what they have cost him, and the middle line of their fans (null: not laid down yet) */
+  private sixHits = new SixHits();
+  private fan: { x: number; z: number; yaw: number } | null = null;
   private wave: Tsunami | null = null;
   /** her next wave is not before this (∞: she is in no fight) */
   private waveAt = Infinity;
@@ -920,22 +927,44 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       this.act = 'cast';
       this.actT = this.sent = 0;
       this.stats.casts.lights++;
+      this.sixNext = !this.six; // (a charge that was broken does not count: the six are still to come)
+      this.sixHits = new SixHits();
+      this.fan = null;
       this.endGive(ctx);
     }
-    const L = SORCERESS.lights;
-    while (this.sent < L.count && this.actT >= this.sent * L.gap - 1e-9) if (!this.send(ctx)) return this.breakOff(ctx);
-    if (this.sent < L.count || this.actT < (L.count - 1) * L.gap + SORCERER.release - 1e-9) return;
+    while (this.sent < this.count() && this.actT >= leavesAt(this.sent, this.six) - 1e-9) if (!this.send(ctx)) return this.breakOff(ctx);
+    if (this.sent < this.count() || this.actT < releaseTime(this.six) - 1e-9) return;
     this.endAct();
     this.squad!.releaseThrow(this.id);
   }
-  /** One light leaves the mirror, to where his chest is now. */
+  /** Lights in the cast under way. */
+  private count(): number {
+    return SORCERESS.lights.count * (this.six ? 2 : 1);
+  }
+  /** Would a cast of lights that begins now be of six? (Above half her health never, and the first below it is) */
+  private sixDue(): boolean {
+    if (this.health.hp <= SORCERESS.hp * SORCERESS.lights.sixAt) return this.sixNext;
+    this.sixNext = true;
+    return false;
+  }
+  /** One light leaves the mirror, to where his chest is now; one of six to its own place in the fan, as far away as he is. */
   private send(ctx: SimContext): boolean {
     const p = ctx.player;
     const P = this.target(ctx) ?? this.lastKnown;
     if (!p?.alive() || !P) return false;
     const to = this.seen ? chestOf(p) : { x: P.x, y: P.y + 1, z: P.z };
     const from = this.mirror();
-    if (this.seen && this.sent === SORCERESS.lights.ahead) {
+    const L = SORCERESS.lights;
+    const three = Math.floor(this.sent / L.count);
+    const nth = this.sent % L.count;
+    if (this.six) {
+      // (both threes keep to the one middle line: so the second flies through the gaps of the first, wherever he has gone meanwhile)
+      const F = (this.fan ??= { x: from.x, z: from.z, yaw: yawToward(from, to) });
+      const f = forwardFromYaw(F.yaw + deg(L.step) * (nth - (L.count - 1) / 2 + three / 2));
+      const r = Math.hypot(to.x - F.x, to.z - F.z);
+      to.x = F.x + f.x * r;
+      to.z = F.z + f.z * r;
+    } else if (this.seen && this.sent === L.ahead) {
       // (where he will be as it gets there: its flight depends on that place in turn)
       const [at, v] = [{ ...to }, this.lastKnownVel];
       for (let i = 0; i < 4; i++) {
@@ -944,14 +973,14 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         to.z = at.z + v.z * t;
       }
     }
-    const l = new Light(ctx.nextId(), this.id, from, to, () => this.mirror(), this.sent + 1);
+    const l = new Light(ctx.nextId(), this.id, from, to, () => this.mirror(), nth + 1, this.six ? { hits: this.sixHits, three } : null);
     this.lights.push(l);
     ctx.spawnProjectile(l);
     noteArrow(ctx.physics, l, this, p.id);
     ctx.events.emit('throw', { ownerId: this.id, projectileId: l.id, pos: { ...from }, vel: l.velocity(), kind: 'light' });
     this.sent++;
     if (this.sent === 1) this.booked = null; // (they leave her: from here on nothing moves them)
-    if (this.sent < SORCERESS.lights.count) return true;
+    if (this.sent < this.count()) return true;
     this.afterSpell();
     if (SORCERESS.lights.comeBack) {
       const fly = dist3(from, to) / SORCERESS.lights.speed;
@@ -1015,10 +1044,11 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     stampEligible(this.elig, ctx.time, ctx.dt, p.id);
     if (this.busyCaster(ctx)) return no('another caster');
     const L = SORCERESS.lights;
+    const six = spell === 'lights' && this.sixDue();
     const warning = spell === 'burst' ? SORCERESS.burst.draw : spell === 'wave' ? W.swell + W.rise : SORCERESS.charge;
     const at = ctx.time + warning;
     const far = dist3(this.mirror(), chestOf(p));
-    const spread = (L.count - 1) * L.gap;
+    const spread = leavesAt(L.count * (six ? 2 : 1) - 1, six);
     /** s from the warning's end to where the spell has wholly left her (the wave: has broken, at the latest) */
     const lasts = spell === 'burst' ? 0 : spell === 'wave' ? W.travel / W.speed : spread;
     const meets = at + (d - W.ahead) / W.speed;
@@ -1043,6 +1073,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     sq.turn?.begin(this.id, ctx.time, ctx.time + longest);
     this.act = spell === 'burst' ? 'draw' : spell === 'wave' ? 'wave' : 'charge';
     this.actT = this.sent = this.chargeWarps = 0;
+    this.six = six;
     if (spell === 'wave') {
       this.wave = wave;
       this.waveAt = ctx.time + W.every;
@@ -1116,7 +1147,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     // (the burst is for one who stands under her: gone from there, she does not draw in any more. A charge, or lights still to leave, wait; the wave
     // is on its way without her)
     if (this.act === 'draw') this.breakOff(ctx);
-    else if (this.act === 'cast' && this.sent >= SORCERESS.lights.count) {
+    else if (this.act === 'cast' && this.sent >= this.count()) {
       this.endAct();
       this.squad!.releaseThrow(this.id);
     }
@@ -1204,7 +1235,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   }
   /** Arrived in the middle of a spell: it runs on from here, and nothing leaves her sooner than WARP.afterCharge from now. */
   private runOn(ctx: SimContext, gone: number): void {
-    const due = this.act === 'charge' ? SORCERESS.charge : this.sent * SORCERESS.lights.gap;
+    const due = this.act === 'charge' ? SORCERESS.charge : leavesAt(this.sent, this.six);
+    this.fan = null; // (seen from here the old middle line means nothing: what is left of six is aimed anew)
     // (rule 2: the warp never costs her an attack — the charge runs on during the 0.35 s vanish;
     //  nothing leaves sooner than 0.5 s after the 1st arrival, or 0.05 s after repeated warps in the same charge)
     this.actT += gone;
@@ -1599,10 +1631,9 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   }
   view(): CharacterView {
     const act = this.dead ? 'none' : this.act;
-    const L = SORCERESS.lights;
     const w = act === 'wave' ? this.wave : null;
     const warns = w ? w.warns() : act === 'charge' || act === 'draw';
-    const t = w ? w.progress() : act === 'charge' ? this.actT / SORCERESS.charge : act === 'draw' ? this.actT / SORCERESS.burst.draw : act === 'cast' ? this.actT / ((L.count - 1) * L.gap + SORCERER.release) : 0;
+    const t = w ? w.progress() : act === 'charge' ? this.actT / SORCERESS.charge : act === 'draw' ? this.actT / SORCERESS.burst.draw : act === 'cast' ? this.actT / releaseTime(this.six) : 0;
     const castT = clamp(t, 0, 1);
     return {
       id: this.id,
@@ -1638,6 +1669,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       ...(this.wave?.view() ? { petalWave: this.wave.view() } : {}),
       ...(warns ? { telegraph: 'fire' as const } : {}),
       ...(act !== 'none' ? { castPattern: act === 'draw' ? ('burst' as const) : w ? ('line' as const) : ('lights' as const), castPhase: warns ? ('charge' as const) : ('release' as const), castT } : {}),
+      ...(act === 'charge' || act === 'cast' ? { lightCount: this.six ? (6 as const) : (3 as const) } : {}),
       ...(w ? { castAim: w.yaw } : {}),
     };
   }

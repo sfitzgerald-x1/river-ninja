@@ -4,7 +4,7 @@ import type { Action, HitKind, SimContext } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
-import { box3, dist3, distXZ } from '../../core/math';
+import { box3, dist3, distXZ, forwardFromYaw } from '../../core/math';
 import { buildCourt, COURT, herSpawn, PERCH } from '../../poc/sorceress/level';
 import { fight, type BotMaker, type EnemyMaker } from '../combat/bench';
 import { createNinja, squadFor } from '../enemies';
@@ -12,7 +12,7 @@ import { createPlayer } from '../player';
 import { onGround } from '../shared/battle';
 import { BERSERK_RESPECT, inBerserk } from '../shared/berserkRespect';
 import { deliverHit, makeHit } from '../shared/damage';
-import { COMBAT } from '../shared/tuning';
+import { COMBAT, MOVE } from '../shared/tuning';
 import { SORCERER } from '../sorcerer';
 import { wholeOnScreen } from '../sorcerer/spells';
 import { solid, spawn } from '../sorcerer/testkit';
@@ -531,8 +531,10 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
     let arrived = -Infinity;
     let inCharge = 0;
     let was = d.she.debug();
-    const spells = () => d.she.stats.casts.lights + d.she.stats.casts.burst + d.she.stats.casts.wave;
+    // (a wave rolls on its own, wherever she warps: it counts for how long she sends nothing, and not for how soon after a warp something leaves her)
+    const spells = () => d.she.stats.casts.lights + d.she.stats.casts.burst;
     let casts = spells();
+    let waves = d.she.stats.casts.wave;
     while (ago(d, t0) < 30) {
       d.she.health.hp = d.she.health.max; // (the count is of her spells, not of her health)
       const now = d.she.debug();
@@ -546,6 +548,11 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
       const gone = d.she.debug().gone;
       d.step();
       if (gone && !d.she.debug().gone) arrived = d.w.sim.time;
+      if (d.she.stats.casts.wave > waves) {
+        waves = d.she.stats.casts.wave;
+        longest = Math.max(longest, d.w.sim.time - last);
+        last = d.w.sim.time;
+      }
       const n = spells();
       if (n === casts) continue;
       casts = n;
@@ -554,7 +561,7 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
       soonest = Math.min(soonest, last - arrived);
     }
     longest = Math.max(longest, d.w.sim.time - last);
-    say(`10b thrown at every 0.3 s for 30 s: ${casts} spells, the longest wait ${longest.toFixed(2)} s, ${inCharge} throws landed in a charge, the soonest light ${soonest.toFixed(2)} s after she arrived`);
+    say(`10b thrown at every 0.3 s for 30 s: ${casts} spells and ${waves} waves, the longest wait ${longest.toFixed(2)} s, ${inCharge} throws landed in a charge, the soonest light ${soonest.toFixed(2)} s after she arrived`);
     expect(inCharge, 'one in a charge at the most now: its warp puts her shield up').toBeGreaterThanOrEqual(3);
     expect(soonest).toBeGreaterThanOrEqual(WARP.afterChargeLater - 0.02);
     expect(longest).toBeLessThanOrEqual(6);
@@ -625,7 +632,8 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
         return b.length ? (b[Math.floor((b.length - 1) / 2)] + b[Math.ceil((b.length - 1) / 2)]) / 2 : NaN;
       };
       const bar = (ok: boolean) => (ok ? 'met' : 'MISSED');
-      for (const [name, bot, least, most] of [['decent', decentAgainstHer, 16, 2], ['ordinary', ordinary, 10, Infinity]] as const) {
+      const judged: { name: string; wins: number; least: number; lost: number; most: number }[] = []; // (all is printed before any of it fails)
+      for (const [name, bot, least, most] of [['decent', decentAgainstHer, 14, 3], ['ordinary', ordinary, 8, Infinity]] as const) {
         const rounds: number[] = []; // (a round: her shield broken, and the hit that warps her or fells her)
         let waves = 0;
         const r = Array.from({ length: 20 }, (_, k) => {
@@ -638,10 +646,15 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
         const lost = middle(r.map((x) => x.pipsLost));
         const turns = middle(rounds.filter((_, k) => r[k].won));
         say(`10d bench, ${name}, seeds 1 to 20, 3 shurikens, 5 hearts: wins ${won.length} of 20 (${r.filter((x) => x.died).length} deaths, the rest out of time), clear at the median ${middle(won.map((x) => x.clear)).toFixed(1)} s, hearts lost at the median ${lost}, rounds in the fights he wins at the median ${turns}, ${waves} waves in all`);
-        say(`10d the Lead's bars, ${name}: at least ${least} wins ${bar(won.length >= least)}${most < Infinity ? `, at most ${most} hearts at the median ${bar(lost <= most)}` : ''}, 4 to 6 rounds at the median ${bar(turns >= 4 && turns <= 6)}`);
+        say(`10d the Lead's bars, ${name}: at least ${least} wins ${bar(won.length >= least)}${most < Infinity ? `, at most ${most} hearts at the median ${bar(lost <= most)}` : ''}, 4 to 6 rounds at the median ${bar(turns >= 4 && turns <= 6)} (not asked)`);
+        judged.push({ name, wins: won.length, least, lost, most });
       }
       say(`10d bench: ${hits} hits on him (${waveHits} by the wave, ${hits - waveHits} by lights/burst), ${without} without a warning of half a second`);
       expect(without).toBe(0);
+      for (const j of judged) {
+        expect(j.wins, `${j.name}: wins`).toBeGreaterThanOrEqual(j.least);
+        expect(j.lost, `${j.name}: hearts lost at the median`).toBeLessThanOrEqual(j.most);
+      }
     } finally {
       C.shurikenMax = had;
     }
@@ -796,26 +809,39 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
     return (t: number): Action[] => (done || t < from - 1e-9 ? [] : ((done = true), keys));
   };
 
-  it('14a: the wave: who sprints out of its width as it swells is not hit, who stands is', () => {
+  /** He is set `s` m to the side of the wave's middle, as far from the line it rises from as he was. */
+  const aside = (d: Duel, s: number): void => {
+    const r = d.she.tsunami()!.right;
+    const p = d.w.player.pos;
+    Object.assign(p, { x: p.x + r.x * s, z: p.z + r.z * s });
+  };
+
+  it('14a: the wave: who sprints out of its width from 5 m off its middle before it rolls is not hit, who stands there is', () => {
     let out = 0;
     let stood = 0;
     for (let k = 0; k < RUNS; k++) {
+      const s = k % 2 ? 5 : -5;
       const d = swelling(k);
-      const side = d.side();
-      const way = k % 2 ? side : { x: -side.x, z: -side.z };
-      if (through(d, (t) => (t < 0.25 ? d.step() : d.step(t < WAVE.swell ? way : null, [], t < WAVE.swell ? ['sprint'] : [])))) out++;
-      const s = swelling(k);
-      if (through(s, () => s.step())) stood++;
+      aside(d, s);
+      const r = d.she.tsunami()!.right;
+      const way = { x: r.x * Math.sign(s), z: r.z * Math.sign(s) };
+      if (through(d, (t) => (t < 0.25 || t >= WARNS ? d.step() : d.step(way, [], ['sprint'])))) out++;
+      const q = swelling(k);
+      aside(q, s);
+      if (through(q, () => q.step())) stood++;
     }
-    say(`14a wave, of ${RUNS}: sprinting out sideways 0.25 s after the sign, and only while it swells, hit ${out}; standing, hit ${stood}`);
+    say(`14a wave, of ${RUNS}: from 5 m off its middle, sprinting out sideways 0.25 s after the sign and only until it rolls, hit ${out}; standing there, hit ${stood}`);
     expect(out).toBe(0);
     expect(stood).toBe(RUNS);
   });
 
+  /** The step after the swelling began from which the 60 presses of a double jump are tried: half a second before it rolls. */
+  const PRESSES = Math.round((WARNS - 0.5) / FIXED_DT);
+
   it('14b: the wave: a double jump clears it; its window, pressed at each of 60 steps of a second', () => {
     const clears: number[] = [];
-    // (he stands 9 m from her: it meets him about 2.2 s after its swelling began)
-    const first = 60;
+    // (he stands 9 m from her: it meets him about 0.7 s after it begins to roll)
+    const first = PRESSES;
     for (let n = 0; n < 60; n++) {
       const d = swelling(0);
       const press = (first + n) * FIXED_DT;
@@ -943,19 +969,15 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
     for (let i = 1; i < began.length; i++) expect(began[i] - began[i - 1]).toBeGreaterThanOrEqual(WAVE.every - 2 * FIXED_DT);
   });
 
-  /** He is set `s` m to the side of the wave's middle, as far from the line it rises from as he was. */
-  const aside = (d: Duel, s: number): void => {
-    const r = d.she.tsunami()!.right;
-    const p = d.w.player.pos;
-    Object.assign(p, { x: p.x + r.x * s, z: p.z + r.z * s });
-  };
-
   it('14f: the wave: a double jump clears the crescent at its middle, at a quarter of its width and 1 m from an end', { timeout: 120_000 }, () => {
-    const first = 60;
+    const first = PRESSES;
     const least = 12;
     const runs: number[] = [];
     const told: string[] = [];
     for (const s of [0, WAVE.width / 4, WAVE.width / 2 - 1]) {
+      const still = swelling(0);
+      aside(still, s);
+      expect(through(still, () => still.step()), `${s} m from its middle: who stands is hit`).toBe(true);
       const clears: boolean[] = [];
       for (let n = 0; n < 60; n++) {
         const d = swelling(0);
@@ -976,8 +998,8 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
     for (const best of runs) expect(best).toBeGreaterThanOrEqual(least);
   });
 
-  it('14g: the wave: who sprints straight away from it half a second before it rolls is never hit, from its middle or 4 m beside it', () => {
-    const hit = [0, 4].map((s) => {
+  it('14g: the wave: who sprints straight away from it half a second before it rolls is never hit, from its middle or 6 m beside it', () => {
+    const hit = [0, 6].map((s) => {
       let n = 0;
       for (let k = 0; k < RUNS; k++) {
         const d = swelling(k);
@@ -987,7 +1009,137 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
       }
       return n;
     });
-    say(`14g wave, of ${RUNS}: sprinting straight away 0.5 s before it rolls, hit ${hit[0]} from its middle, ${hit[1]} from 4 m beside it`);
+    say(`14g wave, of ${RUNS}: sprinting straight away 0.5 s before it rolls, hit ${hit[0]} from its middle, ${hit[1]} from 6 m beside it`);
     expect(hit).toEqual([0, 0]);
+  });
+
+  // ---------------------------------------------------------------- six lights
+  const HALF = SORCERESS.hp * SORCERESS.lights.sixAt;
+  it('15: at half her health or less every other cast of lights is of six, a wave between them or not; above it none is', () => {
+    /** `secs` of him going round her, her health held at `hp`: her casts in order (3 or 6 lights, 0: a wave). */
+    const casts = (hp: number, secs: number): number[] => {
+      const d = duel(at(0, 0, 0), at(0, 0, 9), { hearts: 500 });
+      const order: number[] = [];
+      const phases = new Set<string>();
+      let was = 'none';
+      let before = 0;
+      /** (the cast that is over: as many lights as were told, and told through both of its phases) */
+      const settle = () => {
+        expect(d.lights.slice(before).map((l) => l.view().nth), `cast ${order.length}`).toEqual(order[order.length - 1] === 6 ? [1, 2, 3, 1, 2, 3] : [1, 2, 3]);
+        expect([...phases], `cast ${order.length}`).toEqual(['charge', 'release']);
+      };
+      const t0 = d.w.sim.time;
+      while (ago(d, t0) < secs || was === 'lights') {
+        d.she.health.hp = hp;
+        const [to, s] = [d.toHer(), d.side()];
+        const l = d.dist() || 1;
+        const push = l > 11 ? 0.5 : l < 8 ? -0.5 : 0;
+        d.step({ x: (s.x + to.x * push) / l, z: (s.z + to.z * push) / l });
+        const v = d.she.view();
+        const now = v.castPattern ?? 'none';
+        if (now !== was && was === 'lights') settle();
+        if (now !== was && now === 'line') order.push(0);
+        if (now === 'lights') {
+          if (was !== 'lights') {
+            order.push(v.lightCount!);
+            phases.clear();
+            before = d.lights.length;
+          }
+          phases.add(v.castPhase!);
+          expect(v.lightCount, 'the same through the whole cast').toBe(order[order.length - 1]);
+        } else expect(v.lightCount, 'told with lights only').toBeUndefined();
+        was = now;
+      }
+      return order;
+    };
+    const low = casts(HALF, 80);
+    const high = casts(HALF + 1, 30);
+    say(`15 casts at ${HALF} health: ${low.map((n) => n || 'wave').join(', ')}; at ${HALF + 1}: ${high.map((n) => n || 'wave').join(', ')}`);
+    const lights = low.filter((n) => n > 0);
+    expect(lights.length).toBeGreaterThanOrEqual(6);
+    expect(lights).toEqual(lights.map((_, i) => (i % 2 ? 3 : 6)));
+    const wave = low.indexOf(0);
+    expect(wave, 'a wave comes between them').toBeGreaterThan(0);
+    expect(low.slice(wave).some((n) => n > 0), 'and lights after it').toBe(true);
+    expect(high.filter((n) => n > 0).length).toBeGreaterThanOrEqual(3);
+    expect(high).not.toContain(6);
+  });
+
+  it('15b: six lights: who steps to the gaps is hit by neither three; who stands is hit, and it costs two hearts at the most, 0.8 s apart', () => {
+    const L = SORCERESS.lights;
+    /** Her first cast, of six, up to the step on which its first light has left; where he stood, and her fan's middle line. */
+    const six = (k: number) => {
+      const d = duel(at(0, 0, 0), round(k, 8.5 + (k % 5) * 0.7), { id: 520 + k });
+      d.she.health.hp = HALF;
+      expect(d.until(() => d.lights.length > 0, 8), `${k}: she casts`).toBe(true);
+      expect(d.she.view().lightCount).toBe(6);
+      const from = d.she.mirror();
+      const him = { ...d.w.player.pos };
+      return { d, from, him, yaw: Math.atan2(him.x - from.x, him.z - from.z), r: distXZ(from, him) };
+    };
+    /** Until the last of them is gone he does `f` (`t`: s since the first left). */
+    const all = (d: Duel, f: (t: number) => void): void => {
+      const t0 = d.w.sim.time;
+      while (ago(d, t0) < 6 && (d.lights.length < 2 * L.count || d.flying())) f(ago(d, t0));
+      expect([d.lights.length, d.flying()], 'all six have left, and are gone').toEqual([2 * L.count, 0]);
+      book(d);
+    };
+    /** What they cost him, and the shortest time between two hits (∞: fewer than two). */
+    const cost = (d: Duel) => {
+      const h = d.hits();
+      const between = h.slice(1).map((e, i) => e.time - h[i].time);
+      return { hearts: h.reduce((n, e) => n + (e.p.damage as number), 0), between: Math.min(Infinity, ...between) };
+    };
+    let missed = 0;
+    let stood = 0;
+    let twice = 0;
+    let most = 0;
+    let soonest = Infinity;
+    for (let k = 0; k < RUNS; k++) {
+      // (one step to the side: halfway between a light of the first three and one of the second, a quarter of the fan's step from its middle)
+      const a = six(k);
+      const f = forwardFromYaw(a.yaw + (((k % 2 ? 1 : -1) * L.step) / 4) * (Math.PI / 180));
+      const spot = { x: a.from.x + f.x * a.r, z: a.from.z + f.z * a.r };
+      const way = { x: spot.x - a.him.x, z: spot.z - a.him.z };
+      const far = Math.hypot(way.x, way.z);
+      const u = { x: way.x / far, z: way.z / far };
+      all(a.d, (t) => {
+        const p = a.d.w.player;
+        const rest = far - ((p.pos.x - a.him.x) * u.x + (p.pos.z - a.him.z) * u.z);
+        const v = Math.max(0, p.vel.x * u.x + p.vel.z * u.z);
+        // (he lets go in time to come to rest there)
+        a.d.step(t >= 0.25 && rest > (v * v) / (2 * MOVE.groundDecel) + v * FIXED_DT + 0.05 ? u : null);
+      });
+      if (!a.d.hits().length) missed++;
+
+      const b = six(k);
+      all(b.d, () => b.d.step());
+      const c = cost(b.d);
+      if (c.hearts > 0) stood++;
+      most = Math.max(most, c.hearts);
+      soonest = Math.min(soonest, c.between);
+
+      // (the worst he can do, and without the moment in which he is safe after a hit: struck by the first three he is put where the second comes)
+      const w = six(k);
+      const g = forwardFromYaw(w.yaw + (L.step / 2) * (Math.PI / 180));
+      all(w.d, () => {
+        const p = w.d.w.player;
+        p.health.invuln = 0;
+        if (w.d.hits().length) Object.assign(p.pos, { x: w.from.x + g.x * w.r, z: w.from.z + g.z * w.r });
+        w.d.step();
+      });
+      const x = cost(w.d);
+      if (x.hearts > 1) twice++;
+      most = Math.max(most, x.hearts);
+      soonest = Math.min(soonest, x.between);
+      const threes = w.d.lights.map((l, i) => (l.struck ? Math.floor(i / L.count) : -1)).filter((n) => n >= 0);
+      expect(new Set(threes).size, `${k}: once by either three`).toBe(threes.length);
+    }
+    say(`15b six lights, of ${RUNS}: who steps to the gaps is missed by all ${missed}; who stands is hit ${stood}; who is put in the way of both threes is hit twice ${twice}; ${most} hearts at the most, ${soonest.toFixed(2)} s apart at the least`);
+    expect(missed).toBeGreaterThanOrEqual(15);
+    expect(stood).toBe(RUNS);
+    expect(twice, 'the limit is really tried').toBeGreaterThan(0);
+    expect(most).toBeLessThanOrEqual(2);
+    expect(soonest).toBeGreaterThanOrEqual(L.apart - 1e-6);
   });
 });

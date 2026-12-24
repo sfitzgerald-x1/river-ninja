@@ -3,7 +3,7 @@
 // Until VFX has drawn them, simple shapes made here show her ward, her lights and her burst in every state (G: with or without them). THE WAVE is drawn
 // here always (`WaveSign`, a crimson and silver stand-in) until VFX's woodblock wave takes its place.
 // URL options: ?chars=grey (the simple stand-in) · ?shapes=1 (simple ward and lights) · ?scene=1|2 · ?alert=1 · ?hp=<hearts> · ?hand=<shurikens> · ?debug=1 · ?comeback=0 (her lights go out where
-// they stop) · ?wave=<s> (her first wave so soon, not after 30 s) · ?freeze=charge|out|hang|draw|down|glide|swell|roll (screenshots: stops there)
+// they stop) · ?wave=<s> (her first wave so soon, not after 8 s) · ?freeze=charge|out|hang|draw|down|glide|swell|roll (screenshots: stops there)
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
@@ -24,6 +24,7 @@ import { fireField } from '../../mechanics/shared/fire';
 import { COMBAT, PLAYER } from '../../mechanics/shared/tuning';
 import { WARP } from '../../mechanics/sorcerer/warp';
 import { createSorceress, isSorceress, SORCERESS } from '../../mechanics/sorceress';
+import { leavesAt } from '../../mechanics/sorceress/spells';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
@@ -151,7 +152,7 @@ class Signs {
       o.rotation.z = (i * Math.PI * 2) / Signs.PIECES;
       this.ring.push(o);
     }
-    for (let i = 0; i < SORCERESS.lights.count; i++) this.gathered.push(add(new THREE.SphereGeometry(0.13, 10, 8), this.glow));
+    for (let i = 0; i < 2 * SORCERESS.lights.count; i++) this.gathered.push(add(new THREE.SphereGeometry(0.13, 10, 8), this.glow));
     this.ball = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 18), this.shell);
     stage.scene.add(this.root, this.ball);
   }
@@ -177,13 +178,17 @@ class Signs {
         o.scale.setScalar(0.85);
       });
     }
-    // the lights at her mirror, one after another in the charge, and one less with each that leaves
+    // the lights at her mirror, one after another in the charge, and one less with each that leaves (of six: the second three over the first)
     const L = SORCERESS.lights;
     const s = her()?.debug();
-    const at = v?.castPattern !== 'lights' ? 0 : v.castPhase === 'charge' ? Math.min(L.count, 1 + Math.floor((v.castT ?? 0) * L.count)) : Math.max(0, L.count - 1 - Math.floor((s?.actT ?? 0) / L.gap + 1e-6));
+    const six = v?.lightCount === 6;
+    const all = six ? 2 * L.count : L.count;
+    let at = 0;
+    if (v?.castPattern === 'lights' && v.castPhase === 'charge') at = Math.min(all, 1 + Math.floor((v.castT ?? 0) * all));
+    else if (v?.castPattern === 'lights') for (let i = 0; i < all; i++) if (leavesAt(i, six) > (s?.actT ?? 0) + 1e-6) at++;
     this.gathered.forEach((o, i) => {
       o.visible = i < at;
-      o.position.set(-SORCERESS.mirror.side + (i - 1) * 0.3, SORCERESS.mirror.up + 0.35, 0.15);
+      o.position.set(-SORCERESS.mirror.side + ((i % L.count) - 1 + (i < L.count ? 0 : 0.5)) * 0.3, SORCERESS.mirror.up + (i < L.count ? 0.35 : 0.65), 0.15);
     });
     // … and in the air: hanging, a pale ball round it shrinks with the time left
     const seen = new Set<number>();
@@ -329,8 +334,9 @@ pocOverlay('The Sorceress', [
   'Left click: sword, E: shuriken, Q: lock on. You start with three shurikens; one comes back every 2.5 seconds.',
   `HER SHIELD is up as the fight begins, and turns every shuriken and Ink Fire. BREAK IT WITH YOUR SWORD: one jump and a swing reach her. That blow hurts her and does not move her. Then she is open for ${SORCERESS.ward.open} seconds.`,
   `THE NEXT HIT, shuriken or sword, lands and SHE WARPS, 4 to ${WARP.most} m to another place in your picture, with her shield up again. If you land none in time, it comes up again where she is. She has ${SORCERESS.hp} health: about five such rounds.`,
-  `THE PETAL TSUNAMI, ${SORCERESS.wave.first} seconds into the fight and then every ${SORCERESS.wave.every} at the most: a crescent ${SORCERESS.wave.width} m wide swells before her for ${SORCERESS.wave.swell} seconds, stands up ${SORCERESS.wave.high} m high and rolls at where you stood, its ends ${SORCERESS.wave.lead} m ahead. It closes in as it rolls and breaks round you, the ends first. ${SORCERESS.wave.damage} hearts, and it carries you along. Sprint out of its width, or DOUBLE JUMP over its crest. A single jump is too low, and a roll does not get you through. When it has broken her shield is down for ${SORCERESS.wave.open} seconds: one free hit.`,
+  `THE PETAL TSUNAMI, ${SORCERESS.wave.first} seconds into the fight and then every ${SORCERESS.wave.every} at the most: a crescent ${SORCERESS.wave.width} m wide swells before her for ${SORCERESS.wave.swell} seconds, stands up ${SORCERESS.wave.high} m high and rolls at where you stood, its ends ${SORCERESS.wave.lead} m ahead. It closes in as it rolls and breaks round you, the ends first. ${SORCERESS.wave.damage} hearts, and it carries you along. Sprint STRAIGHT AWAY from it, or DOUBLE JUMP over its crest; sideways you get out only from near its ends. A single jump is too low, and a roll does not get you through. When it has broken her shield is down for ${SORCERESS.wave.open} seconds: one free hit.`,
   'THREE LIGHTS gather at her fan: count them. The first and the third fly to where you are as they leave; THE SECOND FLIES AHEAD OF YOU, to where you are running. So go sideways, turn back as the second leaves, or roll through it. Each hangs where it stops (the pale ball shrinks with the time left) and flies back to her: go round it. A pillar or a wall stops it.',
+  `SIX LIGHTS: from half her health down (${SORCERESS.hp * SORCERESS.lights.sixAt} or less) every other cast is of six. They leave as two fans of three, the second ${SORCERESS.lights.secondGap} seconds after the first and through its gaps. One step to the side, between two of them, and stay there. Each three can hit you once: two hearts at the most.`,
   'THE BURST: stand under her and the ring draws in on her. Roll out from under it, or hit her with the sword before it closes.',
   'What breaks her charge: a sword blow with weight (the third stroke, the heavy stroke, a drop attack); it puts out her lights too. If she warps in a charge it runs on from where she arrives, and no light leaves her in the first half second there. The wave rolls on without her.',
   `Struck between two spells she begins the next one as soon as she has arrived. Hide for ${SORCERESS.hider.unseen} seconds, and she warps to where she sees you.`,
@@ -363,7 +369,7 @@ const loop = new Loop({
     if (freeze === 'out' && d.act === 'cast' && d.actT > 0.6) frozen = true;
     if (freeze === 'hang' && sim.projectiles.some((p) => p.view().hangLeft !== undefined)) frozen = true;
     if (freeze === 'draw' && d.act === 'draw' && d.actT > 0.4) frozen = true;
-    if (freeze === 'swell' && s.tsunami()?.phase() === 'swell' && s.tsunami()!.t > 0.9) frozen = true;
+    if (freeze === 'swell' && s.tsunami()?.phase() === 'swell' && s.tsunami()!.t > SORCERESS.wave.swell * 0.75) frozen = true;
     if (freeze === 'roll' && s.tsunami()?.phase() === 'roll' && s.tsunami()!.front() > 3) frozen = true;
     if (freeze === 'down' && d.ward === 'down' && d.act === 'none' && d.awareness === 'alert') frozen = true;
     if (freeze === 'glide' && d.stage === 'down' && s.pos.y < 4.5) frozen = true;

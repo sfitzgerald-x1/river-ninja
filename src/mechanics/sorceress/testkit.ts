@@ -91,7 +91,7 @@ export function duel(he: Vec3, her: Vec3, o: DuelOptions = {}) {
   return d;
 }
 export type Duel = ReturnType<typeof duel>;
-/** A duel in which her first spell is the wave (not after 30 s), up to the step its swelling begins; null: she did not begin it. */
+/** A duel in which her first spell is the wave (not after 8 s), up to the step its swelling begins; null: she did not begin it. */
 export function waving(he: Vec3, her: Vec3, o: DuelOptions = {}): Duel | null {
   const W = SORCERESS.wave as { first: number };
   const had = W.first;
@@ -116,7 +116,7 @@ export function unsigned(d: Duel): number {
 
 /**
  * A DECENT PLAYER for her bench: he answers a sign after a quarter of a second and misses one in five; circles while her lights are out and rolls through
- * the one about to reach him; rolls out from under the drawing-in ring; sprints sideways out of the wave's width (missed: he stands where he is). While she
+ * the one about to reach him; rolls out from under the drawing-in ring; sprints straight away from the wave (missed: he stands where he is). While she
  * sends nothing at him he runs in, jumps twice and strikes, which breaks her shield; seeing it broken he throws one star, or strikes again if he has none
  * left. He reads views and events only.
  */
@@ -163,7 +163,7 @@ export const playerAgainstHer = (o: { react?: number; miss?: number } = {}): Bot
       lights.set(near.id, Infinity);
       return s.aim(look, [way], ['dodge']);
     }
-    if (her.castPattern === 'line') return s.aim(look, s.t >= wave ? [way, 'sprint'] : []);
+    if (her.castPattern === 'line') return s.aim(look, s.t >= wave ? ['back', 'sprint'] : []);
     // her shield is broken: one star, before it is up again (pressed again only if nothing came of it)
     if (broken >= 0 && s.ammo > 0 && d < 20) {
       const now = s.t >= throwAt;
