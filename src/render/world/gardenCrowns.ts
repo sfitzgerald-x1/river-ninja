@@ -41,7 +41,7 @@ export function gardenHeight(t:BigTree) {
 // lateral arms of the den tree, but on the garden's smaller scale.
 function hardwood(t:BigTree,seed:number) {
   const pink=t.season==='spring',light=t.kind==='summerWood';
-  const graft=sprig(seed,pink,light);
+  const graft=sprig(seed,pink,light,true);
   const limbs=[0,-1,1].map(side=>{
     const rise=side?(pink?4.9:5.3)+.47*side:pink?8:9.1;
     const spread=(pink?10.7:11.8)*(side?.68:1)*(t.kind==='den'&&side?1.25:1);
