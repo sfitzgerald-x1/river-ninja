@@ -2491,6 +2491,14 @@ export interface GameEvents {
     lookAt: Vec3;
     /** Total duration in seconds (typically 2..2.5 s). */
     duration: number;
+    /**
+     * SEVERAL SHOTS, one after the other with a hard cut between them (a squad bursts out of a door and is next seen climbing
+     * a tower). ABSENT = ONE SHOT, as ever: `camPos` and `lookAt` above.
+     * `until`: when a shot ends, in s from the start, rising. `camPos` / `lookAt`: the points the eye and the look pass, evenly
+     * spread over the shot; one point stands still. From the last shot's `until` to `duration` the camera goes back behind the
+     * player and then looks toward the last `lookAt` point, so that he knows where to go.
+     */
+    shots?: { until: number; camPos: Vec3[]; lookAt: Vec3[] }[];
   };
   /** Camera shake request (0..1 trauma). */
   shake: { trauma: number };

@@ -182,14 +182,20 @@ export const GARDEN_PLAN = {
     /** the great tree in the breach: only this trunk is solid, from the foot's floor to a step under the open top. Its roots lie outside the clear floor; branches and leaves are drawn */
     trunk: { at: [97.23, 849.68] as P2, r: 0.9, top: 78.25 },
     /** its three archers (the Mechanics Lead): one on the lower terrace, two on the middle one, none on the top */
-    archers: [{ at: [83.1, 849.5], top: 71.5 }, { at: [84.75, 844.6], top: 75 }, { at: [93.1, 852.2], top: 75 }] as readonly { at: P2; top: number }[],
+    archers: [{ at: [83, 842.25], top: 71.5 }, { at: [84.75, 844.6], top: 75 }, { at: [93.1, 852.2], top: 75 }] as readonly { at: P2; top: number }[],
     /** THE KNIGHT's THREE LEAPS, up and down, in the entrance and in the fight, and no others (the Mechanics Lead): `from`, the lower place, and `to`, the one a platform higher, 1.3 m in from the rim. `reds`: where his
      *  men land beside him in the entrance */
     leaps: [
-      { from: [80.76, 841.19], to: [83.02, 842.25], reds: [[82.47, 843.9], [83.93, 840.76]] },
+      { from: [80.76, 849.81], to: [83.02, 848.75], reds: [[82.47, 847.1], [83.93, 850.24]] },
       { from: [84.59, 851.41], to: [86.5, 849.81], reds: [[87.81, 850.98], [85.57, 848.31]] },
       { from: [88.57, 851.06], to: [89.77, 848.98], reds: [[91.38, 849.56], [88.45, 847.87]] },
     ] as readonly { from: P2; to: P2; reds: readonly P2[] }[],
+    /** THE CAMERA IN SUMMER's ENTRANCE (the user: "show the doors open and them climbing the tower in the cutscene"), as built, `until` in s: first the guardian's door, then without a cut the knight's climb from the foot to
+     *  the top. The last `back` s bring it behind the player again, looking at the tower: he knows where to go */
+    climb: { seconds: 3, back: 0.5, shots: [
+      { until: 0.8, camPos: [[62, 70.2, 846], [63.5, 70.2, 848]], lookAt: [[54, 70, 834], [55.5, 69.8, 838]] },
+      { until: 2.5, camPos: [[73.5, 70.6, 854.5], [74.5, 73.5, 856], [76, 77.5, 857]], lookAt: [[82.5, 70.5, 848.9], [85.5, 74, 850.4], [89.5, 79.5, 849.2]] },
+    ] as readonly { until: number; camPos: readonly (readonly [number, number, number])[]; lookAt: readonly (readonly [number, number, number])[] }[] },
   },
   /** THE BORDER BETWEEN SPRING AND SUMMER: the river's second arm, from a mossy `cascade` at the east wall to a `pool` near the seal, shallow like the `stream`, which flows into it. A small arched `bridge` along z, `crown`
    *  over the floor in its middle, and stepping stones at two `crossings` */
