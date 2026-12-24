@@ -385,8 +385,7 @@ class Garden {
   /** the archer whose turn to shoot it is, since when, and is she at it; the others are held */
   private bow: { id: number; t: number; shot: boolean } | null = null;
   private readonly benched = new Set<number>();
-  private readonly bowTurns = new Map<number, { joinAt: number; last: number }>();
-  private lastBow: number | null = null;
+  private readonly bowTurns = new Map<number, { joinAt: number; held: number; drew: number }>();
   /** the whites who have been let go at him */
   private readonly whites = new Set<number>();
   // THE BIG WAVES (GardenActV3). In an act without any of its fields all of these stay empty.
@@ -503,7 +502,6 @@ class Garden {
     this.met = true;
     this.duel = this.bow = null;
     this.bowTurns.clear();
-    this.lastBow = null;
     this.whites.clear();
     this.from = this.fromNext;
     this.refilled.clear();
@@ -783,11 +781,10 @@ class Garden {
     const order = this.roster(this.act - 1), b = this.bow;
     const all = order.filter((id) => !this.stands.has(id) && this.called.has(id) && !this.broken.has(id) && up.has(id) && isArcher(up.get(id)!));
     const landed = all.filter((id) => this.landed.has(id));
-    for (const id of landed) if (!this.bowTurns.has(id)) this.bowTurns.set(id, { joinAt: ctx.time + BATTLE.joinAfter, last: -Infinity });
+    for (const id of landed) if (!this.bowTurns.has(id)) this.bowTurns.set(id, { joinAt: ctx.time + BATTLE.joinAfter, held: -Infinity, drew: -Infinity });
     if (b && landed.includes(b.id) && turn?.holds(b.id)) {
       if (!b.shot) {
-        this.lastBow = b.id;
-        this.bowTurns.get(b.id)!.last = this.t;
+        this.bowTurns.get(b.id)!.drew = this.t;
         b.shot = true;
       }
     } else {
@@ -804,21 +801,22 @@ class Garden {
         const visible = (id: number) => inMemberPicture(ctx, up.get(id)!);
         // A visible nominee keeps her turn. Reconsider an unseen one as soon as another comes into view.
         const incumbent = keep && could(b.id) ? b.id : undefined;
-        if (incumbent !== undefined && incumbent !== this.lastBow && visible(incumbent)) next = incumbent;
+        if (incumbent !== undefined && visible(incumbent)) next = incumbent;
         else {
           const ready = landed.filter((id) => keep && id === b.id ? id === incumbent : could(id)), seen = ready.filter(visible);
-          // When he looks away, leave the grace and minimum warning to the turn, not a permanent veto.
-          const pool = seen.length ? seen : ready;
-          // A capped nomination sits out the hand-off; only a real shot changes the waiting order.
-          if (expired) this.lastBow = b.id;
-          // Oldest actual turn first; never served before any served; roster order on ties.
-          for (const id of pool) {
-            if (pool.length > 1 && id === this.lastBow) continue;
-            if (next === undefined || this.bowTurns.get(id)!.last < this.bowTurns.get(next)!.last) next = id;
+          // Keep an unseen nomination until its cap if nobody ready comes into view. Rotate only on a hand-off.
+          if (incumbent !== undefined && !seen.length) next = incumbent;
+          else for (const id of seen.length ? seen : ready) {
+            // Longest without a nomination, even one that ended without a shot. Break ties by draw, then roster.
+            const a = this.bowTurns.get(id)!, best = next === undefined ? null : this.bowTurns.get(next)!;
+            if (!best || a.held < best.held || (a.held === best.held && a.drew < best.drew)) next = id;
           }
         }
       }
-      if (!keep || next !== b.id) this.bow = next === undefined ? null : { id: next, t: 0, shot: false };
+      if (!keep || next !== b.id) {
+        this.bow = next === undefined ? null : { id: next, t: 0, shot: false };
+        if (next !== undefined) this.bowTurns.get(next)!.held = this.t;
+      }
     }
     for (const id of all) if (id !== this.bow?.id) {
       this.benched.add(id);
@@ -1815,8 +1813,9 @@ export class Battles {
     for (const a of left) {
       // (a holder counts as neither in nor out of his picture, as one who stands by: Lead b419865f)
       if (!run.fodderIds.has(a.id) || standsBy(ctx.physics, a) || run.idle.has(a.id) || run.cutOff.has(a.id) || (run.garden && !run.garden.activeInAct(a.id))) continue;
-      if (inMemberPicture(ctx, a)) seen.add(a.id);
-      else out.add(a.id);
+      if (!inMemberPicture(ctx, a)) out.add(a.id);
+      // A garden bow in view without a shot must not keep resetting the grace for every unseen bow.
+      else if (!run.garden || !isArcher(a) || (a.couldDraw?.(ctx) ?? true)) seen.add(a.id);
     }
     squadFor(ctx.physics, run.spec.groupId).turn?.setFodderView(out, seen, ctx.time);
   }
