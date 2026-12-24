@@ -74,7 +74,10 @@ const ROW = {
   /** the stair's foot and its landing, which campWoods.ts keeps clear for the watchmen: the nearest to the ring they may be met */
   stair: { 119: [-38, -119.5], 120: [-38, -114] } as Record<number, P2>,
   /** m within which a watchman is on him; s he may take to be so again; m between that and the place he believes him at */
-  again: { near: 6, within: 2, known: 1.5 },
+  again: { near: 6, within: 2, known: 1.5, /** s: on him after a crossing; and the longest he may stand idle on the way */ round: 9, idle: 4,
+    /** A KNOWN FAULT of the watchman at this one place, by the round rocks (x, z, m round it): he stands there instead of walking round the ring. The Bandit coder traces it; when it is
+     *  cured the 9 goes back to 4 (the Mechanics Lead d80af2dd) */
+    stands: { at: [-40, -133.8, 2], idle: 9 } },
   /** s between two crossings of the rim, and of the whole comparison */
   hop: { every: 3, whole: 60 },
   /** s of a fight beside the ring at the longest; s after a hit in which leaving his place counts as a shove */
@@ -635,42 +638,58 @@ describe.skipIf(env.MEASURE !== '1')('the way to the campfire, and the watchmen 
   });
 
   // ---------------------------------------------------------------- 4
-  it('4a: he steps onto the ring and out of it again: the watchman who was on him is on him again', T, () => {
+  // (restated by the Mechanics Lead, 24 December: by where he comes out, and "lost for good" is a fault. The watchman may not cross the campfire's ground, so after a crossing he goes round it)
+  it('4a: he steps onto the ring and out of it again: the watchman who was on him is on him again, or on his way round', T, () => {
     need(mouth, 'open ground beside the ring');
-    expect(flat(mouth[0], mouth[mouth.length - 1]), 'this row shows nothing: m from where he steps on to where he steps off').toBeGreaterThan(3);
-    const N = ROW.again, took: number[] = [], bad: string[] = [], never: string[] = [];
-    for (let n = 0; n < RUNS; n++) {
-      // (out at the other end of the open side: at the same place he would only have to go on believing what he knew)
-      const rng = new Rng(6501 + n), [a, b] = n % 2 ? [mouth[mouth.length - 1], mouth[0]] : [mouth[0], mouth[mouth.length - 1]], f = page(a, yawTo(a, post(WATCH[0]).pos));
-      f.whole = true;
-      f.step(null);
-      f.still(THREE);
-      f.rouse(WATCH);
-      const nearest = () => f.living(WATCH).filter((w) => w.awareness() === 'alert').sort((p, q) => flat(p.pos, f.player.pos) - flat(q.pos, f.player.pos))[0];
-      const there = f.run(25, () => { const w = nearest(); return w && flat(w.pos, f.player.pos) < N.near ? true : f.look(w ? chestOf(w) : post(WATCH[0]).pos); });
-      const him = nearest();
-      if (!there || !him) {
-        never.push(`run ${n + 1}: no watchman ever comes within ${N.near} m of him at ${where(a)}`);
-        continue;
+    const south = mouth[0], north = mouth[mouth.length - 1], N = ROW.again, each = Math.ceil(RUNS / 2);
+    expect(flat(south, north), 'this row shows nothing: m from where he steps on to where he steps off').toBeGreaterThan(3);
+    const way = (from: Vec3, to: Vec3): number => { const l = land.path(from, to, (x, z) => on({ x, z })); return l ? long(l) : flat(from, to); };
+    const walks: { name: string; ends: (n: number) => readonly [Vec3, Vec3]; within: number }[] = [
+      { name: 'out where he went in', ends: (n) => (n % 2 ? [north, north] : [south, south]), within: N.within },
+      { name: 'across, in at the south end and out at the north', ends: () => [south, north], within: N.round },
+      { name: 'across, in at the north end and out at the south', ends: () => [north, south], within: N.round },
+    ];
+    const lines: string[] = [], bad: string[] = [];
+    walks.forEach(({ name, ends, within }, w) => {
+      const took: number[] = [], idles: { secs: number; at: Vec3 }[] = [];
+      for (let n = 0; n < each; n++) {
+        const rng = new Rng(6501 + 100 * w + n), [a, b] = ends(n), f = page(a, yawTo(a, post(WATCH[0]).pos));
+        f.whole = true;
+        f.step(null);
+        f.still(THREE);
+        f.rouse(WATCH);
+        const nearest = () => f.living(WATCH).filter((q) => q.awareness() === 'alert').sort((p, q) => flat(p.pos, f.player.pos) - flat(q.pos, f.player.pos))[0];
+        const there = f.run(25, () => { const q = nearest(); return q && flat(q.pos, f.player.pos) < N.near ? true : f.look(q ? chestOf(q) : post(WATCH[0]).pos); }), him = nearest();
+        if (!there || !him) { bad.push(`${name}, run ${n + 1}: no watchman ever comes within ${N.near} m of him at ${where(a)}`); continue; }
+        const deep = { x: a.x + (RING.x - a.x) * 0.3, z: a.z + (RING.z - a.z) * 0.3 }, until = rng.range(0.7, 3);
+        let inFor = 0;
+        f.run(10, () => {
+          if (on(f.player.pos)) inFor += FIXED_DT;
+          return inFor >= until ? true : flat(f.player.pos, deep) < 0.5 ? inp({ yaw: f.yaw }) : f.pace('run', deep);
+        });
+        const out = f.run(10, () => (on(f.player.pos) ? f.pace('run', b) : true)), t0 = f.sim.time;
+        const has = () => { const k = (him as unknown as { debug(): BanditDebug }).debug(); return k.awareness === 'alert' && !!k.lastKnown && flat(k.lastKnown, f.player.pos) <= N.known; };
+        // (idle: since he last began an attack or came 2 m nearer, along his own way round the ring, to where the player goes)
+        let left = way(him.pos, b), since = t0, tick = 0, seen = f.tells.length, idle = { secs: 0, at: { ...him.pos } };
+        const again = out && f.run(12, () => {
+          if (has()) return true;
+          if (f.tells.slice(seen).some((q) => q.id === him.id)) (since = f.sim.time), (seen = f.tells.length);
+          if (tick++ % 15 === 0) { const d = way(him.pos, b); if (d <= left - 2) (left = d), (since = f.sim.time); }
+          if (f.sim.time - since > idle.secs) idle = { secs: f.sim.time - since, at: { ...him.pos } };
+          return flat(f.player.pos, b) < 0.5 ? inp({ yaw: f.yaw }) : f.pace('run', b);
+        });
+        const secs = again ? f.sim.time - t0 : Infinity;
+        took.push(secs);
+        idles.push(idle);
+        const may = Math.hypot(idle.at.x - N.stands.at[0], idle.at.z - N.stands.at[1]) <= N.stands.at[2] ? N.stands.idle : N.idle;
+        if (secs > within || idle.secs > may) bad.push(`${name}, run ${n + 1}: ${s1(inFor)} s on the ring, out at ${where(b)}: ${him.id} ${again ? `after ${s1(secs)} s` : `not in 12 s, he is ${him.awareness()} at ${where(him.pos)}`}, idle for ${s1(idle.secs)} s at ${where(idle.at)}`);
       }
-      const deep = { x: a.x + (RING.x - a.x) * 0.3, z: a.z + (RING.z - a.z) * 0.3 }, until = rng.range(0.7, 3);
-      let inFor = 0;
-      f.run(10, () => {
-        if (on(f.player.pos)) inFor += FIXED_DT;
-        return inFor >= until ? true : flat(f.player.pos, deep) < 0.5 ? inp({ yaw: f.yaw }) : f.pace('run', deep);
-      });
-      const out = f.run(10, () => (on(f.player.pos) ? f.pace('run', b) : true)), t0 = f.sim.time;
-      const has = () => { const k = (him as unknown as { debug(): BanditDebug }).debug(); return k.awareness === 'alert' && !!k.lastKnown && flat(k.lastKnown, f.player.pos) <= N.known; };
-      const again = out && f.run(8, () => (has() ? true : flat(f.player.pos, b) < 0.5 ? inp({ yaw: f.yaw }) : f.pace('run', b))), secs = again ? f.sim.time - t0 : Infinity;
-      took.push(secs);
-      if (secs > N.within) bad.push(`run ${n + 1}: ${s1(inFor)} s on the ring, out at ${where(f.player.pos)}: ${him.id} `
-        + `${again ? `after ${s1(secs)} s` : `not in 8 s, he is ${him.awareness()} at ${where(him.pos)}`}`);
-    }
-    tell('4a out of the ring again', [`on him again within ${N.within} s in ${took.filter((q) => q <= N.within).length} of ${RUNS}`, `median ${s1(med(took))} s, worst ${s1(most(took))} s`,
-      `never on him at all in ${never.length}${took.length ? '' : ': THIS ROW SHOWS NOTHING'}`], [...bad, ...never]);
-    expect.soft(took.length, 'this row shows nothing: no watchman was ever on him').toBeGreaterThan(0);
-    // 14 of 20, accepted by name (the Mechanics Lead 8ea33c95): on the ground of a battle he is seen and heard only by its own, so a watchman may lose him there. That the rim is no free way out, 4c holds
-    expect.soft((bad.length + never.length) / RUNS, `share of the runs in which he is not on him again within ${N.within} s`).toBeLessThanOrEqual(0.3);
+      const worst = idles.reduce((p, q) => (q.secs > p.secs ? q : p), { secs: 0, at: south });
+      lines.push(`${name}: on him again within ${within} s in ${took.filter((q) => q <= within).length} of ${each}, ${took.map((q) => (q === Infinity ? 'lost' : s1(q))).join(' ')} s; idle for ${s1(worst.secs)} s at the longest, at ${where(worst.at)}`);
+      expect.soft(took.length, `this row shows nothing: ${name}: no watchman was ever on him`).toBeGreaterThan(0);
+    });
+    tell('4a out of the ring again', lines, bad);
+    expect.soft(bad, 'runs over the bars').toEqual([]);
   });
 
   interface Rim {
