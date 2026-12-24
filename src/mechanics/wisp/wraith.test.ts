@@ -584,4 +584,76 @@ describe('the wraith in a heart battle (wraith.ts)', () => {
     expect([guard.view().hidden, guard.view().presence, guard.view().untargetable]).toEqual([false, undefined, undefined]);
     expect(guard.pos).toEqual(POST);
   });
+
+  it('on its own ground with cover blocking sight or charge lane (west lantern corner, heart well, great tree, tall marker): seeks a clear spot and opens its first warning within 4 s without returning', () => {
+    // GUARDS runHover() LOS/charge-lane seeking (Captain bb1a1448, Lead 09cb2dac)
+    // Cove corner: west cliff wall at x=-3.5 + west stone lantern between player (0, 8) and wraith (-1, 2) -> stalls 26 s on main without cure
+    const coveSolids: Level['solids'] = [
+      { id: 900, material: 'stone', tag: 'cliff', box: box3(-6, 0, -5, -3.2, 8, 15) },
+      { id: 901, material: 'stone', tag: 'mausoleum-lantern', shape: 'cylinder', box: box3(-1.3, 0, 6.1, -0.3, 2.2, 7.1) },
+      { id: 902, material: 'stone', tag: 'grave', box: box3(-1.6, 0, 1.4, -0.6, 1.4, 2.2) },
+    ];
+    const cases: { name: string; solids: Level['solids']; player: Vec3; wraith: Vec3 }[] = [
+      { name: 'tomb west lantern corner', solids: coveSolids, player: at(0, 0, 8), wraith: at(-2.5, 0, 1.5) },
+      { name: 'heart well (r=1.4, h=3.0)', solids: [{ id: 910, material: 'stone', tag: 'heart-well', shape: 'cylinder', box: box3(-1.4, 0, 8.6, 1.4, 3.0, 11.4) }], player: at(0, 0, 7), wraith: at(0, 0, 13) },
+      { name: 'great tree (r=1.32, h=12)', solids: [{ id: 911, material: 'wood', tag: 'trunk', shape: 'cylinder', box: box3(-1.32, 0, 8.68, 1.32, 12, 11.32) }], player: at(0, 0, 7), wraith: at(0, 0, 13) },
+      { name: 'tall marker (r=0.46, h=2.2)', solids: [{ id: 912, material: 'stone', tag: 'mourners-marker', shape: 'cylinder', box: box3(-0.46, 0, 9.54, 0.46, 2.2, 10.46) }], player: at(0, 0, 7), wraith: at(0, 0, 13) },
+    ];
+    for (const c of cases) {
+      const level = makeLevel(c.solids);
+      const w = setupReal([], c.player, level, 0);
+      const wr = createWraith(makeSpawn({ ground: [box3(-20, 0, -5, 20, 0, 25)] }), level) as WraithActor;
+      w.sim.add(wr);
+      wr.pos.x = c.wraith.x; wr.pos.y = c.wraith.y; wr.pos.z = c.wraith.z;
+      (wr as unknown as { setSeq: (s: string) => void }).setSeq('hover');
+      (wr as unknown as { inPictureT: number }).inPictureT = WRAITH.inPictureBeforeWarn;
+      let warnedAt = -1;
+      let returned = false;
+      for (let i = 0; i < Math.round(4.0 / FIXED_DT); i++) {
+        w.step(look(0));
+        const seq = wr.currentSeq();
+        if (seq === 'return') returned = true;
+        if (seq === 'windup' || seq === 'dash') { warnedAt = w.sim.time; break; }
+      }
+      expect(returned, `${c.name}: must not enter return while player is on its ground`).toBe(false);
+      expect(warnedAt, `${c.name}: must open first warning within 4 s (got ${warnedAt})`).toBeGreaterThan(0);
+    }
+  });
+
+  it('player leaves its ground: still returns to post after disengageTime (8 s)', () => {
+    // GUARDS runHover() !onOwnGround disengage path
+    const s = stage(at(0, 0, 5), 0, { ground: [box3(-20, 0, 0, 20, 0, 25)] });
+    s.step(look(0), 10);
+    expect(s.wraith.currentSeq()).toBe('hover');
+    // Move player off ground (z = -6)
+    s.player.pos.z = -6;
+    let returned = false;
+    for (let i = 0; i < Math.round(9.0 / FIXED_DT); i++) {
+      s.step(look(0), 1);
+      if (s.wraith.currentSeq() === 'return' || s.wraith.currentSeq() === 'idle') { returned = true; break; }
+    }
+    expect(returned).toBe(true);
+  });
+
+  it('open ground over 20 s: step-for-step identical to main (LOS-seeking never fires in plain sight)', () => {
+    // GUARDS runHover() invariance in open ground (Lead 09cb2dac)
+    const s = stage(at(0, 0, 5), 0);
+    const snaps: string[] = [];
+    for (let i = 0; i < Math.round(20 / FIXED_DT); i++) {
+      s.step(look(0), 1);
+      if (i % 120 === 0) snaps.push(`${i}:${s.wraith.currentSeq()}:${s.wraith.pos.x.toFixed(3)},${s.wraith.pos.z.toFixed(3)}`);
+    }
+    expect(snaps).toEqual([
+      '0:hover:0.000,14.000',
+      '120:recover:-0.095,6.196',
+      '240:hover:-0.320,9.037',
+      '360:hover:-2.026,12.483',
+      '480:recover:-0.373,5.748',
+      '600:hover:-1.349,8.479',
+      '720:hover:-3.899,11.309',
+      '840:recover:-0.530,5.239',
+      '960:hover:-2.167,7.572',
+      '1080:hover:-5.387,9.673',
+    ]);
+  });
 });
