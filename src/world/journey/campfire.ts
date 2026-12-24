@@ -18,7 +18,7 @@ type P2 = readonly [number, number];
 const mm = (v: number) => Math.round(v * 1000) / 1000;
 
 /** the clearing and its wood on or off (off: the camp woods stand there as before) */
-export const CAMPFIRE_ON = { on: false };
+export const CAMPFIRE_ON = { on: true };
 
 export const CAMPFIRE = {
   /** the level ring (campfireGround.ts) */
@@ -36,10 +36,13 @@ export const CAMPFIRE = {
   screen: { eye: 1.6, at: 7.2, from: 3, to: 11, off: 0.4, scale: 1.25, top: 2.2 },
   /** THE OPEN SIDE, from the lane round to the north: cherries in rows behind one another, so that he looks into a wood from the ring (the user: "dense back there"), with low ferns under them and NO
    *  thick growth. Nothing there hides a man: the two watchmen by the stair keep their open ground, and it stays a second way in, past them (the Mechanics Lead 1f9db4a6). `area`: x0, z0, x1, z1; its east
-   *  edge keeps off the bank of the moat round the fort (banditMoat.ts). `space`: m between two of them, `rocks`, `post`: m from the round rocks' middle and from a watchman's places, `fern`: how near to those */
-  side: { area: [-49, -147, -36.4, -115], space: 3.3, ring: 13, rocks: 4.4, post: 5, scale: [1, 1.25], step: 0.5, fern: 3 },
-  /** … `tall`: nearer to the ring's centre only low ferns grow. He fights with his back to the wood, and the camera then hung inside the shrubs */
-  under: { step: 1.5, clear: 0.4, ring: 12.3, tall: 15, lane: 1.4 },
+   *  edge keeps off the bank of the moat round the fort (banditMoat.ts). `space`: m between two of them, `rocks`, `post`: m from the round rocks' middle and from a watchman's places, `fern`: how near to those.
+   *  `free` (x, z, m): no cherry here, though its place stays taken for the others: behind it a watchman a metre away lost him for 8 s (campfireWay row 7; the Mechanics Lead 8ea33c95) */
+  side: { area: [-49, -147, -36.4, -115], space: 3.3, ring: 13, rocks: 4.4, post: 5, scale: [1, 1.25], step: 0.5, fern: 3, free: [-40.2, -129.7, 0.6] },
+  /** … `tall`: nearer to the ring's centre only low ferns grow. He fights with his back to the wood, the ring's edge at 12 m, and the camera hangs 6.5 m behind him: with shrubs
+   *  from 15 m on they hid a white's leap that hit him (campfireSight.mjs, ordinary 12).
+   *  `bank`: where the ground within `r` of the centre rises more than `up` over the ring, no fern grows either: the slope presses the camera down among them (decent 4) */
+  under: { step: 1.5, clear: 0.4, ring: 12.3, tall: 20, bank: { r: 18.5, up: 0.4 }, lane: 1.4 },
   /** the dense growth keeps this far from the ring's centre and from the lane's middle; its boxes are the camp woods', but more of them may be
    *  needed: they follow a round edge and a bend */
   growth: { ring: 12.3, lane: 1.3, max: 45 },
@@ -148,7 +151,10 @@ export function journeyCampfire(ctx: JourneyCtx): LegStructures {
   for (const [x, z] of woodPoints(rng, C.under.step)) {
     if (ringD(x, z) < C.under.ring || laneD(x, z) < C.under.lane || !inside(x, z) || !clearOf(x, z, C.under.clear)) continue;
     const shrub = rng.chance(0.55) && ringD(x, z) >= C.under.tall;
-    P.decor('grass', x, z, { scale: shrub ? rng.range(1.5, 2.5) : rng.range(0.9, 1.4), seed: rng.int(1, 1 << 30), yaw: rng.range(0, Math.PI * 2), tag: shrub ? 'shrub' : 'fern' });
+    const plant = { scale: shrub ? rng.range(1.5, 2.5) : rng.range(0.9, 1.4), seed: rng.int(1, 1 << 30), yaw: rng.range(0, Math.PI * 2), tag: shrub ? 'shrub' : 'fern' };
+    // (after the dice, so that no other plant changes)
+    if (ringD(x, z) < C.under.bank.r && h(x, z) > C.ring.y + C.under.bank.up) continue;
+    P.decor('grass', x, z, plant);
   }
 
   // --- the dense growth: large, overlapping boxes (denseCover.ts), as in the camp woods, round the ring and the lane
@@ -174,7 +180,10 @@ export function journeyCampfire(ctx: JourneyCtx): LegStructures {
       const scale = own.range(...S.scale), seed = own.int(1, 1 << 30), r = radius(x, z, scale, seed);
       if (ringD(x, z) < S.ring + r || laneD(x, z) < C.lane.half + C.cherry.lane + r || !farFrom(trunks, x, z, S.space) || slope(x, z) >= W.slope || h(x, z) > W.cherry.footMax) continue;
       if (Math.hypot(x - W.rocks.at[0], z - W.rocks.at[1]) < S.rocks + r || posts(x, z) < S.post + r) continue;
-      if (clearOf(x, z, C.cherry.clear + r) && toEdge(x, z) >= W.contain + 0.6 && !byShelf(x, z, W.shelf.off + 1)) cherry(x, z, scale, seed);
+      if (clearOf(x, z, C.cherry.clear + r) && toEdge(x, z) >= W.contain + 0.6 && !byShelf(x, z, W.shelf.off + 1)) {
+        if (Math.hypot(x - S.free[0], z - S.free[1]) < S.free[2]) trunks.push([x, z]);
+        else cherry(x, z, scale, seed);
+      }
     }
     for (const [x, z] of spots(C.under.step)) {
       if (ringD(x, z) < C.under.ring || laneD(x, z) < C.under.lane || inside(x, z) || posts(x, z) < S.fern || slope(x, z) >= W.slope || !clearOf(x, z, C.under.clear) || !farFrom(trunks, x, z, 0.8)) continue;

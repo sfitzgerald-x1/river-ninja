@@ -15,7 +15,7 @@ import { feet } from './leg2';
 
 type P2 = readonly [number, number];
 
-export const CAMPFIRE_FIGHT_ON = { on: false };
+export const CAMPFIRE_FIGHT_ON = { on: true };
 
 const MOUTH: P2 = CAMPFIRE.lane.line[CAMPFIRE.lane.line.length - 1];
 

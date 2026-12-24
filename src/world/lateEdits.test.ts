@@ -27,9 +27,10 @@ import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
 JOURNEY_STRETCH.on = false;
 // (the sakura maze off, and its ground, a late edit with a switch of its own, judged without it: the maze is planted on that ground, so without the
 // edits it is another wood altogether)
-const mazeWas = SAKURA_MAZE_ON.on;
-SAKURA_MAZE_ON.on = false;
-afterAll(() => { SAKURA_MAZE_ON.on = mazeWas; });
+// (the campfire's clearing off for the same reason: its wood is planted on its ring, and in the camp woods' place)
+const mazeWas = SAKURA_MAZE_ON.on, fireWas = CAMPFIRE_ON.on;
+SAKURA_MAZE_ON.on = CAMPFIRE_ON.on = false;
+afterAll(() => { SAKURA_MAZE_ON.on = mazeWas; CAMPFIRE_ON.on = fireWas; });
 
 // (the forest loop's own records — its structure exists only with the loop's grading on: the journey coder's
 // `forestLoop.testkit.ts`, on its loop branch; until that lands here the glob finds nothing and no record is excluded)
