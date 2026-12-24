@@ -287,7 +287,7 @@ export function leavesWay(ctx: SimContext, c: Vec3, radius: number): boolean {
 }
 
 /** The floor just under `at`, bare ground or a solid a body can stand on; null: there is none. */
-function floorUnder(physics: PhysicsWorld, at: Vec3): Vec3 | null {
+export function floorUnder(physics: PhysicsWorld, at: Vec3): Vec3 | null {
   const g = physics.groundHeight(at.x, at.z, at.y + 0.3);
   return Math.abs(g.y - at.y) <= 0.3 && !g.solid?.slideTop ? { x: at.x, y: g.y, z: at.z } : null;
 }
