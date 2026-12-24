@@ -1,7 +1,7 @@
 // THE WATCH, second version (watchV2.ts, `WATCH_V2_ON`, off by default) on the finished journey, seed 1: what stands there, that its
-// bare stone cannot be climbed and its edges can, and that nothing else changes. Then the real player: up the stair and round its fallen
-// flight, through all six lookouts, onto the gallery and onto the roof's peak, never inside a piece of it; up each outside climb without the stair;
-// not up the bare shaft; and not straight across the fallen flight.
+// bare stone cannot be climbed and its edges can, and that nothing else changes. Then the real player: up the stair, along the walk round its fallen
+// flight and up its one sill, through all six lookouts, onto the gallery and onto the roof's peak, never inside a piece of it; the break and each of
+// the two outside routes ten times over, his head never against anything; and not up the bare shaft.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level, type Solid } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -11,7 +11,7 @@ import { Sim } from '../../core/sim';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { buildJourney } from '../ascent/journey';
 import { capExitProblems, slideTopProblems } from '../slideTop';
-import { BAND_STEP, WATCH_V2 as W, WATCH_V2_TAGS as T, WATCH_V2_WHEEL as WHEEL, watchV2BrokenClimb, watchV2Climbs, watchV2Flights, watchV2Gap, type WatchHold } from './watchV2';
+import { BAND_STEP, WATCH_V2 as W, WATCH_V2_TAGS as T, WATCH_V2_WHEEL as WHEEL, watchV2BreakHolds, watchV2Flights, watchV2Gap, watchV2Routes, watchV2Walk, type WatchHold } from './watchV2';
 import { WATCH_V2_ON } from './watchV2On';
 
 const LONG = 600_000;
@@ -25,6 +25,10 @@ const build = (on: boolean): Level => {
 const FALLEN = W.broken.flight;
 /** on lookout 4's side: `u` m out from the axis, `v` m along the stair's way (west, towards lookout 5) */
 const north = (u: number, v: number): XZ => ({ x: W.x - v, z: W.z + u });
+/** entries of the climbs' lists before this version, walks between two jumps and all: 62 on the four sides, 5 round the turret (54 stones built for them) */
+const HOLDS_BEFORE = 67;
+/** what no hold may have over it, however high */
+const OVERHEAD = new Set<string>([T.stair, T.landing, T.bay, T.bayRoof, T.bracket]);
 const inRange = (s: Solid) => s.id <= W.firstId && s.id >= W.lastId;
 const name = (s: Solid) => `${s.tag ?? s.material} #${s.id}`;
 /** `u` m out from the axis on landing `k`'s side (1 west, 2 south, 3 east, 4 north ...) */
@@ -59,81 +63,86 @@ describe('the watch, second version (seed 1)', () => {
     expect(tagged(T.shaft).map((s) => s.climbable)).toEqual(W.drums.map(() => false));
     // (with the drums: the footings hidden in them, and the first flight, which is closed down to the ground)
     const bare = (s: Solid) => s.tag === T.shaft || (s.tag === T.footing && s.material === 'stone') || (s.tag === T.stair && s.box.min.y === W.foot);
-    const sheer = new Set<string>([T.bayRoof, T.rail, T.axle, T.frame, T.cliff, T.turret, T.broken]);
+    const sheer = new Set<string>([T.bayRoof, T.rail, T.axle, T.frame, T.cliff, T.broken, T.breakRubble, T.breakRail]);
     // (the lookouts' square posts, not the roof's round ones; the struts and corbels, not the beams 0.35 m high they belong to)
     const slim = (s: Solid) => (s.tag === T.post && s.shape !== 'cylinder') || (s.tag === T.bracket && s.box.max.y - s.box.min.y > 0.36);
     expect(mine.filter((s) => s.climbable !== !(bare(s) || sheer.has(s.tag ?? '') || slim(s))).map(name)).toEqual([]);
     expect(mine.filter((s) => s.material === 'rock' && s.climbable).map(name)).toEqual([]);
   });
 
-  it('has a climb of edges on each side, no two holds more than BAND_STEP apart, with room to stand on each', () => {
-    const climbs = watchV2Climbs();
-    expect(climbs.map((c) => c.side)).toEqual([1, 2, 3, 4]);
-    expect(tagged(T.band).length).toBeGreaterThan(0);
-    expect(tagged(T.ledge).length).toBeGreaterThan(0);
-    for (const { side, holds } of climbs) {
-      let was = ph.terrainHeight(holds[0].from.x, holds[0].from.z);
-      for (const [i, h] of holds.entries()) {
-        const at = `side ${side}, hold ${i} at ${h.top}`;
-        // (the meadow is not quite level: 0.1 m for the first)
-        expect(h.top - was, at).toBeLessThanOrEqual(BAND_STEP + (i ? 1e-6 : 0.1));
-        was = h.top;
-        const hit = ph.groundHeight(h.on.x, h.on.z, h.top + 0.05);
-        expect(hit.y, `${at}: its top`).toBeCloseTo(h.top, 2);
-        expect(hit.solid && inRange(hit.solid) && hit.solid.climbable && hit.solid.tag !== T.stair, `${at}: ${hit.solid && name(hit.solid)}`).toBe(true);
-        const { x, z } = h.on;
-        expect(ph.querySolids(box3(x - 0.35, h.top + 0.02, z - 0.35, x + 0.35, h.top + 1.72, z + 0.35)).map(name), `${at}: room to stand`).toEqual([]);
+  /** his body at `p`, its feet at `y`, `up` m high */
+  const body = (p: XZ, y: number, up: number) => box3(p.x - 0.35, y + 0.02, p.z - 0.35, p.x + 0.35, y + up, p.z + 0.35);
+  /** hold by hold from a floor at `was`: its top, its room, the sky over it and over the place he jumps from */
+  const checkHolds = (what: string, holds: WatchHold[], was: number): void => {
+    for (const [i, h] of holds.entries()) {
+      const at = `${what}, hold ${i} at ${h.top}`;
+      expect(h.top - was, at).toBeLessThanOrEqual(BAND_STEP + 1e-6);
+      const hit = ph.groundHeight(h.on.x, h.on.z, h.top + 0.05);
+      expect(hit.y, `${at}: its top`).toBeCloseTo(h.top, 2);
+      expect(hit.solid && inRange(hit.solid) && hit.solid.climbable && hit.solid.tag !== T.stair, `${at}: ${hit.solid && name(hit.solid)}`).toBe(true);
+      expect(ph.querySolids(body(h.on, h.top, 2.2)).map(name), `${at}: 2.2 m free over it`).toEqual([]);
+      if (!h.walk) {
+        expect(ph.querySolids(body(h.on, h.top, 60)).filter((s) => OVERHEAD.has(s.tag ?? '')).map(name), `${at}: no floor, tread or lookout's roof over it`).toEqual([]);
+        // (a plain jump lifts his feet 2.2 m, so his head 3.9 m)
+        expect(ground(h.from, was + 0.05), `${at}: where he jumps from`).toBeCloseTo(was, 2);
+        expect(ph.querySolids(body(h.from, was, 3.95)).map(name), `${at}: a whole jump free over the take-off`).toEqual([]);
       }
+      was = h.top;
     }
-    // each band and each foothold: at least 0.8 m clear of the drum behind it, 1.2 m wide
-    for (const { side, holds } of climbs) for (const { pieces: [p, ...more] } of holds) {
-      if (!p || more.length) continue;
-      const alongX = side % 2 === 1, { min, max } = p.box;
-      const outer = alongX ? Math.max(W.x - min.x, max.x - W.x) : Math.max(W.z - min.z, max.z - W.z);
-      const inner = alongX ? Math.min(Math.abs(W.x - min.x), Math.abs(max.x - W.x)) : Math.min(Math.abs(W.z - min.z), Math.abs(max.z - W.z));
+  };
+
+  it('has just two ways up its outside, parts of the building under open sky, and at most 16 holds in all', () => {
+    const routes = watchV2Routes(), crossing = watchV2BreakHolds();
+    expect(routes.map((r) => r.name)).toEqual(['beams', 'cornice']);
+    const all = [...routes.flatMap((r) => r.holds), ...crossing], built = all.flatMap((h) => h.pieces);
+    console.log(`THE WATCH, climbing holds: ${HOLDS_BEFORE} before, ${all.length} now (${built.length} built for it, 54 before): ${routes.map((r) => `${r.name} ${r.holds.length}`).join(', ')}, the break ${crossing.length}`);
+    expect(all.length).toBeLessThanOrEqual(16);
+    expect(all.length).toBeLessThan(HOLDS_BEFORE / 4);
+    // (every band, ledge and sill there is belongs to one of these: no loose stone is left)
+    expect(built.length).toBe([T.band, T.ledge, T.breakSill].flatMap(tagged).length);
+    for (const r of routes) checkHolds(r.name, r.holds, W.landings[r.from - 1].y);
+    // each one built stands at least 0.8 m clear of the drum behind it (the block on the gallery's rim has none)
+    for (const { box: { min, max }, tag } of built) {
+      if (max.y > W.gallery.y) continue;
       const drum = W.drums.find((d) => max.y < d.top - 0.1)?.r ?? W.drums[W.drums.length - 1].r;
-      const label = `${p.tag}, side ${side}, top ${max.y}`;
-      expect(outer - (max.y > W.gallery.y ? inner : drum), `${label}: deep`).toBeGreaterThanOrEqual(0.8);
-      expect(alongX ? max.z - min.z : max.x - min.x, `${label}: wide`).toBeGreaterThanOrEqual(1.2 - 2e-3);
+      const far = Math.max(Math.abs(min.x - W.x), Math.abs(max.x - W.x), Math.abs(min.z - W.z), Math.abs(max.z - W.z));
+      expect(far - drum, `${tag}, top ${max.y}: clear of the wall`).toBeGreaterThanOrEqual(0.8);
     }
-    // under each lookout's lip, out past it: a foothold at most BAND_STEP below its floor, and one at most BAND_STEP below its cover's top
-    W.landings.forEach(({ y, r1 }, i) => {
-      const lip = r1 + W.bay.deep, tops = (u: number) => ph.groundHeight(out(i + 1, u).x, out(i + 1, u).z, y - 1).y;
-      expect(y - tops(r1 - 1), `lookout ${i + 1}`).toBeLessThanOrEqual(BAND_STEP);
-      expect(y + W.bay.cover - tops(lip + 1.35), `lookout ${i + 1}`).toBeLessThanOrEqual(BAND_STEP + 1e-6);
-    });
   });
 
-  it('has lost its fifth flight: over 10 m between the two broken treads, a sheer round turret between them, and a way round by edges', () => {
-    console.log(`THE WATCH, the fallen flight: ${watchV2Gap().toFixed(2)} m between the broken treads`);
-    expect([W.landings[FALLEN - 1].y, W.landings[FALLEN].y]).toEqual([68.5, 73]);
+  it('has lost its fifth flight: 0.9 m of walk along the shaft is left, nothing over it, and one sill at its end', () => {
+    const [lo, hi] = [W.landings[FALLEN - 1].y, W.landings[FALLEN].y];
+    expect([lo, hi]).toEqual([68.5, 73]);
     expect(watchV2Gap()).toBeGreaterThan(10);
-    // (between the landings' ends nothing of the stair is left, and nothing to stand on along its line but the two broken treads)
-    const { steps } = watchV2Flights()[FALLEN], [lo, hi] = [W.landings[FALLEN - 1].y, W.landings[FALLEN].y];
     expect(tagged(T.stair).filter((s) => s.box.max.y > lo + 1e-3 && s.box.max.y < hi - 1e-3).map(name)).toEqual([]);
-    for (const p of steps) {
-      const { x, z } = p;
-      if (W.x - x < 2 + W.broken.stub || z - W.z < 2 + W.broken.stub) continue;
-      expect(ground({ x, z }, p.y + 0.4), `under step (${x.toFixed(2)}, ${z.toFixed(2)})`).toBeLessThan(W.broken.turret.foot);
-    }
-    expect(tagged(T.broken).length).toBe(3);
-    const [turret] = tagged(T.turret);
-    expect(tagged(T.turret).length).toBe(1);
-    // (round and not climbable: the motor takes no wall run, no kick and no climb on it; its top over his highest plain edge from lookout 4's cover)
-    expect([turret.shape, turret.climbable]).toEqual(['cylinder', false]);
-    expect(turret.box.max.y).toBeGreaterThan(lo + W.bay.cover + 4.5 + 1.7 + 0.45 + 0.05);
+    expect([tagged(T.broken).length, tagged(T.breakSill).length, tagged(T.breakRubble).length, tagged(T.breakRail).length]).toEqual([3, 1, 3, 2]);
+    // the turret is gone: nothing sheer stands in the gap
+    expect(mine.filter((s) => s.tag === 'watch-turret').map(name)).toEqual([]);
 
-    const holds = watchV2BrokenClimb();
+    const { walk: Q } = W.broken, { steps } = watchV2Walk(), course = tagged(T.breakWalk);
+    expect(course.length).toBe(Q.n);
+    // (KNOWN: the lookouts stand a quarter turn apart, and past lookout 5's edge its floor and the sixth flight hang over the wall: no 135 degrees)
+    console.log(`THE WATCH, the walk round the break: ${(Q.a1 - Q.a0 + (2 * Q.disc * 180) / Math.PI / Q.r).toFixed(1)} degrees of the shaft, ${lo} to ${steps[steps.length - 1].y} m`);
     let was: number = lo;
-    for (const [i, h] of holds.entries()) {
-      const at = `hold ${i} at ${h.top}`;
-      expect(h.top - was, at).toBeLessThanOrEqual(BAND_STEP);
-      was = h.top;
-      expect(ph.groundHeight(h.on.x, h.on.z, h.top + 0.05).y, `${at}: its top`).toBeCloseTo(h.top, 2);
-      const { x, z } = h.on;
-      expect(ph.querySolids(box3(x - 0.35, h.top + 0.02, z - 0.35, x + 0.35, h.top + 1.72, z + 0.35)).map(name), `${at}: room to stand`).toEqual([]);
+    for (const p of steps) { expect(p.y - was).toBeLessThanOrEqual(0.35); was = p.y; }
+    expect(was).toBeCloseTo(70.6, 3);
+    for (let a = Q.a0; a <= Q.a1; a += 0.5) for (let r = 8.03; r <= 8.9; r += 0.145) {
+      const p = { x: W.x - Math.sin((a * Math.PI) / 180) * r, z: W.z + Math.cos((a * Math.PI) / 180) * r }, y = ground(p, 70.65);
+      const at = `${a.toFixed(1)} degrees, ${r.toFixed(2)} m out`;
+      expect(y, `${at}: the walk`).toBeGreaterThan(68.6);
+      // (up to the gallery's beams, 6 m over it)
+      const over = ph.querySolids(box3(p.x - 0.01, y + 0.02, p.z - 0.01, p.x + 0.01, 76.7, p.z + 0.01)).filter((s) => s.tag !== T.breakWalk && s.tag !== T.breakSill);
+      expect(over.map(name), `${at}: over it`).toEqual([]);
     }
-    expect(was).toBe(hi);
+    const end = steps[steps.length - 1].y;
+    expect(tagged(T.breakSill)[0].box.max.y - end).toBeCloseTo(2.4, 3);
+    checkHolds('the break', watchV2BreakHolds(), end);
+    // the rubble and the torn rail: on lookout 4's floor, on his left as he goes to the break, out of his way
+    for (const s of [...tagged(T.breakRubble), ...tagged(T.breakRail)]) {
+      expect(s.box.min.y, name(s)).toBeGreaterThanOrEqual(lo);
+      expect(s.box.min.z, name(s)).toBeGreaterThan(north(10, 0).z);
+      expect(s.box.max.x, name(s)).toBeLessThan(north(0, 0.8).x);
+    }
   });
 
   it('moves nothing else: only the trees and plants on its ground go', () => {
@@ -276,7 +285,7 @@ describe('the watch, second version (seed 1)', () => {
     expect([(axle.box.min.y + axle.box.max.y) / 2, (axle.box.min.z + axle.box.max.z) / 2]).toEqual([expect.closeTo(WHEEL.center.y, 3), expect.closeTo(514, 3)]);
     expect(axle.box.min.x < WHEEL.center.x - half && axle.box.max.x > WHEEL.center.x).toBe(true);
     expect(tagged(T.frame).length).toBe(6);
-    // nothing solid where it turns but its axle and (KNOWN: the wheel's place is the lead's) the end of the west climb's first foothold
+    // nothing solid where it turns but its axle
     const c = WHEEL.center;
     const swept = on.solids.filter(({ box: b }) => b.max.x > c.x - half && b.min.x < c.x + half && Math.hypot(Math.max(b.min.y - c.y, 0, c.y - b.max.y), Math.max(b.min.z - c.z, 0, c.z - b.max.z)) < WHEEL.r);
     expect([...new Set(swept.map((s) => s.tag))].sort()).toEqual([T.axle]);
@@ -386,33 +395,72 @@ describe('the watch, second version (seed 1)', () => {
       }
     };
     const WALK = 0.45;
-    /** from lookout 4's floor round the fallen flight to lookout 5's, hold by hold */
-    const climbRound = (sim: Sim, p: Player): void => {
-      const rest = (n: number) => { for (let k = 0; k < n; k++) step(sim, p, W, 0); };
-      let was: number = W.landings[FALLEN - 1].y;
-      watchV2BrokenClimb().forEach((h: WatchHold, i) => {
-        const at = `the fallen flight, hold ${i} at ${h.top}`;
-        go(sim, p, h.from, 0.3, 0.1);
-        rest(15);
-        const there = () => p.body.grounded && Math.abs(p.pos.y - h.top) < 0.1;
-        // up: one plain jump, then jump once more in the hang. Down: the same jump at a walk, or (`walk`) over the edge
-        const up = h.top > was;
-        for (let k = 0; k < 240 && !there(); k++) step(sim, p, h.on, up ? 1 : WALK, h.walk ? {} : { down: true, press: k === 0 || (p.body.mode === 'ledgeHang' && k % 10 === 0) });
-        rest(15);
+    /** What went wrong on the way: his head against a piece of the Watch, a fall under the hold he left, a hang he did not get out of */
+    interface Trouble { head: string[]; falls: string[]; hangs: string[] }
+    const watch = (sim: Sim, p: Player): Trouble => {
+      const t: Trouble = { head: [], falls: [], hangs: [] }, { physics } = sim, move = physics.moveAndCollide.bind(physics);
+      physics.moveAndCollide = (...a) => {
+        const c = move(...a);
+        if (c.ceiling && inRange(c.ceiling)) t.head.push(`${name(c.ceiling)} at ${where(p)}`);
+        return c;
+      };
+      return t;
+    };
+    /** hold by hold from a floor at `was`, with forward and jump alone: one plain jump at each, and jump once more in the hang. `off`: how far
+     *  beside the best place he jumps from */
+    const climb = (sim: Sim, p: Player, what: string, holds: WatchHold[], was: number, t: Trouble, off: XZ = { x: 0, z: 0 }): void => {
+      holds.forEach((h, i) => {
+        const at = `${what}, hold ${i} at ${h.top}`;
+        go(sim, p, { x: h.from.x + off.x, z: h.from.z + off.z }, 0.3, 0.1);
+        for (let k = 0; k < 15; k++) step(sim, p, h.on, 0);
+        let hang = 0, low = p.pos.y;
+        if (h.walk) go(sim, p, h.on, WALK, 0.15);
+        else for (let k = 0; k < 240 && !(p.body.grounded && p.pos.y > h.top - 0.1); k++) {
+          step(sim, p, h.on, 1, { down: true, press: k === 0 || (p.body.mode === 'ledgeHang' && k % 10 === 0) });
+          low = Math.min(low, p.pos.y);
+          hang = p.body.mode === 'ledgeHang' ? hang + 1 : 0;
+          if (hang === 60) t.hangs.push(`${at}: ${where(p)}`);
+        }
+        for (let k = 0; k < 15; k++) step(sim, p, h.on, 0);
+        if (Math.min(low, p.pos.y) < Math.min(was, h.top) - 0.5) t.falls.push(`${at}: down to ${Math.min(low, p.pos.y).toFixed(2)}`);
         expect(p.body.grounded, `${at}: ${where(p)}`).toBe(true);
         expect(p.pos.y, `${at}: ${where(p)}`).toBeCloseTo(h.top, 1);
         was = h.top;
       });
     };
+    /** from lookout 4's floor along the walk, up the sill and on to lookout 5's floor */
+    const crossBreak = (sim: Sim, p: Player, t: Trouble, off?: XZ): void => {
+      const { steps, line } = watchV2Walk();
+      for (const q of line) {
+        go(sim, p, q, WALK, 0.25);
+        if (p.pos.y < W.landings[FALLEN - 1].y - 0.1) t.falls.push(`off the walk: ${where(p)}`);
+      }
+      climb(sim, p, 'the break', watchV2BreakHolds(), steps[steps.length - 1].y, t, off);
+    };
+    const RUNS = Array.from({ length: 10 }, (_, i) => i);
+    /** run `i`'s own offset, up to 8 cm to every side */
+    const aside = (i: number): XZ => ({ x: 0.08 * Math.cos(i * 2.4), z: 0.08 * Math.sin(i * 2.4) });
+    /** ten runs, each with an offset of its own: all of them must arrive, and nothing may go wrong on any */
+    const tenOutOfTen = (what: string, run: (i: number) => Trouble): void => {
+      const bad: string[] = [];
+      for (const i of RUNS) {
+        try {
+          const t = run(i);
+          for (const k of ['head', 'falls', 'hangs'] as const) if (t[k].length) bad.push(`run ${i}, ${k} ${t[k].length}: ${t[k][0]}`);
+        } catch (e) { bad.push(`run ${i}: ${(e as Error).message}`); }
+      }
+      console.log(`THE WATCH, ${what}: ${RUNS.length - new Set(bad.map((b) => b.split(/[,:]/)[0])).size} of ${RUNS.length} runs clean${bad.map((b) => `\n  ${b}`).join('')}`);
+      expect(bad).toEqual([]);
+    };
 
-    it('runs up the stair from the ground, climbs round its fallen flight, looks out of all six bays, stands on the gallery and climbs onto the roof', () => {
+    it('runs up the stair from the ground, walks round its fallen flight, looks out of all six bays, stands on the gallery and climbs onto the roof', () => {
       const flights = watchV2Flights();
       const [a, b] = flights[0].line;
       const { sim, p } = start({ x: a.x - (b.x - a.x) * 1.5, z: a.z - (b.z - a.z) * 1.5 }, yawOf({ x: b.x - a.x, y: 0, z: b.z - a.z } as Vec3));
-      const hp = p.hp();
+      const hp = p.hp(), t = watch(sim, p);
       for (let k = 0; k < 20; k++) step(sim, p, a, 0);
       flights.forEach(({ line }, i) => {
-        if (i === FALLEN) climbRound(sim, p);
+        if (i === FALLEN) crossBreak(sim, p, t);
         else for (const q of line) go(sim, p, q, 1, 1);
         const k = i + 1, { y, r1 } = W.landings[i];
         go(sim, p, out(k, r1 - 1.5), WALK, 0.4);
@@ -427,6 +475,7 @@ describe('the watch, second version (seed 1)', () => {
       expect(p.body.grounded).toBe(true);
       expect(p.pos.y, `the gallery: ${where(p)}`).toBeCloseTo(77.6, 1);
       expect(dist(p, W), `clear of the eaves: ${where(p)}`).toBeGreaterThan(W.roof.r + 0.35);
+      expect(t).toEqual({ head: [], falls: [], hangs: [] });
 
       // up beside the eaves, a second jump at the top of the first, then in to the roof's edge
       let jumps = 0, was = p.pos.y;
@@ -444,68 +493,43 @@ describe('the watch, second version (seed 1)', () => {
       expect([p.hp(), p.unstuckReturns, p.hazardReturns]).toEqual([hp, 0, 0]);
     }, LONG);
 
-    it.each([[1, 'west'], [2, 'south'], [3, 'east'], [4, 'north']] as const)('climbs the outside from the meadow, hold by hold, without the stair: side %i, the %s', (side: number, _name: string) => {
-      const { holds } = watchV2Climbs()[side - 1];
-      const { sim, p } = start(holds[0].from, yawOf({ x: W.x - holds[0].from.x, y: 0, z: W.z - holds[0].from.z }));
-      const hp = p.hp();
-      const noStair = () => {
-        const under = sim.physics.groundHeight(p.pos.x, p.pos.z, p.pos.y + 0.05);
-        if (p.body.grounded && under.solid?.tag === T.stair && p.pos.y - under.y < 0.1) throw new Error(`he is on the stair at ${where(p)}`);
-      };
-      holds.forEach((h, i) => {
-        const at = `side ${side}, hold ${i} at ${h.top}`;
-        go(sim, p, h.from, 0.3, 0.1);
-        for (let k = 0; k < 15; k++) step(sim, p, W, 0);
-        noStair();
-        if (h.walk) go(sim, p, h.on, WALK, 0.15);
-        else {
-          // one plain jump towards it, then press jump once in ledgeHang to mantle up
-          for (let k = 0; k < 240 && !(p.body.grounded && p.pos.y > h.top - 0.1); k++) step(sim, p, h.on, 1, { down: true, press: k === 0 || (p.body.mode === 'ledgeHang' && k % 10 === 0) });
-        }
-        for (let k = 0; k < 15; k++) step(sim, p, W, 0);
-        noStair();
-        expect(p.body.grounded, `${at}: ${where(p)}`).toBe(true);
-        expect(p.pos.y, `${at}: ${where(p)}`).toBeCloseTo(h.top, 1);
+    it('walks round the break and jumps once, on to its sill, and goes on up to the gallery: ten times out of ten', () => {
+      tenOutOfTen('round the break to the gallery', (i) => {
+        const off = aside(i), from = north(9.5 + off.z, off.x);
+        const { sim, p } = start(from, yawOf({ x: -1, y: 0, z: 0 }), W.landings[FALLEN - 1].y);
+        const hp = p.hp(), t = watch(sim, p);
+        for (let k = 0; k < 10 + i; k++) step(sim, p, north(9.5, 5), 0);
+        crossBreak(sim, p, t, off);
+        expect(p.pos.y, `lookout 5: ${where(p)}`).toBeCloseTo(73, 1);
+        for (const q of watchV2Flights()[FALLEN + 1].line) go(sim, p, q, 1, 1);
+        go(sim, p, out(6, W.landings[5].r1 - 1.5), WALK, 0.4);
+        go(sim, p, out(6, 9.15), 0.3, 0.1);
+        expect(p.pos.y, `the gallery: ${where(p)}`).toBeCloseTo(77.6, 1);
+        expect([p.hp(), p.unstuckReturns, p.hazardReturns]).toEqual([hp, 0, 0]);
+        return t;
       });
-      // (the south one ends on the gallery: the way in there has no block to take the eaves from)
-      if (side !== W.landings.length % 4) {
-        go(sim, p, W, WALK, 0.3);
-        expect(p.pos.y, `the peak: ${where(p)}`).toBeCloseTo(86, 1);
-      } else expect(p.pos.y).toBeCloseTo(77.6, 1);
-      expect([p.hp(), p.unstuckReturns, p.hazardReturns]).toEqual([hp, 0, 0]);
     }, LONG);
 
-    // Straight across: at a sprint off lookout 4's end, on lines close to the shaft, along the stair's middle and outside the footholds.
-    // `inner`: he heads for lookout 5 itself; `outer`: round the turret's outside, then in to it. After the take-off he only holds forward (a ledge
-    // he meets he pulls himself up on): the double jump at the first one's top or late, the dash after it.
-    const kits: [string, { jump?: boolean; double?: number; dash?: number }][] = [
-      ['no jump', {}], ['a jump', { jump: true }], ['a double jump', { jump: true, double: 22 }], ['a late double jump', { jump: true, double: 36 }],
-      ['a double jump and a dash', { jump: true, double: 22, dash: 44 }], ['a late double jump and a late dash', { jump: true, double: 36, dash: 70 }],
-    ];
-    it.each(kits)('does not get across the fallen flight straight on, with %s', (_name, kit) => {
-      const across: string[] = [];
-      for (const u of [8.8, 9.5, 10.6]) for (const way of ['inner', 'outer'] as const) {
-        const from = north(u, -1.6), to = out(FALLEN + 1, 9.8);
-        const { sim, p } = start(from, yawOf({ x: -1, y: 0, z: 0 }), W.landings[FALLEN - 1].y);
-        for (let k = 0; k < 10; k++) step(sim, p, north(u, 5), 0);
-        expect(p.pos.y, `on lookout 4: ${where(p)}`).toBeCloseTo(68.5, 1);
-        const { turret: Q } = W.broken, clear = (Q.r + 0.6) * Math.SQRT1_2;
-        const corner = north(Q.u + clear, Q.v + clear);
-        let off = -1, past = false;
-        for (let k = 0; k < 300; k++) {
-          const v = W.x - p.pos.x;
-          if (off < 0 && v > 2.2) off = 0;
-          else if (off >= 0) off++;
-          past ||= dist(p, corner) < 1.2 || p.pos.z < corner.z;
-          const aim = off < 0 ? north(u, 5) : way === 'outer' && !past ? corner : to;
-          const press = off >= 0 && ((!!kit.jump && off === 0) || off === kit.double);
-          step(sim, p, aim, 1, { sprint: true, down: press || (!!kit.jump && off > 0 && p.vel.y > 0), press, dash: off >= 0 && off === kit.dash });
-          const [du, dv] = [W.x - p.pos.x, p.pos.z - W.z];
-          // (lookout 5: its floor, its cover, and the ledge over it)
-          if (p.body.grounded && p.pos.y > 72.9 && du > 7 && dv < 2.4) { across.push(`u ${u}, ${way}: ${where(p)}`); break; }
+    it.each(watchV2Routes().map((r) => [r.name, r] as const))('climbs the outside by the %s with plain jumps alone: ten times out of ten', (what, { from, holds }) => {
+      tenOutOfTen(`outside by the ${what}`, (i) => {
+        const y = W.landings[from - 1].y, off = aside(i), s = holds[0].from;
+        const { sim, p } = start({ x: s.x + off.x, z: s.z + off.z }, yawOf({ x: holds[0].on.x - s.x, y: 0, z: holds[0].on.z - s.z }), y);
+        const hp = p.hp(), t = watch(sim, p);
+        for (let k = 0; k < 10 + i; k++) step(sim, p, holds[0].on, 0);
+        climb(sim, p, what, holds, y, t, off);
+        if (what === 'beams') {
+          // from the last beam on to the walk, and round the rest of the break like anybody else
+          const { steps, line } = watchV2Walk();
+          for (const q of line.slice(4)) go(sim, p, q, WALK, 0.25);
+          climb(sim, p, 'the break', watchV2BreakHolds(), steps[steps.length - 1].y, t, off);
+          expect(p.pos.y, `lookout 5: ${where(p)}`).toBeCloseTo(73, 1);
+        } else {
+          go(sim, p, W, WALK, 0.3);
+          expect(p.pos.y, `the peak: ${where(p)}`).toBeCloseTo(86, 1);
         }
-      }
-      expect(across).toEqual([]);
+        expect([p.hp(), p.unstuckReturns, p.hazardReturns]).toEqual([hp, 0, 0]);
+        return t;
+      });
     }, LONG);
 
     it('falls from the break onto the stair below, unhurt', () => {
@@ -523,7 +547,7 @@ describe('the watch, second version (seed 1)', () => {
     }, LONG);
 
     it("does not climb the shaft's bare face", () => {
-      // (between the east and the north, where no flight passes under 67 m and there is no band)
+      // (between the east and the north, where no flight passes under 67 m and there is no hold)
       const a = (335 * Math.PI) / 180;
       const from = { x: W.x - Math.sin(a) * 10.4, z: W.z + Math.cos(a) * 10.4 };
       const { sim, p } = start(from, yawOf({ x: W.x - from.x, y: 0, z: W.z - from.z }));
