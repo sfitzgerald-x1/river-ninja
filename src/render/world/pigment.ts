@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { sightAlpha, sightSelect, sightVertex } from '../ink/sight';
+import { sightAlpha, sightFragment, sightSelect, sightVertex } from '../ink/sight';
 import { riverGeometry } from './river';
 import { tributaryWash, type Junction } from './tributary';
 import { riverWash, type Mouth } from './confluence';
@@ -283,10 +283,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       #include <fog_pars_fragment>
       varying vec3 p,n,tint;
       varying float finish;
-      #ifdef INK_SIGHT
-        uniform float sightPass;
-        varying float vGhost;
-      #endif
+      ${sightFragment}
       uniform sampler2D field;
       uniform vec3 sun;
       #ifdef YARD_LAMPS

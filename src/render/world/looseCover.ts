@@ -1,6 +1,7 @@
 import { BufferAttribute, MathUtils, Vector3, Vector4, type BufferGeometry, type Material } from 'three';
 import type { CharacterView } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
+import { bodySight } from '../ink/sight';
 
 export function looseProp(tag?:string) {
   return tag==='crate' || tag==='barrel' || tag==='stable-crates' || tag==='stable-hay';
@@ -46,19 +47,15 @@ export function guardRadius(a:CharacterView) {
 // Project only foreground fragments onto a vertical plane through the
 // player's feet. All layers of a stack use the same screen-door sample:
 // the straps, planks, snow and back wall don't fill in each other's holes.
-const mask=`
+const mask=bodySight+`
+  uniform float looseHeight;
   varying vec4 vLoose;
   uniform vec4 looseFeet;
   uniform int guardCount;
   uniform vec4 guardRay[${guards}];
   float opening(vec3 ray) {
-    vec3 feet=looseFeet.xyz;
-    float d2=dot(feet.xz,feet.xz);
-    float t=dot(ray.xz,feet.xz)/max(.001,d2);
-    if(t<=0. || t>=1.) return 0.;
-    vec3 gap=ray/t-feet;
-    gap.y=(gap.y-.45)*.84;
-    float amount=looseFeet.w*(1.-smoothstep(1.28,2.2,length(gap)))*smoothstep(0.,.14,(1.-t)*sqrt(d2));
+    vec3 chest=looseFeet.xyz+vec3(0.,.6*looseHeight,0.);
+    float amount=looseFeet.w*bodyOpening(ray,chest,looseHeight,1.);
     if(amount<=0.) return 0.;
     for(int i=0;i<${guards};i++) {
       if(i>=guardCount) break;
@@ -76,6 +73,7 @@ export class LooseCover {
   private readonly rigs=Array.from({length:guards},()=>new Vector4());
   private readonly count={value:0};
   private phase=0;
+  private readonly height={value:0};
 
   reset() { this.phase=this.feet.w=this.count.value=0; }
 
@@ -89,6 +87,7 @@ export class LooseCover {
     const on=cue?.on && (cue.at.x-p.x)**2+(cue.at.z-p.z)**2<=4.00001 && Math.abs(cue.at.y-p.y)<=1.5;
     this.phase=MathUtils.clamp(this.phase+Math.max(0,dt)/(on ? .095 : -.12),0,1);
     this.eye.copy(eye);
+    this.height.value=player.height;
     this.feet.set(p.x-eye.x,p.y-eye.y,p.z-eye.z,MathUtils.smoothstep(this.phase,0,1));
     this.count.value=0;
     if(!this.phase) return;
@@ -101,10 +100,10 @@ export class LooseCover {
       if(a.kind==='player' || a.awareness==='alert' || a.hp<=0 || a.presence===0) continue;
       const x=a.pos.x-eye.x, y=a.pos.y+a.height*.5-eye.y, z=a.pos.z-eye.z;
       // Reject spheres outside the cone before using a uniform. At the
-      // player's plane the widest opening fits a radius of 2.2/.84.
+      // player's plane this conservative cone includes the full rig.
       const radius=guardRadius(a), r=radius+.18, far=((x*fx+z*fz)/side+r)/side;
       const t=Math.max(0,(x*fx+y*fy+z*fz)/d2);
-      if(far<=0 || (x-fx*t)**2+(y-fy*t)**2+(z-fz*t)**2>(r+far*2.2/.84)**2) continue;
+      if(far<=0 || (x-fx*t)**2+(y-fy*t)**2+(z-fz*t)**2>(r+far*(this.height.value+.74))**2) continue;
       if(this.count.value===guards) { this.feet.w=0; return; }
       this.rigs[this.count.value++].set(x,y,z,radius);
     }
@@ -115,8 +114,9 @@ export class LooseCover {
     const x=point.x-this.eye.x,y=point.y-this.eye.y,z=point.z-this.eye.z,f=this.feet;
     const d2=f.x*f.x+f.z*f.z,t=(x*f.x+z*f.z)/Math.max(.001,d2);
     if(!f.w || t<=0 || t>=1) return 0;
-    const gap=Math.hypot(x/t-f.x,(y/t-f.y-.45)*.84,z/t-f.z);
-    let amount=f.w*(1-MathUtils.smoothstep(gap,1.28,2.2))*MathUtils.smoothstep((1-t)*Math.sqrt(d2),0,.14);
+    const dy=y/t-f.y;
+    const gap=Math.hypot(x/t-f.x,dy-MathUtils.clamp(dy,0,this.height.value),z/t-f.z);
+    let amount=f.w*(1-MathUtils.smoothstep(gap,.62,.74))*MathUtils.smoothstep((1-t)*Math.sqrt(d2),0,.13);
     for(let i=0;i<this.count.value;i++) {
       const r=this.rigs[i],along=Math.max(0,(r.x*x+r.y*y+r.z*z)/(x*x+y*y+z*z));
       amount*=MathUtils.smoothstep(Math.hypot(r.x-along*x,r.y-along*y,r.z-along*z),r.w,r.w+.18);
@@ -127,6 +127,7 @@ export class LooseCover {
   bind(material:Material) {
     material.onBeforeCompile=shader=>{
       shader.uniforms.looseFeet={value:this.feet};
+      shader.uniforms.looseHeight=this.height;
       shader.uniforms.guardCount=this.count;
       shader.uniforms.guardRay={value:this.rigs};
       shader.vertexShader='attribute float loose; varying vec4 vLoose;\n'+shader.vertexShader.replace(main,`$&
