@@ -100,6 +100,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private clouds?: ReturnType<typeof wetWash>;
   private updateFog?: ReturnType<typeof surveyFog>;
   private grove?: Grove;
+  private readonly coverListeners:(()=>void)[]=[];
   private village?: Village;
   private villageGates?: VillageGates;
   private bars?: CourtBars;
@@ -506,6 +507,13 @@ export class InkWorldRenderer implements WorldRenderer {
     const stretch=STRETCH_OF.get(level);
     if(stretch) STRETCH_OF.set(forest,stretch);
     this.grove = new Grove(forest, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight,events);
+    if(events) {
+      // A short Phase step or a rescue can land inside our normal frame-motion tolerance.
+      const reset=()=>this.grove?.bodyCover.reset();
+      this.coverListeners.push(events.on('playerDied',reset),events.on('playerRespawn',reset),
+        events.on('playerReturned',reset),events.on('playerSpawn',reset),
+        events.on('abilityUsed',({id})=>{if(id==='phase') reset();}));
+    }
     // Keep the den's original crown, culling anchor and pond proxy. Only the
     // straight bark instance and its root paint give way to the sculpted tree.
     const maple=this.grove.trees.find(t=>t.tag==='den-maple' && t.kind==='maple' && t.stem.collidable);
@@ -772,6 +780,7 @@ export class InkWorldRenderer implements WorldRenderer {
   warmExtras() { return this.ponds.map(p => p.warmExtra()); }
 
   endRun(_victory: boolean) {
+    this.grove?.bodyCover.reset();
     this.loose.reset();
     for (const gate of this.gates.values()) gate.endRun();
   }
@@ -841,6 +850,9 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   dispose() {
+    for(const off of this.coverListeners) off();
+    this.coverListeners.length=0;
+    this.grove?.bodyCover.reset();
     this.sealed?.dispose(); this.sealed = undefined;
     this.canes?.dispose(); this.canes=undefined;
     this.sight.dispose();

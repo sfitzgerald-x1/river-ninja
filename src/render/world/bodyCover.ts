@@ -7,7 +7,7 @@ import type { Stem } from './stems';
 // Four cross-sections of the current stance, from shoes to hood. Test the
 // union, never count the same shoulder twice through overlapping trunks.
 const heights=[.07,.44,.68,.93], widths=[.17,.19,.23,.12];
-const start=14, clear=4;
+const start=14, hold=10;
 
 /** Estimate the unfaded silhouette, even when the actual shot is already
  * open. No GPU readback, raycast allocations or dependence on an enemy. */
@@ -23,6 +23,7 @@ export class BodyCover {
   private open=false;
   private phase=0;
   private previous=new Vector3(Infinity,0,0);
+  private previousEye=new Vector3(Infinity,0,0);
   private mask=0;
   private distance=0;
   private nx=0;
@@ -31,7 +32,7 @@ export class BodyCover {
   private height=0;
   hits=0;
 
-  private reset() {
+  reset() {
     this.phase=this.covered=this.nearTime=this.visible=this.strength.value=this.hits=0;
     this.open=false;
   }
@@ -88,11 +89,14 @@ export class BodyCover {
 
   update(eye:Vector3,player:CharacterView|undefined,dt:number,warning=false,
     crowns?:{sample:(cover:BodyCover,eye:Vector3)=>void}) {
-    if(!player) { this.reset();return; }
+    if(!player || player.hp<=0 || player.anim==='dead' || player.phased) return this.reset();
+    // A paused frame must not interrupt a streak or switch the tell override.
+    if(dt<=0) return;
     const p=player.pos,dx=p.x-eye.x,dz=p.z-eye.z,d=Math.hypot(dx,dz);
     if(d<.01 || d>16) { this.reset();return; }
-    if(this.previous.distanceToSquared(p)>9) this.reset();
+    if(this.previous.distanceToSquared(p)>9 || this.previousEye.distanceToSquared(eye)>9) this.reset();
     this.previous.copy(p);
+    this.previousEye.copy(eye);
     this.nx=dx/d;this.nz=dz/d;this.distance=d;
     this.foot=p.y-eye.y;this.height=player.height;
     this.mask=this.closeMask=0;
@@ -117,12 +121,11 @@ export class BodyCover {
     // timer belongs to the shot, not an individual trunk or instance slot.
     dt=MathUtils.clamp(dt,0,.05);
     this.covered=this.hits>=start?this.covered+dt:0;
-    this.visible=this.hits<=clear?this.visible+dt:0;
+    this.visible=this.hits<hold?this.visible+dt:0;
     this.nearTime=count(this.closeMask)>=start?this.nearTime+dt:0;
     if(this.covered>=.4-1e-6 || this.nearTime>=.15-1e-6) this.open=true;
-    // Hold through a gap of about three metres at a run: a single
-    // cherry aisle should not close the opening between two low forks.
-    else if(this.visible>=.8-1e-6) this.open=false;
+    // Bridge a brief gap between trunks, not a persistent half-screen.
+    else if(this.visible>=.25-1e-6) this.open=false;
     this.phase=MathUtils.clamp(this.phase+dt/(this.open ? .18 : -.24),0,1);
     // Bypass, don't latch: a tell must be readable from its first frame.
     this.strength.value=warning?1:MathUtils.smoothstep(this.phase,0,1);

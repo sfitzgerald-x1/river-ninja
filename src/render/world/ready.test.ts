@@ -27,6 +27,29 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('drops the previous shot on short Phase steps, rescues and level replacement, and retires its listeners',()=>{
+  const level=makeTestLevel(),scene=new T.Scene(),bus=new EventBus<GameEvents>();
+  const camera=new T.PerspectiveCamera(),renderer={shadowMap:{}} as T.WebGLRenderer;
+  level.zones=[];level.forts=[];level.rivers=[];level.decor=[];level.paths=[];level.solids=[];
+  const pos={x:0,y:0,z:0},to={x:1,y:0,z:0};
+  const player={id:1,kind:'player',pos,vel:pos,height:1.7,hp:5} as CharacterView;
+  const wisp:CharacterView={...player,kind:'ninja',id:2,ninjaClass:'wisp',pos:to,targetId:null,telegraph:'rush'};
+  camera.position.set(0,2,6);
+  world.init(level,scene,renderer,bus);
+  const cover=world['grove']!.bodyCover;
+  const warn=()=>{world.update(camera,1,1/60,[player,wisp]);expect(cover.strength.value).toBe(1);};
+  const phase=()=>bus.emit('abilityUsed',{ownerId:1,id:'phase',pos,dir:to,to});
+  warn();world.update(camera,1,0,[player]);expect(cover.strength.value).toBe(1);
+  phase();expect(cover.strength.value).toBe(0);
+  warn();bus.emit('playerReturned',{pos,reason:'water'});expect(cover.strength.value).toBe(0);
+  warn();bus.emit('playerDied',{pos});expect(cover.strength.value).toBe(0);
+  warn();world.init(level,scene,renderer);
+  expect(cover.strength.value).toBe(0);
+  const next=world['grove']!.bodyCover;
+  expect(next.strength.value).toBe(0);
+  world.update(camera,1,1/60,[player,wisp]);phase();expect(next.strength.value).toBe(1);
+});
+
 it('passes a hidden sorcerer landing from VFX to the intervening crate material',()=>{
   const level=makeTestLevel(),scene=new T.Scene(),camera=new T.PerspectiveCamera();
   level.terrain=terrainFromFn(-8,-8,1,17,17,()=>0);

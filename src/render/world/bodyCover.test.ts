@@ -26,11 +26,43 @@ it('requires unbroken coverage, then eases in, holds through gaps and eases out'
   expect(frames(1,full)).toBeGreaterThan(0);
   expect(frames(5,full)).toBeLessThan(1);
   expect(frames(6,full)).toBe(1);
-  expect(frames(47,clear)).toBe(1);
+  expect(frames(14,clear)).toBe(1);
   expect(frames(1,full)).toBe(1);
-  expect(frames(47,clear)).toBe(1);
+  expect(frames(14,clear)).toBe(1);
   expect(frames(1,clear)).toBeLessThan(1);
   expect(frames(15,clear)).toBe(0);
+});
+
+it('holds at ten, releases after a quarter second at nine, and never latches at eight',()=>{
+  const {frames,c}=shot();
+  const half=()=>c.column(.1,-2,4,5,.1);
+  const nine=()=>{half();c.column(-.03,0,4,1,.02);};
+  const ten=()=>{half();c.column(-.05,0,4,1,.04);};
+  expect(frames(40,full)).toBe(1);
+  expect(frames(60,ten)).toBe(1);
+  expect(c.hits).toBe(10);
+  expect(frames(14,nine)).toBe(1);
+  expect(c.hits).toBe(9);
+  expect(frames(1,nine)).toBeLessThan(1);
+  expect(frames(15,nine)).toBe(0);
+  expect(frames(40,full)).toBe(1);
+  expect(frames(600,half)).toBe(0);
+  expect(c.hits).toBe(8);
+});
+
+it('freezes on pause and drops accumulated cover on death, Phase, warp or an eye cut',()=>{
+  const {frames,c}=shot();
+  expect(frames(23,full)).toBe(0);
+  c.snow=clear;
+  c.update(eye,player,0,true);
+  expect(c.strength.value).toBe(0);
+  expect(frames(1,full)).toBeGreaterThan(0);
+  for(const [lens,view] of [[eye,{...player,hp:0}],[eye,{...player,phased:true}],
+    [eye,{...player,pos:{x:4,y:0,z:6}}],[new Vector3(4,1.5,0),player]] as const) {
+    expect(frames(40,full)).toBe(1);
+    c.update(lens,view,1/60);
+    expect(c.strength.value).toBe(0);
+  }
 });
 
 it('rejects ground brush, head-only cover, a side tree, a rear tree and coincident partial screens',()=>{

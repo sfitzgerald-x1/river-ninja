@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { bodySight } from '../../ink/sight';
+import { playerView } from '../looseCover';
 import { Rng,type Vec3 } from '../../../core/math';
 import type { CharacterView } from '../../../core/contract';
 
@@ -132,7 +133,7 @@ export function winterTree(pos:Vec3,field:T.Texture,height=21,radius=1.32) {
   };
   const mesh=new T.Mesh(geometry,material);mesh.name='Snow elder';mesh.position.copy(pos);mesh.castShadow=mesh.receiveShadow=true;
   return {mesh,set strength(value:T.IUniform<number>) {strength=value;},update(actors:readonly CharacterView[]){count.value=0;
-    const hero=actors.find(a=>a.kind==='player');
+    const hero=playerView(actors);
     if(!hero) return;
     player.copy(hero.pos).y+=.6*hero.height;
     for(const a of actors) if(a.hp>0 && Math.hypot(a.pos.x-pos.x,a.pos.z-pos.z)<24) {

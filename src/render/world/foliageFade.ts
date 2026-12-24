@@ -2,7 +2,7 @@ import { MathUtils, MeshDepthMaterial, Quaternion, Vector3, Vector4, type Buffer
 import type { CharacterView } from '../../core/contract';
 import { bodySight } from '../ink/sight';
 import { caneFlex } from './bamboo';
-import { guardRadius } from './looseCover';
+import { guardRadius, playerView } from './looseCover';
 import type { Stem } from './stems';
 import { forestReach, Range } from './range';
 
@@ -183,7 +183,7 @@ export class CaneScreens {
     }
   }
   update(camera:PerspectiveCamera, actors:readonly CharacterView[], dt=0, chest?:Vector4, strength=1) {
-    const eye=camera.position, player=actors.find(a=>a.kind==='player');
+    const eye=camera.position, player=playerView(actors);
     // The game has one unparented chase camera; it may turn before the frustum rebuilds.
     const sx=camera.projectionMatrix.elements[0], sy=camera.projectionMatrix.elements[5];
     this.inverse.copy(camera.quaternion).invert();

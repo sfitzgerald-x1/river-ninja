@@ -54,6 +54,15 @@ it('opens for the first attack warning even before a phantom materializes, not f
   expect(frame({...phantom,telegraph:'leap'})).toBe(1);
   expect(frame({...phantom,telegraph:'leap',feint:true})).toBe(0);
   expect(frame({...phantom,presence:1})).toBe(0);
+  const wisp:CharacterView={...phantom,ninjaClass:'wisp',presence:1,targetId:null,telegraph:'rush',pos:{x:13,y:0,z:0}};
+  expect(frame(wisp)).toBe(1);
+  expect(frame({...wisp,targetId:9})).toBe(0);
+  expect(frame({...wisp,pos:{x:13.01,y:0,z:0}})).toBe(0);
+  grove.bodyCover.snow=c=>c.column(0,-3,-4,6,.4);
+  for(let i=0;i<40;i++) frame(phantom);
+  expect(grove.bodyCover.strength.value).toBe(1);
+  grove.update(camera.clone(),1/60,[player]);
+  expect(grove.bodyCover.strength.value).toBe(0);
   release(grove);
 });
 

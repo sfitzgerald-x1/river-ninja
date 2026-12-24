@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { bodySight } from '../ink/sight';
+import { playerView } from './looseCover';
 import type { CharacterView, Level } from '../../core/contract';
 import { Rng, type Box3 } from '../../core/math';
 import { forestScarf, forestWeather } from '../ink/forest';
@@ -273,7 +274,7 @@ export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
   return {
     update(camera:T.PerspectiveCamera,dt:number,actors?:readonly CharacterView[]) {
       shelf.x=enabled?shelfView(camera.position):0;
-      const hero=actors?.find(a=>a.kind==='player');
+      const hero=playerView(actors);
       const scarf=forestScarf.get(scene);
       if(hero && !camera.userData.overview && camera.position.distanceToSquared(hero.pos)<256) {
         chest.copy(hero.pos).y+=.6*hero.height;

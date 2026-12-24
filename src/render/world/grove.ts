@@ -299,6 +299,7 @@ export class Grove {
   private readonly undergrowth=new StandRange(COVER_FAR);
   readonly fade: FoliageFade;
   readonly bodyCover=new BodyCover();
+  private shot?:T.PerspectiveCamera;
   private cover?:GroundCover;
   private readonly springs=new CaneField();
   private readonly visibleStems=new Range<Stem>(forestReach);
@@ -632,12 +633,19 @@ export class Grove {
       else player=actor;
       break;
     }
+    if(camera!==this.shot) { this.bodyCover.reset(); this.shot=camera; }
     let warning=false;
-    if(player) for(const a of actors) {
+    if(player) for(let i=0;i<actors.length;i++) {
+      const a=actors[i];
       // A phantom's portal warns on the very frame presence is still zero.
       // Preserve that warning without treating a portal as a physical cane target.
-      if(striking(a,player) || ((a.telegraph || a.signHidden) && a.targetId===player.id && a.hp>0 && !a.feint)) {
-        warning=true;break;
+      if(striking(a,player)) { warning=true; break; }
+      if(!(a.telegraph || a.signHidden) || a.hp<=0 || a.feint || a.shadow || a.kind==='player') continue;
+      if(a.targetId===player.id) { warning=true; break; }
+      // Wisps publish no target. Their longest lane is 11.5 m, plus a
+      // 1.5 m cut. Never treat a battle tell aimed at another actor as ours.
+      if(a.targetId===null && (a.pos.x-player.pos.x)**2+(a.pos.z-player.pos.z)**2<=13**2) {
+        warning=true; break;
       }
     }
     this.bodyCover.update(eye,player,dt,warning,this.fade.cherries);
