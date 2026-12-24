@@ -55,6 +55,7 @@ import { SwingGate } from './gate';
 import { gardenSeal, type SealSeason } from './gardenSeal';
 import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 import { GardenCues } from './gardenCues';
+import { waterGuardian } from './waterGuardian';
 import { leafGroup } from './gardenLeaves';
 import { GardenView } from './gardenView';
 import { SealedRooms } from './sealedRoom';
@@ -120,6 +121,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private seasons?: GardenSeasons;
   private seal?: ReturnType<typeof gardenSeal>;
   private gardenCues?: GardenCues;
+  private guardian?: ReturnType<typeof waterGuardian>;
   private gardenTrees?: (eye:T.Vector3,dt:number,actors?:readonly CharacterView[])=>void;
   private snowBanks?: ReturnType<typeof snowBanks>;
   private hearth?: ReturnType<typeof campfires>;
@@ -422,6 +424,8 @@ export class InkWorldRenderer implements WorldRenderer {
     const walk=cherryWalk(walls);
     const arches=cobbleBridges(walls,level.rivers);
     for(const span of arches.spans) batch(span.anchor.box.min,f=>f.litter(span.draw(),true));
+    const guardian=this.guardian=waterGuardian(walls,field);
+    if(guardian) this.root.add(guardian.body,guardian.veil);
     const gardenDoors:Solid[]=[];
     let garden=false,curb=false;
     const rampart = kingWall(walls, terrain);
@@ -879,6 +883,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.bars?.update(time);
     // The berserker's entrance freezes sim time, not the shot. A real pause zeroes dt.
     this.gardenCues?.update(dt);
+    this.guardian?.update(time,this.gardenCues?.doorProgress ?? 0);
     if(this.finds?.any) this.finds.update(camera,time);
     this.patio?.update(time);
     this.rites?.update(dt);
@@ -961,6 +966,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.gardenTrees=undefined;
     this.seal=undefined;
     this.gardenCues=undefined;
+    this.guardian=undefined;
     // The original owns the inkMap lease even if only its clones were drawn.
     if (this.formMaterial) resources.add(this.formMaterial);
     this.formMaterial = null;
