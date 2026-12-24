@@ -299,6 +299,9 @@ function manoeuvringIn(ctx: SimContext): NinjaActor[] {
   return c.list;
 }
 
+/** Health of a red who is one of many (EnemySpawn.fodder, not in the contract yet): at most so much. */
+export const FODDER_HP = 20;
+
 /** GUARD BOX helpers: XZ only, edges inside. */
 const insideBox = (p: Vec3, b: Box3): boolean => p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
 const clampToBox = (p: Vec3, b: Box3): Vec3 => ({ x: clamp(p.x, b.min.x, b.max.x), y: p.y, z: clamp(p.z, b.min.z, b.max.z) });
@@ -559,6 +562,10 @@ export class NinjaActor implements EnemyActor {
   private role: NinjaRole = 'none';
   private action: Action = 'none';
   private actionT = 0;
+  /** One of many (EnemySpawn.fodder). */
+  readonly fodder: boolean;
+  /** s of warning before the slash it winds up for: longer from behind the player (slashWarning). */
+  private slashTell: number = NINJA.slashTelegraph;
   private hitOnce = new HitOnce();
   private lungeDir: Vec3 = { x: 0, y: 0, z: 1 };
   private lungeSpeed = 0;
@@ -590,6 +597,9 @@ export class NinjaActor implements EnemyActor {
   ) {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
+    this.fodder = !!spawn.fodder;
+    // (a red has never read `debugHp`, the bosses' own; where one is set it is a test's, and his health is left alone)
+    if ((spawn as EnemySpawn & { fodder?: boolean }).fodder && spawn.debugHp === undefined) this.health.hp = this.health.max = Math.min(this.health.max, FODDER_HP);
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.spawnPos = { ...spawn.pos };
@@ -2798,7 +2808,7 @@ export class NinjaActor implements EnemyActor {
       const startAt = TACTICS.punishRecovery && this.playerRecovering(ctx) ? slashReach() : TACTICS.longWindup ? slashReach() - 0.1 : NINJA.meleeRange;
       if (dxz <= startAt && Math.abs(dy) <= NINJA_AI.meleeLevel && this.grounded && this.seen) {
         this.wantYaw = yawToward(this.pos, target);
-        if (squad.canSlash(this.id, ctx.time + NINJA.slashTelegraph, ctx.time) && this.surfaceReady(ctx) && this.myTurn(ctx, NINJA.slashTelegraph)) this.startWindup(ctx);
+        if (squad.canSlash(this.id, ctx.time + this.slashWarning(ctx), ctx.time) && this.surfaceReady(ctx) && this.myTurn(ctx, this.slashWarning(ctx))) this.startWindup(ctx);
       } else {
         this.moveTo(ctx, target, NINJA.chaseSpeed, NINJA.meleeRange * 0.6);
         if (dxz <= NINJA.meleeRange) this.wantYaw = yawToward(this.pos, target);
@@ -2839,7 +2849,7 @@ export class NinjaActor implements EnemyActor {
       }
       const r = goal && !cornered ? this.moveTo(ctx, goal, !this.mayClose && dxz < bandMin ? NINJA.patrolSpeed : NINJA.chaseSpeed, 0.5) : 'arrived';
       // he has walked up to one that holds off, and it cannot back away: its answer is owed
-      if (!this.mayClose && r !== 'moving' && dxz <= slashReach() && Math.abs(dy) <= NINJA_AI.meleeLevel && this.grounded && this.seen && this.myTurn(ctx, NINJA.slashTelegraph, true)) {
+      if (!this.mayClose && r !== 'moving' && dxz <= slashReach() && Math.abs(dy) <= NINJA_AI.meleeLevel && this.grounded && this.seen && this.myTurn(ctx, this.slashWarning(ctx), true)) {
         this.wantYaw = yawToward(this.pos, target);
         this.startWindup(ctx);
         return;
@@ -2852,7 +2862,14 @@ export class NinjaActor implements EnemyActor {
         if (this.myTurn(ctx, NINJA.throwTelegraph)) {
           this.startThrow(ctx, p);
           this.throwCornered = cornered;
-        } else this.throwHold = 0; // (it waits for its turn, not for a clear shot)
+        } else {
+          this.throwHold = 0; // (it waits for its turn, not for a clear shot)
+          // (fodder that may strike from behind him: a throw's warning is too short for that, so it gives the throw up and may come in to slash)
+          if (this.fodder && (squad.turn?.behindWarning(this.id, ctx.time) ?? null) !== null) {
+            squad.releaseThrow(this.id);
+            this.throwCooldown = NINJA_AI.throwAbortCooldown;
+          }
+        }
       } else if (holds && cornered && (!clearShot || tooClose)) {
         squad.releaseThrow(this.id);
         this.throwHold = 0;
@@ -3363,7 +3380,7 @@ export class NinjaActor implements EnemyActor {
       // S38: shuffle the feet first, THEN face the observed target (moveTo would turn it toward its travel)
       if (distXZ(this.pos, spot) > 0.5) this.moveTo(ctx, spot, NINJA.chaseSpeed, 0.3);
       this.wantYaw = yawToward(this.pos, target);
-      if ((this.playerCommitted(ctx) || this.pincerWait >= TACTICS.pincerMaxWait) && this.squad!.canSlash(this.id, ctx.time + NINJA.slashTelegraph, ctx.time) && this.surfaceReady(ctx) && this.myTurn(ctx, NINJA.slashTelegraph)) {
+      if ((this.playerCommitted(ctx) || this.pincerWait >= TACTICS.pincerMaxWait) && this.squad!.canSlash(this.id, ctx.time + this.slashWarning(ctx), ctx.time) && this.surfaceReady(ctx) && this.myTurn(ctx, this.slashWarning(ctx))) {
         this.startWindup(ctx);
         return;
       }
@@ -3410,7 +3427,7 @@ export class NinjaActor implements EnemyActor {
 
   /** Past TACTICS.commitFrac of a slash telegraph: light hits no longer interrupt it. */
   committedWindup(): boolean {
-    return this.action === 'windup' && this.actionT >= TACTICS.commitFrac * NINJA.slashTelegraph - 1e-9;
+    return this.action === 'windup' && this.actionT >= TACTICS.commitFrac * this.slashTell - 1e-9;
   }
 
   /**
@@ -3933,14 +3950,19 @@ export class NinjaActor implements EnemyActor {
     if (!t || t.current() !== this.id || (!this.dead && (this.action === 'windup' || this.action === 'strike' || this.action === 'throwWindup'))) return;
     if (!this.turnShots.some((q) => shotLive(q, ctx.player))) t.end(this.id, ctx.time);
   }
+  /** s of warning before a slash begun now: one of the fodder who may strike from behind the player's back warns longer (turn.ts behindWarning; only fodder asks it). */
+  private slashWarning(ctx: SimContext): number {
+    return Math.max(NINJA.slashTelegraph, (this.fodder ? this.squad?.turn?.behindWarning(this.id, ctx.time) : null) ?? 0);
+  }
   private startWindup(ctx: SimContext): void {
-    this.squad?.turn?.begin(this.id, ctx.time, ctx.time + NINJA.slashTelegraph + Math.max(NINJA.slashLungeTime, NINJA.slashActive) + 0.1);
+    const tell = (this.slashTell = this.slashWarning(ctx));
+    this.squad?.turn?.begin(this.id, ctx.time, ctx.time + tell + Math.max(NINJA.slashLungeTime, NINJA.slashActive) + 0.1);
     this.action = 'windup';
     this.actionT = 0;
-    this.replyToStars(ctx, NINJA.slashTelegraph + NINJA.slashLungeTime);
+    this.replyToStars(ctx, tell + NINJA.slashLungeTime);
     this.pincerWait = 0;
-    this.squad?.reserveSlash(this.id, ctx.time + NINJA.slashTelegraph);
-    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'slash', duration: NINJA.slashTelegraph });
+    this.squad?.reserveSlash(this.id, ctx.time + tell);
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'slash', duration: tell });
   }
 
   /** OUT OF A VOLLEY HE STRIKES BACK: an attack of `s` s begun while stars come in is not broken off by one, and only one more lands in it. */
@@ -4063,7 +4085,7 @@ export class NinjaActor implements EnemyActor {
       case 'windup':
         // track the player only while perceiving him; the lunge goes to the last OBSERVED position
         if (p && this.seen) this.wantYaw = yawToward(this.pos, p.pos);
-        if (t >= NINJA.slashTelegraph) this.strike(ctx);
+        if (t >= this.slashTell) this.strike(ctx);
         return;
       case 'strike':
         if (t < NINJA.slashLungeTime) this.lunge(ctx);
@@ -4717,7 +4739,7 @@ export class NinjaActor implements EnemyActor {
   private progress(): number {
     switch (this.action) {
       case 'windup':
-        return clamp(this.actionT / NINJA.slashTelegraph, 0, 1);
+        return clamp(this.actionT / this.slashTell, 0, 1);
       case 'strike':
         return clamp(this.actionT / Math.max(NINJA.slashLungeTime, NINJA.slashActive), 0, 1);
       case 'recover':
