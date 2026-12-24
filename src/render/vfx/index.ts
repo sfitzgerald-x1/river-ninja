@@ -472,7 +472,7 @@ export class InkVfx implements VfxSystem {
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
     this.rain = new FireRain(camera, this.stamps, this.decals);
-    this.rainMarks?.dispose(); this.rainMarks = new RainMarks(scene);
+    this.rainMarks?.dispose(); this.rainMarks = undefined;
     scene.userData.pressed = this.encounters.pressed; scene.userData.hiddenMark = this.encounters.hidden; this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface; this.encounters.solids = () => (this.physics ?? this.ownPhysics)?.dynamicVersion?.() ?? 0;
     this.wave.clear(); this.crest?.dispose(); this.crest = undefined;
     this.cages?.dispose(); this.cages = new FireCages(scene);
@@ -3121,7 +3121,10 @@ export class InkVfx implements VfxSystem {
     }
     for (const b of this.boltMarks) if (b.id >= 0 && !b.seen) b.id = -1; // landed, cut or gone
     this.rain?.finish(simDt, views, flameOf(this.scene), this.sample);
-    if (!this.ended) this.rainMarks?.update(views, this.sample);
+    if (!this.ended && this.scene) {
+      if (!this.rainMarks && views.some(v => v.rainMarks?.length)) this.rainMarks = new RainMarks(this.scene);
+      this.rainMarks?.update(views, this.sample);
+    }
     this.drawFanMarker(time, projectiles);
     this.enemySwipes!.begin(time, player);
     this.burstFillAll(simDt);
