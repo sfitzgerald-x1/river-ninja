@@ -1,6 +1,57 @@
 import * as T from 'three';
 import { GARDEN_PLAN as plan, type P2 } from '../../world/journey/palace/gardenPlan';
 
+const {seal:{at:[cx,cz],r},sealWays:{border,fan,ways}}=plan;
+const radius=r+border;
+// Both the entrance and the pagoda path are main-width. The autumn
+// spur shares the latter's axis where the paving meets the seal.
+const approaches=ways.map(([x,z])=>({x,z,half:(z<0 && x<=0 ? plan.pathWide : plan.sidePathWide)/2}));
+
+export function sealPaving(x:number,z:number) {
+  x-=cx;z-=cz;
+  const d=Math.hypot(x,z)-radius;
+  if(d>fan.long+.45) return -1;
+  let inside=-d;
+  const flare=T.MathUtils.lerp(fan.wide,1,T.MathUtils.smoothstep(d,0,fan.long));
+  for(const way of approaches) if(x*way.x+z*way.z>0)
+    inside=Math.max(inside,flare*way.half-Math.abs(x*way.z-z*way.x));
+  return inside;
+}
+
+// The ring and the flared last three rows are incised directly in the
+// terrain wash. Curved beds share a radius; no extra geometry underfoot.
+export const sealJoints=`
+  void fitSeal(inout vec3 stone,vec2 p,float tooth) {
+    vec2 a=p-vec2(${cx.toFixed(2)},${cz.toFixed(2)});
+    float d=length(a)-${radius.toFixed(3)};
+    if(d<-${(border+.12).toFixed(3)} || d>${fan.long.toFixed(3)}) return;
+    float theta=atan(a.y,a.x), slab=theta*(48./6.2831853);
+    float cut=min(abs(d),abs(d+${border.toFixed(3)}));
+    float hue=fract(7.13*floor(slab));
+    if(d<=0.) {
+      cut=min(cut,.96*(.5-abs(fract(slab)-.5)));
+    } else {
+      // A radial cut follows each spoke, not the world X/Z tile grid.
+      float across=0., width=1., best=-100.;
+      ${approaches.map(({x,z,half})=>`{
+        vec2 way=vec2(${x.toFixed(7)},${z.toFixed(7)});
+        float along=dot(way,a);
+        if(along>best) {best=along; across=dot(a,vec2(way.y,-way.x)); width=${half.toFixed(3)};}
+      }`).join('\n')}
+      float row=d*${(3/fan.long).toFixed(5)};
+      float flare=mix(${fan.wide.toFixed(3)},1.,smoothstep(0.,3.,row));
+      float u=(across/(width*flare)+1.)*(width>1.2?2.:1.5)+.5*mod(floor(row),2.);
+      hue=fract(.31*floor(u)+.46*floor(row));
+      cut=min(.8*(.5-abs(fract(row)-.5)),.5-abs(fract(u)-.5));
+    }
+    float join=cut-.015*max(0.,tooth-.42);
+    float aa=clamp(fwidth(d),.01,.085);
+    float tone=(.87+.18*hue)*(.43+.57*smoothstep(.0,.024+aa,join));
+    tone+=.14*smoothstep(.018,.056,join)*(1.-smoothstep(.056,.105,join));
+    stone=vec3(.57,.57,.515)*tone*(d<=0.?vec3(.76,.83,.83):vec3(1.));
+  }
+`;
+
 /** A small local plate, not a second surface. R is distance inside the union
  * of the paths. G carries the two pools of light at each bridge end and the
  * lanterns along the approach. B is individual inset stones, without grout.
@@ -41,6 +92,16 @@ export function gardenPath(paths:readonly {points:readonly P2[]; width:number; s
       next-=length;
     }
   }
+  const reach=radius+fan.long+.5;
+  for(let j=Math.floor((cz-reach-z0)*sz);j<(cz+reach-z0)*sz;j++)
+    for(let i=Math.floor((cx-reach-x0)*sx);i<(cx+reach-x0)*sx;i++) {
+      const x=x0+(i+.5)/sx,z=z0+(j+.5)/sz, k=4*(j*w+i);
+      const ink=T.MathUtils.clamp(.5+sealPaving(x,z),0,1);
+      // Replace the old round caps at the joint, then feather into the
+      // actual path curves just beyond the straight approach.
+      const blend=T.MathUtils.smoothstep(Math.hypot(x-cx,z-cz)-radius,fan.long-.45,fan.long);
+      data[k]=Math.round(T.MathUtils.lerp(255*ink,data[k],blend));
+    }
   for(const p of plan.lanterns) mark(p,p,2.35,1);
   // The gatehouse is roofed: carry the stone threshold across its yard
   // on the existing terrain, without a second floor under the fighters.

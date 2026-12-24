@@ -1531,7 +1531,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               }
               float edge=plate.r+.24*grain+.12*pool;
               float laid=smoothstep(.39,.61,edge);
-              vec3 flags=flagstones(p.xz,fine.rg,grain)*vec3(.79,.72,.67);
+              vec3 flags=flagstones(p.xz,fine.rg,grain);
+              fitSeal(flags,p.xz,fine.g);
+              flags*=vec3(.79,.72,.67);
               flags*=mix(.64,1.,smoothstep(.58,.76,edge))*(.9+.18*grain+.32*pool);
               gl_FragColor.rgb=mix(gl_FragColor.rgb,flags*shadow*ground.r,.92*laid);
               gl_FragColor.rgb+=vec3(.88,.34,.066)*plate.g;
