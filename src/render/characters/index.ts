@@ -27,6 +27,7 @@ import { ToeInk } from './toes';
 import { WeaponTip } from './weaponTip';
 import { FootPlants, type SnowContact } from './snowContacts';
 import { WandererLight } from './wandererLight';
+import { snowShadow } from './gardenInk';
 import { spectralPaint, vapor } from './paperVow';
 import type { PeonyWard } from './peonyPose';
 import { cowlPaint, emptyCowl } from './emptyCowl';
@@ -88,6 +89,7 @@ class ActorInk {
   private readonly traces?: Traces;
   private toes?: ToeInk;
   private edge?: WandererLight;
+  private snowPool?: ReturnType<typeof snowShadow>;
   private pelt?: Pelt;
   hearth?: T.Vector4;
   private omen?: T.Vector3;
@@ -155,6 +157,22 @@ class ActorInk {
   // for a fresh, foot-bearing pose: held or floating rigs must not stamp.
   sync(v: CharacterView, dt: number, time: number, offBeat: boolean) {
     this.wash.impact.sample(time - this.hitAt, v.hitFlash);
+    // Per actor, not on the shared shape. Reset even on holds and paused ID reuse.
+    const leader = v.gardenLeader;
+    this.wash.gardenDye.value =
+      this.variant === 'berserker' && leader === 'spring' ? 1 :
+      this.variant === 'heavy' && leader === 'summer' ? 2 :
+      this.variant === 'wanderer' && leader === 'winter' ? 3 :
+      this.variant === 'wanderer' && leader === 'winterAsh' ? 4 : 0;
+    const winter = this.wash.gardenDye.value >= 3;
+    if (winter && !this.snowPool) {
+      this.snowPool = snowShadow(this.wash.brush.value);
+      this.root.add(this.snowPool);
+    }
+    if (this.snowPool) {
+      this.snowPool.visible = winter && v.grounded && v.hp > 0 && !v.shadow;
+      this.snowPool.material.uniforms.coverage.value = this.coverage * (v.presence ?? 1);
+    }
     const wisp = this.rig.wisp;
     if (wisp) {
       // The ground mark stays fixed. Translate the entire spirit, including
@@ -614,6 +632,8 @@ class ActorInk {
     this.root.removeFromParent();
     this.rig.dispose();
     this.pelt?.geometry.dispose();
+    this.snowPool?.geometry.dispose();
+    this.snowPool?.material.dispose();
     this.scarf?.dispose();
     this.traces?.dispose();
     this.edge?.dispose();

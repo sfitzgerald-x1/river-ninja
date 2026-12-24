@@ -14,7 +14,12 @@ export type SoundName =
   | 'step-snow'
   | 'step-water'
   | 'step-skim'
+  | 'sneak-earth'
+  | 'sneak-wood'
+  | 'sneak-stone'
+  | 'sneak-snow'
   | 'rustle'
+  | 'rustle-sneak'
   | 'jump'
   | 'land-soft'
   | 'land-hard'
@@ -29,6 +34,21 @@ export type SoundName =
   | 'shuriken-stone'
   | 'warn-light'
   | 'warn-heavy'
+  | 'foe-swing'
+  | 'foe-swing-long'
+  | 'foe-swing-heavy'
+  | 'ronin-draw'
+  | 'bow-draw'
+  | 'bow-release'
+  | 'arrow-pass'
+  | 'cast-charge'
+  | 'cast-light'
+  | 'fireball'
+  | 'fire-rain'
+  | 'fire-ring'
+  | 'light-throw'
+  | 'petal-swell'
+  | 'petal-wave'
   | 'bar-shut'
   | 'bar-lift'
   | 'gate-swing'
@@ -40,6 +60,10 @@ export type SoundName =
   | 'phase-still'
   | 'breath-out'
   | 'breath-burst'
+  | 'shrine'
+  | 'cry-player'
+  | 'cry-berserker'
+  | 'cry-king'
   | LastingName;
 
 export type Version = 'a' | 'b' | 'c' | 'd';
@@ -69,10 +93,15 @@ export interface Sound {
   /** Must be heard at once, clear from afar and from the full side. It always sounds, and gives its place only to another such sound: when
    *  all 32 places hold warnings, the oldest of them goes, as its blow has fallen or is about to. */
   first?: true;
+  /** dB for one that the same owner lets go right after another (the sorcerer's three balls, his storm of twenty-four): the first is heard, the rest go with it. */
+  volley?: number;
+  /** It belongs to what an enemy has announced and fades if that is called off; 'waiting': only as long as it has not begun. */
+  calledOff?: 'always' | 'waiting';
 }
 
 const BODY = 0.06; // steps, landings, hits
-const STEEL = 0.03; // a blade that changes its pitch much sounds like another blade
+const STEEL = 0.03; // his own blade, his stars and steel on steel: a blade that changes its pitch much sounds like another blade
+const FOE = 0.06; // the enemies, bow and magic, and Phase, gates, bar, shrine, Berserk, cries: one hears them often, and never twice the same
 /** Blade on blade: the measure for the others. Their levels say how far under it they are to the ear. */
 const BLADE = -19;
 
@@ -83,7 +112,12 @@ export const SOUNDS: Record<SoundName, Sound> = {
   'step-snow': { says: 'Step on snow', made: true, openai: true, versions: 1, takes: 4, level: BLADE - 24, reach: 16, game: true, vary: BODY },
   'step-water': { says: 'Wading', made: true, openai: true, versions: 1, takes: 4, level: BLADE - 13, reach: 20, game: true, vary: BODY },
   'step-skim': { says: 'Step on the water', made: true, openai: true, versions: 1, takes: 4, level: BLADE - 24, reach: 18, game: true, vary: BODY },
+  'sneak-earth': { says: 'Sneaking on earth', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 32, reach: 10, game: true, vary: BODY },
+  'sneak-wood': { says: 'Sneaking on wood', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 32, reach: 10, game: true, vary: BODY },
+  'sneak-stone': { says: 'Sneaking on stone', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 32, reach: 10, game: true, vary: BODY },
+  'sneak-snow': { says: 'Sneaking in snow', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 30, reach: 10, game: true, vary: BODY },
   rustle: { says: 'Through the brush', made: true, openai: true, versions: 1, takes: 4, level: BLADE - 22, reach: 18, game: true, vary: BODY },
+  'rustle-sneak': { says: 'Through the brush, sneaking', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 30, reach: 10, game: true, vary: BODY },
   jump: { says: 'Jump', made: true, openai: true, versions: 1, takes: 3, level: BLADE - 26, reach: 14, game: true, vary: BODY },
   'land-soft': { says: 'Soft landing', made: true, openai: true, versions: 1, takes: 3, level: BLADE - 22, reach: 18, game: true, vary: BODY },
   'land-hard': { says: 'Hard landing', made: true, openai: true, versions: 1, takes: 3, level: BLADE - 15, reach: 30, game: true, vary: BODY },
@@ -97,23 +131,45 @@ export const SOUNDS: Record<SoundName, Sound> = {
   'shuriken-wood': { says: 'Shuriken in wood', made: true, openai: true, versions: 1, takes: 4, level: BLADE - 13, reach: 30, game: true, vary: STEEL },
   'shuriken-stone': { says: 'Shuriken on stone', made: true, openai: true, versions: 1, takes: 4, level: BLADE - 12, reach: 30, game: true, vary: STEEL },
 
+  'warn-light': { says: 'Warning: a light blow', made: false, versions: 1, takes: 0, level: BLADE - 8, reach: 70, game: true, vary: FOE, first: true },
+  'warn-heavy': { says: 'Warning: a heavy blow', made: false, versions: 1, takes: 0, level: BLADE - 4, reach: 70, game: true, vary: FOE, first: true },
+  'foe-swing': { says: 'An enemy’s short blade', made: false, versions: 1, takes: 0, level: BLADE - 16, reach: 30, game: true, vary: FOE },
+  'foe-swing-long': { says: 'An enemy’s long blade', made: false, versions: 1, takes: 0, level: BLADE - 13, reach: 30, game: true, vary: FOE },
+  'foe-swing-heavy': { says: 'An enemy’s heavy weapon', made: false, versions: 1, takes: 0, level: BLADE - 9, reach: 30, game: true, vary: FOE },
+  'ronin-draw': { says: 'A ronin draws', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 7, reach: 70, game: true, vary: FOE, first: true, calledOff: 'always' },
+  'bow-draw': { says: 'A bow is drawn', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 8, reach: 70, game: true, vary: FOE, first: true, calledOff: 'always' },
+  'bow-release': { says: 'A bow is let go', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 12, reach: 45, game: true, vary: FOE },
+  'arrow-pass': { says: 'An arrow flies past', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 12, reach: 12, game: true, vary: FOE },
+  'cast-charge': { says: 'A spell gathers', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 8, reach: 70, game: true, vary: FOE, first: true, calledOff: 'always' },
+  'cast-light': { says: 'The sorceress gathers a spell', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 8, reach: 70, game: true, vary: FOE, first: true, calledOff: 'always' },
+  fireball: { says: 'A bolt of fire leaves the hand', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 11, reach: 45, game: true, vary: FOE, volley: -6 },
+  'fire-rain': { says: 'Fire comes down', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 11, reach: 45, game: true, vary: FOE },
+  'fire-ring': { says: 'A ring of fire closes', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 9, reach: 45, game: true, vary: FOE },
+  'light-throw': { says: 'The sorceress’s light', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 13, reach: 45, game: true, vary: FOE },
+  'petal-swell': { says: 'The petal wave rises', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 5, reach: 70, game: true, vary: FOE, first: true, calledOff: 'always' },
+  'petal-wave': { says: 'The petal wave rolls', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 8, reach: 45, game: true, vary: FOE, calledOff: 'waiting' },
+  'breath-out': { says: 'Dragon’s Breath leaves him', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 12, reach: 45, game: true, vary: FOE },
+
+  'phase-out': { says: 'Phase: he leaves', made: false, versions: 1, takes: 0, level: BLADE - 20, reach: 30, game: true, vary: FOE },
+  'phase-in': { says: 'Phase: he arrives', made: false, versions: 1, takes: 0, level: BLADE - 20, reach: 30, game: true, vary: FOE },
+  'phase-still': { says: 'Phase: he vanishes', made: false, versions: 1, takes: 0, level: BLADE - 20, reach: 30, game: true, vary: FOE },
+  'bar-lift': { says: 'A bar lifts', made: false, versions: 1, takes: 0, level: BLADE - 9, reach: 60, game: true, vary: FOE },
+  'gate-swing': { says: 'A fort gate swings', made: false, versions: 1, takes: 0, level: BLADE - 12, reach: 60, game: true, vary: FOE },
+  'gate-shut': { says: 'A fort gate is shut', made: false, versions: 1, takes: 0, level: BLADE - 7, reach: 60, game: true, vary: FOE },
+  'gate-open': { says: 'A fort gate opens', made: false, versions: 1, takes: 0, level: BLADE - 9, reach: 60, game: true, vary: FOE },
+  'berserk-start': { says: 'Berserk begins', made: false, versions: 1, takes: 0, level: BLADE - 14, reach: 30, game: true, vary: FOE },
+  'breath-burst': { says: 'Dragon’s Breath bursts', made: false, versions: 1, takes: 0, level: BLADE - 6, reach: 60, game: true, vary: FOE },
+  shrine: { says: 'A shrine', made: false, versions: 1, takes: 0, level: BLADE - 14, reach: 20, game: true, vary: FOE },
+  'cry-player': { says: 'His cry', made: false, versions: 1, takes: 0, level: BLADE - 14, reach: 30, game: true, vary: FOE },
+  'cry-berserker': { says: 'A berserker’s cry', made: false, versions: 1, takes: 0, level: BLADE - 7, reach: 70, game: true, vary: FOE, first: true, calledOff: 'always' },
+  'cry-king': { says: 'The Bandit King’s cry', made: false, versions: 1, takes: 0, level: BLADE - 6, reach: 60, game: true, vary: FOE },
+  // (these last: one round each, in a file of their own. They are his, so they have no distance)
+  'berserk-on': { says: 'In Berserk', made: false, versions: 1, takes: 0, level: BLADE - 22, reach: 0, game: true, vary: 0 },
+  'phase-on': { says: 'In Phase', made: false, versions: 1, takes: 0, level: BLADE - 24, reach: 0, game: true, vary: 0 },
+  'breath-charge': { says: 'Dragon’s Breath is held', made: false, versions: 1, takes: 0, level: BLADE - 20, reach: 0, game: true, vary: 0 },
+
   // No files yet: `takes` is filled in and `level` settled when they are made. The lasting ones work out their own distance (lasting.ts).
-  'warn-light': { says: 'Warning: a light blow', made: false, versions: 1, takes: 0, level: -20, reach: 70, game: true, vary: STEEL, first: true },
-  'warn-heavy': { says: 'Warning: a heavy blow', made: false, versions: 1, takes: 0, level: -17, reach: 70, game: true, vary: STEEL, first: true },
-  'bar-shut': { says: 'A barred gate shuts', made: false, versions: 1, takes: 0, level: -19, reach: 60, game: true, vary: BODY },
-  'bar-lift': { says: 'A bar lifts', made: false, versions: 1, takes: 0, level: -20, reach: 60, game: true, vary: BODY },
-  'gate-swing': { says: 'A fort gate swings', made: false, versions: 1, takes: 0, level: -24, reach: 60, game: true, vary: BODY },
-  'gate-shut': { says: 'A fort gate is shut', made: false, versions: 1, takes: 0, level: -18, reach: 60, game: true, vary: BODY },
-  'gate-open': { says: 'A fort gate opens', made: false, versions: 1, takes: 0, level: -21, reach: 60, game: true, vary: BODY },
-  'berserk-start': { says: 'Berserk begins', made: false, versions: 1, takes: 0, level: -18, reach: 30, game: true, vary: STEEL },
-  'phase-out': { says: 'Phase: he leaves', made: false, versions: 1, takes: 0, level: -23, reach: 30, game: true, vary: STEEL },
-  'phase-in': { says: 'Phase: he arrives', made: false, versions: 1, takes: 0, level: -23, reach: 30, game: true, vary: STEEL },
-  'phase-still': { says: 'Phase: he vanishes', made: false, versions: 1, takes: 0, level: -24, reach: 30, game: true, vary: STEEL },
-  'breath-out': { says: 'Dragon’s Breath leaves him', made: false, versions: 1, takes: 0, level: -20, reach: 40, game: true, vary: BODY },
-  'breath-burst': { says: 'Dragon’s Breath bursts', made: false, versions: 1, takes: 0, level: -17, reach: 60, game: true, vary: BODY },
-  'berserk-on': { says: 'In Berserk', made: false, versions: 1, takes: 0, level: -28, reach: 0, game: true, vary: 0 },
-  'phase-on': { says: 'In Phase', made: false, versions: 1, takes: 0, level: -30, reach: 0, game: true, vary: 0 },
-  'breath-charge': { says: 'Dragon’s Breath is held', made: false, versions: 1, takes: 0, level: -26, reach: 0, game: true, vary: 0 },
+  'bar-shut': { says: 'A barred gate shuts', made: false, versions: 1, takes: 0, level: -19, reach: 60, game: true, vary: FOE },
   'fire-zone': { says: 'Burning ground', made: false, versions: 1, takes: 0, level: -26, reach: 24, game: true, vary: 0 },
   stream: { says: 'Small stream', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 29, reach: 20, game: true, vary: 0 },
   river: { says: 'River', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 29, reach: 24, game: true, vary: 0 },
