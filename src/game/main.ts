@@ -88,13 +88,17 @@ const params = gatedParams(location.search);
 // &opening=1 (debug builds only): a practice start for the Shogun's opening scene in the temple's garden. Without an ?at= he starts at the foot of the steps, where it begins
 // &spring=1 (debug builds only): the same place, but the scene counts as seen, so the garden's first season opens at once
 // &summer=1 (debug builds only): spring won, starts at the seal facing summer's gate so summer opens at once
+// &autumn=1 (debug builds only): spring+summer won, starts at the seal facing autumn's gate so autumn opens at once
+// &winter=1 (debug builds only): spring+summer+autumn won, starts at the seal facing winter's gate so winter opens at once
 const springFirst = debugAllowed() && params.get('spring') === '1';
 const summerFirst = debugAllowed() && params.get('summer') === '1';
-if (debugAllowed() && (params.get('opening') === '1' || springFirst || summerFirst) && !params.has('at')) {
+const autumnFirst = debugAllowed() && params.get('autumn') === '1';
+const winterFirst = debugAllowed() && params.get('winter') === '1';
+if (debugAllowed() && (params.get('opening') === '1' || springFirst || summerFirst || autumnFirst || winterFirst) && !params.has('at')) {
   if (level.barredGates?.some((g) => g.id === COURT_GATE.id)) {
-    if (summerFirst) {
+    if (summerFirst || autumnFirst || winterFirst) {
       const { y } = openingFromPlan(level).seal;
-      const pose = gardenResumePose(1, y);
+      const pose = gardenResumePose(winterFirst ? 3 : autumnFirst ? 2 : 1, y);
       params.set('at', `${pose.pos.x},${pose.pos.y},${pose.pos.z}`);
       if (!params.has('yaw')) params.set('yaw', String(pose.yaw));
     } else {
@@ -102,7 +106,7 @@ if (debugAllowed() && (params.get('opening') === '1' || springFirst || summerFir
       params.set('at', `${x},${y},${z}`);
       if (!params.has('yaw')) params.set('yaw', '0'); // (toward the seal)
     }
-  } else console.warn('[debug start] &opening=1 / &spring=1 / &summer=1: this level has no temple court gate (TEMPLE_COURT_ON); starting normally');
+  } else console.warn('[debug start] &opening=1 / &spring=1 / &summer=1 / &autumn=1 / &winter=1: this level has no temple court gate (TEMPLE_COURT_ON); starting normally');
 }
 const PRACTICE = isPractice(params);
 // the battle in the temple's garden (gardenBattle.ts), where the level has the garden's people. Its switch is off: then nothing here is touched and `garden` stays null.
@@ -197,7 +201,7 @@ const battles = new HeartBattles(level, saved, {
   onRewind: () => garden?.rewind(),
 });
 /** Seasons of the garden's battle won in this run. Only the battle in seasons raises it (`onSeasonWon`); with the first one it is carried as it was loaded. */
-let gardenSeasons = (summerFirst ? 1 : (saved?.gardenSeasons ?? 0)) as 0 | GardenSeason;
+let gardenSeasons = (winterFirst ? 3 : autumnFirst ? 2 : summerFirst ? 1 : (saved?.gardenSeasons ?? 0)) as 0 | GardenSeason;
 /** Is this resume point beyond the temple's gate? */
 function pastGarden(id: number | null): boolean {
   const order = resumePointsOf(level).map((c) => c.id), first = order.indexOf(COURT_HEAD_SHRINE.id);
@@ -383,7 +387,7 @@ if (seasonsSetup) {
 // while time stands still, and the battle opens its first act in the step after them. He is a picture (GardenIntroShogun): no actor of the sim, no bar, no target.
 const courtGate = level.barredGates?.find((g) => g.id === COURT_GATE.id);
 const openingPlaces = courtGate ? openingFromPlan(level) : null;
-const openingPast = springFirst || summerFirst || gardenOpeningSeenBySave(saved) || battles.held.won.has(GARDEN_BATTLE_GROUP) || !!saved?.opened?.includes(COURT_GATE.id) || pastGarden(shrineTracker.last);
+const openingPast = springFirst || summerFirst || autumnFirst || winterFirst || gardenOpeningSeenBySave(saved) || battles.held.won.has(GARDEN_BATTLE_GROUP) || !!saved?.opened?.includes(COURT_GATE.id) || pastGarden(shrineTracker.last);
 const introShogun = openingPlaces && !openingPast
   ? new GardenIntroShogun({ seal: openingPlaces.seal, gate: openingPlaces.gate, walk: openingShogunWalk(openingPlaces.gate), times: { endAt: OPENING_TIMES.d } })
   : null;
@@ -865,6 +869,7 @@ const menu = pauseMenu({
 });
 
 let paused = false;
+let visualTime = 0; // keeps snow, petals, leaves, water, smoke, fires, banners, and idle cloth/scarf breathing during every entrance (Captain 4e93e88f)
 let openingHudAlpha = 1; // fades the HUD smoothly out during the Shogun's opening scene (A–E) and back in when control returns
 let entranceReturnHold = false; // stays true for the single return frame after any entrance ends until the next sim step runs
 let debugTag: HTMLDivElement | null = null;
@@ -872,6 +877,7 @@ const prevPos = new Map<number, { x: number; y: number; z: number }>();
 /** A finger on the screen skips an entrance that may be skipped, with the next step. */
 let tapSkip = false;
 if (garden) window.addEventListener('pointerdown', (e) => {
+  if ((e.target as Element | null)?.closest?.('.rn-touch-pause')) return; // (the Menu button opens the menu, and skips nothing)
   if (e.pointerType !== 'mouse' && garden?.entrance.skippable) tapSkip = true;
 }, { capture: true });
 
@@ -1068,6 +1074,7 @@ const loop = new Loop({
     }
   },
   render(alpha, frameDt) {
+    if (!paused && !runEnded) visualTime += frameDt;
     const t = sim.time;
     const look = input.takeLook(frameDt);
     const wheel = input.takeWheel();
@@ -1114,7 +1121,7 @@ const loop = new Loop({
     }
     const burning = fire.views();
     vfx?.update(dt, views, t, projectiles, burning);
-    world.update(stage.camera, t, dt, views, projectiles);
+    world.update(stage.camera, visualTime, dt, views, projectiles);
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
     hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens
@@ -1141,7 +1148,9 @@ const loop = new Loop({
     const openingSkip = openingCinematic ? sceneEntrance!.hudView(touch.active ? 'Tap to skip' : 'Space to skip') : null;
     hv.bossEntrance = openingCinematic ? null : (sceneEntrance?.hudView(touch.active ? 'Tap: skip' : undefined) ?? null);
     if (pv) hv.player = pv; // before the touch layer: its first-encounter hints read the player and nearby actors
+    if (openingCinematic) hv.bossEntrance = openingSkip; // (for the touch layer alone, whose buttons hide during an entrance: the HUD draws the scene's cue itself, below)
     if (!runEnded) touch.update(hv, views);
+    if (openingCinematic) hv.bossEntrance = null;
     if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons
     hud?.update(frameDt, hv);
     if (runEnded) endClock.tick(frameDt);
@@ -1154,7 +1163,7 @@ const loop = new Loop({
 
     // (behind the boot veil, no scene draw until the parallel compile above has finished: see SCENE_COMPILE_CAP_MS)
     if (sceneCompiled || !awaitingStart) {
-      if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
+      if (post) post.render(stage.renderer, stage.scene, stage.camera, visualTime);
       else stage.renderer.render(stage.scene, stage.camera);
     }
     // His feet that came down in this frame, as `chars.sync` posed them: his steps are heard then, not by a clock. No map (another renderer): by the events.

@@ -23,7 +23,6 @@ import { SORCERER } from '../mechanics/sorcerer';
 import { GardenWisps, isWisp } from '../mechanics/wisp';
 import { doorPlaces } from '../world/journey/palace/gardenDoors';
 import { GARDEN_COMPANY, groupStage, type GardenCome, type GardenGroups } from '../world/journey/palace/gardenGroups';
-import { GARDEN_PLAN } from '../world/journey/palace/gardenPlan';
 import { palaceLift } from '../world/journey/palace/graph';
 import type { HeartBattles } from './battles';
 import { BossEntrance, type BossEntranceSpec, type EntranceBeat } from './bossEntrance';
@@ -36,15 +35,28 @@ export type DoorState = boolean | 'waiting' | 'closing';
 const SEASONS: readonly Season[] = [1, 2, 3, 4];
 
 /** The first keeper's shot: the eye stands `ahead` m before the place he ends on, `up` over it, and looks at him `at` high. */
-interface Shot { id: string; ahead: number; up: number; at: number; beat: EntranceBeat }
+interface Shot { id: string; ahead: number; up: number; at: number; beat: EntranceBeat; title: NonNullable<EntranceBeat['title']> }
 const SHOTS: Readonly<Record<Season, Shot>> = {
   // the Berserker: his landing shakes the picture
-  1: { id: 'garden-berserker', ahead: 3.4, up: 0.72, at: 1.55, beat: { jolt: { at: 0.46, duration: 0.1, amount: 0.2 } } },
-  2: { id: 'garden-samurai', ahead: 4, up: 0.8, at: 1.5, beat: { jolt: null } },
+  1: { id: 'garden-berserker', ahead: 3.4, up: 0.72, at: 1.55, beat: { jolt: { at: 0.46, duration: 0.1, amount: 0.2 } }, title: { name: 'THE BLOSSOM BUTCHER', line: 'Warden of the Spring Garden', season: 1, from: 0.14 } },
+  2: { id: 'garden-samurai', ahead: 4, up: 0.8, at: 1.5, beat: { jolt: null }, title: { name: 'THE LORD OF THE TOWER', line: 'Warden of the Summer Garden', season: 2 } },
   // the Sorceress: from low on the open ground up at her, who hangs 3 m over it
-  3: { id: 'garden-sorceress', ahead: 4.5, up: 0.75, at: 2.8, beat: { jolt: null } },
-  4: { id: 'garden-ronin', ahead: 3, up: 1.6, at: 1.15, beat: { jolt: null } },
+  3: { id: 'garden-sorceress', ahead: 4.5, up: 0.75, at: 2.8, beat: { jolt: null }, title: { name: 'THE LADY OF LEAVES', line: 'Warden of the Autumn Garden', season: 3 } },
+  4: { id: 'garden-ronin', ahead: 3, up: 1.6, at: 1.15, beat: { jolt: null }, title: { name: 'THE SNOWBOUND BLADES', line: 'Wardens of the Winter Garden', season: 4 } },
 };
+/** SPRING OPENS WITHOUT HIM: its gate bursts and four bandits storm out, then up along the cherry walk to the Butcher, who watches from his niche. An id of its own: whoever has seen this has not seen his leap (SHOTS[1]).
+ *  Heights as built, the niche's floor at `floor`. */
+type Point = readonly [number, number, number];
+const SPRING_OPENING: { id: string; duration: number; floor: number; shots: readonly { until: number; camPos: readonly Point[]; lookAt: readonly Point[]; fov: number }[] } = {
+  // Hard cut back behind the player at 3.0 s (duration === last shot's until) so the return never clips through the cherry walk's planks (Garrison 3b15abca).
+  id: 'garden-spring-opening', duration: 3, floor: 73,
+  shots: [
+    { until: 1.5, camPos: [[96, 70.4, 878.4], [98.5, 70.4, 879.2]], lookAt: [[111.4, 70.6, 880]], fov: 50 },
+    { until: 3, camPos: [[84, 76.5, 880.5], [104, 75, 880]], lookAt: [[112.6, 74.3, 880]], fov: 46 },
+  ],
+};
+/** m between those who come out of one door together and have no places of their own there. */
+const ABREAST = 1.6;
 /** The season in which the wisps rise. */
 const WISPS_ACT = 3;
 /** One who is led to his post: m/s, and the most s it takes him. (The runner keeps a place for him for 10 s.) */
@@ -80,7 +92,7 @@ export interface GardenGroupsSetup {
   shutterSolids: Solid[];
 }
 
-/** AFTER `placeGardenGroups(level)` and BEFORE `new HeartBattles` and `new Sim(level)`: takes the leaves of all four doors (and Spring's niche shutter) out of the level. Null: it has no such garden, and nothing is touched. */
+/** AFTER `placeGardenGroups(level)` and BEFORE `new HeartBattles` and `new Sim(level)`: takes the leaves of all four doors (and Spring's niche shutter) out of the level, and posts the Butcher in his niche. Null: it has no such garden, and nothing is touched. */
 export function prepareGardenGroupDoors(level: Level): GardenGroupsSetup | null {
   const stage = groupStage(level); // (once, and first: it reads the leaves)
   if (!stage) return null;
@@ -90,6 +102,9 @@ export function prepareGardenGroupDoors(level: Level): GardenGroupsSetup | null 
   const shutterSolids = shutterTag ? level.solids.filter((s) => s.tag === shutterTag) : [];
   const all = new Set([...SEASONS.flatMap((g) => doorSolids[g]), ...shutterSolids]);
   level.solids = level.solids.filter((s) => !all.has(s));
+  // THE BUTCHER's POST IS HIS NICHE (the level has him in the yard behind the gate): there he stands at a load, after a death and as the battle starts over, and he would walk off to any other
+  const butcher = stage.entrances[1][0];
+  level.spawns.enemies = level.spawns.enemies.map((e) => (e.id === butcher.id ? { ...e, pos: copy3(butcher.from), yaw: butcher.yaw } : e));
   // THE FOOT OF THE STEPS BEGINS IT TOO: the Shogun's scene chains into spring, and after a death the same place opens it again (gardenOpening.ts), but the level's mark begins some metres farther in
   const battle = level.battles?.find((b) => b.groupId === stage.groupId);
   if (battle?.starts) {
@@ -140,8 +155,16 @@ export interface GardenGroupsBattle extends GardenBattle {
 
 /** One on his way to his post, over `path`; the last leg is an arc where `leaps`. `wait`: s before he sets out, `secs`: how long he takes, `t`: s since he was called, `len`: m of it. */
 interface Lead { man: Actor; path: Vec3[]; leaps: boolean; len: number; wait: number; secs: number; t: number; hp: number }
-/** The entrance under way. `wait`: s until his door is open, `secs`: how long his own part takes, `t`: how much of it has run. */
-interface Shown { act: Season; keeper: Member; wait: number; secs: number; t: number; doorStep?: { from: Vec3; to: Vec3; yaw: number; climbFrom: Vec3; total: number; t: number } }
+/** The entrance under way. `wait`: s until his door is open, `secs`: how long his own part takes, `t`: how much of it has run. `watches`: spring's opening, in which he only looks on.
+ *  `amid`: he comes into a fight under way, and nobody else moves meanwhile. */
+interface EntranceCue { at: number; cue: 'leap' | 'land' | 'scrape' | 'roar' | 'run' | 'draw' | 'swipe' | 'slide' | 'wave'; seconds?: number; pos?: Vec3; fired?: boolean }
+/** Derived Butcher mid-fight entrance timings (s): crouch in niche -> heavy 1.30 s flight -> landing impact & roaring hold (Captain 4e93e88f). */
+const BUTCHER_CROUCH_S = 0.55;
+const BUTCHER_FLIGHT_S = 1.3;
+const BUTCHER_LAND_S = BUTCHER_CROUCH_S + BUTCHER_FLIGHT_S; // 1.85 s
+const BUTCHER_HOLD_S = 1.75;
+const BUTCHER_TOTAL_S = BUTCHER_LAND_S + BUTCHER_HOLD_S; // 3.60 s
+interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true; /** Butcher's mid-fight hold: faces the chosen camera from landing to end of hold (never his back). */ faceYaw?: number; /** Butcher's re-staged 3.60 s leap clock (scales BerserkerActor.enter()'s 0.35 / 0.85 / 1.20 s phases cleanly). */ butcherElapsed?: number; /** Timed audio/VFX cues fired on the entrance's own clock (never on load/reset). */ cues?: EntranceCue[]; cueSkipped?: boolean; /** Lord of the Tower 4-shot entrance (Captain 14d0f6e8 / cbbf2486): 4.10 s total, no climbing. */ towerLord?: { start: Vec3; edge: Vec3; yaw: number; elapsed: number; gateOpened: boolean; pendingCalls: readonly { ids: readonly number[]; caster?: number }[] }; /** Lady of Leaves gate-glide + rise + show leaf wave (Captain d0a8a1f1 / 05dcfa89): 4.30 s total. */ autumnLady?: { elapsed: number; gateOpened: boolean; fightersCalled: boolean; start: Vec3; lowOut: Vec3; highOut: Vec3; yaw: number; pendingCalls: readonly { ids: readonly number[]; caster?: number }[] }; /** Snowbound Blades slide-cut entrance (Captain cbbf2486 / 05dcfa89): 3.20 s total, both Ronins (3080, 3115) cross 11 m out of Winter's stone gate. */ snowBlades?: { elapsed: number; gateOpened: boolean; r1: { id: number; start: Vec3; end: Vec3; slideYaw: number; faceYaw: number; at: number }; r2: { id: number; start: Vec3; end: Vec3; slideYaw: number; faceYaw: number; at: number } }; }
 /** A white on its way down a wall; `t`: for how many s. */
 interface Drop { man: Actor; from: Vec3; to: Vec3; t: number }
 /** A door that says somebody is about to come out of it. */
@@ -162,7 +185,12 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   const comers = (act: Season): GardenCome[] => [...stage.arrivals[act], ...stage.entrances[act].slice(1)];
   const back = SEASONS.flatMap((g) => (stage.returns[g] ?? []).map((c) => ({ act: g, c })));
   const keepers: readonly number[] = SEASONS.map((g) => stage.entrances[g][0].id);
-  const latecomers: ReadonlySet<number> = new Set([...(battle.waves ?? []).flatMap((w) => w.ids), ...acts.flatMap((a) => a.company ?? []), ...back.map(({ c }) => c.id)].filter((id) => !keepers.includes(id)));
+  const butcher = stage.entrances[1][0];
+  /** Who comes later in a season (`later`): spring's Butcher, its lieutenant and its reds. */
+  const laterOf = (act: Season): number[] => (acts[act - 1].later ?? []).flatMap((l) => l.ids);
+  /** ... and of them those who are one of many. */
+  const laterFodder: ReadonlySet<number> = new Set(SEASONS.flatMap((g) => laterOf(g).filter((id) => !mainsOf(g).includes(id))));
+  const latecomers: ReadonlySet<number> = new Set([...(battle.waves ?? []).flatMap((w) => w.ids), ...acts.flatMap((a) => a.company ?? []), ...SEASONS.flatMap(laterOf), ...back.map(({ c }) => c.id)].filter((id) => !keepers.includes(id)));
   const entranceActors: ReadonlySet<number> = new Set(SEASONS.flatMap((g) => [...stage.entrances[g], ...stage.arrivals[g]].map((c) => c.id)));
   const lampIds: readonly number[] = GARDEN_COMPANY[3].posted;
   const descents = (act: Season): DescentPoint[] => stage.descents[act].map((d) => ({ top: d.top, floor: d.foot, yaw: d.yaw }));
@@ -189,12 +217,16 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   const seasonOf = new Map<number, Season>();
   for (const g of SEASONS) {
     const { keeper, company = [], refill } = acts[g - 1];
-    for (const id of [...(keeper === undefined ? [] : [keeper]), ...company, ...(refill?.ids ?? []), ...(battle.waves?.[g - 1]?.ids ?? [])]) seasonOf.set(id, g);
+    for (const id of [...(keeper === undefined ? [] : [keeper]), ...company, ...(refill?.ids ?? []), ...laterOf(g), ...(battle.waves?.[g - 1]?.ids ?? [])]) seasonOf.set(id, g);
   }
   /** Autumn's wisps, made as autumn opens. `wispsDue`: its entrance is over, and they rise in the next step of the fight. */
   let wisps: GardenWisps | null = null;
   let wispsDue = false;
   let shown: Shown | null = null;
+  /** Has spring's opening been shown in this attempt? */
+  let springOpened = wonSeasons >= 1;
+  /** The reds who stand in spring's open gate as the Butcher leaps, and run as he has landed. */
+  let atGate: readonly number[] = [];
   let lit = true, lampsCame = false;
 
   const won = (): boolean => battles.held.won.has(groupId);
@@ -214,7 +246,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
 
   // ---------------------------------------------------------------- the doors & Spring's niche shutter
   const SHUTTER_DROP_S = 0.5;
-  /** s into Spring's entrance when the shutter is allowed to start its 0.5 s drop (subject to niche clearance). */
+  /** s into the Butcher's leap when the shutter is allowed to start its 0.5 s drop (subject to niche clearance). */
   const SHUTTER_CUE_S = 0.6;
   const shutterSpec = stage.doors[1].shutter;
   let shutterWanted = wonSeasons >= 1;
@@ -227,7 +259,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     if (!shutterSpec) return false;
     const hit = (b: Box3): boolean => boxesOverlap(b, shutterSpec.room) || shutterSpec.leaves.some((l) => boxesOverlap(b, l));
     if (sim.player && hit(sim.player.bounds())) return true;
-    const berserker = inSim(stage.entrances[1][0]?.id ?? -1);
+    const berserker = inSim(butcher.id);
     if (berserker && berserker.hp() > 0 && hit(berserker.bounds())) return true;
     return false;
   }
@@ -428,7 +460,13 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   function comeIn(act: Season, c: GardenCome, opening: boolean): void {
     if (inSim(c.id)) return;
     // (he is made at his post: he goes home to where he was made)
-    const man = bringIn({ id: c.id, kind: 'ninja', class: c.class, pos: copy3(c.to), yaw: c.yaw, groupId, ...(c.fodder ? { fodder: true } : {}), ...(c.class === 'archer' ? { patrol: [copy3(c.to)] } : {}) });
+    const man = bringIn({
+      id: c.id, kind: 'ninja', class: c.class, pos: copy3(c.to), yaw: c.yaw, groupId,
+      ...(c.fodder ? { fodder: true } : {}),
+      ...(c.gardenLeader ? { gardenLeader: c.gardenLeader } : {}),
+      ...(c.hpMul !== undefined ? { hpMul: c.hpMul } : {}),
+      ...(c.class === 'archer' ? { patrol: [copy3(c.to)] } : {}),
+    });
     // (an archer's post is where she first lands, unless it is named: without this it would be the room behind the door)
     if (dist3(c.from, c.to) < 0.05) return;
     const through = inDoorway(act, c.from, DOOR_BODY);
@@ -488,16 +526,11 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     leads.clear();
   }
 
-  /** m between men coming side by side out of a hiding place (each hide has checked room for three abreast). */
-  const HIDE_ABREAST_M = 1.2;
-
-  /** The runner calls these of a season: each comes by the way the level has for him. `opening`: with its first keeper, as its door begins to open. */
+  /** The runner calls these of a season: each comes by the way the level has for him, and a red without one down the wall. `opening`: as the season opens, and its door with it. */
   function arrive(act: Season, ids: readonly number[], caster: number | undefined, hideId: string | undefined, opening: boolean): void {
     if (hideId !== undefined) endSigns(act);
-    const ret = hideId === undefined ? null : (stage.returns[act] ?? []);
-    const fromHideIds = hideId === undefined ? [] : ids.filter((id) => id !== caster && stage.classOf(id) !== 'wisp' && !ret!.some((q) => q.id === id));
-    let hideSlot = 0;
-    for (const id of ids) {
+    const wallReds: number[] = [];
+    for (const [k, id] of ids.entries()) {
       if (id === caster) {
         warping = id;
         continue;
@@ -506,28 +539,23 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         if (!inSim(id)) raise(act, id);
         continue;
       }
-      const c = (hideId === undefined ? comers(act) : ret!).find((q) => q.id === id)
-        ?? fromHide(id, hideId, hideSlot++, fromHideIds.length);
-      if (!c) {
-        if (hideId === undefined && stage.classOf(id) === 'phantom') {
-          whites.push({ id, act });
-          continue;
-        }
-        throw new Error(`the garden's groups: the level has no way in for ${id} in season ${act}`);
+      const c = (hideId === undefined ? comers(act) : (stage.returns[act] ?? [])).find((q) => q.id === id) ?? fromHide(id, hideId, k, ids.length);
+      if (!c && hideId === undefined && stage.classOf(id) === 'blade') {
+        wallReds.push(id);
+        continue;
       }
+      if (!c) throw new Error(`the garden's groups: the level has no way in for ${id} in season ${act}`);
       comeIn(act, c, opening);
     }
+    if (wallReds.length) callWave(act, wallReds);
   }
-  /** One the level has no place for in `returns`: out of his hiding place, spread side by side 1.2 m apart when several come together. */
-  function fromHide(id: number, hideId: string | undefined, slot = 0, total = 1): GardenCome | undefined {
+  /** One the level has no place for in `returns`: out of his hiding place, and he stands at its exit; the `k`th of `n`, who come through a door side by side. */
+  function fromHide(id: number, hideId: string | undefined, k: number, n: number): GardenCome | undefined {
     const hide = stage.hides.find((h) => h.id === hideId), cls = stage.classOf(id);
     if (!hide || !cls) return undefined;
-    const yaw = yawOf({ x: hide.exit.x - hide.at.x, y: 0, z: hide.exit.z - hide.at.z });
-    const off = (slot - (total - 1) / 2) * HIDE_ABREAST_M;
-    const rx = Math.cos(yaw) * off, rz = -Math.sin(yaw) * off;
-    const from = { x: hide.at.x + rx, y: hide.at.y, z: hide.at.z + rz };
-    const to = { x: hide.exit.x + rx, y: hide.exit.y, z: hide.exit.z + rz };
-    return { id, class: cls, from, to, yaw, after: 0, fodder: true };
+    const yaw = yawOf({ x: hide.exit.x - hide.at.x, y: 0, z: hide.exit.z - hide.at.z }), f = forwardFromYaw(yaw), u = hide.sign === 'door' ? (k - (n - 1) / 2) * ABREAST : 0;
+    const beside = (p: Vec3): Vec3 => ({ x: p.x + f.z * u, y: p.y, z: p.z - f.x * u });
+    return { id, class: cls, from: beside(hide.at), to: beside(hide.exit), yaw, after: 0, fodder: true };
   }
   /** Winter's wraith: it waits in the ground and rises by itself, from the grave in his view. */
   function raise(act: Season, id: number): void {
@@ -536,6 +564,11 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     bringIn({ id, kind: 'ninja', class: 'wisp', pos: copy3(at), yaw: 0, groupId, patrol: stage.graves.map(copy3), ground: stage.grounds[act] });
   }
 
+  /** The places on a season's walls that nobody stands on or comes down from now. */
+  function freeDescents(act: Season): DescentPoint[] {
+    const taken = [...standing.flatMap((w) => w.members.filter((m) => m.phase === 'sign' || m.phase === 'coming').map((m) => m.point.top)), ...[...drops.values()].map((d) => d.from)];
+    return descents(act).filter((d) => taken.every((p) => dist3(p, d.top) >= WALL_WAVE.minSpacing));
+  }
   /** A wave is called: its reds stand up on a wall as soon as places fit, and leap down in his view. WallWave takes reds: a white has its own way. */
   function callWave(act: Season, called: readonly number[]): void {
     const white = (id: number): boolean => stage.classOf(id) === 'phantom', ids = called.filter((id) => !white(id));
@@ -543,17 +576,21 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     if (!ids.length) return;
     // (the game's spawner puts him into the sim itself: see stepWaves)
     const make = (s: EnemySpawn): NinjaActor => {
-      const red = bringIn({ ...s, class: stage.classOf(s.id) });
+      const red = bringIn({ ...s, class: stage.classOf(s.id), ...(laterFodder.has(s.id) ? { fodder: true } : {}) });
       if (!isNinja(red)) throw new Error(`the garden's groups: ${s.id} is no red, and only reds come down a wall`);
       return red;
     };
-    choosing.push({ ids, wave: new WallWave({ groupId, ids, points: descents(act) }, make) });
+    // (A WallWave WAITS UNTIL ALL OF ITS REDS HAVE A PLACE AT ONCE. More of them than the wall has places, spring's three and four on two, would wait for ever: then each comes for himself, as one is free)
+    const parties = ids.length <= Math.min(stage.descents[act].length, WALL_WAVE.waveSize) ? [ids] : ids.map((id) => [id]);
+    for (const party of parties) choosing.push({ ids: party, wave: new WallWave({ groupId, ids: party, get points() { return freeDescents(act); } }, make) });
   }
   function stepWaves(ctx: SimContext): void {
     if (!choosing.length) return;
     const own: SimContext = { ...ctx, actors: sim.actors, spawnActor: () => undefined }; // (he is in already)
-    for (const { wave } of choosing) wave.step(own);
-    standing.push(...choosing.filter(({ wave }) => wave.members.length).map(({ wave }) => wave));
+    for (const { wave } of choosing) {
+      wave.step(own);
+      if (wave.members.length) standing.push(wave); // (at once: the next one asks which places are free)
+    }
     choosing = choosing.filter(({ wave }) => !wave.members.length);
   }
 
@@ -565,8 +602,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   /** One white stands up on a wall nobody is using, where he sees it, and drops. False: there is no such place now. */
   function dropIn({ id, act }: { id: number; act: Season }, ctx: SimContext): boolean {
     if (!ctx.player?.alive()) return false;
-    const taken = [...standing.flatMap((w) => w.members.filter((m) => m.phase === 'sign' || m.phase === 'coming').map((m) => m.point.top)), ...[...drops.values()].map((d) => d.from)];
-    const point = chooseDescent(ctx, descents(act).filter((d) => taken.every((p) => dist3(p, d.top) >= WALL_WAVE.minSpacing)), 1)?.[0];
+    const point = chooseDescent(ctx, freeDescents(act), 1)?.[0];
     if (!point) return false;
     // (it is made at the foot: that is its post, or it would go home into the wall)
     const man = bringIn({ id, kind: 'ninja', class: 'phantom', pos: copy3(point.floor), yaw: point.yaw, groupId });
@@ -710,11 +746,10 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   }
 
   // ---------------------------------------------------------------- the entrance
-  /** Nothing of an enemy's stays in the air, or it would fly on at him as time runs again. Silently, and cut first: its owner may still hold it. */
-  function dropEnemyShots(): void {
+  /** Nothing stays in the air, his own neither, or it would fly on and land as time runs again. Silently, and cut first: its owner may still hold it. What sticks somewhere stays. */
+  function dropAirShots(): void {
     sim.projectiles = sim.projectiles.filter((p: ProjectileLike & { cut?(): void }) => {
-      const { owner, stuck } = p.view();
-      if (owner !== 'enemy' || stuck) return true;
+      if (p.view().stuck) return true;
       p.cut?.();
       return false;
     });
@@ -732,35 +767,93 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     hooks: {
       onStep: (spec, progress, dt) => {
         if (!shown) return; // (the Shogun's opening scene plays on this one too)
-        if (shown.wait > 1e-9) {
-          shown.wait -= dt;
-          const ds = shown.doorStep;
-          if (ds) {
-            ds.t = Math.min(ds.total, ds.t + dt);
-            put(shown.keeper, lerp3(ds.from, ds.to, ds.total > 1e-6 ? ds.t / ds.total : 1));
-            if (shown.wait <= 1e-9) {
-              put(shown.keeper, ds.climbFrom);
-              opts.placed?.(shown.keeper.id);
-              shown.doorStep = undefined;
-            }
+        if (shown.towerLord && shown.keeper) {
+          const tl = shown.towerLord;
+          tl.elapsed += dt;
+          if (tl.elapsed < 0.9) put(shown.keeper, tl.start);
+          else if (tl.elapsed < 1.55) put(shown.keeper, lerp3(tl.start, tl.edge, (tl.elapsed - 0.9) / 0.65));
+          else put(shown.keeper, tl.edge);
+          if (!tl.gateOpened && tl.elapsed >= 3.45 - 1e-9) {
+            tl.gateOpened = true;
+            openDoor(2);
+            for (const { ids, caster } of tl.pendingCalls) arrive(2, ids, caster, undefined, true);
           }
-        } else if (shown.t < shown.secs - 1e-9) {
+        } else if (shown.autumnLady && shown.keeper) {
+          const al = shown.autumnLady;
+          al.elapsed += dt;
+          if (!al.gateOpened && al.elapsed >= 0.15 - 1e-9) {
+            al.gateOpened = true;
+            openDoor(3);
+          }
+          if (al.elapsed < 0.3) put(shown.keeper, al.start);
+          else if (al.elapsed < 1.4) put(shown.keeper, lerp3(al.start, al.lowOut, (al.elapsed - 0.3) / 1.1));
+          else if (al.elapsed < 2.3) {
+            const u = (al.elapsed - 1.4) / 0.9, ease = u * u * (3 - 2 * u);
+            put(shown.keeper, lerp3(al.lowOut, al.highOut, ease));
+          } else put(shown.keeper, al.highOut);
+          if (!al.fightersCalled && al.elapsed >= 2.45 - 1e-9) {
+            al.fightersCalled = true;
+            for (const { ids, caster } of al.pendingCalls) arrive(3, ids, caster, undefined, false);
+          }
+          clearFor[3] = 0; // hold Autumn's gate open continuously from 0.15 s until her fighters pour out (Captain 05dcfa89)
+        } else if (shown.snowBlades) {
+          const sb = shown.snowBlades;
+          sb.elapsed += dt;
+          if (!sb.gateOpened && sb.elapsed >= 0.05 - 1e-9) {
+            sb.gateOpened = true;
+            openDoor(4);
+          }
+          for (const r of [sb.r1, sb.r2]) {
+            const man = inSim(r.id);
+            if (!man) continue;
+            const s = sb.elapsed - r.at;
+            if (s <= 0) put(man, r.start);
+            else if (s < 0.95) put(man, lerp3(r.start, r.end, s / 0.95));
+            else put(man, r.end);
+          }
+        } else if (shown.butcherElapsed !== undefined && shown.keeper) {
+          // Stretch BerserkerActor.enter()'s 0.35 s poise / 0.85 s flight / 1.20 s settle smoothly onto 0.55 / 1.30 / 1.75 s (Berserker 3ce66af9).
+          const e = shown.butcherElapsed;
+          shown.butcherElapsed += dt;
+          const scale = e < BUTCHER_CROUCH_S ? 0.35 / BUTCHER_CROUCH_S : e < BUTCHER_LAND_S ? 0.85 / BUTCHER_FLIGHT_S : 1.2 / BUTCHER_HOLD_S;
+          const sdt = dt * scale;
+          if (shown.t < shown.secs - 1e-9) {
+            shown.t += sdt;
+            shown.keeper.update({ ...context(sdt), time: sim.time + shown.t * 1e-6 });
+          }
+        } else if (shown.wait > 1e-9) shown.wait -= dt;
+        else if (shown.keeper && shown.t < shown.secs - 1e-9) {
           // (only as long as his own part: after it he would already fight. The clock moves on by next to nothing: he advances his pose only when it has moved since his last step)
           shown.t += dt;
           shown.keeper.update({ ...context(dt), time: sim.time + shown.t * 1e-6 });
         }
-        stepLeads(dt);
-        stepLeaving(dt); // (whoever still runs home from the season before)
+        if (!shown.amid) {
+          stepLeads(dt);
+          stepLeaving(dt); // (whoever still runs home from the season before)
+        }
         stepDoors(dt);
-        if (shown.act === 1) {
+        if (shown.cues && !shown.cueSkipped && shown.keeper) {
+          const elapsed = progress * spec.duration;
+          for (const c of shown.cues) {
+            if (c.fired || elapsed < c.at - 1e-9) continue;
+            c.fired = true;
+            sim.events.emit('bossEntranceCue', { id: spec.id, cue: c.cue, pos: copy3(c.pos ?? shown.keeper.pos), ...(c.seconds !== undefined ? { seconds: c.seconds } : {}) });
+          }
+        }
+        if (shown.act === 1 && !shown.watches) {
           if (progress * spec.duration >= SHUTTER_CUE_S - 1e-9) shutterWanted = true;
           stepShutter(dt);
         }
       },
       onSkip: () => {
-        if (!shown) return;
-        shown.keeper.skipEnter?.(context());
-        settleLeads();
+        if (!shown || shown.watches) return; // (spring's opening: onEnd does it all)
+        if (shown.cues && !shown.cueSkipped) {
+          shown.cueSkipped = true;
+          const pos = shown.keeper ? copy3(shown.keeper.pos) : copy3(stage.entrances[shown.act][0].to);
+          sim.events.emit('bossEntranceCue', { id: entrance.current?.id ?? SHOTS[shown.act].id, cue: 'skipped', pos });
+        }
+        shown.keeper?.skipEnter?.(context());
+        if (!shown.amid) settleLeads();
         if (shown.act === 1) {
           shutterWanted = true;
           if (!nicheOccupied()) {
@@ -771,71 +864,330 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       },
       onEnd: () => {
         if (!shown) return;
-        const { act, keeper } = shown;
+        const { act, keeper, watches } = shown;
         shown = null; // (who is still on his way walks on in the fight)
+        if (watches) settleLeads();
+        for (const id of atGate) {
+          const l = leads.get(id);
+          if (l) l.wait = l.t + openingLeft[act]; // (the gate has opened while he leapt)
+        }
+        atGate = [];
         battles.releaseEntrance(context(), groupId);
-        fightOpens(act);
-        opts.placed?.(keeper.id);
+        if (!watches) fightOpens(act);
+        if (keeper) opts.placed?.(keeper.id);
       },
     },
   });
   /** A season opens: its first keeper comes in, its door opens if he or any of them comes through it, and `called`, whoever the runner lets in with him. */
   function begin(act: Season, called: readonly { ids: readonly number[]; caster?: number }[]): void {
-    const { id, from, to, yaw } = stage.entrances[act][0], shot = SHOTS[act], keeper = inSim(id) as Member | undefined;
-    const summerClimb = act === 2 ? GARDEN_PLAN.tower.climb : null;
-    if (keeper && (summerClimb || inDoorway(act, from, DOOR_BODY))) openDoor(act);
+    const { id, from } = stage.entrances[act][0];
+    if (act === 2 || act === 3) {
+      // Summer's gate stays shut until Shot 4 (3.45 s); Autumn's fighters stay behind the gate until after the Lady's leaf wave (2.45 s).
+      showKeeper(act, undefined, called);
+      return;
+    }
+    if (inSim(id) && inDoorway(act, from, DOOR_BODY)) openDoor(act);
     for (const { ids, caster } of called) arrive(act, ids, caster, undefined, true);
+    showKeeper(act);
+  }
+  /** SPRING OPENS, which has no keeper then: the gate bursts, its first four run out, and the Butcher looks on from his open niche. */
+  function openSpring(called: readonly { ids: readonly number[]; caster?: number }[]): void {
+    springOpened = true;
+    openDoor(1);
+    for (const { ids, caster } of called) arrive(1, ids, caster, undefined, true);
+    shutterWanted = false;
+    stepShutter(0);
+    seatButcher();
+    battles.holdEntrance(context(), groupId); // (after they are in, as in showKeeper)
+    dropAirShots();
+    const { duration, floor } = SPRING_OPENING, up = butcher.from.y - floor, lifted = ([x, y, z]: Point): Vec3 => ({ x, y: y + up, z });
+    for (const l of leads.values()) l.secs = Math.min(l.secs, Math.max(0.5, duration - l.wait - 0.1));
+    shown = { act: 1, keeper: inSim(butcher.id) as Member | undefined, wait: 0, secs: 0, t: 0, watches: true };
+    const shots = SPRING_OPENING.shots.map(({ until, camPos, lookAt, fov }) => ({ until, camPos: camPos.map(lifted), lookAt: lookAt.map(lifted), fov }));
+    const spec: BossEntranceSpec = { id: SPRING_OPENING.id, keeperId: butcher.id, camPos: shots[0].camPos[0], lookAt: shots[0].lookAt[0], duration, shots };
+    entrance.trigger(spec, { jolt: null });
+    sim.events.emit('bossEntrance', spec);
+  }
+  /** THE BUTCHER IS CALLED into the fight: he leaps from his niche while everything else stands still. `called`: who comes in the same step; `signed`: whom the gate has just announced. They stand in it, open, as he
+   *  leaps, and run as he has landed; the runner calls them as their sign is over. `ctx`: the step's own, for the reds on the wall ask what is in his picture. */
+  function butcherLeaps(called: readonly { ids: readonly number[]; caster?: number }[], signed: readonly { ids: readonly number[]; hideId: string }[], ctx: SimContext): void {
+    springOpened = true;
+    for (const { ids, caster } of called) arrive(1, ids.filter((id) => id !== butcher.id), caster, undefined, false);
+    for (const { ids, hideId } of signed) arrive(1, ids, undefined, hideId, false);
+    atGate = signed.flatMap(({ ids }) => ids);
+    stepWaves(ctx);
+    showKeeper(1, true);
+  }
+  /** Shift the Butcher's landing point 3.5 m beside the player if the player stands right on `to` (Captain 6847bb0e). */
+  function chooseButcherLand(to: Vec3): Vec3 {
+    const pp = sim.player?.pos;
+    if (!pp || Math.hypot(pp.x - to.x, pp.z - to.z) >= 3.0) return copy3(to);
+    const tries: readonly [number, number][] = [[0, 3.5], [0, -3.5], [-3.5, 0], [0, 4.2], [0, -4.2], [-4.0, 2.0], [-4.0, -2.0]];
+    for (const [dx, dz] of tries) {
+      const cx = to.x + dx, cz = to.z + dz;
+      if (Math.hypot(pp.x - cx, pp.z - cz) < 3.0) continue;
+      const g = sim.physics.groundHeight(cx, cz, to.y + 1.5);
+      if (Math.abs(g.y - to.y) <= 0.6) return { x: cx, y: g.y, z: cz };
+    }
+    return copy3(to);
+  }
+  /** First unobstructed low hero camera on the west/player side of `landTo` (gate & blossoms behind him, left 38% clear for title card,
+   *  checking lines to head, chest, cleavers, and mid-leap against all living actors and static solids; Captain 6847bb0e + 93a822c8). */
+  function pickClearButcherCam(landTo: Vec3, from: Vec3, keeperId: number): { camPos: Vec3; lookAt: Vec3; faceYaw: number } {
+    const offsets: readonly [number, number, number][] = [
+      [-3.6, 0.72, 0], [-3.5, 0.72, 1.5], [-3.5, 0.72, -1.5], [-3.2, 0.72, 2.6], [-3.2, 0.72, -2.6],
+      [-4.4, 0.78, 0.8], [-4.4, 0.78, -0.8], [-2.8, 0.68, 1.2], [-2.8, 0.68, -1.2],
+    ];
+    const targets: Vec3[] = [
+      { x: landTo.x, y: landTo.y + 2.1, z: landTo.z }, // head
+      { x: landTo.x, y: landTo.y + 1.3, z: landTo.z }, // chest
+      { x: landTo.x, y: landTo.y + 1.6, z: landTo.z }, // cleavers
+      { x: (from.x + landTo.x) / 2, y: Math.max(from.y, landTo.y) + 1.5, z: (from.z + landTo.z) / 2 }, // leap
+    ];
+    const others = sim.actors.filter((a) => a.id !== keeperId && a.hp() > 0);
+    const actorClear = (c: Vec3, t: Vec3): number => {
+      const dx = t.x - c.x, dz = t.z - c.z, l2 = dx * dx + dz * dz;
+      if (l2 < 1e-6) return Infinity;
+      let best = Infinity;
+      for (const a of others) {
+        const u = ((a.pos.x - c.x) * dx + (a.pos.z - c.z) * dz) / l2;
+        if (u <= 0.04 || u >= 0.96) continue;
+        const rayY = c.y + (t.y - c.y) * u;
+        if (rayY < a.pos.y - 0.2 || rayY > a.pos.y + 2.1) continue;
+        const d = Math.hypot(a.pos.x - (c.x + dx * u), a.pos.z - (c.z + dz * u));
+        if (d < best) best = d;
+      }
+      return best;
+    };
+    const solidClear = (c: Vec3, t: Vec3): boolean => {
+      const hit = sim.physics.raycast(c, t);
+      return !hit || hit.t >= dist3(c, t) - 0.35;
+    };
+    let chosen: Vec3 | null = null;
+    let fallback: { c: Vec3; score: number } | null = null;
+    for (const [ox, oy, oz] of offsets) {
+      const c = { x: landTo.x + ox, y: landTo.y + oy, z: landTo.z + oz };
+      let minAct = Infinity;
+      let hitWall = false;
+      for (const t of targets) {
+        if (!solidClear(c, t)) { hitWall = true; break; }
+        minAct = Math.min(minAct, actorClear(c, t));
+      }
+      if (!hitWall && minAct >= 0.85) { chosen = c; break; }
+      const score = (hitWall ? -10 : 0) + minAct;
+      if (!fallback || score > fallback.score) fallback = { c, score };
+    }
+    const camPos = chosen ?? fallback!.c;
+    // Shift lookAt +0.85 m along camera-left so the Butcher & cleavers sit in the right 62%, leaving the left 38% & upper third clear for the title card.
+    const dx = landTo.x - camPos.x, dz = landTo.z - camPos.z, d = Math.hypot(dx, dz) || 1;
+    const lx = dz / d, lz = -dx / d;
+    const lookAt = { x: landTo.x + lx * 0.85, y: landTo.y + SHOTS[1].at, z: landTo.z + lz * 0.85 };
+    const faceYaw = yawOf({ x: camPos.x - landTo.x, y: 0, z: camPos.z - landTo.z });
+    return { camPos, lookAt, faceYaw };
+  }
+
+  /** The first keeper of a season comes in, and time stands still for it. `amid`: into a fight under way. */
+  function showKeeper(act: Season, amid?: true, deferredCalls: readonly { ids: readonly number[]; caster?: number }[] = []): void {
+    const { id, from, to: rawTo, yaw } = stage.entrances[act][0], shot = SHOTS[act], keeper = inSim(id) as Member | undefined;
+    const to = act === 1 && amid ? chooseButcherLand(rawTo) : rawTo;
     const ctx = context();
     battles.holdEntrance(ctx, groupId); // (after they are in, for it holds whoever is there, and before he enters, for it calls everybody off)
-    dropEnemyShots();
+    dropAirShots();
     const secs = keeper?.enter?.(ctx, copy3(from), copy3(to)) ?? 0;
-    // Summer's two-shot entrance (door opening 0..0.8 s, knight climbing tower 0.8..2.5 s, return 2.5..3.0 s):
-    // during shot 1 he stands 0.8 m behind the sliding leaves at (54, 828.1) and steps out toward the camera; at the cut to shot 2 he starts climbing from `from`.
-    const up = summerClimb ? palaceLift(sim.level) : 0;
-    const lifted = ([x, y, z]: readonly [number, number, number]): Vec3 => ({ x, y: y + up, z });
-    const shots = summerClimb?.shots.map((s) => ({ until: s.until, camPos: s.camPos.map(lifted), lookAt: s.lookAt.map(lifted) }));
-    // (the Samurai steps out of the door during shot 1 and starts climbing at shot 2; who comes through a door waits until it is open; the Berserker leaps from over his, the Sorceress floats from her balcony)
-    const wait = shots ? shots[0].until : inDoorway(act, from, DOOR_BODY) ? openingLeft[act] : 0;
-    const duration = summerClimb ? summerClimb.seconds : Math.max(SHOT_S, wait + secs);
+    // (the Samurai and the Ronin come through the door: not before it is open. The Berserker leaps from over his, the Sorceress floats from her balcony)
+    const wait = inDoorway(act, from, DOOR_BODY) ? openingLeft[act] : 0;
+    const holdExtra = act === 1 && amid ? 0.5 : 0; // +0.5 s longer hold for the Butcher's title card (Captain 14d0f6e8 / 6847bb0e)
+    const duration = Math.max(SHOT_S, wait + secs) + holdExtra;
     if (!keeper || !(secs > 0)) {
       // (he cannot come in: no shot, and the fight goes on)
+      atGate = [];
       battles.releaseEntrance(context(), groupId);
       fightOpens(act);
       return;
     }
-    let doorStep: Shown['doorStep'];
-    if (summerClimb && shots) {
-      const door = stage.doors[2];
-      const doorFrom: Vec3 = { x: door.inside.x, y: door.inside.y, z: 828.1 };
-      const doorTo: Vec3 = { x: door.inside.x, y: door.inside.y, z: 830.3 };
-      put(keeper, doorFrom);
-      doorStep = { from: doorFrom, to: doorTo, yaw: door.yaw, climbFrom: copy3(from), total: wait, t: 0 };
-    }
     opts.placed?.(id);
-    for (const l of leads.values()) l.secs = Math.min(l.secs, Math.max(0.5, duration - l.wait - 0.1)); // (within the shot, if they can)
-    shown = { act, keeper, wait, secs, t: 0, doorStep };
+    if (!amid) for (const l of leads.values()) l.secs = Math.min(l.secs, Math.max(0.5, duration - l.wait - 0.1)); // (within the shot, if they can)
+    if (act === 1 && amid) {
+      // Re-staged Butcher mid-fight leap (3.60 s, Captain 4e93e88f / Garrison 473812d4):
+      // Shot A (0..0.55 s): close niche crouch (~55% frame height, zero blossoms blocking him).
+      // Shot B (0.55..3.60 s): 11-point derived parabolic flight tracking (0.305 s steps) + 20% closer apex framing (fov 44) -> landing with 0.30 m foot room, then hard cut back.
+      const { camPos, faceYaw } = pickClearButcherCam(to, from, id);
+      const dx = to.x - camPos.x, dz = to.z - camPos.z, d = Math.hypot(dx, dz) || 1;
+      const lx = dz / d, lz = -dx / d;
+      const nicheCam: Vec3 = { x: from.x - 3.0, y: from.y + 0.55, z: from.z + 0.35 };
+      const nicheLook: Vec3 = { x: from.x, y: from.y + 1.3, z: from.z };
+      const landLook: Vec3 = { x: to.x + lx * 0.85, y: to.y + SHOTS[1].at - 0.3, z: to.z + lz * 0.85 };
+      const flightStartCam: Vec3 = { x: to.x + (dx / d) * 5.2, y: to.y + 3.6, z: to.z + (dz / d) * 5.2 };
+      const shotBCam: Vec3[] = [];
+      const shotBLook: Vec3[] = [];
+      const steps = 61;
+      for (let k = 0; k <= steps; k++) {
+        const tk = BUTCHER_CROUCH_S + (k / steps) * (BUTCHER_TOTAL_S - BUTCHER_CROUCH_S);
+        if (tk >= BUTCHER_LAND_S - 1e-6) {
+          shotBCam.push(camPos);
+          shotBLook.push(landLook);
+        } else {
+          const u = (tk - BUTCHER_CROUCH_S) / BUTCHER_FLIGHT_S;
+          const fy = from.y + (to.y - from.y) * u + 4 * 4.5 * u * (1 - u);
+          const camU = u * u * (3 - 2 * u);
+          shotBCam.push(lerp3(flightStartCam, camPos, camU));
+          shotBLook.push({
+            x: from.x + (to.x - from.x) * u + lx * (0.4 + 0.45 * u),
+            y: fy + 1.35,
+            z: from.z + (to.z - from.z) * u + lz * (0.4 + 0.45 * u),
+          });
+        }
+      }
+      const shots = [
+        { until: BUTCHER_CROUCH_S, camPos: [nicheCam], lookAt: [nicheLook], fov: 44 },
+        { until: BUTCHER_TOTAL_S, camPos: shotBCam, lookAt: shotBLook, fov: 44 },
+      ];
+      const cues: EntranceCue[] = [
+        { at: BUTCHER_CROUCH_S, cue: 'leap', seconds: BUTCHER_FLIGHT_S },
+        { at: BUTCHER_LAND_S, cue: 'land' },
+        { at: BUTCHER_LAND_S + 0.07, cue: 'roar', seconds: 0.75 },
+        { at: BUTCHER_LAND_S + 0.4, cue: 'scrape', seconds: 0.9 },
+      ];
+      shown = { act, keeper, wait: 0, secs, t: 0, amid, faceYaw, butcherElapsed: 0, cues };
+      const spec: BossEntranceSpec = { id: shot.id, keeperId: id, camPos: nicheCam, lookAt: nicheLook, duration: BUTCHER_TOTAL_S, shots };
+      const jolt = { at: BUTCHER_LAND_S / BUTCHER_TOTAL_S, duration: 0.1, amount: 0.22 };
+      entrance.trigger(spec, { jolt, title: { ...shot.title, from: BUTCHER_LAND_S / BUTCHER_TOTAL_S }, noSkip: true });
+      sim.events.emit('bossEntrance', spec);
+      return;
+    }
+    if (act === 2 && keeper) {
+      // Lord of the Tower rush-and-air-swipe entrance (Captain cbbf2486): 4.00 s total, short and violent.
+      // Shot 1 (0.00..0.90 s): wide rising shot of all 3 tower platforms & guards.
+      // Shot 2 (0.90..2.10 s): low shot against mountain/sky — rushes from back of top (0.90..1.55 s), plants at edge, draws (1.55..1.85 s), huge air swipe & roar (1.85 s).
+      // Shot 3 (2.10..3.20 s): wider low shot showing Lord + all 3 ledges as leaves tear off, guards draw, title card appears (upper-left free).
+      // Shot 4 (3.20..4.00 s): Summer's stone gate bursts open with reds storming out, then hard cut back behind player.
+      const up = palaceLift(sim.level), L = (x: number, y: number, z: number): Vec3 => ({ x, y: y + up, z });
+      const start = L(95.5, 78.5, 843.5), edge = L(88.4, 78.5, 847.9);
+      const faceYaw = yawOf({ x: 31 - edge.x, y: 0, z: 866 - edge.z });
+      const swipePos: Vec3 = { x: edge.x + Math.sin(faceYaw) * 1.0, y: edge.y + 1.5, z: edge.z + Math.cos(faceYaw) * 1.0 };
+      const g1 = inSim(3222), g2 = inSim(3223);
+      if (g1) { put(g1, L(91.2, 78.5, 849.0)); opts.placed?.(3222); }
+      if (g2) { put(g2, L(86.6, 78.5, 845.0)); opts.placed?.(3223); }
+      put(keeper, start);
+      opts.placed?.(id);
+      const shots = [
+        // Shot 1 (0.00..0.90 s): wide rising shot from lawn; lookAt stays OUTSIDE the r=9 stone drum so clearCamera never pulls in
+        { until: 0.9, camPos: [L(62, 71.0, 862), L(64, 75.5, 860)], lookAt: [L(81.5, 73.5, 850.5), L(83.5, 77.5, 849.5)], fov: 52 },
+        // Shot 2 (0.90..2.45 s): stays close until the full 1.85..2.30 s air swipe finishes and the blade stands still (Captain 6a67e627)
+        { until: 2.45, camPos: [L(84.8, 77.8, 851.0), L(85.2, 78.0, 850.5)], lookAt: [L(88.6, 80.2, 847.8)], fov: 42 },
+        // Shot 3 (2.45..3.30 s): wider low shot showing Lord + all 3 ledges as gust runs down the tower; lookAt y=79.8 stays ABOVE the top drum floor (78.5)
+        { until: 3.3, camPos: [L(72, 75.5, 858), L(74, 77.0, 856.5)], lookAt: [L(87.2, 79.8, 848.8)], fov: 50 },
+        // Shot 4 (3.30..4.10 s): gate seen shut for ~2 frames, then bursts open at 3.45 s with reds storming out; hard cut back at 4.10 s
+        { until: 4.1, camPos: [L(52.9, 70.9, 845.6), L(53.3, 70.6, 843.4)], lookAt: [L(54, 70.2, 834)], fov: 48 },
+      ];
+      const duration = 4.1;
+      const cues: EntranceCue[] = [
+        { at: 0.9, cue: 'run', seconds: 0.65 },
+        { at: 1.55, cue: 'draw', seconds: 0.3, pos: swipePos },
+        { at: 1.85, cue: 'swipe', seconds: 0.45, pos: swipePos },
+        { at: 1.85, cue: 'roar', seconds: 0.75, pos: swipePos },
+      ];
+      shown = { act: 2, keeper, wait: duration, secs: 0, t: 0, cues, towerLord: { start, edge, yaw: faceYaw, elapsed: 0, gateOpened: false, pendingCalls: deferredCalls } };
+      const spec: BossEntranceSpec = { id: shot.id, keeperId: id, camPos: shots[0].camPos[0], lookAt: shots[0].lookAt[0], duration, shots };
+      entrance.trigger(spec, { jolt: { at: 1.9 / duration, duration: 0.1, amount: 0.2 }, title: { ...shot.title, from: 1.85 / duration, to: 3.3 / duration } });
+      sim.events.emit('bossEntrance', spec);
+      return;
+    }
+    if (act === 3 && keeper) {
+      // Lady of Leaves gate-glide + rise against calm grey wall + show leaf wave with fighters pouring out (Captain d0a8a1f1 / 05dcfa89): 4.30 s total.
+      const door = stage.doors[3], gy = door.out.y, gx = door.out.x, outZ = door.out.z, inZ = door.inside.z;
+      const start: Vec3 = { x: door.inside.x, y: gy + 0.35, z: inZ };
+      const lowOut: Vec3 = { x: gx, y: gy + 0.35, z: outZ + 2.2 };
+      const highOut: Vec3 = { x: gx, y: gy + 2.2, z: outZ + 2.2 }; // gate-roof height: silhouette clear against calm grey wall, below red maple crown!
+      const wavePos: Vec3 = { x: gx, y: gy, z: outZ };
+      put(keeper, start);
+      opts.placed?.(id);
+      const shots = [
+        // Shot 1 (0.00..1.40 s): in front of both maple trunks (z = outZ + 5.6..6.0) looking into the opening gate as she glides out low
+        { until: 1.4, camPos: [{ x: gx, y: gy + 1.05, z: outZ + 5.6 }, { x: gx, y: gy + 1.05, z: outZ + 6.0 }], lookAt: [{ x: gx, y: gy + 1.25, z: outZ - 0.8 }, { x: gx, y: gy + 1.25, z: outZ + 2.0 }], fov: 48 },
+        // Shot 2 (1.40..2.75 s): tilts up as she rises in front of the grey wall & casts the leaf wave (2.30 s), title card in upper-left
+        { until: 2.75, camPos: [{ x: gx, y: gy + 1.05, z: outZ + 6.0 }, { x: gx, y: gy + 1.25, z: outZ + 6.4 }], lookAt: [{ x: gx, y: gy + 1.5, z: outZ + 2.2 }, { x: gx, y: gy + 2.35, z: outZ + 2.2 }], fov: 48 },
+        // Shot 3 (2.75..4.30 s): low garden shot — leaf wave rolls toward camera, breaks apart, fighters pour out running, large; hard cut back at 4.30 s
+        { until: 4.3, camPos: [{ x: gx + 0.4, y: gy + 0.9, z: outZ + 7.2 }, { x: gx + 0.4, y: gy + 0.95, z: outZ + 8.0 }], lookAt: [{ x: gx, y: gy + 1.2, z: outZ + 1.2 }, { x: gx, y: gy + 1.2, z: outZ + 3.8 }], fov: 50 },
+      ];
+      const duration = 4.3;
+      const cues: EntranceCue[] = [{ at: 2.3, cue: 'wave', seconds: 1.5, pos: wavePos }];
+      shown = {
+        act: 3, keeper, wait: duration, secs: 0, t: 0, cues,
+        autumnLady: { elapsed: 0, gateOpened: false, fightersCalled: false, start, lowOut, highOut, yaw: door.yaw, pendingCalls: deferredCalls },
+      };
+      const spec: BossEntranceSpec = { id: shot.id, keeperId: id, camPos: shots[0].camPos[0], lookAt: shots[0].lookAt[0], duration, shots };
+      entrance.trigger(spec, { jolt: null, title: { ...shot.title, from: 1.4 / duration, to: 1 } });
+      sim.events.emit('bossEntrance', spec);
+      return;
+    }
+    if (act === 4 && keeper) {
+      // Snowbound Blades 2-shot close-to-snow slide-cut entrance (Captain 05dcfa89, Sorcerer ed9d6718): 3.20 s total (0.4 s tighter hold), >= 10 m into field!
+      const door = stage.doors[4], gy = door.out.y, gz = door.out.z, outX = door.out.x, inX = door.inside.x;
+      const r1Start: Vec3 = { x: inX, y: gy, z: gz + 1.0 }, r1End: Vec3 = { x: outX + 11.0, y: gy, z: gz - 2.3 };
+      const r2Start: Vec3 = { x: inX, y: gy, z: gz - 1.0 }, r2End: Vec3 = { x: outX + 11.0, y: gy, z: gz + 2.3 };
+      const r1SlideYaw = yawOf({ x: r1End.x - r1Start.x, y: 0, z: r1End.z - r1Start.z });
+      const r2SlideYaw = yawOf({ x: r2End.x - r2Start.x, y: 0, z: r2End.z - r2Start.z });
+      const faceYaw = Math.PI / 2;
+      const m1 = inSim(3080), m2 = inSim(3115);
+      leads.delete(3080);
+      leads.delete(3115);
+      if (m1) { put(m1, r1Start); opts.placed?.(3080); }
+      if (m2) { put(m2, r2Start); opts.placed?.(3115); }
+      const shots = [
+        // Shot 1 (0.00..1.35 s): wide shot — stone rolls aside, dark opening, first dash out
+        { until: 1.35, camPos: [{ x: outX + 12.5, y: gy + 1.7, z: gz + 1.0 }, { x: outX + 13.5, y: gy + 1.6, z: gz + 0.6 }], lookAt: [{ x: outX + 0.5, y: gy + 1.4, z: gz }, { x: outX + 3.5, y: gy + 1.3, z: gz }], fov: 48 },
+        // Shot 2 (1.35..3.20 s): low close to snow (~1.0 m high) as both shoot toward the camera and stop large (~1/3 height each) side by side with title; hard cut back at 3.20 s
+        { until: 3.2, camPos: [{ x: outX + 16.5, y: gy + 1.0, z: gz + 0.3 }, { x: outX + 17.2, y: gy + 1.05, z: gz }], lookAt: [{ x: outX + 9.5, y: gy + 1.15, z: gz }, { x: outX + 11.0, y: gy + 1.25, z: gz }], fov: 44 },
+      ];
+      const duration = 3.2;
+      const mid1: Vec3 = { x: (r1Start.x + r1End.x) / 2, y: gy + 1.0, z: (r1Start.z + r1End.z) / 2 };
+      const mid2: Vec3 = { x: (r2Start.x + r2End.x) / 2, y: gy + 1.0, z: (r2Start.z + r2End.z) / 2 };
+      const cues: EntranceCue[] = [
+        { at: 1.0, cue: 'slide', seconds: 0.95, pos: r1Start },
+        { at: 1.4, cue: 'swipe', seconds: 0.35, pos: mid1 },
+        { at: 1.45, cue: 'slide', seconds: 0.95, pos: r2Start },
+        { at: 1.85, cue: 'swipe', seconds: 0.35, pos: mid2 },
+      ];
+      shown = {
+        act: 4, keeper, wait: duration, secs: 0, t: 0, cues,
+        snowBlades: {
+          elapsed: 0, gateOpened: false,
+          r1: { id: 3080, start: r1Start, end: r1End, slideYaw: r1SlideYaw, faceYaw, at: 1.0 },
+          r2: { id: 3115, start: r2Start, end: r2End, slideYaw: r2SlideYaw, faceYaw, at: 1.45 },
+        },
+      };
+      const spec: BossEntranceSpec = { id: shot.id, keeperId: id, camPos: shots[0].camPos[0], lookAt: shots[0].lookAt[0], duration, shots };
+      entrance.trigger(spec, { jolt: null, title: { ...shot.title, from: 1.8 / duration, to: 1 } });
+      sim.events.emit('bossEntrance', spec);
+      return;
+    }
+    shown = { act, keeper, wait, secs, t: 0, ...(amid ? { amid } : {}) };
     const spec: BossEntranceSpec = {
       id: shot.id,
       keeperId: id,
-      camPos: shots ? shots[0].camPos[0] : { x: to.x + Math.sin(yaw) * shot.ahead, y: to.y + shot.up, z: to.z + Math.cos(yaw) * shot.ahead },
-      lookAt: shots ? shots[0].lookAt[0] : { x: to.x, y: to.y + shot.at, z: to.z },
+      camPos: { x: to.x + Math.sin(yaw) * shot.ahead, y: to.y + shot.up, z: to.z + Math.cos(yaw) * shot.ahead },
+      lookAt: { x: to.x, y: to.y + shot.at, z: to.z },
       duration,
-      ...(shots ? { shots } : {}),
     };
-    entrance.trigger(spec, shot.beat);
+    entrance.trigger(spec, { ...shot.beat, title: shot.title });
     sim.events.emit('bossEntrance', spec);
   }
   /** Broken off, not ended: nobody is put anywhere, and one he has not seen to its end counts as not seen. */
   function cancelEntrance(): void {
     shown = null; // (its hooks have nothing left to do)
-    const spec = entrance.current;
-    if (!spec) return;
-    const known = entrance.seen.has(spec.id);
-    entrance.seen.add(spec.id); // (only a known one can be cut short)
-    entrance.requestSkip();
-    if (!known) entrance.seen.delete(spec.id);
+    entrance.abort();
   }
 
+  /** The Butcher stands in his niche and looks out, as before he was called. */
+  function seatButcher(): void {
+    const man = inSim(butcher.id);
+    if (!man || !(man.hp() > 0)) return;
+    (man as Member).skipEnter?.(context()); // (a leap that was broken off is over)
+    put(man, butcher.from);
+    Object.assign(man, { yaw: butcher.yaw });
+    opts.placed?.(man.id);
+  }
   /** The keepers of the seasons he has won are not there. (The runner expects none of them: setClearedActs.) */
   function settle(): void {
     const gone = new Set(SEASONS.filter(isWon).flatMap((g) => stage.entrances[g].map((e) => e.id)));
@@ -865,10 +1217,13 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     fallen.clear();
     paid.clear();
     wispsDue = false;
+    atGate = [];
+    springOpened = wonSeasons >= 1;
     lampsCame = false;
     wisps?.reset(context()); // (it ends them first)
     remove(new Set(sim.actors.filter((a) => a.faction === 'enemy' && (latecomers.has(a.id) || (isWisp(a) && a.groupId === groupId)))));
     settle();
+    seatButcher(); // (after a death he is not here yet: he comes back at his post, which is the niche)
     battles.setClearedActs(groupId, wonSeasons);
     shutterWanted = wonSeasons >= 1;
     shutterDropLeft = 0;
@@ -910,10 +1265,16 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       for (const { ids } of mine(out.breakOff)) breakOff(ids);
       const arrivals = mine(out.arrivals), opening = mine(out.entrance);
       for (const { act } of opening) begin(asSeason(act), arrivals.filter((a) => a.act === act && a.hideId === undefined));
-      for (const { act, ids, caster, hideId } of arrivals) if (hideId !== undefined || !opening.some((e) => e.act === act)) arrive(asSeason(act), ids, caster, hideId, false);
-      for (const { ids, forSec, sign } of mine(out.hideSigns)) {
-        const of = back.find(({ c }) => ids.includes(c.id));
-        if (of && sign === 'door') signs.push({ act: of.act, left: forSec });
+      if (opening.some((e) => e.act === 1)) springOpened = true;
+      const direct = arrivals.filter((a) => a.hideId !== undefined || !opening.some((e) => e.act === a.act)), doorSigns = mine(out.hideSigns).filter((h) => h.sign === 'door');
+      // (spring's: those who come with its opening, or with the Butcher's leap)
+      const spring = direct.filter((a) => a.act === 1 && a.hideId === undefined), leaps = spring.some((a) => a.ids.includes(butcher.id)), opens = !leaps && !springOpened && spring.length > 0;
+      if (leaps) butcherLeaps(spring, doorSigns.filter((h) => h.ids.every((id) => seasonOf.get(id) === 1)), ctx);
+      else if (opens) openSpring(spring);
+      for (const a of direct) if (!((leaps || opens) && spring.includes(a))) arrive(asSeason(a.act), a.ids, a.caster, a.hideId, false);
+      for (const { ids, forSec } of doorSigns) {
+        const act = seasonOf.get(ids[0]);
+        if (act) signs.push({ act, left: forSec });
       }
       for (const { wave, ids } of mine(out.waves)) callWave(asSeason(wave), ids);
       stepArrivals(ctx);
@@ -938,8 +1299,43 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         const { pos, leaping } = wayAt(c, u), next = wayAt(c, Math.min(1, u + 0.02)).pos;
         Object.assign(v, { anim: leaping ? 'jump' : c.len / c.secs > RUNS_FROM ? 'run' : 'walk', animTime: c.t - c.wait, animProgress: 0, grounded: !leaping, yaw: yawOf({ x: next.x - pos.x, y: 0, z: next.z - pos.z }) });
       }
-      const ds = shown?.doorStep;
-      if (ds && v.id === shown!.keeper.id) Object.assign(v, { anim: 'walk', animTime: ds.t, animProgress: 0, grounded: true, yaw: ds.yaw });
+      if (shown?.faceYaw !== undefined && v.id === shown.keeper?.id) {
+        v.yaw = shown.faceYaw;
+        if (shown.butcherElapsed !== undefined && shown.butcherElapsed < BUTCHER_CROUCH_S) {
+          Object.assign(v, { anim: 'windup', animProgress: clamp(shown.butcherElapsed / BUTCHER_CROUCH_S, 0, 1) * 0.7, grounded: true });
+        }
+      }
+      const tl = shown?.towerLord;
+      if (tl && (v.id === shown!.keeper?.id || v.id === 3222 || v.id === 3223)) {
+        (v as { towerEntranceS?: number }).towerEntranceS = tl.elapsed;
+        v.yaw = tl.yaw;
+        if (v.id === shown!.keeper?.id) {
+          // Keep 'idle' under Characters' towerEntranceS draw/swipe performance (Characters 0a43bef3); only 'run' during 0.90..1.55 s rush.
+          if (tl.elapsed >= 0.9 && tl.elapsed < 1.55) Object.assign(v, { anim: 'run', animTime: tl.elapsed - 0.9, animProgress: 0, grounded: true });
+          else Object.assign(v, { anim: 'idle', animTime: tl.elapsed, animProgress: 0, grounded: true });
+        } else {
+          Object.assign(v, { anim: 'idle', animTime: tl.elapsed, animProgress: 0, grounded: true });
+        }
+      }
+      const al = shown?.autumnLady;
+      if (al && v.id === shown!.keeper?.id) {
+        (v as { autumnEntranceS?: number }).autumnEntranceS = al.elapsed;
+        // Keep invulnerable=true while inside the gate (< 1.15 s) so her magic ring never pokes through closed wood!
+        Object.assign(v, { anim: 'idle', animTime: al.elapsed, animProgress: 0, grounded: false, yaw: al.yaw, invulnerable: al.elapsed < 1.15, vel: { x: 0, y: 0, z: 0 } });
+      }
+      const sb = shown?.snowBlades;
+      if (sb && (v.id === sb.r1.id || v.id === sb.r2.id)) {
+        const r = v.id === sb.r1.id ? sb.r1 : sb.r2;
+        const s = sb.elapsed - r.at;
+        if (s >= 0) {
+          (v as { winterEntranceS?: number }).winterEntranceS = Math.min(1.15, s);
+          const u = clamp((s - 0.8) / 0.35, 0, 1), ease = u * u * (3 - 2 * u);
+          const dyaw = Math.atan2(Math.sin(r.faceYaw - r.slideYaw), Math.cos(r.faceYaw - r.slideYaw));
+          Object.assign(v, { anim: 'idle', animTime: s, animProgress: 0, grounded: true, awareness: 'alert', guard: 'deflect', yaw: r.slideYaw + dyaw * ease, vel: { x: 0, y: 0, z: 0 } });
+        } else {
+          Object.assign(v, { presence: 0 }); // hidden behind gate until his slide begins (Sorcerer artist d78027d9)
+        }
+      }
       const d = drops.get(v.id);
       if (d && d.man.hp() > 0) Object.assign(v, { anim: 'fall', animTime: d.t, animProgress: 0, grounded: false });
     },

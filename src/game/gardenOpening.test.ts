@@ -68,7 +68,9 @@ describe('gardenOpening (Shogun opening scene A–D -> Spring E)', () => {
     expect(opening.checkTrigger({ x: 0, y: 0, z: 20 }, true)).toBe(true);
     expect(entrance.active).toBe(true);
     expect(entrance.current?.id).toBe(GARDEN_OPENING_ID);
-    expect(entrance.skippable).toBe(true); // skipFirst: true works on first viewing
+    expect(entrance.skippable, 'locked during first 0.8 s').toBe(false);
+    entrance.step(0.85, emptyInput());
+    expect(entrance.skippable, 'skipFirst works after 0.8 s').toBe(true);
   });
 
   it('plays Shots A–D with hard cut at 3.6 s, fires vanish/appear/gateShut cues, and chains directly into Shot E without returning to player', () => {
@@ -98,15 +100,15 @@ describe('gardenOpening (Shogun opening scene A–D -> Spring E)', () => {
     expect(cam.position).toEqual(SHOTS[3].camPos[0]);
     expect(events).toEqual(['vanish', 'appear']);
 
-    // Shot D (4.2..8.7 s): gate shuts at 6.8 s after Shogun clears z = 895
-    entrance.step(3.2, emptyInput()); // elapsed 6.9
+    // Shot D (4.2..9.7 s): gate shuts at 7.6 s after Shogun clears z = 895
+    entrance.step(4.0, emptyInput()); // elapsed 7.7
     entrance.applyCamera(cam, null);
     expect(cam.position).toEqual(SHOTS[4].camPos[0]);
     expect(events).toEqual(['vanish', 'appear', 'gateShut']);
     expect(opening.gateShut).toBe(true);
 
-    // At 8.7 s: chains directly into Shot E (Berserker) with NO return to player between them
-    entrance.step(1.9, emptyInput()); // elapsed 8.8 >= 8.7 -> finishes A–D and starts Spring E immediately
+    // At 9.7 s: chains directly into Shot E (Berserker) with NO return to player between them
+    entrance.step(2.1, emptyInput()); // elapsed 9.8 >= 9.7 -> finishes A–D and starts Spring E immediately
     expect(entrance.active).toBe(true);
     expect(entrance.current?.id).toBe(SPRING_SPEC.id);
     expect(events).toEqual(['vanish', 'appear', 'gateShut', 'spring']);
@@ -128,7 +130,7 @@ describe('gardenOpening (Shogun opening scene A–D -> Spring E)', () => {
     const { entrance, opening, events } = setup();
     const cam = { position: { x: 0, y: 2.5, z: 25 }, target: { x: 0, y: 1.5, z: 20 }, yaw: Math.PI };
     opening.checkTrigger({ x: 0, y: 0, z: 20 }, true);
-    entrance.step(0.5, emptyInput());
+    entrance.step(0.85, emptyInput()); // past SKIP_GUARD_S (0.8 s)
     entrance.applyCamera(cam, null);
 
     const skip = emptyInput();
@@ -182,7 +184,7 @@ describe('gardenOpening (Shogun opening scene A–D -> Spring E)', () => {
       const home = { position: { x: 0, y: 2.5, z: 25 }, target: { x: 0, y: 1.5, z: 20 } };
       const cam = { ...structuredClone(home), yaw: 0, fov: 60 };
       opening.checkTrigger({ x: 0, y: 0, z: 20 }, true);
-      entrance.step(0.5, emptyInput());
+      entrance.step(0.85, emptyInput()); // past SKIP_GUARD_S (0.8 s)
       entrance.applyCamera(cam, null);
       expect(cam.position).toEqual(SHOTS[0].camPos[0]);
       if (doSkip) {
@@ -191,7 +193,7 @@ describe('gardenOpening (Shogun opening scene A–D -> Spring E)', () => {
         expect(entrance.step(0.05, skip)).toEqual({ skipped: true, ended: true });
       } else {
         // the end of Shot D: the camera sets out from it, and is on its way back half of SPRING_GATE_RETURN_S later
-        entrance.step(OPENING_TIMES.d - 0.5, emptyInput());
+        entrance.step(OPENING_TIMES.d - 0.85, emptyInput());
         entrance.applyCamera(cam, null);
         expect(entrance.current?.id).toBe(GARDEN_OPENING_ID);
         expect(cam.position.z).toBeCloseTo(SHOTS[4].camPos[1].z, 5);

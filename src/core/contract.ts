@@ -1942,6 +1942,15 @@ export interface HudView {
     progress: number;
     skippable: boolean;
     skipHint?: string;
+    /** Optional inscription over the shot. Without it only the skip cue can appear. */
+    title?: {
+      name: string;
+      line?: string;
+      season?: 1 | 2 | 3 | 4;
+      /** Leader's shot in entrance fractions; defaults to the whole entrance. */
+      from?: number;
+      to?: number;
+    };
   } | null;
   /** Seconds left before leaving a battle's ground resets it (shown from the 2nd second outside as "Return to the fight" with a brush stroke beneath it; null/absent when inside or before 1 s). `warning`: on a battle's outer strip (Battle.strip), where the sign shows from the first step while the clock stands still. */
   battleAway?: { left: number; of: number; warning?: boolean } | null;
@@ -2432,6 +2441,8 @@ export interface GameEvents {
   barredGateShut: { gateId: number; pos: Vec3; state: 'shutting' | 'shut' | 'open'; shutIn?: number; restored?: boolean };
   /** One of the temple garden's four season gates moved: 1 spring (wood), 2 summer (stone), 3 autumn (wood), 4 winter (rolling stone); `seconds` is how long the leaves move for `'open'` and `'closing'`. */
   gardenDoor: { group: 1 | 2 | 3 | 4; state: 'waiting' | 'open' | 'closing' | 'shut'; pos: Vec3; seconds?: number };
+  /** Timed audio/VFX beat inside a boss entrance (fired on the entrance's own clock, never on load/reset; `'skipped'` fades out active cues on skip). */
+  bossEntranceCue: { id: string; cue: 'leap' | 'land' | 'scrape' | 'roar' | 'run' | 'draw' | 'swipe' | 'slide' | 'wave' | 'skipped'; pos: Vec3; seconds?: number };
   /** The full heal at a barred gate's threshold (`BarredGate.heal`), emitted once after HP increases: `amount` = the whole
    *  pips actually restored (≥ 1); `pos` = the heal box's XZ centre at its walkable floor, not its lower face. VFX, audio and
    *  the HUD play the threshold's heal from this event alone, never from `barredGate` or a restored snapshot. No companion

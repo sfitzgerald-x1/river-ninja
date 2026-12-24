@@ -138,8 +138,8 @@ describe('the Space that skips it is no jump', () => {
   it('held on, he stays on the ground; let go and pressed again, he jumps', () => {
     const { sim, player } = world();
     const entrance = new BossEntrance({ seen: ['keeper'] });
-    entrance.trigger(spec());
-    frame(sim, entrance);
+    entrance.trigger(spec({ duration: 2 }));
+    for (let i = 0; i < 50; i++) frame(sim, entrance); // past SKIP_GUARD_S (0.8 s)
     expect(entrance.active).toBe(true);
 
     const y0 = player.pos.y;
@@ -191,12 +191,15 @@ describe('watching it once, then skipping it', () => {
     expect(entrance.step(0.1, emptyInput())).toEqual({ skipped: false, ended: false });
   });
 
-  it('the second one ends on a tap: onSkip, then onEnd, and the lettering is gone', () => {
+  it('the second one ends on a tap after 0.8 s lockout: onSkip, then onEnd, and the lettering is gone', () => {
     const h = hooks();
     const entrance = new BossEntrance({ seen: ['keeper', 'another', 'keeper'], hooks: h, skipHint: 'Tap' });
-    const s = spec();
+    const s = spec({ duration: 2 });
     entrance.trigger(s);
     entrance.step(FIXED_DT, emptyInput());
+    expect(entrance.skippable, 'locked during first 0.8 s').toBe(false);
+    expect(entrance.step(0.4, emptyInput(), true)).toEqual({ skipped: false, ended: false });
+    entrance.step(0.45, emptyInput()); // elapsed >= 0.8 s
     expect(entrance.skippable).toBe(true);
     expect(entrance.hudView()?.skipHint).toBe('Tap');
     expect(entrance.hudView('Space')?.skipHint).toBe('Space');
@@ -445,7 +448,7 @@ describe('BossEntrance multi-shot (shots?)', () => {
     const e = new BossEntrance({ seen: ['summer-tower'] });
     const cam = { position: { x: 0, y: 2.5, z: -5 }, target: { x: 0, y: 1.5, z: 0 }, yaw: 0 };
     e.trigger(summer());
-    e.step(0.1, emptyInput());
+    e.step(0.85, emptyInput()); // past SKIP_GUARD_S (0.8 s)
     e.applyCamera(cam, null);
     const skip = emptyInput();
     skip.pressed.jump = true;
@@ -490,22 +493,44 @@ describe('BossEntrance multi-shot (shots?)', () => {
     e.step(0.6, emptyInput());
     sync();
     expect(stageCam.userData.cinematic).toBe(false);
-    // Space skip
+    // Space skip (after 0.8 s lockout with fresh press)
     e.trigger(s);
     sync();
     expect(stageCam.userData.cinematic).toBe(true);
+    e.step(0.85, emptyInput());
     const skip = emptyInput();
     skip.pressed.jump = true;
     e.step(0.05, skip);
     sync();
     expect(stageCam.userData.cinematic).toBe(false);
-    // Cancel (death mid-entrance)
+    // Cancel (death mid-entrance via abort)
     e.trigger(s);
     sync();
     expect(stageCam.userData.cinematic).toBe(true);
-    e.requestSkip();
-    e.step(0, emptyInput(), true);
+    e.abort();
     sync();
     expect(stageCam.userData.cinematic).toBe(false);
+  });
+
+  it('0.8 s lockout & held-jump guard (Captain 09826063): jump on call frame, jump held from before, and early tap never skip; mid-fight noSkip never skips at all', () => {
+    const e = new BossEntrance({ seen: ['keeper', 'mid'] });
+    // 1. Seen hands-free entrance: jump on call frame, held continuously past 0.8 s, never skips until released and pressed anew
+    e.trigger(spec({ id: 'keeper', duration: 2.5 }));
+    expect(e.step(0.05, scriptedInput(['jump'], ['jump'])).skipped, 'jump on frame 0 ignored').toBe(false);
+    expect(e.step(0.5, scriptedInput(['jump'])).skipped, 'held jump before 0.8 s ignored').toBe(false);
+    expect(e.step(0.5, scriptedInput(['jump'], ['jump'])).skipped, 'held jump past 0.8 s without release ignored').toBe(false);
+    expect(e.active).toBe(true);
+    // Release, then fresh press -> skips!
+    e.step(0.05, emptyInput());
+    expect(e.step(0.05, scriptedInput(['jump'], ['jump'])).skipped, 'fresh press after release past 0.8 s skips').toBe(true);
+    expect(e.active).toBe(false);
+    // 2. Mid-fight entrance (`noSkip: true`): never skippable by Space, held Space, tap, or requestSkip even when seen and past 0.8 s
+    e.trigger(spec({ id: 'mid', duration: 2.9 }), { noSkip: true });
+    e.step(1.2, emptyInput());
+    expect(e.skippable).toBe(false);
+    expect(e.hudView()?.skipHint).toBeUndefined();
+    expect(e.requestSkip()).toBe(false);
+    expect(e.step(0.1, scriptedInput(['jump'], ['jump']), true)).toEqual({ skipped: false, ended: false });
+    expect(e.active).toBe(true);
   });
 });
