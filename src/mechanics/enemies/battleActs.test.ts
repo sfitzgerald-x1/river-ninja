@@ -11,7 +11,7 @@ import { battleProblems, edgeBetween, heldGround, onGround, standsBy, wrongSide,
 import { deliverHit, makeHit } from '../shared/damage';
 import { arriveOnCap } from '../shared/kinematics';
 import { SharedTurn, TURN, type TurnOpening, type TurnSpec } from '../shared/turn';
-import { Battles, GARDEN, gardenProblems, type ArrivalCall, type BattleStep, type EntranceCall, type GardenAct, type Member } from './battle';
+import { Battles, GARDEN, gardenProblems, type ArrivalCall, type BattleStep, type BattleWithPassage, type EntranceCall, type GardenAct, type Member } from './battle';
 import { squadFor } from './squad';
 import { slashReach } from './tactics';
 import { at, flatLevel, setup, setupReal, solid, spawn, type World } from './testkit';
@@ -946,6 +946,67 @@ describe('the tower is battle ground only while one of its archers lives', () =>
     for (const id of TOWER) p.hp(id, 0);
     p.run(11);
     expect([p.state(), p.b.reports()[0].outside]).toEqual(['fighting', 0]);
+  });
+  it('above (Lead 07b4d713): archers dead, standing, jumping and double-jumping under the balcony stay inside and hits count; on the balcony at the same x and z is outside from the next step', () => {
+    // GUARDS shared/battle.ts onActiveGround(): `p.above !== undefined` (y >= p.above vs falling through to b.ground)
+    const OVERHANG = [box3(10, 0, 10, 20, 0, 20)]; // directly overlaps GROUND (x -20..20, z 0..38)
+    const ABOVE = 4; // 1 m below a 5 m balcony floor, clear of double jumps from y=0 (max ~3.3 m)
+    const p = new Play(0.5, [], { groundWhileAlive: [{ boxes: OVERHANG, ids: [...TOWER], above: ABOVE }] });
+    p.enter();
+    p.run(1);
+    for (const id of TOWER) p.hp(id, 0);
+    p.step(); // last archer falls: next step closes OVERHANG for feet >= ABOVE
+    const red = p.men.get(p.company()[0])!.actor;
+    // Standing, jumping (y=1.8), and double-jumping (y=3.3) UNDER the balcony at (15, y, 15): never outside, no edge
+    for (const y of [0, 1.8, 3.3]) {
+      Object.assign(p.w.player.pos, { x: 15, y, z: 15 });
+      p.run(1);
+      expect(p.b.reports()[0].outside, `under balcony y=${y}`).toBe(0);
+      expect(edgeBetween(p.ctx(), red, p.w.player), `under balcony y=${y} no edge`).toBe(false);
+    }
+    // ON the balcony at the exact same x=15, z=15 (y=5 >= ABOVE=4): outside from the very next step, edge blocks hits
+    Object.assign(p.w.player.pos, { x: 15, y: 5, z: 15 });
+    p.run(1);
+    expect(p.b.reports()[0].outside, 'on balcony y=5 outside clock runs').toBeGreaterThan(0.9);
+    expect(edgeBetween(p.ctx(), red, p.w.player), 'on balcony y=5 edge blocks hits').toBe(true);
+  });
+  it('passage (Lead 1c60b269): door to balcony and back adds 0; 6 s inside adds 3.5 s; in and out every 2 s for 60 s adds 0; throw from inside takes 0', () => {
+    // GUARDS battle.ts step(): `passage` free first 2.5 s per visit, outside ground so edgeBetween turns throws
+    const ROOM = [box3(20, 0, 10, 26, 0, 18)]; // outside GROUND (x -20..20), below balcony at y=5
+    const BAL = [box3(20, 0, 10, 26, 0, 18)];
+    const spec: Partial<BattleWithParts & BattleWithPassage> = {
+      groundWhileAlive: [{ boxes: BAL, ids: [...TOWER], above: 4 }],
+      passage: [{ boxes: ROOM, below: 4, grace: 2.5 }],
+    };
+    const p = new Play(0.5, [], spec as Partial<BattleWithParts>);
+    p.enter();
+    p.run(1);
+    const red = p.men.get(p.company()[0])!.actor;
+    // 1. Door to balcony (~2 s in passage) -> on balcony (at exact y=4 boundary, zero gap) -> back down (~2 s) -> on floor: 0 s outside
+    Object.assign(p.w.player.pos, { x: 23, y: 1, z: 14 });
+    p.run(2);
+    expect(p.b.reports()[0].outside, 'going up (2 s)').toBe(0);
+    // Throw from inside the passage is outside battle ground: edgeBetween is true (takes nothing)
+    expect(edgeBetween(p.ctx(), red, p.w.player), 'inside passage is outside ground').toBe(true);
+    Object.assign(p.w.player.pos, { x: 23, y: 4, z: 14 }); // exact boundary y=4 -> on live tower (archers alive), visit ends
+    p.run(1);
+    Object.assign(p.w.player.pos, { x: 23, y: 1, z: 14 }); // back down stair (2 s)
+    p.run(2);
+    p.enter();
+    p.run(0.5);
+    expect(p.b.reports()[0].outside, 'round trip door -> balcony -> floor adds 0').toBe(0);
+    // 2. In and out every 2 s for 60 s adds 0
+    for (let k = 0; k < 15; k++) {
+      Object.assign(p.w.player.pos, { x: 23, y: 0, z: 14 });
+      p.run(2);
+      p.enter();
+      p.run(2);
+    }
+    expect(p.b.reports()[0].outside, 'in and out every 2 s for 60 s adds 0').toBe(0);
+    // 3. 6 s continuous inside passage adds 3.5 s (6 - 2.5)
+    Object.assign(p.w.player.pos, { x: 23, y: 0, z: 14 });
+    p.run(6);
+    expect(p.b.reports()[0].outside, '6 s inside adds 3.5 s').toBeCloseTo(3.5, 1);
   });
 });
 
