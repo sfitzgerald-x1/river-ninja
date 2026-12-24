@@ -8,7 +8,7 @@ import { battleProblems, heldGround, setBattleAsleep, standsBy, type StandByV2 }
 import { deliverHit, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { findAssassinationTarget, inFrame, inPicture, inPlayerView, VIEW_HALF_DEG } from '../shared/perception';
-import { SharedTurn } from '../shared/turn';
+import { SharedTurn, TURN } from '../shared/turn';
 import { NINJA } from '../shared/tuning';
 import { arena, archerSpawn } from '../archer/testkit';
 import { isWisp } from '../wisp';
@@ -793,5 +793,66 @@ describe('while his hands are busy the blades hold', () => {
     expect(f.b.reports()[0].state).toBe('fighting');
     expect(f.tells(CASTER), 'the caster is held').toEqual([]);
     pressed(f, 'the caster held', from, walk);
+  });
+});
+
+describe('spring stars: he hangs over the lawn', () => {
+  // Translate (45.6, 81.8, 881.3) to the fixture floor at (0, 0, 0). Six reds stand behind him, the wall in front.
+  const hang = () => {
+    const ids = [3160, 3161, 3162, 3163, 3164, 3165];
+    const f = tower(ids.map((id, i) => red(id, i * 2 - 5, -10 - (i % 3), { fodder: true })),
+      [box3(-6, 0, 0.45, 6, 3.6, 2)], at(0, 1.8, 0), {});
+    f.pose = { anim: 'ledgeHang', grounded: false };
+    f.w.player.update = () => {}; // keep the stub on the lip, not falling
+    Object.assign(f.w.player.pos, f.he);
+    f.w.player.receiveHit = () => ({ ...NO_HIT });
+    for (const id of ids) f.notice(id);
+    const step = (wall: boolean) => {
+      const look = scriptedInput([], [], [], wall ? 0 : PI);
+      // Publish the projection: without it inPicture uses the hanging player's facing, not this camera.
+      look.cameraPos = wall ? at(0, 4, -4) : at(0, 3.4, 0.2);
+      look.aspect = 16 / 9;
+      look.fovY = PI / 3;
+      f.b.step(f.w.sim.step(look, FIXED_DT));
+    };
+    step(true);
+    const turn = squadFor(f.w.sim.physics, G).turn!;
+    const tells = () => f.w.events('enemyTelegraph');
+    return { ...f, ids, step, turn, tells };
+  };
+
+  it.each([true, false])('six reds: camera on the wall (%s); stars fly only after their warning', (wall) => {
+    const f = hang(), from = f.w.sim.time;
+    f.turn.stage(3081, new Set(f.ids), 4);
+    for (let i = 0; i < 15 * 60; i++) f.step(wall);
+    const tells = f.tells(), marks = [...tells.map((e) => e.time), f.w.sim.time];
+    expect(tells.length, 'the reds warn').toBeGreaterThan(1);
+    const first = marks[0] - from, gap = Math.max(...tells.map((e, i) => marks[i + 1] - e.time));
+    console.log(`[spring stars] ${wall ? 'wall' : 'reds'}: ${tells.length} warnings, first ${first.toFixed(2)} s, max after ${gap.toFixed(2)} s`);
+    expect(first).toBeLessThanOrEqual(4.5);
+    if (wall) expect(first).toBeGreaterThanOrEqual(TURN.behindGraceSec - FIXED_DT - 1e-6);
+    expect(gap).toBeLessThanOrEqual(4);
+    for (const e of tells) {
+      const duration = wall ? TURN.behindWarningSec : NINJA.throwTelegraph;
+      expect(e.p).toMatchObject({ kind: 'throw', duration });
+      if (e.time + duration + FIXED_DT >= f.w.sim.time) continue;
+      const star = f.w.events('throw', (p) => p.ownerId === e.p.enemyId).find((t) => t.time >= e.time);
+      expect(star!.time - e.time).toBeGreaterThanOrEqual(duration - 1e-6);
+      expect(star!.time - e.time).toBeLessThanOrEqual(duration + FIXED_DT + 1e-6);
+    }
+  });
+
+  it('the keeper has the only place; looking back after a warning does not shorten it', () => {
+    const f = hang();
+    f.turn.stage(3081, new Set(f.ids), 1);
+    for (let i = 0; i < 270 && !f.tells().length; i++) f.step(true);
+    const first = f.tells()[0];
+    expect(first?.p).toMatchObject({ kind: 'throw', duration: TURN.behindWarningSec });
+    const id = first.p.enemyId as number;
+    expect(f.turn.holds(id)).toBe(true);
+    expect(f.turn.ring(id)).not.toBeNull();
+    for (let i = 0; i < 60; i++) f.step(false);
+    const star = f.w.events('throw', (p) => p.ownerId === id)[0];
+    expect(star.time - first.time).toBeCloseTo(TURN.behindWarningSec, 6);
   });
 });
