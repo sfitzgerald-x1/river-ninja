@@ -49,6 +49,18 @@ describe('the Watch below the falls',()=>{
     expect(far.castShadow).toBe(false);
   });
 
+  it('leaves the landing entrance clear through the gallery railing at both distances',()=>{
+    const gallery=solids.find(s=>s.tag==='watch-gallery')!.box;
+    const landing=solids.filter(s=>s.tag==='watch-landing').sort((a,b)=>b.box.max.y-a.box.max.y)[0].box;
+    const center=(b:typeof gallery)=>new T.Vector3((b.min.x+b.max.x)/2,gallery.max.y+.5,(b.min.z+b.max.z)/2);
+    const inward=center(gallery).sub(center(landing)).normalize();
+    const edge=center(gallery).addScaledVector(inward,-(gallery.max.x-gallery.min.x)/2);
+    for(const mesh of [near,far]) for(const offset of [-.8,0,.8]) {
+      const from=edge.clone().addScaledVector(inward,-.6).add(new T.Vector3(-inward.z*offset,0,inward.x*offset));
+      expect(new T.Raycaster(from,inward,0,1.5).intersectObject(mesh)).toHaveLength(0);
+    }
+  });
+
   it('runs an unbroken timber underside from step to step on the suspended flights',()=>{
     const steps=solids.filter(s=>s.tag==='watch-stair' && s.box.max.y-s.box.min.y<1);
     const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,1,0),0,.33);
@@ -70,7 +82,10 @@ describe('the Watch below the falls',()=>{
     for(const {box:{min,max},tag} of solids) {
       if(!['watch-stair','watch-landing','watch-bay','watch-band','watch-ledge','watch-roof'].includes(tag!)) continue;
       const x=(min.x+max.x)/2,z=(min.z+max.z)/2;
-      ray.ray.origin.set(tag==='watch-roof'?max.x-.45:x,max.y+.15,z);
+      // Sample the exposed course. Several upper rings are narrower
+      // than 45 cm; a fixed inset can land inside the next cylinder.
+      const inner=tag==='watch-roof'?Math.max(x,...solids.filter(q=>q.tag===tag && q.box.max.y>max.y).map(q=>q.box.max.x)):x;
+      ray.ray.origin.set(tag==='watch-roof'?(max.x+inner)/2:x,max.y+.15,z);
       // Adjacent round steps overlap; there must be a tread at this exact
       // height even when the one above it covers the centre of the disc.
       const hits=ray.intersectObject(near);

@@ -11,9 +11,13 @@ export function watchStone(b:WatchBrush,x:number,z:number,drums:Solid[],stairs:S
   const rng=new Rng(6583),vine=new Rng(411),windows=new Rng(773);
   const foot=drums[0].box.min.y;
   const at=(a:number,y:number,r:number):Point=>[x+Math.sin(a)*r,y,z+Math.cos(a)*r];
-  const count=b.near?48:22;
+  // Twenty facets keep even the broadest distant drum within 12 cm.
+  const count=b.near?48:20;
   for(const drum of drums) {
     const {min,max}=drum.box,r=(max.x-min.x)/2;
+    // At a landing, reveal a distinct stone step (4 cm down, rather
+    // than the motor's 2 cm) where the narrower shaft begins.
+    const shelf=max.y-(drum===drums[drums.length-1]?0:.02),base=min.y-(min.y===foot?0:.02);
     const n=Math.round((max.y-min.y)/(b.near?.655:1.45));
     // Stagger the joints, but use the same vertices on both sides of a bed
     // so the irregular blocks don't open slivers of daylight at grazing angles.
@@ -22,7 +26,7 @@ export function watchStone(b:WatchBrush,x:number,z:number,drums:Solid[],stairs:S
       return !b.near||j===0||j===n?a:a+.017*Math.sin(8*a+.77*j)+.01*Math.cos(13*a+1.8*j);
     };
     const point=(i:number,j:number)=>{
-      const a=angle(i,j),y=min.y+j*(max.y-min.y)/n;
+      const a=angle(i,j),y=base+j*(shelf-base)/n;
       return at(a,y+(j===0||j===n?0:.079*Math.sin(9*a+7*j)+.053*Math.cos(5*a-3*j)),r);
     };
     for(let j=0;j<n;j++) {
@@ -41,7 +45,7 @@ export function watchStone(b:WatchBrush,x:number,z:number,drums:Solid[],stairs:S
       }
     }
     for(let i=0;i<count;i++) {
-      const a=turn*i/count,u=turn*(i+1)/count,y=max.y;
+      const a=turn*i/count,u=turn*(i+1)/count,y=shelf;
       b.face(rng.pick(ash),.94,at(a,y,r),at(u,y,r),[x,y,z]);
       b.face('#514636',1,at(a,y-.13,r+.064),at(u,y-.13,r+.064),at(u,y,r+.064),at(a,y,r+.064));
       b.face('#94897c',1,at(a,y,r+.064),at(u,y,r+.064),at(u,y,r),at(a,y,r));
