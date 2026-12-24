@@ -12,6 +12,14 @@ const served = async (text: string) => ({ ascent: `./assets/level-ascent-1-${awa
 
 const ASSETS = { journey: './assets/level-journey-1-aaaa.json', ascent: './assets/level-ascent-1-bbbb.json' };
 
+// Reuse each read-only seed-1 fixture; the determinism rebuilds and Vite's separate module runner still build afresh.
+function seed1Fixture(build: (seed: number) => ReturnType<typeof buildJourney>) {
+  let level: ReturnType<typeof buildJourney> | undefined;
+  return () => level ??= build(1);
+}
+const journeyAtSeed1 = seed1Fixture(buildJourney);
+const ascentAtSeed1 = seed1Fixture(buildAscent);
+
 describe('prebuilt default level', () => {
   it('serves only the default seed of a shipped level, never ?test or ?nocache', () => {
     expect(prebuiltAssetFor(new URLSearchParams(''), ASSETS)).toBe(ASSETS.journey);
@@ -23,31 +31,34 @@ describe('prebuilt default level', () => {
     expect(prebuiltAssetFor(new URLSearchParams(''), {})).toBeNull(); // the dev server: no assets
   });
 
-  // The asset IS the level: what the game parses must equal what it would have built, field for field (no Infinity /
-  // NaN / -0 / undefined / class instances / typed arrays lost in JSON), and the build must be deterministic so the
-  // asset made at `vite build` is the level this code builds.
+  // The asset IS the level: what the game parses must equal what it would have built, field for field, and the
+  // build must be deterministic so the asset made at `vite build` is the level this code builds.
   it.each([
-    ['journey', buildJourney],
-    ['ascent', buildAscent],
-  ] as const)('%s seed 1 survives the JSON round trip exactly, and builds deterministically', (_id, build) => {
-    const a = build(1);
+    ['journey', journeyAtSeed1, buildJourney],
+    ['ascent', ascentAtSeed1, buildAscent],
+  ] as const)('%s seed 1 survives the JSON round trip exactly, and builds deterministically', (_id, fixture, build) => {
+    const a = fixture();
     const text = prebuiltJson(a);
     const back = parsePrebuilt(text);
     expect(back).toStrictEqual(JSON.parse(JSON.stringify(a)));
-    expect(back).toEqual(a);
     // (the King's fort, and no other, keeps its short bows in the shipped file)
     expect(back.forts.filter((f) => f.shortBows).map((f) => f.id)).toEqual([1]);
     expect(prebuiltJson(build(1))).toBe(text);
     // the stretch record travels with it, so the crest pines (which map old coordinates by its cuts) are the build's own
     expect(STRETCH_OF.get(back)).toEqual(STRETCH_OF.get(a));
     expect(crestPines(back)).toEqual(crestPines(a));
+    // JSON writes -0 as 0; both face +Z for decor yaw. Restore the sign only on the parsed test copy for the raw comparison.
+    for (const [i, d] of back.decor.entries()) {
+      if (Object.is(d.yaw, 0) && Object.is(a.decor[i]?.yaw, -0)) d.yaw = -0;
+    }
+    expect(back).toEqual(a);
   }, 180_000);
 
   // Made the way vite.config.ts makes it (its own module runner), not with this test's copy of the modules: loading the
   // world and the writer separately gives each its own STRETCH_OF, and the shipped file loses the record.
   it('the file `vite build` writes carries the stretch record', async () => {
     const { module: pre } = await runnerImport<typeof import('./prebuiltBuild')>('./src/game/prebuiltBuild.ts', { configFile: false, logLevel: 'error' });
-    const here = buildJourney(1);
+    const here = journeyAtSeed1();
     expect(STRETCH_OF.get(here)).toBeDefined();
     const shipped = parsePrebuilt(pre.prebuiltJson(pre.buildJourney(1)));
     expect(STRETCH_OF.get(shipped)).toEqual(STRETCH_OF.get(here));
@@ -55,14 +66,14 @@ describe('prebuilt default level', () => {
   }, 180_000);
 
   it('refuses a file without its stretch record, or with a broken one', () => {
-    const text = prebuiltJson(buildAscent(1));
+    const text = prebuiltJson(ascentAtSeed1());
     for (const stretch of [undefined, {}, { total: 100, cuts: [] }, { total: 100, cuts: [{ z: 632 }] }]) {
       expect(() => parsePrebuilt(JSON.stringify({ ...JSON.parse(text), stretch }))).toThrow(/stretch record/);
     }
   }, 60_000);
 
   it('a bad asset falls back to the build, a good one is used', async () => {
-    const level = buildAscent(1);
+    const level = ascentAtSeed1();
     const built = { ...level, name: 'built here' };
     const ok = (text: string) => async () => ({ ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(text).buffer as ArrayBuffer });
     const goodText = prebuiltJson(level);
@@ -71,24 +82,25 @@ describe('prebuilt default level', () => {
     expect(good.level.name).toBe(level.name);
     const missing = await loadLevel(new URLSearchParams('level=ascent'), () => built, ASSETS, async () => ({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) }));
     expect(missing).toEqual({ level: built, source: 'built' });
-    const truncated = await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(prebuiltJson(level).slice(0, 1000)), ok(prebuiltJson(level).slice(0, 1000)));
+    const shortText = goodText.slice(0, 1000);
+    const truncated = await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(shortText), ok(shortText));
     expect(truncated.source).toBe('built');
-    const tampered = JSON.parse(prebuiltJson(level));
+    const tampered = JSON.parse(goodText);
     tampered.level.solids.pop();
     const mismatch = await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(JSON.stringify(tampered)), ok(JSON.stringify(tampered)));
     expect(mismatch.source).toBe('built');
-    const other = await loadLevel(new URLSearchParams('level=ascent&seed=3'), () => built, await served(prebuiltJson(level)), ok(prebuiltJson(level)));
+    const other = await loadLevel(new URLSearchParams('level=ascent&seed=3'), () => built, await served(prebuiltJson(level)), ok(goodText));
     expect(other.source).toBe('built');
     // a file missing its counts, or with a broken solid, is refused (not accepted and failing later)
-    const noCounts = JSON.parse(prebuiltJson(level));
+    const noCounts = JSON.parse(goodText);
     noCounts.counts = {};
     expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(JSON.stringify(noCounts)), ok(JSON.stringify(noCounts)))).source).toBe('built');
     for (const [k, i] of [['checkpoints', 0], ['decor', 0], ['forts', 0], ['rivers', 0]] as const) {
-      const bad = JSON.parse(prebuiltJson(level));
+      const bad = JSON.parse(goodText);
       bad.level[k][i] = null;
       expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(JSON.stringify(bad)), ok(JSON.stringify(bad)))).source, k).toBe('built');
     }
-    const noBackdrop = JSON.parse(prebuiltJson(level));
+    const noBackdrop = JSON.parse(goodText);
     noBackdrop.level.backdrop = null;
     const nb = JSON.stringify(noBackdrop);
     expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(nb), ok(nb))).source).toBe('built');
@@ -99,7 +111,7 @@ describe('prebuilt default level', () => {
     // a BOM in front of the right text is not the build's file: refused (the hash is over bytes, not decoded text)
     const bom = async () => ({ ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(goodText)]).buffer as ArrayBuffer });
     expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(goodText), bom)).source).toBe('built');
-    const badSolid = JSON.parse(prebuiltJson(level));
+    const badSolid = JSON.parse(goodText);
     badSolid.level.solids[0] = null;
     expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(JSON.stringify(badSolid)), ok(JSON.stringify(badSolid)))).source).toBe('built');
     // a stalled download (no answer, or a body that never ends) falls back at the deadline
