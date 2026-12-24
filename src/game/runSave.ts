@@ -88,6 +88,9 @@ export interface RunSave {
   /** Cinematic entrances he has watched or skipped (GameEvents.bossEntrance.id), sorted: these can be skipped (bossEntrance.ts).
    *  His from the step each ends, so no part of the save point. Absent = none. */
   seenEntrances?: string[];
+  /** Seasons of the temple garden's battle he has won, 1 to 4, always in their order (gardenSeasonSave.ts). Written between two seasons,
+   *  never in a fight. Absent = none. */
+  gardenSeasons?: number;
 }
 
 const shapes = new WeakMap<Level['terrain'], string>();
@@ -192,6 +195,7 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
   const wells = nums(o.wells); // optional, as `finds`
   const hearts = fin(o.hearts) && Number.isInteger(o.hearts) && o.hearts > 0 ? o.hearts : null; // (else by its counted kills)
   const seenEntrances = texts(o.seenEntrances); // optional: whatever is damaged in it is left out, never a reason to lose the run
+  const gardenSeasons = fin(o.gardenSeasons) && Number.isInteger(o.gardenSeasons) && o.gardenSeasons >= 1 && o.gardenSeasons <= 4 ? o.gardenSeasons : null; // (anything else: none won)
   const start = fin(o.startShurikens) && Number.isInteger(o.startShurikens) && o.startShurikens > 0 ? o.startShurikens : null; // (else an old run)
   if (!shrines || !killed || !counted || !spent) return null;
   if (o.shrine !== null && !fin(o.shrine)) return null;
@@ -235,11 +239,13 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
     ...(wells ? { wells } : {}),
     ...(hearts !== null ? { hearts } : {}),
     ...(seenEntrances.length ? { seenEntrances } : {}),
+    ...(gardenSeasons !== null ? { gardenSeasons } : {}),
   };
 }
 
-/** (an empty `seenEntrances` is not written: the same as none) */
-export const serializeSave = (s: RunSave): string => JSON.stringify(s.seenEntrances?.length ? s : { ...s, seenEntrances: undefined });
+/** (an empty `seenEntrances` and a `gardenSeasons` of 0 are not written: the same as none) */
+export const serializeSave = (s: RunSave): string =>
+  JSON.stringify({ ...s, seenEntrances: s.seenEntrances?.length ? s.seenEntrances : undefined, gardenSeasons: s.gardenSeasons ? s.gardenSeasons : undefined });
 
 /** The part of the Web Locks API the store uses (`navigator.locks`). */
 export interface LockManagerLike {
