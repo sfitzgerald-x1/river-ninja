@@ -22,6 +22,7 @@
 import type { Level } from '../core/contract';
 import { RELIEF_OF } from './ascent/build';
 import { applyPalaceBank } from './palaceBank';
+import { applyGardenValley, dressGardenValley } from './gardenValley';
 import { GARDEN_BIG } from './journey/palace/gardenBig';
 import { GARDEN_PLAN } from './journey/palace/gardenPlan';
 import { WATER_BOX, waterCalm, waterEdge } from './journey/palace/gardenWaters';
@@ -87,7 +88,7 @@ export const TEMPLE_COURT_GROUND = {
     { x0: -66, x1: -57, z0: 866, z1: 880 }, // winter (west wall)
     { x0: 48, x1: 60, z0: 822, z1: 833 },   // summer (south wall)
   ] as const,
-  /** behind the new east wall at x 112 (x 114..136, z 836..900): gentle snowy skirt blending into the real 73..110 m east mountain wall */
+  /** behind the new east wall at x 112 (x 114..136, z 836..900): the valley's east mountain stands here (`gardenValley.ts`, which replaced the smooth skirt) */
   eastSlope: { x0: Math.ceil(GARDEN_EAST / 2) * 2 + 2, x1: 136, z0: 836, z1: 900 },
   /** @deprecated no longer applied (both slabs and the x = 44 rule are removed) */
   rock: { x: 44, z0: 870, z1: 898, least: 68 },
@@ -97,7 +98,6 @@ const smooth = (a: number, b: number, v: number) => {
   const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
-const snowRough = (x: number, z: number) => 0.5 + 0.5 * Math.sin(x * 0.21 + z * 0.13) * Math.cos(z * 0.17 - x * 0.11 + 0.4);
 function resample(line: readonly (readonly [number, number])[], step = 2): [number, number][] {
   const out: [number, number][] = [];
   for (let i = 0; i + 1 < line.length; i++) {
@@ -111,7 +111,7 @@ function resample(line: readonly (readonly [number, number])[], step = 2): [numb
 
 /** what the temple garden sets a vertex to; null: not its */
 export function templeCourtHeight(x: number, z: number, was: number): number | null {
-  const { court: Q, hallCorner: HC, lake: L, shallow: Sh, stream: Stm, border: Br, stair: S, stump: St, eastSlope: E } = TEMPLE_COURT_GROUND;
+  const { court: Q, hallCorner: HC, lake: L, shallow: Sh, stream: Stm, border: Br, stair: S, stump: St } = TEMPLE_COURT_GROUND;
   const inside = (r: { x0: number; x1: number; z0: number; z1: number }) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
   if (inside(S)) return S.y;
   for (const r of TEMPLE_COURT_GROUND.gateRooms) if (inside(r)) return Q.y;
@@ -136,13 +136,6 @@ export function templeCourtHeight(x: number, z: number, was: number): number | n
   if (x >= minX && x <= Q.x1 && z >= Q.z0 && z <= Q.z1) return Q.y;
   // Lower the leftover 89-91 m rock stump behind the inner wall (x 42..62, z 898..914) below the 79 m inner wall
   if (inside(St)) return was > St.cap ? St.cap : null;
-  // Gentle snowy skirt behind the new east wall (x 114..136, z 836..900) blending smoothly into the real east mountain wall
-  if (inside(E)) {
-    const fx = smooth(Q.x1, 130, x);
-    const fz = smooth(834, 902, z);
-    const target = Q.y + 18 * fx * (0.4 + 0.6 * fz) + 1.0 * snowRough(x, z) * fx;
-    return target > was + 0.01 ? target : null;
-  }
   return null;
 }
 
@@ -203,13 +196,15 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
       }
   }
   const at = (x: number, z: number) => Math.round((z - t.originZ) / cs) * C + Math.round((x - t.originX) / cs);
-  if (TEMPLE_COURT_GROUND_ON.on)
+  if (TEMPLE_COURT_GROUND_ON.on) {
     for (let i = 0; i < H.length; i++) {
       const y = templeCourtHeight(X(i % C), Z(Math.floor(i / C)), H[i]);
       if (y === null || Math.abs(H[i] - y) <= 1e-6) continue;
       H[i] = y;
       changed[i] = 1;
     }
+    for (const i of applyGardenValley(level)) changed[i] = 1; // (the mountains round the garden: `gardenValley.ts`)
+  }
   if (PALACE_CREASE_ON.on && !TEMPLE_COURT_GROUND_ON.on)
     for (let x = P.crease.x0; x <= P.crease.x1; x += cs) {
       const y = H[at(x, P.crease.like)];
@@ -290,7 +285,7 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
     level.rivers.push({
       leg: 4,
       points: [{ x: Sh.x - half, y: Sh.z }, { x: Sh.x + half, y: Sh.z }],
-      widths: [Sh.rz * 2, Sh.rz * 2],
+      widths: [(Sh.rz + 1) * 2, (Sh.rz + 1) * 2],
       surfaceY: [Sh.surface, Sh.surface],
       flow: 0,
     });
@@ -377,4 +372,5 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
   });
   applyPalaceSlope(level, rec); // (the hillside outside the west walls: `palaceSlope.ts`)
   applyPalaceBank(level, rec); // (the bank outside the east walls and the brook beside it: `palaceBank.ts`)
+  if (TEMPLE_COURT_GROUND_ON.on) dressGardenValley(level); // (their paint, pines and boulders, on the finished ground)
 }
