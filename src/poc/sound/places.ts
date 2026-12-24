@@ -243,11 +243,12 @@ export class PlaceFinder {
   }
 
   /** Off the edge of a top: from 2.5 m behind the middle of each side, a body runs out, falls 7 to 9 m touching nothing, lands on dry
-   *  ground and runs 3 m on. The nearest to 8 m; a roof only when nothing else serves. */
+   *  ground and runs 3 m on. The nearest to 8 m; a roof only when nothing else serves.
+   *  None where it snows: built tops are drawn white there, and his steps on them do not know it yet. */
   drop = (): Place | null => {
     const list: (Candidate & { s: Solid })[] = [];
     for (const s of this.level.solids) {
-      if (!footing(s)) continue;
+      if (!footing(s) || snowAt(this.level, s.box.max.y) > 0) continue;
       const { min: a, max: b } = s.box, cx = (a.x + b.x) / 2, cz = (a.z + b.z) / 2;
       if (Math.min(b.x - a.x, b.z - a.z) < 1.6) continue;
       for (const [nx, nz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
