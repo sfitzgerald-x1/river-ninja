@@ -118,17 +118,17 @@ export function templeCourtHeight(x: number, z: number, was: number): number | n
   // Frozen great lake: plain ground at L.ice (66.9), 1.1 m under floor, gentle walkable bank all round
   const ul = Math.hypot((x - L.x) / L.rx, (z - L.z) / L.rz);
   if (ul < 1) return ul <= 0.72 ? L.ice : L.ice + (Q.y - L.ice) * smooth(0.72, 1, ul);
-  // Spring-corner small lake: open water, wadeable everywhere (0.65 m deep)
+  // Spring-corner small lake: open water, wadeable everywhere (0.65 m deep), softened bank to us = 1.15 so diagonal 2 m rim cells like (50, 892) don't cut a sharp corner
   const us = Math.hypot((x - Sh.x) / Sh.rx, (z - Sh.z) / Sh.rz);
-  if (us < 1) return us <= 0.62 ? Sh.bed : Sh.bed + (Q.y - Sh.bed) * smooth(0.62, 1, us);
-  // Unified running-water bed cut by `gardenWaters.ts` (`waterEdge` & `waterCalm`): full bed to d <= -0.6, waterline 67.85 at d = -0.22 (2 m-cell bilinear balance), floor 68 at d >= +0.25
+  if (us < 1.15) return us <= 0.62 ? Sh.bed : us <= 1.0 ? Sh.bed + (Sh.surface - Sh.bed) * smooth(0.62, 1.0, us) : Sh.surface + (Q.y - Sh.surface) * smooth(1.0, 1.15, us);
+  // Unified running-water bed cut by `gardenWaters.ts` (`waterEdge` & `waterCalm`): full bed to d <= -0.35, waterline 67.85 at d = -0.05, floor 68 at d >= +0.35
   if (x >= WATER_BOX.x0 - 2 && x <= WATER_BOX.x1 + 2 && z >= WATER_BOX.z0 - 2 && z <= WATER_BOX.z1 + 2) {
     const d = waterEdge(x, z);
-    if (d < 0.25) {
+    if (d < 0.35) {
       const bed = Stm.bed + (Br.pool.bed - Stm.bed) * waterCalm(x, z);
-      if (d <= -0.6) return bed;
-      if (d < -0.22) return bed + (Stm.surface - bed) * smooth(-0.6, -0.22, d);
-      return Stm.surface + (Q.y - Stm.surface) * smooth(-0.22, 0.25, d);
+      if (d <= -0.35) return bed;
+      if (d < -0.05) return bed + (Stm.surface - bed) * smooth(-0.35, -0.05, d);
+      return Stm.surface + (Q.y - Stm.surface) * smooth(-0.05, 0.35, d);
     }
   }
   // Level garden floor over x -58..112, z 832..898 (south of hallCorner.z snapped down to 2 m grid = z 852 ends at x = -28, so z = 853 is flat at 68 under the wall)
@@ -294,25 +294,23 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
       surfaceY: [Sh.surface, Sh.surface],
       flow: 0,
     });
-    // Two unified running-water ribbons:
-    // 1. Stream + koi basin (widened across the koi basin at (73.5, 846.5) with bed `h < 67.85` clipping to `waterEdge = 0`).
-    // 2. Border arm + end pool (extends 1 m west to [45, 862] so its rz=3.0 round cap matches the rx=4.0 oval).
+    // Two unified running-water ribbons, generously wider (+2.0 m under dry banks) so EVERY point where `terrain.height(x, z) < 67.85` has a water zone and the bed itself is the single shared waterline for both wading and drawing.
     const Stm = TEMPLE_COURT_GROUND.stream, SLine = TEMPLE_COURT_GROUND.streamLine, Br = TEMPLE_COURT_GROUND.border, B = Stm.basin, BP = Br.pool;
-    const ribbon = (line: readonly (readonly [number, number])[], surface: number, basinCenter?: { x: number; z: number; rx: number }) => {
+    const ribbon = (line: readonly (readonly [number, number])[], surface: number, pool?: { x: number; z: number; rx: number }) => {
       const pts = resample(line, 1.5);
       return {
         leg: 4 as const,
         points: pts.map(([px, pz]) => ({ x: px, y: pz })),
         widths: pts.map(([px, pz]) => {
-          const b = basinCenter && Math.hypot(px - basinCenter.x, pz - basinCenter.z) < 2.2 ? 2 * (basinCenter.rx + 0.25) : 0;
-          return Math.max(Stm.wide, 2 * Math.max(0, -waterEdge(px, pz) + 0.35), b);
+          const p = pool && Math.hypot(px - pool.x, pz - pool.z) < 2.8 ? 2 * (pool.rx + 2.0) : 0;
+          return Math.max(Stm.wide + 4.0, 2 * Math.max(0, -waterEdge(px, pz) + 2.0), p);
         }),
         surfaceY: pts.map(() => surface),
         flow: 0,
       };
     };
     level.rivers.push(ribbon(SLine, Stm.surface, B));
-    level.rivers.push(ribbon([...Br.line, [BP.x - (BP.rx - BP.rz), BP.z] as readonly [number, number]], Br.surface));
+    level.rivers.push(ribbon([...Br.line, [BP.x - (BP.rx - BP.rz), BP.z] as readonly [number, number]], Br.surface, BP));
   }
   const onCell = (x: number, z: number) => {
     const c = Math.floor((x - t.originX) / cs);

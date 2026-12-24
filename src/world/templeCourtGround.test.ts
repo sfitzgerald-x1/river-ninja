@@ -144,27 +144,33 @@ describe("the 169 m temple garden's ground", () => {
         }
       }
 
-      // 5b. Wading matches `waterEdge` on a 0.5 m grid over the whole garden (excluding spring's small lake), with a shifted-outline control, plus round tower trunk dry & flat at 68
-      const [tx, tz] = GARDEN_PLAN.tower.at;
-      for (let x = tx - GARDEN_PLAN.tower.core; x <= tx + GARDEN_PLAN.tower.core; x += 1)
-        for (let z = tz - GARDEN_PLAN.tower.core; z <= tz + GARDEN_PLAN.tower.core; z += 1) {
-          if (Math.hypot(x - tx, z - tz) > GARDEN_PLAN.tower.core) continue;
-          if (phOn.waterAt(x, z)) bad.push(`tower trunk wet at (${x}, ${z})`);
-          if (Math.abs(h(x, z) - 68) > 0.05) bad.push(`tower trunk not 68 at (${x}, ${z}): ${h(x, z).toFixed(2)}`);
+      // 5b. Wading matches `waterEdge` on a 0.5 m grid over the whole garden (excluding spring's small lake), with a shifted-outline control, plus every wet bed sample (`h < 67.85`) covered by a zone, plus round tower footprint dry & flat at 68
+      const [tx, tz] = GARDEN_PLAN.tower.at, tR = GARDEN_PLAN.tower.ring;
+      for (let x = tx - tR; x <= tx + tR; x += 2)
+        for (let z = tz - tR; z <= tz + tR; z += 2) {
+          if (Math.hypot(x - tx, z - tz) > tR - 1) continue;
+          if (phOn.waterAt(x, z)) bad.push(`tower foot wet at (${x}, ${z})`);
+          if (Math.abs(h(x, z) - 68) > 0.05) bad.push(`tower foot not 68 at (${x}, ${z}): ${h(x, z).toFixed(2)}`);
         }
-      const inSpring = (x: number, z: number) => Math.hypot((x - Sh.x) / (Sh.rx + 0.6), (z - Sh.z) / (Sh.rz + 0.6)) <= 1.05;
-      let wetMiss = 0, dryLeak = 0, maxDepth = 0, ctrlHits = 0;
+      const inSpring = (x: number, z: number) => Math.hypot((x - Sh.x) / (Sh.rx * 1.15 + 0.8), (z - Sh.z) / (Sh.rz * 1.15 + 0.8)) <= 1.05;
+      let wetMiss = 0, dryLeak = 0, bedNoZone = 0, maxDepth = 0, ctrlHits = 0;
       for (let x = -56; x <= 111; x += 0.5)
         for (let z = 834; z <= 896; z += 0.5) {
           if (z < GARDEN_BIG.hallCorner.z && x < GARDEN_BIG.hallCorner.x) continue;
           if (inSpring(x, z)) continue;
           const d = waterEdge(x, z);
           const w = phOn.waterAt(x, z);
+          const y = hf.height(x, z);
           if (d < -0.4) {
             if (!w) { wetMiss++; if (wetMiss <= 5) bad.push(`missing water at (${x}, ${z}), waterEdge=${d.toFixed(2)}`); }
-            else maxDepth = Math.max(maxDepth, w.surfaceY - hf.height(x, z));
-          } else if (d > 0.4) {
+            else maxDepth = Math.max(maxDepth, w.surfaceY - y);
+          } else if (d > 1.2) {
             if (w) { dryLeak++; if (dryLeak <= 5) bad.push(`stray water at (${x}, ${z}), waterEdge=${d.toFixed(2)}`); }
+          }
+          // World Art 2 invariant: every running-water bed point below 67.85 MUST have a water zone
+          if (x >= 40 && x <= 112 && z >= 834 && z <= 868 && y < G.stream.surface - 0.01 && !w) {
+            bedNoZone++;
+            if (bedNoZone <= 5) bad.push(`wet bed without zone at (${x}, ${z}), depth=${(G.stream.surface - y).toFixed(2)}`);
           }
           // control: shifting the outline 2.5 m east must disagree with waterAt
           if (waterEdge(x + 2.5, z) < -0.4 && !w) ctrlHits++;
