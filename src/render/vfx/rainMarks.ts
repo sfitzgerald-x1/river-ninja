@@ -165,9 +165,7 @@ export class RainMarks {
       let i = this.slots.findIndex(s => !s.used && s.x === m.x && s.y === m.y && s.z === m.z && s.radius === m.radius);
       if (i < 0) {
         i = this.slots.length < Math.max(24, count) ? this.slots.length : this.slots.findIndex(s => !s.used);
-        // Rain can land on the bank beside a bridge. Keep sampling each tile
-        // there; only clip the whole disc to floors over a drop greater than 8 m.
-        const deck = deckAt?.(m, m.radius, 8);
+        const deck = deckAt?.(m, m.radius);
         this.slots[i] = { ...m, used: true, deck, tile: -1, heat: 0 };
       }
       const slot = this.slots[i];

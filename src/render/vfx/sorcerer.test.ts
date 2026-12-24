@@ -8,6 +8,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
 import { buildJourney } from '../../world/ascent/journey';
 import { RainMarks } from './rainMarks';
+import { fireDeck } from './fireDeck';
 import { InkVfx } from './index';
 import { ROUND, Stamp } from './ink';
 import { FLAMES, flameOf, handFlame, isTumbling, palmOf } from './sorcerer';
@@ -45,7 +46,7 @@ const ring = (ownerId: number, x: number, z = -6) => ({ ownerId, kind: 'fireRing
 describe('gallery fire', () => {
   function gallery(y: number, edge = 6) {
     const fx = rig(), terrain = terrainFromFn(-16, -16, 1, 33, 33, () => 0);
-    const solids = [{ box: box3(-6, y-.3, -12, edge, y, 0) },
+    const solids = [{ box: box3(-6, y-.3, -12, edge, y, 0), tag: y === 3 ? 'bridge' : 'gallery' },
       { box: box3(-.45, y, -4.65, .45, y+4, -3.5) },
       { box: box3(-2.7, y, -7, -.7, y+1, -5), shape: 'cylinder' }];
     const physics = new PhysicsWorld({ terrain, solids, zones: [], rivers: [] } as unknown as Level);
@@ -74,7 +75,7 @@ describe('gallery fire', () => {
     bus.emit('groundTellLit', { ownerId:5, tellId:1 }); frame([caster]); frame([caster]);
     expect(low().n).toBeGreaterThan(6); expect(low().at.every(valid)).toBe(true);
   });
-  it.each([3,26])('cage spans never bridge a drop or solid on a %i m deck', y => {
+  it.each([9,26])('cage spans never bridge a drop or solid on a %i m deck', y => {
     const {bus,frame,scene,a,caster,valid,low} = gallery(y,.55);
     bus.emit('groundTell', { ...ring(5,0), a, kind:'fireCage', radius:2, halfWidth:.3, hurtHeight:2.8 });
     frame([caster]);
@@ -83,6 +84,15 @@ describe('gallery fire', () => {
     expect(g.drawRange.count).toBeGreaterThan(12); expect(g.drawRange.count).toBeLessThan(g.index!.count);
     for (let i=0; i<g.drawRange.count; i++) {
       const j=g.index!.getX(i); expect(p.getY(j)).toBeCloseTo(y); expect(valid({x:p.getX(j),z:p.getZ(j)})).toBe(true);
+    }
+  });
+  it('keeps patches on low platforms and narrow raised props on the ordinary ground sampler', () => {
+    const terrain = terrainFromFn(-16,-16,1,33,33,()=>0);
+    for (const [width,depth,y] of [[10,10,8], [.8,.8,1], [.8,10,26], [10,.8,26]]) {
+      const solids = [{box:box3(-width/2,y-.3,-depth/2,width/2,y,depth/2)}];
+      const physics = new PhysicsWorld({terrain,solids,zones:[],rivers:[]} as unknown as Level);
+      expect(fireDeck(physics,v3(0,y,0),2.2)).toBeUndefined();
+      expect(fireDeck(physics,v3(0,y,0),1.2,true)).toBeUndefined();
     }
   });
   it('keeps the original rain tiles on both sides of the seed 1 bridge lip', () => {

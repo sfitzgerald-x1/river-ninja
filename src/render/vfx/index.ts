@@ -268,7 +268,7 @@ export class InkVfx implements VfxSystem {
   private rain?: FireRain;
   private rainMarks?: RainMarks;
   private cages?: FireCages;
-  private readonly deckAt = (at: Vec3, radius: number, minDrop?: number) => fireDeck(this.physics ?? this.levelPhysics(), at, radius, minDrop);
+  private readonly deckAt = (at: Vec3, radius: number, ring?: boolean) => fireDeck(this.physics ?? this.levelPhysics(), at, radius, ring);
   private readonly cageGround = (x: number, z: number, y: number) =>
     (this.physics ?? this.levelPhysics())?.terrainHeight(x, z) ?? this.sample?.(x, z, y).y ?? y;
   /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
@@ -1430,7 +1430,7 @@ export class InkVfx implements VfxSystem {
         if (slot.remaining > 0) { this.warnings.push(slot = new FireTell()); slot.low = this.lowFire; }
         slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId), this.waterSurface, this.clearTo,
           isSorcerer(this.actor(e.ownerId)) ? flameOf(this.scene) : undefined,
-          e.kind === 'fireRing' ? this.deckAt(e.a, (e.radius ?? 0) + (e.halfWidth ?? 0)) : undefined);
+          e.kind === 'fireRing' ? this.deckAt(e.a, (e.radius ?? 0) + (e.halfWidth ?? 0), true) : undefined);
       }),
       // A cancelled tell (her cast broken or refused, a called-off meteor): a fire tell fades out harmless (no flash, no
       // further lit rendering, even if it had started to light) and a meteor is called off.
