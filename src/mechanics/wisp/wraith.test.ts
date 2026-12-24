@@ -584,4 +584,36 @@ describe('the wraith in a heart battle (wraith.ts)', () => {
     expect([guard.view().hidden, guard.view().presence, guard.view().untargetable]).toEqual([false, undefined, undefined]);
     expect(guard.pos).toEqual(POST);
   });
+
+  it('struck by a shuriken from 24 m: either it costs him nothing or he comes for the player (no free stars from beyond reach)', () => {
+    // GUARDS receiveHit() + follow-up at max star range (24 m; Mechanics Lead 64b04d58)
+    // Case A: 24 m away, outside his ground -> costs 0 lives
+    const farOut = at(0, 0, -10);
+    const out = stage(farOut, 0, { ground: [box3(-20, 0, -8, 20, 0, 25)] });
+    expect(distXZ(farOut, POST)).toBeCloseTo(24, 3);
+    out.step(look(0), 10);
+    const rOut = out.hit('shuriken', { ...farOut, y: 1.2 });
+    expect([rOut.damage, out.wraith.lives()]).toEqual([0, 3]);
+
+    // Case B: 24 m away, on his ground -> if it costs a life, he must rise and come for the player (not drift away/idle)
+    const farIn = at(0, 0, -10);
+    const on = stage(farIn, 0, { ground: [box3(-20, 0, -12, 20, 0, 25)] });
+    expect(distXZ(farIn, POST)).toBeCloseTo(24, 3);
+    on.step(look(0), 10);
+    const rIn = on.hit('shuriken', { ...farIn, y: 1.2 });
+    if (rIn.damage > 0) {
+      expect(on.wraith.lives()).toBe(2);
+      let minDist = Infinity;
+      let warned = false;
+      for (let i = 0; i < Math.round(12 / FIXED_DT); i++) {
+        on.step(look(0), 1);
+        const seq = on.wraith.currentSeq();
+        if (seq !== 'dissolve' && seq !== 'buried') minDist = Math.min(minDist, distXZ(on.wraith.pos, on.player.pos));
+        if (seq === 'windup' || seq === 'dash') warned = true;
+      }
+      expect(warned || minDist < 12, `after 24 m star hit (damage ${rIn.damage}), wraith must come for player (warned=${warned}, minDist=${minDist.toFixed(2)}, seq=${on.wraith.currentSeq()})`).toBe(true);
+    } else {
+      expect(on.wraith.lives()).toBe(3);
+    }
+  });
 });
