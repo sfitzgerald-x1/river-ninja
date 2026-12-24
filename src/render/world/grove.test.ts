@@ -252,7 +252,44 @@ it.each(['scrub','bush','shrub'])('opens both tiers of %s, not their shared cast
   expect(shader.uniforms.coverPressure).toBeDefined();
   expect(shader.uniforms.groveChest).toBe(grove.fade.chest);
   expect(shader.uniforms.groveFringe).toBe(grove.fade.fringe);
+  expect(shader.uniforms.cherryScreen).toBeUndefined();
   expect(shader.fragmentShader).toContain('treeCoverage(-vViewPosition*mat3(viewMatrix))');
+  release(grove);
+});
+
+it('keeps the shared fringe closed looking into the hidden clearing, even with no guard',()=>{
+  const level=makeTestLevel();
+  level.terrain=terrainFromFn(-24,-24,1,49,49,()=>0);
+  level.zones=[];level.paths=[];
+  level.solids=[{id:2,leg:1,tag:'find-stone',material:'rock',box:box3(-.25,-.6,-5.25,.25,.5,-4.75)}];
+  level.decor=[{kind:'grass',tag:'shrub',id:1,pos:{x:0,y:0,z:2},seed:1,scale:2,yaw:0}];
+  level.growths=[{id:1,trails:['sakura-hidden'],bounds:[],clearings:[{pos:{x:0,y:0,z:0},radius:7.5}]}];
+  const camera=new T.PerspectiveCamera(60,16/9);
+  const player={id:1,kind:'player',height:1.7,hp:1,pos:{x:0,y:0,z:9},vel:{x:0,y:0,z:0}} as CharacterView;
+  const grove=new Grove(level), {chest,fringe,cherryScreen}=grove.fade;
+  // The palisade can push the eye inside the two-metre lens opening.
+  camera.position.set(0,1.8,10);camera.lookAt(0,1,0);
+  grove.update(camera,1/60,[player]);
+  expect(chest.value.w).toBe(1);
+  expect(fringe.value).toBe(0);
+  expect(cherryScreen.value).toEqual(new T.Vector4(0,-10,8.5,1));
+  // Same camera: the player has entered the authored disk.
+  player.pos.z=6;
+  grove.update(camera,1/60,[player]);
+  expect(fringe.value).toBe(1);
+  expect(cherryScreen.value.w).toBe(0);
+  player.pos.z=9;
+  grove.update(camera,1/60,[player]);
+  expect(fringe.value).toBe(0);
+  expect(cherryScreen.value).toEqual(new T.Vector4(0,-10,8.5,1));
+  camera.lookAt(0,1,16);
+  grove.update(camera,1/60,[player]);
+  expect(fringe.value).toBe(1);
+  expect(cherryScreen.value.w).toBe(0);
+  player.pos.z=60;camera.position.z=66.5;camera.lookAt(0,1,0);
+  grove.update(camera,1/60,[player]);
+  expect(fringe.value).toBe(1);
+  expect(cherryScreen.value.w).toBe(0);
   release(grove);
 });
 
@@ -270,6 +307,7 @@ it('withdraws the fringe, not the player opening, for a waiting rig even on a st
   for(const awareness of ['unaware','suspicious','searching'] as const) {
     grove.update(camera,1/60,[player,{...waiting,awareness}]);
     expect(fringe.value).toBe(0);
+    expect(grove.fade.cherryScreen.value.w).toBe(0);
     expect(chest.value.w).toBe(1);
   }
   for(const gone of [{...waiting,hp:0},{...waiting,presence:0},{...waiting,awareness:'alert' as const}]) {

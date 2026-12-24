@@ -21,6 +21,8 @@ class Hall {
   private rgb: number[] = [];
   private uv: number[] = [];
   private triangles: number[] = [];
+  // These finishes replace the snow wash even beyond the cedar roof.
+  readonly bare: Box3[] = [];
 
   constructor(private readonly edge?: Box3) {}
 
@@ -62,6 +64,8 @@ class Hall {
       p.setY(i, field.height(across ? edge.min.x : px, pz));
     }
     this.stamp(plane, tile, '#fff', new T.Matrix4().makeTranslation(x, .012, z));
+    plane.computeBoundingBox();
+    this.bare.push(plane.boundingBox!.translate(new T.Vector3(x, .012, z)));
     plane.dispose();
   }
 
@@ -212,6 +216,7 @@ export function audienceHall(level: Level, field: Heightfield, ground: T.BufferG
     // Wrap the stone coping instead of duplicating its top and four edges:
     // 12 mm above the tread, 10 mm beyond its 4/6 cm overhangs.
     const width = b.x - a.x, depth = b.z - a.z;
+    art.bare.push(s.box);
     const colour = dry ? wood : cz > 865 ? '#16181e' : soot;
     // Forms turns its coping with the longer side of each solid. The first
     // few burnt steps are deeper than wide, unlike the rest of that flight.
@@ -227,5 +232,5 @@ export function audienceHall(level: Level, field: Heightfield, ground: T.BufferG
   // outside the eave, so even the last centimetre of cedar stays sheltered.
   const cover = new T.Box3(new T.Vector3().copy(min), new T.Vector3().copy(max));
   cover.expandByVector(new T.Vector3(.25, 0, .25));
-  return { ...art.finish(), cover };
+  return { ...art.finish(), cover, bare: art.bare };
 }

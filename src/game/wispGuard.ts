@@ -5,8 +5,8 @@ import type { EnemyFactory } from '../mechanics/shared/enemy';
  *  blade in its place). */
 export function rejectWispSpawns(factory: EnemyFactory): EnemyFactory {
   return (spawn, level, deps) => {
-    if (spawn.class === 'wisp') {
-      throw new Error(`EnemySpawn ${spawn.id}: class 'wisp' is a runtime actor of the Hollow Ronin's fight, never an authored level spawn`);
+    if (spawn.class === 'wisp' && !spawn.ground?.length) {
+      throw new Error(`EnemySpawn ${spawn.id}: class 'wisp' without ground is a runtime actor of the Hollow Ronin's fight, never an authored level spawn`);
     }
     return factory(spawn, level, deps);
   };

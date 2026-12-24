@@ -303,7 +303,7 @@ const vfxGroundSampler: GroundSampler = (x, z, nearY) => {
 vfx?.setGroundSampler?.(vfxGroundSampler);
 vfx?.setLevel?.(level); // weather: falling snow by altitude (Backdrop.snow)
 vfx?.setPhysics?.(sim.physics); // live occlusion for area effects (the Fire burst draws only where it can hit)
-vfx?.setWeatherCover?.(world.weatherCover?.() ?? []); // drawn roofs and eaves: no snow under them
+vfx?.setWeatherCover?.(world.weatherCover?.() ?? [], world.snowOnSurface?.bind(world));
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
 hud?.attach(sim.events, () => sim.time + stepDt, () => sim.time); // events stamp the step's end; renders measure on committed sim time
@@ -876,7 +876,7 @@ const loop = new Loop({
       vfx?.setBattles?.(list);
     }
     vfx?.update(dt, views, t, projectiles, fire.views());
-    world.update(stage.camera, t, dt, views);
+    world.update(stage.camera, t, dt, views, projectiles);
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
     hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens

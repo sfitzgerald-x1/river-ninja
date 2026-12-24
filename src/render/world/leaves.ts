@@ -2,9 +2,10 @@ import * as T from 'three';
 import type { Decor, Level } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
+import { riverSample } from '../../core/physics';
 import { WalkingPaths } from './paths';
-import { bridgeWindGap, campReach, gateLeaves, leafReach } from './gateLeaves';
-import { windBeforeLanding } from '../vfx/wind';
+import { bridgeWindGap, campReach, cherryDrifts, gateLeaves, leafReach } from './gateLeaves';
+import { windAt, windBeforeLanding } from '../vfx/wind';
 import { sakuraCamp } from './campfire';
 import { snowAt } from '../../core/snow';
 
@@ -19,7 +20,8 @@ function canopy(decor:readonly Decor[]) {
     grid.get(key)!.push(d);
   }
   return trees.filter(d=>{
-    if(d.kind==='blossom' && d.scale>=1.65) return true; // a mature cherry sheds even in a clearing
+    // Great trees shed even in a clearing.
+    if((d.kind==='maple' && d.tag==='den-maple') || (d.kind==='blossom' && d.scale>=1.65)) return true;
     const {x,y,z}=d.pos;
     let count=0;
     for(let i=-1;i<=1;i++) for(let j=-1;j<=1;j++) {
@@ -35,13 +37,57 @@ function canopy(decor:readonly Decor[]) {
 // Each spray has a fixed number of slots and no JS simulation. Six lobes,
 // a folded centre and a short petiole keep the silhouette as the leaf tumbles.
 const spray = 84, capacity = 32;
+// The solitary den tree shares the existing draw and wind table. Just a
+// few curled leaves sit above the many flat ones in the ground print.
+function denRain(level:Level,ground:Heightfield,pos:Decor['pos'],seed:number) {
+  const slots=30*spray, r=new Rng(seed), m=new T.Matrix4(), buf=new Float32Array(slots*16);
+  const well=level.decor.find(d=>d.tag==='heart-well' && Math.hypot(d.pos.x-pos.x,d.pos.z-pos.z)<8)?.pos;
+  let count=0;
+  for(let i=0;i<slots;i++) {
+    const air=i<1920, bank=i>=slots-144;
+    const centre=!air && well && i%5===0 ? well : pos;
+    const a=r.range(0,Math.PI*2), radius=air?12.8*Math.sqrt(r.next()):r.range(1.2,centre===well?3.7:13);
+    const x=bank?pos.x-r.range(14,23):centre.x+radius*Math.cos(a);
+    const z=bank?pos.z+r.range(-7,7):centre.z+radius*Math.sin(a);
+    if(!ground.inside(x,z)) continue;
+    let y=ground.height(x,z);
+    if(bank) {
+      // A short windrow in the quiet margin, not on the bank or a fall.
+      let surface:number|undefined;
+      for(const river of level.rivers) {
+        const h=riverSample(river,x,z);
+        if(!h || h.dist>h.halfWidth-.25 || h.surfaceY<y+.05 || h.surfaceY<pos.y-3) continue;
+        surface=h.surfaceY;
+        break;
+      }
+      if(surface===undefined) continue;
+      y=surface;
+    } else if(Math.abs(y-pos.y)>.12) continue;
+    const size=air ? r.range(.047,.176) : r.range(.085,.18);
+    const height=air ? r.range(11,17) : 0;
+    // Same matrix layout as the other sprays. The final row selects
+    // maple, long wind travel, and a flat den leaf (2, not paving's 1).
+    m.set(size,r.next(),r.range(.09,.97),x,
+      height,0,1,y+r.range(.009,.018),
+      0,r.range(.059,.098),0,z,
+      0,air?1:0,2,1);
+    m.toArray(buf,count++*16);
+  }
+  return {pos,buf:buf.subarray(0,count*16)};
+}
 export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths), camp = sakuraCamp(level.decor)) {
   const ground = new Heightfield(level.terrain);
   const overDeck = bridgeWindGap(level);
   const clusters = gateLeaves(level, ground, overDeck);
+  let den:ReturnType<typeof denRain>|undefined;
   for (const { kind, pos, scale, seed, tag } of canopy(level.decor)) {
     // VFX owns snowfall. Summer hardwoods keep their leaves.
     if ((kind==='maple' && tag?.split(' ').includes('summer')) || snowAt(level,pos.y)>0) continue;
+    if(kind==='maple' && tag==='den-maple') {
+      den=denRain(level,ground,pos,seed);
+      clusters.unshift(den);
+      continue;
+    }
     const sakura=kind==='blossom' && scale>=1.65;
     const species=kind==='maple'?0:kind==='blossom'?1:kind==='bamboo'?2:tag==='cedar'||tag==='cryptomeria'?3:4;
     const glade=pos===camp?.tree.pos;
@@ -85,6 +131,10 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
     if(sakura) clusters.unshift(cluster);
     else clusters.push(cluster);
   }
+  // Small near-ground clusters first: mature crowns can otherwise fill
+  // both halves of the buffer before any trail petals get a slot.
+  const drifts=cherryDrifts(level,ground);
+  if(drifts.length) clusters.unshift(...drifts);
   const blade = new T.BufferGeometry();
   const points = [0,.14,0], triangles = [];
   const radii = [1,.45,.94,.46,.84,.37,.52,.15,.62,.14,.59,.35,.86,.49,.86,.41];
@@ -99,9 +149,13 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
   // Include the slowest great-tree showers (.044 cycles/s, 22.73 s aloft).
   const seconds = 23, before = new Float32Array(2 * (seconds + 1));
   const material = new T.ShaderMaterial({
-    side: T.DoubleSide, uniforms: { time: { value: 0 }, before: { value: before } },
+    defines: den ? { DEN_MAPLE:1 } : {},
+    side: T.DoubleSide, uniforms: { time: { value: 0 }, before: { value: before }, gust:{value:new T.Vector2()} },
     vertexShader: `uniform float time; varying vec3 hue;
       uniform vec2 before[${seconds+1}];
+      #ifdef DEN_MAPLE
+        uniform vec2 gust;
+      #endif
       void main(){
         vec3 p=instanceMatrix[3].xyz;
         float seed=instanceMatrix[1].x, height=instanceMatrix[0].y;
@@ -125,6 +179,15 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
           travel*=.72+.28*seed;
           float reach=mix(${leafReach},${campReach},instanceMatrix[1].w);
           p.xz+=travel*reach*inversesqrt(reach*reach+dot(travel,travel));
+          #ifdef DEN_MAPLE
+            if(instanceMatrix[2].w>1.5) {
+              // A passing gust sweeps a sheet of leaves sideways. Taper
+              // at both ends so neither the branch nor the landing moves.
+              p.xz+=gust*t*(1.-t)*(9.+3.*sin(wave));
+              p.y+=.52*length(gust)*sin(wave)*sin(t*3.14159);
+              q*=smoothstep(1.85,3.3,distance(cameraPosition,p));
+            }
+          #endif
           float dist=distance(cameraPosition,p);
           q*=smoothstep(0.,.05,t)*(1.-smoothstep(.92,1.,t))*smoothstep(1.,2.4,dist)*(1.-smoothstep(19.,25.,dist));
           float roll=wave*1.54;
@@ -143,6 +206,12 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
         else if(kind<2.5) hue=mix(vec3(.048,.106,.047),vec3(.63,.65,.14),tint);
         else if(kind<3.5) hue=mix(vec3(.034,.071,.033),vec3(.49,.24,.061),tint);
         else hue=mix(vec3(.029,.053,.058),vec3(.41,.39,.13),tint);
+        #ifdef DEN_MAPLE
+          if(instanceMatrix[2].w>1.5) {
+            hue=mix(vec3(.71,.036,.004),vec3(1.,.57,.035),tint*tint);
+            if(height==0.) q*=1.-smoothstep(18.,25.,distance(cameraPosition,p));
+          }
+        #endif
         hue*=.87+.28*position.z;
         gl_Position=projectionMatrix*modelViewMatrix*vec4(p+q,1.);
       }`,
@@ -156,8 +225,13 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
   mesh.name = 'maple-wind'; mesh.frustumCulled = false; mesh.count = 0;
   const eye = new T.Vector3(Infinity,0,0);
+  const wind=den && windAt(0);
   return { mesh, update(camera: T.Vector3,time: number) {
     material.uniforms.time.value = time;
+    if(wind && den && camera.distanceToSquared(den.pos)<50*50) {
+      windAt(time,wind);
+      material.uniforms.gust.value.set(wind.x*wind.gust,wind.z*wind.gust);
+    }
     const moved=eye.distanceToSquared(camera)>=1;
     if (mesh.count || moved) windBeforeLanding(time,before);
     if (!moved) return;
@@ -167,7 +241,9 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
     for(let band=0; band<2 && n<slots; band++) {
       for (let i=0; i<clusters.length && n<slots; i++) {
         const c=clusters[i], d=eye.distanceToSquared(c.pos);
-        if (d>27*27 || (d>13*13 ? 1 : 0)!==band || n+c.buf.length/16>slots) continue;
+        // A den leaf can lie 24 m from its tree and fades out at 25 m.
+        if (c===den ? (d>49*49 || band!==0) : (d>27*27 || (d>13*13 ? 1 : 0)!==band)) continue;
+        if(n+c.buf.length/16>slots) continue;
         mesh.instanceMatrix.array.set(c.buf, n*16);
         n+=c.buf.length/16;
       }

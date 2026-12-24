@@ -1,6 +1,6 @@
 // WHO COULD ATTACK INTO A BATTLE FROM OUTSIDE (shared/battleOverlook.ts, the Mechanics Lead 859f8e5e, 727ea890, 875948b6): the level check refuses a battle onto whose
 // ground an enemy without a battle part can see from wherever he may stand, and names those whom nothing holds.
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level, NinjaClass, Solid } from '../../core/contract';
 import { box3, type Vec3 } from '../../core/math';
 import { ARCHER_AI } from '../archer/archer';
@@ -25,6 +25,8 @@ const WALL = [solid(box3(-60, 0, -3, 60, 8, -2))];
 const problems = (l: Level) => battleProblems(l).filter((p) => p.includes('7901'));
 /** Does he see a player on the ground? Asked with only the reds keeping to an edge, whichever classes have learnt their part by now (BATTLE_READY grows: the sorcerer with #671). */
 const refused = (l: Level) => overlooking(l, l.battles![0].groupId, l.battles![0].ground!, (e) => e.class ?? 'blade', (cls) => cls === 'blade').filter((o) => o.how === 'sees' && o.spawn.id === 7901);
+/** The same of one whom nothing holds: how far off he is posted. (No class is left that has neither a leash nor its part in battles: the level check itself names none any more.) */
+const free = (l: Level) => overlooking(l, l.battles![0].groupId, l.battles![0].ground!, (e) => e.class ?? 'blade', (cls) => cls === 'blade').filter((o) => o.how === 'free' && o.spawn.id === 7901).map((o) => o.far);
 
 it('the numbers are the classes\' own', () => {
   expect(OUTSIDERS.heavy).toEqual({ reach: HEAVY.visionRangeAlert, leash: HEAVY.guardLeash, eye: HEAVY.height - 0.15 });
@@ -41,8 +43,8 @@ it('the numbers are the classes\' own', () => {
 describe('refused: he sees a player on the ground', () => {
   it('the level check says so by name, of a class without a part in battles only', () => {
     // GUARDS battleProblems(): the lines of `outsiders`, and BATTLE_READY asked there
-    expect(problems(level('archer', at(0, 0, -40), { watch: [at(0, 0, 0)] }))).toHaveLength(1);
-    for (const cls of ['blade', 'sorcerer'] as const) expect(problems(level(cls, at(0, 0, -15))), cls).toEqual([]);
+    expect(problems(level('heavy', at(0, 0, -20)))).toHaveLength(1);
+    for (const cls of ['blade', 'sorcerer', 'archer', 'bandit', 'lieutenant'] as const) expect(problems(level(cls, at(0, 0, -15))), cls).toEqual([]);
   });
   it('from his post, within his reach; not beyond it, not through a wall, not a red, who keeps to the edge', () => {
     const watch = { watch: [at(0, 0, 0)] };
@@ -157,14 +159,16 @@ describe('named, not refused: nothing holds him', () => {
   it('posted within 40 m, though he sees nothing of it from there; farther off, or held, he is not named', () => {
     const far = level('bandit', at(0, 0, -35));
     expect(refused(far)).toEqual([]);
-    expect(battleWarnings(far)).toEqual([expect.stringMatching(/7901 \(bandit\).*35 m.*no leash/)]);
-    expect(battleWarnings(level('bandit', at(0, 0, -FOLLOWS - 5)))).toEqual([]);
-    expect(battleWarnings(level('bandit', at(0, 0, -35), { guardBox: box3(-2, 0, -37, 2, 4, -33) }))).toEqual([]);
-    expect(battleWarnings(level('archer', at(0, 0, -20), {}, WALL))).toHaveLength(1);
-    expect(battleWarnings(level('archer', at(0, 0, -20), { watch: [at(0, 0, 0)] }, WALL))).toEqual([]);
-    // (she sees 44 m, and moves a little when alarmed: named to 5 m beyond her reach)
-    expect(battleWarnings(level('archer', at(0, 0, -47), {}, WALL))).toHaveLength(1);
-    expect(battleWarnings(level('bandit', at(0, 0, -47), {}, WALL))).toEqual([]);
+    expect(free(far)).toEqual([35]);
+    expect(free(level('bandit', at(0, 0, -FOLLOWS - 5)))).toEqual([]);
+    expect(free(level('bandit', at(0, 0, -35), { guardBox: box3(-2, 0, -37, 2, 4, -33) }))).toEqual([]);
+    expect(free(level('bandit', at(0, 0, -20), {}, WALL))).toHaveLength(1);
+    expect(free(level('bandit', at(0, 0, -47), {}, WALL))).toEqual([]);
+    // (archer and bandit are in BATTLE_READY and keep to the edge, so nobody is ever warned about them)
+    expect(battleWarnings(far)).toEqual([]);
+    expect(battleWarnings(level('bandit', at(0, 0, -20), {}, WALL))).toEqual([]);
+    expect(battleWarnings(level('archer', at(0, 0, -20), {}, WALL))).toEqual([]);
+    expect(battleWarnings(level('archer', at(0, 0, -47), {}, WALL))).toEqual([]);
   });
   it('a boss whose post has a clear line to the ground: his fight would put the battle to sleep; never refused', () => {
     const boss = (z: number, solids: Solid[] = []) => {
@@ -182,10 +186,11 @@ describe('named, not refused: nothing holds him', () => {
 describe('a battle on a hunt\'s ground', () => {
   const hunt = (quiet?: { pos: Vec3; radius: number }[]) => ({ hunts: [{ id: 5, bounds: [{ x: -40, z: -40 }, { x: 40, z: -40 }, { x: 40, z: 40 }, { x: -40, z: 40 }], trails: [], ...(quiet ? { quiet } : {}) }] }) as Partial<Level>;
   const hunter = (cls: NinjaClass, more: Partial<Level>) => battleProblems(level(cls, at(0, 0, -38), { ambush: { at: at(0, 0, -38), radius: 3, hunt: 5 } }, [], more)).filter((p) => p.includes('hunt 5'));
-  it('refused, whatever quiet places the level declares, as long as no hunter reads them', () => {
-    // GUARDS QUIET_PLACES.read. The change that teaches the hunters to keep out of them turns it on and this row round, with a row that one really does
-    expect(QUIET_PLACES.read).toBe(false);
-    expect(hunter('phantom', hunt([{ pos: at(0, 0, 10), radius: 15 }]))).toEqual([expect.stringMatching(/no hunter reads quiet places yet/)]);
+  it('hunters read quiet places on main: a battle covered by them passes, while one without them is refused', () => {
+    // GUARDS QUIET_PLACES.read (phantom/huntController.ts + huntquiet.test.ts read Hunt.quiet on main)
+    expect(QUIET_PLACES.read).toBe(true);
+    expect(hunter('phantom', hunt([{ pos: at(0, 0, 10), radius: 15 }]))).toEqual([]);
+    expect(hunter('phantom', hunt())).toEqual([expect.stringMatching(/in none of that hunt's quiet places/)]);
   });
   it.each([['along it', [{ x: -30, z: 5.4 }, { x: 30, z: 5.4 }, { x: 30, z: 5.7 }, { x: -30, z: 5.7 }]], ['across it', [{ x: 3.4, z: -30 }, { x: 3.7, z: -30 }, { x: 3.7, z: 30 }, { x: 3.4, z: 30 }]], ['a corner of it', [{ x: 9.8, z: 19.8 }, { x: 30, z: 19.8 }, { x: 30, z: 40 }, { x: 9.8, z: 40 }]]] as const)('a strip of a hunt 0.3 m wide, %s, is found', (_n, bounds) => {
     // GUARDS bareSpot(): the shapes themselves, no grid
@@ -195,8 +200,6 @@ describe('a battle on a hunt\'s ground', () => {
     expect(hunter('phantom', { hunts: [{ id: 5, bounds: [{ x: -30, z: -30 }, { x: 30, z: -30 }, { x: 30, z: 0 }, { x: -30, z: 0 }], trails: [] }] } as Partial<Level>)).toEqual([]);
   });
   it('once they read them: a gap of 0.3 m between two quiet places is found', () => {
-    QUIET_PLACES.read = true;
-    onTestFinished(() => void (QUIET_PLACES.read = false));
     const R = 1000, two = (gap: number) => hunt([{ pos: at(0, 0, 9 - R), radius: R }, { pos: at(0, 0, 9 + gap + R), radius: R }]);
     expect(hunter('phantom', two(0.3))).toHaveLength(1);
     expect(hunter('phantom', two(-0.3)), 'they overlap').toEqual([]);
@@ -205,42 +208,32 @@ describe('a battle on a hunt\'s ground', () => {
     // GUARDS bareSpot(): the middles of the edges' pieces, not round their corners (Sol on d3c301a1)
     const triangle = [{ x: 0, z: 5 }, { x: 2, z: 5 }, { x: 1, z: 5 + Math.sqrt(3) }];
     const three = (radius: number) => ({ hunts: [{ id: 5, bounds: triangle, trails: [], quiet: triangle.map((q) => ({ pos: at(q.x, 0, q.z), radius })) }] }) as Partial<Level>;
-    const on = () => {
-      QUIET_PLACES.read = true;
-      onTestFinished(() => void (QUIET_PLACES.read = false));
-    };
     it('three of 1 m round the corners of a triangle of 2 m: the hole between them is found, and its spot lies in it', () => {
-      on();
       expect(hunter('phantom', three(1))).toEqual([expect.stringMatching(/at \((0\.[5-9]|1\.[0-5]), 5\.[0-9]\)/)]);
       expect(hunter('phantom', three(1.15)), 'the hole 5 mm round').toHaveLength(1);
     });
     it('the same three meeting in the middle: covered, and it passes', () => {
-      on();
       expect(hunter('phantom', three(2 / Math.sqrt(3) + 1e-6))).toEqual([]);
       expect(hunter('phantom', three(1.2))).toEqual([]);
     });
     it('one circle through the four corners of the ground: covered; a hand\'s breadth smaller: a corner is bare', () => {
-      on();
       const round = (radius: number) => hunt([{ pos: at(0, 0, 10), radius }]);
       expect(hunter('phantom', round(10 * Math.SQRT2 + 1e-6))).toEqual([]);
       expect(hunter('phantom', round(10 * Math.SQRT2 - 0.1))).toHaveLength(1);
     });
     it('two that touch each other on the way across the ground, a third over the place where they do: covered', () => {
-      on();
       const R = 1000, z = 10, far = [{ pos: at(0, 0, z - R), radius: R }, { pos: at(0, 0, z + R), radius: R }];
       expect(hunter('phantom', hunt(far)), 'they touch in one point, and gape beside it').toHaveLength(1);
       expect(hunter('phantom', hunt([...far, { pos: at(0, 0, z), radius: 10.5 }]))).toEqual([]);
     });
   });
   it('once they do: refused unless its quiet places together cover the ground; the message names a spot outside', () => {
-    QUIET_PLACES.read = true;
-    onTestFinished(() => void (QUIET_PLACES.read = false));
     expect(hunter('phantom', hunt())).toHaveLength(1);
     expect(hunter('phantom', hunt([{ pos: at(0, 0, 10), radius: 15 }]))).toEqual([]);
     const halves = [{ pos: at(0, 0, 4), radius: 12 }, { pos: at(0, 0, 16), radius: 12 }];
     expect(hunter('phantom', hunt(halves))).toEqual([]);
     expect(hunter('phantom', hunt(halves.slice(0, 1)))).toEqual([expect.stringMatching(/at \(.*in none of that hunt's quiet places/)]);
-    expect(hunter('blade', hunt()), 'its hunters keep to the edge').toEqual([]);
+    expect(hunter('blade', hunt()), 'a hunter keeps to no edge whatever its class').toHaveLength(1);
     // (the first well: its ground lies on two hunts whose hunters are not in the level yet)
     const none = (more: Partial<Level>) => battleProblems(level('blade', at(0, 0, -38), {}, [], more)).filter((p) => p.includes('hunt 5'));
     expect(none(hunt()), 'no hunters yet').toHaveLength(1);

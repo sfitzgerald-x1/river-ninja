@@ -224,6 +224,10 @@ export interface Solid {
   cameraTag?: 'duel-tree' | 'fades';
   /** Optional group id so renderers can merge parts of one structure (e.g. a fort's pieces share its fort id). */
   group?: number;
+  /** Optional id of a `Level.runLines` polyline: allows wall-running along that guide even when `slideTop` is true or each piece is narrower than `wallRunMinWidth`. */
+  runLineId?: string;
+  /** Explicit opt-in along-only wall-run permission on a `slideTop` solid (`true` = all upright faces ≥ wallRunMinWidth, or specific outward face labels). */
+  runSide?: boolean | readonly ('+x' | '-x' | '+z' | '-z')[];
   /**
    * Collision shape (default 'box'). 'cylinder' = a vertical cylinder inscribed in the box's x/z footprint
    * (radius = min(half-width x, half-width z), centred, full box height) — round tree trunks / bamboo stems / posts,
@@ -462,6 +466,14 @@ export interface EnemySpawn {
    *  hold back. When the others have let the player go, those holding back go home with them, and the next alarm chooses
    *  afresh. Unaware, every member is an ordinary guard. Absent = today's rules exactly. */
   reserve?: { hold: number; joinAfter: number };
+  /** CALLED BY A GATE ('blade' only; other classes ignore it). The first step on which the player's feet are inside one of `gates` while he is
+   *  neither sneaking nor in Phase calls every living member of the group to that spot, as a mate's shout does, with the usual sign on them.
+   *  They run there before they begin to search. Each can be called again once he is back at
+   *  his post and calm, and after a death; not while one of them has the player in sight. Until then they are ordinary, visible guards. Every spawn
+   *  of the group carries the same field. A Phase step across a gate is going through it, in the state in which he began it
+   *  (sneaking: unnoticed; upright: not). Ignored on a spawn with `ambush`,
+   *  `guardBox` or `reserve`: those say where he stays. Absent = today's rules exactly. */
+  alarm?: { gates: Box3[] };
   /** Lies in wait hidden in cover, passive (blind to sight, ordinary noise and its group's shouts) until its group springs.
    *  - Trigger: the player's feet within `radius` m of the road point `at`, measured horizontally (XZ) and only when the
    *    player stands within 3 m vertically of `at` (so a route above or below does not spring it); or any ambusher of the
@@ -1077,6 +1089,16 @@ export interface Fall {
   drop: number;
 }
 
+/** A smooth wall-run guide along a curving or segmented structure (e.g. a palisade built of short boxes).
+ *  Solids carrying `runLineId` allow wall-running along this polyline and count as one face for freshness and kicks. */
+export interface RunLine {
+  id: string;
+  /** Ordered points along the runnable outer face (world XZ in m; topY = max runnable height at that point). */
+  pts: readonly { x: number; z: number; topY: number }[];
+  /** Which side of the polyline (p[i] -> p[i+1]) is runnable: +1 = left normal (-dz, dx), -1 = right normal (dz, -dx), or 'both'. */
+  side: 1 | -1 | 'both';
+}
+
 export interface Level {
   name: string;
   bounds: Box3; // playable volume (camera & physics clamp)
@@ -1097,6 +1119,8 @@ export interface Level {
    *  it, and it never moves a solid or a random draw of the level it surrounds. Absent = none. */
   farTerrain?: TerrainData[];
   solids: Solid[];
+  /** Optional smooth wall-run polylines referenced by `Solid.runLineId`. */
+  runLines?: RunLine[];
   zones: Zone[];
   rivers: River[];
   /** Optional waterfalls between river reaches. `Level.rivers` holds separate surface reaches that never interpolate across
@@ -1191,6 +1215,16 @@ export interface Battle {
    *  absent = anyone's). Until `alone` s after the beginning at most one of them is within 6 m of him, and only one in his view begins
    *  anything. `mourning`: until it begins its members stand as mourners (CharacterView.mourning). Absent = like any fight. */
   opening?: { quiet: number; first?: number; alone: number; mourning?: true };
+  /** IN ACTS, in their order (the garden): it begins as he steps on its ground, seen or not. `keeper`: a member's id, who stands by, turning every blow, until
+   *  his act opens; only the first act may have none. Act 2 opens with two of wave 1 left or 40 s after act 1, each later one 4 s after a keeper's fall. Won
+   *  as the last keeper falls: the reds still up break off. Needs `ground`; never with `companies`, `wisps` or `standBy`. Absent = one fight from first to last. */
+  acts?: { keeper?: number; company?: number[]; caster?: number }[];
+  /** The waves of a battle in acts, at most one an act, waves[k] in acts[k]: `ids` are its reds (six, of this group, in no other wave). The first comes as act 1
+   *  opens, each other one at half its keeper's health or when few reds are left, descending 2 at a time while fewer than 8 reds are on the floor. */
+  waves?: { ids: number[] }[];
+  /** TWO TURNS side by side instead of one: `far` are the members (ids) who shoot, all others are the blades. One warning open in each, and no two hits of
+   *  different members within `sep` s (absent: 1). Absent = one turn for all. */
+  lanes?: { far: number[]; sep?: number };
   /** Wisps of a battle: one rises as it begins, one from `from` (a point on the ground) after each member's fall, two at a time at
    *  most. Never a kill. The battle is won when the last member AND the last wisp are gone. Needs `ground`. Absent = none. */
   wisps?: { from: Vec3 };
@@ -1494,7 +1528,7 @@ export interface CharacterView {
    *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting.
    *  The sorcerer publishes 'fan' or 'ring', and `castPhase` 'charge' ALL THE TIME between two spells (his staff filling, `castT` 0..1);
    *  the warning itself is `telegraph`, the last 1.2 s of it. */
-  castPattern?: 'bolts' | 'line' | 'fan' | 'ring';
+  castPattern?: 'bolts' | 'line' | 'fan' | 'ring' | 'cage';
   castPhase?: 'rise' | 'charge' | 'release' | 'land';
   /** 0..1 through the current `castPhase` (with `castPhase`; absent otherwise), like `footworkT`. */
   castT?: number;
@@ -1954,6 +1988,10 @@ export interface GameEvents {
   assassinate: { attackerId: number; targetId: number; pos: Vec3; yaw: number };
   /** reason (optional): what changed the awareness — VFX/HUD may mark 'body' (found a corpse) differently from 'sight'. */
   awareness: { enemyId: number; pos: Vec3; level: Awareness; reason?: 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss' };
+  /** A gate has called its guards (EnemySpawn.alarm): once per alarm, on the step they are called. `gate`: the middle of the box he crossed;
+   *  `from`: the middle of the group that is called, where it was. Never when he goes through in stealth, nor while one of
+   *  them is after him with him in sight. */
+  gateAlarm: { groupId: number; gate: Vec3; from: Vec3 };
   enemyTelegraph: { enemyId: number; pos: Vec3; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust' | 'shoot' | 'leap' | 'rush' | 'fire'; duration: number };
   bossEngaged: { enemyId: number; fortId: number; name: string; /** which boss (absent: legacy shogun) */ boss?: BossId };
   bossDefeated: { enemyId: number; fortId: number; boss?: BossId };
@@ -2022,7 +2060,7 @@ export interface GameEvents {
    *  up to 0.25 m from one of the published `places` (his body still stands in its flame), once they have been shown for
    *  0.5 s, with no wall between by then. Anybody else it
    *  meets it does no harm (`projectileImpact.harmless`), and one that can touch nobody who stands is not announced. */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane' | 'fireDisc'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge' | 'meteor' | 'wispStrike' | 'wispRise' | 'landing' | 'chain' | 'rushLane' | 'fireDisc' | 'fireCage'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
      *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
      *  `halfAngleDeg` either side. */
@@ -2122,6 +2160,10 @@ export interface GameEvents {
    *  matching tell as a harmless warning with no further lit or flash rendering of it, even if a clock-driven renderer
    *  had already started lighting it. `tellId` is the cancelled tell's own (unique per owner for the run). */
   groundTellCancel: { ownerId: number; tellId: number };
+  /** The middle of an announced 'fireCage' has moved: it goes along with the player for the first part of its warning, then lies still. Never after `groundTellLit`.
+   *  'fireCage' (the sorcerer's): a closed ring of STANDING fire of `radius` round `a`, `hurtHeight` high, `halfWidth` to each side of the circle. Until it is lit it is a warning
+   *  along the circle alone; what lies inside it never burns, neither before nor after. */
+  groundTellMove: { ownerId: number; tellId: number; a: Vec3 };
   /** The places of an announced 'fireDisc' (`groundTell.places`) have become fewer while it stands: a gate has shut. The whole list as it is now, never
    *  with a place that was not in the first one; empty = none is left. The renderer's small flames go from every other place at once. */
   groundTellPlaces: { ownerId: number; tellId: number; places: readonly number[] };
@@ -2489,7 +2531,7 @@ export interface WorldRenderer {
   init(level: Level, scene: THREE.Scene, renderer: THREE.WebGLRenderer, events?: EventBus<GameEvents>, eventTime?: () => number): void;
   /** Per frame: animate water/foliage, stream detail near the camera. `actors` (optional): this frame's character
    *  views, so foliage can react to bodies (bamboo canes bend out of a body's way and spring back; grass parts). */
-  update(camera: THREE.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]): void;
+  update(camera: THREE.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[], projectiles?: readonly ProjectileView[]): void;
   /** Optional: a fort's gate door (Fort.gate) is now solid-shut (`true`) or open (`false`). The game calls it on
    *  GameEvents.gate without `closeIn`. A renderer without setGateClosing snaps the door here. */
   setGateClosed?(fortId: number, closed: boolean): void;
@@ -2511,6 +2553,8 @@ export interface WorldRenderer {
    *  covered walkways), which may reach past the collision solids. The game passes them to `VfxSystem.setWeatherCover`
    *  once after `init`, so sky particles (snow) never fall under a drawn roof. Static for the level's life. */
   weatherCover?(): readonly Box3[];
+  /** Snow lying on the drawn surface at a ground contact, not falling snow at that altitude. */
+  snowOnSurface?(x: number, y: number, z: number): boolean;
   dispose(): void;
   /** The battles as they stand, every frame before it is drawn (the Mourners' candles). */
   setBattles?(list: readonly BattleView[]): void;
@@ -2571,7 +2615,7 @@ export interface VfxSystem {
   setPhysics?(physics: PhysicsWorld): void;
   /** Optional: the world renderer's drawn overhead cover (`WorldRenderer.weatherCover`). Sky particles must not fall
    *  under these boxes, in addition to whatever the physics solids cover. The game calls it once after `setPhysics`. */
-  setWeatherCover?(cover: readonly Box3[]): void;
+  setWeatherCover?(cover: readonly Box3[], snowOnSurface?: (x: number, y: number, z: number) => boolean): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */

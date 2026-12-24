@@ -614,17 +614,17 @@ describe('Sol #602 fixes: shuriken across battle edge, AUTO-off old cone, and ri
     expect(riposteIn([{ deg: 25, r: 2.8 }], 0).x).toBeGreaterThan(0.25);
   });
 
-  it('#599 outsider without a battle part (archer): not protected across the edge — can be hit, locked, and thrown at', () => {
-    // Melee hit across the edge (player inside HERE, non-BATTLE_READY archer outsider 2.5 m ahead)
-    const melee = build([{ deg: 0, r: 2.5, member: false, cls: 'archer' }], battle([HERE]));
+  it('#599 outsider without a battle part (heavy): not protected across the edge — can be hit, locked, and thrown at', () => {
+    // Melee hit across the edge (player inside HERE, non-BATTLE_READY heavy outsider 2.5 m ahead)
+    const melee = build([{ deg: 0, r: 2.5, member: false, cls: 'heavy' }], battle([HERE]));
     idle(melee, 2);
-    expect(turned(melee), 'archer outsider is not BATTLE_READY → edge does not turn hits').toBe(false);
+    expect(turned(melee), 'heavy outsider is not BATTLE_READY → edge does not turn hits').toBe(false);
     melee.clear();
     press(melee, 'attack', 0.4);
     expect(hits(melee)).toContain(50);
 
-    // Lock-on (Q) and shuriken throw across the edge (archer outsider 5 m away, 18° off-centre)
-    const ranged = build([{ deg: 18, r: 5.0, member: false, cls: 'archer' }], battle([HERE]));
+    // Lock-on (Q) and shuriken throw across the edge (heavy outsider 5 m away, 18° off-centre)
+    const ranged = build([{ deg: 18, r: 5.0, member: false, cls: 'heavy' }], battle([HERE]));
     idle(ranged, 2);
     expect(turned(ranged)).toBe(false);
     expect(ranged.kit.combat.hud().throwTarget, 'HUD marks non-BATTLE_READY outsider').not.toBeNull();

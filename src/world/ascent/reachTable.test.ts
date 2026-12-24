@@ -173,7 +173,11 @@ const PARENT: { today: Record<number, Record<number, string>>; journey: Record<n
 // (leg 3's FORK in the thousand gates, gatesFork.ts, on top of both — World Construction's yes, 2026-12-23: 14894 / 14951 / 14950 before it. It takes
 // three gates and some trees away and adds one gate: 18 / 15 / 13 places come and 15 / 13 / 11 go, each where one of those stood or stands, none inside
 // her fort: gatesFork.test.ts holds that on seed 1)
-const WOOD_PINS: Record<number, string> = { 1: '2803d2aa2ba9ea9c:14897', 2: '7f23749530f24bab:14953', 3: 'c22a814755ffc9cd:14952' };
+// (ground 1 taken again, 2026-12-23: #705 moved two of its trees over the river, for the view of the den. Six places beside their new and old trunks went, four came where
+//  they had stood or beside a new one; all on the ground. Measured on main before and after that commit, without the sakura maze)
+// (2026-12-23, #716 autumnPatches: 45 / 51 / 41 places lost on seeds 1–3, 0 gained, every lost cell within 0.82 m of a new trunk; World Construction approved)
+// (2026-12-23, #745 maple den switched on: clearing cells at x 48..56.5, z 227..264 re-heighted to y 29.90; net -5 on seed 1 = 6 new summer trunks #3581-#3586 minus 1 uncovered rock (-0.5, 31.06, 194.5); nothing new near fort 2)
+const WOOD_PINS: Record<number, string> = { 1: 'a456bb27ce07fd89:14845', 2: '5e894150de8855a2:14899', 3: '87d5bb0955b2f3eb:14909' };
 /** Fort 3 on the journey with the new valley (the Mechanics Lead's 15274e01): its ground up to z 598 lies in the counted area, and the places that came and went are all in the
  *  river bed before the Hollow Ronin's seal. The same standing and crouched.
  *  Taken again on 2026-12-23 after #490 took out the practice walls on his road: on every seed 79 places gone and 71 new, all at
@@ -190,9 +194,13 @@ const RONIN_PINS: Record<number, string> = { 1: 'fd9833d215e19e28:9414', 2: 'c8e
  *  ITS RIDGE LOWERED, so that it is no blade (`crest` and `trim`): 30 / 29 / 30 of them lie at another height or beside where they were, all on the ridge or
  *  within 1.4 m of it, and the counts stay; with the heights before it, the values before it. */
 /** THE BANDIT KING'S GATE (#668, 2026-12-23): posts, leaves and lintel rose 0.5 m and shed the player. Main's search still stands on its lintel from behind the seal, so every count stays identical (18,649 / 18,709 / 18,665 standing; 18,653 / 18,713 / 18,669 crouched) with those nodes 0.5 m higher. */
+/** THE SAKURA MAZE before the King's fort (2026-12-23): `journey/sakuraMaze.reach.test.ts` proves it place by place against the level without it. Every place that
+ *  goes lies under a piece of the maze's, on ground it changes or on a solid it takes away; every one that comes stands on its own pieces, on that ground, where a solid
+ *  gave way, or on a top that sheds the real player, where this search still stands. Nothing is left over, standing or crouched; switched off, the values before it:
+ *  the woods' and the gate's above. */
 const CAMP_PINS: Record<'standing' | 'crouched', Record<number, string>> = {
-  standing: { 1: '71e6ee917d802c6b:18649', 2: 'c0b77c941dba6cfa:18709', 3: 'af2ca0fe7e33b418:18665' },
-  crouched: { 1: 'c49c0e222e0dd378:18653', 2: 'b8c19e6d8eb3ee43:18713', 3: '03572d03b058c385:18669' },
+  standing: { 1: '347dddb391af28bd:18293', 2: '9fac63da68d319b4:18337', 3: 'f08c15313f2499c7:18251' },
+  crouched: { 1: 'e5f8c5c0fb648e22:18298', 2: '58ed978e5aa49b94:18342', 3: 'ae482920489ea0ca:18256' },
 };
 /** With the crouched body (default): the same domains, Phase off, from fresh builds (as PARENT). EVERY DIFFERENCE FROM THE PARENT IS A CROUCH PLACE (measured, seeds 1–2): round fort 1 the
  *  ground under the toll bridge (#483 / #484 today, #307 / #308 journey; 1.24 … 1.79 m of headroom): + 10 reached, and the six

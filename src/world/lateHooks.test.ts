@@ -10,6 +10,7 @@ import type { TerrainData } from '../core/contract';
 import { buildJourney } from './ascent/journey';
 import { AUTUMN_BANK_ON } from './autumnBank';
 import { BANDIT_MOAT_ON } from './banditMoat';
+import { CAMPFIRE_GROUND_ON } from './campfireGround';
 import { EMPRESS_DEN_ON } from './empressDen';
 import { FALLS_HILL_ON } from './fallsHill';
 import { KING_ROCK_ON } from './kingRock';
@@ -19,6 +20,7 @@ import { PALACE_RIM_ON } from './palaceRim';
 import { PALACE_SLOPE_ON } from './palaceSlope';
 import { EMPRESS_GROUND_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, LATE_EDITS, PALACE_GROUND_ON, SPAWN_VALLEY_ON, TEMPLE_SUMMIT_ON, VALLEY_EDGES_ON, VALLEY_HEAD_ON } from './relief';
 import { RING_GROUND_ON } from './ringGround';
+import { SAKURA_GROUND_ON } from './sakuraGround';
 
 /** `points`: the least that must change; `by`: the least of the largest change, m */
 // (`points` and `by`: about three quarters of what each moves on seed 1, measured 2026-12-23, so that half an edit is red as well; the palace's crease is
@@ -31,6 +33,8 @@ const EDITS: { name: string; on: { on: boolean }; points: number; by: number }[]
   { name: 'the valley’s head', on: VALLEY_HEAD_ON, points: 4500, by: 50 },
   { name: 'the forest loop', on: FOREST_LOOP_ON, points: 500, by: 9 },
   { name: 'the fortress’s ground', on: FORTRESS_GROUND_ON, points: 340, by: 23 },
+  { name: 'the sakura maze’s ground', on: SAKURA_GROUND_ON, points: 39, by: 1.9 },
+  { name: 'the ring of the campfire’s clearing', on: CAMPFIRE_GROUND_ON, points: 65, by: 2.4 },
   { name: 'the rock by the Bandit King’s road', on: KING_ROCK_ON, points: 19, by: 9.4 },
   { name: 'the moat round the Bandit King’s fort', on: BANDIT_MOAT_ON, points: 236, by: 14.8 },
   { name: 'the clearing for the den', on: EMPRESS_DEN_ON, points: 189, by: 6.2 },

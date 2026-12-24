@@ -1,19 +1,20 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import * as T from 'three';
 import type { CharacterView, Level } from '../../core/contract';
 import { box3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
 import { SnowTracks } from './snowTracks';
 
-function setup(change?:(l:Level)=>void,paths?:T.DataTexture) {
+function setup(change?:(l:Level)=>void,paths?:T.DataTexture,cover:T.Box3[]=[],bare:T.Box3[]=[]) {
   const l=makeTestLevel();
   l.solids=[]; l.rivers=[]; l.drawn=[];
   l.terrain=terrainFromFn(-5,-5,1,11,11,()=>66);
   l.backdrop.snow={line:48,full:62};
   change?.(l);
   const scene=new T.Scene(), yard=new T.MeshBasicMaterial();
-  const tracks=new SnowTracks(l,scene,paths,yard);
+  const tracks=new SnowTracks(l,scene,paths,yard,cover,bare);
   const plant={x:.1,z:0,yaw:.2,side:1,landing:false};
   const contacts=scene.userData.snowContacts=new Map([[7,[plant]]]);
   const pos={x:0,y:66,z:0}, eye={x:0,y:68,z:-4};
@@ -104,6 +105,62 @@ it('follows gentle slopes and rejects rock, ice, shore, wood, paving, water, ste
   const bridge=setup(); bridge.step(1,{pos:{x:0,y:66.4,z:0}}); expect(bridge.g.instanceCount).toBe(0);
   const flags=setup(undefined,new T.DataTexture(new Uint8Array([0,255,0,0]),1,1));
   flags.step(1); expect(flags.g.instanceCount).toBe(0);
+});
+
+it('keeps steps, landings and the whole roll brush off covered floors without sheltering the roof itself',()=>{
+  const eave=new T.Box3(new T.Vector3(0,70,-1),new T.Vector3(3,71,1));
+  const carpet=new T.Box3(new T.Vector3(-4,66.012,-1),new T.Vector3(-3,66.012,1));
+  const {tracks,step,plant,g,attr}=setup(l=>{
+    l.solids=[
+      {id:1,box:box3(1,70,-1,3,71,1),material:'roof'},
+      {id:2,box:box3(1,66,2,3,66.3,3),material:'stone',tag:'walk-stair'},
+      {id:3,box:box3(-4,66,2,-2,69,3),material:'stone',tag:'fort-wall'},
+    ];
+    l.drawn=[{id:1,kind:'roof',box:box3(-1,70,-4,1,71,-2)}];
+  },undefined,[eave],[carpet]);
+  for(const [x,y,z,snow] of [
+    [-2,66,0,true], [2,66,0,false], [.5,66,0,false], [-3.5,66,0,false], [0,66,-3,false],
+    [2,66.3,2.5,true], [2,71,0,true], [-3,69,2.5,true],
+  ] as const) expect(tracks.snowOnSurface(x,y,z),`${x},${y},${z}`).toBe(snow);
+  let t=0;
+  for(const x of [.5,2,-3.5]) {
+    const pos={x,y:66,z:0}; plant.x=x;
+    plant.landing=false; step(++t,{pos}); plant.landing=true; step(++t,{pos});
+    step(++t,{pos,motorAnim:'dodge'});
+    expect(g.instanceCount).toBe(0);
+  }
+  // Walk the roll through the drip line. A mark centred outside still
+  // cannot overlap the dry boards. Earlier outdoor ink stays in place.
+  for(const x of [-1.6,-.2,.5]) step(++t,{pos:{x,y:66,z:0},motorAnim:'dodge'});
+  expect(g.instanceCount).toBeGreaterThan(0);
+  for(let i=0;i<g.instanceCount;i++) {
+    const right=attr.origin.getX(i)+Math.abs(attr.axes.getX(i))+Math.abs(attr.axes.getZ(i));
+    expect(right).toBeLessThanOrEqual(0);
+  }
+});
+
+it('reuses contact buffers without carrying cover or water onto the next patch of snow',()=>{
+  const {tracks}=setup(l=>{
+    l.solids=[{id:1,box:box3(-4,70,-1,-2,71,1),material:'roof'}];
+    l.rivers=[{points:[{x:0,y:-4},{x:0,y:4}],widths:[3,3],surfaceY:[67,67],flow:1}];
+  });
+  const solids=vi.spyOn(PhysicsWorld.prototype,'queryInto');
+  const water=vi.spyOn(PhysicsWorld.prototype,'waterAt');
+  try {
+    for(let i=0;i<100;i++) {
+      expect(tracks.snowOnSurface(-3,66,0)).toBe(false); // under cover
+      expect(tracks.snowOnSurface(0,66,0)).toBe(false);  // river
+      expect(tracks.snowOnSurface(3,66,0)).toBe(true);   // open bank
+    }
+    expect(solids).toHaveBeenCalledTimes(300);
+    expect(new Set(solids.mock.calls.map(c=>c[1])).size).toBe(1);
+    expect(water).toHaveBeenCalledTimes(200);
+    const out=water.mock.calls[0][2];
+    expect(out).toBeDefined();
+    expect(water.mock.results.every((r,i)=>r.value===(i%2 ? null : out))).toBe(true);
+  } finally {
+    solids.mockRestore(); water.mockRestore();
+  }
 });
 
 it('uses the actual stable atlas cutout, including its late arrival',()=>{
