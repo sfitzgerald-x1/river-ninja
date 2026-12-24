@@ -1827,7 +1827,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         this.deckIdleFor += ctx.dt;
         if (Math.hypot(this.vel.x, this.vel.z) < 0.5) this.deckStuckFor += ctx.dt;
         else this.deckStuckFor = 0;
-        if (this.deckStuckFor >= 1.6 - 1e-6 || this.deckIdleFor >= 2.2 - 1e-6) {
+        if (this.deckStuckFor >= 1.4 - 1e-6 || this.deckIdleFor >= 1.8 - 1e-6) {
           this.deckStuckFor = 0;
           this.deckIdleFor = 0;
           // warpSpot at fan.near (or >= 4 m fallback) checks both seenByCamera (2 of 3 clear) and sorcerer's own sees() — never overhead
@@ -1958,6 +1958,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         if (!this.sees(ctx, x, z, P)) continue;
         const fg = this.floor(ctx, x, z);
         const to = { x, y: Math.min(fg + SORCERER.height, this.ceilingAt(ctx, x, z, fg)), z };
+        if (!this.cameraRaysClear(ctx, to)) continue;
         if (ctx.physics.querySolids(bodyBox({ pos: to, radius: R, height: H })).length > 0) continue;
         const d = distXZ(to, P);
         // Prefer spots in front of the player's camera so he lands on screen and casts immediately (e.g. at stair heads)
