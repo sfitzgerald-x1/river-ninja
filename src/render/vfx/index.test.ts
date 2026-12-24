@@ -2186,7 +2186,7 @@ describe('InkVfx', () => {
     expect(tiles()).toEqual(locked);
     const snap = new T.Matrix4(), held = new T.Matrix4(); stamps.getMatrixAt(0, snap);
     bus.emit('hit', { attackerId: 1, targetId: a.id, pos: a.pos, damage: 1, kind: 'swipe', dir: up, killed: false, heavy: false });
-    vfx.update(0.61, [a], 0.2); stamps.getMatrixAt(0, held);
+    vfx.update(0.61, [a], 0.2); stamps.getMatrixAt(tiles().indexOf(Stamp.Seal), held);
     // The light hit's own ink mark (Mist bloom, Brush strokes) also holds through hit-stop.
     // Everything else is exactly the locked seal and its glints.
     expect(held.equals(snap)).toBe(true);
@@ -2366,6 +2366,104 @@ describe('enemy weapon trails', () => {
   function vertex(mesh: T.Mesh, i: number) {
     return new T.Vector3().fromBufferAttribute(mesh.geometry.getAttribute('position'), i);
   }
+  it.each(['wanderer', 'heavy', 'blade'] as const)('keeps the %s flash ahead of a heavy without changing its strokes or world depth test', ninjaClass => {
+    const { vfx, stamps, ribbons, drops, bus } = harness(), control = harness();
+    const foe = enemy(2, ninjaClass), hero = runner('heavyAttack', 0);
+    foe.anim = 'windup'; foe.telegraph = 'slash'; foe.animProgress = 0.1;
+    const views = [hero, foe];
+    bus.emit('enemyTelegraph', { enemyId: 2, kind: 'slash', pos: foe.pos, duration: 0.51 });
+    for (const b of [bus, control.bus]) b.emit('swipe', { ...swipe(hero.id), style: 'heavy' });
+    const [core, wash] = ribbons.material as T.ShaderMaterial[];
+    expect(core.depthWrite).toBe(true); expect(wash.depthWrite).toBe(false);
+    expect((stamps.material as T.Material).depthTest).toBe(true);
+    expect(stamps.renderOrder).toBeGreaterThan(Math.max(ribbons.renderOrder, drops.renderOrder));
+    for (let tick = 1; tick <= 30; tick++) {
+      for (const fx of [vfx, control.vfx]) fx.update(1 / 60, views, tick / 60);
+      expect(ribbons.count).toBe(control.ribbons.count);
+      const n = ribbons.count * 16;
+      expect(ribbons.instanceMatrix.array.slice(0, n)).toEqual(control.ribbons.instanceMatrix.array.slice(0, n));
+      if (tick !== 3) continue;
+      expect(ribbons.count).toBeGreaterThan(0); expect(drops.count).toBeGreaterThan(0);
+      for (const mesh of [ribbons, drops]) {
+        expect(mesh.geometry.getAttribute('playerAttack').getX(0)).toBe(1);
+        for (const mat of mesh.material as T.ShaderMaterial[]) expect(mat.uniforms.flashCount.value).toBe(ninjaClass === 'heavy' ? 5 : 2);
+      }
+      const last = stamps.geometry.getAttribute('params').getY(stamps.count - 1);
+      expect(last).toBe(ninjaClass === 'heavy' ? Stamp.Brush : Stamp.Star);
+    }
+    expect(ribbons.count).toBe(0);
+    foe.anim = 'hurt'; foe.telegraph = undefined;
+    vfx.update(1 / 60, views, 0.52);
+    expect(core.uniforms.flashCount.value).toBe(0);
+  });
+  it.each([false, true])('reclaims a full early batch for all 80 knight stamps (heavy: %s)', attacking => {
+    const { vfx, bus, stamps, scene } = harness();
+    const foes = Array.from({ length: 16 }, (_, i) => ({ ...enemy(i+2, 'heavy'), anim: 'windup', telegraph: 'slash' } as CharacterView));
+    for (const foe of foes) bus.emit('enemyTelegraph', { enemyId: foe.id, kind: 'slash', pos: foe.pos, duration: .51 });
+    if (attacking) bus.emit('swipe', { ...swipe(1), style: 'heavy' });
+    const capacity = stamps.instanceMatrix.count;
+    vi.spyOn(vfx['enemySwipes']!, 'end').mockImplementation(() => { stamps.count = capacity; });
+    vfx.update(.05, [runner('heavyAttack', 0), ...foes], .05);
+    const params = stamps.geometry.getAttribute('params');
+    expect(stamps.count).toBe(capacity);
+    for (let i = capacity - 80; i < capacity; i++) expect(params.getX(i)).toBeGreaterThan(0);
+    expect(scene.getObjectByName('Ink stamps')).toBe(stamps);
+  });
+  it('keeps a sorcerer ring, perfect dodge and sixteen knight warnings together under full decoration load', () => {
+    const { vfx, bus, stamps } = harness();
+    const foes = Array.from({ length: 16 }, (_, i) => ({ ...enemy(i+2, 'heavy'), anim: 'windup', telegraph: 'slash' } as CharacterView));
+    const views = [runner('idle', 0), ...foes, enemy(20, 'sorcerer')];
+    vfx.update(0, views, 0);
+    bus.emit('groundTell', { ownerId: 20, kind: 'fireRing', a: v3(0,0,-6), radius: 8, halfWidth: 1.1, duration: 2, dangerStart: 1.5 });
+    const ring = vfx['warnings'].find(w => w.remaining)!;
+    const draw = ring.draw.bind(ring);
+    let written = 0;
+    vi.spyOn(ring, 'draw').mockImplementation((...args) => {
+      // Of the old 8,720 places leave only the last 405 before the ring's cutoff.
+      const start = stamps.count = 8720 - args[3].held - 405;
+      draw(...args); written = stamps.count - start;
+      stamps.count = 8720; // the remaining old slots have filled by the dodge
+    });
+    bus.emit('perfectDodge', { id: 1, pos: v3(0,0,-1) });
+    for (const foe of foes) bus.emit('enemyTelegraph', { enemyId: foe.id, kind: 'slash', pos: foe.pos, duration: .51 });
+    vfx.update(.05, views, .05);
+    expect(written).toBe(405);
+    const params = stamps.geometry.getAttribute('params');
+    expect([params.getY(8720), params.getY(8721)]).toEqual([Stamp.Star, Stamp.Star]);
+    expect(stamps.count).toBeGreaterThanOrEqual(8720 + 2 + 80);
+    for (let i = stamps.count - 80; i < stamps.count; i++) expect(params.getX(i)).toBeGreaterThan(0);
+  });
+  it('tests priority against opaque depth captured before either player ink pass', () => {
+    const { vfx, bus, ribbons, camera, scene } = harness();
+    const foe = { ...enemy(2), anim: 'windup', telegraph: 'slash' } as CharacterView;
+    bus.emit('enemyTelegraph', { enemyId: 2, kind: 'slash', pos: foe.pos, duration: .51 });
+    bus.emit('swipe', { ...swipe(1), style: 'heavy' });
+    vfx.update(.05, [runner('heavyAttack', 0), foe], .05);
+    const [core, wash] = ribbons.material as T.ShaderMaterial[];
+    const src = new T.WebGLRenderTarget(32, 16, { depthTexture: new T.DepthTexture(32, 16) });
+    const copy = vi.fn(), restore = vi.fn();
+    const renderer = { getRenderTarget: () => src, initRenderTarget: vi.fn(), copyTextureToTexture: copy, setRenderTarget: restore };
+    core.onBeforeRender(renderer as unknown as T.WebGLRenderer, scene, camera, ribbons.geometry, ribbons, null!);
+    expect(copy).toHaveBeenCalledOnce();
+    expect(copy).toHaveBeenCalledWith(src.depthTexture, wash.uniforms.opaqueDepth.value);
+    expect(restore).toHaveBeenCalledWith(src);
+    for (const pass of [core, wash]) expect(pass.fragmentShader).toContain('if (depth > cover) continue;');
+  });
+  it('does not give another attack’s pigment away or keep windows for a flash behind the camera', () => {
+    const { vfx, ribbons, bus, camera } = harness();
+    const hero = runner('heavyAttack', 0), foe = { ...enemy(2), anim: 'windup', telegraph: 'slash' } as CharacterView;
+    const views = [hero, foe];
+    bus.emit('enemyTelegraph', { enemyId: 2, kind: 'slash', pos: foe.pos, duration: 0.51 });
+    bus.emit('swipe', { ...swipe(1), style: 'heavy' });
+    bus.emit('swipe', swipe(99)); // not the player, not in this frame's roster
+    vfx.update(0.05, views, 0.05);
+    const flags = ribbons.geometry.getAttribute('playerAttack'), uniforms = (ribbons.material as T.ShaderMaterial[])[0].uniforms;
+    expect(flags.getX(0)).toBe(1); expect(flags.getX(ribbons.count - 1)).toBe(0);
+    expect(uniforms.flashCount.value).toBe(2);
+    camera.rotation.y = Math.PI;
+    vfx.update(0, views, 0.05);
+    expect(uniforms.flashCount.value).toBe(0);
+  });
   it('routes every non-master weapon away from filled ribbons even on the very first frame; clips every corner to the event reach', () => {
     const { bus, vfx, scene, ribbons } = harness();
     const actors = [enemy(2), enemy(3, 'bandit'), enemy(4, 'archer'), enemy(5, 'phantom'), enemy(6, 'heavy'),
