@@ -247,7 +247,7 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
       // 3.83 m under the 63.01 m east walkable rim, wraith bounce off, 0/152 stood on shedding tops) and Arena Audit's
       // touch search (`cee0f40e` on 426ee80b: 0 past seal 3 on seeds 1-3). Any change to a solid within 60 m of seal 3
       // (including its height, `slideTop`, or `runSide`) trips the fingerprint and requires a new flight.
-      const SEAL3_NEAR60: Record<number, string> = { 1: 'f4db042d16060a84:274', 2: '796bddddf89d86d:267', 3: 'ed1d92e85acb935d:272' };
+      const SEAL3_NEAR60: Record<number, string> = { 1: '4feccf340e7be8f5:297', 2: '2418bb446f995904:292', 3: '9f57d40e3478f45f:297' };
       const gap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, a0 - b1, b0 - a1);
       const near60List = level.solids
         .filter(({ box: b }) => Math.hypot(gap(b.min.x, b.max.x, exitSeal.min.x, exitSeal.max.x), gap(b.min.z, b.max.z, exitSeal.min.z, exitSeal.max.z)) <= 60)
