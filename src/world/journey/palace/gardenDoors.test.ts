@@ -196,6 +196,14 @@ describe("the garden's four gates", () => {
     expect(down(held).filter((y) => y > 4).length, 'the control: tops that hold').toBe(2);
   }, TIME);
 
+  it('NO PERCH beside summer’s gate either: set down where its two ledges were, he is on the lawn within 2 s', () => {
+    for (const x of [49.8, 58.2]) {
+      const { sim, p } = world(L, { x, y: F + E.up + 0.02, z: 833.4 }, 0);
+      for (let k = 0; k < 2 / FIXED_DT; k++) sim.step(emptyInput(), FIXED_DT);
+      expect(p.pos.y - F, `at x ${x}`).toBeLessThan(1);
+    }
+  }, TIME);
+
   it('ITS SHUTTER lies flush in the wall, closes the whole opening, and leaves nothing to stand on before it', () => {
     const N = P.berserkerGate.walk, D = places[0], all = L.solids.filter((s) => s.tag === DOOR_PARTS.shutter), y1 = N.top + N.high;
     expect(all.length).toBe(1);
@@ -329,10 +337,10 @@ describe("the garden's four gates", () => {
     expect(run({ x, y: F + 0.02, z: 866 }, false).deepest, 'the control: a stone that is only drawn rolls through him').toBeGreaterThan(0.3);
   }, TIME);
 
-  it('two edges at each but spring’s: room to stand on them, clear of the leaves, the trunks and the stone’s whole way; over them the wall goes on smoothly', () => {
+  it('two edges at autumn’s and winter’s, none at spring’s and summer’s: room to stand on them, clear of the leaves, the trunks and the stone’s whole way; over them the wall goes on smoothly', () => {
     const edges = places.map((D) => made.filter((s) => s.tag === E.tag && near(D, s) && Math.abs(standsOut(D, s) - E.deep) < 1e-3));
-    expect(edges.map((q) => q.length)).toEqual([0, 2, 2, 2]);
-    for (const [i, D] of places.entries()) expect(edges[i].map((s) => Math.sign(alongFace(D, s)[0])).sort((a, b) => a - b), `gate ${D.group}: one on either side`).toEqual(D.group === 1 ? [] : [-1, 1]);
+    expect(edges.map((q) => q.length)).toEqual([0, 0, 2, 2]);
+    for (const [i, D] of places.entries()) expect(edges[i].map((s) => Math.sign(alongFace(D, s)[0])).sort((a, b) => a - b), `gate ${D.group}: one on either side`).toEqual(D.group <= 2 ? [] : [-1, 1]);
     const moving = [...made.filter((s) => s.tag === DOOR_PARTS.trunk || places.some((d) => s.tag === doorTag(d.group))), ...Array.from({ length: 49 }, (_, k) => rolled(stoneRolled((P.doors.opens[4] * k) / 48))).flat()];
     const meets = (a: Solid, b: Solid) => (['x', 'y', 'z'] as const).every((k) => Math.min(a.box.max[k], b.box.max[k]) - Math.max(a.box.min[k], b.box.min[k]) > 1e-6);
     expect(edges.flat().filter((s) => moving.some((q) => meets(s, q))).length).toBe(0);
