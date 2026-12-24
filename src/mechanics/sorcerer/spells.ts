@@ -381,12 +381,16 @@ export class Fire {
   }
   /** (set by its owner) does this place belong to his own ground? */
   his: (at: Vec3) => boolean = () => true;
+  /** Set when posted on a walkable high built floor (e.g. Watch gallery); null on terrain. */
+  deckY: number | null = null;
   /** The ground at x / z if a light may come down there: dry, no hazard, clear of shrines and glades, inside a battle's edge; far from the player only on
    *  his own ground. (A roof over it does not matter: the light goes out on it) */
   private rainGround(ctx: SimContext, x: number, z: number, near: boolean): Vec3 | null {
     const b = ctx.level.bounds;
     if (x <= b.min.x || x >= b.max.x || z <= b.min.z || z >= b.max.z) return null;
-    const g = { x, y: ctx.physics.terrainHeight(x, z), z };
+    const y = this.deckY !== null ? ctx.physics.groundHeight(x, z, this.deckY + 2.5).y : ctx.physics.terrainHeight(x, z);
+    if (this.deckY !== null && Math.abs(y - this.deckY) > 2.0) return null;
+    const g = { x, y, z };
     if ((!near && !this.his(g)) || this.shut(g) || wet(ctx, g) || hazardAt(ctx.physics, g)) return null;
     const r = SORCERER.patch.radius;
     return nearShrine(ctx.level, g, SORCERER.shrineClear + r) || inGlade(ctx.level, g, r) ? null : g;

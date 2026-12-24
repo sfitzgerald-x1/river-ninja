@@ -198,7 +198,8 @@ for (const seed of SEEDS)
 
     it('on foot there is one way to the Fort shrine and the bridge: through the toll gate; and to each keeper the trail is the quick way', () => {
       // (24 m past both ends of the wall, x -6 in the south and z -58 at the cliff: a way round either end counts too)
-      const map = quickMap(new Sim(level), { x0: -30, z0: -232, x1: 116, z1: -34 }), [bar] = level.barredGates![0].bar;
+      // (the toll gate by its id: it was the first of the list only until the summer's came before it)
+      const map = quickMap(new Sim(level), { x0: -30, z0: -232, x1: 116, z1: -34 }), [bar] = level.barredGates!.find((g) => g.id === S.gateId)!.bar;
       const shut = (x: number, z: number) => x > bar.min.x - 0.3 && x < bar.max.x + 0.3 && z > bar.min.z - 0.3 && z < bar.max.z + 0.3;
       const trail = sakuraTrail(), shrine = S.shrines.fort, bridge = [28, -145] as const;
       for (const [name, from] of [['the ford', trail[0]], ['the heavy’s yard', [48, -178]], ['the gate', [42, -145]], ['the meadow', [44, -90]]] as [string, readonly [number, number]][])
