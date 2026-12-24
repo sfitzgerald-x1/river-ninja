@@ -43,6 +43,15 @@ describe('Peony Fan', () => {
     expect(at(0)).toEqual([-1]); expect(at(.7)).toEqual([-1, 0, 1]);
     expect(at(0, true)).toEqual([0, 1]); expect(at(.6 / 1.55, true)).toEqual([1]); expect(at(1, true)).toEqual([]);
   });
+  it('opens six distinct lights around the fan and releases alternating petals in threes', () => {
+    const { frame } = trial();
+    const six = { castPattern: 'lights', lightCount: 6 } as const;
+    const stars = (castT: number, release = false) => frame({ ...six, castPhase: release ? 'release' : 'charge', castT }).filter(q => q.tile === Stamp.Star);
+    const full = stars(1); expect(full).toHaveLength(6);
+    expect(full[0].pos.distanceTo(full[3].pos)).toBeGreaterThan(stars(0)[0].pos.distanceTo(stars(0)[3].pos));
+    for (const a of full) for (const b of full) if (a !== b) expect(a.pos.distanceTo(b.pos)).toBeGreaterThan(.9);
+    expect(stars(0, true)).toEqual(full.slice(3)); expect(stars(.6 / .95, true)).toHaveLength(0);
+  });
   it('only the lead shot has leaves; the closing halo follows hangLeft and vanishes on return', () => {
     const { frame } = trial();
     const light = (nth: number, hangLeft?: number) => frame(null, 1, [{ kind: 'light', pos: { x: 0, y: 0, z: -25 }, nth, hangLeft } as ProjectileView]);

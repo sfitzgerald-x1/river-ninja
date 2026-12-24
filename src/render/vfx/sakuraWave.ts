@@ -26,7 +26,10 @@ export class WaveTrack {
     const reset = !this.visible || this.fading || w.t < f.age || w.strips.length !== this.strips.length;
     const elapsed = reset ? 0 : w.t - f.age;
     this.visible = true; this.fading = false;
-    f.age = w.t; f.yaw = w.yaw; f.width = w.width; f.height = w.height;
+    f.age = w.t; f.yaw = w.yaw; f.width = w.width; f.distance = w.dist;
+    // The warning does no damage. Snap up to knee height at once, then meet the
+    // real rise at .5 m. Never exaggerate the height of the rolling hit volume.
+    f.height = w.phase === 'swell' ? Math.max(w.height, .5 * (1 - Math.exp(-24 * w.t))) : w.height;
     // The front starts at zero; the damaging back never travels behind the original line.
     f.depth = w.phase === 'roll' ? Math.min(w.thick, w.dist) : w.thick / 2;
     const sin = Math.sin(w.yaw), cos = Math.cos(w.yaw);

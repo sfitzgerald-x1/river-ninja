@@ -159,6 +159,19 @@ export class PeonySpells {
       } else this.ring(p, socket?.radius ?? 1.25, time, v.ward === 'down' ? Math.max(.001, (v.wardLeft ?? down) / down) : 0);
       if (v.castPattern !== 'lights') continue;
       const releasing = v.castPhase === 'release';
+      if ('lightCount' in v && v.lightCount === 6) {
+        // Two interleaved threes. The second triangle stays on the open fan
+        // until its own snap; released lights use only the projectile views.
+        const first = !releasing ? 0 : t * (gap + .35) + 1e-6 < gap ? 3 : 6;
+        const open = releasing ? 1 : T.MathUtils.smoothstep(t, 0, .72);
+        const radius = .52 + .44 * open;
+        for (let i = first; i < 6; i++) {
+          const a = (i % 3) * tau / 3 + (i >= 3 ? tau / 6 : 0) + .38 * (1 - open);
+          this.at.set(Math.sin(a) * radius, Math.cos(a) * radius, 0).applyQuaternion(this.facing).add(socket?.mirror ?? p);
+          this.blossom(this.at, .29 + .19 * open, i % 3 === 1, time);
+        }
+        continue;
+      }
       const first = releasing ? 1 + Math.floor((t * release + 1e-6) / gap) : 0;
       const end = releasing ? 3 : Math.min(3, 1 + Math.floor(t * 3));
       for (let i = first; i < end; i++) {

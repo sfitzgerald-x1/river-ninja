@@ -21,6 +21,15 @@ describe('the crescent follows the live wave, not the caster', () => {
     expect(b.strips[0].x).toBeCloseTo(5.225);
     expect(b.strips[0].z).toBeCloseTo(12.5);
   });
+  it('shows all 18 metres at knee height early in the short warning, then tracks the real rise', () => {
+    const track = new WaveTrack(), w = wave();
+    w.phase = 'swell'; w.width = 18; w.lead = 3; w.t = .12; w.dist = 0; w.height = .085;
+    const cue = track.sample(w, 0)!;
+    expect(cue.width).toBe(18); expect(cue.arc.lead).toBe(3);
+    expect(cue.height).toBeGreaterThan(.45); expect(cue.height).toBeLessThanOrEqual(.5);
+    w.phase = 'rise'; w.height = .62; w.t = .72;
+    expect(track.sample(w, 0)!.height).toBe(.62);
+  });
   it('leaves a broken strip at the wall, freezes on pause, retires the carpet and resets', () => {
     const track = new WaveTrack(), w = wave();
     const tip = track.sample(w, 0)!.strips[0];

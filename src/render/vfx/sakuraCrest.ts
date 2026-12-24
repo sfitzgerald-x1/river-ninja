@@ -4,6 +4,7 @@ import { clamp, forwardFromYaw, lerp, Rng, smoothstep } from '../../core/math';
 type Point = { x: number; y: number; z: number };
 export interface SakuraFrame {
   age: number;
+  distance?: number;
   yaw: number;
   width: number;
   height: number;
@@ -83,7 +84,9 @@ export class SakuraCrest {
     const dx = player.x - eye.x, dz = player.z - eye.z;
     const distance = Math.hypot(dx, dz);
     const size = smoothstep(0, 2.8, h);
-    const roll = clamp(age - 1.5, 0, 2);
+    const travel = wave.distance ?? 0;
+    const warning = !travel && h <= .5;
+    const spread = clamp(width / 12, 1, 1.5);
     const box = m.geometry.boundingBox!.max;
     const p = this.pose;
     const arc = wave.arc;
@@ -104,7 +107,7 @@ export class SakuraCrest {
         // Loose fragments finish falling into a dull, shallow wake.
         if (i < spray && f > .35) continue;
         const fall = broken < 0 ? 0 : 1 - smoothstep(0, .25 + .23 * b, broken);
-        z = i >= spray ? -a * Math.min(5, .6 + 10 * roll) : (a - .6) * depth * 2;
+        z = i >= spray ? -a * Math.min(5, .6 + travel) : (a - .6) * depth * 2;
         y = .025 + .035 * c + fall * b * b * (i >= body ? 1.7 : .48);
         length = .16 + .24 * d;
         breadth = .15 + .18 * e;
@@ -140,9 +143,13 @@ export class SakuraCrest {
         spin = e - .5;
         color = f < .77 ? 6 + Math.floor(c * 3) : 4;
       } else {
-        const t = (a + age * .93) % 1;
+        const t = (a + age * (warning ? 2.7 : .93)) % 1;
         y = h * (.82 + .18 * b + .21 * Math.sin(t * 4.4) - .69 * t * t);
         z = depth * (.23 + t * (.29 + 1.25 * size));
+        if (warning) {
+          y += .34 * Math.sin(Math.PI * t);
+          z += .95 * t; // a throw of loose petals in the direction the front will run
+        }
         length = (.1 + .22 * c) * Math.sin(Math.PI * t);
         breadth = length * .74;
         tilt = d * 6 + t * 5;
@@ -151,7 +158,7 @@ export class SakuraCrest {
         color = c < .33 ? 7 : 2 + Math.floor(d * 4);
       }
 
-      p.scale.set(breadth, length, length);
+      p.scale.set(i < foam ? breadth * spread : breadth, length, length);
       p.rotation.set(tilt, yaw + spin, bank, 'YXZ');
       p.updateMatrix();
       const mat = p.matrix.elements;
