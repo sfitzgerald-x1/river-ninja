@@ -246,8 +246,10 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
       // real-player flights on seed 1 without Phase (10,000 tries, 0/0 over north/east rims, highest feet 59.17 m =
       // 3.83 m under the 63.01 m east walkable rim, wraith bounce off, 0/152 stood on shedding tops) and Arena Audit's
       // touch search (`cee0f40e` on 426ee80b: 0 past seal 3 on seeds 1-3). Any change to a solid within 60 m of seal 3
-      // (including its height, `slideTop`, or `runSide`) trips the fingerprint and requires a new flight.
-      const SEAL3_NEAR60: Record<number, string> = { 1: '4feccf340e7be8f5:297', 2: '2418bb446f995904:292', 3: '9f57d40e3478f45f:297' };
+      // Backed by Movement Audit's real-player flights on 5700bfb15 (10.7 m gallery, 95.5 m cliff: 0/20,000 past, 20.13 m west /
+      // 24.68 m east margin) + 570e98f8 (0/4,861 launched red, 0/5,000 waterfall cleft); 52311c67 only flipped climbable: true -> false
+      // (Mechanics Lead 904ae91c: flight stands). Any change to a solid within 60 m of seal 3 trips the fingerprint and requires a new flight.
+      const SEAL3_NEAR60: Record<number, string> = { 1: '2552c3a7be941ff9:348', 2: '94ee5a22e2c89231:344', 3: 'ddf68f279f34ee0c:348' };
       const gap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, a0 - b1, b0 - a1);
       const near60List = level.solids
         .filter(({ box: b }) => Math.hypot(gap(b.min.x, b.max.x, exitSeal.min.x, exitSeal.max.x), gap(b.min.z, b.max.z, exitSeal.min.z, exitSeal.max.z)) <= 60)
