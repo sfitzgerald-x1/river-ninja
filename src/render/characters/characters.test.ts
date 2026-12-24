@@ -60,6 +60,41 @@ function hero(): CharacterView {
   };
 }
 
+it('dyes only matching garden leaders and clears a reused actor on a paused redraw', async () => {
+  const renderer = new InkCharacterRenderer();
+  renderer.init(new T.Scene());
+  await renderer.ready;
+  const ninja = { ...hero(), kind: 'ninja' as const };
+  const leaders: CharacterView[] = [
+    { ...ninja, id: 17, ninjaClass: 'berserker', gardenLeader: 'spring' },
+    { ...ninja, id: 18, ninjaClass: 'heavy', guard: 'heavy', gardenLeader: 'summer' },
+    { ...ninja, id: 19, ninjaClass: 'wanderer', gardenLeader: 'winter' },
+    { ...ninja, id: 20, ninjaClass: 'wanderer', gardenLeader: 'winterAsh' },
+  ];
+  const ordinary = leaders.map(v => ({ ...v, id: v.id + 10, gardenLeader: undefined }));
+  const fill = (v: CharacterView) => renderer['actors'].get(v.id)!['coats'][0];
+  const dye = (v: CharacterView) => fill(v).uniforms.gardenDye.value;
+  try {
+    renderer.sync([...leaders, ...ordinary], FIXED_DT, 1);
+    const inks = leaders.map(fill);
+    expect(leaders.map(dye)).toEqual([1, 2, 3, 4]);
+    expect(ordinary.map(dye)).toEqual([0, 0, 0, 0]);
+    const shadow = (v: CharacterView) => renderer['actors'].get(v.id)!['snowPool']?.visible;
+    expect(leaders.map(shadow)).toEqual([undefined, undefined, true, true]);
+    expect(ordinary.map(shadow)).toEqual([undefined, undefined, undefined, undefined]);
+    renderer.sync(leaders.map(v => ({ ...v, grounded: false })), 0, 1);
+    expect(leaders.slice(2).map(shadow)).toEqual([false, false]);
+    renderer.sync(leaders.map(v => ({ ...v, gardenLeader: undefined })), 0, 1);
+    leaders.forEach((v, i) => expect(fill(v)).toBe(inks[i]));
+    expect(leaders.slice(2).map(shadow)).toEqual([false, false]);
+    expect(leaders.map(dye)).toEqual([0, 0, 0, 0]);
+    renderer.sync(leaders.map(v => ({ ...v, gardenLeader: v.ninjaClass === 'heavy' ? 'spring' : 'summer' })), 0, 1);
+    expect(leaders.map(dye)).toEqual([0, 0, 0, 0]);
+  } finally {
+    renderer.dispose();
+  }
+});
+
 describe('Red star evasion', () => {
   it('meets the throw across the chest, publishes the edge, then clears on interruption', async () => {
     const scene = new T.Scene(), renderer = new InkCharacterRenderer();

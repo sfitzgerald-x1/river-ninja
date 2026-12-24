@@ -96,6 +96,7 @@ export class WandererActor implements EnemyActor {
   readonly id: number;
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
+  private readonly gardenLeader: EnemySpawn['gardenLeader'];
   readonly groupId: number;
   readonly health: Health;
   pos: Vec3;
@@ -311,6 +312,7 @@ export class WandererActor implements EnemyActor {
     this.respect = new BerserkRespect(this.health.max, 'wanderer');
     this.id = spawn.id;
     this.groupId = spawn.groupId;
+    this.gardenLeader = spawn.gardenLeader;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.ground = spawn.ground?.length ? spawn.ground.map((b) => ({ min: { ...b.min }, max: { ...b.max } })) : null;
@@ -3112,6 +3114,7 @@ export class WandererActor implements EnemyActor {
       id: this.id,
       kind: 'ninja',
       ninjaClass: 'wanderer',
+      gardenLeader: this.gardenLeader,
       pos: { ...this.pos },
       vel: { ...this.vel },
       yaw: this.yaw,
