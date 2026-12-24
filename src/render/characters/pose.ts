@@ -153,6 +153,9 @@ const gait: Record<string, number> = {
   WallRun_R_Loop: 9.24,
 };
 const up = new T.Vector3(0, 1, 0);
+// Player steel pivots about the chord, not +Z: a roll about +Z moves
+// the offset point by 24.4 cm. Keep the hilt on the original IK socket.
+const steelAxis = new T.Vector3(0, 0.122, 0.905).normalize();
 const stepKeys = [
   'anim',
   'animTime',
@@ -1776,6 +1779,17 @@ export class Rig {
     this.sorcerer?.advance(this, v, this.contacts, dt);
     this.peony?.advance(this, v, this.contacts, dt);
     if (raider && fitting) raider.rest(v, this, dt);
+    if (v.kind === 'player') {
+      // The player's spare arrow socket holds only the steel. Roll into
+      // the overhead cut on the draw and unwind after the follow-through.
+      const steel = this.parts.arrow.matrixWorld.copy(this.parts.sword.matrixWorld);
+      if (a === 'heavyAttack') {
+        const roll = smoothstep(0, 0.16, v.animProgress) * (1 - smoothstep(0.54, 0.94, v.animProgress));
+        steel.multiply(this.toLocal.makeTranslation(0, 0, 0.154));
+        steel.multiply(this.toLocal.makeRotationAxis(steelAxis, Math.PI * roll));
+        steel.multiply(this.toLocal.makeTranslation(0, 0, -0.154));
+      }
+    }
     this.guard?.remember(v, this.scene, this.nodes, this.yaw);
   }
 

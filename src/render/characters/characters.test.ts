@@ -3943,6 +3943,37 @@ describe('3D character renderer', () => {
     }
   });
 
+  it.each([['wideSlash', 0.46, 0.16], ['heavyAttack', 0.8, 0.23], ['heavyAttack', 0.72, 0.15], ['heavyAttack', 0.6, 0.03]] as const)(
+    'keeps the player guard and point fixed while leading the %s cut at %s s', (anim, duration, plant) => {
+      const rig = new Rig(library, 'player');
+      const v = hero();
+      const { sword, arrow } = rig.parts;
+      const prior = new T.Vector3();
+      let peak = 0, alignment = 0;
+      for (let i = -5; i < duration * 60; i++) {
+        v.anim = i < 0 ? 'idle' : anim;
+        v.animTime = Math.max(0, i * FIXED_DT);
+        v.animProgress = v.animTime / duration;
+        v.plantAt = i < 0 ? undefined : plant / duration;
+        rig.pose(v, FIXED_DT);
+        const tip = new T.Vector3(0, 0.122, 1.059).applyMatrix4(arrow.matrixWorld);
+        const guard = new T.Vector3(0, 0, 0.154).applyMatrix4(arrow.matrixWorld);
+        expect(tip.distanceTo(new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld))).toBeLessThan(1e-8);
+        expect(guard.distanceTo(new T.Vector3(0, 0, 0.154).applyMatrix4(sword.matrixWorld))).toBeLessThan(1e-8);
+        const motion = tip.clone().sub(prior);
+        // A shortened counter can still be lifting the blade after the foot plants.
+        const cutting = anim === 'wideSlash' ? v.animTime >= plant : v.animTime >= duration - 0.52 && motion.y < 0;
+        if (cutting && v.animTime < plant + 0.16 && motion.length() > peak) {
+          peak = motion.length();
+          alignment = motion.normalize().dot(new T.Vector3().setFromMatrixColumn(arrow.matrixWorld, 1).normalize());
+        }
+        prior.copy(tip);
+      }
+      expect(alignment).toBeGreaterThan(0.85);
+      rig.dispose();
+    },
+  );
+
   it.each([15, 30, 60, 120, 240])('anchors the five strokes through travel, braking and recovery at %i Hz', (hz) => {
     const dt = 1 / hz;
     for (const interrupt of [false, true])

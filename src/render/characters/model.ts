@@ -439,7 +439,7 @@ function armor(b: Brush) {
   kabuto(b);
 }
 
-function sword(b: Brush, boss: boolean, spirit = false, temple = false) {
+function sword(b: Brush, boss: boolean, spirit = false, temple = false, player = false) {
   // Leave the Ronin's hilt and tsuba visible when the edge is in the saya.
   b.joint = spirit ? 'arrow' : 'sword';
   const k = boss ? masterSwordScale : 1;
@@ -460,7 +460,7 @@ function sword(b: Brush, boss: boolean, spirit = false, temple = false) {
       b.oval(spirit ? 12 : gold, 0, 0, k * (-0.224 + i * 0.066), 0.039 * k, 0.039 * k, 0.009 * k, 0, 7);
     b.oval(spirit ? 12 : gold, 0, 0, 0.132 * k, 0.104 * k, 0.109 * k, 0.028 * k);
   }
-  b.joint = 'sword';
+  b.joint = player ? 'arrow' : 'sword';
   if (temple) return templeBlade(b);
   const edge: Ring[] = [],
     flat: Ring[] = [];
@@ -468,7 +468,7 @@ function sword(b: Brush, boss: boolean, spirit = false, temple = false) {
     const u = i / 9,
       w = i === 9 ? 0.001 : (0.043 - 0.012 * u) * k;
     const z = k * (0.154 + u * 0.905),
-      y = boss ? 0 : k * (0.096 * u * u + (i === 9 ? 0.026 : 0));
+      y = boss ? 0 : k * (player ? 0.122 * u + 0.19 * u * (1 - u) : 0.096 * u * u + (i === 9 ? 0.026 : 0));
     flat.push([0, y, z, w, 0.017 * k]);
     edge.push([0, y + w * 0.84, z, w * 0.22, 0.009 * k]);
   }
@@ -933,7 +933,7 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
     }
   }
   if (variant === 'archer') archer(b);
-  else sword(b, boss, false, temple);
+  else sword(b, boss, false, temple, kind === 'player');
   if (variant === 'shogun') {
     if (armoured) {
       // Lacquered saya. The existing sash socket is unused by the master;
