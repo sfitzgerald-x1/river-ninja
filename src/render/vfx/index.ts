@@ -21,6 +21,7 @@ import { HuntMarks } from './huntMarks';
 import { clearWhites, noteBodies, noteWhite, silent, WHITE_AMBUSH } from './whiteAmbush';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { across, bowOf, drawsBow, type FarSign, farness, flashes, paintSign, signHeight, swell } from './farSign';
+import { HiddenBlades } from './hiddenBlades';
 import { PeonySpells, crimson as peony, silver as peonyLight } from './peony';
 import { SakuraCrest } from './sakuraCrest';
 import { WaveTrack } from './sakuraWave';
@@ -467,7 +468,14 @@ export class InkVfx implements VfxSystem {
     for (const v of this.views) if (v.kind === 'player') { y = v.pos.y; break; }
     return snowAt(this.level, y);
   }
+  private blades?: HiddenBlades;
+  private releaseBlades() {
+    if (this.scene && this.scene.userData.hiddenBlades === this.blades) delete this.scene.userData.hiddenBlades;
+    this.blades?.dispose(); this.blades = undefined;
+  }
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
+    this.releaseBlades();
+    scene.userData.hiddenBlades = this.blades = new HiddenBlades();
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
     this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.snow.roof?.setCover(this.weatherCover);
     this.enemySwipes?.dispose(); this.enemySwipes = new EnemySwipes(scene, camera, this.strokes.length);
@@ -491,6 +499,7 @@ export class InkVfx implements VfxSystem {
   }
   dispose() {
     for (const unsub of this.off) unsub();
+    this.releaseBlades();
     this.off.length = 0; this.clear(); this.lines.dispose(); this.wells.dispose();
     this.enemySwipes?.dispose(); this.enemySwipes = undefined;
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
@@ -530,7 +539,7 @@ export class InkVfx implements VfxSystem {
     for (const m of this.meteors) m.active = false;
     this.pendingEnd = -1;
     for (const b of this.boltMarks) b.id = -1;
-    this.offscreen.clear(); this.called.clear();
+    this.offscreen.clear(); this.blades?.clear(); this.called.clear();
     this.encounters?.clear();
     this.wards?.clear(); this.masterSwipe?.clear();
     this.launched.clear();
@@ -3063,6 +3072,7 @@ export class InkVfx implements VfxSystem {
     this.masterSwipe?.sample(time);
     this.encounters!.begin(time); this.farSigns.length = this.charges.length = this.glints = 0;
     this.noSign.clear(); if (!this.ended) this.bowSigns(views, time);
+    this.blades?.prepare(this.offscreen, this.camera, this.ended ? undefined : this.player, views);
     // Live enemy tells: area flames fade where they would cover one.
     const enc = this.encounters!; enc.tellCount = 0;
     for (const v of this.views) {

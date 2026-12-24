@@ -5,6 +5,7 @@ import { EventBus } from '../../core/events';
 import { v3, type Vec3 } from '../../core/math';
 import { END_FADE, EXPIRE_FADE, MAX_MARKS, MERGE_ANGLE, OffscreenTells, markEllipse, markReach, markSize } from './offscreen';
 import { PALETTE } from '../../core/palette';
+import { HiddenBlades } from './hiddenBlades';
 
 const W = 960, H = 540;
 /** A chase camera 6 m behind the player at the origin (facing -Z), pitched by `pitch` degrees (+ = looking up). */
@@ -27,6 +28,30 @@ function setup() {
   return { bus, tells, tell };
 }
 const angleOf = (t: OffscreenTells) => t.marks[0].angle;
+
+it('depth-tests only active on-camera blades aimed at him, never a waiting or cancelled attacker', () => {
+  const { tells, tell } = setup(), batch = new HiddenBlades(), camera = chase();
+  const a = enemy(5, v3(1, 0, -3), 'slash'), b = enemy(6, v3(-1, 0, -4), 'leap');
+  const views = [player, a, b];
+  const render = vi.fn((mesh: T.Mesh<T.InstancedBufferGeometry>) => mesh.geometry.instanceCount);
+  const renderer = { autoClear: true, getSize: (size: T.Vector2) => size.set(W,H), render } as unknown as T.WebGLRenderer;
+  const frame = (depth: T.DepthTexture | null = new T.DepthTexture(160,90)) => {
+    render.mockClear(); tells.update(.016, views); batch.prepare(tells, camera, player, views);
+    batch.draw(renderer, depth, camera); expect(renderer.autoClear).toBe(true);
+    expect(render.mock.calls.length).toBeLessThanOrEqual(1);
+    return render.mock.results[0]?.value ?? 0;
+  };
+  expect(frame()).toBe(0);
+  tell(5, a.pos, 'slash'); tell(6, b.pos, 'leap');
+  expect(frame(null)).toBe(0); expect(frame()).toBe(2);
+  b.targetId = 7; expect(frame()).toBe(1);
+  a.signHidden = true; expect(frame()).toBe(0);
+  a.signHidden = false; tells.hidden = () => true; expect(frame()).toBe(0);
+  tells.hidden = () => false; a.pos.z = 14; expect(frame()).toBe(0);
+  a.pos.z = -3; expect(frame()).toBe(1);
+  a.telegraph = undefined; expect(frame()).toBe(0);
+  batch.dispose();
+});
 
 it('marks nothing while the source is on screen', () => {
   const { tells, tell } = setup();

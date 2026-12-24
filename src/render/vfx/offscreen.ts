@@ -251,6 +251,18 @@ export class OffscreenTells {
     }
   }
 
+  /** The depth pass is not a detector: only live, directed close attacks. Never
+   * reveal a feint, a wind-up that ended this tick, or duplicate the Ronin sign. */
+  blades(views: readonly CharacterView[], playerId: number, visit: (v: CharacterView) => void) {
+    for (const t of this.tells) {
+      if (!t.live || !t.checked || t.ended >= 0 || t.spot || flies(t.kind) || t.sign || this.hidden(t.id)) continue;
+      for (const v of views) if (v.id === t.id) {
+        if (v.hp > 0 && !v.hidden && !elsewhere(v, playerId) && v.id !== playerId) visit(v);
+        break;
+      }
+    }
+  }
+
   private lapse = 0;
   /** Decide this frame's marks (no drawing). `dt`: s since the last frame's (by itself: the sim time gone by). */
   layout(w: number, h: number, camera: T.Camera, player: CharacterView | undefined, dt = this.lapse) {

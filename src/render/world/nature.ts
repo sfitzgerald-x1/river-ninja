@@ -273,7 +273,7 @@ export class Forest {
   private batches: Batch[] = [];
   private tiers:Tier[]=[];
   private entries=new Range<{row:Row;batch:Batch}>(forestReach);
-  constructor(trees: Sapling[], kit: ForestKit, terrain?:Heightfield,sight?:Sight,private readonly sun?:T.Vector3,walls:Solid[]=[],fade?:FoliageFade) {
+  constructor(trees: Sapling[], kit: ForestKit, terrain?:Heightfield,sight?:Sight,private readonly sun?:T.Vector3,walls:Solid[]=[]) {
     const groups = new Map<string, Row[]>();
     const grid=new WallGrid(walls);
     // Summer and autumn share the same geometry, not just the same size.
@@ -295,7 +295,6 @@ export class Forest {
         const m=matrix.clone().scale(new T.Vector3(10,rise/scale,10));
         m.elements[4]=stem.elbow.x*.35/sakuraFork; m.elements[6]=stem.elbow.z*.35/sakuraFork;
         m.elements[12]+=.65*stem.elbow.x; m.elements[14]+=.65*stem.elbow.z;
-        fade?.cherries.plant(stem,m);
         groups.get(key)!.push({matrix:m,anchor:matrix,stem,kind});
         continue;
       }
@@ -402,7 +401,7 @@ export class Forest {
         const mesh = new T.InstancedMesh(shape, material, rows.length);
         mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
         mesh.name = `${key}-${tier}`;
-        // The coverage shader opens the whole tree, even without a solid.
+        // The coverage shader tests each surface, even without a solid.
         // Never also put those leaves in Sight's translucent pass.
         if(tier==='near' && material.alphaTest && !material.defines?.INK_TREE_DOOR)
           sight?.instances(mesh,rows.filter(row=>!row.stem.collidable).map(row=>row.matrix));
