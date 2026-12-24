@@ -30,6 +30,7 @@ import { battleOf, closedGround, edgeBetween, heldGround, keepsToEdge, onGround,
 import { bodyNearby } from '../shared/rest';
 import { TURN } from '../shared/turn';
 import { keepOnSide } from '../enemies/edge';
+import { FODDER_HP } from '../enemies/ninja';
 import { hazardAt, NinjaActor, safeFooting, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { classVariance, fortOf, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
@@ -494,7 +495,8 @@ export class PhantomActor implements EnemyActor, Hunter {
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
   readonly groupId: number;
-  /** Plain phantoms PHANTOM.hp; snow assassins (spawned with `ambush`) PHANTOM.snow.hp (set in the constructor). */
+  /** Includes runtime waves whose spawns need not be in the original roster. */
+  readonly fodder: boolean;
   readonly health: Health;
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
@@ -706,7 +708,9 @@ export class PhantomActor implements EnemyActor, Hunter {
     // the snow assassin (the Lead's ruling, PHANTOM.snow): TOUGHER (and, in endSequence, MORE OFTEN); everything else
     // — strikeDamage, appearTell, the leap, recover, firstVanishDelay, the spacing, the leash, the found-first kill — is
     // the plain phantom's
-    this.health = new Health(this.ambush ? PHANTOM.snow.hp : PHANTOM.hp);
+    this.fodder = !!spawn.fodder;
+    const hp = this.ambush ? PHANTOM.snow.hp : PHANTOM.hp;
+    this.health = new Health(this.fodder && spawn.debugHp === undefined ? Math.min(hp, FODDER_HP) : hp);
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.topHome = { ...spawn.pos };
@@ -2248,7 +2252,11 @@ export class PhantomActor implements EnemyActor, Hunter {
     const t = this.squad?.turn;
     if (!t) return true;
     if (this.fresh && ctx.time - this.keptAt < JOIN_HOLD - 1e-9) return false;
-    return t.ask(this.id, ctx.time, false, PHANTOM.appearTell + PHANTOM.leapTime);
+    // Both kinds of leap have a fixed warning. Never promise a longer one to
+    // get a turn from behind; ask still handles the lane's initial grace.
+    const warning = PHANTOM.appearTell + PHANTOM.leapTime;
+    if (this.fodder && warning < (t.behindWarning(this.id, ctx.time) ?? 0)) return false;
+    return t.ask(this.id, ctx.time, false, warning);
   }
   /** Its warning is out: the turn is its own until the cut is over. */
   private takeTurn(ctx: SimContext, target: Vec3 | null): void {
