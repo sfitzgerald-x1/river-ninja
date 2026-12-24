@@ -7,8 +7,8 @@
 //  - THE STONES ARE A LIST THAT GROWS: nothing here counts them.
 // ORDER (`leg4.ts`): after the hunters' forest, which clears trees and rocks from its ground. First what goes,
 // then what comes. Every height is read from the finished ground; no random number.
-import type { Decor, DecorKind, EnemySpawn, Level, NinjaClass, Solid } from '../../core/contract';
-import { box3 } from '../../core/math';
+import type { Battle, Decor, DecorKind, EnemySpawn, Level, NinjaClass, Solid } from '../../core/contract';
+import { box3, type Box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import type { PostStretchJob } from '../ascent/journey';
 import { DECOR_SIZE } from '../metrics';
@@ -34,10 +34,17 @@ export const MOURNERS = {
   set on(v: boolean) {
     GRAVEYARD.on = v;
   },
-  /** for this file's own test: the clearing, the hollow and the way in, without the pieces that stand there */
+  /** for tests only (this file's own, and World Terrain's of the bare hollow, `valleyRecess.test.ts`): the clearing, the hollow and the way in,
+   *  without the pieces that stand there */
   bare: false,
   /** the five enemies, separate from the place (only with `on`) */
-  guards: false,
+  guards: true,
+  /** the classes whose own part in a battle is still missing (`BATTLE_READY`, mechanics/shared/battle.ts): with `guards` on, the five without these
+   *  stand here. A coder is done: his class goes from this list, nothing else changes. All five must be in before the fight counts for the user */
+  waiting: [] as string[],
+  /** the fight's rules (the lead's): the knight strikes first, nothing of theirs for 1.5 s, only one within 6 m of him for the first 5 s. `strip`: m, how
+   *  deep each box of its ground is (`mournersGround`) */
+  battle: { gap: 0.4, pressing: { max: 2, within: 6 }, quiet: 1.5, first: 7712, alone: 5, strip: 1.7 },
   /** their one group: FIXED for good, the save keeps the fight's outcome by it */
   group: 7701,
   by: 'the mourners',
@@ -50,14 +57,20 @@ export const MOURNERS = {
   /** where the wisps rise */
   wisps: { x: 114.9, z: 558.9 },
   /** close together round the fresh grave, each with his face to its middle. THE ORDER IS FIXED: the southern sorcerer (the smaller z) first, the
-   *  northern one last (plain names: 'sorcerer' and 'wanderer' are in no `NinjaClass` on this base) */
+   *  northern one last. `id`: his own for good, as a saved run and the map's editions know him: never change, swap or give one again. `ground`: where
+   *  the ronin fights (his coder: exactly two boxes that touch, [x0, x1, z0, z1]): round his post, and the larger one, his floor, to whose
+   *  middle he goes as the fight begins */
   five: [
-    { name: 'sorcerer', x: 108.3, z: 559.8, yaw: deg(81) },
-    { name: 'heavy', x: 112.7, z: 563.8, yaw: deg(192) },
-    { name: 'phantom', x: 111.2, z: 562.4, yaw: deg(158) },
-    { name: 'wanderer', x: 109.3, z: 562.5, yaw: deg(128) },
-    { name: 'sorcerer', x: 115.2, z: 562.3, yaw: deg(239) },
-  ] as readonly { readonly name: string; readonly x: number; readonly z: number; readonly yaw: number }[],
+    { id: 7712, name: 'heavy', x: 112.7, z: 563.8, yaw: deg(192) },
+    { id: 7713, name: 'phantom', x: 111.2, z: 562.4, yaw: deg(158) },
+    { id: 7714, name: 'wanderer', x: 109.3, z: 562.5, yaw: deg(128), ground: [[104.5, 110.5, 561, 567], [88, 106, 565.5, 577.5]] },
+    { id: 7715, name: 'sorcerer', x: 115.2, z: 562.3, yaw: deg(239) },
+  ] as readonly { readonly id: number; readonly name: string; readonly x: number; readonly z: number; readonly yaw: number; readonly ground?: readonly (readonly [x0: number, x1: number, z0: number, z1: number])[] }[],
+  /** the 3-life tomb wraith (user: "Add this character to what spawns from the grave in the winter wellspring fight on the first conflict"):
+   *  rises from open ground in front of grave (115.8, 560.0), 12.8 m from START (108, 570) and in plain sight from where the fight begins; lives 2 & 3 rise from patrol graves */
+  wraith: { id: 7716, name: 'wisp', x: 115.2, z: 559.4, yaw: deg(325), patrol: [[109.7, 557.7], [111.5, 555.9]] as readonly XZ[] },
+  /** Mechanics Lead ruling (two clashes in time via garden-battle ACTS, #755): Act 1 has 4 (knight 7712 opening alone 5 s, wraith 7716 replacing regular wisps, phantom 7713, sorcerer 7711); Act 2 enters when knight 7712 falls (wanderer 7714, sorcerer 7715, regular wisps at the fresh grave) */
+  acts: { first: [7712, 7716, 7713] as readonly number[], second: [7714, 7715] as readonly number[] },
   /** the great tree. `seed` 3: the smallest whose drawn trunk is the old, thick one (`trunkVariantIndex` 2). NEVER the tag
    *  'snow-sakura': the palace's renderer looks for its own tree by that tag on the whole level */
   tree: { x: 97.8, z: 560, height: 21, seed: 3, tag: 'mourners-tree', trunk: { r: 1.32, y0: -0.6, y1: 12 } },
@@ -79,7 +92,6 @@ export const MOURNERS = {
       stone(111.4, 555.1, 0.78, 6),
       stone(113.5, 556.5, 0.68, 339),
       stone(113.8, 566.5, 0.75, 196),
-      stone(113.8, 568.9, 0.62, 192),
       stone(115.7, 567.6, 0.7, 207),
       stone(115.8, 560.0, 0.72, 276),
       stone(116.1, 557.9, 0.64, 301),
@@ -87,7 +99,6 @@ export const MOURNERS = {
       // (at the back of the hollow, higher. None in its corner by (118, 566): it stood half on the rock's foot, with no room behind it)
       stone(118.0, 559.0, 1.2, 283),
       stone(118.0, 561.3, 1.05, 261),
-      stone(118.3, 563.6, 1.16, 243),
       stone(120.2, 562.6, 1.12, 255),
       stone(120.4, 560.3, 1.02, 271),
       // THE RING along the clearing's edge, from the hollow behind the tree to the way in; the last six stand in the bamboo's own edge beside
@@ -165,6 +176,26 @@ const OUTLINE: readonly { x: number; z: number }[] = (() => {
 /** the edge as data, one closed polygon: trodden snow inside, fresh snow outside */
 export const mournersOutline = (): { x: number; z: number }[] => OUTLINE.map((p) => ({ ...p }));
 export const inMourners = (x: number, z: number): boolean => inPolygon(OUTLINE as { x: number; z: number }[], x, z);
+/** THE BATTLE's GROUND as the contract wants it, upright boxes (heights do not count): strips across the clearing and its hollow, each as wide as the
+ *  widest place in it, so nothing of the drawn ground is left out (at the narrow ends they reach up to 2.5 m past it); and the ronin's own two boxes */
+export function mournersGround(): Box3[] {
+  const { oval: { z, rz }, battle: { strip }, five } = MOURNERS;
+  const n = Math.ceil((2 * rz) / strip - 1e-9);
+  const boxes = Array.from({ length: n }, (_, i) => {
+    const [z0, z1] = [z - rz + (2 * rz * i) / n, z - rz + (2 * rz * (i + 1)) / n];
+    let [x0, x1] = [Infinity, -Infinity];
+    OUTLINE.forEach((a, k) => {
+      const b = OUTLINE[(k + 1) % OUTLINE.length];
+      const [lo, hi] = [Math.max(z0, Math.min(a.z, b.z)), Math.min(z1, Math.max(a.z, b.z))];
+      if (lo > hi) return;
+      for (const q of a.z === b.z ? [a.x, b.x] : [lo, hi].map((w) => a.x + ((b.x - a.x) * (w - a.z)) / (b.z - a.z))) [x0, x1] = [Math.min(x0, q), Math.max(x1, q)];
+    });
+    // (keep the uncut 50.3 deg south-bank corner at (112.8, 553.5), 1.47 m above floor, outside the battle's ground so it cannot be a shelter from the knight)
+    const maxX = z1 <= 554.5 ? Math.min(x1, 111.5) : x1;
+    return box3(Math.floor(x0 * 1000) / 1000, 50, r3(z0), Math.ceil(maxX * 1000) / 1000, 90, r3(z1));
+  });
+  return [...boxes, ...five.flatMap((p) => p.ground ?? []).map(([x0, x1, z0, z1]) => box3(x0, 50, z0, x1, 90, z1))];
+}
 /** on the ground, or within `clear` m of its edge */
 const nearMourners = (x: number, z: number): boolean =>
   inMourners(x, z) ||
@@ -307,15 +338,44 @@ export const mournersAfterStretch: PostStretchJob = (level, _parts, stretch) => 
 
   const rec: MournersPlace = { trunk, ring, roof, stones, headstone, marker, decor: { tree, well, stones: faces, headstone: headFace, mound, candles, votives }, growth, removed: { solids: [...solidGone].map((s) => s.id), decor: [...decorGone].map((d) => d.id) } };
 
-  // THE FIVE: at their posts, no patrol and no `ambush`: most of them stand on the hunt's ground, and only a spawn that names the
+  // THE FIVE, and their fight as one battle (`Level.battles`): at their posts, no patrol and no `ambush`: most of them stand on the hunt's ground, and only a spawn that names the
   // hunt belongs to it
   if (M.guards) {
-    const enemyId = fresh('enemy', level.spawns.enemies);
     const group = M.group;
-    const five = M.five.map((p): EnemySpawn => ({ leg: 4, id: enemyId(), kind: 'ninja', class: p.name as NinjaClass, pos: feet(p.x, p.z), yaw: p.yaw, groupId: group }));
+    const battleGround = mournersGround();
+    const five = M.five.filter((p) => !M.waiting.includes(p.name)).map((p): EnemySpawn => ({
+      leg: 4, id: p.id, kind: 'ninja', class: p.name as NinjaClass, pos: feet(p.x, p.z), yaw: p.yaw, groupId: group,
+      // (their heights do not count: well under and over the floor, which lies at 62)
+      ...(p.ground ? { ground: p.ground.map(([x0, x1, z0, z1]) => box3(x0, 58, z0, x1, 70, z1)) } : {}),
+    }));
+    if (!M.waiting.includes(M.wraith.name)) {
+      const w = M.wraith;
+      five.push({ leg: 4, id: w.id, kind: 'ninja', class: w.name as NinjaClass, pos: feet(w.x, w.z), yaw: w.yaw, groupId: group, ground: battleGround, patrol: w.patrol.map(([px, pz]) => feet(px, pz)) });
+    }
     level.spawns.enemies.push(...five);
     for (const e of five) list('enemy', e.id, 'added');
     rec.guards = { ids: five.map((e) => e.id), group };
+    if (five.length) {
+      const B = M.battle;
+      const standBy = [7714, 7715].filter((id) => five.some((e) => e.id === id)).map((id) => ({ id, fallen: 1 }));
+      const battle: Battle = {
+        groupId: group,
+        gap: B.gap,
+        pressing: { ...B.pressing },
+        ground: battleGround,
+        opening: { quiet: B.quiet, ...(five.some((e) => e.id === B.first) ? { first: B.first } : {}), alone: B.alone, mourning: true },
+        ...(standBy.length && standBy.length < five.length ? { standBy } : {}),
+        wisps: { from: feet(M.wisps.x, M.wisps.z) },
+        well: feet(M.well.x, M.well.z),
+      };
+      level.battles = [...(level.battles ?? []), battle];
+    }
   }
+  // (QUIET_PLACES: any hunt whose bounds overlap the Mourners' ground marks it quiet so no outside hunter strikes into the graveyard)
+  const quietDiscs = mournersGround().map((b) => ({
+    pos: { x: r3((b.min.x + b.max.x) / 2), y: r3(hf.height((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2)), z: r3((b.min.z + b.max.z) / 2) },
+    radius: r3(Math.hypot((b.max.x - b.min.x) / 2, (b.max.z - b.min.z) / 2) + 0.5),
+  }));
+  for (const h of level.hunts ?? []) h.quiet = [...(h.quiet ?? []), ...quietDiscs];
   MOURNERS_OF.set(level, rec);
 };
