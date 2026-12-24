@@ -1,7 +1,7 @@
 // The scenes of the sound page as data (where, who else, which keys on which step), and the stage they play on: one Sim that is put
 // back in place before each. The page and the test run the same code. Nothing here knows a sound: the simulation emits its events
 // and the engine hears them.
-import type { SoundName } from '../../audio';
+import type { Heard, SoundName } from '../../audio';
 import { BarredGates } from '../../core/barredGates';
 import type { AbilityId, Action, Actor, EnemySpawn, InputState, Level, NinjaClass, SimContext } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -60,6 +60,8 @@ export interface Scene {
   power?: AbilityId;
   /** the drawn camera stands this far to the side (radians), where he would hide what is to be seen. The scene itself does not know. */
   aside?: number;
+  /** falls for as long as the scene is on; without it, it is dry. Only heard, not drawn. */
+  weather?: Heard['weather'];
   /** ends standing in a sound that lasts: the page and the test go on for 2 s */
   lasts?: true;
   script(p: Place): Script;
@@ -139,10 +141,16 @@ export const SCENES: readonly Scene[] = [
   { id: 'breath', part: 'next', name: "Dragon's Breath", sounds: ['breath-out', 'breath-burst'], place: 'blast', power: 'fire', script: () => ({ steps: 25 + s(1.8), keys: [{ key: 'ability2', at: 25, hold: 2 }] }) },
   // (1.75 s for the last level; no 'fire-zone': his fire leaves no burning ground, ABILITY.fire.burn is 0)
   { id: 'breath-held', part: 'next', name: "Dragon's Breath, held", sounds: ['breath-charge', 'breath-out', 'breath-burst'], place: 'blast', power: 'fire', script: () => ({ steps: 20 + s(1.9) + s(2.1), keys: [{ key: 'ability2', at: 20, hold: s(1.9) }] }) },
+  { id: 'stream', part: 'next', name: 'Towards a small stream', sounds: ['stream'], place: 'stream', lasts: true, script: walk(WALK) },
   { id: 'river', part: 'next', name: 'Towards a river', sounds: ['river'], place: 'river', lasts: true, script: walk(WALK) },
-  { id: 'waterfall', part: 'next', name: 'Towards a waterfall', sounds: ['waterfall'], place: 'waterfall', lasts: true, script: walk(RUN) },
+  { id: 'waterfall', part: 'next', name: 'Towards a waterfall', sounds: ['waterfall-far', 'waterfall-near'], place: 'waterfall', lasts: true, script: walk(RUN) },
   { id: 'campfire', part: 'next', name: 'Towards a camp fire', sounds: ['campfire'], place: 'campfire', aside: 0.6, lasts: true, script: walk(WALK) },
-  { id: 'wind', part: 'next', name: 'Wind on a height', sounds: ['wind'], place: 'height', lasts: true, script: walk(WALK) },
+  { id: 'wind-bamboo', part: 'next', name: 'Wind in the bamboo', sounds: ['wind-bamboo'], place: 'bamboo', lasts: true, script: walk(WALK) },
+  { id: 'wind-leaves', part: 'next', name: 'Wind in the leaves', sounds: ['wind-leaves'], place: 'leaves', lasts: true, script: walk(WALK) },
+  { id: 'wind-snow', part: 'next', name: 'Wind on a snowy height', sounds: ['wind-snow'], place: 'height', lasts: true, script: walk(WALK) },
+  // (he stands: his steps would only be in the way)
+  { id: 'rain', part: 'next', name: 'Rain', sounds: ['rain'], place: 'open', weather: 'rain', lasts: true, script: () => ({ steps: s(3) }) },
+  { id: 'storm', part: 'next', name: 'Storm', sounds: ['storm'], place: 'open', weather: 'storm', lasts: true, script: () => ({ steps: s(3) }) },
 ];
 
 /** The journey's own enemies and battles leave the level. After the renderers' `init`: they read the camps from the same list. */
@@ -182,6 +190,9 @@ export class SceneStage {
     this.sim = new Sim(level, { activation: true });
     this.player = components.createPlayer(this.sim, level);
     this.finder = new PlaceFinder(level, this.sim.physics);
+    // (the page hands his view on to the sound: the scene's weather goes with it)
+    const view = this.player.view.bind(this.player);
+    this.player.view = () => Object.assign(view(), { weather: this.scene?.weather });
     this.sim.events.on('timeScale', (e) => {
       this.slowScale = e.scale;
       this.slowT = e.duration;

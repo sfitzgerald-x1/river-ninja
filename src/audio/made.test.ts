@@ -232,7 +232,7 @@ describe('what lasts', () => {
   it('10,000 frames make no node, and at most ten calls a second for each loudness and each side', async () => {
     const { ctx, node, go, loops } = await play();
     go(5, [0, 1, 0]);
-    for (const n of ['river', 'waterfall', 'campfire'] as const) expect(loops(n), n).toHaveLength(1);
+    for (const n of ['river', 'waterfall-near', 'waterfall-far', 'campfire'] as const) expect(loops(n), n).toHaveLength(1);
     const nodes = ctx.nodes.length;
     const calls = () => LASTING.map((n) => [node(n).gain.calls.length, node(n).to!.pan.calls.length]).flat();
     const before = calls();

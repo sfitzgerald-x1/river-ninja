@@ -14,7 +14,7 @@ import { MOVE } from '../../mechanics/shared/tuning';
 export type Ground = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'grass';
 /** What a way must be under his feet: `dry` = anything but water, `growth` = bare earth or grass, thick or not. */
 type Want = Ground | 'dry' | 'growth' | 'any';
-export type PlaceKey = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'skim' | 'dense' | 'level' | 'open' | 'drop' | 'trunk' | 'wall' | 'blast' | 'river' | 'waterfall' | 'campfire' | 'height' | 'bars' | 'fort';
+export type PlaceKey = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'skim' | 'dense' | 'level' | 'open' | 'drop' | 'trunk' | 'wall' | 'blast' | 'stream' | 'river' | 'waterfall' | 'campfire' | 'bamboo' | 'leaves' | 'height' | 'bars' | 'fort';
 export interface Place {
   pos: Vec3;
   yaw: number;
@@ -457,6 +457,19 @@ export class PlaceFinder {
     return { ...p, y: this.ph.terrainHeight(p.x, p.z) };
   }
 
+  /** Straight at a stream that flows and is at most 4.2 m wide, from 18 m to 1.2 m before its water. The narrowest, most level and quietest
+   *  first; none by a waterfall. */
+  stream = (): Place | null => {
+    const list: (Candidate & { goal: Vec3 })[] = [];
+    for (const { n, river, i, out, edge } of this.banks(4, 0)) {
+      if (!(river.flow > 0) || river.widths[i] > 4.2) continue;
+      const bank = this.onGround(edge), end = this.onGround(at(bank, out, 1.2)), start = this.onGround(at(bank, out, 18));
+      if (end.y - river.surfaceY[i] > 1.5 || (this.level.falls ?? []).some((f) => flat(f.foot, bank) < 60)) continue;
+      list.push({ start, yaw: out + Math.PI, length: 16.8, goal: bank, score: -river.widths[i] - Math.abs(start.y - end.y) - this.fallsAt(bank) * 10, where: `stream ${n}, ${river.widths[i].toFixed(1)} m wide` });
+    }
+    return this.way(list, WALK);
+  };
+
   /** Straight at a river, from 25 m to 1.2 m before its water. The wide and level ones first; none by a waterfall, which would drown it. */
   river = (): Place | null => {
     const list: (Candidate & { goal: Vec3 })[] = [];
@@ -499,6 +512,64 @@ export class PlaceFinder {
     }
     return this.way(list, WALK);
   };
+
+  /** How much of a waterfall is heard at `p`: 0 from 120 m on (as far as the far one reaches), 1 at its foot. */
+  private fallsAt(p: Vec3): number {
+    return (this.level.falls ?? []).reduce((most, f) => Math.max(most, 1 - flat(f.foot, p) / 120), 0);
+  }
+  /** The same of the water that flows nearest: 0 from 24 m off its bank on, 1 on it. */
+  private flowsAt(p: Vec3): number {
+    let most = 0;
+    for (const r of this.level.rivers) {
+      if (!(r.flow > 0)) continue;
+      for (let i = 0; i + 1 < r.points.length; i++) {
+        const a = r.points[i], b = r.points[i + 1], dx = b.x - a.x, dz = b.y - a.y, l2 = dx * dx + dz * dz; // (Vec2.y holds z)
+        const t = l2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.y) * dz) / l2)) : 0;
+        const d = Math.hypot(p.x - a.x - dx * t, p.z - a.y - dz * t) - (r.widths[i] + (r.widths[i + 1] - r.widths[i]) * t) / 2;
+        most = Math.max(most, 1 - Math.max(0, d) / 24);
+      }
+    }
+    return most;
+  }
+
+  /** 4 to 8 m along a path under the open sky, where within 24 m of both its ends stand at least `least` trees of the one sort and fewer of the
+   *  other, and no torii he would walk under. Low before high (snow); then where that sort is most among itself, also 48 m around, as the wind
+   *  counts them, and no water drowns the wind; then the level ones. */
+  private grove(sort: 'bamboo' | 'leaves', least: number, dryOnly: boolean): Place | null {
+    const canes: Vec3[] = [], trees: Vec3[] = [];
+    for (const { kind, pos } of this.level.decor) {
+      if (kind === 'bamboo') canes.push(pos);
+      else if (kind === 'blossom' || kind === 'maple' || kind === 'pine') trees.push(pos);
+    }
+    const torii = this.level.decor.filter((d) => d.kind === 'torii').map((d) => d.pos);
+    const [mine, others] = sort === 'bamboo' ? [canes, trees] : [trees, canes];
+    const near = (l: readonly Vec3[], p: Vec3, r: number): number => {
+      let n = 0;
+      for (const q of l) if ((q.x - p.x) ** 2 + (q.z - p.z) ** 2 <= r * r) n++;
+      return n;
+    };
+    const list: Candidate[] = [];
+    for (const surface of ['earth', 'stone', 'boards'] as const) for (const c of this.straights(surface, () => true, 4, 8, 1)) {
+      const end = this.onGround(at(c.start, c.yaw, c.length)), snow = Math.max(snowAt(this.level, c.start.y), snowAt(this.level, end.y));
+      if (dryOnly && snow > 0) continue;
+      const n = Math.min(near(mine, c.start, 24), near(mine, end, 24));
+      if (n < least || [c.start, end].some((p) => near(others, p, 24) >= near(mine, p, 24))) continue;
+      if (near(torii, c.start, 6) || near(torii, end, 6)) continue;
+      const wide = near(mine, end, 48), share = wide / (wide + near(others, end, 48));
+      list.push({ ...c, score: -100 * snow + 20 * share - 15 * this.fallsAt(end) - 15 * this.flowsAt(end) + Math.min(40, n) / 10 + c.score / 4, where: `${c.where}, ${n} of ${sort} around` });
+    }
+    for (const c of ranked(list)) {
+      const pos = validReturnPose(this.ph, c.start);
+      if (!pos || Math.abs(pos.y - c.start.y) > 1) continue;
+      const end = this.onGround(at(pos, c.yaw, c.length));
+      const sky = [pos, end].every((p) => !this.ph.raycast({ ...p, y: p.y + 1.7 }, { ...p, y: p.y + 25 }));
+      if (sky && this.runs(pos, c.yaw, c.length, 'dry', WALK)) return { pos, yaw: c.yaw, length: c.length, where: c.where };
+    }
+    return null;
+  }
+  bamboo = (): Place | null => this.grove('bamboo', 10, false);
+  /** below the snow line */
+  leaves = (): Place | null => this.grove('leaves', 6, true);
 
   /** A high edge up to 20 m beside a path, for one who climbs: on the paths' own level nothing on the journey looks down into a valley. 3 to
    *  9 m on, the ground breaks off; from there he sees 80 m over 100 degrees, and the sky over him. First a place with 20 m under him, 8 m
@@ -584,7 +655,7 @@ export class PlaceFinder {
   }
 }
 
-export const PLACE_KEYS: readonly PlaceKey[] = ['earth', 'wood', 'stone', 'snow', 'water', 'skim', 'dense', 'level', 'open', 'drop', 'trunk', 'wall', 'blast', 'river', 'waterfall', 'campfire', 'height', 'bars', 'fort'];
+export const PLACE_KEYS: readonly PlaceKey[] = ['earth', 'wood', 'stone', 'snow', 'water', 'skim', 'dense', 'level', 'open', 'drop', 'trunk', 'wall', 'blast', 'stream', 'river', 'waterfall', 'campfire', 'bamboo', 'leaves', 'height', 'bars', 'fort'];
 const WOODEN = /trunk|post|pillar|gate/;
 
 /** m from him to the mark, and the lines beside the middle one: m to the side, m up. */
