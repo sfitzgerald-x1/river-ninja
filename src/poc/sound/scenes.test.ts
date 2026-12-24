@@ -1,6 +1,7 @@
 // THE PROOF THAT EACH BUTTON OF THE SOUND PAGE SHOWS WHAT IT SAYS (journey, seed 1, the real player and enemies, no renderer): every
 // scene's place is found on the level, and its script makes the simulation emit the very events its sounds need.
 import { beforeAll, describe, expect, it } from 'vitest';
+import { SOUNDS } from '../../audio';
 import { DRAWN_AS_STONE, createFooting } from '../../audio/ground';
 import { SLAM_IN_RAGE } from '../../audio/listen';
 import { memberIds } from '../../core/barredGates';
@@ -9,10 +10,11 @@ import { emptyInput } from '../../core/input';
 import { angleDiff, yawOf, type Vec3 } from '../../core/math';
 import { snowAt } from '../../core/snow';
 import { components } from '../../game/registry';
+import { denseDepth } from '../../mechanics/shared/growth';
 import { SHOGUN } from '../../mechanics/shared/tuning';
 import { buildJourney } from '../../world';
 import type { Ground } from './places';
-import { SCENES, SceneStage, emptyLevel, type Scene } from './scenes';
+import { PARTS, SCENES, SceneStage, emptyLevel, type Scene } from './scenes';
 
 const T = 600_000;
 interface Seen { k: number; type: string; what: string; impact?: number; far?: number }
@@ -21,6 +23,13 @@ interface Watch {
   /** steps in Berserk, and in Phase */
   berserk: number;
   phased: number;
+  /** steps he sneaks, and runs on the water */
+  sneaks: number;
+  skims: number;
+  /** m/s, on each step he moves in dense growth */
+  growth: number[];
+  /** m/s */
+  fastest: number;
   /** the breath's charge at its fullest */
   charge: number;
   /** where he stood at the start, at the end and when the page would go on */
@@ -55,12 +64,17 @@ function play(scene: Scene): Seen[] {
   const me = stage.player.id, foe = scene.cast?.id, list: Seen[] = [];
   const add = (type: string, what = '', impact?: number, far?: number): void => { list.push({ k: stage.k, type, what, impact, far }); };
   const spot = (): Vec3 => ({ ...stage.player.pos });
-  seen = { berserk: 0, phased: 0, charge: 0, start: spot(), end: spot(), later: spot(), gates: [solidGates(), 0] };
+  seen = { berserk: 0, phased: 0, sneaks: 0, skims: 0, growth: [], fastest: 0, charge: 0, start: spot(), end: spot(), later: spot(), gates: [solidGates(), 0] };
   const step = (): void => {
     stage.step();
     const v = stage.player.view();
     if (v.berserk) seen.berserk++;
     if (v.phased) seen.phased++;
+    if (v.anim === 'sneak') seen.sneaks++;
+    if (v.anim === 'waterSkim') seen.skims++;
+    const speed = Math.hypot(stage.player.vel.x, stage.player.vel.z);
+    seen.fastest = Math.max(seen.fastest, speed);
+    if (speed > 2 && denseDepth({ level: stage.level, physics: stage.sim.physics }, stage.player.pos) > 0) seen.growth.push(speed);
     if (v.anim === 'cast') seen.charge = Math.max(seen.charge, v.charge);
   };
   const ev = stage.sim.events;
@@ -71,6 +85,8 @@ function play(scene: Scene): Seen[] {
     ev.on('dodge', (e) => { if (e.id === me) add('dodge', e.air ? 'air' : 'ground'); }),
     ev.on('swipe', (e) => { if (e.ownerId === me) add('swipe'); }),
     ev.on('hit', (e) => { if (e.attackerId === me) add('hit', `${e.targetId === foe ? 'foe' : 'other'}${e.killed ? ' killed' : ''}`); else if (e.targetId === me) add('hurt'); }),
+    ev.on('hit', (e) => { if (e.attackerId === me) add('blow', `${e.kind}${e.heavy ? ' heavy' : ''}`); }),
+    ev.on('chargeRelease', (e) => { if (e.ownerId === me) add('release', e.charge >= 0.99 ? 'full' : 'part'); }),
     ev.on('deflect', (e) => { if (e.attackerId === me) add('deflect', e.guard ? 'guard' : e.by === 'parry' ? 'parry' : 'plain'); }),
     ev.on('throw', (e) => { if (e.ownerId === me) add('throw'); }),
     ev.on('projectileImpact', (e) => add('impact', e.onEntity ? 'body' : struck(e))),
@@ -130,7 +146,45 @@ const NEEDS: Record<string, (l: Seen[]) => void> = {
   wood: (l) => expect(count(l, 'footstep', 'wood'), 'footsteps on wood').toBeGreaterThanOrEqual(6),
   stone: steps('stone'),
   snow: steps('snow'),
-  water: steps('water'),
+  water: (l) => {
+    const on = what(l, 'footstep'), into = on.indexOf('water');
+    expect(into, 'steps on the dry bank first').toBeGreaterThanOrEqual(1);
+    expect(on.slice(into).every((g) => g === 'water'), 'then only in the water').toBe(true);
+    expect(on.length - into, 'steps in the water').toBeGreaterThanOrEqual(6);
+    expect(stage.seconds).toBeGreaterThanOrEqual(3);
+    expect(seen.skims, 'he wades, he does not run over it').toBe(0);
+    expect(seen.fastest, 'm/s on the bank').toBeGreaterThan(8);
+  },
+  dense: (l) => {
+    expect(count(l, 'footstep', 'earth') + count(l, 'footstep', 'grass'), 'footsteps on earth').toBeGreaterThanOrEqual(10);
+    expect(count(l, 'footstep'), 'and on nothing else').toBe(count(l, 'footstep', 'earth') + count(l, 'footstep', 'grass'));
+    expect(seen.fastest, 'm/s before it').toBeGreaterThan(8);
+    expect(seen.growth.length, 'steps in the growth: 3 s').toBeGreaterThanOrEqual(180);
+    expect([...seen.growth].sort((a, b) => a - b)[seen.growth.length >> 1], 'm/s in it, the median: it slows him').toBeLessThan(6.5);
+  },
+  sneak: (l) => {
+    steps('earth')(l);
+    expect(seen.sneaks, 'steps he sneaks: 3 s and more').toBeGreaterThanOrEqual(200);
+    expect(seen.fastest, 'm/s').toBeLessThan(3);
+  },
+  skim: (l) => {
+    const on = what(l, 'footstep'), into = on.indexOf('water'), out = on.lastIndexOf('water');
+    expect(into, 'steps on the way in').toBeGreaterThanOrEqual(1);
+    expect(out - into + 1, 'steps on the water').toBeGreaterThanOrEqual(3);
+    expect(on.slice(into, out + 1).every((g) => g === 'water'), 'all in one run').toBe(true);
+    expect(seen.skims, 'simulation steps he runs on it').toBeGreaterThanOrEqual(30);
+    expect(stage.sim.physics.waterAt(seen.end.x, seen.end.z), 'he reaches the other bank').toBeNull();
+  },
+  charged: (l) => {
+    expect(what(l, 'release')).toEqual(['full']);
+    expect(what(l, 'blow'), 'the light cut before it misses').toEqual(['spin heavy']);
+    expect(count(l, 'hit', 'foe')).toBe(1);
+    expect(count(l, 'hurt'), 'he does not strike back in time').toBe(0);
+  },
+  'charged-air': (l) => {
+    expect(what(l, 'release')).toEqual(['full']);
+    expect(count(l, 'blow')).toBe(0);
+  },
   jump: (l) => {
     expect(count(l, 'jump', 'ground')).toBe(1);
     expect(landings(l)).toHaveLength(1);
@@ -244,6 +298,18 @@ it('the old Shogun announces the slam that costs two hearts for a shorter time t
 });
 
 describe('the scenes of the sound page', () => {
+  it('stand under their headings in the order the user hears them, each once', () => {
+    const under = Object.fromEntries(PARTS.map(({ id }) => [id, SCENES.filter((s) => s.part === id).map((s) => s.id)]));
+    expect(under.new).toEqual(['earth', 'snow', 'water', 'dense', 'sneak', 'skim', 'strike', 'charged', 'swing', 'charged-air', 'star-wood']);
+    expect(under.quieter).toEqual(['wood', 'stone', 'jump', 'fall', 'roll', 'star-stone']);
+    expect(under.kept).toEqual(['steel']);
+    expect(under.next).toHaveLength(13);
+    // (the numbers on the buttons count through the list: it must run as the page does)
+    expect(SCENES.map((s) => s.id)).toEqual(PARTS.flatMap(({ id }) => under[id]));
+    expect(new Set(SCENES.map((s) => s.id)).size).toBe(SCENES.length);
+    for (const s of SCENES) for (const n of s.sounds) expect(SOUNDS[n].made, `${s.name}: ${n}`).toBe(s.part !== 'next');
+  });
+
   // (the engine knows these bridges by name: a renamed one, or one that is stone in the level by now, shows here)
   it('the bridges drawn in stone slabs stand on the journey, their decks are wood there, and he hears stone', () => {
     const level = stage.level, footing = createFooting(level);

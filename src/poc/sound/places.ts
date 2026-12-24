@@ -2,21 +2,26 @@
 // time, and the physics is asked whether he can stand there and run on. Candidates are sorted by a stated measure (`score`)
 // and the first that passes every check is taken. Nothing found = null: the scene's button says so.
 import { createFooting } from '../../audio/ground';
-import type { BarredGate, EnemySpawn, Fort, Level, LevelPath, PathSurface, Solid } from '../../core/contract';
+import type { BarredGate, EnemySpawn, Fort, Level, LevelPath, PathSurface, River, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { boxesOverlap, box3, forwardFromYaw, inflateBox, yawOf, type Box3, type Vec3 } from '../../core/math';
 import type { Body, PhysicsWorld } from '../../core/physics';
 import { snowAt } from '../../core/snow';
 import { validReturnPose } from '../../game/resume';
-import { denseDepth } from '../../mechanics/shared/growth';
+import { denseDepth, denseShare, denseSpeed } from '../../mechanics/shared/growth';
+import { MOVE } from '../../mechanics/shared/tuning';
 
 export type Ground = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'grass';
-export type PlaceKey = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'level' | 'open' | 'drop' | 'trunk' | 'wall' | 'blast' | 'river' | 'waterfall' | 'campfire' | 'height' | 'bars' | 'fort';
+/** What a way must be under his feet: `dry` = anything but water, `growth` = bare earth or grass, thick or not. */
+type Want = Ground | 'dry' | 'growth' | 'any';
+export type PlaceKey = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'skim' | 'dense' | 'level' | 'open' | 'drop' | 'trunk' | 'wall' | 'blast' | 'river' | 'waterfall' | 'campfire' | 'height' | 'bars' | 'fort';
 export interface Place {
   pos: Vec3;
   yaw: number;
   /** m he can run straight on from `pos` (0: he stands) */
   length: number;
+  /** s until he is there, where one speed does not say it */
+  takes?: number;
   /** what he throws at: a point on the solid's face */
   target?: Vec3;
   solid?: Solid;
@@ -37,6 +42,7 @@ export const RUN = 8.5;
 export const WADE = 5.1;
 /** the stick at 0.6 (under 0.5 he creeps along at less than 2 m/s) */
 export const WALK = 0.6 * RUN;
+export const SPRINT = 12.5;
 const FALL_G = 43;
 const DEG = Math.PI / 180;
 const R = 0.35;
@@ -89,9 +95,15 @@ export class PlaceFinder {
     return snowAt(this.level, p.y) >= 0.5 ? 'snow' : 'earth';
   }
 
-  /** A body run along the line at `speed`: does it stay on its feet, on `ground` all the way ('dry': on any but water), touch nothing and arrive?
-   *  `tall`: m that must be free over the ground (a jump). */
-  private runs(start: Vec3, yaw: number, length: number, ground: Ground | 'dry', speed: number, tall = 2.2): boolean {
+  private fits(p: Vec3, want: Want): boolean {
+    if (want === 'any') return true;
+    const here = this.groundAt(p);
+    return want === 'dry' ? here !== 'water' : want === 'growth' ? here === 'earth' || here === 'grass' : here === want;
+  }
+
+  /** A body run along the line at `speed`: does it stay on its feet, on `ground` all the way (or on what `ground` says for so many m from the
+   *  start), touch nothing and arrive? `tall`: m that must be free over the ground (a jump). */
+  private runs(start: Vec3, yaw: number, length: number, ground: Want | ((gone: number) => Want), speed: number, tall = 2.2): boolean {
     const f = forwardFromYaw(yaw);
     const body: Body = { pos: { ...start }, vel: { x: 0, y: 0, z: 0 }, radius: R, height: H };
     let grounded = true, next = 0;
@@ -100,8 +112,8 @@ export class PlaceFinder {
       const gone = flat(start, body.pos);
       if (gone >= next) {
         next += 0.5;
-        const here = this.groundAt(body.pos);
-        if ((ground === 'dry' ? here === 'water' : here !== ground) || !this.clear(body.pos, tall, ground)) return false;
+        const want = typeof ground === 'function' ? ground(gone) : ground;
+        if (!this.fits(body.pos, want) || !this.clear(body.pos, tall, want)) return false;
       }
       body.vel.x = f.x * speed;
       body.vel.z = f.z * speed;
@@ -113,14 +125,14 @@ export class PlaceFinder {
     return flat(start, body.pos) > length - 0.5;
   }
 
-  /** Room round him at `p`: nothing at shoulder height, no growth that slows him, no shut gate, no hazard; and the ground is
+  /** Room round him at `p`: nothing at shoulder height, no growth that slows him (unless it is wanted), no shut gate, no hazard; and the ground is
    *  plainly of its kind (an earth path well off the paving and below the snow line, a paved way not under snow). */
-  private clear(p: Vec3, tall: number, ground: Ground | 'dry'): boolean {
+  private clear(p: Vec3, tall: number, ground: Want): boolean {
     if (this.ph.querySolids(bodyAt(p, 0.6, 0.6, tall)).length) return false;
-    if (denseDepth({ level: this.level, physics: this.ph }, p) > 0) return false;
+    if (ground !== 'growth' && denseDepth({ level: this.level, physics: this.ph }, p) > 0) return false;
     const b = bodyAt(p, 1, -0.5, H);
     if (this.ph.inZone(b, 'deepWater') || this.ph.inZone(b, 'killVolume') || this.shut.some((s) => boxesOverlap(s, b))) return false;
-    if (ground === 'earth') return snowAt(this.level, p.y) === 0 && !this.onPaving(p, 0.5);
+    if (ground === 'earth' || ground === 'growth') return snowAt(this.level, p.y) === 0 && !this.onPaving(p, 0.5);
     if (ground === 'stone') return snowAt(this.level, p.y) === 0 && (this.onPaving(p, -0.2) || !!this.ph.groundHeight(p.x, p.z, p.y + 0.3).solid);
     if (ground === 'snow') return !this.onPaving(p, 0.5);
     return true;
@@ -211,48 +223,133 @@ export class PlaceFinder {
     return null;
   };
 
-  /** Along the rivers, downstream, on five lines across each: 8 to 16 m with 0.2 to 0.65 m of water all the way, 0.75 at most half a
-   *  metre to the side. (8 m at his wading speed are six steps.) The longest, then the one nearest to 0.4 m. */
-  water = (): Place | null => {
-    const ok = (p: Vec3, yaw: number): Vec3 | null => {
-      const w = this.ph.waterAt(p.x, p.z);
-      if (!w || w.depth < 0.2 || w.depth > 0.65) return null;
-      for (const side of [-0.5, 0.5]) { const q = at(p, yaw, 0, side); if ((this.ph.waterAt(q.x, q.z)?.depth ?? 0) > 0.75) return null; }
-      return { x: p.x, y: w.surfaceY - w.depth, z: p.z };
-    };
-    const list: Candidate[] = [];
-    this.level.rivers.forEach((r, n) => {
-      for (let i = 0; i + 1 < r.points.length; i++) {
-        const a = r.points[i], b = r.points[i + 1], l = Math.hypot(b.x - a.x, b.y - a.y);
-        if (l < 0.01) continue;
-        const yaw = Math.atan2(b.x - a.x, b.y - a.y); // (Vec2.y holds z)
-        for (let s = 0; s < l; s += 3) for (const across of [-0.42, -0.3, 0, 0.3, 0.42]) {
-          const start = at({ x: a.x + ((b.x - a.x) * s) / l, y: 0, z: a.y + ((b.y - a.y) * s) / l }, yaw, 0, across * r.widths[i]);
-          let length = -1, miss = 0, first: Vec3 | null = null;
-          for (let d = 0; d <= 16; d++) {
-            const q = ok(at(start, yaw, d), yaw);
-            if (!q) break;
-            first ??= q;
-            length = d;
-            miss += Math.abs(this.ph.waterAt(q.x, q.z)!.depth - 0.4);
-          }
-          if (first && length >= 8) list.push({ start: first, yaw, length, score: length - (miss / (length + 1)) * 5, where: `river ${n}` });
+  /** The water's edge on both sides of every river that is `wide` m wide there, each `step` m along it: the first dry point out from the middle. */
+  private *banks(step: number, wide: number): Generator<{ n: number; river: River; i: number; out: number; edge: Vec3 }> {
+    for (const [n, river] of this.level.rivers.entries())
+      for (let i = 0; i + 1 < river.points.length; i++) {
+        const a = river.points[i], b = river.points[i + 1], l = Math.hypot(b.x - a.x, b.y - a.y);
+        if (l < 0.01 || river.widths[i] < wide) continue;
+        const along = Math.atan2(b.x - a.x, b.y - a.y); // (Vec2.y holds z)
+        for (let d = 0; d < l; d += step) for (const side of [-1, 1]) {
+          const mid = { x: a.x + ((b.x - a.x) * d) / l, y: 0, z: a.y + ((b.y - a.y) * d) / l }, out = along + (side * Math.PI) / 2;
+          let wet = -1;
+          for (let q = 0; q <= river.widths[i]; q += 0.25) { const p = at(mid, out, q); if (this.ph.waterAt(p.x, p.z)) wet = q; else break; }
+          if (wet >= 0) yield { n, river, i, out, edge: at(mid, out, wet + 0.25) };
         }
       }
-    });
+  }
+
+  /** From 5 m of dry bank into a river, straight across or slanting down to 15 degrees along it, and 9 to 13 m on through water he wades:
+   *  0.12 to 0.65 m of it from 2 m in, 0.75 at most half a metre to the side. The longest, then the one nearest to 0.4 m. */
+  water = (): Place | null => {
+    const DRY = 5, list: (Candidate & { wet: number })[] = [];
+    for (const { n, out, edge } of this.banks(4, 3)) for (const slant of [0, 30, -30, 50, -50, 65, -65, 75, -75]) {
+      const yaw = out + Math.PI + slant * DEG, start = this.onGround(at(edge, yaw, -DRY));
+      if (this.ph.waterAt(start.x, start.z)) continue;
+      let last = 0, miss = 0;
+      for (let d = 1; d <= 14; d++) {
+        const q = at(edge, yaw, d), w = this.ph.waterAt(q.x, q.z);
+        if (d >= 2 && (!w || w.depth < 0.12)) break; // (slanting, the first metre may still be bank)
+        if (w && w.depth > 0.65) break;
+        if ([-0.5, 0.5].some((side) => { const b = at(q, yaw, 0, side); return (this.ph.waterAt(b.x, b.z)?.depth ?? 0) > 0.75; })) break;
+        last = d;
+        miss += Math.abs((w?.depth ?? 0) - 0.4);
+      }
+      const wet = last - 1; // (a metre to stop in)
+      if (wet >= 9) list.push({ start, yaw, wet, length: DRY + wet, score: wet - (miss / last) * 5, where: `into river ${n}` });
+    }
     for (const c of ranked(list)) {
-      const pos = { ...c.start, y: this.stand(c.start, c.start.y + 0.5) };
-      if (this.ph.isFree(bodyAt(pos, R, 0.01, H)) && this.runs(pos, c.yaw, c.length, 'water', WADE)) return { pos, yaw: c.yaw, length: c.length, where: c.where };
+      const pos = validReturnPose(this.ph, c.start);
+      if (!pos || Math.abs(pos.y - c.start.y) > 1) continue;
+      // (he comes down the bank at a run and goes on at a wade)
+      const ground = (gone: number): Want => (gone < DRY - 0.5 ? 'dry' : gone < DRY + 2 ? 'any' : 'water');
+      if (this.runs(pos, c.yaw, DRY - 0.5, 'dry', RUN) && this.runs(pos, c.yaw, c.length, ground, WADE)) return { pos, yaw: c.yaw, length: c.length, takes: DRY / RUN + c.wet / WADE, where: c.where };
     }
     return null;
   };
 
-  /** The height a body rests at: the highest ground under its footprint. */
-  private stand(p: Vec3, from: number): number {
-    let y = -Infinity;
-    for (const [dx, dz] of [[0, 0], [1, 1], [-1, 1], [1, -1], [-1, -1]]) y = Math.max(y, this.ph.groundHeight(p.x + dx * R * 0.9, p.z + dz * R * 0.9, from).y);
-    return y + 0.001;
+  /** Over a river at a sprint: 7 m of free, dry way in, 7 to 12 m of water (his speed carries him some 15), 5 m of dry way out. Both banks are
+   *  low, nothing stands in the water or over it, no zone sends him back, and its surface is even enough to run on. The widest water first. */
+  skim = (): Place | null => {
+    const IN = 7, OUT = 5, list: (Candidate & { edge: Vec3; far: number })[] = [];
+    for (const { n, out, edge } of this.banks(4, 5)) for (const slant of [0, 25, -25, 45, -45, 60, -60]) {
+      const yaw = out + Math.PI + slant * DEG, start = this.onGround(at(edge, yaw, -IN));
+      if (this.ph.waterAt(start.x, start.z)) continue;
+      let first = -1, far = -1, surface = 0;
+      for (let d = 0; d <= 13; d += 0.5) {
+        const q = at(edge, yaw, d), w = this.ph.waterAt(q.x, q.z);
+        if (w && first < 0) {
+          first = d;
+          if (this.onGround(edge).y - w.surfaceY > 0.5) break;
+        }
+        if (w) surface = w.surfaceY;
+        else if (first >= 0) { far = d; break; }
+        else if (d >= 1) break;
+      }
+      if (far - first < 7 || far - first > 12 || far < 0) continue;
+      if (this.onGround(at(edge, yaw, far)).y - surface > 0.35) continue;
+      list.push({ start, yaw, edge, far, length: IN + far + OUT, score: far - first - Math.abs(start.y - surface), where: `over river ${n}, ${(far - first).toFixed(1)} m of water` });
+    }
+    for (const c of ranked(list)) {
+      const pos = validReturnPose(this.ph, c.start), land = validReturnPose(this.ph, this.onGround(at(c.edge, c.yaw, c.far + 0.5)));
+      if (!pos || !land || Math.abs(pos.y - c.start.y) > 1 || !this.runs(pos, c.yaw, IN - 0.5, 'dry', SPRINT) || !this.runs(land, c.yaw, OUT - 0.5, 'dry', SPRINT)) continue;
+      // (11.5 m/s: with the start, and what the water takes)
+      if (this.bears(c.edge, c.yaw, c.far)) return { pos, yaw: c.yaw, length: c.length, takes: (IN + c.far + 2) / 11.5, where: c.where };
+    }
+    return null;
+  };
+
+  /** Is the water's surface free and even along the first `length` m from `edge`? */
+  private bears(edge: Vec3, yaw: number, length: number): boolean {
+    let was: number | null = null;
+    for (let d = 0; d < length; d += 0.5) {
+      const q = at(edge, yaw, d), w = this.ph.waterAt(q.x, q.z);
+      if (!w) continue; // (still the bank)
+      const p = { ...q, y: w.surfaceY };
+      if (was !== null && Math.abs(p.y - was) > 0.05) return false;
+      was = p.y;
+      if (!this.clear(p, 2.2, 'any') || !this.ph.isFree(bodyAt(p, R + 0.1, 0.02, H))) return false;
+    }
+    return true;
   }
+
+  /** Off a path, over 2 to 8 m of open ground and straight on into dense growth, 3.3 s at the speed it leaves him: on bare earth, no trunk in his
+   *  way, and on average at least 0.6 of its whole brake. Where it slows him most, then the most level. Every kind of growth that
+   *  mechanics/shared/growth.ts knows counts. */
+  dense = (): Place | null => {
+    const TIME = 3.3, list: (Candidate & { takes: number })[] = [], ctx = { level: this.level, physics: this.ph };
+    const depth = (p: Vec3): number => denseDepth(ctx, this.onGround(p));
+    for (const path of this.level.paths ?? []) {
+      if (path.surface === 'stairs') continue;
+      const pts = resample(path.points);
+      for (let i = 0; i < pts.length; i += 4) {
+        if (depth(pts[i]) > 0) continue;
+        for (let a = 0; a < 12; a++) {
+          const yaw = a * 30 * DEG;
+          let entry = 1;
+          while (entry <= 8 && depth(at(pts[i], yaw, entry)) === 0) entry++;
+          if (entry < 2 || entry > 8) continue;
+          let d = entry, time = 0, share = 0, n = 0;
+          for (; time < TIME; d += 0.5) {
+            const deep = depth(at(pts[i], yaw, d));
+            if (deep <= 0) break;
+            time += 0.5 / denseSpeed(RUN, MOVE.dense.run, deep);
+            share += denseShare(deep);
+            n++;
+          }
+          if (time < TIME || share / n < 0.6) continue;
+          const end = this.onGround(at(pts[i], yaw, d));
+          // (2 m more: the growth takes his speed off little by little)
+          list.push({ start: pts[i], yaw, length: d + 2, takes: entry / RUN + TIME, score: (share / n) * 10 - Math.abs(end.y - pts[i].y) * 0.5, where: `growth beside path '${path.id}', ${((share / n) * 100).toFixed(0)} % of its brake` });
+        }
+      }
+    }
+    for (const c of ranked(list)) {
+      const pos = validReturnPose(this.ph, c.start);
+      if (pos && Math.abs(pos.y - c.start.y) < 1 && this.runs(pos, c.yaw, c.length, 'growth', RUN)) return { pos, yaw: c.yaw, length: c.length, takes: c.takes, where: c.where };
+    }
+    return null;
+  };
 
   /** Off the edge of a top: from 2.5 m behind the middle of each side, a body runs out, falls 7 to 9 m touching nothing, lands on dry
    *  ground and runs 3 m on. The nearest to 8 m; a roof only when nothing else serves.
@@ -363,22 +460,11 @@ export class PlaceFinder {
   /** Straight at a river, from 25 m to 1.2 m before its water. The wide and level ones first; none by a waterfall, which would drown it. */
   river = (): Place | null => {
     const list: (Candidate & { goal: Vec3 })[] = [];
-    this.level.rivers.forEach((r, n) => {
-      for (let i = 0; i + 1 < r.points.length; i++) {
-        const a = r.points[i], b = r.points[i + 1], l = Math.hypot(b.x - a.x, b.y - a.y);
-        if (l < 0.01 || r.widths[i] < 5) continue;
-        const along = Math.atan2(b.x - a.x, b.y - a.y); // (Vec2.y holds z)
-        for (let d = 0; d < l; d += 8) for (const side of [-1, 1]) {
-          const mid = { x: a.x + ((b.x - a.x) * d) / l, y: 0, z: a.y + ((b.y - a.y) * d) / l }, out = along + (side * Math.PI) / 2;
-          let wet = -1;
-          for (let q = 0; q <= r.widths[i]; q += 0.25) { const p = at(mid, out, q); if (this.ph.waterAt(p.x, p.z)) wet = q; else break; }
-          if (wet < 0) continue;
-          const bank = this.onGround(at(mid, out, wet + 0.25)), end = this.onGround(at(bank, out, 1.2)), start = this.onGround(at(bank, out, 25));
-          if (end.y - r.surfaceY[i] > 1.5 || (this.level.falls ?? []).some((f) => flat(f.foot, bank) < 60)) continue;
-          list.push({ start, yaw: out + Math.PI, length: 23.8, goal: bank, score: Math.min(14, r.widths[i]) - Math.abs(start.y - end.y), where: `river ${n}` });
-        }
-      }
-    });
+    for (const { n, river, i, out, edge } of this.banks(8, 5)) {
+      const bank = this.onGround(edge), end = this.onGround(at(bank, out, 1.2)), start = this.onGround(at(bank, out, 25));
+      if (end.y - river.surfaceY[i] > 1.5 || (this.level.falls ?? []).some((f) => flat(f.foot, bank) < 60)) continue;
+      list.push({ start, yaw: out + Math.PI, length: 23.8, goal: bank, score: Math.min(14, river.widths[i]) - Math.abs(start.y - end.y), where: `river ${n}` });
+    }
     return this.way(list, WALK);
   };
 
@@ -498,7 +584,7 @@ export class PlaceFinder {
   }
 }
 
-export const PLACE_KEYS: readonly PlaceKey[] = ['earth', 'wood', 'stone', 'snow', 'water', 'level', 'open', 'drop', 'trunk', 'wall', 'blast', 'river', 'waterfall', 'campfire', 'height', 'bars', 'fort'];
+export const PLACE_KEYS: readonly PlaceKey[] = ['earth', 'wood', 'stone', 'snow', 'water', 'skim', 'dense', 'level', 'open', 'drop', 'trunk', 'wall', 'blast', 'river', 'waterfall', 'campfire', 'height', 'bars', 'fort'];
 const WOODEN = /trunk|post|pillar|gate/;
 
 /** m from him to the mark, and the lines beside the middle one: m to the side, m up. */
