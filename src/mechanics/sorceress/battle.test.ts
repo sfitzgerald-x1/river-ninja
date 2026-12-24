@@ -288,6 +288,7 @@ describe('called off, and started over', { timeout: 120_000 }, () => {
     const sp = { ...autumn.w.sim.level.spawns.enemies.find((e) => e.class === 'sorceress')!, id: 9991, groupId: 0, sorceressSeason: 'autumn' as const };
     const she = new SorceressActor(sp);
     autumn.w.sim.add(she);
+    she.notice(autumn.w.ctx(), { ...autumn.w.player.pos }, 'group');
     expect(she.view().sorceressSeason).toBe('autumn');
     expect(autumn.until(() => autumn.lights.some((l) => l.view().sorceressSeason === 'autumn'), 10)).toBe(true);
     const hers = autumn.lights.filter((l) => l.view().sorceressSeason === 'autumn');
