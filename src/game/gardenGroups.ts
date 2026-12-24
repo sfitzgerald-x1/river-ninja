@@ -967,7 +967,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       const flightStartCam: Vec3 = { x: to.x + (dx / d) * 5.2, y: to.y + 3.6, z: to.z + (dz / d) * 5.2 };
       const shotBCam: Vec3[] = [];
       const shotBLook: Vec3[] = [];
-      const steps = 10;
+      const steps = 61;
       for (let k = 0; k <= steps; k++) {
         const tk = BUTCHER_CROUCH_S + (k / steps) * (BUTCHER_TOTAL_S - BUTCHER_CROUCH_S);
         if (tk >= BUTCHER_LAND_S - 1e-6) {
