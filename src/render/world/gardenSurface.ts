@@ -43,5 +43,8 @@ export function gardenSurface(y:number) {
   const g=new T.BufferGeometry();
   g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
   g.setAttribute('bank',new T.Float32BufferAttribute(tint,2));
-  return g.setIndex(indices);
+  g.setIndex(indices);
+  g.computeBoundingBox();
+  g.computeBoundingSphere();
+  return g;
 }
