@@ -31,7 +31,7 @@ export const GARDEN_LAYOUTS = {
   gravel: { points: 72, uneven: 0.04 },
   /** `plank`: about so long each. `lip`: the ends lie this much over the bank, so that ground and wood are not drawn in one plane. `thick`: more than a
    *  riser, so that no daylight shows between two planks */
-  bridge: { plank: 0.5, lip: 0.02, thick: 0.15 },
+  bridge: { plank: 0.5, lip: 0.02, thick: 0.1 },
   /** `gap`: under half his body's width, so one stone always bears him. `deep`: across the way, stone by stone; `off`: each one's middle beside the line */
   step: { gap: 0.3, lip: 0.02, deep: [0.9, 0.8, 1, 0.85, 0.95], off: [0.04, -0.06, 0.03, 0.07, -0.05] },
 } as const;
@@ -148,7 +148,8 @@ function littleBridge(S: Site): void {
     const xa = r3(from[0] + (dx * i) / n), xb = r3(from[0] + (dx * (i + 1)) / n), t = (i + 0.5) / n, z = from[1] + dz * t;
     const x0 = Math.min(xa, xb), x1 = Math.max(xa, xb), z0 = r3(z - across), z1 = r3(z + across), ground = g0 + (g1 - g0) * t;
     const top = r3(ground + K.lip + (crown - K.lip) * (1 - ((i - half) / half) ** 2)), under = r3(top - K.thick);
-    b.solid(box3(x0, under > ground ? under : r3(b.low(x0, z0, x1, z1) - 0.6), z0, x1, top, z1), 'wood', 'garden-little-bridge');
+    // (only the two ends go down into the banks: all between them leaves the water free)
+    b.solid(box3(x0, i > 0 && i < n - 1 ? under : r3(b.low(x0, z0, x1, z1) - 0.6), z0, x1, top, z1), 'wood', 'garden-little-bridge');
   }
 }
 

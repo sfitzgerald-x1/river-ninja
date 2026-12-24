@@ -27,7 +27,7 @@ const lanes:Rect[]=[open,p.duel,p.bridge,{...gate,z0:gate.z-d,z1:p.bounds.z1},
     return {x0:x-w,x1:x+w,z0:Math.min(z,end),z1:Math.max(z,end)};
   }),
 ];
-const paths=gardenPaths();
+const paths=gardenPaths().map(({points,width,main})=>({points,width,main}));
 if(extra.littleBridge) {
   const {from,to,wide}=extra.littleBridge;
   paths.push({points:[from,to],width:wide,main:false});

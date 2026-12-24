@@ -20,7 +20,10 @@ function batch(name:string,parts:Part[],root:T.Object3D,sight:Sight,map?:T.Textu
   ink.userData.sight=sight.pass;
   ink.defines={...ink.defines,INK_SIGHT:1,WELDED:1};
   if(map) {ink.map=map;ink.alphaTest=map instanceof T.DataTexture ? .17 : .33;}
-  if(name==='mid'||name==='far') {
+  if(name!=='wood') {
+    // Near batches have a separate bole draw. Only the two cheaper bands
+    // need to reserve the opaque strip at the left of the fan atlas.
+    if(name==='mid'||name==='far') ink.defines.GARDEN_MIXED=1;
     // The fan brush is rose-tinted. Use its opacity, not its red wash, for
     // snow. A whole spray takes one light wash instead of a black contour
     // per leaf. This runs before the sight pass writes its ghost opacity.
@@ -28,13 +31,18 @@ function batch(name:string,parts:Part[],root:T.Object3D,sight:Sight,map?:T.Textu
     ink.onBeforeCompile=(shader,renderer)=>{
       compile.call(ink,shader,renderer);
       shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>', `
-        if(vMapUv.x>.15) {
+        #ifdef GARDEN_MIXED
+          bool spray=vMapUv.x>.15;
+        #else
+          bool spray=true;
+        #endif
+        if(spray) {
           float pigment=texture2D(inkMap,inkPos.xz*.5+inkPos.y*.17).r;
           vec3 wash=vColor.rgb*(.94+.35*pigment);
           outgoingLight=mix(outgoingLight,wash,.82);
         }
         #include <opaque_fragment>
-        if(vMapUv.x>.15) gl_FragColor.a=.24;
+        if(spray) gl_FragColor.a=.24;
       `);
     };
   }
@@ -80,7 +88,8 @@ const tints={summerWood:['#235640','#b6dc61'],summer:['#164533','#88bc44'],red:[
   wall:['#ba3857','#ffa7a9'],trail:['#e68297','#ffeada'],weeping:['#d06f84','#ffdbc9'],pine:['#173e37','#edf5ff'],giantPine:['#15342e','#ebf3ff']};
 function leafInk(t:Tree,g:T.BufferGeometry) {
   const [low,high]=tints[t.kind as keyof typeof tints];
-  const a=new T.Color(low),b=new T.Color(high),c=new T.Color();
+  const frame=t.kind==='summerWood'&&Math.abs(t.x-plan.terrace.floor.x1)<2&&Math.abs(t.z-plan.terrace.floor.z1)<4;
+  const a=new T.Color(frame?'#598841':low),b=new T.Color(frame?'#cfed72':high),c=new T.Color();
   const {position:p,sprayLight:light,normal}=g.attributes;
   const colors=new T.Float32BufferAttribute(new Float32Array(3*p.count),3);
   const top=gardenHeight(t);

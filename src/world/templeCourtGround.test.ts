@@ -59,7 +59,7 @@ describe("the 169 m temple garden's ground", () => {
       for (const [name, x0, x1, z0, z1] of [
         ['pagoda', px - 9.4, px + 9.4, pz - 8, pz + 8],
         ['open ground', GARDEN_BIG.open.x0, GARDEN_BIG.open.x1, GARDEN_BIG.open.z0, GARDEN_BIG.open.z1],
-        ['west winter garden', -57, -28, 854, 896],
+        ['west winter garden', -57, -28, 853, 896],
         ['berserker gatehouse', 74, 84, 859, 875],
         ['east garden to x 112', 86, 112, 836, 896],
       ] as const)

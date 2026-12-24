@@ -35,9 +35,13 @@ it('sets a fade on each lifted trunk even without the forest download',()=>{
   expect(source.decor).toHaveLength(0);
   const batches=(root.children as Mesh[]).filter(m=>m.name.startsWith('Garden '));
   expect(batches).toHaveLength(2);
-  expect(rubble).toHaveLength(1);
-  expect(rubble[0].geometry.boundingSphere).not.toBeNull();
   const screen=root.getObjectByName('Seasonal wall screens') as Mesh;
+  expect(rubble).toEqual([root.getObjectByName('Seasonal understory'),screen]);
+  for(const detail of rubble) {
+    const sphere=detail.geometry.boundingSphere!;
+    expect(sphere.distanceToPoint(new Vector3(35,floor+5,841))).toBeLessThan(55);
+    expect(sphere.distanceToPoint(new Vector3(0,floor+3,710))).toBeGreaterThan(55);
+  }
   expect(screen.geometry.hasAttribute('sightFade')).toBe(true);
   for(const mesh of batches) {
     expect(mesh.geometry.hasAttribute('sightFade')).toBe(true);

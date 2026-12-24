@@ -98,6 +98,63 @@ function walls(tall:Forms,ground:Heightfield,field:GardenSeasons,clear:Beds['cle
   row(x1-.54,z0,-Math.PI/2,z1-z0);
 }
 
+// Flat ivy hangs from the coping, never a freestanding screen across a
+// drop. Leave a narrow central seam so a figure coming over reads clearly.
+function creepers(tall:Forms,ground:Heightfield,field:GardenSeasons) {
+  const r=new Rng(909),palettes=[['#316138','#718b36'],['#b5441e','#c37d26'],
+    ['#547140','#a8b944'],['#204843','#809e90']];
+  for(const {at:[x,z],into} of plan.descents) {
+    const sign=into==='+z'?1:-1;
+    const weights=seasons.map((_,i)=>gardenWeight(field,x,z+sign,i as 0|1|2|3));
+    const s=weights.indexOf(Math.max(...weights));
+    const g=new Strokes(false,r);
+    for(let i=-7;i<=7;i++) {
+      const home=i*.39,reach=Math.abs(i)/7;
+      const length=2.5+5.6*reach+r.range(-1.1,1.8),n=Math.ceil(length/.55);
+      const at=(t:number)=>new V(home+.18*Math.sin(t*8+i)+.19*Math.sin(13*t-i),
+        10.94-t*length,.061+.027*Math.cos(7*t+i));
+      let a=at(0);
+      for(let j=1;j<=n;j++) {
+        const t=j/n,b=at(t);
+        g.stem(a,b,.027,.019,'#40482a',3);
+        for(const side of [-1,1]) {
+          const q=a.clone().lerp(b,r.range(.1,.65));
+          const size=r.range(.68,1.22)*(1-.4*t);
+          const tip=q.clone().add(new V(.32*size*side,-.64*size,.041));
+          g.blade(q,tip,-Math.PI/2,.27*size,r.pick(palettes[s]));
+          if(s===3&&j%3===1) g.blade(q,q.clone().lerp(tip,.55).add(new V(0,0,.015)),-Math.PI/2,.17*size,snow);
+        }
+        a=b;
+      }
+    }
+    const sheet=g.finish().rotateY(sign===1?0:Math.PI).translate(x,ground.height(x,z+sign),z);
+    tall.markProp(()=>tall.litter(sheet,true));
+  }
+}
+
+function corners(low:Forms,ground:Heightfield,field:GardenSeasons,clear:Beds['clear']) {
+  const r=new Rng(5302),g=new Strokes(false,r);
+  for(const x of [open.x0,open.x1]) for(const z of [open.z0,open.z1]) {
+    const sx=x===open.x0?1:-1,sz=z===open.z0?1:-1;
+    for(let k=-4;k<=4;k++) {
+      const u=x+sx*(Math.max(0,k)*.76-r.range(.15,.65));
+      const v=z+sz*(Math.max(0,-k)*.76-r.range(.15,.65));
+      if(!clear(u,v,.81,false)||overlaps(u,v,.81,plan.duel)) continue;
+      const frost=gardenWeight(field,u,v,3)>.48;
+      for(let j=0;j<7;j++) {
+        const a=j*2.4+v,d=.39*Math.sqrt(j/7),h=.25-.61*d*d;
+        const p=new V(u+Math.cos(a)*d,h,v+Math.sin(a)*d);
+        g.pad(p,.29,.16,.31,r.pick(['#345b39','#4b7336','#71983d']),7);
+        for(let l=0;l<6;l++) {
+          const b=a+l*2.4,q=p.clone().add(radial(b,.16,.049));
+          g.blade(q,q.clone().add(radial(b,.18,.09)),b+Math.PI,.079,frost?snow:r.pick(['#84a945','#9dbc55']));
+        }
+      }
+    }
+  }
+  low.litter(settle(g.finish(),ground),true);
+}
+
 function autumn(low:Forms,ground:Heightfield,field:GardenSeasons,{paths,clear}:Beds) {
   const r=new Rng(4701),places:V[]=[];
   function plant(x:number,z:number,kind:Parameters<typeof autumnPlant>[0],yaw:number) {
@@ -132,7 +189,7 @@ function clump(roots:V[],r:Rng,season:Season,frost:number,young:boolean) {
     g.stem(foot,tip,.071*scale,.025*scale,turning?'#8b8242':'#49613e',6);
     for(let i=1;i<=9;i++) {
       const node=foot.clone().lerp(tip,i/10);
-      g.stem(node,node.clone().add(new V(0,.027,0)),(.082-i*.004)*scale,(.08-i*.004)*scale,'#344729',4);
+      if(i%3===2) g.stem(node,node.clone().add(new V(0,.027,0)),(.082-i*.004)*scale,(.08-i*.004)*scale,'#344729',3);
       if(i<4) continue;
       const yaw=a+2.4*i;
       for(let k=-2;k<=2;k++) {
@@ -149,6 +206,8 @@ function clump(roots:V[],r:Rng,season:Season,frost:number,young:boolean) {
 export function plantBeds(ground:Heightfield,tall:Forms,low:Forms,field:GardenSeasons) {
   const beds=clearances(),r=new Rng(741);
   walls(tall,ground,field,beds.clear);
+  creepers(tall,ground,field);
+  corners(low,ground,field,beds.clear);
   const groups=new Map<number,{season:Season;roots:V[]}>();
   for(const {clump:id,season,x,z} of gardenBamboo()) {
     if(!beds.clear(x,z,season==='spring'?.53:1,true)) continue;
