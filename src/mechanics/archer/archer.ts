@@ -325,7 +325,7 @@ export const ARCHER_AI = {
   abortCooldown: 0.6, // s before the next draw after an aborted one
   // --- a target whose hands are busy (isBusyHands) ---
   climbDrop: 4.2, // m of air under him from which one in the air counts (a plain jump on level ground rises ≈ 2.2 m)
-  climbDraw: 1.5, // s: the draw at such a target (else ARCHER.drawTelegraph)
+  climbDraw: 1.2, // s: the draw at such a target (else ARCHER.drawTelegraph)
   holdLeaveGrace: 0.4, // s after he leaves a hold in which nothing is loosed at him: the finished draw is held
   /** NO-DRAW ZONES (the lead's rules; the level only enforced them before). A target in a zone is not drawn on, and a draw
    *  under way when he enters one is called off (reason 'zone'): (1) A SHRINE IS A REST: within shrineR m (XZ) of a resume

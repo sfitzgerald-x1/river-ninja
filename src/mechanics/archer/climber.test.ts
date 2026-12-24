@@ -75,8 +75,8 @@ describe('the long draw at such a player', () => {
   for (const anim of [...HOLD_ANIMS, ...AIR_ANIMS])
     it(`${anim}, ${UP} m up: warned of for ${ARCHER_AI.climbDraw} s, and no arrow sooner`, () => {
       const r = shots(at(0, UP, 0), anim);
-      for (const d of r.told) expect(d).toBeGreaterThanOrEqual(1.5);
-      for (const s of r.warned) expect(s).toBeGreaterThanOrEqual(1.5 - EPS);
+      for (const d of r.told) expect(d).toBeGreaterThanOrEqual(1.2);
+      for (const s of r.warned) expect(s).toBeGreaterThanOrEqual(1.2 - EPS);
     });
   it('the drop is to what is under him: in the air 2 m over a platform she draws as ever', () => {
     const r = shots(at(0, UP, 0), 'fall', flatLevel([solid(box3(-2, 0, -2, 2, UP - 2, 2))]));
