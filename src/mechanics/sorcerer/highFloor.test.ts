@@ -8,6 +8,9 @@ import { scriptedInput } from '../../core/input';
 import { box3, distXZ, yawOf, type Vec3 } from '../../core/math';
 import { makeHit } from '../shared/damage';
 import { arena, at, flat, solid, spawn } from './testkit';
+import { buildJourney } from '../../world/ascent/journey';
+import { PhysicsWorld } from '../../core/physics';
+import { FLIGHT } from './flight';
 import { SORCERER } from './spells';
 
 const DECK_Y = 26.7;
@@ -142,7 +145,23 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
       return false;
     });
     console.log(`[highFloor] 7. rain on 26.7 m deck: seenMarks=${seenMarks}, badY=${badY}`);
-    expect(seenMarks, 'rain marks published on the deck').toBeGreaterThan(0);
+    expect(seenMarks, 'multiple rain marks published on the deck').toBeGreaterThanOrEqual(8);
     expect(badY, 'every mark lies on DECK_Y (none in air or on terrain below)').toBe(0);
+  });
+
+  it('8. seed-1 main journey audit: lists every sorcerer spawn where deckY would be set (expecting none on today\'s main)', () => {
+    const level = buildJourney(1);
+    const ph = new PhysicsWorld(level);
+    const set: string[] = [];
+    for (const sp of level.spawns.enemies) {
+      if (sp.class !== 'sorcerer' || sp.fightAt) continue;
+      const terr = ph.terrainHeight(sp.pos.x, sp.pos.z);
+      if (sp.pos.y > terr + FLIGHT.low) {
+        const top = ph.groundHeight(sp.pos.x, sp.pos.z, sp.pos.y + 0.5);
+        if (top.y > terr + FLIGHT.low && !top.solid?.slideTop) set.push(`#${sp.id} at (${sp.pos.x.toFixed(1)}, ${sp.pos.y.toFixed(1)}, ${sp.pos.z.toFixed(1)}) over terr ${terr.toFixed(1)}`);
+      }
+    }
+    console.log(`[highFloor] 8. seed-1 main sorcerer spawns with deckY set (${set.length}): ${set.join('; ') || 'none'}`);
+    expect(set, 'no sorcerer on seed-1 main has deckY set (Watch is off)').toEqual([]);
   });
 });

@@ -482,6 +482,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     }
     this.ground = new Ground(ctx.level, { ...(this.fightAt ?? this.post) });
     this.ground.deckY = this.deckY;
+    this.fire.deckY = this.deckY;
     this.fire.shut = (at) => wrongSide(ctx.physics, this, at.x, at.z);
     this.fire.announced = (c, r, until) => [...this.tells.values()].some((q) => q.until > until && distXZ(nearestOn(q.a, q.b, c), c) <= q.r + r);
     if (ctx.level.battles) this.ground.edge = (x, z) => !this.astray && wrongSide(ctx.physics, this, x, z);
@@ -1130,7 +1131,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   }
   // ---- a heart battle (shared/battle.ts, shared/turn.ts). He flies: he takes no place among those who press the player on foot.
   private stepBattle(ctx: SimContext): void {
-    this.astray = wrongSide(ctx.physics, this, this.pos.x, this.pos.z);
+    this.astray = wrongSide(ctx.physics, this, this.pos.x, this.pos.z) || (this.deckY !== null && this.ground!.at(ctx, this.pos.x, this.pos.z) === null);
     this.ground!.held = heldGround(ctx.physics, this) !== null;
     this.keeps = this.alive() && standsBy(ctx.physics, this);
     // (the blow that woke him was turned by the shared code, `receiveHit` never saw it)
