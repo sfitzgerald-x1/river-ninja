@@ -1,0 +1,80 @@
+import * as T from 'three';
+import { describe, expect, it } from 'vitest';
+import type { Solid } from '../../core/contract';
+import { WATCH_V2, watchV2Pieces } from '../../world/journey/watchV2';
+import { watchTower } from './watchTower';
+
+const solids:Solid[]=watchV2Pieces().map((p,i)=>({...p,id:WATCH_V2.firstId-i,group:WATCH_V2.group}));
+const tower=watchTower(solids)!;
+const {near,far}=tower.mesh(new T.MeshBasicMaterial());
+
+// The real cylinder, not its enclosing square or the motor's hidden boxes.
+function onBuilding(x:number,y:number,z:number) {
+  return solids.some(({box:{min,max},shape,tag})=>{
+    if(tag==='watch-footing'||y>max.y+.15||y<min.y-.15||x<min.x-.15||x>max.x+.15||z<min.z-.15||z>max.z+.15) return false;
+    const dy=Math.max(0,min.y-y,y-max.y);
+    if(shape==='cylinder') {
+      const dr=Math.max(0,Math.hypot(x-(min.x+max.x)/2,z-(min.z+max.z)/2)-(max.x-min.x)/2);
+      return dy*dy+dr*dr<=.15**2;
+    }
+    const dx=Math.max(0,min.x-x,x-max.x),dz=Math.max(0,min.z-z,z-max.z);
+    return dx*dx+dy*dy+dz*dz<=.15**2;
+  });
+}
+
+describe('the Watch below the falls',()=>{
+  it('only replaces its own solids and suppresses hidden mantle footings',()=>{
+    expect(watchTower(solids.filter(p=>p.tag!=='watch-shaft'))).toBeUndefined();
+    const foreign={...solids[0],group:99};
+    expect(watchTower([...solids,foreign])!.handled.has(foreign)).toBe(false);
+    expect(solids.filter(s=>s.tag==='watch-bay')).toHaveLength(6);
+    expect(solids.filter(s=>s.tag==='watch-footing').every(s=>tower.handled.has(s))).toBe(true);
+    expect(solids.filter(s=>s.tag==='watch-well').some(s=>tower.handled.has(s))).toBe(false);
+  });
+
+  it('keeps both silhouettes within 15 cm and one indexed draw per distance',()=>{
+    for(const mesh of [near,far]) {
+      const g=mesh.geometry,p=g.attributes.position;
+      expect(g.groups).toHaveLength(0);
+      expect(g.attributes.color.itemSize).toBe(4);
+      expect(g.attributes.color.count).toBe(p.count);
+      expect(g.index!.count/3).toBeLessThan(mesh===near?37000:6500);
+      expect(g.index!.array.every(i=>i<p.count)).toBe(true);
+      for(let i=0;i<p.count;i++) {
+        const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+        if(!onBuilding(x,y,z)) throw new Error(`${mesh.name}: stray point ${x}, ${y}, ${z}`);
+      }
+    }
+    expect(far.visible).toBe(false);
+    expect(far.castShadow).toBe(false);
+  });
+
+  it('runs an unbroken timber underside from step to step on the suspended flights',()=>{
+    const steps=solids.filter(s=>s.tag==='watch-stair' && s.box.max.y-s.box.min.y<1);
+    const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,1,0),0,.33);
+    const foot=({box:{min,max}}:Solid)=>new T.Vector3((min.x+max.x)/2,min.y,(min.z+max.z)/2);
+    let spans=0;
+    for(let i=1;i<steps.length;i++) {
+      const a=foot(steps[i-1]),d=foot(steps[i]);
+      if(a.distanceTo(d)>2) continue; // break for a landing
+      ray.ray.origin.lerpVectors(a,d,.5);
+      ray.ray.origin.y-=.22;
+      for(const mesh of [near,far]) expect(ray.intersectObject(mesh).length).toBeGreaterThan(0);
+      spans++;
+    }
+    expect(spans).toBeGreaterThan(50);
+  });
+
+  it('puts the walking surface underfoot at every exposed step, landing, bay and roof ring',()=>{
+    const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0),0,.29);
+    for(const {box:{min,max},tag} of solids) {
+      if(!['watch-stair','watch-landing','watch-bay','watch-band','watch-ledge','watch-roof'].includes(tag!)) continue;
+      const x=(min.x+max.x)/2,z=(min.z+max.z)/2;
+      ray.ray.origin.set(tag==='watch-roof'?max.x-.45:x,max.y+.15,z);
+      // Adjacent round steps overlap; there must be a tread at this exact
+      // height even when the one above it covers the centre of the disc.
+      const hits=ray.intersectObject(near);
+      if(!hits.some(h=>Math.abs(h.point.y-max.y)<.1)) throw new Error(`${tag}: missing top at ${x}, ${max.y}, ${z}`);
+    }
+  });
+});
