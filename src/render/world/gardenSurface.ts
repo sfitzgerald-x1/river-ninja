@@ -1,10 +1,10 @@
 import * as T from 'three';
 import { WATER_BOX, waterCalm, waterEdge } from '../../world/journey/palace/gardenWaters';
 
-// The 2 m heightfield leaves wet ground up to .85 m outside the analytic
-// bank near the koi basin. Run a metre under the bank and let terrain end
-// the visible water. Shared cut vertices keep the junction watertight.
-export const bankOverlap=1;
+// The 2 m heightfield leaves wet ground up to 1.12 m outside the
+// analytic bank at the arched bridge. Bury four rows beneath the grass;
+// shared cut vertices keep the junction watertight.
+export const bankOverlap=4/3;
 export function gardenSurface(y:number) {
   const {x0,z1}=WATER_BOX;
   const x1=WATER_BOX.x1+bankOverlap;
