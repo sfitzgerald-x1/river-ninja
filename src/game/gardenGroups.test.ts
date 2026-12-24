@@ -650,4 +650,33 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     p.step();
     expect(seen.length).toBe(countBeforeReset);
   }, T);
+
+  it('refill archer without hideId in stage.returns drops down the wall in DROP_S (1.8 s), then runs to her post without shooting on the way (Garrison ff1c3ed8)', () => {
+    const p = page(), { garden, stage, sim } = p;
+    p.go(p.foot); p.until(() => garden.entrance.active, 0.5, 'spring opens'); p.until(() => !garden.entrance.active, 12, 'opening ends');
+    const archer = stage.returns[1]!.find((r) => r.class === 'archer')!;
+    const d = stage.descents[1][0];
+    // Give her a wall drop (from on top of wall -> by[0] at landing foot -> post)
+    archer.from = { ...d.top };
+    archer.by = [{ ...d.foot }];
+    archer.after = 0;
+    const warnedBefore = p.warned.length;
+    garden.onStep({ arrivals: [{ groupId: G, act: 1, ids: [archer.id] }], entrance: [], waves: [], reset: [], won: [] }, sim.context(emptyInput(), FIXED_DT));
+    const man = p.enemy(archer.id)!;
+    expect(man, 'archer spawned from stage.returns without hideId').toBeDefined();
+    expect(off(man.pos, d.top), 'starts on top of wall, never on post').toBeLessThan(0.2);
+    // Mid-drop (~1.15 s): airborne in jump pose, accelerating down the wall (~30% of drop)
+    for (let n = 0; n < Math.round(1.15 / FIXED_DT); n++) p.step();
+    const vMid = man.view();
+    garden.pose(vMid);
+    expect([vMid.anim, vMid.grounded], 'airborne drop pose mid-wall').toEqual(['jump', false]);
+    expect(man.pos.y, 'descending between top and foot').toBeLessThan(d.top.y - 0.5);
+    expect(man.pos.y, 'not yet on ground at 1.15 s').toBeGreaterThan(d.foot.y + 0.5);
+    // At 1.85 s (just past DROP_S = 1.8 s): reached landing foot, now running to post
+    for (let n = 0; n < Math.round(0.7 / FIXED_DT); n++) p.step();
+    expect(Math.abs(man.pos.y - d.foot.y), 'landed at foot by ~1.85 s').toBeLessThan(1.5);
+    // Still zero warnings while en route; reaches post cleanly
+    expect(p.warned.slice(warnedBefore).filter((id) => id === archer.id), 'does not shoot before reaching post').toEqual([]);
+    p.until(() => off(man.pos, archer.to) < 0.25, 8, 'reaches her post');
+  }, T);
 });

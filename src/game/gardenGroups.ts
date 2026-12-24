@@ -152,8 +152,8 @@ export interface GardenGroupsBattle extends GardenBattle {
   settle(): void;
 }
 
-/** One on his way to his post, over `path`; the last leg is an arc where `leaps`. `wait`: s before he sets out, `secs`: how long he takes, `t`: s since he was called, `len`: m of it. */
-interface Lead { man: Actor; path: Vec3[]; leaps: boolean; len: number; wait: number; secs: number; t: number; hp: number }
+/** One on his way to his post, over `path`; if `dropSecs > 0`, the first leg (`path[0] -> path[1]`) is a real DROP_S wall drop before running the rest; the last leg is an arc where `leaps`. */
+interface Lead { man: Actor; path: Vec3[]; dropSecs: number; leaps: boolean; len: number; wait: number; secs: number; t: number; hp: number }
 /** The entrance under way. `wait`: s until his door is open, `secs`: how long his own part takes, `t`: how much of it has run. `watches`: spring's opening, in which he only looks on.
  *  `amid`: he comes into a fight under way, and nobody else moves meanwhile. */
 interface EntranceCue { at: number; cue: 'leap' | 'land' | 'scrape' | 'draw' | 'slam'; seconds?: number; fired?: boolean }
@@ -473,28 +473,41 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       path.push({ x: p.x, y: sim.physics.groundHeight(p.x, p.z, last.y + 0.6).y, z: p.z });
     }
     path.push(copy3(c.to));
-    const len = path.reduce((s, p, i) => (i ? s + dist3(path[i - 1], p) : 0), 0), secs = Math.max(0.2, Math.min(len / LEAD.speed, LEAD.most));
-    const lead: Lead = { man, path, leaps, len, wait, secs, t: 0, hp: man.hp() };
+    const drops = Boolean((c as { drops?: true }).drops) || (path.length >= 2 && path[0].y - path[1].y > 3);
+    const dropSecs = drops ? DROP_S : 0;
+    const runPath = drops ? path.slice(1) : path;
+    const len = runPath.reduce((s, p, i) => (i ? s + dist3(runPath[i - 1], p) : 0), 0);
+    const runSecs = len > 0.05 ? Math.max(0.2, Math.min(len / LEAD.speed, Math.max(0.2, LEAD.most - dropSecs))) : 0;
+    const secs = dropSecs + runSecs;
+    const lead: Lead = { man, path, dropSecs, leaps, len, wait, secs, t: 0, hp: man.hp() };
     leads.set(c.id, lead);
     put(man, c.from);
     standsByWhile(man, () => leads.get(c.id) === lead);
   }
   const share = (l: Lead): number => clamp((l.t - l.wait) / l.secs, 0, 1);
-  /** Where he is after the share `u` of his way, and is he in his leap? */
-  function wayAt({ path, leaps }: Lead, u: number): { pos: Vec3; leaping: boolean } {
-    const legs = path.slice(1).map((p, i) => dist3(path[i], p));
-    let left = u * legs.reduce((a, b) => a + b, 0);
+  /** Where he is after the share `u` of his way, and is he in his leap/drop? */
+  function wayAt({ path, dropSecs, leaps, secs }: Lead, u: number): { pos: Vec3; leaping: boolean } {
+    const e = u * secs;
+    if (dropSecs > 0 && path.length >= 2 && e < dropSecs) {
+      const v = clamp(e / dropSecs, 0, 1), h = clamp(v / DROP.out, 0, 1), f = clamp((v - DROP.falls) / (1 - DROP.falls), 0, 1);
+      const a = path[0], b = path[1];
+      return { pos: { x: a.x + (b.x - a.x) * h, y: a.y + (b.y - a.y) * f * f, z: a.z + (b.z - a.z) * h }, leaping: true };
+    }
+    const runPath = dropSecs > 0 ? path.slice(1) : path;
+    const runU = dropSecs > 0 ? (secs > dropSecs + 1e-6 ? clamp((e - dropSecs) / (secs - dropSecs), 0, 1) : 1) : u;
+    const legs = runPath.slice(1).map((p, i) => dist3(runPath[i], p));
+    let left = runU * legs.reduce((a, b) => a + b, 0);
     for (let i = 0; i < legs.length; i++) {
       const last = i === legs.length - 1;
       if (left > legs[i] && !last) {
         left -= legs[i];
         continue;
       }
-      const v = legs[i] > 1e-6 ? clamp(left / legs[i], 0, 1) : 1, pos = lerp3(path[i], path[i + 1], v), leaping = leaps && last && v < 1;
+      const v = legs[i] > 1e-6 ? clamp(left / legs[i], 0, 1) : 1, pos = lerp3(runPath[i], runPath[i + 1], v), leaping = leaps && last && v < 1;
       if (leaping) pos.y += 4 * LEAP.arc * v * (1 - v);
       return { pos, leaping };
     }
-    return { pos: copy3(path[path.length - 1]), leaping: false };
+    return { pos: copy3(runPath[runPath.length - 1]), leaping: false };
   }
   /** `ctx`: the fight's step; without one an entrance plays, and nobody can touch him. */
   function stepLeads(dt: number, ctx?: SimContext): void {
@@ -532,7 +545,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         if (!inSim(id)) raise(act, id);
         continue;
       }
-      const c = (hideId === undefined ? comers(act) : (stage.returns[act] ?? [])).find((q) => q.id === id) ?? fromHide(id, hideId, k, ids.length);
+      const c = (hideId === undefined ? [...comers(act), ...(stage.returns[act] ?? [])] : (stage.returns[act] ?? [])).find((q) => q.id === id) ?? fromHide(id, hideId, k, ids.length);
       if (!c && hideId === undefined && stage.classOf(id) === 'blade') {
         wallReds.push(id);
         continue;
