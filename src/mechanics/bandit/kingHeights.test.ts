@@ -108,6 +108,45 @@ describe('the Bandit King and a player on another floor', () => {
   }, T);
 });
 
+describe('the Bandit King and a player who steps off a roof he had no way to', () => {
+  // (that no way led to the roof must not outlast the step: he asks for a way to where the player is now)
+  it.each([
+    ['onto the east bridge', [22.5, 6.02, -145], null],
+    ['into the stream', [24.5, 3.22, -145.5], null],
+    ['onto the east bridge, he in the stream beside it', [22.5, 6.02, -145], [22, 2.95, -143]],
+  ] as [string, P3, P3 | null][])('%s: within 4 s he is 2 m nearer or has begun an attack, and he hits', (name, to, king) => {
+    const spawn = theKing(journey());
+    const w = setupReal([structuredClone(spawn)], { ...spawn.pos, x: spawn.pos.x + 3 }, journey(), 0, { henchmen: false, check: false, autoRespawn: false });
+    const k = w.king(), p = w.player, ph = w.sim.physics;
+    const on = ([x, y, z]: P3): Vec3 => ({ x, y: ph.groundHeight(x, z, y + 0.4).y + 0.001, z });
+    for (let i = 0; i < 180 && !k.bossInfo().engaged; i++) w.step();
+    Object.assign(k.pos, spawn.pos);
+    const held = (at: Vec3, i: number): void => {
+      Object.assign(p.pos, at);
+      Object.assign(p.vel, { x: 0, y: 0, z: 0 });
+      p.health.hp = p.health.max;
+      if (i % 30 === 0) k.notice(w.ctx(), { ...at }, 'group');
+      w.step();
+    };
+    const roof = on([14.5, 15.01, -159.5]), at = on(to);
+    for (let i = 0; i < 15 * 60; i++) held(roof, i);
+    expect(k.cannotReach(), 'no way leads to the roof').toBe(true);
+    if (king) Object.assign(k.pos, on(king));
+    const d0 = distXZ(k.pos, at);
+    let begun = Infinity, hits = 0, telling = k.view().telegraph !== undefined;
+    for (let i = 0; i < 16 * 60; i++) {
+      held(at, i);
+      const tell = k.view().telegraph !== undefined;
+      if ((tell && !telling) || distXZ(k.pos, at) <= d0 - 2) begun = Math.min(begun, i / 60);
+      telling = tell;
+      if (p.health.hp < p.health.max) hits++;
+    }
+    console.log(`[king heights] off the roof ${name}: under way or striking after ${begun.toFixed(2)} s, ${hits} hits in 16 s, ${d0.toFixed(1)} m off, then ${distXZ(k.pos, at).toFixed(1)}`);
+    expect(begun, 's until he is under way or strikes').toBeLessThanOrEqual(4);
+    expect(hits, 'hits').toBeGreaterThanOrEqual(1);
+  }, T);
+});
+
 describe('the Bandit King and a player in the slot by the south tower, 1.0 m wide', () => {
   it.each([
     [10.5, 'his post', null], [12.5, 'his post', null],
@@ -148,6 +187,23 @@ describe('what stays as it was', () => {
     expect(a.attacks[0]).toBeLessThanOrEqual(4);
     expect(a.walked, 'm walked').toBeLessThanOrEqual(12);
     expect(a).toEqual(b);
+  }, T);
+  // (his rule for another floor once had him ask for a way up there again and again, and lose the one he was on: 403 m in a minute instead of 204, and no attack either way)
+  it.each([[14.5, 15.01, -159.5], [13, 15.81, -161.7]] as P3[])('the tower at his fort, (%f, %f, %f), no way up and no line from below: he runs no more than without the rules', (...at) => {
+    const a = play(journey(), theKing(journey()), at, null, 60);
+    KING_TEST.heights = false;
+    const b = play(journey(), theKing(journey()), at, null, 60);
+    console.log(told('on the tower', a), told('on the tower, the rules off', b));
+    expect(a.walked, 'm run in a minute').toBeLessThanOrEqual(b.walked * 1.1);
+    expect(a.attacks.length, 'attacks').toBeGreaterThanOrEqual(b.attacks.length);
+  }, T);
+  it('a roof in the west of his fort, no way up: he finds a place from which he throws, farther off than his range', () => {
+    const a = play(journey(), theKing(journey()), [-23.5, 12.01, -121.5], null, 40);
+    KING_TEST.heights = false;
+    const b = play(journey(), theKing(journey()), [-23.5, 12.01, -121.5], null, 40);
+    console.log(told('on the western roof', a), told('on the western roof, the rules off', b));
+    expect(a.attacks.length, 'attacks').toBeGreaterThanOrEqual(4);
+    expect(b.attacks.length, 'the rules off: never').toBe(0);
   }, T);
   it('a roof with no way up, 5 m: the cleaver or the leap as before, no running to and fro', () => {
     const roof = () => flatLevel([solid({ min: { x: 6, y: 0, z: -4 }, max: { x: 14, y: 5, z: 4 } }, 'stone')]);

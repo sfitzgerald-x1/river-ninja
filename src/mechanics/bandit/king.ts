@@ -1506,7 +1506,8 @@ export class BanditKing implements BossActor {
       asked.at = ctx.time;
       // a goal on another floor: a way that ends on THAT floor first; a proven "no" to it, and he asks as ever (a way to right below it, to throw or leap from)
       const no = this.noFloorWay;
-      const other = this.onAnotherFloor(ctx, asked.goal) && !(no && ctx.time < no.until && distXZ(no.goal, asked.goal) <= 3);
+      // (nor where the reach check has just proven that none leads there, a roof: it asks the same, and asked again he lost the way he was on and ran to and fro in his court)
+      const other = this.onAnotherFloor(ctx, asked.goal) && !this.fromDeadSpot(ctx, asked.goal) && !(no && ctx.time < no.until && distXZ(no.goal, asked.goal) <= 3);
       let r = this.findWay(ctx, 'plan', asked.goal, other ? KING_AI.perchDy : Infinity, true);
       if (other && r === null) {
         this.noFloorWay = { goal: { ...asked.goal }, until: ctx.time + KING_AI.noFloorWayFor };
@@ -1774,10 +1775,16 @@ export class BanditKing implements BossActor {
         const uz = (at.z - q.z) / dq;
         return lane(q) && lane({ x: q.x + ux * 0.3, y: q.y, z: q.z + uz * 0.3 }) && lane({ x: q.x - ux * 0.3, y: q.y, z: q.z - uz * 0.3 });
       };
+      const had = this.holdSpot;
       this.holdSpot = this.findSpot(ctx, at, [range - 0.5, range - 2.5, 5, 3.5], (q) => distXZ(q, at) <= range && robust(q));
       // nowhere within his range (a player in a slot too narrow for him): from farther off, as far as the cleaver is thrown; he ran to and fro between his camp's gates
       // (on the player's floor where his own has none: from the bed of a stream he goes up there by his route)
-      if (!this.holdSpot && KING_TEST.heights) this.holdSpot = this.findSpot(ctx, at, KING_AI.farSpots, robust) ?? this.findSpot(ctx, at, KING_AI.farSpots, robust, ctx.physics.groundHeight(at.x, at.z, at.y + 0.1).y);
+      // (places are looked for at his own height: on his way through a dip he finds none, and keeps the one he has while the cleaver still flies from there)
+      if (!this.holdSpot && KING_TEST.heights && had && distXZ(had, at) <= Math.max(...KING_AI.farSpots) + 0.5 && robust(had)) this.holdSpot = had;
+      if (!this.holdSpot && KING_TEST.heights && ctx.time >= this.farSearchAt) {
+        this.holdSpot = this.findSpot(ctx, at, KING_AI.farSpots, robust) ?? this.findSpot(ctx, at, KING_AI.farSpots, robust, ctx.physics.groundHeight(at.x, at.z, at.y + 0.1).y);
+        this.farSearchAt = ctx.time + 1; // (two rings of places: not every step while there is none)
+      }
       this.holdSpotUntil = ctx.time + 1;
     }
     // (walked onto exactly: a spot's lane was tested at the spot — stopping 0.5 m short of it left him laneless, for good)
@@ -1786,6 +1793,8 @@ export class BanditKing implements BossActor {
     // a cleaver lane from where he stands at a target a little beyond the range: throw anyway (the cadence holds)
     if (d <= KING_AI.throwRangeMax && lane(this.pos) && this.decideIn <= 0 && this.grounded && ctx.time >= this.throwReadyAt) this.startAttack(ctx, 'throw', at);
   }
+  /** When he next looks for a throwing place farther off than his range. */
+  private farSearchAt = -Infinity;
   /** OPEN CAMP ruling 4: no walkable route reaches the player (his henchmen hold their ground too). */
   cannotReach(): boolean {
     return this.unreachable;
