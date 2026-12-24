@@ -137,8 +137,10 @@ export class March {
       const i = this.moving, b = boots[i];
       const phase = (distance - this.start) / this.length;
       const u = smoothstep(0.04, 0.96, phase);
-      // Accelerate off the rear sole without pausing at full extension.
-      const t = Math.min(1, Math.max(0, (phase - 0.026) / 0.92));
+      // The rear heel comes up while the forefoot is still loaded. Delay
+      // both travel and clearance until after the roll, not the whole leg.
+      const release = 0.15;
+      const t = Math.min(1, Math.max(0, (phase - release) / (0.946 - release)));
       const ramp = 0.12;
       const flat = t < ramp ? t * t / (2 * ramp) : t > 1 - ramp
         ? 1 - ramp - (1 - t) ** 2 / (2 * ramp) : t - ramp / 2;
@@ -153,21 +155,22 @@ export class March {
       b.toe.lerpVectors(b.from, b.landing, travel);
       b.angle = this.takeoffYaw + angleDiff(this.takeoffYaw, v.yaw + toeOut(i)) * u;
       const arc = Math.sin(Math.PI * u);
+      const clearance = arc * smoothstep(release, 0.32, phase);
       if (this.climbing) {
         // Lift before advancing past either nosing; the final descent is
         // vertical, not a diagonal through the leading corner of the step.
-        b.toe.y = b.from.y + this.rise * smoothstep(0.03, 0.29, phase) +
+        b.toe.y = b.from.y + this.rise * smoothstep(release, 0.33, phase) +
           (b.landing.y - b.from.y - this.rise) * smoothstep(0.3, 0.6, phase);
       }
       // Roll off the toe, then lower the heel before the forefoot. The IK
       // target is the ball, so raise it by the lifted end's lever arm.
-      const push = smoothstep(0.04, 0.24, phase) * (1 - smoothstep(0.24, 0.58, phase));
+      const push = smoothstep(0.035, 0.17, phase) * (1 - smoothstep(0.2, 0.58, phase));
       const land = smoothstep(0.53, 0.8, phase) * (1 - smoothstep(0.88, 0.98, phase));
-      this.pitch = (this.climbing ? 0.16 : 0.32) * push - (this.climbing ? 0.12 : 0.22) * land;
+      this.pitch = (this.climbing ? 0.23 : 0.32) * push - (this.climbing ? 0.12 : 0.22) * land;
       // A stair supports the heel only as far back as the tread edge.
       const heel = this.climbing ? this.stride / scale - toeRoom : 0.211;
       const pivot = (this.pitch > 0 ? 0.094 : -heel) * Math.sin(this.pitch);
-      b.toe.y += scale * (pivot + (this.climbing ? 0.078 : 0.092) * arc);
+      b.toe.y += scale * (pivot + (this.climbing ? 0.078 : 0.092) * clearance);
       b.phase = u;
       if (phase < 1) {
         this.lift = arc;

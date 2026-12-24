@@ -170,7 +170,7 @@ describe('Shogun on the garden seal', () => {
       for (let i = 0; i < position.count; i++) {
         if (swatch.getX(i) === joints.indexOf(`boot${side}`)) vertices.push(new T.Vector3().fromBufferAttribute(position, i));
       }
-      return { side, boot, vertices, strikes: [0, 0, 0], raised: false };
+      return { side, boot, vertices, strikes: [0, 0, 0], rolls: [0, 0, 0], raised: false, rolled: false };
     });
     const point = new T.Vector3();
     let worst = 0, splay = Infinity, bend = Infinity, clearance = Infinity, support = 0;
@@ -197,10 +197,19 @@ describe('Shogun on the garden seal', () => {
           point.copy(vertex).applyMatrix4(boot.matrixWorld).add(pos);
           gap = Math.min(gap, point.y - floor(point.z));
         }
-        if (gap > 0.05) sole.raised = true;
+        if (gap > 0.05) {
+          sole.raised = true;
+          sole.rolled = false;
+        }
         // Count where the boot arrives, not where the pelvis is: the
         // first heel reaches the step before the root starts to climb.
         const tread = Math.round((floor(ankle.z + z) - 80) / rise);
+        // Toe still on stone with the heel at least 8 degrees above it,
+        // not just a pointed foot after the whole boot has left the floor.
+        if (gap < 0.012 && toeUp < -0.14 && !sole.rolled) {
+          sole.rolls[tread]++;
+          sole.rolled = true;
+        }
         if (gap < 0.02 && sole.raised) {
           if (toeUp > 0.025) sole.strikes[tread]++;
           sole.raised = false;
@@ -218,7 +227,11 @@ describe('Shogun on the garden seal', () => {
     expect(clearance).toBeGreaterThan(-0.001);
     expect(support).toBeLessThan(0.01);
     expect([...planted]).toEqual([0, 1, 2]);
-    for (const sole of soles) expect(sole.strikes[0]).toBeGreaterThanOrEqual(2);
+    for (const sole of soles) {
+      expect(sole.strikes[0]).toBeGreaterThanOrEqual(2);
+      expect(sole.rolls[0]).toBeGreaterThanOrEqual(2);
+    }
+    expect(soles[0].rolls[1] + soles[1].rolls[1]).toBe(1);
     for (const tread of [1, 2]) expect(soles[0].strikes[tread] + soles[1].strikes[tread]).toBe(1);
   });
 
