@@ -50,6 +50,8 @@ import { CLEAR_CROWNS_ON } from './journey/sakuraBlend';
 import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
 import { FALLS_HILL_ON } from './fallsHill';
 import { FORK_BANK_ON } from './forkBank';
+import { COVE_RIM_ON } from './coveRim';
+import { MAUSOLEUM_ON } from './journey/mausoleum';
 import { KING_ROCK_ON } from './kingRock';
 import { PALACE_GROUND_ON } from './relief';
 import { RING_GROUND_ON } from './ringGround';
@@ -89,6 +91,8 @@ const LATER: Record<string, { on: boolean }> = {
   DEN_ON,
   DEN_WAY_ON,
   EMPRESS_DEN_ON,
+  COVE_RIM_ON,
+  MAUSOLEUM_ON,
   EMPRESS_WOODS_ON,
   FALLS_HILL_ON,
   FAR_BANK_ON,
