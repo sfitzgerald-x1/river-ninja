@@ -1,4 +1,5 @@
 {
+  "prNamedCaseFiles": ["src/world/journey/summerKeepers.played.test.ts"],
   "nightlySeedRepeats": {
     "src/game/sakuraShrine.test.ts": {
       "1. where he is put back > seed 1, the gate shut: on the ground before the bridge, clear of the gate, looking over the bridge": [2, 3],
@@ -84,6 +85,9 @@
     }
   },
   "required": {
+    "src/world/journey/summerKeepers.played.test.ts": [
+      "the saves > a run saved at the River shrine's old id comes back before the gate, on open ground, the gate shut"
+    ],
     "src/world/journey/palace/shrineRest.test.ts": [
       "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds alive",
       "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds alive (19 repeat trials)",
