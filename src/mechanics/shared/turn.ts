@@ -357,12 +357,15 @@ export class SharedTurn {
   }
 
   /** `warning`: s of warning before this attack, never more than until its first hit (read when an opening's first turn goes to the longest, and with two lanes).
-   *  `last` (two lanes): s until its last hit is over at the latest. Known, it may begin and be over before the other lane's hit is due; unknown, only after it. */
-  ask(id: number, now: number, owed = false, warning = 0, last = Infinity): boolean {
+   *  `last` (two lanes): s until its last hit is over at the latest. Known, it may begin and be over before the other lane's hit is due; unknown, only after it.
+   *  `fromRing` (acts): one of the ring's reds asks for a THROW from where he waits: the place he lacks is not asked of him. Unlike `owed` it puts him
+   *  nowhere in the queue but where his waiting does. Absent: as ever. */
+  ask(id: number, now: number, owed = false, warning = 0, last = Infinity, fromRing = false): boolean {
     if (this.pausedAt !== null) return false;
     this.step(now);
     if (this.isHeld(id, now)) return false;
-    if (!owed && this.ringed?.has(id) && !this.places.has(id)) {
+    // (`fromRing`: a throw from the ring, where he waits without a place. It needs no place, and has no more right to the turn than anybody's asking.)
+    if (!owed && !fromRing && this.ringed?.has(id) && !this.places.has(id)) {
       const q = this.waiters.get(id);
       if (q) q.asked = -Infinity; // (he waits for a place, not for a turn)
       return false;

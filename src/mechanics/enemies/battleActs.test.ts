@@ -3633,7 +3633,8 @@ describe('fodder off its turn cuts him off (`holds`)', () => {
       { ...who(ids3[1], -1.2, 1.5), fodder: true },
       { ...who(ids3[2], 1.2, 1.5), fodder: true },
     ];
-    const f = real(reds, [{ company: ids3, holds: [PT] }], [], []);
+    // One place: both stay behind. With two the second blade flanks into view (next row).
+    const f = real(reds, [{ company: ids3, holds: [PT], press: 1 }], [], []);
     const world = f.w.sim.physics;
     const tellsOf = (from: number, to: number) =>
       f.tells(ids3[1], ids3[2]).filter((e) => e.time >= from - 1e-6 && e.time <= to + 1e-6);
@@ -3652,7 +3653,7 @@ describe('fodder off its turn cuts him off (`holds`)', () => {
     expect((first.p as { duration?: number }).duration ?? 0, 'warning ≥ 0.8 s').toBeGreaterThanOrEqual(TURN.behindWarningSec - 1e-6);
 
     // Second part: a holder let go counts in fodderView again from THAT EXACT STEP (resets the 3 s behind-him clock immediately)
-    const g = real(reds, [{ company: ids3, holds: [PT] }], [], []);
+    const g = real(reds, [{ company: ids3, holds: [PT], press: 1 }], [], []);
     const gw = g.w.sim.physics;
     g.run(2.2); // 9611 holds PT in view; behind-him clock has been running for ~2.2 s (0.8 s from firing)
     expect(cutOffFor(gw, ids3[0])).toBe(PT);
@@ -3665,6 +3666,29 @@ describe('fodder off its turn cuts him off (`holds`)', () => {
     // Run another 1.8 s (past t = 3.0 s, to t = 4.0 s) while 9611 stays in view in front: behind-him reds MUST NOT fire!
     g.run(1.8);
     expect(g.tells(ids3[1], ids3[2]), 'holder back in view on that step kept behind-him reds quiet past 3 s').toEqual([]);
+  });
+  it('with two places the second rear blade flanks into view; only a visible slash warns before grace', () => {
+    const PT = at(0, 0, 14);
+    const ids3 = [9611, 9612, 9613];
+    // 9611 right in front at PT (holder in view), 9612 and 9613 behind the player (at z = 1.5, player at z = 5 looking +z)
+    const reds: EnemySpawn[] = [
+      { ...who(ids3[0], 0, 14), fodder: true },
+      { ...who(ids3[1], -1.2, 1.5), fodder: true },
+      { ...who(ids3[2], 1.2, 1.5), fodder: true },
+    ];
+    const f = real(reds, [{ company: ids3, holds: [PT] }], [], []);
+    let checked = 0;
+    f.run(TURN.behindGraceSec - FIXED_DT, () => {
+      const tells = f.tells(...ids3);
+      for (const e of tells.slice(checked)) {
+        const tell = e.p as { enemyId: number; kind: string; duration: number };
+        const n = f.of(tell.enemyId);
+        expect(inPicture(f.w.ctx(), at(n.pos.x, 1, n.pos.z))).toBe(true);
+        expect(tell).toMatchObject({ kind: 'slash', duration: NINJA.slashTelegraph });
+      }
+      checked = tells.length;
+    });
+    expect(f.tells(ids3[2]).length).toBeGreaterThan(0);
   });
   it('only classes reading cutOffFor (reds) take points: a fodder bandit right at the point does not take a hold slot', () => {
     // GUARDS battle.ts cutOffs: `canCutOff === true`

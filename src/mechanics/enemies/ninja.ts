@@ -16,7 +16,7 @@ import { deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge,
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround, supportOnCap } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { isPlayerActor } from '../shared/player';
-import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
+import { inPicture, assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
 import { denseDepth } from '../shared/growth';
 import { chestOf, yawToward } from '../shared/targeting';
 import { clearStarGuard, makeStarGuard, starEvadeView, type StarEvasion, type StarThrow } from '../shared/starGuard';
@@ -2839,7 +2839,27 @@ export class NinjaActor implements EnemyActor {
     const hanging = Math.abs(dy) > NINJA_AI.meleeLevel && clearShot && p.view().anim === 'ledgeHang';
     const outOfReach = this.unreachable || hanging;
     if (!this.mayClose || hanging) squad.releaseMelee(this.id);
-    if (squad.melee.has(this.id)) role = 'melee';
+    // A place is for pressing on foot. Don't let a refused bid keep a blade at throwing distance.
+    const turn = this.fodder && battleOf(ctx.level, this.groupId)?.acts?.length ? squad.turn : null;
+    const press = turn && this.mayClose && !outOfReach;
+    const atRing = turn?.ring(this.id) && Math.abs(dy) <= NINJA_AI.meleeLevel;
+    if (turn && (press || atRing)) {
+      const visible = clearShot && this.grounded && this.throwCooldown <= 0 && ctx.time >= this.ambushStrikeAt
+        && dxz >= NINJA.throwRangeMin && dxz <= NINJA.throwRangeMax && inPicture(ctx, { ...this.pos, y: this.pos.y + H / 2 });
+      // Keep at most one ring bid live, never with 'owed' priority. A placed bidder closes while he waits.
+      if (atRing && !visible) squad.releaseThrow(this.id);
+      if (visible && p && (squad.throwers.has(this.id) || squad.throwers.size < NINJA.throwTokens)
+          && (!atRing || squad.requestThrow(this.id)) && !this.starsComeIn(ctx.time)
+          && turn.ask(this.id, ctx.time, false, NINJA.throwTelegraph, Infinity, !!atRing)) {
+        if (!atRing) squad.requestThrow(this.id);
+        this.role = 'throw';
+        this.startThrow(ctx, p, NINJA.throwTelegraph);
+        return;
+      }
+    }
+    if (press && this.meleeRearm <= 0 && squad.requestMelee(this.id)) role = 'melee';
+    else if (atRing) role = 'hold';
+    else if (squad.melee.has(this.id)) role = 'melee';
     else if (squad.throwers.has(this.id)) role = 'throw';
     // PUNISH RECOVERY: a player seen recovering inside this ninja's slash reach is worth a free token at once (the
     // re-arm delay is waived; the token limit, slash spacing and the full telegraph still apply)
