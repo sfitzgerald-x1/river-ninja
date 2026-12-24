@@ -433,7 +433,7 @@ export class Fire {
     }
     const tellId = nextTellId(ctx, this.ownerId);
     this.ring = { centre: { ...centre }, tellId, reach, litAt: null, hit: new Set() };
-    ctx.events.emit('groundTell', { ownerId: this.ownerId, kind: 'fireRing', a: { ...centre }, radius: R.outer, halfWidth: RING_HALF, reach, duration: warn + R.closeTime, dangerStart: warn, hurtHeight: SORCERER.patch.hurtHeight, startTime: ctx.time, tellId, litEvent: true, ...(this.deckY !== null ? { deckY: this.deckY } : {}) });
+    ctx.events.emit('groundTell', { ownerId: this.ownerId, kind: 'fireRing', a: { ...centre }, radius: R.outer, halfWidth: RING_HALF, reach, duration: warn + R.closeTime, dangerStart: warn, hurtHeight: SORCERER.patch.hurtHeight, startTime: ctx.time, tellId, litEvent: true, ...(this.deckY !== null ? { deckY: centre.y } : {}) });
   }
   light(ctx: SimContext): void {
     if (!this.ring || this.ring.litAt !== null) return;
@@ -560,7 +560,7 @@ export class Fire {
     const C = SORCERER.cage;
     const tellId = nextTellId(ctx, this.ownerId);
     this.cage = { centre: { ...centre }, tellId, litAt: null, lies: false, fans: C.fans.most, sides: new Map(), burned: new Map() };
-    ctx.events.emit('groundTell', { ownerId: this.ownerId, kind: 'fireCage', a: { ...centre }, radius: C.radius, halfWidth: CAGE_HALF, duration: warn + C.stands, dangerStart: warn, hurtHeight: C.hurtHeight, startTime: ctx.time, tellId, litEvent: true , ...(this.deckY !== null ? { deckY: this.deckY } : {}) });
+    ctx.events.emit('groundTell', { ownerId: this.ownerId, kind: 'fireCage', a: { ...centre }, radius: C.radius, halfWidth: CAGE_HALF, duration: warn + C.stands, dangerStart: warn, hurtHeight: C.hurtHeight, startTime: ctx.time, tellId, litEvent: true , ...(this.deckY !== null ? { deckY: centre.y } : {}) });
   }
   /** It goes along with him: told on every step on which its middle has moved. */
   moveCage(ctx: SimContext, to: Vec3): void {

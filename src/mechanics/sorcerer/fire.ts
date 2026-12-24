@@ -277,7 +277,9 @@ export class Fireballs {
     f.markOf = v;
     const at = comesDown(ctx.physics, pos, r.lights[0].at.y);
     const S = SORCERER.storm;
-    f.mark = at && { x: at.x, y: at.y, z: at.z, radius: SORCERER.patch.radius, left: 0, of: S.hang + l.eight * S.every + (l.at.y + S.height - at.y) / S.fall, ...(this.deckY !== null ? { deckY: this.deckY } : {}) };
+    const offEdge = this.deckY !== null && at !== null && at.y < this.deckY - 3.0;
+    const onTerr = at !== null && Math.abs(at.y - ctx.physics.terrainHeight(at.x, at.z)) < 0.05;
+    f.mark = at && !offEdge ? { x: at.x, y: at.y, z: at.z, radius: SORCERER.patch.radius, left: 0, of: S.hang + l.eight * S.every + (l.at.y + S.height - at.y) / S.fall, ...(this.deckY !== null && !onTerr ? { deckY: at.y } : {}) } : null;
   }
   /** THE MARKS OF THE RAIN as things stand now: one for each ball that hangs or falls and will reach the ground. (One array, and the same marks in it) */
   marks(): readonly RainMarkView[] {
