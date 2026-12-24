@@ -164,4 +164,70 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
     console.log(`[highFloor] 8. seed-1 main sorcerer spawns with deckY set (${set.length}): ${set.join('; ') || 'none'}`);
     expect(set, 'no sorcerer on seed-1 main has deckY set (Watch is off)').toEqual([]);
   });
+
+  it('9. narrow 26.7 m gallery deck, player straight under him (0.5 m): ring warning opens within 4 s on DECK_Y, star mid-cast hurts him', () => {
+    const level = flat({ solids: [solid(box3(-5, DECK_Y - 1, -5, 5, DECK_Y, 5), { tag: 'deck' })] });
+    const w = arena([spawn(2164, at(4.2, DECK_Y, 4.2), -Math.PI * 0.75)], at(3.8, DECK_Y, 3.8), { level, maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    const hp0 = s.hp();
+    let ringAt = Infinity;
+    let ringY = NaN;
+    let hurt = false;
+    w.run(10, () => lookAt(w.player.pos, s.pos), () => {
+      const tell = w.events('groundTell', (e) => e.ownerId === s.id && e.kind === 'fireRing')[0];
+      if (tell && ringAt === Infinity) {
+        ringAt = w.sim.time;
+        ringY = (tell.p.a as Vec3).y;
+      }
+      if (!hurt && s.view().telegraph === 'fire') {
+        const r = s.receiveHit(makeHit(w.player, s, { kind: 'shuriken', damage: 8, knockback: 0 }), w.ctx());
+        if (r.applied) hurt = true;
+      }
+      return ringAt < Infinity && hurt;
+    });
+    console.log(`[highFloor] 9. narrow gallery underfoot: ringAt=${ringAt.toFixed(2)} s (bar <= 4 s), ringY=${ringY.toFixed(2)} m, hurt=${hurt}`);
+    expect(ringAt, 'ring warning opens within 4 s').toBeLessThanOrEqual(4);
+    expect(Math.abs(ringY - DECK_Y), 'ring mark lies on DECK_Y').toBeLessThan(0.15);
+    expect(hurt, 'mid-cast shuriken hurts him').toBe(true);
+    expect(s.hp()).toBe(hp0 - 8);
+  });
+
+  it('10. narrow 26.7 m gallery deck, player straight under him ON STAIR STEPS (ring forbidden): warps within 2.5 s of cast due and casts within 4 s after', () => {
+    const level = flat({
+      solids: [
+        solid(box3(-6, DECK_Y - 1, -6, 6, DECK_Y, 6), { tag: 'deck' }),
+        solid(box3(2.5, DECK_Y, 2.5, 5.5, DECK_Y + 0.3, 5.5), { tag: 'step' }),
+        solid(box3(3.2, DECK_Y, 3.2, 5.5, DECK_Y + 0.6, 5.5), { tag: 'step' }),
+        solid(box3(3.9, DECK_Y, 3.9, 5.5, DECK_Y + 0.9, 5.5), { tag: 'step' }),
+      ],
+    });
+    const w = arena([spawn(2165, at(4.4, DECK_Y, 4.4), -Math.PI * 0.75)], at(4.0, DECK_Y + 0.9, 4.0), { level, maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    let warpAt = Infinity;
+    let castAfter = Infinity;
+    w.run(12, () => lookAt(w.player.pos, s.pos), () => {
+      if (warpAt === Infinity && w.events('teleport', (e) => e.actorId === s.id && e.phase === 'vanish').length > 0) warpAt = w.sim.time;
+      if (warpAt < Infinity && castAfter === Infinity && (s.view().telegraph === 'fire' || s.stats.casts.fan + s.stats.casts.ring > 0)) castAfter = w.sim.time - warpAt;
+      return warpAt < Infinity && castAfter < Infinity;
+    });
+    console.log(`[highFloor] 10. underfoot on stair steps: warpAt=${warpAt.toFixed(2)} s, castAfterWarp=${castAfter.toFixed(2)} s (bar <= 4 s)`);
+    expect(warpAt, 'warps out of no-spell stall').toBeLessThanOrEqual(5);
+    expect(castAfter, 'casts within 4 s after warp').toBeLessThanOrEqual(4);
+  });
+
+  it('11. 40 s of ordinary fighting on the 26.7 m deck: prints how often the stall-warp rule fires (expecting 0)', () => {
+    const w = arena([spawn(2166, at(8, DECK_Y, 0), -Math.PI / 2)], at(-4, DECK_Y, 0), { level: deckLevel(), maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    w.run(40, () => lookAt(w.player.pos, s.pos));
+    const deckWarps = (s.stats as unknown as { deckWarps?: number }).deckWarps ?? 0;
+    console.log(`[highFloor] 11. 40 s ordinary gallery fight: casts=${s.stats.casts.fan + s.stats.casts.ring}, deckWarps=${deckWarps}`);
+    expect(s.stats.casts.fan + s.stats.casts.ring, 'casts normally').toBeGreaterThanOrEqual(5);
+    expect(deckWarps, 'stall-warp never fires in ordinary fighting').toBe(0);
+  });
 });
