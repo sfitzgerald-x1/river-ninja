@@ -28,6 +28,27 @@ function setup() {
 }
 const angleOf = (t: OffscreenTells) => t.marks[0].angle;
 
+it('requires all three rays for six steps, never repaints, a different target or a cancelled strike', () => {
+  const { tells, tell } = setup(), cam = chase();
+  const a = enemy(7, v3(0,0,-4), 'slash'); a.height = 2;
+  const frame = (dt=1/60) => {
+    tells.update(dt,[player,a]); tells.layout(W,H,cam,player);
+    return tells.shown;
+  };
+  let free = -1;
+  tells.bladeVisible = (_x,y) => y === free;
+  tell(7,a.pos,'slash');
+  for (const point of [1.84,1.36,.92]) {
+    for(let i=0;i<5;i++) expect(frame()).toBe(0);
+    expect(frame(0)).toBe(0);
+    expect(frame()).toBe(1);
+    free = point; expect(frame()).toBe(0); free = -1;
+  }
+  a.targetId = 99; expect(frame(.11)).toBe(0);
+  a.targetId = player.id; expect(frame(.11)).toBe(1);
+  a.telegraph = undefined; expect(frame()).toBe(0);
+});
+
 it('marks nothing while the source is on screen', () => {
   const { tells, tell } = setup();
   const a = enemy(5, v3(1, 0, -8), 'shoot');

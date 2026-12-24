@@ -87,7 +87,12 @@ describe('the glint on a drawn bow', () => {
   it('a draw is called off and she jabs on the next step: nothing of the old mark lights up again (Sol on 4adbb53d)', () => {
     const { see, bus, vfx, screen } = rig(16 / 9, () => false), said = (kind: 'shoot' | 'slash') => bus.emit('enemyTelegraph', { enemyId: 5, pos: v3(1, 0, -10), kind, duration: 0.9 }), look = () => { screen(v3()); return vfx.offscreen.shown; };
     said('shoot'); for (let i = 0; i < 12; i++) { see(her(-10)); look(); } expect(look()).toBe(1); see(her(-10, { anim: 'idle', telegraph: undefined })); look();
-    said('slash'); for (let i = 0; i < 20; i++) { see(her(-10, { anim: 'windup', telegraph: 'slash' })); expect(look(), `frame ${i}`).toBe(0); }
+    said('slash');
+    for (let i = 0; i < 20; i++) {
+      expect(see(her(-10, { anim: 'windup', telegraph: 'slash' })).n).toBe(0);
+      // No bow hold. The jab earns its own mark only after six covered steps.
+      expect(look(), `frame ${i}`).toBe(i < 5 ? 0 : 1);
+    }
   });
   it('she turns to somebody else in the middle of the draw: no glint and no mark for him, in the picture or at its edge', () => {
     for (const hidden of [false, true]) for (const z of [-24, 30]) { const { see, bus, vfx, screen } = rig(16 / 9, () => !hidden); bus.emit('enemyTelegraph', { enemyId: 5, pos: v3(1, 0, z), kind: 'shoot', duration: 0.9 }); const signs = (o: object) => { const s = see(her(z, o)).share; screen(v3()); return (z < 0 ? s : 0) + vfx.offscreen.shown; };

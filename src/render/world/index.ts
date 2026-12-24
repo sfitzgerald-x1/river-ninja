@@ -703,6 +703,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const mesh of this.grove.meshes) this.root.add(mesh);
     if(snow && stand) this.canes=forestCanes(level,snow,stand.roots,scene,this.root,this.cover);
+    scene.userData.bladeGrove = { trees:this.grove.trees, stems:this.grove.stems, roots:snow && stand ? stand.roots : undefined };
     // Forms, including the last instanced roofs, have now recorded their eaves.
     if (b.snow) {
       hallFloor?.projectSnow?.(this.cover);
@@ -845,6 +846,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.forestLoad?.abort();
     this.forestLoad = undefined;
     this.ready = Promise.resolve();
+    if (this.grove && this.root.parent?.userData.bladeGrove?.trees === this.grove.trees) delete this.root.parent.userData.bladeGrove;
     this.root.removeFromParent();
     this.wells?.dispose(); this.wells=undefined;
     this.bars?.dispose(); this.bars = undefined;

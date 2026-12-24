@@ -54,7 +54,7 @@ const RECTS = 24;
 /** Not an actor: the id of a mark to a landing spot. */
 const SPOT = -2;
 
-interface Tell { /** her arrow is in the air (its projectile, else -1): from 40 m it takes over a second to him, and the mark stays with it */ shot: number; /** s until it is with him */ eta: number; /** she draws again while it flies: one mark for both, the arrow's first; the new draw keeps its own time until then */ again: boolean; /** his view says so itself (`signHidden`): his warning runs and nothing of it can be read */ sign: boolean; nextKind: Kind; nextAge: number; nextDuration: number; /** meant for somebody else for now: kept, not painted */ aside: boolean; /** in the picture (its place there, px), and for how long yet its mark hangs there */ over: boolean; sx: number; sy: number; held: number; live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean; /** s left at most of the leap it has become, and that landing's tell id */ air: number; landing: number; /** has he had a view since this began? */ viewed: boolean; /** where a thrown fire will land, not an attacker: whose it is, and that landing's tell id */ spot: boolean; owner: number; tell: number; angle: number; alpha: number; /** where on the edge it was last drawn (screen angle; NaN: nowhere yet) */ at: number }
+interface Tell { bladeHeight: number; /** her arrow is in the air (its projectile, else -1): from 40 m it takes over a second to him, and the mark stays with it */ shot: number; /** s until it is with him */ eta: number; /** she draws again while it flies: one mark for both, the arrow's first; the new draw keeps its own time until then */ again: boolean; /** his view says so itself (`signHidden`): his warning runs and nothing of it can be read */ sign: boolean; nextKind: Kind; nextAge: number; nextDuration: number; /** meant for somebody else for now: kept, not painted */ aside: boolean; /** in the picture (its place there, px), and for how long yet its mark hangs there */ over: boolean; sx: number; sy: number; held: number; live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean; /** s left at most of the leap it has become, and that landing's tell id */ air: number; landing: number; /** has he had a view since this began? */ viewed: boolean; /** where a thrown fire will land, not an attacker: whose it is, and that landing's tell id */ spot: boolean; owner: number; tell: number; angle: number; alpha: number; /** where on the edge it was last drawn (screen angle; NaN: nowhere yet) */ at: number }
 
 /** The mark's chevron size (px) for a screen. */
 export const markSize = (w: number, h: number) => clamp(Math.min(w, h) * 0.036, 13, 22);
@@ -107,7 +107,7 @@ const before = (a: Tell, b: Tell) => {
   const d = left(a) - left(b); if (Math.abs(d) > 1e-6) return d < 0;
   return flies(a.kind) !== flies(b.kind) ? flies(a.kind) : a.age > b.age;
 };
-const newTell = (): Tell => ({ shot: -1, eta: 0, again: false, sign: false, nextKind: 'shoot', nextAge: 0, nextDuration: 0, aside: false, over: false, sx: 0, sy: 0, held: 0, live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash', age: 0, duration: 0, seen: false, ended: -1, checked: false, air: 0, landing: -1, viewed: false, spot: false, owner: -1, tell: -1, angle: 0, alpha: 0, at: NaN });
+const newTell = (): Tell => ({ bladeHeight: 0, shot: -1, eta: 0, again: false, sign: false, nextKind: 'shoot', nextAge: 0, nextDuration: 0, aside: false, over: false, sx: 0, sy: 0, held: 0, live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash', age: 0, duration: 0, seen: false, ended: -1, checked: false, air: 0, landing: -1, viewed: false, spot: false, owner: -1, tell: -1, angle: 0, alpha: 0, at: NaN });
 const newMark = () => ({ x: 0, y: 0, angle: 0, alpha: 0, urgency: 0, count: 0, color: P.enemyRed as string, quiet: false, reach: 0, over: false, sx: 0, sy: 0 });
 /** How far past the ellipse a mark at `a` goes: in the lower half out towards the screen's corners, where the eye looks for it; above, the
  *  corners are the HUD's (his health, the dials, the clock). */
@@ -133,6 +133,7 @@ export class OffscreenTells {
   unseen: (id: number) => boolean = () => false;
   /** Whether the camera sees that point past everything solid: an arrow in the picture tells of itself only then. */
   sees: (x: number, y: number, z: number) => boolean = () => true;
+  bladeVisible: (x: number, y: number, z: number) => boolean = () => true;
   private v = new T.Vector3();
   private fwd = new T.Vector3();
 
@@ -213,10 +214,12 @@ export class OffscreenTells {
           if (on + (r * Math.abs(b.x) + half * Math.abs(b.y) + r * Math.abs(b.z)) / speed + ARROW_R > 0) continue; // (past him: past every part of him, for a steep one meets his feet long after his chest)
         }
         t.shot = -1; if (!t.again) { t.live = false; continue; }
-        t.again = t.seen = false; t.kind = t.nextKind; t.age = t.nextAge - simDt; t.duration = t.nextDuration;
+        t.again = t.seen = false; t.kind = t.nextKind; t.held = 0; t.age = t.nextAge - simDt; t.duration = t.nextDuration;
       }
       let a: CharacterView | undefined;
       for (let i = 0; i < views.length; i++) if (views[i].id === t.id) { a = views[i]; break; }
+      t.bladeHeight = a && !a.hidden && !elsewhere(a, him) && a.id !== him ? a.height : 0;
+      if (!t.bladeHeight && !flies(t.kind)) t.held = 0;
       if (a) {
         if (a.hp <= 0) { t.live = false; continue; }
         // Whom it is meant for is decided while he draws. The warning lives on for as long: he may turn back, and says nothing new then. If it was
@@ -254,6 +257,7 @@ export class OffscreenTells {
   private lapse = 0;
   /** Decide this frame's marks (no drawing). `dt`: s since the last frame's (by itself: the sim time gone by). */
   layout(w: number, h: number, camera: T.Camera, player: CharacterView | undefined, dt = this.lapse) {
+    const elapsed = this.lapse;
     this.shown = 0; this.lapse = 0;
     if (!player || player.hp <= 0) return;
     const v = this.v;
@@ -272,7 +276,17 @@ export class OffscreenTells {
         t.at = NaN;
         // Mechanics already handles brief occlusion for signHidden. Never add a second hold.
         if (t.sign) t.held = 0;
-        else {
+        else if (!flies(t.kind) && !t.spot) {
+          // A visible pose is the warning. Count continuous cover on sim time,
+          // never screen repaints or the duration of a previous bow draw.
+          const h = t.bladeHeight;
+          if (!h || t.ended >= 0 || this.bladeVisible(t.x,t.y+.92*h,t.z) ||
+              this.bladeVisible(t.x,t.y+.68*h,t.z) || this.bladeVisible(t.x,t.y+.46*h,t.z)) {
+            t.held = 0; continue;
+          }
+          t.held += Math.min(elapsed, t.age);
+          if (t.held + 1e-8 < .1) continue;
+        } else {
           t.held = (t.shot >= 0 ? !this.sees(t.x, t.y + CHEST, t.z) : this.unseen(t.id)) ? HOLD : t.held - dt;
           if (t.held <= 0) continue;
         }

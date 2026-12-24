@@ -17,6 +17,7 @@ import { LowFire } from './lowFire';
 import { FireCages } from './fireCage';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { HuntMarks } from './huntMarks';
+import { BladeCover } from './bladeCover';
 import { clearWhites, noteBodies, noteWhite, silent, WHITE_AMBUSH } from './whiteAmbush';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { across, bowOf, drawsBow, type FarSign, farness, flashes, paintSign, signHeight, swell } from './farSign';
@@ -473,6 +474,7 @@ export class InkVfx implements VfxSystem {
   }
   dispose() {
     for (const unsub of this.off) unsub();
+    this.bladeCover.bind(undefined);
     this.off.length = 0; this.clear(); this.lines.dispose(); this.wells.dispose();
     this.enemySwipes?.dispose(); this.enemySwipes = undefined;
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
@@ -483,8 +485,15 @@ export class InkVfx implements VfxSystem {
     this.snow = this.pollen = undefined; this.scene = undefined;
   }
   /** Edge marks for enemy wind-ups whose source is off screen (see offscreen.ts). */
+  private readonly bladeCover = new BladeCover();
   readonly offscreen = (() => {
     const o = new OffscreenTells();
+    o.bladeVisible = (x,y,z) => {
+      if (!this.camera) return true;
+      if (!o.sees(x,y,z)) return false;
+      this.bladeCover.bind(this.scene?.userData.bladeGrove);
+      return !this.bladeCover.blocks(this.camera.position, this.losTo);
+    };
     o.hidden = id => this.portals.multiple(id) || silent(id); o.unseen = id => this.noSign.has(id); // (`silent` keeps a mark away on purpose, `unseen` puts one where nothing else warns: the first goes before)
     o.sees = (x, y, z) => { const physics = this.physics ?? this.levelPhysics(), to = this.losTo; to.x = x; to.y = y; to.z = z; return !physics || !this.camera || physics.lineOfSight(this.camera.position, to); };
     return o;
