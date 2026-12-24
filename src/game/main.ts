@@ -29,6 +29,8 @@ import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { HeartTracker, enterWithHearts } from './hearts';
 import { HeartBattles } from './battles';
+import { createGardenBattle, prepareGardenGate, type GardenBattle } from './gardenBattle';
+import { GARDEN_BATTLE_GROUP, GARDEN_BATTLE_ON, GARDEN_PEOPLE, placeGardenBattle } from '../world/journey/palace/gardenBattle';
 import { PLAYER } from '../mechanics/shared/tuning';
 import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
@@ -68,6 +70,11 @@ const chapter = chapterEnd(level);
 // activation (contract ACTIVATION, Actor.canSleep): far, unaware actors that may sleep are thinned (60–120 m) or skipped
 // (beyond 120 m); bosses, their guards, anything engaged or within 60 m update every step. Boss fights are unchanged
 // (src/perf/activationTrace.test.ts compares them step by step with it off and on).
+// the battle in the temple's garden (gardenBattle.ts), where the level has the garden's people. Its switch is off: then nothing here is touched and `garden` stays null.
+// Its gate's leaves leave the level before the Sim takes the solids in: they open and shut as dynamic ones
+if (GARDEN_BATTLE_ON.acts && level.spawns.enemies.some((e) => e.groupId === GARDEN_BATTLE_GROUP)) placeGardenBattle(level, GARDEN_BATTLE_ON.acts);
+const gardenSetup = prepareGardenGate(level);
+let garden: GardenBattle | null = null; // (made once the world is there to show its gate)
 const sim = new Sim(level, { activation: true });
 const cam = new ThirdPersonCamera();
 /** The cemetery's three old trees are drawn as part of the graves and never fade: they stop the camera like a wall. */
@@ -137,7 +144,14 @@ const groups = fortGroups(level, loadSpawns);
 const shrineTracker = new ShrineTracker(resumePointsOf(level), sim.physics); // (the physics' dynamic solids: a shut gate blocks the reach)
 const fights = new BossFights();
 // the heart battles and their wells (Level.battles): before the save takes the members of a battle he has won out of the level
-const battles = new HeartBattles(level, saved, { sim, spawn: (spawns) => components.spawnSome(sim, level, spawns), placed: (id) => prevPos.delete(id) });
+const battles = new HeartBattles(level, saved, {
+  sim,
+  spawn: (spawns) => components.spawnSome(sim, level, spawns),
+  placed: (id) => prevPos.delete(id),
+  onStep: (out, ctx) => garden?.onStep(out, ctx),
+  onReset: (groupId) => garden?.onReset(groupId),
+  onRewind: () => garden?.rewind(),
+});
 const beaten: BeatenFort[] = [];
 const killedIds = new Set<number>();
 const spentIds = new Set<number>();
@@ -169,7 +183,7 @@ if (saved) {
 const camSeg = { from: cam.target, to: { x: 0, y: 0, z: 0 } };
 const gates = new GateController(sim, {
   swing: true,
-  ...(barred ? { extraSolids: () => barred.solids() } : {}),
+  ...(barred || gardenSetup ? { extraSolids: () => [...(barred?.solids() ?? []), ...(garden?.solids() ?? gardenSetup?.gateSolids ?? [])] } : {}),
   camera: () => {
     camSeg.from = cam.target;
     cam.idealEye(camSeg.to);
@@ -197,6 +211,13 @@ const thresholdHeal = new ThresholdHeal(level, sim.events, sim.physics);
 // the hint at a crossing that needs a power (Level.crossings): when it shows, and which are crossed
 const crossings = new CrossingHints(level.crossings ?? [], sim.events, saved?.crossed);
 components.spawnEnemies(sim, level);
+// Preview shortcut (&act=2, practice starts only): clear Act 1's three balcony archers so entering the garden opens Act 2 at once.
+if (gardenSetup && PRACTICE && params.get('act') === '2') {
+  for (const id of GARDEN_PEOPLE.tower) {
+    const a = sim.actors.find((x) => x.id === id && x.faction === 'enemy');
+    if (a) a.receiveHit({ attackerId: player.id, kind: 'assassination', damage: 999, knockback: { x: 0, y: 0, z: 0 }, pos: a.pos, heavy: true }, sim.context(emptyInput(), FIXED_DT));
+  }
+}
 const worldSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e, pos: { ...e.pos } })); // everyone this page started with
 // what opens the shut gate before him: its keepers with their marks, a court to clear, or the boss whose seal it is
 const keepers = new GateKeepers(barred?.facts() ?? [], () => sim.actors, sim.physics, saved?.reached, sealsOf(level), sealSpeaks((fortId) => gates.isSealed(fortId), fights));
@@ -271,7 +292,22 @@ cam.snap(player.pos, level.spawns.playerYaw);
 // the sim time an in-step event belongs to (the end of that step; slow-motion steps are shorter than FIXED_DT)
 let stepDt = FIXED_DT;
 const world = components.createWorldRenderer();
+if (gardenSetup) level.solids.push(...gardenSetup.gateSolids); // (the world draws the garden's gate from the level, so it is in it for this one call)
 world.init(level, stage.scene, stage.renderer, sim.events, () => sim.time + stepDt); // same event clock as chars / VFX
+if (gardenSetup) {
+  level.solids.splice(-gardenSetup.gateSolids.length);
+  garden = createGardenBattle({
+    sim,
+    setup: gardenSetup,
+    battles,
+    spawn: (spawns) => components.spawnSome(sim, level, spawns),
+    placed: (id) => prevPos.delete(id),
+    onGateChange: (open) => world.setBerserkerGateOpen?.(open),
+    onPagodaLit: (lit) => world.setPagodaLit?.(lit),
+    seen: saved?.seenEntrances,
+    reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+  });
+}
 sim.events.on('gate', ({ fortId, closed, seal, closeIn }) =>
   seal ? world.setSealOpen?.(fortId) : closeIn !== undefined ? world.setGateClosing?.(fortId, closeIn, sim.time) : world.setGateClosed?.(fortId, closed),
 );
@@ -279,7 +315,17 @@ const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
 chars.attach?.(sim.events, () => sim.time + stepDt); // teleport / abilityUsed: the Phase launch and the Fire release, for the player's pose
 const vfx = components.createVfx();
-vfx?.attach(sim.events, () => sim.time + stepDt); // same event clock as the characters: the Berserk eruption peaks on the brace frame
+/** The sim's events, without the alarm of whoever comes in with an entrance: no "!" is drawn for him. */
+const vfxEvents = garden
+  ? (Object.assign(Object.create(sim.events), {
+      on: <K extends keyof GameEvents>(type: K, fn: (e: GameEvents[K]) => void): (() => void) =>
+        sim.events.on(type, type !== 'awareness' ? fn : (e: GameEvents[K]) => {
+          const { enemyId, level: now } = e as GameEvents['awareness'];
+          if (now !== 'alert' || !garden?.entranceActors.has(enemyId)) fn(e);
+        }),
+    }) as typeof sim.events)
+  : sim.events;
+vfx?.attach(vfxEvents, () => sim.time + stepDt); // same event clock as the characters: the Berserk eruption peaks on the brace frame
 vfx?.init(stage.scene, stage.camera);
 const groundSampler: GroundSampler = (x, z, nearY) => {
   const g = sim.physics.groundHeight(x, z, nearY + 0.5);
@@ -504,6 +550,7 @@ function buildSave(): RunSave {
     ...(crossings.crossedIds().length ? { crossed: crossings.crossedIds() } : {}), // (also those of a map without any)
     ...finds.saved(), // (as they are now, not as at the save point)
     ...battles.saved(), // (the same)
+    seenEntrances: garden?.entrance.seenIds() ?? saved?.seenEntrances, // (the same)
   };
 }
 function writeSave(): void {
@@ -586,7 +633,7 @@ function rewind(si: SimContext['input']): void {
     spawn: (spawns) => components.spawnSome(sim, level, spawns),
     settle: () => barred?.restore(),
   }, battles.held);
-  components.forgetKills(back); // a stealth kill or a finisher on one who came back heals him again (score and hearts: never twice)
+  components.forgetKills(garden ? [...back, ...garden.latecomers] : back); // a stealth kill or a finisher on one who came back heals him again (score and hearts: never twice)
   killedIds.clear();
   for (const id of point.killed) killedIds.add(id);
   spentIds.clear();
@@ -681,6 +728,11 @@ const menu = pauseMenu({
 
 let paused = false;
 const prevPos = new Map<number, { x: number; y: number; z: number }>();
+/** A finger on the screen skips an entrance that may be skipped, with the next step. */
+let tapSkip = false;
+if (garden) window.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'mouse' && garden?.entrance.skippable) tapSkip = true;
+}, { capture: true });
 
 // Esc opens the menu (user: "the esc menu"; "add a subtle, esc to see menu cue on the bottom left"). With the mouse
 // captured, the browser spends Esc on releasing it (the page never sees that keypress), so losing the pointer lock
@@ -733,6 +785,7 @@ sim.events.on('swipe', (e) => { if (e.ownerId === player.id) swing?.stroke(sim.t
 sim.events.on('playerDied', () => swing?.stop());
 sim.events.on('playerReturned', () => swing?.stop());
 sim.events.on('playerRespawn', () => swing?.stop());
+sim.events.on('bossEntrance', () => swing?.stop());
 /** Where the swing's enemy stands, while he lives and can be seen: the camera never turns toward a wall. */
 const enemyAt = (id: number): Vec3 | null => swingTarget(sim.actors, sim.physics, player, id);
 /** Combat reads the stick to choose the stroke, so only his own running is steered. */
@@ -791,6 +844,16 @@ const loop = new Loop({
     // gameplay or scoring may advance before the player steps out of the ink swipe (playerSpawn('start') starts the
     // run clock). Without this an enemy could act — even kill — during a slow load.
     if (awaitingStart) return;
+    // an entrance plays: time stands still for him and for everybody else, only those who come in move
+    if (garden) {
+      const { still, ended } = garden.stepEntrance(i, FIXED_DT, tapSkip);
+      tapSkip = false;
+      if (ended) {
+        garden.entrance.applyCamera(cam, sim.physics, level.bounds); // (his own camera is back before he aims with it)
+        saveDue = true; // (seen: written at the end of the next step)
+      }
+      if (still) return;
+    }
     keysNow = i.move;
     yawNow = i.cameraYaw;
     if (swing?.holding) { // (the keys he holds through a swing keep his direction)
@@ -798,7 +861,7 @@ const loop = new Loop({
       const use = k.dodge || k.ability1 || k.ability2 || k.ability3 || k.throw ? 'end' : k.attack || k.heavy || !RUNNING.has(player.view().anim) ? 'busy' : 'run';
       i.move = swing.steer(i.move, i.cameraYaw, dt, use);
     }
-    let si: InputState = i;
+    let si: InputState = garden ? garden.entrance.filterInput(i) : i; // (the Space that skipped an entrance is no jump)
     if (spawnT > 0 || run.falling) {
       spawnT = Math.max(0, spawnT - dt);
       // stepping out of the swipe: no player input yet (the camera still looks around)
@@ -848,8 +911,9 @@ const loop = new Loop({
     const t = sim.time;
     const look = input.takeLook(frameDt);
     const wheel = input.takeWheel();
-    if (!runEnded) {
-      cam.look(look.x, look.y); // the frozen end-of-run view ignores look / zoom
+    const entering = !!garden?.entrance.active;
+    if (!runEnded && !entering) {
+      cam.look(look.x, look.y); // the frozen end-of-run view and an entrance ignore look / zoom
       cam.zoom(wheel);
     }
     const views: CharacterView[] = sim.actors.map((a) => {
@@ -858,13 +922,15 @@ const loop = new Loop({
       if (p && !paused && !runEnded) v.pos = { x: p.x + (v.pos.x - p.x) * alpha, y: p.y + (v.pos.y - p.y) * alpha, z: p.z + (v.pos.z - p.z) * alpha };
       const mourning = battles.any ? battles.mourning(a.id) : undefined;
       if (mourning !== undefined) v.mourning = mourning;
+      garden?.pose(v);
       return v;
     });
     const pv = views.find((v) => v.id === player.id);
     if (pv && deathDir && pv.anim === 'dead') pv.deathDir = deathDir;
     if (pv && (spawnT > 0 || awaitingStart)) pv.presence = awaitingStart ? 0 : Math.min(pv.presence ?? 1, 1 - spawnT / SPAWN_DURATION);
     if (vfx) cam.shake = vfx.shakeOffset();
-    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv, frameDt), passes: lensPasses, headroom: lensHeadroom, screens: doorScreens.screens() });
+    if (entering) garden?.entrance.applyCamera(cam, sim.physics, level.bounds);
+    else if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv, frameDt), passes: lensPasses, headroom: lensHeadroom, screens: doorScreens.screens() });
     stage.applyCamera(cam);
 
     const dt = paused || runEnded ? 0 : frameDt;
@@ -884,6 +950,7 @@ const loop = new Loop({
     hv.secrets = finds.secrets(battles.wellsFound); // (the pause menu's count)
     if (keepers.any) hv.keepers = runEnded ? null : keepers.view(views);
     if (battles.any && !runEnded) hv.keepers = battles.line(player, hv.keepers ?? null); // (one line: the nearest of gate, seal and well)
+    hv.bossEntrance = garden?.entrance.hudView(touch.active ? 'Tap: skip' : undefined) ?? null;
     if (pv) hv.player = pv; // before the touch layer: its first-encounter hints read the player and nearby actors
     if (!runEnded) touch.update(hv, views);
     if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons
