@@ -46,7 +46,8 @@ const INSIDE: P2 = [55, 241];
 const TRAIL: P2 = [48.5, 233.8];
 
 let BUILT: Level, land: Heightfield;
-const ground = () => BUILT.battles![0].ground!;
+const denBattle = () => BUILT.battles!.find((b) => b.groupId === G)!;
+const ground = () => denBattle().ground!;
 const on = (p: { x: number; z: number }) => onGround(ground(), p.x, p.z);
 const at = ([x, z]: P2, up = 0.02): Vec3 => ({ x, y: land.height(x, z) + up, z });
 
@@ -98,7 +99,7 @@ function den(start: Vec3, o: { all?: boolean; whole?: boolean } = {}) {
     /** by his number: after a reset another actor has it */
     foe: (id: number): EnemyActor => sim.actors.filter((a) => a.id === id).pop() as EnemyActor,
     living: (): EnemyActor[] => THREE.map((id) => f.foe(id)).filter((a) => a && a.hp() > 0),
-    state: () => battles.list()[0].state,
+    state: () => battles.list().find((b) => b.groupId === G)!.state,
     turn: () => squadFor(sim.physics, G).turn!,
     events: (type: string) => log.filter((e) => e.type === type),
     /** Turned to `to` as the bench's players turn (the camera rests over his shoulder). */
@@ -277,7 +278,7 @@ describe('the den, seed 1, all three switches on', () => {
     it('its two places are over the ground, not on it', () => {
       for (const p of FENCE) {
         expect(on(at(p)), `(${p.join(', ')})`).toBe(false);
-        const up = at(p).y - BUILT.battles![0].well!.y;
+        const up = at(p).y - denBattle().well!.y;
         console.log(`DEN LIVE the fence (${p.join(', ')}): ${up.toFixed(1)} m over the den's floor`);
         expect(up).toBeGreaterThan(9);
       }
@@ -379,7 +380,7 @@ describe('the den, seed 1, all three switches on', () => {
       f.run(0.3, () => f.look(to));
       let down = NaN;
       const ok = f.run(12, () => {
-        if (on(f.player.pos) && f.player.view().grounded && f.player.pos.y < BUILT.battles![0].well!.y + 3) return true;
+        if (on(f.player.pos) && f.player.view().grounded && f.player.pos.y < denBattle().well!.y + 3) return true;
         const k = Math.round(f.sim.time * 60) % 40;
         return f.look(to, ['forward', ...(k < 12 ? ['jump'] : [])], k === 0 ? ['jump'] : []);
       });
@@ -421,7 +422,7 @@ describe('the den, seed 1, all three switches on', () => {
     f.hold = at(INSIDE);
     f.put(at(INSIDE));
     f.run(1, () => f.look(chestOf(f.foe(SORCERER))));
-    const used = f.battles.list()[0].outside;
+    const used = f.battles.list().find((b) => b.groupId === G)!.outside;
     expect(used).toBeGreaterThan(8.9);
     expect(used).toBeLessThan(9.2);
     f.hold = at(TRAIL);
@@ -429,7 +430,7 @@ describe('the den, seed 1, all three switches on', () => {
     expect(f.run(1.5, () => (f.events('battleReset').length ? true : f.look(at([62, 248])))), 'it starts over').toBe(true);
     f.step();
     expect(f.events('battleReset').map((e) => e.p.groupId)).toEqual([G]);
-    expect(f.battles.list()[0]).toMatchObject({ state: 'waiting', outside: 0 });
+    expect(f.battles.list().find((b) => b.groupId === G)).toMatchObject({ state: 'waiting', outside: 0 });
     for (const q of [DEN_FIGHT.ronin, DEN_FIGHT.sorcerer, DEN_FIGHT.berserker]) {
       const a = f.foe(q.id);
       expect(a.hp(), NAME[q.id]).toBe(a.maxHp());

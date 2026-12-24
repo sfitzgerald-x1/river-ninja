@@ -95,6 +95,45 @@ const untilTell = (f: Fight, id: number, secs = 15) => {
   return f.run(secs, () => f.tells(id).length > n);
 };
 
+describe('garden fodder', () => {
+  it('caps both kinds of white at 20 without changing unmarked or debug spawns', () => {
+    const f = build([guard(1_101, 0, 8), white(1_102, 2, 8), guard(1_103, 4, 8, { fodder: true }),
+      white(1_104, 6, 8, false, { fodder: true }), white(1_105, 8, 8, false, { fodder: true, debugHp: 40 })], at(0, 0, 2));
+    expect(f.a.map(a => [a.fodder, a.hp(), a.maxHp()])).toEqual([
+      [false, 24, 24], [false, 36, 36], [true, 20, 20], [true, 20, 20], [true, 36, 36],
+    ]);
+  });
+
+  it('offscreen: a white waits for the lane’s 3 s, then warns for at least 0.8 s', () => {
+    const he = at(0, 0, 12), wall = solid(box3(-15, 0, 13.5, 15, 8, 14));
+    const f = build([white(9001, 0, 6, false, { fodder: true })], he, battle(), true, [wall]);
+    f.wake();
+    expect(untilTell(f, 9001)).toBe(true);
+    const tell = f.tells(9001)[0];
+    expect(f.shown(f.a[0])).toBe(false);
+    expect(tell.time).toBeGreaterThanOrEqual(3);
+    expect(tell.p.duration).toBeGreaterThanOrEqual(0.8);
+    expect(f.turn().behindWarning(9001, tell.time)).toBe(0.8);
+    clean(f);
+  });
+
+  it('leaves every step and warning of an ordinary white unchanged when fodder is false', () => {
+    const replay = (extra: Partial<EnemySpawn>) => {
+      const f = build([white(9001, 0, 6, false, extra)], at(0, 0, 12), battle(), true);
+      f.wake();
+      const frames = [];
+      for (let i = 0; i < 360; i++) {
+        f.step();
+        const a = f.a[0];
+        frames.push([a.pos.x, a.pos.y, a.pos.z, a.yaw, a.hp(), a.view().anim, a.view().telegraph]);
+      }
+      expect(f.tells().length).toBeGreaterThan(0);
+      return { frames, tells: f.tells() };
+    };
+    expect(replay({ fodder: false })).toEqual(replay({}));
+  });
+});
+
 // ------------------------------------------------------------------------------------------------------------------ a
 describe('a. without a battle of its own', () => {
   /** Counts every call of the shared turn while `run` runs. */

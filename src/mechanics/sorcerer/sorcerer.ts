@@ -463,6 +463,13 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     }
     this.lift = SORCERER.calmAloft || this.perched ? SORCERER.height : 0;
     if (!this.perched) {
+      const terr = ctx.physics.terrainHeight(this.post.x, this.post.z);
+      if (this.post.y > terr + FLIGHT.low) {
+        const top = ctx.physics.groundHeight(this.post.x, this.post.z, this.post.y + 0.5);
+        if (top.y > terr + FLIGHT.low && !top.solid?.slideTop && !arriveOnCap(ctx.physics, this.post.x, top.y, this.post.z, R, H)) {
+          this.deckY = top.y;
+        }
+      }
       this.post.y = this.floor(ctx, this.post.x, this.post.z);
       // (a post on a top nobody can stand on: he waits beside it. No physics moves him while he lives, so nothing else would take him off)
       if (arriveOnCap(ctx.physics, this.post.x, this.post.y, this.post.z, R, H)) {
@@ -474,6 +481,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.pos.y = this.post.y + this.lift;
     }
     this.ground = new Ground(ctx.level, { ...(this.fightAt ?? this.post) });
+    this.ground.deckY = this.deckY;
+    this.fire.deckY = this.deckY;
     this.fire.shut = (at) => wrongSide(ctx.physics, this, at.x, at.z);
     this.fire.announced = (c, r, until) => [...this.tells.values()].some((q) => q.until > until && distXZ(nearestOn(q.a, q.b, c), c) <= q.r + r);
     if (ctx.level.battles) this.ground.edge = (x, z) => !this.astray && wrongSide(ctx.physics, this, x, z);
@@ -1115,6 +1124,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
     if (!this.admit(ctx)) return;
+    this.astray = this.deckY !== null && this.ground!.at(ctx, this.pos.x, this.pos.z) === null;
     if (!ctx.level.battles) return this.step(ctx);
     this.stepBattle(ctx);
     this.step(ctx);
@@ -1122,7 +1132,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   }
   // ---- a heart battle (shared/battle.ts, shared/turn.ts). He flies: he takes no place among those who press the player on foot.
   private stepBattle(ctx: SimContext): void {
-    this.astray = wrongSide(ctx.physics, this, this.pos.x, this.pos.z);
+    if (wrongSide(ctx.physics, this, this.pos.x, this.pos.z)) this.astray = true;
     this.ground!.held = heldGround(ctx.physics, this) !== null;
     this.keeps = this.alive() && standsBy(ctx.physics, this);
     // (the blow that woke him was turned by the shared code, `receiveHit` never saw it)
@@ -2048,6 +2058,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.aware === 'unaware' && Math.abs(wrapAngle(this.yaw - this.wantYaw)) < 1e-3) this.yaw = this.wantYaw;
   }
   /** Where the player last stood: a fighter on a rock is out of his reach as one on the ground is. */
+  /** Walkable high built floor height if spawned on a deck/gallery above terrain + FLIGHT.low; null on terrain. */
+  private deckY: number | null = null;
   private footing = -Infinity;
   private raised = 0;
   /** High-perch follow mode (Lead 9af82bb9): on > 3.0 m above his ground, off < 2.0 m, 2.0 s dwell, 14 m safety cap. */
@@ -2102,6 +2114,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   }
   /** The ground (or a low solid he passes over) at x / z. */
   private floor(ctx: SimContext, x: number, z: number): number {
+    if (this.deckY !== null) return Math.max(ctx.physics.groundHeight(x, z, this.deckY + FLIGHT.low).y, this.deckY);
     const y = ctx.physics.groundHeight(x, z, ctx.physics.terrainHeight(x, z) + FLIGHT.low).y;
     return SORCERER.overWater ? Math.max(y, ctx.physics.waterAt(x, z)?.surfaceY ?? y) : y;
   }

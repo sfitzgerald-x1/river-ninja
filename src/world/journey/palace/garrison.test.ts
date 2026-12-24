@@ -79,7 +79,7 @@ describe("the palace fortress's garrison (seed 1)", () => {
     // (the four gatekeepers at the stables join a level last, after the lift: in the build behind the palace's, on the level posted by hand before them. So they are
     // compared by themselves, and everybody else in the list's own order. So do the maple den's three keepers and its two scouts, groups 271 to 273,
     // and the campfire's three, group 345)
-    const LATE = new Set([GATEKEEPERS.group, 271, 272, 273, 345]), four = (es: EnemySpawn[]) => es.filter((e) => LATE.has(e.groupId)), rest = (es: EnemySpawn[]) => es.filter((e) => !LATE.has(e.groupId));
+    const LATE = new Set([GATEKEEPERS.group, 271, 272, 273, 345, 7701]), four = (es: EnemySpawn[]) => es.filter((e) => LATE.has(e.groupId)), rest = (es: EnemySpawn[]) => es.filter((e) => !LATE.has(e.groupId));
     expect(rest(L.spawns.enemies), 'the build posts the same garrison').toEqual(rest(bare.spawns.enemies).map((e) => byHand.get(e.id) ?? e));
     expect(four(L.spawns.enemies), 'the four gatekeepers, the den\'s five and the campfire\'s three are the same').toEqual(four(bare.spawns.enemies));
     expect(ours.length).toBe(48);

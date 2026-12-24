@@ -72,6 +72,7 @@ export const HAMLET_BROOK_BRIDGE: WoodBridgeSpec = {
 /** the bridge over the river to the Bandit King's gatehouse (ascent/arena1.ts, `bridge`: 13.0 x 3.2 m, its top at y 6.02). LEVEL, and nothing new under
  *  it (the bandit coder): his men walk the bank below, with a hand's breadth over their heads (mechanics/bandit/lowRoof.test.ts). Its old railings stood
  *  0.15 m inside each edge of the deck; the new ones stand outside, so the whole 3.2 m are free */
+// Stays shut (no openEdge): guards Gate 21 (10.5 m) & King's wall — Movement Audit flew 0.01 m alone / -1.27 m above Gate 21 beside a launched red (< 3.6 m bar).
 export const KING_FORT_BRIDGE: WoodBridgeSpec = {
   name: "the Bandit King's fort bridge",
   leg: 1,
@@ -91,7 +92,9 @@ export const KING_FORT_BRIDGE: WoodBridgeSpec = {
   insetHi: 1.0,
 };
 /** the bridge over the river before the Dragon Empress's gate (leg2.ts, 'court-bridge': about 13.3 x 4.0 m, its top at y 28.78) */
+// Opened (openEdge: true, Lead 6885d181): Movement Audit green flight 5.89 m alone / 5.87 m beside launched red under her 42.0 m gatehouse lintel (0/10,000 over, control 5/6).
 export const EMPRESS_COURT_BRIDGE: WoodBridgeSpec = {
+  openEdge: true,
   name: "the Empress's court bridge",
   leg: 2,
   group: 2603,

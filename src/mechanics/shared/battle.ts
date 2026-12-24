@@ -470,21 +470,22 @@ export function battleProblems(level: Level): string[] {
       });
     }
     if (b.opening?.first !== undefined && !member(b.opening.first)) out.push(`${name}: opening.first ${b.opening.first} is not one of its members.`);
+    const planned = new Set<number>([...(b.acts ?? []).flatMap((a) => a.company ?? []), ...(b.waves ?? []).flatMap((w) => w.ids)]);
     for (const s of (b.standBy ?? []) as readonly StandByV2[]) {
-      const m = members.find((e) => e.id === s.id);
-      if (!m) out.push(`${name}: standBy ${s.id} is not one of its members.`);
+      // (a planned act-company id may be spawned only when its act opens; an unseen white created only then cannot be seen here)
+      const m = members.find((e) => e.id === s.id) ?? (planned.has(s.id) ? level.spawns.enemies.find((e) => e.id === s.id) : undefined);
+      if (!m && !planned.has(s.id)) out.push(`${name}: standBy ${s.id} is not one of its members.`);
       else if (s.fallen === undefined && !s.on?.length) out.push(`${name}: standBy ${s.id} has neither a number of fallen nor a place (on) that makes him join.`);
       else if (s.fallen !== undefined && !(s.fallen >= 1 && s.fallen <= others)) out.push(`${name}: standBy ${s.id} waits for ${s.fallen} fallen, but it must be 1 to ${others}.`);
-      else if (b.up && m.ambush?.unseen)
+      else if (b.up && m?.ambush?.unseen)
         out.push(`${name}: standBy ${s.id} waits unseen in a battle with up; Squad.mayRise counts a standing-by member as up, so an unseen white may not stand by when up is set.`);
-      for (const id of s.also ?? []) if (!member(id)) out.push(`${name}: standBy ${s.id} also joins for ${id}, who is not one of its members.`);
-      if (s.on?.length && all && s.on.some((box) => !overlap([box], all))) out.push(`${name}: standBy ${s.id} has a place (on) that does not touch the battle's ground.`);
+      for (const id of s.also ?? []) if (!member(id) && !planned.has(id)) out.push(`${name}: standBy ${s.id} also joins for ${id}, who is not one of its members.`);
+      if (s.on?.length && all && s.on.some((box) => !overlap([box], allGround(b) ?? all))) out.push(`${name}: standBy ${s.id} has a place (on) that does not touch the battle's ground.`);
     }
     if (b.standBy?.some((s) => s.id === b.opening?.first)) out.push(`${name}: ${b.opening!.first} is to attack first, but he stands by.`);
-    for (const part of parts) if (part.members.length && part.members.every((e) => b.standBy?.some((s) => s.id === e.id))) out.push(`${part.name}: all its members stand by, so nobody fights.`);
+    for (const part of parts) if (part.members.length && part.members.every((e) => b.standBy?.some((s) => s.id === e.id)) && [...planned].every((id) => b.standBy?.some((s) => s.id === id))) out.push(`${part.name}: all its members stand by, so nobody fights.`);
     const lasting: readonly GroundWhileAlive[] | undefined = (b as BattleWithParts).groundWhileAlive;
     if (lasting?.length && !groundParts(b)) out.push(`${name} has groundWhileAlive, which adds to a ground of its own: it needs one, and can have no companies.`);
-    const planned = new Set<number>([...(b.acts ?? []).flatMap((a) => a.company ?? []), ...(b.waves ?? []).flatMap((w) => w.ids)]);
     lasting?.forEach((p, i) => {
       if (!p.boxes.length || !p.ids.length) out.push(`${name}: groundWhileAlive ${i + 1} has no ${p.boxes.length ? 'ids' : 'boxes'}.`);
       for (const id of p.ids) if (!member(id) && !planned.has(id)) out.push(`${name}: groundWhileAlive ${i + 1} waits for ${id}, who is not one of its members.`);
