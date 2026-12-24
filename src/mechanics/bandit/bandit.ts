@@ -2917,7 +2917,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   protected leftPlace(at: Readonly<Vec3>, no: { readonly at: Vec3; readonly from: Vec3 | null }): boolean {
     return dist3(at, no.at) > BANDIT_AI.wayMoved;
   }
-  /** (the lieutenant's: a player `dy` over him, less than BANDIT_AI.overhead, below whom he has stood in vain) */
+  /** (the lieutenant's: a player `dy` over him, less than BANDIT_AI.overhead, below whom he stands and can't strike) */
   protected outOfSwing(_at: Readonly<Vec3>, _dy: number): boolean {
     return false;
   }
