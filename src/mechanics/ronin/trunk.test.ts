@@ -6,9 +6,9 @@ import { describe, expect, it } from 'vitest';
 import type { Level, Solid } from '../../core/contract';
 import { Rng, box3 } from '../../core/math';
 import type { Vec3 } from '../../core/math';
+import { buildJourney } from '../../world/ascent/journey';
 import { deliverHit, makeHit } from '../shared/damage';
 import { isUnstandableTop } from '../shared/kinematics';
-import { roninFight } from './bots';
 import { at, engage, graveyard, RONIN_ID, roninSpawns, setup, solid, type World } from './testkit';
 
 /** The graveyard dressed with low wide tops he could stand on (1.3 × 1.3 m, 0.6 m high), tagged `tag` ('stone' = a control). */
@@ -117,25 +117,15 @@ describe('the Ronin on a trunk top: slides off by the shared helper, never into 
     });
 });
 
-describe('his real court has no trunks: three seeded fights are unchanged', () => {
-  it('three seeded decent fights (abilities kit, three phantoms, 30 s): per-tick fingerprints pinned on main 2cb05fc', () => {
-    const fp: string[] = [];
-    for (const seed of [0, 1, 2]) {
-      let h = 2166136261;
-      const f = roninFight('decent', seed, {
-        phantoms: 3,
-        abilities: true,
-        maxTime: 30,
-        onStep: (w) => {
-          const s = `${w.ronin.pos.x.toFixed(4)},${w.ronin.pos.y.toFixed(4)},${w.ronin.pos.z.toFixed(4)},${w.ronin.hp()},${w.player.pos.x.toFixed(4)},${w.player.pos.z.toFixed(4)},${w.player.hp()}`;
-          for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0;
-        },
-      });
-      fp.push(`${seed}:${h.toString(16)}:${f.t.toFixed(2)}`);
-    }
-    console.log('[trunk] FP', JSON.stringify(fp));
-    expect(fp).toEqual(FP_MAIN);
-  }, 300_000);
+it('the live seed-1 Ronin court has no colliding trunk in its play area', { timeout: 180_000 }, () => {
+  const level = buildJourney(1);
+  const boss = level.spawns.enemies.find((e) => e.boss === 'hollowRonin');
+  expect(boss, 'live Ronin spawn').toBeDefined();
+  const fort = level.forts.find((f) => f.bossSpawnId === boss!.id);
+  expect(fort, 'live Ronin fort').toBeDefined();
+  const { min, max } = fort!.sealInside ?? fort!.courtyard;
+  // Include trunks partly inside at a boundary, not just those with a centre inside.
+  const trunks = level.solids.filter(({ tag, box }) => tag === 'trunk'
+    && box.max.x > min.x && box.min.x < max.x && box.max.z > min.z && box.min.z < max.z);
+  expect(trunks.map(({ id, box }) => ({ id, box }))).toEqual([]);
 });
-// re-pinned: sword attacks go at the closest of him and his phantoms (AUTO TARGET, the user's choice); with AUTO.on = false the old values match exactly: 0:84e744a0 1:ce5358f3 2:a879d868
-const FP_MAIN = ['0:d29dcba5:30.00', '1:51f6295c:30.00', '2:e8ef7e16:30.00'];

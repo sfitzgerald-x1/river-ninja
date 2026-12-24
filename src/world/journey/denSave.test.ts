@@ -20,6 +20,8 @@ import { resumePointsOf, routeFacts } from '../../game/resume';
 import { applySaveToLevel, fortGroups, parseSave, provenWins, serializeSave, type RunSave } from '../../game/runSave';
 import { buildJourney } from '../ascent/journey';
 import { EMPRESS_DEN_ON } from '../empressDen';
+import { CAMPFIRE_GROUND_ON } from '../campfireGround';
+import { CAMPFIRE_ON } from './campfire';
 import { DEN_ON } from './den';
 import { DEN_FIGHT, DEN_FIGHT_ON } from './denFight';
 import { HALL_FIRST_ON } from './palace/hallIsFirst';
@@ -34,7 +36,7 @@ const EDITIONS = MAP_EDITIONS.filter((e) => e.edition <= 6);
 const NEXT: MapEdition = EDITIONS[EDITIONS.length - 1];
 
 function build(): Level {
-  const on = [DEN_ON, EMPRESS_DEN_ON, DEN_FIGHT_ON], off = [HALL_FIRST_ON];
+  const on = [DEN_ON, EMPRESS_DEN_ON, DEN_FIGHT_ON], off = [HALL_FIRST_ON, CAMPFIRE_ON, CAMPFIRE_GROUND_ON]; // (both came later)
   const wasOn = on.map((s) => s.on), wasOff = off.map((s) => s.on);
   for (const s of on) s.on = true;
   for (const s of off) s.on = false;

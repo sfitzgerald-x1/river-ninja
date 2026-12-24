@@ -180,11 +180,32 @@ export class Ground {
       if (d >= want - 1e-9) return ok;
     }
   }
+  /** Does a gate (open or shut), a seal, a bar or a court he does not belong in lie between `a` and `b`? For him who goes in smoke: `at` knows only the
+   *  place he comes to, and behind an open gate that is as good as any. */
+  parted(a: { x: number; z: number }, b: { x: number; z: number }): boolean {
+    // (posted within its margin he may still go away from it, not through it)
+    return this.shut.some((q) => cuts(q, a, b, inXZ(q, a.x, a.z, FLIGHT.gate) ? 0 : FLIGHT.gate)) || this.courts.some((c) => !c.inside && cuts(c.box, a, b, 0));
+  }
   /** Is the straight way from `a` to `b` open to him all along? */
   open(ctx: SimContext, a: Vec3, b: Vec3): boolean {
     const l = distXZ(a, b);
     return l < 1e-6 || this.reach(ctx, a, { x: (b.x - a.x) / l, z: (b.z - a.z) / l }, l) >= l - 1e-6;
   }
+}
+
+/** Does the straight way from `a` to `b` touch the box, grown by `g` m, seen from above? */
+function cuts(box: Box3, a: { x: number; z: number }, b: { x: number; z: number }, g: number): boolean {
+  let [from, to] = [0, 1];
+  for (const k of ['x', 'z'] as const) {
+    const [lo, hi, d] = [box.min[k] - g - a[k], box.max[k] + g - a[k], b[k] - a[k]];
+    if (Math.abs(d) < 1e-9) {
+      if (lo > 0 || hi < 0) return false;
+      continue;
+    }
+    from = Math.max(from, Math.min(lo / d, hi / d));
+    to = Math.min(to, Math.max(lo / d, hi / d));
+  }
+  return from <= to;
 }
 
 /**

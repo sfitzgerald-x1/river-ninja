@@ -1,7 +1,7 @@
-// THE SORCERER's numbers and spells: TWELVE FIREBALLS in four threes that turn after the player (fire.ts), at half his health a RAIN of twenty-four out of
+// THE SORCERER's numbers and spells: NINE FIREBALLS in three threes that turn after the player (fire.ts), at half his health a RAIN of twenty-four out of
 // the sky, a small closing RING, and THE CAGE. Written from the contract's text (groundTell / fireZone) and the shared fire field; nothing of the Dragon Empress's is used.
 // Where his fire may lie is decided here (`patchAllowed`), so a level author cannot make it unfair by placement alone.
-import type { Actor, GameEvents, InputState, Level, SimContext } from '../../core/contract';
+import type { Actor, GameEvents, InputState, Level, RainMarkView, SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { clamp, dist3, distXZ, forwardFromYaw, type Rng } from '../../core/math';
@@ -39,7 +39,7 @@ export const SORCERER = {
   apart: 8 as number, // m two of him keep between them, where they can (0 = no such rule; one alone never asks)
   leash: 22, // m from his post: his own ground (see `Ground` in flight.ts for the lines he never crosses)
   // --- his rhythm ---
-  charge: 1.7, // the tell, of the twelve and of the ring and the cage too (1.2 while he threw three)
+  charge: 1.7, // the tell, of the nine and of the ring and the cage too (1.2 while he threw three)
   release: 0.35, // the casting pose
   rest: 3.0, // s at least from the release of a cast to the next charge; he flies on meanwhile, and a warp ends it at once (but never `fan.pace`)
   early: false as boolean, // OFF, kept for his next version (the Captain): his first charge begins while he is still rising, as soon as he has seen somebody
@@ -56,9 +56,9 @@ export const SORCERER = {
   fan: {
     balls: 3, // in a three
     apart: 0.15, // s from one to the next
-    threes: 4,
+    threes: 3, // nine balls (the user; it was four threes, twelve)
     every: 0.35, // s from the last ball of a three to the first of the next (from first to first they would run into each other: a three takes 0.3)
-    caged: 2, // threes into his ring of fire, while it holds the player: six balls, never twelve
+    caged: 2, // threes into his ring of fire, while it holds the player: six balls, never nine
     pace: 2.5, // s at least from the last ball that leaves him to his next charge, a warp or not
     speed: 14, // m/s over the ground
     turn: (18 * Math.PI) / 180, // rad/s at most, after the player …
@@ -73,7 +73,7 @@ export const SORCERER = {
     radius: 0.25,
     damage: 1, // and one heart for a whole three, however many meet him
   },
-  // what ONE CAST of fireballs may cost him, the twelve or the rain, its flames on the ground included: hearts at most, and s at least from one to the next
+  // what ONE CAST of fireballs may cost him, the nine or the rain, its flames on the ground included: hearts at most, and s at least from one to the next
   hurts: { hearts: 2, apart: 0.8 },
   // THE STORM (castPattern 'fan'), at `under` of his health or less: A RAIN OUT OF THE SKY, after a longer warning. His first cast there, then every third at
   // most; never while a ring or a cage stands, never at a player under a roof, never where more than `among` of his battle live
@@ -156,12 +156,12 @@ export const SORCERER = {
 
 /** HOW HE MOVES WHILE SORCERER.close IS TRUE. After a spell he neither hangs still nor charges anything: he is free at once. */
 export const CLOSE = {
-  keepMin: 9.8, // m (over the ground) he likes to keep from the player, a little more than SORCERER.fan.near, or he could not throw: nearer, he gives ground …
+  keepMin: 8, // m (over the ground) he likes to keep from the player, a little more than SORCERER.fan.near, or he could not throw: nearer, he gives ground …
   keepMax: 12, // … farther, he comes closer
   give: { speed: 5.1, far: 4, hold: 1.0, charging: 8.0 }, // giving ground. m/s: 60 % of the player's run (8.5), so a runner gains on him; m at a time; s he then stays where he is. While he charges: m/s, still slower than a runner, and without a stop, or a player who only runs would never see a spell
   // still: s after a spell that he hangs still: none any more (the user wants no recharge). The rest only with SORCERER.warp off: a light blow or a
   // shuriken sets a warning back (s), together never more than `most` in one charge; a heavy stroke or Ink Fire breaks it
-  staff: { still: 0, light: 0.6, shuriken: 0.3, most: 1.2 },
+  staff: { still: 1.9, light: 0.6, shuriken: 0.3, most: 1.2 },
   // a player who has been this near (m) for this long (s) without a break: he leaves him in one dash (m, m/s), once in `every` s
   leave: { within: 4, after: 0.15, reach: 9, speed: 18, every: 5 },
   flight: 0.6, // s: a fireball that has flown for less harms nobody
@@ -169,7 +169,7 @@ export const CLOSE = {
   afterDash: 0.3, // s from the end of his dash to his next charge at the soonest: its warning is seen whole from where he stops
 } as const;
 
-/** By the names of CharacterView.castPattern. 'bolts': the twelve fireballs; 'fan': the rain. */
+/** By the names of CharacterView.castPattern. 'bolts': the nine fireballs; 'fan': the rain. */
 export type Spell = 'bolts' | 'fan' | 'ring' | 'cage';
 /** s of warning before a spell leaves him. */
 export const warningOf = (q: Spell | null): number => SORCERER.charge + (q === 'fan' ? SORCERER.storm.longer : 0);
@@ -374,6 +374,10 @@ export class Fire {
   }
   throwRain(ctx: SimContext, deps: EnemyDeps, from: Vec3, rain: Rain): Ball {
     return this.balls.throwRain(ctx, deps, from, rain);
+  }
+  /** Where the lights that hang or fall now will come down (CharacterView.rainMarks); the same array every time. */
+  rainMarks(): readonly RainMarkView[] {
+    return this.balls.marks();
   }
   /** (set by its owner) does this place belong to his own ground? */
   his: (at: Vec3) => boolean = () => true;

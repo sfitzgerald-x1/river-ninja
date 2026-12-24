@@ -56,7 +56,11 @@ for(const [kind,index,name] of specs) test(`${name}: death frees the id while th
   // (the stages) the Shogun master dies only in stage 2: his armour is cracked first, then the lethal hit
   const stages=dead as unknown as {stageNow?:()=>number;debugSetPhase?:(c:unknown,p:number)=>void;health:{hp:number}};
   if(stages.stageNow?.()===1){stages.debugSetPhase!(w.ctx(),3);stages.health.hp=1;}
+  // (LeashStretch: a blow from beyond a heavy's stretched leash costs him nothing: the player stands 2 m before him for it, then is far away again)
+  const away={...w.player.pos};
+  if(name==='Heavy') Object.assign(w.player.pos,at(dead.pos.x,dead.pos.y,dead.pos.z-2));
   let lethal=w.damage(dead,10000,'fire');
+  Object.assign(w.player.pos,away);
   // (the Hollow Ronin's half-health beat: a hit stops at exactly half and he is untouchable through it — step past the
   // beat and its breath, then the lethal hit again; on a boss with no beat the first hit kills and nothing repeats)
   for(let i=0;i<5&&!lethal.killed;i++){w.run(130);lethal=w.damage(dead,10000,'fire');}

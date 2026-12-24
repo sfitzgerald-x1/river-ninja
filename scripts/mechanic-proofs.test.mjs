@@ -45,6 +45,40 @@ test('a missing or wrong gate proof fails even when another gate proof and the m
   }
 });
 
+test('a retired required proof forces both slow and fast successors without their watches changing', () => {
+  const old = { test: 'src/retired-fixture.test.ts', tier: 'pr', guards: ['src/old.ts'], mechanic: 'fixture' };
+  const slow = { test: 'src/mechanics/sorcerer/cage.test.ts', seconds: 1, tier: 'nightly', guards: ['src/untouched.ts'] };
+  const fast = 'src/mechanics/sorcerer/warp.test.ts';
+  const retired = { [old.test]: { reason: 'The old mechanic was removed.', successors: [slow.test, fast] } };
+  const plan = makePrPlan([slow], ['scripts/slow-tests.tsv', old.test], { previous: [old, slow], retired });
+  assert.deepEqual(tests(plan), [slow.test]);
+  assert.deepEqual(plan.fastSuccessors, [fast]);
+  assert.deepEqual(plan.optional, []);
+  const later = makePrPlan([slow], ['src/unrelated.ts'], { previous: [slow], retired });
+  assert.deepEqual(tests(later), []);
+  assert.deepEqual(later.fastSuccessors, []);
+});
+
+test('an unlisted required deletion still throws the original error', () => {
+  const old = { test: 'src/retired-fixture.test.ts', tier: 'pr', guards: ['src/old.ts'] };
+  assert.throws(() => makePrPlan([], [old.test], { previous: [old], retired: {} }), {
+    message: `required proof ${old.test} was removed; keep it in the roster so this PR can prove the change`,
+  });
+});
+
+test('retirement rejects a missing successor, a surviving old file, or no successors', () => {
+  const old = { test: 'src/retired-fixture.test.ts', tier: 'pr', guards: ['src/old.ts'] };
+  const live = 'src/mechanics/sorcerer/warp.test.ts';
+  const reason = 'The old mechanic was removed.';
+  for (const [file, successors, message] of [
+    [old.test, [live, 'src/missing.test.ts'], /successor test does not exist: src\/missing\.test\.ts/],
+    [live, ['src/mechanics/sorcerer/bank.test.ts'], /retired test file still exists/],
+    [old.test, [], /give at least one successor/],
+  ]) {
+    assert.throws(() => makePrPlan([], [old.test], { previous: [old], retired: { [file]: { reason, successors } } }), message);
+  }
+});
+
 test('the sakura maze case uses only the world sentinel by folder, save and motion remain independent', () => {
   // A maze file no required slow proof watches; the maze's own file has the exact list below.
   const source = 'src/world/journey/sakuraBlend.ts';
@@ -181,6 +215,41 @@ test('the short sets retain the four boss proofs and the palace gates', () => {
     ['src/world/journey/palace/gatePress.test.ts', /gate 1:.*none beyond it/],
   ]) assert.ok(sentinels.movement[file]?.required.some((name) => proof.test(name)), file);
   assert.ok(sentinels['world-geometry']['src/world/journey/palace/gates.test.ts']?.required.length >= 2);
+});
+
+test('the full Palace walk watches live progression, heal and rewind but not the search-only reach tables', () => {
+  const file = 'src/world/journey/palace/fullWalk.test.ts';
+  const palace = 'src/world/journey/palace/';
+  for (const path of ['src/core/barredGates.ts', 'src/game/resume.ts', 'src/game/runSave.ts', 'src/game/worldReset.ts',
+    'src/game/threshold.ts', 'src/mechanics/heavy/heavy.ts', 'src/world/ascent/closure.ts',
+    ...['copings.ts', 'flood.testkit.ts', 'fullWalk.testkit.ts', 'garrison.ts', 'gates.ts', 'hallFirst.ts', 'hallIsFirst.ts', 'rewind.testkit.ts'].map((name) => palace + name)]) {
+    assert.ok(tests(makePrPlan(roster, [path])).includes(file), path);
+  }
+  for (const path of ['src/world/airReach.ts', 'src/world/wallReach.ts']) {
+    const plan = makePrPlan(roster, [path]);
+    assert.ok(!tests(plan).includes(file), path);
+    assert.ok(plan.sentinels.includes('world-geometry'), path);
+    assert.ok(tests(plan).includes(palace + 'gatePress.test.ts'), path);
+  }
+});
+
+test('the arena record and seal repeats keep the original live seed and every control in PRs', () => {
+  const file = 'src/world/ascent/arenaRecords.test.ts';
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  const pr = fileCasePolicies(contract, { prSeedRepeats: true })[file];
+  const nightly = fileCasePolicies(contract, { nightlySeedRepeats: true })[file];
+  const order = contract.sentinels['world-geometry'][file].required[0];
+  const record = "the arenas' records on the stretched journey (Sol on #481) > seed 1";
+  const repeats = [record, order].flatMap((name) => [2, 3].map((seed) => name.replace('seed 1', `seed ${seed}`)));
+  assert.deepEqual(Object.keys(pr.optional), repeats);
+  assert.deepEqual(nightly.required, contract.required[file]);
+  assert.deepEqual(pr.required, nightly.required.filter((name) => !repeats.includes(name)));
+  assert.ok(pr.required.includes(order));
+  for (const control of [/NOTHING PASSES ON EMPTY AIR/, /Phase takes him past the Ronin/, /a stage of the order that tests nothing/]) {
+    assert.ok(pr.required.some((name) => control.test(name)), String(control));
+  }
+  assert.ok(tests(makePrPlan(roster, ['src/world/ascent/closure.ts'])).includes(file));
+  assert.ok(makePrPlan(roster, ['src/world/ascent/closure.ts']).partial.includes(file));
 });
 
 test('the three fast timing outliers run on roster migration and when their mechanic changes', () => {

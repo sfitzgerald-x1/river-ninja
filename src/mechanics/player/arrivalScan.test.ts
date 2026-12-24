@@ -146,6 +146,7 @@ const TABLE: Record<string, Row> = {
   'shared/kinematics.ts::offTrunkTop': { n: 5, cats: ["gate-A", "clears-grounded"], why: "the shared exit: a collision-free step off the top; home through placeOnGround" },
   'shared/kinematics.ts::onCapAt': { n: 3, cats: ["not-a-body"], why: "the probe body" },
   'shared/kinematics.ts::placeOnGround': { n: 3, cats: ["gate-A"], why: "capSites.test.ts › shared placeOnGround" },
+  'sorcerer/sorcerer.ts::arrive': { n: 1, cats: ["never-grounds"], why: "in the air: warp arrival on dry ground via shared warp.ts" },
   'sorcerer/sorcerer.ts::admit': { n: 3, cats: ["gate-B"], why: "sorcerer/post.test.ts › a post on a top nobody can stand on (moved off it before his first step)" },
   'sorcerer/sorcerer.ts::climbTo': { n: 1, cats: ["never-grounds"], why: "in the air: his height on the crossing from a perch" },
   'sorcerer/sorcerer.ts::constructor': { n: 1, cats: ["constructor"] },

@@ -52,7 +52,7 @@ for (const under of [3.2, 5])
       console.log(`[ceiling] posted under a roof ${under} m high, the player ${runs ? 'runs at him' : 'stands'}, 8 x 30 s: ${max('inside')} steps in the roof at most, `
         + `${f.map((x) => x.spells).join(' ')} spells, silent for ${max('silent').toFixed(1)} s at most, up to ${max('high').toFixed(1)} m`);
       expect(max('inside')).toBe(0);
-      if (runs) continue; // (one who runs at him without a pause breaks many of his charges: stance.test.ts counts those)
+      if (runs) continue; // (one who runs at him without a pause breaks many of his charges)
       expect(Math.min(...f.map((x) => x.spells))).toBeGreaterThanOrEqual(3);
       expect(max('silent')).toBeLessThan(10);
     }

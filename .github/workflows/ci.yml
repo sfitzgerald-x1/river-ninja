@@ -404,11 +404,15 @@ jobs:
           {
             echo '### Full fast / build is red on main: fix main before resuming merges'
             printf 'Tested commit: `%s`. See the failed job for the exact test and rerun it at the candidate commits.\n\n' "$GITHUB_SHA"
-            # Both timers use this workflow's concurrency group. Compare only successful full scheduled runs,
-            # not types-only main pushes or scoped PR runs; ignore a newer run when manually rerunning an old SHA.
-            good=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-              -f branch=main -f event=schedule -f status=success -F per_page=20 \
-              --jq '.workflow_runs[].head_sha' || :)
+            # Only successful full runs on main count, not types-only pushes or scoped PRs.
+            # Read both triggers separately so intervening pushes cannot crowd them out.
+            good=$(
+              for event in schedule workflow_dispatch; do
+                gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+                  -f branch=main -f event="$event" -f status=success -F per_page=20 \
+                  --jq '.workflow_runs[] | [.created_at, .head_sha] | @tsv' || :
+              done | LC_ALL=C sort -r | cut -f2
+            )
             base=''
             for candidate in $good; do
               if [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] \
