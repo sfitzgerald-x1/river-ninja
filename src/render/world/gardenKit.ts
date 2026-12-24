@@ -3,7 +3,7 @@ import type { Solid } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
 import { TollKit } from './toll';
-import { cherryBinding, springCherry } from './cherryBinding';
+import { cherryBinding, craneFan, springCherry } from './cherryBinding';
 import { gardenCover } from './gardenCover';
 import { mapleTransom, mapleHall, mapleLeaf } from './maplePassage';
 import { basaltLeaf } from './basaltLeaf';
@@ -85,6 +85,29 @@ export abstract class GardenKit extends TollKit {
 
   protected gardenPiece(s:Solid,w:number,h:number,d:number) {
     switch(s.tag) {
+      case 'garden-door-shutter': {
+        // Inside the solid: a continuous dark backing, red-black lacquer
+        // boards, recessed iron bindings and brass pins. Local +Z is west.
+        this.yaw=-Math.PI/2;
+        const face=w/2,step=d/13;
+        this.box(pitch,0,h/2,-.056,d,h,w-.112);
+        for(let j=-6;j<=6;j++) {
+          const u=j*step;
+          this.box(j%2?'#682b26':'#7f3529',u,h/2,face-.09,step-.018,h-.02,.048);
+          this.box('#9f4830',u-step*.43,h/2,face-.064,.016,h-.07,.006);
+        }
+        for(const sign of [-1,1]) {
+          this.box(iron,sign*(d/2-.115),h/2,face-.062,.23,h,.082);
+          this.box(iron,0,h/2+sign*(h/2-.135),face-.051,d-.04,.23,.078);
+          for(let j=-4;j<=4;j++) this.add(stud,'#d19347',j*(d-.35)/8,h/2+sign*(h/2-.135),face-.014,.087,.087,.026);
+          for(let j=-1;j<=1;j++) this.add(stud,'#d19347',sign*(d/2-.115),h/2+j*.77,face-.022,.1,.1,.037);
+        }
+        const fan=craneFan();
+        this.add(fan,gold,0,h/2,face-.046,1,1,1);
+        fan.dispose();
+        this.yaw=0;
+        break;
+      }
       case 'garden-door-house': case 'garden-door-niche': {
         const stone=s.box.min.x>plan.bounds.x1?'#4a322e':s.box.max.x<plan.bounds.x0?'#364456':'#203330';
         this.box(stone,0,h/2,0,w,h,d);break;
@@ -138,13 +161,18 @@ export abstract class GardenKit extends TollKit {
     return true;
   }
 
+  protected springLintel({box:{min:a,max:b}}:Solid) {
+    const {x,z,half}=plan.berserkerGate;
+    return a.x===x && a.z===z-half && b.z===z+half && Math.abs(a.y-this.gardenFloor-plan.doors.high)<.001;
+  }
+
   // Attach each surround to the single span of outer wall across its
   // opening, never a loose gatehouse or a removable enemy door panel.
   protected gateTrim(s:Solid) {
     const {min:a,max:b}=s.box,{stone:q,high,half,places}=plan.doors;
     const {x,z,back}=plan.berserkerGate;
     const fall=a.y-this.gardenFloor;
-    if(Math.abs(fall-high)<.001 && a.x===x && a.z===z-half && b.z===z+half) {
+    if(this.springLintel(s)) {
       this.yaw=-Math.PI/2;
       this.origin.set(x,this.gardenFloor,z);
       const frame='#69231e';
@@ -162,11 +190,17 @@ export abstract class GardenKit extends TollKit {
           this.box(iron,u,1.98+k*.228,.073,.31,.048,.146);
         }
       }
-      this.box(frame,0,high+.23,.045,8.79,.42,.09);
-      this.box(cinnabar,0,high+.475,.066,8.9,.09,.132);
-      for(let i=-8;i<=8;i++) this.box('#a74728',i*.507,high+.648,.06,.16,.17,.12);
-      this.box(iron,0,high+.268,.107,.33,.33,.035,Math.PI/4);
-      this.box(gold,0,high+.268,.133,.147,.147,.027,Math.PI/4);
+      // The lintel itself is the beam: both tenons end inside the opening.
+      // Thin inlaid chevrons replace the former projecting climbing blocks.
+      this.box(frame,0,high+.55,-.056,2*half,1.1,.035);
+      for(const side of [-1,1]) {
+        this.box(iron,side*(half-.14),high+.55,-.033,.28,1.1,.026);
+        this.box(cinnabar,0,high+.55+side*.421,-.03,2*half-.57,.086,.029);
+        for(let i=0;i<5;i++) this.box('#b55b33',side*(.5+i*.43),high+.55,-.029,.086,.57,.026,-side*.64);
+        this.box(gold,side*(half-.14),high+.55,-.012,.135,.135,.016,Math.PI/4);
+      }
+      this.box(iron,0,high+.55,-.027,.48,.48,.023,Math.PI/4);
+      this.box(gold,0,high+.55,-.011,.211,.211,.017,Math.PI/4);
       for(let i=-3;i<=3;i++) this.box(frame,i*.92,high/2,x-back+.096,.085,high,.045);
       this.box(iron,0,high*.32,x-back+.122,2*half,.15,.05);
       this.yaw=0;

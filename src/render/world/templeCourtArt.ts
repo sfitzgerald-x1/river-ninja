@@ -198,7 +198,10 @@ export abstract class TempleKit extends GardenEdgeKit {
     const pier=left || (b.x===x1 && a.x===x1-piers.deep && piers.east.includes(a.z));
     if(west||east||north||south||pier) {
       this.yaw=west||left?Math.PI/2:east||pier?-Math.PI/2:north?Math.PI:0;
-      if(south && a.x>=-42 && b.x<=hallX) {
+      if(east && s.tag==='court-wall' && this.springLintel(s)) {
+        // Reserve the outer 7 cm for the flush lacquer face drawn by gateTrim.
+        this.box(masonry,0,h/2,-.035,d,h,w-.07);
+      } else if(south && a.x>=-42 && b.x<=hallX) {
         this.box(masonry,0,h/2,-.03,w,h,d-.06);
       } else if(south && a.x<x0) {
         // This single solid continues through the audience hall. Only the

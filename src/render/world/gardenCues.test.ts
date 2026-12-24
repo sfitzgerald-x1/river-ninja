@@ -58,6 +58,35 @@ it('opens both leaves during the frozen-sim entrance, stops on pause and resets 
   sight.dispose();material.dispose();
 });
 
+it('holds the niche for clearance, drops in half a second and resets independently of the doors',()=>{
+  const {x,walk:{top,z0,z1,high}}=plan.berserkerGate,y=top+12;
+  const shutter:Solid={id:1,tag:DOOR_PARTS.shutter,material:'wood',box:box3(x,y,z0,x+.3,y+high,z1)};
+  const before=structuredClone(shutter),forms=new Waymarks(true),sight=new Sight(),material=new MeshBasicMaterial();
+  forms.dressTempleCourt([{...shutter,tag:'temple-gatehouse',id:2},shutter],12);
+  const cues=new GardenCues({value:1}),panels=cues.panels([shutter],forms,material,sight);
+  expect(panels).toHaveLength(1);
+  const [panel]=panels,world=new InkWorldRenderer(),camera=new PerspectiveCamera();
+  Object.assign(world,{gardenCues:cues});
+  const step=(dt:number)=>world.update(camera,34,dt);
+  const bottom=()=>new Box3().setFromObject(panel).min.y;
+  expect(bottom()).toBeCloseTo(y,4);
+  world.setGardenShutterOpen(true);
+  world.setGardenDoorOpen(1,'closing');step(8);
+  expect(panel.visible).toBe(false);
+  world.setGardenShutterOpen('closing');step(.25);
+  expect(panel.visible).toBe(true);
+  expect(bottom()).toBeCloseTo(y+high*.75,4);
+  world.setGardenShutterOpen('closing');step(0);
+  expect(bottom()).toBeCloseTo(y+high*.75,4);
+  step(.25);expect(bottom()).toBeCloseTo(y,4);
+  world.setGardenShutterOpen('closing');step(.1);expect(bottom()).toBeCloseTo(y,4);
+  world.setGardenShutterOpen(true);world.setGardenShutterOpen('closing');step(.2);
+  world.setGardenShutterOpen(true);step(2);expect(panel.visible).toBe(false);
+  world.setGardenShutterOpen(false);expect(panel.visible).toBe(true);expect(bottom()).toBeCloseTo(y,4);
+  expect(shutter).toEqual(before);
+  panel.geometry.dispose();material.dispose();sight.dispose();
+});
+
 it('keeps both carved halves on the leaves and the crown off the leap ledge',()=>{
   for(const side of [-1,1]) {
     const carving=cherryBinding(side),tree=springCherry(side);
