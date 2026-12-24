@@ -38,7 +38,7 @@ type Side = 'x0' | 'x1' | 'z0' | 'z1';
 export interface WalkEdge { deck: number; on: Stage; side: Side; at: number; a: number; b: number }
 /** an edge he catches */
 export interface WalkGrip { box: Rect; top: number }
-/** `grips`: the way up its outer side, the lowest first; none where the pier only carries */
+/** `grips`: the way up its outer side, the lowest first; none where the pier only carries, as all those of the high stage */
 export interface WalkPier { deck: number; on: Stage; side: Side; box: Rect; grips: WalkGrip[] }
 export interface WalkRail { edge: WalkEdge; bars: [from: number, to: number][] }
 
@@ -87,8 +87,10 @@ export function walkEdges(): WalkEdge[] {
 }
 
 /** WHERE THE RAILS' BARS AND THE PIERS STAND. First a pier under every other gap, with the way up on it; then every deck that has fewer than `piers` gets more, under
- *  its other gaps and at last under the bars. What fits nowhere is left out. */
-export function walkLayout(): { rails: WalkRail[]; piers: WalkPier[] } {
+ *  its other gaps and at last under the bars. What fits nowhere is left out.
+ *  UNDER THE HIGH STAGE NOBODY CLIMBS: with the walk's archers down nobody began anything at him on nine of its ten edges for 30 s (measured 24 Dec, the real spring group), so they are gone (the Mechanics Lead and
+ *  the Captain). Its piers stand where they stood, and its two stairs are the way up. `once`: with the edges, as they were: only the tests ask for that */
+export function walkLayout(once = false): { rails: WalkRail[]; piers: WalkPier[] } {
   const G = GARDEN_PLAN, W = G.tiers, K = SCENE_PARTS, Q = WALK_PARTS, E = K.edge, P = K.pier, edges = walkEdges(), piers: WalkPier[] = [];
   const grounded = [...W.stairs.filter((s) => s.to === 'mid').map((s) => s.rect), G.border.bridge];
   const ways: [readonly P2[], number][] = [[G.path, G.pathWide], ...G.sidePaths.map((line): [readonly P2[], number] => [line, G.sidePathWide])];
@@ -135,7 +137,7 @@ export function walkLayout(): { rails: WalkRail[]; piers: WalkPier[] } {
     for (const { e, gaps } of mine) for (let i = 1; i < gaps.length; i += 2) if (few()) gaps[i] = seat(e, gaps[i], true) ?? gaps[i];
     for (const { e, bars } of mine) for (const [from, to] of bars()) if (few()) seat(e, (from + to) / 2, false);
   });
-  return { rails: runs.map(({ e, bars }) => ({ edge: e, bars: bars() })), piers };
+  return { rails: runs.map(({ e, bars }) => ({ edge: e, bars: bars() })), piers: piers.map((p) => (p.on === 'high' && !once ? { ...p, grips: [] } : p)) };
 }
 
 /** a deck in pieces round the hole, or whole where the hole is none of its own */
