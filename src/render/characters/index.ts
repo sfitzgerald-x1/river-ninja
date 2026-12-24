@@ -830,7 +830,8 @@ export class InkCharacterRenderer implements CharacterRenderer {
       this.snowContacts.clear();
       for (const [id, actor] of this.actors) {
         actor.plants?.reset();
-        if (actor.variant !== 'berserker' && actor.variant !== 'lieutenant') continue;
+        if (actor.variant !== 'berserker' && actor.variant !== 'lieutenant' &&
+            !(actor.variant === 'heavy' && actor.armoured)) continue;
         actor.dispose();
         this.actors.delete(id);
         this.weaponTips.delete(id);

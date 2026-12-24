@@ -5207,6 +5207,33 @@ describe('3D character renderer', () => {
     }
     r.dispose();
   });
+  it('respawns a same-ID knight with a fresh skirt, stride and interrupted step', async () => {
+    const renderer = new InkCharacterRenderer(), events = new EventBus<GameEvents>();
+    renderer.init(new T.Scene());
+    renderer.attach(events);
+    await renderer.ready;
+    const post: CharacterView = { ...hero(), id: 41, kind: 'ninja', ninjaClass: 'heavy', height: 2.05, guard: 'deflect' };
+    const walking: CharacterView = { ...post, anim: 'walk', vel: { x: 0, y: 0, z: 3.6 }, pos: { ...post.pos } };
+    try {
+      for (let i = 0; i < 72; i++) {
+        walking.animTime = i * FIXED_DT;
+        walking.pos.z += walking.vel.z * FIXED_DT;
+        renderer.sync([walking], FIXED_DT, walking.animTime);
+      }
+      renderer.sync([{ ...walking, anim: 'stagger', animTime: 0, vel: post.vel }], FIXED_DT, 1.2);
+      const old = renderer['actors'].get(post.id)!.rig;
+      events.emit('playerRespawn', { pos: post.pos });
+      renderer.sync([post, { ...post, id: 42 }], FIXED_DT, 1.22);
+      const replacement = renderer['actors'].get(post.id)!.rig;
+      const fresh = renderer['actors'].get(42)!.rig;
+      expect(replacement === old).toBe(false);
+      for (const joint of ['hips', 'footL', 'footR', 'bow', 'arrow', 'topString', 'bottomString', 'sash'] as const)
+        expect(replacement.parts[joint].matrixWorld.equals(fresh.parts[joint].matrixWorld), joint).toBe(true);
+      expect(replacement.heavy!.stomp).toBe(fresh.heavy!.stomp);
+    } finally {
+      renderer.dispose();
+    }
+  });
   it('caches a front-only cuirass separately from the legacy heavy on reused IDs', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();
@@ -5409,7 +5436,8 @@ describe('3D character renderer', () => {
       v.pos.z += (v.vel.z = i < 5 ? 0 : 3.6) / 60;
       v.pos.y = floor(v.pos.z);
       r.pose(v, FIXED_DT);
-      const y = parts.map(part => part.matrixWorld.elements[13]);
+      // Include the actual root step; local compensation must not count as a jump.
+      const y = parts.map(part => part.matrixWorld.elements[13] + v.pos.y);
       if (i) y.forEach((h, j) => expect(Math.abs(h - last[j])).toBeLessThanOrEqual(j ? 0.06 : 0.04));
       last = y;
       if (r.heavy!.stomp) {

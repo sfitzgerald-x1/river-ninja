@@ -87,8 +87,10 @@ export class HeavyStep {
   update(v: CharacterView, dt: number, yaw: number, launch: number) {
     this.stomp = 0;
     const dx = v.pos.x - this.last.x, dz = v.pos.z - this.last.z;
-    const reset = this.yaw === undefined || dx * dx + dz * dz > 2.25;
+    const rise = v.pos.y - this.last.y;
+    const reset = this.yaw === undefined || dx * dx + dz * dz > 2.25 || Math.abs(rise) > .6;
     if (reset) {
+      for (const b of this.boots) b.toeY = NaN;
       this.hipY = NaN;
       this.interrupt = 0;
       this.marching = false;
@@ -98,6 +100,12 @@ export class HeavyStep {
     this.yaw = yaw;
     const grade = reset ? 0 : Math.abs(v.pos.y - this.last.y) / Math.max(0.001, Math.hypot(dx, dz));
     this.incline = Math.max(smoothstep(0.07, 0.27, grade), this.incline - 2 * dt);
+    // Previous IK samples are actor-local. Rebase them before bounding
+    // vertical travel so the step-up of the root isn't added a second time.
+    if (!reset && rise && v.grounded && this.strideGait) {
+      this.pelvis.y -= rise;
+      for (const b of this.boots) b.toeY -= rise;
+    }
     this.last.copy(v.pos);
     if (reset) {
       this.phase = 1;
