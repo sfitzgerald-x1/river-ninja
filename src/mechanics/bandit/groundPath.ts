@@ -17,7 +17,8 @@
 // GRID.edgeWork, an expansion GRID.expandWork); a query that runs out returns PENDING and keeps its search, and the same
 // query next step (the same goal cell, a start within 3 m) resumes it — no route costs a frame more than the budget.
 // TWO FLOORS (`floors` 2, opt-in): one floor a cell hides a deck over ground a body can walk on, and every way onto it. Such a planner keeps the
-// deck as the cell's second floor and searches (i, j, floor); floor 0 is the very cell a one-floor planner has.
+// deck as the cell's second floor and searches (i, j, floor); floor 0 is the very cell a one-floor planner has, but where a roof lies over it. Such a
+// planner counts from the ground UP: of several tops over a place the LOWEST that holds the body is the floor, and a roof over it is none (`lowest`).
 import { MAX_WALK_SLOPE_DEG, type Level, type Solid } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { bodyBox, PhysicsWorld } from '../../core/physics';
@@ -35,6 +36,7 @@ export const GRID = {
   stairRise: 1.6,
   deckAbove: 4.5, // m: a solid top this far above the terrain is a floor (a bridge deck, a camp platform)
   deckHigh: 8, // m: …for the planner of one who goes up to, or home from, a floor higher than that (a watchtower's roof over its platform)
+  deckTwo: 12, // m: …and for a planner with two floors a place (the garden's tower has its top at 10.5 m, spring's walk at 6.6). Of all tops over a place up to here the LOWEST that holds the body is its second floor: a roof over a floor is none
   maxNodes: 30000, // A* expansions per query (a LIMIT beyond: no proof)
   margin: 25, // m the search window first extends beyond the two ends
   maxMargin: 100, // m it grows to (doubling) while ways lead out of it: exhausted there = PROVEN none
@@ -76,6 +78,13 @@ interface Cell {
   /** He has room here only from where his feet really stand (`footing`). */
   foot?: boolean;
 }
+/** A solid's top over a point. */
+interface Top {
+  y: number;
+  solid: Solid;
+}
+/** The most solids `tops` goes down through over one point. */
+const MAX_TOPS = 8;
 /** Offsets (m) tried inside a cell whose centre does not hold the body, nearest first: a 2 m corridor for a 1.6 m body
  *  leaves a 0.4 m band of centres, so the 0.375 m spacing always finds one (measured: every offset routes). */
 const OFFSETS: [number, number][] = (() => {
@@ -363,7 +372,8 @@ export class GroundPlanner {
     const near = this.near && this.cellBuf ? narrowSegments(this.phys, this.near, cx - 0.71, cz - 0.71, cx + 0.71, cz + 0.71, this.cellBuf) : undefined;
     // the floor near the terrain first (the ground, a low step), then a solid top up to deckAbove over it (a bridge deck,
     // a platform) — never a wall's top while the ground beside it holds the body
-    pass: for (const high of [false, true])
+    // (with two floors only the ground here: what lies over it is counted from the ground up, below)
+    pass: for (const high of this.floors === 1 ? [false, true] : [false])
       for (let o = 0; o < OFFSETS.length; o++) {
         const [ox, oz] = OFFSETS[o];
         const x = cx + ox;
@@ -380,7 +390,17 @@ export class GroundPlanner {
         const ok = !top && this.phys.isFree(box) && !hazardFor(this.phys, { x, y, z }, r, this.height) && wet <= this.maxWade;
         const solidTop = !!g.solid && Number.isFinite(g.y) && g.y > t + 0.05;
         if (!c) c = { x, z, y, ok, top: solidTop };
-        if (ok && !high && wet > 0) {
+        if (ok && wet > 0 && this.floors === 2) {
+          // (the deck over a wadeable bed, as below, but the lowest; nothing from under that deck: a boulder in the ford is no bridge)
+          const over = this.tops(x, z)[0];
+          const d = over && this.lowest(cx, cz, r, near, Math.max(y + MOVE.stepHeight + 0.05, over.solid.box.min.y));
+          if (d) {
+            c = d.cell;
+            off = d.off;
+            break pass;
+          }
+        }
+        if (ok && !high && wet > 0 && this.floors === 1) {
           // a wadeable river bed with a DECK over it (a bridge): the deck is the floor — the bed under a bridge is not
           // where a route crossing the river runs (it would see the deck's ends as 3 m drops and never cross it)
           const d = this.phys.groundHeight(x, z, t + this.deck);
@@ -400,6 +420,14 @@ export class GroundPlanner {
         }
         if (ox === 0 && oz === 0 && this.phys.isFree(box)) break; // a hazard / deep water there, not a solid: no offset helps
       }
+    // two floors, and no room on the ground: the lowest deck over it (as in the high pass, only where one lies over the cell's middle)
+    if (this.floors === 2 && !c?.ok && this.tops(cx, cz).length) {
+      const d = this.lowest(cx, cz, r, near, -Infinity);
+      if (d) {
+        c = d.cell;
+        off = d.off;
+      }
+    }
     if (this.footing && !c?.ok) for (let o = 0; o < OFFSETS.length; o++) {
       const x = cx + OFFSETS[o][0];
       const z = cz + OFFSETS[o][1];
@@ -425,8 +453,8 @@ export class GroundPlanner {
     S.top[n] = out.top ? 1 : 0;
     S.sampled++;
     if (this.floors === 1) return out;
-    // A second floor is possible only over a first one near the terrain (one found by the high pass is that top already) and with a deck over the
-    // cell's middle, where the high pass begins: one look, so that open ground is not paid for twice.
+    // A second floor is possible only over a first one near the terrain (one found over ground without room is a deck already) and with a deck over
+    // the cell's middle: one look, so that open ground is not paid for twice.
     const low = MOVE.stepHeight + 0.05;
     const t = this.phys.terrainHeight(cx, cz);
     const over = out.ok && !out.foot && out.y <= this.phys.terrainHeight(out.x, out.z) + low + 0.01 && this.phys.groundHeight(cx, cz, t + this.deck).y > t + low;
@@ -435,8 +463,60 @@ export class GroundPlanner {
     return this.stored(n, i, j);
   }
   /**
-   * The second floor of cell (i, j), `ok` false where it has none: what the high pass of `cell` would find, by the same tests, where the cell's
-   * first floor lies at least the body's height below it. (Tests kept apart from `cell`'s own: nothing of a one-floor planner's may change.)
+   * The solid tops over (x, z), from low to high: those higher than a step over the terrain and within `deck` of it. Found from above, each next
+   * one from the underside of the last, so a top inside another solid may be missing (nobody stands there).
+   */
+  private tops(x: number, z: number): Top[] {
+    const t = this.phys.terrainHeight(x, z);
+    const out: Top[] = [];
+    let from = t + this.deck;
+    while (out.length < MAX_TOPS) {
+      const g = this.phys.groundHeight(x, z, from);
+      if (!g.solid || g.y <= t + MOVE.stepHeight + 0.05) break;
+      out.push({ y: g.y, solid: g.solid });
+      from = Math.min(g.solid.box.min.y, g.y - 0.01); // (always further down, however thin the solid)
+    }
+    return out.reverse();
+  }
+  /**
+   * The lowest solid top over the cell round (cx, cz), at `least` or higher, that holds the body, and the offset it is at; null = none. (Planners with
+   * two floors only.) Every offset is asked before a higher top is settled for: a post on a floor hides it at one point, and the roof over the post is
+   * not the floor. Of tops within a step of each other, or joined by a stair, the earlier offset's is taken.
+   */
+  private lowest(cx: number, cz: number, r: number, near: RiverSegments | undefined, least: number): { cell: Cell; off: number } | null {
+    let best: { cell: Cell; off: number } | null = null;
+    for (let o = 0; o < OFFSETS.length; o++) {
+      const x = cx + OFFSETS[o][0];
+      const z = cz + OFFSETS[o][1];
+      const tops = this.tops(x, z);
+      let barred = false;
+      for (let k = 0; k < tops.length; k++) {
+        const { y, solid } = tops[k];
+        if (best && y >= best.cell.y - MOVE.stepHeight) break; // no lower than what is found
+        if (y < least) continue;
+        // (another top within a step over this one, a plank on a slab: his feet are on that one, and the body's box, which begins a step up, would not see it)
+        if (k + 1 < tops.length && tops[k + 1].y <= y + MOVE.stepHeight + BODY_STEP_EPS) continue;
+        if (!this.phys.isFree(bodyBox({ pos: { x, y: y + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 }))) continue;
+        if (isUnstandableTop(solid) || onCapAt(this.phys, x, y, z, r, this.height)) continue;
+        const w = waterAtNear(this.phys, x, z, near);
+        if ((w ? w.surfaceY - y : 0) > this.maxWade || hazardFor(this.phys, { x, y, z }, r, this.height)) {
+          barred = true;
+          continue;
+        }
+        const cell: Cell = { x, z, y, ok: true, top: true };
+        if (best && this.climbs(cell, best.cell)) break; // a lower step of the same stair
+        best = { cell, off: o };
+        // the common case: nothing under it, and too thin to hide a floor inside (as a pier would that goes up through one)
+        if (o === 0 && k === 0 && y - solid.box.min.y < this.height) return best;
+        break;
+      }
+      if (o === 0 && barred) break; // (as in `cell`: a hazard or deep water, not a solid in the way, so no offset helps)
+    }
+    return best;
+  }
+  /**
+   * The second floor of cell (i, j), `ok` false where it has none: the lowest solid top over it that holds the body and lies at least the body's
+   * height over the cell's first floor (`lowest`). A roof over that floor is not looked at.
    */
   private upper(i: number, j: number): Cell {
     const S = this.store;
@@ -451,25 +531,12 @@ export class GroundPlanner {
     const cz = j * GRID.cell;
     const r = this.radius * GRID.bodyMul;
     const near = this.near && this.cellBuf ? narrowSegments(this.phys, this.near, cx - 0.71, cz - 0.71, cx + 0.71, cz + 0.71, this.cellBuf) : undefined;
-    for (let o = 0; o < OFFSETS.length; o++) {
-      const x = cx + OFFSETS[o][0];
-      const z = cz + OFFSETS[o][1];
-      const t = this.phys.terrainHeight(x, z);
-      const g = this.phys.groundHeight(x, z, t + this.deck);
-      const y = g.y;
-      if (!g.solid || y <= t + MOVE.stepHeight + 0.05) break; // no deck over this cell
-      const free = this.phys.isFree(bodyBox({ pos: { x, y: y + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 }));
-      const w = waterAtNear(this.phys, x, z, near);
-      if (free && !isUnstandableTop(g.solid) && !onCapAt(this.phys, x, y, z, r, this.height) && !hazardFor(this.phys, { x, y, z }, r, this.height) && (w ? w.surfaceY - y : 0) <= this.maxWade) {
-        if (y - first.y >= this.height) {
-          S.y[u] = y;
-          S.off[u] = o;
-          S.top[u] = 1;
-          S.state[u] = 2;
-        }
-        break;
-      }
-      if (o === 0 && free) break; // (as in `cell`: not a solid in the way, so no offset helps)
+    const d = this.lowest(cx, cz, r, near, first.y + this.height);
+    if (d) {
+      S.y[u] = d.cell.y;
+      S.off[u] = d.off;
+      S.top[u] = 1;
+      S.state[u] = 2;
     }
     return this.stored(u, i, j);
   }
@@ -672,6 +739,11 @@ export class GroundPlanner {
         }
     return true;
   }
+  /** The height a search's start counts as when it is asked whether the goal is reached from there: his cell's floor or his feet, the lower. With two
+   *  floors a body its own height or more over that floor is on a roof the planner does not know: it has reached nothing. */
+  private startY(c: Cell, from: Vec3): number {
+    return this.floors === 2 && from.y - c.y >= this.height ? Infinity : Math.min(c.y, from.y);
+  }
   /** The ground under his middle, when it is a slope that carries him higher by his footprint's corners; else where his feet are (on a solid, in the air). */
   private underMiddle(at: Vec3): number {
     const t = this.phys.terrainHeight(at.x, at.z);
@@ -708,6 +780,19 @@ export class GroundPlanner {
     }
     const f0 = oi >= 0 ? 0 : this.floorNear(Math.round(from0.x / c), Math.round(from0.z / c), from0.y);
     if (f0 === null) return PENDING; // (its place at the head of the queue is kept)
+    // two floors: a goal on none of them (a roof) is refused before the whole country is searched for it. Not where the start itself may be the arrival
+    if (oi < 0 && this.floors === 2) {
+      const si = Math.round(from0.x / c);
+      const sj = Math.round(from0.z / c);
+      const there = Math.abs(si - gi) <= 1 && Math.abs(sj - gj) <= 1 && Math.abs(this.startY(f0 ? this.upper(si, sj) : this.cell(si, sj), from0) - to.y) <= goalDy;
+      const unfit = there ? false : this.goalUnfit(gi, gj, to, goalDy);
+      if (unfit === null) return PENDING; // (its place in the queue is kept here too)
+      if (unfit) {
+        if (now !== null) this.waiting.delete(qkey);
+        this.lastExpanded = 0;
+        return null;
+      }
+    }
     if (oi < 0 && now !== null) this.waiting.delete(qkey);
     const S: Search = oi >= 0 ? this.opens[oi] : { ...newSearch(from0, gi, gj, goalDy, f0, to.y), avoid: this.avoid };
     if (oi >= 0) this.opens.splice(oi, 1);
@@ -796,7 +881,7 @@ export class GroundPlanner {
       if (!self) return suspend(k, f);
       // (the start too must stand within goalDy of the goal's height: a body beside a roof has not reached the player on it)
       // (a gentle search's last leg, from this cell to the goal itself, is walked too: a gate shut between the two is no arrival)
-      if (Math.abs(i - gi) <= 1 && Math.abs(j - gj) <= 1 && Math.abs((k === start ? Math.min(self.y, from.y) : self.y) - to.y) <= goalDy && (!this.gentle || this.passable(self, { ...to, ok: true }, null, 0, 0))) {
+      if (Math.abs(i - gi) <= 1 && Math.abs(j - gj) <= 1 && Math.abs((k === start ? this.startY(self, from) : self.y) - to.y) <= goalDy && (!this.gentle || this.passable(self, { ...to, ok: true }, null, 0, 0))) {
         found = k;
         break;
       }
@@ -953,7 +1038,7 @@ function newSearch(from: Vec3, gi: number, gj: number, goalDy: number, floor: 0 
 /** A planner for questions that can wait a few steps for their answer (a camp bandit's way up, or home).
  *  `floors` 2: it also knows a deck over ground that can be walked on (a tower's floor, a raised path). */
 export function gentlePlanner(phys: PhysicsWorld, radius: number, height: number, maxDrop: number, high = false, floors: 1 | 2 = 1): GroundPlanner {
-  const p = new GroundPlanner(phys, radius, height, maxDrop, Infinity, high ? GRID.deckHigh : GRID.deckAbove, false, floors);
+  const p = new GroundPlanner(phys, radius, height, maxDrop, Infinity, floors === 2 ? GRID.deckTwo : high ? GRID.deckHigh : GRID.deckAbove, false, floors);
   p.gentle = true;
   return p;
 }
