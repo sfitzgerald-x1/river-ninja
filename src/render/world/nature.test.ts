@@ -134,6 +134,19 @@ it.each([true,false])('keeps both light and shade on high and low sprays through
   }
 });
 
+it('dries the autumn root pigment without changing the root geometry or ordinary winter finish',()=>{
+  const field=new Heightfield(terrainFromFn(96,482,2,5,5,()=>51)),forms=new Forms(true);
+  const paint=(dry:boolean)=>{forms.roots(100,486,.32,721,field,1,dry);return forms.geometry();};
+  const bank=paint(true),fir=paint(false);
+  expect(bank.attributes.position.array).toEqual(fir.attributes.position.array);
+  expect(bank.index!.array).toEqual(fir.index!.array);
+  for(const [mesh,finish] of [[bank,21],[fir,3]] as const) {
+    const color=mesh.attributes.color;
+    for(let i=0;i<color.count;i++) expect(color.getW(i)*255).toBeCloseTo(finish);
+    mesh.dispose();
+  }
+});
+
 it('keeps root paint outside the trunk within 1 cm of the ground, including across creases',()=>{
   // Seed 1 maple next to the path, with its 2 m terrain cells.
   const maple=new Heightfield({originX:-6,originZ:96,cellSize:2,cols:4,rows:4,heights:[

@@ -2,13 +2,26 @@
 // pips sound confusing … make this healing more worth the risk" · "I really like the kill streak idea" · the streak
 // "Ends only when hit". This file holds the STREAK state, the FINISHABLE predicate and the INK-SPILL arithmetic on the
 // ability clocks; PlayerCombat decides when a finisher starts, counts the kills and emits the events.
-import type { Actor } from '../../core/contract';
+import type { Actor, SimContext } from '../../core/contract';
 import type { AbilityState } from './abilities';
 import { ABILITY, REWARD } from '../shared/tuning';
 
 const EPS = 1e-9;
+/** A garden-battle fodder kill (`EnemySpawn.fodder`) gives one quarter of a full kill's ability spill and streak step
+ *  (4 fodder = 1 full kill; Mechanics Lead 7515e671 / 20d832f9). Score (`playerKill`) still counts it as a whole kill. */
+export const FODDER_KILL_SHARE = 0.25;
+/** Quarter-steps per whole streak kill (`1 / FODDER_KILL_SHARE`), kept as an exact integer so 4 fodder = 1 with no drift. */
+const FODDER_PER_KILL = 4;
 const FODDER = new Set(['blade', 'bandit', 'archer']);
 const DOWN = new Set(['stagger', 'knockdown', 'launched']);
+
+/** Is the killed enemy marked as garden-battle fodder? Checks `actor.fodder` directly first (same no-contract pattern
+ *  as `noPogo` / `noBodyContact`), falling back to `ctx.level.spawns.enemies` (`EnemySpawn.fodder === true`). */
+export function isFodderKill(ctx: SimContext, target: Actor | null, targetId: number): boolean {
+  const own = (target as { fodder?: boolean } | null)?.fodder;
+  if (typeof own === 'boolean') return own;
+  return ctx.level.spawns.enemies.some((e) => e.id === targetId && e.fodder === true);
+}
 
 /** How a kill was made (GameEvents.playerKill.how). */
 export type KillHow = 'hit' | 'finisher' | 'assassination' | 'thrown' | 'fire';
@@ -44,8 +57,29 @@ export function finishable(a: Actor, tier3 = false): boolean {
 export class StreakState {
   count = 0;
   best = 0;
+  /** Partial quarter-steps from fodder kills (0..3); 4 fodder kills advance `count` by 1. Cleared on any hit/death. */
+  private frac = 0;
   get tier(): 0 | 1 | 2 | 3 {
     return tierFor(this.count);
+  }
+  /** Record one kill (full = +1 whole step; fodder = +1/4 step). Returns true iff the whole `count` advanced. */
+  add(fodder = false): boolean {
+    if (!fodder) {
+      this.count++;
+      this.best = Math.max(this.best, this.count);
+      return true;
+    }
+    this.frac++;
+    if (this.frac < FODDER_PER_KILL) return false;
+    this.frac -= FODDER_PER_KILL;
+    this.count++;
+    this.best = Math.max(this.best, this.count);
+    return true;
+  }
+  /** Clear both whole count and partial fodder progress (damage taken / death). */
+  reset(): void {
+    this.count = 0;
+    this.frac = 0;
   }
 }
 

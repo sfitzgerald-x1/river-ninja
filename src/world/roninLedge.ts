@@ -20,6 +20,8 @@ import { RONIN_ROOF } from './ascent/roninRoof';
 import type { Level } from '../core/contract';
 import { Heightfield } from '../core/terrain';
 import { RELIEF_OF } from './ascent/build';
+import { clearEditedCells } from './relief';
+import { raiseWatchWestCrags } from './watchCrags';
 
 type Knots = readonly (readonly [number, number])[];
 export const RONIN_LEDGE = {
@@ -164,4 +166,5 @@ export function closeRoninLedge(level: Level): void {
   const info = RELIEF_OF.get(level);
   if (info) (info.declared ??= []).push({ kind: 'cliff', name: "the ridge outside the Hollow Ronin's fort, and the rock west of the fall", rect: { x0: R.rock.x0 - 2, z0: R.z0 - 2, x1: R.x1 + 2, z1: K.z1 + 2 } });
   RONIN_LEDGE_OF.set(level, { edited: [...edited], removed, standing, caps });
+  raiseWatchWestCrags(level, clearEditedCells);
 }
