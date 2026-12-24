@@ -1,0 +1,38 @@
+{
+ "blade-on-blade/a": {
+  "db": 0.0
+ },
+ "step-earth/a": {
+  "db": -26.0
+ },
+ "step-wood/a": {
+  "db": -26.0
+ },
+ "step-stone/a": {
+  "db": -26.0
+ },
+ "step-snow/a": {
+  "db": -24.0
+ },
+ "step-water/a": {
+  "db": -13.0
+ },
+ "step-skim/a": {
+  "db": -24.0
+ },
+ "sword-swish/a": {
+  "db": -15.0
+ },
+ "sword-swish-heavy/a": {
+  "db": -11.0
+ },
+ "hit-body/a": {
+  "db": -7.0
+ },
+ "hit-body-heavy/a": {
+  "db": -4.1
+ },
+ "shuriken-throw/a": {
+  "db": -24.0
+ }
+}
