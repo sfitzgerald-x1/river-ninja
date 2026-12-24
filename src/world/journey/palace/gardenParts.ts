@@ -7,7 +7,7 @@
 import type { Decor, Level, Solid } from '../../../core/contract';
 import { box3, Rng } from '../../../core/math';
 import { DECOR_SIZE } from '../../metrics';
-import { GARDEN_PLAN, type P2, type Rect } from './gardenPlan';
+import { GARDEN_PLAN, type P2 } from './gardenPlan';
 import { MAINS, mid, moveDecor, r3, removeSolids, type Site } from './templeCourt';
 
 /** (the order the drawing gets them in, and the groves are counted in) */
@@ -38,7 +38,7 @@ export const GARDEN_PARTS = {
     spring: { scales: [1.2, 1, 1.3, 1.1], seed: 11 },
     winter: { scales: [1.1, 1.25, 1], seed: 7001 },
   },
-  bamboo: { clumps: 24, canes: [2, 3] as [number, number], /** m between a clump's middle and its canes */ spread: 0.4, /** and between its middle and the grove's edge; in a grove too narrow for either they stand in a row along it */ edge: 0.5, seed: 0x6a2d },
+  bamboo: { /** m between a place's middle and its canes */ spread: 0.4, seed: 0x6a2d },
 } as const;
 
 /** The drawn records that stand in a solid of the garden's (a lantern in its column): `buildTempleCourt` takes out what is drawn inside
@@ -145,31 +145,16 @@ export function gardenParts(S: Site): void {
 // ---------------------------------------------------------------------------------------------- drawn only
 export interface GardenCane { season: Season; x: number; z: number; /** the canes of one clump share it */ clump: number }
 
-/** THE BAMBOO: every grove gets clumps by its area, one to each even stretch of its longer side, so there is neither a bare patch nor a knot. Each grove
- *  scatters by itself: one that moves takes its canes along and leaves the others alone. */
+/** THE BAMBOO, thin over summer: every place of the plan with its one, two or three canes, a little apart; the same every time. No solid, only drawn */
 export function gardenBamboo(): GardenCane[] {
-  const B = GARDEN_PARTS.bamboo, G = SEASONS.flatMap((season) => GARDEN_PLAN.bamboo[season].map((g: Rect) => ({ season, ...g }))), area = G.map((g) => (g.x1 - g.x0) * (g.z1 - g.z0)), all = area.reduce((a, b) => a + b, 0);
-  const share = area.map((a) => (B.clumps * a) / all), n = share.map(Math.floor);
-  // (what the rounding leaves over goes to the groves that lost most by it)
-  const left = B.clumps - n.reduce((a, b) => a + b, 0);
-  share.map((s, i) => [s - n[i], i]).sort((p, q) => q[0] - p[0] || p[1] - q[1]).slice(0, left).forEach(([, i]) => n[i]++);
-  const out: GardenCane[] = [];
-  let clump = 0;
-  G.forEach((g, i) => {
-    const rng = new Rng(B.seed + i), alongX = g.x1 - g.x0 > g.z1 - g.z0, start = rng.next();
-    const [l0, l1, w0, w1] = alongX ? [g.x0, g.x1, g.z0, g.z1] : [g.z0, g.z1, g.x0, g.x1], half = (w1 - w0) / 2;
-    const edge = Math.min(B.edge, half), across = Math.min(B.spread, half), [a0, a1, c0, c1] = [l0 + B.edge, l1 - B.edge, w0 + edge, w1 - edge];
-    for (let k = 0; k < n[i]; k++, clump++) {
-      // (across it by the golden section: two neighbours never stand in one line)
-      const a = a0 + ((a1 - a0) * (k + rng.range(0.25, 0.75))) / n[i], c = c0 + (c1 - c0) * ((start + k * 0.618034) % 1);
-      const canes = rng.int(...B.canes), turn = rng.range(0, 2 * Math.PI);
-      for (let q = 0; q < canes; q++) {
-        const t = turn + (q * 2 * Math.PI) / canes, u = a + B.spread * Math.cos(t), v = c + across * Math.sin(t);
-        out.push({ season: g.season, x: r3(alongX ? u : v), z: r3(alongX ? v : u), clump });
-      }
-    }
+  const B = GARDEN_PARTS.bamboo;
+  return GARDEN_PLAN.thinBamboo.flatMap(([x, z, n], clump) => {
+    const turn = new Rng(B.seed + clump).range(0, 2 * Math.PI);
+    return Array.from({ length: n }, (_, q): GardenCane => {
+      const t = turn + (q * 2 * Math.PI) / n, out = n > 1 ? B.spread : 0;
+      return { season: 'summer', x: r3(x + out * Math.cos(t)), z: r3(z + out * Math.sin(t)), clump };
+    });
   });
-  return out;
 }
 
 export interface GardenPath { points: P2[]; width: number; main: boolean; /** stepping stones in moss: no paving is drawn between them */ stepping: boolean }

@@ -20,6 +20,7 @@ import { ARROW_WALK } from './arrowWalk';
 import { PAGODA } from './courtPagoda';
 import { bigTrees, bigTrunkRadius, gardenLayouts } from './gardenLayouts';
 import { GARDEN_DECOR_OF, GARDEN_PARTS, gardenBamboo, gardenParts, gardenPaths, type Season } from './gardenParts';
+import { waterEdge } from './gardenWaters';
 import { GARDEN_PLAN as P, type GardenTreeAt, type P2, type Rect } from './gardenPlan';
 import { palaceLift } from './graph';
 import { HALL_FIRST_ON } from './hallIsFirst';
@@ -355,20 +356,48 @@ describe("the temple garden's building blocks, alone on level ground", () => {
     expect(drawn, 'a tree has no record').toEqual([]);
   });
 
-  it("the bamboo: its clumps in the groves, each cane with its grove's season, scattered evenly, the same every time, and no solid", () => {
-    const canes = gardenBamboo(), clumps = new Set(canes.map((c) => c.clump)), groves = SEASONS.flatMap((season) => P.bamboo[season].map((g) => ({ season, ...g }))), bad: string[] = [];
-    expect(clumps.size).toBe(GARDEN_PARTS.bamboo.clumps);
+  it("the bamboo: one, two or three canes at a place, thin over the whole of summer, no two places in a clump or a row, clear of water, ways and trunks, the same every time, and no solid", () => {
+    const canes = gardenBamboo(), places = P.thinBamboo, bad: string[] = [];
+    expect(canes.length).toBe(places.reduce((n, q) => n + q[2], 0));
+    expect(places.every((q) => q[2] >= 1 && q[2] <= 3)).toBe(true);
     expect(gardenBamboo()).toEqual(canes);
     expect(L.solids.filter((s) => s.material === 'bamboo')).toEqual([]);
-    const inside = (g: Rect, c: { x: number; z: number }) => apart(point([c.x, c.z]), g) <= 0;
-    for (const c of canes) if (!groves.some((g) => g.season === c.season && inside(g, c))) bad.push(`a cane of ${c.season} at (${c.x}, ${c.z}) in no grove of its season`);
-    // (shared out by area: a grove is off by less than one clump)
-    const all = groves.reduce((n, g) => n + (g.x1 - g.x0) * (g.z1 - g.z0), 0);
-    for (const g of groves) {
-      const n = new Set(canes.filter((c) => inside(g, c)).map((c) => c.clump)).size, due = (clumps.size * (g.x1 - g.x0) * (g.z1 - g.z0)) / all;
-      if (Math.abs(n - due) >= 1) bad.push(`the grove from (${g.x0}, ${g.z0}): ${n} clumps, not about ${f2(due)}`);
+    const lines = gardenPaths(), trunks = Object.values(P.trees).flat();
+    for (const c of canes) {
+      if (waterEdge(c.x, c.z) < 0.3) bad.push(`in the water: (${c.x}, ${c.z})`);
+      if (lines.some((l) => l.points.some(([x, z]) => Math.hypot(x - c.x, z - c.z) < l.width / 2))) bad.push(`on a path: (${c.x}, ${c.z})`);
+      if (trunks.some(([x, z]) => Math.hypot(x - c.x, z - c.z) < 0.7)) bad.push(`in a trunk: (${c.x}, ${c.z})`);
     }
     expect(bad).toEqual([]);
+    // (how far from each place its nearest neighbour stands: never a clump, and never the same twice over)
+    const near = (all: readonly (readonly number[])[]) => all.map((a) => Math.min(...all.filter((b) => b !== a).map((b) => Math.hypot(a[0] - b[0], a[1] - b[1]))));
+    const d = near(places), mean = d.reduce((a, b) => a + b, 0) / d.length, spread = Math.sqrt(d.reduce((a, b) => a + (b - mean) ** 2, 0) / d.length);
+    expect(Math.min(...d)).toBeGreaterThan(1.8);
+    expect(spread, 'uneven').toBeGreaterThan(0.25);
+    // THE CONTROL: planted in ranks
+    const ranks = near(places.map((_, i) => [40 + (i % 12) * 3, 836 + Math.floor(i / 12) * 3]));
+    expect(Math.max(...ranks) - Math.min(...ranks)).toBeLessThan(0.01);
+    // (both halves of the quarter have some, west of the tower and round it)
+    expect(places.filter((q) => q[0] < 78).length).toBeGreaterThan(30);
+    expect(places.filter((q) => q[0] >= 78).length).toBeGreaterThan(30);
+  });
+
+  it("the seal's ways: whatever path comes near it lies dead straight on one of its five axes and points at its middle", () => {
+    const { at: [cx, cz], r } = P.seal, W = P.sealWays;
+    const wrong = (lines: ReturnType<typeof gardenPaths>) => {
+      const bad: string[] = [], used = new Set<number>();
+      for (const l of lines) for (const [x, z] of l.points) {
+        const u = x - cx, v = z - cz, d = Math.hypot(u, v);
+        if (d < r - 0.01 || d > r + W.straight - 0.2) continue;
+        const off = W.ways.map(([a, b]) => (a * u + b * v > 0 ? Math.abs(a * v - b * u) : Infinity)), least = Math.min(...off);
+        if (least > 0.12) bad.push(`(${f2(x)}, ${f2(z)}) is ${f2(least)} m beside`);
+        else used.add(off.indexOf(least));
+      }
+      return { bad, used: used.size };
+    };
+    expect(wrong(gardenPaths())).toEqual({ bad: [], used: W.ways.length });
+    // THE CONTROL: a path as it came before, at a slant
+    expect(wrong([{ points: [[37, 861], [38, 860.3], [39, 859.5]], width: 2, main: false, stepping: false }]).bad.length).toBeGreaterThan(0);
   });
 
   it("the paths: through every point of the plan, without a corner, and straight along the bridge's middle", () => {

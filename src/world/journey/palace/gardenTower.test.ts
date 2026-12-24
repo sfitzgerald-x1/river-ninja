@@ -14,7 +14,7 @@ import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
 import { capExitProblems, slideTopProblems } from '../../slideTop';
 import { GARDEN_PLAN as P, type P2 } from './gardenPlan';
 import { SCENE_PARTS } from './gardenScenes';
-import { gardenTower, topEast, TOWER_PARTS as K, towerClimbs, towerFlights, towerWall, type TowerClimb } from './gardenTower';
+import { gardenTower, topEast, TOWER_PARTS as K, towerClimbs, towerFlights, type TowerClimb } from './gardenTower';
 import { HALL_FIRST_ON } from './hallIsFirst';
 import { PalaceBuilder } from './kit';
 import { asBuilt } from './lift.testkit';
@@ -22,7 +22,7 @@ import { TEMPLE_COURT_ON, type Site } from './templeCourt';
 
 const TIME = 3_600_000, EPS = 1e-6;
 const T = P.tower, C: number = T.core, R: number = T.ring, [CX, CZ] = T.at, FOOT: number = P.floor, [S1, S2, S3] = T.stages, MID = (C + R) / 2;
-const AIR = 2.3, WAY = 3;
+const AIR = K.beam.air, WAY = 3;
 const PLAYER = { r: BODY.player.radius, h: BODY.player.height }, KNIGHT = { r: 0.5, h: 2.05 };
 
 const f2 = (v: number) => v.toFixed(2);
@@ -54,6 +54,11 @@ const changed = (gone: (s: Solid) => boolean, more: readonly Solid[] = []): Leve
 const isStair = (s: Solid) => s.tag === K.stair;
 const isRoof = (s: Solid) => s.tag === K.roof;
 const middle = (s: Solid): P2 => [(s.box.min.x + s.box.max.x) / 2 - CX, (s.box.min.z + s.box.max.z) / 2 - CZ];
+/** how deep a piece goes into the round wall; under 0: how far it stays off it */
+const intoCore = ({ box: { min, max } }: Solid): number => C - Math.hypot(Math.max(min.x - CX, 0, CX - max.x), Math.max(min.z - CZ, 0, CZ - max.z));
+/** two pieces share ground plan */
+const share = (a: Solid, b: Solid, by = 0.02) => (['x', 'z'] as const).every((k) => Math.min(a.box.max[k], b.box.max[k]) - Math.max(a.box.min[k], b.box.min[k]) > by);
+const isBeam = (s: Solid) => s.tag === K.bracket;
 /** the treads of the second flight: on the west side, wherever their inner end lies */
 const inWest = (s: Solid) => isStair(s) && s.box.min.x < CX - R + EPS && Math.abs(middle(s)[1]) < C;
 const raised = (s: Solid, by: number, id: number): Solid => ({ ...s, id, box: box3(s.box.min.x, s.box.min.y + by, s.box.min.z, s.box.max.x, s.box.max.y + by, s.box.max.z) });
@@ -135,11 +140,11 @@ function catches(level: Level, from: Vec3, yaw: number, roof: { x0: number; z0: 
 }
 
 // ---------------------------------------------------------------------------------------------- the rows
-/** what lies over one another at a point: every top with room for a crouching body over it, the ground among them, lowest first. Rails and posts are no floors */
+/** what lies over one another at a point: every top with room for a crouching body over it, the ground among them, lowest first. Rails, posts and the beams under a floor are no floors */
 function layers(solids: readonly Solid[], x: number, z: number): { tag: string; y: number }[] {
   const here = solids.filter((s) => {
     const { min, max } = s.box;
-    if (s.tag === K.rail || s.tag === K.post || s.slideTop || x <= min.x || x >= max.x || z <= min.z || z >= max.z) return false;
+    if (s.tag === K.rail || s.tag === K.post || isBeam(s) || s.slideTop || x <= min.x || x >= max.x || z <= min.z || z >= max.z) return false;
     return s.shape !== 'cylinder' || Math.hypot(x - (min.x + max.x) / 2, z - (min.z + max.z) / 2) < (max.x - min.x) / 2;
   });
   const free = (y: number) => !here.some((s) => s.box.max.y > y + EPS && s.box.min.y < y + BODY.crouch);
@@ -150,7 +155,7 @@ const grid = (): P2[] => { const out: P2[] = [], M = R + 1.5; for (let u = -M + 
 
 describe("summer's tower", () => {
   it('stands where the plan has it, each flight in even steps of at most 0.25 m, at least 0.41 m deep', () => {
-    for (const tag of [K.core, K.floor, K.stair, K.rail, K.post, K.roof, K.tree]) expect(mine.some((s) => s.tag === tag), tag).toBe(true);
+    for (const tag of [K.core, K.floor, K.stair, K.rail, K.post, K.roof, K.tree, K.bracket]) expect(mine.some((s) => s.tag === tag), tag).toBe(true);
     const tops = (tag: string) => Math.max(...mine.filter((s) => s.tag === tag).map((s) => s.box.max.y));
     expect(tops(K.floor)).toBeCloseTo(S3, 3);
     expect(tops(K.core)).toBeCloseTo(S3 - T.thick, 3);
@@ -166,6 +171,73 @@ describe("summer's tower", () => {
     // THE CONTROL: with every second step left out
     const [F] = towerFlights();
     expect(wrong(F.treads.filter((_, k) => k % 2), F.foot).length).toBeGreaterThan(0);
+  });
+
+  it('the core is one round solid: at 24 places round it he meets the wall equally far from its middle', () => {
+    const cores = mine.filter((s) => s.tag === K.core);
+    expect(cores.map((s) => [s.shape, s.material])).toEqual([['cylinder', 'stone']]);
+    expect(cores[0].box.min.y).toBeLessThan(ph.terrainHeight(CX, CZ) - 0.5);
+    /** he comes straight in from 1.2 m before the wall, a centimetre at a time: how far his body's nearest point is from the middle when it stops him. Null: something stands before the wall */
+    const meets = (w: PhysicsWorld, k: number, y: number): number | null => {
+      const u = Math.cos((k * Math.PI) / 12), v = Math.sin((k * Math.PI) / 12), { r, h } = PLAYER, free = (d: number) => w.isFree(box3(CX + u * d - r, y, CZ + v * d - r, CX + u * d + r, y + h, CZ + v * d + r));
+      let d = C + 1.2;
+      if (!free(d)) return null;
+      while (d > 0 && free(d - 0.01)) d -= 0.01;
+      return Math.hypot(Math.max(0, Math.abs(u * d) - r), Math.max(0, Math.abs(v * d) - r));
+    };
+    // (on the ground, and close under the top's beams, over the first two flights: one of the two is free of the stair everywhere but in the east, where the great tree stands)
+    const heights = [FOOT + 0.3, S3 - T.thick - K.beam.thick - PLAYER.h - 0.05];
+    const round = (w: PhysicsWorld) => Array.from({ length: 24 }, (_, k) => heights.flatMap((y) => meets(w, k, y) ?? [])).map((d) => (d.length ? Math.min(...d) : null));
+    const all = round(ph);
+    expect(all.flatMap((d, k) => (d === null ? [k * 15] : [])), 'degrees north of east where no height is free').toEqual([0]);
+    expect(all.flatMap((d, k) => (d !== null && Math.abs(d - C) > 0.03 ? [`${k * 15} degrees: ${d.toFixed(3)}`] : []))).toEqual([]);
+    // THE CONTROL: the same round out of boxes, one for every metre along z
+    const rows = Array.from({ length: 2 * C }, (_, k): Solid => { const v = k - C + 0.5, half = Math.sqrt(C * C - v * v), { min, max } = cores[0].box; return { id: 900_000 + k, material: 'stone', tag: 'control', box: box3(CX - half, min.y, CZ + v - 0.5, CX + half, max.y, CZ + v + 0.5) }; });
+    expect(round(new PhysicsWorld(changed((s) => s.tag === K.core, rows))).filter((d) => d !== null && Math.abs(d - C) > 0.03).length).toBeGreaterThan(0);
+  });
+
+  it('no post reaches the ground: posts, beams and planks all leave him 2.3 m', () => {
+    const low = (list: readonly Solid[]) => list.filter((s) => s.tag === K.post || isBeam(s) || (s.tag === SCENE_PARTS.edge.tag && s.material === 'wood')).filter(({ box: { min, max } }) => {
+      const ground = Math.max(...[min.x, (min.x + max.x) / 2, max.x].flatMap((x) => [min.z, (min.z + max.z) / 2, max.z].map((z) => ph.terrainHeight(x, z))));
+      return min.y < ground + AIR - EPS;
+    }).map(show);
+    expect(low(mine)).toEqual([]);
+    // THE CONTROL: one of the canopies' posts, down to the ground
+    const post = mine.find((s) => s.tag === K.post)!, { min, max } = post.box;
+    expect(low([{ ...post, id: 900_000, box: box3(min.x, FOOT - 0.6, min.z, max.x, max.y, max.z) }]).length).toBe(1);
+  });
+
+  it('every floor that is open below is carried by a beam out of the round wall, and every beam hangs on the stone', () => {
+    const { min, max } = mine.find((s) => s.tag === K.core)!.box, flights = towerFlights();
+    const open: [string, Solid[]][] = [
+      ['stage 2', mine.filter((s) => s.tag === K.floor && Math.abs(s.box.max.y - S2) < EPS)],
+      ['stage 3', mine.filter((s) => s.tag === K.floor && s.box.max.x > CX + R - EPS)],
+      ['the second flight', mine.filter((s) => inWest(s))],
+      ['the third flight', mine.filter((s) => isStair(s) && s.box.min.z < CZ - R + EPS && s.box.max.y > S2 + EPS)],
+    ];
+    expect(open.map(([, v]) => v.length > 0)).toEqual([true, true, true, true]);
+    expect(open[3][1].every((s) => s.box.max.y <= flights[2].top + EPS)).toBe(true);
+    const rooted = (s: Solid) => intoCore(s) > -0.005 && s.box.min.y > min.y && s.box.max.y <= max.y + EPS;
+    const uncarried = (list: readonly Solid[]) => open.filter(([, floors]) => !list.some((s) => isBeam(s) && rooted(s) && floors.some((f) => share(s, f) && Math.abs(f.box.min.y - s.box.max.y) < 0.002))).map(([name]) => name);
+    expect(uncarried(mine)).toEqual([]);
+    // (stage 1 hangs on beams out of the first flight, the only stone beside the trunk)
+    const first = mine.find((s) => s.tag === K.floor && Math.abs(s.box.max.y - S1) < EPS)!, arms = mine.filter((s) => isBeam(s) && share(s, first) && Math.abs(first.box.min.y - s.box.max.y) < 0.002);
+    expect(first.box.min.y - ph.terrainHeight(CX - MID, CZ + MID), 'open below').toBeGreaterThan(AIR);
+    expect(arms.length).toBe(2);
+    expect(arms.every((s) => mine.some((q) => isStair(q) && q.box.min.y < FOOT && Math.abs(q.box.min.x - s.box.max.x) < 0.002 && q.box.max.y >= s.box.max.y && q.box.max.z > s.box.min.z && q.box.min.z < s.box.max.z)), 'out of the stone').toBe(true);
+    // (those that don't touch the wall themselves go out from one that does, or in the north-west from the strip that is solid to the ground)
+    const joined = (a: Solid, b: Solid) => (['x', 'y', 'z'] as const).every((k) => Math.min(a.box.max[k], b.box.max[k]) - Math.max(a.box.min[k], b.box.min[k]) > -0.002);
+    const loose = (list: readonly Solid[]) => {
+      const held = list.filter((s) => (isBeam(s) && rooted(s)) || (isStair(s) && s.box.min.y < FOOT));
+      let left = list.filter((s) => isBeam(s) && !rooted(s));
+      for (let more = true; more; ) { const now = left.filter((s) => held.some((q) => joined(s, q))); held.push(...now); left = left.filter((s) => !now.includes(s)); more = now.length > 0; }
+      return left.map(show);
+    };
+    expect(loose(mine)).toEqual([]);
+    // THE CONTROL: without the beam that leaves the wall for stage 2
+    const under2 = (s: Solid) => isBeam(s) && rooted(s) && Math.abs(s.box.max.y - (S2 - T.thick)) < 0.002, without = mine.filter((s) => !under2(s));
+    expect(uncarried(without)).toEqual(['stage 2']);
+    expect(loose(without).length).toBeGreaterThan(0);
   });
 
   it('nowhere more than two floors over one another, the ground among them, the roofs apart', () => {
@@ -186,7 +258,7 @@ describe("summer's tower", () => {
     }
     for (const [k, e] of found) console.log(`THREE LAYERS, ${k}: ${e.n} points in x ${f2(e.x0)} … ${f2(e.x1)}, z ${f2(e.z0)} … ${f2(e.z1)}`);
     expect(bad).toEqual([]);
-    // (stage 2 stands over open ground; the pavilion's north-west corner over the stair's inner strip. Under stage 1 it is solid)
+    // (stages 1 and 2 stand over open ground; the pavilion's north-west corner over the stair's inner strip)
     expect([...found.keys()].sort()).toEqual([['ground', K.floor, K.roof], [K.stair, K.floor, K.roof]].map((q) => q.join(' / ')).sort());
     // THE CONTROL: without the roofs no such spot is left
     expect(grid().filter(([x, z]) => layers(near.filter((s) => !isRoof(s)), x, z).length > 2)).toEqual([]);
@@ -209,7 +281,7 @@ describe("summer's tower", () => {
     expect(R - C).toBeGreaterThanOrEqual(WAY - EPS);
     expect(topEast() + C).toBeGreaterThanOrEqual(WAY - EPS);
     expect(inTheWay(ph)).toEqual([]);
-    // (under the second and the third flight and stage 2, between the core and the posts)
+    // (under the second and the third flight and stage 2, all the way to the outer edge: beams hang there, none of them lower)
     for (const [x0, z0, x1, z1] of [[-R, -R, -C, C], [-R, -R, C, -C]]) expect(ph.querySolids(box3(CX + x0 + 0.01, FOOT + 0.1, CZ + z0 + 0.01, CX + x1 - 0.01, FOOT + AIR, CZ + z1 - 0.01)).map(show)).toEqual([]);
     // THE CONTROL: a post on stage 2, in the corner where the ways meet
     const post: Solid = { id: 900_000, box: box3(CX - C - K.postWide, S2, CZ - C - K.postWide, CX - C, S2 + 3, CZ - C), material: 'wood', tag: 'control' };
@@ -246,12 +318,20 @@ describe("summer's tower", () => {
       return bad;
     };
     expect(holes(L)).toEqual([]);
+    /** degrees north of east, from the north-east corner round to the south, where 2 cm before the round wall no tread lies */
+    const slots = (list: readonly Solid[]) => Array.from({ length: 224 }, (_, k) => 46 + k).filter((deg) => {
+      const x = CX + (C + 0.02) * Math.cos((deg * Math.PI) / 180), z = CZ + (C + 0.02) * Math.sin((deg * Math.PI) / 180);
+      return !list.some(({ box: q }) => x > q.min.x - 0.001 && x < q.max.x + 0.001 && z > q.min.z - 0.001 && z < q.max.z + 0.001);
+    });
+    expect(slots(mine.filter(isStair))).toEqual([]);
+    expect(mine.filter((s) => isStair(s) && intoCore(s) > K.bite + 0.005).map(show), 'and none goes deep into the wall').toEqual([]);
     // THE CONTROL: the treads end at the core's square, and the round wall leaves its corners open
     const cut = L.solids.filter(isStair).map((s): Solid => {
       const { min, max } = s.box, [u, v] = middle(s), west = Math.abs(v) < C && min.x < CX - R + EPS;
       return { ...s, box: west ? box3(min.x, min.y, min.z, Math.min(max.x, CX - C), max.y, max.z) : v > 0 ? box3(min.x, min.y, Math.max(min.z, CZ + C), max.x, max.y, max.z) : u < C ? box3(min.x, min.y, min.z, max.x, max.y, Math.min(max.z, CZ - C)) : s.box };
     }).filter((s) => s.box.max.x - s.box.min.x > EPS && s.box.max.z - s.box.min.z > EPS);
     expect(holes(changed(isStair, cut)).length).toBeGreaterThan(0);
+    expect(slots(cut).length).toBeGreaterThan(0);
   }, TIME);
 
   it('he runs from the foot to the top and down again, and nothing holds him', () => {
@@ -266,8 +346,11 @@ describe("summer's tower", () => {
   it('the climbing places: never a step over 2.7 m, and each stone is one to catch', () => {
     const most = SCENE_PARTS.edge.up, E = SCENE_PARTS.edge;
     const wrong = (c: TowerClimb) => [c.from, ...c.stones.map((s) => s.top), c.to].flatMap((y, i, all) => (i && y - all[i - 1] > most + 0.002 ? [`${c.name}: ${f2(y - all[i - 1])} m to ${f2(y)}`] : []));
-    expect(climbs.map((c) => c.to >= S1 && c.stones.length > 0)).toEqual([true, true, true]);
-    expect(climbs[2].to).toBe(S3);
+    // (onto stage 1 he needs none: from the ground he catches the edge of the first flight beside it)
+    expect(climbs.map((c) => c.to >= S1 && c.stones.length > 0)).toEqual([true, true]);
+    const near1 = towerFlights()[0].treads.filter((t) => t.a > -C + SCENE_PARTS.gap && t.top - FOOT <= most);
+    expect(Math.max(...near1.map((t) => t.top)) - FOOT, 'its edge').toBeGreaterThan(S1 - FOOT - most);
+    expect(climbs[1].to).toBe(S3);
     expect(climbs.flatMap(wrong)).toEqual([]);
     const stones = mine.filter((s) => s.tag === E.tag);
     expect(stones.length).toBe(climbs.reduce((n, c) => n + c.stones.length, 0));
@@ -327,7 +410,7 @@ describe("summer's tower", () => {
     const { at: [x, z], r, top } = T.trunk, trees = mine.filter((s) => s.tag === K.tree);
     expect(trees.map((s) => [s.shape, s.material, s.slideTop ?? false, s.box.max.y])).toEqual([['cylinder', 'wood', false, top]]);
     expect(trees[0].box.min.y).toBeLessThan(ph.terrainHeight(x, z) - 0.5);
-    expect(trees[0].box.min.x).toBeCloseTo(CX + Math.max(...towerWall().map((w) => w.half)), 3);
+    expect(trees[0].box.min.x).toBeCloseTo(CX + C, 3);
     expect(S3 - top).toBeLessThanOrEqual(MOVE.stepHeight + EPS);
     // (a body's way from the top onto its middle)
     const way = box3(CX + C - 1, S3 + 0.02, z - PLAYER.r, x + PLAYER.r, S3 + PLAYER.h, z + PLAYER.r);
@@ -337,9 +420,11 @@ describe("summer's tower", () => {
     expect(new PhysicsWorld(changed(() => false, [rail])).querySolids(way).length).toBe(1);
   });
 
-  it('no two pieces overlap, and whatever sheds him has a way off', () => {
+  it('no two pieces overlap but where one goes into the round wall, and whatever sheds him has a way off', () => {
     const over = (a: Solid, b: Solid, k: 'x' | 'y' | 'z') => Math.min(a.box.max[k], b.box.max[k]) - Math.max(a.box.min[k], b.box.min[k]) > 0.02;
-    const pairs = (list: readonly Solid[]) => list.flatMap((a, i) => near.filter((b) => b.id !== a.id && !list.slice(0, i).includes(b) && over(a, b, 'x') && over(a, b, 'y') && over(a, b, 'z')).map((b) => `${show(a)} — ${show(b)}`));
+    /** a tread or a beam ends in the round wall, at most a quarter of a metre deep: no overlap */
+    const ends = (a: Solid, b: Solid) => (a.tag === K.core && intoCore(b) < 0.25) || (b.tag === K.core && intoCore(a) < 0.25);
+    const pairs = (list: readonly Solid[]) => list.flatMap((a, i) => near.filter((b) => b.id !== a.id && !ends(a, b) && !list.slice(0, i).includes(b) && over(a, b, 'x') && over(a, b, 'y') && over(a, b, 'z')).map((b) => `${show(a)} — ${show(b)}`));
     expect(pairs(mine)).toEqual([]);
     const own: Level = { ...L, solids: near }, ids = new Set(mine.map((s) => s.id)), told = (list: string[]) => list.filter((q) => ids.has(Number(/^solid (\d+)/.exec(q)?.[1])));
     expect(told(slideTopProblems(own))).toEqual([]);

@@ -136,6 +136,9 @@ export const COURT = {
     box3(-32.6, 77.5, 903.6, -22.3, 81.2, 934.4),
     // outside the west wall's south end, as beside the rest of it (`HILLSIDE`); south of here that zone's own strip lies beside the hall
     box3(HILLSIDE.x0, HILLSIDE.y0, STEP_OUT, WEST.west.x0, HILLSIDE.y1, WEST.west.z0),
+    // outside the east wall, on the mountain's slope, as far as it can be climbed: behind summer's tower nobody should ever get over that wall, and whoever does would stand out there for good (the Mechanics
+    // Lead, 24 Dec). It begins at the wall's outer face
+    box3(EAST_OUT, 55, GROUND.z0 - 6, EAST_OUT + 22, 112, GROUND.z1 + 1),
   ],
 };
 

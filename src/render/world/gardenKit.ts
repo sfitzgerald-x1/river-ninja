@@ -217,8 +217,19 @@ export abstract class GardenKit extends TollKit {
   // the water. No sloped or pointed crown under a running character.
   private streamStone(w:number,h:number,d:number) {
     const g=new T.CylinderGeometry(.45,.51,1,9,2,false,this.origin.x*3),p=g.attributes.position;
-    for(let i=0;i<p.count;i++) if(p.getY(i)===0) p.setY(i,.5-.068/h);
-    this.add(g,gardenRock,0,h/2,0,w,h,d);
+    // A sun-bleached tread, with a cooler, dark waterline beneath it.
+    const stone=new T.Color(),wash=[];
+    for(let i=0;i<p.count;i++) {
+      const y=p.getY(i);
+      if(y===0) p.setY(i,.5-.068/h);
+      stone.set(y>0?'#c3c1ac':y===0?'#746f64':'#515755');
+      stone.multiplyScalar(.93+.13*Math.sin(7*p.getX(i)+9*p.getZ(i)+this.origin.z));
+      wash.push(stone.r,stone.g,stone.b);
+    }
+    g.setAttribute('patina',new T.Float32BufferAttribute(wash,3));
+    // Finish five preserves these baked tints; the cover-rock wash would
+    // overwrite the light top with the same dark ink as the vertical rim.
+    this.add(g,gold,0,h/2,0,w,h,d);
     g.dispose();
   }
 
@@ -246,22 +257,32 @@ export abstract class GardenKit extends TollKit {
       const a=run*(i/n-.5),b=a+run/n;
       const plank=new T.BoxGeometry(width,thick*.36,run/n),p=plank.attributes.position;
       for(let j=0;j<p.count;j++) p.setY(j,p.getY(j)+height(p.getZ(j)>0?b:a));
-      const colour=border?(i%3?'#a96642':'#b67749'):(i%3?'#924137':'#a74b32');
+      if(border) {
+        // Shade the lip rather than striping the whole bridge at regular intervals.
+        const wood=new T.Color('#d99458'), tone=.89+.14*Math.sin(i*2.34), grain=[];
+        for(let j=0;j<p.count;j++) {
+          const value=tone*(p.getZ(j)>0?1:.71)*(p.getX(j)>0?1:.94);
+          grain.push(value*wood.r,value*wood.g,value*wood.b);
+        }
+        plank.setAttribute('patina',new T.Float32BufferAttribute(grain,3));
+      }
+      const colour=border?gold:(i%3?'#924137':'#a74b32');
       this.add(plank,colour,0,-thick*.18,(a+b)/2,1,1,1);plank.dispose();
     }
     for(const side of [-1,1]) {
       const x=side*(width+(border?wide:-wide))/2;
       if(border) curve(cinnabar,x,-thick/2,wide,thick);
       curve(cinnabar,x,.071,wide,.142);
-      curve(red,x,border?.24:.31,wide*.52,.07);
-      curve(red,x,high-.088,wide*.78,.116);
-      curve(pitch,x,high-.015,wide,.03);
-      const count=Math.ceil(span/2.1);
+      const lacquer=border?'#ff5028':red;
+      curve(lacquer,x,border?.24:.31,wide*.52,.07);
+      curve(lacquer,x,high-.088,wide*.78,.116);
+      curve(border?'#fc7233':pitch,x,high-.015,wide,.03);
+      const count=Math.ceil(span/(border?1.45:2.1));
       for(let i=0;i<=count;i++) {
         const z=(span-.35)*(i/count-.5),y=height(z);
         // Mortise the uprights into the rails. Keep both end faces inside
         // the timbers on the steepest incline; fit each cap to that incline.
-        this.box(red,x,y+high*.5,z,wide+.038,high-.154,.18);
+        this.box(lacquer,x,y+high*.5,z,wide+.038,high-.154,.18);
         const cap=(color:string,base:number,w:number,h:number)=>{
           const g=new T.BoxGeometry(w,h,w),p=g.attributes.position;
           for(let j=0;j<p.count;j++) p.setY(j,p.getY(j)+height(z+p.getZ(j)));
@@ -269,7 +290,7 @@ export abstract class GardenKit extends TollKit {
         };
         if(border) {
           cap(iron,.003,wide+.04,.035);
-          this.add(bud,gold,x,y+high+.046,z,.11,.088,.11);
+          this.add(bud,gold,x,y+high+.053,z,.144,.092,.144);
         } else {
           cap(iron,.029,wide+.06,.058);
           cap('#76563d',.07,wide+.06,.024);
