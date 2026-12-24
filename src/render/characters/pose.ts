@@ -31,7 +31,7 @@ import { Wisp } from './wisp';
 import { KingStep } from './kingStep';
 import type { Library } from './library';
 import { enemyTime, hop, stroke, swing, swipeTime } from './strikes';
-import { Motion } from './motion';
+import { armStudy, Motion } from './motion';
 import { Heavy } from './heavy';
 import { Contacts } from './contacts';
 import { strafing } from './steps';
@@ -373,7 +373,7 @@ export class Rig {
       this.heavy = new Heavy(this.nodes);
       this.nodes.upperarm_l.scale.setScalar(1.1);
       this.nodes.upperarm_r.scale.setScalar(1.1);
-    } else if (!this.boss && !this.wisp && !this.berserker && !this.lieutenant) this.motion = new Motion(this.nodes);
+    } else if (!this.boss && !this.wisp && !this.berserker && !this.lieutenant) this.motion = new Motion(this.nodes, kind === 'player' ? armStudy() : undefined);
     this.blend = body.skeleton.bones.map((bone) => ({
       bone,
       from: new T.Quaternion(),

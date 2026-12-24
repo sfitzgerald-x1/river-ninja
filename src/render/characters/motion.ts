@@ -6,6 +6,14 @@ import { align } from './align';
 const xAxis = new T.Vector3(1, 0, 0);
 const zAxis = new T.Vector3(0, 0, 1);
 const rollDuration = 0.42;
+
+// Desktop review only. Read once per player, never in the frame loop.
+export function armStudy() {
+  if (typeof window === 'undefined' || window.matchMedia?.('(pointer: coarse)').matches) return;
+  const choice = new URLSearchParams(window.location.search).get('arms');
+  if (choice === 'a' || choice === 'b' || choice === 'c') return choice;
+}
+
 const transitions = new Set(['run', 'sprint', 'skid', 'idle', 'walk', 'jump', 'fall', 'land', 'waterSkim', 'wallRun']);
 class Offset {
   readonly rest = new T.Quaternion();
@@ -21,7 +29,7 @@ export class Motion {
   private readonly spine: Offset;
   private readonly head: Offset;
   private readonly limbs;
-  private readonly changed = new Array<Offset>(11);
+  private readonly changed = new Array<Offset>(15);
   private count = 0;
   private readonly offsets: Offset[];
   private sprintBeat = 0;
@@ -61,7 +69,7 @@ export class Motion {
   get rollPhase() {
     return (0.68 * Math.max(0, this.roll - 0.04)) / (rollDuration - 0.04);
   }
-  constructor(n: Record<string, T.Object3D>) {
+  constructor(n: Record<string, T.Object3D>, private readonly study?: ReturnType<typeof armStudy>) {
     this.pelvis = new Offset(n.pelvis);
     this.spine = new Offset(n.spine_01);
     this.head = new Offset(n.Head);
@@ -72,6 +80,8 @@ export class Motion {
         upper: new Offset(n.upperarm_l),
         lower: new Offset(n.lowerarm_l),
         hand: n.hand_l,
+        palm: study && new Offset(n.hand_l),
+        shoulder: study && new Offset(n.clavicle_l),
       },
       {
         thigh: new Offset(n.thigh_r),
@@ -79,10 +89,15 @@ export class Motion {
         upper: new Offset(n.upperarm_r),
         lower: new Offset(n.lowerarm_r),
         hand: n.hand_r,
+        palm: study && new Offset(n.hand_r),
+        shoulder: study && new Offset(n.clavicle_r),
       },
     ];
     this.offsets = [this.pelvis, this.spine, this.head];
-    for (const arm of this.limbs) this.offsets.push(arm.thigh, arm.calf, arm.upper, arm.lower);
+    for (const arm of this.limbs) {
+      this.offsets.push(arm.thigh, arm.calf, arm.upper, arm.lower);
+      if (arm.palm && arm.shoulder) this.offsets.push(arm.palm, arm.shoulder);
+    }
   }
 
   // Cache the displayed delta, not the whole pose: the UAL mixer already
@@ -229,6 +244,7 @@ export class Motion {
   // Aim both segments in the actor frame. A small counter-swing at the
   // shoulder keeps the elbow bent instead of pumping a straight arm.
   private sprintArms(weight: number) {
+    if (this.study) return this.trailingArms(weight);
     this.weight = 0.995 * weight;
     for (let side = 0; side < 2; side++) {
       const arm = this.limbs[side];
@@ -238,6 +254,32 @@ export class Motion {
       this.aim(arm.upper, arm.lower.bone);
       this.dir.set(sign * 0.24, -1, 0.22 - beat);
       this.aim(arm.lower, arm.hand);
+    }
+  }
+  private trailingArms(weight: number) {
+    // Rake from vertical. The quieter jog retains the same elbow bend.
+    const pace = smoothstep(8.5, 12.5, this.speed);
+    const rake = (this.study === 'a' ? 0.79 : this.study === 'b' ? 0.91 : 1.38) * (0.75 + 0.25 * pace);
+    const bend = this.study === 'a' ? 0.31 : this.study === 'b' ? 0.19 : 0.075;
+    this.weight = weight;
+    for (let i = 0; i < 2; i++) {
+      const arm = this.limbs[i], sign = i ? -1 : 1;
+      // Bring the yoke forward under the fixed collar. No spine or neck
+      // transform changes: the scarf receives the identical socket path.
+      const yoke = this.study === 'c' ? -0.23 : this.study === 'b' ? 0.22 : 0.13;
+      this.angle = sign * weight * yoke * (0.6 + 0.4 * pace);
+      this.rotate(arm.shoulder!, T.Object3D.DEFAULT_UP);
+      const upper = rake + bend, lower = rake - bend;
+      this.dir.set(sign * 0.33, -Math.cos(upper), -Math.sin(upper));
+      this.aim(arm.upper, arm.lower.bone);
+      this.dir.set(sign * 0.16, -Math.cos(lower), -Math.sin(lower));
+      this.aim(arm.lower, arm.hand);
+      // UAL points the fingers along local +Y, thumb along +Z.
+      this.save(arm.palm!);
+      this.rot.copy(arm.lower.bone.getWorldQuaternion(this.inv)).invert();
+      this.rot.multiply(this.inv.setFromAxisAngle(zAxis, Math.PI));
+      this.rot.multiply(this.inv.setFromAxisAngle(xAxis, -lower));
+      arm.hand.quaternion.slerp(this.rot, weight);
     }
   }
   private style(v: CharacterView, phase: number, right: boolean, fade: number) {
@@ -310,6 +352,8 @@ export class Motion {
       this.weight = 0.84 * fade;
       this.dir.set(wallSide * 0.7, 0.2, -0.58);
       this.aim(arm.lower, arm.hand);
+    } else if (this.study && (a === 'run' || a === 'sprint')) {
+      this.trailingArms(smoothstep(2.5, 6, speed));
     } else if (fast || air) {
       const p = v.animProgress;
       const sweep = a === 'throw' || a === 'cast' ? 1 - smoothstep(0, 0.16, p) + smoothstep(0.73, 1, p) : 1;
