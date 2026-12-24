@@ -75,6 +75,35 @@ describe('a player who rests on a slope', () => {
     expect(bad).toEqual([]);
   }, 60_000);
 
+  // (up a slope the height of his feet is what gets him onto the next cell: starting under his middle INSTEAD lost as many ways on the journey as it gained)
+  it('no way that is there from his feet is lost: 300 places on slopes of the journey, each to four sides', () => {
+    const ph = new PhysicsWorld(journey), lost: string[] = [];
+    let had = 0, gained = 0;
+    for (const b of [BANDIT, KNIGHT]) {
+      const p = gentlePlanner(ph, b.r, b.h, b.drop), feet = gentlePlanner(ph, b.r, b.h, b.drop);
+      inside(feet).restsOnSlope = () => null;
+      // (round enemies' posts, where ways are asked for; the first two are among those that were lost)
+      const spots: [number, number][] = [[65.1, -393.7], [-7.1, -115.0]];
+      const posts = journey.spawns.enemies;
+      for (let n = 0; spots.length < 150 && n < 6000; n++) {
+        const e = posts[(n * 37) % posts.length].pos, a = n * 2.399963, d = 3 + (n % 23), x = e.x + Math.sin(a) * d, z = e.z + Math.cos(a) * d;
+        if (!ph.waterAt(x, z) && inside(p).restsOnSlope(rest(ph, x, z)) !== null) spots.push([x, z]);
+      }
+      expect(spots.length).toBe(150);
+      for (const [x, z] of spots)
+        for (const [dx, dz] of [[12, 3], [-3, 12], [-12, -3], [3, -12]]) {
+          const from = rest(ph, x, z), to = rest(ph, x + dx, z + dz), was = Array.isArray(ask(feet, from, to)), is = Array.isArray(ask(p, from, to));
+          if (was) had++;
+          if (was && !is) lost.push(`${b.name}, ${show(from)} to ${show(to)}`);
+          if (!was && is) gained++;
+        }
+    }
+    console.log(`[slope start] ${had} of 1200 had a way from his feet, ${gained} more have one now, lost: ${lost.length}`);
+    expect(lost).toEqual([]);
+    expect(had).toBeGreaterThan(200);
+    expect(gained).toBeGreaterThan(0);
+  }, 120_000);
+
   it('on something built on a slope: the answer is the one from his feet', () => {
     // a hill of 45 degrees, up along z; the rock 1 m square, its top `h` over the ground under its middle
     const rock = (h: number) => new PhysicsWorld(flatLevel([solid(box3(-0.5, -3, -0.5, 0.5, h, 0.5), 'stone')], [], (_x, z) => z));

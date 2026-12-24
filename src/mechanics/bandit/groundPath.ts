@@ -681,8 +681,8 @@ export class GroundPlanner {
 
   /**
    * A walking route from `from` to within one cell of `to` (feet points along cell centres, the first after `from`) —
-   * ending on a floor within `goalDy` of `to`'s height (from a slope the first point is the ground under
-   * `from` itself, `restsOnSlope`) — or null (no route inside the budget / window). With `now` (the
+   * ending on a floor within `goalDy` of `to`'s height (from a slope the first point may be the ground
+   * under `from` itself, `restsOnSlope`) — or null (no route inside the budget / window). With `now` (the
    * sim time of the calling step) the query shares that step's sampling budget and returns PENDING when it runs out.
    */
   path(from: Vec3, to: Vec3, goalDy = Infinity, now: number | null = null, avoidExcluded = false): PathResult {
@@ -919,10 +919,12 @@ export class GroundPlanner {
       // the start stands on its own cell's floor when it is that floor give or take a step (a body a little above its
       // floor — wading, settling — must not probe its first steps from up there, into a bridge deck it stands under)
       const sc = k === start ? self : null;
-      // (…and where it is not, he may stand on a slope: then on the ground under his middle. Asked once a search)
+      // (…and where it is not, he may rest on a slope: then a first step may also be taken from the ground under his middle, where one from his feet is
+      // too deep. ALSO, never instead: up the slope his feet's height is what gets him onto the next cell, and no way is lost by this. Asked once a search)
       const onFloor = !!sc && sc.ok && Math.abs(sc.y - from.y) <= MOVE.stepHeight;
       if (sc && !onFloor && S.ground === undefined) S.ground = this.restsOnSlope(from);
-      const here = sc ? { x: from.x, z: from.z, y: onFloor ? sc.y : (S.ground ?? from.y), ok: true } : self;
+      const here = sc ? { x: from.x, z: from.z, y: onFloor ? sc.y : from.y, ok: true } : self;
+      const slope = sc && !onFloor && typeof S.ground === 'number' ? { ...here, y: S.ground } : null;
       // …and onto or off a place he only has by his real footing, from the ground under his middle, as every cell's height is measured: on a slope his
       // feet stand well over it
       const low = sc && this.footing ? { ...here, y: this.underMiddle(from), foot: sc.foot } : null;
@@ -941,13 +943,19 @@ export class GroundPlanner {
             if (closed.has(nk)) continue;
             const nc = this.paidFloor(ni, nj, nf);
             if (!nc) return suspend(k, f);
-            const at = low && (low.foot || nc.foot) ? low : here;
-            if (!this.step(at, nc)) continue;
+            let at = low && (low.foot || nc.foot) ? low : here;
+            if (!this.step(at, nc)) {
+              if (!slope || !this.step(slope, nc)) continue;
+              at = slope;
+            }
             const d = dirOf(di, dj);
             // an excluded leg is refused on EVERY edge, the start's first move included (apart from the geometry cache)
             if (this.isExcluded(i, j, d)) continue;
             if (!this.edgeKnown(k === start ? null : i, j, d, fl, nf) && !this.spend(GRID.edgeWork)) return suspend(k, f);
-            if (!this.passable(at, nc, k === start ? null : i, j, d, fl, nf)) continue;
+            if (!this.passable(at, nc, k === start ? null : i, j, d, fl, nf)) {
+              if (!slope || at === slope || !this.step(slope, nc) || !this.passable(slope, nc, null, j, d, fl, nf)) continue;
+              at = slope;
+            }
             // a diagonal needs both orthogonal neighbours (no corner cutting past a post)
             if (di && dj) {
               const lo = Math.min(at.y, nc.y);
@@ -961,6 +969,8 @@ export class GroundPlanner {
             if (g < (gScore.get(nk) ?? Infinity)) {
               gScore.set(nk, g);
               came.set(nk, k);
+              if (at === slope) S.under.add(nk);
+              else if (k === start) S.under.delete(nk);
               pos.set(nk, [ni, nj]);
               push(g + h(ni, nj), nk);
             }
@@ -985,13 +995,15 @@ export class GroundPlanner {
     this.lastExpanded = S.expanded;
     const trace = (end: number): Vec3[] => {
       const out: Vec3[] = [];
+      let first = start; // (the cell stepped onto from the start)
       for (let k: number | undefined = end; k !== undefined && k !== start; k = came.get(k)) {
         const [i, j] = pos.get(k)!;
         const cl = floorOfKey(k) ? this.upper(i, j) : this.cell(i, j);
         out.push({ x: cl.x, y: cl.y, z: cl.z });
+        first = k;
       }
-      // (a start measured under his middle is a point of the route: from his feet straight to the first cell may be more than one step)
-      if (typeof S.ground === 'number') out.push({ x: from.x, y: S.ground, z: from.z });
+      // (a first step taken from under his middle: that ground is a point of the route, from his feet straight to the first cell is more than one step)
+      if (typeof S.ground === 'number' && S.under.has(first)) out.push({ x: from.x, y: S.ground, z: from.z });
       return out.reverse();
     };
     if (found !== null) return [...trace(found), { ...to }];
@@ -1025,8 +1037,10 @@ interface Search {
   /** Searched honouring the planner's excluded legs. */
   avoid?: boolean;
   start: number;
-  /** The start's height where it is the ground under his middle (`restsOnSlope`); null: it is not; undefined: not asked. */
+  /** The ground under his middle, where he rests on a slope (`restsOnSlope`); null: he does not; undefined: not asked. */
   ground?: number | null;
+  /** The cells next to the start that are stepped onto from that ground, not from his feet. */
+  under: Set<number>;
   gScore: Map<number, number>;
   came: Map<number, number>;
   pos: Map<number, [number, number]>;
@@ -1062,6 +1076,7 @@ function newSearch(from: Vec3, gi: number, gj: number, goalDy: number, floor: 0 
     came: new Map(),
     pos: new Map([[start, [si, sj]]]),
     closed: new Set(),
+    under: new Set(),
     heap: [[Math.hypot(si - gi, sj - gj), start]],
     expanded: 0,
     best: start,
