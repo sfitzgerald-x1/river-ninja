@@ -223,8 +223,8 @@ export const KING_AI = {
  * game never sets it.
  */
 /** (`heights` false: near in plan is near, and no throwing place beyond his range: the King before both rules, for the rows that show what they are for; `stream` false: so too for the King
- *  down in the stream, with a player he has no way to) */
-export const KING_TEST = { legacyCamp: false, heights: true, stream: true };
+ *  down in the stream, with a player he has no way to; `walls` false: so too for a player near him behind a wall) */
+export const KING_TEST = { legacyCamp: false, heights: true, stream: true, walls: true };
 /** m round the last known position he and his henchmen search while the player is lost (Phased / invisible). */
 const SEARCH_RADIUS = 6;
 
@@ -1116,10 +1116,11 @@ export class BanditKing implements BossActor {
       // a far goal: by the ground planner's route (round the river, a ridge, his camp's wall); near, or no route in the
       // budget: the straight line (his camp's wall rounded by its open entrances)
       // (a goal on another floor is not near, however near it is in plan: under a bridge he stood right below the player for good)
+      // (nor is a player behind a wall: straight on he stood against it, or went off to one of his camp's entrances until he was 6 m away, and came back)
       // (on his way up out of the stream: that way and no other question. A running player's new place at every step cost him it, and he went to and fro down there)
       const after = goal !== this.post && !!ctx.player && distXZ(goal, ctx.player.pos) < 1.5;
       if (after && this.homing && this.homeFromBelow()) return this.walkTo(ctx, this.post, 0.5, speed);
-      const wp = (distXZ(this.pos, goal) > 6 || this.onAnotherFloor(ctx, goal)) && !this.stallTurn ? this.planWaypoint(ctx, goal) : null;
+      const wp = (distXZ(this.pos, goal) > 6 || this.onAnotherFloor(ctx, goal) || this.walledOff(ctx, goal)) && !this.stallTurn ? this.planWaypoint(ctx, goal) : null;
       if (wp) {
         // (in the stream, and he does not get on along his way: that leg is closed to him for a while, and he asks for another, as in a pursuit)
         this.still.none = null;
@@ -1519,6 +1520,12 @@ export class BanditKing implements BossActor {
     if (this.campTarget || KING_TEST.legacyCamp || !KING_TEST.heights) return false;
     if (Math.abs(goal.y - this.pos.y) <= KING_AI.perchDy) return false;
     return Math.abs(ctx.physics.groundHeight(goal.x, goal.z, goal.y + 0.1).y - this.pos.y) > KING_AI.perchDy;
+  }
+  /** Is `goal` the player (not his post, a place to throw from or to flank him from), with something solid between the two, 1 m over their feet? One line of sight;
+   *  walkTo asks it last, only when he is near and on the same floor. */
+  private walledOff(ctx: SimContext, goal: Vec3): boolean {
+    if (!KING_TEST.walls || goal === this.post || !ctx.player || distXZ(goal, ctx.player.pos) >= 1.5) return false;
+    return !ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 1, z: this.pos.z }, { x: goal.x, y: goal.y + 1, z: goal.z });
   }
   /** The ground planner's next waypoint toward `goal` (replanned every second, or when the goal moved 3 m; a query with
    *  no route waits 2 s), about 4 m ahead along the route; null without a route. */
