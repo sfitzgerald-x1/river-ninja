@@ -10,12 +10,14 @@ import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
 import { arena } from '../archer/testkit';
 import { BERSERKER } from '../berserker/tuning';
+import { createCombatKit } from '../combat';
 import { battleOf, battleProblems, edgeBetween, heldGround, hitCrossesEdge, onActiveGround, onGround, standsBy, wrongSide, type BattlePassageV2, type BattleWithParts, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { arriveOnCap } from '../shared/kinematics';
 import { SharedTurn, TURN, type TurnOpening, type TurnSpec } from '../shared/turn';
 import { NINJA } from '../shared/tuning';
 import { WANDERER } from '../wanderer/tuning';
+import { createWraith } from '../wisp';
 import { Battles, GARDEN, gardenProblems, type ArrivalCall, type BattleStep, type BattleWithPassage, type EntranceCall, type GardenAct, type Member } from './battle';
 import type { GardenActV3, HidePlace, HideSignCall } from './battle';
 import { FODDER_HP } from './ninja';
@@ -1021,6 +1023,8 @@ describe('the tower is battle ground only while one of its archers lives', () =>
 
 // ------------------------------------------------------------------------------------------------ the summer tower's roofs: a passage over the ground
 describe('a passage from a height up, over the ground, whose free stretch has to be earned again (Lead 21d0d3b7)', () => {
+  /** m a throw begins over his feet. */
+  const CHEST = 1.02;
   /** Over the stage itself: GROUND covers the same x and z. */
   const ROOF: BattlePassageV2 = { boxes: [box3(10, 0, 10, 20, 0, 20)], above: 4 };
   const fight = (more: Partial<BattlePassageV2> = {}) => {
@@ -1048,11 +1052,36 @@ describe('a passage from a height up, over the ground, whose free stretch has to
   });
   it('a throw from the roof takes nothing although he has come down since; a strike once he is down counts', () => {
     // GUARDS shared/battle.ts hitCrossesEdge() through edgeBetween(): the height of `from`
-    const { p, red } = fight(), up = at(15, 5, 15), id = p.w.player.id;
+    const { p, red } = fight(), up = at(15, 5 + CHEST, 15), id = p.w.player.id;
     put(p, 0);
     expect([edgeBetween(p.ctx(), red, { id, pos: up }), hitCrossesEdge(p.ctx(), red, id, up), hitCrossesEdge(p.ctx(), red, id)]).toEqual([true, true, false]);
     put(p, 5);
-    expect([hitCrossesEdge(p.ctx(), red, id), hitCrossesEdge(p.ctx(), red, id, at(15, 0, 15))], 'thrown from the stage it counts').toEqual([true, false]);
+    expect([hitCrossesEdge(p.ctx(), red, id), hitCrossesEdge(p.ctx(), red, id, at(15, CHEST, 15))], 'thrown from the stage it counts').toEqual([true, false]);
+  });
+  it('a throw is asked by his feet (Lead ae93a3d8): from the top of a double jump under the roof or the closed balcony it counts, from on top of either it takes nothing', () => {
+    // GUARDS shared/battle.ts hitCrossesEdge(): `feetOfThrow(from)`, and its 1e-6 (feet at exactly 4)
+    const specs: [string, Partial<BattleWithParts>][] = [
+      ['roof', { passage: [ROOF] } as unknown as Partial<BattleWithParts>],
+      ['balcony', { groundWhileAlive: [{ boxes: [box3(10, 0, 10, 20, 0, 20)], ids: [...TOWER], above: 4 }] }],
+    ];
+    for (const [name, more] of specs) {
+      const wall = WALL[1], people = [...TOWER.map((id, i) => who(id, i * 5 - 5, 36, 'archer')), who(K4, 0, 38, 'sorcerer'), ...wall.map((id, i) => who(id, i * 3 - 4, 14))];
+      const f = real(people, [{}, { keeper: K4 }], [{ ids: [...wall] }], [...TOWER, K4], more);
+      f.run(0.5);
+      for (const id of TOWER) f.fell(id); // (the balcony closes; to the roof they are nothing)
+      f.step();
+      // (each red's first star: the star rule turns nobody's first)
+      const star = (id: number, feet: number): [boolean, number] => {
+        const red = f.of(id), hp = hpOf(red).hp, from = at(15, feet + CHEST, 15), crosses = hitCrossesEdge(f.w.ctx(), red, f.w.player.id, from);
+        deliverHit(f.w.ctx(), red, { ...makeHit(f.w.player, red, { kind: 'shuriken', damage: 1, knockback: 0 }), thrownFrom: from });
+        return [crosses, hp - hpOf(red).hp];
+      };
+      for (const feet of [4, 5]) expect(star(wall[1], feet), `on the ${name}, feet ${feet}`).toEqual([true, 0]);
+      const [crosses, took] = star(wall[0], 3.3);
+      expect(crosses, `under the ${name}, feet 3.3`).toBe(false);
+      expect(took, `under the ${name}, feet 3.3`).toBeGreaterThan(0);
+      expect(star(wall[1], 0)[1], `from the floor under the ${name}`).toBeGreaterThan(0);
+    }
   });
   it('up and down every 3 s for a minute: with `refill` the 10 s are used up and it starts over, without it nothing is added', () => {
     // GUARDS battle.ts step(): `run.passageSpent`
@@ -1216,6 +1245,44 @@ describe('the garden by quarters: its grounds', () => {
       expect(out[0]).toContain(`Battle ${G}: its strip of 4 m`);
       expect(out[0]).toContain(says);
     }
+  });
+  it('the level check: a zone that gives back and a shrine\'s quiet 1 m beyond an open edge are told, behind a wall on that edge they are not (Lead ae93a3d8)', () => {
+    // GUARDS shared/battle.ts openStrip(): `lineOfSight`; its `lowestFloor` (the wall's own top is no floor to look from); stripProblems(): `reached()`
+    const people = [spawn(K2, at(0, 0, 10), PI, { groupId: G })], ground = [box3(-10, 0, 0, 10, 0, 20)];
+    const problems = (solids: Level['solids'], more: Partial<Level>): string[] =>
+      battleProblems({ ...levelOf({ groupId: G, gap: 0.4, ground, acts: [{ keeper: K2 }], strip: 4 } as unknown as Battle, people, solids), ...more });
+    const rows: [string, Partial<Level>][] = [
+      ['a zone that gives him back', { zones: [{ ...zone('deepWater', box3(11, -2, 5, 16, 0, 8)), returnOnly: true }] }],
+      ['the quiet of shrine 1', { checkpoints: [{ id: 1, pos: at(13, 0, 6), shrine: true, quiet: [box3(11, 0, 5, 15, 3, 8)] }] as unknown as Level['checkpoints'] }],
+    ];
+    for (const [says, more] of rows) {
+      expect(problems([], more), `${says}, open`).toEqual([expect.stringContaining(says)]);
+      expect(problems([solid(box3(10, 0, -6, 11, 10, 26))], more), `${says}, the ground ends at the 10 m wall's inner face`).toEqual([]);
+      expect(problems([solid(box3(9, 0, -6, 10, 10, 26))], more), `${says}, ... at its outer face`).toEqual([]);
+      expect(problems([solid(box3(10, 0, -6, 11, 10, 4)), solid(box3(10, 0, 9, 11, 10, 26))], more), `${says}, before a gap in the wall`).toEqual([expect.stringContaining(says)]);
+    }
+    // Lead 664ad19b: 3 m wall (scalable <= 8.2 m) STILL reported; 9 m wall (> 8.2 m) NOT reported; open deck at 6 m with nothing below STILL reported (low 1 m line free)
+    const quiet = { checkpoints: [{ id: 1, pos: at(14, 0, 6), shrine: true, quiet: [box3(12, 0, 5, 16, 3, 8)] }] as unknown as Level['checkpoints'] };
+    expect(problems([solid(box3(10, 0, -6, 11, 3, 26))], quiet), '3 m wall does not close strip edge').toEqual([expect.stringContaining('the quiet of shrine 1')]);
+    expect(problems([solid(box3(10, 0, -6, 11, 9, 26))], quiet), '9 m wall closes strip edge').toEqual([]);
+    expect(problems([solid(box3(9.5, 6, -6, 11.5, 9, 26))], quiet), 'open deck at 6 m leaves 1 m line free').toEqual([expect.stringContaining('the quiet of shrine 1')]);
+  });
+  it('wraith under passage.above: a throw from feet below above (chest above above) costs her a life (Lead 664ad19b)', () => {
+    // GUARDS wisp/wraith.ts receiveHit(): `feetOfThrow(thrown)`
+    const ROOF_ABOVE = 4;
+    const spec: Battle = { groupId: G, gap: 0.4, ground: GROUND, passage: [{ boxes: [box3(-6, 0, 4, 6, 0, 16)], above: ROOF_ABOVE }] };
+    const sp = spawn(9190, at(0, 0, 12), PI, { groupId: G, class: 'wisp', ground: [box3(-10, 0, 0, 10, 4, 20)] });
+    const l = levelOf(spec, [sp]);
+    const w = setupReal([], at(0, 0, 8), l, 0) as unknown as World;
+    const wraith = createWraith(sp, l, { shuriken: createCombatKit().shuriken });
+    w.sim.add(wraith);
+    w.run(1.5);
+    const hpBefore = wraith.hp();
+    // Player feet at 3.3 m (< above 4 m), so chest/thrownFrom is 4.32 m (> above 4 m): must STILL count!
+    const hit = { ...makeHit(w.player, wraith, { kind: 'shuriken', damage: 20, knockback: 0 }), thrownFrom: at(0, 3.3 + 1.02, 8) };
+    const res = deliverHit(w.ctx(), wraith, hit);
+    expect(res.applied, 'throw from feet below above counts on wraith').toBe(true);
+    expect(wraith.hp(), 'costs wraith a life').toBeLessThan(hpBefore);
   });
   it('before it begins, between two acts and once it is won no clock runs, nothing is said and no edge holds anybody, wherever in the garden he stands', () => {
     // GUARDS battle.ts between(): `claim`, `walks`; shared/battle.ts unbegun()
