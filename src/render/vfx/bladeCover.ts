@@ -14,7 +14,10 @@ function crosses(s: Solid, a: Vec3, y: number, b: Vec3, by: number) {
     hi = Math.min(hi, ((dy > 0 ? max : min).y-y)/dy);
     if (lo > hi) return false;
   } else if (y < min.y || y > max.y) return false;
-  if (s.shape === 'cylinder') {
+  // DrinkingWell draws a square pitched roof over its round collision body.
+  // Its timber corners hide a whole windup even when the ray misses the drum.
+  const roof = s.tag === 'heart-well-roof';
+  if (s.shape === 'cylinder' && !roof) {
     const x = (min.x+max.x)/2-a.x, z = (min.z+max.z)/2-a.z;
     const t = Math.max(lo, Math.min(hi, (x*dx+z*dz)/(dx*dx+dz*dz || 1)));
     return (x-t*dx)**2 + (z-t*dz)**2 <= (.5*Math.min(max.x-min.x, max.z-min.z))**2;
@@ -27,6 +30,16 @@ function crosses(s: Solid, a: Vec3, y: number, b: Vec3, by: number) {
     lo = Math.max(lo, ((dz > 0 ? min : max).z-a.z)/dz);
     hi = Math.min(hi, ((dz > 0 ? max : min).z-a.z)/dz);
   } else if (a.z < min.z || a.z > max.z) return false;
+  if (roof && lo <= hi) {
+    // Clip to both slopes from the ridge to the raised eaves.
+    for (let side = -1; side <= 1; side += 2) {
+      const gap = max.y - y - side * .6 * (a.x - (min.x + max.x) / 2);
+      const rise = dy + side * .6 * dx;
+      if (rise > 0) hi = Math.min(hi, gap / rise);
+      else if (rise < 0) lo = Math.max(lo, gap / rise);
+      else if (gap < 0) return false;
+    }
+  }
   return lo <= hi;
 }
 

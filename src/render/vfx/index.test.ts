@@ -46,7 +46,7 @@ describe('blade warnings behind solid cover', () => {
     const terrain = terrainFromFn(90, 500, 1, 40, 40, () => y);
     const physics = new PhysicsWorld({ terrain, solids, zones: [], rivers: [] } as unknown as Level);
     vfx.setPhysics(physics);
-    const player = { ...windup(), id: 1, kind: 'player', pos: v3(111, y, 516), anim: 'idle' } as CharacterView;
+    const player = { ...windup(), id: 1, kind: 'player', pos: v3(111, y, 516), vel: v3(), anim: 'idle' } as CharacterView;
     const actors: CharacterView[] = [player];
     const warn = (kind: NonNullable<CharacterView['telegraph']>, x = 113) => {
       const a: CharacterView = { ...windup(), id: 2155 + actors.length, ninjaClass: 'wanderer', telegraph: kind, pos: v3(x, y, 519.5) };
@@ -71,6 +71,14 @@ describe('blade warnings behind solid cover', () => {
     camera.position.x = 112; expect(frame()).toHaveLength(0);
     camera.position.x = 106; expect(frame()).toHaveLength(1);
     a.telegraph = undefined; a.anim = 'idle'; expect(frame()).toHaveLength(0);
+  });
+  it('ordinary 3: the timber eave covers the rush at 0.15 s even outside the collision drum', () => {
+    const { warn, frame, camera } = watch(), a = warn('rush', 112.657);
+    a.pos.z = 519.719; a.height = 1.85;
+    camera.position.set(108.210, 80.745, 510.988);
+    expect(frame()).toMatchObject([{ over: true, alpha: 1 }]);
+    camera.position.set(109.020, 80.792, 512.777);
+    expect(frame()).toHaveLength(0);
   });
   it('leaves the open field untouched for every blade warning', () => {
     const { warn, frame } = watch([]);
