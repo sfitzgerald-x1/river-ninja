@@ -2079,7 +2079,7 @@ describe('the big waves: mains', () => {
 });
 
 describe('the big waves: the swell', () => {
-  const spring = (more: Partial<BigAct> = {}) => begin(bigPlay([{ keeper: K2, mains: [K2], company: [...FOD], swell: { of: K2, at: [2 / 3, 1 / 3], caps: [4, 6, 9] }, ...more }, { keeper: K3 }]));
+  const spring = (more: Partial<BigAct> = {}) => begin(bigPlay([{ keeper: K2, mains: [K2], company: [...FOD], swell: { of: K2, at: [2 / 3, 1 / 3], caps: [4, 6, 9] }, ...more }, { keeper: K3 }, { keeper: K4 }]));
   it('four at first, two more below two thirds of his health, three more below one third', () => {
     // GUARDS Garden.send: `swell.caps[...]`
     const p = spring();
