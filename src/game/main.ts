@@ -385,6 +385,7 @@ function tellCourtGate(e: Pick<GameEvents['barredGateShut'], 'state' | 'shutIn' 
   if (courtGate) sim.events.emit('barredGateShut', { gateId: courtGate.id, pos: boxCenter(courtGate.bar[0]), ...e });
 }
 let springGateOpened = false;
+if (/[?&]open=1\b/.test(location.search)) for (const g of [1, 2, 3, 4] as const) world.setGardenDoorOpen?.(g, true); // NEVER MERGE: a look behind the garden's four doors
 const gardenOpening = sceneEntrance && openingPlaces
   ? createGardenOpening(sceneEntrance, {
       trigger: openingPlaces.trigger,
