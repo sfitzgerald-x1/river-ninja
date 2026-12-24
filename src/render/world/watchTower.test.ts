@@ -11,7 +11,7 @@ const {near,far}=tower.mesh(new T.MeshBasicMaterial());
 // The real cylinder, not its enclosing square or the motor's hidden boxes.
 function onBuilding(x:number,y:number,z:number) {
   return solids.some(({box:{min,max},shape,tag})=>{
-    if(tag==='watch-footing'||y>max.y+.15||y<min.y-.15||x<min.x-.15||x>max.x+.15||z<min.z-.15||z>max.z+.15) return false;
+    if(tag==='watch-footing'||tag==='watch-cliff'||y>max.y+.15||y<min.y-.15||x<min.x-.15||x>max.x+.15||z<min.z-.15||z>max.z+.15) return false;
     const dy=Math.max(0,min.y-y,y-max.y);
     if(shape==='cylinder') {
       const dr=Math.max(0,Math.hypot(x-(min.x+max.x)/2,z-(min.z+max.z)/2)-(max.x-min.x)/2);
@@ -23,12 +23,15 @@ function onBuilding(x:number,y:number,z:number) {
 }
 
 describe('the Watch below the falls',()=>{
-  it('only replaces its own solids and suppresses hidden mantle footings',()=>{
+  it('only replaces its own solids and suppresses the hidden footings and waterfall backstop',()=>{
     expect(watchTower(solids.filter(p=>p.tag!=='watch-shaft'))).toBeUndefined();
     const foreign={...solids[0],group:99};
     expect(watchTower([...solids,foreign])!.handled.has(foreign)).toBe(false);
     expect(solids.filter(s=>s.tag==='watch-bay')).toHaveLength(6);
     expect(solids.filter(s=>s.tag==='watch-footing').every(s=>tower.handled.has(s))).toBe(true);
+    const cliffs=solids.filter(s=>s.tag==='watch-cliff');
+    expect(cliffs).toHaveLength(1);
+    expect(tower.handled.has(cliffs[0])).toBe(true);
     expect(solids.filter(s=>s.tag==='watch-well').some(s=>tower.handled.has(s))).toBe(false);
   });
 

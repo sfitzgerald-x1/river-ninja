@@ -9,13 +9,14 @@ const cz=({box:{min,max}}:Solid)=>(max.z+min.z)/2;
 const radius=(s:Solid)=>s.box.max.x-cx(s);
 const bottomFirst=(a:Solid,b:Solid)=>a.box.min.y-b.box.min.y;
 const tags=new Set(['watch-shaft','watch-stair','watch-landing','watch-bay','watch-bay-cover','watch-bracket',
-  'watch-beam','watch-gallery','watch-parapet','watch-post','watch-roof','watch-footing','watch-band','watch-ledge',
+  'watch-beam','watch-gallery','watch-parapet','watch-post','watch-roof','watch-footing','watch-cliff','watch-band','watch-ledge',
   'watch-axle','watch-wheel-frame','watch-broken','watch-break-walk','watch-break-rail','watch-break-rubble','watch-break-sill']);
 const boards=['#ad7444','#996038','#915331','#a7693b','#925b39'];
 const slate=['#414951','#4b5663','#3e444d','#49515b'];
 
-/** Only claim the Watch when its drum is present. Hidden mantle footings
- * duplicate horizontal surfaces and must not acquire their own visible box. */
+/** Only claim the Watch when its drum is present. Claim but don't draw the
+ * mantle footings or the collision wall behind the falls: the stonework and
+ * waterfall already cover them, and a generic box rises above the roof. */
 export function watchTower(walls:readonly Solid[]) {
   const shaft=walls.find(s=>s.tag==='watch-shaft');
   if(!shaft) return;
