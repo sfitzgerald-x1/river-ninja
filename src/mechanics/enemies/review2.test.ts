@@ -476,7 +476,10 @@ describe('climbs start from the AIR (user rule)', () => {
   });
   it('a ninja in a 0.9 m slot flush against the face (no standing room to jump) does not climb', () => {
     const slotWall = solid(box3(-9, 0, 2.2, 9, 3, 3.1)); // 0.9 m in front of the climbable face at z 4
-    const w = setup([spawn(900, at(0, 0, 3.55), 0)], at(0, 5, 9), flatLevel([WALL(), slotWall]));
+    // Close both ends of the 0.9 m slot so the test actually tests the slot (with open ends, the ninja walked out x = −9.38 and jumped from the open)
+    const endW = solid(box3(-9.6, 0, 2.2, -9, 3, 4));
+    const endE = solid(box3(9, 0, 2.2, 9.6, 3, 4));
+    const w = setup([spawn(900, at(0, 0, 3.55), 0)], at(0, 5, 9), flatLevel([WALL(), slotWall, endW, endE]));
     alertAll(w);
     const anims = new Set<string>();
     w.run(6, emptyInput(), () => anims.add(w.ninjas[0].view().anim));
