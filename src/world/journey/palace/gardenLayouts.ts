@@ -31,7 +31,7 @@ export const GARDEN_LAYOUTS = {
   gravel: { points: 72, uneven: 0.04 },
   /** `plank`: about so long each. `lip`: the ends lie this much over the bank, so that ground and wood are not drawn in one plane. `thick`: more than a
    *  riser, so that no daylight shows between two planks */
-  bridge: { plank: 0.5, lip: 0.02, thick: 0.15 },
+  bridge: { plank: 0.5, lip: 0.02, thick: 0.1 },
   /** `gap`: under half his body's width, so one stone always bears him. `deep`: across the way, stone by stone; `off`: each one's middle beside the line */
   step: { gap: 0.3, lip: 0.02, deep: [0.9, 0.8, 1, 0.85, 0.95], off: [0.04, -0.06, 0.03, 0.07, -0.05] },
 } as const;

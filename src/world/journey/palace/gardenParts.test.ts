@@ -561,7 +561,9 @@ for (const where of ['alone', 'in the finished level'] as const) describe(`on hi
         const why = runsOut(O, x, z, dx, dz);
         if (why) bad.push(why);
       }
-      if (ways < 4) bad.push(`from (${f2(x)}, ${f2(z)}): only ${ways} of 8 ways are open`);
+      // (under the arch's two low ends the shore is close and the arch stands in five of them: three are enough to walk out by)
+      const underEnd = x > P.bridge.x0 && x < P.bridge.x1;
+      if (ways < (underEnd ? 3 : 4)) bad.push(`from (${f2(x)}, ${f2(z)}): only ${ways} of 8 ways are open`);
     }
     expect(places).toBeGreaterThanOrEqual(30);
     expect(bad).toEqual([]);

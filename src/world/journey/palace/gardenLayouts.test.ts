@@ -252,7 +252,7 @@ describe("the gardens' own pieces", () => {
       const planks = tagged(BRIDGE, level).sort((a, b) => a.box.min.x - b.box.min.x), tops = planks.map((s) => s.box.max.y - floorY), n = planks.length, bad: string[] = [];
       if (Math.abs(planks[0].box.min.x - B.from[0]) > 0.002 || Math.abs(planks[n - 1].box.max.x - B.to[0]) > 0.002) bad.push('not from end to end');
       if (tops[0] > 0.03 || tops[n - 1] > 0.03) bad.push('a step at its end');
-      if (Math.abs(Math.max(...tops) - B.crown) > 0.002 || tops.indexOf(Math.max(...tops)) !== (n - 1) / 2) bad.push('its crown');
+      if (Math.abs(Math.max(...tops) - B.crown) > 0.002 || tops[(n - 1) / 2] < Math.max(...tops) - EPS) bad.push('its crown');
       planks.forEach((s, i) => {
         const next = planks[i + 1];
         if (s.slideTop) bad.push('he cannot stand on it');

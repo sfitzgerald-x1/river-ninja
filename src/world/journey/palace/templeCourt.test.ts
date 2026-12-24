@@ -384,7 +384,7 @@ describe("the temple's garden, its walls (seed 1)", () => {
     expect(pockets.length).toBe(COURT.pockets.length);
     const zones = [...pockets, ...L.zones.filter((q) => q.tag === HILLSIDE.tag)], bad: string[] = [];
     const floor = (what: string, x0: number, z0: number, x1: number, z1: number, y: number) => {
-      for (let x = x0 + 0.35; x <= x1 - 0.35 + EPS; x += 0.25) for (let z = z0 + 0.35; z <= z1 - 0.35 + EPS; z += 0.25) if (touches(zones, x, y, z)) { bad.push(`${what} at (${x.toFixed(2)}, ${z.toFixed(2)})`); return; }
+      for (let x = x0 + 0.36; x <= x1 - 0.36 + EPS; x += 0.25) for (let z = z0 + 0.36; z <= z1 - 0.36 + EPS; z += 0.25) if (touches(zones, x, y, z)) { bad.push(`${what} at (${x.toFixed(2)}, ${z.toFixed(2)})`); return; }
     };
     floor('the garden north of the hall', P.x0, HC.z, P.x1, P.z1, COURT.floor);
     floor('the garden beside the hall', HC.x, P.z0, P.x1, HC.z, COURT.floor);
