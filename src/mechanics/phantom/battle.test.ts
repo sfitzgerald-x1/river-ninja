@@ -15,7 +15,7 @@ import { yawToward } from '../shared/targeting';
 import { PHANTOM } from '../shared/tuning';
 import { PHANTOM_AI } from './phantom';
 import { SharedTurn } from '../shared/turn';
-import { at, flatLevel, setup, spawn } from './testkit';
+import { at, flatLevel, setup, solid, spawn } from './testkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const PI = Math.PI, G = 78, GAP = 0.4;
@@ -30,8 +30,8 @@ const blade = (id: number, x: number, z: number, extra: Partial<EnemySpawn> = {}
 const line = (row: string, text: string) => console.log(`[white battle] ${row}: ${text}`);
 
 /** `runner`: the battle's own clock too (enemies/battle.ts). Rows about the edge alone do without: it would start over after 10 s outside. */
-function build(enemies: EnemySpawn[], he: Vec3, battles?: Battle[], runner = false) {
-  const level: Level = { ...flatLevel(), ...(battles ? { battles } : {}) };
+function build(enemies: EnemySpawn[], he: Vec3, battles?: Battle[], runner = false, solids: Level['solids'] = []) {
+  const level: Level = { ...flatLevel(solids), ...(battles ? { battles } : {}) };
   level.spawns = { ...level.spawns, enemies };
   const w = setup(enemies, he, level);
   const b = runner ? new Battles(level) : null;
@@ -688,4 +688,88 @@ describe('g. it rises, and strikes for the first time, in his view', () => {
     expect(sawThrottle, 'collided on b due step').toBe(true);
     expect(phasedStep - dueStep, 'phased out on the very next step (1 step after throttled due)').toBe(1);
   });
+});
+
+// ------------------------------------------------------------------------------------------------------------------ h
+describe('h. returns in his view', () => {
+  it('20 returns after its first strike, 4 ways he may look: each place is chosen in his view, and each warning opens and stays there', () => {
+    // (fails where only the first strike is held to his view: the others come up behind his back)
+    const f = build([white(9001, 0, 18)], at(0, 0, 12), battle()), a = f.a[0];
+    f.wake();
+    expect(untilTell(f, a.id), 'its first strike').toBe(true);
+    f.run(1); // (its cut is over)
+    let chosen = 0;
+    for (let n = 1; n <= 20; n++) {
+      f.yaw = ((n % 4) * PI) / 2;
+      const came = f.arrivals(a.id).length, warned = f.tells(a.id).length;
+      let place = a.debug().appearAt, picks = 0;
+      expect(f.run(15, () => {
+        // (the place its vanish began with is an ordinary one, out of his view; the one it comes back at is chosen while it is gone)
+        const d = a.debug(), q = d.appearAt;
+        if (d.seq === 'gone' && q && (!place || distXZ(place, q) > 1e-6)) {
+          picks++;
+          expect(distXZ(a.pos, q), `return ${n}: it waits at its place`).toBeLessThan(1e-6);
+          expect(f.shown(a), `return ${n}: its place as it is chosen`).toBe(true);
+        }
+        place = q;
+        return f.tells(a.id).length > warned;
+      }), `return ${n}: it strikes`).toBe(true);
+      expect(f.arrivals(a.id).length, `return ${n}: by its portal`).toBe(came + 1);
+      expect(picks, `return ${n}: a place chosen while it was gone`).toBeGreaterThan(0);
+      expect(seenAppearing(f, a), `return ${n}: its warning`).toBe(true);
+      chosen += picks;
+      f.run(0.5); // (its cut is over: he may turn)
+    }
+    line('h', `20 returns in his view, ${chosen} places chosen`);
+    clean(f);
+  }, 30_000);
+
+  it('he faces a wall, no place in his view is free: it looks there first, then comes from behind him all the same', () => {
+    // (fails where only the first strike looks in his view: `noneInView` is never set; without the fallback it never comes)
+    const he = at(0, 0, 12), wall = solid(box3(-15, 0, he.z + 1.5, 15, 8, he.z + 2));
+    const f = build([white(9001, 0, 6)], he, battle(), false, [wall]), a = f.a[0], none = () => (a as B).noneInView as number;
+    f.yaw = PI; // (its first strike: he looks away from the wall)
+    f.wake();
+    expect(untilTell(f, a.id), 'its first strike').toBe(true);
+    expect(seenAppearing(f, a), 'its first strike is in his view').toBe(true);
+    expect(none(), 'so far there was always a place in his view').toBe(-Infinity);
+    f.run(0.5);
+    f.yaw = 0;
+    for (let n = 1; n <= 3; n++) {
+      const came = f.arrivals(a.id).length;
+      expect(untilTell(f, a.id), `return ${n}: it still strikes`).toBe(true);
+      const tell = f.tells(a.id).at(-1)!, to = f.arrivals(a.id).at(-1)!.p.to as Vec3;
+      expect(f.arrivals(a.id).length, `return ${n}: by its portal`).toBe(came + 1);
+      expect(none(), `return ${n}: his view was searched just before, and had no place`).toBeGreaterThanOrEqual(tell.time - 1e-6);
+      expect(f.shown(a), `return ${n}: out of his view`).toBe(false);
+      expect(to.z, `return ${n}: behind him`).toBeLessThan(he.z);
+      expect(distXZ(to, he)).toBeGreaterThanOrEqual(PHANTOM.appearDistMin - 1e-6);
+      f.run(1);
+    }
+    clean(f);
+  });
+
+  it('two whites for 25 s, he walks and turns: never two searches in one step, both come back again and again', () => {
+    const f = build([white(9001, -4, 18), white(9002, 4, 18)], at(0, 0, 15), battle()), [a, b] = f.a, p = f.w.player;
+    // (a camera behind him, as in the game: without one searchInFrame finds nothing, and its cost would not be in the time below)
+    (p as B).camera = () => ({ pos: at(p.pos.x - Math.sin(p.yaw) * 4, p.pos.y + 2.6, p.pos.z - Math.cos(p.yaw) * 4), yaw: p.yaw });
+    f.wake();
+    let [wasA, wasB] = [a.debug().searches, b.debug().searches], sameStep = 0, worst = 0;
+    for (let k = 0; k < 25 * 60; k++) {
+      f.he = at(Math.sin(k * 0.01) * 3, 0, 12 + Math.cos(k * 0.01) * 3);
+      f.yaw = k * 0.013;
+      const t0 = performance.now();
+      f.step();
+      worst = Math.max(worst, performance.now() - t0);
+      const nowA = a.debug().searches, nowB = b.debug().searches;
+      if (nowA > wasA && nowB > wasB) sameStep++;
+      [wasA, wasB] = [nowA, nowB];
+    }
+    const came = [a, b].map((e) => f.arrivals(e.id).length);
+    line('h', `two whites, 25 s: ${came.join(' + ')} arrivals, ${wasA} + ${wasB} searches, worst step ${worst.toFixed(2)} ms`);
+    expect(sameStep, 'two searches in one step').toBe(0);
+    expect(Math.min(...came), 'both come back again and again').toBeGreaterThanOrEqual(3);
+    clean(f);
+  }, 30_000);
+  // (outside a battle nothing of this acts: section a, step for step)
 });
