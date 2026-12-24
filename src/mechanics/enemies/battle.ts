@@ -426,11 +426,7 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-<<<<<<< HEAD
-      return [{ spec, garden, held: null, keeps, companies, active: null, idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, away: new Set<number>(), everGone: 0 }];
-=======
-      return [{ spec, garden, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, away: new Set<number>(), everGone: 0 }];
->>>>>>> origin/main
+      return [{ spec, garden, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -565,14 +561,10 @@ export class Battles {
       const p = ctx.player, inside = !!p && onActiveGround(ctx.physics, spec, p.pos.x, p.pos.z);
       this.closeParts(ctx.physics, run); // (after that look: the step in which the last of them falls still counts as inside)
       // (with companies, the 10 s outside count only on ground of NO company: standing on a fallen company's ground is inside the battle; the Lead c274c8a6)
-<<<<<<< HEAD
-      if (!spec.ground || !p || !p.alive() || onGround(spec.ground, p.pos.x, p.pos.z)) {
+      if (!spec.ground || !p || !p.alive() || inside) {
         run.visit = 0;
         continue;
       }
-=======
-      if (!spec.ground || !p || !p.alive() || inside) continue;
->>>>>>> origin/main
       report.outside += ctx.dt;
       run.visit += ctx.dt;
       const leftNow = Math.max(0, BATTLE.outside - report.outside);
