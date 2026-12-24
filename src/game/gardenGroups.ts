@@ -158,7 +158,7 @@ interface Lead { man: Actor; path: Vec3[]; leaps: boolean; len: number; wait: nu
 /** The entrance under way. `wait`: s until his door is open, `secs`: how long his own part takes, `t`: how much of it has run. `watches`: spring's opening, in which he only looks on.
  *  `amid`: he comes into a fight under way, and nobody else moves meanwhile. */
 interface EntranceCue { at: number; cue: 'leap' | 'land' | 'scrape' | 'roar' | 'run' | 'draw' | 'swipe' | 'slide' | 'wave'; seconds?: number; pos?: Vec3; fired?: boolean }
-interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true; /** Butcher's mid-fight hold: faces the chosen camera from landing to end of hold (never his back). */ faceYaw?: number; /** Timed audio/VFX cues fired on the entrance's own clock (never on load/reset). */ cues?: EntranceCue[]; cueSkipped?: boolean; /** Lord of the Tower 4-shot entrance (Captain 14d0f6e8 / 46fdf41a): 4.30 s total, no climbing. */ towerLord?: { start: Vec3; edge: Vec3; yaw: number; elapsed: number; gateOpened: boolean }; }
+interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true; /** Butcher's mid-fight hold: faces the chosen camera from landing to end of hold (never his back). */ faceYaw?: number; /** Timed audio/VFX cues fired on the entrance's own clock (never on load/reset). */ cues?: EntranceCue[]; cueSkipped?: boolean; /** Lord of the Tower 4-shot entrance (Captain 14d0f6e8 / cbbf2486): 4.10 s total, no climbing. */ towerLord?: { start: Vec3; edge: Vec3; yaw: number; elapsed: number; gateOpened: boolean; pendingCalls: readonly { ids: readonly number[]; caster?: number }[] }; /** Snowbound Blades slide-cut entrance (Captain cbbf2486): 3.60 s total, both Ronins (3080, 3115) cross out of Winter's stone gate. */ snowBlades?: { elapsed: number; gateOpened: boolean; r1: { id: number; start: Vec3; end: Vec3; slideYaw: number; faceYaw: number; at: number }; r2: { id: number; start: Vec3; end: Vec3; slideYaw: number; faceYaw: number; at: number } }; }
 /** A white on its way down a wall; `t`: for how many s. */
 interface Drop { man: Actor; from: Vec3; to: Vec3; t: number }
 /** A door that says somebody is about to come out of it. */
@@ -761,9 +761,25 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
           if (tl.elapsed < 0.9) put(shown.keeper, tl.start);
           else if (tl.elapsed < 1.55) put(shown.keeper, lerp3(tl.start, tl.edge, (tl.elapsed - 0.9) / 0.65));
           else put(shown.keeper, tl.edge);
-          if (!tl.gateOpened && tl.elapsed >= 3.2 - 1e-9) {
+          if (!tl.gateOpened && tl.elapsed >= 3.45 - 1e-9) {
             tl.gateOpened = true;
             openDoor(2);
+            for (const { ids, caster } of tl.pendingCalls) arrive(2, ids, caster, undefined, true);
+          }
+        } else if (shown.snowBlades) {
+          const sb = shown.snowBlades;
+          sb.elapsed += dt;
+          if (!sb.gateOpened && sb.elapsed >= 0.15 - 1e-9) {
+            sb.gateOpened = true;
+            openDoor(4);
+          }
+          for (const r of [sb.r1, sb.r2]) {
+            const man = inSim(r.id);
+            if (!man) continue;
+            const s = sb.elapsed - r.at;
+            if (s <= 0) put(man, r.start);
+            else if (s < 0.95) put(man, lerp3(r.start, r.end, s / 0.95));
+            else put(man, r.end);
           }
         } else if (shown.wait > 1e-9) shown.wait -= dt;
         else if (shown.keeper && shown.t < shown.secs - 1e-9) {
@@ -825,6 +841,11 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   /** A season opens: its first keeper comes in, its door opens if he or any of them comes through it, and `called`, whoever the runner lets in with him. */
   function begin(act: Season, called: readonly { ids: readonly number[]; caster?: number }[]): void {
     const { id, from } = stage.entrances[act][0];
+    if (act === 2) {
+      // Summer's gate stays shut & silent during Shots 1–3; `called` (reds 3090/3091) are deferred to Shot 4 (t = 3.45 s) so the gate bursts open ONCE (Trails coder 7074cf9a).
+      showKeeper(2, undefined, called);
+      return;
+    }
     if (inSim(id) && inDoorway(act, from, DOOR_BODY)) openDoor(act);
     for (const { ids, caster } of called) arrive(act, ids, caster, undefined, true);
     showKeeper(act);
@@ -926,7 +947,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   }
 
   /** The first keeper of a season comes in, and time stands still for it. `amid`: into a fight under way. */
-  function showKeeper(act: Season, amid?: true): void {
+  function showKeeper(act: Season, amid?: true, deferredCalls: readonly { ids: readonly number[]; caster?: number }[] = []): void {
     const { id, from, to: rawTo, yaw } = stage.entrances[act][0], shot = SHOTS[act], keeper = inSim(id) as Member | undefined;
     const to = act === 1 && amid ? chooseButcherLand(rawTo) : rawTo;
     const ctx = context();
@@ -980,21 +1001,65 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       const shots = [
         // Shot 1 (0.00..0.90 s): wide rising shot from lawn; lookAt stays OUTSIDE the r=9 stone drum so clearCamera never pulls in
         { until: 0.9, camPos: [L(62, 71.0, 862), L(64, 75.5, 860)], lookAt: [L(81.5, 73.5, 850.5), L(83.5, 77.5, 849.5)], fov: 52 },
-        { until: 2.1, camPos: [L(84.8, 77.8, 851.0), L(85.2, 78.0, 850.5)], lookAt: [L(88.6, 80.2, 847.8)], fov: 42 },
-        // Shot 3 (2.10..3.20 s): wider low shot showing Lord + all 3 ledges; lookAt y=79.8 stays ABOVE the top drum floor (78.5)
-        { until: 3.2, camPos: [L(72, 75.5, 858), L(74, 77.0, 856.5)], lookAt: [L(87.2, 79.8, 848.8)], fov: 50 },
-        { until: 4.0, camPos: [L(52.9, 70.9, 845.6), L(53.3, 70.6, 843.4)], lookAt: [L(54, 70.2, 834)], fov: 48 },
+        // Shot 2 (0.90..2.45 s): stays close until the full 1.85..2.30 s air swipe finishes and the blade stands still (Captain 6a67e627)
+        { until: 2.45, camPos: [L(84.8, 77.8, 851.0), L(85.2, 78.0, 850.5)], lookAt: [L(88.6, 80.2, 847.8)], fov: 42 },
+        // Shot 3 (2.45..3.30 s): wider low shot showing Lord + all 3 ledges as gust runs down the tower; lookAt y=79.8 stays ABOVE the top drum floor (78.5)
+        { until: 3.3, camPos: [L(72, 75.5, 858), L(74, 77.0, 856.5)], lookAt: [L(87.2, 79.8, 848.8)], fov: 50 },
+        // Shot 4 (3.30..4.10 s): gate seen shut for ~2 frames, then bursts open at 3.45 s with reds storming out; hard cut back at 4.10 s
+        { until: 4.1, camPos: [L(52.9, 70.9, 845.6), L(53.3, 70.6, 843.4)], lookAt: [L(54, 70.2, 834)], fov: 48 },
       ];
-      const duration = 4.0;
+      const duration = 4.1;
       const cues: EntranceCue[] = [
         { at: 0.9, cue: 'run', seconds: 0.65 },
         { at: 1.55, cue: 'draw', seconds: 0.3, pos: swipePos },
         { at: 1.85, cue: 'swipe', seconds: 0.45, pos: swipePos },
         { at: 1.85, cue: 'roar', seconds: 0.75, pos: swipePos },
       ];
-      shown = { act: 2, keeper, wait: duration, secs: 0, t: 0, cues, towerLord: { start, edge, yaw: faceYaw, elapsed: 0, gateOpened: false } };
+      shown = { act: 2, keeper, wait: duration, secs: 0, t: 0, cues, towerLord: { start, edge, yaw: faceYaw, elapsed: 0, gateOpened: false, pendingCalls: deferredCalls } };
       const spec: BossEntranceSpec = { id: shot.id, keeperId: id, camPos: shots[0].camPos[0], lookAt: shots[0].lookAt[0], duration, shots };
-      entrance.trigger(spec, { jolt: { at: 1.9 / duration, duration: 0.1, amount: 0.2 }, title: { ...shot.title, from: 1.85 / duration, to: 3.2 / duration } });
+      entrance.trigger(spec, { jolt: { at: 1.9 / duration, duration: 0.1, amount: 0.2 }, title: { ...shot.title, from: 1.85 / duration, to: 3.3 / duration } });
+      sim.events.emit('bossEntrance', spec);
+      return;
+    }
+    if (act === 4 && keeper) {
+      // Snowbound Blades slide-cut entrance (Captain cbbf2486 / 6a67e627, Sorcerer artist d78027d9): 3.60 s total, anchored to stage.doors[4].
+      const door = stage.doors[4], gy = door.out.y, gz = door.out.z, outX = door.out.x, inX = door.inside.x;
+      const r1Start: Vec3 = { x: inX, y: gy, z: gz - 1.0 }, r1End: Vec3 = { x: outX + 7.0, y: gy, z: gz + 2.4 };
+      const r2Start: Vec3 = { x: inX, y: gy, z: gz + 1.0 }, r2End: Vec3 = { x: outX + 7.0, y: gy, z: gz - 2.4 };
+      const r1SlideYaw = yawOf({ x: r1End.x - r1Start.x, y: 0, z: r1End.z - r1Start.z });
+      const r2SlideYaw = yawOf({ x: r2End.x - r2Start.x, y: 0, z: r2End.z - r2Start.z });
+      const faceYaw = Math.PI / 2; // east (+X) toward player on the snowy field / seal
+      const m1 = inSim(3080), m2 = inSim(3115);
+      // Cancel any arrive() lead on 3080/3115 so snowBlades drives both Ronins' crossing slides cleanly!
+      leads.delete(3080);
+      leads.delete(3115);
+      if (m1) { put(m1, r1Start); opts.placed?.(3080); }
+      if (m2) { put(m2, r2Start); opts.placed?.(3115); }
+      const shots = [
+        // Shot 1 (0.00..2.25 s): low camera above snow (y >= gy + 1.6) facing the round stone mouth as both Ronins shoot out crossing paths
+        { until: 2.25, camPos: [{ x: outX + 14.5, y: gy + 1.6, z: gz + 1.2 }, { x: outX + 16.0, y: gy + 1.7, z: gz }], lookAt: [{ x: outX + 1.5, y: gy + 1.4, z: gz }, { x: outX + 6.5, y: gy + 1.3, z: gz }], fov: 48 },
+        // Shot 2 (2.25..3.60 s): hero hold framing both Ronins in full side by side with a 4.8 m gap, upper-left open for title card; hard cut back at 3.60 s
+        { until: 3.6, camPos: [{ x: outX + 14.5, y: gy + 1.5, z: gz }, { x: outX + 15.2, y: gy + 1.5, z: gz }], lookAt: [{ x: outX + 7.0, y: gy + 1.3, z: gz }], fov: 46 },
+      ];
+      const duration = 3.6;
+      const mid1: Vec3 = { x: (r1Start.x + r1End.x) / 2, y: gy + 1.0, z: (r1Start.z + r1End.z) / 2 };
+      const mid2: Vec3 = { x: (r2Start.x + r2End.x) / 2, y: gy + 1.0, z: (r2Start.z + r2End.z) / 2 };
+      const cues: EntranceCue[] = [
+        { at: 0.8, cue: 'slide', seconds: 0.95, pos: r1Start },
+        { at: 1.2, cue: 'swipe', seconds: 0.35, pos: mid1 },
+        { at: 1.25, cue: 'slide', seconds: 0.95, pos: r2Start },
+        { at: 1.65, cue: 'swipe', seconds: 0.35, pos: mid2 },
+      ];
+      shown = {
+        act: 4, keeper, wait: duration, secs: 0, t: 0, cues,
+        snowBlades: {
+          elapsed: 0, gateOpened: false,
+          r1: { id: 3080, start: r1Start, end: r1End, slideYaw: r1SlideYaw, faceYaw, at: 0.8 },
+          r2: { id: 3115, start: r2Start, end: r2End, slideYaw: r2SlideYaw, faceYaw, at: 1.25 },
+        },
+      };
+      const spec: BossEntranceSpec = { id: shot.id, keeperId: id, camPos: shots[0].camPos[0], lookAt: shots[0].lookAt[0], duration, shots };
+      entrance.trigger(spec, { jolt: null, title: { ...shot.title, from: 1.9 / duration, to: 1 } });
       sim.events.emit('bossEntrance', spec);
       return;
     }
@@ -1152,6 +1217,19 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
           else Object.assign(v, { anim: 'heavy', animTime: tl.elapsed - 1.55, animProgress: Math.min(1, 0.4 + ((tl.elapsed - 1.85) / 0.45) * 0.6), grounded: true });
         } else {
           v.yaw = tl.yaw;
+        }
+      }
+      const sb = shown?.snowBlades;
+      if (sb && (v.id === sb.r1.id || v.id === sb.r2.id)) {
+        const r = v.id === sb.r1.id ? sb.r1 : sb.r2;
+        const s = sb.elapsed - r.at;
+        if (s >= 0) {
+          (v as { winterEntranceS?: number }).winterEntranceS = Math.min(1.15, s);
+          const u = clamp((s - 0.8) / 0.35, 0, 1), ease = u * u * (3 - 2 * u);
+          const dyaw = Math.atan2(Math.sin(r.faceYaw - r.slideYaw), Math.cos(r.faceYaw - r.slideYaw));
+          Object.assign(v, { anim: 'idle', animTime: s, animProgress: 0, grounded: true, awareness: 'alert', guard: 'deflect', yaw: r.slideYaw + dyaw * ease, vel: { x: 0, y: 0, z: 0 } });
+        } else {
+          Object.assign(v, { presence: 0 }); // hidden behind gate until his slide begins (Sorcerer artist d78027d9)
         }
       }
       const d = drops.get(v.id);
