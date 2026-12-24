@@ -11,7 +11,7 @@ import { MASTER_AI, MH } from '../../mechanics/boss/master/master';
 import { Library } from '../../render/characters/library';
 import { Rig } from '../../render/characters/pose';
 import { model } from '../../render/characters/model';
-import { steel as templeSteel, stroke as templeStroke } from '../../render/characters/shogun';
+import { lastSection, steel as templeSteel, stroke as templeStroke } from '../../render/characters/shogun';
 import { Scarf } from '../../render/characters/scarf';
 import { Traces } from '../../render/characters/traces';
 import { bodyRadius, masterPointZ } from '../../render/characters/dimensions';
@@ -731,7 +731,7 @@ it.each(['approach', 'chain', 'rush', 'step'] as const)(
 );
 
 // Last steel chord and first ink chord, taken from the actual ring centres.
-// Their widths change during the fade; the centre lines must not turn apart.
+// As the tip closes, the join slides back along the last chord.
 function seamChords() {
   const g = model('shogun', 'shogun', true);
   const { position, swatch, uv } = g.attributes;
@@ -757,7 +757,7 @@ it.each([false, true])('continues the blade through all eleven swings and fades 
     const w = setup(at(0, 0, kind === 'step' ? -3 : kind === 'rush' ? -4 : kind === 'chain' ? 1 : 4));
     const rig = new Rig(library, 'shogun', 'shogun');
     w.sim.events.on('swipe', (e) => rig.swipe(e));
-    let max = 0, visible = 0;
+    let max = 0, visible = 0, widthError = 0;
     for (let tick = -54; tick < 150; tick++) {
       if (!tick) expect(w.master.debugStartAttack(kind, w.ctx())).toBe(true);
       if (tick >= 0) w.step();
@@ -771,8 +771,19 @@ it.each([false, true])('continues the blade through all eleven swings and fades 
       rig.pose(v, FIXED_DT);
       const edge = rig.parts.offhand.matrixWorld;
       if (edge.determinant()) {
-        const tangent = steel.clone().transformDirection(rig.parts.sword.matrixWorld);
-        max = Math.max(max, tangent.angleTo(ink.clone().transformDirection(edge)) * 180 / Math.PI);
+        const blade = rig.parts.sword.matrixWorld;
+        const tangent = steel.clone().transformDirection(blade);
+        const span = new Vector3().setFromMatrixColumn(edge, 2);
+        const t = Math.min(1, span.length() / 0.09);
+        const close = 1 - t * t * (3 - 2 * t);
+        const inset = new Vector3(0, lastSection.y, lastSection.z).applyMatrix4(blade)
+          .sub(new Vector3().setFromMatrixPosition(blade));
+        const first = span.addScaledVector(inset, -close).multiplyScalar(ink.z);
+        max = Math.max(max, tangent.angleTo(first) * 180 / Math.PI);
+        for (const axis of [0, 1]) {
+          const delta = new Vector3().setFromMatrixColumn(edge, axis).sub(new Vector3().setFromMatrixColumn(blade, axis));
+          widthError = Math.max(widthError, delta.length());
+        }
         visible++;
       }
       if (tick > 5 && (v.anim === 'walk' || v.anim === 'idle')) break;
@@ -780,6 +791,7 @@ it.each([false, true])('continues the blade through all eleven swings and fades 
     expect(w.events('swipe').length, move).toBe(kind === 'chain' ? 3 : 1);
     expect(visible > 0, move).toBe(kind !== 'antiAir'); // vertical cut has no ink
     expect(max, move).toBeLessThan(2);
+    expect(widthError, move).toBeLessThan(1e-6);
     rig.dispose();
   }
 });

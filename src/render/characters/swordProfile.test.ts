@@ -2,7 +2,35 @@ import { Vector3 } from 'three';
 import { expect, it } from 'vitest';
 import { emptyCowl } from './emptyCowl';
 import { joints, model } from './model';
-import { steel, templePitch } from './shogun';
+import { lastSection, steel, stroke, templePitch } from './shogun';
+
+it('narrows from the guard through the drying ink by at most 12% per section until the point', () => {
+  const mesh = model('shogun', 'shogun', true);
+  const { position, swatch, uv } = mesh.attributes;
+  const widths = (dye: number) => {
+    const rows: number[] = [];
+    for (let i = 0; i < swatch.count; i++) {
+      if (swatch.getY(i) !== dye) continue;
+      if (uv.getX(i) === 0) rows.push(position.getY(i));
+      if (uv.getX(i) === 0.5) rows[rows.length - 1] -= position.getY(i);
+    }
+    return rows;
+  };
+  const blade = widths(steel), ink = widths(stroke);
+  mesh.dispose();
+  expect(ink[0]).toBe(blade.at(-1));
+  expect(ink.at(-1)).toBe(0);
+  // At full retraction the penultimate ring and the ink root coincide.
+  expect(ink[0] * lastSection.width).toBeCloseTo(blade.at(-2)!, 6);
+  for (const close of [0, 0.25, 0.5, 0.75, 1]) {
+    const scale = 1 + close * (lastSection.width - 1);
+    const profile = blade.slice(0, -1).concat(ink.slice(0, -1).map(w => w * scale));
+    for (let i = 1; i < profile.length; i++) {
+      expect(profile[i]).toBeLessThanOrEqual(profile[i - 1] + 1e-7);
+      expect(profile[i]).toBeGreaterThanOrEqual(profile[i - 1] * 0.88);
+    }
+  }
+});
 
 // Echoes change only the phantom wash. The two master builds select
 // distinct steel swatches. The valley boss also uses straight steel (42).

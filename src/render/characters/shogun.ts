@@ -287,8 +287,8 @@ function cuirass(b: Brush) {
 // At rest the steel closes to a point. During a swipe its terminal ring
 // shares the ink socket's transverse axes (paint.ts), so a shrinking
 // stroke cannot leave a second tip, a collar or a gap in the edge.
-const joinWidth = 0.016;
-const joinDepth = 0.006;
+const joinWidth = 0.034;
+const joinDepth = 0.013;
 // The sword socket is the chord from the palm to the ink join. Tilt the
 // grip around its centre and start with the same tangent at the guard.
 // Subtracting a quadratic gives one convex edge and returns to y=0 only
@@ -298,6 +298,15 @@ export const templePitch = -Math.atan(rake);
 const start = 0.154 * masterSwordScale * cos(templePitch);
 // dy/dz at t = 1. Ink continues on this tangent, not the grip-to-tip chord.
 export const templeTipSlope = rake * (1 - (2 * masterPointZ) / (masterPointZ - start));
+// The penultimate section doubles as the root of the closing point.
+const last = 15 / 16;
+const lastZ = start + last * (masterPointZ - start);
+export const lastSection = {
+  y: rake * (lastZ - masterPointZ * last * last),
+  z: lastZ - masterPointZ,
+  width: (0.065 - 0.031 * last) / joinWidth,
+  depth: (0.022 - 0.009 * last) / joinDepth,
+};
 export function templeBlade(b: Brush) {
   b.playerRows(steel, 10, 17, 0, (a, i) => {
     const t = i / 16;
@@ -310,18 +319,15 @@ export function templeBlade(b: Brush) {
 }
 
 export function templeStroke(b: Brush) {
-  b.loft(
-    stroke,
-    [
-      [0, 0, 0, joinWidth, joinDepth],
-      [0, 0, 0.42, 0.012, 0.004],
-      [0, 0, 0.86, 0.008, 0.003],
-      [0, 0, 1, 0],
-    ],
-    10,
-    0,
-    [0, 1, 0],
-  );
+  // Sample one straight taper more closely towards the point. Both the
+  // ivory and dark rails share the steel's section and angular stations.
+  const rows: Ring[] = [];
+  for (let i = 0; i < 9; i++) {
+    const width = 0.89 ** i;
+    rows.push([0, 0, 1 - width, width * joinWidth, width * joinDepth]);
+  }
+  rows.push([0, 0, 1, 0]);
+  b.loft(stroke, rows, 10, 0, [0, 1, 0]);
 }
 
 export function templeArmour(b: Brush) {
@@ -363,11 +369,12 @@ export const templeWash = `
   if(k==${steel}. || k==${stroke}.) {
     // One continuous, bone-white cutting edge. The cooler flat darkens
     // into sumi along the same stroke; no second outline at the joint.
-    float run=k==${steel}.?st.y:1.+.53*st.y;
+    // Signed distance in metres from the shared ring (vertex shader).
+    float run=st.y;
     float bevel=cos(6.283*st.x);
     float tooth=texture2D(brush,vec2(st.x,run*.59),-1.).r-.43;
     float ha=smoothstep(.59,.76,bevel+.094*tooth);
-    float tip=smoothstep(.82,1.54,run);
+    float tip=smoothstep(-.10,.10,run);
     vec3 steel=mix(vec3(.121,.136,.163),vec3(.434,.483,.52),smoothstep(-.54,.41,bevel));
     steel+=vec3(.161,.152,.108)*smoothstep(.52,.84,-bevel);
     steel=mix(steel,vec3(.053,.044,.057),tip);

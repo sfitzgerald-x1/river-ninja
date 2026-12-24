@@ -197,10 +197,14 @@ export class Disciplines {
     else this.inkLength = Math.min(this.inkLength, limit / fraction);
     // The original stagger clip shears the blade under the armour's XZ
     // scale. A quaternion round trip would change the ray we just clipped.
-    const width = fraction * masterScale(v);
-    // Leave the transverse axes in the steel ring's plane and shear only
-    // the centreline. The shader uses this same basis on both seam rings.
-    edge.extractRotation(steel).scale(this.pole.set(width, width, 1)).setPosition(tip);
+    // Temple steel and ink have the same section, even when the stroke
+    // is retracting. The legacy master's loose brush still fades in width.
+    if (v.height > 2) edge.copy(steel);
+    else {
+      const width = fraction * masterScale(v);
+      edge.extractRotation(steel).scale(this.pole.set(width, width, 1));
+    }
+    edge.setPosition(tip);
     d.multiplyScalar(fraction * this.inkLength);
     edge.elements[8] = d.x;
     edge.elements[9] = d.y;
