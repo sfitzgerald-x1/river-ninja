@@ -219,13 +219,16 @@ export const GARDEN_PLAN = {
    *  (the wall is 10.7 m high): the fifth stands right before the gate */
   opening: {
     trigger: { x0: 25, z0: 851, x1: 39, z1: 856, up: 0.5 },
+    // (no `lookAt` may lie in or behind a solid: the camera is moved up to whatever stands between it and the point it looks at)
     shots: [
       { until: 2, camPos: [[31, 69.18, 863.8], [31, 69.18, 864.4]], lookAt: [[31, 69.22, 866], [31, 69.26, 866]], fov: 51 },
-      { until: 3, camPos: [[31.9, 69.68, 867.8]], lookAt: [[31, 69.21, 845]], fov: 50 },
-      { until: 3.6, camPos: [[33.2, 69.7, 860.8]], lookAt: [[31, 68.8, 866]] },
-      { until: 4.2, camPos: [[0, 70.6, 883]], lookAt: [[0, 69.6, 891]] },
-      { until: 6.7, camPos: [[0, 71, 883], [0, 71, 885]], lookAt: [[0, 70, 893], [0, 77.6, 910]] },
+      { until: 3, camPos: [[31.9, 69.68, 867.8]], lookAt: [[31, 69.1, 853.5]], fov: 50 },
+      { until: 3.6, camPos: [[32.2, 69.5, 862]], lookAt: [[31, 68.8, 866]], fov: 50 },
+      { until: 4.2, camPos: [[0, 70.2, 884.8]], lookAt: [[0, 69.5, 891]], fov: 50 },
+      { until: 6.7, camPos: [[0, 70.6, 882.5], [0, 70.6, 884]], lookAt: [[0, 70.4, 894.4], [0, 73.1, 894.4]] },
     ] as readonly { until: number; camPos: readonly [number, number, number][]; lookAt: readonly [number, number, number][]; fov?: number }[],
+    /** ... and then spring's gate bursts open, where no battle's own entrance shows it: `opens`, s into this shot. Afterwards he looks at that gate */
+    gate: { group: 1, until: 2, opens: 0.35, camPos: [[96, 70.4, 878.4], [98.5, 70.4, 879.2]] as readonly [number, number, number][], lookAt: [[111.4, 70.6, 880]] as readonly [number, number, number][], fov: 50 },
   },
   shrines: { entrance: [36.4, 841.2] as P2, behindTheGate: [0, 913] as P2 },
 
