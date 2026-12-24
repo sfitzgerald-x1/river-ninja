@@ -177,6 +177,29 @@ it('4. a minute of a player who hops between two platforms: he keeps coming, and
   for (const t of first) expect(t).toBeLessThanOrEqual(20);
 }, 60_000);
 
+it('4b. player drops from top to middle platform and returns within 3 s: knight stays on or returns to top, never 4 s without coming or attacking', () => {
+  const top = at(0, 10.502, 0), mid = at(3, 7.002, -4.8);
+  const f = scene(at(-2, 10.5, 0), top), { w, h } = f;
+  let was = { ...h.pos }, idle = 0, worst = 0;
+  const each = () => {
+    const near = distXZ(h.pos, w.player.pos) <= HEAVY_AI.closeRange + 0.4 && Math.abs(h.pos.y - w.player.pos.y) <= HEAVY_AI.overhead;
+    const comes = distXZ(was, h.pos) / FIXED_DT >= 0.3 || leapOf(h) !== null || !!h.view().telegraph;
+    idle = near || comes ? 0 : idle + FIXED_DT;
+    worst = Math.max(worst, idle);
+    was = { ...h.pos };
+    h.health.hp = h.health.max;
+  };
+  f.run(2, each);
+  // Player drops to middle platform, stays briefly, and returns to top within 3 s
+  f.glide([at(3, 11.5, -3), mid], each);
+  f.run(1.5, each);
+  f.glide([at(3, 11.5, -3), top], each);
+  // Knight must be on the top (or back on it) and never > 4 s without coming or attacking
+  f.run(10, each);
+  expect(h.pos.y, 'knight is on top platform').toBeGreaterThan(10.0);
+  expect(worst, 'never 4 s without coming or attacking').toBeLessThanOrEqual(4);
+}, 60_000);
+
 // ------------------------------------------------------------------------------------------------------------------ 5
 describe('5. struck in the air', () => {
   const leaping = () => {
