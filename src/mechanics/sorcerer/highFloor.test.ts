@@ -253,8 +253,10 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
     expect(ringAt, 'opens a ring within 4 s when player stands still offscreen on deck').toBeLessThanOrEqual(4);
   });
 
-  it('13. at 4.5 m on a deck (nearMin): a player who rolls aside as the charge ends takes 0 of the first three (prints flight time)', () => {
-    const w = arena([spawn(2168, at(4.5, DECK_Y, 0), -Math.PI / 2)], at(0, DECK_Y, 0), { level: deckLevel(), maxHp: 5000 });
+  it('13. at <= 5.0 m on a tight deck (nearMin=4.5 m): throws from <= 5.0 m, rolling as charge ends takes 0 of the first three (prints flight time)', () => {
+    // 5.6 m x 5.6 m tight deck: player at x = -2.2, sorcerer at x = +2.4 -> max distance on deck is ~4.8 m (cannot back off to 10 m!)
+    const tightDeck = flat({ solids: [solid(box3(-2.8, DECK_Y - 1, -2.8, 2.8, DECK_Y, 2.8), { tag: 'deck' })] });
+    const w = arena([spawn(2168, at(2.4, DECK_Y, 0), -Math.PI / 2)], at(-2.2, DECK_Y, 0), { level: tightDeck, maxHp: 5000 });
     const s = w.sorcerers[0];
     w.step();
     w.alertAll();
@@ -287,10 +289,10 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
       }
       return base;
     }, () => rolled && w.sim.time > chargeEnded + 0.8);
-    const flightToFloor = firstImpact - firstThrow;
     const estToPlayer = Math.max(0, dAtThrow - 0.6) / SORCERER.fan.speed;
-    console.log(`[highFloor] 13. deck nearMin: dAtThrow=${dAtThrow.toFixed(2)} m, flightToPlayer~${estToPlayer.toFixed(2)} s, flightToFloor=${flightToFloor.toFixed(2)} s, hitsInFirstThree=${hitsFirstThree}`);
-    expect(rolled, 'threw from deck').toBe(true);
+    console.log(`[highFloor] 13. tight deck <=5m: dAtThrow=${dAtThrow.toFixed(2)} m, flightToPlayer~${estToPlayer.toFixed(2)} s, hitsInFirstThree=${hitsFirstThree}`);
+    expect(rolled, 'threw from tight deck').toBe(true);
+    expect(dAtThrow, 'actually threw from <= 5.0 m').toBeLessThanOrEqual(5.0);
     expect(hitsFirstThree, 'rolling as charge ends takes 0 of the first three').toBe(0);
   });
 });

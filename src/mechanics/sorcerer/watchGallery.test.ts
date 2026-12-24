@@ -194,6 +194,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     expect(maxStill, 'keeps moving outside a cast (<= 3.5 s in 1 m spot; measured 3.15 s with 10 casts/min)').toBeLessThanOrEqual(3.5);
     expect(casts, 'at least 8 casts in a minute (Lead 30547e21)').toBeGreaterThanOrEqual(8);
     expect((sorc.stats as unknown as { safetyWarps: number }).safetyWarps, 'safety net never fires in ordinary 60 s fight').toBe(0);
+    expect((sorc.stats as unknown as { safetyCastWarps: number }).safetyCastWarps, '8 s cast-only net never fires in ordinary 60 s fight').toBe(0);
   });
 
   it('3. player standing still on the far side of the central shaft for 20 s: sorcerer comes round or warps into view and begins a charge within 4 s', () => {
@@ -301,5 +302,31 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     const sw = (sorc.stats as unknown as { safetyWarps: number }).safetyWarps;
     console.log(`[watchGallery] 6. watchdog forced-astray proof: safetyWarps=${sw}`);
     expect(sw, 'safety net fires at 4 s when pinned').toBeGreaterThanOrEqual(1);
+  });
+
+  it('7. cast-only watchdog proof: a sorcerer drifting continuously (>1 m every 2 s) with no cast is freed at 8 s and counted in safetyCastWarps', () => {
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sim = new Sim(level);
+    const player = createPlayer({ spawn: { x: 114, y: GALLERY_Y, z: 514 }, yaw: 0, maxHp: 5000 });
+    sim.add(player);
+    const sorc = new SorcererActor(sp2157, DEPS);
+    sim.add(sorc);
+    const inp0 = chaseInput(sim, player.pos, 0);
+    sim.step(inp0, FIXED_DT);
+    sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'group');
+    for (let k = 0; k < Math.round(9.0 / FIXED_DT); k++) {
+      const st = sorc.stats as unknown as { safetyWarps: number; safetyCastWarps: number };
+      if (st.safetyCastWarps === 0) {
+        // Keep him drifting back and forth > 1.5 m so the 4 s standing clock resets, while holdUntil prevents casting
+        sorc.pos.x = 104 + Math.sin(k * FIXED_DT * 2.5) * 2.0;
+        sorc.pos.z = 522;
+        (sorc as unknown as { holdUntil: number }).holdUntil = 999;
+      }
+      sim.step(chaseInput(sim, player.pos, 0), FIXED_DT);
+    }
+    const st = sorc.stats as unknown as { safetyWarps: number; safetyCastWarps: number };
+    console.log(`[watchGallery] 7. drifting cast-only watchdog: safetyWarps=${st.safetyWarps}, safetyCastWarps=${st.safetyCastWarps}`);
+    expect(st.safetyWarps, '4 s standing net stayed 0 while drifting').toBe(0);
+    expect(st.safetyCastWarps, '8 s cast-only net fired').toBeGreaterThanOrEqual(1);
   });
 });

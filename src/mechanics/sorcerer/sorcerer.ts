@@ -326,7 +326,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { /** spells that have left him. fan: every throw, a storm and a cage's last three too */ casts: { fan: 0, ring: 0 }, /** … of them storms (rains) */ storms: 0, /** … and cages that rose */ cages: 0, /** … and times he was gone before a blow landed */ warps: 0, deckWarps: 0, deckWarpNone: 0, safetyWarps: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
+  readonly stats = { /** spells that have left him. fan: every throw, a storm and a cage's last three too */ casts: { fan: 0, ring: 0 }, /** … of them storms (rains) */ storms: 0, /** … and cages that rose */ cages: 0, /** … and times he was gone before a blow landed */ warps: 0, deckWarps: 0, deckWarpNone: 0, safetyWarps: 0, safetyCastWarps: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
 
   constructor(
     spawn: EnemySpawn,
@@ -1223,16 +1223,21 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.safetyLastCasts = casts;
       this.safetyAnchor = { ...this.pos };
       this.safetyFor = 0;
+      this.safetyCastFor = 0;
       return;
     }
+    this.safetyCastFor += ctx.dt;
     if (!this.safetyAnchor || distXZ(this.pos, this.safetyAnchor) > 1.0) {
       this.safetyAnchor = { ...this.pos };
       this.safetyFor = 0;
-      return;
+    } else {
+      this.safetyFor += ctx.dt;
     }
-    this.safetyFor += ctx.dt;
-    if (this.safetyFor < 4.0 - 1e-6) return;
+    const stillTrip = this.safetyFor >= 4.0 - 1e-6;
+    const castTrip = this.safetyCastFor >= 8.0 - 1e-6;
+    if (!stillTrip && !castTrip) return;
     this.safetyFor = 0;
+    this.safetyCastFor = 0;
     this.safetyAnchor = { ...this.pos };
     if (this.act === 'cast') this.endThrow(false);
     this.astray = false;
@@ -1240,7 +1245,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.deckCruiseUntil = -Infinity;
     const to = this.warpSpot(ctx, p.pos, SORCERER.fan.near) ?? this.warpSpot(ctx, p.pos, 4) ?? (this.deckY !== null ? this.deckWarpFallback(ctx, p.pos) : null);
     if (to) {
-      this.stats.safetyWarps++;
+      if (stillTrip) this.stats.safetyWarps++;
+      else this.stats.safetyCastWarps++;
       this.vanish(ctx, to);
     }
   }
@@ -2253,6 +2259,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   /** Outermost safety-net clock (Captain 0b119d4b): alert + player on ground + neither new cast nor >1 m move for 4 s -> break & warp. */
   private safetyAnchor: Vec3 | null = null;
   private safetyFor = 0;
+  /** Outermost cast-only clock (Lead cf943f3e): alert + player alive, no cast begun for 8 s even while moving -> break & warp. */
+  private safetyCastFor = 0;
   private safetyLastCasts = 0;
   /** Gallery circling anchor & dwell outside a cast (keeps moving, <= ~3 s per spot). */
   private deckAnchor: Vec3 | null = null;
