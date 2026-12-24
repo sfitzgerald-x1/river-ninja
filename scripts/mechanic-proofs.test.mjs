@@ -148,6 +148,35 @@ test('growth-only changes run the short no-sprint proof but not the full dense-g
   ]);
 });
 
+test('the legacy River shrine witness is required on save and checkpoint changes', () => {
+  const file = 'src/world/journey/summerKeepers.played.test.ts';
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  assert.ok(contract.prNamedCaseFiles.includes(file));
+  assert.deepEqual(contract.required[file], ["the saves > a run saved at the River shrine's old id comes back before the gate, on open ground, the gate shut"]);
+  for (const source of ['src/game/resume.ts', 'src/game/runSave.ts', ...['bossExits', 'leg2', 'leg4', 'summerFights'].map((x) => `src/world/journey/${x}.ts`)]) {
+    assert.ok(tests(makePrPlan(roster, [source])).includes(file), source);
+    const withoutWatch = roster.map((row) => row.test === file ? { ...row, guards: row.guards.filter((path) => path !== source) } : row);
+    assert.throws(() => makePrPlan(withoutWatch, [source]), /requires its own critical proof/);
+  }
+  assert.ok(!tests(makePrPlan(roster, ['src/world/journey/palace/gates.ts'])).includes(file));
+});
+
+test('a cemetery-only change must run Ronin’s own closed-seal proof, not the Nightly reach pins', () => {
+  const proof = 'src/world/ascent/journeyA3.test.ts';
+  const pins = 'src/world/ascent/reachTable.test.ts';
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  assert.ok(contract.required[proof].some((name) => name.includes("seed 1: the closure —") && name.includes("exit shut")));
+  assert.equal(roster.find((row) => row.test === pins).tier, 'nightly');
+  for (const source of ['src/world/coveRim.ts', ...['cemetery', 'cemetery.data', 'forestHunt', 'leg3', 'leg4', 'mausoleum', 'mourners'].map((x) => `src/world/journey/${x}.ts`)]) {
+    const plan = makePrPlan(roster, [source]);
+    assert.ok(tests(plan).includes(proof), source);
+    assert.ok(!tests(plan).includes(pins), source);
+    assert.ok(plan.sentinels.includes('world-geometry'), source);
+    const withoutWatch = roster.map((row) => row.test === proof ? { ...row, guards: row.guards.filter((path) => path !== source) } : row);
+    assert.throws(() => makePrPlan(withoutWatch, [source]), /requires its own critical proof/);
+  }
+});
+
 test('changing the live player factory selects the movement sentinel', () => {
   assert.deepEqual(makePrPlan(roster, ['src/mechanics/player/index.ts']).sentinels, ['movement']);
 });
@@ -205,12 +234,28 @@ test('edits to the case policy and to a sentinel test force the corresponding re
   assert.ok(plan.notSelected.includes('src/world/journey/palace/fullWalk.test.ts'));
 });
 
+test('live player movement uses the short seal proofs, not the long Ronin ridge search', () => {
+  const ridge = 'src/world/roninLedge.test.ts';
+  const player = 'src/mechanics/player/';
+  for (const names of [
+    ...['enclosure', 'index', 'jumpkit', 'kickkit', 'motor', 'player', 'slidekit'].map((name) => [`${name}.ts`]),
+    ['autoRoll.test.ts', 'motor.ts', 'player.test.ts', 'v3.test.ts'], // #857 replay
+  ]) {
+    const paths = names.map((name) => player + name);
+    const plan = makePrPlan(roster, paths);
+    assert.deepEqual(plan.sentinels, ['movement'], paths.join(', '));
+    assert.ok(!tests(plan).includes(ridge), paths.join(', '));
+  }
+  assert.ok(tests(makePrPlan(roster, ['src/world/roninLedge.ts'])).includes(ridge));
+});
+
 test('the short sets retain the four boss proofs and the palace gates', () => {
   const { sentinels } = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
   for (const [file, proof] of [
     ['src/poc/world/kingSeal.movement.test.ts', /cannot cross its closed seal/],
     ['src/mechanics/player/doorline.battery.test.ts', /Empress W wall.*sealed/],
-    ['src/poc/world/sealJumps.test.ts', /seed 1.*neither on the line nor beyond it/],
+    ['src/poc/world/sealJumps.test.ts', /seed 1, spot 0 .*lands neither on the line nor beyond it$/],
+    ['src/poc/world/sealJumps.test.ts', /seed 1, spot 1 .*lands neither on the line nor beyond it$/],
     ['src/world/ascent/arena4.test.ts', /shut doors.*never outside the hall/],
     ['src/world/journey/palace/gatePress.test.ts', /gate 1:.*none beyond it/],
   ]) assert.ok(sentinels.movement[file]?.required.some((name) => proof.test(name)), file);

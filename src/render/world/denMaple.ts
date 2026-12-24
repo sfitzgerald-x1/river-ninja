@@ -6,14 +6,11 @@ import { createInkMaterial } from '../ink/material';
 import type { Sapling } from './nature';
 import { barkWash } from './barkWash';
 
-/** Press individual leaves into a transparent print, not a coloured wash.
- * One stamp sheet at planting time; no extra mesh over the combat floor. */
-export function denCarpet(tree:Decor, decor:readonly Decor[]) {
-  const paper=document.createElement('canvas'), sheet=document.createElement('canvas');
-  paper.width=paper.height=1536;
-  const colors=['#cc3f15','#e96119','#ff9e28','#ffc24a','#e34716','#f87b1b','#b63710','#ffb535'];
+// Both banks use the same lobed silhouette, dry edges and fine veins.
+function mapleStamps(colors: string[]) {
+  const sheet=document.createElement('canvas');
   sheet.width=32*32;sheet.height=32*colors.length;
-  const brush=sheet.getContext('2d')!, c=paper.getContext('2d')!, r=new Rng(tree.seed);
+  const brush=sheet.getContext('2d')!;
   const leaf=new Path2D('M0 -13 L3 -5 9 -10 6 -2 13 -4 10 0 11 1 5 4 8 7 0 6 -7 8 -5 4 -12 0 -9 -1 -12 -5 -5 -3 -8 -10 -2 -5Z');
   const rib=new Path2D('M0 -10 L0 12 M-7 -6 L0 4 8 -7 M-9 -2 L0 5 9 -2');
   for(const [j,color] of colors.entries()) for(let i=0;i<32;i++) {
@@ -24,6 +21,38 @@ export function denCarpet(tree:Decor, decor:readonly Decor[]) {
     brush.fillStyle='#53200f44';brush.fill(new Path2D('M0 -12 L3 -5 9 -10 6 -2 12 -4 0 6Z'));
     brush.lineWidth=.9;brush.strokeStyle='#6a2e1688';brush.stroke(rib);
   }
+  return sheet;
+}
+
+/** A seamless eight-metre print. Wrap the stamps themselves, not just the
+ * finished texture, so no leaf is sliced off at a repeat. The terrain wash
+ * gathers them in windrows and leaves bare patches in the two clearings. */
+export function watchLitter() {
+  const paper=document.createElement('canvas');
+  const size=512;
+  paper.width=paper.height=size;
+  const c=paper.getContext('2d')!, r=new Rng(514);
+  const colors=['#aa3011','#db3814','#ffb72e','#f58712','#c6270e','#ec5114','#ffd452'];
+  const sheet=mapleStamps(colors);
+  for(let i=0;i<910;i++) {
+    const x=r.next()*size,z=r.next()*size,d=r.range(11,26);
+    const u=Math.floor(r.next()*32)*32,v=Math.floor(r.next()*colors.length)*32;
+    for(let a=x;a>-d;a-=size) for(let b=z;b>-d;b-=size)
+      c.drawImage(sheet,u,v,32,32,a,b,d,d);
+  }
+  const map=new T.CanvasTexture(paper);
+  map.wrapS=map.wrapT=T.RepeatWrapping;
+  map.colorSpace=T.SRGBColorSpace;map.anisotropy=4;
+  return map;
+}
+
+/** Press individual leaves into a transparent print, not a coloured wash.
+ * One stamp sheet at planting time; no extra mesh over the combat floor. */
+export function denCarpet(tree:Decor, decor:readonly Decor[]) {
+  const paper=document.createElement('canvas');
+  paper.width=paper.height=1536;
+  const colors=['#cc3f15','#e96119','#ff9e28','#ffc24a','#e34716','#f87b1b','#b63710','#ffb535'];
+  const sheet=mapleStamps(colors), c=paper.getContext('2d')!, r=new Rng(tree.seed);
   // x/z in metres, image top is south (no upload flip).
   const ppm=paper.width/34;
   function stamp(x:number,z:number) {

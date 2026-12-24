@@ -64,9 +64,9 @@ export function selectSentinels(changed, cases) {
 // This independent floor catches a dropped row or watch before CI allocates jobs.
 export const requiredWatches = {
   'src/game/main.ts': ['src/game/worldReset.test.ts'],
-  'src/game/runSave.ts': ['src/game/worldReset.test.ts', 'src/game/bossCourt.test.ts'],
+  'src/game/runSave.ts': ['src/game/worldReset.test.ts', 'src/game/bossCourt.test.ts', 'src/world/journey/summerKeepers.played.test.ts'],
   'src/game/worldReset.ts': ['src/game/worldReset.test.ts', 'src/game/bossCourt.test.ts'],
-  'src/game/resume.ts': ['src/game/worldReset.test.ts', 'src/game/bossCourt.test.ts'],
+  'src/game/resume.ts': ['src/game/worldReset.test.ts', 'src/game/bossCourt.test.ts', 'src/world/journey/summerKeepers.played.test.ts'],
   'src/game/gateKeepers.ts': ['src/game/gateKeepers.test.ts', 'src/game/worldReset.test.ts'],
   'src/core/gates.ts': ['src/mechanics/player/doorline.test.ts', 'src/mechanics/player/doorline.battery.test.ts', 'src/mechanics/phantom/doorline.test.ts'],
   'src/core/barredGates.ts': [
@@ -99,7 +99,17 @@ export const requiredWatches = {
     'src/world/journey/palace/gates.test.ts', 'src/world/journey/palace/gatePress.test.ts', 'src/world/journey/palace/gateHold.test.ts',
   ],
   'src/world/journey/palace/garrison.ts': ['src/world/journey/palace/gateHold.test.ts', 'src/world/journey/palace/gateProof.test.ts'],
-  'src/world/journey/bossExits.ts': ['src/world/journey/bossExits.test.ts'],
+  'src/world/journey/bossExits.ts': ['src/world/journey/bossExits.test.ts', 'src/world/journey/summerKeepers.played.test.ts'],
+  'src/world/journey/summerFights.ts': ['src/world/journey/summerKeepers.played.test.ts'],
+  'src/world/journey/mausoleum.ts': ['src/world/ascent/journeyA3.test.ts'],
+  'src/world/journey/cemetery.ts': ['src/world/ascent/journeyA3.test.ts'],
+  'src/world/journey/cemetery.data.ts': ['src/world/ascent/journeyA3.test.ts'],
+  'src/world/journey/forestHunt.ts': ['src/world/ascent/journeyA3.test.ts'],
+  'src/world/journey/leg2.ts': ['src/world/journey/summerKeepers.played.test.ts'],
+  'src/world/journey/leg3.ts': ['src/world/ascent/journeyA3.test.ts'],
+  'src/world/journey/leg4.ts': ['src/world/ascent/journeyA3.test.ts', 'src/world/journey/summerKeepers.played.test.ts'],
+  'src/world/journey/mourners.ts': ['src/world/ascent/journeyA3.test.ts'],
+  'src/world/coveRim.ts': ['src/world/ascent/journeyA3.test.ts'],
   // the bamboo valley: the shut gate before the fortress, and the climb nobody gets past
   'src/world/journey/gatekeepers.ts': ['src/world/journey/gatekeepers.test.ts'],
   'src/world/journey/stables.ts': ['src/world/journey/stables.test.ts', 'src/world/journey/gatekeepers.test.ts'],
@@ -134,10 +144,24 @@ export function seedRepeatPolicies(contract) {
       defer.push(...seeds.map((seed) => name.replace(/\bseed 1\b/, `seed ${seed}`)));
     }
     if (!keep.length || new Set(defer).size !== defer.length) throw new Error(`invalid nightly seed repeats: ${file}`);
-    for (const set of Object.values(contract.sentinels ?? {})) {
-      if (set[file]?.required.some((name) => defer.includes(name))) throw new Error(`nightly seed repeat overlaps a required sentinel: ${file}`);
-    }
     policies[file] = { keep, defer };
+  }
+  for (const [file, trials] of Object.entries(contract.nightlyTrialRepeats ?? {})) {
+    const names = contract.required[file];
+    const pairs = trials && typeof trials === 'object' && !Array.isArray(trials) ? Object.entries(trials) : [];
+    if (!Array.isArray(names) || !pairs.length || pairs.some(([keep, defer]) => !names.includes(keep) || !names.includes(defer))) {
+      throw new Error(`invalid nightly trial repeats: ${file}`);
+    }
+    const row = policies[file] ??= { keep: [], defer: [] };
+    for (const [keep, defer] of pairs) { row.keep.push(keep); row.defer.push(defer); }
+  }
+  for (const [file, { keep, defer }] of Object.entries(policies)) {
+    if (new Set(defer).size !== defer.length || keep.some((name) => defer.includes(name))) {
+      throw new Error(`conflicting nightly repeats: ${file}`);
+    }
+    for (const set of Object.values(contract.sentinels ?? {})) {
+      if (set[file]?.required.some((name) => defer.includes(name))) throw new Error(`nightly repeat overlaps a required sentinel: ${file}`);
+    }
   }
   return policies;
 }
@@ -176,7 +200,7 @@ export function fileCasePolicies(contract, { longSearch = false, shogunDiagnosti
     }
     policies[file] = {
       required: [...new Set(prSeedRepeats ? [...required.filter((name) => !defer.includes(name)), ...keep] : [...required, ...keep, ...defer])],
-      optional: prSeedRepeats ? { ...optional, ...Object.fromEntries(defer.map((name) => [name, 'same check on seed 1; full seed coverage in Nightly'])) } : optional,
+      optional: prSeedRepeats ? { ...optional, ...Object.fromEntries(defer.map((name) => [name, 'matching proof kept before merge; variation runs in Nightly'])) } : optional,
     };
   }
   return policies;

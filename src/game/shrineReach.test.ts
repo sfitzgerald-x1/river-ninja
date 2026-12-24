@@ -37,7 +37,7 @@ const ROAD_RUNS: Record<string, { reach: string[]; zone: string[] }> = {
   'Sakura shrine': { reach: ['grove as drawn', 'grove reversed'], zone: [] },
   // (behind the sakura maze's gate: on the maze's own road he takes it by its zone, either way)
   'Fort shrine': { reach: ['toll-road as drawn', 'toll-road reversed'], zone: ['sakura-maze as drawn', 'sakura-maze reversed'] },
-  'Hamlet shrine': { reach: ['forest-flight-2 as drawn', 'forest-flight-2 reversed', 'village-road as drawn', 'village-road reversed'], zone: [] },
+  'Village gate shrine': { reach: [], zone: ['town-road as drawn', 'town-road reversed'] },
   'Spur shrine': { reach: ['spur-top as drawn', 'spur-top reversed'], zone: [] },
   'Gorge shrine': { reach: ['far-deck reversed'], zone: [] },
   // (the bamboo valley: the Stables shrine stands on the village's road now, with the village's number)
@@ -199,7 +199,7 @@ describe('the journey: every resume shrine', () => {
   }
 
   it('the finder finds a planted wall, a planted gate and a planted cellar; the reach rule refuses each', T, () => {
-    const L = journey(1), s = shrinesOf(L).find((c) => c.name === 'Hamlet shrine')!, { x, y, z } = s.pos;
+    const L = journey(1), s = shrinesOf(L).find((c) => c.name === 'Village gate shrine')!, { x, y, z } = s.pos;
     const plant = (...solids: Solid[]): Level => ({ ...L, solids: [...L.solids, ...solids] });
     const wall = box3(x + 1.5, y - 4, z - 25, x + 2, y + 5, z + 25);
     const of = (l: Level) => farPatches(l).filter((p) => p.shrineId === s.id);

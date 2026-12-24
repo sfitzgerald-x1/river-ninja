@@ -1,5 +1,20 @@
 {
+  "prNamedCaseFiles": ["src/world/journey/summerKeepers.played.test.ts"],
   "nightlySeedRepeats": {
+    "src/game/sakuraShrine.test.ts": {
+      "1. where he is put back > seed 1, the gate shut: on the ground before the bridge, clear of the gate, looking over the bridge": [2, 3],
+      "1. where he is put back > seed 1, the gate open: on the ground before the bridge, clear of the gate, looking over the bridge": [2, 3],
+      "2. only from this side > seed 1: from no place on the maze’s side of the shut bar does it arm": [2, 3],
+      "3. no step to the wall, no slot > seed 1: every solid top by it is a slide-off top or 8.2 m under the wall’s": [2, 3],
+      "4. its quiet > seed 1, the gate shut: nobody has a line to him at the shrine or where he is put back": [2, 3],
+      "4. its quiet > seed 1, the gate open, its keepers gone: nobody has a line to him at the shrine or where he is put back": [2, 3],
+      "4. its quiet > seed 1, the gate shut: no keeper and nobody else of the maze has a way on foot to it": [2, 3],
+      "4. its quiet > seed 1: he stands at it for 20 s, everyone within 60 m alive at his post: nobody is alerted, nobody comes": [2, 3],
+      "5. the real player saves on the bridge’s side of the shut gate only > seed 1: pressed, jumping, sprinting and thrown against it on the maze’s side it is never his; the same on the bridge’s side is": [2, 3],
+      "5. the real player saves on the bridge’s side of the shut gate only > seed 1: struck by the berserker 2506 himself and driven against the bar, neither": [2, 3],
+      "6. dry ground > seed 1: he is put back on level ground 1 m and more from the water, and arms it from dry places only": [2, 3],
+      "6. dry ground > seed 1: how deep the river is beside it; and if it carries him, he comes out on the shrine’s bank": [2, 3]
+    },
     "src/mechanics/enemies/battleLevels.test.ts": {
       "the journey's battles > seed 1: nothing is wrong with them": [2, 3]
     },
@@ -58,7 +73,37 @@
       "the water data rule > the ascent preview, seed 1: every record passes; one Fall record per fall": [2, 3]
     }
   },
+  "nightlyTrialRepeats": {
+    "src/world/journey/palace/shrineRest.test.ts": {
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds alive": "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds alive (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds dead": "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds dead (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a death puts him back, the reds alive": "the Forecourt shrine: 60 s of rest, 20 of 20 > a death puts him back, the reds alive (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a death puts him back, the reds dead": "the Forecourt shrine: 60 s of rest, 20 of 20 > a death puts him back, the reds dead (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a page reload does, the reds alive": "the Forecourt shrine: 60 s of rest, 20 of 20 > a page reload does, the reds alive (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a page reload does, the reds dead": "the Forecourt shrine: 60 s of rest, 20 of 20 > a page reload does, the reds dead (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > put back there, the reds alive, he walks the shrine's open ground (3 m round it) for 60 s: none of the five notices him": "the Forecourt shrine: 60 s of rest, 20 of 20 > put back there, the reds alive, he walks the shrine's open ground (3 m round it) for 60 s: none of the five notices him (19 repeat trials)"
+    }
+  },
   "required": {
+    "src/world/journey/summerKeepers.played.test.ts": [
+      "the saves > a run saved at the River shrine's old id comes back before the gate, on open ground, the gate shut"
+    ],
+    "src/world/journey/palace/shrineRest.test.ts": [
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds alive",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds alive (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds dead",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds dead (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a death puts him back, the reds alive",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a death puts him back, the reds alive (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a death puts him back, the reds dead",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a death puts him back, the reds dead (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a page reload does, the reds alive",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a page reload does, the reds alive (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a page reload does, the reds dead",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > a page reload does, the reds dead (19 repeat trials)",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > put back there, the reds alive, he walks the shrine's open ground (3 m round it) for 60 s: none of the five notices him",
+      "the Forecourt shrine: 60 s of rest, 20 of 20 > put back there, the reds alive, he walks the shrine's open ground (3 m round it) for 60 s: none of the five notices him (19 repeat trials)"
+    ],
     "src/game/sakuraTower.test.ts": [
       "the watchtower camp in the sakura maze > passing by on the path, at any pace, he is no business of hers",
       "the watchtower camp in the sakura maze > the planner finds a way on foot from the fire to the middle of the floor",

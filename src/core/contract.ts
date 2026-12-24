@@ -438,6 +438,8 @@ export interface EnemySpawn {
    *  of both pools, split in proportion to the effective normal-play pools after applying `stage1HpMul`; do not
    *  round the debug split. Other bosses use it as starting and maximum HP. */
   debugHp?: number;
+  /** Fodder enemy (garden's big battle): 20 health; fills the player's abilities by a quarter of a kill. Counts as a whole kill in the score. Absent = ordinary enemy. */
+  fodder?: boolean;
   /** The Shogun only (`kind: 'shogun'` with `boss: 'shogun'` or absent). Finite and greater than zero; default 1.
    *  Multiply the normal stage-one pool, round to the nearest integer with ties up, and clamp to at least 1 HP. The
    *  palace's 1.1 changes 340 to 374. The normal stage-two pool and all fractional thresholds are unchanged;
@@ -446,6 +448,8 @@ export interface EnemySpawn {
   /** For ninjas: their class (default 'blade'). Never 'wisp' in level data: wisps are runtime actors of the Hollow
    *  Ronin's fight (the game rejects an authored wisp spawn). */
   class?: NinjaClass;
+  /** Render a non-ambush phantom in the white snow-assassin look (white robe, dark scarf; Mourners' graveyard). */
+  snowAssassin?: true;
   /** Unalerted idle: 'sit' = resting (e.g. around a camp fire, facing `yaw`); stands up when it becomes suspicious /
    *  alerted. Absent = stand / patrol as usual. */
   rest?: 'sit';
@@ -1269,7 +1273,19 @@ export interface Battle {
     ends?: 'all';
     /** `pressing.max` while this act is open. Absent = the battle's own. */
     press?: number;
+    /** Main enemies of this season: season ends when the last main falls (remaining fodder break and run). Absent = keeper or ends:'all'. */
+    mains?: number[];
+    /** Live enemy cap on the floor during this season (e.g. 16). Absent = default floor cap. */
+    maxAlive?: number;
+    /** Swelling fodder cap tied to `of`'s health fraction (`at: [2/3, 1/3]`, `caps: [4, 6, 9]` or `[6, 9, 12]`). `ids`: the members this cap counts and holds back; absent = all fodder. Absent = fixed cap. */
+    swell?: { of: number; at: [number, number]; caps: [number, number, number]; ids?: number[] };
+    /** One-time fodder refill when a main enemy falls and another main still stands, by `batch` (default 3) after `signSec` (default 3 s). `for`: parallel to `ids` — `ids[i]` comes only if `for[i]` has fallen; absent = first missing count. Absent = no refill. */
+    refill?: { ids: number[]; for?: number[]; to: number; from: string[]; batch?: number; signSec?: number };
+    /** Later sub-waves in this season triggered by engagement on a box (`engagedOn`) or named ids falling (`allFallen`), optional `after` s delay. Absent = none. */
+    later?: { ids: number[]; from?: string[]; after?: number; when: { kind: 'engagedOn'; id: number; box: Box3; fallbackSec?: number } | { kind: 'allFallen'; ids: number[] } }[];
   }[];
+  /** (acts) Hiding places fodder emerge from, 3 s after a sign shown there (Garrison gardenWaves.ts). Absent = none. */
+  hides?: { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'door' }[];
   /** (acts) THE MARK IN THE MIDDLE, seen from above: the battle begins as he steps in here and not anywhere on its ground. Until then no member sees him from off the mark, nor can he hurt one from there. Absent = begins anywhere on ground. */
   starts?: Box3;
   /** (acts) THE WARNING STRIP: so many m beyond the open act's ground he is still in the fight, they press him, his hits count, and the 10 s stand; `Battles.away()` says so with

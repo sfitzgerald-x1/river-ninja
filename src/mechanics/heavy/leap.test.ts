@@ -6,6 +6,8 @@ import { scriptedInput } from '../../core/input';
 import { box3, distXZ, type Box3, type Vec3 } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { squadFor } from '../enemies';
+import { Battles } from '../enemies/battle';
+import { standsBy } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { yawToward } from '../shared/targeting';
 import { HEAVY } from '../shared/tuning';
@@ -82,6 +84,92 @@ function standsFree(w: World, h: HeavyActor, why = ''): void {
   expect(w.sim.physics.isFree(bodyBox({ pos: { ...h.pos, y: h.pos.y + 0.03 }, radius: R, height: H - 0.05 })), `${why} in no solid`).toBe(true);
   expect(w.sim.physics.isFree(bodyBox({ pos: { ...h.pos, y: h.pos.y - 0.06 }, radius: R, height: 0.05 })), `${why} something under him`).toBe(false);
 }
+
+// An independent standBy.on fixture, not a prescription for where a season starts its siege.
+describe('tower standBy.on', () => {
+  const post = at(0, 10.5, 1.5), rim = at(0, 10.5, -2.5), below = at(0, 7, -4.5);
+  const floor = box3(-3, 10.5, -3, 3, 10.5, 3);
+  function tower(hold = true, mate?: number) {
+    const s = spawn(ID, up(post), PI, 'heavy', { groupId: G });
+    const level = flatLevel(TOWER.map(([r, y]) => solid(box3(-r, 0, -r, r, y, r))));
+    level.spawns.enemies = [s];
+    if (mate) level.spawns.enemies.push(spawn(mate, up(at(2, 10.5, 0)), PI, 'blade', { groupId: G }));
+    level.battles = [{ groupId: G, gap: 0.4, ground: [GROUND], leaps: LEAPS,
+      ...(hold ? { standBy: [{ id: ID, on: [floor], also: mate ? [mate] : undefined }] } : {}) }];
+    const w = setup(level.spawns.enemies, up(below), level), h = w.heavies[0], p = w.player, runner = new Battles(level);
+    const view = p.view.bind(p);
+    const step = (q: Vec3, hanging = false) => {
+      Object.assign(p.pos, up(q));
+      Object.assign(p.vel, at(0, 0, 0));
+      p.health.hp = p.health.max;
+      p.view = hanging ? () => ({ ...view(), grounded: false, anim: 'ledgeHang' }) : view;
+      w.step();
+      runner.step(w.ctx());
+    };
+    step(below);
+    alertOn(w, h as never);
+    runner.step(w.ctx());
+    const waits = () => standsBy(w.sim.physics, h);
+    return { w, h, step, waits };
+  }
+
+  it('holds through a climb and a hang; joins on the first grounded step, then gives half a second', () => {
+    const { w, h, step, waits } = tower();
+    for (let i = 0; i < 600; i++) {
+      step(i < 300 ? below : rim, i >= 300);
+      expect(waits()).toBe(true);
+      expect(distXZ(h.pos, post)).toBeLessThan(0.001);
+      expect(phaseOf(h)).toBeNull();
+    }
+    expect(tells(w)).toEqual([]);
+    step(rim);
+    expect(waits()).toBe(false);
+    const stood = w.sim.time;
+    for (let i = 0; i < 480 && !tells(w).length; i++) step(rim);
+    expect(tells(w)[0]?.time).toBeGreaterThanOrEqual(stood + 0.5 - 1e-6);
+  });
+
+  it('joins when struck from below and comes down without waiting for feet on top', () => {
+    const { w, h, step, waits } = tower();
+    for (let i = 0; i < 120; i++) step(below);
+    expect(waits()).toBe(true);
+    expect(deliverHit(w.ctx(), h, makeHit(w.player, h, { kind: 'shuriken', damage: 5, knockback: 0 })).deflected).toBe(true);
+    expect(waits()).toBe(false);
+    for (let i = 0; i < 480 && phaseOf(h) !== 'land'; i++) step(below);
+    expect(phaseOf(h)).toBe('land');
+    expect(h.pos.y).toBeCloseTo(below.y, 1);
+  });
+
+  it('joins when the red named in also is struck while the player is still below', () => {
+    const { w, step, waits } = tower(true, 8002);
+    const red = w.enemies[1];
+    expect(waits()).toBe(true);
+    deliverHit(w.ctx(), red, makeHit(w.player, red, { kind: 'shuriken', damage: 5, knockback: 0 }));
+    step(below);
+    expect(waits()).toBe(false);
+  });
+
+  it('once released, takes the same steps down as a knight without standBy', () => {
+    const held = tower(), plain = tower(false);
+    expect(held.waits()).toBe(true);
+    // The ordinary knight raises his sword on alert; the one already on guard
+    // does not repeat that flourish. Release him as the other's flourish ends.
+    const warm = Math.round(HEAVY_AI.alertFlourish / FIXED_DT);
+    for (let i = 0; i < warm; i++) {
+      const q = i === warm - 1 ? rim : below;
+      plain.step(q);
+      held.step(q);
+    }
+    expect(held.waits()).toBe(false);
+    const frame = (h: HeavyActor) => [h.pos.x, h.pos.y, h.pos.z, h.yaw, h.view().anim, phaseOf(h)];
+    for (let i = 0; i < 180; i++) {
+      held.step(below);
+      plain.step(below);
+      expect(frame(held.h), `step ${i}`).toEqual(frame(plain.h));
+    }
+    expect(held.h.pos.y).toBeCloseTo(below.y, 1);
+  });
+});
 
 // ------------------------------------------------------------------------------------------------------------------ 1
 describe('1. each step of the tower, up and down', () => {

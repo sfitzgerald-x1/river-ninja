@@ -7,7 +7,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { ARCHER } from '../../mechanics/shared/tuning';
 import { buildJourney } from '../ascent/journey';
 import { CAMP_ALARM } from './summerAlarm';
-import { TOWN_FIGHTS } from './summerFights';
+import { SUMMER_KEEPERS, TOWN_FIGHTS } from './summerFights';
 import { TOWN_ROAD } from './summerRoad';
 import { SUMMER_WOOD, summerSwitches } from './summerWood';
 
@@ -15,7 +15,7 @@ const F = TOWN_FIGHTS;
 const undo: (() => void)[] = [];
 afterEach(() => { while (undo.length) undo.pop()!(); });
 /** off, or the finished level: the village, its grounds and the wood with its camps (the bridge guard is one of them) */
-const build = (on: boolean, seed = 1): Level => { undo.push(summerSwitches(on)); return buildJourney(seed); };
+const build = (on: boolean, seed = 1): Level => { const k = SUMMER_KEEPERS as { on: boolean }, q = SUMMER_WOOD.quiet as { on: boolean }; const [wasK, wasQ] = [k.on, q.on]; k.on = false; q.on = false; const back = summerSwitches(on); undo.push(() => { back(); k.on = wasK; q.on = wasQ; }); return buildJourney(seed); };
 const CAMP = [2020, 2021, 2022, 2023];
 const SQUAD = [2005, 2007, 2008, 2010];
 const WOOD: number[] = SUMMER_WOOD.camps.flatMap((c) => c.who.map(([id]) => id));

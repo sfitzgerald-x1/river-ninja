@@ -32,6 +32,13 @@ import { buildJourney } from '../ascent/journey';
 import { CAMPFIRE_GROUND_ON } from '../campfireGround';
 import { CAMPFIRE_ON } from './campfire';
 import { CAMPFIRE_FIGHT, CAMPFIRE_FIGHT_ON } from './campfireFight';
+import { FALLS_HILL_ON } from '../fallsHill';
+import { RING_GROUND_ON } from '../ringGround';
+import { SUMMER_KEEPERS, SUMMER_WOOD_ON } from './summerFights';
+import { SUMMER_SIDE_ON } from './summerSide';
+import { SUMMER_TOWN_ON } from './summerTown';
+import { SUMMER_WOOD } from './summerWood';
+import { GRAVEYARD } from './mournersOn';
 
 const T = 1_800_000;
 // (by hand once more: saves use these numbers)
@@ -46,9 +53,15 @@ const NEXT: MapEdition = MAP_EDITIONS.find((e) => e.changed.groups?.includes(G))
 const EDITIONS: readonly MapEdition[] = [...MAP_EDITIONS.filter((e) => e.edition < NEXT.edition), NEXT];
 
 function build(): Level {
-  const on = [CAMPFIRE_ON, CAMPFIRE_GROUND_ON, CAMPFIRE_FIGHT_ON], was = on.map((s) => s.on);
+  const on = [CAMPFIRE_ON, CAMPFIRE_GROUND_ON, CAMPFIRE_FIGHT_ON];
+  const off: { on: boolean }[] = [FALLS_HILL_ON, RING_GROUND_ON, SUMMER_TOWN_ON, SUMMER_SIDE_ON, SUMMER_WOOD_ON, SUMMER_KEEPERS as { on: boolean }, SUMMER_WOOD.quiet as { on: boolean }, GRAVEYARD];
+  const wasOn = on.map((s) => s.on), wasOff = off.map((s) => s.on);
   for (const s of on) s.on = true;
-  try { return buildJourney(1); } finally { on.forEach((s, i) => (s.on = was[i])); }
+  for (const s of off) s.on = false;
+  try { return buildJourney(1); } finally {
+    on.forEach((s, i) => (s.on = wasOn[i]));
+    off.forEach((s, i) => (s.on = wasOff[i]));
+  }
 }
 
 const BOSSES = [{ fortId: 1, boss: 'banditKing' }, { fortId: 2, boss: 'dragonEmpress' }, { fortId: 3, boss: 'hollowRonin' }] as RunSave['beaten'];
