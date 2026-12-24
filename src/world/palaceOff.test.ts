@@ -24,6 +24,7 @@ import type { Level } from '../core/contract';
 import { buildAscent } from './ascent/build';
 import { buildJourney } from './ascent/journey';
 import { AUTUMN_BANK_ON } from './autumnBank';
+import { BANDIT_MOAT_ON } from './banditMoat';
 import { FOREST_GROUND_ON, NEW_VALLEY } from './forestGround';
 import { FOREST_HUNT_ON } from './journey/forestHunt';
 import { GRAVEYARD } from './journey/mournersOn';
@@ -85,6 +86,7 @@ const LATER: Record<string, { on: boolean }> = {
   AUTUMN_BANK_ON,
   AUTUMN_PATCHES_ON,
   AUTUMN_PATH_MAPLES_ON,
+  BANDIT_MOAT_ON,
   BOSS_EXITS_ON,
   CLEAR_CROWNS_ON,
   CAMPFIRES_OPEN,

@@ -15,7 +15,7 @@ import { Heightfield } from '../core/terrain';
 import type { TerrainData } from '../core/contract';
 import type { LevelBuilder } from './builder';
 
-export const BANDIT_MOAT_ON = { on: false };
+export const BANDIT_MOAT_ON = { on: true };
 
 export const BANDIT_MOAT = {
   /** the river's surface beside the fort */

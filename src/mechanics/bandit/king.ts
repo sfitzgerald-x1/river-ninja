@@ -99,6 +99,7 @@ export const KING_AI = {
   deadSpotMemory: 10, // s a spot PROVEN out of his reach is remembered: thrown weapons from it are cut at once
   deadSpotRadius: 1.5, // m (horizontal) round a remembered spot; within perchDy of its height
   deadSpotsMax: 64, // a bound 10 s of movement cannot reach (a check completes at most every reachCheckEvery: ≤ 20 in deadSpotMemory)
+  goalJump: 3, // m between the goals of two steps: farther apart, and it is another goal, not one that moves
   // HELD BY THE GROUND: a bank too steep to walk is a wall to one edge of his body, and only the physics knows it (his planner and his footing go by his middle)
   heldAfter: 0.25, // s of pushing without getting on, and he steps aside…
   asideFor: 0.4, // …for so long…
@@ -1476,18 +1477,29 @@ export class BanditKing implements BossActor {
       else this.reachCheckAt = ctx.time;
     }
   }
+  /** What he has asked his planner for and has no answer about yet, as his men do (bandit.ts `routeAsk`): asked for a RUNNING player's new place on every step, a search
+   *  that takes several begins anew each time and never ends (he stood some 4 s so, his way to a place long left). Only while the goal he WANTS moves on, though: he has
+   *  others in turn with the player (a place to throw from), and a goal that jumps is another one, asked for at once. */
+  private planAsk: { goal: Vec3; want: Vec3; at: number } | null = null;
   /** The ground planner's next waypoint toward `goal` (replanned every second, or when the goal moved 3 m; a query with
    *  no route waits 2 s), about 4 m ahead along the route; null without a route. */
   private planWaypoint(ctx: SimContext, goal: Vec3): Vec3 | null {
     const p0 = this.plan;
     const wait = p0 && !p0.path ? 2 : 1;
     if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) {
-      const r = this.findWay(ctx, 'plan', goal, Infinity, true);
-      // PENDING (the step's sampling budget ran out): keep the old route, ask again next step
+      const a = this.planAsk;
+      const asked = a && ctx.time - a.at <= GRID.staleAfter && distXZ(a.want, goal) <= KING_AI.goalJump ? a : { goal: { ...goal }, want: goal, at: 0 };
+      asked.want = { ...goal };
+      asked.at = ctx.time;
+      const r = this.findWay(ctx, 'plan', asked.goal, Infinity, true);
+      this.planAsk = r === PENDING ? asked : null;
+      // PENDING (the step's sampling budget ran out): keep the old route, ask the same again next step
       if (r === PENDING) {
         if (!p0) this.plan = { goal: { ...goal }, path: null, at: -Infinity };
       } else {
-        this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time };
+        const path = isPartial(r) ? (r.partial.length ? r.partial : null) : r;
+        // (no way to where the goal was: that says nothing about where it is now, and he asks for that at once)
+        this.plan = { goal: asked.goal, path, at: path || distXZ(asked.goal, goal) <= 3 ? ctx.time : -Infinity };
         this.planFull = Array.isArray(r);
       }
     }
