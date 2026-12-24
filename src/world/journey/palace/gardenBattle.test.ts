@@ -204,6 +204,22 @@ describe("the garden's battle on the finished level (seed 1)", () => {
     expect(top, 'he leaps from the walk').toBeGreaterThan(E.from.y);
     expect(Math.hypot(him.pos.x - E.to.x, him.pos.y - E.to.y, him.pos.z - E.to.z), show(him.pos)).toBeLessThan(0.6);
   }, T);
+  it('the ronin walks up onto the crown of his bridge, over nothing but its boards, and draws there', () => {
+    const L = fought(3), S = gardenStage(L)!, E = S.entrances[3]!, M: Level = { ...L, spawns: { ...L.spawns, player: mid(), enemies: L.spawns.enemies.filter((e) => e.id === W.ronin) } };
+    const sim = new Sim(M), p = components.createPlayer(sim, M), i = looking(p.pos, yawOf({ x: -1, y: 0, z: 0 }));
+    components.spawnSome(sim, M, M.spawns.enemies);
+    expect(E.to.y, 'to the crown').toBeGreaterThan(P.floor + up + P.bridge.crown - 0.15);
+    const him = sim.actors.find((a) => a.id === W.ronin) as Member, secs = him.enter!(sim.context(i, FIXED_DT), E.from, E.to), off: string[] = [];
+    expect(secs).toBeGreaterThan(1.9);
+    expect(Math.hypot(him.pos.x - E.from.x, him.pos.y - E.from.y, him.pos.z - E.from.z), `he begins at ${show(him.pos)}`).toBeLessThan(0.1);
+    for (let n = 0; n < secs / FIXED_DT; n++) {
+      sim.step(i, FIXED_DT);
+      const g = sim.physics.groundHeight(him.pos.x, him.pos.z, him.pos.y + 0.3);
+      if (Math.abs(him.pos.y - g.y) > 0.35 || him.pos.y < E.from.y - 0.3) off.push(show(him.pos));
+    }
+    expect(off).toEqual([]);
+    expect(Math.hypot(him.pos.x - E.to.x, him.pos.y - E.to.y, him.pos.z - E.to.z), show(him.pos)).toBeLessThan(0.5);
+  }, T);
   for (const [name, yaw] of [['the north wall', 0], ['the south wall', Math.PI]] as const) it(`a wave stands on ${name} as its sign, whatever sheds up there, and lands where the plan says`, () => {
     const L = fought(2), S = gardenStage(L)!, M: Level = { ...L, spawns: { ...L.spawns, player: mid(), enemies: [] } };
     const sim = new Sim(M), p = components.createPlayer(sim, M), i = looking(p.pos, yaw), { shuriken } = createCombatKit();

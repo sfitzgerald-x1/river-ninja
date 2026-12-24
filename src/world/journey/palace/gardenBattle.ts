@@ -8,6 +8,7 @@
 // one the palace was built at; `palaceLift` carries it to the finished level.
 import type { Battle, EnemySpawn, Level } from '../../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../../core/math';
+import { PhysicsWorld } from '../../../core/physics';
 import { COURT_GATE, COURT_POSTS, GARDEN_GROUND } from './courtKeepers';
 import { pagodaAt } from './courtPagoda';
 import { GARDEN_PLAN as P, type P2 } from './gardenPlan';
@@ -55,6 +56,8 @@ export interface GardenStage {
 }
 
 const G = P.berserkerGate, WEST = -Math.PI / 2;
+/** the ronin's bridge: its middle line, and where it is highest */
+const BRIDGE = { x: (P.bridge.x0 + P.bridge.x1) / 2, crown: (P.bridge.z0 + P.bridge.z1) / 2 };
 /** before the gate, in the avenue: the berserker first, his people in two files behind him, the lieutenant between them */
 const LANDS: P2 = [G.x - 8, G.z];
 const FILES: readonly { from: P2; to: P2 }[] = [
@@ -88,6 +91,8 @@ export function gardenStage(level: Level): GardenStage | null {
   if (!battle?.acts) return null;
   const up = palaceLift(level), at = ([x, z]: P2, y: number = P.floor): Vec3 => ({ x, y: y + up, z });
   const company = (id: number, from: P2, to: P2, out: P2, y?: number): GardenArrival => ({ id, class: CLASS.get(id)!, from: at(from, y), to: at(to, y), out: at(out, y), yaw: WEST });
+  // (the bridge is an arch: its height is read from what is built)
+  const ph = new PhysicsWorld(level), onDeck = (x: number, z: number): Vec3 => ({ x, y: ph.groundHeight(x, z, P.floor + up + 4).y, z });
   const back: P2 = [G.x + 6.5, G.z], walk = G.walk, ends: readonly P2[] = [[walk.archers[0][0], walk.z0 + 0.7], [walk.archers[1][0], walk.z1 - 0.7]];
   const leaves = level.solids.filter((s) => s.tag === COURT.berserker.tag).map((s) => s.box);
   if (leaves.length !== 2) throw new Error(`the garden's battle: the berserker's gate has ${leaves.length} leaves, not 2`);
@@ -99,7 +104,9 @@ export function gardenStage(level: Level): GardenStage | null {
       // (from the walk over his gate, over its parapet and down into the avenue)
       // (from its back: his shoulders are wide, and nearer he brushes the parapet in his first step)
       2: { keeper: W.berserker, from: at([walk.x1 - 1.3, G.z], walk.top), to: at(LANDS), yaw: WEST },
-      ...(battle.acts.length > 2 ? { 3: { keeper: W.ronin, from: at(P.ronin, P.lake.ice), to: at(P.ronin, P.lake.ice), yaw: Math.PI / 2 } } : {}),
+      // (a few calm steps to the crown of his bridge, and he draws there; until then he stands on the ice beside it. Farther down the arch the next higher board is in his body's
+      // way, and his class refuses the place)
+      ...(battle.acts.length > 2 ? { 3: { keeper: W.ronin, from: onDeck(BRIDGE.x, BRIDGE.crown + 2.2), to: onDeck(BRIDGE.x, BRIDGE.crown), yaw: Math.PI / 2 } } : {}),
     },
     arrivals: {
       2: [
