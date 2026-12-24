@@ -1547,6 +1547,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       || (this.fightAt !== null && this.offHisBank(ctx, P));
     if (sheltered && !this.answers.length) return no('shrine, or off his ground');
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chestOf(p))) return no('line');
+    if (this.deckY !== null && !this.cameraRaysClear(ctx, this.pos)) return no('occluded');
     const picks = this.pickSpell(ctx, P);
     if (!picks.length) return no('no spell');
     // from here on he could really cast: he is a waiter in the shared queue
@@ -1744,11 +1745,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     // Built deck only (Lead d3566c01): keep flying round the gallery / out from behind the shaft, and enforce 2 s stall + 4 s outer cast-due clocks on the result (not on waiting reason).
     if (this.deckY !== null) {
       if (!this.deckMove(ctx, P)) this.keepAway(ctx, P);
-      if (castDue && this.aware === 'alert' && (this.seen || this.heard)) {
+      if (castDue && this.aware === 'alert') {
         this.deckIdleFor += ctx.dt;
         if (Math.hypot(this.vel.x, this.vel.z) < 0.5) this.deckStuckFor += ctx.dt;
         else this.deckStuckFor = 0;
-        if (this.deckStuckFor >= 2.0 - 1e-6 || this.deckIdleFor >= 4.0 - 1e-6) {
+        if (this.deckStuckFor >= 2.0 - 1e-6 || this.deckIdleFor >= 3.5 - 1e-6) {
           this.deckStuckFor = 0;
           this.deckIdleFor = 0;
           // warpSpot at fan.near (or >= 4 m fallback) checks both seenByCamera (2 of 3 clear) and sorcerer's own sees() — never overhead
@@ -1771,9 +1772,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     }
     this.keepAway(ctx, P);
   }
-  /** Built-deck visibility test (Captain 8f5887bf, Lead d3566c01): on screen AND at least 2 of 3 camera rays (head, middle, staff hand) clear of solids. */
-  private seenByCamera(ctx: SimContext, pos: Vec3): boolean {
-    if (!wholeOnScreen(ctx, pos)) return false;
+  /** At least 2 of 3 camera rays (head, middle, staff hand) clear of solids. */
+  private cameraRaysClear(ctx: SimContext, pos: Vec3): boolean {
     const cam = ctx.input.cameraPos;
     if (!cam) return true;
     const r = rightFromYaw(this.yaw);
@@ -1782,6 +1782,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (ctx.physics.lineOfSight(cam, { x: pos.x, y: pos.y + 0.95, z: pos.z })) free++;
     if (ctx.physics.lineOfSight(cam, { x: pos.x + r.x * 0.45, y: pos.y + PALM, z: pos.z + r.z * 0.45 })) free++;
     return free >= 2;
+  }
+  /** Built-deck visibility test (Captain 8f5887bf, Lead d3566c01): on screen AND at least 2 of 3 camera rays (head, middle, staff hand) clear of solids. */
+  private seenByCamera(ctx: SimContext, pos: Vec3): boolean {
+    return wholeOnScreen(ctx, pos) && this.cameraRaysClear(ctx, pos);
   }
   /** Built-deck active flight (Lead d3566c01): fly at once when obscured by shaft/post, and take a fresh circling bearing after 2.2 s within 1 m of one place. */
   private deckMove(ctx: SimContext, P: Vec3): boolean {
@@ -1822,10 +1826,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (!best) return false;
     if (obscured) this.stats.deckClearFlights++;
     else this.stats.deckCircles++;
-    this.deckStillFor = 0;
-    this.deckAnchor = { ...this.pos };
-    this.deckCruiseUntil = ctx.time + 1.1;
-    this.go(best, SORCERER.fly * 0.75);
+    // Do NOT reset deckStillFor here — it resets only when he actually moves > 1 m from deckAnchor!
+    this.deckCruiseUntil = ctx.time + 1.0;
+    this.go(best, SORCERER.fly * 0.85);
     return true;
   }
   /** Fallback when warpSpot finds no place on the deck: fly toward the farthest reachable deck bearing from P. */

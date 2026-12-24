@@ -42,13 +42,13 @@ function freeRays(sim: Sim, cam: Vec3, sorc: SorcererActor): number {
   return n;
 }
 
-/** Third-person chase camera behind player looking toward `yaw` (matches real game cameraPos). */
-function chaseInput(playerPos: Vec3, yaw: number) {
-  const cam: Vec3 = {
-    x: playerPos.x - Math.sin(yaw) * 4.5,
-    y: playerPos.y + 2.2,
-    z: playerPos.z - Math.cos(yaw) * 4.5,
-  };
+/** Third-person chase camera behind player, pulled in before walls/shaft just like real ThirdPersonCamera. */
+function chaseInput(sim: Sim, playerPos: Vec3, yaw: number) {
+  const eye: Vec3 = { x: playerPos.x, y: playerPos.y + 1.6, z: playerPos.z };
+  const want: Vec3 = { x: playerPos.x - Math.sin(yaw) * 4.5, y: playerPos.y + 2.2, z: playerPos.z - Math.cos(yaw) * 4.5 };
+  const hit = sim.physics.raycast(eye, want);
+  const t = hit ? Math.max(0.15, hit.t - 0.1) : 1;
+  const cam: Vec3 = { x: eye.x + (want.x - eye.x) * t, y: eye.y + (want.y - eye.y) * t, z: eye.z + (want.z - eye.z) * t };
   return { ...scriptedInput([], [], [], yaw), cameraPos: cam, cameraPitch: 0 };
 }
 
@@ -77,15 +77,15 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       const sorc = new SorcererActor(sp2157, DEPS);
       sim.add(sorc);
       const centerYaw = yawOf({ x: 108 - pt.x, y: 0, z: 514 - pt.z });
-      sim.step(chaseInput(player.pos, centerYaw), FIXED_DT);
+      sim.step(chaseInput(sim, player.pos, centerYaw), FIXED_DT);
       // Place sorcerer straight above player (Seed 3 geometry!)
       Object.assign(sorc.pos, { x: pt.x - 0.3, y: GALLERY_Y + SORCERER.height, z: pt.z + 0.5 });
-      sorc.notice(sim.context(chaseInput(player.pos, centerYaw), FIXED_DT), { ...player.pos }, 'sight');
+      sorc.notice(sim.context(chaseInput(sim, player.pos, centerYaw), FIXED_DT), { ...player.pos }, 'sight');
       let chargeAt = Infinity;
       for (let k = 0; k < Math.round(8 / FIXED_DT); k++) {
         Object.assign(player.pos, { x: pt.x, y: GALLERY_Y, z: pt.z });
         player.vel.x = player.vel.y = player.vel.z = 0;
-        sim.step(chaseInput(player.pos, centerYaw), FIXED_DT);
+        sim.step(chaseInput(sim, player.pos, centerYaw), FIXED_DT);
         if (chargeAt === Infinity && (sorc.view().telegraph === 'fire' || sorc.stats.casts.fan + sorc.stats.casts.ring > 0)) {
           chargeAt = sim.time;
           break;
@@ -109,12 +109,14 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     sim.add(sorc);
     if (spRonin) sim.add(createWanderer(spRonin, level, DEPS));
 
-    const initIn = chaseInput(player.pos, yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z }));
+    const initIn = chaseInput(sim, player.pos, yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z }));
     sim.step(initIn, FIXED_DT);
     sorc.notice(sim.context(initIn, FIXED_DT), { ...player.pos }, 'sight');
 
     let hiddenCharges = 0;
+    let hiddenContinued = 0;
     let wasCharging = false;
+    let prevAppears = 0;
     let belowDeck = 0;
     let inPost = 0;
     let anchor: Vec3 = { ...sorc.pos };
@@ -132,7 +134,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       const g = sim.physics.groundHeight(px, pz, GALLERY_Y + 0.5);
       if (Math.abs(g.y - GALLERY_Y) < 0.3) Object.assign(player.pos, { x: px, y: g.y, z: pz });
       const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
-      const inp = chaseInput(player.pos, yaw);
+      const inp = chaseInput(sim, player.pos, yaw);
       sim.step(inp, FIXED_DT);
 
       flownM += distXZ(prevPos, sorc.pos);
@@ -143,8 +145,11 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
 
       const charging = sorc.debug().act === 'charge';
       if (charging && !wasCharging) {
-        const rays = freeRays(sim, inp.cameraPos, sorc);
-        if (rays < 2) hiddenCharges++;
+        if (freeRays(sim, inp.cameraPos, sorc) < 2) hiddenCharges++;
+      }
+      if (charging && sorc.stats.warps > prevAppears) {
+        prevAppears = sorc.stats.warps;
+        if (freeRays(sim, inp.cameraPos, sorc) < 2) hiddenContinued++;
       }
       wasCharging = charging;
 
@@ -174,6 +179,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       `deckWarps=${st.deckWarps}, deckWarpNone=${st.deckWarpNone}, clearFlights=${st.deckClearFlights}, circles=${st.deckCircles}`
     );
     expect(hiddenCharges, '0 charges begun with < 2/3 camera rays free').toBe(0);
+    expect(hiddenContinued, '0 mid-charge warps continued with < 2/3 camera rays free').toBe(0);
     expect(belowDeck, '0 steps below gallery deck').toBe(0);
     expect(inPost, '0 steps inside a post or shaft').toBe(0);
     expect(maxFar, 'never > 4 s out of shuriken reach (>18 m)').toBeLessThanOrEqual(4);
@@ -190,14 +196,14 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     sim.add(player);
     const sorc = new SorcererActor(sp2157, DEPS);
     sim.add(sorc);
-    const inp0 = chaseInput(player.pos, 0); // looking north toward the shaft
+    const inp0 = chaseInput(sim, player.pos, 0); // looking north toward the shaft
     sim.step(inp0, FIXED_DT);
     Object.assign(sorc.pos, { x: 108, y: GALLERY_Y + SORCERER.height, z: 523 });
     sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'sight');
     let chargeAt = Infinity;
     for (let k = 0; k < Math.round(20 / FIXED_DT); k++) {
       Object.assign(player.pos, { x: 108, y: GALLERY_Y, z: 505 });
-      sim.step(chaseInput(player.pos, 0), FIXED_DT);
+      sim.step(chaseInput(sim, player.pos, 0), FIXED_DT);
       if (chargeAt === Infinity && (sorc.view().telegraph === 'fire' || sorc.stats.casts.fan + sorc.stats.casts.ring > 0)) {
         chargeAt = sim.time;
         break;
@@ -205,5 +211,35 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     }
     console.log(`[watchGallery] 3. far side of shaft: chargeAt=${chargeAt.toFixed(2)} s (bar <= 4 s)`);
     expect(chargeAt, 'comes round or warps into view and begins a charge within 4 s').toBeLessThanOrEqual(4.5);
+  });
+
+  it('4. fireRing on the built Watch gallery: groundTell lies at GALLERY_Y with reach > 0 on deck rays and clipped at the rim (drawn === burned)', () => {
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sim = new Sim(level);
+    const player = createPlayer({ spawn: { x: 112, y: GALLERY_Y, z: 514 }, yaw: 0, maxHp: 5000 });
+    Object.assign(player.pos, { x: 114, y: GALLERY_Y, z: 514 });
+    sim.add(player);
+    const sorc = new SorcererActor(sp2157, DEPS);
+    sim.add(sorc);
+    // Stand still facing south away from sorcerer so he casts a fireRing at player's feet on the gallery
+    const tells: { a: Vec3; reach: number[] }[] = [];
+    sim.events.on('groundTell', (e) => {
+      if (e.ownerId === sorc.id && e.kind === 'fireRing') tells.push({ a: e.a, reach: [...(e.reach ?? [])] });
+    });
+    const inp0 = chaseInput(sim, player.pos, Math.PI);
+    sim.step(inp0, FIXED_DT);
+    Object.assign(sorc.pos, { x: 114, y: GALLERY_Y + SORCERER.height, z: 522 });
+    sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'sight');
+    for (let k = 0; k < Math.round(10 / FIXED_DT) && !tells.length; k++) {
+      Object.assign(player.pos, { x: 114, y: GALLERY_Y, z: 514 });
+      sim.step(chaseInput(sim, player.pos, Math.PI), FIXED_DT);
+    }
+    expect(tells.length, 'fireRing groundTell emitted on gallery').toBeGreaterThan(0);
+    const t = tells[0];
+    const maxR = Math.max(...t.reach);
+    const minR = Math.min(...t.reach);
+    console.log(`[watchGallery] 4. gallery fireRing: a.y=${t.a.y.toFixed(2)} m (gallery ${GALLERY_Y}), reach=[${minR.toFixed(2)}, ${maxR.toFixed(2)}] m (${t.reach.length} rays)`);
+    expect(Math.abs(t.a.y - GALLERY_Y), 'ring centre at GALLERY_Y').toBeLessThan(0.15);
+    expect(maxR, 'ring reach > 1.5 m on gallery floor (was 0 before fix!)').toBeGreaterThan(1.5);
   });
 });

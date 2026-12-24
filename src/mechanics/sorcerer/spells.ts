@@ -410,17 +410,19 @@ export class Fire {
     const R = SORCERER.ring;
     const from = { x: centre.x, y: centre.y + 1, z: centre.z };
     const reach: number[] = [];
+    const surf = (sx: number, sz: number) =>
+      this.deckY !== null ? ctx.physics.groundHeight(sx, sz, this.deckY + 2.5).y : ctx.physics.terrainHeight(sx, sz);
     for (let i = 0; i < RING_RAYS; i++) {
       const a = (2 * Math.PI * i) / RING_RAYS;
       const x = centre.x + Math.cos(a) * R.outer;
       const z = centre.z + Math.sin(a) * R.outer;
-      const h = ctx.physics.raycast(from, { x, y: ctx.physics.terrainHeight(x, z) + 1, z });
+      const h = ctx.physics.raycast(from, { x, y: surf(x, z) + 1, z });
       // (and only as far as the ground stays where feetTouch lets it burn: no flame is shown on a slope where nothing hurts)
       let to = h ? h.t * R.outer : R.outer;
       for (let d = 0, last = false; !last; ) {
         const q = Math.min(d + 0.1, to);
         last = q >= to;
-        const t = ctx.physics.terrainHeight(centre.x + Math.cos(a) * q, centre.z + Math.sin(a) * q);
+        const t = surf(centre.x + Math.cos(a) * q, centre.z + Math.sin(a) * q);
         if (t < centre.y - FIRE.below || t > centre.y + FIRE.height) {
           to = d;
           break;
