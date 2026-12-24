@@ -27,7 +27,7 @@ export const treeSight = screenDoor + bodySight + `
   uniform vec4 groveChest;
   uniform float groveFringe;
   float treeCoverage(vec3 ray) {
-    return 1.-bodyOpening(ray,groveChest.xyz-cameraPosition,groveChest.w,groveFringe);
+    return 1.-surfaceOpening(ray,groveChest.xyz-cameraPosition,groveChest.w,groveFringe,true);
   }`;
 
 /** Attach once at build time. No instance uploads for the fade.

@@ -4,12 +4,12 @@ import type { CharacterView } from '../../core/contract';
 // A candidate is not a cut. Project each actual surface sample (including
 // wind, leaning branches and independent crowns) onto the upright plane
 // through the runner. The feather ends INSIDE the eye-to-body segment.
-// Measured at the runner, not the lens: a twig near the eye cannot clear
-// the rest of the screen. The guard veto removes only the outer fringe.
+// Only vegetation and gate screens also clear the space at the lens.
+// Both openings share the same depth test and feather at the runner.
 export const bodySight=`
   #ifndef INK_BODY_SIGHT
   #define INK_BODY_SIGHT
-  float bodyOpening(vec3 ray, vec3 chest, float height, float fringe) {
+  float surfaceOpening(vec3 ray, vec3 chest, float height, float fringe, bool clearLens) {
     float span=dot(chest.xz,chest.xz);
     float along=dot(ray.xz,chest.xz);
     if(along<=0. || along>=span || span<.0001) return 0.;
@@ -18,7 +18,13 @@ export const bodySight=`
     gap.y-=clamp(gap.y,-.60*height,.40*height);
     float edge=.48+.26*fringe; // shoulders, then the sword arm when clear
     float width=1.-smoothstep(edge-.12,edge,length(gap));
+    // The lens is spherical, not a flat near plane. Fully clear to 2 m,
+    // then feather to solid at 3 m, including at the corners of the image.
+    if(clearLens) width=max(width,1.-smoothstep(4.,9.,dot(ray,ray)));
     return width*smoothstep(0.,.13,(1.-t)*sqrt(span));
+  }
+  float bodyOpening(vec3 ray, vec3 chest, float height, float fringe) {
+    return surfaceOpening(ray,chest,height,fringe,false);
   }
   #endif`;
 

@@ -11,8 +11,8 @@ const player={id:41,kind:'player',pos:{x:0,y:0,z:0},height:1.7,hp:1} as Characte
 const attacker:CharacterView={...player,id:1,kind:'ninja',awareness:'alert',targetId:41,
   pos:{x:1,y:0,z:-4},anim:'windup',attackPhase:'startup',telegraph:'slash'};
 
-// LooseCover.openAt is the CPU mirror of the shared fragment aperture.
-// The actual depth-tested pixel rows are exercised by caneSight.mjs.
+// Loose props use the projected body alone. The extra 2–3 m lens feather
+// for vegetation, including its depth cutoff, is probed in caneSight.mjs.
 function aperture() {
   const cover=new LooseCover();
   cover.update(eye,[player,attacker],.1,{on:true,at:player.pos});
@@ -21,7 +21,7 @@ function aperture() {
 
 it.each([
   ['behind',0,1,-.01,0], ['beside',.8,1,.1,0], ['at player depth',0,1,0,0],
-  ['beside the lens',.35,1,5,0], ['behind the eye',0,1,6.1,0],
+  ['loose prop beside the lens',.35,1,5,0], ['behind the eye',0,1,6.1,0],
   ['leaning giant: root',-.9,1,2,0], ['leaning giant: high fork',0,4,2,0],
   ['crossing the chest',0,1,3,1], ['crossing the feet',0,.5,3,1],
 ] as const)('%s: use surface depth and projected body, not placement bounds',(_,x,y,z,expected)=>{

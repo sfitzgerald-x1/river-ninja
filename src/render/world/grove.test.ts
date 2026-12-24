@@ -267,7 +267,7 @@ it('keeps the shared fringe closed looking into the hidden clearing, even with n
   const camera=new T.PerspectiveCamera(60,16/9);
   const player={id:1,kind:'player',height:1.7,hp:1,pos:{x:0,y:0,z:9},vel:{x:0,y:0,z:0}} as CharacterView;
   const grove=new Grove(level), {chest,fringe}=grove.fade;
-  // Even a lens pinned against the palisade gets no extra clearing.
+  // The nearby clearing still suppresses the optional sword-arm fringe.
   camera.position.set(0,1.8,10);camera.lookAt(0,1,0);
   grove.update(camera,1/60,[player]);
   expect(chest.value.w).toBe(player.height);

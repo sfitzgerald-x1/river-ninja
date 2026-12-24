@@ -42,8 +42,8 @@ async function probe() {
     const player={kind:'player',id:1,pos:{x:-4,y:0,z:0}};
     const bandit={kind:'ninja',ninjaClass:'bandit',id:2,hp:1,awareness:'alert',targetId:1,
       attackPhase:'active',pos:{x:0,y:0,z:0},height:1.9};
-    const pixels=(mesh,enabled,attack=false)=>{
-      fade.chest.value.set(attack?-4:0,1,0,enabled*1.7);
+    const pixels=(mesh,enabled,offset=false,attack=false)=>{
+      fade.chest.value.set(offset?-4:0,1,0,enabled*1.7);
       const actors=attack?[player,bandit]:[player];
       fade.updateFringe(camera.position,actors);
       camera.layers.mask=mesh.layers.mask;
@@ -57,13 +57,14 @@ async function probe() {
     for (const name of ['canes-near','canes-shadow']) {
       const mesh=batch.meshes.find(m=>m.name===name);
       if(name==='canes-shadow') mesh.material=mesh.customDepthMaterial;
-      const off=pixels(mesh,0),on=pixels(mesh,1),strike=pixels(mesh,1,true);
+      const off=pixels(mesh,0),on=pixels(mesh,1);
+      const idle=pixels(mesh,1,true),strike=pixels(mesh,1,true,true);
       let covered=0,changed=0,struck=0;
       for(let i=0;i<off.length;i++) {
         if(off[i]!==255) covered++;
         if(off[i]!==on[i]) changed++;
       }
-      for(let i=0;i<off.length;i++) if(off[i]!==strike[i]) struck++;
+      for(let i=0;i<off.length;i++) if(idle[i]!==strike[i]) struck++;
       rows.push({label,name,covered,changed,struck});
     }
   }
@@ -90,6 +91,27 @@ async function probe() {
     rows.push({label,name:'giant',covered:off.filter(p=>p!==0xffffffff).length,changed:on.filter((p,i)=>p!==off[i]).length});
   }
   scene.remove(giant);ink.dispose();trunk.geometry.dispose();crown.geometry.dispose();
+  // An off-axis twig stays open at the lens but closes before crossing
+  // the player's depth, even when the camera is pulled into a wall.
+  const twig=new T.Mesh(new T.PlaneGeometry(.18,.18),new T.MeshLambertMaterial());
+  fade.bindTree(twig.material);scene.add(twig);
+  const lensCuts=[];
+  for(const d of [1.6,2.2,2.5,2.8,3.1]) {
+    twig.position.set(.42*d,1,6-d*.9075);camera.lookAt(twig.position);
+    const count=depth=>{
+      fade.chest.value.set(0,1,6-depth,1.7);
+      renderer.render(scene,camera);
+      const pixels=new Uint8Array(128*128*4);
+      renderer.readRenderTargetPixels(target,0,0,128,128,pixels);
+      return new Uint32Array(pixels.buffer).filter(p=>p!==0xffffffff).length;
+    };
+    const opaque=count(1),near=count(6);
+    if(!opaque || count(6-twig.position.z)!==opaque) throw Error('Lens reached player depth');
+    lensCuts.push(1-near/opaque);
+  }
+  if(lensCuts[0]!==1 || lensCuts.at(-1)!==0 || lensCuts.some((n,i)=>i && n>=lensCuts[i-1]))
+    throw Error('Lens feather: '+lensCuts);
+  scene.remove(twig);twig.material.dispose();twig.geometry.dispose();
   const { PhantomActor }=await import('/src/mechanics/phantom/phantom.ts');
   const { InkCharacterRenderer }=await import('/src/render/characters/index.ts');
   const { buildJourney }=await import('/src/world/index.ts');
@@ -113,7 +135,7 @@ async function probe() {
     }
     const off=capture([]),on=capture([{kind:'player',pos:{x:x+(beside?4:0),y,z:z+5},height:1.7,vel:{x:0,z:0}}]);
     const changed=on.filter((p,i)=>p!==off[i]).length;
-    if((changed===0)!==beside) throw Error('Wrong valley lens clearance: '+beside);
+    if(!changed) throw Error('Valley cane stayed at the lens: '+beside);
   }
   scene.remove(group); field.dispose();
   const white=enemies.find(e=>e.class==='phantom' && e.ambush && !e.ambush.unseen);
@@ -136,7 +158,7 @@ async function probe() {
     if(hunter.awareness!=='unaware' || hunter.presence===0 ||
       (spawn===white ? !hunter.snowAssassin : hunter.snowAssassin || hunter.anim!=='crouch')) throw Error('Not a waiting ambusher');
     chars.sync([hunter],1/60,1);
-    const stalk=x*.65,z=3.4;
+    const stalk=x*.65,z=2.75; // outside the lens feather, ahead of the hunter
     const stem=new Stem({id:1,tag:'trunk',material:'bamboo',shape:'cylinder',
       box:{min:{x:stalk-.1,y:-.6,z:z-.1},max:{x:stalk+.1,y:6,z:z+.1}}},true);
     const batch=new StemBatches([stem],wash,new T.Vector3(0,1,0));
@@ -173,7 +195,7 @@ async function probe() {
     scene.remove(mesh);
   }
   chars.dispose();
-  return {rows,hunters};
+  return {rows,hunters,lensCuts};
 }
 
 const server=await createServer({
@@ -191,7 +213,8 @@ try {
   page.on('pageerror',error=>errors.push(error));
   page.on('console',m=>{if(m.type()==='error') errors.push(m.text());});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/src/render/world/foliageFade.ts`);
-  const {rows,hunters}=await page.evaluate(probe);
+  const {rows,hunters,lensCuts}=await page.evaluate(probe);
+  console.log('Off-axis lens removal at 1.6/2.2/2.5/2.8/3.1 m:',lensCuts);
   assert.deepEqual(errors,[]);
   console.table(hunters);
   for(const h of hunters) {
