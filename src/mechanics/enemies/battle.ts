@@ -786,17 +786,13 @@ export class Battles {
       const walks = !!garden && (garden.walksOver(ctx.dt, p?.pos) || garden.between()), strip = !walks && !!p && inside && !!garden && !onActiveGround(ctx.physics, spec, p.pos.x, p.pos.z, p.pos.y, false);
       this.closeParts(ctx.physics, run, left); // (after those looks: the step in which the last of them falls still counts as inside)
       // ONE UNIVERSAL KEEP-TOLD RULE (Lead 3ebb64ba, f4b98f29): while any battle is fought, not held, player alive, not phased and on its ground/strip (and not between two garden acts),
-      // once every BATTLE.tellSec remind every living active member who is not standing by where he is (subsumes Garden.keepTold).
-      if (p?.alive() && !isPhased(p) && inside && !garden?.between()) {
-        run.toldT += ctx.dt;
-        if (run.toldT >= BATTLE.tellSec - 1e-9) {
-          run.toldT = 0;
-          for (const a of left) {
-            if (!standsBy(ctx.physics, a) && !run.idle.has(a.id) && (!garden || garden.activeInAct(a.id))) remind(ctx, a, { ...p.pos });
-          }
-        }
-      } else {
+      // once every BATTLE.tellSec remind every living active member who is not standing by where he is (subsumes Garden.keepTold; toldT keeps ticking off-ground/phased so coming back reminds at once).
+      run.toldT += ctx.dt;
+      if (run.toldT >= BATTLE.tellSec - 1e-9 && p?.alive() && !isPhased(p) && inside && !garden?.between()) {
         run.toldT = 0;
+        for (const a of left) {
+          if (!standsBy(ctx.physics, a) && !run.idle.has(a.id) && (!garden || garden.activeInAct(a.id))) remind(ctx, a, { ...p.pos });
+        }
       }
       run.passageRefillT = inside ? run.passageRefillT + ctx.dt : 0;
       if (run.passageRefillT >= run.passageRefill - 1e-9) run.passageRefill = 0;
