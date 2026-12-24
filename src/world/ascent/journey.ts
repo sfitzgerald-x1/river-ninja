@@ -32,6 +32,7 @@ export type PostStretchJob = (level: Level, parts: { ctx: JourneyCtx; legs: LegS
 import { chainArc } from '../shrines';
 import { ASCENT } from './layout';
 import { closeRoninLedge } from '../roninLedge';
+import { addWaystationVillage } from '../journey/waystationVillage';
 
 export const JOURNEY_NAME = 'The Journey (preview)';
 /** Where my authored content stops: the pond crossing's end (−30, −15.5), where the journey coder's leg 2 begins. */
@@ -210,6 +211,8 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // THE CULVERT's TWO STONE FRONTS at the road over the Bandit King's moat, only where the moat is dug (`moatFronts.ts`). After everything else that takes free
   // ids, so with the moat no other piece gets another number
   addMoatFronts(level);
+  // THE WAYSTATION VILLAGE (`journey/waystationVillage.ts`): after every id is given and every wood planted, so no solid that stays changes its number or its box
+  addWaystationVillage(level, P?.legs ?? []);
   return level;
 }
 

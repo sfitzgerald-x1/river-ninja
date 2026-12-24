@@ -12,6 +12,7 @@ import { findProblems } from '../../game/finds';
 import { buildJourney } from '../ascent/journey';
 import { TORII } from '../ascent/kit';
 import { inShort, levelDiff, same } from '../featureOnly.testkit';
+import { AUTUMN_PATCHES_ON } from './autumnPatches';
 import { FAR_BANK_ON } from './farBank';
 import { AUTUMN_PATH_MAPLES_ON } from './autumnPathMaples';
 import { GATE_TOPS, GATE_TOPS_ON } from './gateTops';
@@ -30,7 +31,8 @@ type Clear = LegStructures['clear'][number];
 type Lists = { solids: readonly Solid[]; decor: readonly Decor[] };
 
 // ------------------------------------------------------------------------------------------------ the builds
-const SWITCHES = { bank: FAR_BANK_ON, fork: GATES_FORK_ON, tops: GATE_TOPS_ON, posts: KNIGHT_POSTS_ON, maples: AUTUMN_PATH_MAPLES_ON, keepers: KEEPERS_GATE_ON, tower: GATE_TOWER_ON, camp: PRE_RONIN_CAMP_ON };
+// (the two patches of wood, the keepers' gate, guard tower and camp are off in every build here)
+const SWITCHES = { bank: FAR_BANK_ON, fork: GATES_FORK_ON, tops: GATE_TOPS_ON, posts: KNIGHT_POSTS_ON, patches: AUTUMN_PATCHES_ON, maples: AUTUMN_PATH_MAPLES_ON, keepers: KEEPERS_GATE_ON, tower: GATE_TOWER_ON, camp: PRE_RONIN_CAMP_ON };
 type Name = keyof typeof SWITCHES;
 const NAMES = Object.keys(SWITCHES) as Name[];
 /** what is ON in each build; every switch not named is off. (The posts are on, as shipped, wherever they are not the question;

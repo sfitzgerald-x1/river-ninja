@@ -9,6 +9,9 @@
 //   mayPress  every step while he is, or would come, within pressing range on foot: may he? False: hold off, or back away
 // HOW A BATTLE OPENS (`open`) and WHO STANDS BY (`hold`) are told to it by the battle's runner; without them nothing here differs.
 // AN ANSWER to the player's blows is not dropped but OWED (ask with `owed`): the front of the queue, with its full warning.
+// TWO LANES (`TurnSpec.lanes`, the garden): the BLADES (everyone else) and the FAR lane (arrows, her lights) have one warning open each, and no two hits of
+// different enemies land within `sep` s of each other. All of it is reckoned as an attack is asked for, from what is known then: a hit lands no sooner than
+// its warning is over (`due`) and no later than `latest`. Without `lanes` there is one lane, and every answer is what it was.
 import { FIXED_DT } from '../../core/contract';
 
 export interface TurnSpec {
@@ -16,6 +19,14 @@ export interface TurnSpec {
   gap: number;
   /** At most `max` members on foot within `within` m of the player by their own steps. */
   pressing?: { max: number; within: number };
+  /** Two lanes instead of one. Absent = one. */
+  lanes?: TurnLanes;
+}
+export interface TurnLanes {
+  /** the members (ids) whose attacks go in the far lane; everyone else's go in the blades' */
+  readonly far: readonly number[];
+  /** s between any two hits of different enemies (absent: TURN.laneSepSec) */
+  readonly sep?: number;
 }
 /** Battle.opening, as far as the turn goes. */
 export interface TurnOpening {
@@ -35,6 +46,12 @@ export const TURN = {
   backAway: 3,
   /** the pressing limit until an opening's `alone`, whatever the battle's own says. */
   alone: { max: 1, within: 6 },
+  /** (two lanes) s between any two hits of different enemies, whichever lane they come from. */
+  laneSepSec: 1.0,
+  /** (acts) so many press him, the act's keeper among them, where the battle itself names no `pressing`. */
+  pressing: { max: 4, within: 6 },
+  /** (acts) m from him where a red without a place holds off. */
+  ring: { min: 8, max: 12 },
 } as const;
 
 const EPS = 1e-9;
@@ -47,6 +64,26 @@ interface Waiter {
   owed: boolean;
   /** s of warning before the attack he asks for */
   warning: number;
+}
+/** One queue, one open warning. */
+interface Lane {
+  /** `due`: its first hit lands no sooner; `latest`: its last no later */
+  holder: { id: number; due: number; latest: number } | null;
+  freeAt: number;
+  /** Who may begin in this step: settled from the step before, so the order of updates decides nothing. */
+  next: number | null;
+  /** when the last attack that may have hit was over, and whose it was */
+  overAt: number;
+  overBy: number;
+}
+const newLane = (): Lane => ({ holder: null, freeAt: -Infinity, next: null, overAt: -Infinity, overBy: NaN });
+/** What there is only with two lanes. */
+interface Far {
+  lane: Lane;
+  ids: ReadonlySet<number>;
+  sep: number;
+  /** the lane whose next one is kept waiting by the other lane alone, since when, and the last step it was so: the other begins nothing meanwhile */
+  starved: { lane: Lane; since: number; at: number } | null;
 }
 interface Opening {
   quietTo: number;
@@ -66,14 +103,15 @@ interface Place {
 }
 
 export class SharedTurn {
-  private holder: { id: number; latest: number } | null = null;
-  private freeAt = -Infinity;
+  private readonly blades: Lane = newLane();
+  private readonly far: Far | null;
   private readonly waiters = new Map<number, Waiter>();
   private readonly places = new Map<number, Place>();
-  /** The current step, and who may begin in it: settled from the step before, so the order of updates decides nothing. */
   private stepAt = -Infinity;
-  private next: number | null = null;
-  /** `overran`: turns that no one ended by `latest`; `clashes`: a begin while another held the turn. Both must stay 0. */
+  /** (acts: `stage`) the act's keeper, and the reds who begin nothing without a place near him; null: there are no acts */
+  private keeper: number | null = null;
+  private ringed: ReadonlySet<number> | null = null;
+  /** `overran`: turns that no one ended by `latest`; `clashes`: a begin while another held the turn (of its lane). Both must stay 0. */
   readonly stats = { turns: 0, overran: 0, clashes: 0 };
 
   private opening: Opening | null = null;
@@ -82,14 +120,37 @@ export class SharedTurn {
   /** Who may neither begin nor press, and until when. */
   private readonly held = new Map<number, number>();
 
-  constructor(readonly spec: TurnSpec) {}
+  constructor(readonly spec: TurnSpec) {
+    const l = spec.lanes;
+    this.far = l ? { lane: newLane(), ids: new Set(l.far), sep: l.sep ?? TURN.laneSepSec, starved: null } : null;
+  }
+  private laneOf(id: number): Lane {
+    return this.far?.ids.has(id) ? this.far.lane : this.blades;
+  }
+  private unnext(id: number): void {
+    const lane = this.laneOf(id);
+    if (lane.next === id) lane.next = null;
+  }
+
+  /** ACTS (the battle's runner, every step): `keeper` is the act's own and may always press, one of the limit's places being his; those of `reds` begin
+   *  only from a place near the player (but for an answer that is owed), and hold off in the ring without one. */
+  stage(keeper: number | null, reds: ReadonlySet<number>): void {
+    this.keeper = keeper;
+    this.ringed = reds;
+    if (keeper !== null) this.places.delete(keeper); // (his is set aside, not counted)
+  }
+  /** Where this one holds off, m from the player; null: he has a place, or nobody has told him of a ring. */
+  ring(id: number): { readonly min: number; readonly max: number } | null {
+    return this.ringed?.has(id) && !this.places.has(id) ? TURN.ring : null;
+  }
 
   /** The battle begins now: the quiet, the first turn, and one at a time near him. */
   open(now: number, o: TurnOpening): void {
     this.opening = { quietTo: now + o.quiet, aloneTo: now + o.alone, first: o.first ?? null, longest: false };
     this.inView = new Set();
     this.places.clear();
-    this.next = null;
+    this.blades.next = null;
+    if (this.far) this.far.lane.next = null;
   }
   /** Whoever was to have the first turn is down, or was hurt as it began: while nobody has had it, it is the longest warning's in the
    *  player's view. (Hurt, he may still be the one with the longest warning, and go first after all.) */
@@ -105,11 +166,11 @@ export class SharedTurn {
     this.held.set(id, until);
     this.waiters.delete(id);
     this.places.delete(id);
-    if (this.next === id) this.next = null;
+    this.unnext(id);
   }
   /** The pressing limit in force. */
   limit(now: number): { max: number; within: number } | undefined {
-    return this.early(now) ? TURN.alone : this.spec.pressing;
+    return this.early(now) ? TURN.alone : (this.spec.pressing ?? (this.ringed ? TURN.pressing : undefined));
   }
   /** The opening, until its `alone` is over. */
   private early(now: number): Opening | null {
@@ -126,9 +187,17 @@ export class SharedTurn {
     return !o || (this.inView.has(id) && (o.first === null || o.first === id));
   }
 
-  /** Who holds the turn (null: nobody). */
+  /** Who holds the turn (null: nobody). With two lanes the blades' holder, and the far lane's only while they have none: a far attacker who asks whether the
+   *  turn is his, in order to end it, is thus told so at the latest when the blade's is over. `holds` answers for either lane. */
   current(): number | null {
-    return this.holder?.id ?? null;
+    return this.blades.holder?.id ?? this.far?.lane.holder?.id ?? null;
+  }
+  holds(id: number): boolean {
+    return this.laneOf(id).holder?.id === id;
+  }
+  /** When the open warning of a lane lands at the soonest (null: none is open). */
+  dueAt(lane: 'blade' | 'far'): number | null {
+    return (lane === 'blade' ? this.blades : this.far?.lane)?.holder?.due ?? null;
   }
   /** s `id` has been ready and refused (0: he is not waiting). */
   waited(id: number, now: number): number {
@@ -136,16 +205,51 @@ export class SharedTurn {
     return w && now - w.last <= TURN.lapse + EPS ? now - w.since : 0;
   }
 
-  /** `warning`: s of warning before this attack (read only when an opening's first turn goes to the longest). */
-  ask(id: number, now: number, owed = false, warning = 0): boolean {
+  /** `warning`: s of warning before this attack, never more than until its first hit (read when an opening's first turn goes to the longest, and with two lanes).
+   *  `last` (two lanes): s until its last hit is over at the latest. Known, it may begin and be over before the other lane's hit is due; unknown, only after it. */
+  ask(id: number, now: number, owed = false, warning = 0, last = Infinity): boolean {
     this.step(now);
     if (this.isHeld(id, now)) return false;
+    if (!owed && this.ringed?.has(id) && !this.places.has(id)) {
+      const q = this.waiters.get(id);
+      if (q) q.asked = -Infinity; // (he waits for a place, not for a turn)
+      return false;
+    }
     const w = this.wait(id, now);
     // (owed only while he still says so: an answer his class has let expire gives up the front of the queue)
     w.owed = owed || (w.owed && w.asked === now);
     w.asked = now;
     w.warning = warning;
-    return this.holder === null && now >= this.freeAt - EPS && this.next === id;
+    const lane = this.laneOf(id);
+    if (lane.holder !== null || now < lane.freeAt - EPS || lane.next !== id) return false;
+    return !this.far || this.apart(this.far, lane, id, now, now + warning, now + last);
+  }
+  /** (two lanes) Would a first hit at `due` and a last at `latest` keep `sep` s from every other enemy's? Whoever is kept waiting by the other lane alone has the
+   *  next word: that lane begins nothing until he has begun, or no longer asks. So neither lane starves the other. */
+  private apart(two: Far, lane: Lane, id: number, now: number, due: number, latest: number): boolean {
+    const { sep } = two, other = lane === two.lane ? this.blades : two.lane, s = two.starved;
+    if (s && s.lane === other && s.since < now - EPS && now - s.at <= 2 * FIXED_DT + EPS) return false;
+    if (lane.overBy !== id && due < lane.overAt + sep - EPS) return false; // (his own lane's last: that is no fault of the other's)
+    const h = other.holder;
+    if (due >= other.overAt + sep - EPS && (!h || due >= h.latest + sep - EPS || latest <= h.due - sep + EPS)) return true;
+    if (s && s.lane === lane && now - s.at <= 2 * FIXED_DT + EPS) s.at = now;
+    else two.starved = { lane, since: now, at: now };
+    return false;
+  }
+  /** (two lanes) THE FAR LANE HOLDS ITS RELEASE: may this one, his warning run, let go now of what lands `flight` s from now? False: he holds it, his turn is the
+   *  longer for it, and asks again next step. Asked of one who holds no far turn, or with one lane: yes. */
+  mayRelease(id: number, now: number, flight = 0): boolean {
+    const two = this.far, mine = two?.lane.holder;
+    if (!two || !mine || mine.id !== id) return true;
+    this.step(now);
+    const { holder: blade, overAt } = this.blades, lands = now + flight;
+    const clear = Math.max(overAt, blade ? blade.latest : -Infinity) + two.sep;
+    if (lands >= clear - EPS || (blade && lands >= overAt + two.sep - EPS && lands <= blade.due - two.sep + EPS)) return true;
+    if (clear > mine.due) {
+      mine.latest += clear - mine.due;
+      mine.due = clear;
+    }
+    return false;
   }
 
   /** He cannot ask just now, and keeps his place in the queue all the same. It asks for nothing and stops nobody (the next turn goes to one who asked in
@@ -158,18 +262,25 @@ export class SharedTurn {
   /** `latest`: when this attack must be over at the latest, its flight included. */
   begin(id: number, now: number, latest: number): void {
     this.step(now);
-    if (this.holder && this.holder.id !== id) this.stats.clashes++;
-    this.holder = { id, latest };
-    this.next = null;
+    const lane = this.laneOf(id), w = this.waiters.get(id);
+    if (lane.holder && lane.holder.id !== id) this.stats.clashes++;
+    lane.holder = { id, due: w && w.asked === now ? now + w.warning : now, latest };
+    lane.next = null;
     this.waiters.delete(id);
+    if (this.far?.starved?.lane === lane) this.far.starved = null;
     this.stats.turns++;
     if (this.opening) Object.assign(this.opening, { first: null, longest: false });
   }
 
   end(id: number, now: number): void {
-    if (this.holder?.id !== id) return;
-    this.holder = null;
-    this.freeAt = now + this.spec.gap;
+    const lane = this.laneOf(id), h = lane.holder;
+    if (h?.id !== id) return;
+    lane.holder = null;
+    lane.freeAt = now + this.spec.gap;
+    if (now >= h.due - EPS) {
+      lane.overAt = now; // (called off before that, it has hit nobody)
+      lane.overBy = id;
+    }
     const p = this.places.get(id);
     if (p) p.served = true;
   }
@@ -179,7 +290,7 @@ export class SharedTurn {
     this.end(id, now);
     this.waiters.delete(id);
     this.places.delete(id);
-    if (this.next === id) this.next = null;
+    this.unnext(id);
   }
 
   /** `dist`: his distance from the player now. */
@@ -193,11 +304,18 @@ export class SharedTurn {
       this.wait(id, now); // (the one place is his who has the first turn, there or not)
       return false;
     }
+    // THE ACT'S KEEPER always may, and one of the places is his (as an opening goes, he is one like the others)
+    const kept = this.keeper !== null && P !== TURN.alone;
+    if (kept && id === this.keeper) {
+      if (this.places.size > P.max - 1) this.makeRoom(now);
+      return true;
+    }
+    const max = kept ? P.max - 1 : P.max;
     const own = this.places.get(id);
     if (own) {
       own.last = now;
       if (Number.isNaN(own.leaving)) return true;
-      if (this.holder?.id === id) {
+      if (this.holds(id)) {
         own.leaving = now; // (he finishes what he has begun, then goes)
         return true;
       }
@@ -205,21 +323,23 @@ export class SharedTurn {
       if (dist >= P.within + TURN.clear || now - own.leaving > TURN.backAway) this.places.delete(id);
       return false;
     }
-    if (this.places.size < P.max && (id === first || this.firstForPlace(id, now))) {
+    if (this.places.size < max && (id === first || this.firstForPlace(id, now))) {
       this.places.set(id, { since: now, last: now, served: false, leaving: NaN, far: 0 });
       return true;
     }
     this.wait(id, now);
-    // no place is free: who has had his turn makes room, the longest there first; else who has stood there long enough
-    if (this.places.size >= P.max && ![...this.places.values()].some((p) => !Number.isNaN(p.leaving))) {
-      let out: Place | null = null;
-      for (const [k, p] of this.places) {
-        if (k === this.holder?.id || (!p.served && now - p.since < TURN.pressFor)) continue;
-        if (!out || p.since < out.since) out = p;
-      }
-      if (out) out.leaving = now;
-    }
+    if (this.places.size >= max) this.makeRoom(now);
     return false;
+  }
+  /** No place is free: who has had his turn makes room, the longest there first; else who has stood there long enough. One at a time. */
+  private makeRoom(now: number): void {
+    if ([...this.places.values()].some((p) => !Number.isNaN(p.leaving))) return;
+    let out: Place | null = null;
+    for (const [k, p] of this.places) {
+      if (this.holds(k) || (!p.served && now - p.since < TURN.pressFor)) continue;
+      if (!out || p.since < out.since) out = p;
+    }
+    if (out) out.leaving = now;
   }
 
   private wait(id: number, now: number): Waiter {
@@ -242,26 +362,35 @@ export class SharedTurn {
     if (now <= this.stepAt + EPS) return;
     const before = this.stepAt;
     this.stepAt = now;
-    if (this.holder && now > this.holder.latest + EPS) {
-      this.stats.overran++;
-      this.end(this.holder.id, now);
-    }
+    this.overrun(this.blades, now);
+    if (this.far) this.overrun(this.far.lane, now);
     for (const [id, w] of this.waiters) if (now - w.last > TURN.lapse + EPS) this.waiters.delete(id);
-    for (const [id, p] of this.places) if (now - p.last > 2 * FIXED_DT + EPS && id !== this.holder?.id) this.places.delete(id);
-    // the next one: of those who asked in the step before, first the owed, then the longest waiter (the lower id on a tie)
-    this.next = null;
+    for (const [id, p] of this.places) if (now - p.last > 2 * FIXED_DT + EPS && !this.holds(id)) this.places.delete(id);
+    this.blades.next = this.pick(this.blades, now, before);
+    if (this.far) this.far.lane.next = this.pick(this.far.lane, now, before);
+  }
+  private overrun(lane: Lane, now: number): void {
+    if (!lane.holder || now <= lane.holder.latest + EPS) return;
+    this.stats.overran++;
+    this.end(lane.holder.id, now);
+  }
+  /** The next one of a lane: of those who asked in the step before, first the owed, then the longest waiter (the lower id on a tie). */
+  private pick(lane: Lane, now: number, before: number): number | null {
+    let next: number | null = null;
     let best: Waiter | null = null;
     const longest = this.early(now)?.longest ?? false;
     for (const [id, w] of this.waiters) {
       if (w.asked < before - EPS || now - w.asked > 2 * FIXED_DT + EPS) continue;
+      if (this.far && this.laneOf(id) !== lane) continue;
       if (!this.opens(id, now)) continue;
       const longer: number = longest && best ? w.warning - best.warning : 0;
       const earlier: boolean = !best || (Math.abs(longer) > EPS ? longer > 0
-        : w.owed !== best.owed ? w.owed : Math.abs(w.since - best.since) > EPS ? w.since < best.since : id < this.next!);
+        : w.owed !== best.owed ? w.owed : Math.abs(w.since - best.since) > EPS ? w.since < best.since : id < next!);
       if (earlier) {
         best = w;
-        this.next = id;
+        next = id;
       }
     }
+    return next;
   }
 }
