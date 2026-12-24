@@ -819,7 +819,6 @@ export class InkWorldRenderer implements WorldRenderer {
     if (gate) gate.closed = closed;
   }
 
-  private cueClock=0;
   setBerserkerGateOpen(open:boolean) { this.gardenCues?.setGateOpen(open); }
   setPagodaLit(lit:boolean) { this.gardenCues?.setLit(lit); }
 
@@ -833,8 +832,7 @@ export class InkWorldRenderer implements WorldRenderer {
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[], projectiles?: readonly ProjectileView[]) {
     this.tracks?.update(camera.position,time,dt,actors);
     this.bars?.update(time);
-    // (on the picture's clock: game time stands still while a keeper comes in, and his people walk out through this gate)
-    this.gardenCues?.update(this.cueClock+=dt);
+    this.gardenCues?.update(time);
     if(this.finds?.any) this.finds.update(camera,time);
     this.patio?.update(time);
     this.rites?.update(dt);

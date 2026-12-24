@@ -37,7 +37,7 @@ import { WEST } from './westWing';
 export { COURT_GATE, COURT_HEAD_SHRINE, COURT_POSTS, COURT_SPACE, ENTRANCE_SHRINE } from './courtKeepers';
 
 /** THE COURT's SWITCH (not one of `PALACE_STAGES`: two tests turn every one of those on when they restore). */
-export const TEMPLE_COURT_ON = { on: true };
+export const TEMPLE_COURT_ON = { on: false };
 
 type Span = [number, number];
 

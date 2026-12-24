@@ -54,7 +54,7 @@ export const PALACE_GROUND = {
 } as const;
 
 /** THE TEMPLE GARDEN (169 m four-seasons garden): reads every measure from `GARDEN_BIG` (+ unchanged `GARDEN_PLAN.lake`). OFF: the palace as it is. */
-export const TEMPLE_COURT_GROUND_ON = { on: true };
+export const TEMPLE_COURT_GROUND_ON = { on: false };
 const GARDEN_EAST = Math.max(112, GARDEN_BIG.bounds.x1);
 export const TEMPLE_COURT_GROUND = {
   /** level at `GARDEN_PLAN.floor` (68) over `x -57..112, z 833..897` (south of `hallCorner.z = 853` ends at `x = -28`), snapped to 2 m grid */
