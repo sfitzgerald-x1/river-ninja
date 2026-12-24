@@ -1,16 +1,14 @@
 // THE HOLLOW RONIN'S LOCK WINDOW (Sol's round 2 on #436): a visible Ronin whose collision is off (`noBodyContact`) is
-// lockable exactly as on main — the lock rule never keys on `noBodyContact`. His reference fight (the boss coder's
-// journey probe: decent seed 1) with Q pressed at tick 30 and every 4 s — the press at tick 750 meets him visible with
-// his collision off — gives main's trace, byte for byte (MAIN pinned from origin/main a1ff734b with this same file;
-// 84cbaf80, which refused him there, diverges). `RONIN_Q_SIX=1` runs
-// the six reference fights (decent / skilled × seeds 1–3, 180 s) with Q pressed at tick 30 and every 4 s after.
-import { AUTO } from './autoTarget';
+// lockable. The reference fights below are still available as opt-in diagnostics, not pass/fail movement pins.
 import { describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level } from '../../core/contract';
+import { scriptedInput } from '../../core/input';
 import { Rng, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
 import { roninFight } from '../ronin/bots';
+import { at, engage, roninSpawns, setupReal } from '../ronin/testkit';
+import { PHANTOM } from '../shared/tuning';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const ENV = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
@@ -71,17 +69,37 @@ function fight(kind: 'decent' | 'skilled', seed: number, maxTime: number, qEvery
   return { h: h.toString(16), n, r, lockAt30 };
 }
 
-/** origin/main's trace (a1ff734b, this same file) for decent seed 1, 30 s, Q at tick 30 and every 4 s: #9d365087.
- *  (84cbaf80, which refused a bodyless Ronin, gives #d546ba43 — its Q at tick 750 met him with his collision off.) */
-const MAIN_Q30 = ENV.RONIN_Q30_MAIN ?? '9d365087';
-
-describe("the Hollow Ronin's lock window (main's lock rule, not noBodyContact)", () => {
-  it('decent seed 1, Q at tick 30 and every 4 s for 30 s: his trace equals main\u2019s (the Q at tick 750 meets him with his collision off)', { timeout: 900_000 }, () => {
-    AUTO.on = false; // (main's trace: attacks picked as they were then)
-    const f = fight('decent', 1, 30, 240);
-    AUTO.on = true;
-    console.log(`RONINQ30 #${f.h} ticks ${f.n} lock@30 ${f.lockAt30}`);
-    expect(f.h).toBe(MAIN_Q30);
+describe("the Hollow Ronin's lock window", () => {
+  const vanishingRonin = () => {
+    const w = setupReal(roninSpawns(), at(0, 0, -4));
+    w.run(0.05);
+    engage(w);
+    expect(w.ronin.debugStartAttack('step', w.ctx())).toBe(true);
+    // Use the first actual visible, bodyless frame; the exact transition tick is not a lock rule.
+    for (let i = 0; i < 60 && !w.ronin.noBodyContact && (w.ronin.view().presence ?? 1) >= PHANTOM.hittablePresence; i++) w.step();
+    expect(w.ronin.noBodyContact).toBe(true);
+    expect(w.ronin.view().presence ?? 1).toBeGreaterThanOrEqual(PHANTOM.hittablePresence);
+    return w;
+  };
+  const pressQ = (w: ReturnType<typeof vanishingRonin>) => {
+    expect(w.events('lockOn')).toEqual([]);
+    const input = scriptedInput([], ['lock']);
+    input.cameraPos = at(0, 1.5, -7);
+    w.step(input);
+    return w.events('lockOn').map(({ p }) => p.targetId);
+  };
+  it('Q acquires the real Ronin while he is still visible but has no body collision', () => {
+    const w = vanishingRonin();
+    expect(pressQ(w)).toEqual([w.ronin.id]);
+  });
+  it('Q cannot acquire the same Ronin once he is below the visibility threshold', () => {
+    const w = vanishingRonin();
+    const presence = () => w.ronin.view().presence ?? 1;
+    for (let i = 0; i < 60 && presence() >= PHANTOM.hittablePresence; i++) w.step();
+    expect(w.ronin.alive()).toBe(true);
+    expect(w.ronin.noBodyContact).toBe(true);
+    expect(presence()).toBeLessThan(PHANTOM.hittablePresence);
+    expect(pressQ(w)).toEqual([]);
   });
   it.runIf(ENV.RONIN_Q30_ALL === '1')('the six, 8 s, Q at tick 30 only', { timeout: 3_600_000 }, () => {
     const out: string[] = [];
