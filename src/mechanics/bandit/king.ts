@@ -85,7 +85,7 @@ export const KING_AI = {
   reachQueryWithin: 40, // m: OPEN CAMP ruling 4 — the reach check's route query is only made this close (beyond: keep closing)
   reachQueryFar: 70, // m: …and this far (in the stream's bed, the player at the other end of his fort, 42 to 50 m off, he took it for granted that he could reach him, and stood)
   heldStop: 1, // s in the stream without a way and without getting on: he stops pushing against the bank…
-  heldHome: 2, // …and after this many goes up to his court, answer or none (one for a running player never comes)
+  heldHome: 3, // …and after this many goes up to his court without any answer (at once after a "no", also one about a place the player has left)
   unreachableAfter: 1.0, // s of failed reach checks before he counts the player unreachable (hysteresis)
   stallGain: 2, // m he must gain on the player over stallTime s of pursuit, or he stands and throws a while
   stallLegNear: 2, // m: the route legs this close to him when a stall's turn begins are the ones excluded
@@ -1132,7 +1132,7 @@ export class BanditKing implements BossActor {
       this.still.leg = null;
       // down in the stream, and proven that no way leads there, or for heldHome s no answer: up to his court. The straight line ends at the bank, so meanwhile he stands
       const held = this.heldBelow(ctx, goal, 'none');
-      if (goal !== this.post && (held >= KING_AI.heldHome || this.noWayTo(goal)) && this.homeFromBelow()) return this.walkTo(ctx, this.post, 0.5, speed);
+      if (goal !== this.post && (held >= KING_AI.heldHome || this.noWayTo(goal) || (held > 0 && ctx.time - this.noneAt <= held)) && this.homeFromBelow()) return this.walkTo(ctx, this.post, 0.5, speed);
       if (held >= KING_AI.heldStop || (goal === this.post && this.homing)) {
         this.wish = { x: 0, z: 0 };
         return false;
@@ -1509,6 +1509,8 @@ export class BanditKing implements BossActor {
    *  that takes several begins anew each time and never ends (he stood some 4 s so, his way to a place long left). Only while the goal he WANTS moves on, though: he has
    *  others in turn with the player (a place to throw from), and a goal that jumps is another one, asked for at once. */
   private planAsk: { goal: Vec3; want: Vec3; at: number } | null = null;
+  /** When his planner last proved that no way leads to a place he asked about. */
+  private noneAt = -Infinity;
   /** Where no way ends on the goal's own floor, and until when he takes that for proven. */
   private noFloorWay: { goal: Vec3; until: number } | null = null;
   /** Does `goal` lie on a floor more than perchDy above or below his feet? Both it and the floor under it: a player in the middle of a jump is on his own
@@ -1546,6 +1548,7 @@ export class BanditKing implements BossActor {
         // (no way to where the goal was: that says nothing about where it is now, and he asks for that at once)
         this.plan = { goal: asked.goal, path, at: path || distXZ(asked.goal, goal) <= 3 ? ctx.time : -Infinity };
         this.planFull = Array.isArray(r);
+        if (!path) this.noneAt = ctx.time;
       }
     }
     const path = this.plan?.path;
@@ -1608,7 +1611,8 @@ export class BanditKing implements BossActor {
    */
   private updateReach(ctx: SimContext, p: Actor): void {
     if (ctx.time < this.reachCheckAt) return;
-    if (this.homing && !this.plan?.path) return; // (down in the stream, and he has no way up yet: that question first, the step's budget is one)
+    // (down in the stream, and he has no way yet, to the player or up: that question first, the step's budget is one. Asked together, the way came 1.2 s later)
+    if ((this.homing || (this.belowCourt() && distXZ(this.pos, p.pos) > KING_AI.reachQueryWithin)) && !this.plan?.path) return;
     this.reachCheckAt = ctx.time + K.pursuit.reachCheckEvery;
     // while the player is untargetable (a Phase step, the stationary invisibility) "reachable" is never restored: a blink
     // is no evidence of a way to him — the checks still run, and a PROVEN failure still counts (a player who turns

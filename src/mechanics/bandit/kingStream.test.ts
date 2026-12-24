@@ -127,7 +127,10 @@ describe('the Bandit King in the stream, and a player he has no way to', () => {
     expect(a.out, 's until he is out of the stream').toBeLessThanOrEqual(20);
     expect(a.pressed, 's at speed against a bank').toBeLessThanOrEqual(2);
     KING_TEST.stream = false;
-    console.log(told(`the player runs ${name}, the rule off`, play(from, 30, to)));
+    const b = play(from, 30, to);
+    console.log(told(`the player runs ${name}, the rule off`, b));
+    // (where a way leads to him, along the south wall, he comes out by himself: no later with the rule)
+    expect(a.out, 's until he is out, against the rule off').toBeLessThanOrEqual(b.out + 0.5);
     // (from his court: no fewer attacks and no more running than without the rule)
     const d = play(from, 30, to, null);
     KING_TEST.stream = true;
