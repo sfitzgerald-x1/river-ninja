@@ -240,6 +240,10 @@ class Garden {
     this.duel = this.bow = null;
     this.whites.clear();
   }
+  /** Is `id` in any act's company or wave (brought in when its act opens, not pre-spawned at level load)? */
+  deferred(id: number): boolean {
+    return this.actOf.has(id);
+  }
   /** Is it a fault if this one is not in the game? (One of a company comes with his act and takes his time, and leaves as it breaks.) */
   expects(id: number): boolean {
     return !this.broken.has(id) && (!this.actOf.has(id) || this.landed.has(id));
@@ -748,11 +752,13 @@ export class Battles {
         if (off?.length) (out.breakOff ??= []).push({ groupId: spec.groupId, ids: off });
         continue;
       }
+      // (deferred groundWhileAlive parts — e.g. Autumn's pagoda archers in acts[2].company — must already be off in Spring/Summer before they arrive, and on as soon as they do)
+      this.syncDeferredParts(ctx.physics, run, left);
       const p = ctx.player, inside = !!p && onActiveGround(ctx.physics, spec, p.pos.x, p.pos.z, p.pos.y);
       // (with companies, the 10 s outside count only on ground of NO company: standing on a fallen company's ground is inside the battle; the Lead c274c8a6)
       // (acts with a ground of their own: as one opens the clock stands a while, wherever he is. On the strip it stands too, and he is warned from the first step)
       const walks = !!garden?.walksOver(ctx.dt, p?.pos), strip = !walks && !!p && inside && !!garden && !onActiveGround(ctx.physics, spec, p.pos.x, p.pos.z, p.pos.y, false);
-      this.closeParts(ctx.physics, run); // (after those looks: the step in which the last of them falls still counts as inside)
+      this.closeParts(ctx.physics, run, left); // (after those looks: the step in which the last of them falls still counts as inside)
       if (!spec.ground || !p || !p.alive() || inside || walks) {
         run.visit = 0;
         run.passageT = 0;
@@ -881,11 +887,33 @@ export class Battles {
       }
     }
   }
+  /** Before reading onActiveGround: a groundWhileAlive part whose ids come with an act's company/wave is off before any of them has arrived, and turns on as soon as one is alive in the sim. */
+  private syncDeferredParts(world: PhysicsWorld, run: Run, left: readonly Member[]): void {
+    const g = run.garden;
+    if (!g) return;
+    const up = new Set(left.map((a) => a.id));
+    groundParts(run.spec)?.forEach((part, i) => {
+      if (!part.ids.every((id) => g.deferred(id))) return;
+      const arrived = part.ids.some((id) => up.has(id) || run.fallen.has(id));
+      const off = !arrived;
+      if (off && !run.partsOff.has(i)) {
+        run.partsOff.add(i);
+        setGroundPartOff(world, run.spec.groupId, i, true);
+      } else if (arrived && part.ids.some((id) => up.has(id)) && run.partsOff.has(i)) {
+        run.partsOff.delete(i);
+        setGroundPartOff(world, run.spec.groupId, i, false);
+      }
+    });
+  }
   /** GROUND ONLY WHILE ONE OF THEM LIVES (Battle.groundWhileAlive): once all `ids` of a part have fallen it is outside, from the next step until the attempt starts over.
    *  Whoever else is up there, the Sorceress on her perch, does not keep it. */
-  private closeParts(world: PhysicsWorld, run: Run): void {
+  private closeParts(world: PhysicsWorld, run: Run, left: readonly Member[]): void {
+    const up = new Set(left.map((a) => a.id));
     groundParts(run.spec)?.forEach((part, i) => {
-      if (run.partsOff.has(i) || !part.ids.every((id) => run.fallen.has(id))) return;
+      const done = run.garden && part.ids.every((id) => run.garden!.deferred(id))
+        ? !part.ids.some((id) => up.has(id))
+        : part.ids.every((id) => run.fallen.has(id));
+      if (run.partsOff.has(i) || !done) return;
       run.partsOff.add(i);
       setGroundPartOff(world, run.spec.groupId, i, true);
     });
