@@ -54,8 +54,8 @@ export function onGround(ground: readonly Box3[], x: number, z: number): boolean
   return false;
 }
 
-/** Boxes that are battle ground only WHILE ONE OF `ids` LIVES (the garden's tower and its three archers; the Lead, 3ff04285). After the last of them they are outside for the player. */
-export interface GroundWhileAlive { readonly boxes: readonly Box3[]; readonly ids: readonly number[] }
+/** Boxes that are battle ground only WHILE ONE OF `ids` LIVES (the garden's tower and its three archers; the Lead, 3ff04285, 07b4d713). With `above`, only feet at or above it are on the part. */
+export interface GroundWhileAlive { readonly boxes: readonly Box3[]; readonly ids: readonly number[]; readonly above?: number }
 /** (until the field is in the contract) */
 export type BattleWithParts = Battle & { groundWhileAlive?: readonly GroundWhileAlive[] };
 /** Its parts of that kind; undefined: none, as most. (They add to a `ground`: companies have none of their own.) */
@@ -82,14 +82,23 @@ export function setGroundPartOff(world: PhysicsWorld, groupId: number, index: nu
   if (off) s.add(index);
   else s.delete(index);
 }
-/** On this battle's ground as it is now, for the PLAYER (and an outsider): its `ground`, and every part one of whose `ids` lives. */
-export function onActiveGround(world: PhysicsWorld, b: Battle, x: number, z: number): boolean {
+/** On this battle's ground as it is now, for the PLAYER (and an outsider): its `ground`, and every part one of whose `ids` lives. With `part.above`, only feet at or above it are on the part (so standing/jumping beneath a balcony stays on `ground`). */
+export function onActiveGround(world: PhysicsWorld, b: Battle, x: number, z: number, y?: number): boolean {
   if (!b.ground) return false;
-  if (onGround(b.ground, x, z)) return true;
   const parts = groundParts(b);
-  if (!parts) return false;
-  const off = PARTS_OFF.get(world)?.get(b.groupId);
-  return parts.some((p, i) => !off?.has(i) && onGround(p.boxes, x, z));
+  if (parts) {
+    const off = PARTS_OFF.get(world)?.get(b.groupId);
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      if (!onGround(p.boxes, x, z)) continue;
+      if (p.above !== undefined) {
+        if (y !== undefined && y >= p.above) return !off?.has(i);
+        continue;
+      }
+      if (!off?.has(i)) return true;
+    }
+  }
+  return onGround(b.ground, x, z);
 }
 
 const WON = new WeakMap<PhysicsWorld, Set<number>>();
@@ -166,7 +175,7 @@ const idOf = (enemy: object): number | undefined => (enemy as { id?: number }).i
 /** Is x/z on the wrong side of an unwon battle's edge for this enemy: a member off his ground, anyone else on it? With companies a member's
  *  ground is his own company's alone, and a fallen company's is closed to nobody. (A wisp has no company: all their grounds are its own, to the end.)
  *  `his`: x/z is where the player stands or threw from, no place of the enemy's own; only then is a part whose `ids` are down (GroundWhileAlive) outside for a member. */
-export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: number, his = false): boolean {
+export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: number, his = false, y?: number): boolean {
   const all = world.level.battles;
   if (!all) return false;
   const g = groupOf(enemy), won = WON.get(world), asleep = ASLEEP.get(world);
@@ -175,7 +184,7 @@ export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: numb
     const cs = companiesOf(b);
     if (!cs) {
       const mine = b.groupId === g;
-      if (b.ground && (mine && !his ? onGround(everGround(b)!, x, z) : onActiveGround(world, b, x, z)) !== mine) return true;
+      if (b.ground && (mine && !his ? onGround(everGround(b)!, x, z) : onActiveGround(world, b, x, z, y)) !== mine) return true;
     } else if (b.groupId !== g) {
       if (onCompanies(world, b.groupId, cs, x, z)) return true;
     } else {
@@ -201,7 +210,7 @@ function looksOn(world: PhysicsWorld, enemy: object, x: number, z: number): bool
  *  Lead 859f8e5e, fba43511: she could not see him, and his throws struck her all the same). */
 export function edgeBetween(ctx: SimContext, enemy: object, him: { id: number; pos: Vec3 } | null): boolean {
   return !!ctx.level.battles && !!him && him.id === ctx.player?.id
-    && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || (wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z, true) && keepsToEdge(ctx.physics, enemy as Actor) && !looksOn(ctx.physics, enemy, him.pos.x, him.pos.z)));
+    && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || (wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z, true, him.pos.y) && keepsToEdge(ctx.physics, enemy as Actor) && !looksOn(ctx.physics, enemy, him.pos.x, him.pos.z)));
 }
 const classOf = (e: EnemySpawn): string => e.boss ?? (e.kind === 'ninja' ? e.class ?? 'blade' : e.kind);
 const KEEPS = new WeakMap<Actor, boolean>();
