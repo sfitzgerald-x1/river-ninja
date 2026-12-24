@@ -100,8 +100,10 @@ export const COURT = {
   /** beside the great stair and the gatehouse: walls of 1 m each */
   /** THE FORECOURT's LOW WALLS (3 m) and the ones beside the great stair rise to the hall's own wall: over them he came onto closed ground and was put back (the user: "its clearly reachable within the jump skill of
    *  the ninja, but we have made it a no-go zone. Just make it not reachable physically"). `gone`: the steps in its two corners, and the basin before the doors ("idk what this does"): the shrine at the head of the stair heals */
-  yard: { top: 86.6, gone: ['guardian-plinth', 'forecourt-basin'], gate: 8 },
-  beside: { top: 86.6, walls: [{ x0: -10, z0: 900, x1: -9, z1: 916 }, { x0: -9, z0: 900, x1: -8, z1: 916 }, { x0: 8, z0: 900, x1: 9, z1: 916 }, { x0: 9, z0: 900, x1: 10, z1: 916 }, { x0: -10, z0: 898, x1: -9, z1: 900 }, { x0: 9, z0: 898, x1: 10, z1: 900 }] as Rect[] },
+  /** `west`: only what stands west of the great stair rises. EAST OF IT THE TEMPLE IS SEEN FROM THE GARDEN's STEPS, over the low walls and nothing else (the most important view there is): there the ground behind them is filled to the forecourt's floor
+   *  instead, a ledge he may stand on and come back from, as far as a wall at its end, where the inner wall is higher too */
+  yard: { top: 86.6, west: -8, gone: ['guardian-plinth', 'forecourt-basin'], gate: 8, ledge: { x0: 10, z0: GROUND.z1 + 1, x1: 24, z1: 906, top: 78 }, end: { x0: 24, z0: GROUND.z1 + 1, x1: 25, z1: 906 } },
+  beside: { top: 81, walls: [{ x0: -10, z0: 900, x1: -9, z1: 916 }, { x0: -9, z0: 900, x1: -8, z1: 916 }, { x0: 8, z0: 900, x1: 9, z1: 916 }, { x0: 9, z0: 900, x1: 10, z1: 916 }, { x0: -10, z0: 898, x1: -9, z1: 900 }, { x0: 9, z0: 898, x1: 10, z1: 900 }] as Rect[] },
 
   // the closing walls
   inner: { z0: GROUND.z1, z1: GROUND.z1 + 1, top: 79, west: [GROUND.x0, -9] as Span, east: [9, GROUND.x1] as Span,
@@ -140,7 +142,7 @@ export const COURT = {
     // what is left of the storehouse alleys and the yard north of them, up to the stairwell's wall
     box3(GROUND.x0, 55, WEST.s4.z0, WEST.s4.x0, 77, WEST.west.z1),
     // east of the great stair, out to the east wall's outer face: the low ground behind the inner wall and what is left of the slot gorge (its floor 70), up to the upper ward's edge
-    box3(10, 55, BEHIND, EAST_OUT, 77, 906),
+    box3(25, 55, BEHIND, EAST_OUT, 77, 906),
     box3(30, 55, 906, EAST_OUT, 77, 916),
     // ... and over it where the mountain rises right behind that wall: whoever slides off its top on that side comes to rest high on the slope
     box3(62, 55, GROUND.z1 + 1, EAST_OUT, 90, 906),
@@ -383,7 +385,7 @@ function greatStair(S: Site): void {
 const stairHead = ({ b }: Site) => { const G = COURT.great; b.block(G.x0, G.z1, G.x1, G.head, G.top, 'stone', 'forecourt-floor'); };
 const threshold = ({ b }: Site) => { const H = COURT.threshold; for (const [x0, x1] of H.x) b.slab(x0, 77.4, H.z0, x1, H.top, H.z1, 'stone', 'forecourt-floor'); };
 const headScreens = ({ b }: Site) => { const G = COURT.great, H = COURT.headScreens; for (const [x0, x1] of H.x) b.slab(x0, G.top, H.z0, x1, H.top, H.z1, 'stone', 'forecourt-screen').slideTop = true; };
-const besideStair = (S: Site) => { for (const r of COURT.beside.walls) wall(S, r, COURT.beside.top); };
+const besideStair = (S: Site) => { for (const r of COURT.beside.walls) wall(S, r, r.x1 <= COURT.yard.west ? COURT.yard.top : COURT.beside.top); };
 
 // ---------------------------------------------------------------------------------------------- the closing walls
 function innerWall(S: Site): void {
@@ -507,12 +509,15 @@ function westGap(S: Site): void {
 
 /** After the west gap, which is filled as high as the walls beside it. */
 function closedYard(S: Site): void {
-  const { top, gone, gate } = COURT.yard, C = FORECOURT.court, level = S.level;
+  const { top, west, gone, gate, ledge, end } = COURT.yard, C = FORECOURT.court, level = S.level;
   removeSolids(S, (s) => gone.includes(s.tag ?? ''));
   const low = level.solids.filter(({ tag, slideTop, box: { min, max } }) => (tag === 'temple-wall' || tag === 'wall-post') && slideTop && max.y < 81.5
     && max.x > C.x0 - 0.2 && min.x < C.x1 + 0.2 && max.z > C.z0 - 0.2 && min.z < C.z1 + 0.2);
   if (!low.length) throw new Error("the temple's garden: the forecourt has no low walls");
-  for (const s of low) { const { min, max } = s.box; reshape(S, s, box3(min.x, min.y, min.z, max.x, r3(top + (s.tag === 'wall-post' ? 0.1 : 0)), max.z)); }
+  for (const s of low) { const { min, max } = s.box; if (max.x <= west) reshape(S, s, box3(min.x, min.y, min.z, max.x, r3(top + (s.tag === 'wall-post' ? 0.1 : 0)), max.z)); }
+  S.b.clearAround(ledge.x0, ledge.z0, end.x1, ledge.z1);
+  S.b.solid(box3(ledge.x0, Math.min(COURT.foot, S.b.low(ledge.x0, ledge.z0, ledge.x1, ledge.z1) - 0.6), ledge.z0, ledge.x1, ledge.top, ledge.z1), 'stone', 'forecourt-floor');
+  wall(S, end, top);
   const doors = (level.barredGates ?? []).find((g) => g.id === gate);
   if (doors) delete doors.heal;
 }

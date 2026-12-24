@@ -52,4 +52,20 @@ describe('from the top of the steps to the seal', () => {
     expect(behind(P.rocks)).toEqual([]);
     expect(behind([[31, 881]]), 'the control: where it stood').toHaveLength(1);
   });
+
+  it('over the wall the temple stands free: from the landing no wall of the forecourt hides its front', () => {
+    const hidden = (level: Level) => {
+      const ph = new PhysicsWorld(level), T = P.terrace, up = T.top - P.floor, seen: number[] = [];
+      // (his hall's front under its roof, z 935: the upper half of it, from its west end to its east end)
+      for (const x of [-16, -8, 0, 8, 16]) for (const y of [14.5, 16, 17.5]) {
+        const hit = ph.raycast({ x: T.view[0], y: F + up + 2.6, z: T.view[1] }, { x, y: F + y, z: 934.5 });
+        if (hit && hit.point.z < 930) seen.push(x);
+      }
+      return seen.length;
+    };
+    expect(hidden(L)).toBeLessThanOrEqual(5);
+    // THE CONTROL: the low walls east of the stair as high as the hall, as they stood for an hour
+    const high = L.solids.map((s) => (s.tag === 'temple-wall' && s.box.min.x > 8 && s.box.max.z < 908 ? { ...s, box: box3(s.box.min.x, s.box.min.y, s.box.min.z, s.box.max.x, F + 18.6, s.box.max.z) } : s));
+    expect(hidden({ ...L, solids: high })).toBeGreaterThan(hidden(L));
+  }, 600_000);
 });
