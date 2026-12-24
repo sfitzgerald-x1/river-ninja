@@ -107,7 +107,7 @@ const ARM_OUT: Clock = new WeakMap();
 const JOIN_HOLD = 0.5;
 /** (a battle) s between two choices of the place while it waits, gone, for its turn. */
 const PLACE_AGAIN = 0.25;
-/** (a battle) s its first strike from the ground waits for the player to look at it. */
+/** (a battle) s a strike from the ground waits for the player to look at it. */
 const SHOWN_WAIT = 3;
 /** (a battle) s the turn may outlast the cut its warning announced. */
 const TURN_SLACK = 0.1;
@@ -2221,7 +2221,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   private keptAt = -Infinity;
   /** It has risen or joined and warned of nothing since: its first strike is one the player sees come. */
   private fresh = false;
-  /** s its first strike from the ground has waited for the player to look. */
+  /** s its next strike from the ground has waited for the player to look. */
   private unshown = 0;
   /** May it press the player on foot? */
   private mayClose = true;
@@ -2275,11 +2275,11 @@ export class PhantomActor implements EnemyActor, Hunter {
     return battleOf(ctx.level, this.groupId) ? this.groupId : null;
   }
   /** Gone, a place chosen for its strike: may its portal open now? While it waits the place is kept good: near where he is, free, and in his
-   *  view for a first strike and as the battle opens. Its position is that place, so that the runner can tell whether he sees it. */
+   *  view if any place there is free. Its position is that place, so that the runner can tell whether he sees it. */
   private turnWhileGone(ctx: SimContext): boolean {
     const t = this.squad?.turn, p = ctx.player;
     if (!t || !p || !p.alive() || !this.appearAt) return true;
-    const show = this.fresh || t.limit(ctx.time) === TURN.alone;
+    const show = true; // (every return, not the first alone)
     const filter = this.appearFilter(this.seqFrom ?? this.pos), d = distXZ(this.appearAt, p.pos);
     const unseen = show && !this.shownAt(ctx, p, this.appearAt);
     const stale = unseen || d < PHANTOM.appearDistMin - 0.5 || d > PHANTOM.appearDistMax + 0.5 || !this.spotOk(ctx, this.appearAt, filter);
@@ -2302,10 +2302,10 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (show && ctx.time > this.noneInView && !this.shownAt(ctx, p, this.appearAt)) return false;
     return this.myTurn(ctx);
   }
-  /** A strike from where it stands: its turn, and for a first one the player looks at it (or has not for SHOWN_WAIT s). */
+  /** A strike from where it stands: its turn, and the player looks at it (or has not for SHOWN_WAIT s). */
   private turnOnFoot(ctx: SimContext): boolean {
     const p = ctx.player;
-    if (this.fresh && this.squad?.turn && p && !this.shownAt(ctx, p, this.pos) && this.unshown < SHOWN_WAIT) {
+    if (this.squad?.turn && p && !this.shownAt(ctx, p, this.pos) && this.unshown < SHOWN_WAIT) {
       this.unshown += ctx.dt;
       return false;
     }

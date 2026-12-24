@@ -122,6 +122,27 @@ export const BERSERKER_AI = {
   hopFlight: 0.5,
   hopApex: 0.8,
   hopRecover: 0.15,
+  /** THE WAY ON FOOT to a player overhead (`wayTo`, `followWay`). */
+  climb: {
+    again: 2, // s from an answer to the next question, while the player stays out of his leap
+    soon: 0.3, // s ... once the player has moved to another place
+    moved: 3, // m that count as another place (or 1 m of height)
+    stands: 0.25, // m over the floor: higher, the player is in the air and nothing is asked about him
+    low: 0.6, // m over the terrain: up to here he is on the ground, not on a deck
+    plain: 10, // m: up to here, on one floor, he looks whether he can simply walk to the player ...
+    look: 0.1, // ... every so many s
+    noHop: 1.6, // s without headway toward a player below him before he asks for the stair down
+    join: 15, // m of a new way's beginning on which he may get onto it
+    off: 2.5, // m from it at which he is no longer on it
+    fallen: 1.5, // m under or over it: likewise
+    near: 0.9, // m from a point of it, and ...
+    level: 0.5, // ... m of height, at which it is passed; ...
+    exact: 0.4, // ... on a stair or a deck this near, or beside it and beyond
+    ahead: 0.45, // m he looks ahead on it
+    jump: 0.4, // s without headway before he hops at what holds him
+    stuck: 1.2, // s without headway before he asks again
+    giveUp: 3, // s ... before he takes it for none
+  },
   /** THE PLAYER'S BERSERK (shared/berserkRespect.ts has the rule's own numbers: how fast he may give ground, how far off he keeps). */
   respect: {
     cool: 0.5, // s after it ends before he opens a warning again

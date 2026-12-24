@@ -21,7 +21,7 @@ const build = (seed: number): Level => {
 };
 const [cx, cz] = C.ring.at, [wx, wz] = C.well.at, entry = SLIDE_TOP_ALLOWLIST.find((q) => q.name.includes('giant cherry'))!;
 /** this clearing's well: the valley has others, and which one comes first depends on what else is switched on */
-const wellOf = (level: Level) => level.solids.find((s) => s.tag === 'well' && Math.hypot((s.box.min.x + s.box.max.x) / 2 - wx, (s.box.min.z + s.box.max.z) / 2 - wz) < 0.5)!;
+const wellOf = (level: Level) => level.solids.find((s) => s.tag === 'heart-well-roof' && Math.hypot((s.box.min.x + s.box.max.x) / 2 - wx, (s.box.min.z + s.box.max.z) / 2 - wz) < 0.5)!;
 
 describe('the giant cherry in the campfire’s clearing', () => {
   it.each([1, 2, 3])('seed %i: exactly one piece is the entry’s, and no other wide top but the well’s stand-in is reported', (seed) => {

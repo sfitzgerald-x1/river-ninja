@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { sightAlpha, sightSelect, sightVertex } from '../ink/sight';
+import { sightAlpha, sightFragment, sightSelect, sightVertex } from '../ink/sight';
 import { riverGeometry } from './river';
 import { tributaryWash, type Junction } from './tributary';
 import { riverWash, type Mouth } from './confluence';
@@ -283,10 +283,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       #include <fog_pars_fragment>
       varying vec3 p,n,tint;
       varying float finish;
-      #ifdef INK_SIGHT
-        uniform float sightPass;
-        varying float vGhost;
-      #endif
+      ${sightFragment}
       uniform sampler2D field;
       uniform vec3 sun;
       #ifdef YARD_LAMPS
@@ -428,6 +425,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         #ifdef DEN_MAPLE
           uniform vec3 denRoot;
           uniform sampler2D denCarpet;
+        #endif
+        #ifdef CHERRY_FALL
+          uniform sampler2D cherryCarpet;
+          uniform vec3 cherryRoot;
         #endif
         #ifdef GLADE
           uniform vec4 glade;
@@ -654,6 +655,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               vec4 print=texture2D(denCarpet,.5+litter.xz/34.);
               float dry=1.-smoothstep(.12,.68,abs(litter.y));
               paperInk=mix(paperInk,print.rgb*(.62+.54*level+.32*grain),print.a*dry);
+            }
+          #endif
+          #ifdef CHERRY_FALL
+            vec3 fallen=p-cherryRoot;
+            if(dot(fallen,fallen)<225.) {
+              vec4 blossom=texture2D(cherryCarpet,.5+fallen.xz/30.);
+              float floorPetals=1.-smoothstep(.16,.64,abs(fallen.y));
+              paperInk=mix(paperInk,blossom.rgb*(.53+.58*level+.32*grain),blossom.a*floorPetals);
             }
           #endif
           #ifdef GLADE

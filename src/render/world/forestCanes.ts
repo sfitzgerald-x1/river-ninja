@@ -1,10 +1,13 @@
 import * as T from 'three';
+import { bodySight } from '../ink/sight';
+import { playerView } from './looseCover';
 import type { CharacterView, Level } from '../../core/contract';
 import { Rng, type Box3 } from '../../core/math';
 import { forestScarf, forestWeather } from '../ink/forest';
 import { type ForestFloor, huntWeather } from './forestFloor';
 import { CaneMotion, hunterSight } from './caneMotion';
 import { forestStep } from './forestCliff';
+import type { BodyCover } from './bodyCover';
 
 /** Feather across the shelf, never on the roofs or the lower trail. */
 export function shelfView({x,y,z}:T.Vector3) {
@@ -41,11 +44,15 @@ function spray() {
   const map=new T.CanvasTexture(c); map.colorSpace=T.SRGBColorSpace; return map;
 }
 
-const vertex=`
-attribute vec4 root, bend;
+const protection=bodySight+`
 uniform vec3 chest;
+varying vec3 caneRay;
+flat varying float hiddenCane;`;
+const vertex=protection+`
+attribute vec4 root, bend;
 uniform vec4 hunters[3];
 uniform int visibleHunters;
+uniform float groveStrength;
 uniform vec2 shelf;
 attribute float glow;
 #ifdef LEAF
@@ -99,13 +106,19 @@ void main(){
   vec2 offset=bend.xy*(1.+bow/max(1.,length(bend.xy)))+(t<.32?.32*slope:t)*lean;
   if(t>=0.) p.xz+=offset;
   p.y+=max(0.,t)*h;
+  vec2 right=d>.001?vec2(-rel.y,rel.x)/d:vec2(1.,0.);
+  caneRay=p-cameraPosition;
+  caneRay.xz+=right*spread;
+  hiddenCane=0.;
   // Chase-camera sight corridor is strictly visual. Narrow only stems in
   // front of the ninja, independently of their displacement in the world.
-  if(d<17. && chest.y>0.) {
+  if(d<17. && chest.y>0. && groveStrength>0.) {
     // Like CaneScreens: measure to the vertical span. Both draws share this axis.
     float y=cameraPosition.y-root.y;
     float dy=y-clamp(y,0.,h);
-    if(dot(rel,rel)+dy*dy<4.) { gl_Position=vec4(2.,2.,2.,1.); return; }
+    float range2=dot(rel,rel)+dy*dy;
+    bool lens=range2<4.;
+    if(lens && groveStrength==1.) hiddenCane=1.;
     vec2 eye=cameraPosition.xz, delta=bend.xy-rel;
     float gap=min(opening(chest.xz-eye,delta),
       min(opening(silk.xy-eye,delta),opening(silk.zw-eye,delta)));
@@ -149,14 +162,17 @@ void main(){
     // outlines each of those as a black thread. Cull the entire instance
     // (all rings share the same sight value), including its attached sprays,
     // before the remaining width falls below a brush stroke at 1080p.
+    sight=mix(1.,lens?0.:sight,groveStrength);
     float radius=mix(.054,.115,r)*sight;
     if(sight<1. && radius*projectionMatrix[1][1]<.009*max(.1,d)) {
-      gl_Position=vec4(2.,2.,2.,1.);return;
+      hiddenCane=1.;
     }
     spread*=sight;
   }
-  vec2 right=d>.001?vec2(-rel.y,rel.x)/d:vec2(1.,0.);
   p.xz+=right*spread;
+  // A tilted view can put the foot of a lens cane past the runner. Keep
+  // its actual geometry for the depth veto instead of clipping vertices.
+  if(hiddenCane>0. || !beforePlayer(caneRay,chest-cameraPosition)) p=cameraPosition+caneRay;
   float mist=1.-exp(-mix(.00108,.000116,shelf.x)*d*d);
   // Keep the near wash. Seen from the climb, let the snow mist cool
   // rather than bleaching every distant shaft to the same paper white.
@@ -172,13 +188,14 @@ void main(){
   #endif
   gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
 }`;
-const fragment=`
+const fragment=protection+`
 varying vec4 tint; varying vec2 ink;
 uniform sampler2D spray;
 #ifdef LEAF
   varying float spill;
 #endif
 void main(){
+  if(hiddenCane>0. && beforePlayer(caneRay,chest-cameraPosition)) discard;
   #ifdef LEAF
     vec4 m=texture2D(spray,ink);
     // Let the snow stroke fall through its own spray card. No new mesh,
@@ -207,8 +224,10 @@ void main(){
 }`;
 
 export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
-  scene:T.Scene, group:T.Group, cover:readonly Box3[]) {
+  scene:T.Scene, group:T.Group, cover:readonly Box3[],body?:BodyCover) {
   const motion=new CaneMotion(roots);
+  const groveStrength=body?.strength??{value:1};
+  if(body) body.snow=(cover,eye)=>motion.sample(cover,eye);
   const hunters={value:Array.from({length:3},()=>new T.Vector4())},visibleHunters={value:0};
   const enabled=!!forestStep(level)?.gorge.length;
   const shelf=new T.Vector2(0,enabled?1:0);
@@ -246,7 +265,7 @@ export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
     geo.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
     geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2)); geo.setIndex(idx); geo.instanceCount=rows.count;
     geo.boundingSphere=bounds.getBoundingSphere(new T.Sphere());
-    const mat=new T.ShaderMaterial({defines:leaf?{LEAF:1}:{}, uniforms:{hunters,visibleHunters,shelf:{value:shelf},chest:{value:chest},silk:{value:silk},spray:{value:leaf?spray():null}},
+    const mat=new T.ShaderMaterial({defines:leaf?{LEAF:1}:{}, uniforms:{hunters,visibleHunters,groveStrength,shelf:{value:shelf},chest:{value:chest},silk:{value:silk},spray:{value:leaf?spray():null}},
       vertexShader:vertex, fragmentShader:fragment, side:T.DoubleSide, depthWrite:true, blending:T.NoBlending});
     const mesh=new T.Mesh(geo,mat); mesh.name=leaf?'Cane sprays':'Cane shafts';
     mesh.renderOrder=leaf?1:-1; group.add(mesh);
@@ -255,10 +274,10 @@ export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
   return {
     update(camera:T.PerspectiveCamera,dt:number,actors?:readonly CharacterView[]) {
       shelf.x=enabled?shelfView(camera.position):0;
-      const hero=actors?.find(a=>a.kind==='player');
+      const hero=playerView(actors);
       const scarf=forestScarf.get(scene);
       if(hero && !camera.userData.overview && camera.position.distanceToSquared(hero.pos)<256) {
-        chest.copy(hero.pos).setY(1);
+        chest.copy(hero.pos).y+=.6*hero.height;
         const points=scarf?.points;
         const mid=points?.[points.length>>1]??hero.pos, end=points?.at(-1)??hero.pos;
         silk.set(mid.x,mid.z,end.x,end.z);

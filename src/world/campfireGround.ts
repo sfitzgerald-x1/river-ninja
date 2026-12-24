@@ -8,7 +8,7 @@ import { smoothstep } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import type { LevelBuilder } from './builder';
 
-export const CAMPFIRE_GROUND_ON = { on: false };
+export const CAMPFIRE_GROUND_ON = { on: true };
 
 export const CAMPFIRE_GROUND = {
   /** the ring's centre (x, z), its radius and its height */

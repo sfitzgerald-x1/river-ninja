@@ -106,7 +106,9 @@ for (const seed of SEEDS)
       ]);
       expect(UP).toBeGreaterThan(0.45); // (he steps up 0.4 m)
       const mine = new Set(fills.map((s) => s.id));
-      expect(L.solids.filter((s) => !mine.has(s.id))).toEqual(bare.solids);
+      // (piece for piece without its number: the audience hall is built after the fill, so its pieces are numbered three higher with it)
+      const plain = (list: typeof L.solids) => list.map((s) => ({ ...s, id: 0 }));
+      expect(plain(L.solids.filter((s) => !mine.has(s.id)))).toEqual(plain(bare.solids));
       expect(L.terrain).toEqual(bare.terrain);
       // (no crack behind it instead: the hill meets its outer edge less than a body's half width under its top; at the north end the ground falls away to the deck)
       for (const s of fills.slice(0, 2)) {

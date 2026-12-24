@@ -5,7 +5,7 @@
 //  b. the shape: the old width free between the railings, the rise, no high step, no gap, no hollow, no shared plane;
 //  c. the real player walks, sprints, jumps and double-jumps across, both ways, and stops nowhere;
 //  d. a blade follows him across, both ways, and does not stall;
-//  e. nobody is held along the railings, at a post, at an end, beside the bridge, or on top of a railing or post;
+//  e. nobody is held along the railings, at a post, at an end, beside the bridge, or on top of a railing or post (on an `openEdge` bridge he may stand there, and walks off freely);
 //  f. the level written to a file and read back has every piece, with its group and tag.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { BODY_SIZE, FIXED_DT, type Level, type Solid } from '../../core/contract';
@@ -20,6 +20,7 @@ import { realPlayer } from '../realTries.testkit';
 import { capExitProblems, slideTopProblems } from '../slideTop';
 import { STRETCH_OF } from '../stretch';
 import { bodySurvey } from '../bodySurvey';
+import { BANDIT_MOAT_ON } from '../banditMoat';
 import { EMPRESS_COURT_BRIDGE, HAMLET_BROOK_BRIDGE, KING_FORT_BRIDGE, SNOW_BROOK_BRIDGE, WOOD_BRIDGE_ON, WOOD_BRIDGE_TAGS, WOOD_BRIDGES, type WoodBridgeSpec } from './woodBridge';
 
 const SEEDS = [1, 2, 3];
@@ -32,13 +33,15 @@ const at = (q: Vec3) => `(${q.x.toFixed(2)}, ${q.y.toFixed(2)}, ${q.z.toFixed(2)
 /** from a to b, both included, at most `step` apart */
 const span = (a: number, b: number, step: number, n = Math.max(1, Math.ceil((b - a) / step - 1e-9))) => Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n);
 
-const make = (seed: number, on: boolean): Level => {
-  const was = WOOD_BRIDGE_ON.on;
+const make = (seed: number, on: boolean, moat = true): Level => {
+  const was = WOOD_BRIDGE_ON.on, wasMoat = BANDIT_MOAT_ON.on;
   WOOD_BRIDGE_ON.on = on;
+  BANDIT_MOAT_ON.on = moat;
   try {
     return buildJourney(seed);
   } finally {
     WOOD_BRIDGE_ON.on = was;
+    BANDIT_MOAT_ON.on = wasMoat;
   }
 };
 /** both levels of a seed, built once for every bridge */
@@ -163,16 +166,18 @@ export function testWoodBridge(spec: WoodBridgeSpec): void {
       expect(deck.at(-1)!.box.max.y).toBeCloseTo(top, 3);
       const rise = Math.max(...deck.map((s) => s.box.max.y)) - top;
       expect(Math.abs(rise - spec.rise)).toBeLessThanOrEqual(0.02);
-      // the railings and posts: outside the walked width, slide-off
+      // the railings and posts: outside the walked width; slide-off, or free to stand on where the spec says so
       const edge = [...rails, ...posts];
-      expect(edge.every((s) => s.slideTop === true)).toBe(true);
+      expect(edge.every((s) => (spec.openEdge ? !s.slideTop && s.climbable !== false : s.slideTop === true))).toBe(true);
       expect(deck.some((s) => s.slideTop)).toBe(false);
       for (const s of edge) if (vOf(s.box.max) > v0 + E && vOf(s.box.min) < v1 - E) bad.push(`#${s.id} (${s.tag}) stands in the walked width`);
       if (spec.rail) for (const side of [-1, 1]) {
         const row = rails.filter((s) => sideOf(s) === side).sort((a, b) => uOf(a.box.min) - uOf(b.box.min));
         const inset = spec.posts?.side ?? 0;
-        expect(uOf(row[0].box.min)).toBeCloseTo(u0 + inset, 6);
-        expect(uOf(row.at(-1)!.box.max)).toBeCloseTo(u1 - inset, 6);
+        const loU = u0 + (spec.insetLo ?? 0);
+        expect(uOf(row[0].box.min)).toBeCloseTo(loU + inset, 6);
+        const hiU = u1 - (spec.insetHi ?? 0);
+        expect(uOf(row.at(-1)!.box.max)).toBeCloseTo(hiU - inset, 6);
         row.forEach((s, i) => {
           if (i && Math.abs(uOf(s.box.min) - uOf(row[i - 1].box.max)) > E) bad.push(`#${s.id}: a gap in the railing before it`);
           if (Math.abs(vOf(s.box.max) - vOf(s.box.min) - spec.rail!.width) > E) bad.push(`#${s.id}: not ${spec.rail!.width} m wide`);
@@ -185,8 +190,9 @@ export function testWoodBridge(spec: WoodBridgeSpec): void {
         const P = spec.posts;
         expect(posts.length).toBe(4);
         for (const s of posts) {
-          const mid = (uOf(s.box.min) + uOf(s.box.max)) / 2, lo = mid < (u0 + u1) / 2;
-          expect(mid).toBeCloseTo(lo ? u0 + P.side / 2 : u1 - P.side / 2, 6);
+          const loU = u0 + (spec.insetLo ?? 0), hiU = u1 - (spec.insetHi ?? 0);
+          const mid = (uOf(s.box.min) + uOf(s.box.max)) / 2, lo = mid < (loU + hiU) / 2;
+          expect(mid).toBeCloseTo(lo ? loU + P.side / 2 : hiU - P.side / 2, 6);
           const lamp = (P.lampCorners as readonly string[]).includes(`${lo ? 'lo' : 'hi'}${sideOf(s) < 0 ? '-' : '+'}`);
           expect(s.tag).toBe(lamp ? WOOD_BRIDGE_TAGS.lamp : WOOD_BRIDGE_TAGS.post);
           expect(s.box.max.y - top).toBeCloseTo(lamp ? P.lampHeight : P.capHeight, 2);
@@ -329,7 +335,7 @@ export function testWoodBridge(spec: WoodBridgeSpec): void {
         if (n < 3) bad.push(`post ${s.id}: only ${n} tries: the row tests too little`);
       }
       for (const [end, dir] of [[u0, 1], [u1, -1]] as const) for (const v of span(v0 + R + 0.02, v1 - R - 0.02, 0.6)) for (const du of [-0.6, 0, 0.6]) attempt(`the end at ${end.toFixed(1)}, ${du} m`, end + du, v, yawTo(dir));
-      // (and let go over the middle of every railing piece and post: off it within 2 s, on his own. From lower where something hangs over it)
+      // (and let go over the middle of every railing piece and post: off it within 2 s, on his own, or free to walk off it where it is open. From lower where something hangs over it)
       for (const s of tagged(WOOD_BRIDGE_TAGS.rail, WOOD_BRIDGE_TAGS.post, WOOD_BRIDGE_TAGS.lamp)) {
         const above = (up: number): Vec3 => ({ x: (s.box.min.x + s.box.max.x) / 2, y: s.box.max.y + up, z: (s.box.min.z + s.box.max.z) / 2 });
         const q = [1.2, 0.6, 0.05].map(above).find((c) => free(ph, c));
@@ -339,7 +345,7 @@ export function testWoodBridge(spec: WoodBridgeSpec): void {
         for (let k = 0; k < 120; k++) w.step();
         const held = at(w.p.pos);
         const over = w.p.pos.x + R > s.box.min.x && w.p.pos.x - R < s.box.max.x && w.p.pos.z + R > s.box.min.z && w.p.pos.z - R < s.box.max.z;
-        if (over && Math.abs(w.p.pos.y - s.box.max.y) < 0.05) bad.push(`dropped on #${s.id} (${s.tag}): he rests on it`);
+        if (!spec.openEdge && over && Math.abs(w.p.pos.y - s.box.max.y) < 0.05) bad.push(`dropped on #${s.id} (${s.tag}): he rests on it`);
         else if (!w.walksAway()) bad.push(`dropped on #${s.id} (${s.tag}): held at ${held}`);
         else if (w.returns() > back) bad.push(`dropped on #${s.id} (${s.tag}): the game put him back`);
       }
@@ -388,6 +394,13 @@ describe('the hamlet brook bridge, as it was ordered', () => {
 
 if (WOOD_BRIDGES.includes(KING_FORT_BRIDGE))
 describe("the Bandit King's fort bridge, as it was ordered", () => {
+  it("condition 1: with BANDIT_MOAT_ON off the King's bridge is not laid; with it on it is laid", () => {
+    const noMoat = make(1, true, false), plainNoMoat = make(1, false, false);
+    expect(noMoat.solids.filter((s) => s.group === KING_FORT_BRIDGE.group)).toEqual([]);
+    expect(noMoat.solids.filter((s) => s.group === 2001)).toEqual(plainNoMoat.solids.filter((s) => s.group === 2001));
+    const withMoat = levels(1).on;
+    expect(withMoat.solids.filter((s) => s.group === KING_FORT_BRIDGE.group).length).toBe(6);
+  }, T);
   it.each(SEEDS)('seed %i: level at 6.02, z -146.6 to -143.4 clear from end to end, and nothing new under it', (seed) => {
     const { on, off } = levels(seed);
     const deck = on.solids.filter(KING_FORT_BRIDGE.match);

@@ -5,6 +5,7 @@ import { makeTestLevel } from '../../core/testLevel';
 import { box3 } from '../../core/math';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { Grove } from './grove';
+import { FoliageFade } from './foliageFade';
 import { mapleLeaves } from './leaves';
 import { ground } from './ground';
 import { walkStudy } from '../../poc/world-art/walk';
@@ -38,6 +39,31 @@ it.each(['cedar','pine','maple','summer','blossom','bamboo'])('pairs all %s stud
     expect(grove.trees.filter(t=>t.kind==='summer' && t.stem.forked).length).toBeGreaterThan(50);
     expect(grove.meshes.some(m=>m.name==='summer-horizon')).toBe(true);
   }
+  release(grove);
+});
+
+it('opens for the first attack warning even before a phantom materializes, not for mere proximity',()=>{
+  const grove=new Grove(makeTestLevel()),camera=new T.PerspectiveCamera();
+  camera.position.set(0,2,6);
+  const player={id:7,kind:'player',height:1.8,pos:{x:0,y:0,z:0},vel:{x:0,y:0,z:0},hp:5} as CharacterView;
+  const phantom:CharacterView={...player,id:8,kind:'ninja',awareness:'alert',targetId:7,presence:0};
+  const frame=(v:CharacterView)=>{
+    grove.update(camera,1/60,[player,v]);
+    return grove.bodyCover.strength.value;
+  };
+  expect(frame(phantom)).toBe(0);
+  expect(frame({...phantom,telegraph:'leap'})).toBe(1);
+  expect(frame({...phantom,telegraph:'leap',feint:true})).toBe(0);
+  expect(frame({...phantom,presence:1})).toBe(0);
+  const wisp:CharacterView={...phantom,ninjaClass:'wisp',presence:1,targetId:null,telegraph:'rush',pos:{x:13,y:0,z:0}};
+  expect(frame(wisp)).toBe(1);
+  expect(frame({...wisp,targetId:9})).toBe(0);
+  expect(frame({...wisp,pos:{x:13.01,y:0,z:0}})).toBe(0);
+  grove.bodyCover.snow=c=>c.column(0,-3,-4,6,.4);
+  for(let i=0;i<40;i++) frame(phantom);
+  expect(grove.bodyCover.strength.value).toBe(1);
+  grove.update(camera.clone(),1/60,[player]);
+  expect(grove.bodyCover.strength.value).toBe(0);
   release(grove);
 });
 
@@ -234,7 +260,7 @@ it('tracks a moving player without re-packing trees and clears survey / absent a
   release(grove);
 });
 
-it.each(['scrub','bush','shrub'])('opens both tiers of %s, not their shared caster or the nearby ferns',tag=>{
+it.each(['scrub','bush','shrub'])('bends both tiers of %s without fading either tier, their caster or the ferns',tag=>{
   const level=makeTestLevel();level.zones=[];level.paths=[];level.solids=[];
   level.decor=[
     {kind:'grass',tag:'fern',id:1,yaw:0,scale:1,pos:{x:0,y:0,z:1},seed:1},
@@ -250,11 +276,30 @@ it.each(['scrub','bush','shrub'])('opens both tiers of %s, not their shared cast
   const shader={...T.ShaderLib.lambert,uniforms:{...T.ShaderLib.lambert.uniforms}} as T.WebGLProgramParametersWithUniforms;
   (leaf.material as T.Material).onBeforeCompile(shader,{} as T.WebGLRenderer);
   expect(shader.uniforms.coverPressure).toBeDefined();
-  expect(shader.uniforms.groveChest).toBe(grove.fade.chest);
-  expect(shader.uniforms.groveFringe).toBe(grove.fade.fringe);
+  expect(shader.uniforms.groveChest).toBeUndefined();
+  expect(shader.uniforms.groveFringe).toBeUndefined();
   expect(shader.uniforms.cherryScreen).toBeUndefined();
-  expect(shader.fragmentShader).toContain('treeCoverage(-vViewPosition*mat3(viewMatrix))');
+  expect(shader.fragmentShader).not.toContain('treeCoverage(');
   release(grove);
+});
+
+it('permits a lens cut on leaves and twigs, not trunks, cane tips or the pressure brush',()=>{
+  const fade=new FoliageFade(undefined,{value:0});
+  for(const [kind,alphaTest] of [['leaf',.33],['twig',0],['bark',0],['cane',.15],['brush',.15]] as const) {
+    const material=new T.MeshLambertMaterial({alphaTest});
+    if(kind==='cane') material.defines={INK_CANE_TIPS:1};
+    if(kind==='twig') material.defines={INK_CROWN_END:42};
+    if(kind==='brush') fade.bind(material); else fade.bindTree(material);
+    const shader={...T.ShaderLib.lambert,uniforms:{...T.ShaderLib.lambert.uniforms}} as T.WebGLProgramParametersWithUniforms;
+    material.onBeforeCompile(shader,{} as T.WebGLRenderer);
+    const veil=kind==='leaf'||kind==='twig';
+    expect(shader.fragmentShader.includes('max(groveStrength,1.-smoothstep(2.25,4.')).toBe(veil);
+    if(veil) {
+      expect(shader.uniforms.groveStrength).toBe(fade.strength);
+      expect(shader.fragmentShader).toContain('if(!beforePlayer(ray,groveChest.xyz-cameraPosition)) return 1.');
+    }
+    material.dispose();
+  }
 });
 
 it('keeps the shared fringe closed looking into the hidden clearing, even with no guard',()=>{

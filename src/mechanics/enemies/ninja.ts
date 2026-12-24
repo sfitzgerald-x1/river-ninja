@@ -307,6 +307,8 @@ export class NinjaActor implements EnemyActor {
   readonly id: number;
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
+  /** Set by WallWave while held on a slideTop wall top as its sign; skips offTrunkTop (Perf bd4499b5, Garrison 85b9119c). */
+  pinnedOnWall = false;
   readonly groupId: number;
   readonly health = new Health(NINJA.hp);
   pos: Vec3;
@@ -2699,7 +2701,7 @@ export class NinjaActor implements EnemyActor {
     this.throwHold = 0;
     this.role = 'hold';
     if (!this.seen && this.squad!.center) this.know(this.squad!.center, null, this.squad!.centerTime, this.squad!.centerRank);
-    const walks = distXZ(this.pos, this.post) > 0.3 && this.moveTo(ctx, this.post, NINJA.patrolSpeed, 0.25) === 'moving';
+    const walks = !this.pinnedOnWall && distXZ(this.pos, this.post) > 0.3 && this.moveTo(ctx, this.post, NINJA.patrolSpeed, 0.25) === 'moving';
     if (!walks && this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
     // (it does not give him up by its own clock while the others are after him; where he is it has from them)
     if (this.squad!.reserve?.on) this.searchT = 0;
@@ -4679,7 +4681,7 @@ export class NinjaActor implements EnemyActor {
     // same): a blade that comes to rest on one — a launch, a knock, a fall — is not grounded there and slides off by a
     // clear exit with safe footing (no wall, hazard or drop deeper than its steering takes)
     // (the options object is built only on such a top: a blade on ordinary ground allocates nothing here)
-    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { maxDrop: STEER.maxDrop, yaw: this.yaw, home: this.spawnPos, shut: this.steer.closed })) {
+    if (!this.pinnedOnWall && (c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { maxDrop: STEER.maxDrop, yaw: this.yaw, home: this.spawnPos, shut: this.steer.closed })) {
       this.grounded = false;
       this.topExit = true;
     } else if (this.grounded) this.topExit = false; // (stood on real ground: its own guards apply again)

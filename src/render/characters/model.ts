@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { playerCloth, playerHood } from './playerInk';
 import { wanderer } from './wanderer';
 import { gripL, gripR } from './heavy';
 import type { CharacterKind, NinjaClass } from '../../core/contract';
@@ -66,6 +67,19 @@ export class Brush {
   /** Vertices so far, to mark out a span of loose cloth. */
   get vertices() {
     return this.pos.length / 3;
+  }
+  playerRows(color: number, steps: number, rows: number, line: number, point: (a: number, row: number) => Point) {
+    for (let i = 0; i < rows; i++) {
+      const first = this.pos.length / 3;
+      this.seams.push([first, first + steps]);
+      for (let j = 0; j <= steps; j++) {
+        const k = first + j;
+        this.pos.push(...point((j / steps) * tau, i));
+        this.uv.push(j / steps, i / (rows - 1));
+        this.swatch.push(joints.indexOf(this.joint), color, line);
+        if (i && j) this.idx.push(k - steps - 2, k - steps - 1, k, k, k - 1, k - steps - 2);
+      }
+    }
   }
   loft(color: number, path: Ring[], steps = 12, line = 0.009, guide: Point = [1, 0, 0], squared = false) {
     const centers = path.map(([x, y, z]) => new T.Vector3(x, y, z));
@@ -705,7 +719,8 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
   if (temple) templeArmour(b);
   else if (boss) armor(b);
   else {
-    hood(b, variant === 'phantom' ? ink : c);
+    if (kind === 'player') playerHood(b);
+    else hood(b, variant === 'phantom' ? ink : c);
     if (variant === 'phantom') {
       for (const side of [-1, 1])
         for (let i = 0; i < 4; i++) {
@@ -723,21 +738,24 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
           );
         }
     }
-    b.joint = 'hips';
-    b.plate(shadow, 0, 0.018, 0, 0.188, 0.096, 0.153, 0.97, 0.004);
-    for (const side of [-1, 1]) {
-      b.loft(
-        c,
-        [
-          [0, 0.074, 0, 0.14, 0.12],
-          [side * 0.05, 0.023, -0.046, 0.133, 0.103],
-          [side * 0.12, -0.12, -0.088, 0.106, 0.093],
-          [side * 0.19, -0.24, -0.158, 0.07, 0.037],
-          [side * 0.14, -0.324, -0.263, 0.002],
-        ],
-        12,
-        0.007,
-      );
+    if (kind === 'player') playerCloth(b);
+    else {
+      b.joint = 'hips';
+      b.plate(shadow, 0, 0.018, 0, 0.188, 0.096, 0.153, 0.97, 0.004);
+      for (const side of [-1, 1]) {
+        b.loft(
+          c,
+          [
+            [0, 0.074, 0, 0.14, 0.12],
+            [side * 0.05, 0.023, -0.046, 0.133, 0.103],
+            [side * 0.12, -0.12, -0.088, 0.106, 0.093],
+            [side * 0.19, -0.24, -0.158, 0.07, 0.037],
+            [side * 0.14, -0.324, -0.263, 0.002],
+          ],
+          12,
+          0.007,
+        );
+      }
     }
     b.joint = 'sash';
     b.loft(
@@ -771,6 +789,7 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
   }
   b.oval(scarf, 0, 0, -0.237 * k, 0.114 * k, 0.101 * k, 0.112 * k);
   for (const side of ['L', 'R'] as const) {
+    if (kind === 'player') continue;
     const sign = side === 'R' ? -1 : 1;
     b.joint = `upper${side}`;
     if (boss) {

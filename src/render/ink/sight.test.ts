@@ -33,7 +33,7 @@ it('tracks the real crouch/slide chest and excludes things beyond the player',()
   expect(fade.getX(0)).toBe(0);
 });
 
-it('fades a whole stone lantern through the ghost floor, not its welded neighbours',()=>{
+it('arms full removal for a stone lantern, not its welded neighbours',()=>{
   const forms=new Forms(true),sight=new Sight(),camera=new T.PerspectiveCamera();
   camera.position.y=1.08;
   const add=(kind:Decor['kind'],x:number,z:number)=>{

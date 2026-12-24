@@ -266,6 +266,127 @@ canvas#overlay {
 /* Touch: New run is always at least a 44px target; pauseLayout reserves the room. */
 @media (pointer: coarse) { .rn-newrun { box-sizing: border-box; min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .rn-moregames, .rn-moregames-arrow { transition: none; } .rn-moregames:hover, .rn-moregames:hover .rn-moregames-arrow { transform: none; } }
+/* Sound (pause screen, bottom left): mute and volume, the paper twin of More games. It stays narrow, because the
+   sheet's last line ("Resume") is centred on the same row. */
+.rn-sound {
+  --thumb: 16px;
+  position: fixed;
+  left: max(18px, env(safe-area-inset-left));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 26;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 14px 2px 4px;
+  color: #15120f;
+  background: rgba(244, 239, 227, 0.94);
+  border: 1px solid #15120f;
+  border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(21, 18, 15, 0.16);
+}
+.rn-sound[hidden] { display: none; }
+.rn-sound-mute {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.15s ease;
+}
+.rn-sound-mute svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.rn-sound-mute .rn-sound-body { fill: currentColor; stroke-width: 1.2; }
+.rn-sound-mute .rn-sound-slash { stroke: #b22a1a; stroke-width: 2.6; }
+.rn-sound:not(.muted) .rn-sound-slash, .rn-sound.muted .rn-sound-waves { display: none; }
+@media (hover: hover) { .rn-sound-mute:hover { background: rgba(21, 18, 15, 0.1); } }
+.rn-sound-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  width: 104px;
+  height: 32px;
+  margin: 0;
+  background: none;
+  border-radius: 6px;
+  cursor: pointer;
+  touch-action: none; /* a drag moves the volume, never the page */
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity 0.15s ease;
+}
+.rn-sound.muted .rn-sound-slider { opacity: 0.45; }
+.rn-sound-mute:focus-visible, .rn-sound-slider:focus-visible { outline: 2px solid #b22a1a; outline-offset: 1px; }
+/* The track: ink up to the thumb (--fill, menuWiring.ts), a pale wash after it. Each engine needs its own rule. */
+.rn-sound-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, #15120f var(--fill, 0%), rgba(21, 18, 15, 0.24) var(--fill, 0%));
+}
+.rn-sound-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, #15120f var(--fill, 0%), rgba(21, 18, 15, 0.24) var(--fill, 0%));
+}
+.rn-sound-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: calc((4px - var(--thumb)) / 2);
+  background: #15120f;
+  border: 2px solid #f4efe3;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #15120f;
+}
+.rn-sound-slider::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--thumb);
+  height: var(--thumb);
+  background: #15120f;
+  border: 2px solid #f4efe3;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #15120f;
+}
+/* A narrow window: the sheet's centred lines reach further left. */
+@media (max-width: 760px) {
+  .rn-sound { left: max(10px, env(safe-area-inset-left)); gap: 0; padding-right: 10px; }
+  .rn-sound-slider { width: 52px; }
+}
+/* Touch: 44px targets and a thumb a finger can find. */
+@media (pointer: coarse) {
+  .rn-sound { --thumb: 22px; min-height: 44px; gap: 2px; padding: 0 14px 0 2px; }
+  .rn-sound-mute { width: 44px; height: 44px; min-width: 44px; min-height: 44px; margin: -1px 0; } /* (the pill's border is in its 44px) */
+  .rn-sound-mute svg { width: 22px; height: 22px; }
+  .rn-sound-slider { width: 108px; height: 42px; }
+}
+/* A phone on its side: New run and the secrets end just above. (The home indicator is centred, so not in this corner.) */
+@media (max-height: 460px) { .rn-sound { bottom: max(4px, calc(env(safe-area-inset-bottom) - 17px)); } }
+/* A phone held upright: "Tap the play button … to resume" is centred at the foot, too wide to stand beside. The pill
+   runs the width of the page and covers that whole line; the resume button itself is at the top. */
+@media (pointer: coarse) and (orientation: portrait) and (max-width: 700px) {
+  .rn-sound {
+    left: 10px;
+    right: 10px;
+    bottom: max(6px, env(safe-area-inset-bottom));
+    padding-right: 18px;
+    background: #f4efe3;
+  }
+  .rn-sound-slider { flex: 1; width: auto; min-width: 0; }
+}
+/* …and on a long one there is room between the lists and that line (its letters start 4.5% up: controls.ts, pauseLayout). */
+@media (pointer: coarse) and (orientation: portrait) and (max-width: 700px) and (max-aspect-ratio: 10/21) {
+  .rn-sound { right: auto; bottom: calc(4.5% + 8px); }
+  .rn-sound-slider { flex: none; width: 132px; }
+}
+@media (prefers-reduced-motion: reduce) { .rn-sound-mute, .rn-sound-slider { transition: none; } }
 /* The live count (pause screen, top right): "12 ninjas ascending", the quiet answer to More games across the sheet.
    Plain ink text on the same line as that pill (it is not a button), with a small seal-red dot. Even-width digits and a
    fixed right edge, so a changing number moves nothing. */
@@ -378,128 +499,26 @@ canvas#overlay {
 .rn-ask .rn-update-row { gap: 1.4em; }
 @media (max-width: 480px) { .rn-ask .rn-update-sheet { padding: 1.6em 1.3em 1.5em; } .rn-ask .rn-update-row { flex-direction: column; align-items: stretch; gap: 1.1em; } }
 
-/* The loading screen's scene (game.html #boot-veil; src/game/loadingScenes.ts): one of the wellsprings' great trees.
-   The level build and the shader compiles block the main thread for seconds while this is on screen, so everything that
-   moves here is a CSS animation of transform and opacity ONLY, which the compositor runs by itself. */
-#boot-scene,
-.rn-boot-leaves,
-.rn-boot-gust {
+/* The still stays under the film until the first frame plays (and when playback is unavailable). */
+#boot-scene, #boot-scene > * {
   position: absolute;
   inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
   pointer-events: none;
 }
-#boot-scene { overflow: hidden; }
-/* The picture: always exactly 16:9 and larger than the screen, so a point given in % is a point of the IMAGE on every
-   screen, and the crown stays on its trunk. The image point --focus-x/y lies at the same share of the screen. It covers
-   108 %, not 100 %, so the edges of a swaying layer stay off screen. */
-.rn-boot-frame {
-  position: absolute;
-  left: var(--focus-x, 50%);
-  top: var(--focus-y, 50%);
-  width: max(108vw, 192vh);
-  height: max(108vh, 60.75vw);
-  transform: translate(calc(-1 * var(--focus-x, 50%)), calc(-1 * var(--focus-y, 50%)));
-}
-@supports (height: 100dvh) {
-  .rn-boot-frame { width: max(108vw, 192dvh); height: max(108dvh, 60.75vw); }
-}
-.rn-boot-ink,
-.rn-boot-crown,
-.rn-boot-layer {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-.rn-boot-layer {
-  object-fit: cover;
-  object-position: var(--focus-x, 50%) var(--focus-y, 50%);
-  opacity: 0; /* until the background AND the crown are in: a painted crown never sits on the drawn trunk */
-  transition: opacity 0.6s ease-out;
-}
-.rn-boot-painted .rn-boot-layer { opacity: 1; }
-.rn-boot-crown {
-  transform-origin: var(--crown-ox, 50%) var(--crown-oy, 42%);
-  will-change: transform;
-  animation: rn-crown-sway 15s ease-in-out infinite;
-}
-.rn-boot-fg {
-  will-change: transform;
-  animation: rn-boot-fg-sway 15s ease-in-out infinite;
-}
-/* The quiet backdrop for the first moment before the scene's rendered layers fade in: warm rice paper, soft mist, and
-   a faint range of hills in ink (no drawn tree or well). */
-.rn-boot-ink { background: center / 100% 100% no-repeat; }
-.rn-boot-ink-bg {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 900' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='h' x2='0' y2='1'%3E%3Cstop stop-color='%2346473f' stop-opacity='.28'/%3E%3Cstop offset='1' stop-color='%2346473f' stop-opacity='0'/%3E%3C/linearGradient%3E%3ClinearGradient id='m' x2='0' y2='1'%3E%3Cstop stop-color='%23efe9dc' stop-opacity='0'/%3E%3Cstop offset='.55' stop-color='%23efe9dc' stop-opacity='.55'/%3E%3Cstop offset='1' stop-color='%23e5dcc8' stop-opacity='.9'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M0 440C140 390 220 330 340 355C450 378 510 290 640 315C760 338 830 415 960 395C1090 375 1170 285 1300 310C1420 332 1500 385 1600 360V660H0Z' fill='url(%23h)' opacity='.45'/%3E%3Cpath d='M0 545C180 480 300 505 440 530C600 558 720 495 900 520C1070 544 1210 475 1380 495C1490 508 1550 485 1600 500V760H0Z' fill='url(%23h)' opacity='.65'/%3E%3Crect y='480' width='1600' height='420' fill='url(%23m)'/%3E%3C/svg%3E"), linear-gradient(#efe9dc, #e7dfcd);
-}
-
-/* The leaves. The inline script gives each its place and times. A leaf is two boxes, one falling and one tumbling, in
-   one of two layers which the gusts carry sideways. */
-.rn-boot-gust { will-change: transform; animation: rn-boot-gust 15s ease-in-out infinite; }
-.rn-boot-gust-0 { --rn-gust: 6vw; }
-.rn-boot-gust-1 { --rn-gust: 10vw; }
-.rn-leaf {
-  position: absolute;
-  top: 0;
-  width: calc(28px * var(--rn-leaf-scale, 1));
-  height: calc(28px * var(--rn-leaf-scale, 1));
-  opacity: 0;
-  will-change: transform, opacity;
-  animation: rn-leaf-fall 10s linear infinite;
-}
-.rn-leaf-art {
-  width: 100%;
-  height: 100%;
-  background: center / contain no-repeat;
-  will-change: transform;
-  animation: rn-leaf-flutter 4s ease-in-out infinite alternate;
-}
-
-/* 15 s: quiet breathing, one full gust at 70–88 %. The leaves' gust below keeps the same time. */
-@keyframes rn-crown-sway {
-  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
-  14% { transform: translate3d(4px, 0, 0) rotate(0.8deg); }
-  30% { transform: translate3d(-4px, 1px, 0) rotate(-0.9deg); }
-  46% { transform: translate3d(3px, 0, 0) rotate(0.7deg); }
-  60% { transform: translate3d(-3px, 0, 0) rotate(-0.6deg); }
-  70% { transform: translate3d(0, 0, 0) rotate(-0.2deg); }
-  79% { transform: translate3d(12px, 2px, 0) rotate(2.4deg); }
-  84% { transform: translate3d(8px, 1px, 0) rotate(1.5deg); }
-  88% { transform: translate3d(10px, 1px, 0) rotate(1.9deg); }
-}
-@keyframes rn-boot-fg-sway {
-  0%, 100% { transform: translate3d(0, 0, 0); }
-  30% { transform: translate3d(-3px, 0, 0); }
-  70% { transform: translate3d(0, 0, 0); }
-  80% { transform: translate3d(9px, 1px, 0); }
-}
-/* The gust sweeps the leaves to the right, then lets go so slowly that their own drift outweighs the way back. */
-@keyframes rn-boot-gust {
-  0%, 100% { transform: translate3d(calc(0.85 * var(--rn-gust, 8vw)), 0, 0); }
-  70% { transform: translate3d(0, 0, 0); }
-  86% { transform: translate3d(var(--rn-gust, 8vw), 0, 0); }
-}
-@keyframes rn-leaf-fall {
-  0% { transform: translate3d(0, -12vh, 0); opacity: 0; }
-  12% { opacity: var(--rn-leaf-opacity, 0.8); }
-  86% { opacity: var(--rn-leaf-opacity, 0.8); }
-  100% { transform: translate3d(var(--rn-leaf-drift, 12vw), 108vh, 0); opacity: 0; }
-}
-@keyframes rn-leaf-flutter {
-  0% { transform: translate3d(-14px, 0, 0) rotate(-40deg) scaleX(1); }
-  50% { transform: translate3d(10px, 5px, 0) rotate(35deg) scaleX(0.4); }
-  100% { transform: translate3d(16px, -3px, 0) rotate(125deg) scaleX(0.95); }
-}
+#boot-scene video { opacity: 0; }
+#boot-scene video.playing { opacity: 1; }
 
 /* The title, the stroke and the stage line: low in the frame, on a halo of paper. */
 .rn-boot-ui {
   position: absolute;
   left: 50%;
-  bottom: 6vh;
+  bottom: max(5.2%, env(safe-area-inset-bottom, 0px));
   box-sizing: border-box;
   width: min(420px, 100vw);
-  padding: 0 max(20px, env(safe-area-inset-right, 0px)) max(28px, env(safe-area-inset-bottom, 0px)) max(20px, env(safe-area-inset-left, 0px));
+  padding: 0 max(20px, env(safe-area-inset-right, 0px)) 0 max(20px, env(safe-area-inset-left, 0px));
   transform: translateX(-50%);
   text-align: center;
   font-family: 'Iowan Old Style', Georgia, serif;
@@ -510,21 +529,11 @@ canvas#overlay {
   position: absolute;
   inset: -34px -150px -22px;
   z-index: -1; /* (the transform above makes .rn-boot-ui a stacking context) */
-  background: radial-gradient(ellipse closest-side at center, rgba(239, 233, 220, 0.68) 0%, rgba(239, 233, 220, 0.44) 52%, rgba(239, 233, 220, 0) 88%);
+  background: radial-gradient(ellipse closest-side at center, rgba(239, 233, 220, 0.68) 0%, rgba(239, 233, 220, 0.52) 52%, rgba(239, 233, 220, 0) 92%);
 }
 #boot-bar { margin: 18px auto 0; }
 #boot-stage { margin-top: 12px; }
 
-/* Small screens, either way up: fewer and smaller leaves. */
-@media (max-width: 600px), (max-height: 460px) {
-  .rn-leaf-extra { display: none; }
-  .rn-leaf { width: calc(22px * var(--rn-leaf-scale, 1)); height: calc(22px * var(--rn-leaf-scale, 1)); }
-}
-/* Upright: the screen is a narrow strip of the picture, so a leaf's drift and the gusts need more of its width. */
-@media (max-aspect-ratio: 1/1) {
-  .rn-boot-gust-0 { --rn-gust: 14vw; }
-  .rn-boot-gust-1 { --rn-gust: 22vw; }
-}
 /* A phone on its side: little height, so the lines close up. */
 @media (max-height: 460px) {
   .rn-boot-ui { bottom: 0; padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)); font-size: 22px; }
@@ -533,12 +542,3 @@ canvas#overlay {
   #boot-stage { margin-top: 7px; }
 }
 #boot-veil.rn-boot-hold { opacity: 1 !important; }
-@media (prefers-reduced-motion: reduce) {
-  /* a still picture: no sway, and no leaves hanging in the air */
-  .rn-boot-crown,
-  .rn-boot-fg,
-  .rn-boot-gust,
-  .rn-leaf,
-  .rn-leaf-art { animation: none !important; }
-  .rn-boot-leaves { display: none; }
-}
