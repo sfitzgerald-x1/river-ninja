@@ -92,6 +92,39 @@ describe('groundPath: two floors a place', () => {
     }
   }, 120_000);
 
+  // (the garden's tower and spring's walk, 24 Dec: a floor at 10.5 m, and a flight that begins on one deck and ends on a higher one, the lane under it open)
+  it('a floor 10.5 m up over open ground: up and down', () => {
+    for (const [ox, oz] of SPOTS) {
+      const steps = stair(ox, oz, 0.417, 1, 42), head = oz + 0.417 * 42, high = RISE * 42;
+      const phys = new PhysicsWorld(flatLevel([...steps, solid(box3(ox - 4, high - 0.4, head, ox + 4, high, head + 8), 'stone')]));
+      const stairs = [{ min: at(ox - 1.5, 0, oz), max: at(ox + 1.5, high, head) } as Box3], lawn = at(ox, 0, oz - 4), up = at(ox, high, head + 3);
+      for (const b of BODIES) {
+        const p = planner(phys, b), where = `${b.name} at ${ox}, ${oz}`;
+        expect(fault(lawn, p.path(lawn, up, 1), stairs), `up, ${where}`).toBe('');
+        expect(fault(up, p.path(up, lawn, 1), stairs), `down, ${where}`).toBe('');
+      }
+    }
+  }, 120_000);
+  it('two stages, 3.6 and 6.6 m, a flight over an open lane between them: from the lawn to the higher one and back, and along the lane under the flight', () => {
+    for (const [ox, oz] of SPOTS) {
+      const T = 0.417, MID = 3.6, TOP2 = 6.6, z1 = oz + 15 * T, z2 = z1 + 8, z3 = z2 + 12 * T;
+      const first = Array.from({ length: 15 }, (_, k) => solid(box3(ox - 1.5, -1, oz + T * k, ox + 1.5, (MID / 15) * (k + 1), oz + T * (k + 1)), 'stone'));
+      const flight = Array.from({ length: 12 }, (_, k) => solid(box3(ox - 1.5, MID + RISE * (k + 1) - 0.35, z2 + T * k, ox + 1.5, MID + RISE * (k + 1), z2 + T * (k + 1)), 'wood'));
+      const phys = new PhysicsWorld(flatLevel([...first, solid(box3(ox - 2, MID - 0.35, z1, ox + 2, MID, z2), 'wood'), ...flight, solid(box3(ox - 2, TOP2 - 0.35, z3, ox + 2, TOP2, z3 + 8), 'wood')]));
+      const stairs = [box3(ox - 1.5, 0, oz, ox + 1.5, MID, z1), box3(ox - 1.5, MID, z2, ox + 1.5, TOP2, z3)];
+      const lawn = at(ox, 0, oz - 4), up = at(ox, TOP2, z3 + 4), z = z2 + 6 * T, west = at(ox - 8, 0, z), east = at(ox + 8, 0, z);
+      for (const b of BODIES) {
+        const p = planner(phys, b), where = `${b.name} at ${ox}, ${oz}`;
+        expect(fault(lawn, p.path(lawn, up, 1), stairs), `up, ${where}`).toBe('');
+        expect(fault(up, p.path(up, lawn, 1), stairs), `down, ${where}`).toBe('');
+        const lane = p.path(west, east, 1);
+        expect(fault(west, lane, []), `the lane, ${where}`).toBe('');
+        expect(Math.max(...(lane as Vec3[]).map((q) => q.y)), `the lane, ${where}: it stays down`).toBeLessThan(1);
+        expect((lane as Vec3[]).some((q) => Math.abs(q.x - ox) < 1.5), `the lane, ${where}: under the flight, not round it`).toBe(true);
+      }
+    }
+  }, 120_000);
+
   it('under is not on: no stair, no way up or down; the way to a place under the deck stays on the ground', () => {
     for (const [ox, oz] of SPOTS) {
       const phys = new PhysicsWorld(flatLevel(raised(ox, oz, false).solids));

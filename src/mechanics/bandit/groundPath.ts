@@ -35,6 +35,7 @@ export const GRID = {
   stairRise: 1.6,
   deckAbove: 4.5, // m: a solid top this far above the terrain is a floor (a bridge deck, a camp platform)
   deckHigh: 8, // m: …for the planner of one who goes up to, or home from, a floor higher than that (a watchtower's roof over its platform)
+  deckTwo: 12, // m: …and for a planner with two floors a place (the garden's tower has its top at 10.5 m, spring's walk at 6.6). Of all tops over a place up to here the HIGHEST is its second floor
   maxNodes: 30000, // A* expansions per query (a LIMIT beyond: no proof)
   margin: 25, // m the search window first extends beyond the two ends
   maxMargin: 100, // m it grows to (doubling) while ways lead out of it: exhausted there = PROVEN none
@@ -953,7 +954,7 @@ function newSearch(from: Vec3, gi: number, gj: number, goalDy: number, floor: 0 
 /** A planner for questions that can wait a few steps for their answer (a camp bandit's way up, or home).
  *  `floors` 2: it also knows a deck over ground that can be walked on (a tower's floor, a raised path). */
 export function gentlePlanner(phys: PhysicsWorld, radius: number, height: number, maxDrop: number, high = false, floors: 1 | 2 = 1): GroundPlanner {
-  const p = new GroundPlanner(phys, radius, height, maxDrop, Infinity, high ? GRID.deckHigh : GRID.deckAbove, false, floors);
+  const p = new GroundPlanner(phys, radius, height, maxDrop, Infinity, floors === 2 ? GRID.deckTwo : high ? GRID.deckHigh : GRID.deckAbove, false, floors);
   p.gentle = true;
   return p;
 }
