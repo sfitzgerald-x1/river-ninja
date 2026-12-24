@@ -93,6 +93,7 @@ const NEEDS: Record<string, (l: Seen[]) => void> = {
   steel: (l) => {
     expect(count(l, 'deflect', 'guard') + count(l, 'deflect', 'parry')).toBeGreaterThanOrEqual(1);
     expect(count(l, 'hurt'), 'he is out of reach again in time').toBe(0);
+    expect(count(l, 'footstep', 'water'), 'no splash in it').toBe(0);
   },
   'star-wood': (l) => {
     expect(count(l, 'throw')).toBe(2);

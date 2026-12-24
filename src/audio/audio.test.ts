@@ -307,11 +307,12 @@ describe('voices', () => {
 
   it('starts 2 ms before the first sound in the file, and varies speed and gain within bounds', async () => {
     const { events, ctx } = await playing();
+    // (each one at once: a finished sound is disconnected as soon as its voice is needed again)
     for (let i = 0; i < 60; i++) {
       ctx.currentTime += 1;
       events.emit('footstep', step());
-    }
-    for (const s of ctx.sources) {
+      expect(ctx.sources).toHaveLength(i + 1);
+      const s = ctx.sources[i];
       expect(s.started).toBeCloseTo(0.098);
       expect(s.playbackRate.value).toBeGreaterThanOrEqual(0.94);
       expect(s.playbackRate.value).toBeLessThanOrEqual(1.06);

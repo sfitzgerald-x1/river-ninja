@@ -177,7 +177,7 @@ export class PlaceFinder {
   /** Earth for a jump and two rolls: 20 m, and level comes before long (a landing downhill is a harder one), 4.5 m of air over it. */
   flat = (): Place | null => this.lane(this.straights('earth', () => true, 20, 24, 20), 'earth', 4.5);
 
-  /** Room for a fight: on an earth path, 10 m straight on, nothing within 3 m of him or of a spot 3 m ahead. The flattest. */
+  /** Room for a fight: on an earth path, 10 m straight on, nothing within 3 m of him or of a spot 3 m ahead, and dry all round, also where he steps back to. The flattest. */
   open = (): Place | null => {
     const list = this.straights('earth', () => true, 10, 12, 1).map((c) => {
       const ys: number[] = [];
@@ -189,7 +189,8 @@ export class PlaceFinder {
       const pos = validReturnPose(this.ph, c.start);
       if (!pos) continue;
       const free = [0, 3, 6].every((d) => { const q = at(pos, c.yaw, d); const y = this.ph.terrainHeight(q.x, q.z); return !this.ph.querySolids(box3(q.x - 3, y + 0.7, q.z - 3, q.x + 3, y + 3, q.z + 3)).length; });
-      if (free && this.runs(pos, c.yaw, c.length, 'earth', RUN)) return { pos, yaw: c.yaw, length: c.length, where: c.where };
+      const dry = [-9, -7.5, -6, -4.5, -3, -1.5, 0, 1.5, 3, 4.5, 6].every((d) => [-3, -1.5, 0, 1.5, 3].every((side) => { const q = at(pos, c.yaw, d, side); return !this.ph.waterAt(q.x, q.z); }));
+      if (free && dry && this.runs(pos, c.yaw, c.length, 'earth', RUN)) return { pos, yaw: c.yaw, length: c.length, where: c.where };
     }
     return null;
   };
