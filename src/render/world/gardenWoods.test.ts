@@ -49,6 +49,13 @@ it('fits all planned crowns and 16 kinds to their real trunk radii, including th
     expect(new Set(rows.map(t=>t.kind)).size).toBe(16);
     for(const [i,t] of rows.entries()) {
       const {wood,leaf}=nearCrown(t,kit,i%3);
+      const {x0,z0,x1,z1}=plan.bounds;
+      if(Math.min(t.x-x0,t.z-z0,x1-t.x,z1-t.z)<=8) {
+        const box=new T.Box3();
+        for(const g of [wood,leaf]) if(g) {g.computeBoundingBox();box.union(g.boundingBox!);}
+        expect(box.max.y,t.kind).toBeGreaterThanOrEqual(10);
+        expect(box.max.y,t.kind).toBeLessThanOrEqual(13.001);
+      }
       const s=plan.shallow;
       for(const g of [wood,leaf]) if(g) {
         const p=g.attributes.position;

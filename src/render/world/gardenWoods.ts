@@ -20,6 +20,24 @@ function batch(name:string,parts:Part[],root:T.Object3D,sight:Sight,map?:T.Textu
   ink.userData.sight=sight.pass;
   ink.defines={...ink.defines,INK_SIGHT:1,WELDED:1};
   if(map) {ink.map=map;ink.alphaTest=map instanceof T.DataTexture ? .17 : .33;}
+  if(name==='mid'||name==='far') {
+    // The fan brush is rose-tinted. Use its opacity, not its red wash, for
+    // snow. A whole spray takes one light wash instead of a black contour
+    // per leaf. This runs before the sight pass writes its ghost opacity.
+    const compile=ink.onBeforeCompile;
+    ink.onBeforeCompile=(shader,renderer)=>{
+      compile.call(ink,shader,renderer);
+      shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>', `
+        if(vMapUv.x>.15) {
+          float pigment=texture2D(inkMap,inkPos.xz*.5+inkPos.y*.17).r;
+          vec3 wash=vColor.rgb*(.94+.35*pigment);
+          outgoingLight=mix(outgoingLight,wash,.82);
+        }
+        #include <opaque_fragment>
+        if(vMapUv.x>.15) gl_FragColor.a=.24;
+      `);
+    };
+  }
   if(name==='far') ink.addEventListener('dispose',()=>map?.dispose());
   const rows:Occluder[]=[];
   let vertices=0,indices=0;

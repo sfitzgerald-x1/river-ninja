@@ -13,7 +13,14 @@ export type GardenForest=Awaited<ReturnType<typeof readForest>>;
 const heights:Record<GardenKind,number>={summerWood:10.7,summer:9,cedar:12.1,red:10,gold:10,den:10,ginkgo:11.15,
   cherry:8.6,trail:7.8,wall:8,great:11.5,weeping:7.25,pine:9.3,giantPine:12,bare:9.42,elder:13};
 const root=plan.trunk;
-export const gardenHeight=(t:BigTree)=>heights[t.kind]*(1+.65*(t.scale-1.12));
+function wallTree(t:BigTree) {
+  const {x0,x1,z0,z1}=plan.bounds;
+  return Math.min(t.x-x0,x1-t.x,t.z-z0,z1-t.z)<=8;
+}
+export function gardenHeight(t:BigTree) {
+  const natural=heights[t.kind]*(1+.65*(t.scale-1.12));
+  return wallTree(t) ? Math.min(13,Math.max(natural,10.6+1.9*((t.seed*37)%107)/107+.45*Math.sin(t.yaw))) : natural;
+}
 
 // The Journey's three grafts meet above a single bole. Keep the broad
 // lateral arms of the den tree, but on the garden's smaller scale.
@@ -89,9 +96,16 @@ function crown(t:BigTree,kit:GardenForest,variant:number):{branch:T.BufferGeomet
 export function clearSkirt(t:BigTree,g:T.BufferGeometry) {
   const p=g.attributes.position,r=bigTrunkRadius(t)+.096;
   const {shallow:s,littleBridge:b}=plan;
+  const top=wallTree(t)?gardenHeight(t):0;
   const [ax,az]=b.from,dx=b.to[0]-ax,dz=b.to[1]-az;
   for(let i=0;i<p.count;i++) {
     const x=p.getX(i),z=p.getZ(i),h=p.getY(i);
+    // Keep the first forks down in the screen rather than stretching the
+    // bare length of trunk with the crown. The leader still reaches the coping.
+    if(top && h>root) {
+      const f=(h-root)/(top-root);
+      p.setY(i,root+(h-root)*(.52+.48*f));
+    }
     if(h>3.4||Math.hypot(x,z)<=r) continue;
     if(t.kind==='weeping') {
       const u=t.x+x,v=t.z+z;

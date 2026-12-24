@@ -84,7 +84,9 @@ export function gardenTreeLod(kind: GardenKind, variant: number, tier: 'mid' | '
   // Curved impressions of the Journey fan, not opaque pyramids. Turn
   // through several planes so a look up into the tree still finds leaves.
   function pad(p: V, a: number, r: number, depth: number, n: number, tint: number) {
-    const light=snowy?snow:sun, middle=shade.clone().lerp(light,.53);
+    const light=snowy?snow:sun;
+    const blossom=kind==='trail'||kind==='great'||kind==='wall'||kind==='cherry'||pond;
+    const middle=shade.clone().lerp(light,snowy?.91:blossom?.78:.53);
     for(let i=0;i<Math.floor(n/2);i++) {
       const theta=a+2.37*i;
       const u=polar(theta,r,.13*depth*Math.sin(theta));

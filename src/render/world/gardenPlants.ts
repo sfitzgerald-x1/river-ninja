@@ -5,12 +5,27 @@ import { courtStands } from '../../world/journey/palace/templeCourt';
 import type { Sight } from '../ink/sight';
 import type { GardenSeasons } from './gardenSeasons';
 import { gardenWoods } from './gardenWoods';
+import { Forms } from './forms';
+import { plantBanks } from './gardenBanks';
+import { plantBeds } from './gardenBeds';
 import type { GardenForest } from './gardenCrowns';
 
 // Loaded only when the court stands. The columns are the source of truth
 // for both built and serialized levels; no decoration twins or new solids.
-export function plantCourt(level:Level,_ground:Heightfield,_ink:Material,sight:Sight,root:Object3D,
-                           _rubble:Mesh[],_field?:GardenSeasons,kit?:GardenForest) {
+export function plantCourt(level:Level,ground:Heightfield,ink:Material,sight:Sight,root:Object3D,
+                           rubble:Mesh[],field?:GardenSeasons,kit?:GardenForest) {
   if(!courtStands(level)) return;
-  return gardenWoods(level,sight,root,kit);
+  const update=gardenWoods(level,sight,root,kit);
+  if(!update||!field) return update;
+  const tall=new Forms(),low=new Forms();
+  plantBeds(ground,tall,low,field);
+  plantBanks(level,ground,low,field,tall);
+  const screen=tall.mesh(ink),beds=low.mesh(ink);
+  screen.name='Seasonal wall screens';beds.name='Seasonal understory';
+  screen.receiveShadow=screen.castShadow=beds.receiveShadow=true;
+  sight.staticBatch(screen,tall.props);
+  beds.geometry.computeBoundingSphere();
+  rubble.push(beds);
+  root.add(screen,beds);
+  return update;
 }
