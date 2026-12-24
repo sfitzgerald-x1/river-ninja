@@ -6,7 +6,10 @@ import type { Level } from '../core/contract';
 import { Heightfield } from '../core/terrain';
 import { RELIEF_OF } from './ascent/build';
 import { buildJourney } from './ascent/journey';
-import { AUTUMN_BANK, AUTUMN_BANK_LAST, AUTUMN_BANK_ON, autumnLines, autumnTrail } from './autumnBank';
+import { AUTUMN_BANK, AUTUMN_BANK_BEFORE, AUTUMN_BANK_LAST, AUTUMN_BANK_ON, autumnLines, autumnTrail } from './autumnBank';
+import { composeLeg3 } from './journey/compose';
+import { journeyFarBank } from './journey/farBank';
+import { SAKURA_BANK_BEFORE } from './sakuraBank';
 import { farBankTrail } from './journey/farBank';
 import { longForm } from './journey/mode';
 import { reliefFeatures, sheerFaces, terrainRibs } from './relief';
@@ -97,4 +100,29 @@ describe("the earth bench under the far bank's trail", () => {
       expect(newBlades).toEqual([]);
       expect(cleared?.structures ?? []).toEqual([]);
     }, 600_000);
+
+  it('seed 1: direct preview and composed composeLeg3 carry AUTUMN_BANK_BEFORE over clone and produce identical far-bank decor', () => {
+    AUTUMN_BANK_ON.on = true;
+    const c3 = composeLeg3(1);
+    expect(c3.level.terrain).not.toBe(c3.preview.level.terrain);
+    expect(AUTUMN_BANK_BEFORE.has(c3.level.terrain), 'AUTUMN_BANK_BEFORE carried onto cloned terrain').toBe(true);
+    expect(SAKURA_BANK_BEFORE.has(c3.level.terrain), 'SAKURA_BANK_BEFORE carried onto cloned terrain').toBe(true);
+    const fmt = (d: Pick<Level['decor'][number], 'kind' | 'tag' | 'pos'>) => `${d.kind}|${d.tag ?? ''}|${d.pos.x.toFixed(2)},${d.pos.y.toFixed(2)},${d.pos.z.toFixed(2)}`;
+    const fbDirect = journeyFarBank({ ...c3.ctx, terrain: c3.preview.level.terrain });
+    const fbComposed = journeyFarBank(c3.ctx);
+    expect(fbComposed.decor.length).toBeGreaterThan(4000);
+    expect(fbComposed.decor.map(fmt), 'composed vs direct far-bank decor').toEqual(fbDirect.decor.map(fmt));
+    // Verify no far-bank tree stands inside a built solid
+    const direct = buildJourney(1);
+    const built = direct.solids.filter((s) => s.tag !== 'trunk' && s.tag !== 'rock' && s.box.max.z >= 275 && s.box.min.z <= 425 && s.box.max.x >= 60);
+    const badTrees = direct.decor.filter(
+      (d) =>
+        d.tag === 'gates-wood' &&
+        d.pos.x >= 60 &&
+        d.pos.z >= 275 &&
+        d.pos.z <= 425 &&
+        built.some((s) => d.pos.x > s.box.min.x && d.pos.x < s.box.max.x && d.pos.z > s.box.min.z && d.pos.z < s.box.max.z),
+    );
+    expect(badTrees.map((d) => `${d.kind} (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)})`), 'far-bank trees inside built solids').toEqual([]);
+  }, 600_000);
 });
