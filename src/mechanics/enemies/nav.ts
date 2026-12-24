@@ -673,7 +673,7 @@ export class NavGraph {
     // the query's context for relax() (fields, not a closure: one shared, optimisable method)
     this.qGen = gen;
     this.qFrom = from;
-    this.qTo = to;
+    this.qStart = start;
     this.qHk = hk;
     this.qTarget = target;
     this.qGroundN = this.gCount;
@@ -722,12 +722,16 @@ export class NavGraph {
     const target = this.qTarget;
     const hk = this.qHk;
     const onGround = surf === GROUND;
-    // Targeting a wide round tower from GROUND: never re-expand all GROUND links after dropping off a platform back to GROUND
-    const cylTower = this.wideCylinders.has(this.qTo) && this.qFrom === GROUND;
-    if (cylTower && onGround && parent !== -1) return;
+    const detour = onGround ? PURSUIT.walkDetour : 1; // (the cost keeps its exact form: (d × detour) / speed)
+    // Triangle-inequality dominance: when the query began on GROUND and a path returns to GROUND at `fromPos` with cost
+    // `base >= walk(start, fromPos)`, every ground link was already relaxed from `start` at equal or lower cost — skip
+    // re-relaxing all `qGroundN` ground links (prevents exhausting `routeWork = 4000` in dense villages / forts / gardens).
+    if (onGround && parent !== -1 && this.qFrom === GROUND) {
+      const direct = (hypot2(this.qStart.x - fromPos.x, this.qStart.z - fromPos.z) * detour) / NINJA.chaseSpeed;
+      if (base >= direct - 1e-6) return;
+    }
     const list = onGround ? NO_LINKS : (this.out.get(surf) ?? NO_LINKS);
     const count = onGround ? this.qGroundN : list.length;
-    const detour = onGround ? PURSUIT.walkDetour : 1; // (the cost keeps its exact form: (d × detour) / speed)
     const R2 = 2 * R;
     // (distances through hypot2: Math.hypot bit for bit, no boxed arguments or result)
     for (let i = 0; i < count; i++) {
@@ -735,7 +739,6 @@ export class NavGraph {
       if (this.work >= PURSUIT.routeWork) return; // the work budget is checked inside the relaxation loop (S52)
       this.work++;
       if (rejected.has(l.id)) continue;
-      if (cylTower && l.kind === 'drop' && l.to === GROUND) continue;
       const c0 = base + (hypot2(fromPos.x - l.start.x, fromPos.z - l.start.z) * detour) / NINJA.chaseSpeed + l.time;
       const b = sStamp[l.id] === gen ? sBest[l.id] : Infinity;
       if (c0 >= b) continue; // (penalties are ≥ 0: no need to cost them)
@@ -770,7 +773,7 @@ export class NavGraph {
   }
   private qGen = 0;
   private qFrom = GROUND;
-  private qTo = GROUND;
+  private qStart: Vec3 = { x: 0, y: 0, z: 0 };
   private qHk = 0;
   private qTarget: Vec3 = { x: 0, y: 0, z: 0 };
   private qGroundN = 0;
