@@ -192,10 +192,19 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
   // not count a TOUCH of such a top, so beside it stands, for the very solids fingerprinted here: `run`, the newer search, which does, with nothing past the
   // seal; and World Terrain's real player, 0 of 13,408 tries from such a touch.
   // THIS COMES OUT, WITH THE OPTION, WHEN THE NEWER SEARCH IS ON MAIN.
-  const TOUCHED: Record<number, { past: number; run: string; near: string }> = {
-    1: { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 1: 21,272 places, 385 tops touched, 0 past the seal; the control gets past)', near: 'b3e20291707870ff:93' },
-    2: { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 2: 21,436 places, 371 tops touched, 0 past the seal; the control gets past)', near: 'e1d46f3c7c5511d0:96' },
-    3: { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 3: 21,267 places, 374 tops touched, 0 past the seal; the control gets past)', near: '8df96582efeccda:92' },
+  const TOUCHED: Record<number, { past: number; run: string; near: string; r?: number }[]> = {
+    1: [
+      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 1: 21,272 places, 385 tops touched, 0 past the seal; the control gets past)', near: 'b3e20291707870ff:93' },
+      { past: 3, r: 60, run: 'cee0f40e on 426ee80b (seed 1: 98,319 places, 589 tops touched, 0 past seal 3); Movement Audit on b5623bb0 (0/10,000 alone, 3.74 m under 63.01 m walkable rim)', near: '172abcb6b8119dde:274' },
+    ],
+    2: [
+      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 2: 21,436 places, 371 tops touched, 0 past the seal; the control gets past)', near: 'e1d46f3c7c5511d0:96' },
+      { past: 3, r: 60, run: 'cee0f40e on 426ee80b (seed 2: 99,561 places, 578 tops touched, 0 past seal 3)', near: 'a398ec74b7279772:267' },
+    ],
+    3: [
+      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 3: 21,267 places, 374 tops touched, 0 past the seal; the control gets past)', near: '8df96582efeccda:92' },
+      { past: 3, r: 60, run: 'cee0f40e on 426ee80b (seed 3: 99,401 places, 580 tops touched, 0 past seal 3)', near: '5fd696191f48bb21:272' },
+    ],
   };
   /** every solid within `r` m (plan) of the seal: its box, its shape and what a player can do on it; no ids, they change with other pieces */
   const nearSeal = (l: Level, past: number, r = 30): string => {
@@ -207,20 +216,27 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
     for (const c of list.join('|')) h = ((h ^ BigInt(c.charCodeAt(0))) * 0x100000001b3n) & 0xffffffffffffffffn;
     return `${h.toString(16)}:${list.length}`;
   };
-  /** takes the seal judged without those tops out of the default search's findings, once it has been judged */
+  /** takes the seals judged without those tops out of the default search's findings, once each has been judged */
   const withoutTouched = (seed: number, l: Level, o: ReturnType<typeof ascentOrder>): ReturnType<typeof ascentOrder> => {
-    const K = TOUCHED[seed];
-    if (!K) return o;
-    expect(nearSeal(l, K.past), `seed ${seed}: the solids within 30 m of seal ${K.past} have changed: run the touch search (${K.run}) on this level again, and enter the new fingerprint only if it finds nothing past the seal`).toBe(K.near);
+    const ks = TOUCHED[seed];
+    if (!ks?.length) return o;
+    for (const K of ks) {
+      const r = K.r ?? 30;
+      expect(nearSeal(l, K.past, r), `seed ${seed}: the solids within ${r} m of seal ${K.past} have changed: run the touch search (${K.run}) on this level again, and enter the new fingerprint only if it finds nothing past the seal`).toBe(K.near);
+    }
     const was = CLOSURE_OPTS.slideTops;
     let strict: ReturnType<typeof ascentOrder>;
     CLOSURE_OPTS.slideTops = 'none';
     try { strict = ascentOrder(l, []); } finally { CLOSURE_OPTS.slideTops = was; }
-    const st = strict.stages.find((s) => s.past === K.past)!;
-    expect(st.reached, `seed ${seed}: past seal ${K.past} without the tops that shed him`).toBeNull();
-    expect(st.surfaces).toBeGreaterThan(1000);
-    // (the other seals stay with the default search, the stricter one)
-    return { ...o, problems: o.problems.filter((p) => !p.includes(`reaches past seal ${K.past} `)), stages: o.stages.map((s) => (s.past === K.past ? st : s)) };
+    let out = o;
+    for (const K of ks) {
+      const st = strict.stages.find((s) => s.past === K.past)!;
+      expect(st.reached, `seed ${seed}: past seal ${K.past} without the tops that shed him`).toBeNull();
+      expect(st.surfaces).toBeGreaterThan(1000);
+      // (the other seals stay with the default search, the stricter one)
+      out = { ...out, problems: out.problems.filter((p) => !p.includes(`reaches past seal ${K.past} `)), stages: out.stages.map((s) => (s.past === K.past ? st : s)) };
+    }
+    return out;
   };
   const wayOver = (s: OrderStage) => s.route.slice(0, s.crosses + 1).map((q) => [r1(q.x), r1(q.y), r1(q.z), q.on]);
   /** the known way, exactly: its seal, its route to the crossing, every hop over the line, and no other failure */
@@ -265,7 +281,7 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
 
   it('a power counts only where he can have it: Phase takes him past the Ronin’s seal, and no stage before it grants Phase (seed 3)', T, () => {
     const l = buildJourney(3);
-    const own = ascentOrder(l);
+    const own = withoutTouched(3, l, ascentOrder(l));
     expect(own.problems).toEqual([]);
     // the same level, the same stage, for a player who holds Phase: past the seal, and that IS a failure
     const with_ = ascentOrder(l, ['phase']);

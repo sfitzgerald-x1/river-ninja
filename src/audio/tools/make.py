@@ -193,11 +193,18 @@ GIVEN = {
     "step-snow": ("a", -24, 0.25, 0.05),
     "step-water": ("b", -13, 0.45, 0.1),
     "step-skim": ("a", -24, 0.35, 0.08),
+    "rustle": ("b", -22, 0.5, 0.15),
     "sword-swish": ("c", -15, 0.22, 0.03),
     "sword-swish-heavy": ("c", -11, 0.38, 0.05),
     "hit-body": ("d", -7, 0.35, 0.08),
     "hit-body-heavy": ("d", -4, 0.42, 0.1),
     "shuriken-throw": ("b", -24, 0.15, 0.03),
+    "shuriken-wood": ("a", -13, 0.16, 0.05),
+    "shuriken-stone": ("b", -12, 0.14, 0.04),
+    "jump": ("b", -26, 0.2, 0.05),
+    "land-soft": ("b", -22, 0.25, 0.07),
+    "land-hard": ("b", -15, 0.35, 0.1),
+    "roll": ("b", -24, 0.5, 0.1),
 }
 
 
@@ -294,7 +301,7 @@ def credits():
     lines += ["  Wholly:  " + (", ".join(k for k in TABLE if k in made and k not in raws) or "none")]
     lines += ["  In part: " + (", ".join(k for k in TABLE if k in made and k in raws - apart) or "none")]
     if apart:
-        lines += ["", "Made with OpenAI", "  AI-generated sound effects using OpenAI Sound via Codex, 2026-12-24 UTC: cloth-wrapped footfalls; fabric, straw, rope and paper; shallow water and drops; the air of blades, fans, cuffs and puffs. Cut, layered, filtered and level-matched for River Ninja.", "  Licence: NOT CC0. No licence for further use is granted here.", "  Terms:   https://openai.com/policies/terms-of-use/ and https://openai.com/policies/service-terms/", "  Used in: " + ", ".join(k for k in TABLE if k in apart)]
+        lines += ["", "Made with OpenAI", "  AI-generated sound effects using OpenAI Sound via Codex, 2026-12-24 UTC: cloth-wrapped footfalls; fabric, straw, rope and paper; shallow water and drops; the air of blades, fans, cuffs and puffs; leaves and stalks; pressed and rolling cloth; darts on wood and steel points on stone. Cut, layered, filtered and level-matched for River Ninja.", "  Licence: NOT CC0. No licence for further use is granted here.", "  Terms:   https://openai.com/policies/terms-of-use/ and https://openai.com/policies/service-terms/", "  Used in: " + ", ".join(k for k in TABLE if k in apart)]
     return "\n".join(lines) + "\n"
 
 

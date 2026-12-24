@@ -11,6 +11,7 @@ import { buildJourney } from './ascent/journey';
 import { AUTUMN_BANK_ON } from './autumnBank';
 import { BANDIT_MOAT_ON } from './banditMoat';
 import { CAMPFIRE_GROUND_ON } from './campfireGround';
+import { COVE_RIM_ON } from './coveRim';
 import { EMPRESS_DEN_ON } from './empressDen';
 import { FALLS_HILL_ON } from './fallsHill';
 import { FORK_BANK_ON } from './forkBank';
@@ -44,6 +45,7 @@ const EDITS: { name: string; on: { on: boolean }; points: number; by: number }[]
   { name: 'the clearing for the den', on: EMPRESS_DEN_ON, points: 189, by: 6.2 },
   { name: 'the bench under the far bank’s trail', on: AUTUMN_BANK_ON, points: 225, by: 4.3 },
   { name: 'the earth benches under the autumn paths', on: FORK_BANK_ON, points: 160, by: 6.3 },
+  { name: "the rocky lip above the Hollow Ronin’s cemetery cove", on: COVE_RIM_ON, points: 60, by: 3.0 },
   { name: 'the spawn valley', on: SPAWN_VALLEY_ON, points: 740, by: 46 },
   { name: 'the temple’s summit', on: TEMPLE_SUMMIT_ON, points: 540, by: 58 },
   { name: 'the palace’s ground', on: PALACE_GROUND_ON, points: 1060, by: 23 },

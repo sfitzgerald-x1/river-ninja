@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { SOUNDS } from '../../audio';
 import { DRAWN_AS_STONE, createFooting } from '../../audio/ground';
 import { SLAM_IN_RAGE, WAVE_WARNS } from '../../audio/listen';
+import { Rustle } from '../../audio/rustle';
 import { memberIds } from '../../core/barredGates';
 import { FIXED_DT, type Action, type GameEvents, type SolidMaterial } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -27,6 +28,8 @@ interface Watch {
   /** steps he sneaks, and runs on the water */
   sneaks: number;
   skims: number;
+  /** how often it rustles, by the plants of the level alone */
+  rustles: number;
   /** m/s, on each step he moves in dense growth */
   growth: number[];
   /** m/s */
@@ -65,9 +68,11 @@ function play(scene: Scene): Seen[] {
   const me = stage.player.id, foe = scene.cast?.id, list: Seen[] = [];
   const add = (type: string, what = '', impact?: number, far?: number): void => { list.push({ k: stage.k, type, what, impact, far }); };
   const spot = (): Vec3 => ({ ...stage.player.pos });
-  seen = { berserk: 0, phased: 0, sneaks: 0, skims: 0, growth: [], fastest: 0, charge: 0, start: spot(), end: spot(), later: spot(), gates: [solidGates(), 0] };
+  seen = { berserk: 0, phased: 0, sneaks: 0, skims: 0, rustles: 0, growth: [], fastest: 0, charge: 0, start: spot(), end: spot(), later: spot(), gates: [solidGates(), 0] };
+  const plants = new Rustle({ decor: stage.level.decor, zones: [] });
   const step = (): void => {
     stage.step();
+    if (plants.step(stage.player.pos)) seen.rustles++;
     const v = stage.player.view();
     if (v.berserk) seen.berserk++;
     if (v.phased) seen.phased++;
@@ -142,6 +147,13 @@ const nears = (from: [number, number], to: [number, number]): void => {
 const dry = (l: Seen[]): void => expect(count(l, 'footstep', 'water'), 'dry feet').toBe(0);
 const landings = (l: Seen[]): number[] => l.filter((e) => e.type === 'land').map((e) => e.impact!);
 
+const sneaking = (on: Ground) => (l: Seen[]): void => {
+  expect(count(l, 'footstep', on), `footsteps on ${on}`).toBeGreaterThanOrEqual(5);
+  expect(count(l, 'footstep'), 'and on nothing else').toBe(count(l, 'footstep', on));
+  expect(seen.sneaks, 'steps he sneaks: 3 s and more').toBeGreaterThanOrEqual(200);
+  expect(seen.fastest, 'm/s').toBeLessThan(3);
+};
+
 const NEEDS: Record<string, (l: Seen[]) => void> = {
   earth: steps('earth'),
   wood: (l) => expect(count(l, 'footstep', 'wood'), 'footsteps on wood').toBeGreaterThanOrEqual(6),
@@ -163,10 +175,12 @@ const NEEDS: Record<string, (l: Seen[]) => void> = {
     expect(seen.growth.length, 'steps in the growth: 3 s').toBeGreaterThanOrEqual(180);
     expect([...seen.growth].sort((a, b) => a - b)[seen.growth.length >> 1], 'm/s in it, the median: it slows him').toBeLessThan(6.5);
   },
-  sneak: (l) => {
-    steps('earth')(l);
-    expect(seen.sneaks, 'steps he sneaks: 3 s and more').toBeGreaterThanOrEqual(200);
-    expect(seen.fastest, 'm/s').toBeLessThan(3);
+  sneak: sneaking('earth'),
+  brush: (l) => {
+    dry(l);
+    expect(seen.rustles, 'rustles on his way').toBeGreaterThanOrEqual(6);
+    expect(seen.growth, 'no thick growth: he is not slowed').toEqual([]);
+    expect(seen.fastest, 'm/s').toBeGreaterThan(8);
   },
   skim: (l) => {
     const on = what(l, 'footstep'), into = on.indexOf('water'), out = on.lastIndexOf('water');
@@ -308,9 +322,9 @@ describe('the scenes of the sound page', () => {
 
   it('stand under their headings in the order the user hears them, each once', () => {
     const under = Object.fromEntries(PARTS.map(({ id }) => [id, SCENES.filter((s) => s.part === id).map((s) => s.id)]));
-    expect(under.game).toEqual(['strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'sneak', 'water', 'skim', 'star-wood', 'steel']);
-    expect(under.next).toHaveLength(17);
-    const there = new Set(SCENES.filter((s) => s.part === 'game').flatMap((s) => s.sounds));
+    expect(under.game).toEqual(['brush', 'jump', 'fall', 'roll', 'star-wood', 'star-stone', 'strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'sneak', 'water', 'skim', 'steel']);
+    expect(under.next).toHaveLength(13);
+    const there = new Set(SCENES.filter((s) => s.part !== 'next').flatMap((s) => s.sounds));
     for (const n of Object.keys(SOUNDS) as (keyof typeof SOUNDS)[]) expect(there.has(n), n).toBe(SOUNDS[n].made);
     // (the numbers on the buttons count through the list: it must run as the page does)
     expect(SCENES.map((s) => s.id)).toEqual(PARTS.flatMap(({ id }) => under[id]));

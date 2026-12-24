@@ -21,6 +21,7 @@ import { applyRingGround, RING_GROUND_LAST, RING_GROUND_ON } from './ringGround'
 import { applyEmpressDen, EMPRESS_DEN_FACES, EMPRESS_DEN_LAST, EMPRESS_DEN_ON } from './empressDen';
 import { applyAutumnBank, AUTUMN_BANK_ON } from './autumnBank';
 import { applyForkBank, FORK_BANK_ON } from './forkBank';
+import { applyCoveRim, COVE_RIM_FACES, COVE_RIM_ON } from './coveRim';
 import { type TreeKind } from './forest';
 import { applySakuraBank, SAKURA_BANK_ON } from './sakuraBank';
 import { applySakuraGround, SAKURA_GROUND_ON } from './sakuraGround';
@@ -4511,6 +4512,12 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       deferLateTerrain(b, (bb) => applyAutumnBank(bb, !!journeyOf(info.layout), clearEditedCells));
       // (and the earth benches under the autumn paths, the fork's dry stretches and the far bank's middle curve: see `forkBank.ts`)
       deferLateTerrain(b, (bb) => applyForkBank(bb, !!journeyOf(info.layout), clearEditedCells, info.layout.paths));
+      // (and the 3 m rocky lip above the Hollow Ronin's cemetery cove: see `coveRim.ts`)
+      deferLateTerrain(b, (bb) => {
+        const n = applyCoveRim(bb, !!journeyOf(info.layout));
+        if (n) (info.declared ??= []).push(COVE_RIM_FACES);
+        return n;
+      });
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
   return hook;
@@ -9523,7 +9530,7 @@ export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
 /** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
  *  stands outside their cells must be identical. In the order they run (`ascentLandforms`). A new late edit adds its switch
  *  here and its row in `lateHooks.test`. */
-export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, FALLS_HILL_ON, VALLEY_EDGES_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, SAKURA_GROUND_ON, CAMPFIRE_GROUND_ON, RING_GROUND_ON, KING_ROCK_ON, BANDIT_MOAT_ON, EMPRESS_DEN_ON, AUTUMN_BANK_ON, FORK_BANK_ON, SAKURA_BANK_ON];
+export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, FALLS_HILL_ON, VALLEY_EDGES_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, SAKURA_GROUND_ON, CAMPFIRE_GROUND_ON, RING_GROUND_ON, KING_ROCK_ON, BANDIT_MOAT_ON, EMPRESS_DEN_ON, AUTUMN_BANK_ON, FORK_BANK_ON, SAKURA_BANK_ON, COVE_RIM_ON];
 /** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
  *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
  *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay

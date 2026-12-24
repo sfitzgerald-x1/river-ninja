@@ -16,7 +16,7 @@ import { butcher } from './brute';
 import { Pelt } from './pelt';
 import { arrowGeometry, drawingBow } from './bow';
 import { unravel } from './unravel';
-import { brushTexture, paint, washes } from './paint';
+import { brushTexture, paint, StrokeWeight, washes } from './paint';
 import { Rig } from './pose';
 import { masterPointZ } from './dimensions';
 import { acquireLibrary, releaseLibrary, type Library } from './library';
@@ -103,6 +103,8 @@ class ActorInk {
   private coats: T.ShaderMaterial[];
   private costumeLine: T.Mesh;
   private bodyLine?: T.SkinnedMesh;
+  private troopStroke?: StrokeWeight;
+  private troopCoverage?: StrokeWeight;
   seen = 0;
   private pending = 0;
   private clothDebt = 0;
@@ -129,8 +131,8 @@ class ActorInk {
     this.outOfSight = canFade && d2 > restDistance ** 2;
     if (this.kind !== 'ninja') return d2 > 90 * 90 ? 4 : d2 > 45 * 45 ? 2 : 1;
     this.distant = d2 > 45 * 45;
-    // Change the stroke even on a held pose. At the cut both hulls have
-    // already contracted onto the unchanged fill, including the weapons.
+    // Contract each hull onto its fill before skipping it, even on held
+    // poses. Weapons, cloth and trails follow the longer costume taper.
     const detail = 1 - smoothstep(30 * 30, 42 * 42, d2);
     if (this.rig.sorcerer) {
       // This rig has its own pose path before the regular scarf cadence.
@@ -144,7 +146,8 @@ class ActorInk {
     }
     this.wash.lineWeight.value = detail;
     this.costumeLine.visible = detail > 0;
-    if (this.bodyLine) this.bodyLine.visible = detail > 0;
+    if (this.troopStroke) this.troopStroke.value = 1 - smoothstep(18 * 18, 25 * 25, d2);
+    if (this.bodyLine) this.bodyLine.visible = (this.troopStroke?.value ?? detail) > 0;
     return this.distant ? 4 : d2 > 35 * 35 ? 2 : 1;
   }
   // Only quiet, grounded poses are eligible for holds. Return true only
@@ -333,6 +336,14 @@ class ActorInk {
     // A hull shared with the rigid costume flips Three's skinning program
     // key on every draw. Keep the uniforms shared but the materials separate.
     const outline = paint(this.wash, this.rig.matrices, true);
+    // Only the crowd's skinned hull gets a separate range. Keep specialists
+    // (including the blinking assassin) on the full costume stroke.
+    if (kind === 'ninja' && (variant === 'blade' || variant === 'archer' || variant === 'bandit')) {
+      this.troopStroke = new StrokeWeight();
+      outline.uniforms.lineWeight = this.troopStroke;
+      this.troopCoverage = new StrokeWeight();
+      outline.uniforms.fade = this.troopCoverage;
+    }
     this.coats.push(outline);
     const line = new T.SkinnedMesh(skin.geometry, outline);
     this.bodyLine = line;
@@ -449,6 +460,9 @@ class ActorInk {
     const recover = (v.hidden && this.wash.stealth.value > 0) || (this.recoveringCover && fade === 1);
     this.wash.fade.value = recover ? Math.min(1, this.wash.fade.value + (1 - hiddenFade) * dt / coverSeconds) : fade;
     this.recoveringCover = recover && this.wash.fade.value < 1;
+    // Even a zero-width hull can cover samples in the skin's dry breaks.
+    // Dissolve those last flecks with the existing ordered coverage mask.
+    if (this.troopCoverage) this.troopCoverage.value = this.wash.fade.value * this.troopStroke!.value;
     return scarf;
   }
   private update(v: CharacterView, dt: number, time: number, clothDt: number) {

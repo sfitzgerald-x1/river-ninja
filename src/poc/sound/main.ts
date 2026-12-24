@@ -12,6 +12,7 @@ import { loadLevel } from '../../game/prebuiltLevel';
 import { components } from '../../game/registry';
 import { prepareNav } from '../../mechanics/enemies';
 import { fireField } from '../../mechanics/shared/fire';
+import { denseDepth } from '../../mechanics/shared/growth';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../../perf/warmup';
 import { windStartsAt } from '../../render/vfx/wind';
 import type { SnowContact } from '../../render/characters/snowContacts';
@@ -237,7 +238,7 @@ async function build(): Promise<void> {
   const { level } = await loadLevel(new URLSearchParams(), () => buildJourney(1), PREBUILT);
   const show = new SceneStage(level);
   const { sim, player } = show;
-  audio = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, all: true });
+  audio = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, growth: (p) => denseDepth(sim, p), overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, all: true });
   audio.settings.onChange(showSettings);
   showSettings();
   void showLoudness();
