@@ -4,7 +4,8 @@ import * as T from 'three';
 import type { CharacterView, GameEvents, Level, Solid } from '../../core/contract';
 import { ThirdPersonCamera } from '../../core/camera';
 import { EventBus } from '../../core/events';
-import { v3, type Vec3 } from '../../core/math';
+import { box3, v3, type Vec3 } from '../../core/math';
+import { heartWellPieces } from '../../world/journey/heartWell';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { FIXED_DT, type Actor } from '../../core/contract';
@@ -36,6 +37,61 @@ function harness() {
   return { bus, scene, vfx, ribbons, stamps, drops, ctx, camera };
 }
 afterEach(() => vi.unstubAllGlobals());
+
+describe('blade warnings behind solid cover', () => {
+  const y = 77.6;
+  const well = heartWellPieces([108, 514], Math.PI, y).solids.map((s, id) => ({ ...s, id }));
+  function watch(solids: Solid[] = well) {
+    const { vfx, bus, camera } = harness();
+    const terrain = terrainFromFn(90, 500, 1, 40, 40, () => y);
+    const physics = new PhysicsWorld({ terrain, solids, zones: [], rivers: [] } as unknown as Level);
+    vfx.setPhysics(physics);
+    const player = { ...windup(), id: 1, kind: 'player', pos: v3(111, y, 516), anim: 'idle' } as CharacterView;
+    const actors: CharacterView[] = [player];
+    const warn = (kind: NonNullable<CharacterView['telegraph']>, x = 113) => {
+      const a: CharacterView = { ...windup(), id: 2155 + actors.length, ninjaClass: 'wanderer', telegraph: kind, pos: v3(x, y, 519.5) };
+      actors.push(a);
+      bus.emit('enemyTelegraph', { enemyId: a.id, kind, pos: a.pos, duration: .9 });
+      return a;
+    };
+    camera.aspect = 16/9; camera.updateProjectionMatrix(); camera.position.set(106, y + 3.6, 512);
+    const frame = () => {
+      camera.lookAt(113, y + 1, 519.5); camera.updateMatrixWorld();
+      vfx.update(FIXED_DT, actors, 0);
+      vfx.offscreen.layout(1920, 1080, camera, player);
+      return vfx.offscreen.marks.slice(0, vfx.offscreen.shown);
+    };
+    return { warn, frame, camera, physics };
+  }
+  it('the Watch well: full ink on the first rush frame, gone on the first clear frame or cancellation', () => {
+    const { warn, frame, camera, physics } = watch(), a = warn('rush');
+    const queries = vi.spyOn(physics, 'queryInto');
+    expect(frame()).toMatchObject([{ over: true, alpha: 1, color: P.enemyRed }]);
+    expect(queries).toHaveBeenCalledTimes(1);
+    camera.position.x = 112; expect(frame()).toHaveLength(0);
+    camera.position.x = 106; expect(frame()).toHaveLength(1);
+    a.telegraph = undefined; a.anim = 'idle'; expect(frame()).toHaveLength(0);
+  });
+  it('leaves the open field untouched for every blade warning', () => {
+    const { warn, frame } = watch([]);
+    for (const k of ['rush','slash','sweep','slam','thrust','leap'] as const) warn(k);
+    expect(frame()).toHaveLength(0);
+  });
+  it('gives two covered attackers separate places and their own light and heavy colours', () => {
+    const { warn, frame } = watch();
+    warn('slash'); warn('sweep', 113.04);
+    const marks = frame();
+    expect(marks).toMatchObject([{ over: true, count: 1, color: P.enemyRed }, { over: true, count: 1, color: P.gold }]);
+    const [a, b] = marks;
+    expect(Math.hypot(a.x-b.x, a.y-b.y)).toBeGreaterThan(30);
+  });
+  it('does not announce a blow through a wall, or treat soft cover as a wall', () => {
+    const wall: Solid = { id: 3, material: 'stone', box: box3(108,y,517,116,y+4,517.5) };
+    const blocked = watch([...well, wall]); blocked.warn('rush'); expect(blocked.frame()).toHaveLength(0);
+    const soft = watch(well.map(s => ({ ...s, material: 'bamboo' })));
+    soft.warn('slash'); expect(soft.frame()).toHaveLength(0);
+  });
+});
 
 describe('seasonal entrance wind on a frozen sim clock', () => {
   function garden() {
