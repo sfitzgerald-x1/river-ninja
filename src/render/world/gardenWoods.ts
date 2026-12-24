@@ -23,7 +23,7 @@ function treeInk(name:string,fade:FoliageFade,map:T.Texture) {
     // translated before the merge. Use the forest's own lens and depth test.
     shader.fragmentShader=treeSight+'\n'+shader.fragmentShader.replace('#include <alphatest_fragment>',`$&
       if(groveChest.w>0. && treeCoverage(inkPos-cameraPosition)<groveThreshold()) discard;
-    `).replace('#include <colorspace_fragment>', 'gl_FragColor.a*=sightNib;\n#include <colorspace_fragment>');
+    `);
   };
   ink.map=map;ink.alphaTest=map instanceof T.DataTexture ? .17 : .33;
   if(name!=='wood') {
