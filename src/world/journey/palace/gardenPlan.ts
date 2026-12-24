@@ -170,16 +170,26 @@ export const GARDEN_PLAN = {
       { name: 'the far steps to the high stage', rect: { x0: 78.7, z0: 871, x1: 84, z1: 875 }, rises: '+x', to: 'high' },
     ] as readonly { name: string; rect: Rect; rises: '+x' | '-x'; to: 'mid' | 'high' }[],
   },
-  /** SUMMER's TOWER, a round stone core (`core`, its half width) and round it, out to `ring`, a stair `ring - core` wide along three of its sides, from the ground in the north-east corner: west to the first stage in the
-   *  north-west corner, south to the second in the south-west, east to the third in the south-east, and from there onto the open top over the core, as high as the third. `stages`: their floors. THE STAIR NEVER RUNS OVER
-   *  ITSELF, so nowhere are there more than two floors. How high the top may be is flown, not reckoned */
-  tower: { at: [86, 845] as P2, core: 4.5, ring: 7.5, stages: [71.5, 75, 78.5] as readonly number[], thick: 0.35, rail: { high: 0.7, thick: 0.2 },
-    /** ITS ROOFS ARE SOLID AND HE CLIMBS THEM (the user on the first watch tower: "You can clip through the roof on the top, this should also be climbable"): over stage 1, over stage 2, and a pavilion on the top's
-     *  side toward the seal, an archer under each. `eaves`: their upper edge over that floor, in reach of a jump and a catch; `under`: the air below them; one course more, `rise` high, a metre inside the edge */
-    roofs: [{ on: 0, rect: { x0: 78.5, z0: 849.5, x1: 81.5, z1: 852.5 } }, { on: 1, rect: { x0: 78.5, z0: 837.5, x1: 81.5, z1: 840.5 } }, { on: 2, rect: { x0: 81.5, z0: 845.5, x1: 85.5, z1: 849.5 } }] as readonly { on: 0 | 1 | 2; rect: Rect }[],
-    roof: { eaves: 3, under: 2.65, rise: 0.35 },
-    /** the great tree that grows out of the wall on the side without a stair: only this trunk is solid, its top one stair's step under the open top, so that the blue knight comes onto it too. Branches and leaves are drawn */
-    trunk: { at: [91.4, 848.4] as P2, r: 0.9, top: 78.25 },
+  /** SUMMER's TOWER (the user: "the circular cobblestone guard tower I had imagined", "Thicker and heavier", "you can make it scalable in platforms, this way the top can be a large battle space"; "the stairs around the
+   *  outside of the summer tower arent great"): three round platforms of fieldstone, one on the other, each a cylinder, shifted by 1.375 m, so that both terraces are 2.75 m deep toward the seal and the river and run out to
+   *  nothing at the back, which stays bare. NO STAIR AND NO ARM: he and they leap, a chain of equal steps of 3.5 m. `at` and `ring`: the foot. How near the outer walls it may stand is flown, not reckoned */
+  tower: { at: [90, 845.5] as P2, ring: 9,
+    platforms: [{ at: [90, 845.5], r: 9, top: 71.5 }, { at: [91.35, 845.74], r: 7.625, top: 75 }, { at: [92.24, 844.69], r: 6.25, top: 78.5 }] as readonly { at: P2; r: number; top: number }[],
+    /** a foothold at half height of every platform, on its deep side, strong stones: whoever finds the leap too high steps there */
+    footholds: [{ rect: { x0: 80.4, z0: 846.4, x1: 81.2, z1: 847.6 }, top: 69.75 }, { rect: { x0: 83.2, z0: 843.64, x1: 84, z1: 844.84 }, top: 73.25 }, { rect: { x0: 90.14, z0: 850.65, x1: 91.34, z1: 851.45 }, top: 76.75 }] as readonly { rect: Rect; top: number }[], hold: 0.35,
+    /** the top's low broken battlement, at its outermost rim, so that 12 m of floor stay clear: `thick`, it sheds him. It stands between these bearings (0 east, 90 north), open toward the river, where they land, and in the breach */
+    battlement: { high: 0.7, thick: 0.25, walls: [[62, 84], [150, 176], [188, 214], [226, 262], [274, 312], [326, 380]] as readonly (readonly [number, number])[] },
+    /** the great tree in the breach: only this trunk is solid, from the foot's floor to a step under the open top. Its roots lie outside the clear floor; branches and leaves are drawn */
+    trunk: { at: [97.23, 849.68] as P2, r: 0.9, top: 78.25 },
+    /** its three archers (the Mechanics Lead): one on the lower terrace, two on the middle one, none on the top */
+    archers: [{ at: [83.1, 849.5], top: 71.5 }, { at: [84.75, 844.6], top: 75 }, { at: [93.1, 852.2], top: 75 }] as readonly { at: P2; top: number }[],
+    /** THE KNIGHT's THREE LEAPS, up and down, in the entrance and in the fight, and no others (the Mechanics Lead): `from`, the lower place, and `to`, the one a platform higher, 1.3 m in from the rim. `reds`: where his
+     *  men land beside him in the entrance */
+    leaps: [
+      { from: [80.76, 841.19], to: [83.02, 842.25], reds: [[82.47, 843.9], [83.93, 840.76]] },
+      { from: [84.59, 851.41], to: [86.5, 849.81], reds: [[87.81, 850.98], [85.57, 848.31]] },
+      { from: [88.57, 851.06], to: [89.77, 848.98], reds: [[91.38, 849.56], [88.45, 847.87]] },
+    ] as readonly { from: P2; to: P2; reds: readonly P2[] }[],
   },
   /** THE BORDER BETWEEN SPRING AND SUMMER: the river's second arm, from a mossy `cascade` at the east wall to a `pool` near the seal, shallow like the `stream`, which flows into it. A small arched `bridge` along z, `crown`
    *  over the floor in its middle, and stepping stones at two `crossings` */
@@ -203,12 +213,12 @@ export const GARDEN_PLAN = {
   pathWide: 3,
   sidePathWide: 2,
   sidePaths: [
-    [[49.5, 847.5], [54.5, 848.6], [61, 850.5], [67.5, 852.3], [70.5, 852.5], [79, 854.8], [88, 855.8], [92, 854.2]], // summer: over the stream to the tower's stair
+    [[49.5, 847.5], [54.5, 848.6], [61, 850.5], [67.5, 852.3], [70.5, 852.5], [79, 855.6], [88, 856.9], [94, 856.6]], // summer: over the stream and past the tower
     [[35.95, 870.95], [38.07, 873.07], [42.4, 872.4], [46, 870.6], [50, 870.3], [66, 873], [84, 876], [98, 878.6], [105, 879.6]], // spring: straight out of the seal, then the lane under the walk to its door
     [[35.95, 870.95], [38.07, 873.07], [39, 875.4], [39.2, 877.5]], // to the walk's stair
     [[35.95, 861.05], [38.07, 858.93], [43, 854], [48, 849], [52.5, 844.5], [54, 842]], // summer: dead straight from the seal to its door
-    [[80, 875.2], [80, 866.4]], [[80, 858.6], [79, 854.8]], // from the lane over the small bridge
-    [[98, 878.6], [98, 865.9]], [[98, 860.1], [92, 854.2]], // from the plaza over the far stepping stones
+    [[80, 875.2], [80, 866.4]], [[80, 858.6], [79, 855.6]], // from the lane over the small bridge
+    [[98, 878.6], [98, 865.9]], [[98, 860.1], [94, 856.6]], // from the plaza over the far stepping stones
     [[26.05, 870.95], [23.93, 873.07], [21.4, 876], [20.5, 880.5], [21, 886], [33, 887.6]], // winter: straight out of the seal, then north along the lake
     [[26.05, 861.05], [23.93, 858.93], [21.81, 856.81], [18.6, 852.4], [15.5, 846.6], [12.2, 844.4], [10.6, 841.8], [8.6, 839], [3, 837.8], [-5, 838.2], [-13, 840.8], [-19, 845], [-19.5, 851], [-15.5, 856], [-19, 858.6], [-26, 858.5], [-32, 857.5]], // autumn
     [[8.5, 859.8], [0, 860.3], [-12, 860.9], [-19.8, 864.4], [-22.6, 873], [-19.8, 883.4], [-10, 889.6], [0, 891.5]], // winter

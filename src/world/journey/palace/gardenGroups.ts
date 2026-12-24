@@ -118,14 +118,11 @@ export function groupStage(level: Level): GardenGroups | null {
   const files: readonly [number, number, number, number][] = [[1.6, -1.6, 5.4, -1.9], [1.6, 1.6, 5.4, 1.9], [3.4, -1.6, 3.4, -1.9], [3.4, 1.6, 3.4, 1.9]];
   // SPRING's ARCHERS run out along the two lower arms of the walk to its near end, within bowshot of the seal: their first draw is the fight's first warning (the Mechanics Lead)
   const mid = P.tiers.mid, arms: readonly { from: P2; by: P2; to: P2 }[] = [{ from: [72, 870], by: [58, 869.5], to: [48, 869.5] }, { from: [72, 887], by: [58, 886.5], to: [48, 885.5] }];
-  // THE TOWER's ARCHERS come from its far side: up the first flight to stage 1, down the third to stage 2, over the top into the pavilion. From all three places they see the seal
-  const [rx, rz] = P.tower.at, mouth = (P.tower.core + P.tower.ring) / 2, [s1, s2, s3] = P.tower.stages, loft = P.tower.roofs[2].rect, nest: P2 = [(loft.x0 + loft.x1) / 2, (loft.z0 + loft.z1) / 2];
-  const tower: readonly { from: Vec3; by: Vec3[]; to: Vec3 }[] = [
-    // (over the two ends of the flight, for between them the way slopes)
-    { from: at([rx + mouth, rz + mouth]), by: [at([rx + P.tower.core, rz + mouth]), at([rx - P.tower.core, rz + mouth], s1)], to: at([rx - mouth, rz + mouth], s1) },
-    { from: at([rx + mouth, rz - mouth], s3), by: [at([rx + P.tower.core, rz - mouth], s3), at([rx - P.tower.core, rz - mouth], s2)], to: at([rx - mouth, rz - mouth], s2) },
-    { from: at([rx + 3.2, rz - 1], s3), by: [at([rx + 1.5, nest[1]], s3)], to: at(nest, s3) },
-  ];
+  // THE TOWER's ARCHERS stand on its two terraces and see the seal (the Mechanics Lead). It has no stair: they step out along their own terrace
+  const tower: readonly { from: Vec3; by: Vec3[]; to: Vec3 }[] = P.tower.archers.map(({ at: [x, z], top }, i) => {
+    const { at: [cx, cz], r } = P.tower.platforms[i ? 1 : 0], a = Math.atan2(z - cz, x - cx) + 1.8 / r, d = Math.hypot(x - cx, z - cz);
+    return { from: at([cx + d * Math.cos(a), cz + d * Math.sin(a)], top), by: [], to: at([x, z], top) };
+  });
   // THE PAGODA's come out of the upper room by its door in the east, and round the balcony to the side toward the garden's middle
   const A = pagodaAt(), sill = HER[1], [ax, az] = P.pagoda, doorZ = (A.upperDoor.z0 + A.upperDoor.z1) / 2, high = (x: number, z: number): Vec3 => at([x, z], sill);
   const out = high(ax + 7.4, doorZ), corner = high(ax + 7.4, az + 6.2), stands: readonly [P2, boolean][] = [[[ax + 4, az + 7.3], true], [[ax + 6.4, az + 7.3], true], [[ax + 8.7, az + 5], false], [[ax + 8.7, az + 1.6], false]];
@@ -190,8 +187,7 @@ export function placeGardenGroups(level: Level): Battle {
     // (all four together: whoever reads only this one still knows where the battle can be)
     ground: less([flat({ ...P.bounds, x0: P.hallCorner.x }, P.floor + up - 1.6, P.floor + up + OVER), flat({ ...P.bounds, x1: P.hallCorner.x, z0: P.hallCorner.z }, P.floor + up - 1.6, P.floor + up + OVER)], up),
     // THE PAGODA: its inside, up to 1 m under the balcony's floor, is a passage, the first 2.5 s of each visit free; over that line it is ground while one of autumn's archers lives
-    // THE TOWER's ROOFS are for getting across and for striking down from: from 2 m over the stage beneath, a metre under the eaves, and the free stretch comes back after 4 s on the ground
-    passage: [{ boxes: [T.rooms], below: up + LINE, grace: 2.5 }, ...P.tower.roofs.map(({ on, rect }) => ({ boxes: [flat(rect, P.tower.stages[on] + up + 2, P.tower.stages[on] + up + 8)], above: P.tower.stages[on] + up + 2, grace: 2.5, refill: 4 }))],
+    passage: [{ boxes: [T.rooms], below: up + LINE, grace: 2.5 }],
     groundWhileAlive: [{ boxes: [T.whole], ids: [...C[3].posted], above: up + LINE }],
     lanes: { far: [...far, 3084] },
     acts: GROUPS.map((g) => ({

@@ -108,6 +108,7 @@ describe("the temple's garden, its walls (seed 1)", () => {
         const [a, b] = [mine[i], mine[j]];
         if (flight.has(a.id) && flight.get(a.id) === flight.get(b.id)) continue;
         if (a.tag === 'garden-rock' && b.tag === 'garden-rock' && Math.hypot(a.box.min.x + a.box.max.x - b.box.min.x - b.box.max.x, a.box.min.z + a.box.max.z - b.box.min.z - b.box.max.z) < 4) continue; // (the two crossed boxes of one cover rock)
+        if (a.tag?.startsWith('summer-tower') && b.tag?.startsWith('summer-tower') && [a, b].some((s) => s.tag === 'summer-tower-tree')) continue; // (the great tree has grown into the tower's wall)
         if (beside(a, b) || beside(b, a)) continue; // (in the corner of the round tower's box, or no deeper in its wall than a tread's end)
         if (over(a, b, 'x') > 0.02 && over(a, b, 'y') > 0.02 && over(a, b, 'z') > 0.02) bad.push(`${show(a)} — ${show(b)}`);
       }
