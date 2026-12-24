@@ -45,8 +45,9 @@ export const PURSUIT = {
   dropOutTime: 0.15, // s to step out over an edge before falling
   edgeInset: 0.3, // m past an edge that a link ends / starts on a top (plus the body radius)
   planRadius: 45, // m: ground links farther than this from both the pursuer and the target are ignored
-  maxExpansions: 600, // A* budget per query (expanded links)…
-  routeWork: 4000, // …and relaxed links
+  maxExpansions: 600, // A* budget per query step (expanded links)…
+  routeWork: 4000, // …and relaxed links (hard per-step cap: keeps frame cost bounded)
+  routeResumeSteps: 3, // extra steps a budget-exhausted query may continue from its saved heap (1 + 3 = 4 steps = 0.067 s)
   queriesPerStep: 1, // route queries per Sim per step (the rest wait a step: no stacked spikes)
   noRouteRetry: 2, // s: after a failed query for a target surface, no new query for it this long
   walkDetour: 1.25, // walking distance factor on the ground (steering detours)
@@ -314,12 +315,31 @@ export class NavGraph {
   }
   /** Lazy foreign-solid checks done (tests / benches). */
   liveChecks = 0;
+  /** Intermediate GROUND-leg physics samples done in `groundLineClear` (tests / benches). */
+  groundLegSamples = 0;
   private sBest = new Float64Array(0);
   private sPrev = new Int32Array(0);
   private sStamp = new Uint32Array(0);
   private sGen = 0;
   /** Per-surface non-dominated expanded arrivals `[x, z, cost, ...]` for the current `sGen` (reused arrays, zero alloc). */
   private readonly surfExp = new Map<number, { gen: number; pts: number[] }>();
+  /** At most one in-flight resumable query (routeTicket allows 1 query/step/Sim). Auto-lapses if not resumed on the next step. */
+  private pending: {
+    askerId: number;
+    gen: number;
+    at: number;
+    start: Vec3;
+    from: number;
+    to: number;
+    target: Vec3;
+    stepsLeft: number;
+    goal: number;
+    goalCost: number;
+    retriesLeft: number;
+    avoid: readonly NavLink[];
+    rejected: ReadonlySet<number>;
+    occupied: readonly Vec3[];
+  } | null = null;
 
   private readonly volumes = new Map<number, Box3>();
   /** A conservative AABB of everything the manoeuvre's body passes through (cached per link). */
@@ -624,14 +644,100 @@ export class NavGraph {
    * planned links (a link starting near one costs PURSUIT.secondLinkPenalty more, so a second pursuer flanks);
    * `rejected` link ids are skipped.
    */
+  /** Step along ground from `a` to `b` every 1 m; returns the first blocking Solid, 'cliff' (steep rise / drop / deep water), or null if clear. */
+  private groundLineClear(a: Vec3, b: Vec3): Solid | 'cliff' | null {
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const dist = hypot2(dx, dz);
+    if (dist < 0.8) return null;
+    const steps = Math.ceil(dist);
+    let py = a.y;
+    for (let i = 1; i <= steps; i++) {
+      this.groundLegSamples++;
+      const t = i / steps;
+      const x = a.x + dx * t, z = a.z + dz * t;
+      const probe = {
+        min: { x: x - R, y: py + MOVE.stepHeight + 0.05, z: z - R },
+        max: { x: x + R, y: py + H, z: z + R },
+      };
+      for (const s of this.live.querySolids(probe)) {
+        if (boxesOverlap(s.box, probe)) return s;
+      }
+      const g = this.live.groundHeight(x, z, py + MOVE.stepHeight + 0.35);
+      if (!Number.isFinite(g.y)) return 'cliff';
+      if (g.y - py > MOVE.stepHeight + 0.35 || py - g.y > 2.2) return 'cliff';
+      const w = this.live.waterAt(x, z);
+      if (w && w.surfaceY - g.y > 0.7) return 'cliff';
+      py = g.y;
+    }
+    return Math.abs(py - b.y) > MOVE.stepHeight + 0.5 ? 'cliff' : null;
+  }
+
+  /** True if a GROUND walk leg `a -> b` is blocked by a solid / cliff with no walkable flank within `maxDetour` (12 m). */
+  private groundLegBlocked(a: Vec3, b: Vec3): boolean {
+    const hit = this.groundLineClear(a, b);
+    if (!hit) return false;
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const dist = hypot2(dx, dz);
+    if (dist < 0.8) return false;
+    const px = -dz / dist, pz = dx / dist;
+    const mx = (a.x + b.x) * 0.5, mz = (a.z + b.z) * 0.5;
+    const tryVia = (vx: number, vz: number): boolean => {
+      const g = this.live.groundHeight(vx, vz, Math.max(a.y, b.y) + 2.0);
+      const w = this.live.waterAt(vx, vz);
+      if (!Number.isFinite(g.y) || g.solid !== null || (w && w.surfaceY - g.y > 0.7)) return false;
+      const mid = { x: vx, y: g.y, z: vz };
+      return this.groundLineClear(a, mid) === null && this.groundLineClear(mid, b) === null;
+    };
+    if (hit === 'cliff') {
+      for (const off of [4, -4, 8, -8]) if (tryVia(mx + px * off, mz + pz * off)) return false;
+      return true;
+    }
+    // Solid obstacle: check whether we can walk around its box within 12 m perpendicular detour (houses / round towers pass; 65 m terrace walls fail)
+    const pad = R + 0.6;
+    const bx = hit.box;
+    const corners: [number, number][] = [
+      [bx.min.x - pad, mz],
+      [bx.max.x + pad, mz],
+      [mx, bx.min.z - pad],
+      [mx, bx.max.z + pad],
+    ];
+    for (const [cx, cz] of corners) {
+      const detour = hypot2(cx - a.x, cz - a.z) + hypot2(b.x - cx, b.z - cz) - dist;
+      if (detour <= 6 && tryVia(cx, cz)) return false;
+    }
+    return true;
+  }
+
+  /** Collect links in `out` blocked by live foreign solids OR by an unwalkable intermediate GROUND leg (e.g. dropping off the back of a 65 m terrace). */
+  private blockedLinks(out: readonly NavLink[]): NavLink[] {
+    const bad: NavLink[] = [];
+    for (const l of out) if ((this.liveChecks++, this.liveBlocked(l))) bad.push(l);
+    if (bad.length > 0) return bad;
+    for (let i = 0; i + 1 < out.length; i++) {
+      const a = out[i], b = out[i + 1];
+      if (a.to === GROUND && b.from === GROUND && this.groundLegBlocked(a.end, b.start)) {
+        // Reject this drop link AND sibling drops off the same face normal on `a.from`, so retries don't step 1 m along the same blocked terrace edge.
+        bad.push(a);
+        const list = this.out.get(a.from);
+        if (list) {
+          for (const sib of list) {
+            if (sib.id !== a.id && sib.to === GROUND && sib.normal.x * a.normal.x + sib.normal.z * a.normal.z > 0.9) bad.push(sib);
+          }
+        }
+        return bad;
+      }
+    }
+    return bad;
+  }
+
   route(start: Vec3, from: number, target: Vec3, to: number, avoid: readonly NavLink[] = [], rejected: ReadonlySet<number> = new Set(), occupied: readonly Vec3[] = []): NavLink[] | null {
-    // A* over the static graph, then the chosen links are checked against solids the graph was not built with; a
-    // blocked one is excluded and the search re-run (at most PURSUIT.liveRetries times; then no route this query)
+    // A* over the static graph, then the chosen links are checked against solids the graph was not built with and
+    // intermediate GROUND legs are checked for walkability; a blocked one is excluded and the search re-run.
     let skip: ReadonlySet<number> = rejected;
     for (let k = 0; k <= PURSUIT.liveRetries; k++) {
       const r = this.routeOnce(start, from, target, to, avoid, skip, occupied);
       if (!r) return null;
-      const blocked = r.filter((l) => (this.liveChecks++, this.liveBlocked(l)));
+      const blocked = this.blockedLinks(r);
       if (blocked.length === 0) return r;
       const next = new Set(skip);
       for (const l of blocked) next.add(l.id);
@@ -640,7 +746,146 @@ export class NavGraph {
     return null;
   }
 
+  /** Asker id currently holding a resumable multi-step query at `now` (s), or -1 if none / lapsed. */
+  pendingAsker(now: number): number {
+    if (this.pending && now - this.pending.at > 0.025) this.pending = null;
+    return this.pending ? this.pending.askerId : -1;
+  }
+
+  /**
+   * Resumable single-step route search: runs at most `PURSUIT.routeWork` relaxations and `PURSUIT.maxExpansions`
+   * expansions in THIS step. If a `from === GROUND` search exhausts the step's budget with open heap nodes and
+   * `stepsLeft > 0`, saves its state (auto-lapsing if not resumed on the very next step) and returns `{ status: 'pending' }`.
+   * Note: gated to `from === GROUND` until `B15` (`ledge(-1 -> 86)` in `terraces()`) is cured; gate comes off with that cure.
+   */
+  routeStep(
+    askerId: number,
+    now: number,
+    start: Vec3,
+    from: number,
+    target: Vec3,
+    to: number,
+    avoid: readonly NavLink[] = [],
+    rejected: ReadonlySet<number> = new Set(),
+    occupied: readonly Vec3[] = [],
+  ): { status: 'done'; route: NavLink[] | null } | { status: 'pending' } {
+    if (from === to) {
+      if (this.pending?.askerId === askerId) this.pending = null;
+      return { status: 'done', route: [] };
+    }
+    if (this.pending && now - this.pending.at > 0.025) this.pending = null;
+    const p = this.pending;
+    const resuming =
+      p !== null &&
+      p.gen === this.sGen &&
+      p.gen === this.qGen &&
+      p.askerId === askerId &&
+      p.from === from &&
+      p.to === to &&
+      hypot2(p.target.x - target.x, p.target.z - target.z) <= 2.0;
+    if (!resuming) {
+      this.pending = null;
+      this.initSearch(start, from, target, to, avoid, rejected, occupied);
+      return this.continueSearch(askerId, now, start, from, target, to, PURSUIT.routeResumeSteps, -1, Infinity, PURSUIT.liveRetries, avoid, rejected, occupied, false);
+    }
+    return this.continueSearch(p.askerId, now, p.start, p.from, p.target, p.to, p.stepsLeft, p.goal, p.goalCost, p.retriesLeft, p.avoid, p.rejected, p.occupied, true);
+  }
+
+  private initSearch(start: Vec3, from: number, target: Vec3, to: number, avoid: readonly NavLink[], rejected: ReadonlySet<number>, occupied: readonly Vec3[]): void {
+    this.pending = null;
+    const n = this.links.length;
+    if (this.sBest.length !== n) {
+      this.sBest = new Float64Array(n);
+      this.sPrev = new Int32Array(n);
+      this.sStamp = new Uint32Array(n);
+      this.gStamp = new Uint32Array(n);
+      this.gIds = new Int32Array(n);
+    }
+    const gen = ++this.sGen;
+    this.heap.clear();
+    const hk = (to === GROUND ? PURSUIT.walkDetour : 1) / NINJA.chaseSpeed;
+    this.queries++;
+    this.gCount = 0;
+    this.gGen++;
+    this.groundAround(start, PURSUIT.planRadius);
+    this.groundAround(target, PURSUIT.planRadius);
+    sortIds(this.gIds, this.gCount);
+    this.work = 0;
+    this.qGen = gen;
+    this.qTo = to;
+    this.qHk = hk;
+    this.qTarget = target;
+    this.qGroundN = this.gCount;
+    this.qRejected = rejected;
+    this.qAvoid = avoid;
+    this.qOccupied = occupied;
+    this.relax(start, from, 0, -1);
+  }
+
+  private continueSearch(
+    askerId: number,
+    now: number,
+    start: Vec3,
+    from: number,
+    target: Vec3,
+    to: number,
+    stepsLeft: number,
+    goal: number,
+    goalCost: number,
+    retriesLeft: number,
+    avoid: readonly NavLink[],
+    rejected: ReadonlySet<number>,
+    occupied: readonly Vec3[],
+    resetWork: boolean,
+  ): { status: 'done'; route: NavLink[] | null } | { status: 'pending' } {
+    const gen = this.qGen;
+    const sBest = this.sBest;
+    const sPrev = this.sPrev;
+    const sStamp = this.sStamp;
+    const heap = this.heap;
+    const hk = this.qHk;
+    if (resetWork) this.work = 0;
+    let expansions = 0;
+    while (heap.size && expansions < PURSUIT.maxExpansions && this.work < PURSUIT.routeWork) {
+      const f = heap.topCost();
+      const id = heap.pop();
+      if (f >= goalCost) break;
+      const l = this.links[id];
+      const cost = sStamp[id] === gen ? sBest[id] : Infinity;
+      if (f > cost + hypot2(l.end.x - target.x, l.end.z - target.z) * hk + 1e-9) continue; // stale entry
+      if (l.to === to) {
+        const c = cost + (hypot2(l.end.x - target.x, l.end.z - target.z) * (to === GROUND ? PURSUIT.walkDetour : 1)) / NINJA.chaseSpeed;
+        if (c < goalCost) {
+          goalCost = c;
+          goal = l.id;
+        }
+        continue;
+      }
+      if (this.isDominated(l.to, l.end, cost, gen)) continue;
+      expansions++;
+      this.relax(l.end, l.to, cost, l.id);
+    }
+    this.relaxed += this.work;
+    const budgetHit = heap.size > 0 && (expansions >= PURSUIT.maxExpansions || this.work >= PURSUIT.routeWork) && heap.topCost() < goalCost;
+    if (budgetHit && stepsLeft > 0) {
+      this.pending = { askerId, gen, at: now, start, from, to, target, stepsLeft: stepsLeft - 1, goal, goalCost, retriesLeft, avoid, rejected, occupied };
+      return { status: 'pending' };
+    }
+    this.pending = null;
+    if (goal < 0) return { status: 'done', route: null };
+    const out: NavLink[] = [];
+    for (let id = goal; id >= 0; id = sStamp[id] === gen ? sPrev[id] : -1) out.unshift(this.links[id]);
+    const blocked = this.blockedLinks(out);
+    if (blocked.length === 0) return { status: 'done', route: out };
+    if (retriesLeft <= 0) return { status: 'done', route: null };
+    const next = new Set(rejected);
+    for (const l of blocked) next.add(l.id);
+    this.initSearch(start, from, target, to, avoid, next, occupied);
+    return this.continueSearch(askerId, now, start, from, target, to, PURSUIT.routeResumeSteps, -1, Infinity, retriesLeft - 1, avoid, next, occupied, false);
+  }
+
   private routeOnce(start: Vec3, from: number, target: Vec3, to: number, avoid: readonly NavLink[], rejected: ReadonlySet<number>, occupied: readonly Vec3[]): NavLink[] | null {
+    this.pending = null;
     if (from === to) return [];
     // ALLOCATION-FREE search (v5.6 nav): per-graph typed arrays and one reused heap; no closures, tuples, spreads or
     // per-edge objects in the loops. Same order of work, same costs, same heap — results and tie-breaks identical.

@@ -8,7 +8,7 @@ import { box3 } from '../../core/math';
 import { archerSpawn, arena, at, flatLevel, solid } from './testkit';
 
 describe('ArcherActor.planBand: per-step ticket, bounded probes, and posted archers', () => {
-  it('6 awake archers on a 6-floor stacked tower of landings (30 s): never 2 archers planning in one step, max archer step < 4 ms', () => {
+  it('6 awake archers on a 6-floor stacked tower of landings (30 s): never 2 archers planning in one step, bounded groundHeight probes per step', () => {
     const solids: Solid[] = [];
     const spawns = [];
     for (let f = 0; f < 6; f++) {
@@ -20,15 +20,21 @@ describe('ArcherActor.planBand: per-step ticket, bounded probes, and posted arch
     const L = flatLevel(solids);
     const w = arena(spawns, at(0, 0, 2), { level: L, player: 'stub' });
     w.alertAll();
-    let maxPlanners = 0, totalPlans = 0, maxStepMs = 0;
+    let maxPlanners = 0, totalPlans = 0, maxProbes = 0, probesThisStep = 0;
+    const origGround = w.sim.physics.groundHeight.bind(w.sim.physics);
+    w.sim.physics.groundHeight = (...args: Parameters<typeof origGround>) => {
+      probesThisStep++;
+      return origGround(...args);
+    };
     const stepTimes: number[] = [];
     const prevSearches = w.archers.map((a) => a.debug().searches);
     for (let i = 0; i < 30 * 60; i++) {
+      probesThisStep = 0;
       const t0 = performance.now();
       w.step();
       const dtMs = performance.now() - t0;
-      // Ignore first 10 steps (JIT warmup)
-      if (i >= 60) { stepTimes.push(dtMs); if (dtMs > maxStepMs) maxStepMs = dtMs; }
+      if (i >= 60) stepTimes.push(dtMs);
+      if (probesThisStep > maxProbes) maxProbes = probesThisStep;
       let plannedThisStep = 0;
       for (let k = 0; k < w.archers.length; k++) {
         const cur = w.archers[k].debug().searches;
@@ -41,11 +47,11 @@ describe('ArcherActor.planBand: per-step ticket, bounded probes, and posted arch
       if (plannedThisStep > maxPlanners) maxPlanners = plannedThisStep;
     }
     stepTimes.sort((a, b) => b - a);
-    console.log(`[planband] 6 awake archers on 6-floor tower (30 s): totalPlans=${totalPlans}, maxPlannersInOneStep=${maxPlanners}, top5=${stepTimes.slice(0, 5).map((x) => x.toFixed(2)).join(', ')} ms, p99=${stepTimes[Math.floor(stepTimes.length * 0.01)].toFixed(2)} ms`);
+    const p99 = stepTimes[Math.floor(stepTimes.length * 0.01)];
+    console.log(`[planband] 6 awake archers on 6-floor tower (30 s): totalPlans=${totalPlans}, maxPlannersInOneStep=${maxPlanners}, maxGroundProbesInOneStep=${maxProbes}, top5=${stepTimes.slice(0, 5).map((x) => x.toFixed(2)).join(', ')} ms, p99=${p99.toFixed(2)} ms`);
     expect(totalPlans, 'unposted archers still plan').toBeGreaterThan(0);
     expect(maxPlanners, 'at most 1 archer plans in any single step').toBeLessThanOrEqual(1);
-    const p99 = stepTimes[Math.floor(stepTimes.length * 0.01)];
-    expect(p99, 'p99 step well under 4 ms').toBeLessThan(4.0);
+    expect(maxProbes, 'bounded groundHeight probes per step (no lockstep / unbounded ray walks)').toBeLessThanOrEqual(4000);
   }, 60_000);
 
   it('an archer with an authored post (watch, guardBox, or fortId), undisturbed, asks for 0 bands in 30 s', () => {

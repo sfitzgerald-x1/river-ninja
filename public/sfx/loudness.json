@@ -20,6 +20,21 @@
  "step-skim/a": {
   "db": -24.0
  },
+ "sneak-earth/a": {
+  "db": -32.0
+ },
+ "sneak-wood/a": {
+  "db": -32.0
+ },
+ "sneak-stone/a": {
+  "db": -32.0
+ },
+ "sneak-snow/a": {
+  "db": -30.0
+ },
+ "rustle-sneak/a": {
+  "db": -30.1
+ },
  "rustle/a": {
   "db": -22.0
  },
@@ -55,5 +70,68 @@
  },
  "roll/a": {
   "db": -24.0
+ },
+ "ronin-draw/a": {
+  "db": -7.0
+ },
+ "bow-draw/a": {
+  "db": -8.0
+ },
+ "bow-release/a": {
+  "db": -11.9
+ },
+ "arrow-pass/a": {
+  "db": -12.0
+ },
+ "cast-charge/a": {
+  "db": -8.0
+ },
+ "cast-light/a": {
+  "db": -8.0
+ },
+ "fireball/a": {
+  "db": -11.0
+ },
+ "fire-rain/a": {
+  "db": -11.0
+ },
+ "fire-ring/a": {
+  "db": -9.0
+ },
+ "light-throw/a": {
+  "db": -13.0
+ },
+ "petal-swell/a": {
+  "db": -5.0
+ },
+ "petal-wave/a": {
+  "db": -8.0
+ },
+ "breath-out/a": {
+  "db": -12.0
+ },
+ "stream/a": {
+  "db": -29.0
+ },
+ "river/a": {
+  "db": -29.0
+ },
+ "waterfall-near/a": {
+  "db": -24.0
+ },
+ "waterfall-far/a": {
+  "db": -28.0
+ },
+ "wind-bamboo/a": {
+  "db": -35.0
+ },
+ "wind-leaves/a": {
+  "db": -35.0
+ },
+ "wind-snow/a": {
+  "db": -34.0
+ },
+ "campfire/a": {
+  "db": -32.0
  }
 }

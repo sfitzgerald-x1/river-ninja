@@ -188,6 +188,14 @@ export class Health {
   }
 }
 
+/** Scale an enemy class's base health by `EnemySpawn.hpMul` (absent, non-finite, <= 0, or `fodder: true` -> `base`).
+ *  Rounds up (`Math.ceil`) to at least 1 so whole-hit thresholds never shrink. */
+export function scaledHp(base: number, spawn: { hpMul?: number; fodder?: boolean }): number {
+  const mul = spawn.hpMul;
+  if (spawn.fodder || mul === undefined || !Number.isFinite(mul) || mul <= 0) return base;
+  return Math.max(1, Math.ceil(base * mul));
+}
+
 /**
  * Knockback impulse pushing `target` horizontally away from `from` at `strength` m/s, plus an upward pop of
  * `lift`·strength. When the two points coincide horizontally, `fallbackDir` (e.g. the attacker's facing) is used.

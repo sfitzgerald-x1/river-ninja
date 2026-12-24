@@ -1,4 +1,5 @@
 import type { Brush, Ring } from './model';
+import { katanaBow } from './dimensions';
 
 const { sin, cos, PI } = Math;
 const [moss, pine, wrap, straw, cord, lacquer, linen, obi, silk, seam] = [70, 71, 72, 73, 74, 75, 76, 77, 78, 79];
@@ -24,6 +25,22 @@ export const wandererWash = `
     float weave=.41*smoothstep(.01,.15,t)-.19*t+.084*lane-.322;
     float strength=1.-smoothstep(.18,.84,length(fwidth(reeds)));
     col=mix(vec3(.64,.349,.119),vec3(1.,.836,.49),.32+.68*v)+.14*stain+.16*fibre+weave*strength;
+  }
+  if(gardenDye>=3.) {
+    bool warm=gardenDye==3.;
+    float L=clamp(.37+.76*v+.15*stain+.12*fibre,0.,1.);
+    vec3 snow=warm?vec3(1.,.964,.863):vec3(.97,.989,1.);
+    vec3 fold=warm?vec3(.507,.535,.55):vec3(.322,.437,.58);
+    if(k==${moss}.) col=mix(fold,snow,L)+.13*stain;
+    if(k==${pine}.) col=mix(vec3(.036,.038,.058),warm?vec3(.252,.247,.249):vec3(.209,.29,.362),L);
+    if(k==${wrap}. || k==${cord}. || k==${obi}. || k==${seam}. || k==${lacquer}.) col=ink;
+    if(k==${linen}.) col=mix(vec3(.2,.238,.27),fold,L);
+    if(k==${silk}.) col=mix(fold,snow,L);
+    if(k==${straw}.) {
+      // Keep the weave through the bleaching wash and ink the outer brim.
+      col=mix(mix(fold,snow,L),col,warm?.25:.0525)+.31*(col.g-.65);
+      if(length(rest.xz)>.76) col=mix(col,ink,.8);
+    }
   }
 `;
 
@@ -364,7 +381,7 @@ function katana(b: Brush) {
   for (let i = 0; i <= 10; i++) {
     const t = i / 10,
       z = 0.155 + 0.904 * t,
-      y = 0.122 * t * t,
+      y = katanaBow(t),
       w = i === 10 ? 0.001 : 0.038 - 0.014 * t;
     flat.push([0, y, z, w, 0.014]);
     edge.push([0, y + w * 0.81, z, w * 0.28, 0.008]);
@@ -386,9 +403,9 @@ function katana(b: Brush) {
   b.loft(
     bronze,
     [
-      [0, 0.115, 1.03, 0.039],
-      [0, 0.128, 1.08, 0.037],
-      [0, 0.129, 1.09, 0.001],
+      [0, -0.111, 1.03, 0.039],
+      [0, -0.128, 1.08, 0.037],
+      [0, -0.131, 1.09, 0.001],
     ],
     10,
     0.003,

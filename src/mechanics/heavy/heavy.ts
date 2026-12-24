@@ -34,7 +34,7 @@ import { hazardAt, NinjaActor, Squad, squadFor, Steering, type SteerResult } fro
 import { keepOnSide } from '../enemies/edge';
 import { BERSERK_RESPECT, BerserkRespect, inBerserk } from '../shared/berserkRespect';
 import { battleOf, closedGround, edgeBetween, heldGround, keepsToEdge, onGround, standsBy, wrongSide } from '../shared/battle';
-import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
+import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, scaledHp, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -406,9 +406,10 @@ export class HeavyActor implements EnemyActor {
   readonly major = true;
   readonly faction = 'enemy' as const;
   readonly groupId: number;
-  readonly health = new Health(HEAVY.hp);
+  private readonly gardenLeader: EnemySpawn['gardenLeader'];
+  readonly health: Health;
   /** His answer to the player's Berserk ('none' always while his class is not on BERSERK_RESPECT.classes), and when the last one he answered ended. */
-  private readonly respect = new BerserkRespect(this.health.max, 'heavy');
+  private readonly respect: BerserkRespect;
   private berserkEndedAt = -Infinity;
   /** STRUCK FROM BEYOND HIS LEASH, HE COMES (shared/leashStretch.ts). In a battle its ground holds him, and this is not asked. */
   private readonly leashStretch = new LeashStretch();
@@ -587,8 +588,11 @@ export class HeavyActor implements EnemyActor {
     spawn: EnemySpawn,
     private readonly deps: EnemyDeps,
   ) {
+    this.health = new Health(scaledHp(HEAVY.hp, spawn));
+    this.respect = new BerserkRespect(this.health.max, 'heavy');
     this.id = spawn.id;
     this.groupId = spawn.groupId;
+    this.gardenLeader = spawn.gardenLeader;
     this.guardBox = spawn.guardBox ?? null;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
@@ -4260,6 +4264,7 @@ export class HeavyActor implements EnemyActor {
       id: this.id,
       kind: 'ninja',
       ninjaClass: 'heavy',
+      gardenLeader: this.gardenLeader,
       pos: { ...this.pos },
       vel:
         (this.action === 'active' && this.attack?.id === 'thrust') || (this.action === 'windup' && (this.attack?.id === 'shove' || this.attack?.id === 'sweep' || this.attack?.id === 'cleave'))

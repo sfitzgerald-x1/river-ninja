@@ -31,18 +31,22 @@ export class FakeNode {
   loopEnd = 0;
   to: FakeNode | null = null;
   when = NaN;
+  offset = 0;
   stopped = false;
+  stopAt = NaN;
   connect(n: FakeNode): void {
     this.to = n;
   }
   disconnect(): void {
     this.to = null;
   }
-  start(when: number): void {
+  start(when: number, offset = 0): void {
     this.when = when;
+    this.offset = offset;
   }
-  stop(): void {
+  stop(when = 0): void {
     this.stopped = true;
+    this.stopAt = when;
   }
 }
 export class FakeContext {
@@ -74,9 +78,10 @@ export class FakeContext {
     this.sources.push(n);
     return n;
   }
-  decodeAudioData(): Promise<unknown> {
+  /** `nth`: which take of its version it is; `fakeBrowser` wrote it into the file. */
+  decodeAudioData(bytes: ArrayBuffer): Promise<unknown> {
     const x = new Float32Array(3000).fill(0.1); // 3 s
-    return Promise.resolve({ duration: 3, sampleRate: 1000, getChannelData: () => x });
+    return Promise.resolve({ duration: 3, sampleRate: 1000, getChannelData: () => x, nth: new Uint8Array(bytes)[0] });
   }
   resume(): Promise<void> {
     this.state = 'running';
@@ -92,18 +97,24 @@ export class FakeContext {
   }
 }
 
-/** Puts the browser's parts in place; `stub` is vi.stubGlobal. Every name gets one take a version. */
-export function fakeBrowser(stub: (name: string, value: unknown) => void, names: readonly string[]): void {
+/** Puts the browser's parts in place; `stub` is vi.stubGlobal. Every name gets `takes` takes a version. `round`: s, of every loop. */
+export function fakeBrowser(stub: (name: string, value: unknown) => void, names: readonly string[], round?: number, takes = 1): void {
   FakeContext.all = [];
-  const index: Record<string, [number, number][]> = {};
-  names.forEach((n, i) => {
-    VERSIONS.forEach((v, k) => (index[`${n}/${v}`] = [[(i * VERSIONS.length + k) * 4, 4]]));
-  });
+  const index: Record<string, number[][]> = {};
+  const bin = new Uint8Array(names.length * VERSIONS.length * takes * 4);
+  let at = 0;
+  for (const n of names) for (const v of VERSIONS) {
+    index[`${n}/${v}`] = Array.from({ length: takes }, (_, nth) => {
+      bin[at] = nth;
+      at += 4;
+      return [at - 4, 4, ...(round ? [round] : [])];
+    });
+  }
   stub('window', new EventTarget());
   stub('document', Object.assign(new EventTarget(), { hidden: false }));
   stub('localStorage', { getItem: () => null, setItem: () => undefined });
   stub('AudioContext', FakeContext);
-  stub('fetch', (url: string) => Promise.resolve(url.endsWith('.json') ? new Response(JSON.stringify(index)) : new Response(new ArrayBuffer(names.length * VERSIONS.length * 4))));
+  stub('fetch', (url: string) => Promise.resolve(url.endsWith('.json') ? new Response(JSON.stringify(index)) : new Response(bin)));
 }
 
 export const camera = (x = 0, y = 0, z = 0): number[] => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];

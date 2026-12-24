@@ -113,7 +113,8 @@ export const BERSERKER_AI = {
   wade: ENEMY_WADE_DEPTH, // m: deeper water is no footing
   pushFriction: 20,
   aimDeg: 30, // he opens a tell only when facing within this of his target
-  sameLevel: 1.0, // m of height within which the combo and the rush are any use
+  sameLevel: 1.0, // m of height within which the combo and the rush are any use (the combo upward: comboMargin)
+  comboMargin: 0.1, // m below the top of his body: up to there the combo goes for a player overhead (the blow itself reaches the whole height)
   comboTurn: 3,
   chopTurn: 5,
   stuckAfter: 0.8, // s without getting nearer before he plans a route or leaps down
@@ -142,6 +143,15 @@ export const BERSERKER_AI = {
     jump: 0.4, // s without headway before he hops at what holds him
     stuck: 1.2, // s without headway before he asks again
     giveUp: 3, // s ... before he takes it for none
+    /** A player who hangs with air under his feet: the floor he hangs from is looked for in rings round him. */
+    hang: {
+      rings: [0.6, 1.0, 1.4], // m from him, the nearest first
+      ways: 12, // directions in each
+      low: 0.3, // m over his feet: the lowest floor that counts ...
+      high: 2.2, // ... and the highest (his hands are about 1.5 to 1.8 m up)
+      still: 0.1, // m he may move ...
+      keep: 0.25, // ... and s for which an answer stands
+    },
   },
   /** THE PLAYER'S BERSERK (shared/berserkRespect.ts has the rule's own numbers: how fast he may give ground, how far off he keeps). */
   respect: {

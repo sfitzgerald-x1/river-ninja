@@ -93,15 +93,17 @@ describe('multi-floor round tower climb (nav.ts + ninja.ts)', () => {
     let maxStepMs = 0;
     let maxQueriesStep = 0;
     let maxRelaxedStep = 0;
+    let maxSamplesStep = 0;
     for (let k = 0; k < 60 * 25; k++) {
       w.player.health.invuln = 5;
-      const q0 = nav.queries, r0 = nav.relaxed;
+      const q0 = nav.queries, r0 = nav.relaxed, s0 = nav.groundLegSamples;
       const t0 = performance.now();
       w.step();
       const dtMs = performance.now() - t0;
       if (dtMs > maxStepMs) maxStepMs = dtMs;
       maxQueriesStep = Math.max(maxQueriesStep, nav.queries - q0);
       maxRelaxedStep = Math.max(maxRelaxedStep, nav.relaxed - r0);
+      maxSamplesStep = Math.max(maxSamplesStep, nav.groundLegSamples - s0);
       const t = (k + 1) * FIXED_DT;
       for (const n of w.ninjas) {
         if (!seen.has(n.id) && n.pos.y >= 10.2) {
@@ -116,7 +118,7 @@ describe('multi-floor round tower climb (nav.ts + ninja.ts)', () => {
       if (cnt > maxIn2s) maxIn2s = cnt;
     }
     const dead = w.ninjas.filter((n) => !n.alive()).length;
-    console.log(`TOWER_12REDS: onTop=${arrivals.length}/12, dead=${dead}, maxIn2s=${maxIn2s}, maxQueriesStep=${maxQueriesStep}, maxRelaxedStep=${maxRelaxedStep}, maxStepMs=${maxStepMs.toFixed(2)}ms, arrivals=[${arrivals.map((v) => v.toFixed(1)).join(', ')}]`);
+    console.log(`TOWER_12REDS: onTop=${arrivals.length}/12, dead=${dead}, maxIn2s=${maxIn2s}, maxQueriesStep=${maxQueriesStep}, maxRelaxedStep=${maxRelaxedStep}, maxSamplesStep=${maxSamplesStep}, maxStepMs=${maxStepMs.toFixed(2)}ms, arrivals=[${arrivals.map((v) => v.toFixed(1)).join(', ')}]`);
     expect(dead, 'nobody falls to his death').toBe(0);
     expect(arrivals.length, 'at least 8 of 12 reach the top within 25 s').toBeGreaterThanOrEqual(8);
     expect(maxIn2s, 'at most 3 over the top rim inside any 2 s').toBeLessThanOrEqual(3);

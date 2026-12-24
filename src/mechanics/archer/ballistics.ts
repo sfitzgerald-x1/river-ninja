@@ -5,7 +5,7 @@
 import { FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { inflateBox, segmentBox } from '../../core/math';
-import type { PhysicsWorld } from '../../core/physics';
+import { isOpenRail, type PhysicsWorld } from '../../core/physics';
 import { ARCHER } from '../shared/tuning';
 
 const EPS = 1e-9;
@@ -130,7 +130,7 @@ export function flightClear(phys: PhysicsWorld, origin: Vec3, vel: Vec3, flight:
       const f = (until - t0) / FIXED_DT;
       to = { x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * f, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * f, z: pts[i - 1].z + (pts[i].z - pts[i - 1].z) * f };
     }
-    if (phys.raycast(pts[i - 1], to)) return false;
+    if (phys.raycast(pts[i - 1], to, isOpenRail)) return false;
   }
   return true;
 }

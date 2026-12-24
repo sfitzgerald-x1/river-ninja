@@ -3828,4 +3828,63 @@ describe('KEEPER ENTRANCE (garden battle: enter / skipEnter)', () => {
     expect(duel(true)).toEqual(plain);
     expect(plain.trace.some((t) => t.includes('drawTell') || t.includes('cutTell'))).toBe(true);
   });
+
+  describe('EnemySpawn.hpMul', () => {
+    it('absent plays step for step as today; 1.5x scales full health, blow count, wounded share, Berserk respect share, and fresh respawn', () => {
+      const trace = (hpMul?: number) => {
+        const sp = { ...ronin(55, P(0, 8)), ...(hpMul === undefined ? {} : { hpMul }) };
+        const w = mk([sp], P(0, 0));
+        const r = w.r[0];
+        manyHearts(w);
+        w.alertAll();
+        const out: string[] = [];
+        w.run(4, () => w.input(), () => {
+          const v = r.view();
+          out.push(`${v.hp}/${v.maxHp}:${r.pos.x.toFixed(3)},${r.pos.z.toFixed(3)}:${v.anim}`);
+        });
+        return out;
+      };
+      expect(trace(undefined)).toEqual(trace(1));
+
+      const expected = Math.ceil(WANDERER_ROW.hp * 1.5);
+      const sp = { ...ronin(56, P(0, 8)), hpMul: 1.5 };
+      const w = mk([sp], P(0, 0));
+      const r = w.r[0];
+      expect(r.maxHp()).toBe(expected);
+      expect(r.view().maxHp).toBe(expected);
+
+      // Wounded share scales with 1.5x maxHp
+      r.health.hp = expected * W.finishHpFrac + 1;
+      expect(r.view().wounded).toBe(false);
+      r.health.hp = expected * W.finishHpFrac;
+      expect(r.view().wounded).toBe(true);
+
+      // Berserk respect scales with 1.5x maxHp (55 = old half, 82.5 = 1.5x half)
+      const respect = (r as unknown as { respect: { step(on: boolean, aware: boolean): string; took(d: number): void } }).respect;
+      expect(respect.step(true, true)).toBe('wary');
+      respect.took(WANDERER_ROW.hp * 0.5 + 5); // 60 > 55 (old half), < 82.5 (1.5x half)
+      expect(respect.step(true, true)).toBe('wary');
+      respect.took(30); // 90 > 82.5
+      expect(respect.step(true, true)).toBe('away');
+
+      // Blow count to kill with unguarded rear 10-dmg hits (17 vs 11 at 1x) and fresh respawn whole at 1.5x
+      const countBlows = (hpMul?: number) => {
+        const sx = { ...ronin(57, P(0, 8), 0), ...(hpMul === undefined ? {} : { hpMul }) }; // yaw 0 faces +z, player behind at (0,0)
+        const wx = mk([sx], P(0, 0));
+        wx.alertAll();
+        const rx = wx.r[0];
+        let hits = 0;
+        while (rx.alive() && hits < 50) {
+          deliverHit(wx.ctx(), rx, makeHit(wx.player, rx, { kind: 'swipe', damage: 10, knockback: 0 }));
+          hits++;
+        }
+        return { max: rx.maxHp(), hits };
+      };
+      expect(countBlows(undefined)).toEqual({ max: WANDERER_ROW.hp, hits: Math.ceil(WANDERER_ROW.hp / 10) });
+      expect(countBlows(1.5)).toEqual({ max: expected, hits: Math.ceil(expected / 10) });
+      const w2 = mk([sp], P(0, 0));
+      expect(w2.r[0].hp()).toBe(expected);
+      expect(w2.r[0].maxHp()).toBe(expected);
+    });
+  });
 });

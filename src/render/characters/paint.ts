@@ -2,8 +2,10 @@ import * as T from 'three';
 import { smoothstep } from '../../core/math';
 import { inkUniforms, inkWash } from '../ink';
 import { joints as sockets } from './model';
-import { templeWash, plume, steel } from './shogun';
+import { lastSection, templeWash, plume, steel, stroke as templeStroke } from './shogun';
+import { masterPointZ } from './dimensions';
 import { wandererWash } from './wanderer';
+import { blossomFur, gardenWash } from './gardenInk';
 import { shatter } from './fracture';
 import { bendRobe, robePoints } from './robe';
 import { maplePrint, peonyWash } from './peony';
@@ -72,6 +74,7 @@ export function washes(map: T.Texture) {
     fury: { value: 0 },
     phantom: { value: 0 },
     snowAssassin: { value: 0 },
+    gardenDye: { value: 0 },
     snowArrival: { value: 0 },
     echo: { value: 0 },
     spectral: { value: 0 },
@@ -446,11 +449,25 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
             }
           #endif
           #ifdef TEMPLE
-            // The ink socket starts at the physical tip and has zero
-            // scale when idle. Share just its root ring, never its span.
-            if(swatch.y==${steel}. && uv.y==1.) {
+            if(swatch.y==${steel}. || swatch.y==${templeStroke}.) {
+              mat4 blade=sockets[${sockets.indexOf('sword')}];
               mat4 edge=sockets[${sockets.indexOf('offhand')}];
-              p=joint[3].xyz+joint[2].xyz*position.z+mat3(edge)*vec3(position.xy,0.);
+              bool ink=swatch.y==${templeStroke}.;
+              float span=length(edge[2].xyz);
+              st.y=ink?position.z*span:(position.z-${masterPointZ})*length(blade[2].xyz);
+              // Keep a full-width root. In the last few cm of retraction
+              // slide it one ring back so the ink forms the resting point.
+              // At zero span the last steel triangle takes over exactly.
+              if(ink || uv.y==1.) {
+                if(span>0.) {
+                  float close=1.-smoothstep(0.,.09,span);
+                  float t=ink?position.z:0.;
+                  vec2 radius=position.xy*mix(vec2(1.),vec2(${lastSection.depth},${lastSection.width}),close);
+                  vec3 inset=vec3(0.,${lastSection.y},${lastSection.z})*(close*(1.-t));
+                  p=edge[3].xyz+edge[2].xyz*t+mat3(blade)*(inset+vec3(radius,0.));
+                  st.y+=inset.z*length(blade[2].xyz);
+                } else if(!ink) p=blade[3].xyz+blade[2].xyz*position.z;
+              }
             }
           #endif
           vec3 norm=normalize(mat3(joint)*clothNormal);
@@ -499,7 +516,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       common +
       inkWash +
       `
-      uniform float tension, fury, secondHalf;
+      uniform float tension, fury, secondHalf, gardenDye;
       #ifdef TEMPLE
         uniform float fractureTime;
         uniform vec3 omen;
@@ -628,6 +645,11 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           finishInk(mix(mix(vec3(.035,.023,.026),vec3(.42,.78,.92),spectral),vec3(1.,.55,.08),glow));
         #else
           float k=floor(dye.y+.5);
+          if(k==99.) {
+            if(gardenDye!=1.) discard;
+            finishInk(mix(vec3(1.,.58,.66),vec3(1.,.953,.85),smoothstep(0.,.74,st.y)));
+            return;
+          }
           vec3 N=normalize(n);
           #ifdef TEMPLE
             ${templeWash}
@@ -659,6 +681,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
             float patches=smoothstep(.36,.54,split+.066*N.y);
             vec3 tuft=mix(vec3(.153,.077,.059),vec3(.619,.334,.194),clamp(.116+.24*patches+.31*tips+sun+.22*(split-.46),0.,1.));
             float flick=smoothstep(.56,.89,tips)*smoothstep(.59,.83,fleck.b+.143*clump.a+.15*sun);
+            ${blossomFur}
             finishInk(mix(tuft,vec3(.933,.642,.328),.71*flick)+.072*(clump.a-.5));
             return;
           }
@@ -737,6 +760,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==67.) col=mix(vec3(.314,.091,.038),vec3(.791,.333,.15),v);
           if(k==68.) col=mix(vec3(.641,.152,.032),vec3(1.,.468,.106),v);
           if(k==69.) col=mix(vec3(.234,.069,.038),vec3(.614,.278,.119),v);
+          ${gardenWash(sockets)}
           // Second, broken pass of a nearly dry brush. Reserve paper on the
           // leading edge and leave tiny islands in the dark half-tones.
           float dragline=smoothstep(.445,.61,mark.b+.36*fibre+.127*grain);
