@@ -2009,7 +2009,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     }
     // (no free kills) struck by him while it has no strike of any kind against him: it phases out as soon as it can act
     const pHit = ctx.player;
-    if (!r.killed && !silent && pHit && pHit.alive() && hit.attackerId === pHit.id && this.seq === 'none' && (!!this.courtBox || !this.strikeExistsAgainst(ctx, pHit.pos))) this.struckUnanswered = true;
+    if (!r.killed && !silent && pHit && pHit.alive() && hit.attackerId === pHit.id && this.seq === 'none' && (!!this.courtBox || this.strikeExistsAgainst(ctx, pHit.pos) !== true)) this.struckUnanswered = true;
     // a hit cancels a teleport in progress (vanish / tell; the leap only for a heavy hit): the body is back, fully present,
     // where it safely can be
     // the LEAP is committed (the commit cue): a light hit lands but does not stop it; a heavy one does — and so does a
@@ -3014,14 +3014,18 @@ export class PhantomActor implements EnemyActor, Hunter {
       if (!inFight) this.noStrikeT = 0;
       else if ((exposed || this.hunter) && this.grounded) this.noStrikeT += ctx.dt;
       const due = (this.noStrikeT >= PHANTOM_AI.perchPhaseOut - 1e-9 || (this.struckUnanswered && inFight)) && this.grounded && this.lockFree();
-      if (due && this.strikeExistsAgainst(ctx, pl!.pos)) {
-        this.noStrikeT = 0; // (a portal exists after all: no phase-out)
-        this.struckUnanswered = false;
-      } else if (due) {
-        this.noStrikeT = 0;
-        this.struckUnanswered = false;
-        this.perchOut(ctx);
-        return;
+      if (due) {
+        const has = this.strikeExistsAgainst(ctx, pl!.pos);
+        if (has === true) {
+          this.noStrikeT = 0; // (a portal exists after all: no phase-out)
+          this.struckUnanswered = false;
+        } else if (has === false) {
+          this.noStrikeT = 0;
+          this.struckUnanswered = false;
+          this.perchOut(ctx);
+          return;
+        }
+        // has === null (throttled): decide nothing — noStrikeT and struckUnanswered stay intact, probe runs next step
       }
       // lost the player: run to the last observed position, inside the leash (the lose-sight timer runs)
       squad.leaveRing(this.id);
@@ -3241,7 +3245,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** (no free kills) does any strike of its own exist against him at `him`? still closing from beyond ground-leap range,
    *  a valid take-off, a ground leap in reach from where it stands, or (with `probe`) a portal point found by an ordinary
    *  appear search around him — distance alone is not a strike. */
-  private strikeExistsAgainst(ctx: SimContext, him: Vec3, probe = true): boolean {
+  private strikeExistsAgainst(ctx: SimContext, him: Vec3, probe = true): boolean | null {
     if (this.takeoff && this.takeoffOk(ctx, this.takeoff, him)) return true;
     if (this.groundStrikeExists(ctx, him)) return true;
     if (!probe) return false;
@@ -3251,7 +3255,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     // a portal: an ordinary appear search around him (a probe: its own counters and seed untouched)
     const p = ctx.player;
     const bt = this.battleTicket(ctx);
-    if (bt !== null && !takeSearch(ctx, this.id, false, bt)) return true; // throttled: defer until an actual probe runs (Sol 7a560d0f)
+    if (bt !== null && !takeSearch(ctx, this.id, false, bt)) return null; // throttled: caller decides nothing this step (Lead 9117200e)
     return !!p && !!searchAppearPoint(ctx, this, p, him, this.id * 1000 + 900_000 + this.probes++, this.placeFilter(him), true).chosen;
   }
   private probes = 0;

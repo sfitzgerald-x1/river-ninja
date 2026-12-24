@@ -13,6 +13,7 @@ import type { EnemyActor } from '../shared/enemy';
 import { inPicture } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
 import { PHANTOM } from '../shared/tuning';
+import { PHANTOM_AI } from './phantom';
 import { SharedTurn } from '../shared/turn';
 import { at, flatLevel, setup, spawn } from './testkit';
 
@@ -649,5 +650,42 @@ describe('g. it rises, and strikes for the first time, in his view', () => {
     expect(b.debug().searches, 'second white searched').toBeGreaterThan(2);
     expect(sameStep, 'two battle whites searched on the same step').toBe(0);
     clean(f);
+  });
+
+  it('throttled strikeExistsAgainst (Lead 9117200e): due phase-out waits 1 step instead of wiping noStrikeT', () => {
+    const f = build([guard(1, -6, 8), guard(2, 6, 8)], at(0, 12, 8), battle({ ground: [GROUND] }));
+    const [a, b] = f.a;
+    // Alert b, player at y=12 behind b with sinceSeen > trackGrace (lost sight -> :3017 path, no strike exists)
+    b.notice(f.w.ctx(), at(0, 12, 8), 'group');
+    (b as B).yaw = Math.PI / 2; // facing +X, away from player at x=0
+    (b as B).lastKnown = at(6, 0, 8);
+    let sawThrottle = false;
+    let dueStep = -1;
+    let phasedStep = -1;
+    for (let k = 0; k < Math.ceil((PHANTOM_AI.perchPhaseOut * 2.5) / FIXED_DT); k++) {
+      const bAny = b as B;
+      bAny.sinceSeen = 1.0; // stay alert in lost-sight (:3012/:3017) past perchPhaseOut
+      // On the exact step where b hits due, have `a` spend the battle's ticket for this step's ctx.time (sim.time + dt)
+      if (!sawThrottle && bAny.noStrikeT >= PHANTOM_AI.perchPhaseOut - 1.5 * FIXED_DT) {
+        // Test BOTH time conventions: Sim advances time before or after update; spend the ticket at the active step time
+        const ctxNow = { ...f.w.ctx(), time: f.w.sim.time };
+        (a as B).strikeExistsAgainst(ctxNow, f.he, true);
+        expect((b as B).strikeExistsAgainst(ctxNow, f.he, true), 'throttled probe returns null').toBeNull();
+        sawThrottle = true;
+        dueStep = k;
+      }
+      f.step();
+      if (sawThrottle && k === dueStep) {
+        // Throttled on due step: b must NOT have phased out yet AND must NOT have wiped noStrikeT to 0
+        expect(b.debug().seq, 'waited on throttled due step').toBe('none');
+        expect((b as B).noStrikeT, 'noStrikeT not wiped on throttled step').toBeGreaterThanOrEqual(PHANTOM_AI.perchPhaseOut - 1e-6);
+      }
+      if (b.debug().seq === 'vanish' || b.debug().seq === 'gone') {
+        phasedStep = k;
+        break;
+      }
+    }
+    expect(sawThrottle, 'collided on b due step').toBe(true);
+    expect(phasedStep - dueStep, 'phased out on the very next step (1 step after throttled due)').toBe(1);
   });
 });
