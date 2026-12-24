@@ -14,7 +14,7 @@ import { palaceLift } from './graph';
 import { COURT, gardenDescents, type GardenDescent } from './templeCourt';
 
 /** THE SWITCH: how many acts the battle has; 0: there is none, and the garden's eight are an ordinary group */
-export const GARDEN_BATTLE_ON = { acts: 0 as 0 | 2 | 3 };
+export const GARDEN_BATTLE_ON = { acts: 2 as 0 | 2 | 3 };
 export const GARDEN_BATTLE_GROUP = 530;
 /** s between the end of one attack and the next warning of its lane (the Lead's first guess) */
 const GAP = 0.4;
@@ -92,8 +92,9 @@ export function gardenStage(level: Level): GardenStage | null {
   };
 }
 
-/** On the finished level with the garden built: the people of the first `acts` acts, the battle, and the temple's gate waiting for their keepers. Returns the battle. */
-export function placeGardenBattle(level: Level, acts: 2 | 3): Battle {
+/** On the finished level with the garden built: the people of the first `acts` acts, the battle, and the temple's gate waiting for their keepers. Returns the battle.
+ *  `noWave` (a practice start at act 2): act 1 has nobody to come down the walls, so act 2 opens in the step after he comes onto the ground. */
+export function placeGardenBattle(level: Level, acts: 2 | 3, noWave = false): Battle {
   const E = level.spawns.enemies, gate = level.barredGates?.find((g) => g.id === COURT_GATE.id), posted = COURT_POSTS.map((p) => p.id);
   if (E.filter((e) => posted.includes(e.id)).length !== posted.length || !gate?.keepers) throw new Error('the garden\'s battle: its eight or its gate are not on this level');
   if (E.some((e) => e.id >= 3090 && e.id <= 3105)) throw new Error('the garden\'s battle: somebody has one of its ids');
@@ -106,7 +107,7 @@ export function placeGardenBattle(level: Level, acts: 2 | 3): Battle {
     groupId: GARDEN_BATTLE_GROUP, gap: GAP, ground: GARDEN_GROUND.map(lifted),
     lanes: { far: [...W.tower, ...W.walk, ...(acts > 2 ? [W.sorcerer] : [])] },
     acts: [{}, { keeper: W.berserker, company: [...W.bandits, W.lieutenant, ...W.walk] }, ...(acts > 2 ? [{ keeper: W.ronin, company: [W.sorcerer], caster: W.sorcerer }] : [])],
-    waves: [{ ids: [...W.wave1] }, { ids: [] }, ...(acts > 2 ? [{ ids: [...W.wave3.reds, ...W.wave3.whites] }] : [])],
+    ...(noWave && acts === 2 ? {} : { waves: [{ ids: noWave ? [] : [...W.wave1] }, { ids: [] }, ...(acts > 2 ? [{ ids: [...W.wave3.reds, ...W.wave3.whites] }] : [])] }),
   };
   level.battles = [...(level.battles ?? []).filter((b) => b.groupId !== GARDEN_BATTLE_GROUP), battle];
   return battle;

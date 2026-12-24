@@ -30,7 +30,7 @@ import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { HeartTracker, enterWithHearts } from './hearts';
 import { HeartBattles } from './battles';
 import { createGardenBattle, prepareGardenGate, type GardenBattle } from './gardenBattle';
-import { GARDEN_BATTLE_GROUP, GARDEN_BATTLE_ON, GARDEN_PEOPLE, placeGardenBattle } from '../world/journey/palace/gardenBattle';
+import { GARDEN_BATTLE_GROUP, GARDEN_BATTLE_ON, placeGardenBattle } from '../world/journey/palace/gardenBattle';
 import { PLAYER } from '../mechanics/shared/tuning';
 import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
@@ -72,7 +72,7 @@ const chapter = chapterEnd(level);
 // (src/perf/activationTrace.test.ts compares them step by step with it off and on).
 // the battle in the temple's garden (gardenBattle.ts), where the level has the garden's people. Its switch is off: then nothing here is touched and `garden` stays null.
 // Its gate's leaves leave the level before the Sim takes the solids in: they open and shut as dynamic ones
-if (GARDEN_BATTLE_ON.acts && level.spawns.enemies.some((e) => e.groupId === GARDEN_BATTLE_GROUP)) placeGardenBattle(level, GARDEN_BATTLE_ON.acts);
+if (GARDEN_BATTLE_ON.acts && level.spawns.enemies.some((e) => e.groupId === GARDEN_BATTLE_GROUP)) placeGardenBattle(level, GARDEN_BATTLE_ON.acts, /[?&]at=/.test(location.search) && /[?&]act=2\b/.test(location.search)); // (&act=2, practice starts only: it begins with the Berserker)
 const gardenSetup = prepareGardenGate(level);
 let garden: GardenBattle | null = null; // (made once the world is there to show its gate)
 const sim = new Sim(level, { activation: true });
@@ -211,13 +211,6 @@ const thresholdHeal = new ThresholdHeal(level, sim.events, sim.physics);
 // the hint at a crossing that needs a power (Level.crossings): when it shows, and which are crossed
 const crossings = new CrossingHints(level.crossings ?? [], sim.events, saved?.crossed);
 components.spawnEnemies(sim, level);
-// Preview shortcut (&act=2, practice starts only): clear Act 1's three balcony archers so entering the garden opens Act 2 at once.
-if (gardenSetup && PRACTICE && params.get('act') === '2') {
-  for (const id of GARDEN_PEOPLE.tower) {
-    const a = sim.actors.find((x) => x.id === id && x.faction === 'enemy');
-    if (a) a.receiveHit({ attackerId: player.id, kind: 'assassination', damage: 999, knockback: { x: 0, y: 0, z: 0 }, pos: a.pos, heavy: true }, sim.context(emptyInput(), FIXED_DT));
-  }
-}
 const worldSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e, pos: { ...e.pos } })); // everyone this page started with
 // what opens the shut gate before him: its keepers with their marks, a court to clear, or the boss whose seal it is
 const keepers = new GateKeepers(barred?.facts() ?? [], () => sim.actors, sim.physics, saved?.reached, sealsOf(level), sealSpeaks((fortId) => gates.isSealed(fortId), fights));
