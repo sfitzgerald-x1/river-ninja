@@ -3,6 +3,7 @@
 // built level, seed 1.
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Level } from '../../../core/contract';
+import { box3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { arena } from '../../../mechanics/archer/testkit';
 import { deliverHit, makeHit } from '../../../mechanics/shared/damage';
@@ -84,3 +85,31 @@ it('the pagoda’s archer (3014) has no line from anywhere on his ring to anywhe
   const bare = new PhysicsWorld({ ...L, solids: L.solids.filter((s) => s.box.max.x < G.min.x - 3 || s.box.min.x > G.max.x + 3 || s.box.max.z < G.min.z - 3 || s.box.min.z > G.max.z + 3 || s.box.max.y < A.pos.y - 3) });
   expect(sees(bare, G.min.x, G.min.z, G.max.x, G.max.z).length).toBeGreaterThan(20);
 }, 600000);
+
+// ... AND WHERE THE HEAVY CAN BE DRAWN OUT TO: struck from beyond his leash he comes twice as far for 6 s (#830), as far as the stair hall behind the open drawbridge door. There the archer does have a line. HE NEVER USES IT:
+// he stands inside the white assassins' own box (group 507's leash), and nobody draws from in there at a player outside it
+it('at a player in the stair hall behind the drawbridge door, where the heavy can follow him, the pagoda’s archer (3014) draws nowhere in 30 s, though he sees him', () => {
+  const L = buildJourney(1);
+  placeGarrison(L);
+  const ph = new PhysicsWorld(L), A = L.spawns.enemies.find((e) => e.id === 3014)!, floor = L.spawns.enemies.find((e) => e.id === 3020)!.pos.y;
+  const ring: { x: number; y: number; z: number }[] = [];
+  for (let dx = -2.5; dx <= 2.5; dx += 0.5) for (let dz = -2.5; dz <= 2.5; dz += 0.5) { const y = ph.groundHeight(A.pos.x + dx, A.pos.z + dz, A.pos.y + 0.5).y; if (Math.hypot(dx, dz) <= 2.5 && Math.abs(y - A.pos.y) <= 0.2) ring.push({ x: A.pos.x + dx, y: y + 1.5, z: A.pos.z + dz }); }
+  const seen: { x: number; y: number; z: number; by: number }[] = [];
+  for (let x = -40.5; x <= -28.5; x += 1) for (let z = 853; z <= 870; z += 1) {
+    const y = ph.groundHeight(x, z, floor + 5).y, by = ring.filter((r) => Math.hypot(x - r.x, z - r.z) <= ARCHER.maxRange && ph.lineOfSight(r, { x, y: y + 1.2, z })).length;
+    if (by && y < floor + 5 && ph.isFree(box3(x - 0.35, y + 0.45, z - 0.35, x + 0.35, y + 1.75, z + 0.35))) seen.push({ x, y, z, by });
+  }
+  // (the twelve he sees from the most of his ring)
+  const places = seen.sort((a, b) => b.by - a.by).slice(0, 12);
+  console.log(`STAIR HALL: ${seen.length} places in his sight; asked ${places.map((p) => `(${p.x}, ${p.z}) from ${p.by} of ${ring.length}`).join(', ')}`);
+  expect(places.length).toBeGreaterThan(4);
+  const draws = (level: Level, secs: number) => places.filter(({ x, y, z }) => {
+    const w = arena([structuredClone(A)], { x, y, z }, { level }), drew = () => w.events('enemyTelegraph', (p) => p.enemyId === 3014 && p.kind === 'shoot').length > 0;
+    w.alertAll();
+    w.run(secs, undefined, drew);
+    return drew();
+  }).map((p) => `(${p.x}, ${p.z})`);
+  expect(draws(L, 30)).toEqual([]);
+  // THE CONTROL: without the white assassins and their box he draws there
+  expect(draws({ ...L, spawns: { ...L.spawns, enemies: L.spawns.enemies.filter((e) => e.groupId !== 507) } }, 15).length).toBeGreaterThan(0);
+}, 1_800_000);
