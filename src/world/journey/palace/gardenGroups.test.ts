@@ -8,9 +8,10 @@ import { battleProblems } from '../../../mechanics/shared/battle';
 import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
 import { COURT_GATE, COURT_POSTS } from './courtKeepers';
-import { DOOR_PARTS, doorTag } from './gardenDoors';
+import { DOOR_PARTS, doorPlaces, doorTag } from './gardenDoors';
 import { GARDEN_PLAN } from './gardenPlan';
 import { classOfGroups, GARDEN_COMPANY as C, GARDEN_GROUP, GARDEN_GROUPS_ON, groupStage, placeGardenGroups, type GardenCome, type GardenGroups } from './gardenGroups';
+import { springCrowd, type CrowdMember } from './gardenWaves';
 import { HALL_FIRST_ON } from './hallIsFirst';
 import { TEMPLE_COURT_ON } from './templeCourt';
 
@@ -134,6 +135,21 @@ describe('the four groups of the garden', () => {
     expect(apart(S.graves)).toBeGreaterThanOrEqual(8);
     for (const p of S.graves) { expect(inside(p, 0.4, 1.75), `${p.x},${p.z}`).toEqual([]); expect(on(S.grounds[4], p), `${p.x},${p.z}`).toBe(true); }
     for (const p of S.wisps) expect(inside(p, 0.4, 1.75), `${p.x},${p.z}`).toEqual([]);
+  });
+
+  it('SOMEBODY STANDS IN SPRING’s GAP as its gate bursts: the first of every four on the middle line, and no leaf swings through anybody who waits', () => {
+    const D = doorPlaces().find((d) => d.group === 1)!, half = GARDEN_PLAN.doors.half, C1 = springCrowd(L)!, r = 0.35;
+    const waits = (list: readonly CrowdMember[]) => list.flatMap((m) => (m.from && Math.abs(m.from.z - D.mid) < half && m.from.x > D.face ? [{ id: m.id, u: m.from.z - D.mid, w: m.from.x - D.face }] : []));
+    /** does a leaf, hinged at the side of the opening and swinging inward, touch him on its way? */
+    const swept = ({ u, w }: { u: number; w: number }) => [-1, 1].some((s) => Math.hypot(u - s * half, w) - r < half && Math.abs(u) < half);
+    const first = waits(C1.crowd), later = waits(C1.refill.members);
+    expect(first.length).toBeGreaterThanOrEqual(4);
+    expect([...first, ...later].filter(swept)).toEqual([]);
+    const four = first.slice(0, 4);
+    expect(four.some(({ u, w }) => Math.abs(u) < 0.1 && w < 1.6), 'one in the gap').toBe(true);
+    for (let i = 0; i < 4; i++) for (let k = i + 1; k < 4; k++) expect(Math.hypot(four[i].u - four[k].u, four[i].w - four[k].w), `${four[i].id} and ${four[k].id}`).toBeGreaterThan(1.2);
+    for (let i = 0; i < 4; i++) expect(later.some(({ u, w }) => Math.abs(u - four[i].u) < 0.01 && Math.abs(w - four[i].w) < 0.01), 'the refill uses the same four places').toBe(true);
+    expect(swept({ u: 1.6, w: 1.6 }), 'the control: where the first two stood before').toBe(true);
   });
 
   it('THE OPENING begins 3 m or more from the steps, on open ground, on his whole way to the battle’s mark, and its second shot shows him there', () => {

@@ -26,10 +26,12 @@ const BOWS: readonly { id: number; at: P2; top: number }[] = [
 ];
 /** THE NINE BANDITS: two on the lower arms from the start; four run out with the berserker; three follow as his health sinks */
 const ON_THE_ARMS: readonly { id: number; at: P2 }[] = [{ id: 3120, at: [55, 869.3] }, { id: 3121, at: [55, 886] }];
-/** [behind the gate's face, beside its middle, before the face, beside the middle] */
+/** [behind the gate's face, beside its middle, before the face, beside the middle]. SOMEBODY IS SEEN IN THE OPENING THE MOMENT IT BURSTS (the user: "The gates open with no enemies jumping out"): the first of every four stands
+ *  on the middle line, right behind the leaves. These are 3 m wide each and swing inward: nearer than 1.42 m their ends would strike him, and 1.6 m beside the middle they hid whoever stood there and then went through him.
+ *  The second comes out behind him, the others from beside, beyond the leaves' reach */
 const FILES: readonly { id: number; file: readonly [number, number, number, number] }[] = [
-  { id: 3094, file: [1.6, -1.6, 5.4, -1.9] }, { id: 3095, file: [1.6, 1.6, 5.4, 1.9] }, { id: 3096, file: [3.4, -1.6, 3.4, -1.9] }, { id: 3097, file: [3.4, 1.6, 3.4, 1.9] },
-  { id: 3122, file: [1.6, 0, 5.4, 0] }, { id: 3123, file: [3.4, -1.6, 3.4, -1.9] }, { id: 3124, file: [3.4, 1.6, 3.4, 1.9] },
+  { id: 3094, file: [1.5, 0, 5.4, -1.9] }, { id: 3095, file: [2.9, 0, 5.4, 1.9] }, { id: 3096, file: [3.4, -1.6, 3.4, -1.9] }, { id: 3097, file: [3.4, 1.6, 3.4, 1.9] },
+  { id: 3122, file: [1.5, 0, 5.4, 0] }, { id: 3123, file: [3.4, -1.6, 3.4, -1.9] }, { id: 3124, file: [3.4, 1.6, 3.4, 1.9] },
 ];
 
 /** Spring's crowd on the finished level, or null if the garden is not built. */
