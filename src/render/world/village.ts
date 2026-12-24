@@ -211,7 +211,6 @@ export class Village {
       mesh.name='village-'+key;mesh.renderOrder=-1;mesh.receiveShadow=true;
       if(rows.some(row=>row.chalk)) mesh.instanceColor=
         new T.InstancedBufferAttribute(new Float32Array(rows.length*3),3).setUsage(T.DynamicDrawUsage);
-      if(key==='rice') sight?.instances(mesh,rows.map(row=>row.transform));
       if(props.has(key)) sight?.staticBatch(mesh,props.get(key)!);
       this.batches.set(key,mesh);this.meshes.push(mesh);
       for(const row of rows) {

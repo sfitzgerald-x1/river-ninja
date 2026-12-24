@@ -70,7 +70,7 @@ import { denCarpet, denMaple } from './denMaple';
 import { denWay, pressedGrass } from './denWay';
 import { STRETCH_OF } from '../../world/stretch';
 import { trunkBaseRadius } from '../../world/trunks';
-import { StemBatches, SHADOW_LAYER } from './stems';
+import { Stem, StemBatches, SHADOW_LAYER } from './stems';
 import { ground, inkField, riverMeshes, snowLip, washMaterial } from './pigment';
 import { farGround } from './ground';
 import { mapleLeaves } from './leaves';
@@ -342,7 +342,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(court) {
       const rim=palaceRim(court,terrain,paths);
       for(const face of rim.faces) batch(face,f=>f.escarpment(face,terrain));
-      for(const bush of rim.clumps) batch(bush,f=>f.markProp(()=>f.litter(bush.leaves,true)),true);
+      for(const bush of rim.clumps) batch(bush,f=>f.litter(bush.leaves,true),true);
     }
     const shade=scarpShade(scarps.faces,level.terrain);
     for(const face of scarps.faces) batch(face,f=>{
@@ -352,10 +352,7 @@ export class InkWorldRenderer implements WorldRenderer {
     });
     if(stand) for(const bed of forestReeds(level,terrain,paths)) batch(bed,f=>f.litter(bed.blades,true),true);
     for(const patch of undergrowth(level,terrain,paths,scarps.faces,underpaint))
-      batch(patch,f=>{
-        if(patch.tall) f.markProp(()=>f.litter(patch.leaves,true));
-        else f.litter(patch.leaves,true);
-      },true);
+      batch(patch,f=>f.litter(patch.leaves,true),true);
     for(const patch of outcrops(walls)) {
       // The skirt is part of the rock silhouette even beyond detail range.
       batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'bank'));
@@ -702,7 +699,13 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(...this.stems.meshes);
     }
     for (const mesh of this.grove.meshes) this.root.add(mesh);
-    if(snow && stand) this.canes=forestCanes(level,snow,stand.roots,scene,this.root,this.cover);
+    const cover=this.grove.bodyCover;
+    if(snow && stand) this.canes=forestCanes(level,snow,stand.roots,scene,this.root,this.cover,cover);
+    if(memorial?.body) {
+      const trunk=level.solids.find(s=>s.box===memorial.body)!;
+      cover.stems.add(new Stem(trunk),memorial.tree.pos.x,memorial.tree.pos.z);
+      memorial.strength=cover.strength;
+    }
     // Forms, including the last instanced roofs, have now recorded their eaves.
     if (b.snow) {
       hallFloor?.projectSnow?.(this.cover);

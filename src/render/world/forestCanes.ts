@@ -6,6 +6,7 @@ import { forestScarf, forestWeather } from '../ink/forest';
 import { type ForestFloor, huntWeather } from './forestFloor';
 import { CaneMotion, hunterSight } from './caneMotion';
 import { forestStep } from './forestCliff';
+import type { BodyCover } from './bodyCover';
 
 /** Feather across the shelf, never on the roofs or the lower trail. */
 export function shelfView({x,y,z}:T.Vector3) {
@@ -50,6 +51,7 @@ const vertex=protection+`
 attribute vec4 root, bend;
 uniform vec4 hunters[3];
 uniform int visibleHunters;
+uniform float groveStrength;
 uniform vec2 shelf;
 attribute float glow;
 #ifdef LEAF
@@ -109,11 +111,13 @@ void main(){
   hiddenCane=0.;
   // Chase-camera sight corridor is strictly visual. Narrow only stems in
   // front of the ninja, independently of their displacement in the world.
-  if(d<17. && chest.y>0.) {
+  if(d<17. && chest.y>0. && groveStrength>0.) {
     // Like CaneScreens: measure to the vertical span. Both draws share this axis.
     float y=cameraPosition.y-root.y;
     float dy=y-clamp(y,0.,h);
-    if(dot(rel,rel)+dy*dy<4.) hiddenCane=1.;
+    float range2=dot(rel,rel)+dy*dy;
+    bool lens=range2<4.;
+    if(lens && groveStrength==1.) hiddenCane=1.;
     vec2 eye=cameraPosition.xz, delta=bend.xy-rel;
     float gap=min(opening(chest.xz-eye,delta),
       min(opening(silk.xy-eye,delta),opening(silk.zw-eye,delta)));
@@ -157,6 +161,7 @@ void main(){
     // outlines each of those as a black thread. Cull the entire instance
     // (all rings share the same sight value), including its attached sprays,
     // before the remaining width falls below a brush stroke at 1080p.
+    sight=mix(1.,lens?0.:sight,groveStrength);
     float radius=mix(.054,.115,r)*sight;
     if(sight<1. && radius*projectionMatrix[1][1]<.009*max(.1,d)) {
       hiddenCane=1.;
@@ -218,8 +223,10 @@ void main(){
 }`;
 
 export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
-  scene:T.Scene, group:T.Group, cover:readonly Box3[]) {
+  scene:T.Scene, group:T.Group, cover:readonly Box3[],body?:BodyCover) {
   const motion=new CaneMotion(roots);
+  const groveStrength=body?.strength??{value:1};
+  if(body) body.snow=(cover,eye)=>motion.sample(cover,eye);
   const hunters={value:Array.from({length:3},()=>new T.Vector4())},visibleHunters={value:0};
   const enabled=!!forestStep(level)?.gorge.length;
   const shelf=new T.Vector2(0,enabled?1:0);
@@ -257,7 +264,7 @@ export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
     geo.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
     geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2)); geo.setIndex(idx); geo.instanceCount=rows.count;
     geo.boundingSphere=bounds.getBoundingSphere(new T.Sphere());
-    const mat=new T.ShaderMaterial({defines:leaf?{LEAF:1}:{}, uniforms:{hunters,visibleHunters,shelf:{value:shelf},chest:{value:chest},silk:{value:silk},spray:{value:leaf?spray():null}},
+    const mat=new T.ShaderMaterial({defines:leaf?{LEAF:1}:{}, uniforms:{hunters,visibleHunters,groveStrength,shelf:{value:shelf},chest:{value:chest},silk:{value:silk},spray:{value:leaf?spray():null}},
       vertexShader:vertex, fragmentShader:fragment, side:T.DoubleSide, depthWrite:true, blending:T.NoBlending});
     const mesh=new T.Mesh(geo,mat); mesh.name=leaf?'Cane sprays':'Cane shafts';
     mesh.renderOrder=leaf?1:-1; group.add(mesh);
