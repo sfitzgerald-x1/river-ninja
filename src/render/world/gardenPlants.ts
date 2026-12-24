@@ -24,8 +24,11 @@ export function plantCourt(level:Level,ground:Heightfield,ink:Material,sight:Sig
   screen.name='Seasonal wall screens';beds.name='Seasonal understory';
   screen.receiveShadow=screen.castShadow=beds.receiveShadow=true;
   sight.staticBatch(screen,tall.props);
+  // Both layers sit inside the perimeter walls. From the distant approach
+  // only the crowns above the coping need to survive the detail cutoff.
+  screen.geometry.computeBoundingSphere();
   beds.geometry.computeBoundingSphere();
-  rubble.push(beds);
+  rubble.push(beds,screen);
   root.add(screen,beds);
   return update;
 }

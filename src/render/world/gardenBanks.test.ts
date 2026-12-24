@@ -3,7 +3,8 @@ import type { Level, Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { GARDEN_PLAN as p, type P2, type Rect } from '../../world/journey/palace/gardenPlan';
-import { gardenPaths, gardenTrees } from '../../world/journey/palace/gardenParts';
+import { gardenPaths } from '../../world/journey/palace/gardenParts';
+import { bigTrees, bigTrunkRadius } from '../../world/journey/palace/gardenLayouts';
 import { templeCourtHeight } from '../../world/palaceGround';
 import { Forms } from './forms';
 import { plantBanks } from './gardenBanks';
@@ -17,7 +18,7 @@ function court(lift:number) {
     const h=ground.height(x,z);
     solids.push({id:solids.length,tag,material:'stone',box:box3(x-r,h-.6,z-r,x+r,h+.3,z+r)});
   };
-  for(const {x,z,season} of gardenTrees()) add(x,z,'garden-tree-'+season,.3);
+  for(const t of bigTrees()) add(t.x,t.z,'garden-tree-'+t.season,bigTrunkRadius(t));
   for(const [x,z] of p.stones) add(x,z,'garden-stone',.55);
   for(const [x,z] of p.rocks) add(x,z,'garden-rock',1.3);
   add(0,p.gate.z,'temple-gatehouse',1);
@@ -49,7 +50,7 @@ it('frames both lakes below the player, leaving every landing, walk, wisp and op
   const geometry=low.geometry(),screen=tall.geometry();
   expect(tall.props.length).toBeGreaterThan(0);
   expect(tall.props.at(-1)!.end).toBe(screen.attributes.position.count);
-  const paths=gardenPaths();
+  const paths=gardenPaths().map(({points,width,main})=>({points,width,main}));
   const extra:{littleBridge?:{from:P2;to:P2;wide:number};gravel?:Rect;avenue?:Rect}=p;
   if(extra.littleBridge) {
     const {from,to,wide}=extra.littleBridge;

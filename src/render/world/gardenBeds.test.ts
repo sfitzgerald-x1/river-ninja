@@ -18,7 +18,7 @@ it('banks all four walls without filling a landing, gate, walkway or the arena',
     return {u,v,dx,dz,r:width/2};
   }));
   const {bounds:b,gate,berserkerGate:yard}=p;
-  const walls=[0,0,0,0],costs=[];
+  const walls=[0,0,0,0],costs=[],ivy=new Set<number>();
   for(const forms of [tall,low]) {
     const g=forms.geometry(),v=g.attributes.position;
     costs.push(g.index!.count/3);
@@ -33,7 +33,10 @@ it('banks all four walls without filling a landing, gate, walkway or the arena',
       if(inside(x,z,p.open)&&h>.48) throw Error(`tall in fight at ${x},${z}`);
       for(const {at:[u,v],into} of p.descents) {
         const d=into==='-z'?v-z:z-v;
-        if(d>=0&&d<p.descentDeep&&Math.abs(x-u)<p.descentClear) throw Error(`on drop at ${x},${z}`);
+        if(d>=0&&d<p.descentDeep&&Math.abs(x-u)<p.descentClear) {
+          if(d>.16 || h<1) throw Error(`on drop at ${x},${z}`);
+          ivy.add(u);
+        }
       }
       if(inside(x,z,p.avenue)||inside(x,z,yard.yard)||(z>gate.z-8&&x>gate.x0&&x<gate.x1)) throw Error(`at gate ${x},${z}`);
       if(inside(x,z,p.terrace.down)||inside(x,z,p.terrace.floor)||inside(x,z,p.terrace.up)) throw Error(`on steps at ${x},${z}`);
@@ -47,6 +50,7 @@ it('banks all four walls without filling a landing, gate, walkway or the arena',
     g.dispose();
   }
   console.log('wall and warm bed triangles',costs,'tall vertices on walls',walls);
+  expect(ivy.size).toBe(p.descents.length);
   expect(Math.min(...walls)).toBeGreaterThan(200);
   expect(costs[0]+costs[1]).toBeLessThan(450000);
   field.texture.dispose();

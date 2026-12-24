@@ -44,10 +44,10 @@ function cushions(low:Forms) {
     }
   }
   function group(p:V,s:number,a:number) {
-    dome(p,.64*s,a,r.range(.25,.39)*s,12);
+    dome(p,.64*s,a,r.range(.25,.39)*s,9);
     for(const side of [-1,1]) {
       const size=r.range(.2,.39)*s;
-      dome(p.clone().add(arc(a+side*r.range(1.41,2.3),s*.55,0)),size,a,size*r.range(.54,.82),8);
+      dome(p.clone().add(arc(a+side*r.range(1.41,2.3),s*.55,0)),size,a,size*r.range(.54,.82),6);
     }
   }
   function finish(){
@@ -65,7 +65,7 @@ function bush(g:Strokes,p:V,s:number) {
     const q=p.clone().add(arc(a,d*s,h*s));
     g.stem(p,q,.028*s,.012*s,'#685d32',3);
     g.pad(q,s*.32,s*.23,s*.33,r.pick(['#567f38','#679041','#70a547']),7);
-    for(let j=0;j<12;j++) {
+    for(let j=0;j<8;j++) {
       const angle=a+j*2.4,base=q.clone().add(arc(angle,.19*s,r.range(-.04,.19)*s));
       g.blade(base,base.clone().add(arc(angle,.22*s,.08*s)),angle+Math.PI,.094*s,r.pick(greens));
     }
@@ -83,12 +83,12 @@ export function gardenMoss(low:Forms,ground:Heightfield,field:GardenSeasons|unde
       (kind==='fern'?fern:bush)(g,foot(x,z),s);
     }
   };
-  for(const [x,z] of plan.trees.summer) for(let i=0;i<9;i++) {
+  for(const [x,z] of plan.trees.summer) for(let i=0;i<7;i++) {
     const a=i*2.4,d=r.range(.6,5.4);
     plant(x+Math.cos(a)*d,z+Math.sin(a)*d,r.range(.49,1.23),r.pick(['bush','bush','moss','fern','fern']));
   }
   for(const [places,reach] of [[plan.trees.summer,.58],[plan.rocks,1.24],[plan.stones,.53]] as const) {
-    for(const [x,z] of places) for(let i=0;i<(reach>1?9:5);i++) {
+    for(const [x,z] of places) for(let i=0;i<(reach>1?7:4);i++) {
       const a=i*2.4+z,d=reach*r.range(.87,1.2);
       plant(x+Math.cos(a)*d,z+Math.sin(a)*d,r.range(.46,1.04),'moss',a+Math.PI);
     }
