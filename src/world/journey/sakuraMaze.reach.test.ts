@@ -13,7 +13,7 @@ const MAZE: Doing = {
   own: (on) => {
     const range = lateOwn(on, (q) => !!q.checks.fights?.some((f) => f.key.startsWith('SM-'))).solids;
     // (the King's wall's last piece is built after every other solid, so that none changes its number, `closeKingWall`: it is the maze's own by its tag)
-    return on.solids.filter((s) => within(s, range) || s.tag === 'king-wall' || s.tag === 'watch-beam');
+    return on.solids.filter((s) => within(s, range) || s.tag === 'king-wall' || s.tag === 'camp-watch-beam');
   },
   least: { own: 150, lost: 50, come: 50, shed: true },
 };

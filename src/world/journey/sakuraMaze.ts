@@ -699,7 +699,7 @@ export function closeKingWall(level: Level): void {
 export const WATCH_BEAMS = {
   /** the first one's id; the others count down from it (-2600 is the south pond bridge's, the wood bridges end at -3099) */
   firstId: -3200,
-  tag: 'watch-beam',
+  tag: 'camp-watch-beam',
   /** no step up the outside is higher: he jumps and catches 3.6 */
   step: 3,
   /** m out from the face: a mantle sets his middle 0.05 inside the edge, and half his body, 0.35, needs room before the wall */
