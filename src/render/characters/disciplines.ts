@@ -5,6 +5,7 @@ import type { Contacts } from './contacts';
 import { Cleaver } from './cleaver';
 import type { Rig } from './pose';
 import { masterPointZ, masterScale } from './dimensions';
+import { templeTipSlope } from './shogun';
 import { stroke, sweepBearing, swing } from './strikes';
 
 const axis = new T.Vector3(0, 0, 1);
@@ -175,7 +176,9 @@ export class Disciplines {
     // Express the steel tip relative to the fixed swipe centre in the
     // actor's current frame. Intersect its ray with the horizontal hit disk.
     const p = this.pole.subVectors(v.pos, this.inkCentre).applyAxisAngle(T.Object3D.DEFAULT_UP, -yaw).add(tip);
-    const d = this.dir.setFromMatrixColumn(steel, 2).normalize();
+    // Use the same world-space tangent to clip and draw. In particular the
+    // master stretches in Y without lengthening his physical blade in Z.
+    const d = this.dir.set(0, v.height > 2 ? templeTipSlope : 0, 1).transformDirection(steel);
     const a = d.x * d.x + d.z * d.z;
     const b = p.x * d.x + p.z * d.z;
     const c = p.x * p.x + p.z * p.z - this.inkRadius * this.inkRadius;
@@ -195,10 +198,13 @@ export class Disciplines {
     // The original stagger clip shears the blade under the armour's XZ
     // scale. A quaternion round trip would change the ray we just clipped.
     const width = fraction * masterScale(v);
-    edge
-      .extractRotation(steel)
-      .scale(this.dir.set(width, width, fraction * this.inkLength))
-      .setPosition(tip);
+    // Leave the transverse axes in the steel ring's plane and shear only
+    // the centreline. The shader uses this same basis on both seam rings.
+    edge.extractRotation(steel).scale(this.pole.set(width, width, 1)).setPosition(tip);
+    d.multiplyScalar(fraction * this.inkLength);
+    edge.elements[8] = d.x;
+    edge.elements[9] = d.y;
+    edge.elements[10] = d.z;
   }
 
   // Place at the grip *after* elbow IK, using the actual reachable wrist.

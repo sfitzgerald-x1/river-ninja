@@ -7,6 +7,13 @@ import { steel, templePitch } from './shogun';
 // Echoes change only the phantom wash. The two master builds select
 // distinct steel swatches. The valley boss also uses straight steel (42).
 const swords = [
+  ['player', () => model('player'), 5, 4],
+  ['red', () => model('ninja', 'blade'), 5, 4],
+  ['phantom and echo', () => model('ninja', 'phantom'), 5, 4],
+  ['white wanderer', () => model('ninja', 'wanderer'), 5, 4],
+  ['heavy', () => model('ninja', 'heavy'), 5, 4],
+  ['armoured heavy', () => model('ninja', 'heavy', true), 5, 4],
+  ['Hollow Ronin', () => model('shogun', 'hollowRonin'), 5, 4],
   ['master Shogun', () => model('shogun', 'shogun'), 42, 4],
   ['temple master Shogun', () => model('shogun', 'shogun', true), steel, steel],
   ['valley Shogun', () => model('shogun'), 42, 4],

@@ -295,8 +295,10 @@ const joinDepth = 0.006;
 // at the tip. Keep every ring in the socket plane, including the last.
 const rake = 0.072;
 export const templePitch = -Math.atan(rake);
+const start = 0.154 * masterSwordScale * cos(templePitch);
+// dy/dz at t = 1. Ink continues on this tangent, not the grip-to-tip chord.
+export const templeTipSlope = rake * (1 - (2 * masterPointZ) / (masterPointZ - start));
 export function templeBlade(b: Brush) {
-  const start = 0.154 * masterSwordScale * cos(templePitch);
   b.playerRows(steel, 10, 17, 0, (a, i) => {
     const t = i / 16;
     const z = start + t * (masterPointZ - start);
