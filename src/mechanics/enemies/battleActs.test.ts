@@ -10,6 +10,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
 import { arena } from '../archer/testkit';
 import { BERSERKER } from '../berserker/tuning';
+import { createCombatKit } from '../combat';
 import { battleOf, battleProblems, edgeBetween, heldGround, hitCrossesEdge, onActiveGround, onGround, standsBy, wrongSide, type BattlePassageV2, type BattleWithParts, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { arriveOnCap } from '../shared/kinematics';
@@ -1270,7 +1271,7 @@ describe('the garden by quarters: its grounds', () => {
     const sp = spawn(9190, at(0, 0, 12), PI, { groupId: G, class: 'wisp', ground: [box3(-10, 0, 0, 10, 4, 20)] });
     const l = levelOf(spec, [sp]);
     const w = setupReal([], at(0, 0, 8), l, 0) as unknown as World;
-    const wraith = createWraith(sp, l, {});
+    const wraith = createWraith(sp, l, { shuriken: createCombatKit().shuriken });
     w.sim.add(wraith);
     w.run(1.5);
     const hpBefore = wraith.hp();
