@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Actor, Battle, EnemySpawn, Level, NinjaClass } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
-import { box3, distXZ, Rng } from '../../core/math';
+import { angleDiff, box3, distXZ, Rng, yawOf, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
 import { arena } from '../archer/testkit';
@@ -14,11 +14,12 @@ import { createCombatKit } from '../combat';
 import { battleOf, battleProblems, edgeBetween, heldGround, hitCrossesEdge, onActiveGround, onGround, standsBy, wrongSide, type BattlePassageV2, type BattleWithParts, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { arriveOnCap } from '../shared/kinematics';
+import { inPicture } from '../shared/perception';
 import { SharedTurn, TURN, type TurnOpening, type TurnSpec } from '../shared/turn';
 import { NINJA } from '../shared/tuning';
 import { WANDERER } from '../wanderer/tuning';
 import { createWraith } from '../wisp';
-import { BATTLE, Battles, GARDEN, gardenProblems, type ArrivalCall, type BattleStep, type BattleWithPassage, type EntranceCall, type GardenAct, type Member } from './battle';
+import { BATTLE, Battles, cutOffFor, GARDEN, gardenProblems, type ArrivalCall, type BattleStep, type BattleWithPassage, type EntranceCall, type GardenAct, type Member } from './battle';
 import type { GardenActV3, HidePlace, HideSignCall } from './battle';
 import { FODDER_HP } from './ninja';
 import { squadFor } from './squad';
@@ -744,7 +745,7 @@ function real(people: EnemySpawn[], acts: GardenAct[], waves: { ids: number[] }[
   const battle: Battle = { groupId: G, gap: 0.4, ground: GROUND, acts, waves, lanes: { far }, ...more }, he = at(0, 0, 5);
   const w = arena(people, he, { level: levelOf(battle, people, solids), player: 'stub' }), b = new Battles(w.sim.level), outs: BattleStep[] = [];
   const f = {
-    w, b, outs, he,
+    w, b, outs, he, look: { yaw: 0 },
     turn: () => squadFor(w.sim.physics, G).turn!,
     of: (id: number) => w.enemies.find((e) => e.id === id)!,
     /** (as far as the runner can tell: a blow could be turned by the ronin's guard) */
@@ -757,8 +758,9 @@ function real(people: EnemySpawn[], acts: GardenAct[], waves: { ids: number[] }[
     step(): BattleStep {
       hpOf(w.player).hp = hpOf(w.player).max;
       Object.assign(w.player.pos, he);
-      const i = scriptedInput([], [], [], 0);
-      Object.assign(i, { cameraPos: at(he.x, he.y + 2.6, he.z - 4), aimDir: at(0, 0, 1), cameraPitch: 0, fovY: PI / 3, aspect: 16 / 9 });
+      const s = Math.sin(f.look.yaw), c = Math.cos(f.look.yaw);
+      const i = scriptedInput([], [], [], f.look.yaw);
+      Object.assign(i, { cameraPos: at(he.x - s * 4, he.y + 2.6, he.z - c * 4), aimDir: at(s, 0, c), cameraPitch: 0, fovY: PI / 3, aspect: 16 / 9 });
       const ctx = w.sim.step(i, FIXED_DT), out = b.step(ctx);
       outs.push(out);
       return out;
@@ -2798,5 +2800,178 @@ describe('summer: the knight and his guard of two stand by on the tower\'s top',
     expect(gardenProblems({ groupId: G, gap: 0.4, ground: GROUND, acts: [laterCasterAct, { keeper: K4 }], lanes: { far: [CASTER] } })).toEqual([]);
     expect(gardenProblems({ groupId: G, gap: 0.4, ground: GROUND, acts: [{ ...laterCasterAct, later: [] }, { keeper: K4 }], lanes: { far: [CASTER] } }))
       .toEqual([expect.stringMatching(new RegExp(`caster ${CASTER} is not in its company or later waves`))]);
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ stair heads (Battle.acts[k].holds)
+describe('fodder off its turn cuts him off (`holds`)', () => {
+  const REDS = ids(9601, 4), LEFT = at(-4, 0, 14), RIGHT = at(4, 0, 14);
+  /** Four reds of an act, one of them near each point and two between; the player at (0, 5) looks along +z. */
+  const cut = (holds: Vec3[] | undefined, spots: readonly [number, number][] = [[-6, 20], [6, 20], [-1, 22], [1, 22]]) => {
+    const reds = spots.map(([x, z], i): EnemySpawn => ({ ...who(REDS[i], x, z), fodder: true }));
+    const act: GardenAct = { company: reds.map((r) => r.id), ...(holds ? { holds } : {}) };
+    const f = real(reds, [act], [], []), world = f.w.sim.physics;
+    return { ...f, world, held: () => REDS.map((id) => cutOffFor(world, id)) };
+  };
+  const some = (held: (Vec3 | null)[]): Vec3[] => held.filter((h): h is Vec3 => h !== null);
+  it('two of four take the two points, run there and stand facing him in his view, and never warn; the other two fight', () => {
+    // GUARDS battle.ts cutOffs (the nearest, one a point, who has one keeps it); ninja.ts cutsOff, and `cutOffPoint` in askPlace
+    const f = cut([LEFT, RIGHT]);
+    f.run(1);
+    expect(f.held()).toEqual([LEFT, RIGHT, null, null]);
+    f.run(9, () => expect(f.held()).toEqual([LEFT, RIGHT, null, null]));
+    [LEFT, RIGHT].forEach((h, i) => {
+      const a = f.of(REDS[i]);
+      expect(distXZ(a.pos, h), `${a.id} is there`).toBeLessThan(0.7);
+      expect(Math.abs(angleDiff(a.yaw, yawOf(at(f.he.x - a.pos.x, 0, f.he.z - a.pos.z)))), `${a.id} faces him`).toBeLessThan(0.1);
+      expect(inPicture(f.w.ctx(), at(a.pos.x, a.pos.y + 1, a.pos.z)), `${a.id} is in view`).toBe(true);
+    });
+    expect(f.tells(REDS[0], REDS[1])).toEqual([]);
+    expect(f.tells(REDS[2], REDS[3]).length).toBeGreaterThan(0);
+  });
+  it('never all of them: with two left one holds, the last one left holds nothing; and never more than three', () => {
+    // GUARDS battle.ts cutOffs: `fodder.length - 1` and GARDEN.holdMaxCount in `most`
+    const f = cut([LEFT, RIGHT, at(0, 0, 16), at(2, 0, 18)]);
+    f.run(0.5);
+    expect(some(f.held()).length).toBe(GARDEN.holdMaxCount);
+    expect(new Set(some(f.held())).size, 'one a point').toBe(GARDEN.holdMaxCount);
+    for (const [fallen, holding] of [[REDS[0], 2], [REDS[1], 1], [REDS[2], 0]]) {
+      f.fell(fallen);
+      f.step();
+      expect(some(f.held()).length, `${fallen} has fallen`).toBe(holding);
+      expect(cutOffFor(f.world, fallen)).toBeNull();
+    }
+  });
+  it('he walks up to a point: whoever holds it is let go and fights him; the other one stays', () => {
+    // GUARDS battle.ts cutOffs: GARDEN.holdMinDist in `free`; ninja.ts cutsOff: false without a point
+    const f = cut([LEFT, RIGHT]);
+    f.run(4);
+    expect(f.held()).toEqual([LEFT, RIGHT, null, null]);
+    // (on foot: a jump of 6 m would be a respawn to them)
+    const from = { ...f.he }, to = at(-2, 0, 11.2);
+    expect(distXZ(to, LEFT)).toBeLessThan(GARDEN.holdMinDist);
+    for (let i = 1; i <= 90; i++) {
+      Object.assign(f.he, at(from.x + ((to.x - from.x) * i) / 90, 0, from.z + ((to.z - from.z) * i) / 90));
+      f.step();
+    }
+    expect(f.held().slice(0, 2)).toEqual([null, RIGHT]);
+    expect(f.run(15, () => f.tells(REDS[0]).length > 0), 'he engages').toBe(true);
+    expect(f.tells(REDS[1])).toEqual([]);
+  });
+  it('no closed ring: a blow reaches who holds a point, he lets go of it at once, and the next one kills him', () => {
+    // GUARDS battle.ts cutOffs: `!this.hurt(run, a)`; nobody who holds a point stands by
+    const f = cut([LEFT, RIGHT]);
+    f.run(4);
+    const red = f.of(REDS[0]), blow = (damage: number) => deliverHit(f.w.ctx(), red, makeHit(f.w.player, red, { kind: 'swipe', damage, knockback: 0 }));
+    expect([cutOffFor(f.world, red.id), standsBy(f.world, red), red.hp()]).toEqual([LEFT, false, FODDER_HP]);
+    expect(blow(5)).toMatchObject({ applied: true, killed: false });
+    f.step();
+    expect(cutOffFor(f.world, red.id)).toBeNull();
+    expect(blow(FODDER_HP)).toMatchObject({ applied: true, killed: true });
+    f.step();
+    expect([red.alive(), cutOffFor(f.world, red.id)]).toEqual([false, null]);
+  });
+  it('a point too far, too near or out of his picture is left alone; a new attempt and the win clear them all', () => {
+    // GUARDS battle.ts cutOffs: holdMaxDist, holdMinDist, inPicture; dropCutOffs in dismiss
+    const f = cut([at(0, 0, 30), at(0, 0, 8), at(12, 0, 3), RIGHT]);
+    f.run(0.5, () => expect(some(f.held()).every((h) => distXZ(h, RIGHT) === 0)).toBe(true));
+    expect(some(f.held())).toEqual([RIGHT]);
+    f.b.restart(G);
+    expect(some(f.held())).toEqual([]);
+    f.run(0.5);
+    expect(some(f.held()), 'and again in the new one').toEqual([RIGHT]);
+    f.b.setWon(f.world, G);
+    expect(some(f.held())).toEqual([]);
+  });
+  it('without `holds` nobody is ever given a point, and it is the same fight step for step as with none to take', () => {
+    // GUARDS battle.ts step(): `garden?.holds()`; ninja.ts: cutOffPoint null changes nothing in askPlace and step
+    const fight = (holds: Vec3[] | undefined) => {
+      const f = cut(holds), track: number[] = [];
+      f.run(12, () => {
+        expect(some(f.held())).toEqual([]);
+        for (const id of REDS) track.push(f.of(id).pos.x, f.of(id).pos.z, f.of(id).yaw);
+      });
+      return { track, tells: f.tells(...REDS).map((e) => [e.p.enemyId, e.p.kind, e.time]) };
+    };
+    const without = fight(undefined);
+    expect(without.tells.length).toBeGreaterThan(0);
+    expect(fight([])).toEqual(without);
+    expect(fight([at(0, 0, 30)]), 'one out of range').toEqual(without);
+  });
+  it('camera-turn grace (1.0 s): out of view 0.5 s still held by the same one, back in view keeps it, out of view 1.5 s lets go', () => {
+    // GUARDS battle.ts cutOffs: GARDEN.holdGraceSec (`cutOffSeen`)
+    const f = cut([LEFT, RIGHT]);
+    f.run(1);
+    expect(f.held()).toEqual([LEFT, RIGHT, null, null]);
+    // Turn camera 180° away (yaw = PI): both points leave the player's picture
+    f.look.yaw = PI;
+    f.run(0.5);
+    expect(f.held(), '0.5 s out of view: still held by the exact same reds').toEqual([LEFT, RIGHT, null, null]);
+    // Look back within 1.0 s: refreshes grace so another 0.7 s out of view still keeps them
+    f.look.yaw = 0;
+    f.run(0.1);
+    f.look.yaw = PI;
+    f.run(0.7);
+    expect(f.held(), 'refreshed by looking back: 0.7 s out of view still held').toEqual([LEFT, RIGHT, null, null]);
+    // Stay out of view past 1.0 s (total 1.5 s since last seen): both let go
+    f.run(0.8);
+    expect(f.held(), '1.5 s out of view: both let go').toEqual([null, null, null, null]);
+  });
+  it('a holder counts as neither in nor out of his picture: two behind him wait 3 s then one warns (≥ 0.8 s), and letting go counts again from that step', () => {
+    // GUARDS battle.ts step(): cutOffs() before fodderView(); fodderView(): `run.cutOff.has(a.id)`
+    const PT = at(0, 0, 14);
+    const ids3 = [9611, 9612, 9613];
+    // 9611 right in front at PT (holder in view), 9612 and 9613 behind the player (at z = 1.5, player at z = 5 looking +z)
+    const reds: EnemySpawn[] = [
+      { ...who(ids3[0], 0, 14), fodder: true },
+      { ...who(ids3[1], -1.2, 1.5), fodder: true },
+      { ...who(ids3[2], 1.2, 1.5), fodder: true },
+    ];
+    const f = real(reds, [{ company: ids3, holds: [PT] }], [], []);
+    const world = f.w.sim.physics;
+    const tellsOf = (from: number, to: number) =>
+      f.tells(ids3[1], ids3[2]).filter((e) => e.time >= from - 1e-6 && e.time <= to + 1e-6);
+    // Let 9611 take PT in view while 9612 and 9613 stay behind the player (camera yaw = 0, looking +z)
+    f.run(0.5);
+    expect(cutOffFor(world, ids3[0]), '9611 holds PT in view').toBe(PT);
+    expect(inPicture(f.w.ctx(), at(f.of(ids3[0]).pos.x, 1, f.of(ids3[0]).pos.z)), 'holder is in picture').toBe(true);
+    // Before 3 s (TURN.behindGraceSec): neither behind-him red may begin
+    f.run(2.2); // t = 2.7 s < 3.0 s
+    expect(tellsOf(0, 2.7), 'before 3 s: neither behind him begins').toEqual([]);
+    // After 3 s: one of the two behind him begins, with at least 0.8 s (TURN.behindWarningSec) of warning
+    const warned = f.run(5.0, () => f.tells(ids3[1], ids3[2]).length > 0);
+    expect(warned, 'after 3 s: one behind him begins although holder is in view').toBe(true);
+    const first = f.tells(ids3[1], ids3[2])[0];
+    expect(first.time, 'not before 3 s').toBeGreaterThanOrEqual(TURN.behindGraceSec - 0.05);
+    expect((first.p as { duration?: number }).duration ?? 0, 'warning ≥ 0.8 s').toBeGreaterThanOrEqual(TURN.behindWarningSec - 1e-6);
+
+    // Second part: a holder let go counts in fodderView again from THAT EXACT STEP (resets the 3 s behind-him clock immediately)
+    const g = real(reds, [{ company: ids3, holds: [PT] }], [], []);
+    const gw = g.w.sim.physics;
+    g.run(2.2); // 9611 holds PT in view; behind-him clock has been running for ~2.2 s (0.8 s from firing)
+    expect(cutOffFor(gw, ids3[0])).toBe(PT);
+    expect(g.tells(ids3[1], ids3[2])).toEqual([]);
+    // Hurt 9611 (5 dmg): on the VERY NEXT STEP cutOffs releases him AND fodderView puts him into `seen`, resetting allOutSince
+    const holder = g.of(ids3[0]);
+    deliverHit(g.w.ctx(), holder, makeHit(g.w.player, holder, { kind: 'swipe', damage: 5, knockback: 0 }));
+    g.step();
+    expect(cutOffFor(gw, ids3[0]), 'holder let go on that step').toBeNull();
+    // Run another 1.8 s (past t = 3.0 s, to t = 4.0 s) while 9611 stays in view in front: behind-him reds MUST NOT fire!
+    g.run(1.8);
+    expect(g.tells(ids3[1], ids3[2]), 'holder back in view on that step kept behind-him reds quiet past 3 s').toEqual([]);
+  });
+  it('only classes reading cutOffFor (reds) take points: a fodder bandit right at the point does not take a hold slot', () => {
+    // GUARDS battle.ts cutOffs: `canCutOff === true`
+    const B = 9620, R1 = 9621, R2 = 9622;
+    const people: EnemySpawn[] = [
+      { ...who(B, LEFT.x, LEFT.z, 'bandit'), fodder: true }, // right on LEFT
+      { ...who(R1, 0, 20, 'blade'), fodder: true },
+      { ...who(R2, 2, 20, 'blade'), fodder: true },
+    ];
+    const f = real(people, [{ company: [B, R1, R2], holds: [LEFT] }], [], []);
+    const world = f.w.sim.physics;
+    f.run(1);
+    expect(cutOffFor(world, B), 'bandit does not use up the hold point').toBeNull();
+    expect(cutOffFor(world, R1), 'nearest red takes LEFT instead').toBe(LEFT);
   });
 });
