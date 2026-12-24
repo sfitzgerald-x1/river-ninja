@@ -33,9 +33,8 @@ import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { HeartTracker, enterWithHearts } from './hearts';
 import { HeartBattles } from './battles';
 import { createGardenBattle, prepareGardenGate, type GardenBattle } from './gardenBattle';
-import { createGardenGroupsBattle, prepareGardenGroupDoors, type GardenGroupsBattle } from './gardenGroups';
-import { BossEntrance } from './bossEntrance';
-import { GARDEN_OPENING_ID, GARDEN_SPRING_GATE_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, openingShogunWalk, overTrigger, springGateSpec } from './gardenOpening';
+import { SceneOnlyEntrance, createGardenGroupsBattle, prepareGardenGroupDoors, type GardenGroupsBattle } from './gardenGroups';
+import { GARDEN_OPENING_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, openingShogunWalk, overTrigger } from './gardenOpening';
 import { GARDEN_SEAL_XZ, gardenOpeningSeenBySave, gardenResumePose, type GardenSeason } from './gardenSeasonSave';
 import { GardenIntroShogun } from '../mechanics/boss/master/gardenIntro';
 import { GARDEN_BATTLE_GROUP, GARDEN_BATTLE_ON, placeGardenBattle } from '../world/journey/palace/gardenBattle';
@@ -380,14 +379,14 @@ const openingPast = springFirst || gardenOpeningSeenBySave(saved) || battles.hel
 const introShogun = openingPlaces && !openingPast
   ? new GardenIntroShogun({ seal: openingPlaces.seal, gate: openingPlaces.gate, walk: openingShogunWalk(openingPlaces.gate), times: { endAt: OPENING_TIMES.d } })
   : null;
-/** Entrance controller for the garden: uses the battle's controller when active, or a standalone one for a walk-through garden with no enemies. */
-const sceneEntrance = garden?.entrance ?? (openingPlaces ? new BossEntrance({ seen: saved?.seenEntrances, reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches }) : null);
+/** Entrance controller for the garden: uses the battle's controller when active, or one for the Shogun's scene alone in a garden without a battle: after it the camera is back behind the player, and no gate opens. */
+const sceneEntrance = garden?.entrance ?? (openingPlaces ? new SceneOnlyEntrance({ seen: saved?.seenEntrances, reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches }) : null);
 /** Only the picture: the bars themselves are solid throughout (BarredGates). */
 function tellCourtGate(e: Pick<GameEvents['barredGateShut'], 'state' | 'shutIn' | 'restored'>): void {
   if (courtGate) sim.events.emit('barredGateShut', { gateId: courtGate.id, pos: boxCenter(courtGate.bar[0]), ...e });
 }
-let springGateOpened = false;
 if (/[?&]open=1\b/.test(location.search)) for (const g of [1, 2, 3, 4] as const) world.setGardenDoorOpen?.(g, true); // NEVER MERGE: a look behind the garden's four doors
+let warpTo = new URLSearchParams(location.search).get('warpto')?.split(',').map(Number) ?? null, warpDue = false; // NEVER MERGE: &warpto=x,y,z,yaw sets him there once an entrance of the battle is over
 const gardenOpening = sceneEntrance && openingPlaces
   ? createGardenOpening(sceneEntrance, {
       trigger: openingPlaces.trigger,
@@ -395,22 +394,8 @@ const gardenOpening = sceneEntrance && openingPlaces
       shogunId: introShogun?.id,
       alreadyPast: openingPast, // (its id goes into the seen ones, and so into the save)
       onGateShut: () => tellCourtGate({ state: 'shutting', shutIn: 0.6 }),
-      onStartSpring: (skipped) => {
-        introShogun?.skip(sim.events); // (gone, also when it was cut short)
-        if (!garden) {
-          // Walk-through garden without a battle: chain Shot E on Spring's gate (or open + aim directly if skipped)
-          const gs = openingPlaces.gateShot;
-          const specE = springGateSpec(gs);
-          springGateOpened = false;
-          sceneEntrance.trigger(specE);
-          if (skipped) {
-            springGateOpened = true;
-            world.setGardenDoorOpen?.(gs.group, true);
-            sceneEntrance.requestSkip();
-            sceneEntrance.step(0, emptyInput(), true);
-          }
-        }
-      },
+      // (with a battle its first season opens in the step after this; without one nothing follows)
+      onStartSpring: () => introShogun?.skip(sim.events), // (gone, also when it was cut short)
     })
   : null;
 /** He sits on the seal, and the scene may begin. */
@@ -997,7 +982,6 @@ const loop = new Loop({
     // an entrance plays: time stands still for him and for everybody else, only those who come in move
     if (sceneEntrance) {
       const opening = sceneEntrance.current?.id === GARDEN_OPENING_ID;
-      const springGate = sceneEntrance.current?.id === GARDEN_SPRING_GATE_ID;
       const { still, ended, skipped } = garden
         ? { ...garden.stepEntrance(i, FIXED_DT, tapSkip), skipped: false }
         : (() => {
@@ -1008,26 +992,21 @@ const loop = new Loop({
       if (opening) { // the Shogun's scene: its cues, and its end, whether it ran out or was skipped
         if (ended) gardenOpening?.finish(skipped);
         else {
-          const t = sceneEntrance.progress * OPENING_TIMES.d;
+          const t = sceneEntrance.progress * (sceneEntrance.current?.duration ?? OPENING_TIMES.d); // (without a battle it is longer by the camera's way back)
           introShogun?.step(FIXED_DT, t, sim.events);
           gardenOpening?.step(t);
-        }
-      } else if (springGate && openingPlaces) {
-        const gs = openingPlaces.gateShot;
-        const t = sceneEntrance.progress * (gs.until + 0.5);
-        if (!springGateOpened && (ended || t >= gs.opens - 1e-9)) {
-          springGateOpened = true;
-          world.setGardenDoorOpen?.(gs.group, true);
         }
       }
       if (ended) {
         entranceReturnHold = true;
+        if (warpTo && !opening) warpDue = true; // NEVER MERGE
         sceneEntrance.applyCamera(cam, sim.physics, level.bounds); // (his own camera is back before he aims with it)
         saveDue = true; // (seen: written at the end of the next step)
       }
       if (still) return;
     }
     entranceReturnHold = false;
+    if (warpDue && warpTo) { const [x, y, z, w] = warpTo; warpTo = null; player.teleport({ x, y, z }, sim.context(i, FIXED_DT), w); cam.snap(player.pos, w); } // NEVER MERGE
     keysNow = i.move;
     yawNow = i.cameraYaw;
     if (swing?.holding) { // (the keys he holds through a swing keep his direction)
@@ -1148,7 +1127,7 @@ const loop = new Loop({
       hv.lockOn = null;
       hv.prompt = null;
     }
-    const openingCinematic = !!sceneEntrance?.active && (sceneEntrance.current?.id === GARDEN_OPENING_ID || sceneEntrance.current?.id === GARDEN_SPRING_GATE_ID);
+    const openingCinematic = !!sceneEntrance?.active && sceneEntrance.current?.id === GARDEN_OPENING_ID;
     const targetAlpha = openingCinematic ? 0 : 1;
     if (openingHudAlpha !== targetAlpha) {
       const step = frameDt * 4; // ~0.25 s fade out / back in

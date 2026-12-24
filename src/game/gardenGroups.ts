@@ -6,11 +6,14 @@
 // THE FOUR DOORS' LEAVES leave the level before the Sim is built (`prepareGardenGroupDoors`), or they would stand in the static ground for good. A shut door's are dynamic solids. THAT LIST
 // HAS ANOTHER OWNER (GateController): whoever composes it anew has to ask `solids()` too.
 //
-// A SEASON WON STAYS WON: its door stands open, nobody of it comes again, and the next attempt opens with the one after it, also after a death or a load.
+// A SEASON WON STAYS WON: nobody of it comes again, and the next attempt opens with the one after it, also after a death or a load.
+//
+// THE DOORS' RULE (Palace Garrison e2937056: "the gates open with no enemies jumping out", "the area behind the gate after it opens is a magic wall"): a door opens only for somebody who goes through it, out or home, and shuts
+// behind the last of them, never on anybody. WHAT STOPS HIM HE SEES: its leaves are solid only while they are drawn shut. All four are shut at a load and after a death, those of the seasons he has won too.
 import type { Actor, EnemySpawn, Level, ProjectileLike, SimContext, Solid } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { emptyInput } from '../core/input';
-import { box3, clamp, copy3, dist3, lerp3, yawOf, type Box3, type Vec3 } from '../core/math';
+import { box3, clamp, copy3, dist3, distXZ, forwardFromYaw, lerp3, yawOf, type Box3, type Vec3 } from '../core/math';
 import type { Sim } from '../core/sim';
 import { isNinja, squadFor, squadsOf, type NinjaActor } from '../mechanics/enemies';
 import { warpPost, type Member } from '../mechanics/enemies/battle';
@@ -18,14 +21,15 @@ import { WALL_WAVE, WallWave, chooseDescent, type DescentPoint } from '../mechan
 import { setStandsBy } from '../mechanics/shared/battle';
 import { SORCERER } from '../mechanics/sorcerer';
 import { GardenWisps, isWisp } from '../mechanics/wisp';
+import { doorPlaces } from '../world/journey/palace/gardenDoors';
 import { GARDEN_COMPANY, groupStage, type GardenCome, type GardenGroups } from '../world/journey/palace/gardenGroups';
 import type { HeartBattles } from './battles';
 import { BossEntrance, type BossEntranceSpec, type EntranceBeat } from './bossEntrance';
 import { DROP_S, KEEPER_HEAL_PIPS, LEAVE_S, SHOT_S, type GardenBattle } from './gardenBattle';
-import { openingFromPlan } from './gardenOpening';
+import { SPRING_GATE_RETURN_S, openingFromPlan } from './gardenOpening';
 
 export type Season = 1 | 2 | 3 | 4;
-/** 'waiting' and 'closing' are shut for everybody: only the picture differs. */
+/** Only `false` and 'waiting' (shut, and it rattles) are solid. `true` and 'closing' let everybody through: its leaves are still moving, or gone. */
 export type DoorState = boolean | 'waiting' | 'closing';
 const SEASONS: readonly Season[] = [1, 2, 3, 4];
 
@@ -47,9 +51,19 @@ const LEAD = { speed: 4.5, most: 8 } as const;
 const RUNS_FROM = 3;
 /** A post higher than this over the way to it is leapt up to, from so many m before it, over an arc so high. */
 const LEAP = { over: 1.5, from: 5, arc: 2 } as const;
-/** m round a door's leaves and the room behind them in which nobody may be as it shuts for a sign, and s of the sign that must be left for it to be worth it. */
+/** m round a door's leaves and the room behind them in which the player may not be as it shuts, and an enemy. (Less for them: one of winter's ronins has her post 0.7 m before the stone.) */
 const DOOR_CLEAR = 1.5;
+const DOOR_BODY = 0.6;
+/** s a door stands open with nobody in it before it begins to shut. */
+const CLOSE_HOLD_S = 0.4;
+/** s of a sign that must be left for its door to rattle, and s after its end by which its people have come, or nobody does. */
 const SIGN_LEAST_S = 1;
+const SIGN_LATE_S = 0.5;
+/** WHOEVER RUNS HOME: m/s, s of his fading, m from the ground before his door from which it opens for him, and from which he goes in however long it takes, s after which he fades wherever he is,
+ *  m before the leaves where he waits for them, and m beside a door's middle line within which he can go straight in. */
+const LEAVE = { speed: 6.5, fade: 0.5, opens: 3.5, near: 4, last: 8, stop: 0.8, lined: 2.4 } as const;
+/** Ids of the solids of winter's stone where it lies rolled aside. (The gates' are 900,000 and up.) */
+const OPEN_SOLID_ID = 890_000;
 /** A white's landing speed (m/s) its puff is drawn for, and its way down in shares of DROP_S: clear of the wall by `out`, falling from `falls` on. */
 const DROP_IMPACT = 4;
 const DROP = { out: 0.3, falls: 0.2 } as const;
@@ -83,6 +97,14 @@ export function prepareGardenGroupDoors(level: Level): GardenGroupsSetup | null 
   return { stage, doorSolids, shutterSolids };
 }
 
+/** THE OPENING SCENE's CONTROLLER IN A GARDEN WITHOUT A BATTLE: no season follows the Shogun's scene, so its last shot leads nowhere. The camera glides back behind the player, and no gate opens.
+ *  (`openingSpec` chains for the battle's sake, gardenOpening.ts.) */
+export class SceneOnlyEntrance extends BossEntrance {
+  override trigger(spec: BossEntranceSpec, beat?: EntranceBeat): void {
+    super.trigger(spec.chain ? { ...spec, chain: false, duration: spec.duration + SPRING_GATE_RETURN_S } : spec, beat);
+  }
+}
+
 export interface GardenGroupsOptions {
   sim: Sim;
   setup: GardenGroupsSetup;
@@ -91,7 +113,7 @@ export interface GardenGroupsOptions {
   spawn(spawns: EnemySpawn[]): void;
   /** This one stands somewhere else at once (drawn there, not sliding there). */
   placed?(id: number): void;
-  /** What the picture shows of a door; also told once at the start for each that stands open then. */
+  /** What the picture shows of a door, whenever it changes. (All four are shut at the start, which nobody is told.) */
   onDoorChange?(group: Season, state: DoorState): void;
   /** Spring's niche shutter: `true` open, `'closing'` 0.5 s drop once clear, `false` seated shut. */
   onShutterChange?(state: boolean | 'closing'): void;
@@ -121,7 +143,11 @@ interface Shown { act: Season; keeper: Member; wait: number; secs: number; t: nu
 /** A white on its way down a wall; `t`: for how many s. */
 interface Drop { man: Actor; from: Vec3; to: Vec3; t: number }
 /** A door that says somebody is about to come out of it. */
-interface Sign { act: Season; left: number; shut: boolean }
+interface Sign { act: Season; left: number }
+/** One who runs home through his season's door. `goal`: where he is running to now, `runs`: he is not waiting for the door. */
+interface Leaving { man: Actor; act: Season; goal: Vec3; runs: boolean; t: number; fade: number }
+/** A doorway and the room behind it, seen from above, under `top`; and along the way out (`f`, counted from the room's middle) the leaves' two faces and the ground before the door. */
+interface Doorway { x0: number; x1: number; z0: number; z1: number; top: number; f: Vec3; back: number; front: number; out: number }
 
 export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroupsBattle {
   const { sim, battles } = opts, { stage, doorSolids, shutterSolids } = opts.setup, { groupId } = stage;
@@ -141,6 +167,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
 
   let wonSeasons = clamp(Math.floor(opts.wonSeasons ?? 0), 0, SEASONS.length);
   const doors: Record<Season, DoorState> = { 1: false, 2: false, 3: false, 4: false };
+  /** s until a door that opens is out of the way, until one that shuts is seated, and s one has stood open with nobody in it. */
+  const openingLeft: Record<Season, number> = { 1: 0, 2: 0, 3: 0, 4: 0 }, closingLeft: Record<Season, number> = { 1: 0, 2: 0, 3: 0, 4: 0 }, clearFor: Record<Season, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
   let signs: Sign[] = [];
   const leads = new Map<number, Lead>();
   /** Reds that have been called and have no place on a wall yet. Once they stand there, each is led by his own wave (wallWave.ts). */
@@ -153,10 +181,14 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   let warping: number | null = null;
   /** Mains who have been seen alive in this attempt, those who have fallen in it, and those whose fall has been looked at. */
   const seenUp = new Set<number>(), fallen = new Set<number>(), paid = new Set<number>();
-  /** Who has broken off, running back toward their season's door before fading out. */
-  const leaving = new Map<number, { man: Actor; to: Vec3; t: number; fade: number }>();
-  const LEAVE_RUN_SPEED = 6.5;
-  const LEAVE_FADE_S = 0.5;
+  /** Who has broken off, running home through their season's door before fading out. */
+  const leaving = new Map<number, Leaving>();
+  /** Whose season is whose. */
+  const seasonOf = new Map<number, Season>();
+  for (const g of SEASONS) {
+    const { keeper, company = [], refill } = acts[g - 1];
+    for (const id of [...(keeper === undefined ? [] : [keeper]), ...company, ...(refill?.ids ?? []), ...(battle.waves?.[g - 1]?.ids ?? [])]) seasonOf.set(id, g);
+  }
   /** Autumn's wisps, made as autumn opens. `wispsDue`: its entrance is over, and they rise in the next step of the fight. */
   let wisps: GardenWisps | null = null;
   let wispsDue = false;
@@ -231,44 +263,96 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       }
     }
   }
+  const doorwayOf = (g: Season): Doorway => {
+    const { leaves, inside, out, yaw } = stage.doors[g], room = doorPlaces().find((d) => d.group === g)?.inside;
+    if (!room) throw new Error(`the garden's groups: door ${g} has no room`);
+    const xs = [room.x0, room.x1, ...leaves.flatMap((b) => [b.min.x, b.max.x])], zs = [room.z0, room.z1, ...leaves.flatMap((b) => [b.min.z, b.max.z])];
+    const f = forwardFromYaw(yaw), ahead = (x: number, z: number): number => (x - inside.x) * f.x + (z - inside.z) * f.z, faces = leaves.flatMap((b) => [ahead(b.min.x, b.min.z), ahead(b.max.x, b.max.z)]);
+    return { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs), top: Math.max(...leaves.map((b) => b.max.y)), f, back: Math.min(...faces), front: Math.max(...faces), out: ahead(out.x, out.z) };
+  };
+  const doorways: Readonly<Record<Season, Doorway>> = { 1: doorwayOf(1), 2: doorwayOf(2), 3: doorwayOf(3), 4: doorwayOf(4) };
+  /** Where a door's leaves lie once they are open, if the level says so (winter's stone, rolled aside; Garrison bfb6034b): solid from when it has come to rest until it begins to shut. A tag of their own: they are no shut leaves. */
+  const openSolidsOf = (g: Season): Solid[] => {
+    const openBoxes = (stage.doors[g] as { open?: readonly Box3[] }).open;
+    return (openBoxes ?? []).map((box, i) => ({ id: OPEN_SOLID_ID + g * 100 + i, box, material: doorSolids[g][0]?.material ?? 'stone', tag: `${stage.doors[g].tag}-open` }));
+  };
+  const openSolids: Readonly<Record<Season, Solid[]>> = { 1: openSolidsOf(1), 2: openSolidsOf(2), 3: openSolidsOf(3), 4: openSolidsOf(4) };
+  /** Do they stand in the world? */
+  const openStands: Record<Season, boolean> = { 1: false, 2: false, 3: false, 4: false };
   const solids = (): Solid[] => [
-    ...SEASONS.flatMap((g) => (doors[g] === true ? [] : doorSolids[g])),
+    ...SEASONS.flatMap((g) => (doors[g] === false || doors[g] === 'waiting' ? doorSolids[g] : openStands[g] ? openSolids[g] : [])),
     ...(shutterDown ? shutterSolids : []),
   ];
   function composeSolids(): void {
-    const mine = new Set([...SEASONS.flatMap((g) => doorSolids[g]), ...shutterSolids]);
+    const mine = new Set([...SEASONS.flatMap((g) => [...doorSolids[g], ...openSolids[g]]), ...shutterSolids]);
     sim.physics.setDynamicSolids([...sim.physics.dynamicSolids().filter((s) => !mine.has(s)), ...solids()]);
   }
   function setDoor(g: Season, state: DoorState): void {
     if (doors[g] === state) return;
     doors[g] = state;
+    clearFor[g] = 0;
+    if (state !== true) {
+      openingLeft[g] = 0;
+      openStands[g] = false;
+    }
+    if (state !== 'closing') closingLeft[g] = 0;
     composeSolids();
     opts.onDoorChange?.(g, state);
   }
-  /** Is nobody in the doorway or in the room behind it? */
-  function doorClear(g: Season): boolean {
-    const { leaves, inside } = stage.doors[g], xs = [inside.x, ...leaves.flatMap((b) => [b.min.x, b.max.x])], zs = [inside.z, ...leaves.flatMap((b) => [b.min.z, b.max.z])], top = Math.max(...leaves.map((b) => b.max.y));
-    const x0 = Math.min(...xs) - DOOR_CLEAR, x1 = Math.max(...xs) + DOOR_CLEAR, z0 = Math.min(...zs) - DOOR_CLEAR, z1 = Math.max(...zs) + DOOR_CLEAR;
-    return !sim.actors.some((a) => a.hp() > 0 && a.pos.y < top && a.pos.x > x0 && a.pos.x < x1 && a.pos.z > z0 && a.pos.z < z1);
+  /** Somebody has to go through: it opens, or opens again. Its way is free in `openingLeft` s. */
+  function openDoor(g: Season): void {
+    if (doors[g] === true) return;
+    openingLeft[g] = stage.doors[g].opens;
+    setDoor(g, true);
   }
-  /** THE SIGN BEFORE THE REFILL: the open door is shut again and rattles until they come. Not on anybody who stands in it: then it stays open, and they come out all the same. */
+  const inDoorway = (g: Season, p: Vec3, m: number): boolean => {
+    const d = doorways[g];
+    return p.y < d.top && p.x > d.x0 - m && p.x < d.x1 + m && p.z > d.z0 - m && p.z < d.z1 + m;
+  };
+  const playerInDoor = (g: Season): boolean => !!sim.player && inDoorway(g, sim.player.pos, DOOR_CLEAR);
+  /** Is nobody in the doorway or in the room behind it, not the player either? (Whoever is led out of the room, or waits in there for the door, is in it: that is who is due.) */
+  const doorClear = (g: Season): boolean => !playerInDoor(g) && !sim.actors.some((a) => a !== sim.player && a.hp() > 0 && inDoorway(g, a.pos, DOOR_BODY));
+  /** Once per step, also while an entrance plays: each door goes on opening, stands open for as long as anybody needs it, and shuts behind them. */
+  function stepDoors(dt: number): void {
+    for (const g of SEASONS) {
+      openingLeft[g] = openingLeft[g] > dt + 1e-9 ? openingLeft[g] - dt : 0;
+      const sign = signs.find((s) => s.act === g);
+      if (doors[g] === 'waiting' && !sign) setDoor(g, false); // (nobody has come after all)
+      else if (doors[g] === 'closing') {
+        closingLeft[g] -= dt;
+        if (!doorClear(g)) openDoor(g);
+        else if (closingLeft[g] <= 1e-9) setDoor(g, sign ? 'waiting' : false);
+      } else if (doors[g] === true) stepOpenDoor(g, sign, dt);
+    }
+  }
+  function stepOpenDoor(g: Season, sign: Sign | undefined, dt: number): void {
+    if (openingLeft[g] > 0) return;
+    const he = sim.player?.bounds();
+    if (!openStands[g] && openSolids[g].length && !(he && openSolids[g].some((s) => boxesOverlap(he, s.box)))) {
+      openStands[g] = true;
+      composeSolids();
+    }
+    if (!doorClear(g) || [...leaving.values()].some((l) => l.act === g)) {
+      clearFor[g] = 0;
+      return;
+    }
+    clearFor[g] += dt;
+    // (the next ones are due before it could shut, rattle and open again: it stays open for them)
+    if (clearFor[g] < CLOSE_HOLD_S - 1e-9 || (sign && sign.left < stage.doors[g].opens + SIGN_LEAST_S)) return;
+    closingLeft[g] = stage.doors[g].opens;
+    setDoor(g, 'closing');
+  }
+  /** THE SIGN BEFORE THE REFILL: the shut door rattles until they come. (One that stands open shuts first, if there is time: stepDoors.) The sign never opens it: those who come do. */
   function stepSigns(dt: number): void {
     for (const s of signs) {
-      if (!s.shut && s.left >= SIGN_LEAST_S && doors[s.act] === true && doorClear(s.act)) {
-        s.shut = true;
-        setDoor(s.act, 'waiting');
-      }
       s.left -= dt;
-      if (s.left <= 1e-9 && s.shut) setDoor(s.act, true);
+      if (doors[s.act] === false && s.left >= SIGN_LEAST_S) setDoor(s.act, 'waiting');
     }
-    signs = signs.filter((s) => s.left > 1e-9);
+    signs = signs.filter((s) => s.left > -SIGN_LATE_S);
   }
-  /** Its people come now, or it is over. True: the door had been shut for it. */
-  function endSigns(act: Season): boolean {
-    const mine = signs.filter((s) => s.act === act), shut = mine.some((s) => s.shut);
+  /** Its people come now, or it is over. */
+  function endSigns(act: Season): void {
     signs = signs.filter((s) => s.act !== act);
-    if (shut) setDoor(act, true);
-    return shut;
   }
 
   // ---------------------------------------------------------------- the pagoda's lamps
@@ -316,13 +400,17 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     };
   }
 
-  /** He comes in as the level says: at his post at once, or led there from behind his door. `wait`: s until he sets out. */
-  function comeIn(c: GardenCome, wait: number): void {
+  /** He comes in as the level says: at his post at once, or led there from behind his door, which opens for him if it is not open. `opening`: with the season's first keeper, as its door begins to open. */
+  function comeIn(act: Season, c: GardenCome, opening: boolean): void {
     if (inSim(c.id)) return;
     // (he is made at his post: he goes home to where he was made)
     const man = bringIn({ id: c.id, kind: 'ninja', class: c.class, pos: copy3(c.to), yaw: c.yaw, groupId, ...(c.fodder ? { fodder: true } : {}), ...(c.class === 'archer' ? { patrol: [copy3(c.to)] } : {}) });
     // (an archer's post is where she first lands, unless it is named: without this it would be the room behind the door)
     if (dist3(c.from, c.to) < 0.05) return;
+    const through = inDoorway(act, c.from, DOOR_BODY);
+    if (through) openDoor(act);
+    /** s until he sets out */
+    const wait = (through ? openingLeft[act] : opening ? stage.doors[act].opens : 0) + c.after;
     const path = [copy3(c.from), ...(c.by ?? []).map(copy3)], last = path[path.length - 1], way = Math.hypot(c.to.x - last.x, c.to.z - last.z);
     const leaps = !!c.leap || c.to.y - last.y > LEAP.over;
     if (leaps && way > LEAP.from) {
@@ -378,7 +466,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
 
   /** The runner calls these of a season: each comes by the way the level has for him. `opening`: with its first keeper, as its door begins to open. */
   function arrive(act: Season, ids: readonly number[], caster: number | undefined, hideId: string | undefined, opening: boolean): void {
-    const shut = hideId !== undefined && endSigns(act), opens = opening || shut ? stage.doors[act].opens : 0;
+    if (hideId !== undefined) endSigns(act);
     for (const id of ids) {
       if (id === caster) {
         warping = id;
@@ -390,7 +478,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       }
       const c = (hideId === undefined ? comers(act) : (stage.returns[act] ?? [])).find((q) => q.id === id) ?? fromHide(id, hideId);
       if (!c) throw new Error(`the garden's groups: the level has no way in for ${id} in season ${act}`);
-      comeIn(c, opens + c.after);
+      comeIn(act, c, opening);
     }
   }
   /** One the level has no place for in `returns`: out of his hiding place, and he stands at its exit. */
@@ -526,7 +614,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     opts.onSeasonWon?.(act);
   }
 
-  /** They fight no more (the runner holds them back from now on): each runs toward their season's door, then fades out once through (or after a fallback cap). */
+  /** They fight no more (the runner holds them back from now on): each runs home through their season's door and fades out in the room behind it. Who is still far from it after a while fades where he is. */
   function breakOff(ids: readonly number[]): void {
     choosing = choosing.filter((c) => !c.ids.some((id) => ids.includes(id)));
     whites = whites.filter((w) => !ids.includes(w.id));
@@ -535,11 +623,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       drops.delete(id);
       leads.delete(id);
       const man = inSim(id);
-      if (man && man.hp() > 0) {
-        // Send survivors toward the nearest open season door's inside room (Spring's door for Spring)
-        const act: Season = SEASONS.find((g) => doors[g] === true) ?? 1;
-        leaving.set(id, { man, to: copy3(stage.doors[act].inside), t: 0, fade: 0 });
-      }
+      const act = seasonOf.get(id);
+      if (man && man.hp() > 0 && act) leaving.set(id, { man, act, goal: copy3(stage.doors[act].inside), runs: false, t: 0, fade: 0 });
     }
     wisps?.leaves(ids);
   }
@@ -552,18 +637,30 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         leaving.delete(id);
         continue;
       }
-      const dx = l.to.x - l.man.pos.x, dz = l.to.z - l.man.pos.z, d = Math.hypot(dx, dz);
-      if (d > 0.6 && l.fade === 0) {
-        const step = Math.min(d, LEAVE_RUN_SPEED * dt);
-        const nx = l.man.pos.x + (dx / d) * step, nz = l.man.pos.z + (dz / d) * step;
-        const ny = sim.physics.groundHeight(nx, nz, l.man.pos.y + 1).y;
-        put(l.man, { x: nx, y: ny, z: nz }, { x: (dx / d) * LEAVE_RUN_SPEED, y: 0, z: (dz / d) * LEAVE_RUN_SPEED });
+      const { act, man } = l, { inside, out } = stage.doors[act], way = doorways[act], { f } = way;
+      const ahead = (x: number, z: number): number => (x - inside.x) * f.x + (z - inside.z) * f.z;
+      const p = man.pos, at = ahead(p.x, p.z), lined = Math.abs((p.x - inside.x) * f.z - (p.z - inside.z) * f.x) <= LEAVE.lined;
+      /** m to the ground before the door, and is he there or nearer to the door? */
+      const off = distXZ(p, out), near = off <= LEAVE.near || (lined && at <= way.out);
+      l.runs = false;
+      if (l.fade === 0) {
+        if (off <= LEAVE.opens || (lined && at <= way.out)) openDoor(act);
+        // (from the side he runs to the ground before the door first: through the doorway, not through the wall beside it)
+        l.goal = copy3(lined ? inside : out);
+        const dx = l.goal.x - p.x, dz = l.goal.z - p.z, d = Math.hypot(dx, dz), step = Math.min(d, LEAVE.speed * dt);
+        const nx = d > 1e-6 ? p.x + (dx / d) * step : p.x, nz = d > 1e-6 ? p.z + (dz / d) * step : p.z;
+        const free = doors[act] === true && openingLeft[act] <= 0;
+        if (!free && lined && at > way.back && ahead(nx, nz) < way.front + LEAVE.stop) put(man, copy3(p)); // (he waits before the leaves until they are out of his way)
+        else if (d > 0.6) {
+          l.runs = true;
+          put(man, { x: nx, y: sim.physics.groundHeight(nx, nz, p.y + 1).y, z: nz }, { x: (dx / d) * LEAVE.speed, y: 0, z: (dz / d) * LEAVE.speed });
+        }
       }
-      if (d <= 1.2 || l.t >= LEAVE_S + 0.8) {
+      if (l.fade > 0 || distXZ(man.pos, inside) <= 1.2 || (!near && l.t >= LEAVE_S + 0.8) || l.t >= LEAVE.last) {
         l.fade += dt;
-        if (l.fade >= LEAVE_FADE_S - 1e-9) {
+        if (l.fade >= LEAVE.fade - 1e-9) {
           leaving.delete(id);
-          gone.add(l.man);
+          gone.add(man);
         }
       }
     }
@@ -600,6 +697,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
           shown.keeper.update({ ...context(dt), time: sim.time + shown.t * 1e-6 });
         }
         stepLeads(dt);
+        stepLeaving(dt); // (whoever still runs home from the season before)
+        stepDoors(dt);
         if (shown.act === 1) {
           if (progress * spec.duration >= SHUTTER_CUE_S - 1e-9) shutterWanted = true;
           stepShutter(dt);
@@ -627,17 +726,17 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       },
     },
   });
-  /** A season opens: its door too, its first keeper comes in, and `called`, whoever the runner lets in with him. */
+  /** A season opens: its first keeper comes in, its door opens if he or any of them comes through it, and `called`, whoever the runner lets in with him. */
   function begin(act: Season, called: readonly { ids: readonly number[]; caster?: number }[]): void {
     const { id, from, to, yaw } = stage.entrances[act][0], shot = SHOTS[act], keeper = inSim(id) as Member | undefined;
-    setDoor(act, true);
+    if (keeper && inDoorway(act, from, DOOR_BODY)) openDoor(act);
     for (const { ids, caster } of called) arrive(act, ids, caster, undefined, true);
     const ctx = context();
     battles.holdEntrance(ctx, groupId); // (after they are in, for it holds whoever is there, and before he enters, for it calls everybody off)
     dropEnemyShots();
     const secs = keeper?.enter?.(ctx, copy3(from), copy3(to)) ?? 0;
     // (the Samurai and the Ronin come through the door: not before it is open. The Berserker leaps from over his, the Sorceress floats from her balcony)
-    const wait = act === 2 || act === 4 ? stage.doors[act].opens : 0, duration = Math.max(SHOT_S, wait + secs);
+    const wait = inDoorway(act, from, DOOR_BODY) ? openingLeft[act] : 0, duration = Math.max(SHOT_S, wait + secs);
     if (!keeper || !(secs > 0)) {
       // (he cannot come in: no shot, and the fight goes on)
       battles.releaseEntrance(context(), groupId);
@@ -673,8 +772,13 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     const gone = new Set(SEASONS.filter(isWon).flatMap((g) => stage.entrances[g].map((e) => e.id)));
     remove(new Set(sim.actors.filter((a) => a.faction === 'enemy' && gone.has(a.id))));
   }
+  /** All four are shut, at the start and as it starts over. (But not on a living player who stands in one as the battle starts over without his death: it shuts behind him, or he would be locked in.) */
   function setDoors(): void {
-    for (const g of SEASONS) setDoor(g, isWon(g));
+    for (const g of SEASONS) {
+      const open = doors[g] === true || doors[g] === 'closing', stays = open && !!sim.player?.alive() && playerInDoor(g);
+      if (!stays) setDoor(g, false);
+      else openDoor(g);
+    }
     composeSolids(); // (also where nothing has changed: somebody else may have made the list anew)
   }
   /** As before the first season he has not won. */
@@ -740,12 +844,13 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       for (const { act, ids, caster, hideId } of arrivals) if (hideId !== undefined || !opening.some((e) => e.act === act)) arrive(asSeason(act), ids, caster, hideId, false);
       for (const { ids, forSec, sign } of mine(out.hideSigns)) {
         const of = back.find(({ c }) => ids.includes(c.id));
-        if (of && sign === 'door') signs.push({ act: of.act, left: forSec, shut: false });
+        if (of && sign === 'door') signs.push({ act: of.act, left: forSec });
       }
       for (const { wave, ids } of mine(out.waves)) callWave(asSeason(wave), ids);
       stepArrivals(ctx);
       stepWisps(ctx);
       stepShutter(ctx.dt);
+      stepDoors(ctx.dt); // (last: whoever has come or gone in this step has)
       stepLamps();
     },
     stepEntrance(input, dt, tapSkip = false) {
@@ -755,9 +860,9 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     pose(v) {
       const l = leaving.get(v.id);
       if (l) {
-        if (l.fade > 0) v.presence = Math.min(v.presence ?? 1, clamp(1 - l.fade / LEAVE_FADE_S, 0, 1));
-        const dx = l.to.x - l.man.pos.x, dz = l.to.z - l.man.pos.z;
-        if (Math.hypot(dx, dz) > 0.6 && l.fade === 0) Object.assign(v, { anim: 'run', animTime: l.t, animProgress: 0, grounded: true, yaw: yawOf({ x: dx, y: 0, z: dz }) });
+        if (l.fade > 0) v.presence = Math.min(v.presence ?? 1, clamp(1 - l.fade / LEAVE.fade, 0, 1));
+        const dx = l.goal.x - l.man.pos.x, dz = l.goal.z - l.man.pos.z;
+        if (l.runs && l.fade === 0) Object.assign(v, { anim: 'run', animTime: l.t, animProgress: 0, grounded: true, yaw: yawOf({ x: dx, y: 0, z: dz }) });
       }
       const c = leads.get(v.id), u = c ? share(c) : 0;
       if (c && c.man.hp() > 0 && u > 0 && u < 1) {
