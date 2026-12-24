@@ -89,7 +89,8 @@ export const HEAVY_ENTRANCE = {
   walkMax: 2.6, // s
   // Summer's climb shot: three flights and two runs in 1.7 s. Only enter(), never a leap in the fight.
   flight: 0.3,
-  run: 0.4,
+  run: 0.4, // s between landings and the next take-off on summer's marks
+  runSpeedMax: 8, // m/s: allow longer on a wider terrace
   raise: HEAVY_AI.alertFlourish, // s: the guard comes up ('alerted')
   clear: 6.01, // m (centre to centre) he keeps from the player: 6, and a little for rounding (the runner moves whoever stands nearer than 6)
 } as const;
@@ -1530,7 +1531,10 @@ export class HeavyActor implements EnemyActor {
       }
       if (!best) return [];
       const way = distXZ(at, best.low);
-      if (way > 0.05) legs.push({ leap: false, from: at, to: { ...best.low }, secs: legs.length ? HEAVY_ENTRANCE.run : way / HEAVY_ENTRANCE.speed });
+      if (way > 0.05) {
+        const E = HEAVY_ENTRANCE, secs = legs.length ? Math.max(E.run, way / E.runSpeedMax) : way / E.speed;
+        legs.push({ leap: false, from: at, to: { ...best.low }, secs });
+      }
       legs.push({ leap: true, from: { ...best.low }, to: { ...best.high }, secs: HEAVY_ENTRANCE.flight });
       at = { ...best.high };
     }

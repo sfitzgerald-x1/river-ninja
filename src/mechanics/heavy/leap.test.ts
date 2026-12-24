@@ -432,6 +432,19 @@ describe('9. his entrance up the platforms', () => {
     expect(watch('skip')).toEqual(done);
     expect(watch('retry')).toEqual(done);
   });
+  it('a 10 m terrace takes longer than summer’s short run, never faster than 8 m/s', () => {
+    const a = { low: at(-5, 0, -11.5), high: at(-5, 3.5, -8.75) };
+    const b = { low: at(5, 3.5, -8.75), high: at(5, 7, -5.25) };
+    const { w, h, run } = scene(FROM, AWAY, { leaps: [a, b] }, false);
+    expect(h.enter(w.ctx(), a.low, b.high)).toBeCloseTo(0.3 + 10 / 8 + 0.3 + 0.4);
+    run(0.3);
+    let last = a.high;
+    run(10 / 8, () => {
+      expect(distXZ(last, h.pos)).toBeLessThanOrEqual(8 * FIXED_DT + 1e-6);
+      last = { ...h.pos };
+    });
+    expect(distXZ(h.pos, b.low)).toBeLessThan(0.01);
+  });
   it.each(['near', 'below'])('after control returns: 1.5 s grace even in reach; a full crouch on every fighting leap (player %s)', (where) => {
     const f = scene(FROM, at(2.5, 0, -11.5)), { w, h } = f;
     const b = new Battles(w.ctx().level);
