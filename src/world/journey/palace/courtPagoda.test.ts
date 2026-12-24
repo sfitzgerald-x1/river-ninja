@@ -422,6 +422,8 @@ describe("the pagoda in the temple's garden (seed 1)", () => {
       'every corner of the upper room': [() => [...corners(U.x0 + t, U.z0 + t, U.x1 - t, U.z1 - t, TOP + 2).filter((q) => q.x < S.x0 || q.z < S.z0), { x: S.x0 + in0, y: TOP + 2, z: S.z0 - 0.15 - in0 }, { x: U.x1 - t - in0, y: TOP + 2, z: NORTH - in0 }], 0],
       'under the balcony': [() => [...corners(B.x0, B.z0, B.x1, B.z1, LOW + 2), ...[-7.7, 7.7].flatMap((x) => line([A.x + x, LOW + 2, A.z - 6.4], [A.x + x, LOW + 2, A.z + 6.4], 6)), ...[-6.4, 6.4].flatMap((z) => line([A.x - 4.5, LOW + 2, A.z + z], [A.x + 5.5, LOW + 2, A.z + z], 5))], 0],
     };
+    // (not the pagoda's, but the same question, and here is the same drop: the house he comes in through, `wayInRoof`)
+    WHERE["the roof of gate 3's house"] = [() => [832, 832.9, 834, 835.1, 836].flatMap((z) => line([28.5, 86.8 + lift + 3, z], [35.5, 86.8 + lift + 3, z], 8)), 0.8];
     for (const [name, [places, least]] of Object.entries(WHERE)) it(`on ${name}`, () => {
       const got = drops(L, places());
       console.log(`DROPS ${name}: ${JSON.stringify(got)}`);
