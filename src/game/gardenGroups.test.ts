@@ -470,4 +470,46 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(garden.entrance.active).toBe(false);
     expect(garden.shutterDown, 'shuts at once on skip when niche is clear').toBe(true);
   }, T);
+
+  it('gardenDoor sound event: silent on load/won/reset, emits open/closing/shut with leaf midpoint & seconds, and open during closing cancels shut', () => {
+    const p = page(), { garden, stage } = p;
+    const seen: { group: number; state: string; pos: { x: number; y: number; z: number }; seconds?: number }[] = [];
+    p.sim.events.on('gardenDoor', (e) => seen.push(e));
+    // Silent on initial load, won-season load, and reset
+    expect(seen).toEqual([]);
+    const won = page({ v: 1, level: 'journey', seed: 1, shrine: null, shrines: [], pose: null, time: 10, kills: 0, deaths: 0, bosses: 0, beaten: [], rung: [], abilities: [], killed: [], counted: [], spent: [], savedAt: 0, gardenSeasons: 1 });
+    const wonSeen: unknown[] = [];
+    won.sim.events.on('gardenDoor', (e) => wonSeen.push(e));
+    won.battles.rewind();
+    won.step();
+    expect(wonSeen).toEqual([]);
+    // Live Spring open -> closing -> player steps in mid-close -> re-opens (no 'shut') -> player leaves -> closing -> shut
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'entrance begins');
+    expect(seen.map((e) => e.state)).toEqual(['open']);
+    expect(seen[0].group).toBe(1);
+    expect(seen[0].seconds).toBeCloseTo(stage.doors[1].opens, 4);
+    expect(seen[0].pos.x).toBeCloseTo((stage.doors[1].leaves[0].min.x + stage.doors[1].leaves[0].max.x) / 2, 1);
+    p.until(() => !garden.entrance.active, 4, 'entrance ends');
+    // Wait until Spring's door begins closing
+    p.until(() => garden.doorState(1) === 'closing', 6, 'door starts closing');
+    expect(seen.map((e) => e.state)).toEqual(['open', 'closing']);
+    expect(seen[1].seconds).toBeCloseTo(stage.doors[1].opens, 4);
+    // Player steps into doorway mid-close -> immediately emits 'open' (cancelling shut sound) with no 'shut'
+    p.go(stage.doors[1].inside);
+    p.step();
+    expect(garden.doorState(1)).toBe(true);
+    expect(seen.map((e) => e.state)).toEqual(['open', 'closing', 'open']);
+    // Player steps back out -> closes and seats -> 'closing', 'shut'
+    p.go(p.foot);
+    p.until(() => garden.doorState(1) === false, 4, 'door seats shut');
+    expect(seen.map((e) => e.state)).toEqual(['open', 'closing', 'open', 'closing', 'shut']);
+    // Reset/death snaps silently: no new gardenDoor event
+    const countBeforeReset = seen.length;
+    p.go({ x: 31, y: p.foot.y, z: 830 }); // back at the entrance shrine outside the battle trigger
+    p.battles.rewind();
+    expect(seen.length).toBe(countBeforeReset);
+    p.step();
+    expect(seen.length).toBe(countBeforeReset);
+  }, T);
 });
