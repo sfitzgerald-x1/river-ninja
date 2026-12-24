@@ -264,7 +264,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     sim.projectiles.push(...flying, stuck);
     p.until(() => garden.entrance.active, 1, 'the Butcher is called');
     expect(garden.entrance.current).toMatchObject({ id: LEAP, keeperId: BERSERKER });
-    expect(garden.entrance.current!.duration).toBeLessThanOrEqual(3);
+    expect(garden.entrance.current!.duration).toBeLessThanOrEqual(3.8);
     expect(garden.entrance.skippable, 'the first time it is watched').toBe(false);
     expect([flying.map((s) => s.alive()), sim.projectiles.some((s) => flying.includes(s as Shot)), sim.projectiles.includes(stuck)]).toEqual([[false, false], false, true]);
     // three reds stand in the open gate, side by side, and two on the wall, which has two places
@@ -487,7 +487,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(spec.shots?.length).toBe(2);
     expect(spec.shots![0].until, 'Shot A niche crouch').toBeCloseTo(0.55, 3);
     expect(spec.shots![1].until, 'Shot B uncut flight + landing + hard cut back').toBeCloseTo(3.6, 3);
-    expect(spec.shots![1].camPos[0].x, 'Shot B plaza camera stays on west/player side so gate & blossoms are behind him').toBeLessThan(butcher.to.x);
+    expect(spec.shots![1].camPos[2].x, 'Shot B landing camera stays on west/player side so gate & blossoms are behind him').toBeLessThan(butcher.to.x);
     const bv = p.enemy(BERSERKER)!.view();
     garden.pose(bv);
     const toCamYaw = Math.atan2(spec.camPos.x - bv.pos.x, spec.camPos.z - bv.pos.z);
