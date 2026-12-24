@@ -1207,31 +1207,33 @@ describe('keepTold: every running battle keeps its living members told while the
     // 2. Wake battle -> m1 is told; standBy m2 stays at post (standsBy = true) and outsider out stays unaware
     m1.notice(w.ctx(), w.player.pos, 'group');
     const m2Post = { ...m2.pos };
-    let m2Told = 0, outTold = 0;
-    const origM2 = m2.notice.bind(m2), origOut = out.notice.bind(out);
-    m2.notice = (...args) => { m2Told++; return origM2(...args); };
-    out.notice = (...args) => { outTold++; return origOut(...args); };
+    const spy = (n: typeof m1) => {
+      let c = 0;
+      const oN = n.notice.bind(n), oR = n.rouse.bind(n);
+      n.notice = (...args) => { c++; return oN(...args); };
+      n.rouse = (...args) => { c++; return oR(...args); };
+      return { count: () => c, reset: () => { c = 0; } };
+    };
+    const m2Spy = spy(m2), outSpy = spy(out);
     stand(w, 3, 3, keepAlive);
     expect(b.reports()[0].state).toBe('fighting');
     expect(standsBy(w.sim.physics, m2)).toBe(true);
-    expect(m2Told, 'standBy member told nothing').toBe(0);
+    expect(m2Spy.count(), 'standBy member told nothing').toBe(0);
     expect(Math.hypot(m2.pos.x - m2Post.x, m2.pos.z - m2Post.z), 'standBy stays at post').toBeLessThan(0.5);
-    expect(outTold, 'outsider never told').toBe(0);
+    expect(outSpy.count(), 'outsider never told').toBe(0);
     expect(out.awareness()).toBe('unaware');
     // 3. Phase: nobody is told while player is phased
-    let m1Told = 0;
-    const origM1 = m1.notice.bind(m1);
-    m1.notice = (...args) => { m1Told++; return origM1(...args); };
+    const m1Spy = spy(m1);
     const origView = w.player.view.bind(w.player);
     w.player.view = () => ({ ...origView(), phased: true });
     stand(w, 3, 3, keepAlive);
-    expect(m1Told, 'phased player: nobody told').toBe(0);
+    expect(m1Spy.count(), 'phased player: nobody told').toBe(0);
     w.player.view = origView;
     // 4. Off the ground: nobody is told
     stand(w, -5, 3, keepAlive);
-    expect(m1Told, 'off ground: nobody told').toBe(0);
+    expect(m1Spy.count(), 'off ground: nobody told').toBe(0);
     // 5. Back on the ground (unphased): m1 IS told again
     stand(w, 3, 2, keepAlive);
-    expect(m1Told, 'back on ground: member told again').toBeGreaterThan(0);
+    expect(m1Spy.count(), 'back on ground: member told again').toBeGreaterThan(0);
   });
 });
