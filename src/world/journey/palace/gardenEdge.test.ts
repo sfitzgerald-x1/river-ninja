@@ -172,13 +172,14 @@ describe("the battle's edge and the berserker's gatehouse, alone on level ground
   it('nothing sheds him that is too wide, and every such top has a way off', () => {
     expect(slideTopProblems(L)).toEqual([]);
     expect(capExitProblems(L, ph)).toEqual([]);
-    // THE CONTROLS: a course of the roof 0.2 m wider; and all courses at one height
+    // THE CONTROLS: a course of the roof 0.2 m wider; and a wall all round the roof, over which nobody slides off
     const roof = tagged('court-roof'), high = Math.max(...roof.map((s) => s.box.max.y));
     expect(roof.length).toBeGreaterThan(1);
     const roofAs = (f: (b: Box3) => Box3): Level => ({ ...L, solids: L.solids.map((s) => (s.tag === 'court-roof' ? { ...s, box: f(s.box) } : s)) });
     expect(slideTopProblems(roofAs((b) => box3(b.min.x - 0.2, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z))).length).toBe(roof.length);
-    const flat = roofAs((b) => box3(b.min.x, b.min.y, b.min.z, b.max.x, high, b.max.z));
-    expect(capExitProblems(flat, new PhysicsWorld(flat)).length).toBeGreaterThan(0);
+    const { z0, z1 } = HOUSE.front, x0 = FACE, x1 = HOUSE.back, t = 0.5, up = high + 4;
+    const pit = withMore(...[[x0 - t, z0 - t, x0, z1 + t], [x1, z0 - t, x1 + t, z1 + t], [x0, z0 - t, x1, z0], [x0, z1, x1, z1 + t]].map(([a, b, c, d]) => box3(a, CEILING, b, c, up, d)));
+    expect(capExitProblems(pit, new PhysicsWorld(pit)).length).toBeGreaterThan(0);
   });
 
   it('nothing to stand on but the stair and the walk', () => {
@@ -314,7 +315,7 @@ describe('on foot from the battle’s ground', () => {
   const F = new Flood(L), from: P2 = [(OPEN.x0 + OPEN.x1) / 2, (OPEN.z0 + OPEN.z1) / 2], bars = edgeGates().map((_, i) => opening(i));
   const west = (p: Vec3) => p.x < G.x0 - R && p.z > B.hallCorner.z;
   const east = (p: Vec3) => p.x > G.x1 + R && (p.z < A.z0 || p.z > A.z1) && !yard(p);
-  const yard = (p: Vec3) => p.x > FACE && p.y < HEAD - 1 && p.z > YARD.z0 && p.z < YARD.z1;
+  const yard = (p: Vec3) => p.x > FACE && p.x < YARD.x1 && p.y < HEAD - 1 && p.z > YARD.z0 && p.z < YARD.z1;
   const onWalk = (p: Vec3) => p.x > FACE && p.x < WALK.x1 && p.z > WALK.z0 && p.z < WALK.z1 && Math.abs(p.y - WALK.top) < 0.05;
   /** is there a way from the open ground to such a place? */
   const leads = (f: Flood, to: (p: Vec3) => boolean, shut: Box3[]) => f.walk(f.start(...from), () => true, (n) => to(f.at[n]), shut) !== null;
