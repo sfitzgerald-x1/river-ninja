@@ -47,11 +47,11 @@ export function ownGround(level: Level, enemy: object): readonly Box3[] | undefi
   const b = battleOf(level, groupOf(enemy));
   if (!b) return undefined;
   const cs = companiesOf(b);
-  return (cs && companyOf(cs, idOf(enemy))?.ground) ?? b.ground;
+  return (cs && companyOf(cs, idOf(enemy))?.ground) ?? (actGrounds(b).length ? memberGround(b) : b.ground);
 }
-/** On this ground, seen from above (height ignored: a tower on it is on it), edges inside. */
-export function onGround(ground: readonly Box3[], x: number, z: number): boolean {
-  for (const b of ground) if (x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z) return true;
+/** On this ground, seen from above (height ignored: a tower on it is on it), edges inside. `grow`: m each box is wider on every side. */
+export function onGround(ground: readonly Box3[], x: number, z: number, grow = 0): boolean {
+  for (const b of ground) if (x >= b.min.x - grow && x <= b.max.x + grow && z >= b.min.z - grow && z <= b.max.z + grow) return true;
   return false;
 }
 
@@ -64,6 +64,13 @@ export function groundParts(b: Battle): readonly GroundWhileAlive[] | undefined 
   const parts = (b as BattleWithParts).groundWhileAlive;
   return parts?.length && b.ground && !b.companies?.length ? parts : undefined;
 }
+/** THE GARDEN BY QUARTERS (until the fields are in the contract; each absent = as it was). `ground`: this act's own, in the place of Battle.ground while it is the open one. `second`: who stands
+ *  by while the keeper fights, and changes places with him. `ends`: 'all' = the act is over when everybody of it is down, not its keeper alone. `press`: Battle.pressing.max while it is open. */
+export type GardenActV2 = NonNullable<Battle['acts']>[number] & { ground?: Box3[]; second?: number; ends?: 'all'; press?: number };
+/** `starts`: it begins as he steps in here, and until then the rest of its ground is ordinary ground. `strip`: m beyond the open act's ground in which he is still in the fight, and is warned. */
+export type GardenBattleV2 = Omit<Battle, 'acts'> & { starts?: Box3; strip?: number; acts?: GardenActV2[] };
+const actGrounds = (b: Battle): Box3[] => (b as GardenBattleV2).acts?.flatMap((a) => a.ground ?? []) ?? [];
+
 const EVER = new WeakMap<Battle, readonly Box3[]>();
 /** Its ground with all those parts, whoever lives: where its MEMBERS may stand (the Sorceress on the tower stays in the fight when the archers are dead). */
 function everGround(b: Battle): readonly Box3[] | undefined {
@@ -72,6 +79,31 @@ function everGround(b: Battle): readonly Box3[] | undefined {
   let all = EVER.get(b);
   if (!all) EVER.set(b, (all = [...b.ground!, ...parts.flatMap((p) => p.boxes)]));
   return all;
+}
+/** ... and with every act's own ground, whichever is open. */
+function allGround(b: Battle): readonly Box3[] | undefined {
+  const more = actGrounds(b);
+  return more.length ? [...(everGround(b) ?? []), ...more] : everGround(b);
+}
+const MEMBERS = new WeakMap<Battle, readonly Box3[]>();
+/** Where its members may stand: all of that and the strip round it (else he would be out of every blade's reach there). Not the open act's alone: whoever waits in another quarter for his act is not astray. */
+function memberGround(b: Battle): readonly Box3[] | undefined {
+  const { strip: s = 0, acts } = b as GardenBattleV2;
+  if (!b.ground || !(s > 0 || acts?.some((a) => a.ground))) return everGround(b);
+  let all = MEMBERS.get(b);
+  if (!all) {
+    const wide = s > 0 ? [...b.ground, ...actGrounds(b)].map((q): Box3 => ({ min: { x: q.min.x - s, y: q.min.y, z: q.min.z - s }, max: { x: q.max.x + s, y: q.max.y, z: q.max.z + s } })) : [];
+    MEMBERS.set(b, (all = [...allGround(b)!, ...wide]));
+  }
+  return all;
+}
+const ACT_GROUND = new WeakMap<PhysicsWorld, Map<number, readonly Box3[]>>();
+/** (the runner's) The ground of the act that is open, while the battle is fought; null: none is. With it goes the strip (Battle.strip). */
+export function setActiveActGround(world: PhysicsWorld, groupId: number, boxes: readonly Box3[] | null): void {
+  let all = ACT_GROUND.get(world);
+  if (!all) ACT_GROUND.set(world, (all = new Map()));
+  if (boxes) all.set(groupId, boxes);
+  else all.delete(groupId);
 }
 const PARTS_OFF = new WeakMap<PhysicsWorld, Map<number, Set<number>>>();
 /** (the runner's) All of this part's `ids` are down, by its place in the battle's list: it is no ground any more. */
@@ -83,10 +115,14 @@ export function setGroundPartOff(world: PhysicsWorld, groupId: number, index: nu
   if (off) s.add(index);
   else s.delete(index);
 }
-/** On this battle's ground as it is now, for the PLAYER (and an outsider): its `ground`, and every part one of whose `ids` lives. With `part.above`, only feet at or above it are on the part (so standing/jumping beneath a balcony stays on `ground`). */
-export function onActiveGround(world: PhysicsWorld, b: Battle, x: number, z: number, y?: number): boolean {
+/** On this battle's ground as it is now, for the PLAYER (and an outsider): its `ground`, and every part one of whose `ids` lives. With `part.above`, only feet at or above it are on the part (so standing/jumping beneath a balcony stays on `ground`).
+ *  While an act is open: that act's ground, and the strip round it (`strip` false: without it), but for a passage and a part that is closed: those stay outside, however near. Before one that has a mark begins: the mark. */
+export function onActiveGround(world: PhysicsWorld, b: Battle, x: number, z: number, y?: number, strip = true): boolean {
   if (!b.ground) return false;
+  const act = ACT_GROUND.get(world)?.get(b.groupId), v2 = b as GardenBattleV2;
+  if (!act && v2.starts) return onGround([v2.starts], x, z);
   const parts = groundParts(b);
+  let shut = false;
   if (parts) {
     const off = PARTS_OFF.get(world)?.get(b.groupId);
     for (let i = 0; i < parts.length; i++) {
@@ -97,9 +133,12 @@ export function onActiveGround(world: PhysicsWorld, b: Battle, x: number, z: num
         continue;
       }
       if (!off?.has(i)) return true;
+      shut = true;
     }
   }
-  return onGround(b.ground, x, z);
+  if (onGround(act ?? b.ground, x, z)) return true;
+  if (!act || !strip || !v2.strip || shut || !onGround(act, x, z, v2.strip)) return false;
+  return !b.passage?.some((q) => onGround(q.boxes, x, z) && (q.below === undefined || y === undefined || y < q.below));
 }
 
 const WON = new WeakMap<PhysicsWorld, Set<number>>();
@@ -185,7 +224,7 @@ export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: numb
     const cs = companiesOf(b);
     if (!cs) {
       const mine = b.groupId === g;
-      if (b.ground && (mine && !his ? onGround(everGround(b)!, x, z) : onActiveGround(world, b, x, z, y)) !== mine) return true;
+      if (b.ground && (mine && !his ? onGround(memberGround(b)!, x, z) : onActiveGround(world, b, x, z, y)) !== mine) return true;
     } else if (b.groupId !== g) {
       if (onCompanies(world, b.groupId, cs, x, z)) return true;
     } else {
@@ -244,7 +283,7 @@ export function heldGround(world: PhysicsWorld, actor: Actor): readonly Box3[] |
   if (!b?.ground || WON.get(world)?.has(b.groupId) || ASLEEP.get(world)?.has(b.groupId)) return null;
   let own = OWN_BOX.get(actor); // (asked every step: his spawn is looked up once)
   if (own === undefined) OWN_BOX.set(actor, (own = !!world.level.spawns.enemies.find((e) => e.id === actor.id)?.guardBox));
-  return own ? null : groundParts(b) ? everGround(b)! : (ownGround(world.level, actor) ?? b.ground);
+  return own ? null : groundParts(b) || (b as GardenBattleV2).strip ? memberGround(b)! : (ownGround(world.level, actor) ?? b.ground);
 }
 /** Has his spawn a narrower box of its own? */
 const OWN_BOX = new WeakMap<Actor, boolean>();
@@ -294,11 +333,15 @@ function deepWater(level: Level, ground: readonly Box3[]): { x: number; z: numbe
 }
 
 const p1 = (p: { x: number; z: number }): string => `(${p.x.toFixed(1)}, ${p.z.toFixed(1)})`;
-/** What the level check asks about ONE ground: the whole battle's, or a company's with its own members. `ground` undefined: it has none. */
-interface Part { name: string; ground: readonly Box3[] | undefined; members: readonly EnemySpawn[] }
+/** What the level check asks about ONE ground: the whole battle's, an act's, or a company's with its own members. `ground` undefined: it has none. `posts`: where the members' posts may lie, if not on it alone. */
+interface Part { name: string; ground: readonly Box3[] | undefined; members: readonly EnemySpawn[]; posts?: readonly Box3[] }
 function partsOf(level: Level, b: Battle): Part[] {
   const name = `Battle ${b.groupId}`, members = level.spawns.enemies.filter((e) => e.groupId === b.groupId), cs = companiesOf(b);
-  if (!cs) return [{ name, ground: everGround(b), members }];
+  // (each act's ground by itself: two that are never open together may well lie apart. The posts belong to the whole battle)
+  if (!cs) return [
+    { name, ground: everGround(b), members, ...(actGrounds(b).length ? { posts: allGround(b) } : {}) },
+    ...((b as GardenBattleV2).acts ?? []).flatMap((a, i): Part[] => (a.ground ? [{ name: `${name}, act ${i + 1}`, ground: a.ground, members: [] }] : [])),
+  ];
   return cs.map((c, i) => ({ name: `${name}, company ${i + 1}`, ground: c.ground?.length ? c.ground : undefined, members: members.filter((e) => c.ids.includes(e.id)) }));
 }
 const outsiders = (level: Level, b: Battle, ground: readonly Box3[] | undefined) => (ground ? overlooking(level, b.groupId, ground, classOf, (cls) => BATTLE_READY.has(cls)) : []);
@@ -414,17 +457,19 @@ export function battleProblems(level: Level): string[] {
       if (!p.boxes.length || !p.ids.length) out.push(`${name}: groundWhileAlive ${i + 1} has no ${p.boxes.length ? 'ids' : 'boxes'}.`);
       for (const id of p.ids) if (!member(id)) out.push(`${name}: groundWhileAlive ${i + 1} waits for ${id}, who is not one of its members.`);
     });
-    for (const o of level.battles!) if (o.groupId > b.groupId && overlap(everGround(wholeOf(b)), everGround(wholeOf(o))))
+    for (const o of level.battles!) if (o.groupId > b.groupId && overlap(allGround(wholeOf(b)), allGround(wholeOf(o))))
       out.push(`${name}: its ground overlaps that of battle ${o.groupId}.`);
     if (b.wisps && !grounded) out.push(`${name} has wisps but no ground.`);
     if (b.wisps && all && grounded && !onGround(all, b.wisps.from.x, b.wisps.from.z)) out.push(`${name}: the point its wisps rise from is outside its ground.`);
     if (b.well && !grounded) out.push(`${name} has a well but no ground.`);
+    (b as GardenBattleV2).acts?.forEach((a, i) => a.ground && !a.ground.length && out.push(`${name}: act ${i + 1} has an empty ground.`));
     for (const part of parts) if (part.ground) out.push(...groundProblems(level, b, part, part.ground));
   }
   return out;
 }
 /** What is wrong with one ground, and with the posts on it. */
-function groundProblems(level: Level, b: Battle, { name, members }: Part, ground: readonly Box3[]): string[] {
+function groundProblems(level: Level, b: Battle, { name, members, posts: rawPosts }: Part, ground: readonly Box3[]): string[] {
+  const posts = rawPosts ?? ground;
   const out: string[] = [];
   if (b.wisps && cramped(ground)) out.push(`${name}: its ground is too small for wisps; from somewhere on it no place to rise is ${WISP_ROOM} m from him.`);
   // (one who stood in deep water for good would keep the well shut. Until the one shared water rule is in, shared/water.ts: whoever is in water deeper
@@ -442,10 +487,10 @@ function groundProblems(level: Level, b: Battle, { name, members }: Part, ground
   if (seam) out.push(`${name}: two pieces of its ground lie ${(seam.wide * 1000).toFixed(0)} mm apart at ${p1(seam)}; let them meet or overlap.`);
   const alone = apart(ground);
   if (alone) out.push(`${name}: its ground is not one piece; the part from ${p1(alone.min)} to ${p1(alone.max)} is joined to the rest nowhere.`);
-  for (const e of members) if (!onGround(ground, e.pos.x, e.pos.z)) out.push(`${name}: the post of ${e.id} is outside its ground.`);
+  for (const e of members) if (!onGround(posts, e.pos.x, e.pos.z)) out.push(`${name}: the post of ${e.id} is outside its ground.`);
     else {
       // (he flies straight from where he waits to where he fights, and stops at the edge: there he would hang for good and attack nobody)
-      const off = e.fightAt && classOf(e) === 'sorcerer' ? leavesGround(ground, e.pos, e.fightAt) : null;
+      const off = e.fightAt && classOf(e) === 'sorcerer' ? leavesGround(posts, e.pos, e.fightAt) : null;
       if (off) out.push(`${name}: ${e.id} would leave its ground at ${p1(off)}, on the straight way from his post to where he fights.`);
     }
   return out;

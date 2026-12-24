@@ -1,6 +1,41 @@
 import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 
+// Test actual bent surfaces, not placement bounds. A pitched camera can
+// see a low bough on the near side in plan but beyond the runner in depth.
+// Both limits feather on the camera side; neither extends the opening.
+export const bodySight=`
+  #ifndef INK_BODY_SIGHT
+  #define INK_BODY_SIGHT
+  // The post pass reads pressure from the nearest tap on either side
+  // of a depth jump. Lift the nib by the first missing Bayer sample:
+  // those holes are not the silhouette of the bark or planks.
+  float sightNib=1.;
+  float sightCoverage(float cut) {
+    sightNib=1.-smoothstep(0.,.5/16.,cut);
+    return 1.-cut;
+  }
+  float sightLead(vec3 ray, vec3 chest) {
+    float span=dot(chest.xz,chest.xz);
+    float along=dot(ray.xz,chest.xz);
+    if(along<=0. || along>=span || span<.0001) return 0.;
+    float lead=(mat3(viewMatrix)*(ray-chest)).z;
+    return smoothstep(0.,.13,min(lead,(span-along)/sqrt(span)));
+  }
+  // Original round opening: perpendicular distance from the chest to
+  // this viewing ray. Moving a branch along the ray cannot resize it.
+  float roundOpening(vec3 ray, vec3 chest, float fringe) {
+    float d2=dot(ray,ray), depth=dot(ray,chest);
+    if(depth<=0.) return 0.;
+    float offset2=max(0.,dot(chest,chest)-depth*depth/d2);
+    // Even with a sentry nearby, never fall back to a narrow vertical
+    // slot. Stop shrinking at the old mandatory foot clearance (.74 m
+    // below the chest + .30 m radius), keeping the same soft rim.
+    float inset=min(2.4*(1.-fringe),1.55-(.74+.30));
+    return 1.-smoothstep(1.55,2.4,sqrt(offset2)+inset);
+  }
+  #endif`;
+
 // Only the nearest ghost contributes, even behind a dozen overlapping cards.
 // Pass 0 = ordinary render (reflections, previews without post), 1 = world,
 // 2 = foreground pigment on its own depth attachment. Shadows are unchanged.
@@ -19,22 +54,47 @@ export const sightVertex=`
       #elif defined(WELDED)
         vGhost=sightFade;
       #endif
-      // At full fade a lantern must leave BOTH passes: even a transparent
-      // fragment would hide the next ghost and draw a depth contour.
-      if(sightPass>0. && (vGhost<=-1. || (sightPass>1.5)!=(vGhost!=0.))) gl_Position=vec4(2.,2.,2.,1.);
+      // A candidate can straddle the player. Retain it in both draws;
+      // the fragment selects exactly one, or neither for vanished stone.
+      if(sightPass>1.5 && vGhost==0.) gl_Position=vec4(2.,2.,2.,1.);
     }
   #endif`;
 export const sightSelect=`
   #ifdef INK_SIGHT
     selectSurface();
   #endif`;
+export const sightFragment=`
+  #ifdef INK_SIGHT
+    ${bodySight}
+    uniform float sightPass;
+    uniform vec4 sightBody;
+    varying float vGhost;
+  #endif`;
 export const sightAlpha=`
   #ifdef INK_SIGHT
-    if(sightPass>1.5) gl_FragColor.a=1.-max(.82*vGhost,-vGhost);
+    if(sightPass>0. && vGhost!=0.) {
+      #ifdef WELDED
+        vec3 sightRay=p-cameraPosition;
+      #else
+        vec3 sightRay=-vViewPosition*mat3(viewMatrix);
+      #endif
+      vec3 chest=sightBody.xyz-cameraPosition;
+      float lead=sightLead(sightRay,chest);
+      // Never split the depth attachments at the circle. The two ink
+      // passes would both trace that seam as a real silhouette. Keep
+      // the uninterrupted foreground and vary only its wash opacity.
+      if((sightPass>1.5)!=(lead>0.)) discard;
+      if(sightPass>1.5) {
+        float fade=max(.82*vGhost,-vGhost)*lead*roundOpening(sightRay,chest,1.);
+        if(fade>=1.) discard;
+        gl_FragColor.a=1.-fade;
+      }
+    }
   #endif`;
 
-/** One envelope per *placement*, independent of GPU compaction, camera
- * sampling cadence and nearby actors. A wider exit band prevents chatter. */
+/** Broad phase only. A placement may enter the envelope without any of
+ * its pixels fading. A wider exit band prevents chatter as the camera moves;
+ * sightLead still rejects every fragment at or past the runner. */
 export class Occluder {
   private held=false;
   private amount=0;
@@ -99,6 +159,7 @@ export const sceneSight=new WeakMap<T.Scene,Sight>();
 
 export class Sight {
   readonly pass={ value:0 };
+  readonly body={ value:new T.Vector4() };
   private batches:Batch[]=[];
   private readonly delta=new T.Vector3();
   private scene?:T.Scene;
@@ -123,6 +184,7 @@ export class Sight {
     const material=mesh.material;
     if(material instanceof T.MeshLambertMaterial) {
       material.userData.sight=this.pass;
+      material.userData.sightBody=this.body;
       material.defines={...material.defines,INK_SIGHT:1};
     }
     const map=new Map<T.Matrix4,Occluder>(),rows:Occluder[]=[];
@@ -147,6 +209,7 @@ export class Sight {
       if(!this.first) this.clear();
       return;
     }
+    this.body.value.set(eye.x+d.x,eye.y+d.y,eye.z+d.z,player.height);
     dt=this.first ? .1 : Math.min(.025,Math.max(0,dt));
     this.now+=dt;
     this.first=false;
@@ -180,7 +243,7 @@ export class Sight {
   }
 
   clear() {
-    this.active=0;this.first=true;this.pass.value=0;
+    this.active=0;this.first=true;this.pass.value=0;this.body.value.w=0;
     for(let j=0;j<this.batches.length;j++) {
       const {rows,mesh,data,slots}=this.batches[j];
       for(let k=0;k<rows.length;k++) rows[k].reset();

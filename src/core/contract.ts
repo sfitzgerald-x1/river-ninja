@@ -430,6 +430,8 @@ export interface EnemySpawn {
    *  `fightAt` (no spell begins until she has arrived), fights there and never goes back up. Needs `fightAt`. Read by the Sorceress. Absent = only the blade
    *  brings her down; without `fightAt` she fights where she stands. */
   comesDownFor?: Box3[];
+  /** Sorceress dress and spells. Absent = she keeps her red. */
+  sorceressSeason?: 'autumn';
   /** For shoguns: the fort they guard. */
   fortId?: number;
   /** TEST BUILDS ONLY, never authored. The game sets it from `?bosshp=N`. For the two-stage Shogun it is the total
@@ -1245,7 +1247,22 @@ export interface Battle {
   /** IN ACTS, in their order (the garden): it begins as he steps on its ground, seen or not. `keeper`: a member's id, who stands by, turning every blow, until
    *  his act opens; only the first act may have none. Act 2 opens with two of wave 1 left or 40 s after act 1, each later one 4 s after a keeper's fall. Won
    *  as the last keeper falls: the reds still up break off. Needs `ground`; never with `companies`, `wisps` or `standBy`. Absent = one fight from first to last. */
-  acts?: { keeper?: number; company?: number[]; caster?: number }[];
+  acts?: {
+    keeper?: number; company?: number[]; caster?: number;
+    /** This act's own ground (the middle and its quarter), in the place of Battle.ground while it is open. As it opens he has 4 s to walk over. Absent = Battle.ground. */
+    ground?: Box3[];
+    /** A second ronin (a member's id, in no company, there from the start as the keeper is): stands by while the keeper fights; swaps after 3 hits, 12 s, strike on second, or fall. Absent = single keeper. */
+    second?: number;
+    /** 'all': the act is over when everybody of it is down (keeper, second, company, wave). Absent = ends when its keeper falls. */
+    ends?: 'all';
+    /** `pressing.max` while this act is open. Absent = the battle's own. */
+    press?: number;
+  }[];
+  /** (acts) THE MARK IN THE MIDDLE, seen from above: the battle begins as he steps in here and not anywhere on its ground. Until then no member sees him from off the mark, nor can he hurt one from there. Absent = begins anywhere on ground. */
+  starts?: Box3;
+  /** (acts) THE WARNING STRIP: so many m beyond the open act's ground he is still in the fight, they press him, his hits count, and the 10 s stand; `Battles.away()` says so with
+   *  `warning`. A `passage` and a closed `groundWhileAlive` part stay outside, however near. Absent = none. */
+  strip?: number;
   /** The waves of a battle in acts, at most one an act, waves[k] in acts[k]: `ids` are its reds (six, of this group, in no other wave). The first comes as act 1
    *  opens, each other one at half its keeper's health or when few reds are left, descending 2 at a time while fewer than 8 reds are on the floor. */
   waves?: { ids: number[] }[];
@@ -1476,6 +1493,8 @@ export interface CharacterView {
   boss?: BossId;
   /** Ninja class (archer / phantom look + animations); absent = 'blade'. */
   ninjaClass?: NinjaClass;
+  /** Sorceress dress and spells. Absent = she keeps her red. */
+  sorceressSeason?: 'autumn';
   /** Snow-forest phantom from an ambush spawn (the white, stronger assassin variant; user 2026-12-19); retained after
    *  springing, including phase and death. Absent = an ordinary actor. */
   snowAssassin?: boolean;
@@ -1718,6 +1737,8 @@ export interface ProjectileView {
    *  Absent = it is flying. */
   hangLeft?: number;
   nth?: number; // Sorceress light only: 1, 2 (leads the runner), or 3 within this cast, through hang and return
+  /** A light carries the colours of the Sorceress who cast it. */
+  sorceressSeason?: 'autumn';
   owner: Faction;
   pos: Vec3;
   vel: Vec3;

@@ -40,7 +40,7 @@ it('clears both sides of a stack in front of the body, with a feathered rim and 
   const edge=c.openAt(new Vector3(1.1,1,-2));
   expect(edge).toBeGreaterThan(0);
   expect(edge).toBeLessThan(1);
-  for(const p of [new Vector3(2,1,-2),new Vector3(0,0,.1),eye]) expect(c.openAt(p)).toBe(0);
+  for(const p of [new Vector3(1.5,1,-2),new Vector3(2,1,-2),new Vector3(0,0,.1),eye]) expect(c.openAt(p)).toBe(0);
 });
 
 it('keeps idle and crouching ambushers covered during opening and release, including on overflow',()=>{
