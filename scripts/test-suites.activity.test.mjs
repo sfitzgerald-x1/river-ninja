@@ -25,7 +25,7 @@ const newGateName = `${rewindSuite} > ${newGate}`;
 const trialName = 'the full quiet rest';
 const repeatTrialName = `${trialName} (other facings)`;
 
-function fixture(t, { rewind, extraGate, optional = {}, repeat, trial, slowFast, ronin = false, retirement, affected } = {}) {
+function fixture(t, { rewind, extraGate, optional = {}, repeat, trial, slowFast, ronin = false, retirement, affected, namedOnly = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'slow-test-activity-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const put = (path, contents, options) => {
@@ -91,7 +91,7 @@ function fixture(t, { rewind, extraGate, optional = {}, repeat, trial, slowFast,
   if (rewind) put(worldReset, `import { describe, it } from 'vitest';
     describe(${JSON.stringify(rewindSuite)}, () => {
       it('ordinary respawn', () => {});
-      ${extraGate ? `it${extraGate === 'skipped' ? '.skip' : ''}(${JSON.stringify(newGate)}, () => {});` : ''}
+      ${extraGate ? `it${extraGate === 'skipped' ? '.skip' : ''}(${JSON.stringify(newGate)}, () => { ${extraGate === 'red' ? 'throw Error("only Nightly sees this battle regression");' : ''} });` : ''}
       ${rewind === 'missing' ? '' : `it${rewind === 'skipped' ? '.skip' : ''}(${JSON.stringify(decidingCase)}, () => {});`}
     });
   `);
@@ -110,8 +110,9 @@ else process.exit(2);
   const sentinel = 'src/short-proof.test.ts';
   put(sentinel, 'import { describe, it } from "vitest"; describe("fort", () => { it("holds", () => {}); it("unselected", () => { throw Error("this must not run"); }); });');
   put('scripts/proof-cases.json', JSON.stringify({ longSearch: {}, nightlyDiagnostics: [],
-    required: rewind ? { [worldReset]: [`${rewindSuite} > ordinary respawn`, decidingName] }
+    required: rewind ? { [worldReset]: namedOnly ? [decidingName] : [`${rewindSuite} > ordinary respawn`, decidingName] }
       : trial ? { [partial]: [trialName, repeatTrialName] } : {}, optional,
+    prNamedCaseFiles: namedOnly ? [worldReset] : [],
     nightlyTrialRepeats: trial ? { [partial]: { [trialName]: repeatTrialName } } : {},
     nightlySeedRepeats: repeat ? Object.fromEntries([partial, 'src/b-repeat.test.ts'].map((file) => [file, {
       'inventories (trim only named cases) > seed 1: geometry': [2],
@@ -229,6 +230,22 @@ test('a passing respawn cannot hide a missing or skipped same-tick save and gate
     const result = fixture(t, { rewind })(['pr', '--shard=1/1']);
     assert.equal(result.status, rewind === 'active' ? 0 : 1, result.log);
     if (rewind !== 'active') assert.ok(result.log.includes(`required case ${rewind}: ${decidingName}`), result.log);
+  }
+});
+
+test('a named PR slice runs only its required witness, but Nightly keeps the whole file', (t) => {
+  const run = fixture(t, { rewind: 'active', namedOnly: true, extraGate: 'red' });
+  const pr = run(['pr']);
+  assert.equal(pr.status, 0, pr.log);
+  assert.match(pr.summary, /Named PR proofs/);
+  assert.ok(pr.summary.includes(decidingName));
+  const night = run(['slow']);
+  assert.equal(night.status, 1, night.log);
+  assert.match(night.log, /only Nightly sees this battle regression/);
+  for (const rewind of ['skipped', 'missing']) {
+    const bad = fixture(t, { rewind, namedOnly: true })(['pr']);
+    assert.equal(bad.status, 1, bad.log);
+    assert.ok(bad.log.includes(`required case ${rewind}: ${decidingName}`), bad.log);
   }
 });
 
