@@ -80,9 +80,36 @@ test('the five resume rig classes select only the watched cross-folder proof', (
     'shared/leashStretch', 'enemies/index', 'enemies/squad', 'wisp/index', 'wisp/wisp']) {
     assert.deepEqual(select(`src/mechanics/${path}.ts`), [proof], path);
   }
-  assert.deepEqual(select('src/mechanics/phantom/testkit.ts', 'src/mechanics/phantom/sleep.test.ts', 'src/mechanics/archer/archer.ts'), []);
+  assert.deepEqual(select('src/mechanics/phantom/testkit.ts', 'src/mechanics/phantom/sleep.test.ts', 'src/mechanics/archer/ballistics.ts'), []);
   assert.throws(() => selectAffectedFast(tests.filter((file) => file !== proof), ['src/mechanics/phantom/phantom.ts'], files,
     (file) => modules[file]), /missing watched fast proof:.*resume3Review/);
+});
+
+test('only the Archer implementation and factory barrel watch the cross-folder pursuit proof', () => {
+  const proof = 'src/mechanics/phantom/pursuearea.test.ts';
+  const archer = 'src/mechanics/archer/archer.ts';
+  const barrel = 'src/mechanics/archer/index.ts';
+  const fixture = {
+    [proof]: 'import { createArcher } from "../archer"; import "./testkit";',
+    [archer]: '',
+    [barrel]: 'export { createArcher } from "./archer";',
+    'src/mechanics/archer/ascent.test.ts': '',
+    'src/mechanics/archer/ballistics.ts': '',
+    'src/mechanics/phantom/unrelated.test.ts': '',
+    'src/mechanics/phantom/testkit.ts': 'import "../../world/northLift";',
+    'src/world/northLift.ts': 'import "./ascent/build";',
+    'src/world/ascent/build.ts': '',
+  };
+  const paths = Object.keys(fixture);
+  const localTests = paths.filter((file) => file.endsWith('.test.ts'));
+  const own = 'src/mechanics/archer/ascent.test.ts';
+  const pick = (file) => selectAffectedFast(localTests, [file], paths, (path) => fixture[path]).sort();
+  assert.deepEqual(pick(archer), [own, proof]);
+  assert.deepEqual(pick(barrel), [own, proof]);
+  assert.deepEqual(pick('src/mechanics/archer/ballistics.ts'), [own]);
+  assert.deepEqual(pick(own), [own]);
+  assert.throws(() => selectAffectedFast(localTests.filter((file) => file !== proof), [archer], paths,
+    (path) => fixture[path]), /missing watched fast proof:.*pursuearea/);
 });
 
 test('deletion, rename and public assets can still reach local importers', () => {

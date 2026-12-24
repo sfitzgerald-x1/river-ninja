@@ -3192,7 +3192,7 @@ describe('3D character renderer', () => {
       r.dispose();
     }
   });
-  it.each([30, 60, 144])('holds both sprint elbows bent and quiet, with more swing at a run at %i Hz', (hz) => {
+  it.each([30, 60, 144])('trails both arms quietly, higher at a sprint than at a run, at %i Hz', (hz) => {
     const rig = new Rig(library, 'player');
     const v = hero();
     const dt = 1 / hz;
@@ -3210,22 +3210,19 @@ describe('3D character renderer', () => {
           const wrist = point(rig.parts[`hand${side}`]);
           const elbow = point(rig.parts[`arm${side}`]);
           const shoulder = point(rig.parts[`upper${side}`]);
-          if (anim === 'sprint') {
+          if (anim !== 'waterSkim') {
             const bend = elbow.clone().sub(shoulder).angleTo(wrist.clone().sub(elbow));
-            expect(bend).toBeGreaterThan(1.30);
-            expect(bend).toBeLessThan(1.42);
+            expect(bend).toBeCloseTo(0.22, 2);
+            expect(Math.abs(wrist.x - point(rig.parts.hips).x)).toBeGreaterThan(0.175);
           }
           bounds[side].expandByPoint(wrist.sub(shoulder));
         }
       }
       for (const box of Object.values(bounds)) {
         const span = box.getSize(new T.Vector3());
-        if (anim === 'sprint') {
-          expect(span.length()).toBeLessThan(0.055);
-          expect(span.z).toBeGreaterThan(0.02); // still a small beat
-        } else if (anim === 'run') {
-          expect(span.z).toBeGreaterThan(0.29);
-          expect(span.z).toBeLessThan(0.35);
+        if (anim !== 'waterSkim') {
+          expect(span.length()).toBeLessThan(0.01);
+          expect(Math.atan2(-box.min.z, -box.min.y)).toBeCloseTo(anim === 'sprint' ? 1.38 : 1.035, 1);
         } else {
           expect(span.y).toBeGreaterThan(0.22);
           expect(span.y).toBeLessThan(0.29);
@@ -3234,7 +3231,7 @@ describe('3D character renderer', () => {
     }
     rig.dispose();
   });
-  it('keeps the sprint lean and stance foot with hands tucked between hips and shoulders', () => {
+  it('keeps the sprint lean and stance foot with hands trailing behind the hips', () => {
     const v = hero(),
       rig = new Rig(library, 'player');
     const sample = (anim: 'sprint' | 'run', speed: number) => {
@@ -3258,8 +3255,7 @@ describe('3D character renderer', () => {
         if (anim === 'sprint') {
           for (const side of ['L', 'R'] as const) {
             const hand = rig.parts[`hand${side}`].matrixWorld.elements[14];
-            expect(hand).toBeGreaterThan(hip[14]);
-            expect(hand).toBeLessThan(rig.parts[`upper${side}`].matrixWorld.elements[14]);
+            expect(hand).toBeLessThan(hip[14]);
           }
           if (foot[13] < 0.01 && lastY < 0.01) {
             planted++;
@@ -4565,7 +4561,7 @@ describe('3D character renderer', () => {
     expect(toes[24][0].distanceTo(toes[23][0])).toBeLessThan(0.003);
     rig.dispose();
   });
-  it.each(['slide', 'sprintAttack', 'jump', 'wallRun'] as const)('carries the sprint arms into %s', (next) => {
+  it.each(['slide', 'sprintAttack', 'jump', 'wallRun', 'swipe'] as const)('carries the sprint arms into %s', (next) => {
     const rig = new Rig(library, 'player');
     const v = hero();
     v.anim = 'sprint';
@@ -4584,7 +4580,8 @@ describe('3D character renderer', () => {
       right = relative('R');
     v.anim = next;
     v.animTime = v.animProgress = 0;
-    v.grounded = next === 'slide' || next === 'sprintAttack';
+    v.grounded = next === 'slide' || next === 'sprintAttack' || next === 'swipe';
+    if (next === 'swipe') v.vel.z = 0;
     if (next === 'slide') v.height = 0.85;
     if (next === 'jump') v.vel.y = 10;
     if (next === 'wallRun') v.wallNormal = { x: -1, y: 0, z: 0 };

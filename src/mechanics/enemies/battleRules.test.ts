@@ -5,14 +5,14 @@ import { FIXED_DT, type Battle, type CharacterView, type EnemySpawn, type HitKin
 import { emptyInput, scriptedInput } from '../../core/input';
 import { box3, boxCenter, distXZ, Rng, type Box3, type Vec3 } from '../../core/math';
 import { battleProblems, heldGround, setBattleAsleep, standsBy, type StandByV2 } from '../shared/battle';
-import { deliverHit, makeHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
+import { deliverHit, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { findAssassinationTarget, inFrame, inPicture, inPlayerView, VIEW_HALF_DEG } from '../shared/perception';
 import { SharedTurn } from '../shared/turn';
 import { NINJA } from '../shared/tuning';
 import { arena, archerSpawn } from '../archer/testkit';
 import { isWisp } from '../wisp';
-import { Battles } from './battle';
+import { BATTLE, Battles } from './battle';
 import { squadFor } from './squad';
 import type { NinjaActor } from './index';
 import { at, flatLevel, setupReal, solid, spawn, type World } from './testkit';
@@ -564,7 +564,16 @@ describe('while his hands are busy the blades hold', () => {
   it.each(['ledgeHang', 'climb', 'mantle'] as const)('%s, 10 s beside a red who is awake: he opens no warning, the archer still draws', (anim) => {
     const f = beside(anim, false);
     expect(f.tells(BLADE)).toEqual([]);
-    expect(f.tells(HER).length).toBeGreaterThan(0);
+    const times = f.tells(HER).map(e => e.time);
+    expect(times.length).toBeGreaterThan(0);
+    if (anim === 'ledgeHang') {
+      expect(times.length).toBeGreaterThan(1);
+      const gap = Math.max(...times.slice(1).map((t, i) => t - times[i]));
+      const draws = f.tells(HER);
+      const quiet = Math.max(...times.slice(1).map((t, i) => t - times[i] - Number(draws[i].p.duration)));
+      console.log(`[hands busy] archer in sight: max ${gap.toFixed(2)} s between warnings, ${quiet.toFixed(2)} s from end to next start (${times.length} in 10 s)`);
+      expect(quiet).toBeLessThanOrEqual(BATTLE.farGraceSec);
+    }
   });
   it('the control: standing there, he is attacked', () => {
     expect(beside('idle', true).tells(BLADE).length).toBeGreaterThan(0);
@@ -636,5 +645,85 @@ describe('while his hands are busy the blades hold', () => {
     expect(first.time).toBeGreaterThan(down - 1e-6);
     expect(hits.length, 'and hits one who stands still').toBeGreaterThan(0);
     expect(hits[0].time).toBeGreaterThan(first.time + (first.p.duration as number) - FIXED_DT - 1e-6);
+  });
+
+  // ---- the hold is for the arrows: a far lane that cannot shoot at him holds nobody
+  type Tower = ReturnType<typeof tower>;
+  const approach = (f: Tower) => distXZ(f.of(BLADE).pos, f.w.player.pos) / NINJA.chaseSpeed;
+  /** From `from` to now, the first and the last wait included. 1.8 m below the lip he is out of a slash's height, so it is a star. */
+  const pressed = (f: Tower, what: string, from: number, walk: number) => {
+    const tells = f.tells(BLADE).filter((e) => e.time >= from - 1e-6), marks = [from, ...tells.map((e) => e.time), f.w.sim.time];
+    const first = (tells[0]?.time ?? Infinity) - from, max = Math.max(...marks.slice(1).map((t, i) => t - marks[i]));
+    console.log(`[hands busy] ${what}: first ${first.toFixed(2)} s (approach ${walk.toFixed(2)} s), max ${max.toFixed(2)} s`);
+    expect(tells.map((e) => e.p.kind), 'a star at one who hangs').toContain('throw');
+    expect(first, 'the first warning').toBeLessThanOrEqual(3 + walk);
+    expect(max, 'the longest wait').toBeLessThanOrEqual(4);
+  };
+
+  // GUARDS battle.ts step(): a far-lane member who is alive and alert, but has no line to him, is no reason to hold the blades
+  it.each([true, false])('really hanging, three alert archers walled in without a line to him (%s): the red near him throws for 15 s', (withBows) => {
+    const bows = withBows ? [7804, 7805, 7806] : [], lip = 3;
+    const pen = [box3(-8, 0, -10, 8, 8, -9), box3(-8, 0, -19, 8, 8, -18), box3(-8, 0, -18, -7, 8, -10), box3(7, 0, -18, 8, 8, -10)];
+    const f = tower([red(BLADE, 3, 3), ...bows.map((id, i) => archerSpawn(id, at(i * 4 - 4, 0, -14), 0, { groupId: G }))],
+      [box3(-6, 0, 10, 6, lip, 20), ...pen], at(0, 0, 9.3), withBows ? { lanes: { far: bows } } : {}, 'real');
+    f.w.player.receiveHit = () => ({ ...NO_HIT }); // (a star that lands would knock him off the lip)
+    f.he = null;
+    f.run(0.5);
+    const anim = () => f.w.player.view().anim, creep = (press: boolean) => ({ ...scriptedInput(['jump'], press ? ['jump'] : []), move: { x: 0, y: 0.3 } });
+    f.step(creep(true));
+    for (let i = 0; i < 90 && anim() !== 'ledgeHang'; i++) f.step(creep(false));
+    expect(anim()).toBe('ledgeHang');
+    expect(lip - f.w.player.pos.y).toBeCloseTo(1.8, 1);
+    f.notice(BLADE);
+    const from = f.w.sim.time, walk = approach(f);
+    for (let i = 0; i < 15 * 60; i++) {
+      if (i % 30 === 0) for (const id of bows) f.notice(id); // (they keep hearing of him)
+      f.step();
+      expect(anim()).toBe('ledgeHang');
+      for (const id of bows) {
+        expect(f.of(id).awareness(), `archer ${id}`).toBe('alert');
+        expect(f.w.sim.physics.lineOfSight(boxCenter(f.of(id).bounds()), boxCenter(f.w.player.bounds())), `archer ${id} has a line`).toBe(false);
+      }
+    }
+    for (const id of bows) expect(f.tells(id), `archer ${id}`).toEqual([]);
+    pressed(f, withBows ? 'three archers without a line' : 'no far lane', from, walk);
+  });
+
+  it('within a slash’s height a hanging player still faces the blade', () => {
+    const f = tower([red(BLADE, -1.6, 0)], [], at(0, 0.5, 0), {});
+    f.pose = { anim: 'ledgeHang', grounded: false };
+    f.notice(BLADE);
+    f.run(4);
+    expect(f.tells(BLADE)[0]?.p.kind).toBe('slash');
+  });
+
+  // GUARDS battle.ts step(): nor is one whom Garden.holdCaster keeps from casting (the fixture of battleActs.test.ts, with a red for its knight)
+  it('the only far member held by `casterHold` while he hangs from the tower: the red throws, and goes on throwing for 15 s', () => {
+    const CASTER = 7836, top = box3(-12, 2.8, 12, -2, 8, 24);
+    const f = tower([red(BLADE, 4, 12), spawn(CASTER, at(0, 0, 30), PI, { groupId: G, class: 'sorcerer' })], [box3(-12, 0, 12, -2, 3, 24)], at(-3, 3.01, 16), {
+      ground: [box3(-20, 0, 0, 20, 0, 40)], waves: [], lanes: { far: [CASTER] },
+      acts: [{ keeper: BLADE, mains: [BLADE, CASTER], company: [CASTER], caster: CASTER, casterHold: { caster: CASTER, whileAlive: BLADE, box: top } }],
+    });
+    /** (the acts want the game's kind of camera) */
+    const go = (secs: number, each: () => void = () => {}) => {
+      for (let i = 0; i < Math.round(secs * 60); i++) {
+        const p = f.w.player.pos;
+        f.step({ ...emptyInput(), cameraPos: at(p.x, p.y + 2.6, p.z - 4), aimDir: at(0, 0, 1), fovY: PI / 3, aspect: 16 / 9 });
+        each();
+      }
+    };
+    go(1);
+    expect(f.w.player.view().grounded, 'his last floor is the top').toBe(true);
+    f.he = at(-1.6, 1.2, 16);
+    f.pose = { anim: 'ledgeHang', grounded: false };
+    const from = f.w.sim.time, walk = approach(f);
+    go(15, () => {
+      expect(f.of(CASTER).alive()).toBe(true);
+      expect(f.of(CASTER).awareness(), 'the caster is awake').not.toBe('unaware');
+      expect(f.waits(CASTER), 'and does not stand by').toBe(false);
+    });
+    expect(f.b.reports()[0].state).toBe('fighting');
+    expect(f.tells(CASTER), 'the caster is held').toEqual([]);
+    pressed(f, 'the caster held', from, walk);
   });
 });

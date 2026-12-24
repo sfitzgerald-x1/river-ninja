@@ -23,6 +23,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
 import { buildAscent } from './ascent/build';
 import { buildJourney } from './ascent/journey';
+import { TOR_NO_CRAWL } from './ascent/validate';
 import { AUTUMN_BANK_ON } from './autumnBank';
 import { BANDIT_MOAT_ON } from './banditMoat';
 import { FOREST_GROUND_ON, NEW_VALLEY } from './forestGround';
@@ -121,6 +122,7 @@ const LATER: Record<string, { on: boolean }> = {
   SAKURA_MAZE_ON,
   WATCH_CRAGS_ON,
   WATCH_V2_ON,
+  TOR_NO_CRAWL,
   WAYSTATION_SHRINE_GONE,
   WAYSTATION_VILLAGE_ON,
   WINTER_FIND_ON,
