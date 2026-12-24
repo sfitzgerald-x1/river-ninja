@@ -92,8 +92,38 @@ export abstract class GardenEdgeKit extends GardenKit {
 
   /** Continuous ashlar foot, white upper storey with dark corner timbers.
    * The outside pier and inner pier are masonry all the way up. */
+  // The pier behind the berserker splits the rear wall into two bays.
+  // Hang the standards and lamps off the wall, clear of the yard floor.
+  private guardRoom(w:number) {
+    const gate=plan.berserkerGate, span=gate.yard.z1-gate.yard.z0;
+    const floor=this.gardenFloor-this.origin.y, height=gate.head-plan.floor;
+    this.yaw=-Math.PI/2;
+    const board=(color:string,x:number,y:number,z:number,width:number,h:number,d:number,angle=0)=>
+      this.box(color,x,y+floor,w/2+z,width,h,d,angle);
+    for(const side of [-1,1]) {
+      for(const offset of [.68,4.24,span/2-.12]) {
+        board(wood,side*offset,height/2,.038,.19,height,.076);
+        board(ink,side*offset,.21,.055,.24,.42,.11);
+      }
+      board(wood,side*(span/4+.25),height-.16,.049,span/2-.5,.32,.098);
+      const x=side*2.03;
+      board(brass,x,height-.29,.12,1.63,.055,.056);
+      board('#87281f',x,height-1.65,.061,1.27,2.68,.04);
+      for(const y of [.44,2.85]) board(brass,x,height-y,.09,1.27,.046,.018);
+      for(const angle of [-1,1]) board(brass,x,height-1.49,.096,.09,1.01,.024,angle*.72);
+      board('#87281f',x,height-1.49,.12,.24,.24,.025,Math.PI/4);
+      const lamp=side*3.2;
+      board(wood,lamp,height-.43,.17,.12,.16,.34);
+      board('#ffd898',lamp,height-.96,.25,.37,.77,.32);
+      for(const y of [.55,1.37]) board(ink,lamp,height-y,.25,.46,.09,.41);
+      for(const edge of [-1,1]) board(ink,lamp+edge*.17,height-.96,.42,.03,.76,.032);
+    }
+    this.yaw=0;
+  }
+
   protected yardWall(s:Solid,w:number,h:number,d:number) {
     const {min:a,max:b}=s.box, gate=plan.berserkerGate;
+    if(a.x===gate.yard.x1 && b.x===gate.back) this.guardRoom(w);
     const upper=Math.max(0,b.y-this.gardenFloor-(gate.head-plan.floor));
     if(!upper || a.x===gate.back) {this.box(courtStone,0,h/2,0,w,h,d);return;}
     const y=h-upper;
