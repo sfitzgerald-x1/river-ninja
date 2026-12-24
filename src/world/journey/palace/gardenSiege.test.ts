@@ -63,11 +63,19 @@ describe("summer's siege", () => {
     for (let a = 0; a < 360; a += 15) expect(holds(cx + (r - 0.3) * Math.cos((a * Math.PI) / 180), y, cz + (r - 0.3) * Math.sin((a * Math.PI) / 180)), `${a}`).toBe(true);
     expect(holds(cx, P.tower.platforms[1].top + up, cz)).toBe(false);
   });
-  it('from the wood’s edge the siege’s archers have next to nothing of the top', () => {
+  it('nobody shoots him on the top from below: where the siege’s archers come out, and those of the refill, next to nothing of it is seen', () => {
     const { at: [cx, cz], r, top } = P.tower.platforms[2], spots: Vec3[] = [];
     for (let x = cx - r + 0.6; x < cx + r; x += 0.5) for (let z = cz - r + 0.6; z < cz + r; z += 0.5) if (Math.hypot(x - cx, z - cz) < r - 0.5) spots.push({ x, y: top + up + 1.2, z });
-    const seen = C.hides.map((h) => spots.filter((p) => ph.lineOfSight({ ...h.exit, y: h.exit.y + 1.5 }, p)).length / spots.length);
-    console.log(`TOP ${spots.length} places; seen from ${C.hides.map((h, i) => `${h.id} ${(100 * seen[i]).toFixed(0)} %`).join(', ')}`);
-    expect(Math.max(...seen)).toBeLessThan(0.1);
+    const seen = new Map(C.hides.map((h) => [h.id, spots.filter((p) => ph.lineOfSight({ ...h.exit, y: h.exit.y + 1.5 }, p)).length / spots.length]));
+    console.log(`TOP ${spots.length} places; seen from ${[...seen].map(([id, q]) => `${id} ${(100 * q).toFixed(1)} %`).join(', ')}`);
+    expect(C.bowsFrom.length).toBe(2);
+    expect(Math.max(...[...C.bowsFrom, ...C.refill.from].map((id) => seen.get(id)!))).toBeLessThan(0.015);
+    expect(seen.get('summer-west'), 'the control: from the west there is a strip along the rim').toBeGreaterThan(0.04);
+  });
+  it('the hold’s box: the whole tower lies in it, the ground before summer’s door and the garden’s middle do not', () => {
+    const { min, max } = C.hold, inside = (x: number, z: number) => x >= min.x && x <= max.x && z >= min.z && z <= max.z, [tx, tz] = P.tower.at, D = S.doors[2];
+    for (let a = 0; a < 360; a += 30) expect(inside(tx + (P.tower.ring + 3) * Math.cos(a), tz + (P.tower.ring + 3) * Math.sin(a))).toBe(true);
+    expect([inside(D.out.x, D.out.z), inside(D.out.x + 5, D.out.z), inside((P.mark.x0 + P.mark.x1) / 2, (P.mark.z0 + P.mark.z1) / 2)]).toEqual([false, false, false]);
+    expect(inside(61, 845)).toBe(true);
   });
 });

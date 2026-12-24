@@ -221,8 +221,9 @@ export function placeGardenGroups(level: Level): Battle {
       ...(C[g].caster === undefined ? {} : { caster: C[g].caster as number }), ...(g === 4 ? { ends: 'all' as const } : {}),
       // (the mains by the Mechanics Lead's table, both ronins at once. Summer's, autumn's and winter's crowds follow; until then these are the companies the user named first)
       // (THE SIEGE: when the knight is engaged on the top, or falls before that. Out of the wood and the bamboo, the two whites and the sorcerer by themselves; its fodder is restored once, as the first of the two mains falls)
-      ...(g === 2 ? { refill: { ids: M.refill.ids, for: M.refill.for, to: M.refill.ids.length, from: M.hides.map((h) => h.id), batch: M.batch }, later: [
-        { ids: [...M.siege.reds, ...M.siege.bows], from: M.hides.map((h) => h.id), when: { kind: 'engagedOn' as const, id: M.mains[0], box: M.top } },
+      ...(g === 2 ? { refill: { ids: M.refill.ids, for: M.refill.for, to: M.refill.ids.length, from: M.refill.from, batch: M.batch }, later: [
+        { ids: M.siege.reds, from: M.hides.map((h) => h.id), when: { kind: 'engagedOn' as const, id: M.mains[0], box: M.top } },
+        { ids: M.siege.bows, from: M.bowsFrom, when: { kind: 'engagedOn' as const, id: M.mains[0], box: M.top } },
         { ids: M.siege.whites, when: { kind: 'engagedOn' as const, id: M.mains[0], box: M.top } },
         { ids: [M.caster], when: { kind: 'engagedOn' as const, id: M.mains[0], box: M.top } },
       ] } : {}),

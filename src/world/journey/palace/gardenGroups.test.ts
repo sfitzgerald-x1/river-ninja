@@ -158,7 +158,7 @@ describe('the four groups of the garden', () => {
     // whoever is of the crowd says so, and no main does
     expect([...S.arrivals[1], ...S.returns[1]!].filter((c) => !c.fodder).map((c) => c.id)).toEqual([3098]);
     expect(B.hides!.map((h) => h.id).filter((id) => id.startsWith('spring'))).toEqual(R.from);
-    expect(B.hides!.map((h) => h.id).filter((id) => !id.startsWith('spring')), 'the others are the siege’s').toEqual(B.acts![1].refill!.from);
+    expect(B.hides!.map((h) => h.id).filter((id) => !id.startsWith('spring')), 'the others are the siege’s').toEqual(B.acts![1].later![0].from);
   });
   it('the runner takes the battle as it stands: its own check of the level finds nothing', () => {
     expect(gardenProblems(B)).toEqual([]);
