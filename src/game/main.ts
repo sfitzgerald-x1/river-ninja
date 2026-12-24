@@ -19,6 +19,7 @@ import { Sim } from '../core/sim';
 import * as THREE from 'three';
 import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
+import { entrance as drawSkipCue } from '../ui/entrance';
 import { forgetSquads, prepareNav, squadsOf } from '../mechanics/enemies';
 import { forgetWhites } from '../mechanics/phantom';
 import { isEnemyActor } from '../mechanics/shared/enemy';
@@ -822,6 +823,8 @@ const menu = pauseMenu({
 });
 
 let paused = false;
+let openingHudAlpha = 1; // fades the HUD smoothly out during the Shogun's opening scene (A–E) and back in when control returns
+let debugTag: HTMLDivElement | null = null;
 const prevPos = new Map<number, { x: number; y: number; z: number }>();
 /** A finger on the screen skips an entrance that may be skipped, with the next step. */
 let tapSkip = false;
@@ -1075,7 +1078,15 @@ const loop = new Loop({
       hv.keepers = battles.line(player, hv.keepers ?? null); // (one line: the nearest of gate, seal and well)
       hv.battleAway = battles.away(); // (takes precedence over `keepers` in the UI while outside an active battle's ground)
     }
-    hv.bossEntrance = garden?.entrance.hudView(touch.active ? 'Tap: skip' : undefined) ?? null;
+    const openingCinematic = !!sceneEntrance?.active && (sceneEntrance.current?.id === GARDEN_OPENING_ID || sceneEntrance.current?.id === GARDEN_SPRING_GATE_ID);
+    const targetAlpha = openingCinematic ? 0 : 1;
+    if (openingHudAlpha !== targetAlpha) {
+      const step = frameDt * 4; // ~0.25 s fade out / back in
+      openingHudAlpha = openingHudAlpha < targetAlpha ? Math.min(targetAlpha, openingHudAlpha + step) : Math.max(targetAlpha, openingHudAlpha - step);
+    }
+    if (debugTag) debugTag.style.opacity = String(openingHudAlpha);
+    const openingSkip = openingCinematic ? sceneEntrance!.hudView(touch.active ? 'Tap to skip' : 'Space to skip') : null;
+    hv.bossEntrance = openingCinematic ? null : (sceneEntrance?.hudView(touch.active ? 'Tap: skip' : undefined) ?? null);
     if (pv) hv.player = pv; // before the touch layer: its first-encounter hints read the player and nearby actors
     if (!runEnded) touch.update(hv, views);
     if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons
@@ -1083,7 +1094,7 @@ const loop = new Loop({
     if (runEnded) endClock.tick(frameDt);
     // hidden while a boss bar is drawn (and its ~1 s end flourish): under ~1070 px wide its left end reaches the cue (VFX)
     if (hv.boss) bossBarHold = 1.2;
-    const showMenuCue = !paused && !runEnded && !awaitingStart && !touch.active && !run.falling && bossBarHold <= 0;
+    const showMenuCue = !paused && !runEnded && !awaitingStart && !touch.active && !run.falling && bossBarHold <= 0 && !openingCinematic;
     menu.frame({ cue: showMenuCue, paused, runEnded, canStartNew: store.active, touch: touch.active, width: stage.width, height: stage.height, secrets: hv.secrets });
     // a practice start (any ?at= / ?skip=) is not a real run: no share link
     links.frame({ runEnded, shareVisible: endClock.shareVisible, shareUrl: PRACTICE ? undefined : hv.run.shareUrl });
@@ -1109,7 +1120,15 @@ const loop = new Loop({
     const rv = hv.run;
     if (rv.state !== 'running' && !hud?.drawsRun) drawRunEnd(ctx, rv);
     else if (!hud) drawRunLine(ctx, rv);
-    else hud?.draw(ctx, stage.width, stage.height, t, stage.project);
+    else if (openingHudAlpha > 0.005) {
+      if (openingHudAlpha < 0.999) {
+        ctx.save();
+        ctx.globalAlpha *= openingHudAlpha;
+        hud?.draw(ctx, stage.width, stage.height, t, stage.project);
+        ctx.restore();
+      } else hud?.draw(ctx, stage.width, stage.height, t, stage.project);
+    }
+    if (openingSkip) drawSkipCue(ctx, stage.width, stage.height, openingSkip, touch.active);
     if (paused && !hud) {
       ctx.fillStyle = 'rgba(242,238,228,0.6)';
       ctx.fillRect(0, 0, stage.width, stage.height);
@@ -1221,6 +1240,7 @@ function mountDebugMenu(): void {
     tag.className = 'rn-debug-tag';
     tag.textContent = `Practice start: ${debugStart.name} — not a scored run (\` for sections)`;
     tag.style.cssText = 'position:fixed;left:50%;bottom:6px;transform:translateX(-50%);font:12px Georgia,serif;color:rgba(21,21,21,.7);background:rgba(242,238,228,.7);padding:2px 10px;border-radius:3px;pointer-events:none;z-index:20';
+    debugTag = tag;
     document.body.appendChild(tag);
   }
   if (!DEBUG_UI) return;
