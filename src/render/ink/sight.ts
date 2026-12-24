@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
+import type { StaticCover } from './staticCover';
 
 // Test actual bent surfaces, not placement bounds. A pitched camera can
 // see a low bough on the near side in plan but beyond the runner in depth.
@@ -66,6 +67,7 @@ export const sightAlpha=`
  * its pixels fading. A wider exit band prevents chatter as the camera moves;
  * beforePlayer still rejects every fragment at or past the runner. */
 export class Occluder {
+  remaining=0;
   private held=false;
   private amount=0;
   private releaseFrom=0;
@@ -103,7 +105,7 @@ export class Occluder {
     } else this.amount=Math.max(0,this.amount-this.releaseFrom*dt/.24);
     return this.amount*this.amount*(3-2*this.amount);
   }
-  reset() { this.held=false;this.amount=0; }
+  reset() { this.held=false;this.amount=this.remaining=0; }
 }
 
 interface Batch {
@@ -112,6 +114,8 @@ interface Batch {
   rows:Occluder[];
   slots?:Array<Occluder|undefined>;
   strength?:T.IUniform<number>;
+  cover?:StaticCover;
+  tunnel?:boolean;
 }
 
 // Matching a placement at pack time (not by a rounded position) also works
@@ -131,6 +135,7 @@ export const sceneSight=new WeakMap<T.Scene,Sight>();
 export class Sight {
   readonly pass={ value:0 };
   readonly body={ value:new T.Vector4() };
+  surfaces?:StaticCover;
   private batches:Batch[]=[];
   private readonly delta=new T.Vector3();
   private scene?:T.Scene;
@@ -140,14 +145,17 @@ export class Sight {
 
   attach(scene:T.Scene) { this.scene=scene;sceneSight.set(scene,this); }
 
-  staticBatch(mesh:T.Mesh,rows:Occluder[]) {
+  staticBatch(mesh:T.Mesh,rows:Occluder[],mode:'prop'|'panel'|'tunnel'='prop') {
     if(!rows.length) return;
     // One byte per vertex as before. Only cells containing a stone lantern
     // need the negative half for a fade all the way to transparent.
     const Bytes=rows.some(row=>row.vanish)?Int8Array:Uint8Array;
     const data=new T.BufferAttribute(new Bytes(mesh.geometry.attributes.position.count),1,true).setUsage(T.DynamicDrawUsage);
     mesh.geometry.setAttribute('sightFade',data);
-    this.batches.push({mesh,data,rows});
+    // A swinging gate measures its own instantaneous plane, not baked world triangles.
+    const cover=mode==='panel'?undefined:this.surfaces;
+    cover?.add(mesh,rows);
+    this.batches.push({mesh,data,rows,cover,tunnel:mode==='tunnel'});
   }
 
   instances(mesh:T.InstancedMesh,matrices:readonly T.Matrix4[],strength?:T.IUniform<number>) {
@@ -186,7 +194,7 @@ export class Sight {
     this.first=false;
     this.active=0;
     for(let i=0;i<this.batches.length;i++) {
-      const {mesh,data,rows,slots,strength}=this.batches[i];
+      const {mesh,data,rows,slots,strength,cover,tunnel}=this.batches[i];
       let active=false,dirty=false;
       if(slots) {
         const n=(mesh as T.InstancedMesh).count;
@@ -199,7 +207,7 @@ export class Sight {
       } else {
         const scale=data.array instanceof Int8Array?127:255;
         for(let j=0;j<rows.length;j++) {
-          const row=rows[j], amount=Math.round(row.step(eye,d,dt,this.now)*scale);
+          const row=rows[j], amount=Math.round((cover?cover.amount(row):row.step(eye,d,dt,this.now))*scale);
           const value=row.vanish?-amount:amount;
           if(data.array[row.start]!==value) {
             data.array.fill(value,row.start,row.end);dirty=true;
@@ -208,7 +216,7 @@ export class Sight {
         }
       }
       if(dirty) data.needsUpdate=true;
-      if(active && mesh.visible) {mesh.layers.enable(GHOST_LAYER);this.active++;}
+      if(active && !tunnel && mesh.visible) {mesh.layers.enable(GHOST_LAYER);this.active++;}
       else mesh.layers.disable(GHOST_LAYER);
     }
   }
@@ -226,6 +234,6 @@ export class Sight {
   }
   dispose() {
     if(this.scene && sceneSight.get(this.scene)===this) sceneSight.delete(this.scene);
-    this.scene=undefined;this.batches.length=0;this.active=0;this.first=true;
+    this.scene=undefined;this.surfaces=undefined;this.batches.length=0;this.active=0;this.first=true;
   }
 }

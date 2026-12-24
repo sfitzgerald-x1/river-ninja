@@ -207,10 +207,10 @@ const RONIN_PINS: Record<number, string> = { 1: '945a10a4d6568116:9414', 2: 'c8e
  *  THE CAMPFIRE'S CLEARING in the wood behind the King's fort (2026-12-24): `journey/campfire.reach.test.ts` proves it the same way, 503 / 568 / 492 places lost and 348 / 375 / 320 won,
  *  nothing left over. THE MOAT (#807) came right before it, with 183 / 173 / 180 places more (its own ground, fronts and water: World Terrain), and the railed bridge to the King's
  *  fort with it, which takes 23 standing and 17 crouched on every seed; these values hold all three. After #806 (the bridges' rails no longer shed him) every count is the same
- *  and only the fingerprints are new. */
+ *  and only the fingerprints are new; so it is after #835 (0.2 m less rail at the bridge's low end). */
 const CAMP_PINS: Record<'standing' | 'crouched', Record<number, string>> = {
-  standing: { 1: '0cdfa1431f057fdd:18316', 2: 'fe8c60eb0f9cb6ed:18311', 3: 'befe4a6ee03181d8:18254' },
-  crouched: { 1: 'ac51baca644da6c0:18327', 2: '6f40cba85a18bb92:18322', 3: '48d8b4a552c484ff:18265' },
+  standing: { 1: '0bae1c773c5a38a1:18316', 2: '16f3fc9f5bb01721:18311', 3: '10aeddc663762148:18254' },
+  crouched: { 1: '9464a4f6b83c6e4c:18327', 2: '4c0261944724755e:18322', 3: '95659dddb194e3ff:18265' },
 };
 /** With the crouched body (default): the same domains, Phase off, from fresh builds (as PARENT). EVERY DIFFERENCE FROM THE PARENT IS A CROUCH PLACE (measured, seeds 1–2): round fort 1 the
  *  ground under the toll bridge (#483 / #484 today, #307 / #308 journey; 1.24 … 1.79 m of headroom): + 10 reached, and the six
