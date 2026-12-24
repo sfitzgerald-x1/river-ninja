@@ -44,6 +44,7 @@ import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type
 import { applyGravity, isUnstandableTop, offTrunkTop, onCapAt, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, walkerSpeed, type Sighting } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
+import { inShrineQuiet } from '../shared/shrineQuiet';
 import { clearStarGuard, makeStarGuard, onStarGuard, starEvadeView, type StarEvasion, type StarThrow } from '../shared/starGuard';
 import { chestOf, yawToward } from '../shared/targeting';
 import { tooDeep, WADES } from '../shared/water';
@@ -737,7 +738,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private drawAt = -Infinity;
   /** NO-DRAW ZONES: the zones that apply to THIS archer (built once from the level on its first check) and its answer
    *  credit (hits by the player within answerFor s, each good for one draw at him in a zone) */
-  private zones: { shrines: { x: number; y: number; z: number }[]; ambush: { x: number; y: number; z: number; r: number }[]; hunts: HuntGround[] } | null = null;
+  private zones: { shrines: Level; ambush: { x: number; y: number; z: number; r: number }[]; hunts: HuntGround[] } | null = null;
   private answerHits: number[] = [];
   /** Every other group's ground (built once), and whether he has hit her with something thrown since she last lost him. */
   private grounds: readonly Ground[] | null = null;
@@ -2482,7 +2483,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    *  for every archer that is not a fort's post, posted or patrolling: its field ends at its own group's ground). */
   private zonesOf(ctx: SimContext): NonNullable<ArcherActor['zones']> {
     if (this.zones) return this.zones;
-    const shrines = (ctx.level.checkpoints ?? []).filter((c) => c.shrine).map((c) => ({ ...c.pos }));
+    // (a level of its resume shrines alone, for inShrineQuiet: each with its place, and with its own boxes if it names any)
+    const shrines = { checkpoints: (ctx.level.checkpoints ?? []).filter((c) => c.shrine).map((c) => ({ ...c, pos: { ...c.pos } })) } as unknown as Level;
     const ambush: { x: number; y: number; z: number; r: number }[] = [];
     // the AUTHORED triggers (a save reload's pruning does not remove a living group's ground), else the spawns as they are
     if (this.fortId === undefined)
@@ -2503,7 +2505,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   inNoDrawZone(ctx: SimContext, feet: Vec3): boolean {
     const Z = this.zonesOf(ctx);
     const N = ARCHER_AI.noDraw;
-    for (const c of Z.shrines) if (Math.hypot(feet.x - c.x, feet.z - c.z) <= N.shrineR && Math.abs(feet.y - c.y) <= N.shrineDy) return true;
+    if (inShrineQuiet(Z.shrines, feet, N.shrineR, N.shrineDy)) return true;
     for (const a of Z.ambush) if (Math.hypot(feet.x - a.x, feet.z - a.z) <= a.r + N.ambushMargin && Math.abs(feet.y - a.y) <= 3 + N.ambushMargin) return true;
     for (const h of Z.hunts) if (inHuntGround(h, feet.x, feet.z)) return true;
     return false;

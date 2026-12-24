@@ -9,6 +9,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { riverSample, type PhysicsWorld } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
 import { huntsOver, overlooking, QUIET_PLACES } from './battleOverlook';
+import type { ShrineQuiet } from './shrineQuiet';
 
 /** One company of a battle: its members, and the ground it fights on (boxes, as Battle.ground). */
 export interface BattleCompany { readonly ids: readonly number[]; readonly ground: readonly Box3[] }
@@ -54,8 +55,8 @@ export function onGround(ground: readonly Box3[], x: number, z: number): boolean
   return false;
 }
 
-/** Boxes that are battle ground only WHILE ONE OF `ids` LIVES (the garden's tower and its three archers; the Lead, 3ff04285). After the last of them they are outside for the player. */
-export interface GroundWhileAlive { readonly boxes: readonly Box3[]; readonly ids: readonly number[] }
+/** Boxes that are battle ground only WHILE ONE OF `ids` LIVES (the garden's tower and its three archers; the Lead, 3ff04285, 07b4d713). With `above`, only feet at or above it are on the part. */
+export interface GroundWhileAlive { readonly boxes: readonly Box3[]; readonly ids: readonly number[]; readonly above?: number }
 /** (until the field is in the contract) */
 export type BattleWithParts = Battle & { groundWhileAlive?: readonly GroundWhileAlive[] };
 /** Its parts of that kind; undefined: none, as most. (They add to a `ground`: companies have none of their own.) */
@@ -82,14 +83,23 @@ export function setGroundPartOff(world: PhysicsWorld, groupId: number, index: nu
   if (off) s.add(index);
   else s.delete(index);
 }
-/** On this battle's ground as it is now, for the PLAYER (and an outsider): its `ground`, and every part one of whose `ids` lives. */
-export function onActiveGround(world: PhysicsWorld, b: Battle, x: number, z: number): boolean {
+/** On this battle's ground as it is now, for the PLAYER (and an outsider): its `ground`, and every part one of whose `ids` lives. With `part.above`, only feet at or above it are on the part (so standing/jumping beneath a balcony stays on `ground`). */
+export function onActiveGround(world: PhysicsWorld, b: Battle, x: number, z: number, y?: number): boolean {
   if (!b.ground) return false;
-  if (onGround(b.ground, x, z)) return true;
   const parts = groundParts(b);
-  if (!parts) return false;
-  const off = PARTS_OFF.get(world)?.get(b.groupId);
-  return parts.some((p, i) => !off?.has(i) && onGround(p.boxes, x, z));
+  if (parts) {
+    const off = PARTS_OFF.get(world)?.get(b.groupId);
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      if (!onGround(p.boxes, x, z)) continue;
+      if (p.above !== undefined) {
+        if (y !== undefined && y >= p.above) return !off?.has(i);
+        continue;
+      }
+      if (!off?.has(i)) return true;
+    }
+  }
+  return onGround(b.ground, x, z);
 }
 
 const WON = new WeakMap<PhysicsWorld, Set<number>>();
@@ -166,7 +176,7 @@ const idOf = (enemy: object): number | undefined => (enemy as { id?: number }).i
 /** Is x/z on the wrong side of an unwon battle's edge for this enemy: a member off his ground, anyone else on it? With companies a member's
  *  ground is his own company's alone, and a fallen company's is closed to nobody. (A wisp has no company: all their grounds are its own, to the end.)
  *  `his`: x/z is where the player stands or threw from, no place of the enemy's own; only then is a part whose `ids` are down (GroundWhileAlive) outside for a member. */
-export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: number, his = false): boolean {
+export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: number, his = false, y?: number): boolean {
   const all = world.level.battles;
   if (!all) return false;
   const g = groupOf(enemy), won = WON.get(world), asleep = ASLEEP.get(world);
@@ -175,7 +185,7 @@ export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: numb
     const cs = companiesOf(b);
     if (!cs) {
       const mine = b.groupId === g;
-      if (b.ground && (mine && !his ? onGround(everGround(b)!, x, z) : onActiveGround(world, b, x, z)) !== mine) return true;
+      if (b.ground && (mine && !his ? onGround(everGround(b)!, x, z) : onActiveGround(world, b, x, z, y)) !== mine) return true;
     } else if (b.groupId !== g) {
       if (onCompanies(world, b.groupId, cs, x, z)) return true;
     } else {
@@ -201,7 +211,7 @@ function looksOn(world: PhysicsWorld, enemy: object, x: number, z: number): bool
  *  Lead 859f8e5e, fba43511: she could not see him, and his throws struck her all the same). */
 export function edgeBetween(ctx: SimContext, enemy: object, him: { id: number; pos: Vec3 } | null): boolean {
   return !!ctx.level.battles && !!him && him.id === ctx.player?.id
-    && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || (wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z, true) && keepsToEdge(ctx.physics, enemy as Actor) && !looksOn(ctx.physics, enemy, him.pos.x, him.pos.z)));
+    && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || (wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z, true, him.pos.y) && keepsToEdge(ctx.physics, enemy as Actor) && !looksOn(ctx.physics, enemy, him.pos.x, him.pos.z)));
 }
 const classOf = (e: EnemySpawn): string => e.boss ?? (e.kind === 'ninja' ? e.class ?? 'blade' : e.kind);
 const KEEPS = new WeakMap<Actor, boolean>();
@@ -242,7 +252,7 @@ const OWN_BOX = new WeakMap<Actor, boolean>();
  *  not before, and only when its SEEING, its HEARING and its BEGINNING OF AN ATTACK all ask edgeBetween, its STEPS ask closedGround, and the same
  *  closedGround goes as `shut` into every offTrunkTop it calls (else one of them stays on a wall's top at the edge, and the battle hangs on him). The level check
  *  lets only these be members, and only for these is there an edge at all, for their senses and for the player's hits (edgeBetween, keepsToEdge). */
-const BATTLE_READY: ReadonlySet<string> = new Set(['blade', 'wanderer', 'sorcerer', 'berserker', 'archer', 'phantom', 'wisp', 'bandit', 'lieutenant']);
+const BATTLE_READY: ReadonlySet<string> = new Set(['blade', 'wanderer', 'sorcerer', 'berserker', 'archer', 'phantom', 'wisp', 'bandit', 'lieutenant', 'heavy']);
 
 /** m a wisp rises from the player (wisp.ts coven.minFromPlayer, 3), and a little room. */
 const WISP_ROOM = 3.5;
@@ -258,6 +268,8 @@ function cramped(ground: readonly Box3[]): boolean {
 
 /** m of water nobody of a battle may be knocked into, and how near its ground such water may not lie. */
 const DEEP = 0.9, BESIDE = 2;
+/** m a zone that only gives back (`returnOnly`) may reach onto a ground before it counts as water there: on open floor it would take him out of the fight (the Mechanics Lead). */
+const RETURN_IN = 0.5;
 /** A place with deep water (a river's, or a 'deepWater' zone) on this ground or beside it. Zones exactly; rivers every half metre, the edges
  *  included (a deep spot smaller than that is not found: nobody could stand in it). The land under
  *  the water is the terrain alone: ground on a deck or a bridge over deep water is refused too, though nobody could fall in there. */
@@ -265,7 +277,10 @@ function deepWater(level: Level, ground: readonly Box3[]): { x: number; z: numbe
   const land = new Heightfield(level.terrain);
   for (const b of ground) {
     const x0 = b.min.x - BESIDE, x1 = b.max.x + BESIDE, z0 = b.min.z - BESIDE, z1 = b.max.z + BESIDE;
-    for (const { kind, box: q } of level.zones) if (kind === 'deepWater' && q.min.x <= x1 && q.max.x >= x0 && q.min.z <= z1 && q.max.z >= z0) return { x: Math.max(q.min.x, x0), z: Math.max(q.min.z, z0) };
+    // (a zone that only gives back whoever comes down behind a wall, Zone.returnOnly, is passed over, as by everything that looks ahead: but not where it reaches onto the ground itself)
+    const onto = (q: Box3, k: 'x' | 'z') => Math.min(q.max[k], b.max[k]) - Math.max(q.min[k], b.min[k]) > Math.min(RETURN_IN, (b.max[k] - b.min[k]) / 2);
+    for (const { kind, box: q, returnOnly } of level.zones) if (kind === 'deepWater' && q.min.x <= x1 && q.max.x >= x0 && q.min.z <= z1 && q.max.z >= z0 && (!returnOnly || (onto(q, 'x') && onto(q, 'z'))))
+      return { x: Math.max(q.min.x, x0), z: Math.max(q.min.z, z0) };
     const nx = Math.ceil((x1 - x0) / 0.5), nz = Math.ceil((z1 - z0) / 0.5);
     for (let i = 0; i <= nx; i++) for (let k = 0; k <= nz; k++) {
       const x = Math.min(x0 + i * 0.5, x1), z = Math.min(z0 + k * 0.5, z1);
@@ -420,6 +435,9 @@ function groundProblems(level: Level, b: Battle, { name, members }: Part, ground
     out.push(`${name}: ${e.id} (${classOf(e)}) keeps to no edge and sees its ground at ${p1({ x, z })} from ${p1(from)}, ${far.toFixed(0)} m off; he would attack into it outside its turn.`);
   for (const { hunt, x, z } of huntsOver(level, ground, classOf, (cls) => BATTLE_READY.has(cls)))
     out.push(`${name}: its ground lies on hunt ${hunt}'s, and ${!QUIET_PLACES.read ? 'no hunter reads quiet places yet: such a battle waits until one does' : `at ${p1({ x, z })} in none of that hunt's quiet places`}; its hunters would strike into it outside its turn.`);
+  // (nobody may attack him in a shrine's own quiet: ground inside it would be a safe place in the battle. Seen from above, as the ground is; touching is not reaching in)
+  for (const c of level.checkpoints ?? []) if (c.shrine && overlap(ground, (c as ShrineQuiet).quiet))
+    out.push(`${name}: its ground reaches into the quiet of shrine ${c.id} at ${p1(c.pos)}; let it end where that begins.`);
   const seam = seamIn(ground);
   if (seam) out.push(`${name}: two pieces of its ground lie ${(seam.wide * 1000).toFixed(0)} mm apart at ${p1(seam)}; let them meet or overlap.`);
   const alone = apart(ground);

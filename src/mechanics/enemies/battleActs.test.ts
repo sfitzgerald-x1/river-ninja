@@ -947,6 +947,29 @@ describe('the tower is battle ground only while one of its archers lives', () =>
     p.run(11);
     expect([p.state(), p.b.reports()[0].outside]).toEqual(['fighting', 0]);
   });
+  it('above (Lead 07b4d713): archers dead, standing, jumping and double-jumping under the balcony stay inside and hits count; on the balcony at the same x and z is outside from the next step', () => {
+    // GUARDS shared/battle.ts onActiveGround(): `p.above !== undefined` (y >= p.above vs falling through to b.ground)
+    const OVERHANG = [box3(10, 0, 10, 20, 0, 20)]; // directly overlaps GROUND (x -20..20, z 0..38)
+    const ABOVE = 4; // 1 m below a 5 m balcony floor, clear of double jumps from y=0 (max ~3.3 m)
+    const p = new Play(0.5, [], { groundWhileAlive: [{ boxes: OVERHANG, ids: [...TOWER], above: ABOVE }] });
+    p.enter();
+    p.run(1);
+    for (const id of TOWER) p.hp(id, 0);
+    p.step(); // last archer falls: next step closes OVERHANG for feet >= ABOVE
+    const red = p.men.get(p.company()[0])!.actor;
+    // Standing, jumping (y=1.8), and double-jumping (y=3.3) UNDER the balcony at (15, y, 15): never outside, no edge
+    for (const y of [0, 1.8, 3.3]) {
+      Object.assign(p.w.player.pos, { x: 15, y, z: 15 });
+      p.run(1);
+      expect(p.b.reports()[0].outside, `under balcony y=${y}`).toBe(0);
+      expect(edgeBetween(p.ctx(), red, p.w.player), `under balcony y=${y} no edge`).toBe(false);
+    }
+    // ON the balcony at the exact same x=15, z=15 (y=5 >= ABOVE=4): outside from the very next step, edge blocks hits
+    Object.assign(p.w.player.pos, { x: 15, y: 5, z: 15 });
+    p.run(1);
+    expect(p.b.reports()[0].outside, 'on balcony y=5 outside clock runs').toBeGreaterThan(0.9);
+    expect(edgeBetween(p.ctx(), red, p.w.player), 'on balcony y=5 edge blocks hits').toBe(true);
+  });
 });
 
 // ------------------------------------------------------------------------------------------------ one lane is what it was

@@ -62,6 +62,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // the den's three keepers (271) and the two trail scouts (272, 273)
     changed: { groups: [271, 272, 273] },
   },
+  {
+    edition: 7,
+    news: "The palace's audience hall now stands before the Arrow Walk, with a new door from the drill yard.",
+    // heavy 3020 moved 10.8 m to face the new door; red 3021 only turned in place
+    changed: { ids: [[3020, 3020]] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */

@@ -7,6 +7,7 @@ import { box3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { buildJourney } from '../../ascent/journey';
 import { GUARD_BOXES } from './garrison';
+import { HALL_FIRST } from './hallIsFirst';
 import { asBuilt } from './lift.testkit';
 
 const T = { timeout: 1_800_000 };
@@ -54,11 +55,12 @@ describe('guard boxes', () => {
   it('hold their posts with room for the body, and stop a guard only in openings of at most 4 m', T, () => {
     const L = asBuilt(() => buildJourney(1)), ph = new PhysicsWorld(L);
     const boxed = L.spawns.enemies.filter((e) => e.guardBox);
-    expect(boxed.map((e) => e.id).sort()).toEqual([3031, 3032, 3047]); // (reds only: a boxed heavy could be burned from the doorway for nothing)
+    expect(boxed.map((e) => e.id).sort()).toEqual([3021, 3031, 3032, 3047]); // (reds only: a boxed heavy could be burned from the doorway for nothing)
     expect(boxed.every((e) => (e.class ?? 'blade') === 'blade')).toBe(true);
+    const [hx0, hz0, hx1, hz1] = HALL_FIRST.hall; // (3021 keeps to the audience hall's floor: hallFirst.test.ts)
     for (const e of boxed) {
       const b = e.guardBox!, r = e.class === 'heavy' ? 0.5 : 0.35;
-      expect(b, `${e.id}`).toEqual(GUARD_BOXES[e.groupId!]);
+      expect(b, `${e.id}`).toEqual(e.groupId === HALL_FIRST.red.group ? box3(hx0, 60, hz0, hx1, 90, hz1) : GUARD_BOXES[e.groupId!]);
       expect(e.pos.x - r >= b.min.x && e.pos.x + r <= b.max.x && e.pos.z - r >= b.min.z && e.pos.z + r <= b.max.z, `${e.id} at (${e.pos.x}, ${e.pos.z})`).toBe(true);
       const gaps = openings(ph, e);
       console.log(`GUARD ${e.id} ${e.class}: ${gaps.map((g) => `${g.side} ${g.at}: ${g.from}…${g.to}`).join(' | ')}`);
