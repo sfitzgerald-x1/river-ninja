@@ -1,4 +1,4 @@
-import { CatmullRomCurve3, Vector3 } from 'three';
+import { CatmullRomCurve3, Vector3, Vector4 } from 'three';
 import type { BigTree } from '../../world/journey/palace/gardenLayouts';
 import { branchBrush } from './sprig';
 
@@ -34,11 +34,23 @@ const limbs:Scaffold[]=[
     [[70,8.9,879],[69.6,11.2,879.4],[67.5,11.39,879.2],[66.2,11.41,879.6],[64.6,11.33,879.9]],
   ]},
 ];
-export function hangingCherry(t:BigTree,root:number) {
+// Record only the dense centre of each spray over the walk. The air
+// between neighbouring sprays must not count towards the body trigger.
+export function boughBrush(seed:number,sprays:Vector4[]) {
+  const brush=branchBrush(seed,true);
+  return {...brush,tuft:(tip:Vector3,a:number,size:number,count:number,flat:number)=>{
+    // Same footprint as the maze cherries. `flat` compresses the vertical
+    // scatter, not the width of the stamps across a horizontal sightline.
+    sprays.push(new Vector4(tip.x,tip.y,tip.z,.8*size));
+    brush.tuft(tip,a,size,count,flat);
+  }};
+}
+
+export function hangingCherry(t:BigTree,root:number,sprays:Vector4[]) {
   if(t.season!=='spring') return;
   const graft=limbs.find(p=>p.x===t.x&&p.z===t.z);
   if(!graft) return;
-  const {stroke,tuft,rng,finish}=branchBrush(t.seed+118,true);
+  const {stroke,tuft,rng,finish}=boughBrush(t.seed+118,sprays);
   for(const arm of graft.arms) {
     const spine=[new Vector3(0,root-.09,0),...arm.map(([x,y,z])=>new Vector3(x-t.x,y,z-t.z))];
     stroke(spine,graft.reach>5?.245:.175,true);

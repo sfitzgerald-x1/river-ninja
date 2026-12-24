@@ -81,7 +81,7 @@ describe("summer's siege", () => {
         const cam = along(s.camPos, Math.min(1, t)), at = along(s.lookAt, Math.min(1, t)), what = `shot ${i + 1} at ${t.toFixed(2)}, ${show(cam)}`;
         if (!open.lineOfSight(at, cam)) bad.push(`${what}: something between it and ${show(at)}`);
         if (!open.isFree(box3(cam.x - 0.3, cam.y - 0.3, cam.z - 0.3, cam.x + 0.3, cam.y + 0.3, cam.z + 0.3))) bad.push(`${what}: in a solid`);
-        const near = [...P.trees.summer, ...P.thinBamboo].filter(([x, z]) => Math.hypot(x - cam.x, z - cam.z) < 1.8 && (x - cam.x) * (at.x - cam.x) + (z - cam.z) * (at.z - cam.z) > 0); // (what is behind it is not seen)
+        const near = [...P.trees.summer, ...P.thinBamboo].filter(([x, z]) => Math.hypot(x - cam.x, z - cam.z) < 1.8 && (x - cam.x) * (at.x - cam.x) + (z - cam.z) * (at.z - cam.z) > 0.6 * Math.hypot(x - cam.x, z - cam.z) * Math.hypot(at.x - cam.x, at.z - cam.z)); // (inside 53 degrees of its axis: what lies farther to the side or behind it is not in the picture)
         if (near.length) bad.push(`${what}: ${near.map(([x, z]) => `(${x}, ${z})`).join(' ')} right before the lens`);
       } });
       return bad;

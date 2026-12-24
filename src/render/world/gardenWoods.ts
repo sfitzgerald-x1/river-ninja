@@ -5,27 +5,22 @@ import { bigTrees, bigTrunkRadius, type BigTree } from '../../world/journey/pala
 import { GARDEN_BIG as plan } from '../../world/journey/palace/gardenBig';
 import { createInkMaterial } from '../ink/material';
 import { fanBrush } from './foliage';
-import { treeSight, type FoliageFade } from './foliageFade';
-import { nearCrown, clearSkirt, gardenHeight, gardenYaw, type GardenForest } from './gardenCrowns';
+import type { FoliageFade } from './foliageFade';
+import type { BodyCover } from './bodyCover';
+import { Stem } from './stems';
+import { nearCrown, clearSkirt, extraBole, gardenHeight, gardenYaw, type GardenForest } from './gardenCrowns';
 import { gardenTreeLod } from './gardenTreeLod';
 import { bindingSprays } from './cherryBinding';
 import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 
 function treeInk(name:string,fade:FoliageFade,map:T.Texture) {
   const ink=createInkMaterial({color:0xffffff,vertexColors:true,side:T.DoubleSide,scale:1.7,strength:.85});
-  ink.defines={...ink.defines,GARDEN_TREE:1,WELDED:1};
-  const paint=ink.onBeforeCompile;
-  ink.onBeforeCompile=(shader,renderer)=>{
-    paint.call(ink,shader,renderer);
-    shader.uniforms.groveChest=fade.chest;
-    shader.uniforms.groveFringe=fade.fringe;
-    // inkPos is already world space: each instance was turned and
-    // translated before the merge. Use the forest's own lens and depth test.
-    shader.fragmentShader=treeSight+'\n'+shader.fragmentShader.replace('#include <alphatest_fragment>',`$&
-      if(groveChest.w>0. && treeCoverage(inkPos-cameraPosition)<groveThreshold()) discard;
-    `);
-  };
+  ink.defines={...ink.defines,GARDEN_TREE:1};
   ink.map=map;ink.alphaTest=map instanceof T.DataTexture ? .17 : .33;
+  // Even wood samples the cutout atlas. Never let its alpha test qualify
+  // a trunk (including a mixed fallback batch) for the leaf-only lens veil.
+  if(name==='wood'||name==='mid'||name==='far') ink.defines.INK_BARK=1;
+  fade.bindTree(ink);
   if(name!=='wood') {
     // The offline and distant silhouettes share one atlas with their boles.
     if(name==='mid'||name==='far') ink.defines.GARDEN_MIXED=1;
@@ -79,7 +74,7 @@ function leafInk(t:BigTree,g:T.BufferGeometry) {
   return t.season==='spring'?'CherryBlossom_1':'Maple_1';
 }
 
-export function gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:GardenForest) {
+export function gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:GardenForest,cover?:BodyCover) {
   const columns=level.solids.filter(s=>s.tag?.startsWith('garden-tree-'));
   // Never exchange a tree for a differently painted fan within the court.
   // Instead let the view and shadow frusta independently cull static stands.
@@ -99,11 +94,21 @@ export function gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:Ga
     const column=columns.find(({tag,box:{min:a,max:b}})=>tag==='garden-tree-'+tree.season&&
       Math.abs((a.x+b.x)*.5-x)<.01&&Math.abs((a.z+b.z)*.5-z)<.01);
     if(!column) continue;
+    // These trees have no decor twins in Grove. Vote once, not per LOD.
+    if(cover) {
+      const stem=new Stem(column);
+      if(kind==='great'&&kit) stem.transform.elements[5]+=extraBole;
+      cover.stems.add(stem,x,z);
+    }
     const add=at(x,column.box.max.y-plan.trunk,z);
     const variant=(counts.get(kind)??0)%3;
     counts.set(kind,variant+1);
     if(kit) {
-      const {wood,leaf}=nearCrown(tree,kit,variant);
+      const {wood,leaf,sprays}=nearCrown(tree,kit,variant);
+      if(cover) for(const p of sprays) {
+        p.x+=x; p.y+=column.box.max.y-plan.trunk; p.z+=z;
+        cover.boughs.add(p,p.x,p.z);
+      }
       add('wood',wood);
       if(leaf) add(leafInk(tree,leaf),leaf);
     }
