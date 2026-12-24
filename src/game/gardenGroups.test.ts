@@ -9,6 +9,7 @@ import { emptyInput } from '../core/input';
 import { boxCenter, forwardFromYaw, yawOf, type Box3, type Vec3 } from '../core/math';
 import { Sim } from '../core/sim';
 import { forgetSquads, prepareNav } from '../mechanics/enemies';
+import { navFor, supportAt } from '../mechanics/enemies/nav';
 import { GARDEN } from '../mechanics/enemies/battle';
 import { forgetWhites } from '../mechanics/phantom';
 import type { Player } from '../mechanics/player';
@@ -403,22 +404,93 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     for (const id of [...C[1].posted, ...ARMS]) expect(p.enemy(id)!.maxHp(), `${id}`).toBe(20);
   }, T);
 
-  it("the lawn before spring's gate is no place of rest: somebody begins at him within 4 s, with the nine archers up and with all of them down", () => {
-    // (the Mechanics Lead, before spring is counted. The four places beside the gate where nobody did are gone: gardenDoors.test.ts)
-    const first = (down: boolean): number => {
-      const p = page(), up = palaceLift(p.level);
+  it("the lawn before spring's gate is no place of rest: warning or 8 m route approach within 4 s, then never 4 s without a warning", () => {
+    // Mechanics Lead (f1fa9272, Garrison 96178718): within the first 4 s a warning that can land OR someone whose nav route to the player shortens by >= 8 m;
+    // from the first warning on, never 4 s without one; print both figures by class.
+    const routeLen = (ph: Sim['physics'], nav: ReturnType<typeof navFor>, a: Vec3, b: Vec3): number => {
+      const sA = supportAt(ph, a.x, a.z, a.y + 0.5), sB = supportAt(ph, b.x, b.z, b.y + 0.5);
+      const links = sA.id !== null && sB.id !== null ? nav?.route(a, sA.id, b, sB.id) : null;
+      if (!links) return off(a, b);
+      let s = 0, cur = a;
+      for (const l of links) { s += off(cur, l.start) + off(l.start, l.end); cur = l.end; }
+      return s + off(cur, b);
+    };
+    const probe = (down: boolean) => {
+      const p = page(), up = palaceLift(p.level), nav = navFor(p.sim.physics);
       p.go(p.foot);
       p.until(() => p.garden.entrance.active, 0.5, 'the entrance begins');
       p.until(() => !p.garden.entrance.active, 8, 'and ends');
       if (down) p.fell(C[1].posted);
-      const from = p.sim.time;
+      const t0 = p.sim.time;
       p.go({ x: 106, y: P.floor + up, z: 880 }, -Math.PI / 2);
       p.warned.length = 0;
-      p.until(() => p.warned.some((id) => { const e = p.enemy(id); return !!e && (C[1].posted.some((q) => q === id) || off(e.pos, p.player.pos) < 8); }), 4, `somebody begins at him${down ? ', no archer left' : ''}`);
-      return p.sim.time - from;
+      const startDist = new Map<number, number>();
+      for (const a of p.sim.actors) if (a.faction === 'enemy' && a.hp() > 0) startDist.set(a.id, routeLen(p.sim.physics, nav, a.pos, p.player.pos));
+      let firstWarnAt: number | null = null;
+      let firstWarnClass = 'none';
+      let bestApproach = 0;
+      let bestApproachClass = 'none';
+      let maxGap = 0;
+      let lastWarnAt: number | null = null;
+      let prevWarns = 0;
+      for (let n = 0; n < 10 / FIXED_DT; n++) {
+        p.step();
+        const elapsed = p.sim.time - t0;
+        if (elapsed <= 4.0 + 1e-6) {
+          for (const a of p.sim.actors) {
+            if (a.faction !== 'enemy' || !(a.hp() > 0)) continue;
+            const d0 = startDist.get(a.id);
+            if (d0 === undefined) continue;
+            const gain = d0 - routeLen(p.sim.physics, nav, a.pos, p.player.pos);
+            if (gain > bestApproach) { bestApproach = gain; bestApproachClass = p.stage.classOf(a.id) ?? 'unknown'; }
+          }
+        }
+        if (p.warned.length > prevWarns) {
+          for (let k = prevWarns; k < p.warned.length; k++) {
+            const id = p.warned[k], e = p.enemy(id);
+            if (!e) continue;
+            const canLand = C[1].posted.some((q) => q === id) || off(e.pos, p.player.pos) < 8;
+            if (!canLand) continue;
+            if (firstWarnAt === null) { firstWarnAt = elapsed; firstWarnClass = p.stage.classOf(id) ?? 'unknown'; }
+            if (lastWarnAt !== null) maxGap = Math.max(maxGap, elapsed - lastWarnAt);
+            lastWarnAt = elapsed;
+          }
+          prevWarns = p.warned.length;
+        }
+        if (lastWarnAt !== null) maxGap = Math.max(maxGap, elapsed - lastWarnAt);
+      }
+      console.log(`LAWN (${down ? 'no archers' : 'archers up'}): first warning ${firstWarnAt?.toFixed(2) ?? 'none'} s (${firstWarnClass}), best 4 s route approach ${bestApproach.toFixed(1)} m (${bestApproachClass}), max gap ${maxGap.toFixed(2)} s`);
+      expect((firstWarnAt !== null && firstWarnAt <= 4) || bestApproach >= 8, `first 4 s pressure (${down ? 'no archers' : 'archers up'})`).toBe(true);
+      expect(firstWarnAt, 'a warning eventually lands').not.toBeNull();
+      expect(maxGap, 'never 4 s without a warning after first').toBeLessThanOrEqual(4);
     };
-    const secs = [first(false), first(true)];
-    console.log(`LAWN before spring's gate: first warning after ${secs.map((t) => t.toFixed(1)).join(' s, without archers ')} s`);
+    probe(false);
+    probe(true);
+  }, T);
+
+  it('Butcher mid-fight shot: shifts landing 3.5 m beside player if standing on spot, picks clear west-side camera, faces camera, holds +0.5 s longer (2.9 s), hard cut back', () => {
+    const p = page(), { garden, stage } = p, butcher = stage.entrances[1][0];
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'spring opens');
+    expect(garden.entrance.hudView()?.title, 'no title card on Spring opening').toBeUndefined();
+    p.until(() => !garden.entrance.active, 5, 'opening ends');
+    for (let n = 0; n < 100; n++) p.step();
+    p.go(butcher.to);
+    p.fell(TWELVE);
+    p.until(() => garden.entrance.current?.id === LEAP, 1, 'Butcher called');
+    const spec = garden.entrance.current!;
+    expect(garden.entrance.hudView()?.title).toEqual({ name: 'THE BLOSSOM BUTCHER', line: 'Warden of the Spring Garden', season: 1, from: 0.14 });
+    expect(spec.duration, '+0.5 s hold').toBeGreaterThanOrEqual(2.85);
+    expect(spec.shots?.length).toBe(1);
+    expect(spec.shots![0].until, 'hard cut back at end').toBe(spec.duration);
+    expect(spec.camPos.x, 'camera stays on west/player side so gate & blossoms are behind him').toBeLessThan(butcher.to.x);
+    const bv = p.enemy(BERSERKER)!.view();
+    garden.pose(bv);
+    const toCamYaw = Math.atan2(spec.camPos.x - bv.pos.x, spec.camPos.z - bv.pos.z);
+    expect(Math.abs(Math.atan2(Math.sin(bv.yaw - toCamYaw), Math.cos(bv.yaw - toCamYaw))), 'Butcher faces camera, not his back').toBeLessThan(0.5);
+    p.until(() => !garden.entrance.active, 5, 'leap ends');
+    const landed = p.enemy(BERSERKER)!.pos;
+    expect(Math.hypot(landed.x - p.player.pos.x, landed.z - p.player.pos.z), 'landed 3..4 m beside player').toBeGreaterThanOrEqual(2.9);
   }, T);
 
   it('niche shutter: stays open while the player is in the niche as the Butcher lands, and shuts once he steps out; on a load with spring won it is shut', () => {

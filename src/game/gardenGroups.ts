@@ -34,14 +34,14 @@ export type DoorState = boolean | 'waiting' | 'closing';
 const SEASONS: readonly Season[] = [1, 2, 3, 4];
 
 /** The first keeper's shot: the eye stands `ahead` m before the place he ends on, `up` over it, and looks at him `at` high. */
-interface Shot { id: string; ahead: number; up: number; at: number; beat: EntranceBeat }
+interface Shot { id: string; ahead: number; up: number; at: number; beat: EntranceBeat; title: NonNullable<EntranceBeat['title']> }
 const SHOTS: Readonly<Record<Season, Shot>> = {
   // the Berserker: his landing shakes the picture
-  1: { id: 'garden-berserker', ahead: 3.4, up: 0.72, at: 1.55, beat: { jolt: { at: 0.46, duration: 0.1, amount: 0.2 } } },
-  2: { id: 'garden-samurai', ahead: 4, up: 0.8, at: 1.5, beat: { jolt: null } },
+  1: { id: 'garden-berserker', ahead: 3.4, up: 0.72, at: 1.55, beat: { jolt: { at: 0.46, duration: 0.1, amount: 0.2 } }, title: { name: 'THE BLOSSOM BUTCHER', line: 'Warden of the Spring Garden', season: 1, from: 0.14 } },
+  2: { id: 'garden-samurai', ahead: 4, up: 0.8, at: 1.5, beat: { jolt: null }, title: { name: 'THE LORD OF THE TOWER', line: 'Warden of the Summer Garden', season: 2 } },
   // the Sorceress: from low on the open ground up at her, who hangs 3 m over it
-  3: { id: 'garden-sorceress', ahead: 4.5, up: 0.75, at: 2.8, beat: { jolt: null } },
-  4: { id: 'garden-ronin', ahead: 3, up: 1.6, at: 1.15, beat: { jolt: null } },
+  3: { id: 'garden-sorceress', ahead: 4.5, up: 0.75, at: 2.8, beat: { jolt: null }, title: { name: 'THE LADY OF LEAVES', line: 'Warden of the Autumn Garden', season: 3 } },
+  4: { id: 'garden-ronin', ahead: 3, up: 1.6, at: 1.15, beat: { jolt: null }, title: { name: 'THE SNOWBOUND BLADES', line: 'Wardens of the Winter Garden', season: 4 } },
 };
 /** SPRING OPENS WITHOUT HIM: its gate bursts and four bandits storm out, then up along the cherry walk to the Butcher, who watches from his niche. An id of its own: whoever has seen this has not seen his leap (SHOTS[1]).
  *  Heights as built, the niche's floor at `floor`. */
@@ -156,7 +156,7 @@ export interface GardenGroupsBattle extends GardenBattle {
 interface Lead { man: Actor; path: Vec3[]; leaps: boolean; len: number; wait: number; secs: number; t: number; hp: number }
 /** The entrance under way. `wait`: s until his door is open, `secs`: how long his own part takes, `t`: how much of it has run. `watches`: spring's opening, in which he only looks on.
  *  `amid`: he comes into a fight under way, and nobody else moves meanwhile. */
-interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true }
+interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true; /** Butcher's mid-fight hold: faces the chosen camera from landing to end of hold (never his back). */ faceYaw?: number; }
 /** A white on its way down a wall; `t`: for how many s. */
 interface Drop { man: Actor; from: Vec3; to: Vec3; t: number }
 /** A door that says somebody is about to come out of it. */
@@ -832,15 +832,86 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     stepWaves(ctx);
     showKeeper(1, true);
   }
+  /** Shift the Butcher's landing point 3.5 m beside the player if the player stands right on `to` (Captain 6847bb0e). */
+  function chooseButcherLand(to: Vec3): Vec3 {
+    const pp = sim.player?.pos;
+    if (!pp || Math.hypot(pp.x - to.x, pp.z - to.z) >= 3.0) return copy3(to);
+    const tries: readonly [number, number][] = [[0, 3.5], [0, -3.5], [-3.5, 0], [0, 4.2], [0, -4.2], [-4.0, 2.0], [-4.0, -2.0]];
+    for (const [dx, dz] of tries) {
+      const cx = to.x + dx, cz = to.z + dz;
+      if (Math.hypot(pp.x - cx, pp.z - cz) < 3.0) continue;
+      const g = sim.physics.groundHeight(cx, cz, to.y + 1.5);
+      if (Math.abs(g.y - to.y) <= 0.6) return { x: cx, y: g.y, z: cz };
+    }
+    return copy3(to);
+  }
+  /** First unobstructed low hero camera on the west/player side of `landTo` (gate & blossoms behind him, left 38% clear for title card,
+   *  checking lines to head, chest, cleavers, and mid-leap against all living actors and static solids; Captain 6847bb0e + 93a822c8). */
+  function pickClearButcherCam(landTo: Vec3, from: Vec3, keeperId: number): { camPos: Vec3; lookAt: Vec3; faceYaw: number } {
+    const offsets: readonly [number, number, number][] = [
+      [-3.6, 0.72, 0], [-3.5, 0.72, 1.5], [-3.5, 0.72, -1.5], [-3.2, 0.72, 2.6], [-3.2, 0.72, -2.6],
+      [-4.4, 0.78, 0.8], [-4.4, 0.78, -0.8], [-2.8, 0.68, 1.2], [-2.8, 0.68, -1.2],
+    ];
+    const targets: Vec3[] = [
+      { x: landTo.x, y: landTo.y + 2.1, z: landTo.z }, // head
+      { x: landTo.x, y: landTo.y + 1.3, z: landTo.z }, // chest
+      { x: landTo.x, y: landTo.y + 1.6, z: landTo.z }, // cleavers
+      { x: (from.x + landTo.x) / 2, y: Math.max(from.y, landTo.y) + 1.5, z: (from.z + landTo.z) / 2 }, // leap
+    ];
+    const others = sim.actors.filter((a) => a.id !== keeperId && a.hp() > 0);
+    const actorClear = (c: Vec3, t: Vec3): number => {
+      const dx = t.x - c.x, dz = t.z - c.z, l2 = dx * dx + dz * dz;
+      if (l2 < 1e-6) return Infinity;
+      let best = Infinity;
+      for (const a of others) {
+        const u = ((a.pos.x - c.x) * dx + (a.pos.z - c.z) * dz) / l2;
+        if (u <= 0.04 || u >= 0.96) continue;
+        const rayY = c.y + (t.y - c.y) * u;
+        if (rayY < a.pos.y - 0.2 || rayY > a.pos.y + 2.1) continue;
+        const d = Math.hypot(a.pos.x - (c.x + dx * u), a.pos.z - (c.z + dz * u));
+        if (d < best) best = d;
+      }
+      return best;
+    };
+    const solidClear = (c: Vec3, t: Vec3): boolean => {
+      const hit = sim.physics.raycast(c, t);
+      return !hit || hit.t >= dist3(c, t) - 0.35;
+    };
+    let chosen: Vec3 | null = null;
+    let fallback: { c: Vec3; score: number } | null = null;
+    for (const [ox, oy, oz] of offsets) {
+      const c = { x: landTo.x + ox, y: landTo.y + oy, z: landTo.z + oz };
+      let minAct = Infinity;
+      let hitWall = false;
+      for (const t of targets) {
+        if (!solidClear(c, t)) { hitWall = true; break; }
+        minAct = Math.min(minAct, actorClear(c, t));
+      }
+      if (!hitWall && minAct >= 0.85) { chosen = c; break; }
+      const score = (hitWall ? -10 : 0) + minAct;
+      if (!fallback || score > fallback.score) fallback = { c, score };
+    }
+    const camPos = chosen ?? fallback!.c;
+    // Shift lookAt +0.85 m along camera-left so the Butcher & cleavers sit in the right 62%, leaving the left 38% & upper third clear for the title card.
+    const dx = landTo.x - camPos.x, dz = landTo.z - camPos.z, d = Math.hypot(dx, dz) || 1;
+    const lx = dz / d, lz = -dx / d;
+    const lookAt = { x: landTo.x + lx * 0.85, y: landTo.y + SHOTS[1].at, z: landTo.z + lz * 0.85 };
+    const faceYaw = yawOf({ x: camPos.x - landTo.x, y: 0, z: camPos.z - landTo.z });
+    return { camPos, lookAt, faceYaw };
+  }
+
   /** The first keeper of a season comes in, and time stands still for it. `amid`: into a fight under way. */
   function showKeeper(act: Season, amid?: true): void {
-    const { id, from, to, yaw } = stage.entrances[act][0], shot = SHOTS[act], keeper = inSim(id) as Member | undefined;
+    const { id, from, to: rawTo, yaw } = stage.entrances[act][0], shot = SHOTS[act], keeper = inSim(id) as Member | undefined;
+    const to = act === 1 && amid ? chooseButcherLand(rawTo) : rawTo;
     const ctx = context();
     battles.holdEntrance(ctx, groupId); // (after they are in, for it holds whoever is there, and before he enters, for it calls everybody off)
     dropAirShots();
     const secs = keeper?.enter?.(ctx, copy3(from), copy3(to)) ?? 0;
     // (the Samurai and the Ronin come through the door: not before it is open. The Berserker leaps from over his, the Sorceress floats from her balcony)
-    const wait = inDoorway(act, from, DOOR_BODY) ? openingLeft[act] : 0, duration = Math.max(SHOT_S, wait + secs);
+    const wait = inDoorway(act, from, DOOR_BODY) ? openingLeft[act] : 0;
+    const holdExtra = act === 1 && amid ? 0.5 : 0; // +0.5 s longer hold for the Butcher's title card (Captain 14d0f6e8 / 6847bb0e)
+    const duration = Math.max(SHOT_S, wait + secs) + holdExtra;
     if (!keeper || !(secs > 0)) {
       // (he cannot come in: no shot, and the fight goes on)
       atGate = [];
@@ -850,6 +921,16 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     }
     opts.placed?.(id);
     if (!amid) for (const l of leads.values()) l.secs = Math.min(l.secs, Math.max(0.5, duration - l.wait - 0.1)); // (within the shot, if they can)
+    if (act === 1 && amid) {
+      const { camPos, lookAt, faceYaw } = pickClearButcherCam(to, from, id);
+      shown = { act, keeper, wait, secs, t: 0, amid, faceYaw };
+      // Single-shot with until === duration -> hard cut straight back behind the player (no glide through cherry walk planks).
+      const spec: BossEntranceSpec = { id: shot.id, keeperId: id, camPos, lookAt, duration, shots: [{ until: duration, camPos: [camPos], lookAt: [lookAt], fov: 46 }] };
+      const jolt = shot.beat.jolt ? { ...shot.beat.jolt, at: (shot.beat.jolt.at * Math.max(SHOT_S, wait + secs)) / duration } : null;
+      entrance.trigger(spec, { jolt, title: shot.title });
+      sim.events.emit('bossEntrance', spec);
+      return;
+    }
     shown = { act, keeper, wait, secs, t: 0, ...(amid ? { amid } : {}) };
     const spec: BossEntranceSpec = {
       id: shot.id,
@@ -858,7 +939,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       lookAt: { x: to.x, y: to.y + shot.at, z: to.z },
       duration,
     };
-    entrance.trigger(spec, shot.beat);
+    entrance.trigger(spec, { ...shot.beat, title: shot.title });
     sim.events.emit('bossEntrance', spec);
   }
   /** Broken off, not ended: nobody is put anywhere, and one he has not seen to its end counts as not seen. */
@@ -992,6 +1073,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         const { pos, leaping } = wayAt(c, u), next = wayAt(c, Math.min(1, u + 0.02)).pos;
         Object.assign(v, { anim: leaping ? 'jump' : c.len / c.secs > RUNS_FROM ? 'run' : 'walk', animTime: c.t - c.wait, animProgress: 0, grounded: !leaping, yaw: yawOf({ x: next.x - pos.x, y: 0, z: next.z - pos.z }) });
       }
+      if (shown?.faceYaw !== undefined && v.id === shown.keeper?.id) v.yaw = shown.faceYaw;
       const d = drops.get(v.id);
       if (d && d.man.hp() > 0) Object.assign(v, { anim: 'fall', animTime: d.t, animProgress: 0, grounded: false });
     },

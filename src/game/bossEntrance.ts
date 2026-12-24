@@ -105,6 +105,8 @@ export interface EntranceJolt {
 export interface EntranceBeat {
   /** null: none in this one. */
   jolt?: EntranceJolt | null;
+  /** Optional title card for the four garden leaders (`HudView.bossEntrance.title`). */
+  title?: NonNullable<HudView['bossEntrance']>['title'];
 }
 
 export class BossEntrance {
@@ -348,6 +350,7 @@ export class BossEntrance {
       progress: this.progress,
       skippable: this.skippable,
       ...(this.skippable ? { skipHint: skipHint ?? this.skipHint } : {}),
+      ...(this.beat.title ? { title: this.beat.title } : {}),
     };
   }
 
