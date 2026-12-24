@@ -31,7 +31,7 @@ it('each quarter lies on its own ground, and nobody else’s quarter does beyond
       own[s][0]++;
       if (on(P.grounds[s], x, z)) own[s][1]++;
       const middle = x > 15 - STRIP && x < 47 + STRIP && z > 853 - STRIP && z < 885 + STRIP;
-      for (const g of [1, 2, 3, 4] as const) if (g !== s && !middle && on(P.grounds[g], x, z) && gardenWeight(field, x, z, GROUP.indexOf(g) as 0 | 1 | 2 | 3) < 0.02 && !(g === 1 && on([{ x0: 64, z0: 857, x1: 86, z1: 875 }], x, z)) && !(g === 3 && x > 19 && x < 25 && z < 850)) strange.push(`${g} at ${x},${z}`);
+      for (const g of [1, 2, 3, 4] as const) if (g !== s && !middle && on(P.grounds[g], x, z) && gardenWeight(field, x, z, GROUP.indexOf(g) as 0 | 1 | 2 | 3) < 0.02 && !(g === 3 && x > 19 && x < 25 && z < 850)) strange.push(`${g} at ${x},${z}`);
     }
   for (const g of [1, 2, 3, 4]) expect(own[g][1] / own[g][0], `group ${g}`).toBeGreaterThan(0.98);
   expect(strange).toEqual([]);

@@ -28,6 +28,7 @@ import { gardenDoors } from './gardenDoors';
 import { gardenEdge } from './gardenEdge';
 import { gardenLayouts } from './gardenLayouts';
 import { gardenScenes } from './gardenScenes';
+import { gardenWalk } from './gardenWalk';
 import { gardenParts } from './gardenParts';
 import { GARDEN_PLAN, type Rect } from './gardenPlan';
 import { GORGE_FILL, gorgeRocks } from './gorgeFill';
@@ -530,6 +531,7 @@ const PARTS: [string, (S: Site) => void][] = [
   ['edge', (S) => gardenEdge(S)],
   ['doors', (S) => gardenDoors(S)],
   ['scenes', (S) => gardenScenes(S)],
+  ["spring's walk", (S) => gardenWalk(S)],
   ['layouts', (S) => gardenLayouts(S)],
   ['pagoda', (S) => pagoda(S)],
   ['garden', (S) => gardenParts(S)],
