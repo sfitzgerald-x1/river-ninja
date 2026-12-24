@@ -1214,6 +1214,10 @@ export interface Battle {
    *  `ground` says at that x/z. Whoever else stands there does not keep it, but may stay and fight on. A new attempt gives it back. Needs `ground`; never with `companies`.
    *  Absent = every box counts always. */
   groundWhileAlive?: { boxes: Box3[]; ids: number[]; above?: number }[];
+  /** OUTSIDE WITH A FREE FIRST STRETCH (the pagoda's lower rooms and stair, below `below`): not part of `ground` (so no attack begins at him there and his throws
+   *  cost nobody health), and the 10 s outside clock runs there except that the first `grace` s (absent: 2.5) of each visit do not count. Going up to the archers and
+   *  back down (~2 s each way) then costs nothing; lingering adds to his 10 s as anywhere outside. Absent = no passage. */
+  passage?: { boxes: Box3[]; below?: number; grace?: number }[];
   /** ITS WOUNDS ARE KEPT: whoever has fallen in it stays down and whoever is hurt stays hurt, however often he leaves. Outside nothing new begins, what is
    *  in the air or already warned of still lands; after the 10 s open warnings are called off and its members go back to their posts, nobody healed and
    *  nobody brought back. In a boss's fight it sleeps, and wakes as it was. Only his death or a load makes it whole again. A member killed in it is never
@@ -1464,6 +1468,16 @@ export interface PetalWaveView {
   strips: readonly { u: number; at: number; floor: number; live: boolean }[];
 }
 
+/** One landing-spot cue for the Sorcerer's 24-ball sky-rain (published from hang through fall; absent if blocked by a roof/tree). */
+export interface RainMarkView {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  left: number;
+  of: number;
+}
+
 export interface CharacterView {
   id: number;
   kind: CharacterKind;
@@ -1587,6 +1601,8 @@ export interface CharacterView {
   petalWave?: PetalWaveView;
   /** With castPattern 'lights': 3 (usual) or 6 (≤ 50% health, every other light cast); absent otherwise. */
   lightCount?: 3 | 6;
+  /** Sky-rain landing cues while the Sorcerer's rain balls hang or fall (reused array; absent otherwise). */
+  rainMarks?: readonly RainMarkView[];
   /** Horizontal metres from his position to where the cast stops, clipped to the first solid (so a pillar that blocks a
    *  bolt shows as cover). 'fan': one entry per bolt, left to right (to its floor contact, or its range); 'line': one
    *  entry, the line's length to the first wall. Absent = renderers draw a short direction tell only. */
@@ -1842,6 +1858,8 @@ export interface HudView {
     living: { id: number; pos: Vec3 }[];
     open: boolean;
   } | null;
+  /** Seconds left before leaving a battle's ground resets it (shown from the 2nd second outside as "Return to the fight" with a brush stroke beneath it; null/absent when inside or before 1 s). */
+  battleAway?: { left: number; of: number } | null;
 }
 
 // ---------------------------------------------------------------------------

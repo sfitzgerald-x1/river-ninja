@@ -3,11 +3,27 @@
 // or a fire warning. A gate opened by a resume or restore (`restored: true`) says nothing. No sound (the game has none).
 // In the same place, the same way: a battle for a heart starts over while he lives (`battleReset`). The newest of the two is shown.
 import type { EventBus } from '../core/events';
-import type { GameEvents } from '../core/contract';
+import type { GameEvents, HudView } from '../core/contract';
+import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
 import { streak } from '../render/vfx/brush';
 
 type Ctx = CanvasRenderingContext2D;
+
+export const AWAY_LINE = 'Return to the fight';
+
+/** The keeper slot supplies its font, scale and touch-safe position. The sim owns the entire clock. */
+export function drawBattleAway(c: Ctx, away: NonNullable<HudView['battleAway']>, wide: number) {
+  const fraction = away.of > 0 ? clamp(away.left / away.of, 0, 1) : 0;
+  c.save(); c.translate(-wide / 2, 0);
+  c.save(); c.translate(-30, 4); c.globalAlpha = .9; streak(c, wide + 60, 44, P.paper, 611); c.restore();
+  c.lineJoin = 'round'; c.lineWidth = 4; c.strokeStyle = P.paper; c.fillStyle = P.ink;
+  c.strokeText(AWAY_LINE, 0, 8); c.fillText(AWAY_LINE, 0, 8);
+  c.translate(-4, 21);
+  c.save(); c.globalAlpha = .35; streak(c, wide + 8, 3.4, P.ink, 213); c.restore();
+  if (fraction > 0) streak(c, (wide + 8) * fraction, 7.5, P.scarfRed, 213);
+  c.restore();
+}
 
 /** The line shown when a barred gate lifts. */
 export const GATE_LINE = 'The way is open';

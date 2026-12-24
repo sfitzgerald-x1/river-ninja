@@ -23,6 +23,7 @@ import { FORECOURT } from './forecourt';
 import { GARDEN } from './garden';
 import { fortGraph, palaceLift, type FortSpace } from './graph';
 import { asBuilt } from './lift.testkit';
+import { HALL_FIRST, hallIsFirst } from './hallIsFirst';
 import { PALACE_STAGES } from './palace';
 
 const T = { timeout: 1_800_000 };
@@ -140,7 +141,9 @@ describe("the palace fortress's garrison (seed 1)", () => {
     for (const id of [3020, 3030]) {
       const e = by(id), a = e.ambush!, w = WAITERS[id];
       expect(a.unseen ?? false).toBe(false); // (seen from the start: a sequence, not a trap)
-      expect(a.leash).toEqual(raised(w.leash, up));
+      // (with the hall before the lane 3020's ground ends at the wall across it)
+      const own = id === HALL_FIRST.heavy.id && hallIsFirst(L) ? { ...w.leash, max: { ...w.leash.max, z: HALL_FIRST.heavy.to } } : w.leash;
+      expect(a.leash).toEqual(raised(own, up));
       expect(inXZ(e.pos, a.leash!), at(e)).toBe(true);
       expect(Math.abs(e.pos.y - a.at.y)).toBeLessThanOrEqual(3);
     }

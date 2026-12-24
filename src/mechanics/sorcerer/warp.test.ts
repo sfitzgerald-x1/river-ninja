@@ -1,8 +1,8 @@
 // HE EVADES (SORCERER.warp). The user: "no hes easier because forcing him to warp keeps him from attacking. He should warp before getting hit
 // and can only be hit while mid cast with a shuriken." One row for each part of that rule, then the duel's numbers, then the player's Berserk, and then his
-// fireballs (twelve), his storm (the rain of twenty-four) and the flames they leave (the Mechanics Lead's rows, §7e).
+// fireballs (nine), his storm (the rain of twenty-four) and the flames they leave (the Mechanics Lead's rows, §7e).
 import { describe, expect, it, vi } from 'vitest';
-import type { Action, HitKind, InputState, Level, ProjectileView } from '../../core/contract';
+import type { Action, HitKind, InputState, Level, ProjectileView, RainMarkView } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { box3, distXZ, type Vec3 } from '../../core/math';
@@ -130,8 +130,8 @@ describe('1. outside a cast he is gone before anything lands', () => {
 });
 
 describe('2. a warp never costs him an attack', () => {
-  // (while he threw one three this row asked for at least as many spells as at a runner. Twelve balls take 2.25 s to leave him, and each blow of the sword in
-  // that time holds them up while he is gone; and since `fan.pace` a warp brings the next cast no nearer than 1.5 s after his last ball. So: nothing of his is
+  // (while he threw one three this row asked for at least as many spells as at a runner. Nine balls take 1.6 s to leave him, and each blow of the sword in
+  // that time holds them up while he is gone; and since `fan.pace` a warp brings the next cast no nearer than 2.5 s after his last ball. So: nothing of his is
   // broken or lost, and under a blow every 0.45 s, more than any player lands, he still casts at half the runner's pace at least)
   it('who strikes and throws every 0.45 s for 30 s breaks no spell and costs him no ball', () => {
     const count = (attacks: boolean): { spells: number; warps: number } => {
@@ -149,9 +149,9 @@ describe('2. a warp never costs him an attack', () => {
         w.step(eyes(w, ['left']));
       }
       expect(him(w).stats.broken).toBe(0);
-      // (every throw but one that may still be leaving him has sent all its balls: six into a cage, else twelve)
+      // (every throw but one that may still be leaving him has sent all its balls: six into a cage, else nine)
       const { fan } = him(w).stats.casts;
-      expect(b.thrown.length).toBeGreaterThanOrEqual(12 * (fan - 1 - him(w).stats.cages) + 6 * him(w).stats.cages - 6);
+      expect(b.thrown.length).toBeGreaterThanOrEqual(9 * (fan - 1 - him(w).stats.cages) + 6 * him(w).stats.cages - 6);
       return { spells: spells(him(w)), warps: him(w).stats.warps };
     };
     const attacker = count(true);
@@ -425,7 +425,7 @@ describe("6. the player's Berserk (with 'sorcerer' on the list for these tests o
       expect(w.sim.time - ended).toBeLessThan(2);
     }));
 
-  it('it breaks the twelve as they leave him: no more of them come, those in the air fly on', () =>
+  it('it breaks the nine as they leave him: no more of them come, those in the air fly on', () =>
     listed(() => {
       const w = ready();
       const b = balls(w);
@@ -433,7 +433,7 @@ describe("6. the player's Berserk (with 'sorcerer' on the list for these tests o
       berserk(w);
       until(w, () => b.thrown.length >= 4);
       const n = b.thrown.length;
-      expect(n).toBeLessThan(12);
+      expect(n).toBeLessThan(9);
       const flying = () => w.sim.projectiles.filter((p) => p.alive() && b.thrown.some((q) => q.id === p.id)).length;
       const up = flying();
       expect(up).toBeGreaterThan(0);
@@ -490,26 +490,26 @@ function volley(w: Arena, b: ReturnType<typeof balls>, s: number, input: () => I
   w.run(s, input);
 }
 
-/** s from the first ball of the twelve until their last flames have hurt whom they can, and before a ball of his next cast can leave him. */
-const TWELVE = 5;
+/** s from the first ball of the nine until their last flames have hurt whom they can, and before a ball of his next cast can leave him. */
+const NINE = 5;
 
-describe('7. twelve fireballs', () => {
-  it('a. who runs across him at 8.5 m/s loses one heart at most to a twelve, 15 of 20 at least', () =>
+describe('7. nine fireballs', () => {
+  it('a. who runs across him at 8.5 m/s loses one heart at most to a nine, 15 of 20 at least', () =>
     throwsOnly(() => {
       const lost: number[] = [];
       for (const i of TWENTY) {
         const w = nth(i, far(i));
         const b = balls(w);
-        volley(w, b, TWELVE, () => eyes(w, [side(i)]));
-        expect(b.thrown).toHaveLength(12);
+        volley(w, b, NINE, () => eyes(w, [side(i)]));
+        expect(b.thrown).toHaveLength(9);
         expect(him(w).stats.storms).toBe(0);
         lost.push(hearts(b));
       }
-      console.log(`[fireballs] hearts a runner loses to a twelve: ${lost.join(' ')}`);
+      console.log(`[fireballs] hearts a runner loses to a nine: ${lost.join(' ')}`);
       expect(lost.filter((n) => n <= 1).length).toBeGreaterThanOrEqual(15);
     }));
 
-  it('b. from full health on: 1.7 s of warning, four threes 0.35 s apart. Who stands still is hit, 20 of 20, for two hearts at most and 0.8 s apart; nothing is marked on the ground', () =>
+  it('b. from full health on: 1.7 s of warning, three threes 0.35 s apart. Who stands still is hit, 20 of 20, for two hearts at most and 0.8 s apart; nothing is marked on the ground', () =>
     throwsOnly(() => {
       for (const i of TWENTY) {
         const w = nth(i, far(i));
@@ -518,12 +518,12 @@ describe('7. twelve fireballs', () => {
         const began = w.sim.time;
         expect(him(w).view()).toMatchObject({ castPattern: 'bolts', castPhase: 'charge' });
         expect(w.events('enemyTelegraph').at(-1)!.p.duration).toBeCloseTo(1.7, 6);
-        volley(w, b, TWELVE, () => eyes(w));
-        expect(b.thrown).toHaveLength(12);
+        volley(w, b, NINE, () => eyes(w));
+        expect(b.thrown).toHaveLength(9);
         expect(Math.abs(b.thrown[0].at - began - 1.7)).toBeLessThanOrEqual(3 * FIXED_DT);
-        for (let k = 1; k < 12; k++) expect(b.thrown[k].at - b.thrown[k - 1].at).toBeCloseTo(k % 3 ? SORCERER.fan.apart : SORCERER.fan.every, 5);
+        for (let k = 1; k < 9; k++) expect(b.thrown[k].at - b.thrown[k - 1].at).toBeCloseTo(k % 3 ? SORCERER.fan.apart : SORCERER.fan.every, 5);
         expect(b.hits().length).toBeGreaterThan(0);
-        for (let k = 0; k < 12; k += 3) expect(b.thrown.slice(k, k + 3).filter((q) => q.hit !== null).length).toBeLessThanOrEqual(1);
+        for (let k = 0; k < 9; k += 3) expect(b.thrown.slice(k, k + 3).filter((q) => q.hit !== null).length).toBeLessThanOrEqual(1);
         mostTwo(b);
         expect(w.events('groundTell', (p) => p.ownerId === him(w).id)).toHaveLength(0);
       }
@@ -760,7 +760,7 @@ describe('8. the storm, at half his health: a rain out of the sky', () => {
       expect(lights).toBeGreaterThan(5);
     }));
 
-  it('e. at a player under a roof he throws the twelve instead, also when he has run in under it since the warning began', () =>
+  it('e. at a player under a roof he throws the nine instead, also when he has run in under it since the warning began', () =>
     throwsOnly(() => {
       const level = () => flat({ solids: [solid(box3(-4, 6, -4, 4, 6.4, 3))] });
       const w = arena([spawn(301, at(0, 0, 10))], at(0, 0, 0), { maxHp: 500, level: level() });
@@ -768,7 +768,7 @@ describe('8. the storm, at half his health: a rain out of the sky', () => {
       w.alertAll();
       const b = balls(w);
       volley(w, b, 3, () => eyes(w));
-      expect(b.thrown).toHaveLength(12);
+      expect(b.thrown).toHaveLength(9);
       expect(him(w).stats.storms).toBe(0);
 
       const v = arena([spawn(301, at(0, 0, 10))], at(-5.5, 0, 0), { maxHp: 500, level: level() });
@@ -779,7 +779,7 @@ describe('8. the storm, at half his health: a rain out of the sky', () => {
       expect(him(v).debug().spell).toBe('fan');
       Object.assign(v.player.pos, { x: 0, z: 0 });
       volley(v, c, 3, () => eyes(v));
-      expect(c.thrown).toHaveLength(12);
+      expect(c.thrown).toHaveLength(9);
       expect(him(v).stats.storms).toBe(0);
     }));
 
@@ -856,6 +856,136 @@ describe('8. the storm, at half his health: a rain out of the sky', () => {
     expect(storms).toBeGreaterThan(3);
     expect(cages).toBeGreaterThan(0);
   });
+});
+
+/** What is seen of one ball of a rain and of its mark, step by step. */
+interface Marked {
+  /** its mark as first published, and the last seconds left */
+  mark: RainMarkView | null;
+  left: number;
+  steps: number;
+  /** where it came down, or went out */
+  end: Vec3 | null;
+}
+/** Through his next rain, over a player who stands and cannot be hurt by it: every ball with its mark. What must hold on every step is asked here. */
+function marksOf(level: Level, i = 0, playerAt: Vec3 = at(0, 0, 0)) {
+  const w = arena([spawn(301 + i, at(playerAt.x, playerAt.y, playerAt.z + 10))], playerAt, { maxHp: 500, level });
+  him(w).health.hp = SORCERER.hp / 2;
+  w.alertAll();
+  const b = balls(w);
+  const seen = new Map<number, Marked>();
+  let array: readonly RainMarkView[] | null = null;
+  w.sim.events.on('projectileImpact', (e) => {
+    const q = seen.get(e.projectileId);
+    if (q && !e.onEntity) q.end = { ...e.pos };
+  });
+  const see = (): boolean => {
+    const marks = him(w).view().rainMarks;
+    if (marks) {
+      expect(marks.length).toBeGreaterThan(0);
+      array ??= marks;
+      expect(marks).toBe(array); // (one array, used again)
+    }
+    const up = w.sim.projectiles.filter((p) => p.alive()).map((p) => p.view()).filter((p) => !p.stuck && b.thrown.some((q) => q.id === p.id));
+    // (none while they climb: the step in which they arrive still belongs to the climb)
+    const down = up.filter((p) => Math.hypot(p.vel.x, p.vel.z) < 1e-9 && p.vel.y <= 0);
+    if (!down.length) expect(marks).toBeUndefined();
+    let marked = 0;
+    for (const p of down) {
+      const q = seen.get(p.id) ?? { mark: null, left: Infinity, steps: 0, end: null };
+      const m = marks?.find((o) => distXZ(o, p.pos) < 1e-6);
+      if (!seen.has(p.id)) q.mark = m ? { ...m } : null;
+      seen.set(p.id, q);
+      expect(m !== undefined).toBe(q.mark !== null); // (from its first step in the sky to its last, or never)
+      q.steps++;
+      if (!m) continue;
+      marked++;
+      expect(m).toMatchObject({ x: q.mark!.x, y: q.mark!.y, z: q.mark!.z, radius: SORCERER.patch.radius, of: q.mark!.of });
+      expect(m.left).toBeLessThan(q.left);
+      expect(m.left).toBeGreaterThanOrEqual(0);
+      expect(m.left).toBeLessThanOrEqual(m.of);
+      q.left = m.left;
+    }
+    // (and no mark without its ball: it is gone in the step in which the ball is)
+    expect(marks?.length ?? 0).toBe(marked);
+    return false;
+  };
+  expect(w.run(20, () => eyes(w), () => (see(), him(w).stats.storms > 0))).toBe(true);
+  w.run(RAINS, () => eyes(w), see);
+  expect(him(w).view().rainMarks).toBeUndefined();
+  return { w, all: [...seen.values()] };
+}
+/** Its mark lay where it came down, and its seconds ran from `of` to 0. */
+function exact(q: Marked): void {
+  expect(q.mark).not.toBeNull();
+  expect(q.end).not.toBeNull();
+  expect(distXZ(q.mark!, q.end!)).toBeLessThan(0.05);
+  expect(Math.abs(q.mark!.y - q.end!.y)).toBeLessThan(0.05);
+  expect(q.mark!.of - q.mark!.left).toBeLessThanOrEqual(FIXED_DT + 1e-6);
+  expect(q.left).toBeLessThanOrEqual(FIXED_DT + 1e-6);
+  expect(Math.abs(q.steps * FIXED_DT - q.mark!.of)).toBeLessThanOrEqual(2 * FIXED_DT);
+}
+
+describe('8b. the marks of the rain on the ground (CharacterView.rainMarks)', () => {
+  it('none while the balls climb; from the first step they hang each has its mark, where it lands, until it lands', () =>
+    throwsOnly(() => {
+      for (const i of [0, 1, 2]) {
+        const { all } = marksOf(flat(), i);
+        expect(all).toHaveLength(24);
+        const landed = all.filter((q) => q.end);
+        expect(landed.length).toBeGreaterThanOrEqual(20); // (the one over him hits him)
+        for (const q of landed) exact(q);
+        for (const q of all) expect(q.mark!.y).toBeCloseTo(0, 5);
+      }
+    }));
+
+  it('on a slope, a bridge and stone steps it lies on the very surface the ball meets', () =>
+    throwsOnly(() => {
+      const slope = (x: number) => Math.max(0, x - 3) * 0.2;
+      const rise = marksOf(flat({ height: slope })).all.filter((q) => q.end);
+      for (const q of rise) exact(q);
+      expect(rise.filter((q) => q.mark!.y > 0.5).length).toBeGreaterThan(2);
+      for (const q of rise) expect(q.mark!.y).toBeCloseTo(slope(q.mark!.x), 1);
+
+      // (a deck 3 m over the ground: a player has room to stand under it, and it is ground all the same)
+      const deck = box3(4, 2.7, -20, 12, 3, 20);
+      const bridge = marksOf(flat({ solids: [solid(deck, { tag: 'bridge' })] })).all.filter((q) => q.end);
+      for (const q of bridge) exact(q);
+      const on = bridge.filter((q) => q.end!.x > deck.min.x && q.end!.x < deck.max.x);
+      expect(on.length).toBeGreaterThan(2);
+      for (const q of on) expect(q.mark!.y).toBeCloseTo(3, 5);
+
+      const tread = (k: number) => box3(4 + 2 * k, 0, -20, 6 + 2 * k, 0.3 * (k + 1), 20);
+      const steps = marksOf(flat({ solids: [0, 1, 2, 3].map((k) => solid(tread(k), { tag: 'temple-step' })) })).all.filter((q) => q.end);
+      for (const q of steps) exact(q);
+      expect(steps.filter((q) => q.mark!.y > 0.25).length).toBeGreaterThan(2);
+    }));
+
+  it.each([
+    ['a roof', () => solid(box3(4, 6, -20, 14, 6.4, 20))],
+    ['a low roof with a tag', () => solid(box3(4, 1.5, -20, 14, 2, 20), { tag: 'roof' })],
+    ['a tree', () => solid(box3(4, 0, -5, 14, 9, 5), { tag: 'trunk', shape: 'cylinder' })],
+  ] as const)('%s stops the ball: no mark on it or under it, and no flames', (_, make) =>
+    throwsOnly(() => {
+      const s = make();
+      const over = (p: Vec3) =>
+        s.shape === 'cylinder' ? Math.hypot(p.x - 9, p.z) < 5 : p.x > s.box.min.x && p.x < s.box.max.x && p.z > s.box.min.z && p.z < s.box.max.z;
+      let stopped = 0;
+      for (const i of [0, 1, 2]) {
+        const { w, all } = marksOf(flat({ solids: [s] }), i);
+        for (const q of all) {
+          if (!q.end) continue;
+          if (!over(q.end)) exact(q);
+          else {
+            stopped++;
+            expect(q.mark).toBeNull();
+            expect(q.end.y).toBeCloseTo(s.box.max.y, 3);
+          }
+        }
+        expect(w.events('fireZone', (p) => over(p.pos as Vec3))).toHaveLength(0);
+      }
+      expect(stopped).toBeGreaterThan(0);
+    }));
 });
 
 describe('9. the flames they leave', () => {
