@@ -7,14 +7,14 @@ import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { box3, distXZ, Rng } from '../../core/math';
 import { arena } from '../archer/testkit';
-import { onGround, standsBy } from '../shared/battle';
+import { battleProblems, edgeBetween, heldGround, onGround, standsBy, wrongSide, type BattleWithParts } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { arriveOnCap } from '../shared/kinematics';
 import { SharedTurn, TURN, type TurnOpening, type TurnSpec } from '../shared/turn';
 import { Battles, GARDEN, gardenProblems, type ArrivalCall, type BattleStep, type EntranceCall, type GardenAct, type Member } from './battle';
 import { squadFor } from './squad';
 import { slashReach } from './tactics';
-import { at, flatLevel, setup, setupReal, spawn, type World } from './testkit';
+import { at, flatLevel, setup, setupReal, solid, spawn, type World } from './testkit';
 
 const PI = Math.PI, G = 90, K2 = 9002, K3 = 9003, K4 = 9004;
 const TOWER = [9005, 9006, 9007], CASTER = 9036;
@@ -62,8 +62,8 @@ class Play {
   most = { pair: 0, keepers: 0, floor: 0 };
   won: BattleStep | null = null;
   private coming: { id: number; t: number }[] = [];
-  constructor(readonly climb = 0.5, solids: Level['solids'] = []) {
-    this.w = setup([], at(0, 0, -3), levelOf(garden(), this.posts.map(([id, x, z]) => spawn(id, at(x, 0, z), PI, { groupId: G })), solids));
+  constructor(readonly climb = 0.5, solids: Level['solids'] = [], more: Partial<BattleWithParts> = {}) {
+    this.w = setup([], at(0, 0, -3), levelOf({ ...garden(), ...more }, this.posts.map(([id, x, z]) => spawn(id, at(x, 0, z), PI, { groupId: G })), solids));
     this.b = new Battles(this.w.sim.level);
   }
   enter(): void {
@@ -731,9 +731,9 @@ describe('the caster\'s share of the far lane', () => {
 const who = (id: number, x: number, z: number, cls: NinjaClass = 'blade'): EnemySpawn => ({ id, kind: 'ninja', class: cls, pos: at(x, 0, z), yaw: PI, groupId: G });
 const hpOf = (a: Actor) => (a as unknown as { health: { hp: number; max: number } }).health;
 /** Real people, all of them there from the start: whoever's act has not come waits at his post. The player stands on his spot, whole, and looks at them through the game's kind of camera. */
-function real(people: EnemySpawn[], acts: GardenAct[], waves: { ids: number[] }[], far: number[]) {
-  const battle: Battle = { groupId: G, gap: 0.4, ground: GROUND, acts, waves, lanes: { far } }, he = at(0, 0, 5);
-  const w = arena(people, he, { level: levelOf(battle, people), player: 'stub' }), b = new Battles(w.sim.level), outs: BattleStep[] = [];
+function real(people: EnemySpawn[], acts: GardenAct[], waves: { ids: number[] }[], far: number[], more: Partial<BattleWithParts> = {}, solids: Level['solids'] = []) {
+  const battle: Battle = { groupId: G, gap: 0.4, ground: GROUND, acts, waves, lanes: { far }, ...more }, he = at(0, 0, 5);
+  const w = arena(people, he, { level: levelOf(battle, people, solids), player: 'stub' }), b = new Battles(w.sim.level), outs: BattleStep[] = [];
   const f = {
     w, b, outs, he,
     turn: () => squadFor(w.sim.physics, G).turn!,
@@ -749,7 +749,7 @@ function real(people: EnemySpawn[], acts: GardenAct[], waves: { ids: number[] }[
       hpOf(w.player).hp = hpOf(w.player).max;
       Object.assign(w.player.pos, he);
       const i = scriptedInput([], [], [], 0);
-      Object.assign(i, { cameraPos: at(he.x, 2.6, he.z - 4), aimDir: at(0, 0, 1), cameraPitch: 0, fovY: PI / 3, aspect: 16 / 9 });
+      Object.assign(i, { cameraPos: at(he.x, he.y + 2.6, he.z - 4), aimDir: at(0, 0, 1), cameraPitch: 0, fovY: PI / 3, aspect: 16 / 9 });
       const ctx = w.sim.step(i, FIXED_DT), out = b.step(ctx);
       outs.push(out);
       return out;
@@ -838,6 +838,116 @@ function w3(ids: number[]): number {
   for (const id of ids) most = Math.max(most, (run = id === CASTER ? 0 : run + 1));
   return most;
 }
+
+// ------------------------------------------------------------------------------------------------ the tower: ground only while one of its archers lives
+const BALCONY = [box3(20, 0, 0, 30, 5, 40)];
+const whileArchers = (): Partial<BattleWithParts> => ({ groundWhileAlive: [{ boxes: BALCONY, ids: [...TOWER] }] });
+
+describe('the tower is battle ground only while one of its archers lives', () => {
+  /** The runner over stand-ins, he on the balcony (off GROUND) and the Sorceress perched there. */
+  const up = () => {
+    const p = new Play(0.5, [], whileArchers()), she = p.men.get(K4)!.actor;
+    Object.assign(she.pos, at(28, 5, 30));
+    Object.assign(p.w.player.pos, at(25, 5, 10));
+    const outside = () => p.b.reports()[0].outside, world = p.w.sim.physics;
+    return { p, she, world, outside, cut: () => edgeBetween(p.ctx(), she, p.w.player) };
+  };
+  it('one archer lives: it begins there, and the 10 s outside do not run', () => {
+    // GUARDS shared/battle.ts onActiveGround(): `parts.some(...)`; battle.ts on(), step() `inside`, closeParts() `every`
+    const { p, outside, cut } = up();
+    p.step();
+    expect(p.state()).toBe('fighting');
+    p.run(5);
+    p.hp(TOWER[0], 0);
+    p.hp(TOWER[1], 0);
+    p.run(11);
+    expect([p.state(), outside(), p.resets, cut()]).toEqual(['fighting', 0, 0, false]);
+  });
+  it('the last archer falls, the Sorceress lives up there: outside from the very next step, and it starts over after 10 s', () => {
+    // GUARDS battle.ts closeParts(); shared/battle.ts edgeBetween(): `wrongSide(..., true)`
+    const { p, she, world, outside, cut } = up();
+    p.run(1);
+    for (const id of TOWER) p.hp(id, 0);
+    p.step();
+    expect([outside(), cut()], 'the step of the fall').toEqual([0, true]);
+    p.step();
+    expect(outside(), 'the next step').toBeCloseTo(FIXED_DT, 9);
+    // GUARDS shared/battle.ts wrongSide(): `mine && !his`. She is not astray on her own perch: astray, she would only fly home and never cast (sorcerer.ts)
+    expect(wrongSide(world, she, she.pos.x, she.pos.z)).toBe(false);
+    p.enter();
+    expect(cut(), 'he on the floor: no edge between them').toBe(false);
+    Object.assign(p.w.player.pos, at(25, 5, 10));
+    const s = p.until(() => p.resets > 0, 15);
+    expect(s).toBeGreaterThan(10 - 2 * TICKS);
+    expect(s).toBeLessThan(10 + TICKS);
+  });
+  it('a new attempt gives the balcony back, after the 10 s and after his death', () => {
+    // GUARDS battle.ts restart(): `setGroundPartOff(..., false)` and `r.partsOff.clear()`
+    const { p, outside, cut } = up();
+    const again = () => {
+      for (const id of p.company()) p.men.delete(id); // (the game takes the companies out and puts the archers back)
+      for (const id of TOWER) p.hp(id, 100);
+      p.step();
+      expect([p.state(), cut()]).toEqual(['fighting', false]);
+      p.run(11);
+      expect([p.state(), outside()]).toEqual(['fighting', 0]);
+      for (const id of TOWER) p.hp(id, 0);
+      p.run(1);
+      expect(outside(), 'and it closes again').toBeGreaterThan(0.9);
+    };
+    p.run(1);
+    for (const id of TOWER) p.hp(id, 0);
+    expect(p.until(() => p.resets > 0, 15)).toBeLessThan(10 + 2 * TICKS);
+    again();
+    p.b.restart(G);
+    again();
+  });
+  it('real people: reds and archers fight him up there; the archers dead, no red begins at him and his throw from there does nothing', () => {
+    const post = (id: number, x: number, z: number, cls: NinjaClass): EnemySpawn => ({ ...who(id, x, z, cls), pos: at(x, 5, z) }), wall = WALL[1];
+    const people = [...TOWER.map((id, i) => post(id, 22 + i * 2, 30, 'archer')), post(K4, 28, 36, 'sorcerer'), ...wall.map((id, i) => who(id, 6 + i * 3, 14))];
+    const f = real(people, [{}, { keeper: K4 }], [{ ids: [...wall] }], [...TOWER, K4], whileArchers(), [solid(BALCONY[0])]), { w } = f;
+    Object.assign(f.he, at(20.6, 5, 5)); // (at the balcony's rim, over the floor)
+    const star = (id: number, from: { x: number; y: number; z: number }): number => {
+      const red = f.of(id), hp = hpOf(red).hp;
+      deliverHit(w.ctx(), red, { ...makeHit(w.player, red, { kind: 'shuriken', damage: 1, knockback: 0 }), thrownFrom: { ...from } });
+      return hp - hpOf(red).hp;
+    };
+    f.run(0.5);
+    expect(star(wall[0], f.he), 'thrown from the balcony').toBeGreaterThan(0);
+    // GUARDS shared/battle.ts heldGround(): `everGround(b)`. Off the ground that holds her an archer begins nothing (archer.ts silent)
+    expect(f.run(30, () => f.tells(...TOWER).length > 0 && f.tells(...wall).length > 0), 'both begin at him there').toBe(true);
+    expect(f.b.reports()[0].outside).toBe(0);
+    for (const id of TOWER) f.fell(id);
+    f.step();
+    const told = f.tells(...wall).length;
+    // GUARDS shared/battle.ts hitCrossesEdge() through edgeBetween(). (Another red than before: the star rule turns nobody's first star)
+    expect(star(wall[1], f.he), 'from the balcony').toBe(0);
+    expect(star(wall[1], at(18, 0, 5)), 'from the floor').toBeGreaterThan(0);
+    f.run(8);
+    expect(f.tells(...wall).length).toBe(told);
+    expect(f.b.reports()[0].outside).toBeGreaterThan(7.9);
+    expect(hpOf(f.of(K4)).hp, 'the Sorceress lives').toBeGreaterThan(0);
+  });
+  it('the level check: a post on the tower is on its ground; whom it waits for must be a member', () => {
+    // GUARDS shared/battle.ts partsOf(): `everGround(b)`; battleProblems(): the lines of groundWhileAlive
+    const people = TOWER.map((id, i) => who(id, 22 + i * 2, 30, 'archer')), bare: Battle = { groupId: G, gap: 0.4, ground: GROUND };
+    const problems = (more: Partial<BattleWithParts>) => battleProblems(levelOf({ ...bare, ...more }, people)).length;
+    expect(problems({})).toBe(TOWER.length);
+    expect(problems(whileArchers())).toBe(0);
+    expect(problems({ groundWhileAlive: [{ boxes: BALCONY, ids: [...TOWER, 9999] }] })).toBe(1);
+    expect(problems({ groundWhileAlive: [{ boxes: BALCONY, ids: [] }] })).toBe(1);
+  });
+  it('without such a part the ground is the very list it was', () => {
+    // GUARDS shared/battle.ts everGround(), groundParts(): undefined without parts. (Step for step: every other row of these files)
+    const p = new Play();
+    expect(heldGround(p.w.sim.physics, p.men.get(TOWER[0])!.actor)).toBe(GROUND);
+    p.enter();
+    p.run(1);
+    for (const id of TOWER) p.hp(id, 0);
+    p.run(11);
+    expect([p.state(), p.b.reports()[0].outside]).toEqual(['fighting', 0]);
+  });
+});
 
 // ------------------------------------------------------------------------------------------------ one lane is what it was
 /** shared/turn.ts as it stood before the lanes (base 672d07e9), word for word but for the comments. */

@@ -27,6 +27,8 @@ import { WeaponTip } from './weaponTip';
 import { FootPlants, type SnowContact } from './snowContacts';
 import { WandererLight } from './wandererLight';
 import { spectralPaint, vapor } from './paperVow';
+import type { PeonyWard } from './peonyPose';
+import { cowlPaint, emptyCowl } from './emptyCowl';
 
 /** Horizontal metres from the player. At 300 m a ninja is only ~5 px tall at 1080p. */
 export const CHARACTER_DRAW_DISTANCE = 300;
@@ -135,6 +137,11 @@ class ActorInk {
       if (player?.targetId === v.id || v.castPhase || v.anim === 'cast' || v.anim === 'dead') this.coverage = 1;
       this.rig.sorcerer.resting = this.coverage === 0 && d2 > (CHARACTER_DRAW_DISTANCE + 15) ** 2;
     }
+    if (this.rig.peony) {
+      // The same rule for the gatekeeper: never fade out of a fight.
+      if (player?.targetId === v.id || v.castPhase || v.anim === 'cast' || v.anim === 'dead') this.coverage = 1;
+      this.rig.peony.resting = this.coverage === 0 && d2 > restDistance ** 2;
+    }
     this.wash.lineWeight.value = detail;
     this.costumeLine.visible = detail > 0;
     if (this.bodyLine) this.bodyLine.visible = detail > 0;
@@ -169,6 +176,22 @@ class ActorInk {
       else this.rig.pose(v, dt, dt, time);
       this.wash.charge.value = this.rig.sorcerer.ember;
       this.root.rotation.y = this.rig.yaw;
+      return;
+    }
+    const peony = this.rig.peony;
+    if (peony) {
+      const presence = peony.presence(v);
+      this.root.visible = presence > 0 && this.coverage > 0;
+      this.wash.presence.value = presence;
+      this.wash.portal.value.copy(v.pos).y += 1.1;
+      this.wash.fade.value = this.coverage;
+      this.root.position.copy(v.pos);
+      // Slipped away, she keeps no pose: the next one starts where she lands.
+      if (presence > 0 && !peony.resting) {
+        this.rig.pose(v, dt, dt, time);
+        this.root.rotation.y = this.rig.yaw;
+      } else peony.reset();
+      this.wash.charge.value = peony.power;
       return;
     }
     if (!this.scarf) return;
@@ -257,14 +280,17 @@ class ActorInk {
     scene: T.Scene,
     readonly armoured: boolean,
     veil?: T.BufferGeometry,
+    readonly guardian = false,
   ) {
     this.rig = new Rig(lib, kind, variant, g);
     this.wash = washes(brush);
     this.coats = veil
-      ? (['body', 'line', 'veil'] as const).map((pass) => spectralPaint(this.wash, this.rig.matrices, pass))
+      ? (['body', 'line', 'veil'] as const).map((pass) => guardian
+        ? cowlPaint(this.wash, this.rig.matrices, pass, this.rig.wisp!.cowl)
+        : spectralPaint(this.wash, this.rig.matrices, pass))
       : [false, true].map((hull) => paint(this.wash, this.rig.matrices, hull));
     this.root.name = kind;
-    if (kind !== 'player' && !this.rig.sorcerer) this.weapon = new WeaponTip();
+    if (kind !== 'player' && !this.rig.sorcerer && !this.rig.peony) this.weapon = new WeaponTip();
     if (variant === 'berserker' || variant === 'banditKing') this.cleavers = new CleaverTips();
     this.costumeLine = new T.Mesh(g, this.coats[1]);
     this.root.add(new T.Mesh(g, this.coats[0]), this.costumeLine);
@@ -273,6 +299,14 @@ class ActorInk {
         m.defines.SORCERER = 1;
         m.uniforms.pleat = { value: this.rig.sorcerer.robe.offsets };
         m.uniforms.staffPlane = { value: this.rig.sorcerer.robe.staffPlane };
+      }
+      scene.add(this.root);
+      return;
+    }
+    if (this.rig.peony) {
+      for (const m of this.coats) {
+        m.defines.PEONY = 1;
+        m.uniforms.drape = { value: this.rig.peony.cloth.offsets };
       }
       scene.add(this.root);
       return;
@@ -609,6 +643,12 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private localRotation = new T.Quaternion();
   private iron = new T.MeshBasicMaterial({ vertexColors: true });
   private readonly wispWarm: T.ShaderMaterial[] = [];
+  private cowl(veil: boolean) {
+    const key = veil ? 'cowl-veil' : 'cowl';
+    const shape = this.shapes.get(key) ?? emptyCowl(veil);
+    this.shapes.set(key, shape);
+    return shape;
+  }
   private wispVeil() {
     let veil = this.shapes.get('wisp-veil');
     if (!veil) {
@@ -701,6 +741,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     scene.userData.weaponTips = this.weaponTips;
     scene.userData.cleaverTips = this.cleaverTips;
     scene.userData.snowContacts = this.snowContacts;
+    scene.userData.sorceressWards = this.wards;
     this.hearths.length = this.lamps.length = 0;
     scene.traverse((o) => {
       if (o instanceof T.PointLight) (o.name === 'hearth-light' ? this.hearths : this.lamps).push(o);
@@ -762,8 +803,9 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offSorcererReset = events.on('playerRespawn', () => {
       this.palms.clear();
       this.sorcererTips.clear();
+      this.wards.clear();
       for (const [id, actor] of this.actors) {
-        if (!actor.rig.sorcerer) continue;
+        if (!actor.rig.sorcerer && !actor.rig.peony) continue;
         actor.dispose();
         this.actors.delete(id);
       }
@@ -793,11 +835,13 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private offSorcererReset?: () => void;
   private readonly palms = new Map<number, T.Vector3>();
   private readonly sorcererTips = new Map<number, T.Vector3>();
+  private readonly wards = new Map<number, PeonyWard>();
   private lodFrame = 0;
   sync(views: readonly CharacterView[], dt: number, time: number) {
     this.lastSync = time;
     this.palms.clear();
     this.sorcererTips.clear();
+    this.wards.clear();
     this.cleaverTips.clear();
     this.snowContacts.clear();
     this.clearBlade();
@@ -818,13 +862,16 @@ export class InkCharacterRenderer implements CharacterRenderer {
       const variant = v.kind === 'shogun' ? v.boss : v.kind === 'ninja' ? (v.ninjaClass ?? 'blade') : undefined;
       const temple = variant === 'shogun' && v.height > 2;
       const armoured = temple || (variant === 'heavy' && v.guard !== undefined);
-      if (!actor || actor.kind !== v.kind || actor.variant !== variant || actor.armoured !== armoured) {
+      // The tomb guardian retains maxHp 3 even on its final life. A summoned
+      // Paper Vow has maxHp 1, including when it inherits a recycled actor id.
+      const guardian = variant === 'wisp' && v.maxHp === 3;
+      if (!actor || actor.kind !== v.kind || actor.variant !== variant || actor.armoured !== armoured || actor.guardian !== guardian) {
         actor?.dispose();
         const key = temple ? 'templeMaster' : armoured ? 'armouredHeavy' : (variant ?? v.kind);
-        const shape = this.shapes.get(key) ?? model(v.kind, variant, armoured);
-        this.shapes.set(key, shape);
-        const veil = variant === 'wisp' ? this.wispVeil() : undefined;
-        actor = new ActorInk(v.kind, variant, this.library, this.bindMesh, shape, this.brush, this.scene, armoured, veil);
+        const shape = guardian ? this.cowl(false) : this.shapes.get(key) ?? model(v.kind, variant, armoured);
+        if (!guardian) this.shapes.set(key, shape);
+        const veil = guardian ? this.cowl(true) : variant === 'wisp' ? this.wispVeil() : undefined;
+        actor = new ActorInk(v.kind, variant, this.library, this.bindMesh, shape, this.brush, this.scene, armoured, veil, guardian);
         if (v.kind === 'player') {
           // The load-time exposure pass draws hidden children. Use the real
           // cleaver geometry and iron program, never a projectile-pool entry.
@@ -871,6 +918,12 @@ export class InkCharacterRenderer implements CharacterRenderer {
         else if (posed) (actor.plants ??= new FootPlants()).sample(v, time, actor.root, actor.rig, this.snowContacts);
       }
       if (v === player && actor.scarf?.mesh.visible) scarf = actor.scarf;
+      if (actor.rig.peony) {
+        // Kept while her ward is down: the lights and the mend still need it.
+        if (actor.root.visible && v.hp > 0 && v.anim !== 'dead')
+          this.wards.set(v.id, actor.rig.peony.publish(actor.rig, actor.root));
+        continue;
+      }
       if (v.boss === 'shogun' && actor.root.visible) {
         const { quaternion, position } = actor.root;
         const { sword, offhand } = actor.rig.parts;
@@ -914,6 +967,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     seen.clear();
     for (const p of ps) {
       if (p.kind === 'fireBolt') continue; // Ink ball and smoke are both VFX-owned.
+      if (p.kind === 'light') continue; // So are the Sorceress's lights: never a red star.
       seen.add(p.id);
       let g = this.stars.get(p.id);
       if (!g) {
@@ -977,6 +1031,8 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.palms.clear();
     this.sorcererTips.clear();
     this.offSorcererReset?.();
+    this.wards.clear();
+    if (this.scene?.userData.sorceressWards === this.wards) delete this.scene.userData.sorceressWards;
     if (this.scene?.userData.sorcererTips === this.sorcererTips) delete this.scene.userData.sorcererTips;
     if (this.scene?.userData.sorcererPalms === this.palms) {
       delete this.scene.userData.sorcererPalms;

@@ -191,6 +191,7 @@ export const pondCrossingAfterStretch: PostStretchJob = (level, _parts, stretch)
     const laidParapets: Solid[] = parapets.map((box) => ({ box, material: 'stone', tag: C.parapetTag, group: C.group, id: alloc(), leg: 2, slideTop: true }));
     const laidPosts: Solid[] = posts.map((box) => ({ box, material: 'stone', tag: C.postTag, group: C.group, id: alloc(), leg: 2, slideTop: true }));
     const laid = [...laidDeck, ...laidParapets, ...laidPosts];
+    for (const s of [...stones, landing]) (stretch.replaced ??= []).push({ kind: 'solid', id: s.id, by: BY });
     for (const s of laid) {
       if (taken.has(s.id)) throw new Error(`pond crossing: solid id ${s.id} is taken`);
       (stretch.replaced ??= []).push({ kind: 'solid', id: s.id, by: BY, added: true });
@@ -221,6 +222,7 @@ export const pondCrossingAfterStretch: PostStretchJob = (level, _parts, stretch)
     const laidParapets: Solid[] = parapets.map((box) => ({ box, material: 'stone', tag: C.parapetTag, group: POND_SOUTH.group, id: nextId--, leg: 2, slideTop: true }));
     const laidPosts: Solid[] = posts.map((box) => ({ box, material: 'stone', tag: C.postTag, group: POND_SOUTH.group, id: nextId--, leg: 2, slideTop: true }));
     const laid = [...laidDeck, ...laidParapets, ...laidPosts];
+    for (const s of old) (stretch.replaced ??= []).push({ kind: 'solid', id: s.id, by: BY_SOUTH, removed: true });
     for (const s of laid) {
       if (taken.has(s.id)) throw new Error(`south pond bridge: solid id ${s.id} is taken`);
       (stretch.replaced ??= []).push({ kind: 'solid', id: s.id, by: BY_SOUTH, added: true });
