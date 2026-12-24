@@ -38,10 +38,10 @@ export const MOURNERS = {
    *  without the pieces that stand there */
   bare: false,
   /** the five enemies, separate from the place (only with `on`) */
-  guards: false,
+  guards: true,
   /** the classes whose own part in a battle is still missing (`BATTLE_READY`, mechanics/shared/battle.ts): with `guards` on, the five without these
    *  stand here. A coder is done: his class goes from this list, nothing else changes. All five must be in before the fight counts for the user */
-  waiting: ['heavy', 'wisp'] as string[],
+  waiting: [] as string[],
   /** the fight's rules (the lead's): the knight strikes first, nothing of theirs for 1.5 s, only one within 6 m of him for the first 5 s. `strip`: m, how
    *  deep each box of its ground is (`mournersGround`) */
   battle: { gap: 0.4, pressing: { max: 2, within: 6 }, quiet: 1.5, first: 7712, alone: 5, strip: 1.7 },
@@ -93,7 +93,6 @@ export const MOURNERS = {
       stone(111.4, 555.1, 0.78, 6),
       stone(113.5, 556.5, 0.68, 339),
       stone(113.8, 566.5, 0.75, 196),
-      stone(113.8, 568.9, 0.62, 192),
       stone(115.7, 567.6, 0.7, 207),
       stone(115.8, 560.0, 0.72, 276),
       stone(116.1, 557.9, 0.64, 301),
@@ -101,7 +100,6 @@ export const MOURNERS = {
       // (at the back of the hollow, higher. None in its corner by (118, 566): it stood half on the rock's foot, with no room behind it)
       stone(118.0, 559.0, 1.2, 283),
       stone(118.0, 561.3, 1.05, 261),
-      stone(118.3, 563.6, 1.16, 243),
       stone(120.2, 562.6, 1.12, 255),
       stone(120.4, 560.3, 1.02, 271),
       // THE RING along the clearing's edge, from the hollow behind the tree to the way in; the last six stand in the bamboo's own edge beside
@@ -193,7 +191,9 @@ export function mournersGround(): Box3[] {
       if (lo > hi) return;
       for (const q of a.z === b.z ? [a.x, b.x] : [lo, hi].map((w) => a.x + ((b.x - a.x) * (w - a.z)) / (b.z - a.z))) [x0, x1] = [Math.min(x0, q), Math.max(x1, q)];
     });
-    return box3(Math.floor(x0 * 1000) / 1000, 50, r3(z0), Math.ceil(x1 * 1000) / 1000, 90, r3(z1));
+    // (keep the uncut 50.3 deg south-bank corner at (112.8, 553.5), 1.47 m above floor, outside the battle's ground so it cannot be a shelter from the knight)
+    const maxX = z1 <= 554.5 ? Math.min(x1, 111.5) : x1;
+    return box3(Math.floor(x0 * 1000) / 1000, 50, r3(z0), Math.ceil(maxX * 1000) / 1000, 90, r3(z1));
   });
   return [...boxes, ...five.flatMap((p) => p.ground ?? []).map(([x0, x1, z0, z1]) => box3(x0, 50, z0, x1, 90, z1))];
 }
@@ -358,17 +358,25 @@ export const mournersAfterStretch: PostStretchJob = (level, _parts, stretch) => 
     rec.guards = { ids: five.map((e) => e.id), group };
     if (five.length) {
       const B = M.battle;
+      const standBy = [7714, 7715].filter((id) => five.some((e) => e.id === id)).map((id) => ({ id, fallen: 1 }));
       const battle: Battle = {
         groupId: group,
         gap: B.gap,
         pressing: { ...B.pressing },
-        ground: mournersGround(),
+        ground: battleGround,
         opening: { quiet: B.quiet, ...(five.some((e) => e.id === B.first) ? { first: B.first } : {}), alone: B.alone, mourning: true },
+        ...(standBy.length && standBy.length < five.length ? { standBy } : {}),
         wisps: { from: feet(M.wisps.x, M.wisps.z) },
         well: feet(M.well.x, M.well.z),
       };
       level.battles = [...(level.battles ?? []), battle];
     }
   }
+  // (QUIET_PLACES: any hunt whose bounds overlap the Mourners' ground marks it quiet so no outside hunter strikes into the graveyard)
+  const quietDiscs = mournersGround().map((b) => ({
+    pos: { x: r3((b.min.x + b.max.x) / 2), y: r3(hf.height((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2)), z: r3((b.min.z + b.max.z) / 2) },
+    radius: r3(Math.hypot((b.max.x - b.min.x) / 2, (b.max.z - b.min.z) / 2) + 0.5),
+  }));
+  for (const h of level.hunts ?? []) h.quiet = [...(h.quiet ?? []), ...quietDiscs];
   MOURNERS_OF.set(level, rec);
 };

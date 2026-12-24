@@ -30,8 +30,8 @@ const T = 1_800_000;
 const STONES: readonly (readonly [x: number, z: number, h: number, faces: number, lean?: number])[] = [
   [102.5, 550.6, 0.72, 44], [102.8, 552.8, 0.64, 50], [102.9, 555.3, 0.78, 61], [104.9, 551.7, 0.68, 39], [105.3, 554.3, 0.75, 48], [107.3, 555.6, 0.62, 44],
   [107.4, 553.0, 0.7, 32], [109.3, 554.4, 0.72, 24], [109.3, 556.9, 0.64, 38], [111.4, 555.1, 0.78, 6], [113.5, 556.5, 0.68, 339], [113.8, 566.5, 0.75, 196],
-  [113.8, 568.9, 0.62, 192], [115.7, 567.6, 0.7, 207], [115.8, 560.0, 0.72, 276], [116.1, 557.9, 0.64, 301], [116.2, 565.0, 0.78, 222], [118.0, 559.0, 1.2, 283],
-  [118.0, 561.3, 1.05, 261], [118.3, 563.6, 1.16, 243], [120.2, 562.6, 1.12, 255], [120.4, 560.3, 1.02, 271],
+  [115.7, 567.6, 0.7, 207], [115.8, 560.0, 0.72, 276], [116.1, 557.9, 0.64, 301], [116.2, 565.0, 0.78, 222], [118.0, 559.0, 1.2, 283],
+  [118.0, 561.3, 1.05, 261], [120.2, 562.6, 1.12, 255], [120.4, 560.3, 1.02, 271],
 ];
 /** the ring along the clearing's edge: every one low */
 const EDGE: typeof STONES = [
@@ -694,7 +694,7 @@ for (const seed of SEEDS)
       expect(mine.length).toBe(1);
       const { ground, wisps, well, ...rules } = mine[0];
       // (7712: the knight)
-      expect(rules).toEqual({ groupId: 7701, gap: 0.4, pressing: { max: 2, within: 6 }, opening: { quiet: 1.5, first: 7712, alone: 5, mourning: true } });
+      expect(rules).toEqual({ groupId: 7701, gap: 0.4, pressing: { max: 2, within: 6 }, opening: { quiet: 1.5, first: 7712, alone: 5, mourning: true }, standBy: [{ id: 7714, fallen: 1 }, { id: 7715, fallen: 1 }] });
       expect([wisps!.from.x, wisps!.from.z]).toEqual([...WISPS]);
       expect([well!.x, well!.z]).toEqual([95.2, 563.1]);
       for (const p of [wisps!.from, well!]) expect(Math.abs(p.y - hf.height(p.x, p.z))).toBeLessThanOrEqual(CM);
@@ -711,7 +711,8 @@ for (const seed of SEEDS)
       for (let x = 80; x <= 128; x += 0.25)
         for (let z = 540; z <= 586; z += 0.25) {
           const on = onGround(ground!, x, z);
-          const drawn = inMourners(x, z) || (x >= FLOOR.x0 && x <= FLOOR.x1 && z >= FLOOR.z0 && z <= FLOOR.z1);
+          const bankCorner = x > 111.5 && z < 554.5;
+          const drawn = (!bankCorner && inMourners(x, z)) || (x >= FLOOR.x0 && x <= FLOOR.x1 && z >= FLOOR.z0 && z <= FLOOR.z1);
           if (drawn && !on) missed.push(`(${x}, ${z})`);
           if (on && !drawn) past = Math.max(past, toLine(x, z));
         }
@@ -724,8 +725,7 @@ for (const seed of SEEDS)
       const says = battleProblems(G).filter((t) => t.startsWith('Battle 7701'));
       const lacks = says.flatMap((t) => /: \d+ \((\w+)\) is of a class that has no part/.exec(t)?.[1] ?? []);
       console.log(`MOURNERS seed ${seed} the battle: ${ground!.length} boxes, at most ${past.toFixed(2)} m past the drawn ground; still without a part: ${[...new Set(lacks)].join(', ') || 'nobody'}`);
-      // (while QUIET_PLACES.read is still false on main, battleProblems warns that hunters do not read quiet places yet; once hunters read them, any overlap fails here)
-      expect(says.filter((t) => !/is of a class that has no part|no hunter reads quiet places yet/.test(t))).toEqual([]);
+      expect(says).toEqual([]);
       expect(past).toBeLessThanOrEqual(2.6);
       expect([...new Set(lacks)].sort()).toEqual([...MOURNERS.waiting].sort());
       if (seed !== 1) return;
