@@ -89,8 +89,10 @@ function pagoda(up: number): { rooms: Box3; whole: Box3 } {
   const A = pagodaAt(), B = A.balcony, y0 = P.floor + up - 0.5, y1 = P.floor + up + 9.3;
   return { rooms: box3(A.x - ROOMS.x, y0, A.z - ROOMS.z, A.x + ROOMS.x, y1, A.z + ROOMS.z), whole: flat(B, y0, y1) };
 }
+/** a ground less what is never part of one: the pagoda's rooms (a passage), and the way in with its steps, where the entrance shrine's quiet is */
+const less = (ground: readonly Box3[], up: number): Box3[] => [pagoda(up).rooms, flat(P.terrace.floor, 0, 1), flat(P.terrace.down, 0, 1)].reduce<Box3[]>((g, hole) => without(g, hole), [...ground]);
 /** (from 1.6 m under the floor, for the ice and the small lake lie lower, to over the ruin's and the path's highest place) */
-const groundOf = (g: GardenGroup, up: number): Box3[] => without(P.grounds[g].map((r) => flat(r, P.floor + up - 1.6, P.floor + up + 9.3)), pagoda(up).rooms);
+const groundOf = (g: GardenGroup, up: number): Box3[] => less(P.grounds[g].map((r) => flat(r, P.floor + up - 1.6, P.floor + up + 9.3)), up);
 
 /** The groups' places on this level, or null if the garden is not built. */
 export function groupStage(level: Level): GardenGroups | null {
@@ -157,11 +159,8 @@ export function groupStage(level: Level): GardenGroups | null {
   };
 }
 
-/** What `Battle` has for the four groups as soon as the runner's branch is on main (agreed with the Enemies coder, 24 Dec); until then this says it. */
-export type GroupsBattle = Battle & { starts?: Box3; strip?: number; acts?: (NonNullable<Battle['acts']>[number] & { ground?: Box3[]; second?: number; ends?: 'all'; press?: number })[] };
-
 /** On the finished level with the garden built: the four keepers at their places, the battle, and the temple's gate waiting for them. Returns the battle. */
-export function placeGardenGroups(level: Level): GroupsBattle {
+export function placeGardenGroups(level: Level): Battle {
   const stage = groupStage(level), gate = level.barredGates?.find((g) => g.id === COURT_GATE.id), posted = COURT_POSTS.map((p) => p.id), E = level.spawns.enemies;
   if (!stage || E.filter((e) => posted.includes(e.id)).length !== posted.length || !gate?.keepers) throw new Error("the garden's groups: its doors, its posts or its gate are not on this level");
   if (E.some((e) => CLASS.has(e.id) && !posted.includes(e.id))) throw new Error("the garden's groups: somebody has one of their ids");
@@ -176,10 +175,10 @@ export function placeGardenGroups(level: Level): GroupsBattle {
   // THE GATE waits for the four by name. THAT ALONE IS NOT ENOUGH IN WINTER, which ends when all seven are down: the game opens it as the battle is won
   level.barredGates = level.barredGates!.map((g) => (g === gate ? { ...g, groups: [GARDEN_GROUP], only: first } : g));
   const T = pagoda(up), far = GROUPS.flatMap((g): number[] => [...C[g].posted, ...(C[g].caster === undefined ? [] : [C[g].caster as number])]);
-  const battle: GroupsBattle = {
+  const battle: Battle = {
     groupId: GARDEN_GROUP, gap: 0.4, starts: stage.mark, strip: 4,
     // (all four together: whoever reads only this one still knows where the battle can be)
-    ground: without([flat({ ...P.bounds, x0: P.hallCorner.x }, P.floor + up - 1.6, P.floor + up + 9.3), flat({ ...P.bounds, x1: P.hallCorner.x, z0: P.hallCorner.z }, P.floor + up - 1.6, P.floor + up + 9.3)], T.rooms),
+    ground: less([flat({ ...P.bounds, x0: P.hallCorner.x }, P.floor + up - 1.6, P.floor + up + 9.3), flat({ ...P.bounds, x1: P.hallCorner.x, z0: P.hallCorner.z }, P.floor + up - 1.6, P.floor + up + 9.3)], up),
     // THE PAGODA: its inside, up to 1 m under the balcony's floor, is a passage, the first 2.5 s of each visit free; over that line it is ground while one of autumn's archers lives
     passage: [{ boxes: [T.rooms], below: up + LINE, grace: 2.5 }],
     groundWhileAlive: [{ boxes: [T.whole], ids: [...C[3].posted], above: up + LINE }],
