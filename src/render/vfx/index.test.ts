@@ -70,6 +70,17 @@ const runner = (anim: CharacterView['anim'], speed: number, grounded = true) => 
 } as CharacterView);
 
 describe('garden weather', () => {
+  it('moves snow and pollen through a frozen fight, holds on pause, and falls back to sim time', () => {
+    const { scene, vfx } = harness();
+    vfx.setSnowIntensity(1); vfx.setPollenIntensity(1);
+    const times = () => ['Ink snow', 'Ink pollen'].map(name =>
+      (scene.getObjectByName(name) as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms.time.value);
+    for (const visualTime of [10, 10.27, 10.27]) {
+      vfx.setWeatherTime(visualTime); vfx.update(0, [], 4);
+      expect(times()).toEqual([visualTime, visualTime]);
+    }
+    vfx.update(0, [], 4); expect(times()).toEqual([4, 4]);
+  });
   it('samples texel centres, blends both axes and leaves the rest of the valley alone', () => {
     const data = new Uint8Array(16);
     data[0] = data[5] = data[10] = data[15] = 255;

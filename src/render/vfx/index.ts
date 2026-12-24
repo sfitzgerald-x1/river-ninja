@@ -279,6 +279,9 @@ export class InkVfx implements VfxSystem {
   private sample?: GroundSampler;
   private snow?: Snow;
   private pollen?: Pollen;
+  private weatherTime?: number;
+  /** Next frame only: snow and pollen follow the scenery through entrances, not the frozen fight. */
+  setWeatherTime(time: number) { this.weatherTime = time; }
   private pollenOverride?: number;
   private scene?: T.Scene;
   private level?: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns'>>;
@@ -3024,6 +3027,8 @@ export class InkVfx implements VfxSystem {
     }
   }
   update(dt: number, views: readonly CharacterView[], time: number, projectiles?: readonly ProjectileView[], fireZones?: readonly FireZoneView[]) {
+    const weatherTime = this.weatherTime ?? time;
+    this.weatherTime = undefined;
     this.burstBudget = burstChecksPerFrame;
     // The cleanups queued before the last drawn frame: that frame showed their step; from this one, gone.
     this.endsAfter.run(this.endEncounterFn); this.warningsAfter.run(this.clearWarningsFn);
@@ -3066,7 +3071,7 @@ export class InkVfx implements VfxSystem {
     // Falling snow by altitude; at zero intensity it is hidden and costs nothing.
     // Under a roof (the live physics' solids, else the level's) it never falls.
     const snow = this.stockSnowIntensity;
-    this.snow?.update(snow, time, this.camera, this.scene?.fog, snow > 0 ? this.physics ?? this.levelPhysics() : undefined);
+    this.snow?.update(snow, weatherTime, this.camera, this.scene?.fog, snow > 0 ? this.physics ?? this.levelPhysics() : undefined);
     let pollen = this.pollenIntensity;
     if (this.garden && this.pollenOverride === undefined) {
       const b = this.garden.bounds, { x, z } = this.camera.position;
@@ -3074,7 +3079,7 @@ export class InkVfx implements VfxSystem {
       const edge = Math.min(x - b.x, z - b.y, b.x + 1 / b.z - x, b.y + 1 / b.w - z);
       pollen = Math.max(pollen, .16 * T.MathUtils.smoothstep(edge, 0, 6));
     }
-    this.pollen?.update(pollen, time, this.camera, this.scene?.fog);
+    this.pollen?.update(pollen, weatherTime, this.camera, this.scene?.fog);
     const he = this.player; if (he) { this.heart.x = he.pos.x; this.heart.y = he.pos.y + 0.72 * he.height; this.heart.z = he.pos.z; } this.wells.update(time, he ? this.heart : undefined);
     this.wards?.update(time, this.player?.pos ?? null, views);
     if (!he || this.ended) this.wave.clear();
