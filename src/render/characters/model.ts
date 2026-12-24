@@ -880,6 +880,9 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
         const down = 0.101 - height;
         shoe.push([0, depth * 0.86 + down * 0.51, down * 0.86 - depth * 0.51, width, height]);
       }
+      // Close the heel: otherwise the trailing boot shows the floor
+      // through its back when the ankle rolls forward off the stone.
+      if (variant === 'shogun') shoe.unshift([0, shoe[0][1], shoe[0][2], 0]);
       b.loft(black, shoe, 12, 0.002, [1, 0, 0], true);
       b.oval(40, 0, 0.006, -0.049, 0.109, 0.069, 0.092, 0.003);
     }
