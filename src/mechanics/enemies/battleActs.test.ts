@@ -1309,6 +1309,64 @@ describe('the garden by quarters: who comes at him', () => {
     g.run(2);
     expect(bows.filter((id) => heldTo(g.turn()).get(id) === Infinity)).toEqual([]);
   });
+  it('groundWhileAlive with act-company archers (Garrison 9b55164c, Lead e2ddeb8e): accepted by battleProblems (unknown id still refused); balcony is outside in spring, ground in autumn while an archer lives, outside again after the last falls and after restart', () => {
+    // GUARDS shared/battle.ts battleProblems(): planned ids in acts[k].company; battle.ts syncDeferredParts/closeParts
+    const AUTUMN_BOWS = [9085, 9086, 9087, 9088];
+    const BALCONY_BOX = [box3(20, 0, 10, 28, 0, 20)];
+    const actSpec: Battle = {
+      groupId: G,
+      gap: 0.4,
+      ground: GROUND,
+      groundWhileAlive: [{ boxes: BALCONY_BOX, ids: AUTUMN_BOWS, above: 4 }],
+      acts: [{ keeper: K2 }, { keeper: K3, company: AUTUMN_BOWS }],
+      waves: [],
+    };
+    const l = levelOf(actSpec, [spawn(K2, at(0, 0, 15), PI, { groupId: G }), spawn(K3, at(0, 0, 20), PI, { groupId: G })]);
+    // 1. battleProblems accepts AUTUMN_BOWS in acts[1].company, and still refuses an id neither spawned nor planned
+    expect(battleProblems(l).filter((m) => m.includes('groundWhileAlive'))).toEqual([]);
+    const bad = levelOf({ ...actSpec, groundWhileAlive: [{ boxes: BALCONY_BOX, ids: [...AUTUMN_BOWS, 9999], above: 4 }] }, l.spawns.enemies);
+    expect(battleProblems(bad).filter((m) => m.includes('groundWhileAlive'))).toEqual([expect.stringMatching(/9999, who is not one of its members/)]);
+    // 2. Runner: in act 1 (spring, before AUTUMN_BOWS arrive), standing on balcony (y=5 >= above=4) is OUTSIDE
+    const w = setup([], at(0, 0, 10), l), b = new Battles(w.sim.level);
+    const k2 = man(K2, 0, 15), k3 = man(K3, 0, 20);
+    const bows = AUTUMN_BOWS.map((id, i) => man(id, 24, 12 + i * 2));
+    let spawnedBows = false;
+    const stepAt = (x: number, y: number, z: number, secs: number) => {
+      for (let i = 0; i < Math.round(secs * 60); i++) {
+        Object.assign(w.player.pos, { x, y, z });
+        w.player.vel.y = 0;
+        w.step(emptyInput());
+        Object.assign(w.player.pos, { x, y, z });
+        const actors = [w.player, k2.actor, k3.actor, ...(spawnedBows ? bows.map((m) => m.actor) : [])];
+        const res = b.step({ ...w.ctx(), actors });
+        if (res.arrivals?.some((a) => a.ids.includes(AUTUMN_BOWS[0]))) spawnedBows = true;
+      }
+    };
+    stepAt(0, 0, 10, 0.2); // start act 1 on GROUND
+    expect(b.reports()[0].state).toBe('fighting');
+    stepAt(24, 5, 15, 2); // balcony during spring -> outside clock runs!
+    expect(b.reports()[0].outside, 'spring: balcony is outside').toBeGreaterThan(1.9);
+    // 3. Fall K2 -> act 2 (autumn) opens after actGapSec -> AUTUMN_BOWS arrive -> balcony is GROUND (clock stops)
+    k2.hp = 0;
+    stepAt(0, 0, 10, GARDEN.actGapSec + 0.5);
+    expect(spawnedBows, 'autumn archers arrived').toBe(true);
+    const beforeAutumnBalcony = b.reports()[0].outside;
+    stepAt(24, 5, 15, 2); // balcony during autumn with archers alive -> GROUND!
+    expect(b.reports()[0].outside, 'autumn with archers alive: balcony is ground').toBeCloseTo(beforeAutumnBalcony, 2);
+    // 4. Last autumn archer falls -> balcony is OUTSIDE again from the next step
+    for (const m of bows) m.hp = 0;
+    stepAt(24, 5, 15, 2);
+    expect(b.reports()[0].outside, 'after last autumn archer falls: balcony is outside again').toBeGreaterThan(beforeAutumnBalcony + 1.8);
+    // 5. After restart (new attempt in spring), balcony is OUTSIDE again until autumn comes
+    b.restart(G);
+    k2.hp = 100;
+    k3.hp = 100;
+    for (const m of bows) m.hp = 100;
+    spawnedBows = false;
+    stepAt(0, 0, 10, 0.2);
+    stepAt(24, 5, 15, 2);
+    expect(b.reports()[0].outside, 'after restart in spring: balcony is outside again').toBeGreaterThan(1.9);
+  });
 });
 
 describe('the wave of petals', () => {
