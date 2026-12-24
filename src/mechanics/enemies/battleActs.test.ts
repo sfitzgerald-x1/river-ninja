@@ -2,12 +2,13 @@
 // `farShare`, `pause`). Where only the runner's clocks are in question the people are stand-ins that live, bleed and fall as they are told; the ring, the keepers who wait, the
 // break-off, and acts 1 and 3 are the real classes. (Acts 2 and 4 are stand-ins only: bandits and wisps have no part of their own in a battle in acts yet.)
 import { describe, expect, it } from 'vitest';
-import type { Actor, Battle, EnemySpawn, Level, NinjaClass } from '../../core/contract';
+import type { Actor, Battle, EnemySpawn, Level, NinjaClass, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { angleDiff, box3, distXZ, Rng, yawOf, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
+import type { ArcherActor } from '../archer';
 import { arena } from '../archer/testkit';
 import { BERSERKER } from '../berserker/tuning';
 import { createCombatKit } from '../combat';
@@ -887,13 +888,14 @@ function real(people: EnemySpawn[], acts: GardenAct[], waves: { ids: number[] }[
     tells: (...of: number[]) => w.events('enemyTelegraph', (e) => of.includes(e.enemyId as number)),
     /** What the enemies have in the air. */
     air: () => w.sim.projectiles.filter((q) => q.alive() && !q.view().stuck && q.view().owner === 'enemy'),
+    camera() {
+      const s = Math.sin(f.look.yaw), c = Math.cos(f.look.yaw);
+      return Object.assign(scriptedInput([], [], [], f.look.yaw), { cameraPos: at(he.x - s * 4, he.y + 2.6, he.z - c * 4), aimDir: at(s, 0, c), cameraPitch: 0, fovY: PI / 3, aspect: 16 / 9 });
+    },
     step(): BattleStep {
       hpOf(w.player).hp = hpOf(w.player).max;
       Object.assign(w.player.pos, he);
-      const s = Math.sin(f.look.yaw), c = Math.cos(f.look.yaw);
-      const i = scriptedInput([], [], [], f.look.yaw);
-      Object.assign(i, { cameraPos: at(he.x - s * 4, he.y + 2.6, he.z - c * 4), aimDir: at(s, 0, c), cameraPitch: 0, fovY: PI / 3, aspect: 16 / 9 });
-      const ctx = w.sim.step(i, FIXED_DT), out = b.step(ctx);
+      const ctx = w.sim.step(f.camera(), FIXED_DT), out = b.step(ctx);
       outs.push(out);
       return out;
     },
@@ -1644,9 +1646,10 @@ describe('the garden by quarters: who comes at him', () => {
     expect(words(0.1)).toBe(1);
   });
   const up = (f: ReturnType<typeof real>, of: readonly number[]) => of.filter((id) => (f.of(id) as Member).hp!() > 0);
-  it('of four archers one at a time may shoot; her turn passes on, and at once when she falls', () => {
-    // GUARDS Garden.bows
+  it('of four archers without couldDraw one at a time may shoot; her turn passes on, and at once when she falls', () => {
+    // GUARDS Garden.bows: the original rotation when nobody answers the readiness question.
     const bows = ids(9020, 4), f = real([...bows.map((id, i) => who(id, i * 6 - 9, 30, 'archer')), who(K2, 0, 38)], [{ keeper: K2, company: bows, press: 4 } as GardenAct], [], bows);
+    for (const id of bows) Object.assign(f.of(id), { couldDraw: undefined });
     const free = () => up(f, bows).filter((id) => heldTo(f.turn()).get(id) !== Infinity), had = new Set<number>();
     f.run(0.1); // (they are called in the first step and down in the second)
     f.run(25, () => {
@@ -1806,6 +1809,136 @@ describe('the garden by quarters: who comes at him', () => {
     stepAt(0, 0, 10, 0.2);
     stepAt(24, 5, 15, 2);
     expect(b.reports()[0].outside, 'after restart in spring: balcony is outside again').toBeGreaterThan(1.9);
+  });
+});
+
+describe('ready bows', () => {
+  type Bow = { couldDraw(ctx: SimContext): boolean; tryDraw(ctx: SimContext, P: Vec3, bow: Vec3): boolean };
+  /** `n` real archers at their posts, all with a clear line; who of them could draw is `ready` alone (and whoever is not in it does not). */
+  const line = (n: number, able: (bows: number[]) => number[], behind = false) => {
+    const bows = ids(9060, n), ready = new Set(able(bows)), z = 24;
+    const f = real(bows.map((id, i) => {
+      const x = (i - (n - 1) / 2) * 4;
+      return { ...who(id, x, z, 'archer'), fodder: behind, guardBox: box3(x - 1.5, 0, z - 1.5, x + 1.5, 3, z + 1.5) };
+    }), [{ company: bows, press: 4, maxAlive: 16 } as GardenAct], [], bows);
+    for (const id of bows) {
+      const her = f.of(id) as unknown as Bow, draw = her.tryDraw.bind(her);
+      const stub: Bow = { couldDraw: () => ready.has(id), tryDraw: (...a) => ready.has(id) && draw(...a) };
+      Object.assign(her, stub);
+    }
+    const g = {
+      f, bows, ready,
+      only(id: number): void {
+        ready.clear();
+        ready.add(id);
+      },
+      /** Who may begin a draw. */
+      free: () => bows.filter((id) => heldTo(f.turn()).get(id) !== Infinity),
+      drew: () => f.tells(...bows).map((e) => e.p.enemyId as number),
+      /** Never two draws at once, and none begun under an arrow in the air. */
+      step(): void {
+        const before = g.drew().length, flying = f.air().length;
+        f.step();
+        expect(bows.filter((id) => (f.of(id) as unknown as ArcherActor).drawStartedAt() !== null).length, 'draws at once').toBeLessThanOrEqual(1);
+        if (g.drew().length > before) expect(flying, 'arrows in the air as a draw begins').toBe(0);
+        expect(f.turn().stats).toMatchObject({ clashes: 0, overran: 0 });
+      },
+      run(secs: number, each: () => boolean | void = () => {}): boolean {
+        for (let i = 0; i < Math.round(secs / FIXED_DT); i++) {
+          g.step();
+          if (each() === true) return true;
+        }
+        return false;
+      },
+      /** The next one to draw, within `secs`. */
+      next(secs: number): number | undefined {
+        const before = g.drew().length;
+        g.run(secs, () => g.drew().length > before);
+        return g.drew()[before];
+      },
+    };
+    if (behind) f.look.yaw = PI;
+    g.run(0.1); // (called in the first step, down in the second)
+    return g;
+  };
+
+  it('nine archers, two of whom could draw: they alternate, and no step of the turn goes to anybody else', () => {
+    // GUARDS Garden.bows: `ready = landed.filter(could)`
+    const g = line(9, (b) => [b[3], b[7]]), [a, b] = [...g.ready];
+    let wasted = 0;
+    g.run(20, () => {
+      const free = g.free();
+      if (free.length !== 1 || !g.ready.has(free[0])) wasted++;
+    });
+    const drew = g.drew();
+    expect(wasted, 'steps in which the turn was not with exactly one who could draw').toBe(0);
+    expect(drew.length).toBeGreaterThan(4);
+    expect(drew).toEqual(drew.map((_, i) => ((i % 2 === 0) === (drew[0] === a) ? a : b)));
+  });
+  it('she can no longer draw before she has begun: one step later the turn is with another who could', () => {
+    // GUARDS Garden.bows: `!could(b.id)`
+    const g = line(3, (b) => [b[0], b[2]]), [her] = g.free(), other = [...g.ready].find((id) => id !== her)!;
+    expect([g.free().length, g.ready.has(her), g.drew()]).toEqual([1, true, []]);
+    g.only(other);
+    g.step();
+    expect(g.free()).toEqual([other]);
+    expect(g.next(2)).toBe(other);
+  });
+  it('a draw under way is kept to the end of its arrow; the next is the one who could draw, not the next of the roster', () => {
+    // GUARDS Garden.bows: `turn?.holds(b.id)`
+    const g = line(3, (b) => [b[0]]), [her, , other] = g.bows;
+    expect(g.next(3)).toBe(her);
+    g.only(other);
+    expect(g.run(3, () => {
+      if (!g.f.turn().holds(her)) return true;
+      expect(g.free()).toEqual([her]);
+      return false;
+    }), 'her turn ends').toBe(true);
+    expect(g.f.w.releases(her).length, 'she has shot').toBe(1);
+    expect(g.next(2)).toBe(other);
+  });
+  it('nobody could draw for 5 s: the first who can warns within 0.5 s', () => {
+    // GUARDS Garden.bows: `joinAt` (no fresh `joinAfter` as she is let go)
+    const g = line(4, () => []);
+    g.run(5, () => { expect(g.free()).toEqual([]); });
+    expect(g.drew()).toEqual([]);
+    g.only(g.bows[2]);
+    expect(g.next(0.5)).toBe(g.bows[2]);
+  });
+  it('turning away leaves a full warning after the grace; turning back gives the next draw to the only bow in view', () => {
+    const g = line(3, (b) => b, true);
+    g.run(10);
+    const tells = g.f.tells(...g.bows);
+    expect(tells.length).toBeGreaterThan(0);
+    expect(tells[0].time).toBeGreaterThanOrEqual(TURN.behindGraceSec);
+    expect(tells[0].time).toBeLessThanOrEqual(TURN.behindGraceSec + Number(tells[0].p.duration));
+    for (const t of tells) expect(t.p.duration).toBeGreaterThanOrEqual(TURN.behindWarningSec);
+    // One end of the line inside his frame, deliberately not the next in the old rotation.
+    const last = g.bows.indexOf(g.drew().at(-1)!);
+    const right = last !== 1;
+    g.f.look.yaw = right ? 1.05 : -1.05;
+    const ctx = g.f.w.sim.context(g.f.camera(), FIXED_DT), visible = g.bows[right ? 2 : 0];
+    expect(g.bows.filter((id) => inPicture(ctx, g.f.of(id).pos))).toEqual([visible]);
+    g.run(3, () => !g.bows.some((id) => g.f.turn().holds(id)));
+    expect(g.free()).toEqual([visible]);
+    expect(g.next(5)).toBe(visible);
+  });
+  it('three who always could: each has a turn before anybody has a second, and the longest waiter goes first, whatever the roster says', () => {
+    // GUARDS Garden.bows: the comparison of `last`
+    const g = line(3, (b) => [b[2]]), [a, b, c] = g.bows;
+    // The first three turns go to c, b, a. After a the roster says b, but c has waited longest.
+    expect(g.next(15)).toBe(c);
+    g.only(b);
+    expect(g.next(15)).toBe(b);
+    g.only(a);
+    expect(g.next(15)).toBe(a);
+    g.run(0.1);
+    g.ready.add(c);
+    g.run(0.1);
+    g.ready.add(b);
+    expect(g.f.turn().holds(a), 'all three could again while she still draws').toBe(true);
+    g.run(25, () => g.drew().length >= 9);
+    expect(g.drew().slice(3)).toEqual([c, b, a, c, b, a]);
   });
 });
 
