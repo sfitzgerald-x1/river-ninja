@@ -189,6 +189,10 @@ export class HeartBattles {
   releaseEntrance(ctx: SimContext, groupId: number): void {
     this.runner?.releaseEntrance(ctx, groupId);
   }
+  /** So many of this battle's acts are won for good (`Battles`): it opens with the one after them, from its next attempt on, or in this one if nothing has opened yet. */
+  setClearedActs(groupId: number, count: number): void {
+    this.runner?.setClearedActs(groupId, count);
+  }
 
   // ---------------------------------------------------------------- the well
   /** The nearest well he stands at, not drunk yet, its lid not just falling, with a clear line to it; `open`: only one he may drink from. */
