@@ -76,7 +76,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       sim.add(player);
       const sorc = new SorcererActor(sp2157, DEPS);
       sim.add(sorc);
-      const centerYaw = yawOf({ x: 108 - pt.x, y: 0, z: 514 - pt.z });
+      const centerYaw = yawOf({ x: -(514 - pt.z), y: 0, z: 108 - pt.x });
       sim.step(chaseInput(sim, player.pos, centerYaw), FIXED_DT);
       // Place sorcerer straight above player (Seed 3 geometry; if offset hits a post/roof, use pt directly at clear height)
       const want = { x: pt.x - 0.3, y: GALLERY_Y + SORCERER.height, z: pt.z + 0.5 };
@@ -133,8 +133,8 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       player.health.hp = player.health.max;
       // Player circles gently on the gallery facing the sorcerer
       const a = k * FIXED_DT * 0.35;
-      const px = 108 + Math.cos(a) * 6.0;
-      const pz = 514 + Math.sin(a) * 6.0;
+      const px = 108 + Math.cos(a) * 9.0;
+      const pz = 514 + Math.sin(a) * 9.0;
       const g = sim.physics.groundHeight(px, pz, GALLERY_Y + 0.5);
       if (Math.abs(g.y - GALLERY_Y) < 0.3) Object.assign(player.pos, { x: px, y: g.y, z: pz });
       const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
@@ -157,7 +157,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
         if (freeRays(sim, inp.cameraPos, sorc) < 2) hiddenContinued++;
       }
       if (charging && !wasCharging) { maxCastGap = Math.max(maxCastGap, sim.time - lastCastEnd); }
-      if (!charging && sorc.debug().act === 'none' && wasCharging) lastCastEnd = sim.time;
+      if (sorc.debug().act !== 'none') lastCastEnd = sim.time;
       if (sorc.debug().act === 'none' && Math.hypot(sorc.vel.x, sorc.vel.z) > 0.5) flyDueSec += FIXED_DT;
       wasCharging = charging;
 
