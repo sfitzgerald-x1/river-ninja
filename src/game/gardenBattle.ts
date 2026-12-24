@@ -34,7 +34,8 @@ const SHOTS: Readonly<Record<number, Shot>> = {
   // the Berserker: his landing shakes the picture
   2: { id: 'garden-berserker', ahead: 3.4, up: 0.72, at: 1.55, beat: { jolt: { at: 0.46, duration: 0.1, amount: 0.2 } } },
   // the Ronin: quiet, he only draws
-  3: { id: 'garden-ronin', ahead: 2.8, up: 0.72, at: 1.38, beat: { jolt: null } },
+  // (the eye over his bridge's rail, 0.7 m high and 1 m before it: lower, the rail hides him to the chest)
+  3: { id: 'garden-ronin', ahead: 3, up: 1.6, at: 1.15, beat: { jolt: null } },
 };
 /** The last act the game can show. */
 const LAST_ACT = 3;

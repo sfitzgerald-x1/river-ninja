@@ -16,7 +16,7 @@ import { palaceLift } from './graph';
 import { COURT, gardenDescents, type GardenDescent } from './templeCourt';
 
 /** THE SWITCH: how many acts the battle has; 0: there is none, and the garden's eight are an ordinary group */
-export const GARDEN_BATTLE_ON = { acts: 0 as 0 | 2 | 3 };
+export const GARDEN_BATTLE_ON = { acts: 3 as 0 | 2 | 3 };
 export const GARDEN_BATTLE_GROUP = 530;
 /** s between the end of one attack and the next warning of its lane (the Lead's first guess) */
 const GAP = 0.4;
