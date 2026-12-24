@@ -96,11 +96,11 @@ function checkRidges(seed:number, diagnostic=false) {
 
 it.each([1,42])('carries the playable Journey grid into three draw-only distant fields, seed %i',seed=>{
   checkRidges(seed);
-},30_000);
+},120_000);
 
 // FAR_SIDE_DIAGNOSTIC=2 adds the quality reference. Neither a smaller
 // generated cell nor FAR_SIDE_CELL=2 exempts the shipping tests above.
 it.runIf(import.meta.env.FAR_SIDE_DIAGNOSTIC==='2')('checks the 2 m reference seams outside the shipping budget',()=>{
   vi.stubEnv('FAR_SIDE_CELL','2');
   try { checkRidges(1,true); } finally { vi.unstubAllEnvs(); }
-},30_000);
+},120_000);

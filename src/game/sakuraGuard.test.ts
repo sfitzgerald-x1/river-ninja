@@ -10,7 +10,7 @@ import { Sim } from '../core/sim';
 import { denseDepth } from '../mechanics/shared/growth';
 import { buildJourney } from '../world/ascent/journey';
 import { SAKURA_HIDDEN as H, SAKURA_HIDDEN_ON } from '../world/journey/sakuraHidden';
-import { SAKURA_MAZE_ON, SAKURA_STEPS_ON } from '../world/journey/sakuraMaze';
+import { FENCE_LINES, SAKURA_MAZE_ON, SAKURA_STEPS_ON } from '../world/journey/sakuraMaze';
 import { SAKURA_GROUND_ON } from '../world/sakuraGround';
 import { components } from './registry';
 
@@ -43,6 +43,43 @@ const comeUp = (level: Level, from: P2, by: readonly P2[], gait: string, seed: n
   return o;
 };
 
+/** From a run on the curved fence beside the clearing (`Level.runLines`): he comes at it out of a sprint on the trail, runs, kicks off, turns in the air and goes over it with the second jump and the dash, at the white or
+ *  at the shuriken, and strikes as soon as he can. `ran`: s on the fence; `inside`: he came down beyond it, within the clearing */
+const overTheFence = (level: Level, spot: { x: number; z: number; t: P2 }, way: 1 | -1, at: 'him' | 'find', seed: number) => {
+  const r = new Rng(seed * 4099 + 3), a = r.range(0.45, 0.8), n: P2 = [-spot.t[1], spot.t[0]], u: P2 = [spot.t[0] * way, spot.t[1] * way], back = 2.2 / Math.sin(a), d: P2 = [u[0] * Math.cos(a) - n[0] * Math.sin(a), u[1] * Math.cos(a) - n[1] * Math.sin(a)];
+  const from = { x: spot.x + n[0] * 0.4 - d[0] * back, z: spot.z + n[1] * 0.4 - d[1] * back }, sim = new Sim(level), y = sim.physics.groundHeight(from.x, from.z, sim.physics.terrainHeight(from.x, from.z) + 1).y;
+  const p = components.createPlayer(sim, { ...level, spawns: { ...level.spawns, player: { ...from, y: y + 0.01 }, playerYaw: Math.atan2(d[0], d[1]) } });
+  components.spawnSome(sim, level, level.spawns.enemies.filter((e) => e.id === H.white.id));
+  const he = sim.actors.find((q) => q.id === H.white.id)!, body = p as unknown as { vel: { x: number; y: number; z: number } }, motor = (p as unknown as { motor: { mode: string } }).motor;
+  Object.assign(body.vel, { x: d[0] * 12, y: 0, z: d[1] * 12 });
+  const o = { ran: 0, inside: false, woke: Infinity, killed: Infinity, find: Infinity, near: Infinity }, hop = r.range(0.9, 1.6), run = r.range(0.2, 0.9), second = r.range(0.12, 0.5), dash = r.range(0.1, 0.3);
+  let t = 0, jumped = false, began = -1, kicked = -1, twice = -1, dashed = false;
+  sim.events.on('ambush', (e) => { if (e.groupId === H.white.group) o.woke = Math.min(o.woke, t); });
+  sim.events.on('assassinate', (e) => { if (e.targetId === H.white.id) o.killed = Math.min(o.killed, t); });
+  for (; t < 5 && p.alive() && he.alive() && !Number.isFinite(o.killed); t += FIXED_DT) {
+    const goal: P2 = at === 'find' ? H.find.at : [he.pos.x, he.pos.z], press: Action[] = [], down: Action[] = ['forward', 'sprint'];
+    let yaw = Math.atan2(d[0], d[1]);
+    if (motor.mode === 'wallRun') { if (began < 0) began = t; o.ran += FIXED_DT; }
+    if (kicked < 0) {
+      if (!jumped && began < 0 && Math.abs((spot.x - p.pos.x) * n[0] + (spot.z - p.pos.z) * n[1]) < hop) { press.push('jump'); jumped = true; }
+      if (jumped) down.push('jump');
+      if (began >= 0 && (t - began > run || motor.mode !== 'wallRun')) { press.push('jump'); kicked = t; }
+    } else {
+      yaw = Math.atan2(goal[0] - p.pos.x, goal[1] - p.pos.z);
+      down.push('jump');
+      if (twice < 0 && t - kicked >= second) { press.push('jump'); twice = t; }
+      if (twice >= 0 && !dashed && t - twice >= dash) { press.push('dodge'); dashed = true; }
+    }
+    const far = Math.hypot(he.pos.x - p.pos.x, he.pos.z - p.pos.z);
+    o.near = Math.min(o.near, far);
+    if (Math.hypot(H.find.at[0] - p.pos.x, H.find.at[1] - p.pos.z) < 2) o.find = Math.min(o.find, t);
+    if (p.view().grounded && kicked >= 0 && Math.hypot(p.pos.x - TX, p.pos.z - TZ) < H.trigger.radius) o.inside = true;
+    if ((at === 'him' && !p.view().grounded && far < 4) || (p as unknown as { hud(): { prompt: string | null } }).hud().prompt === 'Assassinate') press.push('attack');
+    sim.step(scriptedInput(down, press, [], yaw), FIXED_DT);
+  }
+  return o;
+};
+
 describe.each(SEEDS)('the guard of the hidden shuriken, seed %i', (seed) => {
   let level: Level, blind: Level;
   beforeAll(() => {
@@ -62,6 +99,17 @@ describe.each(SEEDS)('the guard of the hidden shuriken, seed %i', (seed) => {
     const r = Array.from({ length: RUNS }, (_, n) => comeUp(level, start, IN, gait, n + 1));
     tell(`in at a ${gait}`, r);
     expect(r.filter((q) => q.woke < q.killed).length, 'he wakes first').toBe(RUNS);
+    expect(r.filter((q) => Number.isFinite(q.killed)).length, 'assassinated').toBe(0);
+  }, 600_000);
+
+  it('nor does one who comes over the curved fence out of a wall run, and he does not get at the shuriken unseen', () => {
+    const line = (level as unknown as { runLines: { id: string; pts: { x: number; z: number }[] }[] }).runLines.find((l) => l.id === FENCE_LINES[1])!, spots: { x: number; z: number; t: P2 }[] = [];
+    line.pts.slice(1).forEach((q, k) => { const b = line.pts[k], l = Math.hypot(q.x - b.x, q.z - b.z); if (Math.hypot(b.x - TX, b.z - TZ) < H.trigger.radius + 14) spots.push({ x: b.x, z: b.z, t: [(q.x - b.x) / l, (q.z - b.z) / l] }); });
+    const r = Array.from({ length: Math.max(240, RUNS * 12) }, (_, n) => overTheFence(level, spots[(n * 7) % spots.length], n % 2 ? 1 : -1, n % 4 < 2 ? 'him' : 'find', n + 1)), into = r.filter((q) => q.inside);
+    console.log(`GUARD seed ${seed}: over the curved fence out of a run: of ${r.length} he ran in ${r.filter((q) => q.ran >= 0.2).length}, got into the clearing in ${into.length}; there the guard woke in ${into.filter((q) => Number.isFinite(q.woke)).length}; within 2 m of the shuriken before he woke ${r.filter((q) => q.find < q.woke).length}, assassinated ${r.filter((q) => Number.isFinite(q.killed)).length}; as near as ${Math.min(...r.map((q) => q.near)).toFixed(1)} m`);
+    expect(r.filter((q) => q.ran >= 0.2).length, 'he does run on the fence').toBeGreaterThan(0.8 * r.length);
+    expect(into.filter((q) => !Number.isFinite(q.woke)).length, 'in the clearing and the guard asleep').toBe(0);
+    expect(r.filter((q) => q.find < q.woke).length, 'at the shuriken before he wakes').toBe(0);
     expect(r.filter((q) => Number.isFinite(q.killed)).length, 'assassinated').toBe(0);
   }, 600_000);
 
