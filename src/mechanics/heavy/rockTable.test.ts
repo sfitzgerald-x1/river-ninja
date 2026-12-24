@@ -93,15 +93,29 @@ function fight(guard: EnemySpawn, top: Vec3, named: boolean) {
   expect(worst * FIXED_DT).toBeLessThan(4);
 }
 
+function inTable(s: Solid, tag: string, post: Vec3): boolean {
+  if (s.tag !== tag) return false;
+  const { min, max } = s.box;
+  const width = Math.min(max.x - min.x, max.z - min.z);
+  return width < 2 * R + (tag === 'rock' ? GRID.cell : 0) && distXZ(post, centre(s)) <= HEAVY.guardLeash + 5;
+}
+
+it('drops the same rock from the table when its cap is one cell wider than the limit', () => {
+  const post = knight(3044).pos;
+  const rock = level.solids.find(s => inTable(s, 'rock', post))!;
+  const { x, z } = centre(rock), half = R + GRID.cell;
+  const wide = { ...rock, box: { min: { ...rock.box.min, x: x - half, z: z - half }, max: { ...rock.box.max, x: x + half, z: z + half } } };
+  expect(inTable(rock, 'rock', post)).toBe(true);
+  expect(inTable(wide, 'rock', post)).toBe(false);
+});
+
 it.each([[3020, 'merlon'], [3030, 'temple-wall'], [3044, 'rock']] as [number, string][])(
   '%i: narrow %s tops are not routes or refuges', (id, tag) => {
     const guard = knight(id), post = guard.pos;
     let checked = 0, namedFight = false;
     for (const s of level.solids) {
-      if (s.tag !== tag) continue;
+      if (!inTable(s, tag, post)) continue;
       const { min, max } = s.box, top = centre(s);
-      const width = Math.min(max.x - min.x, max.z - min.z);
-      if (width >= 2 * R + (tag === 'rock' ? GRID.cell : 0) || distXZ(post, top) > HEAVY.guardLeash + 5) continue;
       checked++;
       const named = tag === 'rock' && Math.hypot(top.x + 10.84, top.z - 762.5) < 0.1;
       const up = route(post, top);
