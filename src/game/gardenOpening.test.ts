@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { emptyInput } from '../core/input';
 import { box3 } from '../core/math';
 import { BossEntrance, type BossEntranceSpec } from './bossEntrance';
-import { createGardenOpening, GARDEN_OPENING_ID, OPENING_TIMES, type OpeningShot } from './gardenOpening';
+import { createGardenOpening, GARDEN_OPENING_ID, GARDEN_SPRING_GATE_ID, OPENING_TIMES, springGateSpec, type OpeningGateShot, type OpeningShot } from './gardenOpening';
 
 const SHOTS: readonly [OpeningShot, OpeningShot, OpeningShot, OpeningShot, OpeningShot] = [
   { until: OPENING_TIMES.a, camPos: [{ x: 0, y: 1.5, z: 10 }], lookAt: [{ x: 0, y: 1.8, z: 0 }] },
@@ -154,5 +154,83 @@ describe('gardenOpening (Shogun opening scene A–D -> Spring E)', () => {
     expect(events).toEqual([]);
     opening.resetAttempt();
     expect(opening.checkTrigger({ x: 0, y: 0, z: 20 }, true)).toBe(false);
+  });
+
+  it('standalone walk-through without a battle: Shot D hard-cuts into Shot E (Spring gate opens at 0.35 s, fov 50), then returns behind player looking at Spring gate; skip gives the same end', () => {
+    const gateShot: OpeningGateShot = {
+      group: 1,
+      until: 2,
+      opens: 0.35,
+      shot: { until: 2, camPos: [{ x: 96, y: 82.4, z: 878.4 }, { x: 98.5, y: 82.4, z: 879.2 }], lookAt: [{ x: 111.4, y: 82.6, z: 880 }], fov: 50 },
+    };
+    const run = (doSkip: boolean) => {
+      const events: string[] = [];
+      let opened = false;
+      let opening!: ReturnType<typeof createGardenOpening>;
+      const entrance = new BossEntrance({
+        hooks: {
+          onStep: (spec, progress) => {
+            if (spec.id === GARDEN_OPENING_ID) opening.step(progress * spec.duration);
+            else if (spec.id === GARDEN_SPRING_GATE_ID && !opened && progress * spec.duration >= gateShot.opens - 1e-9) {
+              opened = true;
+              events.push('door1Open');
+            }
+          },
+          onEnd: (spec, skipped) => {
+            if (spec.id === GARDEN_OPENING_ID) opening.finish(skipped);
+            else if (spec.id === GARDEN_SPRING_GATE_ID && !opened) {
+              opened = true;
+              events.push('door1Open');
+            }
+          },
+        },
+      });
+      opening = createGardenOpening(entrance, {
+        trigger: TRIGGER,
+        shots: SHOTS,
+        onGateShut: () => events.push('gateShut'),
+        onStartSpring: (skipped) => {
+          entrance.trigger(springGateSpec(gateShot));
+          if (skipped) {
+            entrance.requestSkip();
+            entrance.step(0, emptyInput(), true);
+          }
+        },
+      });
+      const cam = { position: { x: 31, y: 82.5, z: 851 }, target: { x: 31, y: 81.5, z: 856 }, yaw: 0, fov: 60 };
+      opening.checkTrigger({ x: 0, y: 0, z: 20 }, true);
+      entrance.step(0.5, emptyInput());
+      entrance.applyCamera(cam, null);
+      if (doSkip) {
+        const skip = emptyInput();
+        skip.pressed.jump = true;
+        entrance.step(0.05, skip);
+      } else {
+        entrance.step(6.2, emptyInput()); // Shot D ends -> chains straight into Shot E
+        expect(entrance.current?.id).toBe(GARDEN_SPRING_GATE_ID);
+        // At 0.2 s into Shot E: gate is still shut, fov is 50
+        entrance.step(0.2, emptyInput());
+        entrance.applyCamera(cam, null);
+        expect(opened).toBe(false);
+        expect(cam.fov).toBe(50);
+        // At 0.4 s into Shot E: gate bursts open!
+        entrance.step(0.2, emptyInput());
+        expect(opened).toBe(true);
+        // Finish Shot E + 0.5 s return glide
+        entrance.step(2.2, emptyInput());
+      }
+      expect(entrance.active).toBe(false);
+      entrance.applyCamera(cam, null);
+      return { events, cam };
+    };
+    const wantYaw = Math.atan2(111.4 - 31, 880 - 856);
+    const full = run(false);
+    const skipped = run(true);
+    expect(full.events).toEqual(['gateShut', 'door1Open']);
+    expect(skipped.events).toEqual(['gateShut', 'door1Open']);
+    expect(full.cam.yaw).toBeCloseTo(wantYaw, 5);
+    expect(skipped.cam.yaw).toBeCloseTo(wantYaw, 5);
+    expect(full.cam.fov).toBe(60);
+    expect(skipped.cam.fov).toBe(60);
   });
 });

@@ -31,7 +31,7 @@ import { HeartTracker, enterWithHearts } from './hearts';
 import { HeartBattles } from './battles';
 import { createGardenBattle, prepareGardenGate, type GardenBattle } from './gardenBattle';
 import { BossEntrance } from './bossEntrance';
-import { GARDEN_OPENING_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, overTrigger } from './gardenOpening';
+import { GARDEN_OPENING_ID, GARDEN_SPRING_GATE_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, overTrigger, springGateSpec } from './gardenOpening';
 import { GARDEN_SEAL_XZ, gardenOpeningSeenBySave, gardenResumePose, type GardenSeason } from './gardenSeasonSave';
 import { GardenIntroShogun } from '../mechanics/boss/master/gardenIntro';
 import { GARDEN_BATTLE_GROUP, GARDEN_BATTLE_ON, placeGardenBattle } from '../world/journey/palace/gardenBattle';
@@ -83,7 +83,7 @@ if (debugAllowed() && params.get('opening') === '1' && !params.has('at')) {
     const { x, y, z } = boxCenter(openingFromPlan(level).trigger);
     params.set('at', `${x},${y},${z}`);
     if (!params.has('yaw')) params.set('yaw', '0'); // (toward the seal)
-  } else console.warn('[debug start] &opening=1: this level has no garden battle (TEMPLE_COURT_ON, GARDEN_BATTLE_ON); starting normally');
+  } else console.warn('[debug start] &opening=1: this level has no temple court gate (TEMPLE_COURT_ON); starting normally');
 }
 const PRACTICE = isPractice(params);
 // the battle in the temple's garden (gardenBattle.ts), where the level has the garden's people. Its switch is off: then nothing here is touched and `garden` stays null.
@@ -346,6 +346,7 @@ const sceneEntrance = garden?.entrance ?? (openingPlaces ? new BossEntrance({ se
 function tellCourtGate(e: Pick<GameEvents['barredGateShut'], 'state' | 'shutIn' | 'restored'>): void {
   if (courtGate) sim.events.emit('barredGateShut', { gateId: courtGate.id, pos: boxCenter(courtGate.bar[0]), ...e });
 }
+let springGateOpened = false;
 const gardenOpening = sceneEntrance && openingPlaces
   ? createGardenOpening(sceneEntrance, {
       trigger: openingPlaces.trigger,
@@ -353,9 +354,21 @@ const gardenOpening = sceneEntrance && openingPlaces
       shogunId: introShogun?.id,
       alreadyPast: openingPast, // (its id goes into the seen ones, and so into the save)
       onGateShut: () => tellCourtGate({ state: 'shutting', shutIn: 0.6 }),
-      onStartSpring: () => {
+      onStartSpring: (skipped) => {
         introShogun?.skip(sim.events); // (gone, also when it was cut short)
-        if (!garden) world.setGardenDoorOpen?.(1, true); // walk-through garden without enemies: burst Spring's gate open and hand control back
+        if (!garden) {
+          // Walk-through garden without a battle: chain Shot E on Spring's gate (or open + aim directly if skipped)
+          const gs = openingPlaces.gateShot;
+          const specE = springGateSpec(gs);
+          springGateOpened = false;
+          sceneEntrance.trigger(specE);
+          if (skipped) {
+            springGateOpened = true;
+            world.setGardenDoorOpen?.(gs.group, true);
+            sceneEntrance.requestSkip();
+            sceneEntrance.step(0, emptyInput(), true);
+          }
+        }
       },
     })
   : null;
@@ -931,19 +944,27 @@ const loop = new Loop({
     // an entrance plays: time stands still for him and for everybody else, only those who come in move
     if (sceneEntrance) {
       const opening = sceneEntrance.current?.id === GARDEN_OPENING_ID;
-      const { still, ended } = garden
-        ? garden.stepEntrance(i, FIXED_DT, tapSkip)
+      const springGate = sceneEntrance.current?.id === GARDEN_SPRING_GATE_ID;
+      const { still, ended, skipped } = garden
+        ? { ...garden.stepEntrance(i, FIXED_DT, tapSkip), skipped: false }
         : (() => {
             const r = sceneEntrance.step(FIXED_DT, i, tapSkip);
-            return { still: sceneEntrance.active || r.ended, ended: r.ended };
+            return { still: sceneEntrance.active || r.ended, ended: r.ended, skipped: r.skipped };
           })();
       tapSkip = false;
       if (opening) { // the Shogun's scene: its cues, and its end, whether it ran out or was skipped
-        if (ended) gardenOpening?.finish();
+        if (ended) gardenOpening?.finish(skipped);
         else {
           const t = sceneEntrance.progress * OPENING_TIMES.d;
           introShogun?.step(FIXED_DT, t, sim.events);
           gardenOpening?.step(t);
+        }
+      } else if (springGate && openingPlaces) {
+        const gs = openingPlaces.gateShot;
+        const t = sceneEntrance.progress * (gs.until + 0.5);
+        if (!springGateOpened && (ended || t >= gs.opens - 1e-9)) {
+          springGateOpened = true;
+          world.setGardenDoorOpen?.(gs.group, true);
         }
       }
       if (ended) {
