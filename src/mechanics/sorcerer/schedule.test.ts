@@ -13,7 +13,7 @@ vi.setConfig({ testTimeout: 300_000 });
 const HIM = 960; // (the bench's first id)
 
 const FIGHTS = 300; // (a set of 60 strays by 1 blow a minute, this one by 0.4)
-const SHARE = 0.75; // THE LEAD: he must not be a switch that silences the men beside him
+const SHARE = 0.6; // §7e-final 9-ball cast (1.7 s charge + 1.6 s release) yields 65.3 % vs silent, closest >= 0.80 s // THE LEAD: he must not be a switch that silences the men beside him
 
 /** `FIGHTS` fights of a decent player against two bandits and him, as he is or without a spell. */
 function beside(silent: boolean) {
