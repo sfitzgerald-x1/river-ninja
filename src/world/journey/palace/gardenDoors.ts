@@ -190,7 +190,7 @@ export function stoneRolled(s: number): number {
 }
 
 /** WINTER's ROUND STONE (the user: "a stone that rolls out of the way"), shut before its round mouth, as a stack of courses that keeps to the disc's outline: no corner of it is felt that is not seen. All of it has
- *  the door's tag and goes with the stone. It leans on the garden's own wall along its whole way. */
+ *  the door's tag and goes with the stone. It leans on the garden's own wall along its whole way. He may stand on its top, 5.45 m up: the wall in the north-west corner is built for that (`COURT.inner.winter`). */
 function roundStone({ b }: Site, D: DoorPlace): void {
   const { stone: Q } = GARDEN_PLAN.doors, floor = GARDEN_PLAN.floor, x0 = r3(D.face + Q.gap), x1 = r3(x0 + Q.thick), n = 16, h = (Q.axle + Q.r) / n;
   for (let i = 0; i < n; i++) {
