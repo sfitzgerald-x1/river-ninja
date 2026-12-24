@@ -21,6 +21,7 @@ import { PALACE_RIM_ON } from './palaceRim';
 import { PALACE_SLOPE_ON } from './palaceSlope';
 import { EMPRESS_GROUND_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, LATE_EDITS, PALACE_GROUND_ON, SPAWN_VALLEY_ON, TEMPLE_SUMMIT_ON, VALLEY_EDGES_ON, VALLEY_HEAD_ON } from './relief';
 import { RING_GROUND_ON } from './ringGround';
+import { SAKURA_BANK_ON } from './sakuraBank';
 import { SAKURA_GROUND_ON } from './sakuraGround';
 
 /** `points`: the least that must change; `by`: the least of the largest change, m */
@@ -35,6 +36,7 @@ const EDITS: { name: string; on: { on: boolean }; points: number; by: number }[]
   { name: 'the forest loop', on: FOREST_LOOP_ON, points: 500, by: 9 },
   { name: 'the fortress’s ground', on: FORTRESS_GROUND_ON, points: 340, by: 23 },
   { name: 'the sakura maze’s ground', on: SAKURA_GROUND_ON, points: 39, by: 1.9 },
+  { name: 'the bench under the sakura maze’s trail', on: SAKURA_BANK_ON, points: 104, by: 1.0 },
   { name: 'the ring of the campfire’s clearing', on: CAMPFIRE_GROUND_ON, points: 65, by: 2.4 },
   { name: 'the rock by the Bandit King’s road', on: KING_ROCK_ON, points: 19, by: 9.4 },
   { name: 'the moat round the Bandit King’s fort', on: BANDIT_MOAT_ON, points: 236, by: 14.8 },

@@ -20,6 +20,7 @@ import { buildJourney } from '../../ascent/journey';
 import { capDrops, capStops, realPlayer } from '../../realTries.testkit';
 import { capExitProblems, slideTopProblems } from '../../slideTop';
 import { FORECOURT, TORII_TAG } from './forecourt';
+import { HALL_FIRST, onPlan } from './hallIsFirst';
 import { BARBICAN_WALLS, GATE1_CAPS_OF, LOW_WALL } from './copings';
 import { asBuilt } from './lift.testkit';
 import { PALACE_STAGES } from './palace';
@@ -48,8 +49,9 @@ for (const seed of SEEDS)
       const last = L.solids.findIndex((s) => s.tag === TORII_TAG && s.box.max.y === F.torii.splinters.top);
       // (gate 1's caps carry the copings' tag too and are built after the splinters: `gate1Top.test.ts`)
       const caps = new Set([...(GATE1_CAPS_OF.get(L) ?? [])].map(([c]) => c));
-      // (and the low yard wall's and the barbican walls', the last solids: `lowWall.test.ts`, `barbicanWall.test.ts`)
-      for (const s of L.solids) if (s.tag === 'court-coping' && (s.box.max.y === LOW_WALL.top || s.box.max.y === BARBICAN_WALLS.top)) caps.add(s.id);
+      // (and the low yard wall's, the barbican walls', and moveHall's copings, built after the splinters: `lowWall.test.ts`, `barbicanWall.test.ts`, `hallFirst.test.ts`)
+      const hallCaps = [...HALL_FIRST.cuts.flatMap((c) => c.parts), ...HALL_FIRST.added, HALL_FIRST.cheek].filter((q) => q.coped).map((q) => ({ ...q, tag: 'court-coping' }));
+      for (const s of L.solids) if (s.tag === 'court-coping' && (s.box.max.y === LOW_WALL.top || s.box.max.y === BARBICAN_WALLS.top || hallCaps.some((q) => onPlan(s, q)))) caps.add(s.id);
       expect(last).toBeGreaterThan(L.solids.map((s) => (caps.has(s.id) ? '' : s.tag)).lastIndexOf('court-coping'));
       expect(L.solids[last].id).toBeGreaterThan(Math.max(...L.solids.slice(0, last).map((s) => s.id)));
       // (the copings and what else is built after it take later ids, their pieces are the same)

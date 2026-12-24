@@ -12,6 +12,7 @@ import type { Level, TerrainData } from '../core/contract';
 import { Rng, smoothstep } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
+import { AUTUMN_TRAIL_DRAWN } from './autumnBank';
 import type { LevelBuilder } from './builder';
 import { smoothWay } from './journey/smoothWay';
 
@@ -25,10 +26,10 @@ export const FORK_BANK_DRAWN = {
   left: [[20.6, 285], [27, 288.9], [34, 292.2], [44, 295], [58, 296], [70, 296], [75, 292.5], [80, 286.4]],
   link: [[90, 343.5], [84, 343.5], [79, 344.5], [73.4, 345.8], [64.5, 346], [57, 349.5], [50.5, 357], [46.16, 359.65], [44.3, 360.55]],
   top: [[74.2, 416.5], [73.4, 420.5], [69.5, 424.4], [64, 425.8], [60, 426]],
-  main: [[67, 283], [80, 286], [96, 284], [109, 292], [108, 303], [96, 311], [86, 312], [81, 318], [83, 326], [90, 335], [90, 342], [90, 349], [95, 357], [104, 357], [109, 364], [106, 371], [97, 371], [86, 368], [85, 380], [97, 384], [109, 386], [108, 397], [109, 406], [106, 416], [95, 419], [86, 415]],
-  end2: [[109, 364], [113, 366], [118, 373]],
+  main: AUTUMN_TRAIL_DRAWN.main,
+  end2: AUTUMN_TRAIL_DRAWN.ends[1],
   /** the ronin's straight, pinned while the trail is smoothed */
-  straight: { x: 90, z0: 336, z1: 348 },
+  straight: AUTUMN_TRAIL_DRAWN.straight,
 } as const;
 
 export const FORK_BANK = {
