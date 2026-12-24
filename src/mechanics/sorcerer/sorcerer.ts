@@ -893,10 +893,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       height: SORCERER.height,
       ground: G,
       floor: (c, x, z) => this.floor(c, x, z),
-      sees: (c, x, z, p) => this.sees(c, x, z, p),
+      // (he arrives at his full height, and in a warning he keeps it; else he sinks to where the player reaches him, and must see him from there)
+      sees: (c, x, z, p) => this.sees(c, x, z, p, this.act === 'charge' ? 0 : undefined),
       rng: this.rng,
-      // (one who waits up on a roof goes home by the way he came: never past a wall he could not fly back round)
-      ...(this.way || this.perched ? { inside: (x: number, z: number) => G.open(ctx, this.pos, { x, y: 0, z }) } : {}),
+      // (never to the other side of a gate or a seal; and one who waits up on a roof goes home by the way he came: never past a wall he could not fly back round)
+      inside: (x, z) => !G.parted(this.pos, { x, z }) && (!(this.way || this.perched) || G.open(ctx, this.pos, { x, y: 0, z })),
       // (mid-cast he comes out where he can throw from)
       ...(Math.max(minFromPlayer ?? 0, this.respect.state() === 'away' ? BERSERK_RESPECT.keep : this.act !== 'none' ? SORCERER.keepMin : 0) > 0 ? { minFromPlayer: Math.max(minFromPlayer ?? 0, this.respect.state() === 'away' ? BERSERK_RESPECT.keep : this.act !== 'none' ? SORCERER.keepMin : 0) } : {}),
     };
@@ -1723,9 +1724,19 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (ctx.time >= this.holdUntil - SAME && this.flourish <= 0 && this.restLeft <= 0 && this.act === 'none' && this.tryCast(ctx, P)) return;
     this.keepAway(ctx, P);
   }
-  /** Is there a clear line between him, hovering at x / z, and a player standing at `P`? */
-  private sees(ctx: SimContext, x: number, z: number, P: Vec3): boolean {
-    return ctx.physics.lineOfSight({ x, y: this.floor(ctx, x, z) + SORCERER.height + PALM, z }, { x: P.x, y: P.y + 1, z: P.z });
+  /** Is there a clear line between him, hovering at x / z, and a player standing at `P`? Asked from the height at which he really hangs there, `low` m under
+   *  his full one: over ground higher than the player's he sinks (SORCERER.near), and from up where he does not hang he saw over a bank that hid the player. */
+  private sees(ctx: SimContext, x: number, z: number, P: Vec3, low?: number): boolean {
+    const g = this.floor(ctx, x, z);
+    // (in a warning he neither sinks nor rises: `level`. The way he moved before is left as it was)
+    const dip = low ?? (!SORCERER.close ? 0 : this.act === 'charge' ? this.dip : this.dipOver(g, SORCERER.height, Math.hypot(x - P.x, z - P.z)));
+    return ctx.physics.lineOfSight({ x, y: g + SORCERER.height - dip + PALM, z }, { x: P.x, y: P.y + 1, z: P.z });
+  }
+  /** m he hangs lower than `lift` over ground at the height `g`, with the player `away` m off (over the ground) from him (SORCERER.near). */
+  private dipOver(g: number, lift: number, away: number): number {
+    const N = SORCERER.near;
+    if (!Number.isFinite(this.footing) || away >= (SORCERER.close ? N.within : N.before)) return 0;
+    return clamp(g + lift - this.footing - N.over, 0, lift - Math.min(lift, N.clear));
   }
   /** TWO OF HIM KEEP APART: how much too near x / z is to another living sorcerer (m; 0 = far enough, or he is alone). */
   private crowd(ctx: SimContext, x: number, z: number): number {
@@ -2052,9 +2063,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (!settled || !SORCERER.close) this.raised = damp(this.raised, this.lift > 1 && !SORCERER.close ? clamp(this.footing - g, 0, FLIGHT.follow) : 0, 8, dt);
     // (nor does his height over the ground change while his warning runs, the lead: what the player must never see again is him dropping while he charges)
     if (!SORCERER.close ? !settled : this.act !== 'charge') {
-      const N = SORCERER.near;
-      const near = this.aware === 'alert' && p?.alive() && Number.isFinite(this.footing) && distXZ(p.pos, this.pos) < (SORCERER.close ? N.within : N.before);
-      const aim = near ? clamp(g + this.lift - this.footing - N.over, 0, this.lift - Math.min(this.lift, N.clear)) : 0;
+      const aim = this.aware === 'alert' && p?.alive() ? this.dipOver(g, this.lift, distXZ(p.pos, this.pos)) : 0;
       const eased = damp(this.dip, aim, 8, dt);
       // (never ahead of him: he sinks and climbs only so fast, and what he still had to go would shift him in the last of a charge)
       const off = g + this.raised + this.lift - this.under - this.pos.y;
