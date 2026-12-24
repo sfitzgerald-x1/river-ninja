@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { Solid } from '../../core/contract';
 import { gateDrift } from './gateDrifts';
-import { doorPlaces, stoneRolled, type GardenGroup } from '../../world/journey/palace/gardenDoors';
+import { DOOR_PARTS, doorPlaces, stoneRolled, type GardenGroup } from '../../world/journey/palace/gardenDoors';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
 import { rollingSeal } from './rollingSeal';
 import { sealIce } from './sealIce';
@@ -21,6 +21,7 @@ interface Door {
 /** Only the renderer moves. Collision and the battle clock belong to the game. */
 export class GardenCues {
   private readonly doors:Door[]=Array.from({length:4},()=>({hinges:[],opening:false,swing:0}));
+  private shutter?:{panel:T.Mesh; travel:number; t:number; dropping:boolean};
   private dimming=false;
   private fade=0;
 
@@ -29,7 +30,15 @@ export class GardenCues {
   panels(solids:readonly Solid[],forms:Forms,material:T.Material,sight:Sight) {
     const panels:T.Mesh[]=[],bounds=new T.Box3();
     for(const s of solids) {
-      if(leafGroup(s.tag)!==4) panels.push(this.addLeaf(s,forms,material,sight));
+      if(s.tag===DOOR_PARTS.shutter) {
+        forms.solid(s);
+        const panel=forms.mesh(material);
+        panel.name='Crane fan shutter';
+        panel.castShadow=panel.receiveShadow=true;
+        panel.renderOrder=-1;
+        this.shutter={panel,travel:s.box.max.y-s.box.min.y,t:1,dropping:false};
+        panels.push(panel);
+      } else if(leafGroup(s.tag)!==4) panels.push(this.addLeaf(s,forms,material,sight));
       else {
         bounds.expandByPoint(new T.Vector3().copy(s.box.min));
         bounds.expandByPoint(new T.Vector3().copy(s.box.max));
@@ -98,6 +107,18 @@ export class GardenCues {
     if((open===false||open==='waiting') && door.swing) this.turn(door,0);
   }
 
+  /** Only the game knows when the niche is clear. Opening cancels a drop;
+   * repeated closing cues, including after landing, never restart it. */
+  setShutterOpen(open:boolean|'closing') {
+    const s=this.shutter;
+    if(!s) return;
+    if(open==='closing') { s.dropping=s.t<1;return; }
+    s.dropping=false;
+    s.t=open?0:1;
+    s.panel.visible=!open;
+    s.panel.position.y=open?s.travel:0;
+  }
+
   setLit(lit:boolean) {
     this.dimming=!lit;
     if(lit) { this.fade=0; this.light.value=1; }
@@ -105,6 +126,15 @@ export class GardenCues {
 
   update(dt:number) {
     if(dt<=0) return;
+    const s=this.shutter;
+    if(s?.dropping) {
+      s.t=Math.min(1,s.t+dt/.5);
+      s.panel.visible=true;
+      // The upper part slides inside the wall. Accelerate into the stop,
+      // no overshoot below the sill or bounce back into the opening.
+      s.panel.position.y=s.travel*(1-s.t*s.t);
+      if(s.t===1) s.dropping=false;
+    }
     for(let i=0;i<this.doors.length;i++) {
       const door=this.doors[i];
       const step=dt/plan.doors.opens[(i+1) as GardenGroup];
