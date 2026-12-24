@@ -51,11 +51,10 @@ export const SORCERESS = {
     ahead: 2, // * m from her to the line it rises from
     high: 2.8, // m: over a single jump (2.2), under a double one (3.8)
     thick: 1.5, // m, front to back
-    speed: 10, // m/s
-    travel: 20, // m at the most
+    speed: 15, // m/s: faster than a sprint, but he can get a head start while it swells
+    travel: 40, // m at the most
     damage: 2, // hearts (the player's health is counted in hearts, as for the lights and the burst)
     push: 3, // m at the most that it carries him along, at its own speed
-    open: 2.0, // s her shield is down, and she hangs still, after it has broken
     strip: 0.5, // * m: it is made of strips so wide (narrower as it closes in), each of which ends where its own way ends (her ground's edge, or something as high as itself)
     step: 0.6, // * m: what rises no more than this from the ground before it is ground to the wave (a step, a deck); a higher thing it washes over
     brink: 1.0, // * m the ground may rise or fall over half a metre (`strip`) of its way: more is a cliff, and it ends there
@@ -106,9 +105,9 @@ export class Ward {
   raise(): void {
     this.broken = 0;
   }
-  /** His blade has broken it, or her wave has. */
-  open(seconds: number = SORCERESS.ward.open): void {
-    this.broken = seconds;
+  /** His blade has broken it. */
+  open(): void {
+    this.broken = SORCERESS.ward.open;
   }
   tick(dt: number): void {
     this.broken = this.broken - dt > 1e-9 ? this.broken - dt : 0;

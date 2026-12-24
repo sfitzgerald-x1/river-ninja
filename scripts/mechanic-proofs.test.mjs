@@ -161,6 +161,26 @@ test('the legacy River shrine witness is required on save and checkpoint changes
   assert.ok(!tests(makePrPlan(roster, ['src/world/journey/palace/gates.ts'])).includes(file));
 });
 
+test('the #860 winter rock diff requires the seed-1 Stables closure and its in-row open control', () => {
+  const file = 'src/world/journey/stablesWallEnds.test.ts';
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  assert.ok(contract.prNamedCaseFiles.includes(file));
+  assert.deepEqual(contract.required[file], [
+    'the fortress wall has no way round it > seed 1: gate 20 shut, nobody gets behind the wall or onto the hills beside its ends',
+  ]);
+  const geometry = ['src/world/journey/leg4.ts', 'src/world/journey/winterFind.ts'];
+  // Complete first-parent path diff of #860 (82ad066e6).
+  const diff = [...geometry, 'src/game/mapRosters/things.json', 'src/render/world/forms.ts', 'src/render/world/hiddenStar.ts',
+    'src/render/world/winterSpur.test.ts', 'src/render/world/winterSpur.ts', 'src/world/journey/winterFind.test.ts', 'src/world/palaceOff.test.ts'];
+  assert.ok(tests(makePrPlan(roster, diff)).includes(file));
+  for (const source of geometry) {
+    assert.ok(tests(makePrPlan(roster, [source])).includes(file), source);
+    const withoutWatch = roster.map((row) => row.test === file ? { ...row, guards: row.guards.filter((path) => path !== source) } : row);
+    assert.throws(() => makePrPlan(withoutWatch, [source]), /requires its own critical proof/);
+  }
+  assert.ok(!tests(makePrPlan(roster, diff.filter((path) => !geometry.includes(path)))).includes(file));
+});
+
 test('a cemetery-only change must run Ronin’s own closed-seal proof, not the Nightly reach pins', () => {
   const proof = 'src/world/ascent/journeyA3.test.ts';
   const pins = 'src/world/ascent/reachTable.test.ts';

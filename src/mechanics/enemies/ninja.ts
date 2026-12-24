@@ -23,6 +23,8 @@ import { clearStarGuard, makeStarGuard, starEvadeView, type StarEvasion, type St
 import { COMBAT, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STAR, STEALTH } from '../shared/tuning';
 import { earsFor } from './ears';
 import { cutOffFor } from './cutOff';
+import { INDOORS, indoorPlanner, indoorsOn, IndoorWay, underRoof } from './indoorWay';
+export { INDOORS, indoorPlanner };
 import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from './climb';
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
 import { HOLD, squadFor, type Squad, type SquadMember } from './squad';
@@ -290,6 +292,8 @@ export interface NinjaDebug {
  * the ninjas' pursuit state (any ninja with a pursuit role or in a manoeuvre), so walkers do not scan every actor.
  */
 const kinCache = new WeakMap<object, { t: number; list: NinjaActor[] }>();
+/** Per-squad rim-arrival timestamps (by target surface id) so at most 3 reds come over a multi-floor rim inside any 2 s. */
+const rimCrestLog = new WeakMap<object, Map<number, number[]>>();
 function manoeuvringIn(ctx: SimContext): NinjaActor[] {
   let c = kinCache.get(ctx.physics);
   if (!c || c.t !== ctx.time) {
@@ -464,8 +468,11 @@ export class NinjaActor implements EnemyActor {
   private route: NavLink[] | null = null;
   private routeAt = -Infinity;
   private routeTo = GROUND - 1;
+  private routePending = false;
   private link: NavLink | null = null; // the manoeuvre in progress (or being approached)
   private linkFrom: Vec3 = { x: 0, y: 0, z: 0 };
+  /** True while pursuing a multi-floor route (≥ 2 up-links): allows PURSUIT.multiFloorInTransit (4) from ground + anyone already on lower platforms. */
+  private multiFloorClimb = false;
   // B14: ONE approach watchdog per pursuit episode (target surface): same-target replans do not refresh it — only real
   // net progress toward a take-off, a commitment, or a changed target surface does
   private apprT = 0;
@@ -530,6 +537,8 @@ export class NinjaActor implements EnemyActor {
    *  end; `over` = where he stood and when it did. Only a new nearest renews it, so nothing he does can renew it without end; it is
    *  forgotten when the blade climbs, lets him go, or he has gone elsewhere. No look touches it. */
   private footTry: { best: number; until: number; cap: number; over: { at: Vec3; time: number } | null } | null = null;
+  /** Battle.indoors: his way through doors and up stairs (indoorWay.ts); null until the battle enables indoors. */
+  private indoor: IndoorWay | null = null;
   private kickIdx = 0;
   private pincerNoSpot = 0;
   private pincerSpot = false; // this step's movement heads for a pincer flank point (a defensive move)
@@ -2784,6 +2793,7 @@ export class NinjaActor implements EnemyActor {
     // PURSUIT (v3): the player is on a surface walking does not reach — follow by nav links
     const aim = target ?? (p ? this.lastKnown : null);
     if (this.guardBox !== null && aim && !this.guardReaches(ctx, aim, this.seen)) return this.holdGround(ctx, aim);
+    if (aim && indoorsOn(ctx, this.groupId) && this.goIndoors(ctx, aim)) return;
     if (aim && this.pursue(ctx, aim)) return;
     // footing: a ninja that just arrived (on the player's surface) needs PURSUIT.footing before it may attack
     if (this.footingT > 0) {
@@ -2937,6 +2947,57 @@ export class NinjaActor implements EnemyActor {
     if (this.moveTo(ctx, slot, NINJA.chaseSpeed, 0.35) !== 'moving') this.wantYaw = yawToward(this.pos, target);
   }
 
+  /** Does he ask for a way indoors, or walk one, at `now`? (indoorWay.ts; tests) */
+  indoorWay(now: number): 'asking' | 'walking' | null {
+    return this.indoor?.status(now) ?? null;
+  }
+  private goIndoors(ctx: SimContext, aim: Vec3): boolean {
+    const w = (this.indoor ??= new IndoorWay()), box = this.guardBox, squad = this.squad!;
+    const dec = w.step(ctx, {
+      pos: this.pos, grounded: this.grounded, mayClose: this.mayClose, following: this.steer.following,
+      climbingApproaching: this.link !== null && this.link.kind !== 'walk' && this.apprT < INDOORS.stuckSec,
+      limits: { closed: this.steer.closed, inBox: box && ((x, z) => insideBox({ x, y: 0, z }, box)) },
+      countOccupants: (now) => {
+        let total = 0, inside = 0;
+        for (const m of squad.members.values()) {
+          if (m === this || !(m instanceof NinjaActor) || !m.alive()) continue;
+          const inBldg = underRoof(ctx.physics, m.pos);
+          if (inBldg) inside++;
+          if (inBldg || m.indoorWay(now) !== null) total++;
+        }
+        return { total, inside };
+      },
+      keepProgress: () => { this.noProgress = 0; },
+      onRouteStart: () => { this.clearRoute(); this.steer.resetEpisode(); },
+      onDrop: () => { this.steer.resetEpisode(); },
+    }, aim, NINJA_AI.unreachableTime);
+    if (dec.kind === 'pass') return false;
+    if (dec.kind === 'hold') {
+      squad.releaseMelee(this.id);
+      this.role = 'hold';
+      this.steer.wish = { x: 0, y: 0, z: 0 };
+      this.wantYaw = yawToward(this.pos, aim);
+      return true;
+    }
+    squad.releaseMelee(this.id);
+    squad.releaseThrow(this.id);
+    squad.leaveRing(this.id);
+    this.throwHold = 0;
+    this.role = 'chase';
+    this.unreachable = false;
+    this.resetProgress();
+    const r = this.moveTo(ctx, dec.wp, NINJA.chaseSpeed, INDOORS.arrive, true);
+    this.steer.jump = false;
+    const d = distXZ(this.pos, dec.wp);
+    if (!this.yielded && (r === 'blocked' || this.steer.following) && dec.stair) {
+      const ux = (dec.wp.x - this.pos.x) / (d || 1), uz = (dec.wp.z - this.pos.z) / (d || 1);
+      const shut = this.steer.closed?.(this.pos, this.pos.x + ux * STEER.probeClose, this.pos.z + uz * STEER.probeClose);
+      this.steer.wish = shut ? { x: 0, y: 0, z: 0 } : { x: ux * NINJA.chaseSpeed, y: 0, z: uz * NINJA.chaseSpeed };
+      this.wantYaw = yawToward(this.pos, dec.wp);
+    }
+    return true;
+  }
+
   /**
    * On foot to `aim` (on surface `surf`)? A confirmed way holds while he stays there, his surface and the level's moving and static solids
    * as they were, so that it does not turn back to climb while it rounds what stands between them. The attempt itself lasts footTime
@@ -3012,11 +3073,12 @@ export class NinjaActor implements EnemyActor {
       return false;
     }
     // replans are staggered by id so a squad does not search on the same step
-    const due = this.routeTo !== theirs || ctx.time - this.routeAt >= PURSUIT.replanEvery + (this.id % 7) * 0.03;
+    const due = this.routePending || this.routeTo !== theirs || ctx.time - this.routeAt >= PURSUIT.replanEvery + (this.id % 7) * 0.03;
     // a new target surface without a route yet must wait for a ticket (one query per Sim per step); a due REPLAN with a
     // route in hand just keeps the old route one more step
-    const ticket = due && routeTicket(phys, ctx.time);
-    if (due && !ticket && this.routeTo !== theirs) {
+    const pId = navFor(phys).pendingAsker(ctx.time);
+    const ticket = due && (pId < 0 || pId === this.id) && routeTicket(phys, ctx.time);
+    if (due && !ticket && this.routeTo !== theirs && !this.routePending) {
       this.clearRoute();
       return false; // a new target: wait a step for a query rather than follow a route to the old one
     }
@@ -3036,20 +3098,27 @@ export class NinjaActor implements EnemyActor {
           else if (this.lastKnown) occupied.push(this.lastKnown);
         } else occupied.push(a.pos);
       }
-      const r = navFor(phys).route(this.pos, mine, aim, theirs, avoid, new Set(this.rejectedLinks.keys()), occupied);
-      // ON FOOT FIRST: a route that begins by climbing back UP to a player who is not above it — from a start below both of
-      // them (a deck level with the ground beside it, whose only link is the ledge on its low side) — is not taken when it can
-      // simply walk to him: it would send the blade past him, down and round, and leave it covering at a terrace edge. Only
-      // when a way on foot is CONFIRMED (onFootTo: a bounded look, no search); otherwise the climb stands. The route found is
-      // not forgotten either: it is asked for again at the next replan.
-      const roundabout = !!r && r.length > 0 && !home && !this.unreachable && r[0].kind !== 'walk' && r[0].kind !== 'drop' && aim.y <= this.pos.y + MOVE.stepHeight && r[0].start.y < aim.y - MOVE.stepHeight && this.onFootTo(ctx, aim, theirs);
-      this.route = r && r.length && !roundabout ? r : null;
-      if (!r) {
-        this.noRouteTo = theirs;
-        this.noRouteUntil = ctx.time + PURSUIT.noRouteRetry;
+      const res = navFor(phys).routeStep(this.id, ctx.time, this.pos, mine, aim, theirs, avoid, new Set(this.rejectedLinks.keys()), occupied);
+      if (res.status === 'pending') {
+        // Carry the search into the next step (<= routeResumeSteps) while keeping our current action / route meanwhile.
+        this.routePending = true;
+      } else {
+        this.routePending = false;
+        const r = res.route;
+        // ON FOOT FIRST: a route that begins by climbing back UP to a player who is not above it — from a start below both of
+        // them (a deck level with the ground beside it, whose only link is the ledge on its low side) — is not taken when it can
+        // simply walk to him: it would send the blade past him, down and round, and leave it covering at a terrace edge. Only
+        // when a way on foot is CONFIRMED (onFootTo: a bounded look, no search); otherwise the climb stands. The route found is
+        // not forgotten either: it is asked for again at the next replan.
+        const roundabout = !!r && r.length > 0 && !home && !this.unreachable && r[0].kind !== 'walk' && r[0].kind !== 'drop' && aim.y <= this.pos.y + MOVE.stepHeight && r[0].start.y < aim.y - MOVE.stepHeight && this.onFootTo(ctx, aim, theirs);
+        this.route = r && r.length && !roundabout ? r : null;
+        if (!r) {
+          this.noRouteTo = theirs;
+          this.noRouteUntil = ctx.time + PURSUIT.noRouteRetry;
+        }
+        this.routeAt = ctx.time;
+        this.routeTo = theirs;
       }
-      this.routeAt = ctx.time;
-      this.routeTo = theirs;
     }
     if (!this.route) {
       squad.releaseClimb(this.id);
@@ -3061,20 +3130,34 @@ export class NinjaActor implements EnemyActor {
       this.holdT = 0;
     }
     const up = link.kind === 'hop' || link.kind === 'ledge' || link.kind === 'climb' || link.kind === 'kickUp';
-    // up links need one of the squad's PURSUIT.maxInTransit tokens. APPROACHING is not exclusive (B14): the token is
-    // taken only at a validated take-off, right before the commitment; while both tokens are in use by committed
+    if (this.route) {
+      const g = navFor(ctx.physics);
+      let ups = 0;
+      let onWideCyl = g.isWideCylinder(theirs);
+      for (const rl of this.route) {
+        if (rl.kind === 'hop' || rl.kind === 'ledge' || rl.kind === 'climb' || rl.kind === 'kickUp') ups++;
+        if (g.isWideCylinder(rl.to)) onWideCyl = true;
+      }
+      if (ups >= 2 && onWideCyl) this.multiFloorClimb = true;
+    }
+    // Multi-floor tower climbs (≥ 2 up-links): allow PURSUIT.multiFloorInTransit (4) from ground, plus anyone already on a lower platform;
+    // single-floor fights keep PURSUIT.maxInTransit (2) unchanged.
+    const onLowerFloor = this.multiFloorClimb && mine !== GROUND;
+    const climbCap = this.multiFloorClimb ? PURSUIT.multiFloorInTransit : PURSUIT.maxInTransit;
+    // up links need one of the squad's climb tokens. APPROACHING is not exclusive (B14): the token is
+    // taken only at a validated take-off, right before the commitment; while tokens are in use by committed
     // squad-mates the others cover from below (throwers)
-    if (!home && up && squad.pursuersFull(this.id)) {
+    if (!home && up && !onLowerFloor && squad.pursuersFull(this.id, climbCap)) {
       this.coverBelow();
       return false;
     }
     // …and at most as many APPROACH as there are free tokens, ranked by distance to their take-off each step (no
     // reservation: a nearer, ready squad-mate goes first; the rest cover from below and re-rank next step)
     const d = distXZ(this.pos, link.start);
-    if (!home && up) {
+    if (!home && up && !onLowerFloor) {
       // S55: ONE deterministic snapshot per squad per tick (built from last tick's reports, by distance then id): at
       // most the free tokens' worth approach this tick, whatever the update order
-      const allowed = squad.approachAllowed(this.id, ctx.time, ctx.dt);
+      const allowed = squad.approachAllowed(this.id, ctx.time, ctx.dt, climbCap);
       squad.reportApproach(this.id, d, ctx.time);
       this.upD = d;
       this.upAt = ctx.time;
@@ -3140,8 +3223,27 @@ export class NinjaActor implements EnemyActor {
       this.rejectLink(ctx, link);
       return true;
     }
+    // Lead siege rule on multi-floor climbs: at most 3 reds come over a target rim inside any 2 s, and none where the player just pulled himself up
+    if (!home && up && this.multiFloorClimb && link.to === theirs) {
+      if (ctx.player && ctx.player.alive()) {
+        const pa = ctx.player.view().anim;
+        if ((pa === 'mantle' || pa === 'ledgeHang') && distXZ(ctx.player.pos, link.end) < 1.3 && Math.abs(ctx.player.pos.y - link.end.y) < 1.5) {
+          this.wantYaw = yawOf({ x: -link.normal.x, y: 0, z: -link.normal.z });
+          return true;
+        }
+      }
+      let bySurf = rimCrestLog.get(squad);
+      if (!bySurf) rimCrestLog.set(squad, (bySurf = new Map()));
+      const recent = (bySurf.get(link.to) ?? []).filter((t) => ctx.time - t < 2.0);
+      if (recent.length >= 3) {
+        this.wantYaw = yawOf({ x: -link.normal.x, y: 0, z: -link.normal.z });
+        return true;
+      }
+      recent.push(ctx.time);
+      bySurf.set(link.to, recent);
+    }
     // validated take-off: NOW the token (a ready squad-mate may have taken the last one: cover from below)
-    if (!home && up && !squad.requestClimb(this.id)) {
+    if (!home && up && !onLowerFloor && !squad.requestClimb(this.id, climbCap)) {
       this.coverBelow();
       return false;
     }
@@ -3310,6 +3412,7 @@ export class NinjaActor implements EnemyActor {
   }
 
   private clearRoute(): void {
+    this.routePending = false;
     if (!this.route && !this.link) return;
     this.route = null;
     this.link = null;

@@ -58,17 +58,17 @@ describe('how a step of his sounds', () => {
     expect(tread(him(v3(), 'run'))?.gain).toBe(1);
     expect(tread(him(v3(), 'sprint'))?.gain).toBe(1);
     expect(tread(him(v3(), 'walk'))?.gain).toBeCloseTo(dB(-4));
-    expect(tread(him(v3(), 'sneak'))).toMatchObject({ name: 'step-earth', gain: dB(-8) });
-    expect(tread(him(v3(10, 1, 0), 'sneak'))?.name).toBe('step-wood');
+    expect(tread(him(v3(), 'sneak'))).toMatchObject({ name: 'sneak-earth', gain: 1 });
+    expect(tread(him(v3(10, 1, 0), 'sneak'))?.name).toBe('sneak-wood');
     expect(tread(him(v3(0, 0, 20), 'sneak'))).toMatchObject({ name: 'step-water', gain: dB(-8) });
-    expect(tread(him(v3(), 'cast', 'sneak'))?.gain).toBeCloseTo(dB(-8));
+    expect(tread(him(v3(), 'cast', 'sneak'))?.name).toBe('sneak-earth');
   });
 
   it('told by the event alone, he sneaks as softly', () => {
     const { l, hear } = ears();
     expect(hear(said(ME, 'terrain', false))?.gain).toBeCloseTo(dB(-4));
     l.look(him(v3(), 'sneak'), false);
-    expect(hear(said(ME, 'terrain', false))).toMatchObject({ name: 'step-earth', gain: dB(-8) });
+    expect(hear(said(ME, 'terrain', false))).toMatchObject({ name: 'sneak-earth', gain: 1 });
     expect(hear(said(9, 'terrain', false))?.gain, 'another one walks').toBeCloseTo(dB(-7));
   });
 
@@ -142,7 +142,7 @@ describe('feet and events', () => {
       ctx.currentTime += 4; // (the last step has ended: the fake files are 3 s long)
       a.frame(camera(), paused, me, undefined, feet);
     };
-    return { a, events, physics, ctx, frame, steps: () => ctx.sources.length };
+    return { a, events, physics, ctx, frame, steps: () => ctx.sources.filter((s) => !s.loop).length };
   }
 
   it('as many steps as feet, however many events come between', async () => {
@@ -153,7 +153,7 @@ describe('feet and events', () => {
       frame(i % 3 === 0 ? STEP : i % 3 === 1 ? [] : null);
     }
     expect(steps()).toBe(4);
-    expect(a.heard.filter((h) => !h.silent).map((h) => h.name)).toEqual(Array(4).fill('step-earth')); // (the wind has no files yet)
+    expect(a.heard.filter((h) => !h.silent && h.name.startsWith('step-')).map((h) => h.name)).toEqual(Array(4).fill('step-earth'));
   });
 
   it('a landing is no step', async () => {
@@ -216,6 +216,7 @@ describe('feet and events', () => {
 
   it('a frame without a foot asks the physics nothing and makes no node', async () => {
     const { physics, ctx, frame } = await play();
+    frame(null); // (ambient wind loop starts once)
     const water = vi.spyOn(physics, 'waterAt');
     const ground = vi.spyOn(physics, 'groundHeight');
     const nodes = ctx.nodes.length;
@@ -231,7 +232,7 @@ describe('feet and events', () => {
     const { a, frame } = await play();
     for (const x of [0, 10, 20]) frame(STEP, him(v3(x, x ? 1 : 0, 0)));
     frame(STEP, him(v3(0, 0, 20)));
-    expect(a.heard.filter((h) => !h.silent).map((h) => h.name)).toEqual(['step-earth', 'step-wood', 'step-stone', 'step-water']);
+    expect(a.heard.filter((h) => !h.silent && h.name.startsWith('step-')).map((h) => h.name)).toEqual(['step-earth', 'step-wood', 'step-stone', 'step-water']);
   });
 
   it('the charged spin is one heavy swish, and each body it meets a heavy blow', async () => {

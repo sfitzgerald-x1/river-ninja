@@ -1010,6 +1010,19 @@ export function legProblems(level: Level): { problems: string[]; table: Record<s
 }
 
 /** A campfire stands on the terrain (± 0.1 m), never on a solid (a branch, a deck) — and never under ≤ 2 m of one. */
+
+/** Free face-crawling (`climbable: true`) is only allowed on structures made to be climbed (a ladder, vine, rope, or net)
+ *  — never on plain walls or rocks (the user, 2026-12-24: catch ledges instead). */
+export const TOR_NO_CRAWL = { on: true };
+export const CLIMBABLE_TAGS = new Set(['ladder', 'vine', 'rope', 'net']);
+export function climbableFaceProblems(level: Level): string[] {
+  const out: string[] = [];
+  for (const s of level.solids)
+    if (s.climbable === true && !CLIMBABLE_TAGS.has(s.tag ?? ''))
+      out.push(`solid #${s.id} (${s.tag ?? s.material}): climbable:true is only allowed on ladder/vine/rope/net`);
+  return out;
+}
+
 export function campfireProblems(level: Level, phys: PhysicsWorld): string[] {
   const out: string[] = [];
   for (const d of level.decor) {
@@ -1822,7 +1835,7 @@ function validateOn(level: Level, options: ValidateOptions & { order?: boolean; 
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys, VL), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...gateJointProblems(level, phys), ...shapeProblems(level), ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain(VL)), ascentShrineApproaches(level), SHRINE_PENDING_FORTS, OPEN_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level), ...teachingHeavyProblems(level, phys), ...wetRockProblems(level, phys), ...curtainThrough(level, phys), ...fortProblems(level, phys), ...legBudgetProblems(level));
+  out.push(...lineProblems(level, phys, VL), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...gateJointProblems(level, phys), ...shapeProblems(level), ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...climbableFaceProblems(level), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain(VL)), ascentShrineApproaches(level), SHRINE_PENDING_FORTS, OPEN_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level), ...teachingHeavyProblems(level, phys), ...wetRockProblems(level, phys), ...curtainThrough(level, phys), ...fortProblems(level, phys), ...legBudgetProblems(level));
   out.push(...shrineResumeProblems(level));
   out.push(...stairWedgeProblems(level));
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);

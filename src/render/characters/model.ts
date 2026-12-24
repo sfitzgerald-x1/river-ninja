@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { playerCloth, playerHood } from './playerInk';
+import { rivalHood, wearsJacket } from './rivals';
 import { wanderer } from './wanderer';
 import { gripL, gripR } from './heavy';
 import type { CharacterKind, NinjaClass } from '../../core/contract';
@@ -67,6 +68,40 @@ export class Brush {
   /** Vertices so far, to mark out a span of loose cloth. */
   get vertices() {
     return this.pos.length / 3;
+  }
+  // Fit the common jacket to Paper Vow's floating sockets before computing
+  // normals. Its arms use unit-length segments and the legs trail the hips.
+  floatJacket() {
+    const p = this.pos, sw = this.swatch;
+    for (let i = 0; i < p.length; i += 3) {
+      const joint = joints[sw[i]], color = sw[i + 1], side = joint.endsWith('L') ? 1 : -1;
+      let dye = color === 70 ? 3 : color === 8 ? 2 : color === 0 ? 1 : 0;
+      if (joint === 'chest') {
+        p[i] *= 1.32;
+        p[i + 1] = .786 + 1.02 * p[i + 1];
+        p[i + 2] *= 1.24;
+      } else if (joint === 'hips') {
+        p[i] *= 1.16;
+        p[i + 1] = .69 + 1.05 * p[i + 1];
+        p[i + 2] *= 1.19;
+      } else if (joint.startsWith('thigh') || joint.startsWith('shin')) {
+        const shin = joint.startsWith('shin'), t = p[i + 1] + (shin ? .31 : 0);
+        sw[i] = joints.indexOf('hips');
+        p[i] = p[i] * 1.06 + side * (.107 + .061 * t) + .18 * t * t;
+        p[i + 1] = .74 - t * .96;
+        p[i + 2] += -.46 * t * t + side * t * .16;
+        if (shin) dye = 9;
+      } else if (joint.startsWith('upper')) {
+        p[i] *= 1.03;
+        p[i + 1] *= 4.29;
+        p[i + 2] *= 1.03;
+        dye = 1;
+      } else if (joint.startsWith('arm')) {
+        p[i + 1] = (p[i + 1] - .049) * 4.25;
+        dye = 2;
+      }
+      sw[i + 1] = dye;
+    }
   }
   playerRows(color: number, steps: number, rows: number, line: number, point: (a: number, row: number) => Point) {
     for (let i = 0; i < rows; i++) {
@@ -468,6 +503,13 @@ function archer(b: Brush) {
   );
   b.plate(black, 0, 0.241, 0, 0.77, 0.047, 0.72, 1);
   b.plate(red, 0, 0.426, 0, 0.34, 0.046, 0.34, 0.68);
+  // Kasa ribs are tapered ink marks, not a second rim around the hat.
+  for (let i = 0; i < 28; i++) {
+    const a = i * tau / 28, x = cos(a), z = sin(a);
+    b.loft(i % 3 ? shadow : black, [
+      [x * .30, .45, z * .29, .002], [x * .53, .382, z * .51, .006], [x * .748, .302, z * .713, .003],
+    ], 5, 0);
+  }
   const bowSilk = 9;
   b.joint = 'bow';
   for (const sign of [-1, 1]) {
@@ -685,6 +727,8 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
   }
   if (variant === 'sorceress') return peony(b);
   if (variant === 'wisp') {
+    playerCloth(b, true);
+    b.floatJacket();
     paperVow(b);
     return b.geometry();
   }
@@ -720,10 +764,11 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
   else if (boss) armor(b);
   else {
     if (kind === 'player') playerHood(b);
-    else hood(b, variant === 'phantom' ? ink : c);
+    else if (wearsJacket(variant)) rivalHood(b, variant);
+    else hood(b, c);
     if (variant === 'phantom') {
       for (const side of [-1, 1])
-        for (let i = 0; i < 4; i++) {
+        for (let i = 0; i < 3; i++) {
           const x = side * (0.3 - i * 0.039),
             z = -0.12 - i * 0.06;
           b.loft(
@@ -732,13 +777,13 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
               [x, 0.09, z, 0.1],
               [x * 1.14, -0.18, z - 0.085, 0.067],
               [x * 1.2, -0.31, z - 0.16, 0.025],
-              [x * 1.12, -0.5 - 0.12 * (i % 3), z - 0.26, 0.001],
+              [x * 1.42, -0.49 - 0.11 * i, z - 0.39, 0.001],
             ],
             7,
           );
         }
     }
-    if (kind === 'player') playerCloth(b);
+    if (kind === 'player' || wearsJacket(variant)) playerCloth(b);
     else {
       b.joint = 'hips';
       b.plate(shadow, 0, 0.018, 0, 0.188, 0.096, 0.153, 0.97, 0.004);
@@ -789,7 +834,7 @@ export function model(kind: CharacterKind, variant: Costume = 'blade', armoured 
   }
   b.oval(scarf, 0, 0, -0.237 * k, 0.114 * k, 0.101 * k, 0.112 * k);
   for (const side of ['L', 'R'] as const) {
-    if (kind === 'player') continue;
+    if (kind === 'player' || (!boss && wearsJacket(variant))) continue;
     const sign = side === 'R' ? -1 : 1;
     b.joint = `upper${side}`;
     if (boss) {

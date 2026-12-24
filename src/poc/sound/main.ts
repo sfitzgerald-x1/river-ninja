@@ -1,7 +1,7 @@
 // THE SOUNDS, SEEN: a small stage on the real journey. Each button plays a real scene, and the sound engine hears the simulation's
 // events as it does in the game. This page never plays a sound itself and has no timer for one.
 //   ?scene=<n>&at=<seconds>   starts a scene without a click and holds the picture there (<html data-held> is then set)
-//   ?next                     shows the scenes whose sounds are still to be made; ?scene finds them without it
+//   ?next                     shows the scenes whose sounds are still to be made, and those that wait for his answer; ?scene finds them without it
 import { SOUNDS, VERSIONS, createAudio, type GameAudio, type SoundName } from '../../audio';
 import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../../core/camera';
 import type { CharacterView, GroundSampler, HudView, Solid } from '../../core/contract';
@@ -47,12 +47,12 @@ let holdAt: number | null = null;
 const missing = new Set<number>();
 const showNext = new URLSearchParams(location.search).has('next');
 /** only with ?next */
-const HIDDEN: ReadonlySet<string> = new Set(['next']);
+const HIDDEN: ReadonlySet<string> = new Set(['next', 'waits']);
 /** "Play all" goes only through what the page shows */
 const playable = (n: number): boolean => !missing.has(n) && (showNext || !HIDDEN.has(SCENES[n].part));
 const lists = new Map(PARTS.map(({ id, title }) => {
   const section = document.createElement('section'), h = document.createElement('h2'), ol = document.createElement('ol');
-  section.hidden = HIDDEN.has(id) && !showNext;
+  section.hidden = (HIDDEN.has(id) && !showNext) || !SCENES.some((scene) => scene.part === id);
   h.textContent = title;
   section.append(h, ol);
   $('scenes').append(section);
@@ -294,12 +294,17 @@ async function build(): Promise<void> {
   /** nothing moves: a scene that waits for the sound, one held for a picture, or one whose enemy still stands at its end */
   const still = (): boolean => !show.scene || waitTill !== null || (holdAt !== null && show.seconds >= holdAt) || (show.done && show.foeUp);
 
-  const place = (n: number): boolean => {
-    if (!show.reset(SCENES[n])) return false;
+  /** the picture jumps to where he stands now, and glides from nowhere */
+  const cut = (): void => {
     prevPos.clear();
     cam.pitch = tilt;
     cam.distance = far;
-    cam.snap(player.pos, show.place!.yaw + (SCENES[n].aside ?? 0));
+    cam.snap(player.pos, show.place!.yaw + (show.scene?.aside ?? 0));
+  };
+  show.onRound = cut;
+  const place = (n: number): boolean => {
+    if (!show.reset(SCENES[n])) return false;
+    cut();
     return true;
   };
   const draw = (alpha: number, frameDt: number): void => {
@@ -331,7 +336,7 @@ async function build(): Promise<void> {
     const contacts = stage.scene.userData.snowContacts as Map<number, readonly SnowContact[]> | undefined;
     const feet = !contacts || (pv?.motorAnim ?? pv?.anim) === 'waterSkim' ? undefined : (contacts.get(player.id) ?? null);
     // (the held charge is the HUD's field: the player's view has none)
-    audio!.frame(stage.camera.matrixWorld.elements, held, pv && Object.assign(pv, { fireCharge: (player.hud() as Partial<HudView>).fireCharge }), fires, feet);
+    audio!.frame(stage.camera.matrixWorld.elements, held, pv && Object.assign(pv, { fireCharge: (player.hud() as Partial<HudView>).fireCharge }), fires, feet, flying);
     showLasting(audio!.lasting);
   };
 
@@ -360,13 +365,16 @@ async function build(): Promise<void> {
     $('title').textContent = SCENES[n].name;
     $('heard').textContent = '';
     sounding = -1;
+    named.clear();
     heardBefore = audio!.heard.reduce((m, h) => Math.max(m, h.at), -Infinity);
     // (without a click there is no sound to wait for)
     waitTill = !loadAsked || audio!.ready ? null : performance.now() + SOUND_WAIT * 1000;
     say(waitTill === null ? (loadAsked ? '' : 'Silent: the browser allows sound only after a click.') : 'Waiting for the sound…');
   };
 
-  // What has begun in this scene, and after it what lasts now: that may have begun in the scene before.
+  // What has begun in this scene, each once however often it was heard, and after it what lasts now: that may have begun in the scene before.
+  // (kept here: `heard` remembers only the last sixteen, and five rounds have more)
+  const named = new Set<string>();
   const lasting = Object.keys(audio!.lasting) as (keyof typeof audio.lasting)[];
   let newest = NaN, sounding = -1;
   const showHeard = (): void => {
@@ -376,9 +384,9 @@ async function build(): Promise<void> {
     if (Object.is(last, newest) && now === sounding) return;
     newest = last;
     sounding = now;
-    const once = audio!.heard.filter((h) => h.at > heardBefore && !(h.name in audio!.lasting) && (showNext || !h.silent)).map((h) => (h.silent ? `(${h.name})` : SOUNDS[h.name].versions > 1 ? `${h.name} ${h.version.toUpperCase()}` : h.name)); // (a name once, however often it was heard)
+    for (const h of audio!.heard) if (h.at > heardBefore && !(h.name in audio!.lasting) && (showNext || !h.silent)) named.add(h.silent ? `(${h.name})` : SOUNDS[h.name].versions > 1 ? `${h.name} ${h.version.toUpperCase()}` : h.name);
     const on = lasting.filter((n, i) => now & (1 << i) && (showNext || SOUNDS[n].made)).map((n) => (SOUNDS[n].made ? n : `(${n})`));
-    $('heard').textContent = [...new Set(once), ...on].join(' · ');
+    $('heard').textContent = [...named, ...on].join(' · ');
   };
   new Loop({
     step() {

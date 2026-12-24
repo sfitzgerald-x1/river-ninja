@@ -116,10 +116,26 @@ const levelBuilders = new Set([
   'src/world/ascent/journey.ts',
   'src/world/riverValley.ts',
 ]);
-// Cross-folder player routes audited from actual missed PR failures. These select one
-// proof, not its directory and not every test that builds the same level.
-const routeWatches = new Map([
+// Cross-folder proofs audited from actual missed PR failures. These select one
+// proof, not its directory or every test behind a helper or factory barrel.
+const proofWatches = new Map([
   ['src/game/sakuraFence.test.ts', ['src/world/journey/sakura*.ts', 'src/world/sakuraGround.ts', 'src/world/sakuraBank.ts']], // first-post wall run and run–leap–strike (#821)
+  // The camp row builds a real Archer; the Phantom fixture's world imports mask the direct check (#895).
+  ['src/mechanics/phantom/pursuearea.test.ts', ['src/mechanics/archer/archer.ts', 'src/mechanics/archer/index.ts']],
+  ['src/mechanics/boss/reviewer/resume3Review.test.ts', [
+    // resume2Rig builds real Phantom, Heavy, Hollow Ronin, Master and legacy Shogun actors (#894).
+    ...Object.entries({
+      phantom: ['index', 'phantom', 'appear', 'hunt', 'huntController'],
+      heavy: ['index', 'heavy', 'ambush'],
+      ronin: ['index', 'ronin', 'blink'],
+      boss: ['index', 'shogun', 'attacks', 'groundTells', 'master/index', 'master/master', 'master/echo',
+        'shared/boundsmemo', 'shared/doorline', 'shared/liveIds', 'shared/runledger', 'shared/stepguard'],
+      // Hit admission, asserted squad ownership, and Ronin's ghost teardown.
+      shared: ['leashStretch'],
+      enemies: ['index', 'squad'],
+      wisp: ['index', 'wisp'],
+    }).flatMap(([dir, names]) => names.map((name) => `src/mechanics/${dir}/${name}.ts`)),
+  ]],
 ]);
 const isWorld = (file) => file.startsWith('src/world/');
 const worldArea = (file) => {
@@ -144,11 +160,11 @@ const matchesImport = ({ exact, globs }, file) => exact.has(file) || globs.some(
 export function selectAffectedFast(tests, changed, files, read = (file) => readFileSync(file, 'utf8')) {
   const inputs = changed.filter((file) => !/\.(?:md|txt)$/.test(file));
   const touched = new Set(inputs);
-  const routeProofs = new Set();
-  for (const [test, watches] of routeWatches) {
+  const crossFolderProofs = new Set();
+  for (const [test, watches] of proofWatches) {
     if (!touched.has(test) && !inputs.some((file) => !file.endsWith('.test.ts') && watches.some((watch) => matchesGlob(file, watch)))) continue;
-    if (!tests.includes(test)) throw new Error(`changed player route requires its fast proof: ${test}`);
-    routeProofs.add(test);
+    if (!tests.includes(test)) throw new Error(`missing watched fast proof: ${test}`);
+    crossFolderProofs.add(test);
   }
   if (changed.some((file) => globalInput.test(file))) return [...tests];
   const sourceFiles = new Set(files.filter(source));
@@ -170,7 +186,7 @@ export function selectAffectedFast(tests, changed, files, read = (file) => readF
     return false;
   }
   return tests.filter((test) => {
-    if (touched.has(test) || routeProofs.has(test)) return true;
+    if (touched.has(test) || crossFolderProofs.has(test)) return true;
     const siblings = dirs.get(posix.dirname(test));
     if (siblings?.length) {
       if (!isWorld(test)) return true;
