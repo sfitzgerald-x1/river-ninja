@@ -14,7 +14,7 @@ import { SorceressActor } from '../sorceress';
 import { WandererActor } from '../wanderer';
 import { createCombatKit } from '../combat';
 import { ArcherActor } from './archer';
-import { arena, at, bladeSpawn, factory, ROSTER } from './testkit';
+import { arena, at, bladeSpawn, factory, flatLevel, ROSTER } from './testkit';
 
 const CTOR: Record<keyof typeof ROSTER, abstract new (...a: never[]) => unknown> = { blade: NinjaActor, archer: ArcherActor, heavy: HeavyActor, phantom: PhantomActor, bandit: BanditActor, berserker: BerserkerActor, wanderer: WandererActor, lieutenant: LieutenantActor, sorcerer: SorcererActor, sorceress: SorceressActor };
 
@@ -43,13 +43,13 @@ describe("the testkit's roster is the game's", () => {
 describe('the strict factory: an unsupported class or a boss THROWS (never a silent blade)', () => {
   const kit = () => ({ shuriken: createCombatKit().shuriken });
   it("a 'wisp' spawn (a class the game rejects as a level spawn) throws — through factory and arena", () => {
-    const L = buildJourney(1);
+    const L = flatLevel();
     const wisp = { ...bladeSpawn(900, at(5, 0, 5), 0), class: 'wisp' as const };
     expect(() => factory(wisp, L, kit())).toThrow(/class 'wisp'/);
     expect(() => arena([wisp], at(0, 0, 0))).toThrow(/class 'wisp'/);
   });
   it('a boss spawn (kind shogun, boss banditKing) throws — through factory and arena', () => {
-    const L = buildJourney(1);
+    const L = flatLevel();
     const boss = { ...bladeSpawn(901, at(5, 0, 5), 0), kind: 'shogun' as const, boss: 'banditKing' as const, fortId: 13 };
     expect(() => factory(boss, L, kit())).toThrow(/is a boss/);
     expect(() => arena([boss], at(0, 0, 0))).toThrow(/is a boss/);
@@ -57,7 +57,7 @@ describe('the strict factory: an unsupported class or a boss THROWS (never a sil
     expect(() => factory({ ...bladeSpawn(902, at(5, 0, 5), 0), boss: 'banditKing' as const }, L, kit())).toThrow(/is a boss/);
   });
   it('class omitted: a blade (the game\'s default)', () => {
-    const L = buildJourney(1);
+    const L = flatLevel();
     expect(factory(bladeSpawn(903, at(5, 0, 5), 0), L, kit()) instanceof NinjaActor).toBe(true);
   });
 });
