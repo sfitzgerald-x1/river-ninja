@@ -118,8 +118,9 @@ export function groupStage(level: Level): GardenGroups | null {
   // THE TOWER's ARCHERS come from its far side: up the first flight to stage 1, down the third to stage 2, over the top into the pavilion. From all three places they see the seal
   const [rx, rz] = P.tower.at, mouth = (P.tower.core + P.tower.ring) / 2, [s1, s2, s3] = P.tower.stages, loft = P.tower.roofs[2].rect, nest: P2 = [(loft.x0 + loft.x1) / 2, (loft.z0 + loft.z1) / 2];
   const tower: readonly { from: Vec3; by: Vec3[]; to: Vec3 }[] = [
-    { from: at([rx + mouth, rz + mouth]), by: [], to: at([rx - mouth, rz + mouth], s1) },
-    { from: at([rx + mouth, rz - mouth], s3), by: [], to: at([rx - mouth, rz - mouth], s2) },
+    // (over the two ends of the flight, for between them the way slopes)
+    { from: at([rx + mouth, rz + mouth]), by: [at([rx + P.tower.core, rz + mouth]), at([rx - P.tower.core, rz + mouth], s1)], to: at([rx - mouth, rz + mouth], s1) },
+    { from: at([rx + mouth, rz - mouth], s3), by: [at([rx + P.tower.core, rz - mouth], s3), at([rx - P.tower.core, rz - mouth], s2)], to: at([rx - mouth, rz - mouth], s2) },
     { from: at([rx + 3.2, rz - 1], s3), by: [at([rx + 1.5, nest[1]], s3)], to: at(nest, s3) },
   ];
   // THE PAGODA's come out of the upper room by its door in the east, and round the balcony to the side toward the garden's middle

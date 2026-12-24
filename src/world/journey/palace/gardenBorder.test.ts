@@ -514,7 +514,8 @@ describe('in the finished level', () => {
     const rocks = L.solids.filter((s) => s.tag === TAG.cascade), z = (B.cascade.z0 + B.cascade.z1) / 2;
     expect(rocks.length).toBe(MINE.filter((s) => s.tag === TAG.cascade).length);
     const left = ph.groundHeight(COURT.east.x0 + 0.5, z).y - Math.max(...rocks.map((s) => s.box.max.y));
-    expect(left).toBeCloseTo(COURT.east.top - FLOOR - B.cascade.high, 2);
+    // (the wall goes down in steps from behind summer's tower)
+    expect(left).toBeCloseTo((COURT.east.higher.find(([to]) => z < to)?.[1] ?? COURT.east.top) - FLOOR - B.cascade.high, 2);
     // CONTROL: the wall gone, the ground behind it is no such height
     const open = new PhysicsWorld(without((s) => s.box.min.x >= COURT.east.x0 - EPS && s.box.max.y > floor + 10, L));
     expect(open.groundHeight(COURT.east.x0 + 0.5, z).y).toBeLessThan(floor + COURT.east.top - FLOOR);

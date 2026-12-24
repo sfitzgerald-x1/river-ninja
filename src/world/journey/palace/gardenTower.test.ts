@@ -298,9 +298,9 @@ describe("summer's tower", () => {
     }));
     const run = (level: Level, higher = 0) => T.roofs.map(({ on, rect }, i) => tries[i].map(({ at, yaw }) => catches(level, at, yaw, rect, T.stages[on] + T.roof.eaves + higher)));
     expect(run(L)).toEqual(T.roofs.map(() => Array(5).fill(null)));
-    // THE CONTROL: roofs 1.6 m higher are out of reach
-    const higher = changed(isRoof, L.solids.filter(isRoof).map((s, i) => raised(s, 1.6, 900_000 + i)));
-    expect(run(higher, 1.6).flat().filter((q) => q === null)).toEqual([]);
+    // THE CONTROL: roofs 2.4 m higher are out of reach (up to 4.7 m a jump and a catch may still do it)
+    const higher = changed(isRoof, L.solids.filter(isRoof).map((s, i) => raised(s, 2.4, 900_000 + i)));
+    expect(run(higher, 2.4).flat().filter((q) => q === null)).toEqual([]);
   }, TIME);
 
   it('nothing hangs over a roof, so he comes up on every side of it', () => {
@@ -351,8 +351,8 @@ describe("summer's tower", () => {
     expect(told(slideTopProblems({ ...own, solids: [broad] })).length).toBe(1);
   });
 
-  it('no gap of 0.5 to 1 m between two pieces, trees among them', () => {
-    const gaps = (list: readonly Solid[]): string[] => list.flatMap((a) => near.flatMap((b) => {
+  it('in no gap of 0.5 to 1 m between two pieces, trees among them, is he held', () => {
+    const gaps = (list: readonly Solid[]): { what: string; x: number; z: number; y0: number; y1: number }[] => list.flatMap((a) => near.flatMap((b) => {
       if (a === b) return [];
       return ([['x', 'z'], ['z', 'x']] as const).flatMap(([n, w]) => {
         const g0 = Math.min(a.box.max[n], b.box.max[n]), g1 = Math.max(a.box.min[n], b.box.min[n]), o0 = Math.max(a.box.min[w], b.box.min[w]), o1 = Math.min(a.box.max[w], b.box.max[w]), y0 = Math.max(a.box.min.y, b.box.min.y), y1 = Math.min(a.box.max.y, b.box.max.y);
@@ -360,10 +360,24 @@ describe("summer's tower", () => {
         // (open in its middle, and deeper than a step)
         const g = (g0 + g1) / 2, o = (o0 + o1) / 2, [x, z] = n === 'x' ? [g, o] : [o, g];
         const filled = near.some(({ box: q }) => x > q.min.x && x < q.max.x && z > q.min.z && z < q.max.z && q.max.y > y1 - MOVE.stepHeight && q.min.y < y1);
-        return filled || ph.terrainHeight(x, z) > y1 - MOVE.stepHeight ? [] : [`${f2(g1 - g0)} m along ${n}: ${show(a)} — ${show(b)}`];
+        return filled || ph.terrainHeight(x, z) > y1 - MOVE.stepHeight ? [] : [{ what: `${f2(g1 - g0)} m along ${n}: ${show(a)} — ${show(b)}`, x, z, y0, y1 }];
       });
     }));
-    expect(gaps(mine)).toEqual([]);
+    /** HE IS PUT INTO IT, wherever a body fits in, and tries eight ways out: held is who gets no metre away in any. (Most of them are slots beside a post outside the edge, open to the front and below) */
+    const held = (level: Level, q: { x: number; z: number; y0: number; y1: number }): boolean => {
+      const w = new PhysicsWorld(level), r = PLAYER.r, fits = (y: number) => w.isFree(box3(q.x - r, y, q.z - r, q.x + r, y + PLAYER.h, q.z + r)), floor = w.groundHeight(q.x, q.z, q.y1 + 0.5).y + 0.02;
+      const y = [floor, q.y1 + 0.02].find(fits);
+      if (y === undefined) return false;
+      return !Array.from({ length: 8 }, (_, k) => (k * Math.PI) / 4).some((yaw) => {
+        const { sim, p } = world(level, { x: q.x, y, z: q.z }, yaw);
+        for (let k = 0; k < 90; k++) sim.step(heading(yaw), FIXED_DT);
+        return Math.hypot(p.pos.x - q.x, p.pos.z - q.z) > 1;
+      });
+    };
+    expect(gaps(mine).filter((q) => held(L, q)).map((q) => q.what)).toEqual([]);
+    // THE CONTROL: a shaft of 0.9 m, closed all round, holds him
+    const shaft = [[-1, 0], [1, 0], [0, -1], [0, 1]].map(([dx, dz], i): Solid => ({ id: 910_000 + i, material: 'stone', tag: 'control', box: box3(CX + 12 + dx * 0.95 - 0.5, FOOT - 1, CZ + dz * 0.95 - 0.5, CX + 12 + dx * 0.95 + 0.5, FOOT + 6, CZ + dz * 0.95 + 0.5) }));
+    expect(held({ ...L, solids: [...L.solids, ...shaft] }, { x: CX + 12, z: CZ, y0: FOOT, y1: FOOT + 6 }), 'a shaft').toBe(true);
     // THE CONTROL: a post 0.7 m before the west posts
     const p = mine.find((s) => s.tag === K.post && s.box.max.x < CX - R + EPS)!, by = K.postWide + 0.7;
     expect(gaps([{ ...p, id: 900_000, box: box3(p.box.min.x - by, p.box.min.y, p.box.min.z, p.box.max.x - by, p.box.max.y, p.box.max.z) }]).length).toBeGreaterThan(0);

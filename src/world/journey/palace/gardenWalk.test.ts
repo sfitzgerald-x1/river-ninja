@@ -137,11 +137,16 @@ describe("spring's walk in two stages", () => {
   it('the hole for the great cherry is open and as big as planned, 3 m of floor on every side, a rail round it without a gap', () => {
     const h = W.hole, y = height('high');
     /** solids over the trunk's own top, from under the deck to over his head */
-    const inside = (r: Rect) => L.solids.filter((s) => solidOverlaps(s, box3(r.x0 + EPS, P.floor + up + P.trunk + 0.1, r.z0 + EPS, r.x1 - EPS, y + 2, r.z1 - EPS)));
+    const inside = (r: Rect) => L.solids.filter((s) => s.tag !== WALK_PARTS.trunk && solidOverlaps(s, box3(r.x0 + EPS, P.floor + up + P.trunk + 0.1, r.z0 + EPS, r.x1 - EPS, y + 2, r.z1 - EPS)));
     expect(inside(h).map((s) => `${s.tag} ${show(rectOf(s))}`)).toEqual([]);
     expect(inside(moved(h, 0.1, 0)).length, 'the control: 0.1 m beside it there is wood').toBeGreaterThan(0);
     const [tree] = P.trees.spring.filter(([x, z]) => x > h.x0 && x < h.x1 && z > h.z0 && z < h.z1);
     expect(tree?.[2], 'the tree in it').toBe('great');
+    // (its trunk goes on through the hole in one more piece, from its column up past his head, clear of the boards)
+    const bole = L.solids.filter((s) => s.tag === WALK_PARTS.trunk);
+    expect(bole.length).toBe(1);
+    expect([bole[0].box.min.x - h.x0, h.x1 - bole[0].box.max.x, bole[0].box.min.z - h.z0, h.z1 - bole[0].box.max.z].every((d) => d > 0.4), 'beside it').toBe(true);
+    expect(bole[0].box.max.y - y).toBeGreaterThan(1.8);
 
     /** is there floor all over it? */
     const floor = (r: Rect) => {

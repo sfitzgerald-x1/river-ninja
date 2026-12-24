@@ -84,8 +84,10 @@ describe('the four groups of the garden', () => {
       const [r, h] = size(c), pts = [c.from, ...(c.by ?? []), c.to];
       for (let i = 0; i + 1 < pts.length; i++) {
         const a = pts[i], b = pts[i + 1], n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.2);
+        // (over a flight the straight line cuts through the treads' edges: he steps up them)
+        const step = Math.abs(b.y - a.y) > 0.5 ? 0.3 : 0;
         for (let k = 0; k <= n; k++) {
-          const p = { x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n, z: a.z + ((b.z - a.z) * k) / n }, hit = inside(p, r - 0.05, h, (s) => leaves.has(s.tag ?? ''));
+          const p = { x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n + step, z: a.z + ((b.z - a.z) * k) / n }, hit = inside(p, r - 0.05, h, (s) => leaves.has(s.tag ?? ''));
           if (hit.length) { wrong.push(`${name(g, c)} at (${p.x.toFixed(1)}, ${p.z.toFixed(1)}): ${hit.join(', ')}`); break; }
         }
       }

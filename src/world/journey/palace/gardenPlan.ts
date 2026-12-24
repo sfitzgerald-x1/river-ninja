@@ -154,8 +154,8 @@ export const GARDEN_PLAN = {
      *  side toward the seal, an archer under each. `eaves`: their upper edge over that floor, in reach of a jump and a catch; `under`: the air below them; one course more, `rise` high, a metre inside the edge */
     roofs: [{ on: 0, rect: { x0: 78.5, z0: 849.5, x1: 81.5, z1: 852.5 } }, { on: 1, rect: { x0: 78.5, z0: 837.5, x1: 81.5, z1: 840.5 } }, { on: 2, rect: { x0: 81.5, z0: 845.5, x1: 85.5, z1: 849.5 } }] as readonly { on: 0 | 1 | 2; rect: Rect }[],
     roof: { eaves: 3, under: 2.65, rise: 0.35 },
-    /** the great tree that grows out of the wall on the side without a stair: only this trunk is solid, its top 0.4 m under the open top, one step from it. Branches and leaves are drawn */
-    trunk: { at: [91.4, 845] as P2, r: 0.9, top: 78.1 },
+    /** the great tree that grows out of the wall on the side without a stair: only this trunk is solid, its top one stair's step under the open top, so that the blue knight comes onto it too. Branches and leaves are drawn */
+    trunk: { at: [91.4, 845] as P2, r: 0.9, top: 78.25 },
   },
   /** THE BORDER BETWEEN SPRING AND SUMMER: the river's second arm, from a mossy `cascade` at the east wall to a `pool` near the seal, shallow like the `stream`, which flows into it. A small arched `bridge` along z, `crown`
    *  over the floor in its middle, and stepping stones at two `crossings` */
@@ -214,8 +214,8 @@ export const GARDEN_PLAN = {
   /** bamboo, only drawn, no solids, in its season's dress; none within a descent's or a gate's clear ground */
   bamboo: {
     // (never at a wall: the user, 24 Dec, "remove some of the weird folliage cover from the walls")
-    // (loose clumps at the river and between the maples, none longer than it is wide by much: the user, "Get rid of the bamboo blinds")
-    summer: [{ x0: 67.4, z0: 845.2, x1: 70, z1: 847.6 }, { x0: 82.6, z0: 857, x1: 85, z1: 859 }, { x0: 95.4, z0: 850.6, x1: 97.8, z1: 853 }, { x0: 94.8, z0: 837.4, x1: 97.4, z1: 839.4 }, { x0: 61.4, z0: 853.6, x1: 64, z1: 855.8 }] as readonly Rect[],
+    // (none on the line from the seal to the tower. Loose clumps at the river and between the maples, none longer than it is wide by much: the user, "Get rid of the bamboo blinds")
+    summer: [{ x0: 67.4, z0: 845.2, x1: 70, z1: 847.6 }, { x0: 82.6, z0: 857, x1: 85, z1: 859 }, { x0: 95.4, z0: 850.6, x1: 97.8, z1: 853 }, { x0: 94.8, z0: 837.4, x1: 97.4, z1: 839.4 }, { x0: 55.6, z0: 851.4, x1: 58, z1: 853.6 }] as readonly Rect[],
     autumn: [] as readonly Rect[],
     spring: [] as readonly Rect[],
     winter: [] as readonly Rect[],
