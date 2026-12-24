@@ -174,6 +174,8 @@ export class WandererActor implements EnemyActor {
   private stepRun = 0;
   private drawsInARow = 0;
   private decideIn = 0;
+  /** (Battle.lull) when his last attack recovery ended (or he first became alert), for `turn.rests(id, now, since)`. */
+  private restedAt = 0;
   private waiting = false;
   /** Leaving the player to the others (standBy): the spot he holds, and when it was last looked for. */
   private standing = false;
@@ -510,6 +512,7 @@ export class WandererActor implements EnemyActor {
     this.meter = 1;
     this.sinceSeen = 0;
     if (this.aware === 'alert') return;
+    this.restedAt = time;
     if (this.action === 'none') this.flourish = AI.alertFlourish;
     if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
     this.setAwareness(ctx, 'alert', reason);
@@ -1427,6 +1430,30 @@ export class WandererActor implements EnemyActor {
     const inReach = !edgeBetween(ctx, this, ctx.player) && (this.mayClose || (d <= W.cut.start && (this.answer || !this.freeStep(ctx, forwardFromYaw(want + Math.PI), W.foot.look))));
     let refused = false; // (he had an attack, and only the turn or a slot was lacking)
     if (this.quietTo === Infinity && this.grounded) this.quietTo = ctx.time + W.first.calm; // (he has landed)
+    const turn = this.squad?.turn;
+    const canRest =
+      turn?.spec.lull !== undefined &&
+      !this.gardenLeader &&
+      !battleOf(ctx.level, this.groupId)?.acts?.length &&
+      this.decideIn > 0 &&
+      myTurn &&
+      ctx.time >= this.quietTo - 1e-9 &&
+      this.grounded &&
+      !this.topExit &&
+      !this.onShrine(ctx, at) &&
+      !this.standing &&
+      !spot &&
+      !this.chase &&
+      !this.running() &&
+      this.respect.state() === 'none' &&
+      !this.fury &&
+      level &&
+      inReach &&
+      this.choose(ctx, at, d, partners) !== null;
+    if (canRest) {
+      turn.rests(this.id, ctx.time, this.restedAt);
+      if (turn.called(this.id, ctx.time)) this.decideIn = 0;
+    }
     if (myTurn && ctx.time >= this.quietTo - 1e-9 && this.grounded && !this.topExit && !this.onShrine(ctx, at)) {
       if (this.mayThrow(ctx, at)) {
         this.wantYaw = want;
@@ -2668,6 +2695,7 @@ export class WandererActor implements EnemyActor {
   }
   private ready(): void {
     this.setAction('none', 0);
+    this.restedAt = this.now;
     this.aim = null;
     this.decideIn = (W.decideMin + this.rng.next() * (W.decideMax - W.decideMin)) * this.variance.cooldown + (this.struck ? W.afterHit : 0);
     if (this.struck) this.noAnswer = this.decideIn;
