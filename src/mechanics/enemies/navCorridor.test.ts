@@ -4,11 +4,12 @@
 //    from its saved heap while keeping EVERY single step strictly `<= PURSUIT.routeWork` (4000).
 // Result: 0 budget hits across all 5 dense regions (including Bandit King fort stair #76..#120).
 import { describe, expect, it } from 'vitest';
-import { FIXED_DT } from '../../core/contract';
+import { FIXED_DT, type Solid } from '../../core/contract';
+import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
 import { navFor, PURSUIT } from './nav';
-import { setup, spawn } from './testkit';
+import { at, flatLevel, setup, solid, spawn } from './testkit';
 
 describe('nav per-surface dominance + resumable search (dense villages & forts)', () => {
   it('K3 route near the red gates village (38.2, 51.0, 424.1) -> (36.0, 47.87, 408.7) surface 53: found in 1 step well within routeWork = 4000', () => {
@@ -199,4 +200,29 @@ describe('nav per-surface dominance + resumable search (dense villages & forts)'
     expect(res.route).not.toBeNull();
     expect(res.route![res.route!.length - 1].to, 'asker 1 gets a route to his own target 76, never 53').toBe(76);
   }, 120_000);
+
+  it('ground-leg validation: refuses a route whose intermediate GROUND leg walks through a wide solid wall, and finds it when the wall is absent', () => {
+    const platA: Solid = solid(box3(-2, 0, -10, 2, 2.2, -6));
+    const platB: Solid = solid(box3(-2, 0, 6, 2, 2.2, 10));
+    const wideWall: Solid = solid(box3(-25, 0, -1, 25, 2.5, 1)); // 50 m wide wall blocking ground between platA and platB
+    const phOpen = new PhysicsWorld(flatLevel([platA, platB]));
+    const navOpen = navFor(phOpen);
+    const rOpen = navOpen.route(at(0, 2.2, -8), platA.id, at(0, 2.2, 8), platB.id);
+    expect(rOpen, 'control: without the wide wall, drop(A->-1) -> ledge/hop(-1->B) is found').not.toBeNull();
+
+    const phWall = new PhysicsWorld(flatLevel([platA, platB, wideWall]));
+    const navWall = navFor(phWall);
+    // Reject any route that drops off platA to GROUND and tries to walk through wideWall to platB
+    const rWall = navWall.route(at(0, 2.2, -8), platA.id, at(0, 2.2, 8), platB.id);
+    if (rWall) {
+      // If an over-the-wall route via wideWall's top exists, it must climb wideWall (never a direct GROUND leg through it)
+      for (let i = 0; i + 1 < rWall.length; i++) {
+        expect(rWall[i].to === -1 && rWall[i + 1].from === -1, 'never walks through wideWall on GROUND').toBe(false);
+      }
+    }
+    // With wideWall marked slideTop: true (unclimbable), no route exists at all
+    const phShed = new PhysicsWorld(flatLevel([platA, platB, { ...wideWall, slideTop: true }]));
+    const rShed = navFor(phShed).route(at(0, 2.2, -8), platA.id, at(0, 2.2, 8), platB.id);
+    expect(rShed, 'with unclimbable 50 m wall between platA and platB, ground-leg validation returns null').toBeNull();
+  });
 });
