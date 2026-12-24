@@ -66,6 +66,20 @@ describe('a warning', () => {
     for (const s of warnings) expect([s.stopped, s.to !== null]).toEqual([false, true]);
   });
 
+  it('with warnings in all 32 places, the next one sounds and the oldest gives way; no warning goes while another sound plays', async () => {
+    const { e, ctx } = await engine();
+    fill(e);
+    for (let i = 0; i < 32; i++) {
+      ctx.currentTime += 0.001;
+      e.play(cue('warn-light', 10 + i));
+    }
+    const others = ctx.sources.slice(0, 24), warnings = () => ctx.sources.slice(24);
+    for (const s of others) expect(s.stopped).toBe(true);
+    expect(warnings().map((s) => s.to !== null)).toEqual(Array(32).fill(true));
+    e.play(cue('warn-heavy', 90));
+    expect(warnings().map((s) => s.to !== null)).toEqual([false, ...Array(32).fill(true)]);
+  });
+
   it('is not replaced by what comes after it', async () => {
     const { e, ctx } = await engine();
     for (let i = 0; i < 5; i++) e.play(cue('warn-light', 10 + i, { z: 60 }));

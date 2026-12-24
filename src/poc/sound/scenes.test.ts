@@ -2,12 +2,14 @@
 // scene's place is found on the level, and its script makes the simulation emit the very events its sounds need.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DRAWN_AS_STONE, createFooting } from '../../audio/ground';
+import { SLAM_IN_RAGE } from '../../audio/listen';
 import { memberIds } from '../../core/barredGates';
 import { FIXED_DT, type Action, type GameEvents, type SolidMaterial } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { angleDiff, yawOf, type Vec3 } from '../../core/math';
 import { snowAt } from '../../core/snow';
 import { components } from '../../game/registry';
+import { SHOGUN } from '../../mechanics/shared/tuning';
 import { buildJourney } from '../../world';
 import type { Ground } from './places';
 import { SCENES, SceneStage, emptyLevel, type Scene } from './scenes';
@@ -234,6 +236,12 @@ const NEEDS: Record<string, (l: Seen[]) => void> = {
     expect(y - low, 'm down before him: a valley, not a ledge').toBeGreaterThan(18);
   },
 };
+
+it('the old Shogun announces the slam that costs two hearts for a shorter time than the other: the sound tells them apart by it', () => {
+  expect([SHOGUN.slam.damage, SHOGUN.slam.damageEnraged]).toEqual([1, 2]);
+  expect(SHOGUN.slam.telegraph).toBeGreaterThan(SLAM_IN_RAGE);
+  expect(SHOGUN.slam.telegraph * SHOGUN.enrageTelegraphMul).toBeLessThan(SLAM_IN_RAGE);
+});
 
 describe('the scenes of the sound page', () => {
   // (the engine knows these bridges by name: a renamed one, or one that is stone in the level by now, shows here)

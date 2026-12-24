@@ -60,7 +60,10 @@ describe('the warnings', () => {
 
   it('a spawn without a class is a blade, a shogun without a name the old one', () => {
     expect(heard({}, 'slash')).toBe('warn-light');
-    for (const k of ['slam', 'thrust'] as const) expect(heard({ kind: 'shogun' }, k), k).toBe('warn-heavy');
+    expect(heard({ kind: 'shogun' }, 'thrust')).toBe('warn-heavy');
+    expect(heard({ kind: 'shogun' }, 'slam', 0.9), 'his slam: one heart').toBe('warn-light');
+    expect(heard({ kind: 'shogun' }, 'slam', 0.72), 'in his last phase: two').toBe('warn-heavy');
+    expect(heard({ kind: 'shogun', boss: 'banditKing' }, 'slam', 0.9), 'the King’s: always two').toBe('warn-heavy');
     for (const k of ['sweep', 'slash'] as const) expect(heard({ kind: 'shogun' }, k), k).toBe('warn-light');
   });
 

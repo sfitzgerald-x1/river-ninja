@@ -210,7 +210,7 @@ export class Engine {
     const full = running >= VOICES;
     let out = same >= SAME && !first ? quietestSame : full ? quietest : null;
     if (first) {
-      free ??= leaving ?? oldest; // (no node to spare: one that fades already, else the oldest)
+      free ??= leaving ?? quietest ?? oldest; // (no node to spare: one that fades already, else any but a warning, else the oldest warning)
       if (out === free) out = null;
     } else if ((full && !out) || (out && out.loud >= loud)) return;
     if (!free) return;

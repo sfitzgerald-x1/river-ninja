@@ -50,7 +50,8 @@ export interface Sound {
   game: boolean;
   /** Each play is up to this much faster or slower. */
   vary: number;
-  /** Must be heard at once: never dropped, never replaced by another sound, clear from afar and from the full side. */
+  /** Must be heard at once, clear from afar and from the full side. It always sounds, and gives its place only to another such sound: when
+   *  all 32 places hold warnings, the oldest of them goes, as its blow has fallen or is about to. */
   first?: true;
 }
 

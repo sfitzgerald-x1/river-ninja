@@ -194,6 +194,15 @@ describe('thrown blades', () => {
     for (const kind of ['arrow', 'fireBolt', 'cleaver'] as const) expect(hear('throw', thrown(4, kind)), kind).toBeNull();
   });
 
+  it('a star that strikes snowy stone or wood rings on it: only steps sound of the snow on built floors', () => {
+    for (const [m, name] of [['stone', 'shuriken-stone'], ['roof', 'shuriken-stone'], ['wood', 'shuriken-wood']] as const) {
+      const hear = ears({ hit: m, snowOn: () => true });
+      hear('throw', thrown(1));
+      expect(hear('projectileImpact', lands(1))?.name, m).toBe(name);
+      expect(hear('footstep', step(m))?.name, m).toBe('step-snow');
+    }
+  });
+
   it('the impact sounds of what it struck', () => {
     const at = (material: SolidMaterial | 'terrain' | null, level: Partial<Level> = {}) => {
       const hear = ears({ hit: material, level });

@@ -72,10 +72,12 @@ const HEAVY: Record<NinjaClass | BossId | 'oldShogun' | 'stranger', readonly Tel
   dragonEmpress: [],
   hollowRonin: ['leap', 'rush'], // two and three (the later cuts of a string: one)
   shogun: ['slash', 'rush', 'leap'], // (his cut at one who is above him, a 'slash' as well: one)
-  oldShogun: ['thrust', 'slam'], // the slam: two in his last phase
+  oldShogun: ['thrust', 'slam'], // the slam: see SLAM_IN_RAGE
   // Not in the level's list: henchmen, wisps and echoes that join a fight. All their blows cost one, and none has these three names.
   stranger: ['slam', 'sweep', 'thrust'],
 };
+/** s. The old Shogun's slam costs one heart, and two in his last phase. There he announces it for a shorter time: 0.72 s, before that 0.9 s. */
+export const SLAM_IN_RAGE = 0.8;
 const TOO_LATE = 0.05; // s: so short a warning calls one off (0) or says "now" (one step). Nobody could answer it
 
 const SOFT = 5; // m/s: slower landings are only a step
@@ -89,6 +91,7 @@ export interface Listener {
 
 export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'>; playerId: () => number; snowOn?: SnowOn; all?: boolean }): Listener {
   const footing = createFooting(o.level, o.snowOn);
+  const struck = createFooting(o.level); // a star goes through the snow and rings on what is under it
   const out: Cue = { name: 'step-earth', x: 0, y: 0, z: 0, owner: 0, own: false, gain: 1, speed: 1, after: 0 };
   const ids = new Float64Array(RING).fill(NaN);
   const throwers = new Float64Array(RING);
@@ -108,8 +111,12 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
     out.after = 0;
     return out;
   };
-  const isHeavy = (id: number, kind: Tell): boolean => {
-    for (const s of o.level.spawns.enemies) if (s.id === id) return HEAVY[s.kind === 'ninja' ? (s.class ?? 'blade') : (s.boss ?? 'oldShogun')].includes(kind);
+  const isHeavy = (id: number, kind: Tell, duration: number): boolean => {
+    for (const s of o.level.spawns.enemies) {
+      if (s.id !== id) continue;
+      const who = s.kind === 'ninja' ? (s.class ?? 'blade') : (s.boss ?? 'oldShogun');
+      return HEAVY[who].includes(kind) && !(who === 'oldShogun' && kind === 'slam' && duration > SLAM_IN_RAGE);
+    }
     return HEAVY.stranger.includes(kind);
   };
   const closing = new Set<number>(); // forts whose gate swings shut or is shut
@@ -180,14 +187,14 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       to.y = pos.y - normal.y * PROBE;
       to.z = pos.z - normal.z * PROBE;
       const ray = o.physics.raycast(from, to);
-      const foot = !ray ? 'stone' : footing(ray.solid ? ray.solid.material : 'terrain', pos.x, pos.y, pos.z);
+      const foot = !ray ? 'stone' : struck(ray.solid ? ray.solid.material : 'terrain', pos.x, pos.y, pos.z);
       // the star is not its thrower: his own step in the same moment must not swallow it
       const owner = -1 - throwers[i];
       if (foot === 'wood') return cue('shuriken-wood', pos, owner, false);
       if (foot === 'stone') return cue('shuriken-stone', pos, owner, false);
       return cue(STEP[foot], pos, owner, false, 4);
     },
-    enemyTelegraph: (e) => (e.duration > TOO_LATE ? cue(isHeavy(e.enemyId, e.kind) ? 'warn-heavy' : 'warn-light', e.pos, e.enemyId, false) : null),
+    enemyTelegraph: (e) => (e.duration > TOO_LATE ? cue(isHeavy(e.enemyId, e.kind, e.duration) ? 'warn-heavy' : 'warn-light', e.pos, e.enemyId, false) : null),
     barredGate(e) {
       barred.delete(e.gateId);
       return e.restored ? null : cue('bar-lift', e.pos, e.gateId, false);
