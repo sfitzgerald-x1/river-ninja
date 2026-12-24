@@ -77,6 +77,8 @@ import { campfires, sakuraCamp } from './campfire';
 import { shogunCourt } from './shogunCourt';
 import { courtFloor } from './courtFloor';
 import { dressGarden } from './keepersWash';
+import { gravelCurb } from './gardenGravel';
+import { gravelStone } from './gravelStones';
 import { ambushRustle } from './rustle';
 import { snowAt } from '../../core/snow';
 import { createInkMaterial } from '../ink/material';
@@ -376,13 +378,19 @@ export class InkWorldRenderer implements WorldRenderer {
     const arches=cobbleBridges(walls,level.rivers);
     for(const span of arches.spans) batch(span.anchor.box.min,f=>f.litter(span.draw(),true));
     const pondPart=pondBridge(level);
-    let garden=false;
+    let garden=false,curb=false;
     const rampart = kingWall(walls, terrain);
     if (rampart) this.root.add(rampart.mesh);
     for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)&&!patio?.handled.has(s)&&!gates.sakura?.handled.has(s)) {
       // (the run on the gate tops: these pieces lie inside the drawn beams and only carry the player)
       if(s.tag==='torii-top') continue;
       if(s.tag?.startsWith('garden-tree-')) { garden=true; continue; }
+      if(s.tag==='garden-set-rock') {
+        if(!curb) batch(s.box.min,f=>f.litter(gravelCurb(terrain),true));
+        curb=true;
+        batch(s.box.min,f=>f.litter(gravelStone(s),true));
+        continue;
+      }
       if(s.tag==='find-stone'||s.tag==='heart-well'||s.tag==='heart-well-roof') continue;
       if(arches.parts.has(s)) continue;
       if(pondPart?.(s)) {

@@ -4,6 +4,7 @@ import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 import { gardenPaths } from '../../world/journey/palace/gardenParts';
 import { palaceLift } from '../../world/journey/palace/graph';
 import { gardenPath } from './gardenPath';
+import { winterGravel } from './gardenGravel';
 
 export function dressGarden(level:Level,ground:T.ShaderMaterial,forms:T.ShaderMaterial) {
   const lift=palaceLift(level), [x,z]=GARDEN_PLAN.pagoda;
@@ -15,6 +16,10 @@ export function dressGarden(level:Level,ground:T.ShaderMaterial,forms:T.ShaderMa
   const {x0,x1,z0,z1}=GARDEN_PLAN.terrace.floor;
   forms.uniforms.terraceEdges={value:new T.Vector4(x0,z0,x1,z1)};
   Object.assign(ground.uniforms,gardenPath(gardenPaths()));
+  if(level.solids.some(s=>s.tag==='garden-set-rock')) {
+    ground.defines.RAKED_GRAVEL=1;
+    Object.assign(ground.uniforms,winterGravel().wash());
+  }
   return lift;
 }
 
@@ -26,6 +31,23 @@ export const keepersWash=`
   #ifdef TERRAIN
     uniform vec4 gardenRect;
     uniform sampler2D gardenPaving;
+    #ifdef RAKED_GRAVEL
+      uniform sampler2D rakeBed;
+      uniform vec4 rakeBounds;
+      void rake(inout vec3 ink,inout float depth,vec2 point,float grain,float pool,float contact) {
+        vec2 uv=(point-rakeBounds.xy)/rakeBounds.zw;
+        if(any(greaterThan(abs(uv-.5),vec2(.5)))) return;
+        vec2 bed=texture2D(rakeBed,uv).rg;
+        float cover=smoothstep(.46,.54,bed.r);
+        float ripple=bed.g-.5;
+        float moss=smoothstep(.76,.91,bed.r+.1*grain);
+        vec3 grit=vec3(.48,.436,.384)*(.95+1.55*ripple+.4*grain+.33*pool);
+        vec3 tuft=vec3(.13,.18,.052)*(.91+1.25*grain+pool);
+        ink=mix(ink,mix(grit,tuft,moss)*(.42+.58*contact),cover);
+        float frost=smoothstep(-.16,.18,grain+.52*pool-.25*ripple);
+        depth*=mix(1.,(.06+.32*frost)*(1.-.87*moss),cover);
+      }
+    #endif
   #endif
   bool indoors(vec3 q) {
     return q.y>=-.05 && q.y<9.39 &&
