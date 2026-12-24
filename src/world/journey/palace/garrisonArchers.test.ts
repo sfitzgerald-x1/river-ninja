@@ -66,3 +66,21 @@ describe("the palace's archers (seed 1)", () => {
     expect(h.draws().length, 'answers a hit').toBeGreaterThan(0);
   });
 });
+
+// NEVER A HEAVY UNDER AN ARCHER (the Mechanics Lead). `archerFields.test.ts` counts 3014's points in the whole circle in which the hall's heavy wakes, 19 m wide: it reaches over the garden 3014 guards and into the stair hall
+// behind the open drawbridge door. THIS asks for the ground the heavy holds, as far as the wall across the hall: whatever window the archer has, nobody who fights the heavy there stands in it
+it('the pagoda’s archer (3014) has no line from anywhere on his ring to anywhere on the ground of the hall’s heavy (3020)', () => {
+  const L = buildJourney(1), ph = new PhysicsWorld(L), A = L.spawns.enemies.find((e) => e.id === 3014)!, G = L.spawns.enemies.find((e) => e.id === 3020)!.ambush!.leash!;
+  const ring: { x: number; y: number; z: number }[] = [];
+  for (let x = A.pos.x - 9; x <= A.pos.x + 9; x += 0.75) for (let z = A.pos.z - 13; z <= A.pos.z + 5; z += 0.75) { const y = ph.groundHeight(x, z, A.pos.y + 0.5).y; if (Math.abs(y - A.pos.y) <= 0.2) ring.push({ x, y: y + 1.5, z }); }
+  expect(ring.length).toBeGreaterThan(40);
+  const sees = (level: PhysicsWorld, x0: number, z0: number, x1: number, z1: number) => {
+    const out: string[] = [];
+    for (let x = x0 + 0.25; x < x1; x += 0.5) for (let z = z0 + 0.25; z < z1; z += 0.5) { const y = level.groundHeight(x, z, G.min.y + 2).y; if (ring.some((r) => Math.hypot(x - r.x, z - r.z) <= 42.5 && level.lineOfSight(r, { x, y: y + 1.2, z }))) out.push(`(${x}, ${z})`); }
+    return out;
+  };
+  expect(sees(ph, G.min.x, G.min.z, G.max.x, G.max.z)).toEqual([]);
+  // THE CONTROL: without the hall's walls he would see them there
+  const bare = new PhysicsWorld({ ...L, solids: L.solids.filter((s) => s.box.max.x < G.min.x - 3 || s.box.min.x > G.max.x + 3 || s.box.max.z < G.min.z - 3 || s.box.min.z > G.max.z + 3 || s.box.max.y < A.pos.y - 3) });
+  expect(sees(bare, G.min.x, G.min.z, G.max.x, G.max.z).length).toBeGreaterThan(20);
+}, 600000);
