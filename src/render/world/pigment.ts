@@ -430,6 +430,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           uniform vec3 courtCentre;
           uniform sampler2D courtSeal;
         #endif
+        #ifdef WATCH_BASIN
+          uniform sampler2D watchLitter;
+        #endif
         #ifdef DEN_MAPLE
           uniform vec3 denRoot;
           uniform sampler2D denCarpet;
@@ -607,6 +610,33 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               vec3 fallen=season.r*vec3(.53,.42,.079)+season.g*vec3(1.,.35,.014)+season.b*vec3(.95,.54,.59);
               turf+=fallen*(dabs*(1.18-.75*clump)+.23*flecks);
               col+=.94*(1.-slope)*(1.-road)*(turf-(1.-season.a)*col);
+            }
+          #endif
+          #ifdef WATCH_BASIN
+            // Wash only the walkable banks. Reuse the river's damp fringe,
+            // contact pools and grain; leave the road, cliffs and water alone.
+            vec2 insetWatch=vec2(24.,56.)-abs(p.xz-vec2(100.,474.));
+            float bankWatch=0., firstSnow=0.;
+            vec2 mapleUV=p.xz*.125;
+            vec2 dxWatch=dFdx(mapleUV),dyWatch=dFdy(mapleUV);
+            if(min(insetWatch.x,insetWatch.y)>0.) {
+              // Only a few metres separate the west cliff from the water.
+              // Don't let the two feathered edges eat that bank entirely.
+              float side=insetWatch.x*(p.x<100.?2.6:1.);
+              float bankEdge=smoothstep(0.,3.7,min(side,insetWatch.y)*(1.+.64*stain));
+              bankWatch=bankEdge*(1.-slope)*(1.-smoothstep(.88,.99,finish));
+              firstSnow=smoothstep(515.,530.,p.z+4.*stain);
+              // Leave trampled ochre in camp and thin the drifts at the stair.
+              float camp=smoothstep(2.,7.,distance(p.xz,vec2(104.,443.))+2.*stain);
+              float stair=smoothstep(10.,16.,distance(p.xz,vec2(108.,514.))+2.*stain);
+              float windrow=smoothstep(-.14,.19,pool+.54*grain+.33*(fine.g-.5));
+              vec3 humus=mix(vec3(.48,.25,.078),vec3(.19,.083,.028),windrow);
+              humus=mix(humus,vec3(.17,.185,.047),.63*lichen);
+              humus*=.89+.38*dry.r-.32*dry.b-.41*marks;
+              vec4 leaves=textureGrad(watchLitter,mapleUV,dxWatch,dyWatch);
+              float gathered=mix(.13,1.,camp*stair)*(.23+.77*windrow);
+              humus=mix(humus,leaves.rgb,leaves.a*gathered);
+              col=mix(col,humus,.95*bankWatch*(1.-firstSnow));
             }
           #endif
           #ifdef WALKING_PATHS
@@ -1281,6 +1311,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           #endif
           #ifdef KEEPERS
             if(indoors(p-pagodaFoot)) snow=0.;
+          #endif
+          #ifdef WATCH_BASIN
+            // Below the falls the meadow meets the snow along the river,
+            // not at a constant elevation. Keep the normal powder shading.
+            snow=mix(snow,firstSnow,bankWatch);
           #endif
           #ifdef SHOGUN_HALL
             if (sheltered(p)) snow=0.;
