@@ -274,7 +274,8 @@ export class InkVfx implements VfxSystem {
     detach?: () => void;
     warm?: ReturnType<typeof EntranceWind.prepare>;
     gusts: Set<EntranceWind>;
-    slides: Map<number, EntranceWind>;
+    slides: Map<number, EntranceWind | null>; // null: spent, even if the final pose is held
+    claimed: Set<number>;
     skipped: boolean;
     sliding: boolean;
     cuts: number;
@@ -286,7 +287,7 @@ export class InkVfx implements VfxSystem {
     const begin = bus.on('bossEntrance', () => { this.stopWind(); wind.skipped = false; });
     const cue = bus.on('bossEntranceCue', e => {
       if (e.cue === 'skipped') { this.stopWind(); wind.skipped = true; }
-      if (wind.skipped || !this.scene) return;
+      if (wind.skipped || !this.scene || this.camera?.userData.cinematic !== true) return;
       if (e.id === 'garden-ronin' && e.cue === 'slide') wind.sliding = true;
       if ((e.cue === 'swipe' && (e.id === 'garden-samurai' || e.id === 'garden-ronin')) ||
           (e.cue === 'wave' && e.id === 'garden-sorceress')) {
@@ -301,7 +302,8 @@ export class InkVfx implements VfxSystem {
     const wind = this.wind;
     if (!wind) return;
     wind.cuts = 0; wind.sliding = false;
-    for (const spray of wind.slides.values()) spray.release();
+    wind.claimed.clear();
+    for (const spray of wind.slides.values()) spray?.release();
     wind.slides.clear();
     for (const gust of wind.gusts) gust.release();
     wind.gusts.clear();
@@ -463,7 +465,7 @@ export class InkVfx implements VfxSystem {
     if (level.solids !== this.level?.solids || !this.wind) {
       this.stopWind(); this.wind?.detach?.(); this.wind?.warm?.dispose();
       this.wind = level.solids?.some(s => s.tag === 'summer-tower')
-        ? { gusts: new Set(), slides: new Map(), cuts: 0, skipped: false, sliding: false } : undefined;
+        ? { gusts: new Set(), slides: new Map(), claimed: new Set(), cuts: 0, skipped: false, sliding: false } : undefined;
       this.attachWind();
     }
     this.level = level; this.ownPhysics = undefined; this.wells.setLevel(level, y => snowAt(level, y));
@@ -3050,21 +3052,22 @@ export class InkVfx implements VfxSystem {
     const wind = this.wind;
     if (wind && (wind.sliding || wind.gusts.size)) {
       // Entrance holds the simulation clock; frame time still runs unless paused.
-      if (this.camera?.userData.cinematic === false) {
+      if (this.camera?.userData.cinematic !== true) {
         this.stopWind();
-      } else if (this.camera?.userData.cinematic && this.scene && wind.sliding && !wind.skipped) {
+      } else if (this.scene && wind.sliding && !wind.skipped) {
         for (const v of views) {
           const s = (v as Slider).winterEntranceS;
           if (s === undefined || s < 0 || s > .95) continue;
           let spray = wind.slides.get(v.id);
+          if (spray === null) continue;
           if (!spray) wind.slides.set(v.id, spray = EntranceWind.start(this.scene, { id: 'slide', pos: v.pos }, wind.warm?.pool));
           spray.slide(v,s);
         }
-        for (const [id,spray] of wind.slides) if (!spray.advance(dt)) {
-          spray.release(); wind.slides.delete(id);
+        for (const [id,spray] of wind.slides) if (spray && !spray.advance(dt)) {
+          spray.release(); wind.slides.set(id, null);
         }
       }
-      for (const gust of wind.gusts) if (!gust.advance(dt,views)) {
+      for (const gust of wind.gusts) if (!gust.advance(dt, views, wind.claimed)) {
         gust.release(); wind.gusts.delete(gust);
       }
     }

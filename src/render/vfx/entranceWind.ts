@@ -174,15 +174,21 @@ export class EntranceWind {
     }
     origin.needsUpdate = true;
     Object.assign(this.last,v.pos); this.lastS = s;
-    this.mesh.material.uniforms.age.value = s;
+    // A held pose can stop births, but must not rewind airborne flakes.
+    const age = this.mesh.material.uniforms.age;
+    age.value = Math.max(age.value, s);
   }
-  advance(dt: number, views?: readonly Slider[]) {
+  advance(dt: number, views?: readonly Slider[], claimed?: Set<number>) {
     // The two cuts cross. Bind once by slide time, not nearest position; a
     // crossing must never transfer the blade to the other ronin.
     if (this.arc && this.followsSlide && views) {
       for (const v of views) {
-        if (v.winterEntranceS === undefined || (this.swordsman !== undefined ? v.id !== this.swordsman : Math.abs(v.winterEntranceS-.4) > .15)) continue;
-        this.swordsman = v.id;
+        if (v.winterEntranceS === undefined) continue;
+        if (this.swordsman === undefined) {
+          if (claimed?.has(v.id) || Math.abs(v.winterEntranceS-.4) > .15) continue;
+          this.swordsman = v.id;
+          claimed?.add(v.id);
+        } else if (v.id !== this.swordsman) continue;
         if (this.previous) this.arc.position.sub(this.previous).add(v.pos);
         else this.previous = { ...v.pos };
         Object.assign(this.previous,v.pos);

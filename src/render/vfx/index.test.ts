@@ -148,6 +148,45 @@ describe('seasonal entrance wind on a frozen sim clock', () => {
     bus.emit('bossEntranceCue',{id,cue:'skipped',pos});
     expect([low.parent,high.parent]).toEqual([null,null]);
   });
+  it('requires an explicit cinematic flag to start or keep a wave', () => {
+    const { scene, camera, vfx, bus } = garden();
+    const wave = () => scene.getObjectByName('garden-sorceress entrance wind');
+    const cue = () => bus.emit('bossEntranceCue', { id: 'garden-sorceress', cue: 'wave', pos });
+    cue(); expect(wave()).toBeUndefined();
+    camera.userData.cinematic = true;
+    cue(); expect(wave()).toBeDefined();
+    camera.userData.cinematic = undefined;
+    vfx.update(0, [], 0); expect(wave()).toBeUndefined();
+  });
+  it('binds the second cut to the other ronin when both are in the timing window', () => {
+    const { scene, camera, vfx, bus } = garden();
+    camera.userData.cinematic = true;
+    const cut = () => {
+      const n = scene.children.length;
+      bus.emit('bossEntranceCue', { id: 'garden-ronin', cue: 'swipe', pos });
+      return scene.children[n];
+    };
+    const a = { ...windup(), id: 3080, yaw: 1, winterEntranceS: .4 };
+    const b = { ...windup(), id: 3115, yaw: -1, winterEntranceS: .4 };
+    const low = cut(); vfx.update(.1, [a], 0);
+    a.winterEntranceS = .5;
+    const high = cut(); vfx.update(.01, [a, b], 0);
+    expect([low.rotation.y, high.rotation.y]).toEqual([1, -1]);
+    a.pos = v3(pos.x + 1, pos.y, pos.z); b.pos = v3(pos.x - 1, pos.y, pos.z);
+    vfx.update(.01, [b, a], 0);
+    expect([low.position.x, high.position.x]).toEqual([a.pos.x, b.pos.x]);
+  });
+  it('ages snow out once even while the last slide pose is held', () => {
+    const { scene, camera, vfx, bus } = garden();
+    camera.userData.cinematic = true;
+    bus.emit('bossEntranceCue', { id: 'garden-ronin', cue: 'slide', pos });
+    const actors = [{ ...windup(), yaw: 0, winterEntranceS: .95 }];
+    const snow = () => scene.getObjectByName('slide entrance wind');
+    vfx.update(1/60, actors, 0); expect(snow()).toBeDefined();
+    for (let i = 0; i < 36; i++) vfx.update(1/60, actors, 0);
+    expect(snow()).toBeUndefined();
+    vfx.update(1/60, actors, 0); expect(snow()).toBeUndefined();
+  });
   it('autumn rolls without warnings, expires on frame time or ends at control return', () => {
     const { scene,camera,vfx,bus,stamps,ribbons } = garden();
     const id = 'garden-sorceress', wave = () => scene.getObjectByName(id+' entrance wind');
