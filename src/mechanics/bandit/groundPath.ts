@@ -19,7 +19,7 @@
 // TWO FLOORS (`floors` 2, opt-in): one floor a cell hides a deck over ground a body can walk on, and every way onto it. Such a planner keeps the
 // deck as the cell's second floor and searches (i, j, floor); floor 0 is the very cell a one-floor planner has, but where a roof lies over it. Such a
 // planner counts from the ground UP: of several tops over a place the LOWEST that holds the body is the floor, and a roof over it is none (`lowest`).
-import { MAX_WALK_SLOPE_DEG, type Level, type Solid } from '../../core/contract';
+import { BODY_SIZE, MAX_WALK_SLOPE_DEG, type Level, type Solid } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { bodyBox, PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
@@ -165,6 +165,14 @@ const NO_UPPER = 4;
 const BODY_STEP_EPS = 0.001;
 /** Rise per metre of the steepest ground a body walks (MAX_WALK_SLOPE_DEG). */
 const STEEPEST = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+/** A start on a slope (`restsOnSlope`), m. */
+const SLOPE = {
+  corner: BODY_SIZE.player.radius, // the footprint looked at: the player's, whoever asks
+  least: 0.05, // his feet stand less than this over the ground under his middle: that is level ground (a body rests 0.01 over it)
+  most: 0.9, // …and more than this: no slope holds him so high, he is over a drop or in the air
+  near: 0.1, // ground, or a solid's top, this near his feet is what they rest on
+  widest: 0.6, // a wider body asks only about its own feet, and they rest on corners farther out: the Bandit King, whose routes stay as they are
+};
 /** Neighbour directions (di, dj) and the opposite of each. */
 const DIRS: [number, number][] = [
   [1, 0],
@@ -673,7 +681,8 @@ export class GroundPlanner {
 
   /**
    * A walking route from `from` to within one cell of `to` (feet points along cell centres, the first after `from`) —
-   * ending on a floor within `goalDy` of `to`'s height — or null (no route inside the budget / window). With `now` (the
+   * ending on a floor within `goalDy` of `to`'s height (from a slope the first point is the ground under
+   * `from` itself, `restsOnSlope`) — or null (no route inside the budget / window). With `now` (the
    * sim time of the calling step) the query shares that step's sampling budget and returns PENDING when it runs out.
    */
   path(from: Vec3, to: Vec3, goalDy = Infinity, now: number | null = null, avoidExcluded = false): PathResult {
@@ -750,6 +759,28 @@ export class GroundPlanner {
     if (at.y < t || at.y - t > this.radius * 0.9 * Math.SQRT2 * STEEPEST + 0.05) return at.y;
     const g = this.phys.groundHeight(at.x, at.z, at.y + 0.05);
     return g.solid && g.y > t + 0.05 ? at.y : t;
+  }
+  /**
+   * The ground under his middle, if his feet rest on bare ground that slopes; else null. A body on a slope rests on its uphill edge, up to 0.7 m over
+   * the ground under its middle, where every cell's height is measured: from his feet the first step down looked deeper than any body may take.
+   * Six ground queries at most (`groundHeight` answers the terrain's height where no solid's top lies higher).
+   */
+  private restsOnSlope(from: Vec3): number | null {
+    if (this.footing || this.radius > SLOPE.widest) return null;
+    const { x, y, z } = from;
+    const t = this.phys.terrainHeight(x, z);
+    if (y - t < SLOPE.least || y - t > SLOPE.most) return null;
+    const mid = this.phys.groundHeight(x, z, y + 0.05);
+    if (mid.solid && mid.y >= y - SLOPE.near) return null;
+    let held = false;
+    for (const dx of [-SLOPE.corner, SLOPE.corner])
+      for (const dz of [-SLOPE.corner, SLOPE.corner]) {
+        const g = this.phys.groundHeight(x + dx, z + dz, y + 0.05);
+        if (g.y < y - SLOPE.near) continue;
+        if (g.solid) return null; // on the rim of a rock or a wall: something built holds him
+        held = true;
+      }
+    return held ? mid.y : null; // (a low stone under his middle is the ground there)
   }
   /** Searches that ran out of their step's budget, kept to resume (same goal cell and goalDy, a start within 3 m) — at
    *  most GRID.openSlots at once; a further request WAITS its turn in a FIFO (answered PENDING, no work done) — never
@@ -888,7 +919,10 @@ export class GroundPlanner {
       // the start stands on its own cell's floor when it is that floor give or take a step (a body a little above its
       // floor — wading, settling — must not probe its first steps from up there, into a bridge deck it stands under)
       const sc = k === start ? self : null;
-      const here = sc ? { x: from.x, z: from.z, y: sc.ok && Math.abs(sc.y - from.y) <= MOVE.stepHeight ? sc.y : from.y, ok: true } : self;
+      // (…and where it is not, he may stand on a slope: then on the ground under his middle. Asked once a search)
+      const onFloor = !!sc && sc.ok && Math.abs(sc.y - from.y) <= MOVE.stepHeight;
+      if (sc && !onFloor && S.ground === undefined) S.ground = this.restsOnSlope(from);
+      const here = sc ? { x: from.x, z: from.z, y: onFloor ? sc.y : (S.ground ?? from.y), ok: true } : self;
       // …and onto or off a place he only has by his real footing, from the ground under his middle, as every cell's height is measured: on a slope his
       // feet stand well over it
       const low = sc && this.footing ? { ...here, y: this.underMiddle(from), foot: sc.foot } : null;
@@ -956,6 +990,8 @@ export class GroundPlanner {
         const cl = floorOfKey(k) ? this.upper(i, j) : this.cell(i, j);
         out.push({ x: cl.x, y: cl.y, z: cl.z });
       }
+      // (a start measured under his middle is a point of the route: from his feet straight to the first cell may be more than one step)
+      if (typeof S.ground === 'number') out.push({ x: from.x, y: S.ground, z: from.z });
       return out.reverse();
     };
     if (found !== null) return [...trace(found), { ...to }];
@@ -989,6 +1025,8 @@ interface Search {
   /** Searched honouring the planner's excluded legs. */
   avoid?: boolean;
   start: number;
+  /** The start's height where it is the ground under his middle (`restsOnSlope`); null: it is not; undefined: not asked. */
+  ground?: number | null;
   gScore: Map<number, number>;
   came: Map<number, number>;
   pos: Map<number, [number, number]>;
