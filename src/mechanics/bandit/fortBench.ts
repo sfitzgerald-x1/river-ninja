@@ -23,11 +23,14 @@ function shift(o: unknown): void {
   }
   for (const [k, v] of Object.entries(r)) if (v && typeof v === 'object' && !SKIP.has(k)) shift(v);
 }
-let cached: Level | null = null;
+/** PROOF ONLY: another level to take his fort from (the journey's), and which of its versions. */
+export const BENCH_OF: { build: (() => Level) | null; key: string } = { build: null, key: '' };
+const kept = new Map<string, Level>();
 /** The fort bench level (a fresh copy each call; `extra` solids added). */
 export function fortBenchLevel(extra: Solid[] = []): Level {
+  let cached = kept.get(BENCH_OF.key);
   if (!cached) {
-    const lv = buildAscent(1);
+    const lv = (BENCH_OF.build ?? (() => buildAscent(1)))();
     const king = lv.spawns.enemies.find((e) => e.boss === 'banditKing')!;
     const fortId = (king as EnemySpawn & { fortId?: number }).fortId;
     // his fight: his own group and his fort's archers. Others may carry the fort's id only to leave when he falls (the two
@@ -50,7 +53,7 @@ export function fortBenchLevel(extra: Solid[] = []): Level {
       r.surfaceY = r.surfaceY.map((y) => y + D.y);
     }
     lv.rivers = rivers;
-    cached = lv;
+    kept.set(BENCH_OF.key, (cached = lv));
   }
   const lv = structuredClone(cached);
   lv.solids.push(...extra);
