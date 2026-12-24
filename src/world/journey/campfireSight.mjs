@@ -414,7 +414,7 @@ function setUp({ plan, who, seed, plain, bare, board, upTo, photos }) {
         plank.lookAt(camera.position);
         scene.add(plank);
       }
-      const see = () => (total.n ? count().n : 0), visible = without(bare ? blossom : [], see), chevron = chevrons.get(id)?.time === sim.time ? chevrons.get(id).shown : 0, out = { inside, arrow, chevron, visible, total: total.n, whole };
+      const see = () => (total.n ? count().n : 0), visible = without(bare ? blossom : [], see), over = vfx.offscreen.shown > 0 && vfx.offscreen.tells.some((t) => t.id === id && t.live && t.over && t.held + 1e-8 >= 0.1 && t.ended < 0), chevron = chevrons.get(id)?.time === sim.time ? chevrons.get(id).shown : +over, out = { inside, arrow, chevron, visible, total: total.n, whole };
       // (soft ink on the very limit of what counts may fall on either side of it)
       if (visible > total.n * 1.1 + 50) throw Error(`More of him is seen than there is: ${JSON.stringify(out)}`);
       if (!plank && !bare && total.n && visible < plan.ask * whole) {
@@ -485,7 +485,21 @@ function setUp({ plan, who, seed, plain, bare, board, upTo, photos }) {
     else unwarned.push(`${e.attackerId} ${e.kind} at ${sim.time.toFixed(2)} s`);
   });
   const shut = (w, at, end) => { w.length = at; w.end = end; open = open.filter((q) => q !== w); };
+  /** Each white's course, step for step: [id, from, to, what he does, is he there (0, part, 1), is his chest in the picture] */
+  const course = [];
+  function watch() {
+    for (const id of plan.whites) {
+      const a = foe(id), v = a?.view();
+      if (!v || a.hp() <= 0) continue;
+      chest.set(v.pos.x, v.pos.y + 1.2, v.pos.z).project(camera);
+      const there = (v.presence ?? 1) <= 0 ? 0 : (v.presence ?? 1) >= 1 ? 1 : 0.5, seen = chest.z < 1 && Math.abs(chest.x) <= 1 && Math.abs(chest.y) <= 1;
+      const last = course.filter((c) => c[0] === id).pop();
+      if (last && last[3] === v.anim && last[4] === there && last[5] === seen) last[2] = sim.time;
+      else course.push([id, sim.time, sim.time, v.anim, there, seen, r2(v.pos)]);
+    }
+  }
   function follow() {
+    if (!plain) watch();
     for (const b of begins.splice(0)) {
       for (const w of open) if (w.id === b.id) shut(w, sim.time - w.time, 'he warned again');
       const w = { ...b, time: sim.time, player: r2(player.pos), him: r2(foe(b.id).pos), hit: false, shown: null, next: 0, samples: [] };
@@ -534,7 +548,7 @@ function setUp({ plan, who, seed, plain, bare, board, upTo, photos }) {
       for (const w of [...open]) shut(w, sim.time - w.time, 'the fight was over');
       return null;
     },
-    result: () => ({ who, seed, warnings: warnings.map(({ next, off, ...w }) => w), unwarned, trace, wide: stride, won: won() && player.alive(), died: !player.alive(), time: sim.time }),
+    result: () => ({ who, seed, warnings: warnings.map(({ next, off, ...w }) => w), course, unwarned, trace, wide: stride, won: won() && player.alive(), died: !player.alive(), time: sim.time }),
   };
 }
 
@@ -639,6 +653,11 @@ try {
     const r = await play(who, seed);
     played.set(`${who} ${seed}`, r);
     all.push(...r.warnings);
+    // (SIGHT_COURSE=1: from 4 s before each of his warnings to its end)
+    if (process.env.SIGHT_COURSE) for (const w of r.warnings.filter((q) => PLAN.whites.includes(q.id) && q.hit)) {
+      console.log(`  COURSE ${who} ${seed}, white ${w.id}, ${w.kind} at ${two(w.time)} s, player ${place(w.player)}:`);
+      for (const [id, a, b, anim, there, seen, at] of r.course) if (id === w.id && b >= w.time - 4 && a <= w.time + w.duration) console.log(`    ${two(a)}-${two(b)} ${anim}, ${there ? (there < 1 ? 'coming or going' : 'there') : 'not there'}, ${seen ? 'IN the picture' : 'outside it'}, ${place(at)}`);
+    }
     const fate = r.won ? 'won' : r.died ? 'died' : 'not over', of = (v) => r.warnings.filter((w) => w.verdict === v).length;
     fights.push({ who, seed, fate, time: r.time, unwarned: r.unwarned });
     console.log(`${who} ${seed}: ${fate} after ${two(r.time)} s, ${r.warnings.length} warnings, ${r.warnings.filter((w) => w.hit).length} that hit, hidden ${of('hidden')}, out ${of('out')}, `
