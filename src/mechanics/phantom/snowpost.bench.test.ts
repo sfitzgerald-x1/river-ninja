@@ -90,36 +90,65 @@ function runCount1(base: Level, approach: { x: number; z: number }, seed: number
   return { seed, arrived, died: !player.alive(), secs: +sim.time.toFixed(1), lost, draws, farDraws, farHits };
 }
 
-/** Count 2: careful player taking the outpost quietly from (22, 667.9) to #2260's tower. */
-function runCount2(base: Level, approach: { x: number; z: number }, seed: number) {
+/** Count 2: careful player takes the outpost quietly from (22, 667.9): flanks behind #2262 & #2261, assassinates both, then sneaks via (-14, 695) -> (-25, 712) -> ledge -> ladder to assassinate #2260. */
+function runCount2(base: Level, rec: { approach: { x: number; z: number }; ledgeTop: number; deckTop: number }, seed: number) {
   const rng = new Rng(seed * 5003 + 23);
   const x = SNOW_POST.start.x + rng.range(-0.6, 0.6), z = SNOW_POST.start.z + rng.range(-0.6, 0.6);
-  // Skirt south of the east-facing blades' cone along the snow terrace (z ~ 661), then sweep west & north behind them to the west rock-ledge slabs
-  const wps: [number, number][] = [
-    [12 + rng.range(-0.8, 0.8), 661.5 + rng.range(-0.6, 0.6)],
-    [-8 + rng.range(-0.8, 0.8), 661.5 + rng.range(-0.6, 0.6)],
-    [-22 + rng.range(-1, 1), 674 + rng.range(-1, 1)],
-    [-31 + rng.range(-1, 1), 694 + rng.range(-1, 1)],
-    [approach.x, approach.z],
-  ];
-  const { sim, player, foes, eye } = makeRig(base, ALL3, x, z, Math.atan2(wps[0][0] - x, wps[0][1] - z));
+  const { sim, player, foes, eye } = makeRig(base, ALL3, x, z, Math.atan2(18 - x, 681 - z));
   const archer = foes.find((a) => a.id === HER) as B;
-  let leg = 0, archerAlert = false, bladeAlert = false, arrived = false, stuck = 0, lastD = Infinity;
+  const b2 = foes.find((a) => a.id === 2262) as B, b1 = foes.find((a) => a.id === 2261) as B;
+  const [tx, tz] = SNOW_POST.archer.at;
+  // Phase 0: flank north outside 16 m vision range, then behind #2262; Phase 1: assassinate #2262; Phase 2: assassinate #2261; Phase 3: grove to approach; Phase 4: ledge + ladder + assassinate #2260
+  const flank: [number, number][] = [[19 + rng.range(-0.6, 0.6), 680 + rng.range(-0.6, 0.6)], [6 + rng.range(-0.6, 0.6), 681 + rng.range(-0.6, 0.6)], [-6 + rng.range(-0.6, 0.6), 676 + rng.range(-0.6, 0.6)]];
+  const grove: [number, number][] = [[-14 + rng.range(-0.8, 0.8), 695 + rng.range(-0.8, 0.8)], [-25 + rng.range(-0.8, 0.8), 712 + rng.range(-0.8, 0.8)], [rec.approach.x, rec.approach.z]];
+  let phase = 0, leg = 0, lost = 0, stuck = 0, lastD = Infinity, jumpAt = -1, up = -1, k = 0;
+  const noticed: Record<number, { level: string; at: [number, number]; t: number }> = {};
   sim.events.on('awareness', (e) => {
-    if (e.level === 'alert') { if (e.enemyId === HER) archerAlert = true; else bladeAlert = true; }
+    if ((e.level === 'suspicious' || e.level === 'alert') && !noticed[e.enemyId]) noticed[e.enemyId] = { level: e.level, at: [+player.pos.x.toFixed(1), +player.pos.z.toFixed(1)], t: +sim.time.toFixed(1) };
   });
-  while (sim.time < LIMIT && player.alive()) {
-    if (leg >= wps.length) { arrived = true; break; }
-    const [tx, tz] = wps[leg]!;
-    const d = Math.hypot(tx - player.pos.x, tz - player.pos.z);
-    if (d < 2.2) { leg++; stuck = 0; lastD = Infinity; continue; }
-    if (d < lastD - 0.15) { lastD = d; stuck = 0; } else stuck++;
-    const yaw = Math.atan2(tx - player.pos.x, tz - player.pos.z);
-    const hop = stuck > 45 && stuck % 30 === 0;
-    sim.step(eye.see(scriptedInput(['forward', 'sneak'], hop ? ['jump'] : [], [], yaw)), FIXED_DT);
+  sim.events.on('hit', (e: B) => { if (e.targetId === player.id && e.damage > 0) lost += e.damage; });
+  while (sim.time < LIMIT && player.alive() && archer.alive()) {
+    k++;
+    const stepSneak = (gx: number, gz: number, attack = false) => {
+      const d = Math.hypot(gx - player.pos.x, gz - player.pos.z);
+      if (d < lastD - 0.1) { lastD = d; stuck = 0; } else stuck++;
+      const yaw = Math.atan2(gx - player.pos.x, gz - player.pos.z);
+      const hop = stuck > 50 && stuck % 35 === 0;
+      sim.step(eye.see(scriptedInput(['forward', 'sneak'], attack ? ['attack'] : hop ? ['jump'] : [], [], yaw)), FIXED_DT);
+      return d;
+    };
+    if (phase === 0) {
+      const [gx, gz] = flank[leg]!;
+      if (stepSneak(gx, gz) < 2.0) { leg++; lastD = Infinity; stuck = 0; if (leg >= flank.length) { phase = 1; leg = 0; } }
+    } else if (phase === 1) {
+      if (!b2.alive()) { phase = 2; lastD = Infinity; stuck = 0; continue; }
+      const backX = b2.pos.x - Math.sin(b2.yaw) * 1.4, backZ = b2.pos.z - Math.cos(b2.yaw) * 1.4;
+      const canAss = player.hud().prompt === 'Assassinate' || flat(player.pos, b2.pos) < 2.1;
+      stepSneak(canAss ? b2.pos.x : backX, canAss ? b2.pos.z : backZ, canAss && k % 6 === 0);
+    } else if (phase === 2) {
+      if (!b1.alive()) { phase = 3; leg = 0; lastD = Infinity; stuck = 0; continue; }
+      const backX = b1.pos.x - Math.sin(b1.yaw) * 1.4, backZ = b1.pos.z - Math.cos(b1.yaw) * 1.4;
+      const canAss = player.hud().prompt === 'Assassinate' || flat(player.pos, b1.pos) < 2.1;
+      stepSneak(canAss ? b1.pos.x : backX, canAss ? b1.pos.z : backZ, canAss && k % 6 === 0);
+    } else if (phase === 3) {
+      const [gx, gz] = grove[leg]!;
+      if (stepSneak(gx, gz) < 2.0) { leg++; lastD = Infinity; stuck = 0; if (leg >= grove.length) phase = 4; }
+    } else {
+      // Walk up west rock slabs -> jump onto ladder -> assassinate #2260 (same move as snowPost.test.ts climbAndStrike)
+      const deck = player.pos.y > rec.deckTop - 0.05;
+      if (deck && up < 0) up = k;
+      if (!deck && jumpAt < 0 && player.pos.x > tx - 2.8) jumpAt = k;
+      const beside = deck && flat(archer.pos, player.pos) < 1.6;
+      const down: ('forward' | 'sneak' | 'jump')[] = [];
+      if (!beside) down.push('forward');
+      if (deck || jumpAt < 0) down.push('sneak');
+      if (!deck && jumpAt >= 0 && k < jumpAt + 30) down.push('jump');
+      const pressed: ('jump' | 'attack')[] = k === jumpAt ? ['jump'] : beside && k - up >= 18 && (k - up) % 15 === 3 ? ['attack'] : [];
+      sim.step(eye.see(scriptedInput(down, pressed, [], deck ? Math.atan2(archer.pos.x - player.pos.x, archer.pos.z - player.pos.z) : Math.atan2(tx - player.pos.x, tz - player.pos.z))), FIXED_DT);
+    }
   }
-  const unseen = arrived && !archerAlert && archer.awareness() !== 'alert';
-  return { seed, arrived, unseen, archerAlert, bladeAlert, secs: +sim.time.toFixed(1) };
+  const killedHer = !archer.alive(), unseen = killedHer && !noticed[HER] && lost === 0;
+  return { seed, killedHer, b2Dead: !b2.alive(), b1Dead: !b1.alive(), unseen, lost, secs: +sim.time.toFixed(1), noticed };
 }
 
 /** Count 3: outpost blades fought openly with #2260 vs without #2260 (same seeds). */
@@ -156,21 +185,28 @@ it.runIf(env.SNOWPOST === '1')('Snow Ascent 60 m archer outpost — 3 counts', (
   if (!rec) throw new Error('SNOW_POST not built on level');
   say(`base ${env.SNOWPOST_BASE ?? '3f7383d5'} | ${VERSION} | seed 1, ${HEARTS} hearts, ${SHURIKENS} shurikens, hearts by waiting off | ${N} runs per count | approach (${rec.approach.x.toFixed(1)}, ${rec.approach.z.toFixed(1)})`);
 
-  const c1 = Array.from({ length: N }, (_, k) => runCount1(L, rec.approach, k + 1));
-  for (const r of c1) console.log(`[snowpost c1] ${JSON.stringify(r)}`);
-  say(`COUNT 1 (open approach 60 m to #2260 alone): arrived ${c1.filter((r) => r.arrived).length}/${N}, died ${c1.filter((r) => r.died).length} | hearts lost med ${med(c1.map((r) => r.lost))}, worst ${Math.max(...c1.map((r) => r.lost))} | BAR (<=1 med, <=2 worst, 0 deaths): ${med(c1.map((r) => r.lost)) <= 1 && Math.max(...c1.map((r) => r.lost)) <= 2 && c1.every((r) => !r.died) ? 'MET' : 'NOT MET'} | draws total ${c1.reduce((a, r) => a + r.draws, 0)}, beyond 40 m ${c1.reduce((a, r) => a + r.farDraws, 0)} (arrows hit from >40 m: ${c1.reduce((a, r) => a + r.farHits, 0)})`);
+  const only = env.SNOWPOST_ONLY;
+  if (!only || only === '1') {
+    const c1 = Array.from({ length: N }, (_, k) => runCount1(L, rec.approach, k + 1));
+    for (const r of c1) console.log(`[snowpost c1] ${JSON.stringify(r)}`);
+    say(`COUNT 1 (open approach 60 m to #2260 alone): arrived ${c1.filter((r) => r.arrived).length}/${N}, died ${c1.filter((r) => r.died).length} | hearts lost med ${med(c1.map((r) => r.lost))}, worst ${Math.max(...c1.map((r) => r.lost))} | BAR (<=1 med, <=2 worst, 0 deaths): ${med(c1.map((r) => r.lost)) <= 1 && Math.max(...c1.map((r) => r.lost)) <= 2 && c1.every((r) => !r.died) ? 'MET' : 'NOT MET'} | draws total ${c1.reduce((a, r) => a + r.draws, 0)}, beyond 40 m ${c1.reduce((a, r) => a + r.farDraws, 0)} (arrows hit from >40 m: ${c1.reduce((a, r) => a + r.farHits, 0)})`);
+    expect(c1.reduce((a, r) => a + r.farDraws, 0), 'Count 1 must actually draw from beyond 40 m').toBeGreaterThan(0);
+  }
 
-  const c2 = Array.from({ length: N }, (_, k) => runCount2(L, rec.approach, k + 1));
-  for (const r of c2) console.log(`[snowpost c2] ${JSON.stringify(r)}`);
-  say(`COUNT 2 (careful player quiet to #2260): arrived ${c2.filter((r) => r.arrived).length}/${N}, unseen by #2260 ${c2.filter((r) => r.unseen).length}/${N} (blades alerted ${c2.filter((r) => r.bladeAlert).length}) | BAR (>=10/20): ${c2.filter((r) => r.unseen).length >= 10 ? 'MET' : 'NOT MET'}`);
+  if (!only || only === '2') {
+    const c2 = Array.from({ length: N }, (_, k) => runCount2(L, rec, k + 1));
+    for (const r of c2) console.log(`[snowpost c2] ${JSON.stringify(r)}`);
+    say(`COUNT 2 (careful player takes outpost quietly & assassinates #2260): killed #2262 ${c2.filter((r) => r.b2Dead).length}/${N}, killed #2261 ${c2.filter((r) => r.b1Dead).length}/${N}, killed #2260 ${c2.filter((r) => r.killedHer).length}/${N} | unseen by #2260 & unhurt: ${c2.filter((r) => r.unseen).length}/${N} | noticed by: #2262 in ${c2.filter((r) => !!r.noticed[2262]).length}, #2261 in ${c2.filter((r) => !!r.noticed[2261]).length}, #2260 in ${c2.filter((r) => !!r.noticed[HER]).length} | BAR (>=10/20): ${c2.filter((r) => r.unseen).length >= 10 ? 'MET' : 'NOT MET'}`);
+  }
 
-  const c3w = Array.from({ length: N }, (_, k) => runCount3(L, true, k + 1));
-  const c3n = Array.from({ length: N }, (_, k) => runCount3(L, false, k + 1));
-  for (const r of c3w) console.log(`[snowpost c3with] ${JSON.stringify(r)}`);
-  for (const r of c3n) console.log(`[snowpost c3no] ${JSON.stringify(r)}`);
-  const mw = med(c3w.map((r) => r.lost)), mn = med(c3n.map((r) => r.lost));
-  say(`COUNT 3 (outpost open fight, with #2260 vs without): WITH won ${c3w.filter((r) => r.won).length}/${N}, lost med ${mw} worst ${Math.max(...c3w.map((r) => r.lost))} (#2260 alerted ${c3w.filter((r) => r.archerAlert).length}/${N}, draws ${c3w.reduce((a, r) => a + r.draws, 0)}, arrow dmg ${c3w.reduce((a, r) => a + r.arrowHits, 0)}) | WITHOUT won ${c3n.filter((r) => r.won).length}/${N}, lost med ${mn} worst ${Math.max(...c3n.map((r) => r.lost))} | delta med ${(mw - mn).toFixed(1)} | BAR (<=1 heart more med): ${mw - mn <= 1 ? 'MET' : 'NOT MET'}`);
+  if (!only || only === '3') {
+    const c3w = Array.from({ length: N }, (_, k) => runCount3(L, true, k + 1));
+    const c3n = Array.from({ length: N }, (_, k) => runCount3(L, false, k + 1));
+    for (const r of c3w) console.log(`[snowpost c3with] ${JSON.stringify(r)}`);
+    for (const r of c3n) console.log(`[snowpost c3no] ${JSON.stringify(r)}`);
+    const mw = med(c3w.map((r) => r.lost)), mn = med(c3n.map((r) => r.lost));
+    say(`COUNT 3 (outpost open fight, with #2260 vs without): WITH won ${c3w.filter((r) => r.won).length}/${N}, lost med ${mw} worst ${Math.max(...c3w.map((r) => r.lost))} (#2260 alerted ${c3w.filter((r) => r.archerAlert).length}/${N}, draws ${c3w.reduce((a, r) => a + r.draws, 0)}, arrow dmg ${c3w.reduce((a, r) => a + r.arrowHits, 0)}) | WITHOUT won ${c3n.filter((r) => r.won).length}/${N}, lost med ${mn} worst ${Math.max(...c3n.map((r) => r.lost))} | delta med ${(mw - mn).toFixed(1)} | BAR (<=1 heart more med): ${mw - mn <= 1 ? 'MET' : 'NOT MET'}`);
+  }
   say(`warnings not in v4b table: ${[...unknown].join(', ') || 'none'}`);
-  expect(c1.reduce((a, r) => a + r.farDraws, 0), 'Count 1 must actually draw from beyond 40 m').toBeGreaterThan(0);
   expect(true).toBe(true);
 }, 5_400_000);
