@@ -2701,7 +2701,7 @@ export class NinjaActor implements EnemyActor {
     this.throwHold = 0;
     this.role = 'hold';
     if (!this.seen && this.squad!.center) this.know(this.squad!.center, null, this.squad!.centerTime, this.squad!.centerRank);
-    const walks = distXZ(this.pos, this.post) > 0.3 && this.moveTo(ctx, this.post, NINJA.patrolSpeed, 0.25) === 'moving';
+    const walks = !this.pinnedOnWall && distXZ(this.pos, this.post) > 0.3 && this.moveTo(ctx, this.post, NINJA.patrolSpeed, 0.25) === 'moving';
     if (!walks && this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
     // (it does not give him up by its own clock while the others are after him; where he is it has from them)
     if (this.squad!.reserve?.on) this.searchT = 0;
