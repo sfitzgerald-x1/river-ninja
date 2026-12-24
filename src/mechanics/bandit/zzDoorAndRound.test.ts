@@ -1,6 +1,6 @@
 // @ts-nocheck
-// PROBE ONLY, never to be merged. (1) Spring's east door: shut, open, shut again, through setDynamicSolids, with the SAME planner all the time. (2) A round guard tower's stair before it is built: treads curved round a core,
-// open below, 3 m wide, 3.5 m up over `run` m along its middle, a stage, and the next flight; every turn of it to the grid.   [dr]
+// PROBE ONLY, never to be merged. (1) Spring's east door: shut, open, shut again, through setDynamicSolids, with the SAME planner all the time. (2) The round guard tower before it is built, solid down to the
+// ground: three curved flights, two terraces, a landing onto the open top; eight turns of it to the grid, steeper and steeper; and once without its second flight.   [dr]
 import { it } from 'vitest';
 import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -23,16 +23,29 @@ it('the door', () => {
   }
 }, 0);
 it('the round stair', () => {
-  const CORE = 4.5, OUT = 7.5, MID = 6, RISE = 3.5, N = 14, C = 0.25, STAGE = 0.5; // (N treads of 0.25 m; a stage of 0.5 rad between two flights)
-  for (const run of [5.6, 6.3, 7]) {
-    const turn = run / MID, sums = {}, misses = [];
-    for (let q = 0; q < 12; q++) for (const [ox, oz] of [[0, 0], [0.4, 0.7], [0.75, 0.2]]) {
-      const phi = (q * Math.PI) / 6 + 0.13, list = [], row = (z, x0, x1, top, low) => list.push(solid(box3(ox + x0, low, oz + z, ox + x1, top, oz + z + C), 'stone'));
-      const topAt = (x, z) => { const r = Math.hypot(x, z); if (r < CORE) return 100; if (r > OUT) return null; let a = Math.atan2(z, x) - phi; a = ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI); if (a < turn) return ((Math.floor((a / turn) * N) + 1) * RISE) / N; if (a < turn + STAGE) return RISE; if (a < 2 * turn + STAGE) return RISE + ((Math.floor(((a - turn - STAGE) / turn) * N) + 1) * RISE) / N; if (a < 2 * turn + 2 * STAGE) return 2 * RISE; return null; };
-      for (let z = -OUT; z < OUT; z += C) { let from = null, was = null; for (let x = -OUT; x <= OUT + C; x += C) { const t = x > OUT ? null : topAt(x + C / 2, z + C / 2); if (t !== was) { if (was !== null) row(z, from, x, was === 100 ? 9 : was, was === 100 ? -1 : was - 0.35); from = x; was = t; } } }
-      const ph = new PhysicsWorld(flatLevel(list)), on = (a, y, r = MID) => ({ x: ox + Math.cos(phi + a) * r, y, z: oz + Math.sin(phi + a) * r }), foot = on(-0.35, 0), s1 = on(turn + STAGE / 2, RISE), s2 = on(2 * turn + 1.5 * STAGE, 2 * RISE), under = on(1.6 * turn + STAGE, 0, 9);
-      for (const [who, r, h, d] of BODIES) { const p = gentlePlanner(ph, r, h, d, true, 2), S = (sums[who] ??= { ways: 0, all: 0, leg: 0 }); for (const [n, a, b] of [['foot > stage 1', foot, s1], ['stage 1 > foot', s1, foot], ['stage 1 > stage 2', s1, s2], ['stage 2 > stage 1', s2, s1], ['lawn > stage 2', under, s2], ['stage 2 > lawn', s2, under]]) { S.all++; const w = p.path(a, b, 1); if (Array.isArray(w)) { S.ways++; let y = a.y; for (const v of w) { S.leg = Math.max(S.leg, Math.abs(v.y - y)); y = v.y; } } else misses.push(`${who} ${n}, turn ${q}, centre ${ox}/${oz}`); } }
+  // (Garrison, 24 Dec 07:54: the ring from 5.75 to 8.75, solid down to the ground; three flights of 14 steps, 3.5 m each over `deg` degrees; two terraces of 77 degrees; a landing onto the open top at 10.5)
+  const CORE = 5.75, OUT = 8.75, MID = 7.25, RISE = 3.5, N = 14, C = 0.25, D = Math.PI / 180, TERRACE = 77 * D, LAND = 14 * D, TOP = 3 * RISE;
+  const play = (deg, without = 0) => {
+    const turn = deg * D, sums = {}, misses = [], from = [0, turn + TERRACE, 2 * (turn + TERRACE)], end = from[2] + turn;
+    for (let q = 0; q < 8; q++) for (const [ox, oz] of [[1, 1], [0, 0], [0.4, 0.7]]) {
+      const phi = (q * Math.PI) / 4 + 0.13, list = [];
+      const topAt = (x, z) => {
+        const r = Math.hypot(x, z); if (r < CORE) return TOP; if (r > OUT) return null;
+        let a = Math.atan2(z, x) - phi; a = ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+        for (let k = 0; k < 3; k++) { if (a >= from[k] && a < from[k] + turn) return without === k + 1 ? null : k * RISE + ((Math.floor(((a - from[k]) / turn) * N) + 1) * RISE) / N; if (k < 2 && a >= from[k] + turn && a < from[k + 1]) return (k + 1) * RISE; }
+        return a < end + LAND ? TOP : null;
+      };
+      for (let z = -OUT; z < OUT; z += C) { let x0 = null, was = null; for (let x = -OUT; x <= OUT + C; x += C) { const t = x > OUT ? null : topAt(x + C / 2, z + C / 2); if (t !== was) { if (was !== null) list.push(solid(box3(ox + x0, -1, oz + z, ox + x, was, oz + z + C), 'stone')); x0 = x; was = t; } } }
+      const ph = new PhysicsWorld(flatLevel(list)), on = (a, y, r = MID) => ({ x: ox + Math.cos(phi + a) * r, y, z: oz + Math.sin(phi + a) * r });
+      const S = { foot: on(-0.2, 0), lawn: on(from[1] + 0.3, 0, 12), 'terrace 1': on(turn + TERRACE / 2, RISE), 'terrace 2': on(from[1] + turn + TERRACE / 2, 2 * RISE), landing: on(end + LAND / 2, TOP), 'open top': on(1, TOP, 2) }, names = Object.keys(S);
+      for (const [who, r, h, d] of BODIES) for (const floors of [1, 2]) {
+        const p = gentlePlanner(ph, r, h, d, true, floors), T = (sums[`${who}, ${floors} floor(s)`] ??= { ways: 0, all: 0, leg: 0, up: 0, most: 0 });
+        for (const a of names) for (const b of names) if (a !== b) { T.all++; const w = p.path(S[a], S[b], 1); T.most = Math.max(T.most, p.lastExpanded); if (Array.isArray(w)) { T.ways++; if (a === 'lawn' && b === 'open top') T.up++; let y = S[a].y; for (const v of w) { T.leg = Math.max(T.leg, Math.abs(v.y - y)); y = v.y; } } else misses.push(`${who}, ${floors}: ${a} > ${b}, turn ${q}, centre ${ox}/${oz}`); }
+      }
     }
-    console.log(`[dr] round stair, ${run} m along its middle (tread ${f(run / N)} in the middle, ${f((run / N) * (CORE / MID))} at the core, ${f((run / N) * (OUT / MID))} outside): ${Object.entries(sums).map(([w, S]) => `${w} ${S.ways} of ${S.all}, highest leg ${f(S.leg)}`).join(' | ')}${misses.length ? `; NO: ${misses.slice(0, 14).join('; ')}` : ''}`);
-  }
+    const len = (r) => f((turn * r) / N);
+    console.log(`[dr] round stair${without ? ` WITHOUT FLIGHT ${without} (nobody may reach the top)` : ''}, ${deg} degrees a flight, ${f(turn * MID)} m along the middle, treads ${len(CORE)} inside, ${len(MID)} middle, ${len(OUT)} outside: ${Object.entries(sums).map(([w, T]) => `${w}: ${T.ways} of ${T.all}, lawn to the top ${T.up} of 24, highest leg ${f(T.leg)}, most places ${T.most}`).join(' | ')}${misses.length && !without ? `; NO (${misses.length}): ${misses.slice(0, 12).join('; ')}` : ''}`);
+  };
+  for (const deg of [54, 48, 42, 36, 30]) play(deg);
+  play(54, 2);
 }, 0);
