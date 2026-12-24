@@ -3088,7 +3088,7 @@ export class NinjaActor implements EnemyActor {
       else if (r === 'blocked') this.rejectLink(ctx, link);
       return true;
     }
-    if (d > (onLowerFloor ? 0.45 : 0.15)) {
+    if (d > 0.15) {
       // the take-off was validated with the graph: the direct look-ahead stops there (S54, narrow corridors)
       const r = this.moveTo(ctx, link.start, NINJA.chaseSpeed, 0.12, true);
       if (r === 'blocked') this.rejectLink(ctx, link);

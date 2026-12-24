@@ -666,8 +666,6 @@ export class NavGraph {
     this.work = 0;
     // the query's context for relax() (fields, not a closure: one shared, optimisable method)
     this.qGen = gen;
-    this.qFrom = from;
-    this.qTo = to;
     this.qHk = hk;
     this.qTarget = target;
     this.qGroundN = this.gCount;
@@ -716,8 +714,6 @@ export class NavGraph {
     const target = this.qTarget;
     const hk = this.qHk;
     const onGround = surf === GROUND;
-    // If the query started on GROUND, dropping off a platform back onto GROUND can never beat walking on GROUND from start
-    if (onGround && parent !== -1 && this.qFrom === GROUND) return;
     const list = onGround ? NO_LINKS : (this.out.get(surf) ?? NO_LINKS);
     const count = onGround ? this.qGroundN : list.length;
     const detour = onGround ? PURSUIT.walkDetour : 1; // (the cost keeps its exact form: (d × detour) / speed)
@@ -728,7 +724,6 @@ export class NavGraph {
       if (this.work >= PURSUIT.routeWork) return; // the work budget is checked inside the relaxation loop (S52)
       this.work++;
       if (rejected.has(l.id)) continue;
-      if (l.kind === 'drop' && l.to === GROUND && this.qFrom === GROUND && this.qTo !== GROUND) continue;
       const c0 = base + (hypot2(fromPos.x - l.start.x, fromPos.z - l.start.z) * detour) / NINJA.chaseSpeed + l.time;
       const b = sStamp[l.id] === gen ? sBest[l.id] : Infinity;
       if (c0 >= b) continue; // (penalties are ≥ 0: no need to cost them)
@@ -762,8 +757,6 @@ export class NavGraph {
     }
   }
   private qGen = 0;
-  private qFrom = GROUND;
-  private qTo = GROUND;
   private qHk = 0;
   private qTarget: Vec3 = { x: 0, y: 0, z: 0 };
   private qGroundN = 0;
