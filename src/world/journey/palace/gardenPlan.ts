@@ -79,7 +79,7 @@ export const GARDEN_PLAN = {
    *  him. `gates`: the middles of its round gates, `gateWide` clear and `gateHigh` high */
   edge: { high: 2.2, thick: 0.4, gates: [[-26, 858.5], [-26, 888], [64, 852], [64, 880]] as readonly P2[], gateWide: 3.2, gateHigh: 2.6 },
   /** the ronin on the ice, where the bridge doesn't hide him from the terrace */
-  ronin: [-8, 868] as P2,
+  ronin: [-8, 869.2] as P2,
   /** act 3's sorcerer warps in here: in view from the open ground's middle, 22 m from it */
   sorcererPost: [27.5, 888] as P2,
   /** act 4's wisps rise here, at the lake's edge, at least 5 m from one another and in view from the duel's ground */

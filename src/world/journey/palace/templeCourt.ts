@@ -52,6 +52,10 @@ const EAST_OUT = GROUND.x1 + ARROW_WALK.gardenWall.z1 - ARROW_WALK.gardenWall.z0
 /** the outside of the wall across the hall, and of the two that go on from it to the west */
 const STEP_OUT = CORNER.z - 1;
 
+/** the pockets behind the inner wall begin a quarter of a metre inside it: in the east the mountain rises right behind that wall, and whoever hung flush between the
+ *  two never touched a zone that began at its face */
+const BEHIND = GROUND.z1 + 0.75;
+
 /** EVERY MEASURE of the walls. What the plan holds is read from it. */
 export const COURT = {
   floor: LADDER.floor,
@@ -106,12 +110,12 @@ export const COURT = {
    *  the wall, from any place he can stand on this side */
   pockets: [
     // between the inner wall and the last stairwell / the forecourt's south wall
-    box3(GROUND.x0, 55, GROUND.z1 + 1, -21.3, 77, WEST.s4.z0),
-    box3(-21.3, 55, GROUND.z1 + 1, -10, 77, 906),
+    box3(GROUND.x0, 55, BEHIND, -21.3, 77, WEST.s4.z0),
+    box3(-21.3, 55, BEHIND, -10, 77, 906),
     // what is left of the storehouse alleys and the yard north of them, up to the stairwell's wall
     box3(GROUND.x0, 55, WEST.s4.z0, WEST.s4.x0, 77, WEST.west.z1),
     // east of the great stair, out to the east wall's outer face: the low ground behind the inner wall and what is left of the slot gorge (its floor 70), up to the upper ward's edge
-    box3(10, 55, GROUND.z1 + 1, EAST_OUT, 77, 906),
+    box3(10, 55, BEHIND, EAST_OUT, 77, 906),
     box3(30, 55, 906, EAST_OUT, 77, 916),
     // the last stairwell over its filling (78), its walls 89.2, the forecourt's 81.5 and 0.6 m thick
     box3(-32.6, 77.5, 903.6, -22.3, 81.2, 934.4),

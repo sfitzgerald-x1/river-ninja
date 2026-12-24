@@ -45,11 +45,12 @@ export function edgeGates(): EdgeGate[] {
 }
 
 // ---------------------------------------------------------------------------------------------- the edge
-/** A piece of garden wall: below `cut` plain, so that he can run along it; from there up its tiles, which give neither hold nor footing. */
+/** A piece of garden wall, its tiles from `cut` up. Neither part gives hold or footing, and nobody runs along it: a plain wall carries him from 1.5 m on, on its
+ *  outer face as well and all the way toward the temple's wall. (The stretches he may run along, on the battle's side alone, get `runSide`.) */
 function wall(S: Site, r: Rect, cut: number, top: number): void {
   const { b } = S, { tag } = EDGE_PARTS;
   b.clearAround(r.x0, r.z0, r.x1, r.z1, 1.5, 1.5);
-  b.solid(box3(r.x0, r3(b.low(r.x0, r.z0, r.x1, r.z1) - 0.6), r.z0, r.x1, cut, r.z1), 'stone', tag);
+  b.solid(box3(r.x0, r3(b.low(r.x0, r.z0, r.x1, r.z1) - 0.6), r.z0, r.x1, cut, r.z1), 'stone', tag, { slideTop: true });
   b.solid(box3(r.x0, cut, r.z0, r.x1, top, r.z1), 'roof', tag, { slideTop: true });
 }
 const low = (S: Site, r: Rect): void => { const top = r3(GARDEN_PLAN.floor + GARDEN_BIG.edge.high); wall(S, r, r3(top - COPING.high), top); };

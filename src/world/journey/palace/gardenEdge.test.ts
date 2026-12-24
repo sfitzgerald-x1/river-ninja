@@ -410,7 +410,7 @@ describe('on foot from the battle’s ground', () => {
 describe('nobody stays up there', () => {
   /** 20 places spread evenly over the whole length of the edge's tops, clear of each piece's ends */
   const edgeTops = ((): Vec3[] => {
-    const caps = tagged(EDGE_PARTS.tag).filter((s) => s.slideTop), long = (s: Solid) => Math.max(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z), all = caps.reduce((n, s) => n + long(s), 0);
+    const caps = tagged(EDGE_PARTS.tag).filter((s) => s.material === 'roof'), long = (s: Solid) => Math.max(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z), all = caps.reduce((n, s) => n + long(s), 0);
     return Array.from({ length: 20 }, (_, i) => {
       let u = ((i + 0.5) * all) / 20, k = 0;
       while (u > long(caps[k])) u -= long(caps[k++]);

@@ -473,23 +473,23 @@ describe("the temple's garden, its walls (seed 1)", () => {
     }
     return [...found.values()].map((q) => ({ ...q, tags: [...q.tags].sort() })).sort((p, q) => p.x - q.x);
   };
-  /** THE TWO EXCEPTIONS, by tag, each with its reason */
-  const allowed = ({ y, z, tags }: Face): boolean =>
+  /** THE ONE EXCEPTION, by tag, with its reason. (The battle's low edge is none: a plain wall carries him from 1.5 m on, so it sheds him over its whole height) */
+  const allowed = ({ z, tags }: Face): boolean =>
     // the pagoda's storeys and its balcony's edge are 16 m long at most, and end 39 m before the inner wall
-    (tags.every((t) => t.startsWith('pagoda')) && z[1] - z[0] <= 16 + EPS && P.z1 - z[1] >= 39 - EPS) ||
-    // the battle's edge is runnable to 1.9 m only, and a wall carries him from 2.5 m on (Movement)
-    (tags.every((t) => t === EDGE_PARTS.tag || t === EDGE_PARTS.postTag) && y[1] < COURT.floor + 2.5);
+    tags.every((t) => t.startsWith('pagoda')) && z[1] - z[0] <= 16 + EPS && P.z1 - z[1] >= 39 - EPS;
   const list = (l: Level, name: string): Face[] => {
     const faces = plainFaces(l);
     for (const q of faces) console.log(`PLAIN FACE, ${name}: x ${q.x} ${q.side}, y ${q.y.join(' to ')}, z ${q.z.join(' to ')}: ${q.tags.join(', ')}${allowed(q) ? ' (allowed)' : ''}`);
     return faces;
   };
   const at = (faces: Face[]) => faces.filter((q) => !allowed(q)).map((q) => [q.x, q.side]);
-  it('no plain face of 12 m or more runs toward the inner wall, but the pagoda’s and the low edge’s', () => {
+  it('no plain face of 12 m or more runs toward the inner wall, but the pagoda’s', () => {
     const faces = list(L, 'as built');
     expect(at(faces)).toEqual([]);
-    for (const [what, is] of [['the pagoda', (t: string) => t.startsWith('pagoda')], ['the edge', (t: string) => t === EDGE_PARTS.tag]] as const) expect(faces.some((q) => q.tags.some(is)), `${what} is still an exception that is needed`).toBe(true);
-    // THE CONTROLS: without the ice the hall's side is one, without the piers the west and the east wall are
+    expect(faces.some((q) => q.tags.some((t) => t.startsWith('pagoda'))), 'the pagoda is still an exception that is needed').toBe(true);
+    // THE CONTROLS: with a plain edge its long sides are faces, without the ice the hall's side is one, without the piers the west and the east wall are
+    const plainEdge: Level = { ...L, solids: L.solids.map((s) => (s.tag === EDGE_PARTS.tag ? { ...s, slideTop: false } : s)) };
+    expect(new Set(plainFaces(plainEdge).flatMap((q) => q.tags)).has(EDGE_PARTS.tag), 'a plain edge').toBe(true);
     expect(at(list(noIce, 'without the ice'))).toEqual([[HC.x, 'east']]);
     expect(at(list(without(part('east piers', 'west piers')), 'without the piers'))).toEqual([[P.x0, 'east'], [P.x1, 'west']]);
   }, T);
