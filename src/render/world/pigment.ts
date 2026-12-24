@@ -702,11 +702,17 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           if(finish< -7.5) {
             paperInk=stonePaving(p,N,grain,pool);
           } else if(finish< -6.5) {
-            // Grow moss on the shoulders of the single, faceted cover shell.
+            // The cover's baked patina follows the dipping beds and shaded
+            // face. Ordinary bank and crossing stones keep their own wash.
             vec2 stain=texture2D(field,.32*p.xz+vec2(.19,-.23)*p.y).rg;
             float height=clamp((p.y-pagodaFoot.y)*.52,0.,1.);
             float moss=smoothstep(.52,.79,.49*N.y+.48*height+.84*(stain.g-.5)+.72*grain+.44*pool);
-            vec3 rock=mix(vec3(.108,.117,.139),vec3(.144,.181,.044),moss);
+            float bed=1.;
+            if(tint.b>.6) {
+              moss=smoothstep(.46,.92,tint.g+.21*N.y+.63*(stain.g-.5)+.55*grain+.31*pool);
+              bed=.38+1.12*tint.r;
+            }
+            vec3 rock=mix(vec3(.108,.117,.139)*bed,vec3(.144,.181,.044),moss);
             paperInk=rock*(.39+.47*stain.r+.53*level+.47*pool+.63*grain);
           } else if(finish< -5.5) {
             paperInk=blockFace(p-pagodaFoot,N,grain,pool);
