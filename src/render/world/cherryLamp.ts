@@ -24,7 +24,7 @@ export function cherryLamp(f: Forms, x: number, y: number, z: number, dx: number
 
   // Duplicate band edges for crisp ink lines without overlapping shells.
   const points: number[] = [], colors: number[] = [], indices: number[] = [];
-  const iron = '#39282a', rib = '#bd874d', paper = '#fff0bd', hem = '#ffd48e';
+  const iron = '#39282a', rib = '#b3431b', paper = '#ff8d22', hem = '#dd3810';
   let bottom = 1.38, radius = .104;
   function band(top: number, next: number, low: string, high = low) {
     const base = points.length / 3;
@@ -32,7 +32,7 @@ export function cherryLamp(f: Forms, x: number, y: number, z: number, dx: number
       const angle = i * Math.PI / 3, u = Math.cos(angle), v = Math.sin(angle);
       points.push(reach + radius*u, bottom, radius*v, reach + next*u, top, next*v);
       const wash = [1, .92, .98, 1, .95, .89][i];
-      for (const tint of [low, high]) colors.push(...new T.Color(tint).multiplyScalar(wash*(tint===paper?1.58:tint===hem?1.24:1)).toArray());
+      for (const tint of [low, high]) colors.push(...new T.Color(tint).multiplyScalar(wash*(tint===paper?1.13:tint===hem?1.08:1)).toArray());
       const a = base + 2*i, b = base + 2*((i+1)%6);
       indices.push(a, a+1, b, b, a+1, b+1);
     }

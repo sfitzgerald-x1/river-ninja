@@ -9,7 +9,7 @@ import { SCENE_PARTS } from '../../world/journey/palace/gardenScenes';
 
 /** The walk is built from authored collision boxes, including saved levels
  * raised to a new altitude. Each entry owns exactly one generic solid. */
-export interface Member { kind:'deck'|'rail'|'step'|'pier'|'ledge'; box:Box3; lamp?:number; rim?:boolean }
+export interface Member { kind:'deck'|'rail'|'step'|'pier'|'ledge'; box:Box3; lamp?:number; rim?:boolean; stair?:{i:number;rise:number;dir:number;ground:boolean} }
 export function cherryWalk(walls:readonly Solid[]) {
   const tag=SCENE_PARTS.path;
   if(!walls.some(s=>s.tag===tag.deck)) return;
@@ -36,7 +36,8 @@ export function cherryWalk(walls:readonly Solid[]) {
     flight.forEach((s,i)=>{
       const {min,max}=s.box,next=flight[i+1]?.box;
       const box=to==='high'||!next?s.box:rises==='+x'?{min,max:{...max,x:next.min.x}}:{min:{...min,x:next.max.x},max};
-      parts.set(s,{kind:'step',box});
+      const rise=i?max.y-flight[i-1].box.max.y:next?next.max.y-max.y:SCENE_PARTS.riser;
+      parts.set(s,{kind:'step',box,stair:{i,rise,dir:rises==='+x'?1:-1,ground:to==='mid'}});
     });
   }
   // Four short bars around the living cherry. Mark them by position,
@@ -53,8 +54,15 @@ export function cherryWalk(walls:readonly Solid[]) {
     if(plan.tiers.stairs.some(({rect:r})=>x>r.x0-1&&x<r.x1+1&&z>r.z0-1&&z<r.z1+1)) continue;
     bars.push(m);
   }
-  const count=Math.min(bars.length,16);
-  for(let i=0;i<count;i++) bars[Math.floor((i+.5)*bars.length/count)].lamp=i%2?1:-1;
+  // A pair flanking the entry and two pairs announcing the high platform.
+  // Keep the other shades spaced round the circuit, not in the stair gaps.
+  const entry=plan.tiers.stairs[0].rect;
+  const beacons=bars.filter(({box:{min:a,max:b}})=>
+    (a.x===entry.x1&&(b.z===entry.z0||a.z===entry.z1))||
+    (b.x===66||a.x===74.7)&&(a.z===875||b.z===879));
+  for(const bar of beacons) bar.lamp=bar.box.min.z<entry.z0?1:-1;
+  const rest=bars.filter(m=>!m.lamp),count=Math.min(rest.length,16-beacons.length);
+  for(let i=0;i<count;i++) rest[Math.floor((i+.5)*rest.length/count)].lamp=i%2?1:-1;
   return parts;
 }
 
@@ -63,7 +71,7 @@ const beam='#57382e',end='#39272a',cap='#89472f';
 
 /** One small indexed drawing per solid, baked straight into the cell's ink
  * geometry. Local +u follows travel, v goes across it. No tick or lights. */
-export function drawWalk(f:Forms,{kind,box:{min:a,max:b},lamp,rim}:Member) {
+export function drawWalk(f:Forms,{kind,box:{min:a,max:b},lamp,rim,stair}:Member) {
   const x=(a.x+b.x)/2,z=(a.z+b.z)/2,w=b.x-a.x,d=b.z-a.z,h=b.y-a.y;
   // Continue the same plank direction through all four pieces round the bole.
   const hole=plan.tiers.hole;
@@ -129,14 +137,28 @@ export function drawWalk(f:Forms,{kind,box:{min:a,max:b},lamp,rim}:Member) {
       }
     }
   } else if(kind==='rail') {
-    // A thumb of iron on each end, and daylight between the two rails.
-    const n=lamp?2:Math.max(1,Math.ceil(L/1.64)),post=Math.min(.132,L*.4);
+    const n=lamp?2:Math.max(1,Math.ceil(L/1.64)),repair=L>1.9&&r.chance(.36);
+    const depth=r.range(.076,.112),wide=r.range(.16,.21);
+    const tint=r.pick([cap,'#763c29','#955137','#7b4730']);
+    timber(tint,0,-depth/2,0,L,depth,wide);
     for(let i=0;i<=n;i++) {
-      const u=(L-post)*(i/n-.5);
-      timber(beam,u,-(h+.064)/2,0,post,h-.064,.13);
-      timber(end,u,-h+.06,0,post+.018,.09,.15);
+      const post=Math.min(r.range(.108,.162),L*.4),top=r.range(.024,.107);
+      const u=(L-post)*(i/n-.5)+(i&&i<n&&!lamp?r.range(-.09,.09):0);
+      timber(beam,u,(top-h)/2,0,post,h+top,.153);
+      if(lamp&&i===1) timber(end,u,-h+.06,0,post+.018,.09,.17);
+      timber(i===1&&repair?'#ddab70':'#463031',u,top,0,post+.021,.04,.18);
     }
-    timber(cap,0,-.044,0,L,.088,W);
+    // Split sleeve on a scarf repair; short pale scuffs on the exposed arris.
+    if(repair) {
+      const u=-L*.27;
+      timber('#ba8152',u,-depth*.5,0,.56,depth+.019,wide+.02);
+      for(const s of [-1,1]) timber(end,u+s*.202,-depth*.5,0,.04,depth+.047,wide+.042);
+    }
+    for(const side of [-1,1]) {
+      const u=r.range(-.28,.28)*L,v=side*(wide/2-.024),k=points.length/3;
+      c.set('#eba969');vertex(u-.17*L,.005,v,1);vertex(u,.005,v+side*.019,1);vertex(u+.12*L,.005,v-side*.012,.6);
+      if(side>0) tri.push(k,k+1,k+2);else tri.push(k,k+2,k+1);
+    }
     if(lamp) {
       // Peg the lantern to the central upright, in the opening below
       // the cap. Split the middle bar so it never cuts the paper shade.
@@ -156,9 +178,40 @@ export function drawWalk(f:Forms,{kind,box:{min:a,max:b},lamp,rim}:Member) {
       vertex(u+du,.003,v+dv,1); vertex(u+du,.003,v-dv,.93);
       tri.push(k,k+1,k+2,k,k+2,k+3);
     }
-    // Inset a dark joint behind each pair of board ends and between the
-    // treads. The continuous underside also closes the view through seams.
-    timber(step?'#704737':end,0,-(h+.068)/2,0,L,h-.068,W-.009);
+    if(stair) {
+      const {dir,rise,i,ground}=stair,climb=dir*rise;
+      // Short riser leaves an actual strip of daylight between noses.
+      timber('#644031',-dir*(L/2-.074),-.111,0,.089,.091,W-.036);
+      timber('#ce905b',-dir*(L/2-.012),-.05,0,.036,.03,W);
+      if(ground) {
+        // The lower flights are solid. Recess a dark timber screen behind
+        // the trestles so a runner never sees a person-sized way through.
+        const height=rise*(i+1);
+        timber('#333028',0,-(h+.26)/2,0,L,h-.26,W-.27);
+        // Green reflected from the turf and moss creeping up the sill.
+        for(const s of [-1,1]) {
+          const k=points.length/3;
+          c.set(i%3?'#728341':'#819549');
+          const point=(u:number,y:number,light:number)=>vertex(u*L,-height+y,s*(W/2-.131),light);
+          point(-.5,.08,.8);point(.5,.08,.69);point(.5,Math.min(height-.06,.34+.18*Math.sin(i+1)),.32);
+          point(-.5,Math.min(height-.06,.34+.18*Math.sin(i)),.21);
+          if(s>0) tri.push(k,k+1,k+2,k,k+2,k+3);else tri.push(k,k+2,k+1,k,k+3,k+2);
+        }
+        timber('#686856',0,-height+.038,0,L,.15,W-.023);
+        for(const s of [-1,1]) {
+          const v=s*(W/2-.081);
+          if(i%4===2) {
+            timber('#965f3a',0,-height*.5-.12,v,.215,height-.07,.224);
+            timber('#958d79',0,-height+.1,v,.29,.27,.253);
+          }
+          // Diagonal knee braces climbing from each fourth upright.
+          if(i>=3) {
+            const k=(i-2)%4,dy=(k<2?k+.5:3.5-k)*.324;
+            timber('#885031',0,-1.01+dy,v,L,.17,.133,0,climb+dir*(k<2?.324:-.324));
+          }
+        }
+      } else timber(beam,0,-.265,0,L,.158,.157,0,climb);
+    } else timber(end,0,-(h+.068)/2,0,L,h-.068,W-.009);
     for(let i=0;i<n;i++) {
       const u=(i+.5)*pitch-L/2;
       timber(r.pick(grain),u,-.036,0,pitch-.014,.072,W);
@@ -176,9 +229,9 @@ export function drawWalk(f:Forms,{kind,box:{min:a,max:b},lamp,rim}:Member) {
         vertex(m,.002,v-.18*W,1);vertex(m-.01,.002,v+.21*W,1);vertex(m+.012,.002,v,.83);
         tri.push(k,k+1,k+2);
       }
-      for(let j=0;j<(step?3:surround?14:7);j++) {
+      for(let j=0;j<(step?5:surround?19:8);j++) {
         const m=u+r.range(-.32,.32)*pitch,v=(r.chance(.5)?1:-1)*(.5*W-.075-r.next()**3*(W*.48-.1));
-        const k=points.length/3,angle=r.next()*6.28,t=r.range(.021,.049),du=Math.cos(angle)*t,dv=Math.sin(angle)*t;
+        const k=points.length/3,angle=r.next()*6.28,t=r.range(.034,.068),du=Math.cos(angle)*t,dv=Math.sin(angle)*t;
         c.set(r.pick(['#f79aaf','#ffccce','#ffe1d4']));
         vertex(m-du,.009,v-dv,.86); vertex(m-.56*dv,.006,v+.56*du,1);
         vertex(m+du,.013,v+dv,1);vertex(m+.62*dv,.006,v-.62*du,.87);
@@ -187,7 +240,11 @@ export function drawWalk(f:Forms,{kind,box:{min:a,max:b},lamp,rim}:Member) {
     }
     for(const side of [-1,1]) {
       const v=side*(W/2-.051);
-      timber(beam,0,-.154,v,L,.152,.119);
+      if(stair) {
+        const slope=stair.dir*stair.rise;
+        timber('#5b382b',0,-.268,v,L,.192,.185,0,slope);
+        timber('#b47845',0,-.19,v+side*.092,L,.043,.032,0,slope);
+      } else timber(beam,0,-.154,v,L,.152,.119);
       if(!step) timber('#68402e',0,-h-.063,v-side*.14,L,.154,.163);
     }
     if(!step) for(let i=0;i<Math.floor(L/1.7);i++) {
