@@ -23,7 +23,7 @@ function rig(aspect = 16 / 9, sees: (to: { y: number }) => boolean = () => true)
   const painted = (visible: boolean) => { let n = 0; const paper = new Proxy({ canvas: {}, createRadialGradient: () => ({ addColorStop() {} }), translate: (x: number, y: number) => { if (x > 123 && x < 150 && y < 45 && y > 20) n++; /* (beside it) */ } } as Record<string, unknown>, { get: (o, k) => Reflect.get(o, k) ?? (() => {}), set: () => true }) as unknown as CanvasRenderingContext2D; vfx.drawScreen(paper, 1280, 720, t, () => ({ x: 123, y: 45, visible })); return n; };
   /** Paints the layer over the picture (1280 x 720, as wide as the camera sees) and gives a place's pixel there. */
   const screen = (p: { x: number; y: number; z: number }) => { const project = (o: { x: number; y: number; z: number }) => { const q = new T.Vector3(o.x, o.y, o.z).project(camera); return { x: (q.x + 1) * 640, y: (1 - q.y) * 360, visible: q.z < 1 }; }; vfx.drawScreen(ctx as unknown as CanvasRenderingContext2D, 1280, 720, t, project as never); return project(p); };
-  return { see, bus, vfx, screen, painted, world: (physics: PhysicsWorld) => { (vfx as unknown as { physics: unknown }).physics = physics; } };
+  return { see, bus, vfx, screen, painted, bladeFallback: scene.userData.hiddenBlades.fallback as Set<number>, world: (physics: PhysicsWorld) => { (vfx as unknown as { physics: unknown }).physics = physics; } };
 }
 
 describe('the glint on a drawn bow', () => {
@@ -85,9 +85,19 @@ describe('the glint on a drawn bow', () => {
     for (const d of [10, 16, 24, 36]) { const { see, bus, vfx, screen } = rig(); bus.emit('enemyTelegraph', { enemyId: 5, pos: v3(1, 0, 6 - d), kind: 'shoot', duration: 0.9 }); for (let i = 0; i <= 54; i++) { see(her(6 - d, { animProgress: i / 54 })); screen(v3()); expect(vfx.offscreen.shown, `${d} m`).toBe(0); } }
   });
   it('a draw is called off and she jabs on the next step: nothing of the old mark lights up again (Sol on 4adbb53d)', () => {
-    const { see, bus, vfx, screen } = rig(16 / 9, () => false), said = (kind: 'shoot' | 'slash') => bus.emit('enemyTelegraph', { enemyId: 5, pos: v3(1, 0, -10), kind, duration: 0.9 }), look = () => { screen(v3()); return vfx.offscreen.shown; };
+    const { see, bus, vfx, screen, bladeFallback } = rig(16 / 9, () => false), said = (kind: 'shoot' | 'slash') => bus.emit('enemyTelegraph', { enemyId: 5, pos: v3(1, 0, -10), kind, duration: 0.9 }), look = () => { screen(v3()); return vfx.offscreen.shown; };
     said('shoot'); for (let i = 0; i < 12; i++) { see(her(-10)); look(); } expect(look()).toBe(1); see(her(-10, { anim: 'idle', telegraph: undefined })); look();
-    said('slash'); for (let i = 0; i < 20; i++) { see(her(-10, { anim: 'windup', telegraph: 'slash' })); expect(look(), `frame ${i}`).toBe(0); }
+    said('slash');
+    for (let i = 0; i < 20; i++) {
+      expect(see(her(-10, { anim: 'windup', telegraph: 'slash' })).n, `bow glint, frame ${i}`).toBe(0);
+      // This rig has no depth pass. At 16 m the jab gets a canvas mark of its own.
+      expect(bladeFallback.has(5)).toBe(true);
+      expect(look(), `jab, frame ${i}`).toBe(1);
+      // InkPost clears only the melee fallback when it has depth. The old bow
+      // mark must not resurface, even on the first frame after the switch.
+      bladeFallback.clear();
+      expect(look(), `old bow mark, frame ${i}`).toBe(0);
+    }
   });
   it('she turns to somebody else in the middle of the draw: no glint and no mark for him, in the picture or at its edge', () => {
     for (const hidden of [false, true]) for (const z of [-24, 30]) { const { see, bus, vfx, screen } = rig(16 / 9, () => !hidden); bus.emit('enemyTelegraph', { enemyId: 5, pos: v3(1, 0, z), kind: 'shoot', duration: 0.9 }); const signs = (o: object) => { const s = see(her(z, o)).share; screen(v3()); return (z < 0 ? s : 0) + vfx.offscreen.shown; };
