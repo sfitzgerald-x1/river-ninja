@@ -1006,7 +1006,7 @@ const loop = new Loop({
       if (still) return;
     }
     entranceReturnHold = false;
-    if (warpDue && warpTo) { const [x, y, z, w] = warpTo; warpTo = null; player.teleport({ x, y, z }, sim.context(i, FIXED_DT), w); cam.snap(player.pos, w); } // NEVER MERGE
+    if (warpDue && warpTo) { const [x, y, z, w] = warpTo; warpTo = null; (player as unknown as { teleport(p: Vec3, c: SimContext, yaw: number): void }).teleport({ x, y, z }, sim.context(i, FIXED_DT), w); cam.snap(player.pos, w); } // NEVER MERGE
     keysNow = i.move;
     yawNow = i.cameraYaw;
     if (swing?.holding) { // (the keys he holds through a swing keep his direction)
