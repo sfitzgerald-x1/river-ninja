@@ -15,6 +15,11 @@ if (port === 5173) throw Error('Port 5173 is the live server of the user');
 
 // The Mechanics Lead (a555f6a6): half of him, for 0.3 s added up, of the first 0.5 s; and of the warnings that end in a hit not one may miss that.
 const HALF = 0.5, NEED = 0.3, WINDOW = 0.5, EPS = 1e-6;
+// TWO BARS (the Mechanics Lead 1605f5bc). Under the measure above, a warning that hit is listed by name and he rules on each: these he has accepted.
+// TRULY HIDDEN, less than a quarter of him at every sample, whether it hit or not: stays at zero, and nothing is ever accepted there.
+// The one below is under the measure only because it counts see-through smoke as a wall: in the picture he is plainly there (1b86cd8d). The measure is NOT changed for it. To see what was
+// accepted: SIGHT_ONLY=ordinary:4, then campfire-sight-…-ordinary-4-warning-6-least.png, the moment with the least of him.
+const QUARTER = 0.25, ACCEPTED = { 'ordinary 4 warning 6': "the berserker's rush behind the camp fire's smoke: seen for 0.25 s, at least 40 % of him at every sample (1605f5bc, 1b86cd8d)" };
 const PLAN = {
   group: 345, berserker: 2511, whites: [2512, 2513], window: WINDOW, every: 0.05, limit: 240,
   // The terms of campfireLive.test.ts, which exports nothing: the way in, the first place on the ring, and how often each player misses a strike.
@@ -43,7 +48,7 @@ function hook(src, id) {
     if (name) { if (src.includes(`export const ${name} = { on: true };`)) patched.add(path); else replace(`export const ${name} = { on: false };`, `export const ${name} = { on: true };`); }
     else if (path === '/src/game/main.ts') {
       // The loop stops in the same breath in which the run starts: until then no step reaches the sim, so every run begins at sim time 0 however long the page took to load.
-      replace(".then(() => playerSpawn('start'));", `.then(() => {
+      replace(".then(() => playerSpawn('start'))", `.then(() => {
         playerSpawn('start');
         components.setShurikenMax(3, false); // (as campfireLive.test.ts: the page itself begins with five)
         loop.stop();
@@ -52,7 +57,7 @@ function hook(src, id) {
           beforeBlow: sightFighter.beforeBlow, fighterBot: sightFighter.fighterBot, senseFor: sightFighter.senseFor, decentBot: sightBench.decentBot, hintFor: sightBench.hintFor,
           guardBreaker: sightGuard.guardBreaker, BERSERKER: sightBerserker.BERSERKER, onGround: sightBattle.onGround, chestOf: sightTargeting.chestOf, scriptedInput: sightInput.scriptedInput,
           yawOf: sightMath.yawOf, Heightfield: sightTerrain.Heightfield };
-      });`);
+      })`);
       src += `
 import * as sightFire from '../world/journey/campfire';
 import * as sightGround from '../world/campfireGround';
@@ -727,15 +732,24 @@ try {
   console.log('');
   for (const line of table) console.log(line.map((v, c) => v.padEnd(wide[c])).join(' | '));
 
-  const bad = hits.filter((w) => w.verdict === 'hidden');
+  const name = (w) => `${w.who} ${w.seed} warning ${w.nth}`, parts = (w) => w.samples.map((s) => (100 * share(s)).toFixed(1)).join(' ');
+  // (the closest case is printed even when everything passes: "0 hidden" says nothing about how near it was)
+  const near = judged(hits).sort((a, b) => a.secs.seen - b.secs.seen || a.mean - b.mean)[0];
+  if (near) console.log(`CLOSEST HIT: ${name(near)}, ${nameOf(near.id)}'s ${near.kind}: seen for ${two(near.secs.seen)} s, ${near.verdict}; percent of him at each sample: ${parts(near)}`);
+  const buried = all.filter((w) => (w.verdict === 'hidden' || w.verdict === 'marked') && w.samples.every((s) => share(s) < QUARTER));
+  console.log(`TRULY HIDDEN (under a quarter of him at every sample): ${buried.length} of ${all.length}${buried.map((w) => `; ${name(w)}${w.hit ? ', a hit' : ''}: ${parts(w)}`).join('')}`);
+  if (buried.length) failures.push(`${buried.length} truly hidden: ${buried.map(name).join(', ')}`);
+  const under = hits.filter((w) => w.verdict === 'hidden');
+  for (const w of under) console.log(`UNDER THE MEASURE: ${name(w)}: ${two(w.secs.seen)} s; ${parts(w)}; ${ACCEPTED[name(w)] ? `accepted: ${ACCEPTED[name(w)]}` : 'NOT ACCEPTED'}`);
+  const bad = under.filter((w) => !ACCEPTED[name(w)]);
   if (!all.length) failures.push('no warning at all was seen, so this shows nothing');
   else if (!hits.length) failures.push('no warning ended in a hit, so the bar was not tested');
   else if (!all.some(pixels)) failures.push('not one pixel of anybody was counted, so this measures nothing');
-  if (bad.length) failures.push(`${bad.length} of the ${hits.length} warnings that ended in a hit were hidden: ${bad.map((w) => `${w.who} ${w.seed} warning ${w.nth}`).join(', ')}`);
+  if (bad.length) failures.push(`${bad.length} of the ${hits.length} warnings that ended in a hit were hidden, and not accepted by name: ${bad.map(name).join(', ')}`);
   if (failures.length) {
     console.log(`FAILED: ${failures.join('; ')}.`);
     process.exitCode = 1;
-  } else console.log(`OK: none of the ${hits.length} warnings that ended in a hit was hidden.`);
+  } else console.log(`OK: of the ${hits.length} warnings that ended in a hit ${under.length} under the measure, each accepted by name; none of the ${all.length} truly hidden.`);
 } catch (e) {
   console.log(`FAILED: the script itself broke off: ${e?.stack ?? e}`);
   process.exitCode = 1;
