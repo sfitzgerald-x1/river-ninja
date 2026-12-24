@@ -19,6 +19,8 @@ import { squadFor } from './squad';
 export const BATTLE = {
   /** s outside its ground, added up over one attempt (stepping back in gives none of it back), after which it is as it was. */
   outside: 10,
+  /** s between periodic group-notices to living members while a battle is fought and the player is on its ground (Lead 3ebb64ba). */
+  tellSec: 1,
   /** (passage) default free s at the start of each visit to an outside passage box (e.g. pagoda lower room & stair; Lead 1c60b269). */
   passageGrace: 2.5,
   /** s after a boss's fight is over before the battles wake. */
@@ -48,8 +50,6 @@ export const GARDEN = {
   actGapSec: 4,
   /** (acts with a ground of their own) s to walk over as one opens, in which the clock outside stands; over as soon as he is on it. */
   actGraceSec: 4,
-  /** (the garden by quarters) s between two words to everybody of the open act of where he is: less than any class takes to lose him (3.1), so nobody who is far off walks home. */
-  tellSec: 1,
   /** (an act's `second`) the two change places after so many hits on the one who fights, or after so many s. */
   duelSwapHits: 3,
   duelSwapSec: 12,
@@ -309,8 +309,6 @@ class Garden {
   /** s left to walk over to the ground of the act that has just opened; and has he been there since (`met`), so that its people know of him? */
   private grace = 0;
   private met = true;
-  /** s since everybody of the open act was last told where he is */
-  private toldT = 0;
   /** the keeper and his second: who of them fights (`on`), since when, the hits on him, his health a step ago */
   private duel: { on: number; t: number; hits: number; hp: number } | null = null;
   /** the other one as he stands by (setStandsBy), with his health then; null: nobody does */
@@ -412,7 +410,7 @@ class Garden {
     this.called.clear();
     this.landed.clear();
     this.broken.clear();
-    this.grace = this.toldT = 0;
+    this.grace = 0;
     this.met = true;
     this.duel = this.bow = null;
     this.whites.clear();
@@ -579,7 +577,6 @@ class Garden {
       this.change(ctx, up, fallen, turn);
       this.bows(ctx, up, turn);
       this.loose(ctx, up, turn);
-      this.keepTold(ctx, up);
     }
     if (this.unseen.size) this.untilSeen(ctx, up, fallen, turn);
     // THE TURN: whose act it is, who needs a place near him, and whose every second far turn is
@@ -600,14 +597,10 @@ class Garden {
     this.met = true;
     for (const [id, a] of up) if (!this.waiting.has(id) && !this.broken.has(id) && (this.leads(id) || this.landed.has(id))) this.rouse(ctx, a);
   }
-  /** WHILE THE ACT IS OPEN AND HE IS ON ITS GROUND everybody of it who fights goes on knowing where he is, however far off (the Lead f0c3917c): a keeper sees 26 m, and 78 m from the mark
-   *  he would lose him on the way and walk back to his post. (But nobody is told of one who is phased: nobody can perceive him, tuning.ts `phase`.) */
-  private keepTold(ctx: SimContext, up: ReadonlyMap<number, Member>): void {
-    const p = ctx.player;
-    this.toldT += ctx.dt;
-    if (this.toldT < GARDEN.tellSec - 1e-9 || this.between() || !p?.alive() || isPhased(p) || !onActiveGround(ctx.physics, this.spec, p.pos.x, p.pos.z, p.pos.y)) return;
-    this.toldT = 0;
-    for (const [id, a] of up) if (!this.waiting.has(id) && !this.broken.has(id) && this.standing?.id !== id && (this.leads(id) || this.landed.has(id))) remind(ctx, a, { ...p.pos });
+  /** Is `id` an active fighting member of the currently open act (arrived main/keeper/second or landed company/wave/refill member — never one still in hiding, waiting for his sign, broken, or standing by)? */
+  activeInAct(id: number): boolean {
+    if (this.act <= 0 || this.waiting.has(id) || this.broken.has(id) || this.standing?.id === id) return false;
+    return this.leads(id) || this.landed.has(id);
   }
   /** THE KEEPER AND HIS SECOND (`second`): one fights, the other stands by, begins nothing and turns the blow that calls him. They change places after so many hits on the one who fights, so many s,
    *  a blow on the one who stands by, or the fighter's fall. Who has a warning or a strike under way ends it first, and may be hurt until then. */
@@ -909,7 +902,6 @@ class Garden {
     this.act++;
     this.actT = 0;
     this.fellT = null;
-    this.toldT = 0;
     this.duel = null;
     this.claim(ctx.physics);
     if (act.ground) {
@@ -997,6 +989,8 @@ interface Run {
   visit: number;
   /** s spent continuously in a `passage` box during the current visit (resets when back on ground or outside the passage) */
   passageT: number;
+  /** s since the last periodic group-notice to living members while fighting on ground (Lead 3ebb64ba) */
+  toldT: number;
   /** (a passage with `refill`) s he owes on the ground before the free stretch is there again (0: it is), and s he has been on it without a break since. */
   passageRefill: number;
   passageRefillT: number;
@@ -1041,7 +1035,7 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, garden, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), fodderIds: new Set(level.spawns.enemies.filter((e) => e.groupId === spec.groupId && e.fodder === true).map((e) => e.id)), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), bladesHeld: false, fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, passageT: 0, passageRefill: 0, passageRefillT: 0, passageSpent: false, away: new Set<number>(), everGone: 0 }];
+      return [{ spec, garden, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), fodderIds: new Set(level.spawns.enemies.filter((e) => e.groupId === spec.groupId && e.fodder === true).map((e) => e.id)), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), bladesHeld: false, fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, passageT: 0, toldT: 0, passageRefill: 0, passageRefillT: 0, passageSpent: false, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -1194,6 +1188,15 @@ export class Battles {
       // (between two acts it stands too, wherever he is, and nothing is said)
       const walks = !!garden && (garden.walksOver(ctx.dt, p?.pos) || garden.between()), strip = !walks && !!p && inside && !!garden && !onActiveGround(ctx.physics, spec, p.pos.x, p.pos.z, p.pos.y, false);
       this.closeParts(ctx.physics, run, left); // (after those looks: the step in which the last of them falls still counts as inside)
+      // ONE UNIVERSAL KEEP-TOLD RULE (Lead 3ebb64ba, f4b98f29): while any battle is fought, not held, player alive, not phased and on its ground/strip (and not between two garden acts),
+      // once every BATTLE.tellSec remind every living active member who is not standing by where he is (subsumes Garden.keepTold; toldT keeps ticking off-ground/phased so coming back reminds at once).
+      run.toldT += ctx.dt;
+      if (run.toldT >= BATTLE.tellSec - 1e-9 && p?.alive() && !isPhased(p) && inside && !garden?.between()) {
+        run.toldT = 0;
+        for (const a of left) {
+          if (!standsBy(ctx.physics, a) && !run.idle.has(a.id) && (!garden || garden.activeInAct(a.id))) remind(ctx, a, { ...p.pos });
+        }
+      }
       run.passageRefillT = inside ? run.passageRefillT + ctx.dt : 0;
       if (run.passageRefillT >= run.passageRefill - 1e-9) run.passageRefill = 0;
       if (!spec.ground || !p || !p.alive() || inside || walks) {
@@ -1491,7 +1494,7 @@ export class Battles {
     if (run.report.state !== 'fighting' || !ctx.player?.alive()) return;
     const out = new Set<number>(), seen = new Set<number>();
     for (const a of left) {
-      if (!run.fodderIds.has(a.id) || standsBy(ctx.physics, a) || run.garden?.aside(a.id)) continue;
+      if (!run.fodderIds.has(a.id) || standsBy(ctx.physics, a) || run.idle.has(a.id) || (run.garden && !run.garden.activeInAct(a.id))) continue;
       if (inPicture(ctx, { x: a.pos.x, y: a.pos.y + BODY_SIZE.ninja.height * 0.5, z: a.pos.z })) seen.add(a.id);
       else out.add(a.id);
     }
@@ -1546,6 +1549,7 @@ export class Battles {
       r.gone = 0;
       r.visit = 0;
       r.passageT = 0;
+      r.toldT = 0;
       r.passageRefill = 0;
       if (this.awayNow?.groupId === groupId) this.awayNow = null;
       Object.assign(r.report, { state: 'waiting', outside: 0 });
