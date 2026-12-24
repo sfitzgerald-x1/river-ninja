@@ -2269,7 +2269,7 @@ export interface GameEvents {
    *  `duration` is the phase length in seconds; VFX draws the swipe/portal, characters dissolve via CharacterView.presence. */
   /** `portalId` distinguishes several simultaneous portals of ONE actor (the Hollow Ronin's feint: 0 / 1 / 2; the fakes
    *  end with teleportCancelled reason 'feint'). Omitted = the actor's single portal. Key portals by (actorId, portalId ?? 0). */
-  teleport: { actorId: number; phase: 'vanish' | 'appear'; from: Vec3; to: Vec3; duration: number; portalId?: number };
+  teleport: { actorId: number; phase: 'vanish' | 'appear'; from: Vec3; to: Vec3; duration: number; portalId?: number; /** ABSENT = as ever. The meditating Shogun of the garden's opening scene: drawn sitting and on the frame's clock, no danger sign. */ entrance?: 'seatedShogun' };
   /** A phantom's teleport was aborted (killed / interrupted mid-vanish, no valid appear point): VFX closes its portal. */
   teleportCancelled: { actorId: number; pos: Vec3; reason: string; portalId?: number };
   /** A drop attack (dive) begins: `to` = predicted landing point, `radius` = shockwave radius, `duration` = time to impact.
