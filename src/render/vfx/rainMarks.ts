@@ -125,7 +125,7 @@ export class RainMarks {
     this.tileData = new T.InstancedBufferAttribute(new Float32Array(n * cells * 2), 2);
     this.corners = new T.InstancedBufferAttribute(new Float32Array(n * cells * 4), 4);
     this.geometry.setAttribute('corners', this.corners);
-    this.heat = new T.InstancedBufferAttribute(new Float32Array(n), 1, false, cells);
+    this.heat = new T.InstancedBufferAttribute(new Float32Array(n).fill(-1), 1, false, cells);
     this.geometry.setAttribute('foot', this.foot); this.geometry.setAttribute('tileData', this.tileData); this.geometry.setAttribute('heat', this.heat);
     for (const s of this.slots) s.tile = -1;
   }
@@ -156,16 +156,18 @@ export class RainMarks {
     for (const v of views) count += v.rainMarks?.length ?? 0;
     if (!count) { this.clear(); return; }
     if (this.heat && count > this.heat.count) this.reserve(count);
+    else this.heat?.array.fill(-1);
     // Keep surviving spots in their slots when an earlier group lands. Only the
     // clock changes per frame; no more terrain queries until a new spot appears.
     for (const s of this.slots) s.used = false;
-    this.heat?.array.fill(-1);
     let drawn = 0, terrainSlots = 0, widest = 0;
     for (const v of views) if (v.rainMarks) for (const m of v.rainMarks) {
       let i = this.slots.findIndex(s => !s.used && s.x === m.x && s.y === m.y && s.z === m.z && s.radius === m.radius);
       if (i < 0) {
         i = this.slots.length < Math.max(24, count) ? this.slots.length : this.slots.findIndex(s => !s.used);
-        const deck = deckAt?.(m, m.radius);
+        // Rain can land on the bank beside a bridge. Keep sampling each tile
+        // there; only clip the whole disc to floors over a drop greater than 8 m.
+        const deck = deckAt?.(m, m.radius, 8);
         this.slots[i] = { ...m, used: true, deck, tile: -1, heat: 0 };
       }
       const slot = this.slots[i];
@@ -180,7 +182,7 @@ export class RainMarks {
       if (!m.used) continue;
       const { heat, deck } = m;
       if (!deck) {
-        if (!this.heat) { this.reserve(Math.max(24, count)); this.heat.array.fill(-1); }
+        if (!this.heat) this.reserve(Math.max(24, count));
         const tile = widest ? terrainSlots : i;
         if (this.slots[i].tile !== tile) {
           for (const s of this.slots) if (s.tile === tile) s.tile = -1;

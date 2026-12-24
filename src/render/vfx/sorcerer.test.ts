@@ -6,6 +6,8 @@ import { box3, v3 } from '../../core/math';
 import type { Level } from '../../core/contract';
 import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
+import { buildJourney } from '../../world/ascent/journey';
+import { RainMarks } from './rainMarks';
 import { InkVfx } from './index';
 import { ROUND, Stamp } from './ink';
 import { FLAMES, flameOf, handFlame, isTumbling, palmOf } from './sorcerer';
@@ -72,9 +74,39 @@ describe('gallery fire', () => {
     bus.emit('groundTellLit', { ownerId:5, tellId:1 }); frame([caster]); frame([caster]);
     expect(low().n).toBeGreaterThan(6); expect(low().at.every(valid)).toBe(true);
   });
-  it.each([3,26])('cage spans and rain never bridge a drop or solid on a %i m deck', y => {
+  it.each([3,26])('cage spans never bridge a drop or solid on a %i m deck', y => {
     const {bus,frame,scene,a,caster,valid,low} = gallery(y,.55);
     bus.emit('groundTell', { ...ring(5,0), a, kind:'fireCage', radius:2, halfWidth:.3, hurtHeight:2.8 });
+    frame([caster]);
+    expect(low().n).toBe(0);
+    const g = (scene.getObjectByName('Fire cage') as T.Mesh).geometry, p = g.getAttribute('position');
+    expect(g.drawRange.count).toBeGreaterThan(12); expect(g.drawRange.count).toBeLessThan(g.index!.count);
+    for (let i=0; i<g.drawRange.count; i++) {
+      const j=g.index!.getX(i); expect(p.getY(j)).toBeCloseTo(y); expect(valid({x:p.getX(j),z:p.getZ(j)})).toBe(true);
+    }
+  });
+  it('keeps the original rain tiles on both sides of the seed 1 bridge lip', () => {
+    const physics = new PhysicsWorld(buildJourney(1));
+    const {vfx,frame,scene} = rig(), a = v3(16.6, 6.02, -146.5); // 10 cm inside the first bridge
+    expect(physics.groundHeight(a.x, a.z, a.y+.5).solid?.tag).toBe('bridge');
+    const sample = (x: number, z: number, h: number) => {
+      const g = physics.groundHeight(x, z, h+.5);
+      return { y:g.y, normal:g.solid ? v3(0,1,0) : physics.terrain.normal(x,z) };
+    };
+    const caster = him({pos:a, rainMarks:[{...a, radius:1.2, left:.5, of:1}]});
+    vfx.setPhysics(physics); vfx.setGroundSampler(sample); frame([caster]);
+    const original = new RainMarks(new T.Scene());
+    original.update([caster], sample); // main's ground sampler, without deck selection
+    const tiles = scene.getObjectByName('Rain embers') as T.Mesh<T.InstancedBufferGeometry>;
+    expect(tiles.visible).toBe(true);
+    expect(tiles.geometry.instanceCount).toBe(169);
+    for (const name of ['foot','corners','tileData','heat'])
+      expect(tiles.geometry.getAttribute(name).array).toEqual(original.mesh.geometry.getAttribute(name).array);
+    expect(scene.getObjectByName('Deck rain discs')).toBeUndefined();
+    original.dispose();
+  }, 120000);
+  it('clips gallery rain at the lip, post and well', () => {
+    const y = 26, {frame,scene,a,caster} = gallery(y,.55);
     caster.rainMarks = [{...a, radius:2, left:1, of:2}]; frame([caster]);
     const discs = scene.getObjectByName('Deck rain discs') as T.Mesh<T.InstancedBufferGeometry, T.ShaderMaterial>;
     const feet = discs.geometry.getAttribute('foot');
@@ -86,12 +118,6 @@ describe('gallery fire', () => {
     expect(shapes.some(([,z,w,h]) => h<0 && w>0 && z>-5)).toBe(true); // post
     expect(shapes.some(([,z,w,h]) => h<0 && w===-1 && z===-6)).toBe(true); // round well
     expect(scene.getObjectByName('Rain embers')!.visible).toBe(false);
-    expect(low().n).toBe(0);
-    const g = (scene.getObjectByName('Fire cage') as T.Mesh).geometry, p = g.getAttribute('position');
-    expect(g.drawRange.count).toBeGreaterThan(12); expect(g.drawRange.count).toBeLessThan(g.index!.count);
-    for (let i=0; i<g.drawRange.count; i++) {
-      const j=g.index!.getX(i); expect(p.getY(j)).toBeCloseTo(y); expect(valid({x:p.getX(j),z:p.getZ(j)})).toBe(true);
-    }
     caster.rainMarks = []; frame([caster]); expect(discs.visible).toBe(false);
   });
 });

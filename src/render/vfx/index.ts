@@ -268,7 +268,7 @@ export class InkVfx implements VfxSystem {
   private rain?: FireRain;
   private rainMarks?: RainMarks;
   private cages?: FireCages;
-  private readonly deckAt = (at: Vec3, radius: number) => fireDeck(this.physics ?? this.levelPhysics(), at, radius);
+  private readonly deckAt = (at: Vec3, radius: number, minDrop?: number) => fireDeck(this.physics ?? this.levelPhysics(), at, radius, minDrop);
   private readonly cageGround = (x: number, z: number, y: number) =>
     (this.physics ?? this.levelPhysics())?.terrainHeight(x, z) ?? this.sample?.(x, z, y).y ?? y;
   /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
