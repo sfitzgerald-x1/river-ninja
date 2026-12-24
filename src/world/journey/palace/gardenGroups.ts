@@ -101,17 +101,16 @@ export function groupStage(level: Level): GardenGroups | null {
   const up = palaceLift(level), G = P.berserkerGate, walk = G.walk, ph = new PhysicsWorld(level);
   const at = ([x, z]: P2, y: number = P.floor): Vec3 => ({ x, y: y + up, z }), onDeck = (x: number, z: number): Vec3 => ({ x, y: ph.groundHeight(x, z, P.floor + up + 4).y, z });
   const come = (id: number, from: Vec3, to: Vec3, yaw: number, after = 0, more: Partial<GardenCome> = {}): GardenCome => ({ id, class: CLASS.get(id)!, from, to, yaw, after, ...more });
-  // (spring's door is the berserker's gate; the others from the plan)
-  const doors = { 1: { tag: doorTag(1), leaves: leavesOf(1), inside: at([(G.yard.x0 + G.yard.x1) / 2, G.z]), out: at([G.x - 4, G.z]), yaw: WEST } } as Record<GardenGroup, GardenDoor>;
+  const doors = {} as Record<GardenGroup, GardenDoor>;
   for (const d of doorPlaces()) {
-    const ahead = (m: number): P2 => (d.into === '+z' ? [d.mid, d.face + m] : [d.face + m, d.mid]);
-    doors[d.group] = { tag: doorTag(d.group), leaves: leavesOf(d.group), inside: at(ahead(-2.2)), out: at(ahead(4)), yaw: d.into === '+z' ? NORTH : EAST };
+    const ahead = (m: number): P2 => (d.into === '+z' ? [d.mid, d.face + m] : [d.face + (d.into === '+x' ? m : -m), d.mid]);
+    doors[d.group] = { tag: doorTag(d.group), leaves: leavesOf(d.group), inside: at(ahead(-2.2)), out: at(ahead(4)), yaw: d.into === '+z' ? NORTH : d.into === '+x' ? EAST : WEST };
   }
   for (const g of GROUPS) if (doors[g].leaves.length !== 2) throw new Error(`the garden's groups: door ${g} has ${doors[g].leaves.length} leaves, not 2`);
   /** beside the middle line of a door by `u` m, `m` m before its face (inside: negative) */
   const by = (g: 2 | 3 | 4, u: number, m: number): Vec3 => { const d = doorPlaces().find((q) => q.group === g)!; return at(d.into === '+z' ? [d.mid + u, d.face + m] : [d.face + m, d.mid + u]); };
 
-  const files: readonly [number, number, number, number][] = [[3.5, -1.6, 5.4, -1.9], [3.5, 1.6, 5.4, 1.9], [5.5, -1.6, 3.4, -1.9], [5.5, 1.6, 3.4, 1.9]];
+  const files: readonly [number, number, number, number][] = [[1.6, -1.6, 5.4, -1.9], [1.6, 1.6, 5.4, 1.9], [3.4, -1.6, 3.4, -1.9], [3.4, 1.6, 3.4, 1.9]];
   const ends: readonly P2[] = [[walk.archers[0][0], walk.z0 + 0.7], [walk.archers[1][0], walk.z1 - 0.7]];
   // THE RUIN's ARCHERS leap in over its broken wall, from its top on the east side onto the upper floor's edge toward the middle: he can get to each of them by stair and rubble
   const [rx, rz] = P.ruin.at, F = P.ruin.floor, brink: readonly P2[] = [[F.x0 + 0.9, rz + 4.9], [F.x0 + 0.9, rz + 1.2], [F.x0 + 0.9, rz - 2.3]];
@@ -126,8 +125,8 @@ export function groupStage(level: Level): GardenGroups | null {
     grounds: { 1: groundOf(1, up), 2: groundOf(2, up), 3: groundOf(3, up), 4: groundOf(4, up) },
     doors,
     entrances: {
-      // (from the walk over his gate, over its parapet and down before it. From the walk's back: his shoulders are wide, and nearer he brushes the parapet in his first step)
-      1: [come(3081, at([walk.x1 - 1.3, G.z], walk.top), at([G.x - 8, G.z]), WEST)],
+      // (from his door's roof, 5 m up, down before it)
+      1: [come(3081, at([G.x + 0.75, G.z], walk.top), at([G.x - 8, G.z]), WEST)],
       2: [come(3110, by(2, 0, -2.2), by(2, 0, 5.5), NORTH)],
       3: [come(3084, at([HER[0], HER[2]], HER[1]), at(DUEL), EAST)],
       4: [come(3080, by(4, -1, -2), by(4, -1, 3), EAST), come(3115, by(4, 1.4, -3), by(4, 2.2, 1.6), EAST, 1.2)],
@@ -135,7 +134,7 @@ export function groupStage(level: Level): GardenGroups | null {
     arrivals: {
       1: [
         ...C[1].door.slice(0, 4).map((id, i) => { const [a, u, b, v] = files[i]; return come(id, at([G.x + a, G.z + u]), at([G.x - b, G.z + v]), WEST); }),
-        come(3098, at([G.x + 4.5, G.z]), at([G.x - 4.4, G.z]), WEST),
+        come(3098, at([G.x + 2.5, G.z]), at([G.x - 4.4, G.z]), WEST),
         ...C[1].posted.map((id, i) => come(id, at(ends[i], walk.top), at(walk.archers[i], walk.top), WEST)),
       ],
       2: [
