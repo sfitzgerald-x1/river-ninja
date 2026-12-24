@@ -85,6 +85,9 @@ const ROW = {
   /** row 7: s within which the watchman must be on him again, and s it is watched for; s he may take to get behind the trunk; m between him and its bark;
    *  the nearest the watchman is let come before he goes behind it */
   trunk: { within: 3, watched: 8, reach: 6, gap: 0.2, from: 3.5 },
+  /** (the Mechanics Lead 1830e725) `secs` watched behind the great cherry; `idle`: s in which none of the three may fail to begin a blow or come `nearer` m closer to one who stands there;
+   *  `still`: s in which each of them, once up, moves `nearer` m or begins a blow while he circles it, and `blow`: s he may go without one begun at him */
+  cherry: { secs: 20, idle: 4, nearer: 2, still: 4, blow: 8 },
 } as const;
 const GAITS = ['sneak', 'run', 'sprint'] as const;
 type Gait = (typeof GAITS)[number];
@@ -945,5 +948,113 @@ describe.skipIf(env.MEASURE !== '1')('the way to the campfire, and the watchmen 
       `the trunk took him out of sight in ${hid}${hid ? '' : ': THIS ROW SHOWS NOTHING'}`, `never got as far in ${never.length}`], [...bad, ...never]);
     expect.soft(hid, 'this row shows nothing: no trunk ever took him out of the watchman\'s sight').toBeGreaterThan(0);
     expect.soft(bad.length + never.length, `runs in which he is not on him again within ${B.within} s`).toBe(0);
+  });
+
+  // 8: THE GREAT CHERRY IS NO REST (the Mechanics Lead 1830e725). The fight has begun, and he puts the trunk between himself and the nearest of the three. Judged only while he is on the ring:
+  // off it the battle tells nobody anything (the edge's rule), and a player who stands there and takes the blows is sometimes pushed off. That time is printed apart.
+  // CHERRY_CONTROL=1 holds the three still once he is behind the trunk: then both rows must fail.
+  describe('8: behind the great cherry, the three after him', () => {
+    const C = ROW.cherry;
+    interface Rest { on: number; off: number; dark: number; darkOff: number; idle: number; still: number; one: number; who: string; blow: number; lost: number }
+    const rests = (circles: boolean): { all: Rest[]; none: number } => {
+      const T0 = level.solids.filter((s) => s.tag === 'trunk').map(({ box }) => { const c = boxCenter(box); return { x: c.x, z: c.z, r: Math.min(box.max.x - box.min.x, box.max.z - box.min.z) / 2 }; })
+        .filter((q) => on(q)).sort((p, q) => q.r - p.r)[0];
+      expect(T0, 'this row shows nothing: no trunk on the ring').toBeTruthy();
+      const ring = T0.r + R;
+      const shade = (w: XZ): XZ => { const d = forwardFromYaw(yawTo(w, T0)), r = ring + 0.25; return { x: T0.x + d.x * r, z: T0.z + d.z * r }; };
+      /** Steered at the place, round the trunk if that stands between */
+      const round = (from: XZ, to: XZ): XZ => {
+        const d = { x: to.x - from.x, z: to.z - from.z }, k = Math.max(0, Math.min(1, ((T0.x - from.x) * d.x + (T0.z - from.z) * d.z) / (d.x * d.x + d.z * d.z || 1)));
+        if (flat({ x: from.x + d.x * k, z: from.z + d.z * k }, T0) > ring) return to;
+        const out = yawTo(T0, from), side = Math.sin(yawTo(T0, to) - out) >= 0 ? 1 : -1, f = forwardFromYaw(out + side * 0.9), r = ring + 0.4;
+        return { x: T0.x + f.x * r, z: T0.z + f.z * r };
+      };
+      const wayTo = (w: XZ, to: XZ): number => { const mid = round(w, to); return mid === to ? flat(w, to) : flat(w, mid) + flat(mid, to); };
+      const LANE = { x: -44.6, z: -146.4 }, ENTRY = { x: -45.2, z: -141 }; // (as the fight's own players come: campfireLive.test.ts)
+      const all: Rest[] = [];
+      let none = 0;
+      for (let n = 0; n < RUNS; n++) {
+        const rng = new Rng(7301 + n), a = floor({ x: LANE.x + rng.range(-0.4, 0.4), z: LANE.z + rng.range(-0.4, 0.4) }), f = page(a, yawTo(a, RING)), wake = rng.range(0.3, 1.5);
+        f.whole = true;
+        f.step(null);
+        f.still(WATCH);
+        const nearest = () => f.living(THREE).filter((w) => w.awareness() === 'alert').sort((p, q) => flat(p.pos, f.player.pos) - flat(q.pos, f.player.pos))[0];
+        let fought = 0;
+        const begun = f.run(30, () => {
+          const w = nearest();
+          if (w && f.state() === 'fighting') fought += FIXED_DT;
+          if (fought > wake) return true;
+          if (flat(f.player.pos, RING) > 6) return f.pace('run', flat(f.player.pos, ENTRY) > 1 && !on(f.player.pos) ? ENTRY : RING);
+          return w ? f.look(chestOf(w)) : inp({ yaw: f.yaw });
+        });
+        if (!begun || !nearest()) { none++; continue; }
+        const place = shade(nearest().pos);
+        f.run(5, () => (flat(f.player.pos, place) < 0.4 ? true : f.pace('run', round(f.player.pos, place))));
+        if (env.CHERRY_CONTROL) f.still(THREE);
+        const rest: Rest = { on: 0, off: 0, dark: 0, darkOff: 0, idle: 0, still: 0, one: 0, who: '', blow: 0, lost: 0 }, mark = new Map<number, { d: number; at: XZ }>(), own = new Map<number, number>(), lost0 = f.lost;
+        let [k, tick, dark, gain, step, blow] = [f.tells.length, 0, 0, f.sim.time, f.sim.time, f.sim.time];
+        f.run(C.secs, () => {
+          const now = f.sim.time, up3 = f.living(THREE), foe = nearest() ?? up3[0];
+          for (; k < f.tells.length; k++) if (THREE.includes(f.tells[k].id)) (gain = step = blow = now), own.set(f.tells[k].id, now);
+          if (tick++ % 6 === 0) for (const w of up3) {
+            const d = wayTo(w.pos, f.player.pos), m = mark.get(w.id);
+            if (!m) { mark.set(w.id, { d, at: { x: w.pos.x, z: w.pos.z } }); continue; }
+            if (d <= m.d - C.nearer) (m.d = d), (gain = now);
+            else if (d > m.d) m.d = d; // (if he gets away it counts anew from there)
+            if (flat(w.pos, m.at) >= C.nearer) (m.at = { x: w.pos.x, z: w.pos.z }), (step = now), own.set(w.id, now);
+          }
+          if (on(f.player.pos)) {
+            rest.on += FIXED_DT;
+            dark = nearest() ? 0 : dark + FIXED_DT;
+            rest.dark = Math.max(rest.dark, dark);
+            rest.idle = Math.max(rest.idle, now - gain);
+            rest.still = Math.max(rest.still, now - step);
+            rest.blow = Math.max(rest.blow, now - blow);
+            // (each by himself, from the step in which he is up: a white who has not risen yet waits at his post, unaware)
+            for (const w of up3) {
+              if (w.awareness() === 'unaware' || !own.has(w.id)) own.set(w.id, now);
+              const v = now - (own.get(w.id) ?? now);
+              if (v > rest.one) (rest.one = v), (rest.who = `${w.id} ${w.awareness()} at ${where(w.pos)}, he at ${where(f.player.pos)}`);
+            }
+          } else {
+            rest.off += FIXED_DT;
+            if (!nearest()) rest.darkOff += FIXED_DT;
+            dark = 0;
+            gain = step = blow = now; // (back on it, every clock begins anew)
+            own.clear();
+          }
+          if (!circles || !foe) return inp({ yaw: f.yaw });
+          const to = shade(foe.pos);
+          return flat(f.player.pos, to) < 0.3 ? inp({ yaw: f.yaw }) : f.pace('run', round(f.player.pos, to));
+        });
+        rest.lost = f.lost - lost0;
+        all.push(rest);
+      }
+      return { all, none };
+    };
+    const say = (name: string, { all, none }: { all: Rest[]; none: number }) => tell(name, [`${all.length} runs of ${C.secs} s, ${none} without a start`,
+      `on the ring: all three lose him ${s1(most(all.map((q) => q.dark)))} s at the longest`,
+      `no blow begun and nobody ${C.nearer} m nearer: worst ${s1(most(all.map((q) => q.idle)))} s`, `all of them stand still at once: worst ${s1(most(all.map((q) => q.still)))} s`,
+      `one of them stands still, ${C.nearer} m and no blow: worst ${s1(most(all.map((q) => q.one)))} s, over ${C.still} s in ${all.filter((q) => q.one > C.still).length} (${[...all].sort((p, q) => q.one - p.one)[0]?.who ?? '-'})`,
+      `no blow begun: worst ${s1(most(all.map((q) => q.blow)))} s`, `hearts lost ${sum(all.map((q) => q.lost))} in all`,
+      `off the ring, not judged: in ${all.filter((q) => q.off > 0).length} runs, ${s1(most(all.map((q) => q.off)))} s at the longest, all three lose him there for ${s1(most(all.map((q) => q.darkOff)))} s`], []);
+    const whole = ({ all, none }: { all: Rest[]; none: number }) => {
+      expect.soft(none, 'runs in which the fight never began').toBe(0);
+      expect.soft(Math.min(...all.map((q) => q.on)), 'this row shows nothing: s on the ring').toBeGreaterThan(C.secs / 2);
+      expect.soft(all.filter((q) => q.dark > 0).length, 'runs in which all three lose him on the ring').toBe(0);
+    };
+    it('8a: he stands behind it: the three never all lose him, and somebody always strikes or comes nearer', T, () => {
+      const r = rests(false);
+      say('8a standing behind the great cherry', r);
+      whole(r);
+      expect.soft(most(r.all.map((q) => q.idle)), `s without a blow begun or anybody ${C.nearer} m nearer`).toBeLessThanOrEqual(C.idle);
+    });
+    it('8b: he circles it: none of the three stands about, and the blows go on', T, () => {
+      const r = rests(true);
+      say('8b circling the great cherry', r);
+      whole(r);
+      expect.soft(most(r.all.map((q) => q.one)), `s in which one of the three stands still: neither ${C.nearer} m nor a blow`).toBeLessThanOrEqual(C.still);
+      expect.soft(most(r.all.map((q) => q.blow)), 's without a blow begun at him').toBeLessThanOrEqual(C.blow);
+    });
   });
 });
