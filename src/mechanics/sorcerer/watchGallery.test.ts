@@ -78,8 +78,10 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       sim.add(sorc);
       const centerYaw = yawOf({ x: 108 - pt.x, y: 0, z: 514 - pt.z });
       sim.step(chaseInput(sim, player.pos, centerYaw), FIXED_DT);
-      // Place sorcerer straight above player (Seed 3 geometry!)
-      Object.assign(sorc.pos, { x: pt.x - 0.3, y: GALLERY_Y + SORCERER.height, z: pt.z + 0.5 });
+      // Place sorcerer straight above player (Seed 3 geometry; if offset hits a post/roof, use pt directly at clear height)
+      const want = { x: pt.x - 0.3, y: GALLERY_Y + SORCERER.height, z: pt.z + 0.5 };
+      const clear = sim.physics.querySolids(bodyBox({ pos: want, radius: 0.4, height: 1.7 })).length === 0;
+      Object.assign(sorc.pos, clear ? want : { x: pt.x, y: GALLERY_Y + 1.8, z: pt.z });
       sorc.notice(sim.context(chaseInput(sim, player.pos, centerYaw), FIXED_DT), { ...player.pos }, 'group');
       let chargeAt = Infinity;
       for (let k = 0; k < Math.round(8 / FIXED_DT); k++) {

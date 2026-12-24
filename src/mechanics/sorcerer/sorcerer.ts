@@ -1820,7 +1820,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const hasLos = this.sees(ctx, x, z, P);
       // Prefer unobscured + sorcerer LOS + comfortable 7..13 m range + orbiting perpendicular to player
       const perp = d > 0.5 ? Math.abs((f.x * (P.z - this.pos.z) - f.z * (P.x - this.pos.x)) / Math.max(0.5, distXZ(this.pos, P))) : 1;
-      const score = (vis ? 40 : 0) + (hasLos ? 15 : 0) + (d >= 4.5 && d <= 14 ? 10 : -Math.abs(d - 9)) + perp * 4 + len * 0.5;
+      const sameDir = lingering && this.heading ? Math.max(0, f.x * this.heading.x + f.z * this.heading.z) : 0;
+      const score = (vis ? 40 : 0) + (hasLos ? 15 : 0) + (d >= 4.5 && d <= 14 ? 10 : -Math.abs(d - 9)) + perp * 4 + len * 0.5 - sameDir * 35;
       if (score > bestScore) { bestScore = score; best = f; }
     }
     if (!best) { if (lingering) { this.deckFlyFar(ctx, P); return true; } return false; }
