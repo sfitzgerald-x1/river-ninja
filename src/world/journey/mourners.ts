@@ -61,7 +61,6 @@ export const MOURNERS = {
    *  the ronin fights (his coder: exactly two boxes that touch, [x0, x1, z0, z1]): round his post, and the larger one, his floor, to whose
    *  middle he goes as the fight begins */
   five: [
-    { id: 7711, name: 'sorcerer', x: 108.3, z: 559.8, yaw: deg(81) },
     { id: 7712, name: 'heavy', x: 112.7, z: 563.8, yaw: deg(192) },
     { id: 7713, name: 'phantom', x: 111.2, z: 562.4, yaw: deg(158) },
     { id: 7714, name: 'wanderer', x: 109.3, z: 562.5, yaw: deg(128), ground: [[104.5, 110.5, 561, 567], [88, 106, 565.5, 577.5]] },
@@ -71,7 +70,7 @@ export const MOURNERS = {
    *  rises from open ground in front of grave (115.8, 560.0), 12.8 m from START (108, 570) and in plain sight from where the fight begins; lives 2 & 3 rise from patrol graves */
   wraith: { id: 7716, name: 'wisp', x: 115.2, z: 559.4, yaw: deg(325), patrol: [[109.7, 557.7], [111.5, 555.9]] as readonly XZ[] },
   /** Mechanics Lead ruling (two clashes in time via garden-battle ACTS, #755): Act 1 has 4 (knight 7712 opening alone 5 s, wraith 7716 replacing regular wisps, phantom 7713, sorcerer 7711); Act 2 enters when knight 7712 falls (wanderer 7714, sorcerer 7715, regular wisps at the fresh grave) */
-  acts: { first: [7712, 7716, 7713, 7711] as readonly number[], second: [7714, 7715] as readonly number[] },
+  acts: { first: [7712, 7716, 7713] as readonly number[], second: [7714, 7715] as readonly number[] },
   /** the great tree. `seed` 3: the smallest whose drawn trunk is the old, thick one (`trunkVariantIndex` 2). NEVER the tag
    *  'snow-sakura': the palace's renderer looks for its own tree by that tag on the whole level */
   tree: { x: 97.8, z: 560, height: 21, seed: 3, tag: 'mourners-tree', trunk: { r: 1.32, y0: -0.6, y1: 12 } },

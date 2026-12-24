@@ -77,7 +77,7 @@ const VOTIVES: readonly (readonly [x: number, z: number])[] = [
 ];
 const WISPS = [114.9, 558.9] as const;
 /** the five: x, z, and the way each looks in degrees */
-const FIVE: readonly (readonly [name: string, x: number, z: number, faces: number])[] = [['sorcerer', 108.3, 559.8, 81], ['heavy', 112.7, 563.8, 192], ['phantom', 111.2, 562.4, 158], ['wanderer', 109.3, 562.5, 128], ['sorcerer', 115.2, 562.3, 239]];
+const FIVE: readonly (readonly [name: string, x: number, z: number, faces: number])[] = [['heavy', 112.7, 563.8, 192], ['phantom', 111.2, 562.4, 158], ['wanderer', 109.3, 562.5, 128], ['sorcerer', 115.2, 562.3, 239]];
 /** where he is when it begins */
 const START = [107.4, 568.4] as const;
 /** the angle between a yaw and a direction in degrees, 0 … 180 */
@@ -665,21 +665,21 @@ for (const seed of SEEDS)
       const n = bare.spawns.enemies.length;
       expect(G.spawns.enemies.filter((e) => e.groupId !== g.group)).toEqual(bare.spawns.enemies);
       const five = G.spawns.enemies.filter((e) => e.groupId === g.group);
-      expect(five.map((e) => String(e.class))).toEqual(['sorcerer', 'heavy', 'phantom', 'wanderer', 'sorcerer', 'wisp']);
+      expect(five.map((e) => String(e.class))).toEqual(['heavy', 'phantom', 'wanderer', 'sorcerer', 'wisp']);
       expect(five.map((e) => e.id)).toEqual(g.ids);
-      expect(new Set(G.spawns.enemies.map((e) => e.id)).size, 'every id once').toBe(n + 6);
+      expect(new Set(G.spawns.enemies.map((e) => e.id)).size, 'every id once').toBe(n + 5);
       expect(Math.max(...g.ids)).toBeLessThan(10_000);
       expect(five.every((e) => e.groupId === g.group)).toBe(true);
       expect(g.group, 'fixed for good: the save keeps the fight by it').toBe(7701);
       expect(bare.spawns.enemies.some((e) => e.groupId === g.group)).toBe(false);
-      five.slice(0, 5).forEach((e, i) => {
+      five.slice(0, 4).forEach((e, i) => {
         expect([e.kind, e.patrol, e.ambush]).toEqual(['ninja', undefined, undefined]);
         const p = MOURNERS.five[i];
         expect([e.pos.x, e.pos.z, e.yaw]).toEqual([p.x, p.z, p.yaw]);
         expect([e.pos.x, e.pos.z], `the ${i + 1}. of the five`).toEqual([FIVE[i][1], FIVE[i][2]]);
         expect(Math.abs(e.pos.y - hf.height(p.x, p.z))).toBeLessThanOrEqual(0.01);
       });
-      const w = five[5];
+      const w = five[4];
       expect([w.kind, w.id, w.pos.x, w.pos.z, w.yaw]).toEqual(['ninja', MOURNERS.wraith.id, MOURNERS.wraith.x, MOURNERS.wraith.z, MOURNERS.wraith.yaw]);
       expect(w.ground?.length).toBeGreaterThan(0);
       expect(w.patrol?.length).toBe(2);
