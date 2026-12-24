@@ -9,8 +9,8 @@
 import { describe, expect, it } from 'vitest';
 import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
-import { terrainFromFn } from '../../core/terrain';
-import type { EnemySpawn, Level } from '../../core/contract';
+import { Heightfield, terrainFromFn } from '../../core/terrain';
+import { MAX_WALK_SLOPE_DEG, type EnemySpawn, type Level } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
 import { HEAVY } from '../shared/tuning';
@@ -154,6 +154,8 @@ describe('the heavy on a river bank', () => {
 
   it('no heavy on the journey is led off a ledge, into deep water or a kill volume, baited from four sides for 30 s', () => {
     const ph = new PhysicsWorld(FULL);
+    const hf = FULL.terrain ? new Heightfield(FULL.terrain) : null;
+    const maxSlopeTan = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
     const heavies = FULL.spawns.enemies.filter((e) => e.class === 'heavy');
     expect(heavies.length).toBeGreaterThanOrEqual(5);
     const rows: string[] = [];
@@ -172,8 +174,19 @@ describe('the heavy on a river bank', () => {
             const R = HEAVY.radius, drop = prevY - hv.pos.y;
             const onStair = (at: { x: number; y: number; z: number }) => stairs.some((q) => Math.abs(q.box.max.y - at.y) < 0.02 && at.x + R > q.box.min.x && at.x - R < q.box.max.x && at.z + R > q.box.min.z && at.z - R < q.box.max.z);
             const tread = drop > 0 && (onStair(hv.pos) || onStair(prev));
+            // (a thrust lunge travels ~20.5 m/s horizontally: down a walkable natural terrain bank (<= 50°), one tick drops
+            //  dh * tan(slope) while staying glued to the smooth bank — not a ledge. Walking steps and drops steeper than 50° still fail.)
+            const dh = Math.hypot(hv.pos.x - prev.x, hv.pos.z - prev.z);
+            const lungeOnBank =
+              drop > 0 &&
+              hv.debug().action === 'active' &&
+              dh > 0.15 &&
+              drop <= dh * maxSlopeTan + 0.02 &&
+              !!hf &&
+              hf.slopeDeg(hv.pos.x, hv.pos.z) <= MAX_WALK_SLOPE_DEG &&
+              Math.abs(hf.height(hv.pos.x, hv.pos.z) - hv.pos.y) < 0.5;
             if (tread) worstTread = Math.max(worstTread, drop);
-            else worstFall = Math.max(worstFall, drop);
+            else if (!lungeOnBank) worstFall = Math.max(worstFall, drop);
           }
           prevY = hv.pos.y;
           prev = { ...hv.pos };
