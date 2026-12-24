@@ -10,7 +10,7 @@
 import type { Actor, EnemySpawn, Level, ProjectileLike, SimContext, Solid } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { emptyInput } from '../core/input';
-import { box3, clamp, copy3, dist3, lerp3, yawOf, type Vec3 } from '../core/math';
+import { box3, clamp, copy3, dist3, lerp3, yawOf, type Box3, type Vec3 } from '../core/math';
 import type { Sim } from '../core/sim';
 import { isNinja, squadFor, squadsOf, type NinjaActor } from '../mechanics/enemies';
 import { warpPost, type Member } from '../mechanics/enemies/battle';
@@ -60,15 +60,19 @@ export interface GardenGroupsSetup {
   stage: GardenGroups;
   /** the four doors' shut leaves, as the level had them */
   doorSolids: Record<Season, Solid[]>;
+  /** Spring's niche shutter solid (taken out of level.solids before Sim, down once the Berserker is out and player is clear). */
+  shutterSolids: Solid[];
 }
 
-/** AFTER `placeGardenGroups(level)` and BEFORE `new HeartBattles` and `new Sim(level)`: takes the leaves of all four doors out of the level. Null: it has no such garden, and nothing is touched. */
+/** AFTER `placeGardenGroups(level)` and BEFORE `new HeartBattles` and `new Sim(level)`: takes the leaves of all four doors (and Spring's niche shutter) out of the level. Null: it has no such garden, and nothing is touched. */
 export function prepareGardenGroupDoors(level: Level): GardenGroupsSetup | null {
   const stage = groupStage(level); // (once, and first: it reads the leaves)
   if (!stage) return null;
   const leaves = (g: Season): Solid[] => level.solids.filter((s) => s.tag === stage.doors[g].tag);
   const doorSolids: Record<Season, Solid[]> = { 1: leaves(1), 2: leaves(2), 3: leaves(3), 4: leaves(4) };
-  const all = new Set(SEASONS.flatMap((g) => doorSolids[g]));
+  const shutterTag = stage.doors[1].shutter?.tag;
+  const shutterSolids = shutterTag ? level.solids.filter((s) => s.tag === shutterTag) : [];
+  const all = new Set([...SEASONS.flatMap((g) => doorSolids[g]), ...shutterSolids]);
   level.solids = level.solids.filter((s) => !all.has(s));
   // THE FOOT OF THE STEPS BEGINS IT TOO: the Shogun's scene chains into spring, and after a death the same place opens it again (gardenOpening.ts), but the level's mark begins some metres farther in
   const battle = level.battles?.find((b) => b.groupId === stage.groupId);
@@ -76,7 +80,7 @@ export function prepareGardenGroupDoors(level: Level): GardenGroupsSetup | null 
     const { min: a, max: b } = battle.starts, { min: c, max: d } = openingFromPlan(level).trigger;
     battle.starts = box3(Math.min(a.x, c.x), Math.min(a.y, c.y), Math.min(a.z, c.z), Math.max(b.x, d.x), Math.max(b.y, d.y), Math.max(b.z, d.z));
   }
-  return { stage, doorSolids };
+  return { stage, doorSolids, shutterSolids };
 }
 
 export interface GardenGroupsOptions {
@@ -89,6 +93,8 @@ export interface GardenGroupsOptions {
   placed?(id: number): void;
   /** What the picture shows of a door; also told once at the start for each that stands open then. */
   onDoorChange?(group: Season, state: DoorState): void;
+  /** Spring's niche shutter: `true` open, `'closing'` 0.5 s drop once clear, `false` seated shut. */
+  onShutterChange?(state: boolean | 'closing'): void;
   /** The pagoda's lights: out once all of autumn's archers on its balcony have fallen. */
   onPagodaLit?(lit: boolean): void;
   /** Seasons won before (RunSave.gardenSeasons). */
@@ -102,6 +108,7 @@ export interface GardenGroupsOptions {
 
 export interface GardenGroupsBattle extends GardenBattle {
   readonly wonSeasons: number;
+  readonly shutterDown: boolean;
   doorState(group: Season): DoorState;
   /** After a death has put the level's people back (worldReset.ts does so AFTER `rewind`): the keepers of the seasons he has won go again. */
   settle(): void;
@@ -117,7 +124,7 @@ interface Drop { man: Actor; from: Vec3; to: Vec3; t: number }
 interface Sign { act: Season; left: number; shut: boolean }
 
 export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroupsBattle {
-  const { sim, battles } = opts, { stage, doorSolids } = opts.setup, { groupId } = stage;
+  const { sim, battles } = opts, { stage, doorSolids, shutterSolids } = opts.setup, { groupId } = stage;
   const battle = sim.level.battles?.find((b) => b.groupId === groupId);
   if (!battle?.acts || battle.acts.length !== SEASONS.length) throw new Error("the garden's groups: their battle is not on this level (placeGardenGroups comes first)");
   const acts = battle.acts;
@@ -146,8 +153,10 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   let warping: number | null = null;
   /** Mains who have been seen alive in this attempt, those who have fallen in it, and those whose fall has been looked at. */
   const seenUp = new Set<number>(), fallen = new Set<number>(), paid = new Set<number>();
-  /** Who has broken off, and for how many s. */
-  const leaving = new Map<number, { man: Actor; t: number }>();
+  /** Who has broken off, running back toward their season's door before fading out. */
+  const leaving = new Map<number, { man: Actor; to: Vec3; t: number; fade: number }>();
+  const LEAVE_RUN_SPEED = 6.5;
+  const LEAVE_FADE_S = 0.5;
   /** Autumn's wisps, made as autumn opens. `wispsDue`: its entrance is over, and they rise in the next step of the fight. */
   let wisps: GardenWisps | null = null;
   let wispsDue = false;
@@ -169,10 +178,63 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     Object.assign(man.vel, vel);
   };
 
-  // ---------------------------------------------------------------- the doors
-  const solids = (): Solid[] => SEASONS.flatMap((g) => (doors[g] === true ? [] : doorSolids[g]));
+  // ---------------------------------------------------------------- the doors & Spring's niche shutter
+  const SHUTTER_DROP_S = 0.5;
+  const shutterSpec = stage.doors[1].shutter;
+  let shutterWanted = wonSeasons >= 1;
+  let shutterState: boolean | 'closing' = wonSeasons >= 1 ? false : true;
+  let shutterDown = shutterSolids.length > 0 && wonSeasons >= 1;
+  let shutterDropLeft = 0;
+  const boxesOverlap = (a: Box3, b: Box3): boolean =>
+    a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y && a.min.z < b.max.z && a.max.z > b.min.z;
+  function nicheOccupied(): boolean {
+    if (!shutterSpec) return false;
+    const hit = (b: Box3): boolean => boxesOverlap(b, shutterSpec.room) || shutterSpec.leaves.some((l) => boxesOverlap(b, l));
+    if (sim.player && hit(sim.player.bounds())) return true;
+    const berserker = inSim(stage.entrances[1][0]?.id ?? -1);
+    if (berserker && berserker.hp() > 0 && hit(berserker.bounds())) return true;
+    return false;
+  }
+  function setShutter(next: boolean | 'closing', seatSolid: boolean): void {
+    const solidChanged = shutterDown !== seatSolid;
+    const stateChanged = shutterState !== next;
+    shutterDown = seatSolid;
+    shutterState = next;
+    if (solidChanged) composeSolids();
+    if (stateChanged) opts.onShutterChange?.(next);
+  }
+  function stepShutter(dt: number): void {
+    if (!shutterSolids.length) return;
+    if (!shutterWanted) {
+      shutterDropLeft = 0;
+      setShutter(true, false);
+      return;
+    }
+    if (shutterDown) return;
+    if (nicheOccupied()) {
+      shutterDropLeft = 0;
+      setShutter(true, false);
+      return;
+    }
+    if (shutterState === true) {
+      shutterDropLeft = SHUTTER_DROP_S;
+      setShutter('closing', false);
+      return;
+    }
+    if (shutterState === 'closing') {
+      shutterDropLeft -= dt;
+      if (shutterDropLeft <= 1e-9) {
+        shutterDropLeft = 0;
+        setShutter(false, true);
+      }
+    }
+  }
+  const solids = (): Solid[] => [
+    ...SEASONS.flatMap((g) => (doors[g] === true ? [] : doorSolids[g])),
+    ...(shutterDown ? shutterSolids : []),
+  ];
   function composeSolids(): void {
-    const mine = new Set(SEASONS.flatMap((g) => doorSolids[g]));
+    const mine = new Set([...SEASONS.flatMap((g) => doorSolids[g]), ...shutterSolids]);
     sim.physics.setDynamicSolids([...sim.physics.dynamicSolids().filter((s) => !mine.has(s)), ...solids()]);
   }
   function setDoor(g: Season, state: DoorState): void {
@@ -462,7 +524,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     opts.onSeasonWon?.(act);
   }
 
-  /** They fight no more (the runner holds them back from now on): each fades where he stands. */
+  /** They fight no more (the runner holds them back from now on): each runs toward their season's door, then fades out once through (or after a fallback cap). */
   function breakOff(ids: readonly number[]): void {
     choosing = choosing.filter((c) => !c.ids.some((id) => ids.includes(id)));
     whites = whites.filter((w) => !ids.includes(w.id));
@@ -471,7 +533,11 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       drops.delete(id);
       leads.delete(id);
       const man = inSim(id);
-      if (man && man.hp() > 0) leaving.set(id, { man, t: 0 });
+      if (man && man.hp() > 0) {
+        // Send survivors toward the nearest open season door's inside room (Spring's door for Spring)
+        const act: Season = SEASONS.find((g) => doors[g] === true) ?? 1;
+        leaving.set(id, { man, to: copy3(stage.doors[act].inside), t: 0, fade: 0 });
+      }
     }
     wisps?.leaves(ids);
   }
@@ -480,9 +546,24 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     for (const [id, l] of leaving) {
       l.t += dt;
       const fell = !(l.man.hp() > 0); // (he was struck down on his way: his body stays, as anybody's)
-      if (!fell && l.t < LEAVE_S - 1e-9) continue;
-      leaving.delete(id);
-      if (!fell) gone.add(l.man);
+      if (fell) {
+        leaving.delete(id);
+        continue;
+      }
+      const dx = l.to.x - l.man.pos.x, dz = l.to.z - l.man.pos.z, d = Math.hypot(dx, dz);
+      if (d > 0.6 && l.fade === 0) {
+        const step = Math.min(d, LEAVE_RUN_SPEED * dt);
+        const nx = l.man.pos.x + (dx / d) * step, nz = l.man.pos.z + (dz / d) * step;
+        const ny = sim.physics.groundHeight(nx, nz, l.man.pos.y + 1).y;
+        put(l.man, { x: nx, y: ny, z: nz }, { x: (dx / d) * LEAVE_RUN_SPEED, y: 0, z: (dz / d) * LEAVE_RUN_SPEED });
+      }
+      if (d <= 1.2 || l.t >= LEAVE_S + 0.8) {
+        l.fade += dt;
+        if (l.fade >= LEAVE_FADE_S - 1e-9) {
+          leaving.delete(id);
+          gone.add(l.man);
+        }
+      }
     }
     remove(gone);
   }
@@ -498,6 +579,10 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     });
   }
   function fightOpens(act: Season): void {
+    if (act === 1) {
+      shutterWanted = true;
+      stepShutter(0);
+    }
     if (act === WISPS_ACT) wispsDue = true;
   }
   const entrance = new BossEntrance({
@@ -599,12 +684,16 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     remove(new Set(sim.actors.filter((a) => a.faction === 'enemy' && (latecomers.has(a.id) || (isWisp(a) && a.groupId === groupId)))));
     settle();
     battles.setClearedActs(groupId, wonSeasons);
+    shutterWanted = wonSeasons >= 1;
+    shutterDropLeft = 0;
+    setShutter(shutterWanted ? false : true, shutterSolids.length > 0 && shutterWanted);
     setDoors();
     stepLamps();
   }
 
   battles.setClearedActs(groupId, wonSeasons);
   settle();
+  if (shutterSolids.length) opts.onShutterChange?.(shutterState);
   setDoors();
   stepLamps();
   return {
@@ -614,6 +703,9 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     solids,
     get gateOpen() {
       return doors[1] === true;
+    },
+    get shutterDown() {
+      return shutterDown;
     },
     get pagodaLit() {
       return lit;
@@ -640,6 +732,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       for (const { wave, ids } of mine(out.waves)) callWave(asSeason(wave), ids);
       stepArrivals(ctx);
       stepWisps(ctx);
+      stepShutter(ctx.dt);
       stepLamps();
     },
     stepEntrance(input, dt, tapSkip = false) {
@@ -648,7 +741,11 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     },
     pose(v) {
       const l = leaving.get(v.id);
-      if (l) v.presence = Math.min(v.presence ?? 1, clamp(1 - l.t / LEAVE_S, 0, 1));
+      if (l) {
+        if (l.fade > 0) v.presence = Math.min(v.presence ?? 1, clamp(1 - l.fade / LEAVE_FADE_S, 0, 1));
+        const dx = l.to.x - l.man.pos.x, dz = l.to.z - l.man.pos.z;
+        if (Math.hypot(dx, dz) > 0.6 && l.fade === 0) Object.assign(v, { anim: 'run', animTime: l.t, animProgress: 0, grounded: true, yaw: yawOf({ x: dx, y: 0, z: dz }) });
+      }
       const c = leads.get(v.id), u = c ? share(c) : 0;
       if (c && c.man.hp() > 0 && u > 0 && u < 1) {
         const { pos, leaping } = wayAt(c, u), next = wayAt(c, Math.min(1, u + 0.02)).pos;
