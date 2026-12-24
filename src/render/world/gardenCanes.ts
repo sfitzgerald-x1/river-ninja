@@ -13,18 +13,27 @@ import { Strokes } from './trees';
 
 const polar=(a:number,r:number,y:number)=>new V(Math.cos(a)*r,y,Math.sin(a)*r);
 const leaf=['#456327','#668d36','#91af48','#a1be5a'];
+const {up,floor,down}=plan.terrace;
+const canopyClearings=[...clearings,plan.open,plan.duel,plan.avenue,up,floor,down];
 
 function shoot(root:V,r:Rng,height:number) {
   const g=new Strokes(true,r),azimuth=r.range(0,6.28), lean=Math.min(1.08,r.range(.045,.19)*height);
   const width=r.range(.046,.085), ink=r.pick(['#819842','#95ad4b','#56752d']);
   const at=(t:number)=>root.clone().add(polar(azimuth,lean*t,t*height));
-  const count=Math.ceil(height/.57);
-  for(let j=0;j<count;j++) {
-    const t=j/count, p=at(t), q=at(t+1/count), w=width*(1-.58*t);
-    if(!j) p.y-=.13;
-    g.stem(p,q,w,w-width*.58/count,ink,5);
-    if(!j) continue;
-    g.stem(p,at(t+.012/height),w*1.12,w*1.08,'#364c29',5);
+  // One continuous tapered culm. Only the ink rings need separate
+  // sections; the silhouette between them is straight at either distance.
+  g.stem(at(-.13/height),at(1),width,width*.42,ink,5);
+  const count=Math.ceil(height/.93);
+  for(let j=1;j<count;j++) {
+    const t=j/count, p=at(t), w=width*(1-.58*t);
+    g.stem(p,at(t+.012/height),w*1.19,w*1.16,'#364c29',4);
+    if(height<1.4) {
+      for(let k=0;k<9;k++) {
+        const a=azimuth+2.4*k;
+        g.blade(p,p.clone().add(polar(a,.43,r.range(.14,.58))),a,.071,leaf[k%4]);
+      }
+      continue;
+    }
     if(p.y-root.y<2.22) continue;
     const a=azimuth+2.4*j, tip=p.clone().add(polar(a,r.range(.71,1.06),r.range(.19,.48)));
     g.stem(p,tip,.013,.005,'#536131',3);
@@ -36,8 +45,14 @@ function shoot(root:V,r:Rng,height:number) {
   const shape=g.finish(),v=shape.attributes.position;
   // Compress the fan as a unit at stair and gate openings. Never let a
   // clear root grow into a passage overhead or across a landing.
+  const {bounds}=plan;
+  const margin=Math.min(root.x-bounds.x0,bounds.x1-root.x,root.z-bounds.z0,bounds.z1-root.z)-2;
   let scale=1;
-  for(const b of clearings) {
+  if(margin>0 && margin<3 && height>1.4) for(let i=0;i<v.count;i++) {
+    const reach=Math.max(Math.abs(v.getX(i)-root.x),Math.abs(v.getZ(i)-root.z));
+    if(reach>margin) scale=Math.min(scale,.98*margin/reach);
+  }
+  for(const b of canopyClearings) {
     if(root.x<b.x0-3||root.x>b.x1+3||root.z<b.z0-3||root.z>b.z1+3) continue;
     // A root already inside a rectangle cannot be brought outside by
     // shortening the fan. In production clear() excludes these roots.
@@ -61,19 +76,25 @@ export function summerCanes(ground:Heightfield,tall:Forms,low:Forms,clear:(x:num
   const spans:{start:number;end:number;axis:V;height:number;rest:Float32Array}[]=[];
   for(const {x,z,season,clump} of gardenBamboo()) {
     if(season!=='summer'||!clear(x,z,.62,true)) continue;
-    const p=new V(x,ground.height(x,z),z),h=r.range(4.4,8.7),{g,axis}=shoot(p,r,h);
+    // Short bamboo at the foot of the wall, never a screen across it.
+    const b=plan.bounds,edge=Math.min(x-b.x0,b.x1-x,z-b.z0,b.z1-z);
+    const p=new V(x,ground.height(x,z),z),h=edge<2.36?1.18:r.range(4.4,8.7),{g,axis}=shoot(p,r,h);
     roots.push(x,p.y,z,r.next());
     tall.markProp(()=>tall.litter(g,true));
     const {start,end}=tall.props[tall.props.length-1];
     spans.push({start,end,axis,height:h,rest:g.attributes.position.array as Float32Array});
     if(seen.has(clump)) continue;
     seen.add(clump);
-    // Share the fern budget between each clump and the water's edge.
+    // The 96 loose sites share the stream's fern budget. Reserve the
+    // full fronds for the bank; here use a low spray of narrow leaves.
     for(let i=0;i<2;i++) {
       const a=clump+i*2.4, f=p.clone().add(polar(a,r.range(.28,.84),0));
       if(!clear(f.x,f.z,.91,false)) continue;
       f.y=ground.height(f.x,f.z);
-      fern(foot,f,r.range(.54,.91));
+      for(let k=0;k<9;k++) {
+        const dir=a+2.4*k;
+        foot.blade(f,f.clone().add(polar(dir,r.range(.2,.5),r.range(.12,.39))),dir,.067,leaf[k%4]);
+      }
       if(i%2) continue;
       const stone=new Strokes(false,r),radius=r.range(.18,.34);
       stone.stem(f.clone().setY(f.y-.1),f.clone().add(polar(a,.052,.048)),radius,.73*radius,'#515852',6);

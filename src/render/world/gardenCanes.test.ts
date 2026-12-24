@@ -12,6 +12,7 @@ it('parts the riverside canes in the existing bed draw, then restores the origin
   const move=summerCanes(ground,tall,low,()=>true)!;
   const g=tall.geometry(),under=low.geometry(),p=g.attributes.position as BufferAttribute;
   expect(tall.props).toHaveLength(gardenBamboo().filter(s=>s.season==='summer').length);
+  console.log('summer bamboo triangles, canes and low growth',g.index!.count/3,under.index!.count/3);
   expect(g.index!.count/3).toBeLessThan(31000);
   expect(under.index!.count/3).toBeLessThan(17000);
   const {x,z}=gardenBamboo().find(s=>s.season==='summer')!;

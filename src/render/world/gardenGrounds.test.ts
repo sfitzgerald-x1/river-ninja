@@ -4,15 +4,21 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { buildJourney } from '../../world/ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../world/palaceGround';
 import { doorPlaces } from '../../world/journey/palace/gardenDoors';
+import { groupStage } from '../../world/journey/palace/gardenGroups';
 import { GARDEN_PLAN as P, type Rect } from '../../world/journey/palace/gardenPlan';
 import { TEMPLE_COURT_ON } from '../../world/journey/palace/templeCourt';
 import { gardenSeasons, gardenWeight, insideGarden, type GardenSeasons } from './gardenSeasons';
 
 const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on];
 let field: GardenSeasons;
+let grounds: NonNullable<ReturnType<typeof groupStage>>['grounds'];
 beforeAll(() => {
   TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = true;
-  try { field = gardenSeasons(buildJourney(1))!; } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on] = shipped; }
+  try {
+    const level = buildJourney(1);
+    field = gardenSeasons(level)!;
+    grounds = groupStage(level)!.grounds;
+  } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on] = shipped; }
 }, 600_000);
 afterAll(() => { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on] = shipped; });
 
@@ -39,6 +45,10 @@ it('each quarter lies on its own ground, and nobody else’s quarter does beyond
 
 it('the mark lies on every ground, and so do each group’s door and its ways down the walls', () => {
   for (const g of [1, 2, 3, 4] as const) for (const [x, z] of [[P.mark.x0, P.mark.z0], [P.mark.x1, P.mark.z0], [P.mark.x0, P.mark.z1], [P.mark.x1, P.mark.z1]]) expect(on(P.grounds[g], x, z), `${g}: ${x},${z}`).toBe(true);
-  for (const { group, inside: q } of doorPlaces()) for (const [x, z] of [[q.x0, q.z0], [q.x1, q.z1]]) expect(on(P.grounds[group], x, z), `door ${group}`).toBe(true);
+  // Flush doors put the rooms outside the garden perimeter. Test the actual
+  // fight bounds, including those rooms, at both ends and at the threshold.
+  for (const { group, room: q } of doorPlaces()) for (const x of [q.x0, q.x1]) for (const z of [q.z0, q.z1]) {
+    expect(grounds[group].some(({ min, max }) => x >= min.x && x <= max.x && z >= min.z && z <= max.z), `door ${group}: ${x},${z}`).toBe(true);
+  }
   for (const { name, group, at: [x, z], into } of P.descents) expect(on(P.grounds[group], x + (into === '+x' ? 0.5 : 0), z + (into === '+z' ? 0.5 : into === '-z' ? -0.5 : 0)), name).toBe(true);
 });
