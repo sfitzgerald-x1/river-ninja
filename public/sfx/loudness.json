@@ -20,6 +20,9 @@
  "step-skim/a": {
   "db": -24.0
  },
+ "rustle/a": {
+  "db": -22.0
+ },
  "sword-swish/a": {
   "db": -15.0
  },
@@ -33,6 +36,24 @@
   "db": -4.1
  },
  "shuriken-throw/a": {
+  "db": -24.0
+ },
+ "shuriken-wood/a": {
+  "db": -13.0
+ },
+ "shuriken-stone/a": {
+  "db": -12.0
+ },
+ "jump/a": {
+  "db": -26.0
+ },
+ "land-soft/a": {
+  "db": -22.0
+ },
+ "land-hard/a": {
+  "db": -15.0
+ },
+ "roll/a": {
   "db": -24.0
  }
 }

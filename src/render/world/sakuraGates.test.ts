@@ -83,6 +83,32 @@ function fixture() {
   return level;
 }
 
+it('wraps all four exposed toll shoulders in textured courses where the King wall narrows', () => {
+  const level = fixture();
+  level.solids = level.solids.filter(s => s.tag === 'sakura-toll-wall');
+  const before = structuredClone(level.solids);
+  const geo = gateGeometry(gateLayout(level, terrain).sakura!.openings);
+  const mesh = new T.Mesh(geo, new T.MeshBasicMaterial({ side: T.DoubleSide }));
+  // The 1.5 m curtain hides the middle of each 3 m pier. Check the
+  // first surface from both verges, not stones buried behind the backing.
+  for (const sign of [-1, 1]) for (const x of [30.82, 33.18]) {
+    const tiles = new Set<number>();
+    for (const y of [6.5, 7.3, 8.1, 8.9, 9.7, 10.5, 11.3, 12.1]) {
+      const ray = new T.Raycaster(new T.Vector3(x, y, -145 + sign * 5.5), new T.Vector3(0, 0, -sign));
+      const hit = ray.intersectObject(mesh)[0];
+      expect(hit.distance).toBeLessThan(1);
+      expect(hit.distance).toBeGreaterThan(0.92);
+      const { x: u, y: v } = hit.uv!;
+      expect(u).toBeLessThan(0.75); // not the flat backing sample (0.93, 0.064)
+      tiles.add(Math.floor(u * 4) + 3 * Math.floor((1 - v) * 4));
+    }
+    expect(tiles.size).toBeGreaterThan(3);
+  }
+  expect(level.solids).toEqual(before);
+  geo.dispose();
+  mesh.material.dispose();
+});
+
 it('bonds both feet and the crown to the King wall on both banks without altering the grate or adding a step', () => {
   const level = fixture();
   level.solids = level.solids.filter(s => s.tag?.startsWith('sakura-water-'));
