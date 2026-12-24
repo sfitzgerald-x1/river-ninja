@@ -18,6 +18,7 @@ export const movement = new Set([
   // index.ts supplies the live player factory used by the game registry.
   ...playerSources(['enclosure', 'index', 'jumpkit', 'kickkit', 'motor', 'player', 'slidekit']),
   'src/poc/world/fixtures/a3SealJumps.json',
+  'src/world/slideTop.ts',
 ]);
 
 // Reach models have their own proofs. Only named test helpers/fixtures are exempt, not a directory.

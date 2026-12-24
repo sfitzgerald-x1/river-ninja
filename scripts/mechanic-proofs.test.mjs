@@ -67,6 +67,19 @@ test('the sakura maze case uses only the world sentinel by folder, save and moti
     'src/world/journey/sakuraRules.test.ts']);
 });
 
+test('live slide-top changes require only the recovery sentinel cases, not the full battery', () => {
+  const file = 'src/mechanics/player/slideTop.test.ts';
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  assert.equal(roster.find((row) => row.test === file).tier, 'nightly');
+  assert.equal(contract.sentinels.movement[file].required.length, 5);
+  for (const source of ['src/core/physics.ts', 'src/mechanics/player/motor.ts', 'src/world/slideTop.ts']) {
+    const plan = makePrPlan(roster, [source]);
+    assert.ok(plan.sentinels.includes('movement'), source);
+    assert.ok(plan.partial.includes(file), source);
+    assert.ok(!tests(plan).includes(file), source);
+  }
+});
+
 test('shared movement dependencies trigger the short set, but type-only contract changes do not', () => {
   for (const source of ['src/mechanics/shared/tuning.ts', 'src/core/terrain.ts', 'src/mechanics/player/enclosure.ts',
     'src/mechanics/combat/abilities.ts', 'src/mechanics/combat/playerCombat.ts']) {
