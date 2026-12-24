@@ -190,7 +190,7 @@ describe('what stays as it was', () => {
   }, T);
   // (his rule for another floor once had him ask for a way up there again and again, and lose the one he was on: 403 m in a minute instead of 204, and no attack either way)
   // (from the second of the two he now finds a place to throw from: 4 throws that hit where he had none, for 215 m instead of 205)
-  it.each([[14.5, 15.01, -159.5], [13, 15.81, -161.7]] as P3[])('the tower at his fort, (%f, %f, %f), no way up and no line from below: he runs no more than without the rules', (...at) => {
+  it.each([[14.5, 15.01, -159.5], [13, 15.81, -161.7]] as P3[])('the tower at his fort, (%f, %f, %f), no way up: he runs no more than without the rules, and loses no throw he has without them', (...at) => {
     const a = play(journey(), theKing(journey()), at, null, 60);
     KING_TEST.heights = false;
     const b = play(journey(), theKing(journey()), at, null, 60);
