@@ -78,6 +78,7 @@ const PRACTICE = isPractice(params);
 // &act=2, &act=3 and &act=4 (practice starts only) preview a later act: act 1 has no wave then, and `opensAt` passes over the acts between
 const gardenAct = PRACTICE ? params.get('act') : null;
 const noWave = gardenAct === '2' || gardenAct === '3' || gardenAct === '4';
+level.spawns.enemies = level.spawns.enemies.filter((e) => !(e.pos.x > -57 && e.pos.x < 112 && e.pos.z > 833 && e.pos.z < 897)); // NEVER MERGE: the garden without anybody, for the camera
 if (GARDEN_BATTLE_ON.acts && level.spawns.enemies.some((e) => e.groupId === GARDEN_BATTLE_GROUP)) placeGardenBattle(level, GARDEN_BATTLE_ON.acts, noWave);
 const gardenSetup = prepareGardenGate(level);
 let garden: GardenBattle | null = null; // (made once the world is there to show its gate)
