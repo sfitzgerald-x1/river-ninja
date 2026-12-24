@@ -12,7 +12,6 @@ export class GardenCues {
   private swing=0;
   private dimming=false;
   private fade=0;
-  private last?:number;
 
   constructor(private readonly light:T.IUniform<number>) {}
 
@@ -48,10 +47,8 @@ export class GardenCues {
     if(lit) { this.fade=0; this.light.value=1; }
   }
 
-  update(time:number) {
-    const dt=Math.max(0,time-(this.last??time));
-    this.last=time;
-    if(!dt) return;
+  update(dt:number) {
+    if(dt<=0) return;
     if(this.opening && this.swing<1) this.turn(Math.min(1,this.swing+dt));
     if(this.dimming && this.fade<1) {
       this.fade=Math.min(1,this.fade+dt);
