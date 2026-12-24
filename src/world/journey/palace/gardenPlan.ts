@@ -12,6 +12,9 @@ export type GardenKind =
 /** a tree: x, z, its kind */
 export type GardenTreeAt = readonly [x: number, z: number, kind: GardenKind];
 
+/** a stretch of the edge wall he may run along */
+export interface EdgeRun { along: 'x' | 'z'; line: number; from: number; to: number; side: '+x' | '-x' | '+z' | '-z' }
+
 export const GARDEN_PLAN = {
   floor: 68,
   /** the whole garden inside its outer walls. South of z 853 it ends at x -28 in the west: the audience hall stands there */
@@ -77,7 +80,13 @@ export const GARDEN_PLAN = {
   buttresses: { deep: 0.5, wide: 1, east: [841, 849, 857, 865, 873, 881, 889] as readonly number[], west: [861, 869, 877, 885, 893] as readonly number[] },
   /** THE EDGE, something he sees: a garden wall on the ground's west and east side and along both sides of the avenue, `high` over the floor, its tiled top sheds
    *  him. `gates`: the middles of its round gates, `gateWide` clear and `gateHigh` high */
-  edge: { high: 2.2, thick: 0.4, gates: [[-26, 858.5], [-26, 888], [64, 852], [64, 880]] as readonly P2[], gateWide: 3.2, gateHigh: 2.6 },
+  edge: { high: 2.2, thick: 0.4, gates: [[-26, 858.5], [-26, 888], [64, 852], [64, 880]] as readonly P2[], gateWide: 3.2, gateHigh: 2.6,
+    /** WHERE HE MAY RUN ALONG IT, on the battle's side alone (`side`: that face): `line` the wall's middle, `from` … `to` along it. Everywhere else it is closed: its
+     *  outer face, and the stretches toward the temple's wall until the Movement Audit has flown them (3.6 m left under that wall's top) */
+    runs: [
+      { along: 'z', line: 64, from: 833, to: 861.5, side: '-x' }, { along: 'z', line: -26, from: 860, to: 871, side: '+x' },
+      { along: 'x', line: 861.5, from: 63.8, to: 66.2, side: '+z' }, { along: 'x', line: 872.5, from: 63.8, to: 74, side: '-z' },
+    ] as readonly EdgeRun[] },
   /** the ronin on the ice, where the bridge doesn't hide him from the terrace */
   ronin: [-8, 869.2] as P2,
   /** act 3's sorcerer warps in here: in view from the open ground's middle, 22 m from it */

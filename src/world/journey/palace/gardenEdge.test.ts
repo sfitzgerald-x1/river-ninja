@@ -182,6 +182,21 @@ describe("the battle's edge and the berserker's gatehouse, alone on level ground
     expect(capExitProblems(pit, new PhysicsWorld(pit)).length).toBeGreaterThan(0);
   });
 
+  it("he may run along it only where the plan says, on the battle's side; everywhere else it is closed to a run", () => {
+    const pieces = tagged(EDGE_PARTS.tag), open = pieces.filter((s) => s.runSide), runs = B.edge.runs;
+    expect(pieces.filter((s) => !s.slideTop).map(show), 'a plain piece would carry him on both sides').toEqual([]);
+    expect(open.filter((s) => s.material === 'roof').map(show), 'never on its tiles').toEqual([]);
+    for (const s of open) {
+      const { min, max } = s.box, z = max.z - min.z > max.x - min.x, line = z ? (min.x + max.x) / 2 : (min.z + max.z) / 2, [a, b] = z ? [min.z, max.z] : [min.x, max.x];
+      expect(runs.some((q) => q.along === (z ? 'z' : 'x') && Math.abs(q.line - line) < 0.01 && a > q.from - 0.01 && b < q.to + 0.01 && JSON.stringify(s.runSide) === JSON.stringify([q.side])), show(s)).toBe(true);
+    }
+    // (and it is open over nearly the whole of every stretch: its gates are the rest)
+    const long = (s: Solid) => Math.max(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
+    expect(open.reduce((n, s) => n + long(s), 0)).toBeGreaterThan(0.85 * runs.reduce((n, q) => n + q.to - q.from, 0));
+    // toward the temple's wall nothing is open within 25 m of it
+    expect(Math.max(...open.map((s) => s.box.max.z))).toBeLessThanOrEqual(B.bounds.z1 - 24);
+  });
+
   it('nothing to stand on but the stair and the walk', () => {
     const open = (l: Level): string[] => {
       const world = new PhysicsWorld(l), out: string[] = [];

@@ -10,7 +10,7 @@ import { box3 } from '../../../core/math';
 import { SLIDE_TOP_MAX_WIDTH } from '../../slideTop';
 import { COPING } from './copings';
 import { GARDEN_BIG } from './gardenBig';
-import { GARDEN_PLAN, type P2, type Rect } from './gardenPlan';
+import { GARDEN_PLAN, type EdgeRun, type P2, type Rect } from './gardenPlan';
 import { LADDER } from './kit';
 import { COURT, flight, r3, stepped, type Site } from './templeCourt';
 
@@ -47,13 +47,22 @@ export function edgeGates(): EdgeGate[] {
 // ---------------------------------------------------------------------------------------------- the edge
 /** A piece of garden wall, its tiles from `cut` up. Neither part gives hold or footing, and nobody runs along it: a plain wall carries him from 1.5 m on, on its
  *  outer face as well and all the way toward the temple's wall. (The stretches he may run along, on the battle's side alone, get `runSide`.) */
-function wall(S: Site, r: Rect, cut: number, top: number): void {
+function wall(S: Site, r: Rect, cut: number, top: number, run?: EdgeRun): void {
   const { b } = S, { tag } = EDGE_PARTS;
   b.clearAround(r.x0, r.z0, r.x1, r.z1, 1.5, 1.5);
-  b.solid(box3(r.x0, r3(b.low(r.x0, r.z0, r.x1, r.z1) - 0.6), r.z0, r.x1, cut, r.z1), 'stone', tag, { slideTop: true });
+  b.solid(box3(r.x0, r3(b.low(r.x0, r.z0, r.x1, r.z1) - 0.6), r.z0, r.x1, cut, r.z1), 'stone', tag, { slideTop: true, ...(run ? { runSide: [run.side] } : {}) });
   b.solid(box3(r.x0, cut, r.z0, r.x1, top, r.z1), 'roof', tag, { slideTop: true });
 }
-const low = (S: Site, r: Rect): void => { const top = r3(GARDEN_PLAN.floor + GARDEN_BIG.edge.high); wall(S, r, r3(top - COPING.high), top); };
+/** A piece of the low wall, cut where a stretch begins or ends that he may run along (`edge.runs`) */
+function low(S: Site, r: Rect): void {
+  const top = r3(GARDEN_PLAN.floor + GARDEN_BIG.edge.high), along = r.z1 - r.z0 > r.x1 - r.x0 ? 'z' : 'x', [u0, u1] = along === 'z' ? [r.z0, r.z1] : [r.x0, r.x1], line = along === 'z' ? (r.x0 + r.x1) / 2 : (r.z0 + r.z1) / 2;
+  const runs = GARDEN_BIG.edge.runs.filter((q) => q.along === along && Math.abs(q.line - line) < 0.01 && q.from < u1 - 0.01 && q.to > u0 + 0.01);
+  const cuts = [...new Set([u0, ...runs.flatMap((q) => [q.from, q.to]).filter((u) => u > u0 + 0.01 && u < u1 - 0.01), u1])].sort((p, q) => p - q);
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const [a, c] = [cuts[i], cuts[i + 1]], run = runs.find((q) => q.from < (a + c) / 2 && q.to > (a + c) / 2);
+    wall(S, along === 'z' ? { ...r, z0: a, z1: c } : { ...r, x0: a, x1: c }, r3(top - COPING.high), top, run);
+  }
+}
 
 /** A side of the ground from z0 to z1, its middle on `x`, with the gates that the plan sets in it. A gate is higher than the wall, so its posts and its lintel
  *  rise out of it; the lintel covers the posts, and nobody finds a footing on them. */
