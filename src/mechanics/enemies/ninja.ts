@@ -577,6 +577,8 @@ export class NinjaActor implements EnemyActor {
   readonly fodder: boolean;
   /** s of warning before the slash it winds up for: longer from behind the player (slashWarning). */
   private slashTell: number = NINJA.slashTelegraph;
+  /** Keep the warning we gave even if he turns to face the thrower during it. */
+  private throwTell: number = NINJA.throwTelegraph;
   private hitOnce = new HitOnce();
   private lungeDir: Vec3 = { x: 0, y: 0, z: 1 };
   private lungeSpeed = 0;
@@ -1393,9 +1395,10 @@ export class NinjaActor implements EnemyActor {
     const squad = this.squad!;
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     const shot = !!p && this.seen && this.grounded && this.footingT <= 0 && ctx.time - this.guardHurtAt <= NINJA_AI.guardAnswer && distXZ(this.pos, p.pos) <= NINJA.throwRangeMax && ctx.physics.lineOfSight(chestOf(this), chestOf(p));
-    if (shot && this.throwCooldown <= 0 && (squad.throwers.has(this.id) || squad.requestThrow(this.id)) && this.myTurn(ctx, NINJA.throwTelegraph, true)) {
+    const tell = this.throwWarning(ctx);
+    if (shot && this.throwCooldown <= 0 && (squad.throwers.has(this.id) || squad.requestThrow(this.id)) && this.myTurn(ctx, tell, true)) {
       this.role = 'throw';
-      this.startThrow(ctx, p!);
+      this.startThrow(ctx, p!, tell);
       return true;
     }
     squad.releaseThrow(this.id);
@@ -2915,17 +2918,14 @@ export class NinjaActor implements EnemyActor {
       // cornered at the edge: a legal close throw (clear shot, ≥ TACTICS.cornerThrowMin away) or give the reservation back
       const tooClose = cornered && dxz < TACTICS.cornerThrowMin;
       if (holds && clearShot && p && this.grounded && !tooClose && ctx.time >= this.ambushStrikeAt && (inBand || r !== 'moving' || cornered) && dxz <= bandMax + 0.5) {
-        if (this.myTurn(ctx, NINJA.throwTelegraph)) {
-          this.startThrow(ctx, p);
+        const tell = this.throwWarning(ctx);
+        // A throw across a height he cannot slash needs no place at the player's feet. Lack of progress
+        // on a crowded flat floor also sets `unreachable`, but it does not excuse the ring's place limit.
+        const aboveOrBelow = Math.abs(p.pos.y - this.pos.y) > NINJA_AI.meleeLevel;
+        if (this.myTurn(ctx, tell, outOfReach && aboveOrBelow && !this.mayClose)) {
+          this.startThrow(ctx, p, tell);
           this.throwCornered = cornered;
-        } else {
-          this.throwHold = 0; // (it waits for its turn, not for a clear shot)
-          // (fodder that may strike from behind him: a throw's warning is too short for that, so it gives the throw up and may come in to slash)
-          if (this.fodder && (squad.turn?.behindWarning(this.id, ctx.time) ?? null) !== null) {
-            squad.releaseThrow(this.id);
-            this.throwCooldown = NINJA_AI.throwAbortCooldown;
-          }
-        }
+        } else this.throwHold = 0; // (it waits for its turn, not for a clear shot)
       } else if (holds && cornered && (!clearShot || tooClose)) {
         squad.releaseThrow(this.id);
         this.throwHold = 0;
@@ -4124,17 +4124,21 @@ export class NinjaActor implements EnemyActor {
     this.starReply = true;
     this.flinchImmunity = Math.max(this.flinchImmunity, s);
   }
-  private startThrow(ctx: SimContext, p: Actor): void {
+  private throwWarning(ctx: SimContext): number {
+    return Math.max(NINJA.throwTelegraph, (this.fodder ? this.squad?.turn?.behindWarning(this.id, ctx.time) : null) ?? 0);
+  }
+  private startThrow(ctx: SimContext, p: Actor, tell: number): void {
+    this.throwTell = tell;
     this.turnShots.length = 0;
-    this.squad?.turn?.begin(this.id, ctx.time, ctx.time + NINJA.throwTelegraph + COMBAT.shurikenLife + 0.1); // (he may run from it: as long as it flies at all)
+    this.squad?.turn?.begin(this.id, ctx.time, ctx.time + tell + COMBAT.shurikenLife + 0.1); // (he may run from it: as long as it flies at all)
     this.throwCornered = false;
     this.action = 'throwWindup';
     this.actionT = 0;
-    this.replyToStars(ctx, NINJA.throwTelegraph);
+    this.replyToStars(ctx, tell);
     this.throwHold = 0;
     this.wantYaw = yawToward(this.pos, p.pos);
     this.aim = norm3(sub3(chestOf(p), chestOf(this)));
-    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'throw', duration: NINJA.throwTelegraph });
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'throw', duration: tell });
   }
 
   private abortThrow(): void {
@@ -4262,7 +4266,7 @@ export class NinjaActor implements EnemyActor {
           this.wantYaw = yawToward(this.pos, p.pos);
           this.aim = norm3(sub3(chestOf(p), chestOf(this)));
         }
-        if (t >= NINJA.throwTelegraph) {
+        if (t >= this.throwTell) {
           // release needs a valid sighting NOW and a clear chest → chest line; spawn AT the chest
           const chest = chestOf(this);
           if (!p || !this.seen || !ctx.physics.lineOfSight(chest, chestOf(p)) || (this.throwCornered && distXZ(this.pos, p.pos) < TACTICS.cornerThrowMin)) {
@@ -4898,7 +4902,7 @@ export class NinjaActor implements EnemyActor {
       case 'recover':
         return clamp(this.actionT / NINJA.slashRecover, 0, 1);
       case 'throwWindup':
-        return clamp(this.actionT / NINJA.throwTelegraph, 0, 1);
+        return clamp(this.actionT / this.throwTell, 0, 1);
       case 'throwRelease':
         return clamp(this.actionT / NINJA.throwRelease, 0, 1);
       case 'hurt':

@@ -1,3 +1,4 @@
+import { knightSkirt } from './knightSkirt';
 import * as T from 'three';
 import { playerCloth, playerHood } from './playerInk';
 import { rivalHood, wearsJacket } from './rivals';
@@ -154,6 +155,18 @@ export class Brush {
       }
     }
   }
+  // A flexible facing joins a moving top row to a second row sewn into
+  // the sash. Wind both triangles from the fixed row, not the rigid plate.
+  fasten(row: number, steps: number, scale: number, height: number) {
+    const start = this.vertices;
+    for (let i = 0; i <= steps; i++) {
+      const k = row + i, h = start + i;
+      this.pos.push(scale * this.pos[3 * k], height, scale * this.pos[3 * k + 2]);
+      this.uv.push(i / steps, 0);
+      this.swatch.push(joints.indexOf('hips'), ink, 0);
+      if (i) this.idx.push(h - 1, h, k, h - 1, k, k - 1);
+    }
+  }
   // Horizontal sections of a hammered plate. Unlike an axial loft the hem
   // rolls down at its outer corner, independently of the slope of the dome.
   shell(side: number, color: number, rows: [number, number, number, number, number][]) {
@@ -177,11 +190,11 @@ export class Brush {
   }
   // An open arc with a rolled lower lip. Keep the face on a rectangular
   // UV grid so the binding and stitches bend with each individual lame.
-  lame(color: number, steps: number, point: (u: number, v: number, lip: number) => Point) {
+  lame(color: number, steps: number, point: (u: number, v: number, lip: number) => Point, from = 0, to = 1) {
     const stride = steps + 1;
     for (const [row, v] of [0, 0, 0.48, 1].entries()) {
       for (let j = 0; j <= steps; j++) {
-        const u = j / steps,
+        const u = from + (to - from) * j / steps,
           k = this.pos.length / 3;
         this.pos.push(...point(u, v, row === 0 ? 0.07 : 0));
         this.uv.push(u, v);
@@ -697,7 +710,9 @@ function sentry(b: Brush, armoured: boolean) {
     }
   }
   b.joint = 'hips';
-  for (let i = 0; i < 4; i++) course(0, -0.218 + 0.064 * i, 0, 0.348 - i * 0.025, 0.077, 0.249 - 0.019 * i);
+  if (armoured) knightSkirt(b, black, blue, gold);
+  else for (let i = 0; i < 4; i++) course(0, -0.218 + 0.064 * i, 0, 0.348 - i * 0.025, 0.077, 0.249 - 0.019 * i);
+  b.joint = 'hips';
   b.plate(black, 0, 0.035, 0, 0.235, 0.077, 0.19, 0.94);
   b.oval(gold, 0, 0.071, 0.18, 0.045, 0.037, 0.014);
   for (const side of ['R', 'L'] as const) {

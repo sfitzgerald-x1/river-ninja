@@ -36,6 +36,90 @@ async function study() {
 }
 
 describe('snow contacts read after sync', () => {
+  it.each([30, 60, 144])('reports the knight stomp on contact, not the next lift, at %i Hz', async (hz) => {
+    const { renderer, contacts } = await study();
+    const cases = [[3.6, 0, 2.73], [1.2, 0, 1.5], [2, 0.45, 1.5], [0, 1.5, 1.5]];
+    for (const [id, [speed, spin, cadence]] of cases.entries()) {
+      const v = walker(id + 1, { ninjaClass: 'heavy', guard: 'deflect', height: 2.05 });
+      const hits: { t: number; side: number; z: number }[] = [];
+      const hips: number[] = [];
+      let lift = 0;
+      for (let i = 0; i <= 4 * hz; ++i) {
+        const t = i / hz;
+        v.yaw = spin * t;
+        const heading = v.yaw + (spin ? Math.PI / 2 : 0);
+        v.pos.x += (v.vel.x = speed * Math.sin(heading)) / hz;
+        v.pos.z += (v.vel.z = speed * Math.cos(heading)) / hz;
+        v.animTime = t;
+        renderer.sync([v], 1 / hz, t);
+        if (t < 1) continue;
+        const rig = renderer['actors'].get(v.id)!.rig;
+        hips.push(rig.parts.hips.matrixWorld.elements[12]);
+        for (const foot of [rig.parts.footL, rig.parts.footR]) lift = Math.max(lift, foot.matrixWorld.elements[13]);
+        for (const hit of contacts.get(v.id) ?? []) {
+          const foot = hit.side === -1 ? rig.parts.footL : rig.parts.footR;
+          expect(foot.matrixWorld.elements[13]).toBeLessThan(0.025);
+          if (!spin) expect(Math.abs(hit.yaw)).toBeLessThan(4 * Math.PI / 180);
+          const previous = hits.at(-1);
+          if (previous) {
+            expect(hit.side).not.toBe(previous.side);
+            if (speed === 3.6) expect(hit.z - previous.z).toBeCloseTo(1.32, 1);
+          }
+          hits.push({ t, side: hit.side, z: hit.z });
+        }
+      }
+      expect(hits.length).toBeGreaterThan(3);
+      expect(Math.abs((hits.length - 1) / (hits.at(-1)!.t - hits[0].t) - cadence)).toBeLessThan(0.11);
+      expect(Math.max(...hips) - Math.min(...hips)).toBeLessThan(0.03);
+      expect(lift).toBeGreaterThan(0.23);
+    }
+    renderer.dispose();
+  });
+
+  it.each([75, 87])('finishes the last knight stomp after braking on frame %i and never stamps across the lip of a ledge', async (stop) => {
+    const { renderer, contacts } = await study();
+    const cast = [1, 2].map(id => walker(id, { ninjaClass: 'heavy', guard: 'deflect', height: 2.05,
+      pos: { x: id === 1 ? -2 : 0, y: 0, z: 0 }, yaw: 0, vel: { x: 0, y: 0, z: 0 } }));
+    renderer.setGroundSampler(x => ({ y: x < 0.1 ? 0 : -0.85, normal: { x: 0, y: 1, z: 0 } }));
+    let last = 0, supported = 0;
+    for (let i = 0; i < 180; i++) {
+      for (const v of cast) {
+        v.animTime = i / 60;
+        v.anim = i < 5 || (v.id === 1 && i >= stop) ? 'idle' : 'walk';
+        v.pos.z += (v.vel.z = v.anim === 'walk' ? 3.6 : 0) / 60;
+      }
+      renderer.sync(cast, FIXED_DT, i / 60);
+      for (const hit of contacts.get(2) ?? []) {
+        expect(hit.x).toBeLessThan(0.1);
+        supported++;
+      }
+      if (i >= stop) last += contacts.get(1)?.length ?? 0;
+    }
+    expect(last).toBe(1);
+    expect(supported).toBeGreaterThanOrEqual(3);
+    renderer.dispose();
+  });
+
+  it('keeps the knight print on the supported toe when the heel overhangs a tread', async () => {
+    const { renderer, contacts } = await study();
+    const v = walker(1, { ninjaClass: 'heavy', guard: 'deflect', height: 2.05,
+      pos: { x: 0, y: 0, z: 0 }, yaw: 0, vel: { x: 0, y: 0, z: 3.6 } });
+    const floor = (x: number, z: number) => Math.abs(x) > 0.08 && z < 1.575 ? -0.85 : 0;
+    renderer.setGroundSampler((x, z) => ({ y: floor(x, z), normal: { x: 0, y: 1, z: 0 } }));
+    let hits = 0;
+    for (let i = 0; i <= 14; i++) {
+      v.animTime = i / 60;
+      v.pos.z += 0.06;
+      renderer.sync([v], FIXED_DT, v.animTime);
+      for (const hit of contacts.get(1) ?? []) {
+        expect(floor(hit.x, hit.z)).toBe(0);
+        hits++;
+      }
+    }
+    expect(hits).toBe(1);
+    renderer.dispose();
+  });
+
   it('samples alternating drawn soles including the lieutenant; no idle, wisp or airborne prints', async () => {
     const { renderer, contacts } = await study();
     const cast = [

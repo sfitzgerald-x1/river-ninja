@@ -7,6 +7,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
 import { bowOf, drawsBow, flashes, LOCK, OPEN, paintSign, PEAK, signHeight } from './farSign';
 import { InkVfx } from './index';
+import { PALETTE as P } from '../../core/palette';
 
 afterEach(() => vi.unstubAllGlobals());
 const her = (z: number, o: object = {}) => ({ id: 5, kind: 'ninja', ninjaClass: 'archer', pos: v3(1, 0, z), vel: v3(), yaw: 0, aim: v3(0, 0.1, 0.995), anim: 'bowDraw', animProgress: 0, telegraph: 'shoot', height: 1.7, hp: 2, maxHp: 2, grounded: true, ...o }) as unknown as CharacterView;
@@ -30,12 +31,25 @@ describe('the glint on a drawn bow', () => {
   it('from the first frame of the draw until the arrow leaves it has at least its size on the screen, from 24 to 44 m, on a wide screen and an upright phone', () => {
     for (const aspect of [16 / 9, 390 / 844]) for (const d of [24, 30, 40, 44]) { const { see } = rig(aspect); for (let i = 0; i <= 54; i++) expect(see(her(6 - d, { animProgress: i / 54 })).share, `${d} m, ${i}`).toBeGreaterThan(0.93 * OPEN); expect(see(her(6 - d, { anim: 'bowRelease', telegraph: undefined })).share).toBe(0); }
   });
-  it('grows until her aim is fixed', () => { const { see } = rig(), mean = (p: number) => { let s = 0; for (let i = 0; i < 20; i++) s += see(her(-30, { animProgress: p })).share; return s / 20; }; expect(mean(0.4)).toBeGreaterThan(1.1 * mean(0)); expect(mean(0.72)).toBeGreaterThan(1.1 * mean(0.4)); expect(mean(0.72)).toBeCloseTo(PEAK, 2); });
+  it('grows until her aim is fixed', () => { const { see } = rig(), mean = (p: number) => { let s = 0; for (let i = 0; i < 20; i++) s += see(her(-30, { animProgress: p })).share; return s / 20; }; expect(mean(0.4)).toBeGreaterThan(1.1 * mean(0)); expect(mean(0.72)).toBeGreaterThan(1.1 * mean(0.4)); expect(mean(0.72)).toBeCloseTo(1.4 * PEAK, 2); });
   it('as her aim is fixed it does not grow, it flashes twice, both within the 0.25 s before the arrow leaves', () => {
     let lit = 0, before = false; for (let i = 0; i <= 54; i++) { const f = flashes(i / 54), on = f > 0; if (i / 54 < LOCK) expect(f).toBe(0); if (on && !before) lit++; before = on; } expect(lit).toBe(2); expect(flashes(LOCK)).toBe(1);
-    const { see } = rig(); for (let i = 40; i <= 54; i++) expect(see(her(-30, { animProgress: i / 54 })).share).toBeLessThan(1.07 * PEAK);
+    const { see } = rig(); for (let i = 40; i <= 54; i++) expect(see(her(-30, { animProgress: i / 54 })).share).toBeLessThan(1.07 * 1.4 * PEAK);
   });
-  it('is painted beside the bow, not on it: 24 to 40 px long on a wide screen, no smaller on a phone', () => {
+  it('clears blossom with an ink edge around both white strokes, at least 31 px at handoff and 52 px at lock', () => {
+    const { see } = rig();
+    for (const d of [19, 24, 40]) for (const t of [0, LOCK]) {
+      const q = see(her(6 - d, { animProgress: t })).at;
+      expect(q.share * 720).toBeGreaterThan(t ? 52 : 31);
+      expect(q).toMatchObject({ bow: true });
+    }
+    const layers: string[] = [];
+    const c = new Proxy({ fillStyle: '', globalAlpha: 0, fill() { if (this.globalAlpha === 1) layers.push(this.fillStyle); } },
+      { get: (o,k) => Reflect.get(o,k) ?? (() => {}) });
+    paintSign(c as unknown as CanvasRenderingContext2D, 0, 0, 40, 'red', 'white', 0, true);
+    expect(layers).toEqual([P.ink, P.ink, 'red', 'red', 'white', 'white']);
+  });
+  it('the shared base sign stays beside the weapon and scales up on phones', () => {
     // Every corner of the painted strokes, on the screen, for a sign at (0, 0).
     const box = (size: number, flash: number) => { let m = [1, 0, 0, 1, 0, 0], left = 0, right = 0, up = 0, down = 0; const st: number[][] = [], mul = (b: number[]) => { const a = m; m = [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]]; };
       const at = (x: number, y: number) => { const X = m[0] * x + m[2] * y + m[4], Y = m[1] * x + m[3] * y + m[5]; left = Math.min(left, X); right = Math.max(right, X); up = Math.min(up, Y); down = Math.max(down, Y); };
