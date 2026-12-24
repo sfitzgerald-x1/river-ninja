@@ -409,8 +409,8 @@ export class InkWorldRenderer implements WorldRenderer {
       if(shaft?.tag==='torii-post') shafts.add(shaft);
     }
     if(tunnel.length) batches.set('tunnel',[f=>{
-      for(const shaft of shafts) f.solid(shaft,terrain);
-      for(const gate of tunnel) f.decor(gate,terrain,portalSolids);
+      for(const shaft of shafts) f.markProp(()=>f.solid(shaft,terrain));
+      for(const gate of tunnel) f.markProp(()=>f.decor(gate,terrain,portalSolids));
     }]);
     for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)&&!patio?.handled.has(s)&&!gates.sakura?.handled.has(s)) {
       if(shafts.has(s)) continue;
@@ -561,6 +561,7 @@ export class InkWorldRenderer implements WorldRenderer {
       Object.assign(formMaterial.defaultAttributeValues,{sightFade:[0]});
     }
     if(wellMarks.length) this.wells=drinkingWells(this.root,wellMarks,level.battles,formMaterial!);
+    this.sight.surfaces=this.grove.bodyCover.surfaces;
     this.sight.attach(scene);
     // Three caches the current instancing and instanceColor flags per
     // material. Give each layout its own cache, sharing the live wash.
@@ -661,10 +662,11 @@ export class InkWorldRenderer implements WorldRenderer {
       const mesh = forms.mesh(formMaterial!);
       if(key==='tunnel') {
         const lacquer=formMaterial!.clone(), {chest,fringe}=this.grove.fade;
-        lacquer.uniforms={...formMaterial!.uniforms,groveChest:chest,groveFringe:fringe};
+        // Use the per-piece byte for the existing dither, not a second translucent pass.
+        lacquer.uniforms={...formMaterial!.uniforms,sightPass:{value:0},groveChest:chest,groveFringe:fringe};
         Object.assign(lacquer.defaultAttributeValues,{sightFade:[0]});
         lacquer.fragmentShader=treeSight+lacquer.fragmentShader.replace(/void main\s*\(\s*\)\s*\{/,`$&
-          if(groveChest.w>0. && treeCoverage(p-cameraPosition)<groveThreshold()) discard;`);
+          if(groveChest.w>0. && vGhost>0. && treeCoverage(p-cameraPosition)<1.-(1.-groveThreshold())/vGhost) discard;`);
         mesh.name='Thousand gates';
         mesh.material=lacquer;
       } else if(mesh.geometry.hasAttribute('loose')) {
@@ -678,7 +680,7 @@ export class InkWorldRenderer implements WorldRenderer {
       }
       finds.bind(mesh.geometry);
       this.papers?.bind(mesh.geometry);
-      this.sight.staticBatch(mesh,forms.props);
+      this.sight.staticBatch(mesh,forms.props,key==='tunnel'?'tunnel':'prop');
       forms.props=[];
       // Write the fort and village silhouettes before shading the ground behind them.
       mesh.renderOrder = -1;
