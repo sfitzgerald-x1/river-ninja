@@ -224,7 +224,8 @@ class Signs {
 const signs = new Signs();
 
 // ------------------------------------------------------------------ the wave, until VFX has drawn it
-/** Every strip of it as it is in the mechanics: a crimson wall with a silver crest and foot, as high and as thick as what hurts. */
+/** Every strip of it as it is in the mechanics: a crimson wall with a silver crest and foot, as high and as thick as what hurts. Each stands along the
+ *  crescent, from the first moment of the swelling, and is gone as soon as it has broken: the ends first. */
 class WaveSign {
   private readonly root = new THREE.Group();
   private readonly strips: { wall: THREE.Mesh; crest: THREE.Mesh; foot: THREE.Mesh }[] = [];
@@ -251,14 +252,18 @@ class WaveSign {
     // (as it hurts: from its front back to its thickness, never behind the line it rose from; while it warns, a low swell along that line)
     const deep = w.warns() ? W.thick / 2 : Math.max(0.2, Math.min(W.thick, front));
     const high = Math.max(0.05, w.height());
+    const half = w.width() / 2;
+    const wide = w.width() / w.strips.length;
     w.strips.forEach((s, i) => {
       const o = this.strips[i];
       for (const m of [o.wall, o.crest, o.foot]) m.visible = s.live;
-      const p = w.point(s.at, front - deep / 2);
+      const p = w.point(s.at, front + w.ahead(s.u) - deep / 2);
+      // (how the curve slants here: the strip is turned along it, longer by as much, and as thick as before straight through)
+      const slant = Math.atan((2 * W.lead * s.u) / half);
       const put = (m: THREE.Mesh, y: number, h: number, d: number) => {
         m.position.set(p.x, s.floor + y + h / 2, p.z);
-        m.scale.set(W.strip, h, d);
-        m.rotation.y = w.yaw;
+        m.scale.set(wide / Math.cos(slant), h, d * Math.cos(slant));
+        m.rotation.y = w.yaw + slant;
       };
       const crest = Math.min(0.3, high / 3);
       put(o.wall, 0, high - crest, deep * 0.9);
@@ -324,7 +329,7 @@ pocOverlay('The Sorceress', [
   'Left click: sword, E: shuriken, Q: lock on. You start with three shurikens; one comes back every 2.5 seconds.',
   `HER SHIELD is up as the fight begins, and turns every shuriken and Ink Fire. BREAK IT WITH YOUR SWORD: one jump and a swing reach her. That blow hurts her and does not move her. Then she is open for ${SORCERESS.ward.open} seconds.`,
   `THE NEXT HIT, shuriken or sword, lands and SHE WARPS, 4 to ${WARP.most} m to another place in your picture, with her shield up again. If you land none in time, it comes up again where she is. She has ${SORCERESS.hp} health: about five such rounds.`,
-  `THE PETAL TSUNAMI, ${SORCERESS.wave.first} seconds into the fight and then every ${SORCERESS.wave.every} at the most: a line ${SORCERESS.wave.width} m wide swells before her for ${SORCERESS.wave.swell} seconds, stands up ${SORCERESS.wave.high} m high and rolls at where you stood. ${SORCERESS.wave.damage} hearts, and it carries you along. Sprint out of its width, or DOUBLE JUMP over its crest. A single jump is too low, and a roll does not get you through. When it has broken her shield is down for ${SORCERESS.wave.open} seconds: one free hit.`,
+  `THE PETAL TSUNAMI, ${SORCERESS.wave.first} seconds into the fight and then every ${SORCERESS.wave.every} at the most: a crescent ${SORCERESS.wave.width} m wide swells before her for ${SORCERESS.wave.swell} seconds, stands up ${SORCERESS.wave.high} m high and rolls at where you stood, its ends ${SORCERESS.wave.lead} m ahead. It closes in as it rolls and breaks round you, the ends first. ${SORCERESS.wave.damage} hearts, and it carries you along. Sprint out of its width, or DOUBLE JUMP over its crest. A single jump is too low, and a roll does not get you through. When it has broken her shield is down for ${SORCERESS.wave.open} seconds: one free hit.`,
   'THREE LIGHTS gather at her fan: count them. The first and the third fly to where you are as they leave; THE SECOND FLIES AHEAD OF YOU, to where you are running. So go sideways, turn back as the second leaves, or roll through it. Each hangs where it stops (the pale ball shrinks with the time left) and flies back to her: go round it. A pillar or a wall stops it.',
   'THE BURST: stand under her and the ring draws in on her. Roll out from under it, or hit her with the sword before it closes.',
   'What breaks her charge: a sword blow with weight (the third stroke, the heavy stroke, a drop attack); it puts out her lights too. If she warps in a charge it runs on from where she arrives, and no light leaves her in the first half second there. The wave rolls on without her.',

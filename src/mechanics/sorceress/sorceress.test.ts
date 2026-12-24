@@ -941,4 +941,52 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
     expect(began[0]).toBeGreaterThanOrEqual(WAVE.first - 2 * FIXED_DT);
     for (let i = 1; i < began.length; i++) expect(began[i] - began[i - 1]).toBeGreaterThanOrEqual(WAVE.every - 2 * FIXED_DT);
   });
+
+  /** He is set `s` m to the side of the wave's middle, as far from the line it rises from as he was. */
+  const aside = (d: Duel, s: number): void => {
+    const r = d.she.tsunami()!.right;
+    const p = d.w.player.pos;
+    Object.assign(p, { x: p.x + r.x * s, z: p.z + r.z * s });
+  };
+
+  it('14f: the wave: a double jump clears the crescent at its middle, at a quarter of its width and 1 m from an end', { timeout: 120_000 }, () => {
+    const first = 60;
+    const least = 12;
+    const runs: number[] = [];
+    const told: string[] = [];
+    for (const s of [0, WAVE.width / 4, WAVE.width / 2 - 1]) {
+      const clears: boolean[] = [];
+      for (let n = 0; n < 60; n++) {
+        const d = swelling(0);
+        aside(d, s);
+        const press = (first + n) * FIXED_DT;
+        const up = once(press, ['jump']);
+        const again = once(press + 0.38, ['jump']);
+        clears.push(!through(d, (t) => d.step(null, [...up(t), ...again(t)], t >= press && t < press + 1 ? ['jump'] : [])));
+      }
+      let run = 0;
+      let best = 0;
+      for (const c of clears) best = Math.max(best, (run = c ? run + 1 : 0));
+      runs.push(best);
+      const [a, b] = [clears.indexOf(true), clears.lastIndexOf(true)];
+      told.push(`${s} m from its middle ${best} steps in a row (${Math.round(best * FIXED_DT * 1000)} ms), ${a < 0 ? 'never' : `pressed ${((first + a) * FIXED_DT).toFixed(2)} to ${((first + b) * FIXED_DT).toFixed(2)} s after its swelling began`}`);
+    }
+    say(`14f double jump along the crescent, of 60 steps: ${told.join('; ')}; asked: ${least} steps, 200 ms, at each`);
+    for (const best of runs) expect(best).toBeGreaterThanOrEqual(least);
+  });
+
+  it('14g: the wave: who sprints straight away from it half a second before it rolls is never hit, from its middle or 4 m beside it', () => {
+    const hit = [0, 4].map((s) => {
+      let n = 0;
+      for (let k = 0; k < RUNS; k++) {
+        const d = swelling(k);
+        aside(d, k % 2 ? s : -s);
+        const away = d.she.tsunami()!.dir;
+        if (through(d, (t) => (t < WARNS - 0.5 - 1e-9 ? d.step() : d.step(away, [], ['sprint'])))) n++;
+      }
+      return n;
+    });
+    say(`14g wave, of ${RUNS}: sprinting straight away 0.5 s before it rolls, hit ${hit[0]} from its middle, ${hit[1]} from 4 m beside it`);
+    expect(hit).toEqual([0, 0]);
+  });
 });

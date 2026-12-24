@@ -188,6 +188,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private struckT = 0;
   private struckFor = 0;
   private hard = false;
+  /** the blow she reels from has only broken her shield: it does not keep her from beginning a spell */
+  private braced = false;
   private dive: Vec3 | null = null;
   private diveStruckAt = -Infinity;
   private dead = false;
@@ -643,8 +645,10 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (his) this.comeDown(ctx);
     const off = his && r.damage > 0 && (open || flees) && this.warpOff(ctx);
     if (open && !off) this.ward.raise(); // (nothing takes her away: it was her one hit all the same)
-    // (where nothing takes her away a light blow sets the charge back, as his staff's)
-    if (!off && !broke && !heavy) this.pushBack(ctx, CLOSE.staff.light);
+    // (where nothing takes her away a light blow sets the charge back, as his staff's; but not the blow that only breaks her shield, which does not keep her
+    // from beginning either: or who strikes on and on would see fewer spells than who only runs)
+    this.braced = !open && !off;
+    if (open && !off && !broke && !heavy) this.pushBack(ctx, CLOSE.staff.light);
     return { applied: true, damage: r.damage, killed: false, ...(heavy ? { staggered: true } : {}) };
   }
   /** A light blow or a throw that landed: the charge goes back, never by more than CLOSE.staff.most in all. The drawing-in and lights that leave are not touched. */
@@ -698,6 +702,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.struckT = 0;
     this.struckFor = seconds;
     this.hard = hard;
+    this.braced = false;
   }
   /** Whatever strikes her wakes her: to the player if he can be seen from up there, else to a point back along the blow. */
   private learnFromHit(ctx: SimContext, hit: HitInfo, his: boolean): void {
@@ -836,7 +841,9 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (this.stage === 'perch') this.watch(ctx, P);
     else {
       if (this.struckFor > 0 || this.stillLeft > 0 || this.act === 'cast' || this.act === 'draw' || this.act === 'wave') {
-        // (struck she is carried; in her opening, and while a spell leaves her or her wave runs, she hangs still)
+        // (struck she is carried; in her opening, and while a spell leaves her or her wave runs, she hangs still. A blow that only broke her shield does not
+        // keep her next spell from beginning)
+        if (this.struckFor > 0 && this.braced && this.act === 'none' && P && this.aware === 'alert' && !this.astray && !this.keeps && this.due()) this.tryCast(ctx, P);
       } else if (this.act === 'charge') {
         if (P && (distXZ(this.pos, P) < CLOSE.keepMin || this.ground!.bank(ctx, this.pos.x, this.pos.z))) this.keepAway(ctx, P, false);
       } else if (this.astray && this.aware !== 'unaware') this.flyTo(ctx, this.home, SORCERER.drift, 0.5);
@@ -1301,10 +1308,14 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.heading = dir;
     this.wish = dir ? { x: dir.x * speed, z: dir.z * speed } : { x: 0, z: 0 };
   }
+  /** Is her next spell due? */
+  private due(): boolean {
+    return this.flourish <= 0 && this.restLeft <= 0;
+  }
   private fight(ctx: SimContext, P: Vec3 | null): void {
     if (!P) return;
     if (this.keeps) return this.go(null, 0);
-    const due = this.flourish <= 0 && this.restLeft <= 0;
+    const due = this.due();
     if (due && this.tryCast(ctx, P)) return;
     if (this.upThere()) return this.go(null, 0); // (she waits below)
     if (this.respect.state() !== 'none') return this.yieldTo(ctx, P);
@@ -1624,6 +1635,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       ...(this.dead ? {} : { stage: this.stage === 'perch' ? ('perch' as const) : this.stage === 'down' ? ('descent' as const) : ('duel' as const) }),
       ...(!this.dead && this.stillLeft > 0 ? { openLeft: this.stillLeft } : {}),
       ...(this.slip ? { presence: warpPresence(this.slip) } : {}),
+      ...(this.wave?.view() ? { petalWave: this.wave.view() } : {}),
       ...(warns ? { telegraph: 'fire' as const } : {}),
       ...(act !== 'none' ? { castPattern: act === 'draw' ? ('burst' as const) : w ? ('line' as const) : ('lights' as const), castPhase: warns ? ('charge' as const) : ('release' as const), castT } : {}),
       ...(w ? { castAim: w.yaw } : {}),

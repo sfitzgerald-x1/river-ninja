@@ -38,7 +38,10 @@ export const SORCERESS = {
     swell: 1.2, // s, knee-high: the warning …
     rise: 0.3, // … and s in which it stands up. It hurts nobody before it rolls
     knee: 0.5, // * m high while it swells (looks only)
-    width: 12, // m
+    width: 12, // m from end to end while it swells and as it begins to roll …
+    endWidth: 9, // … and m as it breaks: it closes in evenly over its whole way
+    lead: 2.0, // m its ends run ahead of its middle: one even curve, round him (the user: "it should curve on the ends slightly so it collapses around you")
+    endBreak: 0.3, // s its ends break sooner than its middle
     ahead: 2, // * m from her to the line it rises from
     high: 2.8, // m: over a single jump (2.2), under a double one (3.8)
     thick: 1.5, // m, front to back
@@ -47,7 +50,7 @@ export const SORCERESS = {
     damage: 2, // hearts (the player's health is counted in hearts, as for the lights and the burst)
     push: 3, // m at the most that it carries him along, at its own speed
     open: 2.0, // s her shield is down, and she hangs still, after it has broken
-    strip: 0.5, // * m: it is made of strips so wide, each of which ends where its own way ends (her ground's edge, or something as high as itself)
+    strip: 0.5, // * m: it is made of strips so wide (narrower as it closes in), each of which ends where its own way ends (her ground's edge, or something as high as itself)
     step: 0.6, // * m: what rises no more than this from the ground before it is ground to the wave (a step, a deck); a higher thing it washes over
     brink: 1.0, // * m the ground may rise or fall over half a metre (`strip`) of its way: more is a cliff, and it ends there
     drop: 0.5, // * m: it pushes nobody to where the ground lies so much lower
@@ -261,14 +264,17 @@ function throughRoll(ctx: SimContext, a: Actor, hit: MechanicsHitInfo): HitResul
 }
 
 export type WavePhase = 'swell' | 'rise' | 'roll' | 'over';
-/** One strip of it: how far to the wave's right, the floor under its front, and whether it still runs. */
+/** One strip of it: its place between the wave's ends (-1 … 1), how far to the wave's right that is now (m), the floor under its front, and whether it
+ *  still runs. */
 export interface WaveStrip {
+  readonly u: number;
   at: number;
   floor: number;
   live: boolean;
 }
 
-/** THE WAVE: a thing of the ground, not of her. It stays where it was laid down, wherever she is meanwhile. */
+/** THE WAVE: a thing of the ground, not of her. It stays where it was laid down, wherever she is meanwhile. A shallow crescent, its ends ahead of its
+ *  middle from the first moment of its swelling: as it rolls it closes in, and it breaks from its ends to its middle. */
 export class Tsunami {
   readonly dir: { x: number; z: number };
   readonly right: { x: number; z: number };
@@ -291,14 +297,17 @@ export class Tsunami {
     this.dir = forwardFromYaw(yaw);
     this.right = rightFromYaw(yaw);
     const n = Math.round(W.width / W.strip);
-    for (let i = 0; i < n; i++) this.strips.push({ at: (i + 0.5) * W.strip - W.width / 2, floor: from.y, live: true });
+    for (let i = 0; i < n; i++) {
+      const u = ((i + 0.5) * 2) / n - 1;
+      this.strips.push({ u, at: (u * W.width) / 2, floor: from.y, live: true });
+    }
     // (from the middle outward, so that each finds its floor from the one beside it)
     for (const side of [-1, 1]) {
       let floor = from.y;
       for (let i = side < 0 ? n / 2 - 1 : n / 2; i >= 0 && i < n; i += side) {
         const s = this.strips[i];
         s.floor = floor;
-        s.live = this.advance(ctx, s, 0);
+        s.live = this.advance(ctx, s, this.ahead(s.u));
         floor = s.floor;
       }
     }
@@ -313,10 +322,24 @@ export class Tsunami {
     const p = this.phase();
     return p === 'swell' || p === 'rise';
   }
-  /** m its front has gone from the line. */
+  /** m the middle of its front has gone from the line; the front at `u` is `ahead(u)` farther. */
   front(): number {
     const W = SORCERESS.wave;
     return Math.min(W.travel, Math.max(0, this.t - W.swell - W.rise) * W.speed);
+  }
+  /** m the wave at `u` (-1 … 1 from end to end) runs ahead of its middle. */
+  ahead(u: number): number {
+    return SORCERESS.wave.lead * u * u;
+  }
+  /** m from end to end now. */
+  width(): number {
+    const W = SORCERESS.wave;
+    return W.width + ((W.endWidth - W.width) * this.front()) / W.travel;
+  }
+  /** Has the wave at `u` broken: the ends sooner than the middle? */
+  private broken(u: number): boolean {
+    const W = SORCERESS.wave;
+    return this.t - W.swell - W.rise >= W.travel / W.speed - W.endBreak * u * u - 1e-9;
   }
   /** 0..1 through the warning, then through the way. */
   progress(): number {
@@ -324,6 +347,14 @@ export class Tsunami {
     return this.warns() ? this.t / (W.swell + W.rise) : this.front() / W.travel;
   }
   /** m high now. */
+  /** Reusable snapshot for CharacterView.petalWave (absent once over; reuses `this.strips` with zero per-frame array allocation). */
+  view(): PetalWaveView | undefined {
+    const ph = this.phase();
+    if (ph === 'over') return undefined;
+    const W = SORCERESS.wave;
+    const dist = ph === 'roll' ? Math.max(0, (this.t - W.swell - W.rise) * W.speed) : 0;
+    return { from: this.from, yaw: this.yaw, phase: ph, t: this.t, dist, width: this.width(), height: this.height(), thick: W.thick, lead: W.lead, strips: this.strips };
+  }
   height(): number {
     const W = SORCERESS.wave;
     if (this.done) return 0;
@@ -345,7 +376,11 @@ export class Tsunami {
     this.t += ctx.dt;
     if (this.warns()) return;
     const front = this.front();
-    for (const s of this.strips) if (s.live) s.live = this.advance(ctx, s, front);
+    const half = this.width() / 2;
+    for (const s of this.strips) {
+      s.at = s.u * half;
+      if (s.live) s.live = !this.broken(s.u) && this.advance(ctx, s, front + this.ahead(s.u));
+    }
     for (const a of ctx.actors.filter(hostileTo('enemy'))) if (!this.met.has(a.id) && this.reaches(ctx, a, front)) this.strike(ctx, a, caught);
     if (front >= SORCERESS.wave.travel - 1e-9 || !this.strips.some((s) => s.live)) this.done = true;
   }
@@ -365,15 +400,19 @@ export class Tsunami {
     for (const q of stands) if (q.box.min.y <= top + W.step) top = Math.max(top, q.box.max.y);
     return top < y + W.high - 1e-6;
   }
-  /** Is he in it now: in a strip that runs, between its front and its back, and his feet under its crest? */
+  /** Is he in it now: in a strip that runs, between its curved front and its back there, and his feet under its crest? */
   private reaches(ctx: SimContext, a: Actor, front: number): boolean {
     const W = SORCERESS.wave;
     const [dx, dz] = [a.pos.x - this.from.x, a.pos.z - this.from.z];
-    const s = this.strips[Math.floor((dx * this.right.x + dz * this.right.z + W.width / 2) / W.strip)];
-    if (!s?.live) return false;
+    const u = (dx * this.right.x + dz * this.right.z) / (this.width() / 2);
+    if (Math.abs(u) > 1) return false;
+    const n = this.strips.length;
+    const s = this.strips[Math.min(n - 1, Math.floor(((u + 1) / 2) * n))];
+    if (!s.live) return false;
     const body = a.bounds();
     const r = (body.max.x - body.min.x) / 2;
-    const along = dx * this.dir.x + dz * this.dir.z;
+    // (how far he is from the line it rose from, which is curved as its front is)
+    const along = dx * this.dir.x + dz * this.dir.z - this.ahead(u);
     if (along - r > front || along + r < Math.max(0, front - W.thick)) return false;
     const floor = ctx.physics.groundHeight(a.pos.x, a.pos.z, s.floor + W.step).y;
     return a.pos.y < floor + W.high - 1e-6 && body.max.y > floor;

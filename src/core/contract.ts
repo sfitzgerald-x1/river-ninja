@@ -1414,6 +1414,20 @@ export type AnimState =
 
 export type Awareness = 'unaware' | 'suspicious' | 'alert' | 'searching';
 
+/** Snapshot of the Sorceress's crescent Petal Tsunami (reuses the wave's strips array; fixed at its starting line even if she warps). */
+export interface PetalWaveView {
+  from: Vec3;
+  yaw: number;
+  phase: 'swell' | 'rise' | 'roll';
+  t: number;
+  dist: number;
+  width: number;
+  height: number;
+  thick: number;
+  lead: number;
+  strips: readonly { u: number; at: number; floor: number; live: boolean }[];
+}
+
 export interface CharacterView {
   id: number;
   kind: CharacterKind;
@@ -1533,6 +1547,8 @@ export interface CharacterView {
    *  fired along, as it would be if released now (it tracks the target through the charge, fixed at release).
    *  Absent = renderers use `yaw`. */
   castAim?: number;
+  /** The Sorceress's crescent Petal Tsunami while active (absent = no wave; fixed at its start and stays if she warps). */
+  petalWave?: PetalWaveView;
   /** Horizontal metres from his position to where the cast stops, clipped to the first solid (so a pillar that blocks a
    *  bolt shows as cover). 'fan': one entry per bolt, left to right (to its floor contact, or its range); 'line': one
    *  entry, the line's length to the first wall. Absent = renderers draw a short direction tell only. */
