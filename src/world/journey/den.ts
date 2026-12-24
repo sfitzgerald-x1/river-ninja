@@ -9,7 +9,7 @@
 import type { Decor, Solid } from '../../core/contract';
 import { box3, Rng } from '../../core/math';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
-import { along, EMPRESS_WOODS, EMPRESS_WOODS_TAG, empressGround, inCrownLane, summerLook, summerTree } from './empressWoods';
+import { along, DEN_WAY_ON, EMPRESS_WOODS, EMPRESS_WOODS_TAG, empressGround, inCrownLane, inDirectWay, summerLook, summerTree } from './empressWoods';
 import { heartWell } from './heartWell';
 import { Parts } from './kit';
 import type { JourneyCtx, LegStructures, SolidSpec } from './types';
@@ -76,7 +76,7 @@ export function journeyDen(ctx: JourneyCtx, late: readonly SolidSpec[] = []): Le
   const trunks = ground.solids.filter((s) => s.tag === 'trunk');
   const trunkOf = (d: Decor) => trunks.find((s) => apart(mid(s), place(d)) <= 0.01);
   const maples = ground.decor.filter((d) => d.kind === 'maple' && d.tag !== 'shrub' && d.scale > D.grown);
-  const taken = maples.filter((d) => apart(place(d), T) > D.lane.near && inCrownLane(h, d.pos.x, d.pos.y, d.pos.z, d.scale));
+  const taken = maples.filter((d) => apart(place(d), T) > D.lane.near && (inCrownLane(h, d.pos.x, d.pos.y, d.pos.z, d.scale) || inDirectWay(d.pos.x, d.pos.z)));
   const outOfLane = new Set(taken);
   const autumn = maples.filter((d) => !outOfLane.has(d) && !d.tag?.includes('summer') && apart(place(d), T) < D.green.r && d.pos.y < D.green.top);
   // (a clear with `rocks` takes only solids tagged 'rock' that are cylinders: the round scenery boulders, never rock work)
@@ -180,6 +180,49 @@ export function journeyDen(ctx: JourneyCtx, late: readonly SolidSpec[] = []): Le
     summerTree(P, ...best.q, best.look);
     more.push({ x: best.q[0], z: best.q[1], room: r3(best.room) });
     open = open.map((c) => ({ ...c, room: Math.min(c.room, apart(c.q, best.q)) })).filter((c) => c.room >= D.meadow.space);
+  }
+
+  // 6b. subtle trodden-grass path (gently winding line of flat trail stones + narrow undergrowth clear, no brown road or lanterns) & extra bank cover (Captain 7585018d, bedc1ca1)
+  if (DEN_WAY_ON.on) {
+    const wayRng = new Rng(ctx.seed * 8831 + 17);
+    const trailPts: readonly P2[] = [...W.trail.line, [58, 243]];
+    let stepIdx = 0;
+    for (let i = 1; i < trailPts.length; i++) {
+      const [a, b] = [trailPts[i - 1], trailPts[i]];
+      const seg = apart(a, b);
+      const dx = (b[0] - a[0]) / (seg || 1), dz = (b[1] - a[1]) / (seg || 1);
+      const nx = -dz, nz = dx; // perpendicular for gentle winding
+      const n = Math.max(1, Math.round(seg / 2.2));
+      for (let k = 0; k < n; k++) {
+        const t = (k + 0.5) / n;
+        const sway = Math.sin(stepIdx++ * 0.65) * 0.42;
+        const px = r3(a[0] + (b[0] - a[0]) * t + nx * sway), pz = r3(a[1] + (b[1] - a[1]) * t + nz * sway);
+        // narrow trodden strip: clear tall undergrowth along the winding line
+        P.clear(px - 1.3, pz - 1.3, px + 1.3, pz + 1.3, { trees: false, undergrowth: true, zones: false, rocks: false });
+        // subtle flat stepping stone (decor only, no collision)
+        const sx = r3(px + wayRng.range(-0.22, 0.22)), sz = r3(pz + wayRng.range(-0.22, 0.22));
+        P.decor('rock', sx, sz, { y: h(sx, sz) - 0.01, scale: r3(wayRng.range(0.42, 0.56)), yaw: r3(wayRng.range(0, Math.PI * 2)), seed: Math.floor(wayRng.next() * 1e9), tag: 'den-way-stone' });
+      }
+    }
+    // loose riverside clusters of extra summer trees, shrubs & reeds along the dry banks (outside direct sightline, glade, and trail reds)
+    const reds: readonly P2[] = [[19, 201], [36.5, 218]];
+    const bankSpots: readonly P2[] = [
+      [10, 206], [14, 212], [22, 217], [24, 223], [28, 229], [32, 234], [38, 239],
+      [44, 243], [16, 195], [22, 199], [28, 205],
+    ];
+    for (const q of bankSpots) {
+      const look = summerLook([wayRng.next(), wayRng.next(), wayRng.next()]);
+      if (reds.some((r) => apart(q, r) < 4.5) || apart(q, T) < W.glade.r + 1.5) continue;
+      if (G.inside(...q, 0.9) && roomAt(q) >= 3.2 && G.treeAt(...q) && G.treeFits(...q, look)) {
+        summerTree(P, ...q, look);
+        others.push(q);
+      }
+      // companion bank reeds strictly on dry bank (G.inside keeps off water)
+      const rx = r3(q[0] + wayRng.range(-1.6, 1.6)), rz = r3(q[1] + wayRng.range(-1.6, 1.6));
+      if (G.inside(rx, rz, 0.5) && !inDirectWay(rx, rz, 0.8) && apart([rx, rz], T) > W.glade.r + 1 && reds.every((r) => apart([rx, rz], r) > 3.5)) {
+        P.decor('reeds', rx, rz, { y: h(rx, rz), scale: r3(wayRng.range(0.9, 1.35)), yaw: r3(wayRng.range(0, Math.PI * 2)), seed: Math.floor(wayRng.next() * 1e9), tag: 'den-bank-reeds' });
+      }
+    }
   }
 
   // 7. the record

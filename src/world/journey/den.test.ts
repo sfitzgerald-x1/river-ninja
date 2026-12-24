@@ -94,7 +94,8 @@ for (const seed of SEEDS)
       for (const { id } of ribs[1]) expect(goneSolids.has(id) || !off.solids.some((q) => q.id === id && !rib(q)), `the rib's number ${id} was free`).toBe(true);
       const unnumbered = (l: readonly Solid[]) => l.map((q) => (rib(q) ? { ...q, id: 0 } : q));
       expect(unnumbered(without(on.solids, own.solids))).toEqual(unnumbered(off.solids.filter((q) => rib(q) || !goneSolids.has(q.id))));
-      expect(without(on.decor, own.decor)).toEqual(off.decor.filter((q) => !goneDecor.has(q.id)));
+      const wayCleared = (q: Level['decor'][number]) => q.kind === 'grass' && along([...EMPRESS_WOODS.trail.line, [58, 243]], q.pos.x, q.pos.z) < 2.2;
+      expect(without(on.decor, own.decor)).toEqual(off.decor.filter((q) => !goneDecor.has(q.id) && !wayCleared(q)));
       for (const k of Object.keys(off) as (keyof Level)[]) if (k !== 'solids' && k !== 'decor') expect(on[k], `Level.${k}`).toEqual(off[k]);
       // (what is named was what its rule says: maples, trunks and round boulders, nothing else)
       for (const s of off.solids) if (goneSolids.has(s.id)) expect(s.tag === 'trunk' || (s.tag === 'rock' && s.shape === 'cylinder'), `solid ${s.id} ${s.tag}`).toBe(true);

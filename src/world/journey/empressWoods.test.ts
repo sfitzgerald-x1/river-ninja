@@ -26,7 +26,7 @@ function build(seed: number) {
   const on = buildJourney(seed);
   const ms = performance.now() - t0;
   // (its own pieces by the ids it was given: the stream bridge's are built after it)
-  const own = lateOwn(on, (q) => q.decor.some((d) => d.tag === EMPRESS_WOODS_TAG), 'empress woods');
+  const own = lateOwn(on, (q) => q.decor.some((d) => d.tag === EMPRESS_WOODS_TAG) && !q.checks.den, 'empress woods');
   return { off, on, ms, own, trunks: on.solids.filter((q) => within(q, own.solids)), plants: on.decor.filter((q) => within(q, own.decor)), growth: on.zones.filter((q) => within(q, own.zones)) };
 }
 
