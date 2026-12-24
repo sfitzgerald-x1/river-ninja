@@ -167,7 +167,7 @@ for (const seed of SEEDS)
       }
       // (in front of it: the maze's side, up to the hillsides too steep to stand on; loose rocks and all)
       const front = (x: number, z: number) => (z < -84 ? x > (z < -170.2 ? 14 : z < -157.2 ? 38.3 : z < -104 ? 32.8 : 28.8) : x > 24.8);
-      // (`camp-watch-run` is no place to stand: every one lies under a cap of its own plan that sheds him, the row on the palisade)
+      // (`camp-watch-run` is no place to stand: every one lies under a cap of its own plan, the row on the palisade; the cap, which he may stand on, is asked like any other top)
       const low: string[] = [];
       let worst = Infinity;
       for (const { key, run: [a, b, c, d], top } of W.runs) {
@@ -350,18 +350,19 @@ for (const seed of SEEDS)
       for (const s of [...watch('palisade'), ...watch('run')]) expect(Math.min(...path.map(([x, z]) => boxD(s.box, x, z))), `piece ${s.id} at ${text([middle(s.box)])}`).toBeGreaterThanOrEqual(1.9);
     });
 
-    it('nobody rests on its palisade, carts or posts, and no trunk or plant crowds it', () => {
-      const shed = ['palisade', 'cap', 'cart', 'post'].flatMap(watch), all = [...shed, ...watch('run'), ...watch('roof'), ...watch('floor'), ...watch('stair')];
-      // (the straight fence: a wall he can run along, wide enough for it, and on each piece a cap of the same plan that sheds him: nobody stands on this one either. A piece of it that sheds him
-      // too gives a run only along a drawn line, `Level.runLines`: then it and its cap name the same one, and the level has it)
+    it('nobody rests on its palisade or carts, its straight fence and posts are open, and no trunk or plant crowds it', () => {
+      const shed = ['palisade', 'cart'].flatMap(watch), open = ['run', 'cap', 'post'].flatMap(watch), all = [...shed, ...open, ...watch('roof'), ...watch('floor'), ...watch('stair')];
+      // (the straight fence: a wall he can run along, wide enough for it, and on each piece a cap of the same plan. Both are open, the Mechanics Lead fc8808a2: he may catch the top and stand on it, but
+      // the face is no climbing wall. A piece on a drawn line, `Level.runLines`, names the same one as its cap, and the level has it)
       const lineOf = (s: Solid): string | undefined => (s as { runLineId?: string }).runLineId, lines = ((level as { runLines?: { id: string }[] }).runLines ?? []).map((q) => q.id);
       const runs = watch('run'), caps = watch('cap');
       expect(runs.length).toBeGreaterThanOrEqual(8);
       for (const r of runs) {
-        expect(!!r.slideTop === !!lineOf(r) && (!lineOf(r) || lines.includes(lineOf(r)!)) && r.climbable === false && Math.max(r.box.max.x - r.box.min.x, r.box.max.z - r.box.min.z) >= 1.2, `run ${r.id}`).toBe(true);
+        expect((!lineOf(r) || lines.includes(lineOf(r)!)) && Math.max(r.box.max.x - r.box.min.x, r.box.max.z - r.box.min.z) >= 1.2, `run ${r.id}`).toBe(true);
         expect(caps.some(({ box: c, ...s }) => lineOf(s as Solid) === lineOf(r) && c.min.x === r.box.min.x && c.max.x === r.box.max.x && c.min.z === r.box.min.z && c.max.z === r.box.max.z && c.min.y === r.box.max.y), `run ${r.id} has its cap`).toBe(true);
       }
       expect(watch('cart')).toHaveLength(2);
+      for (const s of open) expect(!s.slideTop && s.climbable !== true, `${s.tag} ${s.id}`).toBe(true);
       for (const s of shed) expect(s.slideTop === true && s.climbable === false, `${s.tag} ${s.id}`).toBe(true);
       const close: string[] = [];
       for (const t of level.solids) if (t.tag === 'trunk') { const [x, z] = middle(t.box), r = (t.box.max.x - t.box.min.x) / 2; for (const s of all) if (boxD(s.box, x, z) - r < 1) close.push(`trunk ${t.id} at (${x.toFixed(1)}, ${z.toFixed(1)}) by ${s.tag} ${s.id}`); }

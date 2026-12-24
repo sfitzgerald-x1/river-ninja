@@ -3,9 +3,10 @@
 // the same concept. It would be fun if there were 3 gatekeeper enemies that all need to fall to open the gate"). The bamboo road runs
 // on as it was to the ford, turns to blossom there, and one trail winds through a wood of cherries on the valley's own ground: past the
 // blue heavy, by its other two keepers, to the toll gate in a wall that closes the valley from hillside to cliff (the user's choice, version B).
-import type { BarredGate, Growth, Level } from '../../core/contract';
+import type { BarredGate, Growth, Level, Solid } from '../../core/contract';
 import { box3, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
+import { Heightfield } from '../../core/terrain';
 import { SAKURA_BANK_BEFORE } from '../sakuraBank';
 import { plantBlend, SAKURA_BLEND_ON } from './sakuraBlend';
 import { finishHidden, plantHidden, SAKURA_HIDDEN_ON } from './sakuraHidden';
@@ -74,7 +75,7 @@ export const SAKURA_MAZE = {
     palisade: { off: 2.6, high: 3.4, thick: 0.3, from: -98, to: -93, step: 0.5 },
     /** … but by the approach it runs straight, and there he can run along it (the user: "I cannot wall run the fence near the bandit camp, which is strange - and ruins and oppertunity for a cool
      *  entrance with a strike downward"). No wall that sheds him can be run on but along a drawn line (`FENCE_LINES`: the curve, and this leg with it), and neither can a piece under 1.2 m wide: so long pieces from the curve at z `z0` north along `x` to the corner at `z1`,
-     *  and from there west along `z1` to the opening at `x0`. Only their uppermost `cap` metres shed him: nobody stands on this fence either. He kicks off the first leg to the north-west, over the
+     *  and from there west along `z1` to the opening at `x0`. Their uppermost `cap` metres are pieces of their own, drawn as the points; he may catch and stand on them. He kicks off the first leg to the north-west, over the
      *  second, and comes down at the fire. The second lies farther from the path and lower than the curve did, so it is as much higher as it must be: the archer (`eye` over her floor) sees nobody `tall` on
      *  his way to the opening. `jamb`: from its west end a short piece like the curve's leads back to the opening's old edge, so the way in is no wider than it was. (Five places were tried, twelve kinds of player each: from this one all of them hit in 44 to 54 of 60, from x 63 and z -78.6 in 19 to 48: sakuraFence.test.ts) */
     straight: { x: 62, z0: -85.4, z1: -76.9, x0: 55.9, piece: 1.8, cap: 0.4, eye: 1.6, tall: 1.6, jamb: [55.87, -79.05] as P2 },
@@ -297,7 +298,7 @@ function watchPieces(P: Parts): { floor: number; pieces: WatchPiece[] } {
   const stand = (tag: string, high: number, x0: number, z0: number, x1: number, z1: number) => { const g = P.range(x0, z0, x1, z1); put(tag, true, x0, g.min - K.foot, z0, x1, g.max + high, z1); };
 
   const t = K.tower, foot = P.range(K.stair.x0, K.stair.z0, K.stair.x0, K.stair.z1).min, floor = mm(Math.max(foot + K.floor.up, P.range(t.x0, t.z0, t.x1, t.z1).max + K.floor.least)), under = floor + K.roof.under;
-  for (const x of [t.x0, t.x1 - K.post]) for (const z of [t.z0, t.z1 - K.post]) put('camp-watch-post', true, x, P.range(x, z, x + K.post, z + K.post).min - K.foot, z, x + K.post, under, z + K.post);
+  for (const x of [t.x0, t.x1 - K.post]) for (const z of [t.z0, t.z1 - K.post]) put('camp-watch-post', false, x, P.range(x, z, x + K.post, z + K.post).min - K.foot, z, x + K.post, under, z + K.post);
   put('camp-watch-floor', false, t.x0, floor - K.floor.thick, t.z0, t.x1, floor, t.z1);
   put('camp-watch-base', false, t.x0 + K.post, P.range(t.x0, t.z0, t.x1, t.z1).min - K.foot, t.z0 + K.post / 2, t.x1 - K.post, floor - K.floor.thick, t.z1 - K.post / 2);
   put('camp-watch-roof', false, t.x0, under, t.z0, t.x1, floor + K.roof.top, t.z1);
@@ -325,6 +326,7 @@ function watchPieces(P: Parts): { floor: number; pieces: WatchPiece[] } {
     for (let i = 1; i < line.length; i++) {
       const [a, b] = [line[i - 1], line[i]], x0 = Math.min(a[0], b[0]) - half, x1 = Math.max(a[0], b[0]) + half, z0 = Math.min(a[1], b[1]) - half, z1 = Math.max(a[1], b[1]) + half;
       if (gap && boxD(box3(x0, 0, z0, x1, 0, z1), ox, oz) < clear) continue;
+      // STAYS SHEDDING (`slideTop`): the Movement Audit's flown margins under `king-wall`, 16.25 m (#3568), are 3.11 m alone and 3.05 m launched off a red, less than 3.60 m
       stand('camp-watch-palisade', K.palisade.high, x0, z0, x1, z1);
       if (gap && inStraight([(x0 + x1) / 2, (z0 + z1) / 2])) pieces[pieces.length - 1].plant = 'before';
       else if (gap) pieces[pieces.length - 1].line = curveRuns().find(({ segs }) => segs.some(([p]) => p === a || (p[0] === a[0] && p[1] === a[1])))?.id;
@@ -342,9 +344,9 @@ function watchPieces(P: Parts): { floor: number; pieces: WatchPiece[] } {
       if (from < to) top = Math.max(top, Math.max(...[from, to].map((t) => floor + q.eye + (P.hf.height(px, pz) + q.tall - floor - q.eye) * t)));
     }
     top = mm(top);
-    // (on the line's leg this one sheds him as well: there he runs along the line only, or the plain wall's own run takes him first, dead straight, and ends where the curve begins)
-    put('camp-watch-run', x0 === q.x, x0, g.min - K.foot, z0, x1, top - q.cap, z1, 'after');
-    put('camp-watch-cap', true, x0, top - q.cap, z0, x1, top, z1, 'after');
+    // (OPEN, both: he may catch the top edge and stand up there, the Mechanics Lead fc8808a2. Never `climbable`: a smooth face is no way up)
+    put('camp-watch-run', false, x0, g.min - K.foot, z0, x1, top - q.cap, z1, 'after');
+    put('camp-watch-cap', false, x0, top - q.cap, z0, x1, top, z1, 'after');
     // (the leg by the approach goes on the first curve's line: one run from the one onto the other, and one face)
     if (x0 === q.x) for (const w of pieces.slice(-2)) w.line = FENCE_LINES[0];
   };
@@ -354,6 +356,7 @@ function watchPieces(P: Parts): { floor: number; pieces: WatchPiece[] } {
   }
   const [a, b] = K.screen;
   fence(inSteps([[a[0] + half, a[1]], [b[0] - half, b[1]]], K.palisade.step), false);
+  // STAYS SHEDDING (`slideTop`): the Movement Audit's flown margin under `king-wall`, 16.25 m (#3568), is 3.23 m alone, less than 3.60 m
   for (const [x, z] of K.carts) stand('camp-watch-cart', K.cart.high, x - K.cart.x / 2, z - K.cart.z / 2, x + K.cart.x / 2, z + K.cart.z / 2);
   return { floor, pieces };
 }
@@ -492,7 +495,6 @@ export function journeySakuraMaze(ctx: JourneyCtx): LegStructures {
     if (plant === 'before') { standing.push(box); continue; }
     const s = P.solid(box, 'wood', { tag, group: S.group });
     if (off) Object.assign(s, { climbable: false, slideTop: true, ...(tag === 'camp-watch-cart' ? { runSide: true } : {}) });
-    else if (tag === 'camp-watch-run') s.climbable = false;
     if (line) Object.assign(s, { runLineId: line });
     // (the roof, and the place to turn beside it, one riser under it: a heavy blow or a rush carries a bandit over the rim, the Mechanics Lead b7914a6f)
     const W = S.watch, turn = watch.floor + (W.roof.top * (W.steps.risers - 1)) / W.steps.risers;
@@ -691,6 +693,58 @@ export function closeKingWall(level: Level): void {
   const { back: { run: [x, z0, , z1], top, foot, id }, thick } = KING_WALL;
   if (level.solids.some((s) => s.id === id)) throw new Error(`the King's wall's last piece: solid ${id} is taken`);
   level.solids.splice(level.solids.map((s) => s.tag).lastIndexOf('king-wall') + 1, 0, { id, box: box3(x - thick / 2, foot, z0, x + thick / 2, top, z1), material: 'stone', tag: 'king-wall', group: SAKURA_MAZE.group, climbable: false, slideTop: true });
+}
+
+/** THE WATCHTOWER'S CROSSBEAMS: ledges he catches on the way up its outside (the user: "if you can jump and catch a ledge, then it's climbable — not sheer walls with no edges"; the Mechanics Lead fc8808a2) */
+export const WATCH_BEAMS = {
+  /** the first one's id; the others count down from it (-2600 is the south pond bridge's, the wood bridges end at -3099) */
+  firstId: -3200,
+  tag: 'watch-beam',
+  /** no step up the outside is higher: he jumps and catches 3.6 */
+  step: 3,
+  /** m out from the face: a mantle sets his middle 0.05 inside the edge, and half his body, 0.35, needs room before the wall */
+  deep: 0.45,
+  thick: 0.3,
+} as const;
+
+/** The beams, on the built level, from the tower's own pieces and the ground under them. Two sets, each at even heights between the lowest ground at its foot and the top over it: along the front, under the floor's edge and
+ *  the last treads of the stair; and round the head of the second flight, south, east and north. A call of its own at the end of `buildJourney`, as `closeKingWall` is: no other solid changes its number */
+export function addWatchBeams(level: Level): void {
+  const { firstId, tag, step, deep, thick } = WATCH_BEAMS, hf = new Heightfield(level.terrain);
+  const of = (what: string): Box3[] => level.solids.filter((s) => s.tag === `camp-watch-${what}`).map((s) => s.box);
+  type Plan = readonly [x0: number, z0: number, x1: number, z1: number];
+  const lowest = (plans: readonly Plan[]): number => {
+    let low = Infinity;
+    for (const [x0, z0, x1, z1] of plans) {
+      const n = Math.ceil((x1 - x0) / 0.25), m = Math.ceil((z1 - z0) / 0.25);
+      for (let i = 0; i <= n; i++) for (let k = 0; k <= m; k++) low = Math.min(low, hf.height(x0 + ((x1 - x0) * i) / n, z0 + ((z1 - z0) * k) / m));
+    }
+    return low;
+  };
+  const beams: Box3[] = [];
+  /** as many as it takes from the lowest ground under `plans(-Infinity)` to `top`; `plans(y)`: where the one at height y runs */
+  const lay = (top: number, plans: (y: number) => Plan[]): void => {
+    const low = lowest(plans(-Infinity)), n = Math.ceil((top - low) / step - 1e-9);
+    for (let i = 1; i < n; i++) { const y = mm(low + ((top - low) * i) / n); for (const [x0, z0, x1, z1] of plans(y)) beams.push(box3(mm(x0), mm(y - thick), mm(z0), mm(x1), y, mm(z1))); }
+  };
+  const [floor] = of('floor'), front = floor.min.z, foot = lowest([[floor.min.x, front - deep, floor.max.x, front]]);
+  // (into the posts' depth, for the boards under the floor stand back that far; and along the treads that are more than a step up themselves)
+  const west = Math.min(floor.min.x, ...of('stair').filter((b) => b.max.y - foot > step).map((b) => b.min.x));
+  lay(floor.max.y, () => [[west, front - deep, floor.max.x, front + SAKURA_MAZE.watch.post / 2]]);
+
+  const steps = of('steps');
+  if (steps.length) {
+    const top = Math.max(...steps.map((b) => b.max.y)), head = steps.filter((b) => b.max.y > top - 1e-6);
+    const east = Math.max(...head.map((b) => b.max.x)), south = Math.min(...head.map((b) => b.min.z)), north = Math.max(...head.map((b) => b.max.z));
+    // (on the north side only along those treads that stand higher than the beam)
+    lay(top, (y) => [[floor.max.x, south - deep, east, south], [east, south - deep, east + deep, north + deep], [Math.min(...steps.filter((b) => b.max.y > y).map((b) => b.min.x)), north, east, north + deep]]);
+  }
+  const laid = beams.map((box, i): Solid => ({ id: firstId - i, box, material: 'wood', tag, group: SAKURA_MAZE.group }));
+  for (const { id } of laid) if (level.solids.some((s) => s.id === id)) throw new Error(`the watchtower's beams: solid ${id} is taken`);
+  // (beside the camp's other pieces, so the last solid stays the last)
+  let last = level.solids.length - 1;
+  while (last >= 0 && !level.solids[last].tag?.startsWith('camp-watch-')) last--;
+  level.solids.splice(last + 1, 0, ...laid);
 }
 
 /** What only the assembly can do, once every piece is on (one call at the end of `buildJourney`): the old road ends at the glade

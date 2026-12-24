@@ -105,7 +105,8 @@ describe('the sakura maze: every place it takes or gives round the King’s fort
 
       const range = lateOwn(on, (q) => !!q.checks.fights?.some((f) => f.key.startsWith('SM-'))).solids;
       // (the King's wall's last piece is built after every other solid, so that none changes its number, `closeKingWall`: it is the maze's own by its tag)
-      const own = on.solids.filter((s) => within(s, range) || s.tag === 'king-wall'), isOwn = new Set(own);
+      // (and so are the watchtower's beams, `addWatchBeams`)
+      const own = on.solids.filter((s) => within(s, range) || s.tag === 'king-wall' || s.tag === 'watch-beam'), isOwn = new Set(own);
       expect(own.length).toBeGreaterThan(150);
       const V = valley(off, on, isOwn), isGone = new Set(V.gone);
       const inDomain = (s: Solid, fort: number) => { const d = domain(on, fort); return boxesOverlap(s.box, box3(d.x0, -1e4, d.z0, d.x1, 1e4, d.z1)); };
