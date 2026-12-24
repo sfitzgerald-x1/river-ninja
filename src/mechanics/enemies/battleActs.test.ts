@@ -910,6 +910,28 @@ function real(people: EnemySpawn[], acts: GardenAct[], waves: { ids: number[] }[
 const tower = (): EnemySpawn[] => TOWER.map((id, i) => who(id, i * 5 - 5, 36, 'archer'));
 
 describe('the real classes', () => {
+  it('a watching knight leaves every pressing place to the reds until he engages (`holdsOff`)', () => {
+    const fight = (keeper: boolean) => {
+      const ids = WALL[3], act: GardenAct = { company: ids, press: 4, maxAlive: 16, ...(keeper ? { keeper: K2, mains: [K2] } : {}) };
+      const f = real([who(K2, 0, 38, 'heavy'), ...ids.map((id, i) => who(id, i * 3 - 7.5, 12))], [act], [], []);
+      const knight = f.of(K2), watch = { on: true };
+      // Only his platform check and movement are simulated. The reds warn for real in both fights.
+      Object.assign(knight, { update() {}, holdsOff: () => watch.on });
+      let most = 0;
+      f.run(25, () => { most = Math.max(most, (f.turn() as unknown as Inside).places.size); });
+      return { f, most, watch, warnings: f.tells(...ids).length };
+    };
+    const none = fight(false), held = fight(true);
+    console.log('[battle] red warnings in 25 s, no keeper / watching knight:', none.warnings, held.warnings);
+    expect(none.warnings).toBeGreaterThan(0);
+    expect([none.most, held.most]).toEqual([4, 4]);
+    expect(Math.abs(held.warnings - none.warnings)).toBeLessThanOrEqual(1);
+    held.watch.on = false;
+    held.f.step();
+    const turn = held.f.turn();
+    expect([turn.mayPress(K2, held.f.w.sim.time, 2), (turn as unknown as Inside).places.has(K2)]).toEqual([true, false]);
+  });
+
   const actOne = () => real([...tower(), ...WALL[1].map((id, i) => who(id, i * 3 - 4.5, 16)), who(K2, 0, 30)], [{}, { keeper: K2 }], [{ ids: WALL[1] }], TOWER);
   it('act 1: four reds and three archers, one warning a lane, four at most press; three reds down and the keeper enters', () => {
     const f = actOne(), placed = () => (f.turn() as unknown as Inside).places.size;

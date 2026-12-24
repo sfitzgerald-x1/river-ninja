@@ -301,6 +301,8 @@ export function warpPost(ctx: SimContext, posts: readonly Vec3[]): Vec3 | null {
 /** What the runner asks of a member. `enter` and `skipEnter` are a KEEPER's (agreed with the Berserker, the Ronin and the Sorceress): the game calls `enter` as it shows his entrance, and gets
  *  the s it takes; the runner calls `skipEnter` as the entrance is released: whatever is left of it is over and he stands at `to`. After its end that must do nothing. */
 export type Member = Actor & {
+  /** Watching his platforms: still a main, but asking for neither the keeper's place nor a place in the ring. */
+  holdsOff?(): boolean;
   /** one of many (EnemySpawn.fodder), where his class says so itself */
   readonly fodder?: boolean;
   groupId?: number; hp?(): number; maxHp?(): number; awareness?(): string; notice?(ctx: SimContext, at: Vec3, reason: 'group'): void; rouse?(ctx: SimContext, at: Vec3): void; callOff?(ctx: SimContext): void;
@@ -691,9 +693,10 @@ class Garden {
     let now = this.duel?.on ?? this.keeper();
     const caster = this.acts[this.act - 1]?.caster;
     // (nor has one who stands by it: nobody would press from it)
-    if (now !== undefined && this.stands.has(now)) now = undefined;
-    if (big && (now === undefined || !up.has(now))) now = this.acts[this.act - 1].mains?.find((id) => up.has(id) && !this.stands.has(id) && !this.waiting.has(id) && !this.broken.has(id) && !this.far.has(id));
-    turn?.stage(now !== undefined && up.has(now) ? now : null, new Set([...this.called.keys()].filter((id) => id !== now && !this.broken.has(id) && !this.far.has(id) && (!up.has(id) || onFoot(up.get(id)!)))), this.acts[this.act - 1]?.press);
+    const watching = (id: number) => up.get(id)?.holdsOff?.();
+    if (now !== undefined && (this.stands.has(now) || watching(now))) now = undefined;
+    if (big && (now === undefined || !up.has(now))) now = this.acts[this.act - 1].mains?.find((id) => up.has(id) && !watching(id) && !this.stands.has(id) && !this.waiting.has(id) && !this.broken.has(id) && !this.far.has(id));
+    turn?.stage(now !== undefined && up.has(now) ? now : null, new Set([...this.called.keys()].filter((id) => id !== now && !watching(id) && !this.broken.has(id) && !this.far.has(id) && (!up.has(id) || onFoot(up.get(id)!)))), this.acts[this.act - 1]?.press);
     let share = caster !== undefined && this.casterHeld !== caster && up.has(caster) && this.landed.has(caster) && !this.broken.has(caster) && !this.stands.has(caster) ? caster : null;
     // Autumn's Sorceress is placed, not called, so she never enters `landed`. Only the act's own keeper can inherit the share, not a second or another main.
     if (caster === undefined && this.fellT === null) {
