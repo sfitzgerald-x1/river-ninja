@@ -15,6 +15,7 @@ import { NinjaActor } from '../../../mechanics/enemies';
 import { GARDEN, gardenProblems, type Member } from '../../../mechanics/enemies/battle';
 import { WALL_WAVE, WallWave } from '../../../mechanics/enemies/wallWave';
 import { battleProblems } from '../../../mechanics/shared/battle';
+import { inShrineQuiet } from '../../../mechanics/shared/shrineQuiet';
 import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
 import { GARDEN_BATTLE_GROUP, GARDEN_BATTLE_ON, GARDEN_PEOPLE as W, gardenStage, placeGardenBattle, type GardenStage } from './gardenBattle';
@@ -63,6 +64,20 @@ describe("the garden's battle on the finished level (seed 1)", () => {
     expect([built.battles?.some((q) => q.groupId === GARDEN_BATTLE_GROUP) ?? false, built.spawns.enemies.some((e) => e.id === W.sorceress)]).toEqual([false, true]);
     // THE CONTROL: one of the wave named twice is reported
     expect(gardenProblems({ ...b, waves: [{ ids: [W.wave1[0], W.wave1[0], W.wave1[1], W.wave1[2]] }, ...b.waves!.slice(1)] })).not.toEqual([]);
+  });
+
+  it("the entrance shrine's peace is the terrace with both its flights, his jumps with it, and nowhere else in the garden", () => {
+    const L = fought(3), c = L.checkpoints.find((q) => q.id === 23)!, H = P.terrace, top = H.top + up, foot = P.floor + up;
+    const quiet = (x: number, y: number, z: number) => inShrineQuiet(L, { x, y, z }, 0.001);
+    expect(c.quiet?.length).toBe(3);
+    expect([quiet(c.pos.x, c.pos.y, c.pos.z), quiet(c.pos.x, c.pos.y + 4.5, c.pos.z)], 'at the shrine, and jumping there').toEqual([true, true]);
+    for (const q of [H.up, H.floor, H.down]) for (const x of [q.x0 + 0.2, q.x1 - 0.2]) for (const z of [q.z0 + 0.2, q.z1 - 0.2]) for (const y of [foot, top, top + 4]) expect(quiet(x, y, z), `${x}, ${y}, ${z}`).toBe(true);
+    // (one step off the last tread, beside the terrace, and 14 m off in the open: battle ground, where every class's circle used to reach)
+    for (const [x, z] of [[(H.down.x0 + H.down.x1) / 2, H.down.z1 + 0.3], [H.floor.x1 + 0.3, H.floor.z1 - 1], [H.floor.x0 - 0.3, H.floor.z1 - 1], [c.pos.x, c.pos.z + 14]]) expect(quiet(x, foot, z), `${x}, ${z}`).toBe(false);
+    // no other shrine names one, and THE CONTROL: a ground that runs on over the terrace is reported
+    expect(L.checkpoints.filter((q) => q.quiet).map((q) => q.id)).toEqual([23]);
+    const b = L.battles!.find((q) => q.groupId === GARDEN_BATTLE_GROUP)!, F = H.floor;
+    expect(battleProblems({ ...L, battles: [{ ...b, ground: [...b.ground!, box3(F.x0, foot, F.z0, F.x1, top + 3, F.z1)] }] }).filter((m) => m.includes('quiet of shrine 23')).length).toBe(1);
   });
 
   /** the level with the berserker's leaves taken out, or standing */
