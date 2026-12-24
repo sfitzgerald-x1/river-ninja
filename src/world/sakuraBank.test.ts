@@ -1,0 +1,102 @@
+// THE EARTH BENCH UNDER THE SAKURA MAZE's TRAIL (`sakuraBank.ts`): off, the level as it was; on, the trail is level across from z -146 to -102 and runs into the
+// old ground without a step, nothing outside its own ground changes, the curving fence is the same to the byte, no new sheer face (> 70 deg, > 4 m), no new blade
+// (`terrainRibs`), no structure and no enemy's post on or beside the edited cells. Seed 1; the long form (`JOURNEY_LONG=1`): seeds 1–3.
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Level } from '../core/contract';
+import { Heightfield } from '../core/terrain';
+import { RELIEF_OF } from './ascent/build';
+import { buildJourney } from './ascent/journey';
+import { longForm } from './journey/mode';
+import { SAKURA_MAZE, sakuraTrail } from './journey/sakuraMaze';
+import { smoothWay } from './journey/smoothWay';
+import { reliefFeatures, sheerFaces, terrainRibs } from './relief';
+import { SAKURA_BANK as A, SAKURA_BANK_LAST, SAKURA_BANK_ON, sakuraBankLine } from './sakuraBank';
+
+const SHIPPED = SAKURA_BANK_ON.on;
+afterEach(() => void (SAKURA_BANK_ON.on = SHIPPED));
+const built = (seed: number, on: boolean): Level => {
+  SAKURA_BANK_ON.on = on;
+  return buildJourney(seed);
+};
+const deg = (v: number) => (Math.atan(v) * 180) / Math.PI;
+type P2 = readonly [number, number];
+
+/** at each point of the trail: its tilt across (over 2.4 m), its grade along */
+function walk(hf: Heightfield, pts: readonly P2[]): { z: number; cross: number; grade: number }[] {
+  return pts.slice(1, -1).map(([x, z], i) => {
+    const [a, b] = [pts[i], pts[i + 2]], l = Math.hypot(b[0] - a[0], b[1] - a[1]), tx = (b[0] - a[0]) / l, tz = (b[1] - a[1]) / l;
+    return { z, cross: deg(Math.abs(hf.height(x - tz * 1.2, z + tx * 1.2) - hf.height(x + tz * 1.2, z - tx * 1.2)) / 2.4), grade: Math.abs(hf.height(b[0], b[1]) - hf.height(a[0], a[1])) / l };
+  });
+}
+
+describe("the earth bench under the sakura maze's trail", () => {
+  it('its line is the trail as walked, from z -148 to z -100', () => {
+    const line = sakuraBankLine(), way = sakuraTrail();
+    expect([line[0][1], line.at(-1)![1]]).toEqual([A.stretch.z0, A.stretch.z1]);
+    for (const p of line.slice(1, -1)) expect(way.some((q) => q[0] === p[0] && q[1] === p[1]), `(${p})`).toBe(true);
+    expect(Math.min(...line.map((p) => p[0]))).toBeGreaterThanOrEqual(A.stretch.x0);
+  });
+
+  for (const seed of longForm() ? [1, 2, 3] : [1])
+    it(`seed ${seed}: level across, no step at its ends, nothing else moved`, () => {
+      const off = built(seed, false), was = JSON.stringify(off);
+      const on = built(seed, true), { cells, droppedTrunks, bankDecor, cleared } = { ...SAKURA_BANK_LAST };
+      expect(JSON.stringify(built(seed, false)) === was, 'off again after on').toBe(true);
+
+      const t = on.terrain, h0 = new Heightfield(off.terrain), h1 = new Heightfield(t), cs = t.cellSize;
+      const moved: P2[] = [], outside: string[] = [];
+      let most = 0;
+      t.heights.forEach((y, i) => {
+        const dy = Math.abs(y - off.terrain.heights[i]);
+        if (dy < 1e-9) return;
+        const x = t.originX + (i % t.cols) * cs, z = t.originZ + Math.floor(i / t.cols) * cs;
+        moved.push([x, z]);
+        most = Math.max(most, dy);
+        // (a whole cell round it changes)
+        if (x - cs < A.keep.x0 || z - cs < A.keep.z0 || z + cs > A.keep.z1) outside.push(`(${x}, ${z})`);
+      });
+      /** metres to the nearest edited cell: 0 on one */
+      const toEdited = (x: number, z: number) => Math.min(...moved.map(([a, b]) => Math.hypot(Math.max(0, Math.abs(x - a) - cs), Math.max(0, Math.abs(z - b) - cs))));
+
+      const trail = sakuraTrail().filter(([x, z]) => x > A.stretch.x0 && z > -149 && z < -97);
+      const [w0, w1] = [walk(h0, trail), walk(h1, trail)];
+      const cross = (w: typeof w0) => Math.max(...w.filter((q) => q.z >= -146 && q.z <= -102).map((q) => q.cross));
+      const grade = (w: typeof w0) => Math.max(...w.map((q) => q.grade));
+      const side = smoothWay(SAKURA_MAZE.sides.camp2), steep = (h: Heightfield) => Math.max(...side.map(([x, z]) => h.slopeDeg(x, z)));
+
+      const posts = on.spawns.enemies.flatMap((e) => [e.pos, ...(e.patrol ?? [])].map((p) => ({ id: e.id, d: toEdited(p.x, p.z) }))).sort((a, b) => a.d - b.d);
+      const faces = (l: Level) => sheerFaces(l, reliefFeatures(RELIEF_OF.get(l)!).inFeature).map((f) => `(${f.x}, ${f.z}) ${f.h.toFixed(1)} m`);
+      const ribs = (l: Level) => terrainRibs(l, reliefFeatures(RELIEF_OF.get(l)!).ribExempt);
+      const oldRibs = new Set(ribs(off).map((q) => `${q.x},${q.z}`)), newRibs = ribs(on).filter((q) => !oldRibs.has(`${q.x},${q.z}`));
+      const fence = (l: Level) => JSON.stringify(l.solids.filter((s) => s.tag?.startsWith('camp-watch')));
+      const stones = on.decor.filter((d) => d.tag === 'sakura-bank').length;
+
+      console.log(
+        `SAKURA BANK seed ${seed}: ${cells} vertices (up to ${most.toFixed(2)} m); cross ${cross(w0).toFixed(1)}° -> ${cross(w1).toFixed(1)}°, grade ${(grade(w0) * 100).toFixed(0)}% -> ${(grade(w1) * 100).toFixed(0)}%; ` +
+        `camp 2's side path ${steep(h0).toFixed(0)}° -> ${steep(h1).toFixed(0)}°; droppedTrunks ${droppedTrunks}, bankDecor ${bankDecor} (${stones} stones in the level); ` +
+        `faces ${faces(on).length}, new blades ${newRibs.length}, structures ${cleared?.structures.length}; nearest post #${posts[0].id} ${posts[0].d.toFixed(2)} m`,
+      );
+
+      expect(moved.length).toBe(cells);
+      expect(cells).toBeGreaterThan(100);
+      expect(outside, 'ground changed outside `keep`').toEqual([]);
+      expect(cross(w0), 'it was tilted').toBeGreaterThan(20);
+      expect(cross(w1)).toBeLessThanOrEqual(6);
+      // (no step at z -148 or z -100, nor anywhere between)
+      expect(grade(w1)).toBeLessThanOrEqual(A.maxGrade + 0.04);
+      expect(steep(h1), "camp 2's side path can be walked").toBeLessThanOrEqual(38);
+
+      expect(faces(on)).toEqual(faces(off));
+      expect(newRibs).toEqual([]);
+      expect(cleared?.structures).toEqual([]);
+      const row = Math.ceil((-98 - t.originZ) / cs) * t.cols;
+      expect(JSON.stringify(t.heights.slice(row)) === JSON.stringify(off.terrain.heights.slice(row)), 'the ground from z -98 on').toBe(true);
+      expect(fence(off).length).toBeGreaterThan(1000);
+      expect(fence(on) === fence(off), 'the curving fence and its camp').toBe(true);
+
+      // (the Mechanics Lead's standing row)
+      expect(posts.filter((q) => q.d < 3), 'posts and patrols within 3 m of an edited cell').toEqual([]);
+      expect(bankDecor).toBeGreaterThan(10);
+      expect(stones).toBeGreaterThan(0);
+    }, 600_000);
+});

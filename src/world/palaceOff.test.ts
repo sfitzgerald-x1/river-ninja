@@ -50,6 +50,7 @@ import { FALLS_HILL_ON } from './fallsHill';
 import { KING_ROCK_ON } from './kingRock';
 import { PALACE_GROUND_ON } from './relief';
 import { RING_GROUND_ON } from './ringGround';
+import { SAKURA_BANK_ON } from './sakuraBank';
 import { SAKURA_GROUND_ON } from './sakuraGround';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
 
@@ -93,6 +94,7 @@ const LATER: Record<string, { on: boolean }> = {
   POND_CROSSING_ON,
   POND_SOUTH_ON,
   RING_GROUND_ON,
+  SAKURA_BANK_ON,
   SAKURA_GROUND_ON,
   SAKURA_MAZE_ON,
   WAYSTATION_SHRINE_GONE,
