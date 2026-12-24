@@ -1920,7 +1920,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     }
     const obscured = !this.seenByCamera(ctx, this.pos);
     if (this.deckStillFor >= 2.2 - 1e-6 && this.act === 'none') {
-      const to = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4);
+      const to = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4) ?? this.deckWarpFallback(ctx, P);
       if (to) {
         this.deckAnchor = null;
         this.deckStillFor = 0;
