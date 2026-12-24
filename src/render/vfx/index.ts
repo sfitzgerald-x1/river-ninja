@@ -272,7 +272,9 @@ export class InkVfx implements VfxSystem {
   private readonly gusts = new Set<EntranceWind>();
   private readonly slides = new Map<number, EntranceWind>();
   private skippedWind = false;
+  private winterCuts = 0;
   private stopWind() {
+    this.winterCuts = 0;
     for (const spray of this.slides.values()) spray.dispose();
     this.slides.clear();
     for (const gust of this.gusts) gust.dispose();
@@ -1392,7 +1394,9 @@ export class InkVfx implements VfxSystem {
         if (this.skippedWind || !this.scene) return;
         if ((e.cue === 'swipe' && (e.id === 'garden-samurai' || e.id === 'garden-ronin')) ||
             (e.cue === 'wave' && e.id === 'garden-sorceress')) {
-          this.gusts.add(new EntranceWind(this.scene, e, this.level?.solids ?? []));
+          // Warm blade cuts low first, then Ash high as their slides cross.
+          const high = e.id === 'garden-ronin' && this.winterCuts++ === 1;
+          this.gusts.add(new EntranceWind(this.scene, e, this.level?.solids ?? [], high));
         }
       }),
       ...this.offscreen.attach(bus), ...this.wells.attach(bus, () => this.eventTime?.() ?? this.previousTime ?? 0),

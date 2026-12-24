@@ -71,6 +71,24 @@ describe('seasonal entrance wind on a frozen sim clock', () => {
     bus.emit('bossEntranceCue',{id:'garden-ronin',cue:'skipped',pos});
     expect(sprays()).toHaveLength(0); vfx.update(.02,actors,0); expect(sprays()).toHaveLength(0);
   });
+  it('the second crossing blade cuts higher; both leave the warning batches untouched', () => {
+    const { scene,camera,vfx,bus,stamps,ribbons,drops } = harness(); camera.userData.cinematic = true;
+    const id = 'garden-ronin';
+    const cut = () => {
+      const before = scene.children.length;
+      bus.emit('bossEntranceCue',{id,cue:'swipe',pos,seconds:.35});
+      const blade = scene.children[before] as T.Mesh<T.BufferGeometry>;
+      blade.geometry.computeBoundingBox();
+      return blade;
+    };
+    const low = cut(), high = cut();
+    vfx.update(.14,[],0);
+    expect(high.geometry.boundingBox!.max.y + high.position.y).toBeGreaterThan(low.geometry.boundingBox!.max.y + low.position.y);
+    for (const blade of [low,high]) expect(blade.geometry.drawRange.count).toBe(blade.geometry.index!.count);
+    expect([stamps.count,ribbons.count,drops.count]).toEqual([0,0,0]);
+    bus.emit('bossEntranceCue',{id,cue:'skipped',pos});
+    expect([low.parent,high.parent]).toEqual([null,null]);
+  });
   it('autumn rolls without warnings, expires on frame time or ends at control return', () => {
     const { scene,camera,vfx,bus,stamps,ribbons } = harness();
     const id = 'garden-sorceress', wave = () => scene.getObjectByName(id+' entrance wind');
