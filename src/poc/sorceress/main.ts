@@ -398,7 +398,7 @@ const loop = new Loop({
     if (she && !inkHer) standIn.show(she);
     else standIn.root.visible = false;
     signs.show(she, ps, t, showSigns);
-    waveSign.show();
+    if (showSigns) waveSign.show();
     vfx.update(dt, views, t, ps, fireField(sim.physics).views());
     hud.update(frameDt, buildHudView(sim.actors, player, false));
     stage.renderer.render(stage.scene, stage.camera);

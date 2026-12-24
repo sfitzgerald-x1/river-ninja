@@ -1,6 +1,6 @@
 // THE SORCERESS's numbers, her ward, her three lights, her burst and her Petal Tsunami (docs: the Mechanics Lead's page on her). What she shares with the
 // sorcerer (height, distances, how she gives ground, how blows set a charge back) is read from his SORCERER and CLOSE, never copied.
-import type { Actor, HitInfo, ProjectileLike, ProjectileView, SimContext } from '../../core/contract';
+import type { Actor, HitInfo, ProjectileLike, ProjectileView, SimContext , PetalWaveView } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { boxCenter, closestPointOnBox, dist3, forwardFromYaw, inflateBox, norm3, rightFromYaw, segmentBox } from '../../core/math';
 import { deliverHit, isThrownHit, makeHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
