@@ -11,11 +11,13 @@ import { buildJourney } from './ascent/journey';
 import { AUTUMN_BANK_ON } from './autumnBank';
 import { BANDIT_MOAT_ON } from './banditMoat';
 import { CAMPFIRE_GROUND_ON } from './campfireGround';
+import { COVE_RIM_ON } from './coveRim';
 import { EMPRESS_DEN_ON } from './empressDen';
 import { FALLS_HILL_ON } from './fallsHill';
 import { FORK_BANK_ON } from './forkBank';
 import { KING_ROCK_ON } from './kingRock';
 import { GATEKEEPERS_ON } from './journey/gatekeepers';
+import { SUMMER_TOWN_ON } from './journey/summerTown';
 import { PALACE_CREASE_ON } from './palaceGround';
 import { PALACE_RIM_ON } from './palaceRim';
 import { PALACE_SLOPE_ON } from './palaceSlope';
@@ -23,6 +25,7 @@ import { EMPRESS_GROUND_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, LATE_EDITS, PALA
 import { RING_GROUND_ON } from './ringGround';
 import { SAKURA_BANK_ON } from './sakuraBank';
 import { SAKURA_GROUND_ON } from './sakuraGround';
+import { WATCH_CRAGS_ON } from './watchCrags';
 
 /** `points`: the least that must change; `by`: the least of the largest change, m */
 // (`points` and `by`: about three quarters of what each moves on seed 1, measured 2026-12-23, so that half an edit is red as well; the palace's crease is
@@ -41,8 +44,11 @@ const EDITS: { name: string; on: { on: boolean }; points: number; by: number }[]
   { name: 'the rock by the Bandit King’s road', on: KING_ROCK_ON, points: 19, by: 9.4 },
   { name: 'the moat round the Bandit King’s fort', on: BANDIT_MOAT_ON, points: 236, by: 14.8 },
   { name: 'the clearing for the den', on: EMPRESS_DEN_ON, points: 189, by: 6.2 },
+  // (reckoned from the shape, not yet measured: three quarters of the east part's 116 points. With the west part in `buildJourney` about 260 move: then 195)
+  { name: 'the crags by the Watch and the waterfall', on: WATCH_CRAGS_ON, points: 87, by: 20 },
   { name: 'the bench under the far bank’s trail', on: AUTUMN_BANK_ON, points: 225, by: 4.3 },
   { name: 'the earth benches under the autumn paths', on: FORK_BANK_ON, points: 160, by: 6.3 },
+  { name: "the rocky lip above the Hollow Ronin’s cemetery cove", on: COVE_RIM_ON, points: 60, by: 3.0 },
   { name: 'the spawn valley', on: SPAWN_VALLEY_ON, points: 740, by: 46 },
   { name: 'the temple’s summit', on: TEMPLE_SUMMIT_ON, points: 540, by: 58 },
   { name: 'the palace’s ground', on: PALACE_GROUND_ON, points: 1060, by: 23 },
@@ -57,9 +63,10 @@ afterAll(() => EDITS.forEach((e, i) => (e.on.on = were[i])));
 function ground(off?: { on: boolean }): TerrainData {
   for (const e of EDITS) e.on.on = e.on !== off;
   // (the guards of the fortress's main gate move no ground, and without the fortress's there is no such gate: the build throws)
-  const guards = GATEKEEPERS_ON.on;
+  const guards = GATEKEEPERS_ON.on, town = SUMMER_TOWN_ON.on;
   if (off === FORTRESS_GROUND_ON) GATEKEEPERS_ON.on = false;
-  try { return buildJourney(1).terrain; } finally { GATEKEEPERS_ON.on = guards; }
+  if (off === FALLS_HILL_ON || off === RING_GROUND_ON) SUMMER_TOWN_ON.on = false;
+  try { return buildJourney(1).terrain; } finally { GATEKEEPERS_ON.on = guards; SUMMER_TOWN_ON.on = town; }
 }
 let whole: TerrainData | null = null;
 

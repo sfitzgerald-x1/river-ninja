@@ -28,7 +28,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { clamp, distXZ, forwardFromYaw } from '../../core/math';
 import { emitGroundTellEnd, LIT_FLARE, padField, WEDGE_PAD } from '../boss/groundTells';
 import { squadFor, type Squad } from '../enemies';
-import { battleOf, edgeBetween, onGround, ownGround, standsBy } from '../shared/battle';
+import { battleOf, edgeBetween, feetOfThrow, onGround, ownGround, standsBy } from '../shared/battle';
 import { deliverHit, makeHit, NO_HIT } from '../shared/damage';
 import type { AlertReason, EnemyActor, EnemyDeps } from '../shared/enemy';
 import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -249,7 +249,8 @@ export class WraithActor implements EnemyActor {
     // (deliverHit turns such a blow itself; this holds for one that comes another way)
     if (this.battle && standsBy(ctx.physics, this)) return NO_HIT;
     const attacker = ctx.actors.find((a) => a.id === hit.attackerId);
-    const from = (hit as { thrownFrom?: Vec3 }).thrownFrom ?? attacker?.pos ?? ctx.player?.pos ?? null;
+    const thrown = (hit as { thrownFrom?: Vec3 }).thrownFrom;
+    const from = thrown ? feetOfThrow(thrown) : (attacker?.pos ?? ctx.player?.pos ?? null);
     const across = !!this.battle && !!from && edgeBetween(ctx, this, { id: hit.attackerId, pos: from });
     const onOwnGround = !!from && this.inGround(from) && !across;
 

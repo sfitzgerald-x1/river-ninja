@@ -3,7 +3,7 @@
 // it never reads the player's live position otherwise. Deals every hit through shared/damage deliverHit.
 // Numbers come from shared/tuning NINJA / MOVE; NINJA_AI holds the few behaviour timings the table does not cover.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, ProjectileLike, SimContext, SurfaceKind } from '../../core/contract';
-import { battleOf, closedGround, edgeBetween, standsBy, wrongSide } from '../shared/battle';
+import { battleOf, closedGround, edgeBetween, feetOfThrow, standsBy, wrongSide } from '../shared/battle';
 import { TURN } from '../shared/turn';
 import { ACTIVATION, BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
@@ -299,6 +299,9 @@ function manoeuvringIn(ctx: SimContext): NinjaActor[] {
   return c.list;
 }
 
+/** Health of a red who is one of many (EnemySpawn.fodder, not in the contract yet): at most so much. */
+export const FODDER_HP = 20;
+
 /** GUARD BOX helpers: XZ only, edges inside. */
 const insideBox = (p: Vec3, b: Box3): boolean => p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
 const clampToBox = (p: Vec3, b: Box3): Vec3 => ({ x: clamp(p.x, b.min.x, b.max.x), y: p.y, z: clamp(p.z, b.min.z, b.max.z) });
@@ -590,6 +593,8 @@ export class NinjaActor implements EnemyActor {
   ) {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
+    // (a red has never read `debugHp`, the bosses' own; where one is set it is a test's, and his health is left alone)
+    if ((spawn as EnemySpawn & { fodder?: boolean }).fodder && spawn.debugHp === undefined) this.health.hp = this.health.max = Math.min(this.health.max, FODDER_HP);
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.spawnPos = { ...spawn.pos };
@@ -1428,7 +1433,7 @@ export class NinjaActor implements EnemyActor {
     if (!this.dead && ears.lastSeq > this.heardSeq) {
       for (const im of ears.impacts) {
         if (im.seq <= this.heardSeq) continue;
-        if (!this.lurking && (this.aware === 'unaware' || this.aware === 'suspicious') && ctx.player && im.ownerId === ctx.player.id && dist3(im.pos, this.pos) <= STEALTH.noiseImpact && !edgeBetween(ctx, this, im.from ? { id: ctx.player.id, pos: im.from } : ctx.player))
+        if (!this.lurking && (this.aware === 'unaware' || this.aware === 'suspicious') && ctx.player && im.ownerId === ctx.player.id && dist3(im.pos, this.pos) <= STEALTH.noiseImpact && !edgeBetween(ctx, this, im.from ? { id: ctx.player.id, pos: feetOfThrow(im.from) } : ctx.player))
           this.hearImpact(ctx, im);
       }
       this.heardSeq = ears.lastSeq;

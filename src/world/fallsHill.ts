@@ -19,7 +19,7 @@ import type { LevelBuilder } from './builder';
 import { valueNoise } from './noise';
 import { closeNotches, crowded } from './rockNotch';
 
-export const FALLS_HILL_ON = { on: false };
+export const FALLS_HILL_ON = { on: true };
 
 export const FALLS_HILL = {
   /** the last low column of the camp's floor by z (linear between, rounded to the grid): the face stands between it and the next */

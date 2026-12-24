@@ -5,8 +5,9 @@
 // CAN HURT (the Lead, 2101ab78); the one exception is that attack already warned of before he crossed it. Won, it is ordinary ground again. 10 s outside in one attempt: enemies/battle.ts.
 // Everything here is about the PLAYER and one enemy; in a level without battles the first check returns.
 import type { Actor, Battle, EnemySpawn, Level, SimContext } from '../../core/contract';
-import type { Box3, Vec3 } from '../../core/math';
-import { riverSample, type PhysicsWorld } from '../../core/physics';
+import { BODY_SIZE, CROUCH_HEIGHT } from '../../core/contract';
+import { box3, clamp, type Box3, type Vec3 } from '../../core/math';
+import { PhysicsWorld, riverSample } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
 import { huntsOver, overlooking, QUIET_PLACES } from './battleOverlook';
 import type { ShrineQuiet } from './shrineQuiet';
@@ -71,6 +72,18 @@ export type GardenActV2 = NonNullable<Battle['acts']>[number] & { ground?: Box3[
 export type GardenBattleV2 = Omit<Battle, 'acts'> & { starts?: Box3; strip?: number; acts?: GardenActV2[] };
 const actGrounds = (b: Battle): Box3[] => (b as GardenBattleV2).acts?.flatMap((a) => a.ground ?? []) ?? [];
 
+/** One of Battle.passage (until `above` and `refill` are in the contract; each absent = as it was). `above`: only feet at or above it are in the passage, and they are outside even where `ground` lies
+ *  under it at the same x/z (the roofs over the stage). `refill`: s on the ground without a break before a visit has its free stretch again (enemies/battle.ts). */
+export interface BattlePassageV2 { readonly boxes: readonly Box3[]; readonly below?: number; readonly above?: number; readonly grace?: number; readonly refill?: number }
+/** Are feet at x/z and height `y` in this passage? (No height given: in one with `above` nobody is.) */
+export function inPassage(p: BattlePassageV2, x: number, z: number, y?: number): boolean {
+  return onGround(p.boxes, x, z) && (p.below === undefined || y === undefined || y < p.below) && (p.above === undefined || (y !== undefined && y >= p.above));
+}
+/** One of Battle.standBy (until `on` and `also` are in the contract, and `fallen` may be left out). He joins by whichever comes first: `fallen` of the others are down; the player's feet stand in one of
+ *  `on` (hanging from it does not count); one of `also`, members' ids, is struck or falls; or he is struck himself. */
+export interface StandByV2 { readonly id: number; readonly fallen?: number; readonly on?: readonly Box3[]; readonly also?: readonly number[] }
+const passagesOf = (b: Battle): readonly BattlePassageV2[] | undefined => b.passage;
+
 const EVER = new WeakMap<Battle, readonly Box3[]>();
 /** Its ground with all those parts, whoever lives: where its MEMBERS may stand (the Sorceress on the tower stays in the fight when the archers are dead). */
 function everGround(b: Battle): readonly Box3[] | undefined {
@@ -85,20 +98,22 @@ function allGround(b: Battle): readonly Box3[] | undefined {
   const more = actGrounds(b);
   return more.length ? [...(everGround(b) ?? []), ...more] : everGround(b);
 }
+/** Its ground and every act's, each box `strip` m wider on every side; empty: it has no strip. */
+function stripOf(b: Battle): Box3[] {
+  const { strip: s = 0 } = b as GardenBattleV2;
+  return b.ground && s > 0 ? [...b.ground, ...actGrounds(b)].map((q): Box3 => ({ min: { x: q.min.x - s, y: q.min.y, z: q.min.z - s }, max: { x: q.max.x + s, y: q.max.y, z: q.max.z + s } })) : [];
+}
 const MEMBERS = new WeakMap<Battle, readonly Box3[]>();
 /** Where its members may stand: all of that and the strip round it (else he would be out of every blade's reach there). Not the open act's alone: whoever waits in another quarter for his act is not astray. */
 function memberGround(b: Battle): readonly Box3[] | undefined {
   const { strip: s = 0, acts } = b as GardenBattleV2;
   if (!b.ground || !(s > 0 || acts?.some((a) => a.ground))) return everGround(b);
   let all = MEMBERS.get(b);
-  if (!all) {
-    const wide = s > 0 ? [...b.ground, ...actGrounds(b)].map((q): Box3 => ({ min: { x: q.min.x - s, y: q.min.y, z: q.min.z - s }, max: { x: q.max.x + s, y: q.max.y, z: q.max.z + s } })) : [];
-    MEMBERS.set(b, (all = [...allGround(b)!, ...wide]));
-  }
+  if (!all) MEMBERS.set(b, (all = [...allGround(b)!, ...stripOf(b)]));
   return all;
 }
 const ACT_GROUND = new WeakMap<PhysicsWorld, Map<number, readonly Box3[]>>();
-/** (the runner's) The ground of the act that is open, while the battle is fought; null: none is. With it goes the strip (Battle.strip). */
+/** (the runner's) The ground of the act that is open, while the battle is fought (between two acts: of all of them); null: none is. With it goes the strip (Battle.strip). */
 export function setActiveActGround(world: PhysicsWorld, groupId: number, boxes: readonly Box3[] | null): void {
   let all = ACT_GROUND.get(world);
   if (!all) ACT_GROUND.set(world, (all = new Map()));
@@ -116,9 +131,11 @@ export function setGroundPartOff(world: PhysicsWorld, groupId: number, index: nu
   else s.delete(index);
 }
 /** On this battle's ground as it is now, for the PLAYER (and an outsider): its `ground`, and every part one of whose `ids` lives. With `part.above`, only feet at or above it are on the part (so standing/jumping beneath a balcony stays on `ground`).
- *  While an act is open: that act's ground, and the strip round it (`strip` false: without it), but for a passage and a part that is closed: those stay outside, however near. Before one that has a mark begins: the mark. */
+ *  While an act is open: that act's ground, and the strip round it (`strip` false: without it), but for a passage and a part that is closed: those stay outside, however near. Before one that has a mark begins: the mark.
+ *  In a passage with `above` he is outside whatever lies under it; below that height it is not there. */
 export function onActiveGround(world: PhysicsWorld, b: Battle, x: number, z: number, y?: number, strip = true): boolean {
   if (!b.ground) return false;
+  if (passagesOf(b)?.some((q) => q.above !== undefined && inPassage(q, x, z, y))) return false;
   const act = ACT_GROUND.get(world)?.get(b.groupId), v2 = b as GardenBattleV2;
   if (!act && v2.starts) return onGround([v2.starts], x, z);
   const parts = groundParts(b);
@@ -138,8 +155,10 @@ export function onActiveGround(world: PhysicsWorld, b: Battle, x: number, z: num
   }
   if (onGround(act ?? b.ground, x, z)) return true;
   if (!act || !strip || !v2.strip || shut || !onGround(act, x, z, v2.strip)) return false;
-  return !b.passage?.some((q) => onGround(q.boxes, x, z) && (q.below === undefined || y === undefined || y < q.below));
+  return !passagesOf(b)?.some((q) => inPassage(q, x, z, y));
 }
+/** One that begins on a mark (`starts`) and has not: its mark is there for the player alone. */
+const unbegun = (world: PhysicsWorld, b: Battle): boolean => !!(b as GardenBattleV2).starts && !ACT_GROUND.get(world)?.has(b.groupId);
 
 const WON = new WeakMap<PhysicsWorld, Set<number>>();
 /** (the runner's: enemies/battle.ts) */
@@ -224,6 +243,7 @@ export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: numb
     const cs = companiesOf(b);
     if (!cs) {
       const mine = b.groupId === g;
+      if (!mine && !his && unbegun(world, b)) continue; // (an outsider walks over the mark as over any floor)
       if (b.ground && (mine && !his ? onGround(memberGround(b)!, x, z) : onActiveGround(world, b, x, z, y)) !== mine) return true;
     } else if (b.groupId !== g) {
       if (onCompanies(world, b.groupId, cs, x, z)) return true;
@@ -266,12 +286,18 @@ export function keepsToEdge(world: PhysicsWorld, enemy: Actor): boolean {
   }
   return keeps;
 }
+/** m a throw begins over his feet: the motor's chest (0.6 of his height, 1.02), where every star and bolt is let go. */
+export const THROW_CHEST_Y = BODY_SIZE.player.height * 0.6;
+/** A THROW IS ASKED BY HIS FEET, NOT HIS CHEST (the Lead, ae93a3d8, 664ad19b): else who throws at the top of a jump under a roof is 'on' it 1.02 m sooner than by his feet.
+ *  A crouched throw is judged ~0.39 m low (a hit does not say whether he crouched), so `above` is set at least 0.4 m below the floor it stands for.
+ *  (The 1e-6: feet at exactly `above` are on it, whatever adding and taking off the chest's height has rounded.) */
+export const feetOfThrow = (from: Vec3): Vec3 => ({ x: from.x, y: from.y - THROW_CHEST_Y + 1e-6, z: from.z });
 /** A hit of the player's across it, on an enemy who keeps to it; any other is an ordinary enemy to him, wherever the two stand. A THROW belongs to the place he let it go from (`from`: the hit's `thrownFrom`; the Lead, 427046ef, as in the
- *  Shogun's hall): thrown on the ground it counts although he has stepped out, thrown from outside it is turned although he has stepped in.
+ *  Shogun's hall): thrown on the ground it counts although he has stepped out, thrown from outside it is turned although he has stepped in. Its height is asked by his feet (feetOfThrow).
  *  Everything else, ground he left burning too, belongs to where he stands as it lands. */
 export const hitCrossesEdge = (ctx: SimContext, target: Actor, attackerId: number, from?: Vec3): boolean =>
   !!ctx.level.battles && !!ctx.player && attackerId === ctx.player.id && target.faction === 'enemy'
-  && edgeBetween(ctx, target, from ? { id: attackerId, pos: from } : ctx.player);
+  && edgeBetween(ctx, target, from ? { id: attackerId, pos: feetOfThrow(from) } : ctx.player);
 /** For Steering.closed: a step that would take this enemy over to the wrong side (one that is there may walk back). Undefined: no battles. */
 export function closedGround(world: PhysicsWorld, enemy: object): ((from: Vec3, x: number, z: number) => boolean) | undefined {
   return world.level.battles && ((from, x, z) => wrongSide(world, enemy, x, z) && !wrongSide(world, enemy, from.x, from.z));
@@ -311,15 +337,17 @@ const DEEP = 0.9, BESIDE = 2;
 const RETURN_IN = 0.5;
 /** A place with deep water (a river's, or a 'deepWater' zone) on this ground or beside it. Zones exactly; rivers every half metre, the edges
  *  included (a deep spot smaller than that is not found: nobody could stand in it). The land under
- *  the water is the terrain alone: ground on a deck or a bridge over deep water is refused too, though nobody could fall in there. */
-function deepWater(level: Level, ground: readonly Box3[]): { x: number; z: number } | null {
+ *  the water is the terrain alone: ground on a deck or a bridge over deep water is refused too, though nobody could fall in there.
+ *  `only`: the zones that only give back (`returnOnly`), or everything but them; absent: both. */
+function deepWater(level: Level, ground: readonly Box3[], only?: 'returning' | 'water'): { x: number; z: number } | null {
   const land = new Heightfield(level.terrain);
   for (const b of ground) {
     const x0 = b.min.x - BESIDE, x1 = b.max.x + BESIDE, z0 = b.min.z - BESIDE, z1 = b.max.z + BESIDE;
     // (a zone that only gives back whoever comes down behind a wall, Zone.returnOnly, is passed over, as by everything that looks ahead: but not where it reaches onto the ground itself)
     const onto = (q: Box3, k: 'x' | 'z') => Math.min(q.max[k], b.max[k]) - Math.max(q.min[k], b.min[k]) > Math.min(RETURN_IN, (b.max[k] - b.min[k]) / 2);
-    for (const { kind, box: q, returnOnly } of level.zones) if (kind === 'deepWater' && q.min.x <= x1 && q.max.x >= x0 && q.min.z <= z1 && q.max.z >= z0 && (!returnOnly || (onto(q, 'x') && onto(q, 'z'))))
+    for (const { kind, box: q, returnOnly } of level.zones) if (kind === 'deepWater' && (!only || (only === 'returning') === !!returnOnly) && q.min.x <= x1 && q.max.x >= x0 && q.min.z <= z1 && q.max.z >= z0 && (!returnOnly || (onto(q, 'x') && onto(q, 'z'))))
       return { x: Math.max(q.min.x, x0), z: Math.max(q.min.z, z0) };
+    if (only === 'returning') continue;
     const nx = Math.ceil((x1 - x0) / 0.5), nz = Math.ceil((z1 - z0) / 0.5);
     for (let i = 0; i <= nx; i++) for (let k = 0; k <= nz; k++) {
       const x = Math.min(x0 + i * 0.5, x1), z = Math.min(z0 + k * 0.5, z1);
@@ -442,12 +470,15 @@ export function battleProblems(level: Level): string[] {
       });
     }
     if (b.opening?.first !== undefined && !member(b.opening.first)) out.push(`${name}: opening.first ${b.opening.first} is not one of its members.`);
-    for (const s of b.standBy ?? []) {
+    for (const s of (b.standBy ?? []) as readonly StandByV2[]) {
       const m = members.find((e) => e.id === s.id);
       if (!m) out.push(`${name}: standBy ${s.id} is not one of its members.`);
-      else if (!(s.fallen >= 1 && s.fallen <= others)) out.push(`${name}: standBy ${s.id} waits for ${s.fallen} fallen, but it must be 1 to ${others}.`);
+      else if (s.fallen === undefined && !s.on?.length) out.push(`${name}: standBy ${s.id} has neither a number of fallen nor a place (on) that makes him join.`);
+      else if (s.fallen !== undefined && !(s.fallen >= 1 && s.fallen <= others)) out.push(`${name}: standBy ${s.id} waits for ${s.fallen} fallen, but it must be 1 to ${others}.`);
       else if (b.up && m.ambush?.unseen)
         out.push(`${name}: standBy ${s.id} waits unseen in a battle with up; Squad.mayRise counts a standing-by member as up, so an unseen white may not stand by when up is set.`);
+      for (const id of s.also ?? []) if (!member(id)) out.push(`${name}: standBy ${s.id} also joins for ${id}, who is not one of its members.`);
+      if (s.on?.length && all && s.on.some((box) => !overlap([box], all))) out.push(`${name}: standBy ${s.id} has a place (on) that does not touch the battle's ground.`);
     }
     if (b.standBy?.some((s) => s.id === b.opening?.first)) out.push(`${name}: ${b.opening!.first} is to attack first, but he stands by.`);
     for (const part of parts) if (part.members.length && part.members.every((e) => b.standBy?.some((s) => s.id === e.id))) out.push(`${part.name}: all its members stand by, so nobody fights.`);
@@ -465,7 +496,78 @@ export function battleProblems(level: Level): string[] {
     if (b.well && !grounded) out.push(`${name} has a well but no ground.`);
     (b as GardenBattleV2).acts?.forEach((a, i) => a.ground && !a.ground.length && out.push(`${name}: act ${i + 1} has an empty ground.`));
     for (const part of parts) if (part.ground) out.push(...groundProblems(level, b, part, part.ground));
+    out.push(...stripProblems(level, b));
   }
+  return out;
+}
+/** m between two looks along the way out to a strip place, and how high a step he walks up there. */
+const LOOK = 0.5, STEP_UP = 0.5;
+/** m inside the edge at which the ground's floor is looked for: a wall on the edge itself has its top there, and over that one everything would be open. */
+const INSIDE = 1.5;
+/** The lowest floor at x/z with room for him crouched, a top that sheds passed over; none: the land. */
+function lowestFloor(phys: PhysicsWorld, x: number, z: number): number {
+  const earth = phys.terrainHeight(x, z);
+  let low = earth;
+  for (let g = phys.groundHeight(x, z); ; g = phys.groundHeight(x, z, g.y - 0.05)) {
+    if (!g.solid?.slideTop && phys.isFree(box3(x - 0.05, g.y + 0.1, z - 0.05, x + 0.05, g.y + CROUCH_HEIGHT, z + 0.05))) low = g.y;
+    if (g.y <= earth + 0.05) return low;
+  }
+}
+/** m over the floor: plain built-edge climb reach from level-rules.md (Lead 664ad19b). A wall up to this height does not close a strip edge; only one out of reach does. */
+const STRIP_OVER_WALL = 8.2;
+/** THE STRIP ONLY MATTERS ACROSS AN OPEN EDGE (the Lead, ae93a3d8, 664ad19b): its places outside the ground, one every metre and its rims, to which either a line 1 m over the floor
+ *  OR a line STRIP_OVER_WALL (8.2 m) over the floor from the nearest point of the ground is free of solids. (The line follows the floor in short pieces: a bank that falls away to deep
+ *  water does not hide the water, and no wall's top is taken for the floor.) */
+function openStrip(level: Level, b: Battle): { x: number; z: number }[] {
+  const ground = [...(b.ground ?? []), ...actGrounds(b)], phys = new PhysicsWorld(level), out: { x: number; z: number }[] = [];
+  const metres = (from: number, to: number): number[] => {
+    const all = [from];
+    for (let v = from + 0.5; v < to; v++) all.push(v); // (the middle of each metre: whatever is a metre wide has one inside it)
+    return [...all, to];
+  };
+  const inward = (v: number, lo: number, hi: number): number => clamp(v, Math.min(lo + INSIDE, (lo + hi) / 2), Math.max(hi - INSIDE, (lo + hi) / 2));
+  const open = (x: number, z: number): boolean => {
+    let near = { x, z, far: Infinity, box: ground[0] };
+    for (const box of ground) {
+      const nx = clamp(x, box.min.x, box.max.x), nz = clamp(z, box.min.z, box.max.z), far = Math.hypot(x - nx, z - nz);
+      if (far < near.far) near = { x: nx, z: nz, far, box };
+    }
+    const { min, max } = near.box, n = Math.max(1, Math.ceil(near.far / LOOK));
+    const y0 = phys.groundHeight(near.x, near.z, lowestFloor(phys, inward(near.x, min.x, max.x), inward(near.z, min.z, max.z)) + STEP_UP).y;
+    const clearAt = (lift: number): boolean => {
+      let y = y0;
+      let from: Vec3 = { x: near.x, y: y + lift, z: near.z };
+      for (let i = 1; i <= n; i++) {
+        const px = near.x + ((x - near.x) * i) / n, pz = near.z + ((z - near.z) * i) / n;
+        y = phys.groundHeight(px, pz, y + STEP_UP).y;
+        const to: Vec3 = { x: px, y: y + lift, z: pz };
+        if (!phys.lineOfSight(from, to)) return false;
+        from = to;
+      }
+      return true;
+    };
+    return clearAt(1) || clearAt(STRIP_OVER_WALL);
+  };
+  for (const q of stripOf(b)) for (const x of metres(q.min.x, q.max.x)) for (const z of metres(q.min.z, q.max.z)) if (!onGround(ground, x, z) && open(x, z)) out.push({ x, z });
+  return out;
+}
+/** What is wrong with the strip round its grounds (Battle.strip), where he is still in the fight and its members come after him; empty: nothing, or it has none. Asked only of places he can walk
+ *  out to (openStrip), and those are looked for only once something lies on the strip at all. */
+function stripProblems(level: Level, b: Battle): string[] {
+  const wide = stripOf(b), out: string[] = [], its = `Battle ${b.groupId}: its strip of ${(b as GardenBattleV2).strip} m`;
+  if (!wide.length) return out;
+  let places: { x: number; z: number }[] | undefined;
+  const reached = () => (places ??= openStrip(level, b));
+  /** (touching is not reaching in: `grow` a hair below 0) */
+  const onto = (boxes: readonly Box3[] | undefined) => (boxes && overlap(wide, boxes) ? reached().find((p) => onGround(boxes, p.x, p.z, -1e-6)) : undefined);
+  for (const c of level.checkpoints ?? []) if (c.shrine && onto((c as ShrineQuiet).quiet)) out.push(`${its} reaches into the quiet of shrine ${c.id} at ${p1(c.pos)}; nobody could attack him there.`);
+  // (asked of every other one: its strip may reach where theirs does not)
+  for (const o of level.battles ?? []) if (o.groupId !== b.groupId && onto(allGround(wholeOf(o)))) out.push(`${its} reaches onto the ground of battle ${o.groupId}.`);
+  const back = deepWater(level, wide, 'returning') && onto(level.zones.filter((q) => q.kind === 'deepWater' && q.returnOnly).map((q) => q.box));
+  if (back) out.push(`${its} reaches into a zone that gives him back, at ${p1(back)}; it would take him out of the fight.`);
+  let wet: { x: number; z: number } | null = null;
+  if (deepWater(level, wide, 'water')) for (const { x, z } of reached()) if ((wet = deepWater(level, [box3(x, 0, z, x, 0, z)], 'water'))) break;
+  if (wet) out.push(`${its} has water deeper than ${DEEP} m on it or within ${BESIDE} m of it, at ${p1(wet)}.`);
   return out;
 }
 /** What is wrong with one ground, and with the posts on it. */

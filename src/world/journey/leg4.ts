@@ -19,6 +19,7 @@ import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
 import { AUTUMN_PATCHES_ON, journeyAutumnPatches } from './autumnPatches';
 import { CEMETERY, journeyCemetery } from './cemetery';
 import { DEN_ON, journeyDen } from './den';
+import { CAMPFIRE_FIGHT_ON, campfireFightAfterStretch } from './campfireFight';
 import { DEN_FIGHT_ON, denFightAfterStretch } from './denFight';
 import { FAR_BANK, FAR_BANK_ON, journeyFarBank } from './farBank';
 import { GATES_FORK_ON, journeyGatesFork } from './gatesFork';
@@ -46,7 +47,13 @@ import { yardGroveAfterStretch } from './yardGrove';
 import { palaceAfterStretch } from './palace/palace';
 import { pondCrossingAfterStretch } from './pondCrossing';
 import { woodBridgesAfterStretch } from './woodBridge';
+import { mausoleumAfterStretch } from './mausoleum';
+import { winterFindAfterStretch } from './winterFind';
 import { bridgePostsAfterStretch } from './bridgePosts';
+import { watchV2AfterStretch } from './watchV2';
+import { watchV2FightAfterStretch } from './watchV2Fight';
+import { WATCH_V2_ON } from './watchV2On';
+import { watchV2WoodsAfterStretch } from './watchV2Woods';
 import { Heightfield } from '../../core/terrain';
 
 type XZ = [number, number];
@@ -707,6 +714,10 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   addPostStretch(P.out, pondCrossingAfterStretch);
   // THE STYLISH WOODEN BRIDGES (woodBridge.ts): own negative ids, so no existing solid id moves
   addPostStretch(P.out, woodBridgesAfterStretch);
+  // THE OLD STONE MAUSOLEUM in the Hollow Ronin's cemetery cove (mausoleum.ts): solids only, negative ids so no existing id moves
+  addPostStretch(P.out, mausoleumAfterStretch);
+  // THE FOURTH HIDDEN SHURIKEN (winterFind.ts, id 704): own negative ids (-3400..-3403), clear of Forest Hunt 1 and the stables seal
+  addPostStretch(P.out, winterFindAfterStretch);
   // THE LANTERN POSTS of the valley's two plank bridges (bridgePosts.ts), after the valley that builds the decks: solids only, beside their deck
   // in the list and with ids of their own, so no other id moves
   addPostStretch(P.out, bridgePostsAfterStretch);
@@ -715,9 +726,18 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   addPostStretch(P.out, bossExitsAfterStretch);
   // THE FIGHT IN THE DEN (denFight.ts: its three, two reds on its trail, the battle's entry), after even that: explicit ids on the final ground
   if (DEN_ON.on && DEN_FIGHT_ON.on) addPostStretch(P.out, denFightAfterStretch);
+  // THE CAMPFIRE's FIGHT (off by default, and only with its place): ids of its own, so nobody else's move
+  if (CAMPFIRE_ON.on && CAMPFIRE_FIGHT_ON.on) addPostStretch(P.out, campfireFightAfterStretch);
   // ONLY AUTUMN TREES ALONG THE GATES' PATHS (leg 3's; autumnPathMaples.ts): pines turned to maples where they stand, after all that plants or clears.
   // It takes no id
   if (AUTUMN_PATH_MAPLES_ON.on) addPostStretch(P.out, autumnPathMaplesAfterStretch);
+  // THE WATCH on the meadow below the falls (leg 3's; watchV2.ts), off by default: after all that plants, so its ground stays clear; ids of its own,
+  // so no other id moves
+  if (WATCH_V2_ON.on) addPostStretch(P.out, watchV2AfterStretch);
+  // ITS WOODS on both banks (watchV2Woods.ts), after the tower, round what stands; the same switch
+  if (WATCH_V2_ON.on) addPostStretch(P.out, watchV2WoodsAfterStretch);
+  // ITS FIGHT (watchV2Fight.ts: the camp, the eighteen, the well on the gallery, the battle's entry), after both: explicit ids on what stands; the same switch
+  if (WATCH_V2_ON.on) addPostStretch(P.out, watchV2FightAfterStretch);
   return P.out;
 }
 

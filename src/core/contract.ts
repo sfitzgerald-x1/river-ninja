@@ -438,6 +438,8 @@ export interface EnemySpawn {
    *  of both pools, split in proportion to the effective normal-play pools after applying `stage1HpMul`; do not
    *  round the debug split. Other bosses use it as starting and maximum HP. */
   debugHp?: number;
+  /** Fodder enemy (garden's big battle): 20 health; fills the player's abilities by a quarter of a kill. Counts as a whole kill in the score. Absent = ordinary enemy. */
+  fodder?: boolean;
   /** The Shogun only (`kind: 'shogun'` with `boss: 'shogun'` or absent). Finite and greater than zero; default 1.
    *  Multiply the normal stage-one pool, round to the nearest integer with ties up, and clamp to at least 1 HP. The
    *  palace's 1.1 changes 340 to 374. The normal stage-two pool and all fractional thresholds are unchanged;
@@ -1210,16 +1212,20 @@ export interface Battle {
    *  While it is neither won nor asleep the ground also takes the place of each member's own leash, unless his spawn has a narrower box of
    *  its own. Absent = none of this (the turn alone). */
   ground?: Box3[];
+  /** Vertical platform leap pairs (Summer's stacked-platform tower): each pair connects a lower and higher ledge (3.5 m).
+   *  Absent means nobody leaps; `low` and `high` mark the middle of a stretch of rim, not a single spot. */
+  leaps?: readonly { readonly low: Vec3; readonly high: Vec3 }[];
   /** GROUND ONLY WHILE ONE OF THEM LIVES, besides `ground` (the garden's tower and its three archers): each part's `boxes` count as `ground` does while any of its `ids`
    *  (members) lives. From the step after the last of them has fallen the player is outside there: the 10 s run, his hits from there are turned, nothing is begun at him.
    *  `above` (optional): only feet at or above this y are on the part (e.g. 1 m below the balcony floor, clear of double jumps beneath it); feet below it are on whatever
    *  `ground` says at that x/z. Whoever else stands there does not keep it, but may stay and fight on. A new attempt gives it back. Needs `ground`; never with `companies`.
    *  Absent = every box counts always. */
   groundWhileAlive?: { boxes: Box3[]; ids: number[]; above?: number }[];
-  /** OUTSIDE WITH A FREE FIRST STRETCH (the pagoda's lower rooms and stair, below `below`): not part of `ground` (so no attack begins at him there and his throws
-   *  cost nobody health), and the 10 s outside clock runs there except that the first `grace` s (absent: 2.5) of each visit do not count. Going up to the archers and
-   *  back down (~2 s each way) then costs nothing; lingering adds to his 10 s as anywhere outside. Absent = no passage. */
-  passage?: { boxes: Box3[]; below?: number; grace?: number }[];
+  /** OUTSIDE WITH A FREE FIRST STRETCH (the pagoda's lower rooms and stair, below `below`, or climbable roofs at or above `above`): not part of `ground` (so no attack
+   *  begins at him there and his throws cost nobody health), and the 10 s outside clock runs there except that the first `grace` s (absent: 2.5) of each visit do not count.
+   *  `above` (optional): m; only feet at or above it are in the passage (below it falls through to `ground`).
+   *  `refill` (optional): s on the ground before the free stretch comes back; absent = at once as today. Absent = no passage. */
+  passage?: { boxes: Box3[]; below?: number; above?: number; grace?: number; refill?: number }[];
   /** ITS WOUNDS ARE KEPT: whoever has fallen in it stays down and whoever is hurt stays hurt, however often he leaves. Outside nothing new begins, what is
    *  in the air or already warned of still lands; after the 10 s open warnings are called off and its members go back to their posts, nobody healed and
    *  nobody brought back. In a boss's fight it sleeps, and wakes as it was. Only his death or a load makes it whole again. A member killed in it is never
@@ -1236,10 +1242,18 @@ export interface Battle {
    *  circle does not call it, a free place does. Absent = all at once. */
   up?: { max: number };
   /** Who stands by at first: awake, in plain sight at his post, his guard up, starting nothing. He joins when `fallen` of the others are
-   *  down, or when the player attacks him: then he joins at once. Any blow of the player's that reaches him counts as an attack, also one
-   *  meant for somebody else: a shuriken, fire, the circle. He turns it, takes nothing from it and joins. While he stands by nothing takes
-   *  health from him. He counts as living. Each `id` is a member's; `fallen` is at least 1 and at most the number of the others. Absent = nobody. */
-  standBy?: { id: number; fallen: number }[];
+   *  down, when the player's grounded feet step onto `on`, or when the player attacks him (or any member in `also`): then he joins at once.
+   *  Any blow of the player's that reaches him counts as an attack, also one meant for somebody else: a shuriken, fire, the circle. He turns
+   *  it, takes nothing from it and joins. While he stands by nothing takes health from him. He counts as living. Each `id` is a member's. Absent = nobody. */
+  standBy?: {
+    id: number;
+    /** Join once this many other members have fallen. Absent = joins only on `on` or a blow. */
+    fallen?: number;
+    /** Join when the player's grounded feet are on any of these boxes (never while hanging under it). Absent = fallen/blow only. */
+    on?: Box3[];
+    /** Also join when any of these member ids is struck (e.g. a bay's paired archer). Absent = own blow only. */
+    also?: number[];
+  }[];
   /** How it begins. For `quiet` s nothing of theirs starts, not even an answer to a blow. The first turn is `first`'s (a member's id;
    *  absent = anyone's). Until `alone` s after the beginning at most one of them is within 6 m of him, and only one in his view begins
    *  anything. `mourning`: until it begins its members stand as mourners (CharacterView.mourning). Absent = like any fight. */
@@ -1257,7 +1271,19 @@ export interface Battle {
     ends?: 'all';
     /** `pressing.max` while this act is open. Absent = the battle's own. */
     press?: number;
+    /** Main enemies of this season: season ends when the last main falls (remaining fodder break and run). Absent = keeper or ends:'all'. */
+    mains?: number[];
+    /** Live enemy cap on the floor during this season (e.g. 16). Absent = default floor cap. */
+    maxAlive?: number;
+    /** Swelling fodder cap tied to `of`'s health fraction (`at: [2/3, 1/3]`, `caps: [4, 6, 9]` or `[6, 9, 12]`). `ids`: the members this cap counts and holds back; absent = all fodder. Absent = fixed cap. */
+    swell?: { of: number; at: [number, number]; caps: [number, number, number]; ids?: number[] };
+    /** One-time fodder refill when a main enemy falls and another main still stands, by `batch` (default 3) after `signSec` (default 3 s). `for`: parallel to `ids` — `ids[i]` comes only if `for[i]` has fallen; absent = first missing count. Absent = no refill. */
+    refill?: { ids: number[]; for?: number[]; to: number; from: string[]; batch?: number; signSec?: number };
+    /** Later sub-waves in this season triggered by engagement on a box (`engagedOn`) or named ids falling (`allFallen`), optional `after` s delay. Absent = none. */
+    later?: { ids: number[]; from?: string[]; after?: number; when: { kind: 'engagedOn'; id: number; box: Box3; fallbackSec?: number } | { kind: 'allFallen'; ids: number[] } }[];
   }[];
+  /** (acts) Hiding places fodder emerge from, 3 s after a sign shown there (Garrison gardenWaves.ts). Absent = none. */
+  hides?: { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'door' }[];
   /** (acts) THE MARK IN THE MIDDLE, seen from above: the battle begins as he steps in here and not anywhere on its ground. Until then no member sees him from off the mark, nor can he hurt one from there. Absent = begins anywhere on ground. */
   starts?: Box3;
   /** (acts) THE WARNING STRIP: so many m beyond the open act's ground he is still in the fight, they press him, his hits count, and the 10 s stand; `Battles.away()` says so with
@@ -1485,6 +1511,16 @@ export interface PetalWaveView {
   strips: readonly { u: number; at: number; floor: number; live: boolean }[];
 }
 
+/** One landing-spot cue for the Sorcerer's 24-ball sky-rain (published from hang through fall; absent if blocked by a roof/tree). */
+export interface RainMarkView {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  left: number;
+  of: number;
+}
+
 export interface CharacterView {
   id: number;
   kind: CharacterKind;
@@ -1610,6 +1646,8 @@ export interface CharacterView {
   petalWave?: PetalWaveView;
   /** With castPattern 'lights': 3 (usual) or 6 (≤ 50% health, every other light cast); absent otherwise. */
   lightCount?: 3 | 6;
+  /** Sky-rain landing cues while the Sorcerer's rain balls hang or fall (reused array; absent otherwise). */
+  rainMarks?: readonly RainMarkView[];
   /** Horizontal metres from his position to where the cast stops, clipped to the first solid (so a pillar that blocks a
    *  bolt shows as cover). 'fan': one entry per bolt, left to right (to its floor contact, or its range); 'line': one
    *  entry, the line's length to the first wall. Absent = renderers draw a short direction tell only. */

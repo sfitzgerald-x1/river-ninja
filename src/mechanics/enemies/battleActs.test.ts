@@ -6,14 +6,21 @@ import type { Actor, Battle, EnemySpawn, Level, NinjaClass } from '../../core/co
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { box3, distXZ, Rng } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { buildJourney } from '../../world/ascent/journey';
 import { arena } from '../archer/testkit';
 import { BERSERKER } from '../berserker/tuning';
-import { battleProblems, edgeBetween, heldGround, onGround, standsBy, wrongSide, type BattleWithParts, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
+import { createCombatKit } from '../combat';
+import { battleOf, battleProblems, edgeBetween, heldGround, hitCrossesEdge, onActiveGround, onGround, standsBy, wrongSide, type BattlePassageV2, type BattleWithParts, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { arriveOnCap } from '../shared/kinematics';
 import { SharedTurn, TURN, type TurnOpening, type TurnSpec } from '../shared/turn';
+import { NINJA } from '../shared/tuning';
 import { WANDERER } from '../wanderer/tuning';
+import { createWraith } from '../wisp';
 import { Battles, GARDEN, gardenProblems, type ArrivalCall, type BattleStep, type BattleWithPassage, type EntranceCall, type GardenAct, type Member } from './battle';
+import type { GardenActV3, HidePlace, HideSignCall } from './battle';
+import { FODDER_HP } from './ninja';
 import { squadFor } from './squad';
 import { slashReach } from './tactics';
 import { at, flatLevel, setup, setupReal, solid, spawn, zone, type World } from './testkit';
@@ -1014,6 +1021,112 @@ describe('the tower is battle ground only while one of its archers lives', () =>
   });
 });
 
+// ------------------------------------------------------------------------------------------------ the summer tower's roofs: a passage over the ground
+describe('a passage from a height up, over the ground, whose free stretch has to be earned again (Lead 21d0d3b7)', () => {
+  /** m a throw begins over his feet. */
+  const CHEST = 1.02;
+  /** Over the stage itself: GROUND covers the same x and z. */
+  const ROOF: BattlePassageV2 = { boxes: [box3(10, 0, 10, 20, 0, 20)], above: 4 };
+  const fight = (more: Partial<BattlePassageV2> = {}) => {
+    const p = new Play(0.5, [], { passage: [{ ...ROOF, ...more }] } as unknown as Partial<BattleWithParts>);
+    p.enter();
+    p.run(1);
+    return { p, red: p.men.get(p.company()[0])!.actor, roof: (secs: number) => (put(p, 5), p.run(secs)), floor: (secs: number) => (put(p, 0), p.run(secs)) };
+  };
+  const put = (p: Play, y: number): void => void Object.assign(p.w.player.pos, { x: 15, y, z: 15 });
+  const outside = (p: Play): number => p.b.reports()[0].outside;
+  it('standing, jumping and double-jumping under it he is on the ground and his hits count; on it, at the same x and z, he is outside', () => {
+    // GUARDS shared/battle.ts onActiveGround(): `q.above !== undefined && inPassage(...)` before `b.ground`; inPassage(): `y >= p.above`
+    const { p, red } = fight();
+    for (const y of [0, 1.8, 3.3]) {
+      put(p, y);
+      p.run(3);
+      expect([outside(p), p.b.away(), edgeBetween(p.ctx(), red, p.w.player), hitCrossesEdge(p.ctx(), red, p.w.player.id)], `under it, y ${y}`).toEqual([0, null, false, false]);
+    }
+    put(p, 4); // (the very height)
+    p.run(2);
+    expect([outside(p), p.b.away(), edgeBetween(p.ctx(), red, p.w.player)], 'on it, the free stretch').toEqual([0, null, true]);
+    p.run(1.5);
+    expect(outside(p), 'and after it').toBeCloseTo(1, 1);
+    expect(p.b.away()?.left).toBeCloseTo(9, 1);
+  });
+  it('a throw from the roof takes nothing although he has come down since; a strike once he is down counts', () => {
+    // GUARDS shared/battle.ts hitCrossesEdge() through edgeBetween(): the height of `from`
+    const { p, red } = fight(), up = at(15, 5 + CHEST, 15), id = p.w.player.id;
+    put(p, 0);
+    expect([edgeBetween(p.ctx(), red, { id, pos: up }), hitCrossesEdge(p.ctx(), red, id, up), hitCrossesEdge(p.ctx(), red, id)]).toEqual([true, true, false]);
+    put(p, 5);
+    expect([hitCrossesEdge(p.ctx(), red, id), hitCrossesEdge(p.ctx(), red, id, at(15, CHEST, 15))], 'thrown from the stage it counts').toEqual([true, false]);
+  });
+  it('a throw is asked by his feet (Lead ae93a3d8): from the top of a double jump under the roof or the closed balcony it counts, from on top of either it takes nothing', () => {
+    // GUARDS shared/battle.ts hitCrossesEdge(): `feetOfThrow(from)`, and its 1e-6 (feet at exactly 4)
+    const specs: [string, Partial<BattleWithParts>][] = [
+      ['roof', { passage: [ROOF] } as unknown as Partial<BattleWithParts>],
+      ['balcony', { groundWhileAlive: [{ boxes: [box3(10, 0, 10, 20, 0, 20)], ids: [...TOWER], above: 4 }] }],
+    ];
+    for (const [name, more] of specs) {
+      const wall = WALL[1], people = [...TOWER.map((id, i) => who(id, i * 5 - 5, 36, 'archer')), who(K4, 0, 38, 'sorcerer'), ...wall.map((id, i) => who(id, i * 3 - 4, 14))];
+      const f = real(people, [{}, { keeper: K4 }], [{ ids: [...wall] }], [...TOWER, K4], more);
+      f.run(0.5);
+      for (const id of TOWER) f.fell(id); // (the balcony closes; to the roof they are nothing)
+      f.step();
+      // (each red's first star: the star rule turns nobody's first)
+      const star = (id: number, feet: number): [boolean, number] => {
+        const red = f.of(id), hp = hpOf(red).hp, from = at(15, feet + CHEST, 15), crosses = hitCrossesEdge(f.w.ctx(), red, f.w.player.id, from);
+        deliverHit(f.w.ctx(), red, { ...makeHit(f.w.player, red, { kind: 'shuriken', damage: 1, knockback: 0 }), thrownFrom: from });
+        return [crosses, hp - hpOf(red).hp];
+      };
+      for (const feet of [4, 5]) expect(star(wall[1], feet), `on the ${name}, feet ${feet}`).toEqual([true, 0]);
+      const [crosses, took] = star(wall[0], 3.3);
+      expect(crosses, `under the ${name}, feet 3.3`).toBe(false);
+      expect(took, `under the ${name}, feet 3.3`).toBeGreaterThan(0);
+      expect(star(wall[1], 0)[1], `from the floor under the ${name}`).toBeGreaterThan(0);
+    }
+  });
+  it('up and down every 3 s for a minute: with `refill` the 10 s are used up and it starts over, without it nothing is added', () => {
+    // GUARDS battle.ts step(): `run.passageSpent`
+    for (const refill of [4, undefined]) {
+      const { p, roof, floor } = fight(refill === undefined ? {} : { refill });
+      for (let k = 0; k < 20 && !p.resets; k++) {
+        roof(1.5);
+        if (!p.resets) floor(1.5);
+      }
+      expect([p.resets, refill === undefined ? outside(p) : 0], `refill ${refill}`).toEqual([refill === undefined ? 0 : 1, 0]);
+    }
+  });
+  it('one visit of 2 s after 10 s on the ground costs nothing', () => {
+    const { p, roof, floor } = fight({ refill: 4 });
+    floor(10);
+    roof(2);
+    expect([outside(p), p.b.away()]).toEqual([0, null]);
+    floor(1);
+    expect(outside(p)).toBe(0);
+  });
+  it('a visit before `refill` s on the ground without a break counts, and is told, from its first step; after them it is free again', () => {
+    // GUARDS battle.ts step(): `run.passageRefillT` (0 off the ground), `prev === 0`
+    const again = (back: (f: ReturnType<typeof fight>) => void): { first: number; left: number | undefined } => {
+      const f = fight({ refill: 4 });
+      f.roof(1); // (a free stretch begun is a free stretch spent)
+      back(f);
+      const was = outside(f.p);
+      put(f.p, 5);
+      f.p.step();
+      return { first: outside(f.p) - was, left: f.p.b.away()?.left };
+    };
+    const soon = again((f) => f.floor(3.9));
+    expect(soon.first).toBeCloseTo(FIXED_DT, 9);
+    expect(soon.left).toBeCloseTo(10 - FIXED_DT, 9);
+    expect(again((f) => f.floor(4))).toEqual({ first: 0, left: undefined });
+    const broken = again((f) => {
+      f.floor(3);
+      Object.assign(f.p.w.player.pos, at(0, 0, -5));
+      f.p.step();
+      f.floor(3);
+    });
+    expect(broken.first, 'he left the ground between').toBeCloseTo(FIXED_DT, 9);
+  });
+});
+
 // ------------------------------------------------------------------------------------------------ the garden by quarters
 /** The middle and two quarters: act 1's in the west, act 2's in the east. */
 const MID = box3(-4, 0, 0, 4, 0, 40), WEST = box3(-20, 0, 0, -4, 0, 40), EAST = box3(4, 0, 0, 20, 0, 40);
@@ -1111,6 +1224,128 @@ describe('the garden by quarters: its grounds', () => {
     expect(problems({ strip: 0 })).toBe(1);
     expect(problems({ acts: g.acts!.map((a, i) => (i ? a : { ...a, second: 9099 })) })).toBe(1);
   });
+  it('the level check: a shrine, another battle, a zone that gives back and deep water on the strip, a sentence each; without the strip none is near enough', () => {
+    // GUARDS shared/battle.ts stripProblems()
+    const ground = [box3(-10, 0, 0, 10, 0, 20)], people = [spawn(K2, at(0, 0, 10), PI, { groupId: G })];
+    const level = (strip: number | undefined, more: (l: Level) => Partial<Level>): Level => {
+      const l = levelOf({ groupId: G, gap: 0.4, ground, acts: [{ keeper: K2 }], ...(strip === undefined ? {} : { strip }) } as unknown as Battle, people);
+      return { ...l, ...more(l) };
+    };
+    const rows: [string, (l: Level) => Partial<Level>][] = [
+      ['the quiet of shrine 1', () => ({ checkpoints: [{ id: 1, pos: at(13, 0, 6), shrine: true, quiet: [box3(12, 0, 5, 15, 3, 8)] }] as unknown as Level['checkpoints'] })],
+      ['the ground of battle 91', (l) => ({ battles: [...l.battles!, { groupId: 91, gap: 0.4, ground: [box3(12, 0, 0, 30, 0, 20)] }] })],
+      ['a zone that gives him back', () => ({ zones: [{ ...zone('deepWater', box3(12, -2, 5, 16, 0, 8)), returnOnly: true }] })],
+      ['water deeper than', () => ({ zones: [zone('deepWater', box3(13, -2, 5, 16, 0, 8))] })],
+    ];
+    expect(battleProblems(level(4, () => ({})))).toEqual([]);
+    for (const [says, more] of rows) {
+      expect(battleProblems(level(undefined, more)), says).toEqual([]);
+      const out = battleProblems(level(4, more));
+      expect(out.length, `${says}: ${out.join(' | ')}`).toBe(1);
+      expect(out[0]).toContain(`Battle ${G}: its strip of 4 m`);
+      expect(out[0]).toContain(says);
+    }
+  });
+  it('the level check: a zone that gives back and a shrine\'s quiet 1 m beyond an open edge are told, behind a wall on that edge they are not (Lead ae93a3d8)', () => {
+    // GUARDS shared/battle.ts openStrip(): `lineOfSight`; its `lowestFloor` (the wall's own top is no floor to look from); stripProblems(): `reached()`
+    const people = [spawn(K2, at(0, 0, 10), PI, { groupId: G })], ground = [box3(-10, 0, 0, 10, 0, 20)];
+    const problems = (solids: Level['solids'], more: Partial<Level>): string[] =>
+      battleProblems({ ...levelOf({ groupId: G, gap: 0.4, ground, acts: [{ keeper: K2 }], strip: 4 } as unknown as Battle, people, solids), ...more });
+    const rows: [string, Partial<Level>][] = [
+      ['a zone that gives him back', { zones: [{ ...zone('deepWater', box3(11, -2, 5, 16, 0, 8)), returnOnly: true }] }],
+      ['the quiet of shrine 1', { checkpoints: [{ id: 1, pos: at(13, 0, 6), shrine: true, quiet: [box3(11, 0, 5, 15, 3, 8)] }] as unknown as Level['checkpoints'] }],
+    ];
+    for (const [says, more] of rows) {
+      expect(problems([], more), `${says}, open`).toEqual([expect.stringContaining(says)]);
+      expect(problems([solid(box3(10, 0, -6, 11, 10, 26))], more), `${says}, the ground ends at the 10 m wall's inner face`).toEqual([]);
+      expect(problems([solid(box3(9, 0, -6, 10, 10, 26))], more), `${says}, ... at its outer face`).toEqual([]);
+      expect(problems([solid(box3(10, 0, -6, 11, 10, 4)), solid(box3(10, 0, 9, 11, 10, 26))], more), `${says}, before a gap in the wall`).toEqual([expect.stringContaining(says)]);
+    }
+    // Lead 664ad19b: 3 m wall (scalable <= 8.2 m) STILL reported; 9 m wall (> 8.2 m) NOT reported; open deck at 6 m with nothing below STILL reported (low 1 m line free)
+    const quiet = { checkpoints: [{ id: 1, pos: at(14, 0, 6), shrine: true, quiet: [box3(12, 0, 5, 16, 3, 8)] }] as unknown as Level['checkpoints'] };
+    expect(problems([solid(box3(10, 0, -6, 11, 3, 26))], quiet), '3 m wall does not close strip edge').toEqual([expect.stringContaining('the quiet of shrine 1')]);
+    expect(problems([solid(box3(10, 0, -6, 11, 9, 26))], quiet), '9 m wall closes strip edge').toEqual([]);
+    expect(problems([solid(box3(9.5, 6, -6, 11.5, 9, 26))], quiet), 'open deck at 6 m leaves 1 m line free').toEqual([expect.stringContaining('the quiet of shrine 1')]);
+  });
+  it('wraith under passage.above: a throw from feet below above (chest above above) costs her a life (Lead 664ad19b)', () => {
+    // GUARDS wisp/wraith.ts receiveHit(): `feetOfThrow(thrown)`
+    const ROOF_ABOVE = 4;
+    const spec: Battle = { groupId: G, gap: 0.4, ground: GROUND, passage: [{ boxes: [box3(-6, 0, 4, 6, 0, 16)], above: ROOF_ABOVE }] };
+    const sp = spawn(9190, at(0, 0, 12), PI, { groupId: G, class: 'wisp', ground: [box3(-10, 0, 0, 10, 4, 20)] });
+    const l = levelOf(spec, [sp]);
+    const w = setupReal([], at(0, 0, 8), l, 0) as unknown as World;
+    const wraith = createWraith(sp, l, { shuriken: createCombatKit().shuriken });
+    w.sim.add(wraith);
+    w.run(1.5);
+    const hpBefore = wraith.hp();
+    // Player feet at 3.3 m (< above 4 m), so chest/thrownFrom is 4.32 m (> above 4 m): must STILL count!
+    const hit = { ...makeHit(w.player, wraith, { kind: 'shuriken', damage: 20, knockback: 0 }), thrownFrom: at(0, 3.3 + 1.02, 8) };
+    const res = deliverHit(w.ctx(), wraith, hit);
+    expect(res.applied, 'throw from feet below above counts on wraith').toBe(true);
+    expect(wraith.hp(), 'costs wraith a life').toBeLessThan(hpBefore);
+  });
+  it('before it begins, between two acts and once it is won no clock runs, nothing is said and no edge holds anybody, wherever in the garden he stands', () => {
+    // GUARDS battle.ts between(): `claim`, `walks`; shared/battle.ts unbegun()
+    const p = new Play(0.5, [], byQuarters({ starts: box3(-1, 0, 9, 1, 0, 11), strip: 4 })), world = p.w.sim.physics, she = p.men.get(TOWER[0])!.actor;
+    p.w.sim.level.spawns.enemies.push(spawn(9990, at(0, 0, -10), PI, { groupId: 5 }));
+    const stranger = Object.assign(man(9990, 0, -10).actor, { groupId: 5 }), PLACES = [[-15, 20], [0, 20], [15, 20], [-23, 20]] as const;
+    const edges = () => [edgeBetween(p.ctx(), she, p.w.player), hitCrossesEdge(p.ctx(), she, p.w.player.id), edgeBetween(p.ctx(), stranger, p.w.player)];
+    // 1. off the mark
+    for (const [x, z] of PLACES) {
+      stand(p, x, z);
+      p.run(1);
+      expect([p.state(), p.calls.length, p.entrances.length, p.b.away(), outsideOf(p)], `before, ${x}`).toEqual(['waiting', 0, 0, null, 0]);
+      expect([edgeBetween(p.ctx(), stranger, p.w.player), wrongSide(world, stranger, x, z), wrongSide(world, stranger, 0, 10)], `before, ${x}: a stranger`).toEqual([false, false, false]);
+    }
+    p.enter();
+    p.run(3);
+    expect([p.state(), edgeBetween(p.ctx(), stranger, p.w.player), wrongSide(world, stranger, 0, 10)], 'begun, he is held').toEqual(['fighting', true, true]);
+    p.leave(0);
+    p.step();
+    expect(p.entrances.at(-1)!.act).toBe(2);
+    // 2. the 4 s after a keeper's fall (act 2 was the east's)
+    stand(p, 15, 20);
+    p.run(1);
+    const was = outsideOf(p);
+    p.hp(K2, 0);
+    p.step();
+    for (const [x, z] of PLACES) {
+      stand(p, x, z);
+      p.run(0.75);
+      expect([outsideOf(p), p.b.away(), p.entrances.at(-1)!.act], `between, ${x}`).toEqual([was, null, 2]);
+      expect(edges().slice(0, 2), `between, ${x}`).toEqual([false, false]);
+    }
+    stand(p, 15, 20);
+    expect(p.until(() => p.entrances.at(-1)!.act === 3, 3)).toBeLessThan(3);
+    p.run(GARDEN.actGraceSec + 1);
+    expect(outsideOf(p), 'act 3 is the west\'s: the clock runs again').toBeGreaterThan(was + 0.9);
+    expect(p.b.away()).not.toBeNull();
+    // 3. won
+    stand(p, 0, 20);
+    p.hp(K3, 0);
+    expect(p.until(() => p.entrances.at(-1)!.act === 4, 6)).toBeLessThan(6);
+    p.hp(K4, 0);
+    p.step();
+    expect(p.state()).toBe('won');
+    for (const [x, z] of [...PLACES, [40, 20]] as const) {
+      stand(p, x, z);
+      p.run(3);
+      expect([p.state(), p.b.away(), p.resets, ...edges(), wrongSide(world, stranger, 0, 10)], `won, ${x}`).toEqual(['won', null, 0, false, false, false, false]);
+    }
+  });
+  it('the live battles of seed 1, which have none of the new fields: nothing is wrong with them, and their ground is the boxes it was, at every height', () => {
+    // GUARDS shared/battle.ts onActiveGround(), battleProblems(): each new line asks for its own field first
+    const level = buildJourney(1), world = new PhysicsWorld(level);
+    expect(battleProblems(level)).toEqual([]);
+    expect(level.battles?.length ?? 0).toBeGreaterThan(0);
+    for (const raw of level.battles ?? []) {
+      const b = battleOf(level, raw.groupId)!, ground = b.ground ?? [], off: string[] = [];
+      expect([b.acts, b.starts, b.strip, b.passage, b.groundWhileAlive], `battle ${b.groupId}`).toEqual([undefined, undefined, undefined, undefined, undefined]);
+      for (const q of ground) for (let x = q.min.x - 3; x <= q.max.x + 3; x += 0.75) for (let z = q.min.z - 3; z <= q.max.z + 3; z += 0.75) for (const y of [undefined, q.min.y, q.min.y + 8, q.max.y + 5])
+        if (onActiveGround(world, b, x, z, y) !== onGround(ground, x, z)) off.push(`(${x}, ${y}, ${z})`);
+      expect(off, `battle ${b.groupId}`).toEqual([]);
+    }
+  }, 60_000);
 });
 
 describe('the garden by quarters: the strip', () => {
@@ -1203,6 +1438,43 @@ describe('the garden by quarters: the strip', () => {
 });
 
 describe('the garden by quarters: who comes at him', () => {
+  it('a Berserker 78 m from the mark comes all the way, though he sees 26 m: alert throughout, and at him within 11 s of his entrance', () => {
+    // GUARDS Garden.keepTold (without it he loses him 3.1 s after his entrance, and walks home)
+    const FIELD = [box3(-20, 0, -45, 20, 0, 45)], f = real([who(K2, 0, 40, 'berserker')], [{ keeper: K2, ground: FIELD }], [], [], { ground: FIELD, starts: box3(-1, 0, -39, 1, 0, -37) } as unknown as Partial<BattleWithParts>);
+    Object.assign(f.he, at(0, 0, -38));
+    expect(f.step().entrance).toEqual([{ groupId: G, act: 1, keeper: K2 }]);
+    f.b.holdEntrance(f.w.ctx(), G);
+    const k = f.of(K2) as Member;
+    f.run(k.enter!(f.w.ctx(), at(0, 0, 41), at(0, 0, 40)));
+    f.b.releaseEntrance(f.w.ctx(), G);
+    expect(distXZ(k.pos, f.he)).toBeGreaterThan(77);
+    const from = f.w.sim.time;
+    expect(f.run(11, () => {
+      expect(k.awareness?.(), `${(f.w.sim.time - from).toFixed(2)} s after it, ${distXZ(k.pos, f.he).toFixed(1)} m off`).toBe('alert');
+      return distXZ(k.pos, f.he) <= 4;
+    }), `after 11 s he is ${distXZ(k.pos, f.he).toFixed(1)} m off`).toBe(true);
+  });
+  it('he is told of once a second, on the act\'s ground only; not whoever waits, and not while he is phased', () => {
+    // GUARDS Garden.keepTold: `GARDEN.tellSec`, `onActiveGround`, `isPhased`, `this.waiting`
+    const p = new Play(0.5, [], byQuarters()).to(2, 1), told = new Map<number, number>();
+    for (const id of [K2, K3]) Object.assign(p.men.get(id)!.actor, { notice: () => void told.set(id, (told.get(id) ?? 0) + 1) });
+    const words = (secs: number): number => {
+      told.clear();
+      p.run(secs);
+      expect(told.get(K3), 'his act has not come').toBeUndefined();
+      return told.get(K2) ?? 0;
+    };
+    expect(Math.abs(words(5) - 5)).toBeLessThanOrEqual(1);
+    stand(p, 0, -5);
+    expect(words(3)).toBe(0);
+    p.enter();
+    expect(words(0.1), 'as he comes back').toBe(1);
+    const he = p.w.player as unknown as { stealth(): object }, own = he.stealth;
+    he.stealth = () => ({ sneaking: false, hidden: true, noiseRadius: 0, untargetable: true, phased: true });
+    expect(words(3)).toBe(0);
+    he.stealth = own;
+    expect(words(0.1)).toBe(1);
+  });
   const up = (f: ReturnType<typeof real>, of: readonly number[]) => of.filter((id) => (f.of(id) as Member).hp!() > 0);
   it('of four archers one at a time may shoot; her turn passes on, and at once when she falls', () => {
     // GUARDS Garden.bows
@@ -1391,10 +1663,12 @@ describe('the wave of petals', () => {
     t.endWave(8); // (it is not hers)
     expect(first(t, [1, 2, 8], 3, 4)).toBeNull();
     t.endWave(HER);
-    expect(first(t, [1, 2, 8], 4, 4.5)).not.toBeNull();
+    const after = first(t, [1, 2, 8], 4, 6)!; // (the second after her hit, less the warning of 0.4 s)
+    expect(after.now + 0.4).toBeGreaterThan(4 + TURN.laneSepSec - TICKS);
+    expect(after.now + 0.4).toBeLessThan(4 + TURN.laneSepSec + TICKS);
     // it is over by itself at `until`
     t.beginWave(HER, 6);
-    const next = first(t, [1, 2], 4.6, 7)!;
+    const next = first(t, [1, 2], 5, 7)!;
     expect(next.now).toBeGreaterThan(6 - 1e-6);
     expect(next.now).toBeLessThan(6 + TICKS);
     // and an entrance ends it
@@ -1403,6 +1677,64 @@ describe('the wave of petals', () => {
     t.resume(9);
     expect(t.mayWave(HER, 9.1)).toBe(true);
     expect(t.stats).toMatchObject({ overran: 0, clashes: 0 });
+  });
+  it('as it breaks it leaves the second between two hits: nobody\'s next one lands sooner, in either lane', () => {
+    // GUARDS turn.ts endWave(): `overAt`, `overBy` of both lanes, and `now` left out
+    const HER = 7;
+    for (const id of [1, 8, HER]) for (const named of [true, false]) {
+      const t = new SharedTurn({ gap: 0.4, lanes: { far: [HER, 8] } });
+      expect(t.mayWave(HER, 0)).toBe(true);
+      t.beginWave(HER, 9);
+      let broke = NaN, lands = NaN;
+      for (let i = 1; i < 600 && Number.isNaN(lands); i++) {
+        const now = i * FIXED_DT;
+        if (i === 120) {
+          t.mayWave(HER, now); // (the turn's own clock is at this step)
+          if (named) t.endWave(HER, now);
+          else t.endWave(HER);
+          broke = now;
+        }
+        if ((id !== HER || i >= 120) && t.ask(id, now, false, 0.4, 0.5)) lands = now + 0.4; // (her own wave does not stop her: she asks once it has broken)
+      }
+      expect(lands - broke, `${id}`).toBeGreaterThan(TURN.laneSepSec - 1e-6);
+      expect(lands - broke, `${id}`).toBeLessThan(TURN.laneSepSec + TICKS);
+      expect(t.stats.clashes).toBe(0);
+    }
+  });
+  it('begun over an open turn of either lane, or over another wave, it is a clash', () => {
+    // GUARDS turn.ts beginWave(): `this.stats.clashes++`
+    const HER = 7, fresh = () => new SharedTurn({ gap: 0.4, lanes: { far: [HER, 8] } });
+    for (const id of [1, 8]) {
+      const t = fresh();
+      t.begin(id, 0, 1);
+      t.beginWave(HER, 5);
+      expect(t.stats.clashes, `${id} holds a turn`).toBe(1);
+    }
+    const t = fresh();
+    expect(t.mayWave(HER, 0)).toBe(true);
+    t.beginWave(HER, 5);
+    expect(t.stats.clashes).toBe(0);
+    t.beginWave(8, 6);
+    expect(t.stats.clashes).toBe(1);
+    t.endWave(8, 1);
+    expect(t.mayWave(HER, 1.1)).toBe(true);
+    t.beginWave(HER, 5);
+    expect(t.stats.clashes, 'the one before is over').toBe(1);
+  });
+  it('a real archer\'s arrow is in the air: her turn is still open, and no wave begins until it has ended', () => {
+    // GUARDS turn.ts mayWave(): `!this.far?.lane.holder`; archer.ts settleTurn()
+    const BOW = TOWER[0], f = real([who(BOW, 0, 34, 'archer')], [{}], [], [BOW]);
+    f.of(BOW).notice?.(f.w.ctx(), f.he, 'group');
+    let flew = 0;
+    expect(f.run(30, () => {
+      const may = f.turn().mayWave(K4, f.w.sim.time);
+      if (!f.air().length) return flew > 0 && may;
+      flew++;
+      expect([f.turn().holds(BOW), may], `step ${flew} of its flight`).toEqual([true, false]);
+      return false;
+    }), 'and then one may').toBe(true);
+    expect(flew, 'steps in the air').toBeGreaterThan(5);
+    expect(f.turn().stats.overran).toBe(0);
   });
 });
 
@@ -1648,5 +1980,397 @@ describe('one lane, no acts: as it was', () => {
     expect(is.keys).toEqual(['reset', 'won']);
     expect(is.state).toBe('fighting');
     expect(is.tells.length).toBeGreaterThan(5);
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ the big waves
+type BigAct = GardenActV3 & { company?: number[] };
+const HIDES: HidePlace[] = [
+  { id: 'cane', at: at(-6, 0, 24), exit: at(-5, 0, 20), maxAtOnce: 4, sign: 'bamboo' },
+  { id: 'gate', at: at(6, 0, 24), exit: at(3, 0, 20), maxAtOnce: 4, sign: 'door' },
+];
+/** Play over acts with the new fields; not begun yet. */
+const bigPlay = (acts: BigAct[], hides: HidePlace[] = HIDES, climb = 0.5): Play => new Play(climb, [], { acts, waves: [], hides } as unknown as Partial<BattleWithParts>);
+const begin = (p: Play): Play => {
+  p.enter();
+  p.step();
+  return p;
+};
+/** Plays on for `secs`; the signs and cleared acts that were told, with their times. */
+const watch = (p: Play, secs: number) => {
+  const signs: (HideSignCall & { t: number })[] = [], calls: (ArrivalCall & { t: number })[] = [], acts: { groupId: number; act: number }[] = [];
+  let most = 0;
+  for (let i = 0; i < Math.round(secs / FIXED_DT); i++) {
+    const t = p.t, out = p.step();
+    signs.push(...(out.hideSigns ?? []).map((s) => ({ ...s, t })));
+    calls.push(...(out.arrivals ?? []).map((a) => ({ ...a, t })));
+    acts.push(...(out.actWon ?? []));
+    most = Math.max(most, p.company().length + p.keepers.filter((id) => p.fights(id)).length);
+  }
+  return { signs, calls, acts, most };
+};
+const FOD = ids(9020, 9), RES = ids(9060, 5);
+
+describe('the big waves: mains', () => {
+  const twoMains = (more: Partial<BigAct> = {}) => begin(bigPlay([{ keeper: K2, mains: [K2, K3], company: FOD.slice(0, 4), ...more }, { keeper: K4 }]));
+  it('one of two mains falls and it goes on; the other falls, whoever is left runs, and the next act comes after the pause', () => {
+    // GUARDS Garden.clear: `musts.every(...)`; Garden.open: `extras`; Garden.disband
+    const p = twoMains();
+    p.run(1);
+    expect([p.fights(K2), p.fights(K3), p.fights(K4), sorted(p.company())]).toEqual([true, true, false, FOD.slice(0, 4)]);
+    p.hp(K2, 0);
+    p.run(GARDEN.actGapSec + 2);
+    expect([p.offs, p.entrances.map((e) => e.act), p.company().length]).toEqual([[], [1], 4]);
+    p.hp(K3, 0);
+    expect(p.step().breakOff?.map((o) => sorted(o.ids))).toEqual([FOD.slice(0, 4)]);
+    expect(p.until(() => p.fights(K4), 10)).toBeGreaterThan(GARDEN.actGapSec - TICKS);
+    expect([p.entrances.map((e) => e.act), p.resets]).toEqual([[1, 2], 0]);
+  });
+  it('with `ends: all` the mains are not enough, but two stragglers do not keep it open: they run', () => {
+    // GUARDS Garden.clear: `GARDEN.stragglers`
+    const p = twoMains({ ends: 'all' });
+    p.run(1);
+    p.hp(K2, 0);
+    p.hp(K3, 0);
+    p.run(2);
+    expect(p.offs).toEqual([]);
+    p.leave(GARDEN.stragglers + 1);
+    p.run(1);
+    expect(p.offs).toEqual([]);
+    p.leave(GARDEN.stragglers);
+    p.step();
+    expect(p.offs.map((o) => o.length)).toEqual([GARDEN.stragglers]);
+  });
+  it('the level check: a sound season passes; an unknown hiding place, too many up, a refill without two mains, a main in the refill', () => {
+    // GUARDS wavesProblems
+    const good: BigAct = { keeper: K2, mains: [K2, K3], company: [...FOD], refill: { ids: RES, to: 6, from: ['cane'] } };
+    const problems = (a: BigAct) => gardenProblems({ groupId: G, gap: 0.4, ground: GROUND, hides: HIDES, acts: [a, { keeper: K4 }] } as unknown as Battle).length;
+    expect(problems(good)).toBe(0);
+    expect(problems({ ...good, refill: { ids: RES, to: 6, from: ['well'] } })).toBe(1);
+    expect(problems({ ...good, maxAlive: GARDEN.maxAliveCap + 1 })).toBe(1);
+    expect(problems({ ...good, mains: [K2] })).toBe(1);
+    expect(problems({ ...good, mains: [K2, K3, RES[0]] })).toBe(1);
+  });
+  it('the level check: a refill whose mains can never be up together, and a main whose later wave may never come', () => {
+    // GUARDS wavesProblems: comesAfter(), sureToCome()
+    const [R1, R2] = ids(9070, 2), refill = { ids: RES, to: 3, from: ['cane'] }, box = box3(-3, 0, 25, 3, 0, 30), OUT = 9999;
+    const problems = (a: BigAct, spawned?: number[]) => gardenProblems({ groupId: G, gap: 0.4, ground: GROUND, hides: HIDES, acts: [a, { keeper: K4 }] } as unknown as Battle, spawned);
+    const after = (who: number[], fallen: number[]) => ({ ids: who, when: { kind: 'allFallen' as const, ids: fallen } });
+    // one main who comes only when the only other has fallen: directly, and through a wave between them
+    expect(problems({ keeper: K2, mains: [K2, R1], refill, later: [after([R1], [K2])] })).toEqual([expect.stringContaining('up together')]);
+    expect(problems({ keeper: K2, mains: [K2, R1], refill, later: [after([R2], [K2]), after([R1], [R2])] })).toEqual([expect.stringContaining('up together')]);
+    // two of them who come together; one who comes while the other lives
+    expect(problems({ keeper: K2, mains: [K2, R1, R2], refill, later: [after([R1, R2], [K2])] })).toEqual([]);
+    expect(problems({ keeper: K2, mains: [K2, R1], refill, later: [{ ids: [R1], when: { kind: 'engagedOn', id: K2, box } }] })).toEqual([]);
+    // a main who waits for somebody who is not there; a member of the level who is in no act will do, another act's keeper will not
+    const waits = (id: number): BigAct => ({ keeper: K2, mains: [K2, R1], later: [after([R1], [id])] });
+    expect(problems(waits(OUT))).toEqual([expect.stringContaining('may never come')]);
+    expect(problems(waits(OUT), [K2, K4, OUT])).toEqual([]);
+    expect(problems(waits(K4), [K2, K4, OUT])).toEqual([expect.stringContaining('may never come')]);
+    expect(problems({ keeper: K2, mains: [K2, R1], later: [{ ids: [R1], when: { kind: 'engagedOn', id: OUT, box } }] })).toEqual([expect.stringContaining('may never come')]);
+  });
+  it('the level check: `refill.for` is as long as its `ids`, and `swell.ids` are of the act', () => {
+    // GUARDS wavesProblems: `refill.for.length`, `swell?.ids`
+    const problems = (more: Partial<BigAct>) => gardenProblems({ groupId: G, gap: 0.4, ground: GROUND, hides: HIDES, acts: [{ keeper: K2, mains: [K2, K3], company: [...FOD], ...more }, { keeper: K4 }] } as unknown as Battle).length;
+    const refill = { ids: RES, to: 9, from: ['cane'] }, swell = { of: K2, at: [2 / 3, 1 / 3] as [number, number], caps: [4, 6, 9] as [number, number, number] };
+    expect([problems({ refill: { ...refill, for: FOD.slice(0, 5) } }), problems({ refill: { ...refill, for: FOD.slice(0, 4) } })]).toEqual([0, 1]);
+    expect([problems({ swell: { ...swell, ids: [...FOD] } }), problems({ swell: { ...swell, ids: [...FOD, 9999] } })]).toEqual([0, 1]);
+  });
+});
+
+describe('the big waves: the swell', () => {
+  const spring = (more: Partial<BigAct> = {}) => begin(bigPlay([{ keeper: K2, mains: [K2], company: [...FOD], swell: { of: K2, at: [2 / 3, 1 / 3], caps: [4, 6, 9] }, ...more }, { keeper: K3 }, { keeper: K4 }]));
+  it('four at first, two more below two thirds of his health, three more below one third', () => {
+    // GUARDS Garden.send: `swell.caps[...]`
+    const p = spring();
+    p.run(3);
+    expect([p.company().length, p.arrivals.map((a) => a.ids.length)]).toEqual([4, [4]]);
+    p.hp(K2, 60);
+    p.run(3);
+    expect([p.company().length, p.arrivals.map((a) => a.ids.length)]).toEqual([6, [4, 2]]);
+    p.hp(K2, 30);
+    p.run(3);
+    expect([p.company().length, p.arrivals.map((a) => a.ids.length)]).toEqual([9, [4, 2, 3]]);
+  });
+  it('one falls and the next of the company takes the place; never more up than `maxAlive`, the main among them', () => {
+    // GUARDS Garden.send: `fodder`, `room`
+    const p = spring({ maxAlive: 6 });
+    p.run(1);
+    p.leave(3);
+    p.run(1);
+    expect([p.company().length, p.arrivals.map((a) => a.ids.length)]).toEqual([4, [4, 1]]);
+    p.hp(K2, 30);
+    expect(watch(p, 4).most).toBe(6);
+  });
+  it('`swell.ids`: only those are counted and held back, a main among them too, who waits for the second cap', () => {
+    // GUARDS Garden.living: `swell`; Garden.send: `swell.ids.includes(id)`, `main && tier === 0`
+    const ARCH = ids(9100, 9), LT = 9098, court = () => {
+      const p = spring({ mains: [K2, LT], company: [...ARCH, ...FOD, LT], swell: { of: K2, at: [2 / 3, 1 / 3], caps: [4, 6, 9], ids: [...FOD, LT] } });
+      p.run(3);
+      expect(sorted(p.company())).toEqual([...FOD.slice(0, 4), ...ARCH]);
+      return p;
+    };
+    const p = court();
+    for (const id of ARCH) p.hp(id, 0);
+    expect(watch(p, 3).calls, 'the archers fall').toEqual([]);
+    expect(sorted(p.company())).toEqual(FOD.slice(0, 4));
+    p.hp(K2, 60);
+    expect(watch(p, 3).calls.map((c) => sorted(c.ids)), 'below two thirds').toEqual([[FOD[4], LT]]);
+    p.hp(K2, 30);
+    expect(watch(p, 3).calls.map((c) => sorted(c.ids)), 'below one third').toEqual([FOD.slice(5, 8)]);
+    expect(p.resets).toBe(0);
+    const q = court();
+    q.hp(FOD[0], 0);
+    expect(watch(q, 3).calls.map((c) => c.ids), 'a place falls free at full health: the next bandit, not the lieutenant').toEqual([[FOD[4]]]);
+  });
+});
+
+describe('the big waves: the refill and the hiding places', () => {
+  const summer = (more: Partial<BigAct> = {}, hides = HIDES) => {
+    const p = begin(bigPlay([{ keeper: K2, mains: [K2, K3, K4], company: FOD.slice(0, 2), refill: { ids: RES, to: 6, from: ['cane', 'gate'] }, ...more }], hides));
+    p.run(2);
+    return p;
+  };
+  const held = (p: Play, id: number): boolean => (heldTo(squadFor(p.w.sim.physics, G).turn!).get(id) ?? -Infinity) > p.t;
+  it('a main falls: in that step the signs, 3 s later those who hid there, as many as are missing, and only once', () => {
+    // GUARDS Garden.refill, Garden.emerge: `s.at`
+    const p = summer();
+    p.hp(K2, 0);
+    const t = p.t, first = watch(p, 5);
+    expect(first.signs.map(({ hideId, sign, ids: who, forSec }) => [hideId, sign, who, forSec])).toEqual([['cane', 'bamboo', RES.slice(0, 3), 3], ['gate', 'door', RES.slice(3, 4), 3]]);
+    expect(first.signs.every((s) => s.t === t)).toBe(true);
+    expect(first.signs[0]).toMatchObject({ groupId: G, at: HIDES[0].at, exit: HIDES[0].exit });
+    expect(first.calls.map((c) => [c.hideId, c.ids, c.act])).toEqual([['cane', RES.slice(0, 3), 1], ['gate', RES.slice(3, 4), 1]]);
+    for (const c of first.calls) expect(Math.abs(c.t - t - GARDEN.hideSignSec)).toBeLessThan(TICKS);
+    expect(p.company().length).toBe(6);
+    p.leave(1);
+    p.hp(K3, 0);
+    const second = watch(p, 6);
+    expect([second.signs, second.calls, p.state()]).toEqual([[], [], 'fighting']);
+  });
+  it('no more up than `maxAlive`, no more at once out of a place than it lets, and the next only when those are out', () => {
+    // GUARDS Garden.emerge: `room`, `place.maxAtOnce`, `this.coming(who, fallen)`
+    const p = summer({ maxAlive: 7 }, [{ ...HIDES[0], maxAtOnce: 2 }]);
+    p.hp(K2, 0);
+    const w = watch(p, 12);
+    expect(w.signs.map((s) => s.ids.length)).toEqual([2, 1]);
+    expect(w.signs[1].t - w.signs[0].t).toBeGreaterThan(GARDEN.hideSignSec + p.climb - TICKS);
+    expect(w.most).toBe(7);
+  });
+  it('the last main falls while a sign is shown: nobody comes out', () => {
+    // GUARDS Garden.leave: `this.signs`; Garden.refill: `down === mains.length`
+    const p = begin(bigPlay([{ keeper: K2, mains: [K2, K3], refill: { ids: RES, to: 3, from: ['cane'] } }, { keeper: K4 }]));
+    p.hp(K2, 0);
+    expect(watch(p, 1).signs.length).toBe(1);
+    p.hp(K3, 0);
+    expect(watch(p, 3.5).calls).toEqual([]);
+    expect(p.offs).toEqual([]);
+  });
+  it('whoever comes out begins nothing before he has been in the picture for 1.5 s, or there for 4 s', () => {
+    // GUARDS Garden.untilSeen: `GARDEN.hideSeenSec`, `GARDEN.hideSeenMax`
+    for (const [yaw, s] of [[0, GARDEN.hideSeenSec], [PI, GARDEN.hideSeenMax]] as const) {
+      const p = summer(), id = RES[0];
+      p.w.player.yaw = yaw;
+      p.hp(K2, 0);
+      expect(p.until(() => p.company().includes(id), 6)).toBeLessThan(6);
+      p.run(s - 0.1);
+      expect(held(p, id), `${s} s: before`).toBe(true);
+      p.run(0.4);
+      expect(held(p, id), `${s} s: after`).toBe(false);
+    }
+  });
+  it('`refill.for`: only whose own man has fallen comes, so nobody shares a post', () => {
+    // GUARDS Garden.refill: `fallen.has(posts[i])`
+    const ARCH = ids(9100, 9), SPARE = ids(9110, 9), p = begin(bigPlay([{ keeper: K2, mains: [K2, K3], company: ARCH, refill: { ids: SPARE, to: 9, from: ['cane', 'gate'], for: ARCH } }]));
+    p.run(2);
+    for (const id of ARCH.slice(4)) p.hp(id, 0);
+    p.run(1);
+    p.hp(K2, 0);
+    const w = watch(p, 6);
+    expect([w.signs.flatMap((s) => s.ids), w.calls.flatMap((c) => c.ids)]).toEqual([SPARE.slice(4), SPARE.slice(4)]);
+    expect(sorted(p.company())).toEqual([...ARCH.slice(0, 4), ...SPARE.slice(4)]);
+  });
+  it('winter: the wraith falls before the ronins have come, and nobody refills; one ronin falls beside the other, and they do; the other falls, and they do not', () => {
+    // GUARDS Garden.refill: `refillSeen`, `up.has(id)`
+    const [R1, R2] = ids(9070, 2), p = begin(bigPlay([{ keeper: K2, mains: [K2, R1, R2], refill: { ids: RES, to: 3, from: ['cane'] }, later: [{ ids: [R1, R2], after: 6, when: { kind: 'allFallen', ids: [K2] } }] }]));
+    p.run(1);
+    p.hp(K2, 0);
+    const first = watch(p, 10);
+    expect([first.signs, first.calls.map((c) => c.ids)], 'the wraith').toEqual([[], [[R1, R2]]]);
+    p.hp(R1, 0);
+    const t = p.t, second = watch(p, 5);
+    expect(second.signs.map((s) => [s.hideId, s.ids, s.t]), 'the first ronin').toEqual([['cane', RES.slice(0, 3), t]]);
+    expect(second.calls.map((c) => [c.hideId, c.ids])).toEqual([['cane', RES.slice(0, 3)]]);
+    p.hp(R2, 0);
+    const last = watch(p, 5);
+    expect([last.signs, last.calls, p.state(), p.resets], 'the second').toEqual([[], [], 'won', 0]);
+  });
+  it('summer: the knight falls before the sorcerer has come, and nobody refills; he falls beside him, and they do', () => {
+    // GUARDS Garden.refill: `up.has(id)`
+    const S = 9070, siege = () => {
+      const p = bigPlay([{ keeper: K2, mains: [K2, S], refill: { ids: RES, to: 3, from: ['cane'] }, later: [{ ids: [S], after: 2, when: { kind: 'engagedOn', id: K2, box: box3(-3, 0, 25, 3, 0, 30) } }] }]);
+      p.w.player.grounded = true;
+      return begin(p);
+    };
+    const a = siege();
+    a.hp(K2, 0);
+    const alone = watch(a, 6);
+    expect([alone.signs, alone.calls.map((c) => c.ids), a.fights(S)]).toEqual([[], [[S]], true]);
+    const b = siege();
+    b.hp(K2, 80);
+    stand(b, 0, 27);
+    expect(watch(b, 4).calls.map((c) => c.ids)).toEqual([[S]]);
+    b.hp(K2, 0);
+    expect(watch(b, 5).signs.map((s) => s.ids)).toEqual([RES.slice(0, 3)]);
+  });
+});
+
+describe('the big waves: later in the same season', () => {
+  it('winter: 6 s after the first main has fallen the lake\'s come, the other mains among them, without an entrance; they fall and it is won', () => {
+    // GUARDS Garden.setLater: `allFallen`, `l.after`; Garden.expects (nobody misses a main who has not come yet)
+    const lake = ids(9060, 4), p = begin(bigPlay([{ keeper: K2, mains: [K2, lake[0], lake[1]], later: [{ ids: lake, after: 6, when: { kind: 'allFallen', ids: [K2] } }] }]));
+    expect(watch(p, 8).calls).toEqual([]);
+    p.hp(K2, 0);
+    const t = p.t, w = watch(p, 8);
+    expect(w.calls.map((c) => c.ids)).toEqual([lake]);
+    expect(Math.abs(w.calls[0].t - t - 6)).toBeLessThan(TICKS);
+    expect([w.signs, p.entrances.map((e) => e.act), p.state(), p.resets]).toEqual([[], [1], 'fighting', 0]);
+    p.hp(lake[0], 0);
+    p.run(1);
+    expect(p.state()).toBe('fighting');
+    p.hp(lake[1], 0);
+    p.step();
+    expect([p.state(), p.offs.at(-1)]).toEqual(['won', expect.arrayContaining(lake.slice(2))]);
+  });
+  it('out of a hiding place they have their sign first', () => {
+    // GUARDS Garden.setLater: `this.hide(d.ids, d.from)`
+    const p = begin(bigPlay([{ keeper: K2, mains: [K2, K3], later: [{ ids: RES.slice(0, 3), from: ['gate'], when: { kind: 'allFallen', ids: [K2] } }] }]));
+    p.hp(K2, 0);
+    const w = watch(p, 5);
+    expect([w.signs.map((s) => [s.hideId, s.ids]), w.calls.map((c) => [c.hideId, c.ids])]).toEqual([[['gate', RES.slice(0, 3)]], [['gate', RES.slice(0, 3)]]]);
+  });
+  it('summer: he stands on the top and has struck him there, or has stood there for 5 s: once, and without an entrance', () => {
+    // GUARDS Garden.setLater: `standsOn`, `struck`, `GARDEN.engagedFallbackSec`
+    const siege = () => {
+      const p = bigPlay([{ keeper: K2, mains: [K2], later: [{ ids: [...RES], when: { kind: 'engagedOn', id: K2, box: box3(-3, 0, 25, 3, 0, 30) } }] }, { keeper: K3 }]);
+      p.w.player.grounded = true;
+      return begin(p);
+    };
+    const a = siege();
+    a.hp(K2, 80);
+    expect(watch(a, 7).calls, 'struck from below').toEqual([]);
+    stand(a, 0, 27);
+    expect(watch(a, FIXED_DT).calls.map((c) => c.ids), 'struck, and on the top').toEqual([RES]);
+    expect([watch(a, 8).calls, a.entrances.map((e) => e.act)]).toEqual([[], [1]]);
+    const b = siege();
+    stand(b, 0, 27);
+    const t = b.t, w = watch(b, 7);
+    expect(w.calls.map((c) => c.ids)).toEqual([RES]);
+    expect(Math.abs(w.calls[0].t - t - GARDEN.engagedFallbackSec)).toBeLessThan(TICKS);
+  });
+  it('summer: the knight is killed on the ground and the player never stands on the top: the siege comes all the same after its `after`, the sorcerer with it', () => {
+    // GUARDS Garden.setLater: `this.setOffByFall(l, fallen)`
+    const S = 9070, p = bigPlay([{ keeper: K2, mains: [K2, S], later: [{ ids: [S, ...RES], after: 3, when: { kind: 'engagedOn', id: K2, box: box3(-3, 0, 25, 3, 0, 30) } }] }]);
+    p.w.player.grounded = true;
+    begin(p);
+    expect(watch(p, 7).calls).toEqual([]);
+    p.hp(K2, 0);
+    const t = p.t, w = watch(p, 6);
+    expect(w.calls.map((c) => c.ids)).toEqual([[S, ...RES]]);
+    expect(Math.abs(w.calls[0].t - t - 3)).toBeLessThan(TICKS);
+    expect([p.state(), p.fights(S), p.resets]).toEqual(['fighting', true, 0]);
+    p.hp(S, 0);
+    p.step();
+    expect(p.state()).toBe('won');
+  });
+});
+
+describe('the big waves: what the save keeps', () => {
+  const seasons = () => bigPlay([{ keeper: K2, mains: [K2], company: FOD.slice(0, 2) }, { keeper: K3 }, { keeper: K4 }]);
+  it('each act is told once as it is cleared, the last with the win', () => {
+    // GUARDS Garden.tellWon in Garden.step and in Battles.step
+    const p = begin(seasons());
+    p.run(1);
+    for (const [k, id] of [[1, K2], [2, K3], [3, K4]] as const) {
+      p.hp(id, 0);
+      expect(p.step().actWon, `act ${k}`).toEqual([{ groupId: G, act: k }]);
+      expect(watch(p, GARDEN.actGapSec + 1).acts).toEqual([]);
+    }
+    expect(p.state()).toBe('won');
+  });
+  it('an act without a keeper is cleared as the next one opens', () => {
+    // GUARDS Garden.step: `if (this.fellT === null) this.tellWon(...)`
+    const p = begin(new Play());
+    p.run(3);
+    p.leave(GARDEN.act2AtReds);
+    expect(p.step().actWon).toEqual([{ groupId: G, act: 1 }]);
+    expect(p.entrances.map((e) => e.act)).toEqual([2]);
+  });
+  it('act 1 is cleared: after a new attempt it opens at act 2, says nothing of act 1, and its keeper, brought back all the same, leaves', () => {
+    // GUARDS Battles.setClearedActs; Garden.reset: `this.from = this.fromNext`; Garden.leaveOut
+    const p = begin(seasons());
+    p.run(1);
+    p.hp(K2, 0);
+    expect(p.step().actWon).toEqual([{ groupId: G, act: 1 }]);
+    p.b.setClearedActs(G, 1);
+    p.b.restart(G);
+    p.hp(K2, 100);
+    p.entrances.length = p.offs.length = 0;
+    const out = p.step();
+    expect([out.actWon, p.offs, p.entrances.map(({ act, keeper }) => [act, keeper])]).toEqual([undefined, [[K2]], [[2, K3]]]);
+    expect([p.fights(K3), p.fights(K4)]).toEqual([true, false]);
+    p.run(5);
+    p.hp(K3, 0);
+    expect(p.step().actWon).toEqual([{ groupId: G, act: 2 }]);
+    expect(p.until(() => p.fights(K4), 10)).toBeLessThan(GARDEN.actGapSec + TICKS);
+    p.hp(K4, 0);
+    p.step();
+    expect([p.state(), p.resets]).toEqual(['won', 0]);
+  });
+  it('told before it begins, with the cleared act\'s keeper not in the game: nobody misses him; 0 is the whole of it again', () => {
+    // GUARDS Garden.setCleared; Garden.expects: `this.whose`
+    const p = seasons();
+    p.men.delete(K2);
+    p.b.setClearedActs(G, 1);
+    begin(p);
+    p.run(5);
+    expect([p.entrances.map((e) => e.act), p.offs, p.resets]).toEqual([[2], [], 0]);
+    p.b.setClearedActs(G, 0);
+    p.b.restart(G);
+    p.men.set(K2, man(K2, 0, 34));
+    p.step();
+    expect(p.entrances.at(-1)).toMatchObject({ act: 1, keeper: K2 });
+  });
+  it('season 1 is saved and a main of season 2 never arrives: season 2 alone starts over, and `unarrivedResets` says so for good', () => {
+    // GUARDS battle.ts step(): `garden.unarrived(id)`; restart() leaves the count; Garden.reset: `this.from = this.fromNext`
+    const M = 9070, p = bigPlay([{ keeper: K2, mains: [K2] }, { keeper: K3, mains: [K3, M], company: [M] }, { keeper: K4 }], HIDES, Infinity);
+    const count = () => p.b.reports()[0].unarrivedResets;
+    p.men.delete(K2);
+    p.b.setClearedActs(G, 1);
+    begin(p);
+    expect([count(), p.entrances.map((e) => e.act), p.arrivals.map((a) => a.ids)]).toEqual([0, [2], [[M]]]);
+    p.run(GARDEN.arriveSec);
+    expect([count(), p.resets]).toEqual([0, 0]);
+    expect(p.until(() => p.resets > 0, 5)).toBeLessThan(5);
+    expect([count(), p.resets]).toEqual([1, 1]);
+    p.step();
+    expect([p.state(), p.entrances.map((e) => e.act), p.arrivals.map((a) => [a.act, a.ids])]).toEqual(['fighting', [2, 2], [[2, [M]], [2, [M]]]]);
+    p.b.restart(G);
+    expect(count(), 'a restart keeps it').toBe(1);
+    // (one who was there and is gone is another fault: it starts over, and this does not count it)
+    p.step();
+    p.men.delete(K3);
+    expect(p.until(() => p.resets > 1, 5)).toBeLessThan(5);
+    expect(count()).toBe(1);
+  });
+});
+
+describe('the big waves: one of many', () => {
+  it('a red with `fodder` has 20 health, any other what he had; `debugHp` leaves him alone', () => {
+    // GUARDS ninja.ts constructor: `fodder`
+    const plain = spawn(9401, at(0, 0, 20), PI), soft = { ...spawn(9402, at(3, 0, 20), PI), fodder: true }, test = { ...spawn(9403, at(6, 0, 20), PI), fodder: true, debugHp: 40 };
+    const w = setup([plain, soft, test], at(0, 0, 0), flatLevel());
+    expect(w.ninjas.map((n) => [n.hp(), n.maxHp()])).toEqual([[NINJA.hp, NINJA.hp], [FODDER_HP, FODDER_HP], [NINJA.hp, NINJA.hp]]);
+    expect(FODDER_HP).toBe(20);
   });
 });

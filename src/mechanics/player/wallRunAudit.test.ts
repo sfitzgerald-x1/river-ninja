@@ -45,9 +45,11 @@ const WALL_RUN_EXCEPTIONS: readonly { match: (s: Solid, face: '+x' | '-x' | '+z'
   { match: (s, face) => s.tag === 'town-wall' && !isSummerTownInnerFace(s, face), reason: 'summer village outer perimeter / abutments / main sill / right-bank: keeps the 3.98 m bridge-arch margin outside gate 23 (inner faces stay runnable via runSide)' },
   { match: (s) => s.tag === 'town-tower', reason: 'summer village perimeter towers: prevents climbing over the village wall beside gates 23 and 24' },
   { match: (s) => s.tag === 'town-grate', reason: 'summer village river grate: boundary seal across the river' },
+  { match: (s) => s.tag === 'log-pile', reason: "the village's gates 23 and 24 stand near, not flown yet" },
   { match: (s) => s.tag === 'king-wall', reason: "sakura maze King's wall: prevents climbing over the wall past the Bandit King's seal and barred gate 21" },
   { match: (s) => s.tag === 'sakura-water-wall', reason: "sakura maze water gate piers (gate 21): prevents bypassing the water gate into the Bandit King's fort" },
   { match: (s) => s.tag === 'sakura-toll-wall', reason: "sakura maze toll gate piers: prevents bypassing the toll gate beside the King's wall" },
+  { match: (s) => s.tag === 'mausoleum-body', reason: "Hollow Ronin cemetery mausoleum walls: Movement Audit on 1c2e230e with runSide reached 60.47 m alone (2.54 m under 63.01 m walkable rim) and 60.98 m beside wraith #2450 (2.02 m), failing the 3.60 m Fort 3 seal margin" },
 ];
 
 describe('Solid.runSide: opt-in wall-run permission on slideTop solids', () => {

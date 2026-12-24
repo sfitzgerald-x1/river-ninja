@@ -13,7 +13,8 @@
 // different enemies land within `sep` s of each other. All of it is reckoned as an attack is asked for, from what is known then: a hit lands no sooner than
 // its warning is over (`due`) and no later than `latest`. Without `lanes` there is one lane, and every answer is what it was.
 // THE CASTER'S SHARE (`farShare`): of any two far turns running one is his, whenever he asks for it. AN ENTRANCE stops the clocks (`pause`, `resume`).
-// A WAVE (`mayWave`, `beginWave`, `endWave`) is no turn of a lane: it begins only while neither has a warning open, and until it is over nobody else begins one.
+// A WAVE (`mayWave`, `beginWave`, `endWave`) is no turn of a lane: it begins only while neither has a warning open, and until it is over nobody else begins one. As it
+// breaks it counts as a hit in both lanes: nothing else lands within `sep` s of it.
 import { FIXED_DT } from '../../core/contract';
 
 export interface TurnSpec {
@@ -125,7 +126,7 @@ export class SharedTurn {
   private press: { max: number; within: number } | null = null;
   /** whose wave runs, and until when at the latest; null: none has begun, or it was ended */
   private wave: { id: number; until: number } | null = null;
-  /** `overran`: turns that no one ended by `latest`; `clashes`: a begin while another held the turn (of its lane). Both must stay 0. */
+  /** `overran`: turns that no one ended by `latest`; `clashes`: a begin while another held the turn (of its lane), or a wave begun over an open turn or another wave. Both must stay 0. */
   readonly stats = { turns: 0, overran: 0, clashes: 0 };
 
   private opening: Opening | null = null;
@@ -137,6 +138,8 @@ export class SharedTurn {
   private pausedAt: number | null = null;
   /** (resume) nobody begins anything before this */
   private quietTo = -Infinity;
+  /** (setBladesHold) the player's hands are busy: no blade begins */
+  private bladesHeld = false;
 
   constructor(readonly spec: TurnSpec) {
     const l = spec.lanes;
@@ -177,12 +180,19 @@ export class SharedTurn {
     this.step(now);
     return !this.isHeld(id, now) && now >= this.quietTo - EPS && !this.blades.holder && !this.far?.lane.holder && !this.waving(now);
   }
-  /** It begins: nobody else begins anything until `endWave`, or `until` at the latest. */
+  /** It begins: nobody else begins anything until `endWave`, or `until` at the latest. (Begun where `mayWave` would have said no, it is a clash.) */
   beginWave(id: number, until: number): void {
+    if (this.blades.holder || this.far?.lane.holder || this.waving(this.stepAt)) this.stats.clashes++;
     this.wave = { id, until };
   }
-  endWave(id: number): void {
-    if (this.wave?.id === id) this.wave = null;
+  /** It breaks, at `now`: to both lanes that was a hit of hers, and the next one lands `sep` s later at the soonest. */
+  endWave(id: number, now = this.stepAt): void {
+    if (this.wave?.id !== id) return;
+    this.wave = null;
+    for (const lane of this.far ? [this.blades, this.far.lane] : [this.blades]) {
+      lane.overAt = now;
+      lane.overBy = id;
+    }
   }
   private waving(now: number): boolean {
     return this.wave !== null && now < this.wave.until - EPS;
@@ -256,6 +266,11 @@ export class SharedTurn {
     this.places.delete(id);
     this.unnext(id);
   }
+  /** HIS HANDS ARE BUSY (the battle's runner, every step; the Lead, 21f3c3ef, d8f0949d): while he hangs, climbs or pulls himself over, nobody outside the far lane begins a
+   *  turn. Does nothing in a battle without a far lane (`!this.far`), so one-lane battles never become a hanging shelter. They keep their places in the queue, and what has begun goes on. */
+  setBladesHold(hold: boolean): void {
+    this.bladesHeld = hold;
+  }
   /** The pressing limit in force. */
   limit(now: number): { max: number; within: number } | undefined {
     return this.early(now) ? TURN.alone : (this.press ?? this.spec.pressing ?? (this.ringed ? TURN.pressing : undefined));
@@ -310,6 +325,7 @@ export class SharedTurn {
     w.asked = now;
     w.warning = warning;
     if (now < this.quietTo - EPS || (this.waving(now) && this.wave!.id !== id)) return false; // (he keeps his place in the queue)
+    if (this.bladesHeld && this.far && !this.far.ids.has(id)) return false; // (so does he; one-lane battles never hold)
     const lane = this.laneOf(id);
     if (lane.holder !== null || now < lane.freeAt - EPS || lane.next !== id) return false;
     if (!this.far) return true;
@@ -385,7 +401,7 @@ export class SharedTurn {
   /** He died, was removed or gave the fight up. */
   drop(id: number, now = this.stepAt): void {
     this.end(id, now);
-    this.endWave(id);
+    if (this.waving(now)) this.endWave(id, now); // (one long past `until` is no news)
     this.waiters.delete(id);
     this.places.delete(id);
     this.unnext(id);

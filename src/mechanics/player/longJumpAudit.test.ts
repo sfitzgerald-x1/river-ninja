@@ -412,6 +412,7 @@ describe('the long-jump audit (journey seed 1 unless named)', () => {
       for (const [x, z] of [[-48.6, 174.6], [-49.6, 160.8]] as [number, number][]) { place(sim, p, x, z, 40); expect(walk(sim, p, [{ x: -36, z: 150 }, { x: -28, z: 153 }])).toBe(true); } }
     { const { sim, p } = rig(structuredClone(cache.get(3) ?? buildJourney(3)), false);
       place(sim, p, 39.8, 279.6, 36); expect(p.pos.y).toBeLessThan(31);
-      expect(walk(sim, p, [{ x: 40, z: 266 }, { x: 34, z: 256 }, { x: 28, z: 244 }, { x: 24, z: 236 }, { x: 18, z: 230 }, { x: 6, z: 222 }, { x: 5, z: 208 }, { x: -10, z: 204 }, { x: -20, z: 198 }])).toBe(true); }
+      // (#776 replaced the bridge at x −20, z 198..210 with an arched red bridge: enter via its south bank (−16, 194) → (−20, 195) rather than sideways into its east rail)
+      expect(walk(sim, p, [{ x: 40, z: 266 }, { x: 34, z: 256 }, { x: 28, z: 244 }, { x: 24, z: 236 }, { x: 18, z: 230 }, { x: 6, z: 222 }, { x: 5, z: 208 }, { x: -10, z: 204 }, { x: -16, z: 194 }, { x: -20, z: 195 }, { x: -20, z: 198 }])).toBe(true); }
   }, 180_000);
 });

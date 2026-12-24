@@ -174,7 +174,8 @@ export function testWoodBridge(spec: WoodBridgeSpec): void {
       if (spec.rail) for (const side of [-1, 1]) {
         const row = rails.filter((s) => sideOf(s) === side).sort((a, b) => uOf(a.box.min) - uOf(b.box.min));
         const inset = spec.posts?.side ?? 0;
-        expect(uOf(row[0].box.min)).toBeCloseTo(u0 + inset, 6);
+        const loU = u0 + (spec.insetLo ?? 0);
+        expect(uOf(row[0].box.min)).toBeCloseTo(loU + inset, 6);
         const hiU = u1 - (spec.insetHi ?? 0);
         expect(uOf(row.at(-1)!.box.max)).toBeCloseTo(hiU - inset, 6);
         row.forEach((s, i) => {
@@ -189,9 +190,9 @@ export function testWoodBridge(spec: WoodBridgeSpec): void {
         const P = spec.posts;
         expect(posts.length).toBe(4);
         for (const s of posts) {
-          const hiU = u1 - (spec.insetHi ?? 0);
-          const mid = (uOf(s.box.min) + uOf(s.box.max)) / 2, lo = mid < (u0 + hiU) / 2;
-          expect(mid).toBeCloseTo(lo ? u0 + P.side / 2 : hiU - P.side / 2, 6);
+          const loU = u0 + (spec.insetLo ?? 0), hiU = u1 - (spec.insetHi ?? 0);
+          const mid = (uOf(s.box.min) + uOf(s.box.max)) / 2, lo = mid < (loU + hiU) / 2;
+          expect(mid).toBeCloseTo(lo ? loU + P.side / 2 : hiU - P.side / 2, 6);
           const lamp = (P.lampCorners as readonly string[]).includes(`${lo ? 'lo' : 'hi'}${sideOf(s) < 0 ? '-' : '+'}`);
           expect(s.tag).toBe(lamp ? WOOD_BRIDGE_TAGS.lamp : WOOD_BRIDGE_TAGS.post);
           expect(s.box.max.y - top).toBeCloseTo(lamp ? P.lampHeight : P.capHeight, 2);

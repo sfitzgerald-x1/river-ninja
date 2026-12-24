@@ -3,6 +3,41 @@ import type { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
 import type { Sapling } from './nature';
 import { barkWash } from './barkWash';
+import { Rng } from '../../core/math';
+
+/** A 30 m print in the terrain wash. Broken curls of overlapping petals
+ * catch against the roots; a few loose pairs run out onto the fighting ring. */
+export function cherryCarpet(seed:number) {
+  const paper=document.createElement('canvas'), stamps=document.createElement('canvas');
+  paper.width=paper.height=768;
+  const pinks=['#bf809a','#f7babf','#d48ca4','#ffe5d9','#e2a2bc','#efb2ca'];
+  stamps.width=24*16; stamps.height=24*pinks.length;
+  const c=paper.getContext('2d')!, brush=stamps.getContext('2d')!, r=new Rng(seed);
+  const petal=new Path2D('M0 10 Q-12 -1 -4 -10 L0 -7 L3 -10 Q12 -4 0 10Z');
+  for(const [k,color] of pinks.entries()) for(let i=0;i<16;i++) {
+    const a=i*Math.PI/8,u=Math.cos(a),v=Math.sin(a);
+    brush.setTransform(u,v,-v,u,12+24*i,12+24*k);
+    brush.lineJoin='round'; brush.lineWidth=2; brush.strokeStyle='#794656'; brush.stroke(petal);
+    brush.fillStyle=color; brush.fill(petal);
+  }
+  for(let i=0;i<30200;i++) {
+    const a=r.next()*2*Math.PI, fan=10.2+1.7*Math.cos(3*a)+1.1*Math.sin(7*a);
+    const d=r.range(1.2,i%7===0?14:fan);
+    // Follow the fan east while keeping the innermost curls at the root.
+    const x=d*(Math.cos(a)+.14), z=d*(Math.sin(a)+.08);
+    const fold=.68*Math.sin(.8*x)-.43*x+1.2*Math.sin(.44*z);
+    // Scuffed earth around the logs, not a continuous pink disc.
+    const v=z+.46*Math.sin(2*(z-fold));
+    const edge=1-T.MathUtils.smoothstep(Math.hypot(x,v),12.9,14.7);
+    const side=r.range(4,8)*edge*T.MathUtils.smoothstep(Math.hypot(x+5.6,v+5.2),1.55,3.1);
+    if(side<1) continue;
+    c.drawImage(stamps,r.int(0,15)*24,r.int(0,pinks.length-1)*24,24,24,
+      384+25.6*x-side/2,384+25.6*v-side/2,side,side);
+  }
+  const map=new T.CanvasTexture(paper);
+  map.flipY=false; map.colorSpace=T.SRGBColorSpace; map.anisotropy=4;
+  return map;
+}
 
 /** The campfire's old cherry. Grow into the existing blossom sprays; the
  * physics column, crown anchor, horizon card and reflection stay where planted. */
