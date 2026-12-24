@@ -224,7 +224,7 @@ export function applyAutumnBank(b: LevelBuilder, journey: boolean, clear: ClearE
       const seed = Math.floor(hash(x + 19, z + 23) * 1e6);
       const uphill = H[i] > benchY + 0.25;
       if (uphill) {
-        if (k < 0.2) b.decorAt('rock', jx, jz, { y: jy - 0.1, yaw, scale: 0.35 + k * 1.4, seed, tag: 'autumn-bank' });
+        if (k < 0.2) b.decorAt('rock', jx, jz, { y: jy - 0.1, yaw, scale: 0.25 + k * 0.8, seed, tag: 'autumn-bank' });
         else if (k < 0.4) b.decorAt('grass', jx, jz, { y: jy - 0.05, yaw, scale: 0.75 + k * 0.6, seed, tag: 'fern' });
         else b.decorAt('grass', jx, jz, { y: jy - 0.05, yaw, scale: 0.7 + k * 0.5, seed, tag: 'bush' });
       } else {

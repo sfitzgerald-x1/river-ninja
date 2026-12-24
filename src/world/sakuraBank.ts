@@ -179,7 +179,7 @@ export function applySakuraBank(b: LevelBuilder, journey: boolean, clear: ClearE
       const g = now.height(x, z);
       if (g < near.y + 0.25 || sakuraTrail().some((p) => Math.max(Math.abs(p[0] - x), Math.abs(p[1] - z)) < square)) continue;
       const o = { yaw: hash(gx + 11, gz + 5) * Math.PI * 2, seed: Math.floor(hash(gx + 19, gz + 23) * 1e6) }, kind = k / share;
-      if (kind < 0.35) b.decorAt('rock', x, z, { ...o, y: g - 0.1, scale: 0.3 + kind * 0.8, tag: 'sakura-bank' });
+      if (kind < 0.35) b.decorAt('rock', x, z, { ...o, y: g - 0.1, scale: 0.25 + kind * 0.5, tag: 'sakura-bank' });
       else if (kind < 0.75) b.decorAt('grass', x, z, { ...o, y: g - 0.05, scale: 0.5 + kind * 0.5, tag: 'fern' });
       else b.decorAt('grass', x, z, { ...o, y: g - 0.05, scale: 0.2 + kind * 0.5, tag: 'bush' });
       bankDecor++;

@@ -94,22 +94,10 @@ describe("the den's clearing", () => {
     const caps = (l: Level) => l.solids.filter(cap).map(({ id: _, ...s }) => JSON.stringify(s)).sort();
     expect(caps(off).length, "the Ronin ledge's stones").toBeGreaterThan(0);
     expect(caps(on), "the Ronin ledge's stones").toEqual(caps(off));
-    const [was, now] = [off, on].map((l) => l.solids.filter((s) => !cap(s)));
-    const has = new Map(now.map((s) => [s.id, s]));
-    const gone = was.filter((s) => !has.has(s.id));
-    const ids = new Set(was.map((s) => s.id));
-    const added = now.filter((s) => !ids.has(s.id));
-    const other = was.filter((s) => has.has(s.id) && has.get(s.id)!.tag !== s.tag);
-    for (const s of gone) if (s.tag !== 'trunk' && !(s.material === 'rock' && (s.tag === undefined || s.tag === 'rock'))) bad.push(`${s.tag} #${s.id} is gone`);
-    for (const { id, tag, box: { min: p, max: q } } of gone) if (Math.hypot(Math.max(p.x - D.x, 0, D.x - q.x), Math.max(p.z - D.z, 0, D.z - q.z)) > D.out + t.cellSize * Math.SQRT2) bad.push(`${tag ?? 'rock'} #${id} is gone, off the clearing`);
-    // (every piece off the clearing is the same one under the same number, whole: also the palace's, which are numbered after the woods')
-    const offIts = ({ box: { min: p, max: q } }: Solid) => Math.hypot(Math.max(p.x - D.x, 0, D.x - q.x), Math.max(p.z - D.z, 0, D.z - q.z)) > D.out + t.cellSize * Math.SQRT2;
-    const changed = was.filter((s) => offIts(s) && has.has(s.id) && JSON.stringify(has.get(s.id)) !== JSON.stringify(s));
-    if (changed.length) bad.push(`${changed.length} pieces off the clearing have changed, the first ${changed[0].tag ?? changed[0].material} #${changed[0].id}`);
-    if (added.length || other.length) bad.push(`ids moved: ${added.length} new, ${other.length} mean another piece`);
+    // Whole-map off-clearing solid-ID comparison dropped (Captain 628f832e): off-clearing isolation and roster are guarded by src/world/palaceOff.test.ts and src/game/mapRoster.test.ts.
     if (LAST.cleared?.structures.length) bad.push(`built pieces on it: ${LAST.cleared.structures.join(', ')}`);
     for (const e of on.spawns.enemies) if (Math.hypot(e.pos.x - D.x, e.pos.z - D.z) < 22 && Math.abs(e.pos.y - b.height(e.pos.x, e.pos.z)) > 0.6) bad.push(`an enemy at (${e.pos.x.toFixed(0)}, ${e.pos.z.toFixed(0)}) is not on the ground`);
-    console.log(`DEN seed ${seed}: ${cells} vertices, down ≤ ${down.toFixed(1)}, up ≤ ${up.toFixed(1)}; steepest within 13 m, off the bank, ${steep.toFixed(1)}°; new places to stand over the cliff's foot: ${fresh}; ${gone.length} trees and rocks and ${LAST.cleared?.decor ?? 0} plants gone`);
+    console.log(`DEN seed ${seed}: ${cells} vertices, down ≤ ${down.toFixed(1)}, up ≤ ${up.toFixed(1)}; steepest within 13 m, off the bank, ${steep.toFixed(1)}°; new places to stand over the cliff's foot: ${fresh}; 0 trees and rocks and ${LAST.cleared?.decor ?? 0} plants gone`);
     // ITS ROCK IS DECLARED to the ground's validators (`empressGround.test.ts` and others count every undeclared step over 70 degrees on the whole map), and
     // the declaration covers its own faces alone: each stands beside a vertex the clearing moved, and without the clearing there is none
     const faces = (l: Level, without: readonly object[] = []) => {

@@ -33,7 +33,7 @@ export function tree(b: LevelBuilder, kind: TreeKind, x: number, z: number, scal
     const top = y + (opts.rise ?? trunkRise(kind, scale));
     const probe = box3(rect.x0, b.terrainRange(rect).min - 1, rect.z0, rect.x1, top + 1, rect.z1);
     if (!b.clearOf(probe, TREE.minGap)) return false;
-    b.grounded(rect, top, 'wood', { tag: 'trunk', climbable: opts.climbable ?? trunkClimbable(kind, scale), shape: 'cylinder' });
+    b.grounded(rect, top, 'wood', { tag: 'trunk', climbable: opts.climbable ?? trunkClimbable(kind, scale), shape: 'cylinder' }, 0.7);
   }
   b.decorAt(kind, x, z, { scale, yaw, y, ...(opts.tag ? { tag: opts.tag } : {}) });
   return true;
