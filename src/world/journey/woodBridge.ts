@@ -4,13 +4,14 @@
 // The flat deck the leg built is found by `match`: its box gives the ends, the width and the height on each seed. It keeps its id and its place in the
 // list. For an arch it is sunk under the bed, out of everybody's way; a level bridge (`rise` 0) keeps it as it is, and nothing new comes under it.
 // Railings and posts stand OUTSIDE the walked width, which stays what it was (old railings that stood in it, `oldRails`, are sunk too), and nobody can
-// stand on one or hold on to it (`Solid.slideTop`).
+// stand on one or hold on to it (`Solid.slideTop`), but on a bridge whose spec says `openEdge`.
 // The new pieces' ids are their own, below 0, and they lie beside the old deck in the list, not at its end: no other id moves, and the palace's coping
 // stays the level's last solid (as for the pond's slabs, ./pondCrossing.ts).
 import type { LegId, Level, Solid } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import type { PostStretchJob } from '../ascent/journey';
+import { BANDIT_MOAT_ON } from '../banditMoat';
 import type { StretchRecord } from '../stretch';
 
 export const WOOD_BRIDGE_ON = { on: true };
@@ -41,6 +42,10 @@ export interface WoodBridgeSpec {
   rail: { width: number; height: number } | null;
   /** m: square, `side` wide; the heights are over the deck's end */
   posts: { side: number; lampHeight: number; capHeight: number; lampCorners: readonly WoodBridgeCorner[] } | null;
+  /** its railings, posts and lamps may be climbed and stood on. Left out: they shed him */
+  openEdge?: true;
+  /** m: stop the high end's railings and posts this far short of the deck's end (leaves a flat dry bank landing open for side access) */
+  insetHi?: number;
 }
 
 /** the hamlet's bridge over the mill brook, on the lane (leg2.ts, 'brook-bridge') */
@@ -60,6 +65,7 @@ export const HAMLET_BROOK_BRIDGE: WoodBridgeSpec = {
   rail: { width: 0.3, height: 0.64 },
   // (the low post at the south end's -x corner: a stone lantern stands there already)
   posts: { side: 0.34, lampHeight: 1.55, capHeight: 1.1, lampCorners: ['lo+', 'hi-'] },
+  openEdge: true,
 };
 /** the bridge over the river to the Bandit King's gatehouse (ascent/arena1.ts, `bridge`: 13.0 x 3.2 m, its top at y 6.02). LEVEL, and nothing new under
  *  it (the bandit coder): his men walk the bank below, with a hand's breadth over their heads (mechanics/bandit/lowRoof.test.ts). Its old railings stood
@@ -78,6 +84,8 @@ export const KING_FORT_BRIDGE: WoodBridgeSpec = {
   rail: { width: 0.15, height: 0.64 },
   // (the lamps at the river's east end, where he comes from; at the west end the fort gatehouse stands right beside the deck)
   posts: { side: 0.3, lampHeight: 1.55, capHeight: 0.98, lampCorners: ['hi-', 'hi+'] },
+  // (leave the east 1.0 m flat dry bank apron at x 28..29 open so the Bandit King steps onto the deck from the north bank while the drop at x < 28 stays railed: kingWade.test.ts)
+  insetHi: 1.0,
 };
 /** the bridge over the river before the Dragon Empress's gate (leg2.ts, 'court-bridge': about 13.3 x 4.0 m, its top at y 28.78) */
 export const EMPRESS_COURT_BRIDGE: WoodBridgeSpec = {
@@ -113,9 +121,11 @@ export const SNOW_BROOK_BRIDGE: WoodBridgeSpec = {
   tread: 0.35,
   rail: { width: 0.3, height: 0.64 },
   posts: { side: 0.34, lampHeight: 1.55, capHeight: 1.1, lampCorners: ['lo+', 'hi-'] },
+  openEdge: true,
 };
-// (KING_FORT_BRIDGE temporarily switched off pending east-bank kingWade cure; Captain 33917ac2)
-export const WOOD_BRIDGES: readonly WoodBridgeSpec[] = [HAMLET_BROOK_BRIDGE, EMPRESS_COURT_BRIDGE, SNOW_BROOK_BRIDGE];
+export const WOOD_BRIDGES: readonly WoodBridgeSpec[] = [HAMLET_BROOK_BRIDGE, KING_FORT_BRIDGE, EMPRESS_COURT_BRIDGE, SNOW_BROOK_BRIDGE];
+/** Bridges active under the current switches: the Bandit King's fort bridge is laid only when the moat is on (Mechanics Lead c7543e8f). */
+export const activeWoodBridges = (): readonly WoodBridgeSpec[] => WOOD_BRIDGES.filter((b) => b !== KING_FORT_BRIDGE || BANDIT_MOAT_ON.on);
 
 /** m: a piece that stands in the ground goes this far under the lowest ground below it, so no foot shows and nobody gets in under it */
 const FOOT = 0.4;
@@ -162,9 +172,10 @@ function design(spec: WoodBridgeSpec, old: Box3, hf: Heightfield): { pieces: { b
   // (outside the deck's edges, their inner faces in line with them: he slides past the joint of post and railing)
   const outside = (side: '-' | '+', width: number): [number, number] => (side === '-' ? [v0 - width, v0] : [v1, v1 + width]);
   const { rail, posts } = spec;
+  const hiU = r3(u1 - (spec.insetHi ?? 0));
   if (rail) {
     // (from post to post; a piece stands over the highest tread beside it)
-    const from = u0 + (posts?.side ?? 0), to = u1 - (posts?.side ?? 0);
+    const from = u0 + (posts?.side ?? 0), to = hiU - (posts?.side ?? 0);
     if (to <= from) throw new Error(`${spec.name}: no room for a railing between its posts`);
     for (const side of ['-', '+'] as const) {
       const [va, vb] = outside(side, rail.width);
@@ -176,7 +187,7 @@ function design(spec: WoodBridgeSpec, old: Box3, hf: Heightfield): { pieces: { b
   }
   if (posts)
     for (const corner of ['lo-', 'lo+', 'hi-', 'hi+'] as const) {
-      const [a, b] = corner.startsWith('lo') ? [u0, u0 + posts.side] : [u1 - posts.side, u1];
+      const [a, b] = corner.startsWith('lo') ? [u0, u0 + posts.side] : [hiU - posts.side, hiU];
       const [va, vb] = outside(corner.endsWith('-') ? '-' : '+', posts.side);
       const lamp = posts.lampCorners.includes(corner);
       pieces.push({ box: make(a, b, va, vb, foot(a, b, va, vb), r3(end + (lamp ? posts.lampHeight : posts.capHeight))), tag: lamp ? WOOD_BRIDGE_TAGS.lamp : WOOD_BRIDGE_TAGS.post });
@@ -194,7 +205,7 @@ export const woodBridgesAfterStretch: PostStretchJob = (level, _parts, stretch) 
   // (without the stretch, as the pond's crossing does: the game always builds with it, and that level is the one the recorded checksums are of)
   if (!WOOD_BRIDGE_ON.on || !stretch) return;
   const hf = new Heightfield(level.terrain);
-  for (const spec of WOOD_BRIDGES) layBridge(level, spec, hf, (stretch.replaced ??= []));
+  for (const spec of activeWoodBridges()) layBridge(level, spec, hf, (stretch.replaced ??= []));
 };
 
 function layBridge(level: Level, spec: WoodBridgeSpec, hf: Heightfield, replaced: NonNullable<StretchRecord['replaced']>): void {
@@ -207,7 +218,7 @@ function layBridge(level: Level, spec: WoodBridgeSpec, hf: Heightfield, replaced
   const { pieces, sink } = design(spec, old.box, hf);
   if (pieces.length > spec.ids) throw new Error(`${spec.name}: ${pieces.length} pieces, more than its ${spec.ids} ids`);
   const taken = new Set(level.solids.map((s) => s.id));
-  const laid = pieces.map(({ box, tag }, i): Solid => ({ id: spec.firstId - i, leg: spec.leg, box, material: 'wood', tag, group: spec.group, ...(tag === WOOD_BRIDGE_TAGS.deck ? {} : { slideTop: true }) }));
+  const laid = pieces.map(({ box, tag }, i): Solid => ({ id: spec.firstId - i, leg: spec.leg, box, material: 'wood', tag, group: spec.group, ...(tag === WOOD_BRIDGE_TAGS.deck || spec.openEdge ? {} : { slideTop: true }) }));
   for (const s of laid) if (taken.has(s.id)) throw new Error(`${spec.name}: solid id ${s.id} is taken`);
   // (new records with new boxes: the leg's own checks hold the old box and go on describing the crossing as it was laid out)
   const sunk = spec.rise > 0 ? [old, ...rails] : rails;

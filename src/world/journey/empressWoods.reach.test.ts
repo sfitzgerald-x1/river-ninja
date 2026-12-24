@@ -16,7 +16,7 @@ describe("the woods round the Empress's castle only take places away, each at a 
       const off = buildJourney(seed);
       EMPRESS_WOODS_ON.on = true;
       const on = buildJourney(seed);
-      const ids = lateOwn(on, (q) => q.decor.some((d) => d.tag === EMPRESS_WOODS_TAG), 'empress woods').solids;
+      const ids = lateOwn(on, (q) => q.decor.some((d) => d.tag === EMPRESS_WOODS_TAG) && !q.checks.den, 'empress woods').solids;
       const trunks = on.solids.filter((q) => within(q, ids));
       expect(trunks.length).toBeGreaterThan(30);
       expect(trunks.every((t) => t.tag === 'trunk')).toBe(true);

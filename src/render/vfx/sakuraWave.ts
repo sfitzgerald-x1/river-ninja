@@ -9,7 +9,7 @@ export class WaveTrack {
   private visible = false;
   private fading = false;
   clear() { this.visible = this.fading = false; }
-  sample(w: PetalWaveView | undefined, dt: number): SakuraFrame | null {
+  sample(w: PetalWaveView | undefined, dt: number, autumn = false): SakuraFrame | null {
     const f = this.frame;
     if (!w) {
       if (!this.visible) return null;
@@ -26,6 +26,7 @@ export class WaveTrack {
     const reset = !this.visible || this.fading || w.t < f.age || w.strips.length !== this.strips.length;
     const elapsed = reset ? 0 : w.t - f.age;
     this.visible = true; this.fading = false;
+    f.autumn = autumn; // Retain the owner's season while the broken strips settle.
     f.age = w.t; f.yaw = w.yaw; f.width = w.width; f.distance = w.dist;
     // The warning does no damage. Snap up to knee height at once, then meet the
     // real rise at .5 m. Never exaggerate the height of the rolling hit volume.

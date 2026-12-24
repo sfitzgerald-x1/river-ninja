@@ -1,0 +1,307 @@
+// The engine as it will be once the next sounds have files: here every sound is made.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CharacterView, GameEvents, Level } from '../core/contract';
+import { EventBus } from '../core/events';
+import { v3 } from '../core/math';
+import { PhysicsWorld } from '../core/physics';
+import { terrainFromFn } from '../core/terrain';
+import { makeTestLevel } from '../core/testLevel';
+import { Engine } from './engine';
+import { FakeContext, camera, fakeBrowser, type FakeNode } from './fakeAudio.testkit';
+import { createAudio, type GameAudio } from './index';
+import { GLIDE, LASTING } from './lasting';
+import type { Cue } from './listen';
+import { createSettings } from './settings';
+import { SOUNDS, SOUND_NAMES, type LastingName, type SoundName } from './sounds';
+
+vi.mock('./sounds', async (original) => {
+  const real = await original<typeof import('./sounds')>();
+  const all = Object.fromEntries(Object.entries(real.SOUNDS).map(([n, s]) => [n, { ...s, made: true, versions: 2, like: n === 'hit-body-heavy' ? 'hit-body' : undefined }])); // (whatever is chosen by now)
+  return { ...real, SOUNDS: all, SOUND_NAMES: Object.keys(all) };
+});
+
+const ME = 1;
+const DT = 1 / 60;
+let done: (() => void)[] = [];
+beforeEach(() => fakeBrowser((n, v) => vi.stubGlobal(n, v), SOUND_NAMES));
+afterEach(() => {
+  for (const fn of done) fn();
+  done = [];
+  vi.unstubAllGlobals();
+});
+
+describe('a warning', () => {
+  async function engine() {
+    const e = new Engine(createSettings());
+    done.push(() => e.dispose());
+    e.arm();
+    e.load();
+    window.dispatchEvent(new Event('click'));
+    await vi.waitFor(() => expect(e.ready).toBe(true));
+    return { e, ctx: FakeContext.all[0] };
+  }
+  const cue = (name: SoundName, owner: number, more: Partial<Cue> = {}): Cue => ({ name, x: 0, y: 0, z: 3, owner, own: false, gain: 1, speed: 1, after: 0, ...more });
+  const LOUD: SoundName[] = ['hit-body', 'blade-on-blade', 'land-hard', 'shuriken-wood', 'gate-shut', 'breath-burst'];
+  /** All 24 voices, each louder than a far warning. */
+  const fill = (e: Engine, from = 100) => LOUD.forEach((n) => [0, 1, 2, 3].forEach((k) => e.play(cue(n, from + k, { own: true, gain: 4 }))));
+
+  it('takes a place when all are taken by louder sounds; another sound as soft does not', async () => {
+    const { e, ctx } = await engine();
+    fill(e);
+    expect(ctx.sources).toHaveLength(24);
+    e.play(cue('sword-swish', 5, { z: 20 }));
+    expect(ctx.sources).toHaveLength(24);
+    e.play(cue('warn-light', 5, { z: 60 }));
+    expect(ctx.sources).toHaveLength(25);
+    expect(ctx.sources[24].to).not.toBeNull();
+    expect(ctx.sources.filter((s) => s.stopped)).toHaveLength(1);
+  });
+
+  it('is there twelve times at once, though the spare nodes run out', async () => {
+    const { e, ctx } = await engine();
+    fill(e);
+    for (let i = 0; i < 12; i++) e.play(cue('warn-heavy', 10 + i));
+    const warnings = ctx.sources.slice(24);
+    expect(warnings).toHaveLength(12);
+    for (const s of warnings) expect([s.stopped, s.to !== null]).toEqual([false, true]);
+  });
+
+  it('with warnings in all 32 places, the next one sounds and the oldest gives way; no warning goes while another sound plays', async () => {
+    const { e, ctx } = await engine();
+    fill(e);
+    for (let i = 0; i < 32; i++) e.play(cue('warn-light', 10 + i)); // (all in one tick of the audio clock)
+    const others = ctx.sources.slice(0, 24), warnings = () => ctx.sources.slice(24);
+    for (const s of others) expect(s.stopped).toBe(true);
+    expect(warnings().map((s) => s.to !== null)).toEqual(Array(32).fill(true));
+    e.play(cue('warn-heavy', 90));
+    expect(warnings().map((s) => s.to !== null)).toEqual([false, ...Array(32).fill(true)]);
+    e.play(cue('warn-heavy', 91));
+    expect(warnings().map((s) => s.to !== null)).toEqual([false, false, ...Array(32).fill(true)]);
+  });
+
+  it('is not replaced by what comes after it', async () => {
+    const { e, ctx } = await engine();
+    for (let i = 0; i < 5; i++) e.play(cue('warn-light', 10 + i, { z: 60 }));
+    ctx.currentTime = 0.1;
+    fill(e);
+    ctx.currentTime = 0.2;
+    fill(e, 200);
+    expect(ctx.sources.length).toBeGreaterThan(24);
+    for (const s of ctx.sources.slice(0, 5)) expect([s.stopped, s.to !== null]).toEqual([false, true]);
+  });
+
+  it('of one enemy does not swallow another’s; the same one’s sounds once within 35 ms', async () => {
+    const { e, ctx } = await engine();
+    e.play(cue('warn-light', 10));
+    e.play(cue('warn-light', 11));
+    e.play(cue('warn-light', 10));
+    expect(ctx.sources).toHaveLength(2);
+  });
+
+  it('comes from the full side and stays clear at 60 m', async () => {
+    const { e, ctx } = await engine();
+    e.play(cue('warn-light', 10, { x: 60, z: 0 }));
+    const gain = ctx.sources[0].to!;
+    expect(gain.to!.pan.value).toBeCloseTo(1);
+    expect(gain.gain.value).toBeGreaterThan(0.27);
+    e.play(cue('gate-shut', 10, { x: 30, z: 0 }));
+    expect(ctx.sources[1].to!.to!.pan.value).toBeCloseTo(0.7);
+    expect(ctx.sources[1].to!.gain.value).toBeLessThan(0.17);
+  });
+
+  it('and what comes later starts later', async () => {
+    const { e, ctx } = await engine();
+    ctx.currentTime = 4;
+    e.play(cue('phase-out', ME));
+    e.play(cue('phase-in', ME, { own: true, after: 0.1 }));
+    expect(ctx.sources[0].when).toBe(0);
+    expect(ctx.sources[1].when).toBeCloseTo(4.1);
+  });
+});
+
+describe('what lasts', () => {
+  /** A river, a waterfall and a camp fire on a plain, all near the middle. */
+  const level = (): Level => ({
+    ...makeTestLevel(),
+    solids: [],
+    terrain: terrainFromFn(-160, -160, 4, 81, 81, () => 0),
+    rivers: [{ points: [{ x: -100, y: 12 }, { x: 100, y: 12 }], widths: [6, 6], surfaceY: [0, 0], flow: 1.4 }],
+    falls: [{ lip: v3(-20, 8, 0), foot: v3(-20, 0, 0), dir: { x: 1, z: 0 }, halfWidth: 3, drop: 8 }],
+    decor: [{ id: 1, kind: 'campfire', pos: v3(4, 0, 0), yaw: 0, scale: 1, seed: 1 }],
+  });
+  const FAR_OFF: [number, number, number] = [0, 0, 150];
+  async function play() {
+    const lv = level();
+    const audio: GameAudio = createAudio({ events: new EventBus<GameEvents>(), level: lv, physics: new PhysicsWorld(lv), playerId: () => ME });
+    done.push(() => audio.dispose());
+    audio.load();
+    window.dispatchEvent(new Event('click'));
+    await vi.waitFor(() => expect(audio.ready).toBe(true));
+    const ctx = FakeContext.all[0];
+    /** The nodes of a lasting sound: made last, a gain and a pan each. */
+    const node = (n: LastingName): FakeNode => ctx.nodes.filter((q) => !ctx.sources.includes(q))[2 + 2 * 32 + 2 * LASTING.indexOf(n)];
+    const go = (seconds: number, where: [number, number, number], me: Partial<CharacterView> = {}, paused = false) => {
+      for (let i = 0; i < Math.round(seconds / DT); i++) {
+        ctx.currentTime += DT;
+        audio.frame(camera(...where), paused, { pos: v3(...where), ...me } as CharacterView);
+      }
+    };
+    const loops = (n: LastingName) => ctx.sources.filter((s) => s.to === node(n));
+    const begun = (n: LastingName) => audio.heard.filter((h) => h.name === n).length;
+    return { audio, ctx, node, go, loops, begun };
+  }
+
+  it('one looping voice, begun when needed, up in 0.1 s and down in 0.25', async () => {
+    const { audio, node, go, loops, begun } = await play();
+    go(1, FAR_OFF);
+    expect(loops('berserk-on')).toHaveLength(0);
+    go(3, FAR_OFF, { berserk: true });
+    expect(loops('berserk-on')).toHaveLength(1);
+    expect(loops('berserk-on')[0].loop).toBe(true);
+    expect(begun('berserk-on')).toBe(1);
+    expect(audio.heard.find((h) => h.name === 'berserk-on')!.silent).toBe(false);
+    expect(audio.lasting['berserk-on']).toBe(1);
+    go(0.5, FAR_OFF);
+    const calls = node('berserk-on').gain.calls;
+    expect(calls.map((c) => [c.how, c.to])).toEqual([['target', 1], ['target', 0]]);
+    expect(calls[0].glide * 3).toBeCloseTo(0.1);
+    expect(calls[1].glide * 3).toBeCloseTo(0.25);
+  });
+
+  it('stopped after two silent seconds, not before; needed again, begun again', async () => {
+    const { go, loops, ctx, begun } = await play();
+    go(1, FAR_OFF, { phased: true });
+    const first = loops('phase-on')[0];
+    go(1.8, FAR_OFF);
+    expect(first.stopped).toBe(false);
+    go(0.2, FAR_OFF, { phased: true });
+    expect(loops('phase-on')).toEqual([first]);
+    go(3.5, FAR_OFF);
+    expect(first.stopped).toBe(true);
+    expect(loops('phase-on')).toHaveLength(0);
+    const before = ctx.sources.length;
+    go(0.5, FAR_OFF, { phased: true });
+    expect(ctx.sources).toHaveLength(before + 1);
+    expect(begun('phase-on')).toBe(2);
+  });
+
+  it('it is outside the voices, and silent with the master', async () => {
+    const { ctx, node, go } = await play();
+    go(1, [0, 1, 0]);
+    expect(node('campfire').to!.to).toBe(ctx.nodes[1]);
+  });
+
+  it('while paused nothing is sent', async () => {
+    const { node, go } = await play();
+    go(1, [0, 1, 0]);
+    const n = node('campfire').gain.calls.length;
+    go(1, FAR_OFF, {}, true);
+    expect(node('campfire').gain.calls).toHaveLength(n);
+    go(0.2, FAR_OFF);
+    expect(node('campfire').gain.calls.length).toBeGreaterThan(n);
+  });
+
+  it('the other version is taken up at once', async () => {
+    const { audio, go, loops } = await play();
+    go(1, [0, 1, 0]);
+    const a = loops('river')[0];
+    audio.settings.choose('river', 'b');
+    go(0.2, [0, 1, 0]);
+    expect(a.stopped).toBe(true);
+    expect(loops('river')).toHaveLength(1);
+    expect(loops('river')[0].buffer).not.toBe(a.buffer);
+  });
+
+  it('nothing jumps, even when he does: no frame changes it by more than its glide allows', async () => {
+    const { audio, go } = await play();
+    const last = { ...audio.lasting };
+    let most = 0;
+    for (let i = 0; i < 600; i++) {
+      // from the fire to nowhere and back, once a second
+      go(DT, i % 60 < 30 ? [0, 1, 0] : FAR_OFF, { berserk: i % 40 < 20 });
+      for (const n of LASTING) {
+        const change = Math.abs(audio.lasting[n] - last[n]);
+        expect(change, n).toBeLessThanOrEqual(1 - Math.exp(-DT / Math.min(...GLIDE[n])) + 0.001);
+        if (n === 'river') most = Math.max(most, change);
+        last[n] = audio.lasting[n];
+      }
+    }
+    expect(most).toBeGreaterThan(0.01);
+  });
+
+  it('10,000 frames make no node, and at most ten calls a second for each loudness and each side', async () => {
+    const { ctx, node, go, loops } = await play();
+    go(5, [0, 1, 0]);
+    for (const n of ['river', 'waterfall', 'campfire'] as const) expect(loops(n), n).toHaveLength(1);
+    const nodes = ctx.nodes.length;
+    const calls = () => LASTING.map((n) => [node(n).gain.calls.length, node(n).to!.pan.calls.length]).flat();
+    const before = calls();
+    const start = ctx.currentTime;
+    for (let i = 0; i < 10_000; i++) go(DT, [4 * Math.sin(i / 50), 1, 0]);
+    expect(ctx.nodes).toHaveLength(nodes);
+    const after = calls();
+    const most = 10 * (ctx.currentTime - start) + 1;
+    after.forEach((n, i) => expect(n - before[i], `${LASTING[i >> 1]} ${i % 2 ? 'side' : 'loudness'}`).toBeLessThanOrEqual(most));
+    expect(after[2 * LASTING.indexOf('campfire')] - before[2 * LASTING.indexOf('campfire')]).toBeGreaterThan(100);
+  });
+
+  it('standing still sends nothing at all', async () => {
+    const { node, go } = await play();
+    go(5, [0, 1, 0]);
+    const calls = () => LASTING.reduce((s, n) => s + node(n).gain.calls.length + node(n).to!.pan.calls.length, 0);
+    const before = calls();
+    go(20, [0, 1, 0]);
+    expect(calls()).toBe(before);
+  });
+
+  it('a level it cannot read costs these sounds only', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const lv = { ...level(), rivers: undefined as never };
+    const events = new EventBus<GameEvents>();
+    const audio = createAudio({ events, level: lv, physics: new PhysicsWorld({ ...lv, rivers: [] }), playerId: () => ME });
+    done.push(() => audio.dispose(), () => warn.mockRestore());
+    audio.load();
+    window.dispatchEvent(new Event('click'));
+    await vi.waitFor(() => expect(audio.ready).toBe(true));
+    for (let i = 0; i < 60; i++) {
+      FakeContext.all[0].currentTime += DT;
+      expect(() => audio.frame(camera(), false)).not.toThrow();
+    }
+    expect(warn).toHaveBeenCalledTimes(1);
+    events.emit('jump', { id: ME, pos: v3(), kind: 'ground' });
+    expect(audio.heard.at(-1)).toMatchObject({ name: 'jump', silent: false });
+    expect(SOUNDS.jump.made).toBe(true);
+  });
+});
+
+describe('choices', () => {
+  const store = new Map<string, string>();
+  const KEY = 'river-ninja-sound';
+  beforeEach(() => {
+    store.clear();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) });
+  });
+
+  it('hold at once and in the next visit; a sound that is like another one follows it and has none of its own', () => {
+    const s = createSettings();
+    let told = 0;
+    s.onChange(() => told++);
+    s.choose('hit-body', 'b');
+    s.choose('hit-body', 'c'); // it has two
+    s.choose('hit-body-heavy', 'a');
+    expect(told).toBe(1);
+    for (const now of [s, createSettings()]) expect([now.pick('hit-body'), now.pick('hit-body-heavy'), now.pick('step-earth')]).toEqual(['b', 'b', 'a']);
+    s.choose('hit-body', 'a');
+    expect(createSettings().pick('hit-body-heavy')).toBe('a');
+  });
+
+  it('between sounds that have been replaced since are dropped; the volume is kept', () => {
+    for (const old of ['{"volume":0.3,"b":["hit-body"]}', '{"volume":0.3,"picked":{"hit-body":"b"}}', '{"volume":0.3,"set":4,"picked":{"hit-body":"b"}}']) {
+      store.set(KEY, old);
+      const s = createSettings();
+      expect([s.volume, s.pick('hit-body')], old).toEqual([0.3, 'a']);
+    }
+    store.set(KEY, '{"set":5,"picked":{"hit-body":"b","nonsense":"b","step-earth":"f"}}');
+    expect([createSettings().pick('hit-body'), createSettings().pick('step-earth')]).toEqual(['b', 'a']);
+  });
+});
