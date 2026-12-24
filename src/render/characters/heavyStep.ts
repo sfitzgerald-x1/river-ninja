@@ -444,7 +444,22 @@ export class HeavyStep {
     for (let i = 0; i < 2; ++i) {
       const b = this.boots[i];
       const bend = clamp(angleDiff(this.yaw!, b.angle), -1.2, 1.2);
-      ik.solve(i ? n.foot_l : n.foot_r, b.target, true, this.pole.set((i ? 0.45 : -0.45) + 0.47 * bend, 0, 1), b.rotation);
+      const foot = i ? n.foot_l : n.foot_r;
+      if (this.bracing && b.toeY > .04 && (v.anim === 'stagger' || v.anim === 'hurt')) {
+        // A backward hit immediately after a long step can pull the hip
+        // past the leading boot. Once airborne let it fold back just
+        // enough to keep the next toe height within the same budget.
+        const calf = foot.parent!;
+        const hip = this.point.setFromMatrixPosition(calf.parent!.matrixWorld);
+        const knee = this.pole.setFromMatrixPosition(calf.matrixWorld);
+        const reach = hip.distanceTo(knee) + knee.distanceTo(this.ankle.setFromMatrixPosition(foot.matrixWorld)) - .002;
+        const ball = i ? n.ball_l : n.ball_r;
+        const dy = hip.y - b.toeY - 3.54 * dt + this.pole.copy(ball.position)
+          .multiply(this.ankle.setFromMatrixScale(foot.matrixWorld)).applyQuaternion(b.rotation).y;
+        const dz = Math.sqrt(Math.max(0, reach * reach - dy * dy - (b.target.x - hip.x) ** 2));
+        b.target.z = Math.min(b.target.z, hip.z + dz);
+      }
+      ik.solve(foot, b.target, true, this.pole.set((i ? 0.45 : -0.45) + 0.47 * bend, 0, 1), b.rotation);
       const toe = this.point.setFromMatrixPosition((i ? n.ball_l : n.ball_r).matrixWorld);
       b.toeY = toe.y;
       if (!this.strideGait || !v.grounded || this.flight) continue;

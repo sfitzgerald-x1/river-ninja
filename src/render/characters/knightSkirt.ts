@@ -85,7 +85,7 @@ export class KnightSkirt {
     for (let i = 0; i < panels.length; i++) {
       const [joint, yaw, belt, , , rest] = panels[i];
       const x = Math.sin(yaw), z = Math.cos(yaw);
-      let target = rest;
+      let target: number = rest;
       // Two short corrections around the effective lever arm give a
       // continuous response. Never let the plates flip over the belt.
       for (let j = 0; j < 2; j++) {
