@@ -1,263 +1,132 @@
-// The loading screen's scene: whose turn it is, where the leaves are, and that game.html and style.css keep to the rules
-// it lives by (only approved scenes, only compositor-run motion, nothing in the way of the game's own downloads).
+// Exercise the actual inline loader: no second implementation of the selection or media policy.
 import { describe, expect, it } from 'vitest';
 import html from '../../game.html?raw';
-import { LEAVES, LEAVES_EXTRA, LOADING_SCENES, LOADING_SCENE_KEY, SCENE_BUDGET_BYTES, approvedScenes, buildLeafSpecs, pickNextScene, sceneAssetUrls, type LoadingScene } from './loadingScenes';
+import { SAVE_VERSION, parseSave, saveKey, serializeSave } from './runSave';
+import { MAP_EDITIONS } from './mapEdition';
 
-// (no Node types in this project: the few file calls it needs)
-type FS = { existsSync(p: URL): boolean; readFileSync(p: URL, e: string): string; readdirSync(p: URL): string[]; statSync(p: URL): { size: number } };
-const { existsSync, readFileSync, readdirSync, statSync } = (await import(/* @vite-ignore */ 'node:fs' as string)) as FS;
-const at = (path: string): URL => new URL(path, import.meta.url);
-// (read from disk: vitest hands out CSS imports as empty text, `?raw` included, unless its `css` option is on)
-const css = readFileSync(at('../style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-
-const scene = (id: string, approved = true, painted = true): LoadingScene => ({ ...LOADING_SCENES[0], id, approved, painted });
-const THREE = [scene('a'), scene('hidden', false), scene('b'), scene('c')];
-type Store = Pick<Storage, 'getItem' | 'setItem'>;
-const memory = (first?: string): Store & { kept: Map<string, string> } => {
-  const kept = new Map<string, string>(first === undefined ? [] : [[LOADING_SCENE_KEY, first]]);
-  return { kept, getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => void kept.set(k, v) };
+const script = /<script id="boot-scene-script">([\s\S]*?)<\/script>/.exec(html)![1];
+const ids = ['sakura', 'ridge', 'maple', 'winter'];
+const key = saveKey({ level: 'journey', seed: 1 });
+const edition = MAP_EDITIONS[MAP_EDITIONS.length - 1].edition;
+const save = (shrine: number | null, z?: number, seed = 1) => {
+  const world = { level: 'journey', seed };
+  const raw = JSON.stringify({ ...world, v: SAVE_VERSION, edition, shrine, shrines: shrine ? [shrine] : [],
+    pose: z === undefined ? null : { x: 1, y: 12, z, yaw: 0.2 }, time: 38, deaths: 1, kills: 6, bosses: 0,
+    beaten: [], killed: [], counted: [], spent: [] });
+  return serializeSave(parseSave(raw, world)!);
 };
-const refuse = (): never => { throw new Error('blocked'); };
 
-describe('whose turn it is', () => {
-  it('the den maple and graveyard tree are approved, and they take turns from visit to visit', () => {
-    expect(approvedScenes().map((s) => s.id)).toEqual(['den-maple', 'graveyard-tree']);
-    const store = memory();
-    expect(Array.from({ length: 4 }, () => pickNextScene(store).id)).toEqual(['den-maple', 'graveyard-tree', 'den-maple', 'graveyard-tree']);
-    expect(store.kept.get(LOADING_SCENE_KEY)).toBe('graveyard-tree');
-  });
-
-  it('takes the approved scenes in turn, and starts again after the last', () => {
-    const store = memory();
-    expect(Array.from({ length: 7 }, () => pickNextScene(store, THREE).id)).toEqual(['a', 'b', 'c', 'a', 'b', 'c', 'a']);
-  });
-
-  it('never shows an unapproved scene, whatever is remembered', () => {
-    for (const last of ['hidden', 'autumn-watch', 'no such scene', '', '{"broken']) {
-      expect(pickNextScene(memory(last), THREE).id, last).toBe('a');
-      expect(pickNextScene(memory(last)).id, last).toBe('den-maple');
-    }
-    expect(() => pickNextScene(null, [scene('hidden', false)])).toThrow('no approved');
-  });
-
-  it('does without storage, and with storage that throws', () => {
-    expect(pickNextScene(null, THREE).id).toBe('a');
-    expect(pickNextScene(undefined, THREE).id).toBe('a');
-    expect(pickNextScene({ getItem: refuse, setItem: refuse }, THREE).id).toBe('a');
-    expect(pickNextScene({ getItem: () => 'a', setItem: refuse }, THREE).id).toBe('b');
-  });
-
-  it('names the image files, the foreground only where there is one', () => {
-    const dir = './loading/den-maple/';
-    expect(sceneAssetUrls(LOADING_SCENES[0])).toEqual({ bg: `${dir}bg.webp`, crown: `${dir}crown.webp`, fg: null, leaves: [1, 2, 3].map((n) => `${dir}leaf-${n}.webp`) });
-    expect(sceneAssetUrls({ ...LOADING_SCENES[0], fg: true }).fg).toBe(`${dir}fg.webp`);
-  });
-});
-
-describe('the leaves', () => {
-  it('are the same on every start', () => expect(buildLeafSpecs(LEAVES, 3)).toEqual(buildLeafSpecs(LEAVES, 3)));
-
-  it('are already falling on the first frame, and stay within their ranges', () => {
-    const leaves = buildLeafSpecs(60, 3);
-    const within = (v: number, lo: number, hi: number): void => {
-      expect(v).toBeGreaterThanOrEqual(lo);
-      expect(v).toBeLessThanOrEqual(hi);
-    };
-    for (const l of leaves) {
-      expect(l.delay).toBeLessThan(0);
-      expect(-l.delay).toBeLessThan(l.fall);
-      within(l.x, -8, 108);
-      within(l.fall, 7, 15);
-      within(l.flutter, 2.6, 5.2);
-      within(l.scale, 0.65, 1.25);
-      within(l.opacity, 0.65, 0.95);
-      expect([1, 2, 3]).toContain(l.variant);
-      expect([0, 1]).toContain(l.gustLayer);
-    }
-    expect(new Set(leaves.map((l) => l.variant)).size).toBe(3);
-    expect(new Set(leaves.map((l) => l.gustLayer)).size).toBe(2);
-  });
-
-  it('span the screen, also the fewer ones of a small screen: some in every quarter of its width and of the fall', () => {
-    for (const count of [LEAVES, LEAVES - LEAVES_EXTRA]) {
-      const leaves = buildLeafSpecs(count, 3);
-      for (let q = 0; q < 4; q++) {
-        expect(leaves.some((l) => l.x >= q * 25 && l.x < (q + 1) * 25), `${count} leaves, quarter ${q} across`).toBe(true);
-        expect(leaves.some((l) => Math.floor((-l.delay / l.fall) * 4) === q), `${count} leaves, quarter ${q} down`).toBe(true);
-      }
-    }
-  });
-});
-
-/** As much of an element as game.html's scene script touches. */
-class El {
-  className = '';
-  src = '';
-  onload: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  parentNode: El | null = null;
-  children: El[] = [];
-  props = new Map<string, string>();
-  style = { cssText: '', backgroundImage: '', setProperty: (k: string, v: string): void => void this.props.set(k, v) };
-  constructor(readonly tag: string) {}
-  insertBefore(el: El, before: El | null): El {
-    const i = before ? this.children.indexOf(before) : this.children.length;
-    if (i < 0) throw new Error('not a child');
-    this.children.splice(i, 0, el);
-    el.parentNode = this;
-    return el;
-  }
-  appendChild(el: El): El { return this.insertBefore(el, null); }
-  removeChild(el: El): El {
-    this.children.splice(this.children.indexOf(el), 1);
-    el.parentNode = null;
-    return el;
-  }
+interface Options {
+  query?: string; raw?: string; blocked?: boolean; portrait?: boolean; reduced?: boolean;
+  net?: { saveData?: boolean; effectiveType?: string }; webm?: boolean; offline?: boolean;
 }
-
-const script = /<script id="boot-scene-script">([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
-const SCENE_LIST = /var SCENES = (\[[\s\S]*?\]);\n/;
-/** What the page needs of a scene. */
-const forPage = ({ id, painted, focus, crownPivot, fg, leafCount, leafColors }: LoadingScene): object => ({ id, painted, focus, crownPivot, fg, leafCount, leafColors });
-
-/** Runs the page's script, with its own scenes or with others. */
-function dress(storage: Store, scenes?: readonly LoadingScene[]) {
-  const code = scenes ? script.replace(SCENE_LIST, () => `var SCENES = ${JSON.stringify(scenes.map(forPage))};\n`) : script;
-  const ids: Record<string, El> = Object.fromEntries(['boot-frame', 'boot-crown', 'boot-gust-0', 'boot-gust-1'].map((id) => [id, new El('div')]));
-  const [frame, crown, ...gusts] = Object.values(ids);
-  frame.appendChild(crown);
-  const made: El[] = [];
-  const document = {
-    getElementById: (id: string): El | null => ids[id] ?? null,
-    createElement: (tag: string): El => { const el = new El(tag); made.push(el); return el; },
+function boot(opts: Options = {}) {
+  const reads: string[] = [];
+  const store = { getItem(k: string) {
+    reads.push(k);
+    if (opts.blocked) throw new Error('private storage');
+    return opts.raw ?? null;
+  } };
+  const film = {
+    src: '', muted: false, loop: false, playsInline: false, className: '', isConnected: true,
+    canPlayType: (codec: string) => opts.webm && codec.includes('mp4') ? '' : 'probably',
+    play: async () => {}, onplaying: () => {}, onerror: () => {}, parentNode: {},
+    remove: () => { film.isConnected = false; }, removeAttribute: () => { film.src = ''; }, load: () => {},
   };
-  new Function('document', 'localStorage', code)(document, storage);
-  const images = made.filter((e) => e.tag === 'img');
-  const image = (file: string): El => images.find((e) => e.src.endsWith(`/${file}`))!;
-  return { frame, crown, gusts, images, image };
+  const still = { src: '', isConnected: true, onload: () => {}, parentNode: { appendChild: () => {} } };
+  const doc = { getElementById: () => still, createElement: () => film };
+  const match = (q: string) => ({ matches: q.includes('portrait') ? opts.portrait : opts.reduced });
+  class Observer { observe() {} disconnect() {} }
+  const code = opts.offline ? script.replace('var offline = null;', 'var offline = {sakura:"data:image/webp;base64,test"};') : script;
+  new Function('document', 'location', 'localStorage', 'matchMedia', 'navigator', 'MutationObserver', code)(
+    doc, { search: opts.query ?? '' }, store, match, { connection: opts.net }, Observer,
+  );
+  return { still, film, reads };
 }
 
-describe('game.html', () => {
-  it("lists the approved scenes, with this file's values", () => {
-    const listed = JSON.parse(SCENE_LIST.exec(script)?.[1] ?? 'null') as { id: string }[];
-    expect(listed.map((s) => s.id)).toEqual(approvedScenes(LOADING_SCENES).map((s) => s.id));
-    expect(listed).toEqual(approvedScenes().map(forPage));
-  });
-
-  it('takes the scenes in the same turns', () => {
-    const approved = approvedScenes(THREE), page = memory(), here = memory();
-    for (let i = 0; i < 5; i++) {
-      dress(page, approved);
-      expect(page.kept.get(LOADING_SCENE_KEY)).toBe(pickNextScene(here, THREE).id);
+describe('the scene before the game module', () => {
+  it('falls back to the campfire with no save, unavailable storage, malformed or obsolete data', () => {
+    for (const opts of [{}, { blocked: true }, { raw: '{' }, { raw: '{}' }, { raw: 'null' }]) {
+      expect(boot(opts).still.src).toBe('./loading/sakura.webp');
     }
-    expect(dress({ getItem: refuse, setItem: refuse }, approved).images[0].src).toBe(sceneAssetUrls(approved[0]).bg);
   });
 
-  it("asks for the one scene's images, each once, only when painted is true", () => {
-    const { bg, crown, leaves } = sceneAssetUrls(LOADING_SCENES[0]);
-    expect(dress(memory()).images.map((e) => e.src).sort()).toEqual([bg, crown, ...leaves].sort());
-    const winter = sceneAssetUrls(LOADING_SCENES[1]);
-    expect(dress(memory('den-maple')).images.map((e) => e.src).sort()).toEqual([winter.bg, winter.crown, ...winter.leaves].sort());
-    expect(dress(memory(), [{ ...LOADING_SCENES[0], painted: false }]).images).toEqual([]);
-    const other = { ...scene('b'), fg: true };
-    const urls = sceneAssetUrls(other);
-    expect(dress(memory('a'), [scene('a'), other]).images.map((e) => e.src).sort()).toEqual([urls.bg, urls.crown, urls.fg!, ...urls.leaves].sort());
+  it('uses the latest saved pose, not a previous shrine, on each continue', () => {
+    for (const [z, id] of [[-119, 'sakura'], [-118, 'ridge'], [246.9, 'ridge'], [247, 'maple'], [520.9, 'maple'], [521, 'winter']] as const) {
+      const { still, film, reads } = boot({ raw: save(8, z) });
+      expect(reads).toEqual([key]);
+      expect(still.src).toBe(`./loading/${id}.webp`);
+      still.onload();
+      expect(film.src).toBe(`./loading/${id}.mp4`);
+    }
+    const custom = boot({ raw: save(1, 750, 3), query: '?seed=3.5', portrait: true });
+    expect(custom.reads).toEqual([saveKey({ level: 'journey', seed: 3 })]);
+    expect(custom.still.src).toBe('./loading/winter-phone.webp');
   });
 
-  it('puts the leaves where buildLeafSpecs does', () => {
-    const { gusts } = dress(memory());
-    const specs = buildLeafSpecs(LEAVES, LOADING_SCENES[0].leafCount);
-    expect(gusts[0].children.length + gusts[1].children.length).toBe(LEAVES);
-    specs.forEach((s, i) => {
-      const leaf = gusts[s.gustLayer].children[Math.floor(i / 2)];
-      expect(leaf.style.cssText).toBe(
-        `left:${s.x}vw;--rn-leaf-drift:${s.drift}vw;--rn-leaf-scale:${s.scale};--rn-leaf-opacity:${s.opacity};animation-duration:${s.fall}s;animation-delay:${s.delay}s`,
-      );
-      expect(leaf.children[0].style.cssText).toBe(`animation-duration:${s.flutter}s;animation-delay:${s.delay}s`);
-      expect(leaf.className.includes('rn-leaf-extra')).toBe(i >= LEAVES - LEAVES_EXTRA);
-    });
+  it('returns to the shrine season after death, or the campfire on a new run', () => {
+    for (const [i, group] of [[null, 1, 31], [8, 10], [15], [18, 21, 22, 23, 24, 25]].entries()) {
+      for (const shrine of group) expect(boot({ raw: save(shrine) }).still.src).toBe(`./loading/${ids[i]}.webp`);
+    }
+    const raw = save(22, 855);
+    for (const query of ['?newrun', '?newrun=1', '?at=arena4', '?level=ascent', '?seed=2', '?test', '?skip=2', '?bosshp=1']) {
+      expect(boot({ raw, query }).still.src).toBe('./loading/sakura.webp');
+    }
+    // the game carries on saves of every map edition, so they keep their season
+    for (const old of [edition - 1, 1, undefined, edition + 1]) {
+      expect(boot({ raw: JSON.stringify({ ...JSON.parse(raw), edition: old }) }).still.src).toBe('./loading/winter.webp');
+    }
+    for (const patch of [{ v: 0 }, { spent: null }, { time: 'lost' }, { level: 'ascent' }]) {
+      expect(boot({ raw: JSON.stringify({ ...JSON.parse(raw), ...patch }) }).still.src).toBe('./loading/sakura.webp');
+    }
   });
 
-  it('keeps the drawn picture until the background and the crown are both in, and drops a missing image', () => {
-    const { frame, crown, image } = dress(memory());
-    expect(frame.children.map((e) => e.className)).toEqual(['rn-boot-layer rn-boot-bg', '']); // under the crown
-    expect(frame.props.get('--focus-x')).toBe('50%');
-    expect(frame.props.get('--crown-ox')).toBe('54%');
-    expect(frame.props.get('--crown-oy')).toBe('54%');
-    image('bg.webp').onload!();
-    expect(frame.className).not.toContain('rn-boot-painted');
-    image('crown.webp').onload!();
-    expect(frame.className).toContain('rn-boot-painted');
-
-    const missing = dress(memory());
-    missing.image('bg.webp').onload!();
-    missing.image('crown.webp').onerror!();
-    expect(missing.crown.children).toEqual([]);
-    expect(missing.frame.className).not.toContain('rn-boot-painted');
-    expect(crown.children.length).toBe(1);
+  it('waits for the first frame picture before asking for a single muted inline loop', () => {
+    for (const portrait of [false, true]) for (const webm of [false, true]) {
+      const { still, film } = boot({ portrait, webm });
+      const stem = `./loading/sakura${portrait ? '-phone' : ''}`;
+      expect(still.src).toBe(`${stem}.webp`);
+      expect(film.src).toBe('');
+      still.onload();
+      expect(film.src).toBe(stem + (webm ? '.webm' : '.mp4'));
+      expect(film.muted && film.loop && film.playsInline).toBe(true);
+      expect(film.className).toBe('');
+      film.onplaying();
+      expect(film.className).toBe('playing');
+      film.onerror();
+      expect(film.isConnected).toBe(false);
+      expect(still.src).toBe(`${stem}.webp`);
+    }
   });
 
-  it('exchanges the drawn leaves for a sprite once that has loaded', () => {
-    const { gusts, image } = dress(memory());
-    image('leaf-2.webp').onload!();
-    buildLeafSpecs(LEAVES, 3).forEach((s, i) => {
-      const art = gusts[s.gustLayer].children[Math.floor(i / 2)].children[0].style.backgroundImage;
-      if (s.variant === 2) expect(art).toBe('url("./loading/den-maple/leaf-2.webp")');
-      else expect(art).toContain('data:image/svg+xml');
-    });
+  it('does not request video for reduced motion, slow or metered networks, offline exports or late loads', () => {
+    for (const opts of [{ reduced: true }, { net: { saveData: true } }, { net: { effectiveType: '3g' } }, { offline: true }]) {
+      const { still, film } = boot(opts);
+      still.onload();
+      expect(still.src).toMatch(opts.offline ? /^data:image/ : /sakura.webp$/);
+      expect(film.src).toBe('');
+    }
+    const { still, film } = boot();
+    still.isConnected = false;
+    still.onload();
+    expect(film.src).toBe('');
   });
 
-  it('still has what main.ts and the watchdog use, and dresses the scene before the module', () => {
+  it('keeps the progress and failure hooks and preloads only the game models', () => {
     for (const id of ['boot-veil', 'boot-bar', 'boot-fill', 'boot-stage']) expect(html).toContain(`id="${id}"`);
     expect(html).toContain('window.__rnBootFail = fail');
-    expect(html.indexOf('id="boot-scene-script"')).toBeGreaterThan(0);
     expect(html.indexOf('id="boot-scene-script"')).toBeLessThan(html.indexOf('src="./src/game/main.ts"'));
-  });
-
-  it("preloads the game's models and none of the scene's images", () => {
     const preloads = [...html.matchAll(/<link\b[^>]*rel="preload"[^>]*>/g)].map((m) => /href="([^"]*)"/.exec(m[0])?.[1]);
     expect(preloads).toEqual(['./models/ual-body.glb', './models/ual-moves.glb', './nature/forest.glb']);
   });
-});
 
-/** The text between the braces that open at or after `from`. */
-function block(text: string, from: number): string {
-  const open = text.indexOf('{', from);
-  let depth = 0;
-  for (let i = open; i < text.length; i++) {
-    if (text[i] === '{') depth++;
-    else if (text[i] === '}' && --depth === 0) return text.slice(open + 1, i);
-  }
-  throw new Error('unclosed block');
-}
-
-describe('style.css', () => {
-  it('moves the scene by transform and opacity only (the main thread is blocked while it plays)', () => {
-    const found = [...css.matchAll(/@keyframes ((?:rn-boot-|rn-crown-|rn-leaf-|rn-gust)[\w-]*)/g)];
-    expect(found.map((m) => m[1]).sort()).toEqual(['rn-boot-fg-sway', 'rn-boot-gust', 'rn-crown-sway', 'rn-leaf-fall', 'rn-leaf-flutter']);
-    for (const m of found) {
-      const props = [...block(css, m.index).matchAll(/\{([^}]*)\}/g)].flatMap((frame) => frame[1].split(';').map((d) => d.split(':')[0].trim()).filter(Boolean));
-      expect(props.length).toBeGreaterThan(0);
-      for (const p of props) expect(['transform', 'opacity'], `${m[1]} animates ${p}`).toContain(p);
+  it('ships a small first frame and both codecs for each framing', async () => {
+    const fs = await import(/* @vite-ignore */ 'node:fs' as string) as { statSync(path: URL): { size: number } };
+    for (const id of ids) for (const suffix of ['', '-phone']) for (const format of ['webp', 'mp4', 'webm']) {
+      const path = `../../public/loading/${id}${suffix}.${format}`;
+      const { size } = fs.statSync(new URL(path, import.meta.url));
+      expect(size, path).toBeGreaterThan(0);
+      expect(size, path).toBeLessThan(format === 'webp' ? 80_000 : suffix ? 1_000_000 : 2_000_000);
     }
   });
-
-  it('stands still for a player who asked for less motion', () => {
-    const calm = [...css.matchAll(/@media \(prefers-reduced-motion: reduce\)/g)].map((m) => block(css, m.index)).find((b) => b.includes('.rn-boot-crown')) ?? '';
-    const still = /([^{}]*)\{\s*animation: none !important;\s*\}/.exec(calm)?.[1].split(',').map((s) => s.trim());
-    expect(still?.sort()).toEqual(['.rn-boot-crown', '.rn-boot-fg', '.rn-boot-gust', '.rn-leaf', '.rn-leaf-art']);
-    expect(calm).toMatch(/\.rn-boot-leaves \{ display: none; \}/);
-  });
-});
-
-it("an approved scene's painted flag matches its files on disk, and its images stay within the budget", () => {
-  for (const { id, painted } of approvedScenes()) {
-    const dir = `../../public/loading/${id}/`;
-    const hasBg = existsSync(at(`${dir}bg.webp`));
-    expect(painted, `public/loading/${id}/bg.webp`).toBe(hasBg);
-    if (!hasBg) continue;
-    const bytes = readdirSync(at(dir)).reduce((sum, f) => sum + statSync(at(dir + f)).size, 0);
-    expect(bytes, `public/loading/${id}`).toBeLessThanOrEqual(SCENE_BUDGET_BYTES);
-  }
 });

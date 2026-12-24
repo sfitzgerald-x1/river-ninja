@@ -39,6 +39,15 @@ await build({
 const read = (p) => readFileSync(join(tmp, p));
 let html = read('game.html').toString('utf8');
 
+// Images and video do not go through the fetch shim. Only embed the four landscape posters.
+const posters = {};
+for (const id of ['sakura', 'ridge', 'maple', 'winter']) {
+  posters[id] = `data:image/webp;base64,${read(`loading/${id}.webp`).toString('base64')}`;
+}
+const marker = 'var offline = null;';
+if (!html.includes(marker)) throw new Error('single-file: loading scene marker is missing');
+html = html.replace(marker, () => `var offline = ${JSON.stringify(posters)};`);
+
 // Runtime assets the game fetches by URL (GLTFLoader / fetch), keyed "<dir>/<file>".
 const assets = {};
 for (const dir of ['models', 'nature']) {
