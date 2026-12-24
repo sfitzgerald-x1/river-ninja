@@ -94,7 +94,11 @@ const less = (ground: readonly Box3[], up: number): Box3[] => [pagoda(up).rooms,
 /** how high a ground reaches over the floor: over the tower's top and a jump from there */
 const OVER = 15;
 /** (from 1.6 m under the floor, for the ice and the waters lie lower) */
-const groundOf = (g: GardenGroup, up: number): Box3[] => less(P.grounds[g].map((r) => flat(r, P.floor + up - 1.6, P.floor + up + OVER)), up);
+const groundBox = (r: Rect, up: number): Box3 => flat(r, P.floor + up - 1.6, P.floor + up + OVER);
+/** THE ROOM BEHIND A GATE lies outside the garden's bounds (autumn's with its last metre), and is its group's ground too: they wait in it, and whoever runs in after them has not left the fight. It touches the plan's ground
+ *  at the wall's face or reaches into it */
+const roomsOf = (which: (g: GardenGroup) => boolean): Rect[] => doorPlaces().filter((d) => which(d.group)).map((d) => d.room);
+const groundOf = (g: GardenGroup, up: number): Box3[] => less([...P.grounds[g], ...roomsOf((q) => q === g)].map((r) => groundBox(r, up)), up);
 
 /** The groups' places on this level, or null if the garden is not built. */
 export function groupStage(level: Level): GardenGroups | null {
@@ -115,6 +119,10 @@ export function groupStage(level: Level): GardenGroups | null {
   /** in the room behind a door's shut leaves, `m` m behind their front */
   const behind = (g: 2 | 3 | 4, u: number, m: number): Vec3 => { const d = doorPlaces().find((q) => q.group === g)!; return at(d.into === '+z' ? [d.mid + u, d.leaf - m] : [d.leaf - m, d.mid + u]); };
 
+  // (WHOEVER ENDS TO THE SIDE goes straight out first: a step before the wall, still beside the middle line as he stood in the room, and only then he turns)
+  const CLEAR = 1;
+  /** summer's room and autumn's are only about 2 m deep behind their doors: whoever waits there stands in one row in the room's middle, this far behind the door's front */
+  const row = (g: 2 | 3): number => { const d = doorPlaces().find((q) => q.group === g)!; return d.leaf - (d.inside.z0 + d.inside.z1) / 2; }, ROW = row(2), ROW3 = row(3);
   const files: readonly [number, number, number, number][] = [[1.6, -1.6, 5.4, -1.9], [1.6, 1.6, 5.4, 1.9], [3.4, -1.6, 3.4, -1.9], [3.4, 1.6, 3.4, 1.9]];
   // SPRING's ARCHERS run out along the two lower arms of the walk to its near end, within bowshot of the seal: their first draw is the fight's first warning (the Mechanics Lead)
   const mid = P.tiers.mid, arms: readonly { from: P2; by: P2; to: P2 }[] = [{ from: [72, 870], by: [58, 869.5], to: [48, 869.5] }, { from: [72, 887], by: [58, 886.5], to: [48, 885.5] }];
@@ -133,24 +141,24 @@ export function groupStage(level: Level): GardenGroups | null {
     grounds: { 1: groundOf(1, up), 2: groundOf(2, up), 3: groundOf(3, up), 4: groundOf(4, up) },
     doors,
     entrances: {
-      // (from his door's roof, 5 m up, down before it)
-      1: [come(3081, at([G.x + 0.75, G.z], G.walk.top), at([G.x - 8, G.z]), WEST)],
-      2: [come(3110, behind(2, 0, 1.7), by(2, 0, 5.5), NORTH)],
+      // (from his niche over the gate, 5 m up, down before it)
+      1: [come(3081, at(G.walk.stand, G.walk.top), at(G.lands), WEST)],
+      2: [come(3110, behind(2, 0, ROW), by(2, 0, 5.5), NORTH)],
       3: [come(3084, at([HER[0], HER[2]], HER[1]), at(DUEL), EAST)],
-      4: [come(3080, by(4, -1, -2), by(4, -1, 3), EAST), come(3115, by(4, 1.4, -3), by(4, 2.2, 1.6), EAST, 1.2)],
+      4: [come(3080, by(4, -1, -2), by(4, -1, 3), EAST), come(3115, by(4, 1.4, -3), by(4, 2.2, 1.6), EAST, 1.2, { by: [by(4, 1.4, CLEAR)] })],
     },
     arrivals: {
       1: [
-        ...C[1].door.slice(0, 4).map((id, i) => { const [a, u, b, v] = files[i]; return come(id, at([G.x + a, G.z + u]), at([G.x - b, G.z + v]), WEST); }),
+        ...C[1].door.slice(0, 4).map((id, i) => { const [a, u, b, v] = files[i]; return come(id, at([G.x + a, G.z + u]), at([G.x - b, G.z + v]), WEST, 0, { by: [at([G.x - CLEAR, G.z + u])] }); }),
         come(3098, at([G.x + 2.5, G.z]), at([G.x - 4.4, G.z]), WEST),
         ...C[1].posted.map((id, i) => come(id, at(arms[i].from, mid), at(arms[i].to, mid), WEST, 0, { by: [at(arms[i].by, mid)] })),
       ],
       2: [
-        come(3090, behind(2, -1.7, 2.7), by(2, -2.6, 3.4), NORTH, 0.8), come(3091, behind(2, 1.7, 2.7), by(2, 2.6, 3.4), NORTH, 0.8),
+        come(3090, behind(2, -1.7, ROW), by(2, -2.6, 3.4), NORTH, 0.8, { by: [by(2, -1.7, CLEAR)] }), come(3091, behind(2, 1.7, ROW), by(2, 2.6, 3.4), NORTH, 0.8, { by: [by(2, 1.7, CLEAR)] }),
         ...C[2].posted.map((id, i) => come(id, tower[i].from, tower[i].to, WEST, 0.4 + i * 0.3, { by: tower[i].by })),
       ],
       3: [
-        come(3106, behind(3, -1.2, 1.6), by(3, -1.8, 4), NORTH, 0.6), come(3108, behind(3, 1.2, 1.6), by(3, 2, 4), NORTH, 0.6),
+        come(3106, behind(3, -1.2, ROW3), by(3, -1.8, 4), NORTH, 0.6, { by: [by(3, -1.2, CLEAR)] }), come(3108, behind(3, 1.2, ROW3), by(3, 2, 4), NORTH, 0.6, { by: [by(3, 1.2, CLEAR)] }),
         // (whoever has the farthest way goes first)
         ...C[3].posted.map((id, i) => { const [to, round] = stands[i]; return come(id, high(ax + 4.2, doorZ), high(...to), EAST, i * 0.7, { by: round ? [out, corner] : [out] }); }),
       ],
@@ -185,7 +193,7 @@ export function placeGardenGroups(level: Level): Battle {
   const battle: Battle = {
     groupId: GARDEN_GROUP, gap: 0.4, starts: stage.mark, strip: 4,
     // (all four together: whoever reads only this one still knows where the battle can be)
-    ground: less([flat({ ...P.bounds, x0: P.hallCorner.x }, P.floor + up - 1.6, P.floor + up + OVER), flat({ ...P.bounds, x1: P.hallCorner.x, z0: P.hallCorner.z }, P.floor + up - 1.6, P.floor + up + OVER)], up),
+    ground: less([{ ...P.bounds, x0: P.hallCorner.x }, { ...P.bounds, x1: P.hallCorner.x, z0: P.hallCorner.z }, ...roomsOf(() => true)].map((r) => groundBox(r, up)), up),
     // THE PAGODA: its inside, up to 1 m under the balcony's floor, is a passage, the first 2.5 s of each visit free; over that line it is ground while one of autumn's archers lives
     passage: [{ boxes: [T.rooms], below: up + LINE, grace: 2.5 }],
     groundWhileAlive: [{ boxes: [T.whole], ids: [...C[3].posted], above: up + LINE }],

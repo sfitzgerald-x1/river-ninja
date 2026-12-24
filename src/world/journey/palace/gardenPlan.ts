@@ -79,19 +79,21 @@ export const GARDEN_PLAN = {
     { name: 'S1', group: 2, at: [64.5, 833] as P2, into: '+z' },
     { name: 'S2', group: 2, at: [70.5, 833] as P2, into: '+z' },
     { name: 'A1', group: 3, at: [4, 833] as P2, into: '+z' },
-    { name: 'A2', group: 3, at: [22.6, 833] as P2, into: '+z' },
+    { name: 'A2', group: 3, at: [22.6, 839] as P2, into: '+z' }, // (on the stretch of wall that steps forward round autumn's gate)
     { name: 'W1', group: 4, at: [-17, 897] as P2, into: '-z' },
     { name: 'W2', group: 4, at: [-57, 881.6] as P2, into: '+x' },
   ] as const,
   descentClear: 2.5,
   descentDeep: 8,
-  /** THE BERSERKER's DOOR, spring's, in the outer wall at the garden's far east end, a house like the other three (`doors`), looking west: `x` its face, `z` its middle, `half` half the clear opening,
-   *  `head` its height; `yard`: the room behind the leaves. `walk`: the lowest course of its roof, level, from which he leaps and on which two archers stand. No stair leads up: two beams' ends do */
+  /** THE BERSERKER's GATE, spring's, flush in the outer wall at the garden's far east end, looking west: `x` its face, which is the wall's, `z` its middle, `half` half the clear opening, `head` its height;
+   *  `back`: where its room ends, `yard`: the room behind the leaves; `front`: this much of the ground before it stays free. `walk`: HIS NICHE over the opening, `top` its floor, from z0 to z1, `high` and as far back as
+   *  `x1`, open toward the garden and closed on every other side; `stand`: here he stands in it, near its sill, so that his head clears the lintel as he leaps; `lands`: where he comes down */
   berserkerGate: {
-    x: 107.5, z: 880, half: 3, head: 71.9, front: { z0: 875.5, z1: 884.5 }, back: 112, yard: { x0: 107.8, z0: 877, x1: 112, z1: 883 } as Rect,
-    walk: { top: 73.05, x1: 109, z0: 875.5, z1: 884.5, archers: [[108.2, 877.2], [108.2, 882.8]] as readonly P2[] },
+    x: 112, z: 880, half: 3, head: 71.9, front: { z0: 875.5, z1: 884.5 }, back: 118, yard: { x0: 112.3, z0: 877, x1: 118, z1: 883 } as Rect,
+    walk: { top: 73, x1: 114, z0: 877.5, z1: 882.5, high: 3, stand: [112.6, 880] as P2, archers: [[112.8, 878.2], [112.8, 881.8]] as readonly P2[] },
+    lands: [99.5, 880] as P2,
     /** nothing any more (the drawing still asks where it began) */
-    stair: { x0: 107.5, x1: 107.5, z0: 880, z1: 880 },
+    stair: { x0: 112, x1: 112, z0: 880, z1: 880 },
   },
   /** piers on the outer walls in the east and in the west, full height, their tops shedding: no plain run longer than 8 m is left toward the inner wall. Each begins
    *  at its z */
@@ -106,29 +108,30 @@ export const GARDEN_PLAN = {
   /** act 4's wisps rise here, at the lake's edge, at least 5 m from one another and in view from the duel's ground */
   wispsRise: [[8.9, 864.6], [13.2, 867.2], [16.4, 872], [15, 877.4]] as readonly P2[],
 
-  /** THE DOORS OF SUMMER, AUTUMN AND WINTER (spring's is the berserker's gatehouse): `at` the middle of the face, `half` half the clear opening and `high` its height, the house `wide`
-   *  along the outer wall and `deep` into the garden */
+  /** THE GATES OF SUMMER, AUTUMN AND WINTER (spring's is `berserkerGate`): `at` the middle of the face, `half` half the clear opening and `high` its height. ALL FOUR LIE FLUSH IN THE GARDEN's OUTER WALL
+   *  (the user: "make sure all spawn gates are flush with walls"), with a closed room behind, whose own walls, back and ceiling are `shell` thick. Round autumn's the wall itself steps forward. (`wide` and `deep`: how much
+   *  the planting keeps free round each) */
   doors: {
-    half: 3, high: 3.9, wide: 9, deep: 4.5,
-    /** THE USER's FOUR SEALS (24 Dec: "I like all of the seals except the frozen moon, that should be a stone that rolls out of the way imo. And maple passage needs a door, with some end to its depth so we dont need a
-     *  magic wall"). SUMMER is a guardian's face with a cave behind its mouth, AUTUMN a lantern passage; both reach far into the garden, for right behind the south wall runs the lane. `deep`: from the outer wall to the face,
-     *  `side`: its walls' thickness, `leaf`: from the outer wall to the shut leaves' front. What stops him is always something he sees */
+    half: 3, high: 3.9, wide: 9, deep: 4.5, shell: 1,
+    /** `leaf`: from the gate's face to the shut leaves' front, less than nothing: behind the face. `room`: how far the room reaches behind the face, `back`: how thick the wall behind it is, if not `shell`. SUMMER is a cave with
+     *  a stone door at its end, AUTUMN a passage with a double door at its end, WINTER a round stone that rolls aside. What stops him is always something he sees.
+     *  `forward`: THE WALL STEPS FORWARD to the gate's face from x0 to x1, in its full height, one solid mass but for the gate (the user must not see a house in front of a wall again): x0 a plain corner, x1 where it meets the
+     *  way in's landing (`terrace.floor`). Its front keeps 3 m from the pagoda's balcony. Autumn's room reaches 1 m into the old south wall; 0.5 m of that stay behind it, for there runs the archers' gallery of the lane */
     places: [
-      { group: 2, at: [54, 841], into: '+z', deep: 8, side: 1.5, leaf: 3.9 },
-      { group: 3, at: [15.5, 842.5], into: '+z', deep: 9.5, side: 1, leaf: 3 },
-      { group: 4, at: [-52.5, 873], into: '+x', deep: 4.5, side: 1.5, leaf: 5.4 },
-    ] as readonly { group: 2 | 3 | 4; at: P2; into: '+z' | '+x'; deep: number; side: number; leaf: number }[],
+      { group: 2, at: [54, 833], into: '+z', leaf: -4.1, room: 6.5 },
+      { group: 3, at: [15.5, 839], into: '+z', leaf: -4.5, room: 7, back: 0.5, forward: { x0: 7, x1: 26 } },
+      { group: 4, at: [-57, 873], into: '+x', leaf: 0.9, room: 6 },
+    ] as readonly { group: 2 | 3 | 4; at: P2; into: '+z' | '+x'; leaf: number; room: number; back?: number; forward?: { x0: number; x1: number } }[],
+    /** THE EDGES HE CATCHES beside the gates, one on either side: where each begins along the wall. Clear of leaves, trunks and the stone's whole way: winter's southern one lies against the pier behind the place
+     *  where the stone comes to rest. Autumn's lie right beside the opening: the western one as far from the pagoda's balcony as it can (2.9 m), the eastern one clear of the descent A2 */
+    ledges: { 1: [875.45, 883.35], 2: [49.2, 57.6], 3: [11.3, 18.5], 4: [859.8, 876.6] } as Record<1 | 2 | 3 | 4, readonly [number, number]>,
     /** s from the start until a door's way is free: until then its leaves stay where they are and nobody walks through them */
     opens: { 1: 0.85, 2: 1.25, 3: 1, 4: 2.4 } as Record<1 | 2 | 3 | 4, number>,
-    /** WINTER's STONE rolls aside before the face, from its door's middle to z `to`: `r` its radius, `thick`, its `axle` over the floor (what lies below the floor runs in a channel that is only drawn), `gap` behind it.
-     *  `mouth`: the radius of the round opening on the same axle, cut through a front `front` m thick up to its crown; the room behind is as wide and as high as it, with `lintel` over it. `wing`: the wall it rolls along and rests before begins at this z */
-    stone: { r: 3.5, thick: 0.85, axle: 1.95, to: 866, gap: 0.05, mouth: 3.25, front: 0.5, lintel: 0.5, wing: 861.2 },
-    /** SPRING's GATE, bound by cherry roots: a round trunk on either side of it, `r` thick, `high` over the floor */
-    trunks: { at: [[106.6, 874.3], [106.6, 885.7]] as readonly P2[], r: 0.8, high: 4.5 },
-    /** SUMMER's GUARDIAN: `brow` over the face, `front` m deep and up to `high`; a `shoulder` on either side, `wide`, up to `high`, from the outer wall to `short` m before the face */
-    guardian: { brow: { front: 2, high: 6.6 }, shoulder: { wide: 2, high: 4.5, short: 1 } },
-    /** AUTUMN's ROOF, a ridge along the passage in level courses, so wide */
-    ridge: [8, 5.4, 2.8] as readonly number[],
+    /** WINTER's STONE rolls aside along the wall's face, from its gate's middle to z `to`: `r` its radius, `thick`, its `axle` over the floor (what lies below the floor runs in a channel that is only drawn), `gap` behind it.
+     *  `mouth`: the radius of the round opening on the same axle, cut through the wall itself up to its crown; the room behind is as wide and as high as it */
+    stone: { r: 3.5, thick: 0.85, axle: 1.95, to: 866, gap: 0.05, mouth: 3.25 },
+    /** SPRING's GATE, bound by cherry roots: a round trunk on either side of it, close before the wall, `r` thick, `high` over the floor */
+    trunks: { at: [[110.9, 874.3], [110.9, 885.7]] as readonly P2[], r: 0.8, high: 4.5 },
   },
   /** two blocks flush with the edge of the pagoda's balcony, for in a gap of 0.6 m he was held (its floor is 4.77 m up): west of it and at its south-east corner */
   pagodaSteps: { high: 2.6, at: [{ x0: -10.6, z0: 853, x1: -9.4, z1: 854.4 }, { x0: 9.4, z0: 843.4, x1: 10.6, z1: 844.8 }] as readonly Rect[] },
