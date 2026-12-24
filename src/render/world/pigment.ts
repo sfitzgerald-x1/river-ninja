@@ -662,9 +662,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           #endif
           #ifdef CHERRY_FALL
             vec3 fallen=p-cherryRoot;
-            if(dot(fallen,fallen)<144.) {
-              vec4 blossom=texture2D(cherryCarpet,.5+fallen.xz/24.);
-              paperInk=mix(paperInk,blossom.rgb*(.53+.58*level+.32*grain),blossom.a);
+            if(dot(fallen,fallen)<225.) {
+              vec4 blossom=texture2D(cherryCarpet,.5+fallen.xz/30.);
+              float floorPetals=1.-smoothstep(.16,.64,abs(fallen.y));
+              paperInk=mix(paperInk,blossom.rgb*(.53+.58*level+.32*grain),blossom.a*floorPetals);
             }
           #endif
           #ifdef GLADE

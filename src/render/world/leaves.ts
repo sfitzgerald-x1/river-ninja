@@ -37,6 +37,7 @@ function canopy(decor:readonly Decor[]) {
 // Each spray has a fixed number of slots and no JS simulation. Six lobes,
 // a folded centre and a short petiole keep the silhouette as the leaf tumbles.
 const spray = 84, capacity = 32;
+const cherryReach = 44; // 15.3 m crown + wind drift + the 25 m fade
 // The solitary den tree shares the existing draw and wind table. Just a
 // few curled leaves sit above the many flat ones in the ground print.
 function denRain(level:Level,ground:Heightfield,pos:Decor['pos'],seed:number) {
@@ -89,13 +90,16 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
       continue;
     }
     if(kind==='blossom' && tag==='campfire-cherry') {
-      // One fixed disc across the crown. The floor is a separate print,
-      // so every slot carries a moving petal. Flag -1 distinguishes it
-      // from the original glade, paving and den in the shared shader.
-      const r=new Rng(seed), m=new T.Matrix4(), buf=new Float32Array(1920*16);
+      // Reserve a few sprays for the wood even when the giant is in
+      // view. No sources over the logs; loose petals can still drift past.
+      const r=new Rng(seed), m=new T.Matrix4(), buf=new Float32Array((capacity-2)*spray*16);
       for(let i=0;i<buf.length;i+=16) {
-        const a=r.next()*2*Math.PI, radius=scale*4.2*Math.sqrt(r.next());
-        const x=pos.x+radius*Math.cos(a),z=pos.z+radius*Math.sin(a);
+        const a=r.next()*2*Math.PI, radius=scale*Math.sqrt(r.next());
+        // The wide fan leans east and north away from the fire.
+        const dx=2.15+5.65*radius*Math.cos(a);
+        let dz=1.25+4.65*radius*Math.sin(a);
+        if((dx+5.6)**2+(dz+5.2)**2<3.1**2) dz=2.5-dz;
+        const x=pos.x+dx,z=pos.z+dz;
         m.set(r.range(.048,.113),r.next(),r.range(.62,1),x,
           scale*r.range(3.7,6.1),0,1,ground.height(x,z)+.018,
           0,r.range(.059,.11),0,z,
@@ -275,7 +279,7 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
     material.uniforms.time.value = time;
     if(cherry) {
       let n=0;
-      if(actors && camera.distanceToSquared(cherry.pos)<35*35) for(const a of actors) {
+      if(actors && camera.distanceToSquared(cherry.pos)<cherryReach*cherryReach) for(const a of actors) {
         if(a.kind==='player' || (!a.telegraph && a.attackPhase!=='startup' && a.attackPhase!=='active')) continue;
         if((a.pos.x-cherry.pos.x)**2+(a.pos.z-cherry.pos.z)**2>18*18) continue;
         tells[n++].set(a.pos.x,a.pos.y+1.3,a.pos.z);
@@ -298,7 +302,7 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
         const c=clusters[i], d=eye.distanceToSquared(c.pos);
         // A den leaf can lie 24 m from its tree and fades out at 25 m.
         if(c===cherry) {
-          if(band!==0 || d>35*35) continue;
+          if(band!==0 || d>cherryReach*cherryReach) continue;
         } else if (c===den ? (d>49*49 || band!==0) : (d>27*27 || (d>13*13 ? 1 : 0)!==band)) continue;
         if(n+c.buf.length/16>slots) continue;
         mesh.instanceMatrix.array.set(c.buf, n*16);
