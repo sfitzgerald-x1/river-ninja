@@ -76,4 +76,24 @@ describe('ArcherActor.planBand: per-step ticket, bounded probes, and posted arch
     w.run(3);
     expect(w.archers[0].debug().searches, 'plans once displaced off post').toBeGreaterThan(0);
   });
+
+  it('mirror: a posted archer whose direct line is blocked searches within postRadius (2.5 m), finds a shot, and never leaves postRadius', () => {
+    // Pillar at (0, 0, 14) blocks straight line from (0, 0, 18) to (0, 0, 2); stepping ~1.5 m sideways within postRadius opens a clear shot
+    const pillar = solid(box3(-0.7, 0, 13.3, 0.7, 4, 14.7));
+    const sp = archerSpawn(205, at(0, 0, 18), Math.PI, { groupId: 65, watch: [at(0, 1, 2)] });
+    const w = arena([sp], at(0, 0, 2), { level: flatLevel([pillar]), player: 'stub' });
+    w.alertAll();
+    let maxFromPost = 0;
+    for (let i = 0; i < 8 * 60; i++) {
+      (w.player as unknown as { health: { heal(n: number): void } }).health.heal(9);
+      w.step();
+      const d = Math.hypot(w.archers[0].pos.x - 0, w.archers[0].pos.z - 18);
+      if (d > maxFromPost) maxFromPost = d;
+    }
+    const draws = w.events('enemyTelegraph', (e) => e.enemyId === 205 && e.kind === 'shoot').length;
+    console.log(`[planband] posted mirror (blocked direct line): searches=${w.archers[0].debug().searches}, draws=${draws}, maxFromPost=${maxFromPost.toFixed(2)} m`);
+    expect(w.archers[0].debug().searches, 'searches when direct line is blocked').toBeGreaterThan(0);
+    expect(draws, 'finds a shot by stepping within postRadius').toBeGreaterThan(0);
+    expect(maxFromPost, 'never leaves postRadius (2.5 m)').toBeLessThanOrEqual(2.55);
+  });
 });
