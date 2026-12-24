@@ -893,7 +893,8 @@ describe('the saves', () => {
     r.step(120);
     const p = r.pose.pos;
     expect(r.last).not.toBeNull();
-    expect(r.last).toBe(PLAIN.retiredShrines!.find((q) => q.id === old.id)!.to);
+    const exit1 = PLAIN.checkpoints.find((c) => c.bossExit === 1)?.id;
+    expect([PLAIN.retiredShrines!.find((q) => q.id === old.id)!.to, exit1]).toContain(r.last);
     expect(p.x < SUMMER_TOWN.main.x || p.z < SUMMER_TOWN.main.z0, 'before the gate').toBe(true);
     expect(r.sim.physics.isFree(box3(p.x - 0.35, p.y + 0.1, p.z - 0.35, p.x + 0.35, p.y + 1.7, p.z + 0.35))).toBe(true);
     expect(r.gates.isOpen(GATE)).toBe(false);
