@@ -217,7 +217,8 @@ it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passe
     openings.push(shader.uniforms.openCount);
     canes.push(shader.uniforms.openCane);
     expect(shader.uniforms.openCount.value).toBe(1);
-    expect(shader.uniforms.openCane.value[0].w).toBe(0);
+    // This isolated, off-centre stalk is a candidate, not whole-body cover.
+    expect(shader.uniforms.openCane.value[0].w).toBe(1);
     expect(shader.uniforms.openCane.value[0].y).toBeCloseTo(shaft?-.6:0);
     expect(shader.uniforms.groveChest.value).toEqual(new T.Vector4(0,1.08,.5,1));
     if(mesh.name.endsWith('-near')) {
@@ -250,6 +251,13 @@ it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passe
   }
   world.update(camera,1,1/60,[aside,bandit]);
   for(const uniform of openings) expect(uniform.value).toBe(1);
+  for(const uniform of canes) expect(uniform.value[0].w).toBe(0);
+  // A warning aimed elsewhere does not open it; one at the player
+  // restores the whole original opening on frame one, tips included.
+  camera.position.z=-1.4;
+  world.update(camera,1,1/60,[player,{...bandit,targetId:4}]);
+  for(const uniform of canes) expect(uniform.value[0].w).toBe(1);
+  world.update(camera,1,1/60,[player,{...bandit,telegraph:'leap',attackPhase:'startup'}]);
   for(const uniform of canes) expect(uniform.value[0].w).toBe(0);
 });
 

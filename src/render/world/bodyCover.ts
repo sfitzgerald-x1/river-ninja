@@ -1,0 +1,136 @@
+import { MathUtils, Vector3, type Matrix4 } from 'three';
+import type { CharacterView } from '../../core/contract';
+import { caneFlex } from './bamboo';
+import { Range } from './range';
+import type { Stem } from './stems';
+
+// Four cross-sections of the current stance, from shoes to hood. Test the
+// union, never count the same shoulder twice through overlapping trunks.
+const heights=[.07,.44,.68,.93], widths=[.17,.19,.23,.12];
+const start=14, clear=4;
+
+/** Estimate the unfaded silhouette, even when the actual shot is already
+ * open. No GPU readback, raycast allocations or dependence on an enemy. */
+export class BodyCover {
+  readonly stems=new Range<Stem>(19);
+  readonly strength={value:0};
+  snow?:(cover:BodyCover,eye:Vector3)=>void;
+  readonly screens=new Range<Matrix4>(20);
+  private covered=0;
+  private nearTime=0;
+  private closeMask=0;
+  private visible=0;
+  private open=false;
+  private phase=0;
+  private previous=new Vector3(Infinity,0,0);
+  private mask=0;
+  private distance=0;
+  private nx=0;
+  private nz=0;
+  private foot=0;
+  private height=0;
+  hits=0;
+
+  private reset() {
+    this.phase=this.covered=this.nearTime=this.visible=this.strength.value=this.hits=0;
+    this.open=false;
+  }
+
+  // Camera-relative cylinder. At fraction t along a body ray, its lateral
+  // offset and its height are both scaled by t. Evaluate a bending cane at
+  // each band separately; a high fork cannot vote for the feet.
+  column(x:number,y:number,z:number,h:number,r:number,bx=0,bz=0) {
+    const along=x*this.nx+z*this.nz, side=x*this.nz-z*this.nx;
+    if(along+r<=0 || along-r>=this.distance || Math.abs(side)>r+.24+Math.abs(bx)+Math.abs(bz)) return;
+    const t=Math.max(.001,along/this.distance);
+    for(let row=0;row<4;row++) {
+      const dy=t*(this.foot+heights[row]*this.height)-y;
+      if(dy<0 || dy>h) continue;
+      const bend=bx||bz?caneFlex(h,dy-.6):0;
+      const cross=side+bend*(bx*this.nz-bz*this.nx);
+      const depth=along+bend*(bx*this.nx+bz*this.nz);
+      if(depth+r<=0 || depth-r>=this.distance) continue;
+      for(let j=0;j<4;j++) {
+        const gap=cross-(2*j-3)*widths[row]*t/3;
+        if(Math.abs(gap)>r) continue;
+        const entry=depth-Math.sqrt(r*r-gap*gap);
+        if(entry>=this.distance || 2*depth-entry<=0) continue;
+        const bit=1<<(row*4+j);
+        this.mask|=bit;
+        if(entry<3 && entry*Math.hypot(1,(this.foot+heights[row]*this.height)/this.distance)<3) this.closeMask|=bit;
+      }
+    }
+  }
+
+  // Dense impressions in a low fork. Intersect the rays with each tuft,
+  // not the empty space enclosed by the bounding sphere of an entire tree.
+  puff(x:number,y:number,z:number,r:number) {
+    const along=x*this.nx+z*this.nz, side=x*this.nz-z*this.nx;
+    if(along+r<=0 || along-r>=this.distance || Math.abs(side)>r+.24) return;
+    const c=x*x+y*y+z*z-r*r;
+    for(let row=0;row<4;row++) {
+      const dy=this.foot+heights[row]*this.height;
+      for(let j=0;j<4;j++) {
+        const bit=1<<(row*4+j);
+        if(this.closeMask&bit) continue;
+        const dx=(2*j-3)*widths[row]/3;
+        const a=this.distance*this.distance+dy*dy+dx*dx;
+        const b=along*this.distance+y*dy+side*dx;
+        const disc=b*b-a*c;
+        if(disc<0) continue;
+        const half=Math.sqrt(disc);
+        if(b+half<=0 || b-half>=a) continue;
+        this.mask|=bit;
+        if(b-half<3*Math.sqrt(a)) this.closeMask|=bit;
+      }
+    }
+  }
+
+  update(eye:Vector3,player:CharacterView|undefined,dt:number,warning=false,
+    crowns?:{sample:(cover:BodyCover,eye:Vector3)=>void}) {
+    if(!player) { this.reset();return; }
+    const p=player.pos,dx=p.x-eye.x,dz=p.z-eye.z,d=Math.hypot(dx,dz);
+    if(d<.01 || d>16) { this.reset();return; }
+    if(this.previous.distanceToSquared(p)>9) this.reset();
+    this.previous.copy(p);
+    this.nx=dx/d;this.nz=dz/d;this.distance=d;
+    this.foot=p.y-eye.y;this.height=player.height;
+    this.mask=this.closeMask=0;
+    this.stems.pick(eye);
+    for(let i=0;i<this.stems.count;i++) {
+      const s=this.stems.nearby[i];
+      if(!s.active) continue;
+      const m=s.transform.elements;
+      this.column(m[12]-eye.x,m[13]-eye.y,m[14]-eye.z,m[5],
+        .5*Math.min(s.box.max.x-s.box.min.x,s.box.max.z-s.box.min.z),s.bamboo?m[4]:0,s.bamboo?m[6]:0);
+    }
+    this.screens.pick(eye);
+    for(let i=0;i<this.screens.count;i++) {
+      // The authored crescent's opaque pads sit behind the planting axis.
+      const m=this.screens.nearby[i].elements;
+      this.column(m[12]-.136*m[8]-eye.x,m[13]-eye.y,m[14]-.136*m[10]-eye.z,1.18*m[5],.36*m[5]);
+    }
+    crowns?.sample(this,eye);
+    this.snow?.(this,eye);
+    this.hits=count(this.mask);
+    // A dropped frame is not evidence of sustained cover. Once open the
+    // timer belongs to the shot, not an individual trunk or instance slot.
+    dt=MathUtils.clamp(dt,0,.05);
+    this.covered=this.hits>=start?this.covered+dt:0;
+    this.visible=this.hits<=clear?this.visible+dt:0;
+    this.nearTime=count(this.closeMask)>=start?this.nearTime+dt:0;
+    if(this.covered>=.4-1e-6 || this.nearTime>=.15-1e-6) this.open=true;
+    // Hold through a gap of about three metres at a run: a single
+    // cherry aisle should not close the opening between two low forks.
+    else if(this.visible>=.8-1e-6) this.open=false;
+    this.phase=MathUtils.clamp(this.phase+dt/(this.open ? .18 : -.24),0,1);
+    // Bypass, don't latch: a tell must be readable from its first frame.
+    this.strength.value=warning?1:MathUtils.smoothstep(this.phase,0,1);
+  }
+}
+
+function count(mask:number) {
+  let n=0;
+  for(;mask;mask&=mask-1) n++;
+  return n;
+}
