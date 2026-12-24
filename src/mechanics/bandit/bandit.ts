@@ -2925,7 +2925,7 @@ export class BanditActor implements EnemyActor, HoldMember {
    *  floors a place, from the next step on. False: it is not one, and the no stands. */
   private askTwo(ctx: SimContext, at: Readonly<Vec3>, gen: number, high: boolean): boolean {
     if (!this.overOpenGround(ctx, at)) return false;
-    const ground = (this.twoGround ??= gentlePlanner(ctx.physics, R, this.stand, GRID.maxRise, true, 2));
+    const ground = (this.twoGround ??= gentlePlanner(ctx.physics, R, this.stand, GRID.maxRise, true, 2, true)); // (`backwards`: asked from him down to itself)
     this.second = { at: { ...at }, high, gen, twoGen: ground.sync() };
     if (this.toMap) this.toMap.there = true; // (it stands where it is until the answer)
     return true;
