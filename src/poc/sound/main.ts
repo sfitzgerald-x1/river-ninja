@@ -1,0 +1,303 @@
+// THE SOUNDS, SEEN: a small stage on the real journey. Each button plays a real scene, and the sound engine hears the simulation's
+// events as it does in the game. This page never plays a sound itself and has no timer for one.
+//   ?scene=<1 … 13>&at=<seconds>   starts a scene without a click and holds the picture there (<html data-held> is then set)
+import { SOUNDS, createAudio, type GameAudio, type SoundName } from '../../audio';
+import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../../core/camera';
+import type { CharacterView, GroundSampler, Solid } from '../../core/contract';
+import { Loop } from '../../core/loop';
+import { angleDiff, yawOf, type Vec3 } from '../../core/math';
+import { createStage } from '../../core/three';
+import { loadLevel } from '../../game/prebuiltLevel';
+import { components } from '../../game/registry';
+import { prepareNav } from '../../mechanics/enemies';
+import { fireField } from '../../mechanics/shared/fire';
+import { frames, warmUp, type WarmExtra, type WarmVariant } from '../../perf/warmup';
+import { windStartsAt } from '../../render/vfx/wind';
+import { cemeterySolids } from '../../render/world/cemetery';
+import { buildJourney } from '../../world';
+import { SCENES, SceneStage, emptyLevel } from './scenes';
+
+declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
+const PREBUILT: Record<string, string> = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
+
+/** s a scene waits for the sound; s between two scenes of "Play all"; ms the models may take */
+const SOUND_WAIT = 5, BETWEEN = 0.8, LOAD_CAP = 15_000;
+const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+const say = (text: string): void => void ($('state').textContent = text);
+const NAMES = (Object.keys(SOUNDS) as SoundName[]).filter((n) => SOUNDS[n].versions === 2);
+
+let audio: GameAudio | null = null;
+let ready = false; // the stage is built
+let current = -1;
+let all = false;
+let rest = 0;
+/** performance.now() until which the scene on the stage waits for the sound; null: it runs */
+let waitTill: number | null = null;
+let loadAsked = false;
+let heardBefore = -Infinity;
+let holdAt: number | null = null;
+
+// ------------------------------------------------------------------------------------------------ the list (there before the level is)
+const missing = new Set<number>();
+const sceneButtons = SCENES.map((scene, n) => {
+  const li = document.createElement('li');
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'scene';
+  b.textContent = `${n + 1}. ${scene.name}`;
+  b.addEventListener('click', () => pick(n));
+  li.append(b);
+  for (const name of scene.sounds) {
+    if (SOUNDS[name].versions !== 2) continue;
+    const row = document.createElement('div');
+    row.className = 'versions';
+    const label = document.createElement('span');
+    label.textContent = SOUNDS[name].says;
+    row.append(label);
+    for (const v of ['a', 'b'] as const) {
+      const c = document.createElement('button');
+      c.type = 'button';
+      c.disabled = true;
+      c.textContent = v.toUpperCase();
+      c.dataset.sound = name;
+      c.dataset.version = v;
+      c.setAttribute('aria-label', `${SOUNDS[name].says}: version ${v.toUpperCase()}`);
+      c.addEventListener('click', () => {
+        audio?.settings.choose(name, v);
+        pick(n);
+      });
+      row.append(c);
+    }
+    li.append(row);
+  }
+  $('scenes').append(li);
+  return b;
+});
+const versionButtons = [...document.querySelectorAll<HTMLButtonElement>('.versions button')];
+const choices = (): string => (audio ? NAMES.map((n) => `${n} ${audio!.settings.pick(n).toUpperCase()}`).join(', ') : '');
+
+function showSettings(): void {
+  if (!audio) return;
+  const s = audio.settings;
+  for (const b of versionButtons) b.setAttribute('aria-pressed', String(s.pick(b.dataset.sound as SoundName) === b.dataset.version));
+  $<HTMLInputElement>('volume').value = String(s.volume);
+  $('mute').setAttribute('aria-pressed', String(s.muted));
+  $('mute').textContent = s.muted ? 'Sound on' : 'Mute';
+  $('choices').textContent = choices();
+}
+
+// a button that was clicked gives the keys back: Space then repeats the scene instead of pressing it again
+$('list').addEventListener('click', (e) => { if (e.detail > 0) (e.target as HTMLElement).closest('button')?.blur(); });
+$('volume').addEventListener('input', (e) => { if (audio) audio.settings.volume = Number((e.target as HTMLInputElement).value); });
+$('mute').addEventListener('click', () => { if (audio) audio.settings.muted = !audio.settings.muted; });
+$('all').addEventListener('click', () => {
+  const first = SCENES.findIndex((_, n) => !missing.has(n));
+  if (first < 0) return;
+  pick(first);
+  all = true;
+});
+$('copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(choices());
+    say('Copied.');
+  } catch {
+    say('The browser did not let me copy. The line stands under the button.');
+  }
+});
+$('stage').addEventListener('click', () => { if (current >= 0) pick(current); });
+// (no `Input` on this page: no key ever reaches the player)
+window.addEventListener('keydown', (e) => {
+  if ((e.code !== 'Space' && e.code !== 'KeyR') || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === 'Space' && (e.target as HTMLElement).closest?.('button')) return; // (reached with Tab: Space presses it)
+  e.preventDefault();
+  if (!e.repeat && current >= 0) pick(current);
+});
+
+/** By his own hand: a click or a key, which is what lets the browser sound. */
+function pick(n: number): void {
+  all = false;
+  holdAt = null;
+  if (audio && !loadAsked) {
+    loadAsked = true;
+    audio.load();
+  }
+  if (ready) start(n);
+  // (the browser allows sound only in a click that finds the sound engine there: this one came too early)
+  else say('The stage is still being built. Pick the scene again in a moment.');
+}
+
+let start: (n: number) => void = () => undefined;
+
+// ------------------------------------------------------------------------------------------------ the stage
+/** Says what comes next and lets the browser paint it before the work blocks it. */
+const stageLine = async (text: string): Promise<void> => {
+  say(text);
+  await new Promise<void>((done) => {
+    const t = setTimeout(done, 300);
+    requestAnimationFrame(() => requestAnimationFrame(() => (clearTimeout(t), done())));
+  });
+};
+const bounded = (p: Promise<void> | undefined): Promise<unknown> => (p ? Promise.race([p.catch(() => undefined), new Promise((r) => setTimeout(r, LOAD_CAP))]) : Promise.resolve());
+
+async function build(): Promise<void> {
+  await stageLine('Shaping the valley. This takes a few seconds…');
+  const { level } = await loadLevel(new URLSearchParams(), () => buildJourney(1), PREBUILT);
+  const show = new SceneStage(level);
+  const { sim, player } = show;
+  audio = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, all: true });
+  audio.settings.onChange(showSettings);
+  showSettings();
+  for (const b of versionButtons) b.disabled = false;
+  for (const id of ['mute', 'volume', 'copy']) $<HTMLButtonElement>(id).disabled = false;
+
+  await stageLine('Looking for a place for each scene…');
+  SCENES.forEach((scene, n) => {
+    if (show.placeOf(scene)) return;
+    missing.add(n);
+    sceneButtons[n].disabled = true;
+    sceneButtons[n].textContent = `${n + 1}. ${scene.name}: no place found on this level`;
+    for (const b of versionButtons) if (sceneButtons[n].parentElement!.contains(b)) b.disabled = true;
+  });
+  prepareNav(sim.physics);
+
+  await stageLine('Planting the forest…');
+  const stage = createStage($('stage'));
+  const cam = new ThirdPersonCamera();
+  const tilt = cam.pitch, far = cam.distance;
+  const graves = cemeterySolids(level.solids);
+  const passes = (s: Solid): boolean => cameraPasses(s) && !graves?.has(s);
+  const headroom = tunnelHeadroom(level.decor) ?? undefined;
+  const clock = (): number => sim.time + show.stepDt;
+  windStartsAt(0);
+  const world = components.createWorldRenderer();
+  world.init(level, stage.scene, stage.renderer, sim.events, clock);
+  const chars = components.createCharacterRenderer();
+  chars.init(stage.scene);
+  chars.attach?.(sim.events, clock);
+  const vfx = components.createVfx();
+  vfx?.attach(sim.events, clock);
+  vfx?.init(stage.scene, stage.camera);
+  const sampler: GroundSampler = (x, z, nearY) => {
+    const g = sim.physics.groundHeight(x, z, nearY + 0.5);
+    return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : sim.physics.terrain.normal(x, z) };
+  };
+  vfx?.setGroundSampler?.(sampler);
+  vfx?.setLevel?.(level);
+  vfx?.setPhysics?.(sim.physics);
+  vfx?.setWeatherCover?.(world.weatherCover?.() ?? [], world.snowOnSurface?.bind(world));
+  chars.setGroundSampler?.(sampler);
+  const post = components.createPost();
+  stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
+  emptyLevel(level);
+
+  const fire = fireField(sim.physics);
+  const prevPos = new Map<number, Vec3>();
+  /** nothing moves: a scene that waits for the sound, one held for a picture, or one whose enemy still stands at its end */
+  const still = (): boolean => !show.scene || waitTill !== null || (holdAt !== null && show.seconds >= holdAt) || (show.done && show.foeUp);
+
+  const place = (n: number): boolean => {
+    if (!show.reset(SCENES[n])) return false;
+    prevPos.clear();
+    cam.pitch = tilt;
+    cam.distance = far;
+    cam.snap(player.pos, show.place!.yaw);
+    return true;
+  };
+  const draw = (alpha: number, frameDt: number): void => {
+    const held = still(), t = sim.time, dt = held ? 0 : frameDt;
+    const views: CharacterView[] = sim.actors.map((a) => {
+      const v = a.view(), p = prevPos.get(a.id);
+      if (p && !held) v.pos = { x: p.x + (v.pos.x - p.x) * alpha, y: p.y + (v.pos.y - p.y) * alpha, z: p.z + (v.pos.z - p.z) * alpha };
+      return v;
+    });
+    const pv = views.find((v) => v.id === player.id);
+    if (vfx) cam.shake = vfx.shakeOffset();
+    if (pv) {
+      // (as in the game when nobody touches the mouse: main.ts followYaw)
+      const speed = Math.hypot(player.vel.x, player.vel.z), heading = yawOf(player.vel);
+      const turn = !held && speed >= 2 && Math.abs(angleDiff(cam.yaw, heading)) <= 1.3;
+      cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: turn ? { yaw: heading, weight: 3.2 * Math.min(1, speed / 8) } : null, passes, headroom });
+    }
+    stage.applyCamera(cam);
+    const flying = sim.projectiles.map((p) => p.view());
+    chars.sync(views, dt, t);
+    chars.syncProjectiles(flying, dt, t);
+    vfx?.update(dt, views, t, flying, fire.views());
+    world.update(stage.camera, t, dt, views, flying);
+    if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
+    else stage.renderer.render(stage.scene, stage.camera);
+    vfx?.drawScreen(stage.beginOverlay(), stage.width, stage.height, t, stage.project);
+    audio!.frame(stage.camera.matrixWorld.elements, held);
+  };
+
+  await stageLine('Grinding the ink…');
+  const first = SCENES.findIndex((_, n) => !missing.has(n));
+  if (first < 0) throw new Error('no scene has a place on this level');
+  await Promise.all([bounded((chars as { ready?: Promise<void> }).ready), bounded((world as { ready?: Promise<void> }).ready)]);
+  place(first);
+  draw(1, 0);
+  // (the first cut must not stutter: every shader is compiled before the first scene)
+  try {
+    const extra = [world, post].flatMap((x) => (x as { warmExtras?(): WarmExtra[] } | null)?.warmExtras?.() ?? []);
+    const variants = [chars, vfx].flatMap((x) => (x as { warmVariants?(): WarmVariant[] } | null)?.warmVariants?.() ?? []);
+    await Promise.race([warmUp(stage.renderer, stage.scene, stage.camera, () => draw(1, 0), extra, variants), new Promise((r) => setTimeout(r, LOAD_CAP))]);
+  } catch (e) {
+    console.warn('GPU warm-up skipped:', e);
+  }
+  await frames(2);
+
+  start = (n) => {
+    if (!place(n)) return;
+    current = n;
+    rest = 0;
+    sceneButtons.forEach((b, i) => (i === n ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current')));
+    $('title').textContent = SCENES[n].name;
+    $('heard').textContent = '';
+    heardBefore = audio!.heard.reduce((m, h) => Math.max(m, h.at), -Infinity);
+    // (without a click there is no sound to wait for)
+    waitTill = !loadAsked || audio!.ready ? null : performance.now() + SOUND_WAIT * 1000;
+    say(waitTill === null ? (loadAsked ? '' : 'Silent: the browser allows sound only after a click.') : 'Waiting for the sound…');
+  };
+
+  let shown = '';
+  const showHeard = (): void => {
+    const text = audio!.heard.filter((h) => h.at > heardBefore).map((h) => (SOUNDS[h.name].versions === 2 ? `${h.name} ${h.version.toUpperCase()}` : h.name)).slice(-6).join(' · ');
+    if (text !== shown) $('heard').textContent = shown = text;
+  };
+  new Loop({
+    step() {
+      if (current >= 0 && !still()) show.step((id, p) => prevPos.set(id, { x: p.x, y: p.y, z: p.z }));
+    },
+    render(alpha, frameDt) {
+      if (waitTill !== null && (audio!.ready || performance.now() >= waitTill)) {
+        say(audio!.ready ? '' : 'The sound was not ready in 5 seconds, so this scene plays silent.');
+        waitTill = null;
+      }
+      draw(alpha, frameDt);
+      if (current < 0) return;
+      showHeard();
+      if (holdAt !== null && show.seconds >= holdAt) document.documentElement.dataset.held = String(holdAt);
+      if (!all || !show.done) return;
+      rest += frameDt;
+      if (rest < BETWEEN) return;
+      const next = SCENES.findIndex((_, n) => n > current && !missing.has(n));
+      if (next < 0) all = false;
+      else start(next);
+    },
+  }).start();
+
+  ready = true;
+  $<HTMLButtonElement>('all').disabled = false;
+  say('Ready. Pick a scene.');
+  const q = new URLSearchParams(location.search), wanted = Number(q.get('scene')) - 1;
+  if (q.has('scene') && SCENES[wanted] && !missing.has(wanted)) {
+    const at = Number(q.get('at'));
+    holdAt = q.has('at') && Number.isFinite(at) && at >= 0 ? at : null;
+    start(wanted);
+  } else if (q.has('scene')) say('That scene is not here.');
+}
+
+build().catch((e) => {
+  console.error(e);
+  say('The stage could not be built. The browser console says why.');
+});
