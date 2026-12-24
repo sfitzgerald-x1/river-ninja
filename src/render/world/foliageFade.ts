@@ -467,7 +467,7 @@ export class FoliageFade {
     if (brush) material.defines.INK_BRUSH_LOD = 1;
     // Never bisect trunks or canes, or cut the low pressure brush.
     const flags=material.defines;
-    const veil=flags.INK_TREE_DOOR && !flags.WELDED && !flags.INK_CANE_TIPS && (material.alphaTest>0 || flags.INK_CROWN_END);
+    const veil=flags.INK_TREE_DOOR && !flags.WELDED && !flags.INK_BARK && !flags.INK_CANE_TIPS && (material.alphaTest>0 || flags.INK_CROWN_END);
     const inkPass=veil ? nibPass(material) : undefined;
     material.onBeforeCompile = (shader, renderer) => {
       compile.call(material, shader, renderer);
