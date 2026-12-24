@@ -774,7 +774,7 @@ export class Forms extends TempleKit {
     if (s.tag === 'pagoda') return this.gardenPagoda(w, h, d, s.material === 'roof');
     const rise=s.tag==='court-stair' && this.stairRise.get(s.id);
     if(rise) return this.stairLight(w,h,d,rise);
-    if(this.templeCourt && s.tag==='garden-ledge') { // NEVER MERGE: the ruin's drawing waits for the gates artist's next round
+    if(this.templeCourt && (s.tag?.startsWith('summer-ruin')||s.tag==='garden-ledge'||s.tag==='court-stair')) {
       const piece=summerRuin(s,w,h,d,this.gardenFloor);
       if(piece) {
         for(const g of [piece.stone,piece.growth]) {
