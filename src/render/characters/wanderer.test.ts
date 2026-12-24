@@ -19,7 +19,7 @@ beforeAll(async () => {
 });
 afterAll(() => library.dispose());
 
-const sample = (rig: Rig, anim: CharacterView['anim'], p: number, changes: Partial<CharacterView> = {}, dt = FIXED_DT) => {
+const sample = (rig: Rig, anim: CharacterView['anim'], p: number, changes: Partial<CharacterView> & { winterEntranceS?: number } = {}, dt = FIXED_DT) => {
   rig.pose(
     {
       id: 2,
@@ -113,6 +113,84 @@ it('cuts through the forward line in the first third of the close strike', () =>
   const cut = sample(rig, 'attack', 1 / 3, { attackPhase: 'active' });
   expect(Math.abs(cut.tip.x)).toBeLessThan(0.45);
   expect(cut.tip.z).toBeGreaterThan(1.48);
+  rig.dispose();
+});
+
+it('keeps every joint in the ordinary pose for both white ronins without an entrance clock', () => {
+  const plain = new Rig(library, 'ninja', 'wanderer');
+  const white = new Rig(library, 'ninja', 'wanderer');
+  try {
+    for (const gardenLeader of ['winter', 'winterAsh'] as const) {
+      for (const anim of ['idle', 'walk', 'windup', 'rush', 'attack', 'recover', 'recoil', 'idle'] as const) {
+        const v = { guard: anim === 'idle' ? 'deflect' as const : undefined };
+        sample(plain, anim, 0.5, v);
+        sample(white, anim, 0.5, { ...v, gardenLeader });
+        expect(white.matrices, `${gardenLeader} ${anim}`).toEqual(plain.matrices);
+      }
+    }
+  } finally {
+    plain.dispose();
+    white.dispose();
+  }
+});
+
+it('eases both ronins into a moving stride without snapping the boots or dropping the hips', () => {
+  for (const gardenLeader of ['winter', 'winterAsh'] as const) {
+    const rig = new Rig(library, 'ninja', 'wanderer');
+    try {
+      const point = (joint: 'bootL' | 'bootR' | 'hips') => new Vector3().setFromMatrixPosition(rig.parts[joint].matrixWorld);
+      let last: Vector3[] | undefined;
+      for (let i = -1; i <= 15; i++) {
+        const t = i * FIXED_DT;
+        sample(rig, 'idle', 1.15 + t, { gardenLeader, winterEntranceS: Math.min(1.15, 1.15 + t),
+          pos: { x: 0, y: 0, z: 1.35 * t }, vel: { x: 0, y: 0, z: 1.35 } });
+        const now = [point('bootL'), point('bootR'), point('hips')];
+        if (last) {
+          for (const foot of [0, 1]) expect(now[foot].distanceTo(last[foot])).toBeLessThan(0.065);
+          expect(Math.abs(now[2].y - last[2].y)).toBeLessThan(0.012);
+        }
+        if (i === 15) expect(now[0].x - now[1].x).toBeLessThan(0.26);
+        last = now;
+      }
+    } finally {
+      rig.dispose();
+    }
+  }
+});
+
+it('slides only the Snowbound Blades, cuts edge first, then returns continuously to drawn guard', () => {
+  const rig = new Rig(library, 'ninja', 'wanderer');
+  const point = (joint: keyof Rig['parts']) => new Vector3().setFromMatrixPosition(rig.parts[joint].matrixWorld);
+  for (const gardenLeader of ['winter', 'winterAsh'] as const) {
+    let previous: Vector3 | undefined;
+    for (let frame = 0; frame <= 72; frame++) {
+      const t = frame / 60;
+      const { tip, grip, fist, height } = sample(rig, 'idle', t, { gardenLeader, winterEntranceS: t, guard: 'deflect' });
+      expect(grip.distanceTo(fist)).toBeLessThan(.001);
+      expect(tip.y).toBeGreaterThan(.25);
+      for (const boot of ['bootR', 'bootL'] as const) expect(point(boot).y).toBeCloseTo(.108, 2);
+      if (t <= .75) {
+        expect(height).toBeLessThan(.94);
+        expect(point('bootR').z - point('bootL').z).toBeGreaterThan(.85);
+        expect(point('shinL').y).toBeLessThan(.19);
+        expect(new Vector3(0, .359, 0).applyMatrix4(rig.parts.armL.matrixWorld).y).toBeLessThan(.22);
+      }
+      if (previous && t > .42 && t < .74) {
+        const edge = new Vector3().setFromMatrixColumn(rig.parts.sword.matrixWorld, 1).normalize();
+        expect(edge.dot(tip.clone().sub(previous).normalize())).toBeGreaterThan(.85);
+      }
+      if (t === .4) expect(tip.x).toBeGreaterThan(.9);
+      if (t === .75) {
+        expect(tip.x).toBeLessThan(-1.25);
+        if (gardenLeader === 'winter') expect(tip.y).toBeLessThan(.6);
+        else expect(tip.y).toBeGreaterThan(.94);
+      }
+      if (previous && t >= 1.15) expect(tip.distanceTo(previous)).toBeLessThan(.045);
+      previous = tip;
+    }
+  }
+  for (const changes of [{ winterEntranceS: .5 }, { gardenLeader: 'winter' as const }])
+    expect(sample(rig, 'idle', .5, { guard: 'deflect', ...changes }).height).toBeGreaterThan(1.4);
   rig.dispose();
 });
 

@@ -2890,6 +2890,38 @@ describe('the big waves: a later wave by how many have fallen (`fallenCount`)', 
       expect(watch(p, 3).calls.some(c => c.ids.includes(four[0]))).toBe(false);
     }
   });
+  it('refill.own: only the wall bows pass the two whole groups at the gate, and never the cap', () => {
+    const main = 9200, lieutenant = 9201, reds = [ids(9210, 3), ids(9220, 3)], bows = ids(9230, 6), bandit = 9240;
+    const company = ALL.slice(0, 16), when = { kind: 'allFallen' as const, ids: [main] };
+    const p = bigPlay([{ mains: [main, lieutenant], maxAlive: 16, company, later: [
+      { ids: [main], when: { kind: 'fallenCount', ids: company, count: 11 } },
+      { ids: [lieutenant], when }, ...reds.map(ids => ({ ids, when, from: ['gate'] })),
+    ], refill: { ids: [...bows, bandit], for: company.slice(0, 7), own: bows, to: 16, from: ['gate'] } },
+    // Keep Play's pre-posted keepers standing by for their own seasons.
+    { keeper: K2 }, { keeper: K3 }, { keeper: K4 }]);
+    p.enter();
+    p.run(1);
+    fall(p, company.slice(0, 11));
+    p.run(1);
+    p.hp(main, 0);
+    // Five survivors, the lieutenant and six reserved reds leave just four places for the bows.
+    const first = watch(p, 2 * (GARDEN.hideSignSec + 1));
+    expect(first.calls.filter(c => !c.hideId).flatMap(c => c.ids)).toEqual([lieutenant, ...bows.slice(0, 4)]);
+    expect(first.signs.map(s => s.ids)).toEqual(reds);
+    expect(first.calls.filter(c => c.hideId).map(c => c.ids)).toEqual(reds);
+    expect(first.calls.find(c => c.ids.includes(bows[0]))!.t).toBeLessThan(first.calls.find(c => c.hideId)!.t);
+    fall(p, company.slice(11, 13));
+    const second = watch(p, 1);
+    expect(second.calls.map(c => [c.hideId, c.ids])).toEqual([[undefined, bows.slice(4)]]);
+    expect(second.signs).toEqual([]);
+    p.hp(company[13], 0);
+    const last = watch(p, GARDEN.hideSignSec + 1);
+    expect(last.calls.map(c => [c.hideId, c.ids])).toEqual([['gate', [bandit]]]);
+    p.hp(lieutenant, 0);
+    expect(p.step().actWon?.length).toBe(1);
+    console.log('[battle] refill.own peak including arrivals', p.most.floor, 'gate', [...first.signs, ...last.signs].map(s => s.ids));
+    expect(p.most.floor).toBe(16);
+  });
   it('a lethal crossing orders both groups before the waiting refill, with no partial group', () => {
     const four = ids(9110, 4), three = ids(9120, 3);
     const p = begin(bigPlay([{ keeper: K2, mains: [K2, K3], maxAlive: 16, company: ALL.slice(0, 14), later: [
