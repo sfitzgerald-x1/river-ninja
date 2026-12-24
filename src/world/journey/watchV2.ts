@@ -147,7 +147,7 @@ export const WATCH_V2 = {
   /** the cornice over lookout 4, a third of the way each from its floor to the parapet's top: a window's sill on the shaft over the landing, and
    *  beside it a beam out past the gallery's rim */
   cornice: {
-    sill: { half: 0.65, out: 8.95, top: 71.72, thick: 0.9 },
+    sill: { half: 0.65, out: 8.95, top: 71.72, thick: 0.25 },
     beam: { v0: -2.225, v1: -1.075, out: 11.6, top: 74.93, thick: 0.6 },
   },
   gallery: { r: 10, y: 77.6, thick: 0.45 },
