@@ -95,11 +95,13 @@ export type GardenAct = GardenActV3 & { company?: readonly number[]; caster?: nu
 export type HideSign = 'bamboo' | 'wood' | 'sand' | 'ice' | 'door';
 /** `at`: where the sign is seen. `exit`: feet, where they step out. `maxAtOnce`: so many come out of it at a time. */
 export interface HidePlace { readonly id: string; readonly at: Vec3; readonly exit: Vec3; readonly maxAtOnce: number; readonly sign: HideSign }
-/** The fodder's cap by the health of `of`: caps[0] above at[0] of it, caps[1] above at[1], caps[2] from there down (and when he has fallen). */
-export interface ActSwell { readonly of: number; readonly at: readonly [number, number]; readonly caps: readonly [number, number, number] }
-/** ONCE A SEASON, as one of its mains falls and another still stands: so many of `ids` that `to` of the fodder are up again, out of the hiding places `from`. */
-export interface ActRefill { readonly ids: readonly number[]; readonly to: number; readonly from: readonly string[]; readonly batch?: number; readonly signSec?: number }
-/** Another wave in the same season, once, `after` s from its `when`, without an entrance. `from`: out of these hiding places (absent: by their own way, as a company). */
+/** The fodder's cap by the health of `of`: caps[0] above at[0] of it, caps[1] above at[1], caps[2] from there down (and when he has fallen).
+ *  `ids` (not in contract.ts yet): these alone are counted and held back, and one of the mains among them waits until caps[1] opens. Absent: everybody of the company and wave but the mains. */
+export interface ActSwell { readonly of: number; readonly at: readonly [number, number]; readonly caps: readonly [number, number, number]; readonly ids?: readonly number[] }
+/** ONCE A SEASON, as one of its mains falls and another who has arrived still stands: so many of `ids` that `to` of the fodder are up again, out of the hiding places `from`.
+ *  `for` (not in contract.ts yet; as long as `ids`): ids[i] comes only if for[i] has fallen, all of those and nobody else, whatever `to` says: so no two ever share a post. */
+export interface ActRefill { readonly ids: readonly number[]; readonly to: number; readonly from: readonly string[]; readonly batch?: number; readonly signSec?: number; readonly for?: readonly number[] }
+/** Another wave in the same season, once, `after` s from its `when` ('engagedOn': also from the fall of `id`, wherever the player stands), without an entrance. `from`: out of these hiding places (absent: by their own way, as a company). */
 export interface ActLater {
   readonly ids: readonly number[];
   readonly from?: readonly string[];
@@ -153,14 +155,19 @@ export interface BattleStep {
   /** This act (from 1) has been cleared in this very step, before the pause to the next or with the win: for the save (setClearedActs). */
   actWon?: { groupId: number; act: number }[];
 }
-/** What is wrong with a battle's acts and waves, a plain sentence each (for shared/battle.ts battleProblems); empty: nothing, or it has none. */
-export function gardenProblems(b: Battle): string[] {
+/** `BattleView` with what the runner alone counts. `unarrivedResets` (battles in acts only): how often it has started over because one of the mains was called and never arrived, over all attempts. A FAULT of the
+ *  level or the game wherever it is not 0. */
+export type BattleReport = BattleView & { unarrivedResets?: number };
+/** What is wrong with a battle's acts and waves, a plain sentence each (for shared/battle.ts battleProblems); empty: nothing, or it has none. `spawned`: the members the level puts there; without it only those
+ *  the acts name are known, and a later wave that waits for anybody else is told. */
+export function gardenProblems(b: Battle, spawned: Iterable<number> = []): string[] {
   const { starts, strip } = b as GardenBattleV2;
   if (!b.acts && !b.waves && !starts && strip === undefined) return [];
   const out: string[] = [], name = `Battle ${b.groupId}`, acts: readonly GardenAct[] = b.acts ?? [], waves = b.waves ?? [];
   const keepers = acts.flatMap((a) => (a.keeper === undefined ? [] : [a.keeper])), others = [...waves.flatMap((w) => w.ids), ...acts.flatMap((a) => [...(a.company ?? []), ...(a.second === undefined ? [] : [a.second]), ...reservesOf(a)])];
   if (!b.ground) out.push(`${name} has acts but no ground.`);
   if (b.companies || b.wisps || b.standBy) out.push(`${name} has acts, so it can have neither companies nor wisps nor anyone who stands by.`);
+  const inActs = new Set([...keepers, ...others, ...acts.flatMap((a) => a.mains ?? [])]), outsiders = [...spawned].filter((id) => !inActs.has(id));
   if (!acts.length) out.push(`${name} has ${b.waves ? 'waves' : 'starts or a strip'} but no acts.`);
   if (strip !== undefined && !(strip > 0)) out.push(`${name}: its strip is ${strip} m wide.`);
   const first = acts[0]?.ground ?? b.ground;
@@ -172,7 +179,7 @@ export function gardenProblems(b: Battle): string[] {
     const wall = waves[i]?.ids.length ?? 0, all = wall + (a.company?.length ?? 0) + (a.keeper === undefined ? 0 : 1) + (a.second === undefined ? 0 : 1);
     if (a.second !== undefined && a.keeper === undefined) out.push(`${name}: act ${i + 1} has a second but no keeper.`);
     if (a.press !== undefined && !(a.press >= 1)) out.push(`${name}: act ${i + 1} lets ${a.press} press him.`);
-    if (isV3(a)) out.push(...wavesProblems(b as GardenBattleV3, a, `${name}: act ${i + 1}`, [...(waves[i]?.ids ?? []), ...(a.company ?? [])]));
+    if (isV3(a)) out.push(...wavesProblems(b as GardenBattleV3, a, `${name}: act ${i + 1}`, [...(waves[i]?.ids ?? []), ...(a.company ?? [])], outsiders));
     else {
       if (i === 0 && a.keeper === undefined && waves[i] && wall !== GARDEN.act1WaveSize) out.push(`${name}: wave ${i + 1} is ${wall} reds, not ${GARDEN.act1WaveSize}.`);
       if (all > GARDEN.floorRedsCap) out.push(`${name}: act ${i + 1} is ${all} people, but the floor takes ${GARDEN.floorRedsCap}.`);
@@ -186,17 +193,43 @@ export function gardenProblems(b: Battle): string[] {
   if (new Set([...keepers, ...others]).size !== keepers.length + others.length) out.push(`${name}: somebody is in two of its waves or acts.`);
   return out;
 }
+/** Who must have fallen before `id` can come: whom his later wave waits for, and whom those waited for. (An 'engagedOn' needs nobody's fall.) */
+function comesAfter(later: readonly ActLater[], id: number, known = new Set<number>()): Set<number> {
+  const when = later.find((l) => l.ids.includes(id))?.when;
+  if (when?.kind === 'allFallen') for (const k of when.ids) if (!known.has(k)) comesAfter(later, k, known.add(k));
+  return known;
+}
+/** Who of an act is sure to come: who is there from the start, its company and wave, and each later wave whose `when` asks only for such people. `outsiders`: members who are in no act. */
+function sureToCome(a: GardenActV3, stock: readonly number[], outsiders: readonly number[]): Set<number> {
+  const { keeper, second, mains = [], later = [] } = a, reserves = new Set(reservesOf(a)), open = new Set<ActLater>(later);
+  const sure = new Set([keeper, second, ...stock, ...outsiders, ...mains.filter((id) => !reserves.has(id))].filter((id) => id !== undefined));
+  for (let more = true; more; ) {
+    more = false;
+    for (const l of open) {
+      if (l.when.kind === 'allFallen' ? !l.when.ids.length || !l.when.ids.every((id) => sure.has(id)) : !sure.has(l.when.id)) continue;
+      open.delete(l);
+      l.ids.forEach((id) => sure.add(id));
+      more = true;
+    }
+  }
+  return sure;
+}
 /** ... with the fields of GardenActV3 in one act. `stock`: its company and wave. (Who of its mains is a member of the level is not known here.) */
-function wavesProblems(b: GardenBattleV3, a: GardenActV3, its: string, stock: readonly number[]): string[] {
+function wavesProblems(b: GardenBattleV3, a: GardenActV3, its: string, stock: readonly number[], outsiders: readonly number[]): string[] {
   const out: string[] = [], { mains = [], maxAlive, swell, refill, later = [] } = a, hides = new Set(b.hides?.map((h) => h.id));
-
+  const sure = sureToCome(a, stock, outsiders);
   if (maxAlive !== undefined && !(maxAlive >= 1 && maxAlive <= GARDEN.maxAliveCap)) out.push(`${its} has at most ${maxAlive} up, but it must be 1 to ${GARDEN.maxAliveCap}.`);
   if (swell && !(swell.at[0] > swell.at[1])) out.push(`${its}: its swell goes from ${swell.at[0]} to ${swell.at[1]} of his health, which is not down.`);
   if (swell && ![...mustsOf(a), ...(a.second === undefined ? [] : [a.second]), ...stock].includes(swell.of)) out.push(`${its}: its swell goes by the health of ${swell.of}, who is not in it.`);
   if (refill && mains.length < 2) out.push(`${its} has a refill but not two mains, so it never comes.`);
+  if (refill && mains.length >= 2 && !mains.some((x, i) => mains.slice(i + 1).some((y) => !comesAfter(later, x).has(y) && !comesAfter(later, y).has(x)))) out.push(`${its} has a refill, but no two of its mains can ever be up together, so it never comes.`);
+  if (refill?.for && refill.for.length !== refill.ids.length) out.push(`${its}: its refill has ${refill.ids.length} people for ${refill.for.length} who fall.`);
+  for (const id of refill?.for ?? []) if (!sure.has(id) && !reservesOf(a).includes(id)) out.push(`${its}: its refill waits for ${id}, who is not in it.`);
+  for (const id of swell?.ids ?? []) if (!sure.has(id) && !reservesOf(a).includes(id)) out.push(`${its}: its swell counts ${id}, who is not in it.`);
   if (refill?.ids.some((id) => mains.includes(id))) out.push(`${its}: one of its mains is in the refill, which may never come.`);
   for (const id of [...(refill?.from ?? []), ...later.flatMap((l) => l.from ?? [])]) if (!hides.has(id)) out.push(`${its}: there is no hiding place ${id}.`);
   later.forEach((l, i) => l.when.kind === 'allFallen' && (!l.when.ids.length || l.when.ids.some((id) => l.ids.includes(id))) && out.push(`${its}: its later wave ${i + 1} waits for ${l.when.ids.length ? 'one of its own' : 'nobody'}.`));
+  for (const id of mains) if (!sure.has(id) && later.some((l) => l.ids.includes(id))) out.push(`${its}: its main ${id} is in a later wave that may never come, for it waits for somebody who is not sure to be there.`);
   return out;
 }
 /** Where an act's caster warps in: the first of these posts that is far enough from the player and in his picture; null: none is, ask again. */
@@ -294,6 +327,8 @@ class Garden {
   private fromNext = 0;
   /** the acts whose refill has come */
   private readonly refilled = new Set<number>();
+  /** the mains whose fall has been looked at for a refill, whether it brought one or not */
+  private readonly refillSeen = new Set<number>();
   /** the later waves that have been set off, and s he has stood on the box of each that waits for that */
   private readonly setOff = new Set<ActLater>();
   private readonly stoodOn = new Map<ActLater, number>();
@@ -381,6 +416,7 @@ class Garden {
     this.whites.clear();
     this.from = this.fromNext;
     this.refilled.clear();
+    this.refillSeen.clear();
     this.setOff.clear();
     this.stoodOn.clear();
     this.due = [];
@@ -397,8 +433,11 @@ class Garden {
   expects(id: number): boolean {
     if (this.broken.has(id) || (this.whose.get(id) ?? this.from) < this.from) return false;
     if (!this.actOf.has(id) || this.landed.has(id)) return true;
-    // (one of the mains who was called and never came: without him the act could never be over)
-    return this.called.has(id) && !!this.acts[this.actOf.get(id)!].mains?.includes(id) && this.t - this.called.get(id)! >= GARDEN.arriveSec - 1e-9;
+    return this.unarrived(id);
+  }
+  /** One of the mains who was called and has not come in all that time: without him the act could never be over. */
+  unarrived(id: number): boolean {
+    return this.called.has(id) && !this.landed.has(id) && !!this.acts[this.actOf.get(id)!].mains?.includes(id) && this.t - this.called.get(id)! >= GARDEN.arriveSec - 1e-9;
   }
   /** Its last keeper has fallen: whoever is left does not matter, unless the last act ends with all of its people (`ends`). */
   done(left: readonly Member[], fallen: ReadonlySet<number>): boolean {
@@ -420,12 +459,16 @@ class Garden {
     if (!musts.length || !musts.every((id) => fallen.has(id))) return false;
     if (!all) return true;
     // (who comes for this very fall counts already)
-    const soon = new Set((a.later ?? []).filter((l) => !this.setOff.has(l) && l.when.kind === 'allFallen' && this.areDown(l.when.ids, fallen)).flatMap((l) => l.ids));
+    const soon = new Set((a.later ?? []).filter((l) => !this.setOff.has(l) && this.setOffByFall(l, fallen)).flatMap((l) => l.ids));
     const left = this.people(k).filter((id) => !fallen.has(id) && !this.broken.has(id) && (soon.has(id) || this.queued(id) || this.coming(id, fallen) || (up.has(id) && (this.called.has(id) || !this.actOf.has(id)))));
     return left.length <= GARDEN.stragglers;
   }
   private areDown(ids: readonly number[], fallen: ReadonlySet<number>): boolean {
     return ids.length > 0 && ids.every((id) => fallen.has(id));
+  }
+  /** Is this later wave set off by who has fallen: all it waits for, or the one he was to engage? */
+  private setOffByFall({ when }: ActLater, fallen: ReadonlySet<number>): boolean {
+    return when.kind === 'allFallen' ? this.areDown(when.ids, fallen) : fallen.has(when.id);
   }
   /** Is he to come, and not called yet? */
   private queued(id: number): boolean {
@@ -662,33 +705,37 @@ class Garden {
     }
   }
   // -------------------------------------------------------------------------------- the big waves (GardenActV3)
-  /** Who of the acts is up or on his way, or has his sign shown: `all`, and without the mains, the keeper and his second (`fodder`). */
-  private living(up: ReadonlyMap<number, Member>, fallen: ReadonlySet<number>): { all: number; fodder: number } {
-    const { keeper, second, mains = [] } = this.acts[this.act - 1];
+  /** Who of the acts is up or on his way, or has his sign shown: `all`, without the mains, the keeper and his second (`fodder`), and those its swell counts (`swell`: its `ids`, or else the fodder). */
+  private living(up: ReadonlyMap<number, Member>, fallen: ReadonlySet<number>): { all: number; fodder: number; swell: number } {
+    const { keeper, second, mains = [], swell } = this.acts[this.act - 1];
     const ids = new Set([...this.called.keys()].filter((id) => !fallen.has(id) && (up.has(id) || this.coming(id, fallen))));
     for (const s of this.signs) for (const id of s.ids) ids.add(id);
     for (const id of [keeper, second, ...this.extras(this.act - 1)]) if (id !== undefined && up.has(id)) ids.add(id);
     const there = [...ids].filter((id) => !this.broken.has(id));
-    return { all: there.length, fodder: there.filter((id) => id !== keeper && id !== second && !mains.includes(id)).length };
+    const fodder = there.filter((id) => id !== keeper && id !== second && !mains.includes(id)).length;
+    return { all: there.length, fodder, swell: swell?.ids ? there.filter((id) => swell.ids!.includes(id)).length : fodder };
   }
   private room(up: ReadonlyMap<number, Member>, fallen: ReadonlySet<number>): number {
     return Math.min(this.acts[this.act - 1].maxAlive ?? GARDEN.maxAlive, GARDEN.maxAliveCap) - this.living(up, fallen).all;
   }
-  /** WHO COMES NOW IN SUCH AN ACT, but for the hiding places: as call(), with its own limit (`maxAlive`), and its company and wave only as far as its `swell` lets them. The mains go first, and no swell holds them. */
+  /** WHO COMES NOW IN SUCH AN ACT, but for the hiding places: as call(), with its own limit (`maxAlive`), and its company and wave only as far as its `swell` lets them. The mains go first, and no swell holds them,
+   *  unless its `ids` name them: then they wait for its second cap, and go first from there on. */
   private send(ctx: SimContext, up: ReadonlyMap<number, Member>, fallen: ReadonlySet<number>, turn: SharedTurn | null, out: BattleStep): void {
     if (!this.wall.length && !this.other.length) return;
     const open = this.act - 1, { swell, mains = [] } = this.acts[open], stock = new Set(this.stock(open));
-    let room = this.room(up, fallen), fodder = Infinity;
+    let room = this.room(up, fallen), fodder = Infinity, tier = 2;
     if (swell) {
       const he = up.get(swell.of), part = fallen.has(swell.of) ? 0 : he?.hp && he.maxHp ? he.hp() / he.maxHp() : 1;
-      fodder = swell.caps[part > swell.at[0] ? 0 : part > swell.at[1] ? 1 : 2] - this.living(up, fallen).fodder;
+      tier = part > swell.at[0] ? 0 : part > swell.at[1] ? 1 : 2;
+      fodder = swell.caps[tier] - this.living(up, fallen).swell;
     }
     const take = (from: readonly number[], most: number): number[] => {
       const k = this.actOf.get(from[0]), of = from.filter((id) => this.actOf.get(id) === k), ids: number[] = [];
       for (const id of [...of.filter((q) => mains.includes(q)), ...of.filter((q) => !mains.includes(q))]) {
         if (ids.length >= most || room <= 0) break;
-        const swells = stock.has(id) && !mains.includes(id);
-        if (swells && fodder <= 0) continue;
+        const main = mains.includes(id), swells = swell?.ids ? swell.ids.includes(id) : stock.has(id) && !main;
+        // (he by whose health it goes is never kept for it: it would not go down before he comes)
+        if (swells && (fodder <= 0 || (main && tier === 0 && id !== swell?.of))) continue;
         if (swells) fodder--;
         room--;
         ids.push(id);
@@ -715,12 +762,19 @@ class Garden {
     const { caster } = this.acts[k];
     (out.arrivals ??= []).push({ groupId: this.groupId, act: k + 1, ids, ...(caster !== undefined && ids.includes(caster) ? { caster } : {}), ...(hideId === undefined ? {} : { hideId }) });
   }
-  /** One of its mains has fallen and another has not: once, so many that `to` of the fodder are up. */
+  /** One of its mains falls while another who has arrived is still up: once, so many that `to` of the fodder are up; with `for`, one for each of those who has fallen (`maxAlive` holds either way: emerge).
+   *  A fall while the others have yet to come brings nobody, and is not made up for when they do. */
   private refill(up: ReadonlyMap<number, Member>, fallen: ReadonlySet<number>): void {
-    const { refill, mains = [] } = this.acts[this.act - 1], down = mains.filter((id) => fallen.has(id)).length;
-    if (!refill || this.fellT !== null || this.refilled.has(this.act - 1) || !down || down === mains.length) return;
+    const { refill, mains = [] } = this.acts[this.act - 1];
+    if (!refill || this.fellT !== null || this.refilled.has(this.act - 1)) return;
+    const fell = mains.filter((id) => fallen.has(id) && !this.refillSeen.has(id));
+    for (const id of fell) this.refillSeen.add(id);
+    // (one the level has put there already, but whose wave has not come, waits: he has not arrived)
+    if (!fell.length || !mains.some((id) => up.has(id) && !this.waiting.has(id))) return;
     this.refilled.add(this.act - 1);
-    this.hide(refill.ids.slice(0, Math.max(0, refill.to - this.living(up, fallen).fodder)), refill.from, refill.batch, refill.signSec);
+    const { for: posts } = refill;
+    const ids = posts ? refill.ids.filter((_, i) => fallen.has(posts[i])) : refill.ids.slice(0, Math.max(0, refill.to - this.living(up, fallen).fodder));
+    this.hide(ids, refill.from, refill.batch, refill.signSec);
   }
   /** They wait in these hiding places for their sign. (None of them is there: they come as a company does, or nobody would ever see them.) */
   private hide(ids: readonly number[], from: readonly string[], batch: number = GARDEN.hideBatch, signSec: number = GARDEN.hideSignSec): void {
@@ -735,13 +789,12 @@ class Garden {
     for (const l of later) {
       if (this.setOff.has(l)) continue;
       const w = l.when;
-      if (w.kind === 'allFallen') {
-        if (!this.areDown(w.ids, fallen)) continue;
-      } else {
-        if (!standsOn(ctx.player, [w.box])) continue;
+      // (whom he was to engage may fall elsewhere, or before the player ever stands there: they come all the same, or a main among them never would)
+      if (!this.setOffByFall(l, fallen)) {
+        if (w.kind === 'allFallen' || !standsOn(ctx.player, [w.box])) continue;
         const s = (this.stoodOn.get(l) ?? 0) + ctx.dt, he = up.get(w.id);
         this.stoodOn.set(l, s);
-        const struck = fallen.has(w.id) || struckStandingBy(ctx.physics, w.id) !== null || (!!he?.hp && !!he.maxHp && he.hp() < he.maxHp());
+        const struck = struckStandingBy(ctx.physics, w.id) !== null || (!!he?.hp && !!he.maxHp && he.hp() < he.maxHp());
         if (!struck && s < (w.fallbackSec ?? GARDEN.engagedFallbackSec) - 1e-9) continue;
       }
       this.setOff.add(l);
@@ -911,7 +964,7 @@ interface Run {
   /** who stood by and has joined in this attempt: he does so no more */
   joined: Set<number>;
   ids: ReadonlySet<number>;
-  report: BattleView;
+  report: BattleReport;
   coven: WispCoven | null;
   escorts: (Escort & { pos: Vec3; dead: boolean })[];
   /** he died in this attempt: nobody wins it any more, until restart() */
@@ -966,7 +1019,7 @@ export class Battles {
       const spec = battleOf(level, groupId);
       if (!spec) return [];
       const garden = spec.acts?.length && spec.ground && !spec.companies?.length ? new Garden(spec.groupId, spec.ground, spec.acts, spec.waves ?? [], new Set(spec.lanes?.far), spec) : null;
-      const ids = level.spawns.enemies.filter((e) => e.groupId === groupId).map((e) => e.id), report: BattleView = { groupId: spec.groupId, state: 'waiting', outside: 0 };
+      const ids = level.spawns.enemies.filter((e) => e.groupId === groupId).map((e) => e.id), report: BattleReport = { groupId: spec.groupId, state: 'waiting', outside: 0, ...(garden ? { unarrivedResets: 0 } : {}) };
       const ground = spec.ground, keeps = !!spec.keeps && !!ground, rested = { on: false, fallen: 0 };
       const companies = companiesOf(spec)?.map((c): Company => ({ ids: new Set(c.ids), ground: c.ground, down: false })) ?? null;
       const coven = spec.wisps && ground
@@ -1065,6 +1118,7 @@ export class Battles {
             run.away.add(id);
             run.everGone++;
           }
+          if (garden && [...ids].some((id) => missed(id) && garden.unarrived(id))) report.unarrivedResets = (report.unarrivedResets ?? 0) + 1;
           coven?.end(ctx, true);
           this.restart(spec.groupId);
           out.reset.push(spec.groupId);
@@ -1498,7 +1552,7 @@ export class Battles {
   missing(): { groupId: number; now: number; ever: number }[] {
     return this.runs.map((r) => ({ groupId: r.spec.groupId, now: r.away.size, ever: r.everGone }));
   }
-  reports(): readonly Readonly<BattleView>[] {
+  reports(): readonly Readonly<BattleReport>[] {
     return this.runs.map((r) => r.report);
   }
   /** Active outside-the-ground countdown from the exact clock that resets the battle. Null when no battle is currently counting down. */
