@@ -1748,7 +1748,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         this.deckIdleFor += ctx.dt;
         if (Math.hypot(this.vel.x, this.vel.z) < 0.5) this.deckStuckFor += ctx.dt;
         else this.deckStuckFor = 0;
-        if (this.deckStuckFor >= 1.8 - 1e-6 || this.deckIdleFor >= 2.8 - 1e-6) {
+        if (this.deckStuckFor >= 1.6 - 1e-6 || this.deckIdleFor >= 2.2 - 1e-6) {
           this.deckStuckFor = 0;
           this.deckIdleFor = 0;
           // warpSpot at fan.near (or >= 4 m fallback) checks both seenByCamera (2 of 3 clear) and sorcerer's own sees() — never overhead
@@ -1795,7 +1795,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     } else this.deckStillFor += ctx.dt;
 
     // Continue an active gallery cruise leg if clear and still moving away from anchor
-    if (ctx.time < this.deckCruiseUntil && this.heading && G.reach(ctx, this.pos, this.heading, 1.0) >= 1.0 - 1e-6) {
+    if (ctx.time < this.deckCruiseUntil && this.heading && Math.hypot(this.vel.x, this.vel.z) >= 1.0 && G.reach(ctx, this.pos, this.heading, 1.0) >= 1.0 - 1e-6) {
       this.go(this.heading, SORCERER.fly * 0.85);
       return true;
     }
@@ -1849,7 +1849,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         const to = { x, y: Math.min(fg + SORCERER.height, this.ceilingAt(ctx, x, z, fg)), z };
         if (ctx.physics.querySolids(bodyBox({ pos: to, radius: R, height: H })).length > 0) continue;
         const d = distXZ(to, P);
-        if (d > bestD) { bestD = d; best = to; }
+        // Prefer spots in front of the player's camera so he lands on screen and casts immediately (e.g. at stair heads)
+        const camFwd = forwardFromYaw(ctx.input.cameraYaw);
+        const inFront = ((x - P.x) * camFwd.x + (z - P.z) * camFwd.z) / Math.max(0.5, d);
+        const score = d + (inFront > 0.25 ? 50 : inFront * 10);
+        if (score > bestD) { bestD = score; best = to; }
       }
       if (best) return best;
     }

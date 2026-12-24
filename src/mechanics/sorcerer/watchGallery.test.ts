@@ -125,6 +125,8 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     let stillRun = 0, maxStill = 0;
     let farRun = 0, maxFar = 0;
     let flownM = 0;
+    let flyDueSec = 0;
+    let lastCastEnd = 0, maxCastGap = 0;
     let prevPos: Vec3 = { ...sorc.pos };
 
     for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
@@ -154,6 +156,9 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
         prevAppears = sorc.stats.warps;
         if (freeRays(sim, inp.cameraPos, sorc) < 2) hiddenContinued++;
       }
+      if (charging && !wasCharging) { maxCastGap = Math.max(maxCastGap, sim.time - lastCastEnd); }
+      if (!charging && sorc.debug().act === 'none' && wasCharging) lastCastEnd = sim.time;
+      if (sorc.debug().act === 'none' && Math.hypot(sorc.vel.x, sorc.vel.z) > 0.5) flyDueSec += FIXED_DT;
       wasCharging = charging;
 
       if (sorc.debug().act === 'none') {
@@ -179,7 +184,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     console.log(
       `[watchGallery] 2. 60 s fight w/ ronin: casts=${casts}/min, flown=${flownM.toFixed(0)} m/min, maxStill=${maxStill.toFixed(2)} s (bar <=3.5), ` +
       `hiddenCharges=${hiddenCharges}, inPost=${inPost}, belowDeck=${belowDeck}, maxFar=${maxFar.toFixed(2)} s, ` +
-      `deckWarps=${st.deckWarps}, deckWarpNone=${st.deckWarpNone}, clearFlights=${st.deckClearFlights}, circles=${st.deckCircles}`
+      `maxCastGap=${maxCastGap.toFixed(2)} s, flyOutsideCast=${flyDueSec.toFixed(1)} s, broken=${sorc.stats.broken}, calledOff=${sorc.stats.calledOff}, deckWarps=${st.deckWarps}, deckWarpNone=${st.deckWarpNone}, clearFlights=${st.deckClearFlights}, circles=${st.deckCircles}`
     );
     expect(hiddenCharges, '0 charges begun with < 2/3 camera rays free').toBe(0);
     expect(hiddenContinued, '0 mid-charge warps continued with < 2/3 camera rays free').toBe(0);
@@ -187,7 +192,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     expect(inPost, '0 steps inside a post or shaft').toBe(0);
     expect(maxFar, 'never > 4 s out of shuriken reach (>18 m)').toBeLessThanOrEqual(4);
     expect(maxStill, 'keeps moving outside a cast (<= 3.0 s in 1 m spot)').toBeLessThanOrEqual(3.0);
-    expect(casts, 'casts actively in the minute').toBeGreaterThanOrEqual(4);
+    expect(casts, 'at least 8 casts in a minute (Lead 30547e21)').toBeGreaterThanOrEqual(8);
   });
 
   it('3. player standing still on the far side of the central shaft for 20 s: sorcerer comes round or warps into view and begins a charge within 4 s', () => {
