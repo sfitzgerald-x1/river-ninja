@@ -206,6 +206,9 @@ export function tunnelHeadroom(decor: readonly Decor[]): Headroom | null {
   return { near, drop, reach, among, above, covers };
 }
 
+/** Beside a wall: m the lens stays off it, and m/s it slides in at the most. */
+const SIDE = { clear: 0.15, pull: 4 } as const;
+
 export class ThirdPersonCamera implements CameraRig {
   yaw = 0;
   pitch = -0.25;
@@ -223,6 +226,8 @@ export class ThirdPersonCamera implements CameraRig {
   sensitivity = 0.0026;
   private smoothedTarget: Vec3 | null = null;
   private currentDist = 6.5;
+  /** How far the lens is beside his shoulders now (m; null: not known yet, taken at once): `shoulderOffset`, or less where a wall is nearer. */
+  private side: number | null = null;
   /** Is he on top of the gates (`FollowOptions.headroom`), and how far the lens has come over to that side (0 … 1; null: not
    *  known yet, taken at once). */
   private onGates = false;
@@ -255,7 +260,18 @@ export class ThirdPersonCamera implements CameraRig {
     st.z = damp(st.z, want.z, k, dt);
     if (opts.autoYaw) this.yaw = dampAngle(this.yaw, opts.autoYaw.yaw, opts.autoYaw.weight, dt);
     const fwd = dirFromYawPitch(this.yaw, this.pitch);
-    const off = opts.shoulderOffset ?? 0.45;
+    // over the shoulder only as far as there is room: beside a wall the lens would look out of the stone. In fast, out slowly
+    const full = opts.shoulderOffset ?? 0.45;
+    let free = full;
+    if (physics && full !== 0) {
+      const way = Math.sign(full), reach = Math.abs(full) + SIDE.clear;
+      const hit = physics.raycast(st, { x: st.x - Math.cos(this.yaw) * way * reach, y: st.y, z: st.z + Math.sin(this.yaw) * way * reach }, opts.passes);
+      if (hit) free = way * Math.max(0, hit.t * reach - SIDE.clear);
+    }
+    if (this.side === null) this.side = free;
+    else if (Math.abs(free) < Math.abs(this.side)) this.side = Math.sign(full) * Math.max(Math.abs(free), Math.abs(this.side) - SIDE.pull * dt);
+    else this.side = damp(this.side, free, 4, dt);
+    const off = this.side;
     // right vector for yaw: (-cos, 0, sin)
     const rx = -Math.cos(this.yaw) * off;
     const rz = Math.sin(this.yaw) * off;
@@ -357,7 +373,9 @@ export class ThirdPersonCamera implements CameraRig {
     this.onGates = false;
     this.over = null;
     this.held = null;
+    this.side = null;
     this.follow(feet, 1, null);
+    this.side = null;
     this.shown = null;
   }
 

@@ -573,3 +573,35 @@ describe('the camera under a row of gates (their beams are drawn, not solid)', (
     expect(one.covers(piece(g, 0, 5.08, 0.7)), 'in front of the beam').toBe(false);
   });
 });
+
+describe('the camera over his shoulder beside a wall', () => {
+  // he looks along +Z, so his right is -X; the wall's face is at x = `face`
+  const world = (...boxes: ReturnType<typeof box3>[]): PhysicsWorld => new PhysicsWorld({ terrain: terrainFromFn(-50, -50, 2, 51, 51, () => 0), solids: boxes.map((box, i) => ({ id: i + 1, box, material: 'stone' as const })), zones: [], rivers: [], bounds: box3(-50, -10, -50, 50, 50, 50), spawns: { player: { ...FEET }, playerYaw: 0, enemies: [] } } as unknown as Level);
+  const wall = (face: number): ReturnType<typeof box3> => box3(face - 1, 0, -20, face, 8, 20);
+
+  it('stays out of a wall on his right, and keeps its full place where there is room', () => {
+    for (const [face, side] of [[-0.36, 0.21], [-0.5, 0.35], [-3, 0.45]] as const) {
+      const cam = new ThirdPersonCamera(), physics = world(wall(face));
+      cam.snap(FEET, 0);
+      cam.follow(FEET, 1 / 60, physics);
+      expect(cam.target.x, `wall at ${face}`).toBeCloseTo(-side, 3);
+      expect(cam.position.x).toBeGreaterThan(face + 0.14);
+      // (and it looks back along the wall at its full distance, not from close behind him)
+      expect(Math.hypot(cam.position.x - cam.target.x, cam.position.y - cam.target.y, cam.position.z - cam.target.z)).toBeGreaterThan(6);
+    }
+  });
+
+  it('slides in and out as he runs past a post, never in a jump, and is back in its place after it', () => {
+    const cam = new ThirdPersonCamera(), physics = world(box3(-1.2, 0, 4, -0.4, 8, 4.8));
+    cam.snap(FEET, 0);
+    let x = NaN, most = 0, least = Infinity;
+    for (let i = 0; i < 240; i++) {
+      cam.follow({ x: 0, y: 0, z: i * 0.05 }, 1 / 60, physics);
+      if (i) most = Math.max(most, Math.abs(cam.target.x - x));
+      x = cam.target.x; least = Math.min(least, -x);
+    }
+    expect(least).toBeCloseTo(0.25, 2);
+    expect(most).toBeLessThanOrEqual(4 / 60 + 1e-6);
+    expect(-x).toBeCloseTo(0.45, 2);
+  });
+});
