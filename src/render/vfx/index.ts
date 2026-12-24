@@ -433,6 +433,11 @@ export class InkVfx implements VfxSystem {
   /** Boss wards along the arena edges (fire for the Empress, an ink veil for the Ronin), raised with the gate. */
   wards?: Wards;
   /** Study pages: force a snow intensity 0..1, or undefined to follow the level again. */
+  private rakeGravel() {
+    const data = this.scene?.userData;
+    if (data) data.gravelReset = (data.gravelReset ?? 0) + 1;
+  }
+
   setSnowIntensity(intensity?: number) { this.snowOverride = intensity; }
   /** World Art's forest (its own one-pass snow inside the bamboo forest): 0..1 where that snow takes over, read every
    *  frame. The stock flakes fade by (1 − weight) so nothing falls twice; outside the forest (0, or no hook) they are
@@ -1359,7 +1364,10 @@ export class InkVfx implements VfxSystem {
     this.off = [
       ...this.offscreen.attach(bus), ...this.wells.attach(bus, () => this.eventTime?.() ?? this.previousTime ?? 0),
       // A battle starts over while he lives: one swipe of ink at each post, as whoever belongs there stands on it again.
-      bus.on('battleReset', e => { for (const at of e.posts) this.stroke('anew', at, 0.6); }),
+      bus.on('battleReset', e => {
+        this.rakeGravel();
+        for (const at of e.posts) this.stroke('anew', at, 0.6);
+      }),
       ...this.called.attach(bus),
       bus.on('runStart', () => { this.clear(); this.huntMarks.reset(); this.ended = false; }),
       bus.on('runEnd', () => { this.clear(); this.ended = true; }),
@@ -1829,7 +1837,7 @@ export class InkVfx implements VfxSystem {
       }),
       bus.on('playerDamaged', () => { this.damage = 1; }),
       bus.on('shake', e => this.shake(e.trauma)),
-      bus.on('playerRespawn', () => this.clear()),
+      bus.on('playerRespawn', () => { this.rakeGravel(); this.clear(); }),
     ];
   }
 

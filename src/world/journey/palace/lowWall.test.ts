@@ -42,16 +42,20 @@ const show = (p: { x: number; y: number; z: number }) => `(${p.x.toFixed(1)}, ${
 for (const seed of SEEDS)
   describe(`the low yard wall beside gate 1, seed ${seed}`, () => {
     const L = built(seed, true), bare = built(seed, false), old = lowWall(bare)!;
-    const wall = L.solids.find((s) => s.id === old.id)!, cap = L.solids[L.solids.length - 1];
+    const capId = [...COPINGS_OF.get(L)!].find(([, wallId]) => wallId === old.id)![0];
+    const wall = L.solids.find((s) => s.id === old.id)!, cap = L.solids.find((s) => s.id === capId)!;
 
-    it('nothing looks different: the wall and its coping are its old outline, drawn as one; the coping is the last solid, no other piece changes; the rules hold; no ground beside it is level with it', () => {
+    it('nothing looks different: the wall and its coping are its old outline, drawn as one; no earlier id moves and no other piece changes; the rules hold; no ground beside it is level with it', () => {
       expect(COPINGS_OF.get(L)!.get(cap.id)).toBe(old.id);
       expect([cap.tag, cap.material, cap.slideTop, wall.slideTop]).toEqual([COPING.tag, old.material, true, undefined]);
       expect({ ...wall, box: old.box }).toEqual(old);
       expect(wall.box).toEqual(box3(old.box.min.x, old.box.min.y, old.box.min.z, old.box.max.x, W.top - COPING.high, old.box.max.z));
       expect(cap.box).toEqual(box3(old.box.min.x, W.top - COPING.high, old.box.min.z, old.box.max.x, W.top, old.box.max.z));
-      expect(L.solids.slice(0, -1).filter((s) => s.id !== old.id)).toEqual(bare.solids.filter((s) => s.id !== old.id));
-      expect(courtCourses(L.solids)).toEqual(courtCourses(bare.solids));
+      // (everything built before the coping keeps its id and box; stages built after it — e.g. moveHall — keep every piece, shifted by +1 id)
+      const at = L.solids.indexOf(cap), noId = (s: Solid) => ({ ...s, id: 0 });
+      expect(L.solids.slice(0, at).filter((s) => s.id !== old.id)).toEqual(bare.solids.slice(0, at).filter((s) => s.id !== old.id));
+      expect(L.solids.slice(at + 1).map(noId)).toEqual(bare.solids.slice(at).map(noId));
+      expect(courtCourses(L.solids).map(noId)).toEqual(courtCourses(bare.solids).map(noId));
       const rec = (STRETCH_OF.get(L)?.replaced ?? []).filter((r) => r.kind === 'solid' && r.by === PALACE_BY);
       expect([rec.some((r) => r.id === cap.id && r.added), rec.some((r) => r.id === old.id)]).toEqual([true, true]);
       expect(slideTopProblems(L)).toEqual([]);

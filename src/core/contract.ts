@@ -2644,6 +2644,8 @@ export interface WorldRenderer {
   /** THE GARDEN's BATTLE, drawing only (the captain, 24 Dec). The berserker's gate swings open in one second as act 2 begins, and is shut again at once as
    *  the battle starts over. The game takes its solids away itself. Safe to repeat every frame before update. Never called = shut. */
   setBerserkerGateOpen?(open: boolean): void;
+  /** The group's place in the garden battle: 1 spring, 2 summer, 3 autumn, 4 winter. */
+  setGardenDoorOpen?(group: 1 | 2 | 3 | 4, open: boolean): void;
   /** The pagoda's lamps go out within a second as its last archer falls: from then on it counts as outside the battle (the Mechanics Lead). They are lit again
    *  at once as the battle starts over. Safe to repeat every frame before update. Never called = lit. */
   setPagodaLit?(lit: boolean): void;

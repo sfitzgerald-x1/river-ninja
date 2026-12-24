@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { expect, it } from 'vitest';
+import type { CharacterView } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
@@ -73,6 +74,27 @@ it('mitres the low edging on the heightfield and shows its top face from above',
     expect(hit?.distance).toBeLessThan(.91);
   }
   mesh.material.dispose();g.dispose();
+});
+
+it('shares one ring for gravel soles, furrows and untouched snow without crossing the curb',()=>{
+  const l=makeTestLevel();l.rivers=[];l.drawn=[];
+  l.terrain=terrainFromFn(x-40,z-50,1,90,80,()=>68);l.backdrop.snow={line:48,full:62};
+  l.solids=[{id:1,tag:'garden-set-rock',material:'rock',box:box3(cx-.5,67.4,cz-.5,cx+.5,69,cz+.5)}];
+  const scene=new T.Scene(),tracks=new SnowTracks(l,scene),g=tracks.mesh.geometry;
+  const eye={x,y:70,z}, step=(id:number,v:number,anim='walk')=>{
+    const pos={x,y:68,z:v};
+    scene.userData.snowContacts=new Map([[id,[{...pos,yaw:0,side:1}]]]);
+    tracks.update(eye,id,1/60,[{id,kind:id===1?'player':'ninja',grounded:true,pos,hp:1,anim,animProgress:.5,yaw:0} as CharacterView]);
+  };
+  step(1,z-2);step(2,z-2);step(3,z-2,'slide');step(4,z-2,'dodge');step(5,z-.1);step(6,z+2);
+  expect(g.instanceCount).toBe(5);
+  expect(Array.from({length:5},(_,i)=>g.attributes.pressure.getW(i))).toEqual([2,2,3,3,0]);
+  scene.userData.gravelReset=1;
+  tracks.update(eye,7,1/60,[]);
+  expect(g.attributes.pressure.getZ(0)).toBe(0);
+  expect(g.attributes.pressure.getZ(4)).not.toBe(0);
+  tracks.update(eye,60,1/60,[]);
+  expect(tracks.mesh.visible).toBe(false);
 });
 
 it('suppresses snow stamps on gravel only with live set rocks; stone caps still catch snow',()=>{
