@@ -1627,7 +1627,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (sheltered && !this.answers.length) return no('shrine, or off his ground');
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chestOf(p))) return no('line');
     if (this.deckY !== null && !this.nearDeck(ctx, this.pos.x, this.pos.z)) return no('sight');
-    if (this.deckY !== null && (distXZ(this.pos, p.pos) > 20 || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + 1.0, z: this.pos.z }))) return no('line');
+    if (this.deckY !== null && (distXZ(this.pos, p.pos) > 20 || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }))) return no('line');
     const picks = this.pickSpell(ctx, P);
     if (!picks.length) return no('no spell');
     // from here on he could really cast: he is a waiter in the shared queue
@@ -1985,7 +1985,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const G = this.ground!;
     let best: Vec3 | null = null;
     let bestD = -1;
-    for (const r of [9, 8, 7, 6, 5, 4.2]) {
+    for (const r of [9, 8, 7, 6, 5, 4.2, 3.5]) {
       for (let i = 0; i < 24; i++) {
         const f = forwardFromYaw((i * Math.PI) / 12);
         const x = P.x + f.x * r;

@@ -321,7 +321,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     sim.add(player);
     const sorc = new SorcererActor(sp2157, DEPS);
     sim.add(sorc);
-    const inp0 = chaseInput(sim, player.pos, 0);
+    const inp0 = chaseInput(sim, player.pos, -Math.PI / 2);
     sim.step(inp0, FIXED_DT);
     sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'group');
     for (let k = 0; k < Math.round(9.0 / FIXED_DT); k++) {
@@ -332,7 +332,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
         sorc.pos.z = 523;
         (sorc as unknown as { holdUntil: number }).holdUntil = 999;
       }
-      sim.step(chaseInput(sim, player.pos, 0), FIXED_DT);
+      sim.step(chaseInput(sim, player.pos, -Math.PI / 2), FIXED_DT);
     }
     const st = sorc.stats as unknown as { safetyWarps: number; safetyCastWarps: number };
     console.log(`[watchGallery] 7. drifting cast-only watchdog: safetyWarps=${st.safetyWarps}, safetyCastWarps=${st.safetyCastWarps}`);
