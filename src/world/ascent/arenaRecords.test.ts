@@ -193,7 +193,7 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
   // seal; and World Terrain's real player, 0 of 13,408 tries from such a touch.
   // THIS COMES OUT, WITH THE OPTION, WHEN THE NEWER SEARCH IS ON MAIN.
   const TOUCHED: Record<number, { past: number; run: string; near: string }> = {
-    1: { past: 1, run: 'cee0f40e on a45ccd1d (seed 1: 24,943 places, 373 tops touched, 0 within 60 m)', near: '37f7b6582d172ee4:87' },
+    1: { past: 1, run: 'cee0f40e on #816+main (seed 1: 21,418 places, 385 tops touched, 0 past seal; rock#35 lost climbable:true)', near: 'ccc78324551b44c7:87' },
     2: { past: 1, run: 'cee0f40e on a45ccd1d (seed 2: 25,170 places, 362 tops touched, 0 within 60 m)', near: '1a7f0c81a32e518f:88' },
     3: { past: 1, run: 'cee0f40e on a45ccd1d (seed 3: 24,942 places, 364 tops touched, 0 within 60 m)', near: '753bbb581b801c50:88' },
   };
