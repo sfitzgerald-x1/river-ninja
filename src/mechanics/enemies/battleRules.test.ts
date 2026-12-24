@@ -579,9 +579,39 @@ describe('while his hands are busy the blades hold', () => {
     expect(got).toBe(true);
   });
 
-  // GUARDS battle.ts step(): the hold lasts to the end of the mantle (the real player's own hang and mantle)
+  // GUARDS battle.ts step(): the hold ends the step the last far-lane archer falls (Lead d8f0949d)
+  it('the last archer falls while he hangs: the hold ends and a blade warning opens', () => {
+    const f = beside('ledgeHang', false);
+    expect(f.tells(BLADE)).toEqual([]);
+    const bow = f.w.sim.actors.find((a) => a.id === HER)!;
+    deliverHit(f.w.ctx(), bow, makeHit(f.w.player, bow, { kind: 'swipe', damage: 500, knockback: 0 }));
+    const fellAt = f.w.sim.time;
+    f.run(3);
+    const after = f.tells(BLADE).filter((e) => e.time >= fellAt - 1e-6);
+    expect(after.length, 'blade opens warning once last far-lane archer falls').toBeGreaterThan(0);
+  });
+  // GUARDS turn.ts ask() + battle.ts step(): one-lane battle never holds blades while hanging (Lead d8f0949d)
+  it('a one-lane battle (no lanes.far) with the player hanging 10 s: the hold is never set and the blade attacks as today', () => {
+    const f = tower([red(BLADE, -1.6, 0)], [], at(0, 0, 0), {});
+    f.pose = { anim: 'ledgeHang', grounded: false };
+    f.notice(BLADE);
+    f.run(10);
+    expect(f.tells(BLADE).length, 'one-lane battle never holds blades').toBeGreaterThan(0);
+  });
+  // GUARDS shared/battle.ts battleProblems(): standBy.on box must touch the battle's ground (Lead d8f0949d)
+  it('battleProblems reports a standBy.on place that does not touch the battle ground', () => {
+    const sp = [red(7801, 0, 4), red(7802, 2, 4)];
+    const l: Level = {
+      ...flatLevel([]),
+      spawns: { player: at(0, 0, -4), enemies: sp },
+      battles: [{ groupId: G, gap: 0.4, ground: [box3(-10, 0, 0, 10, 0, 20)], standBy: [{ id: 7802, on: [box3(40, 0, 40, 46, 2, 46)] }] }],
+    };
+    expect(battleProblems(l).some((m) => m.includes('does not touch'))).toBe(true);
+  });
+
+  // GUARDS battle.ts step(): the hold lasts to the end of the mantle (the real player's own hang and mantle, with a live far-lane archer)
   it('pulling himself over into a bay that is awake: no warning before his feet are down, no hit sooner than its whole warning after', () => {
-    const f = tower([spawn(BLADE, at(0, 3, 14.5), 0, { groupId: G })], [box3(-6, 0, 10, 6, 3, 20)], at(0, 0, 9.3), {}, 'real');
+    const f = tower([spawn(BLADE, at(0, 3, 14.5), 0, { groupId: G }), archerSpawn(HER, at(12, 3, 24), Math.atan2(-12, -14), { groupId: G })], [box3(-6, 0, 10, 6, 3, 20)], at(0, 0, 9.3), { lanes: { far: [HER] } }, 'real');
     f.he = null;
     f.run(0.5);
     const anim = () => f.w.player.view().anim, creep = (pressed: boolean) => ({ ...scriptedInput(['jump'], pressed ? ['jump'] : []), move: { x: 0, y: 0.3 } });
@@ -589,6 +619,7 @@ describe('while his hands are busy the blades hold', () => {
     for (let i = 0; i < 90 && anim() !== 'ledgeHang'; i++) f.step(creep(false));
     expect(anim()).toBe('ledgeHang');
     f.notice(BLADE);
+    f.notice(HER);
     let mantled = false;
     for (let i = 0; i < 90 && !f.w.player.view().grounded; i++) {
       f.step(scriptedInput(['forward']));

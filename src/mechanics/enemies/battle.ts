@@ -776,7 +776,12 @@ export class Battles {
         this.begin(ctx, run, left);
       }
       if (left.length || coven) {
-        run.bladesHeld = handsBusy(ctx.player);
+        // Hold blades while his hands are busy ONLY when at least one far-lane member is alive, awake, and not standing by (Lead d8f0949d).
+        const farCanPress = !!spec.lanes?.far?.some((id) => {
+          const m = left.find((a) => a.id === id);
+          return !!m && !standsBy(ctx.physics, m) && m.awareness?.() !== 'unaware';
+        });
+        run.bladesHeld = farCanPress && handsBusy(ctx.player);
         squadFor(ctx.physics, spec.groupId).turn?.setBladesHold(run.bladesHeld);
       }
       if (run.companies) this.stations(ctx, run, run.companies, left);

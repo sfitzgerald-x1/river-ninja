@@ -471,6 +471,7 @@ export function battleProblems(level: Level): string[] {
       else if (b.up && m.ambush?.unseen)
         out.push(`${name}: standBy ${s.id} waits unseen in a battle with up; Squad.mayRise counts a standing-by member as up, so an unseen white may not stand by when up is set.`);
       for (const id of s.also ?? []) if (!member(id)) out.push(`${name}: standBy ${s.id} also joins for ${id}, who is not one of its members.`);
+      if (s.on?.length && all && s.on.some((box) => !overlap([box], all))) out.push(`${name}: standBy ${s.id} has a place (on) that does not touch the battle's ground.`);
     }
     if (b.standBy?.some((s) => s.id === b.opening?.first)) out.push(`${name}: ${b.opening!.first} is to attack first, but he stands by.`);
     for (const part of parts) if (part.members.length && part.members.every((e) => b.standBy?.some((s) => s.id === e.id))) out.push(`${part.name}: all its members stand by, so nobody fights.`);

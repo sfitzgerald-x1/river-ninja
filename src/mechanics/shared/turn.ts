@@ -266,8 +266,8 @@ export class SharedTurn {
     this.places.delete(id);
     this.unnext(id);
   }
-  /** HIS HANDS ARE BUSY (the battle's runner, every step; the Lead, 21f3c3ef): while he hangs, climbs or pulls himself over, nobody outside the far lane begins a
-   *  turn; with one lane that is everybody. They keep their places in the queue, and what has begun goes on. */
+  /** HIS HANDS ARE BUSY (the battle's runner, every step; the Lead, 21f3c3ef, d8f0949d): while he hangs, climbs or pulls himself over, nobody outside the far lane begins a
+   *  turn. Does nothing in a battle without a far lane (`!this.far`), so one-lane battles never become a hanging shelter. They keep their places in the queue, and what has begun goes on. */
   setBladesHold(hold: boolean): void {
     this.bladesHeld = hold;
   }
@@ -325,7 +325,7 @@ export class SharedTurn {
     w.asked = now;
     w.warning = warning;
     if (now < this.quietTo - EPS || (this.waving(now) && this.wave!.id !== id)) return false; // (he keeps his place in the queue)
-    if (this.bladesHeld && !this.far?.ids.has(id)) return false; // (so does he)
+    if (this.bladesHeld && this.far && !this.far.ids.has(id)) return false; // (so does he; one-lane battles never hold)
     const lane = this.laneOf(id);
     if (lane.holder !== null || now < lane.freeAt - EPS || lane.next !== id) return false;
     if (!this.far) return true;
