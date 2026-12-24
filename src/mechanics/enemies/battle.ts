@@ -19,6 +19,8 @@ import { squadFor } from './squad';
 export { cutOffFor };
 
 export const BATTLE = {
+  /** s a far warning can hold the blades off a hanging or climbing player after it closes. */
+  farGraceSec: 3,
   /** s outside its ground, added up over one attempt (stepping back in gives none of it back), after which it is as it was. */
   outside: 10,
   /** s between periodic group-notices to living members while a battle is fought and the player is on its ground (Lead 3ebb64ba). */
@@ -301,6 +303,8 @@ export function warpPost(ctx: SimContext, posts: readonly Vec3[]): Vec3 | null {
 /** What the runner asks of a member. `enter` and `skipEnter` are a KEEPER's (agreed with the Berserker, the Ronin and the Sorceress): the game calls `enter` as it shows his entrance, and gets
  *  the s it takes; the runner calls `skipEnter` as the entrance is released: whatever is left of it is over and he stands at `to`. After its end that must do nothing. */
 export type Member = Actor & {
+  /** Watching his platforms: still a main, but asking for neither the keeper's place nor a place in the ring. */
+  holdsOff?(): boolean;
   /** one of many (EnemySpawn.fodder), where his class says so itself */
   readonly fodder?: boolean;
   groupId?: number; hp?(): number; maxHp?(): number; awareness?(): string; notice?(ctx: SimContext, at: Vec3, reason: 'group'): void; rouse?(ctx: SimContext, at: Vec3): void; callOff?(ctx: SimContext): void;
@@ -691,9 +695,10 @@ class Garden {
     let now = this.duel?.on ?? this.keeper();
     const caster = this.acts[this.act - 1]?.caster;
     // (nor has one who stands by it: nobody would press from it)
-    if (now !== undefined && this.stands.has(now)) now = undefined;
-    if (big && (now === undefined || !up.has(now))) now = this.acts[this.act - 1].mains?.find((id) => up.has(id) && !this.stands.has(id) && !this.waiting.has(id) && !this.broken.has(id) && !this.far.has(id));
-    turn?.stage(now !== undefined && up.has(now) ? now : null, new Set([...this.called.keys()].filter((id) => id !== now && !this.broken.has(id) && !this.far.has(id) && (!up.has(id) || onFoot(up.get(id)!)))), this.acts[this.act - 1]?.press);
+    const watching = (id: number) => up.get(id)?.holdsOff?.();
+    if (now !== undefined && (this.stands.has(now) || watching(now))) now = undefined;
+    if (big && (now === undefined || !up.has(now))) now = this.acts[this.act - 1].mains?.find((id) => up.has(id) && !watching(id) && !this.stands.has(id) && !this.waiting.has(id) && !this.broken.has(id) && !this.far.has(id));
+    turn?.stage(now !== undefined && up.has(now) ? now : null, new Set([...this.called.keys()].filter((id) => id !== now && !watching(id) && !this.broken.has(id) && !this.far.has(id) && (!up.has(id) || onFoot(up.get(id)!)))), this.acts[this.act - 1]?.press);
     let share = caster !== undefined && this.casterHeld !== caster && up.has(caster) && this.landed.has(caster) && !this.broken.has(caster) && !this.stands.has(caster) ? caster : null;
     // Autumn's Sorceress is placed, not called, so she never enters `landed`. Only the act's own keeper can inherit the share, not a second or another main.
     if (caster === undefined && this.fellT === null) {
@@ -1214,6 +1219,8 @@ interface Run {
   standing: Set<number>;
   /** its blades were told to hold while his hands are busy (turn.ts setBladesHold) */
   bladesHeld: boolean;
+  /** First eligible bow or caster, then only the last step of an open far warning. */
+  farPressureAt?: number;
   /** s one from outside has kept it from waking (BATTLE.visitor) */
   visited: number;
   /** who has really FALLEN in this attempt: SEEN DEAD here, hp 0, by whatever it was: the player's hand or throw, his fire, a kill zone, a
@@ -1391,13 +1398,15 @@ export class Battles {
         this.begin(ctx, run, left);
       }
       if (spec.lanes && (left.length || coven)) {
-        // Hold blades while his hands are busy ONLY in two-lane battles when at least one far-lane member is alive, awake, and not standing by (Lead d8f0949d).
-        const farCanPress = spec.lanes.far.some((id) => {
+        // Give the far lane one chance to draw. Changing pose cannot buy another: only a warning buys time.
+        const turn = squadFor(ctx.physics, spec.groupId).turn;
+        const eligible = spec.lanes.far.some((id) => {
           const m = left.find((a) => a.id === id);
           return !!m && !standsBy(ctx.physics, m) && m.awareness?.() !== 'unaware';
         });
-        run.bladesHeld = farCanPress && handsBusy(ctx.player);
-        squadFor(ctx.physics, spec.groupId).turn?.setBladesHold(run.bladesHeld);
+        if (eligible && (run.farPressureAt === undefined || turn?.dueAt('far') != null)) run.farPressureAt = ctx.time;
+        run.bladesHeld = eligible && handsBusy(ctx.player) && ctx.time - (run.farPressureAt ?? -Infinity) <= BATTLE.farGraceSec + 1e-9;
+        turn?.setBladesHold(run.bladesHeld);
       }
       if (run.companies) this.stations(ctx, run, run.companies, left);
       for (const e of escorts) e.dead = run.fallen.has(e.id);
@@ -1830,6 +1839,7 @@ export class Battles {
     run.standing.clear();
     if (run.bladesHeld) squadFor(world, run.spec.groupId).turn?.setBladesHold(false);
     run.bladesHeld = false;
+    run.farPressureAt = undefined;
     if (run.fodderIds.size > 0) squadFor(world, run.spec.groupId).turn?.setFodderView(NOBODY, NOBODY, this.now);
     run.active = null;
     run.garden?.dismiss(world, this.now);
