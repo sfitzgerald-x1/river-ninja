@@ -11,6 +11,7 @@ import type { LegId, Level, Solid } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import type { PostStretchJob } from '../ascent/journey';
+import { BANDIT_MOAT_ON } from '../banditMoat';
 import type { StretchRecord } from '../stretch';
 
 export const WOOD_BRIDGE_ON = { on: true };
@@ -119,6 +120,8 @@ export const SNOW_BROOK_BRIDGE: WoodBridgeSpec = {
   posts: { side: 0.34, lampHeight: 1.55, capHeight: 1.1, lampCorners: ['lo+', 'hi-'] },
 };
 export const WOOD_BRIDGES: readonly WoodBridgeSpec[] = [HAMLET_BROOK_BRIDGE, KING_FORT_BRIDGE, EMPRESS_COURT_BRIDGE, SNOW_BROOK_BRIDGE];
+/** Bridges active under the current switches: the Bandit King's fort bridge is laid only when the moat is on (Mechanics Lead c7543e8f). */
+export const activeWoodBridges = (): readonly WoodBridgeSpec[] => WOOD_BRIDGES.filter((b) => b !== KING_FORT_BRIDGE || BANDIT_MOAT_ON.on);
 
 /** m: a piece that stands in the ground goes this far under the lowest ground below it, so no foot shows and nobody gets in under it */
 const FOOT = 0.4;
@@ -198,7 +201,7 @@ export const woodBridgesAfterStretch: PostStretchJob = (level, _parts, stretch) 
   // (without the stretch, as the pond's crossing does: the game always builds with it, and that level is the one the recorded checksums are of)
   if (!WOOD_BRIDGE_ON.on || !stretch) return;
   const hf = new Heightfield(level.terrain);
-  for (const spec of WOOD_BRIDGES) layBridge(level, spec, hf, (stretch.replaced ??= []));
+  for (const spec of activeWoodBridges()) layBridge(level, spec, hf, (stretch.replaced ??= []));
 };
 
 function layBridge(level: Level, spec: WoodBridgeSpec, hf: Heightfield, replaced: NonNullable<StretchRecord['replaced']>): void {

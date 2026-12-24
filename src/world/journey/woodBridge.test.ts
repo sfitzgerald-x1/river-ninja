@@ -20,6 +20,7 @@ import { realPlayer } from '../realTries.testkit';
 import { capExitProblems, slideTopProblems } from '../slideTop';
 import { STRETCH_OF } from '../stretch';
 import { bodySurvey } from '../bodySurvey';
+import { BANDIT_MOAT_ON } from '../banditMoat';
 import { EMPRESS_COURT_BRIDGE, HAMLET_BROOK_BRIDGE, KING_FORT_BRIDGE, SNOW_BROOK_BRIDGE, WOOD_BRIDGE_ON, WOOD_BRIDGE_TAGS, WOOD_BRIDGES, type WoodBridgeSpec } from './woodBridge';
 
 const SEEDS = [1, 2, 3];
@@ -32,13 +33,15 @@ const at = (q: Vec3) => `(${q.x.toFixed(2)}, ${q.y.toFixed(2)}, ${q.z.toFixed(2)
 /** from a to b, both included, at most `step` apart */
 const span = (a: number, b: number, step: number, n = Math.max(1, Math.ceil((b - a) / step - 1e-9))) => Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n);
 
-const make = (seed: number, on: boolean): Level => {
-  const was = WOOD_BRIDGE_ON.on;
+const make = (seed: number, on: boolean, moat = true): Level => {
+  const was = WOOD_BRIDGE_ON.on, wasMoat = BANDIT_MOAT_ON.on;
   WOOD_BRIDGE_ON.on = on;
+  BANDIT_MOAT_ON.on = moat;
   try {
     return buildJourney(seed);
   } finally {
     WOOD_BRIDGE_ON.on = was;
+    BANDIT_MOAT_ON.on = wasMoat;
   }
 };
 /** both levels of a seed, built once for every bridge */
@@ -390,6 +393,13 @@ describe('the hamlet brook bridge, as it was ordered', () => {
 
 if (WOOD_BRIDGES.includes(KING_FORT_BRIDGE))
 describe("the Bandit King's fort bridge, as it was ordered", () => {
+  it("condition 1: with BANDIT_MOAT_ON off the King's bridge is not laid; with it on it is laid", () => {
+    const noMoat = make(1, true, false), plainNoMoat = make(1, false, false);
+    expect(noMoat.solids.filter((s) => s.group === KING_FORT_BRIDGE.group)).toEqual([]);
+    expect(noMoat.solids.filter((s) => s.group === 2001)).toEqual(plainNoMoat.solids.filter((s) => s.group === 2001));
+    const withMoat = levels(1).on;
+    expect(withMoat.solids.filter((s) => s.group === KING_FORT_BRIDGE.group).length).toBe(6);
+  }, T);
   it.each(SEEDS)('seed %i: level at 6.02, z -146.6 to -143.4 clear from end to end, and nothing new under it', (seed) => {
     const { on, off } = levels(seed);
     const deck = on.solids.filter(KING_FORT_BRIDGE.match);
