@@ -1,10 +1,10 @@
 import { expect, it, vi } from 'vitest';
 import * as T from 'three';
-import type { CharacterView, Level, Solid } from '../../core/contract';
+import type { Level, Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { bigTrees, bigTrunkRadius } from '../../world/journey/palace/gardenLayouts';
 import { GARDEN_BIG as plan } from '../../world/journey/palace/gardenBig';
-import { Sight } from '../ink/sight';
+import { FoliageFade, treeSight } from './foliageFade';
 import { stubForestAssets } from './forestTestKit';
 import { readForest } from './nature';
 import { gardenWoods } from './gardenWoods';
@@ -16,9 +16,8 @@ const solids:Solid[]=rows.map((t,id)=>{
   return {id,material:'wood',tag:'garden-tree-'+season,shape:'cylinder',box:box3(x-r,79.4,z-r,x+r,80+plan.trunk,z+r)};
 });
 const level={solids} as Level;
-function clean(root:T.Group,sight:Sight) {
+function clean(root:T.Group) {
   for(const m of root.children as T.Mesh<T.BufferGeometry,T.Material>[]) {m.geometry.dispose();m.material.dispose();}
-  sight.dispose();
 }
 function cost(root:T.Group) {
   const meshes=(root.children as T.Mesh[]).filter(m=>m.visible);
@@ -26,8 +25,8 @@ function cost(root:T.Group) {
 }
 
 it('keeps every column visible even when the forest textures fail',()=>{
-  const root=new T.Group(),sight=new Sight();
-  const update=gardenWoods(level,sight,root)!;
+  const root=new T.Group(),fade=new FoliageFade();
+  const update=gardenWoods(level,fade,root)!;
   expect(root.children).toHaveLength(2);
   update(new T.Vector3(35,83,840));
   const terrace=cost(root);
@@ -35,35 +34,29 @@ it('keeps every column visible even when the forest textures fail',()=>{
   update(new T.Vector3(35,83,730));
   expect(cost(root).draws).toBe(1);
   expect(cost(root).tris).toBeLessThan(terrace.tris);
-  clean(root,sight);
+  clean(root);
 });
 
-it('removes a hidden trunk from both passes and restores it after a turn, with or without the forest kit',async()=>{
+it('cuts only the visible foliage surface with the shared player-lens kernel, with or without the forest kit',async()=>{
   await stubForestAssets();
   const kit=await readForest().finally(()=>vi.unstubAllGlobals());
-  const camera=new T.PerspectiveCamera();
-  const examples=new Map(rows.map((tree,i)=>[tree.kind,i]));
   try {
-    for(const [kind,i] of examples) for(const assets of [kit,undefined]) {
-      const root=new T.Group(),sight=new Sight();
+    for(const assets of [kit,undefined]) {
+      const root=new T.Group(),fade=new FoliageFade();
+      const update=gardenWoods(level,fade,root,assets)!;
+      update(new T.Vector3(60,87,881));
       try {
-        const {x,z}=rows[i];
-        const update=gardenWoods({...level,solids:[solids[i]]},sight,root,assets)!;
-        const player={kind:'player',height:1.8,pos:{x,y:80,z:z+2}} as CharacterView;
-        camera.position.set(x,82,z-4);
-        update(camera.position);
-        sight.update(camera,1/60,[player]);
-        const trunk=root.getObjectByName(assets?'Garden wood':'Garden mid') as T.Mesh;
-        const fade=trunk.geometry.attributes.sightFade;
-        expect(trunk.visible,kind).toBe(true);
-        // -1 skips both depth writes; +1 would still draw a faint silhouette.
-        expect(fade.getX(0),kind).toBe(-1);
-        expect(fade.array.every(v=>v===fade.array[0]),kind).toBe(true);
-        camera.position.set(x,82,z+18);
-        player.pos.z=z+12;
-        for(let frame=0;frame<16;frame++) sight.update(camera,1/60,[player]);
-        expect(fade.array.every(v=>v===0),kind).toBe(true);
-      } finally {clean(root,sight);}
+        for(const tree of root.children as T.Mesh<T.BufferGeometry,T.Material>[]) {
+          const shader={...T.ShaderLib.lambert,uniforms:{...T.ShaderLib.lambert.uniforms}} as T.WebGLProgramParametersWithUniforms;
+          tree.material.onBeforeCompile(shader,{} as T.WebGLRenderer);
+          expect(shader.uniforms.groveChest).toBe(fade.chest);
+          expect(shader.uniforms.groveFringe).toBe(fade.fringe);
+          expect(shader.fragmentShader).toContain(treeSight);
+          expect(shader.fragmentShader.indexOf('treeCoverage(inkPos-cameraPosition)')).toBeGreaterThan(shader.fragmentShader.indexOf('#include <alphatest_fragment>'));
+          expect(tree.geometry.hasAttribute('sightFade')).toBe(false);
+          expect(tree.material.defines?.INK_SIGHT).toBeUndefined();
+        }
+      } finally {clean(root);}
     }
   } finally {kit.dispose();}
 });
@@ -71,11 +64,15 @@ it('removes a hidden trunk from both passes and restores it after a turn, with o
 it('fits all planned crowns and 16 kinds to their real trunk radii, including the bank of the pond',async()=>{
   await stubForestAssets();
   const kit=await readForest().finally(()=>vi.unstubAllGlobals());
-  const root=new T.Group(),sight=new Sight();
+  const root=new T.Group(),fade=new FoliageFade();
   try {
-    let overhang=0,tips=0;
+    let overhang=0,tips=0,overDeck=0,lowest=Infinity;
     expect(rows).toHaveLength(Object.values(plan.trees).flat().length);
-    expect(rows.length).toBeGreaterThanOrEqual(120);
+    // Door clearings change the count. Match every planted position, not
+    // the old wall-screen census, so missing or doubled trees still fail.
+    for(const [season,trees] of Object.entries(plan.trees)) {
+      expect(rows.filter(t=>t.season===season).map(t=>[t.x,t.z,t.kind])).toEqual(trees);
+    }
     expect(new Set(rows.map(t=>t.kind)).size).toBe(16);
     for(const [i,t] of rows.entries()) {
       const {wood,leaf}=nearCrown(t,kit,i%3);
@@ -90,6 +87,11 @@ it('fits all planned crowns and 16 kinds to their real trunk radii, including th
       for(const g of [wood,leaf]) if(g) {
         const p=g.attributes.position;
         expect(p.array.every(Number.isFinite),t.kind).toBe(true);
+        if(t.season==='spring') for(let j=0;j<p.count;j++) {
+          const x=t.x+p.getX(j),z=t.z+p.getZ(j);
+          if(!plan.walk.decks.some(b=>x>b.x0&&x<b.x1&&z>b.z0&&z<b.z1)) continue;
+          overDeck++;lowest=Math.min(lowest,p.getY(j)+plan.floor-plan.walk.top);
+        }
         for(let j=0;j<p.count;j++) if(p.getY(j)<=plan.trunk) {
           const x=p.getX(j),z=p.getZ(j);
           if(t.kind==='weeping'&&((t.x+x-s.x)/s.rx)**2+((t.z+z-s.z)/s.rz)**2<1) {tips++;continue;}
@@ -98,9 +100,12 @@ it('fits all planned crowns and 16 kinds to their real trunk radii, including th
         g.dispose();
       }
     }
+    console.log('Spring vertices overhead and clearance (m)',overDeck,lowest);
+    expect(overDeck).toBeGreaterThan(100);
+    expect(lowest).toBeGreaterThanOrEqual(3);
     expect(overhang).toBeLessThan(.1);
     expect(tips).toBeGreaterThan(0);
-    const update=gardenWoods(level,sight,root,kit)!;
+    const update=gardenWoods(level,fade,root,kit)!;
     const costs=[];
     for(const [x,z] of [[35,841],[96,851],[-23,847],[97,881],[-45,887],[0,710]]) {
       const eye=new T.Vector3(x,83,z);
@@ -116,7 +121,6 @@ it('fits all planned crowns and 16 kinds to their real trunk radii, including th
     }
     expect(cost(root).draws).toBe(1);
     expect(cost(root).tris).toBeLessThanOrEqual(rows.length*240);
-    for(const mesh of root.children as T.Mesh[]) expect(mesh.geometry.hasAttribute('sightFade')).toBe(true);
     console.log('garden woods',overhang,tips,costs);
-  } finally {clean(root,sight);kit.dispose();}
+  } finally {clean(root);kit.dispose();}
 },30000);

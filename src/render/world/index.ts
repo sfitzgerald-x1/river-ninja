@@ -85,6 +85,7 @@ import { shogunCourt } from './shogunCourt';
 import { courtFloor } from './courtFloor';
 import { dressGarden } from './keepersWash';
 import { gravelCurb } from './gardenGravel';
+import { cherryWalk, drawWalk } from './cherryWalk';
 import { gravelStone } from './gravelStones';
 import { ambushRustle } from './rustle';
 import { snowAt } from '../../core/snow';
@@ -411,6 +412,7 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const group of crags.values()) batch(group[0].box.min,f=>f.snowOutcrop(group));
     for(const d of level.drawn??[]) if(d.kind==='paving' && d.tag==='forecourt-patio') this.root.add(paving(d.box,field));
     const patio=this.patio=forecourt(level,events,eventTime);
+    const walk=cherryWalk(walls);
     const arches=cobbleBridges(walls,level.rivers);
     for(const span of arches.spans) batch(span.anchor.box.min,f=>f.litter(span.draw(),true));
     const gardenDoors:Solid[]=[];
@@ -430,6 +432,8 @@ export class InkWorldRenderer implements WorldRenderer {
       for(const gate of tunnel) f.decor(gate,terrain,portalSolids);
     }]);
     for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)&&!patio?.handled.has(s)&&!gates.sakura?.handled.has(s)) {
+      const plank=walk?.get(s);
+      if(plank) { batch(s.box.min,f=>drawWalk(f,plank)); continue; }
       if(shafts.has(s)) continue;
       // (the run on the gate tops: these pieces lie inside the drawn beams and only carry the player)
       if(s.tag==='torii-top' || (memorial && isMemorial(s))) continue;
@@ -758,7 +762,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // Use the forest’s own cutouts for the 16 garden cultivars; no second fetch.
     const plant=(forest:Promise<Awaited<ReturnType<typeof readForest>>|undefined>)=>{
       if(garden && formMaterial) this.ready=Promise.all([this.ready,import('./gardenPlants'),forest]).then(([,art,kit])=>{
-        if(this.grove===grove) this.gardenTrees=art.plantCourt(level,terrain,formMaterial,this.sight,this.root,this.rubble,seasons,kit);
+        if(this.grove===grove) this.gardenTrees=art.plantCourt(level,terrain,formMaterial,this.sight,grove.fade,this.root,this.rubble,seasons,kit);
       });
     };
     const sealed = this.sealed = new SealedRooms(level, this.gates);

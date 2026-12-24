@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { Forms } from './forms';
 import { plantBeds } from './gardenBeds';
+import { clearings } from './gardenClearings';
 import { gardenSeasons } from './gardenSeasons';
 import { terrainFromFn, Heightfield } from '../../core/terrain';
 import type { Level } from '../../core/contract';
@@ -8,7 +9,7 @@ import { GARDEN_PLAN as p, type Rect } from '../../world/journey/palace/gardenPl
 import { gardenPaths } from '../../world/journey/palace/gardenParts';
 import { ARROW_WALK } from '../../world/journey/palace/arrowWalk';
 
-it('banks all four walls without filling a landing, gate, walkway or the arena',()=>{
+it('leaves the four walls bare except for light vines and keeps approaches clear',()=>{
   const tall=new Forms(),low=new Forms(),y=p.floor+12;
   const terrain=terrainFromFn(-70,820,1,200,100,()=>y);
   const field=gardenSeasons({solids:[{tag:'temple-gatehouse'}],terrain} as unknown as Level)!;
@@ -27,14 +28,17 @@ it('banks all four walls without filling a landing, gate, walkway or the arena',
     for(let i=0;i<v.count;i++) {
       const x=v.getX(i),z=v.getZ(i),h=v.getY(i)-y;
       if(!inside(x,z,b)) throw Error(`off map ${x},${z}`);
+      const wall=Math.min(x-b.x0,b.x1-x,z-b.z0,b.z1-z);
+      if(wall>.16&&clearings.some(box=>inside(x,z,box))) throw Error(`in approach at ${x},${z}`);
+      if(wall>.16&&wall<2&&h>1.4) throw Error(`wall screen at ${x},${z}`);
       if(h>4) {
         if(x-b.x0<4) walls[0]++;if(b.x1-x<4) walls[1]++;
         if(z-b.z0<4) walls[2]++;if(b.z1-z<4) walls[3]++;
       }
       if(inside(x,z,p.open)&&h>.48) throw Error(`tall in fight at ${x},${z}`);
       for(const {at:[u,v],into} of p.descents) {
-        const d=into==='-z'?v-z:z-v;
-        if(d>=0&&d<p.descentDeep&&Math.abs(x-u)<p.descentClear) {
+        const [d,side]=into==='+x'?[x-u,z-v]:[into==='-z'?v-z:z-v,x-u];
+        if(d>=0&&d<p.descentDeep&&Math.abs(side)<p.descentClear) {
           if(d>.16 || h<1) throw Error(`on drop at ${x},${z}`);
           ivy.add(u);
         }
@@ -53,7 +57,7 @@ it('banks all four walls without filling a landing, gate, walkway or the arena',
   }
   console.log('wall and warm bed triangles',costs,'tall vertices on walls',walls);
   expect(ivy.size).toBe(p.descents.length);
-  expect(Math.min(...walls)).toBeGreaterThan(200);
+  expect(walls.reduce((a,b)=>a+b,0)).toBeLessThan(15000);
   expect(costs[0]+costs[1]).toBeLessThan(450000);
   field.texture.dispose();
 },30000);

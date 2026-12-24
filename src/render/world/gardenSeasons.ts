@@ -31,7 +31,8 @@ export function gardenRidge(level:Level) {
 export function gardenSeasons(level:Level):GardenSeasons|undefined {
   if(!courtStands(level)) return;
   const {summer,autumn,spring,winter,blend}=GARDEN_PLAN.seasons;
-  const half=blend/2;
+  const half=blend/2, {gravel,berserkerGate}=GARDEN_PLAN;
+  const bowl=(gravel.x0+gravel.x1)/2;
   const data=new Uint8Array(width*height*4);
   // The central bank curls round the entrance cedars, then follows the
   // east shore of the ice. Further west the pine grove wraps the gravel
@@ -39,18 +40,28 @@ export function gardenSeasons(level:Level):GardenSeasons|undefined {
   const shore=(spring[0]+winter[0])/2+4;
   const banks=Array.from({length:height},(_,j)=>{
     const z=near+j*step;
-    return T.MathUtils.lerp(16,shore,smooth(z,839,855))+5.5*(1-smooth(z,near,839))+Math.sin((z-855)*.15);
+    return T.MathUtils.lerp(20,shore,smooth(z,842,855))+Math.sin((z-855)*.15);
   });
   for(let i=0;i<width;i++) {
     const x=left+i*step;
-    const ice=(autumn[1]+winter[1])/2+1+Math.cos((x+23)*.19)-2.5*(1-smooth(x,-38,-23));
-    const orchard=(summer[1]+spring[1])/2+1.5+.45*Math.sin((x-90)*.14);
-    const pines=1-smooth(x,-39-half,-39+half);
+    // Follow the oval's south lip up to the lake. Two maples stand in the
+    // narrow strip of autumn between the gravel and the audience hall.
+    const u=Math.max(0,(x-bowl)/(gravel.x1-bowl));
+    const lip=gravel.z0-2.5+10*u*u;
+    const lake=(autumn[1]+winter[1])/2-.5+Math.cos((x+23)*.19);
+    const ice=T.MathUtils.lerp(lip,lake,smooth(x,gravel.x1-4,gravel.x1+3));
+    const pines=1-smooth(x,bowl-5,bowl+2);
+    // Spring bends down the avenue to the gate, but not over the summer
+    // stream. Keep the colour changes across the open fight legible.
+    const gate=berserkerGate.x;
+    const avenue=smooth(x,gate-20,gate-6)*(1-smooth(x,gate+4,gate+14));
+    const orchard=(summer[1]+spring[1])/2+1.5+.45*Math.sin((x-90)*.14)-5*avenue;
+    const band=2+3*smooth(x,gravel.x1,gravel.x1+10)-2*smooth(x,0,15);
     for(let j=0;j<height;j++) {
       const z=near+j*step,rim=smooth(wallDistance(x,z),0,1.25);
-      const east=smooth(x,banks[j]-half,banks[j]+half);
+      const east=smooth(x,banks[j]-.6*half,banks[j]+.6*half);
       const walk=T.MathUtils.lerp(ice,orchard,east);
-      const north=T.MathUtils.lerp(smooth(z,walk-half,walk+half),1,pines);
+      const north=T.MathUtils.lerp(smooth(z,walk-band,walk+band),1,pines);
       const k=4*(i+j*width);
       // Quantize cumulative weights so that the four bytes sum to exactly 255.
       const south=Math.round(255*rim*(1-north));
