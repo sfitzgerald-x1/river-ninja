@@ -37,7 +37,7 @@ const build = (seed: number, on: boolean): Level => {
 };
 
 describe('the crags by the Watch and the waterfall', () => {
-  it('are on by default', () => expect(WATCH_CRAGS_ON.on).toBe(true));
+  it('are off by default until the Watch switches on', () => expect(WATCH_CRAGS_ON.on).toBe(false));
 
   it.each(SEEDS)('seed %i', (seed) => {
     const off = build(seed, false);

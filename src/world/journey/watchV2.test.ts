@@ -361,7 +361,7 @@ describe('the watch, second version (seed 1)', () => {
     expect(cliff.length).toBe(1);
     const [{ box: { min, max }, ...rock }] = cliff;
     expect(rock).toMatchObject({ material: 'stone', climbable: false, slideTop: true });
-    expect([min.x, max.x, max.y]).toEqual([68, 98, 94]);
+    expect([min.x, max.x, max.y]).toEqual([68, 98, 95.5]);
     // (one smooth box: no edge between its foot, under the basin's floor, and its top)
     expect(min.y).toBeLessThan(ph.terrainHeight(lip.x, lip.z - 2));
     // behind the lip's row, so the curtain hangs clear before it; and too near to it for his body (0.7 m) to stand between

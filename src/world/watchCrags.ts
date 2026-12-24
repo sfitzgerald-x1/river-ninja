@@ -14,7 +14,7 @@ import { clamp, smoothstep } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import type { LevelBuilder } from './builder';
 
-export const WATCH_CRAGS_ON = { on: true };
+export const WATCH_CRAGS_ON = { on: false };
 type Block = readonly [x: number, z: number, y: number];
 export const WATCH_CRAGS = {
   west: {

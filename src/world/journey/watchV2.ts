@@ -166,7 +166,7 @@ export const WATCH_V2 = {
   wheel: { axle: { x0: 85.8, x1: 91.2, half: 0.25 }, bents: [86.3, 90.7], post: 0.4, spread: 0.6, foot: 48.0 },
   /** the rock face behind the fall, one smooth piece from under the basin's floor (`foot`) to the crags' height. `z0`: its face, 0.3 m behind the
    *  lip's row (z 538): no room to stand on the lip before it. Its top sheds him, so it is at most 1.5 m deep (`SLIDE_TOP_MAX_WIDTH`, world/slideTop.ts) */
-  cliff: { x0: 68, x1: 98, z0: 538.3, z1: 539.8, foot: 47, top: 94 },
+  cliff: { x0: 68, x1: 98, z0: 538.3, z1: 539.8, foot: 47, top: 95.5 },
 } as const;
 
 export interface WatchPiece { box: Box3; material: Solid['material']; tag: string; climbable: boolean; shape?: 'cylinder'; slideTop?: true }
