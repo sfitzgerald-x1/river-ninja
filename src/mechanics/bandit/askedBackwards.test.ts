@@ -123,7 +123,8 @@ describe('groundPath: asked backwards', () => {
         expect(Array.isArray(route), where).toBe(true);
         expect(through(S.over(S.low, route)), where).toEqual([]);
         const blind = planner(S.world(true), b, false);
-        (blind as unknown as { barredUp: () => boolean }).barredUp = () => false;
+        // (both looks that see a rail: `openAbove`, made for floors inside a flight's side wall, meets the rail's wood too)
+        Object.assign(blind, { barredUp: () => false, openAbove: () => true });
         const was = blind.path(S.low, S.up, 1);
         expect(Array.isArray(was), where).toBe(true);
         if (through(S.over(S.low, was)).length) faults++;

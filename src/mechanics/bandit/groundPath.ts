@@ -632,7 +632,8 @@ export class GroundPlanner {
     return dy <= GRID.maxRise && -dy <= this.maxDrop;
   }
   /** His feet climb from `a`'s floor to `b`'s along the straight line between them: every 0.25 m the floor within a
-   *  step above his feet is found, and the last one is `b`'s (no riser on the way taller than his step). */
+   *  step above his feet is found, and the last one is `b`'s (no riser on the way taller than his step). Each of them open
+   *  above (`openAbove`): a flight built of slabs one on the other has a "floor" every 0.25 m inside its side wall too. */
   private climbs(a: Cell, b: Cell): boolean {
     const n = Math.max(2, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.25));
     let y = a.y;
@@ -644,9 +645,21 @@ export class GroundPlanner {
       const g = this.phys.groundHeight(x, z, y + MOVE.stepHeight);
       if (!Number.isFinite(g.y)) return false;
       y = Math.max(g.y, this.phys.terrainHeight(x, z));
+      if (!this.openAbove(x, y, z)) return false;
     }
     return Math.abs(y - b.y) <= 0.1;
   }
+  /** Is that point of a floor in the open, up to his height? (a line without width: a point may lie a hair before a riser, and how wide he is, is
+   *  the cells' business) */
+  private openAbove(x: number, y: number, z: number): boolean {
+    const { min, max } = this.column;
+    min.x = max.x = x;
+    min.z = max.z = z;
+    min.y = y + 0.03;
+    max.y = y + this.height - 0.05;
+    return this.phys.isFree(this.column);
+  }
+  private readonly column = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
   /**
    * Nothing solid stands on the straight line between two cells' points (a cell's point may sit anywhere inside it, so a
    * wall thinner than a cell can stand between two cells that both hold the body): a thin box sampled every 0.3 m along it (solids only: never below the terrain there),
