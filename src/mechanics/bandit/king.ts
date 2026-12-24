@@ -3178,9 +3178,13 @@ export class BanditKing implements BossActor {
       const q = this.asideAt;
       const near = q && ctx.time - q.t <= KING_AI.stallTime && Math.hypot(q.x - this.pos.x, q.z - this.pos.z) <= KING_AI.asideNear ? q : { x: this.pos.x, z: this.pos.z, n: 0 };
       if (near.n >= KING_AI.asideTries) {
-        // (twice aside and here again: the leg is closed to him for a while, as after a stall, and he asks for another way at once)
-        this.asideAt = this.aside = null;
-        this.excludeStalledLeg(ctx);
+        // (twice aside and here again: the leg is closed to him for a while, as after a stall, and he asks for another way at once; there may be none, so nothing
+        //  more aside at this place until the count has run out)
+        this.aside = null;
+        if (near.n === KING_AI.asideTries) {
+          this.asideAt = { x: near.x, z: near.z, n: near.n + 1, t: ctx.time };
+          this.excludeStalledLeg(ctx);
+        }
       } else {
         const way = this.wayAside(ctx);
         this.aside = way && { ...way, until: ctx.time + KING_AI.asideFor };
