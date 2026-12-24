@@ -109,6 +109,31 @@ describe("the 169 m temple garden's ground", () => {
       }
       if (phOff.waterAt(B.x, B.z)) bad.push('summer stream basin water leaked when off');
 
+      // 5b. No stray water anywhere else in the garden (old palace river removed between z 833 and z 898; brook south of z 833 stays)
+      const distLine = (pts: readonly (readonly [number, number])[], x: number, z: number) => {
+        let best = Infinity;
+        for (let k = 1; k < pts.length; k++) {
+          const [ax, az] = pts[k - 1], [bx, bz] = pts[k], ex = bx - ax, ez = bz - az;
+          const u = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1)));
+          best = Math.min(best, Math.hypot(ax + ex * u - x, az + ez * u - z));
+        }
+        return best;
+      };
+      let strayWater = 0;
+      for (let x = -56; x <= 111; x += 2)
+        for (let z = 834; z <= 896; z += 2) {
+          if (z < GARDEN_BIG.hallCorner.z && x < GARDEN_BIG.hallCorner.x) continue;
+          if (!phOn.waterAt(x, z)) continue;
+          const inSpring = Math.hypot((x - Sh.x) / (Sh.rx + 0.5), (z - Sh.z) / (Sh.rz + 0.5)) <= 1.05;
+          const inStream = distLine(Stm.line, x, z) <= G.streamCutWide / 2 + 0.5;
+          const inBasin = Math.hypot((x - B.x) / (B.rx + 0.5), (z - B.z) / (B.rz + 0.5)) <= 1.05;
+          if (!inSpring && !inStream && !inBasin) {
+            strayWater++;
+            if (strayWater <= 5) bad.push(`stray water inside garden at (${x}, ${z})`);
+          }
+        }
+      if (!phOn.waterAt(78, 825)) bad.push('brook south of south wall (78, 825) disappeared');
+
       // 6. Both slabs gone + rock stump behind spring corner <= 77 + east mountain rises behind x = 112
       for (const [x, z] of [[44, 880], [60, 880], [70, 880]] as const)
         if (Math.abs(h(x, z) - 68) > 0.05) bad.push(`slab still at (${x}, ${z}): ${h(x, z).toFixed(1)}`);
