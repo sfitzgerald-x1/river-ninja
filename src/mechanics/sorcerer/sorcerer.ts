@@ -1737,7 +1737,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (castDue && this.tryCast(ctx, P)) { this.deckStuckFor = 0; return; }
     this.keepAway(ctx, P);
     // Built deck only (Lead 73555233): when a cast is due (waiting === 'no spell', never during cooldown), seen, and no heading for 2.0 s, warp to a clear spot on his deck in view.
-    if (this.deckY !== null && castDue && this.seen && this.waiting === 'no spell' && !this.heading) {
+    if (this.deckY !== null && castDue && this.seen && this.waiting === 'no spell' && (!this.heading || Math.hypot(this.vel.x, this.vel.z) < 0.5)) {
       this.deckStuckFor += ctx.dt;
       if (this.deckStuckFor >= 2.0 - 1e-6) {
         this.deckStuckFor = 0;
