@@ -2409,6 +2409,30 @@ describe('enemy weapon trails', () => {
     for (let i = capacity - 80; i < capacity; i++) expect(params.getX(i)).toBeGreaterThan(0);
     expect(scene.getObjectByName('Ink stamps')).toBe(stamps);
   });
+  it('keeps a sorcerer ring, perfect dodge and sixteen knight warnings together under full decoration load', () => {
+    const { vfx, bus, stamps } = harness();
+    const foes = Array.from({ length: 16 }, (_, i) => ({ ...enemy(i+2, 'heavy'), anim: 'windup', telegraph: 'slash' } as CharacterView));
+    const views = [runner('idle', 0), ...foes, enemy(20, 'sorcerer')];
+    vfx.update(0, views, 0);
+    bus.emit('groundTell', { ownerId: 20, kind: 'fireRing', a: v3(0,0,-6), radius: 8, halfWidth: 1.1, duration: 2, dangerStart: 1.5 });
+    const ring = vfx['warnings'].find(w => w.remaining)!;
+    const draw = ring.draw.bind(ring);
+    let written = 0;
+    vi.spyOn(ring, 'draw').mockImplementation((...args) => {
+      // Of the old 8,720 places leave only the last 405 before the ring's cutoff.
+      const start = stamps.count = 8720 - args[3].held - 405;
+      draw(...args); written = stamps.count - start;
+      stamps.count = 8720; // the remaining old slots have filled by the dodge
+    });
+    bus.emit('perfectDodge', { id: 1, pos: v3(0,0,-1) });
+    for (const foe of foes) bus.emit('enemyTelegraph', { enemyId: foe.id, kind: 'slash', pos: foe.pos, duration: .51 });
+    vfx.update(.05, views, .05);
+    expect(written).toBe(405);
+    const params = stamps.geometry.getAttribute('params');
+    expect([params.getY(8720), params.getY(8721)]).toEqual([Stamp.Star, Stamp.Star]);
+    expect(stamps.count).toBeGreaterThanOrEqual(8720 + 2 + 80);
+    for (let i = stamps.count - 80; i < stamps.count; i++) expect(params.getX(i)).toBeGreaterThan(0);
+  });
   it('tests priority against opaque depth captured before either player ink pass', () => {
     const { vfx, bus, ribbons, camera, scene } = harness();
     const foe = { ...enemy(2), anim: 'windup', telegraph: 'slash' } as CharacterView;

@@ -332,7 +332,9 @@ export class InkVfx implements VfxSystem {
   private off: (() => void)[] = [];
   private strokes = Array.from({length: 80}, () => new Stroke());
   // At most five marks per stroke (the knight), plus the Shogun's blade.
-  private readonly flashWindows = new FlashWindows(5 * (this.strokes.length + 1));
+  // Extra capacity, not carved out of the existing ring, dodge and spark budget.
+  private readonly flashSlots = 5 * (this.strokes.length + 1);
+  private readonly flashWindows = new FlashWindows(this.flashSlots);
   private readonly pendingFlashes: Stroke[] = [];
   private masterFlash?: CharacterView;
   private enemySwipes?: EnemySwipes;
@@ -469,7 +471,7 @@ export class InkVfx implements VfxSystem {
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
     if (this.level) this.wards.setLevel(this.level.forts ?? [], this.level.spawns?.enemies ?? [], (this.level.solids ?? []).map(o => o.box), this.wardGround);
     this.lines.init();
-    this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length + WARNING_STAMPS, 'stamps');
+    this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length + WARNING_STAMPS + this.flashSlots, 'stamps');
     this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons', this.stamps, this.flashWindows);
     this.decals = new Batch(scene, 3 * this.strokes.length, 'decals', this.stamps);
     this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
@@ -2999,7 +3001,7 @@ export class InkVfx implements VfxSystem {
     if (!this.stamps || !this.ribbons || !this.decals || !this.drops || !this.camera) { this.framesDrawn(); return; }
     this.drops.mesh.count = this.decals.mesh.count = this.stamps.mesh.count = this.ribbons.mesh.count = 0;
     // Protect every possible five-stamp windup before even the first mist or fire batch.
-    this.stamps.reserved = 5 * (this.strokes.length + 1);
+    this.stamps.reserved = this.flashSlots;
     if (this.cutDecals) this.cutDecals.mesh.count = 0;
     // The game may have just moved or turned the camera (applyCamera sets only position and
     // quaternion). Projections such as the hit mark's read matrixWorldInverse: refresh it once.
@@ -3216,6 +3218,9 @@ export class InkVfx implements VfxSystem {
       // retaining the original world position, depth test and strike frame.
       const cleavers = s.type === 'flash' && s.color === ember && s.id >= 0;
       if (s.type === 'tell' || cleavers) { this.pendingFlashes.push(s); continue; }
+      // Each player cue owns its stroke's slots too; it never needs to
+      // compete with ordinary ink even when the old budget is exhausted.
+      if (s.type === 'window' || s.type === 'flash') this.stamps.reserved -= 5;
       this.ribbons.playerAttack = s.id === player?.id && (s.type === 'spin' || s.type === 'swipe' || s.type === 'charge');
       attackInk ||= this.ribbons.playerAttack;
       this.drawStroke(s, time, dt, actor);
