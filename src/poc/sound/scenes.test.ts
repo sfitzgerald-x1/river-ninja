@@ -231,7 +231,7 @@ const NEEDS: Record<string, (l: Seen[]) => void> = {
     expect(flat(seen.end, seen.later), 'he stands').toBeLessThan(0.1);
     if (level.backdrop.snow) expect(snowAt(level, y), 'above the snow line').toBeGreaterThan(0);
     const low = sim.physics.groundHeight(seen.end.x + Math.sin(yaw) * 9, seen.end.z + Math.cos(yaw) * 9, y + 1).y;
-    expect(y - low, 'm down before him').toBeGreaterThan(4);
+    expect(y - low, 'm down before him: a valley, not a ledge').toBeGreaterThan(18);
   },
 };
 

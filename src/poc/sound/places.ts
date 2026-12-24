@@ -414,17 +414,25 @@ export class PlaceFinder {
     return this.way(list, WALK);
   };
 
-  /** A high edge beside a path: 3 to 9 m on, the ground breaks off; from there he sees 80 m over 100 degrees, and the sky over him.
-   *  He is to look down into a valley: first a place with 20 m under him, 8 m and 20 m farther out, then 12, then 5. Of those above the snow
-   *  line before below it, then the highest. */
+  /** A high edge up to 20 m beside a path, for one who climbs: on the paths' own level nothing on the journey looks down into a valley. 3 to
+   *  9 m on, the ground breaks off; from there he sees 80 m over 100 degrees, and the sky over him. First a place with 20 m under him, 8 m
+   *  and 20 m farther out, then 12. Of those above the snow line before below it, then the one with the shortest climb over its path. */
   height = (): Place | null => {
-    const list: Candidate[] = [];
+    const list: Candidate[] = [], asked = new Set<string>(), land = (x: number, z: number): number => this.ph.terrainHeight(x, z);
     for (const path of this.level.paths ?? []) {
       if (path.surface === 'stairs') continue;
       const pts = resample(path.points);
-      for (let i = 0; i < pts.length; i += 3) list.push({ start: pts[i], yaw: 0, length: 0, score: pts[i].y + (snowAt(this.level, pts[i].y) > 0 ? 1000 : 0), where: `beside path '${path.id}'` });
+      for (let i = 0; i < pts.length; i += 3) for (let dx = -20; dx <= 20; dx += 5) for (let dz = -20; dz <= 20; dz += 5) {
+        const x = Math.round((pts[i].x + dx) / 5) * 5, z = Math.round((pts[i].z + dz) / 5) * 5;
+        if (asked.has(`${x},${z}`)) continue;
+        asked.add(`${x},${z}`);
+        const y = land(x, z), climb = y - pts[i].y;
+        // (a quick look first: does the land lie 12 m lower anywhere 20 m around?)
+        if (climb < -3 || ![0, 1, 2, 3, 4, 5, 6, 7].some((a) => y - land(x + Math.sin(a * 45 * DEG) * 20, z + Math.cos(a * 45 * DEG) * 20) > 12)) continue;
+        list.push({ start: { x, y, z }, yaw: 0, length: 0, score: (snowAt(this.level, y) > 0 ? 1000 : 0) - Math.abs(climb), where: `${climb.toFixed(0)} m over path '${path.id}'` });
+      }
     }
-    for (const deep of [20, 12, 5]) for (const c of ranked(list)) {
+    for (const deep of [20, 12]) for (const c of ranked(list)) {
       const pos = validReturnPose(this.ph, c.start);
       if (!pos) continue;
       let best: { yaw: number; length: number; low: number } | null = null;
