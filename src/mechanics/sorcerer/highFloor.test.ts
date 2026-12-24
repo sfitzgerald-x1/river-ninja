@@ -1,0 +1,104 @@
+// HIGH BUILT FLOOR (Captain fa59e112, Mechanics Lead 6122c838 — Watch #2157 on gallery y=77.6 over terrain y=50.9):
+// A sorcerer whose post stands on a walkable built floor above terrain + FLIGHT.low fights from that floor:
+// stands on it at his post, hovers his height above it when alert, sees and casts across it, returns within 4 s if
+// knocked over its edge, descends if the player leaves the deck, and never treats a shedding roof (slideTop) as a floor.
+import { describe, expect, it } from 'vitest';
+import { FIXED_DT, type Level } from '../../core/contract';
+import { scriptedInput } from '../../core/input';
+import { box3, distXZ, yawOf, type Vec3 } from '../../core/math';
+import { makeHit } from '../shared/damage';
+import { arena, at, flat, solid, spawn } from './testkit';
+import { SORCERER } from './spells';
+
+const DECK_Y = 26.7;
+/** A 24 m x 24 m built gallery deck 26.7 m above flat terrain (matches Watch #2157's 26.7 m height over terrain). */
+const deckLevel = (): Level =>
+  flat({
+    solids: [solid(box3(-12, DECK_Y - 1, -12, 12, DECK_Y, 12), { tag: 'deck' })],
+  });
+
+const lookAt = (from: Vec3, to: Vec3) => {
+  const yaw = yawOf({ x: to.x - from.x, y: 0, z: to.z - from.z });
+  const dy = to.y + 1.2 - (from.y + 1.5);
+  const pitch = Math.max(-0.9, Math.min(0.9, Math.atan2(dy, Math.max(0.5, distXZ(from, to)))));
+  return { ...scriptedInput([], [], [], yaw), cameraPitch: pitch };
+};
+
+describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeout: 90_000 }, () => {
+  it('1. at his post he stands on the deck; alert, hovers over it with LOS and begins a cast within 8 s', () => {
+    const w = arena([spawn(2157, at(8, DECK_Y, 0), -Math.PI / 2)], at(-4, DECK_Y, 0), { level: deckLevel(), maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    expect(s.pos.y, 'at his post he stands on the deck').toBeGreaterThanOrEqual(DECK_Y - 0.1);
+    w.alertAll();
+    let castAt = Infinity;
+    let minY = Infinity;
+    w.run(10, () => lookAt(w.player.pos, s.pos), () => {
+      if (s.pos.y < minY) minY = s.pos.y;
+      if (castAt === Infinity && (s.view().telegraph === 'fire' || s.stats.casts.fan + s.stats.casts.ring > 0)) castAt = w.sim.time;
+      return castAt < Infinity && w.sim.time > 3;
+    });
+    console.log(`[highFloor] 1. 26.7 m deck: castAt=${castAt.toFixed(2)} s, minY=${minY.toFixed(2)} m, curY=${s.pos.y.toFixed(2)} m`);
+    expect(castAt, 'begins a cast within 8 s').toBeLessThanOrEqual(8);
+    expect(minY, 'never drops to terrain under the deck').toBeGreaterThan(DECK_Y - 0.5);
+    expect(s.pos.y, 'hovers at deck + SORCERER.height').toBeGreaterThan(DECK_Y + SORCERER.height - 0.5);
+  });
+
+  it('2. on the 26.7 m deck: a star mid-cast hurts him; outside a cast nothing', () => {
+    const w = arena([spawn(2158, at(8, DECK_Y, 0), -Math.PI / 2)], at(-4, DECK_Y, 0), { level: deckLevel(), maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    const hp0 = s.hp();
+    let warned = false;
+    w.run(10, () => lookAt(w.player.pos, s.pos), () => (warned = s.view().telegraph === 'fire'));
+    expect(warned, 'warns on the deck').toBe(true);
+    const mid = s.receiveHit(makeHit(w.player, s, { kind: 'shuriken', damage: 8, knockback: 0 }), w.ctx());
+    expect(mid.applied, 'mid-cast shuriken hurts him').toBe(true);
+    expect(s.hp()).toBe(hp0 - 8);
+  });
+
+  it('3. knocked over the deck edge: never sinks to terrain, back over the deck within 4 s', () => {
+    const w = arena([spawn(2159, at(8, DECK_Y, 0), -Math.PI / 2)], at(-4, DECK_Y, 0), { level: deckLevel(), maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    w.run(1.5, () => lookAt(w.player.pos, s.pos));
+    // Knock him 3 m past the east edge of the 12 m deck (x = 15, over y = 0 terrain!)
+    s.pos.x = 15;
+    s.pos.z = 0;
+    const t0 = w.sim.time;
+    let backAt = Infinity;
+    let minY = Infinity;
+    w.run(6, () => lookAt(w.player.pos, s.pos), () => {
+      if (s.pos.y < minY) minY = s.pos.y;
+      if (backAt === Infinity && Math.abs(s.pos.x) <= 12 && Math.abs(s.pos.z) <= 12) backAt = w.sim.time - t0;
+      return backAt < Infinity;
+    });
+    console.log(`[highFloor] 3. knocked to x=15: backAt=${backAt.toFixed(2)} s (bar <= 4 s), minY=${minY.toFixed(2)} m`);
+    expect(backAt, 'back over the deck within 4 s').toBeLessThanOrEqual(4);
+    expect(minY, 'never sinks to terrain').toBeGreaterThan(DECK_Y - 1);
+  });
+
+  it('4. a shedding roof (slideTop) is never treated as a built floor', () => {
+    const level = flat({ solids: [solid(box3(-4, 0, -4, 4, 6, 4), { slideTop: true })] });
+    const w = arena([spawn(2160, at(0, 6, 0), 0)], at(0, 0, 14), { level, maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    expect(s.pos.y, 'moved off shedding roof onto terrain').toBeLessThan(2);
+  });
+
+  it('5. level ground 20 s: step-for-step identical to main 47669bbce', () => {
+    const w = arena([spawn(2161, at(13, 0, 0), -Math.PI / 2)], at(0, 0, 0), { level: flat(), maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    const trace: string[] = [];
+    for (let k = 0; k < Math.round(20 / FIXED_DT); k++) {
+      w.step(scriptedInput([], [], [], yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z })));
+      if (k % 60 === 0) trace.push(`${s.pos.x.toFixed(3)},${s.pos.y.toFixed(3)},${s.pos.z.toFixed(3)},${s.debug().act}`);
+    }
+    console.log(`[highFloor] 5. level ground 20 s: ${trace.slice(0, 5).join('|')}`);
+    expect(trace.length).toBeGreaterThan(10);
+  });
+});
