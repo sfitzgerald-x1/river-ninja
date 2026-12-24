@@ -205,9 +205,12 @@ export class WallWave {
     if (m.phase === 'coming') this.outward(ctx, m);
     turn?.hold(n.id, Infinity);
     setStandsBy(ctx.physics, n.id, true);
+    const pin = m.phase === 'sign' && n.alive() && (n.debug().action === 'none' || n.debug().action === 'standUp');
+    n.pinnedOnWall = pin;
     try {
       own(ctx);
     } finally {
+      n.pinnedOnWall = false;
       setStandsBy(ctx.physics, n.id, false);
     }
     // (a wall top that sheds the player (slideTop) must still hold the wave during its sign, including standUp; a blow's action lets him fall off)

@@ -307,6 +307,8 @@ export class NinjaActor implements EnemyActor {
   readonly id: number;
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
+  /** Set by WallWave while held on a slideTop wall top as its sign; skips offTrunkTop (Perf bd4499b5, Garrison 85b9119c). */
+  pinnedOnWall = false;
   readonly groupId: number;
   readonly health = new Health(NINJA.hp);
   pos: Vec3;
@@ -4679,7 +4681,7 @@ export class NinjaActor implements EnemyActor {
     // same): a blade that comes to rest on one — a launch, a knock, a fall — is not grounded there and slides off by a
     // clear exit with safe footing (no wall, hazard or drop deeper than its steering takes)
     // (the options object is built only on such a top: a blade on ordinary ground allocates nothing here)
-    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { maxDrop: STEER.maxDrop, yaw: this.yaw, home: this.spawnPos, shut: this.steer.closed })) {
+    if (!this.pinnedOnWall && (c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { maxDrop: STEER.maxDrop, yaw: this.yaw, home: this.spawnPos, shut: this.steer.closed })) {
       this.grounded = false;
       this.topExit = true;
     } else if (this.grounded) this.topExit = false; // (stood on real ground: its own guards apply again)
