@@ -160,6 +160,32 @@ it('drops the temple grille on frame time without unlocking the other gates or r
   bars.dispose(); close(); all(0,0);
 });
 
+it('keeps the Shogun visible for 1.8 s after the grille lands, but never delays a restore or skip',()=>{
+  const bus=new EventBus<GameEvents>();
+  const gateId=4, gate:BarredGate={...grille,id:gateId,look:'portcullis',keepers:true,only:[3080,3081,3084]};
+  const bars=new CourtBars([gate],new Texture(),bus);
+  const {clock,part,anchor}=bars.mesh.geometry.attributes;
+  const close=()=>bus.emit('barredGateShut',{gateId,pos,state:'shutting',shutIn:.6});
+  bus.emit('barredGateShut',{gateId,pos,state:'open',restored:true});
+  bars.update(0,5); close(); bars.update(0,.6); close();
+  const hardware=new Set<number>();
+  for(let i=0;i<clock.count;i++) {
+    const delayed=anchor.getW(i)===4 || part.getW(i)===7;
+    if(delayed) hardware.add(anchor.getW(i));
+    expect(clock.getX(i)).toBe(5);
+    expect(clock.getY(i)).toBeCloseTo(delayed?-3.4:-1.6);
+  }
+  expect(hardware).toContain(4);
+  expect(hardware).toContain(3);
+  bus.emit('barredGateShut',{gateId,pos,state:'shut',restored:true});
+  expect(clock.array.every(n=>n===0)).toBe(true);
+  close();
+  for(let i=0;i<clock.count;i++) expect(clock.getY(i)).toBeCloseTo(-1.6);
+  bus.emit('barredGateShut',{gateId,pos,state:'shut'});
+  expect(clock.array.every(n=>n===0)).toBe(true);
+  bars.dispose();
+});
+
 it('reserves the split gold crest for the doors guarding a heal',()=>{
   const bars=new CourtBars([door,{...door,id:21,heal:court}],new Texture());
   const {anchor,part}=bars.mesh.geometry.attributes;

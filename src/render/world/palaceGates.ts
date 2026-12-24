@@ -223,7 +223,10 @@ export class CourtBars {
     const clock=new T.InstancedBufferAttribute(new Float32Array(2*kit.count),2).setUsage(T.DynamicDrawUsage);
     this.mesh=kit.mesh(clock,field);
     if(!events) return;
-    // Every instance of a gate (including both seals) shares the same clock.
+    // The garden replaces G5's drawbridge with the temple portcullis. Only
+    // its opening shot delays the hardware until the camera leaves the stairs.
+    const temple=gates.find(g=>g.id===4 && g.look==='portcullis')?.id;
+    const {anchor,part}=this.mesh.geometry.attributes;
     // A reset writes the initial state, not a reverse animation. A restored
     // lift later in the same step can then settle an already-cleared court.
     const setClock=(id:number,duration:number)=>{
@@ -233,7 +236,11 @@ export class CourtBars {
       if(duration>0 ? previous>=-1 && previous!==0 : Math.fround(duration)===previous) return;
       const {now,frameTime}=this.mesh.material.uniforms;
       const start=duration< -1?frameTime.value:duration>0?(eventTime?.()??now.value):0;
-      for(let i=span.start;i<span.end;i++) clock.setXY(i,start,duration);
+      const opening=id===temple && duration< -1 && previous===-1;
+      for(let i=span.start;i<span.end;i++) {
+        const hardware=opening && (anchor.getW(i)===chain || part.getW(i)===7);
+        clock.setXY(i,start,hardware?duration-1.8:duration);
+      }
       clock.addUpdateRange(span.start*2,2*(span.end-span.start));
       clock.needsUpdate=true;
     };
