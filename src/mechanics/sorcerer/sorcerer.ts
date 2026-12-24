@@ -8,7 +8,7 @@
 //     (a storm's 2.2), backing off from who comes on → the spell leaves him → he flies on and is free, for 3 s or until he warps, and never for less than
 //     SORCERER.fan.pace after his last ball → …
 //     Between two spells there is NO RECHARGE: no pose, no light in his staff (`castPhase` is published only in a cast), no hanging still.
-//   HIS SPELLS (spells.ts, fire.ts): twelve fireballs in four threes that turn after the player ('bolts'); at half his health or less, first of all and then at
+//   HIS SPELLS (spells.ts, fire.ts): nine fireballs in three threes that turn after the player ('bolts'); at half his health or less, first of all and then at
 //     most every third cast, a STORM ('fan'): twenty-four that climb, hang over the ground and fall; the ring; the cage, with six fireballs into it.
 //     Nobody nearer than SORCERER.fan.near is thrown at: he makes room first (`hasRoom`; the storm, which comes from above, needs none).
 //     (SORCERER.close = false is the way he moved before: 15–18 m away, darting away whenever the player gets near, and no warp)
@@ -1323,7 +1323,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (!this.hasRoom(ctx, this.castAt)) return;
     this.booked = null;
     const cage = spell === 'cage' ? this.fire.cage : null;
-    // (into a ring of fire that holds him never the twelve, whichever cast it stands from)
+    // (into a ring of fire that holds him never the nine, whichever cast it stands from)
     const stands = this.fire.cage;
     const threes = cage || (stands && stands.litAt !== null && this.holds(stands, p.pos)) ? SORCERER.fan.caged : SORCERER.fan.threes;
     const takes = throwsFor(threes);
@@ -2129,6 +2129,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     // (with more than one throw into a cage, its staff fills anew for the next)
     const again = fanIn !== null && this.fire.cage!.fans < SORCERER.cage.fans.most ? clamp(1 - fanIn / SORCERER.cage.fans.every, 0, 1) : null;
     const filled = charging ? clamp(this.actT / warningOf(this.spell), 0, 1) : 0;
+    const marks = this.fire.rainMarks();
     const t = leaving ? clamp(posing ? 1 - this.pose / SORCERER.release : this.actT / this.poseFor, 0, 1) : (again ?? filled);
     return {
       id: this.id,
@@ -2150,6 +2151,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       maxHp: this.health.max,
       invulnerable: false,
       ...(this.warp ? { presence: this.presence } : {}),
+      ...(marks.length ? { rainMarks: marks } : {}),
       hitFlash: this.health.flash01,
       awareness: this.aware,
       hidden: false,
