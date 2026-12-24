@@ -10,6 +10,9 @@ import { emptyInput } from '../core/input';
 import { Sim } from '../core/sim';
 import { buildJourney } from '../world';
 import { components } from './registry';
+import { HeartBattles } from './battles';
+import { HeartTracker, enterWithHearts } from './hearts';
+import { PLAYER } from '../mechanics/shared/tuning';
 import { MAP_EDITIONS, carryOver, unseenEditions } from './mapEdition';
 import old from './mapRosters/edition1.json';
 import second from './mapRosters/edition2.json';
@@ -114,15 +117,13 @@ describe('a run of edition 2, some of the palace behind it, continues with the a
     expect(barred.openedIds()).toContain(gate);
   });
 
-  it('edition 6 -> 7 (audience hall): a save in or before the palace keeps hearts/wells, abilities and opened gates, with room to stand', T, () => {
-    const shrines = shrinesOf(BUILT);
-    const beforePalace = shrines.find((c) => c.pos.z < 750 && c.pos.z > 450)?.id ?? 18;
-    const inPalace = shrines.find((c) => c.pos.z >= 750)?.id ?? 21;
-    const gate = PALACE_GATES[0];
-    for (const atShrine of [beforePalace, inPalace]) {
+  it('edition 6 -> 7 (audience hall): named shrines 18 (before palace) and 21 (inside palace) stay his resume point outside walls, well hearts load into maxHp/hp, and moved gate 5 stays open', T, () => {
+    expect(PALACE_GATES, 'moved gate 5 is a palace gate').toContain(5);
+    const gate = 5;
+    for (const atShrine of [18, 21] as const) {
       const L = structuredClone(BUILT);
       const s0: RunSave = {
-        ...save(21), edition: 6, shrine: atShrine, shrines: [beforePalace, inPalace],
+        ...save(21), edition: 6, shrine: atShrine, shrines: [18, 21],
         abilities: ['berserk', 'fire', 'phase'], opened: [gate], battles: [271], wells: [271],
         killed: [3020],
       };
@@ -134,16 +135,30 @@ describe('a run of edition 2, some of the palace behind it, continues with the a
         pastBoss: (q, b) => pastUnbeatenBoss(L, resumePoint(L, q, start).pos, b),
       });
       expect(s.edition).toBe(7);
+      expect(s.shrine, `named shrine ${atShrine} stays his resume point`).toBe(atShrine);
       expect(s.abilities).toEqual(['berserk', 'fire', 'phase']);
       expect(s.opened).toEqual([gate]);
       expect(s.wells).toEqual([271]);
       expect(s.battles).toEqual([271]);
       expect(s.killed, 'moved heavy 3020 stands again').toEqual([]);
+      const battles = new HeartBattles(L, s, { sim, spawn: (q) => components.spawnSome(sim, L, q) });
+      expect(battles.hearts, 'drunk well gives +1 heart').toBe(1);
+      applySaveToLevel(L, s);
       const pt = resumePoint(L, s.shrine, start);
       const pose = resolveResumePose(sim.physics, pt, null, start.pos, previousShrinePos(L, pt.shrineId));
+      const shrinePos = shrinesOf(L).find((c) => c.id === atShrine)!.pos;
+      expect(Math.hypot(pose.pos.x - shrinePos.x, pose.pos.z - shrinePos.z), `beside shrine ${atShrine}`).toBeLessThan(4);
       expect(sim.physics.isFree({ min: { x: pose.pos.x - 0.35, y: pose.pos.y + 0.1, z: pose.pos.z - 0.35 }, max: { x: pose.pos.x + 0.35, y: pose.pos.y + 1.7, z: pose.pos.z + 0.35 } }), `shrine ${atShrine}: nobody inside a wall`).toBe(true);
+      L.spawns.player = { ...pose.pos };
+      const player = components.createPlayer(sim, L);
+      const baseHearts = HeartTracker.of(PLAYER.hearts, s, () => s.abilities.length, { wells: () => 0 }).maxHp;
+      const hearts = HeartTracker.of(PLAYER.hearts, s, () => s.abilities.length, { wells: () => battles.hearts });
+      expect(hearts.maxHp, 'well increases maxHp by 1').toBe(baseHearts + 1);
+      enterWithHearts(hearts, s.counted.length, 'start', player, sim.events);
+      expect(player.maxHp(), `shrine ${atShrine}: loaded maxHp includes well heart`).toBe(baseHearts + 1);
+      expect(player.hp(), `shrine ${atShrine}: loaded current hp includes well heart`).toBe(baseHearts + 1);
       barred.restore();
-      expect(barred.openedIds()).toContain(gate);
+      expect(barred.openedIds(), 'moved gate 5 stays open').toContain(gate);
     }
   });
 });
