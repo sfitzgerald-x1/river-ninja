@@ -105,10 +105,19 @@ describe('bootYield', () => {
     eLate.flushTimers();
     await pLate;
 
-    // Past 1 s after navigation -> resolves immediately without waiting
+    // Past 1 s after navigation -> resolves immediately without waiting (even if already playing)
     const ePast = makeEnv({ now: 1200 });
     await waitBootVideo(makeDoc(makeVideo()), ePast.env);
+    await waitBootVideo(makeDoc(makeVideo({ playing: true })), ePast.env);
     expect(ePast.timers.size).toBe(0);
+    expect(ePast.rafs.size).toBe(0);
+
+    // Already playing at 999 ms -> frame fallback is bounded by remaining 1 ms budget
+    const eTight = makeEnv({ now: 999 });
+    const pTight = waitBootVideo(makeDoc(makeVideo({ playing: true })), eTight.env);
+    expect([...eTight.timers.values()][0].ms).toBe(1);
+    eTight.flushTimers();
+    await pTight;
   });
 
   it('yieldFrame resolves via rAF when visible and timer fallback when hidden', async () => {

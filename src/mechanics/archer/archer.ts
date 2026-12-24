@@ -11,6 +11,8 @@
 //             > ARCHER_AI.sightLossAbort s, on any hit, or when a squad-mate stands in the first 6 m of the path / the
 //             flight is blocked / the squad's spacing cannot be kept at lock time. A ROLL he begins during the draw breaks
 //             the lead: she shoots at the place where he began it, or as little beside it as misses him wherever he goes on to (rollShot).
+//             AT ONE WHO CLIMBS, HANGS OR IS IN THE AIR OVER A DROP (isBusyHands) the draw takes climbDraw s and no second
+//             archer draws beside her; and nothing is loosed within holdLeaveGrace s of his leaving a hold (she holds the draw).
 //   RELEASE   the arrow (combat kit projectile, kind 'arrow', ARCHER arrow numbers) from the bow; 'bowRelease' for
 //             ARCHER.release s; cooldown cooldownMin–cooldownMax × classVariance.
 //   RETREAT   a perceived player within retreatWithin → break off at chaseSpeed toward the best reachable point away
@@ -321,6 +323,10 @@ export const ARCHER_AI = {
   rollFaceDeg: 15, // the shot past him turns her no farther from him than this: she keeps him in sight
   rollAllyNear: 3, // m: an ally this close to her line has the arrow go past on the other side
   abortCooldown: 0.6, // s before the next draw after an aborted one
+  // --- a target whose hands are busy (isBusyHands) ---
+  climbDrop: 4.2, // m of air under him from which one in the air counts (a plain jump on level ground rises ≈ 2.2 m)
+  climbDraw: 1.2, // s: the draw at such a target (else ARCHER.drawTelegraph)
+  holdLeaveGrace: 0.4, // s after he leaves a hold in which nothing is loosed at him: the finished draw is held
   /** NO-DRAW ZONES (the lead's rules; the level only enforced them before). A target in a zone is not drawn on, and a draw
    *  under way when he enters one is called off (reason 'zone'): (1) A SHRINE IS A REST: within shrineR m (XZ) of a resume
    *  shrine's pos and within shrineDy m of its height (a roof over a shrine is still the shrine); its activateZones are not
@@ -391,6 +397,17 @@ export const ARCHER_AI = {
   jabKnockback: 6,
   jabActive: 0.1,
 } as const;
+
+/** He holds on to something. */
+export const HOLD_ANIMS: ReadonlySet<AnimState> = new Set<AnimState>(['climb', 'ledgeHang', 'shimmy', 'wallCling', 'wallSlide', 'mantle']);
+/** He is in the air, or runs on a wall. */
+export const AIR_ANIMS: ReadonlySet<AnimState> = new Set<AnimState>(['jump', 'doubleJump', 'fall', 'wallJump', 'wallRun', 'wallRunUp', 'airDash']);
+/** Does he hold on to something, or is he in the air with a drop of climbDrop m or more under him? */
+export function isBusyHands(ctx: SimContext, p: Actor): boolean {
+  const anim = p.view().anim;
+  if (HOLD_ANIMS.has(anim)) return true;
+  return AIR_ANIMS.has(anim) && p.pos.y - ctx.physics.groundHeight(p.pos.x, p.pos.z, p.pos.y + 0.1).y >= ARCHER_AI.climbDrop;
+}
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
@@ -736,6 +753,14 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   readonly zoneStats = { refused: 0, answers: 0 };
   /** FORT VOLLEY: when this archer's current (or last) draw started (sim s). */
   private drawAt = -Infinity;
+  /** s this draw takes. */
+  private drawDur: number = ARCHER.drawTelegraph;
+  /** Was he on a hold a step ago, and when did he last leave one? */
+  private wasOnHold = false;
+  private leftHoldAt = -Infinity;
+  /** s this draw is held past drawDur (holdLeaveGrace), and whether its landing was put off since it was last checked. */
+  private late = 0;
+  private putOff = false;
   /** NO-DRAW ZONES: the zones that apply to THIS archer (built once from the level on its first check) and its answer
    *  credit (hits by the player within answerFor s, each good for one draw at him in a zone) */
   private zones: { shrines: Level; ambush: { x: number; y: number; z: number; r: number }[]; hunts: HuntGround[] } | null = null;
@@ -1635,7 +1660,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (q && q.alive() && !q.view().stuck) return;
     this.turnArrow = null;
     const t = this.squad?.turn;
-    if (!t || t.current() !== this.id || !this.ownsId() || this.shot === 'draw' || this.shot === 'jab' || this.shot === 'jabStrike') return;
+    if (!t || !t.holds(this.id) || !this.ownsId() || this.shot === 'draw' || this.shot === 'jab' || this.shot === 'jabStrike') return;
     t.end(this.id, ctx.time);
   }
   /** Her battle falls asleep (enemies/battle.ts): an open warning is over at once, no arrow leaves, its reservations and the turn are free. An arrow in
@@ -1841,6 +1866,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const jumped = hr === undefined && !!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > ARCHER_AI.respawnJump;
     this.prevHazardReturns = hr ?? null;
     this.watchRoll(p); // (before anything of this step is taken in)
+    const onHold = HOLD_ANIMS.has(p.view().anim);
+    if (this.wasOnHold && !onHold) this.leftHoldAt = ctx.time;
+    this.wasOnHold = onHold;
     this.prevPlayerPos = { ...p.pos };
     // a hazard return is a respawn for everything of the archer's: its arrow loosed before it is cut (as on his death and
     // a shrine resume — the respawn event's stand-down does that) and the arrow's landing reservation cleared
@@ -2602,6 +2630,25 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     return true;
   }
 
+  /** s a draw begun at him now takes. */
+  private drawFor(ctx: SimContext): number {
+    return ctx.player && isBusyHands(ctx, ctx.player) ? ARCHER_AI.climbDraw : ARCHER.drawTelegraph;
+  }
+  /** HE LEFT A HOLD under her draw: she looses no sooner than holdLeaveGrace s after it. What was reckoned for the release she would have made — her
+   *  arrow's landing, her turn in a battle — is put off with it; whether the later landing is free is asked at the release (loose). */
+  private holdBack(ctx: SimContext): void {
+    const late = this.leftHoldAt + ARCHER_AI.holdLeaveGrace - (this.drawAt + this.drawDur);
+    if (late <= this.late + 1e-9) return;
+    const more = late - this.late;
+    this.late = late;
+    if (this.squad?.turn?.holds(this.id)) this.beginTurn(ctx, this.drawDur + late - this.shotT + this.arrowParams().life);
+    if (!this.landing) return;
+    const from = this.landing.from + more, to = this.landing.to + more;
+    this.book!.reserve(this.id, from, to);
+    this.land('draw', from, to);
+    this.putOff = true;
+  }
+
   /** The draw's own last checks (pure): no arrow or jab of its own pending, its landing window free in the squad's
    *  shot book and among its landings. The same function admits a fort-volley bid and a draw (tryDraw). */
   private drawAdmits(ctx: SimContext, bow: Vec3, chest: Vec3): boolean {
@@ -2612,7 +2659,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       this.zoneStats.refused++;
       return false;
     }
-    const win = this.arrowWindow(ctx.time + ARCHER.drawTelegraph, dist3(bow, chest), solveShot(bow, chest, this.arrowParams()).flight);
+    const win = this.arrowWindow(ctx.time + this.drawFor(ctx), dist3(bow, chest), solveShot(bow, chest, this.arrowParams()).flight);
     return this.book!.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingDrawMargin) && this.mayLand(win.from, win.to);
   }
 
@@ -2645,21 +2692,26 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     // PRESSURE (1): the budget — at most PRESSURE.k archers of any group at one target (from afar one: PRESSURE.far); the longest-waiting takes the next
     const tgt = ctx.player ? ctx.player.id : null;
     // (the turn it would hold: its draw, release and its longest cooldown — an engaged fort whose gap opens inside it competes)
-    const turnLen = ARCHER.drawTelegraph + ARCHER.release + ARCHER.cooldownMax * this.variance.cooldown;
-    if (tgt !== null && !maySlot(ctx.physics, ctx.actors, this, tgt, ctx.time, ctx.dt, this.fortVolleyLive(ctx), turnLen, dist3(bow, chest))) {
+    const drawDur = this.drawFor(ctx);
+    const turnLen = drawDur + ARCHER.release + ARCHER.cooldownMax * this.variance.cooldown;
+    const single = !!ctx.player && isBusyHands(ctx, ctx.player); // (one at a time at one who climbs, hangs or is over a drop)
+    if (tgt !== null && !maySlot(ctx.physics, ctx.actors, this, tgt, ctx.time, ctx.dt, this.fortVolleyLive(ctx), turnLen, dist3(bow, chest), single)) {
       this.pressureStats.waited++;
       return false;
     }
-    if (!this.myTurn(ctx, ARCHER.drawTelegraph)) return false; // (a battle: one warning at a time)
-    this.beginTurn(ctx, ARCHER.drawTelegraph + (this.longBow() ? ARCHER.longBow.arrowLife : ARCHER.arrowLife));
+    if (!this.myTurn(ctx, drawDur)) return false; // (a battle: one warning at a time)
+    this.beginTurn(ctx, drawDur + (this.longBow() ? ARCHER.longBow.arrowLife : ARCHER.arrowLife));
     this.slotTo = tgt;
     this.drawIsAnswer = false;
     this.zoneAllows(ctx, true); // (spends an answer if he stands in a zone)
-    const win = this.arrowWindow(ctx.time + ARCHER.drawTelegraph, dist3(bow, chest), solveShot(bow, chest, this.arrowParams()).flight);
+    const win = this.arrowWindow(ctx.time + drawDur, dist3(bow, chest), solveShot(bow, chest, this.arrowParams()).flight);
     book.reserve(this.id, win.from, win.to);
     this.land('draw', win.from, win.to);
     this.shot = 'draw';
     this.drawAt = ctx.time;
+    this.drawDur = drawDur;
+    this.late = 0;
+    this.putOff = false;
     this.shotT = 0;
     this.unseenInDraw = 0;
     this.locked = null;
@@ -2669,7 +2721,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.role = 'shoot';
     this.wantYaw = yawToward(this.pos, P);
     this.aimTrack(ctx, P);
-    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'shoot', duration: ARCHER.drawTelegraph });
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'shoot', duration: this.drawDur });
     return true;
   }
 
@@ -2729,7 +2781,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.bow = this.bowAt(this.pos, facing);
     const vel = this.seen ? this.lastKnownVel : { x: 0, y: 0, z: 0 };
     const chest = this.chestAt(P);
-    const remain = Math.max(0, ARCHER.drawTelegraph - this.shotT);
+    const remain = Math.max(0, this.drawDur - this.shotT);
     const first = solveShot(this.bow, chest, this.arrowParams());
     this.aimAt = this.leadPoint(chest, vel, remain + first.flight, 0);
     this.aimDir = solveShot(this.bow, this.aimAt, this.arrowParams()).dir;
@@ -2749,7 +2801,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
           this.abortShot('sight');
           return;
         }
-        const lockAt = ARCHER.drawTelegraph - ARCHER.aimLock;
+        this.holdBack(ctx);
+        const lockAt = this.drawDur - ARCHER.aimLock;
         if (!this.locked) {
           // perceived = seen (or, for ≤ sightLossAbort, the last sighting)
           const P = this.seen && p ? { ...p.pos } : this.lastKnown;
@@ -2768,7 +2821,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
           const to = yawToward(this.pos, p.pos), aim = yawOf({ x: this.aimDir!.x, y: 0, z: this.aimDir!.z }), most = deg(ARCHER_AI.rollFaceDeg);
           this.wantYaw = wrapAngle(to + clamp(wrapAngle(aim - to), -most, most));
         }
-        if (this.shotT >= ARCHER.drawTelegraph - 1e-9) this.loose(ctx);
+        if (this.shotT < this.drawDur - 1e-9) return;
+        if (ctx.time - this.leftHoldAt < ARCHER_AI.holdLeaveGrace - 1e-9) return; // he has just left a hold: she holds the draw
+        this.loose(ctx);
         return;
       }
       case 'release': {
@@ -2852,13 +2907,14 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       return false;
     }
     const book = this.book!;
-    const win = this.arrowWindow(ctx.time + ARCHER.aimLock, dist3(bow, at), shot.flight);
+    const win = this.arrowWindow(ctx.time + ARCHER.aimLock + this.late, dist3(bow, at), shot.flight);
     if (!book.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingLockMargin) || !this.mayLand(win.from, win.to)) {
       this.abortShot('spacing');
       return false;
     }
     book.reserve(this.id, win.from, win.to);
     this.land('draw', win.from, win.to);
+    this.putOff = false;
     this.locked = shot;
     return true;
   }
@@ -2947,11 +3003,11 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private rollChoice(ctx: SimContext, roll: RollSeen, bow: Vec3, old: ArrowShot): RollShot | 'friendly' | 'blocked' | 'spacing' | null {
     roll.taken = true;
     // (he has moved this step already, and the arrow flies on the step it is loosed: steps of the roll by then)
-    const ways = waysOf(roll, Math.max(1, Math.round((ARCHER.drawTelegraph - roll.t) / FIXED_DT)), ARCHER_AI.rollHand);
+    const ways = waysOf(roll, Math.max(1, Math.round((this.drawDur + this.late - roll.t) / FIXED_DT)), ARCHER_AI.rollHand);
     const useless = meets(ways, bow, old, arrowHeights(bow, old)).likely > 0;
     const r = this.rollShot(ctx, roll, ways, useless ? null : { bow, shot: old });
     if (typeof r !== 'string') {
-      const win = this.arrowWindow(ctx.time + Math.max(0, ARCHER.drawTelegraph - this.shotT), dist3(r.bow, r.at), r.shot.flight);
+      const win = this.arrowWindow(ctx.time + Math.max(0, this.drawDur + this.late - this.shotT), dist3(r.bow, r.at), r.shot.flight);
       const book = this.book!;
       const clearPast = (sp: number) => this.clearPast(ctx, win.from, win.to, sp);
       if (book.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingLockMargin) && clearPast(ARCHER.shotSpacing + ARCHER_AI.spacingLockMargin) && this.mayLand(win.from, win.to)) return { ...r, win };
@@ -2963,6 +3019,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private bookRoll(c: RollShot): void {
     this.book!.reserve(this.id, c.win.from, c.win.to);
     this.land('draw', c.win.from, c.win.to);
+    this.putOff = false;
     this.locked = c.shot;
     this.setAim(c.bow, c.at, c.shot);
     this.rollStats.reaimed++;
@@ -3035,8 +3092,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       const now = Math.max(0, dist3(bow, chestOf(p)) - BODY_SIZE.player.radius - ARCHER.arrowRadius);
       const from = Math.min(this.landing.from, ctx.time + now / (ARCHER.arrowSpeed + MOVE.sprintSpeed) - FIXED_DT);
       const to = this.landing.to;
-      if (from < this.landing.from - 1e-9) {
-        if (!this.book!.canLand(this.id, from, to, ARCHER.shotSpacing) || (this.roll?.taken && !this.clearPast(ctx, from, to, ARCHER.shotSpacing)) || !this.mayLand(from, to)) return this.abortShot('spacing');
+      if (from < this.landing.from - 1e-9 || this.putOff) {
+        if (!this.book!.canLand(this.id, from, to, ARCHER.shotSpacing) || ((this.roll?.taken || this.putOff) && !this.clearPast(ctx, from, to, ARCHER.shotSpacing)) || !this.mayLand(from, to)) return this.abortShot('spacing');
         this.book!.reserve(this.id, from, to);
         this.land('draw', from, to);
       }
@@ -3527,7 +3584,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (this.react !== 'none') return clamp(this.reactT / this.reactLength(), 0, 1);
     switch (this.shot) {
       case 'draw':
-        return clamp(this.shotT / ARCHER.drawTelegraph, 0, 1);
+        return clamp(this.shotT / this.drawDur, 0, 1);
       case 'release':
         return clamp(this.shotT / ARCHER.release, 0, 1);
       case 'jab':

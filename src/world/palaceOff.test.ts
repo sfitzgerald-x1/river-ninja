@@ -31,6 +31,8 @@ import { GRAVEYARD } from './journey/mournersOn';
 import { AUTUMN_PATCHES_ON } from './journey/autumnPatches';
 import { AUTUMN_PATH_MAPLES_ON } from './journey/autumnPathMaples';
 import { BOSS_EXITS_ON } from './journey/bossExits';
+import { CAMPFIRE_GROUND_ON } from './campfireGround';
+import { CAMPFIRE_ON } from './journey/campfire';
 import { CAMPFIRES_OPEN } from './journey/campfiresOn';
 import { DEN_WAY_ON, EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { FAR_BANK_ON } from './journey/farBank';
@@ -50,6 +52,8 @@ import { CLEAR_CROWNS_ON } from './journey/sakuraBlend';
 import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
 import { FALLS_HILL_ON } from './fallsHill';
 import { FORK_BANK_ON } from './forkBank';
+import { COVE_RIM_ON } from './coveRim';
+import { MAUSOLEUM_ON } from './journey/mausoleum';
 import { KING_ROCK_ON } from './kingRock';
 import { PALACE_GROUND_ON } from './relief';
 import { RING_GROUND_ON } from './ringGround';
@@ -85,10 +89,14 @@ const LATER: Record<string, { on: boolean }> = {
   BANDIT_MOAT_ON,
   BOSS_EXITS_ON,
   CLEAR_CROWNS_ON,
+  CAMPFIRE_GROUND_ON,
+  CAMPFIRE_ON,
   CAMPFIRES_OPEN,
   DEN_ON,
   DEN_WAY_ON,
   EMPRESS_DEN_ON,
+  COVE_RIM_ON,
+  MAUSOLEUM_ON,
   EMPRESS_WOODS_ON,
   FALLS_HILL_ON,
   FAR_BANK_ON,

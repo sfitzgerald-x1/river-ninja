@@ -2,6 +2,10 @@ import { BufferAttribute, MathUtils, Vector3, Vector4, type BufferGeometry, type
 import type { CharacterView } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 
+export function playerView(actors?:readonly CharacterView[]) {
+  if(actors) for(let i=0;i<actors.length;i++) if(actors[i].kind==='player') return actors[i];
+}
+
 export function looseProp(tag?:string) {
   return tag==='crate' || tag==='barrel' || tag==='stable-crates' || tag==='stable-hay';
 }
@@ -86,7 +90,7 @@ export class LooseCover {
   // solids. Other cues can request the same opening without knowing the mesh.
   update(eye:Vec3,actors:readonly CharacterView[]|undefined,dt:number,cue?:Trigger) {
     if(!cue?.on && !this.phase) return;
-    const player=actors?.find(a=>a.kind==='player');
+    const player=playerView(actors);
     if(!player || !actors || player.hp<=0) return this.reset();
     const p=player.pos;
     const on=cue?.on && (cue.at.x-p.x)**2+(cue.at.z-p.z)**2<=4.00001 && Math.abs(cue.at.y-p.y)<=1.5;

@@ -45,6 +45,40 @@ test('a missing or wrong gate proof fails even when another gate proof and the m
   }
 });
 
+test('a retired required proof forces both slow and fast successors without their watches changing', () => {
+  const old = { test: 'src/retired-fixture.test.ts', tier: 'pr', guards: ['src/old.ts'], mechanic: 'fixture' };
+  const slow = { test: 'src/mechanics/sorcerer/cage.test.ts', seconds: 1, tier: 'nightly', guards: ['src/untouched.ts'] };
+  const fast = 'src/mechanics/sorcerer/warp.test.ts';
+  const retired = { [old.test]: { reason: 'The old mechanic was removed.', successors: [slow.test, fast] } };
+  const plan = makePrPlan([slow], ['scripts/slow-tests.tsv', old.test], { previous: [old, slow], retired });
+  assert.deepEqual(tests(plan), [slow.test]);
+  assert.deepEqual(plan.fastSuccessors, [fast]);
+  assert.deepEqual(plan.optional, []);
+  const later = makePrPlan([slow], ['src/unrelated.ts'], { previous: [slow], retired });
+  assert.deepEqual(tests(later), []);
+  assert.deepEqual(later.fastSuccessors, []);
+});
+
+test('an unlisted required deletion still throws the original error', () => {
+  const old = { test: 'src/retired-fixture.test.ts', tier: 'pr', guards: ['src/old.ts'] };
+  assert.throws(() => makePrPlan([], [old.test], { previous: [old], retired: {} }), {
+    message: `required proof ${old.test} was removed; keep it in the roster so this PR can prove the change`,
+  });
+});
+
+test('retirement rejects a missing successor, a surviving old file, or no successors', () => {
+  const old = { test: 'src/retired-fixture.test.ts', tier: 'pr', guards: ['src/old.ts'] };
+  const live = 'src/mechanics/sorcerer/warp.test.ts';
+  const reason = 'The old mechanic was removed.';
+  for (const [file, successors, message] of [
+    [old.test, [live, 'src/missing.test.ts'], /successor test does not exist: src\/missing\.test\.ts/],
+    [live, ['src/mechanics/sorcerer/bank.test.ts'], /retired test file still exists/],
+    [old.test, [], /give at least one successor/],
+  ]) {
+    assert.throws(() => makePrPlan([], [old.test], { previous: [old], retired: { [file]: { reason, successors } } }), message);
+  }
+});
+
 test('the sakura maze case uses only the world sentinel by folder, save and motion remain independent', () => {
   // A maze file no required slow proof watches; the maze's own file has the exact list below.
   const source = 'src/world/journey/sakuraBlend.ts';
@@ -65,6 +99,19 @@ test('the sakura maze case uses only the world sentinel by folder, save and moti
   assert.deepEqual(tests(maze).filter((name) => /sakura/.test(name)).sort(), ['src/game/sakuraHiddenWall.test.ts', 'src/game/sakuraKeepers.test.ts', 'src/game/sakuraSave.test.ts',
     'src/game/sakuraShrine.test.ts', 'src/game/sakuraTower.test.ts', 'src/game/sakuraWallTop.test.ts', 'src/world/journey/sakuraMaze.built.test.ts',
     'src/world/journey/sakuraRules.test.ts']);
+});
+
+test('live slide-top changes require only the recovery sentinel cases, not the full battery', () => {
+  const file = 'src/mechanics/player/slideTop.test.ts';
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  assert.equal(roster.find((row) => row.test === file).tier, 'nightly');
+  assert.equal(contract.sentinels.movement[file].required.length, 5);
+  for (const source of ['src/core/physics.ts', 'src/mechanics/player/motor.ts', 'src/world/slideTop.ts']) {
+    const plan = makePrPlan(roster, [source]);
+    assert.ok(plan.sentinels.includes('movement'), source);
+    assert.ok(plan.partial.includes(file), source);
+    assert.ok(!tests(plan).includes(file), source);
+  }
 });
 
 test('shared movement dependencies trigger the short set, but type-only contract changes do not', () => {
