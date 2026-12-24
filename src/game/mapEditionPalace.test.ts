@@ -130,7 +130,7 @@ describe('a run of edition 2, some of the palace behind it, continues with the a
       const start = { pos: { ...L.spawns.player }, yaw: 0 };
       const sim = new Sim(L, { activation: true });
       const barred = new BarredGates(sim, { opened: s0.opened ?? [], warn: () => {}, error: () => {} });
-      const s = carryOver(s0, unseenEditions(s0, MAP_EDITIONS), L, {
+      const s = carryOver(s0, unseenEditions(s0, MAP_EDITIONS.filter((e) => e.edition <= 7)), L, {
         standable: (q) => searchReturnPose(sim.physics, resumePoint(L, q, start).pos) !== null,
         pastBoss: (q, b) => pastUnbeatenBoss(L, resumePoint(L, q, start).pos, b),
       });

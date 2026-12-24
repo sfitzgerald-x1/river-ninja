@@ -68,6 +68,13 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // heavy 3020 moved 10.8 m to face the new door; red 3021 only turned in place
     changed: { ids: [[3020, 3020]] },
   },
+  {
+    edition: 8,
+    news: 'The summer wood is now a maze full of camps, and the village beyond it has a wall around it.',
+    // the ford's ambush (201) and the bend's two (203), both gone; the village squad (202); the rice camp (205), the berserker (206),
+    // the maze's camps and gatekeepers (210-212, 217), and the left path's four (213-216)
+    changed: { groups: [201, 202, 203, 205, 206, 210, 211, 212, 213, 214, 215, 216, 217] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */
