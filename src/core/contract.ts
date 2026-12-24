@@ -1832,6 +1832,8 @@ export interface HudView {
     living: { id: number; pos: Vec3 }[];
     open: boolean;
   } | null;
+  /** Seconds left before leaving a battle's ground resets it (shown from the 2nd second outside as "Return to the fight" with a brush stroke beneath it; null/absent when inside or before 1 s). */
+  battleAway?: { left: number; of: number } | null;
 }
 
 // ---------------------------------------------------------------------------
