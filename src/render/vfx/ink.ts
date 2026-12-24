@@ -207,6 +207,40 @@ export class FlashWindows {
   readonly transforms: T.DataTexture;
   private readonly data: Float32Array;
   private readonly m = new T.Matrix4();
+  private readonly size = new T.Vector2();
+  private readonly depth = new T.WebGLRenderTarget(1, 1, { depthTexture: new T.DepthTexture(1, 1) });
+  private readonly canvasDepth = new T.WebGLRenderTarget(1, 1, { stencilBuffer: true,
+    depthTexture: new T.DepthTexture(1, 1, T.UnsignedInt248Type, undefined, undefined, undefined, undefined, undefined, undefined, T.DepthStencilFormat) });
+  readonly cover = { value: this.depth.depthTexture };
+  ribbons?: T.InstancedMesh;
+  dispose() { this.transforms.dispose(); this.depth.dispose(); this.canvasDepth.dispose(); }
+
+  // Snapshot opaque scenery before the first attack core. Both ink passes
+  // must see the same depth, not the depth written by the first pass.
+  snapshot(renderer: T.WebGLRenderer) {
+    if (!this.count.value) return;
+    const src = renderer.getRenderTarget();
+    if (src?.depthTexture) {
+      this.depth.setSize(src.width, src.height);
+      renderer.initRenderTarget(this.depth);
+      renderer.copyTextureToTexture(src.depthTexture, this.depth.depthTexture!);
+      renderer.setRenderTarget(src);
+      this.cover.value = this.depth.depthTexture;
+    } else {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const { x, y } = renderer.getDrawingBufferSize(this.size);
+      const dst = src ? this.depth : this.canvasDepth;
+      dst.setSize(src?.width ?? x, src?.height ?? y);
+      renderer.setRenderTarget(dst);
+      const read = src ? (renderer.properties.get(src) as { __webglFramebuffer: WebGLFramebuffer }).__webglFramebuffer : null;
+      // setRenderTarget binds FRAMEBUFFER (both bindings); Three caches
+      // READ_FRAMEBUFFER separately, so bind the temporary read side directly.
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+      gl.blitFramebuffer(0, 0, dst.width, dst.height, 0, 0, dst.width, dst.height, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+      renderer.setRenderTarget(src);
+      this.cover.value = dst.depthTexture;
+    }
+  }
   constructor(capacity: number) {
     this.data = new Float32Array(8 * capacity);
     this.transforms = new T.DataTexture(this.data, 2, capacity, T.RGBAFormat, T.FloatType);
@@ -308,14 +342,18 @@ export class Batch {
         uniform sampler2D brush;
         ${windows ? `varying vec4 attackClip;
         uniform int flashCount;
-        uniform highp sampler2D flashTransforms, flashAtlas;
+        uniform highp sampler2D flashTransforms, flashAtlas, opaqueDepth;
+        uniform mat4 projectionMatrix;
         bool coversFlash() {
           if (attackClip.w < .5 || flashCount == 0) return false;
           vec2 p = attackClip.xy / attackClip.z;
           vec2 dx = dFdx(p), dy = dFdy(p);
+          float cover = texelFetch(opaqueDepth, ivec2(gl_FragCoord.xy), 0).r;
           for (int i = 0; i < flashCount; ++i) {
             vec4 mark = texelFetch(flashTransforms, ivec2(0,i), 0);
             if (attackClip.z >= mark.z) continue;
+            float depth = .5 + .5 * (projectionMatrix[3].z / mark.z - projectionMatrix[2].z);
+            if (depth > cover) continue;
             mat2 toUV = mat2(texelFetch(flashTransforms, ivec2(1,i), 0));
             vec2 uv = toUV * (p - mark.xy);
             if (any(greaterThan(abs(uv),vec2(.5)))) continue;
@@ -401,7 +439,13 @@ export class Batch {
         }`,
       });
       if (volume) Object.assign(mat.uniforms, inkUniforms(mat, 0.88, 3));
-      if (windows) Object.assign(mat.uniforms, { flashCount: windows.count, flashTransforms: { value: windows.transforms }, flashAtlas: { value: stamps!.texture } });
+      if (windows) {
+        Object.assign(mat.uniforms, { flashCount: windows.count, flashTransforms: { value: windows.transforms },
+          flashAtlas: { value: stamps!.texture }, opaqueDepth: windows.cover });
+        if (core) mat.onBeforeRender = renderer => {
+          if (ribbon || !windows.ribbons?.visible) windows.snapshot(renderer);
+        };
+      }
       return mat;
     };
     // Share instance streams between the core and wash, so each stroke is uploaded once.
@@ -410,6 +454,7 @@ export class Batch {
       geometry.addGroup(0, count, 0); geometry.addGroup(0, count, 1);
     }
     this.mesh = new T.InstancedMesh(geometry, volume ? [makePass(true), makePass(false)] : makePass(false), capacity);
+    if (ribbon && windows) windows.ribbons = this.mesh;
     this.mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
     this.mesh.setColorAt(0, new T.Color());
     this.mesh.instanceColor!.setUsage(T.DynamicDrawUsage);
@@ -423,8 +468,9 @@ export class Batch {
 
   /** Places kept free for something that is drawn later in the frame and must not be left out. */
   held = 0;
+  reserved = 0;
   add(m: T.Matrix4, color: T.Color, alpha: number, a: number, b = 0, c = 0) {
-    if (this.mesh.count >= this.capacity - this.held || alpha <= 0) return -1;
+    if (this.mesh.count >= this.capacity - this.held - this.reserved || alpha <= 0) return -1;
     const i = this.mesh.count++;
     this.mesh.setMatrixAt(i, m); this.mesh.setColorAt(i, color);
     this.params.setXYZW(i, alpha, a, b, c);

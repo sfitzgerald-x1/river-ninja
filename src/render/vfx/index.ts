@@ -484,7 +484,7 @@ export class InkVfx implements VfxSystem {
   }
   dispose() {
     for (const unsub of this.off) unsub();
-    this.off.length = 0; this.clear(); this.lines.dispose(); this.wells.dispose(); this.flashWindows.transforms.dispose();
+    this.off.length = 0; this.clear(); this.lines.dispose(); this.wells.dispose(); this.flashWindows.dispose();
     this.enemySwipes?.dispose(); this.enemySwipes = undefined;
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
     this.cages?.dispose(); this.cages = undefined;
@@ -2998,6 +2998,8 @@ export class InkVfx implements VfxSystem {
     this.rage = 0; this.rageKick = 0; // set again by a live activation stroke, on its own sim-time age
     if (!this.stamps || !this.ribbons || !this.decals || !this.drops || !this.camera) { this.framesDrawn(); return; }
     this.drops.mesh.count = this.decals.mesh.count = this.stamps.mesh.count = this.ribbons.mesh.count = 0;
+    // Protect every possible five-stamp windup before even the first mist or fire batch.
+    this.stamps.reserved = 5 * (this.strokes.length + 1);
     if (this.cutDecals) this.cutDecals.mesh.count = 0;
     // The game may have just moved or turned the camera (applyCamera sets only position and
     // quaternion). Projections such as the hit mark's read matrixWorldInverse: refresh it once.
@@ -3225,7 +3227,11 @@ export class InkVfx implements VfxSystem {
       // Berserk's kick, from its activation's own age: it holds through hit-stop with the rest of the eruption.
       this.offset.set(Math.sin(time * 105), Math.cos(time * 76) * 0.78, Math.sin(time * 61) * 0.45).multiplyScalar(0.23 * this.rageKick ** 2);
     }
+    // Return unused slots to spray. Even direct writes to the instance stream
+    // cannot keep the last slots if a warning needs them.
+    this.stamps.reserved = 0;
     this.stamps.held = 5 * (this.pendingFlashes.length + Number(!!this.masterFlash));
+    this.stamps.mesh.count = Math.min(this.stamps.mesh.count, this.stamps.capacity - this.stamps.held);
     for (let i = 0; i < this.flecks.length; i++) {
       const f = this.flecks[i]; if (!f.life) continue;
       f.age += dt;

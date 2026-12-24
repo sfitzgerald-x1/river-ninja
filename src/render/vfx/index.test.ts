@@ -2396,6 +2396,35 @@ describe('enemy weapon trails', () => {
     vfx.update(1 / 60, views, 0.52);
     expect(core.uniforms.flashCount.value).toBe(0);
   });
+  it.each([false, true])('reclaims a full early batch for all 80 knight stamps (heavy: %s)', attacking => {
+    const { vfx, bus, stamps, scene } = harness();
+    const foes = Array.from({ length: 16 }, (_, i) => ({ ...enemy(i+2, 'heavy'), anim: 'windup', telegraph: 'slash' } as CharacterView));
+    for (const foe of foes) bus.emit('enemyTelegraph', { enemyId: foe.id, kind: 'slash', pos: foe.pos, duration: .51 });
+    if (attacking) bus.emit('swipe', { ...swipe(1), style: 'heavy' });
+    const capacity = stamps.instanceMatrix.count;
+    vi.spyOn(vfx['enemySwipes']!, 'end').mockImplementation(() => { stamps.count = capacity; });
+    vfx.update(.05, [runner('heavyAttack', 0), ...foes], .05);
+    const params = stamps.geometry.getAttribute('params');
+    expect(stamps.count).toBe(capacity);
+    for (let i = capacity - 80; i < capacity; i++) expect(params.getX(i)).toBeGreaterThan(0);
+    expect(scene.getObjectByName('Ink stamps')).toBe(stamps);
+  });
+  it('tests priority against opaque depth captured before either player ink pass', () => {
+    const { vfx, bus, ribbons, camera, scene } = harness();
+    const foe = { ...enemy(2), anim: 'windup', telegraph: 'slash' } as CharacterView;
+    bus.emit('enemyTelegraph', { enemyId: 2, kind: 'slash', pos: foe.pos, duration: .51 });
+    bus.emit('swipe', { ...swipe(1), style: 'heavy' });
+    vfx.update(.05, [runner('heavyAttack', 0), foe], .05);
+    const [core, wash] = ribbons.material as T.ShaderMaterial[];
+    const src = new T.WebGLRenderTarget(32, 16, { depthTexture: new T.DepthTexture(32, 16) });
+    const copy = vi.fn(), restore = vi.fn();
+    const renderer = { getRenderTarget: () => src, initRenderTarget: vi.fn(), copyTextureToTexture: copy, setRenderTarget: restore };
+    core.onBeforeRender(renderer as unknown as T.WebGLRenderer, scene, camera, ribbons.geometry, ribbons, null!);
+    expect(copy).toHaveBeenCalledOnce();
+    expect(copy).toHaveBeenCalledWith(src.depthTexture, wash.uniforms.opaqueDepth.value);
+    expect(restore).toHaveBeenCalledWith(src);
+    for (const pass of [core, wash]) expect(pass.fragmentShader).toContain('if (depth > cover) continue;');
+  });
   it('does not give another attack’s pigment away or keep windows for a flash behind the camera', () => {
     const { vfx, ribbons, bus, camera } = harness();
     const hero = runner('heavyAttack', 0), foe = { ...enemy(2), anim: 'windup', telegraph: 'slash' } as CharacterView;
