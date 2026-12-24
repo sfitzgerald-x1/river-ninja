@@ -56,6 +56,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // the lieutenant's camp, the camp on the loop, the berserker, the watchtower's camp, the white in the hidden clearing; and the heavy in the yard, a keeper now
     changed: { groups: [340, 341, 342, 343, 344], ids: [[112, 112]] },
   },
+  {
+    edition: 6,
+    news: 'The glade beneath the great red maple beside the Empress’s castle is open, guarded by three keepers round a heart well.',
+    // the den's three keepers (271) and the two trail scouts (272, 273)
+    changed: { groups: [271, 272, 273] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */

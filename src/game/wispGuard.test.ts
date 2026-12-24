@@ -20,8 +20,16 @@ describe('authored wisp spawns are rejected (wisps are runtime actors of the Ron
     expect(made).toEqual([7, 7, 7, 7, 7, 7]);
   });
 
-  it("throws on class 'wisp' instead of spawning a blade", () => {
+  it("throws on class 'wisp' without ground instead of spawning a blade", () => {
     expect(() => guarded({ id: 42, kind: 'ninja', class: 'wisp' } as EnemySpawn, level, deps)).toThrow(/runtime actor/);
+    expect(() => guarded({ id: 43, kind: 'ninja', class: 'wisp', ground: [] } as unknown as EnemySpawn, level, deps)).toThrow(/runtime actor/);
     expect(made).not.toContain(42);
+    expect(made).not.toContain(43);
+  });
+
+  it("allows class 'wisp' with explicit ground (the mausoleum wraith guard)", () => {
+    const ground = [{ min: { x: -16, y: 0, z: 522 }, max: { x: -2, y: 0, z: 538 } }];
+    guarded({ id: 44, kind: 'ninja', class: 'wisp', ground } as unknown as EnemySpawn, level, deps);
+    expect(made).toContain(44);
   });
 });

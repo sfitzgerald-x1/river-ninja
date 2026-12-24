@@ -175,7 +175,9 @@ const PARENT: { today: Record<number, Record<number, string>>; journey: Record<n
 // her fort: gatesFork.test.ts holds that on seed 1)
 // (ground 1 taken again, 2026-12-23: #705 moved two of its trees over the river, for the view of the den. Six places beside their new and old trunks went, four came where
 //  they had stood or beside a new one; all on the ground. Measured on main before and after that commit, without the sakura maze)
-const WOOD_PINS: Record<number, string> = { 1: 'f9ecbee3a2285855:14895', 2: '7f23749530f24bab:14953', 3: 'c22a814755ffc9cd:14952' };
+// (2026-12-23, #716 autumnPatches: 45 / 51 / 41 places lost on seeds 1–3, 0 gained, every lost cell within 0.82 m of a new trunk; World Construction approved)
+// (2026-12-23, #745 maple den switched on: clearing cells at x 48..56.5, z 227..264 re-heighted to y 29.90; net -5 on seed 1 = 6 new summer trunks #3581-#3586 minus 1 uncovered rock (-0.5, 31.06, 194.5); nothing new near fort 2)
+const WOOD_PINS: Record<number, string> = { 1: 'a456bb27ce07fd89:14845', 2: '5e894150de8855a2:14899', 3: '87d5bb0955b2f3eb:14909' };
 /** Fort 3 on the journey with the new valley (the Mechanics Lead's 15274e01): its ground up to z 598 lies in the counted area, and the places that came and went are all in the
  *  river bed before the Hollow Ronin's seal. The same standing and crouched.
  *  Taken again on 2026-12-23 after #490 took out the practice walls on his road: on every seed 79 places gone and 71 new, all at
