@@ -13,7 +13,7 @@ const still = (line: readonly (readonly [number,number])[], width:number):River 
   leg:4, flow:0, points:line.map(([x,y])=>({x:Math.fround(x),y:Math.fround(y)})),
   surfaceY:line.map(()=>stream.surface+12), widths:line.map(()=>width),
 });
-const oval = ({x,z,rx,rz}: typeof stream.basin | typeof shallow) => still([[x-rx+rz,z],[x+rx-rz,z]],2*rz);
+const oval = ({x,z,rx,rz}: {x:number;z:number;rx:number;rz:number}) => still([[x-rx+rz,z],[x+rx-rz,z]],2*rz);
 const channel=still(stream.line,stream.wide), basin=oval(stream.basin), lake=oval(shallow);
 
 it('draws the four garden courses once across every row; putting the old basin back fails the same scan',()=>{

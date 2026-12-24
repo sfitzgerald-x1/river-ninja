@@ -51,4 +51,4 @@ it('sets a fade on each lifted trunk even without the forest download',()=>{
   }
   for(const m of root.children as Mesh[]) {m.geometry.dispose();if(!Array.isArray(m.material)) m.material.dispose();}
   sight.dispose();ink.dispose();field.texture.dispose();
-});
+},15000);

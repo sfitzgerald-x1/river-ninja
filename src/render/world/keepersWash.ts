@@ -3,7 +3,7 @@ import type { Level } from '../../core/contract';
 import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 import { gardenPaths } from '../../world/journey/palace/gardenParts';
 import { palaceLift } from '../../world/journey/palace/graph';
-import { gardenPath } from './gardenPath';
+import { gardenPath, sealJoints } from './gardenPath';
 import { winterGravel } from './gardenGravel';
 
 export function dressGarden(level:Level,ground:T.ShaderMaterial,forms:T.ShaderMaterial) {
@@ -34,6 +34,7 @@ export const keepersWash=`
   #ifdef TERRAIN
     uniform vec4 gardenRect;
     uniform sampler2D gardenPaving;
+    ${sealJoints}
     #ifdef RAKED_GRAVEL
       uniform sampler2D rakeBed;
       uniform vec4 rakeBounds;

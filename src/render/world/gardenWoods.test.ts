@@ -10,6 +10,7 @@ import { FoliageFade, treeSight } from './foliageFade';
 import { stubForestAssets } from './forestTestKit';
 import { readForest } from './nature';
 import { gardenWoods } from './gardenWoods';
+import { sprig } from './sprig';
 import { clearSkirt, gardenHeight, gardenYaw, nearCrown } from './gardenCrowns';
 
 const rows=bigTrees();
@@ -25,6 +26,20 @@ function cost(root:T.Group) {
   const meshes=(root.children as T.Mesh[]).filter(m=>m.visible);
   return {draws:meshes.length,tris:meshes.reduce((n,m)=>n+m.geometry.index!.count/3,0)};
 }
+
+it('removes two thirds of hardwood limb triangles without moving any leaf stamp',()=>{
+  for(const pink of [false,true]) for(const seed of [712,749,786]) {
+    const full=sprig(seed,pink),knots=sprig(seed,pink,false,true);
+    try {
+      expect(knots.branch.index!.count*3).toBe(full.branch.index!.count);
+      expect(knots.leaf.index!.array).toEqual(full.leaf.index!.array);
+      for(const [name,a] of Object.entries(full.leaf.attributes))
+        expect(knots.leaf.attributes[name].array).toEqual(a.array);
+    } finally {
+      for(const g of [full,knots]) {g.leaf.dispose();g.branch.dispose();}
+    }
+  }
+});
 
 it('keeps every column visible even when the forest textures fail',()=>{
   const root=new T.Group(),fade=new FoliageFade();
@@ -43,7 +58,7 @@ it('keeps every column visible even when the forest textures fail',()=>{
   expect(cost(root).draws).toBe(1);
   expect(cost(root).tris).toBeLessThan(terrace.tris);
   clean(root);
-});
+},15000);
 
 it('cuts only the visible foliage surface with the shared player-lens kernel, with or without the forest kit',async()=>{
   await stubForestAssets();

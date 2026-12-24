@@ -9,6 +9,8 @@ import { branchBrush, sprig } from './sprig';
 import { sakura, sakuraFork } from './sakura';
 import { plantGeometry } from './trees';
 import { lowSpray } from './gardenTreeLod';
+import { hangingCherry } from './cherryBoughs';
+import { cherryTrunk } from './cherryTrunk';
 
 export type GardenForest=Awaited<ReturnType<typeof readForest>>;
 const heights:Record<GardenKind,number>={summerWood:10.7,summer:9,cedar:12.1,red:10,gold:10,den:10,ginkgo:11.15,
@@ -41,7 +43,7 @@ export function gardenHeight(t:BigTree) {
 // lateral arms of the den tree, but on the garden's smaller scale.
 function hardwood(t:BigTree,seed:number) {
   const pink=t.season==='spring',light=t.kind==='summerWood';
-  const graft=sprig(seed,pink,light);
+  const graft=sprig(seed,pink,light,true);
   const limbs=[0,-1,1].map(side=>{
     const rise=side?(pink?4.9:5.3)+.47*side:pink?8:9.1;
     const spread=(pink?10.7:11.8)*(side?.68:1)*(t.kind==='den'&&side?1.25:1);
@@ -175,7 +177,8 @@ export function nearCrown(t:BigTree,kit:GardenForest,variant:number) {
   for(const g of [branch,leaf]) if(g) {g.computeBoundingBox();size.union(g.boundingBox!);}
   const span=size.getSize(new T.Vector3()),w=t.width/Math.max(span.x,span.z),h=(gardenHeight(t)-fork)/size.max.y;
   const lead=t.kind==='weeping'?new T.Vector3(-.15,0,.82):new T.Vector3();
-  const bole=gardenBole(t.seed,r,fork,lead,t.season==='winter',t.kind==='great').rotateY(yaw);
+  const bole=t.kind==='great'?cherryTrunk(t.seed,plan.tiers.high-plan.floor):
+    gardenBole(t.seed,r,fork,lead,t.season==='winter').rotateY(yaw);
   const foot=bole.attributes.position;
   for(let i=0;i<foot.count;i++) if(foot.getY(i)===0) foot.setY(i,-.12);
   for(const g of [branch,leaf]) if(g) {
@@ -184,8 +187,7 @@ export function nearCrown(t:BigTree,kit:GardenForest,variant:number) {
     g.rotateY(yaw).translate(0,fork,0);
     clearSkirt(t,g);
   }
-  const high=highBoughs(t);
-  if(high&&leaf) {
+  for(const high of [highBoughs(t),hangingCherry(t,fork)]) if(high&&leaf) {
     branch=mergeGeometries([branch,high.branch])!;
     leaf=mergeGeometries([leaf,high.leaf])!;
   }

@@ -70,12 +70,16 @@ it('fits the lifted spring court, leaving travel lanes and climbing faces clear'
     const [u,v]=points[i];
     return {u,v,dx:x-u,dz:z-v,r:width/2};
   }));
-  let high=-Infinity,low=Infinity,under=0,stairs=0,shore=0,piers=0;
+  let high=-Infinity,low=Infinity,under=0,stairs=0,shore=0,piers=0,fringe=0;
   for(let i=0;i<pos.count;i++) {
     const x=pos.getX(i),z=pos.getZ(i),h=pos.getY(i)-ground.height(x,z);
     low=Math.min(low,h);high=Math.max(high,h);
     const near=(b:Rect,d=0)=>x>b.x0-d&&x<b.x1+d&&z>b.z0-d&&z<b.z1+d;
-    if(gardenWeight(field,x,z,2)<.99||near(p.open)||near(p.avenue)||near(p.duel)) throw Error('outside safe spring ground');
+    if(gardenWeight(field,x,z,2)<.99||near(p.avenue)||near(p.duel)) throw Error('outside safe spring ground');
+    if(near(p.open)) {
+      if(x<39.7||z<872.4||z>883||h>.37) throw Error(`beyond the seal stair fringe: ${x}, ${z} at ${h} m`);
+      if(h>.23) fringe++;
+    }
     for(const {rect} of p.tiers.stairs) {
       if(near(rect)) throw Error('on stairs');
       if(near(rect,2)) stairs++;
@@ -99,6 +103,7 @@ it('fits the lifted spring court, leaving travel lanes and climbing faces clear'
   expect(lift).toBeGreaterThan(0);
   expect(triangles).toBeLessThan(6500);
   expect(Math.min(under,stairs,shore,piers)).toBeGreaterThan(0);
+  expect(fringe).toBeGreaterThan(160);
   expect(low).toBeLessThan(0);
   expect(high).toBeLessThanOrEqual(.37);
   const repeat=draw(level);
