@@ -326,7 +326,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { /** spells that have left him. fan: every throw, a storm and a cage's last three too */ casts: { fan: 0, ring: 0 }, /** … of them storms (rains) */ storms: 0, /** … and cages that rose */ cages: 0, /** … and times he was gone before a blow landed */ warps: 0, deckWarps: 0, deckWarpNone: 0, safetyWarps: 0, safetyCastWarps: 0, hiddenCharges: 0, ringsRunning: 0, volleysIntoCover: 0, shiftsBeforeVolley: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
+  readonly stats = { /** spells that have left him. fan: every throw, a storm and a cage's last three too */ casts: { fan: 0, ring: 0 }, /** … of them storms (rains) */ storms: 0, /** … and cages that rose */ cages: 0, /** … and times he was gone before a blow landed */ warps: 0, deckWarps: 0, deckWarpNone: 0, safetyWarps: 0, safetyCastWarps: 0, hiddenCharges: 0, starBlockedCharges: 0, castsBeyondRail: 0, ringsRunning: 0, volleysIntoCover: 0, volleysIntoCoverWay: 0, volleysIntoCoverCam: 0, shiftsBeforeVolley: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
 
   constructor(
     spawn: EnemySpawn,
@@ -1224,7 +1224,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const casts = this.stats.casts.fan + this.stats.casts.ring;
     const onFloor = this.deckY === null || (!!p && p.pos.y >= this.deckY - 3.0);
     const active = this.alive() && this.aware === 'alert' && !this.keeps && !this.warp && !!p?.alive() && onFloor && !edgeBetween(ctx, this, p);
-    if (!p || !active || casts !== this.safetyLastCasts || this.act === 'charge' || this.throwing || this.fire.inAir() || this.waiting === 'turn') {
+    if (!p || !active || casts !== this.safetyLastCasts || this.act === 'charge' || this.throwing || this.waiting === 'turn') {
       this.safetyLastCasts = casts;
       this.safetyAnchor = { ...this.pos };
       this.safetyFor = 0;
@@ -1446,7 +1446,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const dist = Math.hypot(dx, dy, dz);
       const probeLen = Math.min(dist, F.speed * 0.5);
       const probe = dist > 1e-4 ? { x: palm.x + (dx / dist) * probeLen, y: palm.y + (dy / dist) * probeLen, z: palm.z + (dz / dist) * probeLen } : aim;
-      if (!ctx.physics.lineOfSight(palm, probe)) {
+      const wayBlocked = !ctx.physics.lineOfSight(palm, probe);
+      const camBlocked = !this.cameraRaysClear(ctx, this.pos);
+      const offRail = !this.nearDeck(ctx, this.pos.x, this.pos.z);
+      if (wayBlocked || camBlocked || offRail) {
         const to = this.warpSpot(ctx, P, F.near) ?? this.warpSpot(ctx, P, 4.5);
         if (to) {
           this.stats.shiftsBeforeVolley++;
@@ -1455,6 +1458,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
           return;
         }
         this.stats.volleysIntoCover++;
+        if (wayBlocked) this.stats.volleysIntoCoverWay++;
+        if (camBlocked) this.stats.volleysIntoCoverCam++;
         return this.endThrow(false);
       }
     }
@@ -1621,6 +1626,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       || (this.fightAt !== null && this.offHisBank(ctx, P));
     if (sheltered && !this.answers.length) return no('shrine, or off his ground');
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chestOf(p))) return no('line');
+    if (this.deckY !== null && !this.nearDeck(ctx, this.pos.x, this.pos.z)) return no('sight');
+    if (this.deckY !== null && (distXZ(this.pos, p.pos) > 20 || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + 1.0, z: this.pos.z }))) return no('line');
     const picks = this.pickSpell(ctx, P);
     if (!picks.length) return no('no spell');
     // from here on he could really cast: he is a waiter in the shared queue
@@ -1672,7 +1679,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.sinceStorm++;
     this.castHits = 0;
     this.roomFor = 0;
-    if (this.deckY !== null && !this.cameraRaysClear(ctx, this.pos)) this.stats.hiddenCharges++;
+    if (this.deckY !== null) {
+      if (!this.cameraRaysClear(ctx, this.pos)) this.stats.hiddenCharges++;
+      if (!this.nearDeck(ctx, this.pos.x, this.pos.z)) this.stats.castsBeyondRail++;
+      if (ctx.player && !ctx.physics.lineOfSight(chestOf(ctx.player), { x: this.pos.x, y: this.pos.y + 1.0, z: this.pos.z })) this.stats.starBlockedCharges++;
+    }
     this.act = 'charge';
     this.actT = this.castWarps = 0;
     // (at the latest: the warning, set back as far as blows can set it, the time he may take to make room, a few warps, and the longest flight.
@@ -1865,6 +1876,17 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       }
     } else this.deckStuckFor = 0;
   }
+  /** Over the built deck floor or within 2.0 m outside its rail (Lead 12ba8387 A1: charge & volleys never > 2 m past rail). */
+  private nearDeck(ctx: SimContext, x: number, z: number): boolean {
+    if (this.deckY === null) return true;
+    const G = this.ground!;
+    if (G.at(ctx, x, z) !== null) return true;
+    for (let i = 0; i < 8; i++) {
+      const f = forwardFromYaw((i * Math.PI) / 4);
+      if (G.at(ctx, x + f.x * 2.0, z + f.z * 2.0) !== null) return true;
+    }
+    return false;
+  }
   /** At least 2 of 3 camera rays (head, middle, staff hand) clear of solids. */
   private cameraRaysClear(ctx: SimContext, pos: Vec3): boolean {
     const cam0 = ctx.input.cameraPos;
@@ -1930,14 +1952,13 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.go(best, SORCERER.fly * 0.85);
     return true;
   }
-  /** Unblocked return onto a built deck when astray near a rim/post (cures Seeds 1 & 2 west-rim (99.4, 518.4) 5.67 s freeze). */
+  /** Unblocked return onto a built deck when astray near a rim/post (cures Seeds 1 & 2 west-rim (99.4, 518.4) 6.57 s freeze). */
   private returnToDeck(ctx: SimContext): void {
     const G = this.ground!;
     const goal = this.fightAt ?? this.post;
     if (Math.hypot(this.vel.x, this.vel.z) < 0.4) this.astrayStuckFor += ctx.dt;
     else this.astrayStuckFor = 0;
-    // Try normal flyTo first; only if flyTo has no heading OR has been stalled <0.4 m/s for 0.4 s, route round the post onto G.at !== null.
-    if (this.flyTo(ctx, goal, SORCERER.fly, 0.5) && this.heading && this.astrayStuckFor < 0.4) return;
+    if (this.flyTo(ctx, goal, SORCERER.fly, 0.5) && this.heading && this.astrayStuckFor < 0.35) return;
     let best: { x: number; z: number } | null = null;
     let bestDist = Infinity;
     for (let i = 0; i < SORCERER_AI.bearings; i++) {
@@ -1952,7 +1973,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         break;
       }
     }
-    if (best) this.go(best, SORCERER.fly);
+    if (best && this.astrayStuckFor < 0.8) { this.go(best, SORCERER.fly); return; }
+    const p = ctx.player;
+    if (p?.alive()) {
+      const to = this.warpSpot(ctx, p.pos, SORCERER.fan.near) ?? this.warpSpot(ctx, p.pos, 4) ?? this.deckWarpFallback(ctx, p.pos);
+      if (to) { this.astray = false; this.astrayStuckFor = 0; this.stats.deckWarps++; this.vanish(ctx, to); }
+    }
   }
   /** Last-resort deck warp when player stares straight into the shaft (no wholeOnScreen spot): any clear deck spot >= 4 m from P with LOS to P so he exits the overhead blind spot and casts a ground-warned ring. */
   private deckWarpFallback(ctx: SimContext, P: Vec3): Vec3 | null {
@@ -2298,7 +2324,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (step > 0) {
       const dir = { x: (this.vel.x * dt) / step, z: (this.vel.z * dt) / step };
       // no step over any of his lines, whatever carries him; from a place he should not be in, any step is allowed
-      const may = G.reach(ctx, this.pos, dir, step) >= step - 1e-9 || (this.astray && ctx.physics.querySolids(bodyBox({ pos: { x: this.pos.x + this.vel.x * dt, y: this.pos.y, z: this.pos.z + this.vel.z * dt }, radius: R, height: H })).length === 0) || (G.at(ctx, this.pos.x, this.pos.z) === null && this.aware === 'unaware');
+      const nx = this.pos.x + this.vel.x * dt, nz = this.pos.z + this.vel.z * dt;
+      const backOnDeck = this.deckY === null || G.at(ctx, nx, nz) !== null || Math.hypot(nx - this.post.x, nz - this.post.z) < Math.hypot(this.pos.x - this.post.x, this.pos.z - this.post.z);
+      const may = G.reach(ctx, this.pos, dir, step) >= step - 1e-9 || (this.astray && backOnDeck && ctx.physics.querySolids(bodyBox({ pos: { x: nx, y: this.pos.y, z: nz }, radius: R, height: H })).length === 0) || (G.at(ctx, this.pos.x, this.pos.z) === null && this.aware === 'unaware');
       if (may) {
         this.pos.x += this.vel.x * dt;
         this.pos.z += this.vel.z * dt;
