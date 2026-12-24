@@ -261,6 +261,9 @@ export const WANDERER_AI = {
   // post or more; round the player at `clear` m (or at the distance he began at, if that was less: one member within 6 m), not round
   // behind him for `behind` s; for `most` s at the most, and 1 s more for the start back, if it is needed
   aside: { from: 3, clear: 6.3, behind: 3, most: 4 },
+  // THE KEEPER'S ENTRANCE (`enter`): he walks `walkMin`-`walkMax` s, at walkSpeed where the way's length allows it, then draws for `draw` s: 2 to 3 s
+  // in all. `clear`: m of air he leaves between his body and the player's
+  entrance: { walkMin: 1.2, walkMax: 2.2, draw: 0.8, clear: 0.4 },
   alertFlourish: 0.4,
   suspiciousPause: 0.6,
   lookSweep: 1.1,

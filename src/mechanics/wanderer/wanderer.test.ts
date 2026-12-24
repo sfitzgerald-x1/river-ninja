@@ -1,6 +1,7 @@
 // THE RONIN (class 'wanderer'): the draw slash and its lane, the guard, the shuriken at a runner, two at once, the basics.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Action, EnemySpawn, HitKind, Level, Solid, Zone } from '../../core/contract';
+import { BODY_SIZE } from '../../core/contract';
 import { angleDiff, box3, norm3, Rng, sub3, type Vec3 } from '../../core/math';
 import { arena, flatLevel, solid } from '../archer/testkit';
 import { GameEye } from '../combat/fighter';
@@ -2627,7 +2628,7 @@ describe('the basics', () => {
     const ENDERS: Record<string, string> = {
       lockLane: 'feet, seen', step: 'runs', react: 'heavy', becomeSearching: 'lost', becomeUnaware: 'calm', playerDown: 'down',
       watchFury: 'berserk', watchRespect: 'berserk (with his word on the shared list)', receiveHit: 'dropped (struck out of hiding)', furyHit: 'dropped (a heavy blow while he is berserk)', takeBack: 'all who call it',
-      runAction: 'a throw: no tell of a slash', die: 'dies', retire: 'retired', callOff: 'off',
+      runAction: 'a throw: no tell of a slash', die: 'dies', retire: 'retired', callOff: 'off', enter: 'entrance (enter calls off any open warning)',
     };
     it('each method that can end a tell has its way below', () => {
       const found = new Set<string>();
@@ -3610,5 +3611,166 @@ describe('the basics', () => {
     });
     expect(w.r[0].stats.draws).toBeGreaterThan(1);
     expect(w.r[0].stats.cuts).toBeGreaterThan(0);
+  });
+});
+
+describe('KEEPER ENTRANCE (garden battle: enter / skipEnter)', () => {
+  const CLEAR = W.radius + BODY_SIZE.player.radius;
+  /** The bridge: a deck 0.5 m up, 4 m wide, its middle at z = 0. */
+  const bridge = () => flatLevel([solid(box3(-2, 0, -9, 2, 0.5, 9))]);
+  const MID = P(0, 0, 0.5);
+  const steps = (secs: number) => Math.ceil(secs * 60 - 1e-6);
+  const apart = (w: World, r: WandererActor) => Math.hypot(w.player.pos.x - r.pos.x, w.player.pos.z - r.pos.z);
+  const facing = (w: World, r: WandererActor) => Math.abs(angleDiff(r.yaw, yawToward(r.pos, w.player.pos)));
+  /** Over, and ready to fight: nothing has begun yet. */
+  const ready = (w: World, r: WandererActor, what: string) => {
+    expect(r.awareness(), what).toBe('alert');
+    expect(r.guard(), what).toBe('deflect');
+    expect(r.view().stance, what).toBe('guard');
+    expect(act(r), what).toBe('none');
+    expect(r.attacking(), what).toBe(false);
+    expect(Math.hypot(r.vel.x, r.vel.y, r.vel.z), what).toBe(0);
+    expect(facing(w, r), what).toBeLessThan(0.2);
+  };
+  /** A light blow glances off his guard, a heavy one breaks it: as ever. */
+  const fights = (w: World, r: WandererActor, what: string) => {
+    const hp = r.hp();
+    expect(strike(w, r, 'swipe'), what).toMatchObject({ applied: false, deflected: true });
+    expect(strike(w, r, 'heavy', { heavy: true, pierce: true }), what).toMatchObject({ applied: true, damage: 10 });
+    expect(r.hp(), what).toBe(hp - 10);
+    expect(act(r), what).toBe('stagger');
+  };
+  const BLOWS: [HitKind, Partial<MechanicsHitInfo>][] = [['swipe', {}], ['heavy', { heavy: true, pierce: true }], ['shuriken', {}], ['spin', {}], ['legSweep', {}], ['launcher', { pierce: true }], ['fire', { thrown: true }]];
+
+  it('20 plays with the player on the middle of the bridge: nobody is hurt, nothing is parried or announced, he stops short, and then he fights', () => {
+    for (let k = 0; k < 20; k++) {
+      const side = k % 2 ? -1 : 1;
+      const from = P(((k % 5) - 2) * 0.5, side * (1.8 + k * 0.33), 0.5);
+      const swings = k % 4 >= 2; // (the player's own sword; else blows of every kind delivered to him)
+      const what = `play ${k}`;
+      const w = mk([ronin(50 + k, P(0, 8, 0.5))], MID, bridge());
+      const r = w.r[0];
+      if (k >= 10) w.run(0.5); // (some have stood there for a while, some have never taken a step)
+      const dur = r.enter(w.ctx(), from, MID);
+      expect(dur, what).toBeGreaterThanOrEqual(2 - 1e-9);
+      expect(dur, what).toBeLessThanOrEqual(3 + 1e-9);
+      expect(Math.hypot(r.pos.x - from.x, r.pos.z - from.z), what).toBeLessThan(1e-6);
+      const hp = r.hp();
+      const log = w.log.length;
+      const anims = new Set<string>();
+      const n = steps(dur);
+      let drawn = 0;
+      for (let i = 0; i < n; i++) {
+        w.step(swings && i % 20 === 0 ? w.input(['attack'], ['attack']) : w.input());
+        const d = apart(w, r);
+        if (!swings) expect(d, `${what}, step ${i}`).toBeGreaterThanOrEqual(CLEAR + 0.3);
+        else if (d < CLEAR + 0.39) // (the swing's own step brought the player nearer: he comes no nearer himself)
+          expect((r.vel.x * (w.player.pos.x - r.pos.x) + r.vel.z * (w.player.pos.z - r.pos.z)) / d, `${what}, step ${i}`).toBeLessThanOrEqual(1e-6);
+        expect(r.attacking(), what).toBe(false);
+        expect(r.pos.y, what).toBeGreaterThan(0.45);
+        if (i === n - 1) break; // (over on this very step)
+        const v = r.view();
+        anims.add(v.anim);
+        if (v.anim === 'alerted') {
+          expect(v.animProgress, what).toBeGreaterThanOrEqual(drawn);
+          drawn = v.animProgress;
+          expect(Math.hypot(r.vel.x, r.vel.z), what).toBe(0);
+        }
+        expect(r.guard(), what).toBe('open');
+        expect(v.signHidden, what).toBeUndefined();
+        expect(v.telegraph, what).toBeUndefined();
+        expect(v.parry, what).toBeUndefined();
+        if (!swings && i % 6 === 0) {
+          const [kind, extra] = BLOWS[(i / 6) % BLOWS.length];
+          const res = strike(w, r, kind, extra);
+          expect(res, `${what}, ${kind}`).toMatchObject({ applied: false, damage: 0 });
+          expect(res.deflected, `${what}, ${kind}`).toBeFalsy();
+        }
+      }
+      expect(anims.has('walk'), what).toBe(true);
+      expect(drawn, what).toBeGreaterThan(0.9);
+      const seen = w.log.slice(log);
+      expect(seen.filter((e) => e.type === 'enemyTelegraph'), what).toHaveLength(0);
+      expect(seen.filter((e) => e.type === 'hit' && (e.p.targetId === w.player.id || e.p.targetId === r.id)), what).toHaveLength(0);
+      expect(seen.filter((e) => e.type === 'deflect' && e.p.guard === true), what).toHaveLength(0);
+      expect(r.hp(), what).toBe(hp);
+      expect(r.stats.blocks, what).toBe(0);
+      ready(w, r, what);
+      fights(w, r, what);
+    }
+  });
+
+  it('nobody in the way: he walks all the way, and turns to the player', () => {
+    const w = mk([ronin(50, P(0, 8, 0.5))], P(0, -5, 0.5), bridge());
+    const r = w.r[0];
+    const dur = r.enter(w.ctx(), P(0, 5, 0.5), MID);
+    for (let i = 0; i < steps(dur); i++) w.step();
+    expect(Math.hypot(r.pos.x - MID.x, r.pos.z - MID.z)).toBeLessThan(0.05);
+    ready(w, r, 'the free bridge');
+  });
+
+  it('skipEnter: at any moment of it he stands at its end, short of a player who is there, and fights at once', () => {
+    for (const he of [MID, P(0, -4, 0.5)])
+      for (const after of [0, 0.3, 1, 1.9]) {
+        const what = `player at z ${he.z}, after ${after} s`;
+        const w = mk([ronin(50, P(0, 8, 0.5))], he, bridge());
+        const r = w.r[0];
+        r.enter(w.ctx(), P(0, 4, 0.5), MID);
+        w.run(after);
+        r.skipEnter(w.ctx());
+        if (he === MID) {
+          expect(apart(w, r), what).toBeGreaterThanOrEqual(CLEAR + 0.3);
+          expect(apart(w, r), what).toBeLessThan(CLEAR + 0.6);
+        } else expect(Math.hypot(r.pos.x - MID.x, r.pos.z - MID.z), what).toBeLessThan(1e-6);
+        expect(r.pos.y, what).toBeCloseTo(0.5, 1);
+        ready(w, r, what);
+        fights(w, r, what);
+      }
+  });
+
+  it('begun in the middle of a warning, it takes the warning back and frees the shared turn', () => {
+    const spawn = ronin(50, P(0, 8));
+    const level: Level = { ...flatLevel(), battles: [{ groupId: 5, gap: 0.4 }] };
+    level.spawns = { ...level.spawns, enemies: [spawn] };
+    const w = mk([spawn], P(0, 0), level);
+    const r = w.r[0];
+    w.alertAll();
+    expect(until(w, () => act(r) === 'drawTell')).toBe(true);
+    const turn = squadFor(w.sim.physics, 5).turn!;
+    expect(turn.current()).toBe(r.id);
+    const dur = r.enter(w.ctx(), P(0, 6), P(0, 2));
+    expect(r.attacking()).toBe(false);
+    expect(turn.current()).toBeNull();
+    const n = hurts(w).length;
+    for (let i = 0; i < steps(dur); i++) {
+      w.step();
+      expect(turn.current()).toBeNull();
+    }
+    expect(hurts(w)).toHaveLength(n);
+    ready(w, r, 'after a warning');
+    expect(until(w, () => r.attacking(), 12)).toBe(true); // (and his turn comes again)
+    expect(turn.stats).toMatchObject({ overran: 0, clashes: 0 });
+  });
+
+  it('CONTROL: without an entrance nothing of it is ever run: the duel is the same step for step', () => {
+    const duel = (skip: boolean) => {
+      const w = mk([ronin(50, P(0, 8))], P(0, 0));
+      const r = w.r[0];
+      manyHearts(w);
+      w.alertAll();
+      const trace: string[] = [];
+      let k = 0;
+      w.run(20, () => (k++ % 45 === 0 ? w.input(['attack'], ['attack']) : w.input()), () => {
+        const c = w.ctx();
+        if (skip) r.skipEnter(c); // (none under way: it must change nothing)
+        const v = r.view();
+        trace.push([r.awareness(), act(r), r.guard(), v.anim, v.animProgress, v.stance, r.pos.x, r.pos.y, r.pos.z, r.vel.x, r.vel.z, r.yaw, r.hp()].join(' '));
+      });
+      expect((r as unknown as { entrance: unknown }).entrance).toBeNull();
+      return { trace, stats: JSON.stringify(r.stats), events: w.log.map((e) => `${e.type} ${e.time}`) };
+    };
+    const plain = duel(false);
+    expect(duel(true)).toEqual(plain);
+    expect(plain.trace.some((t) => t.includes('drawTell') || t.includes('cutTell'))).toBe(true);
   });
 });
