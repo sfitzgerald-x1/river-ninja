@@ -2,7 +2,8 @@ import * as T from 'three';
 import { smoothstep } from '../../core/math';
 import { inkUniforms, inkWash } from '../ink';
 import { joints as sockets } from './model';
-import { templeWash, plume, steel } from './shogun';
+import { lastSection, templeWash, plume, steel, stroke as templeStroke } from './shogun';
+import { masterPointZ } from './dimensions';
 import { wandererWash } from './wanderer';
 import { blossomFur, gardenWash } from './gardenInk';
 import { shatter } from './fracture';
@@ -448,11 +449,25 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
             }
           #endif
           #ifdef TEMPLE
-            // The ink socket starts at the physical tip and has zero
-            // scale when idle. Share just its root ring, never its span.
-            if(swatch.y==${steel}. && uv.y==1.) {
+            if(swatch.y==${steel}. || swatch.y==${templeStroke}.) {
+              mat4 blade=sockets[${sockets.indexOf('sword')}];
               mat4 edge=sockets[${sockets.indexOf('offhand')}];
-              p=joint[3].xyz+joint[2].xyz*position.z+mat3(edge)*vec3(position.xy,0.);
+              bool ink=swatch.y==${templeStroke}.;
+              float span=length(edge[2].xyz);
+              st.y=ink?position.z*span:(position.z-${masterPointZ})*length(blade[2].xyz);
+              // Keep a full-width root. In the last few cm of retraction
+              // slide it one ring back so the ink forms the resting point.
+              // At zero span the last steel triangle takes over exactly.
+              if(ink || uv.y==1.) {
+                if(span>0.) {
+                  float close=1.-smoothstep(0.,.09,span);
+                  float t=ink?position.z:0.;
+                  vec2 radius=position.xy*mix(vec2(1.),vec2(${lastSection.depth},${lastSection.width}),close);
+                  vec3 inset=vec3(0.,${lastSection.y},${lastSection.z})*(close*(1.-t));
+                  p=edge[3].xyz+edge[2].xyz*t+mat3(blade)*(inset+vec3(radius,0.));
+                  st.y+=inset.z*length(blade[2].xyz);
+                } else if(!ink) p=blade[3].xyz+blade[2].xyz*position.z;
+              }
             }
           #endif
           vec3 norm=normalize(mat3(joint)*clothNormal);
