@@ -37,10 +37,10 @@ it('clears both sides of a stack in front of the body, with a feathered rim and 
   const c=new LooseCover();
   c.update(eye,[player],.1,signal);
   for(const p of [foot,back,new Vector3(0,2,-2)]) expect(c.openAt(p)).toBe(1);
-  const edge=c.openAt(new Vector3(.45,1,-2));
+  const edge=c.openAt(new Vector3(1.1,1,-2));
   expect(edge).toBeGreaterThan(0);
   expect(edge).toBeLessThan(1);
-  for(const p of [new Vector3(.5,1,-2),new Vector3(2,1,-2),new Vector3(0,0,.1),eye]) expect(c.openAt(p)).toBe(0);
+  for(const p of [new Vector3(1.5,1,-2),new Vector3(2,1,-2),new Vector3(0,0,.1),eye]) expect(c.openAt(p)).toBe(0);
 });
 
 it('keeps idle and crouching ambushers covered during opening and release, including on overflow',()=>{
@@ -82,7 +82,7 @@ it('hides the side-on red ninja’s moving scarf without closing the opposite fi
       exposed++;
       expect(cover.openAt(point)).toBe(0);
     }
-    if(frame>=6) expect(cover.openAt(new Vector3(.4,2/3,-2))).toBe(1);
+    if(frame>=6) expect(cover.openAt(new Vector3(.8,2/3,-2))).toBe(1);
   }
   scarf.dispose(); brush.dispose();
   expect(exposed).toBeGreaterThan(0);

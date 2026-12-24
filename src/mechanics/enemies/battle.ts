@@ -5,7 +5,7 @@ import { boxCenter, distXZ, forwardFromYaw, yawOf, type Box3, type Vec3 } from '
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { isArcher } from '../archer';
 import { isPhantom } from '../phantom';
-import { battleOf, companiesOf, edgeBetween, groundParts, onActiveGround, onGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, struckStandingBy, type BattleCompany } from '../shared/battle';
+import { battleOf, companiesOf, edgeBetween, groundParts, onActiveGround, onGround, setActiveActGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, struckStandingBy, type BattleCompany, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
 import type { HitResultEx } from '../shared/damage';
 import { isBossActor } from '../shared/enemy';
 import { arriveOnCap } from '../shared/kinematics';
@@ -45,7 +45,16 @@ export const GARDEN = {
   act3: { reds: 4, whites: 2, sorcerers: 1 },
   act4: { wisps: 3, whites: 2, reds: 2 },
   /** s from a keeper's fall to the next act and its entrance. */
-  actGapSec: 1.0,
+  actGapSec: 4,
+  /** (acts with a ground of their own) s to walk over as one opens, in which the clock outside stands; over as soon as he is on it. */
+  actGraceSec: 4,
+  /** (an act's `second`) the two change places after so many hits on the one who fights, or after so many s. */
+  duelSwapHits: 3,
+  duelSwapSec: 12,
+  /** (the garden by quarters) one archer of an act shoots at a time: the next one after her shot, or after so many s without one. */
+  archerSec: 6,
+  /** (the garden by quarters) whites up at a time: while a keeper of their act lives, and after. */
+  whitesUp: { kept: 1, after: 2 },
   /** At most so many of the acts' people on the floor at once, the keeper among them. */
   floorRedsCap: 8,
   /** Down the walls they come this many at a time as places free below floorRedsCap; the rest wait on the wall in plain view. */
@@ -66,7 +75,7 @@ export const GARDEN = {
 } as const;
 /** AN ACT, as the garden reads it. `Battle.waves[k].ids` are those of acts[k] who come down the walls; `company` are its others (through the gate, on the wall-walk, warping
  *  in). `caster`: the one of `company` who warps in, and to whom every second turn of the far lane belongs (turn.ts farShare). (The two are not in the contract yet: ACTS_C.md.) */
-export type GardenAct = NonNullable<Battle['acts']>[number] & { company?: readonly number[]; caster?: number };
+export type GardenAct = GardenActV2 & { company?: readonly number[]; caster?: number };
 /** Outside with a free first stretch (e.g. pagoda rooms & stair up to `below`; Lead 1c60b269): not in `ground`, first `grace` s (default 2.5) of each visit do not count toward the 10 s outside clock. */
 export interface BattlePassage { readonly boxes: readonly Box3[]; readonly below?: number; readonly grace?: number }
 /** (until `passage` is in contract.ts) */
@@ -77,8 +86,8 @@ export interface WaveCall { groupId: number; wave: number; ids: readonly number[
 export interface ArrivalCall { groupId: number; act: number; ids: readonly number[]; caster?: number }
 /** An act with a keeper has opened in this step. The game may show it: holdEntrance() now, the keeper's own enter(), releaseEntrance() at its end. If it does not, he simply fights. */
 export interface EntranceCall { groupId: number; act: number; keeper: number }
-/** Active outside-the-ground countdown from the exact clock that resets a battle (`Battles.away()`). */
-export interface BattleAway { groupId: number; left: number; of: number; visit: number }
+/** Active outside-the-ground countdown from the exact clock that resets a battle (`Battles.away()`). `warning`: he is on the strip round the ground (Battle.strip), still in the fight, and the clock stands. */
+export interface BattleAway { groupId: number; left: number; of: number; visit: number; warning?: boolean }
 /** What a step hands the game. All but `reset` and `won` are there only when there are any. `breakOff`: they fight no more, let them leave the way they came. That is whoever is left
  *  of an act's company as its keeper falls (also one called and still on the wall), and everybody left as the battle is won. Each is named once. */
 export interface BattleStep {
@@ -91,17 +100,23 @@ export interface BattleStep {
 }
 /** What is wrong with a battle's acts and waves, a plain sentence each (for shared/battle.ts battleProblems); empty: nothing, or it has none. */
 export function gardenProblems(b: Battle): string[] {
-  if (!b.acts && !b.waves) return [];
+  const { starts, strip } = b as GardenBattleV2;
+  if (!b.acts && !b.waves && !starts && strip === undefined) return [];
   const out: string[] = [], name = `Battle ${b.groupId}`, acts: readonly GardenAct[] = b.acts ?? [], waves = b.waves ?? [];
-  const keepers = acts.flatMap((a) => (a.keeper === undefined ? [] : [a.keeper])), others = [...waves.flatMap((w) => w.ids), ...acts.flatMap((a) => [...(a.company ?? [])])];
+  const keepers = acts.flatMap((a) => (a.keeper === undefined ? [] : [a.keeper])), others = [...waves.flatMap((w) => w.ids), ...acts.flatMap((a) => [...(a.company ?? []), ...(a.second === undefined ? [] : [a.second])])];
   if (!b.ground) out.push(`${name} has acts but no ground.`);
   if (b.companies || b.wisps || b.standBy) out.push(`${name} has acts, so it can have neither companies nor wisps nor anyone who stands by.`);
-  if (!acts.length) out.push(`${name} has waves but no acts.`);
+  if (!acts.length) out.push(`${name} has ${b.waves ? 'waves' : 'starts or a strip'} but no acts.`);
+  if (strip !== undefined && !(strip > 0)) out.push(`${name}: its strip is ${strip} m wide.`);
+  const first = acts[0]?.ground ?? b.ground;
+  if (starts && first && !onGround(first, (starts.min.x + starts.max.x) / 2, (starts.min.z + starts.max.z) / 2)) out.push(`${name}: the mark it starts from is not on the ground of its first act.`);
   acts.forEach((a, i) => i > 0 && a.keeper === undefined && out.push(`${name}: act ${i + 1} has no keeper; only the first may do without.`));
   if (!keepers.length) out.push(`${name} has no keeper, so it can never be won.`);
   if (waves.length > acts.length) out.push(`${name} has ${waves.length} waves, but at most one an act.`);
   acts.forEach((a, i) => {
-    const wall = waves[i]?.ids.length ?? 0, all = wall + (a.company?.length ?? 0) + (a.keeper === undefined ? 0 : 1);
+    const wall = waves[i]?.ids.length ?? 0, all = wall + (a.company?.length ?? 0) + (a.keeper === undefined ? 0 : 1) + (a.second === undefined ? 0 : 1);
+    if (a.second !== undefined && a.keeper === undefined) out.push(`${name}: act ${i + 1} has a second but no keeper.`);
+    if (a.press !== undefined && !(a.press >= 1)) out.push(`${name}: act ${i + 1} lets ${a.press} press him.`);
     if (i === 0 && a.keeper === undefined && waves[i] && wall !== GARDEN.act1WaveSize) out.push(`${name}: wave ${i + 1} is ${wall} reds, not ${GARDEN.act1WaveSize}.`);
     if (all > GARDEN.floorRedsCap) out.push(`${name}: act ${i + 1} is ${all} people, but the floor takes ${GARDEN.floorRedsCap}.`);
     if (a.caster === undefined) return;
@@ -160,14 +175,52 @@ class Garden {
   private readonly broken = new Set<number>();
   /** whose act or turn to come has not come: they stand by, and no blow makes them join (setCompanyWaits) */
   private readonly waiting = new Set<number>();
-  constructor(private readonly groupId: number, private readonly ground: readonly Box3[], private readonly acts: readonly GardenAct[], private readonly waves: readonly { ids: readonly number[] }[], private readonly far: ReadonlySet<number>) {
+  // THE GARDEN BY QUARTERS (shared/battle.ts GardenBattleV2). `quarters`: does it name any of those fields? Without one nothing below is ever touched.
+  private readonly quarters: boolean;
+  /** does its ground change while it is fought: a mark, a strip, or an act with a ground of its own? */
+  private readonly moves: boolean;
+  /** the ground of all acts together: where people come down */
+  private readonly floor: readonly Box3[];
+  private readonly seconds: ReadonlySet<number>;
+  /** s left to walk over to the ground of the act that has just opened; and has he been there since (`met`), so that its people know of him? */
+  private grace = 0;
+  private met = true;
+  /** the keeper and his second: who of them fights (`on`), since when, the hits on him, his health a step ago */
+  private duel: { on: number; t: number; hits: number; hp: number } | null = null;
+  /** the other one as he stands by (setStandsBy), with his health then; null: nobody does */
+  private standing: { id: number; hp: number } | null = null;
+  /** the archer whose turn to shoot it is, since when, and is she at it; the others are held */
+  private bow: { id: number; t: number; shot: boolean } | null = null;
+  private readonly benched = new Set<number>();
+  /** the whites who have been let go at him */
+  private readonly whites = new Set<number>();
+  constructor(private readonly groupId: number, private readonly ground: readonly Box3[], private readonly acts: readonly GardenAct[], private readonly waves: readonly { ids: readonly number[] }[], private readonly far: ReadonlySet<number>, private readonly spec: Battle) {
     this.keepers = new Set(acts.flatMap((a) => (a.keeper === undefined ? [] : [a.keeper])));
+    this.seconds = new Set(acts.flatMap((a) => (a.second === undefined ? [] : [a.second])));
     this.byWall = new Set(waves.flatMap((w) => w.ids));
     acts.forEach((_, k) => this.roster(k).forEach((id) => this.actOf.set(id, k)));
+    const { starts, strip } = spec as GardenBattleV2, own = acts.flatMap((a) => a.ground ?? []);
+    this.floor = own.length ? [...ground, ...own] : ground;
+    this.moves = !!starts || !!strip || own.length > 0;
+    this.quarters = this.moves || acts.some((a) => a.second !== undefined || !!a.ends || a.press !== undefined);
   }
-  /** All of them: the keepers and whoever comes with an act. */
+  /** All of them: the keepers, their seconds and whoever comes with an act. */
   ids(): number[] {
-    return [...this.keepers, ...this.actOf.keys()];
+    return [...this.keepers, ...this.seconds, ...this.actOf.keys()];
+  }
+  /** The ground of the act that is open. */
+  here(): readonly Box3[] {
+    return this.acts[this.act - 1]?.ground ?? this.ground;
+  }
+  /** Each step: may he still walk over to the act's ground at no cost? It ends for good as he is on it, the strip not counting. */
+  walksOver(dt: number, he: Vec3 | undefined): boolean {
+    if (this.grace <= 1e-9) return false;
+    if (he && onGround(this.here(), he.x, he.z)) {
+      this.grace = 0;
+      return false;
+    }
+    this.grace -= dt;
+    return true;
   }
   private roster(k: number): number[] {
     return [...(this.waves[k]?.ids ?? []), ...(this.acts[k]?.company ?? [])];
@@ -182,16 +235,40 @@ class Garden {
     this.called.clear();
     this.landed.clear();
     this.broken.clear();
+    this.grace = 0;
+    this.met = true;
+    this.duel = this.bow = null;
+    this.whites.clear();
+  }
+  /** Is `id` in any act's company or wave (brought in when its act opens, not pre-spawned at level load)? */
+  deferred(id: number): boolean {
+    return this.actOf.has(id);
   }
   /** Is it a fault if this one is not in the game? (One of a company comes with his act and takes his time, and leaves as it breaks.) */
   expects(id: number): boolean {
-    return !this.actOf.has(id) || (this.landed.has(id) && !this.broken.has(id));
+    return !this.broken.has(id) && (!this.actOf.has(id) || this.landed.has(id));
   }
-  /** Its last keeper has fallen: whoever is left does not matter. */
-  done(fallen: ReadonlySet<number>): boolean {
+  /** Its last keeper has fallen: whoever is left does not matter, unless the last act ends with all of its people (`ends`). */
+  done(left: readonly Member[], fallen: ReadonlySet<number>): boolean {
     if (!this.keepers.size) return false;
     for (const id of this.keepers) if (!fallen.has(id)) return false;
-    return true;
+    const last = this.acts.length - 1;
+    return this.acts[last].ends !== 'all' || (this.act > last && this.allDown(last, new Set(left.map((a) => a.id)), fallen));
+  }
+  /** Who must have fallen for it to be won. */
+  finals(): Iterable<number> {
+    const last = this.acts.length - 1, { ends, second } = this.acts[last];
+    return ends === 'all' ? [...this.keepers, ...(second === undefined ? [] : [second]), ...this.roster(last)] : this.keepers;
+  }
+  /** Is everybody of this act down? (One who was called and never came is not waited for, as everywhere: GARDEN.arriveSec.) */
+  private allDown(k: number, up: { has(id: number): boolean }, fallen: ReadonlySet<number>): boolean {
+    const { keeper, second } = this.acts[k];
+    return [keeper, second].every((id) => id === undefined || fallen.has(id))
+      && this.roster(k).every((id) => fallen.has(id) || (this.called.has(id) && !this.landed.has(id) && !up.has(id) && !this.coming(id, fallen)));
+  }
+  /** Is he kept from beginning anything by the garden itself, though he does not wait: the second, an archer whose turn it is not? */
+  kept(id: number): boolean {
+    return this.standing?.id === id || this.benched.has(id);
   }
   /** Does he already wait, or has he broken off? Then an entrance changes nothing for him. */
   aside(id: number): boolean {
@@ -199,14 +276,26 @@ class Garden {
   }
   /** Is he of the act that is open: its keeper, or one of its company who has been called? */
   newcomer(id: number): boolean {
-    return this.act > 0 && (id === this.acts[this.act - 1].keeper || (this.actOf.get(id) === this.act - 1 && this.called.has(id) && !this.broken.has(id)));
+    return this.act > 0 && (id === this.acts[this.act - 1].keeper || id === this.second() || (this.actOf.get(id) === this.act - 1 && this.called.has(id) && !this.broken.has(id)));
   }
   /** The keeper of the act that is open; undefined: it has none, or nothing is open. */
   keeper(): number | undefined {
     return this.act > 0 ? this.acts[this.act - 1].keeper : undefined;
   }
-  /** Nobody of it waits any more (it is won, at rest or starts over). */
+  /** ... and his second. */
+  second(): number | undefined {
+    return this.act > 0 ? this.acts[this.act - 1].second : undefined;
+  }
+  /** Nobody of it waits any more (it is won, at rest or starts over), and no act's ground is the battle's. */
   dismiss(world: PhysicsWorld, now: number): void {
+    if (this.moves) setActiveActGround(world, this.groupId, null);
+    if (this.quarters) {
+      const { turn } = squadFor(world, this.groupId);
+      for (const id of [...this.benched, ...(this.standing ? [this.standing.id] : [])]) turn?.hold(id, now);
+      for (const { keeper, second } of this.acts) if (second !== undefined) for (const id of [keeper, second]) if (id !== undefined) setStandsBy(world, id, false);
+      this.benched.clear();
+      this.standing = null;
+    }
     if (!this.waiting.size) return;
     const { turn } = squadFor(world, this.groupId);
     for (const id of this.waiting) {
@@ -220,10 +309,11 @@ class Garden {
     const up = new Map(left.map((a) => [a.id, a]));
     this.t += ctx.dt;
     this.actT += ctx.dt;
+    this.claim(ctx.physics); // (also after a rest)
     // who has come down, and is after him from then on (only those called, never those still waiting on the wall)
     for (const id of this.called.keys()) {
       const a = up.get(id);
-      if (!a || this.landed.has(id) || this.broken.has(id) || !onGround(this.ground, a.pos.x, a.pos.z)) continue;
+      if (!a || this.landed.has(id) || this.broken.has(id) || !onGround(this.floor, a.pos.x, a.pos.z)) continue;
       this.landed.add(id);
       turn?.hold(id, ctx.time + (this.acts[this.actOf.get(id)!].caster === id ? GARDEN.warpQuietSec : BATTLE.joinAfter));
       this.rouse(ctx, a);
@@ -231,30 +321,114 @@ class Garden {
     // THE ACTS
     if (this.act === 0) this.open(ctx, up, turn, out);
     else {
-      const { keeper } = this.acts[this.act - 1];
-      if (keeper !== undefined && fallen.has(keeper)) {
+      const { keeper, ends } = this.acts[this.act - 1], all = ends === 'all';
+      if (all ? this.fellT !== null || this.allDown(this.act - 1, up, fallen) : keeper !== undefined && fallen.has(keeper)) {
         if (this.fellT === null) this.disband(ctx, up, fallen, turn, out);
         this.fellT = this.fellT === null ? 0 : this.fellT + ctx.dt;
       }
       const living = (id: number) => !fallen.has(id) && (up.has(id) || this.coming(id, fallen) || this.wall.includes(id) || this.other.includes(id));
-      const over = keeper === undefined
+      const over = keeper === undefined && !all
         ? this.roster(this.act - 1).filter(living).length <= GARDEN.act2AtReds || this.actT >= GARDEN.act1FallbackSec - 1e-9
         : this.fellT !== null && this.fellT >= GARDEN.actGapSec - 1e-9;
       if (over && this.act < this.acts.length) this.open(ctx, up, turn, out);
     }
     // whose act has not come yet waits, and who of the open one has not been called (also after a rest, or put there by the level)
-    this.acts.forEach(({ keeper }, k) => {
+    this.acts.forEach(({ keeper, second }, k) => {
       if (k < this.act) return;
       if (keeper !== undefined && up.has(keeper)) this.wait(ctx, keeper, turn);
+      if (second !== undefined && up.has(second)) this.wait(ctx, second, turn);
       for (const id of this.roster(k)) if (up.has(id)) this.wait(ctx, id, turn);
     });
     for (const id of [...this.wall, ...this.other]) if (up.has(id)) this.wait(ctx, id, turn);
     this.call(ctx, up, fallen, turn, out);
     this.hush(turn);
+    if (this.quarters && this.act > 0) {
+      this.meet(ctx, up);
+      this.change(ctx, up, fallen, turn);
+      this.bows(ctx, up, turn);
+      this.loose(ctx, up, turn);
+    }
     // THE TURN: whose act it is, who needs a place near him, and whose every second far turn is
-    const now = this.keeper(), caster = this.acts[this.act - 1]?.caster;
-    turn?.stage(now !== undefined && up.has(now) ? now : null, new Set([...this.called.keys()].filter((id) => !this.broken.has(id) && !this.far.has(id) && (!up.has(id) || onFoot(up.get(id)!)))));
+    const now = this.duel?.on ?? this.keeper(), caster = this.acts[this.act - 1]?.caster;
+    turn?.stage(now !== undefined && up.has(now) ? now : null, new Set([...this.called.keys()].filter((id) => !this.broken.has(id) && !this.far.has(id) && (!up.has(id) || onFoot(up.get(id)!)))), this.acts[this.act - 1]?.press);
     turn?.farShare(caster !== undefined && up.has(caster) && this.landed.has(caster) && !this.broken.has(caster) ? caster : null);
+  }
+  private claim(world: PhysicsWorld): void {
+    if (this.moves && this.act > 0) setActiveActGround(world, this.groupId, this.here());
+  }
+  /** AN ACT ON A GROUND OF ITS OWN opened while he was elsewhere, and nobody could be told of him across its edge: they are as he comes. */
+  private meet(ctx: SimContext, up: ReadonlyMap<number, Member>): void {
+    const p = ctx.player;
+    if (this.met || !p || !onActiveGround(ctx.physics, this.spec, p.pos.x, p.pos.z, p.pos.y)) return;
+    this.met = true;
+    for (const [id, a] of up) if (!this.waiting.has(id) && !this.broken.has(id) && (id === this.keeper() || id === this.second() || this.landed.has(id))) this.rouse(ctx, a);
+  }
+  /** THE KEEPER AND HIS SECOND (`second`): one fights, the other stands by, begins nothing and turns the blow that calls him. They change places after so many hits on the one who fights, so many s,
+   *  a blow on the one who stands by, or the fighter's fall. Who has a warning or a strike under way ends it first, and may be hurt until then. */
+  private change(ctx: SimContext, up: ReadonlyMap<number, Member>, fallen: ReadonlySet<number>, turn: SharedTurn | null): void {
+    const { keeper, second } = this.acts[this.act - 1], world = ctx.physics, hp = (a: Member): number => a.hp?.() ?? 1;
+    if (keeper === undefined || second === undefined || this.fellT !== null) return;
+    let d = (this.duel ??= { on: keeper, t: 0, hits: 0, hp: NaN });
+    const he = up.get(d.on), next = d.on === keeper ? second : keeper, fresh = up.get(next);
+    if (he) {
+      d.t += ctx.dt;
+      if (hp(he) < d.hp) d.hits++;
+      d.hp = hp(he);
+    }
+    const marked = struckStandingBy(world, next) !== null, struck = !!fresh && this.standing?.id === next && (marked || hp(fresh) < this.standing.hp);
+    if (fresh && (fallen.has(d.on) || struck || d.hits >= GARDEN.duelSwapHits || d.t >= GARDEN.duelSwapSec - 1e-9)) {
+      if (this.standing && !marked) setStandsBy(world, next, false); // (struck: the mark stays, it turns the rest of that step)
+      this.standing = null;
+      d = this.duel = { on: next, t: 0, hits: 0, hp: hp(fresh) };
+      turn?.hold(next, ctx.time + BATTLE.joinAfter);
+      this.rouse(ctx, fresh);
+    }
+    const rest = d.on === keeper ? second : keeper, a = up.get(rest);
+    if (!a || turn?.holds(rest)) return;
+    if (!this.standing) {
+      setStandsBy(world, rest, true);
+      this.standing = { id: rest, hp: hp(a) };
+    }
+    turn?.hold(rest, Infinity);
+  }
+  /** ONE ARCHER OF AN ACT SHOOTS AT A TIME. The others may begin nothing (the turn's hold alone: they can be hurt as ever). The next one's turn comes when she has shot, has fallen, or found no shot for a while. */
+  private bows(ctx: SimContext, up: ReadonlyMap<number, Member>, turn: SharedTurn | null): void {
+    // (who has been called and is not down yet is held too, and has no turn before she is)
+    const order = this.roster(this.act - 1), all = order.filter((id) => this.called.has(id) && !this.broken.has(id) && up.has(id) && isArcher(up.get(id)!)), ready = all.filter((id) => this.landed.has(id)), b = this.bow;
+    let over = true;
+    if (b && ready.includes(b.id)) {
+      const busy = !!turn?.holds(b.id);
+      b.t += ctx.dt;
+      over = !busy && (b.shot || b.t >= GARDEN.archerSec - 1e-9);
+      b.shot = busy;
+    }
+    if (over) {
+      const i = b ? order.indexOf(b.id) + 1 : 0, id = [...order.slice(i), ...order.slice(0, i)].find((k) => ready.includes(k));
+      this.bow = id === undefined ? null : { id, t: 0, shot: false };
+    }
+    for (const id of all) if (id !== this.bow?.id) {
+      this.benched.add(id);
+      turn?.hold(id, Infinity);
+    } else if (this.benched.delete(id)) turn?.hold(id, ctx.time + BATTLE.joinAfter);
+    for (const id of this.benched) if (!all.includes(id)) this.benched.delete(id);
+  }
+  /** SO MANY WHITES UP AT A TIME (GARDEN.whitesUp): the others of the act wait, as whoever has not been called, and one comes for each that falls. */
+  private loose(ctx: SimContext, up: ReadonlyMap<number, Member>, turn: SharedTurn | null): void {
+    const { keeper, second } = this.acts[this.act - 1], most = [keeper, second].some((id) => id !== undefined && up.has(id)) ? GARDEN.whitesUp.kept : GARDEN.whitesUp.after;
+    const all = this.roster(this.act - 1).filter((id) => this.called.has(id) && !this.broken.has(id) && up.has(id) && isPhantom(up.get(id)!));
+    for (const id of this.whites) if (!all.includes(id)) this.whites.delete(id);
+    for (const id of all) {
+      if (this.whites.has(id)) continue;
+      if (this.whites.size >= most) {
+        this.wait(ctx, id, turn);
+        turn?.hold(id, Infinity); // (one who has just come down was given a shorter one)
+        continue;
+      }
+      this.whites.add(id);
+      if (!this.waiting.has(id)) continue;
+      this.join(ctx, id, up.get(id), turn);
+      this.rouse(ctx, up.get(id)!);
+    }
   }
   /** Called, and not on the floor yet, but not for too long: a place is kept for him. */
   private coming(id: number, fallen: ReadonlySet<number>): boolean {
@@ -264,9 +438,9 @@ class Garden {
   /** WHO COMES NOW: as many as there are places on the floor. Down the walls two at a time, and the next pair when the last is down; by the other ways all at once. */
   private call(ctx: SimContext, up: ReadonlyMap<number, Member>, fallen: ReadonlySet<number>, turn: SharedTurn | null, out: BattleStep): void {
     if (!this.wall.length && !this.other.length) return;
-    const floor = [...this.landed].filter((id) => !this.broken.has(id) && up.has(id) && onGround(this.ground, up.get(id)!.pos.x, up.get(id)!.pos.z)).length, keeper = this.keeper();
+    const floor = [...this.landed].filter((id) => !this.broken.has(id) && up.has(id) && onGround(this.floor, up.get(id)!.pos.x, up.get(id)!.pos.z)).length, keeper = this.keeper(), second = this.second();
     const coming = [...this.called.keys()].filter((id) => this.coming(id, fallen));
-    let room = GARDEN.floorRedsCap - floor - coming.length - (keeper !== undefined && up.has(keeper) ? 1 : 0);
+    let room = GARDEN.floorRedsCap - floor - coming.length - (keeper !== undefined && up.has(keeper) ? 1 : 0) - (second !== undefined && up.has(second) ? 1 : 0);
     const take = (from: number[], most: number): number[] => {
       const k = this.actOf.get(from[0])!, other = from.findIndex((id) => this.actOf.get(id) !== k);
       const ids = from.splice(0, Math.min(most, room, other < 0 ? from.length : other));
@@ -288,8 +462,8 @@ class Garden {
   }
   /** THE KEEPER HAS FALLEN, HIS COMPANY BREAKS: open warnings are over, nobody of it begins anything more, whoever has not been called never comes, and the game lets the rest go. */
   private disband(ctx: SimContext, up: ReadonlyMap<number, Member>, fallen: ReadonlySet<number>, turn: SharedTurn | null, out: BattleStep): void {
-    const ids: number[] = [];
-    for (const id of this.roster(this.act - 1)) if (!fallen.has(id) && !this.broken.has(id)) {
+    const ids: number[] = [], second = this.second();
+    for (const id of [...this.roster(this.act - 1), ...(second === undefined ? [] : [second])]) if (!fallen.has(id) && !this.broken.has(id)) {
       if (this.leave(ctx, id, up.get(id), turn)) ids.push(id);
     }
     if (ids.length) (out.breakOff ??= []).push({ groupId: this.groupId, ids });
@@ -305,6 +479,11 @@ class Garden {
     this.wall = this.wall.filter((k) => k !== id);
     this.other = this.other.filter((k) => k !== id);
     if (this.waiting.delete(id)) setCompanyWaits(ctx.physics, id, false);
+    if (this.standing?.id === id) {
+      setStandsBy(ctx.physics, id, false);
+      this.standing = null;
+    }
+    this.benched.delete(id);
     a?.callOff?.(ctx);
     turn?.hold(id, Infinity);
     return !!a || this.called.has(id);
@@ -325,7 +504,14 @@ class Garden {
     this.act++;
     this.actT = 0;
     this.fellT = null;
+    this.duel = null;
+    this.claim(ctx.physics);
+    if (act.ground) {
+      this.grace = GARDEN.actGraceSec;
+      this.met = false;
+    }
     if (act.keeper === undefined) return;
+    if (act.second !== undefined) this.join(ctx, act.second, up.get(act.second), turn);
     const a = up.get(act.keeper);
     this.join(ctx, act.keeper, a, turn);
     if (a) this.rouse(ctx, a);
@@ -417,7 +603,7 @@ export class Battles {
     this.runs = groups.flatMap((groupId) => {
       const spec = battleOf(level, groupId);
       if (!spec) return [];
-      const garden = spec.acts?.length && spec.ground && !spec.companies?.length ? new Garden(spec.groupId, spec.ground, spec.acts, spec.waves ?? [], new Set(spec.lanes?.far)) : null;
+      const garden = spec.acts?.length && spec.ground && !spec.companies?.length ? new Garden(spec.groupId, spec.ground, spec.acts, spec.waves ?? [], new Set(spec.lanes?.far), spec) : null;
       const ids = level.spawns.enemies.filter((e) => e.groupId === groupId).map((e) => e.id), report: BattleView = { groupId: spec.groupId, state: 'waiting', outside: 0 };
       const ground = spec.ground, keeps = !!spec.keeps && !!ground, rested = { on: false, fallen: 0 };
       const companies = companiesOf(spec)?.map((c): Company => ({ ids: new Set(c.ids), ground: c.ground, down: false })) ?? null;
@@ -529,8 +715,8 @@ export class Battles {
         const fell = run.rested.on ? run.fallen.size > run.rested.fallen : spec.ground && !garden ? left.length !== ids.size : here.some((a) => !left.includes(a) && run.stood.has(a));
         if (!spec.ground && run.again) for (const a of left) if (a.hp && !run.had.has(a.id)) run.had.set(a.id, a.hp());
         const struck = fell || left.some((a) => this.hurt(run, a));
-        // (one in acts begins as he steps on its floor, seen or not)
-        if (!struck && !(garden ? !!ctx.player?.alive() && this.on(run, ctx.player.pos) : this.meets(ctx, run, left))) continue;
+        // (one in acts begins as he steps on its floor, seen or not; one with a mark, `starts`, there and nowhere else, whatever was struck)
+        if ((!struck || (garden && (spec as GardenBattleV2).starts)) && !(garden ? !!ctx.player?.alive() && this.on(run, ctx.player.pos) : this.meets(ctx, run, left))) continue;
         report.state = 'fighting';
         run.rested.on = false;
         coven?.arm(ctx.time);
@@ -555,7 +741,7 @@ export class Battles {
         report.wisps!.risen = coven.risenNow();
       }
       if (spec.standBy || spec.opening) this.rules(ctx, run, left);
-      const done = garden ? garden.done(run.fallen) : run.fallen.size === ids.size;
+      const done = garden ? garden.done(left, run.fallen) : run.fallen.size === ids.size;
       if (garden && !done) garden.step(ctx, left, run.fallen, squadFor(ctx.physics, spec.groupId).turn, out);
       if (done && !coven?.pending(escorts)) {
         report.state = 'won';
@@ -566,12 +752,17 @@ export class Battles {
         if (off?.length) (out.breakOff ??= []).push({ groupId: spec.groupId, ids: off });
         continue;
       }
+      // (deferred groundWhileAlive parts — e.g. Autumn's pagoda archers in acts[2].company — must already be off in Spring/Summer before they arrive, and on as soon as they do)
+      this.syncDeferredParts(ctx.physics, run, left);
       const p = ctx.player, inside = !!p && onActiveGround(ctx.physics, spec, p.pos.x, p.pos.z, p.pos.y);
-      this.closeParts(ctx.physics, run); // (after that look: the step in which the last of them falls still counts as inside)
       // (with companies, the 10 s outside count only on ground of NO company: standing on a fallen company's ground is inside the battle; the Lead c274c8a6)
-      if (!spec.ground || !p || !p.alive() || inside) {
+      // (acts with a ground of their own: as one opens the clock stands a while, wherever he is. On the strip it stands too, and he is warned from the first step)
+      const walks = !!garden?.walksOver(ctx.dt, p?.pos), strip = !walks && !!p && inside && !!garden && !onActiveGround(ctx.physics, spec, p.pos.x, p.pos.z, p.pos.y, false);
+      this.closeParts(ctx.physics, run, left); // (after those looks: the step in which the last of them falls still counts as inside)
+      if (!spec.ground || !p || !p.alive() || inside || walks) {
         run.visit = 0;
         run.passageT = 0;
+        if (strip) this.awayNow ??= { groupId: spec.groupId, left: Math.max(0, BATTLE.outside - report.outside), of: BATTLE.outside, visit: 0, warning: true };
         continue;
       }
       const passages = (spec as BattleWithPassage).passage;
@@ -641,8 +832,9 @@ export class Battles {
     const until = ctx.time + graceS, turn = squadFor(ctx.physics, groupId).turn;
     this.thaw(ctx.physics, run, ctx.time, until);
     const left = ctx.actors.filter((a): a is Member => this.belongs(run, a) && isUp(a as Member));
-    for (const { id } of left) if (!run.garden?.aside(id) && !run.idle.has(id) && !run.standing.has(id)) turn?.hold(id, until);
+    for (const { id } of left) if (!run.garden?.aside(id) && !run.garden?.kept(id) && !run.idle.has(id) && !run.standing.has(id)) turn?.hold(id, until);
     left.find((a) => a.id === run.garden?.keeper())?.skipEnter?.(ctx);
+    left.find((a) => a.id === run.garden?.second())?.skipEnter?.(ctx);
     this.clearRoom(ctx, run, left);
   }
   /** Is this one of the battle's: a member, or one it has raised itself (a wisp)? */
@@ -678,7 +870,7 @@ export class Battles {
   }
   /** Nobody of the new company stands within GARDEN.entranceClear m of the player: who does is moved straight away from him, or as nearly so as there is free floor of its ground. (Where there is none he stays, and is held as all are.) */
   private clearRoom(ctx: SimContext, run: Run, left: readonly Member[]): void {
-    const he = ctx.player, { garden } = run, ground = run.spec.ground;
+    const he = ctx.player, { garden } = run, ground = garden?.here();
     if (!he || !garden || !ground) return;
     const R = GARDEN.entranceClear + 0.25, floor = (x: number, z: number, from: number) => ctx.physics.groundHeight(x, z, from).y;
     for (const a of left) {
@@ -695,11 +887,33 @@ export class Battles {
       }
     }
   }
+  /** Before reading onActiveGround: a groundWhileAlive part whose ids come with an act's company/wave is off before any of them has arrived, and turns on as soon as one is alive in the sim. */
+  private syncDeferredParts(world: PhysicsWorld, run: Run, left: readonly Member[]): void {
+    const g = run.garden;
+    if (!g) return;
+    const up = new Set(left.map((a) => a.id));
+    groundParts(run.spec)?.forEach((part, i) => {
+      if (!part.ids.every((id) => g.deferred(id))) return;
+      const arrived = part.ids.some((id) => up.has(id) || run.fallen.has(id));
+      const off = !arrived;
+      if (off && !run.partsOff.has(i)) {
+        run.partsOff.add(i);
+        setGroundPartOff(world, run.spec.groupId, i, true);
+      } else if (arrived && part.ids.some((id) => up.has(id)) && run.partsOff.has(i)) {
+        run.partsOff.delete(i);
+        setGroundPartOff(world, run.spec.groupId, i, false);
+      }
+    });
+  }
   /** GROUND ONLY WHILE ONE OF THEM LIVES (Battle.groundWhileAlive): once all `ids` of a part have fallen it is outside, from the next step until the attempt starts over.
    *  Whoever else is up there, the Sorceress on her perch, does not keep it. */
-  private closeParts(world: PhysicsWorld, run: Run): void {
+  private closeParts(world: PhysicsWorld, run: Run, left: readonly Member[]): void {
+    const up = new Set(left.map((a) => a.id));
     groundParts(run.spec)?.forEach((part, i) => {
-      if (run.partsOff.has(i) || !part.ids.every((id) => run.fallen.has(id))) return;
+      const done = run.garden && part.ids.every((id) => run.garden!.deferred(id))
+        ? !part.ids.some((id) => up.has(id))
+        : part.ids.every((id) => run.fallen.has(id));
+      if (run.partsOff.has(i) || !done) return;
       run.partsOff.add(i);
       setGroundPartOff(world, run.spec.groupId, i, true);
     });
@@ -772,7 +986,7 @@ export class Battles {
     if (run.report.state === 'waiting' ? run.coven : run.report.state !== 'fighting') return false;
     if (run.lost || !ctx.player?.alive()) return false;
     if (run.garden && (run.report.state !== 'fighting' || !run.garden.keepers.size)) return false;
-    for (const id of run.garden?.keepers ?? run.ids) {
+    for (const id of run.garden?.finals() ?? run.ids) {
       const his = ctx.actors.filter((a): a is Member => a.id === id);
       if (his.some((a) => (a.hp ? a.hp() > 0 : a.alive())) || !(run.fallen.has(id) || his.some((a) => run.stood.has(a)))) return false;
     }
