@@ -59,9 +59,14 @@ export function gardenSeasons(level:Level):GardenSeasons|undefined {
     const band=2+3*smooth(x,gravel.x1,gravel.x1+10)-2*smooth(x,0,15);
     for(let j=0;j<height;j++) {
       const z=near+j*step,rim=smooth(wallDistance(x,z),0,1.25);
-      const east=smooth(x,banks[j]-.6*half,banks[j]+.6*half);
+      // Pin the four banks to their carvings. Ease back to the meandering
+      // boundaries outside the rim; the same field drives the VFX and contacts.
+      const {at,r}=GARDEN_PLAN.seal;
+      const dx=x-at[0],dz=z-at[1],far=smooth(dx*dx+dz*dz,(r+1)**2,(r+12)**2);
+      const east=T.MathUtils.lerp(smooth(dx,-1,1),smooth(x,banks[j]-.6*half,banks[j]+.6*half),far);
       const walk=T.MathUtils.lerp(ice,orchard,east);
-      const north=T.MathUtils.lerp(smooth(z,walk-band,walk+band),1,pines);
+      const bank=T.MathUtils.lerp(smooth(z,walk-band,walk+band),1,pines);
+      const north=T.MathUtils.lerp(smooth(dz,-1,1),bank,far);
       const k=4*(i+j*width);
       // Quantize cumulative weights so that the four bytes sum to exactly 255.
       const south=Math.round(255*rim*(1-north));

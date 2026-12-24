@@ -22,6 +22,16 @@ function court() {
   return level;
 }
 
+it('carries all four seasons to the matching quarters of the round seal',()=>{
+  const field=gardenSeasons(court())!;
+  const {at:[x,z],r}=plan.seal;
+  for(const c of [0,1,2,3] as const) {
+    const offset=(r+.5)/Math.SQRT2;
+    expect(gardenWeight(field,x+(c%2===0?offset:-offset),z+(c<2?-offset:offset),c)).toBe(1);
+  }
+  field.texture.dispose();
+});
+
 it('allocates nothing for the old court; both washes borrow one clamped field only with the new gatehouse',()=>{
   const level=court(),field=gardenSeasons(level)!,a=new T.ShaderMaterial(),b=new T.ShaderMaterial();
   level.solids=[];

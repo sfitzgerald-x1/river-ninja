@@ -33,6 +33,8 @@ function clearances() {
   const paths=gardenPaths().flatMap(p=>segments(p.points,p.width));
   const lanes=[...paths,...segments(stream.line,stream.wide)];
   function clear(x:number,z:number,r:number,tall:boolean) {
+    const {at,r:radius}=plan.seal;
+    if((x-at[0])**2+(z-at[1])**2<(radius+r)**2) return false;
     if(x-r<bounds.x0||x+r>bounds.x1||z-r<bounds.z0||z+r>bounds.z1) return false;
     if(tall&&(overlaps(x,z,r,open)||overlaps(x,z,r,plan.duel))) return false;
     if(keep.some(b=>overlaps(x,z,r,b))||plan.lanterns.some(([u,v])=>Math.hypot(u-x,v-z)<r+.4)) return false;

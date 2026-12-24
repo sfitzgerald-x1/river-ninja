@@ -51,6 +51,8 @@ import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost, matchingPost, portalPosts } from './portal';
 import { treeSight } from './foliageFade';
 import { SwingGate } from './gate';
+import { gardenSeal, type SealSeason } from './gardenSeal';
+import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 import { GardenCues } from './gardenCues';
 import { leafGroup } from './gardenLeaves';
 import { SealedRooms } from './sealedRoom';
@@ -114,6 +116,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private stables: T.Mesh[] = [];
   private tracks?: SnowTracks;
   private seasons?: GardenSeasons;
+  private seal?: ReturnType<typeof gardenSeal>;
   private gardenCues?: GardenCues;
   private gardenTrees?: (eye:T.Vector3)=>void;
   private snowBanks?: ReturnType<typeof snowBanks>;
@@ -760,6 +763,11 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const item of this.root.children) if(item instanceof T.Light) item.layers.enable(GHOST_LAYER);
     scene.add(this.root);
     const grove = this.grove;
+    if(garden && seasons) {
+      const seal=this.seal=gardenSeal(terrain.height(...GARDEN_PLAN.seal.at));
+      this.root.add(seal.mesh);
+      this.ready=Promise.all([this.ready,seal.ready]).then(()=>{});
+    }
     if(this.snowBanks) this.ready=Promise.all([this.ready,this.snowBanks.ready]).then(()=>{});
     // Use the forest’s own cutouts for the 16 garden cultivars; no second fetch.
     const plant=(forest:Promise<Awaited<ReturnType<typeof readForest>>|undefined>)=>{
@@ -836,6 +844,7 @@ export class InkWorldRenderer implements WorldRenderer {
 
   setBerserkerGateOpen(open:boolean) { this.setGardenDoorOpen(1,open); }
   setGardenDoorOpen(group:1|2|3|4,open:boolean) { this.gardenCues?.setGateOpen(open,group); }
+  setGardenSeal(season:SealSeason,strength:number) { this.seal?.set(season,strength); }
   setPagodaLit(lit:boolean) { this.gardenCues?.setLit(lit); }
 
   setBattles(list:readonly BattleView[]) {
@@ -928,6 +937,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(this.seasons) resources.add(this.seasons.texture);
     this.seasons=undefined;
     this.gardenTrees=undefined;
+    this.seal=undefined;
     this.gardenCues=undefined;
     // The original owns the inkMap lease even if only its clones were drawn.
     if (this.formMaterial) resources.add(this.formMaterial);
