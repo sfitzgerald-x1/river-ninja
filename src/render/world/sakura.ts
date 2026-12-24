@@ -5,8 +5,14 @@ import { branchBrush } from './sprig';
 // the trail or the middle of a clearing; 0.1 model units ≈ one metre.
 export const sakuraFork = .25;
 
-export function sakura(seed:number, wall:boolean) {
-  const {rng,turn,up,radial,stroke,tuft,finish}=branchBrush(seed,true);
+export function sakura(seed:number, wall:boolean,tufts?:T.Vector4[]) {
+  const {rng,turn,up,radial,stroke,tuft:paint,finish}=branchBrush(seed,true);
+  // Keep the dense centre of each spray above the root carpet. Shared by
+  // all trees of the same cultivar; no second geometry or texture lookup.
+  function tuft(tip:T.Vector3,a:number,size:number,count:number,flat:number,broken:boolean) {
+    if(tip.y>.1) tufts?.push(new T.Vector4(tip.x,tip.y,tip.z,.8*size));
+    paint(tip,a,size,count,flat,broken);
+  }
   const root=new T.Vector3(0,sakuraFork,0);
   const knot=radial(turn).multiplyScalar(.035); knot.y=.36;
   const peak=radial(turn+1).multiplyScalar(.068); peak.y=.565+(seed%3)*.035;
