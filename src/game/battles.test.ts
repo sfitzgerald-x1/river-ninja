@@ -985,4 +985,34 @@ describe('return to the fight (battleAway)', () => {
     p.step();
     expect(p.battles.away()).toBeNull();
   });
+
+  it('with a 4 m warning strip: shows from the first step over the line with stroke held still, and only runs down beyond the strip', { timeout: 60_000 }, () => {
+    const p = page(null, makeLevel({ strip: 4, acts: [{ keeper: 781 }] }));
+    p.go(IN);
+    p.kill(782);
+    p.step();
+    expect(p.state()).toBe('fighting');
+    expect(p.battles.away()).toBeNull();
+
+    // Ground ends at z = 0; z = -2 is inside the 4 m strip -> visible on the VERY FIRST step with warning: true, stroke holds at 10/10 for 2 s
+    p.go(v(0, -2));
+    p.step();
+    expect(p.battles.away()).toEqual({ left: 10, of: 10, warning: true });
+    p.wait(2);
+    expect(p.battles.away()).toEqual({ left: 10, of: 10, warning: true });
+
+    // Back inside -> gone immediately
+    p.go(IN);
+    p.step();
+    expect(p.battles.away()).toBeNull();
+
+    // Beyond the 4 m strip (z = -6): clock runs down after the 1st s, no warning flag
+    p.go(v(0, -6));
+    p.wait(1.5);
+    const beyond = p.battles.away();
+    expect(beyond).not.toBeNull();
+    expect(beyond!.of).toBe(10);
+    expect(beyond!.left).toBeLessThan(9);
+    expect(beyond!.warning).toBeUndefined();
+  });
 });
