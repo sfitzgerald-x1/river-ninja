@@ -16,6 +16,7 @@ import { END_FAILSAFE, FireTell } from './fireTell';
 import { LowFire } from './lowFire';
 import { FireRain } from './fireRain';
 import { RainMarks } from './rainMarks';
+import { EntranceWind, type Slider } from './entranceWind';
 import { FireCages } from './fireCage';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { HuntMarks } from './huntMarks';
@@ -268,6 +269,15 @@ export class InkVfx implements VfxSystem {
   private lowFire?: LowFire;
   private rain?: FireRain;
   private rainMarks?: RainMarks;
+  private readonly gusts = new Set<EntranceWind>();
+  private readonly slides = new Map<number, EntranceWind>();
+  private skippedWind = false;
+  private stopWind() {
+    for (const spray of this.slides.values()) spray.dispose();
+    this.slides.clear();
+    for (const gust of this.gusts) gust.dispose();
+    this.gusts.clear();
+  }
   private cages?: FireCages;
   private readonly cageGround = (x: number, z: number, y: number) =>
     (this.physics ?? this.levelPhysics())?.terrainHeight(x, z) ?? this.sample?.(x, z, y).y ?? y;
@@ -477,6 +487,7 @@ export class InkVfx implements VfxSystem {
   }
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
+    this.stopWind();
     this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.snow.roof?.setCover(this.weatherCover);
     this.enemySwipes?.dispose(); this.enemySwipes = new EnemySwipes(scene, camera, this.strokes.length);
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
@@ -531,6 +542,7 @@ export class InkVfx implements VfxSystem {
   /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
+    this.stopWind();
     this.farSigns.length = this.charges.length = this.glints = 0;
     this.peonySpells.clear();
     this.wave.clear(); this.crest?.dispose(); this.crest = undefined;
@@ -1374,6 +1386,15 @@ export class InkVfx implements VfxSystem {
     for (const unsub of this.off) unsub();
     this.clear();
     this.off = [
+      bus.on('bossEntrance', () => { this.stopWind(); this.skippedWind = false; }),
+      bus.on('bossEntranceCue', e => {
+        if (e.cue === 'skipped') { this.stopWind(); this.skippedWind = true; }
+        if (this.skippedWind || !this.scene) return;
+        if ((e.cue === 'swipe' && (e.id === 'garden-samurai' || e.id === 'garden-ronin')) ||
+            (e.cue === 'wave' && e.id === 'garden-sorceress')) {
+          this.gusts.add(new EntranceWind(this.scene, e, this.level?.solids ?? []));
+        }
+      }),
       ...this.offscreen.attach(bus), ...this.wells.attach(bus, () => this.eventTime?.() ?? this.previousTime ?? 0),
       // A battle starts over while he lives: one swipe of ink at each post, as whoever belongs there stands on it again.
       bus.on('battleReset', e => {
@@ -3037,6 +3058,24 @@ export class InkVfx implements VfxSystem {
     this.huntMarks.follow(this.actorFn);
     const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
     this.previousTime = time;
+    // Entrance holds the simulation clock; frame time still runs unless paused.
+    if (this.camera?.userData.cinematic === false) {
+      if (this.gusts.size || this.slides.size) this.stopWind();
+    } else if (this.camera?.userData.cinematic && this.scene && !this.skippedWind) {
+      for (const v of views) {
+        const s = (v as Slider).winterEntranceS;
+        if (s === undefined || s < 0 || s > .95) continue;
+        let spray = this.slides.get(v.id);
+        if (!spray) this.slides.set(v.id, spray = new EntranceWind(this.scene, { id: 'slide', pos: v.pos }));
+        spray.slide(v,s);
+      }
+      for (const [id,spray] of this.slides) if (!spray.advance(dt)) {
+        spray.dispose(); this.slides.delete(id);
+      }
+    }
+    for (const gust of this.gusts) if (!gust.advance(dt,views)) {
+      gust.dispose(); this.gusts.delete(gust);
+    }
     // Stamped with the end of its step (the event clock); measured against the committed sim time of this render (the
     // HUD does the same): a 1 s hold holds through 60 ticks and ends on the 61st, in both.
     if (this.pendingEnd >= 0 && time - this.pendingAt >= DISENGAGE_HOLD - 1e-9) { const id = this.pendingEnd; this.pendingEnd = -1; this.endEncounter(id); }
