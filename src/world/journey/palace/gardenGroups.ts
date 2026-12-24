@@ -210,7 +210,9 @@ export function placeGardenGroups(level: Level): Battle {
     acts: GROUPS.map((g) => ({
       keeper: first[g - 1], ground: stage.grounds[g], press: g === 4 ? 3 : 4,
       company: [...C[g].keepers.slice(1), ...C[g].door, ...C[g].posted, ...(C[g].caster === undefined ? [] : [C[g].caster as number]), ...(C[g].ghost === undefined ? [] : [C[g].ghost as number])],
-      ...(C[g].caster === undefined ? {} : { caster: C[g].caster as number }), ...(g === 4 ? { second: C[4].keepers[1], ends: 'all' as const } : {}),
+      ...(C[g].caster === undefined ? {} : { caster: C[g].caster as number }), ...(g === 4 ? { ends: 'all' as const } : {}),
+      // (the mains by the Mechanics Lead's table, both ronins at once. Summer's, autumn's and winter's crowds follow; until then these are the companies the user named first)
+      ...(g === 1 ? {} : { mains: g === 2 ? [3110, 3105] : g === 3 ? [3084] : [...C[4].keepers], maxAlive: 16 }),
       // (spring's crowd: it swells as the berserker's health sinks, and is restored once, as one of the two mains falls with the other up)
       ...(g === 1 ? { mains: W.mains, maxAlive: W.maxAlive, swell: { ...W.swell, ids: W.swells }, refill: { ids: W.refill.members.map((m) => m.id), for: W.refill.for, to: W.refill.members.length, from: W.refill.from, batch: W.batch } } : {}),
     })),
