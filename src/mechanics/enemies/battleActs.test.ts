@@ -2520,6 +2520,110 @@ describe('the big waves: a later wave by how many have fallen (`fallenCount`)', 
     expect(w.calls.map((c) => c.ids)).toEqual([[K3], HID]);
     expect([w.calls[0].t, p.fights(K3), p.state(), p.resets]).toEqual([t, true, 'fighting', 0]);
   });
+  /** Bodies the runner never saw alive, as after a sim step in which they came and fell. `copy` -1: a second body under the same id. */
+  const drop = (p: Play, who: number[], copy: 1 | -1 = 1): void => who.forEach((id) => {
+    const m = man(id, 0, 20);
+    m.hp = 0;
+    p.men.set(id * copy, m);
+  });
+  /** The shell, not the fixture's auto-arrival timer, supplies the actors for these calls. */
+  const onTheWay = (): Play => {
+    const p = begin(bigPlay(acts(), HIDES, Infinity));
+    expect(p.arrivals.map((a) => sorted(a.ids))).toEqual([ALL]);
+    return p;
+  };
+  const called = (out: BattleStep) => out.arrivals?.map((a) => a.ids);
+
+  it('who falls in the step he comes, or before he lands, counts, and once though two bodies lie there; the twelfth calls the keeper in that step', () => {
+    // GUARDS Battles.step: `run.fallen` of one called and never seen alive
+    const p = onTheWay();
+    drop(p, [FOD[0]]); // killed between the call and the runner's first sight of him
+    drop(p, [FOD[0]], -1);
+    const rest = [...FOD.slice(1, 6), ...ARCH.slice(0, 6)];
+    for (const id of rest) p.men.set(id, man(id, 0, id === ARCH[5] ? 45 : 20));
+    p.step();
+    fall(p, rest.slice(0, 10));
+    expect(watch(p, 0.1).calls, 'eleven men, twelve bodies').toEqual([]);
+    p.hp(ARCH[5], 0); // seen alive but still off the floor
+    expect(called(p.step()), 'twelve').toEqual([[K2]]);
+    expect(watch(p, 1).calls, 'once').toEqual([]);
+  });
+  it('two felled as they come through the gate start the 40 s clock with the other seven down; both mains can fall and the act ends', () => {
+    const p = onTheWay(), seven = FOD.slice(0, 7);
+    for (const id of seven) p.men.set(id, man(id, 0, 20));
+    p.run(1);
+    fall(p, seven);
+    p.step();
+    drop(p, FOD.slice(7)); // both dead before the runner sees them
+    const ninth = p.t, w = watch(p, 41);
+    expect(w.calls.map(c => c.ids)).toEqual([[K2]]);
+    expect(w.calls[0].t - ninth).toBeCloseTo(40, 6);
+    p.hp(K2, 0);
+    expect(called(p.step())).toEqual([[K3]]);
+    p.hp(K3, 0);
+    expect(p.step().actWon).toEqual([{ groupId: G, act: 1 }]);
+  });
+  it('a called red felled on arrival gets his replacement; the replacement felled on arrival does not keep the act open', () => {
+    const [red, back] = RES, p = begin(bigPlay([{ keeper: K2, mains: [K2, K3], ends: 'all', company: FOD.slice(0, 2),
+      later: [{ ids: [red], from: ['gate'], when: { kind: 'healthAt', id: K2, fraction: 0.5 } }],
+      refill: { ids: [back], for: [red], to: 1, from: ['gate'] },
+    }, { keeper: K4 }], HIDES, Infinity));
+    for (const id of FOD.slice(0, 2)) p.men.set(id, man(id, 0, 20)); // two permitted stragglers
+    p.hp(K2, 50);
+    const group = watch(p, GARDEN.hideSignSec + FIXED_DT);
+    expect(group.calls.map(c => c.ids)).toEqual([[red]]);
+    drop(p, [red]);
+    p.hp(K2, 0);
+    const refill = watch(p, GARDEN.hideSignSec + FIXED_DT);
+    expect(refill.calls.map(c => c.ids)).toEqual([[back]]);
+    drop(p, [back]);
+    p.hp(K3, 0);
+    const won = p.step().actWon;
+    console.log('[battle] healthAt red', group.calls[0].ids, 'refill.for', refill.calls[0].ids, 'act won', won);
+    expect(won).toEqual([{ groupId: G, act: 1 }]);
+  });
+  it('who falls behind the sign, not called yet, is the twelfth', () => {
+    // GUARDS Battles.step: `run.fallen` of one whose sign is shown (Garden.signs)
+    const p = begin(bigPlay([{ mains: [K2, K3], company: ALL, maxAlive: 18, later: [
+      { ids: HID, from: ['gate'], when: { kind: 'allFallen', ids: [FOD[0]] } },
+      { ids: [K2], when: { kind: 'fallenCount', ids: [...ALL, ...HID], count: 12 } },
+      { ids: [K3], when: { kind: 'allFallen', ids: [K2] } },
+    ] }]));
+    land(p);
+    fall(p, [...FOD.slice(0, 6), ...ARCH.slice(0, 5)]);
+    const eleven = p.step();
+    expect([eleven.hideSigns?.map((s) => s.ids), called(eleven)]).toEqual([[HID], undefined]);
+    drop(p, [HID[0]]);
+    expect(called(p.step())).toEqual([[K2]]);
+    expect(watch(p, GARDEN.hideSignSec + 1).calls.flatMap((c) => c.ids), 'once').not.toContain(K2);
+  });
+  it('a new attempt counts from zero, also while the bodies of the old one still lie there', () => {
+    // GUARDS Battles.restart: falls before landing are forgotten, and an old body is no new fall
+    const p = onTheWay(), old = [...FOD.slice(0, 6), ...ARCH.slice(0, 5)];
+    drop(p, old);
+    expect(watch(p, 0.1).calls).toEqual([]);
+    p.w.player.health.hp = 0;
+    expect(p.w.player.alive()).toBe(false);
+    p.step();
+    p.b.restart(G);
+    p.w.player.health.hp = p.w.player.health.max;
+    expect(watch(p, 0.2).calls.map((c) => sorted(c.ids)), 'the company anew').toEqual([ALL]);
+    drop(p, [ARCH[8]]);
+    expect(watch(p, 0.1).calls, 'eleven old, one new').toEqual([]);
+    drop(p, old.slice(0, 10));
+    expect(watch(p, 0.1).calls, 'eleven new').toEqual([]);
+    drop(p, [old[10]]);
+    expect(called(p.step()), 'twelve new').toEqual([[K2]]);
+  });
+  it('`healthAt`: he falls before he lands, and his wave comes in that step, once', () => {
+    // GUARDS Battles.step: `run.fallen` as Garden.setOffByFall reads it
+    const p = begin(bigPlay([{ keeper: K2, mains: [K2, K3], company: FOD.slice(0, 2), later: [{ ids: [K3], when: { kind: 'healthAt', id: FOD[0], fraction: 0.5 } }] }], HIDES, 8));
+    expect(watch(p, 0.1).calls, 'on his way').toEqual([]);
+    drop(p, [FOD[0]]);
+    drop(p, [FOD[0]], -1);
+    expect(called(p.step())).toEqual([[K3]]);
+    expect(watch(p, 1).calls, 'once').toEqual([]);
+  });
   it('all nine bandits down brings him 40 s after the last of them; a new attempt keeps neither falls nor clock', () => {
     // GUARDS Garden.setLater: `orAll`; Garden.reset
     const p = begin(bigPlay(acts()));
