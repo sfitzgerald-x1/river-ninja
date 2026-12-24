@@ -38,6 +38,7 @@ import { Contacts } from './contacts';
 import { strafing } from './steps';
 import { Bow, drawingBow } from './bow';
 import { ArcherStep } from './archerStep';
+import { ArcherLean, leanTarget } from './archerLean';
 
 const actions: Partial<Record<AnimState, string>> = {
   walk: 'Walk_Loop',
@@ -181,6 +182,7 @@ export class Rig {
   private secondary?: T.AnimationAction;
   private bow?: Bow;
   private archerStep?: ArcherStep;
+  private archerLean?: ArcherLean;
   private seat?: CampSeat;
   private blendFromSeat = false;
   ambushRise = false;
@@ -502,6 +504,7 @@ export class Rig {
     if (v.ninjaClass === 'archer') {
       if (drawingBow(v) || a === 'bowRelease') {
         this.strike = 'Idle_Loop'; // recover with the bow lowered
+        if (leanTarget(v)) return this.strike;
         if (a === 'bowRelease') return v.comboIndex > 0 ? 'Bow_RapidShoot_Loop' : 'Bow_Shoot';
         return v.animProgress < 0.48 ? 'Bow_Notch' : 'Bow_Aim_Neutral';
       }
@@ -669,6 +672,8 @@ export class Rig {
     }
     if (this.motion?.rolling) seconds = this.motion.rollPhase * clip.duration;
     if (this.starCatch !== undefined) seconds = 0; // stationary stance under the wrist flick
+    const leaning = leanTarget(v);
+    if (leaning) seconds = 0;
     const changed = this.active?.getClip() !== clip;
     const seal = this.variant === 'shogun' && v.height > 2 && a === 'sit';
     if (seal) seconds = 0;
@@ -719,6 +724,7 @@ export class Rig {
     // He teleports between poses; never crossfade a seated pelvis into the gate guard.
     if (seal || (this.variant === 'shogun' && v.height > 2 && changed && this.blendFromSeat)) this.fade = 1;
     this.blendFromSeat = seal;
+    if (leaning) this.fade = 1; // the lean supplies its own transition from the planted idle
     if (this.fall?.active) this.fade = this.fall.weight;
     if (this.executed) {
       this.fade =
@@ -1353,6 +1359,7 @@ export class Rig {
     this.king?.beforePose(v, this, dt, time);
     this.upper?.begin(v, this, dt);
     this.contacts.restore();
+    this.archerLean?.restore();
     this.heavy?.restore();
     if (this.abilities) this.sampleBase(v, time ?? this.sampledAt + dt);
     this.motion?.restore(this.castBase ?? v.anim, dt);
@@ -1398,7 +1405,8 @@ export class Rig {
     // The motor supplies the base clip, not the stationary cast's facing.
     if (throwing(view) && view.aim && (view.kind !== 'player' || Math.hypot(view.vel.x, view.vel.z) < 0.3))
       this.yaw = yawOf(view.aim);
-    if (v.ninjaClass === 'archer' && (drawingBow(v) || a === 'bowRelease') && v.aim) this.yaw = yawOf(v.aim);
+    const muzzle = leanTarget(v);
+    if (v.ninjaClass === 'archer' && (drawingBow(v) || a === 'bowRelease') && v.aim && !muzzle) this.yaw = yawOf(v.aim);
     const evade = v.kind === 'ninja' && (!v.ninjaClass || v.ninjaClass === 'blade') ? v.starEvade : undefined;
     this.starCatch = a === 'recoil' && evade?.kind === 'parry' ? evade.t : undefined;
     if (this.starCatch !== undefined) this.yaw = evade!.fromYaw;
@@ -1687,7 +1695,8 @@ export class Rig {
     if (v.ninjaClass === 'archer') {
       this.parts.sash.matrixWorld.makeScale(0, 0, 0);
       this.bow ??= new Bow();
-      if (!fitting || !this.ground) this.bow.pose(v, this.parts, step ? up : undefined);
+      if (muzzle) (this.archerLean ??= new ArcherLean(this.nodes)).pose(v, muzzle, this, this.contacts, this.bow);
+      else if (!fitting || !this.ground) this.bow.pose(v, this.parts, step ? up : undefined);
     }
     if (raider) {
       if (!fitting) raider.rest(v, this, dt);

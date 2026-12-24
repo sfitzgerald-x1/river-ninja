@@ -15,6 +15,7 @@ import { Brush, joints, model, type Costume } from './model';
 import { WaistPanels } from './waistPanels';
 import { butcher } from './brute';
 import { Pelt } from './pelt';
+import { Hide } from './hide';
 import { arrowGeometry, drawingBow } from './bow';
 import { unravel } from './unravel';
 import { brushTexture, paint, StrokeWeight, washes } from './paint';
@@ -92,6 +93,7 @@ class ActorInk {
   private edge?: WandererLight;
   private snowPool?: ReturnType<typeof snowShadow>;
   private pelt?: Pelt;
+  private readonly hide?: Hide;
   hearth?: T.Vector4;
   private omen?: T.Vector3;
   private wash;
@@ -344,6 +346,7 @@ class ActorInk {
       scene.add(this.root);
       return;
     }
+    if (variant === 'lieutenant') this.hide = new Hide(g);
     if (variant === 'banditKing') {
       this.pelt = new Pelt();
       const fur = paint(this.wash, this.rig.matrices, false);
@@ -582,6 +585,7 @@ class ActorInk {
     this.waist?.update(this.rig.parts, dt);
     this.root.position.copy(origin);
     this.root.rotation.y = this.rig.yaw;
+    this.hide?.update(this.rig.parts, dt);
     this.wash.charge.value =
       v.anim === 'chargeWindup'
         ? v.charge
