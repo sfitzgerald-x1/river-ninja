@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { Level } from '../../core/contract';
 import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 import { gardenPaths } from '../../world/journey/palace/gardenParts';
+import { doorPlaces } from '../../world/journey/palace/gardenDoors';
 import { palaceLift } from '../../world/journey/palace/graph';
 import { gardenPath, sealJoints } from './gardenPath';
 import { winterGravel } from './gardenGravel';
@@ -29,6 +30,17 @@ function gateFace(group:2|3) {
   const {at:[x,z]}=GARDEN_PLAN.doors.places.find(p=>p.group===group)!;
   return `vec2(${x.toFixed(3)},${z.toFixed(3)})`;
 }
+
+// The season map ends at the garden wall, not the backs of the rooms.
+// Use the full roof footprints (including the passages before the hinges),
+// with 1 mm for interpolated edges. Leave the decks above them exposed.
+const gateRoofs=doorPlaces().map(({group,room:{x0,x1,z0,z1}})=>{
+  const {high,stone}=GARDEN_PLAN.doors;
+  const ceiling=group===4?stone.axle+stone.mouth:high;
+  const centre=`vec2(${((x0+x1)/2).toFixed(3)},${((z0+z1)/2).toFixed(3)})`;
+  const half=`vec2(${((x1-x0)/2+.001).toFixed(3)},${((z1-z0)/2+.001).toFixed(3)})`;
+  return `(height<${ceiling.toFixed(3)} && all(lessThanEqual(abs(p.xz-${centre}),${half})))`;
+}).join(' ||\n      ');
 
 // Pagoda-local light, on the actual snow and stair. Combat marks and
 // footprints still follow the walking field; there is no extra depth pass.
@@ -58,6 +70,10 @@ export const keepersWash=`
       }
     #endif
   #endif
+  bool underGateRoof(vec3 p) {
+    float height=p.y-pagodaFoot.y;
+    return height>=-.05 && (${gateRoofs});
+  }
   bool indoors(vec3 q) {
     return q.y>=-.05 && q.y<9.39 &&
       all(lessThanEqual(abs(q.xz), q.y<4.74 ? vec2(5.92,4.85) : vec2(5.18,4.24)));
