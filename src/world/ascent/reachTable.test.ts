@@ -190,7 +190,7 @@ const WOOD_PINS: Record<number, string> = { 1: 'e644812ce5c66d2e:14870', 2: 'b17
  *  y 51.76; the nearest lies 53 m before his gatehouse and over 100 m from his seal, so nothing was added near the fort.
  *  Seed 1 updated for #653 (the fork in the thousand gates — World Construction's yes, 2026-12-23): one point at (63.5, 429.5) shifted 0.35 m
  *  aside at the same height, count unchanged at 9,414; seeds 2 and 3 keep the valley's values above. */
-// Updated for #804 (mausoleum): +6,102 places under default slideTops:'stand' (standing on mausoleum's shedding roof, flown by Movement Audit: 3.83 m margin, 0 over in 10k); with slideTops:'none' all +6,102 vanish (seed 1: 9,357 vs 9,414 off).
+// Updated for #804 (mausoleum): under default slideTops:'stand', all +6,102 extra places (z 523.6..620.8, past the Ronin's seal z 538.1..544.3) are reached by standing on the mausoleum's shedding roof; with slideTops:'none', 0 places lie past his seal (seed 1: 9,357 vs 9,414 off). WARNING: the mausoleum roof's slideTop and its 3.83 m flown margin (Movement Audit, 10,000 tries, 0 over) are all that hold that way past the Ronin's seal shut.
 const RONIN_PINS: Record<number, string> = { 1: '81cacb04c7ee3136:15516', 2: '8d937b452bca8ab3:15516', 3: 'bd3f4d09aaefa6c7:15532' };
 /** THE WOODS BEHIND THE BANDIT CAMP (#502) round the journey's fort 1, in place of both tables' value there: its trunks stand on 32 /
  *  32 / 33 of the parent's surfaces on seeds 1 / 2 / 3. `journey/campWoods.reach.test.ts` proves it cell by cell: nothing new is
