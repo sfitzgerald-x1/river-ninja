@@ -162,7 +162,9 @@ export const GARDEN_PLAN = {
   border: {
     line: [[110, 862], [100, 863.4], [88, 861], [78, 863], [68, 861.2], [57, 863], [46, 862]] as readonly P2[], wide: 3.6, surface: 67.85, bed: 67.45,
     pool: { x: 46, z: 862, rx: 4, rz: 3, bed: 67.35 }, cascade: { x0: 108.6, z0: 859.5, x1: 112, z1: 864.5, high: 3 },
-    bridge: { x0: 78.8, x1: 81.2, z0: 858.6, z1: 866.4, crown: 0.9 },
+    bridge: { x0: 78.5, x1: 81.5, z0: 858.6, z1: 866.4, crown: 0.9 },
+    /** a fallen mossy trunk, a second way across: its top `up` over the floor, `wide` across */
+    trunk: { from: [93, 865.4] as P2, to: [91, 857.8] as P2, wide: 1, up: 0.3 },
     crossings: [{ from: [57, 865.8], to: [57, 860.2], stones: 5 }, { from: [98, 865.9], to: [98, 860.1], stones: 5 }] as readonly { from: P2; to: P2; stones: number }[],
   },
 
