@@ -26,8 +26,28 @@ export const screenDoor = `
 export const treeSight = screenDoor + bodySight + `
   uniform vec4 groveChest;
   uniform float groveFringe;
+  #ifdef INK_SAKURA
+    uniform vec4 cherryScreen;
+  #endif
   float treeCoverage(vec3 ray) {
-    return 1.-surfaceOpening(ray,groveChest.xyz-cameraPosition,groveChest.w,groveFringe,true);
+    vec3 chest=groveChest.xyz-cameraPosition;
+    float lead=sightLead(ray,chest);
+    if(lead<=0.) return 1.;
+    float d2=dot(ray,ray);
+    float lens=1.-smoothstep(4.,9.,d2);
+    float cut=max(lens,roundOpening(ray,chest,groveFringe));
+    #ifdef INK_SAKURA
+      // The maze fence can press the eye into its cherry screen. Keep
+      // the shorter pre-802 clearance on rays into that disk alone.
+      if(cherryScreen.w>0. && d2<9.) {
+        float t=max(1.,dot(ray.xz,cherryScreen.xy)/max(.00001,dot(ray.xz,ray.xz)));
+        float mask=clamp(cherryScreen.z-length(t*ray.xz-cherryScreen.xy),0.,1.);
+        float left=dot(chest-ray,chest)/length(chest);
+        float close=(1.-smoothstep(.72,1.35,sqrt(d2)))*smoothstep(0.,.32,left);
+        cut=mix(cut,min(cut,close),mask*cherryScreen.w*lens);
+      }
+    #endif
+    return sightCoverage(lead*cut);
   }`;
 
 /** Attach once at build time. No instance uploads for the fade.
@@ -37,6 +57,7 @@ export class FoliageFade {
   readonly survey = { value: false };
   readonly chest = { value: new Vector4(0,0,0,0) };
   readonly fringe = { value: 0 };
+  readonly cherryScreen = { value: new Vector4(0,0,0,0) };
   updateFringe(eye:Vector3,actors:readonly CharacterView[],clearing?:Sphere) {
     // Bound the optional opening by the nearest ray touching a waiting rig,
     // including scarf and weapon. A sentry behind the lens needn't narrow it.
@@ -48,7 +69,8 @@ export class FoliageFade {
     if(clearing) {
       const d=Math.hypot(p.x-clearing.center.x,p.z-clearing.center.z)-clearing.radius;
       edge=1-MathUtils.smoothstep(d,-1.7,-1)+MathUtils.smoothstep(d,40,45);
-    }
+      this.cherryScreen.value.set(clearing.center.x-eye.x,clearing.center.z-eye.z,clearing.radius,1-edge);
+    } else this.cherryScreen.value.w=0;
     for(let i=0;edge && i<actors.length;i++) {
       const a=actors[i];
       if(a.kind==='player' || a.hp<=0 || a.presence===0 || a.awareness==='alert') continue;
@@ -128,6 +150,9 @@ export class FoliageFade {
       if(tree) {
         shader.uniforms.groveChest=this.chest;
         shader.uniforms.groveFringe=this.fringe;
+        if(material.defines?.INK_SAKURA) shader.uniforms.cherryScreen=this.cherryScreen;
+        shader.fragmentShader=shader.fragmentShader.replace('#include <colorspace_fragment>',
+          'gl_FragColor.a*=sightNib;\n#include <colorspace_fragment>');
       }
       shader.fragmentShader = 'flat varying vec2 vGroveBand;\n' + (tree ? treeSight : screenDoor) + '\n' + shader.fragmentShader.replace(shaderMain, `$&
         #ifdef INK_TREE_DOOR
