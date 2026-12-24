@@ -27,6 +27,7 @@ import { GARDEN } from './garden';
 import { gardenDoors } from './gardenDoors';
 import { gardenEdge } from './gardenEdge';
 import { gardenLayouts } from './gardenLayouts';
+import { gardenBorder } from './gardenBorder';
 import { gardenScenes } from './gardenScenes';
 import { gardenWalk } from './gardenWalk';
 import { gardenParts } from './gardenParts';
@@ -532,6 +533,7 @@ const PARTS: [string, (S: Site) => void][] = [
   ['doors', (S) => gardenDoors(S)],
   ['scenes', (S) => gardenScenes(S)],
   ["spring's walk", (S) => gardenWalk(S)],
+  ['river', (S) => gardenBorder(S)],
   ['layouts', (S) => gardenLayouts(S)],
   ['pagoda', (S) => pagoda(S)],
   ['garden', (S) => gardenParts(S)],
