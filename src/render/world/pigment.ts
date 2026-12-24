@@ -1310,7 +1310,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             paperInk*=vec3(1.)+season.r*vec3(.13,.036,-.074)+season.g*vec3(.092,.016,-.044)+season.b*vec3(.036,.018,.034);
           #endif
           #ifdef KEEPERS
-            if(indoors(p-pagodaFoot)) snow=0.;
+            if(indoors(p-pagodaFoot) || underGateRoof(p)) snow=0.;
           #endif
           #ifdef WATCH_BASIN
             // Below the falls the meadow meets the snow along the river,
