@@ -46,6 +46,7 @@ import { POND_CROSSING_ON, POND_SOUTH_ON } from './journey/pondCrossing';
 import { CLEAR_CROWNS_ON } from './journey/sakuraBlend';
 import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
 import { FALLS_HILL_ON } from './fallsHill';
+import { FORK_BANK_ON } from './forkBank';
 import { KING_ROCK_ON } from './kingRock';
 import { PALACE_GROUND_ON } from './relief';
 import { RING_GROUND_ON } from './ringGround';
@@ -84,6 +85,7 @@ const LATER: Record<string, { on: boolean }> = {
   EMPRESS_WOODS_ON,
   FALLS_HILL_ON,
   FAR_BANK_ON,
+  FORK_BANK_ON,
   GATE_TOPS_ON,
   KING_ROCK_ON,
   KNIGHT_POSTS_ON,
