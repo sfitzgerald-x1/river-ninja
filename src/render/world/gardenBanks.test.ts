@@ -50,11 +50,7 @@ it('frames both lakes below the player, leaving every landing, walk, wisp and op
   plantBanks(level,ground,low,field);
   const geometry=low.geometry(),v=geometry.attributes.position;
   const paths=gardenPaths().map(({points,width,main})=>({points,width,main}));
-  const extra:{littleBridge?:{from:P2;to:P2;wide:number};gravel?:Rect;avenue?:Rect}=p;
-  if(extra.littleBridge) {
-    const {from,to,wide}=extra.littleBridge;
-    paths.push({points:[from,to],width:wide,main:false});
-  }
+  const extra:{gravel?:Rect;avenue?:Rect}=p;
   const walks=paths.flatMap(({points,width})=>points.slice(1).map(([x,z],i)=>{
     const [u,w]=points[i];return {u,w,dx:x-u,dz:z-w,r:width/2};
   }));

@@ -23,7 +23,7 @@ const T = 3_600_000, EPS = 1e-6;
 /** the least from a path's middle line to a trunk's middle */
 const OFF_PATH = 1.65;
 const SEASONS = Object.keys(G.trees) as Season[];
-const TREE = 'garden-tree-', ROCK = 'garden-set-rock', BRIDGE = 'garden-little-bridge', STONE = 'garden-step-stone';
+const TREE = 'garden-tree-', ROCK = 'garden-set-rock', STONE = 'garden-step-stone';
 
 const f2 = (v: number) => v.toFixed(2);
 const at3 = (p: Vec3) => `(${f2(p.x)}, ${f2(p.y)}, ${f2(p.z)})`;
@@ -246,31 +246,11 @@ describe("the gardens' own pieces", () => {
     expect(problems(plain(1.05))).toEqual(['out of the rect', 'not slightly uneven']);
   });
 
-  it("the little bridge: from bank to bank, no riser over 0.25 m, its crown in the middle, no rail, the lake's water free under it", () => {
-    const B = G.littleBridge, floorY = P.floor;
-    const problems = (level: Level) => {
-      const planks = tagged(BRIDGE, level).sort((a, b) => a.box.min.x - b.box.min.x), tops = planks.map((s) => s.box.max.y - floorY), n = planks.length, bad: string[] = [];
-      if (Math.abs(planks[0].box.min.x - B.from[0]) > 0.002 || Math.abs(planks[n - 1].box.max.x - B.to[0]) > 0.002) bad.push('not from end to end');
-      if (tops[0] > 0.03 || tops[n - 1] > 0.03) bad.push('a step at its end');
-      if (Math.abs(Math.max(...tops) - B.crown) > 0.002 || tops[(n - 1) / 2] < Math.max(...tops) - EPS) bad.push('its crown');
-      planks.forEach((s, i) => {
-        const next = planks[i + 1];
-        if (s.slideTop) bad.push('he cannot stand on it');
-        if (next && Math.abs(next.box.min.x - s.box.max.x) > EPS) bad.push(`a gap after plank ${i}`);
-        if (next && Math.abs(tops[i + 1] - tops[i]) > 0.25 + EPS) bad.push(`a riser after plank ${i}`);
-        // (over the deep middle of the lake)
-        if (inOval(G.shallow, middle(s)) < 0.8 && s.box.min.y < G.shallow.surface) bad.push(`plank ${i} hangs in the water`);
-      });
-      return bad;
-    };
-    expect(problems(L)).toEqual([]);
-    for (const q of [B.from, B.to]) expect(inOval(G.shallow, q), 'its ends stand on the banks').toBeGreaterThan(1);
-    expect(L.solids.filter((s) => s.tag?.startsWith(BRIDGE)).length, 'no rail').toBe(tagged(BRIDGE).length);
-    // CONTROL: the plank after the crown gone; the crown 0.3 m higher
-    const planks = tagged(BRIDGE).sort((a, b) => a.box.min.x - b.box.min.x), c = (planks.length - 1) / 2, others = (s: Solid) => L.solids.filter((q) => q !== s);
-    expect(problems(withSolids(others(planks[c + 1])))).toContain(`a gap after plank ${c}`);
-    const { min, max } = planks[c].box;
-    expect(problems(withSolids([...others(planks[c]), { ...planks[c], box: box3(min.x, min.y, min.z, max.x, max.y + 0.3, max.z) }]))).toEqual(expect.arrayContaining(['its crown', `a riser after plank ${c}`]));
+  it("no bridge and nothing else stands in the spring lake (the user: \"this bridge in the spring quadrant is pointless, remove it\")", () => {
+    const Q = G.shallow, inLake = (solids: readonly Solid[]) => solids.filter((s) => inOval(Q, middle(s)) < 1 && s.box.max.y > Q.bed + 0.1).map(show);
+    expect(inLake(L.solids)).toEqual([]);
+    // THE CONTROL: a plank over its middle
+    expect(inLake([{ ...L.solids[0], box: box3(Q.x - 1, P.floor - 0.1, Q.z - 0.8, Q.x + 1, P.floor + 0.05, Q.z + 0.8) }]).length).toBe(1);
   });
 
   it("the stepping stones: as many as the plan's, level with the banks, no gap over 0.4 m, on both banks", () => {
@@ -297,7 +277,6 @@ describe("the gardens' own pieces", () => {
 
   it('no gap of 0.5 to 1 m between two pieces', () => {
     const problems = (solids: Solid[]) => solids.flatMap((a, i) => solids.slice(i + 1).flatMap((b) => {
-      if (a.tag === BRIDGE && b.tag === BRIDGE) return []; // (its planks lie one behind the other)
       const d = between(a, b);
       return d >= 0.5 - EPS && d < 1 - EPS ? [`${f2(d)} m: ${show(a)} — ${show(b)}`] : [];
     }));
@@ -381,7 +360,6 @@ function shed(level: Level, s: Solid, n: number, d: number): string | null {
 describe('on his own feet, the bigger garden alone', () => {
   const without = (tag: string) => withSolids(L.solids.filter((s) => s.tag !== tag));
   const WAYS = [
-    { name: 'the little bridge', tag: BRIDGE, ...G.littleBridge, side: G.littleBridge.wide / 2 - BODY.player.radius - 0.1, before: 1 },
     { name: "summer's crossing", tag: STONE, from: G.stream.crossing.from, to: G.stream.crossing.to, crown: 0, side: 0.2, before: 1.5 },
   ];
   for (const { name, tag, from, to, side, before, crown } of WAYS) {

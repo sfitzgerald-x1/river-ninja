@@ -36,7 +36,6 @@ export const GARDEN_PLAN = {
   lake: { x: -3, z: 873, rx: 17.5, rz: 9.6, ice: 66.9 },
   /** the spring corner's small lake: open water, waded everywhere, 0.6 to 0.75 m (an enemy refuses more than 0.9) */
   shallow: { x: 55.6, z: 890.2, rx: 6, rz: 4, bed: 67.2, surface: 67.85 },
-  littleBridge: { from: [49.2, 888.4] as P2, to: [62, 891.8] as P2, wide: 1.6, crown: 0.1 },
   /** summer's stream, from the palace's brook under the south wall into a basin and on; still water, at most 0.4 m deep, the basin 0.5. `crossing`: stepping stones, from bank to bank */
   stream: { line: [[78, 833.5], [76.5, 839], [73.5, 846.5], [70.5, 852.5], [72, 858]] as readonly P2[], wide: 3.6, surface: 67.85, bed: 67.45, basin: { x: 73.5, z: 846.5, rx: 4, rz: 2.8, bed: 67.35 }, crossing: { from: [67.5, 852.3] as P2, to: [73.5, 852.8] as P2, stones: 7 } },
   /** winter's raked gravel (an oval in this rect) and the stones set in it: fifteen in five groups */
@@ -225,7 +224,7 @@ export const GARDEN_PLAN = {
     [[35.95, 861.05], [38.07, 858.93], [43, 854], [48, 849], [52.5, 844.5], [54, 842]], // summer: dead straight from the seal to its door
     [[80, 875.2], [80, 866.4]], [[80, 858.6], [79, 855.6]], // from the lane over the small bridge
     [[98, 878.6], [98, 865.9]], [[98, 860.1], [94, 856.6]], // from the plaza over the far stepping stones
-    [[26.05, 870.95], [23.93, 873.07], [21.4, 876], [20.5, 880.5], [21, 886], [33, 887.6]], // winter: straight out of the seal, then north along the lake
+    [[26.05, 870.95], [23.93, 873.07], [21.4, 876], [20.2, 880.5], [17.6, 885.6], [17, 889], [14, 890.1], [10, 892], [5, 892.6], [0, 893]], // winter: straight out of the seal, then north along the lake to the temple's gate
     [[26.05, 861.05], [23.93, 858.93], [21.81, 856.81], [18.6, 852.4], [15.5, 846.6], [12.6, 843.7], [10, 840.7], [6.4, 840.5], [3, 838.6], [-5, 838.2], [-13, 840.8], [-19, 845], [-19.5, 851], [-15.5, 856], [-19, 858.6], [-26, 858.5], [-32, 857.5]], // autumn
     [[8.5, 859.8], [0, 860.3], [-12, 860.9], [-19.8, 864.4], [-22.6, 873], [-19.8, 883.4], [-10, 889.6], [0, 891.5]], // winter
     [[-32, 857.5], [-44, 856.8], [-51.4, 859.5], [-51.6, 873], [-51, 887], [-43, 893.4], [-31, 891.6], [-25, 888], [-19.8, 883.4]], // west

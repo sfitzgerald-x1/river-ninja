@@ -603,23 +603,22 @@ for (const where of ['alone', 'in the finished level'] as const) describe(`on hi
     const Q = P.shallow, bad: string[] = [];
     let tried = 0;
     for (let n = 0; n < 24; n++) {
-      // (straight through the middle, from as far on the other side as nothing stands in his way: the little bridge lies across the middle, too low to go under, and
-      // there he starts from the water beside it)
+      // (straight through the middle, from as far on the other side as nothing stands in his way)
       const a = (n * Math.PI) / 12, ex = Q.rx * Math.sin(a), ez = Q.rz * Math.cos(a), l = Math.hypot(ex, ez);
       const from = Array.from({ length: 33 }, (_, k): P2 => [Q.x + (k * 0.05 - 0.7) * ex, Q.z + (k * 0.05 - 0.7) * ez]).filter(([x, z]) => wet({ x, y: ph.terrainHeight(x, z), z }));
       if (!from.length) { bad.push(`no water toward (${f2(Q.x + ex)}, ${f2(Q.z + ez)})`); continue; }
       const start = from.find(([x, z]) => !blocked(Q, x, z, ex / l, ez / l));
       if (!start) {
-        // (along the little bridge he comes to its end: he steps onto it there. A lantern on the waterline he goes round)
+        // (a lantern on the waterline and a cherry on the bank he goes round)
         const s = blocked(Q, ...from[from.length - 1], ex / l, ez / l)!;
-        if (s.tag !== 'garden-lantern' && s.tag !== 'garden-little-bridge') bad.push(`toward (${f2(Q.x + ex)}, ${f2(Q.z + ez)}): ${show(s)} in his way`);
+        if (s.tag !== 'garden-lantern' && s.tag !== treeTag('spring')) bad.push(`toward (${f2(Q.x + ex)}, ${f2(Q.z + ez)}): ${show(s)} in his way`);
         continue;
       }
       tried++;
       const why = runsOut(Q, ...start, ex / l, ez / l);
       if (why) bad.push(why);
     }
-    // (at most the two directions of the little bridge's ends, each with its neighbour, have no way of their own)
+    // (at most four of the 24 directions end at a lantern or a trunk)
     expect(tried).toBeGreaterThanOrEqual(20);
     expect(bad).toEqual([]);
   }, T);

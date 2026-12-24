@@ -72,12 +72,12 @@ export function cherryMoss(level:Level,ground:Heightfield,low:Forms):void {
   const {deck,pier}=SCENE_PARTS.path;
   const decks=level.solids.filter(s=>s.tag===deck);
   if(!decks.length) return;
-  const {tiers,shallow:pond,border,littleBridge}=p;
+  const {tiers,shallow:pond,border}=p;
   const rng=new Rng(1741),g=new Strokes(true,new Rng(376));
   const reserved:Rect[]=[p.open,p.duel,p.avenue,p.gravel,...clearings];
   // The seasonal wash finishes inside the north bank.
   const northBank=Math.max(...border.line.map(([,z])=>z))+border.wide/2;
-  const paths=[...gardenPaths(),{points:[littleBridge.from,littleBridge.to],width:littleBridge.wide}];
+  const paths=gardenPaths();
   const lanes=paths.flatMap(({points,width})=>points.slice(1).map(([x,z],i)=>{
     const [u,v]=points[i],dx=x-u,dz=z-v;
     return {u,v,dx,dz,len2:dx*dx+dz*dz||1,half:width/2};

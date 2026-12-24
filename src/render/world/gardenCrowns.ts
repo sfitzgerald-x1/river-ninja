@@ -141,14 +141,13 @@ function highBoughs(t:BigTree) {
 }
 
 // Bring the skirt up gradually rather than clipping the hanging ends in a
-// horizontal plane. The cherry can hang over the pond, never over its bridge.
+// horizontal plane. The cherry can hang over the pond.
 export function clearSkirt(t:BigTree,g:T.BufferGeometry) {
   // Ground clearance only. Let whole sprays cross the rail at every LOD;
   // the shared sight shader opens the foreground, not the crown geometry.
   const p=g.attributes.position,r=bigTrunkRadius(t)+.096;
-  const {shallow:s,littleBridge:b}=plan;
+  const {shallow:s}=plan;
   const top=wallTree(t)?gardenHeight(t):0;
-  const [ax,az]=b.from,dx=b.to[0]-ax,dz=b.to[1]-az;
   for(let i=0;i<p.count;i++) {
     const x=p.getX(i),z=p.getZ(i),h=p.getY(i);
     // Keep the first forks down in the screen rather than stretching the
@@ -160,8 +159,7 @@ export function clearSkirt(t:BigTree,g:T.BufferGeometry) {
     if(h>3.4||Math.hypot(x,z)<=r) continue;
     if(t.kind==='weeping') {
       const u=t.x+x,v=t.z+z;
-      if(((u-s.x)/s.rx)**2+((v-s.z)/s.rz)**2<.87 &&
-        Math.abs((u-ax)*dz-(v-az)*dx)>Math.hypot(dx,dz)*(b.wide/2+.45)) continue;
+      if(((u-s.x)/s.rx)**2+((v-s.z)/s.rz)**2<.87) continue;
     }
     p.setY(i,lowSpray(p.getY(i),root+.01));
   }

@@ -86,7 +86,6 @@ export abstract class GardenKit extends TollKit {
   protected gardenPiece(s:Solid,w:number,h:number,d:number) {
     switch(s.tag) {
       case 'garden-door-house': case 'garden-ledge': return this.doorHouse(s,w,h,d);
-      case 'garden-little-bridge': this.littlePlank(w,h,d); break;
       case 'garden-step-stone': this.streamStone(w,h,d); break;
       case 'garden-bridge': if(s===this.deck) this.arch(s,plan.bridge,this.springY,this.bridgeRail); break;
       case 'border-bridge': if(s===this.borderDeck) this.arch(s,plan.border.bridge,this.borderY,this.borderRail,true); break;
@@ -193,24 +192,6 @@ export abstract class GardenKit extends TollKit {
     }
     this.yaw=0;
     return true;
-  }
-
-  // Shear the boards along the stream bank, rather than turning each
-  // box: adjacent edges meet and every tread keeps its collision height.
-  private littlePlank(w:number,h:number,d:number) {
-    const {from,to}=plan.littleBridge, grade=(to[1]-from[1])/(to[0]-from[0]);
-    const plank=(color:string,z:number,y:number,width:number,thick:number,depth:number)=>{
-      const g=new T.BoxGeometry(width,thick,depth),p=g.attributes.position;
-      for(let i=0;i<p.count;i++) p.setZ(i,p.getZ(i)+grade*p.getX(i));
-      this.add(g,color,0,y,z,1,1,1);g.dispose();
-    };
-    // The low crossing has only 10 cm of timber above the water.
-    plank(pitch,0,h-.07,w,.06,d-.344);
-    plank('#956347',0,h-.02,w-.018,.04,d);
-    for(const sign of [-1,1]) {
-      plank(cinnabar,sign*(d/2-.112),h-.069,w,.058,.12);
-      this.add(stud,iron,0,h,sign*(d/2-.112),.055,.012,.055);
-    }
   }
 
   // Broad flat footing almost to the edge, with a broken bevel down to

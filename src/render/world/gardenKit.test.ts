@@ -169,18 +169,14 @@ it('keeps each distinct outcrop at arrow height and its loose stones below the k
   expect(profiles.size).toBe(plan.rocks.length);
 });
 
-it('lands on every plank and stepping stone and keeps the arch hollow underneath',()=>{
-  const parts=build(gardenLayouts).filter(s=>s.tag==='garden-little-bridge'||s.tag==='garden-step-stone');
+it('lands on every stepping stone',()=>{
+  const parts=build(gardenLayouts).filter(s=>s.tag==='garden-step-stone');
   expect(parts.filter(s=>s.tag==='garden-step-stone')).toHaveLength(plan.stream.crossing.stones);
   const mesh=draw(parts);
   for(const {box:{min:a,max:b}} of parts) {
     const ray=new Raycaster(new Vector3((a.x+b.x)/2,b.y+1,(a.z+b.z)/2),new Vector3(0,-1,0));
     expect(ray.intersectObject(mesh)[0].point.y).toBeCloseTo(b.y,4);
   }
-  const {from,to}=plan.littleBridge;
-  // At the 10 cm crown the underside clears the water by 15 cm.
-  const underneath=new Raycaster(new Vector3((from[0]+to[0])/2,plan.floor-.025,from[1]-1),new Vector3(0,0,1));
-  expect(underneath.intersectObject(mesh)).toHaveLength(0);
   mesh.geometry.dispose();mesh.material.dispose();
 });
 

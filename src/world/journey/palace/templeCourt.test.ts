@@ -225,7 +225,7 @@ describe("the temple's garden, its walls (seed 1)", () => {
 
   it('nothing to stand on in the garden over 68.3 but in the pagoda, on its balcony, on the bridges, on the terrace, on the archers’ stair and walk and on winter’s rocks', () => {
     const MAY = new Set(['pagoda', 'pagoda stair', 'terrace', 'terrace, the way up', 'terrace, the way down', "spring's walk", "summer's tower", 'river', 'doors', 'scenes', ...C.stairs.map((f) => f.name)]);
-    const TAGS = new Set(['court-stair', 'garden-set-rock', 'garden-little-bridge']);
+    const TAGS = new Set(['court-stair', 'garden-set-rock']);
     // (the arched bridge, up to its crown; gate 3's gatehouse stands into the garden with a top nobody reaches)
     const A: Rect & { crown: number } = GARDEN_PLAN.bridge;
     const bridge = (s: Solid) => s.box.min.x >= A.x0 - 0.5 && s.box.max.x <= A.x1 + 0.5 && s.box.min.z >= A.z0 - 0.5 && s.box.max.z <= A.z1 + 0.5 && s.box.max.y <= COURT.floor + A.crown + EPS;
