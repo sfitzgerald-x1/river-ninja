@@ -170,6 +170,10 @@ describe("spring's walk in two stages", () => {
     expect(gaps(W.rail.thick / 2, rails.filter((s) => s !== one)).length, 'the control: without its south rail').toBeGreaterThan(20);
   });
 
+  // THE ELEVEN EDGES AT THE LOWER DECK ARE NO PLACE TO REST, SO THEY STAY (the Mechanics Lead, 24 Dec; measured with the real spring group, its nine archers down, 30 s on each, one play, seed 1): the first warning comes
+  // after 1.5 to 4 s, from the deck 0.9 m over him. At nine of them there is ONE pause of 4.0 to 6.3 s between two warnings, only at the start of the play, when the test puts him straight back after the first knock: in
+  // each the berserker's route to him gets shorter by 12.7 m or more in every 4 s. After that the longest is 1.8 to 3.5 s (on the lawn 1.6 to 2.9 s). NOT LOWER THAN 2.7 m: at 1.3 m nobody on the deck reaches him, and the
+  // first warning came after 18 s.
   it('the climbs: no step over 2.7 m, room to stand on each, two or more on different sides of either arm, and none under the high stage', () => {
     const climbs = walkLayout().piers.filter((p) => p.grips.length), wrong: string[] = [];
     const built = (tag: string, r: Rect, top: number) => L.solids.some((s) => s.tag === tag && s.material === 'wood' && near(s.box.max.y, top) && within(rectOf(s), r) && within(r, rectOf(s)));
