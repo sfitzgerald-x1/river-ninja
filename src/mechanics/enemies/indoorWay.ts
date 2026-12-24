@@ -2,7 +2,7 @@
 // A pressing red who gets no nearer to the player asks the two-floor ground planner for a way on foot
 // through doorways and up inner stairs, and walks it. Caps total reds inside + routing in at INDOORS.maxRouted
 // and routes reds trapped indoors straight back out as soon as the player leaves behind a wall.
-import type { Battle, SimContext } from '../../core/contract';
+import type { SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import { dist3, distXZ, type Vec3 } from '../../core/math';
 import { battleOf } from '../shared/battle';
@@ -34,7 +34,7 @@ export const INDOORS = {
 } as const;
 
 export const indoorsOn = (ctx: SimContext, groupId: number | undefined): boolean =>
-  (battleOf(ctx.level, groupId) as (Battle & { indoors?: boolean }) | undefined)?.indoors === true;
+  battleOf(ctx.level, groupId)?.indoors === true;
 
 /** One-ray check: is a standing body at `p` under a ceiling or roof (inside a storey)? */
 export const underRoof = (phys: SimContext['physics'], p: Vec3): boolean =>

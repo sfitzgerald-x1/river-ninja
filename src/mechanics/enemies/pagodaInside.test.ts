@@ -63,7 +63,7 @@ const BALCONY = at(-3, FLOOR, 6.3);
 type Indoors = boolean | undefined;
 /** `indoors` undefined: the field is absent, as in every battle on main. */
 function levelOf(solids: Solid[], enemies: EnemySpawn[], indoors: Indoors): Level {
-  const battle: Battle & { indoors?: boolean } = { groupId: G, gap: 0.4, pressing: { max: 3, within: 6 }, ground: [box3(-40, 0, -40, 40, 0, 40)], ...(indoors === undefined ? {} : { indoors }) };
+  const battle: Battle = { groupId: G, gap: 0.4, pressing: { max: 3, within: 6 }, ground: [box3(-40, 0, -40, 40, 0, 40)], ...(indoors === undefined ? {} : { indoors }) };
   const l: Level = { ...flatLevel(solids), battles: [battle] };
   l.spawns = { ...l.spawns, enemies };
   return l;
