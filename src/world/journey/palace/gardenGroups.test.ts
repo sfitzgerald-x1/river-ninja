@@ -92,7 +92,7 @@ describe('the four groups of the garden', () => {
     const wrong: string[] = [];
     let ways = 0;
     for (const g of GROUPS) for (const c of all(g)) {
-      if (c.leap || c.id === 3081 || c.id === 3084) continue; // (they leap or float)
+      if (c.leap || c.id === 3081 || c.id === 3084 || c.id === 3110) continue; // (they leap or float; the knight goes up his tower over its leaps: gardenSiege.test.ts)
       ways++;
       const [r, h] = size(c), pts = [c.from, ...(c.by ?? []), c.to];
       for (let i = 0; i + 1 < pts.length; i++) {

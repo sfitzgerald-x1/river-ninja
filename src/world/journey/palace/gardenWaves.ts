@@ -66,8 +66,8 @@ export function springCrowd(level: Level): GardenCrowd | null {
  *  is engaged at the top. Includes 2 more archers, and 2 white ninjas"). `guards`: the two reds beside the knight on the top. `siege`: who comes out of the wood and the bamboo, wherever the runner says (so nobody has a place of
  *  his own behind them), and the two whites, who rise by themselves; the sorcerer comes with them. `refill`: once, as the first of the knight and the sorcerer falls: each for one of the siege (`for`). `top`: feet on the
  *  tower's top; the terraces lie under its corners, so its floor counts. `hold`: the knight and his guards keep the tower until the player's feet are in it (the Mechanics Lead: 40 m* about the tower, in the west only 30: the
- *  ground before summer's door stays outside, or whoever watches the entrance there would wake him) */
-export interface SiegeCrowd { mains: number[]; caster: number; guards: CrowdPost[]; siege: { reds: number[]; bows: number[]; whites: number[] }; refill: { reds: number[]; bows: number[]; whites: number[]; ids: number[]; for: number[]; from: string[] }; hides: CrowdHide[]; bowsFrom: string[]; top: Box3; hold: Box3; maxAlive: number; batch: number }
+ *  ground before summer's door stays outside, or whoever watches the entrance there would wake him). `leaps`: the knight's three, up and down, and no others; he comes in over them, from the foot to `stand` on the top */
+export interface SiegeCrowd { mains: number[]; caster: number; guards: CrowdPost[]; siege: { reds: number[]; bows: number[]; whites: number[] }; refill: { reds: number[]; bows: number[]; whites: number[]; ids: number[]; for: number[]; from: string[] }; hides: CrowdHide[]; bowsFrom: string[]; leaps: { low: Vec3; high: Vec3 }[]; stand: Vec3; top: Box3; hold: Box3; maxAlive: number; batch: number }
 export interface CrowdPost { id: number; from: Vec3; post: Vec3; yaw: number }
 const run = (a: number, n: number): number[] => Array.from({ length: n }, (_, i) => a + i);
 export const SIEGE_IDS = {
@@ -103,6 +103,8 @@ export function summerCrowd(level: Level): SiegeCrowd | null {
   return {
     mains: [3110, 3105], caster: 3105, guards, siege, hides, bowsFrom: [...BOWS_FROM], maxAlive: 16, batch: 3,
     refill: { ...back, ids: [...back.reds, ...back.bows, ...back.whites], for: [...siege.reds, ...siege.bows, ...siege.whites], from: [...BACK_FROM] },
+    leaps: P.tower.leaps.map(({ from, to }, i) => ({ low: { x: from[0], y: (i ? P.tower.platforms[i - 1].top : P.floor) + up, z: from[1] }, high: { x: to[0], y: P.tower.platforms[i].top + up, z: to[1] } })),
+    stand: { x: cx - 0.5, y: top.top + up, z: cz + 1 },
     hold: { min: { x: TX - 30, y: P.floor + up - 1, z: TZ - 40 }, max: { x: TX + 40, y: top.top + up + 10, z: TZ + 40 } },
     top: { min: { x: cx - top.r, y: top.top + up - 0.5, z: cz - top.r }, max: { x: cx + top.r, y: top.top + up + 3, z: cz + top.r } },
   };

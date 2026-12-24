@@ -63,6 +63,16 @@ describe("summer's siege", () => {
     for (let a = 0; a < 360; a += 15) expect(holds(cx + (r - 0.3) * Math.cos((a * Math.PI) / 180), y, cz + (r - 0.3) * Math.sin((a * Math.PI) / 180)), `${a}`).toBe(true);
     expect(holds(cx, P.tower.platforms[1].top + up, cz)).toBe(false);
   });
+  it('the knight’s three leaps: each from firm ground at the foot of a step to firm ground on its top, 3.5 m higher, with room for him at both ends; and he stands on the top, clear of his guards', () => {
+    const body = (p: Vec3) => ph.isFree(box3(p.x - 0.6, p.y + 0.45, p.z - 0.6, p.x + 0.6, p.y + 2.3, p.z + 0.6));
+    expect(C.leaps.length).toBe(3);
+    C.leaps.forEach((l, i) => {
+      for (const [w, p] of [['low', l.low], ['high', l.high]] as const) expect([firm(p), body(p), ours(p)], `${w} of leap ${i + 1} at ${show(p)}`).toEqual([true, true, true]);
+      expect(l.high.y - l.low.y).toBeCloseTo(3.5, 1);
+    });
+    expect([firm(C.stand), body(C.stand), S.entrances[2][0].to]).toEqual([true, true, C.stand]);
+    for (const g of C.guards) expect(Math.hypot(g.post.x - C.stand.x, g.post.z - C.stand.z), `${g.id}`).toBeGreaterThan(1.4);
+  });
   it('nobody shoots him on the top from below: where the siege’s archers come out, and those of the refill, next to nothing of it is seen', () => {
     const { at: [cx, cz], r, top } = P.tower.platforms[2], spots: Vec3[] = [];
     for (let x = cx - r + 0.6; x < cx + r; x += 0.5) for (let z = cz - r + 0.6; z < cz + r; z += 0.5) if (Math.hypot(x - cx, z - cz) < r - 0.5) spots.push({ x, y: top + up + 1.2, z });

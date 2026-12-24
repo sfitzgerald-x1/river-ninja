@@ -157,7 +157,8 @@ export function groupStage(level: Level): GardenGroups | null {
     entrances: {
       // (from his niche over the gate, 5 m up, down before it)
       1: [come(3081, at(G.walk.stand, G.walk.top), at(G.lands), WEST)],
-      2: [come(3110, behind(2, 0, ROW), by(2, 0, 5.5), NORTH)],
+      // (THE CLIMB, the user: "show the doors open and them climbing the tower in the cutscene". The camera is on his door first; as it turns to the tower he is at its foot. Until spring is won he waits in the room behind the door)
+      2: [come(3110, siege.leaps[0].low, siege.stand, Math.atan2(31 - siege.stand.x, 866 - siege.stand.z))],
       3: [come(3084, at([HER[0], HER[2]], HER[1]), at(DUEL), EAST)],
       4: [come(3080, by(4, -1, -2), by(4, -1, 3), EAST), come(3115, by(4, 1.4, -3), by(4, 2.2, 1.6), EAST, 1.2, { by: [by(4, 1.4, CLEAR)] })],
     },
@@ -215,6 +216,7 @@ export function placeGardenGroups(level: Level): Battle {
     passage: [{ boxes: [T.rooms], below: up + LINE, grace: 2.5 }],
     groundWhileAlive: [{ boxes: [T.whole], ids: [...C[3].posted], above: up + LINE }],
     // (THE KNIGHT AND HIS TWO GUARDS keep the tower until the player's feet are near it or one of them is struck; read only while summer is open)
+    leaps: M.leaps,
     standBy: [M.mains[0], ...M.guards.map((g) => g.id)].map((id, i, all) => ({ id, on: [M.hold], also: all.filter((q) => q !== id) })),
     lanes: { far: [...far, ...bowsBack, 3084] }, hides: [...W.hides, ...M.hides],
     acts: GROUPS.map((g) => ({
