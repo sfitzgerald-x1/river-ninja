@@ -11,6 +11,7 @@ import { box3, Rng, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { GATES_FORK_ON } from './gatesFork';
+import { AUTUMN_BANK_BEFORE } from '../autumnBank';
 import { Parts } from './kit';
 import { feet } from './leg2';
 import { smoothWay } from './smoothWay';
@@ -185,10 +186,12 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
   const wet = (x: number, z: number, m: number) => [[0, 0], [m, 0], [-m, 0], [0, m], [0, -m]].some(([dx, dz]) => !!phys.waterAt(x + dx, z + dz));
   // (the steepest true gradient of the plant's own terrain cell, both axes: no plant depends on a neighbouring cell's ground)
   const T = ctx.terrain;
+  const preBank = AUTUMN_BANK_BEFORE.get(T);
+  const Hslope = preBank?.heights ?? T.heights;
   const slope = (x: number, z: number) => {
     const c = Math.max(0, Math.min(T.cols - 2, Math.floor((x - T.originX) / T.cellSize)));
     const r = Math.max(0, Math.min(T.rows - 2, Math.floor((z - T.originZ) / T.cellSize)));
-    const h = (i: number, j: number) => T.heights[(r + j) * T.cols + c + i];
+    const h = (i: number, j: number) => Hslope[(r + j) * T.cols + c + i];
     const gx = Math.max(Math.abs(h(1, 0) - h(0, 0)), Math.abs(h(1, 1) - h(0, 1))) / T.cellSize;
     const gz = Math.max(Math.abs(h(0, 1) - h(0, 0)), Math.abs(h(1, 1) - h(1, 0))) / T.cellSize;
     return (Math.atan(Math.hypot(gx, gz)) * 180) / Math.PI;
@@ -253,7 +256,7 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
     const why = slope(x, z) > W.slope ? 'slope' : wet(x, z, W.water) ? 'water' : contain(x, z) < W.rim + r ? 'rim' : null;
     if (why) { no(why, x, z, t.b * 6.283, t.a); continue; }
     if (routes.some((p) => segD(x, z, p.pts) < p.half + 1.5 + r)) { no('route', x, z, t.b * 6.283, t.a); continue; }
-    if (solids.some((s) => Math.max(s.box.min.x - x, x - s.box.max.x, s.box.min.z - z, z - s.box.max.z) < W.gap + r)) { no('gap', x, z, t.b * 6.283, t.a); continue; }
+    if (solids.some((s) => Math.max(s.box.min.x - x, x - s.box.max.x, s.box.min.z - z, z - s.box.max.z) < W.gap + r) || (preBank?.removed.some((bx) => Math.max(bx.min.x - x, x - bx.max.x, bx.min.z - z, z - bx.max.z) < W.gap + r) ?? false)) { no('gap', x, z, t.b * 6.283, t.a); continue; }
     // (keep trunks off the old rocks at x 88-92, z 392-403 so nobody is pinched between a rock and a trunk)
     if (x >= 87 && x <= 93.5 && z >= 392 && z <= 404) { no('rock', x, z, t.b * 6.283, t.a); continue; }
     P.decor(kind, x, z, { y, scale, seed, yaw: r3(t.b * 6283) / 1000, tag: 'gates-wood' });
