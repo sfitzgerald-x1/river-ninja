@@ -57,6 +57,10 @@ export const TURN = {
   farShareFor: 0.5,
   /** (acts) m from him where a red without a place holds off. */
   ring: { min: 8, max: 12 },
+  /** (setFodderView) s with ALL living fodder outside the player's picture before one of them, behind him, may open a warning. */
+  behindGraceSec: 3.0,
+  /** (setFodderView) s of warning at the least when one of the fodder opens it from outside the player's picture. */
+  behindWarningSec: 0.8,
 } as const;
 
 const EPS = 1e-9;
@@ -140,6 +144,9 @@ export class SharedTurn {
   private quietTo = -Infinity;
   /** (setBladesHold) the player's hands are busy: no blade begins */
   private bladesHeld = false;
+  /** (setFodderView) the fodder outside the player's picture, and since when all of them are (null: one is in it, or there are none) */
+  private fodderOut = new Set<number>();
+  private allOutSince: number | null = null;
 
   constructor(readonly spec: TurnSpec) {
     const l = spec.lanes;
@@ -203,6 +210,8 @@ export class SharedTurn {
     if (this.pausedAt !== null) return;
     for (const lane of this.far ? [this.blades, this.far.lane] : [this.blades]) if (lane.holder) this.end(lane.holder.id, now);
     this.wave = null;
+    this.fodderOut.clear();
+    this.allOutSince = null;
     this.pausedAt = now;
   }
   /** It is over: every clock goes on from where it stood (but `hold`, which names a time), and nobody begins anything before `quietTo`. */
@@ -271,6 +280,22 @@ export class SharedTurn {
   setBladesHold(hold: boolean): void {
     this.bladesHeld = hold;
   }
+  /** FODDER WARNS ONLY INSIDE THE PLAYER'S PICTURE (the battle's runner, every step, only in a battle that has fodder): which of the living fodder are outside it, and is any in it?
+   *  Who is outside begins nothing until all of them have been outside for `behindGraceSec`; then only with a warning of `behindWarningSec` or more. */
+  setFodderView(outOfView: ReadonlySet<number>, anyInView: boolean, now: number): void {
+    this.fodderOut.clear();
+    for (const id of outOfView) this.fodderOut.add(id);
+    if (anyInView || outOfView.size === 0) this.allOutSince = null;
+    else this.allOutSince ??= now;
+  }
+  /** s of warning this one needs at the least to begin from behind the player now; null: he is not behind him, or may not begin from there yet. */
+  behindWarning(id: number, now: number): number | null {
+    return this.fodderOut.has(id) && this.allOutSince !== null && now - this.allOutSince >= TURN.behindGraceSec - EPS ? TURN.behindWarningSec : null;
+  }
+  /** Is he fodder outside the picture who may not begin with this warning now? */
+  private unseen(id: number, now: number, warning: number): boolean {
+    return this.fodderOut.has(id) && warning < (this.behindWarning(id, now) ?? Infinity) - EPS;
+  }
   /** The pressing limit in force. */
   limit(now: number): { max: number; within: number } | undefined {
     return this.early(now) ? TURN.alone : (this.press ?? this.spec.pressing ?? (this.ringed ? TURN.pressing : undefined));
@@ -326,6 +351,7 @@ export class SharedTurn {
     w.warning = warning;
     if (now < this.quietTo - EPS || (this.waving(now) && this.wave!.id !== id)) return false; // (he keeps his place in the queue)
     if (this.bladesHeld && this.far && !this.far.ids.has(id)) return false; // (so does he; one-lane battles never hold)
+    if (this.unseen(id, now, warning)) return false; // (and he; `pick` passes him over meanwhile, so nobody waits for him)
     const lane = this.laneOf(id);
     if (lane.holder !== null || now < lane.freeAt - EPS || lane.next !== id) return false;
     if (!this.far) return true;
@@ -497,7 +523,7 @@ export class SharedTurn {
     for (const [id, w] of this.waiters) {
       if (w.asked < before - EPS || now - w.asked > 2 * FIXED_DT + EPS) continue;
       if (this.far && this.laneOf(id) !== lane) continue;
-      if (!this.opens(id, now)) continue;
+      if (!this.opens(id, now) || this.unseen(id, now, w.warning)) continue;
       if (this.farDue(id, now)) return id;
       const expired = !!this.far && id === this.far.caster && this.far.letAt !== null && now - this.far.letAt > TURN.farShareFor + EPS;
       const longer: number = longest && best ? w.warning - best.warning : 0;

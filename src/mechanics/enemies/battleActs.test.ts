@@ -2374,3 +2374,145 @@ describe('the big waves: one of many', () => {
     expect(FODDER_HP).toBe(20);
   });
 });
+
+// ------------------------------------------------------------------------------------------------ fodder warns only inside the player's picture
+describe('fodder outside the player\'s picture: the turn', () => {
+  const STEPS = Math.round(TURN.behindGraceSec / FIXED_DT);
+  it('one is out of it and another in it: 10 s of nothing for him, he keeps his place, and nobody waits for him', () => {
+    // GUARDS turn.ts: `unseen` in ask, and in pick (else he is always the next one, and the one in front never begins)
+    const t = new SharedTurn({ gap: 0.4 });
+    let front = 0;
+    for (let i = 0; i < 600; i++) {
+      const now = i * FIXED_DT;
+      t.setFodderView(new Set([1]), true, now);
+      expect(t.ask(1, now, i % 2 > 0, TURN.behindWarningSec), `at ${now}`).toBe(false);
+      expect(t.behindWarning(1, now)).toBeNull();
+      if (i >= 300 && !t.holds(2) && t.ask(2, now, false, 0.5)) {
+        t.begin(2, now, now + 1);
+        front++;
+      }
+      if (i % 60 === 59) t.end(2, now);
+    }
+    expect(front).toBeGreaterThan(2);
+    t.end(2, 600 * FIXED_DT);
+    expect(t.waited(1, 600 * FIXED_DT)).toBeGreaterThan(9.9);
+    // back in the picture he is the longest waiter, and goes first
+    let first = 0;
+    for (let i = 600; i < 700 && !first; i++) {
+      const now = i * FIXED_DT;
+      t.setFodderView(new Set(), true, now);
+      for (const id of [2, 1]) if (!first && t.ask(id, now, false, 0.5)) first = id;
+    }
+    expect(first).toBe(1);
+  });
+  it('all of them are out of it: nothing for 3 s, and then only with 0.8 s of warning', () => {
+    // GUARDS turn.ts: `behindGraceSec` and `behindWarningSec` in behindWarning and unseen; `allOutSince ??=`
+    expect([TURN.behindGraceSec, TURN.behindWarningSec]).toEqual([3, 0.8]);
+    const out = new Set([1, 2]), t = new SharedTurn({ gap: 0.4 });
+    for (let i = 0; i < STEPS; i++) {
+      t.setFodderView(out, false, i * FIXED_DT);
+      expect(t.ask(1, i * FIXED_DT, false, TURN.behindWarningSec), `step ${i}`).toBe(false);
+      expect(t.behindWarning(1, i * FIXED_DT)).toBeNull();
+    }
+    for (let i = STEPS; i < STEPS + 60; i++) {
+      t.setFodderView(out, false, i * FIXED_DT);
+      expect(t.ask(1, i * FIXED_DT, false, 0.5), `too short, step ${i}`).toBe(false);
+      expect(t.behindWarning(1, i * FIXED_DT)).toBe(TURN.behindWarningSec);
+    }
+    // (whoever asks is let begin in the step after, as ever)
+    expect([60, 61].map((k) => t.ask(1, (STEPS + k) * FIXED_DT, false, TURN.behindWarningSec))).toEqual([false, true]);
+  });
+  it('one of them comes into it for a moment, or an entrance is shown: the 3 s begin anew', () => {
+    // GUARDS turn.ts: `this.allOutSince = null` in setFodderView and pause
+    const out = new Set([1]), t = new SharedTurn({ gap: 0.4 });
+    t.setFodderView(out, false, 0);
+    expect(t.behindWarning(1, 3)).toBe(TURN.behindWarningSec);
+    t.setFodderView(new Set(), true, 3);
+    t.setFodderView(out, false, 4);
+    expect([6.9, 7].map((now) => t.behindWarning(1, now))).toEqual([null, TURN.behindWarningSec]);
+    t.pause(8);
+    t.resume(9);
+    expect(t.behindWarning(1, 20)).toBeNull();
+    t.setFodderView(out, false, 20);
+    expect([22.9, 23].map((now) => t.behindWarning(1, now))).toEqual([null, TURN.behindWarningSec]);
+  });
+  it('a main enemy is asked nothing of the kind, though fodder has waited longer', () => {
+    // GUARDS turn.ts: `this.fodderOut.has(id)` in unseen and behindWarning
+    const t = new SharedTurn({ gap: 0.4 });
+    let at = -1;
+    for (let i = 0; i < 30 && at < 0; i++) {
+      const now = i * FIXED_DT;
+      t.setFodderView(new Set([1, 2]), false, now);
+      expect(t.ask(1, now, false, 0.5)).toBe(false);
+      expect(t.behindWarning(3, now)).toBeNull();
+      if (i >= 10 && t.ask(3, now, false, 0.42)) at = i;
+    }
+    expect(at).toBe(11);
+  });
+});
+
+describe('fodder outside the player\'s picture: real reds and their runner', () => {
+  const HE = at(0, 0, 18), FRONT = 9501, BACK = 9502;
+  /** Two reds held on their spots within reach of him, and he on his, always whole; `yaw`: where he looks, through the game's kind of camera. */
+  const fight = (spots: readonly [number, number][], fodder: boolean) => {
+    const battle: Battle = { groupId: G, gap: 0.4, ground: GROUND };
+    const reds = spots.map(([x, z], i) => spawn(FRONT + i, at(x, 0, z), z > HE.z ? PI : 0, { groupId: G, ...(fodder ? { fodder } : {}) }));
+    const w = setup(reds, HE, levelOf(battle, reds)), b = new Battles(w.sim.level);
+    const run = (secs: number, yaw: number): void => {
+      const f = at(Math.sin(yaw), 0, Math.cos(yaw)), look = scriptedInput([], [], [], yaw);
+      Object.assign(look, { cameraPos: at(HE.x - f.x * 4, 2.6, HE.z - f.z * 4), aimDir: f, cameraPitch: 0, fovY: PI / 3, aspect: 16 / 9 });
+      for (let i = 0; i < Math.round(secs / FIXED_DT); i++) {
+        w.player.health.hp = w.player.health.max;
+        Object.assign(w.player.pos, HE);
+        w.ninjas.forEach((n, k) => Object.assign(n.pos, at(spots[k][0], 0, spots[k][1])));
+        b.step(w.sim.step(look, FIXED_DT));
+      }
+    };
+    run(FIXED_DT, 0);
+    for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+    const tells = (from = -1) => w.events('enemyTelegraph').filter((e) => e.time > from + EPS).map((e) => ({ id: e.p.enemyId as number, kind: e.p.kind as string, s: e.p.duration as number, t: e.time }));
+    return { w, b, run, tells };
+  };
+  it('one in front of him and one behind: the one behind never warns in 8 s, the one in front goes on', () => {
+    // GUARDS battle.ts fodderView; turn.ts `unseen`
+    const f = fight([[0, 19.8], [0, 16.2]], true);
+    f.run(8, 0);
+    expect(f.b.reports()[0].state).toBe('fighting');
+    expect(f.tells().filter((q) => q.id === BACK)).toEqual([]);
+    const front = f.tells().filter((q) => q.id === FRONT);
+    expect(front.length).toBeGreaterThan(1);
+    expect(front.filter((q) => q.kind === 'slash').every((q) => q.s === NINJA.slashTelegraph)).toBe(true);
+  });
+  it('the same two without `fodder`: the one behind warns as ever, and the turn never hears of a picture', () => {
+    // GUARDS battle.ts: `run.fodderIds.size > 0` in step and dismiss (the turn without it is the old one, step for step)
+    const f = fight([[0, 19.8], [0, 16.2]], false), turn = squadFor(f.w.sim.physics, G).turn!;
+    let told = 0;
+    turn.setFodderView = () => void told++;
+    f.run(8, 0);
+    f.b.restart(G);
+    expect(f.tells().some((q) => q.id === BACK)).toBe(true);
+    expect(f.tells().filter((q) => q.kind === 'slash').every((q) => q.s === NINJA.slashTelegraph)).toBe(true);
+    expect(told).toBe(0);
+  });
+  it('he turns his back on all of them: nothing for 3 s, then a warning of 0.8 s, and the cut no sooner than that', () => {
+    // GUARDS ninja.ts slashWarning and `slashTell` (startWindup, runAction 'windup'); the throw given up behind him
+    const f = fight([[-0.9, 19.6], [0.9, 19.6]], true);
+    f.run(2, 0);
+    expect(f.tells().length, 'they do fight').toBeGreaterThan(0);
+    const turned = f.w.sim.time;
+    f.run(2.9, PI);
+    expect(f.tells(turned)).toEqual([]);
+    f.run(8, PI);
+    const behind = f.tells(turned);
+    expect(behind.length).toBeGreaterThan(0);
+    expect(behind[0].t).toBeGreaterThanOrEqual(turned + TURN.behindGraceSec - 1e-6);
+    for (const q of behind) expect(q.s, `${q.kind} at ${q.t}`).toBeGreaterThanOrEqual(TURN.behindWarningSec);
+    const cut = f.w.events('swipe', (p) => p.ownerId === behind[0].id).find((e) => e.time > behind[0].t);
+    expect(cut, 'he does strike').toBeDefined();
+    expect(cut!.time - behind[0].t).toBeGreaterThanOrEqual(TURN.behindWarningSec - 1e-6);
+    // he looks at them again: the ordinary warning
+    const back = f.w.sim.time;
+    f.run(6, 0);
+    expect(f.tells(back + 2 * FIXED_DT).some((q) => q.kind === 'slash' && q.s === NINJA.slashTelegraph)).toBe(true);
+  });
+});
