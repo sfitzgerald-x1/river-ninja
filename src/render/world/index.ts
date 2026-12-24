@@ -67,7 +67,7 @@ import { stablePieces, drawStables } from './stables';
 import { paddies, plantRice, terraceWash } from './paddies';
 import { Grove, upright } from './grove';
 import { campfireCherry } from './campfireCherry';
-import { denCarpet, denMaple } from './denMaple';
+import { denCarpet, denMaple, watchLitter } from './denMaple';
 import { denWay, pressedGrass } from './denWay';
 import { STRETCH_OF } from '../../world/stretch';
 import { trunkBaseRadius } from '../../world/trunks';
@@ -222,6 +222,10 @@ export class InkWorldRenderer implements WorldRenderer {
       wash.uniforms.rearValley={value:rear};
     }
     if(spill) gorgeBanks.set(scene,spill);
+    if (level.solids.some(s => s.tag === 'watch-gallery')) {
+      wash.defines.WATCH_BASIN=1;
+      wash.uniforms.watchLitter={value:watchLitter()};
+    }
     const denTree=level.decor.find(d=>d.kind==='maple' && d.tag==='den-maple');
     if(denTree) {
       wash.defines.DEN_MAPLE=1;
