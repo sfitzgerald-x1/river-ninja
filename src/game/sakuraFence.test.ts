@@ -9,7 +9,7 @@ import { Rng } from '../core/math';
 import { Sim } from '../core/sim';
 import { buildJourney } from '../world/ascent/journey';
 import { SAKURA_HIDDEN_ON } from '../world/journey/sakuraHidden';
-import { SAKURA_MAZE as S, SAKURA_MAZE_ON, SAKURA_STEPS_ON, sakuraTrail } from '../world/journey/sakuraMaze';
+import { FENCE_LINES, SAKURA_MAZE as S, SAKURA_MAZE_ON, SAKURA_STEPS_ON, sakuraTrail } from '../world/journey/sakuraMaze';
 import { SAKURA_GROUND_ON } from '../world/sakuraGround';
 import { components } from './registry';
 
@@ -62,6 +62,38 @@ const entrance = (level: Level, seed: number) => {
   return o;
 };
 
+type Line = { id: string; pts: { x: number; z: number; topY: number }[] };
+const linesOf = (level: Level): Line[] => (level as unknown as { runLines: Line[] }).runLines.filter((l) => (FENCE_LINES as readonly string[]).includes(l.id));
+/** the line walked at every `step` metres, with its direction and the side towards the trail */
+const along = ({ pts }: Line, step: number) => pts.slice(1).flatMap((q, i) => {
+  const p = pts[i], l = Math.hypot(q.x - p.x, q.z - p.z);
+  return Array.from({ length: Math.max(1, Math.round(l / step)) }, (_, k, n = Math.max(1, Math.round(l / step))) => ({ x: p.x + ((q.x - p.x) * k) / n, z: p.z + ((q.z - p.z) * k) / n, t: [(q.x - p.x) / l, (q.z - p.z) / l] as const }));
+});
+/** One sprint at the curve, from the trail: he comes at the fence at `deg` to it, one way or the other, hops just before it or not, and holds on. How long he runs on it, how far, and does he end on the ground beside it */
+const sprintAt = (level: Level, at: ReturnType<typeof along>[number], way: 1 | -1, deg: number, hop: boolean) => {
+  const [tx, tz] = [at.t[0] * way, at.t[1] * way], [nx, nz] = [-at.t[1], at.t[0]], a = (deg * Math.PI) / 180, back = 2.4 / Math.sin(a);
+  const dir = [tx * Math.cos(a) - nx * Math.sin(a), tz * Math.cos(a) - nz * Math.sin(a)], from = { x: at.x + nx * 0.4 - dir[0] * back, z: at.z + nz * 0.4 - dir[1] * back };
+  const sim = new Sim({ ...level, spawns: { ...level.spawns, enemies: [] } }), y = sim.physics.groundHeight(from.x, from.z, sim.physics.terrainHeight(from.x, from.z) + 1).y;
+  const p = components.createPlayer(sim, { ...level, spawns: { ...level.spawns, enemies: [], player: { x: from.x, y: y + 0.01, z: from.z }, playerYaw: Math.atan2(dir[0], dir[1]) } }), body = p as unknown as { vel: { x: number; y: number; z: number } }, motor = (p as unknown as { motor: { mode: string } }).motor;
+  Object.assign(body.vel, { x: dir[0] * 12, y: 0, z: dir[1] * 12 });
+  // (a run-up that begins behind another piece of the fence is none)
+  const eye = (v: { x: number; z: number }) => ({ x: v.x, y: y + 1, z: v.z });
+  const o = { ran: 0, m: 0, stood: 0, free: sim.physics.lineOfSight(eye(from), eye({ x: at.x + nx * 0.4, z: at.z + nz * 0.4 })), from: `(${from.x.toFixed(1)}, ${from.z.toFixed(1)})` };
+  let jumped = false, began: { x: number; z: number } | null = null;
+  for (let t = 0; t < 2.4; t += FIXED_DT) {
+    const press: Action[] = [], d = Math.min(...along({ id: '', pts: [{ x: at.x - at.t[0] * 3, z: at.z - at.t[1] * 3, topY: 0 }, { x: at.x + at.t[0] * 3, z: at.z + at.t[1] * 3, topY: 0 }] }, 0.5).map((q) => Math.hypot(q.x - p.pos.x, q.z - p.pos.z)));
+    if (hop && !jumped && d < 1.4) { press.push('jump'); jumped = true; }
+    const before = { ...p.pos };
+    sim.step(scriptedInput(['forward', 'sprint', ...(jumped ? (['jump'] as Action[]) : [])], press, [], Math.atan2(dir[0], dir[1])), FIXED_DT);
+    // (a tree in the way of his run-up is no matter of the fence's)
+    if (!began && d > 1 && Math.hypot(p.pos.x - before.x, p.pos.z - before.z) < 0.05) o.free = false;
+    if (motor.mode === 'wallRun') { began ??= { ...p.pos }; o.ran += FIXED_DT; o.m = Math.max(o.m, Math.hypot(p.pos.x - began.x, p.pos.z - began.z)); }
+    else if (began && p.view().grounded) break;
+  }
+  for (let t = 0; t < 0.5; t += FIXED_DT) { sim.step(scriptedInput([], [], [], 0), FIXED_DT); if (p.view().grounded && p.pos.y - sim.physics.terrainHeight(p.pos.x, p.pos.z) > 2) o.stood++; }
+  return o;
+};
+
 describe.each(SEEDS)('the fence of the watchtower camp, seed %i', (seed) => {
   let level: Level;
   beforeAll(() => {
@@ -69,6 +101,18 @@ describe.each(SEEDS)('the fence of the watchtower camp, seed %i', (seed) => {
     SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = SAKURA_HIDDEN_ON.on = SAKURA_STEPS_ON.on = true;
     try { level = buildJourney(seed); } finally { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, SAKURA_HIDDEN_ON.on, SAKURA_STEPS_ON.on] = was; }
   }, 600_000);
+  it('the curve along the trail, from its first post on: at every metre, both ways, a sprint at it becomes a run', () => {
+    for (const line of linesOf(level)) for (const way of [1, -1] as const) {
+      const spots = along(line, 1), end = line.pts[way > 0 ? line.pts.length - 1 : 0];
+      // (not in its last 3.5 m: there it ends, and at his sprint that is a quarter of a second)
+      const r = spots.filter((q) => Math.hypot(q.x - end.x, q.z - end.z) > 3.5).flatMap((q, i) => [[25, true], [35, false], [40, true]].map(([deg, hop]) => ({ q, i, deg, hop, ...sprintAt(level, q, way, deg as number, hop as boolean) }))), tried = r.filter((o) => o.free), ran = tried.filter((o) => o.ran >= 0.25);
+      console.log(`FENCE CURVE seed ${seed} ${line.id} ${way > 0 ? 'on the way in' : 'on the way back'}: a run in ${ran.length} of ${tried.length} (${r.length - tried.length} with no free run-up); the longest ${Math.max(...r.map((o) => o.ran)).toFixed(2)} s, ${Math.max(...r.map((o) => o.m)).toFixed(1)} m; stood up there ${r.filter((o) => o.stood).length}`);
+      for (const o of tried.filter((q) => q.ran < 0.25)) console.log(`FENCE CURVE   no run at (${o.q.x.toFixed(1)}, ${o.q.z.toFixed(1)}), ${o.deg}°, ${o.hop ? 'with a hop' : 'on foot'}, from ${o.from}: ${o.ran.toFixed(2)} s`);
+      expect(tried.length, `${line.id}: enough free run-ups`).toBeGreaterThan(20);
+      expect(ran.length / tried.length, `${line.id}, ${way > 0 ? 'in' : 'back'}`).toBeGreaterThanOrEqual(0.9);
+      expect(r.filter((o) => o.stood).length, 'he stands on the fence').toBe(0);
+    }
+  }, 900_000);
   it('he runs along it, leaps over the camp’s side and comes down on a bandit at the fire', () => {
     const r = Array.from({ length: RUNS }, (_, n) => entrance(level, n + 1)), n = (f: (q: (typeof r)[number]) => boolean) => r.filter(f).length;
     const hit = n((q) => BANDITS.some((b) => q.hit.has(b)));

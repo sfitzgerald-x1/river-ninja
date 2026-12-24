@@ -49,15 +49,17 @@ function build(seed: number, on: boolean): Level {
   try { return buildJourney(seed); } finally { DEN_ON.on = was; EMPRESS_DEN_ON.on = ground; }
 }
 
-it('it is off by default, and then the level is built without the call', () => {
-  expect(DEN_ON.on).toBe(false);
+it('is on by default, and switched off builds without the call', () => {
+  expect(DEN_ON.on).toBe(true);
   const called = vi.spyOn(den, 'journeyDen');
+  DEN_ON.on = false;
   try {
     const plain = buildJourney(1);
     expect(called).not.toHaveBeenCalled();
     expect(JOURNEY_PARTS.get(plain)!.legs.flatMap((l) => l.late ?? []).filter((a) => a.structures.checks.den)).toEqual([]);
     expect([...plain.decor, ...plain.solids].filter((q) => q.tag?.startsWith('den-') || ('cameraTag' in q && q.cameraTag))).toEqual([]);
   } finally {
+    DEN_ON.on = true;
     called.mockRestore();
   }
 }, T);

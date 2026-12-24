@@ -8,7 +8,7 @@
 # Fast game save/map-edition/roster/boss-exit unit proofs stay in fast; the live mapShrines journey proof is selected below.
 # The live companion is optional on PRs and always runs in scheduled integration.
 # The forest loop hit its 30 s per-test timeout on #560; 30 is a lower bound, not an uncensored finishing time.
-# fallsHill, lateHooks, ringGround and the six summer files of the village: seconds estimated from a Mac run (times 1.6, as for lateEdits), until a GitHub run has timed them.
+# fallsHill, lateHooks, ringGround and the summer files of the village and the maze: seconds estimated from a Mac run (times 1.6, as for lateEdits), until a GitHub run has timed them.
 src/core/barredGates.test.ts	55	src/core/barredGates.ts src/core/gates.ts src/core/walkAreas.ts	pr	barred-gates
 src/game/bossCourt.test.ts	93	src/core/gates.ts src/game/bossPowers.ts src/game/resume.ts src/game/runSave.ts src/game/worldReset.ts	pr	boss-court-resume
 src/game/bossPowersFights.test.ts	45	src/game/bossPowers.ts	pr	boss-power-awards
@@ -213,6 +213,7 @@ src/world/forestHang.test.ts	30	src/world/bodySurvey.ts	nightly
 src/world/forestRunGap.test.ts	24	src/mechanics/player/index.ts src/world/forestRunGap.ts	nightly
 src/world/fortressCap.test.ts	201	src/world/fortressCap.ts src/world/slideTop.ts	nightly
 src/world/journey/archerFields.test.ts	24	src/mechanics/archer/archer.ts src/mechanics/shared/tuning.ts	nightly
+src/world/journey/autumnPatches.test.ts	88	src/world/journey/autumnPatches.ts src/world/journey/leg4.ts src/world/journey/den.ts src/world/journey/empressWoods.ts src/world/journey/gatesFork.ts	pr	autumn-patches
 src/world/journey/autumnPathMaples.test.ts	58	src/world/journey/autumnPathMaples.ts src/world/journey/leg4.ts src/world/journey/den.ts	pr	autumn-path-maples
 src/world/journey/bossExits.only.test.ts	48	src/world/ascent/journey.ts src/world/journey/bossExits.ts	pr	boss-exit-isolation
 src/world/journey/bossExits.test.ts	52	src/game/shrineBarriers.ts src/world/ascent/arena1.ts src/world/ascent/journey.ts src/world/journey/bossExits.ts	pr	boss-exit-checkpoints
@@ -298,12 +299,24 @@ src/world/journey/pondCrossing.test.ts	215	src/world/ascent/build.ts src/world/a
 src/world/journey/stables.test.ts	148	src/world/journey/stables.ts src/world/journey/yardGrove.ts src/world/newValley.ts src/world/stretch.ts	pr	stables-gate
 src/world/journey/stablesWallEnds.test.ts	80	src/core/terrain.ts src/world/airReach.ts src/world/ascent/closure.ts src/world/ascent/journey.ts src/world/fortressCap.ts src/world/journey/fortress.ts src/world/journey/gatekeepers.ts src/world/journey/mode.ts src/world/journey/stables.ts src/world/newValley.ts src/world/northLift.ts src/world/valleyGorge.ts src/world/valleyRock.ts src/world/valleyShelf.ts src/world/wallReach.ts	pr	stables-gate
 src/world/journey/streamDeck.test.ts	192	src/mechanics/shared/tuning.ts src/world/journey/streamDeck.ts src/world/stretch.ts	nightly
+src/world/journey/summerAlarm.test.ts	198	src/mechanics/enemies/alarm.ts src/mechanics/enemies/ninja.ts src/mechanics/enemies/squad.ts src/world/journey/summerAlarm.ts src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/journey/summerWood.ts	nightly
 src/world/journey/summerCaches.test.ts	45	src/world/journey/apply.ts src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/ringGround.ts	nightly
+src/world/journey/summerCamps.test.ts	149	src/mechanics/bandit/bandit.ts src/mechanics/bandit/lieutenant.ts src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/journey/summerWood.ts	nightly
+src/world/journey/summerFights.test.ts	44	src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/journey/summerWood.ts	nightly
+src/world/journey/summerFind.test.ts	191	src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/journey/summerWood.ts	nightly
+src/world/journey/summerGuards.played.test.ts	25	src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/journey/summerWood.ts	nightly
 src/world/journey/summerHouses.test.ts	227	src/mechanics/player/motor.ts src/world/journey/summerFights.ts src/world/journey/summerTown.ts src/world/slideTop.ts	nightly
+src/world/journey/summerKeepers.played.test.ts	741	src/core/barredGates.ts src/mechanics/bandit/lieutenant.ts src/mechanics/heavy/heavy.ts src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/journey/summerWood.ts	nightly
+src/world/journey/summerKeepers.test.ts	175	src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/journey/summerWood.ts	nightly
+src/world/journey/summerQuiet.test.ts	129	src/mechanics/archer/archer.ts src/mechanics/enemies/ninja.ts src/mechanics/phantom/phantom.ts src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/journey/summerWood.ts	nightly
+src/world/journey/summerRecords.test.ts	113	src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/journey/summerWood.ts	nightly
 src/world/journey/summerRing.test.ts	88	src/world/ascent/build.ts src/world/journey/summerTown.ts src/world/relief.ts src/world/ringGround.ts	nightly
 src/world/journey/summerRoofRows.test.ts	1115	src/mechanics/player/motor.ts src/world/journey/summerFights.ts src/world/journey/summerTown.ts src/world/slideTop.ts	nightly
+src/world/journey/summerShrineMaze.test.ts	47	src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/journey/summerWood.ts	nightly
 src/world/journey/summerSide.test.ts	78	src/world/journey/leg4.ts src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerSide.ts src/world/journey/summerTown.ts	nightly
 src/world/journey/summerTown.test.ts	430	src/world/ascent/journey.ts src/world/fallsHill.ts src/world/journey/apply.ts src/world/journey/leg4.ts src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/ringGround.ts	nightly
+src/world/journey/summerUnder.test.ts	71	src/mechanics/player/motor.ts src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/journey/summerWood.ts	nightly
+src/world/journey/summerWood.test.ts	116	src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/journey/summerWood.ts	nightly
 src/world/journey/validate.test.ts	36	src/world/journey/leg2.ts src/world/journey/validate.ts	pr	journey-validation
 src/world/journey/yardGrove.test.ts	147	src/world/journey/gatekeepers.ts src/world/journey/stables.ts src/world/journey/yardGrove.ts src/world/newValley.ts src/world/stretch.ts	nightly
 src/world/kingRock.test.ts	180	src/world/ascent/arena1.ts src/world/ascent/build.ts src/world/kingRock.ts src/world/relief.ts	pr	king-north-rock
@@ -359,3 +372,14 @@ src/world/journey/sakuraBlend.test.ts	432	src/world/journey/sakuraBlend.ts src/w
 src/world/journey/sakuraMaze.built.test.ts	147	src/core/barredGates.ts src/world/growthRules.ts src/world/journey/sakuraHidden.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-built-route
 src/world/journey/sakuraMaze.reach.test.ts	368	src/world/ascent/closure.ts src/world/journey/sakuraHidden.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	nightly	sakura-reach-attribution
 src/world/journey/sakuraOff.test.ts	188	src/world/campfireGround.ts src/world/journey/campfire.ts src/world/journey/campWoods.ts src/world/journey/sakuraHidden.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	nightly	sakura-off-equivalence
+# Run 51444903905: the unshipped moat is off by default. Keep every row in scheduled integration;
+# require these proofs on the PR that turns it on (with the shipped Sakura maze enabled).
+src/world/ascent/moatFronts.test.ts	531	src/core/physics.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/ascent/journey.ts src/world/ascent/moatFronts.ts src/world/banditMoat.ts	nightly	bandit-moat-fronts
+src/world/banditMoat.ground.test.ts	165	src/world/ascent/arena1.ts src/world/ascent/closure.ts src/world/ascent/moatFronts.ts src/world/banditMoat.ts src/world/relief.ts	nightly	bandit-moat-ground
+src/world/banditMoat.player.test.ts	342	src/core/physics.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/ascent/moatFronts.ts src/world/banditMoat.ts src/world/realTries.testkit.ts	nightly	bandit-moat-traversal
+# Complete main run 51442832757: both clearing files cover the campfire, which also ships off.
+src/world/campfireGround.test.ts	102	src/world/campfireGround.ts src/world/journey/campfire.ts src/world/journey/lateOrder.ts	nightly	campfire-ground
+src/world/journey/campfireTree.test.ts	131	src/core/physics.ts src/mechanics/player/motor.ts src/world/campfireGround.ts src/world/journey/campfire.ts src/world/journey/campWoods.ts src/world/slideTop.ts	nightly	campfire-tree
+# The shipped maze keeps its live anti-bypass and stuck-recovery checks required for exact source changes.
+src/game/sakuraTower.test.ts	127	src/core/camera.ts src/core/physics.ts src/mechanics/bandit/bandit.ts src/mechanics/bandit/groundPath.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts	pr	sakura-tower
+src/world/journey/sakuraRules.test.ts	208	src/core/physics.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/ascent/validate.ts src/world/banditMoat.ts src/world/journey/sakuraMaze.ts src/world/sakuraGround.ts src/world/shrines.ts src/world/slideTop.ts	pr	sakura-gate-and-shrine-rules

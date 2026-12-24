@@ -877,7 +877,7 @@ const loop = new Loop({
       vfx?.setBattles?.(list);
     }
     vfx?.update(dt, views, t, projectiles, fire.views());
-    world.update(stage.camera, t, dt, views);
+    world.update(stage.camera, t, dt, views, projectiles);
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
     hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens

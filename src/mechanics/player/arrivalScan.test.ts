@@ -67,6 +67,7 @@ const TABLE: Record<string, Row> = {
   'enemies/ninja.ts::constructor': { n: 1, cats: ["constructor"] },
   'enemies/ninja.ts::integrate': { n: 22, cats: ["restore", "physics-copy", "clears-grounded"] },
   'enemies/ninja.ts::keepInBox': { n: 3, cats: ["physics-copy", "restore"], why: "a guard box: the step physics made, held at the box's edge where the body is free, or the pose the step began at; `grounded` is not touched and the next tick's moveAndCollide decides (guardBox.test.ts)" },
+  'enemies/battle.ts::clearRoom': { n: 1, cats: ["gate-B"], why: "enemies/battleActs.test.ts › clearRoom skips a slide-off top in the first direction" },
   'enemies/ninja.ts::keepOnSide': { n: 3, cats: ["physics-copy", "restore"], why: "the edge of a heart battle's ground: the step physics made, held on its side of the edge where the body is free, or the pose the step began at; `grounded` is not touched and the next tick's physics decides" },
   'enemies/ninja.ts::knockOff': { n: 3, cats: ["gate-B", "clears-grounded"], why: "capArrive2.test.ts › GROUP › blade (put at the climb's foot ungrounded; physics the next tick)" },
   'enemies/ninja.ts::launch': { n: 1, cats: ["clears-grounded"] },
@@ -147,11 +148,18 @@ const TABLE: Record<string, Row> = {
   'sorcerer/sorcerer.ts::level': { n: 1, cats: ["never-grounds"], why: "his height over the ground" },
   'wanderer/wanderer.ts::constructor': { n: 1, cats: ["constructor"] },
   'wanderer/wanderer.ts::integrate': { n: 7, cats: ["physics-copy", "restore"] },
+  'wanderer/wanderer.ts::runEntrance': { n: 1, cats: ["physics-copy"] },
   'wanderer/wanderer.ts::runLeap': { n: 4, cats: ["gate-B", "arc-step", "clears-grounded"], why: "wanderer/wanderer.test.ts › his leap back onto a chip that came under it after take-off" },
   'wanderer/wanderer.ts::runLunge': { n: 4, cats: ["gate-A", "physics-copy", "restore"], why: "capSites.test.ts › supportedAt (each step's footing)" },
+  'wanderer/wanderer.ts::setDown': { n: 4, cats: ["gate-B"], why: "wanderer/wanderer.test.ts › KEEPER ENTRANCE (authored entrance start/skip; checks isFree and arriveOnCap)" },
   'wisp/wisp.ts::constructor': { n: 1, cats: ["never-grounds"], why: "a wisp hovers" },
   'wisp/wisp.ts::drift': { n: 3, cats: ["never-grounds"], why: "a wisp hovers" },
   'wisp/wisp.ts::runDash': { n: 5, cats: ["never-grounds"], why: "a wisp hovers" },
+  'wisp/wraith.ts::constructor': { n: 1, cats: ["never-grounds"], why: "a wisp hovers" },
+  'wisp/wraith.ts::runReturn': { n: 6, cats: ["never-grounds"], why: "a wisp hovers (returns to authored post)" },
+  'wisp/wraith.ts::beginRise': { n: 3, cats: ["never-grounds"], why: "a wisp hovers (rise spot checked by ghostSpotOk)" },
+  'wisp/wraith.ts::drift': { n: 3, cats: ["never-grounds"], why: "a wisp hovers" },
+  'wisp/wraith.ts::runDash': { n: 5, cats: ["never-grounds"], why: "a wisp hovers" },
 };
 
 /** Gate C: every "is it supported / may it rest here" predicate, and the test that fails when its cap call is deleted. */

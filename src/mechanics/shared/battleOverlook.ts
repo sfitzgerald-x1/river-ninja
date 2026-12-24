@@ -27,9 +27,9 @@ export const WATCH_POST = 2.5;
 /** m from a battle's ground within which one whom nothing holds is named: he can follow the player onto it. At least this, and always SHIFTS more than he reaches. */
 export const FOLLOWS = 40;
 const SHIFTS = 5;
-/** Does any hunter's code on main read `Hunt.quiet`? NOT YET (the captain 26216210): until it does, a battle on a hunt's ground is refused whatever the level declares. The change that
- *  brings the quiet places turns this on, with a row that a hunter really keeps out of a battle inside one. */
-export const QUIET_PLACES = { read: false };
+/** Does any hunter's code on main read `Hunt.quiet`? YES (phantom/huntController.ts, huntquiet.test.ts): a battle on a hunt's ground is allowed
+ *  where the hunt's quiet places together cover the battle's ground. */
+export const QUIET_PLACES = { read: true };
 /** m between the places tried: where he may stand, where on the ground the player may stand, along a route. */
 const STEP = { his: 3, player: 2, route: 2 } as const;
 /** m added to his reach: the nearest pair of places may lie between two tries, at most this much nearer than those tried. So it errs toward refusing. */
