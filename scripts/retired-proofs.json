@@ -1,22 +1,41 @@
 {
   "src/mechanics/sorcerer/disc.test.ts": {
     "reason": "The new Sorcerer no longer casts the travelling disc; the fireball ring and rain marks replace that attack.",
-    "successors": ["src/mechanics/sorcerer/warp.test.ts"]
+    "successors": [
+      "src/mechanics/sorcerer/warp.test.ts"
+    ]
   },
   "src/mechanics/sorcerer/fan.test.ts": {
     "reason": "The nine-fireball cast replaces the old fan pattern, with bank coverage for the new cast positions.",
-    "successors": ["src/mechanics/sorcerer/warp.test.ts", "src/mechanics/sorcerer/bank.test.ts"]
+    "successors": [
+      "src/mechanics/sorcerer/warp.test.ts",
+      "src/mechanics/sorcerer/bank.test.ts"
+    ]
   },
   "src/mechanics/sorcerer/marks.test.ts": {
     "reason": "Rain marks replace the old standalone mark spell and its lifetime rules.",
-    "successors": ["src/mechanics/sorcerer/warp.test.ts"]
+    "successors": [
+      "src/mechanics/sorcerer/warp.test.ts"
+    ]
   },
   "src/mechanics/sorcerer/staff.test.ts": {
     "reason": "The Sorcerer now warps when free and can be interrupted by a shuriken during a cast instead of fighting with the staff.",
-    "successors": ["src/mechanics/sorcerer/warp.test.ts"]
+    "successors": [
+      "src/mechanics/sorcerer/warp.test.ts"
+    ]
   },
   "src/mechanics/sorcerer/stance.test.ts": {
     "reason": "The free-warp and cast-interrupt rules replace the staff stances, with bank coverage for the new positioning.",
-    "successors": ["src/mechanics/sorcerer/warp.test.ts", "src/mechanics/sorcerer/bank.test.ts"]
+    "successors": [
+      "src/mechanics/sorcerer/warp.test.ts",
+      "src/mechanics/sorcerer/bank.test.ts"
+    ]
+  },
+  "src/poc/sorcerer/throw.test.ts": {
+    "reason": "The user removed ground landing marks for the sorcerer normal attack (We dont need to broadcast this, the ball chasing you is enough); sky-rain ground cues (CharacterView.rainMarks) replace them.",
+    "successors": [
+      "src/mechanics/sorcerer/warp.test.ts",
+      "src/render/vfx/rainMarks.test.ts"
+    ]
   }
 }

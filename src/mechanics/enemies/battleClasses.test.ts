@@ -55,7 +55,8 @@ describe.each(CLASSES)('a %s as a member of a battle', (cls) => {
     expect(alert, 'it sees him').toBe(true);
     // (tried each step: a phantom between two portals has no body; a heavy's guard answers `deflected`, which an edge never does)
     let reached = false;
-    stand(w, player, at(0, 0, 2), 4, () => {
+    stand(w, player, at(0, 0, 2), cls === 'sorcerer' ? 10 : 4, () => {
+      if (cls === 'sorcerer' && !member.view().telegraph) return false;
       const hp = member.hp(), r = blow(w.ctx(), player, member);
       return (reached = r.applied || r.deflected === true || member.hp() < hp);
     });

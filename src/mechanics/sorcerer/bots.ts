@@ -131,8 +131,11 @@ export const sorcererBot =
       if (ring && s.t > ring.until) ring = null;
       const under = ring && s.t >= ring.from && distXZ(me, ring.at) < SORCERER.ring.outer + 0.3 ? ring.at : ([...zones.values()].find((z) => s.t >= z.from && distXZ(me, z.pos) < z.r + 0.2)?.pos ?? null);
       if (under) return strafe(s, look, distXZ(me, under) > 0.1 ? yawFrom(under, me) : yawFrom(me, look) + Math.PI / 2);
-      // 2. a bolt about to arrive: one roll aside
-      if (fan && !fan.rolled && s.t >= fan.from && s.projectiles.some((p) => p.kind === 'fireBolt' && distXZ(p.pos, me) < 0.22 * SORCERER.fan.speed && Math.abs(wrapAngle(yawFrom(p.pos, me) - Math.atan2(p.vel.x, p.vel.z))) < 0.35)) {
+      // 1b. a sky-rain ground cue about to land under him: step out of its 1.2 m patch
+      const rainHit = (him?.rainMarks ?? []).find((m) => m.left < 0.9 && distXZ(me, m) < m.radius + 0.5);
+      if (rainHit) return strafe(s, look, distXZ(me, rainHit) > 0.05 ? yawFrom(rainHit, me) : yawFrom(me, look) + Math.PI / 2, ['sprint']);
+      // 2. a bolt about to arrive (9-ball normal attack or 6-ball cage): roll aside
+      if (fan && s.t >= fan.from && s.projectiles.some((p) => p.kind === 'fireBolt' && p.vel.y <= 0.5 && distXZ(p.pos, me) < 0.28 * SORCERER.fan.speed && (Math.hypot(p.vel.x, p.vel.z) < 0.5 ? p.pos.y - me.y < 5 : Math.abs(wrapAngle(yawFrom(p.pos, me) - Math.atan2(p.vel.x, p.vel.z))) < 0.45))) {
         fan.rolled = true;
         // (in a cage: to the other side, if this one would end in the fire)
         const c = cage;
@@ -154,8 +157,9 @@ export const sorcererBot =
       // 3. the men on the ground: those on top of him, or all of them when this player takes them first
       if (near && (!him || o.first === 'reds' || s.dist(near) < 4.5)) return melee({ ...s, enemies: others });
       if (!him) return emptyInput();
-      // 4. him: throw, at a person's pace, with a person's aim
-      if (o.first !== 'never' && s.ammo > 0 && s.t >= throwAt && s.dist(him) < (o.standOff ? 24 : 22)) {
+      // 4. him: throw mid-cast only (outside a cast he warps before any throw lands), at a person's pace, with a person's aim
+      const midCast = !!him && (him.telegraph === 'fire' || him.castPhase === 'charge' || him.castPhase === 'release');
+      if (o.first !== 'never' && midCast && s.ammo > 0 && s.t >= throwAt && s.dist(him) < (o.standOff ? 24 : 22)) {
         throwAt = s.t + (o.every ?? T.gap(rng));
         const off = o.wide && rng.next() < o.wide ? Math.PI / 3 : ((rng.next() * 2 - 1) * T.aimDeg * Math.PI) / 180;
         const c = Math.cos(off);
