@@ -334,6 +334,111 @@ describe('Paper Vow wisp', () => {
     }
   });
 
+  it('raises the Empty Cowl out of earth light, wears down by life and never changes a summoned wisp', async () => {
+    const scene = new T.Scene(), renderer = new InkCharacterRenderer();
+    renderer.init(scene);
+    await renderer.ready;
+    const v = { ...spirit(), maxHp: 3, hp: 3 };
+    const small = { ...spirit(), id: 9 };
+    function sample(anim: CharacterView['anim'], progress: number) {
+      v.anim = anim;
+      v.animProgress = progress;
+      v.presence = anim === 'rise' ? progress : undefined;
+      renderer.sync([v, small], FIXED_DT, 1);
+      return renderer['actors'].get(v.id)!;
+    }
+    try {
+      const a = sample('rise', 0);
+      const { hood, sash, neck } = a.rig.parts;
+      const ink = a.rig.wisp!.cowl;
+      const above = (part: T.Object3D) => point(part).y + a.root.position.y;
+      expect(a.root.visible).toBe(false);
+      const summoned = renderer['actors'].get(small.id)!;
+      expect(summoned['coats'][0].uniforms.cowl).toBeUndefined();
+      for (const mat of a['coats']) expect(mat.uniforms.cowl.value).toBe(ink);
+      expect(a.root.children).toHaveLength(3);
+      expect(a['coats'][2].depthWrite).toBe(false);
+      sample('rise', 0.1);
+      expect(ink.y).toBe(1);
+      expect(above(hood) + 0.31).toBeLessThan(0);
+      sample('rise', 0.4);
+      expect(above(hood)).toBeGreaterThan(0);
+      expect(above(sash)).toBeLessThan(0);
+      sample('rise', 0.5);
+      expect(above(neck)).toBeGreaterThan(0);
+      sample('rise', 0.65);
+      expect(above(sash)).toBeGreaterThan(0.3);
+      const exposed = above(sash);
+      sample('dissolve', 0);
+      expect(above(sash)).toBe(exposed);
+      sample('dissolve', 0.5);
+      expect(ink.w).toBe(0.5);
+      expect(ink.y).toBe(0);
+      expect(sample('dissolve', 1).root.visible).toBe(false);
+      let previous = Infinity;
+      for (v.hp = 3; v.hp >= 1; v.hp--) {
+        expect(sample('idle', 0)).toBe(a);
+        expect(ink.x).toBe(3 - v.hp);
+        const scale = neck.matrixWorld.elements[0];
+        expect(scale).toBeLessThan(previous);
+        expect(scale).toBeGreaterThan(0.5);
+        previous = scale;
+        expect(scene.userData.weaponTips.has(v.id)).toBe(false);
+      }
+      // Sweep one hover cycle. Only the non-depth-writing smoke, glow and
+      // flecks are free to stray beyond the hit body's 15 cm allowance.
+      const { position, swatch } = (a.root.children[0] as T.Mesh).geometry.attributes;
+      const vertex = new T.Vector3();
+      let top = 0, radius = 0;
+      v.hp = 3;
+      for (let frame = 0; frame < 48; frame++) {
+        renderer.sync([v, small], FIXED_DT, 1 + frame / 20);
+        for (let i = 0; i < position.count; i++) {
+          vertex.fromBufferAttribute(position, i).applyMatrix4(a.rig.matrices[swatch.getX(i)]);
+          top = Math.max(top, vertex.y);
+          radius = Math.max(radius, Math.hypot(vertex.x, vertex.z));
+        }
+      }
+      expect(top).toBeGreaterThan(BODY_SIZE.ninja.height);
+      expect(top).toBeLessThanOrEqual(BODY_SIZE.ninja.height + 0.15);
+      expect(radius).toBeLessThanOrEqual(BODY_SIZE.ninja.radius + 0.15);
+      Object.assign(v, spirit());
+      const recycled = sample('idle', 0);
+      expect(a.root.parent).toBeNull();
+      expect((recycled.root.children[0] as T.Mesh).geometry).toBe((summoned.root.children[0] as T.Mesh).geometry);
+    } finally {
+      renderer.dispose();
+    }
+  });
+
+  it('summons the guardian blade during the warning and keeps the exact plant and cut through recovery', () => {
+    const v = { ...spirit(), hp: 3, maxHp: 3 };
+    const guardian = new Rig(library, 'ninja', 'wisp'), small = new Rig(library, 'ninja', 'wisp');
+    const { sword, sash, arrow } = guardian.parts;
+    try {
+      for (const [anim, ticks] of [['idle', 1], ['windup', 30], ['rush', 25], ['attack', 16], ['recover', 72]] as const) {
+        for (let i = 0; i <= ticks; i++) {
+          v.anim = anim;
+          v.animProgress = i / ticks;
+          guardian.pose(v, FIXED_DT);
+          small.pose({ ...v, hp: 1, maxHp: 1 }, FIXED_DT);
+          if (anim === 'idle' || (anim === 'recover' && i === ticks)) {
+            expect(sword.matrixWorld.determinant()).toBe(0);
+            expect(point(sash).distanceTo(point(arrow))).toBeGreaterThan(0.6);
+          }
+          if (anim === 'rush' || anim === 'attack' || (anim === 'windup' && i >= 18)) {
+            expect(sash.matrixWorld.determinant()).toBe(0);
+            expect(tip(guardian).distanceTo(tip(small))).toBeLessThan(1e-6);
+            expect(guardian.wisp!.charge).toBe(small.wisp!.charge);
+          }
+        }
+      }
+    } finally {
+      guardian.dispose();
+      small.dispose();
+    }
+  });
+
   it('trails both palms during the dash and cuts across the target with the middle of the blade on tick five', () => {
     const v = spirit(),
       rig = new Rig(library, 'ninja', 'wisp');
