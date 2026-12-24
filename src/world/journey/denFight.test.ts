@@ -16,7 +16,7 @@ import { STRETCH_OF } from '../stretch';
 import { CAMPFIRE_GROUND_ON } from '../campfireGround';
 import { CAMPFIRE_ON } from './campfire';
 import { DEN, DEN_ON } from './den';
-import { DEN_FIGHT, DEN_FIGHT_ON, denGround } from './denFight';
+import { DEN_FIGHT, DEN_FIGHT_ON, DEN_TRIAL, denGround, denTrialFromQuery } from './denFight';
 import { along, EMPRESS_WOODS } from './empressWoods';
 import { HEART_WELL } from './heartWell';
 
@@ -314,4 +314,35 @@ for (const seed of [1, 2, 3])
       const [first, second, own] = [mine(on), mine(again), objects([DEN_FIGHT, DEN, EMPRESS_WOODS])];
       expect([...first].filter((o) => second.has(o) || own.has(o))).toEqual([]);
     });
+
+    // (j) Trial switch (Captain 0c5ef388): default 'today' is byte-for-byte identical to today's den; 'a' adds lull 1.0; 'b' adds lull 1.0 + lanes.far [caster]
+    it('j. trial switch: default is byte-for-byte today; a sets lull 1.0; b adds lanes.far [sorcerer]; standBy untouched', () => {
+      const base = on.battles!.find((b) => b.groupId === DEN_FIGHT.group)!;
+      expect(DEN_TRIAL.mode).toBe('today');
+      expect('lull' in base).toBe(false);
+      expect('lanes' in base).toBe(false);
+      expect(denTrialFromQuery('')).toBe('today');
+      expect(denTrialFromQuery('?den=today')).toBe('today');
+      expect(denTrialFromQuery('?den=a')).toBe('a');
+      expect(denTrialFromQuery('?den=b')).toBe('b');
+      expect(denTrialFromQuery('?den=other')).toBe('today');
+      const was = DEN_TRIAL.mode;
+      try {
+        DEN_TRIAL.mode = 'today';
+        const todayB = buildJourney(seed).battles!.find((b) => b.groupId === DEN_FIGHT.group)!;
+        expect(JSON.stringify(todayB)).toBe(JSON.stringify(base));
+        DEN_TRIAL.mode = 'a';
+        const aB = buildJourney(seed).battles!.find((b) => b.groupId === DEN_FIGHT.group)!;
+        expect(aB.lull).toBe(1.0);
+        expect('lanes' in aB).toBe(false);
+        expect(aB.standBy).toEqual(base.standBy);
+        DEN_TRIAL.mode = 'b';
+        const bB = buildJourney(seed).battles!.find((b) => b.groupId === DEN_FIGHT.group)!;
+        expect(bB.lull).toBe(1.0);
+        expect(bB.lanes).toEqual({ far: [DEN_FIGHT.sorcerer.id] });
+        expect(bB.standBy).toEqual(base.standBy);
+      } finally {
+        DEN_TRIAL.mode = was;
+      }
+    }, T);
   });

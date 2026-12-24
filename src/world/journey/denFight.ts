@@ -36,6 +36,19 @@ interface Post { id: number; class: NinjaClass; at: P2; faces: P2 }
 
 export const DEN_FIGHT_ON = { on: true };
 
+/** Trial switch for livelier group fights in the maple den (Captain 0c5ef388, NOT for main):
+ *  - 'today' (default): byte-for-byte today's den (no lull, no lanes);
+ *  - 'a': lull: 1.0;
+ *  - 'b': lull: 1.0 + lanes: { far: [sorcerer id 2255] }.
+ *  Set via `DEN_TRIAL.mode` (bench) or URL query `?den=today|a|b` (page). Ronin's `standBy` stays untouched. */
+export type DenTrial = 'today' | 'a' | 'b';
+export const DEN_TRIAL: { mode: DenTrial } = { mode: 'today' };
+export function denTrialFromQuery(search?: string): DenTrial {
+  const s = search ?? (typeof globalThis !== 'undefined' && 'location' in globalThis ? (globalThis as { location?: { search?: string } }).location?.search ?? '' : '');
+  const v = new URLSearchParams(s).get('den');
+  return v === 'a' || v === 'b' ? v : 'today';
+}
+
 /** where the trail comes into the clearing: its last point (`EMPRESS_WOODS.trail.line`) */
 const ENTRY: P2 = [52, 237];
 
@@ -126,13 +139,16 @@ export const denFightAfterStretch: PostStretchJob = (level: Level, _parts, stret
   for (const { group, post } of F.trail) add(post, group);
 
   const well = on(F.well);
+  const trial: DenTrial = DEN_TRIAL.mode !== 'today' ? DEN_TRIAL.mode : denTrialFromQuery();
   const battle: Battle = {
     groupId: F.group,
     gap: F.gap,
     pressing: { ...F.pressing },
     opening: { ...F.opening },
+    ...(trial !== 'today' ? { lull: 1.0 } : {}),
     ground: denGround(well.y),
     standBy: [{ id: F.ronin.id, fallen: F.fallen }],
+    ...(trial === 'b' ? { lanes: { far: [F.sorcerer.id] } } : {}),
     well,
   };
   level.battles = [...(level.battles ?? []), battle];
