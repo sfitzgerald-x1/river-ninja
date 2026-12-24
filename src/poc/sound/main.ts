@@ -267,7 +267,8 @@ async function build(): Promise<void> {
     if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
     else stage.renderer.render(stage.scene, stage.camera);
     vfx?.drawScreen(stage.beginOverlay(), stage.width, stage.height, t, stage.project);
-    audio!.frame(stage.camera.matrixWorld.elements, held, pv, fires);
+    // (the held charge is the HUD's field: the player's view has none)
+    audio!.frame(stage.camera.matrixWorld.elements, held, pv && Object.assign(pv, { fireCharge: components.hudView(sim, held).fireCharge }), fires);
     showLasting(audio!.lasting);
   };
 

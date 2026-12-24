@@ -576,7 +576,7 @@ describe('it only listens', () => {
     for (const f of names) {
       const text = readFileSync(new URL(f, here), 'utf8');
       const test = f.endsWith('.test.ts');
-      for (const m of text.matchAll(/\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)) expect(/^\.\/[\w.]+$|^\.\.\/core\/\w+$/.test(m[1]) || (test && m[1] === 'vitest'), `${f}: ${m[1]}`).toBe(true);
+      for (const m of text.matchAll(/\b(?:from|import)\s*\(?\s*['"]([^'"\s]+)['"]/g)) expect(/^\.\/[\w.]+$|^\.\.\/core\/\w+$/.test(m[1]) || (test && m[1] === 'vitest'), `${f}: ${m[1]}`).toBe(true);
       if (!test) expect(text.includes('Math.random'), f).toBe(false);
     }
   });
