@@ -2425,11 +2425,38 @@ describe('3D character renderer', () => {
     expect(coat(1).material.uniforms.omen).toBeUndefined();
     renderer.dispose();
   });
-  it.each(['player', 'blade', 'archer', 'phantom', 'heavy', 'shogun'] as const)(
+  it('separates the player’s dry brush eyes, lifting and splitting the outer ends', () => {
+    const g = model('player');
+    const { position, swatch, uv } = g.attributes;
+    for (const side of [-1, 1]) {
+      let roots = 0, tips = 0;
+      const middle = new T.Box3();
+      for (let i = 0; i < position.count; i++) {
+        if (joints[swatch.getX(i)] !== 'hood' || swatch.getY(i) !== 4) continue;
+        const x = side * position.getX(i);
+        if (x <= 0) continue;
+        expect(x).toBeGreaterThan(.045);
+        if (x < .09) {
+          expect(position.getY(i)).toBeLessThan(.104);
+          roots++;
+        }
+        if (x > .19 && uv.getX(i) === 0 && uv.getY(i) === 1) {
+          expect(position.getY(i)).toBeGreaterThan(.109);
+          tips++;
+        }
+        if (x > .11 && x < .14) middle.expandByPoint(new T.Vector3().fromBufferAttribute(position, i));
+      }
+      expect(roots).toBeGreaterThan(0);
+      expect(tips).toBeGreaterThanOrEqual(2);
+      expect(middle.getSize(new T.Vector3()).y).toBeGreaterThan(.035);
+    }
+    g.dispose();
+  });
+  it.each(['blade', 'archer', 'phantom', 'heavy', 'shogun'] as const)(
     'keeps one level, tapered eye cut on the head of the %s',
     (role) => {
-      const kind = role === 'player' || role === 'shogun' ? role : 'ninja';
-      const g = model(kind, role === 'player' || role === 'shogun' ? undefined : role);
+      const kind = role === 'shogun' ? role : 'ninja';
+      const g = model(kind, role === 'shogun' ? undefined : role);
       const { position, swatch, uv } = g.attributes;
       const sections = new Map<number, T.Box3>();
       const p = new T.Vector3();
