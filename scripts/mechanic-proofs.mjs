@@ -107,7 +107,10 @@ export const requiredWatches = {
   'src/world/journey/forestHunt.ts': ['src/world/ascent/journeyA3.test.ts'],
   'src/world/journey/leg2.ts': ['src/world/journey/summerKeepers.played.test.ts'],
   'src/world/journey/leg3.ts': ['src/world/ascent/journeyA3.test.ts'],
-  'src/world/journey/leg4.ts': ['src/world/ascent/journeyA3.test.ts', 'src/world/journey/summerKeepers.played.test.ts'],
+  'src/world/journey/leg4.ts': [
+    'src/world/ascent/journeyA3.test.ts', 'src/world/journey/summerKeepers.played.test.ts', 'src/world/journey/stablesWallEnds.test.ts',
+  ],
+  'src/world/journey/winterFind.ts': ['src/world/journey/stablesWallEnds.test.ts'],
   'src/world/journey/mourners.ts': ['src/world/ascent/journeyA3.test.ts'],
   'src/world/coveRim.ts': ['src/world/ascent/journeyA3.test.ts'],
   // the bamboo valley: the shut gate before the fortress, and the climb nobody gets past
