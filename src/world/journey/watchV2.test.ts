@@ -9,7 +9,8 @@ import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { buildJourney } from '../ascent/journey';
-import { BAND_STEP, WATCH_V2 as W, WATCH_V2_TAGS as T, watchV2Climbs, watchV2Flights } from './watchV2';
+import { capExitProblems, slideTopProblems } from '../slideTop';
+import { BAND_STEP, WATCH_V2 as W, WATCH_V2_TAGS as T, WATCH_V2_WHEEL as WHEEL, watchV2Climbs, watchV2Flights } from './watchV2';
 import { WATCH_V2_ON } from './watchV2On';
 
 const LONG = 600_000;
@@ -45,16 +46,20 @@ describe('the watch, second version (seed 1)', () => {
     expect(off.solids.filter((s) => inRange(s) || s.group === W.group || tags.has(s.tag ?? '')).map(name)).toEqual([]);
   });
 
-  it('only its bare stone cannot be climbed; every piece has an id of its own from -4000 to -4499, and none sheds him', () => {
+  it('neither its bare stone nor its roofs, rails and waterworks are climbed; every piece has an id of its own from -4000 to -4499, and only the sluice sheds him', () => {
     console.log(`THE WATCH: ${mine.length} solids, ids ${W.firstId} to ${Math.min(...mine.map((s) => s.id))}: ${Object.values(T).map((t) => `${t} ${tagged(t).length}`).join(', ')}`);
     expect(mine.length).toBeGreaterThan(0);
     expect(mine.length).toBe(on.solids.filter((s) => s.group === W.group).length);
     expect(mine.map((s) => s.id).sort((a, b) => b - a)).toEqual(mine.map((_, i) => W.firstId - i));
-    expect(mine.filter((s) => s.slideTop).map(name)).toEqual([]);
+    expect(mine.filter((s) => !!s.slideTop !== (s.tag === T.sluice)).map(name)).toEqual([]);
     expect(tagged(T.shaft).map((s) => s.climbable)).toEqual(W.drums.map(() => false));
     // (with the drums: the footings hidden in them, and the first flight, which is closed down to the ground)
     const bare = (s: Solid) => s.tag === T.shaft || (s.tag === T.footing && s.material === 'stone') || (s.tag === T.stair && s.box.min.y === W.foot);
-    expect(mine.filter((s) => s.climbable !== !bare(s)).map(name)).toEqual([]);
+    const sheer = new Set<string>([T.bayRoof, T.rail, T.axle, T.frame, T.flume, T.sluice]);
+    // (the lookouts' square posts, not the roof's round ones; the struts and corbels, not the beams 0.35 m high they belong to)
+    const slim = (s: Solid) => (s.tag === T.post && s.shape !== 'cylinder') || (s.tag === T.bracket && s.box.max.y - s.box.min.y > 0.36);
+    expect(mine.filter((s) => s.climbable !== !(bare(s) || sheer.has(s.tag ?? '') || slim(s))).map(name)).toEqual([]);
+    expect(mine.filter((s) => s.material === 'rock' && s.climbable).map(name)).toEqual([]);
   });
 
   it('has a climb of edges on each side, no two holds more than BAND_STEP apart, with room to stand on each', () => {
@@ -111,6 +116,7 @@ describe('the watch, second version (seed 1)', () => {
     const others = on.solids.filter((s) => !inRange(s));
     const hits = mine.flatMap((m) => others.filter((s) => s.box.min.x < m.box.max.x && s.box.max.x > m.box.min.x && s.box.min.y < m.box.max.y && s.box.max.y > m.box.min.y && s.box.min.z < m.box.max.z && s.box.max.z > m.box.min.z).map((s) => `${name(m)}: ${name(s)}`));
     expect(hits).toEqual([]);
+    const feet: number[] = [W.foot, W.wheel.foot, W.sluice.foot];
     for (const s of mine) {
       const { min, max } = s.box;
       let [lo, hi] = [Infinity, -Infinity];
@@ -118,13 +124,15 @@ describe('the watch, second version (seed 1)', () => {
         const h = ph.terrainHeight(min.x + ((max.x - min.x) * i) / 8, min.z + ((max.z - min.z) * j) / 8);
         [lo, hi] = [Math.min(lo, h), Math.max(hi, h)];
       }
-      if (min.y === W.foot) expect(lo, `${name(s)}: its foot hangs free`).toBeGreaterThan(min.y + 0.1);
+      if (feet.includes(min.y)) expect(lo, `${name(s)}: its foot hangs free`).toBeGreaterThan(min.y + 0.1);
       // (room for him under everything else, over the cliff in the north too)
-      else if (!hidden(s)) expect(min.y - hi, `${name(s)}: over the ground`).toBeGreaterThan(1.8);
+      else if (!hidden(s) && !barred(s)) expect(min.y - hi, `${name(s)}: over the ground`).toBeGreaterThan(1.8);
     }
   });
   /** (inside the lowest drums, over ground he never stands on) */
   const hidden = (s: Solid) => s.tag === T.shaft || s.tag === T.footing;
+  /** (over and against the sluice's shut gate, where the cliff's foot comes up through its mouth) */
+  const barred = (s: Solid) => s.tag === T.sluice;
 
   it('tapers from 9 m to 7.5 m and carries a clear, level gallery of 10 m with the well in its middle', () => {
     const drums = tagged(T.shaft).map(({ box: { min, max } }) => ({ r: (max.x - min.x) / 2, x: (min.x + max.x) / 2, z: (min.z + max.z) / 2, y0: min.y, y1: max.y }));
@@ -157,15 +165,125 @@ describe('the watch, second version (seed 1)', () => {
     for (const { steps } of watchV2Flights()) for (let j = 1; j < steps.length; j++) expect(steps[j].y - steps[j - 1].y).toBeLessThanOrEqual(0.35);
   });
 
-  it('has a solid roof in courses he can walk, from 81.2 m to its peak at 84 m', () => {
+  it('has a solid, swept roof in courses he can walk, from 81.2 m to its peak at 86 m', () => {
     const roof = tagged(T.roof).sort((a, b) => a.box.max.y - b.box.max.y);
     expect(roof[0].box.min.y).toBeCloseTo(81.2, 3);
     expect((roof[0].box.max.x - roof[0].box.min.x) / 2).toBeCloseTo(8.2, 3);
-    expect(roof[roof.length - 1].box.max.y).toBeCloseTo(84, 3);
+    expect(roof[roof.length - 1].box.max.y).toBeCloseTo(86, 3);
+    expect(roof.length).toBeGreaterThanOrEqual(9);
+    expect(roof.length).toBeLessThanOrEqual(12);
     for (let i = 1; i < roof.length; i++) {
       expect(roof[i].box.min.y).toBeCloseTo(roof[i - 1].box.max.y, 3);
-      expect(roof[i].box.max.y - roof[i - 1].box.max.y).toBeLessThanOrEqual(0.4);
+      // (a step he walks up is at most 0.4 m)
+      expect(roof[i].box.max.y - roof[i - 1].box.max.y).toBeLessThan(0.4);
     }
+    // steeper course by course, and its broad eave stands out past the posts
+    const r = roof.map((s) => (s.box.max.x - s.box.min.x) / 2), treads = r.slice(1).map((v, i) => r[i] - v);
+    treads.forEach((v, i) => { expect(v).toBeGreaterThan(0); if (i) expect(v).toBeLessThanOrEqual(treads[i - 1] + 2e-3); });
+    expect(r[0] - (W.posts.at + W.posts.r)).toBeGreaterThan(1.2);
+    expect(roof.every((s) => s.climbable && !s.slideTop)).toBe(true);
+  });
+
+  it('has a roof on two posts over each lookout, 3.5 m over its floor, open between the cover and the roof', () => {
+    const roofs = tagged(T.bayRoof).sort((a, b) => a.box.min.y - b.box.min.y), bays = tagged(T.bay).sort((a, b) => a.box.max.y - b.box.max.y);
+    expect(roofs.length).toBe(6);
+    const corner = tagged(T.post).filter((s) => s.shape !== 'cylinder');
+    expect(corner.length).toBe(12);
+    expect(tagged(T.bracket).length).toBe(6 * 2 * 2 + 5 * W.corbel.n);
+    roofs.forEach((roof, i) => {
+      const { y, r1 } = W.landings[i], b = bays[i].box, lip = r1 + W.bay.deep;
+      expect(roof.box.min.y - y, `lookout ${i + 1}`).toBeCloseTo(3.5, 3);
+      // out past the lip and both sides; inwards at most 0.35 m short of the landing (the fifth)
+      const c = { x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2 }, long = W.bay.deep / 2 - 0.36;
+      const [ox, oz] = [Math.sign(Math.round(c.x - W.x)), Math.sign(Math.round(c.z - W.z))];
+      for (const u of [-long, W.bay.deep / 2 + 0.1]) for (const v of [-2.1, 2.1]) {
+        const x = c.x + ox * u + oz * v, z = c.z + oz * u + ox * v;
+        expect(x > roof.box.min.x && x < roof.box.max.x && z > roof.box.min.z && z < roof.box.max.z, `lookout ${i + 1}, (${u}, ${v})`).toBe(true);
+      }
+      const posts = corner.filter((s) => Math.abs(s.box.max.y - roof.box.min.y) < 2e-3);
+      expect(posts.map((s) => s.box.min.y), `lookout ${i + 1}: its posts stand on the cover`).toEqual([y + W.bay.cover, y + W.bay.cover].map((v) => expect.closeTo(v, 3)));
+      // clear shots, straight out and to both sides, from a kneeling to a standing eye
+      // (what the lookout itself has in the way. KNOWN: the wheel's axle, 56.25 m high, crosses the first one's lowest line straight out)
+      const eye = out(i + 1, lip - 0.8);
+      for (const h of [1.1, 1.6, 2.4]) for (const deg of [-90, -60, -30, 0, 30, 60, 90]) {
+        const a = Math.atan2(oz, ox) + (deg * Math.PI) / 180;
+        const [dx, dz] = [Math.cos(a), Math.sin(a)];
+        const blocks = new Set<string>();
+        for (let t = 0; t <= 4; t += 0.1) for (const s of ph.querySolids(box3(eye.x + dx * t - 0.05, y + h - 0.05, eye.z + dz * t - 0.05, eye.x + dx * t + 0.05, y + h + 0.05, eye.z + dz * t + 0.05))) if (s.tag !== T.axle) blocks.add(name(s));
+        expect([...blocks], `lookout ${i + 1}, ${h} m up, ${deg} degrees`).toEqual([]);
+      }
+    });
+  });
+
+  it("has posts along the stair's outer edge and corbels under it, and leaves his way up the middle free", () => {
+    const rail = tagged(T.rail);
+    expect(rail.length).toBe(6 * W.rail.n);
+    const steps = watchV2Flights().flatMap((f) => f.steps);
+    for (const s of rail) {
+      const x = (s.box.min.x + s.box.max.x) / 2, z = (s.box.min.z + s.box.max.z) / 2, top = s.box.max.y - W.rail.height;
+      const p = steps.filter((q) => Math.abs(q.y - top) < 2e-3).sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z))[0];
+      expect(p && Math.hypot(p.x - x, p.z - z), `${name(s)}: on its step's edge`).toBeCloseTo(W.rail.at, 2);
+      expect(Math.hypot(x - W.x, z - W.z), `${name(s)}: the outer one`).toBeGreaterThan(Math.hypot(p.x - W.x, p.z - W.z) + 1.4);
+    }
+    const inWay = new Set<string>();
+    for (const p of steps) for (const s of ph.querySolids(box3(p.x - 0.7, p.y + 0.4, p.z - 0.7, p.x + 0.7, p.y + 1.72, p.z + 0.7))) if ([T.rail, T.bracket, T.bayRoof, T.post].some((t) => t === s.tag)) inWay.add(name(s));
+    expect([...inWay]).toEqual([]);
+  });
+
+  it('has a wheel clear of the first lookout, on an axle and a frame of its own', () => {
+    expect(WHEEL).toEqual({ center: { x: 91.8, y: 56, z: 514 }, r: 5.8, paddleWidth: 1.8 });
+    const bay = tagged(T.bay).find((s) => s.box.max.y === 55)!, half = WHEEL.paddleWidth / 2;
+    expect(bay.box.min.x).toBeCloseTo(93.8, 3);
+    // (1.4 m from the wheel's middle plane; its paddles reach 0.9 m nearer, to 1.1 m from the lookout)
+    expect(bay.box.min.x - WHEEL.center.x).toBeGreaterThanOrEqual(1.4);
+    expect(bay.box.min.x - (WHEEL.center.x + half)).toBeGreaterThan(1.05);
+    const [axle] = tagged(T.axle);
+    expect(tagged(T.axle).length).toBe(1);
+    expect([(axle.box.min.y + axle.box.max.y) / 2, (axle.box.min.z + axle.box.max.z) / 2]).toEqual([expect.closeTo(56, 3), expect.closeTo(514, 3)]);
+    expect(axle.box.min.x < WHEEL.center.x - half && axle.box.max.x > WHEEL.center.x).toBe(true);
+    expect(tagged(T.frame).length).toBe(6);
+    // nothing solid where it turns but its axle and (KNOWN: the wheel's place is the lead's) the end of the west climb's first foothold
+    const c = WHEEL.center;
+    const swept = on.solids.filter(({ box: b }) => b.max.x > c.x - half && b.min.x < c.x + half && Math.hypot(Math.max(b.min.y - c.y, 0, c.y - b.max.y), Math.max(b.min.z - c.z, 0, c.z - b.max.z)) < WHEEL.r);
+    expect([...new Set(swept.map((s) => s.tag))].sort()).toEqual([T.axle, T.ledge].sort());
+  });
+
+  it("has a flume that falls from the sluice to the wheel's top without a gap", () => {
+    const parts = tagged(T.flume).filter((s) => s.box.max.y - s.box.min.y < 1).sort((a, b) => b.box.max.z - a.box.max.z);
+    expect(parts.length).toBe(W.flume.parts + 1);
+    const water = (s: Solid) => s.box.max.y - W.flume.rim, mid = (s: Solid) => (s.box.min.x + s.box.max.x) / 2;
+    expect(water(parts[0])).toBeCloseTo(62.5, 3);
+    expect(mid(parts[0])).toBeCloseTo(86, 3);
+    const end = parts[parts.length - 1];
+    expect(water(end)).toBeCloseTo(62, 3);
+    expect(end.box.min.z).toBeCloseTo(514, 3);
+    expect(end.box.min.x < WHEEL.center.x && end.box.max.x > WHEEL.center.x).toBe(true);
+    expect(end.box.min.y, 'over the wheel').toBeGreaterThan(WHEEL.center.y + WHEEL.r);
+    for (let i = 1; i < parts.length; i++) {
+      const [a, b] = [parts[i - 1], parts[i]];
+      expect(b.box.max.z).toBeCloseTo(a.box.min.z, 3);
+      expect(water(b)).toBeLessThan(water(a));
+      expect(Math.min(a.box.max.x, b.box.max.x) - Math.max(a.box.min.x, b.box.min.x), 'they meet').toBeGreaterThan(0.4);
+    }
+  });
+
+  it('has a shut sluice of rock and timber: no gap of 0.70 m, no top to stand on, and a way off each', () => {
+    const sluice = tagged(T.sluice);
+    expect([Math.min(...sluice.map((s) => s.box.min.x)), Math.max(...sluice.map((s) => s.box.max.x)), Math.min(...sluice.map((s) => s.box.min.z)), Math.max(...sluice.map((s) => s.box.max.z))]).toEqual([78, 88, 530, 536]);
+    expect(new Set(sluice.map((s) => s.material))).toEqual(new Set(['rock', 'wood']));
+    expect(sluice.every((s) => s.slideTop === true && s.climbable === false)).toBe(true);
+    // at every height, from the bed to the lowest top: the widest opening across x 78 ... 88
+    for (let y = W.sluice.foot + 0.25; y < 67.4; y += 0.25) {
+      const spans = sluice.filter((s) => s.box.min.y <= y && s.box.max.y >= y).map((s) => [s.box.min.x, s.box.max.x]).sort((a, b) => a[0] - b[0]);
+      let [reach, gap] = [78, 0];
+      for (const [x0, x1] of spans) { gap = Math.max(gap, x0 - reach); reach = Math.max(reach, x1); }
+      expect(Math.max(gap, 88 - reach), `at ${y} m`).toBeLessThan(0.7);
+    }
+    // over his reach from the flume: his feet rise at most 4.5 m in one airtime (MOTOR liftCap)
+    expect(Math.min(...sluice.filter((s) => s.material === 'rock').map((s) => s.box.max.y))).toBeGreaterThan(W.flume.from.y + W.flume.rim + 4.5);
+    const ofMine = (l: string[]) => l.filter((p) => sluice.some((s) => p.startsWith(`solid ${s.id} `)));
+    expect(ofMine(slideTopProblems(on))).toEqual([]);
+    expect(ofMine(capExitProblems({ ...on, solids: [...on.solids.filter((s) => !s.slideTop), ...sluice] }, ph))).toEqual([]);
   });
 
   describe('the real player', () => {
@@ -232,7 +350,7 @@ describe('the watch, second version (seed 1)', () => {
       expect(roof(), `on the roof: ${where(p)}`).toBe(true);
       for (let k = 0; k < 20; k++) step(sim, p, out(south, 0), 0);
       go(sim, p, W, WALK, 0.3);
-      expect(p.pos.y, `the peak: ${where(p)}`).toBeCloseTo(84, 1);
+      expect(p.pos.y, `the peak: ${where(p)}`).toBeCloseTo(86, 1);
       expect([p.hp(), p.unstuckReturns, p.hazardReturns]).toEqual([hp, 0, 0]);
     }, LONG);
 
@@ -262,7 +380,7 @@ describe('the watch, second version (seed 1)', () => {
       // (the south one ends on the gallery: the way in there has no block to take the eaves from)
       if (side !== W.landings.length % 4) {
         go(sim, p, W, WALK, 0.3);
-        expect(p.pos.y, `the peak: ${where(p)}`).toBeCloseTo(84, 1);
+        expect(p.pos.y, `the peak: ${where(p)}`).toBeCloseTo(86, 1);
       } else expect(p.pos.y).toBeCloseTo(77.6, 1);
       expect([p.hp(), p.unstuckReturns, p.hazardReturns]).toEqual([hp, 0, 0]);
     }, LONG);
