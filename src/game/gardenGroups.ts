@@ -287,8 +287,23 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     const mine = new Set([...SEASONS.flatMap((g) => [...doorSolids[g], ...openSolids[g]]), ...shutterSolids]);
     sim.physics.setDynamicSolids([...sim.physics.dynamicSolids().filter((s) => !mine.has(s)), ...solids()]);
   }
-  function setDoor(g: Season, state: DoorState): void {
-    if (doors[g] === state) return;
+  function doorCenter(g: Season): Vec3 {
+    const ls = stage.doors[g].leaves;
+    if (!ls.length) return copy3(stage.doors[g].inside);
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    for (const b of ls) {
+      if (b.min.x < x0) x0 = b.min.x;
+      if (b.min.y < y0) y0 = b.min.y;
+      if (b.min.z < z0) z0 = b.min.z;
+      if (b.max.x > x1) x1 = b.max.x;
+      if (b.max.y > y1) y1 = b.max.y;
+      if (b.max.z > z1) z1 = b.max.z;
+    }
+    return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2 };
+  }
+  function setDoor(g: Season, state: DoorState, silent = false): void {
+    const prev = doors[g];
+    if (prev === state) return;
     doors[g] = state;
     clearFor[g] = 0;
     if (state !== true) {
@@ -298,6 +313,13 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     if (state !== 'closing') closingLeft[g] = 0;
     composeSolids();
     opts.onDoorChange?.(g, state);
+    if (silent) return;
+    // Only emit for live visible movements — never on load/reset/snap; no duplicate 'open'; 'open' during 'closing' cancels the shutting sound.
+    const pos = doorCenter(g), seconds = stage.doors[g].opens;
+    if (state === true) sim.events.emit('gardenDoor', { group: g, state: 'open', pos, seconds });
+    else if (state === 'closing') sim.events.emit('gardenDoor', { group: g, state: 'closing', pos, seconds });
+    else if (state === 'waiting') sim.events.emit('gardenDoor', { group: g, state: 'waiting', pos });
+    else if (state === false && prev === 'closing') sim.events.emit('gardenDoor', { group: g, state: 'shut', pos });
   }
   /** Somebody has to go through: it opens, or opens again. Its way is free in `openingLeft` s. */
   function openDoor(g: Season): void {
@@ -776,7 +798,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   function setDoors(): void {
     for (const g of SEASONS) {
       const open = doors[g] === true || doors[g] === 'closing', stays = open && !!sim.player?.alive() && playerInDoor(g);
-      if (!stays) setDoor(g, false);
+      if (!stays) setDoor(g, false, true); // silent on load / reset / death: no gate sound when snapping to initial state
       else openDoor(g);
     }
     composeSolids(); // (also where nothing has changed: somebody else may have made the list anew)
