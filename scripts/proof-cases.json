@@ -1,5 +1,5 @@
 {
-  "prNamedCaseFiles": ["src/world/journey/summerKeepers.played.test.ts"],
+  "prNamedCaseFiles": ["src/world/journey/summerKeepers.played.test.ts", "src/world/journey/stablesWallEnds.test.ts"],
   "nightlySeedRepeats": {
     "src/game/sakuraShrine.test.ts": {
       "1. where he is put back > seed 1, the gate shut: on the ground before the bridge, clear of the gate, looking over the bridge": [2, 3],

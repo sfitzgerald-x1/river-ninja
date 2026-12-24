@@ -1,7 +1,7 @@
 // THE PROOF THAT EACH BUTTON OF THE SOUND PAGE SHOWS WHAT IT SAYS (journey, seed 1, the real player and enemies, no renderer): every
 // scene's place is found on the level, and its script makes the simulation emit the very events its sounds need.
 import { beforeAll, describe, expect, it } from 'vitest';
-import { SOUNDS } from '../../audio';
+import { SOUNDS, type Heard } from '../../audio';
 import { DRAWN_AS_STONE, createFooting } from '../../audio/ground';
 import { SLAM_IN_RAGE, WAVE_WARNS } from '../../audio/listen';
 import { Rustle } from '../../audio/rustle';
@@ -145,6 +145,34 @@ const nears = (from: [number, number], to: [number, number]): void => {
   expect(flat(seen.end, seen.later), 'he stands').toBeLessThan(0.1);
 };
 const dry = (l: Seen[]): void => expect(count(l, 'footstep', 'water'), 'dry feet').toBe(0);
+/** m from `p` to the line from a to b on the map (Vec2.y holds z). */
+const toLine = (p: Vec3, a: { x: number; y: number }, b: { x: number; y: number }): number => {
+  const dx = b.x - a.x, dz = b.y - a.y, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.y) * dz) / (dx * dx + dz * dz || 1)));
+  return Math.hypot(p.x - a.x - dx * t, p.z - a.y - dz * t);
+};
+/** What stands within 24 m. */
+const around = (p: Vec3): { canes: number; trees: number } => {
+  const near = stage.level.decor.filter((d) => flat(d.pos, p) <= 24);
+  return { canes: near.filter((d) => d.kind === 'bamboo').length, trees: near.filter((d) => d.kind === 'blossom' || d.kind === 'maple' || d.kind === 'pine').length };
+};
+/** A few steps in the open, and there he stands. */
+const strolls = (l: Seen[]): void => {
+  dry(l);
+  expect(flat(seen.start, seen.end), 'm he walks').toBeGreaterThan(3.5);
+  expect(flat(seen.start, seen.end), 'm he walks').toBeLessThan(9);
+  expect(flat(seen.end, seen.later), 'he stands').toBeLessThan(0.1);
+};
+/** The weather goes with his view to the sound, in this scene only; he stands on dry land under the open sky. */
+const pours = (weather: Heard['weather']) => (l: Seen[]): void => {
+  const p = seen.end;
+  dry(l);
+  expect((stage.player.view() as Heard).weather).toBe(weather);
+  expect(flat(seen.start, seen.later), 'where he stands').toBeLessThan(0.1);
+  expect(stage.sim.physics.waterAt(p.x, p.z), 'no water under him').toBeNull();
+  expect(stage.sim.physics.lineOfSight({ ...p, y: p.y + 1.5 }, { ...p, y: p.y + 13.5 }), 'no roof over him').toBe(true);
+  expect(stage.reset(SCENES.find((s) => s.id === 'earth')!)).toBe(true);
+  expect((stage.player.view() as Heard).weather, 'dry in the next scene').toBeUndefined();
+};
 const landings = (l: Seen[]): number[] => l.filter((e) => e.type === 'land').map((e) => e.impact!);
 
 const sneaking = (on: Ground) => (l: Seen[]): void => {
@@ -281,6 +309,15 @@ const NEEDS: Record<string, (l: Seen[]) => void> = {
     expect(far, 'm to the burst').toBeLessThanOrEqual(14);
     expect(count(l, 'burning ground'), "his fire leaves burning ground now: give this scene 'fire-zone' too").toBe(0);
   },
+  stream: (l) => {
+    nears([17, 19], [0.5, 2.5]);
+    dry(l);
+    const { goal } = stage.place!, { rivers, falls } = stage.level;
+    // (the bank is half a width from the middle: at most 2.1 m, and the quarter metre it is found by)
+    const beside = rivers.filter((r) => r.flow > 0 && r.points.some((a, i) => i + 1 < r.points.length && r.widths[i] <= 4.2 && toLine(goal!, a, r.points[i + 1]) < 2.5));
+    expect(beside.length, 'narrow water that flows').toBeGreaterThan(0);
+    for (const f of falls ?? []) expect(flat(f.foot, goal!), 'm to a waterfall').toBeGreaterThanOrEqual(60);
+  },
   river: (l) => {
     nears([24, 26], [0.5, 2.5]);
     dry(l);
@@ -296,7 +333,27 @@ const NEEDS: Record<string, (l: Seen[]) => void> = {
     nears([13, 15], [1.3, 2.7]);
     dry(l);
   },
-  wind: () => {
+  'wind-bamboo': (l) => {
+    strolls(l);
+    for (const p of [seen.start, seen.end]) {
+      const { canes, trees } = around(p);
+      expect(canes, 'canes').toBeGreaterThanOrEqual(10);
+      expect(canes, 'more than trees').toBeGreaterThan(trees);
+    }
+  },
+  'wind-leaves': (l) => {
+    strolls(l);
+    for (const p of [seen.start, seen.end]) {
+      const { canes, trees } = around(p);
+      expect(trees, 'trees').toBeGreaterThanOrEqual(6);
+      expect(trees, 'more than canes').toBeGreaterThan(canes);
+      expect(snowAt(stage.level, p.y), 'below the snow line').toBe(0);
+    }
+  },
+  rain: pours('rain'),
+  storm: pours('storm'),
+  'wind-snow': (l) => {
+    dry(l);
     const { level, sim } = stage, yaw = stage.place!.yaw, y = seen.end.y;
     expect(flat(seen.start, seen.end), 'a few steps').toBeGreaterThan(2);
     expect(flat(seen.end, seen.later), 'he stands').toBeLessThan(0.1);
@@ -322,8 +379,8 @@ describe('the scenes of the sound page', () => {
 
   it('stand under their headings in the order the user hears them, each once', () => {
     const under = Object.fromEntries(PARTS.map(({ id }) => [id, SCENES.filter((s) => s.part === id).map((s) => s.id)]));
-    expect(under.game).toEqual(['brush', 'jump', 'fall', 'roll', 'star-wood', 'star-stone', 'strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'sneak', 'water', 'skim', 'steel']);
-    expect(under.next).toHaveLength(13);
+    expect(under.game).toEqual(['stream', 'river', 'waterfall', 'campfire', 'wind-bamboo', 'wind-leaves', 'wind-snow', 'brush', 'jump', 'fall', 'roll', 'star-wood', 'star-stone', 'strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'sneak', 'water', 'skim', 'steel']);
+    expect(under.next).toHaveLength(11);
     const there = new Set(SCENES.filter((s) => s.part !== 'next').flatMap((s) => s.sounds));
     for (const n of Object.keys(SOUNDS) as (keyof typeof SOUNDS)[]) expect(there.has(n), n).toBe(SOUNDS[n].made);
     // (the numbers on the buttons count through the list: it must run as the page does)

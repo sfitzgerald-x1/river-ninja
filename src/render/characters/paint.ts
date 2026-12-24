@@ -517,7 +517,8 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           // The hood, neck wraps and scabbard share this draw with the garment.
           // Keep those and the blade on the original dry-brush path.
           float socketId=floor(dye.x+.5);
-          if(socketId!=${sockets.indexOf('hood')}. && socketId!=${sockets.indexOf('neck')}. && socketId!=${sockets.indexOf('sword')}. && socketId!=${sockets.indexOf('sash')}.) {
+          // Leave the bow, string, arrow and their draw warning on the weapon pass.
+          if(socketId<${sockets.indexOf('bow')}. && socketId!=${sockets.indexOf('hood')}. && socketId!=${sockets.indexOf('neck')}. && socketId!=${sockets.indexOf('sword')}. && socketId!=${sockets.indexOf('sash')}.) {
             #ifdef HULL
               if(dye.z<=0.) discard;
               finishInk(vec3(.023,.019,.026));
@@ -557,7 +558,41 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
                 if(pigment==71.) value=.022+.14*dry*(1.-smoothstep(.01,.065,abs(st.y-.57)));
                 if(pigment>=80.) value=.018+.04*dry;
               #endif
-              finishInk(vec3(.984,.97,1.)*value);
+              vec3 wash=vec3(.984,.97,1.)*value;
+              #ifdef RIVAL
+                // Load the jacket, not its bindings. Dark shins and cuffs keep
+                // the silhouette legible against red leaves and paper snow.
+                float grain=brushInk.b-.5;
+                float base=clamp(.54+.23*n.y-.19*n.x+.24*grain+.42*(dry-.34),0.,1.);
+                #if RIVAL == 2
+                  vec3 silk=mix(vec3(.21,.035,.023),vec3(.80,.22,.056),base);
+                  vec3 trim=vec3(.66,.356,.107)+.6*value;
+                #else
+                  vec3 silk=mix(vec3(.33,.012,.039),vec3(1.,.115,.045),base);
+                  vec3 trim=vec3(.067,.021,.043)+value*vec3(.73,.19,.18);
+                  if(phantom>0.) silk*=vec3(.55,.32,.6);
+                  if(echo>0.) silk=mix(vec3(.09,.072,.076),vec3(.79,.68,.45),base);
+                  if(snowAssassin>0.) {
+                    silk=mix(vec3(.45,.575,.71),vec3(1.,.997,.96),clamp(base+.18,0.,1.));
+                    trim=vec3(.07,.124,.20)+.72*value;
+                  }
+                #endif
+                #ifdef BASE_SKIN
+                  if(rest.y>.57 && rest.y<1.48 && abs(rest.x)<.32) wash=silk;
+                #else
+                  if(pigment==0. || pigment==72. || pigment==73.) {
+                    wash=mix(silk,vec3(.036,.018,.03),smoothstep(.55,.95,rim+.38*grain-.24*split));
+                    wash+=.19*value+.11*split*tip;
+                    if(snowAssassin>0. && (socketId==${sockets.indexOf('upperL')}. || socketId==${sockets.indexOf('upperR')}.)) {
+                      float cuff=abs(rest.y+.31*rest.z-.14+.009*grain);
+                      wash=mix(vec3(.028,.036,.064),wash,smoothstep(.009,.016,abs(cuff-.024)));
+                    }
+                  }
+                  if(pigment==70.) wash=trim;
+                  if(pigment==8.) wash+=.08*split+vec3(.054,.045,.054);
+                #endif
+              #endif
+              finishInk(wash);
             #endif
             return;
           }

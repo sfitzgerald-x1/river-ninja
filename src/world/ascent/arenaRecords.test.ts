@@ -194,8 +194,8 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
   // THIS COMES OUT, WITH THE OPTION, WHEN THE NEWER SEARCH IS ON MAIN.
   const TOUCHED: Record<number, { past: number; run: string; near: string; r?: number }[]> = {
     1: [
-      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 1: 21,272 places, 385 tops touched, 0 past the seal; the control gets past)', near: 'b3e20291707870ff:93' },
-      { past: 3, r: 60, run: 'cee0f40e on e1f43b03 (seed 1: 96,189 places, 1,167 tops touched, 0 past seal 3); Movement Audit on b5623bb0 (0/10,000 alone, 3.74 m under 63.01 m walkable rim)', near: '676c7b6d417d3862:297' },
+      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 1: 21,272 places, 385 tops touched, 0 past the seal; the control gets past)', near: '6c089fddbb7739c8:93' /* #816 TOR_NO_CRAWL: rock #35 can no longer be crawled up, 0 places added, 0 past seal 1 */ },
+      { past: 3, r: 60, run: 'cee0f40e on e1f43b03 (seed 1: 96,189 places, 1,167 tops touched, 0 past seal 3); Movement Audit on b5623bb0 (0/10,000 alone, 3.74 m under 63.01 m walkable rim)', near: 'bdf08f7d43c7c6cd:297' /* #816 TOR_NO_CRAWL: plain rock within 60 m of seal 3 lost climbable:true, 0 places added, 0 past seal 3 */ },
     ],
     2: [
       { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 2: 21,436 places, 371 tops touched, 0 past the seal; the control gets past)', near: 'e1d46f3c7c5511d0:96' },

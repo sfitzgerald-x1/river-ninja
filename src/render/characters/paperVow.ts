@@ -31,7 +31,7 @@ function mask(b: Brush) {
       [0, 0.03, -0.015, 0.254, 0.241],
       [0, 0.17, -0.051, 0.221, 0.221],
       [0, 0.26, -0.1, 0.132, 0.155],
-      [0.038, 0.29, -0.17, 0.006],
+      [0.08, 0.364, -0.26, 0.002],
     ],
     22,
     0.012,
@@ -52,8 +52,8 @@ function mask(b: Brush) {
     );
     stroke(b, fire, [
       [s * 0.012, -0.022, 0.26, 0.001],
-      [s * 0.082, -0.006, 0.255, 0.024, 0.009],
-      [s * 0.187, 0.047, 0.202, 0.001],
+      [s * 0.118, -0.006, 0.264, 0.034, 0.009],
+      [s * 0.209, 0.083, 0.224, 0.001],
     ]);
     stroke(b, eye, [
       [s * 0.017, -0.023, 0.27, 0.001],
@@ -160,66 +160,16 @@ function streamers(b: Brush, veil: boolean) {
 
 function mantle(b: Brush) {
   streamers(b, false);
-  b.loft(
-    shade,
-    [
-      [0, 0.655, 0, 0.11, 0.077],
-      [0, 0.832, 0, 0.16, 0.142],
-      [0, 1.02, 0, 0.209, 0.159],
-      [0, 1.157, 0, 0.31, 0.171],
-      [0, 1.26, 0, 0.093, 0.109],
-    ],
-    18,
-    0.012,
-  );
-  for (const s of [-1, 1]) {
-    stroke(
-      b,
-      light,
-      [
-        [s * 0.204, 1.187, 0.11, 0.025],
-        [s * 0.067, 1.05, 0.17, 0.022],
-        [s * -0.102, 0.838, 0.12, 0.011],
-      ],
-      0.003,
-    );
-    b.loft(
-      ink,
-      [
-        [s * 0.204, 1.219, 0, 0.06],
-        [s * 0.281, 1.159, 0.01, 0.131, 0.17],
-        [s * 0.34, 1.049, 0, 0.129, 0.161],
-        [s * 0.417, 0.98, -0.068, 0.003],
-      ],
-      12,
-      0.008,
-    );
-  }
-  b.plate(ink, 0, 0.792, 0, 0.211, 0.139, 0.169, 0.914, 0.007);
-  b.plate(dye, 0, 0.822, 0, 0.218, 0.054, 0.179, 0.981, 0.002);
-  b.oval(brass, 0, 0.849, 0.178, 0.047, 0.047, 0.012, 0.004);
-  for (let i = 0; i < 3; i++) {
-    const y = 1.174 + i * 0.052;
-    stroke(
-      b,
-      [shade, bone, ink][i],
-      [
-        [-0.313, y + 0.051, -0.069, 0.022],
-        [-0.252, y, 0.095, 0.074],
-        [-0.037, y - 0.031, 0.175, 0.077],
-        [0.196, y + 0.029, 0.139, 0.079],
-        [0.313, y + 0.105, -0.057, 0.014],
-      ],
-      0.006,
-    );
-  }
+  b.oval(ink, 0, 1.27, 0, .163, .154, .137, 0);
+  for (let i = 0; i < 2; i++) b.plate(i ? ash : ink, 0, 1.204 + i * .04, 0, .19, .059, .17, .97, .004);
+  // The prayer beads drape just outside the crossed lapels.
   for (let j = 0; j < 15; j++) {
     const u = j / 7 - 1;
     b.oval(
       j % 4 === 3 ? brass : ink,
       u * 0.261,
       0.952 + u * u * 0.262,
-      0.219 - u * u * 0.03,
+      0.25 - u * u * 0.076,
       0.029,
       0.032,
       0.027,
@@ -234,35 +184,14 @@ function mantle(b: Brush) {
     [0.045, 0.91, 0.281, 0.004],
   ]);
   b.joint = 'hips';
-  for (let k = 0; k < 4; k++) {
-    const q = k * 0.081 - 0.119;
-    b.loft(
-      k % 2 ? shade : ink,
-      [
-        [q, 0.815, 0.065, 0.091],
-        [q + 0.027, 0.688, 0.082, 0.081],
-        [q + 0.115, 0.538 + 0.03 * k, 0.029, 0.057],
-        [q + 0.226, 0.326 + 0.06 * k, -0.123, 0.001],
-      ],
-      8,
-      0.005,
-    );
-  }
-  for (const s of [-1, 1])
-    for (let j = 0; j < 3; j++) {
-      const x = 0.194 + j * 0.04;
-      b.loft(
-        j % 2 ? ash : bone,
-        [
-          [s * 0.16, 0.888, 0, 0.061],
-          [s * x, 0.663, -0.001, 0.062],
-          [s * (x + j * 0.06), 0.551 - j * 0.058, 0.026, 0.06],
-          [s * (x + j * 0.071), 0.207 + j * 0.064, -0.019, 0.001],
-        ],
-        8,
-        0.004,
-      );
+  for (const s of [-1, 1]) {
+    for (let k = 0; k < 4; k++) {
+      const t = .36 + k * .079;
+      b.plate(ink, s * (.107 + .061 * t) + .18 * t * t, .74 - t * .96, -.46 * t * t + s * t * .16,
+        .083 - k * .007, .019, .084 - k * .007, 1, .002);
     }
+    b.loft(ash, [[s * .15, .75, 0, .08], [s * .23, .56, -.02, .055], [s * .32, .24, -.11, .001]], 8, .003);
+  }
 }
 
 // The hilt is local +Z, guard at +.146, point curving away from the
@@ -400,7 +329,7 @@ export function katana(b: Brush, cowl = false) {
 export function paperVow(b: Brush) {
   mantle(b);
   mask(b);
-  katana(b);
+  katana(b, true); // Jacket supplies the sleeves; keep both hands on their weapon sockets.
 }
 
 export function vapor(b: Brush) {
@@ -504,6 +433,8 @@ export function spectralPaint(wash: Washes, matrices: T.Matrix4[], pass: 'body' 
             c+=.046*mark.b*shadow+.047*step(.78,k);
             c+=vec3(.027,.084,.116)*smoothstep(.56,.96,1.-abs(normalize(n).z));
           }
+          float dry=texture2D(brush,vec2(st.x*2.75+.03*sin(st.y*8.),st.y*.19),.17).r;
+          if(code<3. || code==9.) c+=vec3(.12,.33,.39)*smoothstep(.4,.72,dry)*(.42+.58*(1.-abs(normalize(n).z)));
           c+=charge*vec3(.05,.37,.32)*step(1.5,code)*step(code,3.5);
           c=mix(c,vec3(1.,.35,.12),impact*.78);
           #ifdef VEIL

@@ -20,17 +20,30 @@ const PAN_OWN = 0.15;
 const ONSET = dB(-50); // MP3 decoders may put silence first: the sound starts where this is passed …
 const ONSET_SOFT = dB(-36); // … or this much of its own peak, if that is less: a step is so soft that the first one would cut into it …
 const LEAD = 0.002; // … less this much (s)
+const LOOP_FROM = 0.15; // s into the file of a loop: inside its margin (tools/make.py, MARGIN), whatever silence a decoder has put first
 const KEPT = 16;
 const EVERY = 0.1; // s: how often the lasting sounds are worked out
 const STEP = 0.01; // a smaller change is not sent
 const REST = 2; // s of silence, then a lasting voice is stopped
 const GONE = 0.001; // so near to its aim, a glide is over
+/** What says that there is a fight: the places step back at once, and come back when nothing of it has been heard for so long. */
+const FIGHT: ReadonlySet<SoundName> = new Set<SoundName>(['warn-light', 'warn-heavy', 'blade-on-blade', 'hit-body', 'hit-body-heavy']);
+const CALM = 4; // s
+const BACK = { to: dB(-7), glide: 0.15, home: 1.2 }; // time constants (s)
+/** These last too, but are of the fight and of him: they do not step back. */
+const STAYS: ReadonlySet<LastingName> = new Set<LastingName>(['berserk-on', 'phase-on', 'breath-charge', 'fire-zone']);
 /** The gestures that may start sound; iOS can interrupt a running context, so they stay subscribed. */
 const GESTURES = ['pointerup', 'touchend', 'click', 'keydown'] as const;
 
 interface Take {
   buffer: AudioBuffer;
   from: number;
+  /** A loop: the length of one round (s). The file holds a little more than one at either end. */
+  round?: number;
+}
+interface Files {
+  index: Record<string, unknown>;
+  bin: ArrayBuffer;
 }
 interface Bank extends Record<Version, Take[]> {
   last: number;
@@ -93,11 +106,17 @@ export class Engine {
   private readonly rng = new Rng(0x50f7);
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  /** Before the master: all that lasts and does not stay in a fight. */
+  private world: GainNode | null = null;
+  private foughtAt = -Infinity;
+  private back = false; // the places have stepped back
   private readonly voices: Voice[] = [];
   private readonly banks = new Map<SoundName, Bank>();
-  private files: { index: Record<string, unknown>; bin: ArrayBuffer } | null = null;
+  private files: Files | null = null;
+  private loops: Files | null = null; // fetched after the others
   private asked = false; // load() was called
   private decoded = false;
+  private decoding: Promise<void> = Promise.resolve();
   private hidden = false;
   private paused = false;
   private failed = false; // no Web Audio here: not tried again
@@ -173,7 +192,10 @@ export class Engine {
     const dz = cue.z - this.pz;
     const d = Math.hypot(dx, dy, dz);
     if (!bank) {
-      if (cue.own || d <= sound.reach) this.note(cue.name, 'a', true);
+      if (cue.own || d <= sound.reach) {
+        this.note(cue.name, 'a', true);
+        this.fought(cue.name, now);
+      }
       return;
     }
     let level = cue.gain * dB(-2 * this.rng.next());
@@ -257,6 +279,15 @@ export class Engine {
     free.leaving = false;
 
     this.note(cue.name, version, false);
+    this.fought(cue.name, now);
+  }
+
+  private fought(name: SoundName, now: number): void {
+    if (!FIGHT.has(name)) return;
+    this.foughtAt = now;
+    if (this.back) return;
+    this.back = true;
+    this.world?.gain.setTargetAtTime(BACK.to, now, BACK.glide);
   }
 
   private note(name: SoundName, version: Version, silent: boolean): void {
@@ -301,6 +332,10 @@ export class Engine {
     const now = this.ctx!.currentTime;
     const dt = now - this.glidedAt;
     this.glidedAt = now;
+    if (this.back && now - this.foughtAt > CALM) {
+      this.back = false;
+      this.world?.gain.setTargetAtTime(1, now, BACK.home);
+    }
     for (let i = 0; i < this.longs.length; i++) {
       const l = this.longs[i];
       const at = this.lasting[l.name];
@@ -338,7 +373,9 @@ export class Engine {
       else if (this.loop(l)) this.note(l.name, l.version, false);
     }
     if (!l.on) return;
-    if (l.src && l.version !== this.settings.pick(l.name)) this.loop(l);
+    if (l.src) {
+      if (l.version !== this.settings.pick(l.name)) this.loop(l);
+    } else if (this.banks.has(l.name) && this.loop(l)) this.note(l.name, l.version, false); // (its file came after he did)
     if (moved) {
       l.glide = GLIDE[l.name][to > l.to ? 0 : 1];
       l.to = to;
@@ -368,10 +405,11 @@ export class Engine {
     const src = this.ctx!.createBufferSource();
     src.buffer = take.buffer;
     src.loop = true;
-    src.loopStart = take.from;
-    src.loopEnd = take.buffer.duration;
+    const from = take.round ? LOOP_FROM : take.from;
+    src.loopStart = from;
+    src.loopEnd = take.round ? from + take.round : take.buffer.duration;
     src.connect(l.gain);
-    src.start(0, take.from);
+    src.start(0, from);
     l.src = src;
     return true;
   }
@@ -447,15 +485,20 @@ export class Engine {
       } else gain.connect(master);
       this.voices.push({ gain, pan, src: null, name: null, owner: 0, start: 0, nth: 0, end: 0, level: 0, loud: 0, leaving: false });
     }
+    const world = ctx.createGain();
+    world.connect(master);
+    this.world = world;
+    this.back = false;
     for (const l of this.longs) {
       if (!SOUNDS[l.name].made) continue;
+      const mix = STAYS.has(l.name) ? master : world;
       l.gain = ctx.createGain();
       l.gain.gain.value = 0;
       l.pan = pans ? ctx.createStereoPanner() : null;
       if (l.pan) {
         l.gain.connect(l.pan);
-        l.pan.connect(master);
-      } else l.gain.connect(master);
+        l.pan.connect(mix);
+      } else l.gain.connect(mix);
     }
     return master;
   }
@@ -494,42 +537,52 @@ export class Engine {
     // a relative build shares one chunk between game.html and pages/*.html: from that chunk, not from the page
     const base = import.meta.env.BASE_URL;
     const dir = base === './' ? new URL(/* @vite-ignore */ '../sfx/', import.meta.url).href : `${base}sfx/`;
-    const [index, bin] = await Promise.all([
-      fetch(`${dir}first.json`).then((r) => (r.ok ? (r.json() as Promise<unknown>) : Promise.reject(new Error(`first.json: ${r.status}`)))),
-      fetch(`${dir}first.bin`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`first.bin: ${r.status}`)))),
-    ]);
+    const get = async (name: string): Promise<Files> => {
+      const [index, bin] = await Promise.all([
+        fetch(`${dir}${name}.json`).then((r) => (r.ok ? (r.json() as Promise<unknown>) : Promise.reject(new Error(`${name}.json: ${r.status}`)))),
+        fetch(`${dir}${name}.bin`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${name}.bin: ${r.status}`)))),
+      ]);
+      if (!index || typeof index !== 'object') throw new Error(`${name}.json: not a table`);
+      return { index: index as Record<string, unknown>, bin };
+    };
+    this.files = await get('first');
     if (this.gone) return;
-    if (!index || typeof index !== 'object') throw new Error('first.json: not a table');
-    this.files = { index: index as Record<string, unknown>, bin };
     this.decode();
+    if (!SOUND_NAMES.some(lasts)) return;
+    this.loops = await get('loops');
+    if (!this.gone) this.decode();
   }
 
-  /** Runs once, when both the files and the context are there. */
+  /** Runs for each of the two files once, when both it and the context are there. */
   private decode(): void {
-    const { files, ctx } = this;
-    if (!files || !ctx) return;
-    this.files = null;
-    this.decodeAll(ctx, files.index, files.bin).catch((e) => this.complain(e));
+    const { files, loops, ctx } = this;
+    if (!ctx) return;
+    this.files = this.loops = null;
+    if (files) this.decoding = this.decodeAll(ctx, 'first', files).catch((e) => this.complain(e));
+    if (loops) this.decoding = this.decoding.then(() => this.decodeAll(ctx, 'loops', loops)).catch((e) => this.complain(e));
   }
 
   /** One after another, so that no frame has to take them all. */
-  private async decodeAll(ctx: AudioContext, index: Record<string, unknown>, bin: ArrayBuffer): Promise<void> {
+  private async decodeAll(ctx: AudioContext, file: 'first' | 'loops', { index, bin }: Files): Promise<void> {
     let any = false;
     for (const name of SOUND_NAMES) {
+      if (lasts(name) !== (file === 'loops')) continue;
       const bank: Bank = { a: [], b: [], c: [], d: [], last: 0 };
       for (const version of VERSIONS.slice(0, SOUNDS[name].versions)) {
         const rows = index[`${name}/${version}`];
         if (!Array.isArray(rows)) {
-          this.complain(new Error(`first.json has no ${name}/${version}`));
+          this.complain(new Error(`${file}.json has no ${name}/${version}`));
           continue;
         }
         for (const row of rows as unknown[]) {
           try {
-            const [at, bytes] = row as [number, number];
-            if (!(at >= 0 && bytes > 0 && at + bytes <= bin.byteLength)) throw new Error(`${name}/${version}: outside first.bin`);
+            const [at, bytes, length] = row as [number, number, number?];
+            const round = file === 'loops' ? length : undefined;
+            if (!(at >= 0 && bytes > 0 && at + bytes <= bin.byteLength)) throw new Error(`${name}/${version}: outside ${file}.bin`);
             const buffer = await decodeOne(ctx, bin.slice(at, at + bytes));
             if (this.gone) return;
-            bank[version].push({ buffer, from: onset(buffer) });
+            if (round !== undefined && !(round > 0 && LOOP_FROM + round <= buffer.duration)) throw new Error(`${name}/${version}: shorter than its round`);
+            bank[version].push({ buffer, from: onset(buffer), round });
             any = true;
           } catch (e) {
             this.complain(e);
@@ -538,9 +591,11 @@ export class Engine {
       }
       this.banks.set(name, bank);
     }
-    this.decoded = any && !this.gone;
+    if (file === 'first') this.decoded = any && !this.gone;
   }
 }
+
+const lasts = (n: SoundName): boolean => (LASTING as readonly SoundName[]).includes(n);
 
 /** Old Safari knows only the callbacks, newer browsers also return a promise: whichever comes first. */
 function decodeOne(ctx: AudioContext, bytes: ArrayBuffer): Promise<AudioBuffer> {

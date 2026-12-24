@@ -737,6 +737,137 @@ describe('the caster\'s share of the far lane', () => {
   });
 });
 
+/** Everybody of `askers` who lives asks `turn` in every step (0.9 s of warning, over after 1 s), right after the runner's own step: whose each turn was, and when. */
+function asking(p: Play, turn: SharedTurn, askers: readonly number[]) {
+  const grants: { id: number; t: number }[] = [], open = new Map<number, number>(), lives = (id: number) => (p.men.get(id)?.hp ?? 0) > 0;
+  const step = (): void => {
+    const now = p.t - FIXED_DT;
+    for (const [id, until] of open) if (now >= until - 1e-9 || !lives(id)) {
+      turn.end(id, now);
+      open.delete(id);
+    }
+    for (const id of askers) {
+      if (open.has(id) || !lives(id) || !turn.ask(id, now, false, 0.9)) continue;
+      turn.begin(id, now, now + 2);
+      open.set(id, now + 1);
+      grants.push({ id, t: now });
+    }
+  };
+  /** Whose the turns begun within the next `secs` are. */
+  const run = (secs: number, each: () => void = () => {}): number[] => {
+    const from = grants.length;
+    for (let i = 0; i < Math.round(secs / FIXED_DT); i++) {
+      p.step();
+      step();
+      each();
+    }
+    return grants.slice(from).map((g) => g.id);
+  };
+  /** Until an archer has had the last turn and the next is `id`'s by his share. */
+  const untilDue = (id: number): boolean => {
+    for (let i = 0; i < 10 / FIXED_DT; i++) {
+      run(FIXED_DT);
+      if (TOWER.includes(grants.at(-1)?.id ?? NaN) && turn.farDue(id, p.t)) return true;
+    }
+    return false;
+  };
+  return { grants, step, run, untilDue };
+}
+/** From his first one on every second turn is `id`'s, and all three archers shoot in between. */
+const everySecond = (turns: readonly number[], id: number): void => {
+  expect(turns).toContain(id);
+  const his = turns.slice(turns.indexOf(id));
+  expect(his.length).toBeGreaterThan(7);
+  expect(his.map((k) => k === id), his.join()).toEqual(his.map((_, i) => i % 2 === 0));
+  expect(sorted(new Set(his.filter((k) => k !== id)))).toEqual(TOWER);
+};
+/** Nobody has a share: of any `n` turns running each is somebody else's. */
+const inTurn = (turns: readonly number[], n: number): void => {
+  expect(turns.length).toBeGreaterThan(n);
+  for (let i = n; i <= turns.length; i++) expect(new Set(turns.slice(i - n, i)).size, turns.join()).toBe(n);
+};
+
+describe('the far keeper\'s share, in an act that names no caster', () => {
+  // GUARDS Garden.step: `if (caster === undefined && this.fellT === null)`
+  const FAR = [...TOWER, K4];
+  const play = (acts: GardenAct[], far: number[] = FAR, climb = 0.5) => {
+    const p = new Play(climb, [], { acts, waves: [], lanes: { far } });
+    p.enter();
+    p.run(1); // (the hold on whoever has just joined is over)
+    return { p, turn: squadFor(p.w.sim.physics, G).turn! };
+  };
+  it('far keeper: placed from the start, he has every second far turn against three archers who always ask, and all of them still shoot', () => {
+    const { p, turn } = play([{ keeper: K4 }]);
+    everySecond(asking(p, turn, FAR).run(20), K4);
+    expect(p.calls.length + p.arrivals.length, 'he was never called').toBe(0);
+    expect(turn.stats).toMatchObject({ overran: 0, clashes: 0 });
+  });
+  it('far keeper: he falls and has no share from that step on, nor has anybody between the acts; then it is the next far keeper\'s, and nobody\'s once the keeper is a blade', () => {
+    const { p, turn } = play([{ keeper: K4 }, { keeper: K3 }, { keeper: K2 }], [...FAR, K3]), v = asking(p, turn, [...FAR, K3]);
+    for (const [id, next] of [[K4, 2], [K3, 3]] as const) {
+      expect(v.untilDue(id), `${id} is due`).toBe(true);
+      p.hp(id, 0);
+      v.run(FIXED_DT);
+      expect(turn.farDue(id, p.t), `${id} is down`).toBe(false);
+      const between = v.run(GARDEN.actGapSec - 0.5);
+      expect(between.length).toBeGreaterThan(0);
+      expect(between.every((k) => TOWER.includes(k)), between.join()).toBe(true);
+      v.run(1);
+      expect(p.entrances.at(-1)!.act).toBe(next);
+      if (next === 2) everySecond(v.run(20), K3);
+    }
+    inTurn(v.run(10), TOWER.length);
+  });
+  it('far keeper: while he stands by for his second he has no share, and has it again as he fights', () => {
+    const { p, turn } = play([{ keeper: K4, second: K2, ends: 'all' }]), v = asking(p, turn, FAR);
+    expect(v.untilDue(K4)).toBe(true);
+    for (const hp of [90, 80, 70]) {
+      p.hp(K4, hp);
+      v.run(FIXED_DT);
+    }
+    expect([p.fights(K4), turn.farDue(K4, p.t)]).toEqual([false, false]);
+    expect(v.run(5)).not.toContain(K4);
+    p.hp(K2, 0);
+    everySecond(v.run(20), K4);
+  });
+  it('without a far keeper the turns are, step for step, those of a turn that never heard of a share: a keeper who is a blade, and a second in the far lane who has taken over', () => {
+    const second: GardenAct = { keeper: K2, second: K4, ends: 'all' };
+    const cases: { act: GardenAct; far: number[]; asks: number[] }[] = [{ act: { keeper: K2 }, far: TOWER, asks: [...TOWER, K2] }, { act: second, far: FAR, asks: FAR }];
+    for (const { act, far, asks } of cases) {
+      const { p, turn } = play([act], far);
+      if (act === second) {
+        p.hp(K2, 0);
+        p.run(1);
+        expect(p.fights(K4)).toBe(true);
+      }
+      const his = asking(p, turn, asks), plain = asking(p, new SharedTurn({ gap: 0.4, lanes: { far } }), asks);
+      his.run(20, plain.step);
+      expect(sorted(new Set(his.grants.map((g) => g.id)))).toEqual(sorted(asks));
+      expect(his.grants).toEqual(plain.grants);
+    }
+  });
+  it('far keeper beside a named caster: he has no share while that one has not landed, is held or has fallen; landed, it is the caster\'s', () => {
+    for (const end of ['held', 'fallen'] as const) {
+      const act: GardenAct = { keeper: K4, company: [CASTER], caster: CASTER, casterHold: { caster: CASTER, whileAlive: K4, box: box3(-20, -1, 0, 20, 3, 40) } };
+      const { p, turn } = play([act], [...FAR, CASTER], 12), v = asking(p, turn, [...FAR, CASTER]);
+      const notHis = () => expect(turn.farDue(K4, p.t), end).toBe(false);
+      inTurn(v.run(10, notHis), FAR.length);
+      expect(p.men.has(CASTER), 'he is still on his way').toBe(false);
+      v.run(4, notHis);
+      const turns = v.run(20, notHis);
+      expect(turns).toContain(CASTER);
+      const his = turns.slice(turns.indexOf(CASTER));
+      expect(his.map((k) => k === CASTER), his.join()).toEqual(his.map((_, i) => i % 2 === 0));
+      if (end === 'fallen') p.hp(CASTER, 0);
+      else p.w.player.grounded = true; // (on the floor, in the hold's box)
+      const after = v.run(12, notHis);
+      if (end === 'held') expect(heldTo(turn).get(CASTER)).toBe(Infinity);
+      expect(after).not.toContain(CASTER);
+      inTurn(after, FAR.length);
+    }
+  });
+});
+
 // ------------------------------------------------------------------------------------------------ acts 1 and 3 with the real classes
 const who = (id: number, x: number, z: number, cls: NinjaClass = 'blade'): EnemySpawn => ({ id, kind: 'ninja', class: cls, pos: at(x, 0, z), yaw: PI, groupId: G });
 const hpOf = (a: Actor) => (a as unknown as { health: { hp: number; max: number } }).health;
@@ -1335,11 +1466,15 @@ describe('the garden by quarters: its grounds', () => {
       expect([p.state(), p.b.away(), p.resets, ...edges(), wrongSide(world, stranger, 0, 10)], `won, ${x}`).toEqual(['won', null, 0, false, false, false, false]);
     }
   });
-  it('the live battles of seed 1, which have none of the new fields: nothing is wrong with them, and their ground is the boxes it was, at every height', () => {
+  it('the live battles of seed 1: no far keeper inherits the caster’s share, and their ground is the boxes it was, at every height', () => {
     // GUARDS shared/battle.ts onActiveGround(), battleProblems(): each new line asks for its own field first
     const level = buildJourney(1), world = new PhysicsWorld(level);
     expect(battleProblems(level)).toEqual([]);
     expect(level.battles?.length ?? 0).toBeGreaterThan(0);
+    const inheritors = level.battles!.flatMap(({ groupId, lanes, acts }) => (acts ?? []).flatMap(({ caster, keeper }, i) =>
+      caster === undefined && keeper !== undefined && lanes?.far.includes(keeper) ? [{ groupId, act: i + 1, keeper }] : []));
+    console.log('[battle] seed 1 far keepers without a named caster:', inheritors);
+    expect(inheritors).toEqual([]);
     for (const raw of level.battles ?? []) {
       const b = battleOf(level, raw.groupId)!, ground = b.ground ?? [], off: string[] = [];
       expect([b.acts, b.starts, b.strip, b.passage, b.groundWhileAlive], `battle ${b.groupId}`).toEqual([undefined, undefined, undefined, undefined, undefined]);
@@ -3100,5 +3235,125 @@ describe("summer: the sorcerer holds his casts at a player on the tower's top wh
     const a = run();
     expect(a.length, 'without casterHold: sorcerer casts on top as on main').toBeGreaterThan(0);
     expect(run()).toEqual(a);
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ summer's second white (Battle.acts[k].whitesUp)
+describe("summer: the siege's second white (`whitesUp` per act, excess whites stay hidden in their hiding place)", () => {
+  const KNIGHT = K3, W1 = 9701, W2 = 9702, B1 = 9703;
+  const TOP_BOX = box3(-8, 2.8, 12, 8, 8, 28);
+  const DECK: Level['solids'] = [solid(box3(-8, 0, 12, 8, 3, 28))];
+  const ON_TOP = at(0, 3.01, 16);
+  const TWO_HIDES = [
+    { id: 'h1', at: at(-12, 0, 20), exit: at(-10, 0, 20), maxAtOnce: 2, sign: 'bamboo' as const },
+    { id: 'h2', at: at(12, 0, 20), exit: at(10, 0, 20), maxAtOnce: 2, sign: 'bamboo' as const },
+  ];
+
+  const siege = (whitesUp?: number) => {
+    const people: EnemySpawn[] = [
+      { ...who(KNIGHT, -3, 24, 'heavy'), pos: at(-3, 3, 24) },
+      { ...who(W1, -12, 20, 'phantom'), pos: at(-12, 0, 20) },
+      { ...who(W2, 12, 20, 'phantom'), pos: at(12, 0, 20) },
+      who(B1, 0, 30, 'blade'),
+    ];
+    const act: GardenAct = {
+      keeper: KNIGHT,
+      mains: [KNIGHT],
+      company: [B1],
+      ground: GROUND,
+      later: [{ ids: [W1, W2], from: ['h1', 'h2'], when: { kind: 'engagedOn', id: KNIGHT, box: TOP_BOX, fallbackSec: 0.2 } }],
+      ...(whitesUp === undefined ? {} : { whitesUp }),
+    };
+    const f = real(people, [act], [], [], { hides: TWO_HIDES }, DECK);
+    Object.assign(f.he, ON_TOP);
+    return f;
+  };
+
+  it('1. summer siege (`whitesUp: 2`), player on top 90 s felling nobody: both whites out, under way within 4 s, each warns or reaches view on top within 20 s, never two white warnings open at once', () => {
+    // GUARDS battle.ts Garden.whitesLimit / Garden.loose / Garden.emerge: `act.whitesUp`
+    const f = siege(2);
+    const outAt = new Map<number, number>(), startPos = new Map<number, Vec3>();
+    const movedAt = new Map<number, number>(), seenOrWarnedAt = new Map<number, number>();
+    const openEnd = new Map<number, number>();
+    let twoOpen = false;
+    let prevTells = 0;
+    for (let i = 0; i < Math.round(90 / FIXED_DT); i++) {
+      const step = f.step();
+      const t = f.w.sim.time;
+      for (const a of step.arrivals ?? []) {
+        for (const id of a.ids) if (id === W1 || id === W2) {
+          outAt.set(id, t);
+          startPos.set(id, { ...f.of(id).pos });
+        }
+      }
+      const tells = f.tells(W1, W2);
+      for (let j = prevTells; j < tells.length; j++) {
+        const e = tells[j];
+        const id = e.p.enemyId as number, dur = (e.p as { duration?: number }).duration ?? 0;
+        if (dur > 0) {
+          openEnd.set(id, t + dur);
+          if (!seenOrWarnedAt.has(id) && outAt.has(id)) seenOrWarnedAt.set(id, t - outAt.get(id)!);
+        } else {
+          openEnd.delete(id);
+        }
+      }
+      prevTells = tells.length;
+      const liveOpen = [...openEnd.entries()].filter(([, until]) => until > t + 1e-6);
+      if (liveOpen.length >= 2) twoOpen = true;
+      for (const id of [W1, W2]) {
+        if (!outAt.has(id)) continue;
+        const n = f.of(id);
+        const dt = t - outAt.get(id)!;
+        if (!movedAt.has(id) && distXZ(n.pos, startPos.get(id)!) > 1) movedAt.set(id, dt);
+        if (!seenOrWarnedAt.has(id) && n.pos.y >= 2.5 && inPicture(f.w.ctx(), at(n.pos.x, n.pos.y + 1, n.pos.z))) seenOrWarnedAt.set(id, dt);
+      }
+    }
+    console.log(`[whitesUp] out=${JSON.stringify([...outAt])} moved=${JSON.stringify([...movedAt])} seenOrWarned=${JSON.stringify([...seenOrWarnedAt])} tells=${f.tells(W1, W2).length}`);
+    for (const id of [W1, W2]) {
+      expect(outAt.has(id), `white ${id} stepped out`).toBe(true);
+      expect(standsBy(f.w.sim.physics, { id }), `white ${id} not held waiting in view`).toBe(false);
+      expect(movedAt.get(id) ?? Infinity, `white ${id} under way within 4 s`).toBeLessThanOrEqual(4);
+      expect(seenOrWarnedAt.get(id) ?? Infinity, `white ${id} warned or on top in view within 20 s`).toBeLessThanOrEqual(20);
+    }
+    expect(twoOpen, 'never two white warnings open at once').toBe(false);
+  });
+
+  it('2. `whitesUp: 1` (default) with two whites in a later wave: second stays hidden (no sign, no arrival) until first falls, then gets sign and steps out', () => {
+    // GUARDS battle.ts Garden.emerge: `whiteRoom` keeps excess whites inside their hiding place
+    const f = siege(1);
+    const signed: number[] = [], arrived: number[] = [];
+    const record = (s: BattleStep) => {
+      for (const h of s.hideSigns ?? []) signed.push(...h.ids);
+      for (const a of s.arrivals ?? []) arrived.push(...a.ids);
+    };
+    for (let i = 0; i < Math.round(12 / FIXED_DT); i++) record(f.step());
+    expect(signed.filter((id) => id === W1 || id === W2), 'only 1st white gets a sign while alive').toEqual([W1]);
+    expect(arrived.filter((id) => id === W1 || id === W2), 'only 1st white steps out while alive').toEqual([W1]);
+    // 1st white falls: 2nd white now gets its sign and steps out
+    f.fell(W1);
+    for (let i = 0; i < Math.round(6 / FIXED_DT); i++) record(f.step());
+    expect(signed.filter((id) => id === W1 || id === W2), '2nd white gets sign after 1st falls').toEqual([W1, W2]);
+    expect(arrived.filter((id) => id === W1 || id === W2), '2nd white steps out after sign').toEqual([W1, W2]);
+  });
+
+  it('3. level check (`gardenProblems`) and parity without `whitesUp`', () => {
+    // GUARDS battle.ts gardenProblems: whitesUp >= 1 and <= whites in act; inert when absent
+    const whiteSet = new Set([W1, W2]);
+    const probs = (whitesUp: number) =>
+      gardenProblems({ groupId: G, gap: 0.4, ground: GROUND, hides: TWO_HIDES, acts: [{ keeper: KNIGHT, mains: [KNIGHT], company: [B1], later: [{ ids: [W1, W2], from: ['h1', 'h2'], when: { kind: 'engagedOn', id: KNIGHT, box: TOP_BOX } }], whitesUp }, { keeper: K4 }] }, [], whiteSet);
+    expect(probs(1)).toEqual([]);
+    expect(probs(2)).toEqual([]);
+    expect(probs(0)).toEqual([expect.stringMatching(/whitesUp is 0/)]);
+    expect(probs(-1)).toEqual([expect.stringMatching(/whitesUp is -1/)]);
+    expect(probs(1.5)).toEqual([expect.stringMatching(/whitesUp is 1.5/)]);
+    expect(probs(3)).toEqual([expect.stringMatching(/whitesUp is 3, but it has only 2 white/)]);
+    // Without whitesUp: behaves identically to whitesUp: 1 (default GARDEN.whitesUp.kept)
+    const run = (w?: number) => {
+      const f = siege(w);
+      const out: number[] = [];
+      for (let i = 0; i < Math.round(10 / FIXED_DT); i++) for (const a of f.step().arrivals ?? []) out.push(...a.ids);
+      return out;
+    };
+    expect(run(undefined)).toEqual(run(1));
   });
 });

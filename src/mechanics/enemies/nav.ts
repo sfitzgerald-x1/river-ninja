@@ -32,6 +32,7 @@ export const PURSUIT = {
   /** Master switch (benchmarks compare with and without pursuit in one process). */
   enabled: true,
   maxInTransit: 2, // pursuers per squad on the way up at once (the climb tokens)
+  multiFloorInTransit: 4, // pursuers from ground on a multi-floor climb (≥ 2 up-links); those already on lower floors keep climbing
   sampleStep: 0.75, // m between link samples along an edge
   hopMax: JUMP_CLEARANCE, // a top this far above the feet is hopped onto (apex − 0.15 m)
   /** a top edge up to this far above the feet is grabbed: hop apex + body + the player's ledge reach */
@@ -244,6 +245,11 @@ export class NavGraph {
   readonly out = new Map<number, NavLink[]>();
   /** Surfaces (solid ids) that have at least one standable spot. */
   readonly surfaces = new Set<number>();
+  /** Wide built round platforms (`shape === 'cylinder'`, `rad >= 2.5 m`, e.g. summer tower) that use radial rim sampling. */
+  private readonly wideCylinders = new Set<number>();
+  isWideCylinder(id: number): boolean {
+    return this.wideCylinders.has(id);
+  }
   buildMs = 0;
 
   /** The STATIC world the graph is built against (the level's solids + terrain; no dynamic solids: S51). */
@@ -312,6 +318,8 @@ export class NavGraph {
   private sPrev = new Int32Array(0);
   private sStamp = new Uint32Array(0);
   private sGen = 0;
+  /** Per-surface non-dominated expanded arrivals `[x, z, cost, ...]` for the current `sGen` (reused arrays, zero alloc). */
+  private readonly surfExp = new Map<number, { gen: number; pts: number[] }>();
 
   private readonly volumes = new Map<number, Box3>();
   /** A conservative AABB of everything the manoeuvre's body passes through (cached per link). */
@@ -414,11 +422,91 @@ export class NavGraph {
     this.add({ kind: 'climb', from: below.id, to, start: out, end: { ...over, y: top }, time, normal: f.n, plan });
   }
 
-  /** Sample the four top edges of a solid and add the up / down / walk links through each sample. */
+  /** Sample the top edge(s) of a solid and add the up / down / walk links through each sample. */
   private edgesOf(s: Solid): void {
     const phys = this.phys;
     const b = s.box;
     const top = b.max.y;
+    if (s.shape === 'cylinder') {
+      const cx = (b.min.x + b.max.x) / 2;
+      const cz = (b.min.z + b.max.z) / 2;
+      const rad = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
+      if (rad >= 2.5) { // wide built round platforms (e.g. summer tower); smaller cylinders/boulders stay unchanged
+        this.wideCylinders.add(s.id);
+        const count = Math.max(8, Math.round((2 * Math.PI * rad) / (PURSUIT.sampleStep * 2)));
+        for (let k = 0; k < count; k++) {
+          const th = (2 * Math.PI * k) / count;
+          const n = { x: Math.cos(th), y: 0, z: Math.sin(th) };
+          const ex = cx + n.x * rad;
+          const ez = cz + n.z * rad;
+          // A body's collision box is an axis-aligned square of half-width R, so its extent along radial normal n is R*(|nx|+|nz|)
+          const rAlong = R * (Math.abs(n.x) + Math.abs(n.z));
+          let over: Vec3 | null = null;
+          for (const inset of [PURSUIT.edgeInset, 0, -0.2]) {
+            const o = { x: ex - n.x * (rAlong + inset), y: top + CLIMB.lift, z: ez - n.z * (rAlong + inset) };
+            const sup = supportAt(phys, o.x, o.z, top + 0.05);
+            if (sup.id === s.id && Math.abs(sup.y - top) < 0.05 && standable(phys, { ...o, y: top })) {
+              over = o;
+              break;
+            }
+          }
+          if (!over) continue;
+          this.surfaces.add(s.id);
+          const out = { x: ex + n.x * (rAlong + 0.03), y: 0, z: ez + n.z * (rAlong + 0.03) };
+          const level = supportAt(phys, out.x, out.z, top + MOVE.stepHeight + 0.05);
+          const below = level.id !== null && Math.abs(level.y - top) <= MOVE.stepHeight ? level : supportAt(phys, out.x, out.z, top - 0.05);
+          if (below.id === null || !Number.isFinite(below.y)) continue;
+          out.y = below.y;
+          const rise = top - below.y;
+          const overFeet = { ...over, y: top };
+          if (rise <= MOVE.stepHeight) {
+            if (below.id !== s.id && below.id !== GROUND && standable(phys, out)) {
+              this.add({ kind: 'walk', from: below.id, to: s.id, start: out, end: overFeet, time: 0.2, normal: n });
+              this.add({ kind: 'walk', from: s.id, to: below.id, start: overFeet, end: out, time: 0.2, normal: { x: -n.x, y: 0, z: -n.z } });
+            }
+            continue;
+          }
+          const outStandable = standable(phys, out);
+          if (outStandable && rise <= PURSUIT.maxDrop && phys.waterAt(out.x, out.z) === null) {
+            const fall = unionBox(climbBody({ ...out, y: out.y + 0.02 }), climbBody({ ...out, y: top + 0.02 }));
+            const step = unionBox(climbBody({ ...overFeet, y: top + 0.02 }), climbBody({ ...out, y: top + 0.02 }));
+            if (phys.isFree(fall) && phys.isFree(step) && !hazardBox(phys, fall)) {
+              const fallT = Math.sqrt((2 * rise) / Math.abs(MOVE.gravity));
+              this.add({ kind: 'drop', from: s.id, to: below.id, start: overFeet, end: out, time: PURSUIT.dropOutTime + fallT, normal: n });
+            }
+          }
+          if (!outStandable) continue;
+          if (rise <= PURSUIT.hopMax) {
+            if (hopClear(phys, out, overFeet)) this.add({ kind: 'hop', from: below.id, to: s.id, start: out, end: overFeet, time: PURSUIT.hopTime, normal: n });
+            continue;
+          }
+          const ledge = rise <= PURSUIT.ledgeMax;
+          if (!ledge && !s.climbable) continue;
+          const plan: ClimbPlan = {
+            solidId: s.id,
+            kind: ledge ? 'ledge' : 'climb',
+            stand: out,
+            faceYaw: yawOf({ x: -n.x, y: 0, z: -n.z }),
+            normal: { ...n },
+            top,
+            over,
+            key: `${s.id}:c${k}`,
+          };
+          if (ledge) {
+            if (validateClimb(phys, plan, out.y, null) !== null) continue;
+            this.add({ kind: 'ledge', from: below.id, to: s.id, start: out, end: overFeet, time: PURSUIT.hopTime + PURSUIT.hangTime + CLIMB.mantleTime, normal: n, plan });
+            continue;
+          }
+          const roomOut = { x: ex + n.x * (CLIMB.standRoom + R), y: out.y, z: ez + n.z * (CLIMB.standRoom + R) };
+          const room = unionBox(climbBody({ ...out, y: out.y + 0.02 }), climbBody({ ...roomOut, y: out.y + 0.02 }));
+          if (!phys.isFree(room) || Math.abs(phys.groundHeight(roomOut.x, roomOut.z, out.y + 0.5).y - out.y) > 0.3) continue;
+          if (validateClimb(phys, plan, out.y, null) !== null) continue;
+          const time = PURSUIT.hopTime + Math.max(0, rise - JUMP_APEX - CLIMB.mantleStart) / CLIMB.speed + CLIMB.mantleTime;
+          this.add({ kind: 'climb', from: below.id, to: s.id, start: out, end: overFeet, time, normal: n, plan });
+        }
+        return;
+      }
+    }
     const faces = [
       { axis: 'x' as const, at: b.min.x, n: { x: -1, y: 0, z: 0 }, lo: b.min.z, hi: b.max.z },
       { axis: 'x' as const, at: b.max.x, n: { x: 1, y: 0, z: 0 }, lo: b.min.z, hi: b.max.z },
@@ -586,6 +674,7 @@ export class NavGraph {
     this.work = 0;
     // the query's context for relax() (fields, not a closure: one shared, optimisable method)
     this.qGen = gen;
+    this.qTo = to;
     this.qHk = hk;
     this.qTarget = target;
     this.qGroundN = this.gCount;
@@ -604,7 +693,6 @@ export class NavGraph {
       const l = this.links[id];
       const cost = sStamp[id] === gen ? sBest[id] : Infinity;
       if (f > cost + hypot2(l.end.x - target.x, l.end.z - target.z) * hk + 1e-9) continue; // stale entry
-      expansions++;
       if (l.to === to) {
         const c = cost + (hypot2(l.end.x - target.x, l.end.z - target.z) * (to === GROUND ? PURSUIT.walkDetour : 1)) / NINJA.chaseSpeed;
         if (c < goalCost) {
@@ -613,6 +701,8 @@ export class NavGraph {
         }
         continue;
       }
+      if (this.isDominated(l.to, l.end, cost, gen)) continue;
+      expansions++;
       this.relax(l.end, l.to, cost, l.id);
     }
     this.relaxed += this.work;
@@ -621,6 +711,17 @@ export class NavGraph {
     for (let id = goal; id >= 0; id = sStamp[id] === gen ? sPrev[id] : -1) out.unshift(this.links[id]);
     return out;
   }
+  private isDominated(surf: number, pos: Vec3, cost: number, gen: number): boolean {
+    const se = this.surfExp.get(surf);
+    if (!se || se.gen !== gen) return false;
+    const detour = surf === GROUND ? PURSUIT.walkDetour : 1;
+    const pts = se.pts;
+    for (let k = 0; k < pts.length; k += 3) {
+      if (pts[k + 2] + (hypot2(pts[k] - pos.x, pts[k + 1] - pos.z) * detour) / NINJA.chaseSpeed <= cost + 1e-6) return true;
+    }
+    return false;
+  }
+
   /** Relax every link leaving `surf` from `fromPos` (cost so far `base`, reached through link `parent`). */
   private relax(fromPos: Vec3, surf: number, base: number, parent: number): void {
     const gen = this.qGen;
@@ -634,9 +735,23 @@ export class NavGraph {
     const target = this.qTarget;
     const hk = this.qHk;
     const onGround = surf === GROUND;
+    const detour = onGround ? PURSUIT.walkDetour : 1; // (the cost keeps its exact form: (d × detour) / speed)
+    // Per-surface triangle-inequality dominance (covers both GROUND and raised platforms): if an earlier expansion on
+    // `surf` at `(px, pz)` with cost `pc` already reaches `fromPos` at cost `<= base`, then for every outgoing link `l`
+    // on `surf`, `pc + walk(p, l.start) <= pc + walk(p, fromPos) + walk(fromPos, l.start) <= base + walk(fromPos, l.start)`.
+    let se = this.surfExp.get(surf);
+    if (!se) {
+      se = { gen, pts: [] };
+      this.surfExp.set(surf, se);
+    } else if (se.gen !== gen) {
+      se.gen = gen;
+      se.pts.length = 0;
+    } else if (this.isDominated(surf, fromPos, base, gen)) {
+      return;
+    }
+    se.pts.push(fromPos.x, fromPos.z, base);
     const list = onGround ? NO_LINKS : (this.out.get(surf) ?? NO_LINKS);
     const count = onGround ? this.qGroundN : list.length;
-    const detour = onGround ? PURSUIT.walkDetour : 1; // (the cost keeps its exact form: (d × detour) / speed)
     const R2 = 2 * R;
     // (distances through hypot2: Math.hypot bit for bit, no boxed arguments or result)
     for (let i = 0; i < count; i++) {
@@ -647,6 +762,7 @@ export class NavGraph {
       const c0 = base + (hypot2(fromPos.x - l.start.x, fromPos.z - l.start.z) * detour) / NINJA.chaseSpeed + l.time;
       const b = sStamp[l.id] === gen ? sBest[l.id] : Infinity;
       if (c0 >= b) continue; // (penalties are ≥ 0: no need to cost them)
+      if (l.to !== this.qTo && this.isDominated(l.to, l.end, c0, gen)) continue;
       // penalties: a squad-mate's planned link nearby (a second pursuer flanks), and a landing a living body occupies
       let second = false;
       for (let j = 0; j < avoid.length; j++) {
@@ -677,6 +793,7 @@ export class NavGraph {
     }
   }
   private qGen = 0;
+  private qTo = GROUND;
   private qHk = 0;
   private qTarget: Vec3 = { x: 0, y: 0, z: 0 };
   private qGroundN = 0;
