@@ -42,6 +42,8 @@ import { addActor, searchSpot, admitId, clearContact, duplicateFound, eligibleOw
 
 const K = BANDIT_KING;
 export const KING_R = K.radius;
+/** PROOF ONLY: his step aside and his kept goal off and on together, and how often each came into play. */
+export const KING_BANK = { on: true, held: 0, kept: 0 };
 export const KING_H = K.height;
 const CHEST = 1.6;
 
@@ -1487,7 +1489,7 @@ export class BanditKing implements BossActor {
     const p0 = this.plan;
     const wait = p0 && !p0.path ? 2 : 1;
     if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) {
-      const a = this.planAsk;
+      const a = KING_BANK.on ? this.planAsk : null;
       const asked = a && ctx.time - a.at <= GRID.staleAfter && distXZ(a.want, goal) <= KING_AI.goalJump ? a : { goal: { ...goal }, want: goal, at: 0 };
       asked.want = { ...goal };
       asked.at = ctx.time;
@@ -1498,8 +1500,9 @@ export class BanditKing implements BossActor {
         if (!p0) this.plan = { goal: { ...goal }, path: null, at: -Infinity };
       } else {
         const path = isPartial(r) ? (r.partial.length ? r.partial : null) : r;
+        if (KING_BANK.on && distXZ(asked.goal, goal) > 0.01) KING_BANK.kept++;
         // (no way to where the goal was: that says nothing about where it is now, and he asks for that at once)
-        this.plan = { goal: asked.goal, path, at: path || distXZ(asked.goal, goal) <= 3 ? ctx.time : -Infinity };
+        this.plan = { goal: asked.goal, path, at: !KING_BANK.on || path || distXZ(asked.goal, goal) <= 3 ? ctx.time : -Infinity };
         this.planFull = Array.isArray(r);
       }
     }
@@ -3185,7 +3188,8 @@ export class BanditKing implements BossActor {
     // (only on his way: pivoting onto an attack's target he stands, and in an attack he is `rooted`)
     const pushes = !rooted && this.aimPivotYaw === null && !this.campTarget && this.alive() && this.grounded && c.grounded && wl >= 0.5 && !c.walls.some((q) => q.solid);
     this.heldT = pushes && Math.hypot(this.pos.x - at.x, this.pos.z - at.z) < 0.001 ? this.heldT + dt : 0;
-    if (this.heldT >= KING_AI.heldAfter) {
+    if (KING_BANK.on && this.heldT >= KING_AI.heldAfter) {
+      KING_BANK.held++;
       this.heldT = 0;
       const q = this.asideAt;
       const near = q && ctx.time - q.t <= KING_AI.stallTime && Math.hypot(q.x - this.pos.x, q.z - this.pos.z) <= KING_AI.asideNear ? q : { x: this.pos.x, z: this.pos.z, n: 0 };
