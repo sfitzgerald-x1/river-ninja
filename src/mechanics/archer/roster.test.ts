@@ -17,7 +17,7 @@ import { createCombatKit } from '../combat';
 import { ArcherActor } from './archer';
 import { arena, at, bladeSpawn, factory, flatLevel, ROSTER } from './testkit';
 
-const CTOR: Record<keyof typeof ROSTER, abstract new (...a: never[]) => unknown> = { blade: NinjaActor, archer: ArcherActor, heavy: HeavyActor, phantom: PhantomActor, bandit: BanditActor, berserker: BerserkerActor, wanderer: WandererActor, lieutenant: LieutenantActor, sorcerer: SorcererActor, sorceress: SorceressActor, wisp: WraithActor };
+const CTOR: Record<keyof typeof ROSTER | 'wisp', abstract new (...a: never[]) => unknown> = { blade: NinjaActor, archer: ArcherActor, heavy: HeavyActor, phantom: PhantomActor, bandit: BanditActor, berserker: BerserkerActor, wanderer: WandererActor, lieutenant: LieutenantActor, sorcerer: SorcererActor, sorceress: SorceressActor, wisp: WraithActor };
 
 describe("the testkit's roster is the game's", () => {
   for (const [name, L] of [
