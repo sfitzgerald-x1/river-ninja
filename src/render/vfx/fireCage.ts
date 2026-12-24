@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { GameEvents } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { flameOf } from './sorcerer';
+import type { DeckAt } from './fireDeck';
 
 // Two concentric vertical skins, never a floor. The angular texture travels with the
 // cast, not the world or camera. Integer frequencies meet at the seam.
@@ -79,22 +80,32 @@ class Ring {
   }
 
   move(a: Vec3) { this.center.set(a.x, a.y, a.z); this.dirty = true; }
-  draw(time: number, ground: Height) {
+  draw(time: number, ground: Height, deckAt?: DeckAt) {
     const u = this.mesh.material.uniforms;
     u.clock.value = time; u.lit.value = +this.lit; u.height.value = this.lit ? this.height : Math.min(.55, this.height);
     if (this.dirty) {
-      const p = this.mesh.geometry.getAttribute('position');
+      const deck = deckAt?.(this.center, this.radius + this.halfWidth);
+      const geometry = this.mesh.geometry, p = geometry.getAttribute('position'), indices = geometry.index!;
+      let count = 0;
       for (let layer = 0; layer < 2; layer++) {
+        let previousOpen = false;
         // Stagger the feet across the band instead of drawing two parallel fences.
         for (let i = 0; i <= segments; i++) {
           const a = (i % segments) * Math.PI * 2 / segments, j = 2 * (layer * (segments + 1) + i);
           const offset = .46 + .11 * Math.sin(13*a + layer) + .05 * Math.sin(31*a);
           const r = this.radius + (layer ? -1 : 1) * this.halfWidth * offset;
           const x = this.center.x + r * Math.sin(a), z = this.center.z + r * Math.cos(a);
-          const y = ground(x, z, this.center.y);
+          const y = deck?.y ?? ground(x, z, this.center.y);
+          // Omit the span rather than stretch a skin down a cliff or across a post.
+          const open = !deck || deck.open(x, z);
+          if (previousOpen && open && (!deck || deck.open((x + p.getX(j-2)) / 2, (z + p.getZ(j-2)) / 2))) {
+            indices.setXYZ(count, j-2, j-1, j); indices.setXYZ(count + 3, j, j-1, j+1); count += 6;
+          }
+          previousOpen = open;
           p.setXYZ(j, x, y, z); p.setXYZ(j + 1, x, y, z);
         }
       }
+      geometry.setDrawRange(0, count); indices.needsUpdate = true;
       p.needsUpdate = true; this.dirty = false;
     }
     this.mesh.visible = true;
@@ -122,7 +133,7 @@ export class FireCages {
   }
   end(e: Key) { this.find(e)?.stop(); }
   clear(owner?: number) { for (const r of this.rings) if (owner === undefined || r.ownerId === owner) r.stop(); }
-  draw(time: number, ground: Height) { for (const r of this.rings) if (r.ownerId >= 0) r.draw(time, ground); }
+  draw(time: number, ground: Height, deckAt?: DeckAt) { for (const r of this.rings) if (r.ownerId >= 0) r.draw(time, ground, deckAt); }
   dispose() {
     for (const { mesh } of this.rings) { this.scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose(); }
     this.rings.length = 0;

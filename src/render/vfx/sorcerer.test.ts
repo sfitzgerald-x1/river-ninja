@@ -2,7 +2,10 @@ import * as T from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CharacterView, FireZoneView, GameEvents, ProjectileView } from '../../core/contract';
 import { EventBus } from '../../core/events';
-import { v3 } from '../../core/math';
+import { box3, v3 } from '../../core/math';
+import type { Level } from '../../core/contract';
+import { PhysicsWorld } from '../../core/physics';
+import { terrainFromFn } from '../../core/terrain';
 import { InkVfx } from './index';
 import { ROUND, Stamp } from './ink';
 import { FLAMES, flameOf, handFlame, isTumbling, palmOf } from './sorcerer';
@@ -37,6 +40,45 @@ type At = { x: number; y: number; z: number };
 /** The places of a bolt's mark as its thrower sends them (contract.ts, `places`): a grid of 0.2 m over the disc at `a` and the strip from `b`, 5 cm within its edge; `on`: what he stands on there, NaN where it does not harm him. */
 const placesOf = (a: At, b: At | undefined, r: number, half: number, on: (x: number, z: number) => number) => { r -= 0.05; half -= 0.05; const out: number[] = [], long = b ? Math.hypot(a.x - b.x, a.z - b.z) : 0, ux = b ? (a.x - b.x) / long : 0, uz = b ? (a.z - b.z) / long : 1, side = Math.max(r, b ? half : 0); for (let u = -r; u <= long + 1e-6; u += 0.2) for (let v = -side; v <= side + 1e-6; v += 0.2) if (u * u + v * v <= r * r || (b && u >= 0 && Math.abs(v) <= half + 1e-6)) { const x = a.x - ux * u - uz * v, z = a.z - uz * u + ux * v, y = on(x, z); if (!Number.isNaN(y)) out.push(x, y, z); } return out; };
 const ring = (ownerId: number, x: number, z = -6) => ({ ownerId, kind: 'fireRing', a: v3(x, 0, z), radius: 2.2, halfWidth: 0.7, duration: 1.7, dangerStart: 1.2, tellId: 1, litEvent: true, hurtHeight: 0.6 }) as GameEvents['groundTell'];
+describe('gallery fire', () => {
+  function gallery(y: number, edge = 6) {
+    const fx = rig(), terrain = terrainFromFn(-16, -16, 1, 33, 33, () => 0);
+    const solids = [{ box: box3(-6, y-.3, -12, edge, y, 0) },
+      { box: box3(-.45, y, -4.65, .45, y+4, -3.5) },
+      { box: box3(-2.7, y, -7, -.7, y+1, -5), shape: 'cylinder' }];
+    const physics = new PhysicsWorld({ terrain, solids, zones: [], rivers: [] } as unknown as Level);
+    fx.vfx.setPhysics(physics);
+    fx.vfx.setGroundSampler((x, z, h) => ({ y: physics.groundHeight(x, z, h+.5).y, normal: v3(0, 1, 0) }));
+    const a = v3(0, y, -6), caster = him({ pos: v3(4, y+1, -6) });
+    const valid = ({x,z}: {x:number;z:number}) => x < edge && !(Math.abs(x) < .45 && z > -4.65 && z < -3.5) && Math.hypot(x+1.7,z+6) >= 1;
+    fx.frame([caster]);
+    return { ...fx, a, caster, valid };
+  }
+  it.each([[26,6], [3,6], [26,.55]])('ring warning and lit feet on a %i m deck ending at x=%s, excluding the post and well', (y,edge) => {
+    const {bus,frame,small,low,a,caster,valid} = gallery(y,edge);
+    bus.emit('groundTell', { ...ring(5,0), a, reach: Array(96).fill(2.2) });
+    frame([caster]);
+    const places = small(FLAMES.ochre.heart,0,-6,3,y+1);
+    expect(places.length).toBeGreaterThan(6);
+    expect(places.every(p => valid(p) && p.y > y)).toBe(true);
+    bus.emit('groundTellLit', { ownerId:5, tellId:1 }); frame([caster]); frame([caster]);
+    expect(low().n).toBeGreaterThan(6); expect(low().at.every(valid)).toBe(true);
+  });
+  it.each([3,26])('cage spans and rain never bridge a drop or solid on a %i m deck', y => {
+    const {bus,frame,scene,a,caster,valid,low,small} = gallery(y,.55);
+    bus.emit('groundTell', { ...ring(5,0), a, kind:'fireCage', radius:2, halfWidth:.3, hurtHeight:2.8 });
+    caster.rainMarks = [{...a, radius:2, left:1, of:2}]; frame([caster]);
+    const hearts = () => small(FLAMES.ochre.heart,0,-6,3,y+1);
+    expect(hearts().length).toBeGreaterThan(3); expect(hearts().every(p => valid(p) && p.y > y)).toBe(true);
+    expect(low().n).toBe(0);
+    const g = (scene.getObjectByName('Fire cage') as T.Mesh).geometry, p = g.getAttribute('position');
+    expect(g.drawRange.count).toBeGreaterThan(12); expect(g.drawRange.count).toBeLessThan(g.index!.count);
+    for (let i=0; i<g.drawRange.count; i++) {
+      const j=g.index!.getX(i); expect(p.getY(j)).toBeCloseTo(y); expect(valid({x:p.getX(j),z:p.getZ(j)})).toBe(true);
+    }
+    caster.rainMarks = []; frame([caster]); expect(hearts()).toHaveLength(0);
+  });
+});
 const CRIMSON = new T.Color('#a3241a'), LINE_RED = new T.Color('#e3310b'), HER_GOLD = new T.Color('#ffbd42');
 const WARM = ['#ff6721', '#ffbd42', '#ffce59', '#ff8121', '#d21e0a', '#e3310b'].map(c => new T.Color(c));
 const SCARLET = new T.Color('#d21e0a'), HER_ORANGE = new T.Color('#ff6721');

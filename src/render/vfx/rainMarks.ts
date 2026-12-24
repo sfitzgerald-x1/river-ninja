@@ -1,4 +1,7 @@
 import * as T from 'three';
+import type { DeckAt, FireDeck } from './fireDeck';
+import type { Encounters } from './encounters';
+import { flameOf } from './sorcerer';
 import type { CharacterView, GroundSampler, RainMarkView } from '../../core/contract';
 
 // One batch for the whole storm. Sample each little square independently: a step
@@ -43,13 +46,13 @@ export class RainMarks {
   private readonly material = new T.ShaderMaterial({ vertexShader, fragmentShader, transparent: true, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, side: T.DoubleSide, forceSinglePass: true });
   readonly mesh = new T.Mesh(this.geometry, this.material);
-  private readonly slots: { x: number; y: number; z: number; radius: number; used: boolean }[] = [];
+  private readonly slots: { x: number; y: number; z: number; radius: number; used: boolean; deck: FireDeck }[] = [];
   private foot!: T.InstancedBufferAttribute;
   private tileData!: T.InstancedBufferAttribute;
   private corners!: T.InstancedBufferAttribute;
   private heights = new Float32Array((N + 1) ** 2);
   private heat!: T.InstancedBufferAttribute;
-  constructor(scene: T.Scene) {
+  constructor(private scene: T.Scene) {
     const plane = new T.PlaneGeometry();
     this.geometry.setAttribute('position', plane.getAttribute('position')); this.geometry.setIndex(plane.index);
     this.mesh.name = 'Rain embers'; this.mesh.frustumCulled = this.mesh.visible = false;
@@ -87,7 +90,7 @@ export class RainMarks {
     }
     this.foot.needsUpdate = this.tileData.needsUpdate = this.corners.needsUpdate = true;
   }
-  update(views: readonly CharacterView[], sample?: GroundSampler) {
+  update(views: readonly CharacterView[], sample?: GroundSampler, deckAt?: DeckAt, effects?: Encounters) {
     let count = 0;
     for (const v of views) count += v.rainMarks?.length ?? 0;
     if (!count) { this.clear(); return; }
@@ -100,11 +103,15 @@ export class RainMarks {
       let i = this.slots.findIndex(s => !s.used && s.x === m.x && s.y === m.y && s.z === m.z && s.radius === m.radius);
       if (i < 0) {
         i = this.slots.length < this.heat.count ? this.slots.length : this.slots.findIndex(s => !s.used);
-        this.slots[i] = { x: m.x, y: m.y, z: m.z, radius: m.radius, used: true };
-        this.lay(i, m, sample);
+        const deck = deckAt?.(m, m.radius);
+        this.slots[i] = { x: m.x, y: m.y, z: m.z, radius: m.radius, used: true, deck };
+        if (!deck) this.lay(i, m, sample);
       }
       this.slots[i].used = true;
-      this.heat.setX(i, 1 - T.MathUtils.clamp(m.left / Math.max(.001, m.of), 0, 1));
+      const heat = 1 - T.MathUtils.clamp(m.left / Math.max(.001, m.of), 0, 1), deck = this.slots[i].deck;
+      if (!deck) { this.heat.setX(i, heat); continue; }
+      // No painted tiles on a built floor. Keep the original terrain cue untouched.
+      effects?.rainWarning(m, m.radius, heat, deck, flameOf(this.scene));
     }
     this.heat.needsUpdate = true; this.geometry.instanceCount = this.slots.length * cells; this.mesh.visible = true;
   }

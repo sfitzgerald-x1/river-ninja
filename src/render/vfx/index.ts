@@ -14,6 +14,7 @@ import { PortalWarnings } from './portals';
 import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { END_FAILSAFE, FireTell } from './fireTell';
 import { LowFire } from './lowFire';
+import { fireDeck } from './fireDeck';
 import { FireRain } from './fireRain';
 import { RainMarks } from './rainMarks';
 import { FireCages } from './fireCage';
@@ -267,6 +268,7 @@ export class InkVfx implements VfxSystem {
   private rain?: FireRain;
   private rainMarks?: RainMarks;
   private cages?: FireCages;
+  private readonly deckAt = (at: Vec3, radius: number) => fireDeck(this.physics ?? this.levelPhysics(), at, radius);
   private readonly cageGround = (x: number, z: number, y: number) =>
     (this.physics ?? this.levelPhysics())?.terrainHeight(x, z) ?? this.sample?.(x, z, y).y ?? y;
   /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
@@ -473,7 +475,7 @@ export class InkVfx implements VfxSystem {
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
     this.rain = new FireRain(camera, this.stamps, this.decals);
     this.rainMarks?.dispose(); this.rainMarks = undefined;
-    scene.userData.pressed = this.encounters.pressed; scene.userData.hiddenMark = this.encounters.hidden; this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface; this.encounters.solids = () => (this.physics ?? this.ownPhysics)?.dynamicVersion?.() ?? 0;
+    scene.userData.pressed = this.encounters.pressed; scene.userData.hiddenMark = this.encounters.hidden; this.encounters.deckAt = this.deckAt; this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface; this.encounters.solids = () => (this.physics ?? this.ownPhysics)?.dynamicVersion?.() ?? 0;
     this.wave.clear(); this.crest?.dispose(); this.crest = undefined;
     this.cages?.dispose(); this.cages = new FireCages(scene);
     this.lowFire?.dispose(); this.lowFire = this.encounters.low = new LowFire(scene); for (const w of this.warnings) w.low = this.lowFire;
@@ -1420,7 +1422,8 @@ export class InkVfx implements VfxSystem {
         // A live warning is never overwritten (a camp may hold several casters): the pool grows, so it allocates rarely.
         if (slot.remaining > 0) { this.warnings.push(slot = new FireTell()); slot.low = this.lowFire; }
         slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId), this.waterSurface, this.clearTo,
-          isSorcerer(this.actor(e.ownerId)) ? flameOf(this.scene) : undefined);
+          isSorcerer(this.actor(e.ownerId)) ? flameOf(this.scene) : undefined,
+          e.kind === 'fireRing' ? this.deckAt(e.a, (e.radius ?? 0) + (e.halfWidth ?? 0)) : undefined);
       }),
       // A cancelled tell (her cast broken or refused, a called-off meteor): a fire tell fades out harmless (no flash, no
       // further lit rendering, even if it had started to light) and a meteor is called off.
@@ -3125,7 +3128,7 @@ export class InkVfx implements VfxSystem {
     this.rain?.finish(simDt, views, flameOf(this.scene), this.sample);
     if (!this.ended && this.scene) {
       if (!this.rainMarks && views.some(v => v.rainMarks?.length)) this.rainMarks = new RainMarks(this.scene);
-      this.rainMarks?.update(views, this.sample);
+      this.rainMarks?.update(views, this.sample, this.deckAt, this.encounters);
     }
     this.drawFanMarker(time, projectiles);
     this.enemySwipes!.begin(time, player);
@@ -3254,7 +3257,7 @@ export class InkVfx implements VfxSystem {
         this.stamps.add(this.m, f.color, alpha * 0.69, Stamp.Brush);
       }
     }
-    this.cages?.draw(time, this.cageGround);
+    this.cages?.draw(time, this.cageGround, this.deckAt);
     this.decals.flush(); this.cutDecals?.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush(); this.lowFire?.flush(this.camera, time);
     this.framesDrawn(); // (the frame carrying their steps is drawn: they end before the next)
   }
