@@ -12,17 +12,29 @@
 //    before a charge warning opens.
 //  - Disengage: drifts back between the lanterns unaware, keeping its remaining lives (never heals on disengage).
 //  - Cannot be launched (no launchable()), stood on (not a solid), or bounced on: zero height gain off it.
-import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, HitResult, Level, SimContext } from '../../core/contract';
+//
+// IN A HEART BATTLE (Level.battles names its group; `battle` is null for the guard above and none of this runs):
+//  - It starts BURIED at its post: no body, unseen, untargetable. It wakes when a fellow member knows of the player (or
+//    the battle tells it, or it has no fellow left and sees him), and rises once nothing of the battle holds it: he is on
+//    the ground, it does not stand by, and an opening's `alone` is over (its `quiet`, if the first turn is its own).
+//  - EVERY RISE, the first and those of lives 2 and 3, is from a grave (its post counts as one) in the player's picture,
+//    >= 8 m from him if there is one, else >= 5 m, else from open ground in his picture. With none it waits.
+//    (Only after a hit from outside its ground, which costs no life, does it rise at its post as the guard above does.)
+//  - ONE WARNING AT A TIME: a charge asks the shared turn last and holds it to its contact; every other end frees it at once.
+//  - THE EDGE: across it, or standing by, it sees nothing and begins nothing.
+import type { Actor, AnimState, Awareness, Battle, CharacterView, EnemySpawn, HitInfo, HitResult, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { clamp, distXZ, forwardFromYaw } from '../../core/math';
 import { emitGroundTellEnd, LIT_FLARE, padField, WEDGE_PAD } from '../boss/groundTells';
-import { onGround } from '../shared/battle';
-import { deliverHit, makeHit } from '../shared/damage';
+import { squadFor, type Squad } from '../enemies';
+import { battleOf, edgeBetween, onGround, ownGround, standsBy } from '../shared/battle';
+import { deliverHit, makeHit, NO_HIT } from '../shared/damage';
 import type { AlertReason, EnemyActor, EnemyDeps } from '../shared/enemy';
 import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { inPicture, stealthOf } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
+import { TURN, type SharedTurn } from '../shared/turn';
 import { BLOCKED_GATE, chargeIsClear, ghostMove, ghostSpotOk, WISP, wedgesProvablyApart, type WispHost } from './wisp';
 
 const TICK = FIXED_DT;
@@ -40,6 +52,8 @@ export const WRAITH = {
   inPictureBeforeWarn: 0.5,
   /** Minimum horizontal distance (m) from the player when rising at a grave. */
   minRiseDist: 5.0,
+  /** (a heart battle) ... and the distance it prefers, wherever a grave in the player's picture allows it. */
+  farRiseDist: 8.0,
   /** Horizontal distance (m) at which the idle wraith turns to watch an approaching player. */
   watchRange: 24,
   /** Horizontal distance (m) at which the idle wraith alerts on sight. */
@@ -48,7 +62,10 @@ export const WRAITH = {
   disengageTime: 8.0,
 };
 
-type WraithSeq = 'idle' | 'rise' | 'hover' | 'windup' | 'dash' | 'cut' | 'recover' | 'dissolve' | 'return' | 'gone';
+/** Where its body is while it is buried: nowhere anything reaches. */
+const NO_BODY: Box3 = { min: { x: 0, y: -1e6, z: 0 }, max: { x: 0, y: -1e6, z: 0 } };
+
+type WraithSeq = 'buried' | 'idle' | 'rise' | 'hover' | 'windup' | 'dash' | 'cut' | 'recover' | 'dissolve' | 'return' | 'gone';
 
 let wraithTellSeq = 500_000;
 
@@ -84,6 +101,15 @@ export class WraithActor implements EnemyActor {
   private riseDuration: number = WRAITH.riseTime[0];
   private pendingRiseToPost = false;
 
+  // ---- in a heart battle (null / unused without one)
+  private readonly battle: Battle | null;
+  private squad: Squad | null = null;
+  private retired = false;
+  /** (buried) it knows of the player; it rises a step later at the soonest, when the battle's runner has said who waits */
+  private roused = false;
+  /** sim time at which the battle's opening was first seen under way (NaN: it is not) */
+  private openAt = NaN;
+
   // active charge state (same protocol as WispActor)
   private tellId = 0;
   private tellAt = 0;
@@ -106,14 +132,15 @@ export class WraithActor implements EnemyActor {
   /** Counters for tests and benches. */
   readonly stats = { charges: 0, rises: 0, outsideHits: 0, landed: 0, evaded: 0, cuts: 0 };
 
-  constructor(spawn: EnemySpawn, _level: Level, _deps?: EnemyDeps) {
+  constructor(spawn: EnemySpawn, level: Level, _deps?: EnemyDeps) {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
     this.post = { ...spawn.pos };
     this.postYaw = spawn.yaw;
     this.pos = { ...spawn.pos };
     this.yaw = spawn.yaw;
-    this.ground = spawn.ground ?? [];
+    this.battle = battleOf(level, spawn.groupId) ?? null;
+    this.ground = (this.battle && ownGround(level, this)) ?? spawn.ground ?? [];
     this.graves = spawn.patrol ?? [];
     this.orbitDir = spawn.id % 2 ? 1 : -1;
     this.host = {
@@ -124,6 +151,10 @@ export class WraithActor implements EnemyActor {
       wispInCourt: (p: Vec3) => this.inGround(p),
       wispSquad: () => null,
     };
+    if (this.battle) {
+      this.seq = 'buried';
+      this.presence = 0;
+    }
   }
 
   /** No body contact while dissolving, rising below hittable presence, or dead; never pushes or holds up the player. */
@@ -144,6 +175,7 @@ export class WraithActor implements EnemyActor {
   }
 
   bounds(): Box3 {
+    if (this.seq === 'buried') return NO_BODY;
     const R = WISP.radius;
     return {
       min: { x: this.pos.x - R, y: this.pos.y, z: this.pos.z - R },
@@ -172,7 +204,13 @@ export class WraithActor implements EnemyActor {
     return this.seq;
   }
 
+  /** (combat/lockOn.ts) Never aimed at, locked or faced while it is buried. */
+  untargetableNow(): boolean {
+    return this.seq === 'buried';
+  }
+
   awareness(): Awareness {
+    if (this.seq === 'buried') return this.roused ? 'alert' : 'unaware';
     return this.seq === 'idle' || this.seq === 'return' ? 'unaware' : 'alert';
   }
 
@@ -180,7 +218,15 @@ export class WraithActor implements EnemyActor {
     return false;
   }
 
-  notice(_ctx: SimContext, at: Vec3, _reason: AlertReason): void {
+  notice(ctx: SimContext, at: Vec3, _reason: AlertReason): void {
+    if (this.battle) {
+      if (this.retired || this.across(ctx, ctx.player)) return;
+      if (this.seq === 'buried') {
+        this.roused = true;
+        return;
+      }
+      if (standsBy(ctx.physics, this)) return;
+    }
     if (this.dead || this.seq === 'dissolve' || this.seq === 'gone' || this.seq === 'rise') return;
     if (this.seq === 'idle' || this.seq === 'return') {
       this.yaw = yawToward(this.pos, at);
@@ -200,12 +246,16 @@ export class WraithActor implements EnemyActor {
 
   receiveHit(hit: HitInfo, ctx: SimContext): HitResult {
     if (!this.hittable()) return { applied: false, damage: 0, killed: false };
+    // (deliverHit turns such a blow itself; this holds for one that comes another way)
+    if (this.battle && standsBy(ctx.physics, this)) return NO_HIT;
     const attacker = ctx.actors.find((a) => a.id === hit.attackerId);
     const from = (hit as { thrownFrom?: Vec3 }).thrownFrom ?? attacker?.pos ?? ctx.player?.pos ?? null;
-    const onOwnGround = !!from && this.inGround(from);
+    const across = !!this.battle && !!from && edgeBetween(ctx, this, { id: hit.attackerId, pos: from });
+    const onOwnGround = !!from && this.inGround(from) && !across;
 
     this.callOffTell(ctx);
     this.cancelMarks(ctx);
+    this.endTurn(ctx);
 
     if (!onOwnGround) {
       // Lead 624fd9c7: hit from outside its ground dissolves and rises at its post, costing 0 lives.
@@ -218,6 +268,7 @@ export class WraithActor implements EnemyActor {
     this.livesLeft = Math.max(0, this.livesLeft - 1);
     if (this.livesLeft <= 0) {
       this.dead = true;
+      this.turn(ctx)?.drop(this.id, ctx.time);
       this.pendingRiseToPost = false;
       this.setSeq('dissolve');
       return { applied: true, damage: 1, killed: true };
@@ -230,6 +281,123 @@ export class WraithActor implements EnemyActor {
 
   settleTells(ctx: SimContext): void {
     this.cancelMarks(ctx);
+  }
+
+  /** (a heart battle comes to rest, falls asleep or is won) An open warning is over in this step and the turn free. A cut
+   *  whose contact tick has come still lands. */
+  callOff(ctx: SimContext): void {
+    if (!this.a || this.struck || ctx.time >= this.contactAt - 1e-9) return;
+    this.callOffTell(ctx);
+    this.endTurn(ctx);
+    this.setSeq('hover');
+  }
+
+  /** (Actor.retire) Taken out of a heart battle: no mark, no turn and no place in the squad stays behind. */
+  retire(ctx: SimContext): void {
+    if (!this.battle || this.retired) return;
+    this.callOffTell(ctx);
+    this.cancelMarks(ctx);
+    this.turn(ctx)?.drop(this.id, ctx.time);
+    const squad = this.squad;
+    if (squad && squad.members.get(this.id) === this) squad.leave(this.id);
+    this.squad = null;
+    this.retired = true;
+  }
+
+  // ---------------------------------------------------------------- the heart battle
+  /** The battle's shared turn; null without a battle. */
+  private turn(ctx: SimContext): SharedTurn | null {
+    return this.battle && !this.retired ? squadFor(ctx.physics, this.groupId).turn : null;
+  }
+
+  private endTurn(ctx: SimContext): void {
+    this.turn(ctx)?.end(this.id, ctx.time);
+  }
+
+  /** The battle's edge lies between it and the player (or the battle sleeps). */
+  private across(ctx: SimContext, p: Actor | null): boolean {
+    return !!this.battle && edgeBetween(ctx, this, p);
+  }
+
+  private waits(ctx: SimContext): boolean {
+    return !!this.battle && standsBy(ctx.physics, this);
+  }
+
+  /** May it come out of a grave now? */
+  private released(ctx: SimContext, p: Actor | null): boolean {
+    if (!p || !p.alive() || this.across(ctx, p) || this.waits(ctx)) return false;
+    const o = this.battle?.opening;
+    if (!o) return true;
+    // (the turn's limit is TURN.alone exactly while an opening's `alone` runs)
+    if (this.turn(ctx)?.limit(ctx.time) !== TURN.alone) {
+      this.openAt = NaN;
+      return true;
+    }
+    if (Number.isNaN(this.openAt)) this.openAt = ctx.time;
+    return o.first === this.id && ctx.time - this.openAt >= o.quiet - 1e-9;
+  }
+
+  private runBuried(ctx: SimContext, p: Actor | null): void {
+    if (!p || !p.alive() || this.across(ctx, p)) {
+      this.roused = false;
+      return;
+    }
+    if (!this.roused) {
+      this.roused = this.wakes(ctx, p);
+      return;
+    }
+    if (this.released(ctx, p)) this.beginRise(ctx, p);
+  }
+
+  /** Does a fellow member know of the player? With none left alive: does it see him itself? */
+  private wakes(ctx: SimContext, p: Actor): boolean {
+    let fellows = false;
+    for (const a of ctx.actors) {
+      // (hp, not alive(): a white between two portals is there)
+      if (a === this || (a as { groupId?: number }).groupId !== this.groupId || a.hp() <= 0) continue;
+      if (a.awareness() === 'alert') return true;
+      fellows = true;
+    }
+    return !fellows && this.seesPlayer(ctx, p, WRAITH.watchRange);
+  }
+
+  /** Where it rises in a heart battle: always in the player's picture and >= 5 m from him; null: nowhere now. */
+  private pickGrave(ctx: SimContext, p: Actor): Vec3 | null {
+    const prev = { ...this.pos };
+    const valid = (q: Vec3, min: number): Vec3 | null => {
+      if (!this.inGround(q) || distXZ(q, p.pos) < min) return null;
+      const g = ctx.physics.groundHeight(q.x, q.z, Math.max(q.y, p.pos.y) + 2.0);
+      if (!Number.isFinite(g.y)) return null;
+      const spot = { x: q.x, y: g.y, z: q.z };
+      return inPicture(ctx, { ...spot, y: g.y + WISP.chest }) && ghostSpotOk(ctx, this.host, spot) ? spot : null;
+    };
+    const first = this.livesLeft === WRAITH.lives;
+    for (const min of [WRAITH.farRiseDist, WRAITH.minRiseDist]) {
+      // another grave than the one it fell at, if there is one
+      for (const other of first ? [false] : [true, false]) {
+        let best: Vec3 | null = null;
+        let bestScore = Infinity;
+        for (const g of [this.post, ...this.graves]) {
+          if (other && distXZ(g, prev) < 2.0) continue;
+          const c = valid(g, min);
+          if (!c) continue;
+          const score = Math.abs(distXZ(c, p.pos) - WISP.hover.ideal);
+          if (score < bestScore) {
+            bestScore = score;
+            best = c;
+          }
+        }
+        if (best) return best;
+      }
+    }
+    for (const d of [8.5, 10.0, 12.0, 7.0, 5.5]) {
+      for (const off of [0, 0.25, -0.25, 0.5, -0.5, 0.7, -0.7]) {
+        const f = forwardFromYaw(ctx.input.cameraYaw + off);
+        const c = valid({ x: p.pos.x + f.x * d, y: p.pos.y, z: p.pos.z + f.z * d }, WRAITH.minRiseDist);
+        if (c) return c;
+      }
+    }
+    return null;
   }
 
   private setSeq(s: WraithSeq): void {
@@ -278,7 +446,12 @@ export class WraithActor implements EnemyActor {
 
   // ---------------------------------------------------------------- per-step update
   update(ctx: SimContext): void {
-    if (this.seq === 'gone') return;
+    if (this.seq === 'gone' || this.retired) return;
+    if (this.battle && !this.dead) {
+      const squad = squadFor(ctx.physics, this.groupId);
+      if (squad.members.get(this.id) !== this) squad.join(this);
+      this.squad = squad;
+    }
     const dt = ctx.dt;
     this.now = ctx.time;
     this.t += dt;
@@ -288,6 +461,9 @@ export class WraithActor implements EnemyActor {
 
     const p = ctx.player;
     switch (this.seq) {
+      case 'buried':
+        this.runBuried(ctx, p);
+        break;
       case 'idle':
         this.presence = 1;
         this.runIdle(ctx, p);
@@ -322,6 +498,7 @@ export class WraithActor implements EnemyActor {
         this.runCut(ctx);
         break;
       case 'recover':
+        if (p?.alive()) this.turn(ctx)?.mayPress(this.id, ctx.time, distXZ(this.pos, p.pos)); // (it stands near him: its place is counted)
         if (this.t >= WISP.charge.recover - 1e-9) this.setSeq('hover');
         break;
       case 'dissolve':
@@ -330,6 +507,12 @@ export class WraithActor implements EnemyActor {
           if (this.dead) {
             this.presence = 0;
             this.seq = 'gone';
+          } else if (this.battle && !this.pendingRiseToPost) {
+            // (a heart battle: under the ground again, until a grave in his picture is free for it)
+            this.setSeq('buried');
+            this.presence = 0;
+            this.roused = true;
+            this.runBuried(ctx, p);
           } else {
             this.beginRise(ctx, p);
           }
@@ -340,7 +523,7 @@ export class WraithActor implements EnemyActor {
   }
 
   private seesPlayer(ctx: SimContext, p: Actor | null, range: number): boolean {
-    if (!p || !p.alive()) return false;
+    if (!p || !p.alive() || this.across(ctx, p)) return false;
     const st = stealthOf(p);
     if (st.hidden || st.phased) return false;
     if (distXZ(this.pos, p.pos) > range) return false;
@@ -358,7 +541,7 @@ export class WraithActor implements EnemyActor {
     const d = distXZ(this.pos, p.pos);
     if (d <= WRAITH.watchRange && this.seesPlayer(ctx, p, WRAITH.watchRange)) {
       this.yaw = yawToward(this.pos, p.pos);
-      if (d <= WRAITH.aggroRange && this.inGround(p.pos)) {
+      if (d <= WRAITH.aggroRange && this.inGround(p.pos) && !this.waits(ctx)) {
         this.unseenT = 0;
         this.inPictureT = WRAITH.inPictureBeforeWarn;
         this.cooldown = WISP.charge.first;
@@ -370,7 +553,7 @@ export class WraithActor implements EnemyActor {
   }
 
   private runReturn(ctx: SimContext, p: Actor | null): void {
-    if (p && this.inGround(p.pos) && this.seesPlayer(ctx, p, WRAITH.aggroRange)) {
+    if (p && !this.waits(ctx) && this.inGround(p.pos) && this.seesPlayer(ctx, p, WRAITH.aggroRange)) {
       this.unseenT = 0;
       this.inPictureT = WRAITH.inPictureBeforeWarn;
       this.setSeq('hover');
@@ -398,7 +581,8 @@ export class WraithActor implements EnemyActor {
   }
 
   private beginRise(ctx: SimContext, p: Actor | null): void {
-    const spot = this.pendingRiseToPost ? this.post : this.pickRiseSpot(ctx, p);
+    const spot = this.pendingRiseToPost ? this.post : this.battle ? p && this.pickGrave(ctx, p) : this.pickRiseSpot(ctx, p);
+    if (!spot) return; // (a heart battle, and no place in his picture: it asks again next step)
     const g = ctx.physics.groundHeight(spot.x, spot.z, spot.y + 1.0);
     this.pos.x = spot.x;
     this.pos.y = Number.isFinite(g.y) ? g.y : spot.y;
@@ -474,6 +658,10 @@ export class WraithActor implements EnemyActor {
   }
 
   private runHover(ctx: SimContext, p: Actor | null): void {
+    if (this.waits(ctx)) {
+      this.setSeq('return'); // (its company or its act waits: back to its post, and nothing begins)
+      return;
+    }
     const canSee = !!p && this.inGround(p.pos) && this.seesPlayer(ctx, p, 30);
     if (!canSee) {
       this.unseenT += ctx.dt;
@@ -485,41 +673,50 @@ export class WraithActor implements EnemyActor {
     } else {
       this.unseenT = 0;
     }
-    if (!p || !p.alive()) return;
+    if (!p || !p.alive() || this.across(ctx, p)) return;
     if (inPicture(ctx, this.pos)) this.inPictureT += ctx.dt;
 
     const d = distXZ(this.pos, p.pos);
     this.yaw = yawToward(this.pos, p.pos);
 
-    if (
+    const ready =
       canSee &&
       this.cooldown <= 0 &&
       this.inPictureT >= WRAITH.inPictureBeforeWarn - 1e-9 &&
-      ctx.time - this.lastMarkAt >= WISP.charge.markGap - 1e-9 &&
-      this.tryWindup(ctx, p)
-    ) {
-      return;
+      ctx.time - this.lastMarkAt >= WISP.charge.markGap - 1e-9;
+    // (a heart battle) a place near him is asked for only when it is that near, or would charge; without one it holds off
+    const turn = this.turn(ctx);
+    let ring = turn?.ring(this.id) ?? null;
+    let mayCharge = true;
+    if (turn) {
+      const near = turn.limit(ctx.time)?.within;
+      if (ready || (near !== undefined && d < near + TURN.clear)) {
+        mayCharge = turn.mayPress(this.id, ctx.time, d);
+        ring = mayCharge ? null : TURN.ring;
+      }
     }
+    if (ready && mayCharge && this.tryWindup(ctx, p)) return;
+    const band = ring ? { min: ring.min, max: ring.max, ideal: (ring.min + ring.max) / 2 } : WISP.hover;
 
     const driftSpeed = WRAITH.drift[this.stage()];
     const ax = (this.pos.x - p.pos.x) / (d || 1);
     const az = (this.pos.z - p.pos.z) / (d || 1);
     let wx = 0;
     let wz = 0;
-    if (d < WISP.hover.min) {
+    if (d < band.min) {
       wx = ax;
       wz = az;
-    } else if (d > WISP.hover.max) {
+    } else if (d > band.max) {
       wx = -ax;
       wz = -az;
     } else {
-      const radial = clamp((WISP.hover.ideal - d) / 1.5, -1, 1) * 0.6;
+      const radial = clamp((band.ideal - d) / 1.5, -1, 1) * 0.6;
       wx = ax * radial + -az * this.orbitDir * (WISP.hover.orbit / driftSpeed);
       wz = az * radial + ax * this.orbitDir * (WISP.hover.orbit / driftSpeed);
     }
     const len = Math.hypot(wx, wz);
     if (len < 1e-6) return;
-    const speed = d < WISP.hover.min || d > WISP.hover.max ? driftSpeed : Math.min(driftSpeed, driftSpeed * len);
+    const speed = d < band.min || d > band.max ? driftSpeed : Math.min(driftSpeed, driftSpeed * len);
     if (!this.drift(ctx, Math.atan2(wx, wz), speed)) this.orbitDir = this.orbitDir === 1 ? -1 : 1;
   }
 
@@ -554,6 +751,14 @@ export class WraithActor implements EnemyActor {
     const dash = len / WISP.charge.speed;
     const dangerStart = Math.max(WISP.charge.windup + dash + WISP.charge.plantTicks * TICK, WISP.charge.minWarning);
     const contact = ctx.time + dangerStart;
+    // (a heart battle) THE LAST CHECK: one warning at a time. The turn is its own to the contact tick (`dangerStart` covers
+    // the windup, the dash and the plant), two ticks of room for the clock's rounding.
+    const turn = this.turn(ctx);
+    if (turn) {
+      const last = dangerStart + 2 * TICK;
+      if (!turn.ask(this.id, ctx.time, false, dangerStart, last)) return false;
+      turn.begin(this.id, ctx.time, ctx.time + last);
+    }
 
     this.stats.charges++;
     this.tellId = wraithTellSeq++;
@@ -705,6 +910,7 @@ export class WraithActor implements EnemyActor {
       if (pending) ctx.events.emit('groundTellLit', { ownerId: this.id, tellId: this.tellId });
       if (!this.cutHarmless) this.contact(ctx);
       if (pending) emitGroundTellEnd(ctx, this.id, this.tellId);
+      this.endTurn(ctx);
     }
     const cutEnd = this.contactAt + (WISP.charge.cutTicks - WISP.charge.plantTicks) * TICK;
     if (this.struck && ctx.time >= cutEnd - 1e-9) {
@@ -805,10 +1011,11 @@ export class WraithActor implements EnemyActor {
       maxHp: WRAITH.lives,
       invulnerable: !this.hittable(),
       hitFlash: 0,
-      awareness: this.awareness(),
-      hidden: false,
+      awareness: this.seq === 'buried' ? 'unaware' : this.awareness(),
+      hidden: this.seq === 'buried',
       aim: null,
       targetId: null,
+      ...(this.seq === 'buried' ? { untargetable: true } : {}),
       ...(this.presence < 1 ? { presence: this.presence } : {}),
       ...(this.seq === 'windup' ? { telegraph: 'rush' as const, telegraphCommitted: true } : {}),
     };

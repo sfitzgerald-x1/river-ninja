@@ -17,6 +17,7 @@ import { stoneCrossing } from './gateBridge';
 import { matchingPost, portalPosts } from './portal';
 import { scarpRock, type Scarp } from './escarpment';
 import { Strokes } from './trees';
+import { waystationGoods, waystationLoad } from './waystation';
 import type { Heightfield } from '../../core/terrain';
 
 // Eligibility is opt-in at the decor placement, never inferred from ink,
@@ -636,6 +637,7 @@ export class Forms extends TollKit {
   }
 
   private drawSolid(s: Solid, ground?:Heightfield) {
+    if(ground && (s.tag==='waystation-cart'||s.tag==='waystation-firewood')) return this.litter(waystationLoad(s,ground),true);
     const { min: a, max: b } = s.box;
     const r = new Rng(s.id);
     // Older levels embed an entire pier flush in the last bay. Give its
@@ -1610,6 +1612,7 @@ export class Forms extends TollKit {
   }
 
   decor(d: Decor, ground?: Heightfield, posts: readonly Solid[] = [], toll=false) {
+    if(ground && (d.tag==='waystation-jar'||d.tag==='waystation-basket')) return this.litter(waystationGoods(d,ground),true);
     // Legacy levels supplied a portal without solids. Only fill missing posts;
     // matched cylinders (even ones rounded to mm by LevelBuilder) draw once.
     if (d.kind === 'torii' || d.tag === 'temple-gate') {
