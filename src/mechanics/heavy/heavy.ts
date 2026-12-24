@@ -406,6 +406,7 @@ export class HeavyActor implements EnemyActor {
   readonly major = true;
   readonly faction = 'enemy' as const;
   readonly groupId: number;
+  private readonly gardenLeader: EnemySpawn['gardenLeader'];
   readonly health: Health;
   /** His answer to the player's Berserk ('none' always while his class is not on BERSERK_RESPECT.classes), and when the last one he answered ended. */
   private readonly respect: BerserkRespect;
@@ -591,6 +592,7 @@ export class HeavyActor implements EnemyActor {
     this.respect = new BerserkRespect(this.health.max, 'heavy');
     this.id = spawn.id;
     this.groupId = spawn.groupId;
+    this.gardenLeader = spawn.gardenLeader;
     this.guardBox = spawn.guardBox ?? null;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
@@ -4262,6 +4264,7 @@ export class HeavyActor implements EnemyActor {
       id: this.id,
       kind: 'ninja',
       ninjaClass: 'heavy',
+      gardenLeader: this.gardenLeader,
       pos: { ...this.pos },
       vel:
         (this.action === 'active' && this.attack?.id === 'thrust') || (this.action === 'windup' && (this.attack?.id === 'shove' || this.attack?.id === 'sweep' || this.attack?.id === 'cleave'))

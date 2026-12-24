@@ -12,7 +12,7 @@ Synthesised by the script
   In part: none
 
 Made with OpenAI
-  AI-generated sound effects using OpenAI Sound via Codex, 2026-12-24 UTC: cloth-wrapped footfalls; fabric, straw, rope and paper; shallow water and drops; the air of blades, fans, cuffs and puffs; leaves and stalks; pressed and rolling cloth; darts on wood and steel points on stone. Cut, layered, filtered and level-matched for River Ninja.
+  AI-generated sound effects using OpenAI Sound via Codex, 2026-12-24 UTC: cloth-wrapped footfalls; fabric, straw, rope and paper; shallow water and drops; the air of blades, fans, cuffs and puffs; leaves and stalks; blades, whetstones, bows and arrows; flames, embers, kindling, petals, paper, glass and silk; pressed and rolling cloth; darts on wood and steel points on stone; stream, river, waterfalls, wind in bamboo, leaves and snow, and camp fire. Cut, layered, filtered and level-matched for River Ninja.
   Licence: NOT CC0. No licence for further use is granted here.
   Terms:   https://openai.com/policies/terms-of-use/ and https://openai.com/policies/service-terms/
-  Used in: step-earth/a, step-wood/a, step-stone/a, step-snow/a, step-water/a, step-skim/a, rustle/a, sword-swish/a, sword-swish-heavy/a, hit-body/a, hit-body-heavy/a, shuriken-throw/a, shuriken-wood/a, shuriken-stone/a, jump/a, land-soft/a, land-hard/a, roll/a
+  Used in: step-earth/a, step-wood/a, step-stone/a, step-snow/a, step-water/a, step-skim/a, sneak-earth/a, sneak-wood/a, sneak-stone/a, sneak-snow/a, rustle-sneak/a, rustle/a, sword-swish/a, sword-swish-heavy/a, hit-body/a, hit-body-heavy/a, shuriken-throw/a, shuriken-wood/a, shuriken-stone/a, jump/a, land-soft/a, land-hard/a, roll/a, ronin-draw/a, bow-draw/a, bow-release/a, arrow-pass/a, cast-charge/a, cast-light/a, fireball/a, fire-rain/a, fire-ring/a, light-throw/a, petal-swell/a, petal-wave/a, breath-out/a, stream/a, river/a, waterfall-near/a, waterfall-far/a, wind-bamboo/a, wind-leaves/a, wind-snow/a, campfire/a
