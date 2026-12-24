@@ -4,7 +4,7 @@ import { gardenSeal } from './gardenSeal';
 
 function fakeLoader(fail = false) {
   return { load(_url, ok, _progress, error) {
-    const t = new T.Texture();
+    const t = new T.Texture<HTMLImageElement>();
     if (fail) error?.(new Error()); else ok?.(t);
     return t;
   } } as T.TextureLoader;
