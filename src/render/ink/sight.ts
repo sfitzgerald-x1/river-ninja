@@ -111,6 +111,7 @@ interface Batch {
   data:T.BufferAttribute;
   rows:Occluder[];
   slots?:Array<Occluder|undefined>;
+  strength?:T.IUniform<number>;
 }
 
 // Matching a placement at pack time (not by a rounded position) also works
@@ -149,7 +150,7 @@ export class Sight {
     this.batches.push({mesh,data,rows});
   }
 
-  instances(mesh:T.InstancedMesh,matrices:readonly T.Matrix4[]) {
+  instances(mesh:T.InstancedMesh,matrices:readonly T.Matrix4[],strength?:T.IUniform<number>) {
     if(!matrices.length) return;
     const material=mesh.material;
     if(material instanceof T.MeshLambertMaterial) {
@@ -167,7 +168,7 @@ export class Sight {
     placements.set(mesh,map);
     const slots=mesh.userData.sightSlots=new Array(mesh.instanceMatrix.count);
     const data=mesh.instanceColor??=new T.InstancedBufferAttribute(new Float32Array(slots.length*3),3).setUsage(T.DynamicDrawUsage);
-    this.batches.push({mesh,data,rows,slots});
+    this.batches.push({mesh,data,rows,slots,strength});
   }
 
   update(camera:T.PerspectiveCamera,dt:number,actors?:readonly CharacterView[]) {
@@ -185,13 +186,13 @@ export class Sight {
     this.first=false;
     this.active=0;
     for(let i=0;i<this.batches.length;i++) {
-      const {mesh,data,rows,slots}=this.batches[i];
+      const {mesh,data,rows,slots,strength}=this.batches[i];
       let active=false,dirty=false;
       if(slots) {
         const n=(mesh as T.InstancedMesh).count;
         for(let j=0;j<n;j++) {
           const row=slots[j];
-          const value=row?Math.fround(row.step(eye,d,dt,this.now)):0;
+          const value=row?Math.fround(row.step(eye,d,dt,this.now)*(strength?.value??1)):0;
           if(data.getY(j)!==value) {data.setY(j,value);dirty=true;}
           if(value) active=true;
         }

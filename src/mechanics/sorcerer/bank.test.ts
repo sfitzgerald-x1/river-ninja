@@ -65,3 +65,22 @@ it('left to himself he comes near enough to be locked on to', () => {
   console.log(`[staff] a player who stands 2 m behind that bank for 40 s: ${known} spells, from ${at_.join(', ')} m; within 12.5 m ${((100 * near) / n).toFixed(0)} % of the time; hearts lost ${w.events('playerDamaged').length}`);
   expect(known).toBeGreaterThan(0);
 });
+
+it('behind a steep bank at 2, 5 and 9 m: he closes or casts within 4 s, never hangs silent', () => {
+  for (const back of [2, 5, 9]) {
+    const w = arena([spawn(301, at(0, RISE, 18), Math.PI)], at(0, 0, 0), { level: bank(back), maxHp: 5000 });
+    w.step();
+    w.alertAll();
+    const s = w.sorcerers[0];
+    const startDist = distXZ(s.pos, w.player.pos);
+    let closed = false, castAt = Infinity;
+    w.run(12, () => aimed(w), () => {
+      if (w.sim.time <= 4 && distXZ(s.pos, w.player.pos) < startDist - 1.5) closed = true;
+      if (castAt === Infinity && (s.stats.casts.fan + s.stats.casts.ring > 0 || s.view().telegraph === 'fire')) castAt = w.sim.time;
+      return closed && castAt <= 12;
+    });
+    console.log(`[bank] ${back} m behind bank: closed within 4 s=${closed}, first cast/warn at ${castAt.toFixed(2)} s`);
+    expect(closed || castAt <= 4, `${back} m behind bank: must close or cast within 4 s`).toBe(true);
+    expect(castAt, `${back} m behind bank: must cast`).toBeLessThan(12);
+  }
+});

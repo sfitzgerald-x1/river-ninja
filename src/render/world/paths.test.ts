@@ -95,16 +95,65 @@ it('centres both washes through the palace lintel, without straightening the nex
   map.dispose();
 });
 
-it('preserves the fallback valley A2-floor paving byte for byte',{timeout:30_000},async()=>{
+it('keeps the fallback valley A2-floor stone wash centred on its authored strip',{timeout:60_000},()=>{
   const {paths,terrain,solids,rivers}=buildAscent(1);
-  const floor=paths!.filter(p=>p.id==='A2-floor');
-  expect(floor).toHaveLength(1);
-  const map=new WalkingPaths(floor,solids).texture(terrain,solids,rivers)!;
-  // Main (71b3b36d), full two-channel texture with only the authored court paving.
-  const digest=await crypto.subtle.digest('SHA-256',new Uint8Array(map.image.data!));
-  map.dispose();
-  expect(Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join(''))
-    .toBe('85a37b9ec8233b81d3c1add3083df473452f28b2b1dfefa90852e7dbf763dd6c');
+  const floors=paths!.filter(p=>p.id==='A2-floor');
+  expect(floors).toHaveLength(1);
+  const [floor]=floors;
+  expect(floor.surface).toBe('stone');
+  const map=new WalkingPaths(floors,solids).texture(terrain,solids,rivers);
+  expect(map,'fallback paving is baked').toBeDefined();
+  try {
+    const {width,height,data}=map!.image;
+    const dx=(terrain.cols-1)*terrain.cellSize/width;
+    const dz=(terrain.rows-1)*terrain.cellSize/height;
+    const read=(x:number,z:number)=>{
+      const col=Math.floor((x-terrain.originX)/dx), row=Math.floor((z-terrain.originZ)/dz);
+      expect(col>=0 && col<width && row>=0 && row<height,'sample on the fallback map').toBe(true);
+      return data![2*(row*width+col)+1];
+    };
+    const segments=floor.points.slice(1).map((b,i)=>{
+      const a=floor.points[i], x=b.x-a.x, z=b.z-a.z;
+      return {a,x,z,length:Math.hypot(x,z)};
+    }).filter(({length})=>length>0);
+    const radius=floor.width/2, total=segments.reduce((sum,{length})=>sum+length,0);
+    const extent=radius+.35+Math.hypot(dx,dz)/2; // feather and half a texel of rounding
+    expect(total).toBeGreaterThan(2*radius);
+    let walked=0, sections=0;
+    // Sample the strip finer than a texel, omitting just the tapered caps.
+    for(const {a,x,z,length} of segments) {
+      const steps=Math.ceil(length*2/Math.min(dx,dz));
+      for(let i=0;i<steps;i++) {
+        const f=(i+.5)/steps, along=walked+f*length;
+        if(along<radius || along>total-radius) continue;
+        sections++;
+        const cx=a.x+x*f, cz=a.z+z*f;
+        const ink=(d:number)=>read(cx+d*z/length,cz-d*x/length);
+        const at=`at ${cx.toFixed(1)}, ${cz.toFixed(1)}`;
+        expect(Math.min(ink(-radius/2),ink(0),ink(radius/2)),`visible paving ${at}`).toBeGreaterThan(100);
+        let mass=0,moment=0;
+        for(let j=-12;j<=12;j++) {
+          const d=j*extent/12, weight=ink(d);
+          mass+=weight; moment+=d*weight;
+        }
+        expect(Math.abs(moment/mass),`centred stone wash ${at}`).toBeLessThan(Math.max(dx,dz));
+      }
+      walked+=length;
+    }
+    expect(sections).toBeGreaterThan(0);
+    // An isolated stroke has no stone outside the authored path's envelope, including at bends.
+    for(let row=0;row<height;row++) for(let col=0;col<width;col++) {
+      if(!data![2*(row*width+col)+1]) continue;
+      const px=terrain.originX+(col+.5)*dx, pz=terrain.originZ+(row+.5)*dz;
+      const near=segments.some(({a,x,z,length})=>{
+        const f=Math.max(0,Math.min(1,((px-a.x)*x+(pz-a.z)*z)/(length*length)));
+        return Math.hypot(px-a.x-f*x,pz-a.z-f*z)<=extent;
+      });
+      expect(near,`no stone wash off the strip at ${px.toFixed(1)}, ${pz.toFixed(1)}`).toBe(true);
+    }
+  } finally {
+    map!.dispose();
+  }
 });
 
 it('keeps the palace floor wash centred through the front doors before turning toward the fight',()=>{

@@ -46,7 +46,7 @@ export function cultivar(kind: Sapling['kind'], seed: number, height: number, ta
   return `Pine_${1 + h % 5}`;
 }
 
-type Part = { geometry: T.BufferGeometry; material: T.Material; reduced?: T.BufferGeometry; shadow?: T.BufferGeometry };
+type Part = { tufts?:T.Vector4[]; geometry: T.BufferGeometry; material: T.Material; reduced?: T.BufferGeometry; shadow?: T.BufferGeometry };
 interface ForestKit {
   variants:Map<string,Part[]>;
   mazeCrown?(key:string):void;
@@ -243,12 +243,13 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
         seasonal.add(ink);
         return ink;
       });
-    const {leaf,branch}=summer ? sprig(267+n,false,true) : sakura(791+n,key.startsWith('sakura-wall'));
+    const tufts:T.Vector4[]=[];
+    const {leaf,branch}=summer ? sprig(267+n,false,true) : sakura(791+n,key.startsWith('sakura-wall'),tufts);
     variants.set(key,inks.map(material=>{
       const geometry=material.alphaTest ? leaf : branch;
       const reduced=reduceCrown(geometry,!!material.alphaTest,{summer,fullCherry:!summer});
       const shadow=crownShadow(reduced);
-      return {material,geometry,reduced,shadow};
+      return {material,geometry,reduced,shadow,tufts};
     }));
   }, dispose() {
     for (const [name, parts] of variants) {
@@ -295,7 +296,7 @@ export class Forest {
         const m=matrix.clone().scale(new T.Vector3(10,rise/scale,10));
         m.elements[4]=stem.elbow.x*.35/sakuraFork; m.elements[6]=stem.elbow.z*.35/sakuraFork;
         m.elements[12]+=.65*stem.elbow.x; m.elements[14]+=.65*stem.elbow.z;
-        fade?.cherries.plant(stem,m);
+        fade?.cherries.plant(stem,m,kit.variants.get(key)?.[0]?.tufts);
         groups.get(key)!.push({matrix:m,anchor:matrix,stem,kind});
         continue;
       }
@@ -357,15 +358,22 @@ export class Forest {
           for(let i=0;i<p.count;i++) cut=Math.min(cut,p.getY(i));
         }
         const scale=matrix.elements[5], x=matrix.elements[12], z=matrix.elements[14];
-        // A high fan, trailing limbs and a fourth spray folded down toward
-        // the camp. Shear begins at the joint; all four still share draws.
-        const limbs=glade ? [
+        // The named clearing gets one broader crown, not copies of a tree.
+        // Keep each tier's Y and socket, retaining opposing east/west forks.
+        // The west bough bends north of the fire; the upper fan opens the
+        // same sky gap. All three still use the kit's shared geometry/draws.
+        const leaderRise=(height+matrix.elements[13]-stem.top+.39)/(scale*(1-cut));
+        const limbs=tag==='campfire-cherry' ? [
+          [-2.79,20.1,leaderRise,20.1,2.2,2.04],
+          [1.93,13.8,5.8,12.6,6.27,0],
+          [-1.93,13.8,6.5,12.6,-5,4],
+        ] : glade ? [
           [0,13.6,12.4,12.8,-1,1],
           [-1.97,10.8,8.6,9.6,-3.2,-2.9],
           [2.32,11,7.2,10.2,4.5,2.6],
           [.87,8.3,5.4,8.6,2.5,-3.7],
         ] : [
-          [0,13.4,(height+matrix.elements[13]-stem.top+.39)/(scale*(1-cut)),13.4,0,0],
+          [0,13.4,leaderRise,13.4,0,0],
           [1.93,9.2,5.8,8.4,4.18,0],
           [-1.93,9.2,6.5,8.4,-4.68,0],
         ];

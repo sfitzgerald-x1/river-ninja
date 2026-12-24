@@ -2,13 +2,14 @@
 // the real player, who is put back on his spot on every step, stays whole and looks at the nearest sorcerer through the game's camera. What anybody
 // begins is read from the published events and from what is still on its way to him.
 import { describe, expect, it, vi } from 'vitest';
-import { FIXED_DT, type Battle, type EnemySpawn, type HitKind, type Level, type NinjaClass } from '../../core/contract';
+import { FIXED_DT, type Action, type Battle, type EnemySpawn, type HitKind, type Level, type NinjaClass } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { box3, distXZ, type Vec3 } from '../../core/math';
 import { createShogun } from '../boss';
 import { NinjaActor, squadFor } from '../enemies';
 import { Battles } from '../enemies/battle';
 import { battleProblems, setBattleAsleep, standsBy, wrongSide } from '../shared/battle';
+import { inBerserk } from '../shared/berserkRespect';
 import { deliverHit, makeHit } from '../shared/damage';
 import type { EnemyActor } from '../shared/enemy';
 import { SharedTurn } from '../shared/turn';
@@ -35,13 +36,15 @@ function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = at(0, 0, 8
     he: { ...he },
     /** he turns away from them */
     away: false,
+    /** what he presses in the next step */
+    press: [] as Action[],
     turn: () => squadFor(w.sim.physics, G).turn!,
     casts: () => w.sorcerers.reduce((n, s) => n + s.stats.casts.fan + s.stats.casts.ring, 0),
     step(): void {
       const p = w.player.pos;
       Object.assign(p, f.he);
       const near = w.sorcerers.filter((s) => s.alive()).sort((a, b) => distXZ(a.pos, p) - distXZ(b.pos, p))[0] ?? w.enemies[0];
-      w.step(scriptedInput([], [], [], Math.atan2(near.pos.x - p.x, near.pos.z - p.z) + (f.away ? Math.PI : 0)));
+      w.step(scriptedInput([], f.press.splice(0), [], Math.atan2(near.pos.x - p.x, near.pos.z - p.z) + (f.away ? Math.PI : 0)));
       f.b.step(w.ctx());
     },
     run(secs: number, each: () => boolean | void = () => {}): boolean {
@@ -108,12 +111,13 @@ const said = (name: string, f: Fight, o: ReturnType<typeof watch>, secs: number)
 
 /** THE LEAD'S BAR FOR A BATTLE (one attack at a time, a spell to its last bolt, is the user's own rule; so his mates begin fewer than beside a silent one,
  *  about half as many, and that is the turn at work): nobody begins more than his equal share of them all and ten points, nobody who is ready waits longer
- *  than 4 s, and never does nobody attack for more than 3 s. */
+ *  than 5.5 s, and never does nobody attack for more than 3 s. (It was 4 s while he threw one three. A turn of his is now 1.7 s of warning, 1.6 s in which
+ *  the nine leave him and up to 1.8 s until the last is down: 4.0 to 5.1 s, and nobody else begins in it) */
 function fair(o: ReturnType<typeof watch>, members: number): void {
   const all = [...o.begun.values()].reduce((a, b) => a + b, 0);
   expect(o.begun.size).toBe(members);
   expect(Math.max(...o.begun.values()) / all).toBeLessThanOrEqual(1 / members + 0.1);
-  expect(o.waited).toBeLessThanOrEqual(4);
+  expect(o.waited).toBeLessThanOrEqual(5.5);
   expect(o.quiet).toBeLessThanOrEqual(3);
 }
 
@@ -169,8 +173,10 @@ describe('the sorcerer and the shared turn', () => {
   it('killed while his bolts fly, his turn ends when the last of them is gone, not before', () => {
     const f = build([one(7801, 0, 0), one(7802, 4, 2, 'blade')], { ground: GROUND });
     const s = f.s[0];
-    expect(f.run(30, () => s.stats.casts.fan === 1)).toBe(true);
-    f.hit(s, 'swipe', 999);
+    const thrown = () => f.w.events('throw', (e) => e.ownerId === 7801).length;
+    expect(f.run(30, () => thrown() === 3)).toBe(true);
+    // (a shuriken: he is still in his cast, and before the sword he would be gone)
+    expect(f.hit(s, 'shuriken', 999)).toMatchObject({ applied: true, killed: true });
     expect(s.alive()).toBe(false);
     let flying = 0;
     let after = 0;
@@ -181,29 +187,54 @@ describe('the sorcerer and the shared turn', () => {
         expect(f.turn().current()).toBe(7801);
       } else if (f.turn().current() === 7801) after++;
     });
+    expect(thrown()).toBe(3); // (the six he had not thrown yet stay with him)
     expect(flying).toBeGreaterThan(30);
     expect(after).toBeLessThanOrEqual(1); // (what flies is moved after him: he sees it gone on his next step)
   });
-  it('his warning set back as far as blows can set it, broken by a heavy one, or ended by his death: the turn is his to the end and nobody\'s after it', () => {
+  it('his warning struck at again and again, broken because the player\'s Berserk drives him off, or ended by his death: the turn is his to the end and nobody\'s after it', () => {
     const f = build([one(7801, 0, 0), one(7802, 4, 2, 'blade')], { ground: GROUND });
     const s = f.s[0];
-    const charges = () => f.run(40, () => (f.whole(), s.debug().act === 'charge' && s.debug().actT > 0.7));
+    f.w.kit.combat.grantAbility?.('berserk');
+    const charges = (t: number) => f.run(40, () => (f.whole(), s.debug().act === 'charge' && s.debug().actT > t && !s.debug().warping));
+    // --- shurikens and the sword: neither ends his cast, and through it all the turn is his
     for (let k = 0; k < 4; k++) {
-      expect(charges()).toBe(true);
-      for (let n = 0; n < 6; n++) {
-        f.hit(s, 'shuriken');
+      expect(charges(0.7)).toBe(true);
+      const casts = f.casts();
+      for (let n = 0; n < 6 && f.casts() === casts; n++) {
+        f.hit(s, n % 2 ? 'swipe' : 'shuriken');
         f.run(0.15, () => f.whole());
-        if (s.debug().act === 'charge') expect(f.turn().current()).toBe(7801);
+        expect(s.debug().act).not.toBe('none');
+        expect(f.turn().current()).toBe(7801);
       }
+      expect(f.run(5, () => (f.whole(), f.casts() > casts)), 'the spell still comes').toBe(true);
       f.run(5, () => f.whole());
     }
-    expect(charges()).toBe(true);
-    f.hit(s, 'swipe', 1, { heavy: true });
+    expect(s.stats.broken).toBe(0);
+    // --- BERSERK: more than half his health lost to it, and he breaks off
+    expect(charges(0.2)).toBe(true);
+    expect(f.run(0.5, () => {
+      f.whole();
+      if (inBerserk(f.w.player)) return true;
+      f.press = ['ability1'];
+    })).toBe(true);
+    f.step(); // (he has seen it)
+    expect(s.debug().act).toBe('charge');
+    expect(f.turn().current()).toBe(7801);
+    f.whole();
+    expect(f.hit(s, 'shuriken', SORCERER.hp / 2 + 2)).toMatchObject({ applied: true, killed: false });
+    expect(s.debug().act).toBe('none');
+    expect(f.w.events('enemyTelegraph', (e) => e.enemyId === 7801).at(-1)!.p.duration).toBe(0);
     f.step();
-    expect(s.debug().act).not.toBe('charge');
     expect(f.turn().current()).not.toBe(7801);
-    expect(charges()).toBe(true);
-    f.hit(s, 'swipe', 999);
+    expect(f.run(15, () => {
+      f.whole();
+      if (!inBerserk(f.w.player)) return true;
+      expect(f.turn().current()).not.toBe(7801); // (he begins nothing while it runs)
+    })).toBe(true);
+    // --- his death
+    expect(charges(0.7)).toBe(true);
+    expect(f.turn().current()).toBe(7801);
+    expect(f.hit(s, 'shuriken', 999)).toMatchObject({ applied: true, killed: true });
     f.step();
     expect(f.turn().current()).not.toBe(7801);
     expect(f.turn().stats).toMatchObject({ overran: 0, clashes: 0 });

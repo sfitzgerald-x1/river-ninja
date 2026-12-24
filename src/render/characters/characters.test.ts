@@ -1314,7 +1314,7 @@ describe('3D character renderer', () => {
       renderer.dispose();
     }
   });
-  it('tapers both troop hulls through held poses and drops only the lines at 42 m', async () => {
+  it('tapers troop skin at 18–25 m independently of the costume at 30–42 m, in both directions', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();
     renderer.init(scene);
@@ -1323,16 +1323,24 @@ describe('3D character renderer', () => {
       v: CharacterView = { ...hero(), kind: 'ninja', id: 4 };
     try {
       let time = 0;
-      for (const distance of [28, 30, 36, 41.99, 42, 52, 42, 41.99, 36, 30]) {
+      const ranges = [17, 18, 18.01, 22, 24.99, 25, 28, 30, 36, 41.99, 42, 52];
+      for (const distance of [...ranges, ...ranges.reverse()]) {
         me.pos.z = distance;
         renderer.sync([v, me], FIXED_DT, (time += FIXED_DT));
         const root = scene.getObjectByName('ninja')!;
         const [costume, outline, skin, edge] = root.children as T.Mesh<T.BufferGeometry, T.ShaderMaterial>[];
         expect(costume.visible && skin.visible).toBe(true);
         expect(outline.visible).toBe(distance < 42);
-        expect(edge.visible).toBe(outline.visible);
+        expect(edge.visible).toBe(distance < 25);
         const weight = outline.material.uniforms.lineWeight.value;
-        expect(edge.material.uniforms.lineWeight.value).toBe(weight);
+        const body = edge.material.uniforms.lineWeight.value;
+        expect(edge.material.uniforms.fade.value).toBe(body);
+        expect(skin.material.uniforms.fade.value).toBe(1);
+        if (distance <= 18) expect(body).toBe(1);
+        if (distance === 18.01) expect(body).toBeCloseTo(1, 4);
+        if (distance === 22) expect(body).toBeCloseTo(0.45, 2);
+        if (distance === 24.99) expect(body).toBeLessThan(0.00001);
+        if (distance >= 25) expect(body).toBe(0);
         if (distance <= 30) expect(weight).toBe(1);
         if (distance === 36) expect(weight).toBeCloseTo(0.56, 2);
         if (distance >= 41.99) expect(weight).toBeLessThan(0.00001);
@@ -1349,8 +1357,33 @@ describe('3D character renderer', () => {
       renderer.sync([v], 0, time);
       expect(scene.getObjectByName('player')).toBeUndefined();
       expect(scene.getObjectByName('ninja')!.children[1].visible).toBe(true);
+      expect(scene.getObjectByName('ninja')!.children[3].visible).toBe(true);
       renderer.sync([], 0, time);
       expect(scene.children).toHaveLength(0);
+    } finally {
+      renderer.dispose();
+    }
+  });
+  it('sheds only crowd skin lines, even when the same actor ID becomes a stronger enemy', async () => {
+    const renderer = new InkCharacterRenderer(), scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const me = hero(), v: CharacterView = { ...hero(), id: 2, kind: 'ninja' };
+    me.pos.z = 26;
+    try {
+      for (const type of ['archer', 'heavy', 'bandit', 'lieutenant', 'blade', 'phantom', 'wanderer', 'berserker'] as const) {
+        v.ninjaClass = type;
+        renderer.sync([me, v], FIXED_DT, 1);
+        const meshes = scene.getObjectByName('ninja')!.children;
+        expect(meshes[1].visible, type).toBe(true);
+        const skins = meshes.filter(o => o instanceof T.SkinnedMesh);
+        if (type === 'wanderer') expect(skins).toHaveLength(0); // full kimono, no mannequin
+        else {
+          expect(skins[0].visible, type).toBe(true);
+          expect(skins[1].visible, type).toBe(!['archer', 'bandit', 'blade'].includes(type));
+        }
+        expect(scene.getObjectByName('player')!.children[3].visible).toBe(true);
+      }
     } finally {
       renderer.dispose();
     }

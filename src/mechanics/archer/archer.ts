@@ -1660,7 +1660,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (q && q.alive() && !q.view().stuck) return;
     this.turnArrow = null;
     const t = this.squad?.turn;
-    if (!t || t.current() !== this.id || !this.ownsId() || this.shot === 'draw' || this.shot === 'jab' || this.shot === 'jabStrike') return;
+    if (!t || !t.holds(this.id) || !this.ownsId() || this.shot === 'draw' || this.shot === 'jab' || this.shot === 'jabStrike') return;
     t.end(this.id, ctx.time);
   }
   /** Her battle falls asleep (enemies/battle.ts): an open warning is over at once, no arrow leaves, its reservations and the turn are free. An arrow in
