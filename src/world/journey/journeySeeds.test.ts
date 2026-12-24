@@ -44,20 +44,8 @@ const LEG3_ROSTER: Record<number, string> = {
   2114: 'blade g238 (8.2, 279.9)',
   2115: 'blade g238 (15.0, 281.0)',
 };
-/** LEG 2's ROSTER, by spawn id: J1 (group 201) is the guard 2002 and one hidden blade 2003 — its second ambusher 2004 is
- *  RETIRED (the lead's ruling); J2 keeps 2005… (its first member's id explicit), J3 2009 / 2010. */
-const LEG2_ROSTER: Record<number, string> = {
-  2000: 'blade g200 (-65.3, -51.3)',
-  2001: 'blade g200 (-65.3, -53.7)',
-  2002: 'blade g201 (-5.5, 55.5)',
-  2003: 'blade g201 (6.5, 64.0)',
-  2005: 'blade g202 (28.0, 106.0)',
-  2006: 'blade g202 (35.0, 116.2)',
-  2007: 'blade g202 (37.8, 101.8)',
-  2008: 'archer g202 (22.5, 113.5)',
-  2009: 'heavy g203 (-8.0, 144.5)',
-  2010: 'blade g203 (-11.0, 146.5)',
-};
+// Leg-2 enemy roster is guarded by src/game/mapRoster.test.ts
+/** ids no enemy may carry again: 2004 (J1's second ambusher, the lead's ruling) and 2104 (K3's archer) */
 const RETIRED = [2004, 2104];
 
 const CI = [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000];
@@ -108,7 +96,6 @@ describe('every journey seed builds, its validators clean, its forest ambushes p
         expect((loop?.checks.forestPlaced ?? []).map((q) => `${q.key}:${q.pass}`)).toEqual(['F4:1', 'F5:1']);
         // leg 3's roster, by id
         const rosterOf = (leg: number) => Object.fromEntries(L.spawns.enemies.filter((e) => e.leg === leg).map((e) => [e.id, `${(e as { class?: string }).class ?? e.kind} g${e.groupId} (${e.pos.x.toFixed(1)}, ${e.pos.z.toFixed(1)})`]));
-        expect(rosterOf(2)).toEqual(LEG2_ROSTER);
         expect(rosterOf(3)).toEqual(LEG3_ROSTER);
         for (const id of RETIRED) expect(L.spawns.enemies.some((e) => e.id === id), `retired id ${id} carried by an enemy`).toBe(false);
         // a LEGACY save (from before K3's archer left) that killed 2104 and 2106: only 2106 goes; 2104 maps to nothing

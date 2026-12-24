@@ -270,12 +270,13 @@ describe('5. her ground', () => {
     });
     return { off, travelled, evaded: a.starGuard.n };
   };
-  it('hurried, thrown at and knocked about for 30 s she never leaves her box, nor the edge; without a battle she leaves both', () => {
+  it('hurried, thrown at and knocked about for 30 s she never leaves her box, in a battle or out of one, nor the edge; without a battle there is no edge', () => {
     const box = harried(BOX, { ground: [GROUND] }, { guardBox: BOX }), edge = harried(SMALL, { ground: [SMALL] });
-    // (an archer's guardBox means nothing outside a battle, as ever)
+    // (her box is hers without a battle too: border2051.test.ts)
     const freeBox = harried(BOX, null, { guardBox: BOX }), freeEdge = harried(SMALL, null);
     line('5', `steps outside: box ${box.off} (no battle ${freeBox.off}), edge ${edge.off} (${freeEdge.off}); she went ${box.travelled.toFixed(1)} / ${edge.travelled.toFixed(1)} m, evaded ${box.evaded} / ${edge.evaded} stars`);
-    expect(freeBox.off).toBeGreaterThan(0);
+    expect(freeBox.off).toBe(0);
+    expect(freeBox.travelled).toBeGreaterThan(1);
     expect(freeEdge.off).toBeGreaterThan(0);
     for (const r of [box, edge]) {
       expect(r.off).toBe(0);

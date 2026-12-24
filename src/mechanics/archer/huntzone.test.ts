@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { Hunt, Level } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { scriptedInput } from '../../core/input';
+import { deliverHit, makeHit } from '../shared/damage';
 import { ARCHER } from '../shared/tuning';
 import { huntGround, inHuntGround } from './archer';
 import { arena, archerSpawn, at, flatLevel } from './testkit';
@@ -115,7 +116,7 @@ describe("A HUNT's GROUND: no archer draws at a target inside it — stand, walk
     expect(s.w.sim.time - g.eligibleAt, 'eligible again once he is out').toBeLessThanOrEqual(2 / 60);
     expect(g.eligibleSince, 'its age starts at the step-out, not before').toBeGreaterThanOrEqual(out - 1e-9);
   });
-  it("a HUNTER's post adds no ambush zone (only its hunt's controller springs it; its ground is the hunt's bounds): a target 5 m outside the forest beside a hunter's post is drawn on", () => {
+  it("a HUNTER's post adds no ambush zone (only its hunt's controller springs it; its ground is the hunt's bounds): 5 m outside the forest beside a hunter's post he is in no zone. It is that group's ground all the same, as round any post: no draw until he hits her", () => {
     const L = forest();
     // a hunter of hunt 1 posted on the forest's south edge (its `ambush.at` is no trigger in a valid hunt)
     L.spawns.enemies = [{ id: 60, kind: 'ninja', pos: { x: -7, y: 0, z: 11 }, yaw: 0, groupId: 9, ambush: { at: { x: -7, y: 0, z: 11 }, radius: 4, hunt: 1 } } as never];
@@ -123,7 +124,11 @@ describe("A HUNT's GROUND: no archer draws at a target inside it — stand, walk
     w.run(0.05);
     w.alertAll();
     w.run(6);
-    expect(draws(w), '5 m outside the forest, 6 m from a hunter: drawn on').toBeGreaterThan(0);
+    expect((w.archers[0] as unknown as { inNoDrawZone(c: unknown, p: { x: number; y: number; z: number }): boolean }).inNoDrawZone(w.ctx(), at(-7, 0, 5)), 'no zone').toBe(false);
+    expect(draws(w), "6 m from a hunter: on his group's ground").toBe(0);
+    deliverHit(w.ctx(), w.archers[0], makeHit(w.player, w.archers[0], { kind: 'swipe', damage: 1, knockback: 0, lift: 0 }));
+    w.run(8, undefined, () => w.alertAll());
+    expect(draws(w), 'he has hit her: she draws').toBeGreaterThan(0);
     // the same spawn WITHOUT the hunt marker is an ordinary ambush: its ground (radius 4 + 13 m) is a no-draw zone there
     const L2 = forest();
     L2.spawns.enemies = [{ id: 60, kind: 'ninja', pos: { x: -7, y: 0, z: 11 }, yaw: 0, groupId: 9, ambush: { at: { x: -7, y: 0, z: 11 }, radius: 4 } } as never];

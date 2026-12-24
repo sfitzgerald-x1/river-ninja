@@ -38,6 +38,8 @@ export class Ground {
   private readonly shut: Box3[] = [];
   /** He walks (calm, on his feet) and does not hang: then a top nobody can stand on is closed to him, however low it is. (set by its owner) */
   afoot = false;
+  /** Walkable high built floor (e.g. Watch gallery y=77.6 over terrain y=50.9); null on terrain / level ground. */
+  deckY: number | null = null;
   /** He flies home, calm: the way he came is open to him over a bank too, or a post on one, or near a brink, would be closed to him for good
    *  and he would hang beside it. (set by its owner) */
   homeward = false;
@@ -90,6 +92,7 @@ export class Ground {
   }
   /** The terrain, or the water's surface over it when he may fly there. */
   top(ctx: SimContext, x: number, z: number): number {
+    if (this.deckY !== null) return ctx.physics.groundHeight(x, z, this.deckY + FLIGHT.low).y;
     const t = ctx.physics.terrainHeight(x, z);
     return SORCERER.overWater ? Math.max(t, ctx.physics.waterAt(x, z)?.surfaceY ?? t) : t;
   }
@@ -130,7 +133,9 @@ export class Ground {
     const ph = ctx.physics;
     const s = FLIGHT.side;
     const t = this.top(ctx, x, z);
-    if (this.sheer(ctx, x, z) || (!leaving && !this.homeward && this.bank(ctx, x, z))) return null;
+    if (this.deckY !== null) {
+      if (Math.abs(t - this.deckY) > FLIGHT.cliff) return null;
+    } else if (this.sheer(ctx, x, z) || (!leaving && !this.homeward && this.bank(ctx, x, z))) return null;
     if (SORCERER.overWater) {
       if (ph.inZone({ min: { x: x - s, y: t - 0.5, z: z - s }, max: { x: x + s, y: t + 1.6, z: z + s } }, 'killVolume') || this.farBank(ctx, x, z)) return null;
     } else {
@@ -143,7 +148,7 @@ export class Ground {
       if (q.tag === 'trunk' || q.tag === 'cane') return null;
       if (inXZ(q.box, x, z, s) && (this.head === null || q.box.min.y < t + this.head)) return null;
     }
-    if (this.afoot && supportOnCap(ph, x, ph.groundHeight(x, z, ph.terrainHeight(x, z) + FLIGHT.low).y, z, BODY_SIZE.ninja.radius, BODY_SIZE.ninja.height)) return null;
+    if (this.afoot && supportOnCap(ph, x, this.deckY !== null ? t : ph.groundHeight(x, z, ph.terrainHeight(x, z) + FLIGHT.low).y, z, BODY_SIZE.ninja.radius, BODY_SIZE.ninja.height)) return null;
     return t;
   }
 

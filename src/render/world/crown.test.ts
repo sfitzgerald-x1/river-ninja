@@ -8,7 +8,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
 import { Grove } from './grove';
 import { Sight } from '../ink/sight';
-import { crownCut, crownEnd, crownShadow, crownWidth, reduceCrown } from './crown';
+import { crownCut, crownEnd, crownShadow, crownWidth, reduceCrown, thinMaple } from './crown';
 import { cultivar, Forest, readForest } from './nature';
 import { sprig } from './sprig';
 import { SHADOW_LAYER, Stem } from './stems';
@@ -106,13 +106,53 @@ it('keeps leaf clusters broad from every trail direction, not a stack of edge-on
   }
   for(const seed of [268,269,270,271,272,273,732,733,734,735,736]) {
     const {leaf,branch}=sprig(seed,seed>=732);
-    const reduced=reduceCrown(leaf,true), posed=crownShadow(reduced);
+    const reduced=reduceCrown(leaf,true);
+    if(seed===268||seed===269) thinMaple(leaf,reduced,true);
+    const posed=crownShadow(reduced);
     for(let i=0;i<8;i++) {
       view.set(Math.cos(i*Math.PI/8),0,Math.sin(i*Math.PI/8));
       expect(area(posed)/area(leaf)).toBeGreaterThan(.62);
     }
     leaf.dispose();branch.dispose();reduced.dispose();posed.dispose();
   }
+});
+
+it('keeps each maple outline and drops only closed triangles when the camera crosses the cut',async()=>{
+  await stubForestAssets();
+  const kit=await readForest().finally(()=>vi.unstubAllGlobals());
+  try {
+    for(const key of ['Maple_1','Maple_2']) {
+      let triangles=0;
+      for(const {geometry:g,material,reduced,shadow} of kit.variants.get(key)!) {
+        const far=reduced!,target=g.attributes.crownTarget;
+        expect(far.attributes.crownTarget).toBe(target);
+        expect(far.attributes.position).toBe(g.attributes.position);
+        triangles+=far.index!.count/3;
+        // At 36 m the same vertex shader has already reached the end pose.
+        // Swapping only the index must preserve the exact ordered triangles.
+        const a=new T.Vector3(),b=a.clone(),c=a.clone(),live:number[]=[];
+        for(let i=0;i<g.index!.count;i+=3) {
+          const x=g.index!.getX(i),y=g.index!.getX(i+1),z=g.index!.getX(i+2);
+          a.fromBufferAttribute(target,x);b.fromBufferAttribute(target,y);c.fromBufferAttribute(target,z);
+          if(!a.equals(b)&&!a.equals(c)&&!b.equals(c)) live.push(x,y,z);
+        }
+        expect(Array.from(far.index!.array)).toEqual(live);
+        if(!material.alphaTest) continue;
+        expect(far.attributes.sprayLight).toBe(g.attributes.sprayLight);
+        const extent=(mesh:T.BufferGeometry,axis:T.Vector3)=>{
+          let high=-Infinity;
+          const p=mesh.attributes.crownTarget??mesh.attributes.position;
+          for(const i of mesh.index!.array) high=Math.max(high,a.fromBufferAttribute(p,i).dot(axis));
+          return high;
+        };
+        for(let x=-1;x<=1;x++) for(let y=-1;y<=1;y++) for(let z=-1;z<=1;z++) {
+          const axis=new T.Vector3(x,y,z);
+          expect(extent(far,axis)).toBe(extent(shadow!,axis));
+        }
+      }
+      expect(triangles).toBeLessThanOrEqual(256);
+    }
+  } finally { kit.dispose(); }
 });
 
 it('keeps six old summers beside two light maze crowns, with one fade even without colliders',async()=>{

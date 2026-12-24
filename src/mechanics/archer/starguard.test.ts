@@ -7,7 +7,7 @@ import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { box3, dist3, distXZ, yawOf, type Vec3 } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
-import { setBattleAsleep } from '../shared/battle';
+import { hitCrossesEdge, setBattleAsleep } from '../shared/battle';
 import { deliverHit, makeHit, type HitResultEx } from '../shared/damage';
 import { STAR_RULE_OFF } from '../shared/starGuard';
 import { chestOf } from '../shared/targeting';
@@ -579,7 +579,8 @@ describe('her other rules', () => {
         if (due) {
           stars++;
           // (he keeps his distance: she steps about on her post, and from within 30 m a star lands as at any other archer)
-          const place = o.where === 'shrine' ? w.player.motor.center() : from(a, RING(k), k * 0.7);
+          let place = o.where === 'shrine' ? w.player.motor.center() : from(a, RING(k), k * 0.7);
+          if (o.where === 'ring') for (let rot = 1; rot <= 12 && hitCrossesEdge(w.ctx(), a, w.player.id, place); rot++) place = from(a, RING(k), k * 0.7 + rot * 0.5);
           // (from hiding the shuriken itself doubles: shuriken.ts, shurikenSneakMul)
           const mul = a.awareness() === 'unaware' ? COMBAT.shurikenSneakMul : 1;
           const r = deliverHit(w.ctx(), a, { ...makeHit(w.player, a, { kind: 'shuriken', damage: ONE * mul, knockback: 2.5, lift: 0.2, poiseDamage: COMBAT.shurikenPoise, from: place }), thrownFrom: { ...place } });
@@ -649,9 +650,11 @@ describe('her other rules', () => {
           const { w, a } = post(L, id);
           a.notice(w.ctx(), { ...w.player.pos }, 'group');
           inner(a).cooldown = 9;
-          expect(star(w, a, from(a, 29, k * 0.7)).applied, `${id}, first`).toBe(true);
+          let p29 = from(a, 29, k * 0.7);
+          for (let rot = 1; rot <= 12 && hitCrossesEdge(w.ctx(), a, w.player.id, p29); rot++) p29 = from(a, 29, k * 0.7 + rot * 0.5);
+          expect(star(w, a, p29).applied, `${id}, first`).toBe(true);
           pass(w, 0.7);
-          const next = star(w, a, from(a, 29, k * 0.7));
+          const next = star(w, a, p29);
           expect({ applied: next.applied, deflected: next.deflected }, `${id}, next`).toEqual({ applied: false, deflected: true });
         }
     });

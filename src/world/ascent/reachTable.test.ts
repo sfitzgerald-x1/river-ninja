@@ -182,7 +182,10 @@ const PARENT: { today: Record<number, Record<number, string>>; journey: Record<n
 //  +10 / +4 / +4 from DEN_WAY_ON where cleared sightline trunks stood (nearest 31.1..31.9 m from her gate);
 //  +2 on seed 1: +1 net from FORK_BANK_ON (#788, terrain at (30.5..35.5, 40.3..41.5, 285.5..287.5) & (54.15, 41.29, 300.85), 86–111 m north of her gate) + 1 from #792 autumn climb bend, all ≥ 86 m away)
 // (the same counts since #806, whose bridge rails no longer shed him, and with the campfire, after which later solids have other numbers: by place it takes and gives none here, campfire.reach.test.ts)
-const WOOD_PINS: Record<number, string> = { 1: 'e644812ce5c66d2e:14870', 2: 'b179ce999e0317fb:14917', 3: '9b0165dd0c6d960b:14926' };
+// Updated for #861 (Summer Town walled village; EMPRESS_COURT_BRIDGE openEdge:true changes 0 places, bit-identical f6b50912da6cc10c:14884 off vs on):
+//   Gained / lost apart inside Fort 2's domain (all at z 156.2..163.5, Summer Town's north wall/roofs, >54 m south of Dragon Empress's gate at z 218.0; 0 gained past her gate, 0 ground walled off):
+//   seed 1: +105 gained / -91 lost (net +14, 14884); seed 2: +98 / -92 (net +6, 14923); seed 3: +102 / -92 (net +10, 14936). Guards that nothing north of Summer Town opens a new way toward or past the Empress's gate.
+const WOOD_PINS: Record<number, string> = { 1: 'f6b50912da6cc10c:14884', 2: 'a141926b69e23725:14923', 3: 'fcbdb29f3f5886d9:14936' };
 /** Fort 3 on the journey with the new valley (the Mechanics Lead's 15274e01): its ground up to z 598 lies in the counted area, and the places that came and went are all in the
  *  river bed before the Hollow Ronin's seal. The same standing and crouched.
  *  Taken again on 2026-12-23 after #490 took out the practice walls on his road: on every seed 79 places gone and 71 new, all at
@@ -209,9 +212,10 @@ const RONIN_PINS: Record<number, string> = { 1: '81cacb04c7ee3136:15516', 2: '8d
  *  nothing left over. THE MOAT (#807) came right before it, with 183 / 173 / 180 places more (its own ground, fronts and water: World Terrain), and the railed bridge to the King's
  *  fort with it, which takes 23 standing and 17 crouched on every seed; these values hold all three. After #806 (the bridges' rails no longer shed him) every count is the same
  *  and only the fingerprints are new; so it is after #835 (0.2 m less rail at the bridge's low end). */
+// + #861 (Summer Town) on main: -45/-52/-56 standing (-45/-52/-56 crouched) all in the northern edge of Fort 1's domain (0 gained, 0 lost within 60 m of Fort 1; 0 past King's seal under slideTops:'none' on seeds 1-3).
 const CAMP_PINS: Record<'standing' | 'crouched', Record<number, string>> = {
-  standing: { 1: '0bae1c773c5a38a1:18316', 2: '16f3fc9f5bb01721:18311', 3: '10aeddc663762148:18254' },
-  crouched: { 1: '9464a4f6b83c6e4c:18327', 2: '4c0261944724755e:18322', 3: '95659dddb194e3ff:18265' },
+  standing: { 1: '772db01163c5cadb:18271', 2: '5ff18f092323e3b3:18259', 3: '8866663b92d8e405:18198' },
+  crouched: { 1: '04461ef05e10c356:18282', 2: 'f733a5f2d19a6dac:18270', 3: '1a9898a6adc05854:18209' },
 };
 /** With the crouched body (default): the same domains, Phase off, from fresh builds (as PARENT). EVERY DIFFERENCE FROM THE PARENT IS A CROUCH PLACE (measured, seeds 1–2): round fort 1 the
  *  ground under the toll bridge (#483 / #484 today, #307 / #308 journey; 1.24 … 1.79 m of headroom): + 10 reached, and the six

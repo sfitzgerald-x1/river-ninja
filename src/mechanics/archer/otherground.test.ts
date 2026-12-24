@@ -1,6 +1,6 @@
-// THE 40 m BOW AND ANOTHER GROUP's FIGHT (the lead's rule): beyond the 30 m she always had, an archer begins no draw at a player who stands on
-// another group's ground, unless he has hit her with something thrown; that lapses when she loses him. Inside 30 m, and on open ground, nothing
-// changes; another group's ambush ground stays closed at any distance.
+// ANOTHER GROUP's FIGHT (the lead's rule, a36d7fe8): an archer begins no draw at a player who stands on another group's ground, at any distance,
+// unless he has hit her, with blade or star; that lapses when she loses him. (Before it held only beyond 30 m, for a thrown hit.) Beyond the 30 m
+// she always had, a living man of theirs at him closes him to her wherever he stands. The pairs by name and her own ground: border2051.test.ts.
 import { describe, expect, it } from 'vitest';
 import { makeBanditKing } from '../bandit';
 import type { Actor, EnemySpawn, Level } from '../../core/contract';
@@ -44,8 +44,8 @@ const throwAt = (w: Arena, a: ArcherActor, from: Vec3) => {
 };
 const post7 = bladeSpawn(70, at(4, 0, 0), 0, { groupId: 7 });
 
-describe("another group's ground, beyond 30 m", () => {
-  it('no draw at 36 m while he stands on it; at 28 m, or off it, or on her own group’s, she shoots as ever', T, () => {
+describe("another group's ground, at any distance", () => {
+  it('no draw at 36 m nor at 28 m while he stands on it; off it, or on her own group’s, she shoots as ever', T, () => {
     const count = (d: number, others: EnemySpawn[]) => {
       const w = over(d, others);
       watched(w, d, 8);
@@ -54,7 +54,8 @@ describe("another group's ground, beyond 30 m", () => {
     const row = { 'on it, 36 m': count(36, [post7]), 'on it, 28 m': count(28, [post7]), 'open ground, 36 m': count(36, [bladeSpawn(70, at(G.r + 2, 0, 0), 0, { groupId: 7 })]), 'her own group, 36 m': count(36, [{ ...post7, groupId: 1 }]) };
     console.log(`[other-ground] draws in 8 s: ${Object.entries(row).map(([k, n]) => `${k}: ${n}`).join(' · ')}`);
     expect(row['on it, 36 m']).toBe(0);
-    for (const k of ['on it, 28 m', 'open ground, 36 m', 'her own group, 36 m'] as const) expect(row[k], k).toBeGreaterThan(0);
+    expect(row['on it, 28 m']).toBe(0);
+    for (const k of ['open ground, 36 m', 'her own group, 36 m'] as const) expect(row[k], k).toBeGreaterThan(0);
   });
 
   it('a fight leaves its posts behind: at 36 m on open ground she holds while a living, alert man of another group is within 15 m of him; not for one farther off, dead, or of her own', T, () => {
@@ -106,11 +107,11 @@ describe("another group's ground, beyond 30 m", () => {
     expect(draws(w) - n).toBe(0);
   });
 
-  it('a hit that was not thrown at her changes nothing, nor does another player’s ground: an ambush stays closed at any distance', T, () => {
+  it('a blow of his that was not thrown opens it to her too; an ambush stays closed at any distance', T, () => {
     const w = over(36, [post7]);
     deliverHit(w.ctx(), w.archers[0], makeHit(w.player, w.archers[0], { kind: 'swipe', damage: 1, knockback: 0, lift: 0 }));
     watched(w, 36, 6);
-    expect(draws(w)).toBe(0);
+    expect(draws(w), 'she answers').toBeGreaterThan(0);
     const trap = { ...post7, ambush: { at: at(4, 0, 0), radius: 3 } } as EnemySpawn;
     const near = over(24, [trap]);
     watched(near, 24, 6);
