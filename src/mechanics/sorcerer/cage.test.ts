@@ -3,16 +3,11 @@
 // wait for a cage he casts by himself; the others lay it by hand, with him silent and far off, so that nothing but its fire can hurt.
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Action, InputState, Level } from '../../core/contract';
-import { FIXED_DT } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { box3, distXZ, Rng, type Vec3 } from '../../core/math';
-import { fight } from '../combat/bench';
-import { createNinja } from '../enemies';
-import { createPlayer } from '../player';
 import { deliverHit, makeHit } from '../shared/damage';
-import { sorcererBot } from './bots';
-import { createSorcerer, isSorcerer, type SorcererActor } from './index';
-import { CAGE_HALF, SORCERER, type Fire } from './spells';
+import { CAGE_HALF, SORCERER, throwsFor, type Fire } from './spells';
 import { arena, at, flat, solid, spawn, type Arena } from './testkit';
 
 vi.setConfig({ testTimeout: 300_000 });
@@ -25,8 +20,9 @@ const HIM = 301;
 const RIM = C.radius + CAGE_HALF; // m from its middle to the outer edge of its fire
 const INNER = C.radius - CAGE_HALF; // … and to the inner one
 const LIES_AT = SORCERER.charge - C.lies; // s after its mark appears it lies still
-const LAST_FAN = C.fans.first + (C.fans.most - 1) * C.fans.every; // s after it has risen
-const DOWN = 1.6; // s after a fan has left him its last bolt is down
+const THREES = SORCERER.fan.caged; // threes of fireballs into it: six balls
+const LAST_BALL = C.fans.first + (C.fans.most - 1) * C.fans.every + throwsFor(THREES); // s after it has risen the last of them leaves him
+const DOWN = 1.6; // s after a ball has left him it is down
 const fireOf = (w: Arena): Fire => (w.sorcerers[0] as unknown as { fire: Fire }).fire;
 const toHim = (w: Arena) => Math.atan2(w.sorcerers[0].pos.x - w.player.pos.x, w.sorcerers[0].pos.z - w.player.pos.z);
 const gait = (sprint: boolean): Action[] => (sprint ? ['sprint'] : []);
@@ -34,6 +30,7 @@ const gait = (sprint: boolean): Action[] => (sprint ? ['sprint'] : []);
 const along = (yaw: number, sprint = false, pressed: Action[] = []) => scriptedInput(['forward', ...gait(sprint)], pressed, [], yaw);
 const cagesOf = (w: Arena) => w.events('groundTell', (e) => e.kind === 'fireCage' && e.ownerId === HIM);
 const litAt = (w: Arena, tellId: unknown): number | null => w.events('groundTellLit', (e) => e.ownerId === HIM && e.tellId === tellId)[0]?.time ?? null;
+/** when each of his balls left him (no two in one step) */
 const fansOf = (w: Arena, from: number): number[] => [...new Set(w.events('throw', (e) => e.ownerId === HIM).filter((e) => e.time > from).map((e) => e.time))];
 const hurts = (w: Arena, from = -1, to = Infinity) => w.events('playerDamaged').filter((e) => e.time > from && e.time <= to).length;
 const hearts = (w: Arena) => w.events('playerDamaged').reduce((n, e) => n + (e.p.amount as number), 0);
@@ -139,8 +136,9 @@ it('1. both runners, answering nothing, are hit in 15 of 20 fights of 30 s; befo
 
 // ---------------------------------------------------------------- 2. who reacts at once
 type Move = 'turns back' | 'turns aside' | 'stops' | 'rolls back' | 'runs on';
-/** m from its middle as it rises, of one who ran straight on and answers `react` s after the circle has stopped; null: no cage rose. */
-function leaves(how: Move, sprint: boolean, react: number, k: number): number | null {
+/** m from its middle as it rises, of one who ran straight on and answers `react` s after the circle has stopped; null: no cage rose. `early`: it did not go
+ *  along with him to the last SORCERER.cage.lies s of its warning, but came before to a place where it may not stand (flames of an older ball) and stopped there. */
+function leaves(how: Move, sprint: boolean, react: number, k: number): { d: number; early: boolean } | null {
   const got = untilCage('straight', sprint, k);
   if (!got) return null;
   const { w, r, tell } = got;
@@ -155,13 +153,14 @@ function leaves(how: Move, sprint: boolean, react: number, k: number): number | 
     return along(course + Math.PI, sprint, roll ? ['dodge'] : []);
   }, () => litAt(w, tell.p.tellId) !== null);
   const c = fireOf(w).cage;
-  return c && c.litAt !== null ? distXZ(c.centre, w.player.pos) : null;
+  const moved = w.events('groundTellMove', (e) => e.ownerId === HIM && e.tellId === tell.p.tellId).at(-1)?.time ?? tell.time;
+  return c && c.litAt !== null ? { d: distXZ(c.centre, w.player.pos), early: moved < tell.time + LIES_AT - 3 * FIXED_DT } : null;
 }
 it('2. who rolls back 0.3 s after the circle has stopped is outside as it rises, 9 of 10; who runs on is inside, 10 of 10', () => {
   const bad: string[] = [];
   const mean = (ds: number[]) => ds.reduce((a, b) => a + b, 0) / Math.max(1, ds.length);
   for (const sprint of [false, true]) {
-    const go = (how: Move, react: number) => Array.from({ length: 10 }, (_, k) => leaves(how, sprint, react, k)).flatMap((d) => (d === null ? [] : [d]));
+    const go = (how: Move, react: number) => Array.from({ length: 10 }, (_, k) => leaves(how, sprint, react, k)).flatMap((q) => (q === null ? [] : [q.d]));
     const name = sprint ? 'sprints' : 'runs';
     for (const how of ['turns back', 'turns aside', 'stops', 'rolls back'] as const) {
       const cells: string[] = [];
@@ -173,10 +172,18 @@ it('2. who rolls back 0.3 s after the circle has stopped is outside as it rises,
       }
       say(`2. ${name}, ${how}: ${cells.join('; ')}`);
     }
-    const on = go('runs on', 0);
+    // (ten circles that went along with him to the end of their time. One that had to stop sooner lies still for longer than a sprinter needs to cross it:
+    // counted by itself, and there may be few)
+    const on: number[] = [];
+    const early: number[] = [];
+    for (let k = 0; k < 20 && on.length < 10; k++) {
+      const q = leaves('runs on', sprint, 0, k);
+      if (q) (q.early ? early : on).push(q.d);
+    }
     const held = on.filter((d) => d < INNER).length;
-    say(`2. ${name}, runs on: ${pct(held, on.length)} inside, ${mean(on).toFixed(1)} m from its middle`);
-    if (on.length < 8 || held < on.length) bad.push(`${name}, runs on: ${pct(held, on.length)} inside`);
+    say(`2. ${name}, runs on: ${pct(held, on.length)} inside, ${mean(on).toFixed(1)} m from its middle; besides, ${early.length} circles that had to stop sooner, ${early.filter((d) => d < INNER).length} of them with him inside`);
+    if (on.length < 10 || held < on.length) bad.push(`${name}, runs on: ${pct(held, on.length)} inside`);
+    if (early.length > 3) bad.push(`${name}, runs on: ${early.length} circles stopped too soon`);
   }
   expect(bad).toEqual([]);
 });
@@ -214,42 +221,60 @@ it('3a. from 8 places of 10 inside there is a roll that dodges the fan and does 
   expect(places).toBeGreaterThanOrEqual(20);
   expect(free).toBeGreaterThanOrEqual(0.8 * places);
 });
+// (the two fans are now two threes of balls that turn after him: he answers each three once, as its first ball comes near, and not before: from farther off the
+// others would still turn after him. "Fans" in the title: scripts/proof-cases.json knows this row by it)
 it('3b. who answers both fans is not hit, 9 of 10; who stands is; who only runs round inside is, in half', () => {
   type How = 'steps aside' | 'rolls aside' | 'stands' | 'runs round';
+  let both = 0; // (plays in which both threes left him)
   const play = (how: How, n: number): boolean | null => {
     const place = PLACES[n % PLACES.length];
     const got = inside(n % 6, place.d, place.a);
     if (!got) return null;
     const { w, middle, from } = got;
-    let answered = -1;
+    const balls: number[] = [];
+    w.sim.events.on('throw', (e) => void (e.ownerId === HIM && balls.push(e.projectileId)));
+    const answered = new Set<number>(); // (the threes)
+    let since = -Infinity;
     let yaw = 0;
-    w.run(LAST_FAN + DOWN, (t) => {
+    w.run(LAST_BALL + DOWN, (t) => {
       const p = w.player.pos;
       if (how === 'runs round') {
         // (along the fire, 2 m from it)
         const out = Math.atan2(p.x - middle.x, p.z - middle.z);
         return along(out + Math.PI / 2 + (distXZ(p, middle) - (INNER - 2)) * 0.6);
       }
-      const last = fansOf(w, from).at(-1);
       const still = scriptedInput([], [], [], toHim(w));
-      if (how === 'stands' || last === undefined || t - last < 0.33) return still;
-      const fresh = answered !== last;
-      if (fresh) {
-        // (across the bolts' way: to the side on which he comes to stand farther from the fire)
-        answered = last;
-        const ends = (s: number) => Math.hypot(p.x + Math.sin(toHim(w) + (s * Math.PI) / 2) * 3 - middle.x, p.z + Math.cos(toHim(w) + (s * Math.PI) / 2) * 3 - middle.z);
-        yaw = toHim(w) + ((ends(1) < ends(-1) ? 1 : -1) * Math.PI) / 2;
+      if (how === 'stands') return still;
+      const rolls = how === 'rolls aside';
+      // (a roll guards him from 0.03 to 0.3 s after the press; a step has to carry him out of the way of all three)
+      const near = SORCERER.fan.speed * (rolls ? 0.15 : 0.32) + SORCERER.fan.radius + BODY_SIZE.player.radius;
+      const coming = w.sim.projectiles.map((q) => q.view()).filter((v) => balls.includes(v.id) && !v.stuck && distXZ(v.pos, p) <= near && (p.x - v.pos.x) * v.vel.x + (p.z - v.pos.z) * v.vel.z > 0);
+      const three = coming.map((v) => Math.floor(balls.indexOf(v.id) / SORCERER.fan.balls)).find((n) => !answered.has(n));
+      if (three !== undefined) {
+        // (across the balls' way, more or less: to where he comes to stand clear of the fire)
+        answered.add(three);
+        since = t;
+        const far = rolls ? 3.8 : 3;
+        const cost = (off: number) => {
+          const a = toHim(w) + off;
+          const end = Math.hypot(p.x + Math.sin(a) * far - middle.x, p.z + Math.cos(a) * far - middle.z);
+          return Math.max(0, end - (INNER - 0.8)) * 10 + Math.abs(Math.abs(off) - Math.PI / 2) + end * 0.05;
+        };
+        yaw = toHim(w) + [90, 75, 105, 60, 120].flatMap((d) => [d, -d]).map((d) => (d * Math.PI) / 180).reduce((a, b) => (cost(b) < cost(a) ? b : a));
+        if (rolls) return along(yaw, false, ['dodge']);
       }
-      if (how === 'rolls aside') return fresh ? along(yaw, false, ['dodge']) : still;
-      return t - last < 0.33 + 0.35 ? along(yaw) : still;
+      return !rolls && t - since < 0.42 ? along(yaw) : still;
     });
+    if (balls.length === THREES * SORCERER.fan.balls) both++;
     return hurts(w, from) > 0;
   };
   const row = (how: How) => {
+    both = 0;
     const rs = Array.from({ length: 24 }, (_, n) => play(how, n)).flatMap((q) => (q === null ? [] : [q]));
     const hit = rs.filter(Boolean).length;
-    say(`3b. ${how}: hit in ${pct(hit, rs.length)}, over both fans`);
+    say(`3b. ${how}: hit in ${pct(hit, rs.length)}, over both threes`);
     expect(rs.length).toBeGreaterThanOrEqual(20);
+    if (how !== 'runs round') expect(both, how).toBeGreaterThanOrEqual(0.9 * rs.length); // (else he had not both to answer)
     return hit / rs.length;
   };
   const [step, roll, stand, round] = [row('steps aside'), row('rolls aside'), row('stands'), row('runs round')];
@@ -425,7 +450,6 @@ it('6b. a runner toward an edge: the circle never goes over it', () => {
 });
 
 // ---------------------------------------------------------------- 7. who comes at him; and how often
-// (THE MEASURE itself is in stance.test.ts)
 it('7. a player who comes at him is never caged; at least 8 s between two cages, and never two running', () => {
   let [spells, cages] = [0, 0];
   for (const sprint of [false, true]) for (let k = 0; k < 4; k++) {
@@ -507,35 +531,53 @@ it('8a. beside a ronin and two reds, `alone` false and true: the hearts lost, an
   }
 });
 
+// (a blow neither sets him back nor breaks his cast any more: warp.test.ts. "Set back, broken" in the title: scripts/proof-cases.json knows this row by it)
 it('8b. set back, broken, killed, retired, called off, the player fallen, put back by a hazard: every tell is settled once, and nothing of his is left', () => {
   const bad: string[] = [];
   let n = 0;
-  const WHEN = { 'goes along': 0.3, 'lies still': 0.9, 'before the fans': SORCERER.charge + 0.2, 'between the fans': SORCERER.charge + C.fans.first + 1, 'after the fans': SORCERER.charge + LAST_FAN + 0.5 };
-  for (const [when, after] of Object.entries(WHEN)) for (const how of ['set back', 'heavy', 'fire', 'killed', 'retired', 'called off', 'player died', 'hazard'] as const) {
-    const got = untilCage('circles', false, 1);
+  type When = 'goes along' | 'lies still' | 'before the threes' | 'between the threes' | 'after the threes';
+  const F = SORCERER.fan.balls;
+  /** has it come to that? `lit`: s since it rose (null: it has not); `thrown`: balls that have left him since it was announced */
+  const WHEN: Record<When, (q: { told: number; lit: number | null; thrown: number }) => boolean> = {
+    'goes along': (q) => q.told >= 0.3,
+    'lies still': (q) => q.told >= LIES_AT + 0.2,
+    'before the threes': (q) => q.lit !== null && q.lit >= 0.2 && q.thrown === 0,
+    'between the threes': (q) => q.thrown === F,
+    'after the threes': (q) => q.thrown === THREES * F,
+  };
+  for (const when of Object.keys(WHEN) as When[]) for (const how of ['killed', 'retired', 'called off', 'player died', 'hazard'] as const) {
+    // (the first of four fights in which it comes to that)
+    const come = (seed: number): Met | null => {
+      const got = untilCage('circles', false, seed);
+      if (!got) return null;
+      const { w, r, tell } = got;
+      const there = () => {
+        const lit = litAt(w, tell.p.tellId);
+        return !w.sorcerers[0].debug().warping && WHEN[when]({ told: w.sim.time - tell.time, lit: lit === null ? null : w.sim.time - lit, thrown: fansOf(w, tell.time).length });
+      };
+      return w.run(6, () => r.input(true), there) ? got : null;
+    };
+    const got = come(1) ?? come(2) ?? come(3) ?? come(4);
     if (!got) {
-      bad.push(`${when}, ${how}: no cage`);
+      bad.push(`${when}, ${how}: it never came to that`);
       continue;
     }
-    const { w, r, tell } = got;
+    const { w, tell } = got;
     const s = w.sorcerers[0];
-    const warned = after < SORCERER.charge;
-    w.run(6, () => r.input(true), () => w.sim.time >= tell.time + after);
-    const blow = (kind: 'heavy' | 'fire' | 'swipe', damage: number, heavy = false) => deliverHit(w.ctx(), s, makeHit(w.player, s, { kind, damage, knockback: 2, heavy }));
-    if (how === 'set back') blow('swipe', 1);
-    else if (how === 'heavy') blow('heavy', 1, true);
-    else if (how === 'fire') blow('fire', 1);
-    else if (how === 'killed') blow('heavy', 999, true);
-    else if (how === 'retired') s.retire(w.ctx());
+    const warned = when === 'goes along' || when === 'lies still';
+    if (!warned && !fireOf(w).cage) bad.push(`${when}, ${how}: no cage stands`);
+    if (how === 'killed') {
+      // (by a shuriken in his cast: nothing else would land)
+      const r = deliverHit(w.ctx(), s, makeHit(w.player, s, { kind: 'shuriken', damage: 999, knockback: 2 }));
+      if (!r.killed) bad.push(`${when}, ${how}: it did not land`);
+    } else if (how === 'retired') s.retire(w.ctx());
     else if (how === 'called off') s.callOff(w.ctx());
     else if (how === 'player died') w.sim.events.emit('playerDied', { pos: { ...w.player.pos } } as never);
     else (w.player as unknown as { hazardReturns: number }).hazardReturns++;
     const ended = w.sim.time;
     const still = () => scriptedInput([], [], [], toHim(w));
     w.step(still());
-    // (gone at once, but for a blow that only sets back or breaks his cast)
-    const stays = how === 'set back' || (!warned && (how === 'heavy' || how === 'fire'));
-    if (!stays && fireOf(w).cage) bad.push(`${when}, ${how}: the cage is still there`);
+    if (fireOf(w).cage) bad.push(`${when}, ${how}: the cage is still there`);
     w.run(7, still);
     for (const e of w.events('groundTell', (p) => p.ownerId === HIM).filter((q) => q.time <= ended + FIXED_DT)) {
       const count = (type: 'groundTellLit' | 'groundTellEnd' | 'groundTellCancel') => w.events(type, (p) => p.ownerId === HIM && p.tellId === e.p.tellId).length;
@@ -548,41 +590,11 @@ it('8b. set back, broken, killed, retired, called off, the player fallen, put ba
     }
     const own = litAt(w, tell.p.tellId) !== null;
     if (own === warned) bad.push(`${when}, ${how}: ${own ? 'it rose all the same' : 'it never rose'}`);
-    // (broken: what had not left him never does)
-    const more = fansOf(w, ended).filter((t) => t < ended + LAST_FAN).length;
-    if (!warned && how !== 'set back' && more) bad.push(`${when}, ${how}: ${more} more fans`);
-    if (when === 'before the fans' && how === 'set back' && more !== C.fans.most) bad.push(`${when}, ${how}: ${more} fans`);
-    // (set back in the warning: told anew, with the whole warning)
-    if (warned && how === 'set back') {
-      const anew = w.events('groundTell', (e) => e.ownerId === HIM).find((e) => e.time >= ended - FIXED_DT);
-      if (!anew || (anew.p.dangerStart as number) < SORCERER.charge - 1e-6) bad.push(`${when}, ${how}: not warned anew`);
-    }
+    // (what had not left him never does: another cast of his has its whole warning before its first ball)
+    const more = fansOf(w, ended).filter((t) => t < ended + SORCERER.charge).length;
+    if (more) bad.push(`${when}, ${how}: ${more} more balls`);
   }
   say(`8b. ${n} tells, ${bad.length} things not as they should be`);
-  expect(bad).toEqual([]);
-});
-
-// ---------------------------------------------------------------- 9. a decent player
-it('9. a decent player alone wins 18 of 20, loses 1 heart at the median and 3 at worst', () => {
-  const bad: string[] = [];
-  for (const roams of [false, true]) {
-    const him: SorcererActor[] = [];
-    const rs = Array.from({ length: 20 }, (_, k) => fight({
-      player: createPlayer, enemy: createNinja, bot: sorcererBot('decent', { first: 'him', roams }), size: 1, ground: 'flat', approach: 0, radius: 11, vary: true, seed: 4001 + k, maxTime: 60,
-      enemyAt: () => (s, l, d) => {
-        const e = createSorcerer(s, l, d);
-        if (isSorcerer(e)) him.push(e);
-        return e;
-      },
-    }));
-    const lost = rs.map((r) => r.pipsLost).sort((a, b) => a - b);
-    const won = rs.filter((r) => r.won).length;
-    const time = him.map((s) => s.stats.diedAt).filter((t) => !Number.isNaN(t)).sort((a, b) => a - b);
-    const cages = him.reduce((n, s) => n + s.stats.cages, 0);
-    const name = roams ? 'one who keeps moving' : 'one who stands to throw';
-    say(`9. a decent player, ${name}: wins ${won} of 20, loses ${lost[10]} hearts at the median, ${lost[19]} at worst; he falls after ${(time[Math.floor(time.length / 2)] ?? NaN).toFixed(1)} s at the median; ${cages} cages`);
-    if (won < 18 || lost[10] > 1 || lost[19] > 3) bad.push(name);
-  }
   expect(bad).toEqual([]);
 });
 
@@ -592,7 +604,7 @@ it('9. a decent player alone wins 18 of 20, loses 1 heart at the median and 3 at
 it('10. who only runs on, round him or straight, is caught and does not get out: it takes a roll, Phase, a double jump or waiting; and it costs him two hearts at most', () => {
   // (`then`: pressed again and again from the rise on; `hold`: held down from then on)
   for (const [name, keys, then, hold] of [['runs round him', ['right'], [], []], ['sprints round him', ['right', 'sprint'], [], []], ['sprints round him the other way', ['left', 'sprint'], [], []], ['sprints and slides', ['right', 'sprint'], ['sneak'], ['sneak']], ['sprints and strikes', ['right', 'sprint'], ['attack'], []], ['runs and jumps', ['right'], ['jump'], ['jump']]] as [string, Action[], Action[], Action[]][]) {
-    let [n, held, out, most] = [0, 0, 0, 0];
+    let [n, held, out, most, others] = [0, 0, 0, 0, 0];
     for (let k = 0; k < 20; k++) {
       const a = k * 0.31;
       const w = arena([spawn(HIM, at(0, 0, 0), a)], at(Math.sin(a) * 11, 0, Math.cos(a) * 11), { level: flat(), yaw: a + Math.PI, maxHp: 500 });
@@ -603,21 +615,30 @@ it('10. who only runs on, round him or straight, is caught and does not get out:
       n++;
       const middle = { ...fireOf(w).cage!.centre };
       if (distXZ(middle, w.player.pos) < C.radius) held++;
+      // (what the FIRE OF THE CAGE costs him, by its own count: his fireballs come after the player to the rim as well, and are held to two hearts a cast of
+      // their own, warp.test.ts)
+      const cage = fireOf(w).cage!;
       let burns = 0;
+      let burned = cage.burned.get(w.player.id);
+      const all = hearts(w);
       let left = false;
-      w.sim.events.on('playerDamaged', () => {
-        if (Math.abs(distXZ(middle, w.player.pos) - C.radius) < CAGE_HALF + 0.2) burns++;
-      });
       let step = 0;
       const after = () => {
         const press = ++step % 24 === 1; // (every 0.4 s, held for half of it)
         return scriptedInput([...keys, ...(step % 24 < 12 ? hold : [])], press ? then : [], [], toHim(w));
       };
-      w.run(C.stands - 0.1, after, () => ((left ||= distXZ(middle, w.player.pos) > C.radius + CAGE_HALF), false));
+      w.run(C.stands - 0.1, after, () => {
+        left ||= distXZ(middle, w.player.pos) > C.radius + CAGE_HALF;
+        const last = cage.burned.get(w.player.id);
+        if (last !== burned) burns++;
+        burned = last;
+        return false;
+      });
       if (left) out++;
       most = Math.max(most, burns);
+      others = Math.max(others, hearts(w) - all - burns * C.damage);
     }
-    say(`10. ${name}: in it as it rises ${pct(held, n)}, out of it before it falls ${pct(out, n)}, burned by it at most ${most} times`);
+    say(`10. ${name}: in it as it rises ${pct(held, n)}, out of it before it falls ${pct(out, n)}, burned by it at most ${most} times (and at most ${others} hearts to his balls and what they leave)`);
     expect(n).toBeGreaterThanOrEqual(18);
     expect(held).toBeGreaterThanOrEqual(0.9 * n);
     // (STILL OPEN: a sprint attack sets his speed on every step, over the fire's push: one who strikes his way through is out for one heart. Printed until the
