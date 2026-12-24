@@ -874,6 +874,7 @@ const menu = pauseMenu({
 
 let paused = false;
 let openingHudAlpha = 1; // fades the HUD smoothly out during the Shogun's opening scene (A–E) and back in when control returns
+let entranceReturnHold = false; // stays true for the single return frame after any entrance ends until the next sim step runs
 let debugTag: HTMLDivElement | null = null;
 const prevPos = new Map<number, { x: number; y: number; z: number }>();
 /** A finger on the screen skips an entrance that may be skipped, with the next step. */
@@ -1019,11 +1020,13 @@ const loop = new Loop({
         }
       }
       if (ended) {
+        entranceReturnHold = true;
         sceneEntrance.applyCamera(cam, sim.physics, level.bounds); // (his own camera is back before he aims with it)
         saveDue = true; // (seen: written at the end of the next step)
       }
       if (still) return;
     }
+    entranceReturnHold = false;
     keysNow = i.move;
     yawNow = i.cameraYaw;
     if (swing?.holding) { // (the keys he holds through a swing keep his direction)
@@ -1105,7 +1108,7 @@ const loop = new Loop({
     if (pv && (spawnT > 0 || awaitingStart)) pv.presence = awaitingStart ? 0 : Math.min(pv.presence ?? 1, 1 - spawnT / SPAWN_DURATION);
     // While any cinematic scene / entrance holds the camera (and on the single return frame before sim steps), draw the player whole
     // without stealth/spawn fade — render view only; his real simulation state stays untouched (World Art 2 e6cf4b94, Captain 76f7c4ae).
-    if ((entering || openingHudAlpha < 0.999) && pv) {
+    if ((entering || entranceReturnHold) && pv) {
       pv.hidden = false;
       pv.invulnerable = false;
       pv.presence = 1;
