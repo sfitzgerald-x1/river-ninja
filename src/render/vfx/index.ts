@@ -268,7 +268,8 @@ export class InkVfx implements VfxSystem {
   private rain?: FireRain;
   private rainMarks?: RainMarks;
   private cages?: FireCages;
-  private readonly deckAt = (at: Vec3, radius: number, ring?: boolean) => fireDeck(this.physics ?? this.levelPhysics(), at, radius, ring);
+  private readonly deckAt = (at: Vec3, radius: number, deckY?: number) =>
+    deckY === undefined ? undefined : fireDeck(this.physics ?? this.levelPhysics(), at, radius, deckY);
   private readonly cageGround = (x: number, z: number, y: number) =>
     (this.physics ?? this.levelPhysics())?.terrainHeight(x, z) ?? this.sample?.(x, z, y).y ?? y;
   /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
@@ -1430,7 +1431,7 @@ export class InkVfx implements VfxSystem {
         if (slot.remaining > 0) { this.warnings.push(slot = new FireTell()); slot.low = this.lowFire; }
         slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId), this.waterSurface, this.clearTo,
           isSorcerer(this.actor(e.ownerId)) ? flameOf(this.scene) : undefined,
-          e.kind === 'fireRing' ? this.deckAt(e.a, (e.radius ?? 0) + (e.halfWidth ?? 0), true) : undefined);
+          e.kind === 'fireRing' ? this.deckAt(e.a, (e.radius ?? 0) + (e.halfWidth ?? 0), e.deckY) : undefined);
       }),
       // A cancelled tell (her cast broken or refused, a called-off meteor): a fire tell fades out harmless (no flash, no
       // further lit rendering, even if it had started to light) and a meteor is called off.
@@ -1478,7 +1479,7 @@ export class InkVfx implements VfxSystem {
       bus.on('fireZone', e => {
         const his = isSorcerer(this.actor(e.ownerId)); // (ids are not reused within a run)
         if (his) this.sorcererZones.add(e.id);
-        this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample, e.dangerStart, e.hurtHeight, e.ownerId, this.tintOf(e.id));
+        this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample, e.dangerStart, e.hurtHeight, e.ownerId, this.tintOf(e.id), e.deckY);
         // Its burst of embers only when it burns at once (a patch with a grace is drawn catching, not yet burning).
         if (!his && !(e.dangerStart! > 0)) this.scatter(e.pos, up, 18, 3.5, 0.15, ember, Stamp.Brush, true);
       }),

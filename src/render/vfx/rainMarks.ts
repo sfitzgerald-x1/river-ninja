@@ -59,7 +59,7 @@ const fragmentShader = /* glsl */ `
     #include <colorspace_fragment>
   }`;
 
-// Flat floors need one quad per mark, with the exact terrain pigment above.
+// One quad per distinct floor height crossed by a mark, with the terrain pigment above.
 // One texture row per instance holds nearby solid footprints, uploaded only
 // when landings change. Signed half extents: negative X = circle, Z = blocker.
 function deckDiscs(scene: T.Scene, marks: number, width: number) {
@@ -94,7 +94,7 @@ function deckDiscs(scene: T.Scene, marks: number, width: number) {
       const x = (max.x-min.x)/2, z = (max.z-min.z)/2;
       data[k++] = min.x+x; data[k++] = min.z+z;
       data[k++] = shape === 'cylinder' ? -Math.min(x,z) : x;
-      data[k++] = max.y > deck.y + .05 ? -z : z;
+      data[k++] = max.y > deck.y ? -z : z;
     }
     bounds.needsUpdate = foot.needsUpdate = true;
   }
@@ -107,7 +107,7 @@ export class RainMarks {
   private readonly material = new T.ShaderMaterial({ vertexShader, fragmentShader, transparent: true, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, side: T.DoubleSide, forceSinglePass: true });
   readonly mesh = new T.Mesh(this.geometry, this.material);
-  private readonly slots: (RainMarkView & { used: boolean; deck: FireDeck; tile: number; heat: number })[] = [];
+  private readonly slots: (RainMarkView & { used: boolean; layers?: NonNullable<FireDeck>[]; tile: number; heat: number })[] = [];
   private foot!: T.InstancedBufferAttribute;
   private tileData!: T.InstancedBufferAttribute;
   private corners!: T.InstancedBufferAttribute;
@@ -160,26 +160,31 @@ export class RainMarks {
     // Keep surviving spots in their slots when an earlier group lands. Only the
     // clock changes per frame; no more terrain queries until a new spot appears.
     for (const s of this.slots) s.used = false;
-    let drawn = 0, terrainSlots = 0, widest = 0;
+    let drawn = 0, terrainSlots = 0, widest = 0, planes = 0;
     for (const v of views) if (v.rainMarks) for (const m of v.rainMarks) {
-      let i = this.slots.findIndex(s => !s.used && s.x === m.x && s.y === m.y && s.z === m.z && s.radius === m.radius);
+      let i = this.slots.findIndex(s => !s.used && s.x === m.x && s.y === m.y && s.z === m.z && s.radius === m.radius && s.deckY === m.deckY);
       if (i < 0) {
         i = this.slots.length < Math.max(24, count) ? this.slots.length : this.slots.findIndex(s => !s.used);
-        const deck = deckAt?.(m, m.radius);
-        this.slots[i] = { ...m, used: true, deck, tile: -1, heat: 0 };
+        const deck = deckAt?.(m, m.radius, m.deckY);
+        // Each higher top masks the layer below it. No matching floor means
+        // no quad, never a fallback landing in the valley below.
+        const layers = deck && [...new Set(deck.nearby.map(s => s.box.max.y))]
+          .filter(y => y <= deck.y + .5)
+          .map(y => ({ ...deck, y, nearby: deck.nearby.filter(s => s.box.max.y >= y) }));
+        this.slots[i] = { ...m, used: true, layers, tile: -1, heat: 0 };
       }
       const slot = this.slots[i];
       slot.used = true; slot.heat = 1 - T.MathUtils.clamp(m.left / Math.max(.001, m.of), 0, 1);
-      if (slot.deck) widest = Math.max(widest, slot.deck.nearby.length);
+      if (slot.layers) for (const layer of slot.layers) { planes++; widest = Math.max(widest, layer.nearby.length); }
     }
-    if (widest && (!this.discs || this.discs.state.count < count || this.discs.width < widest)) {
-      this.discs?.dispose(); this.discs = deckDiscs(this.scene, Math.max(24, count), Math.max(16, widest));
+    if (widest && (!this.discs || this.discs.state.count < planes || this.discs.width < widest)) {
+      this.discs?.dispose(); this.discs = deckDiscs(this.scene, Math.max(24, planes), Math.max(16, widest));
     }
     for (let i = 0; i < this.slots.length; i++) {
       const m = this.slots[i];
       if (!m.used) continue;
-      const { heat, deck } = m;
-      if (!deck) {
+      const { heat, layers } = m;
+      if (!layers) {
         if (!this.heat) this.reserve(Math.max(24, count));
         const tile = widest ? terrainSlots : i;
         if (this.slots[i].tile !== tile) {
@@ -188,7 +193,7 @@ export class RainMarks {
         }
         this.heat.setX(tile, heat); terrainSlots = Math.max(terrainSlots, tile+1); continue;
       }
-      this.discs!.add(drawn++, m, deck, heat);
+      for (const layer of layers) this.discs!.add(drawn++, m, layer, heat);
     }
     if (this.discs) {
       this.discs.mesh.visible = drawn > 0; this.discs.mesh.geometry.instanceCount = drawn;
