@@ -12,6 +12,11 @@ export interface SnowContact {
   landing: boolean;
 }
 
+// A crouched toe rests at 13 mm and can bob 8 mm in stance. Arm only
+// on a real swing (75–90 mm of lift), then count the return to rest.
+const LIFTED = 0.043;
+const RESTS = 0.023;
+
 const toe = new Vector3();
 const ankle = new Vector3();
 
@@ -21,6 +26,9 @@ export class FootPlants {
   private last = 0;
   private at = -Infinity;
   private airborne = false;
+  /** While he sneaks: this foot has been off the ground since it last came down. */
+  private upL = false;
+  private upR = false;
   private readonly left: SnowContact = { x: 0, z: 0, yaw: 0, side: -1, landing: false };
   private readonly right: SnowContact = { x: 0, z: 0, yaw: 0, side: 1, landing: false };
   private readonly contacts: SnowContact[] = [];
@@ -29,6 +37,7 @@ export class FootPlants {
     this.last = 0;
     this.at = -Infinity;
     this.airborne = false;
+    this.upL = this.upR = false;
   }
 
   private plant(ball: Object3D, root: Object3D, out: SnowContact, landing: boolean) {
@@ -56,11 +65,24 @@ export class FootPlants {
     const moving = a === 'walk' || a === 'run' || a === 'sprint' || a === 'sneak' || a === 'rush';
     // Keep the last support across a stop. Starting again with that same
     // foot still on the ground isn't another strike.
-    if (!moving && !this.airborne) return;
+    if (!moving && !this.airborne) {
+      this.upL = this.upR = false; // he stands: a foot that was in the air is set down without a step
+      return;
+    }
     const { footL, footR } = rig.parts;
     const l = footL.matrixWorld.elements[13];
     const r = footR.matrixWorld.elements[13];
-    const side = l < r ? -1 : 1;
+    let side: -1 | 1 = l < r ? -1 : 1;
+    // Both toes stay down together in a sneak. Waiting for the other toe
+    // to lift reports alternating 250/500 ms gaps. Prefer the returning toe;
+    // keep the lower-foot fallback for slopes and the first step.
+    let down = false;
+    if (a === 'sneak' && !this.airborne) {
+      if (l > LIFTED) this.upL = true;
+      if (r > LIFTED) this.upR = true;
+      if (this.upL && l < RESTS && this.last !== -1) { side = -1; down = true; }
+      else if (this.upR && r < RESTS && this.last !== 1) { side = 1; down = true; }
+    } else this.upL = this.upR = false;
     if (Math.min(l, r) > 0.18) return;
     this.contacts.length = 0;
     if (this.airborne) {
@@ -69,11 +91,13 @@ export class FootPlants {
       if (r <= 0.18) this.plant(footR, root, this.right, true);
       this.airborne = false;
     } else {
-      if (this.last === side || Math.abs(l - r) < 0.012 || time - this.at < 0.094) return;
+      if (this.last === side || (!down && Math.abs(l - r) < 0.012) || time - this.at < 0.094) return;
       this.plant(side < 0 ? footL : footR, root, side < 0 ? this.left : this.right, false);
     }
     this.last = side;
     this.at = time;
+    if (side < 0) this.upL = false;
+    else this.upR = false;
     frame.set(v.id, this.contacts);
   }
 }

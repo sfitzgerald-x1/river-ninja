@@ -1314,7 +1314,7 @@ describe('3D character renderer', () => {
       renderer.dispose();
     }
   });
-  it('tapers both troop hulls through held poses and drops only the lines at 42 m', async () => {
+  it('tapers troop skin at 18–25 m independently of the costume at 30–42 m, in both directions', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();
     renderer.init(scene);
@@ -1323,16 +1323,24 @@ describe('3D character renderer', () => {
       v: CharacterView = { ...hero(), kind: 'ninja', id: 4 };
     try {
       let time = 0;
-      for (const distance of [28, 30, 36, 41.99, 42, 52, 42, 41.99, 36, 30]) {
+      const ranges = [17, 18, 18.01, 22, 24.99, 25, 28, 30, 36, 41.99, 42, 52];
+      for (const distance of [...ranges, ...ranges.reverse()]) {
         me.pos.z = distance;
         renderer.sync([v, me], FIXED_DT, (time += FIXED_DT));
         const root = scene.getObjectByName('ninja')!;
         const [costume, outline, skin, edge] = root.children as T.Mesh<T.BufferGeometry, T.ShaderMaterial>[];
         expect(costume.visible && skin.visible).toBe(true);
         expect(outline.visible).toBe(distance < 42);
-        expect(edge.visible).toBe(outline.visible);
+        expect(edge.visible).toBe(distance < 25);
         const weight = outline.material.uniforms.lineWeight.value;
-        expect(edge.material.uniforms.lineWeight.value).toBe(weight);
+        const body = edge.material.uniforms.lineWeight.value;
+        expect(edge.material.uniforms.fade.value).toBe(body);
+        expect(skin.material.uniforms.fade.value).toBe(1);
+        if (distance <= 18) expect(body).toBe(1);
+        if (distance === 18.01) expect(body).toBeCloseTo(1, 4);
+        if (distance === 22) expect(body).toBeCloseTo(0.45, 2);
+        if (distance === 24.99) expect(body).toBeLessThan(0.00001);
+        if (distance >= 25) expect(body).toBe(0);
         if (distance <= 30) expect(weight).toBe(1);
         if (distance === 36) expect(weight).toBeCloseTo(0.56, 2);
         if (distance >= 41.99) expect(weight).toBeLessThan(0.00001);
@@ -1349,8 +1357,33 @@ describe('3D character renderer', () => {
       renderer.sync([v], 0, time);
       expect(scene.getObjectByName('player')).toBeUndefined();
       expect(scene.getObjectByName('ninja')!.children[1].visible).toBe(true);
+      expect(scene.getObjectByName('ninja')!.children[3].visible).toBe(true);
       renderer.sync([], 0, time);
       expect(scene.children).toHaveLength(0);
+    } finally {
+      renderer.dispose();
+    }
+  });
+  it('sheds only crowd skin lines, even when the same actor ID becomes a stronger enemy', async () => {
+    const renderer = new InkCharacterRenderer(), scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const me = hero(), v: CharacterView = { ...hero(), id: 2, kind: 'ninja' };
+    me.pos.z = 26;
+    try {
+      for (const type of ['archer', 'heavy', 'bandit', 'lieutenant', 'blade', 'phantom', 'wanderer', 'berserker'] as const) {
+        v.ninjaClass = type;
+        renderer.sync([me, v], FIXED_DT, 1);
+        const meshes = scene.getObjectByName('ninja')!.children;
+        expect(meshes[1].visible, type).toBe(true);
+        const skins = meshes.filter(o => o instanceof T.SkinnedMesh);
+        if (type === 'wanderer') expect(skins).toHaveLength(0); // full kimono, no mannequin
+        else {
+          expect(skins[0].visible, type).toBe(true);
+          expect(skins[1].visible, type).toBe(!['archer', 'bandit', 'blade'].includes(type));
+        }
+        expect(scene.getObjectByName('player')!.children[3].visible).toBe(true);
+      }
     } finally {
       renderer.dispose();
     }
@@ -2425,11 +2458,38 @@ describe('3D character renderer', () => {
     expect(coat(1).material.uniforms.omen).toBeUndefined();
     renderer.dispose();
   });
-  it.each(['player', 'blade', 'archer', 'phantom', 'heavy', 'shogun'] as const)(
+  it('separates the player’s dry brush eyes, lifting and splitting the outer ends', () => {
+    const g = model('player');
+    const { position, swatch, uv } = g.attributes;
+    for (const side of [-1, 1]) {
+      let roots = 0, tips = 0;
+      const middle = new T.Box3();
+      for (let i = 0; i < position.count; i++) {
+        if (joints[swatch.getX(i)] !== 'hood' || swatch.getY(i) !== 4) continue;
+        const x = side * position.getX(i);
+        if (x <= 0) continue;
+        expect(x).toBeGreaterThan(.045);
+        if (x < .09) {
+          expect(position.getY(i)).toBeLessThan(.104);
+          roots++;
+        }
+        if (x > .19 && uv.getX(i) === 0 && uv.getY(i) === 1) {
+          expect(position.getY(i)).toBeGreaterThan(.109);
+          tips++;
+        }
+        if (x > .11 && x < .14) middle.expandByPoint(new T.Vector3().fromBufferAttribute(position, i));
+      }
+      expect(roots).toBeGreaterThan(0);
+      expect(tips).toBeGreaterThanOrEqual(2);
+      expect(middle.getSize(new T.Vector3()).y).toBeGreaterThan(.035);
+    }
+    g.dispose();
+  });
+  it.each(['blade', 'archer', 'phantom', 'heavy', 'shogun'] as const)(
     'keeps one level, tapered eye cut on the head of the %s',
     (role) => {
-      const kind = role === 'player' || role === 'shogun' ? role : 'ninja';
-      const g = model(kind, role === 'player' || role === 'shogun' ? undefined : role);
+      const kind = role === 'shogun' ? role : 'ninja';
+      const g = model(kind, role === 'shogun' ? undefined : role);
       const { position, swatch, uv } = g.attributes;
       const sections = new Map<number, T.Box3>();
       const p = new T.Vector3();
@@ -3111,31 +3171,49 @@ describe('3D character renderer', () => {
       r.dispose();
     }
   });
-  it.each([30, 60, 144])('keeps the trailing arms taut through the stride at %i Hz', (hz) => {
+  it.each([30, 60, 144])('holds both sprint elbows bent and quiet, with more swing at a run at %i Hz', (hz) => {
     const rig = new Rig(library, 'player');
     const v = hero();
     const dt = 1 / hz;
     for (const anim of ['run', 'sprint', 'waterSkim'] as const) {
       v.anim = anim;
       v.vel.z = anim === 'run' ? 8.5 : 12.5;
-      let min = Infinity,
-        max = -Infinity;
+      const bounds = { L: new T.Box3(), R: new T.Box3() };
+      const point = (o: T.Object3D) => new T.Vector3().setFromMatrixPosition(o.matrixWorld);
       for (let i = 0; i < hz * 2; i++) {
         v.pos.z += dt * v.vel.z;
         v.animTime = i * dt;
         rig.pose(v, dt);
-        const hand = rig.parts.handR;
         if (i < hz / 2) continue;
-        const y = hand.matrixWorld.elements[13] - hand.parent!.parent!.matrixWorld.elements[13];
-        min = Math.min(min, y);
-        max = Math.max(max, y);
+        for (const side of ['L', 'R'] as const) {
+          const wrist = point(rig.parts[`hand${side}`]);
+          const elbow = point(rig.parts[`arm${side}`]);
+          const shoulder = point(rig.parts[`upper${side}`]);
+          if (anim === 'sprint') {
+            const bend = elbow.clone().sub(shoulder).angleTo(wrist.clone().sub(elbow));
+            expect(bend).toBeGreaterThan(1.30);
+            expect(bend).toBeLessThan(1.42);
+          }
+          bounds[side].expandByPoint(wrist.sub(shoulder));
+        }
       }
-      expect(max - min).toBeLessThan(anim === 'run' ? 0.15 : 0.29);
-      expect(max - min).toBeGreaterThan(anim === 'run' ? 0.1 : 0.22);
+      for (const box of Object.values(bounds)) {
+        const span = box.getSize(new T.Vector3());
+        if (anim === 'sprint') {
+          expect(span.length()).toBeLessThan(0.055);
+          expect(span.z).toBeGreaterThan(0.02); // still a small beat
+        } else if (anim === 'run') {
+          expect(span.z).toBeGreaterThan(0.29);
+          expect(span.z).toBeLessThan(0.35);
+        } else {
+          expect(span.y).toBeGreaterThan(0.22);
+          expect(span.y).toBeLessThan(0.29);
+        }
+      }
     }
     rig.dispose();
   });
-  it('drives the torso forward, sweeps back the arms and keeps the stance foot in place at full speed', () => {
+  it('keeps the sprint lean and stance foot with hands tucked between hips and shoulders', () => {
     const v = hero(),
       rig = new Rig(library, 'player');
     const sample = (anim: 'sprint' | 'run', speed: number) => {
@@ -3157,8 +3235,11 @@ describe('3D character renderer', () => {
         pitch += Math.atan2(head[14] - hip[14], head[13] - hip[13]);
         span = Math.max(span, Math.abs(foot[14] - rig.parts.footR.matrixWorld.elements[14]));
         if (anim === 'sprint') {
-          expect(rig.parts.handL.matrixWorld.elements[14]).toBeLessThan(hip[14]);
-          expect(rig.parts.handR.matrixWorld.elements[14]).toBeLessThan(hip[14]);
+          for (const side of ['L', 'R'] as const) {
+            const hand = rig.parts[`hand${side}`].matrixWorld.elements[14];
+            expect(hand).toBeGreaterThan(hip[14]);
+            expect(hand).toBeLessThan(rig.parts[`upper${side}`].matrixWorld.elements[14]);
+          }
           if (foot[13] < 0.01 && lastY < 0.01) {
             planted++;
             drift += Math.abs(foot[14] - lastZ + speed * FIXED_DT);
@@ -4461,6 +4542,36 @@ describe('3D character renderer', () => {
       }
     }
     expect(toes[24][0].distanceTo(toes[23][0])).toBeLessThan(0.003);
+    rig.dispose();
+  });
+  it.each(['slide', 'sprintAttack', 'jump', 'wallRun'] as const)('carries the sprint arms into %s', (next) => {
+    const rig = new Rig(library, 'player');
+    const v = hero();
+    v.anim = 'sprint';
+    v.vel.z = 12.5;
+    for (let i = 0; i < 40; i++) {
+      v.pos.z += v.vel.z * FIXED_DT;
+      v.animTime = i * FIXED_DT;
+      rig.pose(v, FIXED_DT);
+    }
+    // Compare in rig space to remove the slide's whole-body compression.
+    const relative = (side: 'L' | 'R') => {
+      const p = (o: T.Object3D) => rig.scene.worldToLocal(new T.Vector3().setFromMatrixPosition(o.matrixWorld));
+      return p(rig.parts[`hand${side}`]).sub(p(rig.parts[`upper${side}`]));
+    };
+    const left = relative('L'),
+      right = relative('R');
+    v.anim = next;
+    v.animTime = v.animProgress = 0;
+    v.grounded = next === 'slide' || next === 'sprintAttack';
+    if (next === 'slide') v.height = 0.85;
+    if (next === 'jump') v.vel.y = 10;
+    if (next === 'wallRun') v.wallNormal = { x: -1, y: 0, z: 0 };
+    v.pos.z += v.vel.z * FIXED_DT;
+    rig.pose(v, FIXED_DT);
+    const max = next === 'wallRun' ? 0.18 : 0.1;
+    expect(relative('L').distanceTo(left)).toBeLessThan(max);
+    expect(relative('R').distanceTo(right)).toBeLessThan(max);
     rig.dispose();
   });
   it.each(['skid', 'throw'] as const)('blends sprint offsets into %s without dropping the hand or hood', (next) => {

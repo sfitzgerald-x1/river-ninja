@@ -84,6 +84,28 @@ async function probe() {
       rows.push({label,name,covered,changed,struck});
     }
   }
+  // A tilted view through the original two-metre lens opening. All three
+  // boughs lie in front in plan; the last is behind the runner in view depth.
+  camera.layers.set(0);camera.fov=65;camera.updateProjectionMatrix();camera.lookAt(0,.1,5.1);
+  const twig=new T.Mesh(new T.PlaneGeometry(.18,.18),new T.MeshLambertMaterial());
+  fade.bindTree(twig.material);scene.add(twig);
+  function count(enabled) {
+    fade.chest.value.set(0,.1,5.1,enabled);
+    renderer.render(scene,camera);
+    const pixels=new Uint8Array(128*128*4);
+    renderer.readRenderTargetPixels(target,0,0,128,128,pixels);
+    return new Uint32Array(pixels.buffer).filter(p=>p!==0xffffffff).length;
+  }
+  // All corners are within 2 m. At z=5.3 the depth plane cuts y=-.1.
+  const cuts=[.1,-.1,-.3].map(y=>{
+    twig.position.set(.55,y,5.3);
+    const solid=count(0);
+    if(!solid) throw Error('Missing tilted bough');
+    return 1-count(1)/solid;
+  });
+  if(cuts[0]!==1 || !(cuts[1]>0 && cuts[1]<1) || cuts[2]!==0) throw Error('Tilted lens depth: '+cuts);
+  camera.fov=40;camera.updateProjectionMatrix();
+  scene.remove(twig);twig.material.dispose();twig.geometry.dispose();
   const { PhantomActor }=await import('/src/mechanics/phantom/phantom.ts');
   const { InkCharacterRenderer }=await import('/src/render/characters/index.ts');
   const { buildJourney }=await import('/src/world/index.ts');
@@ -99,7 +121,7 @@ async function probe() {
   for(const near of [false,true]) {
     lens.position.set(x-(near?1.12:2),y+1.6,z-(near?1.45:0));
     lens.lookAt(near?x-1.12:x,y+1.6,near?z+5:z);
-    field.update(lens,0,[{kind:'player',pos:{x:x-1.12,y,z:z+5},vel:{x:0,z:0}}]);
+    field.update(lens,0,[{kind:'player',height:1.7,pos:{x:x-1.12,y,z:z+5},vel:{x:0,z:0}}]);
     renderer.render(scene,lens);
     const pixels=new Uint8Array(128*128*4);
     renderer.readRenderTargetPixels(target,0,0,128,128,pixels);

@@ -2,6 +2,10 @@ import { BufferAttribute, MathUtils, Vector3, Vector4, type BufferGeometry, type
 import type { CharacterView } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 
+export function playerView(actors?:readonly CharacterView[]) {
+  if(actors) for(let i=0;i<actors.length;i++) if(actors[i].kind==='player') return actors[i];
+}
+
 export function looseProp(tag?:string) {
   return tag==='crate' || tag==='barrel' || tag==='stable-crates' || tag==='stable-hay';
 }
@@ -47,12 +51,14 @@ export function guardRadius(a:CharacterView) {
 // player's feet. All layers of a stack use the same screen-door sample:
 // the straps, planks, snow and back wall don't fill in each other's holes.
 const mask=`
+  uniform float looseHeight;
   varying vec4 vLoose;
   uniform vec4 looseFeet;
   uniform int guardCount;
   uniform vec4 guardRay[${guards}];
   float opening(vec3 ray) {
     vec3 feet=looseFeet.xyz;
+    if((mat3(viewMatrix)*(ray-feet-vec3(0.,.6*looseHeight,0.))).z<=0.) return 0.;
     float d2=dot(feet.xz,feet.xz);
     float t=dot(ray.xz,feet.xz)/max(.001,d2);
     if(t<=0. || t>=1.) return 0.;
@@ -76,6 +82,7 @@ export class LooseCover {
   private readonly rigs=Array.from({length:guards},()=>new Vector4());
   private readonly count={value:0};
   private phase=0;
+  private readonly height={value:0};
 
   reset() { this.phase=this.feet.w=this.count.value=0; }
 
@@ -83,12 +90,13 @@ export class LooseCover {
   // solids. Other cues can request the same opening without knowing the mesh.
   update(eye:Vec3,actors:readonly CharacterView[]|undefined,dt:number,cue?:Trigger) {
     if(!cue?.on && !this.phase) return;
-    const player=actors?.find(a=>a.kind==='player');
+    const player=playerView(actors);
     if(!player || !actors || player.hp<=0) return this.reset();
     const p=player.pos;
     const on=cue?.on && (cue.at.x-p.x)**2+(cue.at.z-p.z)**2<=4.00001 && Math.abs(cue.at.y-p.y)<=1.5;
     this.phase=MathUtils.clamp(this.phase+Math.max(0,dt)/(on ? .095 : -.12),0,1);
     this.eye.copy(eye);
+    this.height.value=player.height;
     this.feet.set(p.x-eye.x,p.y-eye.y,p.z-eye.z,MathUtils.smoothstep(this.phase,0,1));
     this.count.value=0;
     if(!this.phase) return;
@@ -127,6 +135,7 @@ export class LooseCover {
   bind(material:Material) {
     material.onBeforeCompile=shader=>{
       shader.uniforms.looseFeet={value:this.feet};
+      shader.uniforms.looseHeight=this.height;
       shader.uniforms.guardCount=this.count;
       shader.uniforms.guardRay={value:this.rigs};
       shader.vertexShader='attribute float loose; varying vec4 vLoose;\n'+shader.vertexShader.replace(main,`$&

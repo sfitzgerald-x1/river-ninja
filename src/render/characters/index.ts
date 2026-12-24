@@ -16,7 +16,7 @@ import { butcher } from './brute';
 import { Pelt } from './pelt';
 import { arrowGeometry, drawingBow } from './bow';
 import { unravel } from './unravel';
-import { brushTexture, paint, washes } from './paint';
+import { brushTexture, paint, StrokeWeight, washes } from './paint';
 import { Rig } from './pose';
 import { masterPointZ } from './dimensions';
 import { acquireLibrary, releaseLibrary, type Library } from './library';
@@ -103,6 +103,8 @@ class ActorInk {
   private coats: T.ShaderMaterial[];
   private costumeLine: T.Mesh;
   private bodyLine?: T.SkinnedMesh;
+  private troopStroke?: StrokeWeight;
+  private troopCoverage?: StrokeWeight;
   seen = 0;
   private pending = 0;
   private clothDebt = 0;
@@ -129,8 +131,8 @@ class ActorInk {
     this.outOfSight = canFade && d2 > restDistance ** 2;
     if (this.kind !== 'ninja') return d2 > 90 * 90 ? 4 : d2 > 45 * 45 ? 2 : 1;
     this.distant = d2 > 45 * 45;
-    // Change the stroke even on a held pose. At the cut both hulls have
-    // already contracted onto the unchanged fill, including the weapons.
+    // Contract each hull onto its fill before skipping it, even on held
+    // poses. Weapons, cloth and trails follow the longer costume taper.
     const detail = 1 - smoothstep(30 * 30, 42 * 42, d2);
     if (this.rig.sorcerer) {
       // This rig has its own pose path before the regular scarf cadence.
@@ -144,7 +146,8 @@ class ActorInk {
     }
     this.wash.lineWeight.value = detail;
     this.costumeLine.visible = detail > 0;
-    if (this.bodyLine) this.bodyLine.visible = detail > 0;
+    if (this.troopStroke) this.troopStroke.value = 1 - smoothstep(18 * 18, 25 * 25, d2);
+    if (this.bodyLine) this.bodyLine.visible = (this.troopStroke?.value ?? detail) > 0;
     return this.distant ? 4 : d2 > 35 * 35 ? 2 : 1;
   }
   // Only quiet, grounded poses are eligible for holds. Return true only
@@ -180,6 +183,7 @@ class ActorInk {
     }
     const peony = this.rig.peony;
     if (peony) {
+      this.coats[0].uniforms.autumn.value = v.sorceressSeason === 'autumn';
       const presence = peony.presence(v);
       this.root.visible = presence > 0 && this.coverage > 0;
       this.wash.presence.value = presence;
@@ -304,6 +308,7 @@ class ActorInk {
       return;
     }
     if (this.rig.peony) {
+      this.coats[0].uniforms.autumn = { value: false };
       for (const m of this.coats) {
         m.defines.PEONY = 1;
         m.uniforms.drape = { value: this.rig.peony.cloth.offsets };
@@ -331,6 +336,14 @@ class ActorInk {
     // A hull shared with the rigid costume flips Three's skinning program
     // key on every draw. Keep the uniforms shared but the materials separate.
     const outline = paint(this.wash, this.rig.matrices, true);
+    // Only the crowd's skinned hull gets a separate range. Keep specialists
+    // (including the blinking assassin) on the full costume stroke.
+    if (kind === 'ninja' && (variant === 'blade' || variant === 'archer' || variant === 'bandit')) {
+      this.troopStroke = new StrokeWeight();
+      outline.uniforms.lineWeight = this.troopStroke;
+      this.troopCoverage = new StrokeWeight();
+      outline.uniforms.fade = this.troopCoverage;
+    }
     this.coats.push(outline);
     const line = new T.SkinnedMesh(skin.geometry, outline);
     this.bodyLine = line;
@@ -342,6 +355,10 @@ class ActorInk {
     skinInk.defines.BASE_SKIN = 1;
     skin.material = skinInk;
     this.coats.push(skinInk);
+    if (kind === 'player') {
+      for (const coat of this.coats) coat.defines.PLAYER_INK = 1;
+      this.coats[0].uniforms.stride = this.coats[1].uniforms.stride = { value: 0 };
+    }
     if (variant === 'bandit') {
       const hearth = { value: (this.hearth = new T.Vector4(0, 0, 0, 0)) };
       for (const mat of [skinInk, this.coats[0]]) {
@@ -443,6 +460,9 @@ class ActorInk {
     const recover = (v.hidden && this.wash.stealth.value > 0) || (this.recoveringCover && fade === 1);
     this.wash.fade.value = recover ? Math.min(1, this.wash.fade.value + (1 - hiddenFade) * dt / coverSeconds) : fade;
     this.recoveringCover = recover && this.wash.fade.value < 1;
+    // Even a zero-width hull can cover samples in the skin's dry breaks.
+    // Dissolve those last flecks with the existing ordered coverage mask.
+    if (this.troopCoverage) this.troopCoverage.value = this.wash.fade.value * this.troopStroke!.value;
     return scarf;
   }
   private update(v: CharacterView, dt: number, time: number, clothDt: number) {
@@ -508,6 +528,10 @@ class ActorInk {
     this.wash.spectral.value = this.variant === 'hollowRonin' && !v.exposed ? 1 : 0;
     const floating = this.variant === 'dragonEmpress';
     this.wash.updraft.value.set(0, time);
+    if (this.kind === 'player') {
+      const speed2 = v.vel.x * v.vel.x + v.vel.z * v.vel.z;
+      this.coats[0].uniforms.stride.value = v.anim === 'run' ? smoothstep(9, 49, speed2) : 0;
+    }
     if (this.variant === 'banditKing') {
       // Recovery has no attack tag. Keep the rush through its own recovery
       // only: other attacks still show rage even as the King catches breath.

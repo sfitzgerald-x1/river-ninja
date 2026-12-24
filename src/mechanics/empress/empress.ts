@@ -124,6 +124,8 @@ export const EMPRESS_AI = {
   senseSideR: 3.5,
   /** Sensed unseen this long, her ring answers him at his sensed position whenever her cast is ready. */
   senseRingAfter: 1.0,
+  /** Engaged and out of sight (not phased): after this many seconds without a line she hunts him inside her sealed court. */
+  huntAfter: 1.5,
   /** THE IDLE ANSWER: she has started nothing for `after` s while she sees him within `range` m and no cast, dash or hop
    *  is open to her (cornered, he under her cast minimum) → she goes at him and cuts (her two-cut, its normal tell) */
   stall: { after: 1.5, range: 6, seenGrace: 0.5 },
@@ -453,6 +455,8 @@ export class EmpressActor implements BossActor {
   private perceived: Vec3 | null = null;
   private lastKnown: Vec3 | null = null;
   private lostRingDone = false;
+  private lostAt = -Infinity;
+  private huntWalk: { side: -1 | 0 | 1; flipped: boolean; from: number; at: number } | null = null;
   private prevPlayerPos: Vec3 | null = null;
   private respawned = false;
   private unlisten: (() => void)[] = [];
@@ -1998,12 +2002,16 @@ export class EmpressActor implements BossActor {
       this.lastKnown = { ...p.pos };
       this.lostRingDone = false;
       this.dropSense();
+      this.lostAt = -Infinity;
+      this.huntWalk = null;
     } else if (this.senses(ctx, p)) {
       // engaged, she KNOWS where he is within senseR without line of sight (the plinth stall: he stood still behind a
       // plinth 4.8 m from her and she waited at his last known point for good): her ordinary loop then takes over
       this.perceived = { ...p.pos };
       this.lastKnown = { ...p.pos };
       this.stats.sensedTicks++;
+      this.lostAt = -Infinity;
+      this.huntWalk = null;
     } else this.perceived = null;
     if (!this.engaged) {
       if (this.latched !== null) {
@@ -2270,7 +2278,38 @@ export class EmpressActor implements BossActor {
         }
       }
       if (this.playerPhased(ctx)) {
+        this.lostAt = -Infinity;
+        this.huntWalk = null;
         this.setAct('hover');
+        return;
+      }
+      // Locked in with him, she knows where he is (Lead / hunt-the-player.md): after huntAfter s without a line
+      // (only Phase exempts), she hunts him inside her sealed court by her own obstacle-rounding walk until she sees him.
+      if (this.lostAt < 0) this.lostAt = ctx.time;
+      const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+      if (p && ctx.time - this.lostAt >= EMPRESS_AI.huntAfter) {
+        const tgt = { x: clamp(p.pos.x, this.court.min.x + 1, this.court.max.x - 1), y: this.pos.y, z: clamp(p.pos.z, this.court.min.z + 1, this.court.max.z - 1) };
+        const hd = distXZ(this.pos, tgt);
+        if (!this.huntWalk) this.huntWalk = { side: 0, flipped: false, from: hd, at: ctx.time };
+        const hw = this.huntWalk;
+        if (ctx.time - hw.at >= EMPRESS_AI.senseStallT) {
+          if (hw.from - hd < EMPRESS_AI.senseProgress && !hw.flipped) {
+            if (hw.side === 0) hw.side = 1;
+            else {
+              hw.side = -hw.side as -1 | 1;
+              hw.flipped = true;
+            }
+          }
+          hw.from = hd;
+          hw.at = ctx.time;
+        }
+        let goal = tgt;
+        if (hw.side !== 0) {
+          const ux = (this.pos.x - tgt.x) / (hd || 1), uz = (this.pos.z - tgt.z) / (hd || 1);
+          const w = { x: clamp(tgt.x - uz * hw.side * EMPRESS_AI.senseSideR, this.court.min.x + 1, this.court.max.x - 1), y: this.pos.y, z: clamp(tgt.z + ux * hw.side * EMPRESS_AI.senseSideR, this.court.min.z + 1, this.court.max.z - 1) };
+          if (distXZ(this.pos, w) > 1) goal = w;
+        }
+        this.moveTo(ctx, goal, EMPRESS.runSpeed * 0.8, 1.5);
         return;
       }
       // merely out of sight (behind a pillar, over the wall): she goes to look, staying in her court
