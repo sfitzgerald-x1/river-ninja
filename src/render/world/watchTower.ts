@@ -8,7 +8,8 @@ const cz=({box:{min,max}}:Solid)=>(max.z+min.z)/2;
 const radius=(s:Solid)=>s.box.max.x-cx(s);
 const bottomFirst=(a:Solid,b:Solid)=>a.box.min.y-b.box.min.y;
 const tags=new Set(['watch-shaft','watch-stair','watch-landing','watch-bay','watch-bay-cover','watch-bracket',
-  'watch-beam','watch-gallery','watch-parapet','watch-post','watch-roof','watch-footing','watch-band','watch-ledge']);
+  'watch-beam','watch-gallery','watch-parapet','watch-post','watch-roof','watch-footing','watch-band','watch-ledge',
+  'watch-axle','watch-wheel-frame']);
 const boards=['#ad7444','#996038','#915331','#a7693b','#925b39'];
 const slate=['#414951','#4b5663','#3e444d','#49515b'];
 
@@ -33,6 +34,7 @@ export function watchTower(walls:readonly Solid[]) {
       case 'watch-beam': case 'watch-bracket': timber(b,s);break;
       case 'watch-bay-cover': bayRail(b,s);break;
       case 'watch-post': pillar(b,s);break;
+      case 'watch-axle': case 'watch-wheel-frame': trestle(b,s);break;
     }
     if(gallery) crown(b,gallery,parapet);
     tiles.forEach((tile,i)=>roof(b,tile,tiles[i+1],i===0));
@@ -139,6 +141,31 @@ function strip(b:WatchBrush,s:Solid) {
   const board=(c:string,y:number,h:number,width:number,v=0,span=length)=>b.beam(c,p(-span/2,y,v),p(span/2,y,v),width,h);
   return {p,board,length,depth,low:min.y,high:max.y};
 }
+// Fixed mill timber follows the actual trestles. The moving hub fits
+// around the axle; the caps and iron collars stay outside the wheel.
+function trestle(b:WatchBrush,s:Solid) {
+  const {min:a,max:d}=s.box,x=cx(s),z=cz(s),y=(a.y+d.y)/2;
+  const w=d.x-a.x,h=d.y-a.y;
+  if(s.tag==='watch-axle') {
+    const section=(u:number,r:number):Point[]=>Array.from({length:b.near?12:6},(_,i)=>{
+      const t=turn*i/(b.near?12:6);
+      return [u,y+r*Math.cos(t),z+r*Math.sin(t)];
+    });
+    b.prism(oak,section(a.x,h/2),section(d.x,h/2));
+    if(b.near) for(const sign of [-1,1]) {
+      const u=x+sign*w/2;
+      b.prism(sumi,section(u-.072,h*.58),section(u+.072,h*.58));
+      b.prism(gold,section(u-.09,h*.31),section(u+.09,h*.31));
+    }
+  } else if(h>w*2) {
+    b.beam('#563728',[x,a.y,z],[x,d.y,z],w);
+    if(b.near) for(const u of [d.y-.13,d.y-1.27,a.y+2.34]) {
+      b.beam(sumi,[x,u-.077,z],[x,u+.077,z],w+.06);
+      b.beam(edge,[x,u-.017,z],[x,u+.017,z],w+.078);
+    }
+  } else b.beam(oak,[x,y,a.z],[x,y,d.z],w,h);
+}
+
 function timber(b:WatchBrush,s:Solid) {
   const {p,board,depth,high,low,length}=strip(b,s);
   board('#583329',(high+low)/2,high-low,depth);

@@ -58,6 +58,7 @@ import { drillYard } from './drillYard';
 import { audienceHall } from './audienceHall';
 import { kingWall } from './kingWall';
 import { watchTower } from './watchTower';
+import { watchWheel } from './watchWheel';
 import { sakuraWatch } from './sakuraWatch';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
@@ -130,6 +131,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private koi?: Koi;
   private renderer?: T.WebGLRenderer;
   private detailPairs: { near: T.Mesh; far: T.Mesh; bounds: T.Box3 }[] = [];
+  private wheel?: ReturnType<typeof watchWheel>;
   private restore?: () => void;
   /** GPU warm-up waits for this level’s forest and hall decoration. */
   ready: Promise<void> = Promise.resolve();
@@ -562,6 +564,12 @@ export class InkWorldRenderer implements WorldRenderer {
       const tower=watch.mesh(formMaterial);
       this.root.add(tower.near,tower.far);
       this.detailPairs.push(tower);
+      const axle=walls.find(s=>s.tag==='watch-axle');
+      if(axle) {
+        const wheel=this.wheel=watchWheel(axle,formMaterial);
+        this.root.add(wheel.near,wheel.far);
+        this.detailPairs.push(wheel);
+      }
     }
     if(wellMarks.length) this.wells=drinkingWells(this.root,wellMarks,level.battles,formMaterial!);
     this.sight.attach(scene);
@@ -802,6 +810,7 @@ export class InkWorldRenderer implements WorldRenderer {
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[], projectiles?: readonly ProjectileView[]) {
     this.tracks?.update(camera.position,time,dt,actors);
     this.bars?.update(time);
+    this.wheel?.update(time);
     if(this.finds?.any) this.finds.update(camera,time);
     this.patio?.update(time);
     this.rites?.update(dt);
@@ -897,6 +906,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
     this.cover = [];
     this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.detailPairs = [];
+    this.wheel=undefined;
     this.snowBanks=undefined;
     this.hearth = undefined; this.village=undefined; this.stables=[]; this.tracks=undefined;
     this.clouds = undefined;
