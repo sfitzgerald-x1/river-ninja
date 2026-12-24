@@ -10,7 +10,7 @@
 //  - cleared with 0 enemies within 40 m, before the wraith: RE-FLY IT once the wraith is placed.
 // Their ids are their own, below 0, and they lie beside the cemetery's wall in the list, not at its end (as ./bridgePosts.ts): no other id moves
 // and the level's last solid stays the last. What grows in the cove goes, a tree together with its trunk: a trunk alone would be an unseen pillar.
-import type { DecorKind, Level, Solid } from '../../core/contract';
+import type { DecorKind, EnemySpawn, Level, Solid } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import type { PostStretchJob } from '../ascent/journey';
@@ -18,6 +18,7 @@ import type { PostStretchJob } from '../ascent/journey';
 type XZ = readonly [x: number, z: number];
 
 export const MAUSOLEUM_ON = { on: true };
+export const MAUSOLEUM_WRAITH_ON = { on: true };
 export const MAUSOLEUM = {
   /** the first piece's id; the others count down from it, to -2359 (-2300 … -2307 are the pond's slabs, -2320 … -2327 the bridges' posts) */
   firstId: -2340,
@@ -43,7 +44,7 @@ export const MAUSOLEUM = {
   /** two on the west side, two on the east; `top`: m over the ground at its middle */
   stone: { at: [[-12.8, 525.8], [-12.5, 523.6], [-4, 525.8], [-3.8, 523.6]] as readonly XZ[], size: [0.44, 0.62] as XZ, top: 0.85, bury: 0.3, tag: 'mausoleum-stone' },
   /** where the wraith is to stand: on the terrace, before the door (its height: `MAUSOLEUM_OF`) */
-  wraith: { x: -9, z: 533.8 },
+  wraith: { id: 2450, x: -9, z: 533.8, yaw: Math.PI, patrol: [[-11.5, 526.2], [-5.5, 526.2]] as readonly XZ[] },
   /** the ground of its fight */
   coveGround: { x0: -15, x1: -3, z0: 522, z1: 536 },
   /** what grows in here goes */
@@ -124,5 +125,23 @@ export const mausoleumAfterStretch: PostStretchJob = (level, _parts, stretch) =>
   if (gone.size) level.decor = level.decor.filter((d) => !gone.has(d));
   if (felled.size) level.solids = level.solids.filter((s) => !felled.has(s));
 
+  if (MAUSOLEUM_WRAITH_ON.on) {
+    const hf = new Heightfield(level.terrain);
+    const W = M.wraith;
+    const g = M.coveGround;
+    const spawn: EnemySpawn = {
+      leg: M.leg as EnemySpawn['leg'],
+      id: W.id,
+      kind: 'ninja',
+      class: 'wisp',
+      groupId: M.group,
+      pos: { x: W.x, y: terraceY, z: W.z },
+      yaw: W.yaw,
+      ground: [box3(g.x0, 48, g.z0, g.x1, 64, g.z1), box3(-13.5, 48, 481, 26.45, 64, 522)],
+      patrol: W.patrol.map(([px, pz]) => ({ x: px, y: r3(hf.height(px, pz)), z: pz })),
+    };
+    level.spawns.enemies.push(spawn);
+    replaced.push({ kind: 'enemy', id: W.id, by: M.by, added: true });
+  }
   MAUSOLEUM_OF.set(level, { ids: built.map((s) => s.id), terraceY, ridgeY, wraith: { x: M.wraith.x, y: terraceY, z: M.wraith.z } });
 };
