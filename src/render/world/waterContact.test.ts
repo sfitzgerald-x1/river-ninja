@@ -77,6 +77,14 @@ for (const [name, build] of Object.entries({ Ascent: buildAscent, Journey: build
               depth <= (shelf(f) ? 2.6 : Math.min(5, f.drop + 2.5));
           })) continue;
         }
+        // A still-water moat mouth (e.g. the Bandit King's east arm at (19.49, 3.40, -113.45))
+        // extends into a flowing river's carved plunge pool at the exact same water height:
+        // not an air gap, the flowing river carries it.
+        if (river && stillWater(river) && rivers.some(other => {
+          if (other.flow === 0) return false;
+          const hit = riverSample(other, x, z);
+          return !!hit && hit.dist <= hit.halfWidth + .001 && Math.abs(hit.surfaceY - y) < .1 && depth <= 2.5;
+        })) continue;
         throw new Error(`${label} vertex ${i} at ${point.toArray()} is ${depth} m above its bed`);
       }
       mesh.geometry.dispose(); mesh.material.dispose();
