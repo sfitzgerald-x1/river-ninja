@@ -1217,6 +1217,9 @@ export interface Battle {
   /** Vertical platform leap pairs (Summer's stacked-platform tower): each pair connects a lower and higher ledge (3.5 m).
    *  Absent means nobody leaps; `low` and `high` mark the middle of a stretch of rim, not a single spot. */
   leaps?: readonly { readonly low: Vec3; readonly high: Vec3 }[];
+  /** This knight holds the two upper platforms until the player stands on top, damages him, or spends `belowSec` total
+   *  off both platforms after he wakes. Once released, hunts normally for the attempt. Absent = no hold. */
+  towerHold?: { id: number; top: Box3; terrace: Box3; belowSec: number };
   /** GROUND ONLY WHILE ONE OF THEM LIVES, besides `ground` (the garden's tower and its three archers): each part's `boxes` count as `ground` does while any of its `ids`
    *  (members) lives. From the step after the last of them has fallen the player is outside there: the 10 s run, his hits from there are turned, nothing is begun at him.
    *  `above` (optional): only feet at or above this y are on the part (e.g. 1 m below the balcony floor, clear of double jumps beneath it); feet below it are on whatever

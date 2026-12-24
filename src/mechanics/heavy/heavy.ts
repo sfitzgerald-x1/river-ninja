@@ -547,6 +547,10 @@ export class HeavyActor implements EnemyActor {
   private held: readonly Box3[] | null = null;
   /** He stands by (Battle.standBy): he keeps his post and begins nothing. */
   private keeps = false;
+  // Tower watch follows stand-by. Fighting on the terrace pauses the clock without releasing him.
+  private towerBelow = 0;
+  private towerReleased = false;
+  private towerWatching = false;
   /** He stood by and has begun nothing since; and the last step he stood by. (His first warning then: myTurn.) */
   private fresh = false;
   private keptAt = 0;
@@ -737,6 +741,16 @@ export class HeavyActor implements EnemyActor {
 
   // ---------------------------------------------------------------- hits: armour + poise, never a flinch
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    const result = this.takeHit(hit, ctx);
+    // After armour, guard and filters. Where the player stood (or stands now) doesn't matter.
+    if (result.damage > 0 && hit.attackerId === ctx.player?.id && battleOf(ctx.level, this.groupId)?.towerHold?.id === this.id) {
+      this.towerReleased = true;
+      this.towerWatching = false;
+    }
+    return result;
+  }
+
+  private takeHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (this.retired) return NO_HIT; // (H-RETIRE) a stale reference's hit lands on nothing
     if (!this.claimId(ctx)) return NO_HIT;
     if (this.dead || this.entrance) return NO_HIT;
@@ -1350,11 +1364,54 @@ export class HeavyActor implements EnemyActor {
       this.sightStep = null;
       this.sightRetry = -Infinity;
     }
+    const tower = battleOf(ctx.level, this.groupId)?.towerHold;
+    if (tower?.id === this.id) this.watchTower(ctx, tower);
     this.askPlace(ctx);
     this.step(ctx);
     // (the edge stops whatever moved him, as a wall does; a lunge it stops is over, and he plants for its cut)
     if (keepOnSide(ctx, this.steer.closed, from, this, R, H) && this.action === 'active' && this.lungeTime > 0) this.lungeStopped = true;
     this.settleTurn(ctx);
+  }
+
+  /** The battle runner must not reserve the keeper's place for a spectator. */
+  holdsOff(): boolean {
+    return this.towerWatching;
+  }
+
+  private resetTower(): void {
+    this.towerBelow = 0;
+    this.towerReleased = this.towerWatching = false;
+  }
+
+  /** Check the same footprint that collision grounds, against the actual drum at the leap mark.
+   * The boxes overlap lower floors at the corners; a foothold, a hang and a jump aren't a stand. */
+  private onPlatform(ctx: SimContext, p: Actor, box: Box3): boolean {
+    const feet = p.pos;
+    if (feet.y < box.min.y || feet.y > box.max.y || !onGround([box], feet.x, feet.z, BODY_SIZE.player.radius)) return false;
+    for (const { high } of this.leaps(ctx)) {
+      if (Math.abs(high.y - feet.y) > 0.05 || !onGround([box], high.x, high.z)) continue;
+      const floor = ctx.physics.groundHeight(high.x, high.z, high.y + 0.05);
+      if (floor.solid && Math.abs(floor.y - feet.y) <= 0.05 && solidOverlaps(floor.solid,
+        bodyBox({ pos: { ...feet, y: feet.y - 0.06 }, radius: BODY_SIZE.player.radius, height: 0.06 }))) return true;
+    }
+    return false;
+  }
+
+  private watchTower(ctx: SimContext, tower: NonNullable<Battle['towerHold']>): void {
+    const p = ctx.player;
+    if (p && !p.alive()) return this.resetTower();
+    this.towerWatching = false;
+    if (!p || this.dead || this.keeps || !this.held || this.towerReleased) return;
+    if (this.aware === 'unaware' || this.aware === 'suspicious') return; // still behind the door
+    const grounded = p.view().grounded;
+    const top = grounded && this.onPlatform(ctx, p, tower.top);
+    const terrace = grounded && this.onPlatform(ctx, p, tower.terrace);
+    // Only planted feet pause the clock: jumps and hanging by the rim count as time off both platforms.
+    if (!top && !terrace) this.towerBelow += ctx.dt;
+    this.towerReleased = top || this.towerBelow >= tower.belowSec - 1e-9;
+    this.towerWatching = !this.towerReleased && !terrace;
+    // A committed cut keeps its warning and turn through the last active frame.
+    if (this.towerWatching && this.action !== 'windup' && this.action !== 'active') this.squad?.turn?.drop(this.id, ctx.time);
   }
 
   /** Do the battles' rules bind him? A MEMBER of any battle, also of one without a ground (it has the turn, standing by and its sleep), and one
@@ -1398,7 +1455,7 @@ export class HeavyActor implements EnemyActor {
   private askPlace(ctx: SimContext): void {
     const t = this.squad?.turn, p = ctx.player;
     this.mayClose = true;
-    if (!t || this.dead || this.keeps || !p || !p.alive() || this.aware !== 'alert' || this.respect.state() !== 'none') return; // (backing away from a Berserk he wants no place)
+    if (!t || this.dead || this.keeps || this.towerWatching || !p || !p.alive() || this.aware !== 'alert' || this.respect.state() !== 'none') return; // (backing away from a Berserk he wants no place)
     this.mayClose = t.mayPress(this.id, ctx.time, distXZ(this.pos, p.pos));
   }
   /** m from the player outside which he holds off without a place; 0: he has one, or there is no such limit. */
@@ -1463,7 +1520,12 @@ export class HeavyActor implements EnemyActor {
     this.evadeTo = null;
     this.squad?.release(this.id);
     const place = this.stand ?? this.post;
-    if (distXZ(this.pos, place) > 0.4) this.moveTo(ctx, place, 0.3);
+    if (this.towerWatching) {
+      // Stay on the platform we reached, not on a route back to the entrance or after a stale sighting.
+      this.forgetLeap();
+      this.sightStep = null;
+      this.plant();
+    } else if (distXZ(this.pos, place) > 0.4) this.moveTo(ctx, place, 0.3);
     if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
   }
 
@@ -1653,6 +1715,7 @@ export class HeavyActor implements EnemyActor {
   /** Whatever he was at is over, and all he held of his squad goes back: the start of an entrance, and of a fight begun over. */
   private dropAll(ctx: SimContext): void {
     this.entrance = this.stand = null;
+    this.resetTower();
     this.sightStep = null;
     this.sightRetry = -Infinity;
     this.dropLeap();
@@ -1767,6 +1830,7 @@ export class HeavyActor implements EnemyActor {
       placeOnGround(ctx.physics, this.pos, R);
     }
     if (!this.dead && !this.unlisten) this.unlisten = ctx.events.on('playerRespawn', () => {
+      this.resetTower();
       this.respawned = true;
       this.respawns++;
       this.waitAgain = !!this.wait;
@@ -1922,7 +1986,7 @@ export class HeavyActor implements EnemyActor {
     }
     if (this.action !== 'none') this.runAction(ctx);
     else if (this.leap) this.standLeap(ctx, this.leap);
-    else if (this.keeps && ctx.player?.alive()) this.keepPost(ctx, ctx.player);
+    else if ((this.keeps || this.towerWatching) && ctx.player?.alive()) this.keepPost(ctx, ctx.player);
     else if (this.bound(ctx) && this.comeIn(ctx)) this.evadeTo = null;
     else if (this.respect.state() !== 'none' && this.flourish <= 0) this.answerBerserk(ctx);
     else if (this.evadeTo && ctx.time <= this.evadeUntil) {
@@ -2386,7 +2450,9 @@ export class HeavyActor implements EnemyActor {
   /** The next leap toward a player at `at`: the shortest way by its two ends; one that has just failed him comes last. */
   private nextLeap(ctx: SimContext, at: Vec3): LeapStep | null {
     let best: LeapStep | null = null, cost = Infinity;
+    const tower = battleOf(ctx.level, this.groupId)?.towerHold;
     for (const leap of this.leaps(ctx)) {
+      if (tower?.id === this.id && !this.towerReleased && leap.low.y < tower.terrace.min.y) continue;
       const [from, mark] = at.y > this.pos.y ? [leap.low, leap.high] : [leap.high, leap.low];
       if (!this.leapHelps(from, mark, at) || !onGround(this.held!, from.x, from.z)) continue;
       const c = distXZ(this.pos, from) + distXZ(mark, at) + (ctx.time < (this.leapSkip.get(leap) ?? -Infinity) ? 1000 : 0);
@@ -2512,7 +2578,7 @@ export class HeavyActor implements EnemyActor {
       return;
     }
     const p = this.target(ctx), at = this.otherFloor(ctx, p ? p.pos : null) ? this.leapFloor : null, g = this.leapGoal;
-    if (!at || !g || !this.leapHelps(g.from, g.mark, at) || !this.grounded || this.keeps || this.respect.state() !== 'none' || !ctx.player?.alive()) {
+    if (!at || !g || !this.leapHelps(g.from, g.mark, at) || !this.grounded || this.keeps || this.towerWatching || this.respect.state() !== 'none' || !ctx.player?.alive()) {
       this.leap = null; // (there is nothing to leap for any more)
       return;
     }
@@ -2976,6 +3042,7 @@ export class HeavyActor implements EnemyActor {
     this.hitFilter = fn;
   }
   private resetPost(ctx: SimContext): void {
+    this.resetTower();
     this.resetDue = false;
     this.clearFireDetour(); // (fix pass 6: a reset empties it directly)
     this.leashStretch.reset();
@@ -3346,7 +3413,7 @@ export class HeavyActor implements EnemyActor {
   private startAttack(ctx: SimContext, id: HeavyAttack, p: Actor, owed = id === 'shove'): boolean {
     if (this.holdsBack(ctx)) return false; // (the player's Berserk; before the turn is asked for)
     if (this.leap || ctx.time < this.leapLandUntil - 1e-9) return false; // (nor in a leap or just after one: the punish window)
-    if (this.bound(ctx) && (this.keeps || edgeBetween(ctx, this, p) || this.strayed(ctx))) return false;
+    if (this.bound(ctx) && (this.keeps || this.towerWatching || edgeBetween(ctx, this, p) || this.strayed(ctx))) return false;
     // NOTHING of his STARTS while he slides off a trunk / ward top (an attack or a queued riposte waits for real ground;
     // a riposte whose window has passed by then is simply dropped)
     if (this.topExit) return false;

@@ -16,7 +16,8 @@ beforeAll(() => {
   const shipped = HALL_FIRST_ON.on;
   HALL_FIRST_ON.on = true;
   try { level = courtLevel(1, false); } finally { HALL_FIRST_ON.on = shipped; }
-  level.battles = [placeGardenGroups(level)];
+  // The 30 s budget starts on release. Keep the same unheld route as the original control.
+  level.battles = [{ ...placeGardenGroups(level), towerHold: undefined }];
 }, 120_000);
 
 it.each([['west deck', 48.5, 877.75], ['south arm', 50.5, 868.75]] as const)(
