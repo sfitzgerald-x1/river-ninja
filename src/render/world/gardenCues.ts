@@ -9,6 +9,8 @@ import { gardenLeaf, leafGroup } from './gardenLeaves';
 import type { Sight } from '../ink/sight';
 import type { Forms } from './forms';
 import { PanelSight } from './gate';
+import { PAGODA } from '../../world/journey/palace/courtPagoda';
+import { pagodaScreens } from './pagodaScreens';
 
 interface Door {
   hinges: { panel:T.Mesh; shut:number; x:number; slide:number }[];
@@ -22,15 +24,17 @@ interface Door {
 export class GardenCues {
   private readonly doors:Door[]=Array.from({length:4},()=>({hinges:[],opening:false,swing:0}));
   private shutter?:{panel:T.Mesh; travel:number; t:number; dropping:boolean};
+  private pagoda?:ReturnType<typeof pagodaScreens>;
   private dimming=false;
   private fade=0;
 
   constructor(private readonly light:T.IUniform<number>) {}
 
   panels(solids:readonly Solid[],forms:Forms,material:T.Material,sight:Sight) {
-    const panels:T.Mesh[]=[],bounds=new T.Box3();
+    const panels:T.Mesh[]=[],bounds=new T.Box3(),screens:Solid[]=[];
     for(const s of solids) {
-      if(s.tag===DOOR_PARTS.shutter) {
+      if(s.tag===PAGODA.door.tag||s.tag===PAGODA.shutter.tag) screens.push(s);
+      else if(s.tag===DOOR_PARTS.shutter) {
         forms.solid(s);
         const panel=forms.mesh(material);
         panel.name='Crane fan shutter';
@@ -43,6 +47,11 @@ export class GardenCues {
         bounds.expandByPoint(new T.Vector3().copy(s.box.min));
         bounds.expandByPoint(new T.Vector3().copy(s.box.max));
       }
+    }
+    if(screens.length) {
+      this.pagoda=pagodaScreens(screens,material);
+      this.light.value=0;
+      panels.push(this.pagoda.mesh);
     }
     if(!bounds.isEmpty()) {
       // Winter's courses are a single disc. Derive the lifted axle from
@@ -119,9 +128,20 @@ export class GardenCues {
     s.panel.position.y=open?s.travel:0;
   }
 
+  setPagodaOpen(open:boolean|'closing') {
+    this.pagoda?.setOpen(open);
+    this.updateLight();
+  }
+
   setLit(lit:boolean) {
     this.dimming=!lit;
-    if(lit) { this.fade=0; this.light.value=1; }
+    if(lit) { this.fade=0; this.updateLight(); }
+  }
+
+  private updateLight() {
+    // The archers' fade and the opening are independent; relighting on
+    // reset must not show a single bright frame behind closed shutters.
+    this.light.value=remaining(this.fade)*(this.pagoda?.light??1);
   }
 
   update(dt:number) {
@@ -141,10 +161,9 @@ export class GardenCues {
       if(door.opening===true && door.swing<1) this.turn(door,Math.min(1,door.swing+step));
       if(door.opening==='closing' && door.swing>0) this.turn(door,Math.max(0,door.swing-step));
     }
-    if(this.dimming && this.fade<1) {
-      this.fade=Math.min(1,this.fade+dt);
-      this.light.value=remaining(this.fade);
-    }
+    this.pagoda?.update(dt);
+    if(this.dimming && this.fade<1) this.fade=Math.min(1,this.fade+dt);
+    this.updateLight();
   }
 
   private turn(door:Door,t:number) {
