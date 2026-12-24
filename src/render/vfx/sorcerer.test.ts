@@ -56,7 +56,15 @@ describe('gallery fire', () => {
   }
   it.each([[26,6], [3,6], [26,.55]])('ring warning and lit feet on a %i m deck ending at x=%s, excluding the post and well', (y,edge) => {
     const {bus,frame,small,low,a,caster,valid} = gallery(y,edge);
-    bus.emit('groundTell', { ...ring(5,0), a, reach: Array(96).fill(2.2) });
+    // The lip case replays Fire(5).warnRing(ctx, a, 1.7) at t=1/60 on this exact
+    // 26 m fixture, deckY=26, spells.ts 5894e4612. Keep mechanics out of the renderer.
+    const lip = 0.07692307692307693;
+    bus.emit('groundTell', edge === .55 ? {
+      ownerId: 5, kind: 'fireRing', a, radius: 2, halfWidth: .7, duration: 2.2, dangerStart: 1.7,
+      hurtHeight: .6, startTime: 1/60, tellId: 1, litEvent: true,
+      reach: [...Array(10).fill(lip), 1.3976228435536118, 1.3616490967832058, 1.3499999999999996,
+        1.3616490967832058, 1.3976228435536118, ...Array(24).fill(2), ...Array(9).fill(lip)],
+    } : { ...ring(5,0), a, reach: Array(96).fill(2.2) });
     frame([caster]);
     const places = small(FLAMES.ochre.heart,0,-6,3,y+1);
     expect(places.length).toBeGreaterThan(6);
