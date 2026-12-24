@@ -898,7 +898,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       // (one who waits up on a roof goes home by the way he came: never past a wall he could not fly back round)
       ...(this.way || this.perched ? { inside: (x: number, z: number) => G.open(ctx, this.pos, { x, y: 0, z }) } : {}),
       // (mid-cast he comes out where he can throw from)
-      ...(Math.max(minFromPlayer ?? 0, this.respect.state() === 'away' ? BERSERK_RESPECT.keep : this.act !== 'none' ? CLOSE.keepMin : 0) > 0 ? { minFromPlayer: Math.max(minFromPlayer ?? 0, this.respect.state() === 'away' ? BERSERK_RESPECT.keep : this.act !== 'none' ? CLOSE.keepMin : 0) } : {}),
+      ...(Math.max(minFromPlayer ?? 0, this.respect.state() === 'away' ? BERSERK_RESPECT.keep : this.act !== 'none' ? SORCERER.keepMin : 0) > 0 ? { minFromPlayer: Math.max(minFromPlayer ?? 0, this.respect.state() === 'away' ? BERSERK_RESPECT.keep : this.act !== 'none' ? SORCERER.keepMin : 0) } : {}),
     };
     const to = pickWarpSpot(ctx, o) ?? pickWarpSpot(ctx, { ...o, hider: true });
     Object.assign(G, was);
@@ -1191,7 +1191,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (!this.struck && (this.act === 'charge' || this.throwing)) {
       // in the warning, and while his fireballs leave him, he hangs still, unless the player comes on: then he backs off (or makes a dash for room)
       const P = this.target(ctx);
-      if (P && (ctx.time < this.dartUntil || distXZ(this.pos, P) < (SORCERER.close ? CLOSE.keepMin : SORCERER.keepMin) || (SORCERER.close && this.ground!.bank(ctx, this.pos.x, this.pos.z)))) this.keepAway(ctx, P);
+      if (P && (ctx.time < this.dartUntil || distXZ(this.pos, P) < (SORCERER.close ? SORCERER.keepMin : SORCERER.keepMin) || (SORCERER.close && this.ground!.bank(ctx, this.pos.x, this.pos.z)))) this.keepAway(ctx, P);
     } else if (!this.struck) {
       if (this.astray && this.aware !== 'unaware') this.flyTo(ctx, this.fightAt ?? this.post, SORCERER.fly, 0.5);
       else if (this.aware === 'unaware') this.idle(ctx);
@@ -1801,7 +1801,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (S.close) {
       this.dartUntil = -Infinity; // (a dash that met an edge is over: what follows is not flown at its speed)
       if (G.bank(ctx, this.pos.x, this.pos.z)) return this.takeWay(ctx, P, d, S.fly);
-      if (d < CLOSE.keepMin) return this.giveGround(ctx, P, d);
+      if (d < SORCERER.keepMin) return this.giveGround(ctx, P, d);
       this.endGive(ctx);
     }
     const clear = this.sees(ctx, this.pos.x, this.pos.z, P);

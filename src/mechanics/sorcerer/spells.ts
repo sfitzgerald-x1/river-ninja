@@ -156,12 +156,12 @@ export const SORCERER = {
 
 /** HOW HE MOVES WHILE SORCERER.close IS TRUE. After a spell he neither hangs still nor charges anything: he is free at once. */
 export const CLOSE = {
-  keepMin: 9.8, // m (over the ground) he likes to keep from the player, a little more than SORCERER.fan.near, or he could not throw: nearer, he gives ground …
+  keepMin: 8, // m (over the ground) he likes to keep from the player, a little more than SORCERER.fan.near, or he could not throw: nearer, he gives ground …
   keepMax: 12, // … farther, he comes closer
   give: { speed: 5.1, far: 4, hold: 1.0, charging: 8.0 }, // giving ground. m/s: 60 % of the player's run (8.5), so a runner gains on him; m at a time; s he then stays where he is. While he charges: m/s, still slower than a runner, and without a stop, or a player who only runs would never see a spell
   // still: s after a spell that he hangs still: none any more (the user wants no recharge). The rest only with SORCERER.warp off: a light blow or a
   // shuriken sets a warning back (s), together never more than `most` in one charge; a heavy stroke or Ink Fire breaks it
-  staff: { still: 0, light: 0.6, shuriken: 0.3, most: 1.2 },
+  staff: { still: 1.9, light: 0.6, shuriken: 0.3, most: 1.2 },
   // a player who has been this near (m) for this long (s) without a break: he leaves him in one dash (m, m/s), once in `every` s
   leave: { within: 4, after: 0.15, reach: 9, speed: 18, every: 5 },
   flight: 0.6, // s: a fireball that has flown for less harms nobody
