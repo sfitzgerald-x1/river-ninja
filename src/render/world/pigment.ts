@@ -305,6 +305,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       ${shadowFragment}
       ${inkWash}
       ${hallWash}
+      #ifdef FORTRESS_SNOW
+        uniform sampler2D fortressCeiling;
+        uniform vec4 fortressBounds;
+      #endif
       #ifdef FROST
         ${snowGLSL}
         #ifdef WELDED
@@ -316,6 +320,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         varying vec4 surfaceMix;
         varying vec4 grove;
         uniform sampler2D contactMap;
+        #ifdef MOURNERS
+          uniform vec4 wornOval;
+          uniform vec2 cliffRows;
+          uniform float cliffEdge[MOURNERS];
+        #endif
         #ifdef VALLEY_RIM
           // Broad tilted beds and narrow downward fractures intersect. Use
           // the same pigment pores as the nearby rocks; turn the strokes
@@ -425,6 +434,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         #ifdef DRAGON_COURT
           uniform vec3 courtCentre;
           uniform sampler2D courtSeal;
+        #endif
+        #ifdef DEN_MAPLE
+          uniform vec3 denRoot;
+          uniform sampler2D denCarpet;
         #endif
         #ifdef GLADE
           uniform vec4 glade;
@@ -592,6 +605,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             float mask=smoothstep(.04,.64,weight+tooth*verge-.48*grass);
             float wear=smoothstep(.69,.99,track.r);
             float tread=1.-smoothstep(.014,.056+fwidth(track.r),abs(track.r-.862+tooth*.046));
+            #ifdef MOURNERS
+              // The path ends inside an open snowfield. Lose the two ink
+              // edges before the packed centre, not in a bar across the way.
+              vec2 endDelta=p.xz-vec2(105.5,578.);
+              float pathEnd=dot(endDelta,endDelta);
+              tread*=smoothstep(4.,16.,pathEnd);
+              mask*=smoothstep(.36,10.,pathEnd);
+            #endif
             float water=clamp(finish+.36*pool+.21*grain,0.,1.);
             // Let the ochre wash skip over damp patches and broken leaf
             // shadows. Retain a worn spine without a continuous bright stripe.
@@ -631,6 +652,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         float level=clamp(.67+light*.56-(1.-shadow.g)*.73,0.,1.);
         #ifdef TERRAIN
           vec3 paperInk=loadInk(p*.155,col,col*vec3(.52,.60,.74),level,(1.-facing)*slope);
+          #ifdef DEN_MAPLE
+            vec3 litter=p-denRoot;
+            if(dot(litter,litter)<289.) {
+              vec4 print=texture2D(denCarpet,.5+litter.xz/34.);
+              float dry=1.-smoothstep(.12,.68,abs(litter.y));
+              paperInk=mix(paperInk,print.rgb*(.62+.54*level+.32*grain),print.a*dry);
+            }
+          #endif
           #ifdef GLADE
             // A broken wash of spent petals; folds in the turf catch the
             // same long bands as the loose petals in the wind buffer.
@@ -1201,6 +1230,15 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           #ifdef SHOGUN_HALL
             if (sheltered(p)) snow=0.;
           #endif
+          #ifdef FORTRESS_SNOW
+            vec2 room=(p.xz-fortressBounds.xy)*fortressBounds.zw;
+            if (all(greaterThanEqual(room,vec2(0.))) && all(lessThan(room,vec2(1.)))) {
+              // Bilinear coverage softens one half-metre cell. Compare against
+              // the *covered* height, not a height interpolated down to zero.
+              vec2 roof=texture2D(fortressCeiling,room).rg;
+              if (p.y*roof.g < roof.r) snow*=1.-smoothstep(.0,.72,roof.g);
+            }
+          #endif
           float fleck=grain+.56*pool+.35*(f.g-.5);
           float settle=smoothstep(.51,.93,N.y+.37*fleck);
           float drift=smoothstep(-.13,.21,fleck+.42*snow-.17);
@@ -1408,6 +1446,28 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           if (sheltered(p)) {
             if (all(lessThanEqual(abs(p.xz-hallCeiling.xz),hallHalf))) col=lacquer(p,ground.r,grain,pool);
             else col=vec3(.15,.143,.132)*(.86+.56*grain+.51*pool)*(.48+.52*ground.r);
+          }
+        #endif
+        #ifdef MOURNERS
+          if(abs(p.x-101.)<20. && abs(p.z-563.)<19.) {
+            float worn=length((p.xz-wornOval.xy)/wornOval.zw);
+            float row=(p.z-cliffRows.x)/cliffRows.y;
+            int i=clamp(int(floor(row)),0,MOURNERS-2);
+            float reach=mix(cliffEdge[i],cliffEdge[i+1],clamp(row-float(i),0.,1.));
+            float endGap=max(-row,row-float(MOURNERS-1))*cliffRows.y;
+            float recess=max(endGap,max(wornOval.x-p.x,p.x-reach));
+            float scuffed=texture2D(field,p.xz*.27).g-.5;
+            float edge=min(worn,1.+recess/wornOval.z)+.042*grain+.025*scuffed;
+            float wear=1.-smoothstep(.955,1.039,edge);
+            // Beneath the heavy branches the packed snow is in blue-grey
+            // shade. Keep the white banks distinct even on a sunlit day.
+            vec3 trodden=vec3(.246,.27,.297)*(.91+.37*grain+.12*pool+.36*scuffed);
+            col=mix(col,trodden,wear*.86);
+            col*=.88+.12*smoothstep(.006,.046,abs(edge-.981));
+            col*=1.-.57*wear*smoothstep(104.,118.,p.x);
+            // Match any exposed triangles of the sheer cut to the rock skirt.
+            float steep=1.-smoothstep(.23,.72,abs(normalize(cross(dFdx(p),dFdy(p))).y));
+            col=mix(col,vec3(.048,.053,.064)*(.9+.36*grain+.29*pool),steep*smoothstep(109.,112.,p.x));
           }
         #endif
         gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);

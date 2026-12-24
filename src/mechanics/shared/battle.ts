@@ -202,7 +202,7 @@ const OWN_BOX = new WeakMap<Actor, boolean>();
  *  not before, and only when its SEEING, its HEARING and its BEGINNING OF AN ATTACK all ask edgeBetween, its STEPS ask closedGround, and the same
  *  closedGround goes as `shut` into every offTrunkTop it calls (else one of them stays on a wall's top at the edge, and the battle hangs on him). The level check
  *  lets only these be members, and only for these is there an edge at all, for their senses and for the player's hits (edgeBetween, keepsToEdge). */
-const BATTLE_READY: ReadonlySet<string> = new Set(['blade', 'wanderer', 'sorcerer', 'berserker', 'archer']);
+const BATTLE_READY: ReadonlySet<string> = new Set(['blade', 'wanderer', 'sorcerer', 'berserker', 'archer', 'phantom', 'wisp', 'bandit', 'lieutenant']);
 
 /** m a wisp rises from the player (wisp.ts coven.minFromPlayer, 3), and a little room. */
 const WISP_ROOM = 3.5;
@@ -345,8 +345,11 @@ export function battleProblems(level: Level): string[] {
     }
     if (b.opening?.first !== undefined && !member(b.opening.first)) out.push(`${name}: opening.first ${b.opening.first} is not one of its members.`);
     for (const s of b.standBy ?? []) {
-      if (!member(s.id)) out.push(`${name}: standBy ${s.id} is not one of its members.`);
+      const m = members.find((e) => e.id === s.id);
+      if (!m) out.push(`${name}: standBy ${s.id} is not one of its members.`);
       else if (!(s.fallen >= 1 && s.fallen <= others)) out.push(`${name}: standBy ${s.id} waits for ${s.fallen} fallen, but it must be 1 to ${others}.`);
+      else if (b.up && m.ambush?.unseen)
+        out.push(`${name}: standBy ${s.id} waits unseen in a battle with up; Squad.mayRise counts a standing-by member as up, so an unseen white may not stand by when up is set.`);
     }
     if (b.standBy?.some((s) => s.id === b.opening?.first)) out.push(`${name}: ${b.opening!.first} is to attack first, but he stands by.`);
     for (const part of parts) if (part.members.length && part.members.every((e) => b.standBy?.some((s) => s.id === e.id))) out.push(`${part.name}: all its members stand by, so nobody fights.`);

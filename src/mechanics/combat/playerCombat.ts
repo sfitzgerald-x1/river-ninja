@@ -2936,7 +2936,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const hostile = hostileTo(self.faction);
     if (a?.kind === 'swipe' && inActive(a.t, a.spec)) {
       const w = this.wedgeOf(a, motor);
-      let landed = false;
+      let pogoHit = false;
       const victims = a.move === 'thrust' ? this.thrustLine(ctx, self, a, motor) : targetsInWedge(ctx, w, hostile);
       for (const t of victims) {
         // the leg cut only reaches bodies standing on the player's level (feet within a step height)
@@ -2956,7 +2956,7 @@ export class PlayerCombat implements PlayerCombatModule {
             ...(a.move === 'launcher' ? { launch: LAUNCH.vy } : {}),
           },
         );
-        landed = landed || res.applied;
+        if (res.applied && !(t as { noPogo?: boolean }).noPogo) pogoHit = true;
         if (res.applied) {
           a.connected = true;
           a.hitEnemy = true;
@@ -2965,7 +2965,7 @@ export class PlayerCombat implements PlayerCombatModule {
         if (t === a.target) a.struck = true;
       }
       if (this.cutShurikens(ctx, self, w.center, (p, r) => boxInWedge({ min: addScaled3(p, { x: 1, y: 1, z: 1 }, -r), max: addScaled3(p, { x: 1, y: 1, z: 1 }, r) }, w))) a.connected = true;
-      if (a.air && landed && !a.pogo && motor.mode !== 'swim') {
+      if (a.air && pogoHit && !a.pogo && motor.mode !== 'swim') {
         a.pogo = true;
         return true;
       }

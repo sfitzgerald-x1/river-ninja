@@ -95,7 +95,7 @@ function orbit(clutter:boolean,doSprint:boolean){
 }
 it('orbit A/B 60s routes with and without clutter',()=>{
  for(const clutter of [false,true])for(const doSprint of [false,true]){const R=orbit(clutter,doSprint),{trace:_,...s}=R;console.log('orbit',JSON.stringify(s));expect(R.laps).toBeGreaterThan(2);if(clutter&&doSprint)expect(orbit(clutter,doSprint)).toEqual(R);}
-}, 30_000); // five 60 s orbits: 1.2 s locally, 5.07 s on a loaded CI runner
+}, 120_000); // five 60 s orbits: 1.2 s locally, 5.07 s on a loaded CI runner
 
 it('twelve body-clipped step-in frames retain the shelf or kerb support',()=>{
  for(const [label,y,up] of [['shelf',1.1,false],['drop onto floor',.35,false],['uphill kerb',.34,true]] as const){

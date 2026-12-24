@@ -27,9 +27,9 @@ export const WATCH_POST = 2.5;
 /** m from a battle's ground within which one whom nothing holds is named: he can follow the player onto it. At least this, and always SHIFTS more than he reaches. */
 export const FOLLOWS = 40;
 const SHIFTS = 5;
-/** Does any hunter's code on main read `Hunt.quiet`? NOT YET (the captain 26216210): until it does, a battle on a hunt's ground is refused whatever the level declares. The change that
- *  brings the quiet places turns this on, with a row that a hunter really keeps out of a battle inside one. */
-export const QUIET_PLACES = { read: false };
+/** Does any hunter's code on main read `Hunt.quiet`? YES (phantom/huntController.ts, huntquiet.test.ts): a battle on a hunt's ground is allowed
+ *  where the hunt's quiet places together cover the battle's ground. */
+export const QUIET_PLACES = { read: true };
 /** m between the places tried: where he may stand, where on the ground the player may stand, along a route. */
 const STEP = { his: 3, player: 2, route: 2 } as const;
 /** m added to his reach: the nearest pair of places may lie between two tries, at most this much nearer than those tried. So it errs toward refusing. */
@@ -205,12 +205,10 @@ function bareSpot(poly: readonly Flat[], box: Box3, disks: readonly { pos: Vec3;
 }
 
 /** A HUNTER roams his hunt's ground, so his post says nothing; what keeps him out of a battle is a quiet place (`Hunt.quiet`: no member stands in one, no strike of theirs begins at
- *  a player inside). A spot of this ground that lies on a hunt and in none of its quiet places, one for each hunt; not where all its hunters keep to the edge themselves. */
-export function huntsOver(level: Level, ground: readonly Box3[], classOf: (e: EnemySpawn) => string, keeps: (cls: string) => boolean): { hunt: number; x: number; z: number }[] {
+ *  a player inside). A spot of this ground that lies on a hunt and in none of its quiet places, one for each hunt — whatever class its hunters are (no hunter keeps to a battle's edge). */
+export function huntsOver(level: Level, ground: readonly Box3[], _classOf?: (e: EnemySpawn) => string, _keeps?: (cls: string) => boolean): { hunt: number; x: number; z: number }[] {
   const out: { hunt: number; x: number; z: number }[] = [];
   for (const h of level.hunts ?? []) {
-    const hunters = level.spawns.enemies.filter((e) => e.ambush?.hunt === h.id);
-    if (hunters.length && hunters.every((e) => keeps(classOf(e)))) continue; // (one without hunters yet counts: they may come after the battle is placed, as at the first well)
     for (const b of ground) {
       const bare = bareSpot(h.bounds, b, QUIET_PLACES.read ? (h.quiet ?? []) : []);
       if (!bare) continue;

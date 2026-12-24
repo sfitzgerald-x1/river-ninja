@@ -1,8 +1,57 @@
 import * as T from 'three';
 import type { Heightfield } from '../../core/terrain';
+import type { Decor } from '../../core/contract';
+import { Rng } from '../../core/math';
 import { createInkMaterial } from '../ink/material';
 import type { Sapling } from './nature';
 import { barkWash } from './barkWash';
+
+/** Press individual leaves into a transparent print, not a coloured wash.
+ * One stamp sheet at planting time; no extra mesh over the combat floor. */
+export function denCarpet(tree:Decor, decor:readonly Decor[]) {
+  const paper=document.createElement('canvas'), sheet=document.createElement('canvas');
+  paper.width=paper.height=1536;
+  const colors=['#cc3f15','#e96119','#ff9e28','#ffc24a','#e34716','#f87b1b','#b63710','#ffb535'];
+  sheet.width=32*32;sheet.height=32*colors.length;
+  const brush=sheet.getContext('2d')!, c=paper.getContext('2d')!, r=new Rng(tree.seed);
+  const leaf=new Path2D('M0 -13 L3 -5 9 -10 6 -2 13 -4 10 0 11 1 5 4 8 7 0 6 -7 8 -5 4 -12 0 -9 -1 -12 -5 -5 -3 -8 -10 -2 -5Z');
+  const rib=new Path2D('M0 -10 L0 12 M-7 -6 L0 4 8 -7 M-9 -2 L0 5 9 -2');
+  for(const [j,color] of colors.entries()) for(let i=0;i<32;i++) {
+    const a=i*Math.PI/16,u=Math.cos(a),v=Math.sin(a);
+    brush.setTransform(u,v,-v,u,16+32*i,16+32*j);
+    brush.lineJoin='round';brush.strokeStyle='#562714';brush.lineWidth=2.2;brush.stroke(leaf);
+    brush.fillStyle=color;brush.fill(leaf);
+    brush.fillStyle='#53200f44';brush.fill(new Path2D('M0 -12 L3 -5 9 -10 6 -2 12 -4 0 6Z'));
+    brush.lineWidth=.9;brush.strokeStyle='#6a2e1688';brush.stroke(rib);
+  }
+  // x/z in metres, image top is south (no upload flip).
+  const ppm=paper.width/34;
+  function stamp(x:number,z:number) {
+    const d=r.range(.32,.63)*ppm;
+    c.drawImage(sheet,32*Math.floor(32*r.next()),32*Math.floor(colors.length*r.next()),32,32,
+      (17+x)*ppm-d/2,(17+z)*ppm-d/2,d,d);
+  }
+  // Overlapping windrows split into single leaves at the edge.
+  for(let i=0;i<12800;i++) {
+    const a=r.range(0,2*Math.PI), reach=9+1.2*Math.sin(5*a)+.84*Math.cos(3*a);
+    const d=r.range(1.3,i%7===0?14.5:reach)*Math.sqrt(r.next());
+    stamp(Math.cos(a)*d,Math.sin(a)*d);
+  }
+  for(const d of decor) {
+    const well=d.tag==='heart-well';
+    if(!well && d.tag!=='shrub' && d!==tree) continue;
+    const x=d.pos.x-tree.pos.x,z=d.pos.z-tree.pos.z;
+    if(x*x+z*z>16*16) continue;
+    const start=d===tree?1.5:well?1.15:.3;
+    for(let i=0;i<(well?900:d===tree?580:44);i++) {
+      const a=r.range(0,Math.PI*2), distance=start+1.9*r.next()**2;
+      stamp(x+Math.cos(a)*distance,z+Math.sin(a)*distance);
+    }
+  }
+  const map=new T.CanvasTexture(paper);
+  map.flipY=false;map.colorSpace=T.SRGBColorSpace;map.anisotropy=4;
+  return map;
+}
 
 // One old maple. The streamed crown already has three high grafts, but on
 // this tall collision column nothing used to break the silhouette below them.

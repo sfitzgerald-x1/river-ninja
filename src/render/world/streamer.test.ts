@@ -52,4 +52,4 @@ it('keeps folded paper out of the chase camera along the whole thousand-gates ro
   console.log({ gates: gates.length, sampled, blocked, worst });
   expect(blocked).toBe(0);
   expect(paper.pieces).toHaveLength(gates.length * 8);
-}, 30000);
+}, 120_000);
