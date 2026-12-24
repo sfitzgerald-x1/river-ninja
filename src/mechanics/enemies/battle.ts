@@ -775,9 +775,9 @@ export class Battles {
         }
         this.begin(ctx, run, left);
       }
-      if (left.length || coven) {
-        // Hold blades while his hands are busy ONLY when at least one far-lane member is alive, awake, and not standing by (Lead d8f0949d).
-        const farCanPress = !!spec.lanes?.far?.some((id) => {
+      if (spec.lanes && (left.length || coven)) {
+        // Hold blades while his hands are busy ONLY in two-lane battles when at least one far-lane member is alive, awake, and not standing by (Lead d8f0949d).
+        const farCanPress = spec.lanes.far.some((id) => {
           const m = left.find((a) => a.id === id);
           return !!m && !standsBy(ctx.physics, m) && m.awareness?.() !== 'unaware';
         });
