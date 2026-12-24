@@ -48,6 +48,7 @@ import { pondCrossingAfterStretch } from './pondCrossing';
 import { woodBridgesAfterStretch } from './woodBridge';
 import { bridgePostsAfterStretch } from './bridgePosts';
 import { SWITCHBACK_WOODS_ON, switchbackWoodsAfterStretch } from './switchbackWoods';
+import { AUTUMN_POST_ON, autumnPostAfterStretch } from './autumnPost';
 import { Heightfield } from '../../core/terrain';
 
 type XZ = [number, number];
@@ -719,6 +720,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // THE WOODS ON THE STEPPED CLIFF above the waystation's top switchback (leg 3's; switchbackWoods.ts), on the final ground: its trunks bring ids of their
   // own, its plants take the next free ones, so no other id moves
   if (SWITCHBACK_WOODS_ON.on) addPostStretch(P.out, switchbackWoodsAfterStretch);
+  // THE ARCHER's OUTPOST on the autumn slope (leg 3's; autumnPost.ts), after the woods, which it clears: explicit ids, so no other id moves
+  if (AUTUMN_POST_ON.on) addPostStretch(P.out, autumnPostAfterStretch);
   // ONLY AUTUMN TREES ALONG THE GATES' PATHS (leg 3's; autumnPathMaples.ts): pines turned to maples where they stand, after all that plants or clears.
   // It takes no id
   if (AUTUMN_PATH_MAPLES_ON.on) addPostStretch(P.out, autumnPathMaplesAfterStretch);

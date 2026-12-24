@@ -332,10 +332,10 @@ export const ARCHER_AI = {
    *  THIS archer within answerFor s may be drawn on, once per hit, with the full draw tell (ARCHER.drawTelegraph). */
   /** m: a fort's own archers while their boss is in his fight (reachNow, sightNow). */
   fortFight: { maxRange: 30, sight: 34 },
-  /** THE 60 m BOW, BY NAME (the lead's ruling 7336d487): empty on today's map until each post gets its marks and cover;
+  /** THE 60 m BOW, BY NAME (the lead's ruling 7336d487): 2270 on the autumn slope (world/journey/autumnPost.ts);
    *  every other non-shortBows archer keeps the 40 m bow and 44 m alert sight (`ordinaryBow`). */
 
-  longBow: new Set<number>(),
+  longBow: new Set<number>([2270]),
   /** THE OUTPOST's ALARM (outpostAlarm): a living, alert member of her OWN group in clear line within this (m, and never past her own bow)
    *  for `outpostCallDelay` s alerts her; killed or out of her line before that, he has told her nothing. */
   outpostAlertRange: 60,
