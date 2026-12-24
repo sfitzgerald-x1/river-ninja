@@ -603,7 +603,7 @@ describe('while his hands are busy the blades hold', () => {
     const sp = [red(7801, 0, 4), red(7802, 2, 4)];
     const l: Level = {
       ...flatLevel([]),
-      spawns: { player: at(0, 0, -4), enemies: sp },
+      spawns: { player: at(0, 0, -4), playerYaw: 0, enemies: sp },
       battles: [{ groupId: G, gap: 0.4, ground: [box3(-10, 0, 0, 10, 0, 20)], standBy: [{ id: 7802, on: [box3(40, 0, 40, 46, 2, 46)] }] }],
     };
     expect(battleProblems(l).some((m) => m.includes('does not touch'))).toBe(true);

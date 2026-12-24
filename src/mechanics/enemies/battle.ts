@@ -5,7 +5,7 @@ import { boxCenter, distXZ, forwardFromYaw, yawOf, type Box3, type Vec3 } from '
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { isArcher } from '../archer';
 import { isPhantom } from '../phantom';
-import { battleOf, companiesOf, edgeBetween, groundParts, inPassage, onActiveGround, onGround, setActiveActGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, struckStandingBy, type BattleCompany, type BattlePassageV2, type GardenActV2, type GardenBattleV2, type StandByV2 } from '../shared/battle';
+import { battleOf, companiesOf, edgeBetween, groundParts, inPassage, onActiveGround, onGround, setActiveActGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, standsBy, struckStandingBy, type BattleCompany, type BattlePassageV2, type GardenActV2, type GardenBattleV2, type StandByV2 } from '../shared/battle';
 import type { HitResultEx } from '../shared/damage';
 import { isBossActor } from '../shared/enemy';
 import { arriveOnCap } from '../shared/kinematics';
