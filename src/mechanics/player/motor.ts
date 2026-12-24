@@ -253,6 +253,19 @@ export const LOCAL = {
   cueLedgeAbove: 1.5,
   /** A mantle onto a top narrower than this (m) arrives standing (no exit speed): trunk perches, posts. */
   perchSize: 1.2,
+  // --- automatic landing roll (user, 24 Dec: fall from tall height without attacking → roll on landing, touchable) ---
+  /** m fallen from airtime peak before landing triggers an automatic parkour roll (above normal jump 2.25 m & DJ 3.95 m). */
+  autoRollMinFall: 5.0,
+  /** s full duration of the automatic landing roll (uses the dodge roll clip and emits 'dodge' for sound/trails). */
+  autoRollTime: 0.35,
+  /** s from roll start when dodge, jump, or attack may cancel the roll (Lead: never locked into a warned blow). */
+  autoRollCancelFrom: 0.15,
+  /** m/s minimum roll speed when moving or steering on landing (preserves faster entry speed up to sprintSpeed). */
+  autoRollMinSpeed: 6.5,
+  /** m/s short roll speed forward when landing stationary (≈ 1.58 m; skipped if full length is not clear). */
+  autoRollStillSpeed: 4.5,
+  /** m minimum safe distance ahead when moving/steering; below this, skip the roll and land standing. */
+  autoRollMinLen: 0.8,
 } as const;
 /**
  * A wall FACE identified by its plane (horizontal normal + plane coordinate) and its extent along the plane — NOT by
@@ -554,6 +567,17 @@ export class Motor implements MotorView {
   private sneakPressT = Infinity;
   dodgeCd = 0;
   private dashDir: Vec3 = { x: 0, y: 0, z: 1 };
+  /** True while the current 'dodge' mode is an automatic landing roll (touchable, no dodgeCd, cancelable from 0.15 s). */
+  private autoRoll = false;
+  private autoRollDur = 0;
+  private autoRollSpeed = 0;
+  /** Peak Y reached during the current airborne stretch (for the 5 m automatic landing roll). */
+  private fallPeakY = 0;
+  /** True if an attack/drive animation ran during the current airborne stretch (suppresses automatic landing roll). */
+  private airAttacked = false;
+  /** Active ground tells (fire rings, rain marks, cages, lines) tracked from ctx.events so auto-roll never rolls into harm. */
+  private boundEvents: SimContext['events'] | null = null;
+  private groundTells: { ownerId: number; tellId?: number; kind: string; a: Vec3; b?: Vec3; radius: number; halfWidth: number; until: number }[] = [];
   /** Increments with every dodge / air dash (the Player emits perfectDodge once per serial). */
   dodgeSerial = 0;
   private hurtFor: number = PLAYER.hitstun;
@@ -830,6 +854,10 @@ export class Motor implements MotorView {
     this.sprintHeld = false;
     this.sprintBrake = false;
     this.dodgeInvulnerable = false;
+    this.autoRoll = false;
+    this.fallPeakY = pos.y;
+    this.airAttacked = false;
+    this.groundTells = [];
     this.dodgeCd = 0;
     this.jumpPending = false;
     this.sincePress = Infinity;
@@ -983,6 +1011,28 @@ export class Motor implements MotorView {
     // (v4.1: airborne too — no wall run / speed mantle entered from a forced drive, whatever the frame started as)
     if (this.driven && d.allowParkour) d = { ...d, allowParkour: false };
     this.ctx = ctx;
+    if (ctx.events !== this.boundEvents) {
+      this.boundEvents = ctx.events;
+      this.groundTells = [];
+      ctx.events.on('groundTell', (e) => {
+        this.groundTells.push({
+          ownerId: e.ownerId,
+          tellId: e.tellId,
+          kind: e.kind,
+          a: { ...e.a },
+          b: e.b ? { ...e.b } : undefined,
+          radius: e.radius ?? 0,
+          halfWidth: e.halfWidth ?? 0,
+          until: this.time + Math.max(0.1, e.duration) + 1.5,
+        });
+      });
+      ctx.events.on('groundTellCancel', (e) => {
+        this.groundTells = this.groundTells.filter((g) => !(g.ownerId === e.ownerId && g.tellId === e.tellId));
+      });
+      ctx.events.on('groundTellEnd', (e) => {
+        this.groundTells = this.groundTells.filter((g) => !(g.ownerId === e.ownerId && g.tellId === e.tellId));
+      });
+    }
     this.d = d;
     const dt = ctx.dt;
     this.lastDt = dt;
@@ -992,6 +1042,13 @@ export class Motor implements MotorView {
     this.sinceDensePhase += dt;
     this.res = { dodgeStarted: false, landImpact: 0, modeChanged: false };
     this.prepare(ctx.physics);
+    if (this.mode !== 'air') {
+      this.fallPeakY = this.pos.y;
+      this.airAttacked = false;
+    } else {
+      if (this.pos.y > this.fallPeakY) this.fallPeakY = this.pos.y;
+      if (d.anim) this.airAttacked = true;
+    }
     this.time += dt;
     this.modeTime += dt;
     this.dodgeCd = Math.max(0, this.dodgeCd - dt);
@@ -2072,6 +2129,8 @@ export class Motor implements MotorView {
     if (this.grounded) {
       const fromSlide = this.steepSliding;
       const surfaceSpeed = this.steepS; // the slide's speed along the slope, captured before it is cleared
+      const fallDrop = this.fallPeakY - this.pos.y;
+      const hadAirAtk = this.airAttacked || Boolean(d.anim);
       this.clearSteep();
       this.land();
       // off a steep slide with C held: carry the downhill SURFACE speed onto the walkable ground and keep sliding (S2)
@@ -2087,7 +2146,19 @@ export class Motor implements MotorView {
         }
         this.startSlide();
       } else if (d.allowParkour && sneakSlide && this.speedXZ() >= MOVE.slideMinSpeed) this.startSlide();
-      else this.setMode('ground');
+      else if (input.pressed.dodge && d.allowDodge && this.dodgeCd <= 0) {
+        this.startDodge(k);
+      } else if (
+        fallDrop >= LOCAL.autoRollMinFall &&
+        !hadAirAtk &&
+        d.allowParkour &&
+        d.allowDodge &&
+        !(this.jumpPending && d.allowJump) &&
+        this.standable(this.pos) &&
+        this.tryAutoRoll(k)
+      ) {
+        // automatic landing roll started (touchable, safe-room verified)
+      } else this.setMode('ground');
       return;
     }
     if (this.steepN) this.canCoyote = false; // a too-steep slope is not ground: no coyote / ground jump from it
@@ -2187,6 +2258,31 @@ export class Motor implements MotorView {
 
   private dodgeStep(k: Ctl): void {
     const t = this.modeTime;
+    if (this.autoRoll) {
+      if (t >= this.autoRollDur - EPS) return this.endRoll(k);
+      this.dodgeInvulnerable = false; // Lead ruling: automatic landing roll is touchable (real Shift press gives i-frames)
+      if (t >= LOCAL.autoRollCancelFrom - EPS) {
+        if (k.input.pressed.dodge && k.d.allowDodge && this.dodgeCd <= 0) {
+          this.autoRoll = false;
+          this.startDodge(k);
+          return this.dodgeStep(k);
+        }
+        if (this.jumpPending && k.d.allowJump && this.grounded && this.tryStand()) {
+          this.autoRoll = false;
+          this.jump(MOVE.jumpSpeed, 'ground', true);
+          return this.airMove(k);
+        }
+        if (k.d.anim || k.input.pressed.attack || k.input.pressed.throw) return this.endRoll(k);
+      }
+      const sp = this.burstSpeed(this.autoRollSpeed, this.denseBurst);
+      this.vel.x = this.dashDir.x * sp;
+      this.vel.z = this.dashDir.z * sp;
+      this.vel.y = applyGravity(this.vel.y, this.ctx.dt, false, k.d.gravityScale);
+      const was = this.grounded;
+      this.move(was);
+      if (this.grounded && !was) this.land();
+      return;
+    }
     if (t >= MOVE.dodgeTime - EPS) return this.endRoll(k);
     this.dodgeInvulnerable = t >= MOVE.dodgeIFrameStart - EPS && t <= MOVE.dodgeIFrameEnd + EPS;
     if (t >= MOVE.dodgeCancelFrom - EPS) {
@@ -2208,6 +2304,7 @@ export class Motor implements MotorView {
 
   private endRoll(k: Ctl): void {
     this.dodgeInvulnerable = false;
+    this.autoRoll = false;
     if (!k.input.down.sneak) this.tryStand();
     if (this.grounded) {
       this.setMode('ground');
@@ -5211,6 +5308,7 @@ export class Motor implements MotorView {
   // ------------------------------------------------------------------ transitions
   private setMode(m: MotorMode): void {
     if (m !== 'wallRun') this.activeRunLine = null;
+    if (m !== 'dodge') this.autoRoll = false;
     if (m !== 'air') this.clearSteep(); // a dash, hit, death, attachment or landing ends the steep slide (S3)
     if (this.mode !== m) {
       this.mode = m;
@@ -5359,6 +5457,7 @@ export class Motor implements MotorView {
 
   private startDodge(k: Ctl): void {
     const fwd = forwardFromYaw(this.yaw);
+    this.autoRoll = false;
     this.dashDir = k.wishMag > 0.1 ? unitXZ(k.wish) : { x: -fwd.x, y: 0, z: -fwd.z }; // no input: back-step
     if (k.wishMag > 0.1) this.yaw = yawOf(this.dashDir);
     this.dodgeCd = MOVE.dodgeCooldown;
@@ -5372,6 +5471,100 @@ export class Motor implements MotorView {
     this.setMode('dodge');
     this.res.dodgeStarted = true;
     this.ctx.events.emit('dodge', { id: this.id, pos: { ...this.pos }, dir: { ...this.dashDir }, air: false });
+  }
+
+  /** Point-to-segment horizontal distance for checking linear ground tells (fireLine, rushLane, chain). */
+  private segDistXZ(px: number, pz: number, a: Vec3, b: Vec3): number {
+    const dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz;
+    if (l2 < 1e-6) return Math.hypot(px - a.x, pz - a.z);
+    const t = clamp(((px - a.x) * dx + (pz - a.z) * dz) / l2, 0, 1);
+    return Math.hypot(px - (a.x + dx * t), pz - (a.z + dz * t));
+  }
+
+  /** True if (px, pz) lies inside any active groundTell (burning fireRing, fireCage, fireDisc, meteor/rain, fireLine, etc.). */
+  private inGroundTell(px: number, pz: number): boolean {
+    if (this.groundTells.length === 0) return false;
+    const now = this.time;
+    this.groundTells = this.groundTells.filter((g) => g.until >= now);
+    for (const g of this.groundTells) {
+      const pad = BODY_R + 0.2;
+      if (g.b) {
+        if (this.segDistXZ(px, pz, g.a, g.b) <= (g.halfWidth || g.radius || 1.2) + pad) return true;
+      } else {
+        const rad = g.radius > 0 ? g.radius : 1.5;
+        if (Math.hypot(px - g.a.x, pz - g.a.z) <= rad + pad) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Automatic parkour roll on landing from ≥ LOCAL.autoRollMinFall (5 m): checks full safe distance ahead so it never
+   *  rolls over an edge, into water/killVolume, a wall, an enemy, a burning/marked groundTell, or out of a battle ground.
+   *  Stationary landings require the whole length clear (skip, never shorten, on small ledges/roofs). */
+  private tryAutoRoll(k: Ctl): boolean {
+    const steering = k.wishMag > 0.1;
+    const moving = steering || lenXZ(this.vel) > 0.5;
+    const dir = steering ? unitXZ(k.wish) : lenXZ(this.vel) > 0.5 ? unitXZ(this.vel) : forwardFromYaw(this.yaw);
+    const speed = moving
+      ? clamp(Math.max(this.speedXZ(), LOCAL.autoRollMinSpeed), LOCAL.autoRollMinSpeed, MOVE.sprintSpeed)
+      : LOCAL.autoRollStillSpeed;
+    const fullDist = speed * LOCAL.autoRollTime;
+    const ph = this.ctx.physics;
+    const battles = (ph.level.battles ?? []).filter((b) =>
+      b.ground?.some((box) => this.pos.x >= box.min.x && this.pos.x <= box.max.x && this.pos.z >= box.min.z && this.pos.z <= box.max.z)
+    );
+    let safe = 0;
+    let curY = this.pos.y;
+    const step = 0.25;
+    const checkTo = fullDist + BODY_R;
+    for (let s = step; s <= checkTo + 1e-6; s += step) {
+      const px = this.pos.x + dir.x * s;
+      const pz = this.pos.z + dir.z * s;
+      const g = ph.groundHeight(px, pz, curY + MOVE.stepHeight);
+      if (!Number.isFinite(g.y)) break;
+      if (curY - g.y > 0.6 || g.y - curY > MOVE.stepHeight) break;
+      if (noParkour(g.solid)) break;
+      if (!g.solid && ph.terrain.normal(px, pz).y < STEEP_NY) break;
+      const cBox = this.bounds(CROUCH_HEIGHT, { x: px, y: g.y + 0.04, z: pz });
+      if (!ph.isFree(cBox)) break;
+      if (ph.inZone(cBox, 'deepWater') || ph.inZone(cBox, 'killVolume')) break;
+      const w = ph.waterAt(px, pz);
+      if (w && w.depth > 0.25) break;
+      if (this.inGroundTell(px, pz)) break;
+      if (battles.length > 0 && battles.some((b) => !b.ground?.some((box) => px >= box.min.x + BODY_R && px <= box.max.x - BODY_R && pz >= box.min.z + BODY_R && pz <= box.max.z - BODY_R))) break;
+      let hitEnemy = false;
+      for (const a of this.ctx.actors) {
+        if (a.id === this.id || a.kind === 'player' || !a.alive()) continue;
+        if (Math.abs(a.pos.y - g.y) > 1.8) continue;
+        if (Math.hypot(a.pos.x - px, a.pos.z - pz) <= BODY_R + 0.65) { hitEnemy = true; break; }
+      }
+      if (hitEnemy) break;
+      curY = g.y;
+      safe = Math.min(fullDist, s - BODY_R);
+    }
+    // Check standing clearance at the final resting spot
+    if (safe >= LOCAL.autoRollMinLen) {
+      const fx = this.pos.x + dir.x * safe, fz = this.pos.z + dir.z * safe;
+      const fg = ph.groundHeight(fx, fz, curY + MOVE.stepHeight);
+      if (!Number.isFinite(fg.y) || !ph.isFree(this.bounds(STAND_HEIGHT, { x: fx, y: fg.y + 0.04, z: fz }))) safe = 0;
+    }
+    // Stationary landing on a small place (0.8 m ledge, 3×3 m roof): skip rather than shorten if full length isn't clear
+    if (!moving && safe < fullDist - 0.05) return false;
+    if (safe < LOCAL.autoRollMinLen) return false;
+    this.autoRoll = true;
+    this.autoRollSpeed = speed;
+    this.autoRollDur = clamp(safe / speed, LOCAL.autoRollMinLen / speed, LOCAL.autoRollTime);
+    this.dashDir = { ...dir };
+    this.yaw = yawOf(dir);
+    this.crawling = false;
+    this.skimming = false;
+    this.landT = 0; // replaces the hard-landing stagger/anim
+    this.crouch();
+    this.denseBurst = this.denseAt;
+    this.dodgeInvulnerable = false;
+    this.setMode('dodge');
+    this.ctx.events.emit('dodge', { id: this.id, pos: { ...this.pos }, dir: { ...this.dashDir }, air: false });
+    return true;
   }
 
   /** Air dash: horizontal along the move input, else away from `wallN` (when on a wall), else facing. */
