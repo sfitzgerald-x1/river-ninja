@@ -3,13 +3,16 @@
 //  2. once woken he follows the player down (over the fallen fifth flight too) and up again; nobody heals, the battle never starts over
 //  3. while the player stays on the gallery the fight there is the one without `wandererLeaps`, step for step
 //  4. PRINT ONLY: the broken stretch and the low pockets under the stair, 30 s a place: does he come, does anybody shoot, the longest wait
-//  5. PRINT ONLY: each lookout's archer against a player pressed to her cover or hanging outside it, 10 s a place
+//  5. each lookout's archer, she alone alive, against a player pressed to her cover or hanging outside it, 10 s a place: she warns and hits him at both
+//     covers, and warns him on both sides (not on lookout 4's). The other 14 places are only printed
+//  5b. PRINT ONLY: those 14 with the lookout's red and the neighbouring lookouts' pairs alive too: who warns, and after how long
+//  5c. PRINT ONLY: what stands between lookout 4's archer and a player hanging from its two sides
 // THE PLAYER IS PINNED: put on his place before and after each step and healed. How he moves or grabs is not tested here.
 import { beforeAll, describe, expect, it } from 'vitest';
-import { BODY_SIZE, FIXED_DT, type AnimState, type Battle, type Level } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT, type AnimState, type Battle, type Level, type Solid } from '../../core/contract';
 import { boxCenter, distXZ, type Vec3 } from '../../core/math';
-import { bodyBox, PhysicsWorld } from '../../core/physics';
-import { ArcherActor } from '../../mechanics/archer/archer';
+import { bodyBox, isOpenRail, PhysicsWorld } from '../../core/physics';
+import { ARCHER_AI, ArcherActor } from '../../mechanics/archer/archer';
 import { arena } from '../../mechanics/archer/testkit';
 import { Battles } from '../../mechanics/enemies/battle';
 import { standsBy } from '../../mechanics/shared/battle';
@@ -27,6 +30,7 @@ import { WATCH_V2_FIGHT as F } from './watchV2Fight';
 const LONG = 1_800_000;
 const GROUP = 245, RONIN = 2156, SORCERER = 2157;
 const ARCHERS = [2144, 2145, 2146, 2147, 2148, 2149];
+const REDS = [2150, 2151, 2152, 2153, 2154, 2155];
 const TOP = [RONIN, SORCERER];
 const ALL = Array.from({ length: 18 }, (_, i) => 2140 + i);
 const DECK = W.gallery.y;
@@ -64,8 +68,9 @@ const only = (ids: readonly number[], edit: (b: Battle) => Battle = (b) => b): L
   spawns: { ...L.spawns, enemies: L.spawns.enemies.filter((e) => ids.includes(e.id)) },
 });
 
-interface StageOptions { edit?: (b: Battle) => Battle; pose?: AnimState }
-/** The real classes and the real battle runner; `pose`: a plain player held in that pose (off the ground), else the real one */
+interface StageOptions { edit?: (b: Battle) => Battle; pose?: AnimState; eyes?: number }
+/** The real classes and the real battle runner; `pose`: a plain player held in that pose (off the ground), else the real one.
+ *  `eyes`: the archer his camera is on, where more than one lives */
 function stage(ids: readonly number[], start: Vec3, o: StageOptions = {}) {
   const level = only(ids, o.edit);
   expect(level.spawns.enemies.map((e) => e.id).sort((a, b) => a - b), 'they are all in the level').toEqual([...ids].sort((a, b) => a - b));
@@ -77,8 +82,8 @@ function stage(ids: readonly number[], start: Vec3, o: StageOptions = {}) {
   const battles = new Battles(level);
   const ronin = w.enemies.find((e): e is WandererActor => e instanceof WandererActor) ?? null;
   const sorcerer = w.enemies.find((e): e is SorcererActor => e instanceof SorcererActor) ?? null;
-  const archer = w.enemies.find((e): e is ArcherActor => e instanceof ArcherActor) ?? null;
-  const looksAt = ronin ?? sorcerer ?? archer!;
+  const archer = w.enemies.find((e): e is ArcherActor => e instanceof ArcherActor && (o.eyes === undefined || e.id === o.eyes)) ?? null;
+  const looksAt = o.eyes === undefined ? ronin ?? sorcerer ?? archer! : archer!;
   const at: Vec3 = { ...start };
   let resets = 0;
   const pin = (): void => {
@@ -400,34 +405,142 @@ describe('row 4 (PRINT ONLY): 30 s on each place of the broken stretch and in th
   }, LONG);
 });
 
-describe('row 5 (PRINT ONLY): 10 s before each lookout\'s archer, she alone alive', () => {
-  const FOR = 10;
-  it('pressed to her cover, and hanging outside it', () => {
-    const { bay: B } = W, { radius, height } = BODY_SIZE.player, gap = radius + 0.01, off = radius + 0.03, hang = 0.1 + height;
-    const lines: string[] = [];
-    W.landings.forEach(({ y, r1 }, i) => {
-      const lip = r1 + B.deep, inner = W.landing.half - B.wall;
-      const spots: (Spot & { pose?: AnimState })[] = [
-        { name: 'at the front cover', pos: side(i, lip - B.wall - gap, 1.2, y) },
-        { name: 'at the side cover', pos: side(i, r1 + 0.5, -(inner - gap), y) },
-        // (the cover stands flush with the floor's edge: his hands are on its top. The last one is as low as if he held the floor itself)
-        { name: 'hangs from the front cover', pos: side(i, lip + off, 0, y + B.cover - hang), pose: 'ledgeHang' },
-        { name: 'hangs from the lower side', pos: side(i, r1 + 1, -(W.landing.half + off), y + B.cover - hang), pose: 'ledgeHang' },
-        { name: 'hangs from the upper side', pos: side(i, r1 + 1, W.landing.half + off, y + B.cover - hang), pose: 'ledgeHang' },
-        { name: 'hangs under the front floor edge', pos: side(i, lip + off, 0, y - hang), pose: 'ledgeHang' },
-      ];
-      for (const { name, pos, pose } of spots) {
-        const free = pose ? ph.isFree(bodyBox({ pos, radius, height })) : standable(pos);
-        const s = stage([ARCHERS[i]], pos, { pose }), a = s.archer!;
-        s.step(pos);
-        a.notice(s.w.ctx(), { ...pos }, 'group');
-        const from = s.w.sim.time;
-        s.stay(pos, FOR);
-        const told = s.warnings(a.id, from), hits = s.w.events('hit', (p) => p.targetId === s.w.player.id).length;
-        lines.push(`lookout ${i + 1}, ${name} ${show(pos)}${free ? '' : ' (NO ROOM FOR HIS BODY THERE)'}: ${told.length ? `WARNED, first after ${secs(told[0].time - from)} (${told.map((e) => String(e.p.kind)).join(', ')})` : 'NO WARNING'}; arrows ${s.w.releases(a.id).length}, hits ${hits}; battle ${s.state()}, she is ${a.awareness()} at ${show(a.pos)}`);
-      }
-    });
-    console.log(`[watch-sweeps] 5. ${FOR} s each:\n  ${lines.join('\n  ')}`);
+/** A place before lookout `i` (from 0). `at`: on his feet at a cover, or hanging before its front or from one of its sides */
+interface BaySpot extends Spot { i: number; at: 'cover' | 'front' | 'side'; pose?: AnimState }
+const baySpots = (): BaySpot[] => {
+  const { bay: B } = W, { radius, height } = BODY_SIZE.player, gap = radius + 0.01, off = radius + 0.03, hang = 0.1 + height;
+  return W.landings.flatMap(({ y, r1 }, i): BaySpot[] => {
+    const lip = r1 + B.deep, inner = W.landing.half - B.wall;
+    return [
+      { i, at: 'cover', name: 'at the front cover', pos: side(i, lip - B.wall - gap, 1.2, y) },
+      { i, at: 'cover', name: 'at the side cover', pos: side(i, r1 + 0.5, -(inner - gap), y) },
+      // (the cover stands flush with the floor's edge: his hands are on its top. The last one is as low as if he held the floor itself)
+      { i, at: 'front', name: 'hangs from the front cover', pos: side(i, lip + off, 0, y + B.cover - hang), pose: 'ledgeHang' },
+      { i, at: 'side', name: 'hangs from the lower side', pos: side(i, r1 + 1, -(W.landing.half + off), y + B.cover - hang), pose: 'ledgeHang' },
+      { i, at: 'side', name: 'hangs from the upper side', pos: side(i, r1 + 1, W.landing.half + off, y + B.cover - hang), pose: 'ledgeHang' },
+      { i, at: 'front', name: 'hangs under the front floor edge', pos: side(i, lip + off, 0, y - hang), pose: 'ledgeHang' },
+    ];
+  });
+};
+/** lookout 4: alone, its archer does not warn him on its sides (5c asks why) */
+const FOURTH = 3;
+/** The places where a lookout's archer alone has to answer him; the other 14 are 5b's */
+const alone = (q: BaySpot): boolean => q.at === 'cover' || (q.at === 'side' && q.i !== FOURTH);
+const label = ({ i, name, pos, pose }: BaySpot): string => {
+  const free = pose ? ph.isFree(bodyBox({ pos, radius: BODY_SIZE.player.radius, height: BODY_SIZE.player.height })) : standable(pos);
+  return `lookout ${i + 1}, ${name} ${show(pos)}${free ? '' : ' (NO ROOM FOR HIS BODY THERE)'}`;
+};
+/** s a place, in 5 and 5b */
+const BAY_FOR = 10;
+/** He is at `q`, `ids` alive, and the lookout's archer is told of him: `from` is that moment */
+const atBay = (q: BaySpot, ids: readonly number[]) => {
+  const s = stage(ids, q.pos, { pose: q.pose, eyes: ARCHERS[q.i] }), a = s.archer!;
+  s.step(q.pos);
+  a.notice(s.w.ctx(), { ...q.pos }, 'group');
+  const from = s.w.sim.time;
+  s.stay(q.pos, BAY_FOR);
+  return { s, a, from, hits: s.w.events('hit', (p) => p.targetId === s.w.player.id).length };
+};
+
+describe('row 5: 10 s before each lookout\'s archer, she alone alive', () => {
+  /** s until her first warning: at a cover; and hanging from a side, where she first tries for 2 s to get away from him (`ARCHER_AI.battleAtBay`) */
+  const WITHIN = { cover: 4, side: 6 };
+  it('she warns and hits him at her covers, and warns him on her sides (the other 14 places: PRINT ONLY)', () => {
+    const lines: string[] = [], wrong: string[] = [], asked = { cover: 0, side: 0 };
+    for (const q of baySpots()) {
+      const { s, a, from, hits } = atBay(q, [ARCHERS[q.i]]);
+      const told = s.warnings(a.id, from), first = told.length ? told[0].time - from : null;
+      const line = `${label(q)}: ${first !== null ? `WARNED, first after ${secs(first)} (${told.map((e) => String(e.p.kind)).join(', ')})` : 'NO WARNING'}; arrows ${s.w.releases(a.id).length}, hits ${hits}; battle ${s.state()}, she is ${a.awareness()} at ${show(a.pos)}`;
+      lines.push(line);
+      if (!alone(q) || q.at === 'front') continue;
+      asked[q.at]++;
+      if (first === null || first > WITHIN[q.at] + 1e-6 || (q.at === 'cover' && hits === 0)) wrong.push(line);
+    }
+    console.log(`[watch-sweeps] 5. ${BAY_FOR} s each:\n  ${lines.join('\n  ')}`);
     expect(ARCHERS).toEqual([...F.bays.archers]);
+    expect(asked, 'places asked for').toEqual({ cover: 12, side: 10 });
+    expect(wrong, `no warning within ${WITHIN.cover} s at a cover or ${WITHIN.side} s on a side, or no hit at a cover`).toEqual([]);
+  }, LONG);
+});
+
+describe('row 5b (PRINT ONLY): the 14 other places, the lookout\'s pair and the neighbouring lookouts\' pairs alive', () => {
+  it('who warns, and after how long', () => {
+    const lines: string[] = [], spots = baySpots().filter((q) => !alone(q));
+    for (const q of spots) {
+      const bays = [q.i - 1, q.i, q.i + 1].filter((k) => k >= 0 && k < ARCHERS.length);
+      const { s, from, hits } = atBay(q, bays.flatMap((k) => [ARCHERS[k], REDS[k]]));
+      const who = bays.flatMap((k) => ([['archer', ARCHERS[k]], ['red', REDS[k]]] as const).map(([what, id]) => {
+        const told = s.warnings(id, from), first = told.length ? told[0].time - from : null, name = `${k === q.i ? 'HIS LOOKOUT\'S' : `lookout ${k + 1}'s`} ${what} ${id}`;
+        // (a red stands by until the player's feet are on his landing or its stair, or he or his archer is struck: a hanging player wakes none)
+        return { first, text: `${name} ${first === null ? 'never' : `after ${secs(first)}, ${told.length} in all (${[...new Set(told.map((e) => String(e.p.kind)))].join(', ')})`}${s.waits(id) ? ' [still stands by]' : ''}` };
+      }));
+      const firsts = who.flatMap(({ first }) => (first === null ? [] : [first]));
+      lines.push(`${label(q)}: ${firsts.length ? `FIRST WARNING after ${secs(Math.min(...firsts))}` : 'NOBODY WARNS'}; hits ${hits}, battle ${s.state()}${s.resets() ? `, ${s.resets()} RESETS` : ''}\n    ${who.map(({ text }) => text).join('\n    ')}`);
+    }
+    console.log(`[watch-sweeps] 5b. ${BAY_FOR} s each:\n  ${lines.join('\n  ')}`);
+    expect(spots.length).toBe(14);
+    expect(REDS).toEqual([...F.bays.reds]);
+  }, LONG);
+});
+
+describe('row 5c (PRINT ONLY): what bars lookout 4\'s archer from a player hanging from its sides', () => {
+  it('from the corners of her box, from her post and from every place she looks for a line', () => {
+    const her = L.spawns.enemies.find((e) => e.id === ARCHERS[FOURTH])!, { min, max } = her.guardBox!, floor = her.pos.y;
+    const { radius: R, height: H } = BODY_SIZE.ninja, pad = R + 0.05;
+    /** every solid on the line, the nearest first; what she shoots through (`isOpenRail`) is left out, as in her own check */
+    const onLine = (from: Vec3, to: Vec3): { what: string; at: Vec3 }[] => {
+      const passed = new Set<Solid>(), out: { what: string; at: Vec3 }[] = [];
+      for (;;) {
+        const hit = ph.raycast(from, to, (q) => isOpenRail(q) || passed.has(q));
+        if (!hit) return out;
+        out.push({ what: hit.solid ? `${hit.solid.tag ?? hit.solid.material} ${hit.solid.id}` : 'the ground', at: hit.point });
+        if (!hit.solid) return out;
+        passed.add(hit.solid);
+      }
+    };
+    const told = (from: Vec3, to: Vec3): string => onLine(from, to).map((q) => `${q.what} at ${show(q.at)}`).join(', then ') || 'CLEAR';
+    /** her bow as she stands at `p` and faces `to` (ArcherActor.bowAt) */
+    const bowAt = (p: Vec3, to: Vec3): Vec3 => {
+      const yaw = yawToward(p, to);
+      return { x: p.x + Math.sin(yaw) * ARCHER_AI.bowForward, y: p.y + ARCHER_AI.bowHeight, z: p.z + Math.cos(yaw) * ARCHER_AI.bowForward };
+    };
+    const body = (p: Vec3) => ({ min: { x: p.x - R, y: p.y + 0.05, z: p.z - R }, max: { x: p.x + R, y: p.y + H, z: p.z + R } });
+    const room = (p: Vec3): boolean => Math.abs(ph.groundHeight(p.x, p.z, floor + 0.6).y - p.y) <= 0.35 && ph.isFree(body(p));
+    const count = (m: Map<string, number>, what: string): void => void m.set(what, (m.get(what) ?? 0) + 1);
+    const tally = (m: Map<string, number>): string => [...m].sort((a, b) => b[1] - a[1]).map(([what, n]) => `${what} x${n}`).join(', ') || '-';
+    const corners = (inset: number): Vec3[] => [min.x + inset, max.x - inset].flatMap((x) => [min.z + inset, max.z - inset].map((z): Vec3 => ({ x, y: floor, z })));
+    const spots = baySpots().filter((q) => q.i === FOURTH && q.at === 'side');
+    for (const q of spots) {
+      const feet = q.pos, chest: Vec3 = { ...feet, y: feet.y + BODY_SIZE.player.height * 0.6 }, lines: string[] = [];
+      const both = (name: string, from: Vec3): void => void lines.push(`${name}, from ${show(from)}`, `  to his chest: ${told(from, chest)}`, `  to his feet: ${told(from, feet)}`);
+      // (the box's own corners at her bow's height: its lower ones lie under the floor)
+      for (const c of corners(0)) both(`corner ${show(c)}`, { ...c, y: floor + ARCHER_AI.bowHeight });
+      for (const c of corners(pad)) both(`her bow, she in the corner at ${show(c)}${room(c) ? '' : ' (NO ROOM FOR HER THERE)'}`, bowAt(c, feet));
+      both(`her bow, she at her post ${show(her.pos)}`, bowAt(her.pos, feet));
+      const { a } = atBay(q, [her.id]);
+      both(`her bow where she is ${BAY_FOR} s after she was told of him, ${show(a.pos)}`, bowAt(a.pos, feet));
+      // the places she tries herself (ArcherActor.boxLineSpot): what is the first thing in her way from each, and what takes a place from her altogether
+      // (the rubble may do that without ever lying on a line)
+      let places = 0;
+      const first = new Map<string, number>(), taken = new Map<string, number>(), clear: Vec3[] = [];
+      for (let x = min.x + pad; x <= max.x - pad + 1e-6; x += 0.4) for (let z = min.z + pad; z <= max.z - pad + 1e-6; z += 0.4) {
+        const g = ph.groundHeight(x, z, floor + 0.6), p: Vec3 = { x, y: g.y, z };
+        if (Math.abs(g.y - floor) > 0.35) {
+          count(taken, `${g.solid?.tag ?? 'the ground'} (as her floor, ${(g.y - floor).toFixed(2)} m off)`);
+          continue;
+        }
+        if (!room(p)) {
+          for (const what of new Set(ph.querySolids(body(p)).map((o) => o.tag ?? o.material))) count(taken, what);
+          continue;
+        }
+        places++;
+        const [hit] = onLine(bowAt(p, feet), chest);
+        if (hit) count(first, hit.what);
+        else clear.push(p);
+      }
+      lines.push(`of the ${places} places she tries, ${clear.length} have a clear line to his chest${clear.length ? `: ${clear.map(show).join(' ')}` : ''}; first in the way from the others: ${tally(first)}`, `places taken from her by: ${tally(taken)}`);
+      console.log(`[watch-sweeps] 5c. ${label(q)}, his chest ${show(chest)}; her box x ${min.x} to ${max.x}, z ${min.z} to ${max.z}:\n  ${lines.join('\n  ')}`);
+    }
+    expect(spots.length).toBe(2);
   }, LONG);
 });
