@@ -31,7 +31,7 @@ import { AUTUMN_PATCHES_ON } from './journey/autumnPatches';
 import { AUTUMN_PATH_MAPLES_ON } from './journey/autumnPathMaples';
 import { BOSS_EXITS_ON } from './journey/bossExits';
 import { CAMPFIRES_OPEN } from './journey/campfiresOn';
-import { EMPRESS_WOODS_ON } from './journey/empressWoods';
+import { DEN_WAY_ON, EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { FAR_BANK_ON } from './journey/farBank';
 import { GATE_TOPS_ON } from './journey/gateTops';
 import { GATES_FORK_ON } from './journey/gatesFork';
@@ -52,6 +52,7 @@ import { FORK_BANK_ON } from './forkBank';
 import { KING_ROCK_ON } from './kingRock';
 import { PALACE_GROUND_ON } from './relief';
 import { RING_GROUND_ON } from './ringGround';
+import { SAKURA_BANK_ON } from './sakuraBank';
 import { SAKURA_GROUND_ON } from './sakuraGround';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
 
@@ -84,6 +85,7 @@ const LATER: Record<string, { on: boolean }> = {
   CLEAR_CROWNS_ON,
   CAMPFIRES_OPEN,
   DEN_ON,
+  DEN_WAY_ON,
   EMPRESS_DEN_ON,
   EMPRESS_WOODS_ON,
   FALLS_HILL_ON,
@@ -96,6 +98,7 @@ const LATER: Record<string, { on: boolean }> = {
   POND_CROSSING_ON,
   POND_SOUTH_ON,
   RING_GROUND_ON,
+  SAKURA_BANK_ON,
   SAKURA_GROUND_ON,
   SAKURA_MAZE_ON,
   WAYSTATION_SHRINE_GONE,
@@ -187,6 +190,13 @@ describe('with every palace switch off, nothing of the palace is left', () => {
   for (const name of Object.keys(LATER))
     it(`seed 1: ${name} alone changes the level — its switch hides nothing else`, T, async () => {
       set(true, false, false);
+      if (name === 'DEN_WAY_ON') {
+        DEN_ON.on = EMPRESS_WOODS_ON.on = true;
+        const base = await both(buildJourney(1));
+        DEN_WAY_ON.on = true;
+        expect(await both(buildJourney(1))).not.toBe(base);
+        return;
+      }
       LATER[name].on = true;
       expect(await both(buildJourney(1))).not.toBe(STRETCHED[0]);
     });

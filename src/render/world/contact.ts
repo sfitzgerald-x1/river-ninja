@@ -15,7 +15,7 @@ function packedTexture(bytes: Uint8Array, width: number, height: number) {
   return map;
 }
 
-export function contact(level: Level, field: T.CanvasTexture, solids = level.solids) {
+export function contact(level: Level, field: T.CanvasTexture, solids = level.solids, denWay?: PaintJob['level']['denWay']) {
   const { terrain, decor, backdrop } = level;
   const { cols, rows, originX, originZ, cellSize } = terrain;
   const w = (cols - 1) * cellSize, h = (rows - 1) * cellSize;
@@ -27,7 +27,7 @@ export function contact(level: Level, field: T.CanvasTexture, solids = level.sol
 
   const source = field.image as HTMLCanvasElement;
   const input = (): PaintJob => ({
-    level: { terrain: { ...terrain, paint: undefined }, decor, solids, backdrop }, width, height,
+    level: { terrain: { ...terrain, paint: undefined }, decor, solids, backdrop, denWay }, width, height,
     pool: source.getContext('2d')!.getImageData(0, 0, source.width, source.height).data,
     poolWidth: source.width, poolHeight: source.height,
   });
@@ -59,7 +59,7 @@ export function contact(level: Level, field: T.CanvasTexture, solids = level.sol
       };
       const job = input();
       worker.postMessage(job, [job.pool.buffer]);
-      paint(c, { terrain, decor, solids, backdrop }, true);
+      paint(c, { terrain, decor, solids, backdrop, denWay }, true);
     } catch {
       fallback();
     }

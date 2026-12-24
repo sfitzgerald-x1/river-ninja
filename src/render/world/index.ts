@@ -67,6 +67,7 @@ import { paddies, plantRice, terraceWash } from './paddies';
 import { Grove, upright } from './grove';
 import { campfireCherry } from './campfireCherry';
 import { denCarpet, denMaple } from './denMaple';
+import { denWay, pressedGrass } from './denWay';
 import { STRETCH_OF } from '../../world/stretch';
 import { trunkBaseRadius } from '../../world/trunks';
 import { StemBatches, SHADOW_LAYER } from './stems';
@@ -232,7 +233,7 @@ export class InkWorldRenderer implements WorldRenderer {
       wash.uniforms.glade={ value: new T.Vector4(tree.x,tree.z,fire.x,fire.z) };
     }
     const crossing=gateBridge(level), solids=crossing?.solids ?? level.solids;
-    Object.assign(wash.uniforms, contact(level, field, solids));
+
     const hunt=huntFloor(level);
     const snow=hunt && snowFloor(level,hunt);
     const paths = new WalkingPaths(level.paths,level.solids,snow);
@@ -241,6 +242,9 @@ export class InkWorldRenderer implements WorldRenderer {
     const lines=ways.filter(p=>p.surface==='earth' && forestWay(p.id) && snow?.trails.includes(p.id));
     const pressed=new Set(lines.map(p=>p.id));
     const pathMap = paths.texture(level.terrain, solids, level.rivers,stand?.roots,id=>pressed.has(id));
+    const way=pathMap ? denWay(level.decor) : undefined;
+    Object.assign(wash.uniforms, contact(level, field, solids, way));
+    if(way) wash.defines.DEN_WAY=1;
     if(stand) {
       wash.defines.CANE_FLOOR=1;
       const apron=new T.Box2();
@@ -479,6 +483,8 @@ export class InkWorldRenderer implements WorldRenderer {
       }
     }
     for (const z of level.zones) if (z.kind === 'climb' && z.tag !== 'vine') batch(z.box.min, f => f.ladder(z));
+    if(way) for(let i=1;i<way.length;i++)
+      batch(way[i],f=>f.litter(pressedGrass(way[i-1],way[i],terrain,paths),true),true);
     for(const patch of verge(level,paths,terrain)) batch(patch,f=>{
       f.litter(litter(patch,paths,terrain));
       if(patch.seed%3===0) f.shingle([{...patch,size:.21+.023*(patch.seed%11)}],terrain);
