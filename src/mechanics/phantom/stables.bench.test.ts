@@ -36,7 +36,7 @@ interface Fight {
   twoTellSteps: number; twoTellLongest: number;
   closePairs: { at: number; gap: number; a: string; b: string }[];
   outsiders: string[]; healed: number;
-  casts: number; rains: number; midCastStars: number;
+  casts: number; rains: number; midCastStars: number; rings: number; ringBalls: number;
 }
 
 function one(base: Level, who: 'decent' | 'ordinary', seed: number): Fight {
@@ -61,8 +61,9 @@ function one(base: Level, who: 'decent' | 'ordinary', seed: number): Fight {
   }
   const allNow = () => (sim.actors as Actor[]).filter((a) => a !== player);
   const him = stretchPlayerV4(who, { eye, seed, physics: sim.physics, view: (id) => viewOf(allNow())(id) });
-  const o: Fight = { player: who, seed, end: 'no end', secs: 0, fightSecs: 0, left: 0, lost: 0, killer: null, by: {}, unwarned: [], twoTellSteps: 0, twoTellLongest: 0, closePairs: [], outsiders: [], healed: 0, casts: 0, rains: 0, midCastStars: 0 };
-  let events: BenchEvent[] = [], hp = HEARTS, struck = 0, fightAt: number | null = null, twoRun = 0, wasRain = false;
+  const o: Fight = { player: who, seed, end: 'no end', secs: 0, fightSecs: 0, left: 0, lost: 0, killer: null, by: {}, unwarned: [], twoTellSteps: 0, twoTellLongest: 0, closePairs: [], outsiders: [], healed: 0, casts: 0, rains: 0, midCastStars: 0, rings: 0, ringBalls: 0 };
+  let events: BenchEvent[] = [], hp = HEARTS, struck = 0, fightAt: number | null = null, twoRun = 0, wasRain = false, wasCage = false;
+  const seenRingBalls = new Set<number>();
   let lastHit: { at: number; by: number } | null = null;
   const warnedAt = new Map<number, number>(), outSet = new Set<string>();
   sim.events.onAny((type, p) => events.push({ type: type as never, p: p as unknown as Record<string, unknown>, time: sim.time }));
@@ -117,6 +118,14 @@ function one(base: Level, who: 'decent' | 'ordinary', seed: number): Fight {
     const isRain = !!(sorcView && sorcView.castPattern === 'fan' && (sorcView.castPhase === 'charge' || sorcView.castPhase === 'release'));
     if (isRain && !wasRain) o.rains++;
     wasRain = isRain;
+    const isCage = !!(sorcView && sorcView.castPattern === 'cage' && (sorcView.castPhase === 'charge' || sorcView.castPhase === 'release'));
+    if (isCage && !wasCage) o.rings++;
+    wasCage = isCage;
+    if (isCage) {
+      for (const p of sim.projectiles()) {
+        if (p.kind === 'fireBolt' && (p as B).ownerId === SORC_ID && !seenRingBalls.has(p.id)) { seenRingBalls.add(p.id); o.ringBalls++; }
+      }
+    }
     if (liveFour.filter((a) => a.view().telegraph !== undefined).length > 1) { o.twoTellSteps++; twoRun++; o.twoTellLongest = Math.max(o.twoTellLongest, +(twoRun * FIXED_DT).toFixed(2)); }
     else twoRun = 0;
     const now = Math.max(0, player.hp()), back = now - (hp - struck);
@@ -147,7 +156,7 @@ it.runIf(env.STABLES_BENCH === '1')('the stables\' yard, fought by both frozen p
     const twoFights = all.filter((f) => f.twoTellSteps > 0).length, maxTwo = Math.max(...all.map((f) => f.twoTellLongest));
     const closeFights = all.filter((f) => f.closePairs.length > 0).length, closeN = all.reduce((a, f) => a + f.closePairs.length, 0);
     const outFights = all.filter((f) => f.outsiders.length > 0).length;
-    say(`${who}: WON ${won.length} of ${all.length}, died ${all.filter((f) => f.end === 'died').length}, no end ${all.filter((f) => f.end === 'no end').length} | sorcerer: casts ${all.reduce((a, f) => a + f.casts, 0)}, rains ${all.reduce((a, f) => a + f.rains, 0)} (in ${all.filter((f) => f.rains > 0).length} fights), mid-cast shurikens ${all.reduce((a, f) => a + f.midCastStars, 0)} | hearts lost: median ${med(all.map((f) => f.lost))}, worst ${Math.max(...all.map((f) => f.lost))} (of won, left median ${med(won.map((f) => f.left))}, worst ${won.length ? Math.min(...won.map((f) => f.left)) : '-'}) | fight secs: median ${med(all.map((f) => f.fightSecs))}, worst ${Math.max(...all.map((f) => f.fightSecs))} | hits without warning: ${unw} | two warnings open at once: ${twoFights} of ${all.length} (longest ${maxTwo} s) | two hits <= 1 s apart from different foes: ${closeN} in ${closeFights} fights | outsiders: ${outFights} | hearts lost to: ${kinds.map((k) => `${k} ${all.reduce((a, f) => a + (f.by[k] ?? 0), 0)}`).join(', ') || 'none'} | healed ${all.reduce((a, f) => a + f.healed, 0)}`);
+    say(`${who}: WON ${won.length} of ${all.length}, died ${all.filter((f) => f.end === 'died').length}, no end ${all.filter((f) => f.end === 'no end').length} | sorcerer: casts ${all.reduce((a, f) => a + f.casts, 0)}, rains ${all.reduce((a, f) => a + f.rains, 0)} (in ${all.filter((f) => f.rains > 0).length} fights), rings ${all.reduce((a, f) => a + f.rings, 0)} (balls in ring: ${all.reduce((a, f) => a + f.ringBalls, 0)}), mid-cast shurikens ${all.reduce((a, f) => a + f.midCastStars, 0)} | hearts lost: median ${med(all.map((f) => f.lost))}, worst ${Math.max(...all.map((f) => f.lost))} (of won, left median ${med(won.map((f) => f.left))}, worst ${won.length ? Math.min(...won.map((f) => f.left)) : '-'}) | fight secs: median ${med(all.map((f) => f.fightSecs))}, worst ${Math.max(...all.map((f) => f.fightSecs))} | hits without warning: ${unw} | two warnings open at once: ${twoFights} of ${all.length} (longest ${maxTwo} s) | two hits <= 1 s apart from different foes: ${closeN} in ${closeFights} fights | outsiders: ${outFights} | hearts lost to: ${kinds.map((k) => `${k} ${all.reduce((a, f) => a + (f.by[k] ?? 0), 0)}`).join(', ') || 'none'} | healed ${all.reduce((a, f) => a + f.healed, 0)}`);
   }
   say(`warnings not in v4b table: ${[...unknown].join(', ') || 'none'}`);
   expect(true).toBe(true);
