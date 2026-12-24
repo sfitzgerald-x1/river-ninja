@@ -1,5 +1,5 @@
 import type { Matrix4 } from 'three';
-import type { Brush } from './model';
+import type { Brush, Ring } from './model';
 
 const { sin, cos, max } = Math;
 const cloth = 0, binding = 8, selvedge = 70;
@@ -15,6 +15,57 @@ export function fitShinWrap(matrix: Matrix4, wall: number) {
   const slope = (ankle - knee) / (.402 - .035);
   e[14] -= knee - .035 * slope;
   e[6] -= slope;
+}
+
+// One soft shell from the nape over the brow, then turn the cloth back
+// inside the opening. The lower half tucks inside the existing neck wrap.
+export function playerHood(b: Brush) {
+  b.joint = 'hood';
+  const depth = 0;
+  // Fore/aft, half width, crown, lower edge, ease left in the folds.
+  const rows = [
+    [-.329, .002, .094, .09, 0],
+    [-.298, .175, .242, -.114, .44],
+    [-.218, .292, .337, -.222, .9],
+    [-.115, .354, .395, -.29, 1],
+    [.014, .37, .408, -.306, 1],
+    [.145 + .021 * depth, .359, .392, -.299, .89],
+    [.253 + .044 * depth, .337, .346, -.254, .68],
+    [.337 + .061 * depth, .309, .296, -.213, .54],
+    [.381 + .071 * depth, .282, .254, -.197, .35],
+    [.358 + .071 * depth, .263, .232, -.179, .22],
+    [.215, .228, .181, -.155, 0],
+  ];
+  b.playerRows(cloth, 36, rows.length, .009, (a, i) => {
+    const [z, w, top, hem, ease] = rows[i];
+    const x = -sin(a), y = cos(a), below = max(0, -y);
+    const fold = ease * (.013 * sin(5 * a + 3 * z) + .007 * sin(8 * a - 4 * z + .65));
+    const brim = max(0, (i - 4) / 5);
+    const crown = max(0, y) * ease;
+    return [
+      x * (w + fold + .031 * depth * crown) * (1 - .4 * below * below),
+      (top + hem) * .5 + y * ((top - hem) * .5 + fold) - .033 * brim * x * x + .016 * depth * crown,
+      z + fold * .55 + brim * (.047 * y - .128 * below - .04 * x * x) + z * .31 * depth * crown,
+    ];
+  });
+
+  // Two loaded brush strokes on the recessed mask. Break each outer end
+  // into finer hairs; leave the centre black even at chase distance.
+  const black = 3, ivory = 4;
+  b.oval(black, 0, .018, .113, .315, .276, .238, 0, 28);
+  for (const side of [-1, 1]) {
+    const stroke = (path: [number, number, number][], color = ivory) => {
+      const z = color === ivory ? .362 : .371;
+      const rings: Ring[] = path.map(([x, y, r]) => [side * x, y, z - 1.3 * x * x, r, .003]);
+      b.loft(color, rings, 6, 0, [0, 1, 0]);
+    };
+    stroke([[.058, .042, .0005], [.092, .041, .014], [.123, .048, .02],
+      [.151, .059, .014], [.171, .071, .008], [.202, .091, .0005]]);
+    stroke([[.096, .034, .001], [.142, .042, .005], [.162, .05, .003], [.19, .063, .0005]]);
+    stroke([[.119, .057, .001], [.147, .072, .005], [.196, .096, .0005]]);
+    stroke([[.128, .052, .002], [.169, .071, .004], [.216, .081, .0005]]);
+    stroke([[.081, .042, .0004], [.124, .045, .002], [.158, .061, .003], [.191, .075, .0005]], black);
+  }
 }
 
 function jacket(b: Brush) {
