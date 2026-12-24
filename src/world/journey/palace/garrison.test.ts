@@ -198,7 +198,7 @@ describe("the palace fortress's garrison (seed 1)", () => {
     const court: Record<number, string> = { 502: 'KD', 507: 'K5', 514: 'K8', 517: 'K9' };
     expect([...new Set(ours.filter((e) => e.ambush && !WAITERS[e.id]).map((e) => e.groupId))].sort()).toEqual([502, 507, 514, 517]);
     // (not there until they rise: every member of the three courts' groups; his doors' three, and everyone else on the level, are)
-    expect(L.spawns.enemies.filter((e) => e.ambush?.unseen).map((e) => e.id)).toEqual(ours.filter((e) => [502, 507, 517].includes(e.groupId)).map((e) => e.id));
+    expect(L.spawns.enemies.filter((e) => e.ambush?.unseen && e.groupId !== 345).map((e) => e.id)).toEqual(ours.filter((e) => [502, 507, 517].includes(e.groupId)).map((e) => e.id)); // (345: the campfire's two whites wait unseen as well)
     const bad: string[] = [];
     for (const [g, id] of Object.entries(court)) {
       const es = ours.filter((e) => e.groupId === +g), a = es[0].ambush!, r = RISERS[+g];
