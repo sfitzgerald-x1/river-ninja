@@ -586,6 +586,8 @@ export class NavGraph {
     this.work = 0;
     // the query's context for relax() (fields, not a closure: one shared, optimisable method)
     this.qGen = gen;
+    this.qFrom = from;
+    this.qStart = start;
     this.qHk = hk;
     this.qTarget = target;
     this.qGroundN = this.gCount;
@@ -634,9 +636,16 @@ export class NavGraph {
     const target = this.qTarget;
     const hk = this.qHk;
     const onGround = surf === GROUND;
+    const detour = onGround ? PURSUIT.walkDetour : 1; // (the cost keeps its exact form: (d × detour) / speed)
+    // Triangle-inequality dominance: when the query began on GROUND and a path returns to GROUND at `fromPos` with cost
+    // `base >= walk(start, fromPos)`, every ground link was already relaxed from `start` at equal or lower cost — skip
+    // re-relaxing all `qGroundN` ground links (prevents exhausting `routeWork = 4000` in dense villages / forts / gardens).
+    if (onGround && parent !== -1 && this.qFrom === GROUND) {
+      const direct = (hypot2(this.qStart.x - fromPos.x, this.qStart.z - fromPos.z) * detour) / NINJA.chaseSpeed;
+      if (base >= direct - 1e-6) return;
+    }
     const list = onGround ? NO_LINKS : (this.out.get(surf) ?? NO_LINKS);
     const count = onGround ? this.qGroundN : list.length;
-    const detour = onGround ? PURSUIT.walkDetour : 1; // (the cost keeps its exact form: (d × detour) / speed)
     const R2 = 2 * R;
     // (distances through hypot2: Math.hypot bit for bit, no boxed arguments or result)
     for (let i = 0; i < count; i++) {
@@ -677,6 +686,8 @@ export class NavGraph {
     }
   }
   private qGen = 0;
+  private qFrom = GROUND;
+  private qStart: Vec3 = { x: 0, y: 0, z: 0 };
   private qHk = 0;
   private qTarget: Vec3 = { x: 0, y: 0, z: 0 };
   private qGroundN = 0;
