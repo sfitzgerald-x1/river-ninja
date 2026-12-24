@@ -300,6 +300,16 @@ const SEEK_ROUND: readonly (readonly [number, number])[] = (() => {
 })();
 /** The player's own heavy strokes: not Fire, not anything thrown. */
 const MELEE_THROWS: ReadonlySet<HitInfo['kind']> = new Set<HitInfo['kind']>(['heavy', 'swipe', 'spin', 'drop']);
+/** Where overOpenGround looks under a deck: at the place itself, then 1 m to each side (he may stand on the rim, or right over a pillar). */
+const UNDER_DECK: readonly (readonly [number, number])[] = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]];
+/** A place the ordinary or the higher map (`high`), in its generation `gen`, has said no to, and the map with two floors a place is asked about;
+ *  `twoGen`: that one's own generation. */
+interface Second {
+  at: Vec3;
+  high: boolean;
+  gen: number;
+  twoGen: number;
+}
 /** Where knownFloor looks next, and what its legs did not get to. */
 interface FloorSeek {
   seek: number;
@@ -317,6 +327,9 @@ interface Way {
   high?: boolean;
   /** The planner's generation it was made in (a gate opened or closed since: void). */
   gen: number;
+  /** Found on the map with two floors a place, in this generation of it. `high` and `gen` are then those of the map that had said no: a way
+   *  given up is refused in that one's terms. */
+  twoGen?: number;
   /** The shortest length left so far, and s since that last shrank. */
   best: number;
   stuck: number;
@@ -355,6 +368,8 @@ interface Home {
   none: boolean;
   /** Asked of the higher map: settled when a question begins. */
   high: boolean;
+  /** Asked of the map with two floors a place: that one has said no, and it stands on a deck over open ground. */
+  two: boolean;
   /** After a "no": the place knownFloor looks at next; 0: not yet looked, -1: done. */
   seek: number;
   /** Floors knownFloor chose and its legs did not get to (a mate, a wall no probe saw): another one the next time. */
@@ -2685,6 +2700,14 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** The higher map (GRID.deckHigh): only for one who stands more than deckAbove over the ground, on a roof over a platform. */
   private highGround: GroundPlanner | null = null;
   private highPlan: WayPlanner | null = null;
+  /** The map with two floors a place, for a player on a deck over open ground (a raised path). NEVER asked first: only what one of the two
+   *  above has said no to (askTwo). */
+  private twoGround: GroundPlanner | null = null;
+  private twoPlan: WayPlanner | null = null;
+  /** The question is with that map, from one of theirs saying no until its own answer. */
+  private second: Second | null = null;
+  /** What it last found a way for. */
+  private byTwo: Second | null = null;
   /** The higher map does not know the floor under it (a platform with the roof over it): first to the nearest it knows, then the question. */
   private toMap: (FloorSeek & { spot: Vec3 | null; until: number; there: boolean }) | null = null;
   /** s it has stood still on a solid (stepsIn), and the place it steps in to. */
@@ -2706,6 +2729,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.toMap = null;
     this.replan = null;
     this.wayAsk.held = null;
+    this.second = null;
   }
   private refuseWay(at: Readonly<Vec3>, gen: number, from: Vec3 | null, high: boolean): void {
     this.dropWay();
@@ -2745,9 +2769,14 @@ export class BanditActor implements EnemyActor, HoldMember {
     const high = this.standsHigh(ctx, at);
     const ground = high ? (this.highGround ??= gentlePlanner(ctx.physics, R, this.stand, GRID.maxRise, true)) : (this.wayGround ??= gentlePlanner(ctx.physics, R, this.stand, GRID.maxRise));
     const gen = ground.sync();
-    if (high !== this.askedHigh) this.wayAsk.held = null; // (a question put to the other map)
-    this.askedHigh = high;
-    const stale = !!this.way && (this.way.gen !== gen || !!this.way.high !== high);
+    if (this.second && this.second.twoGen !== this.twoGround!.sync()) this.second = this.wayAsk.held = null; // (a gate: the first map may know a way now)
+    // (while the second question is open the first is answered already, for the place it was asked about, whichever map that was)
+    if (!this.second) {
+      if (high !== this.askedHigh) this.wayAsk.held = null; // (a question put to the other map)
+      this.askedHigh = high;
+    }
+    const byTwo = this.way?.twoGen !== undefined; // (good until a gate moves, whichever of the other two maps he now stands on)
+    const stale = !!this.way && (byTwo ? this.way.twoGen !== this.twoGround!.sync() : this.way.gen !== gen || !!this.way.high !== high);
     if (stale) this.replan ??= { at: { ...this.way!.at }, until: Infinity };
     const no = this.wayRefused;
     // (on a roof 3 m wide he never moves on by wayMoved: there a no, or a few shoves off the stair, hold for wayRetry s only)
@@ -2757,10 +2786,15 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     // (he has moved on up there, or a gate has opened or closed somewhere: asked anew, the old way walked until the answer comes.
     // After a gate also half-way up, where he is no longer `above`: dropped there, it would walk off the stair's side)
-    if (high && above && !this.wayRefused && !this.wayAsk.held && !this.way?.high && this.grounded) {
+    // (up on such a deck, or at the head of its stair, the higher map does not know the floor under it: on a way of the other map, or just off one,
+    // it would be walked back down to a floor that map knows, for the same no as before)
+    const led = this.byTwo;
+    const told = byTwo || (!!led && led.high === high && led.gen === gen && dist3(at, led.at) <= BANDIT_AI.wayMoved);
+    if (high && above && !told && !this.second && !this.wayRefused && !this.wayAsk.held && !this.way?.high && this.grounded) {
       const off = this.ontoMap(ctx, ground);
-      if (off === null) this.refuseWay(at, gen, { ...this.pos }, high); // (no such floor near by)
-      else if (off) {
+      if (off === null) {
+        if (!this.askTwo(ctx, at, gen, high)) this.refuseWay(at, gen, { ...this.pos }, high); // (no such floor near by)
+      } else if (off) {
         this.way = null;
         this.releaseMelee();
         this.wantYaw = yawToward(this.pos, at);
@@ -2768,10 +2802,10 @@ export class BanditActor implements EnemyActor, HoldMember {
       }
     }
     if ((above || this.replan) && !this.wayRefused && (!this.way || stale || dist3(at, this.way.at) > BANDIT_AI.wayMoved)) this.askWay(ctx, at, t ? t.actor : null, gen, high);
-    else this.wayAsk.held = null;
+    else this.wayAsk.held = this.second = null;
     if (this.way && t && this.strikesFromStair(ctx, this.way, at)) return true;
     if (this.way) return this.walkWay(ctx, this.way, at);
-    if (this.toMap?.there && this.wayAsk.held) {
+    if (this.toMap?.there && (this.wayAsk.held || this.second)) {
       this.wish = { x: 0, z: 0 }; // (it stands where the answer will begin)
       this.jumpWish = false;
       this.wantYaw = yawToward(this.pos, at);
@@ -2851,7 +2885,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       }
       this.inTo = null;
       // (what it was told of the way up while it hung there was about a place over nothing: asked again from here)
-      this.wayAsk.held = null;
+      this.wayAsk.held = this.second = null;
       this.wayRefused = null;
     }
     const still = this.grounded && this.onSolid && !this.ledged && this.action === 'none' && Math.hypot(this.vel.x, this.vel.z) < 0.1 && this.findsWays();
@@ -2865,6 +2899,36 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** A floor higher over the ground than the ordinary map knows? */
   private standsHigh(ctx: SimContext, q: Readonly<Vec3>): boolean {
     return q.y - ctx.physics.terrainHeight(q.x, q.z) > GRID.deckAbove;
+  }
+  /** Is `q` on a deck with ground under it that this body could stand on? (The two maps that keep one floor a place know only that ground.)
+   *  Asked only after a no. */
+  private overOpenGround(ctx: SimContext, q: Readonly<Vec3>): boolean {
+    for (const [dx, dz] of UNDER_DECK) {
+      const x = q.x + dx;
+      const z = q.z + dz;
+      let g = ctx.physics.groundHeight(x, z, q.y + 0.05, this.groundOut);
+      if (!g.solid || q.y - g.y > MOVE.stepHeight) continue;
+      // down through what the deck is made of (boards on a beam), as thick as that is
+      for (let n = 0; n < 3 && g.solid; n++) {
+        const under: number = g.solid.box.min.y;
+        g = ctx.physics.groundHeight(x, z, under, this.groundOut);
+        if (under - g.y < this.stand) continue;
+        const feet = { x, y: g.y, z };
+        // (something may stand there and reach up INTO the deck: the look down passes that over)
+        if (!hazardFor(ctx.physics, feet, R, this.stand) && ctx.physics.isFree(bodyBox({ pos: { x, y: feet.y + MOVE.stepHeight + 0.02, z }, radius: R * 0.9, height: this.stand - MOVE.stepHeight - 0.05 }))) return true;
+        break;
+      }
+    }
+    return false;
+  }
+  /** One of today's maps (`high`, `gen`) has said no to `at`: if that is a deck over open ground, the same question goes to the map with two
+   *  floors a place, from the next step on. False: it is not one, and the no stands. */
+  private askTwo(ctx: SimContext, at: Readonly<Vec3>, gen: number, high: boolean): boolean {
+    if (!this.overOpenGround(ctx, at)) return false;
+    const ground = (this.twoGround ??= gentlePlanner(ctx.physics, R, this.stand, GRID.maxRise, true, 2));
+    this.second = { at: { ...at }, high, gen, twoGen: ground.sync() };
+    if (this.toMap) this.toMap.there = true; // (it stands where it is until the answer)
+    return true;
   }
   /** May it ask a planner of its own for a way (up to him, or home)? Never in a Bandit King's squad (pursuing or not), never a
    *  squad's leader (the lieutenant has his own rule for a perch). */
@@ -2883,10 +2947,14 @@ export class BanditActor implements EnemyActor, HoldMember {
    *  both on their feet (from the top of a jump there is never a way); `foe` null: it does not perceive him, only knows the place. */
   private askWay(ctx: SimContext, at: Readonly<Vec3>, foe: Actor | null, gen: number, high: boolean): void {
     if (!this.wayAsk.held && (!(this.grounded && (!foe || foe.view().grounded)) || !mayAsk(ctx))) return;
-    const plan = high ? (this.highPlan ??= wayPlannerOf(this.highGround!)) : (this.wayPlan ??= wayPlannerOf(this.wayGround!));
-    const from = this.wayAsk.held?.from ?? { ...at };
+    const two = this.second;
+    const plan = two ? (this.twoPlan ??= wayPlannerOf(this.twoGround!)) : high ? (this.highPlan ??= wayPlannerOf(this.highGround!)) : (this.wayPlan ??= wayPlannerOf(this.wayGround!));
+    const from = this.wayAsk.held?.from ?? { ...(two ? two.at : at) };
     const r = wayOnFoot(this.wayAsk, plan, from, this.pos, ctx.time, GRID.stairRise + 0.1);
     if (r === 'unknown') return;
+    if (!two && r === 'none' && this.askTwo(ctx, from, gen, high)) return;
+    // (a no of the second map's is kept in the first one's terms: neither is asked again before those are met)
+    if (two) ({ gen, high } = two);
     if (r === 'none' || r === 'unproven') {
       this.refuseWay(from, gen, r === 'none' ? { ...this.pos } : null, high);
       return;
@@ -2900,7 +2968,9 @@ export class BanditActor implements EnemyActor, HoldMember {
     let i = 0;
     while (i + 1 < path.length && !path[i].tight && !path[i + 1].tight && distXZ(this.pos, path[i + 1]) < distXZ(this.pos, path[i])) i++;
     this.replan = null;
-    this.way = { at: { ...from }, high, path, i, gen, best: distXZ(this.pos, path[i]) + path[i].rest, stuck: 0, round: false };
+    this.second = null;
+    if (two) this.byTwo = two;
+    this.way = { at: { ...from }, high, path, i, gen, twoGen: two?.twoGen, best: distXZ(this.pos, path[i]) + path[i].rest, stuck: 0, round: false };
     this.resetStuck();
     this.detour = null; // (one from before would call it off the stair at the top)
   }
@@ -3061,6 +3131,9 @@ export class BanditActor implements EnemyActor, HoldMember {
   private homeHigh: GroundPlanner | null = null;
   private homeHighPlan: WayPlanner | null = null;
   private homePlan: WayPlanner | null = null;
+  /** …and the one with two floors a place, for one on a deck over open ground whom neither has got home. */
+  private homeTwo: GroundPlanner | null = null;
+  private homeTwoPlan: WayPlanner | null = null;
   private readonly homeAsk = newWayAsker();
 
   private dropHome(): void {
@@ -3084,7 +3157,7 @@ export class BanditActor implements EnemyActor, HoldMember {
    * Where the straight walk works this asks nothing and makes nothing.
    */
   private goHome(ctx: SimContext): boolean {
-    if (!this.home) this.walkStraight((this.home = { stage: 'straight', way: null, spot: null, until: 0, next: -Infinity, near: 0, rim: 0, stall: 0, tries: 0, none: false, high: false, seek: 0, failed: [] }));
+    if (!this.home) this.walkStraight((this.home = { stage: 'straight', way: null, spot: null, until: 0, next: -Infinity, near: 0, rim: 0, stall: 0, tries: 0, none: false, high: false, two: false, seek: 0, failed: [] }));
     const h = this.home;
     if (h.stage === 'wait') {
       if (ctx.time < h.until) return this.waitHome(h, h.until, h.none);
@@ -3131,6 +3204,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     return this.askHome(ctx, h);
   }
   private homeMap(ctx: SimContext, h: Home): GroundPlanner {
+    if (h.two) return (this.homeTwo ??= gentlePlanner(ctx.physics, R, this.stand, BANDIT_AI.maxDrop, true, 2));
     if (h.high) return (this.homeHigh ??= gentlePlanner(ctx.physics, R, this.stand, BANDIT_AI.maxDrop, true));
     return (this.homeGround ??= gentlePlanner(ctx.physics, R, this.stand, BANDIT_AI.maxDrop));
   }
@@ -3138,6 +3212,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     h.stage = 'ask';
     h.tries = 0;
     h.high = this.standsHigh(ctx, this.pos);
+    h.two = false;
     h.seek = 0;
     h.spot = this.stepHolding(ctx);
     h.until = ctx.time + BANDIT_AI.wayGiveUp;
@@ -3167,14 +3242,19 @@ export class BanditActor implements EnemyActor, HoldMember {
       const q = this.knownFloor(ctx, this.homeMap(ctx, h), h);
       if (q === undefined) return true;
       h.seek = -1;
-      if (!q) return this.waitHome(h, h.next, true);
+      if (!q) {
+        if (h.two || !this.findsWays() || !this.overOpenGround(ctx, this.pos)) return this.waitHome(h, h.next, true);
+        h.two = true; // (that map has given up: the same question once more, to the one that knows the deck)
+        h.seek = h.tries = 0;
+        return true;
+      }
       h.spot = q; // (there first, then the question again)
       h.until = ctx.time + distXZ(this.pos, q) / BANDIT.walkSpeed + 1;
       return true;
     }
     if (!this.homeAsk.held && (!this.grounded || !mayAsk(ctx))) return true;
     const ground = this.homeMap(ctx, h);
-    const plan = h.high ? (this.homeHighPlan ??= wayPlannerOf(ground, true)) : (this.homePlan ??= wayPlannerOf(ground, true));
+    const plan = h.two ? (this.homeTwoPlan ??= wayPlannerOf(ground, true)) : h.high ? (this.homeHighPlan ??= wayPlannerOf(ground, true)) : (this.homePlan ??= wayPlannerOf(ground, true));
     const gen = ground.sync();
     const from = this.homeAsk.held?.from ?? { ...this.pos };
     // (a level may give a post's height a little off its floor)
@@ -3207,12 +3287,13 @@ export class BanditActor implements EnemyActor, HoldMember {
    * The planner said no, and perhaps only because it does not know the floor it stands on: it keeps ONE floor a place, and of a landing
    * over open ground that is the ground. The nearest floor it does know, straight across what holds it (the top of the stair it came
    * up by); null: it stands on a known one, or there is none within 6 m; undefined: not yet looked at all (four places a step).
+   * (Its own height goes with every look: a map with two floors a place answers for the one it stands on, the others take no notice.)
    */
   private knownFloor(ctx: SimContext, g: GroundPlanner, h: FloorSeek): Vec3 | null | undefined {
     const i = Math.round(this.pos.x / GRID.cell);
     const j = Math.round(this.pos.z / GRID.cell);
     if (h.seek === 1) {
-      const own = g.look(i, j, ctx.time);
+      const own = g.look(i, j, ctx.time, this.pos.y);
       if (!own) return undefined;
       if (own.ok && Math.abs(own.y - this.pos.y) <= GRID.maxRise) {
         // (on a rim, half over the steps below: the grid has it on those steps already, and the first leg from up here is deeper than any
@@ -3228,7 +3309,7 @@ export class BanditActor implements EnemyActor, HoldMember {
         h.failed = []; // (none left: all of them again the next time)
         return null;
       }
-      const c = g.look(i + SEEK_ROUND[k][0], j + SEEK_ROUND[k][1], ctx.time);
+      const c = g.look(i + SEEK_ROUND[k][0], j + SEEK_ROUND[k][1], ctx.time, this.pos.y);
       if (!c) return undefined; // (the step's cells are spent: here again on the next)
       if (c.ok && !h.failed.some((q) => distXZ(q, c) < 0.5) && this.stepsAlong(ctx, this.pos, c, true)) return { x: c.x, y: c.y, z: c.z };
     }
