@@ -9,8 +9,10 @@
 // jumping straight to Shot E with the temple gate shut. A save already inside/past the garden never starts it.
 // After a death, stepping onto the same trigger at the bottom of the steps skips Shots A–D and starts Spring directly.
 
-import type { GameEvents } from '../core/contract';
-import type { Box3, Vec3 } from '../core/math';
+import type { GameEvents, Level } from '../core/contract';
+import { box3, type Box3, type Vec3 } from '../core/math';
+import { GARDEN_PLAN } from '../world/journey/palace/gardenPlan';
+import { palaceLift } from '../world/journey/palace/graph';
 import type { BossEntrance, BossEntranceSpec } from './bossEntrance';
 
 export const GARDEN_OPENING_ID = 'garden-shogun-opening';
@@ -31,6 +33,41 @@ export const OPENING_TIMES = {
 } as const;
 
 export type OpeningShot = NonNullable<BossEntranceSpec['shots']>[number];
+
+/** The scene's places on the finished level. */
+export interface OpeningPlaces {
+  trigger: Box3;
+  shots: [OpeningShot, OpeningShot, OpeningShot, OpeningShot, OpeningShot];
+  /** Where the Shogun sits: on top of the seal's stone. */
+  seal: Vec3;
+  /** Where he appears again: the point Shot C2 looks at, on the garden's floor before the temple's gate. */
+  gate: Vec3;
+}
+
+/** m the trigger reaches under the garden's floor: feet that stand on it may be a hair lower. */
+const UNDER_FLOOR = 0.1;
+
+/** `GARDEN_PLAN.opening` on this level: the plan has the heights the palace was built at, `palaceLift` carries every one of them up. */
+export function openingFromPlan(level: Level): OpeningPlaces {
+  const { floor, seal, opening } = GARDEN_PLAN, up = palaceLift(level), ground = floor + up, t = opening.trigger;
+  const lifted = ([x, y, z]: readonly [number, number, number]): Vec3 => ({ x, y: y + up, z });
+  const [a, b, c1, c2, d] = opening.shots.map((s): OpeningShot => ({
+    until: s.until,
+    camPos: s.camPos.map(lifted),
+    lookAt: s.lookAt.map(lifted),
+    ...('fov' in s && s.fov !== undefined ? { fov: s.fov } : {}),
+  }));
+  const before = c2.lookAt[0];
+  return {
+    trigger: box3(t.x0, ground - UNDER_FLOOR, t.z0, t.x1, ground + t.up, t.z1),
+    shots: [a, b, c1, c2, d],
+    seal: { x: seal.at[0], y: ground + seal.up, z: seal.at[1] },
+    gate: { x: before.x, y: ground, z: before.z },
+  };
+}
+
+/** Is he in the trigger seen from above, at any height: about to land in it, or standing there? */
+export const overTrigger = ({ min, max }: Box3, p: Vec3): boolean => p.x >= min.x && p.x <= max.x && p.z >= min.z && p.z <= max.z;
 
 export interface OpeningConfig {
   /** Trigger box at the bottom of the entrance steps (player must be grounded inside it). */
