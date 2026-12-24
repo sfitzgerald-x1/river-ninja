@@ -6,6 +6,7 @@ import { gardenWeight, type GardenSeasons } from './gardenSeasons';
 import { gardenPaths } from '../../world/journey/palace/gardenParts';
 import type { WalkingPaths } from './paths';
 import { Strokes } from './trees';
+import { sealPaving } from './gardenPath';
 
 /** Low broken bands of grass in the existing detail batch. Leave bare earth
  * on the paths, both stairs, the pagoda, and the shores planted with reeds. */
@@ -44,8 +45,7 @@ export function gardenGrass(field:GardenSeasons,terrain:Heightfield,paths:Walkin
     const tones=gardenWeight(field,cx,cz,2)>.5?spring:gardenWeight(field,cx,cz,1)>.5?autumn:summer;
     for(let tuft=0;tuft<(short?2:5);tuft++) {
       const x=cx+r.range(-.7,.7),z=cz+r.range(-.36,.36);
-      const {at,r:radius}=garden.seal;
-      if((x-at[0])**2+(z-at[1])**2<(radius+.16)**2) continue;
+      if(sealPaving(x,z)>-.16) continue;
       if(gardenWeight(field,x,z,3)>.24 || paths.overlaps(x,z,.35) || nearStream(x,z) || paved(x,z) || terrain.normal(x,z).y<.94) continue;
       const root=new Vector3(x,terrain.height(x,z)-.017,z),h=short?r.range(.064,.102):r.range(.12,.29);
       for(let j=0;j<5;j++) {
