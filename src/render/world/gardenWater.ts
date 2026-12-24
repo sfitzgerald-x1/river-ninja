@@ -5,13 +5,16 @@ import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 // object identity (prebuilt levels reconstitute the points). Ice is terrain.
 export function gardenWater(r: River) {
   if (r.leg !== 4 || r.flow !== 0) return '';
-  const { stream, shallow } = GARDEN_PLAN;
-  const oval = ({x,z,rx,rz}: typeof stream.basin | typeof shallow) => {
+  const { stream, shallow, border } = GARDEN_PLAN;
+  const oval = ({x,z,rx,rz}: {x:number;z:number;rx:number;rz:number}) => {
     const half = Math.max(.1, rx-rz);
     return r.points.length === 2 && r.points.every((p,i) =>
       Math.abs(p.x - (x + (i ? half : -half))) < .001 && Math.abs(p.y-z) < .001);
   };
-  if (oval(shallow)) return spring;
+  // Share spring's existing surface petals on the east arm. No additional
+  // drifting particle emitters, shader programs, samplers or reflection pass.
+  if (oval(shallow) || oval(border.pool) || (r.points.length===border.line.length && border.line.every(([x,z],i) =>
+    Math.abs(r.points[i].x-x)<.001 && Math.abs(r.points[i].y-z)<.001))) return spring;
   if (oval(stream.basin) || (r.points.length === stream.line.length && stream.line.every(([x,z],i) =>
     Math.abs(r.points[i].x-x) < .001 && Math.abs(r.points[i].y-z) < .001))) return summer;
   return '';

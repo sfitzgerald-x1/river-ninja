@@ -1,0 +1,31 @@
+import { expect, it } from 'vitest';
+import { Vector3, type BufferAttribute } from 'three';
+import type { CharacterView } from '../../core/contract';
+import { terrainFromFn, Heightfield } from '../../core/terrain';
+import { Forms } from './forms';
+import { summerCanes } from './gardenCanes';
+import { gardenBamboo } from '../../world/journey/palace/gardenParts';
+
+it('parts the riverside canes in the existing bed draw, then restores the original strokes',()=>{
+  const ground=new Heightfield(terrainFromFn(-70,820,1,200,100,()=>80));
+  const tall=new Forms(),low=new Forms();
+  const move=summerCanes(ground,tall,low,()=>true)!;
+  const g=tall.geometry(),under=low.geometry(),p=g.attributes.position as BufferAttribute;
+  expect(tall.props).toHaveLength(gardenBamboo().filter(s=>s.season==='summer').length);
+  expect(g.index!.count/3).toBeLessThan(31000);
+  expect(under.index!.count/3).toBeLessThan(17000);
+  const {x,z}=gardenBamboo().find(s=>s.season==='summer')!;
+  const near=new Vector3(x,80,z), hero={kind:'player',pos:near,vel:new Vector3(4,0,0),anim:'run'} as unknown as CharacterView;
+  const eye=new Vector3(x,82,z-5),rest=p.array.slice();
+  move(p,eye,1/60,[hero]);
+  expect(p.version).toBeGreaterThan(0);
+  expect(p.getX(0)).toBe(rest[0]);expect(p.getZ(0)).toBe(rest[2]);
+  const {start,end}=tall.props[0];let displacement=0;
+  for(let i=start;i<end;i++) displacement=Math.max(displacement,Math.hypot(p.getX(i)-rest[i*3],p.getZ(i)-rest[3*i+2]));
+  expect(displacement).toBeGreaterThan(.78);
+  for(let i=0;i<100;i++) move(p,eye,1/60,[]);
+  expect(p.updateRanges).toHaveLength(1);
+  expect(p.array.every((v,i)=>v===rest[i])).toBe(true);
+  const old=p.version;move(p,eye,1/60,[]);expect(p.version).toBe(old);
+  g.dispose();under.dispose();
+});

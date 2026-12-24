@@ -26,6 +26,8 @@ export const WALK_PARTS = {
   piers: 2,
   /** the pond's bank falls off softly this far round its edge: from down there the first beam's end is too high */
   bank: 1,
+  /** the great cherry's trunk where it goes through the high stage */
+  trunk: 'cherry-walk-trunk',
   /** an open tread reaches this far under the next one, so that no light shows between them */
   lap: 0.1,
 } as const;
@@ -151,6 +153,11 @@ export function gardenWalk(S: Site): void {
     clear(rect);
     for (const r of roundHole(rect)) b.solid(box3(r.x0, r3(W[on] - W.thick), r.z0, r.x1, W[on], r.z1), 'wood', T.deck);
   }
+
+  // THE GREAT CHERRY's TRUNK goes on through the hole: over the tree's own column, which every tree here has, one more piece up past his head on the high stage, or he would leap across the hole through the
+  // drawn wood. Its top sheds him
+  const cx = (h.x0 + h.x1) / 2, cz = (h.z0 + h.z1) / 2, q = 0.55;
+  b.solid(box3(r3(cx - q), r3(G.floor + G.trunk), r3(cz - q), r3(cx + q), r3(W.high + 2.2), r3(cz + q)), 'wood', WALK_PARTS.trunk, { shape: 'cylinder', slideTop: true });
 
   for (const { name, rect: r, rises, to } of W.stairs) {
     clear(r);

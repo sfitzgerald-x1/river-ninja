@@ -13,7 +13,13 @@ const still = (line: readonly (readonly [number,number])[], width:number):River 
 const oval = ({x,z,rx,rz}: typeof stream.basin | typeof shallow) => still([[x-rx+rz,z],[x+rx-rz,z]],2*rz);
 const channel=still(stream.line,stream.wide), basin=oval(stream.basin), lake=oval(shallow);
 
-it('matches both lifted stream strips to one continuous bed and reserves petals for the spring lake',()=>{
+it('reuses the spring lake petal wash on both parts of the new crossing',()=>{
+  const {line,wide,pool}=GARDEN_PLAN.border;
+  expect(gardenWater(still(line,wide))).toBe(gardenWater(lake));
+  expect(gardenWater(still([[pool.x-pool.rx+pool.rz,pool.z],[pool.x+pool.rx-pool.rz,pool.z]],2*pool.rz))).toBe(gardenWater(lake));
+});
+
+it('matches both lifted stream strips to one continuous bed distinct from the spring lake',()=>{
   expect(gardenWater(channel)).not.toBe('');
   expect(gardenWater(channel)).toBe(gardenWater(basin));
   expect(gardenWater(lake)).not.toBe('');

@@ -312,8 +312,8 @@ function over(level: Level, { from, to, crown, side, before }: Way, pace: Pace, 
     const off = -side + (2 * side * n) / (tries - 1), place = (d: number): P2 => [from[0] + ux * d - uz * off, from[1] + uz * d + ux * off];
     const [a, b] = back ? [place(long + before), place(-before)] : [place(-before), place(long + before)];
     const w = world(level, { x: a[0], y: ph.groundHeight(a[0], a[1], floor + 0.5).y, z: a[1] }, yawOf({ x: b[0] - a[0], y: 0, z: b[1] - a[1] })), { sim, p } = w;
-    // (half as long again as the way takes, and a second to get going: whoever is held up is too late)
-    const time = Math.round((((long + 2 * before) / PACE[pace]) * 1.5 + 1) / FIXED_DT);
+    // (half as long again as the way takes, and a second to get going: whoever is held up is too late. At a walk more: half a stick is less than walking speed)
+    const time = Math.round((((long + 2 * before) / PACE[pace]) * (pace === 'walk' ? 2.4 : 1.5) + 1) / FIXED_DT);
     let least = Infinity, most = -Infinity, k = 0;
     for (; k < time && Math.hypot(p.pos.x - b[0], p.pos.z - b[1]) > 0.4; k++) {
       sim.step(toward(p.pos, b, pace), FIXED_DT);

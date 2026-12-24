@@ -1,6 +1,8 @@
 import { expect, it, vi } from 'vitest';
 import * as T from 'three';
 import type { Level, Solid } from '../../core/contract';
+import { gardenTreeLod } from './gardenTreeLod';
+import { SCENE_PARTS } from '../../world/journey/palace/gardenScenes';
 import { box3 } from '../../core/math';
 import { bigTrees, bigTrunkRadius } from '../../world/journey/palace/gardenLayouts';
 import { GARDEN_BIG as plan } from '../../world/journey/palace/gardenBig';
@@ -8,7 +10,7 @@ import { FoliageFade, treeSight } from './foliageFade';
 import { stubForestAssets } from './forestTestKit';
 import { readForest } from './nature';
 import { gardenWoods } from './gardenWoods';
-import { clearSkirt, nearCrown } from './gardenCrowns';
+import { clearSkirt, gardenHeight, gardenYaw, nearCrown } from './gardenCrowns';
 
 const rows=bigTrees();
 const solids:Solid[]=rows.map((t,id)=>{
@@ -86,6 +88,49 @@ it('keeps the horizontal spread of every season, including sprays crossing the w
   }
 });
 
+const {tiers,lane}=plan;
+const flights=tiers.stairs.map(({rect:r,rises,to,name})=>{
+  const base=to==='mid'?plan.floor:tiers.mid,rise=tiers[to]-base;
+  const n=Math.ceil(rise/SCENE_PARTS.riser-1e-6),run=(r.x1-r.x0)/n,z=(r.z0+r.z1)/2;
+  const steps=Array.from({length:n},(_,i)=>{
+    const x=rises==='+x'?r.x0+i*run:r.x1-(i+1)*run;
+    const y=base-plan.floor+rise*(i+1)/n;
+    return new T.Box3(new T.Vector3(x,y,z-.95),new T.Vector3(x+run,y+2.5,z+.95));
+  });
+  return {name,steps,bounds:steps.reduce((b,s)=>b.union(s),new T.Box3())};
+});
+
+// Test complete triangles, including the transparent margins of leaf cards.
+// Transform the low triangles into each lane segment's frame only once.
+const segments=lane.line.slice(1).map(([x,z],i)=>{
+  const [a,b]=lane.line[i],angle=Math.atan2(z-b,x-a);
+  const local=new T.Matrix4().makeRotationY(angle).multiply(new T.Matrix4().makeTranslation(-a,0,-b));
+  const box=new T.Box3(new T.Vector3(-lane.half,0,-lane.half),new T.Vector3(Math.hypot(x-a,z-b)+lane.half,2.6,lane.half));
+  return {local,box,bounds:box.clone().applyMatrix4(local.clone().invert())};
+});
+
+function obstruction(g:T.BufferGeometry,x:number,z:number) {
+  g.computeBoundingBox();
+  const bounds=g.boundingBox!.clone().translate(new T.Vector3(x,0,z));
+  const stairs=flights.filter(f=>bounds.intersectsBox(f.bounds));
+  const route=segments.filter(f=>bounds.intersectsBox(f.bounds));
+  if(!stairs.length&&!route.length) return;
+  const p=g.attributes.position,index=g.index!,tri=new T.Triangle(),local=new T.Triangle();
+
+  for(let i=0;i<index.count;i+=3) {
+    tri.setFromAttributeAndIndices(p,index.getX(i),index.getX(i+1),index.getX(i+2));
+    for(const v of [tri.a,tri.b,tri.c]) {v.x+=x;v.z+=z;}
+    for(const f of stairs) if(f.bounds.intersectsTriangle(tri)&&f.steps.some(b=>b.intersectsTriangle(tri)))
+      return f.name;
+    if(Math.min(tri.a.y,tri.b.y,tri.c.y)>2.6) continue;
+    for(const s of route) {
+      local.copy(tri);
+      for(const v of [local.a,local.b,local.c]) v.applyMatrix4(s.local);
+      if(s.box.intersectsTriangle(local)) return 'lane';
+    }
+  }
+}
+
 it('fits all planned crowns and 16 kinds to their real trunk radii, including the bank of the pond',async()=>{
   await stubForestAssets();
   const kit=await readForest().finally(()=>vi.unstubAllGlobals());
@@ -99,8 +144,27 @@ it('fits all planned crowns and 16 kinds to their real trunk radii, including th
       expect(rows.filter(t=>t.season===season).map(t=>[t.x,t.z,t.kind])).toEqual(trees);
     }
     expect(new Set(rows.map(t=>t.kind)).size).toBe(16);
-    for(const [i,t] of rows.entries()) {
-      const {wood,leaf}=nearCrown(t,kit,i%3);
+    expect(flights).toHaveLength(5);
+    const counts=new Map<string,number>();
+    for(const t of rows) {
+      const variant=(counts.get(t.kind)??0)%3;
+      counts.set(t.kind,variant+1);
+      const {wood,leaf}=nearCrown(t,kit,variant);
+      for(const g of [wood,leaf]) if(g) {
+        expect(obstruction(g,t.x,t.z),`${t.kind} at ${t.x}, ${t.z}`).toBeUndefined();
+      }
+      if(t.kind==='great') expect(leaf!.boundingBox!.min.y).toBeGreaterThan(tiers.high-plan.floor+2.5);
+      if(t.season==='spring') {
+        const tree=t;
+        for(const tier of ['mid','far'] as const) {
+          const g=gardenTreeLod(tree.kind,variant,tier,tree.width,bigTrunkRadius(tree));
+          g.computeBoundingBox();
+          g.rotateY(gardenYaw(tree)).scale(1,gardenHeight(tree)/g.boundingBox!.max.y,1);
+          clearSkirt(tree,g);
+          expect(obstruction(g,tree.x,tree.z),`${tier} at ${tree.x}`).toBeUndefined();
+          g.dispose();
+        }
+      }
       const {x0,z0,x1,z1}=plan.bounds;
       if(Math.min(t.x-x0,t.z-z0,x1-t.x,z1-t.z)<=8) {
         const box=new T.Box3();
@@ -112,10 +176,12 @@ it('fits all planned crowns and 16 kinds to their real trunk radii, including th
       for(const g of [wood,leaf]) if(g) {
         const p=g.attributes.position;
         expect(p.array.every(Number.isFinite),t.kind).toBe(true);
-        if(t.season==='spring') for(let j=0;j<p.count;j++) {
+        if(t.season==='spring'&&g===leaf) for(let j=0;j<p.count;j++) {
           const x=t.x+p.getX(j),z=t.z+p.getZ(j);
-          if(!plan.walk.decks.some(b=>x>b.x0&&x<b.x1&&z>b.z0&&z<b.z1)) continue;
-          overDeck++;lowest=Math.min(lowest,p.getY(j)+plan.floor-plan.walk.top);
+          const deck=tiers.decks.find(({rect:b})=>x>b.x0&&x<b.x1&&z>b.z0&&z<b.z1);
+          if(!deck) continue;
+          const above=p.getY(j)+plan.floor-tiers[deck.on];
+          if(above>0) {overDeck++;lowest=Math.min(lowest,above);}
         }
         for(let j=0;j<p.count;j++) if(p.getY(j)<=plan.trunk) {
           const x=p.getX(j),z=p.getZ(j);

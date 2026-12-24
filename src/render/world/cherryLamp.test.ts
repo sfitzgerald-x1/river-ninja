@@ -15,9 +15,9 @@ it.each([[1,0], [-1,0], [0,1], [0,-1]])('keeps the lamp closed and clear facing 
     expect(Math.abs(p.z*dx - p.x*dz)).toBeLessThanOrEqual(.24);
     return p;
   });
-  expect(Math.max(...vertices.map(p => p.y))).toBeCloseTo(.70, 4);
-  const shade = vertices.filter(p => outward(p) > .2 && p.y < .4);
-  expect(Math.min(...shade.map(p => p.y))).toBeCloseTo(-.17, 4);
+  expect(Math.max(...vertices.map(p => p.y))).toBeCloseTo(.70-.0075*.77, 4);
+  const shade = vertices.filter(p => p.y < .4);
+  expect(Math.min(...shade.map(p => p.y))).toBeCloseTo(.7-.87*.77, 4);
   const extent = shade.map(outward);
   expect(Math.max(...extent) - Math.min(...extent)).toBeCloseTo(.35, 4);
 

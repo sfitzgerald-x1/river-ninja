@@ -6,6 +6,7 @@ import { gardenPaths, gardenBamboo, type Season } from '../../world/journey/pala
 import { ARROW_WALK } from '../../world/journey/palace/arrowWalk';
 import { gardenWeight, type GardenSeasons } from './gardenSeasons';
 import { gardenMoss } from './gardenMoss';
+import { summerCanes } from './gardenCanes';
 import { autumnPlant } from './gardenAutumn';
 import type { Forms } from './forms';
 import { Strokes } from './trees';
@@ -170,6 +171,7 @@ export function plantBeds(ground:Heightfield,tall:Forms,low:Forms,field:GardenSe
   corners(low,ground,field,beds.clear);
   const groups=new Map<number,{season:Season;roots:V[]}>();
   for(const {clump:id,season,x,z} of gardenBamboo()) {
+    if(season==='summer') continue;
     if(Math.min(x-bounds.x0,bounds.x1-x,z-bounds.z0,bounds.z1-z)<3) continue;
     if(!beds.clear(x,z,season==='spring'?.53:1,true)) continue;
     if(!groups.has(id)) groups.set(id,{season,roots:[]});
@@ -181,4 +183,5 @@ export function plantBeds(ground:Heightfield,tall:Forms,low:Forms,field:GardenSe
   }
   gardenMoss(low,ground,field,beds.clear);
   autumn(low,ground,field,beds);
+  return summerCanes(ground,tall,low,beds.clear);
 }

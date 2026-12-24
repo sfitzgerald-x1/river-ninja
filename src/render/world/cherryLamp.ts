@@ -3,7 +3,7 @@ import type { Forms } from './forms';
 
 /** Local +X points off the walk, +Z along the rail. */
 export function cherryLamp(f: Forms, x: number, y: number, z: number, dx: number, dz: number): void {
-  const reach = .43;
+  const reach = .266;
   function bake(g: T.BufferGeometry, tint?: string) {
     if (tint) {
       const c = new T.Color(tint), colors = [];
@@ -13,12 +13,12 @@ export function cherryLamp(f: Forms, x: number, y: number, z: number, dx: number
       }
       g.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
     }
-    f.litter(g.rotateY(-Math.atan2(dz, dx)).translate(x, y - 1.55, z), true);
+    f.litter(g.scale(1,.77,1).rotateY(-Math.atan2(dz, dx)).translate(x, y + .7 - 2.25*.77, z), true);
   }
 
-  // A short hanger on the outside of the handrail, never in a leap gap.
+  // Hanger along the rail rather than out over the lane.
   bake(new T.BoxGeometry(.105, .12, .12).translate(0, 2.085, 0), '#392e30');
-  bake(new T.BoxGeometry(.57, .105, .12).translate(.205, 2.1975, 0), '#49352e');
+  bake(new T.BoxGeometry(.38, .105, .12).translate(.137, 2.19, 0), '#49352e');
   bake(new T.BoxGeometry(.018, .13, .018).translate(reach, 2.09, 0), '#241d24');
   bake(new T.TorusGeometry(.052, .01, 3, 6).rotateZ(Math.PI / 2).translate(reach, 1.988, 0), '#553b2c');
 
@@ -32,7 +32,7 @@ export function cherryLamp(f: Forms, x: number, y: number, z: number, dx: number
       const angle = i * Math.PI / 3, u = Math.cos(angle), v = Math.sin(angle);
       points.push(reach + radius*u, bottom, radius*v, reach + next*u, top, next*v);
       const wash = [1, .92, .98, 1, .95, .89][i];
-      for (const tint of [low, high]) colors.push(...new T.Color(tint).multiplyScalar(wash).toArray());
+      for (const tint of [low, high]) colors.push(...new T.Color(tint).multiplyScalar(wash*(tint===paper?1.58:tint===hem?1.24:1)).toArray());
       const a = base + 2*i, b = base + 2*((i+1)%6);
       indices.push(a, a+1, b, b, a+1, b+1);
     }

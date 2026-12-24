@@ -14,12 +14,26 @@ export type GardenForest=Awaited<ReturnType<typeof readForest>>;
 const heights:Record<GardenKind,number>={summerWood:10.7,summer:9,cedar:12.1,red:10,gold:10,den:10,ginkgo:11.15,
   cherry:8.6,trail:7.8,wall:8,great:11.5,weeping:7.25,pine:9.3,giantPine:12,bare:9.42,elder:13};
 const root=plan.trunk;
+// A few specimens face away from the stair lanes. Rotate the complete
+// tree, at every distance, without shifting or trimming a single spray.
+export function gardenYaw(t:BigTree) {
+  if(t.season!=='spring') return t.yaw;
+  if(t.x===88&&t.z===865.6) return 3.047;
+  if(t.x===95.2&&t.z===867.4) return 3.008;
+  if(t.x===91&&t.z===872.6) return 2.79;
+  if(t.x===50.5&&t.z===872.9) return 5.844;
+  if(t.x===87.7&&t.z===889.5) return 3.795;
+  return t.yaw;
+}
+// Carry the great cherry's intact crown above the platform on a longer bole.
+const extraBole=plan.tiers.high-plan.floor+1.3-root;
 function wallTree(t:BigTree) {
   const {x0,x1,z0,z1}=plan.bounds;
   return Math.min(t.x-x0,x1-t.x,t.z-z0,z1-t.z)<=8;
 }
 export function gardenHeight(t:BigTree) {
   const natural=heights[t.kind]*(1+.65*(t.scale-1.12));
+  if(t.kind==='great') return natural+extraBole;
   return wallTree(t) ? Math.min(13,Math.max(natural,10.6+1.9*((t.seed*37)%107)/107+.45*Math.sin(t.yaw))) : natural;
 }
 
@@ -96,11 +110,16 @@ function crown(t:BigTree,kit:GardenForest,variant:number):{branch:T.BufferGeomet
 // then fork outward into distinct bunches with daylight between them. Same
 // brush, atlas, lens test and draw as their lower, untouched blossom.
 function highBoughs(t:BigTree) {
-  const {decks,top}=plan.walk;
-  const lanes=decks.filter(b=>b.x0<t.x&&t.x<b.x1);
-  if(t.season!=='spring'||t.kind!=='cherry'||!lanes.some(b=>b.z1<t.z)||!lanes.some(b=>b.z0>t.z)) return;
+  if(t.season!=='spring'||t.kind!=='cherry') return;
+  // Only the gap between the high walk and the north arm. One leader
+  // per side even where several platforms line up along the same x.
+  const decks=plan.tiers.decks.filter(({rect:b})=>b.x0<t.x&&t.x<b.x1);
+  const high=decks.find(d=>d.on==='high'&&d.rect.z1<t.z);
+  const mid=decks.find(d=>d.on==='mid'&&d.rect.z0>t.z);
+  if(!high||!mid) return;
   const {stroke,tuft,rng,finish}=branchBrush(t.seed,true);
-  for(const b of lanes) {
+  for(const {rect:b,on} of [high,mid]) {
+    const top=plan.tiers[on];
     const z=(b.z0+b.z1)/2-t.z,edge=z>0?b.z0-t.z:b.z1-t.z;
     const y=top-plan.floor+4.4+rng.range(0,.48),dx=rng.range(-1.45,1.45);
     const base=new T.Vector3(0,root-.09,0),fork=new T.Vector3(dx*.38,y-.24,edge*.68);
@@ -149,19 +168,20 @@ export function clearSkirt(t:BigTree,g:T.BufferGeometry) {
 /** Local, turned but not yet translated. The full tree uses the kit's own
  * cutout maps. A separate opaque batch carries wood and snow in all seasons. */
 export function nearCrown(t:BigTree,kit:GardenForest,variant:number) {
-  const r=bigTrunkRadius(t);
+  const yaw=gardenYaw(t);
+  const r=bigTrunkRadius(t),fork=root+(t.kind==='great'?extraBole:0);
   let {branch,leaf}=crown(t,kit,variant);
   const size=new T.Box3();
   for(const g of [branch,leaf]) if(g) {g.computeBoundingBox();size.union(g.boundingBox!);}
-  const span=size.getSize(new T.Vector3()),w=t.width/Math.max(span.x,span.z),h=(gardenHeight(t)-root)/size.max.y;
+  const span=size.getSize(new T.Vector3()),w=t.width/Math.max(span.x,span.z),h=(gardenHeight(t)-fork)/size.max.y;
   const lead=t.kind==='weeping'?new T.Vector3(-.15,0,.82):new T.Vector3();
-  const bole=gardenBole(t.seed,r,root,lead,t.season==='winter').rotateY(t.yaw);
+  const bole=gardenBole(t.seed,r,fork,lead,t.season==='winter',t.kind==='great').rotateY(yaw);
   const foot=bole.attributes.position;
   for(let i=0;i<foot.count;i++) if(foot.getY(i)===0) foot.setY(i,-.12);
   for(const g of [branch,leaf]) if(g) {
     g.scale(w,h,w);
     if(g===branch) seatCrown(branch,r,1);
-    g.rotateY(t.yaw).translate(0,root,0);
+    g.rotateY(yaw).translate(0,fork,0);
     clearSkirt(t,g);
   }
   const high=highBoughs(t);

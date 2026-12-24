@@ -149,7 +149,7 @@ describe("the temple's garden, its walls (seed 1)", () => {
   }, T);
 
   it('every stair: risers of at most 0.3 m, and 2 m clear over every tread', () => {
-    expect(C.stairs.map((f) => f.name)).toEqual(['great stair', 'terrace, the way up', 'terrace, the way down', "archers' stair", 'pagoda stair']);
+    expect(C.stairs.map((f) => f.name)).toEqual(['great stair', 'terrace, the way up', 'terrace, the way down', ...GARDEN_PLAN.tiers.stairs.map((s) => s.name), "the tower's first flight", "the tower's second flight", "the tower's third flight", 'pagoda stair']);
     expect(C.stairs.find((f) => f.name === 'great stair')!.steps.length).toBe(34);
     // (by their heights: the stone before gate 3's house ends level with one of the steps)
     for (const way of ['up', 'down']) expect(new Set(C.stairs.find((f) => f.name === `terrace, the way ${way}`)!.steps.map((s) => s.box.max.y)).size, way).toBe(TERRACE.steps);
@@ -216,8 +216,8 @@ describe("the temple's garden, its walls (seed 1)", () => {
   });
 
   it('nothing to stand on in the garden over 68.3 but in the pagoda, on its balcony, on the bridges, on the terrace, on the archers’ stair and walk and on winter’s rocks', () => {
-    const MAY = new Set(['pagoda', 'pagoda stair', 'terrace', 'terrace, the way up', 'terrace, the way down', "archers' stair"]);
-    const TAGS = new Set(['court-stair', 'archers-walk', 'garden-set-rock', 'garden-little-bridge']);
+    const MAY = new Set(['pagoda', 'pagoda stair', 'terrace', 'terrace, the way up', 'terrace, the way down', "spring's walk", "summer's tower", 'river', 'doors', 'scenes', ...C.stairs.map((f) => f.name)]);
+    const TAGS = new Set(['court-stair', 'garden-set-rock', 'garden-little-bridge']);
     // (the arched bridge, up to its crown; gate 3's gatehouse stands into the garden with a top nobody reaches)
     const A: Rect & { crown: number } = GARDEN_PLAN.bridge;
     const bridge = (s: Solid) => s.box.min.x >= A.x0 - 0.5 && s.box.max.x <= A.x1 + 0.5 && s.box.min.z >= A.z0 - 0.5 && s.box.max.z <= A.z1 + 0.5 && s.box.max.y <= COURT.floor + A.crown + EPS;
