@@ -1614,6 +1614,8 @@ export interface CharacterView {
    *  Also set, with `n` unchanged, for the move he makes after the star that struck him.
    *  Absent = no reaction is running. It says nothing about the 3 s of guard, which are the rule's alone. */
   starEvade?: { n: number; kind: 'roll' | 'step' | 'duck' | 'parry' | 'guard' | 'vanish' | 'drift'; fromYaw: number; t: number };
+  /** Archer leaning over a hip-high cover during a downward draw: exact world-space bow/arrow-start position (`view.yaw` = cover outward normal, `aimDir` = true 3D shot aim); absent = upright draw as today. */
+  leanOverBow?: Vec3;
   /** Set on a dead actor's view: unit direction of the killing blow (the lethal `hit` event's `dir`), so the body falls
    *  away from it even if a wall stopped the knockback. Absent = renderers use the view's velocity. */
   deathDir?: Vec3;
