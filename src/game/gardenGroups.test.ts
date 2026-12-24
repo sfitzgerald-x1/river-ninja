@@ -700,4 +700,45 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(archerWarns, 'no archer warns after Spring is won').toEqual([]);
     expect(p.living(ARCHERS), 'no archer left 15 s after victory').toEqual([]);
   }, T);
+
+  it('autumn pagoda: shut in spring/summer/winter, opens in autumn, solids match picture every step, and after autumn win waits while player is inside then closes in 1.2 s (Garrison 45caba5c)', () => {
+    const p0 = page();
+    expect(p0.garden.pagodaOpen, 'shut in spring').toBe(false);
+    const pSolids = (q: ReturnType<typeof page>): number => {
+      const tags = new Set([q.stage.pagoda.tag, q.stage.pagoda.shutters.tag]);
+      return q.sim.physics.dynamicSolids().filter((s) => s.tag && tags.has(s.tag)).length;
+    };
+    const total = p0.setup.pagodaSolids.length;
+    expect(total, 'door leaves + balcony shutters lifted').toBeGreaterThan(2);
+    expect(pSolids(p0), 'all pagoda solids present when shut').toBe(total);
+    // Load at Autumn (wonSeasons === 2): open immediately in picture and world
+    const p = page(emptySave({ gardenSeasons: 2 })), { garden, stage, sim } = p;
+    expect([garden.pagodaOpen, pSolids(p)], 'open on autumn load').toEqual([true, 0]);
+    const check = (): void => {
+      expect(pSolids(p), `solids match picture (${String(garden.pagodaOpen)})`).toBe(garden.pagodaOpen === false ? total : 0);
+    };
+    p.watch.push(check);
+    // Start Autumn, move player inside the pagoda, then win Autumn -> stays open while he is inside!
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'autumn opens');
+    p.until(() => !garden.entrance.active, 12, 'autumn entrance ends');
+    const insidePos = boxCenter(stage.pagoda.places[0]);
+    p.go({ x: insidePos.x, y: stage.pagoda.places[0].min.y + 0.1, z: insidePos.z });
+    garden.onStep({ actWon: [{ groupId: G, act: 3 }], arrivals: [], entrance: [], waves: [], reset: [], won: [] }, sim.context(emptyInput(), FIXED_DT));
+    for (let n = 0; n < Math.round(2 / FIXED_DT); n++) p.step();
+    expect([garden.pagodaOpen, pSolids(p)], 'stays open while player is inside after win').toEqual([true, 0]);
+    // Step outside -> begins closing (still 0 solids during 1.2 s closing!)
+    p.go(p.foot);
+    p.step();
+    expect([garden.pagodaOpen, pSolids(p)], 'closing with 0 solids').toEqual(['closing', 0]);
+    // Step back inside mid-close -> re-opens immediately!
+    for (let n = 0; n < Math.round(0.5 / FIXED_DT); n++) p.step();
+    p.go({ x: insidePos.x, y: stage.pagoda.places[0].min.y + 0.1, z: insidePos.z });
+    p.step();
+    expect([garden.pagodaOpen, pSolids(p)], 're-opens when player steps back in').toEqual([true, 0]);
+    // Step out again and wait 1.3 s -> seated shut with all door + shutter solids restored
+    p.go(p.foot);
+    p.until(() => garden.pagodaOpen === false, 2, 'seats shut in 1.2 s once player is out');
+    expect(pSolids(p), 'all pagoda solids restored when shut').toBe(total);
+  }, T);
 });
