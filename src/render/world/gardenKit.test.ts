@@ -11,7 +11,8 @@ import { LADDER, PalaceBuilder } from '../../world/journey/palace/kit';
 import { terrainFromFn } from '../../core/terrain';
 import { gardenEdge, edgeGates } from '../../world/journey/palace/gardenEdge';
 import { gardenLayouts } from '../../world/journey/palace/gardenLayouts';
-import { DOOR_PARTS, gardenDoors } from '../../world/journey/palace/gardenDoors';
+import { DOOR_PARTS, doorPlaces, gardenDoors, gateOpenings } from '../../world/journey/palace/gardenDoors';
+import { COURT } from '../../world/journey/palace/templeCourt';
 import { gardenParts } from '../../world/journey/palace/gardenParts';
 
 const gate:Solid={id:1,tag:'temple-gatehouse',material:'stone',box:box3(-9,67,895,-5,79,900)};
@@ -218,6 +219,39 @@ it('finishes the west-facing spring lintel inside the wall, with no beam-end hol
     expect(ray.intersectObject(open)).toHaveLength(0);
   }
   for(const mesh of [open,shut]) {mesh.material.dispose();mesh.geometry.dispose();}
+});
+
+it('keeps the four room linings within 5 cm of the sides and back at player height',()=>{
+  const {floor,doors:{half}}=plan;
+  const walls=build(site=>{
+    // Include the older lane and storehouse stretches of the perimeter.
+    const south={...COURT.south,x0:plan.bounds.x0},west={...COURT.west,z1:plan.bounds.z1};
+    for(const {x0,x1,z0,z1,top} of [COURT.east,south,west])
+      site.b.solid(box3(x0,floor-.6,z0,x1,top,z1),'stone','court-wall');
+    gateOpenings(site);
+    gardenDoors(site);
+  });
+  const mesh=draw(walls.filter(s=>s.tag===DOOR_PARTS.tag||s.tag==='court-wall'));
+  for(const {group,mid,face,into,room} of doorPlaces()) {
+    const south=into==='+z',dir=into==='-x'?1:-1;
+    const back=south?room.z0:dir>0?room.x1:room.x0;
+    const width=group===4?plan.doors.stone.mouth:half;
+    const inward=south?new Vector3(0,0,-1):new Vector3(dir,0,0);
+    const along=south?new Vector3(1,0,0):new Vector3(0,0,1);
+    const check=(p:Vector3,axis:Vector3,distance:number)=>{
+      const hit=new Raycaster(p,axis).intersectObject(mesh)[0];
+      expect(Math.abs(hit.distance-distance),`room ${group} at ${p.toArray()}`).toBeLessThan(.05);
+    };
+    for(const h of [.105,.295,1.25,1.31,2]) {
+      const start=new Vector3(south?mid:face,floor+h,south?face:mid);
+      check(start,inward,Math.abs(face-back));
+      // Autumn's first post, then the cedar panel between posts. The other
+      // three houses have bare stone sides beyond the outer masonry.
+      for(const depth of group===3?[.15,.6]:[3.6]) for(const side of [-1,1])
+        check(start.clone().addScaledVector(inward,depth),along.clone().multiplyScalar(side),width);
+    }
+  }
+  mesh.geometry.dispose();mesh.material.dispose();
 });
 
 it('fills the spring niche with one opaque shutter, with every vertex behind the wall face',()=>{

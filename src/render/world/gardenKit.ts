@@ -201,8 +201,8 @@ export abstract class GardenKit extends TollKit {
       }
       this.box(iron,0,high+.55,-.027,.48,.48,.023,Math.PI/4);
       this.box(gold,0,high+.55,-.011,.211,.211,.017,Math.PI/4);
-      for(let i=-3;i<=3;i++) this.box(frame,i*.92,high/2,x-back+.096,.085,high,.045);
-      this.box(iron,0,high*.32,x-back+.122,2*half,.15,.05);
+      for(let i=-3;i<=3;i++) this.box(frame,i*.92,high/2,x-back+.015,.085,high,.03);
+      this.box(iron,0,high*.32,x-back+.038,2*half,.15,.021);
       this.yaw=0;
       return;
     }
@@ -348,14 +348,17 @@ export abstract class GardenKit extends TollKit {
         this.box('#80341d',u+.074*Math.sin(i),h*.58,front+.003,.016,h*.74,.006);
       }
     }
-    this.box(seam,-side*(d/2-.103),h/2,front+.02,.112,h,.04);
+    // Spring folds against the passage wall. Keep the full plank thickness
+    // but cut the relief shallow enough that even the roots clear the player.
+    const relief=group===1?.32:1;
+    this.box(seam,-side*(d/2-.103),h/2,front+.02*relief,.112,h,.04*relief);
     for(const y of [h-.38,h-1.1,h-2.46,h-3.55]) {
-      this.box(iron,0,y,front+.047,d-.035,.175,.075);
-      for(let i=1;i<=5;i++) this.add(stud,metal,(i-3)*d/5,y,front+.094,.084,.084,.055);
+      this.box(iron,0,y,front+.047*relief,d-.035,.175,.075*relief);
+      for(let i=1;i<=5;i++) this.add(stud,metal,(i-3)*d/5,y,front+.094*relief,.084,.084,.055*relief);
     }
     if(group===1||group===3) {
       const carving=group===1?cherryBinding(side):mapleLeaf(side);
-      this.add(carving,gold,-side*d/2,h-plan.doors.high,front,1,1,1);
+      this.add(carving,gold,-side*d/2,h-plan.doors.high,front,1,1,relief);
       carving.dispose();
       this.yaw=0;
       return;

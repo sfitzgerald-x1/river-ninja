@@ -12,7 +12,8 @@ export function leafGroup(tag?:string):GardenGroup|undefined {
 }
 
 /** Local +Z faces the garden, local +X runs along the door. The hinge is
- * just behind the face. Both leaves park inside the house, never out in
+ * 5 mm behind the face in spring to keep the open planks off the masonry.
+ * Both leaves park inside the house, never out in
  * the court where he fights. Spring is the only house facing west. */
 export function gardenLeaf(s:Solid,group:GardenGroup) {
   const {min,max}=s.box;
@@ -22,7 +23,7 @@ export function gardenLeaf(s:Solid,group:GardenGroup) {
   const high=(alongX?min.x:min.z)>=mid;
   const yaw=alongX?0:group===1?-Math.PI/2:Math.PI/2;
   const side=(high?1:-1)*(group===4?-1:1);
-  const pivot=group===1?min.x+.06:max.x-.06;
+  const pivot=group===1?min.x+.005:max.x-.06;
   const x=alongX?(high?max.x:min.x):pivot;
   const z=alongX?max.z-.06:(high?max.z:min.z);
   return {x,z,yaw,side};
