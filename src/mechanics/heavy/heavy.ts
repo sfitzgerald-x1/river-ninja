@@ -13,6 +13,8 @@
 //   body, wall, unsupported drop, hazard or the leash; no velocity survives it.
 //   poise ≤ 0 → 'stagger' (open, damage × staggerDamageMul) → poise refilled.  Leash: never further than guardLeash
 //   from its post (it holds the edge facing the player, then walks back and re-guards).
+//   STRUCK by a player who stands beyond that leash he comes after him: twice as far for 6 s (shared/leashStretch.ts); a blow
+//   from beyond even that costs him nothing. Never out of his guardBox by it, nor into another group's fight (stretchBars).
 //   IN A BATTLE (Level.battles names his group) he takes the shared turn (shared/turn.ts) and a place near the player, and the battle's
 //   ground takes the place of his leash; he sees, hears, steps and begins no attack across its edge. Beside another group's battle he is the
 //   ordinary enemy he always was, until his class has its part (`bound`): never one who is deaf over an edge the player's hits cross.
@@ -22,6 +24,7 @@ import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { restoreStep, snapStep } from '../boss/shared/stepguard';
 import { armourMul } from '../shared/damage';
+import { LeashStretch } from '../shared/leashStretch';
 import { angleDiff, box3, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { hazardAt, NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
@@ -214,6 +217,8 @@ export const HEAVY_BERSERK = {
   otherPosts: 24, // m: he backs no nearer than this to another group's post
   after: 0.5, // s from its end to his next warning, at the least
 } as const;
+/** m: beyond his own leash he comes no nearer than this to the post of another group that lives (two groups never fight at once). */
+export const STRETCH_OTHER_POSTS = 18;
 /** A fire patch the detour refers to (the fire field's id; its centre and radius when it was met). */
 export type FirePatchRef = { id: number; x: number; z: number; r: number };
 /** HEAVY v2 fix pass 6: all of a heavy's wait / detour state, in one object. */
@@ -347,7 +352,13 @@ export class HeavyActor implements EnemyActor {
   /** His answer to the player's Berserk ('none' always while his class is not on BERSERK_RESPECT.classes), and when the last one he answered ended. */
   private readonly respect = new BerserkRespect(this.health.max, 'heavy');
   private berserkEndedAt = -Infinity;
-  /** EnemySpawn.guardBox, read only as he backs away from a Berserk; and the posts of the other groups (looked up once). */
+  /** STRUCK FROM BEYOND HIS LEASH, HE COMES (shared/leashStretch.ts). In a battle its ground holds him, and this is not asked. */
+  private readonly leashStretch = new LeashStretch();
+  /** The other groups' members with their posts (looked up once), for stretchBars. */
+  private otherGroups: readonly { groupId: number; pos: Vec3 }[] | null = null;
+  /** His route up was taken while the leash was stretched (judged again when that ends). */
+  private climbStretched = false;
+  /** EnemySpawn.guardBox, read as he backs away from a Berserk, for a way up and while his leash is stretched; and the posts of the other groups (looked up once). */
   private readonly guardBox: Box3 | null;
   private otherPosts: readonly Vec3[] | null = null;
   pos: Vec3;
@@ -651,6 +662,20 @@ export class HeavyActor implements EnemyActor {
     // (job 3.6) a filter its boss installed is asked FIRST: true = refuse — not applied (the shared delivery emits one
     // `deflect`), no damage, no poise, no alert, no awareness change, no reaction
     if (this.hitFilter && this.hitFilter(hit, ctx)) return NO_HIT;
+    // THE PLAYER BEYOND HIS LEASH: from farther than twice its length a blow costs him nothing and he learns nothing of it; from nearer
+    // it lands as ever, and he comes. (In a battle its ground is the bound, and this is not asked.)
+    const pl = ctx.player;
+    let fromBeyond = false;
+    if (!this.held && pl && hit.attackerId === pl.id) {
+      const was = this.leashStretch.stretched(ctx.time);
+      const dFromPost = distXZ(pl.pos, this.post);
+      if (!this.leashStretch.struck(ctx.time, dFromPost, HEAVY.guardLeash)) return NO_HIT;
+      fromBeyond = dFromPost > HEAVY.guardLeash;
+      if (fromBeyond && !was) {
+        this.leashOut = 0; // (he may be on his way home from the leash's end)
+        this.noClimb = null; // (a "no way up" was judged on the shorter leash)
+      }
+    }
     // H-FINISH: a FINISHER is lethal ONLY from the LIVING PLAYER on a heavy finishable ON THIS TICK (its guard broken at
     // or below REWARD.finisher.heavyHpFrac — finishable()) → executed; any other finisher (incl. the streak's tier-3
     // marker: a heavy is not fodder) lands as an ORDINARY non-heavy swipe with its stated damage (armour as a swipe)
@@ -675,7 +700,6 @@ export class HeavyActor implements EnemyActor {
     const ambush = !this.ambushUsed && isUnawareForAssassination(this.aware) && isAmbushHit(ctx, this, hit);
     if (ambush) this.ambushUsed = true;
     // HEAVY-GUARD: his FRONT (± HEAVY_GUARD.arcDeg) against the PLAYER's hits, by what he is doing (see HEAVY_GUARD)
-    const pl = ctx.player;
     const front = !!pl && hit.attackerId === pl.id && !ambush && this.action !== 'stagger' && this.inFront(pl.pos);
     // (this Berserk has cost him more than half: his front turns EVERYTHING of the player's, guard breakers too, and answers nothing)
     if (front && this.respect.state() === 'away') return this.deflect(ctx, hit);
@@ -726,7 +750,9 @@ export class HeavyActor implements EnemyActor {
     this.poiseIdle = 0;
     const p = ctx.player;
     const seenAttacker = !!p && p.alive() && p.id === hit.attackerId && distXZ(p.pos, this.pos) <= HEAVY_AI.hitRevealRange;
-    this.becomeAlert(ctx, 'hit', seenAttacker ? p!.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
+    // (struck from beyond his leash he learns where it came from: else he would look for him where the star met him, at his own feet)
+    const place = fromBeyond ? ((hit as MechanicsHitInfo).thrownFrom ?? pl!.pos) : seenAttacker ? p!.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z };
+    this.becomeAlert(ctx, 'hit', place);
     if (r.killed) {
       this.die(false);
       return { applied: true, damage: r.damage, killed: true };
@@ -941,7 +967,7 @@ export class HeavyActor implements EnemyActor {
   }
   /**
    * THE BOUND every move of his own will obeys (footwork, swing steps, the detour round a fire): the step's end inside
-   * his ordinary 14 m leash (HEAVY.guardLeash — not the approach's goal clamp + engage distance, not the thrust's
+   * his ordinary 14 m leash (curLeash — not the approach's goal clamp + engage distance, not the thrust's
    * allowance), or at least no farther out than he stands; an escort without a melee token also keeps its band about
    * the player (holdMin … holdMax), or at least does not leave it further.
    */
@@ -961,7 +987,33 @@ export class HeavyActor implements EnemyActor {
   private leashOk(from: Vec3, next: Vec3): boolean {
     if (this.held) return onGround(this.held, next.x, next.z) || !onGround(this.held, from.x, from.z);
     const dn = distXZ(next, this.post);
-    return !(dn > HEAVY.guardLeash + 1e-9 && dn > distXZ(from, this.post) - 1e-9);
+    return !(dn > this.curLeash(this.now) + 1e-9 && dn > distXZ(from, this.post) - 1e-9);
+  }
+  /** His leash now, m: his own, or the stretched one while a blow from beyond it is fresh. (In a battle its ground takes its place.) */
+  private curLeash(now: number): number {
+    return this.held ? HEAVY.guardLeash : this.leashStretch.leash(now, HEAVY.guardLeash);
+  }
+  /**
+   * WHERE THE STRETCHED LEASH NEVER TAKES HIM (asked by `supported`, so by every step, push and lunge): out of his guardBox; and, beyond
+   * his own leash, onto another battle's ground or nearer to the post of another group that lives. Gates and seals are solids, and stop him as ever.
+   */
+  private stretchBars(ctx: SimContext, from: Vec3, x: number, z: number): boolean {
+    if (this.held || !this.leashStretch.stretched(ctx.time)) return false;
+    if (this.guardBox) {
+      const b = this.guardBox;
+      const out = (px: number, pz: number) => Math.hypot(px - clamp(px, b.min.x, b.max.x), pz - clamp(pz, b.min.z, b.max.z));
+      const gap = out(x, z);
+      if (gap > 0 && gap > out(from.x, from.z)) return true;
+    }
+    const next = { x, y: from.y, z };
+    if (distXZ(next, this.post) <= HEAVY.guardLeash) return false;
+    if (wrongSide(ctx.physics, this, x, z) && !wrongSide(ctx.physics, this, from.x, from.z)) return true;
+    this.otherGroups ??= ctx.level.spawns.enemies.filter((e) => e.groupId !== this.groupId).map((e) => ({ groupId: e.groupId, pos: e.pos }));
+    for (const g of this.otherGroups) {
+      const d = distXZ(next, g.pos);
+      if (d < STRETCH_OTHER_POSTS && d < distXZ(from, g.pos) && ctx.actors.some((a) => a.faction === 'enemy' && (a as { groupId?: number }).groupId === g.groupId && a.alive())) return true;
+    }
+    return false;
   }
   /** A move from `from` to `next` that goes INTO player-burning fire: into a patch he is not in, or deeper into one he is in. */
   private fireInto(ctx: SimContext, from: Vec3, next: Vec3): boolean {
@@ -1396,6 +1448,11 @@ export class HeavyActor implements EnemyActor {
       );
     }
     this.now = ctx.time;
+    if (this.climbStretched && !this.leashStretch.stretched(ctx.time)) {
+      // (the stretch is over: a route that leads beyond his own leash is over with it)
+      this.climbStretched = false;
+      if (this.climbRoute && !this.climbRoute.slice(this.climbIdx).every((wp) => this.ownGround(wp))) this.clearClimb();
+    }
     this.restorePending = false; // a restore not followed by its event in the same step: nothing to swallow later
     if (!this.squad) {
       this.squad = squadFor(ctx.physics, this.groupId);
@@ -1647,7 +1704,7 @@ export class HeavyActor implements EnemyActor {
   }
   private outOfLeash(p: Vec3): boolean {
     if (this.held) return !onGround(this.held, p.x, p.z);
-    return distXZ(this.post, p) > HEAVY.guardLeash + HEAVY_AI.engageDistance;
+    return distXZ(this.post, p) > this.curLeash(this.now) + HEAVY_AI.engageDistance;
   }
   /** Goals are clamped inside its leash (in a battle: onto its ground). */
   private leashed(p: Vec3): Vec3 {
@@ -1655,8 +1712,9 @@ export class HeavyActor implements EnemyActor {
     const dx = p.x - this.post.x;
     const dz = p.z - this.post.z;
     const d = Math.hypot(dx, dz);
-    if (d <= HEAVY.guardLeash) return p;
-    return { x: this.post.x + (dx / d) * HEAVY.guardLeash, y: p.y, z: this.post.z + (dz / d) * HEAVY.guardLeash };
+    const leash = this.curLeash(this.now);
+    if (d <= leash) return p;
+    return { x: this.post.x + (dx / d) * leash, y: p.y, z: this.post.z + (dz / d) * leash };
   }
   private guard(ctx: SimContext): void {
     if (distXZ(this.pos, this.post) > 0.4) {
@@ -1769,6 +1827,10 @@ export class HeavyActor implements EnemyActor {
         const l = Math.hypot(away.x, away.z) || 1;
         const goal = this.leashed({ x: tp.x + (away.x / l) * (HEAVY_AI.plungeClear + 0.5), y: this.pos.y, z: tp.z + (away.z / l) * (HEAVY_AI.plungeClear + 0.5) });
         this.moveTo(ctx, goal, 0.3);
+      } else if (this.leashStretch.stretched(ctx.time) && !this.held && this.mayClose && dxz > HEAVY_AI.plungeClear + 0.5) {
+        // struck from up there, beyond his leash: he comes as near as he may, and asks for the way up from there
+        this.fightPace = true;
+        this.moveTo(ctx, this.leashed(tp), HEAVY_AI.plungeClear + 0.2);
       }
       this.wantYaw = want;
       return;
@@ -1821,6 +1883,7 @@ export class HeavyActor implements EnemyActor {
     climbBudget.set(ctx.physics, { time: ctx.time, id: this.id });
     if (this.wayPlan?.phys !== ctx.physics) this.wayPlan = { phys: ctx.physics, plan: (this.wayPlanner ?? climbPlanner)(ctx.physics) };
     const to = this.wayAsker.held?.to ?? { ...tp }; // (the answer is about the place first asked for)
+    const askedFrom = this.wayAsker.held?.from;
     const r = wayOnFoot(this.wayAsker, this.wayPlan!.plan, this.pos, to, ctx.time, GRID.stairRise + 0.1);
     if (r === 'unknown') return;
     this.climbAskAt = ctx.time + CLIMB.askEvery;
@@ -1829,7 +1892,10 @@ export class HeavyActor implements EnemyActor {
       this.noClimb = { pos: { ...to }, time: ctx.time, solids: ctx.level.solids.length + ctx.physics.dynamicSolids().length };
       return;
     }
+    const stretched = !this.held && this.leashStretch.stretched(ctx.time);
+    if (stretched && askedFrom && distXZ(this.pos, askedFrom) > CLIMB.sameXZ) return; // (he has walked on since he asked: asked anew from here)
     this.cancelFootwork(false);
+    this.climbStretched = stretched;
     this.climbRoute = r;
     this.climbIdx = 0;
     this.climbStuck = 0;
@@ -1839,7 +1905,7 @@ export class HeavyActor implements EnemyActor {
   private ownGround(wp: Vec3): boolean {
     if (this.held && !onGround(this.held, wp.x, wp.z)) return false;
     if (this.guardBox && !onGround([this.guardBox], wp.x, wp.z)) return false;
-    return !!this.held || !!this.guardBox || distXZ(wp, this.post) <= HEAVY.guardLeash + 1;
+    return !!this.held || !!this.guardBox || distXZ(wp, this.post) <= this.curLeash(this.now) + 1;
   }
   /** One step along his route to the player at `tp` (where he last knew him, once lost). False: he has none, or it has just ended. */
   private followClimb(ctx: SimContext, tp: Vec3 | null): boolean {
@@ -2156,7 +2222,7 @@ export class HeavyActor implements EnemyActor {
     const c = this.courtRect(ctx);
     if (c) return x >= c.x0 && x <= c.x1 && z >= c.z0 && z <= c.z1;
     if (this.held) return onGround(this.held, x, z);
-    return Math.hypot(x - this.post.x, z - this.post.z) <= HEAVY.guardLeash;
+    return Math.hypot(x - this.post.x, z - this.post.z) <= this.curLeash(ctx.time);
   }
   /** A leg of the route is open: every 0.2 m sample is in its court, supported, body-free and not burning. */
   private legOpen(ctx: SimContext, a: Vec3, b: Vec3, fromFire = false): boolean {
@@ -2260,6 +2326,7 @@ export class HeavyActor implements EnemyActor {
   private resetPost(ctx: SimContext): void {
     this.resetDue = false;
     this.clearFireDetour(); // (fix pass 6: a reset empties it directly)
+    this.leashStretch.reset();
     if (this.dead) return;
     this.clearRiposte();
     this.abortAttack();
@@ -2390,7 +2457,7 @@ export class HeavyActor implements EnemyActor {
     const at = { x: q.x, y: g.y, z: q.z };
     if (hazardAt(ctx.physics, at) || this.burnsPlayerSide(ctx, at)) return false;
     if (this.steer.closed?.(this.pos, at.x, at.z)) return false;
-    if (inLeash && (this.held ? !onGround(this.held, at.x, at.z) : distXZ(at, this.post) > HEAVY.guardLeash)) return false;
+    if (inLeash && (this.held ? !onGround(this.held, at.x, at.z) : distXZ(at, this.post) > this.curLeash(ctx.time))) return false;
     return ctx.physics.isFree(bodyBox({ pos: { x: at.x, y: at.y + 0.05, z: at.z }, radius: R, height: H - 0.1 }));
   }
   /**
@@ -2766,7 +2833,7 @@ export class HeavyActor implements EnemyActor {
   /** Can the lunge step from `from` to `next`? Leash, bodies (a dodging player passes), support under the CENTRE, hazards. */
   private lungeOk(ctx: SimContext, from: Vec3, next: Vec3, bodies = true, leashAllow: number = HEAVY.thrust.lunge): boolean {
     // (in a battle its ground is the bound, not the leash: `supported` below refuses the step over its edge)
-    if (!this.held && distXZ(next, this.post) > HEAVY.guardLeash + leashAllow + 1e-6) return false; // (the thrust's leash allowance as before; footwork passes 0)
+    if (!this.held && distXZ(next, this.post) > this.curLeash(ctx.time) + leashAllow + 1e-6) return false; // (the thrust's leash allowance as before; footwork passes 0)
     // an escort's thrust stops at the boss's fire (selection and every lunge substep; a committed tell may then whiff)
     // (also when it already stands in fire — a patch lit under an active lunge stops it at once)
     if (this.escortBoss && this.burnsPlayerSide(ctx, { x: next.x, y: from.y, z: next.z })) return false;
@@ -2787,6 +2854,7 @@ export class HeavyActor implements EnemyActor {
    */
   private supported(ctx: SimContext, from: Vec3, x: number, z: number): boolean {
     if (this.steer.closed?.(from, x, z)) return false; // (the edge of an unwon battle's ground: no step of his crosses it)
+    if (this.stretchBars(ctx, from, x, z)) return false;
     const g = ctx.physics.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05);
     if (!Number.isFinite(g.y)) return false;
     if (from.y - g.y > STEP_DOWN && !this.downSlope(ctx, from, x, z, g.y) && !this.downStair(ctx, from, x, z, g.y, !!g.solid)) return false;
@@ -3101,7 +3169,7 @@ export class HeavyActor implements EnemyActor {
     for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6]) {
       const yaw = base + (k * Math.PI) / 6;
       const c = { x: e.to.x + Math.sin(yaw) * out, y: this.pos.y, z: e.to.z + Math.cos(yaw) * out };
-      if (this.held ? !onGround(this.held, c.x, c.z) : distXZ(c, this.post) > HEAVY.guardLeash) continue;
+      if (this.held ? !onGround(this.held, c.x, c.z) : distXZ(c, this.post) > this.curLeash(ctx.time)) continue;
       if (!this.supported(ctx, this.pos, c.x, c.z)) continue;
       if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.6, z: this.pos.z }, { x: c.x, y: this.pos.y + 0.6, z: c.z })) continue;
       const d = distXZ(this.pos, c);
