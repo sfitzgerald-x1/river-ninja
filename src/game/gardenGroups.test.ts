@@ -323,4 +323,38 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(() => garden.onStep({ reset: [], won: [], arrivals: [{ groupId: stage.groupId, act: 2, ids: [3236, 3237] }] }, ctx)).not.toThrow();
     p.until(() => !!p.enemy(3236) && !!p.enemy(3237), 5, 'both whites rise in view');
   }, T);
+
+  it('summer entrance: two lifted shots (door 0.8 s, climb 2.5 s, back to 3.0 s), knight waits at tower foot until shot 2, camera ends facing the tower', () => {
+    const p = page({ v: 1, level: 'journey', seed: 1, shrine: null, shrines: [], pose: null, time: 10, kills: 0, deaths: 0, bosses: 0, beaten: [], rung: [], abilities: [], killed: [], counted: [], spent: [], savedAt: 0, gardenSeasons: 1 });
+    const { garden, stage } = p;
+    const knightId = stage.entrances[2][0].id;
+    const foot = stage.entrances[2][0].from;
+    const ctx = p.sim.context(emptyInput(), 1 / 60);
+    // Trigger Summer's entrance
+    garden.onStep({ reset: [], won: [], entrance: [{ groupId: stage.groupId, act: 2, keeper: knightId }], arrivals: [] }, ctx);
+    const spec = garden.entrance.current!;
+    expect(spec.duration).toBe(3);
+    expect(spec.shots?.length).toBe(2);
+    expect(spec.shots![0].until).toBe(0.8);
+    expect(spec.shots![1].until).toBe(2.5);
+    expect(spec.shots![0].camPos[0].y).toBeGreaterThan(80); // lifted by palaceLift (+12 m)
+    const cam = { position: { x: 31, y: 82.5, z: 866 }, target: { x: 31, y: 81.5, z: 861 }, yaw: Math.PI, fov: 60 };
+    // During Shot 1 (0..0.75 s): knight stays at the foot of the tower
+    for (let n = 0; n < 45; n++) {
+      garden.stepEntrance(emptyInput(), 1 / 60);
+      garden.entrance.applyCamera(cam, p.sim.physics, p.level.bounds);
+    }
+    const kShot1 = p.enemy(knightId)!.pos;
+    expect(Math.hypot(kShot1.x - foot.x, kShot1.z - foot.z), 'knight waits at foot during shot 1').toBeLessThan(0.15);
+    // During Shot 2 (0.8..2.5 s) + return (2.5..3.0 s): knight starts moving and entrance ends looking at tower
+    for (let n = 0; n < 150 && garden.entrance.active; n++) {
+      garden.stepEntrance(emptyInput(), 1 / 60);
+      garden.entrance.applyCamera(cam, p.sim.physics, p.level.bounds);
+    }
+    expect(garden.entrance.active).toBe(false);
+    garden.entrance.applyCamera(cam, p.sim.physics, p.level.bounds);
+    const lastLook = spec.shots![1].lookAt[spec.shots![1].lookAt.length - 1];
+    const wantYaw = Math.atan2(lastLook.x - 31, lastLook.z - 861);
+    expect(cam.yaw, 'camera faces tower at end').toBeCloseTo(wantYaw, 4);
+  }, T);
 });
