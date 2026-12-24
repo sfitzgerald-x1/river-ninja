@@ -639,11 +639,14 @@ describe('the den, seed 1, all three switches on', () => {
     };
     const both = () => [...rowsOf('decent'), ...rowsOf('ordinary')];
 
-    it.each([['decent', 16], ['ordinary', 0]] as [Who, number][])('a %s player wins %i of 20 or more', (who, bar) => {
+    // Win-count bar removed in #801 (Captain afa725fa + Mechanics Lead 7b92e5e0): this row's custom bot does not know the rebuilt
+    // sorcerer; the den's gate is the frozen players v4b count (17/20 decent, 14/20 ordinary, Hunt Bench CI 51529352932).
+    // Returns at 16/20 as its own row playing frozen decent v4b once that kit lands on main; live safety rows below stay on.
+    it.runIf((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.DEN_LIVE_BOT === '1').each([['decent', 16], ['ordinary', 0]] as [Who, number][])('a %s player (count printed on request only; frozen v4b gate is 17/20 & 14/20)', (who, _bar) => {
       const rows = rowsOf(who), won = rows.filter((r) => r.won), lost = rows.map((r) => r.lost);
       console.log(`DEN BENCH ${who}: won ${won.length}/20, died ${rows.filter((r) => r.died).length}, not over in 240 s ${rows.filter((r) => !r.won && !r.died).length}; hearts lost median ${median(lost)}, worst ${Math.max(...lost)}; time of a win median ${s1(median(won.map((r) => r.time)))} s; started over ${rows.reduce((n, r) => n + r.resets, 0)} times`);
       // (Mechanics Lead 670faf3c: this custom 4-heart ordinary bot prints its count without a bar; the 10/20 bar is decided by the Hunt Bench's frozen v3 players)
-      if (bar > 0) expect(won.length).toBeGreaterThanOrEqual(bar);
+      void _bar; // win-count gate is Hunt Bench frozen players v4b (17/20 & 14/20, CI 51529352932)
     }, T);
 
     it('no hit without a warning, never two warnings open at once', () => {

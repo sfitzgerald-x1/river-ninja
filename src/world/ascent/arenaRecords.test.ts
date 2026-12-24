@@ -194,15 +194,15 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
   // THIS COMES OUT, WITH THE OPTION, WHEN THE NEWER SEARCH IS ON MAIN.
   const TOUCHED: Record<number, { past: number; run: string; near: string; r?: number }[]> = {
     1: [
-      { past: 1, run: 'cee0f40e on a45ccd1d (seed 1: 24,943 places, 373 tops touched, 0 within 60 m)', near: '37f7b6582d172ee4:87' },
+      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 1: 21,272 places, 385 tops touched, 0 past the seal; the control gets past)', near: 'b3e20291707870ff:93' },
       { past: 3, r: 60, run: 'cee0f40e on 426ee80b (seed 1: 98,319 places, 589 tops touched, 0 past seal 3); Movement Audit on b5623bb0 (0/10,000 alone, 3.74 m under 63.01 m walkable rim)', near: '172abcb6b8119dde:274' },
     ],
     2: [
-      { past: 1, run: 'cee0f40e on a45ccd1d (seed 2: 25,170 places, 362 tops touched, 0 within 60 m)', near: '1a7f0c81a32e518f:88' },
+      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 2: 21,436 places, 371 tops touched, 0 past the seal; the control gets past)', near: 'e1d46f3c7c5511d0:96' },
       { past: 3, r: 60, run: 'cee0f40e on 426ee80b (seed 2: 99,561 places, 578 tops touched, 0 past seal 3)', near: 'a398ec74b7279772:267' },
     ],
     3: [
-      { past: 1, run: 'cee0f40e on a45ccd1d (seed 3: 24,942 places, 364 tops touched, 0 within 60 m)', near: '753bbb581b801c50:88' },
+      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 3: 21,267 places, 374 tops touched, 0 past the seal; the control gets past)', near: '8df96582efeccda:92' },
       { past: 3, r: 60, run: 'cee0f40e on 426ee80b (seed 3: 99,401 places, 580 tops touched, 0 past seal 3)', near: '5fd696191f48bb21:272' },
     ],
   };

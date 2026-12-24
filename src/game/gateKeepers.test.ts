@@ -1032,7 +1032,9 @@ describe('the palace’s own gates', () => {
     console.log(`GATES ${tell.join(', ')}`);
     expect(others, 'some court has men who do not count').toBeGreaterThan(0);
     const g = barred.facts().find((f) => f.holders)!, one = sim.actors.find((a) => a.id === g.holders![0].id)!, was = g.holders!.length;
-    one.receiveHit({ attackerId: 1, kind: 'heavy', damage: 9999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...one.pos }, heavy: true }, sim.context(emptyInput(), FIXED_DT));
+    const p = sim.actors.find((a) => a.faction === 'player')!, prev = { ...p.pos };
+    Object.assign(p.pos, { x: one.pos.x, y: one.pos.y, z: one.pos.z - 2 });
+    try { one.receiveHit({ attackerId: 1, kind: 'heavy', damage: 9999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...one.pos }, heavy: true }, sim.context(emptyInput(), FIXED_DT)); } finally { Object.assign(p.pos, prev); }
     barred.step();
     expect(g.holders!.length).toBe(was - 1);
   });

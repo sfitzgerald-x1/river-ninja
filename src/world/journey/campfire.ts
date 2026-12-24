@@ -9,6 +9,7 @@ import { box3, Rng } from '../../core/math';
 import { CAMPFIRE_GROUND } from '../campfireGround';
 import { along, campGround, CAMP_WOODS, farFrom, inCampWoods, woodPoints } from './campWoods';
 import { denseCover } from './denseCover';
+import { heartWell } from './heartWell';
 import { Parts } from './kit';
 import { smoothWay } from './smoothWay';
 import type { JourneyCtx, LegStructures } from './types';
@@ -17,7 +18,7 @@ type P2 = readonly [number, number];
 const mm = (v: number) => Math.round(v * 1000) / 1000;
 
 /** the clearing and its wood on or off (off: the camp woods stand there as before) */
-export const CAMPFIRE_ON = { on: false };
+export const CAMPFIRE_ON = { on: true };
 
 export const CAMPFIRE = {
   /** the level ring (campfireGround.ts) */
@@ -33,8 +34,15 @@ export const CAMPFIRE = {
    *  chance does not close that line on every seed. Tried `from` to `to` m along it, at most `off` m beside it. `top`: its trunk is solid a little higher
    *  than the others' 1.8 m, for on seeds 1 and 12 the line passes 2 to 14 cm over what those would close (drawn, it is far taller) */
   screen: { eye: 1.6, at: 7.2, from: 3, to: 11, off: 0.4, scale: 1.25, top: 2.2 },
-  /** … `tall`: nearer to the ring's centre only low ferns grow. He fights with his back to the wood, and the camera then hung inside the shrubs */
-  under: { step: 1.5, clear: 0.4, ring: 12.3, tall: 15, lane: 1.4 },
+  /** THE OPEN SIDE, from the lane round to the north: cherries in rows behind one another, so that he looks into a wood from the ring (the user: "dense back there"), with low ferns under them and NO
+   *  thick growth. Nothing there hides a man: the two watchmen by the stair keep their open ground, and it stays a second way in, past them (the Mechanics Lead 1f9db4a6). `area`: x0, z0, x1, z1; its east
+   *  edge keeps off the bank of the moat round the fort (banditMoat.ts). `space`: m between two of them, `rocks`, `post`: m from the round rocks' middle and from a watchman's places, `fern`: how near to those.
+   *  `free` (x, z, m): no cherry here, though its place stays taken for the others: behind it a watchman a metre away lost him for 8 s (campfireWay row 7; the Mechanics Lead 8ea33c95) */
+  side: { area: [-49, -147, -36.4, -115], space: 3.3, ring: 13, rocks: 4.4, post: 5, scale: [1, 1.25], step: 0.5, fern: 3, free: [-40.2, -129.7, 0.6] },
+  /** … `tall`: nearer to the ring's centre only low ferns grow. He fights with his back to the wood, the ring's edge at 12 m, and the camera hangs 6.5 m behind him: with shrubs
+   *  from 15 m on they hid a white's leap that hit him (campfireSight.mjs, ordinary 12).
+   *  `bank`: where the ground within `r` of the centre rises more than `up` over the ring, no fern grows either: the slope presses the camera down among them (decent 4) */
+  under: { step: 1.5, clear: 0.4, ring: 12.3, tall: 20, bank: { r: 18.5, up: 0.4 }, lane: 1.4 },
   /** the dense growth keeps this far from the ring's centre and from the lane's middle; its boxes are the camp woods', but more of them may be
    *  needed: they follow a round edge and a bend */
   growth: { ring: 12.3, lane: 1.3, max: 45 },
@@ -42,9 +50,9 @@ export const CAMPFIRE = {
    *  and his double jump would come too near the shelf (World Terrain) */
   great: { scale: 2.3, r: 1.35, y0: 5.4, y1: 12 },
   fire: { at: [-58.6, -139.2], scale: 1.2 },
-  /** (the bulk of the well every heart battle shares, until `heartWell.ts` is on main: then that one stands here) */
-  well: { at: [-47.8, -131], r: 1.35, y0: 5.4, y1: 9.6 },
-  /** for later: nobody stands here yet */
+  /** the well every heart battle shares (heartWell.ts), its open side to the great tree */
+  well: { at: [-47.8, -131], yaw: Math.atan2(CAMPFIRE_GROUND.at[0] + 47.8, CAMPFIRE_GROUND.at[1] + 131) },
+  /** who stands here: campfireFight.ts */
   posts: { berserker: [-57.9, -142.7], whites: [[-61.6, -140.6], [-61.9, -136.9]] },
 } as const;
 
@@ -87,10 +95,7 @@ export function journeyCampfire(ctx: JourneyCtx): LegStructures {
   P.decor('blossom', cx, cz, { y: C.ring.y, scale: C.great.scale, yaw: Math.atan2(mouth[0] - cx, mouth[1] - cz), tag: 'campfire-cherry' });
   trunk(cx, cz, C.great.r, C.great.y0, C.great.y1);
   P.decor('campfire', C.fire.at[0], C.fire.at[1], { y: C.ring.y, scale: C.fire.scale });
-  {
-    const [x, z] = C.well.at, r = C.well.r;
-    Object.assign(P.solid(box3(x - r, C.well.y0, z - r, x + r, C.well.y1, z + r), 'stone', { tag: 'well', shape: 'cylinder' }), { climbable: false, slideTop: true });
-  }
+  heartWell(P, C.well.at, C.well.yaw);
 
   // --- the way in, drawn as a worn path
   P.out.paths.push({ id: 'campfire-way', width: C.lane.path, surface: 'earth', points: smoothWay(C.lane.line, C.lane.smooth).map(([x, z]) => ({ x, y: h(x, z), z })) });
@@ -146,7 +151,10 @@ export function journeyCampfire(ctx: JourneyCtx): LegStructures {
   for (const [x, z] of woodPoints(rng, C.under.step)) {
     if (ringD(x, z) < C.under.ring || laneD(x, z) < C.under.lane || !inside(x, z) || !clearOf(x, z, C.under.clear)) continue;
     const shrub = rng.chance(0.55) && ringD(x, z) >= C.under.tall;
-    P.decor('grass', x, z, { scale: shrub ? rng.range(1.5, 2.5) : rng.range(0.9, 1.4), seed: rng.int(1, 1 << 30), yaw: rng.range(0, Math.PI * 2), tag: shrub ? 'shrub' : 'fern' });
+    const plant = { scale: shrub ? rng.range(1.5, 2.5) : rng.range(0.9, 1.4), seed: rng.int(1, 1 << 30), yaw: rng.range(0, Math.PI * 2), tag: shrub ? 'shrub' : 'fern' };
+    // (after the dice, so that no other plant changes)
+    if (ringD(x, z) < C.under.bank.r && h(x, z) > C.ring.y + C.under.bank.up) continue;
+    P.decor('grass', x, z, plant);
   }
 
   // --- the dense growth: large, overlapping boxes (denseCover.ts), as in the camp woods, round the ring and the lane
@@ -158,6 +166,30 @@ export function journeyCampfire(ctx: JourneyCtx): LegStructures {
     max: C.growth.max,
   });
   for (const b of cover.boxes) P.out.zones.push({ kind: 'thicket', dense: true, box: box3(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1), tag: 'camp woods' });
+
+  // --- the open side's cherries and ferns: last and with dice of their own, so nothing above moves
+  {
+    const S = C.side, own = new Rng(ctx.seed * 7919 + 113), [x0, z0, x1, z1] = S.area;
+    const posts = (x: number, z: number) => Math.min(...W.watch.map(([a, b]) => Math.hypot(x - a, z - b)));
+    const spots = (step: number): P2[] => {
+      const all: [number, number, number][] = [];
+      for (let z = z0; z < z1; z += step) for (let x = x0; x < x1; x += step) all.push([mm(Math.min(x1, x + own.range(0, step))), mm(z + own.range(0, step)), own.next()]);
+      return all.sort((a, b) => a[2] - b[2]).map(([x, z]): P2 => [x, z]);
+    };
+    for (const [x, z] of spots(S.step)) {
+      const scale = own.range(...S.scale), seed = own.int(1, 1 << 30), r = radius(x, z, scale, seed);
+      if (ringD(x, z) < S.ring + r || laneD(x, z) < C.lane.half + C.cherry.lane + r || !farFrom(trunks, x, z, S.space) || slope(x, z) >= W.slope || h(x, z) > W.cherry.footMax) continue;
+      if (Math.hypot(x - W.rocks.at[0], z - W.rocks.at[1]) < S.rocks + r || posts(x, z) < S.post + r) continue;
+      if (clearOf(x, z, C.cherry.clear + r) && toEdge(x, z) >= W.contain + 0.6 && !byShelf(x, z, W.shelf.off + 1)) {
+        if (Math.hypot(x - S.free[0], z - S.free[1]) < S.free[2]) trunks.push([x, z]);
+        else cherry(x, z, scale, seed);
+      }
+    }
+    for (const [x, z] of spots(C.under.step)) {
+      if (ringD(x, z) < C.under.ring || laneD(x, z) < C.under.lane || inside(x, z) || posts(x, z) < S.fern || slope(x, z) >= W.slope || !clearOf(x, z, C.under.clear) || !farFrom(trunks, x, z, 0.8)) continue;
+      P.decor('grass', x, z, { scale: own.range(0.9, 1.4), seed: own.int(1, 1 << 30), yaw: own.range(0, Math.PI * 2), tag: 'fern' });
+    }
+  }
 
   // (the record a test finds this structure by, as the maze's: the ground of the fight to come, off the road)
   P.out.checks.fights.push({ key: 'CF-clearing', x: cx, z: cz, stealth: true });

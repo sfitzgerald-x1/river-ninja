@@ -114,6 +114,7 @@ describe('job 3.7a: one authoritative reset per disengagement', () => {
   it('a dead guard keeps no filter', () => {
     const { w, h } = restored(court(), at(-4, 0, 1), at(-4, 0, 6));
     h.setHitFilter(() => false);
+    w.player.pos = at(-4, 0, 3); // within melee reach so LeashStretch admits the killing swipe
     deliverHit(w.ctx(), h as never, makeHit(w.player as never, h as never, { kind: 'swipe', damage: 9999, poiseDamage: 0, heavy: true, knockback: 0 }));
     expect((h as unknown as { hitFilter: unknown }).hitFilter).toBeNull();
   });

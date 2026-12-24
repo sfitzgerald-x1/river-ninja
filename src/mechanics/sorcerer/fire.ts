@@ -8,8 +8,10 @@
 // THE RAIN (his storm) flies by a clock of its own (`Rain`): 24 balls climb, each to straight over its own spot of ground; they stop, all in the same
 // step, and hang there: the lights in the sky are the warning and the map. Then they fall straight down, eight at a time. Once they hang, no spot moves.
 // Whatever solid one of them meets on its way, up or down, it goes out there and leaves no flames.
+// While they hang and fall, `marks` tells where each comes down (CharacterView.rainMarks); one that a roof or a tree will stop has no mark.
 // (Every number: SORCERER.fan, .storm, .hurts and .patch in spells.ts. That file and this one import each other: nothing here reads it before it is called)
-import type { Actor, GameEvents, ProjectileLike, SimContext } from '../../core/contract';
+import type { Actor, GameEvents, ProjectileLike, RainMarkView, SimContext, Solid } from '../../core/contract';
+import { BODY_SIZE } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { clamp, distXZ, wrapAngle, yawOf, type Rng } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
@@ -17,7 +19,7 @@ import { throwShuriken, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
 import { isPhased } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
-import { FIRE } from '../shared/tuning';
+import { FIRE, MOVE } from '../shared/tuning';
 import { CLOSE, patchAllowed, SORCERER, terrainUnder } from './spells';
 
 /** Sim times are sums of steps: two that are this near (s) are the same step. */
@@ -25,7 +27,7 @@ const SAME = 1e-6;
 /** A surface whose normal rises at least so far is a floor, not a wall. */
 const FLOOR = 0.5;
 
-/** One cast, the twelve or the rain: what it has cost the player so far, by its balls and by the flames they left. */
+/** One cast, the nine or the rain: what it has cost the player so far, by its balls and by the flames they left. */
 export interface Storm {
   hearts: number;
   last: number;
@@ -143,6 +145,26 @@ function rainVel(r: Rain, l: Light, pos: Vec3, t: number, dt: number): Vec3 {
   return { x: 0, y: t < r.top + S.hang + l.eight * S.every - SAME ? 0 : -S.fall, z: 0 };
 }
 
+/** What is walked on, however high it stands over the ground; and what stops the rain, however low. (By tag: a deck and a roof are the same box) */
+const WALKED = /bridge|deck|step|stair|terrace|porch|platform/;
+const COVER = /roof|eave|thatch|tile|tent|house|hall|pagoda|pavilion|tower|barn|shed|stable|lintel|beam|coping|trunk|tree|cedar|cane|cherry|sakura|maple|bush|shrub/;
+/** Does `s`, met by a light at x / z, shelter what is under it, rather than being ground itself? Untagged, it does if a player has room to stand under it;
+ *  but not when it is no higher than the floor he stands on (`floor`: the height of his feet). */
+function shelters(physics: PhysicsWorld, s: Solid, x: number, z: number, floor: number): boolean {
+  if (s.slideTop) return true;
+  const tag = s.tag ?? '';
+  if (WALKED.test(tag)) return false;
+  if (COVER.test(tag)) return true;
+  return s.box.max.y > floor + MOVE.stepHeight && s.box.min.y - physics.groundHeight(x, z, s.box.min.y).y >= BODY_SIZE.player.height;
+}
+/** WHERE A LIGHT THAT HANGS AT `from` COMES DOWN: the ray it flies along, all of it at once; null: a roof or a tree stops it, or water puts it out. */
+function comesDown(physics: PhysicsWorld, from: Vec3, floor: number): Vec3 | null {
+  const h = physics.raycast(from, { x: from.x, y: physics.terrainHeight(from.x, from.z) - 1, z: from.z });
+  if (!h || (h.solid && shelters(physics, h.solid, from.x, from.z, floor))) return null;
+  const w = physics.waterAt(from.x, from.z);
+  return w && w.depth > FIRE.waterDepth && h.point.y <= w.surfaceY ? null : h.point;
+}
+
 /** (`vel`: the thrown thing's own velocity, which it flies by: combat/shuriken.ts) */
 export type Ball = ProjectileLike & { cut?(): void; isStuck?(): boolean; readonly vel?: Vec3 };
 interface Flying {
@@ -152,11 +174,16 @@ interface Flying {
   straight: boolean;
   /** it is a ball of a rain, and this is its light */
   rain?: { of: Rain; light: Light };
+  /** its mark on the ground, once it hangs (null: it has none), and the solids it was worked out from (PhysicsWorld.dynamicVersion) */
+  mark?: RainMarkView | null;
+  markOf?: number;
 }
 
 export class Fireballs {
   private readonly flying = new Map<number, Flying>();
   private rains: Rain[] = [];
+  /** what `marks` returns: always this one array, filled anew */
+  private readonly marksBuf: RainMarkView[] = [];
   /** the time of his last step (a ball asks while it flies, without a context of its own) */
   private now = 0;
 
@@ -241,6 +268,26 @@ export class Fireballs {
     r.clock += ctx.dt;
   }
 
+  /** Works out where a light that hangs at `pos`, or falls from there, comes down; anew only when a gate or the like has moved meanwhile. */
+  private markLight(ctx: SimContext, f: Flying, r: Rain, l: Light, pos: Vec3): void {
+    const v = ctx.physics.dynamicVersion();
+    if (f.mark !== undefined && f.markOf === v) return;
+    f.markOf = v;
+    const at = comesDown(ctx.physics, pos, r.lights[0].at.y);
+    const S = SORCERER.storm;
+    f.mark = at && { x: at.x, y: at.y, z: at.z, radius: SORCERER.patch.radius, left: 0, of: S.hang + l.eight * S.every + (l.at.y + S.height - at.y) / S.fall };
+  }
+  /** THE MARKS OF THE RAIN as things stand now: one for each ball that hangs or falls and will reach the ground. (One array, and the same marks in it) */
+  marks(): readonly RainMarkView[] {
+    this.marksBuf.length = 0;
+    for (const f of this.flying.values()) {
+      if (!f.mark || !f.rain || !f.ball.alive()) continue;
+      f.mark.left = Math.max(0, f.rain.of.top + f.mark.of - f.rain.of.clock);
+      this.marksBuf.push(f.mark);
+    }
+    return this.marksBuf;
+  }
+
   /** Every step, before they fly: each turns after him (or goes by its rain's clock), and goes out on water. */
   step(ctx: SimContext): void {
     this.now = ctx.time;
@@ -265,7 +312,10 @@ export class Fireballs {
         continue;
       }
       if (f.rain && ball.vel) {
-        Object.assign(ball.vel, rainVel(f.rain.of, f.rain.light, pos, f.rain.of.clock - ctx.dt, ctx.dt));
+        const { of: r, light } = f.rain;
+        const t = r.clock - ctx.dt;
+        if (r.set && t >= r.top - SAME) this.markLight(ctx, f, r, light, pos);
+        Object.assign(ball.vel, rainVel(r, light, pos, t, ctx.dt));
         continue;
       }
       if (!p || f.straight || !ball.vel) continue;

@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { buildJourney } from '../ascent/journey';
+import { CAMPFIRE, CAMPFIRE_ON } from './campfire';
 import { DEN, DEN_ON } from './den';
 import { EMPRESS_WOODS } from './empressWoods';
 import { HEART_WELL } from './heartWell';
@@ -15,6 +16,7 @@ import { GRAVEYARD } from './mournersOn';
 const CLEARINGS: { name: string; on: { on: boolean }; well: readonly [number, number]; middle: readonly [number, number]; r: number }[] = [
   { name: "the den beside the Dragon Empress's castle", on: DEN_ON, well: DEN.well.at, middle: EMPRESS_WOODS.glade.at, r: EMPRESS_WOODS.glade.r },
   { name: "the Mourners' graveyard in the bamboo valley", on: GRAVEYARD, well: [MOURNERS.well.x, MOURNERS.well.z], middle: [MOURNERS.oval.x, MOURNERS.oval.z], r: MOURNERS.oval.rx },
+  { name: "the campfire's clearing behind the Bandit King's fort", on: CAMPFIRE_ON, well: CAMPFIRE.well.at, middle: CAMPFIRE.ring.at, r: CAMPFIRE.ring.r },
 ];
 
 const T = 900_000;

@@ -1,12 +1,12 @@
 import { MathUtils, Vector3, type Matrix4 } from 'three';
 import type { CharacterView } from '../../core/contract';
+import { heights, widths, StaticCover } from '../ink/staticCover';
 import { caneFlex } from './bamboo';
 import { Range } from './range';
 import type { Stem } from './stems';
 
 // Four cross-sections of the current stance, from shoes to hood. Test the
 // union, never count the same shoulder twice through overlapping trunks.
-const heights=[.07,.44,.68,.93], widths=[.17,.19,.23,.12];
 const start=14, hold=10;
 
 /** Estimate the unfaded silhouette, even when the actual shot is already
@@ -14,6 +14,7 @@ const start=14, hold=10;
 export class BodyCover {
   readonly stems=new Range<Stem>(19);
   readonly strength={value:0};
+  readonly surfaces=new StaticCover(this.strength);
   snow?:(cover:BodyCover,eye:Vector3)=>void;
   readonly screens=new Range<Matrix4>(20);
   private covered=0;
@@ -33,6 +34,7 @@ export class BodyCover {
   hits=0;
 
   reset() {
+    this.surfaces.reset();
     this.phase=this.covered=this.nearTime=this.visible=this.strength.value=this.hits=0;
     this.open=false;
   }
@@ -99,7 +101,9 @@ export class BodyCover {
     this.previousEye.copy(eye);
     this.nx=dx/d;this.nz=dz/d;this.distance=d;
     this.foot=p.y-eye.y;this.height=player.height;
-    this.mask=this.closeMask=0;
+    this.surfaces.sample(eye,dx,this.foot,dz,this.height,d,Math.min(dt,.05));
+    this.mask=this.surfaces.mask;
+    this.closeMask=this.surfaces.near;
     this.stems.pick(eye);
     for(let i=0;i<this.stems.count;i++) {
       const s=this.stems.nearby[i];

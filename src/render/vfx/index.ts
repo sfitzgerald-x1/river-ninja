@@ -15,6 +15,7 @@ import { MeteorTell, METEOR_IMPACT } from './meteor';
 import { END_FAILSAFE, FireTell } from './fireTell';
 import { LowFire } from './lowFire';
 import { FireRain } from './fireRain';
+import { RainMarks } from './rainMarks';
 import { FireCages } from './fireCage';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { HuntMarks } from './huntMarks';
@@ -266,6 +267,7 @@ export class InkVfx implements VfxSystem {
   };
   private lowFire?: LowFire;
   private rain?: FireRain;
+  private rainMarks?: RainMarks;
   private cages?: FireCages;
   private readonly cageGround = (x: number, z: number, y: number) =>
     (this.physics ?? this.levelPhysics())?.terrainHeight(x, z) ?? this.sample?.(x, z, y).y ?? y;
@@ -484,6 +486,7 @@ export class InkVfx implements VfxSystem {
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
     this.rain = new FireRain(camera, this.stamps, this.decals);
+    this.rainMarks?.dispose(); this.rainMarks = undefined;
     scene.userData.pressed = this.encounters.pressed; scene.userData.hiddenMark = this.encounters.hidden; this.encounters.clearTo = this.clearTo; this.encounters.water = this.waterSurface; this.encounters.solids = () => (this.physics ?? this.ownPhysics)?.dynamicVersion?.() ?? 0;
     this.wave.clear(); this.crest?.dispose(); this.crest = undefined;
     this.cages?.dispose(); this.cages = new FireCages(scene);
@@ -496,6 +499,7 @@ export class InkVfx implements VfxSystem {
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
     this.cages?.dispose(); this.cages = undefined;
     this.lowFire?.dispose(); this.lowFire = undefined; this.rain = undefined;
+    this.rainMarks?.dispose(); this.rainMarks = undefined;
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
     this.snow = this.pollen = undefined; this.scene = undefined; this.garden = undefined;
@@ -542,6 +546,7 @@ export class InkVfx implements VfxSystem {
     this.masterRaging = false; this.struckAt.clear();
     this.cracked = this.roarPending = false; this.shatterAt = undefined;
     this.leaps.clear(); this.scuff = 0; this.rage = 0;
+    this.rainMarks?.clear();
     this.rain?.clear(); this.fireBolts.clear(); this.sorcererZones.clear(); this.tumbling.clear(); this.aloft.clear(); this.resetCast(); this.portals.clear(); this.rushing = this.feintOpen = false;
     this.views = []; this.previousTime = this.projectiles = undefined;
     this.clearMotion();
@@ -3175,6 +3180,10 @@ export class InkVfx implements VfxSystem {
     }
     for (const b of this.boltMarks) if (b.id >= 0 && !b.seen) b.id = -1; // landed, cut or gone
     this.rain?.finish(simDt, views, flameOf(this.scene), this.sample);
+    if (!this.ended && this.scene) {
+      if (!this.rainMarks && views.some(v => v.rainMarks?.length)) this.rainMarks = new RainMarks(this.scene);
+      this.rainMarks?.update(views, this.sample);
+    }
     this.drawFanMarker(time, projectiles);
     this.enemySwipes!.begin(time, player);
     this.burstFillAll(simDt);

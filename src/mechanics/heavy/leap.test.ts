@@ -413,3 +413,24 @@ describe('9. his entrance up the platforms', () => {
     standsFree(w, h);
   });
 });
+
+describe('leap and leash side by side', () => {
+  it('in a battle he leaps beyond his own guardLeash and is never touched by the leash rule; outside a battle, struck from beyond his leash, he comes and never leaps', () => {
+    // 1. In a battle: post at (0, 0, -18), player on top platform (0, 10.5, 0) — 18 m > guardLeash (14 m)
+    const fb = scene(at(0, 0, -18), at(0, 10.5, 0));
+    expect(fb.run(12, () => fb.h.pos.y > 10 && fb.h.view().grounded)).toBe(true);
+    // Still fighting on top (not pulled back by leash) and struck there
+    fb.h.receiveHit({ attackerId: fb.w.player.id, kind: 'shuriken', damage: 2, knockback: at(0, 0, 0), pos: { ...fb.h.pos }, heavy: false }, fb.w.ctx());
+    fb.run(2);
+    expect(fb.h.pos.y, 'stays on top platform, untouched by leash').toBeGreaterThan(10);
+    expect(distXZ(fb.h.pos, at(0, 0, -18)), 'remains beyond guardLeash on battle ground').toBeGreaterThan(14);
+
+    // 2. Outside a battle: struck from 18 m (> guardLeash 14 m) — stretches leash to come, and NEVER leaps
+    const fo = scene(at(0, 0, -18), at(18, 0, -18), { battle: 'none' }, false);
+    let leapt = false;
+    fo.h.receiveHit({ attackerId: fo.w.player.id, kind: 'shuriken', damage: 2, knockback: at(0, 0, 0), pos: { ...fo.h.pos }, heavy: false }, fo.w.ctx());
+    fo.run(6, () => { if (leapOf(fo.h) !== null) leapt = true; });
+    expect(leapt, 'heavy outside a battle never leaps').toBe(false);
+    expect(distXZ(fo.h.pos, fo.w.player.pos), 'outside battle he stretched his leash and came').toBeLessThan(10);
+  }, 30_000);
+});
