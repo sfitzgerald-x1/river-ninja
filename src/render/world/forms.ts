@@ -263,7 +263,7 @@ export class Forms extends TollKit {
     const red = Math.round(c.r * 255), green = Math.round(c.g * 255), blue = Math.round(c.b * 255);
     // Local height on the wall foot and cap survives rotation and stepped runs.
     const foot=this.plasterRun && color==='#6e7478', ridge=this.plasterRun && color===tile;
-    const finish = foot || ridge ? 1 : finishes.get(color) ?? 0;
+    const finish = g.userData.autumn ? 128 : foot || ridge ? 1 : finishes.get(color) ?? 0;
     // Patina is baked linear RGB, including the wash on natural stone.
     const { patina, rim } = g.attributes;
     for (let i = 0; i < a.count; i++) {
