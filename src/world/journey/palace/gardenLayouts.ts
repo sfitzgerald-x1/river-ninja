@@ -148,7 +148,8 @@ function littleBridge(S: Site): void {
     const xa = r3(from[0] + (dx * i) / n), xb = r3(from[0] + (dx * (i + 1)) / n), t = (i + 0.5) / n, z = from[1] + dz * t;
     const x0 = Math.min(xa, xb), x1 = Math.max(xa, xb), z0 = r3(z - across), z1 = r3(z + across), ground = g0 + (g1 - g0) * t;
     const top = r3(ground + K.lip + (crown - K.lip) * (1 - ((i - half) / half) ** 2)), under = r3(top - K.thick);
-    b.solid(box3(x0, under > ground ? under : r3(b.low(x0, z0, x1, z1) - 0.6), z0, x1, top, z1), 'wood', 'garden-little-bridge');
+    // (only the two ends go down into the banks: all between them leaves the water free)
+    b.solid(box3(x0, i > 0 && i < n - 1 ? under : r3(b.low(x0, z0, x1, z1) - 0.6), z0, x1, top, z1), 'wood', 'garden-little-bridge');
   }
 }
 
