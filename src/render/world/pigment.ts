@@ -1515,10 +1515,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         #endif
         gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);
         #ifdef KEEPERS
-          vec3 room=p-pagodaFoot;
+          vec3 tower=p-pagodaFoot;
           #ifdef TERRAIN
             vec2 gardenUV=(p.xz-gardenRect.xy)/gardenRect.zw;
-            if(all(lessThan(abs(gardenUV-.5),vec2(.5))) && abs(room.y)<.6) {
+            if(all(lessThan(abs(gardenUV-.5),vec2(.5))) && abs(tower.y)<.6) {
               vec3 plate=texture2D(gardenPaving,gardenUV).rgb;
               if(plate.b>.04) {
                 float stepEdge=plate.b+.28*grain+.13*pool;
@@ -1533,19 +1533,19 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               gl_FragColor.rgb=mix(gl_FragColor.rgb,flags*shadow*ground.r,.92*laid);
               gl_FragColor.rgb+=vec3(.88,.34,.066)*plate.g;
             }
-            if(indoors(room)) gl_FragColor.rgb=cedarFloor(room,grain);
+            if(indoors(tower)) gl_FragColor.rgb=cedarFloor(tower,grain);
           #elif defined(FROST) && defined(WELDED)
             if(plank>.5 && N.y>.9) {
-              if(indoors(room)) gl_FragColor.rgb=cedarFloor(room,grain);
-              else if(abs(room.y-4.765)<.01 && abs(room.x)<9.41 && abs(room.z)<8.01) {
-                float board=room.z*2.;
+              if(indoors(tower)) gl_FragColor.rgb=cedarFloor(tower,grain);
+              else if(abs(tower.y-4.765)<.01 && abs(tower.x)<9.41 && abs(tower.z)<8.01) {
+                float board=tower.z*2.;
                 float width=max(.001,fwidth(board));
                 float seam=1.-smoothstep(.0,.024+width,.5-abs(fract(board)-.5));
                 gl_FragColor.rgb*=1.-.39*seam*.024/(.024+width);
               }
             }
           #endif
-          gl_FragColor.rgb=curtainLight(gl_FragColor.rgb,room,grain);
+          gl_FragColor.rgb=curtainLight(gl_FragColor.rgb,tower,grain);
         #endif
         ${sightAlpha}
         #ifdef YARD_LAMPS
