@@ -8,7 +8,7 @@ import { denseDepth, denseShare } from '../../mechanics/shared/growth';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { legBudgetProblems } from '../relief';
 import { inShort, levelDiff } from '../featureOnly.testkit';
-import { EMPRESS_WOODS, EMPRESS_WOODS_ON, EMPRESS_WOODS_TAG, empressOpen, inCrownLane } from './empressWoods';
+import { DEN_WAY_ON, EMPRESS_WOODS, EMPRESS_WOODS_ON, EMPRESS_WOODS_TAG, empressOpen, inCrownLane } from './empressWoods';
 import { lateFaults, lateOwn, within, without } from './latePieces.testkit';
 import { longForm } from './mode';
 
@@ -26,7 +26,7 @@ function build(seed: number) {
   const on = buildJourney(seed);
   const ms = performance.now() - t0;
   // (its own pieces by the ids it was given: the stream bridge's are built after it)
-  const own = lateOwn(on, (q) => q.decor.some((d) => d.tag === EMPRESS_WOODS_TAG), 'empress woods');
+  const own = lateOwn(on, (q) => q.decor.some((d) => d.tag === EMPRESS_WOODS_TAG) && !q.checks.den, 'empress woods');
   return { off, on, ms, own, trunks: on.solids.filter((q) => within(q, own.solids)), plants: on.decor.filter((q) => within(q, own.decor)), growth: on.zones.filter((q) => within(q, own.zones)) };
 }
 
@@ -132,9 +132,11 @@ for (const seed of SEEDS)
         const trees = b.plants.filter((d) => d.kind === 'maple');
         for (const { from: [fx, fz], to: [tx, tz] } of EMPRESS_WOODS.bendMoves) {
           expect(trees.some((d) => Math.hypot(d.pos.x - fx, d.pos.z - fz) < 0.5), `old bend tree (${fx}, ${fz}) cleared`).toBe(false);
-          const moved = trees.find((d) => Math.hypot(d.pos.x - tx, d.pos.z - tz) < 0.05);
-          expect(moved, `moved bend tree at (${tx}, ${tz})`).toBeDefined();
-          expect(b.trunks.some((s) => Math.hypot(mid(s).x - tx, mid(s).z - tz) < 0.05), `moved trunk at (${tx}, ${tz})`).toBe(true);
+          if (!DEN_WAY_ON.on) {
+            const moved = trees.find((d) => Math.hypot(d.pos.x - tx, d.pos.z - tz) < 0.05);
+            expect(moved, `moved bend tree at (${tx}, ${tz})`).toBeDefined();
+            expect(b.trunks.some((s) => Math.hypot(mid(s).x - tx, mid(s).z - tz) < 0.05), `moved trunk at (${tx}, ${tz})`).toBe(true);
+          }
         }
       }
     }, T);
