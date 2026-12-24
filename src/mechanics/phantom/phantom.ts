@@ -26,7 +26,7 @@ import { Sim } from '../../core/sim';
 import type { Box3, Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
-import { battleOf, closedGround, edgeBetween, feetOfThrow, heldGround, keepsToEdge, onGround, standsBy as standsByNow, wrongSide } from '../shared/battle';
+import { battleOf, closedGround, edgeBetween, feetOfThrow, heldGround, keepsToEdge, onGround, possibleGround, standsBy as standsByNow, wrongSide } from '../shared/battle';
 import { LEASH_STRETCH, LeashStretch } from '../shared/leashStretch';
 import { bodyNearby } from '../shared/rest';
 import { TURN } from '../shared/turn';
@@ -3651,7 +3651,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (distXZ(q, this.post) <= PHANTOM_AI.leash) return false;
     if (inShrineQuiet(ctx.level, q, PHANTOM_AI.shrineReach)) return true;
     for (const b of ctx.level.battles ?? []) {
-      const ground = battleOf(ctx.level, b.groupId)?.ground;
+      const ground = possibleGround(b);
       if (ground && onGround(ground, q.x, q.z, 4)) return true;
     }
     // The Ronin's three escorts have posts inside the seal but no fortId.

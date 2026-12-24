@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { distXZ, type Vec3 } from '../../core/math';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { box3, distXZ, type Vec3 } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
 import { onGround } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
@@ -59,6 +59,25 @@ describe('the post guard answers a star from outside 30 m', () => {
     expect(a.debug().role).toBe('return');
   });
 
+  it('keeps out of a later act and its strip even when they lie outside the battle’s base boxes', () => {
+    const level = flatLevel(), later = box3(-6, 0, 27, 6, 3, 37);
+    level.battles = [{ groupId: 9, gap: 0.4, ground: [box3(40, 0, 0, 52, 3, 10)],
+      acts: [{ keeper: 401 }, { keeper: 402, ground: [later] }] }];
+    const w = setup([spawn(101, post, 0)], lane(36), level);
+    w.step();
+    expect(star(w).applied).toBe(true);
+    for (let i = 0; i < 180; i++) hold(w, lane(36));
+    expect(distXZ(w.phantoms[0].pos, post)).toBeGreaterThan(30);
+    const warnings = w.events('enemyTelegraph').length;
+    for (let i = 0; i < 240; i++) {
+      hold(w, lane(i < 120 ? 44 : 50));
+      if (i % 60 === 0) expect(star(w).applied).toBe(false);
+      const { x, z } = w.phantoms[0].pos;
+      expect(onGround([later], x, z, 4)).toBe(false);
+    }
+    expect(w.events('enemyTelegraph')).toHaveLength(warnings);
+  });
+
   it('beyond the doubled leash plus a leap and cut: no damage or wake; in reach at its end: damage', () => {
     const w = guard(70), a = w.phantoms[0], hp = a.hp();
     expect(star(w).applied).toBe(false);
@@ -71,7 +90,6 @@ describe('the post guard answers a star from outside 30 m', () => {
 
 let journey: ReturnType<typeof buildJourney>;
 function village(id: number, p: Vec3, mate?: number) {
-  journey ??= buildJourney(1);
   const byId = (n: number) => journey.spawns.enemies.find(e => e.id === n)!;
   const s = byId(id);
   const w = setup(mate ? [s, byId(mate)] : [s], { ...p }, journey);
@@ -81,6 +99,8 @@ function village(id: number, p: Vec3, mate?: number) {
 }
 
 describe('the cut-outs of the extended ring, journey 1', () => {
+  beforeAll(() => { journey = buildJourney(1); }, 120_000);
+
   it('2053: a star still springs the hidden white, and a silent kill still does not', () => {
     const p = at(-10, 20.177, 39);
     const { w, a, home } = village(2053, p);
@@ -124,6 +144,22 @@ describe('the cut-outs of the extended ring, journey 1', () => {
       }
       expect(w.events('enemyTelegraph')).toHaveLength(0);
     }
+  });
+
+  it('2100: a metre beyond the den strip, a throw counts and he answers with his cut', () => {
+    const open = at(52, 28, 268);
+    const { w, a, home } = village(2100, open);
+    const den = journey.battles!.find(b => b.groupId === 271)!.ground!;
+    expect(onGround(den, open.x, open.z, 4)).toBe(false);
+    const hp = a.hp();
+    expect(star(w).applied).toBe(true);
+    expect(a.hp()).toBeLessThan(hp);
+    for (let i = 0; i < 360 && !w.events('swipe').length; i++) {
+      hold(w, open);
+      expect(onGround(den, a.pos.x, a.pos.z, 4)).toBe(false);
+    }
+    expect(distXZ(a.pos, home)).toBeGreaterThan(30);
+    expect(w.events('swipe').length).toBeGreaterThan(0);
   });
 
   it.each([2100, 2053])('%i: no free hits from the protected ground, and no answering it', id => {
