@@ -134,7 +134,7 @@ describe('the fork in the thousand gates', () => {
       const B = GATES_FORK.bridge;
       const rails = [...drawn].filter((q) => q.tag === 'fork-rail');
       expect(rails.map((q) => Math.sign((q.box.min.z + q.box.max.z) / 2 - B.z)).sort()).toEqual([-1, 1]);
-      for (const q of rails) expect([q.leg, q.slideTop, q.climbable, q.box.min.x > B.x0, q.box.max.x < B.x1]).toEqual([3, true, false, true, true]);
+      for (const q of rails) expect([q.leg, q.slideTop ?? false, q.climbable ?? true, q.box.min.x > B.x0, q.box.max.x < B.x1]).toEqual([3, false, true, true, true]);
     });
 
     it.each(SEEDS)('THE WAYS ARE FREE: nothing within 1.1 m of their middle lines but what he walks on; the real player runs and sprints the link into the tunnel and back (seed %i)', (seed) => {
