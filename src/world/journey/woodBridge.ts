@@ -114,7 +114,8 @@ export const SNOW_BROOK_BRIDGE: WoodBridgeSpec = {
   rail: { width: 0.3, height: 0.64 },
   posts: { side: 0.34, lampHeight: 1.55, capHeight: 1.1, lampCorners: ['lo+', 'hi-'] },
 };
-export const WOOD_BRIDGES: readonly WoodBridgeSpec[] = [HAMLET_BROOK_BRIDGE, KING_FORT_BRIDGE, EMPRESS_COURT_BRIDGE, SNOW_BROOK_BRIDGE];
+// (KING_FORT_BRIDGE temporarily switched off pending east-bank kingWade cure; Captain 33917ac2)
+export const WOOD_BRIDGES: readonly WoodBridgeSpec[] = [HAMLET_BROOK_BRIDGE, EMPRESS_COURT_BRIDGE, SNOW_BROOK_BRIDGE];
 
 /** m: a piece that stands in the ground goes this far under the lowest ground below it, so no foot shows and nobody gets in under it */
 const FOOT = 0.4;

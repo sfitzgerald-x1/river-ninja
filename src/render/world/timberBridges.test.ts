@@ -8,7 +8,7 @@ import { timberBridges } from './timberBridges';
 it.each([1,2,3])('fits all four spans to the saved walking surfaces, rails and lamps (seed %i)',seed=>{
   const level=buildJourney(seed), saved=parsePrebuilt(prebuiltJson(level)).solids;
   const built=timberBridges(level.solids), {spans,parts}=timberBridges(saved);
-  expect(spans.map(s=>s.group)).toEqual([2601,2602,2603,2604]);
+  expect(spans.map(s=>s.group)).toEqual(WOOD_BRIDGES.map(b=>b.group));
   const ray=new Raycaster(new Vector3(),new Vector3(0,-1,0));
   for(const [i,spec] of WOOD_BRIDGES.entries()) {
     const old=saved.find(spec.match)!, group=saved.filter(s=>s.group===spec.group);

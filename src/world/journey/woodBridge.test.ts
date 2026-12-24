@@ -358,7 +358,7 @@ export function testWoodBridge(spec: WoodBridgeSpec): void {
 }
 
 testWoodBridge(HAMLET_BROOK_BRIDGE);
-testWoodBridge(KING_FORT_BRIDGE);
+if (WOOD_BRIDGES.includes(KING_FORT_BRIDGE)) testWoodBridge(KING_FORT_BRIDGE);
 testWoodBridge(EMPRESS_COURT_BRIDGE);
 
 describe('the wooden bridges together', () => {
@@ -386,6 +386,7 @@ describe('the hamlet brook bridge, as it was ordered', () => {
   }, T);
 });
 
+if (WOOD_BRIDGES.includes(KING_FORT_BRIDGE))
 describe("the Bandit King's fort bridge, as it was ordered", () => {
   it.each(SEEDS)('seed %i: level at 6.02, z -146.6 to -143.4 clear from end to end, and nothing new under it', (seed) => {
     const { on, off } = levels(seed);
