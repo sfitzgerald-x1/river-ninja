@@ -13,7 +13,7 @@ import { components } from './registry';
 import { HeartBattles } from './battles';
 import { HeartTracker, enterWithHearts } from './hearts';
 import { PLAYER } from '../mechanics/shared/tuning';
-import { MAP_EDITIONS, carryOver, currentEdition, unseenEditions } from './mapEdition';
+import { MAP_EDITIONS, carryOver, unseenEditions } from './mapEdition';
 import old from './mapRosters/edition1.json';
 import second from './mapRosters/edition2.json';
 import third from './mapRosters/edition3.json';
@@ -134,7 +134,7 @@ describe('a run of edition 2, some of the palace behind it, continues with the a
         standable: (q) => searchReturnPose(sim.physics, resumePoint(L, q, start).pos) !== null,
         pastBoss: (q, b) => pastUnbeatenBoss(L, resumePoint(L, q, start).pos, b),
       });
-      expect(s.edition, 'on today\'s map').toBe(currentEdition(MAP_EDITIONS));
+      expect(s.edition, "on edition 7's map").toBe(7);
       expect(s.shrine, `named shrine ${atShrine} stays his resume point`).toBe(atShrine);
       expect(s.abilities).toEqual(['berserk', 'fire', 'phase']);
       expect(s.opened).toEqual([gate]);
