@@ -174,7 +174,7 @@ test('the three fast timing outliers run on roster migration and when their mech
   const additions = {
     'src/game/mapShrines.test.ts': ['map-shrine-retirement', 2, 'src/game/mapRosters/shrines.json', 'src/game/resume.ts'],
     'src/mechanics/player/vineMap.test.ts': ['vine-climb-map', 3, 'src/mechanics/player/motor.ts', 'src/world/structures.ts'],
-    'src/world/journey/palace/twoGates.test.ts': ['palace-shared-court-gates', 12, 'src/core/barredGates.ts', 'src/world/journey/palace/gates.ts'],
+    'src/world/journey/palace/twoGates.test.ts': ['palace-shared-court-gates', 10, 'src/core/barredGates.ts', 'src/world/journey/palace/gates.ts'],
   };
   const files = Object.keys(additions);
   const previous = roster.filter(({ test }) => !files.includes(test));
