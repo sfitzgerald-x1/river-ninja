@@ -3,50 +3,21 @@
 // lost two of them that way: two hours of builds with a wall he could leap from the hillside.
 //
 // So each switch is turned off by itself, on seed 1, and the heights that change are counted: how many points, and the largest change. BOTH have a least of
-// their own, so that half an edit is a fault as well (the Mechanics Lead). A NEW EDIT GETS ITS LINE HERE, with the numbers this test prints:
-// the first row holds that every switch in `LATE_EDITS` has one.
+// their own, so that half an edit is a fault as well (the Mechanics Lead). A NEW EDIT GETS ITS FILE, `lateHooks/<edit>.ts`, with the numbers this test prints:
+// the row 'every switch in LATE_EDITS has its row' holds that every switch in `LATE_EDITS` has one.
 import { afterAll, describe, expect, it } from 'vitest';
 import type { TerrainData } from '../core/contract';
 import { buildJourney } from './ascent/journey';
-import { BANDIT_MOAT_ON } from './banditMoat';
-import { CAMPFIRE_GROUND_ON } from './campfireGround';
-import { EMPRESS_DEN_ON } from './empressDen';
-import { FALLS_HILL_ON } from './fallsHill';
-import { KING_ROCK_ON } from './kingRock';
 import { GATEKEEPERS_ON } from './journey/gatekeepers';
-import { PALACE_CREASE_ON } from './palaceGround';
-import { PALACE_RIM_ON } from './palaceRim';
-import { PALACE_SLOPE_ON } from './palaceSlope';
-import { EMPRESS_GROUND_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, LATE_EDITS, PALACE_GROUND_ON, SPAWN_VALLEY_ON, TEMPLE_SUMMIT_ON, VALLEY_EDGES_ON, VALLEY_HEAD_ON } from './relief';
-import { RING_GROUND_ON } from './ringGround';
-import { SAKURA_GROUND_ON } from './sakuraGround';
-import { SWITCHBACK_CLIFF_ON } from './switchbackCliff';
+import { FORTRESS_GROUND_ON, LATE_EDITS } from './relief';
+import { collectRows, type LateHookEntry } from './switchRows.testkit';
 
 /** `points`: the least that must change; `by`: the least of the largest change, m */
 // (`points` and `by`: about three quarters of what each moves on seed 1, measured 2026-12-23, so that half an edit is red as well; the palace's crease is
 // two points and 35 cm in all.)
-const EDITS: { name: string; on: { on: boolean }; points: number; by: number }[] = [
-  { name: 'the Dragon Empress’s ground', on: EMPRESS_GROUND_ON, points: 150, by: 10 },
-  { name: 'the hill by the falls camp', on: FALLS_HILL_ON, points: 1200, by: 28 },
-  { name: 'the ground round the summer ring, with the camp', on: RING_GROUND_ON, points: 620, by: 12 },
-  { name: 'the valley’s edges', on: VALLEY_EDGES_ON, points: 5200, by: 11 },
-  { name: 'the valley’s head', on: VALLEY_HEAD_ON, points: 4500, by: 50 },
-  { name: 'the forest loop', on: FOREST_LOOP_ON, points: 500, by: 9 },
-  { name: 'the fortress’s ground', on: FORTRESS_GROUND_ON, points: 340, by: 23 },
-  { name: 'the sakura maze’s ground', on: SAKURA_GROUND_ON, points: 39, by: 1.9 },
-  { name: 'the ring of the campfire’s clearing', on: CAMPFIRE_GROUND_ON, points: 65, by: 2.4 },
-  { name: 'the rock by the Bandit King’s road', on: KING_ROCK_ON, points: 19, by: 9.4 },
-  { name: 'the moat round the Bandit King’s fort', on: BANDIT_MOAT_ON, points: 236, by: 14.8 },
-  { name: 'the clearing for the den', on: EMPRESS_DEN_ON, points: 189, by: 6.2 },
-  // (counted from the plan, not yet measured: take three quarters of what this test prints on its first run)
-  { name: 'the stepped cliff above the waystation switchback', on: SWITCHBACK_CLIFF_ON, points: 100, by: 9 },
-  { name: 'the spawn valley', on: SPAWN_VALLEY_ON, points: 740, by: 46 },
-  { name: 'the temple’s summit', on: TEMPLE_SUMMIT_ON, points: 540, by: 58 },
-  { name: 'the palace’s ground', on: PALACE_GROUND_ON, points: 1060, by: 23 },
-  { name: 'the palace’s crease', on: PALACE_CREASE_ON, points: 2, by: 0.3 },
-  { name: 'the palace’s gorge rim', on: PALACE_RIM_ON, points: 165, by: 23 },
-  { name: 'the palace’s west hillside', on: PALACE_SLOPE_ON, points: 350, by: 14 },
-];
+const EDITS = collectRows(import.meta.glob<{ default: LateHookEntry }>('./lateHooks/*.ts', { eager: true }));
+/** as many as there were when the list became files: a glob that finds nothing, or less, is red. Lower it only when an edit is taken out */
+const EDITS_LEAST = 18;
 
 const were = EDITS.map((e) => e.on.on);
 afterAll(() => EDITS.forEach((e, i) => (e.on.on = were[i])));
@@ -61,6 +32,13 @@ function ground(off?: { on: boolean }): TerrainData {
 let whole: TerrainData | null = null;
 
 describe('every ground edit with a switch really runs', () => {
+  it('every edit in lateHooks/ is found, each once', () => {
+    console.log(`LATE HOOKS: ${EDITS.length} edits: ${EDITS.map((e) => e.name).join(', ')}`);
+    expect(EDITS.length).toBeGreaterThanOrEqual(EDITS_LEAST);
+    expect(new Set(EDITS.map((e) => e.name)).size, 'a name stands twice').toBe(EDITS.length);
+    expect(new Set(EDITS.map((e) => e.on)).size, 'a switch stands twice').toBe(EDITS.length);
+  });
+
   it('every switch in LATE_EDITS has its row', () => {
     expect(LATE_EDITS.flatMap((q, i) => (EDITS.some((e) => e.on === q) ? [] : [`LATE_EDITS[${i}] has no row`]))).toEqual([]);
   });

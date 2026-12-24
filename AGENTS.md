@@ -70,6 +70,9 @@ renderer interfaces (`WorldRenderer`, `PostProcessor`, `CharacterRenderer`, `Vfx
 | Performance & stutter (Opus) | `src/perf/**`, `pages/perf.html`, `src/poc/perf/**` (profiling harness, budgets, perf CI guards; fixes in other paths go to their owner as exact diffs + numbers) |
 
 Edit only your paths. You may *import* anything already on `main`. Unit tests live next to code as `*.test.ts`.
+- **Adding a level switch or a late ground edit:** don't edit `src/world/palaceOff.test.ts` or `src/world/lateHooks.test.ts`. Add one file
+  `src/world/later/<SWITCH_NAME>.ts` (`export default { name: '<SWITCH_NAME>', sw: <SWITCH_NAME> } satisfies LaterEntry`) and, if it edits late ground,
+  one file `src/world/lateHooks/<name>.ts` (`export default { name, on: <SWITCH>, points: N, by: M } satisfies LateHookEntry`); both tests collect them.
 
 ## Proof-of-concept pages
 

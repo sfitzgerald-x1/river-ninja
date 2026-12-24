@@ -54,7 +54,7 @@ describe('the woods above the waystation switchback, seed 1', () => {
   it('only adds, with ids of its own; switched off, nothing of it is left', () => {
     const [s, d] = [new Set(trunks), new Set(plants)];
     expect(inShort(levelDiff(off, { ...on, solids: on.solids.filter((q) => !s.has(q)), decor: on.decor.filter((q) => !d.has(q)) }))).toEqual([]);
-    expect(trunks.map((q) => q.id)).toEqual(trunks.map((_, i) => -2600 - i));
+    expect(trunks.map((q) => q.id)).toEqual(trunks.map((_, i) => -3200 - i));
     expect(new Set(on.solids.map((q) => q.id)).size, 'a solid id used twice').toBe(on.solids.length);
     expect(new Set(on.decor.map((q) => q.id)).size, 'a decor id used twice').toBe(on.decor.length);
     expect(on.solids.at(-1), 'the last solid').toEqual(off.solids.at(-1));

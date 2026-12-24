@@ -23,8 +23,8 @@ export const SWITCHBACK_WOODS_ON = { on: true };
 
 export const SWITCHBACK_WOODS = {
   /** the first trunk's id; the others count down from it (the block is kept free to `lastId`; the pond's bridge ends at -2501) */
-  firstId: -2600,
-  lastId: -2649,
+  firstId: -3200,
+  lastId: -3249,
   /** the strip's level, and how far the ground under a trunk may be off it (m) */
   strip: { y: 51, flat: 0.25 },
   /** bark to any other solid, m (the gates' wood's rule: no slot that holds a body) */
