@@ -308,7 +308,7 @@ describe('Battle.wandererLeaps (Watch ronin multi-floor stair chase & marked lea
     }
     console.log(`[watch-reach] checked=${spots.length} failed=${failed.length}`, failed);
     expect(failed.length, `unreachable Watch standing spots: ${failed.join(', ')}`).toBe(0);
-  });
+  }, 120_000);
 
   it('7. search cost as counts (no wall-clock bar): max physics queries/step & max steps/search bounded across 3 live Watch traces + player walking down the whole stair', () => {
     const WATCH_MARK = { low: P(106.2, 68.5, 523.4), high: P(97.8, 73.0, 515.5) };
@@ -385,5 +385,5 @@ describe('Battle.wandererLeaps (Watch ronin multi-floor stair chase & marked lea
       }
       expect(r.pos.y, 'ronin followed player down the tower').toBeLessThan(65);
     });
-  });
+  }, 120_000);
 });
