@@ -83,9 +83,17 @@ describe('cornered in a battle: turns at bay after 2 s without gaining distance 
         const rels = w.releases(id).length;
         const hasLineNow = w.sim.physics.lineOfSight({ x: a.pos.x, y: a.pos.y + 1.35, z: a.pos.z }, { x: spot.x, y: spot.y + 1.02, z: spot.z }, isOpenRail);
         const gb = sp.guardBox!;
-        const reason = draws > 0 ? `drew at ${firstDrawAt.toFixed(2)} s (rels=${rels})` : !hasLineNow ? `no line in her box (${(gb.max.x - gb.min.x).toFixed(1)}x${(gb.max.z - gb.min.z).toFixed(1)}m), role=${a.debug().role}` : `role=${a.debug().role}`;
+        const floor = w.sim.physics.groundHeight(a.pos.x, a.pos.z, a.pos.y + 0.6).solid?.box;
+        const boxInfo = `box x=[${gb.min.x.toFixed(1)}..${gb.max.x.toFixed(1)}] z=[${gb.min.z.toFixed(1)}..${gb.max.z.toFixed(1)}]` +
+          (floor ? `, floor x=[${floor.min.x.toFixed(1)}..${floor.max.x.toFixed(1)}] z=[${floor.min.z.toFixed(1)}..${floor.max.z.toFixed(1)}]` : '');
+        const reason = draws > 0 ? `drew at ${firstDrawAt.toFixed(2)} s (rels=${rels})` : !hasLineNow ? `no line in her box (${boxInfo}), role=${a.debug().role}` : `role=${a.debug().role}`;
         console.log(`[bat-atbay] ${label}: a=(${a.pos.x.toFixed(1)},${a.pos.y.toFixed(1)},${a.pos.z.toFixed(1)}) -> ${reason}`);
-        if (draws > 0) expect(firstDrawAt, `${label}: within 4 s after 2 s`).toBeLessThanOrEqual(6.0);
+        if (id === 2145) {
+          expect(draws, `${label}: must draw`).toBeGreaterThan(0);
+          expect(firstDrawAt, `${label}: within 4 s after 2 s`).toBeLessThanOrEqual(6.0);
+        } else if (draws > 0) {
+          expect(firstDrawAt, `${label}: within 4 s after 2 s`).toBeLessThanOrEqual(6.0);
+        }
       }
     } finally { WATCH_V2_ON.on = was; }
   });
