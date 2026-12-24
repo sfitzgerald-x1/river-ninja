@@ -515,7 +515,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   private offTo: { at: Vec3; until: number } | null = null;
   private offNext = -Infinity;
   /** The player hangs from an edge in this step (hangsNow). */
-  private hung = false;
+  protected hung = false;
   protected pushing = false;
   /** …by a blow that may carry it over the rim of a roof marked for it (Solid.throwOff), and the solid it last stood on. */
   private hurled = false;
@@ -528,8 +528,8 @@ export class BanditActor implements EnemyActor, HoldMember {
   // perception
   protected aware: Awareness = 'unaware';
   private meter = 0;
-  private seen = false;
-  private heard = false;
+  protected seen = false;
+  protected heard = false;
   private sinceSeen = Infinity;
   private lastKnown: Vec3 | null = null;
   private lastKnownTime = -Infinity;
@@ -2770,7 +2770,7 @@ export class BanditActor implements EnemyActor, HoldMember {
 
   /** The player HANGS, his feet at most `overhead` over his own: would his blow reach him from where he stands now (the shuffle of the wind-up only
    *  brings him nearer)? Asked of the blow's own wedge, turned to him, and the player's body, with nothing solid between: what `strike` asks. */
-  private reachesHung(ctx: SimContext, t: { actor: Actor; at: Vec3 }): boolean {
+  protected reachesHung(ctx: SimContext, t: { actor: Actor; at: Vec3 }): boolean {
     if (!this.hung || !this.grounded || !(this.seen || this.heard)) return false;
     const dy = t.at.y - this.pos.y;
     if (dy < -BANDIT_AI.swingDy || dy > BANDIT_AI.overhead + BANDIT_AI.dangleSlack) return false;
@@ -2780,7 +2780,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
   /** For his way a player who HANGS stands on the ground below him: that place, or null (he does not hang, or not about where this one takes him
    *  to be: as preyBelow). */
-  private underHang(ctx: SimContext, t: { actor: Actor; at: Vec3 } | null): Vec3 | null {
+  protected underHang(ctx: SimContext, t: { actor: Actor; at: Vec3 } | null): Vec3 | null {
     const q = t ? t.at : this.lastKnown;
     if (!this.hung || !ctx.player || !q) return null;
     const { x, y, z } = ctx.player.pos;
@@ -2911,7 +2911,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.wayAsk.held = null;
     this.second = null;
   }
-  private refuseWay(at: Readonly<Vec3>, gen: number, from: Vec3 | null, high: boolean): void {
+  protected refuseWay(at: Readonly<Vec3>, gen: number, from: Vec3 | null, high: boolean): void {
     this.dropWay();
     this.wayRefused = { at: { ...at }, gen, from, high, t: this.now };
   }
