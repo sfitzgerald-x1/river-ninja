@@ -293,13 +293,30 @@ it('permits a lens cut on leaves and twigs, not trunks, cane tips or the pressur
     const shader={...T.ShaderLib.lambert,uniforms:{...T.ShaderLib.lambert.uniforms}} as T.WebGLProgramParametersWithUniforms;
     material.onBeforeCompile(shader,{} as T.WebGLRenderer);
     const veil=kind==='leaf'||kind==='twig';
-    expect(shader.fragmentShader.includes('max(groveStrength,1.-smoothstep(2.25,4.')).toBe(veil);
+    expect(shader.fragmentShader.includes('max(groveStrength,lensCut)')).toBe(veil);
+    expect(shader.fragmentShader.includes('if(groveInkPass) gl_FragColor.a*=1.-lensCut*(1.-canopyCoverage)')).toBe(veil);
     if(veil) {
+      expect(shader.uniforms.groveLens2).toBe(fade.lensRadius2);
       expect(shader.uniforms.groveStrength).toBe(fade.strength);
       expect(shader.fragmentShader).toContain('if(!beforePlayer(ray,groveChest.xyz-cameraPosition)) return 1.');
     }
     material.dispose();
   }
+});
+
+it('shortens just the canopy veil when a wall pulls the lens into the player’s brush',()=>{
+  const fade=new FoliageFade(undefined,{value:0});
+  fade.chest.value.set(0,1,0,1);
+  const radius=(z:number,y=1)=>{
+    fade.updateFringe(new T.Vector3(0,y,z),[]);
+    return Math.sqrt(fade.lensRadius2.value);
+  };
+  expect(radius(6)).toBe(2);
+  expect(radius(3)).toBe(1.5);
+  expect(radius(1.2)).toBeCloseTo(.4);
+  expect(Math.hypot(.45,1.2-.2)).toBeGreaterThan(radius(1.2));
+  expect(radius(1.2,4)).toBeCloseTo(.4);
+  expect(radius(.7)).toBe(0);
 });
 
 it('keeps the shared fringe closed looking into the hidden clearing, even with no guard',()=>{

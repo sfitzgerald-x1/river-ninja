@@ -648,6 +648,7 @@ export class Grove {
         warning=true; break;
       }
     }
+    if(camera && player) camera.getWorldDirection(this.bodyCover.surfaces.forward);
     this.bodyCover.update(eye,player,dt,warning,this.fade.cherries);
     if(chest.w && camera) this.fade.screens.update(camera,actors,dt,chest,this.bodyCover.strength.value);
     else {
