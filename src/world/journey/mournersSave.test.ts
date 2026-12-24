@@ -41,7 +41,7 @@ function build(): Level {
   const was = { on: MOURNERS.on, guards: MOURNERS.guards };
   Object.assign(MOURNERS, { on: true, guards: true });
   const wasW = MAUSOLEUM_WRAITH_ON.on; MAUSOLEUM_WRAITH_ON.on = false;
-  try { return buildJourney(1); } finally { MAUSOLEUM_WRAITH_ON.on = wasW; } finally { Object.assign(MOURNERS, was); }
+  try { return buildJourney(1); } finally { MAUSOLEUM_WRAITH_ON.on = wasW; Object.assign(MOURNERS, was); }
 }
 
 const BOSSES = [{ fortId: 1, boss: 'banditKing' }, { fortId: 2, boss: 'dragonEmpress' }, { fortId: 3, boss: 'hollowRonin' }] as RunSave['beaten'];
