@@ -1050,7 +1050,7 @@ const loop = new Loop({
     sim.step(si, stepDt);
     const scene = stepOpening(stepDt, spawnT <= 0 && !run.falling); // (before the battles: his first step onto their ground begins the scene, not the fight)
     if (scene.begins) swing?.stop();
-    if (!scene.held && battles.any && battles.step(sim.context(si, stepDt))) saveDue = true; // a battle won: saved in this very step
+    if (!scene.held && spawnT <= 0 && !run.falling && battles.any && battles.step(sim.context(si, stepDt))) saveDue = true; // a battle won: saved in this very step
     lapseOpening();
     pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
     const couldCarry = finds.max;
