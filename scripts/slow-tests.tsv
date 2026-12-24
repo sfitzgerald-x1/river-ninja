@@ -337,7 +337,8 @@ src/world/relief.test.ts	71	src/world/bench.ts src/world/builder.ts src/world/la
 src/world/relief1a.test.ts	36	src/world/landforms.ts src/world/relief.draft.ts src/world/relief.ts src/world/validate.ts src/world/water.ts	nightly
 src/world/ringGround.test.ts	136	src/world/ascent/build.ts src/world/relief.ts src/world/ringGround.ts	nightly
 src/world/riverValley.test.ts	34	src/world/relief.ts src/world/riverValley.ts src/world/route.ts src/world/terrain.ts src/world/validate.ts src/world/water.ts	pr	river-valley-build
-src/world/roninLedge.test.ts	1240	scripts/ronin-pr-parts.mjs src/mechanics/player/player.ts src/render/world/crestRock.ts src/world/airReach.ts src/world/ascent/closure.ts src/world/ascent/journey.ts src/world/ascent/reachPins.testkit.ts src/world/ascent/roninRoof.ts src/world/journey/bossExits.ts src/world/newValley.ts src/world/realTries.testkit.ts src/world/roninLedge.ts src/world/slideTop.ts src/world/stretch.ts src/world/valleyGorge.ts src/world/wallReach.ts	pr-long	ronin-ridge
+# Live player sources select the seed-1 seal cases in the movement sentinel; this long search watches the ridge/geometry.
+src/world/roninLedge.test.ts	1240	scripts/ronin-pr-parts.mjs src/render/world/crestRock.ts src/world/airReach.ts src/world/ascent/closure.ts src/world/ascent/journey.ts src/world/ascent/reachPins.testkit.ts src/world/ascent/roninRoof.ts src/world/journey/bossExits.ts src/world/newValley.ts src/world/realTries.testkit.ts src/world/roninLedge.ts src/world/slideTop.ts src/world/stretch.ts src/world/valleyGorge.ts src/world/wallReach.ts	pr-long	ronin-ridge
 src/world/runGapCrease.test.ts	25	src/mechanics/player/enclosure.ts src/world/bodySurvey.ts	nightly
 src/world/slideTop.test.ts	27	src/world/journey/heartWell.ts src/world/journey/palace/copings.ts src/world/slideTop.ts src/world/validate.ts	nightly
 src/world/spawnValley.test.ts	47	src/world/relief.ts	nightly
@@ -388,3 +389,4 @@ src/world/forkBank.test.ts	65	src/world/forkBank.ts src/world/journey/gatesFork.
 src/world/sakuraBank.test.ts	65	src/world/sakuraBank.ts src/world/journey/sakuraMaze.ts src/world/relief.ts	nightly
 src/world/journey/mausoleum.test.ts	140	src/world/journey/mausoleum.ts src/world/journey/cemetery.ts src/world/coveRim.ts src/world/slideTop.ts	nightly
 src/world/gardenValley.test.ts	45	src/world/gardenValley.ts src/world/palaceGround.ts	nightly
+src/world/watchCrags.test.ts	60	src/world/watchCrags.ts src/world/roninLedge.ts src/world/relief.ts	nightly
