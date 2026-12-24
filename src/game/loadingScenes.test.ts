@@ -17,7 +17,7 @@ const save = (shrine: number | null, z?: number, seed = 1) => {
 };
 
 interface Options {
-  query?: string; raw?: string; blocked?: boolean; portrait?: boolean; reduced?: boolean;
+  width?: number; query?: string; raw?: string; blocked?: boolean; portrait?: boolean; reduced?: boolean;
   net?: { saveData?: boolean; effectiveType?: string }; webm?: boolean; offline?: boolean;
 }
 function boot(opts: Options = {}) {
@@ -33,13 +33,13 @@ function boot(opts: Options = {}) {
     play: async () => {}, onplaying: () => {}, onerror: () => {}, parentNode: {},
     remove: () => { film.isConnected = false; }, removeAttribute: () => { film.src = ''; }, load: () => {},
   };
-  const still = { src: '', isConnected: true, onload: () => {}, parentNode: { appendChild: () => {} } };
+  const still = { src: '', fetchPriority: '', isConnected: true, parentNode: { appendChild: () => {} } };
   const doc = { getElementById: () => still, createElement: () => film };
   const match = (q: string) => ({ matches: q.includes('portrait') ? opts.portrait : opts.reduced });
   class Observer { observe() {} disconnect() {} }
   const code = opts.offline ? script.replace('var offline = null;', 'var offline = {sakura:"data:image/webp;base64,test"};') : script;
-  new Function('document', 'location', 'localStorage', 'matchMedia', 'navigator', 'MutationObserver', code)(
-    doc, { search: opts.query ?? '' }, store, match, { connection: opts.net }, Observer,
+  new Function('innerWidth', 'document', 'location', 'localStorage', 'matchMedia', 'navigator', 'MutationObserver', code)(
+    opts.width ?? 960, doc, { search: opts.query ?? '' }, store, match, { connection: opts.net }, Observer,
   );
   return { still, film, reads };
 }
@@ -56,7 +56,6 @@ describe('the scene before the game module', () => {
       const { still, film, reads } = boot({ raw: save(8, z) });
       expect(reads).toEqual([key]);
       expect(still.src).toBe(`./loading/${id}.webp`);
-      still.onload();
       expect(film.src).toBe(`./loading/${id}.mp4`);
     }
     const custom = boot({ raw: save(1, 750, 3), query: '?seed=3.5', portrait: true });
@@ -81,13 +80,11 @@ describe('the scene before the game module', () => {
     }
   });
 
-  it('waits for the first frame picture before asking for a single muted inline loop', () => {
+  it('starts a single muted inline loop without waiting for the picture to load', () => {
     for (const portrait of [false, true]) for (const webm of [false, true]) {
       const { still, film } = boot({ portrait, webm });
       const stem = `./loading/sakura${portrait ? '-phone' : ''}`;
       expect(still.src).toBe(`${stem}.webp`);
-      expect(film.src).toBe('');
-      still.onload();
       expect(film.src).toBe(stem + (webm ? '.webm' : '.mp4'));
       expect(film.muted && film.loop && film.playsInline).toBe(true);
       expect(film.className).toBe('');
@@ -99,29 +96,70 @@ describe('the scene before the game module', () => {
     }
   });
 
-  it('does not request video for reduced motion, slow or metered networks, offline exports or late loads', () => {
+  it('does not request video for reduced motion, slow or metered networks, or offline exports', () => {
     for (const opts of [{ reduced: true }, { net: { saveData: true } }, { net: { effectiveType: '3g' } }, { offline: true }]) {
       const { still, film } = boot(opts);
-      still.onload();
       expect(still.src).toMatch(opts.offline ? /^data:image/ : /sakura.webp$/);
       expect(film.src).toBe('');
     }
-    const { still, film } = boot();
-    still.isConnected = false;
-    still.onload();
-    expect(film.src).toBe('');
+  });
+
+  it('requests one high priority desktop painting and leaves small screens and limited connections small', () => {
+    for (const [z, id] of [[-119, 'sakura'], [0, 'ridge'], [300, 'maple'], [640, 'winter']] as const) {
+      const { still, film } = boot({ raw: save(8, z), width: 2000 });
+      expect(still.fetchPriority).toBe('high');
+      expect(still.src).toBe(`./loading/${id}-hd.webp`);
+      expect(film.src).toBe(`./loading/${id}.mp4`);
+    }
+    expect(boot({ width: 1920, reduced: true }).still.src).toBe('./loading/sakura-hd.webp');
+    expect(boot({ width: 1920, net: { saveData: true } }).still.src).toBe('./loading/sakura.webp');
+    expect(boot({ width: 1920, net: { effectiveType: '3g' } }).still.src).toBe('./loading/sakura.webp');
+    expect(boot({ width: 1920, offline: true }).still.src).toMatch(/^data:image/);
+    expect(boot({ width: 1920, portrait: true }).still.src).toBe('./loading/sakura-phone.webp');
+    expect(boot({ width: 932 }).still.src).toBe('./loading/sakura.webp');
+  });
+
+  it('opens the game once even if the movie is unavailable or does not answer', async () => {
+    // Run the actual entry, replacing only the network import and the clock.
+    const entry = /<script type="module">([\s\S]*?)<\/script>/.exec(html)![1].replace('import(', 'openGame(');
+    const run = new Function('window', 'document', 'setTimeout', 'clearTimeout', 'openGame', `return (async () => {${entry}})()`);
+    for (const state of ['absent', 'ready', 'hidden', 'metadata', 'error', 'timeout']) {
+      const film = Object.assign(new EventTarget(), { readyState: state === 'ready' ? 1 : 0 });
+      const doc = { hidden: state === 'hidden', querySelector: () => state === 'absent' ? null : film };
+      let opened = 0, delay = 0, expire = () => {};
+      const schedule = (fn: () => void, ms: number) => { expire = fn; delay = ms; };
+      const started = run({}, doc, schedule, () => {}, async () => { ++opened; });
+      if (['absent', 'ready', 'hidden'].includes(state)) {
+        expect(delay).toBe(0);
+      } else {
+        expect(opened).toBe(0);
+        expect(delay).toBeGreaterThan(0);
+        expect(delay).toBeLessThanOrEqual(500);
+        if (state === 'timeout') expire();
+        else film.dispatchEvent(new Event(state === 'metadata' ? 'loadedmetadata' : 'error'));
+      }
+      await started;
+      expect(opened).toBe(1);
+    }
   });
 
   it('keeps the progress and failure hooks and preloads only the game models', () => {
     for (const id of ['boot-veil', 'boot-bar', 'boot-fill', 'boot-stage']) expect(html).toContain(`id="${id}"`);
     expect(html).toContain('window.__rnBootFail = fail');
-    expect(html.indexOf('id="boot-scene-script"')).toBeLessThan(html.indexOf('src="./src/game/main.ts"'));
+    expect(html).toContain("import('./src/game/main.ts').catch");
+    expect(html.indexOf('id="boot-scene-script"')).toBeLessThan(html.indexOf("import('./src/game/main.ts')"));
     const preloads = [...html.matchAll(/<link\b[^>]*rel="preload"[^>]*>/g)].map((m) => /href="([^"]*)"/.exec(m[0])?.[1]);
     expect(preloads).toEqual(['./models/ual-body.glb', './models/ual-moves.glb', './nature/forest.glb']);
   });
 
   it('ships a small first frame and both codecs for each framing', async () => {
     const fs = await import(/* @vite-ignore */ 'node:fs' as string) as { statSync(path: URL): { size: number } };
+    for (const id of ids) {
+      const path = `../../public/loading/${id}-hd.webp`;
+      const { size } = fs.statSync(new URL(path, import.meta.url));
+      expect(size, path).toBeGreaterThan(0);
+      expect(size, path).toBeLessThan(600_000);
+    }
     for (const id of ids) for (const suffix of ['', '-phone']) for (const format of ['webp', 'mp4', 'webm']) {
       const path = `../../public/loading/${id}${suffix}.${format}`;
       const { size } = fs.statSync(new URL(path, import.meta.url));
