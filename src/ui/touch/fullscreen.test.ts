@@ -72,6 +72,15 @@ it('ignores mouse clicks on the toggle without consuming the first canvas touch'
   f.click(); expect(f.exit).toHaveBeenCalledOnce();
 });
 
+it('does not enter fullscreen when a skip finger lifts after the controls return', () => {
+  const f = fixture(); f.mount();
+  f.layer.hidden = true;
+  f.canvas.dispatchEvent(new Event('touchstart'));
+  f.layer.hidden = false;
+  f.tap(); expect(f.request).not.toHaveBeenCalled();
+  f.click(); expect(f.request).toHaveBeenCalledOnce();
+});
+
 it('does not spam requests after denial; a button press can retry', () => {
   const f = fixture(); f.mount();
   f.request.mockRejectedValueOnce(Error('Denied'));

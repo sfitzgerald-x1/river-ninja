@@ -49,7 +49,13 @@ export function touchDisplay(canvas: HTMLCanvasElement, layer: HTMLElement, sign
     } catch { /* Denied: keep playing inline. Only the button can retry. */ }
   }
   // Touch activation is granted on release, not touchstart. Our canvas suppresses synthetic clicks.
-  if (!current()) canvas.addEventListener('touchend', enter, { signal, once: true, passive: true });
+  if (!current()) {
+    // A skip finger may lift after the controls return. Don't resize the game on that release.
+    canvas.addEventListener('touchstart', () => {
+      if (layer.hidden) canvas.removeEventListener('touchend', enter);
+    }, { signal, once: true, passive: true });
+    canvas.addEventListener('touchend', enter, { signal, once: true, passive: true });
+  }
   // A coarse-primary device can still have a mouse. Only a touch release consumes automatic entry.
   button.addEventListener('pointerup', async e => {
     if (e.pointerType !== 'touch') return;
