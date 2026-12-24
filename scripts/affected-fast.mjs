@@ -120,6 +120,8 @@ const levelBuilders = new Set([
 // proof, not its directory or every test behind a helper or factory barrel.
 const proofWatches = new Map([
   ['src/game/sakuraFence.test.ts', ['src/world/journey/sakura*.ts', 'src/world/sakuraGround.ts', 'src/world/sakuraBank.ts']], // first-post wall run and run–leap–strike (#821)
+  // The camp row builds a real Archer; the Phantom fixture's world imports mask the direct check (#895).
+  ['src/mechanics/phantom/pursuearea.test.ts', ['src/mechanics/archer/archer.ts', 'src/mechanics/archer/index.ts']],
   ['src/mechanics/boss/reviewer/resume3Review.test.ts', [
     // resume2Rig builds real Phantom, Heavy, Hollow Ronin, Master and legacy Shogun actors (#894).
     ...Object.entries({
