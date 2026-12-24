@@ -156,7 +156,12 @@ it('opens each pair independently, with the south leaves sliding clear without r
         expect(back).toBeGreaterThan(pair.face-.5);
         expect(bounds.max.z).toBeLessThan(pair.face+.15);
         expect(bounds.min.x>=pair.mid+3||bounds.max.x<=pair.mid-3).toBe(true);
-      } else expect(back).toBeCloseTo(pair.face-pair.sign*(.06+plan.doors.half),3);
+      } else {
+        expect(back).toBeCloseTo(pair.face-pair.sign*(.005+plan.doors.half),3);
+        // Even the tips of the cherry roots must stay within 5 cm of the jamb.
+        const half=plan.doors.half;
+        expect(bounds.min.z>=pair.mid+half-.05||bounds.max.z<=pair.mid-half+.05).toBe(true);
+      }
     }
     world.setGardenDoorOpen(pair.group,false);
     expect(pair.blocked(.1)).toBe(true);

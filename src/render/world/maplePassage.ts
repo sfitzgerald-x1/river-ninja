@@ -88,23 +88,31 @@ export function mapleHall(depth:number,span:number,high:number,run:number) {
     b.beam(shadow,[-half,high-.091,z],[half,high-.091,z],.215,.182);
     b.beam(red,[-half,high-.152,z+.019],[half,high-.152,z+.019],.223,.085);
     for(const s of [-1,1]) {
-      const x=s*(half+.057);
-      b.disc(x,z,.178,0,high,red,10,'none');
+      // Half-round relief: retain the full painted width, with no back half
+      // sticking through the wall into the shoulder camera.
+      const post=(radius:number,depth:number,lo:number,hi:number,colour:string,capped=false)=>{
+        const rim=(y:number):Point[]=>Array.from({length:7},(_,j)=>{
+          const a=(s>0?Math.PI:0)+j*Math.PI/6;
+          return [s*half+depth*Math.sin(a),y,z+radius*Math.cos(a)];
+        });
+        b.prism(colour,rim(lo),rim(hi),1,capped?'both':'none');
+      };
+      post(.178,.038,0,high,red);
       for(const y of [.295,high-.312]) {
-        b.disc(x,z,.199,y-.237,y+.237,sumi,10);
-        for(const k of [-1,1]) b.disc(x,z,.203,y+k*.19-.019,y+k*.19+.019,brass,10,'none');
+        post(.199,.045,y-.237,y+.237,sumi,true);
+        for(const k of [-1,1]) post(.203,.049,y+k*.19-.019,y+k*.19+.019,brass);
       }
       b.beam('#ab2818',[s*half,high-.64,z],[s*(half-.64),high-.097,z],.153,.137);
       lantern(b,s*(half-.636),high- .822,z);
     }
   }
-  // A real timber screen against the inner face of the garden wall.
-  b.beam(dark,[-half,high/2,back+.025],[half,high/2,back+.025],.05,high);
+  // The backing covers the 22.5 mm mortar joints in the masonry behind it.
+  b.beam(dark,[-half,high/2,back+.013],[half,high/2,back+.013],.026,high);
   for(let i=0;i<17;i++) {
     const x=(i-8)*span/17;
-    b.beam('#8c3020',[x,0,back+.072],[x,high,back+.072],.091,.073);
+    b.beam('#8c3020',[x,0,back+.03],[x,high,back+.03],.091,.012);
   }
-  for(const y of [.35,1.31,3.4]) b.beam(sumi,[-half,y,back+.11],[half,y,back+.11],.065,.133);
+  for(const y of [.35,1.31,3.4]) b.beam(sumi,[-half,y,back+.039],[half,y,back+.039],.019,.133);
   // Broad lacquered boards with broken amber reflections under each lamp.
   const rows=Math.ceil(depth/.61),cols=10;
   for(let j=0;j<rows;j++) for(let i=0;i<cols;i++) {
