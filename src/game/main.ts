@@ -866,6 +866,7 @@ const prevPos = new Map<number, { x: number; y: number; z: number }>();
 /** A finger on the screen skips an entrance that may be skipped, with the next step. */
 let tapSkip = false;
 if (garden) window.addEventListener('pointerdown', (e) => {
+  if ((e.target as Element | null)?.closest?.('.rn-touch-pause')) return; // (the Menu button opens the menu, and skips nothing)
   if (e.pointerType !== 'mouse' && garden?.entrance.skippable) tapSkip = true;
 }, { capture: true });
 
@@ -1137,7 +1138,9 @@ const loop = new Loop({
     const openingSkip = openingCinematic ? sceneEntrance!.hudView(touch.active ? 'Tap to skip' : 'Space to skip') : null;
     hv.bossEntrance = openingCinematic ? null : (sceneEntrance?.hudView(touch.active ? 'Tap: skip' : undefined) ?? null);
     if (pv) hv.player = pv; // before the touch layer: its first-encounter hints read the player and nearby actors
+    if (openingCinematic) hv.bossEntrance = openingSkip; // (for the touch layer alone, whose buttons hide during an entrance: the HUD draws the scene's cue itself, below)
     if (!runEnded) touch.update(hv, views);
+    if (openingCinematic) hv.bossEntrance = null;
     if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons
     hud?.update(frameDt, hv);
     if (runEnded) endClock.tick(frameDt);
