@@ -238,6 +238,25 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
         varying float warmth;
       #endif
       uniform vec2 updraft;
+      #ifdef PLAYER_INK
+        uniform float stride;
+        // Guide a loose tip around its own leg when the pelvis twists over
+        // a planted boot. Project outward across the limb, not along it.
+        vec3 clearWrap(vec3 p, mat4 limb, vec3 outward, float radius) {
+          vec3 axis=limb[1].xyz;
+          float scale2=max(.0001,dot(axis,axis));
+          float along=clamp(dot(p-limb[3].xyz,axis)/scale2,.05,.36);
+          vec3 offset=p-limb[3].xyz-along*axis;
+          vec3 side=outward-axis*(dot(outward,axis)/scale2);
+          side*=inversesqrt(max(.0001,dot(side,side)));
+          float lateral=dot(offset,side);
+          vec3 across=offset-side*lateral;
+          float room=radius*radius*scale2-dot(across,across);
+          // A knee folded across the body must not drag the far side along.
+          float contact=smoothstep(-.002,0.,room)*clamp((.18+lateral)/.15,0.,1.);
+          return p+side*max(0.,sqrt(max(0.,room))-lateral)*contact;
+        }
+      #endif
       #ifdef SORCERER
         uniform vec3 pleat[${robePoints}];
         uniform vec4 staffPlane;
@@ -361,6 +380,58 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           }
           if(swatch.y==9. && swatch.z>0.) point.xy*=1.+tension*(1.-smoothstep(.19,.31,position.z))*3.4;
           vec3 p=(joint*vec4(point,1.)).xyz;
+          #ifdef PLAYER_INK
+            // Lift the torn hip tips into the wake, keeping the belt fixed.
+            if(swatch.x==${sockets.indexOf('hips')}. && point.y<0.) {
+              float wake=stride*smoothstep(0.,.35,-point.y);
+              p.y+=.16*wake;
+              p.z-=.17*wake;
+              if(swatch.y==0. || swatch.y==72.) {
+                bool left=point.x>0.;
+                vec3 outward=sign(point.x)*joint[0].xyz-1.25*joint[2].xyz;
+                p=clearWrap(p,left?sockets[${sockets.indexOf('thighL')}]:sockets[${sockets.indexOf('thighR')}],outward,.12);
+                p=clearWrap(p,left?sockets[${sockets.indexOf('shinL')}]:sockets[${sockets.indexOf('shinR')}],outward,.078);
+              }
+            }
+            // A pair of calligraphic tips on each sleeve and shin. Carry
+            // roots on the animated bone; point the tuft along the wake
+            // instead of flipping through the limb as a knee straightens.
+            if(swatch.y==73.) {
+              float anchor=swatch.x==${sockets.indexOf('shinR')}. || swatch.x==${sockets.indexOf('shinL')}. ? .154 : .068;
+              vec3 root=(joint*vec4(0.,anchor,0.,1.)).xyz;
+              float curl=.039*sin(3.14159*uv.y);
+              p=root+stride*vec3(point.x,point.y-anchor+curl,point.z*2.);
+            }
+            // Only detached drops move in time. Grow them from the tail,
+            // then draw them to a point before wrapping back to the hem.
+            if(swatch.x==${sockets.indexOf('hips')}. && swatch.y>=80.) {
+              float id=swatch.y-80.;
+              float t=fract(3.1*updraft.y+.29*id);
+              float side=mod(id,2.)*2.-1.;
+              float size=stride*(1.35-.19*id)*smoothstep(.0,.12,t)*(1.-smoothstep(.44,.96,t));
+              vec3 root=(joint*vec4(side*.17,-.14,-.17,1.)).xyz;
+              p=root+size*point+vec3(side*(.03+.11*t),-.11+.17*id*t-.45*t*t,-.18-.8*t);
+            }
+            // The shoulders turn much farther than the lower spine in a cut.
+            // Fit the yoke between the actual sleeve roots, then tuck the
+            // collar under the wraps. Use only the hip origin during slides.
+            if(swatch.x==${sockets.indexOf('chest')}.) {
+              vec3 left=sockets[${sockets.indexOf('upperL')}][3].xyz;
+              vec3 right=sockets[${sockets.indexOf('upperR')}][3].xyz;
+              vec3 neck=sockets[${sockets.indexOf('neck')}][3].xyz;
+              vec3 waist=sockets[${sockets.indexOf('hips')}][3].xyz;
+              vec3 across=normalize(left-right);
+              vec3 front=normalize(cross(across,joint[1].xyz));
+              mat3 yoke=mat3(across,cross(front,across),front);
+              vec3 centre=.5*(left+right);
+              vec3 fit=centre+length(joint[1].xyz)*yoke*vec3(point.x,point.y-.38,point.z-.014);
+              fit+=smoothstep(.38,.49,point.y)*(neck-centre-.085*yoke[1]);
+              float turn=smoothstep(.06,.38,point.y);
+              p=mix(p,fit,turn);
+              clothNormal=mix(clothNormal,transpose(mat3(joint))*yoke*clothNormal,turn);
+              p+=(1.-smoothstep(-.05,.19,point.y))*(waist-(joint*vec4(0.,-.118,.014,1.)).xyz);
+            }
+          #endif
           #ifdef SORCERER
             if(swatch.x==${sockets.indexOf('topString')}.) {
               p-=staffPlane.xyz*min(0.,dot(staffPlane,vec4(p,1.)));
@@ -389,6 +460,21 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
         #endif
         n=mat3(modelMatrix)*norm;
         #ifdef HULL
+          #ifdef PLAYER_INK
+          if(swatch.x!=${sockets.indexOf('hood')}. && swatch.x!=${sockets.indexOf('neck')}. && swatch.x!=${sockets.indexOf('sword')}. && swatch.x!=${sockets.indexOf('sash')}.) {
+            float taper=.54+.46*smoothstep(0.,.29,min(uv.y,1.-uv.y));
+            #ifdef USE_SKINNING
+              taper=.58-.44*smoothstep(1.14,1.35,position.y)*(1.-smoothstep(.26,.46,abs(position.x)));
+            #else
+              if(swatch.x==${sockets.indexOf('upperL')}. || swatch.x==${sockets.indexOf('upperR')}.)
+                taper*=.14+.86*smoothstep(.025,.16,position.y);
+              if(swatch.x==${sockets.indexOf('chest')}.)
+                taper*=1.-.78*smoothstep(.13,.22,abs(position.x));
+            #endif
+            p+=norm*max(0.,swatch.z)*taper*(1.15-.48*n.y+.13*n.x)*lineWeight;
+          } else
+          #endif
+          {
           float glow=(swatch.y==5. || swatch.y==6. || swatch.y==41. || swatch.y==44.)?charge:0.;
           float pressure=1.36-.65*n.y-.45*dot(n,vec3(-.67,.56,.49));
           float tip=smoothstep(0.,.18,min(fract(uv.y),1.-fract(uv.y)));
@@ -396,6 +482,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           // Vary pressure by orientation; split bristles only on trailing edges.
           float drag=smoothstep(-.1,.83,-n.y-.64*n.z);
           p+=norm*(max(0.,swatch.z)*(pressure*(.22+.78*tip)+.82*drag)+glow*.033)*jitter*lineWeight;
+          }
         #endif
         vec4 mvPosition=dissolve(modelViewMatrix*vec4(p,1.));
         grazing=abs(dot(normalize(normalMatrix*norm),normalize(mvPosition.xyz)));
@@ -423,6 +510,55 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
         uniform vec4 bases[8],axes[8];
       #endif
       void main(){
+        #ifdef PLAYER_INK
+          // The hood, neck wraps and scabbard share this draw with the garment.
+          // Keep those and the blade on the original dry-brush path.
+          float socketId=floor(dye.x+.5);
+          if(socketId!=${sockets.indexOf('hood')}. && socketId!=${sockets.indexOf('neck')}. && socketId!=${sockets.indexOf('sword')}. && socketId!=${sockets.indexOf('sash')}.) {
+            #ifdef HULL
+              if(dye.z<=0.) discard;
+              finishInk(vec3(.023,.019,.026));
+            #else
+              float pigment=floor(dye.y+.5);
+              // Body wash is anchored to the painted surface. Long groups
+              // of bristles peel into light along the outer sweep; leave the
+              // centre of the stroke loaded with almost undiluted ink.
+              float sweep=st.x+.038*sin(3.7*st.y)+.03*rest.y;
+              vec4 brushInk=texture2D(brush,vec2(sweep*.83,.35*st.y));
+              float hair=texture2D(brush,vec2(sweep*4.8,.29*st.y),.35).r;
+              float dry=.7*brushInk.r+.3*hair;
+              float split=smoothstep(.34,.62,dry+.12*(brushInk.b-.45));
+              float value=.021+.035*brushInk.b+.027*dry;
+              float rim=1.-smoothstep(.045,.49,grazing);
+              float curl=.5+.5*sin(12.57*sweep+3.2*rest.z);
+              float fibre=smoothstep(.42,.87,curl+.38*(brushInk.b-.5));
+              float lift=rim*(.068+.17*fibre+(.27+.54*fibre)*split);
+              #ifdef BASE_SKIN
+                // The mannequin shows through in the bends. Limit its rim
+                // near the shoulder blades to keep the back continuous.
+                float back=smoothstep(1.,1.2,rest.y)*(1.-smoothstep(.21,.37,abs(rest.x)));
+                value+=lift*(1.-.94*back);
+                if(rest.y<.12) {
+                  float toe=abs(abs(rest.x)-.076-.05*rest.z);
+                  value+=smoothstep(.095,.166,rest.z)*(.047-.098*(1.-smoothstep(.003,.009,toe)));
+                }
+              #else
+                float tip=smoothstep(.01,.18,st.y)*(1.-smoothstep(.81,.99,st.y));
+                float rake=1.-smoothstep(.017,.13,abs(fract(sweep*2.+.24)-.5)+.11*st.y-.08*split);
+                value+=lift*(.32+.68*tip)+rake*tip*(.025+.2*split);
+                if(pigment==8.) {
+                  float wrap=abs(fract(2.21*st.y+st.x)-.5);
+                  value+=tip*(1.-smoothstep(.008,.078,wrap))*(.065+.19*split);
+                }
+                if(pigment==70.) value=.049+.076*dry+.18*split*tip;
+                if(pigment==71.) value=.022+.14*dry*(1.-smoothstep(.01,.065,abs(st.y-.57)));
+                if(pigment>=80.) value=.018+.04*dry;
+              #endif
+              finishInk(vec3(.984,.97,1.)*value);
+            #endif
+            return;
+          }
+        #endif
         #ifdef PELT
           // Exact actor-space cutouts, including triangle interiors at a
           // full-speed swing. Only the King's loose fur pays for this.

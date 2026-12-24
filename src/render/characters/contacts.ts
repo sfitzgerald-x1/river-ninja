@@ -159,8 +159,9 @@ export class Contacts {
         // The leading shoe rolls onto its outside edge as the skid settles.
         const braking = v.anim === 'skid';
         const slowBrake = braking && v.vel.x * v.vel.x + v.vel.z * v.vel.z < 5 * 5;
-        // Jog_Fwd_Loop can first touch at 22–28 mm before rolling flat.
-        if (foot.y < (slowBrake ? 0.032 : v.anim === 'run' ? 0.03 : 0.017)) {
+        // The jog touches at 22–28 mm. Catch the crouched toe just before
+        // vertical compression rolls the shoe flat, not a frame afterwards.
+        if (foot.y < (slowBrake ? 0.032 : v.anim === 'run' || v.anim === 'sneak' ? 0.03 : 0.017)) {
           state.lock = true;
           state.braking = braking;
           state.point.x = x;

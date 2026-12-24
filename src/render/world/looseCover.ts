@@ -1,6 +1,7 @@
 import { BufferAttribute, MathUtils, Vector3, Vector4, type BufferGeometry, type Material } from 'three';
 import type { CharacterView } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
+import { bodySight } from '../ink/sight';
 
 export function looseProp(tag?:string) {
   return tag==='crate' || tag==='barrel' || tag==='stable-crates' || tag==='stable-hay';
@@ -46,19 +47,21 @@ export function guardRadius(a:CharacterView) {
 // Project only foreground fragments onto a vertical plane through the
 // player's feet. All layers of a stack use the same screen-door sample:
 // the straps, planks, snow and back wall don't fill in each other's holes.
-const mask=`
+const mask=bodySight+`
+  uniform float looseHeight;
   varying vec4 vLoose;
   uniform vec4 looseFeet;
   uniform int guardCount;
   uniform vec4 guardRay[${guards}];
   float opening(vec3 ray) {
-    vec3 feet=looseFeet.xyz;
-    float d2=dot(feet.xz,feet.xz);
-    float t=dot(ray.xz,feet.xz)/max(.001,d2);
-    if(t<=0. || t>=1.) return 0.;
-    vec3 gap=ray/t-feet;
+    vec3 chest=looseFeet.xyz+vec3(0.,.6*looseHeight,0.);
+    float lead=sightLead(ray,chest);
+    if(lead<=0.) return 0.;
+    // The original low circle about the warning, not a full-height slot.
+    float t=dot(ray.xz,chest.xz)/dot(chest.xz,chest.xz);
+    vec3 gap=ray/t-looseFeet.xyz;
     gap.y=(gap.y-.45)*.84;
-    float amount=looseFeet.w*(1.-smoothstep(1.28,2.2,length(gap)))*smoothstep(0.,.14,(1.-t)*sqrt(d2));
+    float amount=looseFeet.w*lead*(1.-smoothstep(1.28,2.2,length(gap)));
     if(amount<=0.) return 0.;
     for(int i=0;i<${guards};i++) {
       if(i>=guardCount) break;
@@ -76,6 +79,7 @@ export class LooseCover {
   private readonly rigs=Array.from({length:guards},()=>new Vector4());
   private readonly count={value:0};
   private phase=0;
+  private readonly height={value:0};
 
   reset() { this.phase=this.feet.w=this.count.value=0; }
 
@@ -89,6 +93,7 @@ export class LooseCover {
     const on=cue?.on && (cue.at.x-p.x)**2+(cue.at.z-p.z)**2<=4.00001 && Math.abs(cue.at.y-p.y)<=1.5;
     this.phase=MathUtils.clamp(this.phase+Math.max(0,dt)/(on ? .095 : -.12),0,1);
     this.eye.copy(eye);
+    this.height.value=player.height;
     this.feet.set(p.x-eye.x,p.y-eye.y,p.z-eye.z,MathUtils.smoothstep(this.phase,0,1));
     this.count.value=0;
     if(!this.phase) return;
@@ -116,7 +121,7 @@ export class LooseCover {
     const d2=f.x*f.x+f.z*f.z,t=(x*f.x+z*f.z)/Math.max(.001,d2);
     if(!f.w || t<=0 || t>=1) return 0;
     const gap=Math.hypot(x/t-f.x,(y/t-f.y-.45)*.84,z/t-f.z);
-    let amount=f.w*(1-MathUtils.smoothstep(gap,1.28,2.2))*MathUtils.smoothstep((1-t)*Math.sqrt(d2),0,.14);
+    let amount=f.w*(1-MathUtils.smoothstep(gap,1.28,2.2))*MathUtils.smoothstep((1-t)*Math.sqrt(d2),0,.13);
     for(let i=0;i<this.count.value;i++) {
       const r=this.rigs[i],along=Math.max(0,(r.x*x+r.y*y+r.z*z)/(x*x+y*y+z*z));
       amount*=MathUtils.smoothstep(Math.hypot(r.x-along*x,r.y-along*y,r.z-along*z),r.w,r.w+.18);
@@ -127,15 +132,18 @@ export class LooseCover {
   bind(material:Material) {
     material.onBeforeCompile=shader=>{
       shader.uniforms.looseFeet={value:this.feet};
+      shader.uniforms.looseHeight=this.height;
       shader.uniforms.guardCount=this.count;
       shader.uniforms.guardRay={value:this.rigs};
       shader.vertexShader='attribute float loose; varying vec4 vLoose;\n'+shader.vertexShader.replace(main,`$&
         vLoose=vec4(position-cameraPosition,loose);`);
-      shader.fragmentShader=mask+shader.fragmentShader.replace(main,`$&
+      shader.fragmentShader=mask+shader.fragmentShader
+        .replace('#include <colorspace_fragment>','gl_FragColor.a*=sightNib;\n#include <colorspace_fragment>')
+        .replace(main,`$&
         if(looseFeet.w>0. && vLoose.w>.5) {
           const mat4 ranks=mat4(0.,12.,3.,15., 8.,4.,11.,7., 2.,14.,1.,13., 10.,6.,9.,5.);
           ivec2 pixel=ivec2(gl_FragCoord.xy)&3;
-          if(opening(vLoose.xyz)>(ranks[pixel.x][pixel.y]+.5)/16.) discard;
+          if(sightCoverage(opening(vLoose.xyz))<1.-(ranks[pixel.x][pixel.y]+.5)/16.) discard;
         }`);
     };
   }

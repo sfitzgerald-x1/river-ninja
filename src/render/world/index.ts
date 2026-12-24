@@ -550,6 +550,7 @@ export class InkWorldRenderer implements WorldRenderer {
       if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
       formMaterial.defines.INK_SIGHT=1;
       formMaterial.uniforms.sightPass=this.sight.pass;
+      formMaterial.uniforms.sightBody=this.sight.body;
       Object.assign(formMaterial.defaultAttributeValues,{sightFade:[0]});
     }
     if(wellMarks.length) this.wells=drinkingWells(this.root,wellMarks,level.battles,formMaterial!);
@@ -655,7 +656,9 @@ export class InkWorldRenderer implements WorldRenderer {
         const lacquer=formMaterial!.clone(), {chest,fringe}=this.grove.fade;
         lacquer.uniforms={...formMaterial!.uniforms,groveChest:chest,groveFringe:fringe};
         Object.assign(lacquer.defaultAttributeValues,{sightFade:[0]});
-        lacquer.fragmentShader=treeSight+lacquer.fragmentShader.replace(/void main\s*\(\s*\)\s*\{/,`$&
+        lacquer.fragmentShader=treeSight+lacquer.fragmentShader
+          .replace('#include <colorspace_fragment>','gl_FragColor.a*=sightNib;\n#include <colorspace_fragment>')
+          .replace(/void main\s*\(\s*\)\s*\{/,`$&
           if(groveChest.w>0. && treeCoverage(p-cameraPosition)<groveThreshold()) discard;`);
         mesh.name='Thousand gates';
         mesh.material=lacquer;
@@ -795,7 +798,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.patio?.update(time);
     this.rites?.update(dt);
     this.papers?.update(dt);
-    this.memorial?.update(time,actors??[]);
+    this.memorial?.update(time,camera.userData.overview ? [] : actors??[]);
     this.mistBed?.update(camera.position,time,actors);
     for (const gate of this.gates.values()) gate.update(time);
     this.sky?.position.copy(camera.position);
