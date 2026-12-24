@@ -51,16 +51,18 @@ for (const seed of SEEDS)
       expectCaught(on, own);
     }, T);
 
-    it('is as thick as the maze, within the limits for plants (the Captain: 30,000; 10,000 within 140 m and 4,000 within 60 m of any place on a path)', () => {
+    it('is as thick as the maze, within the limits for plants (the Captain: 34,000 since the summer woods, 30,000 before; 10,000 within 140 m and 4,000 within 60 m of any place on a path its own plants reach)', () => {
       const cherries = on.decor.filter((d) => within(d, own.decor) && (d.tag === 'sakura-trail' || d.tag === 'sakura-wall')).length;
       console.log(`CAMPFIRE seed ${seed}: ${cherries} cherries; the level's decor ${off.decor.length} → ${on.decor.length}, solids ${off.solids.length} → ${on.solids.length}`);
       // (grounds 4, 5, 10 and 11 by name: as many as were planted there on 2026-12-23, why fewer fit is not looked into; everybody plays ground 1, with 90)
       expect(cherries).toBeGreaterThanOrEqual(({ 4: 84, 5: 81, 10: 80, 11: 77 } as Record<number, number>)[seed] ?? 85);
       const around = (on.paths ?? []).flatMap((p) => p.points).filter((p) => ringD(p.x, p.z) < 160), count = (p: { x: number; z: number }, r: number) => on.decor.filter((d) => Math.hypot(d.pos.x - p.x, d.pos.z - p.z) < r).length;
-      const [far, near] = [140, 60].map((r) => Math.max(...around.map((p) => count(p, r))));
+      // (only where the campfire's own plants stand among them: 160 m reach as far as the summer's town road, whose woods are over 4,000 with the campfire and without it)
+      const mine = on.decor.filter((d) => within(d, own.decor)), reached = (r: number) => around.filter((p) => mine.some((d) => Math.hypot(d.pos.x - p.x, d.pos.z - p.z) < r));
+      const [far, near] = [140, 60].map((r) => { const at = reached(r); expect(at.length, `places it reaches within ${r} m`).toBeGreaterThan(10); return Math.max(...at.map((p) => count(p, r))); });
       console.log(`CAMPFIRE seed ${seed}: over ${around.length} places on the paths at most ${far} pieces within 140 m, ${near} within 60 m`);
       expect(around.length).toBeGreaterThan(10);
-      expect(on.decor.length).toBeLessThanOrEqual(30_000);
+      expect(on.decor.length).toBeLessThanOrEqual(34_000);
       expect(far).toBeLessThanOrEqual(10_000);
       expect(near).toBeLessThanOrEqual(4_000);
       // (nothing tall where the camera hangs behind him in the ring)

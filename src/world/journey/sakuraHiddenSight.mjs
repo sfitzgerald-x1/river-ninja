@@ -1,6 +1,9 @@
 // FROM WHERE CAN THE WHITE BY THE HIDDEN SHURIKEN, OR THE BLADE, BE SEEN? This count decides, not the row in sakuraHidden.test.ts (the captain, 2026-12-23): the game's own camera on the maze's
 // path, in the camp, along the inside of its fence and on the tower's roof, seven tilts over all it allows, seven directions, 6.5 and 12 m out; the pixels of him and of the blade are counted by drawing
 // each picture with and without them (after World Art 2's check of his cherries' fade). "Clear" is more than 60 px of him or 20 of the blade in 960 x 540. The control, from the path's own end, must see both.
+// DO NOT TRUST ITS ZERO ANY MORE (2026-12-24): since #847 a tree opens only after the player has been covered for 0.4 s, and this count holds each view for 0.05 s, so it sees every tree shut. Its own
+// control has fallen from 563 px of the white to 53. It does not look from the run along the palisade (#741) either: from up there 19 of 12,495 views at 6.5 m are open, and the captain has accepted
+// them. On the same day a count that held every view until the trees had settled found none of the 6,468 from path, camp, fence and roof open at 6.5 m.
 //   node src/world/journey/sakuraHiddenSight.mjs <folder for the pictures> <port>     (from the root; it switches the maze on by itself; about five minutes, in a browser slot)
 import { createServer } from 'vite'; import { chromium } from 'playwright'; import fs from 'node:fs';
 const [out, port] = process.argv.slice(2);

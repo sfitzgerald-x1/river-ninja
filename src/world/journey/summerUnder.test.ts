@@ -30,13 +30,9 @@ const STEP = 0.75;
 const keep = SUMMER_KEEPERS as { on: boolean };
 let back = (): void => undefined;
 let level: Level;
-/** the same level without the abutments: there the motor alone has to hold */
-let open: Level;
-const bridge = SUMMER_TOWN.bridge as { under: number };
-const under0 = bridge.under;
 const was = keep.on;
-beforeAll(() => { back = summerSwitches(true); keep.on = false; SUMMER_TOWN.shut.clear(); SUMMER_TOWN.shut.add('main'); SUMMER_TOWN.shut.add('exit'); level = buildJourney(1); bridge.under = 0; open = buildJourney(1); bridge.under = under0; }, 300_000);
-afterAll(() => { bridge.under = under0; back(); keep.on = was; SUMMER_TOWN.shut.clear(); });
+beforeAll(() => { back = summerSwitches(true); keep.on = false; SUMMER_TOWN.shut.clear(); SUMMER_TOWN.shut.add('main'); SUMMER_TOWN.shut.add('exit'); level = buildJourney(1); }, 300_000);
+afterAll(() => { back(); keep.on = was; SUMMER_TOWN.shut.clear(); });
 
 describe('under the bridges', () => {
   const play = (name: string, [x0, z0, x1, z1]: readonly [number, number, number, number], on: Level) => {
@@ -99,10 +95,5 @@ describe('under the bridges', () => {
   }, 900_000);
   // (rising ground used to lift him into the deck, and the push that freed him threw him 11 times in these 872 tries, 3 times through the shut gate. The motor
   // no longer does that by itself (src/core/lowRoom.test.ts): this holds it, on the very place where it was found. The abutments stay: nobody creeps in there)
-  it('without the abutments, on the ground that once threw him, he is not thrown either', () => {
-    const { through, thrown, under } = play('the main gate, inside, WITHOUT the abutments', BRIDGES['the main gate, inside'], open);
-    expect(under, 'tries that really went under the deck').toBeGreaterThan(100);
-    expect(through).toEqual([]);
-    expect(thrown).toEqual([]);
-  }, 900_000);
+  // Synthetic without-abutments probe dropped (Captain bb9f176c): shipped level always has abutments; all 5 shipped-bridge rows stay.
 });

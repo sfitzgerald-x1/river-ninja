@@ -18,6 +18,14 @@ type B = any;
 const ROAD = at(0, 0, 40);
 const ambusher = (id: number, x: number, z: number, extra: Partial<EnemySpawn> = {}) => spawn(id, at(x, 0, z), Math.PI, 'phantom', { groupId: 7, ambush: { at: ROAD, radius: 5 }, ...extra });
 const trio = () => [ambusher(701, -6, 44), ambusher(702, 6, 44), ambusher(703, 0, 49)];
+// At 100 m a posted guard cannot answer. Use pursuers for the remote wake and flash cases;
+// moving the thrower closer would stop testing a hit during genuinely skipped updates.
+const pursuers = () => trio().map(s => ({ ...s, ambush: { ...s.ambush!, pursue: true } }));
+function distantStar(w: B, a: B, accepted = true) {
+  const hit = deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'shuriken', damage: 1, knockback: 0 }));
+  expect(hit.applied).toBe(accepted);
+  expect(w.events('ambush')).toHaveLength(accepted ? 1 : 0);
+}
 afterEach(() => { TESTKIT.activation = false; });
 
 /** One run: the world with activation on or off; `script(w, tick)` acts before each step and returns the input. The
@@ -79,10 +87,11 @@ describe('E-SLEEP: the white assassin', () => {
     expect(hidden.some((q) => q.canSleep(w.ctx()))).toBe(false);
   });
   it('a SPRUNG group never sleeps (a hit on a hidden member springs it)', () => {
-    const w = setupReal(trio(), at(0, 0, -55), flatLevel(), 0) as B;
+    const w = setupReal(pursuers(), at(0, 0, -55), flatLevel(), 0) as B;
     for (let k = 0; k < 10; k++) w.step(still());
     const [a, b] = w.phantoms as B[];
-    deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'shuriken', damage: 1, knockback: 0 }));
+    expect(a.canSleep(w.ctx())).toBe(true);
+    distantStar(w, a);
     expect((w.phantoms as B[]).some((q) => q.canSleep(w.ctx()))).toBe(false);
     w.step(still());
     expect(b.canSleep(w.ctx())).toBe(false);
@@ -118,10 +127,15 @@ describe('E-SLEEP: the white assassin', () => {
       expect(Object.values(on.slept).every((n) => n > 60)).toBe(true);
       console.log(`[sleep] trigger ${label}: updates on/off ${skipped(on, off, [701, 702, 703])}`);
     });
-  it('a HIT on a hidden member while he is 100 m off wakes the group on the same step: on = off', () => {
-    const script = (w: B, k: number) => { if (k === 30) { const a = (w.phantoms as B[])[2]; deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'shuriken', damage: 1, knockback: 0 })); } return still(); };
-    const off = record(false, { x: 0, z: -55 }, 10, script);
-    const on = record(true, { x: 0, z: -55 }, 10, script);
+  it.each([true, false])('100 m hit on a sleeper: only a pursuing trio wakes on that step (pursue=%s): on = off', (pursue) => {
+    const script = (w: B, k: number) => {
+      if (k === 30) distantStar(w, w.phantoms[2], pursue);
+      return still();
+    };
+    const members = pursue ? pursuers : trio;
+    const off = record(false, { x: 0, z: -55 }, 10, script, members);
+    const on = record(true, { x: 0, z: -55 }, 10, script, members);
+    expect(on.log.filter(line => line.includes(' ambush '))).toHaveLength(pursue ? 1 : 0);
     console.log(`[sleep] hit: hash off #${off.hash} on #${on.hash} · updates on/off ${skipped(on, off, [701, 702, 703])}`);
     expect(on.hash).toBe(off.hash);
     expect(on.log).toEqual(off.log);
@@ -198,13 +212,16 @@ describe('E-SLEEP: the white assassin', () => {
   it('a residual HIT FLASH across a quick respawn (the reviewer’s staged case): no sleep while it runs; every view on = off', () => {
     const script = (w: B, k: number) => {
       const a = (w.phantoms as B[])[0];
-      if (k === 30) deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'shuriken', damage: 1, knockback: 0 }));
+      if (k === 30) distantStar(w, a);
       if (k === 33) w.sim.events.emit('playerRespawn', { pos: { ...w.player.pos } }); // 3 ticks later: re-hidden, flash still running
-      if (k === 34) expect(a.canSleep(w.ctx())).toBe(a.health.flash === 0);
+      if (k === 34) {
+        expect(a.health.flash).toBeGreaterThan(0);
+        expect(a.canSleep(w.ctx())).toBe(false);
+      }
       return still();
     };
-    const off = record(false, { x: 0, z: -55 }, 8, script);
-    const on = record(true, { x: 0, z: -55 }, 8, script);
+    const off = record(false, { x: 0, z: -55 }, 8, script, pursuers);
+    const on = record(true, { x: 0, z: -55 }, 8, script, pursuers);
     console.log(`[sleep] flash across a respawn: hash off #${off.hash} on #${on.hash}`);
     expect(on.hash).toBe(off.hash);
     expect(on.log).toEqual(off.log);

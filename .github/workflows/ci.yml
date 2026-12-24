@@ -1,6 +1,7 @@
 name: CI
 # PRs run types/build and affected fast tests; hourly main runs all fast tests in the same three-job matrix.
 # Main pushes still run types/build. A nonempty PR slow plan requires `ready`; short sentinels run whenever selected.
+# The map edition group is separate and applies only to PRs adding an edition roster, once enabled.
 # Optional slow files are named, never required here, and run on the separate integration schedules.
 on:
   pull_request:
@@ -117,6 +118,7 @@ jobs:
     outputs:
       slow-plan: ${{ steps.plan.outputs.slow-plan }}
       sentinels: ${{ steps.plan.outputs.sentinels }}
+      map-edition: ${{ steps.plan-edition.outputs.shards }}
       optional: ${{ steps.plan.outputs.optional }}
       not-selected: ${{ steps.plan.outputs.not-selected }}
       partial: ${{ steps.plan.outputs.partial }}
@@ -172,6 +174,20 @@ jobs:
             names=$(jq -ce --arg key "${fields%:*}" '.[$key] | arrays | if all(.[]; type == "string" and test("^src/[A-Za-z0-9_./-]+\\.test\\.ts$")) then . else error("invalid test names") end' <<< "$result")
             echo "${fields#*:}=$names" >> "$GITHUB_OUTPUT"
           done
+      - name: Plan map edition
+        id: plan-edition
+        env:
+          EVENT: ${{ github.event_name }}
+          MAP_EDITION_ENABLED: 'false' # Enable only after the Captain confirms the baseline fixes are green.
+        run: |
+          shards='[]'
+          if [[ "$EVENT" == pull_request && "$MAP_EDITION_ENABLED" == true ]]; then
+            shards=$(node scripts/map-edition.mjs plan)
+          fi
+          case "$shards" in
+            '[]'|'[1,2,3,4,5,6,7,8,9,10]') printf 'shards=%s\n' "$shards" >> "$GITHUB_OUTPUT" ;;
+            *) echo 'missing or malformed map edition plan'; exit 1 ;;
+          esac
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npx vite build
@@ -204,7 +220,7 @@ jobs:
           cache: npm
       - run: npm ci
       - if: matrix.shard == 1
-        run: node --test scripts/test-suites.activity.test.mjs scripts/mechanic-proofs.test.mjs scripts/ci-pr-merge.test.mjs scripts/affected-fast.test.mjs
+        run: node --test scripts/test-suites.activity.test.mjs scripts/mechanic-proofs.test.mjs scripts/ci-pr-merge.test.mjs scripts/affected-fast.test.mjs scripts/map-edition.test.mjs
       - name: Run fast tests
         env:
           SHARD: ${{ matrix.shard }}
@@ -240,6 +256,37 @@ jobs:
       - run: node scripts/test-suites.mjs sentinel "$SET" --maxWorkers=2
         env:
           SET: ${{ matrix.set }}
+  map-edition:
+    name: map edition ${{ matrix.shard }}/10
+    needs: [pr-inputs, types-build]
+    if: >-
+      github.event_name == 'pull_request' && needs.types-build.outputs.map-edition != ''
+      && needs.types-build.outputs.map-edition != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        shard: ${{ fromJSON(needs.types-build.outputs.map-edition) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.pr-inputs.outputs.head }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Recreate the pinned PR merge
+        env: *pinned-pr-env
+        run: *pinned-pr-merge
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/map-edition.mjs run "$SHARD"
+        env:
+          SHARD: ${{ matrix.shard }}
   slow:
     name: slow tests ${{ matrix.shard }}
     needs: [pr-inputs, types-build]
@@ -291,7 +338,7 @@ jobs:
       && 'CI result (ignored event)' || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
       && 'Full fast on main' || 'npm run check (typecheck + tests + build)' }}
     runs-on: ubuntu-latest
-    needs: [pr-inputs, types-build, fast, slow, sentinel]
+    needs: [pr-inputs, types-build, fast, slow, sentinel, map-edition]
     permissions:
       contents: read
       actions: read # find the last passing full-fast run of main, only on a failed hourly/manual run
@@ -310,6 +357,8 @@ jobs:
           SENTINEL: ${{ needs.sentinel.result }}
           PLAN: ${{ needs.types-build.outputs.slow-plan }}
           SENTINELS: ${{ needs.types-build.outputs.sentinels }}
+          EDITION_PLAN: ${{ needs.types-build.outputs.map-edition }}
+          EDITION: ${{ needs.map-edition.result }}
           OPTIONAL: ${{ needs.types-build.outputs.optional }}
           NOT_SELECTED: ${{ needs.types-build.outputs.not-selected }}
           PARTIAL: ${{ needs.types-build.outputs.partial }}
@@ -372,6 +421,18 @@ jobs:
           if [ "$SENTINEL" != "$short_expected" ]; then
             echo "short proofs: expected $short_expected, got $SENTINEL"
             exit 1
+          fi
+          case "$EDITION_PLAN" in
+            '[]') edition_expected=skipped ;;
+            '[1,2,3,4,5,6,7,8,9,10]') edition_expected=success ;;
+            *) echo 'missing or malformed map edition plan'; exit 1 ;;
+          esac
+          if [ "$EDITION" != "$edition_expected" ]; then
+            echo "map edition: expected $edition_expected, got $EDITION"
+            exit 1
+          fi
+          if [[ "$edition_expected" == success ]]; then
+            printf 'Map edition: all 10 shards passed (37 files, including 9 case slices).\n' >> "$GITHUB_STEP_SUMMARY"
           fi
           case "$PLAN" in
             '') echo 'missing slow plan'; exit 1 ;;
