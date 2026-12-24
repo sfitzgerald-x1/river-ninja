@@ -5,6 +5,7 @@ import { EventBus } from '../../core/events';
 import { box3, boxContains } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
+import { HEART_WELL } from '../../world/journey/heartWell';
 import { InkWorldRenderer } from './index';
 
 // Only the canvas textures are absent in Node. Exercise init → setBattles →
@@ -39,6 +40,25 @@ function expectLock(w:T.Object3D,locked:boolean) {
   expect(chains).toHaveLength(2);
   for(const m of [...chains,part(w,'Well lid'),part(w,'Well seal')]) expect(m.visible).toBe(locked);
 }
+
+it('fits the drawn eaves, gables and ridge to the round camera stop at every yaw',()=>{
+  const [well]=init(), {body,roof}=HEART_WELL;
+  const p=part(well,'Ring and roof').geometry.getAttribute('position');
+  // In well-local space the distance to the cylinder axis is independent
+  // of yaw. If its vertices fit, the entire triangle fits the convex stop.
+  let radius=0, low=Infinity, high=-Infinity;
+  for(let i=0;i<p.count;i++) {
+    const r=Math.hypot(p.getX(i),p.getZ(i));
+    radius=Math.max(radius,r);
+    // The winding spindle also projects past the stone, below 2.2 m.
+    if(r>body.r+1e-5 && p.getY(i)>2.2) low=Math.min(low,p.getY(i));
+    high=Math.max(high,p.getY(i));
+  }
+  expect(radius).toBeLessThanOrEqual(roof.r+.15);
+  expect(low).toBeGreaterThanOrEqual(roof.y0-1e-5);
+  expect(low).toBeLessThan(roof.y0+.15);
+  expect(high).toBeCloseTo(roof.y1,4);
+});
 
 it('places one per marker, sharing geometry but not poses; a saved win and a saved drink apply before drawing',()=>{
   const wells=init(new EventBus<GameEvents>());
