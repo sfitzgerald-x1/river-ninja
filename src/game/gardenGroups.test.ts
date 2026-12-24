@@ -303,4 +303,35 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(afterWin.garden.shutterDown, 'shut on load with spring won').toBe(true);
     expect(afterWin.sim.physics.dynamicSolids().some((s) => s.tag === shutter.tag)).toBe(true);
   }, T);
+
+  it('niche shutter in entrance: falls during the leap (~0.60 s once clear), is shut before control returns, never touches the Berserker, and shuts at once on skip', () => {
+    const p = page(), { garden, stage } = p, shutter = stage.doors[1].shutter!;
+    const hit = (a: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }, b: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }) =>
+      a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y && a.min.z < b.max.z && a.max.z > b.min.z;
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'entrance begins');
+    let shutDuringEntrance = false;
+    let touchedBerserker = false;
+    for (let n = 0; n < 300 && garden.entrance.active; n++) {
+      p.step();
+      if (garden.shutterDown) {
+        if (garden.entrance.active) shutDuringEntrance = true;
+        const b = p.enemy(BERSERKER);
+        if (b && (hit(b.bounds(), shutter.leaves[0]) || hit(b.bounds(), shutter.room))) touchedBerserker = true;
+      }
+    }
+    expect(garden.entrance.active).toBe(false);
+    expect(shutDuringEntrance, 'shutter is shut before player gets control back').toBe(true);
+    expect(touchedBerserker, 'shutter never touches Berserker body').toBe(false);
+    // After death + re-trigger, skipping a seen entrance shuts it at once (when nobody is in the niche)
+    p.battles.rewind();
+    p.step();
+    expect(garden.shutterDown, 'open again after death').toBe(false);
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'second entrance begins');
+    garden.entrance.requestSkip();
+    p.step();
+    expect(garden.entrance.active).toBe(false);
+    expect(garden.shutterDown, 'shuts at once on skip when niche is clear').toBe(true);
+  }, T);
 });
