@@ -38,10 +38,10 @@ export const MOURNERS = {
    *  without the pieces that stand there */
   bare: false,
   /** the five enemies, separate from the place (only with `on`) */
-  guards: false,
+  guards: true,
   /** the classes whose own part in a battle is still missing (`BATTLE_READY`, mechanics/shared/battle.ts): with `guards` on, the five without these
    *  stand here. A coder is done: his class goes from this list, nothing else changes. All five must be in before the fight counts for the user */
-  waiting: ['heavy', 'wisp'] as string[],
+  waiting: [] as string[],
   /** the fight's rules (the lead's): the knight strikes first, nothing of theirs for 1.5 s, only one within 6 m of him for the first 5 s. `strip`: m, how
    *  deep each box of its ground is (`mournersGround`) */
   battle: { gap: 0.4, pressing: { max: 2, within: 6 }, quiet: 1.5, first: 7712, alone: 5, strip: 1.7 },
@@ -93,7 +93,6 @@ export const MOURNERS = {
       stone(111.4, 555.1, 0.78, 6),
       stone(113.5, 556.5, 0.68, 339),
       stone(113.8, 566.5, 0.75, 196),
-      stone(113.8, 568.9, 0.62, 192),
       stone(115.7, 567.6, 0.7, 207),
       stone(115.8, 560.0, 0.72, 276),
       stone(116.1, 557.9, 0.64, 301),
@@ -101,7 +100,6 @@ export const MOURNERS = {
       // (at the back of the hollow, higher. None in its corner by (118, 566): it stood half on the rock's foot, with no room behind it)
       stone(118.0, 559.0, 1.2, 283),
       stone(118.0, 561.3, 1.05, 261),
-      stone(118.3, 563.6, 1.16, 243),
       stone(120.2, 562.6, 1.12, 255),
       stone(120.4, 560.3, 1.02, 271),
       // THE RING along the clearing's edge, from the hollow behind the tree to the way in; the last six stand in the bamboo's own edge beside
@@ -364,6 +362,7 @@ export const mournersAfterStretch: PostStretchJob = (level, _parts, stretch) => 
         pressing: { ...B.pressing },
         ground: mournersGround(),
         opening: { quiet: B.quiet, ...(five.some((e) => e.id === B.first) ? { first: B.first } : {}), alone: B.alone, mourning: true },
+        standBy: [{ id: 7714, fallen: 1 }, { id: 7715, fallen: 1 }],
         wisps: { from: feet(M.wisps.x, M.wisps.z) },
         well: feet(M.well.x, M.well.z),
       };
