@@ -1985,7 +1985,7 @@ export class BanditKing implements BossActor {
     return true;
   }
   /** The nearest standable spot on his own floor (or on `floor`) at one of `radii` round `at` that passes `ok` (tested nearest first). */
-  private findSpot(ctx: SimContext, at: Vec3, radii: number[], ok: (q: Vec3) => boolean, floor = this.pos.y): Vec3 | null {
+  private findSpot(ctx: SimContext, at: Vec3, radii: readonly number[], ok: (q: Vec3) => boolean, floor = this.pos.y): Vec3 | null {
     const cands: Vec3[] = [];
     for (const r of radii)
       for (let k = 0; k < 16; k++) {
