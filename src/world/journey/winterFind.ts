@@ -16,8 +16,8 @@ export const WINTER_FIND = {
   group: 2610,
   firstId: -3400,
   ids: 20,
-  /** Shuriken resting spot on the overlook top (east-facing so it glints cleanly toward the snowy brook road). */
-  findXZ: [-6.8, 666.8] as readonly [number, number],
+  /** Shuriken resting spot on the overlook top (near the east lip so its glint reads clearly from forest-trail-L0-X1). */
+  findXZ: [-6.2, 666.9] as readonly [number, number],
   /** Clean monolithic stone blocks: 2 ledges + 1 wall-run face (+x, slideTop) + 1 flat overlook top. Heights are over base ground. */
   blocks: [
     { tag: 'winter-find-ledge-1', x0: -5.4, z0: 659.5, x1: -3.0, z1: 661.9, h: 1.85 },

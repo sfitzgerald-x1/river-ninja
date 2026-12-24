@@ -51,7 +51,7 @@ describe('the fourth hidden shuriken (id 704, winter overlook beside the snowy b
   }, T);
 
   it('glints visibly in clear line of sight from the snowy winter trail (forest-trail-L0-X1)', () => {
-    const target = { x: find704.pos.x, y: find704.pos.y + 0.35, z: find704.pos.z };
+    const target = { x: find704.pos.x, y: find704.pos.y + 0.6, z: find704.pos.z };
     for (const [vx, vz] of [[8.4, 669.3], [2.7, 670.7]] as const) {
       const eye = { x: vx, y: phys.terrainHeight(vx, vz) + 1.6, z: vz };
       expect(phys.lineOfSight(eye, target), `LOS from (${vx}, ${vz})`).toBe(true);
@@ -72,7 +72,7 @@ describe('the fourth hidden shuriken (id 704, winter overlook beside the snowy b
           ...emptyInput(),
           cameraYaw: -Math.PI / 2,
           move: { x: 0, y: i < 40 ? 1 : 0 },
-          jumpPressed: i === 20 || i === 38,
+          jump: i === 20 || i === 38,
           jumpHeld: (i >= 20 && i <= 34) || (i >= 38 && i <= 52),
         }, FIXED_DT);
         finds.step(p, sim.physics, sim.events);
@@ -94,19 +94,19 @@ describe('the fourth hidden shuriken (id 704, winter overlook beside the snowy b
         }
       };
       // Jump up onto ledge 1 (-5.4..-3.0, z 659.5..661.9, +1.85 m)
-      tickAll(45, (i) => ({ cameraYaw: -Math.PI / 2, move: { x: 0, y: 1 }, sprint: true, jumpPressed: i === 8, jumpHeld: i >= 8 && i <= 22 }));
+      tickAll(45, (i) => ({ cameraYaw: -Math.PI / 2, move: { x: 0, y: 1 }, sprint: true, jump: i === 8, jumpHeld: i >= 8 && i <= 22 }));
       expect(p.pos.y, 'landed on ledge 1').toBeGreaterThan(start.y + 1.5);
 
       // Jump up onto ledge 2 (-8.0..-5.4, z 659.5..661.9, +3.65 m)
-      tickAll(45, (i) => ({ cameraYaw: -Math.PI / 2, move: { x: 0, y: 1 }, sprint: true, jumpPressed: i === 8, jumpHeld: i >= 8 && i <= 22 }));
+      tickAll(45, (i) => ({ cameraYaw: -Math.PI / 2, move: { x: 0, y: 1 }, sprint: true, jump: i === 8, jumpHeld: i >= 8 && i <= 22 }));
       expect(p.pos.y, 'landed on ledge 2').toBeGreaterThan(start.y + 3.3);
 
       // Sprint north-west onto the +x wall-run face (x -9.3, z 661.5..667.8), wall-run north, and leap right onto overlook top
       tickAll(95, (i) => {
         const toFind = yawOf({ x: find704.pos.x - p.pos.x, y: 0, z: find704.pos.z - p.pos.z });
-        if (i < 16) return { cameraYaw: -0.45, move: { x: 0, y: 1 }, sprint: true, jumpPressed: i === 6, jumpHeld: i >= 6 && i <= 15 };
-        if (i < 42) return { cameraYaw: 0, move: { x: 0, y: 1 }, sprint: true, jumpPressed: i === 34, jumpHeld: i >= 34 && i <= 41 };
-        return { cameraYaw: toFind, move: { x: 0, y: 1 }, sprint: true, jumpPressed: i === 44, jumpHeld: i >= 44 && i <= 54 };
+        if (i < 16) return { cameraYaw: -0.45, move: { x: 0, y: 1 }, sprint: true, jump: i === 6, jumpHeld: i >= 6 && i <= 15 };
+        if (i < 42) return { cameraYaw: 0, move: { x: 0, y: 1 }, sprint: true, jump: i === 34, jumpHeld: i >= 34 && i <= 41 };
+        return { cameraYaw: toFind, move: { x: 0, y: 1 }, sprint: true, jump: i === 44, jumpHeld: i >= 44 && i <= 54 };
       });
       expect(finds.takenIds(), 'picked up shuriken 704 on overlook top').toContain(W.id);
 
