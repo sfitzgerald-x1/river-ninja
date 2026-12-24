@@ -148,6 +148,35 @@ test('growth-only changes run the short no-sprint proof but not the full dense-g
   ]);
 });
 
+test('the legacy River shrine witness is required on save and checkpoint changes', () => {
+  const file = 'src/world/journey/summerKeepers.played.test.ts';
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  assert.ok(contract.prNamedCaseFiles.includes(file));
+  assert.deepEqual(contract.required[file], ["the saves > a run saved at the River shrine's old id comes back before the gate, on open ground, the gate shut"]);
+  for (const source of ['src/game/resume.ts', 'src/game/runSave.ts', ...['bossExits', 'leg2', 'leg4', 'summerFights'].map((x) => `src/world/journey/${x}.ts`)]) {
+    assert.ok(tests(makePrPlan(roster, [source])).includes(file), source);
+    const withoutWatch = roster.map((row) => row.test === file ? { ...row, guards: row.guards.filter((path) => path !== source) } : row);
+    assert.throws(() => makePrPlan(withoutWatch, [source]), /requires its own critical proof/);
+  }
+  assert.ok(!tests(makePrPlan(roster, ['src/world/journey/palace/gates.ts'])).includes(file));
+});
+
+test('a cemetery-only change must run Ronin’s own closed-seal proof, not the Nightly reach pins', () => {
+  const proof = 'src/world/ascent/journeyA3.test.ts';
+  const pins = 'src/world/ascent/reachTable.test.ts';
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  assert.ok(contract.required[proof].some((name) => name.includes("seed 1: the closure —") && name.includes("exit shut")));
+  assert.equal(roster.find((row) => row.test === pins).tier, 'nightly');
+  for (const source of ['src/world/coveRim.ts', ...['cemetery', 'cemetery.data', 'forestHunt', 'leg3', 'leg4', 'mausoleum', 'mourners'].map((x) => `src/world/journey/${x}.ts`)]) {
+    const plan = makePrPlan(roster, [source]);
+    assert.ok(tests(plan).includes(proof), source);
+    assert.ok(!tests(plan).includes(pins), source);
+    assert.ok(plan.sentinels.includes('world-geometry'), source);
+    const withoutWatch = roster.map((row) => row.test === proof ? { ...row, guards: row.guards.filter((path) => path !== source) } : row);
+    assert.throws(() => makePrPlan(withoutWatch, [source]), /requires its own critical proof/);
+  }
+});
+
 test('changing the live player factory selects the movement sentinel', () => {
   assert.deepEqual(makePrPlan(roster, ['src/mechanics/player/index.ts']).sentinels, ['movement']);
 });
