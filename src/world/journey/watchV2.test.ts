@@ -50,16 +50,16 @@ describe('the watch, second version (seed 1)', () => {
     expect(off.solids.filter((s) => inRange(s) || s.group === W.group || tags.has(s.tag ?? '')).map(name)).toEqual([]);
   });
 
-  it('neither its bare stone nor its roofs, rails and waterworks are climbed; every piece has an id of its own from -4000 to -4499, and only the sluice sheds him', () => {
+  it('neither its bare stone nor its roofs, rails and waterworks are climbed; every piece has an id of its own from -4000 to -4499, and only the rock behind the fall sheds him', () => {
     console.log(`THE WATCH: ${mine.length} solids, ids ${W.firstId} to ${Math.min(...mine.map((s) => s.id))}: ${Object.values(T).map((t) => `${t} ${tagged(t).length}`).join(', ')}`);
     expect(mine.length).toBeGreaterThan(0);
     expect(mine.length).toBe(on.solids.filter((s) => s.group === W.group).length);
     expect(mine.map((s) => s.id).sort((a, b) => b - a)).toEqual(mine.map((_, i) => W.firstId - i));
-    expect(mine.filter((s) => !!s.slideTop !== (s.tag === T.sluice)).map(name)).toEqual([]);
+    expect(mine.filter((s) => !!s.slideTop !== (s.tag === T.cliff)).map(name)).toEqual([]);
     expect(tagged(T.shaft).map((s) => s.climbable)).toEqual(W.drums.map(() => false));
     // (with the drums: the footings hidden in them, and the first flight, which is closed down to the ground)
     const bare = (s: Solid) => s.tag === T.shaft || (s.tag === T.footing && s.material === 'stone') || (s.tag === T.stair && s.box.min.y === W.foot);
-    const sheer = new Set<string>([T.bayRoof, T.rail, T.axle, T.frame, T.flume, T.sluice, T.turret, T.broken]);
+    const sheer = new Set<string>([T.bayRoof, T.rail, T.axle, T.frame, T.cliff, T.turret, T.broken]);
     // (the lookouts' square posts, not the roof's round ones; the struts and corbels, not the beams 0.35 m high they belong to)
     const slim = (s: Solid) => (s.tag === T.post && s.shape !== 'cylinder') || (s.tag === T.bracket && s.box.max.y - s.box.min.y > 0.36);
     expect(mine.filter((s) => s.climbable !== !(bare(s) || sheer.has(s.tag ?? '') || slim(s))).map(name)).toEqual([]);
@@ -152,7 +152,7 @@ describe('the watch, second version (seed 1)', () => {
     const others = on.solids.filter((s) => !inRange(s));
     const hits = mine.flatMap((m) => others.filter((s) => s.box.min.x < m.box.max.x && s.box.max.x > m.box.min.x && s.box.min.y < m.box.max.y && s.box.max.y > m.box.min.y && s.box.min.z < m.box.max.z && s.box.max.z > m.box.min.z).map((s) => `${name(m)}: ${name(s)}`));
     expect(hits).toEqual([]);
-    const feet: number[] = [W.foot, W.wheel.foot, W.sluice.foot];
+    const feet: number[] = [W.foot, W.wheel.foot, W.cliff.foot];
     for (const s of mine) {
       const { min, max } = s.box;
       let [lo, hi] = [Infinity, -Infinity];
@@ -162,13 +162,11 @@ describe('the watch, second version (seed 1)', () => {
       }
       if (feet.includes(min.y)) expect(lo, `${name(s)}: its foot hangs free`).toBeGreaterThan(min.y + 0.1);
       // (room for him under everything else, over the cliff in the north too)
-      else if (!hidden(s) && !barred(s)) expect(min.y - hi, `${name(s)}: over the ground`).toBeGreaterThan(1.8);
+      else if (!hidden(s)) expect(min.y - hi, `${name(s)}: over the ground`).toBeGreaterThan(1.8);
     }
   });
   /** (inside the lowest drums, over ground he never stands on) */
   const hidden = (s: Solid) => s.tag === T.shaft || s.tag === T.footing;
-  /** (over and against the sluice's shut gate, where the cliff's foot comes up through its mouth) */
-  const barred = (s: Solid) => s.tag === T.sluice;
 
   it('tapers from 9 m to 7.5 m and carries a clear, level gallery of 10 m with the well in its middle', () => {
     const drums = tagged(T.shaft).map(({ box: { min, max } }) => ({ r: (max.x - min.x) / 2, x: (min.x + max.x) / 2, z: (min.z + max.z) / 2, y0: min.y, y1: max.y }));
@@ -284,42 +282,77 @@ describe('the watch, second version (seed 1)', () => {
     expect([...new Set(swept.map((s) => s.tag))].sort()).toEqual([T.axle]);
   });
 
-  it("has a flume that falls from the sluice to the wheel's top without a gap", () => {
-    const parts = tagged(T.flume).filter((s) => s.box.max.y - s.box.min.y < 1).sort((a, b) => b.box.max.z - a.box.max.z);
-    expect(parts.length).toBe(W.flume.parts + 1);
-    const water = (s: Solid) => s.box.max.y - W.flume.rim, mid = (s: Solid) => (s.box.min.x + s.box.max.x) / 2;
-    expect(water(parts[0])).toBeCloseTo(62.5, 3);
-    expect(mid(parts[0])).toBeCloseTo(86, 3);
-    const end = parts[parts.length - 1];
-    expect(water(end)).toBeCloseTo(W.flume.to.y, 3);
-    expect(end.box.min.z).toBeCloseTo(514, 3);
-    expect(end.box.min.x < WHEEL.center.x && end.box.max.x > WHEEL.center.x).toBe(true);
-    expect(end.box.min.y, 'over the wheel').toBeGreaterThan(WHEEL.center.y + WHEEL.r);
-    for (let i = 1; i < parts.length; i++) {
-      const [a, b] = [parts[i - 1], parts[i]];
-      expect(b.box.max.z).toBeCloseTo(a.box.min.z, 3);
-      expect(water(b)).toBeLessThan(water(a));
-      expect(Math.min(a.box.max.x, b.box.max.x) - Math.max(a.box.min.x, b.box.min.x), 'they meet').toBeGreaterThan(0.4);
+  it('has an undershot wheel: its lowest paddle is under the river, its top far below the lip', () => {
+    const { center: c, r } = WHEEL, low = c.y - r, half = WHEEL.paddleWidth / 2;
+    const river = on.rivers.filter((q) => q.flow > 0 && Math.abs(q.surfaceY[0] - fall().foot.y) <= 0.5 && Math.hypot(q.points[0].x - fall().foot.x, q.points[0].y - fall().foot.z) < 12);
+    expect(river.length, 'the reach the fall pours into').toBe(1);
+    expect(low).toBeLessThan(river[0].surfaceY[0]);
+    expect(c.y + r).toBeLessThan(fall().lip.y);
+    // (how much of the paddles' width the water really covers: printed, the wheel's place is the lead's)
+    const wet = [-1, -0.5, 0, 0.5, 1].map((k) => { const x = c.x + k * half, w = ph.waterAt(x, c.z); return `x ${x.toFixed(2)}: ${w ? `water ${w.surfaceY.toFixed(2)}, ${w.depth.toFixed(2)} deep` : 'dry'}, ground ${ph.terrainHeight(x, c.z).toFixed(2)}`; });
+    console.log(`THE WATCH, the wheel's lowest paddle at ${low.toFixed(2)}: ${wet.join('; ')}`);
+  });
+
+  /** the fall below the Ronin's: its lip on the row z 538 */
+  const fall = () => on.falls!.find((f) => Math.abs(f.lip.z - 538) < 2 && f.lip.x > 66 && f.lip.x < 92)!;
+
+  it('has no flume and no sluice: nothing of it stands in the fall or before it', () => {
+    expect(mine.filter((s) => s.tag === 'watch-flume' || s.tag === 'watch-sluice').map(name)).toEqual([]);
+    expect(Object.values(T).filter((t) => /flume|sluice/.test(t))).toEqual([]);
+    const { lip, halfWidth: w } = fall();
+    const before = mine.filter(({ box: b }) => b.max.x > Math.min(78, lip.x - w) && b.min.x < Math.max(88, lip.x + w) && b.max.z > 521 && b.min.z < lip.z);
+    expect(before.map(name)).toEqual([]);
+  });
+
+  it('leaves the whole fall in sight from (86, 422) and from the foot of the tower', () => {
+    /** the segment a-b meets the solid's box (a cylinder's too: never less than the solid) */
+    const meets = ({ box: { min, max } }: Solid, a: Vec3, b: Vec3): boolean => {
+      let [t0, t1] = [0, 1];
+      for (const k of ['x', 'y', 'z'] as const) {
+        const d = b[k] - a[k];
+        if (Math.abs(d) < 1e-9) { if (a[k] < min[k] || a[k] > max[k]) return false; continue; }
+        const [p, q] = [(min[k] - a[k]) / d, (max[k] - a[k]) / d];
+        [t0, t1] = [Math.max(t0, Math.min(p, q)), Math.min(t1, Math.max(p, q))];
+      }
+      return t0 <= t1;
+    };
+    const { lip, foot, halfWidth: w } = fall();
+    const grid = (x0: number, x1: number, z: number): Vec3[] => Array.from({ length: 21 * 12 }, (_, i) => ({ x: x0 + ((x1 - x0) * (i % 21)) / 20, y: foot.y + 0.2 + ((lip.y - foot.y - 0.3) * Math.floor(i / 21)) / 11, z }));
+    // (the tower's foot: on the meadow, just outside the closed first flight, on the fall's side)
+    for (const [from, at] of [['(86, 422)', { x: 86, z: 422 }], ["the tower's foot", { x: 97, z: 522.5 }]] as const) {
+      const eye: Vec3 = { x: at.x, y: ph.terrainHeight(at.x, at.z) + 1.6, z: at.z };
+      const blocks = (to: Vec3) => mine.filter((s) => meets(s, eye, to));
+      // the water itself, bank to bank
+      const water = grid(lip.x - w, lip.x + w, lip.z - 1);
+      expect([...new Set(water.flatMap(blocks).map(name))], `${from}: the curtain`).toEqual([]);
+      // the plane z 530, x 78 ... 88, before it. KNOWN: from (86, 422) the wheel's axle and frame (the wheel's place is the lead's) cross its last
+      // 2.3 m, east of the water
+      const plane = grid(78, 88, 530);
+      expect([...new Set(plane.filter((q) => q.x < 85.7).flatMap(blocks).map(name))], `${from}: z 530`).toEqual([]);
+      expect(plane.flatMap(blocks).filter((s) => s.tag !== T.axle && s.tag !== T.frame).map(name), `${from}: z 530, all of it`).toEqual([]);
+      // (ground, trees and all the rest that was there before: printed, not the Watch's)
+      const open = water.filter((q) => ph.lineOfSight(eye, q)).length;
+      console.log(`THE WATCH, from ${from}: ${open} of ${water.length} points of the curtain in sight past the ground and everything else`);
     }
   });
 
-  it('has a shut sluice of rock and timber: no gap of 0.70 m, no top to stand on, and a way off each', () => {
-    const sluice = tagged(T.sluice);
-    expect([Math.min(...sluice.map((s) => s.box.min.x)), Math.max(...sluice.map((s) => s.box.max.x)), Math.min(...sluice.map((s) => s.box.min.z)), Math.max(...sluice.map((s) => s.box.max.z))]).toEqual([78, 88, 530, 536]);
-    expect(new Set(sluice.map((s) => s.material))).toEqual(new Set(['rock', 'wood']));
-    expect(sluice.every((s) => s.slideTop === true && s.climbable === false)).toBe(true);
-    // at every height, from the bed to the lowest top: the widest opening across x 78 ... 88
-    for (let y = W.sluice.foot + 0.25; y < 67.4; y += 0.25) {
-      const spans = sluice.filter((s) => s.box.min.y <= y && s.box.max.y >= y).map((s) => [s.box.min.x, s.box.max.x]).sort((a, b) => a[0] - b[0]);
-      let [reach, gap] = [78, 0];
-      for (const [x0, x1] of spans) { gap = Math.max(gap, x0 - reach); reach = Math.max(reach, x1); }
-      expect(Math.max(gap, 88 - reach), `at ${y} m`).toBeLessThan(0.7);
-    }
-    // over his reach from the flume: his feet rise at most 4.5 m in one airtime (MOTOR liftCap)
-    expect(Math.min(...sluice.filter((s) => s.material === 'rock').map((s) => s.box.max.y))).toBeGreaterThan(W.flume.from.y + W.flume.rim + 4.5);
-    const ofMine = (l: string[]) => l.filter((p) => sluice.some((s) => p.startsWith(`solid ${s.id} `)));
+  it('closes the way over the lip with one sheer rock face BEHIND the water, up to 94 m', () => {
+    const cliff = tagged(T.cliff), { lip, halfWidth: w } = fall();
+    expect(cliff.length).toBe(1);
+    const [{ box: { min, max }, ...rock }] = cliff;
+    expect(rock).toMatchObject({ material: 'stone', climbable: false, slideTop: true });
+    expect([min.x, max.x, max.y]).toEqual([75, 91, 94]);
+    // (one smooth box: no edge between its foot, under the basin's floor, and its top)
+    expect(min.y).toBeLessThan(ph.terrainHeight(lip.x, lip.z - 2));
+    // behind the lip's row, so the curtain hangs clear before it; and too near to it for his body (0.7 m) to stand between
+    expect(min.z).toBeGreaterThan(lip.z);
+    expect(min.z - lip.z).toBeLessThan(0.7);
+    // from bank to bank (the curtain's outer strands meet the bank's own rock)
+    expect(min.x).toBeLessThan(lip.x - w + 0.6);
+    expect(max.x).toBeGreaterThan(lip.x + w);
+    const ofMine = (l: string[]) => l.filter((p) => p.startsWith(`solid ${cliff[0].id} `));
     expect(ofMine(slideTopProblems(on))).toEqual([]);
-    expect(ofMine(capExitProblems({ ...on, solids: [...on.solids.filter((s) => !s.slideTop), ...sluice] }, ph))).toEqual([]);
+    expect(ofMine(capExitProblems({ ...on, solids: [...on.solids.filter((s) => !s.slideTop), ...cliff] }, ph))).toEqual([]);
   });
 
   describe('the real player', () => {

@@ -21,8 +21,10 @@
 // EACH LOOKOUT HAS A ROOF on two slim posts, 3.5 m over its floor: open to shoot from between the cover and the roof. The stair has posts along its
 // outer edge and corbels under it. (No handrail between the posts: an upright box along a curve would stand in the stair, and the ids are short.)
 //
-// THE WATER: a sluice of rock and timber before the falls, a flume from it to the top of the wheel (`WATCH_V2_WHEEL`, which the renderer turns: only
-// its axle and its frame are solid). None of it is climbed; the sluice's tops shed him.
+// THE WATER falls free: nothing of the Watch stands before the fall. The wheel (`WATCH_V2_WHEEL`, which the renderer turns: only its axle and its
+// frame are solid) is undershot, driven by the river under it. BEHIND the fall a sheer wet rock face (`cliff`) closes the way over the lip into
+// leg 4. The curtain hangs from the lip's row, z 538, down to z 536 (`Level.falls`), so the face stands just north of that row: any further
+// south it would stand before the water and hide it.
 //
 // Built last of all, on the finished level, with ids of its own from -4000 down: no other solid gets another number or box. What grew on its
 // ground goes; those ids stay unused.
@@ -52,8 +54,7 @@ export const WATCH_V2_TAGS = {
   rail: 'watch-rail',
   axle: 'watch-axle',
   frame: 'watch-wheel-frame',
-  flume: 'watch-flume',
-  sluice: 'watch-sluice',
+  cliff: 'watch-cliff',
   turret: 'watch-turret',
   broken: 'watch-broken',
 } as const;
@@ -61,7 +62,7 @@ export const WATCH_V2_TAGS = {
 /** m: the most one hold of an outside climb stands above the last. A plain jump grabs an edge up to 4.35 m (MOTOR_REACH.jump.ledgeGrab) */
 export const BAND_STEP = 3.0;
 
-/** The water wheel, for the renderer: it turns in the plane x = center.x, `paddleWidth` along the axle. No solid of its own */
+/** The water wheel, for the renderer: undershot, it turns in the plane x = center.x, `paddleWidth` along the axle. No solid of its own */
 export const WATCH_V2_WHEEL = { center: { x: 88.5, y: 55.2, z: 514.0 }, r: 5.8, paddleWidth: 1.8 } as const;
 
 /** m, world heights */
@@ -139,21 +140,11 @@ export const WATCH_V2 = {
   /** the block on the gallery's rim that he takes the eaves from (none in the south, where the way in is) */
   block: { u0: 9.3, u1: 10.15, half: 0.65, top: 78.9 },
   /** the wheel's axle and its two trestles, all on the river's side of it: the west climb's foothold lies on the other (he jumps from x 92.45, so the
-   *  axle ends before it). `bents`: the trestles' middles; `foot`: under the lowest ground there and under the flume's legs */
+   *  axle ends before it). `bents`: the trestles' middles; `foot`: under the lowest ground there */
   wheel: { axle: { x0: 85.8, x1: 91.2, half: 0.25 }, bents: [86.3, 90.7], post: 0.4, spread: 0.6, foot: 48.0 },
-  /** the flume's water line from the sluice down to the wheel's top; the trough reaches `under` m below it and `rim` m above. `legs`: its trestles */
-  flume: { from: { x: 86, y: 62.5, z: 530 }, to: { x: 88.5, y: 61.2, z: 514 }, parts: 8, wide: 1.2, under: 0.12, rim: 0.3, legs: [521, 526.5], leg: 0.24 },
-  /** the sluice, x 78 … 88, z 530 … 536, from under the river's bed up: over the reach of a jump from the flume. Every top sheds him, so each is at most
-   *  1.5 m across (`SLIDE_TOP_MAX_WIDTH`, world/slideTop.ts) and has a lower one or open air beside it.
-   *  `rock`: x0, x1, top of each upright; `arch`: z0, z1 of the pieces over the mouth; `gate`: closed boards; `bars`: the timbers across them */
-  sluice: {
-    z0: 530, z1: 536, foot: 47,
-    rock: [[78, 79.5, 67.4], [79.5, 81, 68.2], [81, 82.4, 69], [87, 88, 70]],
-    mouth: { x0: 82.4, x1: 87 },
-    arch: { y0: 66, y1: 69, z: [[530.5, 532], [532, 533.5]] },
-    gate: { z0: 531, z1: 531.8, boards: 3 },
-    bars: { z0: 530.7, high: 0.5, y: [59, 64.6] },
-  },
+  /** the rock face behind the fall, one smooth piece from under the basin's floor (`foot`) to the crags' height. `z0`: its face, 0.3 m behind the
+   *  lip's row (z 538): no room to stand on the lip before it. Its top sheds him, so it is at most 1.5 m deep (`SLIDE_TOP_MAX_WIDTH`, world/slideTop.ts) */
+  cliff: { x0: 75, x1: 91, z0: 538.3, z1: 539.8, foot: 47, top: 94 },
 } as const;
 
 export interface WatchPiece { box: Box3; material: Solid['material']; tag: string; climbable: boolean; shape?: 'cylinder'; slideTop?: true }
@@ -426,12 +417,12 @@ function stairRail(): WatchPiece[] {
   });
 }
 
-/** The wheel's axle and frame, the flume and the sluice */
+/** The wheel's axle and frame, and the rock face behind the fall */
 function waterworks(): WatchPiece[] {
-  const { wheel: A, flume: F, sluice: U } = W, { center: c } = WATCH_V2_WHEEL;
+  const { wheel: A, cliff: C } = W, { center: c } = WATCH_V2_WHEEL;
   const out: WatchPiece[] = [];
-  const add = (material: Solid['material'], tag: string, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, slideTop = false): void =>
-    void out.push({ box: box3(r3(x0), r3(y0), r3(z0), r3(x1), r3(y1), r3(z1)), material, tag, climbable: false, ...(slideTop ? { slideTop: true as const } : {}) });
+  const add = (material: Solid['material'], tag: string, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): void =>
+    void out.push({ box: box3(r3(x0), r3(y0), r3(z0), r3(x1), r3(y1), r3(z1)), material, tag, climbable: false });
 
   const h = A.axle.half, q = A.post / 2;
   add('wood', T.axle, A.axle.x0, A.axle.x1, c.y - h, c.y + h, c.z - h, c.z + h);
@@ -441,26 +432,7 @@ function waterworks(): WatchPiece[] {
     add('wood', T.frame, x - q, x + q, c.y - h - 0.4, c.y - h, c.z - A.spread + q, c.z + A.spread - q);
   }
 
-  // (upright boxes only: each part a little lower and further east than the one before)
-  const line = (z: number): { x: number; y: number } => { const t = (F.from.z - z) / (F.from.z - F.to.z); return { x: F.from.x + (F.to.x - F.from.x) * t, y: F.from.y + (F.to.y - F.from.y) * t }; };
-  const trough = (x: number, y: number, z0: number, z1: number): void => add('wood', T.flume, x - F.wide / 2, x + F.wide / 2, y - F.under, y + F.rim, z0, z1);
-  trough(F.from.x, F.from.y, F.from.z, U.gate.z0);
-  const long = (F.from.z - F.to.z) / F.parts;
-  for (let i = 0; i < F.parts; i++) {
-    const z1 = F.from.z - i * long, { x } = line(z1 - long / 2);
-    trough(x, line(z1 - long).y, z1 - long, z1);
-  }
-  for (const z of F.legs) {
-    const { x } = line(z), y = Math.min(...out.filter((p) => p.tag === T.flume && p.box.max.y > F.to.y && p.box.min.z < z + F.leg / 2 && p.box.max.z > z - F.leg / 2).map((p) => p.box.min.y));
-    for (const s of [-0.4, 0.4]) add('wood', T.flume, x + s - F.leg / 2, x + s + F.leg / 2, A.foot, y, z - F.leg / 2, z + F.leg / 2);
-  }
-
-  const M = U.mouth;
-  for (const [x0, x1, top] of U.rock) add('rock', T.sluice, x0, x1, U.foot, top, U.z0, U.z1, true);
-  for (const [z0, z1] of U.arch.z) add('rock', T.sluice, M.x0, M.x1, U.arch.y0, U.arch.y1, z0, z1, true);
-  const board = (M.x1 - M.x0) / U.gate.boards;
-  for (let i = 0; i < U.gate.boards; i++) add('wood', T.sluice, M.x0 + i * board, M.x0 + (i + 1) * board, U.foot, U.arch.y0, U.gate.z0, U.gate.z1, true);
-  for (const y of U.bars.y) add('wood', T.sluice, M.x0, M.x1, y, y + U.bars.high, U.bars.z0, U.gate.z0, true);
+  out.push({ box: box3(C.x0, C.foot, C.z0, C.x1, C.top, C.z1), material: 'stone', tag: T.cliff, climbable: false, slideTop: true });
   return out;
 }
 
