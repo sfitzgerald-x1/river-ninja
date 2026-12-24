@@ -483,6 +483,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.ground = new Ground(ctx.level, { ...(this.fightAt ?? this.post) });
     this.ground.deckY = this.deckY;
     this.fire.deckY = this.deckY;
+    (this.fire as unknown as { balls: { deckY: number | null } }).balls.deckY = this.deckY;
     this.fire.shut = (at) => wrongSide(ctx.physics, this, at.x, at.z);
     this.fire.announced = (c, r, until) => [...this.tells.values()].some((q) => q.until > until && distXZ(nearestOn(q.a, q.b, c), c) <= q.r + r);
     if (ctx.level.battles) this.ground.edge = (x, z) => !this.astray && wrongSide(ctx.physics, this, x, z);

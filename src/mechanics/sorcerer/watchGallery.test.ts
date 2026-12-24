@@ -231,9 +231,9 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     const sorc = new SorcererActor(sp2157, DEPS);
     sim.add(sorc);
     // Stand still facing south away from sorcerer so he casts a fireRing at player's feet on the gallery
-    const tells: { a: Vec3; reach: number[] }[] = [];
+    const tells: { a: Vec3; reach: number[]; deckY?: number }[] = [];
     sim.events.on('groundTell', (e) => {
-      if (e.ownerId === sorc.id && e.kind === 'fireRing') tells.push({ a: e.a, reach: [...(e.reach ?? [])] });
+      if (e.ownerId === sorc.id && e.kind === 'fireRing') tells.push({ a: e.a, reach: [...(e.reach ?? [])], deckY: e.deckY });
     });
     const inp0 = chaseInput(sim, player.pos, Math.PI);
     sim.step(inp0, FIXED_DT);
@@ -250,6 +250,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     console.log(`[watchGallery] 4. gallery fireRing: a.y=${t.a.y.toFixed(2)} m (gallery ${GALLERY_Y}), reach=[${minR.toFixed(2)}, ${maxR.toFixed(2)}] m (${t.reach.length} rays)`);
     expect(Math.abs(t.a.y - GALLERY_Y), 'ring centre at GALLERY_Y').toBeLessThan(0.15);
     expect(maxR, 'ring reach > 1.5 m on gallery floor (was 0 before fix!)').toBeGreaterThan(1.5);
+    expect(t.deckY, 'fireRing announces deckY on built floor').toBeCloseTo(GALLERY_Y, 1);
   });
 
   it('5. Seeds 1 & 2 exact west-rim stuck spot (99.4, 80.6, 518.4): outermost 4 s safety net frees him from astray and casts', () => {
@@ -293,7 +294,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       // Pin him in place until safetyWarps fires (proves the outermost clock cannot be blocked by astray/position)
       if ((sorc.stats as unknown as { safetyWarps: number }).safetyWarps === 0) {
         Object.assign(sorc.pos, pin);
-        (sorc as unknown as { astray: boolean }).astray = true;
+        (sorc as unknown as { holdUntil: number }).holdUntil = 999;
       }
       sim.step(chaseInput(sim, player.pos, 0), FIXED_DT);
     }
