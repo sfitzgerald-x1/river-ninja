@@ -206,6 +206,9 @@ export class Guard {
   frameDt = 0;
   private march?: March;
   private marching = false;
+  get onMarch() {
+    return this.marching;
+  }
   update(v: CharacterView, dt: number, scale: number, time?: number, ground?: GroundSampler) {
     this.frameDt = dt;
     const master = v.boss === 'shogun';
@@ -519,7 +522,7 @@ export class Guard {
     if (this.marching) {
       const walk = this.march ??= new March();
       if (!wasMarching) walk.begin(v, scale, this.boots, reset, ground);
-      walk.advance(v, scale, this.boots, wasMarching ? dx * sin + dz * cos : 0);
+      walk.advance(v, scale, this.boots, wasMarching ? dx * sin + dz * cos : 0, ground);
       this.weight = 0.65 * walk.weight;
       this.swing = walk.lift;
       this.step = this.load = this.lean = 0;
@@ -1189,7 +1192,9 @@ export class Guard {
       const bend = clamp(angleDiff(v.yaw, b.angle), -1.28, 1.28);
       // Keep the heel roll shallow: a steep pitch drives the skinned
       // forefoot through the floor even with a stationary ball joint.
-      const roll = this.marching ? 0 : 0.075 * smoothstep(0.15, 0.48, -target.z / scale) + (i ? 0 : 0.79 * this.kneel);
+      const roll = this.marching
+        ? this.march!.roll(i)
+        : 0.075 * smoothstep(0.15, 0.48, -target.z / scale) + (i ? 0 : 0.79 * this.kneel);
       if (this.braced) {
         const step = i === this.support ? smoothstep(0.46, 1, this.stepIn) : smoothstep(0, 0.46, this.stepIn);
         b.rotation.setFromAxisAngle(up, bend).multiply(this.pitch.setFromAxisAngle(right, 2.106));
