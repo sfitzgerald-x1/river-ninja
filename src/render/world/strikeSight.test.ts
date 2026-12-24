@@ -11,7 +11,7 @@ const player={id:41,kind:'player',pos:{x:0,y:0,z:0},height:1.7,hp:1} as Characte
 const attacker:CharacterView={...player,id:1,kind:'ninja',awareness:'alert',targetId:41,
   pos:{x:1,y:0,z:-4},anim:'windup',attackPhase:'startup',telegraph:'slash'};
 
-// Loose props use the projected body alone. The extra 2–3 m lens feather
+// Loose props use the low warning circle alone. The extra 2–3 m lens feather
 // for vegetation, including its depth cutoff, is probed in caneSight.mjs.
 function aperture() {
   const cover=new LooseCover();
@@ -20,9 +20,9 @@ function aperture() {
 }
 
 it.each([
-  ['behind',0,1,-.01,0], ['beside',.8,1,.1,0], ['at player depth',0,1,0,0],
-  ['loose prop beside the lens',.35,1,5,0], ['behind the eye',0,1,6.1,0],
-  ['leaning giant: root',-.9,1,2,0], ['leaning giant: high fork',0,4,2,0],
+  ['behind',0,1,-.01,0], ['beside',2.2,1,.1,0], ['at player depth',0,1,0,0],
+  ['loose prop beside the lens',.4,1,5,0], ['behind the eye',0,1,6.1,0],
+  ['leaning giant: root',-1.5,1,2,0], ['leaning giant: high fork',0,4,2,0],
   ['crossing the chest',0,1,3,1], ['crossing the feet',0,.5,3,1],
 ] as const)('%s: use surface depth and projected body, not placement bounds',(_,x,y,z,expected)=>{
   expect(aperture()(x,y,z)).toBe(expected);
@@ -30,7 +30,7 @@ it.each([
 
 it('feathers inside both limits, with no residual opening past the runner',()=>{
   const open=aperture();
-  for(const at of [(n:number)=>open(.30+n*.001,1,3),(n:number)=>open(0,1,.15-n*.002)]) {
+  for(const at of [(n:number)=>open(.6+n*.005,1,3),(n:number)=>open(0,1,.15-n*.002)]) {
     let previous=1;
     for(let n=0;n<=100;n++) {
       const value=at(n);

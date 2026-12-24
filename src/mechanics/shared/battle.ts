@@ -71,6 +71,15 @@ export type GardenActV2 = NonNullable<Battle['acts']>[number] & { ground?: Box3[
 export type GardenBattleV2 = Omit<Battle, 'acts'> & { starts?: Box3; strip?: number; acts?: GardenActV2[] };
 const actGrounds = (b: Battle): Box3[] => (b as GardenBattleV2).acts?.flatMap((a) => a.ground ?? []) ?? [];
 
+/** One of Battle.passage (until `above` and `refill` are in the contract; each absent = as it was). `above`: only feet at or above it are in the passage, and they are outside even where `ground` lies
+ *  under it at the same x/z (the roofs over the stage). `refill`: s on the ground without a break before a visit has its free stretch again (enemies/battle.ts). */
+export interface BattlePassageV2 { readonly boxes: readonly Box3[]; readonly below?: number; readonly above?: number; readonly grace?: number; readonly refill?: number }
+/** Are feet at x/z and height `y` in this passage? (No height given: in one with `above` nobody is.) */
+export function inPassage(p: BattlePassageV2, x: number, z: number, y?: number): boolean {
+  return onGround(p.boxes, x, z) && (p.below === undefined || y === undefined || y < p.below) && (p.above === undefined || (y !== undefined && y >= p.above));
+}
+const passagesOf = (b: Battle): readonly BattlePassageV2[] | undefined => b.passage;
+
 const EVER = new WeakMap<Battle, readonly Box3[]>();
 /** Its ground with all those parts, whoever lives: where its MEMBERS may stand (the Sorceress on the tower stays in the fight when the archers are dead). */
 function everGround(b: Battle): readonly Box3[] | undefined {
@@ -85,20 +94,22 @@ function allGround(b: Battle): readonly Box3[] | undefined {
   const more = actGrounds(b);
   return more.length ? [...(everGround(b) ?? []), ...more] : everGround(b);
 }
+/** Its ground and every act's, each box `strip` m wider on every side; empty: it has no strip. */
+function stripOf(b: Battle): Box3[] {
+  const { strip: s = 0 } = b as GardenBattleV2;
+  return b.ground && s > 0 ? [...b.ground, ...actGrounds(b)].map((q): Box3 => ({ min: { x: q.min.x - s, y: q.min.y, z: q.min.z - s }, max: { x: q.max.x + s, y: q.max.y, z: q.max.z + s } })) : [];
+}
 const MEMBERS = new WeakMap<Battle, readonly Box3[]>();
 /** Where its members may stand: all of that and the strip round it (else he would be out of every blade's reach there). Not the open act's alone: whoever waits in another quarter for his act is not astray. */
 function memberGround(b: Battle): readonly Box3[] | undefined {
   const { strip: s = 0, acts } = b as GardenBattleV2;
   if (!b.ground || !(s > 0 || acts?.some((a) => a.ground))) return everGround(b);
   let all = MEMBERS.get(b);
-  if (!all) {
-    const wide = s > 0 ? [...b.ground, ...actGrounds(b)].map((q): Box3 => ({ min: { x: q.min.x - s, y: q.min.y, z: q.min.z - s }, max: { x: q.max.x + s, y: q.max.y, z: q.max.z + s } })) : [];
-    MEMBERS.set(b, (all = [...allGround(b)!, ...wide]));
-  }
+  if (!all) MEMBERS.set(b, (all = [...allGround(b)!, ...stripOf(b)]));
   return all;
 }
 const ACT_GROUND = new WeakMap<PhysicsWorld, Map<number, readonly Box3[]>>();
-/** (the runner's) The ground of the act that is open, while the battle is fought; null: none is. With it goes the strip (Battle.strip). */
+/** (the runner's) The ground of the act that is open, while the battle is fought (between two acts: of all of them); null: none is. With it goes the strip (Battle.strip). */
 export function setActiveActGround(world: PhysicsWorld, groupId: number, boxes: readonly Box3[] | null): void {
   let all = ACT_GROUND.get(world);
   if (!all) ACT_GROUND.set(world, (all = new Map()));
@@ -116,9 +127,11 @@ export function setGroundPartOff(world: PhysicsWorld, groupId: number, index: nu
   else s.delete(index);
 }
 /** On this battle's ground as it is now, for the PLAYER (and an outsider): its `ground`, and every part one of whose `ids` lives. With `part.above`, only feet at or above it are on the part (so standing/jumping beneath a balcony stays on `ground`).
- *  While an act is open: that act's ground, and the strip round it (`strip` false: without it), but for a passage and a part that is closed: those stay outside, however near. Before one that has a mark begins: the mark. */
+ *  While an act is open: that act's ground, and the strip round it (`strip` false: without it), but for a passage and a part that is closed: those stay outside, however near. Before one that has a mark begins: the mark.
+ *  In a passage with `above` he is outside whatever lies under it; below that height it is not there. */
 export function onActiveGround(world: PhysicsWorld, b: Battle, x: number, z: number, y?: number, strip = true): boolean {
   if (!b.ground) return false;
+  if (passagesOf(b)?.some((q) => q.above !== undefined && inPassage(q, x, z, y))) return false;
   const act = ACT_GROUND.get(world)?.get(b.groupId), v2 = b as GardenBattleV2;
   if (!act && v2.starts) return onGround([v2.starts], x, z);
   const parts = groundParts(b);
@@ -138,8 +151,10 @@ export function onActiveGround(world: PhysicsWorld, b: Battle, x: number, z: num
   }
   if (onGround(act ?? b.ground, x, z)) return true;
   if (!act || !strip || !v2.strip || shut || !onGround(act, x, z, v2.strip)) return false;
-  return !b.passage?.some((q) => onGround(q.boxes, x, z) && (q.below === undefined || y === undefined || y < q.below));
+  return !passagesOf(b)?.some((q) => inPassage(q, x, z, y));
 }
+/** One that begins on a mark (`starts`) and has not: its mark is there for the player alone. */
+const unbegun = (world: PhysicsWorld, b: Battle): boolean => !!(b as GardenBattleV2).starts && !ACT_GROUND.get(world)?.has(b.groupId);
 
 const WON = new WeakMap<PhysicsWorld, Set<number>>();
 /** (the runner's: enemies/battle.ts) */
@@ -224,6 +239,7 @@ export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: numb
     const cs = companiesOf(b);
     if (!cs) {
       const mine = b.groupId === g;
+      if (!mine && !his && unbegun(world, b)) continue; // (an outsider walks over the mark as over any floor)
       if (b.ground && (mine && !his ? onGround(memberGround(b)!, x, z) : onActiveGround(world, b, x, z, y)) !== mine) return true;
     } else if (b.groupId !== g) {
       if (onCompanies(world, b.groupId, cs, x, z)) return true;
@@ -311,15 +327,17 @@ const DEEP = 0.9, BESIDE = 2;
 const RETURN_IN = 0.5;
 /** A place with deep water (a river's, or a 'deepWater' zone) on this ground or beside it. Zones exactly; rivers every half metre, the edges
  *  included (a deep spot smaller than that is not found: nobody could stand in it). The land under
- *  the water is the terrain alone: ground on a deck or a bridge over deep water is refused too, though nobody could fall in there. */
-function deepWater(level: Level, ground: readonly Box3[]): { x: number; z: number } | null {
+ *  the water is the terrain alone: ground on a deck or a bridge over deep water is refused too, though nobody could fall in there.
+ *  `only`: the zones that only give back (`returnOnly`), or everything but them; absent: both. */
+function deepWater(level: Level, ground: readonly Box3[], only?: 'returning' | 'water'): { x: number; z: number } | null {
   const land = new Heightfield(level.terrain);
   for (const b of ground) {
     const x0 = b.min.x - BESIDE, x1 = b.max.x + BESIDE, z0 = b.min.z - BESIDE, z1 = b.max.z + BESIDE;
     // (a zone that only gives back whoever comes down behind a wall, Zone.returnOnly, is passed over, as by everything that looks ahead: but not where it reaches onto the ground itself)
     const onto = (q: Box3, k: 'x' | 'z') => Math.min(q.max[k], b.max[k]) - Math.max(q.min[k], b.min[k]) > Math.min(RETURN_IN, (b.max[k] - b.min[k]) / 2);
-    for (const { kind, box: q, returnOnly } of level.zones) if (kind === 'deepWater' && q.min.x <= x1 && q.max.x >= x0 && q.min.z <= z1 && q.max.z >= z0 && (!returnOnly || (onto(q, 'x') && onto(q, 'z'))))
+    for (const { kind, box: q, returnOnly } of level.zones) if (kind === 'deepWater' && (!only || (only === 'returning') === !!returnOnly) && q.min.x <= x1 && q.max.x >= x0 && q.min.z <= z1 && q.max.z >= z0 && (!returnOnly || (onto(q, 'x') && onto(q, 'z'))))
       return { x: Math.max(q.min.x, x0), z: Math.max(q.min.z, z0) };
+    if (only === 'returning') continue;
     const nx = Math.ceil((x1 - x0) / 0.5), nz = Math.ceil((z1 - z0) / 0.5);
     for (let i = 0; i <= nx; i++) for (let k = 0; k <= nz; k++) {
       const x = Math.min(x0 + i * 0.5, x1), z = Math.min(z0 + k * 0.5, z1);
@@ -465,7 +483,21 @@ export function battleProblems(level: Level): string[] {
     if (b.well && !grounded) out.push(`${name} has a well but no ground.`);
     (b as GardenBattleV2).acts?.forEach((a, i) => a.ground && !a.ground.length && out.push(`${name}: act ${i + 1} has an empty ground.`));
     for (const part of parts) if (part.ground) out.push(...groundProblems(level, b, part, part.ground));
+    out.push(...stripProblems(level, b));
   }
+  return out;
+}
+/** What is wrong with the strip round its grounds (Battle.strip), where he is still in the fight and its members come after him; empty: nothing, or it has none. */
+function stripProblems(level: Level, b: Battle): string[] {
+  const wide = stripOf(b), out: string[] = [], its = `Battle ${b.groupId}: its strip of ${(b as GardenBattleV2).strip} m`;
+  if (!wide.length) return out;
+  for (const c of level.checkpoints ?? []) if (c.shrine && overlap(wide, (c as ShrineQuiet).quiet)) out.push(`${its} reaches into the quiet of shrine ${c.id} at ${p1(c.pos)}; nobody could attack him there.`);
+  // (asked of every other one: its strip may reach where theirs does not)
+  for (const o of level.battles ?? []) if (o.groupId !== b.groupId && overlap(wide, allGround(wholeOf(o)))) out.push(`${its} reaches onto the ground of battle ${o.groupId}.`);
+  const back = deepWater(level, wide, 'returning');
+  if (back) out.push(`${its} reaches into a zone that gives him back, at ${p1(back)}; it would take him out of the fight.`);
+  const wet = deepWater(level, wide, 'water');
+  if (wet) out.push(`${its} has water deeper than ${DEEP} m on it or within ${BESIDE} m of it, at ${p1(wet)}.`);
   return out;
 }
 /** What is wrong with one ground, and with the posts on it. */

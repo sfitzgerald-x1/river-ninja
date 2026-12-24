@@ -696,7 +696,9 @@ export class InkWorldRenderer implements WorldRenderer {
         const lacquer=formMaterial!.clone(), {chest,fringe}=this.grove.fade;
         lacquer.uniforms={...formMaterial!.uniforms,groveChest:chest,groveFringe:fringe};
         Object.assign(lacquer.defaultAttributeValues,{sightFade:[0]});
-        lacquer.fragmentShader=treeSight+lacquer.fragmentShader.replace(/void main\s*\(\s*\)\s*\{/,`$&
+        lacquer.fragmentShader=treeSight+lacquer.fragmentShader
+          .replace('#include <colorspace_fragment>','gl_FragColor.a*=sightNib;\n#include <colorspace_fragment>')
+          .replace(/void main\s*\(\s*\)\s*\{/,`$&
           if(groveChest.w>0. && treeCoverage(p-cameraPosition)<groveThreshold()) discard;`);
         mesh.name='Thousand gates';
         mesh.material=lacquer;

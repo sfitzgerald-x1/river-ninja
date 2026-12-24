@@ -113,7 +113,9 @@ export function winterTree(pos:Vec3,field:T.Texture,height=21,radius=1.32) {
   material.onBeforeCompile=s=>{
     s.uniforms.paper={value:field}; s.uniforms.groveChest={value:chest}; s.uniforms.groveFringe={value:1};
     s.vertexShader='varying vec3 at;\n'+s.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\n at=(modelMatrix*vec4(transformed,1.)).xyz;');
-    s.fragmentShader=treeSight+'uniform sampler2D paper; varying vec3 at;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+    s.fragmentShader=treeSight+'uniform sampler2D paper; varying vec3 at;\n'+s.fragmentShader
+      .replace('#include <opaque_fragment>',`#include <opaque_fragment>\n gl_FragColor.a*=sightNib;`)
+      .replace('#include <color_fragment>',`#include <color_fragment>
       if(groveChest.w>0. && distance(groveChest.xyz,cameraPosition)<16. && treeCoverage(at-cameraPosition)<groveThreshold()) discard;
       vec2 q=vec2(at.x+.49*at.z,at.z+at.y*.4);
       float wash=texture2D(paper,q*.52).r;float grain=texture2D(paper,q*.87+at.y*.25).g;
