@@ -1,10 +1,11 @@
 // THE PAGODA IN THE MIDDLE OF THE TEMPLE's GARDEN (`courtPagoda.ts`), seed 1, garden, ground and the hall before the lane switched on for this file's one build only. Main's shape with a
 // way up inside: eight pieces are main's as they were; door, stair, stairwell and balcony are open enough for him, his camera and whoever follows him; the
-// railing is closed all round; nothing up there holds him; nothing stands near it but the plan's two stepping blocks, and he walks all the way round it and them.
+// railing is closed all round; nothing up there holds him; nothing stands near it, and he walks all the way round it. ITS DOOR is shut in the level as it is
+// built (spring, summer, winter): the rows inside it take the two leaves and the balcony's shutters out, as autumn does, and one row holds that nobody gets in while they stand.
 // EVERY PLACE is counted from the pagoda's middle or read from `GARDEN_PLAN`; heights are the ones it was built at, plus `palaceLift`. Written for the JOINED
 // garden: where the old court's platform and stairs still stand in its place, most of this is red.
 import { beforeAll, describe, expect, it } from 'vitest';
-import { BODY_SIZE, FIXED_DT, type Actor, type EnemySpawn, type InputState, type Level, type Solid } from '../../../core/contract';
+import { FIXED_DT, type Actor, type EnemySpawn, type InputState, type Level, type Solid } from '../../../core/contract';
 import { emptyInput } from '../../../core/input';
 import { box3, yawOf, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
@@ -54,16 +55,17 @@ const holds = (s: Solid, x: number, y: number, z: number) => x >= s.box.min.x - 
 const onBalcony = (p: Vec3) => p.y > TOP - 0.1 && p.x > B.x0 && p.x < B.x1 && p.z > B.z0 && p.z < B.z1 && !(p.x > U.x0 && p.x < U.x1 && p.z > U.z0 && p.z < U.z1);
 
 describe("the pagoda in the temple's garden (seed 1)", () => {
-  let L: Level, off: Level, C: TempleCourtBuilt, ph: PhysicsWorld, near: Solid[], mine: Solid[];
+  let L: Level, shut: Level, off: Level, C: TempleCourtBuilt, ph: PhysicsWorld, near: Solid[], mine: Solid[];
   beforeAll(() => {
     const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
     try {
       TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = HALL_FIRST_ON.on = true;
-      L = buildJourney(1);
+      shut = buildJourney(1);
+      L = { ...shut, solids: shut.solids.filter((s) => s.tag !== PAGODA.door.tag && s.tag !== PAGODA.shutter.tag) };
       TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = HALL_FIRST_ON.on = false;
       off = buildJourney(1);
     } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = shipped; }
-    C = TEMPLE_COURT_OF.get(L)!;
+    C = TEMPLE_COURT_OF.get(shut)!;
     lift = palaceLift(L);
     [LOW, UNDER, TOP] = [LOW + lift, UNDER + lift, TOP + lift];
     ph = new PhysicsWorld(L);
@@ -178,19 +180,13 @@ describe("the pagoda in the temple's garden (seed 1)", () => {
 
   it('every place on the balcony is at least 39 m from the inner wall', () => expect(GARDEN_PLAN.bounds.z1 - Math.max(...tagged('pagoda-floor').map((s) => s.box.max.z))).toBeGreaterThanOrEqual(39 - EPS));
 
-  it('free on every side: nothing within 3 m of the balcony’s outline but the plan’s two stepping blocks, nothing but its own walls on the ground under it, and that ground level', () => {
-    const f = PAGODA.free, bad: string[] = [], own = new Set(mine), { high, at: blocks } = GARDEN_PLAN.pagodaSteps;
+  it('free on every side: nothing within 3 m of the balcony’s outline, nothing but its own walls on the ground under it, and that ground level', () => {
+    const f = PAGODA.free, bad: string[] = [], own = new Set(mine);
     expect(f).toBeGreaterThanOrEqual(3);
     const close = (list: readonly Solid[]) => list.filter((s) => !own.has(s) && s.box.max.y > LOW + 0.05 && s.box.max.x > B.x0 - f + EPS && s.box.min.x < B.x1 + f - EPS && s.box.max.z > B.z0 - f + EPS && s.box.min.z < B.z1 + f - EPS);
-    // (THE BLOCKS he leaps up by, each exactly where the plan has it, as high as there, and flush with the balcony's edge: a gap beside it would hold him)
-    const block = (s: Solid) => blocks.findIndex((q) => Math.abs(s.box.min.x - q.x0) < 0.002 && Math.abs(s.box.max.x - q.x1) < 0.002 && Math.abs(s.box.min.z - q.z0) < 0.002 && Math.abs(s.box.max.z - q.z1) < 0.002 && Math.abs(s.box.max.y - LOW - high) < 0.002);
-    const beside = close(L.solids);
-    expect(beside.map(block).filter((i) => i >= 0).sort(), 'the plan’s blocks, each once').toEqual(blocks.map((_, i) => i));
-    for (const q of blocks) expect(Math.min(Math.abs(q.x1 - B.x0), Math.abs(q.x0 - B.x1)), 'flush with its edge').toBeLessThan(0.002);
-    bad.push(...beside.filter((s) => block(s) < 0).map(show));
-    // THE CONTROL: the first block again, half a metre along, is none of them and is found
-    const [q0] = blocks, moved: Solid = { id: 990_010, box: box3(q0.x0, LOW, q0.z0 + 0.5, q0.x1, LOW + high, q0.z1 + 0.5), material: 'stone', tag: 'control' };
-    expect(close([moved]).filter((s) => block(s) < 0).length, 'the control').toBe(1);
+    bad.push(...close(L.solids).map(show));
+    // THE CONTROL: one of the two blocks he could leap up by (gone since 24 Dec) is found
+    expect(close([{ id: 990_010, box: box3(B.x0 - 1.2, LOW, B.z0 + 11, B.x0, LOW + 2.6, B.z0 + 12.4), material: 'stone', tag: 'control' }]).length, 'the control').toBe(1);
     for (const s of mine) if (s.box.min.y < UNDER - 0.01 && (s.box.min.x < G.x0 - 0.002 || s.box.max.x > G.x1 + 0.002 || s.box.min.z < G.z0 - 0.002 || s.box.max.z > G.z1 + 0.002)) bad.push(`outside its walls: ${show(s)}`);
     // (what is only drawn stands in his picture all the same)
     for (const d of L.decor) if (d.kind !== 'pagoda' && d.kind !== 'mist' && d.pos.x > B.x0 - f + EPS && d.pos.x < B.x1 + f - EPS && d.pos.z > B.z0 - f + EPS && d.pos.z < B.z1 + f - EPS) bad.push(`drawn: #${d.id} ${d.kind} ${at3(d.pos)}`);
@@ -303,6 +299,46 @@ describe("the pagoda in the temple's garden (seed 1)", () => {
   const UP = (o: number): P2[] => [rel(7.1, 2.67 + o), rel(-4, 2.67 + o * 0.5), rel(-4, 0), rel(3.9, -2.3), rel(7.3, -2.3)];
   const DOWN = (o: number): P2[] => [rel(3.9, -2.3), rel(-4, 0), rel(-4, 2.67 + o * 0.5), rel(7.1, 2.67 + o), before(9)];
 
+  it('THE SHUTTERS SHUT, as the level is built: a box round the balcony from under its floor to main’s eave, without a hole or a sill, its top higher than anybody gets', () => {
+    const q = shut.solids.filter((s) => s.tag === PAGODA.shutter.tag).map((s) => s.box), t = PAGODA.shutter.thick, eave = shut.solids.filter((s) => s.tag === 'pagoda').map((s) => s.box).sort((a, b) => a.min.y - b.min.y)[0];
+    expect(q.length).toBe(8);
+    const holes = (boxes: readonly Solid['box'][]): string[] => {
+      const covered = (x: number, y: number, z: number) => boxes.some((b) => x > b.min.x - EPS && x < b.max.x + EPS && y > b.min.y - EPS && y < b.max.y + EPS && z > b.min.z - EPS && z < b.max.z + EPS), out: string[] = [];
+      const ask = (x: number, y: number, z: number) => { if (!covered(x, y, z)) out.push(`(${f2(x)}, ${f2(y)}, ${f2(z)})`); };
+      for (let y = UNDER + 0.05; y < eave.min.y; y += 0.25) {
+        for (let x = B.x0 - t / 2; x < B.x1 + t; x += 0.1) for (const z of [B.z0 - t / 2, B.z1 + t / 2]) ask(x, y, z);
+        for (let z = B.z0 - t / 2; z < B.z1 + t; z += 0.1) for (const x of [B.x0 - t / 2, B.x1 + t / 2]) ask(x, y, z);
+      }
+      for (let x = B.x0; x <= B.x1; x += 0.1) for (let z = B.z0; z <= B.z1; z += 0.1) if (x < eave.min.x || x > eave.max.x || z < eave.min.z || z > eave.max.z) ask(x, eave.min.y - t / 2, z);
+      return out;
+    };
+    expect(holes(q)).toEqual([]);
+    for (let i = 0; i < q.length; i++) expect(holes(q.filter((_, k) => k !== i)).length, `the control: without piece ${i} it is open`).toBeGreaterThan(0);
+    for (const b of q) expect(Math.abs(b.max.y - eave.min.y), 'as high as the eave’s underside').toBeLessThan(0.002);
+    for (const b of q.slice(0, 4)) expect(Math.abs(b.min.y - UNDER), 'from the floor’s underside').toBeLessThan(0.002);
+    // (flown on 02ee480d, 24 Dec, every summer ability, 5,000 tries: the highest was 6.80 m over the garden)
+    expect(eave.min.y - LOW).toBeGreaterThan(6.8 + 2.5);
+  });
+
+  it('THE DOOR SHUT, as the level is built: two leaves that fill it, flush with the wall outside, and in 10 s of pressing at it nobody is inside', () => {
+    const q = shut.solids.filter((s) => s.tag === PAGODA.door.tag).map((s) => s.box).sort((a, b) => a.min.z - b.min.z), head = PAGODA.door.head + lift;
+    expect(q.length).toBe(2);
+    for (const b of q) expect([b.min.x, b.max.x, b.max.y].map((v) => +v.toFixed(3))).toEqual([G.x1 - PAGODA.wall, G.x1, head].map((v) => +v.toFixed(3)));
+    for (const [v, w] of [[q[0].min.z, S.z0], [q[0].max.z, q[1].min.z], [q[1].max.z, NORTH]]) expect(Math.abs(v - w)).toBeLessThan(0.002);
+    expect(Math.max(...q.map((b) => b.min.y))).toBeLessThanOrEqual(LOW);
+    /** how deep he came behind the wall's outer face, running at the door and leaping all the while */
+    const presses = (level: Level, z: number, pace: Pace): number => {
+      const M: Level = { ...level, spawns: { ...level.spawns, player: { x: G.x1 + 3, y: LOW, z }, playerYaw: -Math.PI / 2, enemies: [] } }, sim = new Sim(M, { activation: true }), p = components.createPlayer(sim, M);
+      let deep = -Infinity;
+      for (let k = 0; k < 600; k++) { const i = toward(p.pos, A.x, z, pace); if (k % 45 === 20) i.pressed.jump = i.down.jump = true; sim.step(i, FIXED_DT); if (p.pos.y < UNDER) deep = Math.max(deep, G.x1 - p.pos.x); }
+      return deep;
+    };
+    const zs = [S.z0 + 0.4, (S.z0 + NORTH) / 2, NORTH - 0.4], bad: string[] = [];
+    for (const z of zs) for (const pace of ['sneak', 'run', 'sprint'] as Pace[]) { const d = presses(shut, z, pace); if (d > 0) bad.push(`z ${f2(z)}, ${pace}: ${f2(d)} m inside`); }
+    expect(bad).toEqual([]);
+    expect(presses(L, zs[1], 'run'), 'THE CONTROL: with the leaves out he is in').toBeGreaterThan(2);
+  }, T);
+
   describe('on his own feet', () => {
     for (const pace of ['sneak', 'run', 'sprint'] as Pace[]) it(`20 of 20 up from the path onto the balcony, and 20 of 20 back, at a ${pace}`, () => {
       const bad: string[] = [];
@@ -323,9 +359,8 @@ describe("the pagoda in the temple's garden (seed 1)", () => {
     }, T);
     it('on the ground once all the way round the pagoda, underneath the balcony and outside it, either way, at a run and at a sprint', () => {
       const bad: string[] = [];
-      // (underneath: midway between the lower room's walls and the balcony's outline; outside: 1.5 m off it, or as far as he has to go round the plan's stepping blocks, with
-      //  half a metre between them and his shoulder)
-      const round = Math.max(B.x1 + 1.5 - A.x, ...GARDEN_PLAN.pagodaSteps.at.flatMap((q) => [Math.abs(q.x0 - A.x), Math.abs(q.x1 - A.x)]).map((d) => d + BODY_SIZE.ninja.radius + 0.5));
+      // (underneath: midway between the lower room's walls and the balcony's outline; outside: 1.5 m off it)
+      const round = B.x1 + 1.5 - A.x;
       for (const [where, hx, hz] of [['underneath', (B.x1 + G.x1) / 2 - A.x, (B.z1 + G.z1) / 2 - A.z], ['outside', round, B.z1 + 1.5 - A.z]] as const) {
         const ring: P2[] = [rel(hx, hz), rel(-hx, hz), rel(-hx, -hz), rel(hx, -hz)], [sx, sz] = ring[0];
         for (const pace of ['run', 'sprint'] as Pace[]) for (const pts of [[...ring.slice(1), ring[0]], [...ring.slice(1).reverse(), ring[0]]]) {

@@ -126,8 +126,8 @@ export const GARDEN_PLAN = {
       { group: 4, at: [-57, 873], into: '+x', leaf: 0.9, room: 6 },
     ] as readonly { group: 2 | 3 | 4; at: P2; into: '+z' | '+x'; leaf: number; room: number; back?: number; forward?: { x0: number; x1: number } }[],
     /** THE EDGES HE CATCHES beside the gates, one on either side: where each begins along the wall. Clear of leaves, trunks and the stone's whole way: winter's southern one lies against the pier behind the place
-     *  where the stone comes to rest. Autumn's lie right beside the opening: the western one as far from the pagoda's balcony as it can (2.9 m), the eastern one clear of the descent A2 */
-    ledges: { 1: [], 2: [], 3: [11.3, 18.5], 4: [859.8, 876.6] } as Record<1 | 2 | 3 | 4, readonly number[]>, // (spring's and summer's have none, the Mechanics Lead, 24 Dec: a place he can reach is a place to fight or it is not there. On spring's nobody pressed him, on summer's not the knight once he was alone)
+     *  where the stone comes to rest. Only winter has them still */
+    ledges: { 1: [], 2: [], 3: [], 4: [859.8, 876.6] } as Record<1 | 2 | 3 | 4, readonly number[]>, // (autumn's went too: from both of them he leapt onto the pagoda's balcony, flown 24 Dec. Spring's and summer's have none, the Mechanics Lead, 24 Dec: a place he can reach is a place to fight or it is not there. On spring's nobody pressed him, on summer's not the knight once he was alone)
     /** s from the start until a door's way is free: until then its leaves stay where they are and nobody walks through them */
     opens: { 1: 0.85, 2: 1.25, 3: 1, 4: 2.4 } as Record<1 | 2 | 3 | 4, number>,
     /** WINTER's STONE rolls aside along the wall's face, from its gate's middle to z `to`: `r` its radius, `thick`, its `axle` over the floor (what lies below the floor runs in a channel that is only drawn), `gap` behind it.
@@ -136,8 +136,6 @@ export const GARDEN_PLAN = {
     /** SPRING's GATE, bound by cherry roots: a round trunk on either side of it, close before the wall, `r` thick, `high` over the floor */
     trunks: { at: [[110.9, 874.3], [110.9, 885.7]] as readonly P2[], r: 0.8, high: 4.5 },
   },
-  /** two blocks flush with the edge of the pagoda's balcony, for in a gap of 0.6 m he was held (its floor is 4.77 m up): west of it and at its south-east corner */
-  pagodaSteps: { high: 2.6, at: [{ x0: -10.6, z0: 853, x1: -9.4, z1: 854.4 }, { x0: 9.4, z0: 843.4, x1: 10.6, z1: 844.8 }] as readonly Rect[] },
   /** SPRING's RAISED PATH among the cherry crowns, a zigzag of level planks, a closed loop: `top` its floor, `thick` its planks. Neighbours share 3 m or more, so that
    *  everybody gets round. `door`: nothing joins it there any more. HOW NEAR IT MAY COME TO THE TEMPLE's WALL IS FLOWN, not reckoned */
   walk: {

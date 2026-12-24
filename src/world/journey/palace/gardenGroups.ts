@@ -10,7 +10,7 @@ import type { Battle, EnemySpawn, Level } from '../../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { COURT_GATE, COURT_POSTS } from './courtKeepers';
-import { pagodaAt } from './courtPagoda';
+import { PAGODA, pagodaAt } from './courtPagoda';
 import { DOOR_PARTS, doorPlaces, doorTag, stoneRolled, type GardenGroup } from './gardenDoors';
 import { GARDEN_PLAN as P, type P2, type Rect } from './gardenPlan';
 import { springCrowd, type CrowdHide, type CrowdMember, SIEGE_IDS, summerCrowd } from './gardenWaves';
@@ -50,12 +50,16 @@ export const classOfGroups = (id: number): Class | undefined => CLASS.get(id);
 export interface GardenCome { id: number; class: Class; from: Vec3; by?: Vec3[]; to: Vec3; yaw: number; after: number; leap?: true; /** one of the crowd: 20 health, a quarter of a kill for his abilities (`EnemySpawn.fodder`) */ fodder?: true }
 /** A season's door: `tag` its two shut leaves, `leaves` their boxes; `opens`: s from the start until its way is free, for so long they stay solid, and `after` counts from then; `inside` and `out`: the middle of the ground behind it and before it, `yaw` the way out */
 export interface GardenDoor { tag: string; leaves: Box3[]; /** what of them stays solid while it stands open, where it is then drawn: winter's stone, rolled aside, course for course like `leaves`; nothing of the others, which go into the walls */ open: Box3[]; opens: number; inside: Vec3; out: Vec3; yaw: number; /** spring's: what closes the berserker's niche once he is out, movable like the leaves (`DOOR_PARTS.shutter`), and `room`, the niche behind it: it stays open while the player is in either */ shutter?: { tag: string; leaves: Box3[]; room: Box3 } }
+/** THE PAGODA's DOOR (the captain, 24 Dec: shut in spring, summer and winter, lit and open in autumn): `leaves` the boxes of its two shut leaves, the only solids with `tag`; solid while they are drawn shut. `places`: all of the
+ *  pagoda he can be in, both rooms with the stair and the balcony; the door never shuts while he is in one of them. `inside` and `out`: the middle of the ground behind it and before it, `yaw` the way out */
+export interface PagodaDoor { tag: string; leaves: Box3[]; places: Box3[]; inside: Vec3; out: Vec3; yaw: number; /** THE SHUTTERS round the balcony, the only solids with this tag: solid, drawn, shut and open together with the door. The Sorceress waits behind them on her balcony, so that nobody sees her before her season */ shutters: { tag: string; boxes: Box3[] } }
 /** Everything the game needs to bring them in, on the finished level. */
 export interface GardenGroups {
   groupId: number;
   mark: Box3;
   grounds: Record<GardenGroup, Box3[]>;
   doors: Record<GardenGroup, GardenDoor>;
+  pagoda: PagodaDoor;
   /** the keepers; the first of them gets the close-up */
   entrances: Record<GardenGroup, GardenCome[]>;
   /** who else comes with them, but not down a wall and not by a spell */
@@ -149,8 +153,17 @@ export function groupStage(level: Level): GardenGroups | null {
   const A = pagodaAt(), sill = HER[1], [ax, az] = P.pagoda, doorZ = (A.upperDoor.z0 + A.upperDoor.z1) / 2, high = (x: number, z: number): Vec3 => at([x, z], sill);
   const out = high(ax + 7.4, doorZ), corner = high(ax + 7.4, az + 6.2), stands: readonly [P2, boolean][] = [[[ax + 4, az + 7.3], true], [[ax + 6.4, az + 7.3], true], [[ax + 8.7, az + 5], false], [[ax + 8.7, az + 1.6], false]];
 
+  const pagodaLeaves = level.solids.filter((s) => s.tag === PAGODA.door.tag).map((s) => s.box);
+  if (pagodaLeaves.length !== 2) throw new Error(`the garden's groups: ${pagodaLeaves.length} leaves in the pagoda's door, not 2`);
+  const middle = (Math.min(...pagodaLeaves.map((q) => q.min.z)) + Math.max(...pagodaLeaves.map((q) => q.max.z))) / 2, face = Math.max(...pagodaLeaves.map((q) => q.max.x)), { rooms: lower, whole } = pagoda(up);
+  const pagodaDoor: PagodaDoor = {
+    tag: PAGODA.door.tag, leaves: pagodaLeaves, inside: at([face - 1.3, middle]), out: at([face + 3, middle]), yaw: EAST, shutters: { tag: PAGODA.shutter.tag, boxes: level.solids.filter((s) => s.tag === PAGODA.shutter.tag).map((s) => s.box) },
+    places: [{ min: { ...lower.min }, max: { ...lower.max, y: LINE + up } }, { min: { ...whole.min, y: LINE + up }, max: { ...whole.max } }],
+  };
+
   return {
     groupId: GARDEN_GROUP,
+    pagoda: pagodaDoor,
     mark: flat(P.mark, P.floor + up - 0.5, P.floor + up + 6),
     grounds: { 1: groundOf(1, up), 2: groundOf(2, up), 3: groundOf(3, up), 4: groundOf(4, up) },
     doors,
@@ -197,7 +210,7 @@ export function placeGardenGroups(level: Level): Battle {
   if (!stage || E.filter((e) => posted.includes(e.id)).length !== posted.length || !gate?.keepers) throw new Error("the garden's groups: its doors, its posts or its gate are not on this level");
   if (E.some((e) => CLASS.has(e.id) && !posted.includes(e.id))) throw new Error("the garden's groups: somebody has one of their ids");
   const up = palaceLift(level), first = GROUPS.map((g) => C[g].keepers[0]), like = E.find((e) => e.id === 3081)!;
-  // each keeper behind his own shut door, facing it; the Sorceress on her balcony, and WITHOUT A FIGHTING PLACE OF HER OWN her class would put her down in the garden at once
+  // each keeper behind his own shut door, facing it; the Sorceress on her balcony, behind its shutters until autumn, and WITHOUT A FIGHTING PLACE OF HER OWN her class would put her down in the garden at once
   const keepers = GROUPS.map((g): EnemySpawn => {
     const id = first[g - 1], own = E.find((e) => e.id === id), base = own ?? { ...like, id }, d = stage.doors[g];
     if (g === 3) return { ...base, groupId: GARDEN_GROUP, class: 'sorceress', sorceressSeason: 'autumn', fightAt: { x: DUEL[0], y: P.floor + up, z: DUEL[1] } };

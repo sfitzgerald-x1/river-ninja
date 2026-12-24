@@ -1,13 +1,14 @@
 // The four groups on the real level: each place is a place to stand on, each way is free, and everybody fights on his own group's ground.
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Battle, Level, Solid } from '../../../core/contract';
-import type { Box3, Vec3 } from '../../../core/math';
+import { box3, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { gardenProblems } from '../../../mechanics/enemies/battle';
 import { battleProblems } from '../../../mechanics/shared/battle';
 import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
 import { COURT_GATE, COURT_POSTS } from './courtKeepers';
+import { PAGODA } from './courtPagoda';
 import { DOOR_PARTS, doorPlaces, doorTag } from './gardenDoors';
 import { GARDEN_PLAN } from './gardenPlan';
 import { classOfGroups, GARDEN_COMPANY as C, GARDEN_GROUP, GARDEN_GROUPS_ON, groupStage, placeGardenGroups, type GardenCome, type GardenGroups } from './gardenGroups';
@@ -28,7 +29,7 @@ beforeAll(() => {
 }, T);
 
 const on = (g: readonly Box3[], p: Vec3) => g.some((q) => p.x >= q.min.x && p.x <= q.max.x && p.z >= q.min.z && p.z <= q.max.z);
-const leaves = new Set([...GROUPS.map(doorTag), DOOR_PARTS.shutter]);
+const leaves = new Set([...GROUPS.map(doorTag), DOOR_PARTS.shutter, PAGODA.door.tag, PAGODA.shutter.tag]);
 /** does a body's square reach into this solid from above? A round one fills only the circle in its box (the summer tower's platforms) */
 const reaches = ({ shape, box: { min, max } }: Solid, p: Vec3, r: number) => {
   if (!(p.x + r > min.x && p.x - r < max.x && p.z + r > min.z && p.z - r < max.z)) return false;
@@ -109,6 +110,26 @@ describe('the four groups of the garden', () => {
     }
     expect(ways).toBeGreaterThan(18);
     expect(wrong).toEqual([]);
+  });
+
+  it('the pagoda is shut before autumn, and THE SORCERESS waits on her balcony behind its shutters, where nobody sees her: not from the ground, the walk or the tower’s top', () => {
+    const P = GARDEN_PLAN, q = S.pagoda, her = L.spawns.enemies.find((e) => e.id === 3084)!, up = S.mark.min.y + 0.5 - P.floor;
+    expect([q.tag, q.leaves.length, q.shutters.tag, q.shutters.boxes.length]).toEqual([PAGODA.door.tag, 2, PAGODA.shutter.tag, 8]);
+    expect(her.pos, 'where her entrance begins').toEqual(S.entrances[3][0].from);
+    for (const p of [her.pos, q.inside]) expect(q.places.some((b) => p.x > b.min.x && p.x < b.max.x && p.y >= b.min.y && p.y < b.max.y && p.z > b.min.z && p.z < b.max.z), 'in one of its places').toBe(true);
+    expect(q.places.some((b) => q.out.x > b.min.x && q.out.x < b.max.x && q.out.y >= b.min.y && q.out.y < b.max.y && q.out.z > b.min.z && q.out.z < b.max.z), 'before the door: outside').toBe(false);
+    // (his eye and the lens behind him, everywhere he can stand while the pagoda is shut; and her whole height, for she hangs in the air)
+    const shutIn = (e: Vec3) => q.places.some((b) => e.x > b.min.x && e.x < b.max.x && e.y > b.min.y && e.y < b.max.y && e.z > b.min.z && e.z < b.max.z);
+    const eyes: Vec3[] = [], top = P.tower.platforms[2];
+    for (let x = P.bounds.x0 + 1; x < P.bounds.x1; x += 3) for (let z = P.bounds.z0 + 1; z < P.bounds.z1; z += 3) for (const h of [1.6, 3.2]) eyes.push({ x, y: P.floor + up + h, z });
+    for (let a = 0; a < 24; a++) for (const h of [1.6, 3.5]) eyes.push({ x: top.at[0] + 5.5 * Math.cos(a * Math.PI / 12), y: top.top + up + h, z: top.at[1] + 5.5 * Math.sin(a * Math.PI / 12) });
+    for (const { rect: r, on: deck } of P.tiers.decks) for (const x of [r.x0 + 0.5, (r.x0 + r.x1) / 2, r.x1 - 0.5]) for (const z of [r.z0 + 0.5, (r.z0 + r.z1) / 2, r.z1 - 0.5]) for (const h of [1.6, 3.5]) eyes.push({ x, y: P.tiers[deck] + up + h, z });
+    const free = eyes.filter((e) => !shutIn(e) && ph.isFree(box3(e.x - 0.05, e.y - 0.05, e.z - 0.05, e.x + 0.05, e.y + 0.05, e.z + 0.05)));
+    const seen = (world: PhysicsWorld, at: Vec3) => free.filter((e) => [-0.4, 0, 0.4].some((d) => [0.2, 1, 1.9, 3, 4].some((h) => world.lineOfSight(e, { x: at.x + d, y: at.y + h, z: at.z + d })))).length;
+    expect(free.length).toBeGreaterThan(1000);
+    expect(seen(ph, her.pos)).toBe(0);
+    const open = new PhysicsWorld({ ...L, solids: L.solids.filter((s) => s.tag !== PAGODA.shutter.tag) });
+    expect(seen(open, her.pos), 'THE CONTROL: with the shutters open she is seen').toBeGreaterThan(20);
   });
 
   it('spring\'s door carries the shutter of the niche: one movable piece, and the berserker stands behind it, inside its `room`', () => {

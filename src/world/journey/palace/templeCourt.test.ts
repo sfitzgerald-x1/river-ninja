@@ -244,7 +244,7 @@ describe("the temple's garden, its walls (seed 1)", () => {
 
   it('nothing to stand on in the garden over 68.3 but what the plan has there to be stood on, and that no higher than planned', () => {
     // (the pagoda with its two blocks, the way in, spring's walk, summer's tower, the river's rocks and bridge, and at the gates the edges he catches, the cherries' trunks and winter's stone)
-    const MAY = new Set(['pagoda', 'terrace', "spring's walk", "summer's tower", 'river', 'doors', 'scenes', ...C.stairs.map((f) => f.name)]);
+    const MAY = new Set(['pagoda', 'terrace', "spring's walk", "summer's tower", 'river', 'doors', ...C.stairs.map((f) => f.name)]);
     const TAGS = new Set(['garden-set-rock']);
     // (the arched bridge, up to its crown; gate 3's gatehouse stands into the garden with a top nobody reaches)
     const A: Rect & { crown: number } = GARDEN_PLAN.bridge;
@@ -267,9 +267,9 @@ describe("the temple's garden, its walls (seed 1)", () => {
     // (each of them inside the garden's walls no higher than the plan says)
     const inIt = ({ box: { min, max } }: Solid) => max.x > P.x0 + EPS && min.x < P.x1 - EPS && max.z > P.z0 + EPS && min.z < P.z1 - EPS;
     const high = (part: string) => Math.max(...C.added.filter((s) => C.partOf.get(s.id) === part && !s.slideTop && inIt(s)).map((s) => s.box.max.y));
-    const { doors: D, tower, tiers, border, pagodaSteps, floor } = GARDEN_PLAN, stone = D.stone.axle + D.stone.r;
+    const { doors: D, tower, tiers, border, floor } = GARDEN_PLAN, stone = D.stone.axle + D.stone.r;
     const most: Record<string, number> = {
-      terrace: TERRACE.top, 'way in, down': TERRACE.top, "spring's walk": tiers.high, "summer's tower": tower.platforms[tower.platforms.length - 1].top, scenes: floor + pagodaSteps.high,
+      terrace: TERRACE.top, 'way in, down': TERRACE.top, "spring's walk": tiers.high, "summer's tower": tower.platforms[tower.platforms.length - 1].top,
       river: floor + Math.max(border.bridge.crown, border.cascade.high * BORDER_PARTS.cascade.sides.z0.beside.high), doors: floor + Math.max(D.trunks.high, stone, SCENE_PARTS.edge.up),
     };
     for (const [part, top] of Object.entries(most)) expect(high(part), part).toBeCloseTo(top, 2);

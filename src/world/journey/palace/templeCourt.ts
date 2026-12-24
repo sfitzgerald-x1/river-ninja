@@ -30,7 +30,6 @@ import { gardenDoors, gateOpenings } from './gardenDoors';
 import { gardenEdge } from './gardenEdge';
 import { gardenLayouts } from './gardenLayouts';
 import { gardenBorder } from './gardenBorder';
-import { gardenScenes } from './gardenScenes';
 import { gardenTower } from './gardenTower';
 import { gardenWalk } from './gardenWalk';
 import { gardenParts } from './gardenParts';
@@ -608,7 +607,6 @@ const PARTS: [string, (S: Site) => void][] = [
   ["the last stairwell's filling", stairwellFilling],
   ['edge', (S) => gardenEdge(S)],
   ['doors', (S) => gardenDoors(S)],
-  ['scenes', (S) => gardenScenes(S)],
   ["spring's walk", (S) => gardenWalk(S)],
   ["summer's tower", (S) => gardenTower(S)],
   ['river', (S) => gardenBorder(S)],
