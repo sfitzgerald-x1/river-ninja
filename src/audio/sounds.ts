@@ -1,7 +1,11 @@
 // The table of sounds. For those that are made, `takes` and `level` must agree with tools/make.py, which makes the files.
 
 /** Heard for as long as something lasts. */
-export type LastingName = 'berserk-on' | 'phase-on' | 'breath-charge' | 'fire-zone' | 'river' | 'waterfall' | 'campfire' | 'wind';
+export type LastingName =
+  | 'berserk-on' | 'phase-on' | 'breath-charge' | 'fire-zone'
+  | 'stream' | 'river' | 'waterfall-near' | 'waterfall-far'
+  | 'wind-bamboo' | 'wind-leaves' | 'wind-snow'
+  | 'campfire' | 'rain' | 'storm';
 
 export type SoundName =
   | 'step-earth'
@@ -111,10 +115,16 @@ export const SOUNDS: Record<SoundName, Sound> = {
   'phase-on': { says: 'In Phase', made: false, versions: 1, takes: 0, level: -30, reach: 0, game: true, vary: 0 },
   'breath-charge': { says: 'Dragon’s Breath is held', made: false, versions: 1, takes: 0, level: -26, reach: 0, game: true, vary: 0 },
   'fire-zone': { says: 'Burning ground', made: false, versions: 1, takes: 0, level: -26, reach: 24, game: true, vary: 0 },
-  river: { says: 'River', made: false, versions: 1, takes: 0, level: -30, reach: 22, game: true, vary: 0 },
-  waterfall: { says: 'Waterfall', made: false, versions: 1, takes: 0, level: -24, reach: 60, game: true, vary: 0 },
-  campfire: { says: 'Camp fire', made: false, versions: 1, takes: 0, level: -32, reach: 18, game: true, vary: 0 },
-  wind: { says: 'Wind', made: false, versions: 1, takes: 0, level: -36, reach: 0, game: true, vary: 0 },
+  stream: { says: 'Small stream', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 29, reach: 20, game: true, vary: 0 },
+  river: { says: 'River', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 29, reach: 24, game: true, vary: 0 },
+  'waterfall-near': { says: 'Waterfall (near)', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 24, reach: 42, game: true, vary: 0 },
+  'waterfall-far': { says: 'Waterfall (far)', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 28, reach: 120, game: true, vary: 0 },
+  'wind-bamboo': { says: 'Wind in bamboo', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 35, reach: 0, game: true, vary: 0 },
+  'wind-leaves': { says: 'Wind in leaves', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 35, reach: 0, game: true, vary: 0 },
+  'wind-snow': { says: 'Wind over snow', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 34, reach: 0, game: true, vary: 0 },
+  campfire: { says: 'Camp fire', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 32, reach: 18, game: true, vary: 0 },
+  rain: { says: 'Rain', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 30, reach: 0, game: true, vary: 0 },
+  storm: { says: 'Storm', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 27, reach: 0, game: true, vary: 0 },
 };
 
 /** Those with files. */

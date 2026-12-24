@@ -197,8 +197,8 @@ describe('a sound without files', () => {
   }
   const warn = (pos = v3(0, 0, 9)): GameEvents['enemyTelegraph'] => ({ enemyId: 900, pos, kind: 'slash', duration: 0.4 });
 
-  it('nineteen are made, the next are not', () => {
-    expect(SOUND_NAMES).toHaveLength(19);
+  it('twenty-nine are made, the next are not', () => {
+    expect(SOUND_NAMES).toHaveLength(29);
     for (const n of Object.keys(SOUNDS) as SoundName[]) expect(SOUNDS[n].made, n).toBe(SOUND_NAMES.includes(n));
   });
 
@@ -222,7 +222,6 @@ describe('a sound without files', () => {
 
   it('a lasting one is listed once as it begins, and `lasting` shows it, without a node', async () => {
     const { audio: a, ctx } = await play();
-    const nodes = ctx.nodes.length;
     const berserk = () => a.heard.filter((h) => h.name === 'berserk-on');
     const me = (on: boolean) => ({ pos: v3(), berserk: on }) as CharacterView;
     const go = (seconds: number, on: boolean) => {
@@ -232,6 +231,7 @@ describe('a sound without files', () => {
       }
     };
     go(1, false);
+    const settled = ctx.nodes.length;
     expect(a.lasting['berserk-on']).toBe(0);
     expect(berserk()).toHaveLength(0);
     go(1, true);
@@ -240,6 +240,6 @@ describe('a sound without files', () => {
     expect(berserk()[0].silent).toBe(true);
     go(1, false);
     expect(a.lasting['berserk-on']).toBe(0);
-    expect(ctx.nodes).toHaveLength(nodes);
+    expect(ctx.nodes).toHaveLength(settled);
   });
 });

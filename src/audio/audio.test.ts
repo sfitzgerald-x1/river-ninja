@@ -197,7 +197,7 @@ describe('when sound may start', () => {
     audio.load();
     audio.load();
     await settle();
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(4);
     expect(FakeContext.all).toHaveLength(0);
     expect(audio.ready).toBe(false);
   });
@@ -585,26 +585,31 @@ describe('public/sfx', () => {
   const json = new URL('../../public/sfx/first.json', import.meta.url);
   const bin = new URL('../../public/sfx/first.bin', import.meta.url);
   const made = existsSync(json) && existsSync(bin);
-  it.skipIf(!made)(made ? 'first.json names every take and fits first.bin' : 'SKIPPED, the files are not made yet: python3 src/audio/tools/make.py <raw folder> public/sfx', () => {
-    const index = JSON.parse(readFileSync(json, 'utf8')) as Record<string, [number, number][]>;
+  it.skipIf(!made)(made ? 'first.json and loops.json name every take and fit their bins' : 'SKIPPED, the files are not made yet: python3 src/audio/tools/make.py <raw folder> public/sfx', () => {
+    const firstIndex = JSON.parse(readFileSync(json, 'utf8')) as Record<string, [number, number][]>;
+    const loopsJson = new URL('../../public/sfx/loops.json', import.meta.url);
+    const loopsBin = new URL('../../public/sfx/loops.bin', import.meta.url);
+    const loopsIndex = existsSync(loopsJson) ? (JSON.parse(readFileSync(loopsJson, 'utf8')) as Record<string, [number, number, number][]>) : {};
     const want = SOUND_NAMES.flatMap((n: SoundName) => VERSIONS.slice(0, SOUNDS[n].versions).map((v) => `${n}/${v}`));
-    expect(Object.keys(index).sort()).toEqual([...want].sort());
-    let end = 0;
-    for (const key of Object.keys(index)) {
-      expect(index[key].length, key).toBeGreaterThanOrEqual(SOUNDS[key.split('/')[0] as SoundName].takes);
-      for (const [at, bytes] of index[key]) {
-        expect(at, key).toBe(end);
-        expect(bytes, key).toBeGreaterThan(0);
-        end = at + bytes;
+    expect([...Object.keys(firstIndex), ...Object.keys(loopsIndex)].sort()).toEqual([...want].sort());
+    for (const [index, file] of [[firstIndex, bin], ...(existsSync(loopsJson) ? [[loopsIndex, loopsBin] as const] : [])] as const) {
+      let end = 0;
+      for (const key of Object.keys(index)) {
+        expect(index[key].length, key).toBeGreaterThanOrEqual(SOUNDS[key.split('/')[0] as SoundName].takes);
+        for (const [at, bytes] of index[key]) {
+          expect(at, key).toBe(end);
+          expect(bytes, key).toBeGreaterThan(0);
+          end = at + bytes;
+        }
       }
+      expect(end).toBe(statSync(file).size);
     }
-    expect(end).toBe(statSync(bin).size);
   });
 
   it.skipIf(!made)('the credits name what is made with OpenAI, and never among the CC0 recordings', () => {
     const text = readFileSync(new URL('../../public/sfx/CREDITS.txt', import.meta.url), 'utf8'), [cc0, rest] = text.split('Made with OpenAI');
     const theirs = SOUND_NAMES.filter((n) => SOUNDS[n].openai).flatMap((n) => VERSIONS.slice(0, SOUNDS[n].versions).map((v) => `${n}/${v}`));
-    expect(theirs).toHaveLength(18);
+    expect(theirs).toHaveLength(28);
     for (const key of theirs) {
       expect(cc0.split(/[\s,]+/), key).not.toContain(key);
       expect(rest.split(/[\s,]+/), key).toContain(key);

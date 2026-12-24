@@ -6,11 +6,18 @@ import type { PhysicsWorld } from '../core/physics';
 import { snowAt } from '../core/snow';
 import { SOUNDS, type LastingName } from './sounds';
 
-export const LASTING: readonly LastingName[] = ['berserk-on', 'phase-on', 'breath-charge', 'fire-zone', 'river', 'waterfall', 'campfire', 'wind'];
+export const LASTING: readonly LastingName[] = [
+  'berserk-on', 'phase-on', 'breath-charge', 'fire-zone',
+  'stream', 'river', 'waterfall-near', 'waterfall-far',
+  'wind-bamboo', 'wind-leaves', 'wind-snow',
+  'campfire', 'rain', 'storm',
+];
 
-/** The player as drawn. The held charge is the HUD's own field: a CharacterView has none, so the game hands it on. */
+/** The player as drawn. The held charge is the HUD's own field: a CharacterView has none, so the game hands it on; the weather likewise. */
 export interface Heard extends CharacterView {
   fireCharge?: HudView['fireCharge'];
+  /** Without it, it is dry. */
+  weather?: 'rain' | 'storm';
 }
 
 /** Time constants (s) up and down: after three of them 95 % of the way is done. */
@@ -19,17 +26,34 @@ export const GLIDE: Readonly<Record<LastingName, readonly [number, number]>> = {
   'phase-on': [0.1 / 3, 0.25 / 3],
   'breath-charge': [0.1 / 3, 0.25 / 3],
   'fire-zone': [0.1, 0.25],
+  stream: [0.25, 0.25],
   river: [0.25, 0.25],
-  waterfall: [0.25, 0.25],
+  'waterfall-near': [0.25, 0.25],
+  'waterfall-far': [0.25, 0.25],
+  'wind-bamboo': [1.5, 1.5],
+  'wind-leaves': [1.5, 1.5],
+  'wind-snow': [1.5, 1.5],
   campfire: [0.25, 0.25],
-  wind: [1.5, 1.5],
+  rain: [1.5, 1.5],
+  storm: [1.5, 1.5],
 };
 
 const CELL = 32; // m
 const SIDE = 4; // m: nearer than this a source moves to the middle, so that walking through it does not flip the side
 /** m: full loudness up to here. The ear is the camera, and that hangs about 6 m behind him: what he stands at is so far from it. A fall is
  *  heard over the river it feeds. */
-const NEAR = { fire: 7, river: 7, fall: 18, camp: 7 };
+const NEAR = { fire: 7, stream: 8, river: 7, fall: 18, fallFar: 34, camp: 7 };
+/** m/s: a small stream at its loudest (brooks flow slower than a wide valley river). */
+const STREAM_FAST = 0.8;
+/** m: wider pan-softening for water, so a stretch of river feels broad along its bank rather than pinned to one point. */
+const SIDE_WATER = 6;
+/** m wide: up to the first all stream, from the second all river, between them a share of each. */
+const STREAM_WIDE = 3.5;
+const RIVER_WIDE = 6;
+/** So much of the far fall is gone where the near one is at its full. */
+const FAR_YIELDS = 0.85;
+/** Rain and storm under a roof. */
+const UNDER_ROOF = 0.25;
 const FAST = 1.5; // m/s: a river at its loudest (the journey's flow at 1.4)
 const SHEET = 100; // m²: a fall at its loudest
 
@@ -66,8 +90,16 @@ interface Cell {
   rivers: number[];
   falls: number[];
   camps: number[];
+  /** How many canes, and how many trees with leaves or needles, stand in this square and the eight around it. */
+  bamboo: number;
+  leaves: number;
 }
-const each = (): Record<LastingName, number> => ({ 'berserk-on': 0, 'phase-on': 0, 'breath-charge': 0, 'fire-zone': 0, river: 0, waterfall: 0, campfire: 0, wind: 0 });
+const each = (): Record<LastingName, number> => ({
+  'berserk-on': 0, 'phase-on': 0, 'breath-charge': 0, 'fire-zone': 0,
+  stream: 0, river: 0, 'waterfall-near': 0, 'waterfall-far': 0,
+  'wind-bamboo': 0, 'wind-leaves': 0, 'wind-snow': 0,
+  campfire: 0, rain: 0, storm: 0,
+});
 
 export class Places {
   /** 0..1, as of the last question. */
@@ -119,8 +151,9 @@ export class Places {
     this.camping(cell);
     if (now >= this.windAt) {
       this.windAt = now + WIND_EVERY;
-      this.blow(me);
+      this.blow(me, cell);
     }
+    this.pour(me); // (after the wind's sight line: it may just have found the roof)
   }
 
   private sideOf(x: number, y: number, z: number, d: number): number {
@@ -150,9 +183,15 @@ export class Places {
     if (sum > 0) this.side['fire-zone'] = sides / sum;
   }
 
-  /** The loudest segment alone: a bend or a second reach beside it is the same water. */
+  /** The loudest segment alone for loudness (a bend or a second reach beside it is the same water), and power-weighted side across the
+   *  stretch so a wide river feels broad along its bank rather than pinned to one point. At a mouth the river masks the brook cleanly. */
   private water(cell: Cell | undefined): void {
-    let best = 0;
+    let river = 0;
+    let stream = 0;
+    let rPow = 0;
+    let rSide = 0;
+    let sPow = 0;
+    let sSide = 0;
     const s = this.rivers;
     for (let n = 0; cell && n < cell.rivers.length; n++) {
       const i = cell.rivers[n];
@@ -166,16 +205,33 @@ export class Places {
       x *= k;
       z *= k;
       const d = Math.sqrt(x * x + y * y + z * z);
-      const v = fade(d, NEAR.river, SOUNDS.river.reach) * s[i + 9];
-      if (v <= best) continue;
-      best = v;
-      this.side.river = this.sideOf(x, y, z, d);
+      const riverShare = unit((2 * half - STREAM_WIDE) / (RIVER_WIDE - STREAM_WIDE));
+      const vRiver = fade(d, NEAR.river, SOUNDS.river.reach) * s[i + 9] * riverShare;
+      const streamStrength = unit((s[i + 9] * FAST) / STREAM_FAST);
+      const vStream = fade(d, NEAR.stream, SOUNDS.stream.reach) * streamStrength * (1 - riverShare);
+      if (vRiver > 0) {
+        const w = vRiver * vRiver;
+        rPow += w;
+        rSide += w * ((x * this.rx + y * this.ry + z * this.rz) / Math.max(d, SIDE_WATER));
+        if (vRiver > river) river = vRiver;
+      }
+      if (vStream > 0) {
+        const w = vStream * vStream;
+        sPow += w;
+        sSide += w * ((x * this.rx + y * this.ry + z * this.rz) / Math.max(d, SIDE));
+        if (vStream > stream) stream = vStream;
+      }
     }
-    this.loud.river = best;
+    this.loud.river = river;
+    if (rPow > 0) this.side.river = rSide / rPow;
+    this.loud.stream = stream * (1 - river);
+    if (sPow > 0) this.side.stream = sSide / sPow;
   }
 
+  /** Two sounds of one fall: from afar the far one, which gives way to the near one as he comes up to it. */
   private falling(cell: Cell | undefined): void {
-    let best = 0;
+    let near = 0;
+    let far = 0;
     const s = this.falls;
     for (let n = 0; cell && n < cell.falls.length; n++) {
       const i = cell.falls[n];
@@ -184,12 +240,20 @@ export class Places {
       const y = s[i + 1] + s[i + 4] * t - this.y;
       const z = s[i + 2] + s[i + 5] * t - this.z;
       const d = Math.sqrt(x * x + y * y + z * z);
-      const v = fade(d, NEAR.fall, SOUNDS.waterfall.reach) * s[i + 7];
-      if (v <= best) continue;
-      best = v;
-      this.side.waterfall = this.sideOf(x, y, z, d);
+      const nearFade = fade(d, NEAR.fall, SOUNDS['waterfall-near'].reach);
+      const vNear = nearFade * s[i + 7];
+      const vFar = fade(d, NEAR.fallFar, SOUNDS['waterfall-far'].reach) * (1 - FAR_YIELDS * nearFade) * s[i + 7];
+      if (vNear > near) {
+        near = vNear;
+        this.side['waterfall-near'] = this.sideOf(x, y, z, d);
+      }
+      if (vFar > far) {
+        far = vFar;
+        this.side['waterfall-far'] = this.sideOf(x, y, z, d);
+      }
     }
-    this.loud.waterfall = best;
+    this.loud['waterfall-near'] = near;
+    this.loud['waterfall-far'] = far;
   }
 
   private camping(cell: Cell | undefined): void {
@@ -209,8 +273,9 @@ export class Places {
     this.loud.campfire = best;
   }
 
-  /** A breath of it anywhere in the open; more with height over the land around, on a ridge, and in the snow; hardly any between walls or under a roof. */
-  private blow(me: Heard | undefined): void {
+  /** A breath of it anywhere in the open; more with height over the land around, on a ridge, and in the snow; hardly any between walls or under a roof.
+   *  What it blows through says which of the three it is: snow first, then canes and leaves by their number; on bare ground, leaves. */
+  private blow(me: Heard | undefined, cell: Cell | undefined): void {
     const x = me ? me.pos.x : this.x;
     const y = me ? me.pos.y : this.y - 1.5;
     const z = me ? me.pos.z : this.z;
@@ -232,26 +297,43 @@ export class Places {
     }
     let ridge = 0;
     for (let i = 0; i < 4; i++) ridge = Math.max(ridge, Math.min(this.down[i], this.down[i + 4]));
-    const open = 0.12 + 0.4 * unit(mean / RISE) + 0.25 * unit(ridge / RIDGE) + 0.23 * snowAt(this.level, y);
+    const snow = snowAt(this.level, y);
+    const open = 0.12 + 0.4 * unit(mean / RISE) + 0.25 * unit(ridge / RIDGE) + 0.23 * snow;
 
     const s = this.shut;
     let walls = 0;
     for (let i = 1; i < s.length; i++) if (s[i]) walls++;
-    this.loud.wind = open * (s[0] ? 0.05 : (s[1] && s[2]) || (s[3] && s[4]) ? 0.12 : 1 - 0.25 * walls);
+    const base = open * (s[0] ? 0.05 : (s[1] && s[2]) || (s[3] && s[4]) ? 0.12 : 1 - 0.25 * walls);
+    const dry = 1 - snow;
+    const canes = cell ? cell.bamboo : 0;
+    const trees = canes + (cell ? cell.leaves : 0);
+    const bambooShare = trees > 0 ? dry * (canes / trees) : 0;
+    this.loud['wind-snow'] = base * snow;
+    this.loud['wind-bamboo'] = base * bambooShare;
+    this.loud['wind-leaves'] = base * (dry - bambooShare);
+  }
+
+  /** Rain and storm come from all round, softer under a roof. */
+  private pour(me: Heard | undefined): void {
+    const weather = me?.weather;
+    const roof = this.shut[0] ? UNDER_ROOF : 1;
+    this.loud.rain = weather === 'rain' ? roof : 0;
+    this.loud.storm = weather === 'storm' ? roof : 0;
   }
 
   /** Every source in all the squares it can be heard in: a question then looks at one square. */
   private build(): Map<number, Cell> {
     const cells = (this.cells = new Map<number, Cell>());
-    const put = (kind: keyof Cell, i: number, ax: number, az: number, bx: number, bz: number, pad: number): void => {
+    const cellAt = (cx: number, cz: number): Cell => {
+      let cell = cells.get(key(cx, cz));
+      if (!cell) cells.set(key(cx, cz), (cell = { rivers: [], falls: [], camps: [], bamboo: 0, leaves: 0 }));
+      return cell;
+    };
+    const put = (kind: 'rivers' | 'falls' | 'camps', i: number, ax: number, az: number, bx: number, bz: number, pad: number): void => {
       const x1 = Math.floor((Math.max(ax, bx) + pad) / CELL);
       const z1 = Math.floor((Math.max(az, bz) + pad) / CELL);
       for (let cx = Math.floor((Math.min(ax, bx) - pad) / CELL); cx <= x1; cx++)
-        for (let cz = Math.floor((Math.min(az, bz) - pad) / CELL); cz <= z1; cz++) {
-          let cell = cells.get(key(cx, cz));
-          if (!cell) cells.set(key(cx, cz), (cell = { rivers: [], falls: [], camps: [] }));
-          cell[kind].push(i);
-        }
+        for (let cz = Math.floor((Math.min(az, bz) - pad) / CELL); cz <= z1; cz++) cellAt(cx, cz)[kind].push(i);
     };
     const { rivers, falls, camps } = this;
     for (const r of this.level.rivers) {
@@ -264,7 +346,7 @@ export class Places {
         const ez = b.y - a.y;
         const l2 = ex * ex + ez * ez;
         const [h0, h1] = [r.widths[i] / 2, r.widths[i + 1] / 2];
-        put('rivers', rivers.length, a.x, a.y, b.x, b.y, SOUNDS.river.reach + Math.max(h0, h1));
+        put('rivers', rivers.length, a.x, a.y, b.x, b.y, Math.max(SOUNDS.river.reach, SOUNDS.stream.reach) + Math.max(h0, h1));
         rivers.push(a.x, a.y, ex, ez, l2 > 0 ? 1 / l2 : 0, h0, h1 - h0, r.surfaceY[i], r.surfaceY[i + 1] - r.surfaceY[i], strength);
       }
     }
@@ -273,10 +355,21 @@ export class Places {
       const ey = foot.y - lip.y;
       const ez = foot.z - lip.z;
       const l2 = ex * ex + ey * ey + ez * ez;
-      put('falls', falls.length, lip.x, lip.z, foot.x, foot.z, SOUNDS.waterfall.reach);
+      put('falls', falls.length, lip.x, lip.z, foot.x, foot.z, SOUNDS['waterfall-far'].reach);
       falls.push(lip.x, lip.y, lip.z, ex, ey, ez, l2 > 0 ? 1 / l2 : 0, 0.3 + 0.7 * unit(Math.sqrt((drop * 2 * halfWidth) / SHEET)));
     }
     for (const { kind, pos } of this.level.decor) {
+      const bamboo = kind === 'bamboo';
+      if (bamboo || kind === 'blossom' || kind === 'maple' || kind === 'pine') {
+        const cx = Math.floor(pos.x / CELL);
+        const cz = Math.floor(pos.z / CELL);
+        for (let dx = -1; dx <= 1; dx++)
+          for (let dz = -1; dz <= 1; dz++) {
+            const cell = cellAt(cx + dx, cz + dz);
+            if (bamboo) cell.bamboo++;
+            else cell.leaves++;
+          }
+      }
       if (kind !== 'campfire') continue;
       put('camps', camps.length, pos.x, pos.z, pos.x, pos.z, SOUNDS.campfire.reach);
       camps.push(pos.x, pos.y, pos.z);

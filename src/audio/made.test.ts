@@ -132,14 +132,15 @@ describe('what lasts', () => {
   const FAR_OFF: [number, number, number] = [0, 0, 150];
   async function play() {
     const lv = level();
-    const audio: GameAudio = createAudio({ events: new EventBus<GameEvents>(), level: lv, physics: new PhysicsWorld(lv), playerId: () => ME });
+    const events = new EventBus<GameEvents>();
+    const audio: GameAudio = createAudio({ events, level: lv, physics: new PhysicsWorld(lv), playerId: () => ME });
     done.push(() => audio.dispose());
     audio.load();
     window.dispatchEvent(new Event('click'));
     await vi.waitFor(() => expect(audio.ready).toBe(true));
     const ctx = FakeContext.all[0];
-    /** The nodes of a lasting sound: made last, a gain and a pan each. */
-    const node = (n: LastingName): FakeNode => ctx.nodes.filter((q) => !ctx.sources.includes(q))[2 + 2 * 32 + 2 * LASTING.indexOf(n)];
+    /** The nodes of a lasting sound: made last, a gain and a pan each, after the one gain of the places. */
+    const node = (n: LastingName): FakeNode => ctx.nodes.filter((q) => !ctx.sources.includes(q))[3 + 2 * 32 + 2 * LASTING.indexOf(n)];
     const go = (seconds: number, where: [number, number, number], me: Partial<CharacterView> = {}, paused = false) => {
       for (let i = 0; i < Math.round(seconds / DT); i++) {
         ctx.currentTime += DT;
@@ -148,8 +149,78 @@ describe('what lasts', () => {
     };
     const loops = (n: LastingName) => ctx.sources.filter((s) => s.to === node(n));
     const begun = (n: LastingName) => audio.heard.filter((h) => h.name === n).length;
-    return { audio, ctx, node, go, loops, begun };
+    return { audio, ctx, node, go, loops, begun, events };
   }
+
+  it('goes round inside its margins, by the length the table gives', async () => {
+    fakeBrowser((n, v) => vi.stubGlobal(n, v), SOUND_NAMES, 2.5);
+    const { go, loops } = await play();
+    await vi.waitFor(() => { go(0.2, FAR_OFF, { berserk: true }); expect(loops('berserk-on')).toHaveLength(1); });
+    expect(loops('berserk-on')[0]).toMatchObject({ loop: true, loopStart: 0.15 });
+    expect(loops('berserk-on')[0].loopEnd).toBeCloseTo(2.65);
+  });
+
+  it('a round that is longer than its file is not played, and the rest is', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    done.push(() => warn.mockRestore());
+    fakeBrowser((n, v) => vi.stubGlobal(n, v), SOUND_NAMES, 2.9); // (of a file of 3 s)
+    const { audio, ctx, go, loops } = await play();
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+    go(1, FAR_OFF, { berserk: true });
+    expect(loops('berserk-on')).toHaveLength(0);
+    expect(audio.ready).toBe(true);
+    expect(ctx.state).toBe('running');
+  });
+
+  it('the loops are fetched after the first file; as long as theirs is on its way all else is heard, and one that is needed begins when it comes', async () => {
+    const real = globalThis.fetch as unknown as (u: string) => Promise<Response>, asked: string[] = [];
+    let come = (): void => undefined;
+    const later = new Promise<void>((r) => (come = r));
+    vi.stubGlobal('fetch', async (u: string) => { asked.push(u.split('/').pop()!); if (u.includes('loops.')) await later; return real(u); });
+    const { audio, ctx, go, loops, begun, events } = await play();
+    await vi.waitFor(() => expect(asked).toEqual(['first.json', 'first.bin', 'loops.json', 'loops.bin']));
+    go(1, FAR_OFF, { berserk: true });
+    expect(loops('berserk-on')).toHaveLength(0);
+    events.emit('chargeRelease', { ownerId: ME, pos: v3(), radius: 3, charge: 1 });
+    expect(ctx.sources).toHaveLength(1);
+    come();
+    await vi.waitFor(() => { go(0.2, FAR_OFF, { berserk: true }); expect(loops('berserk-on')).toHaveLength(1); });
+    expect(begun('berserk-on')).toBe(1);
+    expect(audio.lasting['berserk-on']).toBe(1);
+  });
+
+  it('without the file of the loops everything else is heard', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    done.push(() => warn.mockRestore());
+    const real = globalThis.fetch as unknown as (u: string) => Promise<Response>;
+    vi.stubGlobal('fetch', (u: string) => (u.includes('loops.') ? Promise.resolve(new Response('', { status: 404 })) : real(u)));
+    const { ctx, go, events } = await play();
+    go(1, [0, 1, 0], { berserk: true });
+    events.emit('chargeRelease', { ownerId: ME, pos: v3(), radius: 3, charge: 1 });
+    expect(ctx.sources).toHaveLength(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('in a fight the places step back, once, and come back 4 s after the last of it; what is his does not', async () => {
+    const { ctx, node, go, events } = await play();
+    go(1, [0, 1, 0], { berserk: true });
+    const world = node('river').to!.to!, master = node('berserk-on').to!.to!;
+    expect(world.to).toBe(master);
+    expect(world).not.toBe(master);
+    const said = () => world.gain.calls.filter((c) => c.how === 'target').map((c) => +c.to.toFixed(2));
+    events.emit('chargeRelease', { ownerId: ME, pos: v3(), radius: 3, charge: 1 }); // (his sword in the air is no fight)
+    expect(said()).toEqual([]);
+    const warn = () => events.emit('enemyTelegraph', { enemyId: 900, pos: v3(0, 0, 9), kind: 'slash', duration: 0.4 });
+    warn();
+    expect(said()).toEqual([0.45]);
+    go(3, [0, 1, 0]);
+    warn();
+    go(3.9, [0, 1, 0]);
+    expect(said()).toEqual([0.45]);
+    go(0.3, [0, 1, 0]);
+    expect(said()).toEqual([0.45, 1]);
+    expect(ctx.state).toBe('running');
+  });
 
   it('one looping voice, begun when needed, up in 0.1 s and down in 0.25', async () => {
     const { audio, node, go, loops, begun } = await play();
@@ -188,7 +259,8 @@ describe('what lasts', () => {
   it('it is outside the voices, and silent with the master', async () => {
     const { ctx, node, go } = await play();
     go(1, [0, 1, 0]);
-    expect(node('campfire').to!.to).toBe(ctx.nodes[1]);
+    expect(node('campfire').to!.to!.to, 'by way of the places’ own gain').toBe(ctx.nodes[1]);
+    expect(node('berserk-on').to!.to).toBe(ctx.nodes[1]);
   });
 
   it('while paused nothing is sent', async () => {
@@ -232,7 +304,7 @@ describe('what lasts', () => {
   it('10,000 frames make no node, and at most ten calls a second for each loudness and each side', async () => {
     const { ctx, node, go, loops } = await play();
     go(5, [0, 1, 0]);
-    for (const n of ['river', 'waterfall', 'campfire'] as const) expect(loops(n), n).toHaveLength(1);
+    for (const n of ['river', 'waterfall-near', 'waterfall-far', 'campfire'] as const) expect(loops(n), n).toHaveLength(1);
     const nodes = ctx.nodes.length;
     const calls = () => LASTING.map((n) => [node(n).gain.calls.length, node(n).to!.pan.calls.length]).flat();
     const before = calls();
