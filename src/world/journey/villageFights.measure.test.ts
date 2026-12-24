@@ -17,7 +17,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { HEALTH_RULES } from '../../mechanics/player/player';
 import { REWARD } from '../../mechanics/shared/tuning';
 import { longForm } from './mode';
-import { TOWN_FIGHTS } from './summerFights';
+import { keepersOn, SUMMER_KEEPERS, TOWN_FIGHTS } from './summerFights';
 import { DECENT, FIGHTS, freshLevel, kitName, OF, ORDINARY, play, restore, type Attempt, type Kit, type Plan } from './villageFights.testkit';
 
 const ENV = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
@@ -116,7 +116,7 @@ describe("the walled village's fights, measured", () => {
     const at = (id: number) => { const e = l.spawns.enemies.find((q) => q.id === id)!; return [e.class, e.groupId, e.pos.x, e.pos.z]; };
     expect(at(F.duel.id)).toEqual(['berserker', 206, ...F.duel.at]);
     for (const b of F.camp.bandits) expect(at(b.id)).toEqual(['bandit', F.group, ...b.at]);
-    expect(at(F.camp.archer.id)).toEqual(['archer', F.group, ...F.camp.archer.at]);
+    expect(at(F.camp.archer.id)).toEqual(['archer', F.group, ...(keepersOn() ? SUMMER_KEEPERS.archer.at : F.camp.archer.at)]);
     expect(l.pickups?.filter((p) => p.id === F.cache.id).map((p) => [p.pos.x, p.pos.z])).toEqual([[...F.cache.at]]);
     expect(l.solids.filter((s) => s.tag === 'rice-rack')).toEqual([]);
   }, 120_000);

@@ -217,6 +217,41 @@ test('the short sets retain the four boss proofs and the palace gates', () => {
   assert.ok(sentinels['world-geometry']['src/world/journey/palace/gates.test.ts']?.required.length >= 2);
 });
 
+test('the full Palace walk watches live progression, heal and rewind but not the search-only reach tables', () => {
+  const file = 'src/world/journey/palace/fullWalk.test.ts';
+  const palace = 'src/world/journey/palace/';
+  for (const path of ['src/core/barredGates.ts', 'src/game/resume.ts', 'src/game/runSave.ts', 'src/game/worldReset.ts',
+    'src/game/threshold.ts', 'src/mechanics/heavy/heavy.ts', 'src/world/ascent/closure.ts',
+    ...['copings.ts', 'flood.testkit.ts', 'fullWalk.testkit.ts', 'garrison.ts', 'gates.ts', 'hallFirst.ts', 'hallIsFirst.ts', 'rewind.testkit.ts'].map((name) => palace + name)]) {
+    assert.ok(tests(makePrPlan(roster, [path])).includes(file), path);
+  }
+  for (const path of ['src/world/airReach.ts', 'src/world/wallReach.ts']) {
+    const plan = makePrPlan(roster, [path]);
+    assert.ok(!tests(plan).includes(file), path);
+    assert.ok(plan.sentinels.includes('world-geometry'), path);
+    assert.ok(tests(plan).includes(palace + 'gatePress.test.ts'), path);
+  }
+});
+
+test('the arena record and seal repeats keep the original live seed and every control in PRs', () => {
+  const file = 'src/world/ascent/arenaRecords.test.ts';
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  const pr = fileCasePolicies(contract, { prSeedRepeats: true })[file];
+  const nightly = fileCasePolicies(contract, { nightlySeedRepeats: true })[file];
+  const order = contract.sentinels['world-geometry'][file].required[0];
+  const record = "the arenas' records on the stretched journey (Sol on #481) > seed 1";
+  const repeats = [record, order].flatMap((name) => [2, 3].map((seed) => name.replace('seed 1', `seed ${seed}`)));
+  assert.deepEqual(Object.keys(pr.optional), repeats);
+  assert.deepEqual(nightly.required, contract.required[file]);
+  assert.deepEqual(pr.required, nightly.required.filter((name) => !repeats.includes(name)));
+  assert.ok(pr.required.includes(order));
+  for (const control of [/NOTHING PASSES ON EMPTY AIR/, /Phase takes him past the Ronin/, /a stage of the order that tests nothing/]) {
+    assert.ok(pr.required.some((name) => control.test(name)), String(control));
+  }
+  assert.ok(tests(makePrPlan(roster, ['src/world/ascent/closure.ts'])).includes(file));
+  assert.ok(makePrPlan(roster, ['src/world/ascent/closure.ts']).partial.includes(file));
+});
+
 test('the three fast timing outliers run on roster migration and when their mechanic changes', () => {
   const additions = {
     'src/game/mapShrines.test.ts': ['map-shrine-retirement', 2, 'src/game/mapRosters/shrines.json', 'src/game/resume.ts'],

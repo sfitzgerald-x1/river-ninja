@@ -1,11 +1,11 @@
 // The battles of a level (shared/battle.ts), run by the game: one step() per sim step. It keeps each attempt's clock and says which
 // group is to start over and which battle is won; taking the members out and spawning them fresh is the game's (then forgetSquad).
-import { BODY_SIZE, type Actor, type Battle, type BattleView, type Level, type SimContext } from '../../core/contract';
+import { BODY_SIZE, type Actor, type AnimState, type Battle, type BattleView, type Level, type SimContext } from '../../core/contract';
 import { boxCenter, distXZ, forwardFromYaw, yawOf, type Box3, type Vec3 } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { isArcher } from '../archer';
 import { isPhantom } from '../phantom';
-import { battleOf, companiesOf, edgeBetween, groundParts, inPassage, onActiveGround, onGround, setActiveActGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, struckStandingBy, type BattleCompany, type BattlePassageV2, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
+import { battleOf, companiesOf, edgeBetween, groundParts, inPassage, onActiveGround, onGround, setActiveActGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, standsBy, struckStandingBy, type BattleCompany, type BattlePassageV2, type GardenActV2, type GardenBattleV2, type StandByV2 } from '../shared/battle';
 import type { HitResultEx } from '../shared/damage';
 import { isBossActor } from '../shared/enemy';
 import { arriveOnCap } from '../shared/kinematics';
@@ -149,6 +149,20 @@ const tell = (ctx: SimContext, a: Member, at: Vec3): void => void (a.rouse ? a.r
 const remind = (ctx: SimContext, a: Member, at: Vec3): void => void (a.notice && a.awareness?.() === 'alert' ? a.notice(ctx, at, 'group') : tell(ctx, a, at));
 /** Does he come to the player on his own feet, and so need a place near him to begin anything (turn.ts stage)? Whoever shoots, flies or steps out of a portal never asks for one. */
 const onFoot = (a: Member): boolean => !isArcher(a) && !isSorcerer(a) && !isPhantom(a) && !isWisp(a);
+
+/** HIS HANDS ARE BUSY (the Lead, 21f3c3ef): he hangs, climbs or pulls himself over. (A vault is a running step over something low and is not among them, nor is a cling before a kick.) */
+const HANDS_BUSY: ReadonlySet<AnimState> = new Set<AnimState>(['ledgeHang', 'shimmy', 'climb', 'mantle']);
+const handsBusy = (he: Actor | null): boolean => {
+  if (!he?.alive()) return false;
+  const v = he.view();
+  return HANDS_BUSY.has(v.motorAnim ?? v.anim);
+};
+/** m his feet may be below and above a box of StandByV2.on and still stand on it. */
+const ON_BOX = { below: 0.3, above: 0.5 } as const;
+/** Does he STAND in one of these boxes? Hanging from its edge, or in the air over it, he does not. */
+const standsOn = (he: Actor | null, boxes: readonly Box3[] | undefined): boolean =>
+  !!boxes?.length && !!he?.alive() && he.view().grounded
+  && boxes.some((b) => onGround([b], he.pos.x, he.pos.z) && he.pos.y >= b.min.y - ON_BOX.below && he.pos.y <= b.max.y + ON_BOX.above);
 
 interface Shot { alive(): boolean; cut?(): void; isStuck?(): boolean }
 /** WHAT ONE HAS IN THE AIR IS GONE, silently. The step's context does not show the projectiles and none names its owner's battle, so it is read where each class keeps its own: the red and
@@ -591,6 +605,8 @@ interface Run {
   began: number;
   /** who still stands by in it (Battle.standBy) */
   standing: Set<number>;
+  /** its blades were told to hold while his hands are busy (turn.ts setBladesHold) */
+  bladesHeld: boolean;
   /** s one from outside has kept it from waking (BATTLE.visitor) */
   visited: number;
   /** who has really FALLEN in this attempt: SEEN DEAD here, hp 0, by whatever it was: the player's hand or throw, his fire, a kill zone, a
@@ -651,7 +667,7 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, garden, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, passageT: 0, passageRefill: 0, passageRefillT: 0, passageSpent: false, away: new Set<number>(), everGone: 0 }];
+      return [{ spec, garden, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), bladesHeld: false, fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, passageT: 0, passageRefill: 0, passageRefillT: 0, passageSpent: false, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -758,6 +774,15 @@ export class Battles {
           if (a.awareness?.() !== 'alert') tell(ctx, a, { ...ctx.player.pos });
         }
         this.begin(ctx, run, left);
+      }
+      if (spec.lanes && (left.length || coven)) {
+        // Hold blades while his hands are busy ONLY in two-lane battles when at least one far-lane member is alive, awake, and not standing by (Lead d8f0949d).
+        const farCanPress = spec.lanes.far.some((id) => {
+          const m = left.find((a) => a.id === id);
+          return !!m && !standsBy(ctx.physics, m) && m.awareness?.() !== 'unaware';
+        });
+        run.bladesHeld = farCanPress && handsBusy(ctx.player);
+        squadFor(ctx.physics, spec.groupId).turn?.setBladesHold(run.bladesHeld);
       }
       if (run.companies) this.stations(ctx, run, run.companies, left);
       for (const e of escorts) e.dead = run.fallen.has(e.id);
@@ -1053,26 +1078,29 @@ export class Battles {
   }
   /** Each step of it: who joins now, and, as it opens, whom the player sees. */
   private rules(ctx: SimContext, run: Run, left: readonly Member[]): void {
-    const { standBy, opening } = run.spec, turn = squadFor(ctx.physics, run.spec.groupId).turn, lives = (id: number) => left.some((a) => a.id === id);
-    const join = (id: number, struck: number | null, at: number): void => {
+    const { opening } = run.spec, standBy: readonly StandByV2[] | undefined = run.spec.standBy, p = ctx.player, turn = squadFor(ctx.physics, run.spec.groupId).turn, lives = (id: number) => left.some((a) => a.id === id);
+    // (`come`: he has come to this one's own place, or struck his mate there: told where he is even if he knows of him already)
+    const join = (id: number, struck: number | null, at: number, come = false): void => {
       run.standing.delete(id);
       run.joined.add(id);
       if (struck === null) setStandsBy(ctx.physics, id, false); // (struck: the mark stays, it turns the rest of that step)
       turn?.hold(id, run.idle.has(id) ? Infinity : at + BATTLE.joinAfter);
       // (he may not have noticed the player yet: whoever joins knows of him)
       const he = left.find((a) => a.id === id);
-      if (he && ctx.player && he.awareness?.() !== 'alert' && !edgeBetween(ctx, he, ctx.player)) tell(ctx, he, { ...ctx.player.pos });
+      if (he && p && (come || he.awareness?.() !== 'alert') && !edgeBetween(ctx, he, p)) remind(ctx, he, { ...p.pos });
     };
-    for (const { id, fallen } of standBy ?? []) {
+    const hit = (id: number): boolean => run.fallen.has(id) || struckStandingBy(ctx.physics, id) !== null || left.some((a) => a.id === id && this.hurt(run, a));
+    for (const { id, fallen, on, also } of standBy ?? []) {
       if (!run.standing.has(id)) continue;
-      const struck = struckStandingBy(ctx.physics, id), enough = [...run.fallen].filter((k) => k !== id).length >= fallen;
-      if (struck !== null || enough) join(id, struck, struck === null || enough ? ctx.time : struck);
+      const struck = struckStandingBy(ctx.physics, id), enough = [...run.fallen].filter((k) => k !== id).length >= (fallen ?? Infinity), come = standsOn(p, on) || !!also?.some(hit);
+      if (struck !== null || enough || come) join(id, struck, struck === null || enough || come ? ctx.time : struck, come);
     }
     // (when all who are due have joined and everyone alive still stands by: ONE of them joins, or nobody would fight)
+    // (but not one with a place of his own, `on`: the player can always go there, and until then he keeps it)
     // (of the company he is on, if it has any: the others wait in any case)
     const up = run.active, those = up ? left.filter((a) => up.ids.has(a.id)) : left;
-    if (those.length && those.every((a) => run.standing.has(a.id))) join(standBy!.find((b) => those.some((a) => a.id === b.id))!.id, null, ctx.time);
-    const p = ctx.player;
+    const one = those.every((a) => run.standing.has(a.id)) ? standBy?.find((b) => !b.on?.length && those.some((a) => a.id === b.id)) : undefined;
+    if (one) join(one.id, null, ctx.time);
     if (!opening || !turn || !p) return;
     if (opening.first !== undefined && (!lives(opening.first) || run.idle.has(opening.first))) turn.passFirst(); // (nobody waits for one whose company waits)
     if (ctx.time > run.began + opening.alone) return;
@@ -1085,6 +1113,8 @@ export class Battles {
     this.thaw(world, run, this.now);
     for (const { id } of run.spec.standBy ?? []) setStandsBy(world, id, false);
     run.standing.clear();
+    if (run.bladesHeld) squadFor(world, run.spec.groupId).turn?.setBladesHold(false);
+    run.bladesHeld = false;
     run.active = null;
     run.garden?.dismiss(world, this.now);
     if (!run.idle.size) return;

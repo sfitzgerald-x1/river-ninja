@@ -1242,10 +1242,18 @@ export interface Battle {
    *  circle does not call it, a free place does. Absent = all at once. */
   up?: { max: number };
   /** Who stands by at first: awake, in plain sight at his post, his guard up, starting nothing. He joins when `fallen` of the others are
-   *  down, or when the player attacks him: then he joins at once. Any blow of the player's that reaches him counts as an attack, also one
-   *  meant for somebody else: a shuriken, fire, the circle. He turns it, takes nothing from it and joins. While he stands by nothing takes
-   *  health from him. He counts as living. Each `id` is a member's; `fallen` is at least 1 and at most the number of the others. Absent = nobody. */
-  standBy?: { id: number; fallen: number }[];
+   *  down, when the player's grounded feet step onto `on`, or when the player attacks him (or any member in `also`): then he joins at once.
+   *  Any blow of the player's that reaches him counts as an attack, also one meant for somebody else: a shuriken, fire, the circle. He turns
+   *  it, takes nothing from it and joins. While he stands by nothing takes health from him. He counts as living. Each `id` is a member's. Absent = nobody. */
+  standBy?: {
+    id: number;
+    /** Join once this many other members have fallen. Absent = joins only on `on` or a blow. */
+    fallen?: number;
+    /** Join when the player's grounded feet are on any of these boxes (never while hanging under it). Absent = fallen/blow only. */
+    on?: Box3[];
+    /** Also join when any of these member ids is struck (e.g. a bay's paired archer). Absent = own blow only. */
+    also?: number[];
+  }[];
   /** How it begins. For `quiet` s nothing of theirs starts, not even an answer to a blow. The first turn is `first`'s (a member's id;
    *  absent = anyone's). Until `alone` s after the beginning at most one of them is within 6 m of him, and only one in his view begins
    *  anything. `mourning`: until it begins its members stand as mourners (CharacterView.mourning). Absent = like any fight. */
