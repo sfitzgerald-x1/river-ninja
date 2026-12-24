@@ -612,7 +612,7 @@ async function main() {
           }
           if (names.length && roninPart !== 1) omitted.push(`${file}: ${names.length} case(s)`);
         }
-        if (omitted.length) summarize('Repeated seed cases deferred to Nightly', 'Seed 1 and unlisted cases still run', omitted);
+        if (omitted.length) summarize('Repeated proof cases deferred to Nightly', 'Their named witnesses and unlisted cases still run', omitted);
       }
       await run(vitest, picked, {
         budget: values.budget, casePolicy, manifest: command === 'slow' ? roster : manifest, part, longSearch, successors,
