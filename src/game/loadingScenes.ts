@@ -33,7 +33,7 @@ const MAPLE = ['#8f1d18', '#a82a20', '#c2432f', '#6b1613'] as const;
 
 export const LOADING_SCENES: readonly LoadingScene[] = [
   { id: 'den-maple', label: 'The great red maple over the wellspring', approved: true, painted: true, focus: [50, 50], crownPivot: [54, 54], fg: false, leafCount: 3, leafColors: MAPLE },
-  { id: 'graveyard-tree', label: 'The snowy tree of the graveyard', approved: false, painted: false, focus: [50, 50], crownPivot: [50, 42], fg: false, leafCount: 3, leafColors: ['#f7f4ec', '#d9d8d2', '#8b8a84'] },
+  { id: 'graveyard-tree', label: 'The snowy tree of the graveyard', approved: true, painted: true, focus: [48, 50], crownPivot: [55, 53], fg: false, leafCount: 3, leafColors: ['#f7f4ec', '#d9d8d2', '#8b8a84'] },
   { id: 'autumn-watch', label: 'The Watch in the autumn wood', approved: false, painted: false, focus: [50, 50], crownPivot: [50, 42], fg: false, leafCount: 3, leafColors: ['#a8521f', '#c47a2c', '#8f1d18'] },
 ];
 
