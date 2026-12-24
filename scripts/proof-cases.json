@@ -30,7 +30,7 @@
     "src/world/journey/stables.test.ts": {
       "the stables, seed 1 > no reeds stand in the yard, and no growth hides a player where none is drawn": [2, 3],
       "the stables, seed 1 > only what the step records has changed; removed ids stay unused": [2, 3],
-      "the stables, seed 1 > the cover beside the trail: no place to stand, and a crouching player behind it is hidden from the enemy it is for": [2, 3],
+      "the stables, seed 1 > the cover beside the trail: standable within enemy reach, and a crouching player behind it is hidden from the enemy it is for": [2, 3],
       "the stables, seed 1 > the finished rock face keeps clear of the houses: level ground 1.4 m round each roof": [2, 3],
       "the stables, seed 1 > the houses: three gone, two kept under new names, the shed whole and on level ground": [2, 3],
       "the stables, seed 1 > the names the player sees": [2, 3]
