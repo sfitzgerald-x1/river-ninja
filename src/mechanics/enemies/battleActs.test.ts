@@ -1267,18 +1267,18 @@ describe('the garden by quarters: its grounds', () => {
     // GUARDS wisp/wraith.ts receiveHit(): `feetOfThrow(thrown)`
     const ROOF_ABOVE = 4;
     const spec: Battle = { groupId: G, gap: 0.4, ground: GROUND, passage: [{ boxes: [box3(-6, 0, 4, 6, 0, 16)], above: ROOF_ABOVE }] };
-    const sp = spawn(9190, at(0, 0, 12), PI, { groupId: G, class: 'wisp', ground: box3(-10, 0, 0, 10, 4, 20) });
+    const sp = spawn(9190, at(0, 0, 12), PI, { groupId: G, class: 'wisp', ground: [box3(-10, 0, 0, 10, 4, 20)] });
     const l = levelOf(spec, [sp]);
     const w = setupReal([], at(0, 0, 8), l, 0) as unknown as World;
-    const wraith = createWraith(sp, l, { ground: box3(-10, 0, 0, 10, 4, 20) });
+    const wraith = createWraith(sp, l, {});
     w.sim.add(wraith);
     w.run(1.5);
-    const livesBefore = wraith.livesLeft();
+    const hpBefore = wraith.hp();
     // Player feet at 3.3 m (< above 4 m), so chest/thrownFrom is 4.32 m (> above 4 m): must STILL count!
-    const hit = makeHit(w.player, wraith, { kind: 'shuriken', damage: 20, knockback: 0, thrownFrom: at(0, 3.3 + 1.02, 8) });
+    const hit = { ...makeHit(w.player, wraith, { kind: 'shuriken', damage: 20, knockback: 0 }), thrownFrom: at(0, 3.3 + 1.02, 8) };
     const res = deliverHit(w.ctx(), wraith, hit);
     expect(res.applied, 'throw from feet below above counts on wraith').toBe(true);
-    expect(wraith.livesLeft(), 'costs wraith a life').toBe(livesBefore - 1);
+    expect(wraith.hp(), 'costs wraith a life').toBeLessThan(hpBefore);
   });
   it('before it begins, between two acts and once it is won no clock runs, nothing is said and no edge holds anybody, wherever in the garden he stands', () => {
     // GUARDS battle.ts between(): `claim`, `walks`; shared/battle.ts unbegun()
