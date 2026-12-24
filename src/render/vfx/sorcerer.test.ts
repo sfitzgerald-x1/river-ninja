@@ -202,7 +202,7 @@ describe('the sorcerer\'s fire', () => {
     bus.emit('enemyTelegraph', { enemyId: 5, pos: v.pos, kind: 'fire', duration: 1.2 }); for (let i = 0; i < 20; i++) frame([v]);
     expect(count(FLAMES.ochre.spark)).toBeGreaterThan(calm); for (const c of WARM) expect(count(c), c.getHexString()).toBe(0);
   });
-  it('rain follows the throw through hang, lights the field without a target, and splashes only on ground impact', () => {
+  it('rain follows the throw through hang, casts only the player shadow, and splashes only on ground impact', () => {
     const { bus, scene, vfx, frame } = rig(), caster = him({ castPattern: 'fan' });
     vfx.setGroundSampler(() => ({ y: 0, normal: v3(0, 1, 0) }));
     const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
@@ -213,8 +213,8 @@ describe('the sorcerer\'s fire', () => {
     for (let i = 0; i < 40; i++) { shot.pos.y += .25; frame([caster], [shot]); }
     shot.vel.y = 0;
     for (let i = 0; i < 48; i++) frame([caster], [shot]);
-    expect(decals.count).toBeGreaterThan(before);
-    for (let i = before; i < decals.count; i++) expect([Stamp.Mist, Stamp.Bead]).toContain(decals.geometry.getAttribute('params').getY(i));
+    expect(decals.count).toBe(before + 1);
+    expect(decals.geometry.getAttribute('params').getY(before)).toBe(Stamp.Bead);
     const hanging = stamps.count; shot.vel.y = -9;
     for (let i = 0; i < 26; i++) { shot.pos.y -= .15; frame([caster], [shot]); }
     expect(stamps.count).toBeGreaterThan(hanging + 10);

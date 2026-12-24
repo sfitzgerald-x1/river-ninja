@@ -4,7 +4,6 @@ import type { Vec3 } from '../../core/math';
 import { Stamp, type Batch } from './ink';
 import type { Flame } from './sorcerer';
 
-const forward = new T.Vector3(0, 0, 1);
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
 const shadow = new T.Color('#201132');
 class Arc {
@@ -26,7 +25,7 @@ export class FireRain {
   private light = new T.Vector3(); private power = 0;
   private axis = new T.Vector3(); private cross = new T.Vector3(); private eye = new T.Vector3();
   private p = new T.Vector3(); private size = new T.Vector3(); private m = new T.Matrix4();
-  private rotation = new T.Quaternion(); private time = 0;
+  private time = 0;
   constructor(private camera: T.PerspectiveCamera, private stamps: Batch, private ground: Batch) {}
   clear() { for (const a of this.arcs) a.id = -1; this.power = 0; }
   launch(id: number, from: Vec3, time: number) {
@@ -91,18 +90,8 @@ export class FireRain {
     }
     if (!this.power || !sample) return;
     this.light.multiplyScalar(1 / this.power);
-    const strength = Math.min(1, this.power / 12), t = this.time;
-    // Broad overlapping pools of light, not destinations. Their centre sweeps
-    // across the field as the leading side of the shower falls out of the sky.
-    for (let i = 0; i < 7; i++) {
-      const angle = i * Math.PI / 3 + .52 * t, r = i ? 4 : 0;
-      const x = this.light.x + r * Math.cos(angle), z = this.light.z + r * Math.sin(angle);
-      const g = sample(x, z, this.light.y);
-      if (!Number.isFinite(g.y) || g.y >= this.light.y) continue;
-      this.rotation.setFromUnitVectors(forward, this.eye.copy(g.normal));
-      this.m.compose(this.p.set(x, g.y + .06, z), this.rotation, this.size.set(14, 12, 1));
-      this.ground.add(this.m, f.spark, strength * (.34 + .06 * Math.sin(t * 8 + i)), Stamp.Mist);
-    }
+    // Only the actors' shadows belong on the ground; keep the glow on the flames.
+    const strength = Math.min(1, this.power / 12);
     for (const v of views) {
       if (v.hp <= 0 || !v.grounded || v.presence === 0) continue;
       this.axis.subVectors(v.pos, this.light); this.axis.y = 0;
