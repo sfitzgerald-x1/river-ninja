@@ -63,6 +63,7 @@ export function pondCherry(seed:number) {
   const leader=[fork,new V(-.69,2.31,.93),new V(-.53,3.93,1.39)];
   stroke(leader,.205);
   const spine=new CatmullRomCurve3(leader).getPoints(6);
+  const sprays:V[][]=[];
   // The pond side has longer hanging sprays. Lift the bank side clear of heads.
   for(let i=0;i<16;i++) {
     const a=i*2.4,upper=i<5,base=upper?spine[r.int(4,5)]:i<9?fork:i<13?wrist:reach;
@@ -82,11 +83,19 @@ export function pondCherry(seed:number) {
       const knots=[end,bend];
       for(let j=1;j<=4;j++) {
         const f=j*.25;
-        knots.push(bend.clone().add(offset(t+k*f,.39*Math.sin(2.5*f),-drop*f)));
+        knots.push(bend.clone().add(offset(t+k*f,(overPond?.78:.39)*Math.sin(2.5*f),-drop*f)));
       }
       stroke(knots,overPond?.066:.044);
       for(let j=1;j<=4;j++) tuft(knots[j+1],t,.31-j*.03,7,1.08);
+      if(overPond) sprays.push(new CatmullRomCurve3(knots).getPoints(15));
     }
+  }
+  // Short flowering spurs on alternate sides break the long dark line
+  // against the water. Add them last, preserving the scaffold's seed.
+  for(const points of sprays) for(let i=5;i<=15;i+=2) {
+    const a=i*1.74, bud=points[i].clone().add(offset(a,r.range(.15,.32),-.09));
+    stroke([points[i],bud],.021);
+    tuft(bud,a,r.range(.18,.32),22,.84);
   }
   return finish();
 }
