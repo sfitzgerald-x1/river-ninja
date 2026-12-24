@@ -3,7 +3,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
-import { searchAppearPoint, SHRINE_CLEAR, WHITE_ARRIVAL } from './appear';
+import { box3, Rng } from '../../core/math';
+import { nearShrine, searchAppearPoint, SHRINE_CLEAR, WHITE_ARRIVAL } from './appear';
 import { at, huntField, huntWorldReal, traceOf } from './huntkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -69,6 +70,37 @@ describe('no arrival within 3 m of a resume shrine', () => {
       expect(stand(true, 4, c).frames).toEqual(on);
     }
   }, 120_000);
+
+  it('a shrine that names its own quiet: refused in its boxes, and nowhere else, however near the shrine', () => {
+    const refused = (dz: number) => {
+      const f = huntField({ spacing: 0, nest: false, pair: false, glade: false, lone: [at(0, 0, 40)] } as B) as B;
+      f.level.checkpoints = [{ pos: { ...SHRINE }, radius: 4, shrine: true, quiet: [box3(SHRINE.x - 3, -1, SHRINE.z + dz - 3, SHRINE.x + 3, 3, SHRINE.z + dz + 3)] }];
+      const w = huntWorldReal(f.level, at(SHRINE.x, 0, SHRINE.z - 5), 0, { activation: true }) as B;
+      w.step(scriptedInput());
+      const r = searchAppearPoint(w.sim.context(scriptedInput(), FIXED_DT), null, w.player, { ...w.player.pos }, 3, (q) => Math.hypot(q.x - SHRINE.x, q.z - SHRINE.z) < 2.9);
+      return r.candidates.some((c) => c.reason === 'shrine');
+    };
+    expect(refused(0)).toBe(true);
+    expect(refused(40)).toBe(false);
+    const ctx = { level: { checkpoints: [{ pos: SHRINE, shrine: true, quiet: [box3(8, -1, -14, 14, 3, -6)] }] } } as B;
+    expect(nearShrine(ctx, at(13, 0, -10))).toBe(true); // 8 m from the shrine, in its box
+    expect(nearShrine(ctx, { ...SHRINE })).toBe(false);
+  });
+
+  it('a shrine without boxes: the old answer at 200 random places round it (nearer than 3 m, ± 6 m), its very edge outside', () => {
+    const ctx = { level: { checkpoints: [{ pos: SHRINE, shrine: true }, { pos: at(8, 0, -10) }] } } as B;
+    const rng = new Rng(19);
+    let near = 0;
+    for (let i = 0; i < 200; i++) {
+      const p = at(SHRINE.x + rng.range(-4, 4), SHRINE.y + rng.range(-8, 8), SHRINE.z + rng.range(-4, 4));
+      const old = Math.hypot(p.x - SHRINE.x, p.z - SHRINE.z) < 3 && Math.abs(p.y - SHRINE.y) <= 6;
+      if (old) near++;
+      expect(nearShrine(ctx, p), `${p.x}, ${p.y}, ${p.z}`).toBe(old);
+    }
+    expect(near).toBeGreaterThan(20);
+    expect(near).toBeLessThan(180);
+    expect(nearShrine(ctx, at(SHRINE.x, SHRINE.y, SHRINE.z + 3))).toBe(false);
+  });
 
   it('a roof over the shrine is still the shrine; one 7 m over it is not', () => {
     for (const [y, shut] of [[5, true], [7, false]] as const) {

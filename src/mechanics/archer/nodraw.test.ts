@@ -7,6 +7,7 @@
 // answered once per hit with the full tell.
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
+import { box3, Rng, type Box3 } from '../../core/math';
 import { buildAscent } from '../../world/ascent/build';
 import { buildJourney } from '../../world/ascent/journey';
 import { deliverHit, makeHit } from '../shared/damage';
@@ -47,6 +48,36 @@ describe('NO-DRAW ZONES: the rule at each zone', () => {
     const out = setup(OUT_SHRINE);
     out.w.run(6);
     expect(draws(out.w)).toBeGreaterThan(0);
+  });
+  it('a shrine that names its own quiet: never drawn on inside its boxes, drawn on outside them, 14.8 m from the shrine', () => {
+    const quiet: Box3[] = [box3(-5, -1, 26, 5, 3, 34)];
+    const stand = (z: number) => {
+      const L = zoned();
+      L.checkpoints = L.checkpoints.map((c) => ({ ...c, quiet }));
+      const w = arena([archerSpawn(10, at(0, 0, 0), 0), ambusher], at(3, 0, z), { level: L });
+      w.run(0.05);
+      w.alertAll();
+      w.run(6);
+      return { drew: draws(w), refused: (w.archers[0] as unknown as A).zoneStats.refused };
+    };
+    const inside = stand(29);
+    expect(inside.drew).toBe(0);
+    expect(inside.refused).toBeGreaterThan(0);
+    expect(Math.hypot(3, 25.5 - SHRINE.z)).toBeLessThan(N.shrineR);
+    expect(stand(25.5).drew).toBeGreaterThan(0);
+  });
+  it('a shrine without boxes: the old answer (15 m, ± 6 m) at 200 random places round it', () => {
+    const { w, a } = setup(OUT_SHRINE);
+    const rng = new Rng(7);
+    let quiet = 0;
+    for (let i = 0; i < 200; i++) {
+      const p = at(SHRINE.x + rng.range(-20, 20), SHRINE.y + rng.range(-9, 9), SHRINE.z + rng.range(-20, 20)); // (20 m or more from the other group's trigger: outside its ground)
+      const old = Math.hypot(p.x - SHRINE.x, p.z - SHRINE.z) <= N.shrineR && Math.abs(p.y - SHRINE.y) <= N.shrineDy;
+      if (old) quiet++;
+      expect(a.inNoDrawZone(w.ctx(), p), `${p.x}, ${p.y}, ${p.z}`).toBe(old);
+    }
+    expect(quiet).toBeGreaterThan(20);
+    expect(quiet).toBeLessThan(180);
   });
   it("a target inside ANOTHER group's ambush ground (its trigger ± radius + margin) is never drawn on by a posted archer", () => {
     const s = setup(at(14, 0, 2)); // 6.3 m from the trigger at (20, 0, 0)
