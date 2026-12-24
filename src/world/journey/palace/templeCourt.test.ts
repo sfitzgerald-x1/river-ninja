@@ -107,10 +107,10 @@ describe("the temple's garden, its walls (seed 1)", () => {
     const mine = [...C.added, ...C.changed], bad: string[] = [];
     const flight = new Map(C.stairs.flatMap((f) => f.steps.map((s) => [s.id, f.name] as const)));
     const over = (a: Solid, b: Solid, k: 'x' | 'y' | 'z') => Math.min(a.box.max[k], b.box.max[k]) - Math.max(a.box.min[k], b.box.min[k]);
-    /** is `q` only in a corner of the round `c`'s box, or, at summer's tower, less than 0.25 m in its stone, as its footholds are? */
+    /** is `q` only in a corner of the round `c`'s box, or, at summer's tower, less than 0.25 m in its stone? Its footholds may be 0.6 m in: they are 2.5 m wide and flat, the drum is round, and at their ends no gap may be left between the two */
     const beside = (c: Solid, q: Solid) => {
       if (c.shape !== 'cylinder') return false;
-      const x = (c.box.min.x + c.box.max.x) / 2, z = (c.box.min.z + c.box.max.z) / 2, deep = c.tag === TOWER_PARTS.platform ? 0.25 : 0.02;
+      const x = (c.box.min.x + c.box.max.x) / 2, z = (c.box.min.z + c.box.max.z) / 2, deep = c.tag !== TOWER_PARTS.platform ? 0.02 : q.tag === SCENE_PARTS.edge.tag ? 0.6 : 0.25;
       return Math.hypot(Math.max(q.box.min.x - x, 0, x - q.box.max.x), Math.max(q.box.min.z - z, 0, z - q.box.max.z)) > (c.box.max.x - c.box.min.x) / 2 - deep;
     };
     const tags = (a: Solid, b: Solid, p: string, q: string) => (a.tag === p && b.tag === q) || (a.tag === q && b.tag === p);
