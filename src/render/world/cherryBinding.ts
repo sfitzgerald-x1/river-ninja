@@ -54,6 +54,42 @@ class Brush {
   }
 }
 
+/** A spreading fan in brass wire with a red-crowned crane in flight.
+ * All the paint lies behind the face of the shutter's iron edging. */
+export function craneFan() {
+  const b=new Brush(85),rib='#e6a047';
+  const p=(a:number,r:number,d:number):Point=>[r*Math.sin(a),r*Math.cos(a)-1.08,d];
+  for(let j=-9;j<9;j++) {
+    const a=j*.124,v=a+.124;
+    for(const [r,s,c] of [[.29,.39,rib],[.39,1.53,'#511d24'],[1.53,2.025,'#a33723'],[2.025,2.1,gilt]] as const)
+      b.face(c,[p(a,r,0),p(v,r,0),p(v,s,0),p(a,s,0)],j%2?.8:1);
+    b.face(rib,[p(a,.18,.004),p(a+.014,.18,.004),p(a+.014,2.05,.004),p(a,2.05,.004)]);
+  }
+  const paint=(color:string,z:number,points:number[][])=>{
+    // Mirroring a wing reverses its winding. Keep the painted faces out.
+    const area=T.ShapeUtils.area(points.map(([x,y])=>new T.Vector2(x,y)));
+    if(area<0) points.reverse();
+    b.face(color,points.map(([x,y])=>[x,y,z]));
+  };
+  // Feather tips fold back to the body; alternating ivory washes keep
+  // the silhouette clear when the whole fan is only thirty pixels wide.
+  for(const side of [-1,1]) {
+    for(let i=0;i<7;i++) {
+      const t=i/7;
+      const feather=(u:number):[number,number]=>[side*(1.64-u*1.1),.06+u*.61];
+      const [x,y]=feather(t),[u,v]=feather(t+.19);
+      paint(i%2?'#ffefc3':'#efc37d',.009+i*.001,[[0,-.41],[x,y],[u*.7,v-.02],[u*.48,v*.92]]);
+    }
+    paint('#fff2cb',.018,[[0,-.6],[side*.79,.035],[side*.31,.094],[0,-.09]]);
+  }
+  paint('#fff2cb',.022,[[-.13,-.37],[.08,-.46],[.101,.44],[-.015,.54]]);
+  paint('#fff1c5',.025,[[-.01,.42],[.14,.38],[.33,.54],[.19,.65],[.046,.59]]);
+  paint('#ff5224',.029,[[.055,.59],[.25,.56],[.21,.68],[.111,.69]]);
+  paint('#211b23',.03,[[.23,.54],[.73,.43],[.24,.45]]);
+  paint('#211b23',.03,[[.125,.51],[.156,.548],[.184,.515],[.153,.483]]);
+  return b.geometry();
+}
+
 /** Clip each petal at the meeting stile, including the notch in the split
  * top petal. No triangle bridges the seam when the two hinges turn. */
 export function cherryBinding(side:number) {

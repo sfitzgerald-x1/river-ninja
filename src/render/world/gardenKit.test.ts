@@ -11,7 +11,7 @@ import { LADDER, PalaceBuilder } from '../../world/journey/palace/kit';
 import { terrainFromFn } from '../../core/terrain';
 import { gardenEdge, edgeGates } from '../../world/journey/palace/gardenEdge';
 import { gardenLayouts } from '../../world/journey/palace/gardenLayouts';
-import { gardenDoors } from '../../world/journey/palace/gardenDoors';
+import { DOOR_PARTS, gardenDoors } from '../../world/journey/palace/gardenDoors';
 import { gardenParts } from '../../world/journey/palace/gardenParts';
 
 const gate:Solid={id:1,tag:'temple-gatehouse',material:'stone',box:box3(-9,67,895,-5,79,900)};
@@ -196,25 +196,51 @@ it('draws winter’s open round gate from both sides without the old freestandin
   mesh.geometry.dispose();mesh.material.dispose();
 });
 
-it('fixes the west-facing spring frame to its wall and keeps both beam ends underfoot',()=>{
+it('finishes the west-facing spring lintel inside the wall, with no beam-end holds',()=>{
   const {x,head,z,half}=plan.berserkerGate;
   const parts=build(gardenDoors).filter(s=>s.box.max.x>=x);
   parts.push({...gate,id:9001,tag:'court-wall',box:box3(x,head,z-half,x+1.5,plan.berserkerGate.walk.top,z+half)});
   const shut=draw(parts),open=draw(parts.filter(s=>s.tag!=='berserker-gate'));
   const holds=parts.filter(s=>s.tag==='garden-ledge'||s.material==='roof');
-  expect(holds).toHaveLength(2);
-  for(const {box:{min,max}} of holds) {
-    const down=new Raycaster(new Vector3(min.x+.17,max.y+.3,(min.z+max.z)/2),new Vector3(0,-1,0));
-    expect(Math.abs(down.intersectObject(open)[0].point.y-max.y)).toBeLessThan(.1);
+  expect(holds).toHaveLength(0);
+  for(const dz of [-half+.1,-.1,0,.1,half-.1]) {
+    const frame=new Raycaster(new Vector3(x-2,head+.55,z+dz),new Vector3(1,0,0));
+    const hit=frame.intersectObject(open)[0].point;
+    expect(hit.x).toBeGreaterThanOrEqual(x);
+    expect(hit.x).toBeLessThan(x+.046);
   }
-  const frame=new Raycaster(new Vector3(x-2,head+.2,z),new Vector3(1,0,0));
-  expect(frame.intersectObject(open)[0].point.x).toBeLessThan(x);
+  const p=open.geometry.attributes.position;
+  for(let i=0;i<p.count;i++) if(p.getY(i)>head+.001 && p.getY(i)<plan.berserkerGate.walk.top)
+    expect(p.getX(i)).toBeGreaterThanOrEqual(x);
   for(const q of [-half+.01,-.04,.04,half-.01]) {
     const ray=new Raycaster(new Vector3(x-2,head-.1,z+q),new Vector3(1,0,0),0,4);
     expect(ray.intersectObject(shut).length).toBeGreaterThan(0);
     expect(ray.intersectObject(open)).toHaveLength(0);
   }
   for(const mesh of [open,shut]) {mesh.material.dispose();mesh.geometry.dispose();}
+});
+
+it('fills the spring niche with one opaque shutter, with every vertex behind the wall face',()=>{
+  const shutters=build(gardenDoors).filter(s=>s.tag===DOOR_PARTS.shutter);
+  expect(shutters).toHaveLength(1);
+  const mesh=draw(shutters),{min,max}=shutters[0].box,bounds=mesh.geometry.boundingBox!;
+  for(const axis of ['x','y','z'] as const) {
+    expect(bounds.min[axis]).toBeGreaterThanOrEqual(min[axis]);
+    expect(bounds.max[axis]).toBeLessThanOrEqual(max[axis]+.00001);
+  }
+  expect(bounds.min.x).toBeLessThan(plan.berserkerGate.x+.01);
+  // A mirrored feather with reversed winding disappears in the front pass.
+  for(const side of [-1,1]) {
+    const ray=new Raycaster(new Vector3(min.x-1,min.y+1.5,(min.z+max.z)/2+side*.74),new Vector3(1,0,0));
+    const hit=ray.intersectObject(mesh)[0];
+    expect(mesh.geometry.attributes.color.getY(hit.face!.a)).toBeGreaterThan(.45);
+  }
+  for(const y of [min.y+.01,min.y+1.5,max.y-.01]) for(let i=0;i<=24;i++) {
+    const z=min.z+.01+(max.z-min.z-.02)*i/24;
+    const ray=new Raycaster(new Vector3(min.x-1,y,z),new Vector3(1,0,0));
+    expect(ray.intersectObject(mesh)[0].point.x).toBeLessThan(min.x+.12);
+  }
+  mesh.geometry.dispose();mesh.material.dispose();
 });
 
 it('follows the palace lift and lights the actual lantern positions on the terrain only',()=>{
