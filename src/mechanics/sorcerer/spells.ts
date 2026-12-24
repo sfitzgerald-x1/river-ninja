@@ -60,7 +60,7 @@ export const SORCERER = {
     caged: 2, // threes into his ring of fire, while it holds the player: six balls, never twelve
     pace: 2.5, // s at least from the last ball that leaves him to his next charge, a warp or not
     speed: 14, // m/s over the ground
-    turn: (25 * Math.PI) / 180, // rad/s at most, after the player …
+    turn: (18 * Math.PI) / 180, // rad/s at most, after the player …
     straight: 3, // … and never again once it has been this near to him (m, over the ground)
     chest: 1.0, // m over his feet: where it is thrown to
     sink: { least: 2, most: 6 }, // m/s downward, fixed at the throw
