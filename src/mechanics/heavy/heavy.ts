@@ -513,19 +513,6 @@ export class HeavyActor implements EnemyActor {
   private climbAskAt = -Infinity; // no new question before this
   private noClimb: { pos: Vec3; time: number; solids: number } | null = null; // a proven "no way"
 
-  // UP AFTER A PLAYER OVERHEAD
-  /** Another planner than his own (tests). */
-  wayPlanner: ((phys: SimContext['physics']) => WayPlanner) | null = null;
-  private wayPlan: { phys: SimContext['physics']; plan: WayPlanner } | null = null; // his own, never shared
-  private readonly wayAsker: WayAsker = newWayAsker();
-  /** The route he walks, the point he is walking to, and where the player stood when it was asked for. */
-  private climbRoute: Vec3[] | null = null;
-  private climbIdx = 0;
-  private climbTarget: Vec3 | null = null;
-  private climbStuck = 0; // s without headway on it
-  private climbAskAt = -Infinity; // no new question before this
-  private noClimb: { pos: Vec3; time: number; solids: number } | null = null; // a proven "no way"
-
   // death / anim
   private dead = false;
   private assassinated = false;

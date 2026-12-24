@@ -453,9 +453,10 @@ export function battleProblems(level: Level): string[] {
     for (const part of parts) if (part.members.length && part.members.every((e) => b.standBy?.some((s) => s.id === e.id))) out.push(`${part.name}: all its members stand by, so nobody fights.`);
     const lasting: readonly GroundWhileAlive[] | undefined = (b as BattleWithParts).groundWhileAlive;
     if (lasting?.length && !groundParts(b)) out.push(`${name} has groundWhileAlive, which adds to a ground of its own: it needs one, and can have no companies.`);
+    const planned = new Set<number>([...(b.acts ?? []).flatMap((a) => a.company ?? []), ...(b.waves ?? []).flatMap((w) => w.ids)]);
     lasting?.forEach((p, i) => {
       if (!p.boxes.length || !p.ids.length) out.push(`${name}: groundWhileAlive ${i + 1} has no ${p.boxes.length ? 'ids' : 'boxes'}.`);
-      for (const id of p.ids) if (!member(id)) out.push(`${name}: groundWhileAlive ${i + 1} waits for ${id}, who is not one of its members.`);
+      for (const id of p.ids) if (!member(id) && !planned.has(id)) out.push(`${name}: groundWhileAlive ${i + 1} waits for ${id}, who is not one of its members.`);
     });
     for (const o of level.battles!) if (o.groupId > b.groupId && overlap(allGround(wholeOf(b)), allGround(wholeOf(o))))
       out.push(`${name}: its ground overlaps that of battle ${o.groupId}.`);
