@@ -315,6 +315,8 @@ export class NavGraph {
   }
   /** Lazy foreign-solid checks done (tests / benches). */
   liveChecks = 0;
+  /** Intermediate GROUND-leg physics samples done in `groundLineClear` (tests / benches). */
+  groundLegSamples = 0;
   private sBest = new Float64Array(0);
   private sPrev = new Int32Array(0);
   private sStamp = new Uint32Array(0);
@@ -650,6 +652,7 @@ export class NavGraph {
     const steps = Math.ceil(dist);
     let py = a.y;
     for (let i = 1; i <= steps; i++) {
+      this.groundLegSamples++;
       const t = i / steps;
       const x = a.x + dx * t, z = a.z + dz * t;
       const probe = {

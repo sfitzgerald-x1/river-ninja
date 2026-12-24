@@ -38,7 +38,7 @@ describe('nav per-surface dominance + resumable search (dense villages & forts)'
       ['Hollow Ronin Fort', 10, 90, 470, 560],
       ['Palace Courts', -45, 65, 780, 940],
     ];
-    let maxStepWork = 0, maxStepsUsed = 0, multiStepQueries = 0;
+    let maxStepWork = 0, maxStepsUsed = 0, multiStepQueries = 0, maxRouteSamples = 0, maxStepSamples = 0;
     let askerId = 100;
     for (const [name, x0, x1, z0, z1] of regions) {
       const surfs = [...new Set(nav.links.filter((l) => l.to !== -1 && l.end.x >= x0 && l.end.x <= x1 && l.end.z >= z0 && l.end.z <= z1).map((l) => l.to))].slice(0, 12);
@@ -54,17 +54,21 @@ describe('nav per-surface dominance + resumable search (dense villages & forts)'
           askerId++;
           let steps = 0;
           let r: ReturnType<typeof nav.route> = null;
+          const sRoute0 = nav.groundLegSamples;
           while (true) {
             steps++;
-            const w0 = nav.relaxed;
+            const w0 = nav.relaxed, s0 = nav.groundLegSamples;
             const res = nav.routeStep(askerId, steps * FIXED_DT, { x: sx, y: g.y, z: sz }, -1, target, sid);
-            const w = nav.relaxed - w0;
+            const w = nav.relaxed - w0, sm = nav.groundLegSamples - s0;
             if (w > maxStepWork) maxStepWork = w;
+            if (sm > maxStepSamples) maxStepSamples = sm;
             if (res.status === 'done') {
               r = res.route;
               break;
             }
           }
+          const rSamples = nav.groundLegSamples - sRoute0;
+          if (rSamples > maxRouteSamples) maxRouteSamples = rSamples;
           if (steps > 1) multiStepQueries++;
           if (steps > maxStepsUsed) maxStepsUsed = steps;
           if (r) {
@@ -83,7 +87,7 @@ describe('nav per-surface dominance + resumable search (dense villages & forts)'
       console.log(`NAV_CENSUS [${name}]: ${found}/${pairs} found, budgetHit=${budgetHit} (bar == 0), trueNoWay=${trueNoWay}`);
       expect(budgetHit, `${name} budget hits must be 0`).toBe(0);
     }
-    console.log(`NAV_CENSUS_SUMMARY: maxStepWork=${maxStepWork} (bar <= ${PURSUIT.routeWork}), maxStepsUsed=${maxStepsUsed}, multiStepQueries=${multiStepQueries}`);
+    console.log(`NAV_CENSUS_SUMMARY: maxStepWork=${maxStepWork} (bar <= ${PURSUIT.routeWork}), maxStepsUsed=${maxStepsUsed}, multiStepQueries=${multiStepQueries}, maxRouteSamples=${maxRouteSamples}, maxStepSamples=${maxStepSamples}`);
     expect(maxStepWork, 'every single search attempt stays within PURSUIT.routeWork (a liveBlocked retry starts a fresh search, as on main)').toBeLessThanOrEqual(PURSUIT.routeWork);
     expect(maxStepsUsed, 'never exceeds 1 + routeResumeSteps').toBeLessThanOrEqual(1 + PURSUIT.routeResumeSteps);
   }, 120_000);
