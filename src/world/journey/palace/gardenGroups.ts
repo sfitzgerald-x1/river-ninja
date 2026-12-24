@@ -204,6 +204,8 @@ export function groupStage(level: Level): GardenGroups | null {
   };
 }
 
+/** THE LEADERS' COLOURS, the user's own choice: black cherry, forest pine, white (the second ronin's comes with winter) */
+const LEADER: Partial<Record<number, NonNullable<EnemySpawn['gardenLeader']>>> = { 1: 'spring', 2: 'summer', 4: 'winter' };
 /** On the finished level with the garden built: the four keepers at their places, the battle, and the temple's gate waiting for them. Returns the battle. */
 export function placeGardenGroups(level: Level): Battle {
   const stage = groupStage(level), gate = level.barredGates?.find((g) => g.id === COURT_GATE.id), posted = COURT_POSTS.map((p) => p.id), E = level.spawns.enemies;
@@ -213,7 +215,7 @@ export function placeGardenGroups(level: Level): Battle {
   // each keeper behind his own shut door, facing it; the Sorceress on her balcony, behind its shutters until autumn, and WITHOUT A FIGHTING PLACE OF HER OWN her class would put her down in the garden at once
   const keepers = GROUPS.map((g): EnemySpawn => {
     // (HEALTH, the user on 24 Dec: the Butcher twice a berserker's, the other three seasons' leaders one and a half times)
-    const id = first[g - 1], own = E.find((e) => e.id === id), base = { ...(own ?? { ...like, id }), hpMul: g === 1 ? 2 : 1.5 }, d = stage.doors[g];
+    const id = first[g - 1], own = E.find((e) => e.id === id), base = { ...(own ?? { ...like, id }), hpMul: g === 1 ? 2 : 1.5, ...(LEADER[g] ? { gardenLeader: LEADER[g] } : {}) }, d = stage.doors[g];
     if (g === 3) return { ...base, groupId: GARDEN_GROUP, class: 'sorceress', sorceressSeason: 'autumn', fightAt: { x: DUEL[0], y: P.floor + up, z: DUEL[1] } };
     return { ...base, groupId: GARDEN_GROUP, class: CLASS.get(id), ...(g === 1 ? {} : { pos: { ...d.inside }, yaw: d.yaw }) };
   });
