@@ -143,7 +143,7 @@ describe('feet and events', () => {
       frame(i % 3 === 0 ? STEP : i % 3 === 1 ? [] : null);
     }
     expect(steps()).toBe(4);
-    expect(a.heard.every((h) => h.name === 'step-earth')).toBe(true);
+    expect(a.heard.filter((h) => !h.silent).map((h) => h.name)).toEqual(Array(4).fill('step-earth')); // (the wind has no files yet)
   });
 
   it('a landing is no step', async () => {
@@ -223,7 +223,7 @@ describe('feet and events', () => {
       const from = a.heard.length;
       for (const x of [0, 10, 20]) frame(STEP, him(v3(x, x ? 1 : 0, 0)));
       frame(STEP, him(v3(0, 0, 20)));
-      return a.heard.slice(from).map((h) => `${h.name} ${h.version}`);
+      return a.heard.slice(from).filter((h) => !h.silent).map((h) => `${h.name} ${h.version}`);
     };
     expect(versions()).toEqual(['step-earth a', 'step-wood a', 'step-stone a', 'step-water a']);
     a.settings.choose('step-earth', 'b');
