@@ -55,5 +55,29 @@
  },
  "roll/a": {
   "db": -24.0
+ },
+ "stream/a": {
+  "db": -29.0
+ },
+ "river/a": {
+  "db": -29.0
+ },
+ "waterfall-near/a": {
+  "db": -24.0
+ },
+ "waterfall-far/a": {
+  "db": -28.0
+ },
+ "wind-bamboo/a": {
+  "db": -35.0
+ },
+ "wind-leaves/a": {
+  "db": -35.0
+ },
+ "wind-snow/a": {
+  "db": -34.0
+ },
+ "campfire/a": {
+  "db": -32.0
  }
 }
