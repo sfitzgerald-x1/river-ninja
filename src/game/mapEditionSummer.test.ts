@@ -16,11 +16,12 @@ const T = { timeout: 300_000 };
 const BUILT: Level = buildJourney(1);
 const boss1 = [{ fortId: 1, boss: 'banditKing' }] as RunSave['beaten'];
 
+const SUMMER_EDITION = MAP_EDITIONS.find((e) => e.changed.groups?.includes(201))!.edition;
 const makeSave = (shrine: number, shrines: number[]): RunSave => ({
   v: 1,
   level: 'journey',
   seed: 1,
-  edition: currentEdition(MAP_EDITIONS) - 1,
+  edition: SUMMER_EDITION - 1,
   shrine,
   shrines,
   pose: null,
