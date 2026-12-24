@@ -138,6 +138,8 @@ export class SharedTurn {
   private pausedAt: number | null = null;
   /** (resume) nobody begins anything before this */
   private quietTo = -Infinity;
+  /** (setBladesHold) the player's hands are busy: no blade begins */
+  private bladesHeld = false;
 
   constructor(readonly spec: TurnSpec) {
     const l = spec.lanes;
@@ -264,6 +266,11 @@ export class SharedTurn {
     this.places.delete(id);
     this.unnext(id);
   }
+  /** HIS HANDS ARE BUSY (the battle's runner, every step; the Lead, 21f3c3ef): while he hangs, climbs or pulls himself over, nobody outside the far lane begins a
+   *  turn; with one lane that is everybody. They keep their places in the queue, and what has begun goes on. */
+  setBladesHold(hold: boolean): void {
+    this.bladesHeld = hold;
+  }
   /** The pressing limit in force. */
   limit(now: number): { max: number; within: number } | undefined {
     return this.early(now) ? TURN.alone : (this.press ?? this.spec.pressing ?? (this.ringed ? TURN.pressing : undefined));
@@ -318,6 +325,7 @@ export class SharedTurn {
     w.asked = now;
     w.warning = warning;
     if (now < this.quietTo - EPS || (this.waving(now) && this.wave!.id !== id)) return false; // (he keeps his place in the queue)
+    if (this.bladesHeld && !this.far?.ids.has(id)) return false; // (so does he)
     const lane = this.laneOf(id);
     if (lane.holder !== null || now < lane.freeAt - EPS || lane.next !== id) return false;
     if (!this.far) return true;

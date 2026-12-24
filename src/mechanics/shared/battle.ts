@@ -78,6 +78,9 @@ export interface BattlePassageV2 { readonly boxes: readonly Box3[]; readonly bel
 export function inPassage(p: BattlePassageV2, x: number, z: number, y?: number): boolean {
   return onGround(p.boxes, x, z) && (p.below === undefined || y === undefined || y < p.below) && (p.above === undefined || (y !== undefined && y >= p.above));
 }
+/** One of Battle.standBy (until `on` and `also` are in the contract, and `fallen` may be left out). He joins by whichever comes first: `fallen` of the others are down; the player's feet stand in one of
+ *  `on` (hanging from it does not count); one of `also`, members' ids, is struck or falls; or he is struck himself. */
+export interface StandByV2 { readonly id: number; readonly fallen?: number; readonly on?: readonly Box3[]; readonly also?: readonly number[] }
 const passagesOf = (b: Battle): readonly BattlePassageV2[] | undefined => b.passage;
 
 const EVER = new WeakMap<Battle, readonly Box3[]>();
@@ -460,12 +463,14 @@ export function battleProblems(level: Level): string[] {
       });
     }
     if (b.opening?.first !== undefined && !member(b.opening.first)) out.push(`${name}: opening.first ${b.opening.first} is not one of its members.`);
-    for (const s of b.standBy ?? []) {
+    for (const s of (b.standBy ?? []) as readonly StandByV2[]) {
       const m = members.find((e) => e.id === s.id);
       if (!m) out.push(`${name}: standBy ${s.id} is not one of its members.`);
-      else if (!(s.fallen >= 1 && s.fallen <= others)) out.push(`${name}: standBy ${s.id} waits for ${s.fallen} fallen, but it must be 1 to ${others}.`);
+      else if (s.fallen === undefined && !s.on?.length) out.push(`${name}: standBy ${s.id} has neither a number of fallen nor a place (on) that makes him join.`);
+      else if (s.fallen !== undefined && !(s.fallen >= 1 && s.fallen <= others)) out.push(`${name}: standBy ${s.id} waits for ${s.fallen} fallen, but it must be 1 to ${others}.`);
       else if (b.up && m.ambush?.unseen)
         out.push(`${name}: standBy ${s.id} waits unseen in a battle with up; Squad.mayRise counts a standing-by member as up, so an unseen white may not stand by when up is set.`);
+      for (const id of s.also ?? []) if (!member(id)) out.push(`${name}: standBy ${s.id} also joins for ${id}, who is not one of its members.`);
     }
     if (b.standBy?.some((s) => s.id === b.opening?.first)) out.push(`${name}: ${b.opening!.first} is to attack first, but he stands by.`);
     for (const part of parts) if (part.members.length && part.members.every((e) => b.standBy?.some((s) => s.id === e.id))) out.push(`${part.name}: all its members stand by, so nobody fights.`);
