@@ -40,10 +40,29 @@ export const OPENING_TIMES = {
   cVanish: 3.6,
   /** Shot C2: appears before the temple's gate. */
   cAppear: 4.2,
-  /** Shot D: walks through, gate shuts at `gateShut`, climbs the stairs; chains into Shot E at 6.7 s. */
-  gateShut: 5.0,
-  d: 6.7,
+  /** Shot D: walks at 1.60 m/s flat (4.2..7.325 s, clears gate z=895 at 6.70 s -> gate shuts at 6.80 s), then climbs visible upper stairs at 0.80 m/s XZ / 0.6504 m/s Y until 8.70 s. */
+  gateShut: 6.8,
+  d: 8.7,
 } as const;
+
+/** Natural heavy walk speeds from Characters (m/s). */
+export const OPENING_SHOGUN_WALK = { flat: 1.6, stairXZ: 0.8, stairY: 0.8 * (10 / 12.3) } as const;
+
+/** Build the Shogun's Shot D walk waypoints from his natural heavy pace (Characters `99de6208`), relative to his `gate` ground point (z = 891). */
+export function openingShogunWalk(gate: Vec3): readonly { readonly pos: Vec3; readonly at: number }[] {
+  const flatEnd = OPENING_TIMES.cAppear + 5 / OPENING_SHOGUN_WALK.flat; // 4.2 + 3.125 = 7.325 s
+  const stairDur = OPENING_TIMES.d - flatEnd; // 1.375 s
+  const stairZ0 = 18.6; // z = 909.6 (from gate z = 891): high enough above the shut gate
+  const stairY0 = (10 * 9.6) / 12.3; // y = floor + 10*(909.6 - 900)/12.3 = floor + 7.805
+  const dz = OPENING_SHOGUN_WALK.stairXZ * stairDur; // 1.10 m -> z = 910.7
+  const dy = OPENING_SHOGUN_WALK.stairY * stairDur; // 0.894 m
+  return [
+    { pos: { x: gate.x, y: gate.y, z: gate.z }, at: OPENING_TIMES.cAppear },
+    { pos: { x: gate.x, y: gate.y, z: gate.z + 5 }, at: flatEnd },
+    { pos: { x: gate.x, y: gate.y + stairY0, z: gate.z + stairZ0 }, at: flatEnd },
+    { pos: { x: gate.x, y: gate.y + stairY0 + dy, z: gate.z + stairZ0 + dz }, at: OPENING_TIMES.d },
+  ];
+}
 
 export type OpeningShot = NonNullable<BossEntranceSpec['shots']>[number];
 
@@ -73,12 +92,13 @@ const UNDER_FLOOR = 0.1;
 export function openingFromPlan(level: Level): OpeningPlaces {
   const { floor, seal, opening } = GARDEN_PLAN, up = palaceLift(level), ground = floor + up, t = opening.trigger;
   const lifted = ([x, y, z]: readonly [number, number, number]): Vec3 => ({ x, y: y + up, z });
-  const [a, b, c1, c2, d] = opening.shots.map((s): OpeningShot => ({
+  const [a, b, c1, c2, dRaw] = opening.shots.map((s): OpeningShot => ({
     until: s.until,
     camPos: s.camPos.map(lifted),
     lookAt: s.lookAt.map(lifted),
     ...('fov' in s && s.fov !== undefined ? { fov: s.fov } : {}),
   }));
+  const d: OpeningShot = { ...dRaw, until: OPENING_TIMES.d };
   const rawGate = (opening as { gate?: typeof DEFAULT_OPENING_GATE }).gate ?? DEFAULT_OPENING_GATE;
   const gateShot: OpeningGateShot = {
     group: rawGate.group,
