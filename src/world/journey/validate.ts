@@ -379,7 +379,8 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
   // EVERY ARCHER IS REACHABLE: on a declared roof line, or a declared route ends within 15 m of him at his level
   // (the palace fortress's three, by id, are reached by its own ways, held by its own tests: the gallery's two by the lane's stairs,
   // `graph.test`; the pagoda's by the real player's jump from W4's deck, `garrison.test`)
-  const PALACE_ARCHERS = new Set([3012, 3013, 3014]);
+  // Plus 2509: sakura camp watchtower archer, reached via camp-watch-stair and #821's camp-watch-beam (sakuraWatchtower.test.ts)
+  const PALACE_ARCHERS = new Set([2509, 3012, 3013, 3014]);
   for (const e of legEnemies.filter((q) => q.class === 'archer')) {
     const onLine = C.roofLines.some((rl) => rl.archerOn && C.buildings.some((b) => b.name === rl.archerOn && e.pos.x >= b.body.min.x - 1 && e.pos.x <= b.body.max.x + 1 && e.pos.z >= b.body.min.z - 1 && e.pos.z <= b.body.max.z + 1));
     const byRoute = s.routes.some((r) => Math.hypot(r.end.x - e.pos.x, r.end.z - e.pos.z) <= 15 && Math.abs(r.end.y - e.pos.y) <= 0.8);
