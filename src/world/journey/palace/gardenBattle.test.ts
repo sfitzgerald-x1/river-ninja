@@ -240,6 +240,25 @@ describe("the garden's battle on the finished level (seed 1)", () => {
     // (she hovers as her class does)
     expect(Math.abs(her.pos.y - E.to.y - SORCERER.height), show(her.pos)).toBeLessThan(0.1);
   }, T);
+  it('until her act the Sorceress stays up on the balcony, whatever he does below, and nothing hurts her there', () => {
+    const L = fought(4), M: Level = { ...L, spawns: { ...L.spawns, player: mid(), enemies: L.spawns.enemies.filter((e) => e.groupId === GARDEN_BATTLE_GROUP) } };
+    expect(M.spawns.enemies.find((e) => e.id === W.sorceress)!.fightAt).toEqual(gardenStage(L)!.entrances[4]!.to);
+    expect(built.spawns.enemies.find((e) => e.id === W.sorceress)!.fightAt, 'the level it was built from is untouched').toBeUndefined();
+    const battles = new Battles(M), sim = new Sim(M), p = components.createPlayer(sim, M);
+    components.spawnSome(sim, M, M.spawns.enemies);
+    const her = sim.actors.find((a) => a.id === W.sorceress) as Member, i = looking(p.pos, yawOf({ x: -1, y: 0, z: 0 })), whole = her.hp!();
+    let low = Infinity;
+    for (let n = 0; n < 10 / FIXED_DT; n++) {
+      p.heal?.(p.maxHp());
+      sim.step(i, FIXED_DT);
+      battles.step(sim.context(i, FIXED_DT));
+      low = Math.min(low, her.pos.y);
+      if (n % 60 === 30) her.receiveHit({ attackerId: p.id, kind: 'swipe', damage: 50, knockback: { x: 0, y: 0, z: 0 }, pos: her.pos, heavy: false }, sim.context(i, FIXED_DT));
+    }
+    expect(battles.reports().find((r) => r.groupId === GARDEN_BATTLE_GROUP)!.state).toBe('fighting');
+    expect(low, 'her lowest').toBeGreaterThan(83.5);
+    expect(her.hp!()).toBe(whole);
+  }, T);
   it("act 4's four places for wisps lie at the lake's edge, on ground of the battle, free, and 5 m apart", () => {
     const L = fought(4), S = gardenStage(L)!, ph = new PhysicsWorld(L), b = L.battles!.find((q) => q.groupId === GARDEN_BATTLE_GROUP)!;
     expect(S.wisps.length).toBeGreaterThanOrEqual(GARDEN_WISP.initialCount);
