@@ -7,6 +7,7 @@ const up = new T.Vector3(0, 1, 0), right = new T.Vector3(1, 0, 0);
 
 class Boot {
   lifted = false;
+  toeY = NaN;
   point = new T.Vector3(); // world XZ, lift above the actor's ground
   from = new T.Vector3();
   goal = new T.Vector3();
@@ -53,7 +54,10 @@ export class HeavyStep {
   private apex = 0;
   private interrupt = 0;
   private hipY = NaN;
-  private limit = 0;
+  private pelvis = new T.Vector3();
+  private dt = 0;
+  private brace = false;
+  get bracing() { return this.brace; }
   private last = new T.Vector3();
   private point = new T.Vector3();
   private pole = new T.Vector3();
@@ -89,7 +93,7 @@ export class HeavyStep {
       this.interrupt = 0;
       this.marching = false;
     }
-    this.limit = 2.16 * dt;
+    this.dt = dt;
     const delta = reset ? 0 : angleDiff(this.yaw!, yaw);
     this.yaw = yaw;
     const grade = reset ? 0 : Math.abs(v.pos.y - this.last.y) / Math.max(0.001, Math.hypot(dx, dz));
@@ -118,6 +122,8 @@ export class HeavyStep {
     const turning = Math.abs(this.rate);
     const lateral = smoothstep(0.35, 1.6, Math.abs(sideSpeed));
     const walking = v.anim === 'walk' || v.anim === 'run' || v.anim === 'idle';
+    this.brace = !reset && (this.marching || this.brace) &&
+      (v.anim === 'windup' || v.anim === 'stagger' || v.anim === 'hurt');
     const march = this.strideGait && walking && !flying && (speed > 0.22 || turning > 0.32);
     // An interrupted stride descends from the pose on screen, not from
     // the same phase of the much shorter combat shuffle.
@@ -128,12 +134,15 @@ export class HeavyStep {
         b.from.copy(b.point);
         b.start = b.angle;
         const side = this.free ? 1 : -1;
-        b.landing.set(v.pos.x + side * 0.2 * cos + 0.16 * sin, 0, v.pos.z - side * 0.2 * sin + 0.16 * cos);
+        const depth = v.anim === 'stagger' || v.anim === 'hurt' ? -0.42 : 0.16;
+        b.landing.set(v.pos.x + side * 0.2 * cos + depth * sin, 0, v.pos.z - side * 0.2 * sin + depth * cos);
         b.facing = yaw + side * 0.035;
       }
-      this.interrupt = Math.min(1, this.interrupt + dt / 0.135);
+      this.interrupt = Math.min(1, this.interrupt + dt / (8 / 60));
       const u = smoothstep(0, 1, this.interrupt);
       b.point.lerpVectors(b.from, b.landing, u);
+      // A barely lifted boot still needs clearance to change its landing.
+      b.point.y = Math.max(b.point.y, 0.055 * Math.sin(Math.PI * this.interrupt));
       b.angle = b.start + u * angleDiff(b.start, b.facing);
       this.weight = damp(this.weight, 0, 18, dt);
       this.split = damp(this.split, 0, 18, dt);
@@ -164,6 +173,7 @@ export class HeavyStep {
       b.goal.set(v.pos.x + x * cos + z * sin, 0, v.pos.z + z * cos - x * sin);
       if (reset) {
         b.lifted = false;
+        b.toeY = NaN;
         b.point.copy(b.goal);
         b.angle = yaw + s * turnout;
       }
@@ -214,7 +224,10 @@ export class HeavyStep {
     if (this.phase === 1 && dt > 0 && worst > (travel > 0.2 ? 0.068 : 0.115)) {
       // Alternate on a steady march: the new heel is ahead of the hip
       // by as much as the old one trails it. Distance alone can pick it twice.
-      if (march && this.marching && this.free >= 0 && turning < 2) lag = 1 - this.free;
+      if (this.marching && (v.anim === 'stagger' || v.anim === 'hurt')) {
+        const spacing = this.point.subVectors(this.boots[1].point, this.boots[0].point);
+        lag = spacing.x * sin + spacing.z * cos > 0 ? 1 : 0;
+      } else if (march && this.marching && this.free >= 0 && turning < 2) lag = 1 - this.free;
       else if (march && speed > 0.5 && !this.marching) {
         const spacing = this.point.subVectors(this.boots[1].point, this.boots[0].point);
         lag = spacing.x * this.vx + spacing.z * this.vz > 0 ? 0 : 1;
@@ -327,14 +340,20 @@ export class HeavyStep {
   // during the tell so that all live attacks use their authored support,
   // weight and hand placement, regardless of how the walk was interrupted.
   join(guard: HeavyStep, amount: number) {
-    if (amount <= 0) return;
+    // At high refresh rates the first blend sample can coincide with
+    // touchdown. Let plant() read that sole before starting the shuffle.
+    if (amount <= 0 || (amount < 1 && (this.interrupt || this.boots[0].lifted || this.boots[1].lifted))) return;
     this.weight += (guard.weight - this.weight) * amount;
     this.sink *= 1 - amount;
     this.recoil *= 1 - amount;
     this.split *= 1 - amount;
     for (let i = 0; i < 2; i++) {
       const b = this.boots[i], target = guard.boots[i];
+      const distance = this.bracing ? b.point.distanceTo(target.point) : 0;
       b.point.lerp(target.point, amount);
+      // Changing stance requires a step even when both clocks happen
+      // to have the same side down.
+      if (amount < 1) b.point.y = Math.max(b.point.y, Math.min(0.09, distance) * Math.sin(Math.PI * amount));
       b.angle += angleDiff(b.angle, target.angle) * amount;
       if (amount === 1) b.lifted = false;
     }
@@ -359,6 +378,8 @@ export class HeavyStep {
     v: CharacterView, scene: T.Object3D, n: Record<string, T.Object3D>, ik: Contacts, release: number,
     sample?: GroundSampler,
   ) {
+    const dt = this.dt;
+    const continuous = v.anim === 'idle' || v.anim === 'walk' || v.anim === 'run' || this.bracing;
     let lower = 0;
     for (let i = 0; i < 2; ++i) {
       const b = this.boots[i], foot = i ? n.foot_l : n.foot_r;
@@ -383,13 +404,21 @@ export class HeavyStep {
       }
       // At long extension pivot over the existing ball, never the ankle.
       // This buys the trailing knee room without dragging the sole forward.
-      if (this.marching && !this.flight && target.z < -0.27) {
+      if (continuous && !this.flight && target.z < -0.27 && !release) {
         const angle = 0.54 * smoothstep(0.27, 0.67, -target.z) * (1 - smoothstep(0, 0.19, b.point.y));
         const ball = i ? n.ball_l : n.ball_r;
         this.pole.copy(ball.position).multiply(this.point.setFromMatrixScale(foot.matrixWorld));
         target.add(this.ankle.copy(this.pole).applyQuaternion(b.rotation));
         b.rotation.multiply(this.pitch.setFromAxisAngle(right, angle));
         target.sub(this.pole.applyQuaternion(b.rotation));
+      }
+      // Bound the ball, including both the ground-plane change and the
+      // rotation of the sole. An ankle-only limit misses both effects.
+      if (dt && continuous && !this.flight && Number.isFinite(b.toeY)) {
+        const ball = i ? n.ball_l : n.ball_r;
+        const y = target.y + this.pole.copy(ball.position).multiply(this.point.setFromMatrixScale(foot.matrixWorld))
+          .applyQuaternion(b.rotation).y;
+        target.y += clamp(y, b.toeY - 3.54 * dt, b.toeY + 3.54 * dt) - y;
       }
       const calf = foot.parent!;
       const hip = this.point.setFromMatrixPosition(calf.parent!.matrixWorld);
@@ -398,28 +427,37 @@ export class HeavyStep {
       hip.sub(target);
       lower = Math.max(lower, hip.y - Math.sqrt(Math.max(0, reach * reach - hip.x * hip.x - hip.z * hip.z)));
     }
-    let y = scene.position.y - Math.min(0.32, lower);
-    if (this.strideGait && Number.isFinite(this.hipY) && !this.flight &&
-        (v.anim === 'idle' || v.anim === 'walk' || v.anim === 'run' || v.anim === 'stagger' ||
-          v.anim === 'hurt' || (v.anim === 'windup' && v.animProgress < 0.5)))
-      y = clamp(y, this.hipY - this.limit, this.hipY + this.limit);
-    this.hipY = y;
-    if (scene.position.y !== y) {
-      scene.position.y = y;
-      scene.updateMatrixWorld(true);
+    const hips = this.point.setFromMatrixPosition(n.pelvis.matrixWorld);
+    const delta = this.pole.copy(hips);
+    delta.y -= Math.min(0.32, lower);
+    delta.applyAxisAngle(up, this.yaw!);
+    if (continuous && Number.isFinite(this.hipY) && !this.flight) {
+      // Preserve the march's vertical travel. During a brace the forward
+      // shift and lateral weight transfer share the same movement budget.
+      if (!this.bracing) delta.y = clamp(delta.y, this.pelvis.y - 2.16 * dt, this.pelvis.y + 2.16 * dt);
+      delta.sub(this.pelvis).clampLength(0, 2.37 * dt).add(this.pelvis);
     }
+    this.pelvis.copy(delta);
+    scene.position.add(delta.applyAxisAngle(up, -this.yaw!).sub(hips));
+    this.hipY = scene.position.y;
+    scene.updateMatrixWorld(true);
     for (let i = 0; i < 2; ++i) {
       const b = this.boots[i];
       const bend = clamp(angleDiff(this.yaw!, b.angle), -1.2, 1.2);
       ik.solve(i ? n.foot_l : n.foot_r, b.target, true, this.pole.set((i ? 0.45 : -0.45) + 0.47 * bend, 0, 1), b.rotation);
-      if (!this.strideGait || !v.grounded || this.flight) continue;
       const toe = this.point.setFromMatrixPosition((i ? n.ball_l : n.ball_r).matrixWorld);
-      if (b.point.y > 0.05 && this.marching) b.lifted = true;
+      b.toeY = toe.y;
+      if (!this.strideGait || !v.grounded || this.flight) continue;
+      if (b.point.y > 1e-5 && this.marching) b.lifted = true;
       if (!b.lifted || b.point.y > 1e-5) continue;
-      b.lifted = false;
       toe.applyAxisAngle(up, this.yaw!).add(v.pos);
       const floor = sample ? sample(toe.x, toe.z, v.pos.y).y : v.pos.y;
-      if (Math.abs(toe.y - floor) < 0.034) this.stomp = i ? -1 : 1;
+      // On stairs the swing clock can finish before the sole has caught
+      // up with the tread. Consume the contact only on actual support.
+      if (Math.abs(toe.y - floor) < 0.034) {
+        b.lifted = false;
+        this.stomp = i ? -1 : 1;
+      }
     }
   }
 }

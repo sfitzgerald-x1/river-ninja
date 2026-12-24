@@ -76,7 +76,7 @@ describe('snow contacts read after sync', () => {
     renderer.dispose();
   });
 
-  it('finishes the last knight stomp after braking and never stamps across the lip of a ledge', async () => {
+  it.each([75, 87])('finishes the last knight stomp after braking on frame %i and never stamps across the lip of a ledge', async (stop) => {
     const { renderer, contacts } = await study();
     const cast = [1, 2].map(id => walker(id, { ninjaClass: 'heavy', guard: 'deflect', height: 2.05,
       pos: { x: id === 1 ? -2 : 0, y: 0, z: 0 }, yaw: 0, vel: { x: 0, y: 0, z: 0 } }));
@@ -85,7 +85,7 @@ describe('snow contacts read after sync', () => {
     for (let i = 0; i < 180; i++) {
       for (const v of cast) {
         v.animTime = i / 60;
-        v.anim = i < 5 || (v.id === 1 && i >= 75) ? 'idle' : 'walk';
+        v.anim = i < 5 || (v.id === 1 && i >= stop) ? 'idle' : 'walk';
         v.pos.z += (v.vel.z = v.anim === 'walk' ? 3.6 : 0) / 60;
       }
       renderer.sync(cast, FIXED_DT, i / 60);
@@ -93,10 +93,30 @@ describe('snow contacts read after sync', () => {
         expect(hit.x).toBeLessThan(0.1);
         supported++;
       }
-      if (i >= 75) last += contacts.get(1)?.length ?? 0;
+      if (i >= stop) last += contacts.get(1)?.length ?? 0;
     }
     expect(last).toBe(1);
     expect(supported).toBeGreaterThanOrEqual(3);
+    renderer.dispose();
+  });
+
+  it('keeps the knight print on the supported toe when the heel overhangs a tread', async () => {
+    const { renderer, contacts } = await study();
+    const v = walker(1, { ninjaClass: 'heavy', guard: 'deflect', height: 2.05,
+      pos: { x: 0, y: 0, z: 0 }, yaw: 0, vel: { x: 0, y: 0, z: 3.6 } });
+    const floor = (x: number, z: number) => Math.abs(x) > 0.08 && z < 1.575 ? -0.85 : 0;
+    renderer.setGroundSampler((x, z) => ({ y: floor(x, z), normal: { x: 0, y: 1, z: 0 } }));
+    let hits = 0;
+    for (let i = 0; i <= 14; i++) {
+      v.animTime = i / 60;
+      v.pos.z += 0.06;
+      renderer.sync([v], FIXED_DT, v.animTime);
+      for (const hit of contacts.get(1) ?? []) {
+        expect(floor(hit.x, hit.z)).toBe(0);
+        hits++;
+      }
+    }
+    expect(hits).toBe(1);
     renderer.dispose();
   });
 

@@ -40,11 +40,17 @@ export class FootPlants {
     this.upL = this.upR = false;
   }
 
-  private plant(ball: Object3D, root: Object3D, out: SnowContact, landing: boolean) {
+  private plant(ball: Object3D, root: Object3D, out: SnowContact, landing: boolean, sample?: Rig['groundSampler']) {
     toe.setFromMatrixPosition(ball.matrixWorld).applyQuaternion(root.quaternion);
     ankle.setFromMatrixPosition(ball.parent!.matrixWorld).applyQuaternion(root.quaternion);
     out.yaw = Math.atan2(toe.x - ankle.x, toe.z - ankle.z);
-    toe.lerp(ankle, 0.39).add(root.position);
+    // The knight has already tested the ball for support. Even a small
+    // offset toward the heel can put the print on the far side of a lip.
+    if (sample) {
+      toe.add(root.position);
+      ankle.add(root.position).lerp(toe, 0.61);
+      if (Math.abs(sample(ankle.x, ankle.z, root.position.y).y - toe.y) < 0.034) toe.copy(ankle);
+    } else toe.lerp(ankle, 0.39).add(root.position);
     out.x = toe.x;
     out.z = toe.z;
     out.landing = landing;
@@ -66,7 +72,7 @@ export class FootPlants {
       const side = rig.heavy.stomp;
       if (side && time !== this.at) {
         this.contacts.length = 0;
-        this.plant(side < 0 ? rig.parts.footL : rig.parts.footR, root, side < 0 ? this.left : this.right, false);
+        this.plant(side < 0 ? rig.parts.footL : rig.parts.footR, root, side < 0 ? this.left : this.right, false, rig.groundSampler);
         this.at = time;
         this.last = side;
         frame.set(v.id, this.contacts);
