@@ -48,7 +48,7 @@ function asPlayed<R>(on: boolean, run: () => R): R {
 /** With the den beside the Empress's castle and its fight (`denFight.ts`): off as shipped, on for this one run. */
 function withDen<R>(on: boolean, run: () => R): R {
   const switches = [DEN_ON, EMPRESS_DEN_ON, DEN_FIGHT_ON], was = switches.map((s) => s.on);
-  if (on) for (const s of switches) s.on = true;
+  for (const s of switches) s.on = on;
   try {
     return run();
   } finally {
@@ -400,6 +400,8 @@ const LEVEL_FIELDS: Record<string, 'same' | 'records' | 'spawns' | 'lines' | 'ri
   // (the heart battles: their ground's boxes and the well move with their block, as whole records. The den's job runs without the stretch too, so main's
   // level has it as well, and it is no 'post')
   battles: 'records',
+  // (wall-run guide polylines for curving fences, #741: stay with their fence solids in each block)
+  runLines: 'records',
   spawns: 'spawns', paths: 'lines', rivers: 'rivers', bounds: 'bounds',
   // (the grid's rows and the far fields: the rows above, and the terrain coder's far-field rows)
   terrain: 'ground', farTerrain: 'far',

@@ -16,7 +16,7 @@ import { journeyLeg2 } from '../journey/leg2';
 import { journeyLeg3, WAYSTATION_SHRINE_GONE } from '../journey/leg3';
 import { journeyLeg4 } from '../journey/leg4';
 import { clearCrowns } from '../journey/sakuraBlend';
-import { finishSakuraMaze, SAKURA_MAZE_ON } from '../journey/sakuraMaze';
+import { closeKingWall, finishSakuraMaze, SAKURA_MAZE_ON } from '../journey/sakuraMaze';
 import type { JourneyCtx, LegStructures } from '../journey/types';
 import { townRoad } from '../journey/summerRoad';
 import { SUMMER_TOWN_ON } from '../journey/summerTown';
@@ -208,6 +208,8 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // coder's to fill; `jz` maps their old numbers). LAST.
   if (P) for (const s of P.legs) for (const job of (s as LegStructures & { postStretch?: PostStretchJob[] }).postStretch ?? []) job(level, P, STRETCH_OF.get(level));
   clearCrowns(level); // (no cane inside a cherry's crown: after the post-stretch jobs, which plant too)
+  // (the King's wall's last piece, at the river: after every other solid, before what only the moat adds)
+  if (SAKURA_MAZE_ON.on) closeKingWall(level);
   // THE CULVERT's TWO STONE FRONTS at the road over the Bandit King's moat, only where the moat is dug (`moatFronts.ts`). After everything else that takes free
   // ids, so with the moat no other piece gets another number
   addMoatFronts(level);

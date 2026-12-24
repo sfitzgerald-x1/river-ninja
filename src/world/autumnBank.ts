@@ -24,11 +24,12 @@ export const AUTUMN_BANK = {
 
 /** THE TRAIL AS DRAWN: `FAR_BANK.trail` over again. `journey/farBank.ts` cannot be read from here: it reads the gates' fork, that reads leg 3, and leg 3 reads
  *  `relief.ts`, which reads this file. autumnBank.test.ts holds that `autumnTrail()` is `farBankTrail()`, point for point: move one, move both. */
-const TRAIL = {
+export const AUTUMN_TRAIL_DRAWN = {
   main: [[67, 283], [80, 286], [96, 284], [109, 292], [108, 303], [96, 311], [86, 312], [81, 318], [83, 326], [90, 335], [90, 342], [90, 349], [95, 357], [104, 357], [109, 364], [106, 371], [97, 371], [86, 368], [85, 380], [97, 383], [112, 386], [113, 398], [103, 411], [106, 416], [95, 419], [86, 415]] as XZ[],
   ends: [[[109, 292], [113, 296], [117, 303]], [[109, 364], [113, 366], [118, 373]], [[97, 384], [93, 389], [93, 396]]] as XZ[][],
   straight: { x: 90, z0: 336, z1: 348 },
 };
+const TRAIL = AUTUMN_TRAIL_DRAWN;
 /** the blind ends that leave the two stretches, by their index in the trail's lines (0 is the main way) */
 const BLIND_ENDS = [1, 3] as const;
 

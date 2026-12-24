@@ -3,6 +3,7 @@ import type { CharacterView, Level, Solid } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld, type WaterHit } from '../../core/physics';
 import { snowAt } from '../../core/snow';
+import { lanternDecks } from './winterBridges';
 
 // Borrowed from scene.userData.snowContacts for this sync only. The character
 // renderer reuses both the arrays and the records. Never keep a pose alive.
@@ -103,6 +104,8 @@ class SnowBed {
   private readonly probe=box3(0,0,0,0,0,0);
   private readonly field:PhysicsWorld;
   private readonly candidates:Solid[]=[];
+  private readonly decks:Set<Solid>;
+  private readonly support={y:0,solid:null as Solid|null};
   private readonly water:Partial<WaterHit>={};
   constructor(private readonly level:Level,private readonly paths:T.DataTexture|undefined,
     cover:readonly Box3[], bare:readonly Box3[]) {
@@ -110,6 +113,9 @@ class SnowBed {
     // Index the drawn eaves alongside the snowy solids in this private grid.
     // Never scan several thousand roof strips per footfall or add them to play.
     const solids=level.solids.filter(s=>s.box.max.y>=line);
+    const cedar=lanternDecks(level.solids);
+    this.decks=new Set(solids.filter(s=>s.tag==='broken-bridge' || s.tag==='bridge-span' || s.tag==='lake-bridge' ||
+      (s.tag==='bridge' && !cedar.has(s)) || (s.material==='stone' && (s.tag==='temple-step' || s.tag==='walk-stair'))));
     const mask=(box:Box3,tag:'snow-shelter'|'snow-finish')=>{
       if(box.max.y>=line) solids.push({id:-1-solids.length,box,material:'wood',tag});
     };
@@ -138,9 +144,14 @@ class SnowBed {
     return this.field.terrain.height(x,z)-twist*Math.min(a*b,(1-a)*(1-b))/(n*n);
   }
 
-  /** Point contact for debris, or the entire terrain decal for a footprint.
-   * The latter must fit on a continuous snow bed, not bridge a step or eave. */
-  snowOnSurface(x:number,y:number,z:number,r=0) {
+  deckAt({x,y,z}:Vec3) {
+    if(!this.decks.size || snowAt(this.level,y)<.45) return;
+    const {solid}=this.field.groundHeight(x,z,y+.035,this.support);
+    if(solid && this.decks.has(solid) && Math.abs(solid.box.max.y-y)<=.035) return solid;
+  }
+
+  /** Point contact or a full brush which must fit on a single surface. */
+  snowOnSurface(x:number,y:number,z:number,r=0,deck?:Solid) {
     if(!Number.isFinite(y) || snowAt(this.level,y)<.45) return false;
     const {min,max}=this.probe, pad=Math.max(r,.001);
     min.x=x-pad; min.y=y-.035; min.z=z-pad;
@@ -155,14 +166,15 @@ class SnowBed {
       } else if(s.tag==='snow-shelter') {
         if(b.max.y>y+.035) return false;
       } else {
-        // A higher floor or roof shelters the contact. Its own exposed top
-        // still receives the winter wash. The terrain brush can't fit solids.
-        if(r || b.max.y>y+.035) return false;
-        if(s.material==='wood' || s.material==='bamboo' || s.material==='vine') return false;
+        // Keep the whole print on one deck, away from its broken edge and
+        // any post or covering roof. Terrain prints still reject all solids.
+        if(b.max.y>y+.035 || (r && s!==deck)) return false;
+        if(deck && (min.x<b.min.x || max.x>b.max.x || min.z<b.min.z || max.z>b.max.z)) return false;
+        if((s.material==='wood' && !this.decks.has(s)) || s.material==='bamboo' || s.material==='vine') return false;
         cap=true;
       }
     }
-    if(cap) return true;
+    if(cap || deck) return cap;
     // A stamp already used height() for its centre; the blade supplies an
     // independent physics height, which may differ by a terrain subdivision.
     return !this.field.waterAt(x,z,this.water) && (r>0 || Math.abs(this.height(x,z)-y)<.08);
@@ -207,19 +219,21 @@ export class SnowTracks {
   }
 
   private mark(v:CharacterView,time:number,x:number,z:number,yaw:number,side:number,depth:number,scale:number,smear=false) {
-    const y=this.bed.height(x,z), w=(smear ? .385 : .162)*scale, h=(smear ? .34 : .251)*scale;
-    if(!this.bed.supports(v,x,y,z,Math.hypot(w,h))) return;
-    const dx=(this.bed.height(x+w,z)-this.bed.height(x-w,z))/(2*w);
-    const dz=(this.bed.height(x,z+h)-this.bed.height(x,z-h))/(2*h);
+    const deck=this.bed.deckAt(v.pos), y=deck ? deck.box.max.y : this.bed.height(x,z);
+    const w=(smear ? .385 : .162)*scale, h=(smear ? .34 : .251)*scale, r=Math.hypot(w,h);
+    if(deck ? !this.bed.snowOnSurface(x,y,z,r,deck) : !this.bed.supports(v,x,y,z,r)) return;
+    const dx=deck ? 0 : (this.bed.height(x+w,z)-this.bed.height(x-w,z))/(2*w);
+    const dz=deck ? 0 : (this.bed.height(x,z+h)-this.bed.height(x,z-h))/(2*h);
     if(!(dx*dx+dz*dz<.45)) return;
     const c=Math.cos(yaw),s=Math.sin(yaw);
     // Skip sharp crests rather than letting the far corner hang in the air.
-    for(let sign=-1;sign<=1;sign+=2) for(let end=-1;end<=1;end+=2) {
+    if(!deck) for(let sign=-1;sign<=1;sign+=2) for(let end=-1;end<=1;end+=2) {
       const a=sign*w*c+end*h*s,b=end*h*c-sign*w*s;
       if(!(Math.abs(this.bed.height(x+a,z+b)-y-dx*a-dz*b)<.023)) return;
     }
     const i=this.next;
-    this.origin.setXYZW(i,x,y,z,time);
+    // Forms.solid lays 6 cm planks centred on the bridge collision plane.
+    this.origin.setXYZW(i,x,deck?.tag==='bridge' ? y+.03 : y,z,time);
     this.axes.setXYZW(i,w*c,-w*s,h*s,h*c);
     this.pressure.setXYZW(i,dx,dz,side*depth,+smear);
     this.hiddenAt.setX(i,1e20);
