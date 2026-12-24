@@ -18,13 +18,8 @@ import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
 import { horizonCrown, plantGeometry, scaffoldHeight, type Plant } from './trees';
 import { GroundCover, type Pressed } from './groundCover';
-<<<<<<< HEAD
-import { BRUSH, COVER_FAR, COVER_NEAR, FADE_START, FoliageFade, HORIZON, TREE_FAR, TREE_NEAR } from './foliageFade';
-import { fanBrush, onAutumnBank } from './foliage';
-=======
 import { BRUSH, COVER_FAR, COVER_NEAR, FADE_START, FoliageFade, striking, HORIZON, TREE_FAR, TREE_NEAR } from './foliageFade';
-import { fanBrush } from './foliage';
->>>>>>> origin/main
+import { fanBrush, onAutumnBank } from './foliage';
 import { screenPlant } from './thicket';
 import { loopGrove } from './forestLoop';
 import { huntFloor } from './forestFloor';
@@ -535,16 +530,9 @@ export class Grove {
     let green:T.Texture|undefined, brushDepth:T.MeshDepthMaterial|undefined;
     for (const stand of this.stands.values()) {
       const key = surface(stand.kind);
-<<<<<<< HEAD
-      // Both tiers of a bush use the same opening as a low maple crown.
-      // Keep the pressure bend and shared shadow, not the cut, on ferns.
-      const scrub=stand.kind==='scrub' || stand.kind==='bush';
-      const {autumn}=stand;
-      const materialKey = `${autumn?'autumn':scrub?'scrub':key}:${stand.farRadius}`;
-=======
-      // All low brush keeps its pressure bend, but never a sight cut.
-      const materialKey = `${key}:${stand.farRadius}`;
->>>>>>> origin/main
+      // All low brush keeps its pressure bend, never a sight cut; autumn maple shrubs keep their stamp.
+      const { autumn } = stand;
+      const materialKey = `${autumn ? 'autumn' : key}:${stand.farRadius}`;
       if (!materials.has(materialKey)) {
         const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
         if(key==='bamboo') {
