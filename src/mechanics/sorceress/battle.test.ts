@@ -268,15 +268,30 @@ describe('called off, and started over', { timeout: 120_000 }, () => {
         expect([d.she.pos, d.she.debug().stage, d.she.debug().ward, d.she.hp()]).toEqual([post, high ? 'perch' : 'ground', 'up', keeps ? 40 : SORCERESS.hp]);
       }
   });
-  it('he is off her battle\'s ground for 8 s: whole again, but not where it keeps its wounds', () => {
+  it('in a battle (keeps or not), off the ground 8 s and back: her own 6 s clock never heals her — only battle restart does', () => {
     for (const keeps of [false, true]) {
       const d = battling({ keeps });
       d.until(() => false, 1);
       d.she.health.hp = 40;
       Object.assign(d.w.player.pos, at(0, 0, -26));
       d.until(() => false, 8);
-      expect([d.she.keepsWounds(), d.she.hp()]).toEqual([keeps, keeps ? 40 : SORCERESS.hp]);
+      Object.assign(d.w.player.pos, at(0, 0, 0));
+      d.until(() => false, 0.5);
+      expect([d.she.keepsWounds(), d.she.hp()]).toEqual([keeps, 40]);
     }
+  });
+  it('sorceressSeason passthrough: spawn.sorceressSeason appears on CharacterView and every launched light ProjectileView (absent when unset)', () => {
+    const plain = battling({});
+    expect(plain.she.view().sorceressSeason).toBeUndefined();
+    const autumn = battling({});
+    const sp = { ...autumn.w.level.enemies.find((e) => e.class === 'sorceress')!, id: 9991, sorceressSeason: 'autumn' as const };
+    const she = new SorceressActor(sp);
+    autumn.w.sim.add(she);
+    expect(she.view().sorceressSeason).toBe('autumn');
+    expect(autumn.until(() => autumn.lights.some((l) => l.ownerId === she.id), 10)).toBe(true);
+    const hers = autumn.lights.filter((l) => l.ownerId === she.id);
+    expect(hers.length).toBeGreaterThan(0);
+    for (const l of hers) expect(l.view().sorceressSeason).toBe('autumn');
   });
 });
 
