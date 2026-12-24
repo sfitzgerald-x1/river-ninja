@@ -31,7 +31,7 @@ import { AUTUMN_PATCHES_ON } from './journey/autumnPatches';
 import { AUTUMN_PATH_MAPLES_ON } from './journey/autumnPathMaples';
 import { BOSS_EXITS_ON } from './journey/bossExits';
 import { CAMPFIRES_OPEN } from './journey/campfiresOn';
-import { EMPRESS_WOODS_ON } from './journey/empressWoods';
+import { DEN_WAY_ON, EMPRESS_WOODS_ON } from './journey/empressWoods';
 import { FAR_BANK_ON } from './journey/farBank';
 import { GATE_TOPS_ON } from './journey/gateTops';
 import { GATES_FORK_ON } from './journey/gatesFork';
@@ -85,6 +85,7 @@ const LATER: Record<string, { on: boolean }> = {
   CLEAR_CROWNS_ON,
   CAMPFIRES_OPEN,
   DEN_ON,
+  DEN_WAY_ON,
   EMPRESS_DEN_ON,
   EMPRESS_WOODS_ON,
   FALLS_HILL_ON,

@@ -927,3 +927,62 @@ describe('the counter', () => {
     expect(q.finds.secrets(q.battles.wellsFound)).toEqual([{ kind: 'wellspring', found: 1, total: 4 }]);
   });
 });
+
+describe('return to the fight (battleAway)', () => {
+  it('real player: shows from the 2nd s outside, hides on return, shows at once when < 5 s left, and runs out exactly at reset', { timeout: 60_000 }, () => {
+    const p = page(null);
+    let resets = 0;
+    p.sim.events.on('battleReset', () => resets++);
+    p.go(IN);
+    p.kill(781);
+    p.step();
+    expect(p.state()).toBe('fighting');
+    expect(p.battles.away()).toBeNull();
+
+    // First trip out: silent for the first second, visible from the 2nd second on.
+    p.go(OUT);
+    p.wait(0.8);
+    expect(p.battles.away()).toBeNull();
+    p.wait(0.4); // ~1.2 s outside
+    const first = p.battles.away();
+    expect(first).not.toBeNull();
+    expect(first!.of).toBe(10);
+    expect(first!.left).toBeGreaterThan(8);
+    expect(first!.left).toBeLessThan(9.2);
+
+    // Stepping back inside clears it immediately.
+    p.go(IN);
+    expect(p.battles.away()).toBeNull();
+
+    // Spend ~5 s more outside (total ~6.2 s, < 5 s remaining), step back in, then out again: appears AT ONCE.
+    p.go(OUT);
+    p.wait(5.0);
+    expect(p.battles.away()!.left).toBeLessThan(5);
+    p.go(IN);
+    expect(p.battles.away()).toBeNull();
+    p.go(OUT);
+    p.wait(0.1); // < 1 s on this trip, but < 5 s left of the 10 s attempt budget
+    const urgent = p.battles.away();
+    expect(urgent).not.toBeNull();
+    expect(urgent!.left).toBeLessThan(5);
+
+    // Stay out until the exact step the battle resets: the sign runs out cleanly right as `battleReset` fires.
+    let lastLeft = urgent!.left;
+    let steps = 0;
+    while (resets === 0 && steps < 400) {
+      p.wait(1 / 60);
+      steps++;
+      const cur = p.battles.away();
+      if (resets === 0) {
+        expect(cur).not.toBeNull();
+        expect(cur!.left).toBeLessThanOrEqual(lastLeft + 1e-6);
+        lastLeft = cur!.left;
+      }
+    }
+    expect(resets).toBe(1);
+    expect(lastLeft).toBeLessThan(0.1);
+    expect(p.battles.away()).toEqual({ left: 0, of: 10 });
+    p.step();
+    expect(p.battles.away()).toBeNull();
+  });
+});

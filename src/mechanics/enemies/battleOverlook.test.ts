@@ -43,8 +43,8 @@ it('the numbers are the classes\' own', () => {
 describe('refused: he sees a player on the ground', () => {
   it('the level check says so by name, of a class without a part in battles only', () => {
     // GUARDS battleProblems(): the lines of `outsiders`, and BATTLE_READY asked there
-    expect(problems(level('heavy', at(0, 0, -20)))).toHaveLength(1);
-    for (const cls of ['blade', 'sorcerer', 'archer', 'bandit', 'lieutenant'] as const) expect(problems(level(cls, at(0, 0, -15))), cls).toEqual([]);
+    expect(problems(level('noPartYet' as never, at(0, 0, -20)))).toHaveLength(1);
+    for (const cls of ['blade', 'sorcerer', 'archer', 'bandit', 'lieutenant', 'heavy'] as const) expect(problems(level(cls, at(0, 0, -15))), cls).toEqual([]);
   });
   it('from his post, within his reach; not beyond it, not through a wall, not a red, who keeps to the edge', () => {
     const watch = { watch: [at(0, 0, 0)] };

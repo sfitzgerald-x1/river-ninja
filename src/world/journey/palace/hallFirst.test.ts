@@ -1,5 +1,5 @@
 // THE AUDIENCE HALL BEFORE THE ARROW WALK (`hallFirst.ts`, `HALL_FIRST_ON`): drill yard, G-D, hall, lane.
-//  - AS THE GAME SHIPS the switch is off and nothing of it stands; WITH IT ON every listed piece stands exactly once and no other solid changes;
+//  - AS THE GAME SHIPS the switch is on; WITH IT OFF nothing of it stands; WITH IT ON every listed piece stands exactly once and no other solid changes;
 //  - THE GATES: gate 5 closes the hall's new way out, gate 14 is gone, every other bar is where it was;
 //  - ON FOOT he gets from the drill yard through the hall into the lane and back. With gate 5's bar down he gets no further: the wall across the hall keeps
 //    him from the stair to the terrace, the wall across the lane from walking past the hall, straight from gate 2 into the lane (each taken away: he does);
@@ -25,6 +25,7 @@ import { type HallPart, type HallPlan, onPlan } from './hallIsFirst';
 import { LADDER, PALACE_BY } from './kit';
 import { asBuilt } from './lift.testkit';
 import { HALL_WAY } from './palace';
+import { buriedUnder, ladder } from './stage.testkit';
 
 const T = 3_600_000;
 /** as the game ships: read before any `built` switches it */
@@ -85,8 +86,8 @@ const told = (r: ReturnType<typeof walk>) => `${r.runs - r.bad.length} of ${r.ru
 describe('the audience hall before the lane', () => {
   const off = built(false), L = built(true);
 
-  it('as the game ships the switch is off, and no piece of it stands', () => {
-    expect(SHIPPED).toBe(false);
+  it('as the game ships the switch is on; with it off no piece of it stands', () => {
+    expect(SHIPPED).toBe(true);
     expect([hallIsFirst(off), hallIsFirst(L)]).toEqual([false, true]);
     expect(PARTS.length).toBe(25);
     expect(PARTS.filter((q) => { const r = row(off, q); return r.body.length + r.cap.length > 0; }).map((q) => q.name)).toEqual([]);
@@ -118,6 +119,22 @@ describe('the audience hall before the lane', () => {
     expect([...touched].filter((id) => !stands.has(id) && !gone.has(id))).toEqual([]);
     expect(slideTopProblems(L)).toEqual([]);
     console.log(`HALL FIRST: ${PARTS.length} rows, ${added.length} new solids (${caps} copings), ${touched.size - kept.length} gone, ${kept.length} changed, ${off.solids.length - touched.size} as they were`);
+  }, T);
+
+  it('the fill of gate 14\'s old door is the foot of the wall over it, and the ladder passes no low wall for one: bare, half covered, under a gap or under a low lintel it is found', () => {
+    const q = H.added.find((p) => p.name.startsWith('fill of side gate 14'))!, fill = on(L, q)[0], over = buriedUnder(L, fill)!;
+    expect([over.tag, over.box.min.y]).toEqual(['lintel', fill.box.max.y]);
+    const lane = { x0: H.laneFrom, z0: 823.5, x1: 40, z1: 831.5 }, round = { x0: -29.5, z0: 833.2, x1: -27.5, z1: 836 };
+    /** is the fill found too low, with the solid over it as given (null: taken away)? */
+    const found = (b: Solid['box'] | null) => {
+      const l: Level = { ...L, solids: L.solids.flatMap((s) => (s !== over ? [s] : b ? [{ ...s, box: b }] : [])) };
+      // (the record of what the palace built hangs on the level itself)
+      STRETCH_OF.set(l, STRETCH_OF.get(L)!);
+      return ladder(l, lane, round).low.some((t) => t.startsWith(`#${fill.id} `));
+    };
+    const { min, max } = over.box, mid = (fill.box.min.z + fill.box.max.z) / 2;
+    expect(found(over.box), 'as built').toBe(false);
+    expect({ bare: found(null), half: found({ min, max: { ...max, z: mid } }), gap: found({ min: { ...min, y: min.y + 0.1 }, max }), low: found({ min, max: { ...max, y: min.y + 1 } }) }).toEqual({ bare: true, half: true, gap: true, low: true });
   }, T);
 
   it('the ground in the way in is level with both floors, to a step', () => {
@@ -211,7 +228,7 @@ describe('the audience hall before the lane', () => {
 
   it('the floor is level up to the hall\'s east wall, in both orders of the courts, and whoever creeps along it walks away from it; without the strip there (`HALL_EDGE`) it sinks and holds him', () => {
     const G = GARDEN.hall;
-    for (const [name, l] of [['as it ships', off], ['the hall first', L]] as const) {
+    for (const [name, l] of [['the lane first', off], ['the hall first, as it ships', L]] as const) {
       const strip = l.solids.filter((s) => s.tag === HALL_EDGE.tag), open = gated(l, () => false), bare = { ...open, solids: open.solids.filter((s) => s.tag !== HALL_EDGE.tag) };
       expect(strip.map((s) => s.box.max.y), name).toEqual([HALL_EDGE.top]);
       /** places at the wall that lie more than a step under the floor */

@@ -169,7 +169,7 @@ test('every selected slow file must run a test, not just every shard', (t) => {
   assert.ok(failing.log.includes('measurement failed'), failing.log);
   const gate = run(['slow', gatePress]);
   assert.equal(gate.status, 1, gate.log);
-  assert.match(gate.log, /full gate proof must run all 12 gate cases/);
+  assert.match(gate.log, /full gate proof must run all 11 gate cases/);
   const save = run(['fast', '--shard=2/2', fastSibling, runSave]);
   assert.equal(save.status, 1, save.log);
   assert.match(save.log, /no test ran in a required save proof/);
