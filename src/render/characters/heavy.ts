@@ -60,6 +60,7 @@ export class Heavy {
   private release = 0;
   private launch = 0;
   private steps = new HeavyStep();
+  get stomp() { return this.steps.stomp; }
   private hipRest = new T.Quaternion();
   private spineRest = new T.Quaternion();
   private headRest = new T.Quaternion();
@@ -235,20 +236,20 @@ export class Heavy {
     const n = this.bones, scene = rig.scene, key = this.frame;
     const { weight, drive, turn } = this.steps;
     const twist = key[5] + 0.11 * weight + turn;
-    const lean = key[6] + drive * 0.095;
+    const lean = key[6] + this.steps.recoil + drive * 0.095;
     this.hipRest.copy(n.pelvis.quaternion);
     this.spineRest.copy(n.spine_01.quaternion);
     this.headRest.copy(n.Head.quaternion);
     this.braced = true;
     // Drive through the hips before solving the ankles. Large rotations
     // such as the high sweep load should not all come from the lumbar spine.
-    const hips = 0.42 * twist * smoothstep(0.32, 1.05, Math.abs(twist));
+    const hips = 0.42 * twist * smoothstep(0.32, 1.05, Math.abs(twist)) + this.steps.split;
     n.pelvis.quaternion.multiply(this.q.setFromAxisAngle(up, hips));
     n.spine_01.quaternion.multiply(this.q.setFromAxisAngle(up, twist - hips))
       .multiply(this.q.setFromAxisAngle(right, lean));
     n.Head.quaternion.multiply(this.q.setFromAxisAngle(right, -lean * 0.58))
       .multiply(this.q.setFromAxisAngle(up, -twist * 0.73 + turn));
-    scene.position.set(0.063 * weight, -0.067 - key[8] + 0.044 * Math.abs(weight), key[7]);
+    scene.position.set(0.063 * weight, -0.067 - key[8] + 0.044 * Math.abs(weight) - this.steps.sink, key[7]);
     scene.updateMatrixWorld(true);
   }
   private alignHilt(rig: Rig) {

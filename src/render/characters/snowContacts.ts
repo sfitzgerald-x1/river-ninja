@@ -61,6 +61,19 @@ export class FootPlants {
       this.last = 0;
       return;
     }
+    // A knight stamps in double support. Heights alone report the old
+    // boot until it lifts, several frames after the actual impact.
+    if (rig.heavy && !this.airborne && (v.anim === 'walk' || v.anim === 'run' || v.anim === 'idle')) {
+      const side = rig.heavy.stomp;
+      if (side && time !== this.at) {
+        this.contacts.length = 0;
+        this.plant(side < 0 ? rig.parts.footL : rig.parts.footR, root, side < 0 ? this.left : this.right, false);
+        this.at = time;
+        this.last = side;
+        frame.set(v.id, this.contacts);
+      }
+      return;
+    }
     const a = v.motorAnim ?? v.anim;
     const moving = a === 'walk' || a === 'run' || a === 'sprint' || a === 'sneak' || a === 'rush';
     // Keep the last support across a stop. Starting again with that same

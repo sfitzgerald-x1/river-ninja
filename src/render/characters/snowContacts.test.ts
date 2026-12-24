@@ -36,6 +36,46 @@ async function study() {
 }
 
 describe('snow contacts read after sync', () => {
+  it.each([30, 60, 144])('reports the knight stomp on contact, not the next lift, at %i Hz', async (hz) => {
+    const { renderer, contacts } = await study();
+    const cases = [[3.6, 0, 2.73], [1.2, 0, 1.5], [2, 0.45, 1.5], [0, 1.5, 1.5]];
+    for (const [id, [speed, spin, cadence]] of cases.entries()) {
+      const v = walker(id + 1, { ninjaClass: 'heavy', guard: 'deflect', height: 2.05 });
+      const hits: { t: number; side: number; z: number }[] = [];
+      const hips: number[] = [];
+      let lift = 0;
+      for (let i = 0; i <= 4 * hz; ++i) {
+        const t = i / hz;
+        v.yaw = spin * t;
+        const heading = v.yaw + (spin ? Math.PI / 2 : 0);
+        v.pos.x += (v.vel.x = speed * Math.sin(heading)) / hz;
+        v.pos.z += (v.vel.z = speed * Math.cos(heading)) / hz;
+        v.animTime = t;
+        renderer.sync([v], 1 / hz, t);
+        if (t < 1) continue;
+        const rig = renderer['actors'].get(v.id)!.rig;
+        hips.push(rig.parts.hips.matrixWorld.elements[12]);
+        for (const foot of [rig.parts.footL, rig.parts.footR]) lift = Math.max(lift, foot.matrixWorld.elements[13]);
+        for (const hit of contacts.get(v.id) ?? []) {
+          const foot = hit.side === -1 ? rig.parts.footL : rig.parts.footR;
+          expect(foot.matrixWorld.elements[13]).toBeLessThan(0.025);
+          if (!spin) expect(Math.abs(hit.yaw)).toBeLessThan(4 * Math.PI / 180);
+          const previous = hits.at(-1);
+          if (previous) {
+            expect(hit.side).not.toBe(previous.side);
+            if (speed === 3.6) expect(hit.z - previous.z).toBeCloseTo(1.32, 1);
+          }
+          hits.push({ t, side: hit.side, z: hit.z });
+        }
+      }
+      expect(hits.length).toBeGreaterThan(3);
+      expect(Math.abs((hits.length - 1) / (hits.at(-1)!.t - hits[0].t) - cadence)).toBeLessThan(0.11);
+      expect(Math.max(...hips) - Math.min(...hips)).toBeLessThan(0.03);
+      expect(lift).toBeGreaterThan(0.23);
+    }
+    renderer.dispose();
+  });
+
   it('samples alternating drawn soles including the lieutenant; no idle, wisp or airborne prints', async () => {
     const { renderer, contacts } = await study();
     const cast = [

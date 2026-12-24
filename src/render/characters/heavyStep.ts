@@ -61,18 +61,32 @@ export class HeavyStep {
   private free = -1;
   private cross = 0;
   private flight = 0;
+  private marching = false;
+  private incline = 0;
+  private impact = 1;
+  recoil = 0;
+  split = 0;
+  sink = 0;
+  // Side of this frame's touchdown, using the snow-contact convention.
+  stomp: -1 | 0 | 1 = 0;
   weight = 0;
   drive = 0;
   turn = 0;
 
   update(v: CharacterView, dt: number, yaw: number, launch: number) {
+    this.stomp = 0;
     const dx = v.pos.x - this.last.x, dz = v.pos.z - this.last.z;
     const reset = this.yaw === undefined || dx * dx + dz * dz > 2.25;
+    if (reset) this.marching = false;
     const delta = reset ? 0 : angleDiff(this.yaw!, yaw);
     this.yaw = yaw;
+    const grade = reset ? 0 : Math.abs(v.pos.y - this.last.y) / Math.max(0.001, Math.hypot(dx, dz));
+    this.incline = Math.max(smoothstep(0.07, 0.27, grade), this.incline - 2 * dt);
     this.last.copy(v.pos);
     if (reset) {
       this.phase = 1;
+      this.impact = 1;
+      this.split = this.sink = this.recoil = 0;
       this.free = -1;
       this.flight = this.rate = this.vx = this.vz = this.weight = this.drive = 0;
     } else if (dt === 0) return;
@@ -91,7 +105,17 @@ export class HeavyStep {
     this.drive = damp(this.drive, clamp((this.vx * sin + this.vz * cos) / 3.2, -1, 1), 15, dt);
     const turning = Math.abs(this.rate);
     const lateral = smoothstep(0.35, 1.6, Math.abs(sideSpeed));
-    const radius = 0.235 - 0.073 * pace - 0.05 * lateral;
+    const walking = v.anim === 'walk' || v.anim === 'run' || v.anim === 'idle';
+    const march = walking && !flying && (speed > 0.22 || turning > 0.32);
+    if (!march) {
+      this.recoil = 0;
+      this.split = damp(this.split, 0, 18, dt);
+      this.sink = damp(this.sink, 0, 18, dt);
+    }
+    this.impact = march ? this.impact + dt : 1;
+    const length = 1.33 - 0.42 * this.incline;
+    const turnout = march ? 0.035 : 0.19;
+    const radius = march ? 0.14 : 0.235 - 0.073 * pace - 0.05 * lateral;
     const stride = 0.251 * (1 - pace) + 0.16 * lateral;
     const stance = 0.034 - 0.105 * pace;
     let lag = 0, worst = 0;
@@ -101,9 +125,9 @@ export class HeavyStep {
       b.goal.set(v.pos.x + x * cos + z * sin, 0, v.pos.z + z * cos - x * sin);
       if (reset) {
         b.point.copy(b.goal);
-        b.angle = yaw + s * 0.19;
+        b.angle = yaw + s * turnout;
       }
-      const error = b.point.distanceTo(b.goal) + 0.17 * Math.abs(angleDiff(b.angle, yaw + s * 0.19));
+      const error = b.point.distanceTo(b.goal) + 0.17 * Math.abs(angleDiff(b.angle, yaw + s * turnout));
       const priority = error * (i === this.free && turning > 0.5 ? 0.45 : 1);
       if (priority > worst) {
         worst = priority;
@@ -146,8 +170,16 @@ export class HeavyStep {
       this.weight = damp(this.weight, 0, 20, dt);
       return;
     }
-    const travel = Math.max(speed, Math.hypot(dx, dz) * inv) + 0.28 * turning;
+    const travel = Math.max(speed, Math.hypot(dx, dz) * inv) + 0.28 * (march ? Math.max(0, turning - 0.6) : turning);
     if (this.phase === 1 && dt > 0 && worst > (travel > 0.2 ? 0.068 : 0.115)) {
+      // Alternate on a steady march: the new heel is ahead of the hip
+      // by as much as the old one trails it. Distance alone can pick it twice.
+      if (march && this.marching && this.free >= 0 && turning < 2) lag = 1 - this.free;
+      else if (march && speed > 0.5 && !this.marching) {
+        const spacing = this.point.subVectors(this.boots[1].point, this.boots[0].point);
+        lag = spacing.x * this.vx + spacing.z * this.vz > 0 ? 0 : 1;
+      }
+      this.marching = march;
       this.free = lag;
       const b = this.boots[lag];
       b.from.copy(b.point);
@@ -157,9 +189,12 @@ export class HeavyStep {
       // A dead start has less support travel than a rolling stride.
       const support = this.boots[1 - lag].point;
       const lead = ((support.x - v.pos.x) * this.vx + (support.z - v.pos.z) * this.vz) / (speed + 0.01);
+      const supportOffset = (1 - 2 * lag) * radius * sideSpeed / (speed + 0.01);
       const strideLength = Math.min(0.69 - 0.13 * lateral, 0.44 + lead + speed * dt);
-      const duration = clamp(strideLength / (travel + 0.01), 0.085,
-        travel < 0.35 ? 0.17 : 0.285 - 0.105 * this.cross);
+      const duration = march
+        ? clamp(Math.min(length, 0.84 + lead - supportOffset + speed * dt) / (travel + 0.01), 0.14,
+          2 / 3 - 0.24 * this.cross)
+        : clamp(strideLength / (travel + 0.01), 0.085, travel < 0.35 ? 0.17 : 0.285 - 0.105 * this.cross);
       this.duration = Math.max(1, Math.round(duration / dt)) * dt;
     }
     if (this.phase === 1) {
@@ -168,33 +203,58 @@ export class HeavyStep {
     }
     const b = this.boots[this.free], s = this.free ? 1 : -1;
     // Speeding up must shorten the free arc before the support runs out of leg.
-    this.phase = Math.min(1, this.phase + dt * Math.max(1 / this.duration, travel / 0.7));
+    const longer = this.marching && march;
+    this.phase = Math.min(1, this.phase + dt * Math.max(1 / this.duration, travel / (longer ? 1.42 : 0.7),
+      this.marching && !longer ? 5 : 0));
+    if (longer && speed > 0.5) {
+      const support = this.boots[1 - this.free].point;
+      const behind = ((v.pos.x - support.x) * this.vx + (v.pos.z - support.z) * this.vz) / speed;
+      if (behind - s * radius * sideSpeed / speed > 0.84 - speed * dt) this.phase = 1;
+    }
     if (this.phase > 1 - 1e-8) this.phase = 1;
     const h = this.phase, lift = Math.sin(Math.PI * h);
     // A constant-speed passing phase between short ease-in/out ramps.
     const ramp = 0.16, scale = 2 * ramp * (1 - ramp);
     const t = h < ramp ? h * h / scale : h > 1 - ramp ? 1 - (1 - h) ** 2 / scale : (h - ramp / 2) / (1 - ramp);
-    const ahead = Math.min((1 - h) * this.duration + Math.min(0.122, 0.34 / (speed + 0.01)), 1 / (speed + 0.01));
-    const angle = yaw + this.rate * ahead;
+    // At touchdown place the ankle half a step ahead of the pelvis.
+    // It then stays in world space until the opposite heel lands.
+    const ahead = longer ? Math.min((1 - h) * this.duration, 0.32) + Math.min(1 / 3, (length / 2) / (speed + 0.01))
+      : Math.min((1 - h) * this.duration + Math.min(0.122, 0.34 / (speed + 0.01)), 1 / (speed + 0.01));
+    const angle = yaw + this.rate * Math.min(ahead, longer ? 0.5 * this.duration + (1 - h) * this.duration : ahead);
     // Cross the centreline with the raised boot, passing in the opposite
     // depth lane from its partner. Land facing into the next rotation.
     const across = s * radius;
-    const depth = s * stride + stance;
+    const depth = longer ? -0.015 - 0.082 * smoothstep(1.5, 3.2, this.drive * 3.2) + s * (0.16 * lateral + 0.18 * (1 - smoothstep(0, 1, speed))) : s * stride + stance;
     b.goal.set(v.pos.x + this.vx * ahead + across * Math.cos(angle) + depth * Math.sin(angle), 0,
       v.pos.z + this.vz * ahead + depth * Math.cos(angle) - across * Math.sin(angle));
     // Finish the heel roll over a fixed point. Re-predicting the last
     // few centimetres from a braking motor looks like skating.
     if (h < 0.86 || h <= dt / this.duration) {
       b.landing.copy(b.goal);
-      b.facing = angle + s * 0.19;
+      b.facing = angle + s * turnout;
     }
     b.point.lerpVectors(b.from, b.landing, t);
     const cross = s * lift * lift * this.cross;
     b.point.x += cross * (-0.18 * cos + 0.12 * sin);
     b.point.z += cross * (0.18 * sin + 0.12 * cos);
-    b.point.y = (0.102 + 0.047 * pace + 0.078 * this.cross) * lift;
+    if (longer) {
+      const spread = this.boots[1].point.z - this.boots[0].point.z;
+      const across = this.boots[1].point.x - this.boots[0].point.x;
+      const reach = clamp((spread * cos + across * sin) / 1.32, -1, 1);
+      this.split = -0.18 * reach;
+      if (h === 1 && v.grounded) {
+        this.stomp = this.free ? -1 : 1;
+        this.impact = 0;
+      }
+      // Catch the weight first, then let the cuirass follow the pelvis.
+      const beat = this.impact;
+      this.sink = 0.11 * reach * reach + 0.047 * smoothstep(0, 0.04, beat) * (1 - smoothstep(0.04, 0.18, beat));
+      this.recoil = 0.054 * smoothstep(0.02, 0.08, beat) * (1 - smoothstep(0.08, 0.22, beat));
+    }
+    b.point.y = longer ? (0.225 + 0.04 * pace) * smoothstep(0, 0.42, h) * (1 - smoothstep(0.6, 1, h))
+      : (0.102 + 0.047 * pace + 0.078 * this.cross) * lift;
     b.angle = b.start + t * angleDiff(b.start, b.facing);
-    this.weight = damp(this.weight, -s * lift, 22, dt);
+    this.weight = damp(this.weight, -s * lift * (longer ? 0.19 : 1), 22, dt);
   }
 
   plant(
@@ -215,13 +275,23 @@ export class HeavyStep {
         target.y += 0.15 * Math.sin(Math.PI * release);
       }
       const bend = angleDiff(this.yaw!, b.angle);
-      const roll = (i ? -0.65 : 1.3) * b.point.y;
+      const roll = (this.marching && !this.flight ? -0.33 : i ? -0.65 : 1.3) * b.point.y;
       b.rotation.setFromAxisAngle(up, bend).multiply(this.pitch.setFromAxisAngle(right, 2.106 + roll));
       if (sample && v.grounded) {
         const world = this.point.copy(target).applyAxisAngle(up, this.yaw!).add(v.pos);
         target.y += b.ground(sample, world.x, world.z, v.pos.y, this.pole);
         this.pole.applyAxisAngle(up, -this.yaw!);
         b.rotation.premultiply(this.pitch.setFromUnitVectors(up, this.pole));
+      }
+      // At long extension pivot over the existing ball, never the ankle.
+      // This buys the trailing knee room without dragging the sole forward.
+      if (this.marching && !this.flight && target.z < -0.27) {
+        const angle = 0.54 * smoothstep(0.27, 0.67, -target.z) * (1 - smoothstep(0, 0.19, b.point.y));
+        const ball = i ? n.ball_l : n.ball_r;
+        this.pole.copy(ball.position).multiply(this.point.setFromMatrixScale(foot.matrixWorld));
+        target.add(this.ankle.copy(this.pole).applyQuaternion(b.rotation));
+        b.rotation.multiply(this.pitch.setFromAxisAngle(right, angle));
+        target.sub(this.pole.applyQuaternion(b.rotation));
       }
       const calf = foot.parent!;
       const hip = this.point.setFromMatrixPosition(calf.parent!.matrixWorld);
