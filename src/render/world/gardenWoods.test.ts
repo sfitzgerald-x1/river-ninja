@@ -11,6 +11,7 @@ import { stubForestAssets } from './forestTestKit';
 import { readForest } from './nature';
 import { gardenWoods } from './gardenWoods';
 import { sprig } from './sprig';
+import { pondCherry } from './gardenSpecimens';
 import { clearSkirt, gardenHeight, gardenYaw, nearCrown } from './gardenCrowns';
 
 const rows=bigTrees();
@@ -173,6 +174,23 @@ it('fits all planned crowns and 16 kinds to their real trunk radii, including th
       const {wood,leaf}=nearCrown(t,kit,variant);
       for(const g of [wood,leaf]) if(g) {
         expect(obstruction(g,t.x,t.z),`${t.kind} at ${t.x}, ${t.z}`).toBeUndefined();
+      }
+      if(t.kind==='weeping') {
+        // Every ink stamp keeps its authored shape, including both diagonals.
+        // The old shore/bridge mask stretched one 12 cm side to 1.94 m.
+        const raw=pondCherry(712),box=new T.Box3();
+        for(const g of [raw.branch,raw.leaf]) {g.computeBoundingBox();box.union(g.boundingBox!);}
+        const size=box.getSize(new T.Vector3()),scale=t.width/Math.max(size.x,size.z);
+        const before=raw.leaf.attributes.position,after=leaf!.attributes.position;
+        const a=new T.Vector3(),b=new T.Vector3();
+        const edge=(p:typeof before,i:number,j:number)=>a.fromBufferAttribute(p,i).distanceTo(b.fromBufferAttribute(p,j));
+        expect(after.count).toBe(before.count);
+        let error=0;
+        for(let i=0;i<after.count;i++) for(let j=i+1;j<4*(1+Math.floor(i/4));j++) {
+          error=Math.max(error,Math.abs(edge(after,i,j)-scale*edge(before,i,j)));
+        }
+        expect(error).toBeLessThan(.00001);
+        raw.branch.dispose();raw.leaf.dispose();
       }
       if(t.kind==='great') expect(leaf!.boundingBox!.min.y).toBeGreaterThan(tiers.high-plan.floor+2.5);
       if(t.season==='spring') {

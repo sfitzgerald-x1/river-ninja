@@ -1,4 +1,4 @@
-import { BufferGeometry, Color, Float32BufferAttribute, Vector3 as V } from 'three';
+import { BufferGeometry, CatmullRomCurve3, Color, Float32BufferAttribute, Vector3 as V } from 'three';
 import { Rng } from '../../core/math';
 import { branchBrush } from './sprig';
 import { Strokes } from './trees';
@@ -60,11 +60,12 @@ export function pondCherry(seed:number) {
   const root=new V(0,-.16,0), fork=new V(-.17,.93,.87), wrist=new V(.29,1.65,2.43);
   const reach=new V(-.28,2.09,4.95);
   stroke([root,fork,wrist,new V(.16,1.56,3.68),reach],.345,true);
-  const high=new V(-.53,3.93,1.39);
-  stroke([fork,new V(-.69,2.31,.93),high],.205);
+  const leader=[fork,new V(-.69,2.31,.93),new V(-.53,3.93,1.39)];
+  stroke(leader,.205);
+  const spine=new CatmullRomCurve3(leader).getPoints(6);
   // The pond side has longer hanging sprays. Lift the bank side clear of heads.
   for(let i=0;i<16;i++) {
-    const a=i*2.4,upper=i<5,base=upper?high.clone().lerp(fork,r.range(.14,.39)):i<9?fork:i<13?wrist:reach;
+    const a=i*2.4,upper=i<5,base=upper?spine[r.int(4,5)]:i<9?fork:i<13?wrist:reach;
     const end=base.clone().add(offset(a,upper?1.76:r.range(2.17,2.99),r.range(.29,.83)));
     if(i>=13) end.z=5.64+r.range(0,.45);
     const elbow=base.clone().lerp(end,.49).add(offset(a+1.57,.19,r.range(.24,.52)));
@@ -75,13 +76,16 @@ export function pondCherry(seed:number) {
       const t=a+k*.64;
       const bend=end.clone().add(offset(t,.52,-.17));
       const overPond=bend.z>4.65&&Math.abs(bend.x)<1.6;
-      const drop=Math.min(end.y+(overPond?1.14:-.53),r.range(1.04,2.6)+(overPond?1.28:0));
-      const tip=bend.clone().add(offset(t,.29,-drop));
-      stroke([end,bend,tip],.027);
+      const drop=Math.min(bend.y+(overPond?.46:-.53),r.range(1.04,2.6)+(overPond?.95:0));
+      // Bow back toward the water. Give the long sprays their own curved
+      // twigs and place the little clusters at actual knots of the stroke.
+      const knots=[end,bend];
       for(let j=1;j<=4;j++) {
-        const p=bend.clone().lerp(tip,j*.25);
-        tuft(p,t,.38-j*.039,7,1.65);
+        const f=j*.25;
+        knots.push(bend.clone().add(offset(t+k*f,.39*Math.sin(2.5*f),-drop*f)));
       }
+      stroke(knots,overPond?.066:.044);
+      for(let j=1;j<=4;j++) tuft(knots[j+1],t,.31-j*.03,7,1.08);
     }
   }
   return finish();

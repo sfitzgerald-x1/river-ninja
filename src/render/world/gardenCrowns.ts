@@ -140,13 +140,14 @@ function highBoughs(t:BigTree) {
   return finish();
 }
 
-// Bring the skirt up gradually rather than clipping the hanging ends in a
-// horizontal plane. The cherry can hang over the pond.
+// The pond cherry grows its low branches only on the water side. Never
+// decide how high to lift a vertex by which side of the shore it lands on:
+// a single stamp (or twig ring) can straddle the edge.
 export function clearSkirt(t:BigTree,g:T.BufferGeometry) {
+  if(t.kind==='weeping') return;
   // Ground clearance only. Let whole sprays cross the rail at every LOD;
   // the shared sight shader opens the foreground, not the crown geometry.
   const p=g.attributes.position,r=bigTrunkRadius(t)+.096;
-  const {shallow:s}=plan;
   const top=wallTree(t)?gardenHeight(t):0;
   for(let i=0;i<p.count;i++) {
     const x=p.getX(i),z=p.getZ(i),h=p.getY(i);
@@ -157,10 +158,6 @@ export function clearSkirt(t:BigTree,g:T.BufferGeometry) {
       p.setY(i,root+(h-root)*(.52+.48*f));
     }
     if(h>3.4||Math.hypot(x,z)<=r) continue;
-    if(t.kind==='weeping') {
-      const u=t.x+x,v=t.z+z;
-      if(((u-s.x)/s.rx)**2+((v-s.z)/s.rz)**2<.87) continue;
-    }
     p.setY(i,lowSpray(p.getY(i),root+.01));
   }
 }
@@ -180,7 +177,16 @@ export function nearCrown(t:BigTree,kit:GardenForest,variant:number) {
   const foot=bole.attributes.position;
   for(let i=0;i<foot.count;i++) if(foot.getY(i)===0) foot.setY(i,-.12);
   for(const g of [branch,leaf]) if(g) {
-    g.scale(w,h,w);
+    if(t.kind==='weeping'&&g===leaf) {
+      // Raise the centres with the scaffold, not the ink. branchBrush
+      // stamps four corners per blossom, with a little hand-drawn skew.
+      g.scale(w,w,w);
+      const p=g.attributes.position;
+      for(let i=0;i<p.count;i+=4) {
+        const dy=(p.getY(i)+p.getY(i+1)+p.getY(i+2)+p.getY(i+3))*.25*(h/w-1);
+        for(let j=i;j<i+4;j++) p.setY(j,p.getY(j)+dy);
+      }
+    } else g.scale(w,h,w);
     if(g===branch) seatCrown(branch,r,1);
     g.rotateY(yaw).translate(0,fork,0);
     clearSkirt(t,g);
