@@ -1,6 +1,7 @@
 import { MathUtils, MeshDepthMaterial, Quaternion, Vector3, Vector4, type BufferGeometry, type Material, type Matrix4, type Object3D, type PerspectiveCamera, type Sphere } from 'three';
 import type { CharacterView } from '../../core/contract';
 import { bodySight } from '../ink/sight';
+import { nibPass } from '../ink/nib';
 import { caneFlex } from './bamboo';
 import { guardRadius, playerView } from './looseCover';
 import type { Stem } from './stems';
@@ -408,12 +409,16 @@ export class FoliageFade {
   readonly cherries = new CherryScreens();
   readonly chest = { value: new Vector4(0,0,0,0) };
   readonly fringe = { value: 0 };
+  readonly lensRadius2 = { value: 0 };
   readonly cherryScreen = { value: new Vector4(0,0,0,0) };
   updateFringe(eye:Vector3,actors:readonly CharacterView[],clearing?:Sphere) {
     // Bound the optional opening by the nearest ray touching a waiting rig,
     // including scarf and weapon. A sentry behind the lens needn't narrow it.
     const p=this.chest.value, dx=p.x-eye.x,dy=p.y-eye.y,dz=p.z-eye.z;
     const reach=Math.hypot(dx,dy,dz);
+    // Pull in with the camera. Leave at least .8 m around the entire
+    // vertical body axis, even looking down over the runner's shoulder.
+    this.lensRadius2.value=Math.max(0,Math.min(2,reach*.5,Math.hypot(dx,dz)-.8))**2;
     // The stone's clearing is screened even after its guard leaves. Its
     // bounding sphere includes one extra metre around the authored disk.
     let edge=1;
@@ -460,6 +465,10 @@ export class FoliageFade {
     material.defines = { ...material.defines, INK_FOLIAGE_FADE: 1 };
     if (card) material.defines.INK_HORIZON_CARD = 1;
     if (brush) material.defines.INK_BRUSH_LOD = 1;
+    // Never bisect trunks or canes, or cut the low pressure brush.
+    const flags=material.defines;
+    const veil=flags.INK_TREE_DOOR && !flags.WELDED && !flags.INK_CANE_TIPS && (material.alphaTest>0 || flags.INK_CROWN_END);
+    const inkPass=veil ? nibPass(material) : undefined;
     material.onBeforeCompile = (shader, renderer) => {
       compile.call(material, shader, renderer);
       shader.uniforms.groveFar = { value: far };
@@ -534,9 +543,15 @@ export class FoliageFade {
             vCaneCoverage=caneCoverage(instanceMatrix[3].xyz);
           #endif`);
       }
-      // Only leaves and grafted crown twigs get the original cut at the
-      // camera. Never bisect trunks or canes, or cut the low pressure brush.
-      const veil=tree && !cane && (material.alphaTest>0 || material.defines?.INK_CROWN_END);
+      if(inkPass) {
+        shader.uniforms.groveLens2=this.lensRadius2;
+        shader.uniforms.groveInkPass=inkPass;
+        // The post reads the foremost pigment tap even on the far side of
+        // a gap. Ease its existing nib pressure, not the colour or depth.
+        shader.fragmentShader='uniform float groveLens2; uniform bool groveInkPass;\n'+
+          shader.fragmentShader.replace('#include <tonemapping_fragment>',`if(groveInkPass) gl_FragColor.a*=1.-lensCut*(1.-canopyCoverage);
+            $&`);
+      }
       shader.fragmentShader = 'flat varying vec2 vGroveBand;\n' + (tree ? 'uniform float groveStrength;\n'+treeSight : screenDoor) + (cherry ? 'flat varying float vCherryCoverage;' : '') + (cane ? 'flat varying float vCaneCoverage;' : '') + '\n' + shader.fragmentShader.replace(shaderMain, `$&
         #ifdef INK_TREE_DOOR
           // Finish 6 is wood, 7 bamboo, 7.25 a snow-loaded cane.
@@ -548,7 +563,10 @@ export class FoliageFade {
           #endif
           // Ease only the trigger. At full strength every original Bayer
           // comparison, including the guard veto, is unchanged.
-          float openingStrength=${veil ? 'max(groveStrength,1.-smoothstep(2.25,4.,dot(groveRay,groveRay)))' : 'groveStrength'};
+          float openingStrength=groveStrength;
+          ${veil ? `float lensD2=dot(groveRay,groveRay);
+          float lensCut=groveChest.w>0. && lensD2<groveLens2 ? 1.-smoothstep(.5625*groveLens2,groveLens2,lensD2) : 0.;
+          openingStrength=max(groveStrength,lensCut);` : ''}
           float threshold=openingStrength>0. ? 1.-(1.-groveThreshold())/openingStrength : 0.;
           // A graft or spray can cross the depth plane independently of
           // its trunk. Keep the authored coverage separate from LOD.
@@ -560,7 +578,8 @@ export class FoliageFade {
           #elif defined(INK_CANE_TIPS)
             if (groveChest.w>0. && vCaneCoverage<groveThreshold() && beforePlayer(groveRay,groveChest.xyz-cameraPosition)) discard;
           #else
-            if (groveChest.w>0. && treeCoverage(-vViewPosition*mat3(viewMatrix))<threshold) discard;
+            float canopyCoverage=groveChest.w>0. && openingStrength>0. ? treeCoverage(-vViewPosition*mat3(viewMatrix)) : 1.;
+            if (canopyCoverage<threshold) discard;
           #endif
         #endif
         #ifdef INK_HORIZON_CARD
