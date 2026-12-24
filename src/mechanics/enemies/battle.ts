@@ -71,6 +71,8 @@ export interface WaveCall { groupId: number; wave: number; ids: readonly number[
 export interface ArrivalCall { groupId: number; act: number; ids: readonly number[]; caster?: number }
 /** An act with a keeper has opened in this step. The game may show it: holdEntrance() now, the keeper's own enter(), releaseEntrance() at its end. If it does not, he simply fights. */
 export interface EntranceCall { groupId: number; act: number; keeper: number }
+/** Active outside-the-ground countdown from the exact clock that resets a battle (`Battles.away()`). */
+export interface BattleAway { groupId: number; left: number; of: number; visit: number }
 /** What a step hands the game. All but `reset` and `won` are there only when there are any. `breakOff`: they fight no more, let them leave the way they came. That is whoever is left
  *  of an act's company as its keeper falls (also one called and still on the wall), and everybody left as the battle is won. Each is named once. */
 export interface BattleStep {
@@ -383,6 +385,8 @@ interface Run {
   again: boolean;
   /** s one has been GONE ALIVE: not in the sim, and not seen dead before */
   gone: number;
+  /** s spent outside on THIS trip (0 whenever inside or not counting) */
+  visit: number;
   /** those of them for whom it has started over already, until they are back; and how many there have ever been. A FAULT of the game wherever
    *  it is not 0: starting over is the net under it, not its cure. */
   away: Set<number>;
@@ -394,6 +398,7 @@ export class Battles {
   private now = 0;
   private physics: PhysicsWorld | null = null;
   private bossUntil = -Infinity;
+  private awayNow: BattleAway | null = null;
   /** BUILT FROM THE LEVEL AS LOADED, BEFORE A SAVE IS APPLIED TO IT (game/runSave.ts applySaveToLevel takes the dead out): the members are counted
    *  here, once. After it, a battle that is won would be missing from the list, its well with it, and one that is not would be won by its
    *  survivors alone. */
@@ -419,7 +424,7 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, garden, held: null, keeps, companies, active: null, idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, away: new Set<number>(), everGone: 0 }];
+      return [{ spec, garden, held: null, keeps, companies, active: null, idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -434,6 +439,7 @@ export class Battles {
     const out: BattleStep = { reset: [], won: [] };
     this.physics = ctx.physics;
     this.now = ctx.time;
+    this.awayNow = null;
     // A BOSS'S FIGHT OUTRANKS A HEART BATTLE: while one is on, every battle not yet won sleeps. One he had begun starts over as it falls
     // asleep, so no half-fought battle waits behind the boss.
     if (ctx.actors.some((a) => isBossActor(a) && (a as Member).hp!() > 0 && a.bossInfo().engaged)) this.bossUntil = ctx.time + BATTLE.wakeAfter;
@@ -552,8 +558,15 @@ export class Battles {
       }
       const p = ctx.player;
       // (with companies, the 10 s outside count only on ground of NO company: standing on a fallen company's ground is inside the battle; the Lead c274c8a6)
-      if (!spec.ground || !p || !p.alive() || onGround(spec.ground, p.pos.x, p.pos.z)) continue;
+      if (!spec.ground || !p || !p.alive() || onGround(spec.ground, p.pos.x, p.pos.z)) {
+        run.visit = 0;
+        continue;
+      }
       report.outside += ctx.dt;
+      run.visit += ctx.dt;
+      const leftNow = Math.max(0, BATTLE.outside - report.outside);
+      const visitNow = run.visit;
+      this.awayNow ??= { groupId: spec.groupId, left: leftNow, of: BATTLE.outside, visit: visitNow };
       if (report.outside < BATTLE.outside - 1e-9) continue;
       if (run.keeps) {
         this.rest(ctx, run);
@@ -561,6 +574,8 @@ export class Battles {
       }
       coven?.end(ctx, true);
       this.restart(spec.groupId);
+      // (hit 0 on the exact step it resets; next step away() returns null)
+      this.awayNow = { groupId: spec.groupId, left: 0, of: BATTLE.outside, visit: visitNow };
       out.reset.push(spec.groupId);
     }
     return out;
@@ -820,6 +835,8 @@ export class Battles {
         if (this.physics) setCompanyFallen(this.physics, groupId, i, false);
       });
       r.gone = 0;
+      r.visit = 0;
+      if (this.awayNow?.groupId === groupId) this.awayNow = null;
       Object.assign(r.report, { state: 'waiting', outside: 0 });
       if (r.report.wisps) r.report.wisps.risen = 0;
       r.coven?.forget();
@@ -841,5 +858,9 @@ export class Battles {
   }
   reports(): readonly Readonly<BattleView>[] {
     return this.runs.map((r) => r.report);
+  }
+  /** Active outside-the-ground countdown from the exact clock that resets the battle. Null when no battle is currently counting down. */
+  away(): BattleAway | null {
+    return this.awayNow ? { ...this.awayNow } : null;
   }
 }

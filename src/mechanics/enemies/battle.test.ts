@@ -527,6 +527,41 @@ describe('one fight on one ground', () => {
       expect([r.won, r.reset, b.reports()[0].state], wisps ? 'a wisp to come' : 'nobody left').toEqual(wisps ? [[], [78], 'asleep'] : [[78], [], 'won']);
     }
   });
+  it('away(): null inside, counts cumulative left and per-trip visit outside, hits 0 on the reset step then null', () => {
+    // GUARDS Battles.away() (Game shell 356c7e5a, Lead 903e1fbd)
+    const l = level(true);
+    const w = world([spawn(7801, at(0, 0, 10), PI, { groupId: 78 })], at(0, 0, 4), l), b = new Battles(l);
+    w.ninjas[0].notice(w.ctx(), w.player.pos, 'group');
+    stand(w, 4, 0.5, () => void b.step(w.ctx()));
+    expect(b.away(), 'inside ground').toBeNull();
+    // Trip 1: 7 s outside -> left ~3 s, of = 10, visit ~7 s
+    stand(w, -5, 7, () => void b.step(w.ctx()));
+    const a1 = b.away()!;
+    expect(a1.groupId).toBe(78);
+    expect(a1.of).toBe(BATTLE.outside);
+    expect(a1.left).toBeCloseTo(3, 1);
+    expect(a1.visit).toBeCloseTo(7, 1);
+    // Back inside -> null immediately, visit resets
+    stand(w, 4, 0.5, () => void b.step(w.ctx()));
+    expect(b.away(), 'back inside').toBeNull();
+    // Trip 2: 1 s outside -> left ~2 s (cumulative!), visit ~1 s (this trip only!)
+    stand(w, -5, 1, () => void b.step(w.ctx()));
+    const a2 = b.away()!;
+    expect(a2.left).toBeCloseTo(2, 1);
+    expect(a2.visit).toBeCloseTo(1, 1);
+    // Remaining ~2 s outside -> hits left = 0 on the exact reset step, then null on the next step
+    let onReset: ReturnType<Battles['away']> = null;
+    for (let i = 0; i < 60 * 4; i++) {
+      Object.assign(w.player.pos, { z: -5 });
+      w.step(emptyInput());
+      const res = b.step(w.ctx());
+      if (res.reset.includes(78)) { onReset = b.away(); break; }
+    }
+    expect(onReset?.left, 'hits 0 on reset step').toBe(0);
+    w.step(emptyInput());
+    b.step(w.ctx());
+    expect(b.away(), 'null on next step after reset').toBeNull();
+  });
   it('his first blow begins it for all: three who look away from one another, one assassinated: the others are awake in that step, and he takes no second, 20 of 20', () => {
     // GUARDS battle.ts step(): `if (struck && spec.ground ...)` (the Lead, ccbc86c6)
     for (let k = 0; k < 20; k++) {
