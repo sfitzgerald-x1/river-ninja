@@ -74,7 +74,7 @@ import { chestOf, yawToward } from '../shared/targeting';
 import { DROP, KNOCKDOWN, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { newStorm, newVolley, rainEvery, type Rain, type Storm, type Volley } from './fire';
 import { Crossing, FLIGHT, Ground } from './flight';
-import { CAGE_HALF, CLOSE, Fire, inGlade, nearestOn, nearShrine, onSteps, PALM, RAIN_LANDS, roofOver, SORCERER, terrainUnder, throwsFor, warningOf, wholeOnScreen, type Cage, type Spell } from './spells';
+import { CAGE_HALF, CLOSE, Fire, floorUnder, inGlade, nearestOn, nearShrine, onSteps, PALM, RAIN_LANDS, roofOver, SORCERER, terrainUnder, throwsFor, warningOf, wholeOnScreen, type Cage, type Spell } from './spells';
 import { beginWarp, cancelWarp, pickWarpSpot, stepWarp, WARP, warpPresence, type WarpSpotOpts, type WarpState } from './warp';
 
 const R = BODY_SIZE.ninja.radius;
@@ -326,7 +326,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { /** spells that have left him. fan: every throw, a storm and a cage's last three too */ casts: { fan: 0, ring: 0 }, /** … of them storms (rains) */ storms: 0, /** … and cages that rose */ cages: 0, /** … and times he was gone before a blow landed */ warps: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
+  readonly stats = { /** spells that have left him. fan: every throw, a storm and a cage's last three too */ casts: { fan: 0, ring: 0 }, /** … of them storms (rains) */ storms: 0, /** … and cages that rose */ cages: 0, /** … and times he was gone before a blow landed */ warps: 0, deckWarps: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
 
   constructor(
     spawn: EnemySpawn,
@@ -1474,10 +1474,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     for (const a of ctx.actors) if (a !== this && isEnemyActor(a) && a.groupId === this.groupId && ((a as { hp?(): number }).hp?.() ?? (a.alive() ? 1 : 0)) > 0) n++;
     return n;
   }
-  /** Bare dry ground at `P`, where a ring may lie with no flame on steps; else null. */
+  /** Bare dry ground at `P` (or his built floor when `deckY` is set, within 2 m of it), with no flame on steps; else null. */
   private ringGround(ctx: SimContext, P: Vec3): Vec3 | null {
-    const g = terrainUnder(ctx.physics, P);
-    return g && (ctx.physics.waterAt(P.x, P.z)?.depth ?? 0) <= 0.05 && !onSteps(ctx.physics, g, SORCERER.ring.outer) ? g : null;
+    const g = this.deckY !== null ? floorUnder(ctx.physics, P) : terrainUnder(ctx.physics, P);
+    if (!g) return null;
+    if (this.deckY !== null && Math.abs(g.y - this.deckY) > FLIGHT.cliff) return null;
+    return (ctx.physics.waterAt(P.x, P.z)?.depth ?? 0) <= 0.05 && !onSteps(ctx.physics, g, SORCERER.ring.outer) ? g : null;
   }
   /** WHICH SPELL, the one place that says so: those he may cast at a player at `P` now, the one he wants first; the next only if his mates' blows leave
    *  no room for it. Empty: none. */
@@ -1731,8 +1733,18 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.wantYaw = yawToward(this.pos, P);
     if (this.keeps) return this.go(null, 0);
     if (this.respect.state() !== 'none') return this.holdBack(ctx, P);
-    if (ctx.time >= this.holdUntil - SAME && this.flourish <= 0 && this.restLeft <= 0 && this.act === 'none' && this.tryCast(ctx, P)) return;
+    const castDue = ctx.time >= this.holdUntil - SAME && this.flourish <= 0 && this.restLeft <= 0 && this.act === 'none';
+    if (castDue && this.tryCast(ctx, P)) { this.deckStuckFor = 0; return; }
     this.keepAway(ctx, P);
+    // Built deck only (Lead 73555233): when a cast is due (waiting === 'no spell', never during cooldown), seen, and no heading for 2.0 s, warp to a clear spot on his deck in view.
+    if (this.deckY !== null && castDue && this.seen && this.waiting === 'no spell' && !this.heading) {
+      this.deckStuckFor += ctx.dt;
+      if (this.deckStuckFor >= 2.0 - 1e-6) {
+        this.deckStuckFor = 0;
+        const to = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4);
+        if (to) { this.stats.deckWarps++; this.vanish(ctx, to); }
+      }
+    } else this.deckStuckFor = 0;
   }
   /** Is there a clear line between him, hovering at x / z, and a player standing at `P`? Asked from the height at which he really hangs there, `low` m under
    *  his full one: over ground higher than the player's he sinks (SORCERER.near), and from up where he does not hang he saw over a bank that hid the player. */
@@ -2053,6 +2065,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   /** Where the player last stood: a fighter on a rock is out of his reach as one on the ground is. */
   /** Walkable high built floor height if spawned on a deck/gallery above terrain + FLIGHT.low; null on terrain. */
   private deckY: number | null = null;
+  /** s on a built deck with a cast due (`waiting === 'no spell'`) and no heading (Lead 73555233). */
+  private deckStuckFor = 0;
   private footing = -Infinity;
   private raised = 0;
   /** s he has made no headway on his way home */

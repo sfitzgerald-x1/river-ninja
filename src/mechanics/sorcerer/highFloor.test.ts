@@ -230,4 +230,18 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
     expect(s.stats.casts.fan + s.stats.casts.ring, 'casts normally').toBeGreaterThanOrEqual(5);
     expect(deckWarps, 'stall-warp never fires in ordinary fighting').toBe(0);
   });
+
+  it('12. player standing still 15 m away looking away on the 26.7 m deck (Sakura gallery case): casts a ring within 4 s instead of stalling', () => {
+    const w = arena([spawn(2167, at(8, DECK_Y, 0), -Math.PI / 2)], at(-7, DECK_Y, 0), { level: deckLevel(), maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    let ringAt = Infinity;
+    w.run(8, () => scriptedInput([], [], [], -Math.PI / 2), () => {
+      if (ringAt === Infinity && w.events('groundTell', (e) => e.ownerId === s.id && e.kind === 'fireRing').length > 0) ringAt = w.sim.time;
+      return ringAt < Infinity;
+    });
+    console.log(`[highFloor] 12. 15 m standing still looking away on deck: ringAt=${ringAt.toFixed(2)} s (bar <= 4 s)`);
+    expect(ringAt, 'opens a ring within 4 s when player stands still offscreen on deck').toBeLessThanOrEqual(4);
+  });
 });
