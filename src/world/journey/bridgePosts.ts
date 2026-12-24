@@ -1,7 +1,7 @@
 // THE LANTERN POSTS OF THE BAMBOO VALLEY's TWO PLANK BRIDGES (the user, of the picture with dark red bridges and four lantern posts each:
 // "Yes, build it like this"): the solids only; the posts, their lanterns and the red planks are drawn by the artist, from these records.
 // They stand OUTSIDE the deck's edges, 6 cm clear of them: the decks are fought on and sprinted over, so their full width stays free.
-// Nobody can stand on one or hold on to it (`Solid.slideTop`). Only added: nothing else moves or goes.
+// He may climb and stand on them. Only added: nothing else moves or goes.
 // Their ids are their own, below 0, and they lie beside their deck in the list, not at its end: a number after the last would shift with every
 // palace piece, and the palace's coping must stay the level's last solid (as for the pond's slabs, ./pondCrossing.ts).
 import type { Level, Solid } from '../../core/contract';
@@ -57,7 +57,7 @@ export const bridgePostsAfterStretch: PostStretchJob = (level, _parts, stretch) 
     const at = level.solids.findIndex((s) => s.id === b.solid);
     if (at < 0) throw new Error(`bridge posts: ${b.id}'s deck, solid ${b.solid}, is not in the level`);
     const deck = level.solids[at];
-    const posts = postBoxes(deck.box).map((box): Solid => ({ id: id--, leg: 4, box, material: 'wood', tag: BRIDGE_POSTS.tag, group: deck.group, slideTop: true }));
+    const posts = postBoxes(deck.box).map((box): Solid => ({ id: id--, leg: 4, box, material: 'wood', tag: BRIDGE_POSTS.tag, group: deck.group }));
     for (const { id: own, box: { min, max } } of posts) {
       if (taken.has(own)) throw new Error(`bridge posts: solid id ${own} is taken`);
       for (const x of [min.x, max.x]) for (const z of [min.z, max.z]) if (ph.waterAt(x, z)) throw new Error(`bridge posts: ${b.id}: water under post ${own} at (${x}, ${z})`);
