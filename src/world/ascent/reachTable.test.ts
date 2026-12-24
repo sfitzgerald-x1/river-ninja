@@ -23,34 +23,31 @@ describe('the reach table', () => {
   // level is its fresh build whatever was built before it in the process, so this test builds in any order. (The earlier pins
   // for the journey's seed 2 were taken after today's seed 2 in one process, from main's order-dependent build: 18,744 /
   // 15,192 / 9,516 surfaces then, 18,748 / 15,202 / 9,516 fresh.)
-  it('THE FIRST THREE STRETCHES: the closure reaches EXACTLY the parent\'s surfaces round forts 1–3 (Phase off), both layouts, seeds 1–3', { timeout: 1_800_000 }, () => {
-    const was = CLOSURE_OPTS.phase, wasC = CLOSURE_OPTS.crouch;
-    CLOSURE_OPTS.phase = 'never';
-    CLOSURE_OPTS.crouch = false; // (the parent's body heights: the crouched body, Sol's third re-read, is the only change — pinned below)
-    try {
-      for (const seed of [1, 2, 3]) {
+  for (const seed of [1, 2, 3])
+    it(`THE FIRST THREE STRETCHES (seed ${seed}): the closure reaches EXACTLY the parent's surfaces round forts 1–3 (Phase off), both layouts`, { timeout: 600_000 }, () => {
+      const was = CLOSURE_OPTS.phase, wasC = CLOSURE_OPTS.crouch;
+      CLOSURE_OPTS.phase = 'never';
+      try {
+        CLOSURE_OPTS.crouch = false; // (the parent's body heights: the crouched body, Sol's third re-read, is the only change — pinned below)
         const a = reachedPins(buildAscent(seed));
         const j = reachedPins(buildJourney(seed));
         console.log(`REACHED seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
         expect(a).toEqual(PARENT.today[seed]);
         expect(j).toEqual({ ...PARENT.journey[seed], 1: CAMP_PINS.standing[seed], 2: WOOD_PINS[seed], 3: RONIN_PINS[seed] });
-      }
-      // WITH THE CROUCHED BODY (the default): the same domains; every difference from the parent is a crouch-only place
-      CLOSURE_OPTS.crouch = true;
-      for (const seed of [1, 2, 3]) {
-        const a = reachedPins(buildAscent(seed));
-        const j = reachedPins(buildJourney(seed));
-        console.log(`REACHED (crouch) seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
+        // WITH THE CROUCHED BODY (the default): the same domains; every difference from the parent is a crouch-only place
+        CLOSURE_OPTS.crouch = true;
+        const ac = reachedPins(buildAscent(seed));
+        const jc = reachedPins(buildJourney(seed));
+        console.log(`REACHED (crouch) seed ${seed}: today ${JSON.stringify(ac)} | journey ${JSON.stringify(jc)}`);
         if (CROUCH_PINS) {
-          expect(a).toEqual(CROUCH_PINS.today[seed]);
-          expect(j).toEqual({ ...CROUCH_PINS.journey[seed], 1: CAMP_PINS.crouched[seed], 2: WOOD_PINS[seed], 3: RONIN_PINS[seed] });
+          expect(ac).toEqual(CROUCH_PINS.today[seed]);
+          expect(jc).toEqual({ ...CROUCH_PINS.journey[seed], 1: CAMP_PINS.crouched[seed], 2: WOOD_PINS[seed], 3: RONIN_PINS[seed] });
         }
+      } finally {
+        CLOSURE_OPTS.phase = was;
+        CLOSURE_OPTS.crouch = wasC;
       }
-    } finally {
-      CLOSURE_OPTS.phase = was;
-      CLOSURE_OPTS.crouch = wasC;
-    }
-  });
+    });
   it('WITHOUT Phase the closure reach is exactly the old one (legs 1–3 cannot move): the fixture never exceeds the shared table × the slack', () => {
     for (let r10 = -120; r10 <= 45; r10++) {
       const rise = r10 / 10;
