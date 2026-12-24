@@ -26,6 +26,7 @@ import { masterBlade } from './disciplines';
 import { model, joints, shellInk, shellGold, type Joint } from './model';
 import { masterPointZ, masterSwordScale } from './dimensions';
 import { steel, stroke, iron, laced, templePitch } from './shogun';
+import { armourSockets } from './waistPanels';
 import { Scarf } from './scarf';
 import { windAt } from '../vfx/wind';
 import { Pelt } from './pelt';
@@ -2491,6 +2492,31 @@ describe('3D character renderer', () => {
     sync();
     expect(coat(0).echo.value).toBe(0);
     renderer.dispose();
+  });
+  it('respawns a same-ID temple Shogun with his plates at rest', async () => {
+    const renderer = new InkCharacterRenderer();
+    const events = new EventBus<GameEvents>();
+    renderer.init(new T.Scene());
+    renderer.attach(events);
+    await renderer.ready;
+    const master: CharacterView = { ...hero(), kind: 'shogun', boss: 'shogun', height: 2.5, stance: 'guard' };
+    try {
+      for (let i = 0; i < 60; i++) {
+        const t = i * FIXED_DT;
+        const walk = { ...master, animTime: t, pos: { x: 0, y: 0, z: 1.6 * t }, vel: { x: 0, y: 0, z: 1.6 } };
+        renderer.sync([{ ...walk, anim: 'walk' }], FIXED_DT, t);
+      }
+      const old = renderer['actors'].get(master.id)!.rig;
+      events.emit('playerRespawn', { pos: master.pos });
+      renderer.sync([master, { ...master, id: 2 }], FIXED_DT, 1);
+      const replacement = renderer['actors'].get(master.id)!.rig;
+      const fresh = renderer['actors'].get(2)!.rig;
+      expect(replacement === old).toBe(false);
+      for (const joint of armourSockets)
+        expect(replacement.parts[joint].matrixWorld.equals(fresh.parts[joint].matrixWorld), joint).toBe(true);
+    } finally {
+      renderer.dispose();
+    }
   });
   it('isolates the temple mask, aura and cloth from the valley boss through vanish and actor reuse', async () => {
     const renderer = new InkCharacterRenderer(),
