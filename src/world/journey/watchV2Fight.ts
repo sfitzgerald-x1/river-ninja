@@ -255,6 +255,7 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
     lanes: { far: [...B.archers, O.sorcerer.id], sep: F.rules.sep },
     ground: watchV2Ground(level),
     standBy: watchV2StandBy(),
+    wandererLeaps: { id: O.ronin.id, marks: [{ low: { x: 106.2, y: 68.5, z: 523.4 }, high: { x: 97.8, y: 73.0, z: 515.5 } }] },
     well,
   };
 

@@ -560,7 +560,7 @@ export class Fire {
     const C = SORCERER.cage;
     const tellId = nextTellId(ctx, this.ownerId);
     this.cage = { centre: { ...centre }, tellId, litAt: null, lies: false, fans: C.fans.most, sides: new Map(), burned: new Map() };
-    ctx.events.emit('groundTell', { ownerId: this.ownerId, kind: 'fireCage', a: { ...centre }, radius: C.radius, halfWidth: CAGE_HALF, duration: warn + C.stands, dangerStart: warn, hurtHeight: C.hurtHeight, startTime: ctx.time, tellId, litEvent: true });
+    ctx.events.emit('groundTell', { ownerId: this.ownerId, kind: 'fireCage', a: { ...centre }, radius: C.radius, halfWidth: CAGE_HALF, duration: warn + C.stands, dangerStart: warn, hurtHeight: C.hurtHeight, startTime: ctx.time, tellId, litEvent: true , ...(this.deckY !== null ? { deckY: this.deckY } : {}) });
   }
   /** It goes along with him: told on every step on which its middle has moved. */
   moveCage(ctx: SimContext, to: Vec3): void {
