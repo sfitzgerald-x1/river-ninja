@@ -22,6 +22,7 @@ import { chestOf, yawToward } from '../shared/targeting';
 import { clearStarGuard, makeStarGuard, starEvadeView, type StarEvasion, type StarThrow } from '../shared/starGuard';
 import { COMBAT, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STAR, STEALTH } from '../shared/tuning';
 import { earsFor } from './ears';
+import { cutOffFor } from './cutOff';
 import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from './climb';
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
 import { HOLD, squadFor, type Squad, type SquadMember } from './squad';
@@ -46,6 +47,7 @@ export const NINJA_AI = {
   respawnJump: 6, // m: the perceived player moving this far in one step is a respawn / teleport (target lost)
   investigateCap: 25, // s: hard cap on walking to one investigation / search goal
   returnCap: 40, // s: hard cap on walking back to one post / patrol point
+  cutOffArrive: 0.6, // m from the point it is to hold (enemies/cutOff.ts) within which it stands
   // GUARD BOX (EnemySpawn.guardBox: a guard who stays on his own ground; the Lead's rules). A player beyond the box and out
   // of reach from inside it: he is faced from the edge for guardEdgeHold, then the blade walks home; guardLapse later he is
   // no longer noticed, in plain view or not (a noticed player does not heal). It throws at him out there only within
@@ -1542,7 +1544,7 @@ export class NinjaActor implements EnemyActor {
           break;
         case 'alert':
           if ((this.reserve !== null && this.holdsBack(ctx)) || (ctx.level.battles && standsBy(ctx.physics, this))) this.standReady(ctx); // (at its post)
-          else this.combat(ctx);
+          else if (!this.cutsOff(ctx)) this.combat(ctx);
           break;
         case 'searching':
           if ((this.reserve !== null && this.holdsBack(ctx)) || (ctx.level.battles && standsBy(ctx.physics, this))) this.standReady(ctx); // (at its post)
@@ -2716,6 +2718,44 @@ export class NinjaActor implements EnemyActor {
     // (it does not give him up by its own clock while the others are after him; where he is it has from them)
     if (this.squad!.reserve?.on) this.searchT = 0;
     else if (this.aware === 'searching' && (this.searchT += ctx.dt) >= NINJA.searchTime) this.becomeUnaware(ctx);
+  }
+  /** The point it was last told to hold (enemies/cutOff.ts); and it has found no way there: it fights then, until it is told of another. */
+  private cutOffTo: Vec3 | null = null;
+  private cutOffLost = false;
+  /** Where it is to cut the player off now; null: nowhere, it fights as ever. */
+  private cutOffPoint(ctx: SimContext): Vec3 | null {
+    const to = ctx.level.battles ? cutOffFor(ctx.physics, this.id) : null;
+    if (to !== this.cutOffTo) {
+      this.cutOffTo = to;
+      this.cutOffLost = false;
+      this.travelGoal = null; // (a new way, with a clock of its own)
+    }
+    return to && !this.cutOffLost && this.aware === 'alert' && ctx.player?.alive() && !this.squad?.turn?.holds(this.id) ? to : null;
+  }
+  /** IT CUTS HIM OFF: it runs to its point and stands there facing him, with no token and no place near him, and begins nothing. False: this step it fights. */
+  private cutsOff(ctx: SimContext): boolean {
+    const to = this.cutOffPoint(ctx);
+    if (!to || !this.grounded) return false;
+    if (this.comeIn(ctx, null)) return true;
+    this.squad!.release(this.id);
+    this.throwHold = 0;
+    if (distXZ(this.pos, to) > NINJA_AI.cutOffArrive || Math.abs(to.y - this.pos.y) > MOVE.stepHeight) {
+      // (up a stair or a climb by links, as on its way home: no pursuit token and no shout)
+      if (this.mySurface(ctx) !== surfaceAt(ctx.physics, to) && this.pursue(ctx, to, true)) return true;
+      this.role = 'hold';
+      const r = this.travel(ctx, to, NINJA.chaseSpeed, NINJA_AI.cutOffArrive / 2, NINJA_AI.returnCap);
+      if (r === 'moving') return true;
+      if (r === 'stuck') {
+        this.cutOffLost = true;
+        this.steer.resetEpisode();
+      }
+    } else {
+      this.role = 'hold';
+      this.travelGoal = null;
+      this.clearRoute();
+    }
+    this.wantYaw = yawToward(this.pos, this.lastKnown ?? ctx.player!.pos);
+    return true;
   }
   /** One of its alarm's reserve, alert or searching: 'holding' / 'joined' (tests, debug); else null. */
   reserveState(): 'holding' | 'joined' | null {
@@ -3935,6 +3975,10 @@ export class NinjaActor implements EnemyActor {
     const t = this.squad?.turn, near = t?.limit(ctx.time)?.within, p = ctx.player;
     this.mayClose = true;
     if (!t || this.dead || !p || !p.alive() || this.aware !== 'alert') return;
+    if (this.cutOffPoint(ctx)) {
+      this.mayClose = false; // (who cuts him off takes no place from those who press)
+      return;
+    }
     const d = distXZ(this.pos, p.pos);
     // (one that rests between two cuts out there asks for no place, and has none; without a limit only one who stands by is kept off)
     this.mayClose = (near === undefined || d < near + TURN.clear || (!this.unreachable && this.meleeRearm <= 0)) && t.mayPress(this.id, ctx.time, d);

@@ -13,8 +13,10 @@ import { inPicture, isPhased } from '../shared/perception';
 import { TURN, type SharedTurn } from '../shared/turn';
 import { isSorcerer } from '../sorcerer';
 import { isWisp, WispCoven, type Escort } from '../wisp';
+import { cutOffFor, setCutOff } from './cutOff';
 import { squadFor } from './squad';
 // (imported by its own path, not through ./index: the other classes import that)
+export { cutOffFor };
 
 export const BATTLE = {
   /** s outside its ground, added up over one attempt (stepping back in gives none of it back), after which it is as it was. */
@@ -82,6 +84,11 @@ export const GARDEN = {
   engagedFallbackSec: 5,
   /** (`mains` with `ends: 'all'`) so many of the others, or fewer, do not keep the act open once its mains are down: they run. */
   stragglers: 2,
+  /** (an act's `holds`) CUT OFF: a point is held only while the player is at least, and at most, so many m from it (nearer: whoever holds it engages him); at most so many are held at once,
+   *  one of the fodder each, and one of those who fight is always left free, so it is never a closed ring. */
+  holdMinDist: 3.5,
+  holdMaxDist: 18,
+  holdMaxCount: 3,
   /** (shared/turn.ts: at most so many press within so many m, keeper and lieutenant among them, the rest hold the ring; s between hits of different enemies) */
   maxPressing: TURN.pressing.max,
   pressWithin: TURN.pressing.within,
@@ -110,8 +117,9 @@ export interface ActLater {
     | { readonly kind: 'engagedOn'; readonly id: number; readonly box: Box3; readonly fallbackSec?: number }
     | { readonly kind: 'allFallen'; readonly ids: readonly number[] };
 }
-/** `mains`: the act is over when all of these have fallen, not its keeper alone; whoever else is left then runs. `maxAlive`: how many of the acts' people are up at once. */
-export type GardenActV3 = GardenActV2 & { mains?: readonly number[]; maxAlive?: number; swell?: ActSwell; refill?: ActRefill; later?: readonly ActLater[] };
+/** `mains`: the act is over when all of these have fallen, not its keeper alone; whoever else is left then runs. `maxAlive`: how many of the acts' people are up at once.
+ *  `holds` (not in contract.ts yet: STAIR_HEADS.md): stair heads, bridges and feet of climbs (each a feet position) that fodder off its turn takes and holds in his view (Battles.cutOffs). Absent: nobody does. */
+export type GardenActV3 = GardenActV2 & { holds?: readonly Vec3[]; mains?: readonly number[]; maxAlive?: number; swell?: ActSwell; refill?: ActRefill; later?: readonly ActLater[] };
 export type GardenBattleV3 = Omit<GardenBattleV2, 'acts'> & { hides?: readonly HidePlace[]; acts?: GardenActV3[] };
 /** Has it any of those fields? Only then does anything of them run. */
 const isV3 = (a: GardenActV3 | undefined): boolean => !!a && (!!a.mains?.length || a.maxAlive !== undefined || !!a.swell || !!a.refill || !!a.later?.length);
@@ -378,6 +386,11 @@ class Garden {
   /** Between two acts: the keeper (or everybody) of the open one is down and the next has not come. All its grounds are its ground then, and no clock runs. */
   between(): boolean {
     return this.quarters && this.fellT !== null;
+  }
+  /** The points of the open act that are to be held (`holds`); undefined: it names none, or it is over. */
+  holds(): readonly Vec3[] | undefined {
+    const at = this.act > 0 && this.fellT === null ? this.acts[this.act - 1].holds : undefined;
+    return at?.length ? at : undefined;
   }
   private roster(k: number): number[] {
     return [...this.stock(k), ...(this.acts[k] ? reservesOf(this.acts[k]) : [])];
@@ -971,6 +984,8 @@ interface Run {
   partsOff: Set<number>;
   /** members whose company waits (setCompanyWaits) */
   idle: Set<number>;
+  /** (an act's `holds`) who holds which point (cutOff.ts) */
+  cutOff: Map<number, Vec3>;
   /** (keeps) `on`: it has come to rest since it was last fought, and its wisps stay as they are; `fallen`: how many were down then */
   rested: { on: boolean; fallen: number };
   /** who stood by and has joined in this attempt: he does so no more */
@@ -1053,7 +1068,7 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, garden, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), fodderIds: new Set(level.spawns.enemies.filter((e) => e.groupId === spec.groupId && e.fodder === true).map((e) => e.id)), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), bladesHeld: false, fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, passageT: 0, toldT: 0, passageRefill: 0, passageRefillT: 0, passageSpent: false, away: new Set<number>(), everGone: 0 }];
+      return [{ spec, garden, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), cutOff: new Map<number, Vec3>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), fodderIds: new Set(level.spawns.enemies.filter((e) => e.groupId === spec.groupId && e.fodder === true).map((e) => e.id)), report, coven, escorts, lost: false, began: -Infinity, standing: new Set<number>(), bladesHeld: false, fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, passageT: 0, toldT: 0, passageRefill: 0, passageRefillT: 0, passageSpent: false, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -1176,6 +1191,7 @@ export class Battles {
       // he has died: it is lost, also when the last one falls with him, until the game's rewind restarts it; its wisps go
       if (!ctx.player?.alive()) run.lost = true;
       if (run.lost) {
+        this.dropCutOffs(ctx.physics, run);
         coven?.end(ctx, true);
         continue;
       }
@@ -1198,6 +1214,7 @@ export class Battles {
         if (off?.length) (out.breakOff ??= []).push({ groupId: spec.groupId, ids: off });
         continue;
       }
+      if (garden?.holds() || run.cutOff.size) this.cutOffs(ctx, run, left);
       // (deferred groundWhileAlive parts — e.g. Autumn's pagoda archers in acts[2].company — must already be off in Spring/Summer before they arrive, and on as soon as they do)
       this.syncDeferredParts(ctx.physics, run, left);
       const p = ctx.player, inside = !!p && onActiveGround(ctx.physics, spec, p.pos.x, p.pos.z, p.pos.y);
@@ -1518,9 +1535,49 @@ export class Battles {
     }
     squadFor(ctx.physics, run.spec.groupId).turn?.setFodderView(out, seen, ctx.time);
   }
-  /** Nobody of this battle stands by, and no company of it waits. */
+  /** FODDER OFF ITS TURN CUTS HIM OFF (an act's `holds`), each step of a fight that has any: a point in the player's view, neither too near him nor too far, goes to the nearest of them who is free, and he
+   *  keeps it from step to step. He gives it up as the player comes near it or him or has it out of view, and for good (in this attempt) once he is hurt: from then on he fights. */
+  private cutOffs(ctx: SimContext, run: Run, left: readonly Member[]): void {
+    const p = ctx.player, { garden } = run, holds = garden?.holds();
+    if (!garden || !holds || !p?.alive()) return this.dropCutOffs(ctx.physics, run);
+    const turn = squadFor(ctx.physics, run.spec.groupId).turn;
+    const free = new Set(holds.filter((h) => {
+      const d = distXZ(h, p.pos);
+      return d >= GARDEN.holdMinDist && d <= GARDEN.holdMaxDist && inPicture(ctx, { x: h.x, y: h.y + 1, z: h.z });
+    }));
+    const fodder = left.filter((a) => run.fodderIds.has(a.id) && !run.spec.lanes?.far.includes(a.id) && !standsBy(ctx.physics, a) && !run.idle.has(a.id) && garden.activeInAct(a.id));
+    const able = new Map<number, Member>();
+    for (const a of fodder) if (!turn?.holds(a.id) && !this.hurt(run, a) && distXZ(a.pos, p.pos) >= GARDEN.holdMinDist) able.set(a.id, a);
+    const most = Math.min(free.size, GARDEN.holdMaxCount, Math.max(0, fodder.length - 1));
+    let kept = 0;
+    for (const [id, h] of run.cutOff) {
+      if (kept < most && able.has(id) && free.has(h)) {
+        kept++;
+        able.delete(id);
+        free.delete(h);
+        continue;
+      }
+      run.cutOff.delete(id);
+      setCutOff(ctx.physics, id, null);
+    }
+    for (const h of free) {
+      if (run.cutOff.size >= most) break;
+      let best: Member | null = null;
+      for (const a of able.values()) if (!best || distXZ(a.pos, h) < distXZ(best.pos, h)) best = a;
+      if (!best) break;
+      able.delete(best.id);
+      run.cutOff.set(best.id, h);
+      setCutOff(ctx.physics, best.id, h);
+    }
+  }
+  private dropCutOffs(world: PhysicsWorld, run: Run): void {
+    for (const id of run.cutOff.keys()) setCutOff(world, id, null);
+    run.cutOff.clear();
+  }
+  /** Nobody of this battle stands by, no company of it waits, and nobody holds a point. */
   private dismiss(world: PhysicsWorld, run: Run): void {
     this.thaw(world, run, this.now);
+    this.dropCutOffs(world, run);
     for (const { id } of run.spec.standBy ?? []) setStandsBy(world, id, false);
     run.standing.clear();
     if (run.bladesHeld) squadFor(world, run.spec.groupId).turn?.setBladesHold(false);
