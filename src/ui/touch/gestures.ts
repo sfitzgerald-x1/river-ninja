@@ -25,6 +25,7 @@ export class Gestures {
   private readonly owners = new Map<Button, number>();
   private readonly look = { id: null as number | null, x: 0, y: 0, dragging: false, restart: false };
   private hold?: ReturnType<typeof setTimeout>;
+  private entrance = false;
   private rim = false;
   private pushed = false;
   private doubled = false;
@@ -33,6 +34,7 @@ export class Gestures {
   constructor(private input: Pick<Input, 'setVirtual' | 'addLook'>, private sensitivity: number) {}
 
   start(id: number, x: number, y: number, role: 'stick' | 'look' | 'restart' | Button) {
+    if (this.entrance && role !== 'stick') return;
     if (role === 'stick') {
       const s = this.stick;
       if (s.id !== null) return;
@@ -69,10 +71,11 @@ export class Gestures {
       const dx = x - s.x, dy = y - s.y;
       const length = Math.hypot(dx, dy);
       const radius = Math.min(length, RADIUS);
-      const strength = Math.max(0, radius - DEAD_ZONE) / (RADIUS - DEAD_ZONE);
       const norm = length || 1;
       s.dx = dx * radius / norm;
       s.dy = dy * radius / norm;
+      if (this.entrance) return; // track the thumb without moving, sprinting or counting pushes
+      const strength = Math.max(0, radius - DEAD_ZONE) / (RADIUS - DEAD_ZONE);
       this.move.x = dx * strength / norm;
       this.move.y = -dy * strength / norm;
       // A push has to return near neutral (or lift) before it can count again.
@@ -155,6 +158,20 @@ export class Gestures {
     this.publish();
     this.down.pause = false;
     this.publish();
+  }
+
+  /** Only a still-live stick can carry across a shot. Never replay the finger that skipped it. */
+  setEntrance(active: boolean) {
+    if (active === this.entrance) return;
+    this.entrance = active;
+    const s = this.stick;
+    if (active) {
+      const id = s.id;
+      this.reset();
+      s.id = id;
+    } else if (s.id !== null) {
+      this.drag(s.id, s.x + s.dx, s.y + s.dy, performance.now());
+    }
   }
 
   reset() {

@@ -36,6 +36,9 @@
 .rn-touch-fullscreen { right: calc(64px + env(safe-area-inset-right, 0px)); }
 .rn-touch[hidden] + .rn-touch-fullscreen,
 .rn-touch-fullscreen:not(.exit) .shrink, .rn-touch-fullscreen.exit .expand { display: none; }
+/* Return in place. Hit targets are live from the first frame, including a held stick. */
+.rn-touch.returning, .rn-touch.returning + .rn-touch-fullscreen { animation: rn-touch-return 160ms ease-out; }
+@keyframes rn-touch-return { from { opacity: 0; } to { opacity: 1; } }
 /* Keep the caption inside the same button so tapping the word also opens the menu. */
 .rn-touch-pause span {
   position: absolute;
