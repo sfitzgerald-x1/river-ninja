@@ -46,7 +46,7 @@ export const OPENING_TIMES = {
 } as const;
 
 /** Natural heavy walk speeds from Characters (m/s). */
-export const OPENING_SHOGUN_WALK = { flat: 1.6, stairXZ: 0.8, stairY: 0.8 * (10 / 12.3) } as const;
+export const OPENING_SHOGUN_WALK = { flat: 1.6, stairXZ: 0.52, stairY: 0.52 * (10 / 12.3) } as const;
 
 /** Build the Shogun's Shot D walk waypoints from his natural heavy pace (Characters `99de6208`), relative to his `gate` ground point (z = 891). */
 export function openingShogunWalk(gate: Vec3): readonly { readonly pos: Vec3; readonly at: number }[] {
@@ -54,8 +54,8 @@ export function openingShogunWalk(gate: Vec3): readonly { readonly pos: Vec3; re
   const stairDur = OPENING_TIMES.d - flatEnd; // 1.375 s
   const stairZ0 = 18.6; // z = 909.6 (from gate z = 891): high enough above the shut gate
   const stairY0 = (10 * 9.6) / 12.3; // y = floor + 10*(909.6 - 900)/12.3 = floor + 7.805
-  const dz = OPENING_SHOGUN_WALK.stairXZ * stairDur; // 1.10 m -> z = 910.7
-  const dy = OPENING_SHOGUN_WALK.stairY * stairDur; // 0.894 m
+  const dz = OPENING_SHOGUN_WALK.stairXZ * stairDur; // 0.715 m -> z = 910.315
+  const dy = OPENING_SHOGUN_WALK.stairY * stairDur; // 0.581 m
   return [
     { pos: { x: gate.x, y: gate.y, z: gate.z }, at: OPENING_TIMES.cAppear },
     { pos: { x: gate.x, y: gate.y, z: gate.z + 5 }, at: flatEnd },
