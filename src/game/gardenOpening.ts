@@ -40,27 +40,29 @@ export const OPENING_TIMES = {
   cVanish: 3.6,
   /** Shot C2: appears before the temple's gate. */
   cAppear: 4.2,
-  /** Shot D: walks at 1.60 m/s flat (4.2..7.325 s, clears gate z=895 at 6.70 s -> gate shuts at 6.80 s), then climbs visible upper stairs at 0.80 m/s XZ / 0.6504 m/s Y until 8.70 s. */
-  gateShut: 6.8,
-  d: 8.7,
+  /** Shot D: walks continuously from gate (z=893) at 1.60 m/s flat through z=895 to stair foot z=900 (4.2..8.575 s, grille shuts at 7.6 s),
+   *  then climbs the lowest steps at 0.52 m/s XZ / 0.422764 m/s Y until 9.70 s (zero jump). */
+  gateShut: 7.6,
+  d: 9.7,
 } as const;
 
 /** Natural heavy walk speeds from Characters (m/s). */
 export const OPENING_SHOGUN_WALK = { flat: 1.6, stairXZ: 0.52, stairY: 0.52 * (10 / 12.3) } as const;
+/** Where the great temple stairs begin (z = 900, templeCourt.ts). */
+const TEMPLE_STAIR_FOOT_Z = 900;
 
-/** Build the Shogun's Shot D walk waypoints from his natural heavy pace (Characters `99de6208`), relative to his `gate` ground point (z = 891). */
+/** Build the Shogun's Shot D walk waypoints from his natural heavy pace (Characters `86b02ab7`, Captain `2d098201`),
+ *  with zero hidden jump: walks continuously from `gate` (z = 893) to the stair foot (z = 900) and climbs the lowest steps. */
 export function openingShogunWalk(gate: Vec3): readonly { readonly pos: Vec3; readonly at: number }[] {
-  const flatEnd = OPENING_TIMES.cAppear + 5 / OPENING_SHOGUN_WALK.flat; // 4.2 + 3.125 = 7.325 s
-  const stairDur = OPENING_TIMES.d - flatEnd; // 1.375 s
-  const stairZ0 = 18.6; // z = 909.6 (from gate z = 891): high enough above the shut gate
-  const stairY0 = (10 * 9.6) / 12.3; // y = floor + 10*(909.6 - 900)/12.3 = floor + 7.805
-  const dz = OPENING_SHOGUN_WALK.stairXZ * stairDur; // 0.715 m -> z = 910.315
-  const dy = OPENING_SHOGUN_WALK.stairY * stairDur; // 0.581 m
+  const flatDist = Math.max(0, TEMPLE_STAIR_FOOT_Z - gate.z); // 900 - 893 = 7.0 m
+  const flatEnd = OPENING_TIMES.cAppear + flatDist / OPENING_SHOGUN_WALK.flat; // 4.2 + 4.375 = 8.575 s
+  const stairDur = Math.max(0, OPENING_TIMES.d - flatEnd); // 1.125 s
+  const dz = OPENING_SHOGUN_WALK.stairXZ * stairDur; // 0.585 m -> z = 900.585 (~2 treads up)
+  const dy = OPENING_SHOGUN_WALK.stairY * stairDur; // 0.476 m
   return [
     { pos: { x: gate.x, y: gate.y, z: gate.z }, at: OPENING_TIMES.cAppear },
-    { pos: { x: gate.x, y: gate.y, z: gate.z + 5 }, at: flatEnd },
-    { pos: { x: gate.x, y: gate.y + stairY0, z: gate.z + stairZ0 }, at: flatEnd },
-    { pos: { x: gate.x, y: gate.y + stairY0 + dy, z: gate.z + stairZ0 + dz }, at: OPENING_TIMES.d },
+    { pos: { x: gate.x, y: gate.y, z: gate.z + flatDist }, at: flatEnd },
+    { pos: { x: gate.x, y: gate.y + dy, z: gate.z + flatDist + dz }, at: OPENING_TIMES.d },
   ];
 }
 
@@ -92,13 +94,22 @@ const UNDER_FLOOR = 0.1;
 export function openingFromPlan(level: Level): OpeningPlaces {
   const { floor, seal, opening } = GARDEN_PLAN, up = palaceLift(level), ground = floor + up, t = opening.trigger;
   const lifted = ([x, y, z]: readonly [number, number, number]): Vec3 => ({ x, y: y + up, z });
-  const [a, b, c1, c2, dRaw] = opening.shots.map((s): OpeningShot => ({
+  const [a, b, c1, c2Raw, dRaw] = opening.shots.map((s): OpeningShot => ({
     until: s.until,
     camPos: s.camPos.map(lifted),
     lookAt: s.lookAt.map(lifted),
     ...('fov' in s && s.fov !== undefined ? { fov: s.fov } : {}),
   }));
-  const d: OpeningShot = { ...dRaw, until: OPENING_TIMES.d };
+  // Shot C2 re-forms at z = 893 (2 m before the gate) so Shot D walks continuously through the gate and onto the lowest stairs with zero jump.
+  const c2: OpeningShot = { ...c2Raw, camPos: [lifted([0, 70.2, 886.8])], lookAt: [lifted([0, 69.5, 893])] };
+  // Shot D hangs low and tilts up gently so the Shogun stays whole from helmet horns to soles in the lower third, with the open gate, falling grille, and stairs above him.
+  const d: OpeningShot = {
+    ...dRaw,
+    until: OPENING_TIMES.d,
+    camPos: [lifted([0, 69.0, 882.5]), lifted([0, 69.0, 884.5])],
+    lookAt: [lifted([0, 69.9, 895.0]), lifted([0, 70.5, 895.0])],
+    fov: 46,
+  };
   const rawGate = (opening as { gate?: typeof DEFAULT_OPENING_GATE }).gate ?? DEFAULT_OPENING_GATE;
   const gateShot: OpeningGateShot = {
     group: rawGate.group,
