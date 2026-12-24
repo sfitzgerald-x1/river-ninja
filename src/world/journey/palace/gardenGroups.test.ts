@@ -96,9 +96,11 @@ describe('the four groups of the garden', () => {
     expect(wrong).toEqual([]);
   });
 
-  it('the doors are shut, each by two leaves, and the keepers stand behind them on their own ground', () => {
+  it('the doors are shut, each by two leaves or by the round stone, and the keepers stand behind them on their own ground', () => {
     for (const g of GROUPS) {
-      expect(S.doors[g].leaves.length, `door ${g}`).toBe(2);
+      // (winter's is one round stone, laid in courses)
+      if (g === 4) expect(S.doors[g].leaves.length, 'the stone').toBeGreaterThan(8);
+      else expect(S.doors[g].leaves.length, `door ${g}`).toBe(2);
       expect(on(S.grounds[g], S.doors[g].inside), `inside ${g}`).toBe(true);
     }
     for (const g of [1, 2, 4] as const) {

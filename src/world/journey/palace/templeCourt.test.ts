@@ -98,11 +98,17 @@ describe("the temple's garden, its walls (seed 1)", () => {
     const mine = [...C.added, ...C.changed], bad: string[] = [];
     const flight = new Map(C.stairs.flatMap((f) => f.steps.map((s) => [s.id, f.name] as const)));
     const over = (a: Solid, b: Solid, k: 'x' | 'y' | 'z') => Math.min(a.box.max[k], b.box.max[k]) - Math.max(a.box.min[k], b.box.min[k]);
+    /** is `q` outside the round tower `c`, or less than 0.25 m in it? */
+    const beside = (c: Solid, q: Solid) => {
+      const x = (c.box.min.x + c.box.max.x) / 2, z = (c.box.min.z + c.box.max.z) / 2;
+      return c.tag === 'summer-tower' && Math.hypot(Math.max(q.box.min.x - x, 0, x - q.box.max.x), Math.max(q.box.min.z - z, 0, z - q.box.max.z)) > (c.box.max.x - c.box.min.x) / 2 - 0.25;
+    };
     for (let i = 0; i < mine.length; i++)
       for (let j = i + 1; j < mine.length; j++) {
         const [a, b] = [mine[i], mine[j]];
         if (flight.has(a.id) && flight.get(a.id) === flight.get(b.id)) continue;
         if (a.tag === 'garden-rock' && b.tag === 'garden-rock' && Math.hypot(a.box.min.x + a.box.max.x - b.box.min.x - b.box.max.x, a.box.min.z + a.box.max.z - b.box.min.z - b.box.max.z) < 4) continue; // (the two crossed boxes of one cover rock)
+        if (beside(a, b) || beside(b, a)) continue; // (in the corner of the round tower's box, or no deeper in its wall than a tread's end)
         if (over(a, b, 'x') > 0.02 && over(a, b, 'y') > 0.02 && over(a, b, 'z') > 0.02) bad.push(`${show(a)} — ${show(b)}`);
       }
     expect(bad).toEqual([]);
@@ -165,7 +171,8 @@ describe("the temple's garden, its walls (seed 1)", () => {
         for (let z = z0 + 0.05; z < z1; z += 0.2) {
           const tread = Math.max(...f.steps.filter((s) => x > s.box.min.x && x < s.box.max.x && z > s.box.min.z && z < s.box.max.z).map((s) => s.box.max.y));
           if (!Number.isFinite(tread)) continue;
-          const over = near.find((s) => x > s.box.min.x && x < s.box.max.x && z > s.box.min.z && z < s.box.max.z && s.box.max.y > tread + EPS && s.box.min.y < tread + 2 - EPS);
+          const over = near.find((s) => x > s.box.min.x && x < s.box.max.x && z > s.box.min.z && z < s.box.max.z && s.box.max.y > tread + EPS && s.box.min.y < tread + 2 - EPS
+            && !(s.tag === 'summer-tower' && Math.hypot(x - (s.box.min.x + s.box.max.x) / 2, z - (s.box.min.z + s.box.max.z) / 2) > (s.box.max.x - s.box.min.x) / 2 - 0.25));
           if (over) bad.push(`${f.name} at (${x.toFixed(2)}, ${tread.toFixed(2)}, ${z.toFixed(2)}): under or in ${show(over)}`);
         }
     }

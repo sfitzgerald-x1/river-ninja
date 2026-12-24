@@ -158,7 +158,7 @@ export function groupStage(level: Level): GardenGroups | null {
         ...C[3].posted.map((id, i) => { const [to, round] = stands[i]; return come(id, high(ax + 4.2, doorZ), high(...to), EAST, i * 0.7, { by: round ? [out, corner] : [out] }); }),
       ],
       // (straight through the door, then to the side)
-      4: [come(3103, by(4, -2.2, -3), by(4, -3.4, 2.6), EAST, 0.8, { by: [by(4, -2.2, 0.8)] }), come(3104, by(4, 2.4, -3.6), by(4, 4.4, 3), EAST, 1.6, { by: [by(4, 2.4, 0.8)] })],
+      4: [come(3103, by(4, -2, -3), by(4, -3.4, 3), EAST, 0.8, { by: [by(4, -2, 1.4)] }), come(3104, by(4, 2, -3.6), by(4, 4.4, 3), EAST, 1.6, { by: [by(4, 2, 1.4)] })],
     },
     descents: ((all) => ({ 1: [], 2: all.filter((d) => d.group === 2), 3: all.filter((d) => d.group === 3), 4: all.filter((d) => d.group === 4) }))(gardenDescents(level)),
     // (between the river and the tower, all within its archers' 40 m: whoever hunts him comes under their bows, the Mechanics Lead)
