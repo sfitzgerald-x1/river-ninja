@@ -475,7 +475,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** COMING DOWN: the deepest drop this step's own walk may take (moveTo sets it; every update starts at maxDrop). */
   protected dropLimit: number = BANDIT_AI.maxDrop;
   /** It last stood on a solid's top (a block, a deck), not on terrain. */
-  private onSolid = false;
+  protected onSolid = false;
   /** The height its feet last STOOD at: how far below it he is never counts its own jump. */
   private stoodY = -Infinity;
   /** s it has stood above him without a break; on a ledge (trackLedge). */
@@ -2802,7 +2802,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   private goes: { x: number; z: number; t: number } | null = null;
 
   /** Off the way, and the question it waits on is dropped with it: a held one would answer for a place he has left. */
-  private dropWay(): void {
+  protected dropWay(): void {
     this.way = null;
     this.toMap = null;
     this.replan = null;
@@ -2819,31 +2819,32 @@ export class BanditActor implements EnemyActor, HoldMember {
    * leads off its side. True when this step's walking is done; false: everything as if there were no way. Only a player above
    * its reach is ever asked about; with him on its level this does nothing and makes nothing.
    * One it does not perceive but has been told of, or lost, counts where it believes him (knownPlace): the way to THAT place.
+   * `walks` false: everything up to the answer and no step along it (asksWay).
    */
-  private takeWayUp(ctx: SimContext, t: { actor: Actor; at: Vec3 } | null): boolean {
+  private takeWayUp(ctx: SimContext, t: { actor: Actor; at: Vec3 } | null, walks = true): boolean {
     const at = t ? t.at : this.knownPlace(ctx);
     if (!at) {
       this.dropWay();
       return false;
     }
-    if (this.deckRule && this.findsWays() && this.onDeck(ctx, t, at)) {
-      const done = this.deckWay(ctx, t, at);
+    if (this.deckRule && this.walksWays() && this.onDeck(ctx, t, at)) {
+      const done = this.deckWay(ctx, t, at, walks);
       if (done !== null) return done;
     }
     const dy = at.y - this.pos.y;
     // (under a player on a roof it goes by a way from anywhere on the steps: knocked off it there, or held up by a mate, it stood too low to
     // strike and too high to count as below him)
-    const above = dy > BANDIT_AI.overhead || (dy > MOVE.stepHeight && this.grounded && this.onSolid && !!t && t.actor.view().grounded && this.standsHigh(ctx, at));
+    const above = dy > BANDIT_AI.overhead || (dy > MOVE.stepHeight && this.grounded && this.onSolid && !!t && t.actor.view().grounded && this.standsHigh(ctx, at)) || this.outOfSwing(at, dy);
     // (its height counts where it STANDS: a hop beside the stair does not bring it up to him)
     const to = this.way?.at ?? this.replan?.at;
     if (to && ((this.grounded && dy <= BANDIT_AI.swingDy && !this.stillClimbs(dy)) || (!above && dist3(at, to) > BANDIT_AI.wayMoved))) this.dropWay();
     if (!this.way && !above && !this.replan) {
       this.dropWay();
       if (dy <= BANDIT_AI.swingDy) this.wayLost = 0;
-      if (this.wayRefused && dist3(at, this.wayRefused.at) > BANDIT_AI.wayMoved) this.wayRefused = null;
+      if (this.wayRefused && this.leftPlace(at, this.wayRefused)) this.wayRefused = null;
       return false;
     }
-    if (!this.findsWays()) {
+    if (!this.walksWays()) {
       this.dropWay();
       return false;
     }
@@ -2862,7 +2863,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (stale) this.replan ??= { at: { ...this.way!.at }, until: Infinity };
     const no = this.wayRefused;
     // (on a roof 3 m wide he never moves on by wayMoved: there a no, or a few shoves off the stair, hold for wayRetry s only)
-    if (no && ((no.high && ctx.time >= no.t + BANDIT_AI.wayRetry) || no.gen !== gen || no.high !== high || dist3(at, no.at) > BANDIT_AI.wayMoved || (no.from && distXZ(this.pos, no.from) > BANDIT_AI.wayMoved))) {
+    if (no && ((no.high && ctx.time >= no.t + BANDIT_AI.wayRetry) || no.gen !== gen || no.high !== high || this.leftPlace(at, no) || (no.from && distXZ(this.pos, no.from) > BANDIT_AI.wayMoved))) {
       this.wayRefused = null;
       this.wayLost = 0;
     }
@@ -2885,6 +2886,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     if ((above || this.replan) && !this.wayRefused && (!this.way || stale || dist3(at, this.way.at) > BANDIT_AI.wayMoved)) this.askWay(ctx, at, t ? t.actor : null, gen, high);
     else this.wayAsk.held = this.second = null;
+    if (!walks) return false;
     if (this.way && t && this.strikesFromStair(ctx, this.way, at)) return true;
     if (this.way) return this.walkWay(ctx, this.way, at);
     if (this.toMap?.there && (this.wayAsk.held || this.second)) {
@@ -2898,6 +2900,30 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.jumpWish = false;
     this.wantYaw = yawToward(this.pos, at);
     return true;
+  }
+  /** What takeWayUp and deckWay know by now of the place `at`: he is on a way (or keeps to an old one until the answer comes); they have found
+   *  none; or it is open: not asked yet, or still searching. It only reads. */
+  protected wayTo(at: Readonly<Vec3>): 'way' | 'none' | 'open' {
+    if (this.way || this.replan) return 'way';
+    return this.wayRefused && !this.leftPlace(at, this.wayRefused) ? 'none' : 'open';
+  }
+  /** The question put, or put again, by takeWayUp's own rules, without a step along the way it finds. Is there one now? (The higher map may have
+   *  him walk to the nearest floor it knows, as ever, before it can be asked at all.) */
+  protected asksWay(ctx: SimContext, t: { actor: Actor; at: Vec3 } | null): boolean {
+    this.takeWayUp(ctx, t, false);
+    return this.way !== null;
+  }
+  /** Is `at` another place than the one a no was about? (`no.from` null: his own legs gave the way up, or the search had no proof) */
+  protected leftPlace(at: Readonly<Vec3>, no: { readonly at: Vec3; readonly from: Vec3 | null }): boolean {
+    return dist3(at, no.at) > BANDIT_AI.wayMoved;
+  }
+  /** (the lieutenant's: a player `dy` over him, less than BANDIT_AI.overhead, below whom he has stood in vain) */
+  protected outOfSwing(_at: Readonly<Vec3>, _dy: number): boolean {
+    return false;
+  }
+  /** On a raised walk, he on the player's height and more than a swing away: does a rail or an edge bar the straight line to him? */
+  protected railBetween(ctx: SimContext, t: { actor: Actor; at: Vec3 }, d: number): boolean {
+    return this.deckRule && d > BANDIT_AI.swingStart && this.walksWays() && this.onDeck(ctx, t, t.at) && this.barredAhead(ctx, t.at, d);
   }
   /** The map that keeps one floor a place: the higher one for a player `high` over the ground. */
   private firstMap(ctx: SimContext, high: boolean): GroundPlanner {
@@ -2957,9 +2983,9 @@ export class BanditActor implements EnemyActor, HoldMember {
    * ON A RAISED WALK (a deck over open ground, under him or under the player) the straight line leads to a rail, up the wrong flight or under the
    * deck. So whenever he makes no headway there, the player above, below or level, he asks the map with two floors a place, and keeps the way until
    * he is beside him. True: this step's walking is done; false: he fights and walks as without a way, and nobody else is asked; null: there is
-   * none (kept as every no is), and all is as it is without this rule.
+   * none (kept as every no is), and all is as it is without this rule. (`walks`: as in takeWayUp)
    */
-  private deckWay(ctx: SimContext, t: { actor: Actor; at: Vec3 } | null, at: Readonly<Vec3>): boolean | null {
+  private deckWay(ctx: SimContext, t: { actor: Actor; at: Vec3 } | null, at: Readonly<Vec3>, walks: boolean): boolean | null {
     const dy = at.y - this.pos.y;
     const d = distXZ(this.pos, at);
     const level = Math.abs(dy) <= BANDIT_AI.swingDy;
@@ -2977,7 +3003,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     const need = !!this.replan || !!this.wayAsk.held || (!(level && d <= BANDIT_AI.swingStart) && (!level || slow || barred));
     if (!w && !need) {
       this.second = null;
-      if (this.wayRefused && dist3(at, this.wayRefused.at) > BANDIT_AI.wayMoved) this.wayRefused = null;
+      if (this.wayRefused && this.leftPlace(at, this.wayRefused)) this.wayRefused = null;
       return false;
     }
     const high = this.standsHigh(ctx, at);
@@ -2986,7 +3012,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     const no = this.wayRefused;
     if (no) {
       const over = ctx.time >= no.t + BANDIT_AI.wayRetry + (this.id % DECK.spread) * DECK.retry;
-      if (!over && no.gen === gen && no.high === high && dist3(at, no.at) <= BANDIT_AI.wayMoved && !(no.from && distXZ(this.pos, no.from) > BANDIT_AI.wayMoved)) return null;
+      if (!over && no.gen === gen && no.high === high && !this.leftPlace(at, no) && !(no.from && distXZ(this.pos, no.from) > BANDIT_AI.wayMoved)) return null;
       this.wayRefused = null;
       this.wayLost = 0;
     }
@@ -3001,6 +3027,7 @@ export class BanditActor implements EnemyActor, HoldMember {
         if (this.wayRefused !== null) return null;
       }
     }
+    if (!walks) return false;
     const on = this.way;
     if (on) return (t !== null && this.strikesFromStair(ctx, on, at)) || this.walkDeck(ctx, on, at, d, level);
     if (this.replan) {
@@ -3302,9 +3329,17 @@ export class BanditActor implements EnemyActor, HoldMember {
     return true;
   }
   /** May it ask a planner of its own for a way (up to him, or home)? Never in a Bandit King's squad (pursuing or not), never a
-   *  squad's leader (the lieutenant has his own rule for a perch). */
+   *  squad's leader (the lieutenant walks ways to the player only: walksWays). */
   private findsWays(): boolean {
     return !KING_OF_SQUAD.has(this.squad!) && !(this as unknown as Partial<SquadLeader>).besieged;
+  }
+  /** May it go by such ways to the PLAYER (takeWayUp)? The lieutenant too, though he finds no others. */
+  protected walksWays(): boolean {
+    return this.findsWays();
+  }
+  /** Is this point of a way to the player, or the leg to it `from` the one before, no place for it? */
+  protected offLimits(_ctx: SimContext, q: Readonly<Vec3>, _from: Readonly<Vec3>): boolean {
+    return this.barred(q.x, q.z);
   }
   /** The last known place, on the floor there: he may have been seen, or told of, in mid-jump, and nobody stands up there. (The
    *  highest floor under his whole body: at a rim his middle may be over nothing.) */
@@ -3334,7 +3369,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     // its own copy (the route is the planner's), turned round: from beside it (the last point is where it stood) up to him
     const path: WayPoint[] = [];
     for (let k = r.length - 2; k >= -1; k--) this.addWayPoint(ctx, path, k >= 0 ? r[k] : from);
-    if (path.some((q) => this.barred(q.x, q.z))) return this.refuseWay(from, gen, null, high);
+    if (path.some((q, k) => this.offLimits(ctx, q, k ? path[k - 1] : this.pos))) return this.refuseWay(from, gen, null, high);
     for (let k = path.length - 2; k >= 0; k--) path[k].rest = path[k + 1].rest + distXZ(path[k], path[k + 1]);
     // it has walked on while the search ran: in at the nearest point of the open ground before the first tight one
     let i = 0;
