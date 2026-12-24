@@ -107,11 +107,11 @@ for (const seed of SEEDS)
       expect(near.filter((q) => Number(q.match(/from ([\d.]+)/)![1]) < 30)).toEqual([]);
     });
 
-    it.runIf(holds('perch', seed))('there is no perch over the lieutenant’s camp: nothing to stand on 1.6 m up with a clear throw at him or his men but the one boulder left open (`perch.open`), and he slides off any other tall rock', () => {
+    it.runIf(holds('perch', seed))('there is no perch over the lieutenant’s camp: nothing to stand on 1.6 m up with a clear throw at him or his men, and he slides off the tall rock', () => {
       const men = S.camps.lieutenant.ids.map((id) => posts().get(id)!), bad: string[] = [], shed: Solid[] = [];
       for (const s of level.solids) {
         const [x, z] = [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2], over = men.filter((m) => Math.hypot(m.pos.x - x, m.pos.z - z) < S.perch.reach && s.box.max.y - m.pos.y > S.perch.up);
-        if (!over.length || (s.tag === 'rock' && Math.hypot(x - S.perch.open[0], z - S.perch.open[1]) < 0.1)) continue;
+        if (!over.length) continue;
         if (s.slideTop || s.tag === 'trunk') { if (s.tag === 'rock') shed.push(s); continue; }
         if (over.some((m) => physics.lineOfSight({ x, y: s.box.max.y + 1.4, z }, { x: m.pos.x, y: m.pos.y + 1.2, z: m.pos.z }))) bad.push(`${s.id} ${s.tag ?? s.material} at (${x.toFixed(1)}, ${z.toFixed(1)}), ${(s.box.max.y - men[0].pos.y).toFixed(1)} m up`);
       }

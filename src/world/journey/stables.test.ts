@@ -203,7 +203,7 @@ for (const seed of SEEDS)
       for (const [name, x, z] of [['blue 3', 8, 669.9], ['camp 4', -35, 677]] as const) expect(Math.hypot(x - R.archer.x, z - R.archer.z) - 2.5, name).toBeGreaterThan(ARCHER.maxRange);
     });
 
-    it('the cover beside the trail: free to stand on, and a crouching player behind it is hidden from the enemy it is for', () => {
+    it('the cover beside the trail: no place to stand, and a crouching player behind it is hidden from the enemy it is for', () => {
       const L = now;
       const ph = new PhysicsWorld(L);
       const g = h;
@@ -211,8 +211,7 @@ for (const seed of SEEDS)
       expect(STABLES.cover.length).toBe(foes.length);
       STABLES.cover.forEach(([tag, x0, z0, x1, z1], i) => {
         const c = { x: (x0 + x1) / 2, z: (z0 + z1) / 2 };
-        const s = L.solids.find((q) => q.tag === tag && Math.abs((q.box.min.x + q.box.max.x) / 2 - c.x) < 0.01 && Math.abs((q.box.min.z + q.box.max.z) / 2 - c.z) < 0.01)!;
-        expect([s.slideTop ?? false, s.climbable ?? true], `${tag} ${i}`).toEqual([false, true]);
+        const s = L.solids.find((q) => q.tag === tag && q.slideTop && Math.abs((q.box.min.x + q.box.max.x) / 2 - c.x) < 0.01)!;
         expect(Math.min(x1 - x0, z1 - z0)).toBeLessThanOrEqual(1.5);
         const near = L.solids.filter((o) => o !== s && Math.hypot(Math.max(s.box.min.x - o.box.max.x, o.box.min.x - s.box.max.x, 0), Math.max(s.box.min.z - o.box.max.z, o.box.min.z - s.box.max.z, 0)) < 1.4);
         expect(near.map((o) => `#${o.id} ${o.tag}`), `beside ${tag} ${i}`).toEqual([]);
