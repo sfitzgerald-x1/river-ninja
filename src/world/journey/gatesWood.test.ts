@@ -303,8 +303,12 @@ for (const seed of SEEDS)
       searched(cl, 'from the road');
       const stand = cl.nodes.filter((_, i) => cl.reached[i]);
       // (its own reached node, or — the closure keeps one node per cell within 0.1 m of height — a reached place beside it that
-      // is level with it to a step: the stepping stones, a hand over the water)
-      const inReach = (o: Solid) => stand.some((n) => (n.solid && `${n.solid.id}` === b.nameOf(o)) || (Math.abs(n.y - o.box.max.y) <= 0.3 && ax(o.box, n.x, n.z) < 1));
+      // is level with it to a step: the stepping stones, a hand over the water; or the exposed lip of a lower stair crate whose
+      // stacked upper crate is already in reach without the wood, e.g. gateTops' bottom crate under #3625)
+      const directReach = (o: Solid) => stand.some((n) => (n.solid && `${n.solid.id}` === b.nameOf(o)) || (Math.abs(n.y - o.box.max.y) <= 0.3 && ax(o.box, n.x, n.z) < 1));
+      const inReach = (o: Solid) =>
+        directReach(o) ||
+        (o.tag === 'crate' && b.on.solids.some((u) => u !== o && u.tag === 'crate' && Math.abs(u.box.min.y - o.box.max.y) < 0.05 && ax(o.box, mid(u).x, mid(u).z) < 0.1 && directReach(u)));
       const stoodOn = new Set<string>();
       for (const s of picked)
         for (let k = 0; k < 8; k++)
