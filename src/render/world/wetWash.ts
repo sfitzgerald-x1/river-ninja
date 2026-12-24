@@ -72,6 +72,31 @@ export function wetWash(terrain:Heightfield, b:Backdrop, field:T.Texture) {
       card(x,floor+rng.range(36,66),z+rng.range(-43,43),rng.range(72,111),rng.range(18,34));
     }
   }
+  // Cross the gap above the ring in a flat XZ chart. Each stroke has its
+  // own tilt and reach, with paper left between the shorter neighbours.
+  // Zero width tags pre-expanded corners; bank.y carries opacity instead.
+  function veil(x:number,z:number,dx:number,dz:number,radius:number,opacity:number,phase:number,slot:number) {
+    const scale=radius/Math.hypot(dx,dz);
+    // Wind bends the wet edge; taper the ends rather than layering a
+    // second bank over the horizon. U cross V faces down towards the eye.
+    const steps=24;
+    for(let j=0;j<=steps;j++) {
+      const i=pos.length/3,u=2*j/steps-1;
+      const bend=.32*Math.sin(5*u+phase)+.1*Math.sin(9*u-.8);
+      const span=1-.53*u*u+.19*Math.sin(8*u-phase);
+      for(const v of [-1,1]) {
+        const offset=(bend+v*span)*scale;
+        pos.push(x+u*dx-dz*offset,760,z+u*dz+dx*offset);
+        uv.push(u,v);
+        banks.push(0,opacity,phase,slot);
+      }
+      if(j) indices.push(i-2,i,i-1,i-1,i,i+1);
+    }
+  }
+  veil(65,-22,925,285,182,.46,1.7,0);
+  veil(-335,348,590,80,156,.37,3.2,2);
+  veil(394,568,398,204,155,.31,4.6,1);
+  veil(183,-402,724,72,181,.39,.4,3);
   const geometry=new T.BufferGeometry();
   geometry.setAttribute('position',new T.Float32BufferAttribute(pos,3));
   geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
@@ -90,6 +115,13 @@ export function wetWash(terrain:Heightfield, b:Backdrop, field:T.Texture) {
       void main(){
         bool high=bank.x<0.;
         float phase=bank.z, motion=phase+time*.026;
+        point=uv;
+        if(bank.x==0.){
+          ray=position+vec3(54.,0.,17.)*sin(motion);
+          wash=vec3(phase,bank.w,bank.y);
+          gl_Position=projectionMatrix*vec4(mat3(viewMatrix)*ray,1.);
+          return;
+        }
         vec3 centre=high?position*760.:position-cameraPosition;
         float range=length(centre.xz);
         float fade=high?1.:smoothstep(105.,163.,range)*(1.-smoothstep(243.,347.,range))*smoothstep(8.,34.,centre.y);
@@ -98,7 +130,6 @@ export function wetWash(terrain:Heightfield, b:Backdrop, field:T.Texture) {
         ray=centre;
         ray.xz=mat2(cos(angle),sin(angle),-sin(angle),cos(angle))*centre.xz;
         ray.y+=bank.y*(high?760.:1.)*(uv.y*(1.+.07*sin(motion*1.7))+.07*cos(motion));
-        point=uv;
         wash=vec3(phase,bank.w,fade);
         gl_Position=fade>0.?projectionMatrix*vec4(mat3(viewMatrix)*ray,1.):vec4(2.,2.,2.,1.);
       }`,
