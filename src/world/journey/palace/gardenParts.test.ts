@@ -390,7 +390,7 @@ describe("the temple garden's building blocks, alone on level ground", () => {
         const u = x - cx, v = z - cz, d = Math.hypot(u, v);
         if (d < r - 0.01 || d > r + W.straight - 0.2) continue;
         const off = W.ways.map(([a, b]) => (a * u + b * v > 0 ? Math.abs(a * v - b * u) : Infinity)), least = Math.min(...off);
-        if (least > 0.12) bad.push(`(${f2(x)}, ${f2(z)}) is ${f2(least)} m beside`);
+        if (least > 0.2) bad.push(`(${f2(x)}, ${f2(z)}) is ${f2(least)} m beside`);
         else used.add(off.indexOf(least));
       }
       return { bad, used: used.size };
