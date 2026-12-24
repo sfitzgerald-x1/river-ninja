@@ -16,7 +16,7 @@ import type { Sim } from '../core/sim';
 import { isNinja, squadsOf, type NinjaActor } from '../mechanics/enemies';
 import type { BattleStep, Member } from '../mechanics/enemies/battle';
 import { WallWave, type DescentPoint } from '../mechanics/enemies/wallWave';
-import { gardenStage, type GardenArrival, type GardenStage } from '../world/journey/palace/gardenBattle';
+import { GARDEN_PEOPLE, gardenStage, type GardenArrival, type GardenStage } from '../world/journey/palace/gardenBattle';
 import type { HeartBattles } from './battles';
 import { BossEntrance, type BossEntranceSpec, type EntranceBeat } from './bossEntrance';
 
@@ -62,6 +62,8 @@ export interface GardenBattleOptions {
   placed?(id: number): void;
   /** The Berserker's gate has opened or shut; also told once at the start if it stands open then. */
   onGateChange?(open: boolean): void;
+  /** The pagoda's lights: false once none of the three balcony archers (GARDEN_PEOPLE.tower) lives, true again on reset/death. */
+  onPagodaLit?(lit: boolean): void;
   /** Entrances he has watched already (RunSave.seenEntrances). */
   seen?: Iterable<string>;
   reducedMotion?: boolean;
@@ -76,6 +78,7 @@ export interface GardenBattle {
   /** The leaves that stand now: for whoever composes the dynamic solids. */
   solids(): readonly Solid[];
   readonly gateOpen: boolean;
+  readonly pagodaLit: boolean;
   /** `BattleHost.onStep`: what the runner asks for in this step, right after the sim's. */
   onStep(out: BattleStep, ctx: SimContext): void;
   /** Once per fixed step BEFORE the sim's, with the raw input. `still`: do not step the sim now. `ended`: the entrance is over with this step
@@ -109,6 +112,7 @@ export function createGardenBattle(opts: GardenBattleOptions): GardenBattle {
   const leaving = new Map<number, { man: Actor; t: number }>();
   let shown: Shown | null = null;
   let open = false;
+  let lit = true;
 
   const won = (): boolean => battles.held.won.has(groupId);
   /** (made anew: whoever starts a battle over replaces the sim's list of actors within the step) */
@@ -123,6 +127,14 @@ export function createGardenBattle(opts: GardenBattleOptions): GardenBattle {
     open = next;
     opts.onGateChange?.(next);
   }
+  function setPagodaLit(next: boolean): void {
+    if (lit === next) return;
+    lit = next;
+    opts.onPagodaLit?.(next);
+  }
+  const towerLives = (): boolean => GARDEN_PEOPLE.tower.some((id) => { const a = inSim(id); return !!a && a.hp() > 0; });
+  const hasPagodaRule = 'groundWhileAlive' in battle && Boolean((battle as { groundWhileAlive?: unknown }).groundWhileAlive);
+  const pagodaShouldLight = (): boolean => !hasPagodaRule || (!won() && towerLives());
 
   // ---------------------------------------------------------------- who comes and goes
   function bringIn(spawn: EnemySpawn): Actor {
@@ -284,9 +296,11 @@ export function createGardenBattle(opts: GardenBattleOptions): GardenBattle {
     leaving.clear();
     remove(new Set(sim.actors.filter((a) => a.faction === 'enemy' && latecomers.has(a.id))));
     setGateOpen(won());
+    setPagodaLit(!hasPagodaRule || !won());
   }
 
   setGateOpen(won());
+  setPagodaLit(pagodaShouldLight());
   return {
     entrance,
     entranceActors,
@@ -294,6 +308,9 @@ export function createGardenBattle(opts: GardenBattleOptions): GardenBattle {
     solids: () => (open ? [] : gateSolids),
     get gateOpen() {
       return open;
+    },
+    get pagodaLit() {
+      return lit;
     },
     onStep(out, ctx) {
       stepLeaving(ctx.dt);
@@ -305,6 +322,7 @@ export function createGardenBattle(opts: GardenBattleOptions): GardenBattle {
       for (const { ids } of mine(out.waves)) callWave(ids);
       for (const { ids } of mine(out.breakOff)) breakOff(ids);
       stepWaves(ctx);
+      setPagodaLit(pagodaShouldLight());
     },
     stepEntrance(input, dt, tapSkip = false) {
       const { ended } = entrance.step(dt, input, tapSkip);

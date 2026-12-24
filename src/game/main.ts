@@ -30,7 +30,7 @@ import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { HeartTracker, enterWithHearts } from './hearts';
 import { HeartBattles } from './battles';
 import { createGardenBattle, prepareGardenGate, type GardenBattle } from './gardenBattle';
-import { GARDEN_BATTLE_GROUP, GARDEN_BATTLE_ON, placeGardenBattle } from '../world/journey/palace/gardenBattle';
+import { GARDEN_BATTLE_GROUP, GARDEN_BATTLE_ON, GARDEN_PEOPLE, placeGardenBattle } from '../world/journey/palace/gardenBattle';
 import { PLAYER } from '../mechanics/shared/tuning';
 import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
@@ -211,6 +211,13 @@ const thresholdHeal = new ThresholdHeal(level, sim.events, sim.physics);
 // the hint at a crossing that needs a power (Level.crossings): when it shows, and which are crossed
 const crossings = new CrossingHints(level.crossings ?? [], sim.events, saved?.crossed);
 components.spawnEnemies(sim, level);
+// Preview shortcut (&act=2, practice starts only): clear Act 1's three balcony archers so entering the garden opens Act 2 at once.
+if (gardenSetup && PRACTICE && params.get('act') === '2') {
+  for (const id of GARDEN_PEOPLE.tower) {
+    const a = sim.actors.find((x) => x.id === id && x.faction === 'enemy');
+    if (a) a.receiveHit({ attackerId: player.id, kind: 'assassination', damage: 999, knockback: { x: 0, y: 0, z: 0 }, pos: a.pos, heavy: true }, sim.context(emptyInput(), FIXED_DT));
+  }
+}
 const worldSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e, pos: { ...e.pos } })); // everyone this page started with
 // what opens the shut gate before him: its keepers with their marks, a court to clear, or the boss whose seal it is
 const keepers = new GateKeepers(barred?.facts() ?? [], () => sim.actors, sim.physics, saved?.reached, sealsOf(level), sealSpeaks((fortId) => gates.isSealed(fortId), fights));
@@ -295,7 +302,8 @@ if (gardenSetup) {
     battles,
     spawn: (spawns) => components.spawnSome(sim, level, spawns),
     placed: (id) => prevPos.delete(id),
-    onGateChange: (open) => (world as { setBerserkerGateOpen?: (open: boolean) => void }).setBerserkerGateOpen?.(open),
+    onGateChange: (open) => world.setBerserkerGateOpen?.(open),
+    onPagodaLit: (lit) => world.setPagodaLit?.(lit),
     seen: saved?.seenEntrances,
     reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
   });
