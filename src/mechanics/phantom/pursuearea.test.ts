@@ -449,11 +449,12 @@ describe('a pursuit tied to an area (ambush.pursueArea)', () => {
   // (without the rule, or with one that spoke to other groups: the white stays behind at the bend, or the camp's own begin fewer strikes
   // because a slot, a token or a let-go of his reaches them)
   it('j. the camp awake: the white strikes in it for 20 s, the bandits and the archer begin as many attacks as without him, nobody lets go', () => {
+    // one group, as in the real camp: since #895 an archer doesn't shoot at somebody who is fighting another group
     const CAMPERS: EnemySpawn[] = [
       spawn(301, at(18, 0, 14), Math.PI, 'bandit', { groupId: 21 }),
-      spawn(302, at(30, 0, 14), Math.PI, 'bandit', { groupId: 22 }),
-      spawn(303, at(24, 0, 20), Math.PI, 'bandit', { groupId: 23 }),
-      spawn(304, at(35, 0, 20), Math.PI, 'archer', { groupId: 24 }),
+      spawn(302, at(30, 0, 14), Math.PI, 'bandit', { groupId: 21 }),
+      spawn(303, at(24, 0, 20), Math.PI, 'bandit', { groupId: 21 }),
+      spawn(304, at(35, 0, 20), Math.PI, 'archer', { groupId: 21 }),
     ];
     const make = byClass({ blade: createNinja, phantom: createPhantom, bandit: createBandit, archer: createArcher });
     const run = (withHim: boolean) => {

@@ -1,3 +1,4 @@
+import { SAKURA_BANK_BEFORE } from './sakuraBankBefore';
 // THE SAKURA MAZE'S TRAIL IS LEVELLED ACROSS where it runs along the hillside (z -148 to -100, x 58 and more): it lay on the ground as it was, tilted sideways by up to
 // 29 degrees. A LATE ground edit (`deferLateTerrain`), journey only, right after the gully's fill (`sakuraGround.ts`) and before anything of the maze's is built, so its
 // trees, lanterns and camps stand on the finished ground:
@@ -8,7 +9,6 @@
 //  - NO CELL OUTSIDE `keep` CHANGES: north of it stands the curving fence, west of it camp 2, south of it the lieutenant's camp.
 // Off, the level is what it was.
 import type { Box3 } from '../core/math';
-import type { TerrainData } from '../core/contract';
 import { Heightfield } from '../core/terrain';
 import type { LevelBuilder } from './builder';
 import { SAKURA_MAZE, sakuraTrail } from './journey/sakuraMaze';
@@ -82,7 +82,7 @@ const hash = (x: number, z: number) => {
 };
 
 /** Pre-bank terrain heights and removed ground-trunk boxes tied to the edited terrain object so `sakuraMaze.ts` reads pre-bank slope/clearance during planting without shifting its RNG. */
-export const SAKURA_BANK_BEFORE = new WeakMap<TerrainData, { hf: Heightfield; removed: { tag?: string; box: Box3 }[] }>();
+export { SAKURA_BANK_BEFORE } from './sakuraBankBefore';
 
 export function applySakuraBank(b: LevelBuilder, journey: boolean, clear: ClearEdited): number {
   Object.assign(SAKURA_BANK_LAST, { cells: 0, droppedTrunks: 0, bankDecor: 0, kept: null, cleared: null });

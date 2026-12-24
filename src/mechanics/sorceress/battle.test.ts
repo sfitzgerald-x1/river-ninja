@@ -15,11 +15,12 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { byClass, spawnEnemies } from '../shared/enemy';
 import { SharedTurn, TURN } from '../shared/turn';
 import { SORCERER } from '../sorcerer';
+import { wholeOnScreen } from '../sorcerer/spells';
 import { arena, solid, spawn } from '../sorcerer/testkit';
 import { GardenWisps } from '../wisp';
 import { createSorceress, SorceressActor } from './index';
 import { SORCERESS } from './spells';
-import { at, duel, flat, waving, type Duel, type DuelOptions } from './testkit';
+import { at, duel, flat, unsigned, waving, type Duel, type DuelOptions } from './testkit';
 
 const G = 90, HER = 9004, GAP = 0.4;
 const GROUND = [box3(-20, 0, -20, 20, 0, 20)];
@@ -372,11 +373,11 @@ describe('before her act', () => {
 // ---------------------------------------------------------------- her entrance
 const TO = at(0, 0, 2);
 const OVER = at(TO.x, SORCERER.height, TO.z);
-/** She on a tower of her battle's ground, he 10 m from where she will fight. */
-function balcony(rules: Rules = {}): Duel {
+/** She on a tower of her battle's ground, he 10 m from where she will fight (or at `he`), with `solids` besides. */
+function balcony(rules: Rules = {}, he = at(0, 0, -8), solids: Level['solids'] = []): Duel {
   const level = inBattle(rules);
-  level.solids.push(solid(box3(-2, 0, 12, 2, 5, 16)));
-  return duel(at(0, 0, -8), at(0, 5.6, 12.5), { level, extra: { fightAt: { ...TO } }, alert: false });
+  level.solids.push(solid(box3(-2, 0, 12, 2, 5, 16)), ...solids);
+  return duel(he, at(0, 5.6, 12.5), { level, extra: { fightAt: { ...TO } }, alert: false });
 }
 const enter = (d: Duel): number => d.she.enter(eye(d.w, d.look()), { ...d.she.pos }, TO);
 const ready = (d: Duel, why: string): void => {
@@ -432,6 +433,48 @@ describe('her entrance', { timeout: 60_000 }, () => {
     expect(ports(d, 'vanish').length, 'no warp of it still to come').toBe(warps);
     expect(d.until(() => d.lights.length > 0, 8), 'she casts').toBe(true);
     clean(turnOf(d));
+  });
+  it('casts up: with sorceressCastsUp, and only then, her lights reach him on a roof over her, after their whole warning; never through a wall', () => {
+    /** He on a roof as high as her balcony's floor, 0.4 m from its rim, she come down to TO: `z` is where he stands. */
+    const under = (rules: Rules, z: number, solids: Level['solids'] = []): Duel => {
+      // (300: `duel`'s own id for her)
+      const d = balcony({ lanes: { far: [300] }, ...rules }, at(0, 5, z), [solid(box3(-4, 0, z - 8, 4, 5, z + 0.4)), ...solids]);
+      for (let n = Math.round(enter(d) / FIXED_DT); n > 0; n--) d.step();
+      ready(d, 'come down');
+      expect([d.w.player.view().grounded, d.w.player.pos.y > d.she.pos.y, d.tells().length]).toEqual([true, true, 0]);
+      expect(d.w.player.pos.y).toBeCloseTo(5, 1);
+      return d;
+    };
+    const d = under({ sorceressCastsUp: true }, -7.6);
+    d.she.health.hp = SORCERESS.hp * SORCERESS.lights.sixAt;
+    expect(d.until(() => d.tells().length > 0, 4), 'she warns').toBe(true);
+    expect(d.she.view().lightCount, 'one fan only, even when six are due').toBe(SORCERESS.lights.count);
+    expect([d.she.debug().act, d.tells()[0].p.duration, turnOf(d).holds(d.she.id)]).toEqual(['charge', SORCERESS.charge, true]);
+    expect(d.until(() => {
+      if (!d.lights.length) expect(wholeOnScreen(eye(d.w, d.look()), d.she.pos), 'whole in his picture while she warns').toBe(true);
+      return d.hits().length > 0;
+    }, 4), 'a light hits him').toBe(true);
+    const thrown = d.w.events('throw', (p) => p.ownerId === d.she.id)[0];
+    expect(thrown.time - d.tells()[0].time).toBeGreaterThanOrEqual(SORCERESS.charge - 1e-6);
+    expect((thrown.p.vel as Vec3).y, 'it comes from below').toBeGreaterThan(0);
+    expect([d.tells().length, d.lights[0].struck, unsigned(d)]).toEqual([1, 'out', 0]);
+    expect(d.until(() => !turnOf(d).holds(d.she.id), 8), 'her turn ends').toBe(true);
+    clean(turnOf(d));
+    // (so near that on the ground it would be her burst: lights all the same)
+    const near = under({ sorceressCastsUp: true }, -1);
+    expect(near.dist()).toBeLessThan(SORCERESS.burst.within);
+    expect(near.until(() => near.tells().length > 0, 4)).toBe(true);
+    expect(near.she.debug().act).toBe('charge');
+    // No opt-in, deck outside the battle, or a wall between them: not even a warning.
+    const wall = solid(box3(-20, 0, -4, 20, 14, -3.5));
+    for (const [why, c] of [
+      ['not allowed', under({}, -7.6)],
+      ['outside', under({ sorceressCastsUp: true, ground: [box3(-20, 0, -5, 20, 0, 20)] }, -7.6)],
+      ['no line', under({ sorceressCastsUp: true }, -7.6, [wall])],
+    ] as const) {
+      c.until(() => false, 10);
+      expect([c.tells().length, casts(c.she), c.lights.length, c.hits().length], why).toEqual([0, 0, 0, 0]);
+    }
   });
   it('arrived while the game still shows it (she stands by) she stays in the air and begins nothing', () => {
     const d = balcony();
