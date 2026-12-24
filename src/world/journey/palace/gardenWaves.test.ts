@@ -35,8 +35,11 @@ describe("spring's crowd", () => {
     // (two of the archers were posts of the battle's first order, whose people `placeGardenGroups` takes away)
     const old = COURT_POSTS.map((p) => p.id);
     expect(L.spawns.enemies.filter((e) => !old.includes(e.id) && [...C.mains, ...C.crowd.map((m) => m.id)].includes(e.id)).map((e) => e.id), 'nobody else has one of these').toEqual([]);
-    // (who is there as it opens: the berserker, the nine bows, two bandits on the arms and the four with him)
-    expect(1 + C.crowd.filter((m) => !m.from).length + 4).toBeLessThanOrEqual(C.maxAlive);
+    // (who is there as it opens: the nine bows and three bandits on the walk, and the four who storm out of the gate; the last two follow as there is room. The Butcher in his niche is not counted until he is called)
+    expect([C.crowd.filter((m) => !m.from && m.class === 'bandit').length, C.crowd.filter((m) => m.from).length]).toEqual([3, 6]);
+    expect(C.crowd.filter((m) => !m.from).length + 4).toBe(C.maxAlive);
+    expect(C.crowd.slice(0, 16).filter((m) => m.from).map((m) => m.id), 'the four of the gate before the two who follow').toEqual([3094, 3095, 3096, 3097]);
+    expect(C.crowd.filter((m) => m.from && m.post.y - up > P.tiers.mid - 0.1).map((m) => m.id), 'two of them run up onto the walk').toEqual([3094, 3095]);
   });
   it('everybody stands on firm ground of spring’s own, with room for a body, at his post and where he comes from', () => {
     const bad: string[] = [];
@@ -49,16 +52,14 @@ describe("spring's crowd", () => {
     const tops = bows().map((m) => m.post.y - up);
     expect([tops.filter((y) => Math.abs(y - P.tiers.high) < 0.1).length, tops.filter((y) => Math.abs(y - P.tiers.mid) < 0.1).length], 'on the high stage and on the arms').toEqual([5, 4]);
   });
-  it('the refill: one for each of the crowd, of his class and to his post, with a new number, out of the door; and the swell counts the bandits of both, the lieutenant after the first four', () => {
+  it('the refill: one for each of the crowd, of his class and to his post, with a new number, out of the door', () => {
     const R = C.refill, by = new Map(C.crowd.map((m) => [m.id, m]));
     expect([R.members.length, R.for.length, new Set([...R.members.map((m) => m.id), ...C.mains, ...by.keys()]).size]).toEqual([18, 18, 38]);
     R.members.forEach((m, i) => { const first = by.get(R.for[i])!; expect([m.class, m.post, m.yaw], `${m.id}`).toEqual([first.class, first.post, first.yaw]); });
     expect(L.spawns.enemies.filter((e) => R.members.some((m) => m.id === e.id)).map((e) => e.id), 'nobody else has one of these').toEqual([]);
     expect(R.from.every((id) => C.hides.some((h) => h.id === id))).toBe(true);
     for (const m of R.members) for (const p of [m.from!, ...m.by!]) expect(room(p), `${m.id} at ${show(p)}`).toBe(true);
-    const bandit = (id: number) => (by.get(id) ?? R.members.find((m) => m.id === id))?.class === 'bandit';
-    expect([C.swells.filter(bandit).length, C.swells.length, C.swells.indexOf(3098)]).toEqual([18, 19, 4]);
-    expect(C.swells.slice(0, 2).every((id) => !by.get(id)!.from), 'the two on the arms first').toBe(true);
+    expect(C.bandits.map((id) => by.get(id)?.class)).toEqual(Array(9).fill('bandit'));
   });
   it('no two archers within 4.5 m of each other, and none on a stair’s head where he comes up', () => {
     const B = bows(), near: string[] = [];
