@@ -777,13 +777,8 @@ export class HeavyActor implements EnemyActor {
     const ambush = !this.ambushUsed && isUnawareForAssassination(this.aware) && isAmbushHit(ctx, this, hit);
     if (ambush) this.ambushUsed = true;
     // HEAVY-GUARD: his FRONT (± HEAVY_GUARD.arcDeg) against the PLAYER's hits, by what he is doing (see HEAVY_GUARD)
-<<<<<<< HEAD
-    const front = !!pl && hit.attackerId === pl.id && !ambush && this.action !== 'stagger' && this.inFront(pl.pos);
-=======
-    const pl = ctx.player;
     const air = this.leap?.phase === 'flight'; // (in the air he guards nothing, and no blow ends the leap)
     const front = !!pl && hit.attackerId === pl.id && !ambush && !air && this.action !== 'stagger' && this.inFront(pl.pos);
->>>>>>> origin/main
     // (this Berserk has cost him more than half: his front turns EVERYTHING of the player's, guard breakers too, and answers nothing)
     if (front && this.respect.state() === 'away') return this.deflect(ctx, hit);
     let armoured: 'heavy' | 'light' | undefined;
