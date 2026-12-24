@@ -102,7 +102,7 @@ export const COURT = {
    *  the ninja, but we have made it a no-go zone. Just make it not reachable physically"). `gone`: the steps in its two corners, and the basin before the doors ("idk what this does"): the shrine at the head of the stair heals */
   /** `west`: only what stands west of the great stair rises. EAST OF IT THE TEMPLE IS SEEN FROM THE GARDEN's STEPS, over the low walls and nothing else (the most important view there is): there the ground behind them is filled to the forecourt's floor
    *  instead, a ledge he may stand on and come back from, as far as a wall at its end, where the inner wall is higher too */
-  yard: { top: 86.6, west: -8, gone: ['guardian-plinth', 'forecourt-basin'], gate: 8, ledge: { x0: 10, z0: GROUND.z1 + 1, x1: 24, z1: 906, top: 78 }, end: { x0: 24, z0: GROUND.z1 + 1, x1: 25, z1: 906 } },
+  yard: { top: 87.1, west: -8, gone: ['guardian-plinth', 'forecourt-basin'], gate: 8, ledge: { x0: 10, z0: GROUND.z1 + 1, x1: 24, z1: 906, top: 78 }, end: { x0: 24, z0: GROUND.z1 + 1, x1: 25, z1: 906 } },
   beside: { top: 81, walls: [{ x0: -10, z0: 900, x1: -9, z1: 916 }, { x0: -9, z0: 900, x1: -8, z1: 916 }, { x0: 8, z0: 900, x1: 9, z1: 916 }, { x0: 9, z0: 900, x1: 10, z1: 916 }, { x0: -10, z0: 898, x1: -9, z1: 900 }, { x0: 9, z0: 898, x1: 10, z1: 900 }] as Rect[] },
 
   // the closing walls
