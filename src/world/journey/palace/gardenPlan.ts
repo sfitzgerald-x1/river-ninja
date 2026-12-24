@@ -57,6 +57,17 @@ export const GARDEN_PLAN = {
   /** where the sorceress fights once she is down */
   duel: { x0: 11.5, z0: 852.5, x1: 27.5, z1: 865.5 } as Rect,
 
+  /** THE MARK in the garden's middle: nothing wakes until his feet are on it (the user: "Once you enter the center of the garden the first enemy group should appear") */
+  mark: { x0: 24, z0: 861, x1: 38, z1: 875 } as Rect,
+  /** THE GROUND OF EACH GROUP's FIGHT: the garden's middle and its own quarter. THE EDGE LIES WHERE THE SEASON CHANGES UNDER HIS FEET (the Mechanics Lead): read off the drawn field, in boxes
+   *  4 m deep, and held against it by `gardenGrounds.test.ts` (render/world). Spring's has the berserker's gatehouse with it, autumn's 4 m more at its second descent */
+  grounds: {
+    1: [{ x0: 15, z0: 853, x1: 47, z1: 865 }, { x0: 64, z0: 857, x1: 86, z1: 865 }, { x0: 15, z0: 865, x1: 112, z1: 885 }, { x0: 25, z0: 885, x1: 112, z1: 897 }], // spring
+    2: [{ x0: 20, z0: 833, x1: 112, z1: 849 }, { x0: 24, z0: 849, x1: 112, z1: 853 }, { x0: 15, z0: 853, x1: 112, z1: 861 }, { x0: 15, z0: 861, x1: 66, z1: 865 }, { x0: 81, z0: 861, x1: 112, z1: 865 }, { x0: 15, z0: 865, x1: 58, z1: 869 }, { x0: 87, z0: 865, x1: 112, z1: 869 }, { x0: 15, z0: 869, x1: 47, z1: 885 }], // summer
+    3: [{ x0: -27, z0: 833, x1: 20, z1: 849 }, { x0: -27, z0: 849, x1: 24, z1: 853 }, { x0: -39, z0: 853, x1: 47, z1: 857 }, { x0: -33, z0: 857, x1: 47, z1: 861 }, { x0: -29, z0: 861, x1: -17, z1: 865 }, { x0: 5, z0: 861, x1: 47, z1: 865 }, { x0: 15, z0: 865, x1: 47, z1: 885 }, { x0: 20, z0: 833, x1: 24, z1: 849 }], // autumn
+    4: [{ x0: -57, z0: 853, x1: -38, z1: 857 }, { x0: 15, z0: 853, x1: 47, z1: 861 }, { x0: -57, z0: 857, x1: -32, z1: 861 }, { x0: -57, z0: 861, x1: -29, z1: 865 }, { x0: -24, z0: 861, x1: 47, z1: 865 }, { x0: -57, z0: 865, x1: 47, z1: 885 }, { x0: -57, z0: 885, x1: 25, z1: 897 }], // winter
+  } as Record<1 | 2 | 3 | 4, readonly Rect[]>,
+
   /** WHERE THE WAVES COME DOWN: the point on the wall's garden face; `into`: the way they face. `descentClear` m to either side and `descentDeep` m into the garden stay empty */
   descents: [
     { name: 'S1', group: 2, at: [50.5, 833] as P2, into: '+z' },
