@@ -23,6 +23,7 @@ import { SORCERER } from '../mechanics/sorcerer';
 import { GardenWisps, isWisp } from '../mechanics/wisp';
 import { doorPlaces } from '../world/journey/palace/gardenDoors';
 import { GARDEN_COMPANY, groupStage, type GardenCome, type GardenGroups } from '../world/journey/palace/gardenGroups';
+import { palaceLift } from '../world/journey/palace/graph';
 import type { HeartBattles } from './battles';
 import { BossEntrance, type BossEntranceSpec, type EntranceBeat } from './bossEntrance';
 import { DROP_S, KEEPER_HEAL_PIPS, LEAVE_S, SHOT_S, type GardenBattle } from './gardenBattle';
@@ -156,8 +157,8 @@ export interface GardenGroupsBattle extends GardenBattle {
 interface Lead { man: Actor; path: Vec3[]; leaps: boolean; len: number; wait: number; secs: number; t: number; hp: number }
 /** The entrance under way. `wait`: s until his door is open, `secs`: how long his own part takes, `t`: how much of it has run. `watches`: spring's opening, in which he only looks on.
  *  `amid`: he comes into a fight under way, and nobody else moves meanwhile. */
-interface EntranceCue { at: number; cue: 'leap' | 'land' | 'scrape' | 'draw' | 'slam'; seconds?: number; fired?: boolean }
-interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true; /** Butcher's mid-fight hold: faces the chosen camera from landing to end of hold (never his back). */ faceYaw?: number; /** Timed audio/VFX cues fired on the entrance's own clock (never on load/reset). */ cues?: EntranceCue[]; cueSkipped?: boolean; }
+interface EntranceCue { at: number; cue: 'leap' | 'land' | 'scrape' | 'draw' | 'slam'; seconds?: number; pos?: Vec3; fired?: boolean }
+interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true; /** Butcher's mid-fight hold: faces the chosen camera from landing to end of hold (never his back). */ faceYaw?: number; /** Timed audio/VFX cues fired on the entrance's own clock (never on load/reset). */ cues?: EntranceCue[]; cueSkipped?: boolean; /** Lord of the Tower 4-shot entrance (Captain 14d0f6e8 / 46fdf41a): 4.30 s total, no climbing. */ towerLord?: { start: Vec3; edge: Vec3; yaw: number; elapsed: number; gateOpened: boolean }; }
 /** A white on its way down a wall; `t`: for how many s. */
 interface Drop { man: Actor; from: Vec3; to: Vec3; t: number }
 /** A door that says somebody is about to come out of it. */
@@ -754,7 +755,17 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     hooks: {
       onStep: (spec, progress, dt) => {
         if (!shown) return; // (the Shogun's opening scene plays on this one too)
-        if (shown.wait > 1e-9) shown.wait -= dt;
+        if (shown.towerLord && shown.keeper) {
+          const tl = shown.towerLord;
+          tl.elapsed += dt;
+          if (tl.elapsed < 1.0) put(shown.keeper, tl.start);
+          else if (tl.elapsed < 1.7) put(shown.keeper, lerp3(tl.start, tl.edge, (tl.elapsed - 1.0) / 0.7));
+          else put(shown.keeper, tl.edge);
+          if (!tl.gateOpened && tl.elapsed >= 3.5 - 1e-9) {
+            tl.gateOpened = true;
+            openDoor(2);
+          }
+        } else if (shown.wait > 1e-9) shown.wait -= dt;
         else if (shown.keeper && shown.t < shown.secs - 1e-9) {
           // (only as long as his own part: after it he would already fight. The clock moves on by next to nothing: he advances his pose only when it has moved since his last step)
           shown.t += dt;
@@ -770,7 +781,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
           for (const c of shown.cues) {
             if (c.fired || elapsed < c.at - 1e-9) continue;
             c.fired = true;
-            sim.events.emit('bossEntranceCue', { id: spec.id, cue: c.cue, pos: copy3(shown.keeper.pos), ...(c.seconds !== undefined ? { seconds: c.seconds } : {}) });
+            sim.events.emit('bossEntranceCue', { id: spec.id, cue: c.cue, pos: copy3(c.pos ?? shown.keeper.pos), ...(c.seconds !== undefined ? { seconds: c.seconds } : {}) });
           }
         }
         if (shown.act === 1 && !shown.watches) {
@@ -950,6 +961,39 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       sim.events.emit('bossEntrance', spec);
       return;
     }
+    if (act === 2 && keeper) {
+      // Lord of the Tower 4-shot entrance (Captain 14d0f6e8 / 46fdf41a, Garrison dafc8b1c): 4.30 s total, no climbing.
+      const up = palaceLift(sim.level), L = (x: number, y: number, z: number): Vec3 => ({ x, y: y + up, z });
+      const start = L(90.0, 78.5, 847.6), edge = L(88.4, 78.5, 847.9);
+      const faceYaw = yawOf({ x: 31 - edge.x, y: 0, z: 866 - edge.z });
+      const slamPos: Vec3 = { x: edge.x + Math.sin(faceYaw) * 0.53, y: edge.y, z: edge.z + Math.cos(faceYaw) * 0.53 };
+      // Place top guards clearly to either side of the Lord so nobody overlaps him on any frame
+      const g1 = inSim(3222), g2 = inSim(3223);
+      if (g1) { put(g1, L(91.0, 78.5, 848.8)); opts.placed?.(3222); }
+      if (g2) { put(g2, L(86.8, 78.5, 845.2)); opts.placed?.(3223); }
+      put(keeper, start);
+      opts.placed?.(id);
+      const shots = [
+        // Shot 1 (0.00..1.00 s): wide rising shot from lawn showing all three tower platforms & guards from foot up
+        { until: 1.0, camPos: [L(56, 70.5, 864), L(60, 74.5, 861)], lookAt: [L(90, 74.5, 845.5), L(90, 76.5, 845.5)], fov: 50 },
+        // Shot 2 (1.00..2.30 s): low angle at top edge against mountain/sky as he steps to edge (1.00..1.70 s) & draws (1.40..2.25 s)
+        { until: 2.3, camPos: [L(84.8, 77.8, 851.0), L(85.4, 78.1, 850.4)], lookAt: [L(88.6, 80.2, 847.8)], fov: 42 },
+        // Shot 3 (2.30..3.50 s): rams sword into stone at 2.45 s (single short shake, upper-left third free for title card)
+        { until: 3.5, camPos: [L(85.0, 78.6, 850.8), L(85.6, 78.8, 850.2)], lookAt: [L(88.4, 79.6, 847.9)], fov: 40 },
+        // Shot 4 (3.50..4.30 s): Summer's stone gate bursts open with reds storming out, then hard cut back behind player
+        { until: 4.3, camPos: [L(52.9, 70.9, 845.6), L(53.3, 70.6, 843.4)], lookAt: [L(54, 70.2, 834)], fov: 48 },
+      ];
+      const duration = 4.3;
+      const cues: EntranceCue[] = [
+        { at: 1.4, cue: 'draw', seconds: 0.85, pos: slamPos },
+        { at: 2.45, cue: 'slam', pos: slamPos },
+      ];
+      shown = { act: 2, keeper, wait: duration, secs: 0, t: 0, cues, towerLord: { start, edge, yaw: faceYaw, elapsed: 0, gateOpened: false } };
+      const spec: BossEntranceSpec = { id: shot.id, keeperId: id, camPos: shots[0].camPos[0], lookAt: shots[0].lookAt[0], duration, shots };
+      entrance.trigger(spec, { jolt: { at: 2.45 / duration, duration: 0.1, amount: 0.22 }, title: { ...shot.title, from: 2.3 / duration, to: 3.5 / duration } });
+      sim.events.emit('bossEntrance', spec);
+      return;
+    }
     shown = { act, keeper, wait, secs, t: 0, ...(amid ? { amid } : {}) };
     const spec: BossEntranceSpec = {
       id: shot.id,
@@ -1093,6 +1137,19 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         Object.assign(v, { anim: leaping ? 'jump' : c.len / c.secs > RUNS_FROM ? 'run' : 'walk', animTime: c.t - c.wait, animProgress: 0, grounded: !leaping, yaw: yawOf({ x: next.x - pos.x, y: 0, z: next.z - pos.z }) });
       }
       if (shown?.faceYaw !== undefined && v.id === shown.keeper?.id) v.yaw = shown.faceYaw;
+      const tl = shown?.towerLord;
+      if (tl && (v.id === shown!.keeper?.id || v.id === 3222 || v.id === 3223)) {
+        (v as { towerEntranceS?: number }).towerEntranceS = tl.elapsed;
+        if (v.id === shown!.keeper?.id) {
+          v.yaw = tl.yaw;
+          if (tl.elapsed < 1.0) Object.assign(v, { anim: 'idle', animTime: tl.elapsed, grounded: true });
+          else if (tl.elapsed < 1.7) Object.assign(v, { anim: 'walk', animTime: tl.elapsed - 1.0, animProgress: 0, grounded: true });
+          else if (tl.elapsed < 2.45) Object.assign(v, { anim: 'heavy', animTime: tl.elapsed - 1.7, animProgress: ((tl.elapsed - 1.7) / 0.75) * 0.45, grounded: true });
+          else Object.assign(v, { anim: 'heavy', animTime: tl.elapsed - 1.7, animProgress: Math.min(1, 0.55 + ((tl.elapsed - 2.45) / 0.35) * 0.45), grounded: true });
+        } else {
+          v.yaw = tl.yaw;
+        }
+      }
       const d = drops.get(v.id);
       if (d && d.man.hp() > 0) Object.assign(v, { anim: 'fall', animTime: d.t, animProgress: 0, grounded: false });
     },

@@ -87,13 +87,22 @@ const chapter = chapterEnd(level);
 const params = gatedParams(location.search);
 // &opening=1 (debug builds only): a practice start for the Shogun's opening scene in the temple's garden. Without an ?at= he starts at the foot of the steps, where it begins
 // &spring=1 (debug builds only): the same place, but the scene counts as seen, so the garden's first season opens at once
+// &summer=1 (debug builds only): spring won, starts at the seal facing summer's gate so summer opens at once
 const springFirst = debugAllowed() && params.get('spring') === '1';
-if (debugAllowed() && (params.get('opening') === '1' || springFirst) && !params.has('at')) {
+const summerFirst = debugAllowed() && params.get('summer') === '1';
+if (debugAllowed() && (params.get('opening') === '1' || springFirst || summerFirst) && !params.has('at')) {
   if (level.barredGates?.some((g) => g.id === COURT_GATE.id)) {
-    const { x, y, z } = boxCenter(openingFromPlan(level).trigger);
-    params.set('at', `${x},${y},${z}`);
-    if (!params.has('yaw')) params.set('yaw', '0'); // (toward the seal)
-  } else console.warn('[debug start] &opening=1 / &spring=1: this level has no temple court gate (TEMPLE_COURT_ON); starting normally');
+    if (summerFirst) {
+      const { y } = openingFromPlan(level).seal;
+      const pose = gardenResumePose(1, y);
+      params.set('at', `${pose.pos.x},${pose.pos.y},${pose.pos.z}`);
+      if (!params.has('yaw')) params.set('yaw', String(pose.yaw));
+    } else {
+      const { x, y, z } = boxCenter(openingFromPlan(level).trigger);
+      params.set('at', `${x},${y},${z}`);
+      if (!params.has('yaw')) params.set('yaw', '0'); // (toward the seal)
+    }
+  } else console.warn('[debug start] &opening=1 / &spring=1 / &summer=1: this level has no temple court gate (TEMPLE_COURT_ON); starting normally');
 }
 const PRACTICE = isPractice(params);
 // the battle in the temple's garden (gardenBattle.ts), where the level has the garden's people. Its switch is off: then nothing here is touched and `garden` stays null.
@@ -189,7 +198,7 @@ const battles = new HeartBattles(level, saved, {
   onRewind: () => garden?.rewind(),
 });
 /** Seasons of the garden's battle won in this run. Only the battle in seasons raises it (`onSeasonWon`); with the first one it is carried as it was loaded. */
-let gardenSeasons = (saved?.gardenSeasons ?? 0) as 0 | GardenSeason;
+let gardenSeasons = (summerFirst ? 1 : (saved?.gardenSeasons ?? 0)) as 0 | GardenSeason;
 /** Is this resume point beyond the temple's gate? */
 function pastGarden(id: number | null): boolean {
   const order = resumePointsOf(level).map((c) => c.id), first = order.indexOf(COURT_HEAD_SHRINE.id);
@@ -375,7 +384,7 @@ if (seasonsSetup) {
 // while time stands still, and the battle opens its first act in the step after them. He is a picture (GardenIntroShogun): no actor of the sim, no bar, no target.
 const courtGate = level.barredGates?.find((g) => g.id === COURT_GATE.id);
 const openingPlaces = courtGate ? openingFromPlan(level) : null;
-const openingPast = springFirst || gardenOpeningSeenBySave(saved) || battles.held.won.has(GARDEN_BATTLE_GROUP) || !!saved?.opened?.includes(COURT_GATE.id) || pastGarden(shrineTracker.last);
+const openingPast = springFirst || summerFirst || gardenOpeningSeenBySave(saved) || battles.held.won.has(GARDEN_BATTLE_GROUP) || !!saved?.opened?.includes(COURT_GATE.id) || pastGarden(shrineTracker.last);
 const introShogun = openingPlaces && !openingPast
   ? new GardenIntroShogun({ seal: openingPlaces.seal, gate: openingPlaces.gate, walk: openingShogunWalk(openingPlaces.gate), times: { endAt: OPENING_TIMES.d } })
   : null;
