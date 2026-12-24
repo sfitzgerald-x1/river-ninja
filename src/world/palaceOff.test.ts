@@ -41,6 +41,7 @@ import { GATES_FORK_ON } from './journey/gatesFork';
 import { KNIGHT_POSTS_ON, WAYSTATION_SHRINE_GONE } from './journey/leg3';
 import { LESSON_GONE } from './journey/lesson';
 import { PALACE_STAGES } from './journey/palace/palace';
+import { WATCH_V2_ON } from './journey/watchV2On';
 import { WAYSTATION_VILLAGE_ON } from './journey/waystationVillageOn';
 import { YARD_GROVE_ON } from './journey/yardGrove';
 import { NORTH_LIFT } from './northLift';
@@ -65,6 +66,7 @@ import { SUMMER_WOOD } from './journey/summerWood';
 import { SAKURA_BANK_ON } from './sakuraBank';
 import { SAKURA_GROUND_ON } from './sakuraGround';
 import { JOURNEY_STRETCH, STRETCH_OF } from './stretch';
+import { WATCH_CRAGS_ON } from './watchCrags';
 
 const T = { timeout: 3_600_000 };
 // (all nine recorded again, 2026-12-23, their first halves only: the two rails of the first bridge, `beam` in group 1320, reach down to the deck's underside, y 2.70 and not
@@ -117,6 +119,8 @@ const LATER: Record<string, { on: boolean }> = {
   SAKURA_BANK_ON,
   SAKURA_GROUND_ON,
   SAKURA_MAZE_ON,
+  WATCH_CRAGS_ON,
+  WATCH_V2_ON,
   WAYSTATION_SHRINE_GONE,
   WAYSTATION_VILLAGE_ON,
   WINTER_FIND_ON,
