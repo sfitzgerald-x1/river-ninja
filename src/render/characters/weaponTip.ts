@@ -1,6 +1,6 @@
 import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
-import { katanaBow, katanaWidth, masterPointZ } from './dimensions';
+import { katanaPointY, katanaBow, katanaPointZ, katanaWidth, masterPointZ } from './dimensions';
 import type { Rig } from './pose';
 import { wispPoint } from './paperVow';
 import { wandererBlade } from './wandererLight';
@@ -50,7 +50,7 @@ export class WeaponTip {
         tip.set(0, 0.312, 1.031);
       } else if (v.ninjaClass === 'bandit' || v.ninjaClass === 'lieutenant') tip.set(0, 0.292, 1.106);
       else if (v.kind === 'shogun' && v.boss !== 'hollowRonin') tip.set(0, 0, masterPointZ);
-      else tip.set(0, 0.122, 1.059);
+      else tip.set(0, katanaPointY, katanaPointZ);
       // Thrown and sheathed blades are collapsed by their pose. The
       // Ronin's hilt stays in the arrow slot while his steel retracts.
       if (grip.setFromMatrixColumn(blade.matrixWorld, 2).lengthSq() === 0) return false;

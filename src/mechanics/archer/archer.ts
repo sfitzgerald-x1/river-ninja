@@ -398,6 +398,7 @@ export const ARCHER_AI = {
   bowHeight: 1.35, // m above the feet: where the arrow leaves
   bowForward: 0.45, // m in front of the body axis
   friendlyClear: 0.6, // m: a living squad-mate this close to the solved path (anywhere before the target) blocks the shot
+  friendlyClearTight: 0.15, // m: the same for an archer with EnemySpawn.tightFriendArc, in every friend check of hers (friendOnPath)
   friendlyMax: 12, // other (non-squad) enemies checked, the nearest; every squad-mate is always checked
   friendlyStopShort: 0.5, // m before the aim point where the friendly check ends (the target's own body)
   friendlyStopShortHigh: 3.0, // m before the aim point for small friends when a fodder archer stands >= friendlyHighDelta above (Lead e5a177d5)
@@ -634,6 +635,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private readonly authoredPost: Vec3;
   /** Garden/siege fodder mark (`EnemySpawn.fodder`; read by `PlayerCombat.onKill` for quarter kills). */
   readonly fodder: boolean;
+  /** EnemySpawn.tightFriendArc: every friend check of hers is the solved arc's, with friendlyClearTight (friendOnPath). */
+  private readonly tightFriendArc: boolean;
   readonly health: Health;
   /** STRUCK BY A STAR, SHE MOVES (shared/starGuard.ts): the rule's state, the evasion under way, and the move she owes after a star that landed. */
   readonly starGuard = makeStarGuard('archer');
@@ -872,6 +875,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.groupId = spawn.groupId;
     this.fortId = spawn.fortId;
     this.fodder = !!spawn.fodder;
+    this.tightFriendArc = !!spawn.tightFriendArc;
     this.health = new Health(spawn.debugHp ?? (this.fodder ? ARCHER_AI.fodderHp : ARCHER.hp));
     this.guardBox = spawn.guardBox ?? null;
     this.authoredPost = { ...spawn.pos };
@@ -2126,17 +2130,22 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
 
   // ---------------------------------------------------------------- unaware / suspicious / searching (on foot)
-  private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number, face = true): SteerResult {
+  private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number, face = true, inBox = false): SteerResult {
     speed = walkerSpeed(ctx, this.pos, speed); // (dense growth slows every walk it chooses as it slows the player; elsewhere the same number)
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed, arrive, ctx.dt);
     this.wish = { ...this.steer.wish };
     if (this.keepsPost() && (this.wish.x || this.wish.z)) {
       // the step ahead (body radius + a short look-ahead) must stay on the post's surface; else it holds here
+      // (at bay inside guardBox: stay on her level floor inside guardBox rather than stopping at the 2.5 m postRadius circle)
       const l = Math.hypot(this.wish.x, this.wish.z);
-      const ax = this.pos.x + (this.wish.x / l) * (R + 0.25);
-      const az = this.pos.z + (this.wish.z / l) * (R + 0.25);
+      const ahead = inBox && this.guardBox ? R + 0.05 : R + 0.25;
+      const ax = this.pos.x + (this.wish.x / l) * ahead;
+      const az = this.pos.z + (this.wish.z / l) * ahead;
       const g = this.standY(ctx.physics, ax, az, this.pos.y + 0.5);
-      if (!this.onPostSurface(ctx.physics, { x: ax, y: g, z: az })) {
+      const ok = inBox && this.guardBox
+        ? inBoxes([this.guardBox], ax, az) && Math.abs(g - this.pos.y) <= ARCHER_AI.postSurfaceDy
+        : this.onPostSurface(ctx.physics, { x: ax, y: g, z: az });
+      if (!ok) {
         this.steer.clearOutputs(); // ALL steering outputs: move, jump (no hop / vault onto another surface either)
         this.wish = { x: 0, z: 0 };
         this.postHeld = true;
@@ -2518,7 +2527,12 @@ export class ArcherActor implements EnemyActor, PressureArcher {
           const spot = this.boxLineSpot(ctx, P);
           if (spot && distXZ(this.pos, spot) > 0.15) {
             this.role = 'reposition';
-            this.moveTo(ctx, spot, speed, 0.15);
+            if (this.moveTo(ctx, spot, speed, 0.15, true, true) === 'blocked') {
+              const c1 = { x: this.pos.x, y: spot.y, z: spot.z };
+              const c2 = { x: spot.x, y: spot.y, z: this.pos.z };
+              if (distXZ(this.pos, c1) > 0.2 && this.moveTo(ctx, c1, speed, 0.15, true, true) !== 'blocked') return;
+              if (distXZ(this.pos, c2) > 0.2) this.moveTo(ctx, c2, speed, 0.15, true, true);
+            }
             return;
           }
           this.role = 'cornered';
@@ -2934,7 +2948,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       this.zoneStats.refused++;
       return false;
     }
-    const win = this.arrowWindow(ctx.time + this.drawFor(ctx), dist3(bow, chest), solveShot(bow, chest, this.arrowParams()).flight);
+    const shot = solveShot(bow, chest, this.arrowParams());
+    if (this.tightFriendArc && this.friendOnPath(ctx, bow, shot)) return false; // (the others ask friendOnLine before they come here)
+    const win = this.arrowWindow(ctx.time + this.drawFor(ctx), dist3(bow, chest), shot.flight);
     return this.book!.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingDrawMargin) && this.mayLand(win.from, win.to);
   }
 
@@ -2942,15 +2958,16 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    *  archer is neither shooting nor cooling (its arrow in the air is read from the world's arrow records). */
   pressureFacts(): PressureFacts {
     const live = !this.dead && !this.retired;
+    const held = live && !!this.lastCtx && !!this.squad?.turn?.heldBack(this.id, this.lastCtx.time);
     if (this.slotTurn && !(this.cooldown > 0) && this.shot === 'none') this.slotTurn = false;
     return {
       shootingAt: live && (this.shot === 'draw' || this.shot === 'release') ? this.slotTo : null,
       coolingAt: live && this.slotTurn && this.cooldown > 0 ? this.slotTo : null,
-      eligibleAt: live ? this.elig.eligibleAt : -Infinity,
+      eligibleAt: live && !held ? this.elig.eligibleAt : -Infinity,
       eligibleSince: this.elig.eligibleSince,
       waitsFor: this.elig.waitFor,
       waitRange: this.elig.waitRange,
-      admitAt: live ? this.elig.admitAt : -Infinity,
+      admitAt: live && !held ? this.elig.admitAt : -Infinity,
       fortBidAt: live ? this.fortBidAt : -Infinity,
       fortBid: this.fortBid,
       fortGapAt: this.fortGapAt,
@@ -3363,8 +3380,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     return this.fodder && targetFeetY !== undefined && fromY - targetFeetY >= ARCHER_AI.friendlyHighDelta
       ? ARCHER_AI.friendlyStopShortHigh : ARCHER_AI.friendlyStopShort;
   }
-  /** Straight-line friend check used in planBand, couldDraw, eligibility, and atBay (stops 3 m short for small friends on elevated fodder). */
+  /** Straight-line friend check used in planBand, couldDraw, eligibility, and atBay (stops 3 m short for small friends on elevated fodder).
+   *  With `tightFriendArc` there is no straight line: it asks friendOnPath about the arrow she would loose, as the release does. */
   private friendOnLine(ctx: SimContext, bow: Vec3, chest: Vec3, targetFeetY?: number, fromY = this.pos.y, pre?: { small: Box3[]; major: Box3[] }): boolean {
+    if (this.tightFriendArc) return this.friendOnPath(ctx, bow, solveShot(bow, chest, this.arrowParams()), targetFeetY, fromY, pre);
     const d = dist3(bow, chest);
     if (d <= 0.01) return false;
     const fr = pre ?? this.friendsSplit(ctx, d + 2);
@@ -3380,16 +3399,23 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const smEnd = endAt(this.fodder ? this.smallStopShort(targetFeetY, fromY) : 0);
     return !!smEnd && pathNearBoxes([bow, smEnd], fr.small, ARCHER_AI.friendlyClear);
   }
-  /** Solved-arc friend check at release (same elevated 3 m early-end for small friends on fodder archers; non-fodder identical to main). */
-  friendOnPath(ctx: SimContext, bow: Vec3, shot: ArrowShot, targetFeetY = ctx.player?.pos.y): boolean {
+  /** Solved-arc friend check at release (same elevated 3 m early-end for small friends on fodder archers; non-fodder identical to main).
+   *  With `tightFriendArc` it is her ONE friend check, from the choice of her place to the release: friendlyClearTight round the arc, cut at its end. */
+  friendOnPath(ctx: SimContext, bow: Vec3, shot: ArrowShot, targetFeetY = ctx.player?.pos.y, fromY = this.pos.y, pre?: { small: Box3[]; major: Box3[] }): boolean {
     const sp = Math.hypot(shot.vel.x, shot.vel.y, shot.vel.z) || 1;
     const untilMajor = Math.max(0, shot.flight - ARCHER_AI.friendlyStopShort / sp);
     if (untilMajor <= 0) return false;
-    const fr = this.friendsSplit(ctx, sp * untilMajor + 2);
+    const fr = pre ?? this.friendsSplit(ctx, sp * untilMajor + 2);
     if (!fr.small.length && !fr.major.length) return false;
+    if (this.tightFriendArc) {
+      // (flightPath runs one to two steps past `until`: cut there, or the end of the arc reaches a friend beyond it)
+      const near = (until: number, boxes: Box3[]) =>
+        boxes.length > 0 && until > FIXED_DT && pathNearBoxes(flightPath(bow, shot.vel, until).slice(0, Math.max(2, Math.floor(until / FIXED_DT) + 1)), boxes, ARCHER_AI.friendlyClearTight);
+      return near(untilMajor, fr.major) || near(shot.flight - this.smallStopShort(targetFeetY, fromY) / sp, fr.small);
+    }
     if (fr.major.length && pathNearBoxes(flightPath(bow, shot.vel, untilMajor), fr.major, ARCHER_AI.friendlyClear)) return true;
     if (!fr.small.length) return false;
-    const untilSmall = Math.max(0, shot.flight - this.smallStopShort(targetFeetY) / sp);
+    const untilSmall = Math.max(0, shot.flight - this.smallStopShort(targetFeetY, fromY) / sp);
     if (untilSmall <= FIXED_DT) return false;
     const ptsSmall = flightPath(bow, shot.vel, untilSmall).slice(0, Math.max(2, Math.floor(untilSmall / FIXED_DT) + 1));
     return pathNearBoxes(ptsSmall, fr.small, ARCHER_AI.friendlyClear);

@@ -97,4 +97,32 @@ describe('cornered in a battle: turns at bay after 2 s without gaining distance 
       }
     } finally { WATCH_V2_ON.on = was; }
   });
+
+  it('watch + wide guardBox archer steps past postRadius (2.5 m) and around cover/rubble inside her box to clear a line (Lead e0f5dc17)', T, () => {
+    const deck = solid(box3(-3, 0, -5, 3, 2, 2), 'stone', { tag: 'watch-landing' });
+    const cover = solid(box3(-3, 2, 1.7, 3, 2.9, 2.0), 'stone', { tag: 'watch-bay-cover' });
+    const sideCover = solid(box3(2.7, 2, 0.2, 3.0, 2.9, 1.7), 'stone', { tag: 'watch-bay-cover' });
+    const rubble = solid(box3(1.5, 2, -0.6, 2.5, 2.6, 0.1), 'stone', { tag: 'watch-break-rubble' });
+    const B = { groupId: 703, gap: 0.4, ground: [box3(-12, -2, -12, 12, 8, 12)] };
+    const L: Level = { ...flatLevel([deck, cover, sideCover, rubble]), battles: [B] };
+    // Archer posted at (0, 2, 1.3) with `watch` (keepsPost=true!) and guardBox reaching z=-4.0 (> 2.5 m postRadius!)
+    const sp = archerSpawn(9853, at(0, 2, 1.3), 0, {
+      groupId: 703, watch: [at(0, 2, 8)], guardBox: box3(-2.8, 1.5, -4.0, 2.8, 5.5, 1.7),
+    });
+    const hang = at(3.38, 1.1, 1.0); // hanging outside side cover (blocked by sideCover from z > -0.5)
+    const w = arena([sp], { ...hang }, { level: L, player: 'stub' });
+    const origView = w.player.view.bind(w.player);
+    w.player.view = () => ({ ...origView(), anim: 'ledgeHang' });
+    w.run(0.05); w.alertAll();
+    let firstAt = Infinity;
+    w.run(8, undefined, () => {
+      Object.assign(w.player.pos, hang);
+      w.alertAll();
+      if (firstAt === Infinity && w.events('enemyTelegraph', (q) => q.enemyId === 9853 && q.kind === 'shoot').length) firstAt = w.sim.time;
+    });
+    const draws = w.events('enemyTelegraph', (q) => q.enemyId === 9853 && q.kind === 'shoot').length;
+    console.log(`[bat-atbay] watch+wideBox side hang: final=(${w.archers[0].pos.x.toFixed(2)},${w.archers[0].pos.z.toFixed(2)}) firstAt=${firstAt.toFixed(2)}s draws=${draws}`);
+    expect(draws, 'steps past 2.5 m postRadius inside guardBox and draws').toBeGreaterThan(0);
+    expect(firstAt, 'within 4 s after 2 s').toBeLessThanOrEqual(6.0);
+  });
 });

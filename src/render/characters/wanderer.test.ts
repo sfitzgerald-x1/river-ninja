@@ -51,7 +51,7 @@ const sample = (rig: Rig, anim: CharacterView['anim'], p: number, changes: Parti
     dt,
   );
   const { sword, arrow, hood, armR } = rig.parts;
-  const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld);
+  const tip = new Vector3(0, -0.122, 1.059).applyMatrix4(sword.matrixWorld);
   const grip = new Vector3().setFromMatrixPosition(arrow.matrixWorld);
   const fist = new Vector3(0, 0.359, 0).applyMatrix4(armR.matrixWorld);
   return { tip, grip, fist, height: hood.matrixWorld.elements[13] };

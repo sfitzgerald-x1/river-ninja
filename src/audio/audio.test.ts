@@ -197,18 +197,56 @@ function every(events: EventBus<GameEvents>, id = ME): void {
 }
 
 describe('when sound may start', () => {
-  it('fetches nothing and opens nothing by itself', async () => {
+  it('opens the device while the page loads, but suspended: it fetches nothing and starts nothing by itself', async () => {
     const { events, audio } = make();
     every(events);
     await settle();
     expect(fetch).not.toHaveBeenCalled();
-    expect(FakeContext.all).toHaveLength(0);
+    expect(FakeContext.all.map((c) => [c.state, c.resumes, c.sources.length])).toEqual([['suspended', 0, 0]]);
     audio.load();
     audio.load();
     await settle();
     expect(fetch).toHaveBeenCalledTimes(4); // (two files, each with its table)
-    expect(FakeContext.all).toHaveLength(0);
+    expect(FakeContext.all.map((c) => [c.state, c.resumes, c.sources.length])).toEqual([['suspended', 0, 0]]);
     expect(audio.ready).toBe(false);
+  });
+
+  it('all is decoded before his first key, and that one only wakes the device', async () => {
+    let decoded = 0;
+    vi.stubGlobal('AudioContext', class extends FakeContext { override decodeAudioData(b: ArrayBuffer) { decoded++; return super.decodeAudioData(b); } });
+    const { audio } = make();
+    audio.load();
+    await vi.waitFor(() => expect(decoded).toBeGreaterThan(0));
+    await settle();
+    const before = decoded, nodes = FakeContext.all[0];
+    gesture('keydown');
+    expect(audio.ready, 'at once').toBe(true);
+    await settle();
+    expect(decoded).toBe(before);
+    expect(FakeContext.all).toEqual([nodes]);
+    expect(nodes.resumes).toBe(1);
+  });
+
+  it('who goes to another page and comes back before his first key does not wake it by that', () => {
+    make();
+    for (const away of [true, false]) {
+      page.hidden = away;
+      page.dispatchEvent(new Event('visibilitychange'));
+    }
+    expect(FakeContext.all.map((c) => [c.state, c.resumes])).toEqual([['suspended', 0]]);
+  });
+
+  it('a browser that opens none without a gesture is asked again at the first one', async () => {
+    let may = false;
+    vi.stubGlobal('AudioContext', class extends FakeContext { constructor() { if (!may) throw new Error('not yet'); super(); } });
+    const { audio } = make();
+    audio.load();
+    await settle();
+    expect(warn).not.toHaveBeenCalled();
+    may = true;
+    gesture();
+    await vi.waitFor(() => expect(audio.ready).toBe(true));
+    expect(FakeContext.all).toHaveLength(1);
   });
 
   it('no sound before a gesture, and none of it later', async () => {
@@ -275,10 +313,10 @@ describe('when sound may start', () => {
     const { audio } = make();
     audio.load();
     gesture();
-    expect(FakeContext.all).toHaveLength(1);
-    expect(FakeContext.all[0].state).toBe('closed');
+    // (one while the page loads, one more at the first gesture, and then no other)
+    expect(FakeContext.all.map((c) => c.state)).toEqual(['closed', 'closed']);
     gesture();
-    expect(FakeContext.all).toHaveLength(1);
+    expect(FakeContext.all).toHaveLength(2);
     audio.dispose();
   });
 });
