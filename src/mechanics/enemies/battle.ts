@@ -656,7 +656,13 @@ class Garden {
     if (now !== undefined && this.stands.has(now)) now = undefined;
     if (big && (now === undefined || !up.has(now))) now = this.acts[this.act - 1].mains?.find((id) => up.has(id) && !this.stands.has(id) && !this.waiting.has(id) && !this.broken.has(id) && !this.far.has(id));
     turn?.stage(now !== undefined && up.has(now) ? now : null, new Set([...this.called.keys()].filter((id) => id !== now && !this.broken.has(id) && !this.far.has(id) && (!up.has(id) || onFoot(up.get(id)!)))), this.acts[this.act - 1]?.press);
-    turn?.farShare(caster !== undefined && this.casterHeld !== caster && up.has(caster) && this.landed.has(caster) && !this.broken.has(caster) && !this.stands.has(caster) ? caster : null);
+    let share = caster !== undefined && this.casterHeld !== caster && up.has(caster) && this.landed.has(caster) && !this.broken.has(caster) && !this.stands.has(caster) ? caster : null;
+    // Autumn's Sorceress is placed, not called, so she never enters `landed`. Only the act's own keeper can inherit the share, not a second or another main.
+    if (caster === undefined && this.fellT === null) {
+      const k = this.keeper();
+      if (k !== undefined && this.far.has(k) && up.has(k) && !this.aside(k) && !this.kept(k) && !this.stands.has(k)) share = k;
+    }
+    turn?.farShare(share);
   }
   /** TOWER-TOP CASTER HOLD (act.casterHold; Lead b85e9590, 50d35525): while `whileAlive` lives and the player's last grounded
    *  floor lies inside `box`, hold `caster` on the far lane (a jump on the top keeps the hold; hanging at the rim does not;
