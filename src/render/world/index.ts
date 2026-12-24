@@ -40,9 +40,9 @@ import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
 import { firstBridge } from './firstBridge';
 import { winterBridges } from './winterBridges';
+import { timberBridges } from './timberBridges';
 import { Pond, stillWater } from './pond';
 import { Koi } from './koi';
-import { pondBridge, pondStone } from './pondBridge';
 import { cobbleBridges } from './cobbleBridge';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
@@ -363,6 +363,8 @@ export class InkWorldRenderer implements WorldRenderer {
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
     const crossingArt=firstBridge(walls);
     if(crossingArt) this.root.add(...crossingArt.meshes);
+    const timber=timberBridges(walls);
+    for(const span of timber.spans) this.root.add(...span.meshes);
     const winter=winterBridges(walls,terrain,level.rivers);
     if(winter) this.root.add(...winter.meshes);
     const fitted=rockJoints(walls);
@@ -391,7 +393,6 @@ export class InkWorldRenderer implements WorldRenderer {
     const patio=this.patio=forecourt(level,events,eventTime);
     const arches=cobbleBridges(walls,level.rivers);
     for(const span of arches.spans) batch(span.anchor.box.min,f=>f.litter(span.draw(),true));
-    const pondPart=pondBridge(level);
     const rampart = kingWall(walls, terrain);
     if (rampart) this.root.add(rampart.mesh);
     // Only the thousand gates share this opening. Keep the original solid
@@ -413,10 +414,6 @@ export class InkWorldRenderer implements WorldRenderer {
       if(summerFork?.parts.has(s)) continue;
       if(s.tag==='find-stone'||s.tag==='heart-well'||s.tag==='heart-well-roof') continue;
       if(arches.parts.has(s)) continue;
-      if(pondPart?.(s)) {
-        batch(s.box.min,f=>f.litter(pondStone(s)));
-        continue;
-      }
       if (rampart?.parts.has(s)) continue;
       if (s.tag?.startsWith('camp-watch-')) { batch(s.box.min, f=>f.litter(sakuraWatch(s))); continue; }
       const face=gorge?.faces.get(s);
@@ -428,7 +425,7 @@ export class InkWorldRenderer implements WorldRenderer {
         batch(s.box.min,f=>f.litter(caneBarrier(s),true));
         continue;
       }
-      if(crossingArt?.parts.has(s) || winter?.parts.has(s)) continue;
+      if(crossingArt?.parts.has(s) || winter?.parts.has(s) || timber.parts.has(s)) continue;
       batch(s.box.min, f => f.solid(fitted.get(s)??s,terrain));
       if(s.tag==='ford-paving') {
         const chips=fordShingle(s,level.rivers,paths);
