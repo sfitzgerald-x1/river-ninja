@@ -12,6 +12,7 @@ import { snowCrag } from './snowCrag';
 import { shrineStage, stele } from './sunken';
 import { TempleKit, limestone, warm, limewash } from './templeCourtArt';
 import { courtStone, gardenRock } from './gardenKit';
+import { summerRuin } from './summerRuin';
 import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 import { logPile } from './logPile';
 import { watchCloth, watchHem } from './watchCloth';
@@ -355,7 +356,7 @@ export class Forms extends TempleKit {
     if(!gate) return;
     // Each collision step extends under every higher one. Draw only the
     // exposed run, up to the next riser, including on the return flights.
-    const steps=walls.filter(s=>s.tag==='court-stair'||s.tag==='pagoda-stair'||
+    const steps=walls.filter(s=>s.tag==='court-stair'||s.tag==='summer-ruin-rubble'||s.tag==='pagoda-stair'||
       (s.tag==='walk-stair' && s.box.min.z>=GARDEN_PLAN.bounds.z0 && s.box.min.x>=GARDEN_PLAN.bounds.x0 && s.box.max.z<=GARDEN_PLAN.bounds.z0+8));
     steps.sort((s,t)=>s.box.max.y-t.box.max.y);
     for(const s of steps) {
@@ -722,6 +723,13 @@ export class Forms extends TempleKit {
   solid(s: Solid, ground?:Heightfield) {
     const start=this.points.length/3;
     this.drawSolid(s,ground);
+    // A roof spans several samples of the season map. Use the dry ink
+    // finish on every tile of the three mild houses, including their rims.
+    if(this.templeCourt && s.material==='roof' &&
+      ((s.tag==='court-roof' && s.box.min.x>=GARDEN_PLAN.berserkerGate.x && s.box.max.x<=GARDEN_PLAN.berserkerGate.back) ||
+       (s.tag==='garden-door-house' && s.box.max.x-s.box.min.x>s.box.max.z-s.box.min.z))) {
+      for(let i=4*start+3;i<this.colors.length;i+=4) this.colors[i]=21;
+    }
     if(looseProp(s.tag)) this.loose.add(start,this.points.length/3);
   }
 
@@ -766,6 +774,17 @@ export class Forms extends TempleKit {
     if (s.tag === 'pagoda') return this.gardenPagoda(w, h, d, s.material === 'roof');
     const rise=s.tag==='court-stair' && this.stairRise.get(s.id);
     if(rise) return this.stairLight(w,h,d,rise);
+    if(this.templeCourt && (s.tag?.startsWith('summer-ruin')||s.tag==='garden-ledge'||s.tag==='court-stair')) {
+      const piece=summerRuin(s,w,h,d,this.gardenFloor);
+      if(piece) {
+        for(const g of [piece.stone,piece.growth]) {
+          if(g.attributes.color) g.setAttribute('patina',g.attributes.color);
+          this.add(g,lamp,0,0,0,1,1,1);
+          g.dispose();
+        }
+        return;
+      }
+    }
     if(this.templeCourt && this.courtPiece(s,w,h,d)) return;
     // Draw the complete lantern from the shaft. The rim and cap only
     // supply the two landing heights of the same carved stone.
