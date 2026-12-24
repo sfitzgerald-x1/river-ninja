@@ -2666,7 +2666,17 @@ export class ArcherActor implements EnemyActor, PressureArcher {
           let spot = this.boxLineSpot(ctx, P);
           if (!spot || distXZ(this.pos, spot) <= 0.15) spot = this.leanSpotInBox(ctx, P); // (no line upright anywhere: up to the cover)
           if (spot && distXZ(this.pos, spot) > 0.15) {
+<<<<<<< HEAD
             this.stepInBox(ctx, spot, speed);
+=======
+            this.role = 'reposition';
+            if (this.moveTo(ctx, spot, speed, 0.15, true, true) === 'blocked') {
+              const c1 = { x: this.pos.x, y: spot.y, z: spot.z };
+              const c2 = { x: spot.x, y: spot.y, z: this.pos.z };
+              if (distXZ(this.pos, c1) > 0.2 && this.moveTo(ctx, c1, speed, 0.15, true, true) !== 'blocked') return;
+              if (distXZ(this.pos, c2) > 0.2) this.moveTo(ctx, c2, speed, 0.15, true, true);
+            }
+>>>>>>> origin/main
             return;
           }
           this.role = 'cornered';
