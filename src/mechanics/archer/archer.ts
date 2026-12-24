@@ -416,6 +416,8 @@ export const ARCHER_AI = {
   ringBearings: 12, // …at this many bearings (+ its post + where it stands)
   farRadii: [11, 15] as readonly number[], // m: the wider ring searched when no near point has a line
   farReplan: 1.5, // s between wide searches
+  /** Hard cap on groundTop probes in a single planBand call (bounds worst-case step time on stacked floors). */
+  planMaxProbes: 360,
   arrive: 0.5,
   stepDown: 1.5, // m: the deepest voluntary step down (never off a roof / perch)
   walkSample: 0.3, // m between path samples of the reachability check
@@ -597,6 +599,14 @@ function groupAtRest(self: ArcherActor, sq: Squad | null, ctx?: SimContext): boo
 // ---------------------------------------------------------------- ARCH-RETIRE.1: one live archer per spawn id per sim
 /** The archer that holds each spawn id in a simulation (its physics world): the adoption / duplicate rule. */
 const LIVE_ARCHERS = new WeakMap<object, Map<number, ArcherActor>>();
+/** Shared per-step planning ticket: at most ONE archer runs planBand in any single simulation step. */
+const PLAN_TICKET = new WeakMap<object, number>();
+function takePlanTicket(ctx: SimContext): boolean {
+  const step = Math.round(ctx.time / FIXED_DT);
+  if (PLAN_TICKET.get(ctx.physics) === step) return false;
+  PLAN_TICKET.set(ctx.physics, step);
+  return true;
+}
 const loggedDuplicates = new WeakMap<object, Set<number>>();
 function isProductionBuild(): boolean {
   const env = (import.meta as unknown as { env?: { PROD?: boolean } }).env;
@@ -775,6 +785,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private fleeing = false;
   private nextPlan = 0;
   private farPlanAt = 0;
+  private needFarPlan = false;
+  private planBearing = 0;
+  /** Last step index in which this archer ran planBand (for tests / perf verification). */
+  lastPlanStep = -1;
   private candidates: { pos: Vec3; ok: boolean }[] = [];
   private searches = 0;
   private perched = false;
@@ -2243,18 +2257,31 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    * drop deeper than ARCHER_AI.stepDown between samples, no rise above the jump clearance (or up unwalkable terrain), no
    * hazard, the body volume free of solids.
    */
-  walkLen(phys: PhysicsWorld, from: Vec3, dir: Vec3, maxLen: number): number {
+  walkLen(phys: PhysicsWorld, from: Vec3, dir: Vec3, maxLen: number, budget?: { left: number }, stops?: readonly number[]): number {
     const keep = this.keepsPost(from);
     let prevY = from.y;
     let ok = 0;
     const st = ARCHER_AI.walkSample;
-    const n = Math.ceil(maxLen / st - 1e-6);
     const shut = this.steer.closed;
+    // Build sample distances so every radius in `stops` is tested at its exact distance (bit-exact with per-radius walkLen)
+    const steps: number[] = [];
+    const n = Math.ceil(maxLen / st - 1e-6);
+    let si = 0;
     for (let i = 1; i <= n; i++) {
       const s = i === n ? maxLen : i * st;
+      while (stops && si < stops.length && stops[si] < s - 1e-6) {
+        if (stops[si] > 1e-6) steps.push(stops[si]);
+        si++;
+      }
+      steps.push(s);
+      while (stops && si < stops.length && stops[si] <= s + 1e-6) si++;
+    }
+    for (let idx = 0; idx < steps.length; idx++) {
+      const s = steps[idx];
       const x = from.x + dir.x * s;
       const z = from.z + dir.z * s;
       if (shut?.({ x: from.x + dir.x * ok, y: prevY, z: from.z + dir.z * ok }, x, z)) break; // (a battle's edge, or her own box)
+      if (budget && --budget.left < 0) break;
       const g = groundTop(phys, x, z, prevY + JUMP_CLEARANCE + 0.05, WALK_GT); // (scratch: read before the next sample)
       // a tree TRUNK is scenery (user: "Drop tree climbing"): never jumped, never stood on — the walk ends at it, whatever
       // its height (a 1.8 m trunk column is under the jump clearance and would otherwise count as a hop onto it)
@@ -2266,7 +2293,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       if (hazardAt(phys, { x, y: g.y, z }, 0.12)) break;
       if (!phys.isFree(bodyBox({ pos: { x, y: g.y + 0.06, z }, radius: R * 0.9, height: H - 0.1 }))) break;
       // a posted lookout keeps to its post's surface: the anchor's height band, within postRadius (connected by walking it)
-      if (keep && !this.onPostSurface(phys, { x, y: g.y, z })) break; // the full predicate per sample: band, disc AND connected
+      if (keep && (Math.abs(g.y - this.post.y) > ARCHER_AI.postSurfaceDy || Math.hypot(x - this.post.x, z - this.post.z) > ARCHER_AI.postRadius)) break; // already walking continuously from onPostSurface
       prevY = g.y;
       ok = s;
     }
@@ -2321,14 +2348,21 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    */
   private planBand(ctx: SimContext, P: Vec3, radii: readonly number[] = ARCHER_AI.ringRadii): Vec3 | null {
     this.searches++;
+    this.lastPlanStep = Math.round(ctx.time / FIXED_DT);
     const phys = ctx.physics;
     const Pc = this.chestAt(P);
     const mid = (ARCHER.preferMin + ARCHER.preferMax) / 2;
     const cands: { pos: Vec3; travel: number }[] = [{ pos: { ...this.pos }, travel: 0 }];
-    for (const r of radii) {
-      for (let k = 0; k < ARCHER_AI.ringBearings; k++) {
-        const dir = forwardFromYaw((k / ARCHER_AI.ringBearings) * Math.PI * 2 + this.id * 0.37);
-        const len = this.walkLen(phys, this.pos, dir, r);
+    const maxR = Math.max(...radii);
+    const budget = { left: ARCHER_AI.planMaxProbes };
+    const startK = this.planBearing;
+    this.planBearing = (this.planBearing + 1) % ARCHER_AI.ringBearings;
+    for (let step = 0; step < ARCHER_AI.ringBearings; step++) {
+      if (budget.left <= 0) break;
+      const k = (startK + step) % ARCHER_AI.ringBearings;
+      const dir = forwardFromYaw((k / ARCHER_AI.ringBearings) * Math.PI * 2 + this.id * 0.37);
+      const len = this.walkLen(phys, this.pos, dir, maxR, budget, radii);
+      for (const r of radii) {
         if (len < r - 1e-6) continue;
         const x = this.pos.x + dir.x * r;
         const z = this.pos.z + dir.z * r;
@@ -2336,9 +2370,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       }
     }
     const toPost = distXZ(this.pos, this.post);
-    if (toPost > 0.5 && toPost < 12) {
+    if (budget.left > 0 && toPost > 0.5 && toPost < 12) {
       const dir = { x: (this.post.x - this.pos.x) / toPost, y: 0, z: (this.post.z - this.pos.z) / toPost };
-      if (this.walkLen(phys, this.pos, dir, toPost) >= toPost - ARCHER_AI.walkSample) cands.push({ pos: { ...this.post }, travel: toPost });
+      if (this.walkLen(phys, this.pos, dir, toPost, budget) >= toPost - ARCHER_AI.walkSample) cands.push({ pos: { ...this.post }, travel: toPost });
     }
     this.candidates = [];
     let best: Vec3 | null = null;
@@ -2519,16 +2553,34 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     }
 
     // POSITION
-    // a null goal (no firing point anywhere) is a CACHED result until the timer runs out — never a search every step
-    if (this.nextPlan <= 0) {
-      this.goal = this.planBand(ctx, P);
+    // (Lead aead858b part 3: an archer with a level post does not search at all while she holds it; she plans only once she has left it)
+    const hasShotHere = this.seen && range <= this.reachNow(ctx) && ctx.physics.lineOfSight(bow, Pc);
+    const holdsAuthoredPost =
+      (this.watch.length > 0 || this.guardBox !== null || this.fortId !== undefined) &&
+      !this.fleeing &&
+      hasShotHere &&
+      distXZ(this.pos, this.post) <= 0.6 &&
+      Math.abs(this.pos.y - this.post.y) <= ARCHER_AI.postSurfaceDy;
+    if (holdsAuthoredPost) {
+      this.goal = null;
+      this.needFarPlan = false;
       this.nextPlan = ARCHER_AI.replan;
-      // nothing with a line nearby: one wider ring (rare; replanned at most every farReplan s)
-      if (!this.goal && this.farPlanAt <= ctx.time) {
+    } else if (this.nextPlan <= 0 && takePlanTicket(ctx)) {
+      if (this.needFarPlan) {
+        this.needFarPlan = false;
         this.farPlanAt = ctx.time + ARCHER_AI.farReplan;
         this.goal = this.planBand(ctx, P, ARCHER_AI.farRadii);
+        this.nextPlan = ARCHER_AI.replan;
+      } else {
+        this.goal = this.planBand(ctx, P);
+        this.nextPlan = ARCHER_AI.replan;
+        if (!this.goal && this.farPlanAt <= ctx.time) {
+          // defer wider ring to a subsequent ticket so one step never runs both ringRadii and farRadii
+          this.needFarPlan = true;
+          this.nextPlan = 0;
+        }
       }
-      if (!this.goal) {
+      if (!this.goal && !this.needFarPlan) {
         // no point with a line anywhere near: close in toward the perceived position, never inside preferMin
         if (d > ARCHER.preferMin + 2) {
           const dir = { x: (P.x - this.pos.x) / d, y: 0, z: (P.z - this.pos.z) / d };
