@@ -248,6 +248,13 @@ interface StepStart {
   stood: boolean; grounded: boolean; groundSolid: Solid | null; groundNormal: Vec3; ceiling: Solid | null; capStop: Solid | null;
 }
 
+/** Open-work rail: blocks movement, climbing and hanging as before, while sight, arrows and player shurikens pass both ways. */
+export function isOpenRail(s: Solid): boolean {
+  if (s.openRail) return true;
+  const b = s.box;
+  return b.max.y - b.min.y <= 1.2 && Math.min(b.max.x - b.min.x, b.max.z - b.min.z) <= 0.35 && /(?:^|-)rail$/.test(s.tag ?? '');
+}
+
 export class PhysicsWorld {
   readonly level: Level;
   readonly terrain: Heightfield;
@@ -1098,16 +1105,16 @@ export class PhysicsWorld {
    *  faster in dense places: it needs only WHETHER a solid is hit, so it visits just the grid cells along the segment
    *  (not every cell of its bounding box) and stops at the first solid hit; only when no solid is hit does it run the
    *  same terrain march as raycast. */
-  lineOfSight(a: Vec3, b: Vec3): boolean {
+  lineOfSight(a: Vec3, b: Vec3, skip?: (s: Solid) => boolean): boolean {
     // beyond any sight line in play (long, or far from the origin, where a coordinate's own rounding outgrows the walk's
     // pad), the whole-box path (raycast's own), so the cell walk's padding bound below holds
     if (
       Math.abs(b.x - a.x) + Math.abs(b.z - a.z) > LOS_WALK_MAX ||
       Math.max(Math.abs(a.x), Math.abs(a.z), Math.abs(b.x), Math.abs(b.z)) > LOS_WALK_MAX_COORD
     )
-      return this.castInto(a, b, this.hitBest) === RAY_MISS;
-    if (this.anySolidOnSegment(a, b)) return false;
-    return this.castInto(a, b, this.hitBest, true) === RAY_MISS;
+      return this.castInto(a, b, this.hitBest, false, skip) === RAY_MISS;
+    if (this.anySolidOnSegment(a, b, skip)) return false;
+    return this.castInto(a, b, this.hitBest, true, skip) === RAY_MISS;
   }
 
   /** Does the segment a→b hit any solid (static or dynamic) by the same tests as castInto (the padded bounding-box
@@ -1115,7 +1122,7 @@ export class PhysicsWorld {
    *  LOS_CELL_PAD, column by column: a hit point lies on the segment inside the solid's (closed) box, so its cell is one
    *  the solid was inserted into and one this walk visits; the pad covers rounding at cell edges. Extra candidates are
    *  harmless (each is still tested exactly), so the answer equals the whole-box query's. */
-  private anySolidOnSegment(from: Vec3, to: Vec3): boolean {
+  private anySolidOnSegment(from: Vec3, to: Vec3, skip?: (s: Solid) => boolean): boolean {
     const fx = from.x;
     const fy = from.y;
     const fz = from.z;
@@ -1170,13 +1177,13 @@ export class PhysicsWorld {
         for (const s of arr) {
           if (this.marks.get(s) === st) continue;
           this.marks.set(s, st);
-          if (!solidOverlaps(s, q)) continue;
+          if (skip?.(s) || !solidOverlaps(s, q)) continue;
           if (s.shape === 'cylinder' ? segCylInto(fx, fy, fz, dx, dy, dz, s, h) : segBoxInto(fx, fy, fz, dx, dy, dz, s.box, h)) return true;
         }
       }
     }
     for (const s of this.dynamic) {
-      if (!solidOverlaps(s, q)) continue;
+      if (skip?.(s) || !solidOverlaps(s, q)) continue;
       if (s.shape === 'cylinder' ? segCylInto(fx, fy, fz, dx, dy, dz, s, h) : segBoxInto(fx, fy, fz, dx, dy, dz, s.box, h)) return true;
     }
     return false;

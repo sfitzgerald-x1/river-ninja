@@ -42,7 +42,7 @@ import { shotBookFor } from '../archer/shots';
 import { isAmbushHit } from '../heavy/ambush';
 import { BERSERK_RESPECT, BerserkRespect, inBerserk, type Respect } from '../shared/berserkRespect';
 import { battleOf, closedGround, edgeBetween, onGround, standsBy, wrongSide } from '../shared/battle';
-import { armourMul, deliverHit, Health, isThrownHit, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
+import { armourMul, deliverHit, Health, isThrownHit, makeHit, NO_HIT, scaledHp, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { denseDepth } from '../shared/growth';
@@ -127,10 +127,11 @@ export class BerserkerActor implements EnemyActor {
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
   readonly groupId: number;
+  private readonly gardenLeader: EnemySpawn['gardenLeader'];
   readonly bodyWeight = B.bodyWeight;
   /** Shared isMajorEnemy: never assassinated. */
   readonly major = B.major;
-  readonly health = new Health(B.hp);
+  readonly health: Health;
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
@@ -257,7 +258,7 @@ export class BerserkerActor implements EnemyActor {
   private dry: { goal: Vec3 | null; from: Vec3; left: number; retry: number } | null = null;
 
   // ---- THE PLAYER'S BERSERK (each stays as it is here while his class is not on the list)
-  private readonly respect = new BerserkRespect(B.hp, 'berserker');
+  private readonly respect: BerserkRespect;
   private lastRespect: Respect = 'none';
   /** No warning opens before this: the Berserk has only just ended. */
   private respectCoolUntil = -Infinity;
@@ -285,8 +286,11 @@ export class BerserkerActor implements EnemyActor {
   readonly stats = { rush: 0, chop: 0, combo: 0, wallStuns: 0, hops: 0, springs: 0, shortGround: 0, shortFar: 0 };
 
   constructor(spawn: EnemySpawn) {
+    this.health = new Health(scaledHp(B.hp, spawn));
+    this.respect = new BerserkRespect(this.health.max, 'berserker');
     this.id = spawn.id;
     this.groupId = spawn.groupId;
+    this.gardenLeader = spawn.gardenLeader;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
@@ -2547,6 +2551,7 @@ export class BerserkerActor implements EnemyActor {
       id: this.id,
       kind: 'ninja',
       ninjaClass: 'berserker',
+      gardenLeader: this.gardenLeader,
       pos: { ...this.pos },
       vel: { ...this.vel },
       yaw: this.yaw,
