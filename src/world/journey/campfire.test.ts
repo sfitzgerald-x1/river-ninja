@@ -136,7 +136,7 @@ for (const seed of SEEDS)
       expect(mine.filter((s) => s.slideTop !== true || s.climbable !== false).map(name)).toEqual([]);
     });
 
-    it('its edge stays 8 m from the stair, its landing and the watchmen', () => {
+    it('its thick growth stays 8 m from the stair, its landing and the watchmen, and every trunk 5 m', () => {
       const men = on.spawns.enemies.filter((e) => e.id === 119 || e.id === 120).flatMap((e) => [e.pos, ...(e.patrol ?? [])]);
       expect(men.length).toBeGreaterThanOrEqual(3);
       const watch = [{ x: -38, z: -114 }, { x: -38, z: -119.5 }, ...men], growth = on.zones.filter((q) => within(q, own.zones));
@@ -145,6 +145,7 @@ for (const seed of SEEDS)
       const [g, t] = [near(growth.map((q) => q.box)), near(trunks.map((q) => q.box))];
       console.log(`CAMPFIRE seed ${seed}: from the watch to the growth ${g.toFixed(1)} m, to the nearest trunk ${t.toFixed(1)} m`);
       expect(g).toBeGreaterThanOrEqual(8);
-      expect(t).toBeGreaterThanOrEqual(8);
+      // (the cherries of the open side, `CAMPFIRE.side`: nobody strikes from behind a bare trunk)
+      expect(t).toBeGreaterThanOrEqual(5);
     });
   });

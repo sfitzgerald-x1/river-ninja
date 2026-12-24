@@ -34,6 +34,10 @@ export const CAMPFIRE = {
    *  chance does not close that line on every seed. Tried `from` to `to` m along it, at most `off` m beside it. `top`: its trunk is solid a little higher
    *  than the others' 1.8 m, for on seeds 1 and 12 the line passes 2 to 14 cm over what those would close (drawn, it is far taller) */
   screen: { eye: 1.6, at: 7.2, from: 3, to: 11, off: 0.4, scale: 1.25, top: 2.2 },
+  /** THE OPEN SIDE, from the lane round to the north: cherries in rows behind one another, so that he looks into a wood from the ring (the user: "dense back there"), with low ferns under them and NO
+   *  thick growth. Nothing there hides a man: the two watchmen by the stair keep their open ground, and it stays a second way in, past them (the Mechanics Lead 1f9db4a6). `area`: x0, z0, x1, z1; its east
+   *  edge keeps off the bank of the moat round the fort (banditMoat.ts). `space`: m between two of them, `rocks`, `post`: m from the round rocks' middle and from a watchman's places, `fern`: how near to those */
+  side: { area: [-49, -147, -36.4, -115], space: 3.3, ring: 13, rocks: 4.4, post: 5, scale: [1, 1.25], step: 0.5, fern: 3 },
   /** … `tall`: nearer to the ring's centre only low ferns grow. He fights with his back to the wood, and the camera then hung inside the shrubs */
   under: { step: 1.5, clear: 0.4, ring: 12.3, tall: 15, lane: 1.4 },
   /** the dense growth keeps this far from the ring's centre and from the lane's middle; its boxes are the camp woods', but more of them may be
@@ -156,6 +160,27 @@ export function journeyCampfire(ctx: JourneyCtx): LegStructures {
     max: C.growth.max,
   });
   for (const b of cover.boxes) P.out.zones.push({ kind: 'thicket', dense: true, box: box3(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1), tag: 'camp woods' });
+
+  // --- the open side's cherries and ferns: last and with dice of their own, so nothing above moves
+  {
+    const S = C.side, own = new Rng(ctx.seed * 7919 + 113), [x0, z0, x1, z1] = S.area;
+    const posts = (x: number, z: number) => Math.min(...W.watch.map(([a, b]) => Math.hypot(x - a, z - b)));
+    const spots = (step: number): P2[] => {
+      const all: [number, number, number][] = [];
+      for (let z = z0; z < z1; z += step) for (let x = x0; x < x1; x += step) all.push([mm(Math.min(x1, x + own.range(0, step))), mm(z + own.range(0, step)), own.next()]);
+      return all.sort((a, b) => a[2] - b[2]).map(([x, z]): P2 => [x, z]);
+    };
+    for (const [x, z] of spots(S.step)) {
+      const scale = own.range(...S.scale), seed = own.int(1, 1 << 30), r = radius(x, z, scale, seed);
+      if (ringD(x, z) < S.ring + r || laneD(x, z) < C.lane.half + C.cherry.lane + r || !farFrom(trunks, x, z, S.space) || slope(x, z) >= W.slope || h(x, z) > W.cherry.footMax) continue;
+      if (Math.hypot(x - W.rocks.at[0], z - W.rocks.at[1]) < S.rocks + r || posts(x, z) < S.post + r) continue;
+      if (clearOf(x, z, C.cherry.clear + r) && toEdge(x, z) >= W.contain + 0.6 && !byShelf(x, z, W.shelf.off + 1)) cherry(x, z, scale, seed);
+    }
+    for (const [x, z] of spots(C.under.step)) {
+      if (ringD(x, z) < C.under.ring || laneD(x, z) < C.under.lane || inside(x, z) || posts(x, z) < S.fern || slope(x, z) >= W.slope || !clearOf(x, z, C.under.clear) || !farFrom(trunks, x, z, 0.8)) continue;
+      P.decor('grass', x, z, { scale: own.range(0.9, 1.4), seed: own.int(1, 1 << 30), yaw: own.range(0, Math.PI * 2), tag: 'fern' });
+    }
+  }
 
   // (the record a test finds this structure by, as the maze's: the ground of the fight to come, off the road)
   P.out.checks.fights.push({ key: 'CF-clearing', x: cx, z: cz, stealth: true });
