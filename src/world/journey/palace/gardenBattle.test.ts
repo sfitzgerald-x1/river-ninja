@@ -2,6 +2,7 @@
 // `gardenGroups.test.ts` asks for them: WHAT ONLY THE OLD ORDER OF THE FIGHT NEEDS IS SKIPPED HERE (the acts, the berserker's company).
 // What stays holds for the garden itself or for a list the game still reads: the berserker's leap out of his niche, the entrance shrine's peace, the pagoda as a passage, the ronin's bridge, the
 // sorceress's way down from the balcony, the places at the lake, and real reds who stand on the garden's walls as their sign and land where the plan says.
+import { DOOR_PARTS } from './gardenDoors';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { barredGateProblems } from '../../../core/barredGates';
 import { BODY_SIZE, FIXED_DT, type InputState, type Level } from '../../../core/contract';
@@ -208,7 +209,7 @@ describe("the garden's battle on the finished level (seed 1)", () => {
     // (THE PLAN's PLACES, not the old battle's: only he himself is taken from that one. The new battle's rows ask for both ends of his leap, not for the leap)
     const N = P.berserkerGate, from: Vec3 = { x: N.walk.stand[0], y: N.walk.top + up, z: N.walk.stand[1] }, to: Vec3 = { x: N.lands[0], y: P.floor + up, z: N.lands[1] };
     const leap = (more: Level['solids']) => {
-      const L = fought(2), M: Level = { ...L, solids: [...L.solids, ...more], spawns: { ...L.spawns, player: mid(), enemies: L.spawns.enemies.filter((e) => e.id === W.berserker) } };
+      const L = fought(2), M: Level = { ...L, solids: [...L.solids.filter((s) => s.tag !== DOOR_PARTS.shutter), ...more], spawns: { ...L.spawns, player: mid(), enemies: L.spawns.enemies.filter((e) => e.id === W.berserker) } };
       const sim = new Sim(M), p = components.createPlayer(sim, M), i = looking(p.pos, yawOf({ x: 1, y: 0, z: 0 }));
       components.spawnSome(sim, M, M.spawns.enemies);
       const him = sim.actors.find((a) => a.id === W.berserker) as Member, secs = him.enter!(sim.context(i, FIXED_DT), from, to), hit: string[] = [];

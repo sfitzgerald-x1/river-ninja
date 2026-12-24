@@ -40,7 +40,7 @@ beforeAll(() => {
   const { z0, z1 } = ARROW_WALK.gardenWall, F3 = autumn.forward!;
   stretch = made.filter(({ tag, box: { min, max } }) => ['court-wall', 'court-coping', 'court-roof'].includes(tag ?? '') && min.x > F3.x0 - 1e-6 && max.x < ARROW_WALK.g3.x0 + 1e-6 && min.z > z0 - 1e-6 && max.z < autumn.face + 1e-6);
   beside = Math.max(...L.solids.filter(({ box: { min, max } }) => min.x < F3.x0 - 1 && max.x > F3.x0 - 1 && min.z < (z0 + z1) / 2 && max.z > (z0 + z1) / 2).map((s) => s.box.max.y));
-  const tags = new Set(places.map((d) => doorTag(d.group)));
+  const tags = new Set([...places.map((d) => doorTag(d.group)), DOOR_PARTS.shutter]);
   open = { ...L, solids: L.solids.filter((s) => !tags.has(s.tag ?? '')) };
   stone = L.solids.filter((s) => s.tag === doorTag(4));
   ph = new PhysicsWorld(L);
@@ -171,14 +171,47 @@ describe("the garden's four gates", () => {
 
   it('the berserker’s niche: he has room to stand in it, and the only way out of it is back into the garden', () => {
     const N = P.berserkerGate.walk, [x, z] = N.stand, D = places[0], from = { x: (D.face + N.x1) / 2, y: N.top + 1, z: D.mid };
-    expect(ph.groundHeight(x, z, N.top + 0.3).y).toBeCloseTo(N.top, 3);
-    expect(ph.isFree(body({ x, y: 0, z }, 0.45, N.top + 0.02, N.top + 1.95))).toBe(true);
+    expect(free.groundHeight(x, z, N.top + 0.3).y).toBeCloseTo(N.top, 3);
+    expect(free.isFree(body({ x, y: 0, z }, 0.45, N.top + 0.02, N.top + 1.95))).toBe(true);
     // (its corners, a little over its floor: open to the garden, stone behind)
     const away = (p: Vec3) => p.x < D.face || p.x > N.x1 || p.z < N.z0 || p.z > N.z1 || p.y < N.top || p.y > N.top + N.high;
     const through = (w: PhysicsWorld) => reaches(w, from, away)?.filter((p) => away(p) && p.x >= D.face).length;
-    expect(through(ph)).toBe(0);
-    expect(reaches(ph, from, away)!.some((p) => p.x < D.face), 'open toward the garden').toBe(true);
-    expect(through(without((s) => s.tag === DOOR_PARTS.niche)), 'the control: without its back and sides').toBeGreaterThan(0);
+    expect(through(free)).toBe(0);
+    expect(reaches(free, from, away)!.some((p) => p.x < D.face), 'open toward the garden').toBe(true);
+    expect(reaches(ph, from, away)!.some((p) => p.x < D.face), 'its shutter down: closed').toBe(false);
+    expect(through(new PhysicsWorld({ ...open, solids: open.solids.filter((s) => s.tag !== DOOR_PARTS.niche) })), 'the control: without its back and sides').toBeGreaterThan(0);
+  });
+
+  it('NO PERCH beside spring’s gate: set down where its ledges were or on the trunks beside it, the real player is on the lawn within 2 s', () => {
+    const tops = L.solids.filter((s) => s.tag === DOOR_PARTS.trunk).map((s) => ({ x: (s.box.min.x + s.box.max.x) / 2, y: s.box.max.y, z: (s.box.min.z + s.box.max.z) / 2 }));
+    expect(tops.length).toBe(2);
+    const four = [{ x: 111.6, y: F + E.up, z: 876.05 }, { x: 111.6, y: F + E.up, z: 883.95 }, ...tops];
+    const down = (level: Level) => four.map((at) => {
+      const { sim, p } = world(level, { ...at, y: at.y + 0.02 }, -Math.PI / 2);
+      for (let k = 0; k < 2 / FIXED_DT; k++) sim.step(emptyInput(), FIXED_DT);
+      return p.pos.y - F;
+    });
+    expect(down(L).filter((y) => y > 1)).toEqual([]);
+    const held: Level = { ...L, solids: L.solids.map((s) => (s.tag === DOOR_PARTS.trunk ? { ...s, slideTop: false } : s)) };
+    expect(down(held).filter((y) => y > 4).length, 'the control: tops that hold').toBe(2);
+  }, TIME);
+
+  it('ITS SHUTTER lies flush in the wall, closes the whole opening, and leaves nothing to stand on before it', () => {
+    const N = P.berserkerGate.walk, D = places[0], all = L.solids.filter((s) => s.tag === DOOR_PARTS.shutter), y1 = N.top + N.high;
+    expect(all.length).toBe(1);
+    const { min, max } = all[0].box;
+    expect([min.x, min.y, min.z, max.y, max.z].map((v) => +v.toFixed(3))).toEqual([D.face, N.top, N.z0, y1, N.z1]);
+    /** a small box pushed from the garden straight at the wall, over the opening and half a metre beyond: how far it comes, and where one could stand in the last metre before the face, from the lintel up */
+    const look = (w: PhysicsWorld) => {
+      const deep: string[] = [], foot: string[] = [];
+      for (let z = N.z0 - 0.5; z <= N.z1 + 0.5; z += 0.1) for (let y = N.top - 0.5; y <= y1 + 0.5; y += 0.1) {
+        if (w.isFree({ min: { x: D.face + 0.03, y, z: z - 0.02 }, max: { x: D.face + 0.06, y: y + 0.04, z: z + 0.02 } })) deep.push(`${f2(y)}, ${f2(z)}`);
+        for (const x of [D.face - 0.05, D.face - 0.3, D.face - 0.6]) if (!w.isFree({ min: { x: x - 0.02, y, z: z - 0.02 }, max: { x: x + 0.02, y: y + 0.04, z: z + 0.02 } })) foot.push(`${f2(x)}, ${f2(y)}, ${f2(z)}`);
+      }
+      return { deep, foot };
+    };
+    expect(look(ph)).toEqual({ deep: [], foot: [] });
+    expect(look(free).deep.length, 'the control: without it the niche is open').toBeGreaterThan(1000);
   });
 
   it('the real player set down in the niche gets neither through it nor over the wall, whichever way he runs and jumps', () => {
@@ -196,11 +229,12 @@ describe("the garden's four gates", () => {
       }
       return { far, high };
     });
-    const got = tries(L);
+    // (only the shutter out: with the leaves under it out too he would run into the room)
+    const lifted: Level = { ...L, solids: L.solids.filter((s) => s.tag !== DOOR_PARTS.shutter) }, got = tries(lifted);
     console.log('NICHE', JSON.stringify(got.map((q) => ({ far: +f2(q.far), high: +f2(q.high) }))));
     expect(Math.max(...got.map((q) => q.far))).toBeLessThan(N.x1);
     expect(COURT.east.top - Math.max(...got.map((q) => q.high)), 'm left under the top of the wall').toBeGreaterThan(3.6);
-    expect(Math.max(...tries({ ...L, solids: L.solids.filter((s) => s.tag !== DOOR_PARTS.niche) }).map((q) => q.far)), 'the control: without its back he runs through').toBeGreaterThan(N.x1);
+    expect(Math.max(...tries({ ...lifted, solids: lifted.solids.filter((s) => s.tag !== DOOR_PARTS.niche) }).map((q) => q.far)), 'the control: without its back he runs through').toBeGreaterThan(N.x1);
   }, TIME);
 
   it('open, the way is free for a knight from the room behind the leaves out into the garden', () => {
@@ -295,10 +329,10 @@ describe("the garden's four gates", () => {
     expect(run({ x, y: F + 0.02, z: 866 }, false).deepest, 'the control: a stone that is only drawn rolls through him').toBeGreaterThan(0.3);
   }, TIME);
 
-  it('two edges at each: room to stand on them, clear of the leaves, the trunks and the stone’s whole way; over them the wall goes on smoothly', () => {
+  it('two edges at each but spring’s: room to stand on them, clear of the leaves, the trunks and the stone’s whole way; over them the wall goes on smoothly', () => {
     const edges = places.map((D) => made.filter((s) => s.tag === E.tag && near(D, s) && Math.abs(standsOut(D, s) - E.deep) < 1e-3));
     expect(edges.map((q) => q.length)).toEqual([2, 2, 2, 2]);
-    for (const [i, D] of places.entries()) expect(edges[i].map((s) => Math.sign(alongFace(D, s)[0])).sort((a, b) => a - b), `gate ${D.group}: one on either side`).toEqual([-1, 1]);
+    for (const [i, D] of places.entries()) expect(edges[i].map((s) => Math.sign(alongFace(D, s)[0])).sort((a, b) => a - b), `gate ${D.group}: one on either side`).toEqual(D.group === 1 ? [] : [-1, 1]);
     const moving = [...made.filter((s) => s.tag === DOOR_PARTS.trunk || places.some((d) => s.tag === doorTag(d.group))), ...Array.from({ length: 49 }, (_, k) => rolled(stoneRolled((P.doors.opens[4] * k) / 48))).flat()];
     const meets = (a: Solid, b: Solid) => (['x', 'y', 'z'] as const).every((k) => Math.min(a.box.max[k], b.box.max[k]) - Math.max(a.box.min[k], b.box.min[k]) > 1e-6);
     expect(edges.flat().filter((s) => moving.some((q) => meets(s, q))).length).toBe(0);

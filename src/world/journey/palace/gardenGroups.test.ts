@@ -8,7 +8,7 @@ import { battleProblems } from '../../../mechanics/shared/battle';
 import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
 import { COURT_GATE, COURT_POSTS } from './courtKeepers';
-import { doorTag } from './gardenDoors';
+import { DOOR_PARTS, doorTag } from './gardenDoors';
 import { classOfGroups, GARDEN_COMPANY as C, GARDEN_GROUP, GARDEN_GROUPS_ON, groupStage, placeGardenGroups, type GardenCome, type GardenGroups } from './gardenGroups';
 import { HALL_FIRST_ON } from './hallIsFirst';
 import { TEMPLE_COURT_ON } from './templeCourt';
@@ -26,7 +26,7 @@ beforeAll(() => {
 }, T);
 
 const on = (g: readonly Box3[], p: Vec3) => g.some((q) => p.x >= q.min.x && p.x <= q.max.x && p.z >= q.min.z && p.z <= q.max.z);
-const leaves = new Set(GROUPS.map(doorTag));
+const leaves = new Set([...GROUPS.map(doorTag), DOOR_PARTS.shutter]);
 /** does a body's square reach into this solid from above? A round one fills only the circle in its box (the summer tower's platforms) */
 const reaches = ({ shape, box: { min, max } }: Solid, p: Vec3, r: number) => {
   if (!(p.x + r > min.x && p.x - r < max.x && p.z + r > min.z && p.z - r < max.z)) return false;
@@ -102,6 +102,14 @@ describe('the four groups of the garden', () => {
     }
     expect(ways).toBeGreaterThan(18);
     expect(wrong).toEqual([]);
+  });
+
+  it('spring\'s door carries the shutter of the niche: one movable piece, and the berserker stands behind it, inside its `room`', () => {
+    const q = S.doors[1].shutter!, him = S.entrances[1][0].from;
+    expect([q.tag, q.leaves.length]).toEqual([DOOR_PARTS.shutter, 1]);
+    for (const k of ['x', 'y', 'z'] as const) { expect(him[k]).toBeGreaterThanOrEqual(q.room.min[k]); expect(him[k]).toBeLessThanOrEqual(q.room.max[k]); }
+    expect(him.x - q.leaves[0].max.x, 'behind it').toBeGreaterThan(0);
+    for (const g of [2, 3, 4] as const) expect(S.doors[g].shutter).toBeUndefined();
   });
 
   it('the doors are shut, each by two leaves or by the round stone, and the keepers stand behind them on their own ground', () => {
