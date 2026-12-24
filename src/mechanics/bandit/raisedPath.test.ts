@@ -164,6 +164,70 @@ describe('the player on a raised path with open ground under it', () => {
   });
 });
 
+// (the garden's new tower: solid roofs over its floors, which the player can climb)
+describe('a solid roof over the raised path', () => {
+  const UNDER = TOP + 2.6, ROOF = UNDER + 0.3; // (room to stand under it)
+  const roofed = (): Level => {
+    const base = raised();
+    return { ...base, solids: [...base.solids, solid(box3(-2.5, UNDER, -4, 2.5, ROOF, 4), 'stone')] };
+  };
+  const ON_ROOF = at(0, ROOF + 0.001, 0);
+
+  it('the player on the path under it: up beside him within 20 s, he strikes, and never fell off', { timeout: 120_000 }, () => {
+    const bad: string[] = [];
+    for (const p of FROM) {
+      const s = stage(roofed(), [p], MIDDLE), r = climb(s, MIDDLE, 25), row = `from (${p.x}, ${p.z}): ${told(r, s)}`;
+      console.log(`[raised] under a roof, ${row}`);
+      if (r.all > 20 || r.swing === Infinity || r.fell || s.bs[0].pos.y > UNDER) bad.push(row);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('the player on the roof: a way is asked for, there is none, and he stays below: not up the stair and down again', { timeout: 120_000 }, () => {
+    const bad: string[] = [];
+    for (const p of FROM) {
+      const s = stage(roofed(), [p], ON_ROOF), b = s.bs[0];
+      let asked = 0;
+      let open = false;
+      let top = 0;
+      let walked = 0;
+      for (let i = 0; i < 30 * 60; i++) {
+        const was = { ...b.pos };
+        s.step(ON_ROOF);
+        walked += distXZ(was, b.pos);
+        top = Math.max(top, b.pos.y);
+        const now = peek(b).second !== null;
+        if (now && !open) asked++;
+        open = now;
+      }
+      const row = `from (${p.x}, ${p.z}): asked ${asked} times in 30 s, walked ${walked.toFixed(1)} m, highest ${top.toFixed(2)} m, at ${where(b)}`;
+      console.log(`[raised] on the roof, ${row}`);
+      if (asked < 1 || asked > 12 || top > 1.1) bad.push(row);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('from the path onto the roof and back: he never falls off the path, and strikes again when the player is down beside him', { timeout: 120_000 }, () => {
+    const s = stage(roofed(), [FROM[0]], MIDDLE), b = s.bs[0];
+    expect(climb(s, MIDDLE, 25).all).toBeLessThanOrEqual(20);
+    let low = Infinity;
+    for (let i = 0; i < 15 * 60; i++) {
+      s.step(ON_ROOF);
+      low = Math.min(low, b.pos.y);
+    }
+    const waits = where(b);
+    let t = Infinity;
+    for (let i = 1; i <= 15 * 60 && t === Infinity; i++) {
+      const n = s.w.events('enemyTelegraph').length;
+      s.step(MIDDLE);
+      if (s.w.events('enemyTelegraph').length > n && b.pos.y > TOP - 0.2) t = i / 60;
+    }
+    console.log(`[raised] onto the roof: lowest ${low.toFixed(2)} m in 15 s, waits at ${waits}; the player back on the path: strikes after ${t.toFixed(1)} s, at ${where(b)}`);
+    expect(low).toBeGreaterThan(TOP - 0.2);
+    expect(t).toBeLessThanOrEqual(15);
+  });
+});
+
 describe('where the third map has nothing to say', () => {
   it('under is not on: the player on the lawn right under the deck is reached over the lawn', { timeout: 60_000 }, () => {
     const q = at(0, 0.001, 0);
