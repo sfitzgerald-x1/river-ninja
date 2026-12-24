@@ -815,12 +815,30 @@ class Garden {
     }
     this.signs = this.signs.filter((s) => this.t < s.at - 1e-9);
     if (!this.streams.length) return;
-    let room = this.room(up, fallen);
+    const { swell } = this.acts[this.act - 1];
+    let room = this.room(up, fallen), swellRoom = Infinity;
+    if (swell) {
+      const he = up.get(swell.of), part = fallen.has(swell.of) ? 0 : he?.hp && he.maxHp ? he.hp() / he.maxHp() : 1;
+      const tier = part > swell.at[0] ? 0 : part > swell.at[1] ? 1 : 2;
+      swellRoom = swell.caps[tier] - this.living(up, fallen).swell;
+    }
     for (const q of this.streams) for (const id of [...q.from]) {
       if (room <= 0 || !q.ids.length) break;
       const place = this.hides.get(id)!;
       if (this.signs.some((s) => s.hideId === id) || [...this.outOf].some(([who, from]) => from === id && this.coming(who, fallen))) continue;
-      const ids = q.ids.splice(0, Math.min(q.batch, room, Math.max(1, place.maxAtOnce)));
+      const limit = Math.min(q.batch, room, Math.max(1, place.maxAtOnce));
+      const ids: number[] = [], keep: number[] = [];
+      for (const who of q.ids) {
+        const swells = !!swell && (!swell.ids || swell.ids.includes(who));
+        if (ids.length < limit && (!swells || swellRoom > 0)) {
+          ids.push(who);
+          if (swells) swellRoom--;
+        } else {
+          keep.push(who);
+        }
+      }
+      if (!ids.length) continue;
+      q.ids = keep;
       room -= ids.length;
       q.from = [...q.from.filter((k) => k !== id), id]; // (the next ones somewhere else, if there is a choice)
       this.signs.push({ ids, hideId: id, at: this.t + q.signSec });

@@ -2373,4 +2373,40 @@ describe('the big waves: one of many', () => {
     expect(w.ninjas.map((n) => [n.hp(), n.maxHp()])).toEqual([[NINJA.hp, NINJA.hp], [FODDER_HP, FODDER_HP], [NINJA.hp, NINJA.hp]]);
     expect(FODDER_HP).toBe(20);
   });
+  it('refill obeys the swell cap of the moment: berserker at half health caps bandits at 6 while archers return immediately, and queued bandits emerge once berserker drops below 1/3 (Garrison f32e05d5, Lead d9a53279)', () => {
+    // GUARDS Garden.emerge(): `swellRoom = swell.caps[tier] - living().swell`, non-swelling archers bypass held bandits, held bandits stay in `q.ids`
+    const ARCH = ids(9501, 4), BAND = ids(9511, 9), LT = 9598;
+    const R_ARCH = ids(9531, 4), R_BAND = ids(9541, 9);
+    const p = begin(bigPlay([
+      {
+        keeper: K2,
+        mains: [K2, LT],
+        company: [...ARCH, ...BAND, LT],
+        maxAlive: 16,
+        swell: { of: K2, at: [2 / 3, 1 / 3], caps: [4, 6, 9], ids: [...BAND, LT, ...R_BAND] },
+        refill: { ids: [...R_ARCH, ...R_BAND], for: [...ARCH, ...BAND], to: 18, from: ['gate'], batch: 4, signSec: 1 },
+      },
+      { keeper: K3 },
+      { keeper: K4 },
+    ]));
+    const upIn = (list: number[]) => list.filter((id) => (p.men.get(id)?.hp ?? 0) > 0).length;
+    p.run(2);
+    // Drop berserker to half health (between 2/3 and 1/3 -> tier 1, swell cap = 6; LT + 5 bandits arrive)
+    p.hp(K2, 50);
+    p.run(3);
+    // Kill 6 bandits (leaving 3 alive) + 2 archers, and kill LT -> triggers refill while K2 is at half HP (cap = 6)!
+    for (const id of BAND.slice(0, 6)) if (p.men.has(id)) p.hp(id, 0);
+    p.run(2);
+    for (const id of BAND.slice(0, 6)) if (p.men.has(id)) p.hp(id, 0);
+    for (const id of ARCH.slice(0, 2)) p.hp(id, 0);
+    p.hp(LT, 0);
+    p.run(8);
+    // Both fallen archers returned (all 4 archers alive), and bandits are capped at 6 (NOT 9)!
+    expect(upIn([...ARCH, ...R_ARCH]), 'all archers restored').toBe(4);
+    expect(upIn([...BAND, ...R_BAND]), 'bandits capped at tier-1 swell cap (6) while K2 is at half HP').toBe(6);
+    // Drop K2 below 1/3 HP (tier 2, cap = 9) -> remaining queued replacement bandits emerge (not lost)!
+    p.hp(K2, 25);
+    p.run(8);
+    expect(upIn([...BAND, ...R_BAND]), 'remaining queued bandits emerge when K2 drops below 1/3 HP').toBe(9);
+  });
 });
