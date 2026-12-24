@@ -1,6 +1,18 @@
 import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 
+// Test actual bent surfaces, not placement bounds. A pitched camera can
+// see a low bough on the near side in plan but beyond the runner in depth.
+// A veto only: keep each material's own fade curve exactly as painted.
+export const bodySight=`
+  #ifndef INK_BODY_SIGHT
+  #define INK_BODY_SIGHT
+  bool beforePlayer(vec3 ray, vec3 chest) {
+    float along=dot(ray.xz,chest.xz);
+    return along>0. && along<dot(chest.xz,chest.xz) && (mat3(viewMatrix)*(ray-chest)).z>0.;
+  }
+  #endif`;
+
 // Only the nearest ghost contributes, even behind a dozen overlapping cards.
 // Pass 0 = ordinary render (reflections, previews without post), 1 = world,
 // 2 = foreground pigment on its own depth attachment. Shadows are unchanged.
@@ -19,22 +31,40 @@ export const sightVertex=`
       #elif defined(WELDED)
         vGhost=sightFade;
       #endif
-      // At full fade a lantern must leave BOTH passes: even a transparent
-      // fragment would hide the next ghost and draw a depth contour.
-      if(sightPass>0. && (vGhost<=-1. || (sightPass>1.5)!=(vGhost!=0.))) gl_Position=vec4(2.,2.,2.,1.);
+      // A candidate can straddle the player. Retain it in both draws;
+      // the fragment selects exactly one, or neither for vanished stone.
+      if(sightPass>1.5 && vGhost==0.) gl_Position=vec4(2.,2.,2.,1.);
     }
   #endif`;
 export const sightSelect=`
   #ifdef INK_SIGHT
     selectSurface();
   #endif`;
+export const sightFragment=`
+  #ifdef INK_SIGHT
+    ${bodySight}
+    uniform float sightPass;
+    uniform vec4 sightBody;
+    varying float vGhost;
+  #endif`;
 export const sightAlpha=`
   #ifdef INK_SIGHT
-    if(sightPass>1.5) gl_FragColor.a=1.-max(.82*vGhost,-vGhost);
+    if(sightPass>0. && vGhost!=0.) {
+      #ifdef WELDED
+        vec3 sightRay=p-cameraPosition;
+      #else
+        vec3 sightRay=-vViewPosition*mat3(viewMatrix);
+      #endif
+      vec3 chest=sightBody.xyz-cameraPosition;
+      if((sightPass>1.5)!=beforePlayer(sightRay,chest)) discard;
+      if(sightPass>1.5 && vGhost<=-1.) discard;
+      if(sightPass>1.5) gl_FragColor.a=1.-max(.82*vGhost,-vGhost);
+    }
   #endif`;
 
-/** One envelope per *placement*, independent of GPU compaction, camera
- * sampling cadence and nearby actors. A wider exit band prevents chatter. */
+/** Broad phase only. A placement may enter the envelope without any of
+ * its pixels fading. A wider exit band prevents chatter as the camera moves;
+ * beforePlayer still rejects every fragment at or past the runner. */
 export class Occluder {
   private held=false;
   private amount=0;
@@ -81,6 +111,7 @@ interface Batch {
   data:T.BufferAttribute;
   rows:Occluder[];
   slots?:Array<Occluder|undefined>;
+  strength?:T.IUniform<number>;
 }
 
 // Matching a placement at pack time (not by a rounded position) also works
@@ -99,6 +130,7 @@ export const sceneSight=new WeakMap<T.Scene,Sight>();
 
 export class Sight {
   readonly pass={ value:0 };
+  readonly body={ value:new T.Vector4() };
   private batches:Batch[]=[];
   private readonly delta=new T.Vector3();
   private scene?:T.Scene;
@@ -118,11 +150,12 @@ export class Sight {
     this.batches.push({mesh,data,rows});
   }
 
-  instances(mesh:T.InstancedMesh,matrices:readonly T.Matrix4[]) {
+  instances(mesh:T.InstancedMesh,matrices:readonly T.Matrix4[],strength?:T.IUniform<number>) {
     if(!matrices.length) return;
     const material=mesh.material;
     if(material instanceof T.MeshLambertMaterial) {
       material.userData.sight=this.pass;
+      material.userData.sightBody=this.body;
       material.defines={...material.defines,INK_SIGHT:1};
     }
     const map=new Map<T.Matrix4,Occluder>(),rows:Occluder[]=[];
@@ -135,7 +168,7 @@ export class Sight {
     placements.set(mesh,map);
     const slots=mesh.userData.sightSlots=new Array(mesh.instanceMatrix.count);
     const data=mesh.instanceColor??=new T.InstancedBufferAttribute(new Float32Array(slots.length*3),3).setUsage(T.DynamicDrawUsage);
-    this.batches.push({mesh,data,rows,slots});
+    this.batches.push({mesh,data,rows,slots,strength});
   }
 
   update(camera:T.PerspectiveCamera,dt:number,actors?:readonly CharacterView[]) {
@@ -147,18 +180,19 @@ export class Sight {
       if(!this.first) this.clear();
       return;
     }
+    this.body.value.set(eye.x+d.x,eye.y+d.y,eye.z+d.z,player.height);
     dt=this.first ? .1 : Math.min(.025,Math.max(0,dt));
     this.now+=dt;
     this.first=false;
     this.active=0;
     for(let i=0;i<this.batches.length;i++) {
-      const {mesh,data,rows,slots}=this.batches[i];
+      const {mesh,data,rows,slots,strength}=this.batches[i];
       let active=false,dirty=false;
       if(slots) {
         const n=(mesh as T.InstancedMesh).count;
         for(let j=0;j<n;j++) {
           const row=slots[j];
-          const value=row?Math.fround(row.step(eye,d,dt,this.now)):0;
+          const value=row?Math.fround(row.step(eye,d,dt,this.now)*(strength?.value??1)):0;
           if(data.getY(j)!==value) {data.setY(j,value);dirty=true;}
           if(value) active=true;
         }
@@ -180,7 +214,7 @@ export class Sight {
   }
 
   clear() {
-    this.active=0;this.first=true;this.pass.value=0;
+    this.active=0;this.first=true;this.pass.value=0;this.body.value.w=0;
     for(let j=0;j<this.batches.length;j++) {
       const {rows,mesh,data,slots}=this.batches[j];
       for(let k=0;k<rows.length;k++) rows[k].reset();

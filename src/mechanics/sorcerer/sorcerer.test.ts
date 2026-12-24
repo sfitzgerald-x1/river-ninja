@@ -16,7 +16,7 @@ import { arena, at, flat, solid, spawn, type Arena } from './testkit';
 
 vi.setConfig({ testTimeout: 60_000 });
 /** THE WAY HE MOVED BEFORE (SORCERER.close = false: 15-18 m away, backing off at 11 m/s, darting, never lower), for the tests that are about
- *  it or whose figures were taken at that distance. The new way: stance.test.ts. All others run on the default. */
+ *  it or whose figures were taken at that distance. All others run on the default. */
 const asBefore = () => {
   (SORCERER as { close: boolean }).close = false;
 };
@@ -56,6 +56,22 @@ const onScreen = (w: Arena): boolean => {
     const v = d.y * Math.cos(pitch) - (d.x * Math.sin(w.rig.yaw) + d.z * Math.cos(w.rig.yaw)) * Math.sin(pitch);
     return depth > 0 && Math.abs(v / depth) <= Math.tan(Math.PI / 6) && Math.abs((d.x * right.x + d.z * right.z) / depth) <= (Math.tan(Math.PI / 6) * 16) / 9;
   });
+};
+/** Nothing but his fireballs (at more than half his health) while `f` runs: neither ring nor cage. */
+const boltsOnly = (f: () => void) => {
+  const flags = [SORCERER.ringFor as { on: boolean }, SORCERER.cage as { on: boolean }];
+  const was = flags.map((q) => q.on);
+  for (const q of flags) q.on = false;
+  try {
+    f();
+  } finally {
+    flags.forEach((q, i) => (q.on = was[i]));
+  }
+};
+/** Until a cast of his has left him: from here no blow lands, and the next cast is more than 2 s away. */
+const between = (w: Arena) => {
+  until(w, () => act(w) === 'cast');
+  until(w, () => act(w) === 'none');
 };
 /** Every charge he begins during `run`, and whether he was on screen as it began. */
 const charges = (w: Arena) => {
@@ -115,10 +131,23 @@ describe('flight', () => {
       let still = 0;
       let worst = 0;
       let n = 0;
+      // (the same between two casts alone; and the longest he was so near without a break, s)
+      let [nearFree, free, stays, longest] = [0, 0, 0, 0];
+      let thrownFrom = Infinity;
+      w.sim.events.on('throw', (e) => {
+        if (e.ownerId === s.id) thrownFrom = Math.min(thrownFrom, distXZ(e.pos, w.player.pos));
+      });
       w.run(1.5);
       w.run(30, () => facing(w, [...keys]), () => {
         n++;
-        if (distXZ(s.pos, w.player.pos) < 4) near++;
+        const under = distXZ(s.pos, w.player.pos) < 4;
+        if (under) near++;
+        if (act(w) === 'none') {
+          free++;
+          if (under) nearFree++;
+        }
+        stays = under ? stays + 1 : 0;
+        longest = Math.max(longest, stays * FIXED_DT);
         still = Math.hypot(s.vel.x, s.vel.z) < 0.5 && act(w) !== 'charge' ? still + 1 : 0;
         worst = Math.max(worst, still * FIXED_DT);
         expect(distXZ(s.pos, at(0, 0, 11))).toBeLessThanOrEqual(SORCERER.leash + 1e-6);
@@ -126,9 +155,16 @@ describe('flight', () => {
         return false;
       });
       const over = near / n;
-      console.log(`[sorcerer] chased (${gait}) 30 s: ${((100 * near) / n).toFixed(0)} % of the time within 4 m over the ground, longest hang ${worst.toFixed(2)} s, ${s.stats.casts.fan + s.stats.casts.ring} casts, ${s.stats.darts} darts`);
-      expect(over).toBeLessThan(0.1);
-      expect(s.stats.casts.fan + s.stats.casts.ring).toBeGreaterThan(4);
+      console.log(`[sorcerer] chased (${gait}) 30 s: ${((100 * near) / n).toFixed(1)} % of the time within 4 m over the ground (${((100 * nearFree) / free).toFixed(1)} % between two casts), ${longest.toFixed(2)} s together at most, no ball from nearer than ${thrownFrom.toFixed(1)} m, longest hang ${worst.toFixed(2)} s, ${s.stats.casts.fan + s.stats.casts.ring} casts, ${s.stats.darts} darts`);
+      // (his warning is 1.7 s, it was 1.2, and in a warning he only backs away, at 11 m/s: a sprinter, at 12.5, comes up to him in it. So the bar holds for a
+      // sprinter wherever he is free to dart; and in a cast nobody stays under him for longer than the warning and the room he then makes, or is thrown at from there)
+      expect(nearFree / free).toBeLessThan(gait === 'running' ? 0.1 : 0.2);
+      if (gait === 'running') expect(over).toBeLessThan(0.1);
+      expect(longest).toBeLessThan(SORCERER.charge + SORCERER.room.most);
+      expect(thrownFrom).toBeGreaterThanOrEqual(8.5);
+      expect(thrownFrom).toBeLessThan(Infinity);
+      // (a runner gives him >= 9.3 m room for > 4 casts; a non-stop 8.5 m/s sprinter keeps him darting, >= 1 cast from >= 9.3 m)
+      expect(s.stats.casts.fan + s.stats.casts.ring).toBeGreaterThanOrEqual(gait === 'running' ? 5 : 1);
       expect(worst).toBeLessThan(1);
     });
 
@@ -501,14 +537,20 @@ describe('coming up on him unseen', () => {
 });
 
 describe('struck', () => {
-  it("the player's own shurikens reach him up there: six are needed, and he falls out of the sky", () => {
+  it("the player's own shurikens reach him up there while he casts, one in each cast: six are needed, and he falls out of the sky", () => {
     const w = watcher();
     const s = w.sorcerers[0];
     w.run(1.2);
     const t0 = w.sim.time;
     let last = -1;
-    w.run(20, (t) => {
-      const go = t - last > 0.45;
+    let hp = s.hp(); // (as this cast began)
+    let was = 'none';
+    w.run(120, (t) => {
+      const { act: now, actT } = s.debug();
+      if (now === 'charge' && was !== 'charge') hp = s.hp();
+      was = now;
+      // (early enough in the warning to be there before it is over; again if it missed)
+      const go = now === 'charge' && s.hp() === hp && actT > 0.25 && actT < 1.1 && t - last > 0.45;
       if (go) last = t;
       return facing(w, [], go ? ['throw'] : []);
     }, () => !s.alive());
@@ -516,6 +558,8 @@ describe('struck', () => {
     console.log(`[sorcerer] thrown at from ${distXZ(s.pos, w.player.pos).toFixed(1)} m: ${w.events('throw', (p) => p.ownerId === w.player.id).length} shurikens thrown, ${hits.length} hit, dead ${(w.sim.time - t0).toFixed(1)} s after the first`);
     expect(s.alive()).toBe(false);
     expect(hits).toHaveLength(6);
+    expect(s.stats.casts.fan + s.stats.casts.ring).toBeGreaterThanOrEqual(5); // (none of the first five kept its spell from leaving him)
+    expect(s.stats.broken).toBe(0);
     expect(s.pos.y).toBeGreaterThan(SORCERER.height - 1);
     w.run(2);
     expect(s.pos.y).toBeLessThan(0.1);
@@ -530,34 +574,48 @@ describe('struck', () => {
     w.run(15, () => facing(w, ['forward']));
     expect(w.events('lockOn').at(-1)!.p.targetId).toBe(301);
   });
-  it("the player's fire bolt hits him in the air", () => {
-    const w = watcher();
-    (w.kit.combat as unknown as { grantAbility(id: string): void }).grantAbility('fire');
-    w.run(1.5);
-    w.step(facing(w, [], ['ability2']));
-    w.run(1.5, () => facing(w));
-    expect(w.events('hit', (p) => p.targetId === 301 && p.kind === 'fire').length).toBeGreaterThan(0);
-  });
-  it('Ink Fire breaks his charge, takes the ring back, throws him about, and he begins from nothing', () => {
+  for (const [name, key] of [['shuriken', 'throw'], ['fire bolt', 'ability2']] as const)
+    it(`outside a cast the player's ${name} finds him in the air, and he is gone before it lands`, () => {
+      const w = watcher();
+      const s = w.sorcerers[0];
+      if (key === 'ability2') w.kit.combat.grantAbility?.('fire');
+      between(w);
+      w.run(0.3, () => facing(w));
+      expect(act(w)).toBe('none');
+      expect(s.stats.warps).toBe(0);
+      const from = w.sim.time;
+      w.step(facing(w, [], [key]));
+      expect(w.run(1.5, () => facing(w), () => s.stats.warps > 0)).toBe(true);
+      w.run(0.5, () => facing(w));
+      expect(w.events('teleport', (p) => p.actorId === 301).filter((e) => e.time > from).map((e) => e.p.phase)).toEqual(['vanish', 'appear']);
+      expect(w.events('hit', (p) => p.targetId === 301)).toHaveLength(0);
+      expect(s.hp()).toBe(SORCERER.hp);
+    });
+  it('Ink Fire in his warning: he is gone before it lands, and neither his charge nor his ring is broken by it', () => {
     const w = watcher();
     const s = w.sorcerers[0];
     w.look(Math.PI);
     until(w, () => act(w) === 'charge' && s.debug().spell === 'ring');
     w.run(0.4);
-    const tell = w.events('groundTell').at(-1)!.p.tellId;
+    const tell = w.events('groundTell').at(-1)!;
+    const rings = s.stats.casts.ring;
     const was = { ...s.pos };
-    hitBy(w, 'fire', 8);
-    expect(w.events('groundTellCancel').at(-1)!.p.tellId).toBe(tell);
-    expect(w.events('enemyTelegraph').at(-1)!.p.duration).toBe(0);
-    const t = w.sim.time;
+    expect(hitBy(w, 'fire', 8)).toMatchObject({ applied: false, evaded: true });
+    expect(s.hp()).toBe(SORCERER.hp);
+    expect(act(w)).toBe('charge');
     w.step();
-    expect(s.view()).toMatchObject({ anim: 'hurt', grounded: false });
-    w.run(SORCERER.reel);
-    expect(distXZ(was, s.pos)).toBeGreaterThan(1);
+    expect(s.view().anim).not.toBe('hurt');
+    until(w, () => act(w) !== 'charge', 3);
+    expect(act(w)).toBe('cast');
+    // (it was early in the warning: the ring closes where it was marked, and when)
+    expect(w.sim.time - tell.time).toBeCloseTo(SORCERER.charge, 1);
+    expect(w.events('groundTellLit', (p) => p.tellId === tell.p.tellId)).toHaveLength(1);
+    expect(w.events('groundTellCancel', (p) => p.tellId === tell.p.tellId)).toHaveLength(0);
+    const landed = w.events('teleport', (p) => p.actorId === s.id && p.phase === 'appear').at(-1)?.p.to as { x: number; y: number; z: number } | undefined;
+    expect(landed && distXZ(was, landed)).toBeGreaterThan(0.5);
     expect(s.pos.y).toBeGreaterThan(SORCERER.height - 0.2);
-    until(w, () => act(w) === 'charge');
-    expect(w.sim.time - t).toBeGreaterThanOrEqual(SORCERER.rest - 0.02);
-    expect(w.events('groundTellLit', (p) => p.tellId === tell)).toHaveLength(0);
+    expect(s.stats.casts.ring).toBe(rings + 1);
+    expect(s.stats).toMatchObject({ broken: 0, calledOff: 0, warps: 1 });
   });
   it('aloft he is neither assassinated nor executed; calm at his post he is assassinated like any light enemy', () => {
     const f = watcher();
@@ -595,52 +653,49 @@ describe('struck', () => {
 });
 
 describe('the fan', () => {
-  it('throws three bolts, the outer two far to each side; a player who stands still loses exactly one heart to it', () => {
-    const w = duel();
-    w.run(LAP, () => facing(w), () => act(w) === 'charge');
-    expect(w.sorcerers[0].debug().spell).toBe('fan');
-    w.run(3, () => facing(w));
-    const shots = w.events('throw', (p) => p.ownerId === 301);
-    expect(shots).toHaveLength(3);
-    const yaw = shots.map((e) => Math.atan2((e.p.vel as { x: number }).x, -(e.p.vel as { z: number }).z));
-    const [a, m, b] = yaw.map((y) => (y * 180) / Math.PI);
-    expect(Math.abs(m - a)).toBeGreaterThan(25);
-    expect(Math.abs(b - m)).toBeGreaterThan(25);
-    expect(Math.sign(m - a)).toBe(Math.sign(b - m)); // (one to each side)
-    expect(w.events('playerDamaged').reduce((a, e) => a + (e.p.amount as number), 0)).toBe(1);
-  });
-  // (a player who holds one course is hit, at any gait; one who turns, stops or rolls once the bolts have left is not)
-  it('leads the player by his seen speed: holding one course is no shelter, answering the bolts is', () => {
-    asBefore();
-    const lost = (name: string, play: (since: number, fans: number, w: Arena) => InputState) => {
-      const w = watcher({}, 16);
-      w.run(30, (t) => {
-        const left = w.events('throw', (p) => p.ownerId === 301).filter((_, k) => k % 3 === 0);
-        return play(left.length ? t - left[left.length - 1].time : Infinity, left.length, w);
+  const hearts = (w: Arena) => w.events('playerDamaged').reduce((n, e) => n + (e.p.amount as number), 0);
+  /** s from the first of the nine until their last flames have hurt whom they can, and before a ball of his next cast. */
+  const NINE = 5;
+  it('throws nine fireballs, three times three; a player who stands still is hit, and loses two hearts at most to all of it', () =>
+    boltsOnly(() => {
+      const w = duel();
+      expect(w.run(LAP, () => facing(w), () => act(w) === 'charge')).toBe(true);
+      expect(w.sorcerers[0].debug().spell).toBe('bolts');
+      expect(w.sorcerers[0].view()).toMatchObject({ castPattern: 'bolts', castPhase: 'charge' });
+      const shots = () => w.events('throw', (p) => p.ownerId === 301);
+      expect(w.run(5, () => facing(w), () => shots().length > 0)).toBe(true);
+      w.run(NINE, () => facing(w));
+      expect(shots()).toHaveLength(SORCERER.fan.threes * SORCERER.fan.balls);
+      expect(shots()).toHaveLength(9);
+      shots().forEach((e, k, all) => {
+        if (k) expect(e.time - all[k - 1].time).toBeCloseTo(k % 3 ? SORCERER.fan.apart : SORCERER.fan.every, 5);
       });
-      const st = w.sorcerers[0].stats.casts;
-      const hearts = w.events('playerDamaged').reduce((n, e) => n + (e.p.amount as number), 0);
-      console.log(`[sorcerer] 30 s, ${name}: ${hearts} hearts lost to ${st.fan} fans and ${st.ring} rings`);
-      return hearts;
-    };
-    const REACTS = 0.25;
-    expect(lost('circling at a run', (_t, _n, w) => facing(w, ['left']))).toBeGreaterThanOrEqual(3);
-    expect(lost('circling at a sneak (2.2 m/s)', (_t, _n, w) => facing(w, ['left', 'sneak']))).toBeGreaterThanOrEqual(3);
-    // (0.25 s after each fan has left him)
-    expect(lost('turning back in answer to each fan', (t, n, w) => facing(w, [(t >= REACTS ? n : n - 1) % 2 === 1 ? 'right' : 'left']))).toBeLessThanOrEqual(1);
-    expect(lost('stopping in answer to each fan', (t, _n, w) => facing(w, t >= REACTS && t < 1.6 ? [] : ['left']))).toBeLessThanOrEqual(1);
-    const rolls = (t: number, from: number) => (t >= from && t < from + FIXED_DT ? ['dodge'] : []);
-    expect(lost('rolling back the other way in answer to each fan', (t, _n, w) => facing(w, [t >= REACTS && t < REACTS + 0.45 ? 'left' : 'right'], rolls(t, REACTS)))).toBeLessThanOrEqual(1);
-    expect(lost('rolling through the bolts as they arrive', (t, _n, w) => facing(w, ['right'], rolls(t, 1.05)))).toBeLessThanOrEqual(1);
-    // (the Lead's slow learner: 0.4 s, not 0.25)
-    expect(lost('turning back 0.4 s after each fan', (t, n, w) => facing(w, [(t >= 0.4 ? n : n - 1) % 2 === 1 ? 'right' : 'left']))).toBeLessThanOrEqual(2);
-    // (the information rows)
-    // (a roll is no faster than a run and guards 0.03-0.3 s of it: too early and along the same course, it does not help)
-    lost('rolling too early, along the same course', (t, _n, w) => facing(w, ['right'], rolls(t, 0.75)));
-    // (information: running at him he is off the screen and uses the ring; running away the player is soon off his ground)
-    lost('running straight at him', (_t, _n, w) => facing(w, ['forward']));
-    lost('running straight away from him, camera on him', (_t, _n, w) => facing(w, ['back']));
-  });
+      // (the ball in flight is the warning: nothing is marked on the ground)
+      expect(w.events('groundTell', (p) => p.ownerId === 301)).toHaveLength(0);
+      expect(hearts(w)).toBeGreaterThanOrEqual(1);
+      expect(hearts(w)).toBeLessThanOrEqual(2);
+    }));
+  // (they turn after him, 18 degrees a second at most and not in their last 3 m: who stands is met, who keeps running across them gets past most)
+  it('comes after the player: standing is no shelter, running across the nine is', () =>
+    boltsOnly(() => {
+      const lost = (keys: (k: number) => string[]) =>
+        Array.from({ length: 20 }, (_, k) => {
+          const w = arena([spawn(301 + k, at(0, 0, 9.5 + (k % 5) * 0.5))], at(0, 0, 0), { maxHp: 500 });
+          w.step();
+          w.alertAll();
+          expect(w.run(LAP, () => facing(w, keys(k)), () => w.events('throw', (p) => p.ownerId === 301 + k).length > 0)).toBe(true);
+          w.run(NINE, () => facing(w, keys(k)));
+          expect(w.sorcerers[0].stats.casts).toEqual({ fan: 1, ring: 0 });
+          return hearts(w);
+        });
+      const [stands, runs] = [lost(() => []), lost((k) => [k % 2 ? 'left' : 'right'])];
+      const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+      console.log(`[sorcerer] hearts lost to one cast of nine: standing ${stands.join(' ')}; running across ${runs.join(' ')}`);
+      expect(Math.min(...stands)).toBeGreaterThanOrEqual(1);
+      expect(Math.max(...stands, ...runs)).toBeLessThanOrEqual(2);
+      expect(runs.filter((n) => n <= 1).length).toBeGreaterThanOrEqual(15);
+      expect(sum(runs)).toBeLessThan(sum(stands));
+    }));
   // THE LEAD'S MARK. A player who holds his course at any constant speed, circling or straight across, is met by at least 6 fans
   // of 7; one who turns or stops at any moment from 0.2 to 0.5 s after a fan leaves loses nothing.
   // (A stick gives 0-1.75 m/s and 4.25-8.5 m/s: at half way the motor changes from a walk to a run. 2.2 is the sneak; 3.5 is
@@ -754,7 +809,7 @@ describe('the fan', () => {
       const w = watcher({}, 14);
       const c = charges(w);
       w.run(30, () => play(w), c.note);
-      const fans = c.out.filter((q) => q.spell === 'fan');
+      const fans = c.out.filter((q) => q.spell === 'bolts' || q.spell === 'fan');
       console.log(`[sorcerer] ${name}, 30 s: ${fans.length} fans (${fans.filter((q) => !q.seen).length} begun off screen), ${c.out.length - fans.length} rings`);
       expect(fans.every((q) => q.seen)).toBe(true);
       expect(c.out.length).toBeGreaterThan(3);

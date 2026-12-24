@@ -62,9 +62,10 @@ for (const seed of SEEDS)
     /** the two that run up to the yard's wall; the first of them has the landing beside it */
     const northern = walls.filter((w) => w.z1 > NORTH), first = northern.find((w) => w.x1 < DRILL_YARD.w1Door.x0)!;
 
-    it('nothing looks different: each wall and its coping are its old outline, drawn as one; the copings are the last four solids, no other piece changes; the rules hold; nothing beside them is level with them', () => {
+    it('nothing looks different: each wall and its coping are its old outline, drawn as one; the four copings sit together, no earlier id moves and no other piece changes; the rules hold; nothing beside them is level with them', () => {
       expect([walls.length, northern.length]).toEqual([4, 2]);
-      expect(L.solids.slice(-4).map((s) => s.id)).toEqual(walls.map((w) => w.cap.id));
+      const at = L.solids.indexOf(walls[0].cap);
+      expect(L.solids.slice(at, at + 4).map((s) => s.id)).toEqual(walls.map((w) => w.cap.id));
       const rec = (STRETCH_OF.get(L)?.replaced ?? []).filter((r) => r.kind === 'solid' && r.by === PALACE_BY);
       /** where a wall ends now: the northern two inside the yard's wall, 4 cm short of its inner face, or their copings lie beside the treads behind it */
       const end = (s: Solid) => (s.box.max.z > NORTH ? BARBICAN_WALLS.end : s.box.max.z);
@@ -76,10 +77,12 @@ for (const seed of SEEDS)
         expect(cap.box, name).toEqual(box3(old.box.min.x, TOP - COPING.high, old.box.min.z, old.box.max.x, TOP, end(old)));
         expect([rec.some((r) => r.id === cap.id && r.added), rec.some((r) => r.id === old.id)], name).toEqual([true, true]);
       }
-      const cut = new Set(olds.map((s) => s.id));
-      expect(L.solids.slice(0, -4).filter((s) => !cut.has(s.id))).toEqual(bare.solids.filter((s) => !cut.has(s.id)));
+      // (everything built before the four copings keeps its id and box; stages built after them — e.g. moveHall — keep every piece, shifted by +4 ids)
+      const cut = new Set(olds.map((s) => s.id)), noId = (s: Solid) => ({ ...s, id: 0 });
+      expect(L.solids.slice(0, at).filter((s) => !cut.has(s.id))).toEqual(bare.solids.slice(0, at).filter((s) => !cut.has(s.id)));
+      expect(L.solids.slice(at + 4).map(noId)).toEqual(bare.solids.slice(at).map(noId));
       const drawn = (s: Solid) => (cut.has(s.id) ? { ...s, box: box3(s.box.min.x, s.box.min.y, s.box.min.z, s.box.max.x, s.box.max.y, end(s)) } : s);
-      expect(courtCourses(L.solids)).toEqual(courtCourses(bare.solids).map(drawn));
+      expect(courtCourses(L.solids).map(noId)).toEqual(courtCourses(bare.solids).map(drawn).map(noId));
       expect(slideTopProblems(L)).toEqual([]);
       const ph = new PhysicsWorld(shut(L));
       expect(capExitProblems(L, ph).filter((q) => walls.some((w) => q.includes(`${w.cap.id}`)))).toEqual([]);

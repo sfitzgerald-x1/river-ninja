@@ -1,7 +1,8 @@
 import { MathUtils, MeshDepthMaterial, Quaternion, Vector3, Vector4, type BufferGeometry, type Material, type Matrix4, type Object3D, type PerspectiveCamera, type Sphere } from 'three';
 import type { CharacterView } from '../../core/contract';
+import { bodySight } from '../ink/sight';
 import { caneFlex } from './bamboo';
-import { guardRadius } from './looseCover';
+import { guardRadius, playerView } from './looseCover';
 import type { Stem } from './stems';
 import { forestReach, Range } from './range';
 
@@ -23,13 +24,14 @@ const screenDoor = `
 
 // Broadleaf and conifer canopies can open locally. A slender cane cannot:
 // a single protected patch would leave a detached section of the shaft.
-export const treeSight = screenDoor + `
+export const treeSight = screenDoor + bodySight + `
   uniform vec4 groveChest;
   uniform float groveFringe;
   #if defined(INK_SAKURA) || (defined(INK_TREE_DOOR) && defined(WELDED))
     uniform vec4 cherryScreen;
   #endif
   float treeCoverage(vec3 ray) {
+    if(!beforePlayer(ray,groveChest.xyz-cameraPosition)) return 1.;
     float d2=dot(ray,ray);
     #if defined(INK_SAKURA) || (defined(INK_TREE_DOOR) && defined(WELDED))
       // The palisade pushes the camera into the cherry screen. On rays
@@ -71,7 +73,7 @@ export const treeSight = screenDoor + `
 
 // Blades and heavies publish a tell then the swing pose, but no attackPhase.
 // A lock alone (or a feint) is not a warning. In battles the target can be another enemy.
-function striking(a:CharacterView, player:CharacterView) {
+export function striking(a:CharacterView, player:CharacterView) {
   if(a.kind==='player' || a.targetId!==player.id || a.awareness!=='alert' ||
     a.hp<=0 || a.presence===0 || a.shadow || a.feint) return false;
   if(a.attackPhase) return a.attackPhase!=='recovery';
@@ -180,8 +182,8 @@ export class CaneScreens {
       this.strikes.value[i].w=0;
     }
   }
-  update(camera:PerspectiveCamera, actors:readonly CharacterView[], dt=0, chest?:Vector4) {
-    const eye=camera.position, player=actors.find(a=>a.kind==='player');
+  update(camera:PerspectiveCamera, actors:readonly CharacterView[], dt=0, chest?:Vector4, strength=1) {
+    const eye=camera.position, player=playerView(actors);
     // The game has one unparented chase camera; it may turn before the frustum rebuilds.
     const sx=camera.projectionMatrix.elements[0], sy=camera.projectionMatrix.elements[5];
     this.inverse.copy(camera.quaternion).invert();
@@ -279,6 +281,9 @@ export class CaneScreens {
         }
         this.openCount.value++;
       }
+      // One trigger for the entire shaft and its tips. Applying lens
+      // distance per pixel would leave the top of a nearby cane floating.
+      cut*=strength;
       this.roots.value[k].set(m[12],m[13],m[14],1-cut);
       const tip=this.tips.value[k];
       if(c) tip.set(c[12],c[13],c[14],1-cut);
@@ -309,10 +314,25 @@ class CherryScreens {
   readonly count={value:0};
   readonly roots={value:Array.from({length:cherrySlots},()=>new Vector4())};
   readonly forks={value:Array.from({length:cherrySlots},()=>new Vector4())};
-  private readonly trees=new Range<{stem:Stem; graft:Matrix4}>(20);
-  plant(stem:Stem,graft:Matrix4) {
+  private readonly trees=new Range<{stem:Stem; graft:Matrix4; tufts?:readonly Vector4[]}>(20);
+  plant(stem:Stem,graft:Matrix4,tufts?:readonly Vector4[]) {
     const m=stem.transform.elements;
-    this.trees.add({stem,graft},m[12],m[14]);
+    this.trees.add({stem,graft,tufts},m[12],m[14]);
+  }
+  sample(cover:import('./bodyCover').BodyCover,eye:Vector3) {
+    const trees=this.trees;
+    trees.pick(eye);
+    for(let i=0;i<trees.count;i++) {
+      const {graft,tufts}=trees.nearby[i];
+      if(!tufts) continue;
+      const m=graft.elements, x=m[12]-eye.x,y=m[13]-eye.y,z=m[14]-eye.z;
+      if(x*x+z*z>400) continue;
+      const span=Math.hypot(m[0],m[2]);
+      for(let k=0;k<tufts.length;k++) {
+        const p=tufts[k];
+        cover.puff(x+p.x*m[0]+p.y*m[4]+p.z*m[8],y+p.y*m[5],z+p.x*m[2]+p.y*m[6]+p.z*m[10],p.w*span);
+      }
+    }
   }
   private readonly secret=new Vector4();
   update(eye:Vector3,chest:Vector4,guards:CaneScreens,clearing?:Sphere) {
@@ -368,6 +388,7 @@ class CherryScreens {
 }
 
 const cherrySight=`
+  flat varying float vCherryCoverage;
   uniform int cherryCount;
   uniform vec4 openCherry[${cherrySlots}];
   float cherryCoverage(vec3 root) {
@@ -426,11 +447,11 @@ export class FoliageFade {
   readonly beforeBrushShadow: Object3D['onBeforeShadow'] = (_renderer, _scene, view) => {
     this.brushEye.value.setFromMatrixPosition(view.matrixWorld);
   };
-  constructor(readonly horizon: number = HORIZON.ascent) {}
+  constructor(readonly horizon: number = HORIZON.ascent,readonly strength={value:1}) {}
 
-  bindTree(material: Material, far = forestReach, scrub = false) {
+  bindTree(material: Material, far = forestReach) {
     material.defines = { ...material.defines, INK_TREE_DOOR: 1 };
-    this.bind(material,far,false,scrub);
+    this.bind(material,far);
   }
 
   bind(material: Material, far = forestReach, card = false, brush = false) {
@@ -464,6 +485,7 @@ export class FoliageFade {
           return 1.-smoothstep(${FADE_START}*radius,radius,d);
         }\n` + shader.vertexShader.replace(shaderMain, `$&
           vGroveBand = vec2(1.);
+          ${cherry ? 'vCherryCoverage=1.;' : ''}
           #ifdef USE_INSTANCING
             vec3 groveDelta = instanceMatrix[3].xyz-${depth ? 'brushEye' : 'cameraPosition'};
             float outerBand = groveSurvey ? 1. : groveCoverage(length(groveDelta.xz),${forestReach}.);
@@ -478,13 +500,13 @@ export class FoliageFade {
             ${cherry ? `
               // Preserve the player opening even if a guard vetoes a wider cut.
               #ifdef INK_SAKURA
-                if(cherryCount>0) vGroveBand.x=min(vGroveBand.x,cherryCoverage(instanceMatrix[3].xyz));
+                if(cherryCount>0) vCherryCoverage=cherryCoverage(instanceMatrix[3].xyz);
               #elif defined(USE_COLOR_ALPHA) && defined(USE_INSTANCING_COLOR)
                 // Welded trunks never use horizon cards; the spare band
                 // marks cherry bark so nearby pines keep the full lens cut.
                 vGroveBand.y=instanceColor.r==2. ? 1. : 0.;
                 if(cherryCount>0 && vGroveBand.y>0. && abs(color.a*255.-6.)<.5)
-                  vGroveBand.x=min(vGroveBand.x,cherryCoverage(instanceMatrix[3].xyz));
+                  vCherryCoverage=cherryCoverage(instanceMatrix[3].xyz);
               #endif` : ''}
           #endif`);
       if(brush) {
@@ -495,11 +517,10 @@ export class FoliageFade {
           float blend=smoothstep(${BRUSH.start}.,${BRUSH.end}.,length(groveDelta));
           float span=brushDetail.w>.5 ? 1.-blend : brushDetail.w<-.5 ? mix(.07,1.,blend) : 1.;
           transformed=mix(brushDetail.xyz,transformed,span*vGroveBand.x);`);
-        // Tall maple scrub uses the same folded geometry, but its colour
-        // still needs the sight opening. Never cut its shadow or fold twice.
-        if(depth || !material.defines?.INK_TREE_DOOR) return;
+        return;
       }
       if(tree) {
+        shader.uniforms.groveStrength=this.strength;
         shader.uniforms.groveChest=this.chest;
         shader.uniforms.groveFringe=this.fringe;
       }
@@ -513,17 +534,33 @@ export class FoliageFade {
             vCaneCoverage=caneCoverage(instanceMatrix[3].xyz);
           #endif`);
       }
-      shader.fragmentShader = 'flat varying vec2 vGroveBand;\n' + (tree ? treeSight : screenDoor) + (cane ? 'flat varying float vCaneCoverage;' : '') + '\n' + shader.fragmentShader.replace(shaderMain, `$&
+      // Only leaves and grafted crown twigs get the original cut at the
+      // camera. Never bisect trunks or canes, or cut the low pressure brush.
+      const veil=tree && !cane && (material.alphaTest>0 || material.defines?.INK_CROWN_END);
+      shader.fragmentShader = 'flat varying vec2 vGroveBand;\n' + (tree ? 'uniform float groveStrength;\n'+treeSight : screenDoor) + (cherry ? 'flat varying float vCherryCoverage;' : '') + (cane ? 'flat varying float vCaneCoverage;' : '') + '\n' + shader.fragmentShader.replace(shaderMain, `$&
         #ifdef INK_TREE_DOOR
           // Finish 6 is wood, 7 bamboo, 7.25 a snow-loaded cane.
           // p includes the spring bend. Never cut other welded props.
           #ifdef WELDED
-            if (groveChest.w>0. && abs(finish-6.5)<1. &&
-              (finish>6.5 ? vCaneCoverage : treeCoverage(p-cameraPosition))<groveThreshold()) discard;
-          #elif defined(INK_CANE_TIPS)
-            if (groveChest.w>0. && vCaneCoverage<groveThreshold()) discard;
+            vec3 groveRay=p-cameraPosition;
           #else
-            if (groveChest.w>0. && treeCoverage(-vViewPosition*mat3(viewMatrix))<groveThreshold()) discard;
+            vec3 groveRay=-vViewPosition*mat3(viewMatrix);
+          #endif
+          // Ease only the trigger. At full strength every original Bayer
+          // comparison, including the guard veto, is unchanged.
+          float openingStrength=${veil ? 'max(groveStrength,1.-smoothstep(2.25,4.,dot(groveRay,groveRay)))' : 'groveStrength'};
+          float threshold=openingStrength>0. ? 1.-(1.-groveThreshold())/openingStrength : 0.;
+          // A graft or spray can cross the depth plane independently of
+          // its trunk. Keep the authored coverage separate from LOD.
+          ${cherry ? `if(vCherryCoverage<threshold && beforePlayer(groveRay,groveChest.xyz-cameraPosition)) discard;` : ''}
+          #ifdef WELDED
+            if (groveChest.w>0. && abs(finish-6.5)<1. && (finish>6.5 ?
+              vCaneCoverage<groveThreshold() && beforePlayer(groveRay,groveChest.xyz-cameraPosition) :
+              treeCoverage(p-cameraPosition)<threshold)) discard;
+          #elif defined(INK_CANE_TIPS)
+            if (groveChest.w>0. && vCaneCoverage<groveThreshold() && beforePlayer(groveRay,groveChest.xyz-cameraPosition)) discard;
+          #else
+            if (groveChest.w>0. && treeCoverage(-vViewPosition*mat3(viewMatrix))<threshold) discard;
           #endif
         #endif
         #ifdef INK_HORIZON_CARD

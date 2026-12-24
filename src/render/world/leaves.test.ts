@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { expect, it } from 'vitest';
 import { makeTestLevel } from '../../core/testLevel';
+import type { CharacterView } from '../../core/contract';
 import { terrainFromFn } from '../../core/terrain';
 import { mapleLeaves } from './leaves';
 import { WindDrift } from '../vfx/wind';
@@ -110,6 +111,43 @@ it('reserves a single wind buffer for the den shower, fallen carpet and floating
   expect(mesh.count).toBeLessThanOrEqual(32*84);
   const version=mesh.instanceMatrix.version;
   update(eye,15);expect(mesh.instanceMatrix.version).toBe(version);
+  mesh.dispose();mesh.geometry.dispose();mesh.material.dispose();
+});
+
+it('keeps the campfire shower across the whole crown at the ring entrance and opens both tells on their first frame',()=>{
+  const level=makeTestLevel(),eye=new T.Vector3(12,4,-11);
+  level.terrain=terrainFromFn(-32,-32,1,65,65,()=>0);
+  // Enough nearby trees to crowd out the whole cherry if nearer clusters go first.
+  level.decor=Array.from({length:80},(_,id)=>({kind:'blossom',id,seed:id,scale:1,yaw:0,pos:{x:12,y:0,z:-11}}));
+  level.decor.push({kind:'blossom',tag:'campfire-cherry',id:90,seed:53393,scale:2.3,yaw:0,pos:{x:0,y:0,z:0}});
+  const {mesh,update}=mapleLeaves(level);
+  update(eye,0);
+  const {array,version}=mesh.instanceMatrix, quadrants=[0,0,0,0];
+  let outer=0,fall=0;
+  for(let j=0;j<mesh.count*16;j+=16) {
+    if(array[j+11]!==-1) continue;
+    fall++;
+    const x=array[j+12], z=array[j+14];
+    expect(array[j+1]).toBeGreaterThan(8);
+    expect(array[j+8]).toBeGreaterThan(.6);
+    expect(Math.hypot(x+5.6,z+5.2)).toBeGreaterThan(3);
+    if(Math.hypot(x,z)>10) outer++;
+    if(Math.hypot(x,z)>5) quadrants[Number(x>0)+2*Number(z>0)]++;
+  }
+  expect(Math.min(...quadrants)).toBeGreaterThan(160);
+  expect(outer).toBeGreaterThan(550);
+  expect(fall).toBe(2520);
+  expect(mesh.count).toBeLessThanOrEqual(32*84);
+  const {tells,tellCount}=mesh.material.uniforms;
+  const attackers=[{kind:'ninja',telegraph:'rush',pos:{x:0,y:0,z:-7}},
+    {kind:'ninja',telegraph:'slash',pos:{x:2,y:0,z:1}}] as CharacterView[];
+  expect(tellCount.value).toBe(0);
+  update(eye,1,attackers);
+  expect(tellCount.value).toBe(2);
+  expect(tells.value[1].toArray()).toEqual([2,1.3,1]);
+  update(eye,2,[]);
+  expect(tellCount.value).toBe(0);
+  expect(mesh.instanceMatrix.version).toBe(version);
   mesh.dispose();mesh.geometry.dispose();mesh.material.dispose();
 });
 

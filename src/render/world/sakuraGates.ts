@@ -187,8 +187,9 @@ export function gateGeometry(openings: readonly Opening[]) {
       );
     }
   }
+  const courses = (height: number) => Math.max(1, Math.round(height / 0.79));
   function rockfield(a: number, b: number, y: number, end: number, deep: number) {
-    const n = Math.max(1, Math.round((end - y) / 0.79)),
+    const n = courses(end - y),
       step = (end - y) / n;
     for (let i = 0; i < n; i++) {
       let left = a;
@@ -379,37 +380,37 @@ export function gateGeometry(openings: readonly Opening[]) {
     }
     side = 1;
   }
+  // The same bonded stones face the iron inside the opening and turn
+  // outward over the shoulders where the thinner curtain meets the gate.
+  function stoneReturn(edge: number, bottom: number, top: number, outer: boolean) {
+    const rows = outer ? courses(top - bottom) : Math.ceil((top - bottom) / 0.7);
+    const normal = outer ? Math.sign(edge) : -Math.sign(edge);
+    const near = edge + normal * (outer ? 0.036 : 0.012), far = edge - normal * 0.033;
+    for (let j = 0; j < rows; j++) {
+      const y = bottom + (j * (top - bottom)) / rows, h = (top - bottom) / rows - 0.015;
+      const join = j % 2 ? 0.38 : -0.41;
+      const reveal = water ? (j % 2 ? '#918973' : '#817e6d') : '#827365';
+      for (const [a, b] of [[-depth, join], [join, depth]]) {
+        // Cycle the atlas without advancing the stream for the rest of the gate.
+        const tile = outer ? (j * 5 + (a === -depth ? 3 : 1)) % 9 : j % 8;
+        const col = outer ? stones[tile % stones.length] : reveal;
+        const A: Point = [near, y + 0.028, a + 0.032],
+          B: Point = [near, y + 0.028, b - 0.032],
+          C: Point = [near, y + h - 0.023, b - 0.032],
+          D: Point = [near, y + h - 0.023, a + 0.032];
+        quad(A, B, C, D, col, outer ? 0.84 : 0.72, tile);
+        quad([far, y, a], [far, y, b], B, A, col, 0.44);
+        quad(D, C, [far, y + h, b], [far, y + h, a], col, 0.98);
+        quad([far, y, a], A, D, [far, y + h, a], col, 0.51);
+        quad(B, [far, y, b], [far, y + h, b], C, col, 0.6);
+      }
+    }
+  }
   function aperture(w: number, top: number, bottom: number, bonded: boolean) {
     const r = w / 2,
       spring = water ? top - 2.05 : top,
       rise = top - spring;
-    // Continue the courses around the corner, right up to the iron. A
-    // black, untextured reveal reads as a path around the last bar.
-    for (const s of sides) {
-      const rows = Math.ceil((spring - bottom) / 0.7);
-      for (let j = 0; j < rows; j++) {
-        const y = bottom + (j * (spring - bottom)) / rows,
-          h = (spring - bottom) / rows - 0.015;
-        const join = j % 2 ? 0.38 : -0.41;
-        for (const [a, b] of [
-          [-depth, join],
-          [join, depth],
-        ]) {
-          const near = s * (r - 0.012),
-            far = s * (r + 0.033),
-            col = water ? (j % 2 ? '#918973' : '#817e6d') : '#827365';
-          const A: Point = [near, y + 0.028, a + 0.032],
-            B: Point = [near, y + 0.028, b - 0.032],
-            C: Point = [near, y + h - 0.023, b - 0.032],
-            D: Point = [near, y + h - 0.023, a + 0.032];
-          quad(A, B, C, D, col, 0.72, j % 8);
-          quad([far, y, a], [far, y, b], B, A, col, 0.44);
-          quad(D, C, [far, y + h, b], [far, y + h, a], col, 0.98);
-          quad([far, y, a], A, D, [far, y + h, a], col, 0.51);
-          quad(B, [far, y, b], [far, y + h, b], C, col, 0.6);
-        }
-      }
-    }
+    for (const s of sides) stoneReturn(s * r, bottom, spring, false);
     if (!water) {
       // A flat, morticed throat for the rising portcullis. No lintel below collision.
       for (const s of sides) {
@@ -609,6 +610,7 @@ export function gateGeometry(openings: readonly Opening[]) {
         else rockfield(l, r, a.y, b.y, depth - 0.012);
       }
       side = 1;
+      if (!water && !rock && a.y < bar.max.y) stoneReturn(l > 0 ? r : l, a.y, b.y, true);
     }
     if (abutment) abutments(abutment, width / 2, bar.max.y, foot);
     aperture(width, bar.max.y, foot, !!abutment);

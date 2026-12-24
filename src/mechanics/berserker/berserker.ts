@@ -24,6 +24,9 @@
 // the player, in the player's view where he can; cornered he stands and takes it. It draws no dice, and off the rule's list nothing differs.
 // HIS ENTRANCE (`enter` / `skipEnter`; a battle's runner calls them): a poise, his chop's leap without the blow, a landing beside whoever stands there.
 // Until it is over he deals nothing, takes nothing, warns of nothing and has no turn. Never entered, he fights exactly as without it.
+// A PLAYER OVERHEAD (`wayTo` / `followWay`): higher than he leaps, or lower than he leaps down, he asks for a way ON FOOT (shared/wayOnFoot.ts over
+// a two-floor planner) and takes the stair; he hides (`takeCover`) only where there is none on his own ground. With the player within his leap
+// and no climb begun none of it runs.
 // Not supported (nothing asks for it): EnemySpawn.ambush, Squad 'hold' dormancy, climbing, throwing.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
@@ -32,8 +35,9 @@ import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFrom
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { squadFor, Steering, type Squad, type SteerResult } from '../enemies';
 import { keepOnSide } from '../enemies/edge';
+import { groundTopY } from '../enemies/steer';
 import { admitId, BoundsMemo, clearContact, contactAllowed, GONE_BOX, hazardFor, isProduction, noteContact, purgeStale, releaseId, SlashEchoes, standable, supportedAt } from '../bandit/common';
-import { GroundPlanner, isPartial, PENDING } from '../bandit/groundPath';
+import { gentlePlanner, GRID, GroundPlanner, isPartial, PENDING } from '../bandit/groundPath';
 import { shotBookFor } from '../archer/shots';
 import { isAmbushHit } from '../heavy/ambush';
 import { BERSERK_RESPECT, BerserkRespect, inBerserk, type Respect } from '../shared/berserkRespect';
@@ -52,6 +56,7 @@ import { TURN } from '../shared/turn';
 import { AMBUSH, ARCHER, ENEMY_WADE_DEPTH, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
 import { isFarThrow, UnseenThrow } from '../shared/unseenThrow';
 import { nearestDry, tooDeep as waterTooDeep } from '../shared/water';
+import { newWayAsker, wayOnFoot, type WayPlanner } from '../shared/wayOnFoot';
 import { BERSERKER as B, BERSERKER_AI as AI } from './tuning';
 
 const R = B.radius;
@@ -84,6 +89,25 @@ interface Entrance {
   landed: boolean;
   apex: number;
   yaw: number;
+}
+
+/** A climb begun: from his first question about a player out of his leap until he is back on the ground with that player within it. */
+interface Climb {
+  /** Where the player (or his own post) stood when he last asked, and when that was, or was answered. */
+  at: Vec3;
+  asked: number;
+  /** When it was last looked at: a climb left alone for a while begins with a new question. */
+  polled: number;
+  /** The way, its first point where he stood when he asked (null: none, or none yet), and the point he makes for. */
+  path: Vec3[] | null;
+  i: number;
+  /** HEADWAY: the least that was left of the way (m), when that was, and when he last walked it. */
+  best: number;
+  t: number;
+  walked: number;
+  /** Is it plain walking to the player (`walksTo`)? Asked every AI.climb.look s. */
+  plain: boolean;
+  plainAt: number;
 }
 
 /** Of no group: to him every battle's ground still closed is the wrong side. */
@@ -216,6 +240,10 @@ export class BerserkerActor implements EnemyActor {
   private planner: GroundPlanner | null = null;
   private plan: { goal: Vec3; path: Vec3[] | null; whole: boolean; at: number } | null = null;
   private planGen = 0;
+  /** THE WAY TO A PLAYER OVERHEAD: his own question and planner, and the climb under way (null: none, and nothing differs). */
+  private readonly wayAsker = newWayAsker();
+  private wayPlanner: WayPlanner | null = null;
+  private climb: Climb | null = null;
 
   // ---- IN A BATTLE (each stays as it is here without one)
   /** The time of the step in hand, a hit's too: his turn ends at it. */
@@ -356,6 +384,7 @@ export class BerserkerActor implements EnemyActor {
     this.entrance = null;
     this.dropAttack();
     this.dry = null;
+    this.endClimb();
     const own = this.mine();
     if (own) {
       own.turn?.drop(this.id, ctx.time);
@@ -452,6 +481,7 @@ export class BerserkerActor implements EnemyActor {
     this.bodyAt = null;
     this.farThrow = null;
     this.waiting = false;
+    this.endClimb();
     this.setAwareness(ctx, 'unaware', 'sight');
   }
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
@@ -534,7 +564,8 @@ export class BerserkerActor implements EnemyActor {
           this.know(p.pos, ctx.time);
           this.sinceSeen = Math.min(this.sinceSeen, NINJA.trackGrace);
         }
-        if (Math.min(this.sinceSeen, this.farThrow ? ctx.time - this.farThrow.time : Infinity) >= LOSE_AFTER && this.action === 'none') this.becomeSearching(ctx);
+        // (on a stair his back may be to the player: he first goes to the end of the way, where he last knew him)
+        if (Math.min(this.sinceSeen, this.farThrow ? ctx.time - this.farThrow.time : Infinity) >= LOSE_AFTER && this.action === 'none' && !this.climb?.path) this.becomeSearching(ctx);
         break;
       case 'searching':
         if (this.seen) this.becomeAlert(ctx, 'sight', p.pos);
@@ -667,6 +698,7 @@ export class BerserkerActor implements EnemyActor {
   private die(silent: boolean, hit: HitInfo | null): void {
     this.dropAttack();
     this.dry = null;
+    this.endClimb();
     this.dead = true;
     this.assassinated = silent;
     this.deadTime = 0;
@@ -869,6 +901,7 @@ export class BerserkerActor implements EnemyActor {
   /** HE STANDS BY (Battle.standBy): at his post, on his feet, facing the player; he starts nothing. */
   private keepPost(ctx: SimContext, p: Actor): void {
     this.waiting = true;
+    this.endClimb();
     this.standUp();
     if (this.action !== 'none') return;
     if (distXZ(this.pos, this.post) > 0.15) this.go(ctx, this.post, B.walkSpeed, 0.1);
@@ -889,6 +922,7 @@ export class BerserkerActor implements EnemyActor {
     this.seated = this.pushing = this.topExit = this.waiting = this.seen = this.heard = false;
     this.dry = this.wanted = this.rushOwed = this.prog = this.cover = this.noReachSince = null;
     this.stim = this.bodyAt = this.farThrow = this.shoutIn = this.refused = null;
+    this.endClimb();
     this.wish = { x: 0, z: 0 };
     this.walls = [];
     this.placed = true;
@@ -1104,6 +1138,7 @@ export class BerserkerActor implements EnemyActor {
     }
     if (this.patrol) {
       if (this.patrolPause > 0) this.patrolPause -= ctx.dt;
+      else if (this.goDown(ctx, this.patrol[this.patrolIdx])) return;
       else if (this.go(ctx, this.patrol[this.patrolIdx], B.walkSpeed, 0.4) !== 'moving') {
         this.patrolIdx = (this.patrolIdx + 1) % this.patrol.length;
         this.patrolPause = AI.patrolPause;
@@ -1111,7 +1146,7 @@ export class BerserkerActor implements EnemyActor {
       return;
     }
     if (distXZ(this.pos, this.post) > 0.4 || Math.abs(this.pos.y - this.post.y) > 1.2) {
-      this.go(ctx, this.post, B.walkSpeed, 0.3);
+      if (!this.goDown(ctx, this.post)) this.go(ctx, this.post, B.walkSpeed, 0.3);
       return;
     }
     this.wantYaw = this.postYaw;
@@ -1154,6 +1189,11 @@ export class BerserkerActor implements EnemyActor {
     }
   }
   private search(ctx: SimContext): void {
+    if (this.wayToKnown(ctx)) {
+      this.arrived = false;
+      this.followWay(ctx, B.chaseSpeed);
+      return;
+    }
     this.searchT += ctx.dt;
     if (this.arrived) this.lookAround(ctx.dt);
     else if (this.farThrow) this.startLook(); // he knows a direction and no place: he looks round from where he stands
@@ -1183,6 +1223,10 @@ export class BerserkerActor implements EnemyActor {
     this.waiting = false;
     if (!at) {
       this.mine()?.releaseMelee(this.id);
+      if (this.wayToKnown(ctx)) {
+        this.followWay(ctx, B.chaseSpeed);
+        return;
+      }
       if (this.cover && ctx.time < this.cover.until) {
         this.go(ctx, this.cover.spot, B.chaseSpeed, 0.4);
         return;
@@ -1197,7 +1241,13 @@ export class BerserkerActor implements EnemyActor {
     const shrine = this.atShrine(ctx, at);
     // a player outside his court beyond his reach is out of it too
     const outside = !this.inCourt(at.x, at.z, B.combo.range);
-    if (this.takeCover(ctx, at, shrine || outside || dy > B.leapMaxRise)) return;
+    // out of his leap, up or down: by the stair, if there is one; he hides only where there is none
+    const onWay = this.wayTo(ctx, at, at !== this.lastKnown);
+    if (onWay && (dy > B.leapMaxRise || -dy > B.leapMaxDrop)) {
+      this.followWay(ctx, B.chaseSpeed);
+      return;
+    }
+    if (!onWay && this.takeCover(ctx, at, shrine || outside || dy > B.leapMaxRise)) return;
     const partners = this.partners(ctx);
     const myTurn = !shrine && this.mayOpen(ctx, partners);
     const turn = this.squad?.turn;
@@ -1225,6 +1275,10 @@ export class BerserkerActor implements EnemyActor {
           return;
         }
       }
+    }
+    if (onWay) {
+      this.followWay(ctx, B.chaseSpeed); // (up there already, or nearly, and no blow fits from here)
+      return;
     }
     if (!myTurn || !this.mayClose || dy > B.leapMaxRise) {
       this.waitTurn(ctx, at, d, partners.find((o) => o.attacking()) ?? partners[0] ?? null);
@@ -1367,6 +1421,7 @@ export class BerserkerActor implements EnemyActor {
     this.waiting = true;
     this.wanted = this.rushOwed = null;
     this.prog = this.cover = this.noReachSince = null; // (giving ground is no failure to reach the player)
+    this.endClimb();
     const own = this.mine();
     own?.releaseMelee(this.id);
     own?.turn?.drop(this.id, ctx.time);
@@ -2167,6 +2222,212 @@ export class BerserkerActor implements EnemyActor {
     return path[k];
   }
 
+  // ---------------------------------------------------------------- A PLAYER OVERHEAD: the way on foot
+  private endClimb(): void {
+    this.climb = this.wayAsker.held = null;
+  }
+  /** Is there a way on foot to follow now to a player (or a place) he can neither leap up nor down to? Asks for it, a few steps at a time, and again every
+   *  AI.climb.again s. `live`: `goal` is where the player IS, in the air or not (no question is asked about a player in the air); else a
+   *  place he knows of, taken on the floor under it. Between two on the ground, or within his leap with no climb begun, it returns at once. */
+  private wayTo(ctx: SimContext, goal: Vec3, live: boolean): boolean {
+    const rise = goal.y - this.pos.y;
+    if (!this.climb && rise <= B.leapMaxRise && -rise <= B.leapMaxDrop) return false;
+    const K = AI.climb;
+    const floor = groundTopY(ctx.physics, goal.x, goal.z, goal.y + 0.05);
+    const stands = goal.y - floor <= K.stands;
+    const at = live || stands || !Number.isFinite(floor) ? goal : { x: goal.x, y: floor, z: goal.z };
+    const asks = (stands || at !== goal) && this.grounded && !this.topExit;
+    if (!this.climb && !asks) return false;
+    if (!this.needsWay(ctx, at, floor)) {
+      this.leaveWay(ctx);
+      return false;
+    }
+    // (no way leads to one he may not strike at, nor out of his court)
+    if (this.atShrine(ctx, at) || !this.inCourt(at.x, at.z, B.combo.range)) {
+      this.leaveWay(ctx);
+      return false;
+    }
+    const c = (this.climb ??= { at: { ...at }, asked: -Infinity, polled: ctx.time, path: null, i: 0, best: Infinity, t: ctx.time, walked: -Infinity, plain: false, plainAt: -Infinity });
+    if (ctx.time - c.polled > 1) this.wayAsker.held = c.path = null; // (an attack, a fall, a fight elsewhere: from here, afresh)
+    c.polled = ctx.time;
+    const moved = distXZ(c.at, at) > K.moved || Math.abs(c.at.y - at.y) > 1;
+    if (this.wayAsker.held || (asks && ctx.time >= c.asked + (moved ? K.soon : K.again))) this.askWay(ctx, c, at);
+    return c.path !== null;
+  }
+  /** Out of his leap; or, once he has begun to climb, on a floor he cannot simply walk to. (`floor`: the one under the player.) */
+  private needsWay(ctx: SimContext, at: Vec3, floor: number): boolean {
+    const dy = at.y - this.pos.y;
+    if (dy > B.leapMaxRise || -dy > B.leapMaxDrop) return true;
+    const c = this.climb;
+    if (!c) return false;
+    // the player is below him and within his leap down: that comes first, the stair only if it gets him nowhere (one he is on already he goes down to its end)
+    if (-dy > B.leapMaxRise) return c.path ? c.at.y - at.y <= B.leapMaxRise : this.prog !== null && ctx.time - this.prog.t >= AI.climb.noHop;
+    // both on the ground: a fight like any other
+    if (this.onGroundAt(ctx, this.pos) && this.onGroundAt(ctx, at)) return false;
+    if (ctx.time >= c.plainAt + AI.climb.look) {
+      c.plainAt = ctx.time;
+      c.plain = this.walksTo(ctx, at, floor);
+    }
+    return !c.plain;
+  }
+  private onGroundAt(ctx: SimContext, p: Vec3): boolean {
+    return p.y - ctx.physics.terrainHeight(p.x, p.z) <= AI.climb.low;
+  }
+  /** The way is of no use now; the climb itself is over once he is back on the ground. */
+  private leaveWay(ctx: SimContext): void {
+    const c = this.climb;
+    if (!c) return;
+    this.wayAsker.held = c.path = null;
+    if (this.grounded && this.onGroundAt(ctx, this.pos)) this.climb = null;
+  }
+  /** Straight to a player near by on the same floor, with footing and room all the way? (a stair's steps are no such way: those he takes by the route) */
+  private walksTo(ctx: SimContext, at: Vec3, floor: number): boolean {
+    const d = distXZ(this.pos, at);
+    if (d > AI.climb.plain) return false;
+    let from = this.pos;
+    const n = Math.ceil(Math.max(0, d - B.combo.stand) / 0.3);
+    for (let k = 1; k <= n; k++) {
+      const s = Math.min(1, (k * 0.3) / d);
+      const x = this.pos.x + (at.x - this.pos.x) * s, z = this.pos.z + (at.z - this.pos.z) * s;
+      if (!this.supported(ctx, from, x, z, AI.maxDrop)) return false;
+      const y = ctx.physics.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05).y;
+      if (!ctx.physics.isFree(bodyBox({ pos: { x, y: Math.max(y, from.y) + 0.05, z }, radius: R * 0.9, height: H - 0.1 }))) return false;
+      from = { x, y, z };
+    }
+    return Math.abs(from.y - floor) <= 0.6;
+  }
+  /** The question itself. While it is open the old way, if he has one, goes on. */
+  private askWay(ctx: SimContext, c: Climb, at: Vec3): void {
+    const K = AI.climb;
+    if (!this.wayPlanner) {
+      const ground = gentlePlanner(ctx.physics, R, H, AI.maxDrop, true, 2);
+      this.wayPlanner = {
+        path: (a, b, now) => {
+          const r = ground.path(a, b, 1, now); // (1: it ends on a floor within 1 m of the player's height)
+          return r === PENDING ? 'unknown' : isPartial(r) ? 'unproven' : (r ?? 'none');
+        },
+      };
+    }
+    if (!this.wayAsker.held) c.at = { ...at };
+    const q = this.wayAsker.held ?? { from: { ...this.pos }, to: c.at };
+    // (up from below no leg is higher than a stair's; a way that also leads down may take a drop he walks off anywhere)
+    const rise = q.to.y - q.from.y > B.leapMaxRise ? GRID.stairRise + 0.1 : AI.maxDrop + 0.1;
+    const r = wayOnFoot(this.wayAsker, this.wayPlanner, this.pos, at, ctx.time, rise);
+    if (r === 'unknown') return;
+    c.asked = ctx.time;
+    // a way that leaves his own ground is none
+    if (!Array.isArray(r) || !r.every((p) => this.inCourt(p.x, p.z) && !wrongSide(ctx.physics, this, p.x, p.z) && !this.tooDeep(ctx, p.x, p.z, p.y))) {
+      c.path = null;
+      return;
+    }
+    const path = [{ ...q.from }, ...r.map((p) => ({ ...p }))];
+    // he has moved on while it was looked for: in at the nearest leg of its first part
+    let i = 1, off = Infinity, run = 0;
+    for (let k = 1; k < path.length && run <= K.join; k++) {
+      const g = legGap(path[k - 1], path[k], this.pos), gap = g.d + 2 * Math.abs(g.y - this.pos.y);
+      if (gap < off - 1e-6) {
+        off = gap;
+        i = k;
+      }
+      run += distXZ(path[k - 1], path[k]);
+    }
+    if (off > K.off) {
+      c.asked = -Infinity; // (too far from it by now: again from here, over ground the planner knows already)
+      return;
+    }
+    if (!c.path) c.t = ctx.time;
+    c.path = path;
+    c.i = i;
+    c.best = this.wayLeft(path, i);
+  }
+  /** m of the way still before him. */
+  private wayLeft(path: Vec3[], i: number): number {
+    let left = distXZ(this.pos, path[i]);
+    for (let k = i + 1; k < path.length; k++) left += distXZ(path[k - 1], path[k]);
+    return left;
+  }
+  /** One step along the way at `speed`: straight at its next point, up and down the steps. He is coming all the while: no failure to reach the player. */
+  private followWay(ctx: SimContext, speed: number): void {
+    const K = AI.climb, c = this.climb, path = c?.path;
+    if (!c || !path) return;
+    this.prog = this.cover = this.noReachSince = null;
+    this.mine()?.releaseMelee(this.id);
+    const again = () => {
+      c.path = null;
+      c.asked = -Infinity;
+    };
+    if (ctx.time - c.walked > 0.1) {
+      c.t = ctx.time;
+      c.best = Infinity;
+    }
+    c.walked = ctx.time;
+    const raised = (p: Vec3 | undefined) => !!p && p.y - ctx.physics.terrainHeight(p.x, p.z) > 0.3;
+    // a point is passed near it AND at its height: on a stair or a deck right at it, or beside it and already beyond
+    for (; c.i < path.length; c.i++) {
+      const p = path[c.i], n = path[c.i + 1] as Vec3 | undefined, d = distXZ(this.pos, p);
+      if (d >= K.near || Math.abs(this.pos.y - p.y) >= K.level) break;
+      const beyond = !!n && (this.pos.x - p.x) * (n.x - p.x) + (this.pos.z - p.z) * (n.z - p.z) > 0;
+      if (n && d > K.exact && !beyond && (raised(p) || raised(n))) break;
+    }
+    if (c.i >= path.length) return again(); // (he is there; whoever has moved on meanwhile is asked about from here)
+    const p = path[c.i], n = path[c.i + 1] as Vec3 | undefined;
+    // shoved or fallen off it
+    const g = legGap(path[c.i - 1], p, this.pos);
+    if (g.d > K.off || (this.grounded && Math.abs(g.y - this.pos.y) > K.fallen)) return again();
+    const left = this.wayLeft(path, c.i);
+    const outside = this.offAt(ctx);
+    if (outside > 0 && left <= outside + 1) {
+      // (no place near the player is his: he waits for one where he is on the way)
+      this.waiting = true;
+      c.t = ctx.time;
+      const at = this.target(ctx);
+      if (at) this.wantYaw = yawToward(this.pos, at);
+      return;
+    }
+    if (left < c.best - AI.progress) {
+      c.best = left;
+      c.t = ctx.time;
+    }
+    const stuck = ctx.time - c.t;
+    if (stuck > K.giveUp) {
+      c.path = null; // (no use, whatever the planner says: for a while there is none)
+      c.asked = ctx.time;
+      return;
+    }
+    if (stuck > K.stuck && ctx.time - c.asked > K.stuck / 2) c.asked = -Infinity;
+    const d = Math.max(distXZ(this.pos, p), 1e-3);
+    const u = { x: (p.x - this.pos.x) / d, z: (p.z - this.pos.z) / d };
+    let v = walkerSpeed(ctx, this.pos, speed) * this.variance.speed;
+    if (n && (raised(p) || raised(n))) {
+      // slow enough at a corner to turn on the stair, not beside it
+      const turn = (u.x * (n.x - p.x) + u.z * (n.z - p.z)) / Math.max(distXZ(p, n), 1e-3);
+      if (turn < 0.95) v = Math.min(v, Math.sqrt((1.5 + 3 * Math.max(0, turn)) ** 2 + 60 * Math.max(0, d - K.exact)));
+    }
+    // A SHORT LOOK AHEAD: no more than the next step of a stair, so that the steps are walked up and not taken for a wall
+    const look = Math.min(K.ahead, d);
+    // (nor is a step under his knee a wall he is pressed against)
+    const walls = this.walls.filter((w) => !w.solid || w.solid.box.max.y > this.pos.y + MOVE.stepHeight + 0.05);
+    if (this.refused && this.refused.until > ctx.time) walls.push({ normal: { x: this.refused.nx, y: 0, z: this.refused.nz }, solid: null });
+    this.steer.observeWalls(walls);
+    this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, { x: this.pos.x + u.x * look, y: p.y, z: this.pos.z + u.z * look }, v, 0, ctx.dt, true);
+    if (this.steer.moveYaw === null) return;
+    // (its direction, at his own pace: it would brake for a goal this near)
+    const f = forwardFromYaw(this.steer.moveYaw);
+    this.wish = { x: f.x * v, z: f.z * v };
+    this.jumpWish = this.steer.jump && stuck > K.jump; // (he walks up a stair; he hops only at what has held him)
+    this.wantYaw = this.steer.moveYaw;
+  }
+  /** The way to where he last knew the player, with him out of sight (a throw from beyond his sight begins none). */
+  private wayToKnown(ctx: SimContext): boolean {
+    return !!this.lastKnown && (!this.farThrow || !!this.climb?.path) && this.wayTo(ctx, this.lastKnown, false);
+  }
+  /** Home from a deck he climbed to and cannot leap down from. */
+  private goDown(ctx: SimContext, goal: Vec3): boolean {
+    if ((!this.climb && this.pos.y - goal.y <= B.leapMaxDrop) || !this.wayTo(ctx, goal, false)) return false;
+    this.followWay(ctx, B.walkSpeed);
+    return true;
+  }
+
   private integrate(ctx: SimContext): void {
     const dt = ctx.dt;
     const stepping = this.action === 'tell' || this.action === 'retell';
@@ -2353,6 +2614,12 @@ function arcPoint(a: Vec3, b: Vec3, f: number, apex: number): Vec3 {
   const top = Math.max(a.y, b.y) + apex;
   const y = (1 - f) * (1 - f) * a.y + 2 * f * (1 - f) * (2 * top - (a.y + b.y) / 2) + f * f * b.y;
   return { x: a.x + (b.x - a.x) * f, y, z: a.z + (b.z - a.z) * f };
+}
+/** How far `p` is from the leg a–b, level, and the leg's height there. */
+function legGap(a: Vec3, b: Vec3, p: Vec3): { d: number; y: number } {
+  const dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz;
+  const t = l2 > 1e-12 ? clamp(((p.x - a.x) * dx + (p.z - a.z) * dz) / l2, 0, 1) : 1;
+  return { d: Math.hypot(a.x + dx * t - p.x, a.z + dz * t - p.z), y: a.y + (b.y - a.y) * t };
 }
 /** Horizontal distance from `p` to the segment a–b. */
 function segmentDistXZ(a: Vec3, b: Vec3, p: Vec3): number {

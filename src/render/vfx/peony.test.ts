@@ -8,9 +8,9 @@ function trial() {
   const fx = new PeonySpells(), scene = new T.Scene(), camera = new T.PerspectiveCamera();
   const centre = new T.Vector3(0, 1.1, -25), lights = [-1, 0, 1].map(x => new T.Vector3(x, 2, -25));
   scene.userData.sorceressWards = new Map([[1, { centre, lights, radius: 1.25, mirror: centre }]]);
-  const marks: { pos: T.Vector3; tile: Stamp; width: number }[] = [];
-  const batch = { add(m: T.Matrix4, _: T.Color, _a: number, tile: Stamp) {
-    marks.push({ pos: new T.Vector3().setFromMatrixPosition(m), tile, width: new T.Vector3().setFromMatrixScale(m).x });
+  const marks: { pos: T.Vector3; tile: Stamp; width: number; color: string }[] = [];
+  const batch = { add(m: T.Matrix4, color: T.Color, _a: number, tile: Stamp) {
+    marks.push({ color: color.getHexString(), pos: new T.Vector3().setFromMatrixPosition(m), tile, width: new T.Vector3().setFromMatrixScale(m).x });
   } } as unknown as Batch;
   function frame(v: Partial<CharacterView> | null, time = 0, shots: ProjectileView[] = []) {
     marks.length = 0;
@@ -21,6 +21,14 @@ function trial() {
 }
 
 describe('Peony Fan', () => {
+  it('keeps pink and orange lights distinct without their owners and restores the default ward', () => {
+    const { frame } = trial();
+    const shot = { id: 5, kind: 'light', pos: { x: 0, y: 2, z: -8 }, vel: { x: 1, y: 0, z: 0 } } as ProjectileView;
+    const colors = frame(null, 2, [{ ...shot, sorceressSeason: 'autumn' }, shot]).map(m => m.color);
+    expect(colors).toEqual(expect.arrayContaining(['ff8a13', '2b1815', 'fffad6', 'ff429f']));
+    expect(frame({ sorceressSeason: 'autumn' }).some(m => m.color === 'f4b442')).toBe(true);
+    expect(frame({}).some(m => m.color === 'e1f4ff')).toBe(true);
+  });
   it('bursts at departure and gathers petals before the midpoint, even while she is invisible', () => {
     const { frame, fx } = trial();
     const warp = { actorId: 1, phase: 'vanish' as const, from: { x: -4, y: 2, z: -25 }, to: { x: 4, y: 2, z: -25 }, duration: .175 };
@@ -52,12 +60,16 @@ describe('Peony Fan', () => {
     for (const a of full) for (const b of full) if (a !== b) expect(a.pos.distanceTo(b.pos)).toBeGreaterThan(.9);
     expect(stars(0, true)).toEqual(full.slice(3)); expect(stars(.6 / .95, true)).toHaveLength(0);
   });
-  it('only the lead shot has leaves; the closing halo follows hangLeft and vanishes on return', () => {
+  it('burns down in place until recall, then trails the reversed velocity; only the lead has paired sparks', () => {
     const { frame } = trial();
-    const light = (nth: number, hangLeft?: number) => frame(null, 1, [{ kind: 'light', pos: { x: 0, y: 0, z: -25 }, nth, hangLeft } as ProjectileView]);
+    const light = (nth: number, hangLeft?: number, x = 1, time = 1) => frame(null, time, [{ id: 5, kind: 'light', pos: { x: 0, y: 0, z: -25 }, vel: { x, y: 0, z: 0 }, nth, hangLeft } as ProjectileView]);
     expect(light(2).length).toBeGreaterThan(light(1).length); expect(light(1)).toEqual(light(3));
-    const halo = (left?: number) => light(2, left).find(q => q.tile === Stamp.Seal)?.width;
-    expect(halo(.6)).toBeGreaterThan(halo(.1)!); expect(halo()).toBeUndefined();
+    const heart = (left: number) => light(2, left, 0).find(q => q.tile === Stamp.Star)!.width;
+    expect(heart(.6)).toBeGreaterThan(heart(.3)); expect(heart(.3)).toBeGreaterThan(heart(0)); expect(heart(0)).toBeGreaterThan(0);
+    const half = light(1, .3, 0);
+    expect(half).not.toEqual(light(1, .3, 0, 1.1));
+    expect(half.every(m => Math.abs(m.pos.x) < .5 && m.tile !== Stamp.Seal)).toBe(true);
+    for (const x of [-1, 1]) expect(light(1, undefined, x).some(m => m.pos.x * x < -1)).toBe(true);
     expect(frame(null)).toEqual([]);
   });
   it('never closes the last break early or paints the ring on a slip', () => {

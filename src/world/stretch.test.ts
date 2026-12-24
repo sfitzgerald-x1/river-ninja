@@ -27,6 +27,9 @@ import { NORTH_LIFT } from './northLift';
 import { FOREST_HUNT_ON } from './journey/forestHunt';
 import { EMPRESS_DEN_ON } from './empressDen';
 import { DEN_ON } from './journey/den';
+import { CAMPFIRE_GROUND_ON } from './campfireGround';
+import { CAMPFIRE_ON } from './journey/campfire';
+import { CAMPFIRE_FIGHT, CAMPFIRE_FIGHT_ON } from './journey/campfireFight';
 import { DEN_FIGHT, DEN_FIGHT_ON } from './journey/denFight';
 
 // (the stretch alone: the forest's ground — the post-stretch edit — is off here; `forestGround.test.ts` checks it)
@@ -45,9 +48,9 @@ function asPlayed<R>(on: boolean, run: () => R): R {
   }
 }
 
-/** With the den beside the Empress's castle and its fight (`denFight.ts`): off as shipped, on for this one run. */
+/** With the two heart battles that ship, the den's (`denFight.ts`) and the campfire's (`campfireFight.ts`), or without either. */
 function withDen<R>(on: boolean, run: () => R): R {
-  const switches = [DEN_ON, EMPRESS_DEN_ON, DEN_FIGHT_ON], was = switches.map((s) => s.on);
+  const switches = [DEN_ON, EMPRESS_DEN_ON, DEN_FIGHT_ON, CAMPFIRE_ON, CAMPFIRE_GROUND_ON, CAMPFIRE_FIGHT_ON], was = switches.map((s) => s.on);
   for (const s of switches) s.on = on;
   try {
     return run();
@@ -55,7 +58,7 @@ function withDen<R>(on: boolean, run: () => R): R {
     switches.forEach((s, i) => (s.on = was[i]));
   }
 }
-const DEN_TOO = ', with the den and its fight';
+const DEN_TOO = ', with the den, the campfire and their fights';
 
 const SEEDS = longForm() ? [1, 2, 3] : [1];
 const T = 2_400_000;
@@ -103,7 +106,7 @@ describe('the stretch', () => {
       const onA = new Set<number | string>(a.spawns.enemies.map((e) => e.id));
       const twice = (rec.replaced ?? []).filter((q) => q.kind === 'enemy' && q.added && onA.has(q.id) && !(rec.replaced ?? []).some((r) => r.kind === 'enemy' && r.id === q.id && r.removed)).length;
       if (!den) expect(twice, 'enemies added on both levels').toBe(0);
-      else expect(twice, "the den's five, on both levels").toBe(5);
+      else expect(twice, "the den's five and the campfire's three, on both levels").toBe(8);
       if (a.spawns.enemies.length - removedBy('enemy') + addedBy('enemy') - twice !== b.spawns.enemies.length) note(`enemies ${a.spawns.enemies.length} → ${b.spawns.enemies.length}`);
       // (the ground: row by row)
       const ta = a.terrain;
@@ -447,7 +450,7 @@ describe("the stretch's one rule: every field of the level classified; every rec
   for (const [seed, den] of [...SEEDS12.map((q) => [q, false] as const), [1, true] as const])
     it(`seed ${seed}${den ? DEN_TOO : ''}`, () => {
       const { a, b } = withDen(den, () => both(seed));
-      if (den) expect([a, b].map((l) => l.battles?.map((q) => q.groupId)), 'the den has its battle on both levels').toEqual([[DEN_FIGHT.group], [DEN_FIGHT.group]]);
+      if (den) expect([a, b].map((l) => l.battles?.map((q) => q.groupId).sort((p, q) => p - q)), 'both battles on both levels').toEqual([[DEN_FIGHT.group, CAMPFIRE_FIGHT.group], [DEN_FIGHT.group, CAMPFIRE_FIGHT.group]]);
       const rec = STRETCH_OF.get(b)!;
       const cuts = rec.cuts;
       const D = (z: number) => dzOf(cuts, z);
@@ -603,7 +606,7 @@ describe('prebuilt parity: parsePrebuilt(prebuiltJson(level)) is the fresh level
   for (const [seed, valley, den] of [...SEEDS3.map((q) => [q, false, false] as const), ...SEEDS3.map((q) => [q, true, false] as const), [1, true, true] as const])
     it(`seed ${seed}${valley ? ', as played (the new valley on)' : ''}${den ? DEN_TOO : ''}`, () => {
       const { b } = withDen(den, () => asPlayed(valley, () => both(seed)));
-      if (den) expect(b.battles, 'the battle is there to be kept').toHaveLength(1);
+      if (den) expect(b.battles, 'the battles are there to be kept').toHaveLength(2);
       const p = parsePrebuilt(prebuiltJson(b)) as unknown as Record<string, unknown>;
       const f = b as unknown as Record<string, unknown>;
       const lost = Object.keys(LEVEL_FIELDS).filter((k) => f[k] !== undefined && canon(p[k]) !== canon(f[k]));

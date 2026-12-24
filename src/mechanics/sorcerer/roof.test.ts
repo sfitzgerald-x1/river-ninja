@@ -62,6 +62,8 @@ const aimed = (w: Arena, pressed: string[] = []): InputState => {
 const hitBy = (w: Arena, damage: number) =>
   w.sorcerers[0].receiveHit(makeHit(w.player, w.sorcerers[0], { kind: 'shuriken', damage, knockback: 2.5 }), w.ctx());
 const until = (w: Arena, f: () => boolean, max = 14, input?: () => InputState) => expect(w.run(max, input, f)).toBe(true);
+/** Until he is so far into a warning that a shuriken lands: outside a cast he is gone before it does. */
+const midCast = (w: Arena) => until(w, () => w.sorcerers[0].debug().act === 'charge' && !w.sorcerers[0].debug().warping, 14, () => facing(w));
 /** The charges he has announced (a warning taken back says 0 s). */
 const warnings = (w: Arena) => w.events('enemyTelegraph', (p) => (p.duration as number) > 0);
 /** Every step: no jump in any direction, nothing solid inside him. */
@@ -197,7 +199,7 @@ describe('crossing over', () => {
     expect(s.atRest()).toBe(true);
   });
 
-  it('hit from hiding he takes double, hit on his way single, is pushed aside by neither, and still arrives', () => {
+  it('hit from hiding he takes double; thrown at on his way he is gone before it lands and goes on from where he was; neither pushes him aside, and he still arrives', () => {
     const w = roof(at(10, 0, 9), { yaw: -Math.PI / 2 });
     const s = w.sorcerers[0];
     const D = COMBAT.shurikenDamage;
@@ -212,11 +214,14 @@ describe('crossing over', () => {
     const look = glides(w);
     const straight = () => (look(), expect(Math.abs(s.pos.x)).toBeLessThan(1e-6), false);
     until(w, () => straight() || s.pos.z < 8.2, 4, () => aimed(w));
-    // (a throw at a moving man may miss: again every half second until one meets him)
+    // (a throw at a moving man may miss: again every half second until one would have met him)
     let n = 0;
-    until(w, () => straight() || s.hp() < SORCERER.hp - 2 * D, 2, () => aimed(w, n++ % 30 === 0 ? ['throw'] : []));
-    expect(SORCERER.hp - s.hp()).toBe(3 * D);
+    until(w, () => straight() || s.stats.warps > 0, 2, () => aimed(w, n++ % 30 === 0 ? ['throw'] : []));
     expect(s.pos.z).toBeGreaterThan(-BANK); // (he was still on his way)
+    const port = w.events('teleport', (p) => p.actorId === 301)[0].p as { from: Vec3; to: Vec3 };
+    expect(distXZ(port.from, port.to)).toBeLessThan(1e-6); // (there is no ground of his to come out on yet)
+    until(w, () => straight() || !s.debug().warping, 1, () => aimed(w));
+    expect(SORCERER.hp - s.hp()).toBe(2 * D);
     until(w, () => straight() || over(w), 10, () => aimed(w));
     expect(warnings(w)).toHaveLength(0);
   });
@@ -254,23 +259,29 @@ describe('whom he casts at', () => {
     }
   });
 
-  it('hit from the deck he answers with exactly one spell a hit, and only from his own ground', () => {
+  it('struck at from the deck he is gone before it lands, answers with exactly one spell a throw, and only from his own ground', () => {
     const w = met(ON_DECK);
     const s = w.sorcerers[0];
     w.run(4, () => facing(w));
-    for (let hits = 1; hits <= 3; hits++) {
-      hitBy(w, 1);
-      let known = warnings(w).length;
+    expect(warnings(w)).toHaveLength(0);
+    // (counted by the casts he begins: one warning is told a second time when he makes room in smoke)
+    let begun = 0;
+    let was = s.debug().act;
+    for (let throws = 1; throws <= 3; throws++) {
+      expect(hitBy(w, 1)).toMatchObject({ applied: false, evaded: true });
       w.run(9, () => facing(w), () => {
-        if (warnings(w).length > known) {
-          known = warnings(w).length;
+        const { act } = s.debug();
+        if (act === 'charge' && was !== 'charge') {
+          begun++;
           expect(s.pos.z).toBeLessThan(BANK);
           expect(distXZ(s.pos, CAMP)).toBeLessThanOrEqual(SORCERER.leash);
         }
+        was = act;
         return false;
       });
-      expect(warnings(w)).toHaveLength(hits);
+      expect(begun).toBe(throws);
     }
+    expect(s.hp()).toBe(SORCERER.hp);
   });
 });
 
@@ -280,8 +291,11 @@ describe('going home', () => {
     const s = w.sorcerers[0];
     w.alertAll();
     until(w, () => over(w), 14, () => facing(w));
-    hitBy(w, 8);
-    w.run(3, () => facing(w));
+    midCast(w);
+    expect(hitBy(w, 8)).toMatchObject({ applied: true, damage: 8 });
+    // (the player goes only when that cast is over, and nothing carries him any more)
+    until(w, () => s.debug().act === 'none' && !s.debug().warping && !s.debug().darting, 14, () => facing(w));
+    w.run(0.5, () => facing(w));
     const look = glides(w);
     away(w);
     const calm = () => {
@@ -347,15 +361,20 @@ describe('the field and what it leaves alone', () => {
     expect(withIt.log).toEqual(without.log);
   });
 
-  it('killed over the roof or on his way he falls and comes to rest, and not on the roof', () => {
+  it('killed unseen over the roof, or calm on his way home, he falls and comes to rest, and not on the roof; roused on his way no throw lands', () => {
     for (const where of ['roof', 'way'] as const) {
       const w = roof(where === 'roof' ? at(10, 0, 9) : at(0, 0, -22));
       const s = w.sorcerers[0];
       if (where === 'way') {
         w.alertAll();
         until(w, () => s.pos.z < 5, 14, () => facing(w));
+        expect(hitBy(w, 99)).toMatchObject({ applied: false, evaded: true });
+        until(w, () => over(w), 14, () => facing(w));
+        away(w);
+        until(w, () => s.awareness() === 'unaware' && s.pos.z > 5, 60);
+        expect(s.pos.z).toBeLessThan(7);
       }
-      hitBy(w, 99);
+      expect(hitBy(w, 99)).toMatchObject({ applied: true, killed: true });
       expect(s.isDead()).toBe(true);
       const from = s.pos.y;
       w.run(6);

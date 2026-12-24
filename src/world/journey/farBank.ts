@@ -11,6 +11,7 @@ import { box3, Rng, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { GATES_FORK_ON } from './gatesFork';
+import { AUTUMN_BANK_BEFORE } from '../autumnBank';
 import { Parts } from './kit';
 import { feet } from './leg2';
 import { smoothWay } from './smoothWay';
@@ -45,7 +46,7 @@ export const FAR_BANK = {
   /** the trail as drawn by hand; `smoothWay` rounds it (the ronin's straight pinned). Its blind ends leave the main line */
   trail: {
     width: 3.2,
-    main: [[67, 283], [80, 286], [96, 284], [109, 292], [108, 303], [96, 311], [86, 312], [81, 318], [83, 326], [90, 335], [90, 342], [90, 349], [95, 357], [104, 357], [109, 364], [106, 371], [97, 371], [86, 368], [85, 380], [97, 384], [109, 386], [108, 397], [109, 406], [106, 416], [95, 419], [86, 415]] as XZ[],
+    main: [[67, 283], [80, 286], [96, 284], [109, 292], [108, 303], [96, 311], [86, 312], [81, 318], [83, 326], [90, 335], [90, 342], [90, 349], [95, 357], [104, 357], [109, 364], [106, 371], [97, 371], [86, 368], [85, 380], [97, 383], [112, 386], [113, 398], [103, 411], [106, 416], [95, 419], [86, 415]] as XZ[],
     ends: [[[109, 292], [113, 296], [117, 303]], [[109, 364], [113, 366], [118, 373]], [[97, 384], [93, 389], [93, 396]]] as XZ[][],
     straight: { x: 90, z0: 336, z1: 348 },
   },
@@ -83,12 +84,16 @@ export const FAR_BANK_DENSE: readonly (readonly [number, number, number, number]
   [-44, 341, 8, 389], [-44, 343, 10, 389], [-44, 345, 13, 389], [120, 346, 126, 406], [75, 347, 84, 376], [-44, 348, 16, 389], [73, 348, 84, 357],
   [12, 351, 19, 396], [74, 351, 90, 361], [75, 351, 89, 376], [81, 351, 88, 379], [82, 351, 88, 395], [-40, 352, 20, 389], [8, 352, 20, 392], [11, 352, 20, 395],
   [75, 353, 91, 372], [58, 354, 63, 365], [75, 354, 92, 371], [57, 356, 64, 365], [75, 357, 95, 370], [75, 358, 98, 369], [75, 359, 103, 369], [75, 361, 105, 368],
-  [62, 362, 104, 369], [62, 362, 92, 371], [62, 362, 106, 367], [63, 362, 67, 386], [68, 362, 89, 374], [69, 362, 89, 376], [109, 368, 113, 389],
-  [108, 369, 114, 387], [107, 370, 114, 386], [105, 371, 115, 384], [63, 372, 68, 386], [102, 372, 116, 383], [94, 373, 116, 381], [92, 374, 117, 380],
-  [100, 375, 126, 383], [110, 375, 126, 427], [63, 377, 70, 386], [82, 378, 89, 395], [64, 380, 71, 390], [73, 381, 90, 395], [84, 382, 91, 399],
-  [85, 382, 91, 409], [65, 383, 72, 394], [73, 383, 92, 391], [66, 387, 91, 395], [66, 387, 74, 396], [100, 387, 105, 414], [99, 388, 106, 412],
-  [95, 389, 106, 412], [95, 390, 107, 409], [86, 398, 105, 413], [87, 398, 105, 414], [89, 398, 104, 415], [91, 398, 102, 416], [109, 410, 126, 427],
+  [62, 362, 104, 369], [62, 362, 92, 371], [62, 362, 106, 367], [63, 362, 67, 386], [68, 362, 89, 374], [69, 362, 89, 376],
+  [63, 372, 68, 386],
+  [63, 377, 70, 386], [82, 378, 89, 395], [64, 380, 71, 390], [73, 381, 90, 395], [84, 382, 91, 399],
+  [85, 382, 91, 409], [65, 383, 72, 394], [66, 387, 91, 395], [66, 387, 74, 396],
+  [109, 410, 126, 427],
   [108, 413, 126, 427], [106, 416, 126, 427], [103, 418, 126, 427], [88, 419, 92, 424], [99, 419, 126, 427], [89, 420, 126, 427],
+  // (round the north climb's wide bend: at least 1.6 m clear of the trail's line there)
+  [82, 360, 92, 388], [68, 362, 94, 374], [108, 369, 114, 383], [101, 372, 116, 382], [98, 373, 116, 380],
+  [109, 375, 126, 384], [112, 375, 126, 386], [115, 375, 126, 427], [100, 387, 107, 403], [96, 389, 109, 400], [95, 390, 106, 404], [95, 390, 110, 399], [93, 398, 104, 407],
+  [93, 398, 102, 413], [93, 398, 101, 415], [112, 402, 126, 427], [110, 405, 126, 427], [106, 411, 126, 427],
   // (behind the waystation: the last three run in under the houses, so the growth is whole at their back walls, and end inside them:
   // none reaches a porch or a door)
   [9, 348, 24.5, 394], [9, 358, 29.5, 395], [9, 362.5, 34, 376], [9, 372.5, 36.5, 384], [9, 375, 35, 391.5],
@@ -108,12 +113,16 @@ const FAR_BANK_DENSE_ALONE: typeof FAR_BANK_DENSE = [
   [-44, 339, 6, 389], [74, 339, 84, 361], [-44, 341, 8, 389], [-44, 343, 10, 389], [-44, 345, 13, 389], [73, 347, 84, 357], [-44, 348, 16, 389], [120, 348, 126, 408],
   [12, 351, 19, 396], [75, 351, 90, 373], [81, 351, 88, 379], [82, 351, 88, 395], [-40, 352, 20, 389], [8, 352, 20, 392], [11, 352, 20, 395], [58, 354, 63, 365],
   [75, 354, 92, 371], [57, 356, 64, 365], [75, 357, 95, 370], [75, 358, 98, 369], [75, 359, 103, 369], [56, 361, 65, 365], [75, 361, 105, 368], [62, 362, 104, 369],
-  [62, 362, 92, 371], [62, 362, 106, 367], [63, 362, 67, 386], [68, 362, 89, 374], [69, 362, 89, 376], [109, 368, 113, 389], [108, 369, 114, 387], [107, 370, 114, 386],
-  [105, 371, 115, 384], [63, 372, 68, 386], [102, 372, 116, 383], [94, 373, 116, 381], [92, 374, 117, 380], [100, 375, 126, 383], [110, 375, 126, 427], [63, 377, 70, 386],
-  [82, 378, 89, 395], [64, 380, 71, 390], [73, 381, 90, 395], [84, 382, 91, 399], [85, 382, 91, 409], [65, 383, 72, 394], [73, 383, 92, 391], [66, 387, 91, 395],
-  [66, 387, 74, 396], [100, 387, 105, 414], [99, 388, 106, 412], [95, 389, 106, 412], [95, 390, 107, 409], [86, 398, 105, 413], [87, 398, 105, 414], [89, 398, 104, 415],
-  [91, 398, 102, 416], [93, 398, 98, 417], [109, 410, 126, 427], [108, 413, 126, 427], [106, 416, 126, 427], [103, 418, 126, 427], [88, 419, 92, 424], [99, 419, 126, 427],
+  [62, 362, 92, 371], [62, 362, 106, 367], [63, 362, 67, 386], [68, 362, 89, 374], [69, 362, 89, 376],
+  [63, 372, 68, 386], [63, 377, 70, 386],
+  [82, 378, 89, 395], [64, 380, 71, 390], [73, 381, 90, 395], [84, 382, 91, 399], [85, 382, 91, 409], [65, 383, 72, 394], [66, 387, 91, 395],
+  [66, 387, 74, 396],
+  [109, 410, 126, 427], [108, 413, 126, 427], [106, 416, 126, 427], [103, 418, 126, 427], [88, 419, 92, 424], [99, 419, 126, 427],
   [89, 420, 126, 427],
+  // (round the north climb's wide bend: at least 1.6 m clear of the trail's line there)
+  [82, 360, 92, 388], [68, 362, 94, 374], [108, 369, 114, 383], [106, 371, 115, 383], [101, 372, 116, 382], [98, 373, 116, 380],
+  [109, 375, 126, 384], [112, 375, 126, 386], [115, 375, 126, 427], [100, 387, 107, 403], [96, 389, 109, 400], [95, 390, 106, 404], [95, 390, 110, 399], [93, 398, 104, 407],
+  [93, 398, 102, 413], [93, 398, 101, 415], [112, 402, 126, 427], [110, 405, 126, 427], [106, 411, 126, 427],
   // (behind the waystation: the last three run in under the houses, so the growth is whole at their back walls, and end inside them:
   // none reaches a porch or a door)
   [9, 348, 24.5, 394], [9, 358, 29.5, 395], [9, 362.5, 34, 376], [9, 372.5, 36.5, 384], [9, 375, 35, 391.5],
@@ -177,10 +186,12 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
   const wet = (x: number, z: number, m: number) => [[0, 0], [m, 0], [-m, 0], [0, m], [0, -m]].some(([dx, dz]) => !!phys.waterAt(x + dx, z + dz));
   // (the steepest true gradient of the plant's own terrain cell, both axes: no plant depends on a neighbouring cell's ground)
   const T = ctx.terrain;
+  const preBank = AUTUMN_BANK_BEFORE.get(T);
+  const Hslope = preBank?.heights ?? T.heights;
   const slope = (x: number, z: number) => {
     const c = Math.max(0, Math.min(T.cols - 2, Math.floor((x - T.originX) / T.cellSize)));
     const r = Math.max(0, Math.min(T.rows - 2, Math.floor((z - T.originZ) / T.cellSize)));
-    const h = (i: number, j: number) => T.heights[(r + j) * T.cols + c + i];
+    const h = (i: number, j: number) => Hslope[(r + j) * T.cols + c + i];
     const gx = Math.max(Math.abs(h(1, 0) - h(0, 0)), Math.abs(h(1, 1) - h(0, 1))) / T.cellSize;
     const gz = Math.max(Math.abs(h(0, 1) - h(0, 0)), Math.abs(h(1, 1) - h(1, 0))) / T.cellSize;
     return (Math.atan(Math.hypot(gx, gz)) * 180) / Math.PI;
@@ -245,7 +256,9 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
     const why = slope(x, z) > W.slope ? 'slope' : wet(x, z, W.water) ? 'water' : contain(x, z) < W.rim + r ? 'rim' : null;
     if (why) { no(why, x, z, t.b * 6.283, t.a); continue; }
     if (routes.some((p) => segD(x, z, p.pts) < p.half + 1.5 + r)) { no('route', x, z, t.b * 6.283, t.a); continue; }
-    if (solids.some((s) => Math.max(s.box.min.x - x, x - s.box.max.x, s.box.min.z - z, z - s.box.max.z) < W.gap + r)) { no('gap', x, z, t.b * 6.283, t.a); continue; }
+    if (solids.some((s) => Math.max(s.box.min.x - x, x - s.box.max.x, s.box.min.z - z, z - s.box.max.z) < W.gap + r) || (preBank?.removed.some((bx) => Math.max(bx.min.x - x, x - bx.max.x, bx.min.z - z, z - bx.max.z) < W.gap + r) ?? false)) { no('gap', x, z, t.b * 6.283, t.a); continue; }
+    // (keep trunks off the old rocks at x 88-92, z 392-403 so nobody is pinched between a rock and a trunk)
+    if (x >= 87 && x <= 93.5 && z >= 392 && z <= 404) { no('rock', x, z, t.b * 6.283, t.a); continue; }
     P.decor(kind, x, z, { y, scale, seed, yaw: r3(t.b * 6283) / 1000, tag: 'gates-wood' });
     // (its column's top is inside the drawn tree: never a place to stand or a hold — contract, `Solid.slideTop`)
     Object.assign(P.solid(box3(x - r, y - 0.6, z - r, x + r, y + TRUNK_COLUMN_HEIGHT, z + r), 'wood', { tag: 'trunk', shape: 'cylinder' }), { climbable: false, slideTop: true });

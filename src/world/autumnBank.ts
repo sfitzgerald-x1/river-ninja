@@ -6,6 +6,8 @@
 //    climb from end to end, so neither end has a step.
 //  - A BLIND END LEAVES THE BENCH AT THE BENCH'S OWN HEIGHT, not at the old ground's: that lay 3 m over the south loop's new floor.
 // Off, the level is what it was.
+import type { TerrainData } from '../core/contract';
+import type { Box3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import type { LevelBuilder } from './builder';
 import { smoothWay } from './journey/smoothWay';
@@ -19,16 +21,17 @@ export const AUTUMN_BANK = {
   fillDeg: 30,
   reach: 16,
   maxGrade: 0.20,
-  stretches: [{ name: 'south-loop', z0: 282, z1: 310, x0: 94 }, { name: 'north-climb', z0: 386, z1: 416, x0: 94 }],
+  stretches: [{ name: 'south-loop', z0: 282, z1: 310, x0: 94 }, { name: 'north-climb', z0: 382, z1: 416, x0: 94 }],
 } as const;
 
 /** THE TRAIL AS DRAWN: `FAR_BANK.trail` over again. `journey/farBank.ts` cannot be read from here: it reads the gates' fork, that reads leg 3, and leg 3 reads
  *  `relief.ts`, which reads this file. autumnBank.test.ts holds that `autumnTrail()` is `farBankTrail()`, point for point: move one, move both. */
-const TRAIL = {
-  main: [[67, 283], [80, 286], [96, 284], [109, 292], [108, 303], [96, 311], [86, 312], [81, 318], [83, 326], [90, 335], [90, 342], [90, 349], [95, 357], [104, 357], [109, 364], [106, 371], [97, 371], [86, 368], [85, 380], [97, 384], [109, 386], [108, 397], [109, 406], [106, 416], [95, 419], [86, 415]] as XZ[],
+export const AUTUMN_TRAIL_DRAWN = {
+  main: [[67, 283], [80, 286], [96, 284], [109, 292], [108, 303], [96, 311], [86, 312], [81, 318], [83, 326], [90, 335], [90, 342], [90, 349], [95, 357], [104, 357], [109, 364], [106, 371], [97, 371], [86, 368], [85, 380], [97, 383], [112, 386], [113, 398], [103, 411], [106, 416], [95, 419], [86, 415]] as XZ[],
   ends: [[[109, 292], [113, 296], [117, 303]], [[109, 364], [113, 366], [118, 373]], [[97, 384], [93, 389], [93, 396]]] as XZ[][],
   straight: { x: 90, z0: 336, z1: 348 },
 };
+const TRAIL = AUTUMN_TRAIL_DRAWN;
 /** the blind ends that leave the two stretches, by their index in the trail's lines (0 is the main way) */
 const BLIND_ENDS = [1, 3] as const;
 
@@ -95,6 +98,9 @@ type ClearEdited = (b: LevelBuilder, changed: Uint8Array, before: ArrayLike<numb
 /** The last build's edit, for the tests. */
 export const AUTUMN_BANK_LAST: { cells: number; minSouthX: number; droppedTrunks: number; bankDecor: number; cleared: ReturnType<ClearEdited> | null } = { cells: 0, minSouthX: Infinity, droppedTrunks: 0, bankDecor: 0, cleared: null };
 
+/** Pre-bank heights and removed solid boxes tied to the edited terrain object so `farBank.ts` does not flip a tree/shrub decision outside edited cells. */
+export const AUTUMN_BANK_BEFORE = new WeakMap<TerrainData, { heights: Float64Array; removed: Box3[] }>();
+
 export function applyAutumnBank(b: LevelBuilder, journey: boolean, clear: ClearEdited): number {
   Object.assign(AUTUMN_BANK_LAST, { cells: 0, minSouthX: Infinity, droppedTrunks: 0, bankDecor: 0, cleared: null });
   if (!AUTUMN_BANK_ON.on || !journey) return 0;
@@ -153,25 +159,26 @@ export function applyAutumnBank(b: LevelBuilder, journey: boolean, clear: ClearE
       if (t.paint && e > 0 && target < before[i] - 0.1) t.paint[i] = 0;
     }
   AUTUMN_BANK_LAST.cells = n;
+  const beforeBoxes = new Map(b.solids.map((s) => [s.id, s.box]));
   const cleared = clear(b, changed, before, true);
+  const removedBoxes = cleared.solids.map((q) => beforeBoxes.get(q.id)).filter((bx): bx is Box3 => !!bx);
+  if (n > 0) AUTUMN_BANK_BEFORE.set(t, { heights: before, removed: removedBoxes });
   AUTUMN_BANK_LAST.cleared = cleared;
   let droppedTrunks = cleared.solids.filter((s) => s.tag === 'trunk').length;
   // Captain's mend #1: remove any tree/trunk left perched on the steep cut face (> 42 deg) or overhanging the cut edge (> 0.6 m),
   // and seat surviving trees near edited cells cleanly into the new soil so no trunk ends flat above the ground.
   const hfNew = new Heightfield(t);
-  const nearEdited = (x: number, z: number) => {
-    const cc = Math.round((x - t.originX) / t.cellSize), rr = Math.round((z - t.originZ) / t.cellSize);
-    for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) {
-      const r2 = rr + dr, c2 = cc + dc;
-      if (r2 >= 0 && r2 < t.rows && c2 >= 0 && c2 < t.cols && changed[r2 * t.cols + c2]) return true;
-    }
-    return false;
+  const onEdited = (x: number, z: number) => {
+    const cc = Math.floor((x - t.originX) / t.cellSize), rr = Math.floor((z - t.originZ) / t.cellSize);
+    if (cc < 0 || rr < 0 || cc + 1 >= t.cols || rr + 1 >= t.rows) return false;
+    const i = rr * t.cols + cc;
+    return !!(changed[i] || changed[i + 1] || changed[i + t.cols] || changed[i + t.cols + 1]);
   };
   const TREE_KINDS = new Set<string>(['pine', 'maple', 'blossom', 'sakura', 'willow', 'cedar', 'oak', 'birch', 'deadTree', 'twisted']);
   const dropAt: [number, number][] = [];
   for (let i = b.decor.length - 1; i >= 0; i--) {
     const d = b.decor[i];
-    if (!TREE_KINDS.has(d.kind) || !nearEdited(d.pos.x, d.pos.z)) continue;
+    if (!TREE_KINDS.has(d.kind) || !onEdited(d.pos.x, d.pos.z)) continue;
     const { x, z } = d.pos;
     const yNew = hfNew.height(x, z);
     const slope = Math.atan(Math.hypot(hfNew.height(x + 1, z) - hfNew.height(x - 1, z), hfNew.height(x, z + 1) - hfNew.height(x, z - 1)) / 2) * (180 / Math.PI);
@@ -189,6 +196,7 @@ export function applyAutumnBank(b: LevelBuilder, journey: boolean, clear: ClearE
       if (s.tag !== 'trunk') continue;
       const mx = (s.box.min.x + s.box.max.x) / 2, mz = (s.box.min.z + s.box.max.z) / 2;
       if (dropAt.some(([tx, tz]) => Math.hypot(mx - tx, mz - tz) < 1.2)) {
+        removedBoxes.push(s.box);
         b.solids.splice(i, 1);
         droppedTrunks++;
       }
@@ -210,6 +218,7 @@ export function applyAutumnBank(b: LevelBuilder, journey: boolean, clear: ClearE
       const k = hash(x, z);
       if (k > 0.55) continue;
       const jx = x + (hash(x + 3, z) - 0.5) * 1.1, jz = z + (hash(x, z + 7) - 0.5) * 1.1;
+      if (!onEdited(jx, jz)) continue;
       const jy = hfNew.height(jx, jz);
       const yaw = hash(x + 11, z + 5) * Math.PI * 2;
       const seed = Math.floor(hash(x + 19, z + 23) * 1e6);

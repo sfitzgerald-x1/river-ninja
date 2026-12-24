@@ -20,6 +20,7 @@ import {
 } from '../../core/contract';
 import { angleDiff, clamp, smoothstep, yawOf } from '../../core/math';
 import { joints, type Costume, type Joint } from './model';
+import { fitShinWrap } from './playerInk';
 import { Disciplines, masterBlade } from './disciplines';
 import { TempleCuts } from './templeCuts';
 import { bodyRadius, masterPointZ, masterScale, masterSwordScale } from './dimensions';
@@ -801,6 +802,10 @@ export class Rig {
         const bone = this.nodes[(key.startsWith('hand') ? 'lowerarm_' : 'calf_') + key.at(-1)];
         if (v.anim === 'wallCling' && key === 'hand_l') continue;
         this.moveBone(bone, axis, r - this.contacts.clearance(key) - this.support(c[key], axis));
+      }
+      if (v.kind === 'player' && v.anim === 'wallRunUp') {
+        fitShinWrap(this.parts.shinL.matrixWorld, r);
+        fitShinWrap(this.parts.shinR.matrixWorld, r);
       }
     }
   }
@@ -1584,7 +1589,7 @@ export class Rig {
     // Crouched throws and silent kills can start under a low ceiling.
     // Solve the legs before applying non-uniform vertical compression.
     const lowPlayer = v.kind === 'player' && v.height < 1.35 && !this.fall?.active;
-    if (lowPlayer) this.contacts.plant(v, this.nodes, this.yaw, false, this.fade, dt);
+    if (lowPlayer) this.contacts.plant(v, this.nodes, this.yaw, v.grounded && a === 'sneak', this.fade, dt);
     if (v.height < 1.35 && !swept && !this.fall?.active) {
       // A rolling ninja can be supported by the shoulder or hood. Never pull
       // those below the floor just because the soles are above the head.

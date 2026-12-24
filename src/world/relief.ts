@@ -21,12 +21,15 @@ import { applyRingGround, RING_GROUND_LAST, RING_GROUND_ON } from './ringGround'
 import { applyEmpressDen, EMPRESS_DEN_FACES, EMPRESS_DEN_LAST, EMPRESS_DEN_ON } from './empressDen';
 import { applyAutumnBank, AUTUMN_BANK_ON } from './autumnBank';
 import { applyForkBank, FORK_BANK_ON } from './forkBank';
+import { applyCoveRim, COVE_RIM_FACES, COVE_RIM_ON } from './coveRim';
 import { type TreeKind } from './forest';
+import { applySakuraBank, SAKURA_BANK_ON } from './sakuraBank';
 import { applySakuraGround, SAKURA_GROUND_ON } from './sakuraGround';
 import { applyCampfireGround, CAMPFIRE_GROUND_ON } from './campfireGround';
 import { applyBanditMoat, BANDIT_MOAT_FACES, BANDIT_MOAT_ON } from './banditMoat';
 import { applyBanditMoatWater } from './banditMoatWater';
 import { applyKingRock, KING_ROCK_FACES, KING_ROCK_ON } from './kingRock';
+import { applyWatchCrags, WATCH_CRAGS_FACES, WATCH_CRAGS_ON } from './watchCrags';
 import { buriedShare, createLandforms, deferLateTerrain, deferRockDrop, runLateTerrain, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
 import { fbm, valueNoise } from './noise';
 import type { LandformCtx, LandformHook, Site } from './sites';
@@ -4475,6 +4478,8 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
       deferLateTerrain(b, (bb) => applyFortressGround(bb, info));
       // (and the gully under the sakura maze's trail filled, off until the maze is on: see `sakuraGround.ts`)
       deferLateTerrain(b, (bb) => applySakuraGround(bb, !!journeyOf(info.layout), clearEditedCells));
+      // (and that trail levelled across where it runs along the hillside: see `sakuraBank.ts`)
+      deferLateTerrain(b, (bb) => applySakuraBank(bb, !!journeyOf(info.layout), clearEditedCells));
       // (and the level ring of the campfire's clearing, off until the clearing is on: see `campfireGround.ts`)
       deferLateTerrain(b, (bb) => applyCampfireGround(bb, !!journeyOf(info.layout), clearEditedCells));
       // (and the ground round the summer village's ring, off by default: see `ringGround.ts`; its faces declared, as the falls' are)
@@ -4504,10 +4509,22 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
         if (n) (info.declared ??= []).push(EMPRESS_DEN_FACES, ...EMPRESS_DEN_LAST.corners);
         return n;
       });
+      // (and the crags by the Watch and the waterfall, their east part: see `watchCrags.ts`; the west one stands on the Ronin's ridge, which `buildJourney` lays later)
+      deferLateTerrain(b, (bb) => {
+        const n = applyWatchCrags(bb, !!journeyOf(info.layout), clearEditedCells);
+        if (n) (info.declared ??= []).push(WATCH_CRAGS_FACES);
+        return n;
+      });
       // (and the bench under the far bank's trail, where it climbs the valley's side: see `autumnBank.ts`)
       deferLateTerrain(b, (bb) => applyAutumnBank(bb, !!journeyOf(info.layout), clearEditedCells));
       // (and the earth benches under the autumn paths, the fork's dry stretches and the far bank's middle curve: see `forkBank.ts`)
       deferLateTerrain(b, (bb) => applyForkBank(bb, !!journeyOf(info.layout), clearEditedCells, info.layout.paths));
+      // (and the 3 m rocky lip above the Hollow Ronin's cemetery cove: see `coveRim.ts`)
+      deferLateTerrain(b, (bb) => {
+        const n = applyCoveRim(bb, !!journeyOf(info.layout));
+        if (n) (info.declared ??= []).push(COVE_RIM_FACES);
+        return n;
+      });
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
   return hook;
@@ -9520,12 +9537,12 @@ export const VALLEY_HEAD_EDITED = new WeakMap<ArrayLike<number>, Set<number>>();
 /** Every LATE ground edit's switch (`runLateTerrain` jobs): `lateEdits.test` builds each level with them off and on — what
  *  stands outside their cells must be identical. In the order they run (`ascentLandforms`). A new late edit adds its switch
  *  here and its row in `lateHooks.test`. */
-export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, FALLS_HILL_ON, VALLEY_EDGES_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, SAKURA_GROUND_ON, CAMPFIRE_GROUND_ON, RING_GROUND_ON, KING_ROCK_ON, BANDIT_MOAT_ON, EMPRESS_DEN_ON, AUTUMN_BANK_ON, FORK_BANK_ON];
+export const LATE_EDITS: { on: boolean }[] = [EMPRESS_GROUND_ON, FALLS_HILL_ON, VALLEY_EDGES_ON, VALLEY_HEAD_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, SAKURA_GROUND_ON, CAMPFIRE_GROUND_ON, RING_GROUND_ON, KING_ROCK_ON, BANDIT_MOAT_ON, EMPRESS_DEN_ON, WATCH_CRAGS_ON, AUTUMN_BANK_ON, FORK_BANK_ON, SAKURA_BANK_ON, COVE_RIM_ON];
 /** What a LATE ground edit removes (it runs after every scatter: `runLateTerrain`): only what stands on its own cells — a
  *  cell any of whose four vertices it changed. Decor; the natural pieces (rocks, trunk columns); a thicket zone is cut back
  *  off them. Structures stay (a structure standing on an edited cell is the edit's own problem: it is reported). Ids stay
  *  used; nothing is re-placed. */
-export function clearEditedCells(b: LevelBuilder, changed: Uint8Array, before?: ArrayLike<number>, withTrees = false): { decor: number; solids: { id: number; tag: string; at: [number, number, number] }[]; structures: number[] } {
+export function clearEditedCells(b: Pick<LevelBuilder, 'terrain' | 'solids' | 'decor' | 'zones'>, changed: Uint8Array, before?: ArrayLike<number>, withTrees = false): { decor: number; solids: { id: number; tag: string; at: [number, number, number] }[]; structures: number[] } {
   const t = b.terrain;
   const cs = t.cellSize;
   const onCell = (x: number, z: number) => {
