@@ -50,6 +50,10 @@ import { woodBridgesAfterStretch } from './woodBridge';
 import { mausoleumAfterStretch } from './mausoleum';
 import { winterFindAfterStretch } from './winterFind';
 import { bridgePostsAfterStretch } from './bridgePosts';
+import { watchV2AfterStretch } from './watchV2';
+import { watchV2FightAfterStretch } from './watchV2Fight';
+import { WATCH_V2_ON } from './watchV2On';
+import { watchV2WoodsAfterStretch } from './watchV2Woods';
 import { Heightfield } from '../../core/terrain';
 
 type XZ = [number, number];
@@ -727,6 +731,13 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // ONLY AUTUMN TREES ALONG THE GATES' PATHS (leg 3's; autumnPathMaples.ts): pines turned to maples where they stand, after all that plants or clears.
   // It takes no id
   if (AUTUMN_PATH_MAPLES_ON.on) addPostStretch(P.out, autumnPathMaplesAfterStretch);
+  // THE WATCH on the meadow below the falls (leg 3's; watchV2.ts), off by default: after all that plants, so its ground stays clear; ids of its own,
+  // so no other id moves
+  if (WATCH_V2_ON.on) addPostStretch(P.out, watchV2AfterStretch);
+  // ITS WOODS on both banks (watchV2Woods.ts), after the tower, round what stands; the same switch
+  if (WATCH_V2_ON.on) addPostStretch(P.out, watchV2WoodsAfterStretch);
+  // ITS FIGHT (watchV2Fight.ts: the camp, the eighteen, the well on the gallery, the battle's entry), after both: explicit ids on what stands; the same switch
+  if (WATCH_V2_ON.on) addPostStretch(P.out, watchV2FightAfterStretch);
   return P.out;
 }
 

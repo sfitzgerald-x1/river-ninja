@@ -25,6 +25,7 @@ import { EMPRESS_GROUND_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, LATE_EDITS, PALA
 import { RING_GROUND_ON } from './ringGround';
 import { SAKURA_BANK_ON } from './sakuraBank';
 import { SAKURA_GROUND_ON } from './sakuraGround';
+import { WATCH_CRAGS_ON } from './watchCrags';
 
 /** `points`: the least that must change; `by`: the least of the largest change, m */
 // (`points` and `by`: about three quarters of what each moves on seed 1, measured 2026-12-23, so that half an edit is red as well; the palace's crease is
@@ -43,6 +44,8 @@ const EDITS: { name: string; on: { on: boolean }; points: number; by: number }[]
   { name: 'the rock by the Bandit King’s road', on: KING_ROCK_ON, points: 19, by: 9.4 },
   { name: 'the moat round the Bandit King’s fort', on: BANDIT_MOAT_ON, points: 236, by: 14.8 },
   { name: 'the clearing for the den', on: EMPRESS_DEN_ON, points: 189, by: 6.2 },
+  // (reckoned from the shape, not yet measured: three quarters of the east part's 116 points. With the west part in `buildJourney` about 260 move: then 195)
+  { name: 'the crags by the Watch and the waterfall', on: WATCH_CRAGS_ON, points: 87, by: 20 },
   { name: 'the bench under the far bank’s trail', on: AUTUMN_BANK_ON, points: 225, by: 4.3 },
   { name: 'the earth benches under the autumn paths', on: FORK_BANK_ON, points: 160, by: 6.3 },
   { name: "the rocky lip above the Hollow Ronin’s cemetery cove", on: COVE_RIM_ON, points: 60, by: 3.0 },
