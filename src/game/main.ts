@@ -75,9 +75,9 @@ const params = gatedParams(location.search);
 const PRACTICE = isPractice(params);
 // the battle in the temple's garden (gardenBattle.ts), where the level has the garden's people. Its switch is off: then nothing here is touched and `garden` stays null.
 // Its gate's leaves leave the level before the Sim takes the solids in: they open and shut as dynamic ones.
-// &act=2 and &act=3 (practice starts only) preview a later act: act 1 has no wave then, and `opensAt` passes over the acts between
+// &act=2, &act=3 and &act=4 (practice starts only) preview a later act: act 1 has no wave then, and `opensAt` passes over the acts between
 const gardenAct = PRACTICE ? params.get('act') : null;
-const noWave = gardenAct === '2' || gardenAct === '3';
+const noWave = gardenAct === '2' || gardenAct === '3' || gardenAct === '4';
 if (GARDEN_BATTLE_ON.acts && level.spawns.enemies.some((e) => e.groupId === GARDEN_BATTLE_GROUP)) placeGardenBattle(level, GARDEN_BATTLE_ON.acts, noWave);
 const gardenSetup = prepareGardenGate(level);
 let garden: GardenBattle | null = null; // (made once the world is there to show its gate)
