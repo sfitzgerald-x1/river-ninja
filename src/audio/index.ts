@@ -1,5 +1,5 @@
 // The sound of the game. It only listens: it reads events, the camera and the level, and changes none of them.
-import type { FireZoneView, GameEvents, Level } from '../core/contract';
+import type { FireZoneView, GameEvents, Level, ProjectileView } from '../core/contract';
 import type { EventBus } from '../core/events';
 import type { Vec3 } from '../core/math';
 import type { PhysicsWorld } from '../core/physics';
@@ -21,8 +21,9 @@ export interface GameAudio {
   /** every drawn frame. `m`: the camera's matrixWorld.elements (right = 0..2, position = 12..14). `me`: the player's view (any
    *  CharacterView; with the HUD's `fireCharge` on it the held charge is heard too), `fires`: the burning ground, both as the game
    *  draws them this frame. `feet`: which of his feet touched down in this frame; null or an empty list: none. Once it is given, his
-   *  steps come from it; left out, from his `footstep` events. */
-  frame(m: ArrayLike<number>, paused: boolean, me?: Heard, fires?: readonly FireZoneView[], feet?: readonly FootDown[] | null): void;
+   *  steps come from it; left out, from his `footstep` events. `flying`: the projectiles
+   *  the game draws this frame; left out, no arrow is heard flying past him. */
+  frame(m: ArrayLike<number>, paused: boolean, me?: Heard, fires?: readonly FireZoneView[], feet?: readonly FootDown[] | null, flying?: readonly ProjectileView[]): void;
   readonly settings: SoundSettings;
   /** true once the files are decoded and the context runs */
   readonly ready: boolean;
@@ -47,9 +48,11 @@ export function createAudio(o: {
   growth?: (pos: Vec3) => number;
   /** also the sounds the game does not use yet (the page) */
   all?: boolean;
+  /** of the engine's dice (the tests); left out, every engine has its own */
+  seed?: number;
 }): GameAudio {
   const settings = createSettings();
-  const engine = new Engine(settings, new Places(o.level, o.physics));
+  const engine = new Engine(settings, new Places(o.level, o.physics), o.seed);
   const listener = createListener(o);
   /** Nothing that goes wrong with the sound may reach the game (the event bus rethrows). */
   const safely = (fn: () => void): void => {
@@ -63,7 +66,10 @@ export function createAudio(o: {
     o.events.on(type, (e) => {
       try {
         const cue = listener.hear(type, e);
+        const over = listener.over();
+        if (over !== null) engine.hush(over);
         if (cue) engine.play(cue);
+        for (let more = listener.next(); more; more = listener.next()) engine.play(more);
       } catch (err) {
         engine.complain(err);
       }
@@ -79,7 +85,7 @@ export function createAudio(o: {
       return engine.ready;
     },
     load: () => safely(() => engine.load()),
-    frame(m, paused, me, fires, feet) {
+    frame(m, paused, me, fires, feet, flying) {
       try {
         engine.frame(m, paused, me, fires);
       } catch (e) {
@@ -91,6 +97,10 @@ export function createAudio(o: {
         if (paused || !me) return;
         const leaves = listener.brush(me);
         if (leaves) engine.play(leaves);
+        if (flying) for (let i = 0; i < flying.length; i++) {
+          const past = listener.pass(flying[i], me);
+          if (past) engine.play(past);
+        }
         if (!feet) return;
         for (let i = 0; i < feet.length; i++) {
           const cue = feet[i].landing ? null : listener.tread(me);

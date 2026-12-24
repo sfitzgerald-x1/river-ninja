@@ -58,17 +58,17 @@ describe('how a step of his sounds', () => {
     expect(tread(him(v3(), 'run'))?.gain).toBe(1);
     expect(tread(him(v3(), 'sprint'))?.gain).toBe(1);
     expect(tread(him(v3(), 'walk'))?.gain).toBeCloseTo(dB(-4));
-    expect(tread(him(v3(), 'sneak'))).toMatchObject({ name: 'step-earth', gain: dB(-8) });
-    expect(tread(him(v3(10, 1, 0), 'sneak'))?.name).toBe('step-wood');
+    expect(tread(him(v3(), 'sneak'))).toMatchObject({ name: 'sneak-earth', gain: 1 });
+    expect(tread(him(v3(10, 1, 0), 'sneak'))?.name).toBe('sneak-wood');
     expect(tread(him(v3(0, 0, 20), 'sneak'))).toMatchObject({ name: 'step-water', gain: dB(-8) });
-    expect(tread(him(v3(), 'cast', 'sneak'))?.gain).toBeCloseTo(dB(-8));
+    expect(tread(him(v3(), 'cast', 'sneak'))?.name).toBe('sneak-earth');
   });
 
   it('told by the event alone, he sneaks as softly', () => {
     const { l, hear } = ears();
     expect(hear(said(ME, 'terrain', false))?.gain).toBeCloseTo(dB(-4));
     l.look(him(v3(), 'sneak'), false);
-    expect(hear(said(ME, 'terrain', false))).toMatchObject({ name: 'step-earth', gain: dB(-8) });
+    expect(hear(said(ME, 'terrain', false))).toMatchObject({ name: 'sneak-earth', gain: 1 });
     expect(hear(said(9, 'terrain', false))?.gain, 'another one walks').toBeCloseTo(dB(-7));
   });
 
