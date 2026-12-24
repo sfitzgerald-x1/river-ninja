@@ -1224,11 +1224,11 @@ describe('keepTold: every running battle keeps its living members told while the
     expect(out.awareness()).toBe('unaware');
     // 3. Phase: nobody is told while player is phased
     const m1Spy = spy(m1);
-    const origView = w.player.view.bind(w.player);
-    w.player.view = () => ({ ...origView(), phased: true });
+    const origStealth = w.player.stealth.bind(w.player);
+    w.player.stealth = () => ({ ...origStealth(), phased: true });
     stand(w, 3, 3, keepAlive);
     expect(m1Spy.count(), 'phased player: nobody told').toBe(0);
-    w.player.view = origView;
+    w.player.stealth = origStealth;
     // 4. Off the ground: nobody is told
     stand(w, -5, 3, keepAlive);
     expect(m1Spy.count(), 'off ground: nobody told').toBe(0);
