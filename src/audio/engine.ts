@@ -132,6 +132,7 @@ export class Engine {
   private decoded = false;
   private decoding: Promise<void> = Promise.resolve();
   private hidden = false;
+  private touched = false; // he has made a gesture: from then on the context may run
   private paused = false;
   private failed = false; // no Web Audio here: not tried again
   private gone = false;
@@ -156,13 +157,19 @@ export class Engine {
     this.rng = new Rng(seed);
   }
 
-  /** Wait for a gesture. Starts nothing. */
+  /** Opens the sound device, still suspended, and waits for a gesture. Starts nothing.
+   *  Now, behind the loading screen: opening it takes up to half a second, and at his first key press he would feel that. The gesture only wakes it. */
   arm(): void {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
     this.hidden = document.hidden;
     for (const g of GESTURES) window.addEventListener(g, this.gesture, { capture: true, passive: true });
     document.addEventListener('visibilitychange', this.shown);
     this.unhear = this.settings.onChange(this.volume);
+    try {
+      this.open();
+    } catch {
+      // (a browser that opens none without a gesture: at the first one it is tried again, and then it is told)
+    }
   }
 
   get ready(): boolean {
@@ -508,6 +515,7 @@ export class Engine {
   private readonly gesture = (): void => {
     try {
       if (this.gone || this.failed) return;
+      this.touched = true;
       if (!this.ctx) this.open();
       this.wake();
     } catch (e) {
@@ -529,7 +537,7 @@ export class Engine {
 
   /** Also out of iOS's 'interrupted'. A refusal is no fault: the next gesture asks again. */
   private wake(): void {
-    if (this.ctx && !this.hidden && this.ctx.state !== 'running') this.ctx.resume().catch(() => undefined);
+    if (this.touched && this.ctx && !this.hidden && this.ctx.state !== 'running') this.ctx.resume().catch(() => undefined);
   }
 
   private open(): void {
