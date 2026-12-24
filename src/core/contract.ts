@@ -444,6 +444,8 @@ export interface EnemySpawn {
   debugHp?: number;
   /** Fodder enemy (garden's big battle): 20 health; fills the player's abilities by a quarter of a kill. Counts as a whole kill in the score. Absent = ordinary enemy. */
   fodder?: boolean;
+  /** Archers with this switch test friends against the solved arrow arc with tight margin (0.15 m) instead of the 0.6 m band. Absent = 0.6 m. */
+  tightFriendArc?: boolean;
   /** His class's health times this (garden leaders: e.g. 2 for berserker, 1.5 for knight/Sorceress/ronins); absent = 1. Rounded up to at least 1; ignored on `fodder: true`. */
   hpMul?: number;
   /** The Shogun only (`kind: 'shogun'` with `boss: 'shogun'` or absent). Finite and greater than zero; default 1.
