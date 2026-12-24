@@ -162,8 +162,8 @@ const CLIMB = {
 /** The one heavy of a world that steps his planner in this step. */
 const climbBudget = new WeakMap<object, { time: number; id: number }>();
 /** The ground planner in the words of the shared question (as the bandits'), for his body, high floors too. */
-const climbPlanner = (phys: SimContext['physics']): WayPlanner => {
-  const g = gentlePlanner(phys, R, H, STEP_DOWN, true);
+const climbPlanner = (phys: SimContext['physics'], floors: 1 | 2): WayPlanner => {
+  const g = gentlePlanner(phys, R, H, STEP_DOWN, true, floors);
   return {
     path: (from, to, now) => {
       const r = g.path(from, to, 1, now);
@@ -559,7 +559,7 @@ export class HeavyActor implements EnemyActor {
   // UP AFTER A PLAYER OVERHEAD
   /** Another planner than his own (tests). */
   wayPlanner: ((phys: SimContext['physics']) => WayPlanner) | null = null;
-  private wayPlan: { phys: SimContext['physics']; plan: WayPlanner } | null = null; // his own, never shared
+  private wayPlan: { phys: SimContext['physics']; floors: 1 | 2; plan: WayPlanner } | null = null; // his own, never shared
   private readonly wayAsker: WayAsker = newWayAsker();
   /** The route he walks, the point he is walking to, and where the player stood when it was asked for. */
   private climbRoute: Vec3[] | null = null;
@@ -2240,10 +2240,17 @@ export class HeavyActor implements EnemyActor {
     const b = climbBudget.get(ctx.physics);
     if (b && b.time === ctx.time && b.id !== this.id) return; // (another heavy's turn: the next step)
     climbBudget.set(ctx.physics, { time: ctx.time, id: this.id });
-    if (this.wayPlan?.phys !== ctx.physics) this.wayPlan = { phys: ctx.physics, plan: (this.wayPlanner ?? climbPlanner)(ctx.physics) };
     const to = this.wayAsker.held?.to ?? { ...tp }; // (the answer is about the place first asked for)
     const askedFrom = this.wayAsker.held?.from;
-    const r = wayOnFoot(this.wayAsker, this.wayPlan!.plan, this.pos, to, ctx.time, GRID.stairRise + 0.1);
+    // Spring's raised walk has lawn underneath. Only a goal above the tower's approach
+    // floor needs both layers; ordinary guards and the marked terraces keep their map.
+    const leaps = this.leaps(ctx);
+    const floors = leaps.length && to.y - this.approachHeight(ctx, to, BODY_SIZE.player.radius, leaps) > HEAVY_AI.overhead ? 2 : 1;
+    if (this.wayPlan?.phys !== ctx.physics || this.wayPlan.floors !== floors) {
+      const plan = this.wayPlanner?.(ctx.physics) ?? climbPlanner(ctx.physics, floors);
+      this.wayPlan = { phys: ctx.physics, floors, plan };
+    }
+    const r = wayOnFoot(this.wayAsker, this.wayPlan.plan, this.pos, to, ctx.time, GRID.stairRise + 0.1);
     if (r === 'unknown') return;
     this.climbAskAt = ctx.time + CLIMB.askEvery;
     if (r === 'unproven') return;
