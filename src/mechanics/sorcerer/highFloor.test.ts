@@ -99,6 +99,50 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
       if (k % 60 === 0) trace.push(`${s.pos.x.toFixed(3)},${s.pos.y.toFixed(3)},${s.pos.z.toFixed(3)},${s.debug().act}`);
     }
     console.log(`[highFloor] 5. level ground 20 s: ${trace.slice(0, 5).join('|')}`);
-    expect(trace.length).toBeGreaterThan(10);
+    expect(trace.slice(0, 5).join('|'), 'step-for-step identical to main').toBe('12.997,0.117,-0.003,none|11.497,3.000,-1.503,charge|11.497,3.000,-1.503,charge|11.497,3.000,-1.503,cast|11.497,3.000,-1.503,none');
+  });
+
+  it('6. player one flight below the deck for 20 s: either casts with warning or begins nothing; never an unwarned hit', () => {
+    const level = flat({
+      solids: [
+        solid(box3(-12, DECK_Y - 1, -12, 12, DECK_Y, 12), { tag: 'deck' }),
+        solid(box3(-12, DECK_Y - 6, -12, 12, DECK_Y - 5, 12), { tag: 'deck' }),
+      ],
+    });
+    const w = arena([spawn(2162, at(8, DECK_Y, 0), -Math.PI / 2)], at(0, DECK_Y - 5, 0), { level, maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    let unwarned = 0;
+    let warned = false;
+    w.run(20, () => lookAt(w.player.pos, s.pos), () => {
+      if (s.view().telegraph === 'fire') warned = true;
+      for (const e of w.events('hit')) if (e.p.targetId === w.player.id && !warned) unwarned++;
+      return false;
+    });
+    expect(unwarned, 'never a hit without its warning').toBe(0);
+    expect(s.pos.y, 'stays on his deck').toBeGreaterThan(DECK_Y - 0.5);
+  });
+
+  it('7. rain on the 26.7 m deck: every mark lies on the deck floor, none in the air and none on the terrain under it', () => {
+    const w = arena([spawn(2163, at(8, DECK_Y, 0), -Math.PI / 2)], at(-4, DECK_Y, 0), { level: deckLevel(), maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    (s as unknown as { health: { hp: number } }).health.hp = 20;
+    let seenMarks = 0;
+    let badY = 0;
+    w.run(12, () => lookAt(w.player.pos, s.pos), () => {
+      const ms = s.view().rainMarks;
+      if (ms && ms.length > 0) {
+        seenMarks = Math.max(seenMarks, ms.length);
+        for (const m of ms) if (Math.abs(m.y - DECK_Y) > 0.15) badY++;
+        return true;
+      }
+      return false;
+    });
+    console.log(`[highFloor] 7. rain on 26.7 m deck: seenMarks=${seenMarks}, badY=${badY}`);
+    expect(seenMarks, 'rain marks published on the deck').toBeGreaterThan(0);
+    expect(badY, 'every mark lies on DECK_Y (none in air or on terrain below)').toBe(0);
   });
 });
