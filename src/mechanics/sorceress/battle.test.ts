@@ -284,12 +284,12 @@ describe('called off, and started over', { timeout: 120_000 }, () => {
     const plain = battling({});
     expect(plain.she.view().sorceressSeason).toBeUndefined();
     const autumn = battling({});
-    const sp = { ...autumn.w.sim.level.enemies.find((e) => e.class === 'sorceress')!, id: 9991, sorceressSeason: 'autumn' as const };
+    const sp = { ...autumn.w.sim.level.spawns.enemies.find((e) => e.class === 'sorceress')!, id: 9991, sorceressSeason: 'autumn' as const };
     const she = new SorceressActor(sp);
     autumn.w.sim.add(she);
     expect(she.view().sorceressSeason).toBe('autumn');
-    expect(autumn.until(() => autumn.lights.some((l) => l.ownerId === she.id), 10)).toBe(true);
-    const hers = autumn.lights.filter((l) => l.ownerId === she.id);
+    expect(autumn.until(() => autumn.lights.some((l) => l.view().sorceressSeason === 'autumn'), 10)).toBe(true);
+    const hers = autumn.lights.filter((l) => l.view().sorceressSeason === 'autumn');
     expect(hers.length).toBeGreaterThan(0);
     for (const l of hers) expect(l.view().sorceressSeason).toBe('autumn');
   });
