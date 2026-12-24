@@ -398,6 +398,8 @@ export const ARCHER_AI = {
   friendlyClear: 0.6, // m: a living squad-mate this close to the solved path (anywhere before the target) blocks the shot
   friendlyMax: 12, // other (non-squad) enemies checked, the nearest; every squad-mate is always checked
   friendlyStopShort: 0.5, // m before the aim point where the friendly check ends (the target's own body)
+  friendlyStopShortHigh: 3.0, // m before the aim point for small friends when a fodder archer stands >= friendlyHighDelta above (Lead e5a177d5)
+  friendlyHighDelta: 3.0, // m: elevation above player's feet where a fodder archer lets small friends through within 3 m of him
   spacingDrawMargin: 0.1, // s added to ARCHER.shotSpacing when a draw starts (the arrival is an estimate then)
   spacingLockMargin: 0.04, // s added at lock time (exact arrival at the aim point; contact may be one step earlier)
   slashSpacing: 0.25, // s: the squad's blade slashes never land this close to an arrow (enemies TACTICS.slashSpacing)
@@ -2384,11 +2386,11 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.candidates = [];
     let best: Vec3 | null = null;
     let bestScore = Infinity;
-    const friends = this.friends(ctx, this.reachNow(ctx) + 10);
+    const friends = this.friendsSplit(ctx, this.reachNow(ctx) + 10);
     for (const c of cands) {
       const bow = this.bowAt(c.pos, yawToward(c.pos, P));
       const d = dist3(bow, Pc);
-      let ok = d <= this.reachNow(ctx) - 0.5 && ctx.physics.lineOfSight(bow, Pc, isOpenRail) && !pathNearBoxes([bow, Pc], friends, ARCHER_AI.friendlyClear);
+      let ok = d <= this.reachNow(ctx) - 0.5 && ctx.physics.lineOfSight(bow, Pc, isOpenRail) && !this.friendOnLine(ctx, bow, Pc, P.y, c.pos.y, friends);
       // a perched archer holds its perch: it repositions along the top, never down a step
       if (ok && this.perched && c.pos.y < this.pos.y - MOVE.stepHeight) ok = false;
       // a POSTED lookout repositions only on its post's surface
@@ -2527,13 +2529,13 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     // PRESSURE: a target reeling from a hit is not drawn on, but it is not a lapse of the waiters' eligibility (it is his
     // state, not theirs): an archer otherwise ready keeps its waiting age through it
     const quiet = this.silent(ctx) || this.tooNear(ctx); // (in a battle: not eligible, so she holds nobody else's turn up)
-    if (!quiet && reeling && ctx.player && this.shot === 'none' && this.seen && this.cooldown <= 0 && this.grounded && range <= this.reachNow(ctx) && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc, isOpenRail) && !pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear) && this.zoneAllows(ctx, false) && !this.closedFight(ctx, range)) stampEligible(this.elig, ctx.time, ctx.dt, ctx.player.id, range);
+    if (!quiet && reeling && ctx.player && this.shot === 'none' && this.seen && this.cooldown <= 0 && this.grounded && range <= this.reachNow(ctx) && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc, isOpenRail) && !this.friendOnLine(ctx, bow, Pc, P.y) && this.zoneAllows(ctx, false) && !this.closedFight(ctx, range)) stampEligible(this.elig, ctx.time, ctx.dt, ctx.player.id, range);
     if (!quiet && this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= this.reachNow(ctx) && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc, isOpenRail)) {
       // PRESSURE: ready to shoot, its lane clear of allies — it keeps its place in the queue for a turn (an archer whose lane
       // an ally blocks, or whom the zones refuse, holds no place: it could never use one; the squad's shot book refusing
       // it a moment does not cost it its place)
       // (a fort post whose fort's volley is live — its boss in his fight — takes its turn by the fort's own order instead)
-      if (!pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear)) {
+      if (!this.friendOnLine(ctx, bow, Pc, P.y)) {
         if (ctx.player && this.shot === 'none' && this.zoneAllows(ctx, false) && !this.closedFight(ctx, range)) {
           // ELIGIBLE this step: its waiting age runs from the step it became eligible (a lapse — a blocked lane, a lost
           // sighting — resets it); the squad's shot book refusing it below does not touch it
@@ -2630,7 +2632,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const ready =
       this.harriedT >= A.after - 1e-9 && this.shot === 'none' && !this.landing && this.cooldown <= 0 && this.grounded && !this.silent(ctx) && range <= this.reachNow(ctx) &&
       !['hurt', 'stagger'].includes(him.view().anim) && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && this.zoneAllows(ctx, false) && !this.closedFight(ctx, range) &&
-      ctx.physics.lineOfSight(bow, chest, isOpenRail) && !pathNearBoxes([bow, chest], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear);
+      ctx.physics.lineOfSight(bow, chest, isOpenRail) && !this.friendOnLine(ctx, bow, chest, him.pos.y);
     if (!ready) {
       this.atBayAt = null;
       return false;
@@ -2747,7 +2749,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (range > this.bowReach(ctx)) return false;
     if (this.silent(ctx) || this.tooNear(ctx) || this.bossHolds(ctx) || this.inBossDuel(ctx)) return false;
     if (!ctx.physics.lineOfSight(bow, Pc, isOpenRail)) return false;
-    if (pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear)) return false;
+    if (this.friendOnLine(ctx, bow, Pc, P.y)) return false;
     if (!this.zoneAllows(ctx, false) || this.closedFight(ctx, range)) return false;
     const params = this.arrowParams();
     const shot = solveShot(bow, Pc, params);
@@ -3102,7 +3104,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     }
     this.setAim(bow, at, shot);
     // a living squad-mate within friendlyClear of the solved path, anywhere before the target: never shoot past him
-    if (this.friendOnPath(ctx, bow, shot)) {
+    if (this.friendOnPath(ctx, bow, shot, ctx.player?.pos.y)) {
       this.abortShot('friendly');
       this.nextPlan = 0;
       return false;
@@ -3247,29 +3249,78 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     return false;
   }
 
-  /** Every living member of its own group, plus the nearest ≤ friendlyMax other living enemies within `reach` m. */
-  private friends(ctx: SimContext, reach: number): Box3[] {
-    const own: Box3[] = [];
-    const near: { d: number; b: Box3 }[] = [];
+  /** Small friend eligible for the elevated 3 m early-end (Lead e5a177d5): fodder or small class (`blade`, `bandit`, `archer`)
+   *  that is NOT listed in any battle's `mains` and NOT a boss or major class (heavy, berserker, lieutenant, ronin, etc.). */
+  private isSmallFriend(ctx: SimContext, a: Actor): boolean {
+    if (ctx.level.battles) {
+      for (const b of ctx.level.battles) {
+        if (b.acts?.some((act) => act.mains?.includes(a.id))) return false;
+      }
+    }
+    if ((a as { fodder?: boolean }).fodder) return true;
+    const v = a.view();
+    if (!v || v.kind !== 'ninja' || v.boss !== undefined) return false;
+    const c = v.ninjaClass ?? 'blade';
+    return c === 'blade' || c === 'bandit' || c === 'archer';
+  }
+  /** Living friends split into `small` (fodder/blade/bandit/archer) and `major` (mains/boss/heavy/berserker/lieutenant/ronin/etc.). */
+  private friendsSplit(ctx: SimContext, reach: number): { small: Box3[]; major: Box3[] } {
+    const ownSmall: Box3[] = [], ownMajor: Box3[] = [];
+    const near: { d: number; b: Box3; small: boolean }[] = [];
     for (const a of ctx.actors) {
       if (a === this || !a.alive() || a.faction !== 'enemy') continue;
+      const sm = this.isSmallFriend(ctx, a);
       if (isEnemyActor(a) && a.groupId === this.groupId) {
-        own.push(a.bounds());
+        (sm ? ownSmall : ownMajor).push(a.bounds());
         continue;
       }
       const d = dist3(a.pos, this.pos);
-      if (d <= reach) near.push({ d, b: a.bounds() });
+      if (d <= reach) near.push({ d, b: a.bounds(), small: sm });
     }
     near.sort((x, y) => x.d - y.d);
-    return own.concat(near.slice(0, ARCHER_AI.friendlyMax).map((n) => n.b));
+    for (const n of near.slice(0, ARCHER_AI.friendlyMax)) (n.small ? ownSmall : ownMajor).push(n.b);
+    return { small: ownSmall, major: ownMajor };
   }
-  /** Is a squad-mate within friendlyClear of the solved flight path (until friendlyStopShort before the aim point)? */
-  friendOnPath(ctx: SimContext, bow: Vec3, shot: ArrowShot): boolean {
+  /** All living friend boxes within `reach` m (used by roll-path checks). */
+  private friends(ctx: SimContext, reach: number): Box3[] {
+    const f = this.friendsSplit(ctx, reach);
+    return f.small.concat(f.major);
+  }
+  /** Distance (m) before the target where the friend check ends for small friends: 3 m for an elevated fodder archer, 0.5 m otherwise. */
+  private smallStopShort(targetFeetY?: number, fromY = this.pos.y): number {
+    return this.fodder && targetFeetY !== undefined && fromY - targetFeetY >= ARCHER_AI.friendlyHighDelta
+      ? ARCHER_AI.friendlyStopShortHigh : ARCHER_AI.friendlyStopShort;
+  }
+  /** Straight-line friend check used in planBand, couldDraw, eligibility, and atBay (stops 3 m short for small friends on elevated fodder). */
+  private friendOnLine(ctx: SimContext, bow: Vec3, chest: Vec3, targetFeetY?: number, fromY = this.pos.y, pre?: { small: Box3[]; major: Box3[] }): boolean {
+    const d = dist3(bow, chest);
+    if (d <= 0.01) return false;
+    const fr = pre ?? this.friendsSplit(ctx, d + 2);
+    if (!fr.small.length && !fr.major.length) return false;
+    const endAt = (stop: number): Vec3 | null => {
+      const f = (d - stop) / d;
+      if (f <= 0) return null;
+      return { x: bow.x + (chest.x - bow.x) * f, y: bow.y + (chest.y - bow.y) * f, z: bow.z + (chest.z - bow.z) * f };
+    };
+    const majEnd = endAt(this.fodder ? ARCHER_AI.friendlyStopShort : 0);
+    if (fr.major.length && majEnd && pathNearBoxes([bow, majEnd], fr.major, ARCHER_AI.friendlyClear)) return true;
+    if (!fr.small.length) return false;
+    const smEnd = endAt(this.fodder ? this.smallStopShort(targetFeetY, fromY) : 0);
+    return !!smEnd && pathNearBoxes([bow, smEnd], fr.small, ARCHER_AI.friendlyClear);
+  }
+  /** Solved-arc friend check at release (same elevated 3 m early-end for small friends on fodder archers; non-fodder identical to main). */
+  friendOnPath(ctx: SimContext, bow: Vec3, shot: ArrowShot, targetFeetY = ctx.player?.pos.y): boolean {
     const sp = Math.hypot(shot.vel.x, shot.vel.y, shot.vel.z) || 1;
-    const until = Math.max(0, shot.flight - ARCHER_AI.friendlyStopShort / sp);
-    const boxes = this.friends(ctx, sp * until + 2);
-    if (!boxes.length) return false;
-    return pathNearBoxes(flightPath(bow, shot.vel, until), boxes, ARCHER_AI.friendlyClear);
+    const untilMajor = Math.max(0, shot.flight - ARCHER_AI.friendlyStopShort / sp);
+    if (untilMajor <= 0) return false;
+    const fr = this.friendsSplit(ctx, sp * untilMajor + 2);
+    if (!fr.small.length && !fr.major.length) return false;
+    if (fr.major.length && pathNearBoxes(flightPath(bow, shot.vel, untilMajor), fr.major, ARCHER_AI.friendlyClear)) return true;
+    if (!fr.small.length) return false;
+    const untilSmall = Math.max(0, shot.flight - this.smallStopShort(targetFeetY) / sp);
+    if (untilSmall <= FIXED_DT) return false;
+    const ptsSmall = flightPath(bow, shot.vel, untilSmall).slice(0, Math.max(2, Math.floor(untilSmall / FIXED_DT) + 1));
+    return pathNearBoxes(ptsSmall, fr.small, ARCHER_AI.friendlyClear);
   }
 
   private loose(ctx: SimContext): void {
