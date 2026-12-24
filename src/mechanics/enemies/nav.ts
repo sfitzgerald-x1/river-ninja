@@ -318,6 +318,8 @@ export class NavGraph {
   private sPrev = new Int32Array(0);
   private sStamp = new Uint32Array(0);
   private sGen = 0;
+  /** Per-surface non-dominated expanded arrivals `[x, z, cost, ...]` for the current `sGen` (reused arrays, zero alloc). */
+  private readonly surfExp = new Map<number, { gen: number; pts: number[] }>();
 
   private readonly volumes = new Map<number, Box3>();
   /** A conservative AABB of everything the manoeuvre's body passes through (cached per link). */
@@ -672,8 +674,7 @@ export class NavGraph {
     this.work = 0;
     // the query's context for relax() (fields, not a closure: one shared, optimisable method)
     this.qGen = gen;
-    this.qFrom = from;
-    this.qStart = start;
+    this.qTo = to;
     this.qHk = hk;
     this.qTarget = target;
     this.qGroundN = this.gCount;
@@ -692,7 +693,6 @@ export class NavGraph {
       const l = this.links[id];
       const cost = sStamp[id] === gen ? sBest[id] : Infinity;
       if (f > cost + hypot2(l.end.x - target.x, l.end.z - target.z) * hk + 1e-9) continue; // stale entry
-      expansions++;
       if (l.to === to) {
         const c = cost + (hypot2(l.end.x - target.x, l.end.z - target.z) * (to === GROUND ? PURSUIT.walkDetour : 1)) / NINJA.chaseSpeed;
         if (c < goalCost) {
@@ -701,6 +701,8 @@ export class NavGraph {
         }
         continue;
       }
+      if (this.isDominated(l.to, l.end, cost, gen)) continue;
+      expansions++;
       this.relax(l.end, l.to, cost, l.id);
     }
     this.relaxed += this.work;
@@ -709,6 +711,17 @@ export class NavGraph {
     for (let id = goal; id >= 0; id = sStamp[id] === gen ? sPrev[id] : -1) out.unshift(this.links[id]);
     return out;
   }
+  private isDominated(surf: number, pos: Vec3, cost: number, gen: number): boolean {
+    const se = this.surfExp.get(surf);
+    if (!se || se.gen !== gen) return false;
+    const detour = surf === GROUND ? PURSUIT.walkDetour : 1;
+    const pts = se.pts;
+    for (let k = 0; k < pts.length; k += 3) {
+      if (pts[k + 2] + (hypot2(pts[k] - pos.x, pts[k + 1] - pos.z) * detour) / NINJA.chaseSpeed <= cost + 1e-6) return true;
+    }
+    return false;
+  }
+
   /** Relax every link leaving `surf` from `fromPos` (cost so far `base`, reached through link `parent`). */
   private relax(fromPos: Vec3, surf: number, base: number, parent: number): void {
     const gen = this.qGen;
@@ -723,13 +736,20 @@ export class NavGraph {
     const hk = this.qHk;
     const onGround = surf === GROUND;
     const detour = onGround ? PURSUIT.walkDetour : 1; // (the cost keeps its exact form: (d × detour) / speed)
-    // Triangle-inequality dominance: when the query began on GROUND and a path returns to GROUND at `fromPos` with cost
-    // `base >= walk(start, fromPos)`, every ground link was already relaxed from `start` at equal or lower cost — skip
-    // re-relaxing all `qGroundN` ground links (prevents exhausting `routeWork = 4000` in dense villages / forts / gardens).
-    if (onGround && parent !== -1 && this.qFrom === GROUND) {
-      const direct = (hypot2(this.qStart.x - fromPos.x, this.qStart.z - fromPos.z) * detour) / NINJA.chaseSpeed;
-      if (base >= direct - 1e-6) return;
+    // Per-surface triangle-inequality dominance (covers both GROUND and raised platforms): if an earlier expansion on
+    // `surf` at `(px, pz)` with cost `pc` already reaches `fromPos` at cost `<= base`, then for every outgoing link `l`
+    // on `surf`, `pc + walk(p, l.start) <= pc + walk(p, fromPos) + walk(fromPos, l.start) <= base + walk(fromPos, l.start)`.
+    let se = this.surfExp.get(surf);
+    if (!se) {
+      se = { gen, pts: [] };
+      this.surfExp.set(surf, se);
+    } else if (se.gen !== gen) {
+      se.gen = gen;
+      se.pts.length = 0;
+    } else if (this.isDominated(surf, fromPos, base, gen)) {
+      return;
     }
+    se.pts.push(fromPos.x, fromPos.z, base);
     const list = onGround ? NO_LINKS : (this.out.get(surf) ?? NO_LINKS);
     const count = onGround ? this.qGroundN : list.length;
     const R2 = 2 * R;
@@ -742,6 +762,7 @@ export class NavGraph {
       const c0 = base + (hypot2(fromPos.x - l.start.x, fromPos.z - l.start.z) * detour) / NINJA.chaseSpeed + l.time;
       const b = sStamp[l.id] === gen ? sBest[l.id] : Infinity;
       if (c0 >= b) continue; // (penalties are ≥ 0: no need to cost them)
+      if (l.to !== this.qTo && this.isDominated(l.to, l.end, c0, gen)) continue;
       // penalties: a squad-mate's planned link nearby (a second pursuer flanks), and a landing a living body occupies
       let second = false;
       for (let j = 0; j < avoid.length; j++) {
@@ -772,8 +793,7 @@ export class NavGraph {
     }
   }
   private qGen = 0;
-  private qFrom = GROUND;
-  private qStart: Vec3 = { x: 0, y: 0, z: 0 };
+  private qTo = GROUND;
   private qHk = 0;
   private qTarget: Vec3 = { x: 0, y: 0, z: 0 };
   private qGroundN = 0;
