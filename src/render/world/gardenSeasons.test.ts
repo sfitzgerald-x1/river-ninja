@@ -90,6 +90,28 @@ it('keeps all four groves on their side of the blend, including the den and the 
   expect(Math.min(...samples.map(([x,z])=>gardenWeight(field,x,z,3)))).toBeGreaterThan(.65);
 });
 
+it('gives each fight its door and four metres of clear ground in its own colour',()=>{
+  const field=gardenSeasons(court())!,{doors,berserkerGate,ruin,lake}=plan;
+  const {x,z}=berserkerGate;
+  for(let out=0;out<=4;out+=.5) for(let across=-doors.half;across<=doors.half;across+=.5) {
+    for(const {group,at:[u,v],into} of doors.places) {
+      const [dx,dz]=into==='+x'?[out,across]:[across,out];
+      expect(gardenWeight(field,u+dx,v+dz,group===2?0:group===3?1:3)).toBeGreaterThan(.65);
+    }
+    expect(gardenWeight(field,x-out,z+across,2)).toBeGreaterThan(.65);
+  }
+  for(const {x0,x1,z0,z1} of plan.walk.decks) for(const u of [x0,x1]) for(const v of [z0,z1])
+    expect(gardenWeight(field,u,v,2)).toBe(1);
+  for(let i=0;i<180;i++) {
+    const a=Math.PI*i/90,dx=Math.cos(a),dz=Math.sin(a);
+    expect(gardenWeight(field,ruin.at[0]+ruin.r*dx,ruin.at[1]+ruin.r*dz,0)).toBe(1);
+    expect(gardenWeight(field,lake.x+lake.rx*dx,lake.z+lake.rz*dz,3)).toBeGreaterThan(.65);
+  }
+  expect(gardenWeight(field,...plan.pagoda,1)).toBe(1);
+  expect(gardenWeight(field,-35,855,1)).toBe(1);
+  field.texture.dispose();
+});
+
 it('gives ground contacts the same half-texel filtered winter threshold, leaving the snow outside intact',()=>{
   const level=court(),field=gardenSeasons(level)!,{texture,bounds}=field;
   const tracks=new SnowTracks(level,new T.Scene(),undefined,undefined,[],[],field);
