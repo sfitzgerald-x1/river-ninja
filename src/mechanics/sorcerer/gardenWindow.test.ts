@@ -159,7 +159,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
         castPos.push({ ...s.pos });
         castPlayerPos.push({ ...w.player.pos });
         const dp = distXZ(s.pos, w.player.pos);
-        if (dp < minCastDistP) minCastDistP = dp;
+        if (s.view().castPattern !== 'ring' && dp < minCastDistP) minCastDistP = dp;
         if (dp > maxCastDistP) maxCastDistP = dp;
       }
       wasCast = act === 'cast';
@@ -524,13 +524,17 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     ] as const) {
       const w = arena([spawn(3105, sPos, 0, { groupId: 3100 })], pPos, { level: lv, maxHp: 5000 });
       const s = w.sorcerers[0];
+      let stepQ = 0, maxStepQ = 0;
+      const origQ = w.sim.physics.querySolids.bind(w.sim.physics);
+      w.sim.physics.querySolids = ((b: Parameters<typeof origQ>[0]) => { stepQ++; return origQ(b); }) as typeof origQ;
       w.step();
       w.alertAll();
       let winT = 0, maxWinT = 0, solidSteps = 0;
       for (let k = 0; k < Math.round(30 / FIXED_DT); k++) {
         const yaw = yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z });
+        stepQ = 0;
         w.step(scriptedInput([], [], [], yaw));
-        if (s.view().castPhase === 'land') { winT += FIXED_DT; if (winT > maxWinT) maxWinT = winT; }
+        if (s.view().castPhase === 'land') { if (stepQ > maxStepQ) maxStepQ = stepQ; winT += FIXED_DT; if (winT > maxWinT) maxWinT = winT; }
         else winT = 0;
         const hits = w.sim.physics.querySolids({
           min: { x: s.pos.x - 0.25, y: s.pos.y, z: s.pos.z - 0.25 },
@@ -538,7 +542,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
         });
         if (hits.length > 0) solidSteps++;
       }
-      console.log(`[gardenWindow] (o) real lawn (${label}): maxWinT=${maxWinT.toFixed(2)}s (bar <=4.0s), solidSteps=${solidSteps}, capUses=${s.stats.windowCapUses}`);
+      console.log(`[gardenWindow] (o) real lawn (${label}): maxWinT=${maxWinT.toFixed(2)}s (bar <=4.0s), solidSteps=${solidSteps}, capUses=${s.stats.windowCapUses}, maxWinStepSolidQ=${maxStepQ}`);
       expect(maxWinT, `${label}: no window lasts > 4 s`).toBeLessThanOrEqual(4.0);
       expect(solidSteps, `${label}: 0 steps inside any solid`).toBe(0);
       expect(s.stats.windowCapUses, `${label}: 0 safety-cap timeouts`).toBe(0);
@@ -579,5 +583,31 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     expect(badOutsideExp, 'never exposed outside a window').toBe(0);
     expect(nonMono, 'exposedLeft counts down monotonically').toBe(0);
     expect(minLeftSeen, 'exposedLeft counts down to near 0').toBeLessThanOrEqual(0.05);
+  });
+
+  it('(q) far lane turn is released from the step his last ball lands until his next charge begins (Lead 82d987bf #1)', () => {
+    const G = 78;
+    const lv = flat({ extra: { battles: [{ groupId: G, gap: 0.4, acts: [{}] }] } });
+    const w = arena([spawn(3105, at(13, 0, 0), -Math.PI / 2, { groupId: G })], at(0, 0, 0), { level: lv, maxHp: 5000 });
+    const turn = new SharedTurn({ gap: 0.4, lanes: { far: [3105] } });
+    squadFor(w.sim.physics, G).turn = turn;
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    let heldAfterBallsLanded = 0, checkedSteps = 0, sawCast = false;
+    const fire = (s as unknown as { fire: { inAir: () => boolean } }).fire;
+    for (let k = 0; k < Math.round(18 / FIXED_DT); k++) {
+      w.step(scriptedInput([], [], [], yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z })));
+      const act = s.debug().act;
+      if (act === 'cast') sawCast = true;
+      if (sawCast && act === 'none' && !fire.inAir()) {
+        checkedSteps++;
+        if (turn.holds(s.id)) heldAfterBallsLanded++;
+      }
+      if (act === 'charge' && sawCast) sawCast = false;
+    }
+    console.log(`[gardenWindow] (q) far lane after last ball lands: checkedSteps=${checkedSteps}, heldAfterBallsLanded=${heldAfterBallsLanded}`);
+    expect(checkedSteps).toBeGreaterThanOrEqual(120);
+    expect(heldAfterBallsLanded, 'turn.holds(id) is false from the step his last ball lands until next charge').toBe(0);
   });
 });

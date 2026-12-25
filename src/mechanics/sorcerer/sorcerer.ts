@@ -1170,7 +1170,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
    *  and no fire of his is still in the air, a dead one's bolts included. What burns on the ground afterwards holds nobody up. */
   private settleTurn(ctx: SimContext): void {
     const t = this.squad?.turn;
-    if (t && t.current() === this.id && this.act !== 'charge' && !this.throwing && !this.fire.inAir()) t.end(this.id, ctx.time);
+    const stillIn = this.movesOn && this.deckY === null ? this.fire.canStillHit(ctx.player?.pos ?? null) : this.fire.inAir();
+    if (t && (t.current() === this.id || (this.movesOn && this.deckY === null && t.holds(this.id))) && this.act !== 'charge' && !this.throwing && !stillIn) t.end(this.id, ctx.time);
   }
 
   /** His battle has no ground and falls asleep (enemies/battle.ts): an open warning, the staff's and the ring's on the ground, is over at once, and the turn
