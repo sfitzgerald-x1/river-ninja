@@ -1,8 +1,8 @@
 // Prebuilt default level (user: "Loading time when jumping into the game is quite slow … investigate if there is anything
 // we can optimize"). Owned by the captain. Design: the perf thread's brief "prebuilt / cached default level".
-// Building the journey takes ≈ 3.2 s of the ≈ 6 s cold load, on the main thread, every visit. The default levels (the
-// journey and the ascent, seed 1) are instead built ONCE at `vite build` time (vite.config.ts prebuiltLevels) into hashed
-// JSON assets that download alongside the scripts; the game parses one (tens of ms) instead of building it.
+// Building the journey takes ≈ 3.2 s of the ≈ 6 s cold load, on the main thread, every visit. The default level (the
+// journey, seed 1) is instead built ONCE at `vite build` time (vite.config.ts prebuiltLevels) into a hashed JSON asset
+// that downloads alongside the scripts; the game parses it (tens of ms) instead of building it.
 // Anything else (another seed, ?test, the dev server, a missing / bad asset, ?nocache) builds the level in place exactly
 // as before: the fallback is today's path, so the worst case is today's load time.
 import type { Level } from '../core/contract';
@@ -48,8 +48,8 @@ export function prebuiltJson(level: Level): string {
   return JSON.stringify(file);
 }
 
-/** Which prebuilt asset (if any) serves this page's query: only the default seed of a shipped level, never ?test or
- *  ?nocache. `assets` maps 'journey' / 'ascent' to the asset's path (from the build; empty in the dev server). */
+/** Which prebuilt asset (if any) serves this page's query: only the journey's default seed, never ?test or
+ *  ?nocache. `assets` maps 'journey' to the asset's path (from the build; empty in the dev server). */
 export function prebuiltAssetFor(q: URLSearchParams, assets: Readonly<Record<string, string>>): string | null {
   if (q.has('test') || q.has('nocache')) return null;
   const raw = q.get('seed');

@@ -61,7 +61,7 @@
           function bootSeason() {
             try {
               var q = new URLSearchParams(location.search);
-              if (q.has('test') || q.get('level') === 'ascent') return 'spring';
+              if (q.has('test')) return 'spring';
               // A link that starts somewhere shows that place's season: named (?summer=1), a point (?at=x,y,z) or a spot (?at=boss3).
               var order = ['spring', 'summer', 'autumn', 'winter'];
               for (var i = 0; i < order.length; i++) if (q.get(order[i]) === '1') return order[i];
