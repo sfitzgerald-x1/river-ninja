@@ -163,6 +163,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private indoorNextAt = -Infinity;
   private indoorStuckFor = 0;
   private indoorStuckAt: Vec3 | null = null;
+  private indoorDetour: { x: number; z: number } | null = null;
+  private indoorDetourUntil = -Infinity;
   /** In-flight incremental search (<= 24 rays/step); always finishes & applies before a new search may start. */
   private indoorJob: {
     p: Vec3;
@@ -984,6 +986,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       this.indoorWait = null;
       this.indoorForP = null;
       this.indoorJob = null;
+      this.indoorDetour = null;
+      this.indoorDetourUntil = -Infinity;
     }
     const seeksUp = this.balcony || this.indoors;
     // OffscreenTells projects the source 1.2 m above her feet. No early cast behind a wall or in a clipped frame.
@@ -1726,21 +1730,26 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     }
     const dx = goal.x - this.pos.x, dz = goal.z - this.pos.z, d = Math.hypot(dx, dz);
     const direct = { x: dx / d, z: dz / d };
-    if (this.ground!.reach(ctx, this.pos, direct, Math.min(d, 2.0)) >= Math.min(d, 1.5)) {
+    if (ctx.time < this.indoorDetourUntil && this.indoorDetour && this.ground!.reach(ctx, this.pos, this.indoorDetour, 1.5) >= 1.0) {
+      this.go(this.indoorDetour, SORCERER.fly);
+    } else if (this.ground!.reach(ctx, this.pos, direct, Math.min(d, 2.5)) >= Math.min(d, 2.0)) {
+      this.indoorDetour = null;
       this.flyTo(ctx, { x: goal.x, y: this.pos.y, z: goal.z }, SORCERER.fly, 0.15);
     } else {
       const base = Math.atan2(dz, dx);
       let bestDir: { x: number; z: number } | null = null;
       let bestScore = -Infinity;
-      // Full 360° detour scan (reach >= 0.35 m) so she never pins at vel=0 against an NE tree/post/edge!
+      // Committed detour (prefer bearings with >= 3.0 m open reach so she arcs cleanly around NE walls/trees to SE doorway!)
       for (let i = 1; i < 16; i++) {
         const off = (i <= 8 ? i : -(16 - i)) * (Math.PI / 8);
         const dir = { x: Math.cos(base + off), z: Math.sin(base + off) };
-        const reach = this.ground!.reach(ctx, this.pos, dir, 4.0);
+        const reach = this.ground!.reach(ctx, this.pos, dir, 6.0);
         if (reach < 0.35) continue;
-        const sc = Math.cos(off) * 2.0 + reach * 0.8;
+        const sc = reach * 2.0 + Math.cos(off) * 1.5;
         if (sc > bestScore) { bestScore = sc; bestDir = dir; }
       }
+      this.indoorDetour = bestDir;
+      this.indoorDetourUntil = ctx.time + 1.0;
       this.go(bestDir, bestDir ? SORCERER.fly : 0);
     }
   }
