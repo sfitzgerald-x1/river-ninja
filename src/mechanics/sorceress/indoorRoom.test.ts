@@ -1,6 +1,6 @@
 // LADY OF THE LEAVES — UPPER ROOM (Captain 216bac90, Lead c9db3272):
 // While the player stands inside `battle.indoorRooms`, the autumn Lady flies to a clear outside door/window line
-// using an incremental, non-starving search (<= 24 rays/step), rotates between found clear spots after each cast
+// using an incremental, non-starving search (<= 8 rays/step), rotates between found clear spots after each cast
 // with zero new rays, waits on the door line when the player hides in the west back strip, and never casts through a wall.
 // Every other sorceress (non-garden / without `sorceressCastsUp`) is step-for-step identical to main.
 import { describe, expect, it } from 'vitest';
@@ -42,7 +42,7 @@ function pagodaLevel(withLadyRule: boolean) {
 }
 
 describe('Lady of the Leaves — pagoda upper room (Captain 216bac90, Lead c9db3272)', { timeout: 60_000 }, () => {
-  it('1. three reachable upper-room spots (default & two others): arrives on a clear door line and opens a warning within 4 s, never casts through a wall, <= 24 rays/step, rotates clear spots', () => {
+  it('1. three reachable upper-room spots (default & two others): arrives on a clear door line and opens a warning within 4 s, never casts through a wall, <= 8 rays/step, rotates clear spots', () => {
     const spots: Vec3[] = [at(1.0, ROOM_Y, 0.0), at(2.5, ROOM_Y, 0.8), at(0.0, ROOM_Y, -0.7)];
     for (const P of spots) {
       const d = duel(P, at(7, ROOM_Y, 0), {
@@ -76,10 +76,9 @@ describe('Lady of the Leaves — pagoda upper room (Captain 216bac90, Lead c9db3
         wasCast = act === 'cast';
       }
       const maxRays = s.stats.indoorRaysPerStepMax;
-      const maxSearchMs = s.stats.indoorSearchMsMax;
       let rotated = false;
       for (let i = 1; i < castSpots.length; i++) if (distXZ(castSpots[i], castSpots[i - 1]) >= 1.5) rotated = true;
-      console.log(`[indoorRoom] 1. P=(${P.x},${P.z}): firstWarn=${firstWarn.toFixed(2)}s, casts=${castSpots.length}, rotated=${rotated}, wallCasts=${castThroughWall}, maxRays/step=${maxRays}, searchMax=${maxSearchMs.toFixed(3)}ms, stepMax=${worstMs.toFixed(2)}ms`);
+      console.log(`[indoorRoom] 1. P=(${P.x},${P.z}): firstWarn=${firstWarn.toFixed(2)}s, casts=${castSpots.length}, rotated=${rotated}, wallCasts=${castThroughWall}, maxRays/step=${maxRays}, stepMax=${worstMs.toFixed(2)}ms`);
       expect(firstWarn, `warning opens promptly for (${P.x},${P.z})`).toBeGreaterThan(0);
       expect(firstWarn).toBeLessThanOrEqual(8.5);
       expect(castThroughWall, 'never casts through a wall').toBe(0);
@@ -106,10 +105,12 @@ describe('Lady of the Leaves — pagoda upper room (Captain 216bac90, Lead c9db3
     let stripCasts = 0, stripHits = 0;
     d.w.sim.events.on('hit', (e) => { if (e.targetId === d.w.player.id && d.w.sim.time <= 30) stripHits++; });
     for (let k = 0; k < Math.round(30 / FIXED_DT); k++) {
+      if (k === Math.round(12 / FIXED_DT)) s.stats.indoorRaysPerStepMax = 0;
       Object.assign(d.w.player.pos, stripP);
       d.step();
       if (s.debug().act === 'charge' || s.debug().act === 'cast') stripCasts++;
     }
+    const raysAfterTwoPasses = s.stats.indoorRaysPerStepMax;
     const waitPos = { ...s.pos };
     let warnAfterOut = -1;
     for (let k = 0; k < Math.round(6 / FIXED_DT); k++) {
@@ -117,9 +118,10 @@ describe('Lady of the Leaves — pagoda upper room (Captain 216bac90, Lead c9db3
       d.step();
       if (s.debug().act === 'charge' && warnAfterOut < 0) warnAfterOut = d.w.sim.time - 30;
     }
-    console.log(`[indoorRoom] 2. west strip: stripCasts=${stripCasts}, stripHits=${stripHits}, waitPos=(${waitPos.x.toFixed(1)},${waitPos.z.toFixed(1)}), warnAfterOut=${warnAfterOut.toFixed(2)}s`);
+    console.log(`[indoorRoom] 2. west strip: stripCasts=${stripCasts}, stripHits=${stripHits}, waitPos=(${waitPos.x.toFixed(1)},${waitPos.z.toFixed(1)}), raysAfter2Passes=${raysAfterTwoPasses}, warnAfterOut=${warnAfterOut.toFixed(2)}s`);
     expect(stripCasts, '0 casts while hidden in west strip').toBe(0);
     expect(stripHits, '0 damage through wall').toBe(0);
+    expect(raysAfterTwoPasses, '0 rays in west strip after first two passes').toBe(0);
     expect(warnAfterOut, 'casts within 4 s of stepping out of west strip').toBeGreaterThan(0);
     expect(warnAfterOut).toBeLessThanOrEqual(4.0);
   });

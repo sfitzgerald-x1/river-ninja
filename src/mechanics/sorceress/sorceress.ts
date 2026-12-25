@@ -156,7 +156,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   /** Sorted clear-flight spots from the last completed indoor search; rotated after each cast with zero new rays. */
   private indoorSpots: { x: number; z: number }[] = [];
   /** Per-1m-cell cache of clear spots & door-line wait spot (Lead 1f6fd6c4: revisit a cell = 0 rays; tryCast still verifies LOS). */
-  private indoorCache = new Map<string, { spots: { x: number; z: number }[]; wait: { x: number; z: number } | null }>();
+  private indoorCache = new Map<string, { spots: { x: number; z: number }[]; wait: { x: number; z: number } | null; passes: number }>();
   private indoorSpotIdx = 0;
   private indoorWait: { x: number; z: number } | null = null;
   private indoorForP: Vec3 | null = null;
@@ -257,7 +257,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { casts: { lights: 0, burst: 0, wave: 0 }, broken: 0, calledOff: 0, slips: { blows: 0, hider: 0 }, bounced: 0, cameDownAt: NaN, arrivedAt: NaN, indoorRaysPerStepMax: 0, indoorSearchMsMax: 0 };
+  readonly stats = { casts: { lights: 0, burst: 0, wave: 0 }, broken: 0, calledOff: 0, slips: { blows: 0, hider: 0 }, bounced: 0, cameDownAt: NaN, arrivedAt: NaN, indoorRaysPerStepMax: 0 };
 
   constructor(spawn: EnemySpawn) {
     this.health = new Health(scaledHp(SORCERESS.hp, spawn));
@@ -1621,7 +1621,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     );
     if (needNew) {
       const cached = this.indoorCache.get(cellKey);
-      if (cached && cached.spots.length > 0) {
+      if (cached && (cached.spots.length > 0 || cached.passes >= 2)) {
         this.indoorSpots = cached.spots.map((q) => ({ ...q }));
         this.indoorSpotIdx = 0;
         this.indoorWait = cached.wait ? { ...cached.wait } : null;
@@ -1637,7 +1637,6 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       }
     }
     if (this.indoorJob) {
-      const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
       const job = this.indoorJob;
       const inAnyRoom = (x: number, z: number) => job.rooms.some((b) => x >= b.min.x - 1.2 && x <= b.max.x + 1.2 && z >= b.min.z - 1.2 && z <= b.max.z + 1.2);
       let rays = 0;
@@ -1657,9 +1656,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
           if (this.sees(ctx, x, z, job.roomMid) && (!job.wait || cost < job.wait.cost)) job.wait = { x, z, cost };
         }
       }
-      const searchMs = typeof performance !== 'undefined' ? performance.now() - t0 : 0;
       if (rays > this.stats.indoorRaysPerStepMax) this.stats.indoorRaysPerStepMax = rays;
-      if (searchMs > this.stats.indoorSearchMsMax) this.stats.indoorSearchMsMax = searchMs;
       if (job.idx >= TOTAL) {
         job.found.sort((a, b) => a.cost - b.cost);
         const picked: { x: number; z: number }[] = [];
@@ -1673,9 +1670,13 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         this.indoorForP = { ...job.p };
         this.indoorNextAt = ctx.time + 1.0;
         const k = `${Math.round(job.p.x)},${Math.round(job.p.z)}`;
-        if (picked.length > 0 || !this.indoorCache.has(k)) {
-          this.indoorCache.set(k, { spots: picked.map((q) => ({ ...q })), wait: this.indoorWait ? { ...this.indoorWait } : null });
-        }
+        const prev = this.indoorCache.get(k);
+        const passes = (prev?.passes ?? 0) + 1;
+        this.indoorCache.set(k, {
+          spots: picked.length > 0 ? picked.map((q) => ({ ...q })) : (prev?.spots ?? []),
+          wait: this.indoorWait ? { ...this.indoorWait } : (prev?.wait ?? null),
+          passes,
+        });
         this.indoorJob = null;
       }
     }
