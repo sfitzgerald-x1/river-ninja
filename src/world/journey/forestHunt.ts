@@ -22,6 +22,7 @@ import { Heightfield } from '../../core/terrain';
 import type { PostStretchJob } from '../ascent/journey';
 import { dropWithin } from './forestLoop';
 import { FOREST_DESIGN } from './forestHunt.design';
+import { discsAlong, PATH_CLEAR_ON } from './pathClear';
 import { smoothWay } from './smoothWay';
 import type { LegStructures } from './types';
 
@@ -554,6 +555,13 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     replaced('solid', s.id, 'removed');
   }
   level.solids = level.solids.filter((s) => !scattered.includes(s));
+  // THE BROOK's OLD BRIDGE still stands in the hunt's ground and is no trail of it: open from edge to edge, what the clearings leave of it
+  const clearings = [...FOREST_DESIGN.nodes.filter((n) => n.kind !== 'glade').map((n) => ({ x: at.get(n.id)![0], z: at.get(n.id)![1], r: n.r })), ...FOREST_DESIGN.opens];
+  const bridges = PATH_CLEAR_ON.on ? (level.paths ?? []).filter((p) => p.leg === 4 && p.id === 'brook-bridge') : [];
+  const overBridge = bridges
+    .flatMap((p) => discsAlong(p.points.map((q) => [q.x, q.z] as const), p.width))
+    .map(([x, z, r]) => ({ x, z, r }))
+    .filter((d) => !clearings.some((c) => Math.hypot(c.x - d.x, c.z - d.z) + d.r <= c.r));
   level.hunts = [
     ...(level.hunts ?? []).filter((h) => h.id !== F.id && h.id !== F.rim.id),
     {
@@ -563,7 +571,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
       trailHalf: F.trailHalf,
       // (the user: thick bamboo off the trails slows him — `shared/growth.ts` reads it: everything off the trails, clearings and glade)
       denseOffTrail: true,
-      clearings: [...FOREST_DESIGN.nodes.filter((n) => n.kind !== 'glade').map((n) => ({ x: at.get(n.id)![0], z: at.get(n.id)![1], r: n.r })), ...FOREST_DESIGN.opens].map((n) => ({ pos: { x: n.x, y: feetY(n.x, n.z), z: n.z }, radius: n.r })),
+      clearings: [...clearings, ...overBridge].map((n) => ({ pos: { x: n.x, y: feetY(n.x, n.z), z: n.z }, radius: n.r })),
       glades: [{ pos: { x: GLADE.x, y: feetY(GLADE.x, GLADE.z), z: GLADE.z }, radius: GLADE.r }],
     },
     // THE EAST RIM's THICK BAMBOO (the lead: nothing open there to run up on for a jump over the gorge). Growth only: it names
