@@ -24,6 +24,7 @@ import { bridgeBorders } from './gateBridge';
 import { caneBarrier } from './forestLoop';
 import { huntFloor, plantFloor, snowFloor } from './forestFloor';
 import { forestCanes } from './forestCanes';
+import { looseSlope, mountainside, woodsOn } from './mountainside';
 import { trodden } from './trodden';
 import { forestWay } from './furrow';
 import { snowBanks } from './snowBanks';
@@ -204,8 +205,10 @@ export class InkWorldRenderer implements WorldRenderer {
     if (mountainLeg) wash.defines.DRIFT_LEDGE = 1;
     if (level.paths?.some(p => p.id === 'thousand-gates-paving')) wash.defines.AUTUMN_BANK = 1;
     if (level.farTerrain?.length) wash.defines.VALLEY_RIM = 1;
+    const woods=woodsOn();
     if (level.paths?.some(p=>p.id==='sakura-maze')) {
       wash.defines.SAKURA_MAZE=1;
+      if(woods)wash.defines.WOODED_BANK=1;
       const wood=new T.Box2();
       for(const d of level.decor) if(d.kind==='blossom' && (d.tag==='sakura-trail'||d.tag==='sakura-wall')) {
         const {x,z}=d.pos,r=6*d.scale;
@@ -512,8 +515,10 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const d of shoots) batch(d.pos,f=>f.litter(youngCane(d,terrain),true),true);
     if(shoots.length) for(const drift of mixedDrifts(level.decor,terrain,paths))
       batch(drift.pos,f=>f.litter(drift.geometry,true),true);
-    const planted=court||shoots.length?{...level,decor:level.decor.filter(d=>
-      !isShoot(d) && (d.kind!=='grass'||d.tag||!paved(d.pos)))}:level;
+    const hills=woods?mountainside(level,terrain,paths):[];
+    for(const stand of hills)this.root.add(stand);
+    const planted=court||shoots.length||hills.length?{...level,decor:level.decor.filter(d=>
+      !(hills.length&&looseSlope(d)) && !isShoot(d) && (d.kind!=='grass'||d.tag||!paved(d.pos)))}:level;
     // The dedicated trees include their own trunks. Exclude the elder only
     // from generic planting; leave the shared well and weather cover intact.
     const forest=memorials||memorial ? {...planted,
