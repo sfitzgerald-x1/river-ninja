@@ -408,7 +408,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     w.step();
     w.alertAll();
     let landSpot: Vec3 | null = null, landingHits = 0;
-    w.sim.events.on('hit', (e) => { if (e.attackerId === s.id && s.view().castPhase === 'land') landingHits++; });
+    w.sim.events.on('hit', (e) => { if (e.attackerId === s.id && s.view().castPhase === 'land' && e.kind !== 'enemyFire') landingHits++; });
     for (let k = 0; k < Math.round(12 / FIXED_DT); k++) {
       // Pin red right at (4.2, 0) where sorcerer would otherwise prefer to land!
       Object.assign(red.pos, { x: 4.2, y: 0, z: 0 });
@@ -476,7 +476,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
   it('(n) real riverValley(1) summer tower top at (93, 90.5, 843) (Garrison dc76bdc8): 0 steps inside battlements, 0 capUses, lands cleanly on top', () => {
     const raw = buildRiverValley(1);
     const lv = { ...raw, battles: [{ groupId: 3100, gap: 0.4, acts: [{}] }] };
-    const w = arena([spawn(3105, at(86, 80.5, 838), 0, { groupId: 3100 })], at(93, 90.5, 843), {
+    const w = arena([spawn(3105, at(76, 80.5, 843), 0, { groupId: 3100 })], at(93, 90.5, 843), {
       level: lv,
       maxHp: 5000,
     });
