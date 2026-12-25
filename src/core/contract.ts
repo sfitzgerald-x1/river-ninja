@@ -1970,8 +1970,8 @@ export interface HudView {
   } | null;
   /** Seconds left before leaving a battle's ground resets it (shown from the 2nd second outside as "Return to the fight" with a brush stroke beneath it; null/absent when inside or before 1 s). `warning`: on a battle's outer strip (Battle.strip), where the sign shows from the first step while the clock stands still. */
   battleAway?: { left: number; of: number; warning?: boolean } | null;
-  /** A battle that begins on a mark has started over while he lives: "Return to the seal", in the place of `battleAway`, until he steps on it. `pos`: the mark's middle. null/absent: as ever. */
-  battleReturn?: { pos: Vec3 } | null;
+  /** A battle that begins on a mark has started over while he lives: "Return to the seal", in the place of `battleAway`, until he steps on it. `pos`: the mark's middle; `hidden`: something solid covers it, so it counts as out of his picture. null/absent: as ever. */
+  battleReturn?: { pos: Vec3; hidden?: boolean } | null;
 }
 
 // ---------------------------------------------------------------------------

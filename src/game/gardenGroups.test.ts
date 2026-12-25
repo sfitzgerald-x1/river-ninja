@@ -796,5 +796,16 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     const done = page(emptySave({ gardenSeasons: 4 }));
     done.garden.onReset?.(G);
     expect(done.garden.returnToSeal, 'empty once all four seasons are won').toBeNull();
+
+    // Solid occlusion (`hidden`, 4 Hz lineOfSight from camera ~2 m over feet to 0.3 m over seal; Garrison b3bc5310):
+    // From winter's sand garden (-40, 80, 871) looking toward the seal -> hidden: true; from (12, 79.7, 875) -> hidden: false.
+    const occ = page();
+    occ.garden.onReset?.(G);
+    const fromWinter = occ.garden.returnToSealFor({ x: -40, y: 82, z: 871 }, 1.0);
+    expect(fromWinter?.hidden, 'covered from winter sand garden (-40, 80, 871)').toBe(true);
+    // Within 0.25 s window keeps cached answer
+    expect(occ.garden.returnToSealFor({ x: 12, y: 81.7, z: 875 }, 1.1)?.hidden, '4 Hz cache holds within 0.25 s').toBe(true);
+    // Past 0.25 s refreshes -> clear line of sight from (12, 79.7, 875)
+    expect(occ.garden.returnToSealFor({ x: 12, y: 81.7, z: 875 }, 1.3)?.hidden, 'clear from (12, 79.7, 875)').toBe(false);
   }, T);
 });

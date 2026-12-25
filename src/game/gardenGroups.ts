@@ -164,6 +164,8 @@ export interface GardenGroupsBattle extends GardenBattle {
   readonly pagodaOpen: boolean | 'closing';
   /** Non-null after a live garden restart (`onReset` while alive) until the player steps back on the seal/mark; null after death, reload, during any entrance, or once all four seasons are won (Garrison deb03081). */
   readonly returnToSeal: { pos: Vec3 } | null;
+  /** Same as `returnToSeal`, adding `hidden` (sampled at 4 Hz via `lineOfSight` from `camPos` to 0.3 m over the seal, ignoring leaves; Garrison b3bc5310). */
+  returnToSealFor(camPos: Vec3, now: number): { pos: Vec3; hidden: boolean } | null;
   doorState(group: Season): DoorState;
   /** After a death has put the level's people back (worldReset.ts does so AFTER `rewind`): the keepers of the seasons he has won go again. */
   settle(): void;
@@ -203,7 +205,10 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     y: sim.physics.groundHeight(GARDEN_SEAL_XZ.x, GARDEN_SEAL_XZ.z, openingFromPlan(sim.level).seal.y + 1).y,
     z: GARDEN_SEAL_XZ.z,
   };
+  const sealTarget: Vec3 = { x: sealPos.x, y: sealPos.y + 0.3, z: sealPos.z };
   let needReturn = false;
+  let sealHidden = false;
+  let sealCheckedAt = -Infinity;
   const battle = sim.level.battles?.find((b) => b.groupId === groupId);
   if (!battle?.acts || battle.acts.length !== SEASONS.length) throw new Error("the garden's groups: their battle is not on this level (placeGardenGroups comes first)");
   const acts = battle.acts;
@@ -1471,6 +1476,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   function startOver(liveRestart = false): void {
     cancelEntrance();
     needReturn = liveRestart && !!sim.player?.alive() && wonSeasons < SEASONS.length;
+    sealCheckedAt = -Infinity;
     signs = [];
     leads.clear();
     choosing = [];
@@ -1525,6 +1531,14 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     },
     get returnToSeal() {
       return needReturn && !entrance.active && !entrance.chaining && wonSeasons < SEASONS.length && !!sim.player?.alive() ? { pos: copy3(sealPos) } : null;
+    },
+    returnToSealFor(camPos, now) {
+      if (!(needReturn && !entrance.active && !entrance.chaining && wonSeasons < SEASONS.length && !!sim.player?.alive())) return null;
+      if (now - sealCheckedAt >= 0.25 - 1e-9 || now < sealCheckedAt) {
+        sealCheckedAt = now;
+        sealHidden = !sim.physics.lineOfSight(camPos, sealTarget);
+      }
+      return { pos: copy3(sealPos), hidden: sealHidden };
     },
     get pagodaLit() {
       return lit;
