@@ -138,7 +138,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
       if (inPostCast) {
         postCastT += FIXED_DT;
         if (relY <= 0.85 && distXZ(w.player.pos, s.pos) <= 3.0) windowLowSec += FIXED_DT;
-        if (postCastT >= 3.5 || act === 'charge') {
+        if (postCastT >= 6.0 || (postCastT > 0.5 && s.view().castPhase !== 'land') || act === 'charge') {
           if (windowLowSec < minLowPerCast) minLowPerCast = windowLowSec;
           inPostCast = false;
         }
@@ -544,4 +544,40 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
       expect(s.stats.windowCapUses, `${label}: 0 safety-cap timeouts`).toBe(0);
     }
   }, 30_000);
+
+  it('(p) view().exposed & exposedLeft are up ONLY while low at spot (counts down to 0), false while flying in & outside windows (Lead 4e59b231)', () => {
+    const w = arena([spawn(3105, at(13, 0, 0), -Math.PI / 2, { groupId: 71 })], at(0, 0, 0), {
+      level: gardenLevel(true),
+      maxHp: 5000,
+    });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    let expSteps = 0, flyInLandSteps = 0, badFlyInExp = 0, badOutsideExp = 0, prevLeft = Infinity, nonMono = 0, minLeftSeen = Infinity;
+    for (let k = 0; k < Math.round(14 / FIXED_DT); k++) {
+      w.step(scriptedInput([], [], [], yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z })));
+      const v = s.view();
+      const inLand = v.castPhase === 'land';
+      if (inLand && !v.exposed) flyInLandSteps++;
+      if (v.exposed) {
+        expSteps++;
+        if (!inLand) badOutsideExp++;
+        const sp = (s as unknown as { windowSpot: Vec3 | null }).windowSpot;
+        if (sp && (distXZ(s.pos, sp) > 1.05 || s.pos.y - sp.y > 0.9)) badFlyInExp++;
+        const left = v.exposedLeft ?? -1;
+        if (left > prevLeft + 1e-6) nonMono++;
+        prevLeft = left;
+        if (left < minLeftSeen) minLeftSeen = left;
+      } else {
+        prevLeft = Infinity;
+      }
+    }
+    console.log(`[gardenWindow] (p) exposed/exposedLeft: expSteps=${expSteps}, flyInLandSteps=${flyInLandSteps}, badFlyInExp=${badFlyInExp}, badOutsideExp=${badOutsideExp}, nonMono=${nonMono}, minLeft=${minLeftSeen.toFixed(3)}s`);
+    expect(expSteps, 'exposed true for ~2.0 s low window').toBeGreaterThanOrEqual(110);
+    expect(flyInLandSteps, 'exposed is false while flying in during castPhase=land').toBeGreaterThan(0);
+    expect(badFlyInExp, 'never exposed before reaching low at spot').toBe(0);
+    expect(badOutsideExp, 'never exposed outside a window').toBe(0);
+    expect(nonMono, 'exposedLeft counts down monotonically').toBe(0);
+    expect(minLeftSeen, 'exposedLeft counts down to near 0').toBeLessThanOrEqual(0.05);
+  });
 });

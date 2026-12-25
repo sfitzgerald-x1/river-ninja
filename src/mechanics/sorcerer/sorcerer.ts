@@ -2841,7 +2841,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       ...((charging || leaving) && this.spell
         ? { castPattern: this.spell, castPhase: leaving ? ('release' as const) : ('charge' as const), castT: t, ...(this.castAt ? { castAim: yawToward(this.pos, this.castAt) } : {}) }
         : this.windowLeft > 0
-          ? { castPhase: 'land' as const, castT: clamp(1 - this.windowLeft / 2.0, 0, 1) }
+          ? {
+              castPhase: 'land' as const,
+              castT: clamp(1 - this.windowLeft / 2.0, 0, 1),
+              ...(this.windowReached ? { exposed: true, exposedLeft: this.windowLeft } : {}),
+            }
           : {}),
     };
   }
