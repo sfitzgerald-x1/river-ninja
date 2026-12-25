@@ -85,7 +85,7 @@ describe('Lady of the Leaves StallClock Steps 1-3 (Lead f11bc9c9 + 3ff39bca)', (
   });
 
   it('2. Step 2 -> 3 s quiet -> Step 3 ground-floor burst ONLY (player staring into wall so Step 1 returns null): step2>=1, wait>=3s, step3>=1, only burst (0 wave), mark in picture', () => {
-    const wall = box3(-2.5, 0, -18, -1.5, 14, 18);
+    const wall = box3(-1.8, 0, -18, -0.8, 14, 18);
     const lv = autumnGround([wall]);
     const d = duel(at(0, 0, 0), at(10, 0, 0), {
       level: lv,
@@ -128,7 +128,7 @@ describe('Lady of the Leaves StallClock Steps 1-3 (Lead f11bc9c9 + 3ff39bca)', (
   });
 
   it('3. camera turned to Lady within 3 s of Step 2: zero Step 3, casts normally as Step 1', () => {
-    const wall = box3(-2.5, 0, -18, -1.5, 14, 18);
+    const wall = box3(-1.8, 0, -18, -0.8, 14, 18);
     const lv = autumnGround([wall]);
     const d = duel(at(0, 0, 0), at(10, 0, 0), {
       level: lv,
