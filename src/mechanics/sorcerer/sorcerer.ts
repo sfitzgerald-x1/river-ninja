@@ -1987,13 +1987,14 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const waitingStep3 = this.step2At > -Infinity && ctx.time < this.step2At + 3.0 - 1e-6;
       const standing = this.waiting === 'no spell' || this.waiting === 'sight' || this.waiting === 'canopy' || this.waiting === 'line';
       if (!waitingStep3 && this.aware === 'alert' && this.stallClock.step(ctx.dt, castDue, standing, false)) {
-        const step1 = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4);
-        if (step1) {
+        const raw1 = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4);
+        const step1 = raw1 && wholeOnScreen(ctx, raw1) ? raw1 : null;
+        if (step1 && this.stallClock.attempt <= 1) {
           this.step2At = -Infinity;
           this.stats.stallWarps++;
           this.vanish(ctx, step1);
         } else {
-          const step2 = this.warpSpotNearView(ctx, P, SORCERER.fan.near) ?? this.warpSpotNearView(ctx, P, 4);
+          const step2 = this.warpSpotNearView(ctx, P, SORCERER.fan.near) ?? this.warpSpotNearView(ctx, P, 4) ?? raw1;
           if (step2) {
             this.stats.stallWarps++;
             this.stats.step2Warps++;
