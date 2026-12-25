@@ -62,6 +62,28 @@ it('keeps every column visible even when the forest textures fail',()=>{
   clean(root);
 },15000);
 
+it('opens on the first chase frame behind the pond cherry, without cutting the whole north arm',async()=>{
+  await stubForestAssets();
+  const kit=await readForest().finally(()=>vi.unstubAllGlobals());
+  const cover=new BodyCover(),root=new T.Group(),fade=new FoliageFade(undefined,cover.strength);
+  const update=gardenWoods(level,fade,root,kit,cover)!;
+  const shot=(x:number,z:number,yaw:number,expected:number)=>{
+    const y=83.601,lens=new T.Vector3(x-6.298*Math.sin(yaw)-.45*Math.cos(yaw),y+3.108,z-6.298*Math.cos(yaw)+.45*Math.sin(yaw));
+    update(lens);
+    cover.update(lens,undefined,0);
+    const player={pos:{x,y,z},height:1.7} as CharacterView;
+    for(let i=0;i<=120;i++) {
+      cover.update(lens,player,1/60);
+      expect(fade.strength.value).toBe(expected);
+    }
+  };
+  try {
+    shot(52,885.94,1.727,1); // hanging spray between the lens and the ninja
+    shot(52.4,885.94,1.727,0); // one step beyond it: partial cover only
+    shot(58,886,Math.PI/2,0);
+  } finally { clean(root);kit.dispose(); }
+},15000);
+
 it('waits for body cover beside the spring gate, with or without the forest kit',async()=>{
   await stubForestAssets();
   const kit=await readForest().finally(()=>vi.unstubAllGlobals());
@@ -81,10 +103,13 @@ it('waits for body cover beside the spring gate, with or without the forest kit'
         expect(cover.hits).toBe(0);
         expect(shot(70,893,1,true)).toBe(1); // first warning frame
         expect(shot(70,893,1)).toBe(0);
-        expect(shot(71.96,895.1,23)).toBe(0);
+        // Approach the moved cherry without jumping the camera by >3 m.
+        expect(shot(72,894,1)).toBe(0);
+        expect(shot(73.56,895.1,23)).toBe(0);
         expect(cover.hits).toBe(16);
-        expect(shot(71.96,895.1,1)).toBeGreaterThan(0);
-        expect(shot(71.96,895.1,12)).toBe(1);
+        expect(shot(73.56,895.1,1)).toBeGreaterThan(0);
+        expect(shot(73.56,895.1,12)).toBe(1);
+        expect(shot(72,894,1)).toBe(1);
         expect(shot(70,893,31)).toBe(0);
         // Views east along the raised walk: the hanging grafts obscure
         // the western arm, but there is clear air on the high platform.

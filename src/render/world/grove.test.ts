@@ -67,7 +67,7 @@ it('opens for the first attack warning even before a phantom materializes, not f
   expect(grove.fade.chest.value.w).toBe(0);
   expect(grove.fade.survey.value).toBe(false);
   camera.userData.cinematic=false;
-  expect(frame(phantom),'no stale opening after a cut').toBe(0);
+  expect(frame(phantom),'freshly sampled full cover on the return frame').toBe(1);
   expect(frame({...phantom,telegraph:'leap'})).toBe(1);
   grove.update(camera.clone(),1/60,[player]);
   expect(grove.bodyCover.strength.value).toBe(1);
