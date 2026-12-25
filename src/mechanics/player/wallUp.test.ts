@@ -168,8 +168,27 @@ describe('wall Space favors climbing a valid ledge above over kicking off backwa
     const b = run(true);
     expect(b.trace, 'affordances() every step is bit-for-bit identical to never calling it').toEqual(a.trace);
     const perCallMs = b.hintCalls > 0 ? b.hintMs / b.hintCalls : 0;
-    console.log(`WALL_HINT_COST: wallCalls=${b.hintCalls}, totalMs=${b.hintMs.toFixed(3)}, perCallMs=${perCallMs.toFixed(4)}`);
+    // Measure deterministic physics-query count per affordances() call on a wall (no wall-clock assertion)
+    const rQ = rig({ x: 0, y: 0, z: 3.6 }, { yaw: 0, level: flatLevel([wall]) });
+    let queriesPerCall = 0;
+    for (let k = 0; k < 45; k++) {
+      const pr: ('jump')[] = k === 2 ? ['jump'] : [];
+      const down: ('forward' | 'jump')[] = k >= 2 && k < 14 ? ['forward', 'jump'] : ['forward'];
+      rQ.step(inp({ yaw: 0, down, pressed: pr }));
+      if (rQ.p.motor.mode === 'wallRun' || rQ.p.motor.mode === 'wallSlide') {
+        const ph = rQ.sim.physics;
+        const origQ = ph.querySolids.bind(ph);
+        let q = 0;
+        ph.querySolids = ((box) => { q++; return origQ(box); }) as typeof ph.querySolids;
+        rQ.p.motor.affordances(inp({ yaw: 0, down: ['forward'] }), { physics: ph } as never);
+        ph.querySolids = origQ;
+        queriesPerCall = q;
+        break;
+      }
+    }
+    console.log(`WALL_HINT_COST: wallCalls=${b.hintCalls}, totalMs=${b.hintMs.toFixed(3)}, perCallMs=${perCallMs.toFixed(4)}, queriesPerCall=${queriesPerCall}`);
     expect(b.hintCalls).toBeGreaterThan(0);
-    expect(perCallMs, 'wall affordance cost well under Mobile frame budget').toBeLessThan(1.0);
+    expect(queriesPerCall, 'bounded physics queries per wall affordances() call').toBeGreaterThan(0);
+    expect(queriesPerCall).toBeLessThanOrEqual(25);
   });
 });

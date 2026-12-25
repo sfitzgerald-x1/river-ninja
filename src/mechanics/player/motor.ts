@@ -3533,20 +3533,15 @@ export class Motor implements MotorView {
     // Favor climbing a valid ledge above over kicking backwards off a wall (user, 25 Dec):
     // during a vertical `runUp`, `kickedSame` is already true so a normal `kick()` adds 0 height and only throws him
     // backwards; if he is pushing into the wall (or neutral) and a valid ledge lies above, boost straight UP instead.
-    if (k.d.allowParkour && this.mode === 'wallRun' && this.runUp && this.kickLog.length <= 1 && this.wantsWallUp(n, k.wish, k.wishMag)) {
-      const capLeft = Math.max(0, this.kickBaseY + LOCAL.liftCap - this.pos.y);
-      const djApex = (MOVE.doubleJumpSpeed * MOVE.doubleJumpSpeed) / (2 * MOVE.gravity);
-      const remRise = this.airJumpAvailable && this.kickLog.length <= 1
-        ? Math.min(djApex, capLeft)
-        : Math.max(0.5, Math.min(2.2, capLeft));
-      if (remRise > 0.05 && this.ledgeAbove(n, remRise)) {
-        if (this.airJumpAvailable && this.kickLog.length <= 1) {
+    if (k.d.allowParkour && this.mode === 'wallRun' && this.runUp) {
+      const plan = this.wallUpPlan(n, this.attachSolid, k.wish, k.wishMag);
+      if (plan) {
+        if (plan.kind === 'dj') {
           this.leaveWall(n);
           this.airJumpAvailable = false;
           this.vel.x = -n.x * 1.2;
           this.vel.z = -n.z * 1.2;
-          const upV = Math.min(MOVE.doubleJumpSpeed, Math.sqrt(2 * MOVE.gravity * remRise));
-          this.jump(upV, 'double', true);
+          this.jump(Math.min(MOVE.doubleJumpSpeed, Math.sqrt(2 * MOVE.gravity * plan.rise)), 'double', true);
         } else {
           this.jumpPending = false; // let the ongoing wallRunUp finish carrying him up into the ledge
         }
@@ -3608,18 +3603,30 @@ export class Motor implements MotorView {
     return true;
   }
 
+  /** Single source of truth for BOTH steering and rise math when Space is pressed on a wall (shared by `wallSpace()`,
+   *  `kick()`, and `wouldWallUp()` / HUD affordances so the hint and the move can never disagree). */
+  private wallUpPlan(n: Vec3, solid: Solid | null, wish: Vec3, wishMag: number): { kind: 'hop' | 'dj' | 'keepRun'; rise: number } | null {
+    if (!this.wantsWallUp(n, wish, wishMag)) return null;
+    const capLeft = Math.max(0, this.kickBaseY + LOCAL.liftCap - this.pos.y);
+    const djApex = (MOVE.doubleJumpSpeed * MOVE.doubleJumpSpeed) / (2 * MOVE.gravity);
+    const canDj = this.airJumpAvailable && this.kickLog.length <= 1;
+    if (this.mode === 'wallRun' && this.runUp) {
+      if (this.kickLog.length > 1) return null;
+      const remRise = canDj ? Math.min(djApex, capLeft) : Math.max(0.5, Math.min(2.2, capLeft));
+      if (remRise > 0.05 && this.ledgeAbove(n, remRise)) return { kind: canDj ? 'dj' : 'keepRun', rise: remRise };
+      return null;
+    }
+    const rise = this.kickedSame(solid, n) ? 0 : Math.min(LOCAL.kickApex, capLeft);
+    if (rise > 0.05 && this.ledgeAbove(n, rise)) return { kind: 'hop', rise };
+    const djRise = canDj ? Math.min(djApex, capLeft) : 0;
+    if (djRise > rise && djRise > 0.05 && this.ledgeAbove(n, djRise)) return { kind: 'dj', rise: djRise };
+    return null;
+  }
+
   /** True if pressing Space right now on this wall would climb up onto a valid ledge above rather than kick away. */
   private wouldWallUp(input: InputState): boolean {
     const wish = moveDirWorld(input.move, input.cameraYaw);
-    const n = this.attachN;
-    if (!this.wantsWallUp(n, wish, lenXZ(wish))) return false;
-    const capLeft = Math.max(0, this.kickBaseY + LOCAL.liftCap - this.pos.y);
-    const djApex = (MOVE.doubleJumpSpeed * MOVE.doubleJumpSpeed) / (2 * MOVE.gravity);
-    const rise = this.kickedSame(this.attachSolid, n) ? 0 : Math.min(LOCAL.kickApex, capLeft);
-    const maxRise = this.mode === 'wallRun' && this.runUp
-      ? (this.airJumpAvailable && this.kickLog.length <= 1 ? Math.min(djApex, capLeft) : Math.max(0.5, Math.min(2.2, capLeft)))
-      : Math.max(rise, this.airJumpAvailable && this.kickLog.length <= 1 ? Math.min(djApex, capLeft) : 0);
-    return maxRise > 0.05 && this.ledgeAbove(n, maxRise);
+    return this.wallUpPlan(this.attachN, this.attachSolid, wish, lenXZ(wish)) !== null;
   }
 
   /** True if a valid, reachable, unblocked ledge lies directly above on this wall within `rise` (same rules as ledgeAhead). */
@@ -3636,24 +3643,19 @@ export class Motor implements MotorView {
     const rise = this.kickedSame(solid, n) ? 0 : Math.min(LOCAL.kickApex, this.kickBaseY + LOCAL.liftCap - this.pos.y);
     const height = rise > 0.05;
     let hopUp = false;
-    if (this.wantsWallUp(n, k.wish, k.wishMag)) {
-      const capLeft = Math.max(0, this.kickBaseY + LOCAL.liftCap - this.pos.y);
-      const djRise = this.airJumpAvailable && this.kickLog.length <= 1
-        ? Math.min((MOVE.doubleJumpSpeed * MOVE.doubleJumpSpeed) / (2 * MOVE.gravity), capLeft)
-        : 0;
-      if (height && this.ledgeAbove(n, rise)) {
-        hopUp = true;
-      } else if (djRise > rise && djRise > 0.05 && this.ledgeAbove(n, djRise)) {
-        // Player double-tapped Space early against a wall with a reachable ledge above: spend the unspent double jump
-        // straight UP along the wall (clamped to liftCap) instead of throwing him backwards off it.
-        this.leaveWall(n);
-        this.airJumpAvailable = false;
-        this.vel.x = -n.x * 1.2;
-        this.vel.z = -n.z * 1.2;
-        const upV = Math.min(MOVE.doubleJumpSpeed, Math.sqrt(2 * MOVE.gravity * djRise));
-        this.jump(upV, 'double', true);
-        return;
-      }
+    const plan = this.wallUpPlan(n, solid, k.wish, k.wishMag);
+    if (plan?.kind === 'hop') {
+      hopUp = true;
+    } else if (plan?.kind === 'dj') {
+      // Player double-tapped Space early against a wall with a reachable ledge above: spend the unspent double jump
+      // straight UP along the wall (clamped to liftCap) instead of throwing him backwards off it.
+      this.leaveWall(n);
+      this.airJumpAvailable = false;
+      this.vel.x = -n.x * 1.2;
+      this.vel.z = -n.z * 1.2;
+      const upV = Math.min(MOVE.doubleJumpSpeed, Math.sqrt(2 * MOVE.gravity * plan.rise));
+      this.jump(upV, 'double', true);
+      return;
     }
     if (hopUp) {
       // Upward hop along the wall toward the reachable ledge above (same kick budget as kick(), zero extra reach;
