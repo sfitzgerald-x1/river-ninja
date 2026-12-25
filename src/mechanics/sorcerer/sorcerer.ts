@@ -1208,10 +1208,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const baseY = this.windowSpot ? this.windowSpot.y : this.floor(ctx, this.pos.x, this.pos.z);
       const atSpot = !this.windowSpot || distXZ(this.pos, this.windowSpot) <= 1.0;
       const reached = atSpot && this.pos.y - baseY <= 0.85;
-      if (!reached && this.windowSpot) {
+      if (reached) this.windowReached = true;
+      if (!this.windowReached && this.windowSpot) {
         const dSpot = distXZ(this.pos, this.windowSpot);
-        if (dSpot < this.windowBestDist - 0.15) { this.windowBestDist = dSpot; this.windowStallFor = 0; }
-        else if (dSpot > 0.6) { this.windowStallFor += dt; }
+        const climbingToRim = this.windowSpot.y > this.floor(ctx, this.pos.x, this.pos.z) + 2.0 && this.pos.y < this.windowSpot.y + 1.5;
+        if (dSpot < this.windowBestDist - 0.15 || climbingToRim) { this.windowBestDist = Math.min(this.windowBestDist, dSpot); this.windowStallFor = 0; }
+        else if (dSpot > 1.0) { this.windowStallFor += dt; }
         if (this.windowStallFor >= 0.5 - 1e-6) this.windowLeft = 0;
       }
       if (this.windowLeft > 0) {
@@ -2122,6 +2124,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.windowCapped = false;
     this.windowBestDist = distXZ(this.pos, best);
     this.windowStallFor = 0;
+    this.windowReached = false;
     this.windowHpStart = this.health.hp;
     this.windowSpot = { x: best.x, y: best.y, z: best.z };
   }
@@ -2678,6 +2681,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private windowCapped = false;
   private windowBestDist = Infinity;
   private windowStallFor = 0;
+  private windowReached = false;
   /** (Lead 126e337f, deckY only) s blocked (vel < 0.3) while holding a heading -> pick fresh deckGlide bearing at 0.6 s. */
   private deckBlockedFor = 0;
   private deckCruiseUntil = -Infinity;
@@ -2730,11 +2734,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.windowLeft > 0 &&
       this.windowSpot !== null &&
       this.windowSpot.y > g + 2.0 &&
-      (ctx.physics.querySolids(bodyBox({ pos: { x: this.pos.x, y: this.windowSpot.y + 0.5, z: this.pos.z }, radius: R + 0.15, height: H })).length > 0 ||
-        !ctx.physics.lineOfSight(
-          { x: this.pos.x, y: this.windowSpot.y + 0.9, z: this.pos.z },
-          { x: this.windowSpot.x, y: this.windowSpot.y + 0.9, z: this.windowSpot.z },
-        ));
+      (distXZ(this.pos, this.windowSpot) > 1.2 ||
+        ctx.physics.querySolids(bodyBox({ pos: { x: this.pos.x, y: this.windowSpot.y + 0.5, z: this.pos.z }, radius: R + 0.15, height: H })).length > 0);
     const free = this.windowLeft > 0 ? Math.max(g, this.windowSpot ? this.windowSpot.y : g) + (winApproach ? 1.8 : 0.5) : g + this.raised + this.lift - this.dip;
     const ceilBase = this.windowLeft > 0 && this.windowSpot ? Math.max(g, this.windowSpot.y) : g;
     const y = Math.min(free, this.ceiling(ctx, ceilBase));

@@ -482,7 +482,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     let raw;
     try { raw = buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = shipped; }
     const lv = { ...raw, battles: [{ groupId: 3100, gap: 0.4, acts: [{}] }] };
-    const w = arena([spawn(3105, at(82, 82.0, 843), 0, { groupId: 3100 })], at(93, 90.5, 843), {
+    const w = arena([spawn(3105, at(76, 80.5, 843), 0, { groupId: 3100 })], at(93, 90.5, 843), {
       level: lv,
       maxHp: 5000,
     });
