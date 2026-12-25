@@ -258,13 +258,19 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(p.warned, 'nobody warns in the grace').toEqual([]);
     expect(garden.entrance.seenIds(), 'unified spring entrance is seen').toEqual([LEAP]);
 
-    // HALF HIS HEALTH: clear the walk crowd for maxAlive slots, then drop him to half -> four more reds over the wall
+    // HALF HIS HEALTH (#1008 maxAlive = 16 cap): 3 of 4 HALF_REDS come, 16 of spring's people are up, the 4th waits until one bandit falls (Garrison d9f62cda)
+    const OTHER_KEEPERS = new Set([3110, 3084, 3080]);
+    const springUp = (): number => sim.actors.filter((a) => a.faction === 'enemy' && a.hp() > 0 && !OTHER_KEEPERS.has(a.id)).length;
     p.fell(TWELVE);
     p.until(() => {
       const him = p.enemy(BERSERKER)!;
       if (him.hp() > him.maxHp() * 0.5) p.strike(BERSERKER, him.maxHp() * 0.1);
-      return HALF_REDS.every((id) => p.came.some((s) => s.id === id));
-    }, 60, 'four more come');
+      return HALF_REDS.filter((id) => p.came.some((s) => s.id === id)).length === 3 && springUp() === 16;
+    }, 60, 'three of four HALF_REDS come and cap at 16 up');
+    for (let n = 0; n < 30; n++) p.step();
+    expect([springUp(), HALF_REDS.filter((id) => p.came.some((s) => s.id === id)).length], 'fourth waits under maxAlive 16').toEqual([16, 3]);
+    p.fell([3123]);
+    p.until(() => HALF_REDS.every((id) => p.came.some((s) => s.id === id)), 15, 'fourth HALF_REDS arrives once a bandit falls');
     expect(p.living([LIEUTENANT]), 'the lieutenant waits for his fall').toEqual([]);
     p.fell([...GATE_REDS, ...WALL_REDS, ...HALF_REDS]);
 
