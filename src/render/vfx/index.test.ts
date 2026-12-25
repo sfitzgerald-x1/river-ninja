@@ -349,6 +349,24 @@ const runner = (anim: CharacterView['anim'], speed: number, grounded = true) => 
   kind: 'player', id: 1, pos: v3(0, 0, -6.5), anim, vel: v3(0, 0, -speed), height: 1.7, hp: 5, grounded,
 } as CharacterView);
 
+it('kicks the existing render camera only for a full player release', () => {
+  for (const level of [1, 2, 3]) {
+    const { scene, vfx, bus } = harness();
+    const actor = { ...runner('cast', 0), yaw: 0 };
+    scene.userData.fireCharge = { holding: true, level, progress: 1 };
+    scene.userData.breathPalm = new T.Vector3(.5, 1.5, -6.5);
+    vfx.update(.03, [actor], .03);
+    expect(vfx.shakeOffset().length()).toBe(0);
+    scene.userData.fireCharge = undefined;
+    bus.emit('throw', { kind: 'fireBolt', ownerId: 1, projectileId: 82, vel: v3(0, 0, 24), pos: v3(0, 1, -6.5) });
+    vfx.update(.016, [actor], .046);
+    expect(vfx.shakeOffset().length() > 0).toBe(level === 3);
+    vfx.update(.15, [actor], .196);
+    expect(vfx.shakeOffset().length()).toBe(0);
+    vfx.dispose();
+  }
+});
+
 it('reads the palm published before VFX and clears both charge and draw on level reload', () => {
   const { scene, vfx } = harness();
   const actor = { ...runner('cast', 0), yaw: 0 };

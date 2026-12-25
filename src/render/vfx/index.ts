@@ -1832,7 +1832,7 @@ export class InkVfx implements VfxSystem {
             const s = this.stroke('handoff', e.pos, 0.22, e.ownerId);
             empressPalm(thrower.pos, thrower.yaw ?? 0, s.from);
           }
-          if (player) this.breath?.launch(e.projectileId, e.pos);
+          if (player && this.breath?.launch(e.projectileId, e.pos, e.vel) === 3) this.shake(.29);
           return;
         }
         this.fireBolts.delete(e.projectileId);

@@ -19,6 +19,11 @@ export class BreathAura {
   private count = 0;
   private readonly target = new T.Vector3();
   private readonly offset = new T.Vector3();
+  private readonly direction = new T.Vector3();
+  private readonly axis = new T.Vector3();
+  private readonly foot = new T.Vector3();
+  private dust = false;
+  private gathered = false;
   private readonly palm = new T.Vector3();
   private readonly inverse = new T.Quaternion();
   private readonly center = new T.Vector3();
@@ -38,8 +43,8 @@ export class BreathAura {
   private turn = 0;
 
   constructor(scene: T.Scene, private readonly mobile: boolean) {
-    // Three two-stroke rings, the held ball and up to three flying (466 vertices each, 249 mobile).
-    const capacity = mobile ? 1610 : 2800;
+    // Three rings, held ball or pressure burst, and up to three flying balls with wakes.
+    const capacity = mobile ? 1800 : 3100;
     this.positions = new T.BufferAttribute(new Float32Array(capacity * 3), 3).setUsage(T.DynamicDrawUsage);
     this.colors = new T.BufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.DynamicDrawUsage);
     this.indices = new T.BufferAttribute(new Uint16Array(capacity * 6), 1).setUsage(T.DynamicDrawUsage);
@@ -82,11 +87,18 @@ export class BreathAura {
   }
 
   /** Remember only a visual offset. The sim still owns every bolt position and impact. */
-  launch(id: number, origin: Vec3): void {
-    if (!this.level) return;
+  launch(id: number, origin: Vec3, velocity: Vec3): number {
+    this.direction.copy(velocity).normalize();
+    this.gathered = this.level > 0 && this.flight === -1;
+    if (!this.gathered) {
+      // A quick tap can finish startup without ever showing a held palm.
+      this.level = 1;
+      this.palm.copy(origin).addScaledVector(this.direction, .4);
+    }
     this.flight = id;
     this.exitAge = 0;
     this.offset.copy(this.palm).sub(origin);
+    return this.level;
   }
 
   clear(): void {
@@ -124,7 +136,9 @@ export class BreathAura {
       if (!this.level) return;
       this.exitAge += dt;
       if (this.flight !== -1) {
-        if (this.exitAge >= .13) { this.level = 0; this.flight = -1; }
+        if (this.exitAge >= .15) { this.level = 0; this.flight = -1; return; }
+        this.pressure(player, sample, this.exitAge === dt);
+        this.guard.value = this.vertices;
         return; // Only a live projectile may pull the rings into flight.
       }
       scale = Math.max(0, 1 - this.exitAge / .105) ** 2;
@@ -162,17 +176,133 @@ export class BreathAura {
 
   bolt(shot: ProjectileView, camera: T.Camera): void {
     // Three charges may overlap in flight. Never leave a ghost on impact, even point blank.
-    if (this.vertices + (this.mobile ? 249 : 466) > this.positions.count) return;
+    const launching = shot.id === this.flight;
+    const reserve = launching && this.gathered ? this.level * (this.mobile ? 202 : 310) : 0;
+    if (this.vertices + reserve + (this.mobile ? 300 : 540) > this.positions.count) return;
     this.target.copy(shot.pos);
-    if (shot.id === this.flight) {
+    if (launching) {
       const t = Math.min(1, this.exitAge / .09);
       this.target.addScaledVector(this.offset, 1 - t * t * (3 - 2 * t));
-      this.local(this.target);
-      this.pull = this.exitAge / .13;
-      this.rings(1, 0);
-      this.guard.value = this.vertices;
+      if (this.gathered) {
+        this.local(this.target);
+        this.pull = this.exitAge / .15;
+        this.rings(1, 0);
+      }
     }
-    this.orb(this.target, shot.level ?? 1, camera, 1);
+    const level = shot.level ?? 1;
+    this.local(this.target);
+    this.axis.copy(shot.vel);
+    if (launching) {
+      // Tangent of the same smooth palm-to-bolt bridge: keep the wake behind the visible ball.
+      const t = Math.min(1, this.exitAge / .09);
+      this.axis.addScaledVector(this.offset, -6*t*(1-t)/.09);
+    }
+    this.axis.normalize().applyQuaternion(this.inverse);
+    const kick = launching ? 1 - this.exitAge / .15 : 0;
+    this.wake(level, kick);
+    if (launching) this.guard.value = this.vertices;
+    const start = this.vertices;
+    this.orb(this.target, level, camera, 1);
+    if (kick) {
+      // Lengthen only along the throw axis, keeping the live centre fixed.
+      const d = this.axis, c = this.center, p = this.positions;
+      for (let i = start; i < this.vertices; i++) {
+        const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+        const w = ((x-c.x)*d.x + (y-c.y)*d.y + (z-c.z)*d.z) * kick * .6 * level;
+        p.setXYZ(i, x + d.x*w, y + d.y*w, z + d.z*w);
+      }
+    }
+  }
+
+  private basis(d = this.axis) {
+    this.right.set(d.z, 0, -d.x).normalize();
+    if (!this.right.lengthSq()) this.right.set(1, 0, 0);
+    this.up.crossVectors(d, this.right);
+  }
+
+  private pressure(player: CharacterView, sample: GroundSampler | undefined, first: boolean) {
+    this.local(this.palm);
+    const d = this.axis.copy(this.direction).applyQuaternion(this.inverse);
+    this.basis();
+    const o = this.center, u = this.right, v = this.up;
+    const t = this.exitAge / .15, power = .16 + .28 * this.level;
+    const fade = 1 - t, spread = power * (.17 + .71 * (1 - fade * fade));
+    if (t < .42) {
+      const core = this.vertices;
+      this.glow(power * (1.03 - t));
+      this.colors.setXYZW(core, 1, .94, .68, 1 - t / .42);
+    }
+    const steps = this.mobile ? 18 : 32;
+    for (let i = 0; i <= steps; i++) {
+      const angle = 2 * Math.PI * i / steps, x = Math.cos(angle), y = Math.sin(angle);
+      const width = power * fade * (.085 + .028 * Math.sin(angle * 5));
+      const k = this.vertices;
+      for (let j = -1; j <= 1; j++) {
+        const r = spread + j * width, a = .68 * t * power;
+        this.point(o.x + d.x*a + (u.x*x + v.x*y)*r, o.y + d.y*a + v.y*y*r, o.z + d.z*a + (u.z*x + v.z*y)*r,
+          1, j ? .28 : .97, j ? .02 : .67, j ? 0 : Math.min(1, 1.8*fade));
+      }
+      if (i) {
+        this.quad(k-3, k-2, k, k+1);
+        this.quad(k-2, k-1, k+1, k+2);
+      }
+    }
+    // Lock the dust to the ground at release; don't drag it with a running player.
+    if (first) {
+      this.foot.copy(player.pos).addScaledVector(this.direction, .36);
+      const ground = sample?.(this.foot.x, this.foot.z, player.pos.y);
+      this.dust = !!player.grounded && (!ground || Math.abs(ground.y - player.pos.y) < .38);
+      this.foot.y = ground?.y ?? player.pos.y;
+      this.foot.sub(this.mesh.position).applyQuaternion(this.inverse);
+    }
+    for (let i = 0; i < 3 + 3 * this.level; i++) {
+      const angle = i * 2.4, x = Math.cos(angle), y = Math.sin(angle);
+      const r = power * (.13 + t * (.65 + .29 * Math.sin(i * 13)));
+      const back = power * t * (.64 + .27 * x), w = .028 * power * fade;
+      const px = o.x + (u.x*x + v.x*y)*r - d.x*back, py = o.y + v.y*y*r - d.y*back, pz = o.z + (u.z*x + v.z*y)*r - d.z*back;
+      const k = this.vertices;
+      this.point(px, py, pz, 1, .96, .5, 1);
+      this.point(px-u.x*w*y, py+w*x, pz-u.z*w*y, 1, .54, .05, fade);
+      this.point(px+u.x*w*y, py-w*x, pz+u.z*w*y, 1, .54, .05, fade);
+      this.point(px+(o.x-px)*.55, py+(o.y-py)*.55, pz+(o.z-pz)*.55, 1, .12, 0, 0);
+      this.quad(k, k+1, k+2, k+3);
+      if (!this.dust) continue;
+      const f = this.foot, h = f.y + .05 + power*t*(.21 + .13*x);
+      const ax = f.x + x*r*.82, az = f.z + y*r*.82, size = .21 * power * (.35 + t);
+      // A dark scuff below pale dust so it reads on the sand as well as stone.
+      this.point(ax, h+size*.84, az, 1, .85, .64, 0);
+      this.point(ax-size, h, az, .87, .69, .45, .9*fade);
+      this.point(ax+size, h, az, .95, .79, .58, .9*fade);
+      this.point(ax-size*.7, h-size*.31, az, .18, .108, .054, .79*fade);
+      this.point(ax+size*.7, h-size*.31, az, .26, .14, .07, .79*fade);
+      this.point(ax, h-size*.6, az, .08, .043, .02, 0);
+      this.quad(k+4, k+5, k+6, k+7);
+      this.quad(k+6, k+7, k+8, k+9);
+    }
+  }
+
+  private wake(level: number, kick: number) {
+    this.basis();
+    const o = this.center, d = this.axis, u = this.right, v = this.up;
+    const steps = this.mobile ? 4 : 6;
+    for (let strip = 0; strip < 3; strip++) {
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps, angle = strip * 2.1 + t * 2 + this.flow;
+        const x = Math.cos(angle), y = Math.sin(angle);
+        const a = level * t * (.45 + kick*.19 - strip*.065);
+        const curl = level * .066 * Math.sin(t*4 + strip);
+        const k = this.vertices;
+        for (let j = -1; j <= 1; j++) {
+          const w = level * .089 * j * (1-t);
+          this.point(o.x - d.x*a + u.x*(curl*x-w*y) + v.x*(curl*y+w*x), o.y - d.y*a + v.y*(curl*y+w*x),
+            o.z - d.z*a + u.z*(curl*x-w*y) + v.z*(curl*y+w*x), 1, j ? .055 : .64*(1-t), .015, j ? 0 : 1-t);
+        }
+        if (i) {
+          this.quad(k-3, k-2, k, k+1);
+          this.quad(k-2, k-1, k+1, k+2);
+        }
+      }
+    }
   }
 
   finish(): void {
@@ -191,9 +321,7 @@ export class BreathAura {
     const radius = (level === 1 ? .10 : level === 2 ? .17 : .24) * scale;
     this.local(world);
     const e = this.eye.subVectors(camera.position, world).normalize().applyQuaternion(this.inverse);
-    this.right.set(e.z, 0, -e.x).normalize();
-    if (!this.right.lengthSq()) this.right.set(1, 0, 0);
-    this.up.crossVectors(e, this.right);
+    this.basis(e);
     const yaw = this.mesh.rotation.y;
     const ground = sample?.(world.x, world.z, this.mesh.position.y);
     if (ground && ground.normal.y > .5 && Math.abs(ground.y - this.mesh.position.y) < .5) {
@@ -211,11 +339,13 @@ export class BreathAura {
 
   private vertex(x: number, y: number, z: number, r: number, g: number, b: number, a: number) {
     if (this.pull) {
-      const t = Math.min(1, this.pull * (1 + .36 * Math.max(0, y)));
-      x += (this.center.x - x) * t;
-      y += (this.center.y - y) * t + .25 * t * (1 - t);
-      z += (this.center.z - z) * t;
-      a *= 1 - t * t;
+      // Snap upwards, then carry three tight, bright coils downrange before they vanish.
+      const t = Math.min(1, this.pull * (1.65 + .45 * Math.max(0, y)));
+      const pinch = 1 - (.9 - .071 * this.level) * t;
+      x = x * pinch + this.center.x * t;
+      y = (y - .4*t) * pinch + this.center.y * t + .9 * t * (1 - t);
+      z = z * pinch + this.center.z * t;
+      a *= Math.min(1, 3 * (1 - this.pull));
     }
     this.point(x, y, z, r, g, b, a);
   }

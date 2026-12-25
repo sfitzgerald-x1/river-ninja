@@ -10,7 +10,7 @@ function fixture(mobile: boolean) {
   const aura = new BreathAura(scene, mobile), mesh = scene.children[0] as T.Mesh;
   const palm = new T.Vector3(.52, 1.45, -.1);
   const charge = { level: 3, progress: 1, holding: true } as const;
-  const shot = { id: 5, level: 3, pos: { x: 0, y: 1, z: 0 }, kind: 'fireBolt' } as ProjectileView;
+  const shot = { id: 5, level: 3, vel: { x: 0, y: 0, z: 24 }, pos: { x: 0, y: 1, z: 0 }, kind: 'fireBolt' } as ProjectileView;
   const g = mesh.geometry;
   const vertex = (i: number) => mesh.localToWorld(new T.Vector3().fromBufferAttribute(g.attributes.position, i));
   const check = () => {
@@ -30,18 +30,50 @@ for (const mobile of [false, true]) {
     const restore = aura.warmIn(); expect(mesh.visible).toBe(true); restore(); expect(mesh.visible).toBe(false);
     aura.begin(.02, camera, player, charge, palm); check();
     const n = g.drawRange.count, buffer = g.attributes.position.array;
-    aura.launch(shot.id, shot.pos);
+    expect(aura.launch(shot.id, shot.pos, shot.vel)).toBe(3);
     const held = palm.clone(); palm.set(100, 0, 0); // Characters reuses the output vector.
     aura.begin(0, camera, player, undefined); aura.bolt(shot, camera); check();
-    expect(g.drawRange.count).toBe(n);
-    // The first vertex after the three rings is the centre of the halo.
-    expect(vertex(3 * (mobile ? 202 : 310)).distanceTo(held)).toBeLessThan(1e-5);
+    expect(g.drawRange.count).toBeGreaterThan(n);
+    // The halo centre begins the unmasked projectile, after pressure, rings and wake.
+    const halo = () => aura['guard'].value;
+    expect(vertex(halo()).distanceTo(held)).toBeLessThan(1e-5);
     shot.pos.z = 2.4;
     aura.begin(.1, camera, player, undefined); aura.bolt(shot, camera); check();
-    expect(vertex(3 * (mobile ? 202 : 310)).distanceTo(shot.pos)).toBeLessThan(1e-5);
-    aura.begin(.01, camera, player, undefined); aura.finish(); expect(mesh.visible).toBe(false);
+    expect(vertex(halo()).distanceTo(shot.pos)).toBeLessThan(1e-5);
+    expect(vertex(halo() - 2).z).toBeLessThan(shot.pos.z - .7);
+    aura.begin(.01, camera, player, undefined); check(); // hand pressure only, no phantom ball on impact
+    expect(g.drawRange.count).toBeLessThan(n);
+    aura.begin(.05, camera, player, undefined); aura.finish(); expect(mesh.visible).toBe(false);
     expect(g.attributes.position.array).toBe(buffer);
     aura.dispose(); expect(mesh.parent).toBeNull();
+  });
+
+  it(`scales pressure and stretch, leaves dust only on the ground and never edits a bolt (mobile=${mobile})`, () => {
+    const radii: number[] = [], lengths: number[] = [];
+    for (const level of [1, 2, 3] as const) {
+      const { aura, player, camera, palm, charge, shot, vertex, check, g } = fixture(mobile);
+      const bolt = { ...shot, level };
+      aura.begin(.02, camera, player, { ...charge, level }, palm);
+      const before = JSON.stringify(bolt);
+      aura.launch(bolt.id, bolt.pos, bolt.vel);
+      aura.begin(.05, camera, player, undefined); check();
+      const grounded = g.drawRange.count;
+      radii.push(vertex(mobile ? 12 : 18).distanceTo(palm));
+      aura.bolt(bolt, camera); check();
+      expect(JSON.stringify(bolt)).toBe(before);
+      const start = aura['guard'].value, center = vertex(start);
+      let extent = 0;
+      for (let i = start; i < aura['vertices']; i++) extent = Math.max(extent, vertex(i).z - center.z);
+      lengths.push(extent);
+      aura.clear();
+      aura.begin(.02, camera, player, { ...charge, level }, palm);
+      aura.launch(bolt.id, bolt.pos, bolt.vel);
+      aura.begin(.05, camera, { ...player, grounded: false }, undefined); check();
+      expect(g.drawRange.count).toBeLessThan(grounded);
+      aura.dispose();
+    }
+    expect(radii[2]).toBeGreaterThan(2 * radii[0]);
+    expect(lengths[2]).toBeGreaterThan(3 * lengths[0]);
   });
 
   it(`bounds lag, clears a stair, and sinks on cancellation without a shot (mobile=${mobile})`, () => {
