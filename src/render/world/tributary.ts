@@ -126,10 +126,9 @@ export function tributaries(level:Level) {
 export const tributaryWash=`
   #ifdef TRIBUTARY
     uniform vec4 jet;
-    vec3 blendJet(vec3 col, vec2 d, inout float strength) {
+    vec3 blendJet(vec3 col, vec2 d) {
       vec2 q=vec2(dot(d,jet.zw),dot(d,vec2(-jet.w,jet.z)));
       float w=1.-smoothstep(1.,1.65,length(q/vec2(2.4,4.3)));
-      strength=w;
       if(w<=0.) return col;
       float s=q.x-time*1.16;
       float u=q.y+sign(jet.z)*(.12*max(q.x,0.)*max(q.x,0.))+.12*sin(1.8*s+.9*q.y);

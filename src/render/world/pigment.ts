@@ -80,10 +80,10 @@ const uniforms = (field: T.Texture, b: Backdrop) => ({
 });
 
 // The same directional PCF map grounds the river, walkable solids and heightfield.
-const shadowVertex = `
+export const shadowVertex = `
   #include <common>
   #include <shadowmap_pars_vertex>`;
-const cast = `
+export const cast = `
   vec4 worldPosition = vec4(p,1.);
   // Welded solids have fragment normals only. Offset the shadow lookup
   // toward the light and above the cap, without moving the visible geometry.
@@ -97,7 +97,7 @@ const cast = `
   #endif
   vec3 transformedNormal = normalMatrix*normal;
   #include <shadowmap_vertex>`;
-const shadowFragment = `
+export const shadowFragment = `
   #include <common>
   #include <packing>
   #include <shadowmap_pars_fragment>
@@ -1694,9 +1694,9 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
   const end=r.points.at(-1)!;
   const lip=upper ? new T.Vector4(upper.lip.x,upper.lip.z,upper.dir.x,upper.dir.z) : null;
   const water=new T.Mesh(geo, new T.ShaderMaterial({
-    // Still ponds own their reflection over a same-height outlet. Bias
-    // only raster depth, never move the sampled swim plane.
-    polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1,
+    // The pool is cut back to this bank. Its depth must agree with the
+    // adjoining strip even at grazing angles, including tributary shoulders.
+    polygonOffset:!wash.uniforms && !join, polygonOffsetFactor:1, polygonOffsetUnits:1,
     defines:{GORGE:!!gorge,TRIBUTARY:!!join,MOUTH:!!wash.uniforms,PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
     uniforms: { ...wash.uniforms, ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
       gorge:{value:gorge}, jet:{value:join?.jet}, ford:{value:ford}, stones:{value:stones}, landing:{value:landing}, piles:{value:piles},
@@ -1872,10 +1872,9 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
           col=mix(col,vec3(.96,.98,.92),clamp(foam*(.84+tooth)+.64*lace*(1.-smoothstep(.78,2.31,radial)),0.,1.));
         #endif
         #ifdef TRIBUTARY
-          float weight=0.;
-          col=blendJet(col,p.xz-jet.xy,weight);
-          col*=mix(shadowTint(),vec3(1.),.85*weight);
-        #else
+          col=blendJet(col,p.xz-jet.xy);
+        #endif
+        #ifndef MOUTH
           col*=shadowTint();
         #endif
         #ifdef CREST
@@ -1887,11 +1886,8 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
           col=mix(col,crestWash(p.xz,lip,time,field),head);
         #endif
         float nib=1.;
-        #ifdef TRIBUTARY
-          nib*=1.-.95*weight;
-        #endif
         #ifdef MOUTH
-          col=confluence(col,p.xz,false,nib);
+          col=confluence(col,p.xz,false,nib)*shadowTint();
         #endif
         #ifdef PLUNGE
           // Retrace capContact in the receiving reach's frame, not the jet's.

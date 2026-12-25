@@ -1,6 +1,8 @@
 import * as T from 'three';
 import { crestWash } from './falls';
 import { withNib } from '../ink/nib';
+import { reserveSurface } from '../look/powder';
+import { shadowVertex, cast, shadowFragment } from './pigment';
 import type { Fall, River } from '../../core/contract';
 import type { Grove } from './grove';
 import { riverGeometry } from './river';
@@ -74,10 +76,11 @@ export class Pond {
     const mouth=joined?undefined:terrain && confluence(r,rivers,terrain,falls);
     const geometry=garden&&joined?garden.gardenSurface(this.y):riverGeometry(r);
     const mesh=new T.Mesh(geometry,new T.ShaderMaterial({
-      fog:true, side:T.DoubleSide,
+      fog:true, side:T.DoubleSide, lights:!!mouth,
       defines:{MOUTH:!!mouth},
-      uniforms:{...mouth?.uniforms,...T.UniformsUtils.clone(T.UniformsLib.fog),time:{value:0},pool:{value:this.target.texture},field:{value:field}},
+      uniforms:{...mouth?.uniforms,...(mouth && T.UniformsUtils.clone(T.UniformsLib.lights)),...T.UniformsUtils.clone(T.UniformsLib.fog),time:{value:0},pool:{value:this.target.texture},field:{value:field}},
       vertexShader:`#include <fog_pars_vertex>
+        ${mouth?shadowVertex:''}
         ${joined?'attribute vec2 bank; varying vec2 vBank;':''}
         varying vec4 clip;
         varying vec3 p;
@@ -87,6 +90,7 @@ export class Pond {
           vec4 mvPosition=modelViewMatrix*vec4(p,1.);
           gl_Position=clip=projectionMatrix*mvPosition;
           #include <fog_vertex>
+          ${mouth?cast:''}
         }`,
       fragmentShader:`#include <fog_pars_fragment>
         ${joined?'varying vec2 vBank;':''}
@@ -97,6 +101,7 @@ export class Pond {
         ${mouth?.fan ? fanWash : mouthWash}
         varying vec4 clip;
         varying vec3 p;
+        ${mouth?shadowFragment:''}
         void main(){
           vec2 uv=clip.xy/clip.w*.5+.5;
           vec2 brush=texture2D(field,p.xz*vec2(.051,.42)+time*vec2(.012,-.044)).rg-.5;
@@ -119,7 +124,7 @@ export class Pond {
           tint=mix(vec3(.016,.037,.029),tint,smoothstep(0.,line,vBank.x));`:''}
           float nib=1.;
           #ifdef MOUTH
-            tint=confluence(tint,p.xz,true,nib);
+            tint=confluence(tint,p.xz,true,nib)*shadowTint();
           #endif
           gl_FragColor=vec4(tint,inkPass?nib:1.);
           #include <fog_fragment>
@@ -127,6 +132,10 @@ export class Pond {
         }`,
     }));
     withNib(mesh.material);
+    if(mouth) {
+      mesh.receiveShadow=true;
+      reserveSurface(mesh.material,'river');
+    }
     this.strips.push({mesh,mouth,reaches:joined||moatStrip(r,'ring')?reaches(geometry):undefined});
   }
 
