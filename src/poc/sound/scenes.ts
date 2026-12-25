@@ -29,6 +29,8 @@ export interface Script extends Act {
   /** counted from the step on which the enemy announces his first blow, a fort's gate stands shut or the hurt boss enters his next phase;
    *  `steps` above is then only the longest the scene waits for it */
   then?: Act;
+  /** … or from the step on which the knight sets his foot down for the so many-th time, if he announces nothing before */
+  treads?: number;
   /** walk up to the enemy whenever he is more than 2 m off; once he has fallen press no more, and end a second later */
   after?: true;
   /** he looks at the enemy all the time: the stick is meant from there, though the enemy walks round him */
@@ -37,7 +39,7 @@ export interface Script extends Act {
 export interface Cast {
   id: number;
   class: NinjaClass;
-  /** m straight ahead of the player, facing him */
+  /** m straight ahead of the player, facing him; a place that names his spot (`Place.foe`) goes before it */
   ahead: number;
   /** … or with his back to him */
   back?: true;
@@ -101,6 +103,16 @@ const walk = (speed: number) => (p: Place): Script => {
   return { steps: to + s(0.7), stick: [{ from: 10, to, x: 0, y: speed / RUN }] };
 };
 
+/** m a knight walks from one step to the next, at the most: 3.2 m/s (HEAVY.walkSpeed) while the player is beyond his leash, 3.6 (HEAVY_V2.walkSpeed) within it, up to 8 % more
+ *  by his id, for the 23 simulation steps between two of his. */
+const TREAD = 23, PACE = { far: 1.33, near: 1.49 };
+/** He walks up from where the place puts him, and the player stands. It ends when a step has been heard out and the next would fall: as long as he is on this
+ *  ground, and before he is near enough to announce a blow. */
+const comes = (ground: 'earth' | 'stone' | 'wood', name: string, id: number): Scene => ({
+  id: `knight-${ground}`, part: 'game', name, sounds: [`heavy-step-${ground}`], place: `knight-${ground}`, rounds: 3, aside: 0.35, cast: { id, class: 'heavy', ahead: 17.5, wakes: 14 },
+  script: (p) => ({ steps: 400, treads: p.length > 16.5 ? Math.floor(p.on! / PACE.far) : Math.floor(Math.min(p.on!, p.length - 7) / PACE.near), then: { steps: TREAD } }),
+});
+
 /** Where a scene stands on the page: under one of three headings, or below them, where only ?next shows it: the sounds still to be made, and those
  *  he has been asked about and has not answered yet. */
 export type Part = 'new' | 'kept' | 'game' | 'next' | 'waits';
@@ -143,8 +155,32 @@ export const SCENES: readonly Scene[] = [
   { id: 'wind-leaves', part: 'game', name: 'Wind in the leaves', sounds: ['wind-leaves'], place: 'leaves', lasts: true, script: walk(WALK) },
   { id: 'wind-snow', part: 'game', name: 'Wind on a snowy height', sounds: ['wind-snow'], place: 'height', lasts: true, script: walk(WALK) },
   // From 6 m he comes with the drawn blade: 0.5 s after the warning his line is fixed, 0.9 s after it he runs along it. The player leaves it in between.
-  { id: 'foe-long', part: 'game', name: 'A ronin’s long blade', sounds: ['ronin-draw'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9906, class: 'wanderer', ahead: 6, wakes: 20 },
+  { id: 'foe-long', part: 'game', name: 'A ronin’s long blade', sounds: ['ronin-draw', 'foe-swing-long'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9906, class: 'wanderer', ahead: 6, wakes: 20 },
     script: () => ({ steps: 480, faces: true, then: { steps: 98, stick: [{ from: 33, to: 54, x: 1, y: 0 }] } }) },
+  // (the red one's cut falls 0.42 s after the warning)
+  { id: 'foe-short', part: 'game', name: 'A red ninja strikes', sounds: ['warn-light', 'foe-swing'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9903, class: 'blade', ahead: 3, wakes: 20 },
+    script: () => ({ steps: 300, then: { steps: 50, stick: [{ from: 6, to: 40, x: 0, y: -1 }] } }) },
+  // (a white one is gone as soon as he has seen him, and stands somewhere else 0.8 s later: there he announces his leap, 0.8 s before it cuts)
+  { id: 'foe-white', part: 'game', name: 'A white ninja leaps at him', sounds: ['warn-light', 'foe-swing'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9921, class: 'phantom', ahead: 7, wakes: 20 },
+    script: () => ({ steps: 400, then: { steps: 74, stick: [{ from: 34, to: 62, x: 1, y: 0 }], keys: [{ key: 'dodge', at: 38, hold: 3 }] } }) },
+  // (2.6 m: farther than 3 m he would thrust. Overhead or sideways is the toss of his own dice, which his id seeds: 9904 starts overhead, 0.8 s after the warning)
+  { id: 'foe-above', part: 'game', name: 'The knight strikes from above', sounds: ['warn-heavy', 'foe-overhead'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9904, class: 'heavy', ahead: 2.6, wakes: 14 },
+    script: () => ({ steps: 300, then: { steps: 78, stick: [{ from: 24, to: 40, x: 0, y: -1 }], keys: [{ key: 'dodge', at: 26, hold: 3 }] } }) },
+  // (9914's dice begin with the sweep, 0.7 s after the warning)
+  { id: 'foe-heavy', part: 'game', name: 'The knight strikes wide', sounds: ['warn-heavy', 'foe-swing-heavy'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9914, class: 'heavy', ahead: 2.6, wakes: 14 },
+    script: () => ({ steps: 300, then: { steps: 78, stick: [{ from: 24, to: 40, x: 0, y: -1 }], keys: [{ key: 'dodge', at: 26, hold: 3 }] } }) },
+  // (14 m is as far as a knight sees one he does not know of: HEAVY.visionRange. The shout is over before he is near enough to announce anything. From afar that is always the
+  // thrust, which reaches 7 m: 0.6 s of warning, in which he hardly turns any more, a lunge of 0.2 s and the cut. The player leaves its line in between, and the swing is heard out)
+  { id: 'voice-knight', part: 'game', name: 'The knight comes at you', sounds: ['heavy-roar', 'heavy-step-earth', 'warn-heavy', 'foe-swing-heavy'], place: 'charge', cast: { id: 9918, class: 'heavy', ahead: 14, wakes: 14 },
+    script: () => ({ steps: 400, then: { steps: 100, stick: [{ from: 20, to: 44, x: 1, y: 0 }] } }) },
+  // (18 m: he runs at 7.8 m/s until his rush reaches the player, at 11 m, and only then announces it, some 1.4 s after he took notice: a warning turns a roar down, so it is
+  // heard first. His first attack is always the rush (berserker.ts, choose: "THE LESSON"). He turns onto the player for the whole 0.65 s of the warning and fixes his line only
+  // as he starts: the player leaves it then, and he needs 0.7 s to get there)
+  { id: 'voice-berserker', part: 'game', name: 'A berserker comes at you', sounds: ['berserker-roar', 'warn-light'], place: 'charge', rounds: 3, cast: { id: 9913, class: 'berserker', ahead: 18, wakes: 20 },
+    script: () => ({ steps: 300, then: { steps: 85, stick: [{ from: 36, to: 54, x: 1, y: 0 }] } }) },
+  comes('earth', 'The knight comes over earth', 9915),
+  comes('stone', 'The knight comes over stone', 9916),
+  comes('wood', 'The knight comes over wood', 9917),
   // No archer draws at one who has just come before he has moved 3 m (shared/arrival.ts), so he runs up first, to 16 m. The draw takes 0.9 s, for its
   // last 0.25 s her aim is fixed: only then he steps aside, and a metre and a half is enough.
   { id: 'bow', part: 'game', name: 'An archer shoots, the arrow passes', sounds: ['bow-draw', 'bow-release', 'arrow-pass'], place: 'range', rounds: 5, aside: 0.35, cast: { id: 9907, class: 'archer', ahead: 20, wakes: 34 },
@@ -204,22 +240,6 @@ export const SCENES: readonly Scene[] = [
   { id: 'steel', part: 'game', name: 'Steel on steel', sounds: ['blade-on-blade'], place: 'open', cast: { id: 9902, class: 'heavy', ahead: 2.2, wakes: 8 },
     script: () => ({ steps: 125, keys: [{ key: 'attack', at: 12, hold: 2 }], stick: [{ from: 46, to: 95, x: 0, y: -1 }] }) },
 
-
-  { id: 'warn-red', part: 'next', name: 'A red ninja announces his blow', sounds: ['warn-light'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9903, class: 'blade', ahead: 3, wakes: 20 },
-    script: () => ({ steps: 300, then: { steps: 45, stick: [{ from: 4, to: 40, x: 0, y: -1 }] } }) },
-  // (his cut falls 0.42 s after the warning)
-  { id: 'foe-short', part: 'next', name: 'A red ninja’s cut', sounds: ['foe-swing'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9903, class: 'blade', ahead: 3, wakes: 20 },
-    script: () => ({ steps: 300, then: { steps: 45, stick: [{ from: 6, to: 40, x: 0, y: -1 }] } }) },
-  // (2.6 m: farther than 3 m he would thrust. Overhead or sideways is the toss of his own dice, which his id seeds: 9904 starts overhead)
-  { id: 'warn-heavy', part: 'next', name: 'The heavy announces his blow', sounds: ['warn-heavy'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9904, class: 'heavy', ahead: 2.6, wakes: 14 },
-    script: () => ({ steps: 300, then: { steps: 72, stick: [{ from: 24, to: 40, x: 0, y: -1 }], keys: [{ key: 'dodge', at: 26, hold: 3 }] } }) },
-  // (9914's dice begin with the sweep, 0.7 s after the warning. His overhead blow says no `swipe`, so it has a warning and no swing of its own)
-  { id: 'foe-heavy', part: 'next', name: 'The heavy’s wide blow', sounds: ['foe-swing-heavy'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9914, class: 'heavy', ahead: 2.6, wakes: 14 },
-    script: () => ({ steps: 300, then: { steps: 78, stick: [{ from: 24, to: 40, x: 0, y: -1 }], keys: [{ key: 'dodge', at: 26, hold: 3 }] } }) },
-  // From 7 m his first attack is always the rush (berserker.ts, choose: "THE LESSON"). He turns onto the player for the whole 0.65 s of the warning
-  // and fixes his line only as he starts: the player leaves it then, and he needs 0.4 s to get there.
-  { id: 'cry-berserker', part: 'next', name: 'A berserker rushes him', sounds: ['cry-berserker'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9913, class: 'berserker', ahead: 7, wakes: 20 },
-    script: () => ({ steps: 300, then: { steps: 85, stick: [{ from: 36, to: 56, x: 1, y: 0 }] } }) },
   // (he stands: his steps would only be in the way)
   { id: 'rain', part: 'next', name: 'Rain', sounds: ['rain'], place: 'open', weather: 'rain', lasts: true, script: () => ({ steps: s(3) }) },
   { id: 'storm', part: 'next', name: 'Storm', sounds: ['storm'], place: 'open', weather: 'storm', lasts: true, script: () => ({ steps: s(3) }) },
@@ -254,8 +274,13 @@ export class SceneStage {
   private foe: EnemyActor | null = null;
   /** the step on which the enemy was first seen down */
   private fellAt = Infinity;
-  /** the step on which the enemy first announced a blow, the fort's gate stood shut, or the hurt boss entered his next phase */
+  /** the step on which the enemy first announced a blow or the knight had come so many steps, the fort's gate stood shut, or the hurt boss entered his next phase */
   private cue = Infinity;
+  /** THE KNIGHT'S STEPS. heavy.ts says no `footstep`: they come from his boots as they are drawn, as in the game. Where nothing is drawn (the tests) the
+   *  stage says them for him, every 0.38 s. */
+  private treads = 0;
+  private treadIn = 0;
+  private drawn = false;
   /** The game's own gate controllers, each for the one gate it has a scene for. Built once: they never stop listening. */
   gates: GateController | null = null;
   barred: BarredGates | null = null;
@@ -279,6 +304,9 @@ export class SceneStage {
     });
     this.sim.events.on('enemyTelegraph', (e) => {
       if (this.cue === Infinity && e.enemyId === this.scene?.cast?.id) this.cue = this.k;
+    });
+    this.sim.events.on('footstep', (e) => {
+      if (e.id === this.scene?.cast?.id) this.trod();
     });
     this.sim.events.on('bossPhase', (e) => {
       if (this.cue === Infinity && this.scene?.boss?.hurt && e.enemyId === this.foe?.id && e.phase > 1) this.cue = this.k;
@@ -381,6 +409,7 @@ export class SceneStage {
     this.place = p;
     this.script = scene.script(p);
     this.k = 0;
+    this.treads = this.treadIn = 0;
     this.foe = null;
     this.fellAt = this.cue = Infinity;
     const spawn = scene.cast ? this.spawnOf(scene.cast, p) : scene.boss && (p.boss ?? this.finder.roster.find((e) => e.id === p.fort?.bossSpawnId));
@@ -395,7 +424,7 @@ export class SceneStage {
   private spawnOf(c: Cast, p: Place): EnemySpawn {
     const f = forwardFromYaw(p.yaw);
     const x = p.pos.x + f.x * c.ahead, z = p.pos.z + f.z * c.ahead;
-    return { id: c.id, kind: 'ninja', class: c.class, pos: { x, y: this.sim.physics.groundHeight(x, z, p.pos.y + 1).y, z }, yaw: p.yaw + (c.back ? 0 : Math.PI), groupId: c.id };
+    return { id: c.id, kind: 'ninja', class: c.class, pos: p.foe ? { ...p.foe } : { x, y: this.sim.physics.groundHeight(x, z, p.pos.y + 1).y, z }, yaw: p.yaw + (c.back ? 0 : Math.PI), groupId: c.id };
   }
 
   /** One step; after the scene's end he stands. `prev` hears where everyone was before it (the picture glides between the two). */
@@ -415,6 +444,7 @@ export class SceneStage {
     this.sim.step(this.input(), this.stepDt);
     const cast = this.scene?.cast;
     if (cast?.fights && this.k === cast.wakes) this.sim.time += cast.fights * FIXED_DT;
+    if (cast?.class === 'heavy' && !this.drawn) this.treadFor(this.foe);
     // (after the simulation's step, as in the game)
     const fort = this.place?.fort;
     if (fort) {
@@ -427,6 +457,22 @@ export class SceneStage {
     if (this.shrines?.step({ pos: player.pos, alive: player.alive(), grounded: player.view().grounded }, false)) healAtShrine(player, this.sim.events);
     this.k++;
     if (this.script.after && this.foe && !this.foe.alive()) this.fellAt = Math.min(this.fellAt, this.k);
+  }
+
+  private trod(): void {
+    if (++this.treads === this.script.treads && this.cue === Infinity) this.cue = this.k;
+  }
+  /** In every picture: which boots of the scene's knight came down in it. The engine hears them by itself; here they are counted. (Not a landing: he is
+   *  drawn with one as he is put on the stage) */
+  bootDown(contacts: ReadonlyMap<number, readonly { landing: boolean }[]>): void {
+    this.drawn = true;
+    if (this.scene?.cast?.class === 'heavy' && contacts.get(this.scene.cast.id)?.some((c) => !c.landing)) this.trod();
+  }
+  private treadFor(knight: EnemyActor | null): void {
+    if (!knight?.alive() || !knight.view().grounded || Math.hypot(knight.vel.x, knight.vel.z) <= 1 || (this.treadIn -= this.stepDt) > 0) return;
+    this.treadIn = 0.38;
+    const { x, y, z } = knight.pos;
+    this.sim.events.emit('footstep', { id: knight.id, pos: { x, y, z }, run: false, surface: this.sim.physics.groundHeight(x, z, y + 0.3).solid?.material ?? 'terrain' });
   }
 
   /** The enemy is taken out of the simulation as the game takes out a fort's living group after a death: a boss then gives up his fight, and
