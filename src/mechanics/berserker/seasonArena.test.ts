@@ -227,6 +227,7 @@ describe('beyond the strip', () => {
     const f = build({ him: P(16), he: P(21) });
     f.w.alertAll();
     f.b.pos.x = LINE + 3;
+    f.b.yaw = -Math.PI / 2;
     const ask = () => {
       Object.assign(f.inner, { flourish: 0.3, waiting: false, wanted: 'chop' });
       const sent = f.goals.length, back = f.inner.returnToArena(f.w.ctx());
