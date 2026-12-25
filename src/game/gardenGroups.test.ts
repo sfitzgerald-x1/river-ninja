@@ -1,0 +1,867 @@
+// The garden's battle in four seasons in the game's own hands (gardenGroups.ts), on the finished level (seed 1): the real level, player, enemies, runner and gates, wired and stepped in main.ts's
+// order. Spring from its opening over the Butcher's leap to the save; a load after it, at the seal before summer; a death in summer, which leaves spring won, and one in spring, which takes it all back.
+import { beforeAll, describe, expect, it } from 'vitest';
+import { BarredGates } from '../core/barredGates';
+import type { Actor, EnemySpawn, InputState, Level, SimContext } from '../core/contract';
+import { FIXED_DT } from '../core/contract';
+import { GateController } from '../core/gates';
+import { emptyInput } from '../core/input';
+import { boxCenter, forwardFromYaw, yawOf, type Box3, type Vec3 } from '../core/math';
+import { Sim } from '../core/sim';
+import { forgetSquads, prepareNav } from '../mechanics/enemies';
+import { navFor, supportAt } from '../mechanics/enemies/nav';
+import { GARDEN } from '../mechanics/enemies/battle';
+import { forgetWhites } from '../mechanics/phantom';
+import type { Player } from '../mechanics/player';
+import { deliverHit, makeHit } from '../mechanics/shared/damage';
+import { buildJourney } from '../world/ascent/journey';
+import { COURT_GATE } from '../world/journey/palace/courtKeepers';
+import { doorPlaces } from '../world/journey/palace/gardenDoors';
+import { GARDEN_COMPANY as C, GARDEN_GROUP as G, GARDEN_GROUPS_ON, placeGardenGroups, seasonOfGroups } from '../world/journey/palace/gardenGroups';
+import { GARDEN_PLAN as P } from '../world/journey/palace/gardenPlan';
+import { SPRING_REDS } from '../world/journey/palace/gardenWaves';
+import { palaceLift } from '../world/journey/palace/graph';
+import { HALL_FIRST_ON } from '../world/journey/palace/hallIsFirst';
+import { TEMPLE_COURT_ON } from '../world/journey/palace/templeCourt';
+import { TEMPLE_COURT_GROUND_ON } from '../world/palaceGround';
+import { HeartBattles } from './battles';
+import { KEEPER_HEAL_PIPS } from './gardenBattle';
+import { createGardenGroupsBattle, prepareGardenGroupDoors, type DoorState, type GardenGroupsBattle, type Season } from './gardenGroups';
+import { openingFromPlan } from './gardenOpening';
+import { GARDEN_SEAL_XZ, gardenResumePose, type GardenSeason } from './gardenSeasonSave';
+import mainText from './main.ts?raw';
+import { components } from './registry';
+import { dropInFlightProjectiles, resolveResumePose, resumePlayer } from './resume';
+import { SAVE_VERSION, applySaveToLevel, fortGroups, parseSave, serializeSave, type RunSave } from './runSave';
+import { pointOf, resetWorld } from './worldReset';
+
+const T = 600_000;
+const KEY = { level: 'journey', seed: 1 };
+const BERSERKER = C[1].keepers[0], LIEUTENANT = 3098, SAMURAI = C[2].keepers[0];
+const SPRING: readonly number[] = [...C[1].keepers, ...C[1].door, ...C[1].posted];
+const ARMS: readonly number[] = [3120, 3121];
+const LEAP = 'garden-berserker';
+/** three of the bandits stand on the walk from the start; three bandits + three reds storm out of the gate; three archers nearest the gate come later over the wall */
+const WALK: readonly number[] = [3120, 3121, 3122], STORM: readonly number[] = [3094, 3095, 3096], STORM_REDS: readonly number[] = [...SPRING_REDS.storm];
+const LATE_BOWS: readonly number[] = [3129, 3131, 3127], OPEN_BOWS: readonly number[] = C[1].posted.filter((id) => !LATE_BOWS.includes(id));
+/** so many of the eighteen, and he is called */
+const TWELVE: readonly number[] = [...OPEN_BOWS, ...WALK, ...STORM_REDS];
+const GATE_REDS: number[] = [...SPRING_REDS.gate], WALL_REDS: number[] = [...SPRING_REDS.wall], HALF_REDS: number[] = [...SPRING_REDS.half], FALL_REDS: number[] = SPRING_REDS.fall.flat(), LAST_REDS: number[] = SPRING_REDS.last.flat();
+const LATER: readonly number[] = [LIEUTENANT, ...GATE_REDS, ...WALL_REDS, ...HALF_REDS, ...FALL_REDS, ...LAST_REDS];
+/** ... and who comes back for the first crowd: 3132 to 3149 */
+const EVERYBODY: readonly number[] = [...SPRING, ...STORM_REDS, ...LATER, ...Array.from({ length: 18 }, (_, i) => 3132 + i)];
+const hits = (a: Box3, b: Box3): boolean => a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y && a.min.z < b.max.z && a.max.z > b.min.z;
+const off = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+const emptySave = (more: Partial<RunSave> = {}): RunSave => ({
+  v: SAVE_VERSION, ...KEY, shrine: 23, shrines: [23], pose: null, time: 900, kills: 30, deaths: 0, bosses: 0, beaten: [], rung: [], abilities: [], killed: [], counted: [], spent: [], savedAt: 0, ...more,
+});
+
+it('ships switched off', () => {
+  expect(GARDEN_GROUPS_ON.on).toBe(false);
+});
+it('main.ts: the battle is placed and its doors are out before the Sim takes the solids in, and the battle itself is made after the save', () => {
+  const at = (what: string): number => { expect(mainText.split(what).length, what).toBe(2); return mainText.indexOf(what); };
+  const order = [at('placeGardenGroups(level)'), at('prepareGardenGroupDoors(level)'), at('new Sim(level'), at('new HeartBattles('), at('applySaveToLevel(level, saved)'), at('createGardenGroupsBattle({')];
+  expect([...order].sort((a, b) => a - b)).toEqual(order);
+});
+it('main.ts on a touch screen: the Menu button skips no entrance, and the buttons hide in the Shogun\'s scene too, whose cue the HUD does not draw twice', () => {
+  expect(mainText).toMatch(/closest\?\.\('\.rn-touch-pause'\)\) return;[^\n]*\n\s*if \(e\.pointerType !== 'mouse'/);
+  expect(mainText).toMatch(/hv\.bossEntrance = openingSkip;[^\n]*\n\s*if \(!runEnded\) touch\.update\(hv, views\);\n\s*if \(openingCinematic\) hv\.bossEntrance = null;/);
+});
+
+describe("the garden's four seasons in the game (seed 1)", () => {
+  let built: Level;
+  beforeAll(() => {
+    const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
+    TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = HALL_FIRST_ON.on = true;
+    try { built = buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = shipped; }
+  }, T);
+
+  /** One page of the game, from `save` or fresh. (The registry has one combat kit: use a page only until the next is made.) */
+  function page(save: RunSave | null = null) {
+    const level: Level = { ...built, spawns: { ...built.spawns, enemies: structuredClone(built.spawns.enemies) } };
+    placeGardenGroups(level);
+    // (the garden alone: its people, its battle, its gate)
+    level.spawns.enemies = level.spawns.enemies.filter((e) => e.groupId === G);
+    level.battles = level.battles!.filter((b) => b.groupId === G);
+    level.barredGates = level.barredGates!.filter((g) => g.id === COURT_GATE.id);
+    const foot = boxCenter(openingFromPlan(level).trigger);
+    /** on the way in, over the steps: outside the battle */
+    const outside: Vec3 = { x: P.terrace.view[0], y: P.terrace.top + palaceLift(level), z: P.terrace.view[1] };
+    level.spawns.player = outside;
+    const setup = prepareGardenGroupDoors(level)!, { stage } = setup;
+    const sim = new Sim(level, { activation: true });
+    const barred = new BarredGates(sim, save ? { opened: save.opened ?? [] } : {});
+    const made: { garden: GardenGroupsBattle | null } = { garden: null };
+    const came: EnemySpawn[] = [];
+    const spawn = (s: EnemySpawn[]): void => { came.push(...s); components.spawnSome(sim, level, s); };
+    const battles = new HeartBattles(level, save, {
+      sim, spawn,
+      onStep: (out, c) => made.garden?.onStep(out, c),
+      onReset: (id) => made.garden?.onReset(id),
+      onRewind: () => made.garden?.rewind(),
+    });
+    if (save) applySaveToLevel(level, save);
+    const gates = new GateController(sim, { swing: true, extraSolids: () => [...barred.solids(), ...(made.garden?.solids() ?? Object.values(setup.doorSolids).flat())] });
+    barred.composeWith(() => gates.refresh());
+    const player = components.createPlayer(sim, level) as Player;
+    components.spawnEnemies(sim, level);
+    const spawns = level.spawns.enemies.map((e) => ({ ...e, pos: { ...e.pos } }));
+    prepareNav(sim.physics);
+    /** what the renderer is told of the doors, and the save of the seasons */
+    const told: [Season, DoorState][] = [], seasons: number[] = [];
+    /** his health in the moment the save is told */
+    const hpAtSave: number[] = [];
+    const garden = (made.garden = createGardenGroupsBattle({
+      sim, setup, battles, spawn, wonSeasons: save?.gardenSeasons ?? 0,
+      onDoorChange: (g, state) => void told.push([g, state]),
+      onSeasonWon: (n) => { seasons.push(n); hpAtSave.push(player.hp()); },
+    }));
+    if (save) barred.restore();
+    const heals: number[] = [], warned: number[] = [];
+    sim.events.on('heal', ({ amount, source }) => void (source === 'boss' && heals.push(amount)));
+    sim.events.on('enemyTelegraph', ({ enemyId }) => void warned.push(enemyId));
+
+    const ctx = (): SimContext => sim.context(emptyInput(), FIXED_DT);
+    let yaw = 0;
+    const looking = (): InputState => {
+      const i = emptyInput(), p = player.pos, pitch = 0.1, f = forwardFromYaw(yaw);
+      i.cameraYaw = yaw;
+      i.cameraPitch = pitch;
+      i.cameraPos = { x: p.x - f.x * 4, y: p.y + 2.2, z: p.z - f.z * 4 };
+      i.aimDir = { x: f.x * Math.cos(pitch), y: Math.sin(pitch), z: f.z * Math.cos(pitch) };
+      i.fovY = Math.PI / 3;
+      i.aspect = 16 / 9;
+      return i;
+    };
+    /** looked at after every step, also while an entrance plays */
+    const watch: (() => void)[] = [];
+    /** One fixed step, as main.ts has it. While he lives nothing hurts him: his own skill is not the matter here. */
+    const step = (): void => {
+      oneStep();
+      for (const look of watch) look();
+    };
+    const oneStep = (): void => {
+      const raw = looking();
+      if (garden.stepEntrance(raw, FIXED_DT).still) return;
+      if (player.alive()) player.health.invuln = 1;
+      const si = garden.entrance.filterInput(raw);
+      sim.step(si, FIXED_DT);
+      battles.step(sim.context(si, FIXED_DT));
+      gates.step();
+      barred.step();
+    };
+    const until = (ok: () => boolean, secs: number, why: string): void => {
+      for (let n = 0; !ok() && n < secs / FIXED_DT; n++) step();
+      expect(ok(), why).toBe(true);
+    };
+    const enemy = (id: number): Actor | undefined => sim.actors.find((a) => a.id === id && a.faction === 'enemy');
+    const living = (ids: readonly number[]): number[] => ids.filter((id) => (enemy(id)?.hp() ?? 0) > 0);
+    const strike = (id: number, damage = 9999): void => void deliverHit(ctx(), enemy(id)!, makeHit(player, enemy(id)!, { kind: 'swipe', damage, knockback: 0, heavy: true }));
+    /** All of these fall, by his blade; not a step more. */
+    const fell = (ids: readonly number[]): void => until(() => {
+      for (const id of living(ids)) strike(id);
+      return !living(ids).length;
+    }, 15, `${ids.join(', ')} fall`);
+    const go = (p: Vec3, to = 0): void => { yaw = to; player.teleport(p, ctx(), to); };
+    /** From wherever he is: spring opens if it has not, twelve of its crowd fall, and the Butcher's leap has just begun. */
+    const callButcher = (): void => {
+      if (!living(C[1].posted).length) {
+        go(foot);
+        until(() => garden.entrance.active, 1, 'spring opens');
+      }
+      until(() => !garden.entrance.active, 5, 'its opening is over');
+      for (let n = 0; n < 100; n++) step();
+      fell(TWELVE);
+      until(() => garden.entrance.current?.id === LEAP, 1, 'the Butcher is called');
+    };
+    /** the leaves of this door that stand in the world */
+    const leaves = (g: Season): number => sim.physics.dynamicSolids().filter((s) => s.tag === stage.doors[g].tag).length;
+    /** Is this body in door `g`, or in the room behind it? (`m`: m round them) */
+    const inDoor = (g: Season, a: Actor, m: number): boolean => {
+      const { leaves: L } = stage.doors[g], R = doorPlaces().find((d) => d.group === g)!.inside, { x, y, z } = a.pos;
+      return y < Math.max(...L.map((b) => b.max.y)) && x > Math.min(R.x0, ...L.map((b) => b.min.x)) - m && x < Math.max(R.x1, ...L.map((b) => b.max.x)) + m && z > Math.min(R.z0, ...L.map((b) => b.min.z)) - m && z < Math.max(R.z1, ...L.map((b) => b.max.z)) + m;
+    };
+    const enemyInDoor = (g: Season): boolean => sim.actors.some((a) => a.faction === 'enemy' && a.hp() > 0 && inDoor(g, a, 0.6));
+    /** WHAT STOPS HIM HE SEES: all of its leaves stand in the world while it is drawn shut, and none while it is open or still closing. */
+    const leavesAsSeen = (g: Season): void => {
+      const seen = garden.doorState(g), want = seen === true || seen === 'closing' ? 0 : setup.doorSolids[g].length;
+      if (leaves(g) !== want) expect(leaves(g), `door ${g} is drawn '${seen}'`).toBe(want);
+    };
+    const state = () => battles.list().find((b) => b.groupId === G)!.state;
+    /** He dies, and the world goes back as worldReset.ts and main.ts take it. */
+    const die = (at: Vec3): void => {
+      player.health.invuln = 0;
+      player.receiveHit({ attackerId: 0, kind: 'hazard', damage: 999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...player.pos }, heavy: false }, ctx());
+      expect(player.alive()).toBe(false);
+      for (let n = 0; n < 2.2 / FIXED_DT; n++) step();
+      resetWorld<SimContext, Actor>(sim, pointOf(save, battles.held), spawns, fortGroups(level), new Set(), [], ctx(), {
+        forget: () => { forgetSquads(sim.physics); forgetWhites(sim.physics); dropInFlightProjectiles(sim); battles.rewind(); },
+        shut: (opened) => barred.reset(opened), refill: () => [], spawn,
+        settle: () => { garden.settle(); barred.restore(); },
+      }, battles.held);
+      resumePlayer(player, at, ctx());
+      expect(player.alive()).toBe(true);
+    };
+    return { level, sim, stage, setup, barred, battles, garden, player, came, told, seasons, hpAtSave, heals, warned, foot, outside, watch, step, until, enemy, living, strike, fell, go, callButcher, leaves, inDoor, enemyInDoor, leavesAsSeen, state, die };
+  }
+
+  it('spring from its opening to the save: the gate bursts, the Butcher watches, leaps in amid the fight, the reds and the lieutenant come, and nobody of it is left after a load', () => {
+    const p = page(), { sim, garden, player, stage } = p, butcher = stage.entrances[1][0];
+    // ON EVERY STEP: its leaves are solid exactly while they are drawn shut, and it never stands open for more than 3 s with nobody in it and nobody on the way through
+    const drawn = new Set<DoorState>();
+    let empty = 0, longest = 0;
+    p.watch.push(() => {
+      p.leavesAsSeen(1);
+      drawn.add(garden.doorState(1));
+      const homeward = garden.wonSeasons >= 1 && p.living(EVERYBODY).length > 0;
+      empty = garden.doorState(1) === true && !p.enemyInDoor(1) && !p.inDoor(1, player, 1.5) && !homeward ? empty + FIXED_DT : 0;
+      longest = Math.max(longest, empty);
+    });
+    expect(p.level.solids.some((s) => Object.values(stage.doors).some((d) => d.tag === s.tag)), 'no leaf is static ground').toBe(false);
+    for (let n = 0; n < 30; n++) p.step();
+    expect([p.state(), p.told, garden.wonSeasons], 'outside nothing begins').toEqual(['waiting', [], 0]);
+    for (const g of [1, 2, 3, 4] as const) expect(p.leaves(g), `door ${g} is shut`).toBe(p.setup.doorSolids[g].length);
+    expect(off(p.enemy(BERSERKER)!.pos, butcher.from), 'the Butcher stands in his niche from the load on').toBeLessThan(0.1);
+    for (const id of LATER) expect([garden.latecomers.has(id), stage.classOf(id)], `${id} comes later`).toEqual([true, id === LIEUTENANT ? 'lieutenant' : 'blade']);
+
+    // THE FOOT OF THE STEPS: spring opens at once in one unbroken 6.10 s sequence (gate bursts, cherry walk + crouch, Butcher leaps & lands with title card; Captain 7b5b3975)
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'the opening begins');
+    expect([p.told, p.leaves(1), garden.gateOpen]).toEqual([[[1, true]], 0, true]);
+    for (const g of [2, 3, 4] as const) expect(p.leaves(g), `door ${g} stays shut`).toBe(p.setup.doorSolids[g].length);
+    expect(garden.entrance.current).toMatchObject({ id: LEAP, keeperId: BERSERKER });
+    expect(garden.entrance.current!.duration).toBeCloseTo(6.95, 3);
+    expect(garden.entrance.current!.shots!.map((s) => Math.round(s.until * 100) / 100)).toEqual([2.35, 3.9, 6.95]);
+    expect(garden.entrance.skippable, 'the first time it is watched').toBe(false);
+    expect(p.living(OPEN_BOWS), 'six archers at start (three nearest gate come later over the wall)').toEqual([...OPEN_BOWS]);
+    for (const c of stage.arrivals[1].filter((a) => OPEN_BOWS.includes(a.id) || WALK.includes(a.id))) expect(off(p.enemy(c.id)!.pos, c.to), `${c.id} at the post`).toBeLessThan(0.05);
+    expect(p.living([...STORM, ...STORM_REDS]), 'three bandits + three reds behind the gate').toEqual([...STORM, ...STORM_REDS]);
+    expect(p.living(LATER), 'nobody of the later ones').toEqual([]);
+    expect(p.came.every((s) => s.fodder === true), 'the crowd is fodder').toBe(true);
+
+    // TIME STANDS STILL, bandits storm out, and the Butcher leaps with the shutter falling behind him, never on him
+    const time = sim.time, hp = player.hp();
+    const shutter = stage.doors[1].shutter!;
+    let fellAmid = false;
+    p.warned.length = 0;
+    p.until(() => {
+      if (garden.shutterDown) {
+        fellAmid ||= garden.entrance.active;
+        expect([shutter.room, ...shutter.leaves].some((b) => hits(p.enemy(BERSERKER)!.bounds(), b)), 'the shutter touches him').toBe(false);
+      }
+      return !garden.entrance.active;
+    }, 8, 'the opening & leap end');
+    expect([sim.time, player.hp(), p.warned, fellAmid, garden.shutterDown]).toEqual([time, hp, [], true, true]);
+    for (const c of stage.arrivals[1].filter((a) => STORM.includes(a.id))) expect(off(p.enemy(c.id)!.pos, c.to), `${c.id} has stormed out`).toBeLessThan(0.1);
+    expect(off(p.enemy(BERSERKER)!.pos, butcher.to), 'Butcher landed before his gate').toBeLessThan(2);
+    while (sim.time < time + GARDEN.graceSec - 2 * FIXED_DT) p.step();
+    expect(p.warned, 'nobody warns in the grace').toEqual([]);
+    expect(garden.entrance.seenIds(), 'unified spring entrance is seen').toEqual([LEAP]);
+
+    // HALF HIS HEALTH (#1008 maxAlive = 16 cap): cap hits 16 before all 4 HALF_REDS fit; felling bandits frees slots so all 4 arrive
+    const OTHER_KEEPERS = new Set([3110, 3084, 3080]);
+    const springUp = (): number => sim.actors.filter((a) => a.faction === 'enemy' && a.hp() > 0 && !OTHER_KEEPERS.has(a.id)).length;
+    p.fell(TWELVE);
+    p.until(() => {
+      const him = p.enemy(BERSERKER)!;
+      if (him.hp() > him.maxHp() * 0.5) p.strike(BERSERKER, him.maxHp() * 0.1);
+      return him.hp() <= him.maxHp() * 0.5 && springUp() === 16;
+    }, 60, 'Butcher at half health and cap at 16 up');
+    const heldAtCap = HALF_REDS.filter((id) => p.came.some((s) => s.id === id)).length;
+    expect(heldAtCap, 'at least one HALF_REDS waits under maxAlive 16').toBeLessThan(4);
+    for (let n = 0; n < 30; n++) p.step();
+    expect([springUp(), HALF_REDS.filter((id) => p.came.some((s) => s.id === id)).length], 'waiting HALF_REDS stay held at 16').toEqual([16, heldAtCap]);
+    p.until(() => {
+      for (const id of p.living([3094, 3095, 3096, 3097, 3123, 3124])) p.strike(id);
+      return HALF_REDS.every((id) => p.came.some((s) => s.id === id));
+    }, 20, 'remaining HALF_REDS arrive once bandits fall');
+    expect(p.living([LIEUTENANT]), 'the lieutenant waits for his fall').toEqual([]);
+    p.fell([...GATE_REDS, ...WALL_REDS, ...HALF_REDS]);
+
+    // THE BUTCHER FALLS: two hearts, 3 s gate sign -> the lieutenant + seven fall reds, then eight last reds, and the crowd's fallen once more
+    player.health.hp = 1;
+    p.heals.length = 0;
+    p.fell([BERSERKER]);
+    p.step();
+    expect([p.heals, player.hp()]).toEqual([[KEEPER_HEAL_PIPS], 1 + KEEPER_HEAL_PIPS]);
+    p.until(() => p.living([LIEUTENANT]).length === 1, 15, 'the lieutenant comes after the 3 s gate sign');
+    p.until(() => {
+      for (const id of p.living(EVERYBODY)) if (id !== LIEUTENANT) p.strike(id);
+      return FALL_REDS.every((id) => p.came.some((s) => s.id === id)) && LAST_REDS.every((id) => p.came.some((s) => s.id === id));
+    }, 60, 'seven fall reds and eight last reds come');
+    const back = stage.returns[1]!.map((c) => c.id);
+    p.until(() => back.some((id) => p.came.some((s) => s.id === id)), 30, 'and some of the crowd');
+    for (const id of [...LATER, ...back]) expect(p.came.filter((s) => s.id === id).length, `${id} never twice`).toBeLessThanOrEqual(1);
+    expect(p.came.filter((s) => s.id !== LIEUTENANT).every((s) => s.fodder === true), 'reds and crowd are fodder').toBe(true);
+    expect([p.seasons, p.state()], 'not won yet').toEqual([[], 'fighting']);
+
+    // SECOND HALF CLEARED: once the lieutenant and remaining second-half fighters fall (leaving at most 2 stragglers), spring is won, healed, and saved
+    p.until(() => {
+      for (const id of p.living(EVERYBODY)) p.strike(id);
+      return garden.wonSeasons >= 1;
+    }, 60, 'spring is won once the second half is cleared');
+    expect([p.seasons, garden.wonSeasons]).toEqual([[1], 1]);
+    expect([player.hp(), p.hpAtSave]).toEqual([player.maxHp(), [player.maxHp()]]);
+    expect(p.heals.length, 'one heal each').toBe(2);
+    p.until(() => !p.living(EVERYBODY).length, 12, 'the rest have gone');
+    p.until(() => garden.doorState(1) === false, 5, 'and the door shuts behind them');
+    expect(p.leaves(1)).toBe(p.setup.doorSolids[1].length);
+    for (const s of ['closing', false, true] as const) expect(drawn.has(s), `the door was '${s}'`).toBe(true);
+    console.log(`DOOR 1 open with nobody in it: ${longest.toFixed(2)} s at the longest`);
+    expect(longest, 's open with nobody in it').toBeLessThanOrEqual(3);
+    expect(p.barred.isOpen(COURT_GATE.id), "the temple's gate stays shut").toBe(false);
+
+    // A LOAD: the seal, all four doors shut, nobody of spring there, summer next
+    const text = serializeSave(emptySave({ gardenSeasons: garden.wonSeasons as GardenSeason, seenEntrances: garden.entrance.seenIds() })), loaded = parseSave(text, KEY);
+    expect(loaded?.gardenSeasons).toBe(1);
+    const q = page(loaded);
+    expect(q.told, 'no door opens at a load').toEqual([]);
+    for (const g of [1, 2, 3, 4] as const) expect([q.garden.doorState(g), q.leaves(g)], `door ${g} is shut`).toEqual([false, q.setup.doorSolids[g].length]);
+    expect([q.living([BERSERKER]), q.living([SAMURAI])]).toEqual([[], [SAMURAI]]);
+    const { x, z } = GARDEN_SEAL_XZ, seal = gardenResumePose(1, q.sim.physics.groundHeight(x, z, openingFromPlan(q.level).seal.y + 1).y);
+    const { pos } = resolveResumePose(q.sim.physics, { ...seal, shrineId: 23 }, null, q.level.spawns.player);
+    expect(Math.hypot(pos.x - x, pos.z - z), 'on the seal').toBeLessThan(0.5);
+    expect(seal.yaw, "looking at summer's door").toBeCloseTo(yawOf({ x: 54 - x, y: 0, z: 833 - z }), 6);
+    expect(q.player.hp()).toBe(q.player.maxHp());
+    q.go(pos, seal.yaw);
+    q.until(() => q.garden.entrance.active, 0.5, 'summer opens');
+    expect(q.garden.entrance.current?.keeperId).toBe(SAMURAI);
+    // Summer's door stays shut through Shots 1–3 and bursts open in Shot 4 (3.15 s) as the reds charge out.
+    expect([q.told, q.leaves(2)]).toEqual([[], q.setup.doorSolids[2].length]);
+    expect(q.living(EVERYBODY), 'nobody of spring').toEqual([]);
+    q.until(() => !q.garden.entrance.active, 12, 'his entrance ends');
+    expect(q.told, 'summer door opened during Shot 4').toContainEqual([2, true]);
+
+    // A DEATH in summer: all doors are shut, spring stays won, and summer opens once more
+    for (let n = 0; n < 60; n++) q.step();
+    q.die(pos);
+    expect(q.garden.wonSeasons).toBe(1);
+    for (const g of [1, 2, 3, 4] as const) expect([q.garden.doorState(g), q.leaves(g)], `door ${g} is shut after a death`).toEqual([false, q.setup.doorSolids[g].length]);
+    expect(q.living([...SPRING, SAMURAI])).toEqual([SAMURAI]);
+    q.until(() => q.garden.entrance.active, 1, 'summer opens again');
+    expect(q.garden.entrance.current?.keeperId).toBe(SAMURAI);
+  }, T);
+
+  it("spring's door never shuts on the player: it waits for him in its room, and shuts once he is out, solid only when it is seated", () => {
+    const p = page(), { garden, stage } = p, { inside, opens } = stage.doors[1];
+    p.watch.push(() => p.leavesAsSeen(1));
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'the entrance begins');
+    expect(p.enemyInDoor(1), 'the first of the crowd are behind the door').toBe(true);
+    p.until(() => !p.enemyInDoor(1), 8, 'they are out');
+    expect(garden.doorState(1), 'and it has not shut yet').toBe(true);
+
+    // HE STANDS IN THE ROOM for 4 s, far longer than it would stay open
+    p.go(inside);
+    for (let n = 0; n < 4 / FIXED_DT; n++) {
+      p.step();
+      if (garden.doorState(1) !== true || p.leaves(1)) expect([garden.doorState(1), p.leaves(1)], `${(n * FIXED_DT).toFixed(2)} s in the room`).toEqual([true, 0]);
+    }
+    expect(p.inDoor(1, p.player, 1.5), 'he is still in there').toBe(true);
+
+    // HE IS OUT: it shuts, in as long as it takes to open. (Whoever ran in after him comes out first, and one who crosses it as it shuts opens it again.)
+    p.go(p.foot);
+    let closing = 0;
+    p.until(() => {
+      const seen = garden.doorState(1);
+      if (seen !== false) closing = seen === 'closing' ? closing + FIXED_DT : 0;
+      return seen === false;
+    }, 20, 'it shuts');
+    expect(Math.abs(closing - opens), `it took ${closing.toFixed(2)} s to shut`).toBeLessThan(0.05);
+    expect(p.leaves(1), 'and all of its leaves are back').toBe(p.setup.doorSolids[1].length);
+  }, T);
+
+  // (the spawns say so, see above; whether a bandit and an archer read it is their classes' own: src/mechanics/bandit/bandit.ts, src/mechanics/archer/archer.ts)
+  it("spring's crowd has 20 health each", () => {
+    const p = page();
+    p.go(p.foot);
+    p.until(() => p.garden.entrance.active, 0.5, 'the entrance begins');
+    for (const id of [...OPEN_BOWS, ...ARMS, ...STORM_REDS]) expect(p.enemy(id)!.maxHp(), `${id}`).toBe(20);
+  }, T);
+
+  it('nobody of a season that has not begun is seen, moves or strikes: only its keeper is there, behind his shut gate or her shutters (the captain, 25 Dec)', () => {
+    const NAMES = ['spring', 'summer', 'autumn', 'winter'] as const, KEEPERS = new Set<number>([1, 2, 3, 4].map((g) => C[g as 1 | 2 | 3 | 4].keepers[0]));
+    for (const [k, now] of NAMES.entries()) {
+      const p = page(emptySave({ gardenSeasons: k as GardenSeason })), told: string[] = [], bad = new Set<string>();
+      p.sim.events.on('enemyTelegraph', (e) => { const s = seasonOfGroups(e.enemyId); if (s && s !== now) told.push(`${e.enemyId} of ${s}`); });
+      p.go(p.foot);
+      const first = new Map<number, { pos: Vec3; hp: number }>();
+      const look = (): void => {
+        for (const a of p.sim.actors) {
+          if (a.faction !== 'enemy' || !(a.hp() > 0)) continue;
+          const s = seasonOfGroups(a.id), by = a.view().summonedBy;
+          if (s === now || (s === undefined && by !== undefined && seasonOfGroups(by) === now) || off(a.pos, p.player.pos) > 90) continue; // (his own season's, or a ghost of its keeper's)
+          const at = first.get(a.id) ?? { pos: { ...a.pos }, hp: a.hp() };
+          first.set(a.id, at);
+          if (!KEEPERS.has(a.id)) bad.add(`${a.id} of ${String(s)} is there`);
+          if (off(a.pos, at.pos) > 0.5) bad.add(`${a.id} has moved`);
+          if (a.hp() !== at.hp) bad.add(`${a.id} was hurt`);
+          const eye = { x: p.player.pos.x, y: p.player.pos.y + 1.6, z: p.player.pos.z };
+          for (const up of [0.3, 1.2, 1.8]) if (p.sim.physics.lineOfSight(eye, { x: a.pos.x, y: a.pos.y + up, z: a.pos.z })) bad.add(`${a.id} is seen from the seal`);
+        }
+      };
+      p.until(() => p.garden.entrance.active, 30, `${now} opens`);
+      p.until(() => { look(); return !p.garden.entrance.active; }, 30, 'and its scene ends');
+      for (let n = 0; n < 10 / FIXED_DT; n++) { p.step(); if (n % 6 === 0) look(); }
+      expect([now, [...bad], told]).toEqual([now, [], []]);
+    }
+  }, T);
+
+  it("the lawn before spring's gate is no place of rest: warning or 8 m route approach within 4 s, then never 4 s without a warning", () => {
+    // Mechanics Lead (f1fa9272, Garrison 96178718): within the first 4 s a warning that can land OR someone whose nav route to the player shortens by >= 8 m;
+    // from the first warning on, never 4 s without one; print both figures by class.
+    const routeLen = (ph: Sim['physics'], nav: ReturnType<typeof navFor>, a: Vec3, b: Vec3): number => {
+      const sA = supportAt(ph, a.x, a.z, a.y + 0.5), sB = supportAt(ph, b.x, b.z, b.y + 0.5);
+      const links = sA.id !== null && sB.id !== null ? nav?.route(a, sA.id, b, sB.id) : null;
+      if (!links) return off(a, b);
+      let s = 0, cur = a;
+      for (const l of links) { s += off(cur, l.start) + off(l.start, l.end); cur = l.end; }
+      return s + off(cur, b);
+    };
+    const probe = (down: boolean, dx = 0, dz = 0) => {
+      const p = page(), up = palaceLift(p.level), nav = navFor(p.sim.physics);
+      p.go(p.foot);
+      p.until(() => p.garden.entrance.active, 0.5, 'the entrance begins');
+      p.until(() => !p.garden.entrance.active, 8, 'and ends');
+      if (down) p.fell(C[1].posted);
+      const t0 = p.sim.time;
+      p.go({ x: 106 + dx, y: P.floor + up, z: 880 + dz }, -Math.PI / 2);
+      const tells: { id: number; far: boolean }[] = []; // (`far`: a throw or a shot, which lands from any distance)
+      p.sim.events.on('enemyTelegraph', (e) => void tells.push({ id: e.enemyId, far: e.kind === 'throw' || e.kind === 'shoot' }));
+      const startDist = new Map<number, number>();
+      for (const a of p.sim.actors) if (a.faction === 'enemy' && a.hp() > 0) startDist.set(a.id, routeLen(p.sim.physics, nav, a.pos, p.player.pos));
+      let firstWarnAt: number | null = null;
+      let firstWarnClass = 'none';
+      let bestApproach = 0;
+      let bestApproachClass = 'none';
+      let maxGap = 0;
+      let lastWarnAt: number | null = null;
+      let prevWarns = 0;
+      for (let n = 0; n < 10 / FIXED_DT; n++) {
+        p.step();
+        const elapsed = p.sim.time - t0;
+        if (elapsed <= 4.0 + 1e-6) {
+          for (const a of p.sim.actors) {
+            if (a.faction !== 'enemy' || !(a.hp() > 0)) continue;
+            const d0 = startDist.get(a.id);
+            if (d0 === undefined) continue;
+            const gain = d0 - routeLen(p.sim.physics, nav, a.pos, p.player.pos);
+            if (gain > bestApproach) { bestApproach = gain; bestApproachClass = p.stage.classOf(a.id) ?? 'unknown'; }
+          }
+        }
+        if (tells.length > prevWarns) {
+          for (let k = prevWarns; k < tells.length; k++) {
+            const { id, far } = tells[k], e = p.enemy(id);
+            if (!e) continue;
+            const canLand = far || off(e.pos, p.player.pos) < 8;
+            if (!canLand) continue;
+            if (firstWarnAt === null) { firstWarnAt = elapsed; firstWarnClass = p.stage.classOf(id) ?? 'unknown'; }
+            if (lastWarnAt !== null) maxGap = Math.max(maxGap, elapsed - lastWarnAt);
+            lastWarnAt = elapsed;
+          }
+          prevWarns = tells.length;
+        }
+        if (lastWarnAt !== null) maxGap = Math.max(maxGap, elapsed - lastWarnAt);
+      }
+      console.log(`LAWN (${down ? 'no archers' : 'archers up'}, x ${106 + dx}, z ${880 + dz}): first warning ${firstWarnAt?.toFixed(2) ?? 'none'} s (${firstWarnClass}), best 4 s route approach ${bestApproach.toFixed(1)} m (${bestApproachClass}), max gap ${maxGap.toFixed(2)} s`);
+      if (!down) {
+        expect((firstWarnAt !== null && firstWarnAt <= 4) || bestApproach >= 8, 'first 4 s pressure (archers up)').toBe(true);
+        expect(firstWarnAt, 'a warning eventually lands').not.toBeNull();
+        expect(maxGap, 'never 4 s without a warning after first (archers up)').toBeLessThanOrEqual(4);
+      }
+    };
+    // (right before the gate, beside that, and up to 3 m farther out)
+    for (const [dx, dz] of [[0, 0], [0, 1.5], [0, -1.5], [-1, 0], [-2, 0], [-3, 1]]) probe(false, dx, dz);
+    probe(true);
+  }, T);
+
+  it('Butcher unified opening shot: 3 shots (6.10 s), title card at landing, clear west-side landing camera, faces camera, hard cut back', () => {
+    const p = page(), { garden, stage } = p, butcher = stage.entrances[1][0];
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'spring opens');
+    const spec = garden.entrance.current!;
+    expect(spec.id).toBe(LEAP);
+    expect(garden.entrance.hudView()?.title?.name).toBe('THE BLOSSOM BUTCHER');
+    expect(garden.entrance.hudView()?.title?.from).toBeCloseTo(5.2 / 6.95, 3);
+    expect(spec.duration, '6.95 s unified opening + leap').toBeCloseTo(6.95, 3);
+    expect(spec.shots?.length).toBe(3);
+    expect(spec.shots![0].until, 'Shot 1 gate, 3 bandits + 3 reds').toBeCloseTo(2.35, 3);
+    expect(spec.shots![1].until, 'Shot 2 merged cherry walk + niche crouch').toBeCloseTo(3.9, 3);
+    expect(spec.shots![2].until, 'Shot 3 uncut flight + landing + hard cut back').toBeCloseTo(6.95, 3);
+    const landCam = spec.shots![2].camPos[30];
+    expect(landCam.x, 'Shot 3 landing camera stays on west/player side so gate & blossoms are behind him').toBeLessThan(butcher.to.x);
+    // Advance into the landing hold (~5.45 s) and verify he faces the landing camera
+    for (let n = 0; n < Math.round(5.45 / FIXED_DT); n++) p.step();
+    const bv = p.enemy(BERSERKER)!.view();
+    garden.pose(bv);
+    const toCamYaw = Math.atan2(landCam.x - bv.pos.x, landCam.z - bv.pos.z);
+    expect(Math.abs(Math.atan2(Math.sin(bv.yaw - toCamYaw), Math.cos(bv.yaw - toCamYaw))), 'Butcher faces camera, not his back').toBeLessThan(0.5);
+    p.until(() => !garden.entrance.active, 4, 'opening + leap ends');
+    expect(off(p.enemy(BERSERKER)!.pos, butcher.to), 'landed before his gate').toBeLessThan(2);
+  }, T);
+
+  it('bossEntranceCue: silent on load/reset, fires leap/land/roar/scrape once each on unified Spring opening, and only skipped on repeat skip after 0.8 s', () => {
+    const p = page(), { garden } = p;
+    const cues: { id: string; cue: string; seconds?: number }[] = [];
+    p.sim.events.on('bossEntranceCue', (e) => cues.push({ id: e.id, cue: e.cue, ...(e.seconds !== undefined ? { seconds: e.seconds } : {}) }));
+    expect(cues).toEqual([]);
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'spring opens');
+    p.until(() => !garden.entrance.active, 8, 'unified Spring opening ends');
+    expect(cues).toEqual([
+      { id: LEAP, cue: 'leap', seconds: 1.3 },
+      { id: LEAP, cue: 'land' },
+      { id: LEAP, cue: 'roar', seconds: 0.75 },
+      { id: LEAP, cue: 'scrape', seconds: 0.9 },
+    ]);
+    // Reset/rewind is completely silent
+    cues.length = 0;
+    p.go(p.outside);
+    p.battles.rewind();
+    p.step();
+    expect(cues).toEqual([]);
+    // Second viewing: locked during first 0.8 s, skippable after 0.8 s -> emits only 'skipped' and nothing after
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'spring opens again');
+    expect(garden.entrance.skippable, 'locked during first 0.8 s').toBe(false);
+    for (let n = 0; n < 52; n++) p.step(); // > 0.8 s
+    expect(garden.entrance.skippable, 'skippable after 0.8 s on repeat').toBe(true);
+    expect(garden.entrance.requestSkip()).toBe(true);
+    p.step();
+    expect(garden.entrance.active).toBe(false);
+    expect(cues.map((c) => c.cue)).toEqual(['skipped']);
+    for (let n = 0; n < 30; n++) p.step();
+    expect(cues.map((c) => c.cue)).toEqual(['skipped']);
+  }, T);
+
+  it('niche shutter: stays open while the player is in the niche as the Butcher lands, and shuts once he steps out; on a load with spring won it is shut', () => {
+    const p = page(), { garden, stage } = p, shutter = stage.doors[1].shutter!;
+    const seated = (q: ReturnType<typeof page>): boolean => q.sim.physics.dynamicSolids().some((s) => s.tag === shutter.tag);
+    expect(garden.shutterDown).toBe(false);
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'spring opens');
+    expect(garden.shutterDown, 'open at start of opening').toBe(false);
+    p.go({ x: (shutter.room.min.x + shutter.room.max.x) / 2, y: shutter.room.min.y + 0.1, z: (shutter.room.min.z + shutter.room.max.z) / 2 });
+    p.until(() => !garden.entrance.active, 8, 'he has landed');
+    for (let n = 0; n < 120; n++) p.step();
+    expect([garden.shutterDown, seated(p)], 'open while the player stands in the niche').toEqual([false, false]);
+    p.go(p.foot);
+    p.step();
+    expect(garden.shutterDown, 'it drops for 0.5 s').toBe(false);
+    for (let n = 0; n < 35; n++) p.step();
+    expect([garden.shutterDown, seated(p)], 'and is shut').toEqual([true, true]);
+    const won = page(emptySave({ gardenSeasons: 1 }));
+    expect([won.garden.shutterDown, seated(won)], 'shut on a load with spring won').toEqual([true, true]);
+  }, T);
+
+  it('a death after the Butcher has come: he is back in his niche behind an open shutter, the gate is shut, no red and no lieutenant is left; after a death only the short gate+leap plays and skips after 0.8 s', () => {
+    const p = page(), { garden, stage } = p, butcher = stage.entrances[1][0];
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'spring opens');
+    p.until(() => !garden.entrance.active, 8, 'he has landed');
+    expect(garden.shutterDown, 'shutter closed behind him').toBe(true);
+    // Free 4 places under maxAlive 16 so the Lieutenant + 3 escorts can come after the 3 s gate sign
+    p.fell([...WALK, ...STORM]);
+    p.fell([BERSERKER]);
+    p.until(() => p.living([LIEUTENANT]).length === 1, 15, 'the lieutenant is there');
+    p.die(p.outside);
+    const asBefore = (): void => {
+      expect(p.sim.actors.filter((a) => EVERYBODY.includes(a.id) && a.id !== BERSERKER).map((a) => a.id), 'nobody who came later').toEqual([]);
+      expect(p.living([BERSERKER])).toEqual([BERSERKER]);
+      expect(off(p.enemy(BERSERKER)!.pos, butcher.from), 'in his niche').toBeLessThan(0.1);
+      expect([garden.shutterDown, garden.doorState(1), p.leaves(1)]).toEqual([false, false, p.setup.doorSolids[1].length]);
+    };
+    asBefore();
+    for (let n = 0; n < 60; n++) p.step();
+    asBefore();
+
+    // AFTER A DEATH: only the short gate + Butcher leap plays, locked for 0.8 s then skippable (Captain 7b5b3975)
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 1, 'spring opens again');
+    expect([garden.entrance.current?.id, garden.entrance.skippable], 'locked during first 0.8 s').toEqual([LEAP, false]);
+    for (let n = 0; n < 52; n++) p.step(); // > 0.8 s
+    expect(garden.entrance.skippable, 'skippable after 0.8 s').toBe(true);
+    expect(garden.entrance.requestSkip()).toBe(true);
+    expect([garden.entrance.active, garden.shutterDown], 'shutter shuts on skip').toEqual([false, true]);
+    for (const c of stage.arrivals[1].filter((a) => STORM.includes(a.id))) expect(off(p.enemy(c.id)!.pos, c.to), `${c.id} is out`).toBeLessThan(0.1);
+    expect(off(p.enemy(BERSERKER)!.pos, butcher.to), 'he has landed').toBeLessThan(4.5);
+    const time = p.sim.time;
+    p.step();
+    expect(p.sim.time, 'the fight goes on').toBeGreaterThan(time);
+  }, T);
+
+  it('a battle that starts over without a death puts him back too', () => {
+    const p = page(), { garden, stage } = p;
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'spring opens');
+    p.until(() => !garden.entrance.active, 8, 'he has landed');
+    p.go(p.outside);
+    p.battles.rewind();
+    expect(off(p.enemy(BERSERKER)!.pos, stage.entrances[1][0].from)).toBeLessThan(0.1);
+    expect([p.living(LATER), garden.shutterDown, garden.doorState(1)]).toEqual([[], false, false]);
+  }, T);
+
+  it('gardenDoor sound event: silent on load/won/reset, emits open/closing/shut with leaf midpoint & seconds, and open during closing cancels shut', () => {
+    const p = page(), { garden, stage } = p;
+    const seen: { group: number; state: string; pos: { x: number; y: number; z: number }; seconds?: number }[] = [];
+    p.sim.events.on('gardenDoor', (e) => seen.push(e));
+    // Silent on initial load, won-season load, and reset
+    expect(seen).toEqual([]);
+    const won = page({ v: 1, level: 'journey', seed: 1, shrine: null, shrines: [], pose: null, time: 10, kills: 0, deaths: 0, bosses: 0, beaten: [], rung: [], abilities: [], killed: [], counted: [], spent: [], savedAt: 0, gardenSeasons: 1 });
+    const wonSeen: unknown[] = [];
+    won.sim.events.on('gardenDoor', (e) => wonSeen.push(e));
+    won.battles.rewind();
+    won.step();
+    expect(wonSeen).toEqual([]);
+    // Live Spring open -> closing -> player steps in mid-close -> re-opens (no 'shut') -> player leaves -> closing -> shut
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'entrance begins');
+    expect(seen.map((e) => e.state)).toEqual(['open']);
+    expect(seen[0].group).toBe(1);
+    expect(seen[0].seconds).toBeCloseTo(stage.doors[1].opens, 4);
+    expect(seen[0].pos.x).toBeCloseTo((stage.doors[1].leaves[0].min.x + stage.doors[1].leaves[0].max.x) / 2, 1);
+    // Wait until Spring's door begins closing (it may, while the opening still shows the niche)
+    p.until(() => garden.doorState(1) === 'closing', 6, 'door starts closing');
+    expect(seen.map((e) => e.state)).toEqual(['open', 'closing']);
+    expect(seen[1].seconds).toBeCloseTo(stage.doors[1].opens, 4);
+    // Player steps into doorway mid-close -> immediately emits 'open' (cancelling shut sound) with no 'shut'
+    p.go(stage.doors[1].inside);
+    p.step();
+    expect(garden.doorState(1)).toBe(true);
+    expect(seen.map((e) => e.state)).toEqual(['open', 'closing', 'open']);
+    // Player steps back out -> closes and seats -> 'closing', 'shut'
+    p.go(p.foot);
+    p.until(() => garden.doorState(1) === false, 4, 'door seats shut');
+    expect(seen.map((e) => e.state)).toEqual(['open', 'closing', 'open', 'closing', 'shut']);
+    // Reset/death snaps silently: no new gardenDoor event
+    const countBeforeReset = seen.length;
+    p.go({ x: 31, y: p.foot.y, z: 830 }); // back at the entrance shrine outside the battle trigger
+    p.battles.rewind();
+    expect(seen.length).toBe(countBeforeReset);
+    p.step();
+    expect(seen.length).toBe(countBeforeReset);
+  }, T);
+
+  it('refill archer without hideId in stage.returns drops down the wall in DROP_S (1.8 s), then runs to her post without shooting on the way (Garrison ff1c3ed8)', () => {
+    const p = page(), { garden, stage, sim } = p;
+    p.go(p.foot); p.until(() => garden.entrance.active, 0.5, 'spring opens'); p.until(() => !garden.entrance.active, 12, 'opening ends');
+    const archer = stage.returns[1]!.find((r) => r.class === 'archer')!;
+    const d = stage.descents[1][0];
+    // Give her a wall drop (from on top of wall -> by[0] at landing foot -> post)
+    archer.from = { ...d.top };
+    archer.by = [{ ...d.foot }];
+    archer.after = 0;
+    const warnedBefore = p.warned.length;
+    garden.onStep({ arrivals: [{ groupId: G, act: 1, ids: [archer.id] }], entrance: [], waves: [], reset: [], won: [] }, sim.context(emptyInput(), FIXED_DT));
+    const man = p.enemy(archer.id)!;
+    expect(man, 'archer spawned from stage.returns without hideId').toBeDefined();
+    expect(off(man.pos, d.top), 'starts on top of wall, never on post').toBeLessThan(0.2);
+    // Mid-drop (~1.15 s): airborne in jump pose, accelerating down the wall (~30% of drop)
+    for (let n = 0; n < Math.round(1.15 / FIXED_DT); n++) p.step();
+    const vMid = man.view();
+    garden.pose(vMid);
+    expect([vMid.anim, vMid.grounded], 'airborne drop pose mid-wall').toEqual(['jump', false]);
+    expect(man.pos.y, 'descending between top and foot').toBeLessThan(d.top.y - 0.5);
+    expect(man.pos.y, 'not yet on ground at 1.15 s').toBeGreaterThan(d.foot.y + 0.5);
+    // At 1.85 s (just past DROP_S = 1.8 s): reached landing foot, now running to post
+    for (let n = 0; n < Math.round(0.7 / FIXED_DT); n++) p.step();
+    expect(Math.abs(man.pos.y - d.foot.y), 'landed at foot by ~1.85 s').toBeLessThan(1.5);
+    // Still zero warnings while en route; reaches post cleanly
+    expect(p.warned.slice(warnedBefore).filter((id) => id === archer.id), 'does not shoot before reaching post').toEqual([]);
+    p.until(() => off(man.pos, archer.to) < 0.25, 8, 'reaches her post');
+  }, T);
+
+  it('upcoming(): the drawing has been told of every kind of figure before as many of it come in; far away and at the end there is nobody', () => {
+    for (const won of [0, 1, 2, 3]) {
+      const p = page(won ? emptySave({ gardenSeasons: won }) : null), { garden } = p, short: string[] = [];
+      expect(garden.upcoming(), 'the same list until something changes').toBe(garden.upcoming());
+      const count = (keys: readonly string[]): Map<string, number> => keys.reduce((m, k) => m.set(k, (m.get(k) ?? 0) + 1), new Map<string, number>());
+      const told = (): Map<string, number> => count(garden.upcoming().map((q) => `${q.variant} ${q.armoured} ${q.guardian}`));
+      p.go(p.outside);
+      for (let k = 0; k < 10; k++) p.step();
+      let seen = p.came.length, before = told();
+      p.watch.push(() => {
+        // (as render/characters tells them apart)
+        const now = count(p.came.slice(seen).map(({ id }) => { const v = p.enemy(id)!.view(), c = v.ninjaClass ?? 'blade'; return `${c} ${c === 'heavy' && v.guard !== undefined} ${c === 'wisp' && v.maxHp === 3}`; }));
+        for (const [k, n] of now) if (n > (before.get(k) ?? 0)) short.push(`${n} of ${k}, told of ${before.get(k) ?? 0}, after ${seen}`);
+        seen = p.came.length; before = told();
+      });
+      p.go(p.foot);
+      // (once it is open: on its own lawn before its gate, or the battle starts over)
+      const [x, z] = [[100, 880], [54, 844], [15.5, 851], [-44, 873]][won], lawn: Vec3 = { x, y: p.sim.physics.groundHeight(x, z, P.floor + palaceLift(p.level) + 1).y, z };
+      p.until(() => garden.entrance.active, 2, `season ${won + 1} opens`);
+      p.until(() => !garden.entrance.active, 20, 'its opening is over');
+      p.go(lawn);
+      for (let k = 0; k < 120 * 60 && garden.wonSeasons === won; k++) {
+        p.step();
+        if (garden.entrance.active || k % 10 !== 9) continue;
+        const others = new Set(([1, 2, 3, 4] as Season[]).filter((g) => g !== won + 1).flatMap((g) => p.stage.entrances[g].map((e) => e.id))), up = p.living(p.sim.actors.filter((q) => q.faction === 'enemy' && !others.has(q.id)).map((q) => q.id));
+        // (the sorcerer slips away from a blade, but not from a silent kill)
+        if (up.length === 1 || k % 90 === 89) for (const id of up.slice(0, 3)) if (p.stage.classOf(id) !== 'sorcerer') p.strike(id); else deliverHit(p.sim.context(emptyInput(), FIXED_DT), p.enemy(id)!, makeHit(p.player, p.enemy(id)!, { kind: 'assassination', damage: 999, knockback: 0, heavy: true }));
+      }
+      expect([short, garden.wonSeasons, seen > 4], `season ${won + 1}, ${p.state()}, left ${p.living(p.came.map((q) => q.id)).map((id) => `${id} ${p.enemy(id)!.hp()} (${p.enemy(id)!.pos.x.toFixed(0)}, ${p.enemy(id)!.pos.z.toFixed(0)})`).join('; ')}; he (${p.player.pos.x.toFixed(0)}, ${p.player.pos.z.toFixed(0)}); keeper ${p.stage.entrances[(won + 1) as Season].map((e) => `${e.id} ${p.enemy(e.id)?.hp()}`)}; came ${p.came.length}`).toEqual([[], won + 1, true]);
+      if (won === 3) expect(garden.upcoming(), 'all four won').toEqual([]);
+    }
+    const far = page();
+    far.go({ ...far.outside, z: far.outside.z + 200 });
+    expect(far.garden.upcoming(), 'far away').toEqual([]);
+  }, T);
+
+  it('winter second ronin (3115) receives gardenLeader winterAsh and hpMul 1.5 from GardenCome (Garrison c5af6431)', () => {
+    const p = page({ v: 1, level: 'journey', seed: 1, shrine: null, shrines: [], pose: null, time: 10, kills: 0, deaths: 0, bosses: 0, beaten: [], rung: [], abilities: [], killed: [], counted: [], spent: [], savedAt: 0, gardenSeasons: 3 });
+    p.go(p.foot);
+    p.until(() => !!p.enemy(3115), 2, 'second ronin 3115 arrives in winter');
+    const r2 = p.enemy(3115)!;
+    expect(r2.view().gardenLeader).toBe('winterAsh');
+    expect(r2.maxHp()).toBeGreaterThanOrEqual(Math.round(p.enemy(3080)!.maxHp() * 0.9));
+  }, T);
+
+  it("winter's round gate stays open through the entire entrance: never 'closing' from step 0 to cut back (Garrison ba4598b6)", () => {
+    const p = page(emptySave({ gardenSeasons: 3 })), { garden } = p;
+    const states: DoorState[] = [];
+    p.watch.push(() => states.push(garden.doorState(4)));
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'winter opens');
+    p.until(() => !garden.entrance.active, 6, 'winter entrance ends');
+    expect(states, 'never closing during Winter entrance').not.toContain('closing');
+    expect(garden.doorState(4), 'still open at cut back for the first ninjas').toBe(true);
+  }, T);
+
+  it('the summer tower is no resting place during spring: battles.away() within 5.5 s (up to 4 s after last warning on new clock), fight resets by 14.5 s, no heal (Lead)', () => {
+    const [tx, tz] = P.tower.platforms[2].at, BANDITS = C[1].door.filter((id) => id !== LIEUTENANT), p = page(), { sim, player, garden, battles } = p;
+    p.go(p.foot); p.until(() => garden.entrance.active, 0.5, 'begins'); p.until(() => !garden.entrance.active, 12, 'ends');
+    p.go({ x: 31, y: sim.physics.groundHeight(31, 870, 82).y, z: 870 }); for (let n = 0; n < 3 / FIXED_DT; n++) p.step();
+    const fallen = BANDITS.slice(0, 3); p.until(() => { for (const id of p.living(fallen)) p.strike(id); return !p.living(fallen).length; }, 30, 'they fall');
+    player.health.hp = Math.floor(player.maxHp() / 2); const before = player.hp();
+    p.go({ x: tx, y: sim.physics.groundHeight(tx, tz, 95).y + 0.02, z: tz }); const t0 = sim.time; let sign = -1, over = -1;
+    // Run for 16 s: main's new clock allows up to 4 s after the last warning before the away sign starts (Garrison 4b70f322).
+    while (sim.time < t0 + 16) { p.step(); const t = sim.time - t0; if (sign < 0 && battles.away()) sign = t; if (over < 0 && p.state() !== 'fighting') over = t; }
+    p.go({ x: 31, y: sim.physics.groundHeight(31, 857, 82).y, z: 857 }); for (let n = 0; n < 6 / FIXED_DT; n++) p.step();
+    expect(sign, 'away sign within 5.5 s (up to 4 s after last warning)').toBeGreaterThanOrEqual(0);
+    expect(sign, 'away sign within 5.5 s (up to 4 s after last warning)').toBeLessThan(5.5);
+    expect(over, 'fight resets by 14.5 s').toBeGreaterThanOrEqual(0);
+    expect(over, 'fight resets by 14.5 s').toBeLessThan(14.5);
+    expect(player.hp(), 'not healed by leaving').toBeLessThanOrEqual(before);
+  }, T);
+
+  it('spring won with archers alive: none warns after victory and none is left 15 s later (Lead)', () => {
+    const p = page(), { garden } = p;
+    const ARCHERS: readonly number[] = C[1].posted;
+    const KEEP = new Set(ARCHERS.slice(0, 2)); // keep 2 straggler archers alive when Spring is won
+    p.go(p.foot); p.until(() => garden.entrance.active, 0.5, 'begins'); p.until(() => !garden.entrance.active, 12, 'ends');
+    // Fell every Spring enemy except the 2 kept archers until Spring is won
+    p.until(() => {
+      for (const id of p.living(EVERYBODY)) if (!KEEP.has(id)) p.strike(id);
+      return garden.wonSeasons >= 1;
+    }, 90, 'Spring won with 2 archers still alive');
+    expect(p.living(ARCHERS).length, 'archers still alive at victory').toBeGreaterThan(0);
+    const warnedAtWin = p.warned.length;
+    for (let n = 0; n < 15 / FIXED_DT; n++) p.step();
+    const archerWarns = p.warned.slice(warnedAtWin).filter((w) => ARCHERS.includes(w));
+    expect(archerWarns, 'no archer warns after Spring is won').toEqual([]);
+    expect(p.living(ARCHERS), 'no archer left 15 s after victory').toEqual([]);
+  }, T);
+
+  it('autumn pagoda: shut in spring/summer/winter, opens in autumn, solids match picture every step, and after autumn win waits while player is inside then closes in 1.2 s (Garrison 45caba5c)', () => {
+    const p0 = page();
+    expect(p0.garden.pagodaOpen, 'shut in spring').toBe(false);
+    const pSolids = (q: ReturnType<typeof page>): number => {
+      const tags = new Set([q.stage.pagoda.tag, q.stage.pagoda.shutters.tag]);
+      return q.sim.physics.dynamicSolids().filter((s) => s.tag && tags.has(s.tag)).length;
+    };
+    const total = p0.setup.pagodaSolids.length;
+    expect(total, 'door leaves + balcony shutters lifted').toBeGreaterThan(2);
+    expect(pSolids(p0), 'all pagoda solids present when shut').toBe(total);
+    // Load at Autumn (wonSeasons === 2): open immediately in picture and world
+    const p = page(emptySave({ gardenSeasons: 2 })), { garden, stage, sim } = p;
+    expect([garden.pagodaOpen, pSolids(p)], 'open on autumn load').toEqual([true, 0]);
+    const check = (): void => {
+      expect(pSolids(p), `solids match picture (${String(garden.pagodaOpen)})`).toBe(garden.pagodaOpen === false ? total : 0);
+    };
+    p.watch.push(check);
+    // Start Autumn, move player inside the pagoda, then win Autumn -> stays open while he is inside!
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'autumn opens');
+    p.until(() => !garden.entrance.active, 12, 'autumn entrance ends');
+    const insidePos = boxCenter(stage.pagoda.places[0]);
+    p.go({ x: insidePos.x, y: stage.pagoda.places[0].min.y + 0.1, z: insidePos.z });
+    garden.onStep({ actWon: [{ groupId: G, act: 3 }], arrivals: [], entrance: [], waves: [], reset: [], won: [] }, sim.context(emptyInput(), FIXED_DT));
+    for (let n = 0; n < Math.round(2 / FIXED_DT); n++) p.step();
+    expect([garden.pagodaOpen, pSolids(p)], 'stays open while player is inside after win').toEqual([true, 0]);
+    // Step outside -> begins closing (still 0 solids during 1.2 s closing!)
+    p.go(p.foot);
+    p.step();
+    expect([garden.pagodaOpen, pSolids(p)], 'closing with 0 solids').toEqual(['closing', 0]);
+    // Step back inside mid-close -> re-opens immediately!
+    for (let n = 0; n < Math.round(0.5 / FIXED_DT); n++) p.step();
+    p.go({ x: insidePos.x, y: stage.pagoda.places[0].min.y + 0.1, z: insidePos.z });
+    p.step();
+    expect([garden.pagodaOpen, pSolids(p)], 're-opens when player steps back in').toEqual([true, 0]);
+    // Step out again and wait 1.3 s -> seated shut with all door + shutter solids restored
+    p.go(p.foot);
+    p.until(() => garden.pagodaOpen === false, 2, 'seats shut in 1.2 s once player is out');
+    expect(pSolids(p), 'all pagoda solids restored when shut').toBe(total);
+  }, T);
+
+  it('returnToSeal (HudView.battleReturn) for all four seasons: set on live restart until stepping back on mark; empty on load, during entrance, after death, or all four won (Garrison deb03081)', () => {
+    for (const won of [0, 1, 2, 3] as const) {
+      const p = page(won ? emptySave({ gardenSeasons: won }) : null), { garden } = p;
+      expect(garden.returnToSeal, `season ${won + 1}: empty on load`).toBeNull();
+      p.go(p.foot);
+      p.until(() => garden.entrance.active, 0.5, `season ${won + 1} opens`);
+      expect(garden.returnToSeal, `season ${won + 1}: empty during entrance`).toBeNull();
+      p.until(() => !garden.entrance.active, 10, `season ${won + 1} entrance ends`);
+      expect(garden.returnToSeal, `season ${won + 1}: empty while fighting`).toBeNull();
+      // Leave battle ground while alive until it restarts -> returnToSeal points to the seal!
+      p.go(p.outside);
+      p.until(() => p.state() === 'waiting', 16, `season ${won + 1} resets while alive`);
+      expect(garden.returnToSeal, `season ${won + 1}: set after live restart`).not.toBeNull();
+      expect(Math.hypot(garden.returnToSeal!.pos.x - GARDEN_SEAL_XZ.x, garden.returnToSeal!.pos.z - GARDEN_SEAL_XZ.z), 'seal XZ').toBeLessThan(0.1);
+      // Step back onto the mark -> entrance begins and returnToSeal clears immediately!
+      p.go(p.foot);
+      p.until(() => garden.entrance.active, 0.5, `season ${won + 1} restarts on mark`);
+      expect(garden.returnToSeal, `season ${won + 1}: cleared on mark & during entrance`).toBeNull();
+      p.until(() => !garden.entrance.active, 10, `season ${won + 1} second entrance ends`);
+      expect(garden.returnToSeal, `season ${won + 1}: stays null in fight`).toBeNull();
+      // Death -> never sets returnToSeal!
+      p.die(p.outside);
+      expect(garden.returnToSeal, `season ${won + 1}: empty after death`).toBeNull();
+    }
+    // All four seasons won -> always empty
+    const done = page(emptySave({ gardenSeasons: 4 }));
+    done.garden.onReset?.(G);
+    expect(done.garden.returnToSeal, 'empty once all four seasons are won').toBeNull();
+
+    // Solid occlusion (`hidden`, 4 Hz lineOfSight from camera ~2 m over feet to 0.3 m over seal; Garrison b3bc5310):
+    // From winter's sand garden (-40, 80, 871) looking toward the seal -> hidden: true; from (12, 79.7, 875) -> hidden: false.
+    const occ = page();
+    occ.garden.onReset?.(G);
+    const fromWinter = occ.garden.returnToSealFor({ x: -40, y: 82, z: 871 }, 1.0);
+    expect(fromWinter?.hidden, 'covered from winter sand garden (-40, 80, 871)').toBe(true);
+    // Within 0.25 s window keeps cached answer
+    expect(occ.garden.returnToSealFor({ x: 12, y: 81.7, z: 875 }, 1.1)?.hidden, '4 Hz cache holds within 0.25 s').toBe(true);
+    // Past 0.25 s refreshes -> clear line of sight from (12, 79.7, 875)
+    expect(occ.garden.returnToSealFor({ x: 12, y: 81.7, z: 875 }, 1.3)?.hidden, 'clear from (12, 79.7, 875)').toBe(false);
+  }, T);
+
+  it('stepLeaving never interrupts an active nav.pendingAsker search, and still clears the withdrawing survivor cleanly (Captain 25edbd2f)', () => {
+    const p = page(), { garden, sim } = p;
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'spring opens');
+    p.until(() => !garden.entrance.active, 10, 'opening ends');
+    const nav = navFor(sim.physics)!;
+    const archerId = OPEN_BOWS[0];
+    const holder = nav as unknown as { pending: { askerId: number; at: number } | null };
+    holder.pending = { askerId: 9999, at: sim.time };
+    expect(nav.pendingAsker(sim.time)).toBe(9999);
+    garden.onStep({ breakOff: [{ groupId: G, ids: [archerId] }], arrivals: [], entrance: [], waves: [], reset: [], won: [] }, sim.context(emptyInput(), FIXED_DT));
+    for (let n = 0; n < 3; n++) {
+      holder.pending = { askerId: 9999, at: sim.time };
+      garden.onStep({ arrivals: [], entrance: [], waves: [], reset: [], won: [] }, sim.context(emptyInput(), FIXED_DT));
+      expect(nav.pendingAsker(sim.time), `step ${n}: pending search survived stepLeaving`).toBe(9999);
+    }
+    holder.pending = null;
+    p.until(() => !p.enemy(archerId), 4, 'withdrawing archer clears cleanly once pending search ends');
+  }, T);
+});
