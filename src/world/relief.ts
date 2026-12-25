@@ -9487,16 +9487,7 @@ export function valleyEdgesFootprint(): { name: string; x0: number; x1: number; 
     { name: "the east edge's face", x0: E.x0, x1: E.x1, z0: E.z0, z1: E.z1 },
   ];
 }
-/** WHERE WORLD ART MAY PLACE ITS CREST PINES on the playable grid (its draw-only layer; serializable): the edge's top 6 m,
- *  |x| 144 … 150, z −430 … 645 (clear of the spawn gate's keep-out at its south end) — unreachable (`valleyEdges.test` floods every path: nothing reached there), outside
- *  every keep-out, court, road, shrine and pinned sightline; heights read from the built level. The far fields are all
- *  placeable beyond a 12 m setback. */
-export const VALLEY_EDGE_MASK = { cell: 2, z0: -430, z1: 645, west: { x0: -150, x1: -144 }, east: { x0: 144, x1: 150 }, farSetback: 12 } as const;
-export function inValleyEdgeMask(x: number, z: number): boolean {
-  const M = VALLEY_EDGE_MASK;
-  if (z < M.z0 || z > M.z1) return false;
-  return (x >= M.west.x0 && x <= M.west.x1) || (x >= M.east.x0 && x <= M.east.x1);
-}
+export { inValleyEdgeMask, VALLEY_EDGE_MASK } from './valleyEdgeMask';
 export function applyValleyEdges(b: LevelBuilder, info: ReliefInfo): number {
   if (!VALLEY_EDGES_ON.on || !info.layout.paths.some((p) => p.id === 'gorge-far')) return 0;
   const t = b.terrain;
@@ -11133,7 +11124,8 @@ export const LEG_BUDGET = {
   // square, so more of them cost loading time and not a measurable amount per game step (1,600 more trunks measured). It guards the loading, not the frame)
   // (leg 2: 1,600, was 1,300 — the captain, 2026-12-23, Performance agrees: the summer maze, the walled village and the wood inside it)
   // (leg 2: 1,900, was 1,600 — Captain & Performance, 2026-12-24: both cobbled pond arches + wooden bridges + summer maze/village hit ~1,804; spatially indexed, ≤ 4.98 M world tris)
-  legs: { 2: { solids: 1900, zones: 320 }, 3: { solids: 2000 } } as Record<number, { solids?: number; zones?: number }>,
+  // (leg 3: 2,600, was 2,000 — Captain, 2026-12-24: Watch v2 (tower, wood, crags); Performance: standing solids cost no measurable time per step (24 Dec), the near density decides)
+  legs: { 2: { solids: 1900, zones: 320 }, 3: { solids: 2600 } } as Record<number, { solids?: number; zones?: number }>,
   // Zones: leg 2 raised from 160, the map from 600 (the captain, on the performance worker's measurement, 2026-12-23). The old limits bounded a lookup
   // that walked every dense zone of the map with each question: 0.8 µs with 160 zones, 2.4 to 3.1 µs with 481. Since the lookup by squares
   // (growth.ts) a question asks only the zones near him: 0.07 µs with 481, whatever stands elsewhere.

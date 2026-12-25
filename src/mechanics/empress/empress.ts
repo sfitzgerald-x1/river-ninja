@@ -20,7 +20,7 @@ import { BOSS_NAMES, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { boxContains, clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
-import { flightPath, solveShot, type ArrowParams } from './ballistics';
+import { solveShot, type ArrowParams } from '../archer/ballistics';
 import { hazardAt, Squad, squadFor, Steering, type SquadMember } from '../enemies';
 import { clearContact as clearSquadContact, contactAllowed, noteContact } from '../bandit/common';
 import { fireReachFrom, type FirePathOptions } from '../shared/firepath';
@@ -4140,5 +4140,4 @@ function segDistXZ(a: Vec3, b: Vec3, p: Vec3): number {
 export const createDragonEmpress = (spawn: EnemySpawn, level: Level, deps: EnemyDeps): EmpressActor => new EmpressActor(spawn, level, deps);
 export const isEmpress = (a: Actor): a is EmpressActor => a instanceof EmpressActor;
 
-void flightPath;
 void ({} as ProjectileView);

@@ -13,6 +13,7 @@ import { FIXED_DT } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, smoothstep } from '../../core/math';
 import { forestScarf } from '../ink/forest';
+import { lightHem } from '../look/wash';
 import { Brush, joints, model, type Costume } from './model';
 import { WaistPanels } from './waistPanels';
 import { butcher } from './brute';
@@ -166,7 +167,11 @@ class ActorInk {
     this.wash.impact.sample(time - this.hitAt, v.hitFlash);
     // Per actor, not on the shared shape. Reset even on holds and paused ID reuse.
     const leader = v.gardenLeader;
+    // The phantom keeps the jacket dye through both halves of a blink. Snow silk takes precedence.
+    const troop = this.kind === 'ninja' && wearsJacket(this.variant) && !v.snowAssassin;
+    const season = troop && !leader ? v.gardenSeason : undefined;
     this.wash.gardenDye.value =
+      season === 'spring' ? -1 : season === 'summer' ? -2 : season === 'autumn' ? -3 : season === 'winter' ? -4 :
       this.variant === 'berserker' && leader === 'spring' ? 1 :
       this.variant === 'heavy' && leader === 'summer' ? 2 :
       this.variant === 'wanderer' && leader === 'winter' ? 3 :
@@ -412,6 +417,7 @@ class ActorInk {
       kind === 'shogun',
       !!this.rig.guard,
     );
+    lightHem(this.scarf.mesh.material, kind === 'player');
     if (variant === 'shogun' && armoured) {
       const omen = { value: (this.omen = new T.Vector3()) };
       const fractureTime = { value: -1 };
@@ -846,6 +852,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
           continue;
         }
         actor.plants?.reset();
+        actor.rig.abilities?.breath.reset();
         if (actor.variant !== 'berserker' && actor.variant !== 'lieutenant' &&
             !(actor.variant === 'heavy' && actor.armoured)) continue;
         actor.dispose();
@@ -904,12 +911,14 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.publishedScarf = scarf;
   }
   private offSorcererReset?: () => void;
+  private readonly breathPalm = new T.Vector3();
   private readonly palms = new Map<number, T.Vector3>();
   private readonly sorcererTips = new Map<number, T.Vector3>();
   private readonly wards = new Map<number, PeonyWard>();
   private lodFrame = 0;
   sync(views: readonly CharacterView[], dt: number, time: number) {
     this.lastSync = time;
+    if (this.scene?.userData.breathPalm === this.breathPalm) this.scene.userData.breathPalm = undefined;
     this.palms.clear();
     this.sorcererTips.clear();
     this.wards.clear();
@@ -968,8 +977,19 @@ export class InkCharacterRenderer implements CharacterRenderer {
       }
       actor.rig.groundSampler = this.sample;
       actor.rig.heavy?.watch(v, player);
+      const breath = actor.rig.abilities?.breath;
+      if (breath) breath.charge = this.scene.userData.fireCharge;
       const every = actor.cadence(v, player);
       const posed = actor.sync(v, dt, time, (this.lodFrame + v.id) % every !== 0);
+      if (breath?.charge?.holding && v.anim === 'cast' && v.aim && actor.root.visible && v.hp > 0) {
+        // The actual palm, not a nominal shoulder offset. Charge growth is
+        // vertical even while the wrist turns over on the way up.
+        this.breathPalm.set(0, 0.09, 0).applyMatrix4(actor.rig.parts.handL.matrixWorld)
+          .applyQuaternion(actor.root.quaternion).add(actor.root.position);
+        const radius = 0.1 + 0.07 * (breath.charge.level - 1);
+        this.breathPalm.y += 0.026 + radius;
+        this.scene.userData.breathPalm = this.breathPalm;
+      }
       if (actor.rig.sorcerer) {
         const data = this.scene.userData;
         data.sorcererPalette = 'ochre';
@@ -1097,6 +1117,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   }
   dispose() {
     this.publishScarf();
+    if (this.scene?.userData.breathPalm === this.breathPalm) delete this.scene.userData.breathPalm;
     this.clearBlade();
     this.offFire?.();
     this.offStep?.();

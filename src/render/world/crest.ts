@@ -2,10 +2,11 @@ import * as T from 'three';
 import type { Level } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
-import { inValleyEdgeMask, VALLEY_EDGE_MASK } from '../../world/relief';
-import { jz, STRETCH_OF, unjz } from '../../world/stretch';
+import { inValleyEdgeMask, VALLEY_EDGE_MASK } from '../../world/valleyEdgeMask';
+import { jz, STRETCH_OF, unjz } from '../../world/stretchRecord';
 import type { readForest } from './nature';
 import { forestReach, type ViewPlanes } from './range';
+import { sendUsed } from './sendUsed';
 
 /** The side fields and the shared, inaccessible top edge only. These are
  * neither level decor nor regular forest stems: no collider, shadow, pond
@@ -118,6 +119,6 @@ export function crestStand(rows:ReturnType<typeof crestPines>,kit:Awaited<Return
       mesh.setMatrixAt(n++,matrix);
     }
     mesh.count=n;
-    if(n) mesh.instanceMatrix.needsUpdate=true;
+    if(n) sendUsed(mesh.instanceMatrix,n);
   }};
 }

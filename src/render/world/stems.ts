@@ -1,8 +1,12 @@
 import * as T from 'three';
-import { Range, forestReach, surveyView } from './range';
+import { planted, Stretches } from './stretches';
+import { forestReach, surveyView } from './range';
+import { sendUsed } from './sendUsed';
+import { casterIndex, castWith } from './shadowCasters';
 import type { Solid } from '../../core/contract';
 import { TRUNK_COLUMN_HEIGHT, trunkVariantIndex } from '../../world/trunks';
 import { Forms } from './forms';
+import {inBower,morning} from './dawn';
 import { caneDepth, caneProfile } from './bamboo';
 
 /** Shared conservative bound for both draws; never drop a tree whose bark or
@@ -64,6 +68,7 @@ export class Stem {
       p[4]=this.elbow.x/(1-this.soil); p[6]=this.elbow.z/(1-this.soil);
       p[12]-=p[4]*this.soil; p[14]-=p[6]*this.soil;
     }
+    planted();
     this.bounds.expandByPoint(new T.Vector3((min.x+max.x)/2,this.top,(min.z+max.z)/2).add(this.elbow));
   }
 
@@ -89,7 +94,7 @@ export class Stem {
     // (45.75°) projects to 2.05× its size in the middle. Both thresholds
     // keep the silhouette within a pixel. Only bark needs the extra metre
     // on retreat to keep a shaking camera from flipping its face normals.
-    const detail=this.bamboo ? 28 : Math.max(28,224*Math.max(size.x,size.z));
+    const detail=this.bamboo ? (morning() && inBower(p.x,p.z) ? 12 : 28) : Math.max(28,224*Math.max(size.x,size.z));
     this.detailDistanceSq=detail*detail;
     this.releaseDistanceSq=this.bamboo ? this.detailDistanceSq : (detail+1)**2;
     // Always draw the actual diameter, never an undersized decorative
@@ -101,6 +106,7 @@ export class Stem {
 // Three's shadow renderer uses shadow.camera.layers when non-default. The
 // main camera sees only the detailed stems; the proxy never writes scene depth.
 export const SHADOW_LAYER = 30;
+const UP = new T.Vector3(0, 1, 0);
 
 // Enclose the 68 m sun square and texel snapping in light space.
 export function inSun(bounds:T.Sphere,eye:T.Vector3,sun:T.Vector3,slack=0) {
@@ -193,14 +199,12 @@ export function bole(forked=false) {
   return geometry.setIndex(indices);
 }
 
-// Retain the root flare, full-width ring at 1.5 m and shoulder at 1.8 m.
-// Follow the bends above it, including the return stroke of the S-curve.
-// Reuse the same profile attributes and both cap centres on all three poses.
-function distantBole(near: T.BufferGeometry, forked: boolean) {
+// Conifers. Retain the root flare, full-width ring at 1.5 m and shoulder at
+// 1.8 m, then follow the bends above. Reuse the near attributes and cap centres.
+function distantBole(near: T.BufferGeometry) {
   const g = new T.BufferGeometry(), indices: number[] = [];
   for (const name in near.attributes) g.setAttribute(name, near.attributes[name]);
-  const rings = [0,1,3,5,6,7,8,9,10,11,12];
-  if (!forked) rings.push(16);
+  const rings = [0,1,3,5,6,7,8,9,10,11,12,16];
   const bottom = near.attributes.position.count - 2, top = bottom + 1, rim = bottom - boleSides;
   const step = boleSides / 8;
   for (let i = 0; i < boleSides; i += step) {
@@ -211,6 +215,53 @@ function distantBole(near: T.BufferGeometry, forked: boolean) {
     }
     indices.push(bottom, i, next, top, rim+next, rim+i);
   }
+  return g.setIndex(indices);
+}
+
+// Broadleaf trunks. Six sides cut from the near vertices would always fall
+// inside the round bark, by over a pixel at the handoff. Instead give each
+// ring a regular hexagon of the same mean width, in all four poses, so the
+// outline error is split either side. Keep the box foot, the soil, the 1.5 m
+// contact ring, the 1.8 m shoulder, every bend of the S-curve and the fork.
+const hardwoodSides = 6, hardwoodRings = [0,1,5,6,7,8,9,10,12];
+function distantHardwood(near: T.BufferGeometry) {
+  const g = new T.BufferGeometry(), indices: number[] = [];
+  const n = hardwoodSides, step = boleSides / n;
+  const kept = hardwoodRings.flatMap(ring => Array.from({length:n}, (_,i) => ring*boleSides + i*step));
+  for (const name in near.attributes) {
+    const from = near.attributes[name] as T.BufferAttribute, size = from.itemSize;
+    const to = new T.BufferAttribute(new (from.array.constructor as Float32ArrayConstructor)(kept.length*size), size, from.normalized);
+    for (const [i,k] of kept.entries()) for (let c=0; c<size; c++) to.array[i*size+c] = from.array[k*size+c];
+    g.setAttribute(name, to);
+  }
+  // Component pairs holding x and z: the legacy sleeve, then profiles 1–3.
+  for (const [name,x,z] of [['position',0,2],['straight',0,1],['forks',0,1],['forks',2,3]] as const) {
+    const from = near.attributes[name], to = g.attributes[name];
+    for (const [j,ring] of hardwoodRings.entries()) {
+      const rim = Array.from({length:boleSides}, (_,i) =>
+        new T.Vector2(from.getComponent(ring*boleSides+i,x), from.getComponent(ring*boleSides+i,z)));
+      const centre = rim.reduce((sum,p) => sum.add(p), new T.Vector2()).divideScalar(boleSides);
+      for (const p of rim) p.sub(centre);
+      let support = 0;
+      for (let k=0; k<96; k++) {
+        const a = k*Math.PI/48, c = Math.cos(a), s = Math.sin(a);
+        support += Math.max(...rim.map(p => p.x*c+p.y*s))/96;
+      }
+      // Mean support is perimeter / 2π (Cauchy): n/π·sin(π/n) of the radius.
+      const radius = support*Math.PI/(n*Math.sin(Math.PI/n));
+      for (let i=0; i<n; i++) {
+        const p = rim[i*step].setLength(radius).add(centre);
+        to.setComponent(j*n+i,x,p.x); to.setComponent(j*n+i,z,p.y);
+      }
+    }
+  }
+  for (let j=1; j<hardwoodRings.length; j++) for (let i=0; i<n; i++) {
+    const lo = (j-1)*n, hi = j*n, next = (i+1)%n;
+    indices.push(lo+i, hi+i, lo+next, lo+next, hi+i, hi+next);
+  }
+  // A regular rim is convex, so its caps need no centre vertex.
+  const rim = (hardwoodRings.length-1)*n;
+  for (let i=1; i<n-1; i++) indices.push(0, i, i+1, rim, rim+i+1, rim+i);
   return g.setIndex(indices);
 }
 
@@ -254,10 +305,18 @@ function distantCane(near:T.BufferGeometry) {
 }
 
 export class StemBatches {
-  private readonly range=new Range<Stem>(forestReach);
+  private readonly range=new Stretches<Stem>(s=>s.transform,(run,s)=>{
+    run.include(s);
+    const {min,max}=s.box;
+    const dx=Math.max(Math.abs(min.x-run.x),Math.abs(max.x-run.x));
+    const dy=Math.max(Math.abs(min.y-run.y),Math.abs(max.y-run.y));
+    const dz=Math.max(Math.abs(min.z-run.z),Math.abs(max.z-run.z));
+    run.detail=Math.max(run.detail,Math.hypot(dx,dy,dz)+Math.sqrt(s.releaseDistanceSq)+.002);
+  });
   readonly meshes: T.InstancedMesh[] = [];
   private readonly bark: T.InstancedMesh[] = [];
   private readonly proxies: T.InstancedMesh[] = [];
+  private readonly slots:(Stem|undefined)[][]=[];
   private readonly direction: T.Vector3;
 
   constructor(stems: Stem[], material: T.Material, sun: T.Vector3) {
@@ -268,7 +327,7 @@ export class StemBatches {
       const capacity=stems.filter(s => s.batch===slot).length;
       if (!capacity) continue;
       const geometry = bamboo ? caneTemplate(slot===2) : bole(slot===3);
-      const far = bamboo ? distantCane(geometry) : distantBole(geometry, slot===3);
+      const far = bamboo ? distantCane(geometry) : slot===3 ? distantHardwood(geometry) : distantBole(geometry);
       const frosted = bamboo && stems.some(s => s.batch === slot && s.frost);
       for (const near of [true, false]) {
         const mesh = new T.InstancedMesh(near ? geometry : far, material, capacity);
@@ -278,14 +337,18 @@ export class StemBatches {
         mesh.receiveShadow = true;
         mesh.renderOrder = -1;
         this.bark[slot * 2 + Number(!near)] = mesh;
+        this.slots[slot*2+Number(!near)]=new Array(capacity);
         this.meshes.push(mesh);
       }
       // Use one silhouette per species at every distance. Even a distant clump
       // can cast across the player's feet when the sun is low.
       const caster = bamboo ? far : new T.CylinderGeometry(.47, .5, 1, 8).translate(0, .5, 0);
+      if (!bamboo) caster.deleteAttribute('normal'); // as the cane caster: one program for both
       const proxy = new T.InstancedMesh(caster, new T.MeshBasicMaterial(), capacity);
       proxy.name = bamboo ? 'canes-shadow' : 'stem-shadow';
       if (bamboo) proxy.customDepthMaterial = caneDepth();
+      // Yaw, shear and a crown fitted later turn the bark, never the flat top: any sun overhead lights that.
+      else if (this.direction.y > .01) castWith(proxy, casterIndex(caster, UP, { least: .999 }), this.direction);
       proxy.layers.set(SHADOW_LAYER);
       proxy.castShadow = true;
       this.proxies[slot] = proxy;
@@ -298,46 +361,71 @@ export class StemBatches {
     }
   }
 
+  private append(stem:Stem,near:boolean) {
+    const slot=stem.batch*2+(near?0:1),target=this.bark[slot],i=target.count++;
+    const slots=this.slots[slot],color=target.instanceColor;
+    // Only cane shear can change between plantings.
+    const a=target.instanceMatrix.array,m=stem.transform.elements,k=i*16;
+    if(slots[i]!==stem || (stem.bamboo &&
+       (!Object.is(a[k+4],Math.fround(m[4])) || !Object.is(a[k+6],Math.fround(m[6]))))) {
+      slots[i]=stem;
+      target.setMatrixAt(i,stem.transform);
+    }
+    if(color) color.setXYZ(i,stem.bark,0-stem.profile,stem.frost ? 1 : stem.sightline ? -1-stem.soil : stem.soil);
+  }
+
   update(eye: T.Vector3, overview?: boolean) {
     const survey=surveyView(eye,overview);
-    this.range.pick(eye,survey);
-    const meshes = this.meshes, stems = this.range.nearby, sun = this.direction;
+    if(this.range.stale) for(let i=0;i<this.slots.length;i++) this.slots[i]?.fill(undefined);
+    const runs=this.range.select(eye,survey);
+    const meshes = this.meshes, sun = this.direction;
     const ex = eye.x, ey = eye.y, ez = eye.z;
     for (let i=0; i<meshes.length; i++) meshes[i].count = 0;
-    for (let i=0; i<this.range.count; i++) {
-      const stem = stems[i];
-      if (!stem.active) continue;
-      const m=stem.transform.elements;
-      if(!survey && (m[12]-ex)**2+(m[14]-ez)**2>forestReach**2) continue;
-      const slot = stem.batch;
-      if (stem.visible) {
-        // Squared distance to the box, not its centre. Stay scalar here:
-        // Three's shared vector call sites box numbers in the full game.
-        const min = stem.box.min, max = stem.box.max;
-        const dx = Math.max(0, min.x-ex, ex-max.x);
-        const dy = Math.max(0, min.y-ey, ey-max.y);
-        const dz = Math.max(0, min.z-ez, ez-max.z);
-        const limit=stem.detailed ? stem.releaseDistanceSq : stem.detailDistanceSq;
-        stem.detailed=dx*dx + dy*dy + dz*dz <= limit;
-        const target = this.bark[slot * 2 + (stem.detailed ? 0 : 1)];
-        // Positive green is reserved for Sight. Keep trunk profiles negative
-        // so the shared wash always keeps this batch in its opaque pass.
-        // A negative blue encodes a taller shoulder in the same hardwood draw.
-        target.instanceColor?.setXYZ(target.count,stem.bark,0-stem.profile,stem.frost ? 1 : stem.sightline ? -1-stem.soil : stem.soil);
-        target.setMatrixAt(target.count++,stem.transform);
+    for(let j=0;j<runs.count;j++) {
+      const run=runs.nearby[j],stems=run.rows;
+      const flat=Math.sqrt((run.x-ex)**2+(run.z-ez)**2);
+      if(!survey && flat-run.radius>forestReach) continue;
+      const d=Math.sqrt(flat*flat+(run.y-ey)**2);
+      if((survey || flat+run.radius<forestReach) && d>run.shadow && d>run.detail) {
+        for(let i=run.start;i<run.end;i++) {
+          const stem=stems[i];
+          if(!stem.active || !stem.visible) continue;
+          stem.detailed=false;
+          this.append(stem,false);
+        }
+        continue;
       }
-      // Do not use the view frustum for shadows; light can enter from behind.
-      if (inSun(stem.bounds,eye,sun)) {
-        const proxy = this.proxies[slot];
-        proxy.setMatrixAt(proxy.count++, stem.silhouette);
+      this.range.singles+=run.end-run.start;
+      for(let i=run.start;i<run.end;i++) {
+        const stem = stems[i];
+        if (!stem.active) continue;
+        const m=stem.transform.elements;
+        if(!survey && (m[12]-ex)**2+(m[14]-ez)**2>forestReach**2) continue;
+        const slot = stem.batch;
+        if (stem.visible) {
+          // Squared distance to the box, not its centre. Stay scalar here:
+          // Three's shared vector call sites box numbers in the full game.
+          const min = stem.box.min, max = stem.box.max;
+          const dx = Math.max(0, min.x-ex, ex-max.x);
+          const dy = Math.max(0, min.y-ey, ey-max.y);
+          const dz = Math.max(0, min.z-ez, ez-max.z);
+          const limit=stem.detailed ? stem.releaseDistanceSq : stem.detailDistanceSq;
+          stem.detailed=dx*dx + dy*dy + dz*dz <= limit;
+          this.append(stem,stem.detailed);
+        }
+        // Do not use the view frustum for shadows; light can enter from behind.
+        if (inSun(stem.bounds,eye,sun)) {
+          const proxy = this.proxies[slot];
+          proxy.setMatrixAt(proxy.count++, stem.silhouette);
+        }
       }
     }
     for (let i=0; i<meshes.length; i++) {
       const mesh = meshes[i];
       mesh.visible = mesh.count > 0;
       if (mesh.visible) {
-        mesh.instanceMatrix.needsUpdate = true;
-        if(mesh.instanceColor) mesh.instanceColor.needsUpdate=true;
+        sendUsed(mesh.instanceMatrix,mesh.count);
+        if(mesh.instanceColor) sendUsed(mesh.instanceColor,mesh.count);
       }
     }
   }

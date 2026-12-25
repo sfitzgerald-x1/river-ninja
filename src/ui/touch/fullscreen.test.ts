@@ -3,7 +3,7 @@ import { touchDisplay } from './fullscreen';
 import type { TouchHud } from './hints';
 import type { CharacterView } from '../../core/contract';
 
-const hud: TouchHud = { dead: false, paused: false, lockOn: null, boss: null, prompt: null, shuriken: 5 };
+const hud: TouchHud = { dead: false, paused: false, lockOn: null, boss: null, prompt: null, charge: 0, shuriken: 5 };
 
 function fixture(mode: 'standard' | 'webkit' | 'ios' = 'standard') {
   const canvas = new EventTarget() as HTMLCanvasElement;
@@ -28,7 +28,7 @@ function fixture(mode: 'standard' | 'webkit' | 'ios' = 'standard') {
   vi.stubGlobal('screen', { orientation: { lock } });
   vi.stubGlobal('localStorage', storage);
   const events = new AbortController();
-  const mount = () => touchDisplay(canvas, layer as unknown as HTMLElement, events.signal);
+  const mount = (entering?: () => boolean) => touchDisplay(canvas, layer as unknown as HTMLElement, events.signal, entering);
   const tap = () => canvas.dispatchEvent(new Event('touchend'));
   const click = (pointerType = 'touch') => {
     button.dispatchEvent(Object.assign(new Event('pointerup'), { pointerType }));
@@ -70,6 +70,33 @@ it('ignores mouse clicks on the toggle without consuming the first canvas touch'
   f.click('mouse');
   expect(f.exit).not.toHaveBeenCalled();
   f.click(); expect(f.exit).toHaveBeenCalledOnce();
+});
+
+it('does not enter fullscreen when a skip finger lifts after the controls return', () => {
+  const f = fixture(); let entrance = true; f.mount(() => entrance);
+  f.layer.hidden = true;
+  f.canvas.dispatchEvent(new Event('touchstart'));
+  f.layer.hidden = entrance = false;
+  f.tap(); expect(f.request).not.toHaveBeenCalled();
+  f.click(); expect(f.request).toHaveBeenCalledOnce();
+});
+
+it('does not resize on a second finger skipping while the first is steering', () => {
+  const f = fixture(); let entrance = false; f.mount(() => entrance);
+  f.canvas.dispatchEvent(new Event('touchstart'));
+  entrance = f.layer.hidden = true;
+  f.canvas.dispatchEvent(new Event('touchstart'));
+  entrance = f.layer.hidden = false;
+  f.tap(); f.tap(); expect(f.request).not.toHaveBeenCalled();
+  f.click(); expect(f.request).toHaveBeenCalledOnce();
+});
+
+it('without an entrance, a finger put down while the controls are hidden still enters fullscreen once they are back', () => {
+  const f = fixture(); f.mount();
+  f.layer.hidden = true;
+  f.canvas.dispatchEvent(new Event('touchstart'));
+  f.layer.hidden = false;
+  f.tap(); expect(f.request).toHaveBeenCalledOnce();
 });
 
 it('does not spam requests after denial; a button press can retry', () => {

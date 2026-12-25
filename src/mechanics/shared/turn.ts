@@ -155,6 +155,8 @@ export class SharedTurn {
   private quietTo = -Infinity;
   /** (setBladesHold) the player's hands are busy: no blade begins */
   private bladesHeld = false;
+  /** (mayTick) a burn tick that was held back: whose, when it last asked, and when it can land as things stand */
+  private tickWaits: { id: number; at: number; clearAt: number } | null = null;
   /** (setFodderView) the fodder outside the player's picture */
   private fodderOut = new Set<number>();
   /** (ask's `arriving`) who has begun a turn once: his arrival is over */
@@ -398,6 +400,7 @@ export class SharedTurn {
     w.warning = warning;
     if (now < this.quietTo - EPS || (this.waving(now) && this.wave!.id !== id)) return false; // (he keeps his place in the queue)
     if (this.bladesHeld && this.far && !this.far.ids.has(id)) return false; // (so does he; one-lane battles never hold)
+    if (this.tickFirst(id, now)) return false; // (and he: fire that has waited lands before the next attack begins)
     if (this.unseen(id, now, warning)) return false; // (and he; `pick` passes him over meanwhile, so nobody waits for him)
     const lane = this.laneOf(id);
     if (lane.holder !== null || now < lane.freeAt - EPS || lane.next !== id) return false;
@@ -417,6 +420,39 @@ export class SharedTurn {
     if (s && s.lane === lane && now - s.at <= 2 * FIXED_DT + EPS) s.at = now;
     else two.starved = { lane, since: now, at: now };
     return false;
+  }
+  /** A HIT NOBODY HOLDS A TURN FOR (fire on the ground he stands in: its owner's patch asks just before a tick is delivered; the Lead, 25 Dec): may it land
+   *  now? With two lanes, not within their second (`sep`) of another enemy's hit: one that has landed in either lane, or one a holder has still to land.
+   *  False: it is held back and asked again next step. True: it is taken down as a hit of `id`'s own lane, and the next attack of anybody else keeps its
+   *  second from it. It holds no turn, pauses no lane and stands in no queue.
+   *  A BURN STAYS A BURN, AND FIRE IS NO SHELTER FROM THE BLADES (the captain): a tick that is held back and could land within that second goes before
+   *  the next attack BEGINS (`ask` refuses everybody else meanwhile, for a second at the most; what has begun goes on). So with a blade at him and fire
+   *  under him the two take turns, a second apart, and neither stops.
+   *  (Summer's tower top: a patch ticks every 1.5 s, and the squad's old spacing answers yes outright wherever a turn exists: the sorcerer's fire and a red
+   *  hit him within one second 6 to 12 times a fight.) With one lane: yes, as ever. */
+  mayTick(id: number, now: number): boolean {
+    const two = this.far;
+    if (!two) return true;
+    this.step(now);
+    let clearAt = -Infinity;
+    for (const lane of [this.blades, two.lane]) {
+      if (lane.overBy !== id) clearAt = Math.max(clearAt, lane.overAt + two.sep);
+      const h = lane.holder;
+      if (h && h.id !== id && now > h.due - two.sep + EPS) clearAt = Math.max(clearAt, h.latest + two.sep);
+    }
+    if (now < clearAt - EPS) {
+      this.tickWaits = { id, at: now, clearAt };
+      return false;
+    }
+    this.tickWaits = null;
+    const mine = this.laneOf(id);
+    if (now >= mine.overAt - EPS) [mine.overAt, mine.overBy] = [now, id];
+    return true;
+  }
+  /** (mayTick) Does somebody else's burn tick go first: one held back in this step or the last, that can land within the lanes' second? */
+  private tickFirst(id: number, now: number): boolean {
+    const t = this.tickWaits;
+    return !!t && !!this.far && t.id !== id && now - t.at <= 2 * FIXED_DT + EPS && t.clearAt <= now + this.far.sep + EPS;
   }
   /** (two lanes) THE FAR LANE HOLDS ITS RELEASE: may this one, his warning run, let go now of what lands `flight` s from now? False: he holds it, his turn is the
    *  longer for it, and asks again next step. Asked of one who holds no far turn, or with one lane: yes. */

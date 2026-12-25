@@ -1,19 +1,22 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { defineConfig, type Plugin } from 'vite';
 
-// Multi-page build: index.html (build gallery), game.html (integrated game) and every pages/*.html POC.
+// What `vite build` ships: these pages only. The other pages/*.html are test pages (POCs): the dev server serves them all,
+// but they stay out of dist/. RN_POC_PAGES=1 builds them too (to measure pages/perf.html on a production build).
 const root = process.cwd();
-const pages = existsSync(resolve(root, 'pages')) ? readdirSync(resolve(root, 'pages')).filter((f) => f.endsWith('.html')) : [];
-const input: Record<string, string> = {
-  index: resolve(root, 'index.html'),
-  game: resolve(root, 'game.html'),
-};
-for (const p of pages) input[p.replace(/\.html$/, '')] = resolve(root, 'pages', p);
+const shipped = ['index.html', 'game.html', 'pages/sound.html'];
+for (const p of ['demo-capture.html', 'evo.html']) if (existsSync(resolve(root, p))) shipped.push(p); // (not on every branch)
+if (process.env.RN_POC_PAGES === '1') {
+  for (const f of readdirSync(resolve(root, 'pages'))) if (f.endsWith('.html') && f !== 'sound.html') shipped.push(`pages/${f}`);
+}
+const input: Record<string, string> = {};
+for (const p of shipped) input[p.replace(/^pages\//, '').replace(/\.html$/, '')] = resolve(root, p);
 
 // Share card: X / Open Graph need ABSOLUTE URLs. VITE_GAME_URL (the published game page, e.g. the River artifact) is set
-// at build time; the card image sits beside it as share-card.png (public/). Without it the tags fall back to relative paths
+// at build time; the card image sits beside it as share-card.jpg (public/). Without it the tags fall back to relative paths
 // (fine locally; X only fetches cards from a public address anyway).
 function shareCard(): Plugin {
   const esc = (v: string): string =>
@@ -23,13 +26,13 @@ function shareCard(): Plugin {
     transformIndexHtml(html) {
       if (!html.includes('%SHARE_CARD_URL%') && !html.includes('%GAME_PAGE_URL%')) return html; // only game.html
       let page = './game.html';
-      let image = './share-card.png';
+      let image = './share-card.jpg';
       const env = process.env.VITE_GAME_URL ?? '';
       if (env) {
         try {
           const base = new URL(env); // must be absolute http(s) with a host for X / OG
           if ((base.protocol !== 'https:' && base.protocol !== 'http:') || !base.host) throw new Error('not http(s)');
-          const img = new URL('share-card.png', base).href;
+          const img = new URL('share-card.jpg', base).href;
           page = base.href; // assign both only once both resolved
           image = img;
         } catch {
@@ -94,10 +97,35 @@ function prebuiltLevels(): Plugin {
   };
 }
 
+// Gzipped models: the live host sends .glb files uncompressed. The build writes `<file>.glb.gz` beside every .glb of
+// public/ and points the page's model preloads at it; src/render/loadGlb.ts reads it, and falls back to the plain file,
+// which still ships. The dev server, vitest and scripts/single-file.mjs don't use this and read the plain files.
+export function glbGzip(): Plugin {
+  const dir = resolve(root, 'public');
+  return {
+    name: 'river-ninja-glb-gzip',
+    apply: 'build',
+    config: () => ({ define: { __GLB_GZ__: 'true' } }),
+    // the preload must name the URL loadGlb asks for, or the browser downloads both copies
+    transformIndexHtml: (html: string) =>
+      html.replace(/<link\b[^>]*\brel="preload"[^>]*>/g, (tag) => tag.replace(/(\bhref="[^"]*\.glb)"/, '$1.gz"')),
+    generateBundle() {
+      for (const name of readdirSync(dir, { recursive: true }) as string[]) {
+        if (!name.endsWith('.glb')) continue;
+        const source = gzipSync(readFileSync(resolve(dir, name)), { level: 9 });
+        this.emitFile({ type: 'asset', fileName: `${name.replace(/\\/g, '/')}.gz`, source });
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [shareCard(), prebuiltLevels()],
+  plugins: [shareCard(), prebuiltLevels(), glbGzip()],
   base: './',
   build: { outDir: 'dist', rollupOptions: { input } },
+  // The dev server looks for dependencies to pre-bundle in the build's input unless told otherwise: name every page, or a
+  // test page's first visit would find new ones and reload.
+  optimizeDeps: { entries: ['*.html', 'pages/*.html'] },
   // maxWorkers: locally, cap test parallelism so one full run can't take every core on the shared machine (many agents
   // run here); CI keeps vitest's default (a higher cap than the runner's cores slows the timed tests past their limits)
   // Keep the local timeout at 30 s. On GitHub, give individual tests enough time to finish so the fast-suite

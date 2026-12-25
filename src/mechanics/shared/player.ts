@@ -286,6 +286,8 @@ export interface CombatHud {
   streak?: HudView['streak'];
   /** Dragon's Breath charge state while R is held (HudView.fireCharge); absent when not holding. */
   fireCharge?: HudView['fireCharge'];
+  /** Touch single-button hold stage while `chargeAttack` wind-up runs (HudView.chargeStage); absent otherwise. */
+  chargeStage?: HudView['chargeStage'];
 }
 
 /** 'hazard': the Player was returned to safe ground by a hazard (deep water, kill volume) — it ends a still Phase. */

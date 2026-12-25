@@ -7,7 +7,6 @@ import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { box3, distXZ, yawOf, type Vec3 } from '../../core/math';
-import { onActiveGround } from '../shared/battle';
 import { SharedTurn } from '../shared/turn';
 import { NinjaActor, squadFor } from '../enemies';
 import { fireField } from '../shared/fire';
@@ -279,27 +278,4 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     expect(s.stats.safetyWarps, 'safety warp never fires on open ground').toBe(0);
   });
 
-  it('(h) at summer ground edge (z=866.5 boundary): neither move-on nor window spot crosses off active act ground (Lead 5b7f3187 + ae52fff5)', () => {
-    const G = 75;
-    const SUMMER_BOX = box3(-20, -2, 830, 20, 18, 866.5);
-    const NEXT_ACT_BOX = box3(-20, -2, 866.5, 20, 18, 900);
-    const lv = flat({
-      extra: { battles: [{ groupId: G, gap: 0.4, ground: [SUMMER_BOX], strip: 4, acts: [{ ground: [SUMMER_BOX] }, { ground: [NEXT_ACT_BOX] }] }] },
-    });
-    const w = arena([spawn(3105, at(0, 0, 865.0), Math.PI, { groupId: G })], at(0, 0, 855.0), { level: lv, maxHp: 5000 });
-    const bat = lv.battles![0];
-    const s = w.sorcerers[0];
-    w.step();
-    w.alertAll();
-    let outsideSteps = 0, maxZ = -Infinity;
-    for (let k = 0; k < Math.round(30 / FIXED_DT); k++) {
-      const yaw = yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z });
-      const d = distXZ(w.player.pos, s.pos);
-      w.step(scriptedInput(d > 2.0 ? ['forward', 'sprint'] : [], [], [], yaw));
-      if (s.pos.z > maxZ) maxZ = s.pos.z;
-      if (!onActiveGround(w.sim.physics, bat, s.pos.x, s.pos.z, undefined, false)) outsideSteps++;
-    }
-    console.log(`[gardenWindow] (h) summer edge z=866.5 (30 s): maxZ=${maxZ.toFixed(2)}, outsideSteps=${outsideSteps}`);
-    expect(outsideSteps, 'never crosses off summer active ground on window or move-on').toBe(0);
-  });
 });

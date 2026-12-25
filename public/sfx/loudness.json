@@ -108,7 +108,91 @@
   "db": -8.0
  },
  "breath-out/a": {
+  "db": -9.0
+ },
+ "phase-out/a": {
+  "db": -20.0
+ },
+ "phase-in/a": {
+  "db": -20.0
+ },
+ "phase-still/a": {
+  "db": -20.0
+ },
+ "bar-lift/a": {
+  "db": -9.0
+ },
+ "gate-swing/a": {
   "db": -12.0
+ },
+ "gate-shut/a": {
+  "db": -7.0
+ },
+ "gate-open/a": {
+  "db": -9.0
+ },
+ "berserk-start/a": {
+  "db": -14.0
+ },
+ "breath-burst/a": {
+  "db": -4.9
+ },
+ "shrine/a": {
+  "db": -14.0
+ },
+ "cry-player/a": {
+  "db": -14.0
+ },
+ "cry-king/a": {
+  "db": -6.0
+ },
+ "berserker-roar/a": {
+  "db": -7.0
+ },
+ "heavy-roar/a": {
+  "db": -8.1
+ },
+ "warn-light/a": {
+  "db": -8.0
+ },
+ "warn-heavy/a": {
+  "db": -4.0
+ },
+ "foe-swing/a": {
+  "db": -16.0
+ },
+ "foe-swing-long/a": {
+  "db": -13.0
+ },
+ "foe-swing-heavy/a": {
+  "db": -9.0
+ },
+ "foe-overhead/a": {
+  "db": -8.0
+ },
+ "heavy-step-earth/a": {
+  "db": -16.0
+ },
+ "heavy-step-stone/a": {
+  "db": -16.0
+ },
+ "heavy-step-wood/a": {
+  "db": -16.0
+ },
+ "berserk-on/a": {
+  "db": -22.0
+ },
+ "phase-on/a": {
+  "db": -24.0
+ },
+ "breath-charge/a": {
+  "db": -20.0
+ },
+ "breath-charge-2/a": {
+  "db": -17.0
+ },
+ "breath-charge-3/a": {
+  "db": -14.0
  },
  "stream/a": {
   "db": -29.0
