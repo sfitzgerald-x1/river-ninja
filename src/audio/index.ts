@@ -90,7 +90,7 @@ export function createAudio(o: {
         // an enemy who appears may do so in several places, told one by one: they are heard once it is known how many (the first looks like any other)
         if (portals.length && callsOff(type, e, over)) portals.length = 0;
         const portal = type === 'teleport' ? (e as GameEvents['teleport']).portalId ?? 0 : 0;
-        const appears = type === 'teleport' && cue !== null && !cue.his;
+        const appears = type === 'teleport' && (e as GameEvents['teleport']).phase === 'appear' && cue !== null && !cue.his; // (who vanishes is gone at once: that is heard, whatever comes of him)
         if (!(appears && portal > 0 && portals[0]?.owner === cue.owner)) arrive();
         if (appears) {
           portals.push({ ...cue });

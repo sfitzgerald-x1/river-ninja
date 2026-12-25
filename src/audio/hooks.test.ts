@@ -764,6 +764,15 @@ describe('what the engine does with it', () => {
       a.frame(camera(), false);
       expect(names().includes('phase-in')).toBe(heard);
     });
+    it.each([
+      ['is hit', 'hit', { ...kill(501), killed: false }], ['dies', 'hit', kill(501)], ['is called back', 'teleportCancelled', { actorId: 501, pos: v3(), reason: 'hit' }], ['begins his fight anew', 'battleReset', { groupId: 1, posts: [] }],
+    ] as const)('but who vanishes and %s in the same step is gone all the same: that is heard at once', async (_, type, e) => {
+      const { events, names } = await play({ class: 'phantom' });
+      events.emit('teleport', { actorId: 501, phase: 'vanish', from: v3(), to: v3(2, 0, 4), duration: 0.35 });
+      expect(names()).toEqual(['phase-out']);
+      events.emit(type, e as never);
+      expect(names().filter((n) => n === 'phase-out')).toHaveLength(1);
+    });
     it('waits while the game stands still', async () => {
       const { a, names } = await appears();
       a.frame(camera(), true);

@@ -299,6 +299,17 @@ describe('two of one sound', () => {
     expect(ctx.sources, 'the farther one is not').toHaveLength(4);
   });
 
+  it.each(['phase-out', 'phase-in'] as const)('%s: the nearest three, however the dice fall', async (name) => {
+    for (let seed = 1; seed <= 40; seed++) {
+      const { e, ctx } = await engine(seed);
+      for (const z of [19.5, 19, 18]) e.play(cue(name, z * 2, { z }));
+      e.play(cue(name, 99, { z: 21 }));
+      expect(ctx.sources, `${seed}: 21 m against 19.5`).toHaveLength(3);
+      e.play(cue(name, 98, { z: 17 }));
+      expect(ctx.sources, `${seed}: 17 m against them`).toHaveLength(4);
+    }
+  });
+
   it('when only two places are left, a feint is silent; a louder sound takes no single portal of one', async () => {
     const { e, ctx } = await engine(1);
     const fill = (n: number) => { for (let k = 0; ctx.sources.length < n; k++) e.play(cue((['hit-body', 'blade-on-blade', 'land-hard', 'shuriken-wood', 'gate-shut', 'breath-burst'] as const)[k % 6], 100 + k, { gain: 100, after: Math.floor(k / 6) * 0.1 })); };
