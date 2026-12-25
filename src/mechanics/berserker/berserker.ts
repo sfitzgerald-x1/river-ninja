@@ -923,9 +923,11 @@ export class BerserkerActor implements EnemyActor {
     const y = ctx.physics.groundHeight(near.x, near.z, q.y + 0.3).y;
     return Number.isFinite(y) ? { x: near.x, y, z: near.z } : near;
   }
-  /** His own feet are beyond it (shoved there): straight back in before anything else, and no warning on the way. */
+  /** His own feet are beyond it (shoved there): straight back in before anything else, and no warning on the way. No place to go back to: false, and he goes on as he was. */
   private returnToArena(ctx: SimContext): boolean {
     if (!this.offArena(ctx, this.pos)) return false;
+    const back = this.arenaSpot(ctx, this.pos);
+    if (!back) return false;
     if (this.seated) this.standUp();
     this.flourish = 0;
     this.waiting = true;
@@ -934,8 +936,7 @@ export class BerserkerActor implements EnemyActor {
     const own = this.mine();
     own?.releaseMelee(this.id);
     own?.turn?.drop(this.id, ctx.time);
-    const back = this.arenaSpot(ctx, this.pos);
-    if (back) this.go(ctx, back, B.chaseSpeed, 0.25);
+    this.go(ctx, back, B.chaseSpeed, 0.25);
     return true;
   }
   /** HE STANDS BY (Battle.standBy): at his post, on his feet, facing the player; he starts nothing. */

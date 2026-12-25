@@ -11,8 +11,8 @@ import { setActiveActGround, setArrivedInAct, type GardenBattleV2 } from '../sha
 import { yawToward } from '../shared/targeting';
 import { BERSERKER as B, type BerserkerActor } from './index';
 
-/** `on` false: every place is in the arena, for everybody. `calls`: questions asked about `who`. */
-const guard = vi.hoisted(() => ({ on: true, calls: 0, who: null as object | null }));
+/** `on` false: every place is in the arena, for everybody. `nowhere`: the line holds, but there is no place to go back to. `calls`: questions asked about `who`. */
+const guard = vi.hoisted(() => ({ on: true, nowhere: false, calls: 0, who: null as object | null }));
 vi.mock('../shared/battle', async (importOriginal) => {
   const real = await importOriginal<typeof import('../shared/battle')>();
   return {
@@ -21,11 +21,12 @@ vi.mock('../shared/battle', async (importOriginal) => {
       if (a[1] === guard.who) guard.calls++;
       return guard.on ? real.inArena(...a) : true;
     },
-    nearestInArena: (...a: Parameters<typeof real.nearestInArena>) => (guard.on ? real.nearestInArena(...a) : null),
+    nearestInArena: (...a: Parameters<typeof real.nearestInArena>) => (guard.on && !guard.nowhere ? real.nearestInArena(...a) : null),
   };
 });
 afterEach(() => {
   guard.on = true;
+  guard.nowhere = false;
   guard.calls = 0;
   guard.who = null;
 });
@@ -46,6 +47,10 @@ interface Inner {
   steer: { seek(phys: unknown, body: unknown, goal: Vec3, ...rest: unknown[]): unknown };
   landable(ctx: unknown, x: number, z: number, y: number): Vec3 | null;
   laneAlong(ctx: unknown, yaw: number): { b: Vec3; halfWidth: number; run: number; barred: boolean };
+  returnToArena(ctx: unknown): boolean;
+  flourish: number;
+  waiting: boolean;
+  wanted: string | null;
 }
 
 function build(o: { him: Vec3; he: Vec3; arrived?: boolean; acts?: boolean }) {
@@ -143,8 +148,9 @@ describe('the player on the outer edge of the strip', () => {
     expect(o.hits, 'he still hits').toBeGreaterThan(0);
     expect(o.arenaCuts, 'the arena was asked for something').toBeGreaterThan(0);
   });
-  it('the control: without the guard the same fight goes over the line', () => {
-    const o = edgeFight(30, false);
+  // (its printed line has the same fields as the guarded one of the same length: warnings and hits to compare)
+  it.each([30, 60])('the control, %i s: without the guard the same fight goes over the line', (secs) => {
+    const o = edgeFight(secs, false);
     expect(o.lanesOver).toBeGreaterThan(0);
     expect(o.rushed).toBeGreaterThan(LINE + 0.5);
     expect(o.arenaCuts).toBe(0);
@@ -216,6 +222,24 @@ describe('beyond the strip', () => {
     expect(o.f.b.stats.arenaCuts).toBeGreaterThan(0);
     expect(o.f.run(6, () => o.f.warned.length > 0), 'inside he warns again').toBe(true);
     expect(o.f.warned.every(within)).toBe(true);
+  });
+  it('with no place to go back to he is not held there: returnToArena is false, changes nothing, and he walks on', () => {
+    const f = build({ him: P(16), he: P(21) });
+    f.w.alertAll();
+    f.b.pos.x = LINE + 3;
+    const ask = () => {
+      Object.assign(f.inner, { flourish: 0.3, waiting: false, wanted: 'chop' });
+      const sent = f.goals.length, back = f.inner.returnToArena(f.w.ctx());
+      return { back, flourish: f.inner.flourish, waiting: f.inner.waiting, wanted: f.inner.wanted, sent: f.goals.length - sent };
+    };
+    guard.nowhere = true;
+    expect(ask()).toEqual({ back: false, flourish: 0.3, waiting: false, wanted: 'chop', sent: 0 });
+    expect(f.run(3, () => within(f.b.pos)), 'he comes after the player all the same').toBe(true);
+    expect(f.warned.filter((q) => !within(q)), 'and still warns nobody from out there').toEqual([]);
+    // the control: with a place to go to it is true, and takes him over
+    guard.nowhere = false;
+    f.b.pos.x = LINE + 3;
+    expect(ask()).toMatchObject({ back: true, flourish: 0, waiting: true, wanted: null });
   });
   it('the control: without the guard he opens a warning out there', () => {
     expect(out(false).warnedOutside).toBeGreaterThan(0);
