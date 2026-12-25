@@ -9,7 +9,7 @@ import { makeTestLevel } from '../core/testLevel';
 import { FakeContext, camera, fakeBrowser } from './fakeAudio.testkit';
 import { createAudio, type FootDown, type GameAudio } from './index';
 import { createListener, type Cue } from './listen';
-import { SOUND_NAMES, dB } from './sounds';
+import { SOUNDS, SOUND_NAMES, dB } from './sounds';
 
 const ME = 1;
 const STEP: readonly FootDown[] = [{ landing: false }];
@@ -94,11 +94,29 @@ describe('how a step of his sounds', () => {
     expect(l.hear('footstep', said(ME, 'water')), 'drawn over it, already wading').toBeNull();
   });
 
-  it('an enemy 3 dB softer than he; the heavy samurai and the bosses 8 dB louder', () => {
+  it('an enemy 3 dB softer than he; the bosses 8 dB louder, and the heavy samurai where he has no steps of his own', () => {
     const spawn = (id: number, more: Partial<EnemySpawn>): EnemySpawn => ({ id, kind: 'ninja', pos: v3(), yaw: 0, groupId: 1, ...more });
     const { hear } = ears(level([spawn(5, {}), spawn(6, { class: 'heavy' }), spawn(7, { kind: 'shogun' }), spawn(8, { kind: 'shogun', boss: 'banditKing' }), spawn(9, { class: 'archer' })]));
     for (const id of [5, 9, 77]) expect(hear(said(id))?.gain, `${id}`).toBeCloseTo(dB(-3));
-    for (const id of [6, 7, 8]) expect(hear(said(id))?.gain, `${id}`).toBeCloseTo(dB(8));
+    for (const id of [7, 8]) expect(hear(said(id))?.gain, `${id}`).toBeCloseTo(dB(8));
+    expect(hear(said(6, 'water', true, v3(0, 0, 20)))?.gain, 'he wades').toBeCloseTo(dB(8));
+  });
+
+  it('the heavy samurai walks in armour on earth, stone and wood; on snow and in water he sounds as everybody, and nobody else as he', () => {
+    const spawn = (id: number, more: Partial<EnemySpawn>): EnemySpawn => ({ id, kind: 'ninja', pos: v3(), yaw: 0, groupId: 1, ...more });
+    const lv = level([spawn(5, {}), spawn(6, { class: 'heavy' }), spawn(7, { kind: 'shogun' }), spawn(8, { class: 'berserker' })]);
+    const l = createListener({ level: lv, physics: new PhysicsWorld(lv), playerId: () => ME, snowOn: (x) => x > 50 });
+    const on = (id: number) => ([['terrain', 0], ['stone', 0], ['wood', 0], ['stone', 60], ['water', 0]] as const).map(([surface, x]) => l.hear('footstep', said(id, surface, false, v3(x, 0, 0)))?.name);
+    expect(on(6)).toEqual(['heavy-step-earth', 'heavy-step-stone', 'heavy-step-wood', 'step-snow', 'step-water']);
+    for (const id of [ME, 5, 7, 8, 99]) expect(on(id), `${id}`).toEqual(['step-earth', 'step-stone', 'step-wood', 'step-snow', 'step-water']);
+    expect(l.hear('footstep', said(6)), 'as loud as the table has them').toMatchObject({ gain: 1, own: false, owner: 6 });
+  });
+
+  it('the player’s own steps are never in armour, even if the list had him as a heavy', () => {
+    const { l, tread, hear } = ears(level([{ id: ME, kind: 'ninja', class: 'heavy', pos: v3(), yaw: 0, groupId: 1 }]));
+    expect(hear(said())?.name).toBe('step-earth');
+    l.look(him(), true);
+    expect([him(), him(v3(10, 1, 0)), him(v3(20, 1, 0))].map((me) => tread(me)?.name)).toEqual(['step-earth', 'step-wood', 'step-stone']);
   });
 
   it('asks into the same two records every time, and nothing where the physics cannot tell', () => {
@@ -129,11 +147,11 @@ describe('feet and events', () => {
     audio = null;
     vi.unstubAllGlobals();
   });
-  async function play() {
-    const lv = level();
+  async function play(enemies: EnemySpawn[] = [], seen?: (id: number) => Pick<CharacterView, 'pos' | 'anim'> | undefined) {
+    const lv = level(enemies);
     const events = new EventBus<GameEvents>();
     const physics = new PhysicsWorld(lv);
-    const a = (audio = createAudio({ events, level: lv, physics, playerId: () => ME }));
+    const a = (audio = createAudio({ events, level: lv, physics, playerId: () => ME, seen }));
     a.load();
     window.dispatchEvent(new Event('click'));
     await vi.waitFor(() => expect(a.ready).toBe(true));
@@ -226,6 +244,55 @@ describe('feet and events', () => {
     expect(ctx.nodes).toHaveLength(nodes);
     frame(STEP);
     expect(water).toHaveBeenCalledTimes(1);
+  });
+
+  // THE KNIGHT: nothing says his steps but the picture
+  const KNIGHT: EnemySpawn = { id: 6, kind: 'ninja', class: 'heavy', pos: v3(), yaw: 0, groupId: 1 }, RED: EnemySpawn = { ...KNIGHT, id: 5, class: 'blade' };
+  async function marches() {
+    const { a, ctx, events } = await play([KNIGHT, RED], (id) => (id === 99 ? undefined : { pos: v3(0, 0, 3), anim: 'walk' }));
+    const down = (id: number, feet: readonly FootDown[], paused = false, me?: CharacterView): string[] => {
+      ctx.currentTime += 4;
+      const from = ctx.sources.filter((s) => !s.loop).length, last = a.heard.at(-1);
+      a.frame(camera(), paused, me, undefined, undefined, undefined, new Map([[id, feet]]));
+      const more = ctx.sources.filter((s) => !s.loop).length - from;
+      return a.heard.at(-1) === last ? [] : a.heard.slice(a.heard.length - more).map((h) => h.name);
+    };
+    return { a, events, down };
+  }
+  const LEFT: FootDown = { landing: false, x: 0, z: 3 }, RIGHT: FootDown = { landing: false, x: 0.4, z: 3 };
+
+  it('a knight’s boots are heard as they come down, the left one and the right one; a landing is not', async () => {
+    const { down } = await marches();
+    expect([down(6, [LEFT]), down(6, [RIGHT]), down(6, [LEFT])]).toEqual(Array(3).fill(['heavy-step-earth']));
+    expect(down(6, [{ ...LEFT, landing: true }, { ...RIGHT, landing: true }]), 'also said of one who is put into the world').toEqual([]);
+    expect(down(6, [])).toEqual([]);
+    expect(down(6, [LEFT], false, him()), 'also with the player in the picture').toEqual(['heavy-step-earth']);
+  });
+
+  it('nobody else’s are: a red ninja’s, the player’s, a stranger’s, one’s who is not drawn; and his events go on', async () => {
+    const { a, events, down } = await marches();
+    for (const id of [5, ME, 77, 99]) expect(down(id, [LEFT]), `${id}`).toEqual([]);
+    events.emit('footstep', said(5, 'terrain', true, v3(0, 0, 3)));
+    expect(a.heard.at(-1)?.name).toBe('step-earth');
+  });
+
+  it('none while paused, and none beyond the step’s reach', async () => {
+    const { down } = await marches(), { reach } = SOUNDS['heavy-step-earth'];
+    expect(down(6, [LEFT], true)).toEqual([]);
+    expect(down(6, [{ landing: false, x: -reach - 1, z: 0 }])).toEqual([]);
+    expect(down(6, [{ landing: false, x: 1 - reach, z: 0 }])).toEqual(['heavy-step-earth']);
+  });
+
+  it('by what lies under the boot, not under him', () => {
+    const lv = level([KNIGHT]);
+    let y = 1;
+    const l = createListener({ level: lv, physics: new PhysicsWorld(lv), playerId: () => ME, snowOn: (x) => x > 21, seen: () => ({ pos: v3(0, y, 0), anim: 'walk' }) });
+    const on = (x: number, z: number) => { const c = l.stamp(6, { landing: false, x, z }); return [c?.name, c?.x, c?.y, c?.z]; };
+    expect(on(10, 0)).toEqual(['heavy-step-wood', 10, 1, 0]);
+    expect(on(20, 0)).toEqual(['heavy-step-stone', 20, 1, 0]);
+    expect(on(21.5, 0)[0], 'on snow as everybody').toBe('step-snow');
+    y = 0;
+    expect(on(0, 20)[0], 'and in water').toBe('step-water');
   });
 
   it('each ground has its own sound', async () => {

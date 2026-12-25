@@ -3,7 +3,6 @@
 // without them is unchanged and the late ones come after. Leg 4, the last leg, is given a late structure of two solids
 // and a squad of one enemy (cloned from its own first squad's member, moved), appended after any late structure it
 // already carries, through `buildJourney` itself (the leg module mocked).
-// Today's layout never sees it (it has no legs).
 import { describe, expect, it, vi } from 'vitest';
 import type { Level } from '../../core/contract';
 import type { LegStructures } from '../journey/types';
@@ -39,7 +38,6 @@ vi.mock('../journey/leg4', async (orig) => {
 });
 
 const { buildJourney } = await import('./journey');
-const { buildAscent } = await import('./build');
 const T = { timeout: 1_200_000 };
 // THE RULE ON THE STRETCHED JOURNEY: the late structures' records come last EXCEPT what a POST-STRETCH job adds after them
 // (the stretch's `replaced` record lists each by its job: the forest's slit boxes, shrine stone, fallen lantern; F5's
@@ -79,13 +77,4 @@ describe('a leg\'s late structures are applied last: nothing built before them r
       expect(newEnemies[0].id).toBeGreaterThan(Math.max(...enemiesOf(base).map((e) => e.id)));
       console.log(`seed ${seed}: late solids ${newSolids.map((s) => s.id).join(', ')} (main's top ${top}); late enemy ${newEnemies[0].id} group ${newEnemies[0].groupId}`);
     });
-
-  it('today\'s layout never sees it (no legs): identical with the injection on', T, () => {
-    INJECT.on = false;
-    const a = idsOf(buildAscent(1));
-    INJECT.on = true;
-    const b = idsOf(buildAscent(1));
-    INJECT.on = false;
-    expect(b).toEqual(a);
-  });
 });

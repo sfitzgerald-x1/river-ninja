@@ -77,7 +77,8 @@ export class CalledMark {
     camera.getWorldPosition(this.v); this.eye.x = this.v.x; this.eye.y = this.v.y; this.eye.z = this.v.z;
     for (const a of views) {
       if (a.kind === 'player' || a.hp <= 0 || a.presence === 0 || this.groupOf(a.id) !== this.group) continue;
-      for (const up of [CHEST, 0.9 * (a.height ?? 1.75)]) {
+      for (let k = 0; k < 2; k++) {
+        const up = k ? 0.9 * (a.height ?? 1.75) : CHEST;
         this.to.x = a.pos.x; this.to.y = a.pos.y + up; this.to.z = a.pos.z;
         this.v.set(this.to.x, this.to.y, this.to.z).project(camera);
         if (this.v.z >= 1 || Math.abs(this.v.x) > 0.97 || Math.abs(this.v.y) > 0.97) continue;

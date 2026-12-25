@@ -79,7 +79,7 @@ function range() {
     if (!scarf) throw new Error('Player missing scarf');
     return { root, rig, scarf };
   }
-  return { sim, player, actor };
+  return { sim, player, actor, combat };
 }
 
 it('shares the current world-space scarf with bamboo through movement and held Phase', () => {
@@ -147,6 +147,237 @@ it.each([false, true])('does not stamp a Step silhouette on respawn (stationary 
   sim.events.emit('teleport', { actorId: v.id, phase: 'vanish', from: v.pos, to: v.pos, duration: 0.1 });
   renderer.sync([{ ...v, presence: 0 }], FIXED_DT, sim.time + FIXED_DT);
   expect(actor().root.visible || actor().scarf.mesh.visible).toBe(false);
+});
+
+it.each(['throw', 'cancel'] as const)('keeps the raised palm on the motor through a walking turn, leap and %s', (end) => {
+  const { sim, player, actor, combat } = range();
+  const base = new Rig(renderer['library']!, 'player');
+  const seen = new Set<number>();
+  let airborne = false, released = false;
+  let last: Vector3 | undefined, reach = -Infinity, drift = 0, jump = 0;
+  sim.events.on('abilityUsed', e => { if (e.id === 'fire') released = true; });
+  try {
+    for (let tick = 0; tick < 172; tick++) {
+      const holding = tick >= 18 && tick < 136;
+      if (tick === 136 && end === 'cancel') combat.interrupt('hurt');
+      const down: Action[] = ['forward'];
+      if (holding) down.push('ability2');
+      const yaw = -Math.max(0, Math.min(1.52, (tick - 31) / 32));
+      const input = scriptedInput(down, tick === 18 ? ['ability2'] : tick === 94 ? ['jump'] : [],
+        tick === 136 ? ['ability2'] : [], yaw);
+      input.cameraPitch = Math.sin(tick * 0.055) * 0.65;
+      input.aimDir = new Vector3(Math.sin(yaw), Math.tan(input.cameraPitch), Math.cos(yaw)).normalize();
+      sim.step(input, FIXED_DT);
+      const v = player.view();
+      const charge = combat.hud().fireCharge;
+      scene.userData.fireCharge = charge;
+      renderer.sync([v], FIXED_DT, sim.time);
+      const { rig, root } = actor();
+      base.pose(v, FIXED_DT, FIXED_DT, sim.time);
+      for (const j of ['hips', 'footL', 'footR'] as const)
+        drift = Math.max(drift, new Vector3().setFromMatrixPosition(rig.parts[j].matrixWorld)
+          .distanceTo(new Vector3().setFromMatrixPosition(base.parts[j].matrixWorld)));
+      const palm = new Vector3(0, 0.09, 0).applyMatrix4(rig.parts.handL.matrixWorld);
+      if (last && tick >= 18) jump = Math.max(jump, last.distanceTo(palm));
+      last = palm;
+      const ball = scene.userData.breathPalm as Vector3 | undefined;
+      if (!holding) {
+        expect(ball).toBeUndefined();
+        if (tick >= 136 && tick < 146) reach = Math.max(reach, palm.z);
+        continue;
+      }
+      expect(charge).toBeDefined();
+      seen.add(charge!.level);
+      if (!v.grounded) airborne = true;
+      const world = palm.clone().applyQuaternion(root.quaternion).add(root.position);
+      world.y += [0, 0.1, 0.17, 0.24][charge!.level] + 0.026;
+      expect(ball!.distanceTo(world)).toBeLessThan(1e-6);
+      if (tick >= 36) {
+        expect(palm.x).toBeGreaterThan(0.38);
+        expect(new Vector3().setFromMatrixColumn(rig.parts.handL.matrixWorld, 0).normalize().y).toBeGreaterThan(0.99);
+      }
+    }
+    expect([...seen]).toEqual([1, 2, 3]);
+    expect(airborne).toBe(true);
+    expect(drift).toBeLessThan(1e-6);
+    expect(released).toBe(end === 'throw');
+    expect(jump).toBeLessThan(0.21);
+    if (released) expect(reach).toBeGreaterThan(0.39);
+    else expect(reach).toBeLessThan(0.39);
+    expect(last!.distanceTo(new Vector3(0, 0.09, 0).applyMatrix4(base.parts.handL.matrixWorld))).toBeLessThan(1e-5);
+  } finally {
+    delete scene.userData.fireCharge;
+    renderer.sync([], 0, 0);
+    base.dispose();
+  }
+});
+
+it.each([1, 2, 3])('drives the planted raised palm through a level %i release without delaying fire', (level) => {
+  const { sim, player, actor, combat } = range();
+  const base = new Rig(renderer['library']!, 'player');
+  const at = (rig: Rig, key: 'hips' | 'upperL' | 'handL' | 'handR' | 'footL' | 'footR' | 'hood' | 'bootR') =>
+    new Vector3().setFromMatrixPosition(rig.parts[key].matrixWorld);
+  let tick = -40 * level - 15, fired = -1, lift = 0, returning = 0;
+  sim.events.on('abilityUsed', e => { if (e.id === 'fire') fired = tick; });
+  try {
+    for (; tick <= 38; tick++) {
+      const held = tick >= -40 * level && tick < 0;
+      sim.step(scriptedInput(held ? ['ability2'] : [], tick === -40 * level ? ['ability2'] : [],
+        tick === 0 ? ['ability2'] : []), FIXED_DT);
+      const v = player.view();
+      scene.userData.fireCharge = combat.hud().fireCharge;
+      renderer.sync([v], FIXED_DT, sim.time);
+      const { rig } = actor();
+      base.pose(v, FIXED_DT, FIXED_DT, sim.time);
+      if (tick === -1) {
+        expect(scene.userData.fireCharge.level).toBe(level);
+        expect(scene.userData.breathPalm).toBeDefined();
+        expect(at(rig, 'handL').z).toBeLessThan(0.04);
+      }
+      if (tick < 0) continue;
+      expect(fired).toBe(0);
+      expect(scene.userData.breathPalm).toBeUndefined();
+      // The back toe stays put while the heel rolls off the floor. The
+      // leading shoe clears the floor on both strokes, not just the lunge.
+      expect(at(rig, 'footR').distanceTo(at(base, 'footR'))).toBeLessThan(0.002);
+      const step = at(rig, 'footL').sub(at(base, 'footL'));
+      if (tick < 10) lift = Math.max(lift, step.y);
+      if (tick > 14) returning = Math.max(returning, step.y);
+      const planted = level === 3 ? tick >= 9 && tick <= 11 : tick >= 10 && tick <= 10 + 4 * level;
+      if (planted) {
+        expect(step.z).toBeCloseTo(0.145 + 0.0925 * (level - 1), 2);
+        expect(Math.abs(step.y)).toBeLessThan(0.003);
+        expect(at(rig, 'hips').z - at(base, 'hips').z).toBeGreaterThan(0.04 + 0.05 * level);
+        expect(at(rig, 'bootR').y).toBeGreaterThan(at(base, 'bootR').y + 0.015);
+        expect(at(rig, 'hood').z).toBeGreaterThan(0.1 * level);
+        expect(at(rig, 'handL').z).toBeGreaterThan(0.54 + level * 0.1);
+        expect(at(rig, 'handR').z).toBeLessThan(-0.15);
+      }
+      if (level === 3) {
+        // Keep the full step and thrust, but take the weight off the front
+        // foot before the arm comes down. Otherwise the silhouette breaks
+        // as the scarf folds back over the shoulder during recovery.
+        if (tick === 9) {
+          expect(at(rig, 'handL').z).toBeGreaterThan(0.875);
+          expect(at(rig, 'hips').z - at(base, 'hips').z).toBeCloseTo(0.215, 2);
+        }
+        if (tick >= 10 && tick <= 22) {
+          expect(at(rig, 'handL').z - at(rig, 'upperL').z).toBeGreaterThan(0.485);
+        }
+        if (tick === 22) {
+          expect(step.length()).toBeLessThan(0.002);
+          expect(at(rig, 'hips').distanceTo(at(base, 'hips'))).toBeLessThan(0.002);
+          expect(at(rig, 'hood').z).toBeLessThan(0.15);
+        }
+      }
+      if (tick === 38) for (const j of ['footL', 'hips', 'handL', 'handR'] as const)
+        expect(at(rig, j).distanceTo(at(base, j))).toBeLessThan(1e-5);
+    }
+    expect(Math.min(lift, returning)).toBeGreaterThan(0.06);
+  } finally {
+    delete scene.userData.fireCharge;
+    renderer.sync([], 0, 0);
+    base.dispose();
+  }
+});
+
+it.each(['sprint', 'jump', 'dodge'] as const)('breaks the planted raised palm into a %s', (action) => {
+  const { sim, player, actor, combat } = range();
+  const base = new Rig(renderer['library']!, 'player');
+  let previous: Vector3 | undefined;
+  try {
+    for (let t = -138; t <= 20; t++) {
+      const down: Action[] = t >= -120 && t < 0 ? ['ability2'] : t >= 12 && action === 'sprint' ? ['forward', 'sprint'] : [];
+      const pressed: Action[] = t === -120 ? ['ability2'] : t === 12 && action !== 'sprint' ? [action] : [];
+      sim.step(scriptedInput(down, pressed, t === 0 ? ['ability2'] : []), FIXED_DT);
+      const v = player.view();
+      scene.userData.fireCharge = combat.hud().fireCharge;
+      renderer.sync([v], FIXED_DT, sim.time);
+      const { rig } = actor();
+      base.pose(v, FIXED_DT, FIXED_DT, sim.time);
+      const hand = new Vector3().setFromMatrixPosition(rig.parts.handL.matrixWorld);
+      if (t === 11) previous = hand;
+      if (t === 12) {
+        expect(v.anim).not.toBe('idle');
+        expect(previous!.z).toBeGreaterThan(0.85);
+        expect(hand.distanceTo(previous!)).toBeLessThan(0.3);
+      }
+      if (t >= 18) for (const j of ['hips', 'footL', 'footR', 'handL', 'handR'] as const) {
+        if (t < 20 && j.startsWith('hand')) continue;
+        const ref = new Vector3().setFromMatrixPosition(base.parts[j].matrixWorld);
+        expect(new Vector3().setFromMatrixPosition(rig.parts[j].matrixWorld).distanceTo(ref)).toBeLessThan(1e-5);
+      }
+    }
+  } finally {
+    delete scene.userData.fireCharge;
+    renderer.sync([], 0, 0);
+    base.dispose();
+  }
+});
+
+it.each(['tap', 'dodge'])('hands off the raised palm without a false throw on a %s', (end) => {
+  const { sim, player, actor, combat } = range();
+  const release = end === 'tap' ? 11 : 45;
+  let fireAt = -1, last: Vector3 | undefined, maxStep = 0;
+  sim.events.on('abilityUsed', e => { if (e.id === 'fire') fireAt = sim.time; });
+  try {
+    for (let i = 0; i < release + (end === 'tap' ? 20 : 8); i++) {
+      const down = i >= 10 && i < release;
+      const dodge = i === release && end === 'dodge';
+      const input = scriptedInput(down || dodge ? ['ability2'] : [], i === 10 ? ['ability2'] :
+        dodge ? ['dodge'] : [], i === release && !dodge ? ['ability2'] : []);
+      sim.step(input, FIXED_DT);
+      const v = player.view();
+      scene.userData.fireCharge = combat.hud().fireCharge;
+      renderer.sync([v], FIXED_DT, sim.time);
+      expect(!!scene.userData.breathPalm).toBe(down);
+      if (i === release) {
+        expect(v.anim).toBe(end === 'tap' ? 'cast' : 'dodge');
+        expect(fireAt).toBe(-1);
+      }
+      const palm = new Vector3(0, 0.09, 0).applyMatrix4(actor().rig.parts.handL.matrixWorld);
+      if (last) maxStep = Math.max(maxStep, last.distanceTo(palm));
+      last = palm;
+    }
+    expect(fireAt >= 0).toBe(end === 'tap');
+    expect(maxStep).toBeLessThan(end === 'tap' ? 0.21 : 0.3);
+  } finally {
+    delete scene.userData.fireCharge;
+    renderer.sync([], 0, 0);
+  }
+});
+
+it('keeps the raised palm level while aiming high and low, and clears it on a paused abort or missing player', () => {
+  const { player, actor } = range();
+  const v: CharacterView = { ...player.view(), anim: 'cast', animTime: 1, motorAnim: 'idle', motorAnimTime: 1 };
+  scene.userData.fireCharge = { holding: true, level: 2, progress: 0 };
+  try {
+    for (let i = 0; i < 45; i++) {
+      const yaw = i * 0.09;
+      v.aim = new Vector3(Math.sin(yaw), 2.1 * Math.cos(i * 0.12), Math.cos(yaw)).normalize();
+      v.animTime += FIXED_DT;
+      renderer.sync([v], FIXED_DT, v.animTime);
+      const { root, rig } = actor();
+      expect(rig.yaw).toBe(v.yaw); // Never swivel the planted feet to the press-time aim.
+      const hand = rig.parts.handL.matrixWorld;
+      const palm = new Vector3(0, 0.09, 0).applyMatrix4(hand).applyQuaternion(root.quaternion).add(root.position);
+      expect(new Vector3().setFromMatrixColumn(hand, 0).normalize().y).toBeGreaterThan(0.999);
+      const ball = scene.userData.breathPalm.clone();
+      expect(ball.distanceTo(palm)).toBeCloseTo(0.196, 5);
+      renderer.sync([v], 0, v.animTime);
+      expect(scene.userData.breathPalm.distanceTo(ball)).toBeLessThan(1e-5);
+    }
+    renderer.sync([], 0, v.animTime);
+    expect(scene.userData.breathPalm).toBeUndefined();
+    renderer.sync([v], FIXED_DT, v.animTime);
+    expect(scene.userData.breathPalm).toBeDefined();
+    scene.userData.fireCharge.holding = false;
+    renderer.sync([v], 0, v.animTime);
+    expect(scene.userData.breathPalm).toBeUndefined();
+  } finally {
+    delete scene.userData.fireCharge;
+    renderer.sync([], 0, 0);
+  }
 });
 
 it.each([true, false])('ages Fire through three missed release ticks (event clock: %s)', (clock) => {

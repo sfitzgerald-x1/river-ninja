@@ -45,7 +45,8 @@ export class FireRain {
   }
   /** The same two batches as the ordinary bolt. No scene lights, shadow maps or per-ball draws. */
   trace(shot: ProjectileView, f: Flame, floor: number) {
-    const a = this.arcs.find(q => q.id === shot.id && !q.splash);
+    let a: Arc | undefined;
+    for (const q of this.arcs) if (q.id === shot.id && !q.splash) { a = q; break; }
     if (!a) return false;
     a.seen = true;
     const p = shot.pos, t = this.time;

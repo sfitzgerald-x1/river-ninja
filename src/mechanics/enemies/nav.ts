@@ -270,7 +270,13 @@ export class NavGraph {
     // S51: a gate closed at build time must not be baked in — build against the static geometry only
     this.phys = new PhysicsWorld(live.level);
     for (const s of live.level.solids) this.staticIds.add(s.id);
-    for (const s of live.level.solids) if (s.tag !== 'trunk' && !s.slideTop) this.edgesOf(s); // (#470: no climb edge onto a slideTop cap)
+    const banks: Omit<NavLink, 'id'>[] = [];
+    for (const s of live.level.solids) if (s.tag !== 'trunk' && !s.slideTop) this.edgesOf(s, banks); // (#470: no climb edge onto a slideTop cap)
+    // Append only after every old link: IDs also break search ties.
+    for (const l of banks) {
+      this.add(l);
+      this.add({ ...l, from: l.to, to: GROUND, start: l.end, end: l.start, normal: { x: 0, y: 0, z: -l.normal.z } });
+    }
     for (const l of this.links) {
       let arr = this.out.get(l.from);
       if (!arr) this.out.set(l.from, (arr = []));
@@ -445,7 +451,7 @@ export class NavGraph {
   }
 
   /** Sample the top edge(s) of a solid and add the up / down / walk links through each sample. */
-  private edgesOf(s: Solid): void {
+  private edgesOf(s: Solid, banks: Omit<NavLink, 'id'>[]): void {
     const phys = this.phys;
     const b = s.box;
     const top = b.max.y;
@@ -587,6 +593,11 @@ export class NavGraph {
           if (below.id !== s.id && below.id !== GROUND && standable(phys, out)) {
             this.add({ kind: 'walk', from: below.id, to: s.id, start: out, end: overFeet, time: 0.2, normal: f.n });
             this.add({ kind: 'walk', from: s.id, to: below.id, start: overFeet, end: out, time: 0.2, normal: { x: -f.n.x, y: 0, z: -f.n.z } });
+          } else if (below.id === GROUND && rise > 0 && f.axis === 'z' && s.material === 'wood' &&
+              (s.tag === 'garden-bridge' || s.tag === 'border-bridge') && standable(phys, out) && !phys.waterAt(out.x, out.z)) {
+            // Both arches run along z: only the end planks meet a bank across that face, never the rails or sides.
+            const step = unionBox(climbBody({ ...out, y: top + 0.02 }), climbBody({ ...overFeet, y: top + 0.02 }));
+            if (phys.isFree(step) && !hazardBox(phys, step)) banks.push({ kind: 'walk', from: GROUND, to: s.id, start: out, end: overFeet, time: 0.2, normal: f.n });
           }
           continue;
         }
