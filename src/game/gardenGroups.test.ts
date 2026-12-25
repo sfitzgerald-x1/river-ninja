@@ -797,4 +797,24 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     done.garden.onReset?.(G);
     expect(done.garden.returnToSeal, 'empty once all four seasons are won').toBeNull();
   }, T);
+
+  it('stepLeaving never interrupts an active nav.pendingAsker search, and still clears the withdrawing survivor cleanly (Captain 25edbd2f)', () => {
+    const p = page(), { garden, sim } = p;
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'spring opens');
+    p.until(() => !garden.entrance.active, 10, 'opening ends');
+    const nav = navFor(sim.physics)!;
+    const archerId = OPEN_BOWS[0];
+    const holder = nav as unknown as { pending: { askerId: number; at: number } | null };
+    holder.pending = { askerId: 9999, at: sim.time };
+    expect(nav.pendingAsker(sim.time)).toBe(9999);
+    garden.onStep({ breakOff: [{ groupId: G, ids: [archerId] }], arrivals: [], entrance: [], waves: [], reset: [], won: [] }, sim.context(emptyInput(), FIXED_DT));
+    for (let n = 0; n < 3; n++) {
+      holder.pending = { askerId: 9999, at: sim.time };
+      garden.onStep({ arrivals: [], entrance: [], waves: [], reset: [], won: [] }, sim.context(emptyInput(), FIXED_DT));
+      expect(nav.pendingAsker(sim.time), `step ${n}: pending search survived stepLeaving`).toBe(9999);
+    }
+    holder.pending = null;
+    p.until(() => !p.enemy(archerId), 4, 'withdrawing archer clears cleanly once pending search ends');
+  }, T);
 });

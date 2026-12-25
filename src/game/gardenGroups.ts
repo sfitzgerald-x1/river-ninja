@@ -825,8 +825,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       const p = man.pos, at = ahead(p.x, p.z), lined = Math.abs((p.x - inside.x) * f.z - (p.z - inside.z) * f.x) <= LEAVE.lined;
       /** m to the ground before the door, and is he there or nearer to the door? */
       const off = distXZ(p, out), near = off <= LEAVE.near || (lined && at <= way.out);
-      // Stagger one nav.route() per frame for survivors not yet lined up with their door (e.g. archers on the cherry walk)
-      if (!l.routed && !near && !routedOne) {
+      // Stagger one nav.route() per frame and never interrupt an enemy's active resumable search (Enemies / Garrison 084caeb5)
+      if (!l.routed && !near && !routedOne && nav.pendingAsker(sim.time) === -1) {
         l.routed = true;
         routedOne = true;
         const fromSup = supportAt(sim.physics, p.x, p.z, p.y).id ?? -1;
