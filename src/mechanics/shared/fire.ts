@@ -64,6 +64,8 @@ export interface FireSpec {
    * Published on `fireZone` as `hurtHeight` when set.
    */
   hurtHeight?: number;
+  /** Height of the built floor the caster fights on; marks lie on floors at this height. Absent = on the ground as ever. */
+  deckY?: number;
 }
 
 interface Patch extends FireSpec {
@@ -106,9 +108,10 @@ export function fireField(physics: PhysicsWorld): FireField {
 }
 
 /** The contract's optional zone fields (FireZoneView.dangerStart / hurtHeight), present only when the caller set them. */
-const optional = (s: FireSpec): { dangerStart?: number; hurtHeight?: number } => ({
+const optional = (s: FireSpec): { dangerStart?: number; hurtHeight?: number; deckY?: number } => ({
   ...(s.grace !== undefined ? { dangerStart: s.grace } : {}),
   ...(s.hurtHeight !== undefined ? { hurtHeight: s.hurtHeight } : {}),
+  ...(s.deckY !== undefined ? { deckY: s.deckY } : {}),
 });
 
 /** THE ONE LIT PREDICATE (the lead, #440 class 3): a `grace` patch is lit — it may hurt — from its ignition + `grace`, with
@@ -133,8 +136,11 @@ function createFireField(): FireField {
   const burning = new Map<number, { since: number; plain: number | undefined; cool: number }>();
   let lastTime = -Infinity;
 
-  const covers = (p: Patch, pos: Vec3): boolean =>
-    pos.y >= p.pos.y - FIRE.below && pos.y <= p.pos.y + FIRE.height && Math.hypot(pos.x - p.pos.x, pos.z - p.pos.z) <= p.radius;
+  const covers = (ctx: SimContext, p: Patch, pos: Vec3): boolean => {
+    if (pos.y < p.pos.y - FIRE.below || pos.y > p.pos.y + FIRE.height || Math.hypot(pos.x - p.pos.x, pos.z - p.pos.z) > p.radius) return false;
+    const g = ctx.physics.groundHeight(pos.x, pos.z, p.pos.y + 0.5).y;
+    return g >= p.pos.y - FIRE.below && g <= p.pos.y + FIRE.height;
+  };
   /** a `hurtHeight` patch (low fire, on the terrain): the feet within hurtHeight above the TERRAIN under them (never a
    *  box top standing over the fire), that terrain inside the patch's slab */
   const lowCovers = (ctx: SimContext, p: Patch, pos: Vec3, h: number): boolean => {
@@ -156,7 +162,7 @@ function createFireField(): FireField {
   };
   /** `covers` (or `lowCovers`), and for a `wallBlocks` patch a clear line from its centre to the point (both + 0.5 m) */
   const reaches = (ctx: SimContext, p: Patch, pos: Vec3): boolean =>
-    (p.hurtHeight === undefined ? covers(p, pos) : lowCovers(ctx, p, pos, p.hurtHeight)) &&
+    (p.hurtHeight === undefined ? covers(ctx, p, pos) : lowCovers(ctx, p, pos, p.hurtHeight)) &&
     (!p.wallBlocks || ctx.physics.lineOfSight({ x: p.pos.x, y: p.pos.y + 0.5, z: p.pos.z }, { x: pos.x, y: pos.y + 0.5, z: pos.z }));
   const feetOf = (b: Box3): Vec3 => ({ x: (b.min.x + b.max.x) / 2, y: b.min.y, z: (b.min.z + b.max.z) / 2 });
   const end = (ctx: SimContext, i: number): void => {
