@@ -214,4 +214,44 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
     expect(warns, '0 casts while ground marks are out of picture').toBe(0);
     expect(lostHp, '0 HP lost').toBe(0);
   }, 30_000);
+
+  it('6. Step-3 rain opened with ground in picture, then camera pitches UP mid-charge (Lead d86b58ee): cast is called off at release, 0 storms thrown, 0 HP lost', () => {
+    const raw = summerJourney();
+    const wall = {
+      id: 9904,
+      tag: 'test-wall',
+      box: { min: { x: 78.0, y: 78.0, z: 850.0 }, max: { x: 79.0, y: 92.0, z: 876.0 } },
+      climbable: false,
+      blocksSight: true,
+      material: 'stone' as const,
+    };
+    const lv = { ...raw, solids: [...raw.solids, wall], battles: [{ groupId: 3100, gap: 0.4, acts: [{}] }] };
+    const w = arena([spawn(3105, at(86.8, 82.8, 864.5), 0, { groupId: 3100 })], at(80.8, 79.5, 862.3), {
+      level: lv,
+      maxHp: 5000,
+    });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    (s as unknown as { health: { hp: number; max: number } }).health.hp = (s as unknown as { health: { max: number } }).health.max * 0.5;
+    const hp0 = w.player.view().hp;
+    let turnedUp = false;
+    for (let k = 0; k < Math.round(16 / FIXED_DT); k++) {
+      if (s.stats.step3Casts > 0) turnedUp = true;
+      if (turnedUp) {
+        const inp = scriptedInput([], [], [], -Math.PI / 2);
+        inp.cameraPos = { x: w.player.pos.x + 3.5, y: w.player.pos.y + 2.0, z: w.player.pos.z };
+        inp.cameraPitch = 0.85;
+        w.sim.step(inp, FIXED_DT);
+      } else {
+        w.step(scriptedInput([], [], [], -Math.PI / 2));
+      }
+    }
+    const lostHp = hp0 - w.player.view().hp;
+    console.log(`[stallLine] 6. camera pitched UP mid-charge: step3Opened=${s.stats.step3Casts}, calledOff=${s.stats.calledOff}, stormsThrown=${s.stats.casts.fan}, lostHp=${lostHp}`);
+    expect(s.stats.step3Casts, 'Step-3 rain charge opened while ground was in picture').toBeGreaterThanOrEqual(1);
+    expect(s.stats.calledOff, 'called off at release when camera pitched up mid-charge').toBeGreaterThanOrEqual(1);
+    expect(s.stats.casts.fan, '0 rain storms released when camera turned away mid-charge').toBe(0);
+    expect(lostHp, '0 HP lost').toBe(0);
+  }, 30_000);
 });
