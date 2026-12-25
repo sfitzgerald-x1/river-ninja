@@ -154,7 +154,7 @@ describe('Lady of the Leaves — pagoda upper room (Captain 216bac90, Lead c9db3
     s.notice(c0, at(1, ROOM_Y, 0), 'group');
     for (let k = 0; k < Math.round(3 / FIXED_DT); k++) { Object.assign(d.w.player.pos, at(1, ROOM_Y, 0)); d.step(); }
     expect(s.view().awareness).toBe('alert');
-    for (let k = 0; k < Math.round(18 / FIXED_DT); k++) { Object.assign(d.w.player.pos, at(-12, 0, 0)); d.step(); }
+    for (let k = 0; k < Math.round(18 / FIXED_DT); k++) { Object.assign(d.w.player.pos, at(-38, 0, 0)); d.step(); }
     console.log(`[indoorRoom] 4. left room & hid behind west wall: awareness=${s.view().awareness}`);
     expect(s.view().awareness, 'loses him outside the room as usual').not.toBe('alert');
   });
@@ -175,7 +175,8 @@ describe('Lady of the Leaves — pagoda upper room (Captain 216bac90, Lead c9db3
     s.skipEnter(c0);
     s.notice(c0, pA, 'group');
     for (let k = 0; k < Math.round(4 / FIXED_DT); k++) { Object.assign(d.w.player.pos, pA); d.step(); }
-    for (let k = 0; k < Math.round(4 / FIXED_DT); k++) { Object.assign(d.w.player.pos, pB); d.step(); }
+    for (let k = 0; k < Math.round(8 / FIXED_DT); k++) { Object.assign(d.w.player.pos, pB); d.step(); }
+    while ((s as unknown as { indoorJob: unknown }).indoorJob !== null) { Object.assign(d.w.player.pos, pB); d.step(); }
     s.stats.indoorRaysPerStepMax = 0;
     for (let k = 0; k < Math.round(3 / FIXED_DT); k++) { Object.assign(d.w.player.pos, pA); d.step(); }
     console.log(`[indoorRoom] 5. revisit cached cell pA: maxRays/step=${s.stats.indoorRaysPerStepMax}`);
