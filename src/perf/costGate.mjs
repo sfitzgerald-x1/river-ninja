@@ -18,7 +18,7 @@ export const SIZE_BUDGETS_KIB = {
   runtimeGzTotal: 16_400,   // non-video runtime files on disk (gzipped; ~15,857 KiB on 742ec473e)
   levelJsonGz: 1_800,       // assets/level-journey-1-*.json (gzipped; ~1,617 KiB today)
   jsGzTotal: 2_300,         // all .js bundles (gzipped; ~2,073 KiB today)
-  glbGzTotal: 3_050,        // all .glb models (gzipped; ~2,789 KiB today)
+  glbGzTotal: 2_668,        // all .glb models (gzipped; ~2,407 KiB with the five cherry stubs)
   // public/look/** is fetched only by a page that asks for the new look, so it has its own ceiling and is NOT in
   // runtimeGzTotal. The change that makes the look the default must count it there again.
   lookTotal: 1_950,         // all of public/look (~1,872 KiB)
