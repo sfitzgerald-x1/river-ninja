@@ -35,6 +35,7 @@ import { FORTRESS, journeyFortress } from './fortress';
 import { journeySummerSide, SUMMER_SIDE_ON } from './summerSide';
 import { journeySummerTown, SUMMER_TOWN_ON } from './summerTown';
 import { journeySummerWood, SUMMER_WOOD_ON } from './summerWood';
+import { summerWoodLightAfterStretch } from './summerWoodLight';
 import type { JourneyCtx, LegStructures } from './types';
 import type { PostStretchJob } from '../ascent/journey';
 import { AUTUMN_PATH_MAPLES_ON, autumnPathMaplesAfterStretch } from './autumnPathMaples';
@@ -738,6 +739,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   if (WATCH_V2_ON.on) addPostStretch(P.out, watchV2WoodsAfterStretch);
   // ITS FIGHT (watchV2Fight.ts: the camp, the eighteen, the well on the gallery, the battle's entry), after both: explicit ids on what stands; the same switch
   if (WATCH_V2_ON.on) addPostStretch(P.out, watchV2FightAfterStretch);
+  // THE OLDER FOREST INSIDE THE SUMMER WOOD, lighter to draw (summerWoodLight.ts), after every job that plants or numbers decor: no id moves, no solid changes
+  if (SUMMER_TOWN_ON.on && SUMMER_WOOD_ON.on) addPostStretch(P.out, summerWoodLightAfterStretch);
   return P.out;
 }
 

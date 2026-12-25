@@ -101,6 +101,14 @@ function indexed(g: T.BufferGeometry) {
 }
 const log = indexed(new T.CylinderGeometry(.78,1,1,8));
 const unit = indexed(new T.BoxGeometry()), coping = markRim(unit.clone());
+// Flat mortar: the unit box without the faces nobody can see. Same corners
+// and winding, so a strip lies exactly where the full joint's face lay.
+// BoxGeometry lists its faces +x, -x, +y, -y, +z, -z, six indices each.
+const unitFaces = Array.from(unit.index!.array);
+const bedJoint = unit.clone().setIndex([...unitFaces.slice(0, 12), ...unitFaces.slice(24)]);
+const headJoint = unit.clone().setIndex(unitFaces.slice(24));
+// Only the palace's plain walls (world/journey/palace) carry these tags.
+const palaceWall = new Set<Solid['tag']>(['court-wall', 'granary', 'stair-tower', 'lintel']);
 const stone = indexed(new T.IcosahedronGeometry(.5, 0));
 const panel = indexed(new T.PlaneGeometry());
 
@@ -290,8 +298,8 @@ export class Forms extends TollKit {
     this.add(this.winter ? coping : unit,color,x,y,z,w,h,d);
   }
 
-  protected box(color: string, x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0) {
-    this.add(unit, color, x, y, z, w, h, d, tilt);
+  protected box(color: string, x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0, shape = unit) {
+    this.add(shape, color, x, y, z, w, h, d, tilt);
   }
 
   // A landing is solid all the way out to its four corners. Inset the lower
@@ -861,14 +869,17 @@ export class Forms extends TollKit {
       this.box('#87909b', 0, (h-cap) * .5, 0, w, h-cap, d);
       if (w < d) this.yaw = Math.PI / 2;
       const width = Math.max(w, d), depth = Math.min(w, d);
+      // A course shows on all four sides, an upright joint on the two broad
+      // ones. The palace's walls run to 17 m: leave out the buried faces.
+      const flat = palaceWall.has(s.tag), bed = flat ? bedJoint : unit, head = flat ? headJoint : unit;
       for (let j = .5; j < h - cap; j += .65) {
-        this.box('#505a65', 0, j, 0, width + .03, .036, depth + .04);
+        this.box('#505a65', 0, j, 0, width + .03, .036, depth + .04, 0, bed);
         for (let i = -width / 2 + r.range(.35, 1.4); i < width / 2; i += r.range(1.2, 2.3)) {
           // A vertical mortar joint spans the full depth. Omit the last one if
           // its 17 mm half-width would land on the end face (also after yaw).
           if ((s.tag === 'lintel' || s.tag === 'granary') && i + .017 > width / 2 - .01) continue;
           const seam = Math.min(.62, j - .022);
-          this.box('#535962', i, j - .01 - seam / 2, 0, .034, seam, depth + .045);
+          this.box('#535962', i, j - .01 - seam / 2, 0, .034, seam, depth + .045, 0, head);
         }
       }
       // A continuous head stone stands proud of the wall's 8 cm drip edge.

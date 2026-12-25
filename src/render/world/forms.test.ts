@@ -17,6 +17,29 @@ function meshFor(s: Solid, sunkenCourt=false) {
 }
 
 describe('collidable ink architecture', () => {
+  it.each([[30,1.5],[1.5,30]])('draws palace mortar as outward strips on the planes of the full joints (%s × %s)',(w,d)=>{
+    const wall:Solid={id:7,material:'stone',tag:'court-wall',box:box3(0,0,0,w,15,d)};
+    // The same stone under a tag that keeps its full joints.
+    const flat=meshFor(wall), full=meshFor({...wall,tag:'plain-stone'});
+    const count=(m:T.Mesh)=>m.geometry.index!.count;
+    expect(count(flat)).toBeLessThan(count(full)*.45);
+    expect(flat.geometry.attributes.position.array).toEqual(full.geometry.attributes.position.array);
+    expect(flat.geometry.attributes.color.array).toEqual(full.geometry.attributes.color.array);
+    // Seen squarely from each side, every sample meets the same surface.
+    const ray=new T.Raycaster();
+    for(const axis of ['x','z'] as const) for(const sign of [-1,1]) for(let i=1;i<40;i++) for(let j=1;j<24;j++) {
+      const across=axis==='x'?'z':'x', span={x:w,z:d};
+      ray.ray.origin.y=j*.6; ray.ray.origin[across]=span[across]*i/40;
+      ray.ray.origin[axis]=sign>0?span[axis]+2:-2;
+      ray.ray.direction.setScalar(0); ray.ray.direction[axis]=-sign;
+      const [a,b]=[flat,full].map(m=>ray.intersectObject(m,false)[0]?.distance);
+      expect(b).toBeDefined();
+      // (a joint that lands on the very end showed 17 mm of its side there)
+      if((axis==='x')===(w>d)) expect(Math.abs(a-b)).toBeLessThan(.018);
+      else expect(a).toBeCloseTo(b,5);
+    }
+    flat.geometry.dispose(); full.geometry.dispose();
+  });
   it('keeps plain plaster inside its bounds and reserves framed openings for buildings',()=>{
     const wall:Solid={id:1,tag:'village-screen',material:'plaster',box:box3(-4,1,3,4,5,4)};
     for(const tag of ['village-screen',undefined,'house','woodshed','tower','shrine-wall']) {
