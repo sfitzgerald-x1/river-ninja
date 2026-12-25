@@ -201,8 +201,10 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
     const hp0 = w.player.view().hp;
     let warns = 0;
     for (let k = 0; k < Math.round(20 / FIXED_DT); k++) {
-      w.rig.pitch = -0.95;
-      w.step(scriptedInput([], [], [], -Math.PI / 2));
+      const inp = scriptedInput([], [], [], -Math.PI / 2);
+      inp.cameraPos = { x: w.player.pos.x + 3.5, y: w.player.pos.y + 2.0, z: w.player.pos.z };
+      inp.cameraPitch = 0.85;
+      w.sim.step(inp, FIXED_DT);
       if (s.debug().act === 'charge') warns++;
     }
     const lostHp = hp0 - w.player.view().hp;
