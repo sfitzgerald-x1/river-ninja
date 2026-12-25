@@ -131,7 +131,7 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
         if (s.stats.step3Casts > 0 && s.view().castPattern === 'bolts') step3Bolts++;
         if (s.stats.step3Casts > indepMarksTot) {
           indepMarksTot++;
-          const ctxNow = w.sim.context(scriptedInput([], [], [], wallYaw), FIXED_DT);
+          const ctxNow = (s as unknown as { lastCtx: Parameters<typeof wholeOnScreen>[0] }).lastCtx;
           const fire = (s as unknown as { fire: { ring: { centre: { x: number; y: number; z: number } } | null; cage: { centre: { x: number; y: number; z: number } } | null } }).fire;
           const markPos = fire.ring?.centre ?? fire.cage?.centre ?? w.player.pos;
           if (wholeOnScreen(ctxNow, markPos)) indepMarksOk++;
