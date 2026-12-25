@@ -640,6 +640,7 @@ export function drawSakuraGates(openings: readonly Opening[], material = new T.M
       }
       map.colorSpace = T.SRGBColorSpace;
       map.anisotropy = 4;
+      material.map?.dispose();
       material.map = map;
       material.needsUpdate = true;
     },

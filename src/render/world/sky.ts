@@ -164,8 +164,13 @@ export function mountains(level: Level) {
     g.computeVertexNormals();
     const material = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide, fog: false });
     const layered=!!level.farTerrain?.length;
-    material.customProgramCacheKey=()=>layered ? `wash-${layer}` : 'mountains';
+    material.customProgramCacheKey=()=>layered ? 'wash' : 'mountains';
     material.onBeforeCompile = shader => {
+      if(layered) {
+        // One program for the three belts; only this uniform tells them apart.
+        shader.uniforms.beltTint={value:Number((.61+.094*layer).toFixed(3))};
+        shader.fragmentShader=`uniform float beltTint;\n${shader.fragmentShader}`;
+      }
       shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
         // At higher eye levels let distant summits dissolve into the
         // same pale air as the valley; keep the lower ridges readable.
@@ -176,7 +181,7 @@ export function mountains(level: Level) {
           vec3 world=cameraPosition-vViewPosition*mat3(viewMatrix);
           float side=smoothstep(145.,191.,abs(world.x))*(1.-smoothstep(690.,860.,world.z));
           float lift=world.y+13.*sin(length(vViewPosition)*.071);
-          float tint=min(.975,${(.61+.094*layer).toFixed(3)}+.36*(1.-smoothstep(87.,172.,lift)));
+          float tint=min(.975,beltTint+.36*(1.-smoothstep(87.,172.,lift)));
           outgoingLight=mix(outgoingLight,mix(vec3(.128,.214,.29),vec3(.89,.909,.914),tint),side);` : ''}
         #include <opaque_fragment>`);
     };
