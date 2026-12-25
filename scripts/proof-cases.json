@@ -977,14 +977,6 @@
       "the Shogun on the palace level > decent, all three powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests.",
       "the Shogun on the palace level > skilled, no powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests.",
       "the Shogun on the palace level > skilled, all three powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests."
-    },
-    "src/world/journey/stables.test.ts": {
-      "the stables, seed 1 > the archer: on his board, both watch points in range and in view from anywhere on it; clear of the shrine": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
-      "the stables, seed 1 > the archer switched off: he is gone and nothing else has changed": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
-      "the stables, seed 2 > the archer: on his board, both watch points in range and in view from anywhere on it; clear of the shrine": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
-      "the stables, seed 2 > the archer switched off: he is gone and nothing else has changed": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
-      "the stables, seed 3 > the archer: on his board, both watch points in range and in view from anywhere on it; clear of the shrine": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
-      "the stables, seed 3 > the archer switched off: he is gone and nothing else has changed": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him."
     }
   },
   "longSearch": {
