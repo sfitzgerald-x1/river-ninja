@@ -651,6 +651,17 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(r2.maxHp()).toBeGreaterThanOrEqual(Math.round(p.enemy(3080)!.maxHp() * 0.9));
   }, T);
 
+  it("winter's round gate stays open through the entire entrance: never 'closing' from step 0 to cut back (Garrison ba4598b6)", () => {
+    const p = page(emptySave({ gardenSeasons: 3 })), { garden } = p;
+    const states: DoorState[] = [];
+    p.watch.push(() => states.push(garden.doorState(4)));
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'winter opens');
+    p.until(() => !garden.entrance.active, 6, 'winter entrance ends');
+    expect(states, 'never closing during Winter entrance').not.toContain('closing');
+    expect(garden.doorState(4), 'still open at cut back for the first ninjas').toBe(true);
+  }, T);
+
   it('the summer tower is no resting place during spring: battles.away() within 5.5 s (up to 4 s after last warning on new clock), fight resets by 14.5 s, no heal (Lead)', () => {
     const [tx, tz] = P.tower.platforms[2].at, BANDITS = C[1].door.filter((id) => id !== LIEUTENANT), p = page(), { sim, player, garden, battles } = p;
     p.go(p.foot); p.until(() => garden.entrance.active, 0.5, 'begins'); p.until(() => !garden.entrance.active, 12, 'ends');
