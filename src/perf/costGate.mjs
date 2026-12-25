@@ -18,7 +18,7 @@ export const SIZE_BUDGETS_KIB = {
   runtimeGzTotal: 16_400,   // non-video runtime files on disk (gzipped; ~15,857 KiB on 742ec473e)
   levelJsonGz: 1_800,       // assets/level-journey-1-*.json (gzipped; ~1,617 KiB today)
   jsGzTotal: 2_300,         // all .js bundles (gzipped; ~2,073 KiB today)
-  glbGzTotal: 3_050,        // all .glb models (gzipped; ~2,789 KiB today)
+  glbGzTotal: 2_668,        // all .glb models (gzipped; ~2,407 KiB after CherryBlossom_1..5 stubs, -382 KiB)
   lookSurfacesRaw: 7_600,   // public/look/surfaces.bin (raw; 7.2 MB tracked for compression)
 };
 
