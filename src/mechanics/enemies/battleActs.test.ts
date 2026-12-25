@@ -12,7 +12,7 @@ import type { ArcherActor } from '../archer';
 import { arena } from '../archer/testkit';
 import { BERSERKER } from '../berserker/tuning';
 import { createCombatKit } from '../combat';
-import { battleOf, battleProblems, edgeBetween, heldGround, hitCrossesEdge, onActiveGround, onGround, standsBy, wrongSide, type BattlePassageV2, type BattleWithParts, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
+import { arrivedInAct, battleOf, battleProblems, inArena, edgeBetween, heldGround, hitCrossesEdge, onActiveGround, onGround, standsBy, wrongSide, type BattlePassageV2, type BattleWithParts, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { arriveOnCap } from '../shared/kinematics';
 import { inFrame, inPicture } from '../shared/perception';
@@ -1543,6 +1543,33 @@ describe('the garden by quarters: its grounds', () => {
 });
 
 describe('the garden by quarters: the strip', () => {
+  it('the arena holds a landed member, not a call, a future keeper on the strip, or anyone between acts or after restart', () => {
+    const p = new Play(0.5, [], byQuarters({ strip: 4 })), world = p.w.sim.physics;
+    const red = { groupId: G, id: WALL[1][0] }, keeper = p.men.get(K2)!.actor;
+    const here = () => [arrivedInAct(world, red), arrivedInAct(world, keeper)];
+    expect(here()).toEqual([false, false]);
+    p.enter();
+    p.step();
+    expect(p.calls[0].ids).toContain(red.id);
+    expect(here(), 'called but still on the way').toEqual([false, false]);
+    p.run(3);
+    expect(here()).toEqual([true, false]);
+    expect(inArena(world, red, 8, 20)).toBe(true);
+    expect(inArena(world, red, 8.01, 20)).toBe(false);
+    expect(inArena(world, keeper, 15, 20)).toBe(true);
+    p.leave(0);
+    p.step();
+    expect(here()).toEqual([false, true]);
+    expect(inArena(world, keeper, -15, 20)).toBe(false);
+    p.hp(K2, 0);
+    p.step();
+    expect(here()).toEqual([false, false]);
+    const next = p.men.get(K3)!.actor;
+    p.run(GARDEN.actGapSec + 0.5);
+    expect(arrivedInAct(world, next)).toBe(true);
+    p.b.restart(G);
+    expect(arrivedInAct(world, next)).toBe(false);
+  });
   it('on it he is warned from the first step, the clock stands and he is still in the fight; beyond it the clock runs', () => {
     // GUARDS battle.ts step(): `strip` and its awayNow; shared/battle.ts onActiveGround(): `onGround(act, x, z, v2.strip)`
     const p = new Play(0.5, [], byQuarters({ strip: 4 })), warned = (left: number) => ({ groupId: G, left, of: 10, visit: 0, warning: true });
