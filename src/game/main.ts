@@ -327,9 +327,10 @@ vfx?.setWeatherCover?.(world.weatherCover?.() ?? [], world.snowOnSurface?.bind(w
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
 hud?.attach(sim.events, () => sim.time + stepDt, () => sim.time); // events stamp the step's end; renders measure on committed sim time
+let drawn: readonly CharacterView[] = []; // everybody as in the picture now drawn: a knight's blow from above and his steps are heard from it
 // only listens; opens the device once this stretch of the boot is done (≈ 0.3 s of main thread, better spent while the driver links
 // the shaders started below); fetches nothing before load() (after the first picture, at the end of the boot)
-const sound = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, growth: (p) => denseDepth(sim, p), overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, openLater: true });
+const sound = createAudio({ seen: (id) => { for (const v of drawn) if (v.id === id) return v; return undefined; }, events: sim.events, level, physics: sim.physics, playerId: () => player.id, growth: (p) => denseDepth(sim, p), overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, openLater: true });
 const post = components.createPost();
 stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
 // PARALLEL SHADER COMPILE (perf, load time: the first frames behind the boot veil compiled every program synchronously,
@@ -935,7 +936,8 @@ const hooks: LoopHooks = {
     // His feet that came down in this frame, as `chars.sync` posed them: his steps are heard then, not by a clock. No map (another renderer): by the events.
     const feet = stage.scene.userData.snowContacts as ReadonlyMap<number, readonly FootDown[]> | undefined;
     // after the draw, which brings matrixWorld up to date (the held charge is the HUD's field: the player's view has none)
-    sound.frame(stage.camera.matrixWorld.elements, paused || runEnded, pv && Object.assign(pv, { fireCharge: hv.fireCharge }), burning, feet && (feet.get(player.id) ?? null), projectiles);
+    drawn = views;
+    sound.frame(stage.camera.matrixWorld.elements, paused || runEnded, pv && Object.assign(pv, { fireCharge: hv.fireCharge }), burning, feet && (feet.get(player.id) ?? null), projectiles, feet);
 
     const ctx = stage.beginOverlay();
     if (!hud && !input.locked() && !paused) {

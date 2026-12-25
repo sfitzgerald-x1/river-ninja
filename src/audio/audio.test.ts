@@ -743,6 +743,14 @@ describe('public/sfx', () => {
     }
   });
 
+  it.skipIf(!made)('the credits name every real recording among the CC0 ones, and never with OpenAI’s', () => {
+    const [cc0, rest] = readFileSync(sfx('CREDITS.txt'), 'utf8').split('Made with OpenAI');
+    for (const n of SOUND_NAMES.filter((m) => SOUNDS[m].real)) {
+      expect(cc0.split(/[\s,]+/), n).toContain(`${n}/a`);
+      expect(rest.split(/[\s,]+/), n).not.toContain(`${n}/a`);
+    }
+  });
+
   const loud = new URL('../../public/sfx/loudness.json', import.meta.url);
   const told = existsSync(loud);
   it.skipIf(!told)(told ? 'loudness.json has every version, as loud to the ear as the table says' : 'SKIPPED, loudness.json is not made yet: python3 src/audio/tools/make.py <raw folder> public/sfx', () => {

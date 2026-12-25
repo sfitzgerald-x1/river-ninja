@@ -10,6 +10,7 @@ import { Sim } from '../../core/sim';
 import { terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
 import { components } from '../../game/registry';
+import { isEnemyActor } from '../../mechanics/shared/enemy';
 import { InkCharacterRenderer } from '../../render/characters';
 
 beforeAll(async () => {
@@ -103,6 +104,42 @@ describe('his steps', () => {
       expect(p.heard / run.heard, name).toBeLessThan(0.7);
     }
     expect(by.get('charged sword')!.heard, 'charged sword').toBeLessThan(by.get('walk')!.heard * 0.8);
+  });
+
+  it('a knight who walks up is heard with every boot he sets down, and with nothing else: he says no step himself', async () => {
+    const level = plain({ spawns: { ...plain().spawns, enemies: [{ id: 501, kind: 'ninja', class: 'heavy', pos: v3(100, 0, 14), yaw: Math.PI, groupId: 1 }] } });
+    const sim = new Sim(level), player = components.createPlayer(sim, level), renderer = new InkCharacterRenderer(), scene = new Scene();
+    components.spawnSome(sim, level, level.spawns.enemies);
+    renderer.init(scene);
+    renderer.attach(sim.events, () => sim.time);
+    await renderer.ready;
+    const knight = sim.actors.filter(isEnemyActor).find((a) => a.id === 501)!, contacts = scene.userData.snowContacts as Map<number, readonly FootDown[]>;
+    const ears = createListener({ level, physics: sim.physics, playerId: () => player.id, seen: (id) => sim.actors.find((a) => a.id === id)?.view() });
+    let said = 0;
+    sim.events.on('footstep', (e) => { if (e.id === 501) said++; });
+    const at: number[] = [], drawn: number[] = [], names = new Set<string | undefined>(), from = knight.pos.z;
+    for (let k = 0; k < 240; k++) {
+      if (k === 10) knight.notice(sim.context(emptyInput(), FIXED_DT), { ...player.pos }, 'hit');
+      sim.step(emptyInput(), FIXED_DT);
+      renderer.sync(sim.actors.map((a) => a.view()), FIXED_DT, sim.time);
+      for (const [i, foot] of (contacts.get(501) ?? []).entries()) {
+        if (i > 0 && foot.landing) continue; // (both feet after a leap: one step, as in `createAudio`)
+        const step = ears.stamp(501, foot);
+        if (foot.landing && !step) drawn.push(k); // (the renderer lets him touch down as it draws him for the first time)
+        else {
+          names.add(step?.name);
+          at.push(k);
+        }
+      }
+    }
+    renderer.dispose();
+    console.log(`STEPS of a knight: ${at.length} over ${(from - knight.pos.z).toFixed(1)} m, on steps ${at.join(' ')}`);
+    expect(from - knight.pos.z, 'm he walks').toBeGreaterThan(3);
+    expect(at.length).toBeGreaterThanOrEqual(5);
+    expect([...names]).toEqual(['heavy-step-earth']);
+    expect(drawn.length, 'silent once').toBe(1);
+    expect(drawn[0], '… and that as he appears: in one of the first pictures').toBeLessThanOrEqual(2);
+    expect(said, 'heavy.ts says his steps now: he would be heard twice').toBe(0);
   });
 
   it('over a stream every step he makes on the water is heard, however few pictures are drawn; the wading ones come from his feet', () => {

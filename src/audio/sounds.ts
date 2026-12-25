@@ -37,6 +37,12 @@ export type SoundName =
   | 'foe-swing'
   | 'foe-swing-long'
   | 'foe-swing-heavy'
+  | 'foe-overhead'
+  | 'heavy-step-earth'
+  | 'heavy-step-stone'
+  | 'heavy-step-wood'
+  | 'berserker-roar'
+  | 'heavy-roar'
   | 'ronin-draw'
   | 'bow-draw'
   | 'bow-release'
@@ -62,7 +68,6 @@ export type SoundName =
   | 'breath-burst'
   | 'shrine'
   | 'cry-player'
-  | 'cry-berserker'
   | 'cry-king'
   | LastingName;
 
@@ -78,6 +83,8 @@ export interface Sound {
   versions: 1 | 2 | 3 | 4;
   /** Made with OpenAI's sound generation: not under CC0 (public/sfx/CREDITS.txt). */
   openai?: true;
+  /** A real recording, CC0, named in the credits; played at its own speed. */
+  real?: true;
   /** It follows the other one's choice and has none of its own. It has as many versions as that one. */
   like?: SoundName;
   /** Each version has at least so many takes; how many, public/sfx/first.json says. */
@@ -95,8 +102,13 @@ export interface Sound {
   first?: true;
   /** dB for one that the same owner lets go right after another (the sorcerer's three balls, his storm of twenty-four): the first is heard, the rest go with it. */
   volley?: number;
-  /** It belongs to what an enemy has announced and fades if that is called off; 'waiting': only as long as it has not begun. */
-  calledOff?: 'always' | 'waiting';
+  /** A roar gives way to every warning, and two of them never begin within `ROARS` seconds. */
+  roar?: true;
+  /** Where in each of its takes the thud falls: s after the take begins to sound. With `Cue.falls` it is heard at just that time. */
+  thud?: number;
+  /** It belongs to what an enemy has announced and fades if that is called off; 'waiting': only as long as it has not begun.
+   *  'death': he has announced nothing with it, so his own next warning does not end it, but his death does. */
+  calledOff?: 'always' | 'waiting' | 'death';
 }
 
 const BODY = 0.06; // steps, landings, hits
@@ -131,11 +143,18 @@ export const SOUNDS: Record<SoundName, Sound> = {
   'shuriken-wood': { says: 'Shuriken in wood', made: true, openai: true, versions: 1, takes: 4, level: BLADE - 13, reach: 30, game: true, vary: STEEL },
   'shuriken-stone': { says: 'Shuriken on stone', made: true, openai: true, versions: 1, takes: 4, level: BLADE - 12, reach: 30, game: true, vary: STEEL },
 
-  'warn-light': { says: 'Warning: a light blow', made: false, versions: 1, takes: 0, level: BLADE - 8, reach: 70, game: true, vary: FOE, first: true },
-  'warn-heavy': { says: 'Warning: a heavy blow', made: false, versions: 1, takes: 0, level: BLADE - 4, reach: 70, game: true, vary: FOE, first: true },
-  'foe-swing': { says: 'An enemy’s short blade', made: false, versions: 1, takes: 0, level: BLADE - 16, reach: 30, game: true, vary: FOE },
-  'foe-swing-long': { says: 'An enemy’s long blade', made: false, versions: 1, takes: 0, level: BLADE - 13, reach: 30, game: true, vary: FOE },
-  'foe-swing-heavy': { says: 'An enemy’s heavy weapon', made: false, versions: 1, takes: 0, level: BLADE - 9, reach: 30, game: true, vary: FOE },
+  // REAL blades and armour, and two shouts of real men. (The white ninja has the red one's warning and blade)
+  'warn-light': { says: 'Warning: a light blow', made: true, real: true, versions: 1, takes: 5, level: BLADE - 8, reach: 70, game: true, vary: 0, first: true },
+  'warn-heavy': { says: 'Warning: a heavy blow', made: true, real: true, versions: 1, takes: 3, level: BLADE - 4, reach: 70, game: true, vary: 0, first: true },
+  'foe-swing': { says: 'An enemy’s short blade', made: true, real: true, versions: 1, takes: 4, level: BLADE - 16, reach: 30, game: true, vary: 0 },
+  'foe-swing-long': { says: 'An enemy’s long blade', made: true, real: true, versions: 1, takes: 4, level: BLADE - 13, reach: 30, game: true, vary: 0 },
+  'foe-swing-heavy': { says: 'An enemy’s heavy weapon', made: true, real: true, versions: 1, takes: 4, level: BLADE - 9, reach: 30, game: true, vary: 0 },
+  'foe-overhead': { says: 'The knight’s blow from above', made: true, real: true, versions: 1, takes: 4, level: BLADE - 8, reach: 30, game: true, vary: 0, thud: 0.165, calledOff: 'waiting' },
+  'heavy-step-earth': { says: 'The knight’s step on earth', made: true, real: true, versions: 1, takes: 4, level: BLADE - 16, reach: 30, game: true, vary: 0 },
+  'heavy-step-stone': { says: 'The knight’s step on stone', made: true, real: true, versions: 1, takes: 5, level: BLADE - 16, reach: 30, game: true, vary: 0 },
+  'heavy-step-wood': { says: 'The knight’s step on wood', made: true, real: true, versions: 1, takes: 5, level: BLADE - 16, reach: 30, game: true, vary: 0 },
+  'berserker-roar': { says: 'A berserker roars', made: true, real: true, versions: 1, takes: 1, level: BLADE - 7, reach: 70, game: true, vary: 0, roar: true, calledOff: 'death' },
+  'heavy-roar': { says: 'The knight shouts', made: true, real: true, versions: 1, takes: 1, level: BLADE - 8, reach: 70, game: true, vary: 0, roar: true, calledOff: 'death' },
   'ronin-draw': { says: 'A ronin draws', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 7, reach: 70, game: true, vary: FOE, first: true, calledOff: 'always' },
   'bow-draw': { says: 'A bow is drawn', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 8, reach: 70, game: true, vary: FOE, first: true, calledOff: 'always' },
   'bow-release': { says: 'A bow is let go', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 12, reach: 45, game: true, vary: FOE },
@@ -161,7 +180,6 @@ export const SOUNDS: Record<SoundName, Sound> = {
   'breath-burst': { says: 'Dragon’s Breath bursts', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 6, reach: 60, game: true, vary: FOE },
   shrine: { says: 'A shrine', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 14, reach: 20, game: true, vary: FOE },
   'cry-player': { says: 'His cry', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 14, reach: 30, game: true, vary: FOE },
-  'cry-berserker': { says: 'A berserker’s cry', made: false, versions: 1, takes: 0, level: BLADE - 7, reach: 70, game: true, vary: FOE, first: true, calledOff: 'always' },
   'cry-king': { says: 'The Bandit King’s cry', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 6, reach: 60, game: true, vary: FOE },
   // (these last: one round each, in a file of their own. They are his, so they have no distance)
   'berserk-on': { says: 'In Berserk', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 22, reach: 0, game: true, vary: 0 },
