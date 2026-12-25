@@ -43,6 +43,12 @@ export const CHARACTER_DRAW_DISTANCE = 300;
 const restDistance = CHARACTER_DRAW_DISTANCE + 15;
 const fadeStart = CHARACTER_DRAW_DISTANCE - 30;
 const coverSeconds = 0.15;
+// A boss line is under a pixel here at 1080p. Start beyond the 58 m the
+// player can stand from the Shogun in his opening scene: that camera is
+// at his feet, but this renderer only knows the player's range.
+const bossLineNear = 70;
+const bossLineFar = 90;
+const glowRelease = 0.15;
 const hiddenFade = 0.48;
 // A tell can precede target acquisition, and the release can outlive the tell.
 const attackPoses = new Set<CharacterView['anim']>([
@@ -116,6 +122,10 @@ class ActorInk {
   private bodyLine?: T.SkinnedMesh;
   private troopStroke?: StrokeWeight;
   private troopCoverage?: StrokeWeight;
+  private readonly bossStroke?: StrokeWeight;
+  private readonly bossCoverage?: StrokeWeight;
+  private bossLine = 1;
+  private glowHold = 0;
   seen = 0;
   private pending = 0;
   private clothDebt = 0;
@@ -140,6 +150,7 @@ class ActorInk {
       (this.kind === 'shogun' ? v.anim === 'idle' : !attackPoses.has(v.anim));
     this.coverage = canFade ? 1 - smoothstep(fadeStart ** 2, CHARACTER_DRAW_DISTANCE ** 2, d2) : 1;
     this.outOfSight = canFade && d2 > restDistance ** 2;
+    if (this.bossStroke) this.bossLine = 1 - smoothstep(bossLineNear ** 2, bossLineFar ** 2, d2);
     if (this.kind !== 'ninja') return d2 > 90 * 90 ? 4 : d2 > 45 * 45 ? 2 : 1;
     this.distant = d2 > 45 * 45;
     // Contract each hull onto its fill before skipping it, even on held
@@ -160,6 +171,18 @@ class ActorInk {
     if (this.troopStroke) this.troopStroke.value = 1 - smoothstep(18 * 18, 25 * 25, d2);
     if (this.bodyLine) this.bodyLine.visible = (this.troopStroke?.value ?? detail) > 0;
     return this.distant ? 4 : d2 > 35 * 35 ? 2 : 1;
+  }
+  // After sync, so the glow and coverage are this frame's. The hull paints
+  // the halo of a charging attack: hold it at any range, then ease it out
+  // so that a cancelled charge cannot snap the line off.
+  trimBossLines(dt: number) {
+    if (!this.bossStroke) return;
+    this.glowHold = Math.max(this.wash.charge.value, this.glowHold - dt / glowRelease, 0);
+    const weight = Math.max(this.bossLine, Math.min(1, this.glowHold));
+    this.bossStroke.value = weight;
+    this.bossCoverage!.value = this.wash.fade.value * weight;
+    this.costumeLine.visible = weight > 0;
+    if (this.bodyLine) this.bodyLine.visible = weight > 0;
   }
   // Only quiet, grounded poses are eligible for holds. Return true only
   // for a fresh, foot-bearing pose: held or floating rigs must not stamp.
@@ -327,6 +350,11 @@ class ActorInk {
         : spectralPaint(this.wash, this.rig.matrices, pass))
       : [false, true].map((hull) => paint(this.wash, this.rig.matrices, hull));
     this.root.name = kind;
+    if (kind === 'shogun') {
+      // Leave wash.lineWeight alone: scarf rest and run trails read it too.
+      this.bossStroke = this.coats[1].uniforms.lineWeight = new StrokeWeight();
+      this.bossCoverage = this.coats[1].uniforms.fade = new StrokeWeight();
+    }
     if (kind !== 'player' && !this.rig.sorcerer && !this.rig.peony) this.weapon = new WeaponTip();
     if (variant === 'berserker' || variant === 'banditKing') this.cleavers = new CleaverTips();
     if (variant === 'shogun' && armoured) this.waist = new WaistPanels(g, joints);
@@ -378,6 +406,10 @@ class ActorInk {
       outline.uniforms.lineWeight = this.troopStroke;
       this.troopCoverage = new StrokeWeight();
       outline.uniforms.fade = this.troopCoverage;
+    }
+    if (this.bossStroke) {
+      outline.uniforms.lineWeight = this.bossStroke;
+      outline.uniforms.fade = this.bossCoverage!;
     }
     this.coats.push(outline);
     const line = new T.SkinnedMesh(skin.geometry, outline);
@@ -976,6 +1008,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
       actor.rig.heavy?.watch(v, player);
       const every = actor.cadence(v, player);
       const posed = actor.sync(v, dt, time, (this.lodFrame + v.id) % every !== 0);
+      actor.trimBossLines(dt);
       if (actor.rig.sorcerer) {
         const data = this.scene.userData;
         data.sorcererPalette = 'ochre';
