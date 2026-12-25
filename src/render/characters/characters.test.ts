@@ -64,6 +64,60 @@ function hero(): CharacterView {
   };
 }
 
+describe('fast crouch', () => {
+  // Movement's four seconds at 60 Hz, dropping the first second. Measure
+  // drawn joints relative to the motor, but the supporting toe in world XZ.
+  function trace(speed: number, floor = (_z: number) => 0) {
+    const r = new Rig(library, 'player'), v = hero();
+    v.anim = speed > 5 ? 'run' : 'sneak';
+    if (v.anim === 'sneak') v.height = CROUCH_HEIGHT;
+    v.vel.z = speed;
+    r.groundSampler = (_x, z) => ({ y: floor(z), normal: { x: 0, y: 1, z: 0 } });
+    const head: number[] = [], pelvis: number[] = [];
+    const toes = ['ball_l', 'ball_r'].map(name => r.scene.getObjectByName(name)!);
+    const last = toes.map(() => new T.Vector3()), support = [0, 0], swings = [0, 0];
+    let slip = 0;
+    for (let k = 0; k < 240; k++) {
+      v.animTime = k * FIXED_DT;
+      v.pos.z = v.animTime * speed;
+      v.pos.y = floor(v.pos.z);
+      r.pose(v, FIXED_DT);
+      if (k < 60) continue;
+      head.push(r.parts.hood.matrixWorld.elements[13]);
+      pelvis.push(r.parts.hips.matrixWorld.elements[13]);
+      for (const [i, toe] of toes.entries()) {
+        const p = new T.Vector3().setFromMatrixPosition(toe.matrixWorld).add(v.pos);
+        p.y -= floor(p.z);
+        // Both ends of the interval must be loaded. Include heel lift,
+        // not just the instant the toe passes through its lowest point.
+        const q = last[i];
+        if (k > 60 && p.y < 0.035 && q.y < 0.035) {
+          support[i]++;
+          slip = Math.max(slip, Math.hypot(p.x - q.x, p.z - q.z));
+        }
+        if (p.y > 0.09 && q.y <= 0.09) swings[i]++;
+        q.copy(p);
+      }
+    }
+    r.dispose();
+    return { head, pelvis, support, swings, slip };
+  }
+
+  it.each(['flat', 'descent', 'steps'])('glides low on alternating planted shoes: %s', terrain => {
+    const floor = (z: number) => terrain === 'descent' ? -0.16 * z : terrain === 'steps' ? 0.16 * Math.floor(z / 1.2) : 0;
+    const { head, pelvis, support, swings, slip } = trace(4.8, floor);
+    for (const y of [head, pelvis]) {
+      expect(Math.max(...y) - Math.min(...y)).toBeLessThan(0.05);
+      expect(Math.max(...y.slice(1).map((h, i) => Math.abs(h - y[i])))).toBeLessThan(0.015);
+    }
+    expect(Math.max(...head)).toBeLessThan(CROUCH_HEIGHT - 0.18);
+    expect(Math.min(...support)).toBeGreaterThan(50);
+    expect(Math.min(...swings)).toBeGreaterThanOrEqual(5);
+    expect(slip).toBeLessThan(0.001);
+    if (terrain === 'flat') expect(slip).toBeLessThanOrEqual(trace(8.5).slip + 1e-6);
+  });
+});
+
 describe('ahead of the next wave', () => {
   const arrivals: CharacterView[] = [
     hero(),
