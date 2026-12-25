@@ -27,7 +27,7 @@ type Class = NonNullable<EnemySpawn['class']>;
  *  3110 on are nobody else's. (Autumn's wisps are the game's `GardenWisps`; winter's wraith is a member, a wisp with three lives) */
 export const GARDEN_COMPANY = {
   // (spring's crowd, `gardenWaves.ts`: the lieutenant, nine bandits and nine bows; who comes back for them in the refill: 3132 to 3140 bows, 3141 to 3149 bandits)
-  1: { keepers: [3081], door: [3098, 3120, 3121, 3094, 3095, 3096, 3097, 3122, 3123, 3124], wall: [], posted: [3088, 3089, 3130, 3131, 3125, 3126, 3127, 3128, 3129], caster: undefined, ghost: undefined },
+  1: { keepers: [3081], door: [3098, 3120, 3121, 3094, 3095, 3096, 3097, 3122, 3123, 3124, ...SPRING_REDS.storm], wall: [], posted: [3088, 3089, 3130, 3131, 3125, 3126, 3127, 3128, 3129], caster: undefined, ghost: undefined },
   // (summer's crowd, `gardenWaves.ts`: 3222 and 3223 stand guard beside the knight on the tower; the siege and who comes back for it: SIEGE_IDS. The sorcerer comes with the siege)
   2: { keepers: [3110], door: [3090, 3091, 3092, 3093, 3222, 3223], wall: [], posted: [3111, 3112, 3113], caster: 3105, ghost: undefined },
   3: { keepers: [3084], door: [...AUTUMN_IDS.reds, ...AUTUMN_IDS.whites], wall: [], posted: [3085, 3086, 3087, 3114], caster: undefined, ghost: undefined },
@@ -38,7 +38,7 @@ const CLASS: ReadonlyMap<number, Class> = new Map<number, Class>([
   [3081, 'berserker'], [3110, 'heavy'], [3084, 'sorceress'], [3080, 'wanderer'], [3115, 'wanderer'], [3098, 'lieutenant'], [3105, 'sorcerer'], [3118, 'wisp'],
   ...[3094, 3095, 3096, 3097, 3120, 3121, 3122, 3123, 3124, 3141, 3142, 3143, 3144, 3145, 3146, 3147, 3148, 3149].map((id): [number, Class] => [id, 'bandit']),
   ...[3132, 3133, 3134, 3135, 3136, 3137, 3138, 3139, 3140].map((id): [number, Class] => [id, 'archer']),
-  ...[3090, 3091, 3092, 3093, ...AUTUMN_IDS.reds, ...AUTUMN_IDS.second.reds.flat(), ...SIEGE_IDS.guards, ...SIEGE_IDS.reds, ...SIEGE_IDS.back.reds, ...SPRING_REDS.gate, ...SPRING_REDS.wall, ...SPRING_REDS.half, ...SPRING_REDS.fall.flat(), ...SPRING_REDS.last.flat()].map((id): [number, Class] => [id, 'blade']),
+  ...[3090, 3091, 3092, 3093, ...AUTUMN_IDS.reds, ...AUTUMN_IDS.second.reds.flat(), ...SIEGE_IDS.guards, ...SIEGE_IDS.reds, ...SIEGE_IDS.back.reds, ...SPRING_REDS.storm, ...SPRING_REDS.gate, ...SPRING_REDS.wall, ...SPRING_REDS.half, ...SPRING_REDS.fall.flat(), ...SPRING_REDS.last.flat()].map((id): [number, Class] => [id, 'blade']),
   ...[...SIEGE_IDS.whites, ...SIEGE_IDS.back.whites].map((id): [number, Class] => [id, 'phantom']),
   ...[...SIEGE_IDS.bows, ...SIEGE_IDS.back.bows].map((id): [number, Class] => [id, 'archer']),
   ...[3103, 3104, ...AUTUMN_IDS.whites, AUTUMN_IDS.next, ...AUTUMN_IDS.second.whites, 3116, 3117].map((id): [number, Class] => [id, 'phantom']),
@@ -151,6 +151,11 @@ export function groupStage(level: Level): GardenGroups | null {
   const row = (g: 2 | 3): number => { const d = doorPlaces().find((q) => q.group === g)!; return d.leaf - (d.inside.z0 + d.inside.z1) / 2; }, ROW = row(2), ROW3 = row(3);
   // SPRING's CROWD: whoever has a post from the start stands at it as the door opens (the camera is on the door then); the others run out, the lieutenant when his step has come
   const spring = springCrowd(level)!, one = (m: CrowdMember): GardenCome => come(m.id, m.from ?? m.post, m.post, m.yaw, 0, { fodder: true, ...(m.class === 'archer' ? { tightFriendArc: true as const } : {}), ...(m.by ? { by: m.by } : {}) });
+  /** a bow over the north wall, at the reds' two places: the `k`th of them, three abreast, the next three 0.6 s later */
+  const overWall = (m: CrowdMember, k: number): GardenCome => {
+    const ways = gardenDescents(level).filter((d) => d.group === 1), d = ways[m.post.x < 72 ? 0 : 1], u = ((k % 3) - 1) * 1.1;
+    return { ...one(m), from: { x: d.top.x + u, y: d.top.y, z: d.top.z }, by: [{ x: d.foot.x + u, y: d.foot.y, z: d.foot.z }], after: Math.floor(k / 3) * 0.6 };
+  };
   const siege = summerCrowd(level)!, autumn = autumnCrowd(level)!;
   // THE TOWER's ARCHERS stand on its two terraces and see the seal (the Mechanics Lead). It has no stair: they step out along their own terrace
   const tower: readonly { from: Vec3; by: Vec3[]; to: Vec3 }[] = P.tower.archers.map(({ at: [x, z], top }, i) => {
@@ -185,7 +190,7 @@ export function groupStage(level: Level): GardenGroups | null {
     },
     arrivals: {
       1: [
-        ...spring.crowd.map(one),
+        ...spring.crowd.map((m) => (spring.late.includes(m.id) ? overWall(m, spring.late.indexOf(m.id)) : one(m))), ...spring.storm.map(one),
         come(3098, at([G.x + 2.5, G.z]), at([G.x - 4.4, G.z]), WEST),
       ],
       2: [
@@ -208,9 +213,7 @@ export function groupStage(level: Level): GardenGroups | null {
     // seconds the Butcher, then a red and the lieutenant's company press him." Three abreast, the next three 0.6 s later)
     returns: { 1: spring.refill.members.map((m) => {
       const bows = spring.refill.members.filter((q) => q.class === 'archer').sort((a, b) => a.post.x - b.post.x), k = bows.indexOf(m);
-      if (k < 0) return one(m);
-      const ways = gardenDescents(level).filter((d) => d.group === 1), d = ways[m.post.x < 72 ? 0 : 1], u = ((k % 3) - 1) * 1.1;
-      return { ...one(m), from: { x: d.top.x + u, y: d.top.y, z: d.top.z }, by: [{ x: d.foot.x + u, y: d.foot.y, z: d.foot.z }], after: Math.floor(k / 3) * 0.6 };
+      return k < 0 ? one(m) : overWall(m, k);
     }) },
     hides: [...spring.hides, ...siege.hides, ...autumn.hides],
     descents: ((all) => ({ 1: all.filter((d) => d.group === 1), 2: all.filter((d) => d.group === 2), 3: all.filter((d) => d.group === 3), 4: all.filter((d) => d.group === 4) }))(gardenDescents(level)),
@@ -262,8 +265,8 @@ export function placeGardenGroups(level: Level): Battle {
     lanes: { far: [...far, ...bowsBack, 3084], gap: 3 }, hides: [...W.hides, ...M.hides, ...A.hides],
     acts: GROUPS.map((g) => ({
       keeper: first[g - 1], ground: stage.grounds[g], press: g === 4 ? 3 : 4,
-      // (spring's: the bows, the walk's three and the gate's four at once, the last two as there is room; the lieutenant comes by `later`)
-      company: g === 1 ? W.crowd.map((m) => m.id) : [...C[g].keepers.slice(1), ...C[g].door, ...C[g].posted, ...(C[g].caster === undefined || g === 2 ? [] : [C[g].caster as number]), ...(C[g].ghost === undefined ? [] : [C[g].ghost as number])],
+      // (spring's: six bows, the walk's three and the gate's six at once; three bandits and three bows as there is room; the lieutenant comes by `later`)
+      company: g === 1 ? W.company : [...C[g].keepers.slice(1), ...C[g].door, ...C[g].posted, ...(C[g].caster === undefined || g === 2 ? [] : [C[g].caster as number]), ...(C[g].ghost === undefined ? [] : [C[g].ghost as number])],
       ...(C[g].caster === undefined ? {} : { caster: C[g].caster as number }), ...(g === 4 ? { ends: 'all' as const } : {}),
       // (the mains by the Mechanics Lead's table, both ronins at once. Summer's, autumn's and winter's crowds follow; until then these are the companies the user named first)
       // (THE SIEGE: when the knight is engaged, wherever that is, or the player has stood on the top for 5 s. Out of the wood and the bamboo, only the sorcerer by himself; its fodder is restored once, as the first of the two mains falls)
