@@ -2,7 +2,7 @@ import { Vector3 as V } from 'three';
 import type { Level } from '../../core/contract';
 import { Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
-import { gardenPaths } from '../../world/journey/palace/gardenParts';
+import { gardenPaths } from '../../world/journey/palace/gardenPartsData';
 import { GARDEN_PLAN as p, type Rect } from '../../world/journey/palace/gardenPlan';
 import { SCENE_PARTS } from '../../world/journey/palace/gardenScenes';
 import type { Forms } from './forms';

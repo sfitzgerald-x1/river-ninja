@@ -3,7 +3,7 @@ import { Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 import { GARDEN_PLAN as garden } from '../../world/journey/palace/gardenPlan';
 import { gardenWeight, type GardenSeasons } from './gardenSeasons';
-import { gardenPaths } from '../../world/journey/palace/gardenParts';
+import { gardenPaths } from '../../world/journey/palace/gardenPartsData';
 import type { WalkingPaths } from './paths';
 import { Strokes } from './trees';
 import { sealPaving } from './gardenPath';

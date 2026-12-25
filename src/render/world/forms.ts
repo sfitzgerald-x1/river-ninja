@@ -11,9 +11,14 @@ import { masonry } from './collapsedBridge';
 import { snowCrag } from './snowCrag';
 import { winterSpur } from './winterSpur';
 import { shrineStage, stele } from './sunken';
+import { TempleKit, limestone, warm, limewash } from './templeCourtArt';
+import { courtStone, gardenRock } from './gardenKit';
+import { summerRuin } from './summerRuin';
+import { summerTower } from './summerTower';
+import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 import { logPile } from './logPile';
 import { watchCloth, watchHem } from './watchCloth';
-import { boards, TollKit } from './toll';
+import { boards } from './toll';
 import { stoneCrossing } from './gateBridge';
 import { matchingPost, portalPosts } from './portal';
 import { scarpRock, type Scarp } from './escarpment';
@@ -80,22 +85,15 @@ const cutWall = (s:Solid) => s.group===9101 && s.tag==='runnable' && s.material=
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
 const finishes = new Map([[winterBank, 35], [forestBank, 34], [weatheredBank, 33], [bankStone, 32], [cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of [...planking,...boards]) finishes.set(color, 8);
+const vermilion='#ff2817', amber='#ffcc82', honey='#eaa061', stairLight='#ffd898', stairShade='#97603c';
+for(const color of [vermilion,amber,honey,stairLight,stairShade]) finishes.set(color,5);
 const shrineRock='#89939b';
 finishes.set(shrineRock,36);
-
-/** Every box, batten and tile of a batch passes through Forms.add, in a fixed
- * set of colours. Parse each string once: a parse is two patterns and up to three pows. */
-const washes = new Map<string, readonly [red: number, green: number, blue: number]>();
-function washBytes(color: string) {
-  let bytes = washes.get(color);
-  if (!bytes) {
-    const c = new T.Color(color);
-    washes.set(color, bytes = [Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255)]);
-  }
-  return bytes;
-}
-// Forms.add overwrites all four before reading them and never calls itself.
-const placed = new T.Matrix4(), piece = new T.Matrix4(), stretch = new T.Vector3(), corner = new T.Vector3();
+finishes.set(courtStone,37);
+finishes.set(gardenRock,38);
+finishes.set(limestone,39);
+finishes.set(warm,39);
+finishes.set(limewash,5);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
  * duplicating box corners for hard normals. These immutable templates never reach the GPU. */
@@ -117,6 +115,7 @@ const log = indexed(new T.CylinderGeometry(.78,1,1,8));
 const unit = indexed(new T.BoxGeometry()), coping = markRim(unit.clone());
 const stone = indexed(new T.IcosahedronGeometry(.5, 0));
 const panel = indexed(new T.PlaneGeometry());
+const silk = indexed(new T.SphereGeometry(.5,10,8));
 
 export const naturalRock=(s:Solid)=>s.material==='rock' && s.shape==='cylinder' &&
   s.group!==2003 && (s.tag==='rock' || s.tag==='outcrop');
@@ -236,7 +235,7 @@ function capShard(points:number[],first:number,field:Heightfield,x:number,z:numb
 
 /** Bake small pieces straight into a spatial batch. Geometry is in metres, no per-frame
  * object transforms or thousands of separate draws for battens, rafters and roof tiles. */
-export class Forms extends TollKit {
+export class Forms extends TempleKit {
   private plasterRun = false;
   // The original Ascent plinth shares its tag and group but has no terraces.
   sunkenCourt = false;
@@ -273,11 +272,12 @@ export class Forms extends TollKit {
   protected scale = 1;
 
   protected add(g: T.BufferGeometry, color: string, x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0) {
-    const a = g.attributes.position, base = this.points.length / 3;
-    const mat = placed.makeRotationY(this.yaw).scale(stretch.setScalar(this.scale));
+    const a = g.attributes.position, base = this.points.length / 3, c = new T.Color(color);
+    const mat = new T.Matrix4().makeRotationY(this.yaw).scale(new T.Vector3().setScalar(this.scale));
     mat.setPosition(this.origin);
-    mat.multiply(piece.makeRotationZ(tilt).scale(stretch.set(w, h, d)).setPosition(x, y, z));
-    const v = corner, [red, green, blue] = washBytes(color);
+    mat.multiply(new T.Matrix4().makeRotationZ(tilt).scale(new T.Vector3(w, h, d)).setPosition(x, y, z));
+    const v = new T.Vector3();
+    const red = Math.round(c.r * 255), green = Math.round(c.g * 255), blue = Math.round(c.b * 255);
     // Local height on the wall foot and cap survives rotation and stepped runs.
     const foot=this.plasterRun && color==='#6e7478', ridge=this.plasterRun && color===tile;
     const finish = foot || ridge ? 1 : finishes.get(color) ?? 0;
@@ -343,6 +343,76 @@ export class Forms extends TollKit {
     }
   }
 
+  private templeCourt=false;
+  private readonly stairRise=new Map<number,number>();
+  private readonly treads=new Map<Solid,Box3>();
+  private summerWalls:Solid[]=[];
+  dressTempleCourt(walls:readonly Solid[],lift=0) {
+    this.gardenFloor=GARDEN_PLAN.floor+lift;
+    this.fitGarden(walls);
+    this.summerWalls=walls.filter(s=>s.tag?.startsWith('summer-tower')||s.tag==='garden-ledge');
+    // Only the new court has this gatehouse. Its north face gives us the
+    // foot of the great stair, not the entrance or the archers' flight.
+    const gate=walls.find(s=>s.tag==='temple-gatehouse');
+    this.templeCourt=!!gate;
+    this.stairRise.clear();
+    this.treads.clear();
+    if(!gate) return;
+    // Each collision step extends under every higher one. Draw only the
+    // exposed run, up to the next riser, including on the return flights.
+    const steps=walls.filter(s=>s.tag==='court-stair'||s.tag==='summer-ruin-rubble'||s.tag==='pagoda-stair'||
+      (s.tag==='walk-stair' && s.box.min.z>=GARDEN_PLAN.bounds.z0 && s.box.min.x>=GARDEN_PLAN.bounds.x0 && s.box.max.z<=GARDEN_PLAN.bounds.z0+8));
+    steps.sort((s,t)=>s.box.max.y-t.box.max.y);
+    for(const s of steps) {
+      const {min:a,max:b}=s.box;
+      const next=steps.find(t=>t.tag===s.tag && t.box.max.y>b.y && t.box.min.y===a.y &&
+        t.box.min.x>=a.x && t.box.max.x<=b.x && t.box.min.z>=a.z && t.box.max.z<=b.z);
+      if(!next) continue;
+      const {min:c,max:d}=next.box;
+      const min={...a},max={...b};
+      for(const axis of ['x','z'] as const) {
+        if(c[axis]>a[axis]) max[axis]=c[axis];
+        if(d[axis]<b[axis]) min[axis]=d[axis];
+      }
+      this.treads.set(s,{min,max});
+    }
+    const flight=walls.filter(s=>s.tag==='court-stair' && s.material==='stone' &&
+      s.box.min.z>=gate.box.max.z-.001).sort((a,b)=>a.box.max.y-b.box.max.y);
+    for(const [i,s] of flight.entries()) {
+      const previous=flight[i-1];
+      const rise=previous ? s.box.max.y-previous.box.max.y : (flight[1]?.box.max.y??s.box.max.y+.3)-s.box.max.y;
+      if(rise>0) this.stairRise.set(s.id,rise);
+    }
+  }
+
+  private stairLight(w:number,h:number,d:number,rise:number) {
+    // The solid extends back under every higher step. Replace its black
+    // projecting coping with a flush stone nose, lit across the riser.
+    const rim=Math.min(rise*.23,.065);
+    this.capBox('#867871',0,h/2,0,w,h,d);
+    const first=this.colors.length;
+    this.yaw=Math.PI;
+    this.add(panel,stairLight,0,h-rise*.5,d/2+.03,w-.08,rise-rim,1);
+    this.yaw=0;
+    const shade=new T.Color(stairShade),pos=panel.attributes.position;
+    for(let i=0;i<pos.count;i++) if(pos.getY(i)<0) {
+      this.colors[first+i*4]=Math.round(shade.r*255);
+      this.colors[first+i*4+1]=Math.round(shade.g*255);
+      this.colors[first+i*4+2]=Math.round(shade.b*255);
+    }
+  }
+
+  protected festivalLantern(x:number,z:number) {
+    this.box(ink,x,-.18,z,.046,.36,.046);
+    this.add(silk,vermilion,x,-.77,z,.76,1.02,.76);
+    for(const side of [-1,1]) {
+      this.box(ink,x,-.77+side*.47,z,.34,.09,.34);
+      this.box(lamp,x,-.77+side*.39,z,.4,.05,.4);
+    }
+    this.box('#bb2712',x,-1.44,z,.07,.32,.07);
+    this.add(stone,lamp,x,-1.33,z,.14,.16,.14);
+  }
+
   // The garden's five dwellings and their eaves each have their own solid.
   // Keep the screens flush with the wall-kick surfaces, even where torn.
   private gardenPagoda(w: number, h: number, d: number, roof: boolean) {
@@ -352,7 +422,8 @@ export class Forms extends TollKit {
       // not in the height of the ledge. The final ridge has a taller block.
       const count = Math.ceil(w / .56), pitch = w / count;
       for (let i = 0; i < count; i++) {
-        this.capBox(i % 2 ? tile : tileLight, (i + .5) * pitch - w / 2, h - .065, 0, pitch, .13, d);
+        // Snow is deposited by the seasonal wash, not baked into the tile.
+        this.capBox(i % 2 ? tile : tileLight, (i + .5) * pitch - w / 2, h-.065, 0, pitch, .13, d);
       }
       // Exposed rafters in the shadow of the roof. Their underside is the
       // head-bump plane too, so the tile tips must not hang below it.
@@ -362,6 +433,9 @@ export class Forms extends TollKit {
         this.box(timber, left + .88 * pitch, .045, 0, .24 * pitch, .09, d);
       }
       this.recordRoof(start);
+      // One lamp per corner, tucked just beneath the existing eaves.
+      if(this.templeCourt && h<1) for(const x of [-1,1]) for(const z of [-1,1])
+        this.festivalLantern(x*(w/2-.65),z*(d/2-.65));
     }
     for (let face = 0; face < 4; face++) {
       this.yaw = face * Math.PI / 2;
@@ -382,16 +456,16 @@ export class Forms extends TollKit {
         for (let i = 0; i < n; i++) {
           const x = i * cell - span / 2;
           const turn = Math.pow(Math.abs(2 * (i + .5) / n - 1), 5);
-          const line = .09 + (h - .22) * (.26 + .51 * turn);
+          const line = .09 + (h-.22) * (.26 + .51 * turn);
           paint(ink, x, x + cell, .09, line);
-          paint(i % 2 ? '#566170' : tile, x, x + cell, line, h - .13);
+          paint(i % 2 ? '#566170' : tile, x, x + cell, line, h-.13);
         }
         continue;
       }
       // LEG4.pagoda tapers by one step per storey. Use the solid's X span
       // even for the shorter side faces, never a world position or spawn id.
       const tier = Math.round((11.84 - w) / 1.488);
-      if (tier > 0 && tier < 5) {
+      if (!this.templeCourt && tier > 0 && tier < 5) {
         this.weatheredScreens(span, h, z, tier, face);
         continue;
       }
@@ -409,7 +483,13 @@ export class Forms extends TollKit {
         const cell = (right - left) / 4;
         for (let j = 0; j < 4; j++) {
           const x = left + cell * j;
-          paint(door && j < 3 ? '#263442' : i % 3 ? paper : ivory, x, x + cell - .042, sill + .16, lintel);
+          if(this.templeCourt) {
+            const glow=(i+tier)%3 ? amber : honey;
+            const middle=(sill+.16+lintel)/2;
+            paint(glow,x,x+cell-.042,sill+.16,middle-.024);
+            paint(wood,x,x+cell-.042,middle-.024,middle+.024);
+            paint(glow,x,x+cell-.042,middle+.024,lintel);
+          } else paint(door && j < 3 ? '#263442' : i % 3 ? paper : ivory, x, x + cell - .042, sill + .16, lintel);
           paint(ink, x + cell - .042, x + cell, sill + .16, lintel);
         }
         paint(timber, left, right, lintel, lintel + .16);
@@ -647,13 +727,27 @@ export class Forms extends TollKit {
   solid(s: Solid, ground?:Heightfield) {
     const start=this.points.length/3;
     this.drawSolid(s,ground);
+    // Only the original court roof needs a dry override. The gates have
+    // no roofs of their own: the outer wall's coping runs straight across.
+    if(this.templeCourt && s.material==='roof' && s.tag==='court-roof' &&
+       s.box.min.x>=GARDEN_PLAN.berserkerGate.x && s.box.max.x<=GARDEN_PLAN.berserkerGate.back) {
+      for(let i=4*start+3;i<this.colors.length;i+=4) this.colors[i]=21;
+    }
     if(looseProp(s.tag)) this.loose.add(start,this.points.length/3);
   }
 
   private drawSolid(s: Solid, ground?:Heightfield) {
     if(s.group===2610 && s.tag?.startsWith('winter-find-')) return this.litter(winterSpur(s),true);
     if(ground && (s.tag==='waystation-cart'||s.tag==='waystation-firewood')) return this.litter(waystationLoad(s,ground),true);
-    const { min: a, max: b } = s.box;
+    if(s.tag?.startsWith('summer-tower')||s.tag==='garden-ledge') {
+      const g=summerTower(s,this.summerWalls,this.gardenFloor);
+      if(g) {
+        if(s.tag==='summer-tower-tree') this.markProp(()=>this.litter(g,true));
+        else this.litter(g,true);
+        return;
+      }
+    }
+    const { min: a, max: b } = this.treads.get(s) ?? s.box;
     const r = new Rng(s.id);
     // Older levels embed an entire pier flush in the last bay. Give its
     // stonework relief in the shared batch (including the walkable cap).
@@ -690,6 +784,20 @@ export class Forms extends TollKit {
       return;
     }
     if (s.tag === 'pagoda') return this.gardenPagoda(w, h, d, s.material === 'roof');
+    const rise=s.tag==='court-stair' && this.stairRise.get(s.id);
+    if(rise) return this.stairLight(w,h,d,rise);
+    if(this.templeCourt && (s.tag?.startsWith('summer-ruin')||s.tag==='garden-ledge'||s.tag==='court-stair')) {
+      const piece=summerRuin(s,w,h,d,this.gardenFloor);
+      if(piece) {
+        for(const g of [piece.stone,piece.growth]) {
+          if(g.attributes.color) g.setAttribute('patina',g.attributes.color);
+          this.add(g,lamp,0,0,0,1,1,1);
+          g.dispose();
+        }
+        return;
+      }
+    }
+    if(this.templeCourt && this.courtPiece(s,w,h,d)) return;
     // Draw the complete lantern from the shaft. The rim and cap only
     // supply the two landing heights of the same carved stone.
     if((s.tag==='toro-eave'||s.tag==='toro-cap') && s.shape==='cylinder') return;
@@ -752,7 +860,10 @@ export class Forms extends TollKit {
     }
     this.plasterRun=s.tag==='temple-wall';
     const start=this.points.length;
-    const built=this.tollSolid(s,w,h,d,r) || this.landmark(s,w,h,d);
+    // The court splits the long plaster wall into three collinear bays.
+    // Remove the landmark's 12 mm lap at both ends of each split.
+    const flush=this.templeCourt && this.plasterRun && a.z>=906 && a.z<=912 && a.x===-22 && d>w;
+    const built=this.tollSolid(s,w,h,d,r) || this.landmark(s,w,h,flush?d-.024:d);
     // The 12 mm lap hides wall-to-wall joints. Stop it flush where the
     // wall meets a moving leaf instead, preserving every other corner.
     if(this.plasterRun) for(const {min,max} of this.gateOpenings) {

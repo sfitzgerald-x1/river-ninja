@@ -68,6 +68,8 @@ export class WatchBrush {
     this.prism(c,ring(low),ring(high),1,caps);
   }
 
+  get vertexCount() { return this.xyz.length/3; }
+
   geometry() {
     const g=new T.BufferGeometry();
     g.setAttribute('position',new T.Float32BufferAttribute(this.xyz,3));
