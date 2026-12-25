@@ -228,4 +228,57 @@ describe('gardenOpening (Shogun opening scene A–D -> Spring E)', () => {
     expect(mainText).toContain('garden?.entrance ?? (openingPlaces ? new SceneOnlyEntrance(');
     expect(mainText).not.toContain('springGateSpec');
   });
+
+  it('chain handoff gap (Garrison 6ea997a6): drawing a frame after every step has zero frames with entering=false between Shogun scene and Spring gate; without a battle he does return', () => {
+    // 1. WITH A BATTLE (chain: true): Shogun ends on step N, Spring triggers on step N+1; drawing after EVERY step keeps entering=true & holds Shogun last frame!
+    const withBattle = new BossEntrance();
+    const opening = createGardenOpening(withBattle, { trigger: TRIGGER, shots: SHOTS, onGateShut: () => undefined, onStartSpring: () => undefined });
+    const cam = { position: { x: 0, y: 2, z: 18 }, target: { x: 0, y: 1.5, z: 22 }, yaw: 0 };
+    const springCam = { x: 100, y: 82, z: 879 };
+    const springLook = { x: 111, y: 82, z: 880 };
+    opening.checkTrigger({ x: 0, y: 0, z: 20 }, true);
+    let sawChainingFrame = false;
+    let springStarted = false;
+    const enteringFrames: boolean[] = [];
+    for (let step = 0; step < Math.ceil((OPENING_TIMES.d + 0.5) / 0.1); step++) {
+      const { ended } = withBattle.step(0.1, emptyInput());
+      const still = withBattle.active || ended;
+      if (!still && !springStarted) {
+        // Step N+1 (after Shogun ended on step N): battle opens Spring
+        springStarted = true;
+        withBattle.trigger({
+          id: 'garden-berserker',
+          keeperId: 3081,
+          camPos: springCam,
+          lookAt: springLook,
+          duration: 1,
+          shots: [{ until: 1, camPos: [springCam], lookAt: [springLook] }],
+        });
+      }
+      // Draw a frame after EVERY single step (same entering formula as main.ts)
+      const entering = withBattle.active || withBattle.chaining;
+      enteringFrames.push(entering);
+      withBattle.applyCamera(cam, null);
+      if (withBattle.chaining) {
+        sawChainingFrame = true;
+        // Camera stayed on Shogun's Shot D end frame (-28), NOT snapped back to player (0, 2, 18)!
+        expect(cam.position.z).toBeCloseTo(SHOTS[4].camPos[1].z, 1);
+      }
+      if (springStarted) break;
+    }
+    expect(sawChainingFrame, 'crossed the 1-step handoff gap').toBe(true);
+    expect(springStarted, 'Spring entrance started on next step').toBe(true);
+    expect(enteringFrames.every(Boolean), 'zero frames with entering=false between Shogun and Spring').toBe(true);
+
+    // 2. WITHOUT A BATTLE (SceneOnlyEntrance): drops chain, so after Shot D + return glide, entering becomes false and camera returns to player!
+    const noBattle = new SceneOnlyEntrance();
+    const openingAlone = createGardenOpening(noBattle, { trigger: TRIGGER, shots: SHOTS, onGateShut: () => undefined, onStartSpring: () => undefined });
+    const cam2 = { position: { x: 0, y: 2, z: 18 }, target: { x: 0, y: 1.5, z: 22 }, yaw: 0 };
+    openingAlone.checkTrigger({ x: 0, y: 0, z: 20 }, true);
+    noBattle.applyCamera(cam2, null);
+    noBattle.step(OPENING_TIMES.d + SPRING_GATE_RETURN_S + 0.1, emptyInput());
+    expect([noBattle.active, noBattle.chaining], 'returns cleanly without a battle').toEqual([false, false]);
+    noBattle.applyCamera(cam2, null);
+    expect(cam2.target).toEqual({ x: 0, y: 1.5, z: 22 });
+  });
 });

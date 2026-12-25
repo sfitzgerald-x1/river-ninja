@@ -1013,8 +1013,8 @@ const hooks: LoopHooks = {
         }
       }
       if (ended) {
-        entranceReturnHold = true;
-        sceneEntrance.applyCamera(cam, sim.physics, level.bounds); // (his own camera is back before he aims with it)
+        entranceReturnHold = !sceneEntrance.chaining;
+        if (!sceneEntrance.chaining) sceneEntrance.applyCamera(cam, sim.physics, level.bounds); // (his own camera is back before he aims with it)
         saveDue = true; // (seen: written at the end of the next step)
       }
       if (still) return;
@@ -1081,7 +1081,7 @@ const hooks: LoopHooks = {
     const t = sim.time;
     const look = input.takeLook(frameDt);
     const wheel = input.takeWheel();
-    const entering = !!sceneEntrance?.active;
+    const entering = !!sceneEntrance && (sceneEntrance.active || sceneEntrance.chaining);
     if (!runEnded && !entering) {
       cam.look(look.x, look.y); // the frozen end-of-run view and an entrance ignore look / zoom
       cam.zoom(wheel);
@@ -1142,7 +1142,7 @@ const hooks: LoopHooks = {
       hv.lockOn = null;
       hv.prompt = null;
     }
-    const openingCinematic = !!sceneEntrance?.active && sceneEntrance.current?.id === GARDEN_OPENING_ID;
+    const openingCinematic = !!sceneEntrance && (sceneEntrance.chaining || (sceneEntrance.active && sceneEntrance.current?.id === GARDEN_OPENING_ID));
     const targetAlpha = openingCinematic ? 0 : 1;
     if (openingHudAlpha !== targetAlpha) {
       const step = frameDt * 4; // ~0.25 s fade out / back in
