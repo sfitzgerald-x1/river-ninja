@@ -177,6 +177,8 @@ export class InkWorldRenderer implements WorldRenderer {
     this.dispose();
     if (!courtStands(level)) { this.buildScene(level, undefined, scene, renderer, events, eventTime); return; }
     const load = new AbortController(), { signal } = load, cues = new Map<string, () => void>();
+    // (the level as it stands at this call: the game has the garden's doors in it for no longer than that, main.ts)
+    const solids = [...level.solids];
     this.arriving = { load, cues };
     // Take the world's place in the scene now, ahead of the characters and effects as ever.
     scene.add(this.root);
@@ -196,8 +198,10 @@ export class InkWorldRenderer implements WorldRenderer {
       // The build chains its own loads on `ready`. Give it a fresh one: ours would wait for itself.
       this.ready = Promise.resolve();
       let scenery: Promise<void>;
+      const now = level.solids;
+      level.solids = solids;
       try { this.buildScene(level, gardenArt, scene, renderer, events, eventTime); }
-      finally { scenery = this.ready; this.ready = ready; }
+      finally { level.solids = now; scenery = this.ready; this.ready = ready; }
       this.arriving = undefined;
       for (const play of cues.values()) play();
       return { ready: scenery };

@@ -1276,6 +1276,8 @@ const veilHost = {
 void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
   .then(() => awaitGardenChunk(gardenChunk, veilHost, BOOT.models.to))
   .then((ok) => { if (!ok) return new Promise<never>(() => {}); })
+  // the court's drawing is here: only now is there a map of its seasons (snow falls in winter's quarter alone). Before the warm-up, for it changes a shader
+  .then(() => { if (gardenChunk) vfx?.setGardenSeasons?.(world.gardenSeasons?.()); })
   .then(() => bootStage('summoning the ninja…', BOOT.warm))
   .then(() => frames(2)) // one chars.sync builds the actors
   // off-scene render paths (the ponds' mirror scenes into their own targets) are warmed too
