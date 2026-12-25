@@ -643,8 +643,8 @@ export class WispActor implements Actor {
         this.wallRouter.clear();
         this.yaw = yawToward(this.pos, back);
         this.drift(ctx, this.yaw, WISP.hover.drift, this.host, back);
+        return;
       }
-      return;
     }
     if (this.host.garden && this.keepsOut(ctx, p)) return;
     const d = distXZ(this.pos, p.pos);
