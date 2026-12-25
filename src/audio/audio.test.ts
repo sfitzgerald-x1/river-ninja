@@ -8,7 +8,7 @@ import { PhysicsWorld } from '../core/physics';
 import { Sim } from '../core/sim';
 import { makeTestLevel } from '../core/testLevel';
 import { createAudio, type GameAudio } from './index';
-import { LASTING } from './lasting';
+import { LASTING, Places } from './lasting';
 import { SOUNDS, SOUND_NAMES, VERSIONS, type SoundName } from './sounds';
 
 type FS = { existsSync(p: URL): boolean; readFileSync(p: URL, e: string): string; readdirSync(p: URL): string[]; statSync(p: URL): { size: number } };
@@ -155,7 +155,7 @@ const gesture = (type = 'pointerup') => window.dispatchEvent(new Event(type));
 const settle = () => new Promise((r) => setTimeout(r, 30));
 const camera = (x = 0, y = 0, z = 0) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
 
-function make(o: { all?: boolean } = {}) {
+function make(o: { all?: boolean; openLater?: boolean } = {}) {
   const events = new EventBus<GameEvents>();
   const level = makeTestLevel();
   const audio = createAudio({ events, level, physics: new PhysicsWorld(level), playerId: () => ME, ...o });
@@ -209,6 +209,65 @@ describe('when sound may start', () => {
     expect(fetch).toHaveBeenCalledTimes(4); // (two files, each with its table)
     expect(FakeContext.all.map((c) => [c.state, c.resumes, c.sources.length])).toEqual([['suspended', 0, 0]]);
     expect(audio.ready).toBe(false);
+  });
+
+  it('openLater: the device opens in the next task by itself, or at once at a gesture that comes sooner, and never twice', async () => {
+    make({ openLater: true });
+    expect(FakeContext.all, 'not inside the call').toHaveLength(0);
+    await settle();
+    expect(FakeContext.all.map((c) => [c.state, c.resumes]), 'with no gesture').toEqual([['suspended', 0]]);
+    FakeContext.all = [];
+    const sooner = make({ openLater: true }).audio;
+    sooner.load();
+    gesture('keydown');
+    expect(FakeContext.all.map((c) => c.state)).toEqual(['running']);
+    await vi.waitFor(() => expect(sooner.ready).toBe(true));
+    expect(FakeContext.all).toHaveLength(1);
+  });
+
+  it('openLater: the places are sorted before his first key, and a level that cannot be read is told once and does no harm', async () => {
+    const prepare = vi.spyOn(Places.prototype, 'prepare');
+    const ask = vi.spyOn(Places.prototype, 'ask');
+    const { audio } = make({ openLater: true });
+    await settle();
+    expect([prepare.mock.calls.length, ask.mock.calls.length]).toEqual([1, 0]);
+    audio.dispose();
+    prepare.mockImplementation(() => { throw new Error('no level'); });
+    const { audio: bad } = make({ openLater: true });
+    bad.load();
+    gesture();
+    await vi.waitFor(() => expect(bad.ready).toBe(true));
+    expect(() => bad.frame(camera(), false)).not.toThrow();
+    expect(ask).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('openLater: after the boot his first key only wakes the device: it builds no node and sorts no place', async () => {
+    const prepare = vi.spyOn(Places.prototype, 'prepare');
+    const { audio } = make({ openLater: true });
+    audio.load();
+    await settle();
+    const ctx = FakeContext.all[0];
+    const nodes = ctx.nodes;
+    expect(nodes).toBeGreaterThan(0);
+    gesture('keydown');
+    await vi.waitFor(() => expect(audio.ready).toBe(true));
+    expect([FakeContext.all.length, ctx.nodes, ctx.resumes, prepare.mock.calls.length]).toEqual([1, nodes, 1, 1]);
+  });
+
+  it('openLater: a key before the task opens the device at once, and the task then only sorts the places', async () => {
+    const prepare = vi.spyOn(Places.prototype, 'prepare');
+    make({ openLater: true });
+    gesture('keydown');
+    expect([FakeContext.all.length, prepare.mock.calls.length]).toEqual([1, 0]);
+    await settle();
+    expect([FakeContext.all.length, FakeContext.all[0].resumes, prepare.mock.calls.length]).toEqual([1, 1, 1]);
+  });
+
+  it('openLater: disposed before it opened, it opens none', async () => {
+    make({ openLater: true }).audio.dispose();
+    await settle();
+    expect(FakeContext.all).toHaveLength(0);
   });
 
   it('all is decoded before his first key, and that one only wakes the device', async () => {
@@ -677,7 +736,7 @@ describe('public/sfx', () => {
   it.skipIf(!made)('the credits name what is made with OpenAI, and never among the CC0 recordings', () => {
     const text = readFileSync(new URL('../../public/sfx/CREDITS.txt', import.meta.url), 'utf8'), [cc0, rest] = text.split('Made with OpenAI');
     const theirs = SOUND_NAMES.filter((n) => SOUNDS[n].openai).flatMap((n) => VERSIONS.slice(0, SOUNDS[n].versions).map((v) => `${n}/${v}`));
-    expect(theirs).toHaveLength(44);
+    expect(theirs).toHaveLength(59);
     for (const key of theirs) {
       expect(cc0.split(/[\s,]+/), key).not.toContain(key);
       expect(rest.split(/[\s,]+/), key).toContain(key);

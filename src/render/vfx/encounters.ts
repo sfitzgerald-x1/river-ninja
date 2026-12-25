@@ -47,6 +47,9 @@ const rageGravity = 14, rageGap = 0.5;
 function hash(i: number, k: number, seed: number) { const v = Math.sin(i * 12.9898 + k * 78.233 + seed * 3.17) * 43758.5453; return v - Math.floor(v); }
 function wrapAngle(a: number) { return a - tau * Math.round(a / tau); }
 const unit = (v: number) => Math.max(0, Math.min(1, v));
+/** The slant of the stroke `anew` pulls (rad), and a fixed scatter for its drops. */
+const ANEW_LEAN = 0.62;
+const some = (n: number) => { const x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x); };
 
 /** Reuse the four VFX streams. A tell never competes with fading cosmetic particles
  * for a stroke slot. Embers and curls are deterministic at a given simulation time. */
@@ -233,13 +236,13 @@ export class Encounters {
         }
       }
       for (const zone of this.zones) if (!zone.fresh && zone.remaining > 0) this.burnOut(zone);
-      for (const id of this.wiped) if (!snapshots.some(q => q.id === id)) this.wiped.delete(id);
+      for (const id of this.wiped) { let there = false; for (const q of snapshots) if (q.id === id) { there = true; break; } if (!there) this.wiped.delete(id); }
     }
     const now = this.solids?.() ?? 0; for (const z of this.zones) if (z.remaining > 0 && z.laid !== now) this.lay(z, sample); for (const d of this.discs) if (d.remaining > 0 && d.laid !== now) this.lay(d, sample);
     // Only what warns with small flames takes room among the strokes: ground that burns already is drawn elsewhere (lowFire.ts). Each spot has the
     // same part of it; what the small ones leave over goes to the others.
     const asks = this.asks; asks.length = 0; for (const z of this.zones) if (z.remaining > 0 && !z.friendly && Math.max(z.catching, held && z.owner !== undefined ? held(z.owner) : 0) > LIT_EPS) asks.push(Encounters.shows(z)); for (const d of this.discs) if (d.remaining > 0 || d.cool > 0) asks.push(Encounters.shows(d));
-    let room = SMALL_FLAMES, left = asks.length; this.most = Infinity; if (asks.reduce((a, b) => a + b, 0) > room) { asks.sort((a, b) => a - b); for (const n of asks) { const part = Math.floor(room / left); if (n > part) { this.most = Math.max(1, part); break; } room -= n; left--; } }
+    let room = SMALL_FLAMES, left = asks.length, wanted = 0; this.most = Infinity; for (let i = 0; i < asks.length; i++) wanted += asks[i]; if (wanted > room) { asks.sort((a, b) => a - b); for (const n of asks) { const part = Math.floor(room / left); if (n > part) { this.most = Math.max(1, part); break; } room -= n; left--; } }
     this.landings(dt); let active = 0;
     for (const zone of this.zones) { if (zone.remaining > 0) active++; zone.cold = zone.catching - (zone.fresh ? 0 : dt) > LIT_EPS || (!!held && zone.owner !== undefined && held(zone.owner) > LIT_EPS); }
     for (const zone of this.zones) {
@@ -1020,6 +1023,24 @@ export class Encounters {
       this.brush(this.p, Stamp.Rise, 0.5, 1.26, -0.18 + 0.44 * Math.sin(angle), i % 3 ? blue : ice, 0.83 * strength);
     }
   }
+  /** The same lacquer and gold as his shadow step, drawn into a low fold
+   * over crossed knees, then unfurled at the gate. No cut or landing ring. */
+  gardenWarp(pos: Vec3, t: number, arriving: boolean) {
+    const gather = arriving ? 1 - t : t, veil = Math.sin(Math.PI * t);
+    const height = (arriving ? 2.8 : 1.55) * (1 - 0.94 * gather ** 2), width = arriving ? 1.25 : 1.86;
+    const p = this.center.copy(pos); p.y += height * 0.5;
+    this.brush(p, Stamp.Mist, width * 1.65, height * 1.52, 0, lacquer, 0.8 * veil);
+    this.brush(p, Stamp.Rift, width * (1.1 - 0.65 * gather), height * 1.26, 0, lacquer, veil);
+    this.brush(p, Stamp.Rift, 0.11, height * 1.16, 0, leaf, veil);
+    for (let i = 0; i < 14; i++) {
+      const a = i * 2.4 + t, u = (i + 0.5) / 14;
+      const r = width * (0.6 - 0.46 * gather) * (1 - 0.42 * u);
+      this.p.copy(pos); this.p.x += Math.sin(a) * r; this.p.z += Math.cos(a) * r;
+      this.p.y += height * (0.06 + 0.74 * u + 0.18 * (1 - gather));
+      this.brush(this.p, Stamp.Rise, width * 0.34, height * 0.48, 0.32 * Math.sin(a), lacquer, 0.74 * veil);
+      if (!(i % 2)) this.brush(this.p, Stamp.Bead, 0.065, 0.09, a, leaf, veil);
+    }
+  }
   /** The Shogun's shadow step: a black-lacquer rift with a thin gold-leaf seam, ink strands pulled into it as he
    * goes (thrown back out as he arrives) and a few gold flecks rising. The same portal as the Ronin's, mastered:
    * his colours, not the Ronin's. Drawn exactly where the mechanics open it. */
@@ -1383,12 +1404,16 @@ export class Encounters {
   /** A battle starts over: whoever belongs at this post stands on it again. One broad stroke of a dry brush pulled up across the body, and a few
    *  drops off its end. Ink alone: ice blue is the white ninjas' step, and nothing of it lies on the ground. */
   anew(pos: Vec3, t: number) {
-    const k = 1 - (1 - unit(t * 3.2)) ** 3, a = unit(2.6 * (1 - t)), lean = 0.62, long = 3.3, c = Math.cos(lean), s = Math.sin(lean), at = (u: number, v: number) => { this.p.copy(pos).addScaledVector(this.eye, -0.45).addScaledVector(this.right, u * c - v * s); this.p.y += 0.95 + u * s + v * c; return this.p; };
-    this.brush(at(long * (k - 1) / 2, 0.08), Stamp.Brush, long * k, 1.12 * (1 - 0.35 * t), lean, bone, 0.5 * a);
-    this.brush(at(long * (k - 1) / 2, 0), Stamp.Brush, long * k, 1.02 * (1 - 0.35 * t), lean, ink, a);
-    this.brush(at(long * (0.8 * k - 1) / 2 - 0.1, -0.52), Stamp.Brush, long * 0.62 * k, 0.26, lean + 0.05, ink, 0.85 * a);
-    const some = (n: number) => { const x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x); };
-    for (let i = 0; i < 6; i++) { const q = unit((t - 0.16 - 0.02 * i) * 2.2), f = some(i * 7 + 3), g = some(i * 5 + 11); if (q > 0) this.brush(at(long / 2 + q * (0.35 + 0.8 * f), (g - 0.5) * 1.3 - 0.9 * q * q), Stamp.Bead, 0.1 + 0.13 * g, 0.08 + 0.09 * f, lean, ink, a * (1 - q)); }
+    const k = 1 - (1 - unit(t * 3.2)) ** 3, a = unit(2.6 * (1 - t)), lean = ANEW_LEAN, long = 3.3;
+    this.brush(this.anewAt(pos, long * (k - 1) / 2, 0.08), Stamp.Brush, long * k, 1.12 * (1 - 0.35 * t), lean, bone, 0.5 * a);
+    this.brush(this.anewAt(pos, long * (k - 1) / 2, 0), Stamp.Brush, long * k, 1.02 * (1 - 0.35 * t), lean, ink, a);
+    this.brush(this.anewAt(pos, long * (0.8 * k - 1) / 2 - 0.1, -0.52), Stamp.Brush, long * 0.62 * k, 0.26, lean + 0.05, ink, 0.85 * a);
+    for (let i = 0; i < 6; i++) { const q = unit((t - 0.16 - 0.02 * i) * 2.2), f = some(i * 7 + 3), g = some(i * 5 + 11); if (q > 0) this.brush(this.anewAt(pos, long / 2 + q * (0.35 + 0.8 * f), (g - 0.5) * 1.3 - 0.9 * q * q), Stamp.Bead, 0.1 + 0.13 * g, 0.08 + 0.09 * f, lean, ink, a * (1 - q)); }
+  }
+  /** `u` along that stroke and `v` across it, on the screen before the body at `pos`. */
+  private anewAt(pos: Vec3, u: number, v: number) {
+    const c = Math.cos(ANEW_LEAN), s = Math.sin(ANEW_LEAN);
+    this.p.copy(pos).addScaledVector(this.eye, -0.45).addScaledVector(this.right, u * c - v * s); this.p.y += 0.95 + u * s + v * c; return this.p;
   }
   cleavers(pos: Vec3, yaw: number, height: number, t: number) {
     const a = this.axis.set(Math.sin(yaw), 0, Math.cos(yaw));

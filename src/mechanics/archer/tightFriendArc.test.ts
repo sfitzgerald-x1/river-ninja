@@ -100,9 +100,9 @@ describe('EnemySpawn.tightFriendArc: one solved-arc friend check, 0.15 m', () =>
     expect(r.friendlyAborts).toBe(0);
   });
 
-  it('buildJourney(1): no archer carries the switch (no fight of main changes)', T, () => {
+  it('buildJourney(1): only the six Watch bay archers (2144–2149) carry the switch (no other fight of main changes)', T, () => {
     const archers = buildJourney(1).spawns.enemies.filter((e) => e.class === 'archer');
     expect(archers.length).toBeGreaterThan(0);
-    expect(archers.filter((e) => e.tightFriendArc).map((e) => e.id)).toEqual([]);
+    expect(archers.filter((e) => e.tightFriendArc).map((e) => e.id).sort((a, b) => a - b)).toEqual([2144, 2145, 2146, 2147, 2148, 2149]);
   });
 });

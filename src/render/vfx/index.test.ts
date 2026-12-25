@@ -15,6 +15,7 @@ import { BurstMask } from './cover';
 import { BladeCover } from './bladeCover';
 import { PALETTE as P } from '../../core/palette';
 import { Stamp } from './ink';
+import { gardenContact } from './snow';
 
 const pos = v3(3, 2, 1);
 const up = v3(0, 1, 0);
@@ -38,6 +39,34 @@ function harness() {
   return { bus, scene, vfx, ribbons, stamps, drops, ctx, camera };
 }
 afterEach(() => vi.unstubAllGlobals());
+
+it('garden warp sinks seated, rises standing and skips without combat cues on a stopped sim clock', () => {
+  const { bus, vfx, stamps, ribbons, drops, scene, ctx } = harness();
+  const warp = { actorId: 2, from: v3(1, 0, -8), to: v3(-1, 0, -9), duration: 0.6, entrance: 'seatedShogun' } as const;
+  const eye = vi.spyOn(vfx as unknown as { portalCue(): void }, 'portalCue');
+  const frame = (dt: number) => {
+    vfx.update(dt, [], 10);
+    vfx.drawScreen(ctx, 800, 600, 10, () => ({ visible: true, x: 400, y: 300, depth: 8 }));
+    expect(eye).not.toHaveBeenCalled();
+    expect((scene.getObjectByName('Ink decals') as T.InstancedMesh).count + ribbons.count + drops.count).toBe(0);
+    const m = new T.Matrix4();
+    if (stamps.count) stamps.getMatrixAt(0, m);
+    return m.elements;
+  };
+  frame(0);
+  bus.emit('teleport', { ...warp, phase: 'vanish' });
+  const low = frame(0.2);
+  expect(low[12]).toBe(1); expect(low[0]).toBeGreaterThan(low[5]);
+  expect(frame(0)[13]).toBe(low[13]);
+  expect(frame(0.2)[13]).toBeLessThan(low[13]);
+  bus.emit('teleport', { ...warp, phase: 'appear' });
+  const rising = frame(0.2), high = frame(0.2);
+  expect(high[12]).toBe(-1); expect(high[13]).toBeGreaterThan(rising[13]); expect(high[5]).toBeGreaterThan(high[0]);
+  frame(0.21); expect(stamps.count).toBe(0);
+  bus.emit('teleport', { ...warp, phase: 'vanish' }); frame(0.1);
+  bus.emit('teleportCancelled', { actorId: 2, pos: warp.from, reason: 'skip' });
+  frame(0); expect(stamps.count).toBe(0);
+});
 
 describe('blade warnings behind solid cover', () => {
   const y = 77.6;
@@ -319,6 +348,63 @@ describe('seasonal entrance wind on a frozen sim clock', () => {
 const runner = (anim: CharacterView['anim'], speed: number, grounded = true) => ({
   kind: 'player', id: 1, pos: v3(0, 0, -6.5), anim, vel: v3(0, 0, -speed), height: 1.7, hp: 5, grounded,
 } as CharacterView);
+
+describe('garden weather', () => {
+  it('moves snow and pollen through a frozen fight, holds on pause, and falls back to sim time', () => {
+    const { scene, vfx } = harness();
+    vfx.setSnowIntensity(1); vfx.setPollenIntensity(1);
+    const times = () => ['Ink snow', 'Ink pollen'].map(name =>
+      (scene.getObjectByName(name) as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms.time.value);
+    for (const visualTime of [10, 10.27, 10.27]) {
+      vfx.setWeatherTime(visualTime); vfx.update(0, [], 4);
+      expect(times()).toEqual([visualTime, visualTime]);
+    }
+    vfx.update(0, [], 4); expect(times()).toEqual([4, 4]);
+  });
+  it('samples texel centres, blends both axes and leaves the rest of the valley alone', () => {
+    const data = new Uint8Array(16);
+    data[0] = data[5] = data[10] = data[15] = 255;
+    const field = { texture: new T.DataTexture(data, 2, 2), bounds: new T.Vector4(20, 40, .5, .5) };
+    expect(gardenContact(field, 21.4, 40.6)).toBe(1);
+    expect(gardenContact(field, 20.6, 41.4)).toBe(2);
+    expect(gardenContact(field, 21.4, 41.4)).toBe(3);
+    expect(gardenContact(field, 21, 41)).toBeUndefined();
+    expect(gardenContact(field, 19, 41)).toBeUndefined();
+  });
+  it('borrows the field for both draws, restores the stock shaders and never disposes the map', () => {
+    const { scene, vfx } = harness(), texture = new T.DataTexture(new Uint8Array(16), 2, 2);
+    const dispose = vi.spyOn(texture, 'dispose');
+    const fields = ['Ink snow', 'Ink pollen'].map(name => (scene.getObjectByName(name) as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material);
+    const before = fields.map(m => ({ ...m.defines }));
+    vfx.setGardenSeasons({ texture, bounds: new T.Vector4(-20, -20, .025, .025) });
+    vfx.setSnowIntensity(1); vfx.update(.01, [], .01);
+    expect(scene.getObjectByName('Ink pollen')?.visible).toBe(true);
+    for (const m of fields) expect(m.uniforms.gardenMap.value).toBe(texture);
+    vfx.setGardenSeasons(); vfx.update(.01, [], .02);
+    expect(scene.getObjectByName('Ink pollen')?.visible).toBe(false);
+    expect(fields.map(m => m.defines)).toEqual(before);
+    vfx.dispose(); expect(dispose).not.toHaveBeenCalled();
+  });
+  it('stirs two leaves or petals per running step, snow only where it lies, never on summer grass', () => {
+    const { bus, vfx } = harness(), p = runner('run', 6), data = new Uint8Array(16);
+    vfx.setGardenSeasons({ texture: new T.DataTexture(data, 2, 2), bounds: new T.Vector4(-20, -20, .025, .025) });
+    vfx.update(.01, [p], .01);
+    const pool = vfx as unknown as { head: number; flecks: { tile: Stamp; litter: boolean }[] };
+    const step = (channel: number, snow = false) => {
+      vfx.setWeatherCover([], () => snow);
+      data.fill(0); for (let i = channel; i < 16; i += 4) data[i] = 255;
+      const head = pool.head;
+      bus.emit('footstep', { id: p.id, pos: p.pos, surface: 'terrain', run: true });
+      return pool.flecks.slice(head, pool.head).map(f => f.litter ? 'litter' : f.tile);
+    };
+    const grass = step(0);
+    expect(grass).not.toContain('litter');
+    expect(step(1)).toEqual(['litter', 'litter', ...grass]);
+    expect(step(2)).toEqual(['litter', 'litter', ...grass]);
+    expect(step(3)).toEqual(grass);
+    expect(step(3, true)).toEqual([Stamp.Mist, Stamp.Mist, ...grass]);
+  });
+});
 
 describe('sorcerer warp', () => {
   it('shows the destination before arrival, without a portal, and clears on cancellation or completion', () => {
@@ -962,6 +1048,27 @@ describe('combat variety', () => {
 });
 
 describe('arena signals', () => {
+  it('hides an open bow warning for the entire Butcher entrance without consuming it', () => {
+    const { vfx, camera, ctx, bus } = harness();
+    const player = runner('idle', 0, true), archer = windup();
+    archer.ninjaClass = 'archer'; archer.anim = 'bowDraw'; archer.telegraph = 'shoot'; archer.pos = v3(-2, 0, 12);
+    bus.emit('enemyTelegraph', { enemyId: archer.id, kind: 'shoot', pos: archer.pos, duration: 1 });
+    vfx.update(.2, [player, archer], .2);
+    const stroke = vi.fn(); ctx.stroke = stroke;
+    const draw = () => vfx.drawScreen(ctx, 1280, 720, .2, () => ({ visible: false, x: 0, y: 0 }));
+    draw(); expect(stroke).toHaveBeenCalled(); stroke.mockClear();
+    camera.userData.cinematic = true;
+    for (let frame = 0; frame < 216; frame++) draw();
+    expect(stroke).not.toHaveBeenCalled();
+    camera.userData.cinematic = false;
+    draw(); expect(stroke).toHaveBeenCalled();
+  });
+  it('starts the shared warning and HUD canvas at full alpha after a faded scene', () => {
+    const { vfx, ctx } = harness();
+    ctx.globalAlpha = .000003;
+    vfx.drawScreen(ctx, 1440, 810, 0, vi.fn());
+    expect(ctx.globalAlpha).toBe(1);
+  });
   it.each([0, 1, 2])('keeps three identical warnings, then resolves only Ronin exit %i', real => {
     const { vfx, bus, stamps, drops, ctx } = harness();
     const a = windup('shogun'); a.pos = v3(real - 1, 0, -6); a.telegraph = 'slash';

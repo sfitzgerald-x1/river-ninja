@@ -2,6 +2,9 @@
 //   world (Level) + mechanics (player, enemies, boss) + renderers (world, characters, VFX, HUD, ink post).
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
 import { PauseControl } from './pauseControl';
+import { installLookPreview, prepareLook } from '../render/look/state';
+import { chooseLook, phoneChoice } from '../render/look/choice';
+import { InkPost } from '../render/ink/post';
 import { cemeterySolids } from '../render/world/cemetery';
 import { windStartsAt } from '../render/vfx/wind';
 import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../core/camera';
@@ -52,6 +55,7 @@ import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, 
 import { comeBack, pointOf, resetWorld, takeWorldPoint } from './worldReset';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { statsOn } from '../perf/mobile/statsOn';
+import { PACE_30, paceOn } from '../perf/mobile/paceOn';
 import { setTrueAmbush, trueAmbushFor } from './whiteAmbush';
 import { carryOver, editionToSave, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
@@ -64,7 +68,11 @@ const stage = createStage();
 await waitBootVideo(document);
 await bootStage('shaping the valley…', BOOT.level);
 // the prebuilt default level when the build shipped one (prebuiltLevel.ts), else built here as before
-const { level, source: levelSource } = await loadLevel(new URLSearchParams(gatedSearch()), components.buildLevel, PREBUILT_LEVELS);
+const loadingLevel = loadLevel(new URLSearchParams(gatedSearch()), components.buildLevel, PREBUILT_LEVELS);
+const touchFirst = matchMedia('(pointer: coarse)').matches;
+const useNewLook = chooseLook(new URLSearchParams(location.search), touchFirst);
+const loadingLook = useNewLook ? prepareLook(stage.renderer, loadingLevel.then(({level}) => level), touchFirst) : undefined;
+const { level, source: levelSource } = await loadingLevel;
 await yieldFrame();
 // the archers' no-draw zones use the AUTHORED ambush triggers (#423 review): snapshot them before a save reload or a
 // debug start prunes level.spawns.enemies (applySaveToLevel / applyDebugStart below)
@@ -278,6 +286,7 @@ cam.snap(player.pos, level.spawns.playerYaw);
 // --- renderers ---------------------------------------------------------------------------------
 // the sim time an in-step event belongs to (the end of that step; slow-motion steps are shorter than FIXED_DT)
 let stepDt = FIXED_DT;
+if (loadingLook) await loadingLook;
 const world = components.createWorldRenderer();
 world.init(level, stage.scene, stage.renderer, sim.events, () => sim.time + stepDt); // same event clock as chars / VFX
 await yieldFrame();
@@ -318,8 +327,9 @@ vfx?.setWeatherCover?.(world.weatherCover?.() ?? [], world.snowOnSurface?.bind(w
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
 hud?.attach(sim.events, () => sim.time + stepDt, () => sim.time); // events stamp the step's end; renders measure on committed sim time
-// only listens; fetches nothing before load() (after the first picture, at the end of the boot)
-const sound = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, growth: (p) => denseDepth(sim, p), overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false });
+// only listens; opens the device once this stretch of the boot is done (≈ 0.3 s of main thread, better spent while the driver links
+// the shaders started below); fetches nothing before load() (after the first picture, at the end of the boot)
+const sound = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, growth: (p) => denseDepth(sim, p), overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, openLater: true });
 const post = components.createPost();
 stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
 // PARALLEL SHADER COMPILE (perf, load time: the first frames behind the boot veil compiled every program synchronously,
@@ -575,6 +585,7 @@ function stepShrines(): void {
   // the step's one choice: a shrine reached and any boss's exit alike, the last of them on the route
   if (shrineTracker.last !== null && shrineTracker.last !== before) resumeFrom(shrineTracker.last);
   if (!cp) return;
+  sim.events.emit('checkpoint', { id: cp.id, pos: { ...cp.pos } });
   pointDue = true;
   const healed = healAtShrine(player, sim.events) > 0; // the first reach of each shrine in a run
   toast(`${cp.name ?? 'Shrine reached'}${healed ? ' · hearts restored' : ''}`);
@@ -691,6 +702,9 @@ const menu = pauseMenu({
   },
   sound: sound.settings,
 });
+const colourMenu = document.querySelector<HTMLElement>('.rn-sound');
+if (touchFirst && colourMenu && new URLSearchParams(location.search).has('look')) phoneChoice(colourMenu, useNewLook);
+else if (loadingLook && post instanceof InkPost) post.installColours(stage.renderer, colourMenu);
 
 let paused = false;
 const prevPos = new Map<number, { x: number; y: number; z: number }>();
@@ -949,11 +963,14 @@ const hooks: LoopHooks = {
     }
   },
 };
+// 30 even pictures a second on a phone, ?pace=off without them (src/perf/mobile/paceOn.ts); the phone display has a button for it
+const pacing = { on: paceOn(location.search, touchFirst) !== null, set(on: boolean) { this.on = on; loop.pace = on ? PACE_30 : null; } };
 // ?stats=1: the display for measuring on a phone (src/perf/mobile/meter.ts). Without it nothing of it is loaded
 const stats = statsOn(location.search)
-  ? await import('../perf/mobile/meter').then((m) => m.mountMeter({ stage, post: post ?? null, chars, world, vfx: vfx ?? null, hud: hud ?? null, speed: () => Math.hypot(player.vel.x, player.vel.z), playing: () => !paused && !runEnded && !awaitingStart })).catch(() => null)
+  ? await import('../perf/mobile/meter').then((m) => m.mountMeter({ pacing, stage, post: post ?? null, chars, world, vfx: vfx ?? null, hud: hud ?? null, speed: () => Math.hypot(player.vel.x, player.vel.z), playing: () => !paused && !runEnded && !awaitingStart })).catch(() => null)
   : null;
 const loop = new Loop(stats ? stats.watch(hooks) : hooks);
+if (pacing.on) loop.pace = PACE_30;
 loop.start();
 if (debugAllowed() && (debugStart || DEBUG_UI)) mountDebugMenu();
 // step out of the ink swipe once the character models and the streamed forest are in (VFX is attached above) and every
@@ -1010,6 +1027,7 @@ void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
   .catch((e) => console.warn('GPU warm-up skipped:', e))
   .then(() => frames(3)) // let the GPU drain the warm-up draw (everything unculled) before the run clock starts
   .then(() => answered) // the map-update card, when there is one
+  .then(installLookPreview)
   .then(() => playerSpawn('start'))
   .then(() => frames(2))
   .then(() => sound.load());

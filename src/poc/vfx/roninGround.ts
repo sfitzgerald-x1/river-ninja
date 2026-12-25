@@ -1,15 +1,13 @@
 // The Hollow Ronin's cut marks on his REAL court, for captures: pages/vfx.html?roninGround=<1..6>&after=<s>
-// The ascent level and the real world renderer and ink post, with the Lead's layout-2 pieces added as solids (terraces,
-// stairs, rocks, the fallen torii beam: their dressing is World Art's, not landed yet), the game's own VFX ground
-// sampler, and a scripted mark per shot:
+// The journey supplies the terraces, stairs and rocks. Use its collision geometry for the scripted cuts:
 //  1 court floor, string cut 1   2 the stone plinth, cut 2   3 floor → a player on the NW terrace (1.2 m), cut 3
 //  4 a feint across floor and terrace   5 NE terrace top (1.6 m) → a player on the floor   6 floor → a stair step
-import type { CharacterView, GameEvents, Solid } from '../../core/contract';
+import type { CharacterView, GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { createStage } from '../../core/three';
 import { v3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
-import { chooseLevel } from '../../game/registry';
+import { buildJourney } from '../../world';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkVfx } from '../../render/vfx';
 import { InkWorldRenderer } from '../../render/world';
@@ -17,18 +15,12 @@ import { InkPost } from '../../render/ink/post';
 
 const q = new URLSearchParams(location.search);
 const shot = Number(q.get('roninGround') ?? 1), after = Number(q.get('after') ?? 0.35);
-const level = chooseLevel(new URLSearchParams('level=ascent'));
+const level = buildJourney(1);
 const spawn = level.spawns.enemies.find(s => s.boss === 'hollowRonin')!;
 const OX = spawn.pos.x - 46, OZ = spawn.pos.z - 138;
-let physics = new PhysicsWorld(level);
+const physics = new PhysicsWorld(level);
 const F = physics.groundHeight(spawn.pos.x, spawn.pos.z, spawn.pos.y + 1).y;
 const D = (x: number, z: number, h = 0) => v3(x + OX, F + h, z + OZ);
-const R = (x0: number, z0: number, x1: number, z1: number, h: number, i: number) =>
-  ({ id: 900000 + i, box: { min: { x: x0 + OX, y: F - 0.5, z: z0 + OZ }, max: { x: x1 + OX, y: F + h, z: z1 + OZ } }, material: 'stone', tag: 'terrace' }) as unknown as Solid;
-level.solids.push(R(33, 138.5, 37, 145.5, 1.2, 1), R(33.5, 145.5, 36.5, 146.1, 0.8, 2), R(33.5, 146.1, 36.5, 146.7, 0.4, 3),
-  R(55.2, 138.5, 59, 144.5, 1.6, 4), R(55.7, 144.5, 58.5, 145.1, 1.2, 5), R(55.7, 145.1, 58.5, 145.7, 0.8, 6), R(55.7, 145.7, 58.5, 146.3, 0.4, 7),
-  R(47, 119.6, 54, 121.2, 0.8, 8), R(34.3, 125.8, 35.7, 127.2, 2.4, 9), R(57, 119.8, 58.6, 121.2, 2.4, 10), R(44, 147.0, 48, 147.8, 2.0, 11));
-physics = new PhysicsWorld(level);
 
 const stage = createStage();
 const { scene, camera, renderer } = stage;

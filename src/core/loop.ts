@@ -8,6 +8,20 @@ export interface LoopHooks {
   render(alpha: number, frameDt: number): void;
 }
 
+/** Even pictures for a device that can't keep up with its screen. */
+export interface Pace {
+  /** pictures a second, at most */
+  fps: number;
+  /** Fixed steps in one picture, at most. Time beyond that is let go: the game runs slower for that moment, its warnings, effects and
+   *  run clock with it. Without the limit a long picture asks for more steps, and those make the next one longer still. */
+  maxSteps: number;
+}
+
+/** s before its time at which a paced picture is drawn already: the screen's ticks are not exact (a third of a tick at 90 Hz). */
+const EARLY = 0.004;
+/** s by which a paced picture may miss a whole number of steps and still counts as it: else 33.3 ms make 1, then 3 steps. */
+const NEAR = 0.003;
+
 /** So many frames in a row that throw, and the loop gives up: a lasting error must not repeat its effects for ever. */
 const MAX_FAILED = 10;
 
@@ -25,6 +39,8 @@ export class Loop {
   timeScale = 1;
   /** Set true to pause simulation (render continues). */
   paused = false;
+  /** null: a picture at every tick of the screen, and all the steps that are due. */
+  pace: Pace | null = null;
 
   constructor(private hooks: LoopHooks) {}
 
@@ -36,9 +52,18 @@ export class Loop {
     const turn = ++this.turn;
     const tick = (now: number) => {
       if (this.turn !== turn) return;
+      const pace = this.pace, since = (now - this.last) / 1000;
+      if (pace && since >= 0 && since < 1 / pace.fps - EARLY) {
+        this.raf = requestAnimationFrame(tick);
+        return;
+      }
       // (never negative: after a long load the browser can stamp the first frame EARLIER than the performance.now() that
       // start() read. A negative step would drain `acc`, freezing the sim until it caught up, and run every fade backwards)
-      const frameDt = Math.max(0, Math.min(0.1, (now - this.last) / 1000));
+      let frameDt = Math.max(0, Math.min(0.1, since));
+      if (pace) {
+        const whole = Math.round(frameDt / FIXED_DT) * FIXED_DT;
+        if (Math.abs(frameDt - whole) < NEAR) frameDt = whole;
+      }
       this.last = now;
       let n = 0;
       let stepped = false;
@@ -46,12 +71,17 @@ export class Loop {
       try {
         if (!this.paused) {
           this.acc += frameDt;
-          while (this.acc >= FIXED_DT && n < 8) {
+          const most = pace ? pace.maxSteps : 8, due = pace ? FIXED_DT - 1e-9 : FIXED_DT; // (paced: 2 × 1/60 s are two steps, whatever rounding says)
+          while (this.acc >= due && n < most) {
             this.acc -= FIXED_DT; // (before the step: one that throws is not run again)
             n++;
             this.hooks.step(FIXED_DT * this.timeScale);
           }
-          if (n === 8) this.acc = 0;
+          if (pace) {
+            const lost = Math.floor((this.acc + 1e-9) / FIXED_DT) * FIXED_DT;
+            this.acc = Math.max(0, this.acc - lost);
+            frameDt = Math.max(0, frameDt - lost); // (what is drawn by real time slows down with the game)
+          } else if (n === 8) this.acc = 0;
         }
         stepped = true;
         this.hooks.render(this.paused ? 1 : this.acc / FIXED_DT, frameDt);

@@ -13,6 +13,7 @@ import { FIXED_DT } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, smoothstep } from '../../core/math';
 import { forestScarf } from '../ink/forest';
+import { lightHem } from '../look/wash';
 import { Brush, joints, model, type Costume } from './model';
 import { WaistPanels } from './waistPanels';
 import { butcher } from './brute';
@@ -166,7 +167,11 @@ class ActorInk {
     this.wash.impact.sample(time - this.hitAt, v.hitFlash);
     // Per actor, not on the shared shape. Reset even on holds and paused ID reuse.
     const leader = v.gardenLeader;
+    // The phantom keeps the jacket dye through both halves of a blink. Snow silk takes precedence.
+    const troop = this.kind === 'ninja' && wearsJacket(this.variant) && !v.snowAssassin;
+    const season = troop && !leader ? v.gardenSeason : undefined;
     this.wash.gardenDye.value =
+      season === 'spring' ? -1 : season === 'summer' ? -2 : season === 'autumn' ? -3 : season === 'winter' ? -4 :
       this.variant === 'berserker' && leader === 'spring' ? 1 :
       this.variant === 'heavy' && leader === 'summer' ? 2 :
       this.variant === 'wanderer' && leader === 'winter' ? 3 :
@@ -412,6 +417,7 @@ class ActorInk {
       kind === 'shogun',
       !!this.rig.guard,
     );
+    lightHem(this.scarf.mesh.material, kind === 'player');
     if (variant === 'shogun' && armoured) {
       const omen = { value: (this.omen = new T.Vector3()) };
       const fractureTime = { value: -1 };

@@ -40,6 +40,8 @@ export class Ground {
   afoot = false;
   /** Walkable high built floor (e.g. Watch gallery y=77.6 over terrain y=50.9); null on terrain / level ground. */
   deckY: number | null = null;
+  /** Battle canopy boxes (Battle.canopies) the sorcerer must not hover or charge with his head inside. */
+  canopies: readonly Box3[] = [];
   /** He flies home, calm: the way he came is open to him over a bank too, or a post on one, or near a brink, would be closed to him for good
    *  and he would hang beside it. (set by its owner) */
   homeward = false;
@@ -191,6 +193,13 @@ export class Ground {
   parted(a: { x: number; z: number }, b: { x: number; z: number }): boolean {
     // (posted within its margin he may still go away from it, not through it)
     return this.shut.some((q) => cuts(q, a, b, inXZ(q, a.x, a.z, FLIGHT.gate) ? 0 : FLIGHT.gate)) || this.courts.some((c) => !c.inside && cuts(c.box, a, b, 0));
+  }
+  /** Does a hovering sorcerer at (x, y, z) have his head (y + 1.65) or upper body inside any battle canopy box? (Passing below is fine.) */
+  inCanopy(x: number, y: number, z: number): boolean {
+    for (const c of this.canopies) {
+      if (x >= c.min.x - 0.35 && x <= c.max.x + 0.35 && z >= c.min.z - 0.35 && z <= c.max.z + 0.35 && y + 1.65 >= c.min.y && y <= c.max.y) return true;
+    }
+    return false;
   }
   /** Is the straight way from `a` to `b` open to him all along? */
   open(ctx: SimContext, a: Vec3, b: Vec3): boolean {

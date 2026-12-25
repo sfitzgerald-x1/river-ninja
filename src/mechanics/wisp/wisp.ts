@@ -24,7 +24,7 @@
 import type { Actor, AnimState, CharacterView, HitInfo, HitResult, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { clamp, distXZ, forwardFromYaw } from '../../core/math';
+import { clamp, closestPointOnBox, distXZ, forwardFromYaw } from '../../core/math';
 import { hazardAt, type Squad } from '../enemies';
 import { TACTICS } from '../enemies/tactics';
 import { intervalAllows } from '../phantom';
@@ -110,6 +110,8 @@ export interface WispHost {
   /** (the garden's act 4, battleWisp.ts) its wisps take their FULL part in the battle: a place among those who press him, the ring without one,
    *  nothing across the edge, still at their post while they stand by. Absent: none of it, every wisp as ever. */
   readonly garden?: true;
+  /** Only a garden keeper with a ground of its own. An uprooted wisp flies back to the nearest edge of that ground. */
+  readonly actGround?: readonly Box3[];
 }
 /** Whoever raised a wisp (the WispCoven; the garden's GardenWisps): the one charge claim, and how it charges. */
 export interface WispFlock {
@@ -568,6 +570,8 @@ export class WispActor implements Actor {
     this.vel.x = 0;
     this.vel.z = 0;
     const p = ctx.player;
+    const back = this.host.actGround && this.active() && !this.host.wispInCourt(this.pos) ? this.host.actGround : null;
+    if (back && this.charging()) this.abandon(ctx);
     // (asked all through its charge and its recovery too: a place nobody asks for is gone two steps later, and it stands right beside him)
     if (this.host.garden && p?.alive() && (this.charging() || this.seq === 'cut' || this.seq === 'recover')) this.askPlace(ctx, distXZ(this.pos, p.pos), false);
     switch (this.seq) {
@@ -581,7 +585,7 @@ export class WispActor implements Actor {
         }
         break;
       case 'hover':
-        this.hover(ctx);
+        if (!back) this.hover(ctx);
         break;
       case 'windup':
         this.runWindup(ctx);
@@ -606,7 +610,20 @@ export class WispActor implements Actor {
         }
         break;
     }
+    if (back) this.flyBack(ctx, back);
     this.updateAnim(dt);
+  }
+
+  /** Outside its act, even with him across the edge: only steps back in, still testing the floor, hazards and swept body. */
+  private flyBack(ctx: SimContext, ground: readonly Box3[]): void {
+    let nearest = this.post;
+    for (const box of ground) {
+      const q = closestPointOnBox(box, this.pos);
+      if (distXZ(this.pos, q) < distXZ(this.pos, nearest)) nearest = q;
+    }
+    this.yaw = yawToward(this.pos, nearest);
+    const d = distXZ(this.pos, nearest);
+    this.drift(ctx, this.yaw, WISP.hover.drift, { ...this.host, wispInCourt: (p) => this.host.wispInCourt(p) || distXZ(p, nearest) < d });
   }
 
   // ---------------------------------------------------------------- hanging back
@@ -629,6 +646,18 @@ export class WispActor implements Actor {
     if (d < min) {
       wx = ax;
       wz = az;
+      // At an act corner every ordinary bearing away from him can point out. Take the nearest legal hover mark instead.
+      if (this.host.actGround && !ring && !this.host.wispInCourt({ x: p.pos.x + ax * min, y: p.pos.y, z: p.pos.z + az * min })) {
+        let best = Infinity;
+        for (let i = 0; i < 8; i++) {
+          const f = forwardFromYaw(i * Math.PI / 4);
+          const x = p.pos.x + f.x * min, z = p.pos.z + f.z * min, far = Math.hypot(x - this.pos.x, z - this.pos.z);
+          if (far >= best || !ghostStep(ctx, this.host, p.pos.y, x, z)) continue;
+          best = far;
+          wx = x - this.pos.x;
+          wz = z - this.pos.z;
+        }
+      }
     } else if (d > max) {
       wx = -ax;
       wz = -az;
@@ -658,12 +687,12 @@ export class WispActor implements Actor {
     return true;
   }
   /** One drift step along `yaw` at `speed` (or the nearest free bearing within ±90°); false when every bearing is blocked. */
-  private drift(ctx: SimContext, yaw: number, speed: number): boolean {
+  private drift(ctx: SimContext, yaw: number, speed: number, host = this.host): boolean {
     const step = speed * ctx.dt;
     const shut = this.host.garden && closedGround(ctx.physics, this);
     for (const off of [0, 0.5, -0.5, 1.0, -1.0, 1.57, -1.57, 2.2, -2.2]) {
       const f = forwardFromYaw(yaw + off * this.orbitDir);
-      const q = ghostMove(ctx, this.host, this.pos, this.pos.x + f.x * step, this.pos.z + f.z * step);
+      const q = ghostMove(ctx, host, this.pos, this.pos.x + f.x * step, this.pos.z + f.z * step);
       if (!q || (shut && shut(this.pos, q.x, q.z))) continue;
       this.vel.x = (q.x - this.pos.x) / ctx.dt;
       this.vel.z = (q.z - this.pos.z) / ctx.dt;

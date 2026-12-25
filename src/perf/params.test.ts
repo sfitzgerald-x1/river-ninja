@@ -9,6 +9,8 @@ describe('perf run timing inputs', () => {
     expect(read('run=1')).toEqual({ params: { speed: 9, look: 1, tail: 2, hold: 0, foliage: 0, deadline: null, engage: false, lookYaw: null, census: false, far: 'stock', stand: null, keys: [] }, errors: [], warnings: [] });
     expect(read('run=1&foliage').params.foliage).toBe(1);
     expect(read('run=1&speed=0&tail=0&hold=25&deadline=5&look=0').params).toMatchObject({ speed: 0, look: 0, tail: 0, hold: 25, foliage: 0, deadline: 5 });
+    expect(read('run=1&look=today')).toMatchObject({ params: { look: 1 }, errors: [] });
+    expect(read('run=1&look=aaa')).toMatchObject({ params: { look: 1 }, errors: [] });
   });
   it('rejects non-finite and out-of-range values instead of carrying a NaN', () => {
     for (const bad of ['tail=oops', 'speed=NaN', 'hold=Infinity', 'deadline=0', 'deadline=-3', 'deadline=Infinity', 'look=', 'speed=-1', 'foliage=x', 'tail=1e999']) {
