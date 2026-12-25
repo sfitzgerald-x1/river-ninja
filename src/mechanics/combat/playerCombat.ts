@@ -345,8 +345,10 @@ interface DropAction {
   offBody: Vec3 | null;
   /** Combat clock at the impact. */
   impactAt: number;
-  /** For how long (game s) his feet have not left `stallFrom` (see DIVE_STALL_TIME). */
+  /** For how long (game s) his feet have not left `stallFrom` since the press (through hang + dive; Lead 5c62f827). */
   stalled: number;
+  /** Dive-only stall time (to count `dropEarlyStalls` when press-inclusive timer releases earlier than dive-only). */
+  diveStalled: number;
   /** Where his feet were when that began. */
   readonly stallFrom: Vec3;
 }
@@ -796,6 +798,8 @@ export class PlayerCombat implements PlayerCombatModule {
   private launchY = NaN;
   /** A dive stalled on a cliff in this airtime: no second one until he has touched ground, water or a wall (mashing attack would hang him there). */
   private dropSpent = false;
+  /** Counter (Lead 5c62f827): dives released earlier because stillness was counted from the press (0 in Watch/spring). */
+  dropEarlyStalls = 0;
   /** The impact step of a drop: its noise goes on that step's directive. */
   private dropNoise = false;
   /**
@@ -1582,6 +1586,13 @@ export class PlayerCombat implements PlayerCombatModule {
     // As soon as the dive's target is protected by an unwon battle's edge, stop tracking it and keep heading down to a.to.
     if (a.target && hitCrossesEdge(ctx, a.target, self.id)) a.target = null;
     if (a.phase === 'hang') {
+      // (Lead 5c62f827) Count stillness from the press through hang + dive so a player already resting on a cliff face
+      // never hangs > 0.30 s motionless; an ordinary dive moves on step 1 of dive and resets a.stalled to 0 immediately.
+      if (dist3(motor.pos, a.stallFrom) <= DIVE_STALL_MOVE) a.stalled += ctx.dt;
+      else {
+        a.stalled = 0;
+        Object.assign(a.stallFrom, motor.pos);
+      }
       if (a.phaseT >= DROP.startup - EPS) {
         a.phase = 'dive';
         a.phaseT = 0;
@@ -1605,9 +1616,12 @@ export class PlayerCombat implements PlayerCombatModule {
       // motor's slide takes over at once); until MotorView publishes steepContact, a ray under the feet + a stalled fall
       const stalled = a.phaseT > 2 * ctx.dt && motor.vel.y > -0.5 * DROP.diveSpeed;
       // (his feet alone tell: on a slide-off top the motor lets the falling speed run on, so it reads as a full dive there)
-      if (a.phaseT > 2 * ctx.dt && dist3(motor.pos, a.stallFrom) <= DIVE_STALL_MOVE) a.stalled += ctx.dt;
-      else {
+      if (dist3(motor.pos, a.stallFrom) <= DIVE_STALL_MOVE) {
+        a.stalled += ctx.dt;
+        if (a.phaseT > 2 * ctx.dt) a.diveStalled += ctx.dt;
+      } else {
         a.stalled = 0;
+        a.diveStalled = 0;
         Object.assign(a.stallFrom, motor.pos);
       }
       if (stalled) {
@@ -1637,6 +1651,7 @@ export class PlayerCombat implements PlayerCombatModule {
       }
       // stalled with nothing to land on: no impact, no recovery, no lock — he slides or falls on and can act at once
       if (a.stalled >= DIVE_STALL_TIME - EPS) {
+        if (a.diveStalled < DIVE_STALL_TIME - EPS) this.dropEarlyStalls++;
         this.action = null;
         this.dropSpent = true;
         return;
@@ -1746,7 +1761,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // (V2.2 B3: the FACING never follows the landing assist: the live / last-seen lock, else the camera at the press)
     const llive = this.lockLive(ctx);
     const yaw = llive ? yawToward(motor.pos, this.lockAimPos(llive)) : ctx.input.cameraYaw;
-    this.action = { kind: 'drop', phase: 'hang', t: 0, first: true, phaseT: 0, startY: motor.pos.y, to, target, surfaceY, yaw, hit: false, land: 0, offBody: null, impactAt: -Infinity, stalled: 0, stallFrom: { ...motor.pos } };
+    this.action = { kind: 'drop', phase: 'hang', t: 0, first: true, phaseT: 0, startY: motor.pos.y, to, target, surfaceY, yaw, hit: false, land: 0, offBody: null, impactAt: -Infinity, stalled: 0, diveStalled: 0, stallFrom: { ...motor.pos } };
     this.chargeArmed = false;
     // the ring: the frozen landing point and the shockwave of THIS height (startY − landing surface, as at the impact)
     ctx.events.emit('dropStart', { ownerId: self.id, from: { ...motor.pos }, to: { ...to }, duration, radius: dropNumbers(motor.pos.y - surfaceY).waveRadius });
