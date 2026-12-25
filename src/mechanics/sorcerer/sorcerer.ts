@@ -342,6 +342,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     step3MarksTotal: 0,
     hasRoomWarps: 0,
     preChargeRoomWarps: 0,
+    roomWarpCharges: 0,
+    roomWarpDropped: {} as Record<string, number>,
     roomWarpsAt: [] as number[],
     closeCharges: 0, stallWarps: 0, floorRings: 0, hiddenCharges: 0, starBlockedCharges: 0, castsBeyondRail: 0, ringsRunning: 0, volleysIntoCover: 0, volleysIntoCoverWay: 0, volleysIntoCoverCam: 0, shiftsBeforeVolley: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
 
@@ -600,7 +602,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
     if (this.aware === level) return;
     this.aware = level;
-    if (level !== 'alert') { this.stallClock.reset(); this.step2At = -Infinity; }
+    if (level !== 'alert') { this.stallClock.reset(); this.step2At = -Infinity; if (this.roomWarpPending) { this.roomWarpPending = false; this.squad?.turn?.end(this.id, ctx.time); this.squad?.releaseThrow(this.id); } }
     this.stateT = 0;
     this.arrived = false;
     this.planAt = 0;
@@ -1213,7 +1215,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private settleTurn(ctx: SimContext): void {
     const t = this.squad?.turn;
     const stillIn = this.movesOn && this.deckY === null ? this.fire.canStillHit(ctx.player?.pos ?? null) : this.fire.inAir();
-    if (t && (t.current() === this.id || (this.movesOn && this.deckY === null && t.holds(this.id))) && this.act !== 'charge' && !this.throwing && !stillIn) t.end(this.id, ctx.time);
+    if (t && !this.roomWarpPending && (t.current() === this.id || (this.movesOn && this.deckY === null && t.holds(this.id))) && this.act !== 'charge' && !this.throwing && !stillIn) t.end(this.id, ctx.time);
   }
 
   /** His battle has no ground and falls asleep (enemies/battle.ts): an open warning, the staff's and the ring's on the ground, is over at once, and the turn
@@ -1714,7 +1716,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     return this.fire.cageStands(ctx, ground, SORCERER.charge) ? { spell: 'cage', ground } : null;
   }
   /** Start a charge if every rule allows it; else say what he waits for. */
-  private tryCast(ctx: SimContext, P: Vec3): boolean {
+  private tryCast(ctx: SimContext, P: Vec3, holdingTurn = false): boolean {
     const p = ctx.player!;
     const no = (why: string) => {
       this.waiting = why;
@@ -1792,36 +1794,44 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     let pick = picks[0];
     // (in a heart battle the shared turn takes the place of both: nobody else warns or strikes until his last bolt is down. He asks on every step on
     // which he could cast, or he would lose his place in its queue. An answer to a blow is owed)
-    if (sq.turn) {
-      if (!sq.turn.ask(this.id, ctx.time, sheltered && this.answers.length > 0, warningOf(pick.spell))) return no('the shared turn');
-    } else {
-      const taken = (q: Cast): string | null => {
-        const w = lands(q);
-        if (!book.canLand(this.id, w.from, w.to, SORCERER.shotSpacing)) return 'shot spacing';
-        for (let t = w.from; t < w.to + 0.1; t += 0.1) if (!sq.canSlash(this.id, Math.min(t, w.to), ctx.time)) return 'blow spacing';
-        return null;
-      };
-      const free = picks.find((q) => taken(q) === null);
-      if (!free) return no(taken(picks[picks.length - 1])!);
-      pick = free;
+    if (!holdingTurn) {
+      if (sq.turn) {
+        if (!sq.turn.ask(this.id, ctx.time, sheltered && this.answers.length > 0, warningOf(pick.spell))) return no('the shared turn');
+      } else {
+        const taken = (q: Cast): string | null => {
+          const w = lands(q);
+          if (!book.canLand(this.id, w.from, w.to, SORCERER.shotSpacing)) return 'shot spacing';
+          for (let t = w.from; t < w.to + 0.1; t += 0.1) if (!sq.canSlash(this.id, Math.min(t, w.to), ctx.time)) return 'blow spacing';
+          return null;
+        };
+        const free = picks.find((q) => taken(q) === null);
+        if (!free) return no(taken(picks[picks.length - 1])!);
+        pick = free;
+      }
     }
     const win = lands(pick);
     const warning = warningOf(pick.spell);
     const whole = warning + takes(pick.spell); // (s until the last of it has left him)
-    if (!maySlot(ctx.physics, ctx.actors, this, p.id, ctx.time, ctx.dt, false, whole + SORCERER.turnTail)) return no('turn');
-    if (!sq.requestThrow(this.id)) return no('throw token');
+    if (!holdingTurn) {
+      if (!maySlot(ctx.physics, ctx.actors, this, p.id, ctx.time, ctx.dt, false, whole + SORCERER.turnTail)) return no('turn');
+      if (!sq.requestThrow(this.id)) return no('throw token');
+    }
     if (tooClose) {
-      sq.releaseThrow(this.id);
-      if (!this.deckCastSpot && !this.warp && ctx.time >= this.roomWarpAt + 3.0 - 1e-6) {
+      if (!holdingTurn && !this.deckCastSpot && !this.warp && ctx.time >= this.roomWarpAt + 3.0 - 1e-6) {
         const to = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4.5) ?? this.warpSpotNearView(ctx, P, 4.5);
         if (to && distXZ(to, P) >= 4.5 - 1e-6) {
+          this.elig.admitAt = ctx.time;
+          sq.turn?.begin(this.id, ctx.time, ctx.time + WARP.gone + ctx.dt + whole + CLOSE.staff.most + SORCERER_AI.waits + SORCERER.room.most + 4 * WARP.gone + Math.max(SORCERER.fan.life, RAIN_LANDS.to) + 0.3);
           this.roomWarpAt = ctx.time;
+          this.roomWarpPending = true;
           this.stats.preChargeRoomWarps++;
           if (this.stats.roomWarpsAt.length >= 64) this.stats.roomWarpsAt.shift();
           this.stats.roomWarpsAt.push(ctx.time);
           this.vanish(ctx, to);
+          return no('move');
         }
       }
+      if (!holdingTurn) sq.releaseThrow(this.id);
       return no('move');
     }
     this.elig.admitAt = ctx.time;
@@ -1851,7 +1861,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.actT = this.castWarps = 0;
     // (at the latest: the warning, set back as far as blows can set it, the time he may take to make room, a few warps, and the longest flight.
     // `settleTurn` ends it when it is really over)
-    sq.turn?.begin(this.id, ctx.time, ctx.time + whole + CLOSE.staff.most + SORCERER_AI.waits + SORCERER.room.most + 4 * WARP.gone + Math.max(SORCERER.fan.life, RAIN_LANDS.to) + 0.3);
+    // When holdingTurn is true, the turn was already begun at the room warp; keeping that first begin's `due` is on the safe side (Lead 6cb1d740).
+    if (!holdingTurn) sq.turn?.begin(this.id, ctx.time, ctx.time + whole + CLOSE.staff.most + SORCERER_AI.waits + SORCERER.room.most + 4 * WARP.gone + Math.max(SORCERER.fan.life, RAIN_LANDS.to) + 0.3);
     if (Number.isNaN(this.stats.chargeAt)) [this.stats.chargeAt, this.stats.chargeFrom] = [ctx.time, distXZ(this.pos, P)];
     this.wantYaw = yawToward(this.pos, P);
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: warning });
@@ -1991,6 +2002,23 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       else this.deckOffScreenFor = Math.max(0, this.deckOffScreenFor - ctx.dt * 0.5);
     } else if (this.deckY !== null && (!castDue || wholeOnScreen(ctx, this.pos))) {
       this.deckOffScreenFor = 0;
+    }
+    if (this.roomWarpPending && !this.warp) {
+      this.roomWarpPending = false;
+      if (this.tryCast(ctx, P, true)) {
+        this.stats.roomWarpCharges++;
+        this.deckStuckFor = 0;
+        this.deckIdleFor = 0;
+        this.deckOffScreenFor = 0;
+        this.deckAnchor = null;
+        this.deckStillFor = 0;
+        if (this.movesOn && this.deckY === null) this.stallClock.step(ctx.dt, true, false, true);
+        return;
+      }
+      const why = this.waiting ?? 'other';
+      this.stats.roomWarpDropped[why] = (this.stats.roomWarpDropped[why] ?? 0) + 1;
+      this.squad?.turn?.end(this.id, ctx.time);
+      this.squad?.releaseThrow(this.id);
     }
     if (this.movesOn && this.deckY === null && this.step2At > -Infinity && wholeOnScreen(ctx, this.pos)) this.step2At = -Infinity;
     if (castDue && this.tryCast(ctx, P)) {
@@ -2860,6 +2888,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private step3Hits = 0;
   private step3Rain: Rain | null = null;
   private roomWarpAt = -Infinity;
+  /** True while vanishing for pre-charge room with the shared turn & throw token held (Lead 324db649). */
+  private roomWarpPending = false;
   /** (Lead 126e337f, deckY only) s blocked (vel < 0.3) while holding a heading -> pick fresh deckGlide bearing at 0.6 s. */
   private deckBlockedFor = 0;
   private deckCruiseUntil = -Infinity;

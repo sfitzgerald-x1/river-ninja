@@ -690,4 +690,41 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     expect(minRWGap, 'no two room warps within 3.0 s').toBeGreaterThanOrEqual(3.0 - 1e-3);
     expect(maxGap, 'next warning within 9.3 s throughout').toBeLessThanOrEqual(9.3);
   });
+
+  it('(t) keeps turn through pre-charge room warp (Lead 324db649): begins full-length charge on landing step (or ends turn that step), never holds > WARP.gone + 1 step without charge', () => {
+    const G = 82;
+    const lv = flat({ extra: { battles: [{ groupId: G, gap: 0.4, acts: [{}] }] } });
+    const w = arena([spawn(3105, at(3.0, 0, 0), -Math.PI / 2, { groupId: G })], at(0, 0, 0), { level: lv, maxHp: 5000 });
+    const turn = new SharedTurn({ gap: 0.4, lanes: { far: [3105] } });
+    squadFor(w.sim.physics, G).turn = turn;
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    let maxHoldNoCharge = 0, holdNoCharge = 0, chargeStartT = -1, firstWarnDur = -1, wasCharge = false, turnsAtRW = -1, rwTurnsDelta = -1;
+    for (let k = 0; k < Math.round(45 / FIXED_DT); k++) {
+      const t = k * FIXED_DT;
+      const yaw = yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z });
+      const d = distXZ(w.player.pos, s.pos);
+      w.step(scriptedInput(d > 1.8 ? ['forward', 'sprint'] : [], [], [], yaw));
+      const act = s.debug().act;
+      if (turn.holds(s.id) && act === 'none' && !(s as unknown as { fire: { inAir: () => boolean } }).fire.inAir()) {
+        holdNoCharge += FIXED_DT;
+        if (holdNoCharge > maxHoldNoCharge) maxHoldNoCharge = holdNoCharge;
+      } else {
+        holdNoCharge = 0;
+      }
+      if (s.stats.preChargeRoomWarps === 1 && turnsAtRW < 0) turnsAtRW = turn.stats.turns;
+      if (act === 'charge' && !wasCharge && s.stats.roomWarpCharges > 0 && chargeStartT < 0) { chargeStartT = t; rwTurnsDelta = turn.stats.turns - turnsAtRW; }
+      if (act === 'cast' && chargeStartT >= 0 && firstWarnDur < 0) firstWarnDur = t - chargeStartT;
+      wasCharge = act === 'charge';
+    }
+    const dropped = Object.values(s.stats.roomWarpDropped).reduce((a, b) => a + b, 0);
+    console.log(`[gardenWindow] (t) keep-turn through room warp (45s): preRoomWarps=${s.stats.preChargeRoomWarps}, roomWarpCharges=${s.stats.roomWarpCharges}, dropped=${JSON.stringify(s.stats.roomWarpDropped)}, maxHoldNoCharge=${maxHoldNoCharge.toFixed(3)}s (bar <=0.42s), firstWarnDur=${firstWarnDur.toFixed(2)}s, rwTurnsDelta=${rwTurnsDelta} (bar ===0 extra, i.e. 1 total turn)`);
+    expect(rwTurnsDelta, 'room warp + landing charge counts exactly 1 turn (0 extra begin on landing, Lead 6cb1d740)').toBe(0);
+    expect(s.stats.preChargeRoomWarps).toBeGreaterThanOrEqual(1);
+    expect(s.stats.roomWarpCharges + dropped, 'every room warp either charges on landing or drops turn on landing').toBe(s.stats.preChargeRoomWarps);
+    expect(s.stats.roomWarpCharges, 'begins charge immediately on landing').toBeGreaterThanOrEqual(1);
+    expect(maxHoldNoCharge, 'never holds turn > WARP.gone + 1 step without a charge').toBeLessThanOrEqual(0.42);
+    expect(firstWarnDur, 'warning length from landing equals full charge (>= 1.65 s)').toBeGreaterThanOrEqual(1.65);
+  });
 });
