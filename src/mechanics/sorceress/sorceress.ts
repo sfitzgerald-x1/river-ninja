@@ -169,6 +169,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private indoorDetour: { x: number; z: number } | null = null;
   private indoorDetourUntil = -Infinity;
   private indoorDetourSide = 1;
+  private indoorStuckFlips = 0;
   /** In-flight incremental search (<= 24 rays/step); always finishes & applies before a new search may start. */
   private indoorJob: {
     p: Vec3;
@@ -1736,6 +1737,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       : this.indoorWait;
     if (!goal) return this.go(null, 0);
     if (distXZ(this.pos, { x: goal.x, y: 0, z: goal.z }) <= 0.35) {
+      this.indoorStuckFlips = 0;
       if ((!this.seen || this.waiting === 'line') && this.indoorSpots.length > 0) {
         this.indoorStuckFor += ctx.dt;
         if (this.indoorStuckFor >= 0.8) {
@@ -1766,7 +1768,14 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         this.indoorDetourSide = -this.indoorDetourSide;
         this.indoorDetour = null;
         this.indoorDetourUntil = -Infinity;
-        if (this.indoorSpots.length > 1) this.indoorSpotIdx = (this.indoorSpotIdx + 1) % this.indoorSpots.length;
+        this.indoorStuckFlips++;
+        if (this.indoorStuckFlips >= 2 && this.indoorSpots.length > 0 && !this.slip && !this.offSeason(ctx, goal.x, goal.z)) {
+          const gy = this.floor(ctx, goal.x, goal.z) + SORCERER.height + this.indoorRaise(ctx, goal.x, goal.z, P.y);
+          this.beginSlip(ctx, { x: goal.x, y: gy, z: goal.z }, true);
+          this.indoorStuckFlips = 0;
+        } else if (this.indoorSpots.length > 1) {
+          this.indoorSpotIdx = (this.indoorSpotIdx + 1) % this.indoorSpots.length;
+        }
         this.indoorStuckFor = 0;
         this.indoorStuckAt = { ...this.pos };
       }
