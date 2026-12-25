@@ -782,6 +782,12 @@ interface Slot extends UpcomingCharacter {
   used?: boolean;
   uploaded?: T.WebGLRenderer;
 }
+function newSlot(key: UpcomingCharacter): Slot {
+  return { kind: key.kind, variant: costumeOf(key), armoured: key.armoured, guardian: key.guardian };
+}
+function preparedFor(slot: Slot, renderer?: T.WebGLRenderer) {
+  return slot.actor && !slot.used && (!renderer || slot.uploaded === renderer);
+}
 
 export class InkCharacterRenderer implements CharacterRenderer {
   private scene!: T.Scene;
@@ -834,6 +840,28 @@ export class InkCharacterRenderer implements CharacterRenderer {
     }
     return actor;
   }
+  /** Loading veil only, after ready: pay the first costume build and GPU
+   * upload once per distinct arrival. Use the ordinary reserve so an early
+   * wave can take these exact actors, not a second cache of warm-up dummies. */
+  warmFirstOfKind(needed: readonly UpcomingCharacter[], renderer: T.WebGLRenderer) {
+    if (!this.library) return;
+    for (const key of needed) {
+      let slot = this.reserve.find(s => matches(s, key));
+      if (!slot) {
+        slot = newSlot(key);
+        this.reserve.push(slot);
+      }
+      if (!preparedFor(slot, renderer)) this.prepareSlot(slot, renderer);
+    }
+  }
+  private prepareSlot(slot: Slot, renderer?: T.WebGLRenderer) {
+    if (!slot.actor) slot.actor = this.build(slot);
+    else if (slot.used) slot.actor.renew(this.library!);
+    slot.used = false;
+    slot.actor.rig.prepare();
+    if (renderer) this.upload(slot.actor, renderer);
+    slot.uploaded = renderer;
+  }
   /** After drawing, once per picture until true. Each call prepares at
    * most one spare. Replace the list for a new wave; [] releases the lot.
    * Early arrivals use whatever is ready, then the usual synchronous path. */
@@ -844,10 +872,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
       // even when the next wave lists its archers in a different order.
       this.reserve = needed.map(key => {
         const i = old.findIndex(s => s.actor && matches(s, key));
-        return i >= 0 ? old.splice(i, 1)[0] : {
-          kind: key.kind, variant: costumeOf(key),
-          armoured: key.armoured, guardian: key.guardian,
-        };
+        return i >= 0 ? old.splice(i, 1)[0] : newSlot(key);
       });
       for (const s of old) s.actor?.dispose();
     }
@@ -859,14 +884,9 @@ export class InkCharacterRenderer implements CharacterRenderer {
     if (!this.library) return false;
     let prepared = false;
     for (const slot of this.reserve) {
-      if (slot.actor && !slot.used && (!renderer || slot.uploaded === renderer)) continue;
+      if (preparedFor(slot, renderer)) continue;
       if (prepared) return false;
-      if (!slot.actor) slot.actor = this.build(slot);
-      else if (slot.used) slot.actor.renew(this.library);
-      slot.used = false;
-      slot.actor.rig.prepare();
-      if (renderer) this.upload(slot.actor, renderer);
-      slot.uploaded = renderer;
+      this.prepareSlot(slot, renderer);
       prepared = true;
     }
     return true;
