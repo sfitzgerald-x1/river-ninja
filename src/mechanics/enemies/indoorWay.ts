@@ -4,7 +4,7 @@
 // and routes reds trapped indoors straight back out as soon as the player leaves behind a wall.
 import type { SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
-import { dist3, distXZ, type Vec3 } from '../../core/math';
+import { dist3, distXZ, type Box3, type Vec3 } from '../../core/math';
 import { battleOf } from '../shared/battle';
 import { MOVE } from '../shared/tuning';
 import { GRID, GroundPlanner, isPartial, PENDING } from '../bandit/groundPath';
@@ -19,6 +19,7 @@ export const INDOORS = {
   stuckSec: 1.5, // s without getting nearer before asking to enter
   outStuckSec: 0.15, // s when indoors and player has walked outside behind a wall: ask immediately
   nearer: 0.3, // m: less than this is not nearer
+  floorTolerance: 0.25, // less than one riser
   maxRouted: 3, // reds of one squad who may be indoors, asking, or walking an indoor route at once
   reaskAimMove: 2, // m the player may move before re-asking (the old route is walked meanwhile)
   arrive: 0.45, // m: at a waypoint
@@ -73,6 +74,8 @@ export function indoorTicket(phys: object, who: object, now: number): boolean {
 }
 
 export interface IndoorHost {
+  room?: Box3;
+  admitted?: boolean;
   pos: Vec3;
   grounded: boolean;
   mayClose: boolean;
@@ -117,14 +120,21 @@ export class IndoorWay {
     if (now - this.at > INDOORS.lapse) this.resetSession(aim);
     this.at = now;
 
-    const meIn = underRoof(phys, host.pos);
-    const aimIn = underRoof(phys, aim);
+    const room = host.room;
+    const meIn = room ? !!host.admitted : underRoof(phys, host.pos);
+    const aimIn = !!room || underRoof(phys, aim);
     const open = openTo(phys, host.pos, aim);
-    // Trapped indoors while player walked outside behind a wall: route straight out regardless of mayClose / maxRouted
     const leaving = meIn && !aimIn && !open;
 
-    // Outside while player is indoors: never let more than INDOORS.maxRouted reds inside at once
-    if (!meIn && aimIn) {
+    if (room) {
+      // Only a pressing blade may enter. An accepted path up the stairs survives a change of places.
+      const threshold = Math.abs(host.pos.y - aim.y) < INDOORS.floorTolerance &&
+        host.pos.x >= room.min.x - R && host.pos.x <= room.max.x + R && host.pos.z >= room.min.z - R && host.pos.z <= room.max.z + R;
+      if (!meIn && !host.mayClose && threshold) {
+        this.drop(host);
+        return { kind: 'hold' };
+      }
+    } else if (!meIn && aimIn) {
       const { total, inside } = host.countOccupants(now);
       if (inside >= INDOORS.maxRouted) {
         // Building is already full: drop any in-flight route too and hold outside (Row 3's `full` is true)
@@ -141,7 +151,7 @@ export class IndoorWay {
     }
 
     const beside = distXZ(host.pos, aim) <= INDOORS.beside && Math.abs(host.pos.y - aim.y) <= INDOORS.besideDy && open;
-    if ((!host.mayClose && !leaving) || beside) {
+    if ((!host.mayClose && !leaving && !(room && this.route)) || beside) {
       this.drop(host);
       return { kind: 'pass' };
     }
@@ -201,7 +211,7 @@ export class IndoorWay {
     if (fresh) {
       if (now < this.noRouteUntil || !host.grounded) return;
       if (this.route === null && !leaving && host.climbingApproaching) return;
-      if (!leaving && host.countOccupants(now).total >= INDOORS.maxRouted) {
+      if (!host.room && !leaving && host.countOccupants(now).total >= INDOORS.maxRouted) {
         this.noRouteUntil = now + INDOORS.noRouteCd;
         return;
       }

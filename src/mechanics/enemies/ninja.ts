@@ -7,7 +7,7 @@ import { battleOf, closedGround, edgeBetween, feetOfThrow, standsBy, wrongSide }
 import { TURN } from '../shared/turn';
 import { ACTIVATION, BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { angleDiff, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf, boxCenter } from '../../core/math';
+import { angleDiff, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf, boxCenter, boxContains } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { bodyNearby } from '../shared/rest';
@@ -16,7 +16,7 @@ import { deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge,
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround, supportOnCap } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { isPlayerActor } from '../shared/player';
-import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
+import { inPicture, assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
 import { denseDepth } from '../shared/growth';
 import { chestOf, yawToward } from '../shared/targeting';
 import { clearStarGuard, makeStarGuard, starEvadeView, type StarEvasion, type StarThrow } from '../shared/starGuard';
@@ -2839,7 +2839,27 @@ export class NinjaActor implements EnemyActor {
     const hanging = Math.abs(dy) > NINJA_AI.meleeLevel && clearShot && p.view().anim === 'ledgeHang';
     const outOfReach = this.unreachable || hanging;
     if (!this.mayClose || hanging) squad.releaseMelee(this.id);
-    if (squad.melee.has(this.id)) role = 'melee';
+    // A place is for pressing on foot. Don't let a refused bid keep a blade at throwing distance.
+    const turn = this.fodder && battleOf(ctx.level, this.groupId)?.acts?.length ? squad.turn : null;
+    const press = turn && this.mayClose && !outOfReach;
+    const atRing = turn?.ring(this.id) && Math.abs(dy) <= NINJA_AI.meleeLevel;
+    if (turn && (press || atRing)) {
+      const visible = clearShot && this.grounded && this.throwCooldown <= 0 && ctx.time >= this.ambushStrikeAt
+        && dxz >= NINJA.throwRangeMin && dxz <= NINJA.throwRangeMax && inPicture(ctx, { ...this.pos, y: this.pos.y + H / 2 });
+      // Keep at most one ring bid live, never with 'owed' priority. A placed bidder closes while he waits.
+      if (atRing && !visible) squad.releaseThrow(this.id);
+      if (visible && p && (squad.throwers.has(this.id) || squad.throwers.size < NINJA.throwTokens)
+          && (!atRing || squad.requestThrow(this.id)) && !this.starsComeIn(ctx.time)
+          && turn.ask(this.id, ctx.time, false, NINJA.throwTelegraph, Infinity, !!atRing)) {
+        if (!atRing) squad.requestThrow(this.id);
+        this.role = 'throw';
+        this.startThrow(ctx, p, NINJA.throwTelegraph);
+        return;
+      }
+    }
+    if (press && this.meleeRearm <= 0 && squad.requestMelee(this.id)) role = 'melee';
+    else if (atRing) role = 'hold';
+    else if (squad.melee.has(this.id)) role = 'melee';
     else if (squad.throwers.has(this.id)) role = 'throw';
     // PUNISH RECOVERY: a player seen recovering inside this ninja's slash reach is worth a free token at once (the
     // re-arm delay is waived; the token limit, slash spacing and the full telegraph still apply)
@@ -2955,9 +2975,22 @@ export class NinjaActor implements EnemyActor {
   indoorWay(now: number): 'asking' | 'walking' | null {
     return this.indoor?.status(now) ?? null;
   }
+  /** The cap belongs to the player's floor, not to the building's whole footprint. */
+  private admittedRoom?: Box3;
+  private fullRoom(room: Box3, aim: Vec3, within: number, max: number): boolean {
+    let count = 0;
+    for (const m of this.squad!.members.values()) {
+      if (m === this || !(m instanceof NinjaActor) || !m.alive() || m.admittedRoom !== room) continue;
+      if (distXZ(m.pos, aim) <= within && boxContains(room, m.pos) && Math.abs(m.pos.y - aim.y) < INDOORS.floorTolerance && ++count >= max) return true;
+    }
+    return false;
+  }
   private goIndoors(ctx: SimContext, aim: Vec3): boolean {
     const w = (this.indoor ??= new IndoorWay()), box = this.guardBox, squad = this.squad!;
+    const rooms = battleOf(ctx.level, this.groupId)?.indoorRooms;
+    const room = rooms?.find(b => boxContains(b, aim));
     const dec = w.step(ctx, {
+      room, admitted: this.admittedRoom === room,
       pos: this.pos, grounded: this.grounded, mayClose: this.mayClose, following: this.steer.following,
       climbingApproaching: this.link !== null && this.link.kind !== 'walk' && this.apprT < INDOORS.stuckSec,
       limits: { closed: this.steer.closed, inBox: box && ((x, z) => insideBox({ x, y: 0, z }, box)) },
@@ -4089,6 +4122,16 @@ export class NinjaActor implements EnemyActor {
       return;
     }
     const d = distXZ(this.pos, p.pos);
+    // A blade waiting outside a full floor must not reserve one of its places.
+    const room = battleOf(ctx.level, this.groupId)?.indoorRooms?.find(b => boxContains(b, p.pos));
+    const atDoor = room && boxContains(room, this.pos) && Math.abs(this.pos.y - p.pos.y) < INDOORS.floorTolerance && d <= (near ?? INDOORS.beside);
+    if (!atDoor || room !== this.admittedRoom) this.admittedRoom = undefined;
+    if (room && !this.admittedRoom && this.fullRoom(room, p.pos, near ?? INDOORS.beside, Math.max(1, (t.limit(ctx.time)?.max ?? TURN.pressing.max) - 1))) {
+      if (!t.holds(this.id)) t.drop(this.id, ctx.time);
+      this.mayClose = false;
+      return;
+    }
+    if (atDoor) this.admittedRoom = room;
     // (one that rests between two cuts out there asks for no place, and has none; without a limit only one who stands by is kept off)
     this.mayClose = (near === undefined || d < near + TURN.clear || (!this.unreachable && this.meleeRearm <= 0)) && t.mayPress(this.id, ctx.time, d);
   }
