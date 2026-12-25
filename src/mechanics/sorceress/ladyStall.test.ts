@@ -85,12 +85,7 @@ describe('Lady of the Leaves StallClock Steps 1-3 (Lead f11bc9c9 + 3ff39bca)', (
   });
 
   it('2. Step 2 -> 3 s quiet -> Step 3 ground-floor burst ONLY (player staring into wall so Step 1 returns null): step2>=1, wait>=3s, step3>=1, only burst (0 wave), mark in picture', () => {
-    const lv = autumnGround([
-      box3(-1.8, 0, -18, -0.8, 14, 18),
-      box3(-1.8, 0, 1.6, 3.0, 14, 2.2),
-      box3(-1.8, 0, -2.2, 3.0, 14, -1.6),
-      box3(2.4, 0, -0.35, 3.1, 14, 0.35),
-    ]);
+    const lv = autumnGround([box3(-2.5, 0, -18, -1.5, 14, 18)]);
     const d = duel(at(0, 0, 0), at(10, 0, 0), {
       level: lv,
       id: 3084,

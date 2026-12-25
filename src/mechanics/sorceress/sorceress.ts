@@ -1484,7 +1484,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     const chestP = { x: P.x, y: P.y + 1.0, z: P.z };
     let best: { pos: Vec3; score: number } | null = null;
     let physQ = 0;
-    for (const r of [2.8, 3.6, 5.5, 8.5, 11.5]) {
+    for (const r of [3.6, 5.5, 8.5, 11.5]) {
       const nAng = r >= 8.5 ? 32 : 24;
       const angles: number[] = [];
       if (requireInPic) {
