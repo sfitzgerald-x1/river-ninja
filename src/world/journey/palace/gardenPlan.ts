@@ -129,7 +129,7 @@ export const GARDEN_PLAN = {
     ] as readonly { group: 2 | 3 | 4; at: P2; into: '+z' | '+x'; leaf: number; room: number; back?: number; forward?: { x0: number; x1: number } }[],
     /** THE EDGES HE CATCHES beside the gates, one on either side: where each begins along the wall. Clear of leaves, trunks and the stone's whole way: winter's southern one lies against the pier behind the place
      *  where the stone comes to rest. Only winter has them still */
-    ledges: { 1: [], 2: [], 3: [], 4: [859.8, 876.6] } as Record<1 | 2 | 3 | 4, readonly number[]>, // (autumn's went too: from both of them he leapt onto the pagoda's balcony, flown 24 Dec. Spring's and summer's have none, the Mechanics Lead, 24 Dec: a place he can reach is a place to fight or it is not there. On spring's nobody pressed him, on summer's not the knight once he was alone)
+    ledges: { 1: [], 2: [], 3: [], 4: [] } as Record<1 | 2 | 3 | 4, readonly number[]>, // (winter's went last, 25 Dec: on one of them nobody pressed him for 4.25 s. Autumn's went too: from both of them he leapt onto the pagoda's balcony, flown 24 Dec. Spring's and summer's have none, the Mechanics Lead, 24 Dec: a place he can reach is a place to fight or it is not there. On spring's nobody pressed him, on summer's not the knight once he was alone)
     /** s from the start until a door's way is free: until then its leaves stay where they are and nobody walks through them */
     opens: { 1: 0.85, 2: 1.25, 3: 1, 4: 2.4 } as Record<1 | 2 | 3 | 4, number>,
     /** WINTER's STONE rolls aside along the wall's face, from its gate's middle to z `to`: `r` its radius, `thick`, its `axle` over the floor (what lies below the floor runs in a channel that is only drawn), `gap` behind it.

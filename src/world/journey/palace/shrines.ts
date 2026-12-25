@@ -11,8 +11,10 @@ import { STRETCH_OF } from '../../stretch';
 import { ARROW_WALK } from './arrowWalk';
 import { DRILL_YARD } from './drillYard';
 import { FORECOURT } from './forecourt';
+import { GARDEN_PLAN } from './gardenPlan';
 import { fortGraph } from './graph';
 import { LADDER, PALACE_BY, PalaceBuilder } from './kit';
+import { COURT_HEAD_SHRINE, ENTRANCE_SHRINE, courtStands } from './templeCourt';
 import { WEST } from './westWing';
 
 export interface PalaceShrine {
@@ -27,6 +29,8 @@ export interface PalaceShrine {
   /** the lantern, this far from him, on the side away from the way */
   lantern: [number, number];
   zones: Box3[];
+  /** its own quiet (`Checkpoint.quiet`) in place of every enemy's circle round it */
+  quiet?: Box3[];
 }
 
 const fl = LADDER.floor, deck = LADDER.deck, terrace = WEST.terrace;
@@ -62,30 +66,61 @@ export const PALACE_SHRINES: readonly PalaceShrine[] = [
   },
 ];
 
+/** The shrines of this level. WITH THE TEMPLE's GARDEN BUILT there are three: number 23 stands on the terrace he comes in over, and number 24 (the Terrace) is not placed and never given to another. The Forecourt shrine stands in
+ *  his way at the head of the great stair, before the broken torii (`COURT_HEAD_SHRINE`): the way is no wider there than its reach, so nobody walks
+ *  past it, and it needs no zone (the lead's ruling: one kind of shrine). */
+export function shrinesOf(level: Level): readonly PalaceShrine[] {
+  if (!courtStands(level)) return PALACE_SHRINES;
+  const E = ENTRANCE_SHRINE, T = GARDEN_PLAN.terrace;
+  // THE ENTRANCE's ZONES: the way up from the steps' foot on, as wide as gate 3's passage, for everybody comes that way whichever side he hugs, and the whole terrace,
+  // for whoever jumps the first. (By its reach alone the shrine misses who keeps to the terrace's west side.) The first runs on over the terrace, because the rule for a
+  // shrine's way starts walking at a zone's MIDDLE (`shrineResumeProblems`): on the steps or before them it finds no way up, on the terrace it stands at the shrine's height
+  // (it begins behind gate 3's bar: before it, in the lane, a fight may still be on)
+  const wayUp = box3(G3.passage[0], T.top - 0.5, T.passage.z0 + 1.5, G3.passage[1], T.top + 2.4, T.floor.z1);
+  // ITS QUIET IS THE LANDING HE COMES IN OVER AND THE PASSAGE BEHIND IT, not the steps down into the garden: round a fight's ground runs a strip 4 m wide in which he is still
+  // pressed, and that may not reach into a shrine's quiet (the Mechanics Lead). A circle round it would be a safe place in the battle. High enough for his jumps (the Mechanics
+  // Lead: 5 m over the landing, 1 m under it)
+  const quiet = [{ ...T.passage, z0: T.passage.z0 + 1.5 }, T.quiet].map((q) => box3(q.x0, GARDEN_PLAN.floor - 1, q.z0, q.x1, T.top + 5, q.z1));
+  const terraceFloor = over(T.floor.x0, T.floor.z0, T.floor.x1, T.floor.z1, T.top);
+  return PALACE_SHRINES.filter((s) => s.key !== 'TERRACE').map((s): PalaceShrine => {
+    if (s.key === 'GARDEN GATE') return { ...s, x: E.x, z: E.z, toward: E.toward, lantern: [1.1, -0.5], zones: [wayUp, terraceFloor], quiet };
+    if (s.key === 'FORECOURT') return { ...s, x: COURT_HEAD_SHRINE.x, z: COURT_HEAD_SHRINE.z, toward: [0, 930], lantern: [-1.3, -0.4], zones: [] };
+    return s;
+  });
+}
+
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
 /** Place the palace's four shrines (nothing where the palace is not built, or where all four already stand: number, name and place). */
 export function placeShrines(level: Level): void {
   if (!fortGraph(level).spaces.length) return;
   const stands = (s: PalaceShrine) => level.checkpoints.some((c) => c.shrine && c.id === s.id && c.name === s.name && Math.hypot(c.pos.x - s.x, c.pos.z - s.z) < 0.01);
-  if (PALACE_SHRINES.every(stands)) return;
+  const shrines = shrinesOf(level);
+  if (shrines.every(stands)) return;
   const b = new PalaceBuilder(level);
   const ground = (x: number, z: number, floor: number) => r3(b.ph.groundHeight(x, z, floor + 1.5).y);
-  const floorOf: Record<PalaceShrine['key'], number> = { SANMON: fl, 'GARDEN GATE': fl, TERRACE: terrace, FORECOURT: FORECOURT.floor };
-  for (const s of PALACE_SHRINES) {
+  const floorOf: Record<PalaceShrine['key'], number> = { SANMON: fl, 'GARDEN GATE': courtStands(level) ? ENTRANCE_SHRINE.y : fl, TERRACE: terrace, FORECOURT: FORECOURT.floor };
+  for (const s of shrines) {
     const other = level.checkpoints.find((c) => c.id === s.id);
     if (other) throw new Error(`checkpoint ${s.id}: the palace's ${s.name} needs this number, but ${other.name ?? 'an unnamed checkpoint'} already has it`);
   }
-  const made: Checkpoint[] = PALACE_SHRINES.map((s) => {
+  const made: Checkpoint[] = shrines.map((s) => {
     const y = floorOf[s.key];
     const yaw = r3(yawOf({ x: s.toward[0] - s.x, y: 0, z: s.toward[1] - s.z }));
     const lx = r3(s.x + s.lantern[0]), lz = r3(s.z + s.lantern[1]);
     b.addDecor({ kind: 'stoneLantern', tag: 'resume-shrine', pos: { x: lx, y: ground(lx, lz, y), z: lz }, yaw, scale: 1, seed: s.id });
-    return { id: s.id, leg: 4, shrine: true, name: s.name, yaw, pos: { x: s.x, y: ground(s.x, s.z, y), z: s.z }, ...(s.zones.length ? { activateZones: structuredClone(s.zones) } : {}) }; // (a copy: what is done to a finished level, the valley's lift, must not reach the constants)
+    return { id: s.id, leg: 4, shrine: true, name: s.name, yaw, pos: { x: s.x, y: ground(s.x, s.z, y), z: s.z }, ...(s.zones.length ? { activateZones: structuredClone(s.zones) } : {}), ...(s.quiet ? { quiet: structuredClone(s.quiet) } : {}) }; // (a copy: what is done to a finished level, the valley's lift, must not reach the constants)
   });
   // (before the Temple walk shrine, the last on the level; were it ever gone, at the end)
   const temple = level.checkpoints.findIndex((c) => c.shrine && c.name === 'Temple walk shrine');
   level.checkpoints.splice(temple < 0 ? level.checkpoints.length : temple, 0, ...made);
+  // (with the temple's court the Terrace shrine is gone: a run saved there starts at the covered way's, before the court; its number is never given again)
+  // (so is the Temple walk's: the mountain lies there. Whoever saved at it had come past the garden, and wakes at the Shogun's entrance; the Captain, 24 Dec)
+  if (courtStands(level)) {
+    const walk = level.checkpoints.find((c) => c.shrine && c.name === 'Temple walk shrine');
+    level.retiredShrines = [...(level.retiredShrines ?? []), { id: 24, to: ENTRANCE_SHRINE.id }, ...(walk ? [{ id: walk.id, to: COURT_HEAD_SHRINE.id }] : [])];
+    if (walk) level.checkpoints.splice(level.checkpoints.indexOf(walk), 1);
+  }
   const rec = STRETCH_OF.get(level);
   if (rec) for (const c of made) (rec.replaced ??= []).push({ kind: 'checkpoint', id: c.id, by: PALACE_BY, added: true });
 }
