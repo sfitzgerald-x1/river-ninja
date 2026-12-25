@@ -50,6 +50,7 @@ import { isAmbushHit } from './ambush';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { gentlePlanner, GRID, isPartial, PENDING } from '../bandit/groundPath';
 import { newWayAsker, wayOnFoot, type WayAsker, type WayPlanner } from '../shared/wayOnFoot';
+import { LastLook } from '../shared/lastLook';
 
 export const R = HEAVY.radius;
 export const H = HEAVY.height;
@@ -500,6 +501,7 @@ export class HeavyActor implements EnemyActor {
   private shoutIn: number | null = null;
   private alertReason: AlertReason = 'sight';
   private prevPlayerPos: Vec3 | null = null;
+  private readonly lastLook = new LastLook();
   private respawned = false;
   private unlisten: (() => void) | null = null;
   private playerId: number | null = null;
@@ -1714,6 +1716,7 @@ export class HeavyActor implements EnemyActor {
     this.sinceSeen = 0;
     this.playerId = p ? p.id : null;
     this.prevPlayerPos = p ? { ...p.pos } : null; // (however far he ran meanwhile, that is no respawn)
+    this.lastLook.look(ctx.time);
     if (p && !isPhased(p)) this.know(p.pos, ctx.time);
   }
   /** Whatever he was at is over, and all he held of his squad goes back: the start of an entrance, and of a fight begun over. */
@@ -1757,6 +1760,7 @@ export class HeavyActor implements EnemyActor {
     this.homeAfterReset = this.keeps = this.fresh = this.respawned = this.waitAgain = this.wasRolling = false;
     this.waiting = !!this.wait;
     this.prevPlayerPos = null;
+    this.lastLook.look(ctx.time); // (nor what he slept through before)
     this.sinceSeen = Infinity;
     this.lastKnownTime = this.berserkEndedAt = this.buckleImmuneUntil = this.evadeRearmAt = this.rollEndAt = -Infinity;
     this.lastDive = '';
@@ -2037,7 +2041,7 @@ export class HeavyActor implements EnemyActor {
       if (this.aware === 'alert' && this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime) this.becomeSearching(ctx);
       return;
     }
-    const jumped = !!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > HEAVY_AI.respawnJump;
+    const was = this.lastLook.look(ctx.time) ?? this.prevPlayerPos, jumped = !!was && dist3(was, p.pos) > HEAVY_AI.respawnJump;
     this.prevPlayerPos = { ...p.pos };
     if (this.respawned || jumped) {
       this.clearRiposte();
@@ -4620,6 +4624,11 @@ export class HeavyActor implements EnemyActor {
    * context. A corpse ticks until it has expired. An inert duplicate or a retired heavy: true (it never acts).
    */
   canSleep(ctx?: SimContext): boolean {
+    const sleeps = this.sleepNow(ctx);
+    if (ctx) this.lastLook.asked(ctx.time, sleeps !== false, ctx.player?.alive() ? ctx.player.pos : null);
+    return sleeps;
+  }
+  private sleepNow(ctx?: SimContext): boolean {
     if (this.inert || this.retired) return true;
     if (this.dead) return this.grounded && this.corpseExpired();
     if (!ctx || !this.atRest()) return false;

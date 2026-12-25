@@ -2281,25 +2281,53 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const keepMin = Math.max(S.keepMin, nearest);
     if (ctx.time < this.planAt && this.heading && G.reach(ctx, this.pos, this.heading, 0.8) >= 0.8 - 1e-6) return this.go(this.heading, speed);
     this.planAt = ctx.time + SORCERER_AI.replan;
+    G.round(ctx, this.pos, SORCERER_AI.look, () => this.chooseWay(ctx, P, d, speed, keepMin));
+  }
+  private chooseWay(ctx: SimContext, P: Vec3, d: number, speed: number, keepMin: number): void {
+    const G = this.ground!;
+    const S = SORCERER.close ? CLOSE : SORCERER;
+    const look = SORCERER_AI.look;
     // (off a bank he should not be over he goes first of all, and down: every way that ends lower gains)
     const banked = G.bank(ctx, this.pos.x, this.pos.z);
     const here = G.top(ctx, this.pos.x, this.pos.z);
+    const off = (q: number): number => (q < keepMin ? (keepMin - q) * 3 : q > S.keepMax ? (q - S.keepMax) * 2 : 0);
     const cost = (x: number, z: number): number => {
       const q = Math.hypot(x - P.x, z - P.z);
-      return (q < keepMin ? (keepMin - q) * 3 : q > S.keepMax ? (q - S.keepMax) * 2 : 0) + (this.sees(ctx, x, z, P) ? 0 : 8) + (G.bank(ctx, x, z) ? 8 + 2 * (G.top(ctx, x, z) - here) : 0) + this.crowd(ctx, x, z) * 1.5;
+      return off(q) + (this.sees(ctx, x, z, P) ? 0 : 8) + (G.bank(ctx, x, z) ? 8 + 2 * (G.top(ctx, x, z) - here) : 0) + this.crowd(ctx, x, z) * 1.5;
     };
-    let best: { x: number; z: number } | null = null;
-    let least = Infinity;
+    // THE LEAST each way can cost, wherever it ends: its turn, and his distance where it is best along it. (No way ends over a bank unless he comes off
+    // one, and nothing else takes away from a cost.) -Infinity: it is walked in any case, in its turn (`Ground.known`)
+    const bounded = !banked && !G.homeward && G.deckY === null;
+    const ways: { i: number; f: Vec3; turn: number; from: number }[] = [];
     for (let i = 0; i < SORCERER_AI.bearings; i++) {
       const f = forwardFromYaw((i / SORCERER_AI.bearings) * Math.PI * 2);
-      const len = G.reach(ctx, this.pos, f, SORCERER_AI.look);
+      const turn = this.heading ? (1 - (this.heading.x * f.x + this.heading.z * f.z)) * 1.5 : 0;
+      let from = -Infinity;
+      if (bounded && G.known(this.pos, f, look)) {
+        const t = clamp((P.x - this.pos.x) * f.x + (P.z - this.pos.z) * f.z, 0, look);
+        const near = Math.hypot(this.pos.x + f.x * t - P.x, this.pos.z + f.z * t - P.z);
+        const far = Math.max(d, Math.hypot(this.pos.x + f.x * look - P.x, this.pos.z + f.z * look - P.z));
+        from = (far < keepMin ? off(far) : near > Math.max(keepMin, S.keepMax) ? off(near) : 0) + turn - 1e-9; // (a hair for the rounding)
+      }
+      ways.push({ i, f, turn, from });
+    }
+    ways.sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : a.i - b.i));
+    let best: { x: number; z: number } | null = null;
+    let least = Infinity;
+    let first = -1; // (of two that cost the same the first bearing wins, whichever was walked first)
+    for (const { i, f, turn, from } of ways) {
+      if (from > least) break;
+      const len = G.reach(ctx, this.pos, f, look);
       if (len < 0.8) continue;
       // (never a way that leads in under the player's nose; a change of course costs a little, so he does not dither)
       const x = this.pos.x + f.x * len;
       const z = this.pos.z + f.z * len;
-      const c = cost(x, z) + (Math.hypot(x - P.x, z - P.z) < SORCERER_AI.tooClose ? 10 : 0) + (this.heading ? (1 - (this.heading.x * f.x + this.heading.z * f.z)) * 1.5 : 0);
-      if (c >= least) continue;
+      const q = Math.hypot(x - P.x, z - P.z);
+      if (bounded && off(q) + turn - 1e-9 > least) continue; // (lost already: his line to the player is not asked)
+      const c = cost(x, z) + (q < SORCERER_AI.tooClose ? 10 : 0) + turn;
+      if (c > least || (c === least && i > first)) continue;
       least = c;
+      first = i;
       best = { x: f.x, z: f.z };
     }
     // (with the player near, the best way is taken even when it gains nothing: along the edge of his ground, not hanging at it)
@@ -2562,7 +2590,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private floor(ctx: SimContext, x: number, z: number): number {
     if (this.deckY !== null) return Math.max(ctx.physics.groundHeight(x, z, this.deckY + FLIGHT.low).y, this.deckY);
     const y = ctx.physics.groundHeight(x, z, ctx.physics.terrainHeight(x, z) + FLIGHT.low).y;
-    return SORCERER.overWater ? Math.max(y, ctx.physics.waterAt(x, z)?.surfaceY ?? y) : y;
+    if (!SORCERER.overWater) return y;
+    const w = this.ground ? this.ground.water(ctx, x, z) : ctx.physics.waterAt(x, z); // (`ground` comes after his post's floor)
+    return Math.max(y, w?.surfaceY ?? y);
   }
   private crumb(): void {
     if (!this.trail.length) this.trail.push({ ...this.post });
