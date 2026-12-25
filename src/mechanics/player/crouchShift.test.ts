@@ -10,7 +10,6 @@ import { TrainingDummy } from '../shared/testing/stubs';
 import { MOVE, STEALTH } from '../shared/tuning';
 import { buildJourney } from '../../world/ascent/journey';
 import { flatLevel } from './kickkit';
-import { STEALTH_ROLL_VARIANT } from './motor';
 import { inp, rig } from './testkit';
 
 const STAND_H = BODY_SIZE.player.height;
@@ -61,28 +60,20 @@ describe('crouch + Shift: stealth roll and fast crouched run (user, 25 Dec)', ()
     expect(r.p.body.crouched, 'pressing sneak stands up cleanly').toBe(false);
   });
 
-  it('hold Shift while crouched (unalerted): Variant B counts crouched run as walking for eyes (sneaking false, 3 m noise, 4.8 m/s); Variant A counts as sneaking', () => {
-    const saved = STEALTH_ROLL_VARIANT.mode;
-    try {
-      for (const mode of ['b', 'a'] as const) {
-        STEALTH_ROLL_VARIANT.mode = mode;
-        const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
-        for (let k = 0; k < 5; k++) r.step(inp({ down: ['sneak'] }));
-        expect(r.p.body.crouched).toBe(true);
+  it('hold Shift while crouched (unalerted): stays crouched at 4.8 m/s with 3 m noise and counts as walking for eyes (sneaking false)', () => {
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
+    for (let k = 0; k < 5; k++) r.step(inp({ down: ['sneak'] }));
+    expect(r.p.body.crouched).toBe(true);
 
-        for (let k = 0; k < 35; k++) r.step(inp({ down: ['sneak', 'sprint', 'forward'] }));
-        const sp = Math.hypot(r.p.vel.x, r.p.vel.z);
-        const st = r.p.stealth();
-        expect(r.p.body.crouched, `[${mode}] stays crouched while holding Shift unalerted`).toBe(true);
-        expect(r.p.body.height).toBeLessThanOrEqual(CROUCH_HEIGHT + 1e-6);
-        expect(sp, `[${mode}] faster than sneakSpeed (2.2) and slower than runSpeed (8.5)`).toBeGreaterThan(MOVE.sneakSpeed + 1.5);
-        expect(sp).toBeLessThan(MOVE.runSpeed - 1.5);
-        expect(st.noiseRadius, `[${mode}] noise is walk-level (3 m), quieter than run (7 m)`).toBe(STEALTH.noiseWalk);
-        expect(st.sneaking, `[${mode}] Variant B counts as walking for eyes; Variant A counts as sneaking`).toBe(mode === 'a');
-      }
-    } finally {
-      STEALTH_ROLL_VARIANT.mode = saved;
-    }
+    for (let k = 0; k < 35; k++) r.step(inp({ down: ['sneak', 'sprint', 'forward'] }));
+    const sp = Math.hypot(r.p.vel.x, r.p.vel.z);
+    const st = r.p.stealth();
+    expect(r.p.body.crouched, 'stays crouched while holding Shift unalerted').toBe(true);
+    expect(r.p.body.height).toBeLessThanOrEqual(CROUCH_HEIGHT + 1e-6);
+    expect(sp, 'faster than sneakSpeed (2.2) and slower than runSpeed (8.5)').toBeGreaterThan(MOVE.sneakSpeed + 1.5);
+    expect(sp).toBeLessThan(MOVE.runSpeed - 1.5);
+    expect(st.noiseRadius, 'noise is walk-level (3 m), quieter than run (7 m)').toBe(STEALTH.noiseWalk);
+    expect(st.sneaking, 'crouched run counts as walking for eyes (not sneaking)').toBe(false);
   });
 
   it('silent kill straight out of a stealth roll works behind an unaware sentry', () => {
@@ -189,105 +180,130 @@ describe('crouch + Shift: stealth roll and fast crouched run (user, 25 Dec)', ()
     expect(r.p.body.crouched, 'releasing Shift in a fight stays standing').toBe(false);
   });
 
-  it('Variant B stealth-roll repeat cooldown (1.5 s): cannot chain silent rolls faster than sneaking, but alerted combat dodge works immediately and mid-roll alert keeps i-frames', () => {
-    const saved = STEALTH_ROLL_VARIANT.mode;
-    STEALTH_ROLL_VARIANT.mode = 'b';
-    try {
+  it('stealth-roll repeat cooldown (1.0 s) + 0.2 s early-tap buffer + alerted combat dodge immediate + mid-roll i-frames + 20 m rolling time', () => {
+    // 1. Cooldown blocks repeat at 0.7 s, early tap in last 0.2 s (at 0.85 s) fires automatically at 1.0 s
+    {
       const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
       const foe = new AwarenessDummy(802, { x: 0, y: 0, z: 12 }, Math.PI, 'unaware');
       r.sim.add(foe);
       for (let k = 0; k < 5; k++) r.step(inp({ down: ['sneak'] }));
-      // First stealth roll works and keeps full i-frames even if noticed mid-roll
       r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] }));
       expect(r.p.body.stealthRoll).toBe(true);
       let iframes = 0;
+      let ticks = 1;
       while (r.p.motor.mode === 'dodge') {
         if (r.p.body.dodgeInvulnerable) iframes++;
         r.step(inp({ down: ['forward', 'sneak'] }));
+        ticks++;
       }
       expect(iframes, 'stealth roll keeps i-frames if noticed mid-roll').toBeGreaterThan(10);
-      // After normal dodgeCooldown (0.6 s) but before 1.5 s, a second unalerted Shift does NOT chain another stealth roll
-      for (let k = 0; k < 42; k++) r.step(inp({ down: ['forward', 'sneak'] })); // +0.7 s
+      // At 0.70 s (tick 42): blocked (outside 0.2 s buffer)
+      while (ticks < 42) { r.step(inp({ down: ['forward', 'sneak'] })); ticks++; }
+      r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] })); ticks++;
+      expect(r.p.motor.mode, 'cannot chain stealth rolls at 0.70 s').toBe('ground');
+      // At 0.85 s (tick 51, 0.15 s left in 1.0 s wait): early tap is buffered and fires automatically at ~1.0 s!
+      while (ticks < 51) { r.step(inp({ down: ['forward', 'sneak'] })); ticks++; }
+      r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] })); ticks++;
+      expect(r.p.motor.mode, 'still waiting at 0.85 s').toBe('ground');
+      let firedAt = -1;
+      for (let k = 0; k < 15; k++) {
+        r.step(inp({ down: ['forward', 'sneak'] })); ticks++;
+        if ((r.p.motor.mode as string) === 'dodge') { firedAt = ticks; break; }
+      }
+      expect(firedAt, 'buffered early Shift tap fires right when 1.0 s wait ends').toBeGreaterThanOrEqual(60);
+      expect(firedAt).toBeLessThanOrEqual(63);
+    }
+
+    // 2. Alerted combat dodge bypasses stealthRollCd immediately
+    {
+      const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
+      const foe = new AwarenessDummy(803, { x: 0, y: 0, z: 12 }, Math.PI, 'unaware');
+      r.sim.add(foe);
+      for (let k = 0; k < 5; k++) r.step(inp({ down: ['sneak'] }));
       r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] }));
-      expect(r.p.motor.mode, 'cannot chain stealth rolls inside 1.5 s cooldown').toBe('ground');
-      // If enemy alerts right now, normal combat dodge fires immediately!
+      while (r.p.motor.mode === 'dodge') r.step(inp({ down: ['forward', 'sneak'] }));
+      for (let k = 0; k < 25; k++) r.step(inp({ down: ['forward', 'sneak'] })); // well inside 1.0 s wait
       foe.setAwareness('alert');
       r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] }));
       expect(r.p.motor.mode, 'alerted combat dodge bypasses stealthRollCd immediately').toBe('dodge');
       expect(r.p.body.stealthRoll).toBe(false);
-    } finally {
-      STEALTH_ROLL_VARIANT.mode = saved;
+    }
+
+    // 3. Measure 20 m of chained silent rolling (with 1.0 s cooldown)
+    {
+      const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
+      for (let k = 0; k < 5; k++) r.step(inp({ down: ['sneak'] }));
+      let ticks = 0;
+      while (r.p.pos.z < 20 && ticks < 600) {
+        r.step(inp({ down: ['forward', 'sneak'], pressed: ticks % 6 === 0 ? ['dodge'] : [] }));
+        ticks++;
+      }
+      const sec = ticks / 60;
+      console.log(`ROLL_20M_1S: ${sec.toFixed(2)}s (avg ${(20 / sec).toFixed(2)} m/s)`);
+      expect(sec).toBeGreaterThan(3.0);
+      expect(sec).toBeLessThan(6.0);
     }
   });
 
   it('stealth roll never turns into a slide (neither physics nor anim) across all key combos on flat ground and on the torii slope at 1 s and 3 s', () => {
     const L = buildJourney(1);
-    const saved = STEALTH_ROLL_VARIANT.mode;
-    try {
-      const check = (
-        label: string,
-        onSlope: boolean,
-        mode: 'a' | 'b',
-        shiftHoldTicks: number,
-        wAfter: boolean,
-        shiftAfter: boolean,
-        sneakAfter: boolean,
-        secondShiftAt = -1,
-      ) => {
-        STEALTH_ROLL_VARIANT.mode = mode;
-        const yaw = onSlope ? Math.PI : 0;
-        const r = onSlope
-          ? rig({ x: 27.0, y: 41.5, z: 316.5 }, { yaw, level: (lvl) => { Object.assign(lvl, L); } })
-          : rig({ x: 0, y: 0, z: 0 }, { yaw, level: flatLevel([]) });
-        for (let k = 0; k < 10; k++) r.step(inp({ yaw, down: ['sneak'] }));
-        let heldDodge = 0;
-        let stopTicks = -1;
-        let rollEndedAt = -1;
-        for (let k = 0; k < 60 * 3 + 30; k++) {
-          const inShift = k < shiftHoldTicks || (k >= 24 && shiftAfter);
-          const down: ('forward' | 'sneak' | 'dodge')[] = [];
-          if (k < 24 || wAfter) down.push('forward');
-          if (sneakAfter || k === 0) down.push('sneak');
-          if (inShift) down.push('dodge');
-          const pressed: ('dodge')[] = [];
-          if (k === 0 || k === secondShiftAt) pressed.push('dodge');
-          heldDodge = inShift ? heldDodge + 1 / 60 : 0;
-          const i = inp({ yaw, down, pressed });
-          i.held.dodge = heldDodge;
-          r.step(i);
-          if (k > 5 && rollEndedAt < 0 && r.p.motor.mode !== 'dodge') rollEndedAt = k;
-          if (rollEndedAt >= 0) {
-            expect(r.p.motor.mode, `${label} never enters slide mode`).not.toBe('slide');
-            expect(r.p.view().anim, `${label} never plays slide anim`).not.toBe('slide');
-            if (!wAfter && stopTicks < 0 && r.p.body.speedXZ() < 0.05) stopTicks = k - rollEndedAt;
-          }
-          if (k === 84 || k === 204) {
-            const sp = r.p.body.speedXZ();
-            if (!wAfter) {
-              expect(sp, `${label} @${k === 84 ? '1s' : '3s'} stands still`).toBeLessThan(0.05);
-              expect(r.p.view().anim).toBe('crouch');
-            } else if (!shiftAfter) {
-              expect(sp, `${label} @${k === 84 ? '1s' : '3s'} sneaks`).toBeCloseTo(MOVE.sneakSpeed, 1);
-              expect(r.p.view().anim).toBe('sneak');
-            } else {
-              expect(sp, `${label} @${k === 84 ? '1s' : '3s'} crouch-runs`).toBeCloseTo(4.8, 1);
-              expect(r.p.view().anim, `${label} crouch-run shows walking steps ('sneak'), never 'slide'`).toBe('sneak');
-            }
+    const check = (
+      label: string,
+      onSlope: boolean,
+      shiftHoldTicks: number,
+      wAfter: boolean,
+      shiftAfter: boolean,
+      sneakAfter: boolean,
+      secondShiftAt = -1,
+    ) => {
+      const yaw = onSlope ? Math.PI : 0;
+      const r = onSlope
+        ? rig({ x: 27.0, y: 41.5, z: 316.5 }, { yaw, level: (lvl) => { Object.assign(lvl, L); } })
+        : rig({ x: 0, y: 0, z: 0 }, { yaw, level: flatLevel([]) });
+      for (let k = 0; k < 10; k++) r.step(inp({ yaw, down: ['sneak'] }));
+      let heldDodge = 0;
+      let stopTicks = -1;
+      let rollEndedAt = -1;
+      for (let k = 0; k < 60 * 3 + 30; k++) {
+        const inShift = k < shiftHoldTicks || (k >= 24 && shiftAfter);
+        const down: ('forward' | 'sneak' | 'dodge')[] = [];
+        if (k < 24 || wAfter) down.push('forward');
+        if (sneakAfter || k === 0) down.push('sneak');
+        if (inShift) down.push('dodge');
+        const pressed: ('dodge')[] = [];
+        if (k === 0 || k === secondShiftAt) pressed.push('dodge');
+        heldDodge = inShift ? heldDodge + 1 / 60 : 0;
+        const i = inp({ yaw, down, pressed });
+        i.held.dodge = heldDodge;
+        r.step(i);
+        if (k > 5 && rollEndedAt < 0 && r.p.motor.mode !== 'dodge') rollEndedAt = k;
+        if (rollEndedAt >= 0) {
+          expect(r.p.motor.mode, `${label} never enters slide mode`).not.toBe('slide');
+          expect(r.p.view().anim, `${label} never plays slide anim`).not.toBe('slide');
+          if (!wAfter && stopTicks < 0 && r.p.body.speedXZ() < 0.05) stopTicks = k - rollEndedAt;
+        }
+        if (k === 84 || k === 204) {
+          const sp = r.p.body.speedXZ();
+          if (!wAfter) {
+            expect(sp, `${label} @${k === 84 ? '1s' : '3s'} stands still`).toBeLessThan(0.05);
+            expect(r.p.view().anim).toBe('crouch');
+          } else if (!shiftAfter) {
+            expect(sp, `${label} @${k === 84 ? '1s' : '3s'} sneaks`).toBeCloseTo(MOVE.sneakSpeed, 1);
+            expect(r.p.view().anim).toBe('sneak');
+          } else {
+            expect(sp, `${label} @${k === 84 ? '1s' : '3s'} crouch-runs`).toBeCloseTo(4.8, 1);
+            expect(r.p.view().anim, `${label} crouch-run shows walking steps ('sneak'), never 'slide'`).toBe('sneak');
           }
         }
-        if (!wAfter) expect(stopTicks, `${label} stops within 0.2 s (12 ticks) after roll`).toBeLessThanOrEqual(12);
-      };
-      for (const mode of ['a', 'b'] as const) {
-        check(`flat_none_${mode}`, false, mode, 5, false, false, false);
-        check(`flat_W_${mode}`, false, mode, 5, true, false, false);
-        check(`flat_W+Shift_${mode}`, false, mode, 200, true, true, true);
-        check(`flat_Shift400ms_${mode}`, false, mode, 24, true, false, true);
-        check(`slope_none_${mode}`, true, mode, 5, false, false, false);
-        check(`slope_W+Shift_${mode}`, true, mode, 200, true, true, true);
       }
-      check('flat_B_2ndShift_cd', false, 'b', 5, true, true, true, 45);
-    } finally {
-      STEALTH_ROLL_VARIANT.mode = saved;
-    }
+      if (!wAfter) expect(stopTicks, `${label} stops within 0.2 s (12 ticks) after roll`).toBeLessThanOrEqual(12);
+    };
+    check('flat_none', false, 5, false, false, false);
+    check('flat_W', false, 5, true, false, false);
+    check('flat_W+Shift', false, 200, true, true, true);
+    check('flat_Shift400ms', false, 24, true, false, true);
+    check('slope_none', true, 5, false, false, false);
+    check('slope_W+Shift', true, 200, true, true, true);
+    check('flat_2ndShift_cd', false, 5, true, true, true, 40);
   }, 120_000);
 });
