@@ -106,7 +106,7 @@ export function createAudio(o: {
     });
   const stamp = (feet: readonly FootDown[], id: number): void => {
     for (let i = 0; i < feet.length; i++) {
-      const cue = listener.stamp(id, feet[i]);
+      const cue = i > 0 && feet[i].landing ? null : listener.stamp(id, feet[i]); // (both feet after a fall: one step)
       if (cue) engine.play(cue);
     }
   };

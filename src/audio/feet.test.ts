@@ -261,10 +261,12 @@ describe('feet and events', () => {
   }
   const LEFT: FootDown = { landing: false, x: 0, z: 3 }, RIGHT: FootDown = { landing: false, x: 0.4, z: 3 };
 
-  it('a knight’s boots are heard as they come down, the left one and the right one; a landing is not', async () => {
+  it('a knight’s boots are heard as they come down, the left one and the right one, and both as one after a real fall; not as he is put into the world', async () => {
     const { down } = await marches();
     expect([down(6, [LEFT]), down(6, [RIGHT]), down(6, [LEFT])]).toEqual(Array(3).fill(['heavy-step-earth']));
     expect(down(6, [{ ...LEFT, landing: true }, { ...RIGHT, landing: true }]), 'also said of one who is put into the world').toEqual([]);
+    for (const drop of [0, 0.2]) expect(down(6, [{ ...LEFT, landing: true, drop }, { ...RIGHT, landing: true, drop }]), `${drop} m`).toEqual([]);
+    expect(down(6, [{ ...LEFT, landing: true, drop: 2.5 }, { ...RIGHT, landing: true, drop: 2.5 }]), 'both boots after a real fall: once').toEqual(['heavy-step-earth']);
     expect(down(6, [])).toEqual([]);
     expect(down(6, [LEFT], false, him()), 'also with the player in the picture').toEqual(['heavy-step-earth']);
   });

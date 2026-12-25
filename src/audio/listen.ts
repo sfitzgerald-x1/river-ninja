@@ -100,6 +100,7 @@ export const WAVE_WARNS = 1;
 const ROAR: Partial<Record<Who, SoundName>> = { berserker: 'berserker-roar', heavy: 'heavy-roar' };
 /** dB on top of the player's own Phase, for somebody some metres away; still 6 dB under the softest warning. */
 export const WARPS = 6;
+const FELL = 0.3; // m from which on a knight's landing is heard
 const STRUCK = 0.08; // s from the frame in which a knight's blade is seen to come down to its thud: it cuts for 0.12 s
 const RAISED = 8; // knights with the blade over the head at a time
 /** What an enemy's swing sounds of: the weapon in his hand. A new class must be sorted here. */
@@ -144,6 +145,8 @@ const LIFT = 0.2; // m: he is drawn between two steps of the simulation, so a st
  *  `x`, `z`: where; the player's steps do not ask for it. */
 export interface FootDown {
   landing: boolean;
+  /** m he fell, with `landing`. */
+  drop?: number;
   x?: number;
   z?: number;
 }
@@ -547,8 +550,8 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       return null;
     },
     stamp(id, foot) {
-      // (a landing is silent: the renderer reports one of everybody who is put into the world, too, and does not say which it is)
-      if (foot.landing || id === o.playerId() || who(id) !== 'heavy') return null;
+      // (the renderer reports a landing of everybody who is put into the world, too: he has not fallen)
+      if ((foot.landing && !((foot.drop ?? 0) >= FELL)) || id === o.playerId() || who(id) !== 'heavy') return null;
       const him = o.seen?.(id);
       if (!him) return null;
       const { pos } = boot;
