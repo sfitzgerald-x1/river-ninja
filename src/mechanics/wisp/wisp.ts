@@ -28,7 +28,8 @@ import { clamp, closestPointOnBox, distXZ, forwardFromYaw } from '../../core/mat
 import { hazardAt, type Squad } from '../enemies';
 import { TACTICS } from '../enemies/tactics';
 import { intervalAllows } from '../phantom';
-import { closedGround, edgeBetween, standsBy } from '../shared/battle';
+import { battleOf, closedGround, edgeBetween, standsBy } from '../shared/battle';
+import { GhostWallRouter } from './wallRoute';
 import { deliverHit, makeHit } from '../shared/damage';
 import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { isUnstandableTop, onCapAt } from '../shared/kinematics';
@@ -401,6 +402,9 @@ export class WispActor implements Actor {
    *  exit cancels those still before it (one place: cancelMarks) */
   private readonly marks = new Map<number, number>();
   private lastMarkAt = -Infinity;
+  private blockedSightT = 0;
+  private readonly wallRouter = new GhostWallRouter();
+  get wallRouteUses(): number { return this.wallRouter.uses; }
   /** where it rose: it waits there while it stands by */
   private readonly post: Vec3;
   private now = 0;
@@ -636,6 +640,31 @@ export class WispActor implements Actor {
     const ready = this.cooldown <= 0 && ctx.time - this.lastMarkAt >= WISP.charge.markGap - 1e-9;
     const ring = this.host.garden ? this.askPlace(ctx, d, ready) : null;
     if (ready && !ring && this.tryWindup(ctx)) return;
+    // Wall-bypass via shared ground planner (Lead e4be6b09): ONLY in a battle with acts, alert/hover, no LOS >= 0.5 s, AND straight drift blocked.
+    const inActBattle = !!battleOf(ctx.level, this.groupId)?.acts?.length;
+    if (inActBattle) {
+      const canSee = ctx.physics.lineOfSight(
+        { x: this.pos.x, y: this.pos.y + WISP.chest, z: this.pos.z },
+        { x: p.pos.x, y: p.pos.y + 1.0, z: p.pos.z },
+      );
+      const dirYaw = yawToward(this.pos, p.pos);
+      const f = forwardFromYaw(dirYaw);
+      const probe = Math.min(3.0, d);
+      const straightFree = !!ghostMove(ctx, this.host, this.pos, this.pos.x + f.x * probe, this.pos.z + f.z * probe);
+      if (canSee && straightFree) {
+        this.blockedSightT = 0;
+        this.wallRouter.clear();
+      } else {
+        this.blockedSightT += ctx.dt;
+        if (this.blockedSightT >= 0.5 - 1e-9 && (!straightFree || this.wallRouter.active())) {
+          const wp = this.wallRouter.step(ctx, this.pos, p.pos);
+          if (wp) {
+            this.drift(ctx, yawToward(this.pos, wp), WISP.hover.drift);
+            return;
+          }
+        }
+      }
+    }
     const { min, max, ideal } = ring ?? WISP.hover;
     // the wish: out to the band (away from him inside backOff / the band's inner edge, toward him beyond its outer edge),
     // circling him while in it — never at rest in his sight
