@@ -72,6 +72,13 @@ describe('prebuilt default level', () => {
     }
   }, 60_000);
 
+  it('waits for a builder that is downloaded first; without file and builder the page gets the reason', async () => {
+    const built = { name: 'built late' } as ReturnType<typeof buildJourney>;
+    expect(await loadLevel(new URLSearchParams('seed=3'), async () => built, ASSETS)).toEqual({ level: built, source: 'built' });
+    const gone = async () => ({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) });
+    await expect(loadLevel(new URLSearchParams(''), async () => { throw new Error('no builder'); }, ASSETS, gone)).rejects.toThrow('no builder');
+  });
+
   it('a bad asset falls back to the build, a good one is used', async () => {
     const level = ascentAtSeed1();
     const built = { ...level, name: 'built here' };

@@ -152,12 +152,15 @@ describe('multi-floor round tower climb (nav.ts + ninja.ts)', () => {
     expect(maxT, 'all 5 up within 60 s').toBeLessThan(60);
   }, 60_000);
 
-  it('seed 1 on main (default switches): exact list of non-slideTop non-trunk cylinders with radius >= 2.5 m (matching nav.ts) is empty', () => {
+  it('seed 1 on main (default switches): the only wide round towers (non-slideTop, non-trunk cylinders with radius >= 2.5 m, matching nav.ts) are the Watch\'s own pieces', () => {
     const L = buildJourney(1);
     const wide = L.solids
       .filter((s) => s.shape === 'cylinder' && !s.slideTop && s.tag !== 'trunk' && Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2 >= 2.5)
       .map((s) => `#${s.id} ${s.tag} r=${(Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2).toFixed(2)} at (${((s.box.min.x + s.box.max.x) / 2).toFixed(1)}, ${s.box.max.y.toFixed(1)}, ${((s.box.min.z + s.box.max.z) / 2).toFixed(1)})`);
-    expect(wide).toEqual([]);
+    // The Watch (#1010) is the first round tower on the map: its counted fights were played with this rule and came out the same. A new one has to be played first.
+    const watch = /^#-\d+ watch-(shaft|gallery|roof) /;
+    expect(wide.filter((w) => !watch.test(w)), 'round towers besides the Watch').toEqual([]);
+    expect(wide.some((w) => watch.test(w)), 'the Watch is on the map').toBe(true);
   }, 60_000);
 
   it('higher climb limit is tied to wideCylinders: a 2-floor box tower caps at 2 climbing at once, while the same 2-floor round tower allows > 2 (up to 4)', () => {

@@ -187,8 +187,9 @@ export const BANDIT_AI = {
   walkInMax: 8, // …as after this long
 } as const;
 
-/** For the tests only. `news` false: news of where the player stands now has no time, as before. `hang` false: the rules for a player who hangs, and for a ledge no way up leads off, are off, and all is as it was. */
-export const BANDIT_TEST = { hang: true, news: true };
+/** For the tests only. `news` false: news of where the player stands now has no time, as before. `hang` false: the rules for a player who hangs, and for a ledge no way up leads off, are off, and all is as it was. `past` false: on a raised walk he minds
+ *  the nearest mate before him only (besideMates), and all is as it was without pastMates. */
+export const BANDIT_TEST = { hang: true, news: true, past: true };
 
 /** He hangs from an edge, or moves along it by his hands. (Not one who climbs, pulls himself over or runs along a wall.) */
 const HANGS: ReadonlySet<AnimState> = new Set<AnimState>(['ledgeHang', 'shimmy']);
@@ -294,8 +295,8 @@ interface Near {
 }
 const nearBy = new WeakMap<PhysicsWorld, Near>();
 const nearKey = (i: number, j: number): number => (i + 32768) * 65536 + (j + 32768);
-/** Every enemy within NEAR.reach of `p` in plan, and a few beyond. */
-function enemiesRound(ctx: SimContext, p: Readonly<Vec3>): Actor[] {
+/** Every enemy within `reach` of `p` in plan, and a few beyond, added to `out`. */
+function enemiesRound(ctx: SimContext, p: Readonly<Vec3>, reach: number = NEAR.reach, out: Actor[] = []): Actor[] {
   let g = nearBy.get(ctx.physics);
   if (!g || g.time !== ctx.time || g.of !== ctx.actors || g.n !== ctx.actors.length) {
     g = { time: ctx.time, of: ctx.actors, n: ctx.actors.length, cells: new Map() };
@@ -308,9 +309,11 @@ function enemiesRound(ctx: SimContext, p: Readonly<Vec3>): Actor[] {
     }
     nearBy.set(ctx.physics, g);
   }
-  const out: Actor[] = [];
-  for (let i = Math.floor((p.x - NEAR.reach) / NEAR.cell); i <= Math.floor((p.x + NEAR.reach) / NEAR.cell); i++)
-    for (let j = Math.floor((p.z - NEAR.reach) / NEAR.cell); j <= Math.floor((p.z + NEAR.reach) / NEAR.cell); j++) out.push(...(g.cells.get(nearKey(i, j)) ?? []));
+  for (let i = Math.floor((p.x - reach) / NEAR.cell); i <= Math.floor((p.x + reach) / NEAR.cell); i++)
+    for (let j = Math.floor((p.z - reach) / NEAR.cell); j <= Math.floor((p.z + reach) / NEAR.cell); j++) {
+      const c = g.cells.get(nearKey(i, j));
+      if (c) for (const a of c) out.push(a);
+    }
   return out;
 }
 
@@ -354,7 +357,32 @@ const DECK = {
   heldGain: 0.1, // …coming this much nearer to the way's next point, m: something holds him
   past: 0.5, // m along a wall to its nearer end, at most, and the longest he takes for it, s
   pastGap: 0.05, // m he then stands clear of it
+  // MATES WHO STAND BEFORE HIM (caught, pastMates)
+  caught: 0.3, // s without headway before several who stand there, and he goes round; until then besideMates alone, as ever…
+  caughtOne: 0.5, // …and before one: him he mostly gets past without
+  still: 0.2, // m/s: slower than this he stands
+  sees: 3.6, // m: so far off a mate may belong to the obstacle that begins within `close` (a walk's whole width)
+  room: 0.02, // m left between two bodies that pass
+  on: 0.5, // m on, there must be room, and floor
+  keeps: 0.3, // s after the last of them was near: the side he took is forgotten
+  turns: 1, // s from one change of side to the next…
+  turnsLate: 5, // …and after two without headway
+  backs: 0.4, // s he may step straight back out of a gap that is none, until he makes headway
+  passes: 1.5, // m: beside a point of the way they stand on, and beyond it, he has passed it…
+  onPoint: 1.05, // …one of them this near to it, m: he does not get to it (two bodies' halves and the 0.35 m that count as there)
 } as const;
+/** The directions pastMates tries, from the way's own to straight back in steps of 15 degrees: cosine and sine. */
+const TURNS: readonly (readonly [number, number])[] = Array.from({ length: 13 }, (_, k) => [Math.cos((k * Math.PI) / 12), Math.sin((k * Math.PI) / 12)] as const);
+/** …those up to here lead round, the last two back. */
+const TURNS_ROUND = 10;
+// pastMates' scratch, filled anew by each call and read by nobody after it: who is round him, those who stand in the way (the obstacle's own first) and
+// how near his middle may come to each, those who walk the same way, the direction it settles on, a body.
+const ROUND: Actor[] = [];
+const STANDERS: Actor[] = [];
+const ROOM: number[] = [];
+const WALKERS: Actor[] = [];
+const GO = { x: 0, z: 0, v: 0 };
+const BODY_AT: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
 
 /** A place the ordinary or the higher map (`high`), in its generation `gen`, has said no to, and the map with two floors a place is asked about;
  *  `twoGen`: that one's own generation. */
@@ -2904,6 +2932,9 @@ export class BanditActor implements EnemyActor, HoldMember {
   private askNext = -Infinity;
   /** Which way his way leads him, and in which step that was (his mates look at it). */
   private goes: { x: number; z: number; t: number } | null = null;
+  /** Going round mates who stand (caught, pastMates): s one has stood before him since his last headway (DECK.caughtOne at most), the side he has taken
+   *  (0: none), when one of them was last near, when he last changed it, how often and how long he has stepped straight back since his last headway. */
+  private readonly aside = { held: 0, side: 0, seen: -Infinity, turned: -Infinity, turns: 0, back: 0 };
 
   /** Off the way, and the question it waits on is dropped with it: a held one would answer for a place he has left. */
   protected dropWay(): void {
@@ -2912,6 +2943,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.replan = null;
     this.wayAsk.held = null;
     this.second = null;
+    this.aside.held = 0;
   }
   protected refuseWay(at: Readonly<Vec3>, gen: number, from: Vec3 | null, high: boolean): void {
     this.dropWay();
@@ -3339,6 +3371,227 @@ export class BanditActor implements EnemyActor, HoldMember {
     return { x: ux, z: uz, v: 0 };
   }
 
+  /** Does this one stand, and mean to? Not one with a way, or who waits for the answer to a question about one: he goes on in a moment. */
+  private standsThere(ctx: SimContext, a: Actor): boolean {
+    if (Math.hypot(a.vel.x, a.vel.z) >= DECK.still) return false;
+    return !(a instanceof BanditActor) || !(a.way || a.replan || a.wayAsk.held || (a.goes && ctx.time - a.goes.t <= 2.5 * FIXED_DT));
+  }
+  /** Does one who stands bar this point of the way, so that nobody gets to it? */
+  private pointBarred(ctx: SimContext, p: Readonly<Vec3>): boolean {
+    ROUND.length = 0;
+    for (const a of enemiesRound(ctx, p, DECK.onPoint, ROUND))
+      if (a !== this && a.alive() && Math.abs(a.pos.y - p.y) <= 1.2 && distXZ(a.pos, p) < DECK.onPoint && this.standsThere(ctx, a)) return true;
+    return false;
+  }
+  /** CAUGHT: DECK.caught s without headway before mates who stand, DECK.caughtOne before one (alongWay sets the clock back on any headway), or going
+   *  round some already. Only then pastMates; a crowd in motion keeps to besideMates. On the player's height and near him nobody is: there he waits his
+   *  turn. No ground query. */
+  private caught(ctx: SimContext, w: Way, ux: number, uz: number): boolean {
+    const s = this.aside;
+    if (ctx.time - s.seen > DECK.keeps) {
+      s.side = 0;
+      if (ctx.time - s.turned > DECK.turnsLate) s.turns = 0;
+    }
+    if (Math.abs(w.at.y - this.pos.y) <= BANDIT_AI.swingDy && distXZ(this.pos, w.at) <= DECK.waits) {
+      s.held = s.side = 0;
+      return false;
+    }
+    let stand = 0;
+    ROUND.length = 0;
+    for (const a of enemiesRound(ctx, this.pos, DECK.close, ROUND)) {
+      if (a === this || !a.alive() || Math.abs(a.pos.y - this.pos.y) > 1.2) continue;
+      const x = a.pos.x - this.pos.x;
+      const z = a.pos.z - this.pos.z;
+      if (Math.hypot(x, z) < DECK.close && x * ux + z * uz > 0 && this.standsThere(ctx, a)) stand++;
+    }
+    // (it runs back, not to nothing: pressed against him he may be beside him for a step)
+    s.held = stand > 0 ? Math.min(s.held + ctx.dt, DECK.caughtOne) : Math.max(0, s.held - ctx.dt);
+    return this.grounded && (s.side !== 0 || s.held >= (stand > 1 ? DECK.caught : DECK.caughtOne) - 1e-9);
+  }
+  /**
+   * PAST MATES WHO STAND BEFORE HIM on a raised walk, once he is caught. besideMates looks at the nearest alone: between two who stand a metre apart that
+   * is now the one, now the other, and he turned from side to side on the spot; and round one who stands on a point of the way he walked for good. Here
+   * all of them count. Those he does not fit between are one obstacle; he takes a side of the whole of it, keeps it until he is past, and goes the way's
+   * own direction or the nearest to it on that side with room.
+   * True: GO says where to, and how fast at most (0: they all stand and neither side has room, so does he). False: nobody in the way, or no room only
+   * for now, among men who move: besideMates, as ever.
+   */
+  private pastMates(ctx: SimContext, w: Way, ux: number, uz: number): boolean {
+    const s = this.aside;
+    ROUND.length = STANDERS.length = WALKERS.length = ROOM.length = 0;
+    let n = 0; // (the first n of STANDERS are the obstacle)
+    let meets = false;
+    for (const a of enemiesRound(ctx, this.pos, DECK.sees, ROUND)) {
+      if (a === this || !a.alive() || Math.abs(a.pos.y - this.pos.y) > 1.2) continue;
+      const x = a.pos.x - this.pos.x;
+      const z = a.pos.z - this.pos.z;
+      const l = Math.hypot(x, z);
+      if (l > DECK.sees) continue;
+      const on = x * ux + z * uz;
+      const his = a instanceof BanditActor && a.goes && ctx.time - a.goes.t <= 2.5 * FIXED_DT ? a.goes : null;
+      if (his && (on > 0.5 * l ? his.x * x + his.z * z >= -0.3 * l : his.x * ux + his.z * uz > 0)) {
+        WALKERS.push(a);
+        continue;
+      }
+      const b = a.bounds();
+      STANDERS.push(a);
+      ROOM.push(R + (b.max.x - b.min.x) / 2 + DECK.room);
+      if (l >= DECK.close || on <= -0.1 * l) continue;
+      this.toObstacle(n++, STANDERS.length - 1);
+      meets ||= his !== null;
+    }
+    if (n === 0) return false;
+    for (let i = 0; i < n; i++)
+      for (let j = n; j < STANDERS.length; j++) if (distXZ(STANDERS[i].pos, STANDERS[j].pos) < ROOM[i] + ROOM[j]) this.toObstacle(n++, j);
+    if (s.side !== 0) s.seen = ctx.time;
+    if (this.roomAmong(ux, uz)) return false;
+
+    let k = s.side !== 0 ? this.turnAside(ctx, s.side, ux, uz) : 0;
+    if (k === 0 && (s.side === 0 || ctx.time - s.turned >= (s.turns >= 2 ? DECK.turnsLate : DECK.turns))) {
+      // which side: measured across the leg he walks, for beside the obstacle the point itself may lie right across it
+      const p = w.path[w.i];
+      const from = w.i > 0 ? w.path[w.i - 1] : null;
+      let fx = ux;
+      let fz = uz;
+      if (from) {
+        const l = distXZ(from, p);
+        const lx = (p.x - from.x) / Math.max(l, 1e-3);
+        const lz = (p.z - from.z) / Math.max(l, 1e-3);
+        if (l > 0.3 && lx * ux + lz * uz > 0) {
+          fx = lx;
+          fz = lz;
+        }
+      }
+      const to = w.path[w.i + 1] ?? p;
+      const across = (to.x - this.pos.x) * fz - (to.z - this.pos.z) * fx;
+      const one = this.outermost(n, 1, fx, fz);
+      const two = this.outermost(n, -1, fx, fz);
+      // (m to its flank and from there back to the way; two who meet both keep to the same hand)
+      const first = meets || this.sideways(one, 1, fx, fz, across) <= this.sideways(two, -1, fx, fz, across) + 1e-6 ? 1 : -1;
+      for (let t = 0; t < 2 && k === 0; t++) {
+        const side = t === 0 ? first : -first;
+        if (side === s.side || !this.fitsBeside(ctx, side === 1 ? one : two, side, fx, fz)) continue;
+        k = this.turnAside(ctx, side, ux, uz);
+        if (k <= 0) continue;
+        if (s.side !== 0) {
+          s.turned = ctx.time;
+          s.turns++;
+        }
+        s.side = side;
+        s.seen = ctx.time;
+      }
+    }
+    if (k <= 0) {
+      if (k === 0) {
+        // (one of those in his way moves, or will: there is room in a moment, and standing he would hold up those behind him)
+        for (const a of WALKERS) if (distXZ(a.pos, this.pos) < DECK.close) return false;
+        for (let i = 0; i < n; i++) if (!this.standsThere(ctx, STANDERS[i])) return false;
+      }
+      GO.x = ux;
+      GO.z = uz;
+      GO.v = 0;
+      return true;
+    }
+    if (k > TURNS_ROUND) s.back += ctx.dt;
+    let v: number = BANDIT.walkSpeed;
+    for (const a of WALKERS) {
+      const x = a.pos.x - this.pos.x;
+      const z = a.pos.z - this.pos.z;
+      const l = Math.hypot(x, z);
+      if (l < DECK.close && x * ux + z * uz > 0 && x * GO.x + z * GO.z > 0.5 * l) v = Math.min(v, Math.max(0, a.vel.x * GO.x + a.vel.z * GO.z));
+    }
+    GO.v = v;
+    return true;
+  }
+  /** STANDERS[j] becomes number `i` of the obstacle. */
+  private toObstacle(i: number, j: number): void {
+    const a = STANDERS[i];
+    const r = ROOM[i];
+    STANDERS[i] = STANDERS[j];
+    ROOM[i] = ROOM[j];
+    STANDERS[j] = a;
+    ROOM[j] = r;
+  }
+  /** Which of the obstacle's `n` stands farthest out on `side`, across the direction (fx, fz)? */
+  private outermost(n: number, side: number, fx: number, fz: number): number {
+    let best = 0;
+    let far = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const p = STANDERS[i].pos;
+      const out = side * (p.x * fz - p.z * fx) + ROOM[i];
+      if (out <= far) continue;
+      far = out;
+      best = i;
+    }
+    return best;
+  }
+  /** m sideways to the flank beside STANDERS[i], and from there to a place `across` him. */
+  private sideways(i: number, side: number, fx: number, fz: number, across: number): number {
+    const p = STANDERS[i].pos;
+    const out = side * ((p.x - this.pos.x) * fz - (p.z - this.pos.z) * fx) + ROOM[i];
+    return Math.abs(out) + Math.abs(out - side * across);
+  }
+  /** Is there floor, and room for him, on `side` of STANDERS[i], the outermost there? One ground query. */
+  private fitsBeside(ctx: SimContext, i: number, side: number, fx: number, fz: number): boolean {
+    const p = STANDERS[i].pos;
+    const x = p.x + side * ROOM[i] * fz;
+    const z = p.z - side * ROOM[i] * fx;
+    if (!this.afford(ctx, 1)) return false;
+    const g = ctx.physics.groundHeight(x, z, p.y + MOVE.stepHeight + 0.05, this.groundOut);
+    return !isUnstandableTop(g.solid) && Math.abs(g.y - p.y) <= MOVE.stepHeight + 0.02 && this.fitsAt(ctx, x, g.y, z);
+  }
+  /** Nothing solid over a step's height where he would stand at (x, z)? */
+  private fitsAt(ctx: SimContext, x: number, y: number, z: number): boolean {
+    const r = R - 0.01;
+    BODY_AT.min.x = x - r;
+    BODY_AT.min.y = y + MOVE.stepHeight + 0.02;
+    BODY_AT.min.z = z - r;
+    BODY_AT.max.x = x + r;
+    BODY_AT.max.y = y + this.stand - 0.03;
+    BODY_AT.max.z = z + r;
+    return ctx.physics.isFree(BODY_AT);
+  }
+  /** Half a metre along (dx, dz), does he come nearer to none of STANDERS than the bodies allow? (To one he already touches: no nearer than he is.) */
+  private roomAmong(dx: number, dz: number): boolean {
+    for (let i = 0; i < STANDERS.length; i++) if (this.meetsOn(STANDERS[i], ROOM[i], dx, dz)) return false;
+    return true;
+  }
+  private meetsOn(a: Actor, room: number, dx: number, dz: number): boolean {
+    const x = a.pos.x - this.pos.x;
+    const z = a.pos.z - this.pos.z;
+    const on = x * dx + z * dz;
+    if (on <= 0) return false;
+    const l2 = x * x + z * z;
+    const t = Math.min(on, DECK.on);
+    return l2 - 2 * t * on + t * t < Math.min(room * room, l2) - 1e-4;
+  }
+  /** The direction nearest to (ux, uz) on `side` that has room among his mates, no rail and floor: into GO, and its number in TURNS. 0: there is none;
+   *  -1: no ground query left in this step to ask with. */
+  private turnAside(ctx: SimContext, side: number, ux: number, uz: number): number {
+    const last = this.aside.back < DECK.backs ? TURNS.length - 1 : TURNS_ROUND;
+    turn: for (let k = 1; k <= last; k++) {
+      const [c, q] = TURNS[k];
+      const dx = c * ux + q * side * uz;
+      const dz = c * uz - q * side * ux;
+      if (!this.roomAmong(dx, dz)) continue;
+      // (one who walks the same way: ahead of him he sets the pace, behind him he gives way; right beside him he is in the way unless he goes there too)
+      for (const a of WALKERS) {
+        const x = a.pos.x - this.pos.x;
+        const z = a.pos.z - this.pos.z;
+        const on = x * ux + z * uz;
+        if (on > 0 && on <= 0.5 * Math.hypot(x, z) && a.vel.x * dx + a.vel.z * dz <= 0.2 && this.meetsOn(a, 2 * R + DECK.room, dx, dz)) continue turn;
+      }
+      for (const b of this.walls) if (b.normal.x * dx + b.normal.z * dz < -0.3) continue turn;
+      if (!this.fitsAt(ctx, this.pos.x + dx * 0.1, this.pos.y, this.pos.z + dz * 0.1)) continue;
+      if (!this.afford(ctx, 1)) return -1;
+      if (!this.floorBeside(ctx, this.pos.x + dx * DECK.on, this.pos.z + dz * DECK.on)) continue;
+      GO.x = dx;
+      GO.z = dz;
+      return k;
+    }
+    return 0;
+  }
+
   /** On the last steps, the player within its reach already: a blow from there, with the tell of any other, and only then on up. Nobody walks
    *  the last metre inside his sword's reach without one of his own. One, then it climbs, so that it does not stay there with a mate
    *  behind it (barred, it does: then the way is dropped and it fights from where it is). */
@@ -3618,10 +3871,12 @@ export class BanditActor implements EnemyActor, HoldMember {
     let p = P[w.i];
     let n: WayPoint | undefined = P[w.i + 1];
     let d = distXZ(this.pos, p);
+    // (gone round mates who stand on a point, he may be too far to one side of it ever to come near it)
+    const round = deck && BANDIT_TEST.past && this.aside.side !== 0 && ctx.time - this.aside.seen <= DECK.keeps;
     // points passed: within a metre in the open; on a stair or a ledge at the point itself, or just beside it and already beyond
     for (;;) {
       const exact = p.tight || !!n?.tight;
-      const beyond = !!n && d < 0.5 && (this.pos.x - p.x) * (n.x - p.x) + (this.pos.z - p.z) * (n.z - p.z) > 0;
+      const beyond = !!n && d < (round ? DECK.passes : 0.5) && (this.pos.x - p.x) * (n.x - p.x) + (this.pos.z - p.z) * (n.z - p.z) > 0 && (d < 0.5 || this.pointBarred(ctx, p));
       if (d >= (exact ? 0.35 : 1) && !beyond) break;
       if (!n) return 'end';
       p = n;
@@ -3638,19 +3893,22 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (left < w.best - BANDIT_AI.wayHeadway) {
       w.best = left;
       w.stuck = w.queued = 0;
+      this.aside.held = this.aside.turns = this.aside.back = 0;
     } else if ((p.tight || n?.tight) && (w.queued ?? 0) < BANDIT_AI.wayQueue && this.mateAhead(ctx, p, w.stuck + ctx.dt >= BANDIT_AI.wayGiveUp - 1e-9)) {
       // (a mate on the stair before it: he will move on, or be done there; the way is as good as it was)
       w.queued = (w.queued ?? 0) + ctx.dt;
     } else w.stuck += ctx.dt;
     if (w.stuck >= BANDIT_AI.wayGiveUp - 1e-9) return 'stuck';
+    let past = false;
     if (deck) {
       const l = Math.max(d, 1e-3);
       const ux = (p.x - this.pos.x) / l;
       const uz = (p.z - this.pos.z) / l;
       this.goes = { x: ux, z: uz, t: ctx.time };
-      if (this.roundsCorner(ctx, w, p, d, ux, uz, speed)) return 'on';
+      past = BANDIT_TEST.past && this.caught(ctx, w, ux, uz) && this.pastMates(ctx, w, ux, uz);
+      if (!past && this.roundsCorner(ctx, w, p, d, ux, uz, speed)) return 'on';
     }
-    if (w.round || (w.stuck > 0.4 && !p.tight)) {
+    if (!past && (w.round || (w.stuck > 0.4 && !p.tight))) {
       // a post or a mate in the open: its ordinary steering takes it round, as far as this point
       w.round = true;
       this.moveTo(ctx, p, speed, 0.3);
@@ -3669,7 +3927,8 @@ export class BanditActor implements EnemyActor, HoldMember {
         }
       }
       if (!this.grounded) v = Math.min(v, 3, 4 * d); // (a hop onto a stair 2.4 m wide must come down on it)
-      const go = deck && this.grounded ? this.besideMates(ctx, ux, uz, v) : null;
+      if (past) GO.v = Math.min(GO.v, v);
+      const go = past ? GO : deck && this.grounded ? this.besideMates(ctx, ux, uz, v) : null;
       this.wish.x = go ? go.x * go.v : ux * v;
       this.wish.z = go ? go.z * go.v : uz * v;
       this.dropLimit = drop;

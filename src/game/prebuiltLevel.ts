@@ -6,7 +6,7 @@
 // Anything else (another seed, ?test, the dev server, a missing / bad asset, ?nocache) builds the level in place exactly
 // as before: the fallback is today's path, so the worst case is today's load time.
 import type { Level } from '../core/contract';
-import { STRETCH_OF, type StretchRecord } from '../world/stretch';
+import { STRETCH_OF, type StretchRecord } from '../world/stretchRecord';
 import { levelOf } from './runSave';
 
 /** Asset format version: bump when the wrapper changes. */
@@ -42,7 +42,7 @@ export function countsOf(level: Level): PrebuiltCounts {
 }
 
 /** The file the build writes for `level` (the wrapper, as JSON). `level` must come from the same module graph as this
- *  file (`prebuiltBuild.ts`): another copy of `world/stretch` has its own `STRETCH_OF`, and its record is not found here. */
+ *  file (`prebuiltBuild.ts`): another copy of `world/stretchRecord` has its own `STRETCH_OF`, and its record is not found here. */
 export function prebuiltJson(level: Level): string {
   const file: PrebuiltFile = { format: PREBUILT_FORMAT, counts: countsOf(level), stretch: STRETCH_OF.get(level) ?? null, level };
   return JSON.stringify(file);
@@ -126,11 +126,12 @@ export const PREBUILT_DEADLINE_MS = 8000;
 
 /**
  * The level for this page: the prebuilt asset when one serves the query and loads cleanly, else `build()` (today's
- * path). Never throws for an asset problem: it logs one console line saying why, and builds.
+ * path). Never throws for an asset problem: it logs one console line saying why, and builds. `build` downloads the builder first
+ * (registry.ts chooseLevel); when that fails too there is no level, and its error is the caller's.
  */
 export async function loadLevel(
   q: URLSearchParams,
-  build: () => Level,
+  build: () => Level | Promise<Level>,
   assets: Readonly<Record<string, string>>,
   fetcher: (url: string, signal: AbortSignal) => Promise<{ ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer> }> = (u, signal) => fetch(u, { signal }),
   deadlineMs = PREBUILT_DEADLINE_MS,
@@ -165,5 +166,5 @@ export async function loadLevel(
       clearTimeout(timer);
     }
   }
-  return { level: build(), source: 'built' };
+  return { level: await build(), source: 'built' };
 }

@@ -14,7 +14,7 @@ import type { PostStretchJob } from '../ascent/journey';
 import { DECOR_SIZE } from '../metrics';
 import { FOREST_HUNT, inPolygon } from './forestHunt';
 import { heartWellPieces } from './heartWell';
-import { GRAVEYARD } from './mournersOn';
+import { GRAVEYARD, GRAVEYARD_HOLLOW, GRAVEYARD_OVAL } from './mournersOn';
 
 type XZ = readonly [x: number, z: number];
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -49,9 +49,9 @@ export const MOURNERS = {
   group: 7701,
   by: 'the mourners',
   /** the clearing: its middle, and half its size each way */
-  oval: { x: 98, z: 563, rx: 12, rz: 17 },
+  oval: GRAVEYARD_OVAL,
   /** the hollow in the rock: how far east its floor reaches, row by row [z, x] */
-  hollow: [[552, 112], [554, 116], [556, 118], [558, 122], [560, 122], [562, 122], [564, 122], [566, 122], [568, 118], [570, 116], [572, 114], [574, 112]] as readonly (readonly [z: number, x: number])[],
+  hollow: GRAVEYARD_HOLLOW,
   /** the hollow is there when its floor lies at most `rise` m over the clearing's middle */
   hollowTest: { at: [120, 562] as XZ, from: [98, 563] as XZ, rise: 1.5 },
   /** where the wisps rise */

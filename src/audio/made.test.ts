@@ -499,6 +499,40 @@ describe('what lasts', () => {
     expect(calls[1].glide * 3).toBeCloseTo(0.25);
   });
 
+  it('the held breath: a bigger fire for each charge, nothing that strikes as one more is loaded, and gone at once as he lets go or is hit', async () => {
+    const { audio, go } = await play();
+    const hold = (level: 1 | 2 | 3, progress = 1) => ({ fireCharge: { level, progress, holding: true } }) as Partial<CharacterView>;
+    const now = () => (['breath-charge', 'breath-charge-2', 'breath-charge-3'] as const).map((n) => Math.round(audio.lasting[n] * 10) / 10);
+    await vi.waitFor(() => { go(0.3, FAR_OFF, hold(1)); expect(now()).toEqual([1, 0, 0]); });
+    go(0.7, FAR_OFF, hold(2));
+    expect(now()).toEqual([0, 1, 0]);
+    go(0.7, FAR_OFF, hold(3));
+    expect(now()).toEqual([0, 0, 1]);
+    expect(audio.heard.map((h) => h.name).filter((n) => n.startsWith('breath') && !n.startsWith('breath-charge'))).toEqual([]);
+    go(0.3, FAR_OFF);
+    expect(now()).toEqual([0, 0, 0]);
+    const of = (n: 'breath-charge' | 'breath-charge-2' | 'breath-charge-3') => SOUNDS[n].level;
+    expect([of('breath-charge-2') - of('breath-charge'), of('breath-charge-3') - of('breath-charge-2')].every((d) => d >= 3)).toBe(true);
+    for (const w of ['ronin-draw', 'bow-draw', 'cast-charge', 'cast-light', 'warn-light', 'warn-heavy'] as const) expect(SOUNDS[w].level - of('breath-charge-3'), w).toBeGreaterThanOrEqual(6);
+  });
+
+  it('the breath he lets go steps back while a warning sounds', async () => {
+    const { e, ctx } = await engine(3);
+    const loud = (warned: boolean): number => {
+      let sum = 0;
+      for (let i = 0; i < 60; i++) {
+        ctx.currentTime += 5;
+        if (warned) e.play(cue('ronin-draw', 501));
+        e.play(cue('breath-out', ME, { own: true }));
+        sum += 20 * Math.log10(ctx.sources.at(-1)!.to!.gain.value);
+      }
+      return sum / 60;
+    };
+    const free = loud(false), warned = loud(true);
+    expect(free - warned).toBeGreaterThan(5);
+    expect(free - warned).toBeLessThan(7);
+  });
+
   it('stopped after two silent seconds, not before; needed again, begun again', async () => {
     const { go, loops, ctx, begun } = await play();
     go(1, FAR_OFF, { phased: true });
