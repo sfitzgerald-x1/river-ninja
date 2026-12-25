@@ -298,10 +298,10 @@ export function placeGardenGroups(level: Level): Battle {
       ...(g === 1 ? {} : { mains: g === 2 ? M.mains : g === 3 ? [3084] : N.mains, maxAlive: g === 3 ? A.maxAlive : g === 4 ? N.maxAlive : 16 }),
       // (WINTER: the reds after the entrance, a restore as the first blade falls, the lake 3 s after the second, and one more as the wraith has lost a life)
       ...(g === 4 ? { later: N.later, swell: N.swell, whitesUp: N.whitesUp } : {}),
-      // (AUTUMN: her fighters behind the wave, then three and three reds through the same gate, by the fallen or as the pagoda's archers are down. The whites one after another: one is up at a time, and the others would stand about. No refill: her wisps come for the fallen. It ends as spring and summer do,
+      // (AUTUMN: her fighters behind the wave, then three and three reds through the same gate, by the fallen or as the pagoda's archers are down, and three more as nine of the twelve are. The whites one after another: one is up at a time, and the others would stand about. No refill: her wisps come for the fallen. It ends as spring and summer do,
       // when she and every blade are down; the archers at their posts break off)
       ...(g === 3 ? { ends: 'all' as const, leaves: [...C[3].posted], later: [
-        ...A.second.reds.map((ids, i) => ({ ids: [...ids], from: ['autumn-door'], when: { kind: 'fallenCount' as const, ids: [...A.reds], count: A.second.redsAt[i], orAll: { ids: [...C[3].posted], afterSec: 0 } } })),
+        ...A.second.reds.map((ids, i) => ({ ids: [...ids], from: ['autumn-door'], when: i < 2 ? { kind: 'fallenCount' as const, ids: [...A.reds], count: A.second.redsAt[i], orAll: { ids: [...C[3].posted], afterSec: 0 } } : { kind: 'fallenCount' as const, ids: [...A.reds, ...A.second.reds.slice(0, i).flat()], count: A.second.redsAt[i] } })),
         ...[A.next, ...A.second.whites].map((id, i, all) => ({ ids: [id], from: ['autumn-door'], when: { kind: 'allFallen' as const, ids: i ? [all[i - 1]] : [...A.whites] } })),
       ] } : {}),
       // (SPRING: the Butcher leaps in as the opening's end (the user, 25 Dec) and fights from the first second; the lieutenant comes as he falls, and his fall restores the crowd once)

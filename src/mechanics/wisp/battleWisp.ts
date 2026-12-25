@@ -3,7 +3,7 @@
 // Every one rises IN THE PLAYER's PICTURE and at least 5 m from him, on the battle's ground, behind the wisp's own mark ('wispRise'). What each does
 // once it has risen is wisp.ts's (WispHost.garden: its full part in the battle).
 //
-// This file knows nothing of acts. Whoever runs the battle calls `start` in the step act 4 opens, `step` once per sim step from then on, `leaves` for whoever
+// The keeper names the act whose ground they keep to. Whoever runs the battle calls `start` as it opens, `step` once per sim step from then on, `leaves` for whoever
 // breaks off, `end` as the battle is won, and `reset` as it starts over. FALLEN means seen dead here (hp 0) after he was seen alive in this act, as in
 // enemies/battle.ts: one who is merely gone has not fallen.
 import type { Actor, Level, SimContext } from '../../core/contract';
@@ -84,7 +84,9 @@ export class GardenWisps implements WispFlock {
 
   constructor(level: Level, private readonly spec: GardenWispSpec) {
     const { groupId, spots, members, keeper } = spec, name = `[wisps] battle ${groupId}`;
-    const ground = battleOf(level, groupId)?.ground;
+    const battle = battleOf(level, groupId);
+    const actGround = keeper === undefined ? undefined : battle?.acts?.find((a) => a.keeper === keeper)?.ground;
+    const ground = actGround ?? battle?.ground;
     if (!ground) throw new Error(`${name} has no ground for its wisps`);
     const first = spots.slice(0, GARDEN_WISP.initialCount);
     if (first.length < GARDEN_WISP.initialCount) throw new Error(`${name}: ${first.length} spots for its first ${GARDEN_WISP.initialCount} wisps`);
@@ -98,6 +100,7 @@ export class GardenWisps implements WispFlock {
       id: keeper ?? members[0] ?? -1, // (whose they are: only that there is someone is ever read)
       battleGroup: groupId,
       garden: true,
+      actGround,
       alive: () => this.on,
       wispQuiet: () => false,
       plannedCuts: () => [],
