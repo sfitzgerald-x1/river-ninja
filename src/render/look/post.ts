@@ -379,6 +379,18 @@ export class LookPost {
           float bark=grove*(1.-smoothstep(13.,21.,z))*(1.-smoothstep(.05,.19,value));
           vec3 stain=clamp(color/max(.015,value),0.,1.5);
           color+=max(vec3(0.),paper-color)*airLight*mix(vec3(1.),.22*stain,bark);
+          if(eye.z < -282.){
+            float spr=(1.-smoothstep(-317.,-282.,eye.z))*(1.-smoothstep(16.,33.,abs(eye.x-60.)));
+            float safe=spr*smoothstep(.004,.047,base.g)*(1.-smoothstep(.4,.84,peak))*(1.-smoothstep(.12,.31,max(base.r-base.g,base.b-base.g)));
+            float hills=smoothstep(11.,48.,z)*(1.-smoothstep(65.,101.,z));
+            float flute=eye.x*.82+eye.z*.42+.74*eye.y;
+            float wave=ray.x*.82+ray.z*.42+.74*ray.y;
+            float reeds=.5+.5*sin(flute+wave*12.+.18*sin(stormTime*1.9));
+            vec2 slit=vec2(reeds,sin(flute*2.+wave*24.+.4));
+            float lightGate=smoothstep(.63,1.,slit.x)*(.7+.3*slit.y)*smoothstep(5.,17.,z)*(.26+.74*smoothstep(-.14,.18,ray.y));
+              color+=safe*(vec3(.233,.175,.018)*lightGate+vec3(.077,.079,.009)*hills);
+              color=mix(color,color*vec3(1.13,1.01,.81),spr*smoothstep(100.,160.,z));
+          }
           color=mix(color,beforeLight,flare);`:''}\n        }`);
     }
     if(look.fx.fog){

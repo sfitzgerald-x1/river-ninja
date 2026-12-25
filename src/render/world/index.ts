@@ -1,5 +1,7 @@
 import * as T from 'three';
 import { look } from '../look/state';
+import {bracken} from './bracken';
+import {clock,drift,morning} from './dawn';
 import { GHOST_LAYER, Sight } from '../ink/sight';
 import { LooseCover } from './looseCover';
 import { gorgeBanks, withNib } from '../ink/nib';
@@ -61,7 +63,7 @@ import { forecourt, paving } from './forecourt';
 import { drillYard } from './drillYard';
 import { audienceHall } from './audienceHall';
 import { kingWall } from './kingWall';
-import { watchTower } from './watchTower';
+import { watchCliff, watchTower } from './watchTower';
 import { watchWheel } from './watchWheel';
 import { sakuraWatch } from './sakuraWatch';
 import { bellMarker, FortRites } from './shrine';
@@ -112,6 +114,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private villageGates?: VillageGates;
   private bars?: CourtBars;
   private stables: T.Mesh[] = [];
+  private opening?:T.Group;
   private slopes:{group:T.Group;bounds:T.Box3}[]=[];
   private tracks?: SnowTracks;
   private snowBanks?: ReturnType<typeof snowBanks>;
@@ -423,6 +426,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const arches=cobbleBridges(walls,level.rivers);
     for(const span of arches.spans) batch(span.anchor.box.min,f=>f.litter(span.draw(),true));
     const watch=watchTower(walls);
+    if(watch) for(const s of watch.cliffs) this.root.add(watchCliff(s,wash));
     const rampart = kingWall(walls, terrain);
     if (rampart) this.root.add(rampart.mesh);
     // Only the thousand gates share this opening. Keep the original solid
@@ -542,6 +546,11 @@ export class InkWorldRenderer implements WorldRenderer {
     const stretch=STRETCH_OF.get(level);
     if(stretch) STRETCH_OF.set(forest,stretch);
     this.grove = new Grove(forest, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight,events);
+    if(morning()) {
+      this.opening=new T.Group();
+      this.opening.add(drift(terrain),bracken(this.grove.stems,terrain,paths,wash));
+      this.root.add(this.opening);
+    }
     look?.lightForest(renderer,this.grove.stems,stand?.roots);
     if(events) {
       // A short Phase step or a rescue can land inside our normal frame-motion tolerance.
@@ -863,6 +872,11 @@ export class InkWorldRenderer implements WorldRenderer {
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[], projectiles?: readonly ProjectileView[]) {
     this.tracks?.update(camera.position,time,dt,actors);
+    if(this.opening) {
+      clock.value=time;
+      const {x,z}=camera.position;
+      this.opening.visible=!!look?.enabled.value && z< -238 && z> -492 && Math.abs(x-60)<75;
+    }
     look?.bodies(actors);
     this.bars?.update(time);
     this.wheel?.update(time);
@@ -969,7 +983,7 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const item of resources) item.dispose();
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
     this.cover = [];
-    this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.hills = undefined; this.detailPairs = [];
+    this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.hills = undefined; this.opening=undefined; this.detailPairs = [];
     this.wheel=undefined;
     this.snowBanks=undefined;
     this.hearth = undefined; this.village=undefined; this.stables=[]; this.slopes=[]; this.tracks=undefined;
