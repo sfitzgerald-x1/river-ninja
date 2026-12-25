@@ -116,4 +116,23 @@ describe('SharedTurn.lull', () => {
     expect(at(1.0)).toBeGreaterThanOrEqual(1.0 - 1e-6);
     expect(at(1.0)).toBeLessThanOrEqual(1.0 + 3 * DT + 1e-6);
   });
+  it('the dial does not shorten the bows\' own pause: with lanes.gap 2.5 and lull 1.0 the next bow still waits 2.5 s after an arrow; without lanes.gap it is the dial\'s second at the most', () => {
+    const wait = (farGap?: number): number => {
+      const t = new SharedTurn({ gap: 2.0, lull: 1.0, lanes: { far: [1, 2], ...(farGap === undefined ? {} : { gap: farGap }) } });
+      let begun = NaN, ended = NaN;
+      for (let i = 0; i < 1200; i++) {
+        const now = i * FIXED_DT;
+        if (Number.isNaN(begun)) { if (t.ask(1, now, false, 1.2, now + 1.5)) { t.begin(1, now, now + 1.5); begun = now; } continue; }
+        if (Number.isNaN(ended) && now >= begun + 1.5 - 1e-9) { t.end(1, now); ended = now; }
+        if (t.ask(2, now, false, 1.2, now + 1.5)) return now - ended;
+      }
+      return NaN;
+    };
+    const own = wait(2.5), none = wait();
+    console.log(`[lull] the next bow after an arrow: lanes.gap 2.5 → ${own.toFixed(3)} s; no lanes.gap (battle's gap 2.0, lull 1.0) → ${none.toFixed(3)} s`);
+    expect(own).toBeGreaterThanOrEqual(2.5 - 1e-9);
+    expect(own).toBeLessThanOrEqual(2.5 + 2 * FIXED_DT + 1e-9);
+    expect(none).toBeGreaterThanOrEqual(1.0 - 1e-9);
+    expect(none).toBeLessThanOrEqual(1.0 + 2 * FIXED_DT + 1e-9);
+  });
 });

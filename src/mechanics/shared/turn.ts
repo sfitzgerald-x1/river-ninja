@@ -479,8 +479,9 @@ export class SharedTurn {
     if (h?.id !== id) return;
     lane.holder = null;
     const loosed = now >= h.due - EPS;
-    const gap = loosed && this.far?.lane === lane ? this.far.gap : this.spec.gap;
-    lane.freeAt = now + Math.min(gap, this.spec.lull ?? Infinity); // (lull: the pause never makes the fight wait longer than that)
+    // (lull: the pause never makes the fight wait longer than that. The bows' own pause, where a battle sets one, is set on purpose and stays)
+    const own = loosed && this.far?.lane === lane && this.spec.lanes?.gap !== undefined;
+    lane.freeAt = now + (own ? this.far!.gap : Math.min(this.spec.gap, this.spec.lull ?? Infinity));
     this.overAll = Math.max(this.overAll, now);
     if (loosed) {
       lane.overAt = now; // (called off before that, it has hit nobody)
