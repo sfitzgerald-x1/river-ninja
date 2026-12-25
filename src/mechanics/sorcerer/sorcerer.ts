@@ -330,7 +330,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   /** (benches, tests) */
   readonly stats = { /** spells that have left him. fan: every throw, a storm and a cage's last three too */ casts: { fan: 0, ring: 0 }, /** … of them storms (rains) */ storms: 0, /** … and cages that rose */ cages: 0, /** … and times he was gone before a blow landed */ warps: 0, deckWarps: 0, deckWarpNone: 0, safetyWarps: 0, safetyCastWarps: 0,
     windowSkipped: 0,
-    windowFireChecksMax: 0, stallWarps: 0, floorRings: 0, hiddenCharges: 0, starBlockedCharges: 0, castsBeyondRail: 0, ringsRunning: 0, volleysIntoCover: 0, volleysIntoCoverWay: 0, volleysIntoCoverCam: 0, shiftsBeforeVolley: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
+    windowFireChecksMax: 0,
+    windowCapUses: 0,
+    windowPhysQueriesMax: 0, stallWarps: 0, floorRings: 0, hiddenCharges: 0, starBlockedCharges: 0, castsBeyondRail: 0, ringsRunning: 0, volleysIntoCover: 0, volleysIntoCoverWay: 0, volleysIntoCoverCam: 0, shiftsBeforeVolley: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
 
   constructor(
     spawn: EnemySpawn,
@@ -1205,7 +1207,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.windowTotal += dt;
       const baseY = this.windowSpot ? this.windowSpot.y : this.floor(ctx, this.pos.x, this.pos.z);
       const atSpot = !this.windowSpot || distXZ(this.pos, this.windowSpot) <= 1.0;
-      if ((atSpot && this.pos.y - baseY <= 0.85) || this.windowTotal >= 4.0) this.windowLeft = Math.max(0, this.windowLeft - dt);
+      const reached = atSpot && this.pos.y - baseY <= 0.85;
+      if (!reached && this.windowTotal >= 4.0 && !this.windowCapped) { this.windowCapped = true; this.stats.windowCapUses++; }
+      if (reached || this.windowTotal >= 4.0) this.windowLeft = Math.max(0, this.windowLeft - dt);
       if (this.windowHpStart - this.health.hp >= this.health.max / 3 - 1e-6) this.windowLeft = 0;
       if (this.windowLeft <= 0) { this.windowSpot = null; this.windowTotal = 0; this.deckRelocFor = 0; }
     }
@@ -1671,7 +1675,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.ground!.inCanopy(this.pos.x, this.pos.y, this.pos.z)) return no('canopy');
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chestOf(p))) return no('line');
     if (this.windowLeft > 0) return no('window');
-    if (this.movesOn && this.deckCastSpot && (distXZ(this.pos, this.deckCastSpot) < 3.0 - 1e-6 || (this.deckY === null && distXZ(this.pos, P) < 8.5 - 1e-6))) return no('move');
+    const need85 = this.deckY === null && this.deckRelocFor < 1.5 - 1e-6 ? 8.5 : 4.5;
+    if (this.movesOn && this.deckCastSpot && (distXZ(this.pos, this.deckCastSpot) < 3.0 - 1e-6 || (this.deckY === null && distXZ(this.pos, P) < need85 - 1e-6))) return no('move');
     if (this.deckY !== null && !this.nearDeck(ctx, this.pos.x, this.pos.z)) return no('sight');
     if (this.deckY !== null && (distXZ(this.pos, p.pos) > 20 || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }))) return no('line');
     const picks = this.pickSpell(ctx, P);
@@ -2033,21 +2038,21 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const G = this.ground;
     if (!P || !G) return;
     const patches = fireField(ctx.physics).views();
-    let cands = 0;
+    let cands = 0, physQ = 0;
     const floorFor = (x: number, z: number, checkPath: boolean): number | null => {
       cands++;
       if (distXZ({ x, y: 0, z }, P) > 12.0 + 1e-6 || this.offSeason(ctx, x, z)) return null;
-      const gh = ctx.physics.groundHeight(x, z, P.y + 1.5);
+      physQ++; const gh = ctx.physics.groundHeight(x, z, P.y + 1.5);
       if (Math.abs(gh.y - P.y) > 1.0) return null;
       const elevated = gh.y > ctx.physics.terrainHeight(x, z) + 2.0;
       if (elevated) {
         for (const [ox, oz] of [[1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]]) {
-          if (Math.abs(ctx.physics.groundHeight(x + ox, z + oz, P.y + 1.5).y - gh.y) > 1.0) return null;
+          physQ++; if (Math.abs(ctx.physics.groundHeight(x + ox, z + oz, P.y + 1.5).y - gh.y) > 1.0) return null;
         }
       } else if (G.at(ctx, x, z) === null || G.bank(ctx, x, z)) {
         return null;
       }
-      if (ctx.physics.querySolids(bodyBox({ pos: { x, y: gh.y + 0.5, z }, radius: R, height: H })).length > 0) return null;
+      physQ++; if (ctx.physics.querySolids(bodyBox({ pos: { x, y: gh.y + 0.5, z }, radius: R, height: H })).length > 0) return null;
       // Captain 4edd9562 #1: landing spot must be free of other actor bodies (player or enemies).
       for (const a of ctx.actors) {
         if (a.id === this.id || !a.alive()) continue;
@@ -2098,12 +2103,14 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     }
     const checks = cands * patches.length;
     if (checks > this.stats.windowFireChecksMax) this.stats.windowFireChecksMax = checks;
+    if (physQ > this.stats.windowPhysQueriesMax) this.stats.windowPhysQueriesMax = physQ;
     if (!best) {
       this.stats.windowSkipped++;
       return;
     }
     this.windowLeft = 2.0;
     this.windowTotal = 0;
+    this.windowCapped = false;
     this.windowHpStart = this.health.hp;
     this.windowSpot = { x: best.x, y: best.y, z: best.z };
   }
@@ -2130,7 +2137,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         this.deckRelocFor = 0;
         return false;
       }
-    } else if (distXZ(this.pos, P) >= 8.5 && (moved >= 8.5 - 1e-6 || (moved >= 3.5 - 1e-6 && this.restLeft <= 0.15))) {
+    } else if (distXZ(this.pos, P) >= (this.deckRelocFor < 1.5 - 1e-6 ? 8.5 : 4.5) && (moved >= 8.5 - 1e-6 || (moved >= 3.5 - 1e-6 && this.restLeft <= 0.15))) {
       this.deckRelocFor = 0;
       return false;
     }
@@ -2653,6 +2660,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private windowSpot: Vec3 | null = null;
   private windowTotal = 0;
   private windowHpStart = 0;
+  private windowCapped = false;
   /** (Lead 126e337f, deckY only) s blocked (vel < 0.3) while holding a heading -> pick fresh deckGlide bearing at 0.6 s. */
   private deckBlockedFor = 0;
   private deckCruiseUntil = -Infinity;

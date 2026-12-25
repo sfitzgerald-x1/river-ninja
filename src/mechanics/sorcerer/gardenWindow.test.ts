@@ -115,7 +115,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     let maxMoveBetween = 0;
     let prevCastPos: Vec3 | null = null;
     let wasCharge = false;
-    let outsideAnchor = { ...s.pos }, outsideStill = 0, maxOutsideStill = 0;
+    let outsideAnchor = { ...s.pos }, outsideStill = 0, maxOutsideStill = 0, noCastRun = 0, maxNoCast = 0;
     for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
       const yaw = yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z });
       const d = distXZ(w.player.pos, s.pos);
@@ -141,6 +141,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
           if (outsideStill > maxOutsideStill) maxOutsideStill = outsideStill;
         } else { outsideAnchor = { ...s.pos }; outsideStill = 0; }
       }
+      if (act === 'charge' || act === 'cast') noCastRun = 0; else { noCastRun += FIXED_DT; if (noCastRun > maxNoCast) maxNoCast = noCastRun; }
       if (act === 'charge' && !wasCharge) {
         if (prevCastPos) {
           const mv = distXZ(s.pos, prevCastPos);
@@ -152,13 +153,14 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
       wasCast = act === 'cast';
       wasCharge = act === 'charge';
     }
-    console.log(`[gardenWindow] (c) 60 s foot chase: casts=${casts}, minLowInSwordReach=${minLowPerCast.toFixed(2)}s, castMove=[${minMoveBetween.toFixed(2)}, ${maxMoveBetween.toFixed(2)}]m, maxOutsideStill=${maxOutsideStill.toFixed(2)}s, maxFireChecks=${s.stats.windowFireChecksMax}`);
+    console.log(`[gardenWindow] (c) 60 s foot chase: casts=${casts}, minLowInSwordReach=${minLowPerCast.toFixed(2)}s, castMove=[${minMoveBetween.toFixed(2)}, ${maxMoveBetween.toFixed(2)}]m, maxOutsideStill=${maxOutsideStill.toFixed(2)}s, maxNoCast=${maxNoCast.toFixed(2)}s, maxFireChecks=${s.stats.windowFireChecksMax}, maxPhysQ=${s.stats.windowPhysQueriesMax}, capUses=${s.stats.windowCapUses}`);
     expect(casts).toBeGreaterThanOrEqual(4);
     expect(minLowPerCast, '>= 0.8 s in sword reach after every cast').toBeGreaterThanOrEqual(0.8);
     expect(minMoveBetween, 'consecutive casts differ by >= 3.0 m').toBeGreaterThanOrEqual(2.9);
     // When chased on foot, keepAway/hasRoom may back away further; post-window move-on itself is capped at <= 8.5 m in stepDeckReloc.
-    expect(maxMoveBetween, 'does not cross the entire lawn (> 28 m)').toBeLessThanOrEqual(45.0);
+    expect(maxMoveBetween, 'does not cross the entire lawn (> 28 m)').toBeLessThanOrEqual(28.0);
     expect(maxOutsideStill, '<= 6 s on one spot outside windows').toBeLessThanOrEqual(6.0);
+    expect(maxNoCast, 'longest stretch without a cast <= 11 s').toBeLessThanOrEqual(11.0);
   });
 
   it('(d) view().castPhase === "land" is up for exactly the steps he is in the window (Lead 6f23b7ae #1)', () => {
@@ -238,7 +240,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
       }
       wasCast = act === 'cast';
     }
-    console.log(`[gardenWindow] (f) 10.5 m tower top (60 s): casts=${casts}, goodWindows=${goodWindows}/${casts}, skipped=${s.stats.windowSkipped}`);
+    console.log(`[gardenWindow] (f) 10.5 m tower top (60 s): casts=${casts}, goodWindows=${goodWindows}/${casts}, skipped=${s.stats.windowSkipped}, capUses=${s.stats.windowCapUses}, maxPhysQ=${s.stats.windowPhysQueriesMax}`);
     expect(casts).toBeGreaterThanOrEqual(3);
     expect(goodWindows * 3, 'at least 2 of every 3 casts give >= 0.8 s in sword reach on tower top').toBeGreaterThanOrEqual(casts * 2);
   });
