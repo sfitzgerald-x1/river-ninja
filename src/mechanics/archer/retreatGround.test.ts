@@ -84,4 +84,28 @@ describe('battle archer retreat stays on the active act ground (Lead 64d6f7b4)',
     expect(a.retreatGroundRefused, 'act-ground guard fired during repositioning').toBeGreaterThan(0);
     expect(draws.length, 'finds a line on active ground and shoots').toBeGreaterThan(0);
   });
+
+  it('refused repeatedly at the active act ground edge: draws or jabs within 2.5 s of the first refusal (never spins in place)', T, () => {
+    const B = { groupId: 754, gap: 0.4, ground: FULL_GROUND };
+    const L: Level = { ...flatLevel(), battles: [B] };
+    // Player stands 3 m south of her right at the north edge z = 1.9 so every retreat & reposition north is refused
+    const sp = archerSpawn(9874, at(0, 0, 1.8), Math.PI, { groupId: 754 });
+    const w = arena([sp], at(0, 0, -1.2), { level: L, player: 'stub' });
+    setActiveActGround(w.sim.physics, 754, ACT_GROUND);
+    const a = w.archers[0];
+    w.run(0.05);
+    w.alertAll();
+    let firstRefusalAt = Infinity, firstActionAt = Infinity;
+    w.run(5.0, undefined, () => {
+      Object.assign(w.player.pos, at(a.pos.x, 0, a.pos.z - 3.0));
+      w.alertAll();
+      if (a.retreatGroundRefused > 0 && firstRefusalAt === Infinity) firstRefusalAt = w.sim.time;
+      const act = w.events('enemyTelegraph', (q) => q.enemyId === 9874 && (q.kind === 'shoot' || q.kind === 'jab'))[0];
+      if (act && firstActionAt === Infinity) firstActionAt = w.sim.time;
+    });
+    const delta = firstActionAt - firstRefusalAt;
+    console.log(`[retreat-ground] repeated edge refusal: firstRefusalAt=${firstRefusalAt.toFixed(2)}s, firstActionAt=${firstActionAt.toFixed(2)}s, delta=${delta.toFixed(2)}s, refused=${a.retreatGroundRefused}`);
+    expect(firstRefusalAt, 'refusal fired').toBeLessThan(1.0);
+    expect(delta, 'draws or jabs within 2.5 s of first refusal').toBeLessThanOrEqual(2.5);
+  });
 });
