@@ -22,7 +22,7 @@ PEAK = -3.0  # dBFS, of the decoded file
 OFF = 1.0  # dB, how far the loudness may be off
 QUIET_START = 0.005  # s
 LONGEST = 2.3  # s (the sorcerer gathers his storm)
-ALL = 1_000_000  # bytes (while the page has versions to choose from)
+ALL = 1_500_000  # bytes (fetched only once the player is there: gates, Phase, Berserk, shrine and cries are long)
 SILENCE = 10 ** (-50 / 20)  # the game looks for the start with the same threshold …
 MARGIN = 0.25  # s of the round before and after it in the file of a loop: decoders may put silence first, and the game loops from inside it (engine.ts, LOOP_FROM)
 LOOPS_ALL = 1_500_000  # bytes
@@ -226,12 +226,27 @@ GIVEN = {
     "petal-swell": ("a", -5, 1.0, 0.02),
     "petal-wave": ("a", -8, 2.0, 0.2),
     "breath-out": ("b", -12, 1.0, 0.2),
+    "phase-out": ("b", -20, 0.22, 0.05),
+    "phase-in": ("b", -20, 0.25, 0.06),
+    "phase-still": ("b", -20, 0.65, 0.15),
+    "bar-lift": ("b", -9, 1.25, 0.2),
+    "gate-swing": ("b", -12, 0.95, 0.05),
+    "gate-shut": ("b", -7, 0.85, 0.2),
+    "gate-open": ("b", -9, 1.5, 0.3),
+    "berserk-start": ("a", -14, 0.75, 0.15),
+    "breath-burst": ("a", -6, 0.9, 0.25),
+    "shrine": ("b", -14, 1.65, 0.4),
+    "cry-player": ("b", -14, 0.65, 0.1),
+    "cry-king": ("a", -6, 1.45, 0.2),
 }
 
 
 # What lasts, in a file of its own that the game fetches after the first: <raw folder>/openai/<sound>/<letter>/loop.wav, exactly one round whose end runs on
 # into its beginning. sound: letters, dB to the ear against the steel. One letter: chosen; it is "a" in the game.
 LOOPS = {
+    "berserk-on": ("a", -22),
+    "phase-on": ("a", -24),
+    "breath-charge": ("b", -20),
     "stream": ("b", -29),
     "river": ("b", -29),
     "waterfall-near": ("b", -24),
