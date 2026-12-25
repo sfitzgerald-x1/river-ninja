@@ -37,7 +37,7 @@ class HallProbe extends Waymarks {
   private readonly triangles: T.Triangle[] = [];
   protected override recordRoof(start: number, extent?: T.Vector2) {
     super.recordRoof(start, extent);
-    const vertex = (i: number) => new T.Vector3().fromArray(this.points, this.indices[i] * 3);
+    const vertex = (i: number) => new T.Vector3().fromArray(this.points.data, this.indices.data[i] * 3);
     for (let i = start; i < this.indices.length; i += 3) {
       this.triangles.push(new T.Triangle(vertex(i), vertex(i + 1), vertex(i + 2)));
     }

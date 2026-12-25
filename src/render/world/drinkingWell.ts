@@ -71,8 +71,8 @@ class WellPieces extends Forms {
     // (r=1.35). Taper the ribs, tiles and gable boards together, so the
     // tile courses still meet and the full copper-capped ridge stays put.
     for(let i=start;i<this.points.length;i+=3) {
-      const cut=Math.max(0,Math.abs(this.points[i])-.5);
-      this.points[i+2]*=1-.84*cut;
+      const cut=Math.max(0,Math.abs(this.points.data[i])-.5);
+      this.points.data[i+2]*=1-.84*cut;
     }
     this.box(iron,0,3.521,0,.206,.158,2.63);
     for(const s of [-1,1]) this.box(copper,0,3.516,1.31*s,.225,.146,.065);
