@@ -298,6 +298,10 @@ export class WandererActor implements EnemyActor {
   private entrance: { from: Vec3; to: Vec3; t: number; walkDur: number; totalDur: number; speed: number; yaw: number } | null = null;
   /** (a battle in acts) When each mate last had a warning open, by his id (`mayThrow`). */
   private mateWarnAt = new Map<number, number>();
+  /** Cached `Battle.acts` flag: read once on first update so non-act ronins pay nothing per step. */
+  private acts: boolean | null = null;
+  /** Last `ctx.time` when `walkLinks` queried `nav.route` (throttled to at most once per second). */
+  private walkLinkAt = -Infinity;
   /** (benches, tests) How often a way of walk links took the place of one the planner had not found (`walkLinks`): 0 outside a battle in acts. */
   static navFallbacks = 0;
   static resetNavFallbacks(): void {
@@ -454,6 +458,7 @@ export class WandererActor implements EnemyActor {
     releaseId(ctx, this);
     this.retired = this.left = true;
     this.mateWarnAt.clear();
+    this.walkLinkAt = -Infinity;
     this.squad = null;
     this.unlisten?.();
     this.unlisten = null;
@@ -917,14 +922,19 @@ export class WandererActor implements EnemyActor {
     this.showSign(ctx);
     this.settleTurn(ctx);
   }
-  /** Is his battle one in acts (Battle.acts)? */
+  /** Is his battle one in acts (Battle.acts)? Read once on first update. */
   private inActs(ctx: SimContext): boolean {
-    return !!ctx.level.battles?.some((b) => b.groupId === this.groupId && (b.acts?.length ?? 0) > 0);
+    if (this.acts === null) this.acts = !!ctx.level.battles?.some((b) => b.groupId === this.groupId && (b.acts?.length ?? 0) > 0);
+    return this.acts;
   }
-  /** Whose warning is open on this step (`mayThrow`). */
+  /** Whose warning is open on this step (`mayThrow`), limited to mates within `clearOf` on the player's level before calling `view()`. */
   private watchMates(ctx: SimContext): void {
+    const p = ctx.player;
+    if (!p || !p.alive()) return;
+    const r = W.flee.clearOf;
     for (const a of ctx.actors) {
       if (a === this || !a.alive() || a.faction !== this.faction) continue;
+      if (distXZ(a.pos, p.pos) > r || Math.abs(a.pos.y - p.pos.y) > AI.sameLevel) continue;
       const v = a.view?.() as { telegraph?: unknown } | null | undefined;
       if (v?.telegraph) this.mateWarnAt.set(a.id, ctx.time);
     }
@@ -943,6 +953,7 @@ export class WandererActor implements EnemyActor {
     this.chase = this.hop = this.aside = this.cover = this.round = this.fury = this.spot = this.bolt = null;
     this.path = this.prog = this.plan = this.perch = this.stim = this.bodyAt = null;
     this.mateWarnAt.clear();
+    this.walkLinkAt = -Infinity;
     this.asideDone = true; // (this is how he comes into the fight: no step aside after it)
     this.astray = this.ground !== null; // (nor a run back, if it ends outside his own boxes)
     this.pushing = this.topExit = this.jumpWish = this.signHidden = false;
@@ -3005,6 +3016,8 @@ export class WandererActor implements EnemyActor {
   /** A WAY ON FOOT THE PLANNER HAS NOT FOUND (a battle in acts: up onto the winter bridge): the reds' graph from the solid he stands on to the
    *  one under `floor`, taken only if every link of it is walked. From bare ground there is none: the graph has no walk link off the terrain. */
   private walkLinks(ctx: SimContext, goal: Vec3, floor: Vec3): void {
+    if (ctx.time - this.walkLinkAt < 1) return;
+    this.walkLinkAt = ctx.time;
     const nav = navFor(ctx.physics);
     const from = supportAt(ctx.physics, this.pos.x, this.pos.z, this.pos.y + 0.5).id;
     const to = supportAt(ctx.physics, floor.x, floor.z, floor.y + 0.5).id;
