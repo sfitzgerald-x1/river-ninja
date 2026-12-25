@@ -323,6 +323,8 @@ export interface Zone {
  * The river: a centreline polyline in x/z with a width per point and a water surface height per point.
  * Shallow water (depth < 0.8 m) slows the player and splashes; sprinting across it skims. Deeper parts are also
  * covered by 'deepWater' zones. The terrain heightfield carves the riverbed below the surface.
+ * Whoever changes a point or a width IN PLACE after a `PhysicsWorld` has been asked about the level calls its `riversChanged()`:
+ * it files the rivers in squares. A new river, a new or longer or shorter array and any surface height are seen without it.
  */
 export interface River {
   /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
