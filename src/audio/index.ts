@@ -73,6 +73,14 @@ export function createAudio(o: {
   const arrive = (): void => {
     if (portals.length) engine.arrive(portals.splice(0));
   };
+  /** The one who is about to appear does not: he is dead, called back, or his fight begins anew. (Of nobody else is this asked) */
+  const callsOff = <K extends Listened>(type: K, e: GameEvents[K], over: number | null): boolean => {
+    const { owner } = portals[0];
+    if (type === 'playerRespawn') return true;
+    if (type === 'teleportCancelled') return (e as GameEvents['teleportCancelled']).actorId === owner;
+    if (type === 'battleReset') return o.level.spawns.enemies.some((s) => s.id === owner && s.groupId === (e as GameEvents['battleReset']).groupId);
+    return over === owner && listener.dies();
+  };
   const listen = <K extends Listened>(type: K): (() => void) =>
     o.events.on(type, (e) => {
       try {
@@ -80,6 +88,7 @@ export function createAudio(o: {
         const over = listener.over();
         if (over !== null) engine.hush(over, listener.dies());
         // an enemy who appears may do so in several places, told one by one: they are heard once it is known how many (the first looks like any other)
+        if (portals.length && callsOff(type, e, over)) portals.length = 0;
         const portal = type === 'teleport' ? (e as GameEvents['teleport']).portalId ?? 0 : 0;
         const appears = type === 'teleport' && cue !== null && !cue.his;
         if (!(appears && portal > 0 && portals[0]?.owner === cue.owner)) arrive();
@@ -120,7 +129,7 @@ export function createAudio(o: {
       }
       try {
         // (feet without a view: nobody can tell what they stand on, so his events go on)
-        arrive();
+        if (!paused) arrive(); // (the game stands still: who appears goes on doing so after it)
         listener.look(me, me !== undefined && feet !== undefined);
         if (paused) return;
         for (let blow = listener.strike(); blow; blow = listener.strike()) engine.play(blow);

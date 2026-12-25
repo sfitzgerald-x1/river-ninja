@@ -30,7 +30,7 @@ export interface Cue {
 
 export const LISTENED = [
   'footstep', 'dodge', 'jump', 'land', 'swipe', 'chargeRelease', 'hit', 'deflect', 'throw', 'projectileImpact',
-  'enemyTelegraph', 'awareness', 'battleReset', 'playerRespawn', 'barredGate', 'barredGateShut', 'gate', 'abilityUsed', 'teleport',
+  'enemyTelegraph', 'awareness', 'battleReset', 'playerRespawn', 'barredGate', 'barredGateShut', 'gate', 'abilityUsed', 'teleport', 'teleportCancelled',
   'groundTell', 'groundTellMove', 'groundTellLit', 'checkpoint', 'heal', 'bossPhase',
 ] as const satisfies readonly (keyof GameEvents)[];
 export type Listened = (typeof LISTENED)[number];
@@ -482,6 +482,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       c.after = e.duration; // both are said at once; he is there when it is over
       return c;
     },
+    teleportCancelled: () => null, // (only one that is not heard yet is taken back: `createAudio`)
     // A shrine. So far the player says `checkpoint` only of the plain ones, which nobody sees: they are silent. What the game says of a shrine
     // is the `heal` of its first reach, if he was hurt. Should it say both one day, they are one sound (the same owner in the same moment).
     checkpoint: (e) => (o.level.checkpoints.some((c) => c.id === e.id && c.shrine) ? cue('shrine', e.pos, o.playerId(), false) : null),

@@ -746,6 +746,33 @@ describe('what the engine does with it', () => {
     expect(names()).toHaveLength(6);
   });
 
+  describe('one who is about to appear', () => {
+    const appears = async () => {
+      const it = await play({ class: 'phantom' });
+      it.events.emit('teleport', { actorId: 501, phase: 'appear', from: v3(), to: v3(2, 0, 4), duration: 0.5 });
+      return it;
+    };
+    const kill = (targetId: number): GameEvents['hit'] => ({ attackerId: ME, targetId, pos: v3(), damage: 9, kind: 'swipe', dir: up, killed: true, heavy: false });
+    it.each([
+      ['dies', 'hit', kill(501), false], ['is called back', 'teleportCancelled', { actorId: 501, pos: v3(), reason: 'hit' }, false],
+      ['begins his fight anew', 'battleReset', { groupId: 1, posts: [] }, false], ['has lost him to a new start', 'playerRespawn', { pos: v3() }, false],
+      ['sees another one die', 'hit', kill(777), true], ['sees another one called back', 'teleportCancelled', { actorId: 777, pos: v3(), reason: 'hit' }, true],
+      ['sees another group begin anew', 'battleReset', { groupId: 99, posts: [] }, true],
+    ] as const)('and %s in the same step', async (_, type, e, heard) => {
+      const { events, a, names } = await appears();
+      events.emit(type, e as never);
+      a.frame(camera(), false);
+      expect(names().includes('phase-in')).toBe(heard);
+    });
+    it('waits while the game stands still', async () => {
+      const { a, names } = await appears();
+      a.frame(camera(), true);
+      expect(names()).toEqual([]);
+      a.frame(camera(), false);
+      expect(names()).toEqual(['phase-in']);
+    });
+  });
+
   it('within two seconds after his shout his blow on the player is heard all the same, and nothing else generated of him; after them, from another one, or if he never shouted, that is too', async () => {
     const strike: GameEvents['hit'] = { attackerId: 501, targetId: ME, pos: v3(), damage: 1, kind: 'enemySlash', dir: up, killed: false, heavy: false };
     const alert: GameEvents['awareness'] = { enemyId: 501, pos: v3(3, 0, 4), level: 'alert' };

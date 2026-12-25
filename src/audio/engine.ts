@@ -292,7 +292,8 @@ export class Engine {
     const first = sound.first === true;
     const his = cue.his ?? cue.own;
     if (sound.apart && !his) return this.arrive([cue]);
-    /** His own arrival is always heard. */
+    /** His own arrival is heard also when all `VOICES` are taken. (Not if warnings held every place there is: a running one is never cut off for it, and there are
+     *  never so many enemies.) */
     const surely = sound.apart === true;
 
     const dx = cue.x - this.px;
