@@ -113,9 +113,33 @@ const newGroundTop = (): GroundTop => ({ y: 0, solid: false, trunk: false, yOthe
 /** The ground sample groundTop reads its physics query into (read before the next query). */
 const GT_SAMPLE: { y: number; solid: Solid | null } = { y: 0, solid: null };
 
+/** What a height can be asked of: the world, or the solids near a stretch of a way (GroundNear). */
+export type GroundAsked = Pick<PhysicsWorld, 'groundHeight'>;
+/** THE GROUND NEAR A STRETCH: `fetch` asks the world once for all solids within `m` of the straight way between two points, and `groundHeight` answers from them
+ *  as the world would. Good for that stretch, in this step. */
+export class GroundNear implements GroundAsked {
+  private phys: PhysicsWorld | null = null;
+  private readonly solids: Solid[] = [];
+  private n = 0;
+  private readonly box: Box3 = { min: { x: 0, y: -1e6, z: 0 }, max: { x: 0, y: 1e6, z: 0 } };
+  fetch(phys: PhysicsWorld, x0: number, z0: number, x1: number, z1: number, m: number): void {
+    const { min, max } = this.box;
+    min.x = Math.min(x0, x1) - m;
+    min.z = Math.min(z0, z1) - m;
+    max.x = Math.max(x0, x1) + m;
+    max.z = Math.max(z0, z1) + m;
+    this.phys = phys;
+    this.n = phys.queryInto(this.box, this.solids);
+  }
+  groundHeight(x: number, z: number, fromY: number, out: { y: number; solid: Solid | null } = { y: 0, solid: null }): { y: number; solid: Solid | null } {
+    out.y = this.phys!.groundHeightAmong(this.solids, this.n, x, z, fromY, out);
+    return out;
+  }
+}
+
 /** Highest surface under a ninja footprint centred at x/z (centre + 4 corners) at or below `fromY`, and whether a solid
  *  made it. Pass `out` to have it filled and returned instead of a new object (the hot callers below each own one). */
-export function groundTop(phys: PhysicsWorld, x: number, z: number, fromY: number, out?: GroundTop): GroundTop {
+export function groundTop(phys: GroundAsked, x: number, z: number, fromY: number, out?: GroundTop): GroundTop {
   let y = -Infinity;
   let solid = false;
   let trunk = false;

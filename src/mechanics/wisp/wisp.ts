@@ -21,10 +21,11 @@
 //    (`groundTellCancel`). One wisp winds up or dashes at a time; the cut lands under the squad's slash spacing; no
 //    windup starts while his string or feint is live or during the beat, and a charge whose cut would fall within the
 //    slash spacing of one of his planned cuts is called off.
-import type { Actor, AnimState, CharacterView, HitInfo, HitResult, SimContext } from '../../core/contract';
+import type { Actor, AnimState, CharacterView, HitInfo, HitResult, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { clamp, closestPointOnBox, distXZ, forwardFromYaw } from '../../core/math';
+import { solidOverlaps } from '../../core/physics';
 import { hazardAt, type Squad } from '../enemies';
 import { TACTICS } from '../enemies/tactics';
 import { intervalAllows } from '../phantom';
@@ -133,40 +134,64 @@ type Seq = 'rise' | 'hover' | 'windup' | 'dash' | 'cut' | 'recover' | 'dissolve'
 /** Can a wisp's body be at `p` (feet on the ground under it)? In the court, on real ground (never a trunk or ward top),
  *  its body clear of solids, no hazard, no kill volume, no deep water. */
 /** No solid's BOX overlaps `b` (a cylinder counted by its box: the conservative reading; 2 mm of skin) and no terrain rises into it. */
-export function clearOf(ctx: SimContext, b: Box3): boolean {
+export function clearOf(ctx: SimContext, b: Box3, near?: Near): boolean {
   // (physics forgives a millimetre of overlap; a wisp's clearance does not: 2 mm of skin on every side)
   const k: Box3 = { min: { x: b.min.x - SKIN, y: b.min.y, z: b.min.z - SKIN }, max: { x: b.max.x + SKIN, y: b.max.y, z: b.max.z + SKIN } };
-  if (!ctx.physics.isFree(k)) return false;
+  if (!(near ? ctx.physics.isFreeAmong(near.solids, near.n, k) : ctx.physics.isFree(k))) return false;
   // (querySolids reads a cylinder by its round shape: ask a wider box, then test each candidate's BOX)
   const wide: Box3 = { min: { x: k.min.x - 0.5, y: k.min.y, z: k.min.z - 0.5 }, max: { x: k.max.x + 0.5, y: k.max.y, z: k.max.z + 0.5 } };
-  for (const q of ctx.physics.querySolids(wide)) {
-    const o = q.box;
-    if (o.min.x < k.max.x && o.max.x > k.min.x && o.min.y < k.max.y && o.max.y > k.min.y && o.min.z < k.max.z && o.max.z > k.min.z) return false;
+  const list = near ? near.solids : ctx.physics.querySolids(wide), n = near ? near.n : list.length;
+  for (let i = 0; i < n; i++) {
+    const o = list[i].box;
+    if (o.min.x < k.max.x && o.max.x > k.min.x && o.min.y < k.max.y && o.max.y > k.min.y && o.min.z < k.max.z && o.max.z > k.min.z && (!near || solidOverlaps(list[i], wide))) return false;
   }
   return true;
 }
 const SKIN = 0.002;
-export function ghostSpotOk(ctx: SimContext, host: WispHost, p: Vec3): boolean {
+/** The solids near a piece of a lane, fetched once for all its samples (one every 4 cm). Good for that piece, in this step. */
+export interface Near {
+  readonly solids: Solid[];
+  n: number;
+}
+const NEAR: Near = { solids: [], n: 0 };
+const NEAR_BOX: Box3 = { min: { x: 0, y: -1e6, z: 0 }, max: { x: 0, y: 1e6, z: 0 } };
+/** All solids within `m` of the straight way between two points, and as far beyond it as `clearOf` looks. */
+function nearWay(ctx: SimContext, x0: number, z0: number, x1: number, z1: number, m: number): Near {
+  const r = m + 0.5 + SKIN + 0.01;
+  NEAR_BOX.min.x = Math.min(x0, x1) - r;
+  NEAR_BOX.min.z = Math.min(z0, z1) - r;
+  NEAR_BOX.max.x = Math.max(x0, x1) + r;
+  NEAR_BOX.max.z = Math.max(z0, z1) + r;
+  NEAR.n = ctx.physics.queryInto(NEAR_BOX, NEAR.solids);
+  return NEAR;
+}
+const G: { y: number; solid: Solid | null } = { y: 0, solid: null };
+function ground(ctx: SimContext, near: Near | undefined, x: number, z: number, fromY: number): { y: number; solid: Solid | null } {
+  if (!near) return ctx.physics.groundHeight(x, z, fromY, G);
+  G.y = ctx.physics.groundHeightAmong(near.solids, near.n, x, z, fromY, G);
+  return G;
+}
+export function ghostSpotOk(ctx: SimContext, host: WispHost, p: Vec3, near?: Near): boolean {
   if (!host.wispInCourt(p)) return false;
-  const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.2);
+  const g = ground(ctx, near, p.x, p.z, p.y + 0.2);
   if (!Number.isFinite(g.y) || Math.abs(g.y - p.y) > 0.15) return false;
   if (isUnstandableTop(g.solid)) return false;
   if (onCapAt(ctx.physics, p.x, g.y, p.z, WISP.radius, WISP.height)) return false; // (#470: the full footprint on a slideTop cap — the shared probe, not the centre sample)
   const R = WISP.radius;
   // (it hovers: anything up to overStep under any part of it is passed over — only its body above that must be clear)
   const box: Box3 = { min: { x: p.x - R, y: p.y + WISP.overStep, z: p.z - R }, max: { x: p.x + R, y: p.y + WISP.height - 0.05, z: p.z + R } };
-  if (!clearOf(ctx, box)) return false;
+  if (!clearOf(ctx, box, near)) return false;
   if (hazardAt(ctx.physics, p) || ctx.physics.inZone(box, 'killVolume') || ctx.physics.inZone(box, 'deepWater')) return false;
   return true;
 }
 
 /** The ground a drifting wisp would hover over at (x, z), coming from feet height `fromY`: the highest support no more
  *  than WISP.overStep above it, its body clear there. Null = blocked (a taller piece, a hazard, out of the court). */
-export function ghostStep(ctx: SimContext, host: WispHost, fromY: number, x: number, z: number): Vec3 | null {
-  const g = ctx.physics.groundHeight(x, z, fromY + WISP.overStep + 0.05);
+export function ghostStep(ctx: SimContext, host: WispHost, fromY: number, x: number, z: number, near?: Near): Vec3 | null {
+  const g = ground(ctx, near, x, z, fromY + WISP.overStep + 0.05);
   if (!Number.isFinite(g.y) || fromY - g.y > 3) return null;
   const p = { x, y: g.y, z };
-  return ghostSpotOk(ctx, host, p) ? p : null;
+  return ghostSpotOk(ctx, host, p, near) ? p : null;
 }
 
 /** Its body's box with its feet at `p` (from its overStep clearance up: anything lower under it is hovered over). */
@@ -176,7 +201,7 @@ function bodyBox(p: Vec3): Box3 {
 }
 /** Its body SWEPT from `from` to `to` touches no solid taller than its clearance: the box enclosing its body at both
  *  ends of every piece of ≤ SWEEP m (conservative: it contains the true swept volume). */
-export function sweptBodyClear(ctx: SimContext, from: Vec3, to: Vec3): boolean {
+export function sweptBodyClear(ctx: SimContext, from: Vec3, to: Vec3, near?: Near): boolean {
   const n = Math.max(1, Math.ceil(distXZ(from, to) / SWEEP));
   let p0 = from;
   for (let k = 1; k <= n; k++) {
@@ -190,7 +215,7 @@ export function sweptBodyClear(ctx: SimContext, from: Vec3, to: Vec3): boolean {
     let gy = p0.y;
     for (let i = 1; i < m; i++) {
       const u = i / m;
-      const g = ctx.physics.groundHeight(p0.x + (p1.x - p0.x) * u, p0.z + (p1.z - p0.z) * u, gy + WISP.overStep + 0.05);
+      const g = ground(ctx, near, p0.x + (p1.x - p0.x) * u, p0.z + (p1.z - p0.z) * u, gy + WISP.overStep + 0.05);
       if (!Number.isFinite(g.y)) return false;
       gy = g.y;
       low = Math.min(low, g.y);
@@ -199,17 +224,19 @@ export function sweptBodyClear(ctx: SimContext, from: Vec3, to: Vec3): boolean {
       min: { x: Math.min(b0.min.x, b1.min.x), y: low + WISP.overStep, z: Math.min(b0.min.z, b1.min.z) },
       max: { x: Math.max(b0.max.x, b1.max.x), y: Math.max(b0.max.y, b1.max.y), z: Math.max(b0.max.z, b1.max.z) },
     };
-    if (!clearOf(ctx, u)) return false;
+    if (!clearOf(ctx, u, near)) return false;
     p0 = p1;
   }
   return true;
 }
 /** A drift / dash step from `from` toward (x, z): the ghostStep there AND its body swept clear on the way. */
-export function ghostMove(ctx: SimContext, host: WispHost, from: Vec3, x: number, z: number): Vec3 | null {
-  const q = ghostStep(ctx, host, from.y, x, z);
-  return q && sweptBodyClear(ctx, from, q) ? q : null;
+export function ghostMove(ctx: SimContext, host: WispHost, from: Vec3, x: number, z: number, near?: Near): Vec3 | null {
+  const q = ghostStep(ctx, host, from.y, x, z, near);
+  return q && sweptBodyClear(ctx, from, q, near) ? q : null;
 }
 const SWEEP = 0.2;
+/** m of a lane whose solids are fetched together. */
+const STRETCH = 3;
 
 /** THE ONE PREDICATE for a charge (the choice of a charge and the tests use it): from `a` along `yaw` for `len` m —
  *  (ii) its BODY swept along the whole lane in pieces of ≤ 0.2 m (at hover height, its radius) touches no solid taller
@@ -221,9 +248,15 @@ export function chargeIsClear(ctx: SimContext, host: WispHost, a: Vec3, yaw: num
   const f = forwardFromYaw(yaw);
   const n = Math.max(1, Math.ceil(len / SWEEP));
   let prev: Vec3 = a;
+  let near: Near | undefined;
+  let until = -1;
   for (let k = 1; k <= n; k++) {
     const s = (k / n) * len;
-    const q = ghostMove(ctx, host, prev, a.x + f.x * s, a.z + f.z * s);
+    if (s > until) {
+      until = Math.min(len, ((k - 1) / n) * len + STRETCH);
+      near = nearWay(ctx, prev.x, prev.z, a.x + f.x * until, a.z + f.z * until, WISP.radius);
+    }
+    const q = ghostMove(ctx, host, prev, a.x + f.x * s, a.z + f.z * s, near);
     if (!q) return null;
     prev = q;
   }
@@ -241,12 +274,13 @@ export function wedgeIsClear(ctx: SimContext, host: WispHost, b: Vec3, yaw: numb
     const th = yaw - half + (2 * half * j) / na;
     return { x: b.x + Math.sin(th) * r, y: b.y, z: b.z + Math.cos(th) * r };
   };
+  const near = nearWay(ctx, b.x, b.z, b.x, b.z, R);
   // the grid's points (every cell corner, the boundary included): in the court, on floor within the clearance of b
   for (let i = 0; i <= nr; i++)
     for (let j = 0; j <= na; j++) {
       const p = pt(i, j);
       if (!host.wispInCourt(p)) return false;
-      const g = ctx.physics.groundHeight(p.x, p.z, b.y + WISP.overStep + 1e-3);
+      const g = ground(ctx, near, p.x, p.z, b.y + WISP.overStep + 1e-3);
       if (!Number.isFinite(g.y) || Math.abs(g.y - b.y) > WISP.overStep + 1e-6) return false;
       if (i === 0) break;
     }
@@ -269,7 +303,7 @@ export function wedgeIsClear(ctx: SimContext, host: WispHost, b: Vec3, yaw: numb
         z0 = Math.min(z0, q.z);
         z1 = Math.max(z1, q.z);
       }
-      if (!clearOf(ctx, { min: { x: x0 - 1e-3, y: y0, z: z0 - 1e-3 }, max: { x: x1 + 1e-3, y: y1, z: z1 + 1e-3 } })) return false;
+      if (!clearOf(ctx, { min: { x: x0 - 1e-3, y: y0, z: z0 - 1e-3 }, max: { x: x1 + 1e-3, y: y1, z: z1 + 1e-3 } }, near)) return false;
     }
   return true;
 }
