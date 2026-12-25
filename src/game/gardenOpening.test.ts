@@ -229,7 +229,7 @@ describe('gardenOpening (Shogun opening scene A–D -> Spring E)', () => {
   it.skipIf(NOT_WIRED)("main.ts: only the battle in seasons ever moves a garden gate, and the scene without a battle has the controller above", () => {
     expect(mainText.match(/setGardenDoorOpen/g)).toHaveLength(1);
     expect(mainText).toContain('onDoorChange: (group, state) => world.setGardenDoorOpen?.(group, state)');
-    expect(mainText).toContain('garden?.entrance ?? (openingPlaces ? new SceneOnlyEntrance(');
+    expect(mainText).toContain('garden?.entrance ?? (court && openingPlaces ? new court.SceneOnlyEntrance(');
     expect(mainText).not.toContain('springGateSpec');
   });
 
