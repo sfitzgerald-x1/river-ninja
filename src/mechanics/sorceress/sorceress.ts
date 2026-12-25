@@ -161,7 +161,6 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private indoorWait: { x: number; z: number } | null = null;
   private indoorForP: Vec3 | null = null;
   private indoorNextAt = -Infinity;
-  private indoorPass = 0;
   private indoorStuckFor = 0;
   private indoorStuckAt: Vec3 | null = null;
   /** In-flight incremental search (<= 24 rays/step); always finishes & applies before a new search may start. */
@@ -1632,7 +1631,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         const rooms = bat?.indoorRooms ?? [];
         const room = rooms.find((b) => boxContains(b, P));
         const roomMid = room ? { x: (room.min.x + room.max.x) / 2, y: P.y, z: (room.min.z + room.max.z) / 2 } : { ...P };
-        const phase = (this.indoorPass++ % 2) * (Math.PI / ANGLES);
+        const phase = ((cached?.passes ?? 0) % 2) * (Math.PI / ANGLES);
         this.indoorJob = { p: { ...P }, idx: 0, found: [], wait: null, roomMid, rooms, phase };
       }
     }
