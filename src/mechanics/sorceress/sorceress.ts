@@ -29,6 +29,7 @@ import { DROP_HIT_KIND, dropNumbers } from '../combat/drop';
 import { NinjaActor, squadFor, type Squad } from '../enemies';
 import { battleOf, keepsToEdge, closedGround, edgeBetween, heldGround, onGround, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
 import { onActiveGround } from '../shared/battle';
+import { StallClock } from '../shared/stallClock';
 import { BERSERK_RESPECT, BerserkRespect, inBerserk, type Respect } from '../shared/berserkRespect';
 import { deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, scaledHp, type HitResultEx } from '../shared/damage';
 import { bossHoldsAlliesAt, classVariance, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
@@ -156,6 +157,9 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private indoors = false;
   /** Seconds refused for 'line'/'sight' while player is on the balcony; >= 1.5 s engages seekIndoorLine + indoorRaise (Lead 9f7e9383). */
   private balconyLineLostFor = 0;
+  /** (Lead f11bc9c9 + b253045d, garden acts only) Shared StallClock + 1-ring-per-step Step 1/2 search state (no Step 3). */
+  private stallClock = new StallClock();
+  private stallSearch: { cands: Array<{ r: number; a: number }>; idx: number; step1: { pos: Vec3; score: number } | null; step2: { pos: Vec3; score: number } | null } | null = null;
   /** Cached battle reference when this sorceress belongs to a battle with `acts` (looked up once, Lead ae52fff5 #3). */
   private seasonBattle: Battle | null = null;
   /** Sorted clear-flight spots from the last completed indoor search; rotated after each cast with zero new rays. */
@@ -266,7 +270,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { casts: { lights: 0, burst: 0, wave: 0 }, broken: 0, calledOff: 0, slips: { blows: 0, hider: 0 }, bounced: 0, cameDownAt: NaN, arrivedAt: NaN, indoorRaysPerStepMax: 0, indoorFallbackWarps: 0, indoorFlightArrivals: 0 };
+  readonly stats = { casts: { lights: 0, burst: 0, wave: 0 }, broken: 0, calledOff: 0, slips: { blows: 0, hider: 0 }, bounced: 0, cameDownAt: NaN, arrivedAt: NaN, indoorRaysPerStepMax: 0, indoorFallbackWarps: 0, indoorFlightArrivals: 0, step2Warps: 0 };
 
   constructor(spawn: EnemySpawn) {
     this.health = new Health(scaledHp(SORCERESS.hp, spawn));
@@ -524,6 +528,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
     if (this.aware === level) return;
     this.aware = level;
+    if (level !== 'alert') { this.stallClock.reset(); this.stallSearch = null; }
     this.stateT = 0;
     this.arrived = false;
     this.planAt = 0;
@@ -1436,6 +1441,59 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (!hider && this.act !== 'none') this.chargeWarps++;
     this.stats.slips[hider ? 'hider' : 'blows']++;
   }
+  /** Steps 1 & 2 (Lead f11bc9c9 + b253045d, autumn acts ground only): 1 ring per step, single pass for both Step 1 (in picture) and Step 2 (nearest middle of picture). */
+  private stepLadyStallSearch(ctx: SimContext, P: Vec3): boolean {
+    const st = this.stallSearch;
+    if (!st) return false;
+    const G = this.ground!;
+    const camYaw = ctx.input.cameraYaw;
+    const chestP = { x: P.x, y: P.y + 1.0, z: P.z };
+    const end = Math.min(st.cands.length, st.idx + 12);
+    for (; st.idx < end; st.idx++) {
+      const { r, a } = st.cands[st.idx];
+      const x = P.x + Math.cos(a) * r, z = P.z + Math.sin(a) * r;
+      if (this.offSeason(ctx, x, z)) continue;
+      const fy = G.at(ctx, x, z);
+      if (fy === null || G.bank(ctx, x, z)) continue;
+      const ceil = G.room(ctx, x, z);
+      const yTop = Math.max(fy + 0.5, Math.min(fy + SORCERER.height, Number.isFinite(ceil) ? ceil - H - 0.1 : Infinity));
+      let c1: Vec3 | null = null;
+      let c2: Vec3 | null = null;
+      for (const y of yTop > fy + 1.2 ? [yTop, fy + 1.0] : [yTop]) {
+        const c = { x, y, z };
+        if (ctx.physics.querySolids(bodyBox({ pos: c, radius: R, height: H })).length > 0) continue;
+        if (!ctx.physics.lineOfSight({ x, y: y + SORCERESS.mirror.up, z }, chestP)) continue;
+        if (!c2) c2 = c;
+        if (wholeOnScreen(ctx, c)) { c1 = c; break; }
+        const cam = ctx.input.cameraPos;
+        if (y === yTop && cam && !ctx.physics.lineOfSight(cam, { x, y: y + H, z })) continue;
+        break;
+      }
+      if (c1) {
+        const sc = distXZ(this.pos, c1);
+        if (!st.step1 || sc < st.step1.score) st.step1 = { pos: c1, score: sc };
+      }
+      if (c2) {
+        const ang = Math.abs(wrapAngle(yawToward(P, c2) - camYaw));
+        if (!st.step2 || ang < st.step2.score) st.step2 = { pos: c2, score: ang };
+      }
+    }
+    if (st.step1) {
+      const to = st.step1.pos;
+      this.stallSearch = null;
+      this.beginSlip(ctx, to, false);
+      return true;
+    }
+    if (st.idx < st.cands.length) return false;
+    const to = st.step2?.pos ?? null;
+    this.stallSearch = null;
+    if (to) {
+      this.stats.step2Warps++;
+      this.beginSlip(ctx, to, false);
+      return true;
+    }
+    return false;
+  }
   private warpPlace(ctx: SimContext, P: Vec3, hider: boolean): Vec3 | null {
     const G = this.ground!;
     // (she arrives in the air and roused, however she stood)
@@ -1630,7 +1688,27 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (!P) return;
     if (this.keeps) return this.go(null, 0);
     const due = this.due();
-    if (due && this.tryCast(ctx, P)) return;
+    if (due && this.tryCast(ctx, P)) {
+      if (this.seasonBattle !== null && this.stage === 'ground') {
+        this.stallClock.step(ctx.dt, true, false, true);
+        this.stallSearch = null;
+      }
+      return;
+    }
+    if (this.seasonBattle !== null && this.stage === 'ground' && !this.upThere()) {
+      const standing = !this.seen || this.waiting === 'sight' || this.waiting === 'line' || this.waiting === 'his picture';
+      if (this.aware === 'alert' && !this.stallSearch && this.stallClock.step(ctx.dt, due, standing, false)) {
+        const cf = Math.atan2(Math.cos(ctx.input.cameraYaw), Math.sin(ctx.input.cameraYaw));
+        const cands: Array<{ r: number; a: number }> = [];
+        for (const r of [3.6, 5.5, 8.5, 11.5]) {
+          for (const d of [0, 0.08, -0.08]) cands.push({ r, a: cf + d });
+          const nAng = r >= 8.5 ? 24 : 16;
+          for (let i = 0; i < nAng; i++) cands.push({ r, a: (i * Math.PI * 2) / nAng });
+        }
+        this.stallSearch = { cands, idx: 0, step1: null, step2: null };
+      }
+      if (this.stallSearch && this.stepLadyStallSearch(ctx, P)) return;
+    }
     if (this.upThere()) {
       if (this.balcony) {
         if (this.balconyLineLostFor >= 1.5) return this.seekIndoorLine(ctx, P);
