@@ -52,9 +52,12 @@ export function touchDisplay(canvas: HTMLCanvasElement, layer: HTMLElement, sign
   // Touch activation is granted on release, not touchstart. Our canvas suppresses synthetic clicks.
   if (!current()) {
     // A finger that skips a boss entrance may lift after the controls return. Don't resize the game on that release.
-    canvas.addEventListener('touchstart', () => {
+    // The first finger may already be steering. Watch every additional finger until first lift.
+    const guard = () => {
       if (entering()) canvas.removeEventListener('touchend', enter);
-    }, { signal, once: true, passive: true });
+    };
+    canvas.addEventListener('touchstart', guard, { signal, passive: true });
+    canvas.addEventListener('touchend', () => canvas.removeEventListener('touchstart', guard), { signal, once: true });
     canvas.addEventListener('touchend', enter, { signal, once: true, passive: true });
   }
   // A coarse-primary device can still have a mouse. Only a touch release consumes automatic entry.
