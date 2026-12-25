@@ -970,4 +970,17 @@ describe('run save: the hearts from kills', () => {
     expect(save({})).not.toHaveProperty('hearts');
     for (const hearts of [0, -1, 5.5, 'x', [6], null]) expect([save({ hearts }).hearts, save({ hearts }).counted]).toEqual([undefined, [7]]);
   });
+
+  it('assassinations and boss splits round-trip through parseSave/serializeSave and stay absent on old saves (Captain bec96b63)', () => {
+    expect(save({})).not.toHaveProperty('assassinations');
+    expect(save({})).not.toHaveProperty('splits');
+    const splits = [{ boss: 'banditKing' as const, at: 42.5, fight: 12.2 }, { boss: 'dragonEmpress' as const, at: 95 }];
+    const rt = parseSave(serializeSave(save({ assassinations: 4, splits })), { level: 'journey', seed: 1 })!;
+    expect(rt.assassinations).toBe(4);
+    expect(rt.splits).toEqual(splits);
+    // Damaged fields are dropped without losing the run
+    const bad = save({ assassinations: -1, splits: [{ boss: 'unknown', at: 10 }, { boss: 'shogun', at: 120, fight: -5 }] });
+    expect(bad.assassinations).toBeUndefined();
+    expect(bad.splits).toEqual([{ boss: 'shogun', at: 120 }]);
+  });
 });

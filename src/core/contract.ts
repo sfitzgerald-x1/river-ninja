@@ -2023,6 +2023,15 @@ export interface AbilityView {
   charging?: number;
 }
 
+/** One boss's split time in a run. */
+export interface BossSplit {
+  boss: BossId;
+  /** Run time in seconds when this boss fell. */
+  at: number;
+  /** Length of the winning attempt in seconds (from `bossEngaged` to `bossDefeated`); absent if no clean engage was seen. */
+  fight?: number;
+}
+
 /** A finished run as stored on the leaderboard. Only COMPLETED runs are ranked (by time, ascending); kills are a column. */
 export interface RunResult {
   /** Run time in seconds (simulation clock, pauses excluded). */
@@ -2036,6 +2045,12 @@ export interface RunResult {
   completed: boolean;
   /** Wall-clock end time (ms since epoch). */
   at: number;
+  /** Unique player kills landed with `hit.kind === 'assassination'` (spawn ids counted once each, same rules as `kills`). Absent on older runs. */
+  assassinations?: number;
+  /** Per-boss splits in `BOSS_ORDER` (run time at defeat + winning fight length from `bossEngaged`). A boss without an entry: unknown, he fell before this was recorded. Absent on older runs. */
+  splits?: BossSplit[];
+  /** Game build version (short git commit SHA) that produced this run. Absent when unknown. */
+  build?: string;
 }
 
 export interface RunView {
