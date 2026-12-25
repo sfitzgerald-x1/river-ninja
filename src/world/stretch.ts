@@ -71,7 +71,7 @@ export const dzOf = (cuts: readonly StretchCut[], z: number): number => {
  * (`RELIEF_OF`, the layout, `LEG4_JOURNEY` …). With a level: that level's own cuts — identity on a level the stretch did not
  * touch (today's layout, or the journey built with the stretch off). Without one: the journey's default cuts (the same on
  * every seed checked: the 12-seed sweep), identity with the stretch switched off. A z ON a cut stays (it is the strip's south
- * edge). `jzVec` / `jzBox` / `jzRect` for points and boxes (a box's ends map as the stretch maps them).
+ * edge). `jzBox` / `jzRect` for boxes (a box's ends map as the stretch maps them).
  */
 export function jz(z: number, level?: Level): number {
   const cuts = cutsFor(level);
@@ -81,9 +81,6 @@ const cutsFor = (level?: Level): readonly StretchCut[] | null => {
   if (level) return STRETCH_OF.get(level)?.cuts ?? null;
   return JOURNEY_STRETCH.on ? JOURNEY_STRETCH.cuts : null;
 };
-export function jzVec<V extends { z: number }>(v: V, level?: Level): V {
-  return { ...v, z: jz(v.z, level) };
-}
 export function jzBox<B extends { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }>(b: B, level?: Level): B {
   const cuts = cutsFor(level);
   if (!cuts) return { ...b, min: { ...b.min }, max: { ...b.max } };
