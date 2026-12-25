@@ -37,6 +37,9 @@ const RATES: readonly (readonly [string, number])[] = [['120', 10], ['90', 14], 
 const AWAY = 1000;
 /** Two pictures in a row whose times differ by more than this are seen as a jerk. */
 const JERK = 5;
+/** So many of the longest pictures are kept with all they were made of, no two of them within APART ms: one hitch is one entry. */
+const WORST = 3;
+const APART = 2000;
 /** Pictures kept for the medians, per group: ten minutes at 60 a second. The oldest go first. */
 const KEEP = 36000;
 
@@ -90,6 +93,8 @@ export class MeterLog {
   private begun = -1;
   private before = 0;
   private recent: Picture[] = [];
+  /** the longest pictures, longest first, and what was usual in the second before each */
+  private worst: { p: Picture; usual: number }[] = [];
 
   add(p: Picture): void {
     if (!(p.ms > 0) || p.ms > AWAY) {
@@ -104,9 +109,32 @@ export class MeterLog {
     minute.ms += p.ms;
     minute.n++;
     this.recent.push(p);
+    this.remember(p);
     let old = 0;
     while (this.recent[old].at < p.at - 10000) old++;
     if (old > 120) this.recent.splice(0, old); // (in batches: not a shift of the whole list for every picture)
+  }
+
+  private remember(p: Picture): void {
+    if (this.worst.length === WORST && p.ms <= this.worst[WORST - 1].p.ms) return;
+    const near = this.worst.findIndex((w) => Math.abs(w.p.at - p.at) < APART);
+    if (near >= 0) {
+      if (this.worst[near].p.ms >= p.ms) return;
+      this.worst.splice(near, 1);
+    }
+    const before: number[] = [];
+    for (let i = this.recent.length - 2; i >= 0 && this.recent[i].at > p.at - p.ms - 1000; i--) before.push(this.recent[i].ms);
+    this.worst.push({ p, usual: quantile(before.sort((a, b) => a - b), 0.5) });
+    this.worst.sort((a, b) => b.p.ms - a.p.ms);
+    this.worst.length = Math.min(WORST, this.worst.length);
+  }
+
+  /** "work" far under the picture's time: it waited for something outside the game. All parts long: the whole phone was slow. */
+  private worstLines(): string[] {
+    return this.worst.map(({ p, usual }) => {
+      const other = p.parts.reduce((a, v) => a - v, p.work);
+      return `  at ${((p.at - this.begun) / 1000).toFixed(0)} s: ${p.ms.toFixed(0)} ms (usual then ${usual.toFixed(0)}), work ${p.work.toFixed(0)} (${PARTS.map((name, i) => `${name} ${(p.parts[i] ?? 0).toFixed(0)}`).join(', ')}, other ${Math.max(0, other).toFixed(0)}), ${p.steps} steps${p.paced ? ', pace 30' : ''}`;
+    });
   }
 
   /** What the graphics chip took for one picture, known a few pictures later. */
@@ -144,7 +172,8 @@ export class MeterLog {
     const groups = [...this.groups.values()].filter((g) => g.n >= 30).sort((a, b) => Number(b.running) - Number(a.running) || b.size - a.size);
     const minutes = this.minutes.flatMap((m, i) => (m ? [`${i + 1}: ${(m.ms / m.n).toFixed(1)}`] : []));
     // (one line block, short enough to read in a message)
-    return [...about, ...groups.flatMap((g) => g.lines()), `mean picture (ms) by minute: ${minutes.join(', ') || '-'}`].join('\n');
+    const worst = this.worstLines();
+    return [...about, ...groups.flatMap((g) => g.lines()), ...(worst.length ? ['longest pictures:', ...worst] : []), `mean picture (ms) by minute: ${minutes.join(', ') || '-'}`].join('\n');
   }
 
   private key(size: number, running: boolean, paced: boolean): string {
