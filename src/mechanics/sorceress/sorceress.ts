@@ -1484,9 +1484,9 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     const chestP = { x: P.x, y: P.y + 1.0, z: P.z };
     let best: { pos: Vec3; score: number } | null = null;
     let physQ = 0;
-    for (const r of [Math.min(3.5, SORCERESS.burst.within - 0.3), 5.5, 8.5, 11.5]) {
-      for (let i = 0; i < 16; i++) {
-        const a = (i * Math.PI * 2) / 16;
+    for (const r of [2.8, 3.6, 5.5, 8.5, 11.5]) {
+      for (let i = 0; i < 24; i++) {
+        const a = (i * Math.PI * 2) / 24;
         const x = P.x + Math.cos(a) * r, z = P.z + Math.sin(a) * r;
         if (this.offSeason(ctx, x, z)) continue;
         physQ++;

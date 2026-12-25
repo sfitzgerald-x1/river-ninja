@@ -197,7 +197,7 @@ describe('Lady of the Leaves StallClock Steps 1-3 (Lead f11bc9c9 + 3ff39bca)', (
       (s as unknown as { stillLeft: number; quietUntil: number }).quietUntil = -Infinity;
       let warns = 0, firstWarn = -1, lastActiveT = 0, maxGap = 0, wasAct = false;
       // Look north/up toward balcony/archer (away from Lady east at x=15.5)
-      const awayYaw = 0;
+      const awayYaw = isRoom ? Math.PI : -Math.PI / 2;
       for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
         const t = k * FIXED_DT;
         d.w.step(scriptedInput([], [], [], awayYaw));
