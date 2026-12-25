@@ -58,9 +58,11 @@ const CAP_BODY = { pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, radius:
 type CapSolid = { box: { min: Vec3; max: Vec3 }; slideTop?: boolean; tag?: string };
 /** The flagged solids of one physics world: the static ones (cached per `level.solids` array and length: `addSolid`
  *  pushes, so a new static piece rebuilds it) and the dynamic ones (gate leaves, seals, wards, lifting bars: cached per
- *  `dynamicVersion()`, which every `setDynamicSolids` bumps). The dynamic BOXES are read live on every call, so a flagged
- *  piece that moves in place (a lift, a lowering drawbridge) is followed on the same step; one removed from the dynamic
- *  list drops out on the next version. The STATIC pieces (trunks, roofs, rails, copings) are filed once in squares: a level
+ *  `dynamicVersion()`, which every `setDynamicSolids` bumps). The dynamic BOXES are read live on every call, but a flagged
+ *  piece that moves in place (a lift, a lowering drawbridge) is followed on the same step only once
+ *  `setDynamicSolids` has been called again (the same array will do): until then physics answers a body at rest from memory.
+ *  One removed from the dynamic list drops out on the next version.
+ *  The STATIC pieces (trunks, roofs, rails, copings) are filed once in squares: a level
  *  has hundreds, and every footing check used to ask every one of them. A filed piece can no longer be moved (`holdStill`).
  *  The rebuild key is the same for all static lists: one static solid swapped in place for another, the array and its
  *  length unchanged, is not seen.

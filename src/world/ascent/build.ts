@@ -4,7 +4,7 @@ import { CLIMBABLE_TAGS, TOR_NO_CRAWL } from './validate';
 // great tree, the Dragon Empress's lantern court, the thousand gates and the slot ravine, the Hollow Ronin's sunken
 // shrine, the great stair to the temple gate, and the Shogun's hilltop temple. Seeds vary the relief noise and the
 // dressing (forest, understory, bamboo); the path, the arenas and every post are the same on every seed.
-import { MAX_WALK_SLOPE_DEG, type Backdrop, type EnemySpawn, type Fort, type Level, type LevelPath, type PathSurface, type Solid } from '../../core/contract';
+import { MAX_WALK_SLOPE_DEG, type Backdrop, type Fort, type Level, type LevelPath, type PathSurface, type Solid } from '../../core/contract';
 import { addShrines, arenaStartOf, chainArc, quietStartProblem, type ArenaStart, chainOf, entryArc, shrineOrder, type ChainPt, type ShrineApproach } from '../shrines';
 import { keepChain, pathChain } from './closure';
 import { box3, clamp, Rng } from '../../core/math';
@@ -14,7 +14,7 @@ import { LevelBuilder } from '../builder';
 import { bambooGrove, densestWindow, GROVE_DATA, jitterGrid, nearSolid, tree, type BambooGrove, type TreeKind } from '../forest';
 import { BAMBOO, DECOR_ROCK_MAX_H, DECOR_SIZE, FEET_LIFT, plainTrunk } from '../metrics';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
-import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
+import { type LandformCtx, type LandformHook, type Site } from '../sites';
 import { loneTallRocks, roundRocks, runLateTerrain } from '../landforms';
 import { rectXZ } from '../terrain';
 import { Heightfield } from '../../core/terrain';
@@ -1558,46 +1558,6 @@ function undergrowthThickets(b: LevelBuilder, decor: { kind: string; tag?: strin
   }
 }
 
-/** (The valley's groves' 4 m-cell thicket patches; the ascent's road grove uses roadThickets.) */
-export function groveThickets(b: LevelBuilder, g: BambooGrove): void {
-  const canes = g.clumps.flatMap((c) => c.canes);
-  if (!canes.length) return;
-  const x0 = Math.floor(Math.min(...canes.map((c) => c.x))) - 0.5;
-  const z0 = Math.floor(Math.min(...canes.map((c) => c.z))) - 0.5;
-  const x1 = Math.max(...canes.map((c) => c.x)) + 0.5;
-  const z1 = Math.max(...canes.map((c) => c.z)) + 0.5;
-  const inClearing = (x: number, z: number) => g.clearings.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + 0.5);
-  const segs: [number, number, number, number, number][] = [];
-  for (const rv of b.rivers) for (let k = 1; k < rv.points.length; k++) segs.push([rv.points[k - 1].x, rv.points[k - 1].y, rv.points[k].x, rv.points[k].y, Math.max(rv.widths[k - 1], rv.widths[k]) / 2 + 0.5]);
-  const overWater = (r: ReturnType<typeof rectXZ>) =>
-    segs.some(([ax, az, bx, bz, m]) => Math.min(ax, bx) - m <= r.x1 && Math.max(ax, bx) + m >= r.x0 && Math.min(az, bz) - m <= r.z1 && Math.max(az, bz) + m >= r.z0 && segRectDist(ax, az, bx, bz, r) <= m);
-  const rows: { r: ReturnType<typeof rectXZ>; lo: number; hi: number }[][] = [];
-  for (let z = z0; z < z1; z += 4) {
-    const row: { r: ReturnType<typeof rectXZ>; lo: number; hi: number }[] = [];
-    for (let x = x0; x < x1; x += 4) {
-      const r = rectXZ(x, z, x + 4, z + 4);
-      const n = canes.filter((c) => c.x >= r.x0 && c.x < r.x1 && c.z >= r.z0 && c.z < r.z1).length;
-      const onPath = !g.spec.road && g.paths.some((p) => p.some((q, k) => k > 0 && segRectDist(p[k - 1][0], p[k - 1][1], q[0], q[1], r) === 0)) && canes.some((c) => Math.hypot(c.x - x - 2, c.z - z - 2) <= 4);
-      // a road stays open: no thicket cell reaches more than 0.5 m over the road's edge (its rock line)
-      const onRoad = !!g.spec.road && g.paths.some((p) => p.some((q, k) => k > 0 && Math.hypot(...nearestOn([p[k - 1][0], 0, p[k - 1][1]], [q[0], 0, q[1]], x + 2, z + 2)) < (g.spec.pathWidth ?? 3.6) / 2 + 1.5));
-      if ((n < 2 && !onPath) || onRoad || inClearing(x + 2, z + 2)) continue;
-      const tr = b.terrainRange(r);
-      if (tr.max - tr.min > 1) continue;
-      if (b.query(box3(r.x0, -1e4, r.z0, r.x1, 1e4, r.z1)).length) continue; // thickets are bamboo only (no rock, no wall)
-      // …and never over water (the lesson's stream runs through the grove)
-      if (overWater(r)) continue;
-      const last = row[row.length - 1];
-      if (last && Math.abs(last.r.x1 - r.x0) < 1e-9 && Math.max(last.hi, tr.max) - Math.min(last.lo, tr.min) <= 1) {
-        last.r = rectXZ(last.r.x0, last.r.z0, r.x1, r.z1);
-        last.lo = Math.min(last.lo, tr.min);
-        last.hi = Math.max(last.hi, tr.max);
-      } else row.push({ r, lo: tr.min, hi: tr.max });
-    }
-    rows.push(row);
-  }
-  for (const row of rows) for (const p of row) b.zone('thicket', box3(p.r.x0, p.lo - 0.3, p.r.z0, p.r.x1, p.hi + 4, p.r.z1), 'bamboo');
-}
-
 // ------------------------------------------------------------------------------------------------ build
 /** Milliseconds per phase of the last `buildAscent` (profiling). */
 /** THE ARENAS' APPROACHES (the lead's ruling for the split: an arena module owns its pad, court, hall and annex; what
@@ -2227,6 +2187,3 @@ function ascentSections(level: Level): NonNullable<Level['sections']> {
   for (const pk of level.pickups ?? []) add(`cache-${pk.id}`, `ink cache ${pk.id}`, pk.pos.x, pk.pos.z, 0);
   return out;
 }
-
-/** Spawns of a class (by the planned class string). */
-export const spawnsOfClass = (level: Level, cls: string): EnemySpawn[] => level.spawns.enemies.filter((e) => (e as unknown as { class?: string }).class === cls);
