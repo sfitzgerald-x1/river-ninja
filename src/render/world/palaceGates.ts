@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { lightWash } from '../look/wash';
 import type { BarredGate, GameEvents } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Box3 } from '../../core/math';
@@ -242,7 +243,7 @@ export class CourtBars {
 // A single opaque pass, including both faces of the seal and the brush flames.
 // No new program, transparent replay or shadow variant when a gate opens.
 function barMaterial(field:T.Texture) {
-  return new T.ShaderMaterial({
+  const material=new T.ShaderMaterial({
     name:'Court bars',side:T.DoubleSide, fog:true,
     uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),now:{value:0},field:{value:field}},
     vertexShader:`
@@ -376,4 +377,6 @@ function barMaterial(field:T.Texture) {
         #include <fog_fragment>
       }`,
   });
+  lightWash(material,'gate');
+  return material;
 }
