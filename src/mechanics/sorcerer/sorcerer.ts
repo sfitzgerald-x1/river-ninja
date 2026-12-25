@@ -1488,6 +1488,16 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   }
   /** THE STORM leaves him: its map is laid round the player, and its balls climb to it one by one. */
   private releaseRain(ctx: SimContext, p: Actor): void {
+    if (this.step3Cast && this.step3Rain) {
+      const near = this.step3Rain.lights.filter((l) => distXZ(l.at, p.pos) <= 2.0 + 1e-6);
+      if (!near.length || !near.every((l) => wholeOnScreen(ctx, l.at))) {
+        this.step3Rain = null;
+        this.step3Cast = false;
+        this.stats.calledOff++;
+        this.breakOff(ctx);
+        return;
+      }
+    }
     this.booked = null;
     const rain = this.step3Rain ?? this.fire.layRain(ctx, p.pos, this.rng);
     this.step3Rain = null;
@@ -1735,7 +1745,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     let laidStep3Rain: Rain | null = null;
     if (step3Due) {
       // Step 3 (Lead 134c1090 #1 & #2): ONLY 'ring' (ringGround) or 'fan' rain (<=50% HP via mayStorm); NEVER 'cage', NEVER 'bolts'!
-      // For 'fan' rain, lay out the rain's actual landing spots now and require EVERY mark within 2.0 m of P to be in the player's picture.
+      // For 'fan' rain, lay out the rain's actual landing spots now (draws from this.rng even if then refused; fine inside an acts battle) and require EVERY mark within 2.0 m of P to be in the player's picture (re-checked at releaseRain).
       picks = picks.filter((c) => c.spell === 'fan' || c.spell === 'ring');
       if (!picks.length && this.mayStorm(ctx, P)) picks = [{ spell: 'fan' }];
       if (!picks.length) {
