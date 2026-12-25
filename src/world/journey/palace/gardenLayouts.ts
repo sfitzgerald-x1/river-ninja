@@ -7,9 +7,10 @@ import type { DecorKind } from '../../../core/contract';
 import { box3 } from '../../../core/math';
 import { trunkBaseRadius } from '../../trunks';
 import { GARDEN_BIG, type GardenKind } from './gardenBig';
-import { GARDEN_PARTS, type Season } from './gardenParts';
+import { GARDEN_PARTS, type Season } from './gardenPartsData';
 import type { P2, Rect } from './gardenPlan';
-import { r3, type Site } from './templeCourt';
+import type { Site } from './templeCourt';
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
 /** (the order the drawing gets the trees in, as in `gardenParts.ts`) */
 const SEASONS = ['summer', 'autumn', 'spring', 'winter'] as const satisfies readonly Season[];

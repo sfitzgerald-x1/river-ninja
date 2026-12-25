@@ -8,6 +8,9 @@ import { gardenWater } from './gardenWater';
 import { WATER_BOX, waterEdge } from '../../world/journey/palace/gardenWaters';
 import { riverGeometry } from './river';
 import { bankOverlap } from './gardenSurface';
+import { Heightfield, terrainFromFn } from '../../core/terrain';
+import { ground } from './ground';
+import * as gardenArt from './gardenBundle';
 
 const {stream, shallow} = GARDEN_PLAN;
 const still = (line: readonly (readonly [number,number])[], width:number):River => ({
@@ -20,7 +23,7 @@ const channel=still(stream.line,stream.wide), basin=oval(stream.basin), lake=ova
 it('draws the four garden courses once across every row; putting the old basin back fails the same scan',()=>{
   const {border}=GARDEN_PLAN;
   const courses=[still(TEMPLE_COURT_GROUND.streamLine,stream.wide),basin,still(border.line,border.wide),oval(border.pool)];
-  const field=new T.Texture(), planes=Pond.planes(courses,field,courses,undefined,undefined,true);
+  const field=new T.Texture(), planes=Pond.planes(courses,field,courses,undefined,undefined,gardenArt);
   expect(planes).toHaveLength(1);
   const joined=planes[0].mesh.geometry;
   expect(joined.boundingBox?.containsPoint(new T.Vector3(73.5,Math.fround(79.85),846.5))).toBe(true);
@@ -58,6 +61,27 @@ it('draws the four garden courses once across every row; putting the old basin b
   old.dispose();joined.dispose();planes[0].mesh.material.dispose();planes[0].dispose();field.dispose();
 });
 
+it('rounds the spring bank at the grid line without moving the collision bed',()=>{
+  const {border}=GARDEN_PLAN, line=lake.surfaceY[0];
+  const data=terrainFromFn(46,886,2,7,7,(x,z)=>line+Math.min(.15,(52-x)*.17+Math.abs(z-892)*.1));
+  const before=data.heights.slice(), field=new Heightfield(data), material=new T.MeshBasicMaterial();
+  const floor=ground(data,material,[],[channel,still(border.line,border.wide),lake],undefined,undefined,undefined,gardenArt);
+  const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
+  const drawn=(x:number,z:number)=>{
+    ray.ray.origin.set(x,line+1,z);
+    return ray.intersectObject(floor)[0].point.y;
+  };
+  let worst=0;
+  for(let x=50;x<=54;x+=.125) for(let z=890;z<=894;z+=.125)
+    worst=Math.max(worst,Math.abs(drawn(x,z)-field.height(x,z)));
+  expect(worst).toBeLessThan(.05);
+  // A straight facet on each side would still meet with a sharp cusp.
+  const kink=drawn(52,891.75)+drawn(52,892.25)-2*drawn(52,892);
+  expect(Math.abs(kink)).toBeLessThan(.02);
+  expect(data.heights).toEqual(before);
+  floor.geometry.dispose();material.dispose();
+});
+
 it('reuses the spring lake petal wash on both parts of the new crossing',()=>{
   const {line,wide,pool}=GARDEN_PLAN.border;
   expect(gardenWater(still(line,wide))).toBe(gardenWater(lake));
@@ -80,7 +104,7 @@ it('matches both lifted stream strips to one continuous bed distinct from the sp
 it('changes only three existing washes, with no extra geometry, samplers or passes',()=>{
   const field=new T.Texture();
   const rivers=[channel,basin,lake,still([[77,840],[78,839]],4),still([[0,0],[0,40]],10)];
-  const planes=(on:boolean)=>Pond.planes(rivers,field,rivers,undefined,undefined,on);
+  const planes=(on:boolean)=>Pond.planes(rivers,field,rivers,undefined,undefined,on?gardenArt:undefined);
   const old=planes(false), live=planes(true);
   expect(live).toHaveLength(old.length);
   expect(live.map((p,i)=>p.mesh.material.fragmentShader!==old[i].mesh.material.fragmentShader))

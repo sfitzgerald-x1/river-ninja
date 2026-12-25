@@ -1,3 +1,4 @@
+import { awaitGardenChunk, canHideBootVeil } from './bootVeil';
 // Integrated game entry (3D). Owned by the captain. Wires every merged component together:
 //   world (Level) + mechanics (player, enemies, boss) + renderers (world, characters, VFX, HUD, ink post).
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
@@ -434,7 +435,7 @@ function bootFill(to: number, ms: number): void {
 function hideBootVeil(): void {
   bootFill(1, 250);
   const v = document.getElementById('boot-veil');
-  if (!v) return;
+  if (!canHideBootVeil(v)) return;
   v.style.opacity = '0';
   v.style.pointerEvents = 'none';
   setTimeout(() => v.remove(), 700);
@@ -1004,7 +1005,15 @@ function withCappedCompile<R>(fn: () => R): R {
 const bounded = (p: Promise<void> | undefined): Promise<void> =>
   p ? Promise.race([p.catch(() => undefined), new Promise<void>((r) => setTimeout(r, LOAD_CAP_MS))]) : Promise.resolve();
 bootStage('grinding the ink…', BOOT.models);
+const gardenChunk = (world as { gardenChunk?: Promise<void> }).gardenChunk;
+const veilHost = {
+  veil: () => document.getElementById('boot-veil'),
+  bootFail: (msg: string) => (window as unknown as { __rnBootFail?: (m: string) => void }).__rnBootFail?.(msg),
+  fill: bootFill,
+};
 void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
+  .then(() => awaitGardenChunk(gardenChunk, veilHost, BOOT.models.to))
+  .then((ok) => { if (!ok) return new Promise<never>(() => {}); })
   .then(() => bootStage('summoning the ninja…', BOOT.warm))
   .then(() => frames(2)) // one chars.sync builds the actors
   // off-scene render paths (the ponds' mirror scenes into their own targets) are warmed too

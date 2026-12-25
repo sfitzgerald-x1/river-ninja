@@ -4,7 +4,11 @@ import { box3, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld, type WaterHit } from '../../core/physics';
 import { snowAt } from '../../core/snow';
 import { paintedMap } from './blankMap';
+import type * as GardenBundle from './gardenBundle';
+import type { GardenSeasons } from './gardenSeasons';
 import { lanternDecks } from './winterBridges';
+
+type GardenArt=Pick<typeof GardenBundle,'gardenWeight'|'gravelAt'|'winterGravel'>;
 
 // Borrowed from scene.userData.snowContacts for this sync only. The character
 // renderer reuses both the arrays and the records. Never keep a pose alive.
@@ -12,7 +16,7 @@ type Plant = { x:number; z:number; yaw:number; side:-1|1; landing?:boolean };
 type Contacts = ReadonlyMap<number,readonly Plant[]>;
 const CAP = 256, LIFE = 46, HIDE = .5; // the shader fades by the same LIFE and HIDE
 // A mark's floats, in attribute order: origin (w = when it was made), axes, pressure, hiddenAt.
-const STRIDE = 13, BORN = 3, HIDDEN = 12;
+const STRIDE = 13, BORN = 3, KIND = 11, HIDDEN = 12;
 
 /** A two-cell wash: a sole (mirrored for the other foot), and brushed snow
  * dragged under a shoulder or thigh. R = hollow, G = lip, B = fresh pressure. */
@@ -60,6 +64,9 @@ function trackMesh() {
       attribute float hiddenAt;
       uniform float clock, elapsed;
       varying vec4 stamp;
+      #ifdef RAKED_GRAVEL
+        varying float sand;
+      #endif
       varying vec2 yardUV;
       void main(){
         vec2 q=position.xz;
@@ -69,7 +76,13 @@ function trackMesh() {
         float alpha=abs(pressure.z)*(1.-smoothstep(0.,${LIFE}.,age));
         alpha*=1.-smoothstep(0.,.5,elapsed-hiddenAt);
         alpha*=1.-smoothstep(14.,24.,distance(p,cameraPosition));
-        stamp=vec4((q.x*sign(pressure.z)+1.)*.25+.5*pressure.w,q.y*.5+.5,alpha,1.-smoothstep(1.,6.,age));
+        float smear=pressure.w;
+        #ifdef RAKED_GRAVEL
+          // One instanced ring: 0/1 sole/drag in snow, 2/3 in gravel.
+          sand=step(2.,smear);
+          smear-=2.*sand;
+        #endif
+        stamp=vec4((q.x*sign(pressure.z)+1.)*.25+.5*smear,q.y*.5+.5,alpha,1.-smoothstep(1.,6.,age));
         // Same yard rectangle and alpha test as Timber.yard in stables.ts.
         yardUV=(p.xz-vec2(-6.,677.))/vec2(54.,60.);
         gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
@@ -78,6 +91,9 @@ function trackMesh() {
       uniform sampler2D brush, yard;
       uniform bool hasYard;
       varying vec4 stamp;
+      #ifdef RAKED_GRAVEL
+        varying float sand;
+      #endif
       varying vec2 yardUV;
       void main(){
         vec3 ink=texture2D(brush,stamp.xy).rgb;
@@ -88,6 +104,13 @@ function trackMesh() {
         float hollow=ink.r+.25*ink.b*stamp.w;
         float lip=ink.g*(.82+.74*stamp.w);
         vec3 color=mix(vec3(.028,.05,.09),vec3(1.,.995,.948),lip/(.001+lip+hollow));
+        #ifdef RAKED_GRAVEL
+          if(sand>.5) {
+            // Packed grit in the hollow, displaced pale stones on the lip.
+            hollow*=1.36;
+            color=mix(vec3(.079,.054,.035),vec3(.96,.82,.61),lip/(.001+lip+hollow));
+          }
+        #endif
         gl_FragColor=vec4(color,min(.94,stamp.z*(hollow+lip)));
         #include <colorspace_fragment>
       }`,
@@ -106,13 +129,15 @@ function trackMesh() {
 class SnowBed {
   private readonly probe=box3(0,0,0,0,0,0);
   private readonly field:PhysicsWorld;
+  readonly raked:boolean;
   private readonly candidates:Solid[]=[];
   private readonly decks:Set<Solid>;
   private readonly support={y:0,solid:null as Solid|null};
   private readonly water:Partial<WaterHit>={};
   constructor(private readonly level:Level,private readonly paths:T.DataTexture|undefined,
-    cover:readonly Box3[], bare:readonly Box3[]) {
+    cover:readonly Box3[], bare:readonly Box3[],private readonly seasons?:GardenSeasons,private readonly garden?:GardenArt) {
     const line=level.backdrop.snow!.line;
+    this.raked=!!garden && level.solids.some(s=>s.tag==='garden-set-rock');
     // Index the drawn eaves alongside the snowy solids in this private grid.
     // Never scan several thousand roof strips per footfall or add them to play.
     const solids=level.solids.filter(s=>s.box.max.y>=line);
@@ -153,9 +178,13 @@ class SnowBed {
     if(solid && this.decks.has(solid) && Math.abs(solid.box.max.y-y)<=.035) return solid;
   }
 
+  gravel(x:number,z:number,r:number) {
+    return this.raked && this.garden!.winterGravel().contains(x,z,r+.15,true);
+  }
+
   /** Point contact or a full brush which must fit on a single surface. */
-  snowOnSurface(x:number,y:number,z:number,r=0,deck?:Solid) {
-    if(!Number.isFinite(y) || snowAt(this.level,y)<.45) return false;
+  snowOnSurface(x:number,y:number,z:number,r=0,deck?:Solid,sand=false) {
+    if(!Number.isFinite(y) || (!sand && snowAt(this.level,y)*(this.garden?.gardenWeight(this.seasons,x,z,3)??1)<.45)) return false;
     const {min,max}=this.probe, pad=Math.max(r,.001);
     min.x=x-pad; min.y=y-.035; min.z=z-pad;
     max.x=x+pad; max.y=Infinity; max.z=z+pad;
@@ -178,15 +207,18 @@ class SnowBed {
       }
     }
     if(cap || deck) return cap;
+    // Powder between the teeth is too thin to hold footprints. The exposed
+    // stone crowns above it and airborne flakes still use ordinary snow.
+    if(!sand && this.raked && this.garden!.gravelAt(x,z,r+.15)) return false;
     // A stamp already used height() for its centre; the blade supplies an
     // independent physics height, which may differ by a terrain subdivision.
     return !this.field.waterAt(x,z,this.water) && (r>0 || Math.abs(this.height(x,z)-y)<.08);
   }
 
-  supports(v:CharacterView,x:number,y:number,z:number,r:number) {
+  supports(v:CharacterView,x:number,y:number,z:number,r:number,sand:boolean) {
     // A toe can reach past a plank or rock while the owner stands on it.
     return Math.abs(y-v.pos.y)<=.45 && Math.abs(this.field.terrainHeight(v.pos.x,v.pos.z)-v.pos.y)<=.31 &&
-      this.snowOnSurface(x,y,z,r);
+      this.snowOnSurface(x,y,z,r,undefined,sand);
   }
 }
 
@@ -208,11 +240,13 @@ export class SnowTracks {
   private readonly whites=new Map<number,number>(); // ring slot → maker, only until hidden or spent
   private readonly visible=new Set<number>();
   private readonly drag=new Map<number,{x:number;z:number;seen:boolean}>();
+  private gravelReset=0;
   private next=0;
   private last=Infinity; // the newest mark's time; Infinity = none since the ring was emptied
   constructor(level:Level,private readonly scene:T.Scene,paths?:T.DataTexture,private readonly yard?:T.MeshBasicMaterial,
-    cover:readonly Box3[]=[],bare:readonly Box3[]=[]) {
-    this.bed=new SnowBed(level,paths,cover,bare);
+    cover:readonly Box3[]=[],bare:readonly Box3[]=[],seasons?:GardenSeasons,garden?:GardenArt) {
+    this.bed=new SnowBed(level,paths,cover,bare,seasons,garden);
+    if(this.bed.raked) this.mesh.material.defines.RAKED_GRAVEL=1;
   }
 
   snowOnSurface(x:number,y:number,z:number) { return this.bed.snowOnSurface(x,y,z); }
@@ -226,7 +260,8 @@ export class SnowTracks {
   private mark(v:CharacterView,time:number,x:number,z:number,yaw:number,side:number,depth:number,scale:number,smear=false) {
     const deck=this.bed.deckAt(v.pos), y=deck ? deck.box.max.y : this.bed.height(x,z);
     const w=(smear ? .385 : .162)*scale, h=(smear ? .34 : .251)*scale, r=Math.hypot(w,h);
-    if(deck ? !this.bed.snowOnSurface(x,y,z,r,deck) : !this.bed.supports(v,x,y,z,r)) return;
+    const sand=!deck && this.bed.gravel(x,z,r);
+    if(deck ? !this.bed.snowOnSurface(x,y,z,r,deck) : !this.bed.supports(v,x,y,z,r,sand)) return;
     const dx=deck ? 0 : (this.bed.height(x+w,z)-this.bed.height(x-w,z))/(2*w);
     const dz=deck ? 0 : (this.bed.height(x,z+h)-this.bed.height(x,z-h))/(2*h);
     if(!(dx*dx+dz*dz<.45)) return;
@@ -238,7 +273,7 @@ export class SnowTracks {
     }
     const i=this.next;
     // Forms.solid lays 6 cm planks centred on the bridge collision plane.
-    this.ring.set([x,deck?.tag==='bridge' ? y+.03 : y,z,time, w*c,-w*s,h*s,h*c, dx,dz,side*depth,+smear, 1e20],i*STRIDE);
+    this.ring.set([x,deck?.tag==='bridge' ? y+.03 : y,z,time, w*c,-w*s,h*s,h*c, dx,dz,side*depth,+smear+(sand ? 2 : 0), 1e20],i*STRIDE);
     this.state[i]=2;
     if(v.snowAssassin) this.whites.set(i,v.id); else this.whites.delete(i);
     this.next=(i+1)%CAP;
@@ -299,6 +334,14 @@ export class SnowTracks {
       this.next=0; this.last=Infinity;
       this.state.fill(0);
       this.whites.clear(); this.drag.clear();
+    }
+    // Battle retreats and checkpoint respawns need not rewind the clock.
+    // Erase only gravel, never the snow sharing this ring.
+    const reset=this.scene.userData.gravelReset??0;
+    if(reset!==this.gravelReset) {
+      this.gravelReset=reset;
+      // Free the slot and forget its maker, or a hiding white would revive it. pack() closes the gap.
+      for(let i=0;i<CAP;i++) if(this.state[i] && this.ring[i*STRIDE+KIND]>=2) { this.state[i]=0; this.whites.delete(i); }
     }
     u.clock.value=time;
     u.elapsed.value+=dt;
