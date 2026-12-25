@@ -1990,7 +1990,8 @@ describe('3D character renderer', () => {
     // actual contract points, not the maxima of that roughened surface.
     expect(temple.tip).toBe(Math.fround(masterPointZ));
     expect(temple.extension).toBe(1);
-    expect(regalia.index!.count / 3).toBeLessThan(18500);
+    // Both heel caps (+48 triangles) hide the floor through the trailing boot as the master climbs the steps.
+    expect(regalia.index!.count / 3).toBeLessThan(18600);
     expect(regalia.groups).toHaveLength(0);
     expect(base.attributes.shard).toBeUndefined();
     const { shard } = regalia.attributes;
