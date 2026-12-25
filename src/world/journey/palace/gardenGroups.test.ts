@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { Battle, Level, Solid } from '../../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
-import { gardenProblems } from '../../../mechanics/enemies/battle';
+import { gardenProblems, type GardenAct } from '../../../mechanics/enemies/battle';
 import { battleProblems } from '../../../mechanics/shared/battle';
 import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
@@ -251,6 +251,10 @@ describe('the four groups of the garden', () => {
     const [whites, reds, bows, caster] = B.acts![1].later!;
     expect([whites.ids.map(classOfGroups), reds.ids.length, bows.ids.length, caster.ids], 'the whites first in line').toEqual([['phantom', 'phantom'], 12, 2, [3105]]);
     expect(B.acts![1].casterHold, 'the sorcerer is silent wherever the player is while the knight lives').toMatchObject({ caster: 3105, whileAlive: 3110 });
+    // WON as the knight, the sorcerer and every other blade are down but two: only its archers break off (the Mechanics Lead, 25 Dec). Spring: nobody of the walk, nor who comes back for them
+    const A = B.acts![1] as GardenAct, F = B.acts![0] as GardenAct, everybody = [...A.company!, ...A.later!.flatMap((l) => l.ids), ...A.refill!.ids];
+    expect([A.ends, [...A.mains!].sort(), [...A.leaves!].sort()]).toEqual(['all', [3105, 3110], [...new Set(everybody)].filter((id) => classOfGroups(id) === 'archer').sort()]);
+    expect([F.ends, [...F.leaves!].sort()]).toEqual(['all', [...F.refill!.for!, ...F.refill!.ids].sort()]);
     const K = B.towerHold!, up = S.mark.min.y + 0.5 - GARDEN_PLAN.floor, [, mid, top] = GARDEN_PLAN.tower.platforms, stands = (b: Box3, y: number) => y > b.min.y && y < b.max.y;
     expect([K.id, K.belowSec, stands(K.top, top.top + up), stands(K.terrace, mid.top + up), stands(K.terrace, top.top + up), stands(K.top, mid.top + up)], 'THE KNIGHT HOLDS HIS TWO PLATFORMS').toEqual([3110, 25, true, true, false, false]);
     for (const l of B.acts![1].later!) { const w = l.when; if (w.kind !== 'engagedOn') throw new Error('not engagedOn'); expect(w.fallbackBox).toEqual(K.top); for (const g of S.grounds[2]) expect([w.box.min.x < g.min.x, w.box.max.x > g.max.x, w.box.min.z < g.min.z, w.box.max.z > g.max.z, w.box.min.y < g.min.y, w.box.max.y > g.max.y], 'a blow anywhere').toEqual(Array(6).fill(true)); }

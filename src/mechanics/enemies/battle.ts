@@ -129,10 +129,10 @@ export interface ActLater {
 export interface ActCasterHold { readonly caster: number; readonly whileAlive: number; readonly box: Box3 }
 /** `mains`: the act is over when all of these have fallen, not its keeper alone; whoever else is left then runs. `maxAlive`: how many of the acts' people are up at once.
  *  `holds`: stair heads, bridges and feet of climbs (each a feet position) that fodder off its turn takes and holds in his view (Battles.cutOffs). Absent: nobody does. */
-export type GardenActV3 = GardenActV2 & { holds?: readonly Vec3[]; mains?: readonly number[]; maxAlive?: number; swell?: ActSwell; refill?: ActRefill; later?: readonly ActLater[]; casterHold?: ActCasterHold; whitesUp?: number };
+export type GardenActV3 = GardenActV2 & { holds?: readonly Vec3[]; mains?: readonly number[]; maxAlive?: number; swell?: ActSwell; refill?: ActRefill; later?: readonly ActLater[]; casterHold?: ActCasterHold; whitesUp?: number; /** (`mains` with `ends: 'all'`) these never keep the act open: once it ends they break off with the stragglers (archers left at their posts). Absent = everybody counts. */ leaves?: readonly number[] };
 export type GardenBattleV3 = Omit<GardenBattleV2, 'acts'> & { hides?: readonly HidePlace[]; acts?: GardenActV3[] };
 /** Has it any of those fields? Only then does anything of them run. */
-const isV3 = (a: GardenActV3 | undefined): boolean => !!a && (!!a.mains?.length || a.maxAlive !== undefined || !!a.swell || !!a.refill || !!a.later?.length || a.whitesUp !== undefined);
+const isV3 = (a: GardenActV3 | undefined): boolean => !!a && (!!a.mains?.length || a.maxAlive !== undefined || !!a.swell || !!a.refill || !!a.later?.length || a.whitesUp !== undefined || !!a.leaves);
 /** Who must fall for the act to be over. */
 const mustsOf = (a: GardenActV3): readonly number[] => (a.mains?.length ? a.mains : a.keeper === undefined ? [] : [a.keeper]);
 /** Who comes out of hiding or later in it, apart from its company and its wave. */
@@ -294,6 +294,8 @@ function wavesProblems(b: GardenBattleV3, a: GardenActV3, its: string, stock: re
         (w.orAll && (!valid(w.orAll.ids) || !Number.isFinite(w.orAll.afterSec) || w.orAll.afterSec < 0)))) out.push(`${its}: invalid fall count, delay or members.`);
     if (w.kind === 'healthAt' && (!valid([w.id]) || !(w.fraction > 0 && w.fraction < 1))) out.push(`${its}: invalid health threshold or member.`);
   }
+  if (a.leaves && (a.ends !== 'all' || !mains.length)) out.push(`${its} says who leaves at its end, but only an act with mains and ends 'all' waits for the others.`);
+  for (const id of a.leaves ?? []) if (mains.includes(id) || (!members.has(id) && !refill?.ids.includes(id))) out.push(`${its}: ${id} leaves at its end, but ${mains.includes(id) ? 'is one of its mains' : 'is not in it'}.`);
   for (const id of mains) if (!sure.has(id) && later.some((l) => l.ids.includes(id))) out.push(`${its}: its main ${id} is in a later wave that may never come, for it waits for somebody who is not sure to be there.`);
   return out;
 }
@@ -559,9 +561,8 @@ class Garden {
     if (!all) return true;
     // (who comes for this very fall counts already)
     const soon = new Set((a.later ?? []).filter((l) => !this.setOff.has(l) && this.setOffByFall(l, fallen)).flatMap((l) => l.ids));
-    // (the crowd a refill restores one for one never keeps the act open: it breaks off with the stragglers. Only where some of them come back by their own way (`own`). Spring, the captain, 25 Dec: "won when the last blade of the second half is down")
-    const crowd = new Set(a.refill?.for && a.refill.own?.length ? [...a.refill.for, ...a.refill.ids] : []);
-    const left = this.people(k).filter((id) => !crowd.has(id) && !fallen.has(id) && !this.broken.has(id) && (soon.has(id) || this.queued(id) || this.coming(id, fallen) || (up.has(id) && (this.called.has(id) || !this.actOf.has(id)))));
+    // (`leaves`: the captain, 25 Dec, of spring: "won when the last blade of the second half is down"; summer: every blade and the sorcerer, the archers break off)
+    const left = this.people(k).filter((id) => !a.leaves?.includes(id) && !fallen.has(id) && !this.broken.has(id) && (soon.has(id) || this.queued(id) || this.coming(id, fallen) || (up.has(id) && (this.called.has(id) || !this.actOf.has(id)))));
     return left.length <= GARDEN.stragglers;
   }
   private areDown(ids: readonly number[], fallen: ReadonlySet<number>): boolean {
