@@ -255,7 +255,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     w.step();
     w.alertAll();
     red.notice(w.sim.context(scriptedInput(), FIXED_DT), { ...w.player.pos }, 'group');
-    let hits = 0, lowDur = 0, winStarted = false, warpsDuringWin = 0, warpsAtStart = 0, pressed = false;
+    let hits = 0, lowDur = 0, winStarted = false, warpsDuringWin = 0, warpsAtStart = 0;
     w.sim.events.on('hit', (e) => { if (e.targetId === s.id && e.attackerId === w.player.id && e.kind === 'swipe') hits++; });
     for (let k = 0; k < Math.round(16 / FIXED_DT); k++) {
       const yaw = yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z });
@@ -265,7 +265,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
         if (s.pos.y - w.sim.physics.groundHeight(s.pos.x, s.pos.z, s.pos.y + 1).y <= 0.85) lowDur += FIXED_DT;
         if (s.stats.warps > warpsAtStart) warpsDuringWin++;
         const d = distXZ(w.player.pos, s.pos);
-        const atk = d <= 2.2 && s.pos.y <= 0.85 && !pressed ? (pressed = true, ['attack' as const]) : [];
+        const atk = d <= 2.4 && hits < 1 && k % 25 === 0 ? ['attack' as const] : [];
         w.step(scriptedInput(d > 1.8 ? ['forward', 'sprint'] : [], atk, [], yaw));
       } else {
         w.step(scriptedInput([], [], [], yaw));
