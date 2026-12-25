@@ -160,8 +160,9 @@ it.each(['dead', 'won'] as const)('switches desktop hints to touch even on a hyb
   expect(draw(view)).not.toMatch(/click|hold to charge|\b[ER]\b/i);
   view.paused = true;
   expect(draw(view)).toContain('Phase · defeat the Hollow Ronin');
-  // A touch sheet lists no movement and no sword row that play cues by itself: the powers, then the combat tips.
-  expect(text).toContain('Powers'); expect(text).toContain('Combat tips'); expect(text).toContain('Tap right side');
+  // The camera gesture is distinct from the Attack button on touch.
+  expect(text).toContain('Powers'); expect(text).toContain('Combat tips'); expect(text).toContain('Tap Attack');
+  expect(text).toContain('Hold Attack'); expect(text).not.toContain('Tap right side');
   expect(text.join('|')).not.toMatch(/Drag (left|right) side|Push to rim|Jump|Dodge|Sneak|Lock on|Assassinate|Movement|Sword & camera/);
   expect(text).not.toContain('Beat a mini-boss'); expect(text).not.toContain('Win a power and full hearts'); expect(text).toContain('Beat a mini-boss to win his power and full hearts');
   expect(text.join('|')).not.toMatch(/bell/i);

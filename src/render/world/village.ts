@@ -222,7 +222,7 @@ export class Village {
       }
     }
     if(proxies) {
-      const g=new T.BoxGeometry().translate(0,.5,0);
+      const g=new T.BoxGeometry().translate(0,.5,0).deleteAttribute('normal'); // the welded facades have none
       g.setAttribute('color',new T.Uint8BufferAttribute(new Uint8Array(g.attributes.position.count*4),4,true));
       const proxy=this.shadow=new T.InstancedMesh(g,material,proxies);
       proxy.name='village-shadow';proxy.layers.set(SHADOW_LAYER);proxy.castShadow=true;

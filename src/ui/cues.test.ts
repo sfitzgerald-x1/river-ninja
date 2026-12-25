@@ -317,7 +317,9 @@ it('a touch sheet has New run under the title, then the powers and six combat ti
     const p = page(); pauseSheet(p.c, w, h, false, undefined, true);
     const L = pauseLayout(w, h, true), words = p.words();
     expect(words.filter(s => s === 'Tap seal')).toHaveLength(3);
-    const order = ['Powers', BOSS_LINE, 'Combat tips', 'Tap right side', 'Tap', 'Hold', 'Heavy', 'Tap, tap, heavy', 'Shuriken', HINT].map(s => words.indexOf(s));
+    expect(words).not.toContain('Tap right side');
+    expect(words).toEqual(expect.arrayContaining(['Drag to turn the camera', 'Release for a heavy strike', 'Release to spin', 'Tap Silent kill, Plunge or Finish']));
+    const order = ['Powers', BOSS_LINE, 'Combat tips', 'Open ground', 'Tap Attack', 'Hold Attack', 'Full ring', 'When shown', 'Star', HINT].map(s => words.indexOf(s));
     expect(order.every(i => i >= 0)).toBe(true); expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(words.join('|')).not.toMatch(/Drag (left|right) side|Push to rim|Jump|Dodge|Sneak|Lock on|Assassinate|Win a power and full hearts|Sword & camera/);
     const k = (p.y('Tap seal', 1) - p.y('Tap seal', 0)) / 50; // the lists' own scale: the powers' rows are 50 units apart
@@ -333,7 +335,7 @@ it('a touch sheet has New run under the title, then the powers and six combat ti
     const gap = p.y('Combat tips') - 20 * k - (p.y(BOSS_LINE) + 5 * k);
     expect(gap).toBeGreaterThan(40 * k); expect(gap).toBeLessThan(60 * k);
     // nothing leaves the page: the last tip is above the resume hint, and the hint above the screen's foot
-    expect(p.y('Throw · auto-aims') + 14 * k).toBeLessThan(p.y(HINT) - 12 * L.scale);
+    expect(p.y('Throw a shuriken · auto-aims') + 14 * k).toBeLessThan(p.y(HINT) - 12 * L.scale);
     expect(p.y(HINT)).toBeLessThan(h - 4);
     expect(p.x('Powers')).toBeGreaterThan(0); expect(p.x('Combat tips')).toBe(p.x('Powers'));
   }
@@ -349,7 +351,7 @@ it('a touch sheet on its side stands the powers and New run on the left, the tip
     expect(L.newRunX).toBeCloseTo(p.x('Powers') + 201 * k, 6); // under the middle of the powers' column
     expect(L.newRunY - 22 - (p.y(BOSS_LINE) + 5 * k)).toBeGreaterThanOrEqual(22);
     expect(L.newRunY + 22).toBeLessThan(p.y(HINT) - 12 * L.scale);
-    expect(p.y('Throw · auto-aims') + 14 * k).toBeLessThan(p.y(HINT) - 12 * L.scale);
+    expect(p.y('Throw a shuriken · auto-aims') + 14 * k).toBeLessThan(p.y(HINT) - 12 * L.scale);
     expect(p.y('Powers') - 20 * k).toBeGreaterThan(54 + 8); // the lists start under the top row's buttons
     expect(p.x('Powers')).toBeGreaterThan(0); expect(p.y(HINT)).toBeLessThan(h - 4);
   }
@@ -379,7 +381,7 @@ it('a touch sheet gives the secrets their place after the lists, and still keeps
     const p = page(); pauseSheet(p.c, w, h, false, undefined, true, secrets);
     const L = pauseLayout(w, h, true, secrets), k = (p.y('Tap seal', 1) - p.y('Tap seal', 0)) / 50;
     expect(L.newRunY).toBe(pauseLayout(w, h, true).newRunY); expect(L.newRunX).toBe(w / 2);
-    expect(p.y('Secrets found') - 20 * k).toBeGreaterThan(p.y('Throw · auto-aims') + 14 * k);
+    expect(p.y('Secrets found') - 20 * k).toBeGreaterThan(p.y('Throw a shuriken · auto-aims') + 14 * k);
     expect(p.y('Wellsprings')).toBeGreaterThan(p.y('Secrets found')); expect(p.y('Hidden shurikens')).toBeGreaterThan(p.y('Wellsprings'));
     expect(p.y('Hidden shurikens') + 8 * k).toBeLessThan(p.y(HINT) - 12 * L.scale);
     expect(p.y('Powers') - 20 * k - (L.newRunY + 22)).toBeGreaterThanOrEqual(22);
@@ -391,7 +393,7 @@ it('a touch sheet gives the secrets their place after the lists, and still keeps
     const L = pauseLayout(w, h, true, secrets), k = (p.y('Tap seal', 1) - p.y('Tap seal', 0)) / 50;
     expect(L.inline).toBe(true); expect(p.words()).not.toContain('Secrets found');
     expect(p.y('Hidden shurikens')).toBeCloseTo(p.y('Wellsprings'), 6);
-    expect(p.y('Wellsprings') - 27 * k).toBeGreaterThan(p.y('Throw · auto-aims') + 10 * k);
+    expect(p.y('Wellsprings') - 27 * k).toBeGreaterThan(p.y('Throw a shuriken · auto-aims') + 10 * k);
     expect(p.y('Wellsprings') - 27 * k).toBeGreaterThan(L.newRunY + 22);
     expect(p.y('Wellsprings') + 8 * k).toBeLessThan(p.y(HINT) - 12 * L.scale);
     expect(L.newRunX).toBeLessThan(w / 2);
@@ -400,7 +402,7 @@ it('a touch sheet gives the secrets their place after the lists, and still keeps
   // on its side, a tall screen (a tablet): the band with its heading under both columns
   const p = page(); pauseSheet(p.c, 1024, 768, false, undefined, true, secrets);
   const k = (p.y('Tap seal', 1) - p.y('Tap seal', 0)) / 50;
-  expect(p.y('Secrets found') - 20 * k).toBeGreaterThan(p.y('Throw · auto-aims') + 14 * k);
+  expect(p.y('Secrets found') - 20 * k).toBeGreaterThan(p.y('Throw a shuriken · auto-aims') + 14 * k);
   const L = pauseLayout(1024, 768, true, secrets);
   expect(p.y('Hidden shurikens') + 8 * k).toBeLessThan(p.y(HINT) - 12 * L.scale);
   // New run there: under the powers on the left, clear of their last line and of the band's heading under it

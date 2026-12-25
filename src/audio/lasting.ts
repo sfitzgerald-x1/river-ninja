@@ -133,6 +133,11 @@ export class Places {
     private readonly physics: Pick<PhysicsWorld, 'lineOfSight' | 'terrain'>,
   ) {}
 
+  /** Sorts the level's sources now (≈ 15 ms on the journey) and not at the first question, which comes with his first key. */
+  prepare(): void {
+    if (!this.cells) this.build();
+  }
+
   /** `m`: the camera's matrix (right = 0..2, place = 12..14); `now`: s, for the wind's own pace. Fills `loud` and `side`. */
   ask(m: ArrayLike<number>, now: number, me?: Heard, fires?: readonly FireZoneView[]): void {
     this.rx = m[0];
