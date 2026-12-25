@@ -5,7 +5,7 @@
 // worker to `new Worker(...)` by file name, so the game code runs unchanged.
 //
 // Usage: node scripts/single-file.mjs [out.html] [--param key=value ...]   (default dist-single/river-ninja.html)
-//   --param adds default URL parameters the page applies when they are absent (e.g. --param level=ascent --param debug),
+//   --param adds default URL parameters the page applies when they are absent (e.g. --param level=ascent),
 //   for hosts where the viewer cannot edit the query string. Parameters in the real URL always win.
 // The output is a build artifact: it is git-ignored and never committed.
 import { build } from 'vite';
