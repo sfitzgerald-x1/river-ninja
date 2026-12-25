@@ -1,3 +1,4 @@
+import { fireField } from '../shared/fire';
 // THE SORCERER (ninja class 'sorcerer'). The user, 2026-12-22, having fought the first version: "I take back the cool off, he
 // should be able to fly at all times, requiring you to use your ranged attacks to defeat him", and "the sorceror should also
 // always try to maintain distance from you, forcing you to have to fight him with ranged attacks".
@@ -845,6 +846,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   }
   /** Is he gone before this one lands? THE RULE, in one place: outside a cast before any of them, mid-cast before all but a shuriken. */
   private evades(hit: HitInfo): boolean {
+    if (this.windowLeft > 0) return false;
     return this.evasive() && hit.kind !== 'assassination' && !(this.act !== 'none' && hit.kind === 'shuriken');
   }
   /** He vanishes before the blow lands. A spell he is charging goes on meanwhile, but never so far that he would release it sooner than the player can
@@ -974,6 +976,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.endGive(ctx);
     this.dartUntil = -Infinity;
     const d = distXZ(this.pos, P);
+    if (this.stepWindow(ctx)) return;
     if (this.movesOn && this.stepDeckReloc(ctx, P)) return;
     if (this.deckY !== null) {
       if (!this.deckAnchor || distXZ(this.pos, this.deckAnchor) > 0.6) { this.deckAnchor = { ...this.pos }; this.deckStillFor = 0; }
@@ -1188,6 +1191,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     }
     this.others = ctx.actors.filter((a): a is SorcererActor => a !== this && a instanceof SorcererActor && distXZ(a.pos, this.pos) < 2 * SORCERER.leash + SORCERER.apart);
     this.flourish = Math.max(0, this.flourish - dt);
+    if (this.windowLeft > 0) {
+      this.windowTotal += dt;
+      const g = this.floor(ctx, this.pos.x, this.pos.z);
+      if (this.pos.y - g <= 0.85 || this.windowTotal >= 1.2) this.windowLeft = Math.max(0, this.windowLeft - dt);
+      if (this.windowLeft <= 0) { this.windowSpot = null; this.windowTotal = 0; this.deckRelocFor = 0; this.deckCastSpot = { ...this.pos }; }
+    }
     this.stateT += dt;
     this.restLeft = Math.max(0, this.restLeft - dt);
     if (this.act !== 'charge' && this.slotLeft > 0 && (this.slotLeft -= dt) <= 0) this.slotTo = null;
@@ -1286,6 +1295,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         this.act = 'none';
         this.spell = null;
         this.squad!.releaseThrow(this.id);
+        if (this.movesOn && this.deckY === null && this.deckCastSpot) this.startWindow(ctx);
       }
       return;
     }
@@ -1637,6 +1647,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       || (this.fightAt !== null && this.offHisBank(ctx, P));
     if (sheltered && !this.answers.length) return no('shrine, or off his ground');
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chestOf(p))) return no('line');
+    if (this.windowLeft > 0) return no('window');
     if (this.movesOn && this.deckCastSpot && distXZ(this.pos, this.deckCastSpot) < 3.0 - 1e-6) return no('move');
     if (this.deckY !== null && !this.nearDeck(ctx, this.pos.x, this.pos.z)) return no('sight');
     if (this.deckY !== null && (distXZ(this.pos, p.pos) > 20 || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }))) return no('line');
@@ -1879,6 +1890,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       }
       return;
     }
+    if (this.stepWindow(ctx)) return;
     if (this.movesOn && this.stepDeckReloc(ctx, P)) return;
     this.keepAway(ctx, P);
     // Built deck only (Lead 73555233): when a cast is due (waiting === 'no spell', never during cooldown), seen, and no heading for 2.0 s, warp to a clear spot on his deck in view.
@@ -1978,6 +1990,42 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     return true;
   }
   /** Post-cast relocation (Lead c52c6a2b, deckY only): move >= 3 m along the gallery floor after every cast before beginning the next charge; warp if no 3 m bearing or blocked >= 0.8 s. */
+  /** (Lead 25027a43, open-ground garden `acts` only) Begin the 2.0 s low sword window; chooses one spot once (<= 16 checks, 0 per-step search). */
+  private startWindow(ctx: SimContext): void {
+    const P = ctx.player?.alive() ? ctx.player.pos : this.lastKnown;
+    const G = this.ground;
+    // Only sink to lawn height when the player is within reachable elevation (not standing 10.5 m up on a tower top).
+    if (!P || !G || Math.abs(P.y - this.floor(ctx, this.pos.x, this.pos.z)) > 3.0) return;
+    this.windowLeft = 2.0;
+    this.windowTotal = 0;
+    if (!P || !G) { this.windowSpot = { ...this.pos }; return; }
+    const ok = (x: number, z: number) =>
+      distXZ({ x, y: 0, z }, P) <= 12.0 + 1e-6
+      && G.at(ctx, x, z) !== null
+      && !G.bank(ctx, x, z)
+      && !fireField(ctx.physics).views().some((v) => v.faction === 'enemy' && distXZ({ x, y: 0, z }, v.pos) < v.radius + 2.0);
+    if (ok(this.pos.x, this.pos.z)) { this.windowSpot = { ...this.pos }; return; }
+    let best: { x: number; z: number; cost: number } | null = null;
+    const dx = this.pos.x - P.x, dz = this.pos.z - P.z;
+    const base = Math.atan2(dz, dx);
+    for (const r of [Math.min(Math.hypot(dx, dz), 10.5), 8.0, 5.0]) {
+      for (const off of [0, 0.55, -0.55, 1.1, -1.1]) {
+        const x = P.x + Math.cos(base + off) * r, z = P.z + Math.sin(base + off) * r;
+        if (!ok(x, z)) continue;
+        const cost = distXZ(this.pos, { x, y: 0, z });
+        if (!best || cost < best.cost) best = { x, z, cost };
+      }
+      if (best) break;
+    }
+    this.windowSpot = best ? { x: best.x, y: this.floor(ctx, best.x, best.z), z: best.z } : { ...this.pos };
+  }
+  private stepWindow(ctx: SimContext): boolean {
+    if (this.windowLeft <= 0) return false;
+    const spot = this.windowSpot;
+    if (spot && distXZ(this.pos, spot) > 0.35) this.flyTo(ctx, spot, SORCERER.fly, 0.2);
+    else this.go(null, 0);
+    return true;
+  }
   private stepDeckReloc(ctx: SimContext, P: Vec3): boolean {
     if (!this.movesOn || !this.deckCastSpot || this.act !== 'none' || this.warp) return false;
     const moved = distXZ(this.pos, this.deckCastSpot);
@@ -1987,7 +2035,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         this.deckRelocFor = 0;
         return false;
       }
-    } else if (moved >= 3.5 - 1e-6 && this.restLeft <= 0.15) {
+    } else if (moved >= 8.5 - 1e-6 || (moved >= 3.5 - 1e-6 && this.restLeft <= 0.15)) {
       this.deckRelocFor = 0;
       return false;
     }
@@ -2502,6 +2550,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   /** (Lead c52c6a2b / f3e91cdf) Where he last cast; must move >= 3 m (or warp) before beginning the next charge, capped at 2.5 s. */
   private deckCastSpot: Vec3 | null = null;
   private deckRelocFor = 0;
+  /** (Lead 25027a43, open-ground garden `acts` only) Remaining seconds of the 2.0 s low sword window after a cast. */
+  private windowLeft = 0;
+  private windowSpot: Vec3 | null = null;
+  private windowTotal = 0;
   /** (Lead 126e337f, deckY only) s blocked (vel < 0.3) while holding a heading -> pick fresh deckGlide bearing at 0.6 s. */
   private deckBlockedFor = 0;
   private deckCruiseUntil = -Infinity;
@@ -2550,7 +2602,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       else this.dip = Math.min(this.dip, Math.max(eased, off - SORCERER.takeOff * dt));
     }
     // (never into a roof: under one he hangs as much lower as it takes)
-    const free = g + this.raised + this.lift - this.dip;
+    const free = this.windowLeft > 0 ? g + 0.5 : g + this.raised + this.lift - this.dip;
     const y = Math.min(free, this.ceiling(ctx, g));
     this.under = free - y;
     const rise = clamp(y - this.pos.y, -SORCERER_AI.climb * dt, SORCERER.takeOff * dt);
@@ -2652,7 +2704,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       // (ONLY in a cast: between two spells there is nothing to show, and nothing is published)
       ...((charging || leaving) && this.spell
         ? { castPattern: this.spell, castPhase: leaving ? ('release' as const) : ('charge' as const), castT: t, ...(this.castAt ? { castAim: yawToward(this.pos, this.castAt) } : {}) }
-        : {}),
+        : this.windowLeft > 0
+          ? { castPhase: 'land' as const, castT: clamp(1 - this.windowLeft / 2.0, 0, 1) }
+          : {}),
     };
   }
 }
