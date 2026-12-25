@@ -187,4 +187,40 @@ describe('Lady of the Leaves — pagoda upper room (Captain 216bac90, Lead c9db3
     console.log(`[indoorRoom] 5. revisit cached cell pA: maxRays/step=${s.stats.indoorRaysPerStepMax}`);
     expect(s.stats.indoorRaysPerStepMax, 'cached 1m cell spends 0 rays on revisit').toBe(0);
   });
+
+  it('6. player shifts 0.3-0.5 m within one 1 m cell every 4 s, Lady starts NE of pagoda: never > 12 s without a cast (Sakura 5d630178)', () => {
+    const offsets = [at(1.0, ROOM_Y, 0.0), at(1.4, ROOM_Y, 0.35), at(0.7, ROOM_Y, -0.35), at(1.3, ROOM_Y, -0.2)];
+    const d = duel(offsets[0], at(7, ROOM_Y, 0), {
+      level: pagodaLevel(true),
+      id: 3084,
+      hearts: 5000,
+      extra: { groupId: 530, sorceressSeason: 'autumn', fightAt: at(13, 0, 14) },
+    });
+    squadFor(d.w.sim.physics, 530).turn = new SharedTurn({ gap: 0.4 });
+    const s = d.she;
+    d.step();
+    const c0 = d.w.sim.context(scriptedInput(), FIXED_DT);
+    s.enter(c0, at(7, ROOM_Y, 0), at(13, 0, 14));
+    s.skipEnter(c0);
+    s.notice(c0, offsets[0], 'group');
+    let lastCastAt = 0, maxGap = 0, casts = 0, wasCharge = false;
+    for (let k = 0; k < Math.round(45 / FIXED_DT); k++) {
+      const P = offsets[Math.floor((k * FIXED_DT) / 4) % offsets.length];
+      Object.assign(d.w.player.pos, P);
+      d.step();
+      const ch = s.debug().act === 'charge';
+      if (ch && !wasCharge) {
+        casts++;
+        const gap = d.w.sim.time - lastCastAt;
+        if (gap > maxGap) maxGap = gap;
+        lastCastAt = d.w.sim.time;
+      }
+      wasCharge = ch;
+    }
+    const endGap = d.w.sim.time - lastCastAt;
+    if (endGap > maxGap) maxGap = endGap;
+    console.log(`[indoorRoom] 6. sub-metre shifts from NE (45 s): casts=${casts}, maxGap=${maxGap.toFixed(2)}s`);
+    expect(casts, 'casts regularly despite sub-metre shifts').toBeGreaterThanOrEqual(4);
+    expect(maxGap, 'never > 12 s without a cast').toBeLessThanOrEqual(12.0);
+  });
 });

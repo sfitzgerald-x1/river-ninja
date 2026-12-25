@@ -1683,13 +1683,18 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       ? this.indoorSpots[this.indoorSpotIdx % this.indoorSpots.length]
       : this.indoorWait;
     if (!goal) return this.go(null, 0);
-    if (distXZ(this.pos, { x: goal.x, y: 0, z: goal.z }) <= 0.25) {
-      if (!this.seen && this.indoorSpots.length > 0) {
+    if (distXZ(this.pos, { x: goal.x, y: 0, z: goal.z }) <= 0.35) {
+      if ((!this.seen || this.waiting === 'line') && this.indoorSpots.length > 0) {
         this.indoorStuckFor += ctx.dt;
-        if (this.indoorStuckFor >= 1.0) {
+        if (this.indoorStuckFor >= 0.8) {
           const bad = this.indoorSpots.splice(this.indoorSpotIdx % this.indoorSpots.length, 1)[0];
           const c = this.indoorCache.get(cellKey);
-          if (c && bad) c.spots = c.spots.filter((q) => Math.hypot(q.x - bad.x, q.z - bad.z) > 0.1);
+          if (c && bad) {
+            c.spots = c.spots.filter((q) => Math.hypot(q.x - bad.x, q.z - bad.z) > 0.1);
+            // If every cached spot for this 1 m cell failed `line` (player shifted 0.3-0.5 m inside the cell), allow a fresh search for exact P!
+            if (c.spots.length === 0) this.indoorCache.delete(cellKey);
+          }
+          this.indoorNextAt = ctx.time;
           this.indoorStuckFor = 0;
         }
       } else {
@@ -1698,17 +1703,23 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       this.indoorStuckAt = null;
       return this.go(null, 0);
     }
+    // Pattern 2 cure: never delete a valid spot from indoorCache just because the straight flight hit a pagoda corner!
+    // When stuck flying round a corner for >= 1.2 s, step outward away from P to clear the eaves/balcony, or cycle spots.
     if (!this.indoorStuckAt || distXZ(this.pos, this.indoorStuckAt) > 0.6) {
       this.indoorStuckAt = { ...this.pos };
       this.indoorStuckFor = 0;
     } else {
       this.indoorStuckFor += ctx.dt;
-      if (this.indoorStuckFor >= 1.5) {
-        if (this.indoorSpots.length > 0) {
-          const bad = this.indoorSpots.splice(this.indoorSpotIdx % this.indoorSpots.length, 1)[0];
-          const c = this.indoorCache.get(cellKey);
-          if (c && bad) c.spots = c.spots.filter((q) => Math.hypot(q.x - bad.x, q.z - bad.z) > 0.1);
-        } else this.indoorWait = null;
+      if (this.indoorStuckFor >= 1.2) {
+        if (this.indoorSpots.length > 1) this.indoorSpotIdx = (this.indoorSpotIdx + 1) % this.indoorSpots.length;
+        else {
+          const ox = this.pos.x - P.x, oz = this.pos.z - P.z, ol = Math.hypot(ox, oz) || 1;
+          const out = { x: ox / ol, z: oz / ol };
+          if (this.ground!.reach(ctx, this.pos, out, 2.5) >= 1.2) {
+            this.go(out, SORCERER.fly);
+            return;
+          }
+        }
         this.indoorStuckFor = 0;
         this.indoorStuckAt = { ...this.pos };
       }
