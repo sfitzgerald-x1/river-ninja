@@ -31,7 +31,7 @@ import { WaveTrack } from './sakuraWave';
 import { crookOf, cssOf, type Flame, flameOf, handFlame, isSorcerer, isTumbling, palmOf, type ChargeLight, chargeSize, paintCharge, staffLight, TUMBLE } from './sorcerer';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
-import { Pollen, Snow } from './snow';
+import { Pollen, Snow, gardenContact, type GardenField } from './snow';
 import { GateDust, GatePuff } from './barredGate';
 import { GateHeal, HealPuff } from './gateHeal';
 import { Wards } from './ward';
@@ -119,7 +119,7 @@ const burstChecksPerFrame = 10 * 2 * 96;
 /** Room in the stamps for several casters' fire at once: a full buffer drops strokes, and what will hurt must be seen. The rings and lanes have
  *  `GREAT_FIRES` between them (two rings of 8 m whole; more are thinned evenly, each keeping its part), the places where fire lands their own. */
 const GREAT_FIRES = 5200, WARNING_STAMPS = GREAT_FIRES + SMALL_FLAMES;
-type Type = 'violetWarp' | 'gutter' | 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'anew' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+type Type = 'violetWarp' | 'sealOut' | 'gateIn' | 'gutter' | 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'anew' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 /** Cleanups that must wait until the frame carrying their step is drawn (a hit's own frame is always drawn, death or not):
  *  queued while a frame's sim steps run (events), made due when that frame is drawn, run at the next frame's start. The
  *  loop batches several fixed steps per render frame, so a hit in step 1 and a death, disengage or defeat in step 2 would
@@ -174,11 +174,13 @@ const ghostPose = [
   [-0.6, 0.57, 0.06, 0.16, 1.76, 0.19], [-0.52, 0.87, -0.09, -0.14, 1.53, 0.06],
 ];
 /** Kicked-up earth, and the shade of kicked-up snow. */
+const maple = [new T.Color('#9f4522'), new T.Color('#d57a23')], blossom = [new T.Color('#ef9fa5'), new T.Color('#ffe1da')];
 const earth = new T.Color('#6d5133'), snowShade = new T.Color('#9db0c4');
 class Fleck {
   pos = new T.Vector3(); vel = new T.Vector3();
   life = 0; age = 0; size = 0; stretch = 0; gravity = 0; rotation = 0; tilt = 0;
   color = ink; tile = Stamp.Bead; depthGuard = false; glow = false; playerAttack = false;
+  litter = false; // Rise and Bead share an atlas index; only leaves and petals turn as flat stamps.
   /** The actor whose effect spawned it, when it must go when that actor's fight ends; else -1. */
   owner = -1;
 }
@@ -322,6 +324,9 @@ export class InkVfx implements VfxSystem {
   private sample?: GroundSampler;
   private snow?: Snow;
   private pollen?: Pollen;
+  private weatherTime?: number;
+  /** Next frame only: snow and pollen follow the scenery through entrances, not the frozen fight. */
+  setWeatherTime(time: number) { this.weatherTime = time; }
   private pollenOverride?: number;
   private scene?: T.Scene;
   private level?: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns'>>;
@@ -458,6 +463,12 @@ export class InkVfx implements VfxSystem {
     this.weatherCover = cover; this.snow?.roof?.setCover(cover);
     this.snowOnSurface = snowOnSurface;
   }
+  private garden?: GardenField;
+  setGardenSeasons(field?: GardenField) {
+    this.garden = field;
+    this.snow?.setGarden(field);
+    this.pollen?.setGarden(field);
+  }
   private snowOnSurface?: (x: number, y: number, z: number) => boolean;
   private weatherCover: readonly Box3[] = [];
   /** The visible surface under a ward, from the ground sampler (sampled once per ward column when the level is set). */
@@ -484,6 +495,11 @@ export class InkVfx implements VfxSystem {
   /** Boss wards along the arena edges (fire for the Empress, an ink veil for the Ronin), raised with the gate. */
   wards?: Wards;
   /** Study pages: force a snow intensity 0..1, or undefined to follow the level again. */
+  private rakeGravel() {
+    const data = this.scene?.userData;
+    if (data) data.gravelReset = (data.gravelReset ?? 0) + 1;
+  }
+
   setSnowIntensity(intensity?: number) { this.snowOverride = intensity; }
   /** World Art's forest (its own one-pass snow inside the bamboo forest): 0..1 where that snow takes over, read every
    *  frame. The stock flakes fade by (1 − weight) so nothing falls twice; outside the forest (0, or no hook) they are
@@ -519,6 +535,7 @@ export class InkVfx implements VfxSystem {
     this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.snow.roof?.setCover(this.weatherCover);
     this.enemySwipes?.dispose(); this.enemySwipes = new EnemySwipes(scene, camera, this.strokes.length);
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
+    this.setGardenSeasons(this.garden);
     this.wards?.dispose(); this.wards = new Wards(scene); this.wells.init(scene);
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
     if (this.level) this.wards.setLevel(this.level.forts ?? [], this.level.spawns?.enemies ?? [], (this.level.solids ?? []).map(o => o.box), this.wardGround);
@@ -547,7 +564,7 @@ export class InkVfx implements VfxSystem {
     this.rainMarks?.dispose(); this.rainMarks = undefined;
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
-    this.snow = this.pollen = undefined; this.scene = undefined;
+    this.snow = this.pollen = undefined; this.scene = undefined; this.garden = undefined;
   }
   /** Edge marks for enemy wind-ups whose source is off screen (see offscreen.ts). */
   readonly offscreen = (() => {
@@ -642,7 +659,7 @@ export class InkVfx implements VfxSystem {
   private particle(pos: Vec3, tile: Stamp, color: T.Color, size: number, life: number) {
     const f = this.flecks[this.head]; this.head = (this.head + 1) % this.flecks.length;
     f.pos.copy(pos); f.vel.setScalar(0); f.age = 0; f.life = life; f.tile = tile; f.color = color; f.size = size;
-    f.rotation = this.rand.next() * tau; f.stretch = 1; f.gravity = 0; f.depthGuard = false; f.glow = false; f.owner = this.tagOwner;
+    f.rotation = this.rand.next() * tau; f.stretch = 1; f.gravity = 0; f.depthGuard = false; f.glow = false; f.litter = false; f.owner = this.tagOwner;
     f.playerAttack = this.ribbons?.playerAttack ?? false;
     return f;
   }
@@ -974,6 +991,23 @@ export class InkVfx implements VfxSystem {
     }
   }
 
+  // Only the runner stirs the garden. Water, raised platforms and bare ice take no litter.
+  private stir(pos: Vec3, count: number) {
+    if (!this.garden) return;
+    const { x, y, z } = pos, season = gardenContact(this.garden, x, z);
+    if (!season || this.waterSurface(x, z) >= y - .02) return;
+    const snow = season === 3;
+    if (snow ? !this.snowOnSurface?.(x, y, z) : this.physics?.groundHeight(x, z, y + .2).solid) return;
+    const colors = season === 1 ? maple : blossom, r = this.rand;
+    for (let i = 0; i < count; i++) {
+      const f = this.particle(pos, snow ? Stamp.Mist : Stamp.Rise, snow ? (i % 2 ? snowShade : paper) : colors[i % 2],
+        snow ? .44 : season === 1 ? .18 : .125, snow ? .32 : .54);
+      f.pos.y += .06;
+      f.vel.set(r.range(-1.4, 1.4), r.range(1.2, 2), r.range(-1.4, 1.4));
+      f.gravity = 6; f.depthGuard = true; f.litter = !snow;
+    }
+  }
+
   // A low fan receding from the heel. The character rig owns the tiny toe-local accents.
   private kick(pos: Vec3, dir: Vec3, power: number, air = false) {
     const r = this.rand;
@@ -1071,6 +1105,7 @@ export class InkVfx implements VfxSystem {
     const pace = this.player?.id === e.id ? rush(this.lastSpeed) : 0;
     const power = clamp(e.impact / 10 + pace * 0.32, 0.31, 2);
     this.dust(e.pos, power, false, false);
+    if (this.player?.id === e.id) this.stir(e.pos, 5);
     const s = this.stroke('wave', e.pos, 0.4);
     this.ground(s, 0.056); s.arc = this.rand.next() * tau;
     s.radius = 1.28 * power; s.power = unit((power - 0.6) * 1.4);
@@ -1410,7 +1445,10 @@ export class InkVfx implements VfxSystem {
     this.off = [
       ...this.offscreen.attach(bus), ...this.wells.attach(bus, () => this.eventTime?.() ?? this.previousTime ?? 0),
       // A battle starts over while he lives: one swipe of ink at each post, as whoever belongs there stands on it again.
-      bus.on('battleReset', e => { for (const at of e.posts) this.stroke('anew', at, 0.6); }),
+      bus.on('battleReset', e => {
+        this.rakeGravel();
+        for (const at of e.posts) this.stroke('anew', at, 0.6);
+      }),
       ...this.called.attach(bus),
       bus.on('runStart', () => { this.clear(); this.huntMarks.reset(); this.ended = false; }),
       bus.on('runEnd', () => { this.clear(); this.ended = true; }),
@@ -1604,6 +1642,14 @@ export class InkVfx implements VfxSystem {
         this.ground(s, 0.035);
       }),
       bus.on('teleport', e => {
+        if (e.entrance === 'seatedShogun') {
+          this.cancel('sealOut', e.actorId); this.cancel('gateIn', e.actorId);
+          // Scene strokes use render dt, not the frozen battle clock. Never open a
+          // combat portal (arrival eye, warning paint and impact burst).
+          const arrive = e.phase === 'appear';
+          if (e.duration > 0) this.stroke(arrive ? 'gateIn' : 'sealOut', arrive ? e.to : e.from, e.duration, e.actorId);
+          return;
+        }
         if (this.actor(e.actorId)?.ninjaClass === 'sorceress') {
           if (e.phase === 'vanish') {
             this.cancel('tell', e.actorId); this.cancel('mark', e.actorId);
@@ -1653,6 +1699,7 @@ export class InkVfx implements VfxSystem {
         s.pos.y += 1.05;
       }),
       bus.on('teleportCancelled', e => {
+        this.cancel('sealOut', e.actorId); this.cancel('gateIn', e.actorId);
         this.huntMarks.withdraw(e.actorId); // (withdrawn on the step the hunt withdraws it)
         this.cancel('violetWarp', e.actorId);
         this.portals.cancel(e);
@@ -1713,7 +1760,10 @@ export class InkVfx implements VfxSystem {
         const flash = this.sparks(e.pos, up);
         if (arrow) flash.power = 1;
       }),
-      bus.on('jump', e => this.dust(e.pos, e.kind === 'double' ? 1.13 : 0.71)),
+      bus.on('jump', e => {
+        this.dust(e.pos, e.kind === 'double' ? 1.13 : 0.71);
+        if (e.kind === 'ground' && this.player?.id === e.id) this.stir(e.pos, 3);
+      }),
       bus.on('land', e => this.land(e)),
       bus.on('splash', e => {
         if (this.stepActor !== -1 && this.skimStep.x === e.pos.x && this.skimStep.z === e.pos.z
@@ -1728,6 +1778,7 @@ export class InkVfx implements VfxSystem {
           this.stepActor = e.id; this.skimStep.copy(e.pos); return;
         }
         if (this.player?.id === e.id) {
+          if (e.run) this.stir(e.pos, 2);
           if (this.wasRunning && this.lastSpeed > 8.5) {
             this.kick(e.pos, this.travel, 0.52 + 0.22 * rush(this.lastSpeed)); return;
           }
@@ -1750,6 +1801,7 @@ export class InkVfx implements VfxSystem {
       bus.on('dodge', e => {
         this.cancel('window', e.id);
         this.kick(e.pos, e.dir, 1.32, e.air);
+        if (!e.air && this.player?.id === e.id) this.stir(e.pos, 4);
         const s = this.stroke('dodge', e.pos, 0.22, e.id); s.dir.copy(e.dir); s.power = e.air ? 1 : 0;
       }),
       bus.on('perfectDodge', e => {
@@ -1876,7 +1928,7 @@ export class InkVfx implements VfxSystem {
       }),
       bus.on('playerDamaged', () => { this.damage = 1; }),
       bus.on('shake', e => this.shake(e.trauma)),
-      bus.on('playerRespawn', () => this.clear()),
+      bus.on('playerRespawn', () => { this.rakeGravel(); this.clear(); }),
     ];
   }
 
@@ -2339,6 +2391,7 @@ export class InkVfx implements VfxSystem {
         break;
       }
       case 'spawn': if (s.id === RETURN_OWNER) this.tagOwner = RETURN_OWNER; this.entrance(s, t); this.tagOwner = -1; break;
+      case 'sealOut': case 'gateIn': this.encounters!.gardenWarp(s.pos, t, s.type === 'gateIn'); break;
       case 'appear': case 'vanish': this.portal(s, t); break;
       case 'crush': {
         const size = Math.min(1.45 + 3.51 * (1 - fade ** 4), Math.max(0, 1.18 * this.depth(s.pos) / this.portalZoom));
@@ -3041,6 +3094,8 @@ export class InkVfx implements VfxSystem {
     }
   }
   update(dt: number, views: readonly CharacterView[], time: number, projectiles?: readonly ProjectileView[], fireZones?: readonly FireZoneView[]) {
+    const weatherTime = this.weatherTime ?? time;
+    this.weatherTime = undefined;
     this.burstBudget = burstChecksPerFrame;
     // The cleanups queued before the last drawn frame: that frame showed their step; from this one, gone.
     this.endsAfter.run(this.endEncounterFn); this.warningsAfter.run(this.clearWarningsFn);
@@ -3105,8 +3160,15 @@ export class InkVfx implements VfxSystem {
     // Falling snow by altitude; at zero intensity it is hidden and costs nothing.
     // Under a roof (the live physics' solids, else the level's) it never falls.
     const snow = this.stockSnowIntensity;
-    this.snow?.update(snow, time, this.camera, this.scene?.fog, snow > 0 ? this.physics ?? this.levelPhysics() : undefined);
-    this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
+    this.snow?.update(snow, weatherTime, this.camera, this.scene?.fog, snow > 0 ? this.physics ?? this.levelPhysics() : undefined);
+    let pollen = this.pollenIntensity;
+    if (this.garden && this.pollenOverride === undefined) {
+      const b = this.garden.bounds, { x, z } = this.camera.position;
+      // Summer is above the snow line. Keep the stock valley count everywhere else.
+      const edge = Math.min(x - b.x, z - b.y, b.x + 1 / b.z - x, b.y + 1 / b.w - z);
+      pollen = Math.max(pollen, .16 * T.MathUtils.smoothstep(edge, 0, 6));
+    }
+    this.pollen?.update(pollen, weatherTime, this.camera, this.scene?.fog);
     const he = this.player; if (he) { this.heart.x = he.pos.x; this.heart.y = he.pos.y + 0.72 * he.height; this.heart.z = he.pos.z; } this.wells.update(time, he ? this.heart : undefined);
     this.wards?.update(time, this.player?.pos ?? null, views);
     if (!he || this.ended) this.wave.clear();
@@ -3345,6 +3407,11 @@ export class InkVfx implements VfxSystem {
       if (depth <= 0.65) continue;
       const visibility = f.depthGuard ? T.MathUtils.smoothstep(depth, 0.65, 3.5) : 1;
       const limit = f.depthGuard ? 0.12 * depth / (this.portalZoom * f.stretch) : Infinity;
+      if (f.litter) {
+        const a = f.rotation + f.age * 8;
+        this.billboard(f.pos, f.tile, f.size * (.3 + .65 * Math.abs(Math.cos(a))), f.size, a, f.color, fade * visibility);
+        continue;
+      }
       if (f.tile === Stamp.Mist) {
         const size = Math.min(f.size * (1.72 - fade), limit * 2);
         this.billboard(f.pos, f.tile, size * f.stretch, size, f.rotation, f.color, 0.49 * fade * visibility);
@@ -3384,6 +3451,11 @@ export class InkVfx implements VfxSystem {
   }
 
   drawScreen(c: CanvasRenderingContext2D, w: number, h: number, _time: number, project: ScreenProjector) {
+    // First overlay pass: beginOverlay resets the transform but not a previous scene's fade.
+    // The shell applies this frame's intentional HUD fade *after* the screen warnings.
+    c.globalAlpha = 1;
+    // The entrance owns the picture. Hide combat overlays, but keep live warnings for handback.
+    if (this.camera?.userData.cinematic) return;
     if (!this.vignette) {
       // Made once, on the first screen draw, so the first perfect dodge, hit or Berserk allocates nothing.
       this.vignette = c.createRadialGradient(0, 0, 0.53, 0, 0, 1.34);
