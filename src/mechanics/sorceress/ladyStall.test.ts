@@ -166,6 +166,7 @@ describe('Lady of the Leaves StallClock Steps 1-3 (Lead f11bc9c9 + 3ff39bca)', (
     const autumnAct = B.acts![2]; // autumn act (0-based: 0=spring, 1=summer, 2=autumn)
     const lv = {
       ...raw,
+      solids: raw.solids.filter((sol) => !sol.tag?.includes('pagoda-door') && !sol.tag?.includes('pagoda-shutter')),
       battles: [
         {
           groupId: 88,
