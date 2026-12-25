@@ -706,6 +706,8 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     const far = page();
     far.go({ ...far.outside, z: far.outside.z + 200 });
     expect(far.garden.upcoming(), 'far away').toEqual([]);
+    expect(far.garden.openers().map((q) => q.variant).sort().join(' '), 'but who will open it is known').toBe(page().garden.openers().map((q) => q.variant).sort().join(' '));
+    expect(far.garden.openers().length).toBeGreaterThan(4);
   }, T);
 
   it('winter second ronin (3115) receives gardenLeader winterAsh and hpMul 1.5 from GardenCome (Garrison c5af6431)', () => {
