@@ -106,8 +106,19 @@ describe('body discovery', () => {
     expect(b.alive()).toBe(false);
   };
 
-  it('a silent kill out of sight: nobody reacts', () => {
+  it('a kill out of sight at 5 m: the guard hears it and goes to look', () => {
     const w = setup([spawn(900, at(0, 0, 0), PI), spawn(901, at(0, 0, 5), 0)], at(-50, 0, -50), flatLevel());
+    w.run(0.1);
+    kill(w, 901);
+    const guard = w.ninjas[0];
+    expect(w.events('awareness', (p) => p.enemyId === 900)).toMatchObject([{ p: { level: 'suspicious', reason: 'noise' } }]);
+    expect(guard.debug().bodiesSeen).toEqual([]);
+    w.run(1);
+    expect(distXZ(guard.pos, at(0, 0, 5))).toBeLessThan(5);
+  });
+
+  it('a kill out of sight just beyond 5 m: nobody reacts', () => {
+    const w = setup([spawn(900, at(0, 0, 0), PI), spawn(901, at(0, 0, 5.01), 0)], at(-50, 0, -50), flatLevel());
     w.run(0.1);
     kill(w, 901);
     w.run(4);
