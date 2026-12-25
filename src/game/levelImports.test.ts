@@ -7,7 +7,15 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 /** The records the file brings back (parsePrebuilt), as `file#name`. Add one here only together with the code that restores it. */
-const RESTORED: readonly string[] = ['src/world/stretch.ts#STRETCH_OF'];
+const RESTORED: readonly string[] = ['src/world/stretchRecord.ts#STRETCH_OF'];
+
+/** THE LEVEL BUILDER: what the page must not download on an ordinary visit, which reads its level from a file. Only a late import
+ *  (`await import(…)`, registry.ts chooseLevel) may lead here. What the renderer needs of a level's numbers stands in small files
+ *  that import nothing heavy: stretchRecord.ts, valleyEdgeMask.ts, journey/watchV2On.ts, journey/mournersOn.ts. */
+const BUILDER: readonly string[] = [
+  'src/world/index.ts', 'src/world/stretch.ts', 'src/world/relief.ts', 'src/world/relief.draft.ts', 'src/world/riverValley.ts', 'src/world/landforms.ts', 'src/world/validate.ts',
+  'src/world/ascent/index.ts', 'src/world/ascent/build.ts', 'src/world/ascent/journey.ts', 'src/world/journey/watchV2.ts', 'src/world/journey/forestHunt.ts', 'src/core/testLevel.ts',
+];
 
 /** Imports allowed to read records: the registry takes the level builders, to BUILD a level where there is no file for it (the
  *  dev server, another seed). Whatever they read, the same build has just written. */
@@ -29,6 +37,8 @@ interface Module {
   stars: string[];
   /** every value taken from another file, a worker's or a late import's too */
   taken: Taken[];
+  /** the files imported at the top: what the browser downloads before this one may run */
+  first: string[];
   /** imports whose file is not written out */
   unclear: string[];
 }
@@ -61,9 +71,19 @@ function boundNames(n: ts.BindingName): string[] {
   return n.elements.flatMap((e) => (ts.isOmittedExpression(e) ? [] : boundNames(e.name)));
 }
 
+/** What a late import takes: the names in `const { a, b } = await import(…)` (a `.catch(…)` on it too), else the whole module. */
+function lateNames(call: ts.CallExpression): string[] {
+  let n: ts.Node = call;
+  while (ts.isPropertyAccessExpression(n.parent) && n.parent.name.text === 'catch' && ts.isCallExpression(n.parent.parent)) n = n.parent.parent;
+  const d = ts.isAwaitExpression(n.parent) ? n.parent.parent : undefined;
+  if (!d || !ts.isVariableDeclaration(d) || !ts.isObjectBindingPattern(d.name)) return ['*'];
+  const names = d.name.elements.map((e) => (e.dotDotDotToken ? undefined : (e.propertyName ?? e.name)));
+  return names.every((x) => !!x && ts.isIdentifier(x)) ? names.map((x) => (x as ts.Identifier).text) : ['*'];
+}
+
 function parse(file: string, text: string): Module {
   const ast = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true);
-  const m: Module = { ast, declared: new Map(), imports: new Map(), exported: new Map(), stars: [], taken: [], unclear: [] };
+  const m: Module = { ast, declared: new Map(), imports: new Map(), exported: new Map(), stars: [], taken: [], first: [], unclear: [] };
   for (const s of ast.statements) {
     if (ts.isImportDeclaration(s)) {
       const from = (s.moduleSpecifier as ts.StringLiteral).text;
@@ -97,11 +117,12 @@ function parse(file: string, text: string): Module {
       m.declared.set(s.name.text, s);
     }
   }
+  m.first = m.taken.map((t) => t.from);
   if (/\bimport\s*\(|\bimport\.meta\.(url|glob)/.test(text)) {
     const late = (n: ts.Node): void => {
       if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword) {
         const a = n.arguments[0];
-        if (a && ts.isStringLiteralLike(a)) m.taken.push({ from: a.text, name: '*' });
+        if (a && ts.isStringLiteralLike(a)) for (const name of lateNames(n)) m.taken.push({ from: a.text, name });
         else m.unclear.push(n.getText(ast));
       } else if (ts.isNewExpression(n) && n.expression.getText(ast) === 'URL' && n.arguments?.[1]?.getText(ast) === 'import.meta.url') {
         const a = n.arguments[0];
@@ -227,7 +248,35 @@ function readByImports(src: Sources, allowed: Record<string, readonly string[]> 
   return { problems, reached, restored };
 }
 
+/** Every file of `builder` that the page downloads before main.ts may run, with the way to it. */
+function builderAtStart(src: Sources, builder: readonly string[]): string[] {
+  const way = new Map<string, string>([['src/game/main.ts', 'src/game/main.ts']]);
+  for (const [file, path] of way)
+    for (const spec of parse(file, src[file]).first) {
+      const f = fileOf(src, file, spec);
+      if (f && !way.has(f)) way.set(f, `${path} > ${f}`);
+    }
+  return builder.flatMap((f) => way.get(f) ?? []);
+}
+
 describe('what the shipped code takes from src/world', () => {
+  it('the level builder is no part of what every visit downloads', () => {
+    const src = shipped();
+    for (const f of BUILDER) expect(Object.hasOwn(src, f), `${f} has moved: name its new place in BUILDER`).toBe(true);
+    expect(builderAtStart(src, BUILDER), 'import it late, or move the few lines needed into a file of their own').toEqual([]);
+  }, 30_000);
+
+  it('PROOF: finds the builder behind two modules, and lets a late import or a type pass', () => {
+    const start = (hall: string) => builderAtStart({
+      'src/game/main.ts': "import '../render/hall';",
+      'src/render/hall.ts': hall,
+      'src/world/small.ts': "export * from './relief';",
+      'src/world/relief.ts': 'export const A = 1;\nexport type B = number;',
+    }, ['src/world/relief.ts']);
+    expect(start("import { A } from '../world/small';\nexport const y = A;")).toEqual(['src/game/main.ts > src/render/hall.ts > src/world/small.ts > src/world/relief.ts']);
+    expect(start("import type { B } from '../world/small';\nexport const y = async () => (await import('../world/relief')).A as B;")).toEqual([]);
+  });
+
   it('reads no record of a build but the restored ones', () => {
     const { problems, reached, restored } = readByImports(shipped(), ALLOWED);
     expect(problems, 'on the public site such a record is empty: carry the value in the Level or in the prebuilt file').toEqual([]);
@@ -263,6 +312,10 @@ describe('what the shipped code takes from src/world', () => {
     expect(found("import * as world from '../world';\nexport const y = world;")).toEqual([expect.stringContaining('cannot be told')]);
     expect(found("import { gone } from '../world';\nexport const y = gone;")).toEqual([expect.stringContaining('cannot find gone')]);
     expect(found("import { x } from '../world/nowhere';\nexport const y = x;")).toEqual([expect.stringContaining('no such source file')]);
+    // a late import is read by its names, and as the whole module when they are not written out
+    expect(found("export const y = async () => { const { HALL_WIDTH: w } = await import('../world').catch(() => { throw 1; }); return w; };")).toEqual([]);
+    expect(found("export const y = async () => { const { liftOf } = await import('../world'); return liftOf; };")).toEqual([expect.stringContaining('reads LIFT_OF')]);
+    expect(found("export const y = async () => (await import('../world')).HALL_WIDTH;")).toEqual([expect.stringContaining('cannot be told')]);
     expect(found('export const y = (f: string) => import(f);')).toEqual([expect.stringContaining('cannot tell')]);
   });
 });

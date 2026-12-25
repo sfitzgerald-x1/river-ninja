@@ -17,7 +17,7 @@ import { InkPost } from '../../render/ink/post';
 
 const q = new URLSearchParams(location.search);
 const shot = Number(q.get('roninGround') ?? 1), after = Number(q.get('after') ?? 0.35);
-const level = chooseLevel(new URLSearchParams('level=ascent'));
+const level = await chooseLevel(new URLSearchParams('level=ascent'));
 const spawn = level.spawns.enemies.find(s => s.boss === 'hollowRonin')!;
 const OX = spawn.pos.x - 46, OZ = spawn.pos.z - 138;
 let physics = new PhysicsWorld(level);

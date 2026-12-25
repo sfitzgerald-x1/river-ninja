@@ -18,7 +18,7 @@ import { cemetery, cemeterySolids } from './cemetery';
 import { mausoleum } from './cemetery/mausoleum';
 import { stoneCrossing } from './collapsedBridge';
 import { isMemorial, mourners } from './cemetery/mourners';
-import { MOURNERS } from '../../world/journey/mourners';
+import { GRAVEYARD, GRAVEYARD_HOLLOW as hollow, GRAVEYARD_OVAL } from '../../world/journey/mournersOn';
 import { shrineFog } from './cemetery/fog';
 import { WalkingPaths } from './paths';
 import { bridgeBorders } from './gateBridge';
@@ -73,7 +73,7 @@ import { onAutumnBank } from './foliage';
 import { campfireCherry, cherryCarpet } from './campfireCherry';
 import { denCarpet, denMaple, watchLitter } from './denMaple';
 import { denWay, pressedGrass } from './denWay';
-import { STRETCH_OF } from '../../world/stretch';
+import { STRETCH_OF } from '../../world/stretchRecord';
 import { trunkBaseRadius } from '../../world/trunks';
 import { Stem, StemBatches, SHADOW_LAYER } from './stems';
 import { ground, inkField, riverMeshes, snowLip, washMaterial } from './pigment';
@@ -192,11 +192,11 @@ export class InkWorldRenderer implements WorldRenderer {
     const camp = sakuraCamp(level.decor);
     const spill=surfaces.find(pond=>pond.mouth?.spill)?.mouth?.spill;
     const wash = washMaterial(field, b, true, spill);
-    const memorial=this.memorial=MOURNERS.on ? mourners(level,terrain,field) : undefined;
+    const memorial=this.memorial=GRAVEYARD.on ? mourners(level,terrain,field) : undefined;
     if(memorial) {
       this.root.add(memorial.root);
       // Interpolate the survey rows at the east edge of the fighting ground.
-      const {oval:{x,z,rx,rz},hollow}=MOURNERS;
+      const {x,z,rx,rz}=GRAVEYARD_OVAL;
       wash.defines.MOURNERS=hollow.length;
       wash.uniforms.wornOval={value:new T.Vector4(x,z,rx,rz)};
       wash.uniforms.cliffRows={value:new T.Vector2(hollow[0][0],hollow[1][0]-hollow[0][0])};

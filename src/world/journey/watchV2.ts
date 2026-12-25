@@ -32,7 +32,8 @@ import type { Level, Solid } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import type { PostStretchJob } from '../ascent/journey';
 import { clearRemovesDecor } from './apply';
-import { WATCH_V2_ON } from './watchV2On';
+import { WATCH_V2_ON, WATCH_V2_WHEEL } from './watchV2On';
+export { WATCH_V2_WHEEL };
 
 export const WATCH_V2_TAGS = {
   shaft: 'watch-shaft',
@@ -64,9 +65,6 @@ export const WATCH_V2_TAGS = {
 
 /** m: the most one hold of an outside climb stands above the last. A plain jump grabs an edge up to 4.35 m (MOTOR_REACH.jump.ledgeGrab) */
 export const BAND_STEP = 3.25;
-
-/** The water wheel, for the renderer: undershot, it turns in the plane x = center.x, `paddleWidth` along the axle. No solid of its own */
-export const WATCH_V2_WHEEL = { center: { x: 88.5, y: 55.2, z: 514.0 }, r: 5.8, paddleWidth: 1.8 } as const;
 
 /** m, world heights */
 export const WATCH_V2 = {

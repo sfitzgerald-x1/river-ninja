@@ -3,7 +3,7 @@ import type { Level } from '../../core/contract';
 import { type Box3, Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 import { HALL_FIRST, hallIsFirst } from '../../world/journey/palace/hallIsFirst';
-import { STRETCH_OF } from '../../world/stretch';
+import { STRETCH_OF } from '../../world/stretchRecord';
 
 // The six paintings from the approved Ash and Gold sheet. Pixel rectangles
 // exclude the gutter. Plain timber samples the white chip in the corner.
