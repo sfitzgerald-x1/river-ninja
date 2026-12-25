@@ -96,7 +96,7 @@ it('dyes only matching garden leaders and clears a reused actor on a paused redr
   }
 });
 
-it('shares the garden jacket palette across blades and archers without dyeing outsiders or the white assassin', async () => {
+it('shares the garden jacket palette across blades, archers and phantoms without dyeing outsiders or the white assassin', async () => {
   const renderer = new InkCharacterRenderer();
   renderer.init(new T.Scene());
   await renderer.ready;
@@ -104,6 +104,7 @@ it('shares the garden jacket palette across blades and archers without dyeing ou
   const troops = (['spring', 'summer', 'autumn', 'winter'] as const).flatMap((gardenSeason, i) => [
     { ...ninja, id: 30 + i * 2, gardenSeason },
     { ...ninja, id: 31 + i * 2, gardenSeason, ninjaClass: 'archer' as const },
+    { ...ninja, id: 50 + i, gardenSeason, ninjaClass: 'phantom' as const },
   ]);
   const others = [
     { ...ninja, id: 41 }, { ...ninja, id: 42, ninjaClass: 'archer' as const },
@@ -116,11 +117,23 @@ it('shares the garden jacket palette across blades and archers without dyeing ou
   const dye = (v: CharacterView) => actor(v)['coats'][0].uniforms.gardenDye.value;
   try {
     renderer.sync(cast, FIXED_DT, 1);
-    expect(cast.map(dye)).toEqual([-1, -1, -2, -2, -3, -3, -4, -4, 0, 0, 0, 2, 0]);
+    expect(cast.map(dye)).toEqual([-1, -1, -1, -2, -2, -2, -3, -3, -3, -4, -4, -4, 0, 0, 0, 2, 0]);
     const materials = troops.map(v => actor(v)['coats'][0]);
     for (const v of troops) {
       expect(actor(v)['snowPool']).toBeUndefined();
       for (const m of actor(v)['coats']) expect(m.uniforms.gardenDye.value).toBe(dye(v));
+    }
+    const phantoms = troops.filter(v => v.ninjaClass === 'phantom');
+    for (const presence of [.6, 0, .4, 1]) {
+      renderer.sync(troops.map(v => v.ninjaClass === 'phantom'
+        ? { ...v, anim: 'portal' as const, presence, telegraph: presence === .4 ? 'leap' as const : undefined } : v), 0, 1);
+      expect(phantoms.map(dye)).toEqual([-1, -2, -3, -4]);
+      for (const v of phantoms) {
+        const u = actor(v)['coats'][0].uniforms;
+        expect(u.phantom.value).toBe(1);
+        expect(u.snowAssassin.value).toBe(0);
+        expect(u.snowArrival.value).toBe(0);
+      }
     }
     renderer.sync(troops.map(v => ({ ...v, gardenSeason: undefined })), 0, 1);
     troops.forEach((v, i) => {
