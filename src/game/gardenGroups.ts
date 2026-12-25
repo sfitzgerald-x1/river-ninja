@@ -407,7 +407,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     const pos = doorCenter(g), seconds = stage.doors[g].opens;
     if (state === true) sim.events.emit('gardenDoor', { group: g, state: 'open', pos, seconds });
     else if (state === 'closing') sim.events.emit('gardenDoor', { group: g, state: 'closing', pos, seconds });
-    else if (state === 'waiting') sim.events.emit('gardenDoor', { group: g, state: 'waiting', pos });
+    else if (state === 'waiting') sim.events.emit('gardenDoor', { group: g, state: 'waiting', pos, seconds: Math.max(0, signs.find((s) => s.act === g)?.left ?? 0) });
     else if (state === false && prev === 'closing') sim.events.emit('gardenDoor', { group: g, state: 'shut', pos });
   }
   /** Somebody has to go through: it opens, or opens again. Its way is free in `openingLeft` s. */
