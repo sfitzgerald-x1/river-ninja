@@ -3108,8 +3108,10 @@ export class WandererActor implements EnemyActor {
    *  one under `floor`, taken only if every link of it is walked. From bare ground there is none: the graph has no walk link off the terrain. */
   private walkLinks(ctx: SimContext, goal: Vec3, floor: Vec3): void {
     if (ctx.time - this.walkLinkAt < 1) return;
-    this.walkLinkAt = ctx.time;
     const nav = navFor(ctx.physics);
+    // (never disturb a red ninja's resumable route search in progress; defer without burning the 1 s cooldown)
+    if (nav.pendingAsker(ctx.time) !== -1) return;
+    this.walkLinkAt = ctx.time;
     const from = supportAt(ctx.physics, this.pos.x, this.pos.z, this.pos.y + 0.5).id;
     const to = supportAt(ctx.physics, floor.x, floor.z, floor.y + 0.5).id;
     if (from === null || to === null || from === to) return;
