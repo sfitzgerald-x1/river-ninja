@@ -132,7 +132,7 @@ it('waits for body cover beside the spring gate, with or without the forest kit'
           expect(shader.uniforms.groveStrength).toBe(cover.strength);
           expect(shader.fragmentShader).toContain('if (canopyCoverage<threshold) discard;');
           const fork=tree.name==='Garden wood'||tree.name==='Garden mid';
-          expect(!!shader.uniforms.groveLens2).toBe(tree.name!=='Garden far');
+          expect(shader.uniforms.groveLens2).toBe(fade.lensRadius2);
           expect(tree.geometry.hasAttribute('forkHeight')).toBe(fork);
           expect(shader.fragmentShader.includes('lensCut*=smoothstep(0.,.12,vForkHeight)')).toBe(fork);
           if(fork) {
