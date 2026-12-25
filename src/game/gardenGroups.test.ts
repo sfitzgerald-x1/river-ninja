@@ -17,7 +17,7 @@ import { deliverHit, makeHit } from '../mechanics/shared/damage';
 import { buildJourney } from '../world/ascent/journey';
 import { COURT_GATE } from '../world/journey/palace/courtKeepers';
 import { doorPlaces } from '../world/journey/palace/gardenDoors';
-import { GARDEN_COMPANY as C, GARDEN_GROUP as G, GARDEN_GROUPS_ON, placeGardenGroups } from '../world/journey/palace/gardenGroups';
+import { GARDEN_COMPANY as C, GARDEN_GROUP as G, GARDEN_GROUPS_ON, placeGardenGroups, seasonOfGroups } from '../world/journey/palace/gardenGroups';
 import { GARDEN_PLAN as P } from '../world/journey/palace/gardenPlan';
 import { SPRING_REDS } from '../world/journey/palace/gardenWaves';
 import { palaceLift } from '../world/journey/palace/graph';
@@ -378,6 +378,34 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     p.go(p.foot);
     p.until(() => p.garden.entrance.active, 0.5, 'the entrance begins');
     for (const id of [...OPEN_BOWS, ...ARMS, ...STORM_REDS]) expect(p.enemy(id)!.maxHp(), `${id}`).toBe(20);
+  }, T);
+
+  it('nobody of a season that has not begun is seen, moves or strikes: only its keeper is there, behind his shut gate or her shutters (the captain, 25 Dec)', () => {
+    const NAMES = ['spring', 'summer', 'autumn', 'winter'] as const, KEEPERS = new Set<number>([1, 2, 3, 4].map((g) => C[g as 1 | 2 | 3 | 4].keepers[0]));
+    for (const [k, now] of NAMES.entries()) {
+      const p = page(emptySave({ gardenSeasons: k as GardenSeason })), told: string[] = [], bad = new Set<string>();
+      p.sim.events.on('enemyTelegraph', (e) => { const s = seasonOfGroups(e.enemyId); if (s && s !== now) told.push(`${e.enemyId} of ${s}`); });
+      p.go(p.foot);
+      const first = new Map<number, { pos: Vec3; hp: number }>();
+      const look = (): void => {
+        for (const a of p.sim.actors) {
+          if (a.faction !== 'enemy' || !(a.hp() > 0)) continue;
+          const s = seasonOfGroups(a.id), by = a.view().summonedBy;
+          if (s === now || (s === undefined && by !== undefined && seasonOfGroups(by) === now) || off(a.pos, p.player.pos) > 90) continue; // (his own season's, or a ghost of its keeper's)
+          const at = first.get(a.id) ?? { pos: { ...a.pos }, hp: a.hp() };
+          first.set(a.id, at);
+          if (!KEEPERS.has(a.id)) bad.add(`${a.id} of ${String(s)} is there`);
+          if (off(a.pos, at.pos) > 0.5) bad.add(`${a.id} has moved`);
+          if (a.hp() !== at.hp) bad.add(`${a.id} was hurt`);
+          const eye = { x: p.player.pos.x, y: p.player.pos.y + 1.6, z: p.player.pos.z };
+          for (const up of [0.3, 1.2, 1.8]) if (p.sim.physics.lineOfSight(eye, { x: a.pos.x, y: a.pos.y + up, z: a.pos.z })) bad.add(`${a.id} is seen from the seal`);
+        }
+      };
+      p.until(() => p.garden.entrance.active, 30, `${now} opens`);
+      p.until(() => { look(); return !p.garden.entrance.active; }, 30, 'and its scene ends');
+      for (let n = 0; n < 10 / FIXED_DT; n++) { p.step(); if (n % 6 === 0) look(); }
+      expect([now, [...bad], told]).toEqual([now, [], []]);
+    }
   }, T);
 
   it("the lawn before spring's gate is no place of rest: warning or 8 m route approach within 4 s, then never 4 s without a warning", () => {
