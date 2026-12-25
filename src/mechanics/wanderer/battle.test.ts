@@ -9,6 +9,7 @@ import { terrainFromFn } from '../../core/terrain';
 import { arena, flatLevel, solid } from '../archer/testkit';
 import { NinjaActor, squadFor } from '../enemies';
 import { Battles } from '../enemies/battle';
+import { navFor } from '../enemies/nav';
 import { battleProblems, standsBy } from '../shared/battle';
 import { deliverHit, makeHit, type MechanicsHitInfo } from '../shared/damage';
 import type { EnemyActor } from '../shared/enemy';
@@ -783,19 +784,19 @@ describe('ACTS-SCOPED BRIDGE & PERCH THROW (Lead 43278862)', () => {
   // (acts without a `ground`: the runner's garden, which would make people wait, needs one. The ronin asks for `acts` alone)
   const ACTS: Rules = { acts: [{}] };
   const S = 7801;
+  const wall = (x0: number, z0: number, x1: number, z1: number, top: number) => solid(box3(x0, 0, z0, x1, top, z1), 'stone', { slideTop: true });
+  const RISE = 0.35, TREAD = 1.5, STEPS = 6, TOP = RISE * (STEPS + 1);
+  const bridge = (): Solid[] => [
+    solid(box3(-20, -1, -20, 25, 0, 30)),
+    ...Array.from({ length: STEPS }, (_, i) => solid(box3((STEPS - 1 - i) * TREAD, 0, -2, (STEPS - i) * TREAD, RISE * (i + 1), 2))),
+    solid(box3(-4, 0, -2, 0, TOP, 14)),
+    wall(7.5, 2, 9, 2.4, 0.95), wall(0, 2, 7.5, 2.4, 6), wall(-4.4, -2.4, 9, -2, 6),
+    wall(0, 2.4, 0.4, 14.4, 2.9), wall(-4.4, 14, 0, 14.4, 2.9), wall(-4.4, -2, -4, 14, 2.9),
+  ];
   it('a bridge the planner does not know: in acts he walks up its ramp by the walk links, within 8 s; without acts the graph is never asked', () => {
     // (fails without walkLinks: he holds off below. The terrain lies 6 m under the basin's slab, so the planner, which knows floors up to 4.5 m over
     // it, has none here. Treads of 0.35 m, x 9 down to 0, then the deck, round the corner to the player. The solids beside ramp and deck leave no
     // room to hop or climb up from the slab, nobody stands on them (slideTop), and those along the deck hide him from the ronin's straight way)
-    const wall = (x0: number, z0: number, x1: number, z1: number, top: number) => solid(box3(x0, 0, z0, x1, top, z1), 'stone', { slideTop: true });
-    const RISE = 0.35, TREAD = 1.5, STEPS = 6, TOP = RISE * (STEPS + 1);
-    const bridge = (): Solid[] => [
-      solid(box3(-20, -1, -20, 25, 0, 30)),
-      ...Array.from({ length: STEPS }, (_, i) => solid(box3((STEPS - 1 - i) * TREAD, 0, -2, (STEPS - i) * TREAD, RISE * (i + 1), 2))),
-      solid(box3(-4, 0, -2, 0, TOP, 14)),
-      wall(7.5, 2, 9, 2.4, 0.95), wall(0, 2, 7.5, 2.4, 6), wall(-4.4, -2.4, 9, -2, 6),
-      wall(0, 2.4, 0.4, 14.4, 2.9), wall(-4.4, 14, 0, 14.4, 2.9), wall(-4.4, -2, -4, 14, 2.9),
-    ];
     const cross = (rules: Rules) => {
       WandererActor.resetNavFallbacks();
       const f = build([sp(S, 10.3, 0, 'wanderer', { yaw: Math.atan2(-12.3, 11.5) })], rules, P(-2, 11.5, TOP), bridge(), { terrain: terrainFromFn(-80, -80, 1, 161, 161, () => -6) });
@@ -841,5 +842,28 @@ describe('ACTS-SCOPED BRIDGE & PERCH THROW (Lead 43278862)', () => {
     expect(plain.thrown(), 'without acts, the mate idle but alert').toEqual([]);
     const alone = perched({}, 'unaware');
     expect(alone.f.run(4, () => alone.thrown().length > 0), 'without acts, the mate unaware: it was he who held it back').toBe(true);
+  });
+  it('walkLinks defers while a red ninja holds the shared nav search: 12 reds beside the ronin all finish their searches and the ronin still climbs', () => {
+    WandererActor.resetNavFallbacks();
+    const reds = Array.from({ length: 12 }, (_, i) => sp(7810 + i, 8 + (i % 4) * 1.2, -3 + Math.floor(i / 4) * 1.5, 'blade'));
+    const f = build([sp(S, 10.3, 0, 'wanderer', { yaw: Math.atan2(-12.3, 11.5) }), ...reds], ACTS, P(-2, 11.5, TOP), bridge(), { terrain: terrainFromFn(-80, -80, 1, 161, 161, () => -6) });
+    f.w.alertAll();
+    const nav = navFor(f.w.sim.physics);
+    let cleared = 0;
+    const origRoute = nav.route.bind(nav);
+    nav.route = (...args: Parameters<typeof nav.route>) => {
+      if (nav.pendingAsker(f.w.sim.time) !== -1) cleared++;
+      return origRoute(...args);
+    };
+    try {
+      const up = f.run(10, () => f.r[0].view().grounded && f.r[0].pos.y >= TOP - 0.05 && f.reds.every((r) => r.pos.y >= TOP - 0.5));
+      expect(cleared, 'nav.route never called while a red holds pending').toBe(0);
+      expect(WandererActor.navFallbacks, 'ronin still took walkLinks once free').toBeGreaterThan(0);
+      expect(f.r[0].pos.y, 'ronin climbed onto the deck').toBeGreaterThanOrEqual(TOP - 0.05);
+      expect(f.reds.filter((r) => r.pos.y >= TOP - 0.5).length, 'all 12 reds reached the deck').toBe(12);
+      void up;
+    } finally {
+      WandererActor.resetNavFallbacks();
+    }
   });
 });
