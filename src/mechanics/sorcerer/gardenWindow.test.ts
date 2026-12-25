@@ -101,7 +101,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     expect(minFireClear, 'never sinks within 2 m of his own fire').toBeGreaterThanOrEqual(1.8);
   });
 
-  it('(c) 60 s chase on foot: >= 0.8 s in sword reach after every cast, post-window move <= 10 m, <= 6 s on one spot outside windows', () => {
+  it('(c) 60 s chase on foot: >= 0.8 s in sword reach after every cast, cast dist in [4.5, 22] m, castMove <= playerMove + 12 m, <= 11 s no-cast, <= 6 s still outside windows', () => {
     const w = arena([spawn(3105, at(11, 0, 0), -Math.PI / 2, { groupId: 71 })], at(0, 0, 0), {
       level: gardenLevel(true),
       maxHp: 5000,
