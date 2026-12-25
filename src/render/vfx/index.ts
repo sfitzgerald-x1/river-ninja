@@ -624,6 +624,7 @@ export class InkVfx implements VfxSystem {
     this.leaps.clear(); this.scuff = 0; this.rage = 0;
     this.rainMarks?.clear();
     this.rain?.clear(); this.fireBolts.clear(); this.sorcererZones.clear(); this.tumbling.clear(); this.aloft.clear(); this.resetCast(); this.portals.clear(); this.rushing = this.feintOpen = false;
+    this.openSorcerer = undefined;
     this.views = []; this.previousTime = this.projectiles = undefined;
     this.clearMotion();
     for (const f of this.flecks) f.life = 0;
@@ -1390,6 +1391,7 @@ export class InkVfx implements VfxSystem {
   /** `gap`: how far beside its place it stands (a part of the picture's height). */
   private farSigns: (FarSign & { gap?: number })[] = [];
   private charges: ChargeLight[] = [];
+  private openSorcerer?: CharacterView;
   /** (their records, used again from frame to frame) */
   private readonly chargePool: ChargeLight[] = []; private readonly glintPool: (FarSign & { gap?: number })[] = []; private glints = 0;
   private readonly bowPool: FarSign[] = []; private bows = 0;
@@ -1425,6 +1427,15 @@ export class InkVfx implements VfxSystem {
     const tumbles = isTumbling(v) && v.presence !== 0;
     if (!tumbles) this.tumbling.delete(v.id);
     if (v.hp <= 0 || v.presence === 0) return;
+    // Summer's lone caster: the descent itself isn't an opening. Only at his low spot
+    // replace all three lights with the existing crossed seal, without the boss's floor wash.
+    if (v.exposed && v.castPhase === 'land') {
+      if (!v.hidden && this.inSight(this.p.copy(v.pos).setY(v.pos.y + v.height + 0.35), v)) {
+        this.encounters!.strikeSeal(v.pos, v.height);
+        this.openSorcerer = v;
+      }
+      return;
+    }
     const fx = this.encounters!, f = flameOf(this.scene), palm = palmOf(this.scene, v, this.w);
     if (tumbles) {
       let at = this.tumbling.get(v.id);
@@ -2120,7 +2131,7 @@ export class InkVfx implements VfxSystem {
       this.scatter(s.pos, dir, 11, 1.45, 0.96, cold ? coldInk : ink, Stamp.Mist, true);
     }
   }
-  private strikeLabel(c: CanvasRenderingContext2D, w: number, h: number, x: number, y: number) {
+  private strikeLabel(c: CanvasRenderingContext2D, w: number, h: number, x: number, y: number, outline = 4) {
     // The shared projector accepts 20% overscan. Keep even the italic overhang
     // and dark outline inside the viewport, not just the text's centre.
     const size = clamp(h / 41, 14, 24), span = Math.min(size * 6, Math.max(1, w - 16));
@@ -2129,7 +2140,7 @@ export class InkVfx implements VfxSystem {
     const below = size * 0.4 + 5;
     y = clamp(warningY(w, h, x, y, margin, below), size + 6, h - below);
     c.save(); c.textAlign = 'center'; c.font = `italic bold ${size}px Georgia, serif`;
-    c.lineJoin = 'round'; c.lineWidth = 4; c.strokeStyle = '#162446'; c.fillStyle = '#b6f4ff';
+    c.lineJoin = 'round'; c.lineWidth = outline; c.strokeStyle = '#162446'; c.fillStyle = '#b6f4ff';
     c.strokeText('Strike now', x, y, span); c.fillText('Strike now', x, y, span); c.restore();
   }
   private portalCue(c: CanvasRenderingContext2D, w: number, h: number, pos: Vec3, t: number, mode: 'portal' | 'spectral' | 'master' | 'strike' | 'cut' | 'cutRed') {
@@ -3114,6 +3125,7 @@ export class InkVfx implements VfxSystem {
     this.huntMarks.update();
     // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again, and no ground burns there again (Sol on 082f6d16).
     if (this.ended) projectiles = fireZones = undefined;
+    this.openSorcerer = undefined;
     this.views = views; this.projectiles = projectiles;
     noteBodies(views);
     if (WHITE_AMBUSH.on) for (const v of views) noteWhite(v.id, v.ninjaClass === 'phantom' && v.summonedBy === undefined && !this.spirit(v.id));
@@ -3511,6 +3523,12 @@ export class InkVfx implements VfxSystem {
       const scale = 1.22 + 0.48 * Math.sin(Math.PI * unit(s.age * 4.5));
       c.save(); c.translate(p.x, p.y - 16); c.scale(scale, scale);
       c.globalAlpha = unit((s.life - s.age) * 4); mark(c, !!s.power); c.restore();
+    }
+    const caster = this.openSorcerer;
+    if (caster) {
+      const point = project(this.p.copy(caster.pos).setY(caster.pos.y + caster.height + 0.35));
+      // A half pixel more ink on either side against summer's pale mountains on a phone.
+      if (inFrame(point, w, h)) this.strikeLabel(c, w, h, point.x, point.y - clamp(h / 41, 14, 24) * 3, h < 500 ? 5 : 4);
     }
     if (this.exposedAt !== undefined) {
       const a = this.actor(this.bossActor);
