@@ -272,7 +272,8 @@ for (const seed of [1, 2, 3])
 
     it('leg 3 and the map stay within their budgets as without the wood', () => {
       expect(legBudgetProblems(on)).toEqual(legBudgetProblems(off));
-      expect(on.solids.filter((s) => s.leg === 3).length).toBeLessThanOrEqual(2000);
+      // (2,000 before the Watch by the waterfall stood in this leg: it brought about 290)
+      expect(on.solids.filter((s) => s.leg === 3).length).toBeLessThanOrEqual(2400);
     });
 
     it('THE LANTERN at the south corner of the footbridge: 1 m clear of his way round the rail and of the trail, and in sight from the wood to the south', () => {
