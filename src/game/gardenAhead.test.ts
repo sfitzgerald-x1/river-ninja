@@ -11,15 +11,17 @@ import { GARDEN_GROUP as G, placeGardenGroups } from '../world/journey/palace/ga
 import { HALL_FIRST_ON } from '../world/journey/palace/hallIsFirst';
 import { TEMPLE_COURT_ON } from '../world/journey/palace/templeCourt';
 import { TEMPLE_COURT_GROUND_ON } from '../world/palaceGround';
+import { HeartBattles } from './battles';
 import { GARDEN_SEAL_XZ } from './gardenSeasonSave';
+import mainText from './main.ts?raw';
 import { components } from './registry';
 
-const work = vi.hoisted(() => ({ calls: [] as AheadGround[], ready: new Set<string>() }));
+const work = vi.hoisted(() => ({ calls: [] as AheadGround[], at: [] as number[], ready: new Set<string>() }));
 vi.mock('../mechanics/bandit/groundPath', async (actual) => ({
   ...(await actual<typeof import('../mechanics/bandit/groundPath')>()),
-  workAhead: (_: unknown, ground: AheadGround) => (work.calls.push(ground), work.ready.has(ground.name)),
+  workAhead: (_: unknown, ground: AheadGround, now: number) => (work.calls.push(ground), work.at.push(now), work.ready.has(ground.name)),
 }));
-beforeEach(() => void Object.assign(work, { calls: [], ready: new Set<string>() }));
+beforeEach(() => void Object.assign(work, { calls: [], at: [], ready: new Set<string>() }));
 
 function garden(on: boolean): Level {
   const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
@@ -50,6 +52,12 @@ function asked(level: Level, won: number): AheadGround[] {
   throw Error('it never ends');
 }
 
+it('main.ts: prepared where the battles are not stepped, too: while he appears after a load, and while an entrance is shown', () => {
+  // RED IF: the step ends at a shown entrance without the call (as it did: nothing was prepared in all its seconds), or the call for his appearing goes.
+  expect(mainText).toMatch(/if \(still\) \{\n\s*if \(battles\.any\) battles\.prepare\(sim\.context\(i, FIXED_DT\), true\);[^\n]*\n\s*return;/);
+  expect(mainText).toMatch(/if \(spawnT > 0 && !run\.falling && battles\.any\) battles\.prepare\(sim\.context\(si, stepDt\)\);[^\n]*\n\s*if \(!scene\.held && spawnT <= 0 && !run\.falling && battles\.any && battles\.step\(/);
+});
+
 describe("the ways prepared before a season's first enemy may act (seed 1)", () => {
   it('spring: its bandits, the Butcher, its lieutenant, in this order; summer, autumn and winter: not one call', () => {
     // RED IF: those who are only called in as the season opens (all its bandits) are not known by their class, a class of the other seasons comes into aheadOfBattle.ts's table, a bandit, a berserker or a lieutenant is put into one of them, or Garden.comesNext() mixes the acts up.
@@ -62,6 +70,15 @@ describe("the ways prepared before a season's first enemy may act (seed 1)", () 
       work.ready.clear();
       expect(asked(level, won), `${won} won`).toEqual([]);
     }
+  }, 240_000);
+  it('while an entrance is shown the time stands: what the searches spent in the step before it does not hold the work back', () => {
+    // RED IF: HeartBattles.prepare hands the standing time on (workAhead does nothing in a step whose budget is used up, and that step would last the whole entrance).
+    const level = garden(true), sim = new Sim(level), player = components.createPlayer(sim, level), b = new HeartBattles(level, null, { sim, spawn: () => undefined });
+    Object.assign(player.pos, { ...GARDEN_SEAL_XZ, y: sim.physics.groundHeight(GARDEN_SEAL_XZ.x, GARDEN_SEAL_XZ.z, 90).y });
+    const ctx = { ...sim.context(emptyInput(), FIXED_DT), time: 12.5 };
+    b.prepare(ctx);
+    b.prepare(ctx, true);
+    expect(work.at).toEqual([12.5, -1]);
   }, 240_000);
   it('the garden switched off: not one call, wherever a battle of the level stands', () => {
     // RED IF: a battle without a season's acts, or one in which none of the three classes fights, is worked for.

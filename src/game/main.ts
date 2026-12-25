@@ -1017,7 +1017,10 @@ const hooks: LoopHooks = {
         if (!sceneEntrance.chaining) sceneEntrance.applyCamera(cam, sim.physics, level.bounds); // (his own camera is back before he aims with it)
         saveDue = true; // (seen: written at the end of the next step)
       }
-      if (still) return;
+      if (still) {
+        if (battles.any) battles.prepare(sim.context(i, FIXED_DT), true); // (no battle is stepped while it is shown: only the enemies' ways are prepared)
+        return;
+      }
     }
     entranceReturnHold = false;
     keysNow = i.move;

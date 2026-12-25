@@ -7,8 +7,9 @@ import type { PhysicsWorld } from '../../core/physics';
 import { AHEAD_SHAPES, workAhead, type AheadGround, type AheadShape } from '../bandit/groundPath';
 import { possibleGround, type GardenBattleV2 } from '../shared/battle';
 
-/** Units of `workAhead` a step: on his way to a battle that waits (within `farM` m of its ground), near it (`nearM`), and while an entrance is shown or between two acts. */
-export const AHEAD = { far: 10, near: 30, shown: 30, nearM: 30, farM: 150 };
+/** Units of `workAhead` a step: on his way to a battle that waits (within `farM` m of its ground), near it (`nearM`), and while an entrance is shown or between two acts.
+ *  40: measured in the real game at the garden's shrine, the Mac at half speed (25 Dec): 1.7 ms a step more than none, and all of spring is done in under 6 s. If an entrance ever stutters on a phone, lower `shown` first. */
+export const AHEAD = { far: 10, near: 40, shown: 40, nearM: 30, farM: 150 };
 
 /** WHOSE SEARCHES ARE PREPARED, by class, and with which shapes, the most needed first. A class that is not here works everything out itself, as before. */
 const SHAPES_OF: Partial<Record<NinjaClass, readonly AheadShape[]>> = {
