@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { lightWash } from '../look/wash';
 import type { BarredGate, GameEvents } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Box3 } from '../../core/math';
@@ -422,4 +423,6 @@ function barMaterial(field:T.Texture,falls:boolean) {
         #include <fog_fragment>
       }`,
   });
+  lightWash(material,'gate');
+  return material;
 }

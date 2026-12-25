@@ -1,7 +1,7 @@
 import { ABILITY_ORDER, BOSS_NAMES, BOSS_ORDER, type AbilityId, type AbilityView, type GameEvents, type HudView, type RunResult, type RunView } from '../core/contract';
 import { PALETTE as P } from '../core/palette';
 import { clamp } from '../core/math';
-import { streak } from '../render/vfx/brush';
+import { streak } from './still';
 import { dye, seal, summit } from './crest';
 
 type Ctx = CanvasRenderingContext2D;

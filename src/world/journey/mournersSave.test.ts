@@ -24,6 +24,8 @@ import type { Player } from '../../mechanics/player';
 import { PLAYER } from '../../mechanics/shared/tuning';
 import { buildJourney } from '../ascent/journey';
 import { inMourners, MOURNERS } from './mourners';
+import { WATCH_CRAGS_ON } from '../watchCrags';
+import { WATCH_V2_ON } from './watchV2On';
 
 const T = 1_800_000;
 // (by hand once more: saves use these numbers)
@@ -37,9 +39,11 @@ const EDITIONS: readonly MapEdition[] = [...MAP_EDITIONS.filter((e) => e.edition
 const BEFORE = NEXT.edition - 1, ROSTERS = rostersOf(EDITIONS.slice(0, -1)), LAST = ROSTERS[ROSTERS.length - 1].rows;
 
 function build(): Level {
-  const was = { on: MOURNERS.on, guards: MOURNERS.guards };
+  const was = { on: MOURNERS.on, guards: MOURNERS.guards, w: WATCH_V2_ON.on, c: WATCH_CRAGS_ON.on };
   Object.assign(MOURNERS, { on: true, guards: true });
-  try { return buildJourney(1); } finally { Object.assign(MOURNERS, was); }
+  WATCH_V2_ON.on = false;
+  WATCH_CRAGS_ON.on = false;
+  try { return buildJourney(1); } finally { Object.assign(MOURNERS, { on: was.on, guards: was.guards }); WATCH_V2_ON.on = was.w; WATCH_CRAGS_ON.on = was.c; }
 }
 
 const BOSSES = [{ fortId: 1, boss: 'banditKing' }, { fortId: 2, boss: 'dragonEmpress' }, { fortId: 3, boss: 'hollowRonin' }] as RunSave['beaten'];

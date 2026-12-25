@@ -7,7 +7,8 @@
 //   - the network/parse waterfall from Resource Timing (bytes and time per resource, by type);
 //   - a CPU profile (V8 sampling, 200 µs) from navigation to interactive: the top functions by INCLUSIVE time within the
 //     game's own sources, and by SELF time overall, each named by file:line.
-// Usage (a server on PERF_BASE, dev `vite` or `vite preview` of a production build):
+// Usage (a server on PERF_BASE, dev `vite` or `vite preview` of a production build; --page perf needs that build made
+// with RN_POC_PAGES=1, as the shipped build leaves pages/perf.html out):
 //   PERF_BASE=http://127.0.0.1:5189/ node src/perf/load.mjs [--page perf|game] [--level journey|ascent] [--runs 2] [--out dir] [--query "a=b"]
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

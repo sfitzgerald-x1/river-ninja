@@ -2,7 +2,7 @@ import * as T from 'three';
 import { describe, expect, it } from 'vitest';
 import type { Solid } from '../../core/contract';
 import { WATCH_V2, watchV2Pieces, watchV2Walk } from '../../world/journey/watchV2';
-import { watchTower } from './watchTower';
+import { watchCliff, watchTower } from './watchTower';
 
 const solids:Solid[]=watchV2Pieces().map((p,i)=>({...p,id:WATCH_V2.firstId-i,group:WATCH_V2.group}));
 const tower=watchTower(solids)!;
@@ -11,7 +11,7 @@ const {near,far}=tower.mesh(new T.MeshBasicMaterial());
 // The real cylinder, not its enclosing square or the motor's hidden boxes.
 function onBuilding(x:number,y:number,z:number) {
   return solids.some(({box:{min,max},shape,tag})=>{
-    if(tag==='watch-footing'||y>max.y+.15||y<min.y-.15||x<min.x-.15||x>max.x+.15||z<min.z-.15||z>max.z+.15) return false;
+    if(tag==='watch-footing'||tag==='watch-cliff'||y>max.y+.15||y<min.y-.15||x<min.x-.15||x>max.x+.15||z<min.z-.15||z>max.z+.15) return false;
     const dy=Math.max(0,min.y-y,y-max.y);
     if(shape==='cylinder') {
       const dr=Math.max(0,Math.hypot(x-(min.x+max.x)/2,z-(min.z+max.z)/2)-(max.x-min.x)/2);
@@ -23,13 +23,50 @@ function onBuilding(x:number,y:number,z:number) {
 }
 
 describe('the Watch below the falls',()=>{
-  it('only replaces its own solids and suppresses hidden mantle footings',()=>{
+  it('only replaces its own solids and separates the waterfall cliff from the tower',()=>{
     expect(watchTower(solids.filter(p=>p.tag!=='watch-shaft'))).toBeUndefined();
     const foreign={...solids[0],group:99};
     expect(watchTower([...solids,foreign])!.handled.has(foreign)).toBe(false);
     expect(solids.filter(s=>s.tag==='watch-bay')).toHaveLength(6);
     expect(solids.filter(s=>s.tag==='watch-footing').every(s=>tower.handled.has(s))).toBe(true);
+    const cliffs=solids.filter(s=>s.tag==='watch-cliff');
+    expect(cliffs).toHaveLength(1);
+    expect(tower.handled.has(cliffs[0])).toBe(true);
+    expect(tower.cliffs).toEqual(cliffs);
     expect(solids.filter(s=>s.tag==='watch-well').some(s=>tower.handled.has(s))).toBe(false);
+  });
+
+  it('closes the gap with fractured terrain within 15 cm on both sides and across the crest',()=>{
+    const [solid]=tower.cliffs,{min,max}=solid.box;
+    const wash=new T.MeshBasicMaterial(),cliff=watchCliff(solid,wash);
+    expect(cliff.geometry.index!.count/3).toBeLessThan(3000);
+    const {position:p,paintMix}=cliff.geometry.attributes;
+    let maxGap=0;
+    for(let i=0;i<p.count;i++) {
+      const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+      const gap=Math.hypot(Math.max(min.x-x,0,x-max.x),Math.max(min.y-y,0,y-max.y),Math.max(min.z-z,0,z-max.z));
+      maxGap=Math.max(maxGap,gap,Math.min(x-min.x,max.x-x,y-min.y,max.y-y,z-min.z,max.z-z));
+      if(paintMix.getZ(i)!==1) throw Error('Missing terrain rock paint');
+    }
+    expect(maxGap).toBeLessThan(.15);
+    const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(),0,.3);
+    const sample=()=>ray.intersectObject(cliff)[0].distance-.15;
+    const crest:number[]=[];
+    for(let x=min.x+.25;x<max.x;x+=.75) {
+      for(const y of [min.y+.3,53,62,77,86,max.y-.2]) {
+        ray.ray.origin.set(x,y,min.z-.15);ray.ray.direction.set(0,0,1);
+        const front=sample();
+        expect(front).toBeGreaterThan(0); // rock stays behind the lip
+        expect(front).toBeLessThan(.15);
+        ray.ray.origin.set(x,y,max.z+.15);ray.ray.direction.set(0,0,-1);
+        expect(Math.abs(sample())).toBeLessThan(.15);
+      }
+      ray.ray.origin.set(x,max.y+.15,(min.z+max.z)/2);ray.ray.direction.set(0,-1,0);
+      crest.push(sample());
+    }
+    expect(Math.max(...crest.map(Math.abs))).toBeLessThan(.15);
+    expect(Math.max(...crest)-Math.min(...crest)).toBeGreaterThan(.07);
+    cliff.geometry.dispose();wash.dispose();
   });
 
   it('owns the whole collapse and follows the exposed course to its one boost sill',()=>{

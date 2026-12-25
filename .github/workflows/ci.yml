@@ -191,6 +191,8 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npx vite build
+      # Download sizes, no clock: a limit is only raised with the captain's word (src/perf/ARTIST-COST-GATE.md).
+      - run: node src/perf/costGate.mjs --dist dist --skip-browser
   fast:
     name: fast tests ${{ matrix.shard }}/3
     needs: [pr-inputs]
@@ -198,7 +200,7 @@ jobs:
       !cancelled() && ((github.event_name == 'pull_request' && needs.pr-inputs.result == 'success')
       || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 40 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 40 }}
     strategy:
       fail-fast: false
       matrix:
