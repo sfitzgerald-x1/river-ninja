@@ -181,8 +181,14 @@ function flashShape(width = 1) {
   return g;
 }
 
+function wipe(index:T.BufferAttribute,start:number,count:number) {
+  index.array.fill(0,start,start+count);
+  index.addUpdateRange(start,count);
+  index.needsUpdate=true;
+}
+
 type Placement={pos:Vec3; yaw:number};
-type Blade={find:Find; glint:T.Mesh; spur:boolean; hint?:T.Mesh; index?:T.BufferAttribute; start:number; count:number};
+type Blade={find:Find; glint:T.Mesh; spur:boolean; hint?:T.Mesh; index?:T.BufferAttribute; casters?:T.BufferAttribute; start:number; count:number};
 type Batch=(p:Vec3, draw:(f:Forms)=>void)=>void;
 
 /** The level drops taken finds on reload. Read permanent cloth from the
@@ -238,11 +244,11 @@ export class FindStones {
     this.off=events?.on('findTaken',({id})=>{
       const item=this.live.get(id);
       if(!item) return;
-      const {index,start,count}=item;
+      const {index,casters,start,count}=item;
       if(index) {
-        index.array.fill(0,start,start+count);
-        index.addUpdateRange(start,count);
-        index.needsUpdate=true;
+        wipe(index,start,count);
+        // Both indices end in the same tail.
+        if(casters) wipe(casters,start+casters.count-index.count,count);
       }
       item.glint.visible=false;
       if(item.hint) item.hint.visible=false;
@@ -279,13 +285,21 @@ export class FindStones {
     }
   }
 
+  /** How many indices at the tail are the blades'. */
   bind(g:T.BufferGeometry) {
-    let end=g.index!.count;
+    const all=g.index!.count;
+    let end=all;
     while(this.pending.length) {
       const item=this.pending.pop()!;
       item.index=g.index!;
       item.start=end-=item.count;
     }
+    return all-end;
+  }
+
+  /** The cell casts its shadow with an index of its own: a blade that is taken leaves both. */
+  shade(g:T.BufferGeometry,casters:T.BufferAttribute) {
+    for(const item of this.live.values()) if(item.index===g.index) item.casters=casters;
   }
 
   /** Is a find left? If not, `update` need not be called. */
