@@ -170,6 +170,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private indoorDetourSide = 1;
   private indoorStuckFlips = 0;
   private indoorBestDist = Infinity;
+  private indoorArrivedGoal: { x: number; z: number } | null = null;
   /** In-flight incremental search (<= 24 rays/step); always finishes & applies before a new search may start. */
   private indoorJob: {
     p: Vec3;
@@ -263,7 +264,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { casts: { lights: 0, burst: 0, wave: 0 }, broken: 0, calledOff: 0, slips: { blows: 0, hider: 0 }, bounced: 0, cameDownAt: NaN, arrivedAt: NaN, indoorRaysPerStepMax: 0 };
+  readonly stats = { casts: { lights: 0, burst: 0, wave: 0 }, broken: 0, calledOff: 0, slips: { blows: 0, hider: 0 }, bounced: 0, cameDownAt: NaN, arrivedAt: NaN, indoorRaysPerStepMax: 0, indoorFallbackWarps: 0, indoorFlightArrivals: 0 };
 
   constructor(spawn: EnemySpawn) {
     this.health = new Health(scaledHp(SORCERESS.hp, spawn));
@@ -1737,6 +1738,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       : this.indoorWait;
     if (!goal) return this.go(null, 0);
     if (distXZ(this.pos, { x: goal.x, y: 0, z: goal.z }) <= 0.35) {
+      if (this.indoorArrivedGoal !== goal) { this.indoorArrivedGoal = goal; this.stats.indoorFlightArrivals++; }
       this.indoorStuckFlips = 0; this.indoorBestDist = Infinity;
       if ((!this.seen || this.waiting === 'line') && this.indoorSpots.length > 0) {
         this.indoorStuckFor += ctx.dt;
@@ -1772,6 +1774,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         if (this.indoorStuckFlips >= 2 && this.indoorSpots.length > 0 && !this.slip && !this.offSeason(ctx, goal.x, goal.z)) {
           const gy = this.floor(ctx, goal.x, goal.z) + SORCERER.height + this.indoorRaise(ctx, goal.x, goal.z, P.y);
           this.beginSlip(ctx, { x: goal.x, y: gy, z: goal.z }, true);
+          this.stats.indoorFallbackWarps++;
+          this.indoorArrivedGoal = goal;
           this.indoorStuckFlips = 0; this.indoorBestDist = Infinity;
         } else if (this.indoorSpots.length > 1) {
           this.indoorSpotIdx = (this.indoorSpotIdx + 1) % this.indoorSpots.length;

@@ -217,7 +217,7 @@ describe('Lady of the Leaves — stay on her season ground (Lead 5b7f3187)', { t
       }
       wasCharge = ch;
     }
-    console.log(`[seasonGround] 5. Start 25 NE pocket + north season edge (45 s): firstWarn=${firstWarn.toFixed(2)}s, maxGap=${maxGap.toFixed(2)}s, casts=${casts}, outsideSteps=${outsideSteps}`);
+    console.log(`[seasonGround] 5. Start 25 NE pocket + north season edge (45 s): firstWarn=${firstWarn.toFixed(2)}s, maxGap=${maxGap.toFixed(2)}s, casts=${casts}, outsideSteps=${outsideSteps}, fallbackWarps=${s.stats.indoorFallbackWarps}, flightArrivals=${s.stats.indoorFlightArrivals}`);
     expect(outsideSteps, 'never leaves autumn ground').toBe(0);
     expect(firstWarn, 'first warning <= 9.3 s').toBeGreaterThan(0);
     expect(firstWarn).toBeLessThanOrEqual(9.3);
