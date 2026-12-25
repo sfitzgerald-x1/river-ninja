@@ -70,6 +70,9 @@ it('opens for the first attack warning even before a phantom materializes, not f
   expect(frame(phantom),'no stale opening after a cut').toBe(0);
   expect(frame({...phantom,telegraph:'leap'})).toBe(1);
   grove.update(camera.clone(),1/60,[player]);
+  expect(grove.bodyCover.strength.value).toBe(1);
+  grove.bodyCover.snow=undefined;
+  grove.update(camera.clone(),1/60,[player]);
   expect(grove.bodyCover.strength.value).toBe(0);
   release(grove);
 });

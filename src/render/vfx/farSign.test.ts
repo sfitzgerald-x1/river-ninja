@@ -16,7 +16,7 @@ function rig(aspect = 16 / 9, sees: (to: { y: number }) => boolean = () => true)
   const ctx = new Proxy({ canvas: {}, globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }) } as Record<string, unknown>, { get: (t, k) => Reflect.get(t, k) ?? (() => {}) });
   vi.stubGlobal('Path2D', class {}); vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) });
   const vfx = new InkVfx(), scene = new T.Scene(), camera = new T.PerspectiveCamera(60, aspect, 0.1, 400), bus = new EventBus<GameEvents>(); camera.position.set(0, 2, 6); camera.updateMatrixWorld(true); vfx.attach(bus); vfx.init(scene, camera); vfx.setGroundSampler(() => ({ y: 0, normal: { x: 0, y: 1, z: 0 } }));
-  (vfx as unknown as { physics: unknown }).physics = { lineOfSight: (_from: unknown, to: { y: number }) => sees(to), waterAt: () => null, groundHeight: () => ({ y: 0, solid: null }), terrainHeight: () => 0, raycast: () => null };
+  (vfx as unknown as { physics: unknown }).physics = { queryInto: () => 0, lineOfSight: (_from: unknown, to: { y: number }) => sees(to), waterAt: () => null, groundHeight: () => ({ y: 0, solid: null }), terrainHeight: () => 0, raycast: () => null };
   const player = { id: 1, kind: 'player', pos: v3(), vel: v3(), yaw: 0, anim: 'idle', height: 1.7, hp: 5, maxHp: 5, grounded: true } as CharacterView; let t = 0;
   /** Her sign this frame, as it goes to the layer over the picture: its part of the picture's height (0: none), and where in the world it hangs. */
   const see = (v: CharacterView) => { t += 1 / 60; vfx.update(1 / 60, [player, v], t, []); const q = (vfx as unknown as { farSigns: { x: number; y: number; z: number; share: number }[] }).farSigns; return { share: q[0]?.share ?? 0, at: q[0], n: q.length }; };
