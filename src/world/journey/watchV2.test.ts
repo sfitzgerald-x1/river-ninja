@@ -1,4 +1,4 @@
-// THE WATCH, second version (watchV2.ts, `WATCH_V2_ON`, off by default) on the finished journey, seed 1: what stands there, that its
+// THE WATCH, second version (watchV2.ts, `WATCH_V2_ON`, on by default) on the finished journey, seed 1: what stands there, that its
 // bare stone cannot be climbed and its edges can, and that nothing else changes. Then the real player: up the stair, along the walk round its fallen
 // flight and up its one sill, through all six lookouts, onto the gallery and onto the roof's peak, never inside a piece of it; the break and each of
 // the two outside routes ten times over, his head never against anything; and not up the bare shaft.
@@ -53,8 +53,8 @@ describe('the watch, second version (seed 1)', () => {
   const tagged = (tag: string) => mine.filter((s) => s.tag === tag);
   const ground = ({ x, z }: XZ, from: number) => ph.groundHeight(x, z, from).y;
 
-  it('is switched off by default, and then nothing of it exists', () => {
-    expect(WATCH_V2_ON.on).toBe(false);
+  it('is switched on by default; switched off, nothing of it exists', () => {
+    expect(WATCH_V2_ON.on).toBe(true);
     const tags = new Set<string>(Object.values(T));
     expect(off.solids.filter((s) => inRange(s) || s.group === W.group || tags.has(s.tag ?? '')).map(name)).toEqual([]);
   });
@@ -65,14 +65,8 @@ describe('the watch, second version (seed 1)', () => {
     expect(mine.length).toBe(on.solids.filter((s) => s.group === W.group).length);
     expect(mine.map((s) => s.id).sort((a, b) => b - a)).toEqual(mine.map((_, i) => W.firstId - i));
     expect(mine.filter((s) => !!s.slideTop !== (s.tag === T.cliff)).map(name)).toEqual([]);
-    expect(tagged(T.shaft).map((s) => s.climbable)).toEqual(W.drums.map(() => false));
-    // (with the drums: the footings hidden in them, and the first flight, which is closed down to the ground)
-    const bare = (s: Solid) => s.tag === T.shaft || (s.tag === T.footing && s.material === 'stone') || (s.tag === T.stair && s.box.min.y === W.foot);
-    const sheer = new Set<string>([T.bayRoof, T.rail, T.axle, T.frame, T.cliff, T.broken, T.breakRubble, T.breakRail]);
-    // (the lookouts' square posts, not the roof's round ones; the struts and corbels, not the beams 0.35 m high they belong to)
-    const slim = (s: Solid) => (s.tag === T.post && s.shape !== 'cylinder') || (s.tag === T.bracket && s.box.max.y - s.box.min.y > 0.36);
-    expect(mine.filter((s) => s.climbable !== !(bare(s) || sheer.has(s.tag ?? '') || slim(s))).map(name)).toEqual([]);
-    expect(mine.filter((s) => s.material === 'rock' && s.climbable).map(name)).toEqual([]);
+    // #816 rule: no plain face is climbable — only ladders, vines, ropes and nets; every hold is caught by its edge alone
+    expect(mine.filter((s) => s.climbable).map(name)).toEqual([]);
   });
 
   /** his body at `p`, its feet at `y`, `up` m high */
@@ -84,7 +78,7 @@ describe('the watch, second version (seed 1)', () => {
       expect(h.top - was, at).toBeLessThanOrEqual(BAND_STEP + 1e-6);
       const hit = ph.groundHeight(h.on.x, h.on.z, h.top + 0.05);
       expect(hit.y, `${at}: its top`).toBeCloseTo(h.top, 2);
-      expect(hit.solid && inRange(hit.solid) && hit.solid.climbable && hit.solid.tag !== T.stair, `${at}: ${hit.solid && name(hit.solid)}`).toBe(true);
+      expect(hit.solid && inRange(hit.solid) && !hit.solid.slideTop && hit.solid.tag !== T.stair, `${at}: ${hit.solid && name(hit.solid)}`).toBe(true);
       expect(ph.querySolids(body(h.on, h.top, 2.2)).map(name), `${at}: 2.2 m free over it`).toEqual([]);
       if (!h.walk) {
         expect(ph.querySolids(body(h.on, h.top, 60)).filter((s) => OVERHEAD.has(s.tag ?? '')).map(name), `${at}: no floor, tread or lookout's roof over it`).toEqual([]);
@@ -197,7 +191,7 @@ describe('the watch, second version (seed 1)', () => {
       if (i) expect([d.y0, d.r < drums[i - 1].r]).toEqual([drums[i - 1].y1, true]);
     });
     const [floor] = tagged(T.gallery);
-    expect((floor.box.max.x - floor.box.min.x) / 2).toBeCloseTo(10, 3);
+    expect((floor.box.max.x - floor.box.min.x) / 2).toBeCloseTo(10.7, 3);
     expect(floor.box.max.y).toBeCloseTo(77.6, 3);
     // (between the well and the rim, 3 m up: nothing but the roof's eight posts)
     const blocks = new Set<string>();
@@ -235,7 +229,7 @@ describe('the watch, second version (seed 1)', () => {
     const r = roof.map((s) => (s.box.max.x - s.box.min.x) / 2), treads = r.slice(1).map((v, i) => r[i] - v);
     treads.forEach((v, i) => { expect(v).toBeGreaterThan(0); if (i) expect(v).toBeLessThanOrEqual(treads[i - 1] + 2e-3); });
     expect(r[0] - (W.posts.at + W.posts.r)).toBeGreaterThan(1.2);
-    expect(roof.every((s) => s.climbable && !s.slideTop)).toBe(true);
+    expect(roof.every((s) => !s.climbable && !s.slideTop)).toBe(true);
   });
 
   it('has a roof on two posts over each lookout, 3.5 m over its floor, open between the cover and the roof', () => {
