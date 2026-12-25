@@ -149,7 +149,7 @@ export function readRunParams(q: URLSearchParams): { params: RunParams; errors: 
   const params: RunParams = {
     speed: num('speed', 9, 0),
     // (&look=today|aaa is World Art's renderer switch; pass through without error on the perf page)
-    look: q.get('look') === 'today' || q.get('look') === 'aaa' ? 1 : num('look', 1, 0);
+    look: q.get('look') === 'today' || q.get('look') === 'aaa' ? 1 : num('look', 1, 0),
     tail: num('tail', 2, 0),
     hold: num('hold', 0, 0),
     // (a bare &foliage means density 1)
