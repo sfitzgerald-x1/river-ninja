@@ -696,6 +696,8 @@ function buildSave(): RunSave {
     ...finds.saved(), // (as they are now, not as at the save point)
     ...battles.saved(), // (the same)
     seenEntrances: sceneEntrance?.seenIds() ?? saved?.seenEntrances, // (the same; the Shogun's scene in a garden without a battle too)
+    ...(r.assassinations !== undefined ? { assassinations: r.assassinations } : {}),
+    ...(r.splits !== undefined ? { splits: r.splits } : {}),
     ...(gardenSeasons > 0 ? { gardenSeasons } : {}),
   };
 }

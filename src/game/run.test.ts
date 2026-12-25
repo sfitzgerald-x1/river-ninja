@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { GameEvents } from '../core/contract';
+import type { GameEvents, RunResult } from '../core/contract';
 import { EventBus } from '../core/events';
 import { EndClock, RunTracker, SHARE_REVEAL_S, formatRunTime, levelLink, shareIntentUrl, shareText } from './run';
 
@@ -194,6 +194,97 @@ describe('levelLink: the shared game link opens the level that was played', () =
   it('a stale level/seed in the base is removed, keeping unrelated params and the fragment', () => {
     expect(levelLink(`${base}?level=ascent&seed=9#play`, new URLSearchParams(''))).toBe(`${base}#play`);
     expect(levelLink(`${base}?ref=x&level=valley`, new URLSearchParams(''))).toBe(`${base}?ref=x`);
+  });
+});
+
+describe('leaderboard tracking: assassinations, boss splits, and build (Captain bec96b63)', () => {
+  const zero = { x: 0, y: 0, z: 0 };
+  const kill = (events: EventBus<GameEvents>, targetId: number, kind: 'swipe' | 'assassination' = 'swipe') =>
+    events.emit('hit', { attackerId: 1, targetId, pos: zero, damage: 99, kind, dir: zero, killed: true, heavy: kind === 'assassination' });
+
+  it('tracks unique assassinations, boss splits across death + reload + Continue, ignores duplicate kills and runtime actors, and attaches build', () => {
+    const events1 = new EventBus<GameEvents>();
+    const run1 = new RunTracker(events1, () => 1, () => 'https://example.com/', () => 1_700_000_000_000, 0, { resumeOnDeath: true, build: '3bb6dfa' });
+    run1.start();
+    run1.step(10);
+    // Enemy 12 killed normally, then assassinated later -> never counts as an assassination!
+    kill(events1, 12, 'swipe');
+    kill(events1, 12, 'assassination');
+    // Enemy 13 assassinated twice -> counts once!
+    kill(events1, 13, 'assassination');
+    kill(events1, 13, 'assassination');
+    // Runtime actor (>= 10_000) assassinated -> never counts!
+    kill(events1, 10_005, 'assassination');
+    // Boss 1: first attempt fails by death -> winning attempt timer starts at second bossEngaged!
+    events1.emit('bossEngaged', { enemyId: 500, fortId: 1, name: 'The Bandit King', boss: 'banditKing' });
+    run1.step(15); // t = 25
+    events1.emit('playerDied', { pos: zero });
+    run1.step(5); // t = 30
+    events1.emit('bossEngaged', { enemyId: 500, fortId: 1, name: 'The Bandit King', boss: 'banditKing' });
+    run1.step(12); // t = 42, winning fight = 12 s
+    events1.emit('bossDefeated', { enemyId: 500, fortId: 1, boss: 'banditKing' });
+    run1.step(8); // t = 50
+    const snap = run1.snapshot();
+    expect(snap.kills).toBe(2);
+    expect(snap.assassinations).toBe(1);
+    expect(snap.splits).toEqual([{ boss: 'banditKing', at: 42, fight: 12 }]);
+
+    // Reload + Continue between Boss 1 and Boss 2
+    const events2 = new EventBus<GameEvents>();
+    const recorded: RunResult[] = [];
+    const run2 = new RunTracker(events2, () => 1, () => 'https://example.com/', () => 1_700_000_000_000, 0, {
+      resumeOnDeath: true,
+      build: '3bb6dfa',
+      board: { record: (r) => { recorded.push(r); return { rank: 1, entries: [r] }; } },
+    });
+    run2.start();
+    run2.restore(snap);
+    // Enemy 13 already counted before reload -> assassinated again after reload does not double count
+    kill(events2, 13, 'assassination');
+    // Fresh enemy 14 assassinated after reload -> counts!
+    kill(events2, 14, 'assassination');
+    // Boss 2 defeated without a clean bossEngaged -> fight omitted
+    run2.step(20); // t = 70
+    events2.emit('bossDefeated', { enemyId: 600, fortId: 2, boss: 'dragonEmpress' });
+    // Boss 3 & 4 engaged and defeated cleanly
+    run2.step(10); // t = 80
+    events2.emit('bossEngaged', { enemyId: 700, fortId: 3, name: 'The Hollow Ronin', boss: 'hollowRonin' });
+    run2.step(25); // t = 105
+    events2.emit('bossDefeated', { enemyId: 700, fortId: 3, boss: 'hollowRonin' });
+    run2.step(15); // t = 120
+    events2.emit('bossEngaged', { enemyId: 800, fortId: 4, name: 'The Shogun', boss: 'shogun' });
+    run2.step(30); // t = 150
+    events2.emit('bossDefeated', { enemyId: 800, fortId: 4, boss: 'shogun' });
+    run2.step(1); // finalises pending win at t = 151
+
+    const res = run2.view().result!;
+    expect(res.completed).toBe(true);
+    expect(res.kills).toBe(3);
+    expect(res.assassinations).toBe(2);
+    expect(res.build).toBe('3bb6dfa');
+    expect(res.splits).toEqual([
+      { boss: 'banditKing', at: 42, fight: 12 },
+      { boss: 'dragonEmpress', at: 70 },
+      { boss: 'hollowRonin', at: 105, fight: 25 },
+      { boss: 'shogun', at: 150, fight: 30 },
+    ]);
+    expect(recorded.length).toBe(1);
+    expect(recorded[0]).toEqual(res);
+  });
+
+  it('old save with 2 bosses beaten and no splits: keeps assassinations absent, records only bosses that fall from now on', () => {
+    const events = new EventBus<GameEvents>();
+    const run = new RunTracker(events, () => 1, () => 'https://example.com/', () => 1_700_000_000_000, 0, { resumeOnDeath: true });
+    run.start();
+    run.restore({ time: 80, kills: 10, deaths: 1, bosses: 2, counted: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] });
+    expect(run.snapshot()).not.toHaveProperty('assassinations');
+    expect(run.snapshot()).not.toHaveProperty('splits');
+    // Third boss (hollowRonin) falls after Continue -> exactly one split entry, his!
+    events.emit('bossEngaged', { enemyId: 700, fortId: 3, name: 'The Hollow Ronin', boss: 'hollowRonin' });
+    run.step(20); // t = 100
+    events.emit('bossDefeated', { enemyId: 700, fortId: 3, boss: 'hollowRonin' });
+    expect(run.snapshot().splits).toEqual([{ boss: 'hollowRonin', at: 100, fight: 20 }]);
+    expect(run.snapshot()).not.toHaveProperty('assassinations');
   });
 });
 

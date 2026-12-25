@@ -218,8 +218,12 @@ ${fan<0?'':`
       float w=smoothstep(-5.8,-.22,reach+min(.0,reach+.22)*comb*1.15);${fan<0?'':`
       // The baked reach is already smooth. A second smoothstep used to
       // pinch the green/blue transition back into a short hard stripe.
-      if(fan) w=still ? way.r+way.r*(1.-way.r)*comb*1.3
-                      : smoothstep(-7.95,-.22,reach+min(.0,reach+.22)*comb*.68);`}
+      // Carry the world-space brush through the narrowing bend rather
+      // than changing back to strip UVs halfway round its inside corner.
+      if(fan) {
+        vec2 fade=smoothstep(vec2(.04,.08),vec2(.2,.25),min(bay,1.-bay));
+        w=still ? way.r+way.r*(1.-way.r)*comb*1.3 : max(w,fade.x*fade.y);
+      }`}
       vec3 blue=mix(vec3(.123,.255,.335),vec3(.6,.74,.785),smoothstep(-.29,.31,comb+.024));
       blue+=vec3(.48,.5,.46)*smoothstep(.53,.94,tip.b+.38*load.b);
       float calm=smoothstep(-.57,4.4,wet.r+.84*comb);
@@ -236,9 +240,9 @@ ${fan<0?'':`
       float border=min(dot(d,outlet.zw)+roll.x,roll.y-across);
       float head=smoothstep(-3.7,0.,border+min(border,0.)*.86*comb);
       head*=dot(outlet.zw,outlet.zw);
-      // Coplanar triangles have slightly different depth precision. A nib
-      // on that junction draws a dotted line across open water at a graze.
-      nib=1.-.96*max(head,smoothstep(-1.6,-.24,min(wet.r,wet.g)));
+      // Only the falling sheet needs a feathered edge. Fractional pressure
+      // on open water would classify the entire junction as land in post.
+      nib=1.-.96*head;
       return mix(color,crestWash(pos,outlet,time,field),head);
     }
   #endif

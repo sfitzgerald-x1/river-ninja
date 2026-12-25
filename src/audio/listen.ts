@@ -30,7 +30,7 @@ export interface Cue {
 
 export const LISTENED = [
   'footstep', 'dodge', 'jump', 'land', 'swipe', 'chargeRelease', 'hit', 'deflect', 'throw', 'projectileImpact',
-  'enemyTelegraph', 'awareness', 'battleReset', 'playerRespawn', 'barredGate', 'barredGateShut', 'gate', 'abilityUsed', 'teleport',
+  'enemyTelegraph', 'awareness', 'battleReset', 'playerRespawn', 'barredGate', 'barredGateShut', 'gate', 'abilityUsed', 'teleport', 'teleportCancelled',
   'groundTell', 'groundTellMove', 'groundTellLit', 'checkpoint', 'heal', 'bossPhase',
 ] as const satisfies readonly (keyof GameEvents)[];
 export type Listened = (typeof LISTENED)[number];
@@ -98,6 +98,9 @@ export const SLAM_IN_RAGE = 0.8;
 export const WAVE_WARNS = 1;
 /** Who roars as he goes for the player */
 const ROAR: Partial<Record<Who, SoundName>> = { berserker: 'berserker-roar', heavy: 'heavy-roar' };
+/** dB on top of the player's own, for everybody else's warp: as loud to the ear as a warning. A white ninja's begins in the moment he appears, and 6 dB under it the user heard
+ *  no warp at all (25 December). They share no place: a warning is steel, over 2 kHz, a warp is wood and air, under it. */
+export const WARPS = 14;
 const STRUCK = 0.08; // s from the frame in which a knight's blade is seen to come down to its thud: it cuts for 0.12 s
 const RAISED = 8; // knights with the blade over the head at a time
 /** What an enemy's swing sounds of: the weapon in his hand. A new class must be sorted here. */
@@ -412,6 +415,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       return null;
     },
     groundTell(e) {
+      if (e.kind === 'wispRise') return cue('phase-in', e.a, e.ownerId, false, WARPS); // (a ghost comes out of the ground: it says no `teleport`)
       if ((e.kind !== 'fireRing' && e.kind !== 'fireCage') || e.tellId === undefined) return null;
       const t = tells[nextTell];
       nextTell = (nextTell + 1) % TELLS;
@@ -472,12 +476,19 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       return e.to ? null : cue('phase-still', e.pos, e.ownerId, true); // (a step says `teleport` as well)
     },
     teleport(e) {
-      if (e.actorId !== o.playerId()) return null;
-      if (e.phase === 'vanish') return cue('phase-out', e.from, e.actorId, false);
+      // everybody is heard at both ends: where he vanishes, when it is still quiet, and where he appears
+      const his = e.actorId === o.playerId();
+      if (e.phase === 'vanish') {
+        const c = cue('phase-out', e.from, e.actorId, false, his ? 0 : WARPS);
+        c.his = his;
+        return c;
+      }
+      if (!his) return cue('phase-in', e.to, e.actorId, false, WARPS);
       const c = cue('phase-in', e.to, e.actorId, true);
       c.after = e.duration; // both are said at once; he is there when it is over
       return c;
     },
+    teleportCancelled: () => null, // (only one that is not heard yet is taken back: `createAudio`)
     // A shrine. So far the player says `checkpoint` only of the plain ones, which nobody sees: they are silent. What the game says of a shrine
     // is the `heal` of its first reach, if he was hurt. Should it say both one day, they are one sound (the same owner in the same moment).
     checkpoint: (e) => (o.level.checkpoints.some((c) => c.id === e.id && c.shrine) ? cue('shrine', e.pos, o.playerId(), false) : null),

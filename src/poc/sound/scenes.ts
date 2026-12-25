@@ -161,7 +161,7 @@ export const SCENES: readonly Scene[] = [
   { id: 'foe-short', part: 'game', name: 'A red ninja strikes', sounds: ['warn-light', 'foe-swing'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9903, class: 'blade', ahead: 3, wakes: 20 },
     script: () => ({ steps: 300, then: { steps: 50, stick: [{ from: 6, to: 40, x: 0, y: -1 }] } }) },
   // (a white one is gone as soon as he has seen him, and stands somewhere else 0.8 s later: there he announces his leap, 0.8 s before it cuts)
-  { id: 'foe-white', part: 'game', name: 'A white ninja leaps at him', sounds: ['warn-light', 'foe-swing'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9921, class: 'phantom', ahead: 7, wakes: 20 },
+  { id: 'foe-white', part: 'game', name: 'A white ninja leaps at him', sounds: ['phase-out', 'phase-in', 'warn-light', 'foe-swing'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9921, class: 'phantom', ahead: 7, wakes: 20 },
     script: () => ({ steps: 400, then: { steps: 74, stick: [{ from: 34, to: 62, x: 1, y: 0 }], keys: [{ key: 'dodge', at: 38, hold: 3 }] } }) },
   // (2.6 m: farther than 3 m he would thrust. Overhead or sideways is the toss of his own dice, which his id seeds: 9904 starts overhead, 0.8 s after the warning)
   { id: 'foe-above', part: 'game', name: 'The knight strikes from above', sounds: ['warn-heavy', 'foe-overhead'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9904, class: 'heavy', ahead: 2.6, wakes: 14 },

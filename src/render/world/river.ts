@@ -52,13 +52,26 @@ export function riverGeometry(r: River, plunge?:Fall, outlet?:Fall, inlet?:Inlet
       // each semicircle rather than stretching one scanline over 5 m.
       run.push(along+s);
     }
+    // On a narrowing bend, each segment reaches the bisector at a
+    // different width. Terminate both banks at the narrower crossing.
+    const left=Math.tan(before/2), right=Math.tan(after/2);
+    const slope=(end-start)/length;
+    const previous=(i+tangents.length-1)%tangents.length, next=(i+1)%tangents.length;
+    const widthSlope=(j:number)=>(r.widths[j+1]-r.widths[j])/(2*lengths[j]);
+    const first=before ? start/(1+Math.abs(left)*Math.max(-slope,widthSlope(previous))) : start;
+    const last=after ? end/(1+Math.abs(right)*Math.max(slope,-widthSlope(next))) : end;
     const join=i===tangents.length-1 ? inlet : undefined;
     for(const side of [-1,1]) {
       let poly=[{s:0,u:0},{s:0,u:side*start},{s:length,u:side*end},{s:length,u:0}];
-      const left=Math.tan(before/2), right=Math.tan(after/2);
       poly=clip(poly,p=>p.s-left*p.u);
       poly=clip(poly,p=>length-p.s-right*p.u);
       if(join) poly=clip(poly,p=>join.cut-p.s);
+      const s0=left*side>0 ? Math.abs(left)*first : 0;
+      const s1=right*side>0 ? length-Math.abs(right)*last : length;
+      if(s1>s0 && (left*side>0 || right*side>0)) {
+        const w0=left*side>0 ? first : start, w1=right*side>0 ? last : end;
+        poly=clip(poly,p=>T.MathUtils.lerp(w0,w1,(p.s-s0)/(s1-s0))-side*p.u);
+      }
       // Both banks of an inside miter share the junction elevation. Ease
       // back into the sampled plane in a wedge, leaving the outer bank,
       // centreline and longitudinal UVs untouched. Never bridge a drop.
@@ -70,6 +83,13 @@ export function riverGeometry(r: River, plunge?:Fall, outlet?:Fall, inlet?:Inlet
         for(const {s,u} of part) {
           const y=Math.abs(s-left*u)<1e-7 ? 0 : Math.abs(length-s-right*u)<1e-7 ? length : s;
           vertex(s,u,s,y);
+          // The clock follows the bend, not the projection on one of
+          // its tangents. Both copies of the miter read the same phase.
+          const begin=Math.max(0,left*u), finish=length-Math.max(0,right*u);
+          if(finish>begin) run[run.length-1]=along+T.MathUtils.lerp(Math.max(0,-before*u/2),
+            length-Math.max(0,-after*u/2),(s-begin)/(finish-begin));
+          if(s1>s0) uv[uv.length-2]=u/T.MathUtils.lerp(left*side>0 ? first : start,
+            right*side>0 ? last : end,(s-s0)/(s1-s0));
         }
         for(let k=2;k<part.length;k++) indices.push(base,base+k-1,base+k);
       };
@@ -89,6 +109,10 @@ export function riverGeometry(r: River, plunge?:Fall, outlet?:Fall, inlet?:Inlet
       for(let k=0;k<=steps;k++) {
         const theta=angle+turn*k/steps;
         vertex(s+radius*Math.cos(theta),radius*Math.sin(theta),s);
+        if(s===length && after) {
+          uv[uv.length-2]=-Math.sign(after);
+          run[run.length-1]=along+length+radius*Math.abs(turn)*(k/steps-.5);
+        }
         if(k) indices.push(base,base+k,base+k+1);
       }
     }

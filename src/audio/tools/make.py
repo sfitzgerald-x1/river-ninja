@@ -33,7 +33,12 @@ SOFT = 10 ** (-36 / 20)  # … or with this much of the peak, if that is less
 STARNINJAS = ("20 Sword Sound Effects (Attacks and Clashes)", "StarNinjas", "https://opengameart.org/content/20-sword-sound-effects-attacks-and-clashes", "")
 PACKS = {
     "starninjas-clash": STARNINJAS,
+    "kenney-rpg": ("RPG Audio", "Kenney Vleugels (www.kenney.nl)", "https://kenney.nl/assets/rpg-audio", ""),
+    "rubberduck-100": ("100 CC0 SFX", "rubberduck", "https://opengameart.org/content/100-cc0-sfx", ""),
 }
+# The warp, as the user chose it on 25 December 2026: a wooden clap and a puff of smoke where somebody vanishes, two claps where he is there. Its takes are mixed beforehand
+# from a chopping block ("chop") and a wooden box ("wooded_box_open"), slowed down, synthesised air, and a little of the phase step made with OpenAI.
+MIXED = {"phase-out": ("kenney-rpg", "rubberduck-100"), "phase-in": ("kenney-rpg", "rubberduck-100")}
 OPENAI = "openai"  # folder of what is made with OpenAI's sound generation: no CC0, named apart in the credits
 
 
@@ -94,6 +99,12 @@ def raw(pack, stem):
             raise SystemExit(f"raw file is silent: {pack}/{stem}")
         cache[pack, stem] = unit(x[max(0, loud[0] - sec(0.001)) : loud[-1] + 1])
     return cache[pack, stem]
+
+
+def whole(pack, stem):
+    """One that is mixed already, with the end it was given."""
+    used.setdefault(pack, set()).add(KEY)
+    return unit(decode(find(pack, stem)))
 
 
 def clash(n):
@@ -227,8 +238,8 @@ GIVEN = {
     "petal-swell": ("a", -5, 1.0, 0.02),
     "petal-wave": ("a", -8, 2.0, 0.2),
     "breath-out": ("x", -9, 1.0, 0.2),
-    "phase-out": ("b", -20, 0.22, 0.05),
-    "phase-in": ("b", -20, 0.25, 0.06),
+    "phase-out": ("y", -20, 0.5, 0.05),
+    "phase-in": ("y", -20, 0.5, 0.05),
     "phase-still": ("b", -20, 0.65, 0.15),
     "bar-lift": ("b", -9, 1.25, 0.2),
     "gate-swing": ("b", -12, 0.95, 0.05),
@@ -334,7 +345,9 @@ def given():
             if not stems:
                 raise SystemExit(f"nothing in {OPENAI}/{sound}/{v}")
             used_at[f"{sound}/{name}"] = f"{OPENAI}/{sound}/{v}"
-            yield f"{sound}/{name}", (lambda i, rng, at=f"{OPENAI}/{sound}/{v}", stems=stems: raw(at, stems[i]), len(stems), aim, length, fade)
+            for pack in MIXED.get(sound, ()):
+                used.setdefault(pack, set()).add(f"{sound}/{name}")
+            yield f"{sound}/{name}", (lambda i, rng, at=f"{OPENAI}/{sound}/{v}", stems=stems, take=whole if sound in MIXED else raw: take(at, stems[i]), len(stems), aim, length, fade)
 
 
 TABLE = {
@@ -465,7 +478,7 @@ def credits():
     lines += ["  Wholly:  " + (", ".join(k for k in TABLE if k in made and k not in raws) or "none")]
     lines += ["  In part: " + (", ".join(k for k in TABLE if k in made and k in raws - apart) or "none")]
     if apart:
-        lines += ["", "Made with OpenAI", "  AI-generated sound effects using OpenAI Sound via Codex, 2026-12-24 UTC: cloth-wrapped footfalls; fabric, straw, rope and paper; shallow water and drops; the air of blades, fans, cuffs and puffs; leaves and stalks; blades, whetstones, bows and arrows; flames, embers, kindling, petals, paper, glass and silk; pressed and rolling cloth; darts on wood and steel points on stone; stream, river, waterfalls, wind in bamboo, leaves and snow, and camp fire. Cut, layered, filtered and level-matched for River Ninja.", "  Licence: NOT CC0. No licence for further use is granted here.", "  Terms:   https://openai.com/policies/terms-of-use/ and https://openai.com/policies/service-terms/", "  Used in: " + ", ".join(k for k in [*TABLE, *rounds] if k in apart)]
+        lines += ["", "Made with OpenAI", "  AI-generated sound effects using OpenAI Sound via Codex, 2026-12-24 UTC: cloth-wrapped footfalls; fabric, straw, rope and paper; shallow water and drops; the air of blades, fans, cuffs and puffs; leaves and stalks; blades, whetstones, bows and arrows; flames, embers, kindling, petals, paper, glass and silk; pressed and rolling cloth; darts on wood and steel points on stone; stream, river, waterfalls, wind in bamboo, leaves and snow, and camp fire. Cut, layered, filtered and level-matched for River Ninja.", "  Licence: NOT CC0. No licence for further use is granted here.", "  Terms:   https://openai.com/policies/terms-of-use/ and https://openai.com/policies/service-terms/", "  Used in: " + ", ".join(k for k in [*TABLE, *rounds] if k in apart), "  Only in part: " + ", ".join(f"{n}/a" for n in MIXED) + ", mixed with the CC0 recordings named above and with synthesised air"]
     return "\n".join(lines) + "\n"
 
 

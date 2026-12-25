@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -119,7 +120,17 @@ export function glbGzip(): Plugin {
   };
 }
 
+function gitBuildSha(): string {
+  if (process.env.GITHUB_SHA) return process.env.GITHUB_SHA.slice(0, 7);
+  try {
+    return execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim();
+  } catch {
+    return '';
+  }
+}
+
 export default defineConfig({
+  define: { __BUILD__: JSON.stringify(gitBuildSha()) },
   plugins: [shareCard(), prebuiltLevels(), glbGzip()],
   base: './',
   build: { outDir: 'dist', rollupOptions: { input } },
