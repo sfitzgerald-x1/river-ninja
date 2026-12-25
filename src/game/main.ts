@@ -52,6 +52,7 @@ import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, 
 import { comeBack, pointOf, resetWorld, takeWorldPoint } from './worldReset';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { statsOn } from '../perf/mobile/statsOn';
+import { PACE_30, paceOn } from '../perf/mobile/paceOn';
 import { setTrueAmbush, trueAmbushFor } from './whiteAmbush';
 import { carryOver, editionToSave, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
@@ -949,11 +950,14 @@ const hooks: LoopHooks = {
     }
   },
 };
+// ?pace=30: even pictures for a slow phone (src/perf/mobile/paceOn.ts); the phone display has a button for it
+const pacing = { on: paceOn(location.search) !== null, set(on: boolean) { this.on = on; loop.pace = on ? PACE_30 : null; } };
 // ?stats=1: the display for measuring on a phone (src/perf/mobile/meter.ts). Without it nothing of it is loaded
 const stats = statsOn(location.search)
-  ? await import('../perf/mobile/meter').then((m) => m.mountMeter({ stage, post: post ?? null, chars, world, vfx: vfx ?? null, hud: hud ?? null, speed: () => Math.hypot(player.vel.x, player.vel.z), playing: () => !paused && !runEnded && !awaitingStart })).catch(() => null)
+  ? await import('../perf/mobile/meter').then((m) => m.mountMeter({ pacing, stage, post: post ?? null, chars, world, vfx: vfx ?? null, hud: hud ?? null, speed: () => Math.hypot(player.vel.x, player.vel.z), playing: () => !paused && !runEnded && !awaitingStart })).catch(() => null)
   : null;
 const loop = new Loop(stats ? stats.watch(hooks) : hooks);
+if (pacing.on) loop.pace = PACE_30;
 loop.start();
 if (debugAllowed() && (debugStart || DEBUG_UI)) mountDebugMenu();
 // step out of the ink swipe once the character models and the streamed forest are in (VFX is attached above) and every
