@@ -55,6 +55,9 @@ export class Wisp {
   elevation = 0;
   private emerged = 1;
   private buried = 0;
+  // The last hover nobody could see, in case a later sample freezes on it.
+  private unseenAt?: number;
+  private unseenLives = 0;
   // Lost lives, earth light, height of the ground in local space, remaining dye.
   readonly cowl = new T.Vector4(0, 0, 0, 1);
 
@@ -86,16 +89,37 @@ export class Wisp {
     m.compose(from, this.rotation.setFromUnitVectors(up, v.normalize()), this.scale);
   }
 
+  // A hover depends on this sample alone, so an invisible one needs no
+  // sockets. Keep the bookkeeping pose() would have done. False: pose it.
+  skip(v: CharacterView, time: number) {
+    if (this.previous === undefined || v.hp <= 0 || (v.anim !== 'idle' && v.anim !== 'walk')) return false;
+    this.previous = v.anim;
+    this.tick = this.charge = this.slip = 0;
+    this.unseenAt = time;
+    this.unseenLives = this.cowl.x;
+    return true;
+  }
+
   pose(v: CharacterView, parts: Rig['parts'], time: number) {
     const a = v.anim,
       p = clamp(v.animProgress, 0, 1);
     // Preserve the interrupted silhouette. A cancelled hold must not play
     // a cut in recovery; a spirit killed mid-charge keeps its blade there.
     if (this.previous !== undefined && (a === 'dissolve' || (v.hp <= 0 && a !== 'rise'))) {
+      const at = this.unseenAt;
+      if (at !== undefined) {
+        // Build the skipped hover it froze in, with the lives it had then.
+        const lives = this.cowl.x;
+        this.cowl.x = this.unseenLives;
+        this.unseenAt = undefined;
+        this.pose({ ...v, anim: this.previous, hp: 1 }, parts, at);
+        this.cowl.x = lives;
+      }
       // Retain the last grip, not the telegraph glow or the dash wake.
       this.charge = this.slip = 0;
       return;
     }
+    this.unseenAt = undefined;
     if (a === 'attack') this.tick = Math.min(through, p * 16);
     else if (a !== 'recover') this.tick = 0;
     else if (this.previous !== 'recover' && (this.previous !== 'attack' || this.tick >= centre)) this.tick = through;

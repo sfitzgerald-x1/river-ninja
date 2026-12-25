@@ -82,8 +82,16 @@ class CleaverTips {
   }
 }
 
+// Three walks hidden subtrees too, composing every mesh on every render.
+// The root recomposes itself, so its first visible render refreshes them all.
+class ActorRoot extends T.Group {
+  updateMatrixWorld(force?: boolean) {
+    if (this.visible) super.updateMatrixWorld(force);
+  }
+}
+
 class ActorInk {
-  root = new T.Group();
+  root: T.Group = new ActorRoot();
   rig: Rig;
   readonly weapon?: WeaponTip;
   readonly cleavers?: CleaverTips;
@@ -195,7 +203,7 @@ class ActorInk {
       this.root.position.copy(v.pos);
       this.root.position.y += wisp.elevation;
       this.root.rotation.y = v.yaw;
-      this.rig.pose(v, dt, dt, time);
+      if (this.root.visible || !wisp.skip(v, time)) this.rig.pose(v, dt, dt, time);
       this.wash.charge.value = wisp.charge;
       this.wash.updraft.value.set(wisp.slip, time);
       return;

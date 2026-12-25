@@ -209,3 +209,146 @@ it.each([60, 40, 25])('extends the hold only for quiet ninjas past 45 m at %i fp
     r.dispose();
   }
 });
+
+describe('unseen work with no pixels behind it', () => {
+  it('rebuilds the 65-bone palette only for fresh poses, byte for byte the one three would build every frame', async () => {
+    const r = await cast(), me = view(1, { kind: 'player' });
+    const far = view(4), walker = view(5, { anim: 'walk', vel: { x: 0, y: 0, z: 1.2 } });
+    far.pos.z = walker.pos.z = 100;
+    const built = vi.spyOn(T.Skeleton.prototype, 'update');
+    const palette = (v: CharacterView) => r['actors'].get(v.id)!.rig.body.skeleton;
+    const builds = (v: CharacterView) => built.mock.contexts.filter((s) => s === palette(v)).length;
+    let tick = 0;
+    function frame(draw = true) {
+      const t = ++tick * FIXED_DT;
+      walker.animTime = t;
+      walker.pos.z += 1.2 * FIXED_DT;
+      r.sync([far, walker, me], FIXED_DT, t);
+      if (!draw) return;
+      for (const v of [far, walker]) {
+        const live = palette(v);
+        // WebGLObjects updates the skeleton, then the first draw makes its texture.
+        live.update();
+        if (!live.boneTexture) live.computeBoneTexture();
+        const every = new T.Skeleton(live.bones, live.boneInverses);
+        every.update();
+        // The texture pads its array: compare the 65 matrices only.
+        const size = 16 * live.bones.length;
+        expect(live.boneMatrices!.slice(0, size), `${v.anim} ${tick}`).toEqual(every.boneMatrices!.slice(0, size));
+      }
+    }
+    try {
+      for (let i = 0; i < 48; i++) frame();
+      expect(palette(far).bones).toHaveLength(65);
+      expect(builds(far)).toBe(13); // 35 of 48 rebuilds and uploads skipped
+      expect(builds(walker)).toBeLessThanOrEqual(24);
+      // Extra passes of a held pose are free as well.
+      const version = palette(far).boneTexture!.version;
+      for (let i = 0; i < 5; i++) palette(far).update();
+      expect(builds(far)).toBe(13);
+      expect(palette(far).boneTexture!.version).toBe(version);
+      // Off screen three never asks. The mark waits for the next draw.
+      for (let i = 0; i < 9; i++) frame(false);
+      expect(builds(far)).toBe(13);
+      frame();
+      expect(builds(far)).toBe(14);
+      me.pos.z = 95;
+      for (let i = 0; i < 8; i++) frame();
+      expect(builds(far)).toBe(22);
+    } finally {
+      built.mockRestore();
+      r.dispose();
+    }
+  });
+
+  it('composes none of a hidden actor and all of it on the first visible render', async () => {
+    const scene = new T.Scene(), r = new InkCharacterRenderer();
+    r.init(scene);
+    await r.ready;
+    const me = view(1, { kind: 'player' }), troop = view(4);
+    me.pos.z = 400;
+    let t = 0;
+    const sync = () => r.sync([troop, me], FIXED_DT, (t += FIXED_DT));
+    sync();
+    const { root } = r['actors'].get(troop.id)!;
+    const compose = vi.spyOn(T.Object3D.prototype, 'updateMatrix');
+    const composed = () => {
+      compose.mockClear();
+      scene.updateMatrixWorld();
+      return compose.mock.contexts.filter((o) => o === root || (o as T.Object3D).parent === root).length;
+    };
+    try {
+      expect(root.visible).toBe(false);
+      expect(composed()).toBe(0);
+      troop.pos.x = 7;
+      troop.yaw = 1.1;
+      me.pos.z = 20;
+      sync();
+      expect(root.visible).toBe(true);
+      expect(root.children).toHaveLength(6); // fill, line, skin, hull, traces, toes
+      expect(composed()).toBe(7);
+      for (const child of root.children)
+        expect(child.matrixWorld.elements).toEqual(new T.Matrix4().multiplyMatrices(root.matrixWorld, child.matrix).elements);
+      expect(root.matrixWorld.elements[12]).toBe(7);
+    } finally {
+      compose.mockRestore();
+      r.dispose();
+    }
+  });
+
+  it('does not pose an invisible hovering spirit, and never shows a different one afterwards', async () => {
+    const lazy = await cast(), eager = await cast();
+    const me = view(1, { kind: 'player' });
+    const base = view(7, { ninjaClass: 'wisp', hp: 3, maxHp: 3 });
+    const buried = { presence: 0, hidden: true };
+    // [frames, view, range]: every way out of an unseen hover, including
+    // the two that freeze on the last pose instead of building a new one.
+    const script: [number, Partial<CharacterView>, number][] = [
+      [1, {}, 5],
+      [30, buried, 5],
+      [6, { anim: 'rise', presence: 0.6, animProgress: 0.6 }, 5],
+      [6, {}, 5],
+      [20, { ...buried, anim: 'walk' }, 5],
+      [6, { anim: 'recover', animProgress: 0.2 }, 5],
+      [20, {}, 400],
+      [6, {}, 5],
+      [20, buried, 5],
+      [6, { anim: 'dissolve', animProgress: 0.3, hp: 1 }, 5],
+      [20, buried, 5],
+      [6, { hp: 0 }, 5],
+      [20, { ...buried, hp: 2 }, 5],
+      [6, { anim: 'attack', animProgress: 0.4 }, 5],
+    ];
+    let t = 0, compared = 0;
+    const actor = (r: InkCharacterRenderer) => r['actors'].get(base.id)!;
+    const pose = vi.spyOn(Rig.prototype, 'pose');
+    const poses = (r: InkCharacterRenderer) => pose.mock.contexts.filter((rig) => rig === actor(r).rig).length;
+    try {
+      for (const [frames, cue, range] of script) {
+        me.pos.z = range;
+        for (let i = 0; i < frames; i++) {
+          t += FIXED_DT;
+          for (const r of [lazy, eager]) r.sync([{ ...base, ...cue }, me], FIXED_DT, t);
+          actor(eager).rig.wisp!.skip = () => false;
+          const a = actor(lazy), b = actor(eager);
+          expect(a.root.visible).toBe(b.root.visible);
+          if (!a.root.visible) continue;
+          compared++;
+          expect(a.root.matrix.compose(a.root.position, a.root.quaternion, a.root.scale).elements)
+            .toEqual(b.root.matrix.compose(b.root.position, b.root.quaternion, b.root.scale).elements);
+          expect(a.rig.matrices.map((m) => m.elements)).toEqual(b.rig.matrices.map((m) => m.elements));
+          expect(a.rig.wisp!.cowl).toEqual(b.rig.wisp!.cowl);
+          for (const key of ['charge', 'updraft', 'presence', 'fade'] as const)
+            expect(a['wash'][key].value, key).toEqual(b['wash'][key].value);
+        }
+      }
+      expect(compared).toBe(43);
+      expect(poses(eager)).toBe(173);
+      expect(poses(lazy)).toBe(43); // all 130 unseen poses skipped
+    } finally {
+      pose.mockRestore();
+      lazy.dispose();
+      eager.dispose();
+    }
+  });
+});

@@ -30,7 +30,7 @@ import { Wanderer } from './wandererPose';
 import { Ronin } from './ronin';
 import { Wisp } from './wisp';
 import { KingStep } from './kingStep';
-import type { Library } from './library';
+import type { Library, PosedSkeleton } from './library';
 import { enemyTime, hop, stroke, swing, swipeTime } from './strikes';
 import { Motion } from './motion';
 import { Heavy } from './heavy';
@@ -178,6 +178,7 @@ const stepKeys = [
 export class Rig {
   readonly scene: T.Object3D;
   readonly body: T.SkinnedMesh;
+  private readonly skeleton: PosedSkeleton;
   readonly mixer: T.AnimationMixer;
   private active?: T.AnimationAction;
   private secondary?: T.AnimationAction;
@@ -330,9 +331,10 @@ export class Rig {
   ) {
     if (variant === 'wisp') this.wisp = new Wisp();
     else if (kind === 'ninja' && variant !== 'heavy') this.ground = new GroundFit(variant ?? 'blade', geometry);
-    const { body, scene } = lib.instance();
+    const { body, scene, skeleton } = lib.instance();
     this.scene = scene;
     this.body = body;
+    this.skeleton = skeleton;
     this.mixer = new T.AnimationMixer(scene);
     this.boss = kind === 'shogun';
     this.master = this.boss && (!variant || variant === 'shogun');
@@ -1338,6 +1340,7 @@ export class Rig {
     if ((this.variant === 'shogun' || this.king || this.berserker || this.lieutenant) && this.heldStep(v, dt)) return;
     // A repeated hit-stop sample must not spend another frame of catch-up.
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
+    this.skeleton.moved = true;
     // Snapshot *before* undoing the previous frame's IK, parkour bank,
     // weapon overlay and contact offsets. Reuse the mixer's fade buffers.
     if (v.kind === 'ninja' && (!v.ninjaClass || v.ninjaClass === 'blade')) this.catchStride(v);

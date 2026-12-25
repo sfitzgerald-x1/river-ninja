@@ -3,6 +3,19 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
+/** Three rebuilds and uploads a drawn skeleton's palette on every render, even
+ * between sparse poses. The rig marks it when bones can have moved; a held
+ * pose keeps the texture that is already on the GPU. A mark set out of
+ * sight survives until the first render that draws the skin. */
+export class PosedSkeleton extends T.Skeleton {
+  moved = true;
+  update() {
+    if (!this.moved) return;
+    this.moved = false;
+    super.update();
+  }
+}
+
 /** UAL1 supplies the skin. UAL2 clips target exactly the same named bones.
  * Share the indexed bind mesh and clip tracks, never a mixer or bone palette. */
 export class Library {
@@ -76,7 +89,9 @@ export class Library {
     // Evaluated in avatar-local space. The scene parent applies gameplay yaw and position once.
     body.bindMode = T.DetachedBindMode;
     body.boundingSphere = new T.Sphere(new T.Vector3(0, 1, 0), 3.4);
-    return { scene, body };
+    const skeleton = new PosedSkeleton(body.skeleton.bones, body.skeleton.boneInverses);
+    body.bind(skeleton, body.bindMatrix);
+    return { scene, body, skeleton };
   }
   dispose() {
     this.skin.dispose();
