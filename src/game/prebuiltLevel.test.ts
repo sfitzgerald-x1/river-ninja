@@ -3,12 +3,19 @@ import { runnerImport } from 'vite';
 import { crestPines } from '../render/world/crest';
 import { buildAscent, buildJourney } from '../world';
 import { STRETCH_OF } from '../world/stretch';
+import { unpackLevel } from './levelPack';
 import { assetHash, loadLevel, parsePrebuilt, prebuiltAssetFor, prebuiltJson } from './prebuiltLevel';
 
 /** The asset map a build would write for `text` (its real content hash in the name). */
 const sha12 = async (text: string): Promise<string> =>
   [...new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(text)))].slice(0, 6).map((b) => b.toString(16).padStart(2, '0')).join('');
 const served = async (text: string) => ({ ascent: `./assets/level-ascent-1-${await sha12(text)}.json` });
+
+/** The file's wrapper with its level unpacked, to damage a record of it (the parser takes a list that is not packed as it is). */
+const opened = (text: string) => {
+  const file = JSON.parse(text);
+  return { ...file, level: unpackLevel(file.level) };
+};
 
 const ASSETS = { journey: './assets/level-journey-1-aaaa.json', ascent: './assets/level-ascent-1-bbbb.json' };
 
@@ -41,6 +48,10 @@ describe('prebuilt default level', () => {
     const text = prebuiltJson(a);
     const back = parsePrebuilt(text);
     expect(back).toStrictEqual(JSON.parse(JSON.stringify(a)));
+    // (to the last digit and in the same key order; and the packing earns its place: over 40 % off the plain text)
+    const plain = JSON.stringify(a);
+    expect(JSON.stringify(back) === plain).toBe(true);
+    expect(text.length).toBeLessThan(plain.length * 0.6);
     // (the King's fort, and no other, keeps its short bows in the shipped file)
     expect(back.forts.filter((f) => f.shortBows).map((f) => f.id)).toEqual([1]);
     expect(prebuiltJson(build(1))).toBe(text);
@@ -92,22 +103,22 @@ describe('prebuilt default level', () => {
     const shortText = goodText.slice(0, 1000);
     const truncated = await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(shortText), ok(shortText));
     expect(truncated.source).toBe('built');
-    const tampered = JSON.parse(goodText);
+    const tampered = opened(goodText);
     tampered.level.solids.pop();
     const mismatch = await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(JSON.stringify(tampered)), ok(JSON.stringify(tampered)));
     expect(mismatch.source).toBe('built');
     const other = await loadLevel(new URLSearchParams('level=ascent&seed=3'), () => built, await served(prebuiltJson(level)), ok(goodText));
     expect(other.source).toBe('built');
     // a file missing its counts, or with a broken solid, is refused (not accepted and failing later)
-    const noCounts = JSON.parse(goodText);
+    const noCounts = opened(goodText);
     noCounts.counts = {};
     expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(JSON.stringify(noCounts)), ok(JSON.stringify(noCounts)))).source).toBe('built');
     for (const [k, i] of [['checkpoints', 0], ['decor', 0], ['forts', 0], ['rivers', 0]] as const) {
-      const bad = JSON.parse(goodText);
+      const bad = opened(goodText);
       bad.level[k][i] = null;
       expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(JSON.stringify(bad)), ok(JSON.stringify(bad)))).source, k).toBe('built');
     }
-    const noBackdrop = JSON.parse(goodText);
+    const noBackdrop = opened(goodText);
     noBackdrop.level.backdrop = null;
     const nb = JSON.stringify(noBackdrop);
     expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(nb), ok(nb))).source).toBe('built');
@@ -118,7 +129,7 @@ describe('prebuilt default level', () => {
     // a BOM in front of the right text is not the build's file: refused (the hash is over bytes, not decoded text)
     const bom = async () => ({ ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(goodText)]).buffer as ArrayBuffer });
     expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(goodText), bom)).source).toBe('built');
-    const badSolid = JSON.parse(goodText);
+    const badSolid = opened(goodText);
     badSolid.level.solids[0] = null;
     expect((await loadLevel(new URLSearchParams('level=ascent'), () => built, await served(JSON.stringify(badSolid)), ok(JSON.stringify(badSolid)))).source).toBe('built');
     // a stalled download (no answer, or a body that never ends) falls back at the deadline
