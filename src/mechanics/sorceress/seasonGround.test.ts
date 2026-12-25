@@ -172,6 +172,7 @@ describe('Lady of the Leaves — stay on her season ground (Lead 5b7f3187)', { t
         // NE maple/wall pocket between Lady (12, 13.5) and east doorway, with AUTUMN_BOX ending at z=15.5 behind her!
         solid(box3(5.5, 0, 10.5, 16.5, 10, 11.5), { tag: 'ne-pocket-s' }),
         solid(box3(5.5, 0, 11.5, 6.5, 10, 15.4), { tag: 'ne-pocket-w' }),
+        solid(box3(15.5, 0, 11.5, 16.5, 10, 15.4), { tag: 'ne-pocket-e' }),
       ],
       extra: {
         battles: [
