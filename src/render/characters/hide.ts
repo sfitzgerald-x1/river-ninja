@@ -40,14 +40,13 @@ export class Hide {
         })));
       return { socket, planes, side, front, limit, amount: 0 };
     });
-    this.legs = limbs.map(joint => ({ joint, rest: [] as Vector3[], posed: [] as Vector3[] }));
+    const legs = limbs.map(joint => ({ joint, rest: [] as number[] }));
     for (let i = 0; i < position.count; i++) {
       const joint = joints[swatch.getX(i)];
       p.fromBufferAttribute(position, i);
-      const leg = this.legs.find(l => l.joint === joint);
+      const leg = legs.find(l => l.joint === joint);
       if (leg && (!joint.startsWith('shin') || p.y <= .23)) {
-        leg.rest.push(p.clone());
-        leg.posed.push(new Vector3());
+        leg.rest.push(p.x, p.y, p.z);
       }
       const panel = this.panels.find(a => a.socket === joint);
       if (!panel) continue;
@@ -59,23 +58,38 @@ export class Hide {
         plane.open = Math.min(plane.open, opened.dot(plane.n));
       }
     }
+    this.legs = legs.map(({ joint, rest }) => ({
+      joint, rest: new Float64Array(rest), posed: new Float64Array(rest.length),
+    }));
   }
 
   update(parts: Rig['parts'], dt: number) {
     const hips = parts.hips.matrixWorld;
     this.inverse.copy(hips).invert();
-    for (const leg of this.legs) {
-      this.local.multiplyMatrices(this.inverse, parts[leg.joint].matrixWorld);
-      for (let i = 0; i < leg.rest.length; i++) leg.posed[i].copy(leg.rest[i]).applyMatrix4(this.local);
+    for (let l = 0; l < this.legs.length; l++) {
+      const { joint, rest, posed } = this.legs[l];
+      const e = this.local.multiplyMatrices(this.inverse, parts[joint].matrixWorld).elements;
+      // Same homogeneous transform as Vector3.applyMatrix4, in packed doubles.
+      for (let i = 0; i < rest.length; i += 3) {
+        const x = rest[i], y = rest[i + 1], z = rest[i + 2];
+        const w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15]);
+        posed[i] = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w;
+        posed[i + 1] = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w;
+        posed[i + 2] = (e[2] * x + e[6] * y + e[10] * z + e[14]) * w;
+      }
     }
-    for (const panel of this.panels) {
+    for (let j = 0; j < this.panels.length; j++) {
+      const panel = this.panels[j];
       let required = 0;
-      for (const leg of this.legs) {
+      for (let l = 0; l < this.legs.length; l++) {
+        const p = this.legs[l].posed;
         let least = Infinity;
-        for (const { n, d, roll, open } of panel.planes) {
+        for (let k = 0; k < panel.planes.length; k++) {
+          const { n, d, roll, open } = panel.planes[k];
           if (open <= d) continue;
           let outside = -Infinity;
-          for (const p of leg.posed) outside = Math.max(outside, p.dot(n));
+          for (let i = 0; i < p.length; i += 3)
+            outside = Math.max(outside, p[i] * n.x + p[i + 1] * n.y + p[i + 2] * n.z);
           // Every vertex moves linearly within a stage. Interpolating
           // the two inner supports bounds the entire strip, even when
           // different vertices provide those supports.
