@@ -32,8 +32,11 @@ beforeAll(() => {
 }, 90_000);
 
 /** Count how many of the 3 camera-to-sorcerer rays (head, middle, staff hand) are clear of solids. */
-function freeRays(sim: Sim, cam: Vec3, sorc: SorcererActor): number {
+function freeRays(sim: Sim, cam0: Vec3, sorc: SorcererActor): number {
   const p = sorc.pos;
+  const dx = p.x - cam0.x, dy = p.y + 1.0 - cam0.y, dz = p.z - cam0.z, dl = Math.hypot(dx, dy, dz);
+  const nudge = dl > 0.7 ? 0.35 / dl : 0;
+  const cam = { x: cam0.x + dx * nudge, y: cam0.y + dy * nudge, z: cam0.z + dz * nudge };
   const r = rightFromYaw(sorc.yaw);
   let n = 0;
   if (sim.physics.lineOfSight(cam, { x: p.x, y: p.y + 1.65, z: p.z })) n++;

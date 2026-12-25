@@ -149,7 +149,7 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
     expect(badY, 'every mark lies on DECK_Y (none in air or on terrain below)').toBe(0);
   });
 
-  it('8. seed-1 main journey audit: lists every sorcerer spawn where deckY would be set (expecting none on today\'s main)', () => {
+  it('8. seed-1 main journey audit: lists every sorcerer spawn where deckY is set (only Watch #2157 on main)', () => {
     const level = buildJourney(1);
     const ph = new PhysicsWorld(level);
     const set: string[] = [];
@@ -162,7 +162,8 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
       }
     }
     console.log(`[highFloor] 8. seed-1 main sorcerer spawns with deckY set (${set.length}): ${set.join('; ') || 'none'}`);
-    expect(set, 'no sorcerer on seed-1 main has deckY set (Watch is off)').toEqual([]);
+    expect(set.length, 'only Watch #2157 has deckY set on seed-1 main').toBe(1);
+    expect(set[0]).toMatch(/^#2157\b/);
   });
 
   it('9. narrow 26.7 m gallery deck, player straight under him (0.5 m): ring warning opens within 4 s on DECK_Y, star mid-cast hurts him', () => {
