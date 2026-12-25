@@ -1573,6 +1573,9 @@ export interface CharacterView {
   sorceressSeason?: 'autumn';
   /** Costume from the leader's spawn, independent of the current season. */
   gardenLeader?: EnemySpawn['gardenLeader'];
+  /** The season of the temple's garden whose battle this actor belongs to: the colours of its ninjas (user 2026-12-25). Only drawn;
+   *  the game puts it on the view. Absent = ordinary colours. A leader's own costume (`gardenLeader`) goes first. */
+  gardenSeason?: 'spring' | 'summer' | 'autumn' | 'winter';
   /** Snow-forest phantom from an ambush spawn (the white, stronger assassin variant; user 2026-12-19); retained after
    *  springing, including phase and death. Absent = an ordinary actor. */
   snowAssassin?: boolean;
