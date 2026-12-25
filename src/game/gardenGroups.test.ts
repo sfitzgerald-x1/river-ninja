@@ -743,12 +743,21 @@ describe("the garden's four seasons in the game (seed 1)", () => {
   it('autumn starts over: her ghosts are gone and rise anew, and the pagoda’s lamps, out with its archers, are lit again', () => {
     const p = page(emptySave({ gardenSeasons: 2 })), { sim, garden } = p, ghosts = (): number => sim.actors.filter((a) => isWisp(a) && a.hp() > 0).length;
     const lawn: Vec3 = { x: 15.5, y: sim.physics.groundHeight(15.5, 851, P.floor + palaceLift(p.level) + 1).y, z: 851 };
+    const reds = [...AUTUMN_IDS.reds, ...AUTUMN_IDS.second.reds.flat()], waits = (): boolean => standsBy(sim.physics, { id: C[3].keepers[0] });
     for (const round of ['the first time', 'and again']) {
       p.go(p.foot);
       p.until(() => garden.entrance.active, 3, `${round}: autumn opens`);
       p.until(() => !garden.entrance.active, 20, `${round}: its opening is over`);
       p.go(lawn);
       expect(garden.pagodaLit, `${round}: lit`).toBe(true);
+      // (her ghosts rise only once she is free, at the ninth red's fall; after the restart she stands by anew)
+      expect([waits(), ghosts()], `${round}: she stands by, and no ghost is up`).toEqual([true, 0]);
+      for (let n = 0; waits() && n < AUTUMN_IDS.ladyAt; n++) {
+        p.until(() => p.living(reds).length > 0, 20, `${round}: a red comes`);
+        p.fell(p.living(reds).slice(0, 1));
+        p.step();
+      }
+      expect(waits(), `${round}: she is free after the ninth`).toBe(false);
       p.until(() => ghosts() > 0, 30, `${round}: ghosts rise`);
       p.until(() => p.living(C[3].posted).length === C[3].posted.length, 20, `${round}: her archers are at their posts`);
       p.fell(C[3].posted);
