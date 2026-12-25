@@ -448,6 +448,7 @@ export class EmpressActor implements BossActor {
   private reachCache: { key: string; ok: boolean } | null = null;
   /** Active incremental 0.25 m reachability search spread across simulation steps. */
   private fineJob: { key: string; job: FineReachJob } | null = null;
+  private latchFineJob: { key: string; job: FineReachJob } | null = null;
   private reachable = true;
   private unreachHitTaken = false;
   /** B5: the descent's landing (slid aside when a body stands under her) and how long she has held over a body. */
@@ -652,6 +653,7 @@ export class EmpressActor implements BossActor {
     this.reachCheckAt = -Infinity;
     this.reachCache = null;
     this.fineJob = null;
+    this.latchFineJob = null;
     // her guards join the fight
     for (const a of ctx.actors) if (a !== this && a.alive() && isEnemyActor(a) && a.groupId === this.groupId) a.notice(ctx, this.lastKnown ?? this.pos, 'boss');
   }
@@ -2033,9 +2035,34 @@ export class EmpressActor implements BossActor {
         else if (this.act === 'dormant' && ctx.time >= this.latchCheckAt) {
           // restored at her post: the latch ends once he stands on ground she can reach
           this.latchCheckAt = ctx.time + EMPRESS.unreach.reachEvery;
-          const c = this.courtRect;
-          const rect = { x0: Math.min(c.x0, p.pos.x - 2), z0: Math.min(c.z0, p.pos.z - 2), x1: Math.max(c.x1, p.pos.x + 2), z1: Math.max(c.z1, p.pos.z + 2) };
-          if (this.canReach(ctx, p.pos, this.pos, rect)) this.latched = null;
+          if (!this.inFight(p.pos, 0)) {
+            this.latchFineJob = null;
+          } else {
+            const c = this.courtRect;
+            const rect = { x0: Math.min(c.x0, p.pos.x - 2), z0: Math.min(c.z0, p.pos.z - 2), x1: Math.max(c.x1, p.pos.x + 2), z1: Math.max(c.z1, p.pos.z + 2) };
+            const key = this.reachKey(ctx, p.pos, this.pos);
+            if (this.reachCache?.key === key) {
+              this.latchFineJob = null;
+              if (this.reachCache.ok) this.latched = null;
+            } else if (fireReachFrom(ctx, p.pos, { rect, cell: 1, ignoreFire: true }).reaches(this.pos)) {
+              this.latchFineJob = null;
+              this.reachCache = { key, ok: true };
+              this.latched = null;
+            } else if (this.latchFineJob?.key !== key) {
+              this.stats.fineReach++;
+              this.latchFineJob = { key, job: new FineReachJob(p.pos, this.pos, rect) };
+            }
+          }
+        }
+        if (this.latchFineJob && this.latched !== null) {
+          if (this.latchFineJob.job.advance(ctx, 80)) {
+            if (!this.latchFineJob.job.capped) {
+              const ok = this.latchFineJob.job.ok;
+              this.reachCache = { key: this.latchFineJob.key, ok };
+              if (ok) this.latched = null;
+            }
+            this.latchFineJob = null;
+          }
         }
         if (this.latched !== null) return;
       }
@@ -2082,11 +2109,14 @@ export class EmpressActor implements BossActor {
   }
   private stepFineJob(ctx: SimContext): void {
     if (!this.fineJob) return;
-    if (this.fineJob.job.advance(ctx, 100)) {
-      const ok = this.fineJob.job.ok;
-      this.reachCache = { key: this.fineJob.key, ok };
-      this.reachable = ok;
+    if (this.fineJob.job.advance(ctx, 80)) {
+      if (!this.fineJob.job.capped) {
+        const ok = this.fineJob.job.ok;
+        this.reachCache = { key: this.fineJob.key, ok };
+        this.reachable = ok;
+      }
       this.fineJob = null;
+    this.latchFineJob = null;
     }
   }
   private refreshReach(ctx: SimContext, p: Actor): void {
@@ -2094,6 +2124,7 @@ export class EmpressActor implements BossActor {
     // Outside her fight area, her leash handles disengagement; never flood-fill across distant regions.
     if (!this.inFight(p.pos, 0)) {
       this.fineJob = null;
+    this.latchFineJob = null;
       return;
     }
     const c = this.courtRect;
@@ -2103,11 +2134,13 @@ export class EmpressActor implements BossActor {
     const key = this.reachKey(ctx, p.pos, to);
     if (this.reachCache?.key === key) {
       this.fineJob = null;
+    this.latchFineJob = null;
       this.reachable = this.reachCache.ok;
       return;
     }
     if (fireReachFrom(ctx, p.pos, { rect, cell: 1, ignoreFire: true }).reaches(to)) {
       this.fineJob = null;
+    this.latchFineJob = null;
       this.reachCache = { key, ok: true };
       this.reachable = true;
       return;
@@ -2149,24 +2182,7 @@ export class EmpressActor implements BossActor {
     }
   }
 
-  /**
-   * E7: walkable reachability between `a` and `b` (fire ignored): a coarse 1 m search, and only when it fails the fine
-   * 0.25 m one confirms (a narrow doorway the coarse grid misses never counts as a barrier).
-   */
-  private canReach(ctx: SimContext, a: Vec3, b: Vec3, rect: { x0: number; z0: number; x1: number; z1: number }): boolean {
-    if (!this.inFight(a, 0)) return false;
-    const key = this.reachKey(ctx, a, b);
-    if (this.reachCache?.key === key) return this.reachCache.ok;
-    if (fireReachFrom(ctx, a, { rect, cell: 1, ignoreFire: true }).reaches(b)) {
-      this.reachCache = { key, ok: true };
-      return true;
-    }
-    this.stats.fineReach++;
-    const job = new FineReachJob(a, b, rect);
-    while (!job.advance(ctx, 200)) { /* bounded to maxPopped cells */ }
-    this.reachCache = { key, ok: job.ok };
-    return job.ok;
-  }
+
   private latched: number | null = null;
   private latchCheckAt = -Infinity;
   private filtersOn = false;

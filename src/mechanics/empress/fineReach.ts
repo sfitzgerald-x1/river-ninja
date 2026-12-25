@@ -34,6 +34,8 @@ export class FineReachJob {
   private toY = NaN;
   done = false;
   ok = false;
+  /** True only when the cell limit was hit before exhausting the open set (caller keeps last answer). */
+  capped = false;
 
   constructor(from: Vec3, to: Vec3, rect: FineRect, maxPopped = 12000) {
     this.from = { ...from };
@@ -173,9 +175,14 @@ export class FineReachJob {
         this.push(nk, gNext, ni, nj);
       }
     }
-    if (this.heapK.length === 0 || this.popped >= this.maxPopped) {
+    if (this.heapK.length === 0) {
       this.done = true;
       this.ok = false;
+      return true;
+    }
+    if (this.popped >= this.maxPopped) {
+      this.done = true;
+      this.capped = true;
       return true;
     }
     return false;
