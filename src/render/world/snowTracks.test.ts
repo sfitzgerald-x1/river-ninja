@@ -5,6 +5,7 @@ import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
+import { blankMap } from './blankMap';
 import { SnowTracks } from './snowTracks';
 
 function setup(change?:(l:Level)=>void,paths?:T.DataTexture,cover:T.Box3[]=[],bare:T.Box3[]=[]) {
@@ -56,10 +57,14 @@ it('starts a one-way half-second erase on concealment or removal, not a jump, an
   expect(attr.hiddenAt.getX(0)).toBeGreaterThan(1e10);
   step(3,{...white,presence:0}); const hide=m.uniforms.elapsed.value;
   step(4,white); expect(attr.hiddenAt.getX(0)).toBeCloseTo(hide);
-  tracks.update(eye,4.1,.5,[]);
-  expect(m.uniforms.elapsed.value-attr.hiddenAt.getX(0)).toBeGreaterThan(.5);
+  tracks.update(eye,4.1,.4,[]);
+  expect(m.uniforms.elapsed.value-attr.hiddenAt.getX(0)).toBeGreaterThan(.4);
   expect(attr.hiddenAt.getX(1)).toBeCloseTo(m.uniforms.elapsed.value);
+  const second=attr.hiddenAt.getX(1);
   contacts.clear(); step(5); expect(attr.hiddenAt.getX(0)).toBeCloseTo(hide);
+  // Its half second is over: it leaves the draw, and the later print closes the gap.
+  tracks.update(eye,5.1,.1,[]);
+  expect(tracks.mesh.geometry.instanceCount).toBe(1); expect(attr.hiddenAt.getX(0)).toBe(second);
   expect(m.vertexShader).toContain('smoothstep(0.,.5,elapsed-hiddenAt)');
 });
 
@@ -74,6 +79,29 @@ it('fills the 256-slot ring at two triangles a mark, ages without uploads and re
   contacts.clear(); step(27); expect(tracks.mesh.visible).toBe(true); expect(origin.version).toBe(uploads);
   step(51); expect(tracks.mesh.visible).toBe(false);
   step(0); expect(g.instanceCount).toBe(0);
+});
+
+it('stops drawing each print once it has filled with snow, keeping the rest in ring order',()=>{
+  const {step,contacts,plant,tracks,g,attr}=setup(), feet=contacts.get(7)!;
+  const drawn=()=>Array.from({length:g.instanceCount},(_,i)=>attr.origin.getW(i));
+  const origin=attr.origin as T.InstancedBufferAttribute;
+  for(let t=1;t<=300;t++) { plant.x=t%2 ? .1 : -.1; step(t/10); } // wraps: slots 0–43 hold the newest 44
+  expect(g.instanceCount).toBe(256);
+  contacts.clear(); step(50.05); // made at 4.5 … 30: those up to 4 s are spent, and were overwritten already
+  expect(g.instanceCount).toBe(256);
+  const sent=origin.version;
+  step(60.05); // everything up to 14 s is spent
+  expect(origin.version).toBe(sent+1); expect(origin.updateRanges).toHaveLength(1);
+  const left=drawn();
+  expect(left).toHaveLength(160);
+  // Newest 44 first (they took the low slots), then the older ones: the order the full ring drew them in.
+  expect(left[0]).toBeCloseTo(25.7); expect(left[43]).toBeCloseTo(30);
+  expect(left[44]).toBeCloseTo(14.1); expect(left[159]).toBeCloseTo(25.6);
+  step(60.06); expect(origin.version).toBe(sent+1); // nothing more expired: nothing sent
+  // A new print goes back into its own place in that order.
+  contacts.set(7,feet); step(60.07);
+  expect(g.instanceCount).toBe(161); expect(attr.origin.getW(44)).toBeCloseTo(60.07); expect(attr.origin.getW(45)).toBeCloseTo(14.1);
+  contacts.clear(); step(106.1); expect(g.instanceCount).toBe(0); expect(tracks.mesh.visible).toBe(false);
 });
 
 it('draws connected roll and slide smears along movement, never bridging a teleport',()=>{
@@ -198,4 +226,12 @@ it('uses the actual stable atlas cutout, including its late arrival',()=>{
   const {step,m,yard}=setup(); step(1); expect(m.uniforms.hasYard.value).toBe(false);
   yard.map=new T.Texture(); step(2); expect(m.uniforms.yard.value).toBe(yard.map);
   expect(m.fragmentShader).toContain('texture2D(yard,vec2(uv.x,1.-uv.y)).a>=.42');
+});
+
+it('keeps printing in the yard while the stables still wear their placeholder',()=>{
+  const {step,m,yard}=setup();
+  yard.map=blankMap(); step(1);
+  expect(m.uniforms.hasYard.value).toBe(false); expect(m.uniforms.yard.value).toBeNull();
+  const atlas=yard.map=new T.Texture(); step(2);
+  expect(m.uniforms.hasYard.value).toBe(true); expect(m.uniforms.yard.value).toBe(atlas);
 });

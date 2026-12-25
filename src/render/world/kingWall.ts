@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { Solid } from '../../core/contract';
+import { blankMap } from './blankMap';
 import { Rng, type Box3 } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 
@@ -163,7 +164,7 @@ export function kingWall(solids: readonly Solid[], terrain: Heightfield) {
   geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));
   geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
   geometry.setIndex(indices);
-  const mesh=new T.Mesh(geometry,new T.MeshBasicMaterial({side:T.DoubleSide,vertexColors:true,alphaTest:.44}));
+  const mesh=new T.Mesh(geometry,new T.MeshBasicMaterial({side:T.DoubleSide,vertexColors:true,alphaTest:.44,map:blankMap()}));
   mesh.name='King rampart';
   return {mesh,parts:new Set(parts)};
 }

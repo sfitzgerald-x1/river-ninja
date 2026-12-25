@@ -2798,6 +2798,7 @@ export class NinjaActor implements EnemyActor {
     if (this.guardBox !== null && aim && !this.guardReaches(ctx, aim, this.seen)) return this.holdGround(ctx, aim);
     if (aim && indoorsOn(ctx, this.groupId) && this.goIndoors(ctx, aim)) return;
     if (aim && this.pursue(ctx, aim)) return;
+    if (aim && this.leaveTakeoff(ctx, aim)) return;
     // footing: a ninja that just arrived (on the player's surface) needs PURSUIT.footing before it may attack
     if (this.footingT > 0) {
       this.role = 'none';
@@ -3175,7 +3176,7 @@ export class NinjaActor implements EnemyActor {
         return true;
       }
     }
-    const link = this.route[0];
+    let link = this.route[0];
     if (this.link !== link) {
       this.link = link;
       this.holdT = 0;
@@ -3204,7 +3205,7 @@ export class NinjaActor implements EnemyActor {
     }
     // …and at most as many APPROACH as there are free tokens, ranked by distance to their take-off each step (no
     // reservation: a nearer, ready squad-mate goes first; the rest cover from below and re-rank next step)
-    const d = distXZ(this.pos, link.start);
+    let d = distXZ(this.pos, link.start);
     if (!home && up && !onLowerFloor) {
       // S55: ONE deterministic snapshot per squad per tick (built from last tick's reports, by distance then id): at
       // most the free tokens' worth approach this tick, whatever the update order
@@ -3216,6 +3217,17 @@ export class NinjaActor implements EnemyActor {
         this.coverBelow();
         return false;
       }
+    }
+    // from a tower's lower platform ONE blade at a time approaches a take-off: the others use a free one beside it, or wait behind
+    if (!home && up && d <= PURSUIT.secondLinkRadius && this.towerLink(ctx, link) && !squad.requestTakeoff(this.id, link, d, ctx.time)) {
+      const other = this.freeTakeoff(ctx, link);
+      if (!other) {
+        this.awaitTakeoff(ctx, link, d);
+        return true;
+      }
+      this.route[0] = this.link = link = other; // (the same two surfaces: the rest of the route stands)
+      d = distXZ(this.pos, link.start);
+      squad.requestTakeoff(this.id, link, d, ctx.time);
     }
     this.role = 'climb';
     squad.releaseMelee(this.id);
@@ -3300,6 +3312,67 @@ export class NinjaActor implements EnemyActor {
     }
     this.commitLink(ctx, link, home);
     return true;
+  }
+
+  /** Include the short rectangular footholds just under a round platform. */
+  private towerLink(ctx: SimContext, link: NavLink): boolean {
+    return link.from !== GROUND && navFor(ctx.physics).isWideCylinder(link.to);
+  }
+
+  /** The nearest take-off beside `link`'s, between the same platforms, that nobody asks for and whose climb is clear now. */
+  private freeTakeoff(ctx: SimContext, link: NavLink): NavLink | null {
+    const bodies = this.bodyTest(ctx);
+    let best: NavLink | null = null;
+    for (const l of navFor(ctx.physics).out.get(link.from) ?? []) {
+      if (l.id === link.id || l.to !== link.to || l.kind === 'walk' || l.kind === 'drop' || distXZ(l.start, link.start) > PURSUIT.secondLinkRadius) continue;
+      if (best && distXZ(l.start, this.pos) >= distXZ(best.start, this.pos)) continue;
+      if (this.rejectedLinks.has(l.id) || !this.squad!.takeoffFree(this.id, l.id, ctx.time)) continue;
+      if (l.plan && validateClimb(ctx.physics, l.plan, l.start.y, bodies) !== null) continue;
+      best = l;
+    }
+    return best;
+  }
+
+  /** Wait for a take-off another holds, a body's length behind it (the approach watchdog starts afresh with its turn). */
+  private awaitTakeoff(ctx: SimContext, link: NavLink, d: number): void {
+    this.apprT = 0;
+    this.apprBest = Infinity;
+    this.holdOff();
+    if (d < PURSUIT.takeoffClear && this.backOff(ctx, link)) return;
+    this.wantYaw = yawToward(this.pos, link.start);
+  }
+
+  /** Not climbing now (covering, or between two attempts), it does not stand in a take-off that another holds. */
+  private leaveTakeoff(ctx: SimContext, aim: Vec3): boolean {
+    if (!this.grounded || !this.squad!.hasTakeoffs()) return false;
+    const mine = this.mySurface(ctx);
+    const link = this.squad!.takeoffHeldNear(this.id, this.pos, mine, ctx.time);
+    if (!link || surfaceAt(ctx.physics, aim) === mine || !this.backOff(ctx, link)) return false;
+    this.holdOff();
+    return true;
+  }
+
+  private holdOff(): void {
+    this.role = 'hold';
+    this.throwHold = 0;
+    this.squad!.releaseMelee(this.id);
+    this.squad!.releaseThrow(this.id);
+    this.squad!.leaveRing(this.id);
+  }
+
+  /** Step back from `link`'s take-off to a free spot on this surface: straight behind it, else to either side of that. */
+  private backOff(ctx: SimContext, link: NavLink): boolean {
+    const n = link.normal;
+    // A narrow step may have room only sideways, and only for one body width.
+    for (const back of [PURSUIT.takeoffClear + 0.1, 2 * R + 0.15]) for (const a of [0, 45, -45, 90, -90]) {
+      const c = Math.cos(deg(a)), s = Math.sin(deg(a));
+      const spot = { x: link.start.x + (n.x * c - n.z * s) * back, y: this.pos.y, z: link.start.z + (n.x * s + n.z * c) * back };
+      if (ctx.actors.some((o) => o !== this && o.alive() && Math.abs(o.pos.y - spot.y) < H && distXZ(o.pos, spot) < 2 * R)) continue;
+      if (distXZ(spot, this.pos) < 0.1 || !this.spotOnSurface(ctx, spot)) continue;
+      if (this.moveTo(ctx, spot, NINJA.chaseSpeed, 0.1, true) === 'blocked') continue;
+      return true;
+    }
+    return false;
   }
 
   /**

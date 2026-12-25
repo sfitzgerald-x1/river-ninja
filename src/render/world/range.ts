@@ -14,6 +14,16 @@ export class ViewPlanes {
       p[k]=x*s;p[k+1]=y*s;p[k+2]=z*s;p[k+3]=(m[15]+sign*m[row+12])*s;
     }
   }
+  classify(x:number,y:number,z:number,r:number) {
+    const p=this.planes;
+    let inside=1;
+    for(let i=0;i<24;i+=4) {
+      const d=x*p[i]+y*p[i+1]+z*p[i+2]+p[i+3];
+      if(d < -r) return -1;
+      if(d < r) inside=0;
+    }
+    return inside;
+  }
   intersectsSphere(s:Sphere) {
     const p=this.planes,{x,y,z}=s.center;
     for(let i=0;i<24;i+=4) if(x*p[i]+y*p[i+1]+z*p[i+2]+p[i+3]<-s.radius) return false;
@@ -31,7 +41,7 @@ export const surveyView=(eye:Vec3,overview?:boolean)=>overview===true||eye.y>115
  * negative world coordinates). Keep four metres of slack around the last
  * query so turning or moving inside the cache cannot hide a newly visible row. */
 export class Range<T> {
-  private columns=new Map<number,Map<number,T[]>>();
+  protected columns=new Map<number,Map<number,T[]>>();
   private x=Infinity;
   private y=Infinity;
   private z=Infinity;

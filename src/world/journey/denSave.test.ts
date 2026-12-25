@@ -26,6 +26,8 @@ import { DEN_ON } from './den';
 import { DEN_FIGHT, DEN_FIGHT_ON } from './denFight';
 import { FALLS_HILL_ON } from '../fallsHill';
 import { GRAVEYARD } from './mournersOn';
+import { WATCH_CRAGS_ON } from '../watchCrags';
+import { WATCH_V2_ON } from './watchV2On';
 import { HALL_FIRST_ON } from './palace/hallIsFirst';
 import { RING_GROUND_ON } from '../ringGround';
 import { SUMMER_KEEPERS, SUMMER_WOOD_ON } from './summerFights';
@@ -44,7 +46,7 @@ const NEXT: MapEdition = EDITIONS[EDITIONS.length - 1];
 
 function build(): Level {
   const on = [DEN_ON, EMPRESS_DEN_ON, DEN_FIGHT_ON];
-  const off: { on: boolean }[] = [HALL_FIRST_ON, CAMPFIRE_ON, CAMPFIRE_GROUND_ON, FALLS_HILL_ON, RING_GROUND_ON, SUMMER_TOWN_ON, SUMMER_SIDE_ON, SUMMER_WOOD_ON, SUMMER_KEEPERS as { on: boolean }, SUMMER_WOOD.quiet as { on: boolean }, GRAVEYARD];
+  const off: { on: boolean }[] = [HALL_FIRST_ON, CAMPFIRE_ON, CAMPFIRE_GROUND_ON, FALLS_HILL_ON, RING_GROUND_ON, SUMMER_TOWN_ON, SUMMER_SIDE_ON, SUMMER_WOOD_ON, SUMMER_KEEPERS as { on: boolean }, SUMMER_WOOD.quiet as { on: boolean }, GRAVEYARD, WATCH_V2_ON, WATCH_CRAGS_ON];
   const wasOn = on.map((s) => s.on), wasOff = off.map((s) => s.on);
   for (const s of on) s.on = true;
   for (const s of off) s.on = false;

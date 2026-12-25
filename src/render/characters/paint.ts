@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { lightWash } from '../look/wash';
 import { smoothstep } from '../../core/math';
 import { inkUniforms, inkWash } from '../ink';
 import { joints as sockets } from './model';
@@ -794,13 +795,14 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
             col=mix(carbon,col,.28+.63*bloom);
             col+=vec3(.084,.082,.079)*bloom*(.24+.76*v)*(1.-pool);
           }
+          float joint=floor(dye.x+.5);
           if(k==1.) {
-            col*=mix(vec3(1.),vec3(.55,.32,.6),phantom);
+            // The hood has already taken its seasonal wash. Keep the phantom tint on weapon details.
+            if(gardenDye>=0. || joint!=${sockets.indexOf('hood')}.) col*=mix(vec3(1.),vec3(.55,.32,.6),phantom);
             if(echo>0.) col=mix(vec3(.09,.072,.076),vec3(.79,.68,.45),v*.8+.18*fibre)*(1.-.71*pool);
           }
           // Snow silk: cold shadows under a paper-white wash. Keep the
           // black mask, belt, wraps, split cowl and blade dyes untouched.
-          float joint=floor(dye.x+.5);
           if(snowAssassin>0. && (k==1. || (k==0. && (joint==${sockets.indexOf('hood')}. || joint==${sockets.indexOf('neck')}.)))) {
             float light=clamp(.38+.63*v+.24*stain+.31*fibre,0.,1.);
             col=mix(vec3(.42,.51,.60),vec3(1.,.995,.963),light)+.09*grain;
@@ -877,5 +879,6 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       }`,
   });
   Object.assign(mat.uniforms, inkUniforms(mat, 0.9, 3));
+  if(!hull) lightWash(mat,'cast');
   return mat;
 }

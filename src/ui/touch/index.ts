@@ -50,7 +50,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   const gestures = new Gestures(input, opts.sensitivity ?? 2);
   const layer = document.createElement('div');
   layer.className = 'rn-touch';
-  layer.innerHTML = `<div class="stick"><svg viewBox="0 0 64 64">${ring}</svg><div class="knob"></div></div>
+  layer.innerHTML = `<div class="stick"><svg viewBox="0 0 64 64">${ring}</svg><div class="knob"></div><span>Move</span></div>
     <div class="cluster">${buttons.map((b, i) =>
       `<button type="button" tabindex="-1" data-action="${b}" aria-label="${labels[b]}">${seal(b, i * 109)}</button>`
     ).join('')}<button type="button" tabindex="-1" data-action="drink" aria-label="Tap to drink">${seal('drink', buttons.length * 109)}</button></div>`;
@@ -59,20 +59,18 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   stick.style.width = stick.style.height = `${RADIUS * 2}px`;
   const keys = {} as Record<Button, HTMLButtonElement>;
   for (const b of buttons) keys[b] = layer.querySelector(`[data-action="${b}"]`)!;
-  const hints = new CombatHints(keys.throw);
-  const caption = document.createElement('span');
-  caption.className = 'sword-caption';
-  caption.textContent = 'Attack';
-  keys.heavy.append(caption);
+  const hints = new CombatHints(keys.throw, keys.heavy);
   const myKeys = abilityButtons.map((b) => keys[b]);
   deniedKeys = myKeys; deniedLayer = layer;
   const clearDenied = () => { for (const k of myKeys) k.classList.remove('denied'); };
   for (const k of myKeys) k.addEventListener('animationend', (e) => { if (e.animationName === 'rn-denied') k.classList.remove('denied'); }, { signal });
   const whyTimers = new Map<HTMLElement, number>();
   const tellLocked = (button: HTMLElement) => {
-    // The note sits to the button's left: its whole panel (padding included) wraps within the room there, keeping a
-    // gutter from the screen's edge.
-    button.style.setProperty('--room', `${Math.max(96, Math.min(240, button.getBoundingClientRect().left - 8 - 10))}px`); // 8 px gap, 10 px gutter
+    // All three locked seals share the space beside the first, never over another power.
+    for (const key of myKeys) key.classList.remove('why-on');
+    const left = keys.ability1.getBoundingClientRect().left;
+    button.style.setProperty('--gap', `${button.getBoundingClientRect().left - left + 6}px`);
+    button.style.setProperty('--room', `${Math.max(92, Math.min(210, left - 14))}px`);
     button.classList.add('why-on');
     clearTimeout(whyTimers.get(button));
     whyTimers.set(button, window.setTimeout(() => button.classList.remove('why-on'), 1500));
@@ -155,13 +153,13 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   }, { signal, passive: false });
   pause.addEventListener('click', () => gestures.pause(), { signal });
   document.body.append(layer, pause);
-  const updateDisplay = coarse.matches ? touchDisplay(canvas, layer, signal) : undefined;
-  let paused = false;
+  let paused = false, entrance = false;
+  const updateDisplay = coarse.matches ? touchDisplay(canvas, layer, signal, () => entrance) : undefined;
 
   function activate() {
     if (active) return;
     active = true;
-    layer.hidden = disabled;
+    layer.hidden = disabled || entrance;
   }
   coarse.addEventListener('change', () => { if (coarse.matches) activate(); }, { signal });
 
@@ -178,9 +176,12 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
       paintStick();
     }
     for (const b of buttons) keys[b].classList.toggle('held', b === 'heavy' ? gestures.swordHeld : !!down[b]);
-    if (gestures.swordUses >= 10 && !caption.hidden) caption.hidden = true;
     keys.sneak.setAttribute('aria-pressed', String(!!down.sneak));
   }
+  const clearTouchSneak = () => {
+    if (gestures.clearSneak()) paint();
+  };
+  input.onClearTouchSneak = clearTouchSneak;
   function reset() {
     gestures.reset();
     drink.reset();
@@ -213,6 +214,11 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
       if (e.type === 'touchstart') {
         if (ended) {
           gestures.start(id, x, y, 'restart');
+          continue;
+        }
+        // Window pointerdown already handles skip. Only the left thumb may own a new gesture.
+        if (entrance) {
+          if (t.target === canvas && x < window.innerWidth / 2) gestures.start(id, x, y, 'stick');
           continue;
         }
         const target = t.target as HTMLElement;
@@ -268,18 +274,24 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         pause.classList.toggle('resume', paused);
         pause.setAttribute('aria-label', paused ? 'Resume' : menuLabel);
       }
-      if (disabled !== hide || ended !== finished) {
+      const entering = !!hud.bossEntrance && !finished;
+      if (disabled !== hide || ended !== finished || entrance !== entering) {
+        layer.classList.toggle('returning', entrance && !entering && !hide);
+        if (disabled !== hide || ended !== finished) reset();
         disabled = hide;
         ended = finished;
-        reset();
-        layer.hidden = !active || hide;
+        entrance = entering;
+        gestures.setEntrance(entrance);
+        paint();
+        layer.hidden = !active || hide || entrance;
         if (layer.hidden) clearDenied();
       }
       updateDisplay?.(hud, views);
-      drink.update(active && !hide ? hud.keepers : null);
-      if (!active || hide) return;
+      drink.update(layer.hidden ? null : hud.keepers);
+      if (layer.hidden) return;
       for (const update of abilities) update(hud.abilities);
       hints.update(hud, views);
+      gestures.contextReady = hints.contextual;
       // A throw would land: the shuriken and Fire buttons carry a red pip, like the mark on the foe, each only while
       // that action is ready.
       const pips = throwPips(hud);
@@ -293,6 +305,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
     takeDrinkTap: drink.takeDrinkTap,
     dispose() {
       if (deniedKeys === myKeys) { deniedKeys = null; deniedLayer = null; }
+      if (input.onClearTouchSneak === clearTouchSneak) input.onClearTouchSneak = undefined;
       events.abort();
       gestures.reset();
       drink.reset();

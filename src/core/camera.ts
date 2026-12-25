@@ -1,7 +1,7 @@
 // Third-person orbit camera (pure math — no three.js). Owned by the captain.
 // The game copies `position` / `target` / `fov` into a THREE.PerspectiveCamera each frame (core/three.ts `applyCamera`).
 import type { Decor, Solid } from './contract';
-import { clamp, damp, dampAngle, dirFromYawPitch, segmentBox, smoothstep, type Box3, type Vec3 } from './math';
+import { clamp, damp, dampAngle, dirFromYawPitch, segmentBoxT, smoothstep, type Box3, type Vec3 } from './math';
 import type { PhysicsWorld } from './physics';
 
 export interface CameraRig {
@@ -311,9 +311,9 @@ export class ThirdPersonCamera implements CameraRig {
     if (opts.screens?.length) {
       const way = { x: ideal.x - target.x, y: ideal.y - target.y, z: ideal.z - target.z };
       for (const box of opts.screens) {
-        const cut = segmentBox(target, way, box);
+        const cut = segmentBoxT(target, way, box);
         // (t is 0 only when the target itself is inside the box)
-        if (cut && cut.t > 0) screen = Math.min(screen, Math.max(this.minDistance * 0.5, cut.t * this.distance - 0.3));
+        if (cut > 0) screen = Math.min(screen, Math.max(this.minDistance * 0.5, cut * this.distance - 0.3));
       }
     }
     if (screen < dist) {

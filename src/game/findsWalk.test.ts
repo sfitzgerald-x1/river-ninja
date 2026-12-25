@@ -181,10 +181,10 @@ describe.each(CASES)('every find can be walked up to: seed $seed, page "$page"',
   let reports: Report[] = [];
   const walks = () => reports.flatMap((r) => r.walks);
 
-  beforeAll(() => {
+  beforeAll(async () => {
     const q = new URLSearchParams(page);
     q.set('seed', String(seed));
-    const level = chooseLevel(q);
+    const level = await chooseLevel(q);
     const ph = new PhysicsWorld(level);
     reports = (level.finds ?? []).map((f) => report(level, ph, f));
     for (const { id, sides, walks: all, out } of reports) {

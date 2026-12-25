@@ -19,7 +19,7 @@
 // Run arenas: each fort's `seal` boxes are solid from construction (level load) until that fort's boss is defeated,
 // then removed for good (`gate` event with seal: true).
 import type { Fort, Solid } from './contract';
-import { segmentBox, type Box3, type Vec3 } from './math';
+import { segmentBoxT, type Box3, type Vec3 } from './math';
 import type { Sim } from './sim';
 
 /** How far (m, horizontally) every body must be from the gate box before the leaves start to swing. */
@@ -367,8 +367,8 @@ export class GateController {
     this.seg.x = seg.to.x - seg.from.x;
     this.seg.y = seg.to.y - seg.from.y;
     this.seg.z = seg.to.z - seg.from.z;
-    const hit = segmentBox(seg.from, this.seg, box);
-    return hit !== null && hit.t >= 0 && hit.t <= 1;
+    const hit = segmentBoxT(seg.from, this.seg, box);
+    return hit >= 0 && hit <= 1;
   }
 
   private player() {

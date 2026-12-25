@@ -199,6 +199,6 @@ it('does not bind an atlas that arrives after leaving the level', async () => {
   mesh.material.dispose();
   await yard.ready;
   expect(dispose).toHaveBeenCalledOnce();
-  expect(mesh.material.map).toBeNull();
+  expect(mesh.material.map).not.toBe(texture);
   expect(mesh.geometry.drawRange.count).toBeLessThan(mesh.geometry.index!.count);
 });
