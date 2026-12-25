@@ -3533,7 +3533,7 @@ export class Motor implements MotorView {
     // Favor climbing a valid ledge above over kicking backwards off a wall (user, 25 Dec):
     // during a vertical `runUp`, `kickedSame` is already true so a normal `kick()` adds 0 height and only throws him
     // backwards; if he is pushing into the wall (or neutral) and a valid ledge lies above, boost straight UP instead.
-    if (k.d.allowParkour && this.mode === 'wallRun' && this.runUp && this.kickLog.length <= 1 && this.wantsWallUp(n, k)) {
+    if (k.d.allowParkour && this.mode === 'wallRun' && this.runUp && this.kickLog.length <= 1 && this.wantsWallUp(n, k.wish, k.wishMag)) {
       const capLeft = Math.max(0, this.kickBaseY + LOCAL.liftCap - this.pos.y);
       const djApex = (MOVE.doubleJumpSpeed * MOVE.doubleJumpSpeed) / (2 * MOVE.gravity);
       const remRise = this.airJumpAvailable && this.kickLog.length <= 1
@@ -3589,16 +3589,17 @@ export class Motor implements MotorView {
    * along the wall. The first kick off a wall this airtime gains full height; the same wall again only pushes away.
    * Kicks never restore the double jump or the air dash; at most maxKicks per airtime.
    */
-  /** True if the player's steering favors climbing a reachable ledge above rather than kicking off the wall (user, 25 Dec). */
-  private wantsWallUp(n: Vec3, k: Ctl): boolean {
+  /** True if the player's steering favors climbing a reachable ledge above rather than kicking off the wall (user, 25 Dec).
+   *  Single source of truth shared by `wallSpace()`, `kick()`, and `wouldWallUp()` (HUD affordance). */
+  private wantsWallUp(n: Vec3, wish: Vec3, wishMag: number): boolean {
     // Already chaining wall-to-wall kicks in this airtime -> keep kicking across!
     if (this.kicks >= 1) return false;
-    const away = k.wishMag > 0.1 ? dotXZ(k.wish, n) / k.wishMag : 0;
+    const away = wishMag > 0.1 ? dotXZ(wish, n) / wishMag : 0;
     if (away > 0.25) return false; // clearly holding away from the wall -> wall kick
     // Along-wall run: only favor up if deliberately turning INTO the wall (> ~50° toward it), not while running along it
     if (this.mode === 'wallRun' && !this.runUp) return away < -0.65;
     // Neutral input inside a narrow chimney/alley (opposite wall within 5 m behind him): keep Space-only wall-jumping across
-    if (k.wishMag <= 0.1) {
+    if (wishMag <= 0.1) {
       const ph = this.ctx.physics;
       const ox = this.pos.x + n.x * (BODY_R + 0.05), oy = this.pos.y + STAND_HEIGHT * 0.5, oz = this.pos.z + n.z * (BODY_R + 0.05);
       const hit = ph.raycast({ x: ox, y: oy, z: oz }, { x: ox + n.x * 5, y: oy, z: oz + n.z * 5 });
@@ -3609,18 +3610,9 @@ export class Motor implements MotorView {
 
   /** True if pressing Space right now on this wall would climb up onto a valid ledge above rather than kick away. */
   private wouldWallUp(input: InputState): boolean {
-    if (this.kicks >= 1) return false;
     const wish = moveDirWorld(input.move, input.cameraYaw);
-    const wishMag = lenXZ(wish);
     const n = this.attachN;
-    const away = wishMag > 0.1 ? dotXZ(wish, n) / wishMag : 0;
-    if (away > 0.25) return false;
-    if (this.mode === 'wallRun' && !this.runUp) {
-      if (away >= -0.65) return false;
-    } else if (wishMag <= 0.1) {
-      const ox = this.pos.x + n.x * (BODY_R + 0.05), oy = this.pos.y + STAND_HEIGHT * 0.5, oz = this.pos.z + n.z * (BODY_R + 0.05);
-      if (this.ctx.physics.raycast({ x: ox, y: oy, z: oz }, { x: ox + n.x * 5, y: oy, z: oz + n.z * 5 })) return false;
-    }
+    if (!this.wantsWallUp(n, wish, lenXZ(wish))) return false;
     const capLeft = Math.max(0, this.kickBaseY + LOCAL.liftCap - this.pos.y);
     const djApex = (MOVE.doubleJumpSpeed * MOVE.doubleJumpSpeed) / (2 * MOVE.gravity);
     const rise = this.kickedSame(this.attachSolid, n) ? 0 : Math.min(LOCAL.kickApex, capLeft);
@@ -3644,7 +3636,7 @@ export class Motor implements MotorView {
     const rise = this.kickedSame(solid, n) ? 0 : Math.min(LOCAL.kickApex, this.kickBaseY + LOCAL.liftCap - this.pos.y);
     const height = rise > 0.05;
     let hopUp = false;
-    if (this.wantsWallUp(n, k)) {
+    if (this.wantsWallUp(n, k.wish, k.wishMag)) {
       const capLeft = Math.max(0, this.kickBaseY + LOCAL.liftCap - this.pos.y);
       const djRise = this.airJumpAvailable && this.kickLog.length <= 1
         ? Math.min((MOVE.doubleJumpSpeed * MOVE.doubleJumpSpeed) / (2 * MOVE.gravity), capLeft)

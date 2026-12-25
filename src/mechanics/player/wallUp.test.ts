@@ -141,4 +141,35 @@ describe('wall Space favors climbing a valid ledge above over kicking off backwa
     expect(sawWallJumpInto, 'HUD does NOT show wallJump (Kick up and away) when ledge wins').toBe(false);
     expect(sawWallJumpAway, 'HUD still shows wallJump when holding away from the wall').toBe(true);
   });
+
+  it('calling affordances() on every step changes nothing (bit-for-bit identical pos/mode) and stays fast per call for Mobile', () => {
+    const wall: Solid = { id: 9110, box: box3(-4, 0, 5, 4, 4.0, 8), material: 'stone', tag: 'wall' };
+    const run = (askHud: boolean) => {
+      const r = rig({ x: 0, y: 0, z: 3.6 }, { yaw: 0, level: flatLevel([wall]) });
+      const trace: string[] = [];
+      let hintCalls = 0;
+      let hintMs = 0;
+      for (let k = 0; k < 90; k++) {
+        const pr: ('jump')[] = k === 2 || k === 18 ? ['jump'] : [];
+        const down: ('forward' | 'jump')[] = (k >= 2 && k < 12) || (k >= 18 && k < 28) ? ['forward', 'jump'] : ['forward'];
+        const i = inp({ yaw: 0, down, pressed: pr });
+        r.step(i);
+        if (askHud) {
+          const onWall = r.p.motor.mode === 'wallRun' || r.p.motor.mode === 'wallSlide';
+          const t0 = performance.now();
+          r.p.hud();
+          if (onWall) { hintMs += performance.now() - t0; hintCalls++; }
+        }
+        trace.push(`${r.p.motor.mode}:${r.p.pos.x.toFixed(6)},${r.p.pos.y.toFixed(6)},${r.p.pos.z.toFixed(6)}`);
+      }
+      return { trace, hintCalls, hintMs };
+    };
+    const a = run(false);
+    const b = run(true);
+    expect(b.trace, 'affordances() every step is bit-for-bit identical to never calling it').toEqual(a.trace);
+    const perCallMs = b.hintCalls > 0 ? b.hintMs / b.hintCalls : 0;
+    console.log(`WALL_HINT_COST: wallCalls=${b.hintCalls}, totalMs=${b.hintMs.toFixed(3)}, perCallMs=${perCallMs.toFixed(4)}`);
+    expect(b.hintCalls).toBeGreaterThan(0);
+    expect(perCallMs, 'wall affordance cost well under Mobile frame budget').toBeLessThan(1.0);
+  });
 });
