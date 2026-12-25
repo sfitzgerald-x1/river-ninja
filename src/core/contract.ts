@@ -1331,6 +1331,8 @@ export interface Battle {
   well?: Vec3;
   /** Reds who press him go through doors and up inner stairs after him, at most 3 inside (the garden's pagoda). Absent = false, as today. */
   indoors?: boolean;
+  /** With indoors: one box per room, in world metres, excluding balconies. Omit for the ceiling test. */
+  indoorRooms?: Box3[];
   /** After descending, the Sorceress may cast her lights at a player standing above her on this battle’s active ground. Absent: she still waits below. */
   sorceressCastsUp?: boolean;
 }

@@ -3015,8 +3015,21 @@ export class Motor implements MotorView {
       if (Math.min(bx1 - bx0, bz1 - bz0) < W) continue; // a sliver / rail / trim: collision, not a floor
       if (s.shape === 'cylinder') {
         const cx = (bx0 + bx1) / 2, cz = (bz0 + bz1) / 2;
-        const h = (Math.min(bx1 - bx0, bz1 - bz0) / 2) * Math.sqrt(Math.PI) / 2; // area-equal square half-side
-        bx0 = cx - h; bx1 = cx + h; bz0 = cz - h; bz1 = cz + h;
+        const rad = Math.min(bx1 - bx0, bz1 - bz0) / 2;
+        // Clip the footprint against the real circular disc in 8 narrow strips (exact to <0.1% and unions cleanly with boxes/terrain;
+        // replaces the old 0.886*r area-equal square that fell 0.7–1.0 m short of the E/W/N/S rims on wide round platforms).
+        const sx0 = Math.max(x0, cx - rad), sx1 = Math.min(x1, cx + rad);
+        if (sx1 - sx0 > 1e-9) {
+          const N = 8, dx = (sx1 - sx0) / N;
+          for (let i = 0; i < N; i++) {
+            const ax = sx0 + i * dx, bx = ax + dx;
+            const mx = (ax + bx) * 0.5 - cx;
+            const hz = Math.sqrt(Math.max(0, rad * rad - mx * mx));
+            const r = clip(ax, bx, cz - hz, cz + hz);
+            if (r) solids.push(r);
+          }
+        }
+        continue;
       }
       const r = clip(bx0, bx1, bz0, bz1);
       if (r) solids.push(r);
@@ -4387,6 +4400,14 @@ export class Motor implements MotorView {
       .filter((o) => !this.thinStem(o) && !isWard(o) && !isSlideTop(o) && o.box.max.y >= top - reachDown - EPS && o.box.max.y <= top + reachUp + EPS && (o.climbable || this.mode === 'climb' || o.box.max.y <= edgeCap));
     cands.sort((a, c) => c.box.max.y - a.box.max.y);
     for (const o of cands) {
+      // No hang through an overhead floor/deck (spring garden walk): candidate must present an outer face in front of
+      // the player, not already cover his body centre overhead in XZ (use real disc for cylinders so 45° rims catch).
+      const insideOverhead =
+        o.shape === 'cylinder'
+          ? Math.hypot(this.pos.x - (o.box.min.x + o.box.max.x) * 0.5, this.pos.z - (o.box.min.z + o.box.max.z) * 0.5) <
+            Math.min(o.box.max.x - o.box.min.x, o.box.max.z - o.box.min.z) * 0.5 - 0.02
+          : this.pos.x > o.box.min.x + 0.02 && this.pos.x < o.box.max.x - 0.02 && this.pos.z > o.box.min.z + 0.02 && this.pos.z < o.box.max.z - 0.02;
+      if (insideOverhead) continue;
       const T = o.box.max.y;
       for (const dd of [2 * BODY_R + 0.05, BODY_R + 0.05, 0.05, 0]) {
         const cx = this.pos.x + fwd.x * dd;
@@ -4394,7 +4415,9 @@ export class Motor implements MotorView {
         if (!boxContainsXZ(o.box, cx, cz)) continue;
         for (const h of [STAND_HEIGHT, CROUCH_HEIGHT]) {
           const dest = { x: cx, y: T + 0.01, z: cz };
-          if (ph.isFree(this.bounds(h, dest))) return { top: T, normal: { ...n }, dest, destH: h, solid: o };
+          // No catch where a railing / obstacle on the rim blocks the pull-up across the edge into `dest`
+          const rim = { x: (this.pos.x + cx) * 0.5, y: T + 0.01, z: (this.pos.z + cz) * 0.5 };
+          if (ph.isFree(this.bounds(h, dest)) && ph.isFree(this.bounds(h, rim))) return { top: T, normal: { ...n }, dest, destH: h, solid: o };
         }
       }
     }
@@ -4489,7 +4512,8 @@ export class Motor implements MotorView {
         if (!boxContainsXZ(b, cx, cz)) continue;
         for (const h of [STAND_HEIGHT, CROUCH_HEIGHT]) {
           const dest = { x: cx, y: T + 0.01, z: cz };
-          if (ph.isFree(this.bounds(h, dest))) return { ledge: { top: T, normal: nrm, dest, destH: h, solid: o }, hang };
+          const rim = { x: (hang.x + cx) * 0.5, y: T + 0.01, z: (hang.z + cz) * 0.5 };
+          if (ph.isFree(this.bounds(h, dest)) && ph.isFree(this.bounds(h, rim))) return { ledge: { top: T, normal: nrm, dest, destH: h, solid: o }, hang };
         }
       }
     }
