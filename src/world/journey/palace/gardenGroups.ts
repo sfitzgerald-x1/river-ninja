@@ -13,7 +13,7 @@ import { COURT_GATE, COURT_POSTS } from './courtKeepers';
 import { PAGODA, pagodaAt } from './courtPagoda';
 import { DOOR_PARTS, doorPlaces, doorTag, stoneRolled, type GardenGroup } from './gardenDoors';
 import { GARDEN_PLAN as P, type P2, type Rect } from './gardenPlan';
-import { SPRING_REDS, SUMMER_ROW, springCrowd, type CrowdHide, type CrowdMember, SIEGE_IDS, summerCrowd, AUTUMN_IDS, autumnCrowd } from './gardenWaves';
+import { SPRING_REDS, SUMMER_ROW, springCrowd, type CrowdHide, type CrowdMember, SIEGE_IDS, summerCrowd, AUTUMN_IDS, AUTUMN_RISE, autumnCrowd } from './gardenWaves';
 import { palaceLift } from './graph';
 import { WINTER_CLASS, winterCrowd } from './winterWaves';
 import { gardenDescents, type GardenDescent } from './templeCourt';
@@ -234,7 +234,7 @@ export function groupStage(level: Level): GardenGroups | null {
     descents: ((all) => ({ 1: all.filter((d) => d.group === 1), 2: all.filter((d) => d.group === 2), 3: all.filter((d) => d.group === 3), 4: all.filter((d) => d.group === 4) }))(gardenDescents(level)),
     // (between the river and the tower, all within its archers' 40 m: whoever hunts him comes under their bows, the Mechanics Lead)
     warps: [at([82.5, 855.4]), at([66, 848.5]), at([62.5, 857.6]), at([70, 840.5])],
-    wisps: P.wispsRise.map(([x, z]) => onDeck(x, z)),
+    wisps: AUTUMN_RISE.map(([x, z]) => onDeck(x, z)),
     graves: P.graves.map(([x, z]) => onDeck(x, z)),
     classOf: classOfGroups,
   };
@@ -298,8 +298,12 @@ export function placeGardenGroups(level: Level): Battle {
       ...(g === 1 ? {} : { mains: g === 2 ? M.mains : g === 3 ? [3084] : N.mains, maxAlive: g === 3 ? A.maxAlive : g === 4 ? N.maxAlive : 16 }),
       // (WINTER: the reds after the entrance, a restore as the first blade falls, the lake 3 s after the second, and one more as the wraith has lost a life)
       ...(g === 4 ? { later: N.later, swell: N.swell, whitesUp: N.whitesUp } : {}),
-      // (AUTUMN: her fighters behind the wave, then the second wave through the same gate, once the pagoda's archers are down or a while after the first wave's last red. No refill: she is the only main, and her wisps come for the fallen. The whites each by himself: a group comes whole, and one white is up at a time)
-      ...(g === 3 ? { later: [{ ids: [A.next], from: ['autumn-door'], when: { kind: 'allFallen' as const, ids: [...A.whites] } }, ...[...A.second.reds, ...A.second.whites.map((id) => [id])].map((ids) => ({ ids: [...ids], from: ['autumn-door'], when: { kind: 'fallenCount' as const, ids: [...C[3].posted], count: C[3].posted.length, orAll: { ids: [...A.reds], afterSec: A.second.afterSec } } }))] } : {}),
+      // (AUTUMN: her fighters behind the wave, then three and three reds through the same gate, by the fallen or as the pagoda's archers are down. The whites one after another: one is up at a time, and the others would stand about. No refill: her wisps come for the fallen. It ends as spring and summer do,
+      // when she and every blade are down; the archers at their posts break off)
+      ...(g === 3 ? { ends: 'all' as const, leaves: [...C[3].posted], later: [
+        ...A.second.reds.map((ids, i) => ({ ids: [...ids], from: ['autumn-door'], when: { kind: 'fallenCount' as const, ids: [...A.reds], count: A.second.redsAt[i], orAll: { ids: [...C[3].posted], afterSec: 0 } } })),
+        ...[A.next, ...A.second.whites].map((id, i, all) => ({ ids: [id], from: ['autumn-door'], when: { kind: 'allFallen' as const, ids: i ? [all[i - 1]] : [...A.whites] } })),
+      ] } : {}),
       // (SPRING: the Butcher leaps in as the opening's end (the user, 25 Dec) and fights from the first second; the lieutenant comes as he falls, and his fall restores the crowd once)
       // (`leaves`: spring's walk and whoever comes back for it never keep it open; summer waits for every blade, only its archers break off, the Mechanics Lead)
       ...(g === 1 ? { mains: W.mains, ends: 'all' as const, leaves: [...W.refill.for, ...W.refill.members.map((m) => m.id)], maxAlive: W.maxAlive, refill: { ids: W.refill.members.map((m) => m.id), for: W.refill.for, to: W.refill.members.length, from: W.refill.from, batch: W.batch, own: W.refill.members.filter((m) => m.class === 'archer').map((m) => m.id) }, later: [

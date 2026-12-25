@@ -4,7 +4,7 @@ import type { Battle, Level, Solid } from '../../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { gardenProblems, type GardenAct } from '../../../mechanics/enemies/battle';
-import { battleProblems } from '../../../mechanics/shared/battle';
+import { battleProblems, onGround } from '../../../mechanics/shared/battle';
 import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
 import { COURT_GATE, COURT_POSTS } from './courtKeepers';
@@ -12,7 +12,7 @@ import { PAGODA } from './courtPagoda';
 import { DOOR_PARTS, doorPlaces, doorTag } from './gardenDoors';
 import { GARDEN_PLAN } from './gardenPlan';
 import { classOfGroups, GARDEN_COMPANY as C, GARDEN_GROUP, GARDEN_GROUPS_ON, GARDEN_IDS, groupStage, placeGardenGroups, seasonOfGroups, type GardenCome, type GardenGroups } from './gardenGroups';
-import { AUTUMN_IDS, SIEGE_IDS, SPRING_REDS, springCrowd, type CrowdMember } from './gardenWaves';
+import { AUTUMN_GHOST_AREAS, AUTUMN_IDS, SIEGE_IDS, SPRING_REDS, springCrowd, type CrowdMember } from './gardenWaves';
 import { HALL_FIRST_ON } from './hallIsFirst';
 import { TEMPLE_COURT_ON } from './templeCourt';
 
@@ -282,12 +282,34 @@ describe('the four groups of the garden', () => {
     expect(B.standBy!.map((q) => [q.id, q.on!.length])).toEqual([[3110, 1], [3222, 2], [3223, 2]]);
     expect([whites, reds, bows].every((l) => l.from!.length > 1) && caster.from === undefined, 'all out of hiding places but him').toBe(true);
   });
-  it('autumn’s act: six reds and two whites behind the gate as it opens; the second wave through it as the pagoda’s archers are down, or 60 s after the last red; and the pagoda is ordinary ground', () => {
+  it('autumn’s ghosts rise on its own ground: on the lawn before the pagoda, clear of every trunk and of the pagoda, and never at the pond’s shore', () => {
+    const pagoda = S.pagoda.places, trunks = GARDEN_PLAN.trees.autumn;
+    expect(S.wisps.length).toBeGreaterThanOrEqual(3);
+    const seasons = GARDEN_PLAN.seasons, lake = GARDEN_PLAN.lake, [px, pz] = GARDEN_PLAN.pagoda, far = (x: number, z: number, [u, v]: readonly [number, number]) => Math.hypot(x - u, z - v);
+    for (const r of AUTUMN_GHOST_AREAS) for (const x of [r.x0, (r.x0 + r.x1) / 2, r.x1]) for (const z of [r.z0, (r.z0 + r.z1) / 2, r.z1]) {
+      expect(onGround(B.acts![2].ground!, x, z), `${x},${z} on autumn's ground`).toBe(true);
+      expect(Math.max(Math.abs(x - px) - PAGODA.balcony.x1, Math.abs(z - pz) - PAGODA.balcony.z1), `${x},${z} from the balcony`).toBeGreaterThanOrEqual(1);
+      expect(Math.hypot((x - lake.x) / (lake.rx + 3), (z - lake.z) / (lake.rz + 3)), `${x},${z} from the lake`).toBeGreaterThan(1);
+      for (const other of [seasons.summer, seasons.spring, seasons.winter]) expect(far(x, z, other), `${x},${z} is autumn's more than another's`).toBeGreaterThan(far(x, z, seasons.autumn));
+    }
+    for (const q of S.wisps) {
+      const at = `${q.x},${q.z}`;
+      expect(AUTUMN_GHOST_AREAS.some((r) => q.x >= r.x0 && q.x <= r.x1 && q.z >= r.z0 && q.z <= r.z1), `${at} in one of the areas`).toBe(true);
+      expect(onGround(B.acts![2].ground!, q.x, q.z), `${at} on autumn's ground`).toBe(true);
+      expect(q.z, `${at} on the lawn, not at the pond`).toBeLessThan(858);
+      expect(Math.abs(ph.groundHeight(q.x, q.z, q.y + 0.6).y - q.y), `${at} on the lawn's floor`).toBeLessThan(0.12);
+      expect(pagoda.some((b) => q.x > b.min.x - 1 && q.x < b.max.x + 1 && q.z > b.min.z - 1 && q.z < b.max.z + 1), `${at} in the pagoda`).toBe(false);
+      expect(Math.min(...trunks.map(([x, z]) => Math.hypot(x - q.x, z - q.z))), `${at} from a trunk`).toBeGreaterThan(2);
+      for (const [x, z] of GARDEN_PLAN.wispsRise) expect(Math.hypot(x - q.x, z - q.z), `${at} from the pond's places`).toBeGreaterThan(6);
+    }
+  });
+  it('autumn’s act: six reds and a white behind the gate as it opens; six more reds through it by the fallen, or as the pagoda’s archers are down; the whites one after another; it ends when she and every blade are down; and the pagoda is ordinary ground', () => {
     const A = B.acts![2], cls = (id: number) => S.classOf(id), bows: number[] = [...C[3].posted], reds = A.company!.filter((id) => cls(id) === 'blade');
     expect([A.keeper, A.mains, A.maxAlive, A.refill, B.waves![2].ids]).toEqual([3084, [3084], 12, undefined, []]);
-    expect(A.later![0]).toEqual({ ids: [3107], from: ['autumn-door'], when: { kind: 'allFallen', ids: [3106] } });
-    expect(A.later!.slice(1).map((q) => [q.ids.map(cls), q.from])).toEqual([[['blade', 'blade', 'blade'], ['autumn-door']], [['blade', 'blade', 'blade'], ['autumn-door']], ...Array(4).fill([['phantom'], ['autumn-door']])]);
-    for (const q of A.later!.slice(1)) expect(q.when).toEqual({ kind: 'fallenCount', ids: bows, count: 4, orAll: { ids: reds, afterSec: 60 } });
+    expect([A.ends, A.leaves], 'every blade counts, the archers at their posts break off').toEqual(['all', bows]);
+    // (three as three of the first six are down, three more as all six are; the archers' fall calls whoever has not come)
+    expect(A.later!.slice(0, 2)).toEqual([[3260, 3], [3263, 6]].map(([a, count]) => ({ ids: [a, a + 1, a + 2], from: ['autumn-door'], when: { kind: 'fallenCount', ids: reds, count, orAll: { ids: bows, afterSec: 0 } } })));
+    expect(A.later!.slice(2)).toEqual([[3107, 3106], [3266, 3107], [3267, 3266], [3268, 3267], [3269, 3268]].map(([id, before]) => ({ ids: [id], from: ['autumn-door'], when: { kind: 'allFallen', ids: [before] } })));
     // they wait in the room behind its leaves, a body's width apart, the two in the middle first
     const row = S.arrivals[3].filter((c) => !bows.includes(c.id));
     expect(row.map((c) => c.fodder)).toEqual(Array(7).fill(true));
