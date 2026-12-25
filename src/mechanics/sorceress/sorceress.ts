@@ -1507,11 +1507,11 @@ export class SorceressActor implements EnemyActor, PressureArcher {
           if (ctx.physics.querySolids(bodyBox({ pos: c, radius: R, height: H })).length > 0) continue;
           physQ++;
           if (!ctx.physics.lineOfSight({ x, y: y + SORCERESS.mirror.up, z }, chestP)) continue;
+          if (requireInPic && !wholeOnScreen(ctx, c)) continue;
           cand = c;
           break;
         }
         if (!cand) continue;
-        if (requireInPic && !wholeOnScreen(ctx, cand)) continue;
         const score = requireInPic ? distXZ(this.pos, cand) : Math.abs(wrapAngle(yawToward(P, cand) - camYaw));
         if (!best || score < best.score) best = { pos: cand, score };
       }
