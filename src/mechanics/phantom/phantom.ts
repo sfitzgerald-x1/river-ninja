@@ -31,6 +31,7 @@ import { LEASH_STRETCH, LeashStretch } from '../shared/leashStretch';
 import { bodyNearby } from '../shared/rest';
 import { TURN } from '../shared/turn';
 import { keepOnSide } from '../enemies/edge';
+import { GROUND, navFor, surfaceAt, type NavLink } from '../enemies/nav';
 import { FODDER_HP } from '../enemies/ninja';
 import { hazardAt, NinjaActor, safeFooting, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
@@ -54,6 +55,17 @@ import type { HuntGround } from './hunt';
 /** A pushed light enemy may be knocked off a low step but never off a perch (the blades' / archers' limit). */
 const FORCED_DROP_MAX = 1.5;
 
+/** (Lead da7708b5) Cached set of non-'walk' link IDs per NavGraph so routeStep finds pure on-foot routes around bridges/ramps. */
+const NON_WALK_LINKS = new WeakMap<object, ReadonlySet<number>>();
+function nonWalkLinks(nav: { readonly links: readonly NavLink[] }): ReadonlySet<number> {
+  let s = NON_WALK_LINKS.get(nav);
+  if (!s) {
+    const out = new Set<number>();
+    for (const l of nav.links) if (l.kind !== 'walk') out.add(l.id);
+    NON_WALK_LINKS.set(nav, (s = out));
+  }
+  return s;
+}
 /** (ambush) the sim time each ambush group was last resolved (once per step for the whole group). */
 const AMBUSH_RESOLVED = new WeakMap<Squad, number>();
 /** (E-SLEEP, Sol #448) THE ROAD TRIGGER keeps its group awake: a hidden member does not sleep while the player's feet are
@@ -666,6 +678,18 @@ export class PhantomActor implements EnemyActor, Hunter {
   private takeoff: Vec3 | null = null;
   private takeoffAge = 0;
   private fallbackStall = 0;
+  // (Lead da7708b5 / fcf66daa, battles with acts only) on-foot navFor route so a white never parks under a reachable elevated player
+  private navRoute: NavLink[] | null = null;
+  private navTo = GROUND;
+  private navPending = false;
+  private navWaitSince = -Infinity;
+  private navNoRouteTo = GROUND;
+  private navNoRouteUntil = -Infinity;
+  /** Counters (Lead fcf66daa): steps walked on navFor, elevated ring-slot overrides, route searches started, surfaceAt calls. */
+  navWalkUses = 0;
+  navGoalOverrides = 0;
+  navRouteRequests = 0;
+  navSurfaceCalls = 0;
   /** Full appear searches run (S4 accounting). */
   private searches = 0;
   private readonly fort: Fort | null;
@@ -865,6 +889,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.perchOut(ctx);
   }
   private becomeUnaware(ctx: SimContext): void {
+    this.clearNav();
     this.releaseSquad();
     this.meter = 0;
     this.stim = null;
@@ -1197,6 +1222,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.holding = this.footReturn = false;
     this.closeLeft = 0; // (its closing time ends with its group's fight: a fresh rise has none)
     this.rehideDue = false;
+    this.clearNav();
     this.huntAnswer = false; // (an answering hunter goes home a sleeping hunter of the hunt again)
     this.hRole = 'asleep';
     this.huntShadow = false;
@@ -2949,10 +2975,92 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
 
   // ---------------------------------------------------------------- unaware / suspicious / searching (on foot)
+  private clearNav(): void {
+    this.navRoute = null;
+    this.navTo = GROUND;
+    this.navPending = false;
+    this.navWaitSince = -Infinity;
+  }
+  /** (Lead da7708b5 / fcf66daa, battles with acts only) When the goal is on a higher solid surface (e.g. winter's red bridge) and
+   *  the shared graph (`navFor`) has a pure on-foot `'walk'` route to it, follow its links instead of parking under the deck. */
+  private walkViaNav(ctx: SimContext, goal: Vec3, speed: number): SteerResult | null {
+    if (!battleOf(ctx.level, this.groupId)?.acts?.length) return null;
+    if (this.aware === 'unaware') {
+      this.clearNav();
+      return null;
+    }
+    // Brief micro-hops off the ground (e.g. stepping up a plank kerb) keep the active route instead of forcing a re-search
+    if (!this.grounded) return null;
+    // (Lead fcf66daa #4) Skip both surfaceAt calls when the goal is not above stepHeight and no route is active
+    if (goal.y - this.pos.y <= MOVE.stepHeight && this.navRoute === null) return null;
+    const phys = ctx.physics;
+    this.navSurfaceCalls += 2;
+    const mine = surfaceAt(phys, this.pos);
+    const theirs = surfaceAt(phys, goal);
+    if (theirs === GROUND || mine === theirs) {
+      this.clearNav();
+      return null;
+    }
+    if (this.navNoRouteTo === theirs && ctx.time < this.navNoRouteUntil) return null;
+    const nav = navFor(phys);
+    const due = this.navPending || this.navTo !== theirs || !this.navRoute;
+    const pId = nav.pendingAsker(ctx.time);
+    // (Enemies coder 6ea9697a) Never disturb a red's pending nav search and never consume routeTicket (a red's turn).
+    if (due) {
+      if (this.navWaitSince === -Infinity) this.navWaitSince = ctx.time;
+      // (Lead fcf66daa #2) Never stall on a pending/blocked search longer than 1.5 s; fall back to normal rules + 2 s back-off
+      if (ctx.time - this.navWaitSince >= 1.5) {
+        this.clearNav();
+        this.navNoRouteTo = theirs;
+        this.navNoRouteUntil = ctx.time + 2.0;
+        return null;
+      }
+      if (pId === -1 || pId === this.id) {
+        if (!this.navPending) this.navRouteRequests++;
+        const res = nav.routeStep(this.id, ctx.time, this.pos, mine, goal, theirs, [], nonWalkLinks(nav));
+        if (res.status === 'pending') {
+          this.navPending = true;
+        } else {
+          this.navPending = false;
+          this.navWaitSince = -Infinity;
+          this.navTo = theirs;
+          const r = res.route;
+          if (r && r.length > 0 && r.every((l) => l.kind === 'walk')) {
+            this.navRoute = [...r];
+          } else {
+            this.navRoute = null;
+            this.navNoRouteTo = theirs;
+            this.navNoRouteUntil = ctx.time + 2.0;
+          }
+        }
+      }
+    }
+    if (this.navPending && !this.navRoute) return 'moving';
+    if (!this.navRoute || !this.navRoute.length) return null;
+    while (this.navRoute.length) {
+      const l = this.navRoute[0];
+      if (mine === l.to || (distXZ(this.pos, l.end) <= 0.45 && Math.abs(this.pos.y - l.end.y) <= MOVE.stepHeight + 0.15)) {
+        this.navRoute.shift();
+      } else break;
+    }
+    if (!this.navRoute.length) {
+      this.navRoute = null;
+      return null;
+    }
+    const link = this.navRoute[0];
+    const wp = mine === link.from && distXZ(this.pos, link.start) > 0.45 ? link.start : link.end;
+    this.navWalkUses++;
+    this.steer.seek(phys, { pos: this.pos, vel: this.vel, grounded: this.grounded }, wp, speed, 0.25, ctx.dt);
+    this.wish = { ...this.steer.wish };
+    if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
+    return 'moving';
+  }
   private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
     // (the door line) EVERY role's walk — search, return, investigate, chase, the ring — is redirected while its boss's
     // close is pending: never a goal in the doorway, and out of it first when it stands there
     goal = this.intoArea(this.doorGoal(ctx, goal)); // (`pursueArea`: no goal outside it)
+    const navRes = this.walkViaNav(ctx, goal, speed);
+    if (navRes !== null) return navRes;
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed, arrive, ctx.dt);
     this.wish = { ...this.steer.wish };
     if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
@@ -3173,6 +3281,11 @@ export class PhantomActor implements EnemyActor, Hunter {
       goal = this.leashed(target);
       arrive = PHANTOM_AI.groundLeapMax - 1;
     } else goal = this.leashed(tooClose ? this.pos : (squad.ringSlot(this.id, ctx.time, ctx.physics) ?? target));
+    // (battles with acts) if the player stands on a higher deck and the ring slot fell onto the ground below, steer toward the player so walkViaNav climbs up to him
+    if (!!battleOf(ctx.level, this.groupId)?.acts?.length && !tooClose && target.y - this.pos.y > MOVE.stepHeight && goal.y < target.y - MOVE.stepHeight) {
+      this.navGoalOverrides++;
+      goal = this.leashed(target);
+    }
     // (a battle's `pressing`: no place near him on foot) it backs out of the limit, or waits outside it, facing him; its portals go on
     const off = this.offAt(ctx);
     if (off > 0) {
@@ -4042,6 +4155,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
 
   private startVanish(ctx: SimContext, to: Vec3): void {
+    this.clearNav();
     this.strikeNoticed = this.noticed(ctx) || this.knowsHim(ctx);
     this.stampStart(ctx);
     this.squad!.leaveRing(this.id);
