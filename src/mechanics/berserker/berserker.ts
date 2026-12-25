@@ -28,6 +28,9 @@
 // a two-floor planner) and takes the stair; he hides (`takeCover`) only where there is none on his own ground. With the player within his leap
 // and no climb begun none of it runs. ONE WHO HANGS OVERHEAD: the combo goes for him up to COMBO_HIGH, where its blow still reaches; higher, with
 // no chop that lands at him, the way leads to the top he hangs from (`climbGoal`), and without one he hides as from any other he cannot reach.
+// THE OPEN ACT'S ARENA (shared/battle.ts `inArena`): arrived in a battle of acts he chooses no place beyond the open act's ground and its strip, opens no
+// warning from out there and walks straight back in (`returnToArena`). A RUSH that would carry him over the line is no refused one: its lane ends at the line.
+// One question per place and per attack begun, never one per 0.1 m of ground; `stats.arenaCuts` counts what it changed (0: nothing).
 // Not supported (nothing asks for it): EnemySpawn.ambush, Squad 'hold' dormancy, climbing, throwing.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
@@ -42,7 +45,7 @@ import { gentlePlanner, GRID, GroundPlanner, isPartial, PENDING } from '../bandi
 import { shotBookFor } from '../archer/shots';
 import { isAmbushHit } from '../heavy/ambush';
 import { BERSERK_RESPECT, BerserkRespect, inBerserk, type Respect } from '../shared/berserkRespect';
-import { battleOf, closedGround, edgeBetween, onGround, standsBy, wrongSide } from '../shared/battle';
+import { battleOf, closedGround, edgeBetween, inArena, nearestInArena, onGround, standsBy, wrongSide } from '../shared/battle';
 import { armourMul, deliverHit, Health, isThrownHit, makeHit, NO_HIT, scaledHp, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -130,8 +133,8 @@ export class BerserkerActor implements EnemyActor {
   readonly id: number;
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
-  readonly groupId: number;
   private readonly gardenLeader: EnemySpawn['gardenLeader'];
+  readonly groupId: number;
   readonly bodyWeight = B.bodyWeight;
   /** Shared isMajorEnemy: never assassinated. */
   readonly major = B.major;
@@ -290,7 +293,7 @@ export class BerserkerActor implements EnemyActor {
   private animStep = NaN;
   private footT = 0;
   /** Bench counters. */
-  readonly stats = { rush: 0, chop: 0, combo: 0, wallStuns: 0, hops: 0, springs: 0, shortGround: 0, shortFar: 0, highCombos: 0 };
+  readonly stats = { rush: 0, chop: 0, combo: 0, wallStuns: 0, hops: 0, springs: 0, shortGround: 0, shortFar: 0, highCombos: 0, arenaCuts: 0 };
 
   constructor(spawn: EnemySpawn) {
     this.health = new Health(scaledHp(B.hp, spawn));
@@ -788,12 +791,12 @@ export class BerserkerActor implements EnemyActor {
   /** May `a` begin from here at all, his turn aside? Nothing across the edge, from outside it, as he stands by, or that would leave the ground. */
   private allowed(ctx: SimContext, a: BerserkerAttack, at: Vec3): boolean {
     if (!ctx.level.battles) return true;
-    if (edgeBetween(ctx, this, ctx.player) || standsBy(ctx.physics, this) || wrongSide(ctx.physics, this, this.pos.x, this.pos.z)) return false;
+    if (edgeBetween(ctx, this, ctx.player) || standsBy(ctx.physics, this) || wrongSide(ctx.physics, this, this.pos.x, this.pos.z) || this.offArena(ctx, this.pos)) return false;
     return a === 'rush' ? (!this.squad?.turn || this.onScreen(ctx)) && !this.rushBarred(ctx, at) : a !== 'chop' || !!this.chopLanding(ctx, at);
   }
   /** Would the edge or deep water cut short a rush at `at`, wherever the player stands in it? */
   private rushBarred(ctx: SimContext, at: Vec3, from = this.pos): boolean {
-    return !!this.squad?.turn && this.laneAlong(ctx, yawToward(from, at), from).barred;
+    return !!this.squad?.turn && this.laneAlong(ctx, yawToward(from, at), from, false).barred;
   }
   /** Is x / z in the body of one who stands by (Battle.standBy)? No blow of his own carries him into that one. */
   private onWaiter(ctx: SimContext, x: number, z: number): boolean {
@@ -912,6 +915,35 @@ export class BerserkerActor implements EnemyActor {
     this.waiting = true;
     this.mine()?.releaseMelee(this.id);
     this.go(ctx, goal, B.chaseSpeed, 0.1);
+    return true;
+  }
+  /** Is `q` beyond the arena of the act he has arrived in? One question; each yes is a place, a warning or a way refused, and counted. */
+  private offArena(ctx: SimContext, q: Vec3): boolean {
+    if (inArena(ctx.physics, this, q.x, q.z, q.y)) return false;
+    this.stats.arenaCuts++;
+    return true;
+  }
+  /** The place in the arena nearest to `q`, on its own floor; null: there is none. */
+  private arenaSpot(ctx: SimContext, q: Vec3): Vec3 | null {
+    const near = nearestInArena(ctx.physics, this, q);
+    if (!near) return null;
+    const y = ctx.physics.groundHeight(near.x, near.z, q.y + 0.3).y;
+    return Number.isFinite(y) ? { x: near.x, y, z: near.z } : near;
+  }
+  /** His own feet are beyond it (shoved there): straight back in before anything else, and no warning on the way. No place to go back to: false, and he goes on as he was. */
+  private returnToArena(ctx: SimContext): boolean {
+    if (!this.offArena(ctx, this.pos)) return false;
+    const back = this.arenaSpot(ctx, this.pos);
+    if (!back) return false;
+    if (this.seated) this.standUp();
+    this.flourish = 0;
+    this.waiting = true;
+    this.wanted = this.rushOwed = null;
+    this.endClimb();
+    const own = this.mine();
+    own?.releaseMelee(this.id);
+    own?.turn?.drop(this.id, ctx.time);
+    this.go(ctx, back, B.chaseSpeed, 0.25);
     return true;
   }
   /** HE STANDS BY (Battle.standBy): at his post, on his feet, facing the player; he starts nothing. */
@@ -1125,6 +1157,7 @@ export class BerserkerActor implements EnemyActor {
     else if (this.comeOut(ctx)) this.cover = null;
     else if (playerAlive && standsBy(ctx.physics, this)) this.keepPost(ctx, ctx.player!);
     else if (this.comeIn(ctx)) this.cover = null;
+    else if (this.returnToArena(ctx)) this.cover = null;
     else if (this.flourish > 0) {
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
     } else if (this.aware === 'unaware') this.idle(ctx);
@@ -1273,7 +1306,7 @@ export class BerserkerActor implements EnemyActor {
     const turn = this.squad?.turn;
     // (without a place near the player: only a combo, at one who has come up to him and leaves him no way back)
     const cornered = !this.mayClose && d <= B.combo.start && !this.roomBehind(ctx, at);
-    if (myTurn && !this.holdsBack(ctx) && (this.mayClose || cornered) && this.decideIn <= 0 && this.grounded && !this.topExit && !edgeBetween(ctx, this, ctx.player)) {
+    if (myTurn && !this.holdsBack(ctx) && (this.mayClose || cornered) && this.decideIn <= 0 && this.grounded && !this.topExit && !edgeBetween(ctx, this, ctx.player) && !this.offArena(ctx, this.pos)) {
       if (!cornered && B.springBack > 0 && ctx.time >= this.springAt && d < 4 && Math.abs(dy) <= AI.sameLevel && this.history.length >= 2 && !this.history.includes('rush') && this.spring(ctx, at)) return;
       // the rush after a spring back starts only while he is on the player's screen, and in a battle every rush does: out of view he
       // stands and waits for it outside one; in one he goes on below, to another attack or toward the player
@@ -1400,11 +1433,11 @@ export class BerserkerActor implements EnemyActor {
     if (turn || Math.abs(d - r) > 0.15) {
       const on = (yaw: number): Vec3 => ({ x: at.x + Math.sin(yaw) * r, y: this.pos.y, z: at.z + Math.cos(yaw) * r });
       const g = on(bearing);
-      if (this.supported(ctx, this.pos, g.x, g.z, AI.maxDrop)) this.go(ctx, g, d > 9 ? B.chaseSpeed : B.ringSpeed, 0.2);
+      if (this.supported(ctx, this.pos, g.x, g.z, AI.maxDrop) && !this.offArena(ctx, g)) this.go(ctx, g, d > 9 ? B.chaseSpeed : B.ringSpeed, 0.2);
       else if (d > r) this.go(ctx, at, B.ringSpeed, r);
       else if (this.squad?.turn) {
         // no ground straight behind him: out to the side, never round behind the player
-        const side = [0.6, -0.6, 1.2, -1.2].map((q) => on(bearing + q)).find((q) => this.supported(ctx, this.pos, q.x, q.z, AI.maxDrop));
+        const side = [0.6, -0.6, 1.2, -1.2].map((q) => on(bearing + q)).find((q) => this.supported(ctx, this.pos, q.x, q.z, AI.maxDrop) && !this.offArena(ctx, q));
         if (side) this.go(ctx, side, B.ringSpeed, 0.2);
         else this.prog = null;
       }
@@ -1467,7 +1500,9 @@ export class BerserkerActor implements EnemyActor {
   private giveStep(ctx: SimContext, at: Vec3, drift: number, speed: number, lost: boolean): void {
     const K = AI.respect;
     const away = yawToward(at, this.pos);
-    const cornered = this.openRun(ctx, away, K.cornered, true) < K.cornered;
+    const behind = forwardFromYaw(away);
+    // (the arena's line close behind him is an edge like any other)
+    const cornered = this.openRun(ctx, away, K.cornered, true) < K.cornered || this.offArena(ctx, { x: this.pos.x + behind.x * K.cornered, y: this.pos.y, z: this.pos.z + behind.z * K.cornered });
     const look = cornered ? K.roomAhead : K.lookAhead;
     const back = (yaw: number) => {
       const c = Math.cos(angleDiff(away, yaw));
@@ -1488,6 +1523,7 @@ export class BerserkerActor implements EnemyActor {
         const f = forwardFromYaw(yaw);
         const near = Math.min(run, K.lookAhead); // (where he is in the player's view soon, not at the end of a long way)
         const p = { x: this.pos.x + f.x * near, y: this.pos.y, z: this.pos.z + f.z * near };
+        if (this.offArena(ctx, p)) continue;
         const off0 = Math.abs(angleDiff(away, yaw)), on = Math.cos(angleDiff(last, yaw));
         let score = cornered ? 0.4 * Math.cos(off0) + (1.5 * run) / look + 0.6 * on : Math.cos(off0 - drift) + (0.6 * run) / look + 0.3 * on;
         if (this.onScreen(ctx, p)) score += lost ? 3 : 1.5;
@@ -1754,7 +1790,7 @@ export class BerserkerActor implements EnemyActor {
         if (!done) break;
         // (the player across the edge, or himself off his own ground: the next swing gets no warning, and so is none)
         // (nor does he give one to a player in Berserk)
-        if (++this.swingIdx >= B.combo.swings || this.holdsBack(ctx) || edgeBetween(ctx, this, ctx.player) || wrongSide(ctx.physics, this, this.pos.x, this.pos.z)) this.endStrike(ctx, 'recover', B.combo.recover);
+        if (++this.swingIdx >= B.combo.swings || this.holdsBack(ctx) || edgeBetween(ctx, this, ctx.player) || wrongSide(ctx.physics, this, this.pos.x, this.pos.z) || this.offArena(ctx, this.pos)) this.endStrike(ctx, 'recover', B.combo.recover);
         else {
           const len = B.combo.gap - B.combo.active;
           if (ctx.level.battles && at) this.aimAt = { ...at }; // (as this warning begins: the player may be across by the very next step)
@@ -1870,8 +1906,10 @@ export class BerserkerActor implements EnemyActor {
    * The ground a rush along `yaw` from here would hurt: how far he would get (`run`: to a lip, water or thick growth, or a
    * hand's breadth into whatever stops him) and its rectangle, his body and the player's included. ONE function for the lane
    * he will be held to and for the one shown while he still turns (view().rushAim), so the two never disagree.
+   * THE ARENA CUTS IT SHORT AND DOES NOT BAR IT: a lane that would end beyond the line ends at it, whatever lies farther on. `exact` false: only whether it is barred is asked, so
+   * the line itself is not looked for.
    */
-  private laneAlong(ctx: SimContext, yaw: number, from = this.pos): { a: Vec3; b: Vec3; halfWidth: number; run: number; barred: boolean } {
+  private laneAlong(ctx: SimContext, yaw: number, from = this.pos, exact = true): { a: Vec3; b: Vec3; halfWidth: number; run: number; barred: boolean } {
     const f = forwardFromYaw(yaw);
     let len = 0;
     let barred = false; // (in a battle: its edge or deep water is what ends it)
@@ -1893,7 +1931,24 @@ export class BerserkerActor implements EnemyActor {
       at.z = z;
       len += 0.1;
     }
-    const run = Math.min(len, B.rush.maxDistance);
+    let run = Math.min(len, B.rush.maxDistance);
+    const inside = (s: number) => inArena(ctx.physics, this, from.x + f.x * s, from.z + f.z * s, at.y);
+    if (!inside(run) && inArena(ctx.physics, this, from.x, from.z, from.y)) {
+      this.stats.arenaCuts++;
+      barred = false;
+      if (exact) {
+        let lo = 0, hi = run;
+        for (let k = 0; k < 7; k++) {
+          const mid = (lo + hi) / 2;
+          if (inside(mid)) lo = mid;
+          else hi = mid;
+        }
+        run = lo;
+        // (and the floor there, not where he would have got to)
+        at.y = from.y;
+        for (let s = 0.1; s <= run + 1e-9; s += 0.1) at.y = Math.max(ctx.physics.groundHeight(from.x + f.x * s, from.z + f.z * s, at.y + MOVE.stepHeight + 0.05).y, at.y - AI.rushDrop);
+      }
+    }
     const halfWidth = R + B.rush.contactMargin + BODY_SIZE.player.radius;
     return {
       a: { x: from.x - f.x * halfWidth, y: from.y, z: from.z - f.z * halfWidth },
@@ -1920,6 +1975,12 @@ export class BerserkerActor implements EnemyActor {
       // (was it the edge? asked of the very step refused; a lane it left no length has none, so there as laneAlong looks, 0.1 m on)
       const ahead = spent ? 0.1 : step;
       this.rushStopped(ctx, !!this.steer.closed?.(this.pos, this.pos.x + f.x * ahead, this.pos.z + f.z * ahead));
+      return;
+    }
+    // nor over the arena's line: his lane ends there already, so this is for one that has moved since
+    if (!inArena(ctx.physics, this, this.pos.x + f.x * step, this.pos.z + f.z * step, this.pos.y) && inArena(ctx.physics, this, this.pos.x, this.pos.z, this.pos.y)) {
+      this.stats.arenaCuts++;
+      this.rushStopped(ctx, !this.groundWarning?.lit);
       return;
     }
     const start = { ...this.pos };
@@ -1986,7 +2047,7 @@ export class BerserkerActor implements EnemyActor {
   }
   private landable(ctx: SimContext, x: number, z: number, y: number): Vec3 | null {
     const s = standable(ctx.physics, x, z, y, R, H);
-    return s && !this.steer.closed?.(this.pos, s.x, s.z) && this.inCourt(s.x, s.z) && s.y - this.pos.y <= B.leapMaxRise && this.pos.y - s.y <= B.leapMaxDrop && !this.tooDeep(ctx, s.x, s.z, s.y) ? s : null;
+    return s && !this.steer.closed?.(this.pos, s.x, s.z) && this.inCourt(s.x, s.z) && s.y - this.pos.y <= B.leapMaxRise && this.pos.y - s.y <= B.leapMaxDrop && !this.tooDeep(ctx, s.x, s.z, s.y) && !this.offArena(ctx, s) ? s : null;
   }
   /** Where a chop at `at` lands: at the player's own feet, else short of him on the same line; null when nothing will do. */
   private chopLanding(ctx: SimContext, at: Vec3): Vec3 | null {
@@ -2191,6 +2252,7 @@ export class BerserkerActor implements EnemyActor {
   private go(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
     const c = this.court;
     if (c && !this.inCourt(goal.x, goal.z)) goal = { x: clamp(goal.x, c.min.x + R + 0.1, c.max.x - R - 0.1), y: goal.y, z: clamp(goal.z, c.min.z + R + 0.1, c.max.z - R - 0.1) };
+    if (this.offArena(ctx, goal)) goal = this.arenaSpot(ctx, goal) ?? goal;
     const d = distXZ(this.pos, goal);
     if (d <= arrive && Math.abs(goal.y - this.pos.y) <= 1.2) {
       this.prog = null;
@@ -2214,6 +2276,11 @@ export class BerserkerActor implements EnemyActor {
     let wp = goal;
     if (this.routeUntil > ctx.time || (d > 4 && !ctx.physics.lineOfSight(eye(this.pos), eye(goal)))) {
       wp = this.routeTo(ctx, goal) ?? goal;
+      // (no way round leads out of the arena; one who is out there already may take any)
+      if (wp !== goal && !inArena(ctx.physics, this, wp.x, wp.z, wp.y) && inArena(ctx.physics, this, this.pos.x, this.pos.z, this.pos.y)) {
+        this.stats.arenaCuts++;
+        wp = goal;
+      }
       // on a route that gets there, headway is counted along it, and he stays on it: going round is not being stuck
       if (this.plan?.whole && this.plan.path?.length) {
         const path = this.plan.path;
@@ -2309,7 +2376,7 @@ export class BerserkerActor implements EnemyActor {
         if (y < at.y + K.low) continue;
         const s = standable(ctx.physics, x, z, y, R, H);
         // (standable looks a little higher than it is asked: another floor there leaves no room on this one)
-        if (s && Math.abs(s.y - y) < 1e-3 && this.inCourt(x, z) && !wrongSide(ctx.physics, this, x, z) && !this.tooDeep(ctx, x, z, y)) top = s;
+        if (s && Math.abs(s.y - y) < 1e-3 && this.inCourt(x, z) && !wrongSide(ctx.physics, this, x, z) && !this.tooDeep(ctx, x, z, y) && !this.offArena(ctx, s)) top = s;
       }
       if (top) break;
     }
@@ -2378,7 +2445,7 @@ export class BerserkerActor implements EnemyActor {
     if (r === 'unknown') return;
     c.asked = ctx.time;
     // a way that leaves his own ground is none
-    if (!Array.isArray(r) || !r.every((p) => this.inCourt(p.x, p.z) && !wrongSide(ctx.physics, this, p.x, p.z) && !this.tooDeep(ctx, p.x, p.z, p.y))) {
+    if (!Array.isArray(r) || !r.every((p) => this.inCourt(p.x, p.z) && !wrongSide(ctx.physics, this, p.x, p.z) && !this.tooDeep(ctx, p.x, p.z, p.y)) || r.some((p) => this.offArena(ctx, p))) {
       c.path = null;
       return;
     }
