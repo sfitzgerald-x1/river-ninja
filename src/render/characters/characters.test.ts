@@ -76,7 +76,7 @@ describe('fast crouch', () => {
     const head: number[] = [], pelvis: number[] = [];
     const toes = ['ball_l', 'ball_r'].map(name => r.scene.getObjectByName(name)!);
     const last = toes.map(() => new T.Vector3()), support = [0, 0], swings = [0, 0];
-    let slip = 0;
+    let slip = 0, knee = 0, foot = 0, inner = Infinity, clearance = Infinity;
     for (let k = 0; k < 240; k++) {
       v.animTime = k * FIXED_DT;
       v.pos.z = v.animTime * speed;
@@ -85,7 +85,17 @@ describe('fast crouch', () => {
       if (k < 60) continue;
       head.push(r.parts.hood.matrixWorld.elements[13]);
       pelvis.push(r.parts.hips.matrixWorld.elements[13]);
+      // Rear view, including the entire airborne swing. Measure outward
+      // from the swaying hips, against this frame's same-side shoulder.
+      const center = r.parts.hips.matrixWorld.elements[12];
       for (const [i, toe] of toes.entries()) {
+        const side = i ? 'R' : 'L';
+        const outward = (joint: T.Object3D) => (joint.matrixWorld.elements[12] - center) * (i ? -1 : 1);
+        const shin = outward(r.parts[`shin${side}`]), ankle = outward(r.parts[`boot${side}`]), ball = outward(toe);
+        knee = Math.max(knee, shin);
+        foot = Math.max(foot, ankle, ball);
+        inner = Math.min(inner, shin, ankle, ball);
+        clearance = Math.min(clearance, outward(r.parts[`upper${side}`]) - Math.max(shin, ankle, ball));
         const p = new T.Vector3().setFromMatrixPosition(toe.matrixWorld).add(v.pos);
         p.y -= floor(p.z);
         // Both ends of the interval must be loaded. Include heel lift,
@@ -100,12 +110,17 @@ describe('fast crouch', () => {
       }
     }
     r.dispose();
-    return { head, pelvis, support, swings, slip };
+    return { head, pelvis, support, swings, slip, knee, foot, inner, clearance };
   }
 
-  it.each(['flat', 'descent', 'steps'])('glides low on alternating planted shoes: %s', terrain => {
-    const floor = (z: number) => terrain === 'descent' ? -0.16 * z : terrain === 'steps' ? 0.16 * Math.floor(z / 1.2) : 0;
-    const { head, pelvis, support, swings, slip } = trace(4.8, floor);
+  it.each(['flat', 'descent', 'steps', 'downstairs'])('glides low on alternating planted shoes: %s', terrain => {
+    const rise = terrain === 'steps' ? 0.16 : terrain === 'downstairs' ? -0.16 : 0;
+    const floor = (z: number) => terrain === 'descent' ? -0.16 * z : rise * Math.floor(z / 1.2);
+    const { head, pelvis, support, swings, slip, knee, foot, inner, clearance } = trace(4.8, floor);
+    expect(knee).toBeLessThan(0.1);
+    expect(foot).toBeLessThan(0.09);
+    expect(inner).toBeGreaterThan(0); // neither leg crosses the centerline
+    expect(clearance).toBeGreaterThan(0.05);
     for (const y of [head, pelvis]) {
       expect(Math.max(...y) - Math.min(...y)).toBeLessThan(0.05);
       expect(Math.max(...y.slice(1).map((h, i) => Math.abs(h - y[i])))).toBeLessThan(0.015);

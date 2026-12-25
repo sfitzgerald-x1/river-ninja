@@ -126,7 +126,8 @@ export class Contacts {
       const arc = Math.sin(Math.PI * u);
       const fore = 0.39 + lowStride * (smoothstep(0.06, 0.94, u) - t);
       const roll = 0.82 * smoothstep(0.06, 0.49, -fore);
-      const goal = this.target.set(side * (0.14 + 0.04 * arc), 0.015 + 0.17 * arc, fore);
+      // Swing through the same narrow lane as the landing, not around the hip.
+      const goal = this.target.set(side * 0.065, 0.015 + 0.17 * arc, fore);
       // Blend the free shoe, not a support already carrying weight.
       if (weight < 1) goal.lerp(this.grip.setFromMatrixPosition(toe.matrixWorld), 1 - weight);
       const lock = this.stance[i];
@@ -153,14 +154,18 @@ export class Contacts {
         const n = tread.normal;
         slope = clamp(Math.atan2(n.x * s + n.z * c, n.y), -0.42, 0.42) * (1 - arc);
       }
-      const rotation = this.q.setFromAxisAngle(T.Object3D.DEFAULT_UP, side * 0.12)
+      const rotation = this.q.setFromAxisAngle(T.Object3D.DEFAULT_UP, side * 0.04)
         .multiply(this.parent.setFromAxisAngle(pitchAxis, 2.106 + roll + slope));
       if (weight < 1) rotation.slerp(ankle.getWorldQuaternion(this.parent), 1 - weight);
       const scale = this.ankle.setFromMatrixColumn(ankle.matrixWorld, 1).length();
       goal.sub(this.ankle.copy(toe.position).multiplyScalar(scale).applyQuaternion(rotation));
       const curl = (0.536 + roll * (1 - arc)) / 2;
       this.blendToe(toe, this.parent.set(0, -Math.cos(curl), Math.sin(curl), 0), weight);
-      this.solve(ankle, goal, true, this.ankle.set(side * 0.46, 0, 1), rotation);
+      // Bend forward in the YZ plane. A fixed +Z pole can flip sideways
+      // when the heel rises level with the hip on a downhill recovery.
+      const hip = this.grip.setFromMatrixPosition(ankle.parent!.parent!.matrixWorld);
+      const bend = this.ankle.set(0, goal.z - hip.z, hip.y - goal.y);
+      this.solve(ankle, goal, true, bend, rotation);
     }
   }
   private gait(
