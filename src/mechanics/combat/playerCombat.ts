@@ -32,7 +32,7 @@ import { airUnder, APEX_VY, bodyless, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP
 import { DEPTH, stepDisplacement, stepVelocity, swipeTiming, type SwipeEventExtra, type SwipeRhythm } from './depth';
 import { AutoAim } from './autoAim';
 import { AUTO, mayTurnTo, offYaw, pickAutoTarget, pickConeTarget, sees, type Blow } from './autoTarget';
-import { activeTargetables, hiddenButAlive, LockOn, targetables, untargetableNow } from './lockOn';
+import { activeTargetables, beyond, hiddenButAlive, LockOn, targetables, untargetableNow } from './lockOn';
 import { isCuttable, Shuriken } from './shuriken';
 
 /**
@@ -1297,7 +1297,7 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     if (throwReady && (DEPTH.throwAuto ? !!intended : this.lock.target ? lockThrow : throwable)) out.push('throw');
     // (in a level with battles: only whom Q would take)
-    if (!this.lock.target && lockable > 0 && pickLockTarget(ctx.level.battles ? targetables.of(ctx, self) : ctx, self, ctx.input)) out.push('lockOn');
+    if (!this.lock.target && lockable > 0 && pickLockTarget(ctx.level.battles ? targetables.of(ctx, self, COMBAT.lockRange) : ctx, self, ctx.input)) out.push('lockOn');
     if (this.lock.target && this.lock.switchCandidate(ctx, self)) out.push('switchTarget');
     if (this.assassin && this.action === null) out.push(this.assassin.kind === 'behind' ? 'assassinate' : 'plunge');
     else if (this.finishTarget && (this.action === null || this.recoveryCancelsToFinisher())) out.push(CUE_FINISH);
@@ -1708,7 +1708,7 @@ export class PlayerCombat implements PlayerCombatModule {
   private opening(ctx: SimContext, self: PlayerActor, motor: MotorView): AssassinationTarget | null {
     if (motor.mode === 'swim') return null; // no assassination from the water (a plunge needs footing above the target)
     // (filtered BEFORE choosing: a phased-out phantom never hides the next opening)
-    const found = (): AssassinationTarget | null => findAssassinationTarget(targetables.of(ctx, self), self);
+    const found = (): AssassinationTarget | null => findAssassinationTarget(targetables.of(ctx, self, Math.max(COMBAT.assassinBehindRange, COMBAT.assassinAboveRadius)), self);
     if (canStartAttack(motor)) return found();
     if (!ATTACHED_MODES.includes(motor.mode)) return null;
     const o = found();
@@ -2193,8 +2193,9 @@ export class PlayerCombat implements PlayerCombatModule {
    *  and in a heart battle active enemies outrank those who stand by (as in pickConeTarget). */
   private softPick(ctx: SimContext, self: Actor, dir: Vec3, blow: Blow, range?: number): Actor | null {
     if (AUTO.on) return pickConeTarget(ctx, self, dir, blow, this.comboKeep(), range);
-    if (!ctx.level.battles) return pickSoftTarget(targetables.of(ctx, self), self, dir, range);
-    return pickSoftTarget(activeTargetables.of(ctx, self), self, dir, range) ?? pickSoftTarget(targetables.of(ctx, self), self, dir, range);
+    const reach = range ?? COMBAT.softRange;
+    if (!ctx.level.battles) return pickSoftTarget(targetables.of(ctx, self, reach), self, dir, range);
+    return pickSoftTarget(activeTargetables.of(ctx, self, reach), self, dir, range) ?? pickSoftTarget(targetables.of(ctx, self, reach), self, dir, range);
   }
   /** A sight line of the cues: with AUTO on it shares the picks' memory of this step (the same answer, asked once). */
   private inSight(ctx: SimContext, from: Vec3, a: Actor, chest: Vec3): boolean {
@@ -3053,7 +3054,7 @@ export class PlayerCombat implements PlayerCombatModule {
   /** The throw direction: auto-targeted (lock → auto pick → straight along the aim, led) or, with DEPTH.throwAuto off,
    *  the old crosshair-biased throwDirection. */
   private throwDir(ctx: SimContext, self: PlayerActor, origin: Vec3, input: SimContext['input'], auto: Actor | null = this.autoAim.target): Vec3 {
-    if (!DEPTH.throwAuto) return throwDirection(ctx.level.battles ? targetables.of(ctx, self) : ctx, self, origin, input, this.lock.target);
+    if (!DEPTH.throwAuto) return throwDirection(ctx.level.battles ? targetables.of(ctx, self, COMBAT.aimRange) : ctx, self, origin, input, this.lock.target);
     // an unseen lock and no auto pick: along the frozen last-seen line
     if (this.lockUnseen && this.lockSeen && !(auto && auto.alive())) {
       const dx = this.lockSeen.x - origin.x;
@@ -3525,7 +3526,7 @@ export class PlayerCombat implements PlayerCombatModule {
     let best: Actor | null = null;
     let bestD: number = (REWARD.finisher as { lungeRange?: number }).lungeRange ?? REWARD.finisher.range;
     for (const a of ctx.actors) {
-      if (a === self || !a.alive() || a.faction === self.faction || cheapBodyless(a) || untargetableNow(a) || standsBy(ctx.physics, a) || hitCrossesEdge(ctx, a, self.id)) continue;
+      if (a === self || beyond(o, a, bestD) || !a.alive() || a.faction === self.faction || cheapBodyless(a) || untargetableNow(a) || standsBy(ctx.physics, a) || hitCrossesEdge(ctx, a, self.id)) continue;
       const c = chestOf(a);
       const dist = Math.hypot(c.x - o.x, c.z - o.z); // (horizontal: a LAUNCHED target is executed out of the air …)
       if (dist > bestD + EPS) continue;
