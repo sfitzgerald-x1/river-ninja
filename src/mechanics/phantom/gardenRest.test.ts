@@ -27,17 +27,26 @@ import type { BenchEvent } from '../combat/bench';
 import { GameEye, senseFor, viewOf } from '../combat/fighter';
 import { prepareNav } from '../enemies';
 import { HEALTH_RULES } from '../player/player';
-import { arrivedInAct } from '../shared/battle';
+import { arrivedInAct, edgeBetween } from '../shared/battle';
 import { COMBAT } from '../shared/tuning';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type B = any;
 const NAMES = ['spring', 'summer', 'autumn', 'winter'] as const, WHITE_STEPS = 300;
 /** `least`: s of fighting at least; `most`: s after which it ends although no white of the season has been in it for WHITE_STEPS (summer's come 35 s after its opening at the latest) */
-interface Way { won: 0 | 1 | 2 | 3; least: number; most: number; /** (row 3) the first who has arrived says from then on that he may sleep */ liar?: true }
+interface Way { won: 0 | 1 | 2 | 3; least: number; most: number; /** (row 3) the first who has arrived says from then on that he may sleep */ liar?: true; /** (row 4) the player is off the ground before SAND lands, and no mate is alert; `latch` false: SAND's `battleStirred` is forced off */ alone?: { latch: boolean } }
 const WAYS: readonly Way[] = [{ won: 0, least: 40, most: 40 }, { won: 1, least: 20, most: 70 }, { won: 2, least: 20, most: 50 }, { won: 3, least: 20, most: 50 }];
 interface Rest { id: number; cls: string; season: string; step: number; dist: number; said: string }
 const told = (r: Rest): string => `${r.id} (${r.cls}, ${r.season}) said ${r.said} at step ${r.step}, ${r.dist.toFixed(1)} m from the player`;
+/** (row 4) winter's first white: out of the sand by the clock, 3 s after the entrance */
+const SAND = 3103;
+/** One question to him after his landing. `no`: the first condition of sleepNow, atRest and lonePost, in their order, that keeps him awake */
+interface Asked { no: string; dist: number; edge: boolean; own: string; mates: string[] }
+const firstNo = (w: B): string =>
+  w.dead || w.findDue ? 'sleepNow: dead or findDue'
+    : !w.placed || !w.squad || w.ambush ? 'atRest: not placed, or he lies in wait'
+      : w.huntAuthored || w.route || w.fort || w.area || w.stretch || w.returning || w.respawned || w.rising ? 'lonePost: a way or a place of his own'
+        : w.sinceSeen !== Infinity ? 'lonePost: sinceSeen' : 'a later one, or none';
 
 let built: Level;
 beforeAll(() => {
@@ -47,7 +56,7 @@ beforeAll(() => {
   try { built = buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = flags; }
 }, 120_000);
 
-function play({ won, least, most, liar }: Way) {
+function play({ won, least, most, liar, alone }: Way) {
   // ---- the garden, as PATTERN-spring has it
   const level: Level = { ...built, spawns: { ...built.spawns, enemies: structuredClone(built.spawns.enemies) } }, seed = 1, now = NAMES[won];
   const shipped = GARDEN_GROUPS_ON.on;
@@ -87,6 +96,8 @@ function play({ won, least, most, liar }: Way) {
     arrived: new Map<number, string>(), never: new Set<string>(),
     /** row 1: had arrived; row 2: a white of the open season, arrived or not */
     rests: [] as Rest[], whiteRests: [] as Rest[],
+    /** row 4: the questions to SAND once he had arrived; is the player out; mates felled */
+    asked: [] as Asked[], out: false, felled: 0,
     /** whites of the open season: the steps each was asked on; of later seasons: how long each was there and slept, and how near the player */
     whites: new Map<number, number>(), early: new Map<number, { steps: number; slept: number; nearest: number }>(),
   };
@@ -102,6 +113,8 @@ function play({ won, least, most, liar }: Way) {
       seen.arrived.set(a.id, cls);
       if (said) seen.rests.push(rest);
     }
+    if (alone && there && a.id === SAND)
+      seen.asked.push({ no: firstNo(a), dist, edge: edgeBetween(sim.context(scriptedInput(), FIXED_DT), a, player), own: a.awareness(), mates: foes().filter((m) => m !== a && m.hp() > 0).map((m) => m.awareness()) });
     if (cls !== 'phantom') return;
     if (NAMES.indexOf(season) > won) {
       const e = seen.early.get(a.id) ?? { steps: 0, slept: 0, nearest: Infinity };
@@ -128,7 +141,7 @@ function play({ won, least, most, liar }: Way) {
     const secs = seen.fought * FIXED_DT;
     if (secs >= most || (secs >= least && (won === 0 || seen.whiteArrivedSteps >= WHITE_STEPS)) || (liar && seen.rests.some((r) => r.id === seen.liar))) break;
     const near = foes().filter((a) => a.hp() > 0 && (seasonOfGroups(a.id) ?? now) === now && (a as B).awareness?.() !== 'unaware' && Math.hypot(a.pos.x - player.pos.x, a.pos.z - player.pos.z) < 42);
-    queue.push((near.length ? him.decide(senseFor(sim, player, near, events)) : null) ?? scriptedInput(['forward'], [], [], Math.atan2(goal.x - player.pos.x, goal.z - player.pos.z)));
+    queue.push(alone ? null : (near.length ? him.decide(senseFor(sim, player, near, events)) : null) ?? scriptedInput(['forward'], [], [], Math.atan2(goal.x - player.pos.x, goal.z - player.pos.z)));
     events = [];
     let sent: InputState;
     try { sent = eye.see(queue.length > lag ? queue.shift()! : null); } catch { (eye.cam as B).snap?.(player.pos); sent = eye.see(null); }
@@ -142,6 +155,20 @@ function play({ won, least, most, liar }: Way) {
     if (liar && !seen.liar) {
       const a = foes().find((q) => q.hp() > 0 && arrivedInAct(sim.physics, q)) as B;
       if (a) { seen.liar = a.id; a.canSleep = () => true; wrapped.delete(a); wrap(a); }
+    }
+    if (alone && fighting) {
+      if (!seen.out) { // (the first step after the entrance: to the ground before spring's gate. The clock outside, 10 s, runs from here, and the row ends before it)
+        const o = setup.stage.doors[1].out;
+        Object.assign(player.pos, { x: o.x, y: sim.physics.groundHeight(o.x, o.z, o.y + 1).y, z: o.z });
+        Object.assign(player.vel, { x: 0, y: 0, z: 0 });
+        eye.cam.snap(player.pos, eye.cam.yaw);
+        seen.out = true;
+      }
+      const white = foes().find((a) => a.id === SAND);
+      if (white && !alone.latch) Object.defineProperty(white, 'battleStirred', { configurable: true, get: () => false, set: () => {} });
+      // (whoever knows of the player, from the opening or from standing by on his way in, would do so for most of those 10 s: he falls by a blow, from the step SAND is in the sim)
+      if (white) for (const m of foes()) if (m !== white && m.hp() > 0 && m.awareness() !== 'unaware'
+        && m.receiveHit({ attackerId: SAND, kind: 'heavy', damage: 9999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...m.pos }, heavy: true }, sim.context(si, FIXED_DT)).killed) seen.felled++;
     }
     sim.step(si, FIXED_DT);
     battles.step(sim.context(si, FIXED_DT)); gates.step(); barred.step();
@@ -191,5 +218,19 @@ describe('the garden of the four seasons: who has a part in the open act does no
     console.log(`[garden rest] the liar is ${s.liar}, ${s.steps} steps, ${s.arrived.size} had arrived; found: ${s.rests.slice(0, 3).map(told).join('; ') || 'nobody'}`);
     expect(s.liar, 'somebody had arrived').toBeGreaterThan(0);
     expect(s.rests.map((r) => r.id), 'row 1 names him').toContain(s.liar);
+  });
+
+  // NOT A PROOF OF `watchBattle`'s LINE: with the whole latch forced off he does not rest either. He stands by while he is led in, `keepPost` sets `sinceSeen` to 0 then, and `lonePost` wants Infinity, which only `restart()` gives back.
+  it('a white who lands while the player is off the ground and no mate is alert: awake on every step, by sinceSeen, with the latch and without', { timeout: 120_000 }, () => {
+    for (const latch of [true, false]) {
+      const s = play({ won: 3, least: 5.5, most: 5.5, alone: { latch } }), name = latch ? 'the latch as shipped' : 'the latch forced off';
+      const count = (of: string[]): string => [...new Set(of)].map((k) => `${k} ${of.filter((q) => q === k).length}`).join(', ') || 'none';
+      console.log(`[garden rest] ${SAND}, ${name}: ${s.asked.length} steps from his landing, the player ${Math.min(...s.asked.map((q) => q.dist)).toFixed(1)} m off at the nearest; held by ${count(s.asked.map((q) => q.no))}; himself ${count(s.asked.map((q) => q.own))}; his living mates ${count(s.asked.flatMap((q) => q.mates))}; ${s.felled} felled, ${s.resets} resets`);
+      expect([s.alive, s.resets], `${name}: the player lives, no reset`).toEqual([true, 0]);
+      expect(s.asked.length, `${name}: steps from his landing`).toBeGreaterThanOrEqual(60);
+      expect(s.asked.filter((q) => q.dist <= 60 || !q.edge || q.mates.includes('alert')).slice(0, 3), `${name}: steps with the player near or on the ground, or a mate alert`).toEqual([]);
+      expect([...s.rests, ...s.whiteRests].filter((r) => r.id === SAND).slice(0, 10).map(told), `${name}: he rested`).toEqual([]);
+      expect([...new Set(s.asked.map((q) => q.no))], `${name}: the first condition that says no`).toEqual(['lonePost: sinceSeen']);
+    }
   });
 });
