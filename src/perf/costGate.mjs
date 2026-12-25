@@ -77,6 +77,7 @@ function scanDist(distDir) {
       const rel = path.relative(distDir, fp).replace(/\\/g, '/');
       const ext = path.extname(ent.name).toLowerCase();
       if (ext === '.mp4' || ext === '.webm') continue; // loading videos counted separately
+      if (ent.name.endsWith('.glb.gz') && fs.existsSync(fp.slice(0, -3))) continue; // pre-gzipped twin of .glb
       const buf = fs.readFileSync(fp);
       const raw = buf.length;
       const gz = (ext === '.webp' || ext === '.png' || ext === '.jpg' || ext === '.bin') ? raw : zlib.gzipSync(buf, { level: 6 }).length;

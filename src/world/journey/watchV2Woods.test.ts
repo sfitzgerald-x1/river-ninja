@@ -50,8 +50,8 @@ describe('the woods round the watch (seed 1)', () => {
     under = on.decor.filter((d) => !before.has(d.id) && !inRange(d) && !fight(d));
   }, LONG);
 
-  it('is switched off by default, and then nothing of it exists', () => {
-    expect(WATCH_V2_ON.on).toBe(false);
+  it('is switched on by default, and switched off nothing of it exists', () => {
+    expect(WATCH_V2_ON.on).toBe(true);
     expect(off.solids.filter(inRange)).toEqual([]);
     expect(off.decor.filter(inRange)).toEqual([]);
     expect(under.length).toBeGreaterThan(0);

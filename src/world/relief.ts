@@ -11133,7 +11133,8 @@ export const LEG_BUDGET = {
   // square, so more of them cost loading time and not a measurable amount per game step (1,600 more trunks measured). It guards the loading, not the frame)
   // (leg 2: 1,600, was 1,300 — the captain, 2026-12-23, Performance agrees: the summer maze, the walled village and the wood inside it)
   // (leg 2: 1,900, was 1,600 — Captain & Performance, 2026-12-24: both cobbled pond arches + wooden bridges + summer maze/village hit ~1,804; spatially indexed, ≤ 4.98 M world tris)
-  legs: { 2: { solids: 1900, zones: 320 }, 3: { solids: 2000 } } as Record<number, { solids?: number; zones?: number }>,
+  // (leg 3: 2,600, was 2,000 — Captain, 2026-12-24: Watch v2 (tower, wood, crags); Performance: standing solids cost no measurable time per step (24 Dec), the near density decides)
+  legs: { 2: { solids: 1900, zones: 320 }, 3: { solids: 2600 } } as Record<number, { solids?: number; zones?: number }>,
   // Zones: leg 2 raised from 160, the map from 600 (the captain, on the performance worker's measurement, 2026-12-23). The old limits bounded a lookup
   // that walked every dense zone of the map with each question: 0.8 µs with 160 zones, 2.4 to 3.1 µs with 481. Since the lookup by squares
   // (growth.ts) a question asks only the zones near him: 0.07 µs with 481, whatever stands elsewhere.
