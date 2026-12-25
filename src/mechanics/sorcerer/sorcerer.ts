@@ -2005,7 +2005,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   /** Post-cast relocation (Lead c52c6a2b, deckY only): move >= 3 m along the gallery floor after every cast before beginning the next charge; warp if no 3 m bearing or blocked >= 0.8 s. */
   /** True when this sorcerer belongs to an `acts` battle and has arrived in its open act (Lead d4735fa5). */
   private inSeasonAct(ctx: SimContext): boolean {
-    return this.seasonBattle !== null && (arrivedInAct(ctx.physics, this) || onActiveGround(ctx.physics, this.seasonBattle, this.pos.x, this.pos.z, undefined, false));
+    return this.seasonBattle !== null && arrivedInAct(ctx.physics, this);
   }
   /** True only in a battle with `acts` (once arrived) when (x, z) lies off his open act's ground. */
   private offSeason(ctx: SimContext, x: number, z: number): boolean {

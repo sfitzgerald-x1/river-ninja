@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { box3, distXZ, yawOf } from '../../core/math';
-import { onActiveGround } from '../shared/battle';
+import { onActiveGround, setArrivedInAct } from '../shared/battle';
 import { arena, at, flat, spawn } from './testkit';
 
 const SUMMER_BOX = box3(-50, -2, -20, 50, 18, 20);
@@ -41,6 +41,7 @@ describe('summer sorcerer stream crossing & season ground guard (Lead d4735fa5)'
     const lv = streamLevel(true);
     const w = arena([spawn(3105, at(8, 0, 0), -Math.PI / 2, { groupId: 81 })], at(-18, 0, 0), { level: lv, maxHp: 5000 });
     const s = w.sorcerers[0];
+    setArrivedInAct(w.sim.physics, 81, new Set([s.id]));
     w.step();
     w.alertAll();
     let minX = s.pos.x, firstWarn = -1;
@@ -61,6 +62,7 @@ describe('summer sorcerer stream crossing & season ground guard (Lead d4735fa5)'
     const bat = lv.battles![0];
     const w = arena([spawn(3105, at(8, 0, 18.5), Math.PI, { groupId: 81 })], at(8, 0, 8.5), { level: lv, maxHp: 5000 });
     const s = w.sorcerers[0];
+    setArrivedInAct(w.sim.physics, 81, new Set([s.id]));
     w.step();
     w.alertAll();
     let outsideSteps = 0, maxZ = -Infinity;
@@ -88,5 +90,21 @@ describe('summer sorcerer stream crossing & season ground guard (Lead d4735fa5)'
     }
     console.log(`[seasonStream] 3. non-acts battle farBank: minX=${minX.toFixed(1)} (stream=0.5)`);
     expect(minX, 'non-acts battle still respects farBank (stays east of stream)').toBeGreaterThan(-1.5);
+  });
+
+  it('4. acts battle BEFORE runner marks arrivedInAct (e.g. summer sorcerer while spring is open): keeps farBank intact (Lead 3a1906a6)', () => {
+    const lv = streamLevel(true);
+    const w = arena([spawn(3107, at(8, 0, 0), -Math.PI / 2, { groupId: 81 })], at(-18, 0, 0), { level: lv, maxHp: 5000 });
+    const s = w.sorcerers[0];
+    // Do NOT call setArrivedInAct -> arrivedInAct(physics, s) is false!
+    w.step();
+    w.alertAll();
+    let minX = s.pos.x;
+    for (let k = 0; k < Math.round(12 / FIXED_DT); k++) {
+      w.step(scriptedInput([], [], [], yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z })));
+      if (s.pos.x < minX) minX = s.pos.x;
+    }
+    console.log(`[seasonStream] 4. not-yet-arrived acts sorcerer: minX=${minX.toFixed(1)} (stream=0.5)`);
+    expect(minX, 'before arrivedInAct, keeps farBank intact').toBeGreaterThan(-1.5);
   });
 });
