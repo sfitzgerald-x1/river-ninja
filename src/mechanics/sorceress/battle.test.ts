@@ -434,6 +434,31 @@ describe('her entrance', { timeout: 60_000 }, () => {
     expect(d.until(() => d.lights.length > 0, 8), 'she casts').toBe(true);
     clean(turnOf(d));
   });
+  it('autumn balcony: turns away for three seconds, then the entire charge has a mark', () => {
+    const level = inBattle({ sorceressCastsUp: true, indoorRooms: [box3(-3, 0, -16, 3, 4, -10)] });
+    level.solids.push(solid(box3(-2, 0, 12, 2, 5, 16)), solid(box3(-4, 0, -16, 4, 5, -7.2)));
+    const d = duel(at(0, 5, -7.6), at(0, 5.6, 12.5), { level, extra: { fightAt: { ...TO }, sorceressSeason: 'autumn' }, alert: false });
+    const duration = enter(d);
+    for (let n = Math.round(duration / FIXED_DT); n > 0; n--) d.step();
+    const start = d.w.sim.time;
+    let charged = 0, moved = 0;
+    for (let n = 0; n < 8 * 60; n++) {
+      const i = scriptedInput([], [], [], d.look() + Math.PI);
+      i.aspect = 16 / 9;
+      i.fovY = Math.PI / 3;
+      i.cameraPos = { ...d.w.player.pos, y: 6.5 };
+      d.w.step(i);
+      moved = Math.max(moved, distXZ(TO, d.she.pos));
+      if (d.she.view().telegraph === 'fire') {
+        expect(d.she.view().signHidden).toBe(true);
+        expect(d.she.debug().act).toBe('charge');
+        charged++;
+      }
+    }
+    expect(moved).toBeGreaterThan(1);
+    expect(d.tells()[0]?.time - start).toBeGreaterThanOrEqual(3 - FIXED_DT);
+    expect(charged).toBe(Math.round(SORCERESS.charge / FIXED_DT));
+  });
   it('casts up: with sorceressCastsUp, and only then, her lights reach him on a roof over her, after their whole warning; never through a wall', () => {
     /** He on a roof as high as her balcony's floor, 0.4 m from its rim, she come down to TO: `z` is where he stands. */
     const under = (rules: Rules, z: number, solids: Level['solids'] = []): Duel => {
@@ -513,7 +538,9 @@ const BASE_DIGEST: string | null = null;
 
 describe('outside a battle', { timeout: 120_000 }, () => {
   it('step for step: the same duel twice, with `skipEnter` on every step, and in a level whose list of battles is empty', () => {
-    const plain = digest(flat());
+    const plain = digest(flat(), d => {
+      expect((d.she as unknown as { balcony: boolean }).balcony).toBe(false);
+    });
     say(`digest of her duel outside a battle: ${plain}`);
     expect(digest(flat()), 'the digest itself is steady').toBe(plain);
     expect(digest(flat(), (d) => d.she.skipEnter?.(eye(d.w, d.look())))).toBe(plain);
