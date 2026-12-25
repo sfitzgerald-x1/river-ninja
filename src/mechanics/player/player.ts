@@ -804,7 +804,7 @@ export class Player implements PlayerActor {
     // dense growth: how far off he is seen, by his gait (anything faster than a walk, or off the ground at speed, is a run)
     const D = STEALTH.dense;
     this.creeping = m.sneaking && !this.phased && !this.vanish && !this.berserk && !(dd.anim && !dd.quiet && !d.quiet);
-    this.hiddenRange = !this.inDense ? undefined : this.creeping ? D.seenSneak : rolling || m.speedXZ() > MOVE.walkSpeed + 0.25 ? D.seenRun : D.seenWalk;
+    this.hiddenRange = !this.inDense ? undefined : this.creeping ? D.seenSneak : m.crouchSprinting ? D.seenWalk : rolling || m.speedXZ() > MOVE.walkSpeed + 0.25 ? D.seenRun : D.seenWalk;
     const revealed = revealing || ((this.inThicket || this.inDense) && this.revealT > 0);
     this.hidden = cover !== null && !revealed;
     // MotorDirective.quiet (assassinations): the motor's own noise is 0; only the directive's noise counts
