@@ -122,6 +122,24 @@ describe('ledge catch: no floor-underside hangs and no railed-rim dead hangs', (
     }
   });
 
+  it('climbing up a climbable wall under a 1.05 m overhanging roof eave (Heron Gate shape) still mantles cleanly', () => {
+    const wall: Solid = { id: 1, box: box3(-4, 0, 4, 4, 5.0, 6), material: 'stone', climbable: true };
+    const eave: Solid = { id: 2, box: box3(-4.5, 5.0, 2.95, 4.5, 5.5, 7.0), material: 'wood', tag: 'roof' };
+    const r = rig({ x: 0, y: 0, z: 2.2 }, { yaw: 0, level: flatLevel([wall, eave]) });
+    let climbed = false, mantled = false;
+    for (let k = 0; k < 220; k++) {
+      const down: ('forward' | 'jump')[] = ['forward'];
+      const pressed: ('jump')[] = [];
+      if (k === 2 || k === 18) pressed.push('jump');
+      if (k >= 2 && k < 180) down.push('jump');
+      r.step(inp({ yaw: 0, down, pressed }));
+      if (r.p.motor.mode === 'climb') climbed = true;
+      if (r.p.motor.mode === 'mantle' || (r.p.pos.y >= 5.45 && r.p.motor.mode === 'ground')) { mantled = true; break; }
+    }
+    expect(climbed, 'climbs the wall').toBe(true);
+    expect(mantled, 'mantles over the 1.05 m overhanging roof eave').toBe(true);
+  });
+
   it('seed 1 pier-or-wall-under-thin-slab pairs: jumping beside every pier never ends in an un-mantleable hang', () => {
     const L = buildJourney(1);
     const pairs: { pier: Solid; deck: Solid }[] = [];
