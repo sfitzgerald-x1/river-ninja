@@ -77,15 +77,6 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
     });
   }
 
-  // (the terrain coder's 8de67aa shut the river's east bank south of the reveal: a closed gorge with hazard water)
-  it('the valley is closed: from the spawn the reach closure reaches nothing behind the gate (the river runs in a closed gorge)', { timeout: 120_000 }, () => {
-    const level = ascentOf(1);
-    const sp = level.spawns.player;
-    const dom = { x0: 0, z0: SPAWN_GATE.z0 - 4, x1: 110, z1: SPAWN_GROVE.zEnd };
-    const cl = reachClosure(level, dom, [{ x: sp.x, z: sp.z, y: sp.y }]);
-    expect(cl.reachedIn(dom).filter((n) => n.z < SPAWN_GATE.z0).length).toBe(0);
-  });
-
   it('the valley floor: from the spawn the reach closure (MOTOR_REACH) reaches nothing above the walkable toe of the valley sides (nothing behind the gate); the bamboo covers ≥ 95 % of the floor beside the road and the glade', { timeout: 120_000 }, () => {
     const level = ascentOf(1);
     const sp = level.spawns.player;
@@ -117,7 +108,7 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
     let covered = 0;
     const miss = new Map<string, number>();
     for (const n of nodes) {
-      // (cells behind the gate or out on the river bank west of the valley fail the test above)
+      // (cells behind the gate or out on the river bank west of the valley fail this test by `behind` below)
       if (n.solid || n.z < SPAWN_GATE.z0 || n.x < 24) continue;
       const r = nearRoad(level, n.x, n.z);
       // (not floor for the bamboo: the road and its verge, the glade and its rim (tents, the sakura), the reveal's last
