@@ -139,8 +139,10 @@ describe('Lady of the Leaves — pagoda upper room (Captain 216bac90, Lead c9db3
   });
 
   it('4. leaving the room and hiding outside: she loses him after the usual time (Lead 1f6fd6c4 #3)', () => {
+    const lv = pagodaLevel(true);
+    lv.solids.push(solid(box3(-21, 0, -45, -19, 20, 45), { tag: 'hide-wall' }));
     const d = duel(at(1, ROOM_Y, 0), at(7, ROOM_Y, 0), {
-      level: pagodaLevel(true),
+      level: lv,
       id: 3084,
       hearts: 5000,
       extra: { groupId: 530, sorceressSeason: 'autumn', fightAt: at(14, 0, 12) },
