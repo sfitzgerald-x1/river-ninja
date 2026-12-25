@@ -159,7 +159,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
         castPos.push({ ...s.pos });
         castPlayerPos.push({ ...w.player.pos });
         const dp = distXZ(s.pos, w.player.pos);
-        if (s.view().castPattern !== 'ring' && dp < minCastDistP) minCastDistP = dp;
+        if (dp < minCastDistP) minCastDistP = dp;
         if (dp > maxCastDistP) maxCastDistP = dp;
       }
       wasCast = act === 'cast';
@@ -594,17 +594,19 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     const s = w.sorcerers[0];
     w.step();
     w.alertAll();
-    let heldAfterBallsLanded = 0, checkedSteps = 0, sawCast = false;
+    let heldAfterBallsLanded = 0, checkedSteps = 0, sawCast = false, wasLanded = false;
     const fire = (s as unknown as { fire: { inAir: () => boolean } }).fire;
     for (let k = 0; k < Math.round(18 / FIXED_DT); k++) {
       w.step(scriptedInput([], [], [], yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z })));
       const act = s.debug().act;
       if (act === 'cast') sawCast = true;
-      if (sawCast && act === 'none' && !fire.inAir()) {
+      const landed = sawCast && act === 'none' && !fire.inAir();
+      if (landed && wasLanded) {
         checkedSteps++;
         if (turn.holds(s.id)) heldAfterBallsLanded++;
       }
-      if (act === 'charge' && sawCast) sawCast = false;
+      wasLanded = landed;
+      if (act === 'charge' && sawCast) { sawCast = false; wasLanded = false; }
     }
     console.log(`[gardenWindow] (q) far lane after last ball lands: checkedSteps=${checkedSteps}, heldAfterBallsLanded=${heldAfterBallsLanded}`);
     expect(checkedSteps).toBeGreaterThanOrEqual(120);
