@@ -28,7 +28,7 @@ import { clamp, closestPointOnBox, distXZ, forwardFromYaw } from '../../core/mat
 import { hazardAt, type Squad } from '../enemies';
 import { TACTICS } from '../enemies/tactics';
 import { intervalAllows } from '../phantom';
-import { battleOf, closedGround, edgeBetween, standsBy } from '../shared/battle';
+import { battleOf, closedGround, edgeBetween, inArena, nearestInArena, standsBy } from '../shared/battle';
 import { GhostWallRouter } from './wallRoute';
 import { deliverHit, makeHit } from '../shared/damage';
 import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -406,6 +406,8 @@ export class WispActor implements Actor {
   private sightShut = false;
   private readonly wallRouter = new GhostWallRouter();
   get wallRouteUses(): number { return this.wallRouter.uses; }
+  /** Candidate places/steps refused by `inArena`. */
+  arenaRefused = 0;
   /** where it rose: it waits there while it stands by */
   private readonly post: Vec3;
   private now = 0;
@@ -635,6 +637,15 @@ export class WispActor implements Actor {
   private hover(ctx: SimContext): void {
     const p = ctx.player;
     if (!p || !p.alive()) return;
+    if (!inArena(ctx.physics, this, this.pos.x, this.pos.z, this.pos.y)) {
+      const back = nearestInArena(ctx.physics, this, this.pos);
+      if (back) {
+        this.wallRouter.clear();
+        this.yaw = yawToward(this.pos, back);
+        this.drift(ctx, this.yaw, WISP.hover.drift, this.host, back);
+      }
+      return;
+    }
     if (this.host.garden && this.keepsOut(ctx, p)) return;
     const d = distXZ(this.pos, p.pos);
     this.yaw = yawToward(this.pos, p.pos);
@@ -741,13 +752,18 @@ export class WispActor implements Actor {
     return true;
   }
   /** One drift step along `yaw` at `speed` (or the nearest free bearing within ±90°); false when every bearing is blocked. */
-  private drift(ctx: SimContext, yaw: number, speed: number, host = this.host): boolean {
+  private drift(ctx: SimContext, yaw: number, speed: number, host = this.host, returnTo: Vec3 | null = null): boolean {
     const step = speed * ctx.dt;
     const shut = this.host.garden && closedGround(ctx.physics, this);
+    const curBack = returnTo ? distXZ(this.pos, returnTo) : Infinity;
     for (const off of [0, 0.5, -0.5, 1.0, -1.0, 1.57, -1.57, 2.2, -2.2]) {
       const f = forwardFromYaw(yaw + off * this.orbitDir);
       const q = ghostMove(ctx, host, this.pos, this.pos.x + f.x * step, this.pos.z + f.z * step);
       if (!q || (shut && shut(this.pos, q.x, q.z))) continue;
+      if (!inArena(ctx.physics, this, q.x, q.z, q.y) && !(returnTo && distXZ(q, returnTo) < curBack - 1e-4)) {
+        this.arenaRefused++;
+        continue;
+      }
       this.vel.x = (q.x - this.pos.x) / ctx.dt;
       this.vel.z = (q.z - this.pos.z) / ctx.dt;
       this.pos.x = q.x;
@@ -782,6 +798,7 @@ export class WispActor implements Actor {
       if (plan || !this.coven.leadAim) break;
     }
     if (!plan) return false;
+    if (!inArena(ctx.physics, this, plan.end.x, plan.end.z, plan.end.y)) { this.arenaRefused++; return false; }
     const { len, yaw, end } = plan;
     const dash = len / WISP.charge.speed;
     const dangerStart = Math.max(this.coven.windup + dash + WISP.charge.plantTicks * TICK, WISP.charge.minWarning);
