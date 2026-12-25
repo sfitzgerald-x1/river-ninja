@@ -98,6 +98,8 @@ export const SLAM_IN_RAGE = 0.8;
 export const WAVE_WARNS = 1;
 /** Who roars as he goes for the player */
 const ROAR: Partial<Record<Who, SoundName>> = { berserker: 'berserker-roar', heavy: 'heavy-roar' };
+/** dB on top of the player's own Phase, for somebody some metres away; still 6 dB under the softest warning. */
+export const WARPS = 6;
 const STRUCK = 0.08; // s from the frame in which a knight's blade is seen to come down to its thud: it cuts for 0.12 s
 const RAISED = 8; // knights with the blade over the head at a time
 /** What an enemy's swing sounds of: the weapon in his hand. A new class must be sorted here. */
@@ -412,6 +414,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       return null;
     },
     groundTell(e) {
+      if (e.kind === 'wispRise') return cue('phase-in', e.a, e.ownerId, false, WARPS); // (a ghost comes out of the ground: it says no `teleport`)
       if ((e.kind !== 'fireRing' && e.kind !== 'fireCage') || e.tellId === undefined) return null;
       const t = tells[nextTell];
       nextTell = (nextTell + 1) % TELLS;
@@ -472,7 +475,8 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       return e.to ? null : cue('phase-still', e.pos, e.ownerId, true); // (a step says `teleport` as well)
     },
     teleport(e) {
-      if (e.actorId !== o.playerId()) return null;
+      // an enemy is heard where he appears, and only there: that is where he strikes from (his warning says the rest)
+      if (e.actorId !== o.playerId()) return e.phase === 'appear' ? cue('phase-in', e.to, e.actorId, false, WARPS) : null;
       if (e.phase === 'vanish') return cue('phase-out', e.from, e.actorId, false);
       const c = cue('phase-in', e.to, e.actorId, true);
       c.after = e.duration; // both are said at once; he is there when it is over

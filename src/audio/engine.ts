@@ -352,7 +352,7 @@ export class Engine {
     for (let i = 0; i < this.voices.length; i++) {
       const v = this.voices[i];
       // (only one that still sounds can stand for another, and only a warning that lasts as long as the other's)
-      if (v.name === cue.name && v.his === his && !v.leaving && now < v.end && v.end > needed - TOGETHER && Math.abs(begins - v.begins) < TOGETHER) {
+      if (v.name === cue.name && v.his === his && (his || !sound.apart) && !v.leaving && now < v.end && v.end > needed - TOGETHER && Math.abs(begins - v.begins) < TOGETHER) {
         if (sound.calledOff && v.owner !== cue.owner && !v.others.includes(cue.owner)) v.others.push(cue.owner);
         return;
       }
@@ -368,12 +368,12 @@ export class Engine {
       if (!oldest || v.nth < oldest.nth) oldest = v;
       // (a warning that sounds gives its place to nothing)
       if (!(v.name && SOUNDS[v.name].first) && (!quietest || v.loud < quietest.loud)) quietest = v;
-      if (v.name !== cue.name) continue;
+      if (v.name !== cue.name || (sound.apart && v.his !== his)) continue; // (his own never gives way to theirs, nor theirs to his)
       same++;
       if (!quietestSame || v.loud < quietestSame.loud) quietestSame = v;
     }
     const full = running >= VOICES;
-    let out = same >= SAME && !first ? quietestSame : full ? quietest : null;
+    let out = same >= (sound.atOnce ?? SAME) && !first ? quietestSame : full ? quietest : null;
     if (first) {
       free ??= leaving ?? quietest ?? oldest; // (no node to spare: one that fades already, else any but a warning, else the oldest warning)
       if (out === free) out = null;

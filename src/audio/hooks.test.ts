@@ -858,11 +858,25 @@ describe('his powers', () => {
   });
 
   it('nobody else’s', () => {
-    const all = hearsAll({ class: 'phantom' }).hear;
-    for (const p of ['vanish', 'appear'] as const) expect(all('teleport', step(p, 501)), `an enemy’s: `).toEqual([]);
     const hear = ears();
     for (const id of ['berserk', 'fire', 'phase'] as const) expect(hear('abilityUsed', used(id, { ownerId: 9 })), id).toBeNull();
-    for (const p of ['vanish', 'appear'] as const) expect(hear('teleport', step(p, 9)), p).toBeNull();
+    expect(hear('teleport', step('vanish', 9))).toBeNull();
+  });
+
+  it.each(['phantom', 'sorcerer', 'sorceress', 'wisp'] as const)('%s: whoever warps is heard with the player’s own sound, where he appears and not where he vanishes, and at once', (cls) => {
+    const { hear } = hearsAll({ class: cls });
+    expect(hear('teleport', step('vanish', 501))).toEqual([]);
+    const there = hear('teleport', step('appear', 501));
+    expect(there).toHaveLength(1);
+    expect(there[0]).toMatchObject({ name: 'phase-in', x: 7, z: 2, owner: 501, own: false, after: 0 });
+    for (const w of SOUND_NAMES.filter((n) => SOUNDS[n].first)) expect(SOUNDS[w].level - SOUNDS['phase-in'].level - 20 * Math.log10(there[0].gain), `under ${w}`).toBeGreaterThanOrEqual(5.99);
+  });
+
+  it('a ghost that rises has it too, where its mark is; no other mark on the ground', () => {
+    const { hear } = hearsAll({ class: 'wisp' });
+    const mark = (kind: string): GameEvents['groundTell'] => ({ ownerId: 501, kind, a: v3(4, 0, 5), radius: 1, duration: 1.2, startTime: 0, tellId: 8, danger: false } as never);
+    expect(hear('groundTell', mark('wispRise'))).toMatchObject([{ name: 'phase-in', x: 4, z: 5, owner: 501, own: false }]);
+    expect(hear('groundTell', mark('lane'))).toEqual([]);
   });
 
   it('the burst, on a wall and on a body, louder with its level; a bolt without a level is silent', () => {
