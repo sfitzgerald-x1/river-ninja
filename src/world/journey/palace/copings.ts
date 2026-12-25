@@ -9,7 +9,7 @@
 // of the palace, so no id moves; the wall keeps its id and its tag.
 import type { Level, Solid } from '../../../core/contract';
 import { box3 } from '../../../core/math';
-import { STRETCH_OF } from '../../stretch';
+import { STRETCH_OF } from '../../stretchRecord';
 import { SLIDE_TOP_MAX_WIDTH } from '../../slideTop';
 import { PALACE_BY, PalaceBuilder } from './kit';
 

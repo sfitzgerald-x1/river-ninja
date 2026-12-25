@@ -7,7 +7,7 @@
 //    shrine however tightly he turns, and nobody arms it with the gate shut.
 import type { Checkpoint, Level } from '../../../core/contract';
 import { box3, yawOf, type Box3 } from '../../../core/math';
-import { STRETCH_OF } from '../../stretch';
+import { STRETCH_OF } from '../../stretchRecord';
 import { ARROW_WALK } from './arrowWalk';
 import { DRILL_YARD } from './drillYard';
 import { FORECOURT } from './forecourt';

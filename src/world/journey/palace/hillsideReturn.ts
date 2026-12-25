@@ -5,7 +5,7 @@
 // thick) and end well under their tops.
 import type { Level } from '../../../core/contract';
 import { box3 } from '../../../core/math';
-import { STRETCH_OF } from '../../stretch';
+import { STRETCH_OF } from '../../stretchRecord';
 import { PALACE_BY } from './kit';
 
 export const HILLSIDE = {

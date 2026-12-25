@@ -6,7 +6,7 @@ import type { Decor, Level, Solid } from '../../../core/contract';
 import type { Box3 } from '../../../core/math';
 import { box3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
-import { STRETCH_OF } from '../../stretch';
+import { STRETCH_OF } from '../../stretchRecord';
 
 /** The palace job's name in the stretch's `replaced` record. */
 export const PALACE_BY = 'the palace';
