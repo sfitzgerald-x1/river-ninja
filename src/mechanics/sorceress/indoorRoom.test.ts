@@ -188,7 +188,7 @@ describe('Lady of the Leaves — pagoda upper room (Captain 216bac90, Lead c9db3
     expect(s.stats.indoorRaysPerStepMax, 'cached 1m cell spends 0 rays on revisit').toBe(0);
   });
 
-  it('6. sub-metre shift within one 1 m cell breaks cached mirror line (Sakura 5d630178, Lead ed5a0d0d): red on b26556ab, green <= 8.0 s (cast 2.2 + rest 2.6 + search 1.8 + flight 1.4)', () => {
+  it('6. sub-metre shift within one 1 m cell breaks cached mirror line (Sakura 5d630178, Lead ed5a0d0d): red on b26556ab, green <= 9.5 s (cast 2.2 + rest 2.6 + evict 0.8 + search 1.8 + flight 2.1)', () => {
     // Both points round to the same 1 m cell (2, 1), but shifting +0.45 m north puts the north jamb (z=1.0) in the old cached spot's line!
     const p1 = at(2.0, ROOM_Y, 0.55);
     const p2 = at(2.0, ROOM_Y, 1.48);
@@ -225,5 +225,42 @@ describe('Lady of the Leaves — pagoda upper room (Captain 216bac90, Lead c9db3
     console.log(`[indoorRoom] 6. sub-metre jamb shift (40 s): casts=${casts}, maxGap=${maxGap.toFixed(2)}s (bound=${bound.toFixed(1)}s)`);
     expect(casts, 'keeps casting after sub-metre jamb shift').toBeGreaterThanOrEqual(4);
     expect(maxGap, 'gap <= cast(2.2)+rest(2.6)+evict(0.8)+search(1.8)+flight(2.1)=9.5s').toBeLessThanOrEqual(bound);
+  });
+
+  it('7. NE pocket obstacle (Pattern 2, Sakura starts 20/25, Lead 6e2ff16d): 0 casts on b26556ab, arcs round & casts >= 6 times in 45 s on cc4d783c', () => {
+    // Solid NE garden wall/rock pocket between Lady's NE start (12, 14) and the east doorway (z in [-1, 1]):
+    // direct southward flight hits the wall at z=11; open lawn lies to the east (x > 16).
+    const lv = pagodaLevel(true);
+    lv.solids.push(solid(box3(5.5, 0, 10.5, 16.0, 10, 11.5), { tag: 'ne-pocket-s' }));
+    lv.solids.push(solid(box3(5.5, 0, 11.5, 6.5, 10, 16.5), { tag: 'ne-pocket-w' }));
+    const P = at(2.0, ROOM_Y, 0.0);
+    const d = duel(P, at(7, ROOM_Y, 0), {
+      level: lv,
+      id: 3084,
+      hearts: 5000,
+      extra: { groupId: 530, sorceressSeason: 'autumn', fightAt: at(12, 0, 14) },
+    });
+    squadFor(d.w.sim.physics, 530).turn = new SharedTurn({ gap: 0.4 });
+    const s = d.she;
+    d.step();
+    const c0 = d.w.sim.context(scriptedInput(), FIXED_DT);
+    s.enter(c0, at(7, ROOM_Y, 0), at(12, 0, 14));
+    s.skipEnter(c0);
+    s.notice(c0, P, 'group');
+    let firstWarn = -1, casts = 0, wasCharge = false;
+    for (let k = 0; k < Math.round(45 / FIXED_DT); k++) {
+      Object.assign(d.w.player.pos, P);
+      d.step();
+      const ch = s.debug().act === 'charge';
+      if (ch && !wasCharge) {
+        casts++;
+        if (firstWarn < 0) firstWarn = d.w.sim.time;
+      }
+      wasCharge = ch;
+    }
+    console.log(`[indoorRoom] 7. NE pocket (45 s): firstWarn=${firstWarn.toFixed(2)}s, casts=${casts}`);
+    expect(firstWarn, 'arcs round NE obstacle and warns within 10 s').toBeGreaterThan(0);
+    expect(firstWarn).toBeLessThanOrEqual(10.0);
+    expect(casts, 'casts >= 6 times in 45 s').toBeGreaterThanOrEqual(6);
   });
 });

@@ -1745,7 +1745,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         const dir = { x: Math.cos(base + off), z: Math.sin(base + off) };
         const reach = this.ground!.reach(ctx, this.pos, dir, 6.0);
         if (reach < 0.35) continue;
-        const sc = reach * 2.0 + Math.cos(off) * 1.5;
+        const sc = Math.cos(off) * 4.0 + Math.min(reach, 4.0) * 1.5;
         if (sc > bestScore) { bestScore = sc; bestDir = dir; }
       }
       this.indoorDetour = bestDir;
