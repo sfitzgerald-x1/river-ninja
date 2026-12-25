@@ -44,7 +44,7 @@ import { keepOnSide } from '../enemies/edge';
 import { groundTopY, type GroundTop } from '../enemies/steer';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { justArrived } from '../shared/arrival';
-import { battleOf, closedGround, edgeBetween, heldGround, keepsToEdge, onGround as inBoxes, standsBy, wrongSide } from '../shared/battle';
+import { battleOf, closedGround, edgeBetween, heldGround, keepsToEdge, onActiveGround, onGround as inBoxes, standsBy, wrongSide } from '../shared/battle';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { bossHoldsAlliesAt, classVariance, isBossActor, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -854,6 +854,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private short: boolean | null = null;
   /** Draws refused because he stood on another group's ground (a refusal that goes on counts once), for the tests. */
   otherGroundRefused = 0;
+  /** Retreat rays stopped at the active act's ground edge (Lead 64d6f7b4); always 0 outside a battle with `ground`. */
+  retreatGroundRefused = 0;
   private otherGroundAt = -Infinity;
   /** The other group last within `otherGround.fight` m of him, and when. */
   private fightOf = { groupId: -1, at: -Infinity };
@@ -2444,7 +2446,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    * drop deeper than ARCHER_AI.stepDown between samples, no rise above the jump clearance (or up unwalkable terrain), no
    * hazard, the body volume free of solids.
    */
-  walkLen(phys: PhysicsWorld, from: Vec3, dir: Vec3, maxLen: number, budget?: { left: number }, stops?: readonly number[]): number {
+  walkLen(phys: PhysicsWorld, from: Vec3, dir: Vec3, maxLen: number, budget?: { left: number }, stops?: readonly number[], extraStop?: (x: number, y: number, z: number) => boolean): number {
     const keep = this.keepsPost(from);
     let prevY = from.y;
     let ok = 0;
@@ -2468,6 +2470,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       const x = from.x + dir.x * s;
       const z = from.z + dir.z * s;
       if (shut?.({ x: from.x + dir.x * ok, y: prevY, z: from.z + dir.z * ok }, x, z)) break; // (a battle's edge, or her own box)
+      if (extraStop?.(x, prevY, z)) break;
       if (budget && --budget.left < 0) break;
       const g = groundTop(phys, x, z, prevY + JUMP_CLEARANCE + 0.05, WALK_GT); // (scratch: read before the next sample)
       // a tree TRUNK is scenery (user: "Drop tree climbing"): never jumped, never stood on — the walk ends at it, whatever
@@ -2595,9 +2598,17 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     let bestScore = -Infinity;
     let reach = 0;
     this.candidates = [];
+    const bat = battleOf(ctx.level, this.groupId);
+    const keepAct = !!bat?.ground && onActiveGround(ctx.physics, bat, this.pos.x, this.pos.z, this.pos.y);
+    const stopOut = keepAct
+      ? (x: number, y: number, z: number) => {
+          if (!onActiveGround(ctx.physics, bat!, x, z, y)) { this.retreatGroundRefused++; return true; }
+          return false;
+        }
+      : undefined;
     for (const b of ARCHER_AI.fleeBearingsDeg) {
       const dir = forwardFromYaw(away + deg(b));
-      const len = this.walkLen(ctx.physics, this.pos, dir, ARCHER_AI.fleeReach);
+      const len = this.walkLen(ctx.physics, this.pos, dir, ARCHER_AI.fleeReach, undefined, undefined, stopOut);
       const x = this.pos.x + dir.x * len;
       const z = this.pos.z + dir.z * len;
       const to = { x, y: this.standY(ctx.physics, x, z, this.pos.y + 0.5), z };

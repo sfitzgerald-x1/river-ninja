@@ -1,0 +1,62 @@
+// BATTLE ARCHER RETREAT KEEPS TO THE ACTIVE ACT'S GROUND (Mechanics Lead 64d6f7b4):
+// In a multi-act battle (such as the four-season garden), `memberGround` spans all acts while the player's
+// outside clock reads `onActiveGround` (the active act's ground + its strip). An archer backing away must never
+// retreat off the active act's ground; at its edge she stops, turns at bay, and fights. Outside a battle: unchanged.
+import { describe, expect, it } from 'vitest';
+import type { Level } from '../../core/contract';
+import { box3 } from '../../core/math';
+import { setActiveActGround } from '../shared/battle';
+import { ARCHER } from '../shared/tuning';
+import { arena, archerSpawn, at, flatLevel } from './testkit';
+
+const T = { timeout: 60_000 };
+
+describe('battle archer retreat stays on the active act ground (Lead 64d6f7b4)', () => {
+  // Four-season battle ground spans z = -30..+30, while the active act (spring) ends at z = +2.0!
+  const FULL_GROUND = [box3(-20, -2, -30, 20, 10, 30)];
+  const ACT_GROUND = [box3(-20, -2, -30, 20, 10, 2.0)];
+
+  it('chased to the active act ground edge (z = +2): she never crosses it, turns at bay, and warns within ~2 s of reaching the edge', T, () => {
+    const B = { groupId: 751, gap: 0.4, ground: FULL_GROUND };
+    const L: Level = { ...flatLevel(), battles: [B] };
+    const sp = archerSpawn(9871, at(0, 0, 0.5), Math.PI, { groupId: 751 });
+    const w = arena([sp], at(0, 0, -2.5), { level: L, player: 'stub' });
+    setActiveActGround(w.sim.physics, 751, ACT_GROUND);
+    const a = w.archers[0];
+    w.run(0.05);
+    w.alertAll();
+    let maxZ = -Infinity, firstDrawAt = Infinity;
+    w.run(6.0, undefined, () => {
+      // Player chases 2.5 m south of her, driving her north toward z = +2 edge
+      Object.assign(w.player.pos, at(a.pos.x, 0, a.pos.z - 2.5));
+      w.alertAll();
+      if (a.pos.z > maxZ) maxZ = a.pos.z;
+      const e = w.events('enemyTelegraph', (q) => q.enemyId === 9871 && q.kind === 'shoot')[0];
+      if (e && firstDrawAt === Infinity) firstDrawAt = w.sim.time;
+    });
+    const draws = w.events('enemyTelegraph', (q) => q.enemyId === 9871 && q.kind === 'shoot');
+    console.log(`[retreat-ground] battle act edge (z<=2): maxZ=${maxZ.toFixed(2)}, firstDrawAt=${firstDrawAt.toFixed(2)}s, draws=${draws.length}, refused=${a.retreatGroundRefused}`);
+    expect(maxZ, 'never crosses active act ground edge z=2').toBeLessThanOrEqual(2.05);
+    expect(a.retreatGroundRefused, 'act-ground retreat guard fired').toBeGreaterThan(0);
+    expect(draws.length, 'turns at bay and shoots').toBeGreaterThan(0);
+    expect(firstDrawAt, 'warns promptly after reaching edge').toBeLessThanOrEqual(3.5);
+    for (const e of draws) expect(e.p.duration, 'full warning length').toBe(ARCHER.drawTelegraph);
+  });
+
+  it('control without a battle: chased from the same spot, she crosses z = +2 and retreatGroundRefused stays 0', T, () => {
+    const sp = archerSpawn(9872, at(0, 0, 0.5), Math.PI, { groupId: 752 });
+    const w = arena([sp], at(0, 0, -2.5), { level: flatLevel(), player: 'stub' });
+    const a = w.archers[0];
+    w.run(0.05);
+    w.alertAll();
+    let maxZ = -Infinity;
+    w.run(4.0, undefined, () => {
+      Object.assign(w.player.pos, at(a.pos.x, 0, a.pos.z - 2.5));
+      w.alertAll();
+      if (a.pos.z > maxZ) maxZ = a.pos.z;
+    });
+    console.log(`[retreat-ground] control (no battle): maxZ=${maxZ.toFixed(2)}, refused=${a.retreatGroundRefused}`);
+    expect(maxZ, 'crosses z=2 freely without a battle').toBeGreaterThan(6.0);
+    expect(a.retreatGroundRefused, 'refusal never fires outside a battle').toBe(0);
+  });
+});
