@@ -50,6 +50,7 @@ const WALL_RUN_EXCEPTIONS: readonly { match: (s: Solid, face: '+x' | '-x' | '+z'
   { match: (s) => s.tag === 'sakura-water-wall', reason: "sakura maze water gate piers (gate 21): prevents bypassing the water gate into the Bandit King's fort" },
   { match: (s) => s.tag === 'sakura-toll-wall', reason: "sakura maze toll gate piers: prevents bypassing the toll gate beside the King's wall" },
   { match: (s) => s.tag === 'mausoleum-body', reason: "Hollow Ronin cemetery mausoleum walls: Movement Audit on 1c2e230e with runSide reached 60.47 m alone (2.54 m under 63.01 m walkable rim) and 60.98 m beside wraith #2450 (2.02 m), failing the 3.60 m Fort 3 seal margin" },
+  { match: (s) => s.tag === 'watch-cliff', reason: "Watch v2 waterfall backstop cliff (#-4440, x 68..98, z 538.3..539.8, top 95.5 m): seals the waterfall cleft so nobody can wall-run or climb over the waterfall lip past the Hollow Ronin's boss gate and seal (+z face faces north into Leg 4 behind his seal; Movement Audit 570e98f8: 0/5,000 cleft, 3.99 m margin)" },
 ];
 
 describe('Solid.runSide: opt-in wall-run permission on slideTop solids', () => {

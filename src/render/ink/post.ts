@@ -1,4 +1,8 @@
 import * as T from 'three';
+import { look } from '../look/state';
+import { LookPost } from '../look/post';
+import { TemporalInk } from '../look/temporal';
+import { installP3 } from '../look/p3';
 import type { PostProcessor } from '../../core/contract';
 import { paperGrain } from './brush';
 import { forestWeather } from './forest';
@@ -166,6 +170,12 @@ export class InkPost implements PostProcessor {
     fragmentShader: composite, depthTest: false, depthWrite: false,
   }));
 
+  private effects=look && new LookPost(look,this.quad);
+  private temporal=look?.fx.taa ? new TemporalInk(look,this.quad.material) : undefined;
+  private colours?: ReturnType<typeof installP3>;
+  installColours(renderer: T.WebGLRenderer, parent: HTMLElement | null) {
+    if (this.effects && look && parent) this.colours ??= installP3(renderer, this.quad.material, look.enabled, parent);
+  }
   constructor() {
     nibTargets.add(this.target);
     this.paper.wrapS = this.paper.wrapT = T.RepeatWrapping;
@@ -176,6 +186,8 @@ export class InkPost implements PostProcessor {
     const scale = Math.min(dpr, 1920 / width, 1080 / height);
     const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
     this.target.setSize(w, h);
+    this.effects?.resize(w,h);
+    this.temporal?.resize(w,h);
     this.ghost.setSize(w,h);
     this.foreground.setSize(w,h);
     if (scale < dpr) {
@@ -190,6 +202,7 @@ export class InkPost implements PostProcessor {
   }
 
   render(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera, time: number) {
+    this.colours?.frame();
     const u = this.quad.material.uniforms, matrix = camera.projectionMatrix.elements;
     u.planes.value.set(camera.near, camera.far);
     u.span.value.set(2 / matrix[0], 2 / matrix[5]);
@@ -199,11 +212,14 @@ export class InkPost implements PostProcessor {
     const background=scene.background,autoClear=renderer.autoClear;
     u.hasGhost.value=!!sight?.active;
     u.hasFront.value=false;
+    this.effects?.track(camera);
     let frontCount=0;
     try {
       if(sight?.active) sight.pass.value=1;
-      renderer.setRenderTarget(this.target);
+      renderer.setRenderTarget(this.temporal?.begin(this.target) ?? this.target);
       renderer.render(scene, camera);
+      this.temporal?.capture(camera,time,u.hasGhost.value);
+      this.effects?.render(renderer,camera,this.camera);
       const weather=forestWeather.get(scene);
       if(weather) this.snow.resize(this.target.width,this.target.height);
       u.stormWeight.value=weather?.weight ?? 0;
@@ -266,11 +282,16 @@ export class InkPost implements PostProcessor {
    *  drawn only while the player is behind cover (the ghost sight), into its own target. Not warmed, its first use
    *  compiled mid-run (perf: a new program on first sight-through in the grove and on leg 3). */
   warmExtras(): { scene: T.Object3D; target: T.WebGLRenderTarget | null }[] {
-    return [{ scene: this.mask, target: this.foreground }];
+    return [{ scene: this.mask, target: this.foreground }, ...(this.effects?.extra?[this.effects.extra]:[]),
+      ...(this.effects?.bloom?[this.effects.bloom,this.effects.bloom.wash]:[]),
+      ...(this.temporal?[{scene:this.mask,target:this.temporal.other}]:[])];
   }
 
   dispose() {
+    this.temporal?.dispose();
+    this.colours?.dispose();
     this.snow.atlas.dispose();
+    this.effects?.dispose();
     nibTargets.delete(this.target);
     this.resolved?.dispose(); this.blit.material.dispose();
     this.foreground.dispose();this.mask.material.dispose();

@@ -1,4 +1,4 @@
-// THE WATCH, second version (watchV2On.ts, off by default), step 1: a bare tower of stone and wood on the flat meadow east of the river, below
+// THE WATCH, second version (watchV2On.ts, on by default), step 1: a bare tower of stone and wood on the flat meadow east of the river, below
 // the falls' cliff. A round shaft, a stair round its outside with six lookout bays, an open gallery on top and a solid roof he can stand on.
 // Solids only.
 //
@@ -96,10 +96,10 @@ export const WATCH_V2 = {
     { y: 64, r1: 11.5 },
     { y: 68.5, r1: 11 },
     { y: 73, r1: 11 },
-    { y: 77, r1: 13.5 },
+    { y: 77, r1: 14.2 },
   ],
   /** `half`: half a landing's length along the stair; the last landing's inner edge, and the stair's middle line there */
-  landing: { half: 2, thick: 0.35, lastIn: 9.6, lastMid: 12 },
+  landing: { half: 2, thick: 0.35, lastIn: 10.3, lastMid: 12.7 },
   /** a lookout: `deep` m out from its landing, low cover on its three open sides */
   bay: { deep: 2.2, cover: 0.9, wall: 0.3 },
   /** a lookout's roof: its underside `head` m over the floor, `over` m out past the lip and the sides; its posts, `post` square, stand on the cover.
@@ -146,19 +146,20 @@ export const WATCH_V2 = {
    *  beside it a beam out past the gallery's rim */
   cornice: {
     sill: { half: 0.65, out: 8.95, top: 71.72, thick: 0.25 },
-    beam: { v0: -2.225, v1: -1.075, out: 11.6, top: 74.93, thick: 0.6 },
+    beam: { v0: -2.225, v1: -1.075, out: 12.3, top: 74.93, thick: 0.6 },
   },
-  gallery: { r: 10, y: 77.6, thick: 0.45 },
+  gallery: { r: 10.7, y: 77.6, thick: 0.45 },
   /** posts of the rim, `side` square, their middles on `r`; none within `gap` m of the middle of the way in from the stair.
    *  `flat`: up to here from a side's middle the rim is as good as straight, one long piece */
-  parapet: { r: 9.7, side: 0.4, height: 0.55, gap: 1.9, flat: 1.39 },
+  parapet: { r: 10.4, side: 0.4, height: 0.55, gap: 1.9, flat: 1.39 },
   well: { r: 1.5, height: 0.8 },
-  posts: { n: 8, at: 6.5, r: 0.3 },
+  /** the roof's round posts: at most 0.4 m thick (the Lead), so that they hide little of the fight between them */
+  posts: { n: 8, at: 6.5, r: 0.2 },
   /** swept: wide low courses at the eaves, narrow ones at the top. `first`: the eave's own height, an edge to catch; each further course is a step he
    *  walks up (0.39 m: at 0.4 rounding would decide). `r`: the lowest of the `radii` */
   roof: { r: 8.2, eaves: 81.2, first: 0.51, peak: 86, radii: [8.2, 7.2, 6.25, 5.4, 4.6, 3.9, 3.25, 2.65, 2.1, 1.65, 1.3, 1] },
   /** the block on the gallery's rim that he takes the eaves from, in the north */
-  block: { u0: 9.3, u1: 10.15, half: 0.65, top: 78.9 },
+  block: { u0: 10.0, u1: 10.85, half: 0.65, top: 78.9 },
   /** the wheel's axle and its two trestles, all on the river's side of it.
    *  `bents`: the trestles' middles; `foot`: under the lowest ground there */
   wheel: { axle: { x0: 85.8, x1: 91.2, half: 0.25 }, bents: [86.3, 90.7], post: 0.4, spread: 0.6, foot: 48.0 },
@@ -231,7 +232,7 @@ const NORTH = 4;
 export function watchV2Routes(): WatchRoute[] {
   const { beams: A, cornice: C, block: K, gallery: G } = W;
   const piece = (tag: string, material: Solid['material'], u0: number, u1: number, v0: number, v1: number, y0: number, y1: number): WatchPiece =>
-    ({ box: sideBox(NORTH, u0, u1, v0, v1, y0, y1), material, tag, climbable: true });
+    ({ box: sideBox(NORTH, u0, u1, v0, v1, y0, y1), material, tag, climbable: false });
   const n = (u: number, v: number): XZ => spot(NORTH, u, v);
 
   // where he jumps from and where he then stands, `[u, v]`: always beside the next beam, never under it, and clear of the walk over the upper ones
@@ -257,7 +258,7 @@ export function watchV2Routes(): WatchRoute[] {
     { top: r3(G.y + W.parapet.height), from: n(G.r + 0.55, v), on: rim, pieces: [] },
     { top: G.y, walk: true, from: rim, on: n(K.u0 - 0.9, v), pieces: [] },
     { top: K.top, from: n(K.u0 - 0.5, 0), on: n((K.u0 + K.u1) / 2, 0), pieces: [piece(T.band, 'wood', K.u0, K.u1, -K.half, K.half, G.y, K.top)] },
-    { top: r3(W.roof.eaves + W.roof.first), from: n(K.u0 + 0.25, 0), on: n(W.roof.r - 0.4, 0), pieces: [] },
+    { top: 82.101, from: n(K.u0 + 0.25, 0), on: n(W.roof.r - 1.2, 0), pieces: [] },
   ];
   return [{ name: 'beams', from: 1, holds: beams }, { name: 'cornice', from: NORTH, holds: cornice }];
 }
@@ -283,7 +284,7 @@ export function watchV2Walk(): { steps: Vec3[]; line: XZ[] } {
 export function watchV2BreakHolds(): WatchHold[] {
   const { sill: S } = W.broken, on = spot(NORTH, 2.95, 7.9);
   return [
-    { top: S.top, from: spot(NORTH, 4.15, 7.6), on, pieces: [{ box: sideBox(NORTH, S.u0, S.u1, S.v0, S.v1, S.foot, S.top), material: 'stone', tag: T.breakSill, climbable: true }] },
+    { top: S.top, from: spot(NORTH, 4.15, 7.6), on, pieces: [{ box: sideBox(NORTH, S.u0, S.u1, S.v0, S.v1, S.foot, S.top), material: 'stone', tag: T.breakSill, climbable: false }] },
     { top: W.landings[W.broken.flight].y, walk: true, from: on, on: spot(NORTH + 1, 9.4, -0.8), pieces: [] },
   ];
 }
@@ -291,12 +292,12 @@ export function watchV2BreakHolds(): WatchHold[] {
 /** Its pieces in the order of their ids, on no particular level: all its heights are its own */
 export function watchV2Pieces(): WatchPiece[] {
   const out: WatchPiece[] = [];
-  const add = (box: Box3, material: Solid['material'], tag: string, shape?: 'cylinder', climbable = true): void => void out.push({ box, material, tag, climbable, ...(shape ? { shape } : {}) });
+  const add = (box: Box3, material: Solid['material'], tag: string, shape?: 'cylinder', climbable = false): void => void out.push({ box, material, tag, climbable, ...(shape ? { shape } : {}) });
   /** a round floor's hidden footing (top of the file): the four rims the motor's square leaves out. In the bare shaft it is as sheer as the drum */
   const footing = (r: number, top: number, material: Solid['material']): void => {
     for (const deg of [10, 24, 66, 80]) {
       const [hx, hz] = [(r - 0.03) * Math.cos(deg * RAD), (r - 0.03) * Math.sin(deg * RAD)];
-      add(box3(r3(W.x - hx), r3(top - 0.25), r3(W.z - hz), r3(W.x + hx), r3(top - 0.05), r3(W.z + hz)), material, T.footing, undefined, material !== 'stone');
+      add(box3(r3(W.x - hx), r3(top - 0.25), r3(W.z - hz), r3(W.x + hx), r3(top - 0.05), r3(W.z + hz)), material, T.footing, undefined, false);
     }
   };
 
@@ -310,7 +311,7 @@ export function watchV2Pieces(): WatchPiece[] {
     if (k === W.broken.flight) return;
     steps.forEach((p, j) => {
       // (the first flight is closed down to the ground: the room under it would only catch somebody. Its step 0 would be the meadow itself)
-      if (k || j) add(round(p.x, p.z, S.disc, k ? p.y - S.thick : W.foot, p.y), 'stone', T.stair, 'cylinder', k > 0);
+      if (k || j) add(round(p.x, p.z, S.disc, k ? p.y - S.thick : W.foot, p.y), 'stone', T.stair, 'cylinder', false);
     });
   });
   W.landings.forEach(({ y, r1 }, i) => {
@@ -337,7 +338,7 @@ export function watchV2Pieces(): WatchPiece[] {
   add(round(W.x, W.z, G.r, under, G.y), 'wood', T.gallery, 'cylinder');
   footing(G.r, G.y, 'wood');
   // the way in from the last landing, 0.6 m higher: one step between
-  add(sideBox(W.landings.length, 9.85, 10.7, -1.6, 1.6, W.landings[W.landings.length - 1].y, (W.landings[W.landings.length - 1].y + G.y) / 2), 'stone', T.landing);
+  add(sideBox(W.landings.length, G.r - 0.15, G.r + 0.7, -1.6, 1.6, W.landings[W.landings.length - 1].y, (W.landings[W.landings.length - 1].y + G.y) / 2), 'stone', T.landing);
 
   const Q = W.parapet, way = W.landings.length * (Math.PI / 2);
   for (let k = 0; k < 4; k++) if (k !== W.landings.length % 4) add(sideBox(k, Q.r - Q.side / 2 - 0.1, Q.r + Q.side / 2, -Q.flat, Q.flat, G.y, G.y + Q.height), 'wood', T.parapet);
@@ -379,7 +380,7 @@ function brokenFlight(): WatchPiece[] {
     left(sideBox(k, 8.2, 10.1, h, h + stub, y0 - S.thick, y0), 'stone'),
     left(sideBox(k + 1, 8, 9.3, -h - stub, -h, y1 - S.thick, y1), 'stone'),
     left(sideBox(k + 1, 9.6, 9.9, -h - stub, -h, y1 - 1.6, y1 - L.thick), 'wood'),
-    ...watchV2Walk().steps.map((p): WatchPiece => ({ box: round(p.x, p.z, Q.disc, p.y - Q.thick, p.y), material: 'stone', tag: T.breakWalk, climbable: true, shape: 'cylinder' })),
+    ...watchV2Walk().steps.map((p): WatchPiece => ({ box: round(p.x, p.z, Q.disc, p.y - Q.thick, p.y), material: 'stone', tag: T.breakWalk, climbable: false, shape: 'cylinder' })),
     ...watchV2BreakHolds().flatMap((q) => q.pieces),
     ...rubble.map((q) => left(lump(q), 'stone', T.breakRubble)),
     ...rail.map((q) => left(lump(q), 'wood', T.breakRail)),

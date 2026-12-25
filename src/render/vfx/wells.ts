@@ -30,17 +30,17 @@ export class WellLights {
   /** Made at once, hidden, so that nothing has to be compiled at the end of a fight. */
   private build() { if (this.scene) for (const w of this.wells) w.light ??= new PipWellLight(this.scene, w.fall); }
   attach(bus: EventBus<GameEvents>, now: () => number) {
-    const of = (id: number) => this.wells.find(w => w.group === id);
     return [
-      bus.on('wellDrunk', e => { const w = of(e.groupId); if (w) { w.at.litAt ??= now() - LONG; w.at.drunkAt = now(); w.lid = w.burn = undefined; } }),
+      bus.on('wellDrunk', e => { const w = this.of(e.groupId); if (w) { w.at.litAt ??= now() - LONG; w.at.drunkAt = now(); w.lid = w.burn = undefined; } }),
       bus.on('runStart', () => this.clear()),
     ];
   }
+  private of(group: number) { for (const w of this.wells) if (w.group === group) return w; return undefined; }
   clear() { for (const w of this.wells) this.shut(w); }
   private shut(w: Well, lid?: boolean) { w.at.litAt = w.at.drunkAt = w.burn = undefined; w.lid = lid; }
   setBattles(list: readonly BattleView[]) {
     for (const b of list) {
-      const w = this.wells.find(q => q.group === b.groupId); if (!w) continue;
+      const w = this.of(b.groupId); if (!w) continue;
       if (b.state !== 'won' || b.opening !== undefined) this.shut(w, b.state === 'won');
       else if (b.drunk) { if (w.at.drunkAt === undefined) this.shut(w); }
       else if (w.at.litAt === undefined) w.burn ??= w.lid ? 'up' : 'long';

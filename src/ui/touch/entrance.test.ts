@@ -41,9 +41,9 @@ it('hides the pad for the whole entrance, keeps Menu, then fades back only on re
 it('drops pre-shot combat, the hold timer and the skip finger, but keeps the live stick', () => {
   vi.useFakeTimers();
   const presses: string[] = [];
-  const g = new Gestures({ setVirtual: d => { if (d.attack || d.jump) presses.push(d.attack ? 'attack' : 'jump'); }, addLook: vi.fn() }, 1);
+  const g = new Gestures({ setVirtual: d => { if (d.attack || d.chargeAttack || d.jump) presses.push(d.attack ? 'attack' : 'jump'); }, addLook: vi.fn(), cancelTouchCharge: vi.fn() }, 1);
   g.start(0, 60, 200, 'stick'); g.drag(0, 60, 140, 10);
-  g.start(1, 440, 220, 'jump'); g.start(2, 340, 180, 'look');
+  g.start(1, 440, 220, 'jump'); g.start(2, 340, 180, 'heavy');
   g.setEntrance(true);
   presses.length = 0;
   g.start(3, 300, 200, 'look'); g.drag(0, 60, 179, 30);
@@ -59,7 +59,7 @@ it('drops pre-shot combat, the hold timer and the skip finger, but keeps the liv
 });
 
 it('accepts a fresh stick during the shot but never resurrects a released one', () => {
-  const g = new Gestures({ setVirtual: vi.fn(), addLook: vi.fn() }, 1);
+  const g = new Gestures({ setVirtual: vi.fn(), addLook: vi.fn(), cancelTouchCharge: vi.fn() }, 1);
   g.setEntrance(true);
   g.start(1, 60, 200, 'stick'); g.drag(1, 60, 150, 0);
   g.end(1, 60, 150, false);

@@ -339,8 +339,9 @@ describe('NO-DRAW ZONES on the real levels: which archers change at all', () => 
     // the hunters' forest: its hunt bounds come within the village archer 2209's range
     const village = L.hunts?.length && L.spawns.enemies.some((e) => e.id === 2209) ? [2209] : [];
     // (the sakura maze: 114 has the Fort shrine's disc some 38 m off since the shrine stands at the maze's gate; 2509, on the watchtower, has the circle of the white by the
-    // hidden shuriken in her camp)
-    expect(table('journey', L).changed).toEqual([113, 114, 115, 124, 125, 2008, 2023, 2051, 2101, ...village, 2509, 3012, 3013, 3014]);
+    // hidden shuriken in her camp; Watch v2 bay archers 2144, 2146, 2147, 2148: their 40 m XZ circle reaches north across the 95.5 m waterfall cliff into Leg 4's FOREST_HUNT
+    // bounds (z > 540, behind the Hollow Ronin's seal — unreachable from the Watch basin; 0 points on the Watch climb, stairs, bays, or meadow))
+    expect(table('journey', L).changed).toEqual([113, 114, 115, 124, 125, 2008, 2023, 2051, 2101, ...village, 2144, 2146, 2147, 2148, 2509, 3012, 3013, 3014]);
   }, 300_000);
   it("today's layout (seed 1): within 30 m only 113, 115, 125 and 143 (125 and 143: a shrine's disc edge just inside it); the 40 m bow adds at most 124 and 131", () => {
     const { changed, near } = table('today', buildAscent(1));

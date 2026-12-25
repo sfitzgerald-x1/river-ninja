@@ -3,7 +3,7 @@
 // Every one rises IN THE PLAYER's PICTURE and at least 5 m from him, on the battle's ground, behind the wisp's own mark ('wispRise'). What each does
 // once it has risen is wisp.ts's (WispHost.garden: its full part in the battle).
 //
-// This file knows nothing of acts. Whoever runs the battle calls `start` in the step act 4 opens, `step` once per sim step from then on, `leaves` for whoever
+// The keeper names the act whose ground they keep to. Whoever runs the battle calls `start` as it opens, `step` once per sim step from then on, `leaves` for whoever
 // breaks off, `end` as the battle is won, and `reset` as it starts over. FALLEN means seen dead here (hp 0) after he was seen alive in this act, as in
 // enemies/battle.ts: one who is merely gone has not fallen.
 import type { Actor, Level, SimContext } from '../../core/contract';
@@ -25,6 +25,8 @@ export const GARDEN_WISP = {
   totalCap: 7,
   /** m from the player, at least, to a place of rise */
   minRiseDist: 5,
+  /** In a battle with named rise areas, leave him another metre. */
+  areaRiseDist: 6,
   /** m between the named spots of the first ones, and from the places they take instead to any other wisp */
   spotGap: 5,
   /** m from a later one's place of rise to any other wisp */
@@ -41,6 +43,8 @@ export interface GardenWispSpec {
   readonly groupId: number;
   /** where the first ones rise, at the lake's edge: at least GARDEN_WISP.initialCount, on the ground, spotGap m apart */
   readonly spots: readonly Vec3[];
+  /** Where any wisp may rise, including one owed for a fall elsewhere. Absent: the whole ground as before. */
+  readonly areas?: readonly { x0: number; z0: number; x1: number; z1: number }[];
   /** ids of the act's whites and reds: for each of them that falls, one wisp */
   readonly members: readonly number[];
   /** the act's keeper: as he falls it is all over, in that very step. Absent: only `end` says so. */
@@ -80,7 +84,9 @@ export class GardenWisps implements WispFlock {
 
   constructor(level: Level, private readonly spec: GardenWispSpec) {
     const { groupId, spots, members, keeper } = spec, name = `[wisps] battle ${groupId}`;
-    const ground = battleOf(level, groupId)?.ground;
+    const battle = battleOf(level, groupId);
+    const actGround = keeper === undefined ? undefined : battle?.acts?.find((a) => a.keeper === keeper)?.ground;
+    const ground = actGround ?? battle?.ground;
     if (!ground) throw new Error(`${name} has no ground for its wisps`);
     const first = spots.slice(0, GARDEN_WISP.initialCount);
     if (first.length < GARDEN_WISP.initialCount) throw new Error(`${name}: ${first.length} spots for its first ${GARDEN_WISP.initialCount} wisps`);
@@ -94,6 +100,7 @@ export class GardenWisps implements WispFlock {
       id: keeper ?? members[0] ?? -1, // (whose they are: only that there is someone is ever read)
       battleGroup: groupId,
       garden: true,
+      actGround,
       alive: () => this.on,
       wispQuiet: () => false,
       plannedCuts: () => [],
@@ -231,7 +238,10 @@ export class GardenWisps implements WispFlock {
   }
   /** May one rise here: on the ground, far enough from him and from the others, a body's room, and in his picture, its mark and its chest? (The dear questions last.) */
   private fit(ctx: SimContext, p: Actor, x: number, z: number, from: number, gap: number): Vec3 | null {
-    if (!onGround(this.ground, x, z) || Math.hypot(x - p.pos.x, z - p.pos.z) < GARDEN_WISP.minRiseDist) return null;
+    const { areas } = this.spec;
+    if (areas && !areas.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1)) return null;
+    const min = areas ? GARDEN_WISP.areaRiseDist : GARDEN_WISP.minRiseDist;
+    if (!onGround(this.ground, x, z) || Math.hypot(x - p.pos.x, z - p.pos.z) < min) return null;
     if (this.up.some((w) => w.active() && Math.hypot(x - w.pos.x, z - w.pos.z) < gap)) return null;
     const { y } = ctx.physics.groundHeight(x, z, from);
     if (!Number.isFinite(y)) return null;
