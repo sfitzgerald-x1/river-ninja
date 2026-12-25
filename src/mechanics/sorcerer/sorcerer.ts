@@ -1,4 +1,5 @@
 import { fireField } from '../shared/fire';
+import { StallClock } from '../shared/stallClock';
 // THE SORCERER (ninja class 'sorcerer'). The user, 2026-12-22, having fought the first version: "I take back the cool off, he
 // should be able to fly at all times, requiring you to use your ranged attacks to defeat him", and "the sorceror should also
 // always try to maintain distance from you, forcing you to have to fight him with ranged attacks".
@@ -332,7 +333,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     windowSkipped: 0,
     windowFireChecksMax: 0,
     windowCapUses: 0,
-    windowPhysQueriesMax: 0, stallWarps: 0, floorRings: 0, hiddenCharges: 0, starBlockedCharges: 0, castsBeyondRail: 0, ringsRunning: 0, volleysIntoCover: 0, volleysIntoCoverWay: 0, volleysIntoCoverCam: 0, shiftsBeforeVolley: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
+    windowPhysQueriesMax: 0,
+    step2Warps: 0,
+    step3Casts: 0,
+    step3Hearts: 0, stallWarps: 0, floorRings: 0, hiddenCharges: 0, starBlockedCharges: 0, castsBeyondRail: 0, ringsRunning: 0, volleysIntoCover: 0, volleysIntoCoverWay: 0, volleysIntoCoverCam: 0, shiftsBeforeVolley: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
 
   constructor(
     spawn: EnemySpawn,
@@ -355,7 +359,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.fire.mayBurn = (at) => !SORCERER.close || !this.alive() || distXZ(at, this.pos) >= CLOSE.clean;
     this.fire.his = (at) => this.ground?.held === true || distXZ(at, this.fightAt ?? this.post) <= SORCERER.leash;
     this.fire.mostPatches = (ctx) => (this.living(ctx) > SORCERER.patch.crowd.over ? SORCERER.patch.crowd.most : undefined);
-    this.fire.admit = (ctx, victim) => victim !== ctx.player || !this.squad || (this.squad.canSlash(this.id, ctx.time, ctx.time) && (this.squad.turn?.mayTick(this.id, ctx.time) ?? true));
+    this.fire.admit = (ctx, victim) => { if (victim === ctx.player && this.step3Cast && this.step3Hits >= 1) return false; const ok = victim !== ctx.player || !this.squad || (this.squad.canSlash(this.id, ctx.time, ctx.time) && (this.squad.turn?.mayTick(this.id, ctx.time) ?? true)); if (ok && victim === ctx.player && this.step3Cast) { this.step3Hits++; this.stats.step3Hearts++; } return ok; };
   }
 
   // ---------------------------------------------------------------- what others ask
@@ -589,6 +593,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
     if (this.aware === level) return;
     this.aware = level;
+    if (level !== 'alert') { this.stallClock.reset(); this.step2At = -Infinity; }
     this.stateT = 0;
     this.arrived = false;
     this.planAt = 0;
@@ -909,6 +914,32 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   }
   /** Where he comes out: 4 to 10 m from here, in the player's picture. If there is no such place (the player looks away, or he is shut in), one round
    *  the player; if there is none either, null. */
+  /** Step 2 (Lead 831a196f + e4e2cff6, garden acts only): clear-line spot on active ground nearest the middle of the player's picture (smallest camera turn). */
+  private warpSpotNearView(ctx: SimContext, P: Vec3, least: number): Vec3 | null {
+    const G = this.ground!;
+    const camYaw = ctx.input.cameraYaw;
+    const chestP = { x: P.x, y: P.y + 1.1, z: P.z };
+    let best: { pos: Vec3; ang: number } | null = null;
+    for (const r of [Math.max(least, SORCERER.fan.near), Math.max(least, 6.5), Math.max(least, 12.5)]) {
+      for (let i = 0; i < 16; i++) {
+        const a = (i * Math.PI * 2) / 16;
+        const x = P.x + Math.cos(a) * r, z = P.z + Math.sin(a) * r;
+        if (this.offSeason(ctx, x, z)) continue;
+        const fy = G.at(ctx, x, z);
+        if (fy === null || G.bank(ctx, x, z)) continue;
+        const y = fy + SORCERER.height;
+        if (G.inCanopy(x, y, z)) continue;
+        const cand = { x, y, z };
+        if (ctx.physics.querySolids(bodyBox({ pos: cand, radius: R, height: H })).length > 0) continue;
+        if (!ctx.physics.lineOfSight({ x, y: y + PALM, z }, chestP)) continue;
+        if (!this.cameraRaysClear(ctx, cand)) continue;
+        const ang = Math.abs(wrapAngle(yawToward(P, cand) - camYaw));
+        if (!best || ang < best.ang) best = { pos: cand, ang };
+      }
+      if (best) return best.pos;
+    }
+    return null;
+  }
   private warpSpot(ctx: SimContext, P: Vec3, minFromPlayer?: number): Vec3 | null {
     const G = this.ground!;
     const was = { afoot: G.afoot, homeward: G.homeward, head: G.head };
@@ -1689,7 +1720,20 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.movesOn && this.deckCastSpot && (distXZ(this.pos, this.deckCastSpot) < 3.0 - 1e-6 || (this.deckY === null && distXZ(this.pos, P) < need85 - 1e-6))) return no('move');
     if (this.deckY !== null && !this.nearDeck(ctx, this.pos.x, this.pos.z)) return no('sight');
     if (this.deckY !== null && (distXZ(this.pos, p.pos) > 20 || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }))) return no('line');
-    const picks = this.pickSpell(ctx, P);
+    const step3Due = this.movesOn && this.deckY === null && this.step2At > -Infinity && ctx.time >= this.step2At + 3.0 - 1e-6 && !wholeOnScreen(ctx, this.pos);
+    const step3Waiting = this.movesOn && this.deckY === null && this.step2At > -Infinity && ctx.time < this.step2At + 3.0 - 1e-6 && !wholeOnScreen(ctx, this.pos);
+    if (step3Waiting) return no('sight');
+    let picks = this.pickSpell(ctx, P);
+    if (step3Due) {
+      if (!wholeOnScreen(ctx, P)) return no('sight');
+      // Step 3: ONLY ground-painted spells ('fan' rain storm, 'ring', 'cage') — NEVER 'bolts'!
+      picks = picks.filter((c) => c.spell === 'fan' || c.spell === 'ring' || c.spell === 'cage');
+      if (!picks.length && this.mayStorm(ctx, P)) picks = [{ spell: 'fan' }];
+      if (!picks.length) {
+        const rg = this.ringGround(ctx, P);
+        if (rg !== null) picks = [{ spell: 'ring', ground: rg }];
+      }
+    }
     if (!picks.length) return no('no spell');
     // from here on he could really cast: he is a waiter in the shared queue
     stampEligible(this.elig, ctx.time, ctx.dt, p.id);
@@ -1746,6 +1790,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       if (ctx.player && !ctx.physics.lineOfSight(chestOf(ctx.player), { x: this.pos.x, y: this.pos.y + 1.0, z: this.pos.z })) this.stats.starBlockedCharges++;
     }
     if (this.deckY === null) { this.deckCastSpot = null; this.deckRelocFor = 0; }
+    this.step3Cast = step3Due;
+    this.step3Hits = 0;
+    if (step3Due) { this.stats.step3Casts++; this.step2At = -Infinity; }
     this.act = 'charge';
     this.actT = this.castWarps = 0;
     // (at the latest: the warning, set back as far as blows can set it, the time he may take to make room, a few warps, and the longest flight.
@@ -1891,7 +1938,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     } else if (this.deckY !== null && (!castDue || wholeOnScreen(ctx, this.pos))) {
       this.deckOffScreenFor = 0;
     }
+    if (this.movesOn && this.deckY === null && this.step2At > -Infinity && wholeOnScreen(ctx, this.pos)) this.step2At = -Infinity;
     if (castDue && this.tryCast(ctx, P)) {
+      if (this.movesOn && this.deckY === null) this.stallClock.step(ctx.dt, true, false, true);
       this.deckStuckFor = 0;
       this.deckIdleFor = 0;
       this.deckOffScreenFor = 0;
@@ -1932,8 +1981,29 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.stepWindow(ctx)) return;
     if (this.movesOn && this.stepDeckReloc(ctx, P)) return;
     this.keepAway(ctx, P);
-    // Widened result-based stall clock for EVERY sorcerer (Lead e729706a): alert + castDue + (no spell | sight | canopy) for 2 s stalled or 4 s outer -> warp into view.
-    if (castDue && this.aware === 'alert' && (this.waiting === 'no spell' || this.waiting === 'sight' || this.waiting === 'canopy')) {
+    // Widened result-based stall clock (Lead e729706a + 831a196f + e4e2cff6 + 97ec39ac):
+    // Garden acts battles (movesOn && deckY === null) use shared StallClock with 'line' included + Step 1/2/3;
+    // non-acts battles and Watch (deckY !== null) remain untouched.
+    if (this.movesOn && this.deckY === null) {
+      const waitingStep3 = this.step2At > -Infinity && ctx.time < this.step2At + 3.0 - 1e-6;
+      const standing = this.waiting === 'no spell' || this.waiting === 'sight' || this.waiting === 'canopy' || this.waiting === 'line';
+      if (!waitingStep3 && this.aware === 'alert' && this.stallClock.step(ctx.dt, castDue, standing, false)) {
+        const step1 = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4);
+        if (step1) {
+          this.step2At = -Infinity;
+          this.stats.stallWarps++;
+          this.vanish(ctx, step1);
+        } else {
+          const step2 = this.warpSpotNearView(ctx, P, SORCERER.fan.near) ?? this.warpSpotNearView(ctx, P, 4);
+          if (step2) {
+            this.stats.stallWarps++;
+            this.stats.step2Warps++;
+            this.step2At = ctx.time + WARP.gone;
+            this.vanish(ctx, step2);
+          }
+        }
+      }
+    } else if (castDue && this.aware === 'alert' && (this.waiting === 'no spell' || this.waiting === 'sight' || this.waiting === 'canopy')) {
       this.deckIdleFor += ctx.dt;
       if (Math.hypot(this.vel.x, this.vel.z) < 0.5) this.deckStuckFor += ctx.dt;
       else this.deckStuckFor = 0;
@@ -2695,6 +2765,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private windowStallFor = 0;
   private windowReached = false;
   private windowElevated = false;
+  /** (Lead 831a196f + e4e2cff6 + 97ec39ac, garden acts only) Shared StallClock + Step 2/3 state. */
+  private stallClock = new StallClock();
+  private step2At = -Infinity;
+  private step3Cast = false;
+  private step3Hits = 0;
   /** (Lead 126e337f, deckY only) s blocked (vel < 0.3) while holding a heading -> pick fresh deckGlide bearing at 0.6 s. */
   private deckBlockedFor = 0;
   private deckCruiseUntil = -Infinity;
