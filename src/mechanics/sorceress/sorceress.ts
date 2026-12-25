@@ -1580,16 +1580,16 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   }
   /** Is there a clear line between her mirror, were she hovering at x / z, and a player standing at `P`? */
   /** Smooth extra hover height while seeking a clear doorway line into an elevated indoor room (0 everywhere else). */
-  private indoorRaise(ctx: SimContext, x: number, z: number): number {
-    if (!this.indoors || !this.stood) return 0;
-    return clamp(this.stood.y + 0.3 - (this.floor(ctx, x, z) + SORCERER.height), 0, 4.5);
+  private indoorRaise(ctx: SimContext, x: number, z: number, py = this.stood?.y): number {
+    if (!this.indoors || py === undefined) return 0;
+    return clamp(py + 0.3 - (this.floor(ctx, x, z) + SORCERER.height), 0, 4.5);
   }
   private sees(ctx: SimContext, x: number, z: number, P: Vec3): boolean {
-    return ctx.physics.lineOfSight({ x, y: this.floor(ctx, x, z) + SORCERER.height + this.indoorRaise(ctx, x, z) + SORCERESS.mirror.up, z }, { x: P.x, y: P.y + 1, z: P.z });
+    return ctx.physics.lineOfSight({ x, y: this.floor(ctx, x, z) + SORCERER.height + this.indoorRaise(ctx, x, z, P.y) + SORCERESS.mirror.up, z }, { x: P.x, y: P.y + 1, z: P.z });
   }
   /** Clear spell flight from hovering at (x, z) to P's chest (center + ±0.35 m jamb clearance); returns rays cast (<= 4). */
   private clearFlight(ctx: SimContext, x: number, z: number, P: Vec3): { ok: boolean; rays: number } {
-    const my = this.floor(ctx, x, z) + SORCERER.height + this.indoorRaise(ctx, x, z) + SORCERESS.mirror.up;
+    const my = this.floor(ctx, x, z) + SORCERER.height + this.indoorRaise(ctx, x, z, P.y) + SORCERESS.mirror.up;
     const from = { x, y: my, z }, to = { x: P.x, y: P.y + 0.9, z: P.z };
     let rays = 1;
     if (!ctx.physics.lineOfSight(from, to)) return { ok: false, rays };
@@ -1613,7 +1613,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     const ANGLES = 36;
     const TOTAL = RADII.length * ANGLES;
     const RAY_CAP = 8;
-    const cellKey = `${Math.round(P.x)},${Math.round(P.z)}`;
+    const cellKey = `${Math.round(P.x)},${Math.round(P.y)},${Math.round(P.z)}`;
     const needNew = !this.indoorJob && (
       !this.indoorForP
       || distXZ(P, this.indoorForP) > 1.0
@@ -1669,7 +1669,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         this.indoorWait = job.wait ? { x: job.wait.x, z: job.wait.z } : null;
         this.indoorForP = { ...job.p };
         this.indoorNextAt = ctx.time + 1.0;
-        const k = `${Math.round(job.p.x)},${Math.round(job.p.z)}`;
+        const k = `${Math.round(job.p.x)},${Math.round(job.p.y)},${Math.round(job.p.z)}`;
         const prev = this.indoorCache.get(k);
         const passes = (prev?.passes ?? 0) + 1;
         this.indoorCache.set(k, {
