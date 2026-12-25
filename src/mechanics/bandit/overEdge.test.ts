@@ -35,7 +35,7 @@ function play(edge: boolean, level: Level, p: Vec3, he: Vec3, cls: NinjaClass, s
     if (i < 6) Object.assign(b.pos, p);
     w.step();
     const t = (i + 1) * FIXED_DT;
-    if (b.grounded) {
+    if (b.view().grounded) {
       out.fell = Math.max(out.fell, top - b.pos.y);
       top = b.pos.y;
     }
