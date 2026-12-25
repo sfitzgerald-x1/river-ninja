@@ -106,6 +106,8 @@ export interface Sound {
   yields?: true;
   /** So many of it at a time, if not `SAME`: the loudest, which is the nearest. */
   atOnce?: number;
+  /** of one who is not the player: it loses no more than this by its distance */
+  carries?: number;
   /** Two enemies' never count as one, however close together they begin: each says where somebody is. */
   apart?: true;
   /** A roar gives way to every warning, and two of them never begin within `ROARS` seconds. */
@@ -175,9 +177,9 @@ export const SOUNDS: Record<SoundName, Sound> = {
   'petal-wave': { says: 'The petal wave rolls', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 8, reach: 45, game: true, vary: FOE, calledOff: 'waiting' },
   'breath-out': { says: 'Dragon’s Breath leaves him', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 9, reach: 45, game: true, vary: FOE, yields: true },
 
-  'phase-out': { says: 'Phase: he leaves', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 20, reach: 30, game: true, vary: FOE },
+  'phase-out': { says: 'Phase: he leaves', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 20, reach: 30, game: true, vary: FOE, carries: 0.7, atOnce: 3, apart: true },
   // (for everybody who warps: the player, and any enemy where he appears)
-  'phase-in': { says: 'Phase: he arrives', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 20, reach: 30, game: true, vary: FOE, atOnce: 3, apart: true },
+  'phase-in': { says: 'Phase: he arrives', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 20, reach: 30, game: true, vary: FOE, carries: 0.7, atOnce: 3, apart: true },
   'phase-still': { says: 'Phase: he vanishes', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 20, reach: 30, game: true, vary: FOE },
   'bar-lift': { says: 'A bar lifts', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 9, reach: 60, game: true, vary: FOE },
   'gate-swing': { says: 'A fort gate swings', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 12, reach: 60, game: true, vary: FOE },

@@ -7,6 +7,18 @@ All recordings are CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/);
   Licence: CC0 1.0
   Used in: blade-on-blade/a
 
+"RPG Audio"
+  Author:  Kenney Vleugels (www.kenney.nl)
+  Address: https://kenney.nl/assets/rpg-audio
+  Licence: CC0 1.0
+  Used in: phase-out/a, phase-in/a
+
+"100 CC0 SFX"
+  Author:  rubberduck
+  Address: https://opengameart.org/content/100-cc0-sfx
+  Licence: CC0 1.0
+  Used in: phase-out/a, phase-in/a
+
 The voices of real men (cut and levelled, nothing else)
 "MaleAttacks_Medium"
   Author:  BaggoNotes
@@ -90,3 +102,4 @@ Made with OpenAI
   Licence: NOT CC0. No licence for further use is granted here.
   Terms:   https://openai.com/policies/terms-of-use/ and https://openai.com/policies/service-terms/
   Used in: step-earth/a, step-wood/a, step-stone/a, step-snow/a, step-water/a, step-skim/a, sneak-earth/a, sneak-wood/a, sneak-stone/a, sneak-snow/a, rustle-sneak/a, rustle/a, sword-swish/a, sword-swish-heavy/a, hit-body/a, hit-body-heavy/a, shuriken-throw/a, shuriken-wood/a, shuriken-stone/a, jump/a, land-soft/a, land-hard/a, roll/a, ronin-draw/a, bow-draw/a, bow-release/a, arrow-pass/a, cast-charge/a, cast-light/a, fireball/a, fire-rain/a, fire-ring/a, light-throw/a, petal-swell/a, petal-wave/a, breath-out/a, phase-out/a, phase-in/a, phase-still/a, bar-lift/a, gate-swing/a, gate-shut/a, gate-open/a, berserk-start/a, breath-burst/a, shrine/a, cry-player/a, cry-king/a, berserk-on/a, phase-on/a, breath-charge/a, breath-charge-2/a, breath-charge-3/a, stream/a, river/a, waterfall-near/a, waterfall-far/a, wind-bamboo/a, wind-leaves/a, wind-snow/a, campfire/a
+  Only in part: phase-out/a, phase-in/a, mixed with the CC0 recordings named above and with synthesised air

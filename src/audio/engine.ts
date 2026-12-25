@@ -476,8 +476,9 @@ export class Engine {
     const wanted = this.settings.pick(name);
     const version = bank[wanted].length ? wanted : 'a';
     if (!bank[version].length) return;
-    const whole = gain * dB(SOFTER * (2 * this.rng.next() - 1)) * (d > NEAR ? NEAR / d : 1);
-    const loud = whole * dB(sound.level);
+    const near = d > NEAR ? NEAR / d : 1, given = gain * dB(SOFTER * (2 * this.rng.next() - 1));
+    const whole = given * Math.max(sound.carries ?? 0, near);
+    const loud = given * near * dB(sound.level); // (who gives way to whom goes by the distance, also where it carries)
 
     const running = this.voices.filter((v) => v.name !== null && !v.leaving && now < v.end);
     const theirs = running.filter((v) => v.name === name && !v.his);

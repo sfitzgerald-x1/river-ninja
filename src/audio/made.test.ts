@@ -286,6 +286,19 @@ describe('two of one sound', () => {
     expect(far.ctx.sources, 'farther than three others: none of the three').toHaveLength(3);
   });
 
+  it('a warp carries: far away it loses 3 dB and no more, but the nearest are heard first all the same', async () => {
+    const loud = async (z: number) => { const { e, ctx } = await engine(1); e.play(cue('phase-out', 10, { z })); return ctx.sources[0].to!.gain.value; };
+    const near = await loud(3), far = await loud(28);
+    expect(20 * Math.log10(near / far)).toBeCloseTo(3.1, 1);
+    const { e, ctx } = await engine(1);
+    for (const z of [28, 26, 24]) e.play(cue('phase-out', z, { z }));
+    expect(ctx.sources).toHaveLength(3);
+    e.play(cue('phase-out', 9, { z: 9 }));
+    expect(ctx.sources, 'the nearer one is heard for one of them').toHaveLength(4);
+    e.play(cue('phase-out', 29, { z: 29 }));
+    expect(ctx.sources, 'the farther one is not').toHaveLength(4);
+  });
+
   it('when only two places are left, a feint is silent; a louder sound takes no single portal of one', async () => {
     const { e, ctx } = await engine(1);
     const fill = (n: number) => { for (let k = 0; ctx.sources.length < n; k++) e.play(cue((['hit-body', 'blade-on-blade', 'land-hard', 'shuriken-wood', 'gate-shut', 'breath-burst'] as const)[k % 6], 100 + k, { gain: 100, after: Math.floor(k / 6) * 0.1 })); };

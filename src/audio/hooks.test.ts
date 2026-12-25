@@ -903,16 +903,23 @@ describe('his powers', () => {
   it('nobody else’s', () => {
     const hear = ears();
     for (const id of ['berserk', 'fire', 'phase'] as const) expect(hear('abilityUsed', used(id, { ownerId: 9 })), id).toBeNull();
-    expect(hear('teleport', step('vanish', 9))).toBeNull();
   });
 
-  it.each(['phantom', 'sorcerer', 'sorceress', 'wisp'] as const)('%s: whoever warps is heard with the player’s own sound, where he appears and not where he vanishes, and at once', (cls) => {
+  it.each(['phantom', 'sorcerer', 'sorceress', 'wisp'] as const)('%s: whoever warps is heard with the player’s own sound at both ends, where he vanishes and where he appears, and at once', (cls) => {
     const { hear } = hearsAll({ class: cls });
-    expect(hear('teleport', step('vanish', 501))).toEqual([]);
+    const gone = hear('teleport', step('vanish', 501));
+    expect(gone).toHaveLength(1);
+    expect(gone[0]).toMatchObject({ name: 'phase-out', x: 1, z: 2, owner: 501, own: false, his: false, after: 0 });
+    expect(hear('teleport', { ...step('vanish', 501), duration: 0 }), 'gone and there in the same moment').toHaveLength(1);
     const there = hear('teleport', step('appear', 501));
     expect(there).toHaveLength(1);
     expect(there[0]).toMatchObject({ name: 'phase-in', x: 7, z: 2, owner: 501, own: false, after: 0 });
-    for (const w of SOUND_NAMES.filter((n) => SOUNDS[n].first)) expect(SOUNDS[w].level - SOUNDS['phase-in'].level - 20 * Math.log10(there[0].gain), `under ${w}`).toBeGreaterThanOrEqual(5.99);
+    // (under it, the user heard no warp: it begins with his warning. And no more than a little over it: a warning is steel, and is heard above 2 kHz)
+    for (const [n, c] of [['phase-out', gone[0]], ['phase-in', there[0]]] as const) {
+      const over = SOUNDS[n].level + 20 * Math.log10(c.gain) - SOUNDS['warn-light'].level;
+      expect(over, n).toBeGreaterThanOrEqual(0);
+      expect(over, n).toBeLessThanOrEqual(2.01);
+    }
   });
 
   it('a ghost that rises has it too, where its mark is; no other mark on the ground', () => {
