@@ -32,6 +32,7 @@ import { battleOf, closedGround, edgeBetween, inArena, nearestInArena, standsBy 
 import { StallClock } from '../shared/stallClock';
 import { findLevelRiseSpot, GhostWallRouter } from './wallRoute';
 import { deliverHit, makeHit } from '../shared/damage';
+import { isEnemyActor } from '../shared/enemy';
 import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { isUnstandableTop, onCapAt } from '../shared/kinematics';
 import { inPicture, stealthOf } from '../shared/perception';
@@ -84,6 +85,8 @@ export const WISP = {
     /** (the Lead's ruling: two on the field, each charging about as often as one did at 6.0 s) — from the start of its
      *  last DASH (a called-off charge does not restart it) */
     cooldown: 8.0,
+    /** s between charges in a battle of acts when this ghost is the only enemy able to press the player. */
+    aloneCooldown: 6.0,
     /** after a rise, before its first windup */
     first: 0.6,
     /** (the Lead's knob) b is placed where the player is HEADING at the contact: his position + his velocity × the time to
@@ -661,7 +664,13 @@ export class WispActor implements Actor {
     if (this.host.garden && this.keepsOut(ctx, p)) return;
     const d = distXZ(this.pos, p.pos);
     this.yaw = yawToward(this.pos, p.pos);
-    const ready = this.cooldown <= 0 && ctx.time - this.lastMarkAt >= WISP.charge.markGap - 1e-9;
+    const cd =
+      this.cooldown > 0 &&
+      this.cooldown <= WISP.charge.cooldown - WISP.charge.aloneCooldown + 1e-9 &&
+      this.aloneAbleToPress(ctx)
+        ? 0
+        : this.cooldown;
+    const ready = cd <= 0 && ctx.time - this.lastMarkAt >= WISP.charge.markGap - 1e-9;
     const ring = this.host.garden ? this.askPlace(ctx, d, ready) : null;
     if (ready && !ring && this.tryWindup(ctx)) {
       this.stallClock.reset();
@@ -670,14 +679,17 @@ export class WispActor implements Actor {
     }
     if (battleOf(ctx.level, this.groupId)?.acts?.length) {
       const offLevel = Math.abs(this.pos.y - p.pos.y) > 1.2;
+      // Lead fac3bd2f: when alone and no LOS for >= 3 s, rise onto his level even while holding a slow route (no double wait)
+      const aloneBlind = ready && !ring && this.sightShut && this.blockedSightT >= 3.0 - 1e-9 && this.aloneAbleToPress(ctx);
       const standing = offLevel || (this.sightShut && this.wallRouter.failed(ctx.time));
-      if (!standing) this.stallRisePending = false;
-      if (this.stallRisePending || this.stallClock.step(ctx.dt, ready && !ring, standing, false)) {
+      if (!standing && !aloneBlind) this.stallRisePending = false;
+      if (this.stallRisePending || aloneBlind || this.stallClock.step(ctx.dt, ready && !ring, standing, false)) {
         const res = findLevelRiseSpot(ctx, this.host, this, p, Math.max(1, this.stallClock.attempt));
         if (res.deferred) {
           this.stallRisePending = true;
         } else {
           this.stallRisePending = false;
+          if (aloneBlind) this.blockedSightT = 0;
           this.lastRiseProbes = res.probes;
           if (res.spot) {
             this.wallRouter.clear();
@@ -778,6 +790,21 @@ export class WispActor implements Actor {
       this.orbitDir = this.orbitDir === 1 ? -1 : 1; // blocked: circle the other way
       if (battleOf(ctx.level, this.groupId)?.acts?.length) this.sightShut = true;
     }
+  }
+  /** In a battle of acts: true when no other enemy in this battle is currently able to press the player
+   *  (alive, arrived in the open act, alert, and visibly present — not mid-rise, dissolved, or in a portal).
+   *  Uses only existing actor/battle state: 0 rays, 0 searches, 0 allocations. */
+  private aloneAbleToPress(ctx: SimContext): boolean {
+    if (!battleOf(ctx.level, this.groupId)?.acts?.length) return false;
+    for (const a of ctx.actors) {
+      if (a === this || !isEnemyActor(a) || a.groupId !== this.groupId || !a.alive()) continue;
+      if (standsBy(ctx.physics, a)) continue;
+      if (a.awareness() !== 'alert') continue;
+      const v = a.view();
+      if ((v.presence ?? 1) < 0.99 || v.anim === 'rise' || v.anim === 'dissolve' || v.anim === 'portal') continue;
+      return false;
+    }
+    return true;
   }
   /** (the garden) A PLACE AMONG THOSE WHO PRESS HIM: asked for while it is ready to charge, or is near him. Null: it has one, or there is no limit;
    *  else the ring in which it holds off. (Between two charges, out there, it asks for none: it would only keep a red from his.) */
