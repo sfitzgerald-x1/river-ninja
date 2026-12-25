@@ -7,9 +7,9 @@ import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { box3, distXZ, forwardFromYaw } from '../../core/math';
 import { bodyBox } from '../../core/physics';
-import { findAssassinationTarget, isMajorEnemy } from '../shared/perception';
+import { findAssassinationTarget, findBackstabTarget, isMajorEnemy } from '../shared/perception';
 import { deliverHit, makeHit } from '../shared/damage';
-import { AMBUSH, HEAVY, KNOCKDOWN } from '../shared/tuning';
+import { AMBUSH, COMBAT, DROP, HEAVY, KNOCKDOWN } from '../shared/tuning';
 import { alertOn as alertPhantom, flatLevel as phantomLevel, setup as setupPhantom, spawn as phantomSpawn, zone } from '../phantom/testkit';
 import { squadFor } from '../enemies';
 import type { HeavyActor } from './heavy';
@@ -33,12 +33,13 @@ const behind = (h: HeavyActor, d = 1.5) => {
 };
 
 describe('heavy: a MAJOR — no assassination, an AMBUSH instead', () => {
-  it('isMajorEnemy, no prompt (findAssassinationTarget) even sneaking right behind it', () => {
+  it('isMajorEnemy: sneaking right behind it offers a backstab, never an assassination', () => {
     const w = setup([spawn(301, at(0, 0, 8), 0)], at(0, 0, 6.6), flatLevel(), 0);
     w.run(0.3, scriptedInput(['sneak']));
     const h = w.heavies[0];
     expect(isMajorEnemy(h)).toBe(true);
     expect(findAssassinationTarget(w.ctx(), w.player)).toBeNull();
+    expect(findBackstabTarget(w.ctx(), w.player)).toBe(h);
   });
   it(`the first hit from behind while unaware: × ${AMBUSH.damageMul} damage and a poise break (its stagger); once per unaware period`, () => {
     const w = setup([spawn(301, at(0, 0, 8), 0)], at(0, 0, 0), flatLevel(), Math.PI);
@@ -71,6 +72,57 @@ describe('heavy: a MAJOR — no assassination, an AMBUSH instead', () => {
     drop.run(0.05);
     expect(hitAt(drop, drop.heavies[0], { kind: 'drop', damage: 20, poise: 30, heavy: true }).damage).toBeCloseTo(20 * HEAVY.damageTaken * AMBUSH.damageMul, 9);
   });
+});
+
+describe('heavy: the backstab raises only the stealth light, never lowers an ambush', () => {
+  const light = COMBAT.swipes[0];
+  const floor = 3 * light.damage * HEAVY.damageTaken;
+  function open(degrees = 0, sneaking = true) {
+    const a = degrees * Math.PI / 180;
+    const w = setup([spawn(301, at(0, 0, 0), 0)], at(1.5 * Math.sin(a), 0, -1.5 * Math.cos(a)), flatLevel());
+    w.run(0.1, scriptedInput(sneaking ? ['sneak'] : [])); // settle on the ground before checking the published gait
+    expect(w.player.stealth().sneaking).toBe(sneaking);
+    const h = w.heavies[0];
+    expect(h.awareness()).toBe('unaware');
+    return { w, h };
+  }
+  for (const mode of ['sneak', 'phase', 'started']) {
+    it(`${mode}: 3× armoured light, immediate alert, normal ambush stagger; no repeat while alert`, () => {
+      const { w, h } = open(0, mode === 'sneak');
+      if (mode === 'phase') w.player.stealth = () => ({ sneaking: false, phased: true, hidden: true, noiseRadius: 0 });
+      const hit = makeHit(w.player, h, { kind: 'swipe', damage: light.damage, poiseDamage: light.poise, knockback: 0 });
+      if (mode === 'started') hit.backstab = true; // concealment already ended during the swing
+      const r = deliverHit(w.ctx(), h, hit);
+      expect(r.damage).toBeCloseTo(floor, 9);
+      expect(r.staggered).toBe(true);
+      expect(h.guardBroken()).toBe(true);
+      expect(h.awareness()).toBe('alert');
+      expect(findBackstabTarget(w.ctx(), w.player)).toBeNull();
+      expect(deliverHit(w.ctx(), h, hit).damage).toBeCloseTo(light.damage * HEAVY.damageTaken * HEAVY.staggeredTaken, 9);
+    });
+  }
+  it('75° off his back: still a ×2 ambush, outside the 70° prompt and damage floor', () => {
+    const { w, h } = open(75);
+    expect(findBackstabTarget(w.ctx(), w.player)).toBeNull();
+    const r = hitAt(w, h, { kind: 'swipe', damage: light.damage });
+    expect(r.damage).toBeCloseTo(light.damage * HEAVY.damageTaken * AMBUSH.damageMul, 9);
+    expect(r.staggered).toBe(true);
+  });
+  for (const [name, kind, damage, heavy] of [
+    ['strong third swipe', 'swipe', COMBAT.swipes[2].damage, true],
+    ['charged spin', 'spin', COMBAT.spin.damageMax, true],
+    ['boosted light', 'swipe', 20, false],
+    ['low drop', 'drop', DROP.directDamageMin, true],
+    ['high drop', 'drop', DROP.directDamageMax, true],
+    ['edge of shockwave', 'drop', DROP.waveDamageMin, false],
+  ] as const) {
+    it(`${name}: unchanged double damage and poise break`, () => {
+      const { w, h } = open(kind === 'drop' ? 180 : 0);
+      const r = hitAt(w, h, { kind, damage, heavy, poise: 1 });
+      expect(r.damage).toBeCloseTo(damage * HEAVY.damageTaken * AMBUSH.damageMul, 9);
+      expect(r.staggered).toBe(true);
+    });
+  }
 });
 
 describe('heavy: the LEG SWEEP (slide attack)', () => {

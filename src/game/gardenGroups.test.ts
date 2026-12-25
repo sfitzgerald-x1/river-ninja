@@ -698,8 +698,8 @@ describe("the garden's four seasons in the game (seed 1)", () => {
         p.step();
         if (garden.entrance.active || k % 10 !== 9) continue;
         const others = new Set(([1, 2, 3, 4] as Season[]).filter((g) => g !== won + 1).flatMap((g) => p.stage.entrances[g].map((e) => e.id))), up = p.living(p.sim.actors.filter((q) => q.faction === 'enemy' && !others.has(q.id)).map((q) => q.id));
-        // (the sorcerer slips away from a blade, but not from a silent kill)
-        if (up.length === 1 || k % 90 === 89) for (const id of up.slice(0, 3)) if (p.stage.classOf(id) !== 'sorcerer') p.strike(id); else deliverHit(p.sim.context(emptyInput(), FIXED_DT), p.enemy(id)!, makeHit(p.player, p.enemy(id)!, { kind: 'assassination', damage: 999, knockback: 0, heavy: true }));
+        // The sorcerer evades blades but can be hit by a shuriken mid-cast.
+        if (up.length === 1 || k % 90 === 89) for (const id of up.slice(0, 3)) if (p.stage.classOf(id) !== 'sorcerer') p.strike(id); else deliverHit(p.sim.context(emptyInput(), FIXED_DT), p.enemy(id)!, makeHit(p.player, p.enemy(id)!, { kind: 'shuriken', damage: 999, knockback: 0 }));
       }
       expect([short, garden.wonSeasons, seen > 4], `season ${won + 1}, ${p.state()}, left ${p.living(p.came.map((q) => q.id)).map((id) => `${id} ${p.enemy(id)!.hp()} (${p.enemy(id)!.pos.x.toFixed(0)}, ${p.enemy(id)!.pos.z.toFixed(0)})`).join('; ')}; he (${p.player.pos.x.toFixed(0)}, ${p.player.pos.z.toFixed(0)}); keeper ${p.stage.entrances[(won + 1) as Season].map((e) => `${e.id} ${p.enemy(e.id)?.hp()}`)}; came ${p.came.length}`).toEqual([[], won + 1, true]);
       if (won === 3) expect(garden.upcoming(), 'all four won').toEqual([]);

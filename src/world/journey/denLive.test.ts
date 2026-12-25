@@ -535,16 +535,22 @@ describe('the den, seed 1, all three switches on', () => {
   });
 
   // ------------------------------------------------------------------------------------------------ how it begins
-  // (the berserker is of those nobody can assassinate)
-  it.each([[RONIN, 'struck'], [RONIN, 'assassinated'], [SORCERER, 'struck'], [SORCERER, 'assassinated'], [BERSERKER_ID, 'struck']] as [number, string][])("%i is %s before it begins: the others are awake within 0.5 s, the first warning comes in the player's view, and the berserker's only after 0.5 s of him", (id, how) => {
+  // No keeper has an assassination prompt. A rear swipe or direct drop still starts the fight when evaded.
+  it.each([[RONIN, 'struck'], [SORCERER, 'struck'], [BERSERKER_ID, 'struck'], [RONIN, 'approached from behind'], [SORCERER, 'approached from behind'], [RONIN, 'attacked from above'], [SORCERER, 'attacked from above']] as [number, string][])("%i is %s before it begins: the others are awake within 0.5 s, the first warning comes in the player's view, and the berserker's only after 0.5 s of him", (id, how) => {
     const f = den(at(TRAIL), { whole: true });
     f.run(0.5); // (the battle has seen all three alive)
     const him = f.foe(id), back = forwardFromYaw(him.yaw);
     expect(f.living().map((a) => a.awareness()), 'nobody knows of him').toEqual(['unaware', 'unaware', 'unaware']);
-    f.put(at([him.pos.x - back.x * 1.6, him.pos.z - back.z * 1.6]), him.pos);
+    const evaded = how !== 'struck', side = evaded || id === BERSERKER_ID ? -1.6 : 1.6;
+    f.put(at([him.pos.x + back.x * side, him.pos.z + back.z * side]), him.pos);
     expect(on(f.player.pos)).toBe(true);
-    const n = f.log.length, r = f.hit(id, how === 'struck' ? {} : { kind: 'assassination' }, how === 'struck' ? 10 : 9999);
-    expect(r.applied, 'it counts').toBe(true);
+    expect(him.canBeAssassinatedBy?.(f.player)).toBe(false);
+    const n = f.log.length, r = how === 'attacked from above' ? f.hit(id, { kind: 'drop', heavy: true }, 40) : f.hit(id);
+    if (evaded) {
+      expect(r).toMatchObject({ evaded: true, applied: false, killed: false, damage: 0 });
+      if (id === RONIN) expect(him.view().anim, 'he leaps clear').toBe('jump');
+      else expect(him.view().presence, 'he vanishes').toBeDefined();
+    } else expect(r.applied, 'it counts').toBe(true);
     const t0 = f.sim.time, others = THREE.filter((q) => q !== id);
     let awake = NaN;
     const nearest = () => f.living().filter((a) => !standsBy(f.sim.physics, a)).sort((a, b) => distXZ(a.pos, f.player.pos) - distXZ(b.pos, f.player.pos))[0];
@@ -555,8 +561,9 @@ describe('the den, seed 1, all three switches on', () => {
     });
     const first = f.tells[0], his = f.tells.find((q) => q.id === BERSERKER_ID);
     console.log(`DEN LIVE the ${NAME[id]} ${how} first (${f.foe(id).hp() > 0 ? `he lives, ${f.foe(id).hp()} of ${f.foe(id).maxHp()}` : 'dead'}): the others awake after ${Number.isNaN(awake) ? '-' : awake.toFixed(2)} s; first warning ${first ? `the ${NAME[first.id]}'s after ${s1(first.t - t0)} s, ${first.inView ? 'in view' : 'OUT OF VIEW'}` : 'none in 15 s'}; the berserker's ${his ? `after ${s1(his.t - t0)} s, seen for ${s1(his.seen)} s` : 'none'}`);
-    expect(f.log.slice(n).some((e) => e.type === 'hit' && e.p.targetId === id), 'the blow is a hit').toBe(true);
-    expect(awake).toBeLessThanOrEqual(0.5 + FIXED_DT);
+    expect(f.log.slice(n).some((e) => e.type === 'hit' && e.p.targetId === id), 'only a landed blow emits a hit').toBe(!evaded);
+    // Keep the same 0.5 s + one observation step bound; 31 ticks accumulate ~1e-15 s of roundoff.
+    expect(awake).toBeLessThanOrEqual(0.5 + FIXED_DT + 1e-9);
     expect(first, 'somebody attacks').toBeDefined();
     expect(first.t - t0, 'a moment of quiet').toBeGreaterThanOrEqual(0.5);
     expect(first.inView).toBe(true);

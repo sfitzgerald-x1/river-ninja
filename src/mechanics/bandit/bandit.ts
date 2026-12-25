@@ -26,7 +26,7 @@ import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, type Mec
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { boxInWedge, clearPath, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround, supportOnCap } from '../shared/kinematics';
-import { assassinationOpening, investigatingAssassination, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
+import { assassinationOpening, investigatingAssassination, inRearArc, isMajorEnemy, REAR_STARTLE, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
 import { denseDepth, denseSpeed } from '../shared/growth';
 import { applySeparation } from '../shared/separation';
 import { clearStarGuard, makeStarGuard, starEvadeView, underStarRule, type StarEvasion, type StarGuard, type StarThrow } from '../shared/starGuard';
@@ -565,6 +565,9 @@ export class BanditActor implements EnemyActor, HoldMember {
   private lastKnownRank = -1;
   private stim: Vec3 | null = null;
   private suspPause = 0;
+  private startleUntil = 0;
+  rearInquiry?: 'heard' | 'seen';
+  private sprung = false;
   private suspTime = 0;
   private seatedSusp = 0;
   private arrived = false;
@@ -645,7 +648,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   updateCount = 0;
   private vaultAborted = false;
   /** The AMBUSH: its road trigger, whether it still lies in wait, and the spring (rise until, no strike before). */
-  private readonly ambush: { at: Vec3; radius: number } | null;
+  private readonly ambush: { at: Vec3; radius: number; keen?: true } | null;
   private readonly ambushHome: Vec3;
   protected lurking: boolean;
   /** The player found it (within ambushFound; kept while within ambushFoundKeep): passive, and the opening. */
@@ -722,7 +725,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.rng = new Rng((Math.imul(spawn.id, 2246822519) ^ 0xba4d) >>> 0);
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
     this.variance = classVariance(spawn.id);
-    this.ambush = spawn.ambush ? { at: { ...spawn.ambush.at }, radius: spawn.ambush.radius } : null;
+    this.ambush = spawn.ambush ? { at: { ...spawn.ambush.at }, radius: spawn.ambush.radius, keen: spawn.ambush.keen } : null;
     this.ambushHome = { ...spawn.pos };
     this.lurking = !!this.ambush;
     this.letGo = spawn.letGo ? { post: spawn.letGo.post, gap: spawn.letGo.gap } : null; // LETS GO
@@ -757,7 +760,11 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** Like every light enemy: unaware (or suspicious) — or the attacker PHASED (it cannot perceive him) — sneaking
    *  behind it or plunging from above kills it. */
   canBeAssassinatedBy(attacker: Actor): boolean {
-    return this.alive() && this.action !== 'vault' && (isUnawareForAssassination(this.aware) || isPhased(attacker)) && assassinationOpening(attacker, this) !== null;
+    return this.openToApproach(attacker, true) && assassinationOpening(attacker, this) !== null;
+  }
+  openToApproach(attacker: Actor, contact = false): boolean {
+    if (this.lurking && !contact) return false; // a distant cue must not give the ambush away
+    return this.alive() && this.action !== 'vault' && ((!this.sprung && isUnawareForAssassination(this.aware)) || isPhased(attacker));
   }
   isSeated(): boolean {
     return this.seated;
@@ -798,6 +805,8 @@ export class BanditActor implements EnemyActor, HoldMember {
   private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
     if (this.aware === level) return;
     this.aware = level;
+    if (level !== 'suspicious') { this.startleUntil = 0; this.rearInquiry = undefined; }
+    if (level === 'unaware') this.sprung = false;
     this.goingHome = false; // LETS GO (startHome sets it again after this)
     if (level === 'unaware') this.cutAt = null;
     this.dropHome(); // (whatever it has noticed, or lost: a walk home begins afresh)
@@ -1267,13 +1276,17 @@ export class BanditActor implements EnemyActor, HoldMember {
     // the trigger's occupancy is sampled FIRST, whatever else this lurker does this tick (K-RESUME.2): after a re-arm,
     // every tick the player spends outside the trigger counts as the exit an entry needs
     const inside = distXZ(p.pos, this.ambush.at) <= this.ambush.radius && Math.abs(p.pos.y - this.ambush.at.y) <= BANDIT_AI.ambushBand;
-    if (!inside && this.squad) needExitGroups.delete(this.squad);
+    if (!inside && this.squad && needExitGroups.has(this.squad)) {
+      // On respawn the whole group must lose sight once, not just leave the smaller road circle.
+      if (!this.ambush.keen || !this.waitingMates(ctx, p.pos).some(m => m.keenSight(ctx, p))) needExitGroups.delete(this.squad);
+    }
     if (this.apart(ctx, p)) return;
     this.updateFound(p.pos);
     // in DENSE growth his gait decides (perception.ts springsWaiting, every class's rule): one he has found still notices
     // him from the front, or hears him run
     const dense = denseDepth(ctx, p.pos) > 0;
-    if (this.found && !(dense && sensesWaiting(ctx, p, this, BANDIT.hearingMul))) return;
+    const noticed = this.keenSight(ctx, p);
+    if (this.found && !noticed && !(dense && sensesWaiting(ctx, p, this, BANDIT.hearingMul))) return;
     // its group already sprang (it was found meanwhile, or it lay elsewhere): it joins now
     if (this.squad && sprungGroups.has(this.squad)) {
       this.spring(ctx, ctx.time);
@@ -1281,8 +1294,16 @@ export class BanditActor implements EnemyActor, HoldMember {
     }
     // re-armed after the player's death: an entry counts only once he has been outside the trigger
     if (this.squad && needExitGroups.has(this.squad)) return;
-    const cause = dense ? springsWaiting(ctx, p, inside, this.waitingMates(ctx, p.pos), BANDIT.hearingMul) : inside ? 'circle' : null;
+    // A sneak depends on their eyes, not the circle: behind their backs or screened by cane is safe.
+    const road = inside && !(this.ambush.keen && stealthOf(p).sneaking);
+    const cause = noticed ? 'noticed' : dense ? springsWaiting(ctx, p, road, this.waitingMates(ctx, p.pos), BANDIT.hearingMul) : road ? 'circle' : null;
     if (cause) this.springGroup(ctx, null, cause);
+  }
+  private keenSight(ctx: SimContext, p: Actor): boolean {
+    return !!this.ambush?.keen && distXZ(this.pos, p.pos) <= 12.5 && canSee(ctx, this, p, {
+      range: 12, halfAngleDeg: 105, denseReveal: 4, eyeHeight: BANDIT_AI.eyeHeight,
+      upDeg: NINJA.visionUpDeg, downDeg: NINJA.visionDownDeg,
+    }).seen;
   }
   /** The group's bandits still lying in wait, found or not, every one's discovery refreshed for his position first (so the
    *  answer does not depend on update order). */
@@ -1340,7 +1361,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.squad.ambushSpot = sensed ? { ...p!.pos } : null;
     if (p && p.alive()) for (const m of members) if (m.lurking && m !== struck) {
       m.updateFound(p.pos);
-      if (sensed && sensesWaiting(ctx, p, m, BANDIT.hearingMul)) m.found = false;
+      if (sensed && (m.keenSight(ctx, p) || sensesWaiting(ctx, p, m, BANDIT.hearingMul))) m.found = false;
     }
     ctx.events.emit('ambush', { groupId: this.groupId, pos: c, duration: BANDIT_AI.ambushRise });
     for (const m of members) if (m.lurking && !m.found) m.spring(ctx, ctx.time);
@@ -1348,6 +1369,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** This ambusher rises (the tell), its first strike starting no sooner than ambushNoStrike after `eventAt`. */
   private spring(ctx: SimContext, eventAt: number): void {
     if (!this.lurking || this.dead) return;
+    this.sprung = true;
     this.lurking = false;
     this.found = false;
     this.riseFrames = Math.max(1, Math.round(BANDIT_AI.ambushRise / FIXED_DT));
@@ -2193,6 +2215,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (tracked && this.aware !== 'alert' && !this.lurking && this.action !== 'vault') this.becomeAlert(ctx, 'boss', p.pos);
     if (s.seen) {
       this.seen = true;
+      if (this.rearInquiry) this.rearInquiry = 'seen';
       this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * dt);
       this.sinceSeen = 0;
       this.know(p.pos, ctx.time);
@@ -2213,7 +2236,13 @@ export class BanditActor implements EnemyActor, HoldMember {
       case 'suspicious':
         if (this.meter >= 1) this.becomeAlert(ctx, 'sight', p.pos);
         else if (s.seen && this.meter >= NINJA.suspiciousAt) this.becomeSuspicious(ctx, p.pos, 'sight');
-        else if (this.heard) this.becomeSuspicious(ctx, p.pos, 'noise');
+        else if (this.heard) {
+          if (this.aware === 'unaware' && !s.seen && inRearArc(this, p) && !isMajorEnemy(this)) {
+            this.startleUntil = ctx.time + REAR_STARTLE;
+            this.rearInquiry = 'heard';
+          }
+          this.becomeSuspicious(ctx, p.pos, 'noise');
+        }
         else this.discoverBodies(ctx);
         break;
       case 'alert':
@@ -2636,6 +2665,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (this.rearm) {
       this.rearm = false;
       this.lurking = true;
+      this.sprung = false;
       this.found = false;
       return;
     }
@@ -2656,6 +2686,13 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.lookSide = this.rng.chance(0.5) ? 1 : -1;
   }
   private investigate(ctx: SimContext): void {
+    if (this.startleUntil) {
+      if (this.seen && ctx.player) this.stim = { ...ctx.player.pos };
+      else if (ctx.time + 1e-9 < this.startleUntil) { this.wantYaw = this.yaw; return; }
+      // He cannot turn while seated. Don't stack another second of waiting on the rear hesitation.
+      if (this.seated) this.standUp(ctx.time);
+      this.startleUntil = 0;
+    }
     const stim = this.bodyAt ?? this.stim ?? this.pos;
     if (this.seated) {
       // seated: it turns its head; it stands up only if the suspicion lasts

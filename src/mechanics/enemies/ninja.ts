@@ -16,7 +16,7 @@ import { deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge,
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround, supportOnCap } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { isPlayerActor } from '../shared/player';
-import { inPicture, assassinationOpening, investigatingAssassination, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
+import { inPicture, assassinationOpening, investigatingAssassination, inRearArc, REAR_STARTLE, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
 import { denseDepth } from '../shared/growth';
 import { chestOf, yawToward } from '../shared/targeting';
 import { clearStarGuard, makeStarGuard, starEvadeView, type StarEvasion, type StarThrow } from '../shared/starGuard';
@@ -426,6 +426,9 @@ export class NinjaActor implements EnemyActor {
   private lastKnownRank: number = KNOW.relayed;
   private stim: Vec3 | null = null;
   private suspPause = 0;
+  private startleUntil = 0;
+  rearInquiry?: 'heard' | 'seen';
+  private sprung = false;
   private suspTime = 0;
   private arrived = false;
   private lookT = 0;
@@ -685,7 +688,11 @@ export class NinjaActor implements EnemyActor {
   }
   canBeAssassinatedBy(attacker: Actor): boolean {
     // PHASE (plan §11.7): a phased attacker cannot be perceived — a light blade may be assassinated whatever its awareness
-    return this.alive() && !this.isDown() && (isUnawareForAssassination(this.awareness()) || isPhased(attacker)) && assassinationOpening(attacker, this) !== null;
+    return this.openToApproach(attacker, true) && assassinationOpening(attacker, this) !== null;
+  }
+  openToApproach(attacker: Actor, contact = false): boolean {
+    if (this.lurking && !contact) return false; // a distant cue must not give the ambush away
+    return this.alive() && !this.isDown() && ((!this.sprung && isUnawareForAssassination(this.awareness())) || isPhased(attacker));
   }
 
   debug(): NinjaDebug {
@@ -733,6 +740,8 @@ export class NinjaActor implements EnemyActor {
   private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
     if (this.aware === level) return;
     this.aware = level;
+    if (level !== 'suspicious') { this.startleUntil = 0; this.rearInquiry = undefined; }
+    if (level === 'unaware') this.sprung = false;
     this.wayHome = null;
     this.squad?.setStirred(this.id, level !== 'unaware'); // (E-SLEEP: a stirred member keeps its whole squad awake)
     this.episodeReason = reason;
@@ -1737,6 +1746,8 @@ export class NinjaActor implements EnemyActor {
     }
     if (s.seen) {
       this.seen = true;
+      if (this.rearInquiry) this.rearInquiry = 'seen';
+      if (this.startleUntil) { this.startleUntil = 0; this.stim = { ...p.pos }; }
       this.sawAt = ctx.time;
       this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * dt);
       // REAPPEARANCE (v4.1 S5b): an alert blade that had LOST him to his STEALTH (phased / hidden, beyond the tracking
@@ -1767,7 +1778,13 @@ export class NinjaActor implements EnemyActor {
       case 'suspicious':
         if (this.meter >= 1) this.becomeAlert(ctx, 'sight', p.pos, p.vel, KNOW.sight);
         else if (s.seen && this.meter >= NINJA.suspiciousAt) this.becomeSuspicious(ctx, p.pos, 'sight');
-        else if (this.heard) this.becomeSuspicious(ctx, p.pos, 'noise');
+        else if (this.heard) {
+          if (this.aware === 'unaware' && !s.seen && inRearArc(this, p)) {
+            this.startleUntil = ctx.time + REAR_STARTLE;
+            this.rearInquiry = 'heard';
+          }
+          this.becomeSuspicious(ctx, p.pos, 'noise');
+        }
         break;
       case 'alert':
         if (!s.seen && this.heard) {
@@ -2526,6 +2543,7 @@ export class NinjaActor implements EnemyActor {
             // E-RESUME: back in its hide — it lies in wait again (unsprung, unfound)
             this.rearm = false;
             this.lurking = true;
+            this.sprung = false;
             this.found = false;
             this.seated = false;
           }
@@ -2588,6 +2606,8 @@ export class NinjaActor implements EnemyActor {
 
   private investigate(ctx: SimContext): void {
     this.role = 'investigate';
+    if (ctx.time + 1e-9 < this.startleUntil) { this.wantYaw = this.yaw; return; }
+    this.startleUntil = 0;
     const stim = this.stim ?? this.pos;
     if (this.seated) {
       // seated: it only turns to look (stays sitting); it stands up if the suspicion lasts NINJA_AI.sitStandAfter
@@ -4307,6 +4327,7 @@ export class NinjaActor implements EnemyActor {
     if (!this.lurking || this.dead || this.admission === 'inert' || this.retired) return;
     this.lurking = false;
     this.found = false;
+    this.sprung = true;
     this.springKnow = know ? { ...know } : null;
     this.riseFrames = Math.max(1, Math.round(NINJA_AI.ambushTell / FIXED_DT));
     this.springTime = ctx.time;

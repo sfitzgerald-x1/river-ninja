@@ -24,6 +24,8 @@ import { assassinationNoise } from './perception';
  *    poiseOf(hit) from the pool — independent of HP resistance (never scaled by damageTakenMul).
  */
 export interface MechanicsHitInfo extends HitInfo {
+  /** First swipe on the target named when a sneak or Phase backstab began. The attack itself breaks concealment. */
+  backstab?: true;
   /**
    * ASK, DON'T HIT: deliver the hit through every gate as usual, but if the receiver WOULD TAKE it, it applies nothing
    * and answers `withheld` (no damage, no stagger, no knockback, no event). Every refusal runs exactly as for a real hit

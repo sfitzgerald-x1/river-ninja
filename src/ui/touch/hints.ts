@@ -11,6 +11,7 @@ export function usesTouchControls(hud: TouchHud) { return hud.touchControls === 
 /** A committed windup owns release. Otherwise show exactly the opportunity Combat offers. */
 export function swordFace({ chargeStage, affordances, prompt }: Pick<TouchHud, 'chargeStage' | 'affordances' | 'prompt'>): SwordFace {
   if (chargeStage) return chargeStage;
+  if (affordances?.includes('backstab')) return 'backstab';
   if (affordances?.includes('plunge') || affordances?.includes('dropAttack')) return 'plunge';
   if (affordances?.includes('assassinate') || prompt === 'Assassinate') return 'assassinate';
   if (affordances?.includes('finish')) return 'finish';
@@ -57,7 +58,9 @@ export class CombatHints {
   private readonly word: Element;
   private readonly arc: Element;
 
-  get contextual() { return this.face === 'assassinate' || this.face === 'finish' || this.face === 'plunge'; }
+  get contextual() {
+    return this.face === 'assassinate' || this.face === 'backstab' || this.face === 'finish' || this.face === 'plunge';
+  }
 
   constructor(private button: HTMLButtonElement, private sword: HTMLButtonElement) {
     this.mark = sword.querySelector('.mark')!;

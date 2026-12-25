@@ -35,7 +35,6 @@ import type { Box3, Vec3 } from '../../../core/math';
 import { angleDiff, clamp, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../../core/math';
 import { bodyBox, type Body } from '../../../core/physics';
 import { hazardAt, Steering } from '../../enemies';
-import { isAmbushHit } from '../../heavy/ambush';
 import { fireLeavesPath } from '../../shared/firepath';
 import { blinkSpotOk, findPortal, gateSideOf, handoffGapFor, safePointNear, type Blinker } from '../../ronin/blink';
 import { wardClearOf } from '../../phantom';
@@ -50,7 +49,7 @@ import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop, onCapAt } f
 import { canSee, stealthOf } from '../../shared/perception';
 import { applySeparation, passesThroughBodies } from '../../shared/separation';
 import { yawToward } from '../../shared/targeting';
-import { ABILITY, AMBUSH, COMBAT, EMPRESS, FIRE, MOVE, NINJA, SHOGUN_MASTER as M } from '../../shared/tuning';
+import { ABILITY, COMBAT, EMPRESS, FIRE, MOVE, NINJA, SHOGUN_MASTER as M } from '../../shared/tuning';
 import { emitGroundTellEnd, LIT_FLARE as LINE_LIT_FLARE, nextTellId } from '../groundTells';
 import { DEPTH, swipeTiming, type SwipeEventExtra } from '../../combat/depth';
 /** The player's swing as combat's `swipe` event publishes it (+ depth's extra: the riposte flag; sprint / slide: `kind`). */
@@ -444,7 +443,6 @@ export class ShogunMaster implements BossActor {
   private rushPair: 0 | 1 | 2 = 0;
   private presence = 1;
   private exposedT = 0;
-  private ambushUsed = false;
   private defeatedSent = false;
   private deadTime = 0;
   private anim: AnimState = 'idle';
@@ -692,7 +690,7 @@ export class ShogunMaster implements BossActor {
     return this.engaged || this.state === 'waiting' ? ('alert' as const) : ('unaware' as const);
   }
   canBeAssassinatedBy(_attacker: Actor): boolean {
-    return false; // a major: AMBUSH instead
+    return false; // boss: immune to assassination and stealth ambush
   }
   bossInfo() {
     // (stage: the HUD's two bars — 1 from engagement, 2 from the breaking tick; maxHp() is then stage 2's pool)
@@ -1048,9 +1046,7 @@ export class ShogunMaster implements BossActor {
       return { applied: false, damage: 0, killed: false, ...(MASTER_AI.hallOnly.cue === 'guard' ? { deflected: true as const } : null) };
     }
     const levitating = this.state === 'levitate' || this.state === 'cast';
-    const ambush = this.state === 'dormant' && !this.ambushUsed && isAmbushHit(ctx, this, hit);
-    if (ambush) this.ambushUsed = true;
-    // a major is never assassinated: such a hit is a sword finisher
+    // boss: never assassinated and immune to stealth AMBUSH; such a hit is a sword finisher
     const asFinisher = hit.kind === 'assassination';
     const raw = asFinisher ? COMBAT.swipes[2].damage : hit.damage;
     const heavyish = asFinisher || hit.heavy || hit.kind === 'drop' || hit.kind === 'spin' || (hit.kind === 'fire' && poiseOf(hit) > 0);
@@ -1062,7 +1058,7 @@ export class ShogunMaster implements BossActor {
     const plantOpen = this.state === 'rush' && this.rushCutK >= MASTER_AI.rushCut.contactTick;
     const inOpening = this.breaking || this.state === 'recover' || this.state === 'stagger' || this.state === 'stun' || this.state === 'fall' || this.exposed() || plantOpen;
     const cracked = this.stage === 2 && !inOpening ? MASTER_AI.stage2.outsideOpening : 1;
-    const mul = (this.exposed() ? 1.25 : 1) * (ambush ? AMBUSH.damageMul : 1) * armourMul(hit, M.damageTakenMul) * open * cracked; // the heavy stroke / launcher pierce his armour
+    const mul = (this.exposed() ? 1.25 : 1) * armourMul(hit, M.damageTakenMul) * open * cracked; // the heavy stroke / launcher pierce his armour
     // (the stages) the armour break's kneel: hits land on stage 2's pool, at most kneelCapFrac of it in all
     const amount = this.breaking && this.state === 'stagger' ? Math.min(raw * mul, Math.max(0, MASTER_AI.stages.kneelCapFrac * this.health.max - this.kneelDealt)) : raw * mul;
     const r = this.health.damage(amount);
@@ -1093,7 +1089,7 @@ export class ShogunMaster implements BossActor {
     const shadowStrike = ctx.time <= this.phasedUntil;
     let staggered = false;
     if (heavyish && !shadowStrike && this.state !== 'stagger' && this.state !== 'stun') {
-      this.poise -= (asFinisher ? COMBAT.swipes[2].poise : poiseOf(hit)) * (ambush ? AMBUSH.bossPoiseMul : 1);
+      this.poise -= asFinisher ? COMBAT.swipes[2].poise : poiseOf(hit);
       if (this.poise <= 0) {
         this.poise = 0;
         this.cancelAttack(ctx);

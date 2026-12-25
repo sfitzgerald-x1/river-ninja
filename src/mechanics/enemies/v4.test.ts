@@ -793,6 +793,7 @@ describe('v4.2 — real activation with the REAL player + combat kit (main PR #6
       const zb = w.player.pos.z + 4.2;
       n.pos = { x: w.player.pos.x, y: 0, z: zb }; // (≈ −9.74: the water's edge 0.8 m behind its back)
       n.vel = { x: 0, y: 0, z: 0 };
+      n.yaw = Math.PI; // Face the runner: a press at an unaware back at 4.2 m now queues an assassination.
       // the knockback the receiver actually got
       let kb: { x: number; y: number; z: number } | null = null;
       const recv = n.receiveHit.bind(n);

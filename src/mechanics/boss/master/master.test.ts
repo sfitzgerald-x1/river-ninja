@@ -10,7 +10,7 @@ import { box3, distXZ, Rng } from '../../../core/math';
 import { bodyBox } from '../../../core/physics';
 import { deliverHit, makeHit } from '../../shared/damage';
 import { fireField } from '../../shared/fire';
-import { ABILITY, AMBUSH, SHOGUN_MASTER as M } from '../../shared/tuning';
+import { ABILITY, SHOGUN_MASTER as M } from '../../shared/tuning';
 import { MASTER_AI, MH, MR, type ShogunMaster } from './master';
 import { at, engage, pastEngageBeat, HALL, MASTER_ID, masterSpawn, PILLARS, setup, setupReal, solid, templeHall, type World, pastPostRoar } from './testkit';
 
@@ -526,14 +526,14 @@ describe('the player\'s abilities (stand-ins)', () => {
 });
 
 describe('ambush, lifecycle, determinism, cost', () => {
-  it(`AMBUSH: the first hit from behind while dormant: × ${AMBUSH.damageMul} damage and × ${AMBUSH.bossPoiseMul} poise, once; never assassinated`, () => {
+  it('immune to stealth ambush and assassination: first hit from behind while dormant deals ordinary damage and poise', () => {
     const w = setup(at(0, 0, -24), masterSpawn(at(0, 0, 6), Math.PI)); // outside the hall: he stays dormant
     w.run(0.05);
     Object.assign(w.player.pos, { x: 0, y: 0, z: 7.5 }); // then behind him (he faces −Z)
     expect(w.master.canBeAssassinatedBy(w.player)).toBe(false);
     const r = hit(w, { damage: 10, poise: 10, heavy: true });
-    expect(r.damage).toBeCloseTo(10 * AMBUSH.damageMul, 6);
-    expect(w.master.poise).toBeCloseTo(M.poise - 10 * AMBUSH.bossPoiseMul, 6);
+    expect(r.damage).toBeCloseTo(10, 6);
+    expect(w.master.poise).toBeCloseTo(M.poise - 10, 6);
     expect(hit(w, { damage: 10 }).damage).toBeCloseTo(10, 6);
   });
   it('bossEngaged on each engagement, bossDisengaged + a full reset on the leash, bossDefeated once', () => {

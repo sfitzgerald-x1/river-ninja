@@ -15,6 +15,7 @@ import { createCombatKit } from './kit';
 import { STRIKE_PROGRESS } from './playerCombat';
 import { canThrowIn, type MotorDirective, type MotorView } from '../shared/player';
 import { LOCK_SWITCH_MARGIN } from './lockOn';
+import { createPlayer } from '../player';
 import { AT, dummy, makeArena, stepAt, useDepth, wall } from './testing';
 import { DEPTH, stepVelocity, swipeTiming, type SwipeRhythm } from './depth';
 import { createShuriken } from './shuriken';
@@ -596,14 +597,22 @@ describe('shuriken', () => {
 describe('assassination', () => {
   const behind = (o: Partial<DummyOptions> = {}) => arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.8), { awareness: 'unaware', yaw: 0, hp: 30, ...o })]);
 
-  it('from behind requires sneaking: standing behind = swipe; sneaking behind = kill (emits assassinate before hit)', () => {
-    const s = behind();
+  it('from behind works standing or sneaking on an unaware target (C); alert target behind = swipe; emits assassinate before hit', () => {
+    const s = behind({ awareness: 'alert' });
     s.settle();
     s.tap('attack');
     s.step(emptyInput(), 10);
     expect(s.events('assassinate')).toHaveLength(0);
     expect(s.events('swipe')).toHaveLength(1);
-    expect(s.ds[0].awareness()).toBe('alert');
+
+    const u = behind();
+    u.settle();
+    expect(u.kit.combat.hud().prompt).toBe('Assassinate');
+    u.clear();
+    u.tap('attack');
+    expect(u.ds[0].alive()).toBe(false);
+    expect(u.events('assassinate')).toHaveLength(1);
+    expect(u.events('swipe')).toHaveLength(0);
 
     const w = behind();
     w.settle();
@@ -630,6 +639,212 @@ describe('assassination', () => {
     expect(w.p.view().anim).toBe('assassinate');
     w.step(emptyInput(), stepAt(COMBAT.assassinTime));
     expect(w.kit.combat.phase()).toBe('idle');
+  });
+
+  it('C: full sprint behind an unaware target shows Assassinate (without sprintAttack cue), assassinates instead of rush, and holds rooted with zero post-snap slide', () => {
+    const w = makeArena((o) => createPlayer(o), AT(-20, -8), 0, [dummy(50, AT(-20, 0), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+    w.settle();
+    let sawPrompt = false;
+    let pressed = false;
+    let snapPos: { x: number; z: number } | null = null;
+    let maxDrift = 0;
+    for (let k = 0; k < 180; k++) {
+      const h = w.kit.combat.hud();
+      if (!pressed && h.prompt === 'Assassinate') {
+        sawPrompt = true;
+        expect(h.affordances).toContain('assassinate');
+        expect(h.affordances).not.toContain('sprintAttack');
+        pressed = true;
+        w.clear();
+        w.step(w.input(['forward', 'sprint'], ['attack']));
+        snapPos = { x: w.p.pos.x, z: w.p.pos.z };
+        continue;
+      }
+      w.step(w.input(['forward', 'sprint']));
+      if (pressed && snapPos && w.kit.combat.phase() !== 'idle') {
+        maxDrift = Math.max(maxDrift, Math.hypot(w.p.pos.x - snapPos.x, w.p.pos.z - snapPos.z));
+      }
+      if (pressed && w.kit.combat.phase() === 'idle') break;
+    }
+    expect(sawPrompt).toBe(true);
+    expect(pressed).toBe(true);
+    expect(w.ds[0].alive()).toBe(false);
+    expect(w.events('assassinate')).toHaveLength(1);
+    expect(w.events('swipe')).toHaveLength(0);
+    expect(maxDrift).toBeLessThan(1e-4);
+  });
+
+  const approachDummy = (w: ReturnType<typeof makeArena>, idx = 0) => {
+    const d = w.ds[idx];
+    Object.assign(d, {
+      notice: () => {},
+      openToApproach: () => d.alive() && (d.awareness() === 'unaware' || d.awareness() === 'suspicious'),
+    });
+    return d;
+  };
+
+  it('C approach (2.2–5 m): running/sprinting straight at an unaware back shows Assassinate by ~5 m; early press at ~4 m is kept without rush or pull and assassinates at <= 2.2 m', () => {
+    for (const held of [['forward'], ['forward', 'sprint']] as Action[][]) {
+      const w = makeArena((o) => createPlayer(o), AT(-20, -7), 0, [dummy(50, AT(-20, 0), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+      approachDummy(w);
+      w.settle();
+      let firstPromptDist = -1;
+      let pressedAtDist = -1;
+      let killedAtDist = -1;
+      let pressed = false;
+      let maxSpeedDuringHold = 0;
+      for (let k = 0; k < 180; k++) {
+        const dist = Math.hypot(w.ds[0].pos.x - w.p.pos.x, w.ds[0].pos.z - w.p.pos.z);
+        const h = w.kit.combat.hud();
+        if (firstPromptDist < 0 && h.prompt === 'Assassinate') {
+          firstPromptDist = dist;
+          expect(h.affordances).toContain('assassinate');
+          expect(h.affordances).not.toContain('sprintAttack');
+        }
+        if (!pressed && h.prompt === 'Assassinate' && dist <= 4.2 && dist > 2.8) {
+          pressed = true;
+          pressedAtDist = dist;
+          w.clear();
+          w.step(w.input(held, ['attack']));
+          expect(w.events('assassinate')).toHaveLength(0);
+          expect(w.events('swipe')).toHaveLength(0);
+          expect(w.kit.combat.phase()).toBe('idle');
+          continue;
+        }
+        const beforeDist = dist;
+        w.step(w.input(held));
+        if (pressed && killedAtDist < 0) {
+          if (w.events('assassinate').length > 0) {
+            killedAtDist = beforeDist;
+            break;
+          }
+          maxSpeedDuringHold = Math.max(maxSpeedDuringHold, Math.hypot(w.p.vel.x, w.p.vel.z));
+        }
+      }
+      expect(firstPromptDist, `${held.join('+')} prompt opens near 5 m`).toBeGreaterThan(4.2);
+      expect(firstPromptDist).toBeLessThanOrEqual(5.05);
+      expect(pressedAtDist, `${held.join('+')} pressed outside 2.2 m`).toBeGreaterThan(2.8);
+      expect(killedAtDist, `${held.join('+')} assassinated only once within 2.2 m`).toBeLessThanOrEqual(COMBAT.assassinBehindRange + 0.25);
+      expect(killedAtDist).toBeGreaterThan(0);
+      expect(w.ds[0].alive()).toBe(false);
+      expect(w.events('swipe')).toHaveLength(0);
+      expect(maxSpeedDuringHold, 'no artificial pull speed boost').toBeLessThanOrEqual(MOVE.sprintSpeed + 0.05);
+    }
+  });
+
+  it('C approach: if enemy becomes alerted before <= 2.2 m, preview drops at once and kept press becomes ordinary light attack at contact (not rush, not assassination)', () => {
+    const w = makeArena((o) => createPlayer(o), AT(-20, -7), 0, [dummy(50, AT(-20, 0), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+    const d = approachDummy(w);
+    w.settle();
+    let pressed = false;
+    let promptDroppedBeforeContact = false;
+    for (let k = 0; k < 180; k++) {
+      const dist = Math.hypot(d.pos.x - w.p.pos.x, d.pos.z - w.p.pos.z);
+      const h = w.kit.combat.hud();
+      if (!pressed && h.prompt === 'Assassinate' && dist <= 4.3 && dist > 3.0) {
+        pressed = true;
+        w.clear();
+        w.step(w.input(['forward', 'sprint'], ['attack']));
+        d.awareness = () => 'alert';
+        d.canBeAssassinatedBy = () => false;
+        continue;
+      }
+      w.step(w.input(['forward', 'sprint']));
+      if (pressed && dist > COMBAT.assassinBehindRange + 0.3 && w.kit.combat.hud().prompt === null) promptDroppedBeforeContact = true;
+      if (pressed && w.events('swipe').length > 0) {
+        w.step(w.input([]), 10);
+        break;
+      }
+    }
+    expect(pressed).toBe(true);
+    expect(promptDroppedBeforeContact, 'no stale Assassinate preview once target turned alert').toBe(true);
+    expect(w.events('assassinate')).toHaveLength(0);
+    expect(w.events('swipe')).toHaveLength(1);
+    expect(w.events('hit').find((e) => e.targetId === 50)?.kind).toBe('swipe');
+  });
+
+  it('C approach: saved press only assassinates its intended target (not a bystander stepping in first); dodge cancels cleanly; standing/off-axis at 4 m shows no prompt', () => {
+    const st = makeArena((o) => createPlayer(o), AT(-20, -4), 0, [dummy(50, AT(-20, 0), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+    approachDummy(st);
+    st.settle();
+    expect(st.kit.combat.hud().prompt).toBeNull();
+    st.step(st.input(['right']), 20);
+    expect(st.kit.combat.hud().prompt).toBeNull();
+
+    const dg = makeArena((o) => createPlayer(o), AT(-20, -7), 0, [dummy(50, AT(-20, 0), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+    approachDummy(dg);
+    dg.settle();
+    let armed = false;
+    for (let k = 0; k < 120; k++) {
+      const dist = Math.hypot(dg.ds[0].pos.x - dg.p.pos.x, dg.ds[0].pos.z - dg.p.pos.z);
+      if (!armed && dg.kit.combat.hud().prompt === 'Assassinate' && dist <= 4.2 && dist > 3.0) {
+        armed = true;
+        dg.clear();
+        dg.step(dg.input(['forward', 'sprint'], ['attack']));
+        dg.step(dg.input(['right'], ['dodge']));
+        break;
+      }
+      dg.step(dg.input(['forward', 'sprint']));
+    }
+    expect(armed).toBe(true);
+    dg.step(dg.input([]), 30);
+    expect(dg.events('assassinate')).toHaveLength(0);
+    expect(dg.events('swipe')).toHaveLength(0);
+    expect(dg.ds[0].alive()).toBe(true);
+
+    const bs = makeArena((o) => createPlayer(o), AT(-20, -7), 0, [
+      dummy(50, AT(-20, 0), { awareness: 'unaware', yaw: 0, hp: 30 }),
+      dummy(51, AT(-14, -2.5), { awareness: 'unaware', yaw: 0, hp: 30 }),
+    ]);
+    approachDummy(bs, 0);
+    approachDummy(bs, 1);
+    bs.settle();
+    let armed2 = false;
+    for (let k = 0; k < 140; k++) {
+      const dist = Math.hypot(bs.ds[0].pos.x - bs.p.pos.x, bs.ds[0].pos.z - bs.p.pos.z);
+      if (!armed2 && bs.kit.combat.hud().prompt === 'Assassinate' && dist <= 4.2 && dist > 3.2) {
+        armed2 = true;
+        bs.clear();
+        bs.step(bs.input(['forward', 'sprint'], ['attack']));
+        bs.ds[1].pos.x = -20;
+        bs.ds[1].pos.z = bs.p.pos.z + 1.5;
+        bs.step(bs.input(['forward', 'sprint']));
+        expect(bs.ds[1].alive(), 'bystander #51 did NOT steal saved press meant for #50').toBe(true);
+        break;
+      }
+      bs.step(bs.input(['forward', 'sprint']));
+    }
+    expect(armed2).toBe(true);
+  });
+
+  it('D backstab: sneaking behind a heavy/berserker/lieutenant shows Backstab prompt + cue and stamps backstab:true ONLY on that target first light swipe hit (no snap, ordinary recovery); never on boss/standing', () => {
+    const heavy = dummy(60, AT(-20, 1.5), { awareness: 'unaware', yaw: 0, hp: 90 });
+    const bystander = dummy(61, AT(-19.2, 1.5), { awareness: 'alert', yaw: Math.PI, hp: 90 });
+    const w = arena(AT(-20, 0), 0, [heavy, bystander]);
+    const ownView = w.ds[0].view.bind(w.ds[0]);
+    w.ds[0].view = () => ({ ...ownView(), ninjaClass: 'heavy' });
+    w.settle();
+    expect(w.kit.combat.hud().prompt).toBeNull();
+    expect(w.kit.combat.hud().affordances).not.toContain('backstab');
+    w.step(w.input(['sneak']), 10);
+    expect(w.kit.combat.hud().prompt).toBe('Backstab');
+    expect(w.kit.combat.hud().affordances).toContain('backstab');
+    expect(w.kit.combat.hud().affordances).not.toContain('assassinate');
+    w.clear();
+    w.step(w.input(['sneak'], ['attack']));
+    expect(w.directives[0].snapTo).toBeUndefined();
+    expect(w.events('assassinate')).toHaveLength(0);
+    w.step(emptyInput(), 20);
+    const heavyHit = w.ds[0].log[0] as MechanicsHitInfo | undefined;
+    expect(heavyHit?.kind).toBe('swipe');
+    expect(heavyHit?.backstab).toBe(true);
+    for (const h of w.ds[1].log as MechanicsHitInfo[]) expect(h.backstab).toBeUndefined();
+
+    const b = arena(AT(-20, 0), 0, [dummy(70, AT(-20, 1.5), { awareness: 'unaware', yaw: 0, hp: 100, kind: 'shogun' })]);
+    b.settle();
+    b.step(b.input(['sneak']), 10);
+    expect(b.kit.combat.hud().prompt).toBeNull();
+    expect(b.kit.combat.hud().affordances).not.toContain('backstab');
   });
 
   it('attack (left click) assassinates when the prompt shows', () => {
@@ -930,13 +1145,14 @@ describe('review S5: lock-on loses removed actors and never swallows an unlock e
 describe('review S6: the prompt shows only when the assassination can start', () => {
   it('hidden during a swipe (attack does not assassinate then), shown and working after; cleared by an interrupt', () => {
     AUTO.on = false; // (the row needs a swing that goes the other way: the pick as it was)
-    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.2), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 3.2), { awareness: 'unaware', yaw: 0, hp: 30 })]);
     // a wall right behind the player stops the untargeted lunge whatever COMBAT.swipes[0].step is, so the player stays
-    // within assassinBehindRange of the dummy's back
+    // within assassinBehindRange once the dummy enters range mid-swipe
     w.sim.physics.setDynamicSolids([wall(9001, -21, 0, -0.9, -19, 3, -0.5)]);
     w.settle();
     w.setCamera(Math.PI); // the swipe goes the other way (-Z), away from the dummy
-    w.step(w.input([], ['attack']));
+    w.step(w.input([], ['attack'])); // starts a plain swipe while dummy is outside 2.2 m
+    w.ds[0].pos.z = 1.2; // now within behind-assassination range during the swipe
     w.step(w.input(['sneak'], [], ['attack']), 3);
     expect(w.kit.combat.phase()).toBe('swipe');
     expect(w.p.sneaking).toBe(true);
@@ -1568,14 +1784,15 @@ describe('jump-cancel step: no assassination prompt (the jump keeps priority)', 
   useDepth({ whiffCost: false });
   it('attack + jump on the cancel step with a behind opening: one jump, no assassination, no prompt on that step, the press not replayed', () => {
     AUTO.on = false; // (the row needs a swing that goes the other way: the pick as it was)
-    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.2), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 3.2), { awareness: 'unaware', yaw: 0, hp: 30 })]);
     w.sim.physics.setDynamicSolids([wall(9001, -21, 0, -0.9, -19, 3, -0.5)]); // keeps the lunge within reach of its back
     w.settle();
     w.setCamera(Math.PI); // the swipe goes the other way (-Z), away from the dummy
     w.clear();
     const s0 = COMBAT.swipes[0];
     const from = stepAt(Math.max(COMBAT.comboChainFrom, s0.startup + s0.active));
-    w.step(w.input([], ['attack'])); // a swipe (not yet sneaking); the sneak — and so the behind opening — comes during it
+    w.step(w.input([], ['attack'])); // starts a plain swipe while dummy is outside 2.2 m
+    w.ds[0].pos.z = 1.2; // enters behind-assassination range during the swipe
     w.step(w.input(['sneak'], [], ['attack']), from - 1);
     expect(w.kit.combat.phase()).toBe('swipe');
     w.step(w.input(['sneak', 'jump', 'attack'], ['jump', 'attack']));

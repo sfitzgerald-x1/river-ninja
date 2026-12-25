@@ -99,19 +99,19 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
     say(`1 shield: up at first, a throw is turned; the blade breaks it, the next hit warps her and it is up again; alone it is up after ${shut.toFixed(2)} s; ${rounds} rounds of 10 and 8 kill her`);
   });
 
-  it('2: before she has noticed him a throw is turned too, and wakes her; a stealth strike breaks the shield and does not kill', () => {
+  it('2: Part D — before she has noticed him a throw is turned and wakes her; a rear stealth attempt warps her at once; a front swipe takes ordinary damage', () => {
     const d = duel(at(0, 0, 0), at(0, 0, 12), { alert: false });
     expect(d.she.awareness()).toBe('unaware');
     const r = land(d, 'shuriken', 16);
     expect([r.applied, d.she.hp(), d.she.awareness(), d.she.debug().gone]).toEqual([false, SORCERESS.hp, 'alert', false]);
-    const q = duel(at(0, 0, 0), at(0, 0, 12), { alert: false });
+    const q = duel(at(0, 0, 0), at(0, 0, 12), { alert: false, extra: { yaw: 0 } });
     expect(q.she.canBeAssassinatedBy()).toBe(false);
     const s = land(q, 'assassination', 9999, { heavy: true });
-    expect([s.applied, s.killed, q.she.alive(), q.she.awareness(), q.she.debug().ward, q.she.debug().gone]).toEqual([true, false, true, 'alert', 'down', false]);
-    const l = duel(at(0, 0, 0), at(0, 0, 12), { alert: false });
+    expect([s.applied, s.evaded, q.she.hp(), q.she.awareness(), q.she.debug().gone]).toEqual([false, true, SORCERESS.hp, 'alert', true]);
+    const l = duel(at(0, 0, 14), at(0, 0, 12), { alert: false, extra: { yaw: 0 } });
     const v = land(l, 'swipe', 10);
     expect([v.killed, v.damage]).toEqual([false, SORCERESS.stealth]);
-    say(`2 unaware: the throw is turned and wakes her; a stealth strike takes ${s.damage}, a blow from hiding ${v.damage}, she lives`);
+    say(`2 unaware (Part D): throw turned & wakes her; rear stealth attempt warps (0 dmg); front swipe takes ordinary ${v.damage}`);
   });
 
   // ---------------------------------------------------------------- 3
