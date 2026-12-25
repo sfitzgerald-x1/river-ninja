@@ -4,7 +4,7 @@ import type { GameEvents, HudView, ScreenProjector } from '../core/contract';
 import { EventBus } from '../core/events';
 import { v3 } from '../core/math';
 import { PALETTE as P } from '../core/palette';
-import { AWAY_LINE, GATE_LINE } from './gates';
+import { AWAY_LINE, GATE_LINE, SEAL_LINE } from './gates';
 import { InkHud } from './index';
 import { bearing, gateLine, KeeperMarks, OPEN_LINE, HINT_TIME, SWORD_HINT } from './keepers';
 
@@ -26,17 +26,44 @@ function rig(key = 'test.keepers') {
   const hud = new InkHud(key), bus = new EventBus<GameEvents>(); hud.attach(bus);
   const show = (k: Keepers | null | undefined, eye = view(), dt = 0.3, o: Partial<HudView> = {}, w = W, h = H) => {
     const rows: { t: string; x: number; y: number; end: number; size: number }[] = [], words: string[] = [], discs: { x: number; y: number; r: number }[] = [], tips: { x: number; y: number; own: number }[] = []; const reds: { from: number; long: number; y: number }[] = []; let m = new DOMMatrixLike(), stack: DOMMatrixLike[] = [], fill = '', path: { x: number; y: number }[] = [], arc: { x: number; y: number; r: number } | undefined;
-    const own: Record<string, unknown> = { save: () => stack.push(m.copy()), restore: () => { m = stack.pop() ?? m; }, translate: (x: number, y: number) => m.move(x, y), scale: (x: number, y: number) => m.grow(x, y), rotate: (a: number) => m.turn(a), transform: () => {}, beginPath: () => { path = []; arc = undefined; },
+    let arrows = 0, glows = 0;
+    const own: Record<string, unknown> = { closePath: () => { if (fill === '#205751') arrows++; }, createRadialGradient: () => ({ addColorStop(_: number, color: string) { if (color === '#a6ffdc') glows++; } }), save: () => stack.push(m.copy()), restore: () => { m = stack.pop() ?? m; }, translate: (x: number, y: number) => m.move(x, y), scale: (x: number, y: number) => m.grow(x, y), rotate: (a: number) => m.turn(a), transform: () => {}, beginPath: () => { path = []; arc = undefined; },
       moveTo: (x: number, y: number) => path.push(m.at(x, y)), lineTo: (x: number, y: number) => path.push(m.at(x, y)), arc: (x: number, y: number, r: number) => { arc = { ...m.at(x, y), r: r * Math.hypot(m.a, m.b) }; },
       fill: () => { if (fill !== P.scarfRed) return; if (arc) discs.push(arc); else if (path.length === 3) tips.push({ ...path[1], own: discs.length }); else if (path.length > 20) { const xs = path.map(q => q.x), ys = path.map(q => q.y); reds.push({ from: xs[0], long: Math.max(...xs) - Math.min(...xs), y: (Math.max(...ys) + Math.min(...ys)) / 2 }); } }, fillText: (t: string, x = 0, y = 0) => { words.push(t); const a = m.at(x, y), b = m.at(x + 10.6 * t.length, y); rows.push({ t, x: a.x, y: a.y, end: b.x, size: 23 * Math.hypot(m.a, m.b) }); }, measureText: (t: string) => { if (/gate|Defeat|^\d+ left/.test(t)) rigged.measured++; return { width: 10.6 * t.length }; } };
     const c = new Proxy(own, { get: (t, q) => (q in t ? t[q as string] : /^create/.test(String(q)) ? () => ({ addColorStop() {} }) : () => {}), set: (_t, q, x) => { if (q === 'fillStyle') fill = x; return true; } }) as unknown as CanvasRenderingContext2D;
     const v = { hp: 4, maxHp: 4, shuriken: 3, shurikenMax: 5, charge: 0, boss: null, hidden: false, prompt: null, paused: false, dead: false, lockOn: null, player: { id: 1, kind: 'player', pos: eye.me, vel: v3(), anim: 'idle', hp: 4, grounded: true }, ...(k === undefined ? {} : { keepers: k }), ...o } as unknown as HudView;
     hud.update(dt, v); hud.draw(c, w, h, 0, eye.project);
     // (each pointed seal: its tip, then its own disc)
-    const said = rows.filter(q => /well|drink/.test(q.t)); return { phase: rows.filter(q => q.t.includes('Phase')), /** how far the red stroke under the well's line has been pulled (px) */ stroke: Math.max(0, ...reds.filter(q => said.length && q.y > said.at(-1)!.y && q.y < said.at(-1)!.y + 26 && q.from > said[0].x - 12 && q.from < said[0].x + 160).map(q => q.long)), rows: rows.filter(q => /gate|Defeat|^\d+ left|well|drink|hunts|guard|guard\b|guard\.|sword/.test(q.t)), words, line: words.find(t => /gate/i.test(t)), marks: tips.map(t => { const d = discs[t.own]; return { x: d.x, y: d.y, r: d.r, angle: Math.atan2(t.y - d.y, t.x - d.x) }; }) };
+    const said = rows.filter(q => /well|drink/.test(q.t)); return { arrows, glows, reds, phase: rows.filter(q => q.t.includes('Phase')), /** how far the red stroke under the well's line has been pulled (px) */ stroke: Math.max(0, ...reds.filter(q => said.length && q.y > said.at(-1)!.y && q.y < said.at(-1)!.y + 26 && q.from > said[0].x - 12 && q.from < said[0].x + 160).map(q => q.long)), rows: rows.filter(q => /gate|Defeat|^\d+ left|well|drink|hunts|guard|guard\b|guard\.|sword/.test(q.t)), words, line: words.find(t => /gate/i.test(t)), marks: tips.map(t => { const d = discs[t.own]; return { x: d.x, y: d.y, r: d.r, angle: Math.atan2(t.y - d.y, t.x - d.x) }; }) };
   };
   return { show, bus, hud, rigged };
 }
+describe('return to the seal', () => {
+  it('points through a wall in frame, ignores brief sight changes and resets on departure', () => {
+    const { show } = rig(), eye = view(), pos = eye.at(14, 0, 0);
+    const tick = (hidden: boolean, dt: number, arrows: number) => {
+      const battleReturn = { pos, hidden };
+      expect(show(null, eye, dt, { battleReturn })).toMatchObject({ arrows, glows: 1 - arrows });
+    };
+    tick(true, 0, 1); tick(false, .25, 1); tick(true, .25, 1);
+    tick(false, .25, 1); tick(false, .25, 0);
+    tick(true, .25, 0); tick(true, .25, 1);
+    show(null, eye, 0); tick(false, 0, 0);
+  });
+  it('holds the line without a clock, swaps bearing for light, then clears immediately', () => {
+    const { show, bus } = rig(), eye = view();
+    const back = (ahead: number) => ({ battleReturn: { pos: eye.at(ahead, 0, 0) } } as Partial<HudView>);
+    bus.emit('battleReset', {} as GameEvents['battleReset']);
+    const off = show(null, eye, .35, back(-15));
+    expect(off.words).toContain(SEAL_LINE); expect(off.words).not.toContain('The battle starts over');
+    expect(off.arrows).toBe(1); expect(off.glows).toBe(0);
+    const on = show(null, eye, 8, back(14));
+    expect(on.words).toContain(SEAL_LINE); expect(on.arrows).toBe(0); expect(on.glows).toBe(1);
+    const clear = show(null, eye, 0);
+    expect(clear.words).not.toContain(SEAL_LINE); expect(clear.arrows + clear.glows).toBe(0);
+    expect(on.reds).toHaveLength(clear.reds.length);
+  });
+});
 class DOMMatrixLike { a = 1; b = 0; c = 0; d = 1; e = 0; f = 0;
   copy() { return Object.assign(new DOMMatrixLike(), this); } at(x: number, y: number) { return { x: this.a * x + this.c * y + this.e, y: this.b * x + this.d * y + this.f }; }
   move(x: number, y: number) { const p = this.at(x, y); this.e = p.x; this.f = p.y; } grow(x: number, y: number) { this.a *= x; this.b *= x; this.c *= y; this.d *= y; }
