@@ -5,7 +5,7 @@ import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
 import { silentAt } from '../render/vfx/whiteAmbush';
 import { LockMark } from './lockMark';
-import { crescent, streak } from '../render/vfx/brush';
+import { crescent, streak } from './still';
 import { PortalWarnings } from '../render/vfx/portals';
 import { KeeperMarks } from './keepers';
 import { CueQueue } from './cues';
