@@ -1685,7 +1685,6 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chestOf(p))) return no('line');
     if (this.windowLeft > 0) return no('window');
     const need85 = this.deckY === null && this.deckRelocFor < 1.5 - 1e-6 ? 8.5 : 4.5;
-    if (this.movesOn && this.deckY === null && distXZ(this.pos, P) < 4.5 - 1e-6) return no('move');
     if (this.movesOn && this.deckCastSpot && (distXZ(this.pos, this.deckCastSpot) < 3.0 - 1e-6 || (this.deckY === null && distXZ(this.pos, P) < need85 - 1e-6))) return no('move');
     if (this.deckY !== null && !this.nearDeck(ctx, this.pos.x, this.pos.z)) return no('sight');
     if (this.deckY !== null && (distXZ(this.pos, p.pos) > 20 || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }))) return no('line');
@@ -2739,7 +2738,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         ctx.physics.querySolids(bodyBox({ pos: { x: this.pos.x, y: this.windowSpot.y + 0.5, z: this.pos.z }, radius: R + 0.15, height: H })).length > 0);
     const free = this.windowLeft > 0 ? Math.max(g, this.windowSpot ? this.windowSpot.y : g) + (winApproach ? 1.8 : 0.5) : g + this.raised + this.lift - this.dip;
     const ceilBase = this.windowLeft > 0 && this.windowSpot ? Math.max(g, this.windowSpot.y) : g;
-    const y = Math.min(free, this.ceiling(ctx, ceilBase));
+    const y = winApproach ? free : Math.min(free, Math.max(this.windowLeft > 0 ? ceilBase + 0.5 : -Infinity, this.ceiling(ctx, ceilBase)));
     this.under = free - y;
     let rise = clamp(y - this.pos.y, -SORCERER_AI.climb * dt, SORCERER.takeOff * dt);
     if (this.windowLeft > 0 && rise < 0 && ctx.physics.querySolids(bodyBox({ pos: { x: this.pos.x, y: this.pos.y + rise, z: this.pos.z }, radius: R, height: H })).length > 0) rise = 0;
