@@ -1732,11 +1732,13 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       const base = Math.atan2(dz, dx);
       let bestDir: { x: number; z: number } | null = null;
       let bestScore = -Infinity;
-      for (const off of [0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 2.1, -2.1]) {
+      // Full 360° detour scan (reach >= 0.35 m) so she never pins at vel=0 against an NE tree/post/edge!
+      for (let i = 1; i < 16; i++) {
+        const off = (i <= 8 ? i : -(16 - i)) * (Math.PI / 8);
         const dir = { x: Math.cos(base + off), z: Math.sin(base + off) };
-        const reach = this.ground!.reach(ctx, this.pos, dir, 3.0);
-        if (reach < 1.2) continue;
-        const sc = Math.cos(off) * 2.0 + reach * 0.5;
+        const reach = this.ground!.reach(ctx, this.pos, dir, 4.0);
+        if (reach < 0.35) continue;
+        const sc = Math.cos(off) * 2.0 + reach * 0.8;
         if (sc > bestScore) { bestScore = sc; bestDir = dir; }
       }
       this.go(bestDir, bestDir ? SORCERER.fly : 0);
