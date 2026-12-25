@@ -272,7 +272,10 @@ export function placeGardenGroups(level: Level): Battle {
    *  are always still there as the next three set out from the wood, 10 to 16 m off, and he is never left alone meanwhile. As the first of the two mains falls, whoever of the wood's first six has fallen comes back: 28
    *  in all at most, where the first count had 27 to 30 (e5204391). With all twelve it would be 34, for by then all twelve have fallen */
   const eight = SUMMER_ROW.map((r) => r.id), woodFrom = M.hides.map((h) => h.id);
-  const wood = threes(M.siege.reds).map((ids, i) => ({ ids, from: woodFrom, when: { kind: 'fallenCount' as const, ids: [...eight, ...M.siege.reds.slice(0, 3 * i)], count: 6 + 3 * i } }));
+  /** EACH THREE OUT OF ANOTHER HIDING PLACE than the one before (west, southwest, north, west again; the others only if that one is taken): the runner takes the first that is free, and with one list for all of them
+   *  he stood 2 to 4 m from the only door and felled 28 of 60 threes before one of them could begin anything */
+  const woodOf = (i: number): string[] => [woodFrom[i % 3], ...woodFrom.filter((_, k) => k !== i % 3)];
+  const wood = threes(M.siege.reds).map((ids, i) => ({ ids, from: woodOf(i), when: { kind: 'fallenCount' as const, ids: [...eight, ...M.siege.reds.slice(0, 3 * i)], count: 6 + 3 * i } }));
   const fallen = (count: number) => ({ kind: 'fallenCount' as const, ids: W.crowd.map((m) => m.id), count });
   const battle: Battle = {
     groupId: GARDEN_GROUP, gap: 0.4, starts: stage.mark, strip: 4,
@@ -301,7 +304,8 @@ export function placeGardenGroups(level: Level): Battle {
       // (THE SIEGE: when the knight is engaged, wherever that is, or the player has stood on the top for 5 s. Out of the wood and the bamboo, only the sorcerer by himself; its fodder is restored once, as the first of the two mains falls)
       // (whitesUp: the user asked for the siege "with 2 white ninjas", so both take part while the knight lives; every other act keeps to one)
       // (casterHold: while the knight lives the sorcerer casts nothing, wherever the player is, the Mechanics Lead)
-      ...(g === 2 ? { ends: 'all' as const, leaves: [...C[2].posted, ...M.siege.bows, ...M.refill.bows], whitesUp: 2, casterHold: { caster: M.caster, whileAlive: M.mains[0], box: M.anywhere }, refill: { ids: [...M.refill.reds.slice(0, 6), ...M.refill.bows, ...M.refill.whites], for: [...M.siege.reds.slice(0, 6), ...M.siege.bows, ...M.siege.whites], to: 6 + M.refill.bows.length + M.refill.whites.length, from: M.refill.from, batch: M.batch }, later: [
+      // (laneSep: two different attackers' hits keep 1.5 s from each other in this act, where it is 1 s everywhere else: the captain's one change for summer's fourth count. At home 14 and 20 of 20 won where it was 9 and 17)
+      ...(g === 2 ? { laneSep: 1.5, ends: 'all' as const, leaves: [...C[2].posted, ...M.siege.bows, ...M.refill.bows], whitesUp: 2, casterHold: { caster: M.caster, whileAlive: M.mains[0], box: M.anywhere }, refill: { ids: [...M.refill.reds.slice(0, 6), ...M.refill.bows, ...M.refill.whites], for: [...M.siege.reds.slice(0, 6), ...M.siege.bows, ...M.siege.whites], to: 6 + M.refill.bows.length + M.refill.whites.length, from: M.refill.from, batch: M.batch }, later: [
         // (the whites first: twelve reds would take all the room. From a hiding place he sees them come; they reach him by their own vanishing, the Mechanics Lead)
         { ids: M.siege.whites, from: M.hides.map((h) => h.id), when: engaged },
         // (after the first count, 11 and 3 of 20 won: until then all twelve came at once, on top of the knight, and before him he stood alone from 9 s to 31)

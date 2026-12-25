@@ -324,6 +324,17 @@ export class SharedTurn {
   setBladesHold(hold: boolean): void {
     this.bladesHeld = hold;
   }
+  /** THE LANES' SECOND, FOR A PART OF A BATTLE (the battle's runner, when an act opens; the Lead, 25 Dec): from now on any two hits of different enemies keep `sep` s
+   *  from each other where the battle's own `lanes.sep` (or `TURN.laneSepSec`) held until now. null: the battle's own again. The garden is ONE battle with four acts,
+   *  so its own number would be spring's too; this one is an act's. It is read by what is asked from now on (`ask`, `mayTick`, `mayRelease`): a turn that has begun
+   *  goes on as it was let. Does nothing in a battle without a far lane, and nothing where nobody calls it: the Watch and spring keep their second. */
+  setLaneSep(sep: number | null): void {
+    if (this.far) this.far.sep = sep ?? this.spec.lanes?.sep ?? TURN.laneSepSec;
+  }
+  /** (setLaneSep) s between any two hits of different enemies as it stands; null: one lane. */
+  get laneSep(): number | null {
+    return this.far ? this.far.sep : null;
+  }
   /** FODDER WARNS ONLY INSIDE THE PLAYER'S PICTURE (the battle's runner, every step, only in a battle that has fodder; Lead ff03c227): which of the living fodder are
    *  outside it (`outOfView`) and which are in it (`inView`). The 3 s clock runs PER LANE: who is outside begins nothing until all living fodder of HIS lane have been
    *  outside for `behindGraceSec`; then only with a warning of `behindWarningSec` or more. */

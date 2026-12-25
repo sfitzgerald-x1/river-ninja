@@ -213,6 +213,7 @@ export function gardenProblems(b: Battle, spawned: Iterable<number> = [], whites
     const wall = waves[i]?.ids.length ?? 0, all = wall + (a.company?.length ?? 0) + (a.keeper === undefined ? 0 : 1) + (a.second === undefined ? 0 : 1);
     if (a.second !== undefined && a.keeper === undefined) out.push(`${name}: act ${i + 1} has a second but no keeper.`);
     if (a.press !== undefined && !(a.press >= 1)) out.push(`${name}: act ${i + 1} lets ${a.press} press him.`);
+    if (a.laneSep !== undefined && (!Number.isFinite(a.laneSep) || a.laneSep < (b.lanes?.sep ?? TURN.laneSepSec))) out.push(`${name}: act ${i + 1} needs a finite laneSep at least as long as the battle's.`);
     if (isV3(a)) out.push(...wavesProblems(b as GardenBattleV3, a, `${name}: act ${i + 1}`, [...(waves[i]?.ids ?? []), ...(a.company ?? [])], outsiders));
     else {
       if (i === 0 && a.keeper === undefined && waves[i] && wall !== GARDEN.act1WaveSize) out.push(`${name}: wave ${i + 1} is ${wall} reds, not ${GARDEN.act1WaveSize}.`);
@@ -666,6 +667,7 @@ class Garden {
   /** Nobody of it waits any more (it is won, at rest or starts over), and no act's ground is the battle's. */
   dismiss(world: PhysicsWorld, now: number): void {
     this.warnedAt.clear();
+    squadFor(world, this.groupId).turn?.setLaneSep(null);
     if (this.moves) {
       this.arrived.clear();
       setArrivedInAct(world, this.groupId, null);
@@ -785,6 +787,7 @@ class Garden {
     if (now !== undefined && (this.stands.has(now) || watching(now))) now = undefined;
     if (big && (now === undefined || !up.has(now))) now = this.acts[this.act - 1].mains?.find((id) => up.has(id) && !watching(id) && !this.stands.has(id) && !this.waiting.has(id) && !this.broken.has(id) && !this.far.has(id));
     turn?.stage(now !== undefined && up.has(now) ? now : null, new Set([...this.called.keys()].filter((id) => id !== now && !watching(id) && !this.broken.has(id) && !this.far.has(id) && (!up.has(id) || onFoot(up.get(id)!)))), this.acts[this.act - 1]?.press);
+    turn?.setLaneSep(this.fellT === null ? this.acts[this.act - 1]?.laneSep ?? null : null);
     let share = caster !== undefined && this.casterHeld !== caster && up.has(caster) && this.landed.has(caster) && !this.broken.has(caster) && !this.stands.has(caster) ? caster : null;
     // Autumn's Sorceress is placed, not called, so she never enters `landed`. Only the act's own keeper can inherit the share, not a second or another main.
     if (caster === undefined && this.fellT === null) {
