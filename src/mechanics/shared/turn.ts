@@ -479,11 +479,10 @@ export class SharedTurn {
     if (h?.id !== id) return;
     lane.holder = null;
     const loosed = now >= h.due - EPS;
-    lane.freeAt = now + (loosed && this.far?.lane === lane ? this.far.gap : this.spec.gap);
-    if (loosed) {
-    lane.freeAt = now + Math.min(this.spec.gap, this.spec.lull ?? Infinity); // (lull: the pause never makes the fight wait longer than that)
+    const gap = loosed && this.far?.lane === lane ? this.far.gap : this.spec.gap;
+    lane.freeAt = now + Math.min(gap, this.spec.lull ?? Infinity); // (lull: the pause never makes the fight wait longer than that)
     this.overAll = Math.max(this.overAll, now);
-    if (now >= h.due - EPS) {
+    if (loosed) {
       lane.overAt = now; // (called off before that, it has hit nobody)
       lane.overBy = id;
     }

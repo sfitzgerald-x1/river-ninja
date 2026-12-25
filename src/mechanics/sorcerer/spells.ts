@@ -343,6 +343,10 @@ export class Fire {
   inAir(): boolean {
     return this.balls.inAir() || this.ring !== null || (this.cage !== null && this.cage.fans > 0);
   }
+  /** (lull, Lead 09a3b765) True if a closing ring, a cage's fan, or any live ball that could still hit `P` holds the lane. */
+  canStillHit(P: Vec3): boolean {
+    return this.ring !== null || (this.cage !== null && this.cage.fans > 0) || this.balls.canStillHit(P);
+  }
   /** Anything of his that can still act on the world (he does not sleep while it can). */
   live(): boolean {
     return this.inAir() || this.cage !== null || this.patches.size > 0;
