@@ -401,4 +401,32 @@ describe('crouch + Shift: stealth roll and fast crouched run (user, 25 Dec)', ()
       expect(r.p.motor.mode, 'low-ledge hang + drop cannot bypass stealthRollCd').toBe('ground');
     }
   });
+
+  it('toggling crouch (C / touch Sneak) off mid-roll stands up at roll end if headroom allows, and stays crouched under a low ceiling', () => {
+    // 1. Open ground: tap Sneak -> roll -> release Sneak 5 ticks into roll -> stands up cleanly when roll finishes
+    {
+      const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
+      for (let k = 0; k < 5; k++) r.step(inp({ down: ['sneak'] }));
+      r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] }));
+      expect(r.p.body.stealthRoll).toBe(true);
+      for (let k = 0; k < 5; k++) r.step(inp({ down: ['forward', 'sneak'] }));
+      // Explicit Sneak toggle-off mid-roll produces released.sneak
+      r.step(inp({ down: ['forward'], released: ['sneak'] }));
+      expect(r.p.body.stealthRoll, 'mid-roll release does not interrupt the quiet roll').toBe(true);
+      for (let k = 0; k < 45; k++) r.step(inp({ down: ['forward'] }));
+      expect(r.p.motor.mode).toBe('ground');
+      expect(r.p.body.crouched, 'stands up cleanly once roll finishes').toBe(false);
+    }
+    // 2. Under a low ceiling (1.3 m): stays crouched even if Sneak was toggled off mid-roll
+    {
+      const roof: Solid = { id: 9209, box: box3(-3, 1.3, -2, 3, 2.5, 10), material: 'stone', tag: 'roof' };
+      const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([roof]) });
+      for (let k = 0; k < 5; k++) r.step(inp({ down: ['sneak'] }));
+      r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] }));
+      for (let k = 0; k < 5; k++) r.step(inp({ down: ['forward', 'sneak'] }));
+      r.step(inp({ down: ['forward'], released: ['sneak'] }));
+      for (let k = 0; k < 45; k++) r.step(inp({ down: ['forward'] }));
+      expect(r.p.body.crouched, 'stays crouched under 1.3 m ceiling').toBe(true);
+    }
+  });
 });
