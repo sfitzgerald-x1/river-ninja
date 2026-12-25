@@ -45,6 +45,12 @@ const SPENT_FALL_MAX = 1.6;
 /** Life comparisons tolerate float accumulation (a 1.6 s arrow flies exactly 96 steps, never a 97th). */
 const LIFE_EPS = 1e-9;
 
+/** No body's box reaches farther than this (m, along x or z) from its `pos`: whoever is farther than this and the projectile's radius
+ *  from a step's way cannot be hit in it, and is asked nothing else. Today's farthest is an archer who leans out over her cover, 1.95
+ *  (ARCHER_AI.lean.reach + 0.35); standing, the old Shogun's 0.85. The box of a buried wraith, or of one who has left, is nowhere: no
+ *  projectile gets there, wherever `pos` is. A body that reaches farther needs a bigger number here (starReach.test.ts measures them). */
+export const BODY_REACH = 4;
+
 /** A shuriken that the player's sword can cut out of the air (see playerCombat.ts `cutShurikens`). */
 export interface Cuttable extends ProjectileLike {
   /** Destroy it now (cut by a sword). No event — the cutter emits `deflect`. */
@@ -331,7 +337,15 @@ export class Shuriken implements Cuttable {
     if (this.spentLeft !== null) return null; // spent: it hits nobody
     let bestT = limit;
     let target: Actor | null = null;
+    const room = BODY_REACH + this.radius;
+    const x0 = Math.min(this.pos.x, this.pos.x + d.x) - room;
+    const x1 = Math.max(this.pos.x, this.pos.x + d.x) + room;
+    const z0 = Math.min(this.pos.z, this.pos.z + d.z) - room;
+    const z1 = Math.max(this.pos.z, this.pos.z + d.z) + room;
     for (const a of ctx.actors) {
+      // (the distance first: nearly everybody on the map is far away, and view() and bounds() build objects)
+      const p = a.pos;
+      if (p.x < x0 || p.x > x1 || p.z < z0 || p.z > z1) continue;
       if (!a.alive() || a.faction === this.spec.faction || a.id === this.spec.ownerId || this.passed.has(a.id) || ((this.burst || (this.kind === 'shuriken' && this.spec.faction === 'player')) && bodyless(a))) continue;
       const body = a.bounds();
       if (this.spec.faction === 'player' && Math.hypot(this.pos.x - this.origin.x, this.pos.y - this.origin.y, this.pos.z - this.origin.z) < LAUNCH_CLEAR_M) {
