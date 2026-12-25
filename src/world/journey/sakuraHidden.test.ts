@@ -1,7 +1,7 @@
 // THE HIDDEN PATH TO THE FIRST SHURIKEN (sakuraHidden.ts), built with the maze on: planted after everything, it moves nothing else; the path can be walked and the clearing is free; no gap by it holds a
 // body; the white is seen whole as he steps in, and his border keeps him off the maze's own path; and from the path, the camp and the tower neither he nor the find can be seen: by the drawn crowns and
 // shrubs, reckoned as simple bodies (the pictures are the proof, this row keeps the wood closed when something is planted again). Seeds 1-3; JOURNEY_LONG=1 or SEEDS=1,2,… for more.
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { PhysicsWorld } from '../../core/physics';
 import { Finds, findProblems } from '../../game/finds';
@@ -36,8 +36,16 @@ const lineD = (l: readonly P2[], x: number, z: number) => l.reduce((m, p, i) => 
 const at = (x: number, z: number) => `(${x.toFixed(1)}, ${z.toFixed(1)})`;
 
 describe.each(SEEDS)('the hidden path to the first shuriken, seed %i', (seed) => {
-  const off = build(seed, false), level = build(seed, true), ph = new PhysicsWorld(level), h = (x: number, z: number) => ph.terrainHeight(x, z);
-  const way = hiddenWay(), [cx, cz, cr] = H.clearing, white = level.spawns.enemies.find((e) => e.id === H.white.id)!, find = level.finds!.find((f) => f.id === H.find.id)!;
+  let off: Level, level: Level, ph: PhysicsWorld, white: Level['spawns']['enemies'][number], find: NonNullable<Level['finds']>[number];
+  // Collect every named case, but build only the seeds with a selected case.
+  beforeAll(() => {
+    off = build(seed, false);
+    level = build(seed, true);
+    ph = new PhysicsWorld(level);
+    white = level.spawns.enemies.find((e) => e.id === H.white.id)!;
+    find = level.finds!.find((f) => f.id === H.find.id)!;
+  }, T);
+  const way = hiddenWay(), [cx, cz, cr] = H.clearing, h = (x: number, z: number) => ph.terrainHeight(x, z);
   const mid = (s: Level['solids'][number]): P2 => [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2];
 
   it.runIf(holds('wedge', seed))('moves nothing else: every other piece of the level is as it was, but for its number', () => {
