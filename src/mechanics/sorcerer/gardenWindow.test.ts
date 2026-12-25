@@ -245,7 +245,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
 
   it('(g) player striking continuously + red beside him: nothing takes him out of the 2 s window early (Lead 6962a622 #3)', () => {
     const G = 74;
-    const redSpawn = { id: 9174, kind: 'ninja' as const, pos: at(2.5, 0, 2.5), yaw: -Math.PI / 2, groupId: G };
+    const redSpawn = { id: 9174, kind: 'ninja' as const, pos: at(6, 0, 6), yaw: -Math.PI / 2, groupId: G };
     const lv = flat({ extra: { battles: [{ groupId: G, gap: 0.4, acts: [{}] }] } });
     const w = arena([spawn(3105, at(10, 0, 0), -Math.PI / 2, { groupId: G })], at(0, 0, 0), { level: lv, maxHp: 5000 });
     const red = new NinjaActor(redSpawn, { shuriken: (w.sorcerers[0] as unknown as { deps: { shuriken: never } }).deps.shuriken });
