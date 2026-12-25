@@ -3,7 +3,7 @@ import type { Level } from '../../core/contract';
 import { Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 import { GARDEN_PLAN as p, type Rect } from '../../world/journey/palace/gardenPlan';
-import { gardenPaths } from '../../world/journey/palace/gardenParts';
+import { gardenPaths } from '../../world/journey/palace/gardenPartsData';
 import type { Forms } from './forms';
 import { gardenWeight, insideGarden, type GardenSeasons } from './gardenSeasons';
 import { Strokes } from './trees';
