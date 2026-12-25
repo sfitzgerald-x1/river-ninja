@@ -1569,7 +1569,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   /** Bare dry ground at `P` (or his built floor when `deckY` is set, within 2 m of it), with no flame on steps; else null. */
   private ringGround(ctx: SimContext, P: Vec3): Vec3 | null {
     const terr = terrainUnder(ctx.physics, P);
-    const g = terr ?? floorUnder(ctx.physics, P);
+    const g = terr ?? ((this.deckY !== null || this.movesOn) ? floorUnder(ctx.physics, P) : null);
     if (!g) return null;
     if (this.deckY !== null && Math.abs(g.y - this.deckY) > FLIGHT.cliff) return null;
     if ((ctx.physics.waterAt(P.x, P.z)?.depth ?? 0) > 0.05 || onSteps(ctx.physics, g, SORCERER.ring.outer)) return null;
@@ -1901,7 +1901,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.movesOn && this.stepDeckReloc(ctx, P)) return;
     this.keepAway(ctx, P);
     // Widened result-based stall clock for EVERY sorcerer (Lead e729706a): alert + castDue + (no spell | sight | canopy) for 2 s stalled or 4 s outer -> warp into view.
-    if (castDue && this.aware === 'alert' && (this.waiting === 'no spell' || this.waiting === 'sight' || this.waiting === 'canopy')) {
+    if ((this.deckY !== null || this.movesOn) && castDue && this.aware === 'alert' && (this.waiting === 'no spell' || this.waiting === 'sight' || this.waiting === 'canopy')) {
       this.deckIdleFor += ctx.dt;
       if (Math.hypot(this.vel.x, this.vel.z) < 0.5) this.deckStuckFor += ctx.dt;
       else this.deckStuckFor = 0;
