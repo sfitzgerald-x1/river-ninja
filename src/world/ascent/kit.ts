@@ -99,25 +99,6 @@ export function templeGate(b: LevelBuilder, x: number, z: number, yaw: number, s
     }
 }
 
-/** A straight run of palisade (cut logs, 0.5 m thick) from a to b along one axis, in sections ≤ 6 m. */
-export function palisade(b: LevelBuilder, x0: number, z0: number, x1: number, z1: number, height: number, group?: number): void {
-  const alongX = z0 === z1;
-  const lo = alongX ? Math.min(x0, x1) : Math.min(z0, z1);
-  const hi = alongX ? Math.max(x0, x1) : Math.max(z0, z1);
-  const n = Math.max(1, Math.ceil((hi - lo) / 6));
-  for (let i = 0; i < n; i++) {
-    const a = lo + ((hi - lo) * i) / n;
-    const c = lo + ((hi - lo) * (i + 1)) / n;
-    const r = alongX ? rectXZ(a, z0 - 0.25, c, z0 + 0.25) : rectXZ(x0 - 0.25, a, x0 + 0.25, c);
-    b.grounded(r, b.terrainRange(r).max + height, 'wood', { tag: 'palisade', group });
-  }
-}
-
-/** A stack of crates as one standing mass (tag 'crate'). */
-export function crateStack(b: LevelBuilder, r: RectXZ, height: number, group?: number): Solid {
-  return b.grounded(r, b.terrainRange(r).max + height, 'wood', { tag: 'crate', group });
-}
-
 /** A timber watch platform: four round posts and a deck (tag 'platform') `deck` m above the ground. */
 export function platform(b: LevelBuilder, cx: number, cz: number, half: number, deck: number, group?: number, fixedTop?: number): Solid {
   const r = rectXZ(cx - half, cz - half, cx + half, cz + half);
@@ -141,10 +122,4 @@ export function wall(b: LevelBuilder, r: RectXZ, height: number, material: Solid
 export function pillar(b: LevelBuilder, cx: number, cz: number, half: number, height: number, material: SolidMaterial, opts: SolidOpts): Solid {
   const r = rectXZ(cx - half, cz - half, cx + half, cz + half);
   return b.grounded(r, b.terrainRange(r).max + height, material, opts);
-}
-
-/** A grave stele (0.8 wide × 1.5 tall × 0.58 deep), its face to ±z (`alongX`) or ±x. */
-export function grave(b: LevelBuilder, cx: number, cz: number, alongX: boolean, group?: number): Solid {
-  const r = alongX ? rectXZ(cx - 0.4, cz - 0.29, cx + 0.4, cz + 0.29) : rectXZ(cx - 0.29, cz - 0.4, cx + 0.29, cz + 0.4);
-  return b.grounded(r, b.terrainRange(r).max + 1.5, 'stone', { tag: 'grave', group });
 }
