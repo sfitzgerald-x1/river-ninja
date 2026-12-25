@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { selectAffectedFast } from './affected-fast.mjs';
+import { selectAffectedFast as selectFromInventory } from './affected-fast.mjs';
+
+const battleRest = 'src/mechanics/phantom/battleRest.test.ts';
+const garrisonSleep = 'src/mechanics/shared/garrisonSleep.test.ts';
+const sleepCases = [battleRest, garrisonSleep];
+const journeyImport = 'import "../../world/ascent/journey";';
+const watchMapProofs = [
+  'src/mechanics/phantom/loneguard.test.ts', 'src/mechanics/sorcerer/highFloor.test.ts', 'src/mechanics/sorcerer/watchGallery.test.ts',
+];
+// Keep the existing selector fixtures focused, but supply the new required proofs to their synthetic inventories.
+const selectAffectedFast = (tests, changed, paths, read) => selectFromInventory(
+  [...tests, ...sleepCases], changed, [...paths, ...sleepCases], (path) => sleepCases.includes(path) ? journeyImport : read(path),
+).filter((path) => !sleepCases.includes(path));
 
 const modules = {
   'src/move/run.ts': '',
@@ -69,11 +81,7 @@ test('a Sakura route edit selects its one named cross-folder proof, even though 
 });
 
 test('exact Watch map inputs select the three real-Journey proofs and no other mechanics files', () => {
-  const watchProofs = [
-    'src/mechanics/phantom/loneguard.test.ts',
-    'src/mechanics/sorcerer/highFloor.test.ts',
-    'src/mechanics/sorcerer/watchGallery.test.ts',
-  ];
+  const watchProofs = watchMapProofs;
   const fixture = { ...modules, ...Object.fromEntries(watchProofs.map((file) => [file, 'import "../../world/ascent/journey";'])) };
   const paths = Object.keys(fixture);
   const cases = paths.filter((file) => file.endsWith('.test.ts'));
@@ -97,6 +105,38 @@ test('exact Watch map inputs select the three real-Journey proofs and no other m
   for (const proof of watchProofs) {
     assert.throws(() => selectAffectedFast(cases.filter((file) => file !== proof), [watch], paths,
       (file) => fixture[file]), { message: `missing watched fast proof: ${proof}` });
+  }
+});
+
+test('the two Quick sleep proofs follow world rosters, battle rules and the relevant classes', () => {
+  const fixture = {
+    ...modules,
+    ...Object.fromEntries(sleepCases.map((path) => [path, journeyImport])),
+    ...Object.fromEntries(watchMapProofs.map((path) => [path, journeyImport])),
+    'src/mechanics/phantom/pursuearea.test.ts': journeyImport,
+    'src/mechanics/phantom/unrelated.test.ts': journeyImport,
+  };
+  const paths = Object.keys(fixture);
+  const cases = paths.filter((path) => path.endsWith('.test.ts'));
+  const pick = (changed, input = cases) => selectFromInventory(input, [changed], paths, (path) => fixture[path]);
+  const selected = (path) => pick(path).filter((test) => sleepCases.includes(test));
+  for (const path of ['src/core/sim.ts', 'src/core/physics.ts', 'src/game/battles.ts', 'src/mechanics/enemies/battle.ts',
+    'src/mechanics/enemies/steer.ts', 'src/mechanics/shared/rest.ts', 'src/mechanics/phantom/huntController.ts',
+    'src/mechanics/sorcerer/sorcerer.ts', 'src/mechanics/wisp/wraith.ts', 'src/world/journey/mourners.ts',
+    'src/world/journey/mournersOn.ts', 'src/world/journey/postStretch.ts', 'src/world/journey/leg4.ts']) {
+    assert.deepEqual(selected(path), sleepCases, path);
+  }
+  for (const path of ['src/world/journey/palace/garrison.ts', 'src/world/journey/watchV2Fight.ts', 'src/world/ascent/newRoster.ts',
+    'src/world/journey/roster.json', 'src/mechanics/archer/index.ts', 'src/mechanics/archer/archer.ts', 'src/mechanics/bandit/bandit.ts',
+    'src/mechanics/sorceress/sorceress.ts', garrisonSleep]) {
+    assert.deepEqual(selected(path), [garrisonSleep], path);
+  }
+  assert.deepEqual(selected(battleRest), [battleRest]);
+  for (const path of ['src/ui/hearts.ts', 'src/world/journey/mourners.test.ts', 'src/world/journey/forestLoop.testkit.ts',
+    'src/world/bodySurvey.ts', 'src/world/journey/fixtures/sample.json', 'src/world/journey/PLAN.md']) assert.deepEqual(selected(path), [], path);
+  for (const test of sleepCases) {
+    assert.throws(() => pick('src/mechanics/enemies/battle.ts', cases.filter((path) => path !== test)),
+      { message: `missing watched fast proof: ${test}` });
   }
 });
 

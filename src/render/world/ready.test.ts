@@ -87,6 +87,12 @@ it('passes a hidden sorcerer landing from VFX to the intervening crate material'
     expect(opening.w).toBe(1);
     frame(0);
     expect(opening.w,'pause holds the opening').toBe(1);
+    camera.userData.cinematic=true;
+    frame(0);
+    expect(opening.w,'the cut closes cover even on a frozen step').toBe(0);
+    camera.userData.cinematic=false;
+    for(let i=0;i<6;i++) frame();
+    expect(opening.w,'control returned with the same warning').toBe(1);
     bus.on('runEnd',({result})=>world.endRun(result.completed));
     bus.emit('runEnd',{result:{time,kills:0,bosses:0,completed:true,at:0},rank:null});
     for(let i=1;i<=120;i++) {

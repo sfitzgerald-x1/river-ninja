@@ -4,8 +4,11 @@ import { withNib } from '../ink/nib';
 import type { Fall, River } from '../../core/contract';
 import type { Grove } from './grove';
 import { riverGeometry } from './river';
+import type * as GardenBundle from './gardenBundle';
 import { confluence, fanWash, moatStrip, mouthWash } from './confluence';
 import type { Heightfield } from '../../core/terrain';
+
+type GardenArt=Pick<typeof GardenBundle,'gardenSurface'|'gardenWater'|'joinedCourses'|'joinedWash'>;
 
 export const stillWater=(r:River)=>r.flow===0 && r.points.some(p=>p.x!==r.points[0].x || p.y!==r.points[0].y) && r.surfaceY.every(y=>y===r.surfaceY[0]);
 
@@ -47,42 +50,46 @@ export class Pond {
   private readonly bole=new T.CylinderGeometry(.43,.5,1,7).translate(0,.5,0);
 
   /** Only the King's two strips share a pass. Preserve each mouth and its own wash. */
-  static planes(still:readonly River[],field:T.Texture,rivers:readonly River[],terrain?:Heightfield,falls?:readonly Fall[]) {
+  static planes(still:readonly River[],field:T.Texture,rivers:readonly River[],terrain?:Heightfield,falls?:readonly Fall[],garden?:GardenArt) {
     const ring=still.find(r=>moatStrip(r,'ring'));
     const east=ring && still.find(r=>r.surfaceY[0]===ring.surfaceY[0] && moatStrip(r,'east'));
-    return still.filter(r=>r!==east).map(r=>{
-      const pond=new Pond(r,field,rivers,terrain,falls);
+    const joined=garden?.joinedCourses(still);
+    return still.filter(r=>r!==east && (!joined || joined.indexOf(r)<=0)).map(r=>{
+      const pond=new Pond(r,field,rivers,terrain,falls,garden,r===joined?.[0]);
       if(r===ring && east) pond.addStrip(east,field,rivers,terrain,falls);
       return pond;
     });
   }
 
-  constructor(r:River, field:T.Texture,rivers:readonly River[]=[],terrain?:Heightfield,falls?:readonly Fall[]) {
+  constructor(r:River, field:T.Texture,rivers:readonly River[]=[],terrain?:Heightfield,falls?:readonly Fall[],garden?:GardenArt,joined=false) {
     this.y=r.surfaceY[0];
     this.mirror.scale.y=-1;
     this.mirror.position.y=2*this.y;
     this.scene.add(this.mirror);
     this.scene.background=new T.Color('#dae3e0');
-    this.addStrip(r,field,rivers,terrain,falls);
+    this.addStrip(r,field,rivers,terrain,falls,garden,joined);
   }
 
-  private addStrip(r:River,field:T.Texture,rivers:readonly River[],terrain?:Heightfield,falls?:readonly Fall[]) {
-    const mouth=terrain && confluence(r,rivers,terrain,falls);
-    const geometry=riverGeometry(r);
+  private addStrip(r:River,field:T.Texture,rivers:readonly River[],terrain?:Heightfield,falls?:readonly Fall[],garden?:GardenArt,joined=false) {
+    const mouth=joined?undefined:terrain && confluence(r,rivers,terrain,falls);
+    const geometry=garden&&joined?garden.gardenSurface(this.y):riverGeometry(r);
     const mesh=new T.Mesh(geometry,new T.ShaderMaterial({
       fog:true, side:T.DoubleSide,
       defines:{MOUTH:!!mouth},
       uniforms:{...mouth?.uniforms,...T.UniformsUtils.clone(T.UniformsLib.fog),time:{value:0},pool:{value:this.target.texture},field:{value:field}},
       vertexShader:`#include <fog_pars_vertex>
+        ${joined?'attribute vec2 bank; varying vec2 vBank;':''}
         varying vec4 clip;
         varying vec3 p;
         void main(){
+          ${joined?'vBank=bank;':''}
           p=position;
           vec4 mvPosition=modelViewMatrix*vec4(p,1.);
           gl_Position=clip=projectionMatrix*mvPosition;
           #include <fog_vertex>
         }`,
       fragmentShader:`#include <fog_pars_fragment>
+        ${joined?'varying vec2 vBank;':''}
         uniform sampler2D pool,field;
         uniform bool inkPass;
         uniform float time;
@@ -105,9 +112,11 @@ export class Pond {
           vec3 image=texture2D(pool,clamp(uv+delta,.002,.998)).rgb;
           float glancing=1.-abs(normalize(cameraPosition-p).y);
           vec3 water=mix(vec3(.041,.157,.176),vec3(.26,.414,.42),.56+brush.r);
-          vec3 tint=mix(water,image,.41+glancing*.31);
+          vec3 tint=mix(water,image,.41+glancing*.31);${garden ? joined ? garden.joinedWash : garden.gardenWater(r) : ''}
           tint+=vec3(.13,.16,.19)*brush.g;
           tint+=vec3(.83,.85,.79)*(.32*circle+.26*smoothstep(.27,.43,brush.g+ripple*.12));
+          ${joined?`float line=max(.055,1.25*fwidth(vBank.x));
+          tint=mix(vec3(.016,.037,.029),tint,smoothstep(0.,line,vBank.x));`:''}
           float nib=1.;
           #ifdef MOUTH
             tint=confluence(tint,p.xz,true,nib);
@@ -118,7 +127,7 @@ export class Pond {
         }`,
     }));
     withNib(mesh.material);
-    this.strips.push({mesh,mouth,reaches:moatStrip(r,'ring')?reaches(geometry):undefined});
+    this.strips.push({mesh,mouth,reaches:joined||moatStrip(r,'ring')?reaches(geometry):undefined});
   }
 
   private wash(tint:T.Color, map:T.Texture|null=null) {

@@ -11,15 +11,18 @@ import { streak } from './still';
 type Ctx = CanvasRenderingContext2D;
 
 export const AWAY_LINE = 'Return to the fight';
+export const SEAL_LINE = 'Return to the seal';
 
 /** The keeper slot supplies its font, scale and touch-safe position. The sim owns the entire clock. */
-export function drawBattleAway(c: Ctx, away: NonNullable<HudView['battleAway']>, wide: number) {
-  if (!AWAY_LINE.trim()) return;
-  const fraction = away.of > 0 ? clamp(away.left / away.of, 0, 1) : 0;
+export function drawBattleAway(c: Ctx, away: NonNullable<HudView['battleAway']> | null, wide: number) {
+  const text = away ? AWAY_LINE : SEAL_LINE;
+  if (!text.trim()) return;
   c.save(); c.globalAlpha = 1; c.translate(-wide / 2, 0);
   c.save(); c.translate(-30, 4); c.globalAlpha = .9; streak(c, wide + 60, 44, P.paper, 611); c.restore();
   c.lineJoin = 'round'; c.lineWidth = 4; c.strokeStyle = P.paper; c.fillStyle = P.ink;
-  c.strokeText(AWAY_LINE, 0, 8); c.fillText(AWAY_LINE, 0, 8);
+  c.strokeText(text, 0, 8); c.fillText(text, 0, 8);
+  if (!away) { c.restore(); return; }
+  const fraction = away.of > 0 ? clamp(away.left / away.of, 0, 1) : 0;
   c.translate(-4, 21);
   c.save(); c.globalAlpha = .35; streak(c, wide + 8, 3.4, P.ink, 213); c.restore();
   if (fraction > 0) streak(c, (wide + 8) * fraction, 7.5, P.scarfRed, 213);

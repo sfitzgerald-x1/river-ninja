@@ -164,6 +164,11 @@ export class Pelt {
       .setAttribute('swatch', dye);
     this.geometry.boundingSphere = new T.Sphere(new T.Vector3(0, 1, 0), 5);
   }
+  reset() {
+    this.seeded = false;
+    this.grounded = true;
+    this.yaw = this.turn = this.bristle = this.charge = this.bounce = 0;
+  }
   private fitColliders(r: Rig) {
     const parts = r.parts,
       c = this.colliders;

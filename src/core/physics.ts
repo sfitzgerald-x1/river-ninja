@@ -507,6 +507,25 @@ export class PhysicsWorld {
     return out;
   }
 
+  /** `groundHeight(x, z, fromY).y` for one of many points of a short stretch, the same to the bit: `near` holds, in its first `n` places, the solids of a
+   *  box round all of them over every height (queryInto), so the world is asked for them once and not at every point. Good for this step only. */
+  groundHeightAmong(near: readonly Solid[], n: number, x: number, z: number, fromY: number): number {
+    let best = this.terrain.height(x, z);
+    const limit = fromY + EPS;
+    if (n === 0 || limit <= best) return best;
+    const probe = this.groundProbe;
+    probe.min.x = x - 0.01;
+    probe.min.z = z - 0.01;
+    probe.max.x = x + 0.01;
+    probe.max.y = fromY;
+    probe.max.z = z + 0.01;
+    for (let i = 0; i < n; i++) {
+      const s = near[i];
+      if (s.box.max.y <= limit && s.box.max.y > best && solidOverlaps(s, probe)) best = s.box.max.y;
+    }
+    return best;
+  }
+
   /** Zones overlapping `b` (optionally of one kind), in level order. Broad-phase: an 8 m grid of zone indices, rebuilt
    *  lazily whenever `level.zones` is replaced or changes length (the ascent has ≈ 1,080 zones; a linear scan per query
    *  per actor per step showed). To edit a zone's bounds or reorder zones at runtime, REPLACE `level.zones` with a new

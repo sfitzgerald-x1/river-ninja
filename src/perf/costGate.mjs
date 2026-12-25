@@ -13,15 +13,15 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 
 // Deterministic download-size ceilings (KiB, gzipped unless noted) — excludes loading/*.mp4|webm.
-// Calibrated on main 742ec473e (after #1024 sounds); raising any limit requires Captain's explicit approval.
+// Calibrated on main 178c5d20 (~3% margin above post-swarm main); raising any limit requires Captain's explicit approval.
 export const SIZE_BUDGETS_KIB = {
-  runtimeGzTotal: 16_400,   // non-video runtime files on disk (gzipped; ~15,857 KiB on 742ec473e)
-  levelJsonGz: 1_800,       // assets/level-journey-1-*.json (gzipped; ~1,617 KiB today)
-  jsGzTotal: 2_300,         // all .js bundles (gzipped; ~2,073 KiB today)
-  glbGzTotal: 2_668,        // all .glb models (gzipped; ~2,407 KiB with the five cherry stubs)
+  runtimeGzTotal: 13_500,   // non-video runtime files on disk (gzipped; ~13,081 KiB on 178c5d20)
+  levelJsonGz: 1_130,       // assets/level-journey-1-*.json (gzipped; ~1,094 KiB on 178c5d20)
+  jsGzTotal: 2_080,         // all .js bundles (gzipped; 2,010 + 70 KiB garden lazy-loaded drawing share, Captain 96bd331a)
+  glbGzTotal: 1_975,        // all .glb models (gzipped; ~1,713 KiB on 178c5d20, per Captain/Characters limit)
   // public/look/** is fetched only by a page that asks for the new look, so it has its own ceiling and is NOT in
   // runtimeGzTotal. The change that makes the look the default must count it there again.
-  lookTotal: 1_950,         // all of public/look (~1,872 KiB)
+  lookTotal: 1_950,         // all of public/look (~1,871 KiB)
 };
 
 export const RENDER_BUDGETS = {
