@@ -18,7 +18,7 @@ const save = (shrine: number | null, z?: number, seed = 1) => {
 
 interface Options {
   width?: number; query?: string; raw?: string; blocked?: boolean; portrait?: boolean; reduced?: boolean;
-  net?: { saveData?: boolean; effectiveType?: string }; webm?: boolean; offline?: boolean; mainOnly?: boolean;
+  net?: { saveData?: boolean; effectiveType?: string }; noH264?: boolean; offline?: boolean; mainOnly?: boolean;
 }
 function boot(opts: Options = {}) {
   const reads: string[] = [];
@@ -30,8 +30,9 @@ function boot(opts: Options = {}) {
   const film = {
     src: '', muted: false, loop: false, playsInline: false, className: '', isConnected: true,
     canPlayType: (codec: string) => {
+      if (opts.noH264) return codec.includes('mp4') ? '' : 'probably';
       if (opts.mainOnly) return codec.includes('4D401F') ? 'probably' : '';
-      return opts.webm && codec.includes('mp4') ? '' : 'probably';
+      return 'probably';
     },
     play: async () => {}, onplaying: () => {}, onerror: () => {}, parentNode: {},
     remove: () => { film.isConnected = false; }, removeAttribute: () => { film.src = ''; }, load: () => {},
@@ -95,12 +96,12 @@ describe('the scene before the game module', () => {
     }
   });
 
-  it('starts a single muted inline loop without waiting for the picture to load', () => {
-    for (const portrait of [false, true]) for (const webm of [false, true]) {
-      const { still, film } = boot({ portrait, webm });
+  it('starts a single muted inline MP4 loop without waiting for the picture to load', () => {
+    for (const portrait of [false, true]) {
+      const { still, film } = boot({ portrait });
       const stem = `./loading/sakura${portrait ? '-phone' : ''}`;
       expect(still.src).toBe(`${stem}.webp`);
-      expect(film.src).toBe(stem + (webm ? '.webm' : '.mp4'));
+      expect(film.src).toBe(`${stem}.mp4`);
       expect(film.muted && film.loop && film.playsInline).toBe(true);
       expect(film.className).toBe('');
       film.onplaying();
@@ -108,6 +109,14 @@ describe('the scene before the game module', () => {
       film.onerror();
       expect(film.isConnected).toBe(false);
       expect(still.src).toBe(`${stem}.webp`);
+    }
+  });
+
+  it('keeps the still picture without requesting video when H.264 is unavailable (MP4-only; Captain 6e18d50d)', () => {
+    for (const opts of [{ width: 960, noH264: true }, { width: 1920, noH264: true }, { portrait: true, noH264: true }]) {
+      const { still, film } = boot(opts);
+      expect(still.src).toMatch(/\.webp$/);
+      expect(film.src).toBe('');
     }
   });
 
@@ -125,7 +134,7 @@ describe('the scene before the game module', () => {
       expect(still.fetchPriority).toBe('high');
       expect(still.src).toBe(`./loading/${id}-hd.webp`);
       expect(film.src).toBe(`./loading/${id}-hd.mp4`);
-      expect(boot({ raw: save(8, z), width: 1000, webm: true }).film.src).toBe(`./loading/${id}-hd.webm`);
+      expect(boot({ raw: save(8, z), width: 1000, noH264: true }).film.src).toBe('');
       expect(boot({ raw: save(8, z), width: 1920, mainOnly: true }).film.src).toBe(`./loading/${id}.mp4`);
     }
     expect(boot({ width: 1920, reduced: true }).still.src).toBe('./loading/sakura-hd.webp');
@@ -137,19 +146,17 @@ describe('the scene before the game module', () => {
   });
 
   it('retries a failed HD decode at small resolution once, leaving the HD still underneath', () => {
-    for (const webm of [false, true]) {
-      const { film, still } = boot({ width: 1920, webm });
-      film.onplaying();
-      film.onerror();
-      expect(film.className).toBe('');
-      expect(film.src).toBe(`./loading/sakura.${webm ? 'webm' : 'mp4'}`);
-      expect(still.src).toBe('./loading/sakura-hd.webp');
-      film.onerror();
-      expect(film.isConnected).toBe(false);
-    }
-    const { film } = boot({ width: 1920, mainOnly: true });
+    const { film, still } = boot({ width: 1920 });
+    film.onplaying();
+    film.onerror();
+    expect(film.className).toBe('');
+    expect(film.src).toBe('./loading/sakura.mp4');
+    expect(still.src).toBe('./loading/sakura-hd.webp');
     film.onerror();
     expect(film.isConnected).toBe(false);
+    const { film: mainFilm } = boot({ width: 1920, mainOnly: true });
+    mainFilm.onerror();
+    expect(mainFilm.isConnected).toBe(false);
   });
 
   it('opens the game once even if the movie is unavailable or does not answer', async () => {
@@ -185,9 +192,9 @@ describe('the scene before the game module', () => {
     expect(preloads).toEqual(['./models/ual-body.glb', './models/ual-moves.glb', './nature/forest.glb']);
   });
 
-  it('ships a small first frame and both codecs for each framing', async () => {
+  it('ships a small first frame and MP4 video for each framing (WebM removed; Captain 6e18d50d)', async () => {
     const fs = await import(/* @vite-ignore */ 'node:fs' as string) as { statSync(path: URL): { size: number } };
-    for (const id of ids) for (const suffix of ['', '-phone', '-hd']) for (const format of ['webp', 'mp4', 'webm']) {
+    for (const id of ids) for (const suffix of ['', '-phone', '-hd']) for (const format of ['webp', 'mp4']) {
       const path = `../../public/loading/${id}${suffix}.${format}`;
       const { size } = fs.statSync(new URL(path, import.meta.url));
       expect(size, path).toBeGreaterThan(0);
