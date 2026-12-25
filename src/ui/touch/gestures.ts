@@ -24,10 +24,11 @@ export class Gestures {
   readonly stick = { id: null as number | null, x: 0, y: 0, dx: 0, dy: 0 };
   private readonly owners = new Map<Button, number>();
   private readonly look = { id: null as number | null, x: 0, y: 0, dragging: false, restart: false };
-  private hold?: ReturnType<typeof setTimeout>;
   private swordHold?: ReturnType<typeof setTimeout>;
   private swordStart = 0;
-  swordUses = 0;
+  /** A contextual blow fires on contact, before the opportunity can expire. */
+  private contextual = false;
+  contextReady = false;
   get swordHeld() { return this.owners.has('heavy'); }
   private entrance = false;
   private rim = false;
@@ -35,7 +36,7 @@ export class Gestures {
   private doubled = false;
   private lastPush = -Infinity;
 
-  constructor(private input: Pick<Input, 'setVirtual' | 'addLook'>, private sensitivity: number) {}
+  constructor(private input: Pick<Input, 'setVirtual' | 'addLook' | 'cancelTouchCharge'>, private sensitivity: number) {}
 
   start(id: number, x: number, y: number, role: 'stick' | 'look' | 'restart' | Button, time = performance.now()) {
     if (this.entrance && role !== 'stick') return;
@@ -55,19 +56,18 @@ export class Gestures {
       l.dragging = false;
       // The end screen accepts a tap from either half, never a charge or camera drag.
       l.restart = role === 'restart';
-      if (l.restart) return;
-      this.hold = setTimeout(() => {
-        this.down.attack = true;
-        this.publish();
-      }, HOLD_MS);
     } else {
       if (this.owners.has(role)) return;
       this.owners.set(role, id);
       // 'heavy' is the existing sword target. Give immediate visual feedback, but
       // never send a speculative light: Combat swings as soon as it sees a press.
       if (role === 'heavy') {
-        this.swordStart = time;
-        this.swordHold = setTimeout(() => this.commitHeavy(), HOLD_MS);
+        this.contextual = this.contextReady;
+        if (this.contextual) this.tapAttack();
+        else {
+          this.swordStart = time;
+          this.swordHold = setTimeout(() => this.charge(), HOLD_MS);
+        }
         return;
       }
       this.down[role] = role === 'sneak' ? !this.down.sneak : true;
@@ -101,8 +101,6 @@ export class Gestures {
     } else if (l.id === id) {
       const dx = x - l.x, dy = y - l.y;
       if (!l.dragging && Math.hypot(dx, dy) < DRAG_PX) return;
-      clearTimeout(this.hold);
-      // A committed charge can still be aimed. A look drag never starts one.
       l.dragging = true;
       l.x = x;
       l.y = y;
@@ -110,8 +108,15 @@ export class Gestures {
     }
   }
 
-  private commitHeavy() {
-    this.down.heavy = true;
+  private tapAttack() {
+    this.down.attack = true;
+    this.publish();
+    this.down.attack = false;
+    this.publish();
+  }
+
+  private charge() {
+    this.down.chargeAttack = true;
     this.publish();
   }
 
@@ -123,34 +128,24 @@ export class Gestures {
       this.move.x = this.move.y = 0;
       this.publish();
     } else if (this.look.id === id) {
-      clearTimeout(this.hold);
       // Fast flicks may get only a final position, not a touchmove.
       if (!cancelled) this.drag(id, x, y, 0);
-      if (!cancelled && !this.look.dragging && !this.down.attack) {
-        // Input latches both edges, even if the whole tap falls between steps.
-        this.down.attack = true;
-        this.publish();
-      }
       this.look.id = null;
-      this.down.attack = false;
-      this.publish();
+      if (!cancelled && this.look.restart && !this.look.dragging) this.tapAttack();
     } else {
       for (const button of buttons) {
         if (this.owners.get(button) !== id) continue;
         this.owners.delete(button);
         if (button === 'heavy') {
           clearTimeout(this.swordHold);
-          if (!cancelled) {
-            this.swordUses++;
-            // A slow frame can deliver touchend before the due timer. Use the
-            // event timestamps in that case. Never release a separate canvas hold.
-            if (!this.down.heavy && time - this.swordStart >= HOLD_MS) this.commitHeavy();
-            if (!this.down.heavy && !this.down.attack) {
-              this.down.attack = true;
-              this.publish();
-              this.down.attack = false;
-            }
+          if (this.contextual) return;
+          // A slow frame can deliver touchend before the due timer.
+          if (!cancelled && !this.down.chargeAttack) {
+            if (time - this.swordStart < HOLD_MS) return this.tapAttack();
+            this.charge();
           }
+          if (cancelled && this.down.chargeAttack) this.input.cancelTouchCharge();
+          this.down.chargeAttack = false;
         }
         if (button !== 'sneak') this.down[button] = false;
         this.publish();
@@ -184,6 +179,8 @@ export class Gestures {
 
   /** Input latches both edges, even when the button is tapped between fixed steps. */
   pause() {
+    // The sword may lift before the next HUD update hides the layer.
+    this.cancelButton('heavy');
     this.down.pause = true;
     this.publish();
     this.down.pause = false;
@@ -206,7 +203,8 @@ export class Gestures {
 
   reset() {
     clearTimeout(this.swordHold);
-    clearTimeout(this.hold);
+    if (this.down.chargeAttack) this.input.cancelTouchCharge();
+    this.down.chargeAttack = false;
     this.look.id = this.stick.id = null;
     this.neutral();
     this.lastPush = -Infinity;

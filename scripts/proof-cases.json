@@ -690,6 +690,9 @@
       "resume shrines > the journey seed 2: the Fort shrine at the bridge's near end, facing it, armed by the deck only; every shrine passes the resume rule",
       "resume shrines > the journey seed 3: the Fort shrine at the bridge's near end, facing it, armed by the deck only; every shrine passes the resume rule"
     ],
+    "src/world/buildPure.test.ts": [
+      "a level is a function of its seed and options only > seed 1: Ascent → Journey → Ascent matches independent cold builds"
+    ],
     "src/world/journey/bossExits.only.test.ts": [
       "the exits: three checkpoints, nothing else > seed 1: every other field is identical, ids and order too"
     ],

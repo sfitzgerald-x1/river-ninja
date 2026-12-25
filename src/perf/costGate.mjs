@@ -18,8 +18,10 @@ export const SIZE_BUDGETS_KIB = {
   runtimeGzTotal: 16_400,   // non-video runtime files on disk (gzipped; ~15,857 KiB on 742ec473e)
   levelJsonGz: 1_800,       // assets/level-journey-1-*.json (gzipped; ~1,617 KiB today)
   jsGzTotal: 2_300,         // all .js bundles (gzipped; ~2,073 KiB today)
-  glbGzTotal: 3_050,        // all .glb models (gzipped; ~2,789 KiB today)
-  lookSurfacesRaw: 7_600,   // public/look/surfaces.bin (raw; 7.2 MB tracked for compression)
+  glbGzTotal: 2_668,        // all .glb models (gzipped; ~2,407 KiB with the five cherry stubs)
+  // public/look/** is fetched only by a page that asks for the new look, so it has its own ceiling and is NOT in
+  // runtimeGzTotal. The change that makes the look the default must count it there again.
+  lookTotal: 1_950,         // all of public/look (~1,872 KiB)
 };
 
 export const RENDER_BUDGETS = {
@@ -67,7 +69,7 @@ function parseArgs(argv) {
 
 function scanDist(distDir) {
   if (!fs.existsSync(distDir)) throw new Error(`dist dir not found: ${distDir} (run \`npm run build\` first)`);
-  let runtimeRaw = 0, runtimeGz = 0, jsGz = 0, glbGz = 0, levelJsonGz = 0, lookSurfacesRaw = 0;
+  let runtimeRaw = 0, runtimeGz = 0, jsGz = 0, glbGz = 0, levelJsonGz = 0, look = 0;
   function walk(dir) {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
       const fp = path.join(dir, ent.name);
@@ -75,15 +77,16 @@ function scanDist(distDir) {
       const rel = path.relative(distDir, fp).replace(/\\/g, '/');
       const ext = path.extname(ent.name).toLowerCase();
       if (ext === '.mp4' || ext === '.webm') continue; // loading videos counted separately
+      if (ent.name.endsWith('.glb.gz') && fs.existsSync(fp.slice(0, -3))) continue; // pre-gzipped twin of .glb
       const buf = fs.readFileSync(fp);
       const raw = buf.length;
       const gz = (ext === '.webp' || ext === '.png' || ext === '.jpg' || ext === '.bin') ? raw : zlib.gzipSync(buf, { level: 6 }).length;
+      if (rel.startsWith('look/')) { look += gz; continue; }
       runtimeRaw += raw;
       runtimeGz += gz;
       if (ext === '.js') jsGz += gz;
       if (ext === '.glb') glbGz += gz;
       if (/^assets\/level-journey-1-.*\.json$/.test(rel)) levelJsonGz = Math.max(levelJsonGz, gz);
-      if (rel === 'look/surfaces.bin') lookSurfacesRaw = raw;
     }
   }
   walk(distDir);
@@ -93,7 +96,7 @@ function scanDist(distDir) {
     levelJsonGzKiB: +(levelJsonGz / 1024).toFixed(1),
     jsGzKiB: +(jsGz / 1024).toFixed(1),
     glbGzKiB: +(glbGz / 1024).toFixed(1),
-    lookSurfacesRawKiB: +(lookSurfacesRaw / 1024).toFixed(1),
+    lookKiB: +(look / 1024).toFixed(1),
   };
 }
 
@@ -108,7 +111,7 @@ function main() {
     ['level-journey-1.json (gz)', sz.levelJsonGzKiB, SIZE_BUDGETS_KIB.levelJsonGz],
     ['JS bundles (gz)', sz.jsGzKiB, SIZE_BUDGETS_KIB.jsGzTotal],
     ['GLB models (gz)', sz.glbGzKiB, SIZE_BUDGETS_KIB.glbGzTotal],
-    ['look/surfaces.bin (raw)', sz.lookSurfacesRawKiB, SIZE_BUDGETS_KIB.lookSurfacesRaw],
+    ['New look, on request', sz.lookKiB, SIZE_BUDGETS_KIB.lookTotal],
   ];
   for (const [label, val, lim] of checks) {
     const ok = val <= lim;

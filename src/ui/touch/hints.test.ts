@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { encounter, tapPrompt } from './hints';
+import { encounter, swordFace } from './hints';
 
-it('replaces desktop bindings with a single actionable touch prompt', () => {
-  expect(tapPrompt({ prompt: 'Left click — Assassinate' })).toBe('Tap — Assassinate');
-  expect(tapPrompt({ prompt: 'Assassinate', affordances: ['plunge'] })).toBe('Tap — Plunge');
-  expect(tapPrompt({ prompt: 'Click — Finish' })).toBeNull();
-  expect(tapPrompt({ prompt: null, affordances: ['finish'] })).toBe('Tap — Finish');
-  expect(tapPrompt({ prompt: null, affordances: ['attack', 'charge', 'fire'] })).toBeNull();
+it('shows the live action, including plunge over the generic assassination prompt', () => {
+  expect(swordFace({ prompt: 'Assassinate' })).toBe('assassinate');
+  expect(swordFace({ prompt: 'Assassinate', affordances: ['plunge'] })).toBe('plunge');
+  expect(swordFace({ prompt: null, affordances: ['dropAttack'] })).toBe('plunge');
+  expect(swordFace({ prompt: 'Click — Finish' })).toBe('attack');
+  expect(swordFace({ prompt: null, affordances: ['finish'] })).toBe('finish');
+  expect(swordFace({ prompt: null, affordances: ['attack', 'charge', 'fire'] })).toBe('attack');
+  for (const chargeStage of ['heavy', 'spin'] as const) {
+    expect(swordFace({ prompt: null, affordances: ['finish'], chargeStage })).toBe(chargeStage);
+  }
 });
 
 const player = { kind: 'player', hp: 4, pos: { x: 0, y: 1, z: 10 } } as const;

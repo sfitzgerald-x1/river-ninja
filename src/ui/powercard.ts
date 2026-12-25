@@ -10,7 +10,7 @@ import { ABILITY_ORDER, type AbilityId, type AbilityView, type GameEvents, type 
 import type { EventBus } from '../core/events';
 import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
-import { streak } from '../render/vfx/brush';
+import { streak } from './still';
 import { keycap, keyWidth } from './controls';
 import { seal } from './crest';
 import { powers } from './run';
