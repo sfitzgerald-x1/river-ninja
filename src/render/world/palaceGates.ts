@@ -13,6 +13,8 @@ const sides=[-1,1];
 // The garden's great portcullis. With the garden off no gate matches, and
 // the batch keeps the plain shader source and takes no notice of a shutting.
 const greatGrille=(g:BarredGate)=>g.look==='portcullis' && !!g.keepers && g.only?.length===3;
+// It opens and falls by the game's word, however many keepers the season names (the level has three, spring's battle enters its own four).
+const fallingGrille=(g:BarredGate)=>g.look==='portcullis' && !!g.keepers && !!g.only?.length;
 
 export function barFrame({min,max}:Box3, court:Box3) {
   const dx=max.x-min.x, dz=max.z-min.z, x=(max.x+min.x)/2, z=(max.z+min.z)/2;
@@ -225,7 +227,7 @@ export class CourtBars {
     // (0,0) locked; (simStart,duration) lifting; (0,-1) standing open;
     // (frameStart,-1-duration) falling during a shot with frozen sim time.
     const clock=new T.InstancedBufferAttribute(new Float32Array(2*kit.count),2).setUsage(T.DynamicDrawUsage);
-    const falls=gates.some(greatGrille);
+    const falls=gates.some(fallingGrille);
     this.mesh=kit.mesh(clock,field,falls);
     if(!events) return;
     // The garden replaces G5's drawbridge with the temple portcullis. Only

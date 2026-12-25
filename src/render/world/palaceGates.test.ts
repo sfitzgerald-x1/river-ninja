@@ -218,3 +218,14 @@ it('opens every solid of a gate in sync, with snapshot taking priority over an u
   expect(clock.array.every((n,i)=>n===(i%2?-1:0))).toBe(true);
   bars.dispose();
 });
+
+it('opens and shuts the temple grille by the game\'s word however many keepers it has: the level names three, spring\'s battle its own four',()=>{
+  for(const only of [[3080,3081,3084],[3081,3110,3084,3080]]) {
+    const bus=new EventBus<GameEvents>(),bars=new CourtBars([{...grille,look:'portcullis',keepers:true,only}],new Texture(),bus,()=>14);
+    const {clock}=bars.mesh.geometry.attributes, tell=(state:'open'|'shut')=>bus.emit('barredGateShut',{gateId:14,pos,state,restored:true});
+    expect(clock.count).toBeGreaterThan(0);
+    tell('open'); expect(clock.getY(0),`${only.length} keepers: open`).toBe(-1);
+    tell('shut'); expect(clock.getY(0),`${only.length} keepers: shut`).toBe(0);
+    bars.dispose();
+  }
+});
