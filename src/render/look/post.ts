@@ -338,7 +338,7 @@ export class LookPost {
           // and reject the near silhouette, held warnings and snow.
           // Neutral .5 rounds up to byte 128 in the half-size target.
           float sunAir=max(0.,density.y-.002)*smoothstep(3.,8.,z)*(1.-smoothstep(70.,155.,z));
-          float column=sunAir*clearInk*(1.-smoothstep(.48,.94,peak))*(1.-crossing);
+          float column=sunAir*(1.-.64*daylight.y)*clearInk*(1.-smoothstep(.48,.94,peak))*(1.-crossing);
           // Even dark moss and petals can be strongly coloured relative
           // to their peak. Keep the composed light off those pigments.
           float pigmentGuard=smoothstep(.12,.42,chroma/max(.025,peak));
@@ -377,6 +377,12 @@ export class LookPost {
             float airborne=shaft*mix(.45,.72,strength)+glint*smoothstep(.04,.25,shaft);
             airLight=max(airLight,min(.72,airborne));
           }
+          // Dust on lit flagstones carries amber along the low shafts.
+          // Reject shadow, ink contours, luminous white cores and chromatic VFX.
+          float rake=daylight.z*ground*rangeFade*(1.-line)*(1.-saturated)*(1.-flare);
+          rake*=smoothstep(.076,.28,value)*quiet;
+          color*=1.+vec3(.8,.147,-.56)*rake;
+          paper=mix(paper,vec3(1.,.69,.295),daylight.z);
           // Close dark bark must read through the maple shafts. Preserve
           // the warm dye in the scattered light instead of adding grey.
           float grove=1.-smoothstep(18.,34.,distance(eye,openings[20].xyz));
@@ -402,6 +408,17 @@ export class LookPost {
             vec3 hazeTint=mix(vec3(1.04,.55,.315),vec3(.41,.65,.91),smoothstep(.24,.68,normalize(ray).y));
             float veil=daylight.x*horizon*smoothstep(.11,.65,value)*(1.-line);
             color=mix(color,hazeTint*(.38+.71*color),veil*.72);
+          }
+          // Carry the new sky into the paper of the distant hills, not
+          // through the canopy, signals or paper cutouts of the near pass.
+          if(daylight.y+daylight.z>0. && z>62.) {
+            float h=normalize(ray).y;
+            float veil=smoothstep(62.,145.,z)*(1.-smoothstep(.86,1.,z/planes.y));
+            veil*=smoothstep(.06,.55,value)*(1.-line)*(1.-saturated);
+            vec3 blue=mix(vec3(.52,.77,.94),vec3(.095,.44,.88),smoothstep(.05,.57,h));
+            vec3 gold=mix(vec3(1.,.631,.278),vec3(.94,.297,.108),smoothstep(.07,.46,h));
+            gold=mix(gold,vec3(.71,.265,.248),smoothstep(.34,.64,h));
+            color+=veil*.88*(daylight.y*(blue*(.32+.77*color)-color)+daylight.z*(gold*(.39+.74*color)-color));
           }`:''}\n        }`);
     }
     if(look.fx.fog){
@@ -418,6 +435,7 @@ export class LookPost {
         float signal=max(base.r,max(base.g,base.b))-min(base.r,min(base.g,base.b));
         vec3 mist=mix(vec3(.39,.44,.54),vec3(.875,.89,.92),smoothstep(-8.,13.,dy));
         ${look.fx.shafts?`mist=mix(mist,mix(vec3(.50,.48,.31),vec3(1.,.64,.41),smoothstep(-8.,13.,dy)),daylight.x);`:''}
+        ${look.fx.shafts?`mist+=(vec3(.35,.696,1.)-mist)*daylight.y+(vec3(.975,.478,.228)-mist)*daylight.z;`:''}
         float neutral=1.-smoothstep(.085,.39,signal/max(.055,max(base.r,max(base.g,base.b))));
         color=mix(color,mist,air*.48*smoothstep(22.,62.,z)*neutral*(1.-line));
         float depthWash=smoothstep(26.,76.,z)*(1.-smoothstep(.7,.94,z/planes.y));
@@ -491,7 +509,11 @@ export class LookPost {
         u.apertures.value=canopy.holes;
         u.canopyBox.value=canopy.bounds;
         u.sunAcross.value=canopy.cross;
-        u.sunUp.value=canopy.up;
+        // The sun climbs in the same vertical plane. Tilt the whole shaft
+        // field around the fixed lateral axis, including the ground pools.
+        if(this.look.daylight.weights.value.y+this.look.daylight.weights.value.z>0)
+          u.sunUp.value.crossVectors(this.look.skyKey,canopy.cross);
+        else u.sunUp.value.copy(canopy.up);
       }
       const grove=this.look.grove;
       u.groveRange.value=0;
@@ -501,7 +523,7 @@ export class LookPost {
         u.eyeToGrove.value.multiplyMatrices(grove.projection,camera.matrixWorld);
       }
     }
-    this.direction.copy(this.look.sun).transformDirection(camera.matrixWorldInverse);
+    this.direction.copy(this.look.fx.shafts?this.look.skyKey:this.look.sun).transformDirection(camera.matrixWorldInverse);
     renderer.setRenderTarget(this.extra.target);
     renderer.render(this.extra.scene,ortho);
   }

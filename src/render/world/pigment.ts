@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {look} from '../look/state';
 import { lightWash } from '../look/wash';
 import { protectPowder, reserveSurface } from '../look/powder';
 import { sightAlpha, sightFragment, sightSelect, sightVertex } from '../ink/sight';
@@ -75,7 +76,7 @@ export function inkField(seed: number) {
 }
 
 const uniforms = (field: T.Texture, b: Backdrop) => ({
-  ...T.UniformsUtils.merge([T.UniformsLib.fog, T.UniformsLib.lights]), field: { value: field }, sun: { value: new T.Vector3().copy(b.sunDir).normalize() },
+  ...T.UniformsUtils.merge([T.UniformsLib.fog, T.UniformsLib.lights]), field: { value: field }, sun: { value: morning()?look!.skyKey:new T.Vector3().copy(b.sunDir).normalize() },
 });
 
 // The same directional PCF map grounds the river, walkable solids and heightfield.
@@ -171,7 +172,7 @@ export function snowLip(field:T.Texture,b:Backdrop) {
  * passages, preprocessor lines and all, inside a `garden ?`. */
 export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spill?: Fall, garden?: typeof gardenPigment) {
   const paint=uniforms(field,b);
-  if(morning()) Object.assign(paint,lightUniforms());
+  if(morning()) Object.assign(paint,lightUniforms(),{daylight:look!.daylight.weights});
   const material = new T.ShaderMaterial({
     uniforms: paint, vertexColors: true, lights: true, fog: true, defines: terrain ? { TERRAIN: 1 } : { WELDED: 1 },
     vertexShader: `
@@ -296,7 +297,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       }`,
     fragmentShader: `
       #include <fog_pars_fragment>
-      ${morning()?season+'uniform sampler2D reedRoots; uniform vec4 reedArea;':''}
+      ${morning()?season+'uniform sampler2D reedRoots; uniform vec4 reedArea, daylight;':''}
       varying vec3 p,n,tint;
       varying float finish;
       ${sightFragment}
@@ -1598,6 +1599,20 @@ ${garden.slate}
           col*=1.-green*.965*sqrt(tuft);
         }
 #endif`:''}
+        ${morning()?`#if defined(TERRAIN) && defined(WALKING_PATHS)
+        if(reedLight){
+          float fieldLight=smoothstep(.56,.98,shadow.g);
+          float levelGround=smoothstep(.65,.91,N.y);
+          // Broad growth broken by the finer grain, never across the road.
+          float tuft=smoothstep(-.25,.32,pool*.8+grain*.51+fine.r*.5-.25);
+          vec3 grassDye=mix(vec3(.043,.102,.008),vec3(.226,.397,.029),tuft);
+          col=mix(col,grassDye*(.94+grain*.49)*ground.r,.92*daylight.y*levelGround*(1.-mask));
+          // Turn only light received through the gate into liquid gold.
+          float amber=daylight.z*levelGround;
+          col*=1.+amber*mix(vec3(.23,.079,-.077),vec3(1.,.25,-.54),fieldLight);
+          col+=amber*fieldLight*vec3(.19,.073,.005)*ground.r*(1.+grain*.38);
+        }
+        #endif`:''}
         gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);${garden ? `
         #ifdef KEEPERS
 ${garden.floor}

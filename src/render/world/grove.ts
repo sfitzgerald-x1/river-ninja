@@ -1,4 +1,5 @@
 import {inBower,morning} from './dawn';
+import {look} from '../look/state';
 import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CharacterView, GameEvents, Level, Solid, Zone } from '../../core/contract';
@@ -323,7 +324,7 @@ export class Grove {
   readonly meshes: T.InstancedMesh[] = [];
 
   constructor(level: Level, paths = new WalkingPaths(level.paths), gladeTree?: Vec3, fire?: Vec3, rice=plantRice(level).cover, private readonly occlusion?:Sight, events?:EventBus<GameEvents>) {
-    this.sun=new T.Vector3().copy(level.backdrop.sunDir).normalize();
+    this.sun=morning()?look!.skyKey:new T.Vector3().copy(level.backdrop.sunDir).normalize();
     this.rim=crestPines(level);
     const trunks = trunkCenters(level, this.stems), paired = new Map<Plant, number>();
     const spawn=level.spawns.player;

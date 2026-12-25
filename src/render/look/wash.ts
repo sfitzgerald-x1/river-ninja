@@ -75,11 +75,14 @@ export function lightWash(shader:Shader,kind:'world'|'forest'|'cast'|'canes'|'ga
   if(sky) Object.assign(u,{skyWash:{value:sky},season:{value:look.mood}});
   if(maps) u.substrate={value:maps};
   u.newLook=look.enabled;
-  u.washSun={value:look.sun};
+  const timed=look.fx.shafts && (kind==='world'||kind==='forest');
+  if(timed) u.skyHours=look.daylight.weights;
+  u.washSun={value:timed?look.skyKey:look.sun};
   if(look.sky) u.lightStrength=look.strength;
   const header=`
     uniform bool newLook;
     uniform vec3 washSun;
+    ${timed?'uniform vec4 skyHours;':''}
     ${thin?`
     float throughWash(vec3 face,vec3 eye,float thickness){
       float incidence=dot(-face,washSun);
@@ -283,7 +286,11 @@ export function lightWash(shader:Shader,kind:'world'|'forest'|'cast'|'canes'|'ga
         #endif
         washGain*=mix(mix(.63,1.2,direct),1.,signalRed);
         // Preserve detail in deep recesses even when key and PCF agree.
-        washGain=max(washGain,vec3(.34));`:''}
+        washGain=max(washGain,vec3(.34));
+        ${timed?`
+        // Warm the faces reached by the low key; leave violet skylight in the shade.
+        vec3 gold=mix(vec3(1.09,1.01,1.18),vec3(1.52,1.07,.63),exposed);
+        washGain*=1.+(1.-signalRed)*(skyHours.z*(gold-1.)+skyHours.y*vec3(.012,.095,.099));`:''}`:''}
 
       ${field?`
         vec4 localInk=fieldAt(p);
@@ -358,6 +365,13 @@ export function lightWash(shader:Shader,kind:'world'|'forest'|'cast'|'canes'|'ga
         outgoingLight*=mix(vec3(1.),vec3(1.16,.89,.69),ember);
       #endif`:''}
       outgoingLight=litDye(outgoingLight,leafGain);
+      ${timed?`
+      #if defined(INK_SUMMER) || defined(INK_MAPLE) || defined(INK_GROVE)
+        float summerLeaf=smoothstep(.005,.12,outgoingLight.g-outgoingLight.b);
+        float mapleLeaf=smoothstep(.01,.25,outgoingLight.r-outgoingLight.g);
+        outgoingLight*=1.+skyHours.y*summerLeaf*vec3(-.044,.37,-.21);
+        outgoingLight+=skyHours.z*mapleLeaf*vec3(.36,.127,.014)*(1.-min(outgoingLight,vec3(1.)));
+      #endif`:''}
       ${thin?`
       #if defined(INK_BLOOM) || defined(INK_MAPLE) || defined(INK_SUMMER) || defined(INK_NEEDLE) || defined(INK_GROVE)
         // Existing fan coverage and brush density stand in for the
