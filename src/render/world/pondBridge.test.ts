@@ -2,22 +2,22 @@ import * as T from 'three';
 import { expect, it } from 'vitest';
 import { parsePrebuilt, prebuiltJson } from '../../game/prebuiltLevel';
 import { buildJourney } from '../../world/ascent/journey';
-import { POND_CROSSING, POND_CROSSING_OF, POND_SOUTH, POND_SOUTH_OF, pondStones } from '../../world/journey/pondCrossing';
+import { POND_CROSSING, POND_CROSSING_OF, POND_SOUTH, POND_SOUTH_OF } from '../../world/journey/pondCrossing';
 import { cobbleBridges } from './cobbleBridge';
 
 const level=buildJourney(1);
-const {stones,landing}=pondStones(level);
+const landing=level.solids.find(s=>s.group===POND_CROSSING.group && s.tag==='temple-step')!;
 const north=POND_CROSSING_OF.get(level)!, south=POND_SOUTH_OF.get(level)!;
 const crossings=[
   {group:POND_CROSSING.group, ids:[...north.ids,landing.id]},
   {group:POND_SOUTH.group, ids:south.ids},
 ];
 
-it('claims both pond arches, including the buried north stones, in live and prebuilt levels',()=>{
+it('claims both pond arches, with no old stepping stone left under the north one, in live and prebuilt levels',()=>{
   const saved=parsePrebuilt(prebuiltJson(level));
   expect(POND_CROSSING_OF.has(saved)).toBe(false);
   expect(POND_SOUTH_OF.has(saved)).toBe(false);
-  const ids=new Set([...north.ids,...south.ids,landing.id,...stones.map(s=>s.id)]);
+  const ids=new Set([...north.ids,...south.ids,landing.id]);
   const laid=level.solids.filter(s=>ids.has(s.id));
   expect(laid).toHaveLength(ids.size);
   expect(saved.solids.filter(s=>ids.has(s.id))).toEqual(laid);
@@ -25,6 +25,7 @@ it('claims both pond arches, including the buried north stones, in live and preb
     const {parts,spans}=cobbleBridges(map.solids,map.rivers);
     expect(spans.map(s=>s.anchor.group).sort()).toEqual([POND_SOUTH.group,POND_CROSSING.group]);
     expect([...parts].map(s=>s.id).sort()).toEqual([...ids].sort());
+    expect(map.solids.some(s=>s.group===POND_CROSSING.group && s.tag==='stepping-stone')).toBe(false);
     expect(map.solids.some(s=>s.group===POND_SOUTH.group && s.material==='wood')).toBe(false);
   }
 });

@@ -41,10 +41,18 @@ export function countsOf(level: Level): PrebuiltCounts {
   };
 }
 
+/** The stretch record as shipped: without `replaced`, the build's own log of what its later jobs changed. Only the code that builds
+ *  a level and its tests read that log; the game reads `cuts` and `lift`. A copy: the record of the built level keeps it. */
+export function shippedStretch(record: StretchRecord): StretchRecord {
+  const { replaced: _log, ...rest } = record;
+  return rest;
+}
+
 /** The file the build writes for `level` (the wrapper, as JSON). `level` must come from the same module graph as this
  *  file (`prebuiltBuild.ts`): another copy of `world/stretch` has its own `STRETCH_OF`, and its record is not found here. */
 export function prebuiltJson(level: Level): string {
-  const file: PrebuiltFile = { format: PREBUILT_FORMAT, counts: countsOf(level), stretch: STRETCH_OF.get(level) ?? null, level };
+  const record = STRETCH_OF.get(level);
+  const file: PrebuiltFile = { format: PREBUILT_FORMAT, counts: countsOf(level), stretch: record ? shippedStretch(record) : null, level };
   return JSON.stringify(file);
 }
 
