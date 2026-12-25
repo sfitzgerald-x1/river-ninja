@@ -972,8 +972,14 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.endGive(ctx);
     this.dartUntil = -Infinity;
     const d = distXZ(this.pos, P);
+    if (this.deckY !== null) {
+      if (!this.deckAnchor || distXZ(this.pos, this.deckAnchor) > 0.6) { this.deckAnchor = { ...this.pos }; this.deckStillFor = 0; }
+      else this.deckStillFor += ctx.dt;
+      if (ctx.time < this.deckCruiseUntil && this.deckGlide(ctx, P)) return;
+    }
     if (d < BERSERK_RESPECT.keep || d > CLOSE.keepMax || !this.sees(ctx, this.pos.x, this.pos.z, P) || this.ground!.bank(ctx, this.pos.x, this.pos.z)) this.takeWay(ctx, P, d, BERSERK_RESPECT.giveGround, BERSERK_RESPECT.keep);
     else this.go(null, 0);
+    if (this.deckY !== null && (!this.heading || this.deckStillFor >= 0.65 - 1e-6)) this.deckGlide(ctx, P);
   }
 
   /** His charge is broken: he begins from nothing, and his dash out is free, if the player is still near him when he has caught himself. */
@@ -1920,7 +1926,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       return true;
     }
     const obscured = !this.seenByCamera(ctx, this.pos);
-    const lingering = this.deckStillFor >= 1.1 - 1e-6;
+    const lingering = this.deckStillFor >= 0.9 - 1e-6;
+    if (lingering && Math.hypot(this.vel.x, this.vel.z) < 0.5 && this.deckGlide(ctx, P)) return true;
     if (!obscured && !lingering) return false;
 
     let best: { x: number; z: number } | null = null;
@@ -1945,7 +1952,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const score = (vis ? 40 : 0) + (hasLos ? 15 : 0) + (d >= 4.5 && d <= 14 ? 10 : -Math.abs(d - 9)) + perp * 4 + len * 0.5 - sameDir * 35;
       if (score > bestScore) { bestScore = score; best = f; }
     }
-    if (!best) { if (lingering) { this.deckFlyFar(ctx, P); return true; } return false; }
+    if (!best) { if (lingering) { if (!this.deckGlide(ctx, P)) this.deckFlyFar(ctx, P); return true; } return false; }
     if (obscured) this.stats.deckClearFlights++;
     else this.stats.deckCircles++;
     // Do NOT reset deckStillFor here — it resets only when he actually moves > 1 m from deckAnchor!
@@ -1953,14 +1960,42 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.go(best, SORCERER.fly * 0.85);
     return true;
   }
+  /** Tangential gallery glide (Lead f47d5892 Cause B, deckY only): when cornered with no >=2 m away-bearing, take the best >=1 m bearing along the gallery. */
+  private deckGlide(ctx: SimContext, P: Vec3): boolean {
+    const G = this.ground!;
+    if (ctx.time < this.deckCruiseUntil && this.heading && (this.deckCruiseUntil - ctx.time > 0.55 || Math.hypot(this.vel.x, this.vel.z) >= 0.8) && G.reach(ctx, this.pos, this.heading, 1.0) >= 1.0 - 1e-6) {
+      this.go(this.heading, SORCERER.fly * 0.85);
+      return true;
+    }
+    let best: { x: number; z: number } | null = null;
+    let bestScore = -Infinity;
+    const dxP = P.x - this.pos.x, dzP = P.z - this.pos.z, dP = Math.hypot(dxP, dzP) || 1;
+    for (let i = 0; i < SORCERER_AI.bearings; i++) {
+      const f = forwardFromYaw((i / SORCERER_AI.bearings) * Math.PI * 2);
+      const len = G.reach(ctx, this.pos, f, 4.0);
+      if (len < 1.0 - 1e-6) continue;
+      const probe = Math.min(len, 2.0);
+      if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.9, z: this.pos.z }, { x: this.pos.x + f.x * probe, y: this.pos.y + 0.9, z: this.pos.z + f.z * probe })) continue;
+      const perp = Math.abs(f.x * (dzP / dP) - f.z * (dxP / dP));
+      const away = -(f.x * (dxP / dP) + f.z * (dzP / dP));
+      const sameDir = this.heading ? Math.max(0, f.x * this.heading.x + f.z * this.heading.z) : 0;
+      const score = perp * 8 + away * 3 + len * 1.5 - (this.deckStillFor >= 0.9 - 1e-6 ? sameDir * 12 : 0);
+      if (score > bestScore) { bestScore = score; best = f; }
+    }
+    if (!best) return false;
+    this.deckCruiseUntil = ctx.time + 0.8;
+    this.go(best, SORCERER.fly * 0.85);
+    return true;
+  }
   /** Unblocked return onto a built deck when astray near a rim/post (cures Seeds 1 & 2 west-rim (99.4, 518.4) 6.57 s freeze). */
   private returnToDeck(ctx: SimContext): void {
     const G = this.ground!;
     const goal = this.fightAt ?? this.post;
-    if (Math.hypot(this.vel.x, this.vel.z) < 0.4) this.astrayStuckFor += ctx.dt;
-    else this.astrayStuckFor = 0;
+    if (!this.deckAnchor || distXZ(this.pos, this.deckAnchor) > 0.5) { this.deckAnchor = { ...this.pos }; this.astrayStuckFor = 0; }
+    else this.astrayStuckFor += ctx.dt;
     if (this.flyTo(ctx, goal, SORCERER.fly, 0.5) && this.heading && this.astrayStuckFor < 0.35) return;
     let best: { x: number; z: number } | null = null;
+    let bestSpot: Vec3 | null = null;
     let bestDist = Infinity;
     for (let i = 0; i < SORCERER_AI.bearings; i++) {
       const f = forwardFromYaw((i / SORCERER_AI.bearings) * Math.PI * 2);
@@ -1970,16 +2005,22 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         if (G.at(ctx, x, z) === null) continue;
         if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.9, z: this.pos.z }, { x, y: this.pos.y + 0.9, z })) continue;
         const dg = Math.hypot(x - goal.x, z - goal.z);
-        if (dg < bestDist) { bestDist = dg; best = f; }
+        if (dg < bestDist) {
+          bestDist = dg;
+          best = f;
+          const fg = this.floor(ctx, x, z);
+          bestSpot = { x, y: Math.min(fg + SORCERER.height, this.ceilingAt(ctx, x, z, fg)), z };
+        }
         break;
       }
     }
     if (best && this.astrayStuckFor < 0.8) { this.go(best, SORCERER.fly); return; }
     const p = ctx.player;
     if (p?.alive()) {
-      const to = this.warpSpot(ctx, p.pos, SORCERER.fan.near) ?? this.warpSpot(ctx, p.pos, 4) ?? this.deckWarpFallback(ctx, p.pos);
-      if (to) { this.astray = false; this.astrayStuckFor = 0; this.stats.deckWarps++; this.vanish(ctx, to); }
+      const to = this.warpSpot(ctx, p.pos, SORCERER.fan.near) ?? this.warpSpot(ctx, p.pos, 4) ?? this.deckWarpFallback(ctx, p.pos) ?? bestSpot;
+      if (to) { this.astray = false; this.astrayStuckFor = 0; this.stats.deckWarps++; this.vanish(ctx, to); return; }
     }
+    if (best) this.go(best, SORCERER.fly);
   }
   /** Last-resort deck warp when player stares straight into the shaft (no wholeOnScreen spot): any clear deck spot >= 4 m from P with LOS to P so he exits the overhead blind spot and casts a ground-warned ring. */
   private deckWarpFallback(ctx: SimContext, P: Vec3): Vec3 | null {

@@ -311,4 +311,24 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
     expect(st.safetyCastWarps).toBe(0);
     expect(st.warps).toBe(0);
   });
+
+  it('15. deckGlide on the 26.7 m built deck during berserk:wary (Lead d6a1d5cd): glides cleanly and stays strictly on his built floor', () => {
+    const w = arena([spawn(2170, at(5.5, DECK_Y, 5.5), -Math.PI / 2)], at(3.0, DECK_Y, 5.0), { level: deckLevel(), maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    (s as unknown as { respect: { state: () => string } }).respect.state = () => 'wary';
+    let flown = 0, offDeck = 0;
+    let prev = { ...s.pos };
+    for (let k = 0; k < Math.round(10 / FIXED_DT); k++) {
+      w.step(lookAt(w.player.pos, s.pos));
+      flown += distXZ(s.pos, prev);
+      prev = { ...s.pos };
+      const gh = w.sim.physics.groundHeight(s.pos.x, s.pos.z, DECK_Y + 2.5);
+      if (gh.solid === null || Math.abs(gh.y - DECK_Y) > 2.0) offDeck++;
+    }
+    console.log(`[highFloor] 15. 26.7 m deck berserk:wary glide: flown=${flown.toFixed(1)} m, offDeck=${offDeck}`);
+    expect(flown, 'glides >= 6 m over 10 s on built deck').toBeGreaterThanOrEqual(6.0);
+    expect(offDeck, 'stays strictly on built floor').toBe(0);
+  });
 });
