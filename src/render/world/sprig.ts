@@ -3,7 +3,7 @@ import { Rng } from '../../core/math';
 
 // Both the valley scions and the full maze cherries use the same bark
 // strokes and the kit's two-triangle leaf / blossom cutouts.
-export function branchBrush(seed:number, cherry:boolean, summer=false) {
+export function branchBrush(seed:number, cherry:boolean, summer=false, knotsOnly=summer) {
   const rng=new Rng(seed), turn=rng.range(0,Math.PI*2);
   const wood:number[]=[], grain:number[]=[], bark:number[]=[];
   const leaves:number[]=[], stamp:number[]=[], lift:number[]=[], petals:number[]=[];
@@ -13,9 +13,9 @@ export function branchBrush(seed:number, cherry:boolean, summer=false) {
   // Sweep a taper along the brush stroke. The first ring is buried inside
   // the parent, and the last in the spray, including at the far pose.
   function stroke(points:T.Vector3[],radius:number,root=false) {
-    // Dense summer stands use the authored knots directly. Keep three
-    // spans per limb so the distant morph still lands on its tip.
-    if(!summer) points=new T.CatmullRomCurve3(points).getPoints((points.length-1)*3);
+    // Static garden crowns can use the same knot spacing as summer
+    // stands without thinning their leaf stamps or advancing the RNG.
+    if(!knotsOnly) points=new T.CatmullRomCurve3(points).getPoints((points.length-1)*3);
     const axis=points.at(-1)!.clone().sub(points[0]).normalize();
     const cross=axis.cross(Math.abs(axis.y)>.94 ? radial(turn) : up).normalize();
     for(let j=0;j<points.length;j++) {
@@ -86,8 +86,8 @@ export function branchBrush(seed:number, cherry:boolean, summer=false) {
 
 // One graft in the kit's normalized coordinate system. Leave space
 // between its limbs for the sky and the neighbouring scions.
-export function sprig(seed:number, cherry:boolean, summer=false) {
-  const {rng,turn,up,radial,stroke,tuft,wood,finish}=branchBrush(seed,cherry,summer);
+export function sprig(seed:number, cherry:boolean, summer=false, knotsOnly=summer) {
+  const {rng,turn,up,radial,stroke,tuft,wood,finish}=branchBrush(seed,cherry,summer,knotsOnly);
   const spine=[new T.Vector3(0,.405,0)];
   for(let i=1;i<=6;i++) {
     const knot=radial(turn+.37*i).multiplyScalar(.034*Math.sin(1.38*i)+.009*i);
