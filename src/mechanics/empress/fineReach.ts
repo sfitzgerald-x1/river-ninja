@@ -29,15 +29,12 @@ export class FineReachJob {
   private readonly heapF: number[] = [];
   private readonly gScore: Uint16Array;
   private seeded = false;
-  private popped = 0;
-  private readonly maxPopped: number;
+  popped = 0;
   private toY = NaN;
   done = false;
   ok = false;
-  /** True only when the cell limit was hit before exhausting the open set (caller keeps last answer). */
-  capped = false;
 
-  constructor(from: Vec3, to: Vec3, rect: FineRect, maxPopped = 12000) {
+  constructor(from: Vec3, to: Vec3, rect: FineRect) {
     this.from = { ...from };
     this.to = { ...to };
     this.r = rect;
@@ -50,7 +47,6 @@ export class FineReachJob {
     this.groundY.fill(-Infinity);
     this.seen = new Uint8Array(N);
     this.gScore = new Uint16Array(N);
-    this.maxPopped = maxPopped;
   }
 
   private cx(i: number): number { return this.r.x0 + (i + 0.5) * this.step; }
@@ -126,9 +122,10 @@ export class FineReachJob {
     return !ctx.physics.inZone(foot, 'killVolume') && !ctx.physics.inZone(foot, 'deepWater');
   }
 
-  private reachesGoalFrom(ctx: SimContext, x: number, z: number, y: number): boolean {
-    if (Math.hypot(x - this.to.x, z - this.to.z) > this.step * 1.6) return false;
-    return this.segOpen(ctx, x, z, y, this.to.x, this.to.z, this.toY);
+  /** Exact same 3×3 goal-block test as `fireReachFrom().reaches(to)` in `../shared/firepath`. */
+  private reachesGoalCell(ctx: SimContext, i: number, j: number, y: number): boolean {
+    if (Math.abs(i - this.gi) > 1 || Math.abs(j - this.gj) > 1) return false;
+    return this.segOpen(ctx, this.cx(i), this.cz(j), y, this.to.x, this.to.z, this.toY);
   }
 
   /** Advance up to `budget` A* cells. Returns true once finished (result in `this.ok`). */
@@ -140,7 +137,6 @@ export class FineReachJob {
       const fromY = ctx.physics.groundHeight(this.from.x, this.from.z, this.from.y + 0.5).y;
       this.toY = ctx.physics.groundHeight(this.to.x, this.to.z, this.to.y + 0.5).y;
       if (!Number.isFinite(fromY) || !Number.isFinite(this.toY)) { this.done = true; this.ok = false; return true; }
-      if (this.reachesGoalFrom(ctx, this.from.x, this.from.z, fromY)) { this.done = true; this.ok = true; return true; }
       const si = clamp(Math.floor((this.from.x - this.r.x0) / this.step), 0, this.nx - 1);
       const sj = clamp(Math.floor((this.from.z - this.r.z0) / this.step), 0, nz - 1);
       for (let a = si - 1; a <= si + 1; a++) {
@@ -149,13 +145,13 @@ export class FineReachJob {
           const kk = a * nz + b;
           const yk = this.gy(ctx, a, b);
           if (this.seen[kk] || !this.segOpen(ctx, this.from.x, this.from.z, fromY, this.cx(a), this.cz(b), yk)) continue;
-          if (this.reachesGoalFrom(ctx, this.cx(a), this.cz(b), yk)) { this.done = true; this.ok = true; return true; }
+          if (this.reachesGoalCell(ctx, a, b, yk)) { this.done = true; this.ok = true; return true; }
           this.push(kk, 1, a, b);
         }
       }
     }
     let used = 0;
-    while (this.heapK.length > 0 && used < budget && this.popped < this.maxPopped) {
+    while (this.heapK.length > 0 && used < budget) {
       const k = this.pop();
       used++;
       this.popped++;
@@ -171,18 +167,13 @@ export class FineReachJob {
         if (this.seen[nk]) continue;
         const yn = this.gy(ctx, ni, nj);
         if (!this.segOpen(ctx, xi, zi, yi, this.cx(ni), this.cz(nj), yn)) continue;
-        if (this.reachesGoalFrom(ctx, this.cx(ni), this.cz(nj), yn)) { this.done = true; this.ok = true; return true; }
+        if (this.reachesGoalCell(ctx, ni, nj, yn)) { this.done = true; this.ok = true; return true; }
         this.push(nk, gNext, ni, nj);
       }
     }
     if (this.heapK.length === 0) {
       this.done = true;
       this.ok = false;
-      return true;
-    }
-    if (this.popped >= this.maxPopped) {
-      this.done = true;
-      this.capped = true;
       return true;
     }
     return false;
