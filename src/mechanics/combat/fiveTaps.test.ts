@@ -24,7 +24,7 @@ function makeRig(withEnemy: boolean) {
   const dodges: number[] = [];
   const jumps: number[] = [];
   const throws: number[] = [];
-  sim.events.on('swipe', (e) => swipes.push({ t: sim.time, idx: e.combo }));
+  sim.events.on('swipe', (e) => swipes.push({ t: sim.time, idx: e.comboIndex }));
   sim.events.on('dodge', () => dodges.push(sim.time));
   sim.events.on('jump', () => jumps.push(sim.time));
   sim.events.on('throw', () => throws.push(sim.time));
