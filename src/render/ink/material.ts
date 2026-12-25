@@ -1,9 +1,8 @@
-import {look} from '../look/state';
 import * as T from 'three';
 import { lightWash } from '../look/wash';
 import { sightAlpha, sightFragment, sightSelect, sightVertex } from './sight';
 import { Rng, clamp } from '../../core/math';
-import {clock,season,morning} from '../world/dawn';
+import {season,lightUniforms,morning} from '../world/dawn';
 import { pigment } from './brush';
 
 /** R = wet pools, G = combed hairs, B = pressure ramp across a frayed brush,
@@ -102,7 +101,7 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
     });
     const spray=nature==='bloom'||nature==='summer'||nature==='maple' ? 'varying float vSpray;' : '';
     const fan=foliage?'varying float vFanWash;':'';
-    if(morning()) Object.assign(shader.uniforms,{reedLight:look!.enabled,reedClock:clock});
+    if(morning()) Object.assign(shader.uniforms,lightUniforms());
     shader.vertexShader = `${morning()?season:''}${spray}
       ${spray?'attribute float sprayLight;':''}
       ${fan}
@@ -239,11 +238,20 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
       ${morning()?`#if defined(INK_GROUND_COVER)
         vec3 mossPoint=cameraPosition-vViewPosition*mat3(viewMatrix);
         float fern=smoothstep(.01,.56,inkPos.y+vColor.g*.26+.14*sin(inkPos.y*8.+mossPoint.x*4.));
-        outgoingLight=mix(outgoingLight,mix(vec3(.024,.067,.004),vec3(.286,.55,.013),fern)*(.38+.68*gust(mossPoint)),bower(mossPoint));
+        vec2 fibre=texture2D(inkMap,inkPos.xz*.86+inkPos.y*vec2(.41,1.73)).rg;
+        float rib=smoothstep(.16,.85,.56*facing+.74*fibre.g+.21*vColor.g);
+        float tip=fern*(.32+.57*rib+.21*gust(mossPoint));
+        vec3 olive=mix(vec3(.021,.052,.009),vec3(.405,.514,.044),tip*tip);
+        olive*=.52+.7*gust(mossPoint)+.33*(fibre.r-.5);
+        outgoingLight=mix(outgoingLight,olive,.84*bower(mossPoint));
 #endif`:''}
       #include <opaque_fragment>
       ${morning()?`#if (defined(INK_CANE_TIPS) || defined(INK_GROUND_COVER))
-        gl_FragColor.a=mix(gl_FragColor.a,.27,bower(cameraPosition-vViewPosition*mat3(viewMatrix)));
+        #ifdef INK_GROUND_COVER
+          gl_FragColor.a=mix(gl_FragColor.a,.64-.36*tip,bower(mossPoint));
+        #else
+          gl_FragColor.a=mix(gl_FragColor.a,.27,bower(cameraPosition-vViewPosition*mat3(viewMatrix)));
+        #endif
 #endif`:''}
       // Nib pressure only: the depth-writing cutouts stay fully opaque.
       #if defined(INK_BLOOM) || defined(INK_MAPLE) || defined(INK_SUMMER)

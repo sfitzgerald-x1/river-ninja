@@ -560,6 +560,21 @@ it.each(['fern','bush','shrub'])('draws one common %s base through the detail fa
   release(grove);
 });
 
+it('turns the fine fern strokes with the lens but keeps both shadow bases',()=>{
+  const level=makeTestLevel(); level.zones=[]; level.paths=[]; level.solids=[];
+  // Opposite sides of the lens, in one 48 m stand.
+  level.decor=[12,36].map((z,id)=>({kind:'grass',tag:'fern',id,pos:{x:0,y:0,z},scale:1,yaw:0,seed:id}));
+  const grove=new Grove(level), eye=new T.PerspectiveCamera(60,1,.1,100);
+  const [tips,base]=grove.meshes;
+  eye.position.z=24;
+  for(const z of [12,36,12]) {
+    eye.lookAt(0,0,z); grove.update(eye);
+    expect([tips.count,base.count]).toEqual([1,2]);
+    expect(tips.instanceMatrix.array[14]).toBe(z);
+  }
+  release(grove);
+});
+
 it('omits redundant decor tufts inside cover, but keeps shrubs and separate elevations', () => {
   const level = makeTestLevel();
   level.terrain = terrainFromFn(0, 0, 1, 11, 11, x => x * .5);
