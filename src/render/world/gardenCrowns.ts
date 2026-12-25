@@ -55,10 +55,10 @@ function hardwood(t:BigTree,seed:number) {
   return {branch:fork(graft.branch),leaf:fork(graft.leaf)};
 }
 
-function crown(t:BigTree,kit:GardenForest,variant:number):{branch:T.BufferGeometry;leaf?:T.BufferGeometry} {
+function crown(t:BigTree,kit:GardenForest,variant:number,sprays:T.Vector4[]):{branch:T.BufferGeometry;leaf?:T.BufferGeometry} {
   const {kind}=t,seed=712+variant*37;
   switch(kind) {
-    case 'weeping': return pondCherry(712);
+    case 'weeping': return pondCherry(712,sprays);
     case 'ginkgo': return ginkgo(seed);
     case 'bare': case 'elder': return {branch:snowyFork(seed)};
     case 'cedar': {
@@ -167,7 +167,8 @@ export function clearSkirt(t:BigTree,g:T.BufferGeometry) {
 export function nearCrown(t:BigTree,kit:GardenForest,variant:number) {
   const yaw=gardenYaw(t);
   const r=bigTrunkRadius(t),fork=root+(t.kind==='great'?extraBole:0);
-  let {branch,leaf}=crown(t,kit,variant);
+  const sprays:T.Vector4[]=[];
+  let {branch,leaf}=crown(t,kit,variant,sprays);
   const size=new T.Box3();
   for(const g of [branch,leaf]) if(g) {g.computeBoundingBox();size.union(g.boundingBox!);}
   const span=size.getSize(new T.Vector3()),w=t.width/Math.max(span.x,span.z),h=(gardenHeight(t)-fork)/size.max.y;
@@ -191,7 +192,17 @@ export function nearCrown(t:BigTree,kit:GardenForest,variant:number) {
     g.rotateY(yaw).translate(0,fork,0);
     clearSkirt(t,g);
   }
-  const sprays:T.Vector4[]=[];
+  // Fit the pond cherry's dense tuft centres with the same scaffold as
+  // the ink. The hand-placed leaders below are already in garden metres.
+  const cos=Math.cos(yaw),sin=Math.sin(yaw);
+  for(let i=sprays.length-1;i>=0;i--) {
+    const p=sprays[i],{x,y,z}=p,span=p.w*w;
+    // Split a stretched tuft along the vertical scatter of branchBrush.
+    // Count only the dense inner 70%; gaps show sky through the fringes.
+    const lift=Math.max(0,.79*h*p.w-span),r=.7*span;
+    p.set(w*(x*cos+z*sin),fork+h*y-lift,w*(z*cos-x*sin),r);
+    if(lift>0) sprays.push(new T.Vector4(p.x,p.y+2*lift,p.z,r));
+  }
   for(const high of [highBoughs(t,sprays),hangingCherry(t,fork,sprays)]) if(high&&leaf) {
     branch=mergeGeometries([branch,high.branch])!;
     leaf=mergeGeometries([leaf,high.leaf])!;

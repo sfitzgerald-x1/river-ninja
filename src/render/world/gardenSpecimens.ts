@@ -1,4 +1,4 @@
-import { BufferGeometry, CatmullRomCurve3, Color, Float32BufferAttribute, Vector3 as V } from 'three';
+import { BufferGeometry, CatmullRomCurve3, Color, Float32BufferAttribute, Vector3 as V, Vector4 } from 'three';
 import { Rng } from '../../core/math';
 import { branchBrush } from './sprig';
 import { Strokes } from './trees';
@@ -55,8 +55,12 @@ export function seatCrown(branch:BufferGeometry,radius:number,w:number) {
   branch.computeVertexNormals();
 }
 
-export function pondCherry(seed:number) {
-  const {rng:r,stroke,tuft,finish}=blossomBrush(seed,true);
+export function pondCherry(seed:number,cover?:Vector4[]) {
+  const {rng:r,stroke,tuft:paint,finish}=blossomBrush(seed,true);
+  function tuft(p:V,a:number,size:number,n:number,h:number) {
+    cover?.push(new Vector4(p.x,p.y,p.z,.8*size));
+    paint(p,a,size,n,h);
+  }
   const root=new V(0,-.16,0), fork=new V(-.17,.93,.87), wrist=new V(.29,1.65,2.43);
   const reach=new V(-.28,2.09,4.95);
   stroke([root,fork,wrist,new V(.16,1.56,3.68),reach],.345,true);
