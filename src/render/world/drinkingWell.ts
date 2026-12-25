@@ -37,11 +37,11 @@ class WellPieces extends Forms {
       this.box(oak,x,1.7,0,.176,1.74,.185);
       this.box(ink,x,1.036,0,.208,.185,.216);
       for(const y of [1.125,1.96,2.27]) this.box(copper,x,y,0,.198,.035,.209);
-      for(const end of [-1,1]) this.box(oak,x,2.405,.39*end,.16,.15,.96);
+      this.box(oak,x,2.435,0,.16,.13,1.14);
       this.box(pine,.786*s,2.243,0,.14,.67,.145,s*-.74);
-      this.box(ink,x,2.5,0,.27,.08,2.08);
+      this.box(ink,x,2.54,0,.21,.14,1.22);
     }
-    this.box(ink,0,2.49,0,2.74,.15,.21);
+    this.box(ink,0,2.49,0,2.42,.15,.21);
     this.add(cylinder,oak,0,2.072,0,.236,2.46,.236,Math.PI/2);
     for(let i=0;i<9;i++) this.add(cylinder,i%2?'#a47c4c':'#b49162',.351+i*.049,2.072,0,.302,.046,.302,Math.PI/2);
     // Double bridle to the two sides of the bucket. Keep the seal clear.
@@ -51,11 +51,12 @@ class WellPieces extends Forms {
     this.add(cylinder,ink,.648,1.717,.117,.274,.012,.274);
     // Swept tiles: the pitch softens toward the drip line and curls up at
     // the gable ends. The thin black fascia under each row hides the joints.
+    const start=this.points.length, run=1.18;
     for(const side of [-1,1]) {
-      const pitch=(u:number)=>3.48-.996*(1.32*u-.32*u*u);
+      const pitch=(u:number)=>3.48-.96*(1.32*u-.32*u*u);
       for(let i=0;i<7;i++) {
-        const u=i/7,v=(i+1)/7,dx=(v-u)*1.45,dy=pitch(v)-pitch(u);
-        const tilt=side*Math.atan2(dy,dx),x=side*(u+v)*.725,y=(pitch(u)+pitch(v))/2;
+        const u=i/7,v=(i+1)/7,dx=(v-u)*run,dy=pitch(v)-pitch(u);
+        const tilt=side*Math.atan2(dy,dx),x=side*(u+v)*run/2,y=(pitch(u)+pitch(v))/2;
         const w=Math.hypot(dx,dy)+.017;
         this.box(ink,x,y-.065,0,w,.099,2.32,tilt);
         for(let j=-7;j<=7;j++) {
@@ -65,6 +66,13 @@ class WellPieces extends Forms {
         }
         for(const end of [-1,1]) this.box(oak,x,y-.048+.066*v*v,end*1.203,w,.17+.12*v*v,.078,tilt);
       }
+    }
+    // Clip the four corners to a diagonal inside the round camera stop
+    // (r=1.35). Taper the ribs, tiles and gable boards together, so the
+    // tile courses still meet and the full copper-capped ridge stays put.
+    for(let i=start;i<this.points.length;i+=3) {
+      const cut=Math.max(0,Math.abs(this.points[i])-.5);
+      this.points[i+2]*=1-.84*cut;
     }
     this.box(iron,0,3.521,0,.206,.158,2.63);
     for(const s of [-1,1]) this.box(copper,0,3.516,1.31*s,.225,.146,.065);

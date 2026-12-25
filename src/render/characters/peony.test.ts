@@ -6,7 +6,7 @@ import { EventBus } from '../../core/events';
 import { InkCharacterRenderer } from './index';
 import { joints, model } from './model';
 import { fanRadius, fanSocket, fanSpread } from './peony';
-import { drapePoints, plume, tails } from './peonyCloth';
+import { drapePoints, PeonyCloth, plume, tails } from './peonyCloth';
 import type { PeonyWard } from './peonyPose';
 
 beforeAll(async () => {
@@ -278,6 +278,90 @@ describe('Peony Fan renderer', () => {
       const low = place(rig.parts.offhand).y;
       pose(descend, 36);
       expect(place(rig.parts.offhand).y).toBeGreaterThan(low + 0.05);
+    }));
+
+  it('keeps every joint and fold of silk in the ordinary pose without an autumn entrance clock', async () => {
+    const plain = await balcony();
+    const maple = await balcony();
+    try {
+      const idle = { anim: 'idle' } as const;
+      for (const phase of [idle, { ...idle, vel: { x: 1, y: 0, z: 4 } }, lights, thrown, burst, idle]) {
+        const a = plain.pose(phase, 6).rig;
+        const b = maple.pose({ ...phase, sorceressSeason: 'autumn' }, 6).rig;
+        expect(b.matrices).toEqual(a.matrices);
+        expect(b.peony!.cloth.offsets).toEqual(a.peony!.cloth.offsets);
+      }
+    } finally {
+      plain.chars.dispose();
+      maple.chars.dispose();
+    }
+  });
+
+  it('restarts the silk at rest when the same visible Lady rewinds from the leaf wave', () =>
+    staged(({ pose, view }) => {
+      const entry = (autumnEntranceS: number) => ({ anim: 'idle', sorceressSeason: 'autumn', autumnEntranceS } as const);
+      const { rig } = pose(entry(2.3), 12);
+      const clean = new PeonyCloth();
+      // Compare several ticks: stale velocity can hide behind a clean first position.
+      for (const t of [0, 0, FIXED_DT, 2 * FIXED_DT]) {
+        expect(pose(entry(t)).rig).toBe(rig);
+        const lady = rig.peony!;
+        clean.advance(view, rig.parts, FIXED_DT, lady.clock, 1, 0);
+        expect(lady.cloth.offsets).toEqual(clean.offsets);
+      }
+    }));
+
+  it('clears the autumn arch with the dressed mesh and trailing silk', () =>
+    staged(({ pose }) => {
+      const g = model('ninja', 'sorceress');
+      const { position, swatch, weave } = g.attributes;
+      const box = new T.Box3(), p = new T.Vector3(), belt = new T.Vector3();
+      for (let frame = 0; frame <= 84; frame++) {
+        const entry = { anim: 'idle', sorceressSeason: 'autumn', autumnEntranceS: frame / 60 } as const;
+        const { rig } = pose(entry);
+        if (frame % 6) continue;
+        const offsets = rig.peony!.cloth.offsets;
+        for (let i = 0; i < position.count; i++) {
+          p.fromBufferAttribute(position, i);
+          const depth = weave.getW(i), row = Math.min(3, Math.floor(depth));
+          const a = weave.getX(i) + row, b = weave.getY(i) + row, u = weave.getZ(i), t = depth - row;
+          if (depth)
+            p.addScaledVector(offsets[a], (1 - u) * (1 - t))
+              .addScaledVector(offsets[a + 1], (1 - u) * t)
+              .addScaledVector(offsets[b], u * (1 - t))
+              .addScaledVector(offsets[b + 1], u * t);
+          const joint = swatch.getX(i);
+          if (joints[joint] === 'topString') belt.copy(p).applyMatrix4(rig.parts.hips.matrixWorld);
+          p.applyMatrix4(rig.matrices[joint]);
+          if (joints[joint] === 'topString') p.lerp(belt, 1 - T.MathUtils.smoothstep(-position.getY(i), -0.02, 0.28));
+          box.expandByPoint(p);
+        }
+        if (frame === 60) {
+          expect(place(rig.parts.offhand).z).toBeLessThan(-0.15);
+          expect(place(rig.parts.sword).z).toBeLessThan(-0.15);
+        }
+      }
+      g.dispose();
+      expect(Math.max(-box.min.x, box.max.x)).toBeLessThan(1.4);
+      expect(box.max.y).toBeLessThan(2.3);
+      expect(box.min.y).toBeGreaterThan(-0.35);
+    }));
+
+  it('seeks straight to the leaf wave, gathers on the rise and returns to float', () =>
+    staged(({ pose }) => {
+      const hands = (autumnEntranceS?: number, overrides: Partial<CharacterView> = {}) => {
+        const entry = { anim: 'idle', sorceressSeason: 'autumn', autumnEntranceS, ...overrides } as const;
+        const { offhand, sword, bow } = pose(entry).rig.parts;
+        const l = place(offhand), r = place(sword);
+        expect(place(bow).distanceTo(l)).toBeCloseTo(0.055, 4);
+        return l.x - r.x;
+      };
+      expect(hands(2.3)).toBeGreaterThan(1.3);
+      expect(hands(1.98)).toBeLessThan(0.4);
+      expect(hands(2.7)).toBeGreaterThan(1.3);
+      const rest = hands();
+      expect(hands(3.6)).toBeCloseTo(rest, 2);
+      expect(hands(2.3, { sorceressSeason: undefined })).toBeCloseTo(rest, 2);
     }));
 
   it('draws both hands in for the burst and throws them wide', () =>

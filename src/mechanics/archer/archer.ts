@@ -27,7 +27,8 @@ import { isOpenRail } from '../../core/physics';
 //
 //   BATTLE    (a member of one of Level.battles: shared/battle.ts, shared/turn.ts) her warning and her arrow's whole flight are ONE turn of the
 //             group's; she never crosses the ground's edge nor her guardBox, sees and hears nobody beyond it, and begins no draw at one within
-//             ARCHER_AI.battleSilent m of her or while she stands by. Outside a battle nothing of this runs (update) but her box:
+//             ARCHER_AI.battleSilent m of her or while she stands by. At bay, with him hanging under her hip-high cover, she leans over it and shoots
+//             down from outside it (leanNow). Outside a battle nothing of this runs (update) but her box:
 //
 //   BOX       (EnemySpawn.guardBox, in a battle or not) no step, evasion, push or blow takes her out of it; set down outside, she walks back in
 //             before anything else. In the field, harried in it for ARCHER_AI.harried.after s without a shot, she turns round and shoots (turnsAtBay).
@@ -43,7 +44,7 @@ import { keepOnSide } from '../enemies/edge';
 import { groundTopY, type GroundTop } from '../enemies/steer';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { justArrived } from '../shared/arrival';
-import { battleOf, closedGround, edgeBetween, heldGround, keepsToEdge, onGround as inBoxes, standsBy, wrongSide } from '../shared/battle';
+import { battleOf, closedGround, edgeBetween, heldGround, keepsToEdge, onActiveGround, onGround as inBoxes, standsBy, wrongSide } from '../shared/battle';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { bossHoldsAlliesAt, classVariance, isBossActor, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -395,6 +396,11 @@ export const ARCHER_AI = {
   battleSilent: 6, // m (3D, feet to feet): a member of a battle begins no draw at a player this near while stepping back
   battleAtBay: 2.0, // s inside battleSilent without gaining > battleGainDist m: turns at bay and draws on the battle's turn (Lead 521f54e0)
   battleGainDist: 0.25, // m of distance gained inside battleSilent needed to reset the battleAtBay clock
+  /** LEANING OVER HER COVER (leanNow, leanBowAt), at bay in a battle only. `below`: m his feet are under hers at least; `near`: m from her middle to the
+   *  cover's inner face at most; `low`, `high`: m of its top over her feet (a cover of 1.2 m still shelters him); `over`, `out`: m of the bow above its top
+   *  and past its outer face; `reach`: m from her middle to the bow at most; `look`: degrees to either side in which she sees from there;
+   *  `pitchMin`, `pitchMax`: radians, of the pose (CharacterView.leanOverRad). */
+  lean: { below: 0.4, near: 0.95, low: 0.25, high: 1.0, over: 0.15, out: 0.15, reach: 1.6, look: 100, pitchMin: 0.45, pitchMax: 1.25 },
   bowHeight: 1.35, // m above the feet: where the arrow leaves
   bowForward: 0.45, // m in front of the body axis
   friendlyClear: 0.6, // m: a living squad-mate this close to the solved path (anywhere before the target) blocks the shot
@@ -836,6 +842,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Seconds spent inside `battleSilent` in a battle without gaining distance (`battleAtBay` -> turns at bay). */
   private battleCornerT = 0;
   private battleCornerBestD = Infinity;
+  /** LEANING OVER HER COVER: where the bow is, outside it, from the start of such a draw to the end of its release (null: she stands upright), and
+   *  how far down she aims. The point is never changed in place (bounds() is kept by it). */
+  private leanBow: Vec3 | null = null;
+  private leanYaw = 0;
   /** Every other group's ground, for the rule beyond 30 m and for the one within it (each built once), and whether he has hit her since she last lost him. */
   private grounds: readonly Ground[] | null = null;
   private nearGrounds: HerGrounds | null = null;
@@ -844,6 +854,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private short: boolean | null = null;
   /** Draws refused because he stood on another group's ground (a refusal that goes on counts once), for the tests. */
   otherGroundRefused = 0;
+  /** Retreat rays stopped at the active act's ground edge (Lead 64d6f7b4); always 0 outside a battle with `ground`. */
+  retreatGroundRefused = 0;
   private otherGroundAt = -Infinity;
   /** The other group last within `otherGround.fight` m of him, and when. */
   private fightOf = { groupId: -1, at: -Infinity };
@@ -1139,13 +1151,24 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   // ---------------------------------------------------------------- Actor basics
   /**
    * Memoised (allocation only): the last box and the position it was built from; unchanged → the same FROZEN object,
-   * moved → a new frozen box. Never mutated in place.
+   * moved → a new frozen box. Never mutated in place. While she leans over her cover it takes in her upper body out there:
+   * whoever she can shoot at from it can hit her.
    */
   bounds(): Box3 {
     const p = this.pos;
     const k = this.boundsKey;
-    if (this.boundsBox && k.x === p.x && k.y === p.y && k.z === p.z) return this.boundsBox;
+    const l = this.leanBow;
+    if (this.boundsBox && k.x === p.x && k.y === p.y && k.z === p.z && this.boundsLean === l) return this.boundsBox;
     const b = bodyBox({ pos: p, radius: R, height: H }); // a fresh box: frozen as built (no copies)
+    if (l) {
+      b.min.x = Math.min(b.min.x, l.x - 0.35);
+      b.min.y = Math.min(b.min.y, l.y - 0.4);
+      b.min.z = Math.min(b.min.z, l.z - 0.35);
+      b.max.x = Math.max(b.max.x, l.x + 0.35);
+      b.max.y = Math.max(b.max.y, l.y + 0.45);
+      b.max.z = Math.max(b.max.z, l.z + 0.35);
+    }
+    this.boundsLean = l;
     Object.freeze(b.min);
     Object.freeze(b.max);
     this.boundsBox = Object.freeze(b);
@@ -1154,7 +1177,12 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     k.z = p.z;
     return this.boundsBox;
   }
+  /** (shared/separation.ts) Leaning over her cover she does not push him off his hold, nor he her: only the wider box touches him, the cover is between them. */
+  get noPlayerContact(): boolean {
+    return this.leanBow !== null;
+  }
   private boundsBox: Box3 | null = null;
+  private boundsLean: Vec3 | null = null;
   private readonly boundsKey = { x: 0, y: 0, z: 0 };
   alive(): boolean {
     return !this.dead && !this.retired && this.admission !== 'inert';
@@ -1753,6 +1781,113 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     }
     return best;
   }
+  // ---------------------------------------------------------------- leaning over her cover (at bay in a battle only)
+  /** Does the rule hold at all: in a battle, at bay, and he is under her floor? */
+  private leanScope(ctx: SimContext, P: Vec3): boolean {
+    return this.battleAtBay() && P.y < this.pos.y - ARCHER_AI.lean.below && !!battleOf(ctx.level, this.groupId);
+  }
+  /** Where her bow would be if she leaned over her cover at him now; null: the rule does not hold, she has a line standing upright, or there is no such cover. */
+  private leanNow(ctx: SimContext, P: Vec3): Vec3 | null {
+    if (!this.leanScope(ctx, P)) return null;
+    if (ctx.physics.lineOfSight(this.bowAt(this.pos, yawToward(this.pos, P)), this.chestAt(P), isOpenRail)) return null;
+    return this.leanBowAt(ctx, this.pos, P);
+  }
+  /**
+   * The bow of one standing at `feet` who leans at `P` over a hip-high cover between them: just outside its outer face and over its top. Null: no such
+   * cover within ARCHER_AI.lean.near, he is not beyond it, something stands over it, or the arrow has no free way from there to his chest.
+   */
+  private leanBowAt(ctx: SimContext, feet: Vec3, P: Vec3): Vec3 | null {
+    const A = ARCHER_AI.lean, phys = ctx.physics;
+    const d = distXZ(feet, P);
+    if (d < 1e-6) return null;
+    const f = { x: (P.x - feet.x) / d, z: (P.z - feet.z) / d };
+    const ex = feet.x + f.x * A.near, ez = feet.z + f.z * A.near;
+    const chest = this.chestAt(P);
+    const near = phys.querySolids({
+      min: { x: Math.min(feet.x, ex) - 0.01, y: feet.y + 0.05, z: Math.min(feet.z, ez) - 0.01 },
+      max: { x: Math.max(feet.x, ex) + 0.01, y: feet.y + A.high, z: Math.max(feet.z, ez) + 0.01 },
+    });
+    for (const s of near) {
+      const top = s.box.max.y - feet.y;
+      if (top < A.low - 1e-6 || top > A.high + 1e-6 || s.shape === 'cylinder' || isOpenRail(s)) continue;
+      const span = crossXZ(s.box, feet, f);
+      if (!span || span.from < 0 || span.from > A.near + 1e-6 || span.to >= d || span.to + A.out > A.reach) continue;
+      const bow = { x: feet.x + f.x * (span.to + A.out), y: s.box.max.y + A.over, z: feet.z + f.z * (span.to + A.out) };
+      // (her way over it: nothing stands on the cover there)
+      if (!phys.lineOfSight({ x: feet.x, y: bow.y, z: feet.z }, bow, isOpenRail)) continue;
+      const len = dist3(bow, chest), k = len > 1 ? 1 / len : 1;
+      const metre = { x: bow.x + (chest.x - bow.x) * k, y: bow.y + (chest.y - bow.y) * k, z: bow.z + (chest.z - bow.z) * k };
+      if (phys.raycast(bow, metre, isOpenRail) || !phys.lineOfSight(bow, chest, isOpenRail)) continue;
+      const shot = solveShot(bow, chest, this.arrowParams());
+      if (shot.reachable && flightClear(phys, bow, shot.vel, shot.flight, 0, this.arrowParams())) {
+        if (feet === this.pos) {
+          const sx = s.box.max.x - s.box.min.x, sz = s.box.max.z - s.box.min.z;
+          this.leanYaw = sx < sz ? Math.atan2(f.x >= 0 ? 1 : -1, 0) : Math.atan2(0, f.z >= 0 ? 1 : -1);
+        }
+        return bow;
+      }
+    }
+    return null;
+  }
+  /** The free spot in her box, on her floor, nearest to him from which she can lean over her cover at him; null: none. */
+  private leanSpotInBox(ctx: SimContext, P: Vec3): Vec3 | null {
+    const gb = this.guardBox;
+    if (!gb || !this.leanScope(ctx, P)) return null;
+    const phys = ctx.physics, pad = R + 0.05;
+    // (every 0.4 m, and the far edge itself: there she stands against the cover)
+    const along = (lo: number, hi: number): number[] => {
+      const out: number[] = [];
+      for (let v = lo + pad; v < hi - pad - 1e-6; v += 0.4) out.push(v);
+      if (hi - pad >= lo + pad) out.push(hi - pad);
+      return out;
+    };
+    const zs = along(gb.min.z, gb.max.z);
+    let best: Vec3 | null = null, bestD = Infinity;
+    for (const x of along(gb.min.x, gb.max.x)) for (const z of zs) {
+      const dd = distXZ({ x, y: 0, z }, P);
+      if (dd >= bestD) continue;
+      const g = phys.groundHeight(x, z, this.pos.y + 0.6);
+      if (Math.abs(g.y - this.pos.y) > 0.35 || phys.waterAt(x, z)) continue;
+      const c = { x, y: g.y, z };
+      if (!phys.isFree({ min: { x: x - R, y: g.y + 0.05, z: z - R }, max: { x: x + R, y: g.y + H, z: z + R } })) continue;
+      if (!this.leanBowAt(ctx, c, P)) continue;
+      bestD = dd;
+      best = c;
+    }
+    return best;
+  }
+  /** At bay: a step to a spot in her box, along one side of it if the straight way is shut. */
+  private stepInBox(ctx: SimContext, spot: Vec3, speed: number): void {
+    this.role = 'reposition';
+    if (this.moveTo(ctx, spot, speed, 0.15, true, true) !== 'blocked') return;
+    const c1 = { x: this.pos.x, y: spot.y, z: spot.z };
+    const c2 = { x: spot.x, y: spot.y, z: this.pos.z };
+    if (distXZ(this.pos, c1) > 0.2 && this.moveTo(ctx, c1, speed, 0.15, true, true) !== 'blocked') return;
+    if (distXZ(this.pos, c2) > 0.2) this.moveTo(ctx, c2, speed, 0.15, true, true);
+  }
+  /** What she sees over her cover, leaning or about to (null: neither). Under it he is out of an upright archer's sight, and she shoots only at whom she sees. */
+  private leanSight(ctx: SimContext, p: Actor, vision: Parameters<typeof canSee>[3]): Sighting | null {
+    if (this.aware !== 'alert' || (!this.leanBow && (this.shot !== 'none' || this.cooldown > 0 || !this.battleAtBay()))) return null;
+    if (this.shot !== 'draw' && this.edge(ctx, p)) return null;
+    let bow = this.leanBow;
+    if (!bow) {
+      const P = this.perceivedTarget(ctx);
+      bow = P && this.leanNow(ctx, P);
+    }
+    if (!bow) return null;
+    const eyes = { pos: { x: bow.x, y: bow.y - vision.eyeHeight, z: bow.z }, yaw: this.yaw };
+    return canSee(ctx, eyes, p, { ...vision, halfAngleDeg: ARCHER_AI.lean.look, downDeg: 90 }, isOpenRail);
+  }
+  /** The bow of the draw under way: over her cover if she leans (kept where it was when he has left the place she can reach from there), else upright. */
+  private drawBow(ctx: SimContext, P: Vec3): Vec3 {
+    if (!this.leanBow) return this.bowAt(this.pos, yawToward(this.pos, P));
+    this.leanBow = this.leanBowAt(ctx, this.pos, P) ?? this.leanBow;
+    return { ...this.leanBow };
+  }
+  /** The pose's pitch follows the aim. */
+  private leanTo(dir: Vec3): void {
+    
+  }
   /** One warning at a time: may hers begin now? The last check before one. */
   private myTurn(ctx: SimContext, warning: number): boolean {
     const t = this.squad?.turn;
@@ -2014,6 +2149,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     }
     this.onRoute = this.onRoute && s.seen;
     this.heard = (this.sitting ? hearsWithin(this.pos, p, mul) : canHear(this.pos, p)) && !this.edge(ctx, p);
+    if (!s.seen) {
+      const over = this.leanSight(ctx, p, vision);
+      if (over?.seen) s = over;
+    }
     if (s.seen) {
       this.seen = true;
       this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * dt);
@@ -2307,7 +2446,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    * drop deeper than ARCHER_AI.stepDown between samples, no rise above the jump clearance (or up unwalkable terrain), no
    * hazard, the body volume free of solids.
    */
-  walkLen(phys: PhysicsWorld, from: Vec3, dir: Vec3, maxLen: number, budget?: { left: number }, stops?: readonly number[]): number {
+  walkLen(phys: PhysicsWorld, from: Vec3, dir: Vec3, maxLen: number, budget?: { left: number }, stops?: readonly number[], extraStop?: (x: number, y: number, z: number) => boolean): number {
     const keep = this.keepsPost(from);
     let prevY = from.y;
     let ok = 0;
@@ -2331,6 +2470,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       const x = from.x + dir.x * s;
       const z = from.z + dir.z * s;
       if (shut?.({ x: from.x + dir.x * ok, y: prevY, z: from.z + dir.z * ok }, x, z)) break; // (a battle's edge, or her own box)
+      if (extraStop?.(x, prevY, z)) break;
       if (budget && --budget.left < 0) break;
       const g = groundTop(phys, x, z, prevY + JUMP_CLEARANCE + 0.05, WALK_GT); // (scratch: read before the next sample)
       // a tree TRUNK is scenery (user: "Drop tree climbing"): never jumped, never stood on — the walk ends at it, whatever
@@ -2458,9 +2598,17 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     let bestScore = -Infinity;
     let reach = 0;
     this.candidates = [];
+    const bat = battleOf(ctx.level, this.groupId);
+    const keepAct = !!bat?.ground && onActiveGround(ctx.physics, bat, this.pos.x, this.pos.z, this.pos.y);
+    const stopOut = keepAct
+      ? (x: number, y: number, z: number) => {
+          if (!onActiveGround(ctx.physics, bat!, x, z, y)) { this.retreatGroundRefused++; return true; }
+          return false;
+        }
+      : undefined;
     for (const b of ARCHER_AI.fleeBearingsDeg) {
       const dir = forwardFromYaw(away + deg(b));
-      const len = this.walkLen(ctx.physics, this.pos, dir, ARCHER_AI.fleeReach);
+      const len = this.walkLen(ctx.physics, this.pos, dir, ARCHER_AI.fleeReach, undefined, undefined, stopOut);
       const x = this.pos.x + dir.x * len;
       const z = this.pos.z + dir.z * len;
       const to = { x, y: this.standY(ctx.physics, x, z, this.pos.y + 0.5), z };
@@ -2520,26 +2668,23 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       if (inBat && this.battleAtBay()) {
         // Cornered inside 6 m in a battle: keep jab at arm's length, step within guardBox if cover/edge blocks her line,
         // and fall through to SHOOT once she has a line (asked of the battle's turn with her full draw).
-        if (this.seen && d <= ARCHER.jabRange + 0.2 && Math.abs(dy) < 1.2) { this.tryJab(ctx); return; }
+        // (a hip-high cover between them and he under it: with an arrow ready she leans over it, below, instead)
+        const lean = this.leanNow(ctx, P);
+        if (!(lean && this.cooldown <= 0) && this.seen && d <= ARCHER.jabRange + 0.2 && Math.abs(dy) < 1.2) { this.tryJab(ctx); return; }
         const bowHere = this.bowAt(this.pos, yawToward(this.pos, P));
         const chestHere = this.chestAt(P);
-        if (!ctx.physics.lineOfSight(bowHere, chestHere, isOpenRail)) {
-          const spot = this.boxLineSpot(ctx, P);
+        if (!lean && !ctx.physics.lineOfSight(bowHere, chestHere, isOpenRail)) {
+          let spot = this.boxLineSpot(ctx, P);
+          if (!spot || distXZ(this.pos, spot) <= 0.15) spot = this.leanSpotInBox(ctx, P); // (no line upright anywhere: up to the cover)
           if (spot && distXZ(this.pos, spot) > 0.15) {
-            this.role = 'reposition';
-            if (this.moveTo(ctx, spot, speed, 0.15, true, true) === 'blocked') {
-              const c1 = { x: this.pos.x, y: spot.y, z: spot.z };
-              const c2 = { x: spot.x, y: spot.y, z: this.pos.z };
-              if (distXZ(this.pos, c1) > 0.2 && this.moveTo(ctx, c1, speed, 0.15, true, true) !== 'blocked') return;
-              if (distXZ(this.pos, c2) > 0.2) this.moveTo(ctx, c2, speed, 0.15, true, true);
-            }
+            this.stepInBox(ctx, spot, speed);
             return;
           }
           this.role = 'cornered';
           this.wantYaw = yawToward(this.pos, P);
           return;
         }
-        // Clear line while at bay in a battle: fall through to SHOOT!
+        // Clear line while at bay in a battle, or one over her cover: fall through to SHOOT!
       } else {
       if (this.turnsAtBay(ctx, P)) return;
       if (!this.fleeing || this.nextPlan <= 0 || (this.retreatTo && distXZ(this.pos, this.retreatTo) < ARCHER_AI.arrive)) {
@@ -2606,7 +2751,13 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     // SHOOT when it can
     const Pc = this.chestAt(P);
     const facing = yawToward(this.pos, P);
-    const bow = this.bowAt(this.pos, facing);
+    const lean = this.leanNow(ctx, P);
+    if (!lean && this.leanScope(ctx, P) && !ctx.physics.lineOfSight(this.bowAt(this.pos, facing), Pc, isOpenRail)) {
+      // (he climbed up from far below: still perched, she comes here without the step of the at-bay branch above)
+      const spot = this.leanSpotInBox(ctx, P);
+      if (spot && distXZ(this.pos, spot) > 0.15) return this.stepInBox(ctx, spot, speed);
+    }
+    const bow = lean ?? this.bowAt(this.pos, facing);
     const range = dist3(bow, Pc);
     // (a target reeling from a hit is not drawn on: where he ends up is anyone's guess)
     const reeling = ctx.player ? ['hurt', 'stagger'].includes(ctx.player.view().anim) : false;
@@ -2643,6 +2794,13 @@ export class ArcherActor implements EnemyActor, PressureArcher {
           }
         } else if (this.tryDraw(ctx, P, bow)) return;
       } // a squad-mate in the lane: the next scheduled search (every ARCHER_AI.replan s) avoids lanes with squad-mates
+    }
+
+    if (lean) {
+      // at her cover, no draw just now (the turn is another's, her bow is not ready): she waits there for it
+      this.role = 'cornered';
+      this.wantYaw = facing;
+      return;
     }
 
     // POSITION
@@ -2828,7 +2986,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (!p || !p.alive()) return false;
     const P = this.lastKnown ?? p.pos;
     const Pc = this.chestAt(P);
-    const bow = this.bowAt(this.pos, yawToward(this.pos, P));
+    const bow = this.leanNow(ctx, P) ?? this.bowAt(this.pos, yawToward(this.pos, P));
     const range = dist3(bow, Pc);
     if (range > this.bowReach(ctx)) return false;
     if (this.silent(ctx) || this.tooNear(ctx) || this.bossHolds(ctx) || this.inBossDuel(ctx)) return false;
@@ -2999,6 +3157,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const win = this.arrowWindow(ctx.time + drawDur, dist3(bow, chest), solveShot(bow, chest, this.arrowParams()).flight);
     book.reserve(this.id, win.from, win.to);
     this.land('draw', win.from, win.to);
+    this.leanBow = this.leanNow(ctx, P); // (asked before the at-bay clock is set back below)
     this.shot = 'draw';
     this.harriedT = 0;
     this.atBayAt = null;
@@ -3074,13 +3233,14 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Track (before the lock): bow + aim toward the perceived chest led over the time still to come. */
   private aimTrack(ctx: SimContext, P: Vec3): void {
     const facing = yawToward(this.pos, P);
-    this.bow = this.bowAt(this.pos, facing);
+    this.bow = this.drawBow(ctx, P);
     const vel = this.seen ? this.lastKnownVel : { x: 0, y: 0, z: 0 };
     const chest = this.chestAt(P);
     const remain = Math.max(0, this.drawDur - this.shotT);
     const first = solveShot(this.bow, chest, this.arrowParams());
     this.aimAt = this.leadPoint(chest, vel, remain + first.flight, 0);
     this.aimDir = solveShot(this.bow, this.aimAt, this.arrowParams()).dir;
+    this.leanTo(this.aimDir);
     this.wantYaw = facing;
   }
 
@@ -3119,6 +3279,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
         }
         if (this.shotT < this.drawDur - 1e-9) return;
         if (ctx.time - this.leftHoldAt < ARCHER_AI.holdLeaveGrace - 1e-9) return; // he has just left a hold: she holds the draw
+        // (LEANING, she shoots almost straight down: one who let go under her finished draw falls along the arrow's own line, and it would find him all
+        //  the way to the ground. Letting go is his answer to it: unless he has caught hold again, it is called off)
+        if (this.leanBow && this.late > 0 && !this.wasOnHold) return this.abortShot('lost');
         this.loose(ctx);
         return;
       }
@@ -3128,6 +3291,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
           this.shotT = 0;
           this.locked = null;
           this.aimDir = null;
+          this.leanBow = null;
+          this.leanYaw = 0;
           this.cooldown = this.rng.range(ARCHER.cooldownMin, ARCHER.cooldownMax) * this.variance.cooldown;
           this.nextPlan = 0;
         }
@@ -3174,8 +3339,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private lockShot(ctx: SimContext, P: Vec3): boolean {
     const vel = this.seen ? this.lastKnownVel : { x: 0, y: 0, z: 0 };
     const chest = this.chestAt(P);
-    const facing = yawToward(this.pos, P);
-    let bow = this.bowAt(this.pos, facing);
+    const bow = this.drawBow(ctx, P);
     const jitter = (this.rng.next() * 2 - 1) * ARCHER.leadJitter;
     let shot = solveShot(bow, chest, this.arrowParams());
     let at = chest;
@@ -3220,6 +3384,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.aimAt = at;
     this.predicted = at;
     this.aimDir = shot.dir;
+    this.leanTo(shot.dir);
     this.wantYaw = yawOf({ x: shot.dir.x, y: 0, z: shot.dir.z });
   }
 
@@ -3255,7 +3420,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    * the one that meets him on the fewest. No free lane at all: why.
    */
   private rollShot(ctx: SimContext, roll: RollSeen, ways: RollWays, old: { bow: Vec3; shot: ArrowShot } | null): { bow: Vec3; at: Vec3; shot: ArrowShot } | 'old' | 'friendly' | 'blocked' {
-    const bow = this.bowAt(this.pos, yawToward(this.pos, roll.at));
+    const bow = this.leanBow ? { ...this.leanBow } : this.bowAt(this.pos, yawToward(this.pos, roll.at));
     const D = distXZ(bow, roll.at);
     const h = D < 1e-6 ? { x: 0, z: 1 } : { x: (roll.at.x - bow.x) / D, z: (roll.at.z - bow.z) / D };
     const straight = solveShot(bow, roll.at, this.arrowParams());
@@ -3570,6 +3735,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.shotT = 0;
     this.locked = null;
     this.aimDir = null;
+    this.leanBow = null;
+    this.leanYaw = 0;
     this.predicted = null;
     this.roll = null;
   }
@@ -3905,7 +4072,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     }
     this.steer.observeWalls(c.walls);
     if (this.dead) return;
-    if (ctx.physics.inZone(this.bounds(), 'killVolume') || this.pos.y < ctx.level.bounds.min.y + 2) {
+    if (ctx.physics.inZone(this.leanBow ? bodyBox({ pos: this.pos, radius: R, height: H }) : this.bounds(), 'killVolume') || this.pos.y < ctx.level.bounds.min.y + 2) {
       this.health.damage(this.health.hp);
       this.die(ctx, false);
     }
@@ -4022,6 +4189,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       aim: bowing && this.aimDir ? { ...this.aimDir } : null,
       targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
       ...(this.shot === 'draw' ? { telegraph: 'shoot' as const } : this.shot === 'jab' ? { telegraph: 'slash' as const } : {}),
+      ...(this.leanBow ? { leanOverBow: { ...this.leanBow }, yaw: this.leanYaw } : {}),
     };
     // A-FINISH (CharacterView.finishable / wounded, contract addition pending): typed through a cast until it lands
     const fv = v as CharacterView & { finishable?: boolean; wounded?: boolean };
@@ -4060,6 +4228,22 @@ function hearsWithin(listener: Vec3, source: Actor, mul: number): boolean {
   if (r <= 0) return false;
   const b = source.bounds();
   return Math.hypot((b.min.x + b.max.x) / 2 - listener.x, (b.min.y + b.max.y) / 2 - listener.y - 1, (b.min.z + b.max.z) / 2 - listener.z) <= r;
+}
+
+/** Where the horizontal ray from `o` along the unit `f` enters and leaves the box, seen from above (m); null: it passes by. */
+function crossXZ(b: Box3, o: Vec3, f: { x: number; z: number }): { from: number; to: number } | null {
+  let from = -Infinity;
+  let to = Infinity;
+  for (const k of ['x', 'z'] as const) {
+    if (Math.abs(f[k]) < 1e-9) {
+      if (o[k] < b.min[k] || o[k] > b.max[k]) return null;
+      continue;
+    }
+    const a = (b.min[k] - o[k]) / f[k], c = (b.max[k] - o[k]) / f[k];
+    from = Math.max(from, Math.min(a, c));
+    to = Math.min(to, Math.max(a, c));
+  }
+  return from <= to ? { from, to } : null;
 }
 
 /** Horizontal distance from point `p` to the segment a→b. */

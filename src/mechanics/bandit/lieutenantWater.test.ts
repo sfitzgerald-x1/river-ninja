@@ -13,7 +13,7 @@ const FULL = !!(globalThis as { process?: { env: Record<string, string | undefin
 type Bare = { pos: Vec3; siege: unknown; receiveHit(h: HitInfo, c: unknown): { applied: boolean }; notice(c: unknown, at: Vec3, why: string): void; view(): { guard?: string } };
 const shore = fine((_x, z) => Math.max(0, Math.min(1.3, 1.3 - 0.84 * (z - 1))));
 const med = (a: number[]) => [...a].sort((x, y) => x - y)[a.length >> 1];
-/** one run; half: the pond's half width (30: the whole shore) */
+/** one run; half: the pond's half width (90: the whole shore, and past the ends of the map, or his men's maps lead him round it) */
 function run(seed: number, span: number, half: number, throws: boolean, withMan = false) {
   const rng = new Rng(7001 + seed * 97), sx = rng.range(-4, 4), sz = rng.range(5, 10), first = rng.range(0, 1.5), phase = rng.range(0, 2), px = rng.range(-1, 1);
   const w = setupReal([spawn(900, at(sx, 0, sz), Math.PI, {}, 'lieutenant'), ...(withMan ? [spawn(901, at(sx + 2, 0, sz), Math.PI)] : [])], at(px, 1.3, 0.8), { ...shore, zones: [zone('deepWater', box3(-half, -2, 1.6, half, 1.2, 2.6))] }, 0, { check: false, autoRespawn: false });
@@ -39,7 +39,7 @@ function run(seed: number, span: number, half: number, throws: boolean, withMan 
 const seeds = Array.from({ length: FULL ? 20 : 6 }, (_, n) => n);
 describe('the lieutenant and water his legs refuse', () => {
   it.each([0, 1, 2.1, 3])('deep water he cannot cross, a thrower pacing %f m: he does not stand open', (span) => {
-    const r = seeds.map((n) => run(n, span, 30, true));
+    const r = seeds.map((n) => run(n, span, 90, true));
     const over = r.filter((q) => q.lost > 32).length;
     if (FULL) console.log(`[deep] pacing ${span} m: guard down median ${med(r.map((q) => q.down)).toFixed(1)} s, most ${Math.max(...r.map((q) => q.down)).toFixed(1)} | health lost median ${med(r.map((q) => q.lost))}, most ${Math.max(...r.map((q) => q.lost))}, over 32 in ${over} of ${r.length}`);
     expect(med(r.map((q) => q.down)), 's of 20 without his guard, median').toBeLessThanOrEqual(4.5);
@@ -48,7 +48,7 @@ describe('the lieutenant and water his legs refuse', () => {
   // (#643, found by its reader: nobody here has the field `letGo`. This rule is every lieutenant's and his men's by the captain's word: on main 6e5b33ca, before it, his guard
   //  was down for 20 of the 20 s at the median and his man never took cover)
   it('with one of his men beside him, neither with a border, the thrower pacing 2.1 m: he guards, and his man takes cover with him', () => {
-    const r = seeds.map((n) => run(n, 2.1, 30, true, true));
+    const r = seeds.map((n) => run(n, 2.1, 90, true, true));
     console.log(`[deep, a man beside him] guard down ${r.map((q) => q.down.toFixed(1)).join(' ')} s, the man in cover ${r.map((q) => q.covered.toFixed(1)).join(' ')} s of 20`);
     expect(med(r.map((q) => q.down)), 's of 20 without his guard, median').toBeLessThanOrEqual(4.5);
     for (const q of r) expect(q.covered, 's of 20 his man is in cover').toBeGreaterThan(10);

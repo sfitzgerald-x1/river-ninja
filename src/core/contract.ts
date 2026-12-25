@@ -1255,15 +1255,17 @@ export interface Battle {
    *  circle does not call it, a free place does. Absent = all at once. */
   up?: { max: number };
   /** Who stands by at first: awake, in plain sight at his post, his guard up, starting nothing. He joins when `fallen` of the others are
-   *  down, when the player's grounded feet step onto `on`, or when the player attacks him (or any member in `also`): then he joins at once.
+   *  down, when the player reaches `on` or `handsOn`, or when the player attacks him (or any member in `also`): then he joins at once.
    *  Any blow of the player's that reaches him counts as an attack, also one meant for somebody else: a shuriken, fire, the circle. He turns
    *  it, takes nothing from it and joins. While he stands by nothing takes health from him. He counts as living. Each `id` is a member's. Absent = nobody. */
   standBy?: {
     id: number;
-    /** Join once this many other members have fallen. Absent = joins only on `on` or a blow. */
+    /** Join once this many other members have fallen. */
     fallen?: number;
-    /** Join when the player's grounded feet are on any of these boxes (never while hanging under it). Absent = fallen/blow only. */
+    /** Join when the player's grounded feet are on any of these boxes (never while hanging under it). */
     on?: Box3[];
+    /** Also join when the player's feet are inside one of these boxes while hanging, shimmying, climbing or mantling. Absent = no such arrival. */
+    handsOn?: Box3[];
     /** Also join when any of these member ids is struck (e.g. a bay's paired archer). Absent = own blow only. */
     also?: number[];
   }[];
@@ -1291,7 +1293,7 @@ export interface Battle {
     /** Swelling fodder cap tied to `of`'s health fraction (`at: [2/3, 1/3]`, `caps: [4, 6, 9]` or `[6, 9, 12]`). `ids`: the members this cap counts and holds back; absent = all fodder. Absent = fixed cap. */
     swell?: { of: number; at: [number, number]; caps: [number, number, number]; ids?: number[] };
     /** One-time fodder refill when a main enemy falls and another main still stands, by `batch` (default 3) after `signSec` (default 3 s). `for`: parallel to `ids` — `ids[i]` comes only if `for[i]` has fallen; absent = first missing count. Absent = no refill. */
-    refill?: { ids: number[]; for?: number[]; to: number; from: string[]; batch?: number; signSec?: number };
+    refill?: { ids: number[]; for?: number[]; own?: number[]; to: number; from: string[]; batch?: number; signSec?: number };
     /** Later sub-waves in this season triggered by engagement on a box (`engagedOn`) or named ids falling (`allFallen`), optional `after` s delay. Absent = none.
      *  `fallbackBox` limits only the standing timer, defaulting to the engagement box. */
     later?: { ids: number[]; from?: string[]; after?: number; when:
@@ -1319,8 +1321,9 @@ export interface Battle {
    *  opens, each other one at half its keeper's health or when few reds are left, descending 2 at a time while fewer than 8 reds are on the floor. */
   waves?: { ids: number[] }[];
   /** TWO TURNS side by side instead of one: `far` are the members (ids) who shoot, all others are the blades. One warning open in each, and no two hits of
-   *  different members within `sep` s (absent: 1). Absent = one turn for all. */
-  lanes?: { far: number[]; sep?: number };
+   *  different members within `sep` s (absent: 1). `gap`: the far turn's own pause after an attack that was let go, in s (absent: the battle's `gap`).
+   *  Absent = one turn for all. */
+  lanes?: { far: number[]; sep?: number; gap?: number };
   /** Wisps of a battle: one rises as it begins, one from `from` (a point on the ground) after each member's fall, two at a time at
    *  most. Never a kill. The battle is won when the last member AND the last wisp are gone. Needs `ground`. Absent = none. */
   wisps?: { from: Vec3 };
@@ -1332,6 +1335,8 @@ export interface Battle {
   well?: Vec3;
   /** Reds who press him go through doors and up inner stairs after him, at most 3 inside (the garden's pagoda). Absent = false, as today. */
   indoors?: boolean;
+  /** With indoors: one box per room, in world metres, excluding balconies. Omit for the ceiling test. */
+  indoorRooms?: Box3[];
   /** After descending, the Sorceress may cast her lights at a player standing above her on this battle’s active ground. Absent: she still waits below. */
   sorceressCastsUp?: boolean;
 }
@@ -1617,6 +1622,8 @@ export interface CharacterView {
    *  Also set, with `n` unchanged, for the move he makes after the star that struck him.
    *  Absent = no reaction is running. It says nothing about the 3 s of guard, which are the rule's alone. */
   starEvade?: { n: number; kind: 'roll' | 'step' | 'duck' | 'parry' | 'guard' | 'vanish' | 'drift'; fromYaw: number; t: number };
+  /** Archer leaning over a hip-high cover during a downward draw: exact world-space bow/arrow-start position (`view.yaw` = cover outward normal, `aimDir` = true 3D shot aim); absent = upright draw as today. */
+  leanOverBow?: Vec3;
   /** Set on a dead actor's view: unit direction of the killing blow (the lethal `hit` event's `dir`), so the body falls
    *  away from it even if a wall stopped the knockback. Absent = renderers use the view's velocity. */
   deathDir?: Vec3;
@@ -2425,6 +2432,8 @@ export interface GameEvents {
    *  for every gate; one that stood open, or was still swinging, then has `restored: true`: draw it open at once.
    *  No event on a load: a gate not in the save's `opened` stands open. */
   barredGateShut: { gateId: number; pos: Vec3; state: 'shutting' | 'shut' | 'open'; shutIn?: number; restored?: boolean };
+  /** Timed audio/VFX beat inside a boss entrance (fired on the entrance's own clock, never on load/reset; `'skipped'` fades out active cues on skip). */
+  bossEntranceCue: { id: string; cue: 'leap' | 'land' | 'scrape' | 'roar' | 'run' | 'draw' | 'swipe' | 'slide' | 'wave' | 'skipped'; pos: Vec3; seconds?: number };
   /** The full heal at a barred gate's threshold (`BarredGate.heal`), emitted once after HP increases: `amount` = the whole
    *  pips actually restored (≥ 1); `pos` = the heal box's XZ centre at its walkable floor, not its lower face. VFX, audio and
    *  the HUD play the threshold's heal from this event alone, never from `barredGate` or a restored snapshot. No companion
@@ -2545,6 +2554,31 @@ export interface GameEvents {
   /** The run ended: victory over the Shogun, or the player died (a run allows no deaths). */
   /** `rank`: null when unranked (death, or slower than the top entries), else 1-based. */
   runEnd: { result: RunResult; rank: number | null };
+  /** A cinematic boss/keeper entrance begins (bossEntrance.ts). */
+  bossEntrance: {
+    /** Unique entrance id (remembered in the save once seen, so Space/tap skips on retry). */
+    id: string;
+    /** Keeper actor id. */
+    keeperId: number;
+    /** Camera eye position (m) for the heroic shot. */
+    camPos: Vec3;
+    /** Camera look-at target (m). */
+    lookAt: Vec3;
+    /** Total duration in seconds (typically 2..2.5 s). */
+    duration: number;
+    /**
+     * SEVERAL SHOTS, one after the other with a hard cut between them (a squad bursts out of a door and is next seen climbing
+     * a tower). ABSENT = ONE SHOT, as ever: `camPos` and `lookAt` above.
+     * `until`: when a shot ends, in s from the start, rising. `camPos` / `lookAt`: the points the eye and the look pass, evenly
+     * spread over the shot; one point stands still. From the last shot's `until` to `duration` the camera goes back behind the
+     * player and then looks toward the last `lookAt` point, so that he knows where to go.
+     */
+    shots?: { until: number; camPos: Vec3[]; lookAt: Vec3[]; /** vertical field of view in degrees; ABSENT = the player's own */ fov?: number }[];
+    /** When true, another entrance follows immediately (no return glide to the player at the end, and the next entrance cuts straight in while keeping the player's saved camera for its own return). */
+    chain?: boolean;
+    /** When true, Space/tap skips this entrance even on the first viewing (e.g. the Shogun's opening scene, jumping straight to Spring's entrance). */
+    skipFirst?: boolean;
+  };
   /** Camera shake request (0..1 trauma). */
   shake: { trauma: number };
   /** Request brief time slow (hit-stop / perfect dodge). */

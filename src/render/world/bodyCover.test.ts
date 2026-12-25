@@ -7,6 +7,7 @@ const eye=new Vector3(0,1.5,0);
 const player={height:1.7,pos:{x:0,y:0,z:6}} as CharacterView;
 function shot() {
   const c=new BodyCover();
+  c.update(eye,player,1/60); // ordinary motion starts from a clear shot
   const frames=(n:number,columns:(c:BodyCover)=>void)=>{
     c.snow=columns;
     for(let i=0;i<n;i++) c.update(eye,player,1/60);
@@ -16,6 +17,33 @@ function shot() {
 }
 const full=(c:BodyCover)=>c.column(0,-2,4,6,.4);
 const clear=()=>{};
+
+it('settles the first frame on start, return, respawn and a new eye without flicker or a stale hole',()=>{
+  const c=new BodyCover();
+  c.snow=full;
+  c.update(eye,player,0);
+  expect(c.strength.value).toBe(1);
+  for(let i=0;i<36;i++) {
+    c.update(eye,player,1/60);
+    expect(c.strength.value).toBe(1);
+  }
+  c.update(eye,undefined,0); // the cinematic owns this frame
+  expect(c.strength.value).toBe(0);
+  c.snow=cover=>cover.puff(0,-.1,1,.4);
+  c.update(eye,player,0);
+  expect(c.strength.value).toBe(1);
+  c.snow=clear;
+  c.update(new Vector3(4,1.5,0),player,1/60);
+  expect(c.strength.value).toBe(0);
+  c.snow=full;
+  c.update(eye,player,1/60);
+  expect(c.strength.value).toBe(1);
+  c.reset(); // same-position rescue beside a partial screen
+  c.snow=cover=>cover.column(.1,-2,4,5,.1);
+  c.update(eye,player,1/60);
+  expect(c.hits).toBe(8);
+  expect(c.strength.value).toBe(0);
+});
 
 it('requires unbroken coverage, then eases in, holds through gaps and eases out',()=>{
   const {frames,c}=shot();
@@ -102,5 +130,5 @@ it('unites silhouettes on separate sides and resets on leaving the chase camera'
   c.update(eye,undefined,.1);
   expect(c.strength.value).toBe(0);
   c.update(eye,player,2);
-  expect(c.strength.value).toBe(0);
+  expect(c.strength.value).toBe(1);
 });

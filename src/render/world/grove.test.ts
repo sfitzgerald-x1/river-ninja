@@ -63,6 +63,9 @@ it('opens for the first attack warning even before a phantom materializes, not f
   for(let i=0;i<40;i++) frame(phantom);
   expect(grove.bodyCover.strength.value).toBe(1);
   grove.update(camera.clone(),1/60,[player]);
+  expect(grove.bodyCover.strength.value).toBe(1);
+  grove.bodyCover.snow=undefined;
+  grove.update(camera.clone(),1/60,[player]);
   expect(grove.bodyCover.strength.value).toBe(0);
   release(grove);
 });

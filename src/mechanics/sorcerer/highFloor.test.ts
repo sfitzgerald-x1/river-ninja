@@ -252,4 +252,99 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
     console.log(`[highFloor] 12. 15 m standing still looking away on deck: ringAt=${ringAt.toFixed(2)} s (bar <= 4 s)`);
     expect(ringAt, 'opens a ring within 4 s when player stands still offscreen on deck').toBeLessThanOrEqual(4);
   });
+
+  it('13. at <= 5.0 m on a tight deck (nearMin=4.5 m): throws from <= 5.0 m, rolling as charge ends takes 0 of the first three (prints flight time)', () => {
+    // 5.6 m x 5.6 m tight deck: player at x = -2.2, sorcerer at x = +2.4 -> max distance on deck is ~4.8 m (cannot back off to 10 m!)
+    const tightDeck = flat({ solids: [solid(box3(-2.8, DECK_Y - 1, -2.8, 2.8, DECK_Y, 2.8), { tag: 'deck' })] });
+    const w = arena([spawn(2168, at(2.4, DECK_Y, 0), -Math.PI / 2)], at(-2.2, DECK_Y, 0), { level: tightDeck, maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    let chargeEnded = Infinity;
+    let firstThrow = Infinity;
+    let firstProjId = -1;
+    let firstImpact = Infinity;
+    let rolled = false;
+    let hitsFirstThree = 0;
+    let dAtThrow = 0;
+    w.sim.events.on('hit', (e) => {
+      if (e.targetId === w.player.id && e.attackerId === s.id && w.sim.time <= chargeEnded + 0.65) hitsFirstThree++;
+    });
+    w.sim.events.on('throw', (e) => {
+      if (e.ownerId === s.id && firstThrow === Infinity) {
+        firstThrow = w.sim.time;
+        firstProjId = e.projectileId;
+        dAtThrow = distXZ(s.pos, w.player.pos);
+      }
+    });
+    w.sim.events.on('projectileImpact', (e) => {
+      if (e.projectileId === firstProjId && firstImpact === Infinity) firstImpact = w.sim.time;
+    });
+    w.run(8, () => {
+      const base = lookAt(w.player.pos, s.pos);
+      if (s.debug().act === 'cast' && !rolled) {
+        rolled = true;
+        chargeEnded = w.sim.time;
+        return { ...scriptedInput(['right'], ['dodge'], [], base.cameraYaw), cameraPitch: base.cameraPitch };
+      }
+      return base;
+    }, () => rolled && w.sim.time > chargeEnded + 0.8);
+    const estToPlayer = Math.max(0, dAtThrow - 0.6) / SORCERER.fan.speed;
+    console.log(`[highFloor] 13. tight deck <=5m: dAtThrow=${dAtThrow.toFixed(2)} m, flightToPlayer~${estToPlayer.toFixed(2)} s, hitsInFirstThree=${hitsFirstThree}`);
+    expect(rolled, 'threw from tight deck').toBe(true);
+    expect(dAtThrow, 'actually threw from <= 5.0 m').toBeLessThanOrEqual(5.0);
+    expect(hitsFirstThree, 'rolling as charge ends takes 0 of the first three').toBe(0);
+  });
+
+  it('14. ground sorcerer held without a turn for 12 s (one-lane battle): safetyWarps=0, safetyCastWarps=0, never warps (Lead d9354a5b)', () => {
+    const w = arena([spawn(2169, at(12, 0, 0), -Math.PI / 2)], at(0, 0, 0), { level: flat(), maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    w.run(12.5, () => {
+      (s as unknown as { holdUntil: number }).holdUntil = 999;
+      return lookAt(w.player.pos, s.pos);
+    });
+    const st = s.stats as unknown as { safetyWarps: number; safetyCastWarps: number; warps: number };
+    console.log(`[highFloor] 14. ground 12 s no-turn: safetyWarps=${st.safetyWarps}, safetyCastWarps=${st.safetyCastWarps}, warps=${st.warps}`);
+    expect(st.safetyWarps).toBe(0);
+    expect(st.safetyCastWarps).toBe(0);
+    expect(st.warps).toBe(0);
+  });
+
+  it('15. deckGlide on the 26.7 m built deck during berserk:wary (Lead d6a1d5cd): glides cleanly and stays strictly on his built floor', () => {
+    const w = arena([spawn(2170, at(5.5, DECK_Y, 5.5), -Math.PI / 2)], at(3.0, DECK_Y, 5.0), { level: deckLevel(), maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    (s as unknown as { respect: { state: () => string } }).respect.state = () => 'wary';
+    let flown = 0, offDeck = 0;
+    let prev = { ...s.pos };
+    for (let k = 0; k < Math.round(10 / FIXED_DT); k++) {
+      w.step(lookAt(w.player.pos, s.pos));
+      flown += distXZ(s.pos, prev);
+      prev = { ...s.pos };
+      const gh = w.sim.physics.groundHeight(s.pos.x, s.pos.z, DECK_Y + 2.5);
+      if (gh.solid === null || Math.abs(gh.y - DECK_Y) > 2.0) offDeck++;
+    }
+    console.log(`[highFloor] 15. 26.7 m deck berserk:wary glide: flown=${flown.toFixed(1)} m, offDeck=${offDeck}`);
+    expect(flown, 'glides >= 6 m over 10 s on built deck').toBeGreaterThanOrEqual(6.0);
+    expect(offDeck, 'stays strictly on built floor').toBe(0);
+  });
+
+  it('16. tight 5.6 m built deck (Lead 126e337f): 2.5 s relocation cap prevents stalling (casts >= 4 in 30 s, safetyCastWarps = 0)', () => {
+    const tightDeck = flat({ solids: [solid(box3(-2.8, DECK_Y - 1, -2.8, 2.8, DECK_Y, 2.8), { tag: 'deck' })] });
+    const w = arena([spawn(2171, at(2.2, DECK_Y, 0), -Math.PI / 2)], at(-2.2, DECK_Y, 0), { level: tightDeck, maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    for (let k = 0; k < Math.round(30 / FIXED_DT); k++) {
+      w.step(lookAt(w.player.pos, s.pos));
+    }
+    const casts = s.stats.casts.fan + s.stats.casts.ring;
+    const scw = (s.stats as unknown as { safetyCastWarps: number }).safetyCastWarps;
+    console.log(`[highFloor] 16. tight 5.6 m deck (30 s): casts=${casts}, safetyCastWarps=${scw}`);
+    expect(casts, 'keeps casting on tight deck without stalling').toBeGreaterThanOrEqual(4);
+    expect(scw, 'cast clock never fires on tight deck').toBe(0);
+  });
 });

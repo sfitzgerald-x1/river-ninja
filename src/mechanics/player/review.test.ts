@@ -94,8 +94,9 @@ describe('B2: mantles and vaults never pass through solids', () => {
   }
 
   it('a blocked mantle is refused: W keeps the hang; Space lets go downward (the Lead\'s (b′)) — never a path through the bar above the climber', () => {
-    // a bar over the climber's head (in front of the 2.9 m rock) blocks every rise path; the top of the rock stays free
-    const r = rig({ x: 0.4, y: 0, z: 19 }, { level: (l) => l.solids.push({ id: 991, box: box3(-0.4, 4.25, 17.4, 1.2, 4.45, 20.2), material: 'wood' }) });
+    // a bar over the climber's head (0.45 m in front of the 2.9 m rock's rim at z = 20) blocks every rise path while
+    // leaving the rim free for ledgeAhead, so the blocked-mantle let-go fallback (b′) is still exercised
+    const r = rig({ x: 0.4, y: 0, z: 19 }, { level: (l) => l.solids.push({ id: 991, box: box3(-0.4, 4.25, 17.4, 1.2, 4.45, 19.55), material: 'wood' }) });
     r.step({ down: ['forward', 'jump'], pressed: ['jump'], move: { x: 0, y: 0.4 } });
     expect(r.until(() => r.p.motor.mode === 'ledgeHang', { down: ['forward', 'jump'], move: { x: 0, y: 0.4 } }, 90)).toBeGreaterThan(0);
     const hang = { ...r.p.pos };

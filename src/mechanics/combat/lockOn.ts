@@ -29,6 +29,14 @@ function lockableNow(a: Actor, ctx: SimContext, self: Actor): boolean {
   return !untargetableNow(a) && !turned(ctx, self, a);
 }
 
+/** Surely farther than `reach` (m) from `from`? By the feet, with 3 m of room for chests that are not over them (as pickConeTarget).
+ *  THE 3 m ARE AN ASSUMPTION: no body's measuring point (`chestOf`: the middle of its box) is farther than that sideways from its feet.
+ *  Today it is 0 for every class but the archer, 0.8 m at most as she leans out over her cover (ARCHER_AI.lean.reach). A buried
+ *  wraith's box is nowhere, but he is untargetable, and every search refuses him. A class that breaks it needs a bigger number here. */
+export function beyond(from: Vec3, a: Actor, reach: number): boolean {
+  return Math.abs(a.pos.x - from.x) > reach + 3 || Math.abs(a.pos.z - from.z) > reach + 3;
+}
+
 /** `ctx` itself when every actor passes `keep`, else a reused context whose actors are only those that do — so a ranking
  *  over the actors (the shared pickers) never meets an excluded one: it is FILTERED BEFORE RANKING, not after (no
  *  allocation unless something is excluded; the context and its list are reused). */
@@ -36,17 +44,18 @@ export class ActorFilter {
   private readonly buf: Actor[] = [];
   private readonly scan = {} as SimContext;
   constructor(private readonly keep: (a: Actor, ctx: SimContext, self: Actor) => boolean) {}
-  /** `self`: the one who aims. */
-  of(ctx: SimContext, self: Actor): SimContext {
+  /** `self`: the one who aims. `reach` (m, chest to chest): how far the picker that gets the list looks. Whoever is farther is
+   *  no answer of its anyway and is left out unasked: `keep` tests battles' edges, and most of the map is far away. */
+  of(ctx: SimContext, self: Actor, reach: number): SimContext {
     let all = true;
     for (const a of ctx.actors)
-      if (!this.keep(a, ctx, self)) {
+      if (beyond(self.pos, a, reach) || !this.keep(a, ctx, self)) {
         all = false;
         break;
       }
     if (all) return ctx;
     this.buf.length = 0;
-    for (const a of ctx.actors) if (this.keep(a, ctx, self)) this.buf.push(a);
+    for (const a of ctx.actors) if (!beyond(self.pos, a, reach) && this.keep(a, ctx, self)) this.buf.push(a);
     Object.assign(this.scan, ctx);
     (this.scan as { actors: Actor[] }).actors = this.buf;
     return this.scan;
@@ -92,7 +101,7 @@ export class LockOn {
   private retarget(ctx: SimContext, self: Actor, dead: Actor): Actor | null {
     const origin = chestOf(self);
     const findFrom = (filter: ActorFilter, skipWaiters: boolean): Actor | null => {
-      const pick = seenOrNull(pickLockTarget(filter.of(ctx, self), self, ctx.input, dead));
+      const pick = seenOrNull(pickLockTarget(filter.of(ctx, self, COMBAT.lockRange), self, ctx.input, dead));
       if (pick && dist3(chestOf(pick), origin) <= COMBAT.lockRetargetRange) return pick;
       let best: Actor | null = null;
       let bestD: number = COMBAT.lockRetargetRange;
@@ -117,7 +126,7 @@ export class LockOn {
   switchCandidate(ctx: SimContext, self: Actor): Actor | null {
     const cur = this.target;
     if (!cur) return null;
-    const alt = seenOrNull(pickLockTarget(this.lockables.of(ctx, self), self, ctx.input, cur));
+    const alt = seenOrNull(pickLockTarget(this.lockables.of(ctx, self, COMBAT.lockRange), self, ctx.input, cur));
     const centre = (a: Actor) => angleTo(ctx.input.cameraPos, ctx.input.aimDir, a === cur && this.heldPoint ? this.heldPoint : chestOf(a));
     return alt && centre(alt) <= centre(cur) - LOCK_SWITCH_MARGIN + 1e-9 ? alt : null;
   }
@@ -148,7 +157,7 @@ export class LockOn {
     if (this.pendingEvent && !this.target) this.set(ctx, null);
     if (ctx.input.pressed.lock) {
       const cur = this.target;
-      if (!cur) this.set(ctx, seenOrNull(pickLockTarget(this.lockables.of(ctx, self), self, ctx.input)));
+      if (!cur) this.set(ctx, seenOrNull(pickLockTarget(this.lockables.of(ctx, self, COMBAT.lockRange), self, ctx.input)));
       else this.set(ctx, this.switchCandidate(ctx, self)); // a clearly nearer candidate, else release
       return;
     }

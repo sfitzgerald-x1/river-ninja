@@ -410,17 +410,19 @@ export class Fire {
     const R = SORCERER.ring;
     const from = { x: centre.x, y: centre.y + 1, z: centre.z };
     const reach: number[] = [];
+    const surf = (sx: number, sz: number) =>
+      this.deckY !== null ? ctx.physics.groundHeight(sx, sz, this.deckY + 2.5).y : ctx.physics.terrainHeight(sx, sz);
     for (let i = 0; i < RING_RAYS; i++) {
       const a = (2 * Math.PI * i) / RING_RAYS;
       const x = centre.x + Math.cos(a) * R.outer;
       const z = centre.z + Math.sin(a) * R.outer;
-      const h = ctx.physics.raycast(from, { x, y: ctx.physics.terrainHeight(x, z) + 1, z });
+      const h = ctx.physics.raycast(from, { x, y: surf(x, z) + 1, z });
       // (and only as far as the ground stays where feetTouch lets it burn: no flame is shown on a slope where nothing hurts)
       let to = h ? h.t * R.outer : R.outer;
       for (let d = 0, last = false; !last; ) {
         const q = Math.min(d + 0.1, to);
         last = q >= to;
-        const t = ctx.physics.terrainHeight(centre.x + Math.cos(a) * q, centre.z + Math.sin(a) * q);
+        const t = surf(centre.x + Math.cos(a) * q, centre.z + Math.sin(a) * q);
         if (t < centre.y - FIRE.below || t > centre.y + FIRE.height) {
           to = d;
           break;
@@ -431,7 +433,7 @@ export class Fire {
     }
     const tellId = nextTellId(ctx, this.ownerId);
     this.ring = { centre: { ...centre }, tellId, reach, litAt: null, hit: new Set() };
-    ctx.events.emit('groundTell', { ownerId: this.ownerId, kind: 'fireRing', a: { ...centre }, radius: R.outer, halfWidth: RING_HALF, reach, duration: warn + R.closeTime, dangerStart: warn, hurtHeight: SORCERER.patch.hurtHeight, startTime: ctx.time, tellId, litEvent: true });
+    ctx.events.emit('groundTell', { ownerId: this.ownerId, kind: 'fireRing', a: { ...centre }, radius: R.outer, halfWidth: RING_HALF, reach, duration: warn + R.closeTime, dangerStart: warn, hurtHeight: SORCERER.patch.hurtHeight, startTime: ctx.time, tellId, litEvent: true, ...(this.deckY !== null ? { deckY: this.deckY } : {}) });
   }
   light(ctx: SimContext): void {
     if (!this.ring || this.ring.litAt !== null) return;
@@ -558,7 +560,7 @@ export class Fire {
     const C = SORCERER.cage;
     const tellId = nextTellId(ctx, this.ownerId);
     this.cage = { centre: { ...centre }, tellId, litAt: null, lies: false, fans: C.fans.most, sides: new Map(), burned: new Map() };
-    ctx.events.emit('groundTell', { ownerId: this.ownerId, kind: 'fireCage', a: { ...centre }, radius: C.radius, halfWidth: CAGE_HALF, duration: warn + C.stands, dangerStart: warn, hurtHeight: C.hurtHeight, startTime: ctx.time, tellId, litEvent: true });
+    ctx.events.emit('groundTell', { ownerId: this.ownerId, kind: 'fireCage', a: { ...centre }, radius: C.radius, halfWidth: CAGE_HALF, duration: warn + C.stands, dangerStart: warn, hurtHeight: C.hurtHeight, startTime: ctx.time, tellId, litEvent: true , ...(this.deckY !== null ? { deckY: this.deckY } : {}) });
   }
   /** It goes along with him: told on every step on which its middle has moved. */
   moveCage(ctx: SimContext, to: Vec3): void {

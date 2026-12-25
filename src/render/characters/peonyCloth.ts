@@ -278,9 +278,10 @@ export class PeonyCloth {
     clock: number,
     flight: number,
     gust: number,
+    velocity = v.vel,
   ) {
     // Travel the velocity cannot explain is a teleport, not a gale.
-    const jump = this.expected.copy(this.origin).addScaledVector(this.at.copy(v.vel), dt).distanceToSquared(v.pos);
+    const jump = this.expected.copy(this.origin).addScaledVector(this.at.copy(velocity), dt).distanceToSquared(v.pos);
     const fresh = this.fresh || dt > 0.12 || jump > 1;
     if (!fresh && !dt) return;
     const turn = fresh ? 0 : clamp(angleDiff(this.yaw, v.yaw) / dt, -6, 6);
@@ -289,9 +290,9 @@ export class PeonyCloth {
     this.origin.copy(v.pos);
     const sin = Math.sin(v.yaw),
       cos = Math.cos(v.yaw);
-    const x = v.vel.x * cos - v.vel.z * sin,
-      z = v.vel.z * cos + v.vel.x * sin,
-      y = v.vel.y;
+    const x = velocity.x * cos - velocity.z * sin,
+      z = velocity.z * cos + velocity.x * sin,
+      y = velocity.y;
     const drag = 1 / (3.5 + 0.55 * Math.sqrt(x * x + y * y + z * z));
     this.wind.set(-x * drag, -y * drag * 0.85, -z * drag);
     const flutter = 0.035 + 0.085 * flight,
