@@ -124,13 +124,32 @@ function groundStrokes() {
 export function bindGarden(material:T.ShaderMaterial,field?:GardenSeasons) {
   if(!field) return;
   material.defines.GARDEN_SEASONS=1;
-  if(material.defines.TERRAIN) material.uniforms.gardenStrokes={value:groundStrokes()};
+  if(material.defines.TERRAIN) {
+    const strokes=groundStrokes();
+    if(material.uniforms.newLook) {
+      // The ink field's RGB and the petals both repeat with trilinear
+      // filtering. Tile the 256 print twice in its unused alpha. Use raw
+      // bytes: writing through a canvas would premultiply the ink by alpha.
+      const canvas=material.uniforms.field.value.image as HTMLCanvasElement;
+      const pixels=canvas.getContext('2d')!.getImageData(0,0,512,512).data;
+      const data=new Uint8Array(pixels.buffer);
+      for(let y=0;y<512;y++) for(let x=0;x<512;x++)
+        data[4*(y*512+x)+3]=strokes.image.data![((511-y)&255)*256+(x&255)];
+      const packed=new T.DataTexture(data,512,512);
+      packed.flipY=true;
+      packed.wrapS=packed.wrapT=T.RepeatWrapping;
+      packed.magFilter=T.LinearFilter; packed.minFilter=T.LinearMipmapLinearFilter;
+      packed.generateMipmaps=true; packed.needsUpdate=true;
+      material.uniforms.field={value:packed};
+      material.defines.PACKED_PETALS=1;
+    } else material.uniforms.gardenStrokes={value:strokes};
+  }
   material.uniforms.gardenMap={value:field.texture};
   material.uniforms.gardenBounds={value:field.bounds};
 }
 
 export const gardenGLSL=`
-  #ifdef TERRAIN
+  #if defined(TERRAIN) && !defined(PACKED_PETALS)
     uniform sampler2D gardenStrokes;
   #endif
   uniform sampler2D gardenMap;

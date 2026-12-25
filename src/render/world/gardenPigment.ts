@@ -19,7 +19,11 @@ export const gardenPigment={
               turf*=.68+.52*dry.r+.43*grain+.27*pool-.36*marks;
               // Break up the drifts with patches of open moss; leave the
               // larger, individually folded leaves to the moving tree batch.
-              float dabs=texture2D(gardenStrokes,p.xz*.185+.024*fine.r).r;
+              #ifdef PACKED_PETALS
+                float dabs=texture2D(field,.5*(p.xz*.185+.024*fine.r)).a;
+              #else
+                float dabs=texture2D(gardenStrokes,p.xz*.185+.024*fine.r).r;
+              #endif
               vec3 fallen=season.r*vec3(.53,.42,.079)+season.g*vec3(1.,.35,.014)+season.b*vec3(.95,.54,.59);
               turf+=fallen*(dabs*(1.18-.75*clump)+.23*flecks);
               col+=.94*(1.-slope)*(1.-road)*(turf-(1.-season.a)*col);

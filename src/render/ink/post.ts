@@ -216,7 +216,7 @@ export class InkPost implements PostProcessor {
     let frontCount=0;
     try {
       if(sight?.active) sight.pass.value=1;
-      renderer.setRenderTarget(this.temporal?.begin(this.target) ?? this.target);
+      renderer.setRenderTarget(this.temporal?.begin(this.target,this.ghost) ?? this.target);
       renderer.render(scene, camera);
       this.temporal?.capture(camera,time,u.hasGhost.value);
       this.effects?.render(renderer,camera,this.camera);

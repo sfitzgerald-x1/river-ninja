@@ -7,7 +7,10 @@ import type {Look} from './state';
 // The moving camera supplies the subpixel offset. Never jitter its projection
 // (the same camera also projects telegraphs, ghosts and the player's scarf).
 const history=`
-  uniform sampler2D lastPaint,lastDepth;
+  // Sight and temporal reuse are mutually exclusive. The same colour/depth
+  // pair is bound to the previous exposure only on non-Sight frames.
+  #define lastPaint ghost
+  #define lastDepth ghostDepth
   uniform mat4 lastEye;
   uniform bool reuseInk;
   float oldDistance(vec2 uv){
@@ -73,7 +76,6 @@ export class TemporalInk {
   constructor(private look:Look,private material:T.ShaderMaterial){
     nibTargets.add(this.other);
     const u=material.uniforms;
-    u.lastPaint={value:this.other.texture};u.lastDepth={value:this.other.depthTexture};
     u.lastEye=this.eye;u.reuseInk=this.valid;
     material.fragmentShader=material.fragmentShader
       .replace('void main() {',history+'\nvoid main() {')
@@ -86,11 +88,12 @@ export class TemporalInk {
       }
       vec3 bleed=`);
   }
-  begin(primary:T.WebGLRenderTarget){
+  begin(primary:T.WebGLRenderTarget,ghost:T.WebGLRenderTarget){
     const u=this.material.uniforms;
     const target=this.writeOther?this.other:primary, last=this.writeOther?primary:this.other;
     u.pigment.value=target.texture;u.depthMap.value=target.depthTexture;
-    u.lastPaint.value=last.texture;u.lastDepth.value=last.depthTexture;
+    const pair=u.hasGhost.value ? ghost : last;
+    u.ghost.value=pair.texture;u.ghostDepth.value=pair.depthTexture;
     this.valid.value=false;
     return target;
   }

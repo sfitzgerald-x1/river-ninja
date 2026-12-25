@@ -16,6 +16,7 @@ import type { EventBus } from '../../core/events';
 import type { Box3, Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
+import { groundWashes } from './groundWashes';
 import { courtCourses } from './courtCoping';
 import { cemetery, cemeterySolids } from './cemetery';
 import { mausoleum } from './cemetery/mausoleum';
@@ -916,6 +917,7 @@ export class InkWorldRenderer implements WorldRenderer {
         this.cover, audience?.bare,seasons,gardenArt);
       this.root.add(this.tracks.mesh);
     }
+    groundWashes(wash,this.root.children);
     const falls=level.falls??[];
     const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003)||
       s===gorge?.west || s===gorge?.east);
