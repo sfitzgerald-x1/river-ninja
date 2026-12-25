@@ -7,7 +7,7 @@ import type { Vec3 } from '../../core/math';
 export class BreathAura {
   private readonly geometry = new T.BufferGeometry();
   private readonly material = new T.MeshBasicMaterial({
-    vertexColors: true, transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false,
+    vertexColors: true, transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false, fog: false,
   });
   private readonly mesh = new T.Mesh(this.geometry, this.material);
   private readonly positions: T.BufferAttribute;
@@ -27,9 +27,9 @@ export class BreathAura {
   private pull = 0;
 
   constructor(scene: T.Scene, private readonly mobile: boolean) {
-    // Desktop: 12 strokes x 17 rows x 8 vertices, 33 ground rows and 59 flecks.
-    // Phone: 10 x 11 x 8, 21 ground rows and 31 flecks.
-    const capacity = mobile ? 1100 : 2000;
+    // Desktop: 12 strokes x 17 rows x 13 vertices, 33 ground rows and 59 flecks.
+    // Phone: 10 x 11 x 13, 21 ground rows and 31 flecks.
+    const capacity = mobile ? 1650 : 3000;
     this.positions = new T.BufferAttribute(new Float32Array(capacity * 3), 3).setUsage(T.DynamicDrawUsage);
     this.colors = new T.BufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.DynamicDrawUsage);
     this.indices = new T.BufferAttribute(new Uint16Array(capacity * 6), 1).setUsage(T.DynamicDrawUsage);
@@ -172,19 +172,31 @@ export class BreathAura {
       const z = depth * radius;
       const w = radius * width * (1 - u) * (.61 + 2.2 * u) * (1 + .22 * tooth);
       const core = Math.max(0, 1 - u ** 1.6 * 1.35 + .13 * ripple);
-      const edge = .89 - .27 * u + .07 * tooth;
-      const alpha = j === 0 ? .26 : .96;
+      const edge = .78 - .21 * u + .105 * tooth + .05 * ripple;
+      const inner = .91 - .17 * u - .06 * tooth;
+      const alpha = j === 0 ? .26 : 1;
+      const heat = Math.min(1, core * (this.level === 3 ? 1.38 : 1.12));
       const start = this.vertices;
-      // Linear RGB. A broken ink lip on the outside, a wet gold vein off centre.
-      this.vertex(side * (x - w), y, z, .62, .018, .003, .32);
-      this.vertex(side * (x - .81 * w), y, z, .96, .055, .004, alpha);
-      this.vertex(side * (x - (.12 + .41 * core) * w), y, z, 1, .2 + .57 * core, .014, alpha);
-      this.vertex(side * (x + .11 * ripple * w), y, z, 1, .15 + .85 * core, .014 + .82 * core, alpha);
-      this.vertex(side * (x + .50 * w), y, z, 1, .077 + .25 * core, .003, alpha);
-      this.vertex(side * (x + edge * w), y, z, .69, .021, .004, alpha);
-      this.vertex(side * (x + (edge + .075) * w), y, z, .015, .006, .007, alpha * (.62 + .36 * tooth));
-      this.vertex(side * (x + 1.04 * w), y, z, .009, .004, .006, alpha * (.82 + .17 * tooth));
-      if (j) for (let k = start; k < start + 7; k++) this.quad(k - 8, k - 7, k, k + 1);
+      // Linear RGB. Vary the width of the ink instead of thinning it with alpha.
+      this.vertex(side * (x - w), y, z, .001, .001, .001, alpha);
+      this.vertex(side * (x - inner * w), y, z, .004, .002, .002, alpha);
+      this.vertex(side * (x - (inner - .05) * w), y, z, .39, .009, 0, alpha);
+      this.vertex(side * (x - .57 * w), y, z, 1, .105, 0, alpha);
+      this.vertex(side * (x - (.14 + .23 * heat) * w), y, z, 1, .19 + .6 * heat, .003, alpha);
+      this.vertex(side * (x + .11 * ripple * w), y, z, 1, .2 + .8 * heat, .92 * heat ** 3, alpha);
+      this.vertex(side * (x + (.13 + .09 * heat) * w), y, z, 1, .15 + .55 * heat, .002, alpha);
+      this.vertex(side * (x + .34 * w), y, z, 1, .075 + .11 * heat, 0, alpha);
+      this.vertex(side * (x + edge * w), y, z, .38, .008, 0, alpha);
+      this.vertex(side * (x + (edge + .04) * w), y, z, .003, .001, .001, alpha);
+      this.vertex(side * (x + (.84 + .16 * edge) * w), y, z, .001, .001, .001, alpha);
+      this.vertex(side * (x + .995 * w), y, z, .002, .001, .001, alpha);
+      this.vertex(side * (x + 1.04 * w), y, z, .001, .001, .001, alpha);
+      // Leave a sliver of paper between the last two bristles near the lift.
+      // Anchor the skips to the stroke so they travel with it without flicker.
+      if (j) for (let k = start; k < start + 12; k++) {
+        if (k === start + 10 && u > .56 && Math.sin(j * 1.7 + phase) > -.35) continue;
+        this.quad(k - 13, k - 12, k, k + 1);
+      }
     }
   }
 
@@ -231,6 +243,15 @@ export class BreathAura {
       const r = dark ? .012 : 1, g = dark ? .007 : low ? .58 : .25;
       const a = low ? .44 : .96;
       const k = this.vertices;
+      if (dark && !low) {
+        // A ragged shoulder and a long torn point on the rising ink scraps.
+        this.vertex(x - dx, y - dy, z, .002, .001, .001, .92);
+        this.vertex(x - 1.35 * w, y + .45 * dy, z, .001, .001, .001, 1);
+        this.vertex(x + w, y - .28 * dy, z, .003, .002, .002, 1);
+        this.vertex(x + 1.3 * dx, y + 1.7 * dy, z, .001, .001, .001, 1);
+        this.quad(k, k + 1, k + 2, k + 3);
+        continue;
+      }
       this.vertex(x - dx, y - dy, z, r, g, .009, 0);
       this.vertex(x - w, y + w, z, r, g, .009, a);
       this.vertex(x + w, y - w, z, r, dark ? g : .87, dark ? .01 : .24, a);
