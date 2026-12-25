@@ -867,6 +867,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.planAt = 0;
     this.dartUntil = -Infinity;
     this.vel = { x: 0, y: 0, z: 0 };
+    if (!this.deckCastSpot || distXZ(to, this.deckCastSpot) >= 3.0 - 1e-6) { this.deckCastSpot = null; this.deckRelocFor = 0; }
     this.warp = beginWarp(ctx, this.id, this.pos, to);
     if (this.act !== 'charge') return; // (balls that have still to leave him wait until he is there)
     const fan = this.fanIn(); // (into a cage that stands; else the spell itself)
@@ -973,6 +974,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.dartUntil = -Infinity;
     const d = distXZ(this.pos, P);
     if (this.deckY !== null) {
+      if (this.stepDeckReloc(ctx, P)) return;
       if (!this.deckAnchor || distXZ(this.pos, this.deckAnchor) > 0.6) { this.deckAnchor = { ...this.pos }; this.deckStillFor = 0; }
       else this.deckStillFor += ctx.dt;
       if (ctx.time < this.deckCruiseUntil && this.deckGlide(ctx, P)) return;
@@ -1423,6 +1425,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   }
   /** The warning is behind him: the pose, for `pose` s, and then he is free. `takes`: s until the last of the spell has left him; `more`: s he waits longer. */
   private pass(pose: number, takes: number, more = 0): void {
+    if (this.deckY !== null) { this.deckCastSpot = { ...this.pos }; this.deckRelocFor = 0; }
     this.act = 'cast';
     this.actT = this.pose = 0;
     this.poseFor = pose;
@@ -1497,6 +1500,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   /** No more balls leave him in this cast. `off`: the cast is over with it, and the wait before the next begins again. (A rain's balls that are up already
    *  still climb, hang and fall) */
   private endThrow(off: boolean): void {
+    if (this.deckY !== null && !this.deckCastSpot && this.throwing && this.throwing.thrown > 0) { this.deckCastSpot = { ...this.pos }; this.deckRelocFor = 0; }
     if (this.throwing?.rain) this.throwing.rain.left = 0;
     this.throwing = null;
     this.roomFor = 0;
@@ -1632,6 +1636,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       || (this.fightAt !== null && this.offHisBank(ctx, P));
     if (sheltered && !this.answers.length) return no('shrine, or off his ground');
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chestOf(p))) return no('line');
+    if (this.deckY !== null && this.deckCastSpot && distXZ(this.pos, this.deckCastSpot) < 3.0 - 1e-6) return no('move');
     if (this.deckY !== null && !this.nearDeck(ctx, this.pos.x, this.pos.z)) return no('sight');
     if (this.deckY !== null && (distXZ(this.pos, p.pos) > 20 || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }))) return no('line');
     const picks = this.pickSpell(ctx, P);
@@ -1844,7 +1849,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     }
     // Built deck only (Lead d3566c01): keep flying round the gallery / out from behind the shaft, and enforce 2 s stall + 4 s outer cast-due clocks on the result (not on waiting reason).
     if (this.deckY !== null) {
-      if (!this.deckMove(ctx, P)) this.keepAway(ctx, P);
+      if (!this.stepDeckReloc(ctx, P) && !this.deckMove(ctx, P)) this.keepAway(ctx, P);
       if (castDue && this.aware === 'alert') {
         this.deckIdleFor += ctx.dt;
         if (Math.hypot(this.vel.x, this.vel.z) < 0.5) this.deckStuckFor += ctx.dt;
@@ -1959,6 +1964,64 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.deckCruiseUntil = ctx.time + 1.0;
     this.go(best, SORCERER.fly * 0.85);
     return true;
+  }
+  /** Post-cast relocation (Lead c52c6a2b, deckY only): move >= 3 m along the gallery floor after every cast before beginning the next charge; warp if no 3 m bearing or blocked >= 0.8 s. */
+  private stepDeckReloc(ctx: SimContext, P: Vec3): boolean {
+    if (this.deckY === null || !this.deckCastSpot || this.act !== 'none' || this.warp) return false;
+    const moved = distXZ(this.pos, this.deckCastSpot);
+    if (moved >= 3.0 - 1e-6) {
+      this.deckCastSpot = null;
+      this.deckRelocFor = 0;
+      return false;
+    }
+    this.deckRelocFor += ctx.dt;
+    const G = this.ground!;
+    let best: { x: number; z: number } | null = null;
+    let bestScore = -Infinity;
+    for (let i = 0; i < SORCERER_AI.bearings; i++) {
+      const f = forwardFromYaw((i / SORCERER_AI.bearings) * Math.PI * 2);
+      const len = G.reach(ctx, this.pos, f, 5.0);
+      if (len < 3.0 - 1e-6) continue;
+      const step = Math.min(len, 4.0);
+      const x = this.pos.x + f.x * step, z = this.pos.z + f.z * step;
+      if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.9, z: this.pos.z }, { x, y: this.pos.y + 0.9, z })) continue;
+      const awayCast = Math.hypot(x - this.deckCastSpot.x, z - this.deckCastSpot.z);
+      const dP = Math.hypot(x - P.x, z - P.z);
+      const score = awayCast * 4 + len + (dP >= 4.5 && dP <= 15 ? 8 : -Math.abs(dP - 9));
+      if (score > bestScore) { bestScore = score; best = f; }
+    }
+    // If no 3 m clear bearing exists OR blocked/stalled >= 0.8 s without advancing 1 m from cast spot -> warp to another deck spot!
+    if (!best || (this.deckRelocFor >= 0.55 - 1e-6 && moved < 1.0)) {
+      let to = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4) ?? this.deckWarpFallback(ctx, P);
+      if (!to || distXZ(to, this.deckCastSpot) < 3.0) {
+        let farBest: Vec3 | null = null, farScore = -Infinity;
+        for (const r of [5, 7, 3.5, 9]) {
+          for (let i = 0; i < 16; i++) {
+            const f = forwardFromYaw((i / 16) * Math.PI * 2);
+            const x = this.pos.x + f.x * r, z = this.pos.z + f.z * r;
+            if (G.at(ctx, x, z) === null || G.parted(this.pos, { x, z })) continue;
+            const dCast = Math.hypot(x - this.deckCastSpot.x, z - this.deckCastSpot.z);
+            if (dCast < 3.0) continue;
+            const fg = this.floor(ctx, x, z);
+            const cand = { x, y: Math.min(fg + SORCERER.height, this.ceilingAt(ctx, x, z, fg)), z };
+            const sc = (this.cameraRaysClear(ctx, cand) ? 50 : 0) + (this.sees(ctx, x, z, P) ? 25 : 0) + dCast;
+            if (sc > farScore) { farScore = sc; farBest = cand; }
+          }
+          if (farBest && farScore >= 50) break;
+        }
+        to = farBest;
+      }
+      if (to) {
+        this.stats.deckWarps++;
+        this.vanish(ctx, to);
+        return true;
+      }
+    }
+    if (best) {
+      this.go(best, SORCERER.fly);
+      return true;
+    }
+    return this.deckGlide(ctx, P);
   }
   /** Tangential gallery glide (Lead f47d5892 Cause B, deckY only): when cornered with no >=2 m away-bearing, take the best >=1 m bearing along the gallery. */
   private deckGlide(ctx: SimContext, P: Vec3): boolean {
@@ -2412,6 +2475,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   /** Gallery circling anchor & dwell outside a cast (keeps moving, <= ~3 s per spot). */
   private deckAnchor: Vec3 | null = null;
   private deckStillFor = 0;
+  /** (Lead c52c6a2b, deckY only) Where he last cast; must move >= 3 m along his floor (or warp) before beginning the next charge. */
+  private deckCastSpot: Vec3 | null = null;
+  private deckRelocFor = 0;
   private deckCruiseUntil = -Infinity;
   private footing = -Infinity;
   private raised = 0;

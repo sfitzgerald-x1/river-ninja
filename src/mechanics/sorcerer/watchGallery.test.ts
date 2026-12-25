@@ -536,4 +536,58 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     expect(flown, 'covers >= 6 m over 10 s').toBeGreaterThanOrEqual(6.0);
     expect(offDeck, 'never leaves gallery floor').toBe(0);
   });
+
+  it('12. post-cast >= 3 m relocation (Lead c52c6a2b): between any two casts place differs by >= 3 m (or warp), <= 4.5 s within 0.25 m, >= 8 casts/min', () => {
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const spRonin = level.spawns.enemies.find((e) => e.id === 2156);
+    const sim = new Sim(level);
+    const player = createPlayer({ spawn: { x: 108, y: GALLERY_Y, z: 505 }, yaw: 0, maxHp: 5000 });
+    sim.add(player);
+    const sorc = new SorcererActor(sp2157, DEPS);
+    sim.add(sorc);
+    if (spRonin) sim.add(createWanderer(spRonin, level, DEPS));
+    sim.step(chaseInput(sim, player.pos, 0), FIXED_DT);
+    sorc.notice(sim.context(chaseInput(sim, player.pos, 0), FIXED_DT), { ...player.pos }, 'group');
+
+    let prevCastSpot: Vec3 | null = null;
+    let prevWarps = 0;
+    let wasCharging = false;
+    let sameSpotCasts = 0;
+    let minCastShift = Infinity;
+    let tightAnchor = { ...sorc.pos };
+    let tightRun = 0, maxTightStill = 0;
+    let casts = 0;
+
+    for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
+      const ang = (k * FIXED_DT) * 0.45;
+      Object.assign(player.pos, { x: 108 + Math.cos(ang) * 9.0, y: GALLERY_Y, z: 514 + Math.sin(ang) * 9.0 });
+      const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
+      sim.step(chaseInput(sim, player.pos, yaw), FIXED_DT);
+
+      if (Math.hypot(sorc.pos.x - tightAnchor.x, sorc.pos.y - tightAnchor.y, sorc.pos.z - tightAnchor.z) <= 0.25) {
+        tightRun += FIXED_DT;
+        if (tightRun > maxTightStill) maxTightStill = tightRun;
+      } else {
+        tightAnchor = { ...sorc.pos };
+        tightRun = 0;
+      }
+      const ch = sorc.debug().act === 'charge';
+      if (ch && !wasCharging) {
+        casts++;
+        if (prevCastSpot) {
+          const shift = distXZ(sorc.pos, prevCastSpot);
+          const warped = (sorc.stats.warps + (sorc.stats as unknown as { deckWarps: number }).deckWarps) > prevWarps;
+          minCastShift = Math.min(minCastShift, shift);
+          if (shift < 3.0 - 0.05 && !warped) sameSpotCasts++;
+        }
+        prevCastSpot = { ...sorc.pos };
+        prevWarps = sorc.stats.warps + (sorc.stats as unknown as { deckWarps: number }).deckWarps;
+      }
+      wasCharging = ch;
+    }
+    console.log(`[watchGallery] 12. post-cast >=3m rule (60 s): casts=${casts}/min, minCastShift=${minCastShift.toFixed(2)} m, sameSpotCasts=${sameSpotCasts}, maxWithin025=${maxTightStill.toFixed(2)} s (bar <=4.5)`);
+    expect(sameSpotCasts, 'every cast pair differs by >= 3 m or a warp').toBe(0);
+    expect(maxTightStill, 'longest time within 0.25 m of one spot <= 4.5 s').toBeLessThanOrEqual(4.5);
+    expect(casts, 'at least 8 casts/min (9 less 1)').toBeGreaterThanOrEqual(8);
+  });
 });
