@@ -7,7 +7,7 @@
     51777816686,
     51777848477
   ],
-  "source": "Prior weights plus eight previously untimed heavy files, using the two December 25 complete hosted PR Quick runs.",
+  "source": "Prior weights plus seven previously untimed heavy Quick files from the December 25 complete hosted runs; the full Den bench is now in the slow roster.",
   "defaultSeconds": 0.4,
   "secondsByFile": {
     "src/core/barredGates.shuts.test.ts": 14.525,
@@ -94,7 +94,6 @@
     "src/mechanics/bandit/review4.test.ts": 2.858,
     "src/mechanics/bandit/review586.test.ts": 4.284,
     "src/mechanics/bandit/stair.test.ts": 10.267,
-    "src/mechanics/bench/den.test.ts": 591.299,
     "src/mechanics/berserker/battle.test.ts": 24.893,
     "src/mechanics/berserker/berserker.test.ts": 5.017,
     "src/mechanics/berserker/glade.test.ts": 2.767,
