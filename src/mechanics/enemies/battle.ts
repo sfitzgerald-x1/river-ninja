@@ -5,7 +5,7 @@ import { boxCenter, boxContains, distXZ, forwardFromYaw, yawOf, type Box3, type 
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { isArcher } from '../archer';
 import { isPhantom } from '../phantom';
-import { battleOf, companiesOf, edgeBetween, groundParts, inPassage, onActiveGround, onGround, setActiveActGround, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, standsBy, struckStandingBy, type BattleCompany, type BattlePassageV2, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
+import { battleOf, companiesOf, edgeBetween, groundParts, inPassage, onActiveGround, onGround, setActiveActGround, setArrivedInAct, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, standsBy, struckStandingBy, type BattleCompany, type BattlePassageV2, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
 import type { HitResultEx } from '../shared/damage';
 import { isBossActor } from '../shared/enemy';
 import { arriveOnCap } from '../shared/kinematics';
@@ -373,6 +373,8 @@ class Garden {
   /** who has been called, and when; who of them has come down on the floor */
   private readonly called = new Map<number, number>();
   private readonly landed = new Set<number>();
+  /** Living arrivals only; the classes read this same set until the next runner step. */
+  private readonly arrived = new Set<number>();
   private readonly choosingWall = new Set<number>();
   /** whose keeper has fallen: they begin nothing more and leave */
   private readonly broken = new Set<number>();
@@ -645,7 +647,11 @@ class Garden {
   /** Nobody of it waits any more (it is won, at rest or starts over), and no act's ground is the battle's. */
   dismiss(world: PhysicsWorld, now: number): void {
     this.warnedAt.clear();
-    if (this.moves) setActiveActGround(world, this.groupId, null);
+    if (this.moves) {
+      this.arrived.clear();
+      setArrivedInAct(world, this.groupId, null);
+      setActiveActGround(world, this.groupId, null);
+    }
     if (this.casterHeld !== null) {
       squadFor(world, this.groupId).turn?.hold(this.casterHeld, now);
       this.casterHeld = null;
@@ -741,6 +747,11 @@ class Garden {
     }
     if (this.unseen.size) this.untilSeen(ctx, up, fallen, turn);
     this.holdCaster(ctx, up, fallen, turn);
+    // After landings, withdrawals and the change of act. A call alone never binds the way in.
+    if (this.moves) {
+      this.arrived.clear();
+      if (!this.between()) for (const { id } of left) if (this.activeInAct(id)) this.arrived.add(id);
+    }
     // THE TURN: whose act it is, who needs a place near him, and whose every second far turn is
     // (the keeper is down and others of its mains are not: the first of them has his place. Whoever has it must not be one of the ring too, or he would wait for a place for ever)
     let now = this.duel?.on ?? this.keeper();
@@ -777,7 +788,10 @@ class Garden {
     }
   }
   private claim(world: PhysicsWorld): void {
-    if (this.moves && this.act > 0) setActiveActGround(world, this.groupId, this.between() ? this.floor : this.here());
+    if (!this.moves || this.act <= 0) return;
+    const between = this.between();
+    setActiveActGround(world, this.groupId, between ? this.floor : this.here());
+    setArrivedInAct(world, this.groupId, between ? null : this.arrived);
   }
   /** AN ACT ON A GROUND OF ITS OWN opened while he was elsewhere, and nobody could be told of him across its edge: they are as he comes. */
   private meet(ctx: SimContext, up: ReadonlyMap<number, Member>): void {

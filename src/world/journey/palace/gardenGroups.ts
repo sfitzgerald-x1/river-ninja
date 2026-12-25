@@ -274,7 +274,8 @@ export function placeGardenGroups(level: Level): Battle {
     leaps: M.leaps,
     // (THE KNIGHT HOLDS HIS TOWER, the captain and the Mechanics Lead, 24 Dec: until the player has stood on the top, has hurt him, or has stayed below for 25 s; his two guards keep to the same two platforms)
     towerHold: { id: M.mains[0], top: M.top, terrace: M.terrace, belowSec: 18 },
-    standBy: [M.mains[0], ...M.guards.map((g) => g.id)].map((id, i, all) => ({ id, on: i ? [M.top, M.terrace] : [M.hold], also: all.filter((q) => q !== id) })),
+    // (the knight is in it from the start, wherever the player is: his 18 s of holding the tower (towerHold) began only once the player came near it, x 60 and beyond, and until then he never set out: the Mechanics Lead f9b04f77)
+    standBy: [M.mains[0], ...M.guards.map((g) => g.id)].map((id, i, all) => ({ id, on: i ? [M.top, M.terrace] : [M.anywhere], also: all.filter((q) => q !== id) })),
     canopies: [flat(P.tower.crown.rect, P.tower.crown.from + up, P.tower.crown.to + up)],
     // (`gap`: the bows' own pause between two arrows, the Mechanics Lead; first figure, for 10 to 12 warnings a minute)
     // (winter's wraith has the far lane to itself; its whites and wisps strike in the blades')

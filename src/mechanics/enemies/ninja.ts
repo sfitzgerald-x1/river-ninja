@@ -3,7 +3,7 @@
 // it never reads the player's live position otherwise. Deals every hit through shared/damage deliverHit.
 // Numbers come from shared/tuning NINJA / MOVE; NINJA_AI holds the few behaviour timings the table does not cover.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, ProjectileLike, SimContext, SurfaceKind } from '../../core/contract';
-import { battleOf, closedGround, edgeBetween, feetOfThrow, standsBy, wrongSide } from '../shared/battle';
+import { arrivedInAct, battleOf, closedGround, edgeBetween, feetOfThrow, inArena, onActiveGround, standsBy, wrongSide } from '../shared/battle';
 import { TURN } from '../shared/turn';
 import { ACTIVATION, BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
@@ -570,6 +570,7 @@ export class NinjaActor implements EnemyActor {
 
   // combat
   private squad: Squad | null = null;
+  private arena?: ReturnType<typeof battleOf>;
   private role: NinjaRole = 'none';
   private action: Action = 'none';
   private actionT = 0;
@@ -1048,7 +1049,8 @@ export class NinjaActor implements EnemyActor {
     const offence = this.action === 'windup' || this.action === 'strike' || this.action === 'throwWindup' || this.action === 'throwRelease';
     // BACK-STEP (TACTICS.backstep): a combo target that survives a light sword hit hops back out of swipes 2 and 3
     // (a wind-up kept by the flinch immunity continues instead; heavy finishers and spins still catch it)
-    const backstep = TACTICS.backstep && fromPlayer && hit.kind === 'swipe' && !hit.heavy && !climbing && this.grounded && this.backstepCd <= 0 && !reacting && !(shrugs && offence);
+    const backstep = TACTICS.backstep && fromPlayer && hit.kind === 'swipe' && !hit.heavy && !climbing && this.grounded && this.backstepCd <= 0 && !reacting && !(shrugs && offence) &&
+      (!this.arena || inArena(ctx.physics, this, this.pos.x, this.pos.z, this.pos.y));
     // S41: a reaction on a SEATED ninja replaces sitting (it is knocked out of the seat); the alert below then finds
     // it no longer seated and keeps the reaction instead of overwriting it with a stand-up
     if (this.seated && (backstep || !shrugs || climbing)) {
@@ -1139,6 +1141,7 @@ export class NinjaActor implements EnemyActor {
     return near ? null : starWay(ctx.physics, this.id, this.pos, this.vel, star, this.starBounds(ctx));
   }
   private beginEvasion(ctx: SimContext, star: Pick<StarOwed, 'from' | 'fromYaw' | 'near'>, way: ReturnType<typeof starWay>): StarEvasion {
+    if (way && this.arena && !inArena(ctx.physics, this, this.pos.x + way.dir.x * way.len, this.pos.z + way.dir.z * way.len, this.pos.y)) way = null; // parry instead
     if (!this.starChained(ctx.time)) this.starSince = ctx.time;
     this.starLast = ctx.time;
     if (this.evadingStar()) this.endEvasion(); // (from a roll into a parry he does not slide)
@@ -1537,7 +1540,23 @@ export class NinjaActor implements EnemyActor {
       this.payStar(ctx, this.starOwed);
     }
     if (this.action !== 'none') this.runAction(ctx);
-    else if (this.guardOff() && this.grounded && !this.dead) this.comeBack(ctx);
+    // After the push, before either a melee or a throw bid. Never undo an open warning.
+    else if (this.arena && arrivedInAct(ctx.physics, this) && !onActiveGround(ctx.physics, this.arena, this.pos.x, this.pos.z, this.pos.y)) {
+      this.releaseTokens();
+      this.clearRoute();
+      this.role = 'return';
+      const back = this.nearestInAct(ctx, this.pos, R);
+      if (back) {
+        // If someone stands on the line, slip by a body-width to one side, not straight through him.
+        const dir = norm3({ x: back.x - this.pos.x, y: 0, z: back.z - this.pos.z });
+        if (this.bodyClearance(ctx, dir) < distXZ(back, this.pos)) {
+          const side = this.id % 2 ? 2 * R : -2 * R;
+          back.x += dir.z * side;
+          back.z -= dir.x * side;
+        }
+        this.moveTo(ctx, back, NINJA.chaseSpeed, 0.05);
+      }
+    } else if (this.guardOff() && this.grounded && !this.dead) this.comeBack(ctx);
     else if (this.flourish > 0) {
       this.role = 'none';
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
@@ -1989,6 +2008,8 @@ export class NinjaActor implements EnemyActor {
     }
     this.admission = 'admitted';
     this.steer.closed = closedGround(ctx.physics, this);
+    const battle = battleOf(ctx.level, this.groupId);
+    this.arena = battle?.ground && battle.acts?.length ? battle : undefined;
     let sq = squadFor(ctx.physics, this.groupId);
     const holder = sq.members.get(this.id);
     // the PREDECESSOR holding this id in the squad: a blade removed from the sim without retire() (or superseded by
@@ -2288,8 +2309,33 @@ export class NinjaActor implements EnemyActor {
   }
 
   // ---------------------------------------------------------------- behaviours
+  /** Only on a refusal. Project onto the boxes and keep the nearest legal result; another
+   *  act's ground, a shut part or a passage cannot vouch for a point. A return aims a little
+   *  past the line so steering cannot stop within its arrival tolerance on the wrong side. */
+  private nearestInAct(ctx: SimContext, p: Vec3, inset = 0): Vec3 | null {
+    const b = this.arena!;
+    let best: Vec3 | null = null, distance = Infinity;
+    const tryBox = (box: Box3, margin: number) => {
+      const x = clamp(p.x, box.min.x - margin, box.max.x + margin);
+      const z = clamp(p.z, box.min.z - margin, box.max.z + margin);
+      const d = (x - p.x) ** 2 + (z - p.z) ** 2;
+      if (d >= distance || !inArena(ctx.physics, this, x, z, p.y)) return;
+      best = { x, y: p.y, z };
+      distance = d;
+    };
+    for (const act of b.acts!) for (const box of act.ground ?? b.ground ?? []) {
+      if (b.strip) tryBox(box, b.strip - inset);
+      tryBox(box, 0);
+    }
+    return best;
+  }
   private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number, capDirect = false): SteerResult {
     if (this.guardBox !== null && !this.guardOff()) goal = clampToBox(goal, this.guardBox);
+    if (this.arena && !inArena(ctx.physics, this, goal.x, goal.z, goal.y)) {
+      const inside = this.nearestInAct(ctx, goal);
+      if (!inside) return 'blocked';
+      goal = inside;
+    }
     speed = walkerSpeed(ctx, this.pos, speed); // (thick bamboo slows it as it slows him)
     this.lastGoal = { ...goal };
     // a walker never steps toward a squad-mate in a kinematic manoeuvre (it cannot yield): wait a step
@@ -3126,6 +3172,10 @@ export class NinjaActor implements EnemyActor {
       return false; // a new target: wait a step for a query rather than follow a route to the old one
     }
     if (ticket) {
+      if (this.arena && !inArena(phys, this, aim.x, aim.z, aim.y)) {
+        this.clearRoute();
+        return false; // walk to the legal edge instead of taking a route beyond it
+      }
       const avoid: NavLink[] = [];
       for (const m of squad.members.values()) if (m !== this && m instanceof NinjaActor && m.alive() && m.route && m.route.length) avoid.push(m.route[0]);
       // …and links a squad-mate went up recently: the second pursuer flanks by another column
@@ -3284,7 +3334,7 @@ export class NinjaActor implements EnemyActor {
       return true;
     }
     // (a hop, climb or drop over the edge of an unwon battle's ground: not a way for it)
-    if (this.steer.closed?.(this.pos, link.end.x, link.end.z)) {
+    if (this.steer.closed?.(this.pos, link.end.x, link.end.z) || (this.arena && !inArena(phys, this, link.end.x, link.end.z, link.end.y))) {
       this.rejectLink(ctx, link);
       return true;
     }
@@ -3929,7 +3979,17 @@ export class NinjaActor implements EnemyActor {
     for (const m of this.squad?.members.values() ?? [])
       if (m !== this && m.alive() && distXZ(m.pos, this.pos) <= TACTICS.backstepSupportRadius && Math.abs(m.pos.y - this.pos.y) <= TACTICS.backstepSupportDy) supported = true;
     const want = supported ? TACTICS.backstepDistSupported : TACTICS.backstepDistIsolated;
-    const d = Math.min(want, this.backstepTravel(ctx, dir, want), this.bodyClearance(ctx, dir));
+    let d = Math.min(want, this.backstepTravel(ctx, dir, want), this.bodyClearance(ctx, dir));
+    if (this.arena && !inArena(ctx.physics, this, this.pos.x + dir.x * d, this.pos.z + dir.z * d, this.pos.y)) {
+      // Shorten the validated leg; never turn it towards an untested landing.
+      let lo = 0, hi = d;
+      for (let i = 0; i < 6; i++) {
+        const mid = (lo + hi) / 2;
+        if (inArena(ctx.physics, this, this.pos.x + dir.x * mid, this.pos.z + dir.z * mid, this.pos.y)) lo = mid;
+        else hi = mid;
+      }
+      d = lo;
+    }
     this.backstepFrom = { ...this.pos };
     this.backstepPrev = { ...this.pos };
     this.backstepStuck = 0;
@@ -4037,7 +4097,7 @@ export class NinjaActor implements EnemyActor {
       if (yieldNow && neighbor && distXZ(neighbor, at) < 3) continue;
       if (value > score) { best = at; score = value; }
     }
-    if (best === this.pos) return edge;
+    if (best === this.pos || (this.arena && !inArena(ctx.physics, this, best.x, best.z, best.y))) return edge;
     this.rim = { at: best, until: ctx.time + 0.27 + (this.id % 5) * 0.02, surface };
     return best;
   }
