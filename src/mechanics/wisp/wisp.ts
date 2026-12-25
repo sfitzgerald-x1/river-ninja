@@ -87,6 +87,8 @@ export const WISP = {
     cooldown: 8.0,
     /** s between charges in a battle of acts when this ghost is the only enemy able to press the player. */
     aloneCooldown: 6.0,
+    /** s without LOS before a lone battle ghost stall-rises onto the player's level (even while holding a slow route). */
+    aloneBlindSec: 3.0,
     /** after a rise, before its first windup */
     first: 0.6,
     /** (the Lead's knob) b is placed where the player is HEADING at the contact: his position + his velocity × the time to
@@ -679,8 +681,8 @@ export class WispActor implements Actor {
     }
     if (battleOf(ctx.level, this.groupId)?.acts?.length) {
       const offLevel = Math.abs(this.pos.y - p.pos.y) > 1.2;
-      // Lead fac3bd2f: when alone and no LOS for >= 3 s, rise onto his level even while holding a slow route (no double wait)
-      const aloneBlind = ready && !ring && this.sightShut && this.blockedSightT >= 3.0 - 1e-9 && this.aloneAbleToPress(ctx);
+      // Lead fac3bd2f: when alone and no LOS for >= aloneBlindSec, rise onto his level even while holding a slow route (no double wait)
+      const aloneBlind = ready && !ring && this.sightShut && this.blockedSightT >= WISP.charge.aloneBlindSec - 1e-9 && this.aloneAbleToPress(ctx);
       const standing = offLevel || (this.sightShut && this.wallRouter.failed(ctx.time));
       if (!standing && !aloneBlind) this.stallRisePending = false;
       if (this.stallRisePending || aloneBlind || this.stallClock.step(ctx.dt, ready && !ring, standing, false)) {
