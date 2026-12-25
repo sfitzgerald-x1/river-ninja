@@ -67,6 +67,20 @@ describe('BehindHills', () => {
     expect(far.visible).toBe(true);
   });
 
+  it('screens a whole row of distant roofs on a cut, but leaves the roof visible through the notch', () => {
+    const ground = terrainFromFn(-140, -400, 2, 141, 401, (x,z) => Math.abs(z)<30 && Math.abs(x)>8 ? 30 : 0);
+    const hills = new BehindHills(ground);
+    const row = [-90,-70,70,90,0].map(x => new T.Mesh(new T.BoxGeometry(24,9,60).translate(x,5,310)));
+    for (const m of row) hills.add(m);
+    hills.budget = 360; // less than two complete top rays
+    const eye = new T.Vector3(0,4,-310);
+    hills.update(eye);
+    expect(row.map(m=>m.visible)).toEqual([false,false,false,false,true]);
+    expect(hills.spent).toBeLessThanOrEqual(hills.budget);
+    hills.update(eye.setY(100));
+    expect(row.every(m=>m.visible)).toBe(true);
+  });
+
   /** `n` halls of 60 m behind a wall: many times what one picture may ask. */
   const halls = (n: number) => {
     const hills = new BehindHills(terrainFromFn(-400, -400, 2, 401, 401, (x) => (Math.abs(x) < 30 ? 200 : 0)));
