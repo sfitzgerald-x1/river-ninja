@@ -92,8 +92,8 @@ it('who answers it is not touched: 0.35 s after the mark he runs or rolls out, a
 });
 
 it('on planks, where no ring can burn, he throws the bolts at one who stands as well', () => {
-  const planks = flat({ solids: [solid(box3(-30, 0, -30, 30, 0.4, 30))] });
-  const r = duel(10, 25, () => ({}), planks, 0.4);
+  const planks = flat({ solids: [solid(box3(-0.7, 0, 9.3, 0.7, 5.0, 10.7))] });
+  const r = duel(10, 25, () => ({}), planks, 5.0);
   expect(r.rings).toHaveLength(0);
   expect(r.spells.filter((q) => q === 'fan').length).toBeGreaterThan(3);
 });
