@@ -12,6 +12,7 @@ import { FIXED_DT, type Actor } from '../../core/contract';
 import { terrainFromFn } from '../../core/terrain';
 import { DISENGAGE_HOLD, InkVfx } from './index';
 import { BurstMask } from './cover';
+import { BladeCover } from './bladeCover';
 import { PALETTE as P } from '../../core/palette';
 import { Stamp } from './ink';
 
@@ -75,10 +76,39 @@ describe('blade warnings behind solid cover', () => {
   it('ordinary 3: the trimmed eave no longer covers the rush outside the collision drum', () => {
     const { warn, frame, camera } = watch(), a = warn('rush', 112.657);
     a.pos.z = 519.719; a.height = 1.85;
+    camera.position.set(107.641, 80.735, 509.871);
+    a.signHidden = true;
+    expect(frame()).toHaveLength(0);
+    a.signHidden = false;
     camera.position.set(108.210, 80.745, 510.988);
     expect(frame()).toHaveLength(0);
     camera.position.set(109.020, 80.792, 512.777);
     expect(frame()).toHaveLength(0);
+  });
+  it('decent 9 at 0.70 s: the drum flags the sword but the ronin is in view unless a timber hides him', () => {
+    const post: Solid = { id: 3, material: 'wood', box: box3(109.24,y,513.825,110.24,y+4,514.175) };
+    const { warn, frame, camera, physics } = watch([...well]);
+    const a = warn('rush', 112.626);
+    a.pos.z = 519.022; a.height = 1.85; a.signHidden = true;
+    camera.position.set(108.552, 80.776, 511.937);
+    expect(frame()).toHaveLength(0);
+    physics.addSolid(post);
+    expect(frame()).toMatchObject([{ over: true, alpha: 1 }]);
+  });
+  it('uses the well marker’s yaw, tile slopes and cut corners rather than the camera drum', () => {
+    const cover = new BladeCover();
+    const sight = (yaw: number, x: number, z: number, h: number, rise = 0) => {
+      const { mark, solids } = heartWellPieces([0,0], yaw, 0);
+      const physics = new PhysicsWorld({ terrain: terrainFromFn(-5,-5,1,12,12,()=>0),
+        solids: [{ ...solids[1], id: 1 }], decor: [mark], zones: [], rivers: [] } as unknown as Level);
+      const a = { ...windup(), pos: v3(x,h-1,z), height: 2 };
+      return cover.covered(physics, v3(x,h+rise,rise ? z+.01 : -3), a, { ...a, pos: v3(x,h-1,z+2) }, false);
+    };
+    expect(sight(0, 1, 3, 3.25)).toBe(false); // above the low eave
+    expect(sight(Math.PI/2, 1, 3, 3.25)).toBe(true); // across the pitch
+    expect(sight(0, -1, 3, 2.62)).toBe(true); // through tiles
+    expect(sight(0, .93, .94, 2, 2)).toBe(false); // diagonal cut inside the drum
+    expect(sight(0, .93, .45, 2, 2)).toBe(true);
   });
   it('a narrow post hides the middle only; a wider one hides him, still with one grid visit', () => {
     const post = (width: number): Solid => ({ id: 9, material: 'wood', box: box3(112-width,y,513.99,112+width,y+5,514.01) });
