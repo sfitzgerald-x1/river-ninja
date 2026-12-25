@@ -7,7 +7,7 @@ import type { GameEvents, HudView, ScreenProjector } from '../core/contract';
 import { clamp, type Vec3 } from '../core/math';
 import { PALETTE as P } from '../core/palette';
 import { streak } from '../render/vfx/brush';
-import { AWAY_LINE, drawBattleAway } from './gates';
+import { AWAY_LINE, SEAL_LINE, drawBattleAway } from './gates';
 
 type Ctx = CanvasRenderingContext2D;
 type Keepers = NonNullable<HudView['keepers']>;
@@ -122,8 +122,8 @@ export class KeeperMarks {
   private widths = new Map<string, number>(); private blocks = new Map<string, Block | null>(); private laid = '';
   /** Where the line goes, whole: all of its rows on the screen, clear of the buttons (and under `foot`, the power card's, while that is there). If it
    *  does not fit in letters as large as it has without the court's name, that name goes first; only then do the letters get smaller. */
-  private lay(c: Ctx, k: Keepers | undefined, w: number, h: number, top: number, foot?: number): Block | null {
-    const parts = !k ? [AWAY_LINE] : this.hint ? SWORD_HINT : gateLine(k, this.touch);
+  private lay(c: Ctx, k: Keepers | undefined, w: number, h: number, top: number, foot?: number, target?: Vec3): Block | null {
+    const parts = !k ? [target ? SEAL_LINE : AWAY_LINE] : this.hint ? SWORD_HINT : gateLine(k, this.touch);
     if (!parts.length || parts.some(t => !t.trim())) return null;
     const screen = `${w}x${h}*${top}/${this.room.all.join()}/${this.room.bar}`, id = `${parts.join('|')}@${foot ?? ''}`;
     if (screen !== this.laid || this.blocks.size > 12) { this.laid = screen; this.blocks.clear(); this.widths.clear(); }
@@ -170,13 +170,42 @@ export class KeeperMarks {
     }
     this.alpha = clamp(this.alpha + (k ? d : -d) / FADE, 0, 1); if (!k && !this.alpha) { this.last = undefined; this.hint = false; }
   }
+  /** A paper-and-jade bearing, never a red danger mark. Once the stone is visible, light the stone itself. */
+  private sealGuide(c: Ctx, w: number, h: number, time: number, project: ScreenProjector, player: Vec3 | undefined, seal: Vec3, s: number) {
+    const { x, y, visible } = project(seal);
+    if (visible && x >= 0 && x <= w && y >= 0 && y <= h) {
+      const above = project({ ...seal, y: seal.y + 1 });
+      const radius = clamp(Math.hypot(above.x - x, above.y - y) * 1.65, 24 * s, 140 * s);
+      c.save(); c.translate(x, y); c.scale(radius, radius * .46);
+      const light = c.createRadialGradient(0, 0, 0, 0, 0, 1);
+      light.addColorStop(0, '#fffbd2'); light.addColorStop(.42, '#a6ffdc'); light.addColorStop(1, 'rgba(99,226,186,0)');
+      c.globalAlpha = .48 + .12 * Math.sin(time * 3); c.fillStyle = light; c.fillRect(-1, -1, 2, 2);
+      c.restore(); return;
+    }
+    if (!player) return;
+    const a = bearing(project, player, seal), u = Math.cos(a), v = Math.sin(a);
+    let r = Math.min((w / 2 - 32 * s) / Math.abs(u), (h / 2 - 98 * s) / Math.abs(v));
+    // Retract along the same bearing until clear of the actual button rectangles.
+    const pad = 21 * s;
+    for (const [l, t, right, bottom] of this.room.all) {
+      const x1 = (l - pad - w / 2) / (u || 1e-9), x2 = (right + pad - w / 2) / (u || 1e-9);
+      const y1 = (t - pad - h / 2) / (v || 1e-9), y2 = (bottom + pad - h / 2) / (v || 1e-9);
+      const near = Math.max(Math.min(x1, x2), Math.min(y1, y2));
+      if (near > 0 && near <= Math.min(Math.max(x1, x2), Math.max(y1, y2))) r = Math.min(r, near);
+    }
+    c.save(); c.translate(w / 2 + u * r, h / 2 + v * r); c.scale(s, s); c.rotate(a);
+    c.globalAlpha = .95; c.lineJoin = 'round'; c.strokeStyle = P.paper; c.lineWidth = 3;
+    c.fillStyle = '#205751'; c.beginPath(); c.moveTo(17, 0); c.lineTo(-10, -10); c.lineTo(-5, 0); c.lineTo(-10, 10); c.closePath(); c.stroke(); c.fill();
+    c.restore();
+  }
   /** `now`: this frame's field; the marks stand on it alone (never on one that has gone). `top`: the HUD's own scale. `card`: the new
    *  power's card, how far it is there and where its foot is: the line's lower row would lie on it, so it stands under it meanwhile. */
-  draw(c: Ctx, w: number, h: number, time: number, project: ScreenProjector, now: Keepers | null | undefined, player: Vec3 | undefined, top: number, touch = false, card?: { there: number; foot: number }, away?: HudView['battleAway']) {
-    this.touch = touch; if (!touch) this.room = FREE; else if ((away || now || this.last) && (this.size !== `${w}x${h}` || Math.abs(time - this.measured) > 1)) { this.room = taken(); this.measured = time; this.size = `${w}x${h}`; }
+  draw(c: Ctx, w: number, h: number, time: number, project: ScreenProjector, now: Keepers | null | undefined, player: Vec3 | undefined, top: number, touch = false, card?: { there: number; foot: number }, away?: HudView['battleAway'], target?: Vec3) {
+    this.touch = touch; if (!touch) this.room = FREE; else if ((target || away || now || this.last) && (this.size !== `${w}x${h}` || Math.abs(time - this.measured) > 1)) { this.room = taken(); this.measured = time; this.size = `${w}x${h}`; }
     const room = this.room;
     const s = clamp(h / 720, 0.8, 1.35);
-    if (now && !now.open) {
+    if (target) this.sealGuide(c, w, h, time, project, player, target, s);
+    else if (now && !now.open) {
       const over: Seal[] = [], edge: Seal[] = [];
       for (const { id, pos } of now.living) {
         const head = project(pos), hx = head.x, hy = head.y;
@@ -202,15 +231,15 @@ export class KeeperMarks {
       for (const m of edge) { const p = place(m.at); c.save(); c.translate(p.x, p.y); c.scale(s, s); pointed(c, 9, m.hx); c.restore(); }
     }
     if (card && card.there > 0) this.low = 1; // (for as long as any of it shows, however faint)
-    const k = away ? undefined : this.last; if (!away && (!k || this.alpha <= 0)) return;
+    const k = target || away ? undefined : this.last; if (!target && !away && (!k || this.alpha <= 0)) return;
     c.save(); c.font = `italic bold 23px ${type}`; c.textAlign = 'left';
     // Under the power card for as long as any of it shows (not drawn if there is no room there), then it glides back to its own place.
-    const rest = this.lay(c, k, w, h, top), under = this.low > 0 && card && !rest?.up ? this.lay(c, k, w, h, top, card.foot) : null, there = !!card && card.there > 0 && !rest?.up, b = there ? under : rest; if (!b) { c.restore(); return; }
+    const rest = this.lay(c, k, w, h, top, undefined, target), under = this.low > 0 && card && !rest?.up ? this.lay(c, k, w, h, top, card.foot, target) : null, there = !!card && card.there > 0 && !rest?.up, b = there ? under : rest; if (!b) { c.restore(); return; }
     const g = !there && under && under.rows.join() === b.rows.join() ? this.low * this.low * (3 - 2 * this.low) : 0, to = (at: number, from?: number) => at + ((from ?? at) - at) * g;
     const { rows, wide, all } = b, fit = to(b.fit, under?.fit), more = rows.length - 1;
     if (!k) {
       c.translate(to(b.x, under?.x), to(b.y, under?.y)); c.scale(fit, fit);
-      if (away) drawBattleAway(c, away, wide);
+      drawBattleAway(c, target ? null : away ?? null, wide);
       c.restore(); return;
     }
     c.translate(to(b.x, under?.x), to(b.y, under?.y) - (1 - this.alpha) * 6); c.scale(fit, fit); c.translate(-all / 2, 0); c.globalAlpha = this.alpha;
