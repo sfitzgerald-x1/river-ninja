@@ -443,6 +443,8 @@ export class EmpressActor implements BossActor {
   /** B6: can she reach him at all (walkable route, fire ignored)? */
   private unreachT = 0;
   private reachCheckAt = -Infinity;
+  /** Last canReach result keyed by 0.5 m quantized (a, b) + dynamic gate count (avoids repeat 0.25 m flood fills). */
+  private reachCache: { key: string; ok: boolean } | null = null;
   private reachable = true;
   private unreachHitTaken = false;
   /** B5: the descent's landing (slid aside when a body stands under her) and how long she has held over a body. */
@@ -645,6 +647,7 @@ export class EmpressActor implements BossActor {
     this.reachable = true;
     this.unreachHitTaken = false;
     this.reachCheckAt = -Infinity;
+    this.reachCache = null;
     // her guards join the fight
     for (const a of ctx.actors) if (a !== this && a.alive() && isEnemyActor(a) && a.groupId === this.groupId) a.notice(ctx, this.lastKnown ?? this.pos, 'boss');
   }
@@ -2109,9 +2112,35 @@ export class EmpressActor implements BossActor {
    * 0.25 m one confirms (a narrow doorway the coarse grid misses never counts as a barrier).
    */
   private canReach(ctx: SimContext, a: Vec3, b: Vec3, rect: { x0: number; z0: number; x1: number; z1: number }): boolean {
-    if (fireReachFrom(ctx, a, { rect, cell: 1, ignoreFire: true }).reaches(b)) return true;
+    // 1. Outside courtRect ± 20 m: never flood-fill across the map (fixes 400+ ms freeze when player is in another region).
+    const c = this.courtRect, PAD = 20;
+    if (a.x < c.x0 - PAD || a.x > c.x1 + PAD || a.z < c.z0 - PAD || a.z > c.z1 + PAD) return false;
+    // 2. Reuse cached answer while neither player nor Empress has changed 0.5 m cell and dynamic gate count is unchanged.
+    const gates = ctx.physics.dynamicSolids().length;
+    const key = `${Math.round(a.x * 2)},${Math.round(a.y * 2)},${Math.round(a.z * 2)}|${Math.round(b.x * 2)},${Math.round(b.y * 2)},${Math.round(b.z * 2)}|${gates}`;
+    if (this.reachCache?.key === key) return this.reachCache.ok;
+    const cr = { x0: Math.max(c.x0 - PAD, rect.x0), z0: Math.max(c.z0 - PAD, rect.z0), x1: Math.min(c.x1 + PAD, rect.x1), z1: Math.min(c.z1 + PAD, rect.z1) };
+    if (fireReachFrom(ctx, a, { rect: cr, cell: 1, ignoreFire: true }).reaches(b)) {
+      this.reachCache = { key, ok: true };
+      return true;
+    }
+    // 3. Fine 0.25 m doorway fallback: only inside courtRect ± 8 m, and bounded to a tight <= 20x20 m box around (a, b).
+    const FPAD = 8;
+    if (a.x < c.x0 - FPAD || a.x > c.x1 + FPAD || a.z < c.z0 - FPAD || a.z > c.z1 + FPAD) {
+      this.reachCache = { key, ok: false };
+      return false;
+    }
+    const mx = (a.x + b.x) * 0.5, mz = (a.z + b.z) * 0.5;
+    const fr = {
+      x0: Math.max(cr.x0, Math.min(a.x, b.x) - 4, mx - 10),
+      z0: Math.max(cr.z0, Math.min(a.z, b.z) - 4, mz - 10),
+      x1: Math.min(cr.x1, Math.max(a.x, b.x) + 4, mx + 10),
+      z1: Math.min(cr.z1, Math.max(a.z, b.z) + 4, mz + 10),
+    };
     this.stats.fineReach++;
-    return fireReachFrom(ctx, a, { rect, cell: 0.25, ignoreFire: true }).reaches(b);
+    const ok = fireReachFrom(ctx, a, { rect: fr, cell: 0.25, ignoreFire: true }).reaches(b);
+    this.reachCache = { key, ok };
+    return ok;
   }
   private latched: number | null = null;
   private latchCheckAt = -Infinity;
