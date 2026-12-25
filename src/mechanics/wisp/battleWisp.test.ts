@@ -153,12 +153,13 @@ describe('a wisp\'s part in the battle', () => {
     expect(f.turn().holds(q.id), 'and ends with the cut').toBe(false);
   });
 
-  it.each(['killed', 'retire', 'remove', 'dissolve'] as const)('%s in its warning: turn and place are free in the same step, the mark cancelled once', (how) => {
-    // GUARDS wisp.ts dissolve() / remove(): callOffTell, releaseCharge, and the drop of its place
+  it.each(['killed', 'retire', 'remove', 'dissolve'] as const)('%s in its warning: turn is free in the same step, the mark cancelled once', (how) => {
+    // GUARDS wisp.ts dissolve() / remove(): callOffTell, releaseCharge, and the drop of its bid
     const f = garden();
     f.start();
     const q = f.toWindup(), { tellId } = q.tell()!;
-    expect(placed(f).has(q.id)).toBe(true);
+    expect(f.turn().holds(q.id)).toBe(true);
+    expect(placed(f).has(q.id)).toBe(false);
     if (how === 'killed') expect(f.swipe(q).applied).toBe(true);
     else q[how](f.w.ctx());
     expect([f.turn().current(), placed(f).has(q.id), f.cancels]).toEqual([null, false, [tellId]]);
@@ -167,30 +168,16 @@ describe('a wisp\'s part in the battle', () => {
     expect(f.lit).not.toContain(tellId);
   });
 
-  it('four press him already: it keeps to the ring and does not charge; it comes in turn, and there is never a fifth', () => {
-    // GUARDS wisp.ts hover(): `ready && !ring`; askPlace(): `turn.mayPress(...)`
-    const f = garden(), fakes = [1, 2, 3, 4], strays: number[] = [];
-    let most = 0, nearest = Infinity;
-    const four = () => { for (const id of fakes) f.turn().mayPress(id, f.w.sim.time, 3); };
-    f.w.sim.events.on('groundTell', (e) => {
-      if (e.kind === 'wispStrike' && !placed(f).has(e.ownerId)) strays.push(e.ownerId);
-    });
-    const each = () => {
-      most = Math.max(most, placed(f).size);
-      four();
-    };
-    four();
+  it('four press already: a summoned wisp still warns on its blade turn, without taking a place', () => {
+    const f = garden(), four = [1, 2, 3, 4];
+    const fill = () => { for (const id of four) f.turn().mayPress(id, f.w.sim.time, 3); };
+    fill();
     f.start();
-    f.run(TURN.pressFor - 1, () => {
-      each();
-      for (const q of f.g.active()) nearest = Math.min(nearest, distXZ(q.pos, f.w.player.pos));
+    f.run(10, () => {
+      fill();
+      expect([...placed(f).keys()]).toEqual(four);
     });
-    expect(f.strikes, 'no place, no charge').toEqual([]);
-    expect(nearest).toBeGreaterThan(TURN.ring.min - 0.5);
-    f.run(25, each);
-    expect(f.strikes.length, 'in turn').toBeGreaterThan(0);
-    expect(strays).toEqual([]);
-    expect(most).toBe(TURN.pressing.max);
+    expect(f.strikes.length).toBeGreaterThan(0);
     expect(f.turn().stats).toMatchObject({ overran: 0, clashes: 0 });
   });
 });

@@ -34,7 +34,6 @@ import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, t
 import { isUnstandableTop, onCapAt } from '../shared/kinematics';
 import { inPicture, stealthOf } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
-import { TURN } from '../shared/turn';
 import { emitGroundTellEnd, LIT_FLARE, padField, WEDGE_PAD } from '../boss/groundTells';
 
 const TICK = FIXED_DT;
@@ -107,8 +106,7 @@ export interface WispHost {
   wispSquad(): Squad | null;
   /** (a battle, not a master) its group: its wisps are its members, on its ground (shared/battle.ts) */
   readonly battleGroup?: number;
-  /** (the garden's act 4, battleWisp.ts) its wisps take their FULL part in the battle: a place among those who press him, the ring without one,
-   *  nothing across the edge, still at their post while they stand by. Absent: none of it, every wisp as ever. */
+  /** Garden wisps share the blade turn but not a pressing place. They respect the ground and stand-by orders. */
   readonly garden?: true;
   /** Only a garden keeper with a ground of its own. An uprooted wisp flies back to the nearest edge of that ground. */
   readonly actGround?: readonly Box3[];
@@ -123,9 +121,6 @@ export interface WispFlock {
   /** Its charge is over, in this very step (`now`): the claim and the shared turn are free. */
   releaseCharge(w: WispActor, now: number): void;
 }
-/** Where one without a place near him holds off (shared/turn.ts), m from him. */
-const RING = { ...TURN.ring, ideal: (TURN.ring.min + TURN.ring.max) / 2 };
-
 type Seq = 'rise' | 'hover' | 'windup' | 'dash' | 'cut' | 'recover' | 'dissolve' | 'gone';
 
 /** Can a wisp's body be at `p` (feet on the ground under it)? In the court, on real ground (never a trunk or ward top),
@@ -481,7 +476,7 @@ export class WispActor implements Actor {
     this.callOffTell(ctx);
     this.cancelMarks(ctx);
     this.coven.releaseCharge(this, ctx.time);
-    if (this.host.garden) this.host.wispSquad()?.turn?.drop(this.id, ctx.time); // (its place near him and in the queue too, not when it has faded)
+    if (this.host.garden) this.host.wispSquad()?.turn?.drop(this.id, ctx.time); // (its place in the queue, not when it has faded)
     if (!this.stats.killedBy) this.stats.killedBy = 'dissolve';
     this.seq = 'dissolve';
     this.t = 0;
@@ -572,8 +567,6 @@ export class WispActor implements Actor {
     const p = ctx.player;
     const back = this.host.actGround && this.active() && !this.host.wispInCourt(this.pos) ? this.host.actGround : null;
     if (back && this.charging()) this.abandon(ctx);
-    // (asked all through its charge and its recovery too: a place nobody asks for is gone two steps later, and it stands right beside him)
-    if (this.host.garden && p?.alive() && (this.charging() || this.seq === 'cut' || this.seq === 'recover')) this.askPlace(ctx, distXZ(this.pos, p.pos), false);
     switch (this.seq) {
       case 'rise':
         this.presence = clamp(this.t / WISP.rise.time, 0, 1);
@@ -634,9 +627,8 @@ export class WispActor implements Actor {
     const d = distXZ(this.pos, p.pos);
     this.yaw = yawToward(this.pos, p.pos);
     const ready = this.cooldown <= 0 && ctx.time - this.lastMarkAt >= WISP.charge.markGap - 1e-9;
-    const ring = this.host.garden ? this.askPlace(ctx, d, ready) : null;
-    if (ready && !ring && this.tryWindup(ctx)) return;
-    const { min, max, ideal } = ring ?? WISP.hover;
+    if (ready && this.tryWindup(ctx)) return;
+    const { min, max, ideal } = WISP.hover;
     // the wish: out to the band (away from him inside backOff / the band's inner edge, toward him beyond its outer edge),
     // circling him while in it — never at rest in his sight
     const ax = (this.pos.x - p.pos.x) / (d || 1);
@@ -647,7 +639,7 @@ export class WispActor implements Actor {
       wx = ax;
       wz = az;
       // At an act corner every ordinary bearing away from him can point out. Take the nearest legal hover mark instead.
-      if (this.host.actGround && !ring && !this.host.wispInCourt({ x: p.pos.x + ax * min, y: p.pos.y, z: p.pos.z + az * min })) {
+      if (this.host.actGround && !this.host.wispInCourt({ x: p.pos.x + ax * min, y: p.pos.y, z: p.pos.z + az * min })) {
         let best = Infinity;
         for (let i = 0; i < 8; i++) {
           const f = forwardFromYaw(i * Math.PI / 4);
@@ -670,13 +662,6 @@ export class WispActor implements Actor {
     if (len < 1e-6) return;
     const speed = d < min || d > max ? WISP.hover.drift : Math.min(WISP.hover.drift, WISP.hover.drift * len);
     if (!this.drift(ctx, Math.atan2(wx, wz), speed)) this.orbitDir = this.orbitDir === 1 ? -1 : 1; // blocked: circle the other way
-  }
-  /** (the garden) A PLACE AMONG THOSE WHO PRESS HIM: asked for while it is ready to charge, or is near him. Null: it has one, or there is no limit;
-   *  else the ring in which it holds off. (Between two charges, out there, it asks for none: it would only keep a red from his.) */
-  private askPlace(ctx: SimContext, d: number, ready: boolean): typeof RING | null {
-    const turn = this.host.wispSquad()?.turn, limit = turn?.limit(ctx.time);
-    if (!turn || !limit) return null;
-    return (ready || d < limit.within + TURN.clear) && turn.mayPress(this.id, ctx.time, d) ? null : RING;
   }
   /** (the garden) He is across the edge: it knows nothing of him and hovers where it is. It stands by: at its post, its eyes on him. It begins nothing. */
   private keepsOut(ctx: SimContext, p: Actor): boolean {
@@ -731,7 +716,7 @@ export class WispActor implements Actor {
     const contact = ctx.time + dangerStart;
     if (!this.landingClear(contact)) return false;
     const turn = this.host.wispSquad()?.turn;
-    if (turn && !turn.ask(this.id, ctx.time, false, dangerStart, dangerStart + 0.2)) return false; // (one warning at a time, where the battle says so)
+    if (turn && !turn.ask(this.id, ctx.time, false, dangerStart, dangerStart + 0.2, !!this.host.garden)) return false; // (one warning at a time, where the battle says so)
     turn?.begin(this.id, ctx.time, contact + 0.2);
     // commit: the claim, the tell (both ends fixed now)
     this.coven.claimCharge(this);

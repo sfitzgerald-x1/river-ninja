@@ -106,7 +106,7 @@ export const GARDEN = {
 } as const;
 /** AN ACT, as the garden reads it. `Battle.waves[k].ids` are those of acts[k] who come down the walls; `company` are its others (through the gate, on the wall-walk, warping
  *  in). `caster`: the one of `company` who warps in, and to whom every second turn of the far lane belongs (turn.ts farShare). (The two are not in the contract yet: ACTS_C.md.) */
-export type GardenAct = GardenActV3 & { company?: readonly number[]; caster?: number };
+export type GardenAct = GardenActV3 & { closeQuarters?: readonly Box3[]; company?: readonly number[]; caster?: number };
 /** THE GARDEN'S BIG WAVES (until the fields are in contract.ts: GARDEN_WAVES_V3.md; each absent = as it was). What a hiding place shows before anybody comes out of it. */
 export type HideSign = 'bamboo' | 'wood' | 'sand' | 'ice' | 'door';
 /** `at`: where the sign is seen. `exit`: feet, where they step out. `maxAtOnce`: so many come out of it at a time. */
@@ -629,6 +629,10 @@ class Garden {
   }
   counted(): boolean {
     return !!this.acts[this.act - 1]?.later?.some(l => l.when.kind === 'fallenCount');
+  }
+  /** Only an act with its own boxes can put the fight in close quarters. */
+  closeQuarters(p: Vec3): boolean {
+    return this.acts[this.act - 1]?.closeQuarters?.some(b => boxContains(b, p)) ?? false;
   }
   /** The keeper of the act that is open; undefined: it has none, or nothing is open. */
   keeper(): number | undefined {
@@ -1873,7 +1877,9 @@ export class Battles {
       // A garden bow in view without a shot must not keep resetting the grace for every unseen bow.
       else if (!run.garden || !isArcher(a) || (a.couldDraw?.(ctx) ?? true)) seen.add(a.id);
     }
-    squadFor(ctx.physics, run.spec.groupId).turn?.setFodderView(out, seen, ctx.time);
+    const turn = squadFor(ctx.physics, run.spec.groupId).turn;
+    turn?.setCloseQuarters(run.garden?.closeQuarters(ctx.player.pos) ?? false);
+    turn?.setFodderView(out, seen, ctx.time);
   }
   /** FODDER OFF ITS TURN CUTS HIM OFF (an act's `holds`), each step of a fight that has any: a point in the player's view, neither too near him nor too far, goes to the nearest fodder whose class reads
    *  cutOffFor (`canCutOff`, today the reds), and he keeps it from step to step (with GARDEN.holdGraceSec of camera-turn grace once the point leaves his picture). He gives it up immediately as the
