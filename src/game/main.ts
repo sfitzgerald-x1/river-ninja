@@ -97,13 +97,13 @@ async function loadGarden() {
   const { GARDEN_OPENING_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, openingShogunWalk, overTrigger } = await import('./gardenOpening');
   const { GARDEN_SEAL_XZ, gardenOpeningSeenBySave, gardenResumePose } = await import('./gardenSeasonSave');
   const { GardenIntroShogun } = await import('../mechanics/boss/master/gardenIntro');
-  const { GARDEN_BATTLE_GROUP, GARDEN_GROUPS_ON, placeGardenGroups } = await import('../world/journey/palace/gardenGroups');
+  const { GARDEN_BATTLE_GROUP, GARDEN_GROUPS_ON, GARDEN_IDS, classOfGroups, placeGardenGroups } = await import('../world/journey/palace/gardenGroups');
   const { COURT_GATE, COURT_HEAD_SHRINE } = await import('../world/journey/palace/courtKeepers');
   return {
     SceneOnlyEntrance, createGardenGroupsBattle, prepareGardenGroupDoors,
     GARDEN_OPENING_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, openingShogunWalk, overTrigger,
     GARDEN_SEAL_XZ, gardenOpeningSeenBySave, gardenResumePose, GardenIntroShogun,
-    GARDEN_BATTLE_GROUP, GARDEN_GROUPS_ON, placeGardenGroups, COURT_GATE, COURT_HEAD_SHRINE,
+    GARDEN_BATTLE_GROUP, GARDEN_GROUPS_ON, GARDEN_IDS, classOfGroups, placeGardenGroups, COURT_GATE, COURT_HEAD_SHRINE,
   };
 }
 /** Null on a level without the court: then nothing of the garden below runs. */
@@ -1183,8 +1183,9 @@ const hooks: LoopHooks = {
       if (post) post.render(stage.renderer, stage.scene, stage.camera, worldT);
       else stage.renderer.render(stage.scene, stage.camera);
       // the garden's next people: their figures are built ahead, one a picture (six to eight at once held an entrance up for 45 to 55 ms on a phone)
-      const people = seasons?.upcoming();
-      if (people !== nextPeople) toPrepare = nextPeople = people;
+      // (not behind the veil, where one of each kind is warmed up below; and the first empty list, far from the garden, does not let go of those)
+      const people = awaitingStart ? undefined : seasons?.upcoming();
+      if (people !== nextPeople && (people?.length || nextPeople?.length)) toPrepare = nextPeople = people;
       if (toPrepare && (chars as Partial<InkCharacterRenderer>).prepare?.(toPrepare, stage.renderer)) toPrepare = undefined;
     }
     // His feet that came down in this frame, as `chars.sync` posed them: his steps are heard then, not by a clock. No map (another renderer): by the events.
@@ -1298,6 +1299,15 @@ void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
   )
   .finally(() => compileTarget?.dispose()) // its last use was the warm-up's compile
   .catch((e) => console.warn('GPU warm-up skipped:', e))
+  // the garden: the first figure of a kind costs 30 to 45 ms on a phone, so each kind is built once here, and those who open the next season are kept. The leaders who stand in the level have theirs already
+  .then(() => {
+    if (!gardenChunk || !court || !seasons || gardenSeasons >= 4) return;
+    const cast = chars as Partial<InkCharacterRenderer>, inLevel = new Set<string>(['berserker', 'heavy', 'sorceress']);
+    const kinds = [...new Set(court.GARDEN_IDS.map((id) => court.classOfGroups(id)))].filter((c) => !!c && !inLevel.has(c)).map((variant): UpcomingCharacter => ({ kind: 'ninja', variant, armoured: false, guardian: variant === 'wisp' }));
+    cast.warmFirstOfKind?.([...kinds, { kind: 'ninja', variant: 'wisp', armoured: false, guardian: false }], stage.renderer); // (the last: the ghosts the Lady calls herself)
+    cast.prepare?.(seasons.openers(), stage.renderer);
+  })
+  .catch((e) => console.warn("the garden's figures are not warmed up:", e))
   .then(() => frames(3)) // let the GPU drain the warm-up draw (everything unculled) before the run clock starts
   .then(() => answered) // the map-update card, when there is one
   .then(installLookPreview)
