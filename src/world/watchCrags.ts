@@ -115,9 +115,10 @@ function firs(t: TerrainData, points: readonly number[], most: number): { x: num
     const cx = t.originX + (i % C) * t.cellSize, cz = t.originZ + Math.floor(i / C) * t.cellSize;
     if (cx >= WATCH_CRAGS.east.shoulder.x0) continue;
     const x = cx + 0.4 * rough(cz, cx), z = cz + 0.4 * rough(cx + 3, cz);
-    // (its foot in the rock on the low side too)
+    // (its foot in the rock on the low side too; skip notches where rock within 2 m rises > 2.5 m over the foot and clips the crown)
     const y = Math.min(...[-0.3, 0, 0.3].flatMap((a) => [-0.3, 0, 0.3].map((b) => hf.height(x + a, z + b)))) - 0.1;
-    if (y >= least && out.every((q) => Math.hypot(q.x - x, q.z - z) >= apart)) out.push({ x, y, z });
+    const high = Math.max(...[-2, 0, 2].flatMap((a) => [-2, 0, 2].map((b) => hf.height(x + a, z + b))));
+    if (y >= least && high - y <= 2.5 && out.every((q) => Math.hypot(q.x - x, q.z - z) >= apart)) out.push({ x, y, z });
   }
   return out;
 }
