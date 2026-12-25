@@ -17,9 +17,10 @@ function treeInk(name:string,fade:FoliageFade,map:T.Texture) {
   const ink=createInkMaterial({color:0xffffff,vertexColors:true,side:T.DoubleSide,scale:1.7,strength:.85});
   ink.defines={...ink.defines,GARDEN_TREE:1};
   ink.map=map;ink.alphaTest=map instanceof T.DataTexture ? .17 : .33;
-  // Even wood samples the cutout atlas. Never let its alpha test qualify
-  // a trunk (including a mixed fallback batch) for the leaf-only lens veil.
+  // The fork shares its draw with solid bark. Only the part above the
+  // bole can brush the lens like a twig, including the offline stand.
   if(name==='wood'||name==='mid'||name==='far') ink.defines.INK_BARK=1;
+  if(name==='wood'||name==='mid') ink.defines.GARDEN_FORK=1;
   fade.bindTree(ink);
   if(name!=='wood') {
     // The offline and distant silhouettes share one atlas with their boles.
@@ -82,7 +83,14 @@ export function gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:Ga
   const counts=new Map<string,number>();
   const at=(x:number,y:number,z:number)=>{
     const cell=`${Math.floor(x/24)},${Math.floor(z/24)}`;
-    return (name:string,g:T.BufferGeometry)=>{
+    return (name:string,g:T.BufferGeometry,bole:number=plan.trunk)=>{
+      if(name==='wood'||name==='mid') {
+        // Store signed height before translation: the ground varies and
+        // the great cherries carry their crowns above the high walk.
+        const p=g.attributes.position,height=new Float32Array(p.count);
+        for(let i=0;i<p.count;i++) height[i]=p.getY(i)-bole;
+        g.setAttribute('forkHeight',new T.BufferAttribute(height,1));
+      }
       if(!groups.has(name)) groups.set(name,new Map());
       const stands=groups.get(name)!,key=name==='far'||!kit?'all':cell;
       if(!stands.has(key)) stands.set(key,[]);
@@ -109,7 +117,7 @@ export function gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:Ga
         p.x+=x; p.y+=column.box.max.y-plan.trunk; p.z+=z;
         cover.boughs.add(p,p.x,p.z);
       }
-      add('wood',wood);
+      add('wood',wood,plan.trunk+(kind==='great'?extraBole:0));
       if(leaf) add(leafInk(tree,leaf),leaf);
     }
     for(const tier of ['mid','far'] as const) {

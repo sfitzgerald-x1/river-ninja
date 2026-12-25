@@ -1,6 +1,8 @@
 import { expect, it, vi } from 'vitest';
 import * as T from 'three';
 import type { CharacterView, Level, Solid } from '../../core/contract';
+import { ThirdPersonCamera } from '../../core/camera';
+import { heights, widths } from '../ink/staticCover';
 import { BodyCover } from './bodyCover';
 import { gardenTreeLod } from './gardenTreeLod';
 import { SCENE_PARTS } from '../../world/journey/palace/gardenScenes';
@@ -129,8 +131,15 @@ it('waits for body cover beside the spring gate, with or without the forest kit'
           expect(shader.fragmentShader).toContain(treeSight);
           expect(shader.uniforms.groveStrength).toBe(cover.strength);
           expect(shader.fragmentShader).toContain('if (canopyCoverage<threshold) discard;');
-          const bark=['Garden wood','Garden mid','Garden far'].includes(tree.name);
-          expect(!!shader.uniforms.groveLens2).toBe(!bark);
+          const fork=tree.name==='Garden wood'||tree.name==='Garden mid';
+          expect(!!shader.uniforms.groveLens2).toBe(tree.name!=='Garden far');
+          expect(tree.geometry.hasAttribute('forkHeight')).toBe(fork);
+          expect(shader.fragmentShader.includes('lensCut*=smoothstep(0.,.12,vForkHeight)')).toBe(fork);
+          if(fork) {
+            expect(shader.vertexShader).toContain('vForkHeight=forkHeight;');
+            expect(shader.uniforms.groveLens2).toBe(fade.lensRadius2);
+            expect(shader.fragmentShader).toContain('openingStrength=max(groveStrength,lensCut)');
+          }
           expect(tree.geometry.hasAttribute('sightFade')).toBe(false);
           expect(tree.material.defines?.INK_SIGHT).toBeUndefined();
         }
@@ -138,6 +147,41 @@ it('waits for body cover beside the spring gate, with or without the forest kit'
     }
   } finally {kit.dispose();}
 },30000);
+
+it('puts the lawn fork across the camera in the lens veil, not the solid bole',async()=>{
+  await stubForestAssets();
+  const kit=await readForest().finally(()=>vi.unstubAllGlobals());
+  const root=new T.Group(),fade=new FoliageFade(undefined,{value:0});
+  try {
+    const player=new T.Vector3(88,80.001,891),cam=new ThirdPersonCamera();
+    cam.snap(player,Math.atan2(16,-11)+.16);
+    const eye=new T.Vector3().copy(cam.position),side=new T.Vector3(player.z-eye.z,0,eye.x-player.x).normalize();
+    const update=gardenWoods(level,fade,root,kit)!;
+    update(eye);
+    fade.chest.value.set(player.x,player.y+1.02,player.z,1);
+    fade.updateFringe(eye,[]);
+    const wood=root.children.filter(m=>m.name==='Garden wood') as T.Mesh[];
+    const ray=new T.Raycaster();
+    ray.near=.1;ray.far=.75*Math.sqrt(fade.lensRadius2.value); // fully clear inner radius
+    // The fork hides both silhouettes before any attack tell, including
+    // the runner closing from screen-right, 1.76 m away on the lawn.
+    const foe=player.clone().add(new T.Vector3(1.72,0,.37));
+    for(const feet of [player,foe]) for(let i=0;i<16;i++) {
+      const row=i>>2,target=feet.clone().addScaledVector(side,(2*(i%4)-3)*widths[row]/3);
+      target.y+=1.7*heights[row];
+      ray.set(eye,target.sub(eye).normalize());
+      const hits=ray.intersectObjects(wood);
+      expect(hits.length).toBeGreaterThan(0);
+      for(const {object,face,point} of hits) {
+        const g=(object as T.Mesh).geometry,{position:p,forkHeight:h}=g.attributes;
+        const {a,b,c}=face!;
+        for(const v of [a,b,c]) expect(h.getX(v)).toBeCloseTo(p.getY(v)-80-plan.trunk,4);
+        expect(point.y-80-plan.trunk).toBeGreaterThan(.12);
+      }
+    }
+    expect(fade.strength.value).toBe(0); // no whole-tree opening required
+  } finally {clean(root);kit.dispose();}
+},15000);
 
 it('keeps a stepped spray distinct across the bottom of the near crown',()=>{
   for(const tree of rows) {
