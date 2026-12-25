@@ -2844,16 +2844,18 @@ export class NinjaActor implements EnemyActor {
     const press = turn && this.mayClose && !outOfReach;
     const atRing = turn?.ring(this.id) && Math.abs(dy) <= NINJA_AI.meleeLevel;
     if (turn && (press || atRing)) {
+      // The bid reads the preceding picture. A newly visible thrower may still owe the long warning.
+      const tell = this.throwWarning(ctx);
       const visible = clearShot && this.grounded && this.throwCooldown <= 0 && ctx.time >= this.ambushStrikeAt
         && dxz >= NINJA.throwRangeMin && dxz <= NINJA.throwRangeMax && inPicture(ctx, { ...this.pos, y: this.pos.y + H / 2 });
       // Keep at most one ring bid live, never with 'owed' priority. A placed bidder closes while he waits.
       if (atRing && !visible) squad.releaseThrow(this.id);
       if (visible && p && (squad.throwers.has(this.id) || squad.throwers.size < NINJA.throwTokens)
           && (!atRing || squad.requestThrow(this.id)) && !this.starsComeIn(ctx.time)
-          && turn.ask(this.id, ctx.time, false, NINJA.throwTelegraph, Infinity, !!atRing)) {
+          && turn.ask(this.id, ctx.time, false, tell, Infinity, !!atRing, this.arriving(ctx))) {
         if (!atRing) squad.requestThrow(this.id);
         this.role = 'throw';
-        this.startThrow(ctx, p, NINJA.throwTelegraph);
+        this.startThrow(ctx, p, tell);
         return;
       }
     }
@@ -4163,11 +4165,15 @@ export class NinjaActor implements EnemyActor {
   private starsComeIn(now: number): boolean {
     return TACTICS.starChain === 'waits' && now - (this.starGuard.until - STAR.guard) < TACTICS.starHold - 1e-6;
   }
+  /** Only garden fodder within the final 14 m. The turn remembers the first start, not the first request. */
+  private arriving(ctx: SimContext): boolean {
+    return this.fodder && !!ctx.player && distXZ(this.pos, ctx.player.pos) <= 14 && !!battleOf(ctx.level, this.groupId)?.acts?.length;
+  }
   /** One warning at a time (squad.turn): may its own begin now? The last check before one. */
   private myTurn(ctx: SimContext, warning: number, owed = false): boolean {
     if (this.starsComeIn(ctx.time)) return false;
     const t = this.squad?.turn;
-    return !t || t.ask(this.id, ctx.time, owed, warning);
+    return !t || t.ask(this.id, ctx.time, owed, warning, Infinity, false, this.arriving(ctx));
   }
   /** At most so many press him on foot (squad.turn): may it be one of them? Asked every step while it is near him or would close in. */
   private mayClose = true;
@@ -4206,7 +4212,7 @@ export class NinjaActor implements EnemyActor {
   }
   /** s of warning before a slash begun now: one of the fodder who may strike from behind the player's back warns longer (turn.ts behindWarning; only fodder asks it). */
   private slashWarning(ctx: SimContext): number {
-    return Math.max(NINJA.slashTelegraph, (this.fodder ? this.squad?.turn?.behindWarning(this.id, ctx.time) : null) ?? 0);
+    return Math.max(NINJA.slashTelegraph, (this.fodder ? this.squad?.turn?.behindWarning(this.id, ctx.time, this.arriving(ctx)) : null) ?? 0);
   }
   private startWindup(ctx: SimContext): void {
     const tell = (this.slashTell = this.slashWarning(ctx));
@@ -4226,7 +4232,7 @@ export class NinjaActor implements EnemyActor {
     this.flinchImmunity = Math.max(this.flinchImmunity, s);
   }
   private throwWarning(ctx: SimContext): number {
-    return Math.max(NINJA.throwTelegraph, (this.fodder ? this.squad?.turn?.behindWarning(this.id, ctx.time) : null) ?? 0);
+    return Math.max(NINJA.throwTelegraph, (this.fodder ? this.squad?.turn?.behindWarning(this.id, ctx.time, this.arriving(ctx)) : null) ?? 0);
   }
   private startThrow(ctx: SimContext, p: Actor, tell: number): void {
     this.throwTell = tell;

@@ -64,6 +64,8 @@ export const TURN = {
   behindGraceSec: 3.0,
   /** (setFodderView) s of warning at the least when one of the fodder opens it from outside the player's picture. */
   behindWarningSec: 0.8,
+  /** s between two first attacks begun from outside his picture without that wait (ask's `arriving`): not a volley from his back */
+  arrivalEverySec: 4.0,
 } as const;
 
 const EPS = 1e-9;
@@ -76,6 +78,8 @@ interface Waiter {
   owed: boolean;
   /** s of warning before the attack he asks for */
   warning: number;
+  /** (ask's `arriving`) this bid is his first attack as he comes in */
+  arriving?: boolean;
 }
 /** One queue, one open warning. */
 interface Lane {
@@ -153,6 +157,10 @@ export class SharedTurn {
   private bladesHeld = false;
   /** (setFodderView) the fodder outside the player's picture */
   private fodderOut = new Set<number>();
+  /** (ask's `arriving`) who has begun a turn once: his arrival is over */
+  private begun = new Set<number>();
+  /** (ask's `arriving`) when the last attack began that came from outside his picture without the wait */
+  private arrivedAt = -Infinity;
 
   constructor(readonly spec: TurnSpec) {
     const l = spec.lanes;
@@ -308,15 +316,18 @@ export class SharedTurn {
       updateLane(this.far.lane, (id) => this.far!.ids.has(id));
     }
   }
-  /** s of warning this one needs at the least to begin from behind the player now; null: he is not behind him, or may not begin from there yet. */
-  behindWarning(id: number, now: number): number | null {
+  /** s of warning this one needs at the least to begin from behind the player now; null: he is not behind him, or may not begin from there yet.
+   *  `arriving`: asked for his first attack as he comes in (ask's `arriving`): the long warning at once. */
+  behindWarning(id: number, now: number, arriving = false): number | null {
     if (!this.fodderOut.has(id)) return null;
+    // (his first attack as he comes in: the long warning without the wait, and no sooner than `arrivalEverySec` after the last one that began so)
+    if (arriving && !this.begun.has(id) && now - this.arrivedAt >= TURN.arrivalEverySec - EPS) return TURN.behindWarningSec;
     const since = this.laneOf(id).allOutSince;
     return since !== null && now - since >= TURN.behindGraceSec - EPS ? TURN.behindWarningSec : null;
   }
   /** Is he fodder outside the picture who may not begin with this warning now? */
   private unseen(id: number, now: number, warning: number): boolean {
-    return this.fodderOut.has(id) && warning < (this.behindWarning(id, now) ?? Infinity) - EPS;
+    return this.fodderOut.has(id) && warning < (this.behindWarning(id, now, this.waiters.get(id)?.arriving) ?? Infinity) - EPS;
   }
   /** The pressing limit in force. */
   limit(now: number): { max: number; within: number } | undefined {
@@ -364,8 +375,12 @@ export class SharedTurn {
   /** `warning`: s of warning before this attack, never more than until its first hit (read when an opening's first turn goes to the longest, and with two lanes).
    *  `last` (two lanes): s until its last hit is over at the latest. Known, it may begin and be over before the other lane's hit is due; unknown, only after it.
    *  `fromRing` (acts): one of the ring's reds asks for a THROW from where he waits: the place he lacks is not asked of him. Unlike `owed` it puts him
-   *  nowhere in the queue but where his waiting does. Absent: as ever. */
-  ask(id: number, now: number, owed = false, warning = 0, last = Infinity, fromRing = false): boolean {
+   *  nowhere in the queue but where his waiting does. Absent: as ever.
+   *  `arriving` (acts, fodder): his FIRST attack as he comes in need not wait out the 3 s of `setFodderView` if he is outside the player's picture. It needs
+   *  the long warning all the same (`behindWarning(id, now, true)`), a place and its turn like anybody's, and has no more right to that turn than his waiting
+   *  gives him. Once a member: after his first `begin` it is ignored. And no two such attacks begin within `TURN.arrivalEverySec` of each other,
+   *  whoever they are. Absent: as ever. */
+  ask(id: number, now: number, owed = false, warning = 0, last = Infinity, fromRing = false, arriving = false): boolean {
     if (this.pausedAt !== null) return false;
     this.step(now);
     if (this.isHeld(id, now)) return false;
@@ -378,6 +393,7 @@ export class SharedTurn {
     const w = this.wait(id, now);
     // (owed only while he still says so: an answer his class has let expire gives up the front of the queue)
     w.owed = owed || (w.owed && w.asked === now);
+    w.arriving = arriving && !this.begun.has(id);
     w.asked = now;
     w.warning = warning;
     if (now < this.quietTo - EPS || (this.waving(now) && this.wave!.id !== id)) return false; // (he keeps his place in the queue)
@@ -432,7 +448,10 @@ export class SharedTurn {
     if (lane.holder && lane.holder.id !== id) this.stats.clashes++;
     lane.holder = { id, due: w && w.asked === now ? now + w.warning : now, latest };
     lane.next = null;
+    // (begun from outside his picture before the wait was over: that was an arrival's; the next one keeps its distance in time)
+    if (w?.arriving && this.fodderOut.has(id) && this.behindWarning(id, now) === null) this.arrivedAt = now;
     this.waiters.delete(id);
+    this.begun.add(id);
     if (this.far?.starved?.lane === lane) this.far.starved = null;
     if (this.far?.lane === lane) {
       this.far.lastBy = id;
@@ -462,6 +481,7 @@ export class SharedTurn {
     if (this.waving(now)) this.endWave(id, now); // (one long past `until` is no news)
     this.waiters.delete(id);
     this.places.delete(id);
+    this.begun.delete(id); // (should the id come back, it arrives anew)
     this.unnext(id);
   }
 
