@@ -24,6 +24,8 @@ export function ambushRustle(events: EventBus<GameEvents>, canes: readonly CaneS
   const mesh=new T.InstancedMesh(leaf,new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide}),sprays*blades);
   mesh.name='ambush-leaves'; mesh.visible=false; mesh.count=0;
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  // White tints change no pixel; they give the leaves the flecks' program.
+  mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(sprays*blades*3).fill(1),3);
   const chip=leaf.clone();
   chip.setAttribute('color',new T.Float32BufferAttribute([
     .62,.68,.76, .8,.85,.91, 1,1,1, 1,1,1, .9,.93,.97,

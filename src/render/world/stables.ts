@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { Solid } from '../../core/contract';
+import { blankMap } from './blankMap';
 import { LooseSpans, looseProp } from './looseCover';
 import { Rng, type Box3 } from '../../core/math';
 
@@ -485,6 +486,7 @@ export function stableGeometry(pieces: ReadonlySet<Solid>, ground: T.BufferGeome
 
 export function drawStables(pieces: ReadonlySet<Solid>, ground: T.BufferGeometry) {
   const material = new T.MeshBasicMaterial({
+    map: blankMap(),
     vertexColors: true,
     side: T.DoubleSide,
     alphaTest: 0.42,
@@ -511,6 +513,7 @@ export function drawStables(pieces: ReadonlySet<Solid>, ground: T.BufferGeometry
       }
       map.colorSpace = T.SRGBColorSpace;
       map.anisotropy = 4;
+      material.map?.dispose();
       material.map = map;
       material.needsUpdate = true;
       for (const mesh of meshes) mesh.geometry.setDrawRange(0, Infinity);
