@@ -8,6 +8,7 @@ import type { Actor, InputState, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { chestOf, pickThrowTarget, throwAim } from '../shared/targeting';
 import { COMBAT, PHANTOM } from '../shared/tuning';
+import { beyond } from './lockOn';
 
 /** What the auto-target reads from the input: the camera ray. */
 export type View = Pick<InputState, 'cameraPos' | 'aimDir'>;
@@ -27,7 +28,8 @@ export class AutoAim {
     let scan = ctx;
     if (eligible) {
       this.buf.length = 0;
-      for (const a of ctx.actors) if (eligible(a)) this.buf.push(a);
+      // (who is out of range is no candidate of the pick below: left out before `eligible`, which tests battles' edges)
+      for (const a of ctx.actors) if (!beyond(origin, a, this.range) && eligible(a)) this.buf.push(a);
       Object.assign(this.scan, ctx);
       (this.scan as { actors: Actor[] }).actors = this.buf;
       scan = this.scan;
