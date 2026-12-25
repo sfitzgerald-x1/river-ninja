@@ -9,17 +9,18 @@ import { NinjaActor } from '../enemies/ninja';
 import { createPlayer } from '../player';
 import { deliverHit, makeHit } from '../shared/damage';
 import { buildHudView } from '../shared/enemy';
+import { stubShuriken } from '../shared/testing/stubs';
 import { PlayerCombat, TOUCH_CHARGE_FULL } from './playerCombat';
 
 function makeRig(withEnemy = false, enemyPos = { x: 0, y: 0, z: 2.0 }, enemyYaw = Math.PI) {
   const level = flatLevel();
   const sim = new Sim(level);
-  const combat = new PlayerCombat({ shuriken: () => {} });
+  const combat = new PlayerCombat({ shuriken: stubShuriken });
   const player = createPlayer({ spawn: { x: 0, y: 0, z: 0 }, combat });
   sim.add(player);
   let foe: NinjaActor | null = null;
   if (withEnemy) {
-    foe = new NinjaActor({ id: 99, kind: 'ninja', pos: enemyPos, yaw: enemyYaw, groupId: 1 }, level);
+    foe = new NinjaActor({ id: 99, kind: 'ninja', pos: enemyPos, yaw: enemyYaw, groupId: 1 }, { shuriken: stubShuriken }, level);
     sim.add(foe);
   }
   const events: { type: string; p: unknown }[] = [];
@@ -110,7 +111,7 @@ describe('Touch single-button chargeAttack (Captain cde98da6 / ecd682c5)', () =>
     // 4a. Real Input class: setVirtual(true) then setVirtual(false) before sample()
     const level = flatLevel();
     const sim = new Sim(level);
-    const combat = new PlayerCombat({ shuriken: () => {} });
+    const combat = new PlayerCombat({ shuriken: stubShuriken });
     const player = createPlayer({ spawn: { x: 0, y: 0, z: 0 }, combat });
     sim.add(player);
     const swipes: unknown[] = [];
@@ -140,7 +141,7 @@ describe('Touch single-button chargeAttack (Captain cde98da6 / ecd682c5)', () =>
   it('5. cancel without a blow (Input.cancelTouchCharge -> neither down nor released) breaks off cleanly, while normal release still strikes', () => {
     const level = flatLevel();
     const sim = new Sim(level);
-    const combat = new PlayerCombat({ shuriken: () => {} });
+    const combat = new PlayerCombat({ shuriken: stubShuriken });
     const player = createPlayer({ spawn: { x: 0, y: 0, z: 0 }, combat });
     sim.add(player);
     const blows: string[] = [];
