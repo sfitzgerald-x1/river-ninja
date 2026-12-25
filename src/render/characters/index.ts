@@ -166,7 +166,11 @@ class ActorInk {
     this.wash.impact.sample(time - this.hitAt, v.hitFlash);
     // Per actor, not on the shared shape. Reset even on holds and paused ID reuse.
     const leader = v.gardenLeader;
+    // Positive dyes belong to leaders. Only the two ordinary jacket cuts take troop colours.
+    const troop = this.kind === 'ninja' && (this.variant === 'blade' || this.variant === 'archer');
+    const season = troop && !leader && 'gardenSeason' in v ? v.gardenSeason : undefined;
     this.wash.gardenDye.value =
+      season === 'spring' ? -1 : season === 'summer' ? -2 : season === 'autumn' ? -3 : season === 'winter' ? -4 :
       this.variant === 'berserker' && leader === 'spring' ? 1 :
       this.variant === 'heavy' && leader === 'summer' ? 2 :
       this.variant === 'wanderer' && leader === 'winter' ? 3 :
