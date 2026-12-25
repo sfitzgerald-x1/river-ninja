@@ -1225,6 +1225,9 @@ export interface Battle {
   /** Vertical platform leap pairs (Summer's stacked-platform tower): each pair connects a lower and higher ledge (3.5 m).
    *  Absent means nobody leaps; `low` and `high` mark the middle of a stretch of rim, not a single spot. */
   leaps?: readonly { readonly low: Vec3; readonly high: Vec3 }[];
+  /** This knight holds the two upper platforms until the player stands on top, damages him, or spends `belowSec` total
+   *  off both platforms after he wakes. Once released, hunts normally for the attempt. Absent = no hold. */
+  towerHold?: { id: number; top: Box3; terrace: Box3; belowSec: number };
   /** GROUND ONLY WHILE ONE OF THEM LIVES, besides `ground` (the garden's tower and its three archers): each part's `boxes` count as `ground` does while any of its `ids`
    *  (members) lives. From the step after the last of them has fallen the player is outside there: the 10 s run, his hits from there are turned, nothing is begun at him.
    *  `above` (optional): only feet at or above this y are on the part (e.g. 1 m below the balcony floor, clear of double jumps beneath it); feet below it are on whatever
@@ -1294,7 +1297,7 @@ export interface Battle {
     /** Later sub-waves in this season triggered by engagement on a box (`engagedOn`) or named ids falling (`allFallen`), optional `after` s delay. Absent = none.
      *  `fallbackBox` limits only the standing timer, defaulting to the engagement box. */
     later?: { ids: number[]; from?: string[]; after?: number; when:
-      | { kind: 'engagedOn'; id: number; box: Box3; fallbackSec?: number; fallbackBox?: Box3 }
+      | { kind: 'engagedOn'; id: number; box: Box3; fallbackSec?: number; fallbackBox?: Box3; /** ... and so many s after the act opened they come wherever he stands. Absent = never by themselves. */ anywaySec?: number }
       | { kind: 'allFallen'; ids: number[] }
       /** Count distinct falls in this act, or wait after the last of the alternate list falls. `orStruck` also calls the wave on a standby's first turned hit. */
       | { kind: 'fallenCount'; ids: number[]; count: number; orAll?: { ids: number[]; afterSec: number }; orStruck?: number }
@@ -1306,6 +1309,8 @@ export interface Battle {
     casterHold?: { caster: number; whileAlive: number; box: Box3 };
     /** Max active white (phantom) ninjas in this act while a main still lives (excess whites stay hidden in their hiding place, never waiting in plain view). Absent = 1 (GARDEN.whitesUp). */
     whitesUp?: number;
+    /** (`mains` with `ends: 'all'`) These never keep the act open: as it ends they break off with the stragglers (archers left at their posts). Absent = everybody counts. */
+    leaves?: number[];
   }[];
   /** (acts) Hiding places fodder emerge from, 3 s after a sign shown there (Garrison gardenWaves.ts). Absent = none. */
   hides?: { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'door' }[];
@@ -1336,6 +1341,8 @@ export interface Battle {
   indoorRooms?: Box3[];
   /** After descending, the Sorceress may cast her lights at a player standing above her on this battle’s active ground. Absent: she still waits below. */
   sorceressCastsUp?: boolean;
+  /** Tree crowns / overhead canopies the sorcerer may neither hover nor charge with his head inside (passing below is fine). Absent = none. */
+  canopies?: Box3[];
 }
 
 /** A battle as it stands, for the picture and the HUD: the game hands over the list of all of them every frame, right from the first one
@@ -1566,6 +1573,9 @@ export interface CharacterView {
   sorceressSeason?: 'autumn';
   /** Costume from the leader's spawn, independent of the current season. */
   gardenLeader?: EnemySpawn['gardenLeader'];
+  /** The season of the temple's garden whose battle this actor belongs to: the colours of its ninjas (user 2026-12-25). Only drawn;
+   *  the game puts it on the view. Absent = ordinary colours. A leader's own costume (`gardenLeader`) goes first. */
+  gardenSeason?: 'spring' | 'summer' | 'autumn' | 'winter';
   /** Snow-forest phantom from an ambush spawn (the white, stronger assassin variant; user 2026-12-19); retained after
    *  springing, including phase and death. Absent = an ordinary actor. */
   snowAssassin?: boolean;
@@ -1941,6 +1951,22 @@ export interface HudView {
     /** The others who are marked, by ascending id. `pos` = the top of the head, interpolated for this frame like the characters. */
     living: { id: number; pos: Vec3 }[];
     open: boolean;
+  } | null;
+  /** Cinematic boss entrance active (bossEntrance.ts): quiet skip cue from the second viewing on. */
+  bossEntrance?: {
+    /** 0..1 over the entrance duration. */
+    progress: number;
+    skippable: boolean;
+    skipHint?: string;
+    /** Optional inscription over the shot. Without it only the skip cue can appear. */
+    title?: {
+      name: string;
+      line?: string;
+      season?: 1 | 2 | 3 | 4;
+      /** Leader's shot in entrance fractions; defaults to the whole entrance. */
+      from?: number;
+      to?: number;
+    };
   } | null;
   /** Seconds left before leaving a battle's ground resets it (shown from the 2nd second outside as "Return to the fight" with a brush stroke beneath it; null/absent when inside or before 1 s). `warning`: on a battle's outer strip (Battle.strip), where the sign shows from the first step while the clock stands still. */
   battleAway?: { left: number; of: number; warning?: boolean } | null;
@@ -2338,7 +2364,7 @@ export interface GameEvents {
    *  `duration` is the phase length in seconds; VFX draws the swipe/portal, characters dissolve via CharacterView.presence. */
   /** `portalId` distinguishes several simultaneous portals of ONE actor (the Hollow Ronin's feint: 0 / 1 / 2; the fakes
    *  end with teleportCancelled reason 'feint'). Omitted = the actor's single portal. Key portals by (actorId, portalId ?? 0). */
-  teleport: { actorId: number; phase: 'vanish' | 'appear'; from: Vec3; to: Vec3; duration: number; portalId?: number };
+  teleport: { actorId: number; phase: 'vanish' | 'appear'; from: Vec3; to: Vec3; duration: number; portalId?: number; /** ABSENT = as ever. The meditating Shogun of the garden's opening scene: drawn sitting and on the frame's clock, no danger sign. */ entrance?: 'seatedShogun' };
   /** A phantom's teleport was aborted (killed / interrupted mid-vanish, no valid appear point): VFX closes its portal. */
   teleportCancelled: { actorId: number; pos: Vec3; reason: string; portalId?: number };
   /** A drop attack (dive) begins: `to` = predicted landing point, `radius` = shockwave radius, `duration` = time to impact.
@@ -2429,6 +2455,8 @@ export interface GameEvents {
    *  for every gate; one that stood open, or was still swinging, then has `restored: true`: draw it open at once.
    *  No event on a load: a gate not in the save's `opened` stands open. */
   barredGateShut: { gateId: number; pos: Vec3; state: 'shutting' | 'shut' | 'open'; shutIn?: number; restored?: boolean };
+  /** One of the temple garden's four season gates moved: 1 spring (wood), 2 summer (stone), 3 autumn (wood), 4 winter (rolling stone); `seconds` is how long the leaves move for `'open'` and `'closing'`. */
+  gardenDoor: { group: 1 | 2 | 3 | 4; state: 'waiting' | 'open' | 'closing' | 'shut'; pos: Vec3; seconds?: number };
   /** Timed audio/VFX beat inside a boss entrance (fired on the entrance's own clock, never on load/reset; `'skipped'` fades out active cues on skip). */
   bossEntranceCue: { id: string; cue: 'leap' | 'land' | 'scrape' | 'roar' | 'run' | 'draw' | 'swipe' | 'slide' | 'wave' | 'skipped'; pos: Vec3; seconds?: number };
   /** The full heal at a barred gate's threshold (`BarredGate.heal`), emitted once after HP increases: `amount` = the whole
@@ -2740,11 +2768,25 @@ export interface WorldRenderer {
    *  covered walkways), which may reach past the collision solids. The game passes them to `VfxSystem.setWeatherCover`
    *  once after `init`, so sky particles (snow) never fall under a drawn roof. Static for the level's life. */
   weatherCover?(): readonly Box3[];
+  /** World-owned static linear RGBA (summer, autumn, spring, winter). UV = (xz - bounds.xy) * bounds.zw. */
+  gardenSeasons?(): { texture: THREE.DataTexture; bounds: THREE.Vector4 } | undefined;
   /** Snow lying on the drawn surface at a ground contact, not falling snow at that altitude. */
   snowOnSurface?(x: number, y: number, z: number): boolean;
   dispose(): void;
   /** The battles as they stand, every frame before it is drawn (the Mourners' candles). */
   setBattles?(list: readonly BattleView[]): void;
+  /** THE GARDEN's BATTLE, drawing only (the captain, 24 Dec). The berserker's gate swings open in one second as act 2 begins, and is shut again at once as
+   *  the battle starts over. The game takes its solids away itself. Safe to repeat every frame before update. Never called = shut. */
+  setBerserkerGateOpen?(open: boolean): void;
+  /** Spring to winter: true opens in 0.85/1.25/1/2.4 s; closing reverses, waiting cues the shut door and false resets instantly. */
+  setGardenDoorOpen?(group: 1 | 2 | 3 | 4, open: boolean | 'waiting' | 'closing'): void;
+  /** Spring's niche only: true stands open for the next entrance, 'closing' drops it within 0.5 s, false is shut. Absent = always shut. */
+  setGardenShutterOpen?(open: boolean | 'closing'): void;
+  /** Autumn: lower doors and balcony shutters open together in 1.2 s. 'closing' reverses, false resets shut immediately. */
+  setPagodaOpen?(open: boolean | 'closing'): void;
+  /** The pagoda's lamps go out within a second as its last archer falls: from then on it counts as outside the battle (the Mechanics Lead). They are lit again
+   *  at once as the battle starts over. Safe to repeat every frame before update. Never called = lit. */
+  setPagodaLit?(lit: boolean): void;
 }
 
 /**
@@ -2803,6 +2845,8 @@ export interface VfxSystem {
   /** Optional: the world renderer's drawn overhead cover (`WorldRenderer.weatherCover`). Sky particles must not fall
    *  under these boxes, in addition to whatever the physics solids cover. The game calls it once after `setPhysics`. */
   setWeatherCover?(cover: readonly Box3[], snowOnSurface?: (x: number, y: number, z: number) => boolean): void;
+  /** Borrow the world’s seasonal weather mask for this level. */
+  setGardenSeasons?(field?: { texture: THREE.DataTexture; bounds: THREE.Vector4 }): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */

@@ -25,6 +25,11 @@ export class Gestures {
   private readonly owners = new Map<Button, number>();
   private readonly look = { id: null as number | null, x: 0, y: 0, dragging: false, restart: false };
   private hold?: ReturnType<typeof setTimeout>;
+  private swordHold?: ReturnType<typeof setTimeout>;
+  private swordStart = 0;
+  swordUses = 0;
+  get swordHeld() { return this.owners.has('heavy'); }
+  private entrance = false;
   private rim = false;
   private pushed = false;
   private doubled = false;
@@ -32,7 +37,8 @@ export class Gestures {
 
   constructor(private input: Pick<Input, 'setVirtual' | 'addLook'>, private sensitivity: number) {}
 
-  start(id: number, x: number, y: number, role: 'stick' | 'look' | 'restart' | Button) {
+  start(id: number, x: number, y: number, role: 'stick' | 'look' | 'restart' | Button, time = performance.now()) {
+    if (this.entrance && role !== 'stick') return;
     if (role === 'stick') {
       const s = this.stick;
       if (s.id !== null) return;
@@ -57,6 +63,13 @@ export class Gestures {
     } else {
       if (this.owners.has(role)) return;
       this.owners.set(role, id);
+      // 'heavy' is the existing sword target. Give immediate visual feedback, but
+      // never send a speculative light: Combat swings as soon as it sees a press.
+      if (role === 'heavy') {
+        this.swordStart = time;
+        this.swordHold = setTimeout(() => this.commitHeavy(), HOLD_MS);
+        return;
+      }
       this.down[role] = role === 'sneak' ? !this.down.sneak : true;
       if (role === 'jump' || role === 'dodge') this.down.sneak = false;
       this.publish();
@@ -69,10 +82,11 @@ export class Gestures {
       const dx = x - s.x, dy = y - s.y;
       const length = Math.hypot(dx, dy);
       const radius = Math.min(length, RADIUS);
-      const strength = Math.max(0, radius - DEAD_ZONE) / (RADIUS - DEAD_ZONE);
       const norm = length || 1;
       s.dx = dx * radius / norm;
       s.dy = dy * radius / norm;
+      if (this.entrance) return; // track the thumb without moving, sprinting or counting pushes
+      const strength = Math.max(0, radius - DEAD_ZONE) / (RADIUS - DEAD_ZONE);
       this.move.x = dx * strength / norm;
       this.move.y = -dy * strength / norm;
       // A push has to return near neutral (or lift) before it can count again.
@@ -96,7 +110,12 @@ export class Gestures {
     }
   }
 
-  end(id: number, x: number, y: number, cancelled: boolean) {
+  private commitHeavy() {
+    this.down.heavy = true;
+    this.publish();
+  }
+
+  end(id: number, x: number, y: number, cancelled: boolean, time = performance.now()) {
     if (this.stick.id === id) {
       this.stick.id = null;
       this.neutral();
@@ -119,6 +138,20 @@ export class Gestures {
       for (const button of buttons) {
         if (this.owners.get(button) !== id) continue;
         this.owners.delete(button);
+        if (button === 'heavy') {
+          clearTimeout(this.swordHold);
+          if (!cancelled) {
+            this.swordUses++;
+            // A slow frame can deliver touchend before the due timer. Use the
+            // event timestamps in that case. Never release a separate canvas hold.
+            if (!this.down.heavy && time - this.swordStart >= HOLD_MS) this.commitHeavy();
+            if (!this.down.heavy && !this.down.attack) {
+              this.down.attack = true;
+              this.publish();
+              this.down.attack = false;
+            }
+          }
+        }
         if (button !== 'sneak') this.down[button] = false;
         this.publish();
       }
@@ -157,7 +190,22 @@ export class Gestures {
     this.publish();
   }
 
+  /** Only a still-live stick can carry across a shot. Never replay the finger that skipped it. */
+  setEntrance(active: boolean) {
+    if (active === this.entrance) return;
+    this.entrance = active;
+    const s = this.stick;
+    if (active) {
+      const id = s.id;
+      this.reset();
+      s.id = id;
+    } else if (s.id !== null) {
+      this.drag(s.id, s.x + s.dx, s.y + s.dy, performance.now());
+    }
+  }
+
   reset() {
+    clearTimeout(this.swordHold);
     clearTimeout(this.hold);
     this.look.id = this.stick.id = null;
     this.neutral();

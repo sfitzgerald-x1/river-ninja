@@ -445,6 +445,26 @@ export const templeWash = `
       plate+=vec3(.21,.18,.14)*(1.-smoothstep(.018,.061,abs(h-.114)));
       pigment=mix(plate,coal,max(knot,cord));
       pigment+=gold*(.19+.38*bound)*knot*smoothstep(.31,.54,dry.b);
+      // Close to the nape the distant blocks resolve into crossed silk
+      // ties. Fade by both eye depth and projected stitch size; leave the
+      // skirt, ordinary chase distance and combat silhouette untouched.
+      float pitch=st.x*count*2.;
+      float pixel=fwidth(pitch);
+      float closeUp=smoothstep(.28,.49,gl_FragCoord.w)*(1.-smoothstep(.055,.17,pixel));
+      if(dye.x>.5 && closeUp>0.) {
+        float u=fract(pitch)-.5, v=h-.56;
+        float taper=1.-smoothstep(.14,.235,abs(v));
+        float width=.024+.026*taper;
+        float edge=.45*pixel+.006;
+        float stitch=abs(abs(u)-.91*abs(v));
+        float silk=taper*(1.-smoothstep(width-edge,width+edge,stitch));
+        float shade=taper*(1.-smoothstep(width+.018,width+.059,stitch));
+        float thread=1.-smoothstep(.018,.036,abs(v));
+        vec3 braid=mix(plate,coal,max(shade,thread));
+        float sheen=.54+.23*bound+.15*sin(38.*v+9.*u)+.33*fibre;
+        braid=mix(braid,gold*sheen,silk);
+        pigment=mix(pigment,braid,closeUp);
+      }
       if(h<.05) pigment=coal;
     }
     float heat=clamp(.18+.53*(1.-grazing)+.29*drag.b+.19*sin(omen.x*9.+rest.y*9.),0.,.88);

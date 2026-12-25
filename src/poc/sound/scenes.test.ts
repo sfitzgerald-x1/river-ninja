@@ -517,8 +517,8 @@ describe('the scenes of the sound page', () => {
     expect(under.new ?? []).toEqual([]);
     expect(under.kept ?? []).toEqual([]);
     expect(under.waits ?? []).toEqual([]);
-    expect(under.game ?? []).toEqual(['stream', 'river', 'waterfall', 'campfire', 'wind-bamboo', 'wind-leaves', 'wind-snow', 'foe-long', 'bow', 'fan', 'lights', 'wave', 'breath', 'sneak', 'sneak-wood', 'sneak-stone', 'sneak-snow', 'brush-sneak', 'fire-ring', 'fire-rain', 'brush', 'jump', 'fall', 'roll', 'star-wood', 'star-stone', 'strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'water', 'skim', 'steel']);
-    expect(under.next ?? []).toEqual(['warn-red', 'foe-short', 'warn-heavy', 'foe-heavy', 'bar-lift', 'gate', 'shrine', 'berserk', 'cry-berserker', 'cry-king', 'phase-step', 'phase-still', 'breath-held', 'rain', 'storm']);
+    expect(under.game ?? []).toEqual(['bar-lift', 'gate', 'shrine', 'berserk', 'cry-king', 'phase-step', 'phase-still', 'breath-held', 'stream', 'river', 'waterfall', 'campfire', 'wind-bamboo', 'wind-leaves', 'wind-snow', 'foe-long', 'bow', 'fan', 'lights', 'wave', 'breath', 'sneak', 'sneak-wood', 'sneak-stone', 'sneak-snow', 'brush-sneak', 'fire-ring', 'fire-rain', 'brush', 'jump', 'fall', 'roll', 'star-wood', 'star-stone', 'strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'water', 'skim', 'steel']);
+    expect(under.next ?? []).toEqual(['warn-red', 'foe-short', 'warn-heavy', 'foe-heavy', 'cry-berserker', 'rain', 'storm']);
     const there = new Set(SCENES.filter((s) => s.part !== 'next').flatMap((s) => s.sounds));
     for (const n of Object.keys(SOUNDS) as (keyof typeof SOUNDS)[]) expect(there.has(n), n).toBe(SOUNDS[n].made);
     // (the numbers on the buttons count through the list: it must run as the page does)

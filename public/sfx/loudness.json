@@ -110,6 +110,51 @@
  "breath-out/a": {
   "db": -12.0
  },
+ "phase-out/a": {
+  "db": -20.0
+ },
+ "phase-in/a": {
+  "db": -20.0
+ },
+ "phase-still/a": {
+  "db": -20.0
+ },
+ "bar-lift/a": {
+  "db": -9.0
+ },
+ "gate-swing/a": {
+  "db": -12.0
+ },
+ "gate-shut/a": {
+  "db": -7.0
+ },
+ "gate-open/a": {
+  "db": -9.0
+ },
+ "berserk-start/a": {
+  "db": -14.0
+ },
+ "breath-burst/a": {
+  "db": -6.0
+ },
+ "shrine/a": {
+  "db": -14.0
+ },
+ "cry-player/a": {
+  "db": -14.0
+ },
+ "cry-king/a": {
+  "db": -6.0
+ },
+ "berserk-on/a": {
+  "db": -22.0
+ },
+ "phase-on/a": {
+  "db": -24.0
+ },
+ "breath-charge/a": {
+  "db": -20.0
+ },
  "stream/a": {
   "db": -29.0
  },

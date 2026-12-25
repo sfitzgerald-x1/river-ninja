@@ -6,14 +6,14 @@ import { angleDiff, forwardFromYaw, yawOf } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
 import type { Actor, SimContext } from '../../core/contract';
 import { earsFor, FLIGHT_KEEP, forgetNoises } from './ears';
-import { BODY_SIZE } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { bodyBox } from '../../core/physics';
 import { isBossActor } from '../shared/enemy';
 import { SharedTurn } from '../shared/turn';
 import { battleOf } from '../shared/battle';
 import { memberAtRest } from '../shared/rest';
 import { COMBAT, NINJA } from '../shared/tuning';
-import { PURSUIT } from './nav';
+import { PURSUIT, type NavLink } from './nav';
 import { hazardAt, innerSupport, STEER } from './steer';
 import { ringRadius, TACTICS } from './tactics';
 
@@ -25,11 +25,15 @@ export interface SquadMember {
 }
 
 const TAU = Math.PI * 2;
+/** m nearer to its take-off that count as progress for a holder (Squad.requestTakeoff). */
+const TAKEOFF_PROGRESS = 0.5;
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
 
 export class Squad {
   readonly members = new Map<number, SquadMember>();
+  /** Seconds spent asking for a wall drop. WallWave reports failed choices; the garden consumes each report once. */
+  readonly wallRequests = new Map<number, number>();
   /** First step any member saw each fallen member dead (a body's "time of death" for body discovery; any class). */
   private readonly deaths = new WeakMap<object, number>();
   deathTime(member: object, now: number): number {
@@ -404,6 +408,50 @@ export class Squad {
       this.upSnap = { t: time, cap, allowed: new Set(cands.slice(0, free).map((c) => c.id)) };
     }
     return this.upSnap.allowed.has(id);
+  }
+  /**
+   * TOWER TAKE-OFFS (a lower platform's up links): who asks for each, in order of asking. The first holds it, the others wait.
+   * A request lapses unless it is renewed every step, so a launch, a hit or a death gives the take-off up by itself.
+   */
+  private readonly takeoffs = new Map<number, { link: NavLink; asked: Map<number, number>; holder: number; best: number; since: number }>();
+  private takeoffAskers(linkId: number, time: number): Map<number, number> | null {
+    const t = this.takeoffs.get(linkId);
+    if (!t) return null;
+    for (const [id, at] of t.asked) if (time - at > 1.5 * FIXED_DT) t.asked.delete(id);
+    if (t.asked.size > 0) return t.asked;
+    this.takeoffs.delete(linkId);
+    return null;
+  }
+  /** Ask for (or keep) `link`'s take-off, `d` m away. A holder that neither nears it nor launches goes behind those waiting. */
+  requestTakeoff(id: number, link: NavLink, d: number, time: number): boolean {
+    const asked = this.takeoffAskers(link.id, time) ?? new Map<number, number>();
+    let t = this.takeoffs.get(link.id);
+    if (!t) this.takeoffs.set(link.id, (t = { link, asked, holder: id, best: Infinity, since: time }));
+    asked.set(id, time); // (a renewed request keeps its place)
+    const held = asked.get(t.holder);
+    if (held !== undefined && asked.size > 1 && time - t.since >= PURSUIT.takeoffTurn) {
+      asked.delete(t.holder);
+      asked.set(t.holder, held);
+    }
+    const first = asked.keys().next().value!;
+    if (first !== t.holder) Object.assign(t, { holder: first, best: Infinity, since: time });
+    if (first !== id) return false;
+    if (d < t.best - TAKEOFF_PROGRESS) Object.assign(t, { best: d, since: time });
+    return true;
+  }
+  /** Does nobody but `id` ask for this take-off? */
+  takeoffFree(id: number, linkId: number, time: number): boolean {
+    const asked = this.takeoffAskers(linkId, time);
+    return !asked || (asked.size === 1 && asked.has(id));
+  }
+  /** A take-off held by another than `id`, on `surface` and within PURSUIT.takeoffClear of `pos`. */
+  takeoffHeldNear(id: number, pos: Vec3, surface: number, time: number): NavLink | null {
+    for (const [linkId, t] of this.takeoffs) {
+      const asked = this.takeoffAskers(linkId, time);
+      if (t.link.from !== surface || Math.hypot(t.link.start.x - pos.x, t.link.start.z - pos.z) >= PURSUIT.takeoffClear) continue;
+      if (asked && asked.keys().next().value !== id) return t.link;
+    }
+    return null;
   }
   /** Climb-token holders of the last frozen tick (tests). */
   heldLastTick(): ReadonlySet<number> {

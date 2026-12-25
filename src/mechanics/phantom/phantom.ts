@@ -1202,6 +1202,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.huntShadow = false;
     this.huntDrawn = null;
     this.respawned = false;
+    this.prevPlayerPos = null; // (re-hidden at post: stale player pose must not read as a respawn jump on the next spring)
     if (this.unseenNow) this.seq = 'none'; // (already out of sight: no portal to call off)
     this.abortSequence(ctx);
     this.releaseSquad();
@@ -5081,7 +5082,8 @@ export class PhantomActor implements EnemyActor, Hunter {
    * without the group check (squad-mates of any class may ask it). Only a HIDDEN AMBUSH MEMBER lying in wait sleeps:
    * placed and in its squad, unaware with an empty meter, not FOUND, not marked by a hit on something else, no re-hide
    * due, no sequence (vanish / tell / leap / gone) and no reaction, on the ground, motionless (no speed, no wish), no
-   * shout pending. Every other phantom (a patrol, a leashed fighter, a pursuer, a boss's escort) never sleeps.
+   * shout pending. So may a LONE GUARD who has never noticed anything (`lonePost`: the Mechanics Lead, 2026-12-25). Every
+   * other phantom (a patrol, a leashed fighter, a pursuer, a boss's escort, a member of a battle) never sleeps.
    * NOTHING DRAWN MAY BE RUNNING (the boss reviewer): what the player SEES of a sleeper is its view(), so every view
    * field must hold still or be derived from absolute time: `hitFlash` (health.flash: 0), the post-hit mercy (health.invuln:
    * 0), `presence` (exactly 1), `animProgress` (no reaction, no sequence; the flourish is not stepped while hidden),
@@ -5089,9 +5091,22 @@ export class PhantomActor implements EnemyActor, Hunter {
    * turning back from it, is not at rest),
    * `hp` (no regeneration on this class), `awareness` / `telegraph` / `untargetable` (unaware, no sequence).
    */
+  /**
+   * A LONE GUARD: he stands at his post with no road trigger, route, fort, hunt or area of his own and no living mate, and has not
+   * noticed anything since he was placed. Then his update changes nothing: he looks and listens (16 m and 13 m at most, and within
+   * ACTIVATION.full, 60 m, he is updated on every step), and turns to his post's yaw, which he has reached exactly. One who has
+   * once noticed something keeps running, as before: his clocks (since he last saw, the way home) are not worth proving.
+   */
+  private lonePost(): boolean {
+    if (this.huntAuthored || this.route || this.fort || this.area || this.stretch || this.returning || this.respawned || this.rising) return false;
+    if (this.sinceSeen !== Infinity || this.lastKnown !== null || this.stim !== null || this.flourish !== 0 || this.leashOut !== 0) return false;
+    if (distXZ(this.pos, this.post) > 0.4 || wrapAngle(dampAngle(this.yaw, this.postYaw, NINJA.turnRate, FIXED_DT)) !== this.yaw) return false;
+    for (const m of this.squad!.members.values()) if ((m as unknown) !== this && m.alive()) return false;
+    return true;
+  }
   atRest(): boolean {
     if (this.retired || this.dead) return true;
-    if (!this.placed || !this.squad || !this.ambush) return false;
+    if (!this.placed || !this.squad || !(this.ambush || this.lonePost())) return false;
     if (this.aware !== 'unaware' || this.meter !== 0 || this.found || this.hitOther || this.rehideDue || this.standsBy || this.turning()) return false;
     const unseen = this.unseenNow; // (out of sight, bodyless, still: at rest)
     if (this.health.flash !== 0 || this.health.invuln !== 0 || (this.presence !== 1 && !unseen)) return false;
@@ -5125,6 +5140,9 @@ export class PhantomActor implements EnemyActor, Hunter {
       this.animStep = ctx.time;
       this.animTime += ctx.dt;
     }
+    // (a lone guard) and keeps an eye on where he is, as each of its updates would: alerted out of its sleep, an old place would read
+    // as a jump of his (perceive: a respawn), and it would give him up on the very next step. (One lying in wait does not look either way)
+    if (sleeps && ctx?.player?.alive() && !this.ambush && !this.dead) this.prevPlayerPos = Object.assign(this.prevPlayerPos ?? { x: 0, y: 0, z: 0 }, ctx.player.pos);
     return sleeps;
   }
   private sleepNow(ctx?: SimContext): boolean {
@@ -5135,6 +5153,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     const c = ctx ?? (sq.lastContext as SimContext | null);
     if (!c || !c.player || !c.player.alive() || !this.playerWasAlive) return false;
     if (PURSUE_SLOT.get(c.physics)?.sq === sq) return false;
+    if (!this.ambush && battleOf(c.level, this.groupId)) return false; // (a battle's member may be called up in any step)
     if (battleOf(c.level, this.groupId)?.ground && !edgeBetween(c, this, c.player)) return false; // (he is on its battle's ground: it may be called up in any step)
     // (Sol, #448) the group's ROAD TRIGGER: never asleep while he could reach it before its next update
     // (Sol r3) every LIVE member's own trigger — the same roster resolveGroup judges (a member just added counts at once)

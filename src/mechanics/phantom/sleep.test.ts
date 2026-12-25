@@ -2,7 +2,8 @@
 // Only a HIDDEN AMBUSH MEMBER lying in wait may sleep (thinned beyond ACTIVATION.full, paused beyond dormant), and only
 // while skipping its update cannot be noticed: activation ON must give the SAME world, tick for tick, as OFF — through
 // every wake: the road trigger (entered from the thinned band and from the dormant one), a hit, a squad-mate's alert.
-// A boss's escorts never sleep (Squad.atRest: a living boss in the group); every other phantom never sleeps.
+// A boss's escorts never sleep (Squad.atRest: a living boss in the group). A LONE GUARD who has never noticed anything sleeps by the
+// same terms (the Mechanics Lead, 2026-12-25: `lonePost`); every other phantom never sleeps.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { EnemySpawn } from '../../core/contract';
 import { ACTIVATION } from '../../core/contract';
@@ -69,14 +70,17 @@ const toward = (w: B, to: { x: number; z: number }, sprint = true) => scriptedIn
 const still = () => scriptedInput([], [], [], 0);
 
 describe('E-SLEEP: the white assassin', () => {
-  it('who sleeps: a hidden member at rest, far off — and nobody else', () => {
-    const w = setupReal([...trio(), spawn(710, at(20, 0, 40), Math.PI, 'phantom', { groupId: 8 })], at(0, 0, -55), flatLevel(), 0) as B;
+  it('who sleeps: a hidden member at rest and a lone guard, far off — and nobody else', () => {
+    const pair = [spawn(711, at(30, 0, 40), Math.PI, 'phantom', { groupId: 9 }), spawn(712, at(36, 0, 40), Math.PI, 'phantom', { groupId: 9 })];
+    const route = spawn(713, at(-20, 0, 40), Math.PI, 'phantom', { groupId: 10, patrol: [at(-20, 0, 40), at(-26, 0, 40)] });
+    const w = setupReal([...trio(), spawn(710, at(20, 0, 40), Math.PI, 'phantom', { groupId: 8 }), ...pair, route], at(0, 0, -55), flatLevel(), 0) as B;
     for (let k = 0; k < 30; k++) w.step(still());
     const ctx = w.ctx();
     const hidden = (w.phantoms as B[]).filter((q) => q.groupId === 7);
     const plain = (w.phantoms as B[]).find((q) => q.id === 710);
     expect(hidden.every((q) => q.canSleep(ctx))).toBe(true);
-    expect(plain.canSleep(ctx)).toBe(false); // an unflagged phantom never sleeps
+    expect(plain.canSleep(ctx)).toBe(true); // a lone guard, nothing noticed yet
+    for (const id of [711, 712, 713]) expect((w.phantoms as B[]).find((q) => q.id === id).canSleep(ctx), `${id}: a mate, a route`).toBe(false);
     // a pending RE-ARM (a respawn) keeps the group awake until its check has run at full rate
     w.sim.events.emit('playerRespawn', { pos: { ...w.player.pos } });
     expect(hidden.some((q) => q.canSleep(ctx))).toBe(false);
@@ -349,5 +353,40 @@ describe('E-SLEEP: the white assassin', () => {
     expect(on.hash).toBe(off.hash);
     expect(on.log).toEqual(off.log);
     expect([701, 702, 703].every((id) => on.updates[id] < off.updates[id])).toBe(true); // A really slept after
+  });
+
+  it('second spring from behind (>= 12 m from remembered pose after rehide): stays alert on every step without dropping to searching', () => {
+    // (Lead 75fe6e8d: red without clearing prevPlayerPos in rehide — drops to searching for 7-8 steps on both activation false & true)
+    for (const act of [false, true]) {
+      TESTKIT.activation = act;
+      const w = setupReal(
+        [701, 702, 703].map((id, i) => spawn(id, at(-6 + 6 * i, 0, 50), 0, 'phantom', { groupId: 7, ambush: { at: at(0, 0, 40), radius: 5 } })),
+        at(0, 0, 20),
+        flatLevel(),
+        0,
+      ) as B;
+      TESTKIT.activation = false;
+      const put = (z: number) => Object.assign(w.player.pos, { x: 0, y: 0, z });
+      const run = (n: number) => {
+        for (let k = 0; k < n; k++) {
+          w.player.health.hp = w.player.health.max;
+          w.player.health.invuln = 5;
+          w.step(still());
+        }
+      };
+      run(20);
+      // Round 1: spring at z=40, move to z=55 (15 m off), then respawn at shrine (z=-50) so rehide() runs
+      put(40); run(10);
+      put(55); run(10);
+      put(-50); w.sim.events.emit('playerRespawn', { pos: { ...w.player.pos } }); run(90);
+      // Round 2: enter trigger from behind their backs (z=35, 20 m from remembered z=55)
+      let dropped = 0;
+      for (let step = 0; step < 30; step++) {
+        put(35); run(1);
+        for (const q of w.phantoms as B[]) if (q.awareness() === 'searching') dropped++;
+      }
+      expect(dropped, `activation=${act}: must never drop from alert to searching on second spring from behind`).toBe(0);
+      expect((w.phantoms as B[]).every((q) => q.awareness() === 'alert'), `activation=${act}: all stay alert`).toBe(true);
+    }
   });
 });

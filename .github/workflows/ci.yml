@@ -191,6 +191,8 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npx vite build
+      # Download sizes, no clock: a limit is only raised with the captain's word (src/perf/ARTIST-COST-GATE.md).
+      - run: node src/perf/costGate.mjs --dist dist --skip-browser
   fast:
     name: fast tests ${{ matrix.shard }}/3
     needs: [pr-inputs]
