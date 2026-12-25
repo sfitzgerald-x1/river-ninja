@@ -672,6 +672,42 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     p.until(() => off(man.pos, archer.to) < 0.25, 8, 'reaches her post');
   }, T);
 
+  it('upcoming(): the drawing has been told of every kind of figure before as many of it come in; far away and at the end there is nobody', () => {
+    for (const won of [0, 1, 2, 3]) {
+      const p = page(won ? emptySave({ gardenSeasons: won }) : null), { garden } = p, short: string[] = [];
+      expect(garden.upcoming(), 'the same list until something changes').toBe(garden.upcoming());
+      const count = (keys: readonly string[]): Map<string, number> => keys.reduce((m, k) => m.set(k, (m.get(k) ?? 0) + 1), new Map<string, number>());
+      const told = (): Map<string, number> => count(garden.upcoming().map((q) => `${q.variant} ${q.armoured} ${q.guardian}`));
+      p.go(p.outside);
+      for (let k = 0; k < 10; k++) p.step();
+      let seen = p.came.length, before = told();
+      p.watch.push(() => {
+        // (as render/characters tells them apart)
+        const now = count(p.came.slice(seen).map(({ id }) => { const v = p.enemy(id)!.view(), c = v.ninjaClass ?? 'blade'; return `${c} ${c === 'heavy' && v.guard !== undefined} ${c === 'wisp' && v.maxHp === 3}`; }));
+        for (const [k, n] of now) if (n > (before.get(k) ?? 0)) short.push(`${n} of ${k}, told of ${before.get(k) ?? 0}, after ${seen}`);
+        seen = p.came.length; before = told();
+      });
+      p.go(p.foot);
+      // (once it is open: on its own lawn before its gate, or the battle starts over)
+      const [x, z] = [[100, 880], [54, 844], [15.5, 851], [-44, 873]][won], lawn: Vec3 = { x, y: p.sim.physics.groundHeight(x, z, P.floor + palaceLift(p.level) + 1).y, z };
+      p.until(() => garden.entrance.active, 2, `season ${won + 1} opens`);
+      p.until(() => !garden.entrance.active, 20, 'its opening is over');
+      p.go(lawn);
+      for (let k = 0; k < 120 * 60 && garden.wonSeasons === won; k++) {
+        p.step();
+        if (garden.entrance.active || k % 10 !== 9) continue;
+        const others = new Set(([1, 2, 3, 4] as Season[]).filter((g) => g !== won + 1).flatMap((g) => p.stage.entrances[g].map((e) => e.id))), up = p.living(p.sim.actors.filter((q) => q.faction === 'enemy' && !others.has(q.id)).map((q) => q.id));
+        // (the sorcerer slips away from a blade, but not from a silent kill)
+        if (up.length === 1 || k % 90 === 89) for (const id of up.slice(0, 3)) if (p.stage.classOf(id) !== 'sorcerer') p.strike(id); else deliverHit(p.sim.context(emptyInput(), FIXED_DT), p.enemy(id)!, makeHit(p.player, p.enemy(id)!, { kind: 'assassination', damage: 999, knockback: 0, heavy: true }));
+      }
+      expect([short, garden.wonSeasons, seen > 4], `season ${won + 1}, ${p.state()}, left ${p.living(p.came.map((q) => q.id)).map((id) => `${id} ${p.enemy(id)!.hp()} (${p.enemy(id)!.pos.x.toFixed(0)}, ${p.enemy(id)!.pos.z.toFixed(0)})`).join('; ')}; he (${p.player.pos.x.toFixed(0)}, ${p.player.pos.z.toFixed(0)}); keeper ${p.stage.entrances[(won + 1) as Season].map((e) => `${e.id} ${p.enemy(e.id)?.hp()}`)}; came ${p.came.length}`).toEqual([[], won + 1, true]);
+      if (won === 3) expect(garden.upcoming(), 'all four won').toEqual([]);
+    }
+    const far = page();
+    far.go({ ...far.outside, z: far.outside.z + 200 });
+    expect(far.garden.upcoming(), 'far away').toEqual([]);
+  }, T);
+
   it('winter second ronin (3115) receives gardenLeader winterAsh and hpMul 1.5 from GardenCome (Garrison c5af6431)', () => {
     const p = page({ v: 1, level: 'journey', seed: 1, shrine: null, shrines: [], pose: null, time: 10, kills: 0, deaths: 0, bosses: 0, beaten: [], rung: [], abilities: [], killed: [], counted: [], spent: [], savedAt: 0, gardenSeasons: 3 });
     p.go(p.foot);

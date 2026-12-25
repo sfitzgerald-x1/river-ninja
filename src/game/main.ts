@@ -36,6 +36,7 @@ import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { HeartTracker, enterWithHearts } from './hearts';
 import { HeartBattles } from './battles';
+import type { InkCharacterRenderer, UpcomingCharacter } from '../render/characters';
 import { createGardenBattle, prepareGardenGate, type GardenBattle } from './gardenBattle';
 import { SceneOnlyEntrance, createGardenGroupsBattle, prepareGardenGroupDoors, type GardenGroupsBattle } from './gardenGroups';
 import { GARDEN_OPENING_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, openingShogunWalk, overTrigger } from './gardenOpening';
@@ -457,6 +458,7 @@ sim.events.on('gate', ({ fortId, closed, seal, closeIn }) =>
   seal ? world.setSealOpen?.(fortId) : closeIn !== undefined ? world.setGateClosing?.(fortId, closeIn, sim.time) : world.setGateClosed?.(fortId, closed),
 );
 const chars = components.createCharacterRenderer();
+let nextPeople: readonly UpcomingCharacter[] | undefined, toPrepare: readonly UpcomingCharacter[] | undefined;
 chars.init(stage.scene);
 chars.attach?.(sim.events, () => sim.time + stepDt); // teleport / abilityUsed: the Phase launch and the Fire release, for the player's pose
 await yieldFrame();
@@ -1188,6 +1190,10 @@ const hooks: LoopHooks = {
     if (sceneCompiled || !awaitingStart) {
       if (post) post.render(stage.renderer, stage.scene, stage.camera, visualTime);
       else stage.renderer.render(stage.scene, stage.camera);
+      // the garden's next people: their figures are built ahead, one a picture (six to eight at once held an entrance up for 45 to 55 ms on a phone)
+      const people = (garden as Partial<GardenGroupsBattle> | null)?.upcoming?.();
+      if (people !== nextPeople) toPrepare = nextPeople = people;
+      if (toPrepare && (chars as Partial<InkCharacterRenderer>).prepare?.(toPrepare, stage.renderer)) toPrepare = undefined;
     }
     // His feet that came down in this frame, as `chars.sync` posed them: his steps are heard then, not by a clock. No map (another renderer): by the events.
     const feet = stage.scene.userData.snowContacts as ReadonlyMap<number, readonly FootDown[]> | undefined;
