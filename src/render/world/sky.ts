@@ -31,7 +31,7 @@ export function skydome(b: Backdrop) {
     side: T.BackSide, depthWrite: false,
     uniforms: {
       ...(morning()?{reedLight:look!.enabled,daylight:look!.daylight.weights}:{}),
-      sun: { value: new T.Vector3().copy(b.sunDir).normalize() },
+      sun: { value: morning()?look!.skyKey:new T.Vector3().copy(b.sunDir).normalize() },
       accent: { value: new T.Color(b.accent) }, paper: { value: new T.Color(b.paper) },
     },
     vertexShader: `varying vec3 ray;
@@ -48,6 +48,16 @@ export function skydome(b: Backdrop) {
         ${morning()?`float dawn=reedLight?daylight.x:0.;
         col=mix(col,mix(vec3(1.,.484,.254),vec3(.305,.55,.856),smoothstep(.32,.78,d.y)),.83*dawn);
         col+=dawn*vec3(.23,.18,.12)*(1.-smoothstep(.001,.0045,abs(dist-.042)));
+        if(reedLight && daylight.y+daylight.z>0.) {
+          vec3 blue=mix(vec3(.54,.84,1.),vec3(.034,.315,.81),smoothstep(.01,.62,d.y));
+          vec3 apricot=mix(vec3(1.,.64,.18),vec3(1.,.307,.073),smoothstep(.13,.44,d.y));
+          apricot=mix(apricot,vec3(.72,.25,.253),smoothstep(.34,.61,d.y+.08*min(1.,dist)));
+          apricot=mix(apricot,vec3(.39,.257,.396),smoothstep(.68,.94,d.y));
+          float disc=1.-smoothstep(.041,.044,dist);
+          blue+=vec3(.83,.69,.47)*(disc+.45*exp(-dist*5.));
+          apricot+=vec3(.39,.89,.76)*disc+vec3(.34,.35,.095)*exp(-dist*3.6);
+          col+=(blue-col)*daylight.y+(apricot-col)*daylight.z;
+        }
         `:''}
         gl_FragColor=vec4(col,1.);
         #include <colorspace_fragment>

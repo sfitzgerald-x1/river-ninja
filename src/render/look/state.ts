@@ -67,6 +67,18 @@ export class Look {
   lut?:T.Data3DTexture;
   mood=new T.Vector3();
   sun=new T.Vector3();
+  // Ground contacts and character inks retain the original baked key. Share
+  // one live vector for the disc, cloud glare, shadow map and its receivers.
+  readonly skyKey=new T.Vector3();
+  aimSky(eye:T.Vector3){
+    const w=this.daylight.track(eye);
+    const key=this.skyKey.copy(this.sun);
+    if(this.enabled.value && w.y+w.z>0) {
+      // Keep the same bearing down the valley, moving from 73° to 12°.
+      key.y+=w.y*(3.27-key.y)+w.z*(.21-key.y);
+      key.normalize();
+    }
+  }
   readonly strength:{value:number};
   readonly emitters?:Emitters;
   constructor(readonly fx:ReturnType<typeof settings>,very=true) {
@@ -116,6 +128,7 @@ export class Look {
     this.daylight=new Daylight(this.level);
     signal.throwIfAborted();
     this.sun.copy(this.level.backdrop.sunDir).normalize();
+    this.skyKey.copy(this.sun);
     if(this.fx.probes||this.fx.ssr){
       this.banks=bakeBanks(this.level,this.fx.probes);
       if(this.banks){

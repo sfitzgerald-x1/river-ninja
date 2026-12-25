@@ -1038,7 +1038,10 @@ export class InkWorldRenderer implements WorldRenderer {
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[], projectiles?: readonly ProjectileView[]) {
     if(this.arriving) return; // nothing stands yet
-    if(look?.fx.shafts) look.daylight.track(camera.position);
+    if(look?.fx.shafts) {
+      look.aimSky(camera.position);
+      this.sunOffset.copy(look.skyKey).multiplyScalar(100);
+    }
     this.tracks?.update(camera.position,time,dt,actors);
     if(this.opening) {
       clock.value=time;
@@ -1082,7 +1085,7 @@ export class InkWorldRenderer implements WorldRenderer {
       near.visible = bounds.distanceToPoint(camera.position) < (near.visible ? 58 : 52);
       far.visible = !near.visible;
     }
-    if (this.grove?.update(camera, dt, actors, simDt, this.root.parent?.userData.pressed)) this.stems?.update(camera.position,camera.userData.overview);
+    if (this.grove?.update(camera, dt, actors, simDt, this.root.parent?.userData.pressed)) this.stems?.update(camera.position,camera.userData.overview,look?.fx.shafts ? look.skyKey : undefined);
     this.gardenTrees?.(camera.position,dt,actors);
     this.canes?.update(camera,dt,actors);
     this.sight.update(camera,dt,actors);

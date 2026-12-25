@@ -176,7 +176,7 @@ export const groveLight=`
       vec3 offset=hole.xyz-eye;
       vec2 delta=vec2(dot(offset,lateral),dot(offset,vertical));
       float radius=hole.w*mix(1.,1.34,strength);
-      if(first==20 && i<6 && depth<24.){
+      if((first==11 || (first==20 && i<6)) && depth<24.){
         // The same opening widens into a pool on the maple litter.
         float gap=length(delta-v*depth);
         maplePool=max(maplePool,fade*(1.-smoothstep(18.,24.,depth))
@@ -193,6 +193,7 @@ export const groveLight=`
       // These gains scale linear emission, before the display transfer.
       float lift=smoothstep(-1.8,0.,eye.y+ray.y*t-hole.y);
       float emission=cherry?mix(.05,.32,lift*lift):mix(.065,.72,smoothstep(-1.25,-.32,eye.y+ray.y*t-hole.y));
+      if(first==11) emission*=1.-smoothstep(.35,2.35,abs(axial));
       if(first>=20){
         // Waterfall spray and gate dust catch a shorter, softer cut.
         bool spray=first==20 && i>=6;

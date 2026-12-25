@@ -374,11 +374,11 @@ export class StemBatches {
     if(color) color.setXYZ(i,stem.bark,0-stem.profile,stem.frost ? 1 : stem.sightline ? -1-stem.soil : stem.soil);
   }
 
-  update(eye: T.Vector3, overview?: boolean) {
+  update(eye: T.Vector3, overview?: boolean, sun=this.direction) {
     const survey=surveyView(eye,overview);
     if(this.range.stale) for(let i=0;i<this.slots.length;i++) this.slots[i]?.fill(undefined);
     const runs=this.range.select(eye,survey);
-    const meshes = this.meshes, sun = this.direction;
+    const meshes = this.meshes;
     const ex = eye.x, ey = eye.y, ez = eye.z;
     for (let i=0; i<meshes.length; i++) meshes[i].count = 0;
     for(let j=0;j<runs.count;j++) {
