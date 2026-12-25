@@ -154,6 +154,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private balcony = false;
   /** True when the autumn Lady fights a player standing inside `battle.indoorRooms` (Captain 216bac90, Lead c9db3272). */
   private indoors = false;
+  /** Seconds refused for 'line'/'sight' while player is on the balcony; >= 1.5 s engages seekIndoorLine + indoorRaise (Lead 9f7e9383). */
+  private balconyLineLostFor = 0;
   /** Cached battle reference when this sorceress belongs to a battle with `acts` (looked up once, Lead ae52fff5 #3). */
   private seasonBattle: Battle | null = null;
   /** Sorted clear-flight spots from the last completed indoor search; rotated after each cast with zero new rays. */
@@ -990,7 +992,13 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     const inRoom = !!(battle?.sorceressCastsUp && battle.indoorRooms?.length && p?.alive() && battle.indoorRooms.some(b => boxContains(b, p.pos)));
     this.balcony = !!(battle?.sorceressCastsUp && battle.indoorRooms?.length && p?.alive() && !inRoom);
     this.indoors = inRoom;
-    if (!this.indoors) {
+    if (this.balcony && this.act === 'none' && (!this.seen || this.waiting === 'line' || this.waiting === 'sight')) {
+      this.balconyLineLostFor += dt;
+    } else if (!this.balcony || this.act === 'charge') {
+      this.balconyLineLostFor = 0;
+    }
+    const seekBalc = this.balcony && this.balconyLineLostFor >= 1.5;
+    if (!this.indoors && !seekBalc) {
       this.indoorSpots = [];
       this.indoorSpotIdx = 0;
       this.indoorWait = null;
@@ -1288,7 +1296,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       if (this.stood && ctx.physics.groundHeight(this.stood.x, this.stood.z, this.stood.y + 0.1).solid) return no('he is not on open ground');
     } else if (up) {
       // Only lights, and only at someone standing above her. `held` requires a live battle; edgeBetween checked his feet on its active ground.
-      if (this.stage !== 'ground' || !this.held || !battleOf(ctx.level, this.groupId)?.sorceressCastsUp || !p.view().grounded || (!this.indoors && p.pos.y <= this.pos.y)) return no('he is up there');
+      if (this.stage !== 'ground' || !this.held || !battleOf(ctx.level, this.groupId)?.sorceressCastsUp || !p.view().grounded || (!this.indoors && this.balconyLineLostFor < 1.5 && p.pos.y <= this.pos.y)) return no('he is up there');
     }
     if (d > SORCERESS.flees.beyond && this.leavesFor >= SORCERESS.flees.after) return no('he leaves');
     if (this.fortId !== undefined && bossHoldsAlliesAt(ctx, this.fortId)) return no('the boss holds');
@@ -1624,7 +1632,10 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     const due = this.due();
     if (due && this.tryCast(ctx, P)) return;
     if (this.upThere()) {
-      if (this.balcony) return this.takeWay(ctx, P, distXZ(this.pos, P), SORCERER.drift);
+      if (this.balcony) {
+        if (this.balconyLineLostFor >= 1.5) return this.seekIndoorLine(ctx, P);
+        return this.takeWay(ctx, P, distXZ(this.pos, P), SORCERER.drift);
+      }
       if (this.indoors) return this.seekIndoorLine(ctx, P);
       return this.go(null, 0);
     }
@@ -1634,7 +1645,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   /** Is there a clear line between her mirror, were she hovering at x / z, and a player standing at `P`? */
   /** Smooth extra hover height while seeking a clear doorway line into an elevated indoor room (0 everywhere else). */
   private indoorRaise(ctx: SimContext, x: number, z: number, py = this.stood?.y): number {
-    if (!this.indoors || py === undefined) return 0;
+    if ((!this.indoors && this.balconyLineLostFor < 1.5) || py === undefined) return 0;
     return clamp(py + 0.3 - (this.floor(ctx, x, z) + SORCERER.height), 0, 4.5);
   }
   private sees(ctx: SimContext, x: number, z: number, P: Vec3): boolean {
