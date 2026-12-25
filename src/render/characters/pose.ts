@@ -327,13 +327,24 @@ export class Rig {
     kind: CharacterKind,
     private variant?: Costume,
     geometry?: T.BufferGeometry,
+    reuse?: Rig,
   ) {
     if (variant === 'wisp') this.wisp = new Wisp();
     else if (kind === 'ninja' && variant !== 'heavy') this.ground = new GroundFit(variant ?? 'blade', geometry);
-    const { body, scene } = lib.instance();
+    // Reuse the expensive clone, bone texture and clip bindings, NOT the
+    // pose controllers, plant locks, blends or attack/ability histories.
+    if (reuse) {
+      reuse.mixer.stopAllAction();
+      reuse.mixer.time = 0;
+      for (const part of Object.values(reuse.parts)) {
+        if (part.name.startsWith('ink_')) part.removeFromParent();
+      }
+      lib.rewind(reuse.scene, reuse.body);
+    }
+    const { body, scene } = reuse ?? lib.instance();
     this.scene = scene;
     this.body = body;
-    this.mixer = new T.AnimationMixer(scene);
+    this.mixer = reuse?.mixer ?? new T.AnimationMixer(scene);
     this.boss = kind === 'shogun';
     this.master = this.boss && (!variant || variant === 'shogun');
     if (this.master) this.guard = new Guard();
@@ -457,6 +468,14 @@ export class Rig {
     }
     for (const key of ['bow', 'topString', 'bottomString', 'arrow'] as const) this.parts[key] = new T.Object3D();
     this.matrices = joints.map((j) => this.parts[j].matrixWorld);
+  }
+  // Create the common arrival bindings without playing anything. No pose,
+  // sim clock or world position exists until the first real view arrives.
+  prepare() {
+    for (const name of ['Idle_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop']) {
+      const clip = this.lib.clips.get(name);
+      if (clip) this.mixer.clipAction(clip);
+    }
   }
   private choose(v: CharacterView, right: boolean) {
     const a = v.anim;

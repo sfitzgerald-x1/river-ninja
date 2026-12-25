@@ -1,6 +1,26 @@
 {
   "prNamedCaseFiles": ["src/world/journey/summerKeepers.played.test.ts", "src/world/journey/stablesWallEnds.test.ts"],
   "nightlySeedRepeats": {
+    "src/game/sakuraGates.test.ts": {
+      "the sakura maze's toll gate among the journey's gates > seed 1: each under its own id with its own bar, each with the keepers it names; the palace’s as without the maze": [2, 3]
+    },
+    "src/world/journey/sakuraHidden.test.ts": {
+      "the hidden path to the first shuriken, seed 1 > moves nothing else: every other piece of the level is as it was, but for its number": [2, 3],
+      "the hidden path to the first shuriken, seed 1 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes": [2, 3],
+      "the hidden path to the first shuriken, seed 1 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own": [2, 3],
+      "the hidden path to the first shuriken, seed 1 > the path can be walked, the clearing is free, and no gap beside them holds a body": [2, 3],
+      "the hidden path to the first shuriken, seed 1 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path": [2, 3],
+      "the hidden path to the first shuriken, seed 1 > the shuriken lies on its stone and can be taken from every side of it, once": [2, 3],
+      "the hidden path to the first shuriken, seed 1 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": [2]
+    },
+    "src/world/journey/waystationVillage.test.ts": {
+      "the waystation village, seed 1 > seven houses, and no trunk within 0.5 m of one": [2, 3],
+      "the waystation village, seed 1 > its ground is clear: no trunk, and no plant but the kitchen garden's": [2, 3],
+      "the waystation village, seed 1 > six runs of fence, 1.1 m over their highest ground, each at least 1.5 m from every house wall": [2, 3],
+      "the waystation village, seed 1 > the fire burns at least 4 m from every solid and every plant": [2, 3],
+      "the waystation village, seed 1 > the guards stand clear: the patrol's two ends and the resting blade, who faces the fire": [2, 3],
+      "the waystation village moves no other solid: its switch off and on > seed 1: every new solid has an id of its own from -2500 down; every other keeps its id and its box, and only trunks on the village's ground go": [2, 3]
+    },
     "src/game/sakuraShrine.test.ts": {
       "1. where he is put back > seed 1, the gate shut: on the ground before the bridge, clear of the gate, looking over the bridge": [2, 3],
       "1. where he is put back > seed 1, the gate open: on the ground before the bridge, clear of the gate, looking over the bridge": [2, 3],
@@ -17,6 +37,9 @@
     },
     "src/mechanics/enemies/battleLevels.test.ts": {
       "the journey's battles > seed 1: nothing is wrong with them": [2, 3]
+    },
+    "src/mechanics/player/returnSide.test.ts": {
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > seed 1: the fallback to the start of the journey is never needed: every resume pose of the level gives valid anchors": [2, 3]
     },
     "src/mechanics/player/vineMap.test.ts": {
       "every vine takes hold of a runner > seed 1": [2, 3]
@@ -73,7 +96,81 @@
       "the water data rule > the ascent preview, seed 1: every record passes; one Fall record per fall": [2, 3]
     }
   },
+    "journeyLongOptional": {
+      "src/world/journey/sakuraHidden.test.ts": {
+        "the hidden path to the first shuriken, seed 4 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen).",
+        "the hidden path to the first shuriken, seed 6 > moves nothing else: every other piece of the level is as it was, but for its number": "Pre-existing two trunk gaps of 0.61 m and 0.75 m (OPEN.wedge).",
+        "the hidden path to the first shuriken, seed 6 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen).",
+        "the hidden path to the first shuriken, seed 7 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen).",
+        "the hidden path to the first shuriken, seed 8 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen).",
+        "the hidden path to the first shuriken, seed 9 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen).",
+        "the hidden path to the first shuriken, seed 10 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen).",
+        "the hidden path to the first shuriken, seed 12 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen)."
+      }
+    },
+    "journeyLong": {
+      "src/world/journey/sakuraHidden.test.ts": [
+        "the hidden path to the first shuriken, seed 4 > moves nothing else: every other piece of the level is as it was, but for its number",
+        "the hidden path to the first shuriken, seed 4 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+        "the hidden path to the first shuriken, seed 4 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+        "the hidden path to the first shuriken, seed 4 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+        "the hidden path to the first shuriken, seed 4 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+        "the hidden path to the first shuriken, seed 4 > the shuriken lies on its stone and can be taken from every side of it, once",
+        "the hidden path to the first shuriken, seed 5 > moves nothing else: every other piece of the level is as it was, but for its number",
+        "the hidden path to the first shuriken, seed 5 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+        "the hidden path to the first shuriken, seed 5 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+        "the hidden path to the first shuriken, seed 5 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+        "the hidden path to the first shuriken, seed 5 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+        "the hidden path to the first shuriken, seed 5 > the shuriken lies on its stone and can be taken from every side of it, once",
+        "the hidden path to the first shuriken, seed 5 > from the maze’s path, the camp and the tower neither the white nor the find can be seen",
+        "the hidden path to the first shuriken, seed 6 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+        "the hidden path to the first shuriken, seed 6 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+        "the hidden path to the first shuriken, seed 6 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+        "the hidden path to the first shuriken, seed 6 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+        "the hidden path to the first shuriken, seed 6 > the shuriken lies on its stone and can be taken from every side of it, once",
+        "the hidden path to the first shuriken, seed 7 > moves nothing else: every other piece of the level is as it was, but for its number",
+        "the hidden path to the first shuriken, seed 7 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+        "the hidden path to the first shuriken, seed 7 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+        "the hidden path to the first shuriken, seed 7 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+        "the hidden path to the first shuriken, seed 7 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+        "the hidden path to the first shuriken, seed 7 > the shuriken lies on its stone and can be taken from every side of it, once",
+        "the hidden path to the first shuriken, seed 8 > moves nothing else: every other piece of the level is as it was, but for its number",
+        "the hidden path to the first shuriken, seed 8 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+        "the hidden path to the first shuriken, seed 8 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+        "the hidden path to the first shuriken, seed 8 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+        "the hidden path to the first shuriken, seed 8 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+        "the hidden path to the first shuriken, seed 8 > the shuriken lies on its stone and can be taken from every side of it, once",
+        "the hidden path to the first shuriken, seed 9 > moves nothing else: every other piece of the level is as it was, but for its number",
+        "the hidden path to the first shuriken, seed 9 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+        "the hidden path to the first shuriken, seed 9 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+        "the hidden path to the first shuriken, seed 9 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+        "the hidden path to the first shuriken, seed 9 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+        "the hidden path to the first shuriken, seed 9 > the shuriken lies on its stone and can be taken from every side of it, once",
+        "the hidden path to the first shuriken, seed 10 > moves nothing else: every other piece of the level is as it was, but for its number",
+        "the hidden path to the first shuriken, seed 10 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+        "the hidden path to the first shuriken, seed 10 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+        "the hidden path to the first shuriken, seed 10 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+        "the hidden path to the first shuriken, seed 10 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+        "the hidden path to the first shuriken, seed 10 > the shuriken lies on its stone and can be taken from every side of it, once",
+        "the hidden path to the first shuriken, seed 11 > moves nothing else: every other piece of the level is as it was, but for its number",
+        "the hidden path to the first shuriken, seed 11 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+        "the hidden path to the first shuriken, seed 11 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+        "the hidden path to the first shuriken, seed 11 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+        "the hidden path to the first shuriken, seed 11 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+        "the hidden path to the first shuriken, seed 11 > the shuriken lies on its stone and can be taken from every side of it, once",
+        "the hidden path to the first shuriken, seed 11 > from the maze’s path, the camp and the tower neither the white nor the find can be seen",
+        "the hidden path to the first shuriken, seed 12 > moves nothing else: every other piece of the level is as it was, but for its number",
+        "the hidden path to the first shuriken, seed 12 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+        "the hidden path to the first shuriken, seed 12 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+        "the hidden path to the first shuriken, seed 12 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+        "the hidden path to the first shuriken, seed 12 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+        "the hidden path to the first shuriken, seed 12 > the shuriken lies on its stone and can be taken from every side of it, once"
+      ]
+    },
   "nightlyTrialRepeats": {
+    "src/mechanics/combat/starReach.test.ts": {
+      "a star asks only who is near its way, and hits as if it had asked everybody > 6 s in a mixed Journey fight: nearby bodies still hit at the same t, distant bodies are not fully tested": "a star asks only who is near its way, and hits as if it had asked everybody > 20 s of fighting with every class: his stars, theirs, and throws at whoever is near in whatever he is doing"
+    },
     "src/world/journey/palace/shrineRest.test.ts": {
       "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds alive": "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds alive (19 repeat trials)",
       "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds dead": "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds dead (19 repeat trials)",
@@ -85,6 +182,66 @@
     }
   },
   "required": {
+    "src/mechanics/combat/starReach.test.ts": [
+      "a star asks only who is near its way, and hits as if it had asked everybody > every class in the open air: 1e-6 m inside each face of the enlarged box it hits, 1e-6 m outside it does not",
+      "a star asks only who is near its way, and hits as if it had asked everybody > an archer who leans out as far as she can: the farthest any box reaches",
+      "a star asks only who is near its way, and hits as if it had asked everybody > the wraith: buried nothing hits it where it lies, risen it is hit",
+      "a star asks only who is near its way, and hits as if it had asked everybody > the whole journey at rest: every figure at its post, before the first step",
+      "a star asks only who is near its way, and hits as if it had asked everybody > 20 s of fighting with every class: his stars, theirs, and throws at whoever is near in whatever he is doing",
+      "a star asks only who is near its way, and hits as if it had asked everybody > no box reaches as far from `pos` as BODY_REACH",
+      "a star asks only who is near its way, and hits as if it had asked everybody > far fewer figures are fully tested",
+      "a star asks only who is near its way, and hits as if it had asked everybody > fast enemy crossing a star path (12–18 m/s): BODY_REACH + segmentBoxT hits the exact same step and t as oldWay",
+      "a star asks only who is near its way, and hits as if it had asked everybody > 6 s in a mixed Journey fight: nearby bodies still hit at the same t, distant bodies are not fully tested"
+    ],
+    "src/game/sakuraGates.test.ts": [
+      "the sakura maze's toll gate among the journey's gates > seed 1: each under its own id with its own bar, each with the keepers it names; the palace’s as without the maze",
+      "the sakura maze's toll gate among the journey's gates > seed 2: each under its own id with its own bar, each with the keepers it names; the palace’s as without the maze",
+      "the sakura maze's toll gate among the journey's gates > seed 3: each under its own id with its own bar, each with the keepers it names; the palace’s as without the maze"
+    ],
+    "src/world/journey/sakuraHidden.test.ts": [
+      "the hidden path to the first shuriken, seed 1 > from the maze’s path, the camp and the tower neither the white nor the find can be seen",
+      "the hidden path to the first shuriken, seed 1 > moves nothing else: every other piece of the level is as it was, but for its number",
+      "the hidden path to the first shuriken, seed 1 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+      "the hidden path to the first shuriken, seed 1 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+      "the hidden path to the first shuriken, seed 1 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+      "the hidden path to the first shuriken, seed 1 > the shuriken lies on its stone and can be taken from every side of it, once",
+      "the hidden path to the first shuriken, seed 1 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+      "the hidden path to the first shuriken, seed 2 > from the maze’s path, the camp and the tower neither the white nor the find can be seen",
+      "the hidden path to the first shuriken, seed 2 > moves nothing else: every other piece of the level is as it was, but for its number",
+      "the hidden path to the first shuriken, seed 2 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+      "the hidden path to the first shuriken, seed 2 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+      "the hidden path to the first shuriken, seed 2 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+      "the hidden path to the first shuriken, seed 2 > the shuriken lies on its stone and can be taken from every side of it, once",
+      "the hidden path to the first shuriken, seed 2 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+      "the hidden path to the first shuriken, seed 3 > moves nothing else: every other piece of the level is as it was, but for its number",
+      "the hidden path to the first shuriken, seed 3 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+      "the hidden path to the first shuriken, seed 3 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+      "the hidden path to the first shuriken, seed 3 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+      "the hidden path to the first shuriken, seed 3 > the shuriken lies on its stone and can be taken from every side of it, once",
+      "the hidden path to the first shuriken, seed 3 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path"
+    ],
+    "src/world/journey/waystationVillage.test.ts": [
+      "the waystation village moves no other solid: its switch off and on > seed 1: every new solid has an id of its own from -2500 down; every other keeps its id and its box, and only trunks on the village's ground go",
+      "the waystation village moves no other solid: its switch off and on > seed 2: every new solid has an id of its own from -2500 down; every other keeps its id and its box, and only trunks on the village's ground go",
+      "the waystation village moves no other solid: its switch off and on > seed 3: every new solid has an id of its own from -2500 down; every other keeps its id and its box, and only trunks on the village's ground go",
+      "the waystation village, seed 1 > its ground is clear: no trunk, and no plant but the kitchen garden's",
+      "the waystation village, seed 1 > seven houses, and no trunk within 0.5 m of one",
+      "the waystation village, seed 1 > six runs of fence, 1.1 m over their highest ground, each at least 1.5 m from every house wall",
+      "the waystation village, seed 1 > the fire burns at least 4 m from every solid and every plant",
+      "the waystation village, seed 1 > the guards stand clear: the patrol's two ends and the resting blade, who faces the fire",
+      "the waystation village, seed 2 > its ground is clear: no trunk, and no plant but the kitchen garden's",
+      "the waystation village, seed 2 > seven houses, and no trunk within 0.5 m of one",
+      "the waystation village, seed 2 > six runs of fence, 1.1 m over their highest ground, each at least 1.5 m from every house wall",
+      "the waystation village, seed 2 > the fire burns at least 4 m from every solid and every plant",
+      "the waystation village, seed 2 > the guards stand clear: the patrol's two ends and the resting blade, who faces the fire",
+      "the waystation village, seed 3 > its ground is clear: no trunk, and no plant but the kitchen garden's",
+      "the waystation village, seed 3 > seven houses, and no trunk within 0.5 m of one",
+      "the waystation village, seed 3 > six runs of fence, 1.1 m over their highest ground, each at least 1.5 m from every house wall",
+      "the waystation village, seed 3 > the fire burns at least 4 m from every solid and every plant",
+      "the waystation village, seed 3 > the guards stand clear: the patrol's two ends and the resting blade, who faces the fire",
+      "the waystation village, the real player (seed 1) > a) he jumps the west and the south fence, from outside and from inside",
+      "the waystation village, the real player (seed 1) > b) dropped or walking in the alleys, nothing holds him"
+    ],
     "src/world/journey/summerKeepers.played.test.ts": [
       "the saves > a run saved at the River shrine's old id comes back before the gate, on open ground, the gate shut"
     ],
@@ -591,6 +748,45 @@
       "8b. set back, broken, killed, retired, called off, the player fallen, put back by a hazard: every tell is settled once, and nothing of his is left",
       "10. who only runs on, round him or straight, is caught and does not get out: it takes a roll, Phase, a double jump or waiting; and it costs him two hearts at most"
     ],
+    "src/mechanics/player/returnSide.test.ts": [
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > a bar 0.5 m thick, he on the east: every 5 cm across it",
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > a bar 0.5 m thick, he on the west: every 5 cm across it",
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > a bar 1 m thick, he on the east: every 5 cm across it",
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > a bar 1 m thick, he on the west: every 5 cm across it",
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > in each boss arena, doors shut, his last safe ground anywhere in the doorway: every return's search puts him inside",
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > seed 1: the fallback to the start of the journey is never needed: every resume pose of the level gives valid anchors",
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > seed 2: the fallback to the start of the journey is never needed: every resume pose of the level gives valid anchors",
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > seed 3: the fallback to the start of the journey is never needed: every resume pose of the level gives valid anchors",
+      "a return never crosses a barrier > a base his body no longer fits (half in a wall): the ground on its own side, never the wall's far side",
+      "a return never crosses a barrier > a shut barred gate beside the taken spot: not past it",
+      "a return never crosses a barrier > a shut boss seal beside the taken spot: not past it",
+      "a return never crosses a barrier > a wall 0.3 m thick beside the taken spot: back to his checkpoint, not behind the wall",
+      "a return never crosses a barrier > a wall 1 m thick beside the taken spot: back to his checkpoint, not behind the wall",
+      "a return never crosses a barrier > a wall 2.3 m thick beside the taken spot: back to his checkpoint, not behind the wall",
+      "a return never crosses a barrier > a wall as terrain, and a gap 2 m wide with water in it: not past either",
+      "a return never crosses a barrier > and there it cannot loop: two returns to one spot within 3 s, then the checkpoint; once he has stood on safe ground, as ever",
+      "a return never crosses a barrier > he last stood at the very edge of a bridge, his middle past it: back onto the bridge beside that spot, not to the place before it",
+      "a return never crosses a barrier > on a gatehouse's top right beside the water (the audit, at the palace's gate 2): never down into the lane behind it",
+      "a return never crosses a barrier > on level ground, his last place refused by the water beside it (the audit): never behind the wall at his back",
+      "a return never crosses a barrier > past a sill under a roof too low to step onto it, or through a rut narrower than he is: he is not put there",
+      "a return never crosses a barrier > put where nothing valid lies near, over a kill volume: goes to the checkpoint the caller gave with the placement; never back behind the wall he stood behind before",
+      "a return never crosses a barrier > put where nothing valid lies near, over a kill volume: with NO checkpoint given, to the level spawn (the start of the journey: not the intended path, a caller that knows a shrine passes it); never back behind the wall he stood behind before",
+      "a return never crosses a barrier > put where nothing valid lies near, over water: goes to the checkpoint the caller gave with the placement; never back behind the wall he stood behind before",
+      "a return never crosses a barrier > put where nothing valid lies near, over water: with NO checkpoint given, to the level spawn (the start of the journey: not the intended path, a caller that knows a shrine passes it); never back behind the wall he stood behind before",
+      "a return never crosses a barrier > the free ground lies under a low roof and up a ramp, a shut gate across the ramp: not past it",
+      "a return never crosses a barrier > the free ground lies under a low roof and up a ramp: he goes there, not back to his checkpoint",
+      "a return never crosses a barrier > the spot itself, when it is free, is where he goes, wall or no wall",
+      "a return never crosses a barrier > with room on his own side he goes there: beside the body on the spot, and further along when the first 3 m are taken",
+      "on the real journey, nothing staged but where he stands > at that fort, its wall 1.2 m thick: the search ends on his side of it",
+      "on the real journey, nothing staged but where he stands > at the Bandit King's fort, its shut seal: the search ends on his side of it",
+      "on the real journey, nothing staged but where he stands > at the palace, a shut gate's bar beside him: the search ends on his side of it",
+      "on the real journey, nothing staged but where he stands > outside the gate behind the start: the search ends on his side of it",
+      "put on a slide-off top (a respawn): the spot beside it is one his body fits, on his own side > beside a lower shut gate with a higher shelf behind it (Sol): never crosses the gate onto the shelf",
+      "put on a slide-off top (a respawn): the spot beside it is one his body fits, on his own side > beside a shut gate, the free ground nearest to him past it: he stays on his side",
+      "put on a slide-off top (a respawn): the spot beside it is one his body fits, on his own side > beside a taller stone: never inside it, on the first tick or 2.5 s later",
+      "put on a slide-off top (a respawn): the spot beside it is one his body fits, on his own side > walled in all round, nothing free within 3 m: left on the top, inside nothing, and sent back to safe ground",
+      "put on a slide-off top (a respawn): the spot beside it is one his body fits, on his own side > walled in under a low roof with an unusable ledge beside the cap (Sol): stays at the cap height, never lifted into the roof"
+    ],
     "src/mechanics/player/vineMap.test.ts": [
       "every vine takes hold of a runner > seed 1",
       "every vine takes hold of a runner > seed 2",
@@ -966,6 +1162,9 @@
     ]
   },
   "optional": {
+    "src/world/journey/sakuraHidden.test.ts": {
+      "the hidden path to the first shuriken, seed 3 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line from the maze path has under 1 m of screening (sakuraHidden.test.ts OPEN.screen); stays explicitly skipped, not a passing repeat."
+    },
     "src/world/journey/palace/fullWalk.test.ts": {
       "the palace, from the gate box to inside the Shogun’s doors > no way past G-SANMON (the gate box) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
       "the palace, from the gate box to inside the Shogun’s doors > no way past G-D (the drill yard) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",

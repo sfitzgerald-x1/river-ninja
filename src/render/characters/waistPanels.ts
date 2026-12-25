@@ -63,6 +63,9 @@ export class WaistPanels {
     }
   }
 
+  reset() {
+    for (const panel of this.panels) panel.angle = panel.speed = 0;
+  }
   update(parts: Rig['parts'], dt: number) {
     const hips = parts.hips.matrixWorld;
     this.normalMatrix.getNormalMatrix(hips);

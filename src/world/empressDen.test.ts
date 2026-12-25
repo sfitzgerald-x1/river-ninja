@@ -95,18 +95,30 @@ describe("the den's clearing", () => {
     expect(caps(off).length, "the Ronin ledge's stones").toBeGreaterThan(0);
     expect(caps(on), "the Ronin ledge's stones").toEqual(caps(off));
     const [was, now] = [off, on].map((l) => l.solids.filter((s) => !cap(s)));
-    const has = new Map(now.map((s) => [s.id, s]));
-    const gone = was.filter((s) => !has.has(s.id));
-    const ids = new Set(was.map((s) => s.id));
-    const added = now.filter((s) => !ids.has(s.id));
-    const other = was.filter((s) => has.has(s.id) && has.get(s.id)!.tag !== s.tag);
-    for (const s of gone) if (s.tag !== 'trunk' && !(s.material === 'rock' && (s.tag === undefined || s.tag === 'rock'))) bad.push(`${s.tag} #${s.id} is gone`);
-    for (const { id, tag, box: { min: p, max: q } } of gone) if (Math.hypot(Math.max(p.x - D.x, 0, D.x - q.x), Math.max(p.z - D.z, 0, D.z - q.z)) > D.out + t.cellSize * Math.SQRT2) bad.push(`${tag ?? 'rock'} #${id} is gone, off the clearing`);
-    // (every piece off the clearing is the same one under the same number, whole: also the palace's, which are numbered after the woods')
+    // Compare non-clearing solids by geometry, material, tag and flags (ignoring positive id shifts when trunks/rocks on the clearing are removed)
     const offIts = ({ box: { min: p, max: q } }: Solid) => Math.hypot(Math.max(p.x - D.x, 0, D.x - q.x), Math.max(p.z - D.z, 0, D.z - q.z)) > D.out + t.cellSize * Math.SQRT2;
-    const changed = was.filter((s) => offIts(s) && has.has(s.id) && JSON.stringify(has.get(s.id)) !== JSON.stringify(s));
-    if (changed.length) bad.push(`${changed.length} pieces off the clearing have changed, the first ${changed[0].tag ?? changed[0].material} #${changed[0].id}`);
-    if (added.length || other.length) bad.push(`ids moved: ${added.length} new, ${other.length} mean another piece`);
+    const key = (s: Solid) => JSON.stringify({ ...s, id: 0 });
+    const count = (list: Solid[]) => {
+      const m = new Map<string, { n: number; s: Solid }>();
+      for (const s of list) { const k = key(s); const e = m.get(k); if (e) e.n++; else m.set(k, { n: 1, s }); }
+      return m;
+    };
+    const [offWas, offNow] = [count(was.filter(offIts)), count(now.filter(offIts))];
+    const goneOff: Solid[] = [], addedOff: Solid[] = [];
+    for (const [k, { n, s }] of offWas) { const d = n - (offNow.get(k)?.n ?? 0); for (let i = 0; i < d; i++) goneOff.push(s); }
+    for (const [k, { n, s }] of offNow) { const d = n - (offWas.get(k)?.n ?? 0); for (let i = 0; i < d; i++) addedOff.push(s); }
+    for (const s of goneOff) bad.push(`${s.tag ?? s.material} #${s.id} is gone or changed off the clearing`);
+    for (const s of addedOff) bad.push(`${s.tag ?? s.material} #${s.id} was added off the clearing`);
+    const [inWas, inNow] = [count(was.filter((s) => !offIts(s))), count(now.filter((s) => !offIts(s)))];
+    const gone: Solid[] = [];
+    for (const [k, { n, s }] of inWas) { const d = n - (inNow.get(k)?.n ?? 0); for (let i = 0; i < d; i++) gone.push(s); }
+    // heart-well & heart-well-roof sit on the clearing's flattened terrain, so their y moves with the clearing; verify they still stand at the same x,z
+    const wellXZ = (s: Solid) => `${s.tag}:${s.box.min.x},${s.box.min.z},${s.box.max.x},${s.box.max.z}`;
+    const nowWells = new Set(now.filter((s) => !offIts(s) && (s.tag === 'heart-well' || s.tag === 'heart-well-roof')).map(wellXZ));
+    for (const s of gone) {
+      if ((s.tag === 'heart-well' || s.tag === 'heart-well-roof') && nowWells.has(wellXZ(s))) continue;
+      if (s.tag !== 'trunk' && !(s.material === 'rock' && (s.tag === undefined || s.tag === 'rock'))) bad.push(`${s.tag} #${s.id} is gone`);
+    }
     if (LAST.cleared?.structures.length) bad.push(`built pieces on it: ${LAST.cleared.structures.join(', ')}`);
     for (const e of on.spawns.enemies) if (Math.hypot(e.pos.x - D.x, e.pos.z - D.z) < 22 && Math.abs(e.pos.y - b.height(e.pos.x, e.pos.z)) > 0.6) bad.push(`an enemy at (${e.pos.x.toFixed(0)}, ${e.pos.z.toFixed(0)}) is not on the ground`);
     console.log(`DEN seed ${seed}: ${cells} vertices, down ≤ ${down.toFixed(1)}, up ≤ ${up.toFixed(1)}; steepest within 13 m, off the bank, ${steep.toFixed(1)}°; new places to stand over the cliff's foot: ${fresh}; ${gone.length} trees and rocks and ${LAST.cleared?.decor ?? 0} plants gone`);

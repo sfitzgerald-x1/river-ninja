@@ -5,10 +5,12 @@ import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type Action, type Battle, type EnemySpawn, type HitKind, type InputState, type Level, type Solid } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { angleDiff, box3, dirFromYawPitch, distXZ, rightFromYaw, type Vec3 } from '../../core/math';
+import { terrainFromFn } from '../../core/terrain';
 import { arena, flatLevel, solid } from '../archer/testkit';
 import { NinjaActor, squadFor } from '../enemies';
 import { Battles } from '../enemies/battle';
-import { battleProblems, standsBy } from '../shared/battle';
+import { navFor } from '../enemies/nav';
+import { battleProblems, inArena, setActiveActGround, setArrivedInAct, standsBy } from '../shared/battle';
 import { deliverHit, makeHit, type MechanicsHitInfo } from '../shared/damage';
 import type { EnemyActor } from '../shared/enemy';
 import { fireField } from '../shared/fire';
@@ -24,8 +26,8 @@ type Rules = Partial<Omit<Battle, 'groupId' | 'gap'>>;
 const P = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
 const sp = (id: number, x: number, z: number, cls: 'wanderer' | 'blade', extra: Partial<EnemySpawn> = {}): EnemySpawn => ({ id, kind: 'ninja', class: cls, pos: P(x, z), yaw: PI, groupId: G, ...extra });
 
-function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0), solids: Solid[] = []) {
-  const level: Level = { ...flatLevel(solids), ...(rules ? { battles: [{ groupId: G, gap: GAP, ...rules }] } : {}) };
+function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0), solids: Solid[] = [], more: Partial<Level> = {}, runner = true) {
+  const level: Level = { ...flatLevel(solids), ...more, ...(rules ? { battles: [{ groupId: G, gap: GAP, ...rules }] } : {}) };
   level.spawns = { ...level.spawns, enemies };
   const w = arena(enemies, he, { level });
   const r = w.enemies.filter((e): e is WandererActor => e instanceof WandererActor);
@@ -33,7 +35,7 @@ function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0), s
   const thrownBy = new Map<number, number>();
   w.sim.events.on('throw', (e) => void thrownBy.set(e.projectileId, e.ownerId));
   const f = {
-    w, r, reds: w.blades, b: new Battles(level),
+    w, r, reds: w.blades, b: new Battles(runner ? level : { ...level, battles: [] }), // (without the runner the row itself says which act is open and who has arrived)
     he: { ...he }, swing: false, look: (): Vec3 => r[0].pos, seen: scriptedInput(),
     /** The camera's tilt, radians up. */
     pitch: 0,
@@ -775,5 +777,168 @@ describe('THE WAITING RONIN', () => {
     // (fails without his entry in BATTLE_READY)
     const f = build([sp(S, 0, 8, 'wanderer'), sp(7802, 4, 9, 'blade')], { standBy: [{ id: S, fallen: 1 }] });
     expect(battleProblems(f.w.sim.level)).toEqual([]);
+  });
+});
+
+describe('ACTS-SCOPED BRIDGE & PERCH THROW (Lead 43278862)', () => {
+  // (acts without a `ground`: the runner's garden, which would make people wait, needs one. The ronin asks for `acts` alone)
+  const ACTS: Rules = { acts: [{}] };
+  const S = 7801;
+  const wall = (x0: number, z0: number, x1: number, z1: number, top: number) => solid(box3(x0, 0, z0, x1, top, z1), 'stone', { slideTop: true });
+  const RISE = 0.35, TREAD = 1.5, STEPS = 6, TOP = RISE * (STEPS + 1);
+  /** (`hollow`: the deck is a slab 0.3 m thick with room under it, not a block) */
+  const bridge = (hollow = false): Solid[] => [
+    solid(box3(-20, -1, -20, 25, 0, 30)),
+    ...Array.from({ length: STEPS }, (_, i) => solid(box3((STEPS - 1 - i) * TREAD, 0, -2, (STEPS - i) * TREAD, RISE * (i + 1), 2))),
+    solid(box3(-4, hollow ? TOP - 0.3 : 0, -2, 0, TOP, 14)),
+    wall(7.5, 2, 9, 2.4, 0.95), wall(0, 2, 7.5, 2.4, 6), wall(-4.4, -2.4, 9, -2, 6),
+    wall(0, 2.4, 0.4, 14.4, 2.9), wall(-4.4, 14, 0, 14.4, 2.9), wall(-4.4, -2, -4, 14, 2.9),
+  ];
+  it('a bridge the planner does not know: in acts he walks up its ramp by the walk links, within 8 s; without acts the graph is never asked', () => {
+    // (fails without walkLinks: he holds off below. The terrain lies 6 m under the basin's slab, so the planner, which knows floors up to 4.5 m over
+    // it, has none here. Treads of 0.35 m, x 9 down to 0, then the deck, round the corner to the player. The solids beside ramp and deck leave no
+    // room to hop or climb up from the slab, nobody stands on them (slideTop), and those along the deck hide him from the ronin's straight way)
+    const cross = (rules: Rules) => {
+      WandererActor.resetNavFallbacks();
+      const f = build([sp(S, 10.3, 0, 'wanderer', { yaw: Math.atan2(-12.3, 11.5) })], rules, P(-2, 11.5, TOP), bridge(), { terrain: terrainFromFn(-80, -80, 1, 161, 161, () => -6) });
+      expect(f.r[0].pos.y, 'he starts in the basin').toBeCloseTo(0, 1);
+      f.w.alertAll();
+      return { up: f.run(8, () => f.r[0].view().grounded && f.r[0].pos.y >= TOP - 0.05), n: WandererActor.navFallbacks };
+    };
+    try {
+      const on = cross(ACTS), off = cross({});
+      expect(on.n, 'ways by the graph').toBeGreaterThan(0);
+      expect(on.up, 'on the deck').toBe(true);
+      expect(off, 'without acts').toEqual({ up: false, n: 0 });
+    } finally {
+      WandererActor.resetNavFallbacks();
+    }
+  });
+  /** The player on a perch 3 m high, the ronin 11 m off below it, and a mate up there who does nothing but what the row says of him. */
+  const perched = (rules: Rules, awareness: 'alert' | 'unaware' = 'alert') => {
+    const f = build([sp(S, 0, 11, 'wanderer'), sp(7802, 1.6, 0, 'blade', { pos: P(1.6, 0, 3) })], rules, P(0, 0, 3), [solid(box3(-2.3, 0, -1.2, 2.3, 3, 1.2))]);
+    const red = f.reds[0], view = red.view.bind(red), mate = { warns: false };
+    red.update = () => {};
+    red.awareness = () => awareness;
+    red.view = () => ({ ...view(), telegraph: mate.warns ? 'slash' : undefined });
+    f.r[0].notice(f.w.ctx(), { ...f.w.player.pos }, 'group');
+    return { f, mate, thrown: () => f.w.events('enemyTelegraph', (p) => p.enemyId === S && p.kind === 'throw').map((e) => e.time) };
+  };
+  it('the player on a perch, an alert mate beside him: in acts only a warning of the mate, open or up to 2 s old, holds the shuriken back; without acts his being there does', () => {
+    // (the first part fails without the rule of acts in mayThrow: he never throws; the second without `mateWarnAt`: he throws as the warning ends)
+    const idle = perched(ACTS);
+    expect(idle.f.run(4, () => idle.thrown().length > 0), 'in acts, the mate idle: he throws').toBe(true);
+
+    const busy = perched(ACTS);
+    busy.mate.warns = true;
+    busy.f.run(5);
+    expect(busy.thrown(), 'the warning open').toEqual([]);
+    const ended = busy.f.w.sim.time;
+    busy.mate.warns = false;
+    expect(busy.f.run(4, () => busy.thrown().length > 0), 'the warning long over: he throws').toBe(true);
+    expect(busy.thrown()[0] - ended, 's after the warning').toBeGreaterThanOrEqual(2 - 2 * FIXED_DT);
+
+    const plain = perched({});
+    plain.f.run(8);
+    expect(plain.thrown(), 'without acts, the mate idle but alert').toEqual([]);
+    const alone = perched({}, 'unaware');
+    expect(alone.f.run(4, () => alone.thrown().length > 0), 'without acts, the mate unaware: it was he who held it back').toBe(true);
+  });
+  it('walkLinks defers while a red ninja holds the shared nav search: 12 reds beside the ronin all finish their searches and the ronin still climbs', () => {
+    WandererActor.resetNavFallbacks();
+    const reds = Array.from({ length: 12 }, (_, i) => sp(7810 + i, 8 + (i % 4) * 1.2, -3 + Math.floor(i / 4) * 1.5, 'blade'));
+    const f = build([sp(S, 10.3, 0, 'wanderer', { yaw: Math.atan2(-12.3, 11.5) }), ...reds], ACTS, P(-2, 11.5, TOP), bridge(), { terrain: terrainFromFn(-80, -80, 1, 161, 161, () => -6) });
+    f.w.alertAll();
+    const nav = navFor(f.w.sim.physics);
+    let cleared = 0;
+    const origRoute = nav.route.bind(nav);
+    nav.route = (...args: Parameters<typeof nav.route>) => {
+      if (nav.pendingAsker(f.w.sim.time) !== -1) cleared++;
+      return origRoute(...args);
+    };
+    try {
+      const up = f.run(10, () => f.r[0].view().grounded && f.r[0].pos.y >= TOP - 0.05 && f.reds.every((r) => r.pos.y >= TOP - 0.5));
+      expect(cleared, 'nav.route never called while a red holds pending').toBe(0);
+      expect(WandererActor.navFallbacks, 'ronin still took walkLinks once free').toBeGreaterThan(0);
+      expect(f.r[0].pos.y, 'ronin climbed onto the deck').toBeGreaterThanOrEqual(TOP - 0.05);
+      expect(f.reds.filter((r) => r.pos.y >= TOP - 0.5).length, 'all 12 reds reached the deck').toBe(12);
+      void up;
+    } finally {
+      WandererActor.resetNavFallbacks();
+    }
+  });
+
+  // THE ARENA (the Lead, 25 Dec): the open act's ground is x -10..10, its strip ends at x 14, and beyond it the next act's ground is still ground of
+  // the battle, so that nothing but the arena holds him at 14
+  const ACT = box3(-10, -5, -10, 10, 30, 10), NEXT = box3(10, -5, -10, 40, 30, 10), STRIP = 4, END = ACT.max.x + STRIP;
+  const quarters = (id: number, at: Vec3, he: Vec3, arrived = true): Fight => {
+    const f = build([sp(id, at.x, at.z, 'wanderer')], { ground: [ACT, NEXT], strip: STRIP, acts: [{ ground: [ACT] }, { ground: [NEXT] }] }, he, [], {}, false);
+    setActiveActGround(f.w.sim.physics, G, [ACT]);
+    if (arrived) setArrivedInAct(f.w.sim.physics, G, new Set([id]));
+    return f;
+  };
+  it('the player on the outer edge of the strip for 30 s: he never leaves it, and warns and lands at least as often as one the arena does not hold, 4 pairs', () => {
+    const fight = (id: number, arrived: boolean) => {
+      const f = quarters(id, P(4, 0), P(END - 0.05, 0), arrived), r = f.r[0];
+      let out = 0;
+      f.w.alertAll();
+      f.run(30, () => void (out += Math.abs(r.pos.x) > END + 1e-6 || Math.abs(r.pos.z) > END + 1e-6 ? 1 : 0));
+      return { out, warned: f.tells(id).length, landed: f.w.events('hit', (p) => p.attackerId === id && p.targetId === f.w.player.id).length };
+    };
+    const held = { warned: 0, landed: 0 }, free = { out: 0, warned: 0, landed: 0 };
+    for (let k = 0; k < 4; k++) {
+      const a = fight(S + k * 10, true), b = fight(S + k * 10, false);
+      expect(a.out, `pair ${k}: steps beyond the strip`).toBe(0);
+      held.warned += a.warned;
+      held.landed += a.landed;
+      free.out += b.out;
+      free.warned += b.warned;
+      free.landed += b.landed;
+    }
+    expect(free.out, 'the control: without the arena he goes out there').toBeGreaterThan(0);
+    expect(free.landed, 'the control: he lands').toBeGreaterThan(0);
+    expect(held.warned, 'warnings').toBeGreaterThanOrEqual(free.warned);
+    expect(held.landed, 'hits').toBeGreaterThanOrEqual(free.landed);
+  });
+  it('set 3 m beyond the strip, the player beside him out there or just inside its edge: no warning out there, and back within 3 s, 8 runs', () => {
+    // (beside him the player is in his cut's reach, where `comeIn` leaves it to `combat`)
+    for (let k = 0; k < 8; k++) {
+      const id = S + k * 10, f = quarters(id, P(6, 0), P(END - 0.5, 0)), r = f.r[0], why = `run ${k}`;
+      const inside = () => inArena(f.w.sim.physics, r, r.pos.x, r.pos.z, r.pos.y);
+      f.w.alertAll();
+      f.run(0.6 + k * 0.2);
+      expect(f.run(6, () => r.debug().action === 'none' && r.view().grounded), `${why}: between two attacks`).toBe(true);
+      Object.assign(r.pos, P(END + 3, 0));
+      Object.assign(f.he, k % 2 ? P(END - 0.1, 1.5) : P(END + 3, 1.8));
+      Object.assign(f.w.player.pos, f.he);
+      f.w.alertAll(); // (he knows where the player is, across the edge too)
+      expect(inside(), `${why}: he is out`).toBe(false);
+      let begun = 0, n = f.tells(id).length;
+      const back = f.run(3, () => {
+        const m = f.tells(id).length;
+        begun += m - n; // (the step on which he comes in counts too: it was decided out there)
+        n = m;
+        return inside();
+      });
+      expect(begun, `${why}: warnings out there`).toBe(0);
+      expect(back, `${why}: back within 3 s`).toBe(true);
+    }
+  });
+  it('on the deck, the player right under him: down the ramp by the walk links, within 8 s, whether the planner knows the floor below or not', () => {
+    // (terrain 6 m under the slab: the planner has no floor there. 0.1 m under it: it has one, takes him for standing on it, and would call him arrived)
+    try {
+      for (const land of [-6, -0.1]) {
+        WandererActor.resetNavFallbacks();
+        const f = build([sp(S, -1.3, 0, 'wanderer', { pos: P(-1.3, 0, TOP) })], ACTS, P(-1, 0), bridge(true), { terrain: terrainFromFn(-80, -80, 1, 161, 161, () => land) }), r = f.r[0], why = `terrain at ${land}`;
+        expect(r.pos.y, `${why}: he starts on the deck`).toBeCloseTo(TOP, 1);
+        expect(distXZ(r.pos, f.w.player.pos), `${why}: m from the player, seen from above`).toBeLessThanOrEqual(0.5);
+        // (told again and again where the player is, as the garden's runner does: through the deck he sees nobody)
+        const down = f.run(8, () => (f.w.alertAll(), r.view().grounded && r.pos.y <= 0.5));
+        expect(WandererActor.navFallbacks, `${why}: ways by the graph`).toBeGreaterThan(0);
+        expect(down, `${why}: down`).toBe(true);
+      }
+    } finally {
+      WandererActor.resetNavFallbacks();
+    }
   });
 });

@@ -232,6 +232,12 @@ export interface RayHit {
 const CELL = 4;
 /** Zone broad-phase cell (m): zones are few and large (rivers, groves, arenas) next to thousands of solids. */
 const ZONE_CELL = 8;
+/** River squares (m); how far from the origin water may lie for them, and how many may be visited to file a level's rivers.
+ *  A level past either has no squares: every river is asked for every point. */
+const WATER_CELL = 8;
+const WATER_FAR = 1e5;
+const WATER_MOST = 1 << 18;
+const UP = Object.freeze({ x: 0, y: 1, z: 0 });
 const EPS = 0.001;
 /** Max distance per collision sub-step (prevents tunnelling at parkour speeds). */
 const MAX_STEP = 0.2;
@@ -248,6 +254,13 @@ interface StepStart {
   stood: boolean; grounded: boolean; groundSolid: Solid | null; groundNormal: Vec3; ceiling: Solid | null; capStop: Solid | null;
 }
 
+/** A body at rest: what `moveAndCollide` was asked when it came out where it went in, and its answer. Values only, nothing the caller holds. */
+interface Still {
+  rev: number; x: number; y: number; z: number; vy: number; radius: number; height: number; dt: number; stepH: number; snap: number; stood: boolean;
+  /** The answer: its vel.y afterwards, and of the contacts what is not always empty for a body at rest. `flat`: the normal is UP itself. */
+  vyOut: number; impactY: number; grounded: boolean; groundSolid: Solid | null; capStop: Solid | null; flat: boolean; nx: number; ny: number; nz: number;
+}
+
 /** Open-work rail: blocks movement, climbing and hanging as before, while sight, arrows and player shurikens pass both ways. */
 export function isOpenRail(s: Solid): boolean {
   if (s.openRail) return true;
@@ -258,7 +271,7 @@ export function isOpenRail(s: Solid): boolean {
 export class PhysicsWorld {
   readonly level: Level;
   readonly terrain: Heightfield;
-  private grid = new Map<number, Solid[]>();
+  private grid = new Map<number | string, Solid[]>();
   private dynamic: Solid[] = [];
   private stamp = 0;
   private marks = new WeakMap<Solid, number>();
@@ -269,6 +282,10 @@ export class PhysicsWorld {
   /** Some solid was filed more than once, or came to one list twice because two of its squares share a key: a square may
    *  then hold it twice, or out of insertion order, so the one-square short paths (queryInto, anyOverlap) are off for good. */
   private repeats = false;
+  /** Bumped by every change of the solids, static or dynamic. */
+  private solidsRev = 0;
+  /** The last rest of each body, by its `pos` object. */
+  private still = new WeakMap<Vec3, Still>();
 
   constructor(level: Level) {
     this.level = level;
@@ -276,11 +293,14 @@ export class PhysicsWorld {
     for (const s of level.solids) this.insert(s);
   }
 
-  private key(cx: number, cz: number): number {
-    return (cx + 32768) * 65536 + (cz + 32768);
+  private key(cx: number, cz: number): number | string {
+    // Two biased 15-bit coordinates fit a signed 31-bit small integer. Keep distant keys disjoint.
+    if (cx >= -16384 && cx < 16384 && cz >= -16384 && cz < 16384) return ((cx + 16384) << 15) | (cz + 16384);
+    return String((cx + 32768) * 65536 + (cz + 32768));
   }
 
   private insert(s: Solid): void {
+    this.solidsRev++;
     if (this.order.has(s)) this.repeats = true;
     else this.order.set(s, this.nextOrder++);
     const b = s.box;
@@ -301,10 +321,14 @@ export class PhysicsWorld {
     this.insert(s);
   }
 
-  /** Replace the per-step list of moving solids (lifts, swinging logs). Checked linearly. */
+  /** Replace the per-step list of moving solids (lifts, swinging logs). Checked linearly. Call it again after moving one in
+   *  place (the same array will do): a body at rest is not checked anew until then. This holds for static solids and for `slideTop` /
+   *  `shape` too: whoever changes one in place has to announce it with this call. (It does not file a static solid anew: one that
+   *  moves is still only found in the grid squares it was added in.) */
   setDynamicSolids(list: Solid[]): void {
     this.dynamic = list;
     this.dynamicRev++;
+    this.solidsRev++;
   }
 
   private dynamicRev = 0;
@@ -373,7 +397,8 @@ export class PhysicsWorld {
       for (let cz = z0; cz <= z1; cz++) {
         const arr = this.grid.get(this.key(cx, cz));
         if (!arr) continue;
-        for (const s of arr) {
+        for (let i = 0; i < arr.length; i++) {
+          const s = arr[i];
           if (this.marks.get(s) === st) continue;
           this.marks.set(s, st);
           if (solidOverlaps(s, b)) out[n++] = s;
@@ -395,7 +420,8 @@ export class PhysicsWorld {
         }
         out[j + 1] = v;
       }
-    for (const s of this.dynamic) if (solidOverlaps(s, b)) out[n++] = s; // dynamic solids follow, in list order
+    const dyn = this.dynamic;
+    for (let i = 0; i < dyn.length; i++) if (solidOverlaps(dyn[i], b)) out[n++] = dyn[i]; // dynamic solids follow, in list order
     return n;
   }
 
@@ -418,13 +444,15 @@ export class PhysicsWorld {
       for (let cz = z0; cz <= z1; cz++) {
         const arr = this.grid.get(this.key(cx, cz));
         if (!arr) continue;
-        for (const s of arr) {
+        for (let i = 0; i < arr.length; i++) {
+          const s = arr[i];
           if (this.marks.get(s) === st) continue;
           this.marks.set(s, st);
           if (solidOverlaps(s, b)) return true;
         }
       }
-    for (const s of this.dynamic) if (solidOverlaps(s, b)) return true;
+    const dyn = this.dynamic;
+    for (let i = 0; i < dyn.length; i++) if (solidOverlaps(dyn[i], b)) return true;
     return false;
   }
 
@@ -438,7 +466,9 @@ export class PhysicsWorld {
     const cz = (b.min.z + b.max.z) / 2;
     const rx = ((b.max.x - b.min.x) / 2) * 0.9;
     const rz = ((b.max.z - b.min.z) / 2) * 0.9;
-    return b.min.y >= Math.max(t.height(cx, cz), t.height(cx - rx, cz - rz), t.height(cx + rx, cz - rz), t.height(cx - rx, cz + rz), t.height(cx + rx, cz + rz)) - EPS;
+    const center = t.height(cx, cz);
+    if (!(b.min.y >= center - EPS)) return false;
+    return b.min.y >= Math.max(center, t.height(cx - rx, cz - rz), t.height(cx + rx, cz - rz), t.height(cx - rx, cz + rz), t.height(cx + rx, cz + rz)) - EPS;
   }
 
   /** Terrain height at x/z. */
@@ -453,24 +483,47 @@ export class PhysicsWorld {
   groundHeight(x: number, z: number, fromY = Infinity, out?: { y: number; solid: Solid | null }): { y: number; solid: Solid | null } {
     let best = this.terrain.height(x, z);
     let solid: Solid | null = null;
-    const probe = this.groundProbe; // reused: querySolids reads it synchronously and keeps no reference
-    probe.min.x = x - 0.01;
-    probe.min.z = z - 0.01;
-    probe.max.x = x + 0.01;
-    probe.max.y = fromY;
-    probe.max.z = z + 0.01;
-    const q = this.qGround;
-    for (let i = 0, n = this.queryInto(probe, q); i < n; i++) {
-      const s = q[i];
-      if (s.box.max.y <= fromY + EPS && s.box.max.y > best) {
-        best = s.box.max.y;
-        solid = s;
+    const limit = fromY + EPS;
+    if (limit > best) {
+      const probe = this.groundProbe; // reused: querySolids reads it synchronously and keeps no reference
+      probe.min.x = x - 0.01;
+      probe.min.z = z - 0.01;
+      probe.max.x = x + 0.01;
+      probe.max.y = fromY;
+      probe.max.z = z + 0.01;
+      const q = this.qGround;
+      for (let i = 0, n = this.queryInto(probe, q); i < n; i++) {
+        const s = q[i];
+        if (s.box.max.y <= limit && s.box.max.y > best) {
+          best = s.box.max.y;
+          solid = s;
+          if (best === limit) break; // no later top can strictly improve it
+        }
       }
     }
     if (!out) return { y: best, solid };
     out.y = best;
     out.solid = solid;
     return out;
+  }
+
+  /** `groundHeight(x, z, fromY).y` for one of many points of a short stretch, the same to the bit: `near` holds, in its first `n` places, the solids of a
+   *  box round all of them over every height (queryInto), so the world is asked for them once and not at every point. Good for this step only. */
+  groundHeightAmong(near: readonly Solid[], n: number, x: number, z: number, fromY: number): number {
+    let best = this.terrain.height(x, z);
+    const limit = fromY + EPS;
+    if (n === 0 || limit <= best) return best;
+    const probe = this.groundProbe;
+    probe.min.x = x - 0.01;
+    probe.min.z = z - 0.01;
+    probe.max.x = x + 0.01;
+    probe.max.y = fromY;
+    probe.max.z = z + 0.01;
+    for (let i = 0; i < n; i++) {
+      const s = near[i];
+      if (s.box.max.y <= limit && s.box.max.y > best && solidOverlaps(s, probe)) best = s.box.max.y;
+    }
+    return best;
   }
 
   /** Zones overlapping `b` (optionally of one kind), in level order. Broad-phase: an 8 m grid of zone indices, rebuilt
@@ -499,7 +552,7 @@ export class PhysicsWorld {
     return false;
   }
 
-  private zoneGrid = new Map<number, number[]>();
+  private zoneGrid = new Map<number | string, number[]>();
   private zoneGridOf: Zone[] | null = null;
   private zoneGridLen = -1;
   private zoneMarks: Uint32Array = new Uint32Array(0);
@@ -527,18 +580,27 @@ export class PhysicsWorld {
       this.zoneMarks = new Uint32Array(zs.length);
       this.zoneStamp = 0;
     }
+    const x0 = Math.floor(b.min.x / ZONE_CELL), x1 = Math.floor(b.max.x / ZONE_CELL);
+    const z0 = Math.floor(b.min.z / ZONE_CELL), z1 = Math.floor(b.max.z / ZONE_CELL);
+    const out = this.zoneOut;
+    let n = 0;
+    if (x0 === x1 && z0 === z1) {
+      // Already in level order. Duplicate filings from distant key aliases are adjacent.
+      const arr = this.zoneGrid.get(this.key(x0, z0));
+      if (arr) for (let i = 0; i < arr.length; i++) if (!i || arr[i] !== arr[i - 1]) out[n++] = arr[i];
+      return n;
+    }
     if (this.zoneStamp === 0xffffffff) {
       this.zoneMarks.fill(0); // Uint32Array marks would truncate a larger stamp: wrap around safely
       this.zoneStamp = 0;
     }
     const st = ++this.zoneStamp;
-    const out = this.zoneOut;
-    let n = 0;
-    for (let cx = Math.floor(b.min.x / ZONE_CELL); cx <= Math.floor(b.max.x / ZONE_CELL); cx++)
-      for (let cz = Math.floor(b.min.z / ZONE_CELL); cz <= Math.floor(b.max.z / ZONE_CELL); cz++) {
+    for (let cx = x0; cx <= x1; cx++)
+      for (let cz = z0; cz <= z1; cz++) {
         const arr = this.zoneGrid.get(this.key(cx, cz));
         if (!arr) continue;
-        for (const i of arr) {
+        for (let j = 0; j < arr.length; j++) {
+          const i = arr[j];
           if (this.zoneMarks[i] === st) continue;
           this.zoneMarks[i] = st;
           out[n++] = i;
@@ -558,26 +620,122 @@ export class PhysicsWorld {
   }
 
   private readonly river = { dist: 0, halfWidth: 0, surfaceY: 0, along: 0 };
+  /** Per square that water can touch, river by river in level order: river index, how many segments, their indices ascending.
+   *  null: this level's rivers cannot be filed. */
+  private waterGrid: Map<number | string, number[]> | null = null;
+  /** What the squares were filed from. */
+  private waterOf: River[] | null = null;
+  private readonly waterKey: { r: River; points: River['points']; n: number; widths: number[]; m: number }[] = [];
 
   /** Water at x/z: surface height and depth (surface − terrain), or null when not in a river.
-   *  A hit fills and returns `out` if supplied, otherwise a fresh record. A miss leaves `out` untouched. */
+   *  A hit fills and returns `out` if supplied, otherwise a fresh record. A miss leaves `out` untouched.
+   *  Asks only the segments filed in the point's square. A new `level.rivers`, river, `points` or `widths` array, or another length of
+   *  one, is seen at once, and surfaces are read live; a point or width written IN PLACE has to be announced: `riversChanged`. */
   waterAt(x: number, z: number, out?: Partial<WaterHit>): WaterHit | null {
-    for (const r of this.level.rivers) {
-      if (!riverReaches(r, x, z)) continue;
-      // no cached broad phase: River points / widths may be edited in place (contract), so every call reads them live
-      const s = riverSampleInto(r, x, z, this.river);
-      if (s && s.dist <= s.halfWidth) {
-        const depth = s.surfaceY - this.terrain.height(x, z);
-        if (depth > 0) {
-          if (!out) return { surfaceY: s.surfaceY, depth, river: r };
-          out.surfaceY = s.surfaceY;
-          out.depth = depth;
-          out.river = r;
-          return out as WaterHit;
-        }
+    const rivers = this.level.rivers;
+    if (!this.waterFiled(rivers)) this.fileRivers(rivers);
+    const grid = this.waterGrid;
+    if (!grid) {
+      for (let i = 0; i < rivers.length; i++) {
+        const r = rivers[i];
+        if (!riverReaches(r, x, z)) continue;
+        const hit = this.waterIn(r, riverSampleInto(r, x, z, this.river), x, z, out);
+        if (hit) return hit;
       }
+      return null;
+    }
+    if (!(Math.abs(x) <= WATER_FAR && Math.abs(z) <= WATER_FAR)) return null; // (NaN too)
+    const near = grid.get(this.key(Math.floor(x / WATER_CELL), Math.floor(z / WATER_CELL)));
+    if (!near) return null;
+    for (let k = 0; k < near.length; ) {
+      const r = rivers[near[k]], from = k + 2;
+      k = from + near[k + 1];
+      const hit = this.waterIn(r, riverSampleInto(r, x, z, this.river, near, from, k), x, z, out);
+      if (hit) return hit;
     }
     return null;
+  }
+
+  /** Call after writing a river's point or width in place (`points[i].x = …`, `widths[i] = …`). */
+  riversChanged(): void {
+    this.waterOf = null;
+  }
+
+  private waterIn(r: River, s: { dist: number; halfWidth: number; surfaceY: number } | null, x: number, z: number, out?: Partial<WaterHit>): WaterHit | null {
+    if (!s || !(s.dist <= s.halfWidth)) return null;
+    const depth = s.surfaceY - this.terrain.height(x, z);
+    if (!(depth > 0)) return null;
+    if (!out) return { surfaceY: s.surfaceY, depth, river: r };
+    out.surfaceY = s.surfaceY;
+    out.depth = depth;
+    out.river = r;
+    return out as WaterHit;
+  }
+
+  /** Are the squares those of these rivers? */
+  private waterFiled(rivers: River[]): boolean {
+    const key = this.waterKey;
+    if (this.waterOf !== rivers || key.length !== rivers.length) return false;
+    for (let i = 0; i < key.length; i++) {
+      const o = key[i], r = rivers[i];
+      if (o.r !== r || o.points !== r.points || o.n !== r.points.length || o.widths !== r.widths || o.m !== r.widths.length) return false;
+    }
+    return true;
+  }
+
+  private fileRivers(rivers: River[]): void {
+    this.waterKey.length = 0;
+    for (const r of rivers) this.waterKey.push({ r, points: r.points, n: r.points.length, widths: r.widths, m: r.widths.length });
+    this.waterOf = rivers;
+    this.waterGrid = null;
+    const grid = new Map<number | string, number[]>();
+    const at = (v: number) => Math.floor(v / WATER_CELL);
+    let visits = 0;
+    for (let ri = 0; ri < rivers.length; ri++) {
+      const { points: p, widths: w } = rivers[ri], n = p.length - 1;
+      if (n < 1) continue;
+      let most = 0;
+      for (let i = 0; i <= n; i++) most = Math.max(most, w[i] / 2 + 0.01);
+      for (const q of p) if (!(Math.abs(q.x) + most <= WATER_FAR && Math.abs(q.y) + most <= WATER_FAR)) return;
+      /** Every square of segment i's box, wider by h. false: too many. */
+      const squares = (i: number, h: number, each: (k: number | string, cx: number, cz: number) => void): boolean => {
+        const a = p[i], b = p[i + 1];
+        const x0 = at(Math.min(a.x, b.x) - h), x1 = at(Math.max(a.x, b.x) + h), z0 = at(Math.min(a.y, b.y) - h), z1 = at(Math.max(a.y, b.y) + h);
+        if (x1 < x0 || z1 < z0) return true; // (a width below zero)
+        if ((visits += (x1 - x0 + 1) * (z1 - z0 + 1)) > WATER_MOST) return false;
+        for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) each(this.key(cx, cz), cx, cz);
+        return true;
+      };
+      // how far off this river's water can come from, for each square it can touch: the widest of the segments reaching it (riverReaches' box)
+      const reach = new Map<number | string, number>();
+      for (let i = 0; i < n; i++) {
+        const h = Math.max(w[i], w[i + 1]) / 2 + 0.01;
+        if (!squares(i, h, (k) => void reach.set(k, Math.max(reach.get(k) ?? h, h)))) return;
+      }
+      // the NEAREST segment decides, wide or narrow: a square holds every segment as near as that, not only those that reach it
+      const mine = new Map<number | string, number[]>();
+      for (let i = 0; i < n; i++) {
+        const a = p[i], b = p[i + 1];
+        const ok = squares(i, most, (k, cx, cz) => {
+          const h = reach.get(k);
+          if (h === undefined) return;
+          const dx = Math.max(0, Math.min(a.x, b.x) - (cx + 1) * WATER_CELL, cx * WATER_CELL - Math.max(a.x, b.x));
+          const dz = Math.max(0, Math.min(a.y, b.y) - (cz + 1) * WATER_CELL, cz * WATER_CELL - Math.max(a.y, b.y));
+          if (dx * dx + dz * dz > h * h) return;
+          const list = mine.get(k);
+          if (list) list.push(i);
+          else mine.set(k, [i]);
+        });
+        if (!ok) return;
+      }
+      for (const [k, list] of mine) {
+        let all = grid.get(k);
+        if (!all) grid.set(k, (all = []));
+        all.push(ri, list.length);
+        for (const i of list) all.push(i);
+      }
+    }
+    this.waterGrid = grid;
   }
 
   /**
@@ -587,12 +745,28 @@ export class PhysicsWorld {
   moveAndCollide(body: Body, dt: number, opts: MoveOptions = {}): Contacts {
     const stepH = opts.stepHeight ?? 0.4;
     const snap = opts.snapDown ?? 0.3;
-    const c: Contacts = { grounded: false, groundNormal: { x: 0, y: 1, z: 0 }, groundSolid: null, ceiling: null, walls: [], impact: { x: 0, y: 0, z: 0 }, capStop: null };
+    // AT REST (no sideways speed, not rising) and asked exactly what it was asked when it last came out where it went in: the same answer.
+    // (vel.x and vel.z are ±0 here and stay as they are. Object.is: -0 is another question. A body moving sideways pays no lookup)
+    const { pos, vel } = body;
+    const { x: px, y: py, z: pz } = pos;
+    const vy0 = vel.y;
+    const stood = !!opts.wasGrounded;
+    const rests = vel.x === 0 && vel.z === 0 && vy0 <= 0;
+    const k = rests ? this.still.get(pos) : undefined;
+    if (
+      k && k.rev === this.solidsRev && Object.is(k.y, py) && Object.is(k.x, px) && Object.is(k.z, pz) && Object.is(k.vy, vy0) && k.stood === stood &&
+      Object.is(k.radius, body.radius) && Object.is(k.height, body.height) && Object.is(k.dt, dt) && Object.is(k.stepH, stepH) && Object.is(k.snap, snap)
+    ) {
+      vel.y = k.vyOut;
+      this.keepInBounds(body);
+      return { grounded: k.grounded, groundNormal: k.flat ? UP : { x: k.nx, y: k.ny, z: k.nz }, groundSolid: k.groundSolid, ceiling: null, walls: [], impact: { x: 0, y: k.impactY, z: 0 }, capStop: k.capStop };
+    }
+    const c: Contacts = { grounded: false, groundNormal: UP, groundSolid: null, ceiling: null, walls: [], impact: { x: 0, y: 0, z: 0 }, capStop: null };
     const dx = body.vel.x * dt;
     const dy = body.vel.y * dt;
     const dz = body.vel.z * dt;
     const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) / MAX_STEP));
-    let grounded = !!opts.wasGrounded;
+    let grounded = stood;
     // A body that STARTS inside a box solid (a gate closed on it, a resume pose a little wrong): out along the SHORTEST
     // horizontal way first. The axis sweep below resolves a hit against the face ahead of the move — for a body already
     // inside a solid that face can be metres behind it (and the terrain then lifts the body onto whatever it lands in).
@@ -633,11 +807,51 @@ export class PhysicsWorld {
     }
     // touch probes for walls when not moving into them
     if (c.walls.length === 0) this.probeWalls(body, c);
-    // world bounds
+    if (rests && c.walls.length === 0 && !c.ceiling && Object.is(pos.y, py) && Object.is(pos.x, px) && Object.is(pos.z, pz)) this.remember(k, body, vy0, dt, stepH, snap, stood, c);
+    this.keepInBounds(body);
+    return c;
+  }
+
+  /** World bounds (read live, for a remembered rest too). */
+  private keepInBounds(body: Body): void {
     const lb = this.level.bounds;
     body.pos.x = Math.min(Math.max(body.pos.x, lb.min.x + body.radius), lb.max.x - body.radius);
     body.pos.z = Math.min(Math.max(body.pos.z, lb.min.z + body.radius), lb.max.z - body.radius);
-    return c;
+  }
+
+  /** Keep the answer `c` for a body that came out where it went in with `vy`. `k`: its record so far, filled anew (no allocation). */
+  private remember(k: Still | undefined, body: Body, vy: number, dt: number, stepH: number, snap: number, stood: boolean, c: Contacts): void {
+    const { pos, radius, height } = body;
+    const { grounded, groundSolid, groundNormal: n } = c;
+    const flat = n === UP;
+    const capStop = c.capStop ?? null;
+    if (!k) {
+      this.still.set(pos, {
+        rev: this.solidsRev, x: pos.x, y: pos.y, z: pos.z, vy, radius, height, dt, stepH, snap, stood,
+        vyOut: body.vel.y, impactY: c.impact.y, grounded, groundSolid, capStop, flat, nx: n.x, ny: n.y, nz: n.z,
+      });
+      return;
+    }
+    k.rev = this.solidsRev;
+    k.x = pos.x;
+    k.y = pos.y;
+    k.z = pos.z;
+    k.vy = vy;
+    k.radius = radius;
+    k.height = height;
+    k.dt = dt;
+    k.stepH = stepH;
+    k.snap = snap;
+    k.stood = stood;
+    k.vyOut = body.vel.y;
+    k.impactY = c.impact.y;
+    k.grounded = grounded;
+    k.groundSolid = groundSolid;
+    k.capStop = capStop;
+    k.flat = flat;
+    k.nx = n.x;
+    k.ny = n.y;
+    k.nz = n.z;
   }
 
   /** Does a solid that was over the body's head with its feet at `y0` overlap it where it stands now? */
@@ -708,10 +922,10 @@ export class PhysicsWorld {
     }
   }
 
-  /** The ground normal groundUnder reports (allocated: callers keep it in Contacts): +Y on a solid, else the terrain
+  /** The ground normal groundUnder reports (callers only read it): +Y on a solid, else the terrain
    *  normal under the body's centre. */
   private groundNormal(body: Body, solid: Solid | null): Vec3 {
-    return solid ? { x: 0, y: 1, z: 0 } : this.terrain.normal(body.pos.x, body.pos.z);
+    return solid ? UP : this.terrain.normal(body.pos.x, body.pos.z);
   }
 
   /** Highest ground under the body footprint at or below `fromY`: a scratch result valid until the next call (its
@@ -741,7 +955,7 @@ export class PhysicsWorld {
     for (let i = 0, n = this.queryInto(probe, q); i < n; i++) {
       const s = q[i];
       const top = s.box.max.y;
-      if (top > fromY + EPS) continue;
+      if (top > probe.max.y) continue;
       if (s.slideTop === true && top > capTop) {
         capTop = top;
         cap = s;
@@ -809,13 +1023,15 @@ export class PhysicsWorld {
     }
   }
 
+  private readonly slopeNormal = { x: 0, y: 0, z: 0 };
+
   private stepHoriz(body: Body, ax: 'x' | 'z', d: number, c: Contacts, stepH: number): void {
     if (d === 0) return;
     // the solids the body ALREADY overlaps before this step (depenetrate found no free way out): the sweep must not
     // "resolve" them against a face behind the body — it may walk out of them
     const pre = fillBodyBox(this.bDepen, body, body.pos.y);
     body.pos[ax] += d;
-    let bb = fillBodyBox(this.bMove, body, body.pos.y);
+    const bb = fillBodyBox(this.bMove, body, body.pos.y);
     // solids
     let hit: Solid | null = null;
     // Resolve against the NEAREST blocking face along the move first (statics and dynamics together): resolving a
@@ -843,18 +1059,21 @@ export class PhysicsWorld {
     if (nc > 1) {
       // distance of each solid's ACTUAL blocking face along the move (round stems: the circle's face at this footprint)
       const other: 'x' | 'z' = ax === 'x' ? 'z' : 'x';
-      const face = (sd: Solid): number => {
-        if (sd.shape !== 'cylinder') return d > 0 ? sd.box.min[ax] : -sd.box.max[ax];
+      const keys = this.faceKeys;
+      for (let i = 0; i < nc; i++) {
+        const sd = cands[i];
+        if (sd.shape !== 'cylinder') {
+          keys[i] = d > 0 ? sd.box.min[ax] : -sd.box.max[ax];
+          continue;
+        }
         const c = (sd.box.min[ax] + sd.box.max[ax]) / 2;
         const co = (sd.box.min[other] + sd.box.max[other]) / 2;
         const r = Math.min(sd.box.max.x - sd.box.min.x, sd.box.max.z - sd.box.min.z) / 2;
         const g = Math.max(0, Math.abs(co - body.pos[other]) - body.radius);
         const h = g < r ? Math.sqrt(r * r - g * g) : 0;
-        return d > 0 ? c - h : -(c + h);
-      };
+        keys[i] = d > 0 ? c - h : -(c + h);
+      }
       // stable insertion sort on precomputed keys (= Array#sort by face(p) − face(q), without its allocations)
-      const keys = this.faceKeys;
-      for (let i = 0; i < nc; i++) keys[i] = face(cands[i]);
       for (let i = 1; i < nc; i++) {
         const v = cands[i];
         const k = keys[i];
@@ -949,14 +1168,14 @@ export class PhysicsWorld {
       return;
     }
     // terrain: too-steep rise blocks
-    bb = fillBodyBox(this.bMove, body, body.pos.y);
+    // Step-up can change y, but the leading edge only uses the original x/z bounds.
     const t = this.terrain;
     const lead = ax === 'x' ? (d > 0 ? bb.max.x : bb.min.x) : d > 0 ? bb.max.z : bb.min.z;
     const hx = ax === 'x' ? lead : body.pos.x;
     const hz = ax === 'z' ? lead : body.pos.z;
     const h = t.height(hx, hz);
     if (h > body.pos.y + EPS) {
-      const n = t.normal(hx, hz);
+      const n = t.normalInto(hx, hz, this.slopeNormal);
       const rise = h - body.pos.y;
       if (n.y < WALK_NORMAL_Y && rise > stepH * 0.5) {
         this.blockSlope(body, ax, d, c, n.x, n.z);
@@ -972,7 +1191,7 @@ export class PhysicsWorld {
     for (let k = -1; k <= 1; k++) {
       const px = ax === 'x' ? lead : body.pos.x + k * lat;
       const pz = ax === 'z' ? lead : body.pos.z + k * lat;
-      if (t.height(px, pz) <= body.pos.y + EPS) continue;
+      if ((k === 0 && Object.is(px, hx) && Object.is(pz, hz) ? h : t.height(px, pz)) <= body.pos.y + EPS) continue;
       const gx = (t.height(px + SLOPE_BASE, pz) - t.height(px - SLOPE_BASE, pz)) / (2 * SLOPE_BASE);
       const gz = (t.height(px, pz + SLOPE_BASE) - t.height(px, pz - SLOPE_BASE)) / (2 * SLOPE_BASE);
       const uphill = (ax === 'x' ? gx : gz) * Math.sign(d);
@@ -995,8 +1214,8 @@ export class PhysicsWorld {
   private stepY(body: Body, d: number, c: Contacts): void {
     const prev = body.pos.y;
     body.pos.y += d;
-    const bb = fillBodyBox(this.bMove, body, body.pos.y);
     if (d > 0) {
+      const bb = fillBodyBox(this.bMove, body, body.pos.y);
       // the LOWEST ceiling above the head wins (never stop at a higher one and end inside a lower neighbour)
       let ceil: Solid | null = null;
       const q = this.qCeil;
@@ -1024,7 +1243,7 @@ export class PhysicsWorld {
       body.pos.y = g.y + EPS;
       c.grounded = false;
       c.groundSolid = null;
-      c.groundNormal = { x: 0, y: 1, z: 0 };
+      c.groundNormal = UP;
       c.capStop = g.solid;
       if (body.vel.y < 0) {
         c.impact.y = body.vel.y;
@@ -1174,7 +1393,8 @@ export class PhysicsWorld {
       for (let cz = Math.floor((zlo - P) / CELL); cz <= Math.floor((zhi + P) / CELL); cz++) {
         const arr = this.grid.get(this.key(cx, cz));
         if (!arr) continue;
-        for (const s of arr) {
+        for (let i = 0; i < arr.length; i++) {
+          const s = arr[i];
           if (this.marks.get(s) === st) continue;
           this.marks.set(s, st);
           if (skip?.(s) || !solidOverlaps(s, q)) continue;
@@ -1182,7 +1402,9 @@ export class PhysicsWorld {
         }
       }
     }
-    for (const s of this.dynamic) {
+    const dyn = this.dynamic;
+    for (let i = 0; i < dyn.length; i++) {
+      const s = dyn[i];
       if (skip?.(s) || !solidOverlaps(s, q)) continue;
       if (s.shape === 'cylinder' ? segCylInto(fx, fy, fz, dx, dy, dz, s, h) : segBoxInto(fx, fy, fz, dx, dy, dz, s.box, h)) return true;
     }
@@ -1249,7 +1471,9 @@ export class PhysicsWorld {
     // and inside each piece test the parabola's minimum as well as its end; bisect the earliest sign change.
     const maxT = found ? out.t : 1;
     const hf = this.terrain; // terrain clearance of the segment at t: fy + dy·t − height(fx + dx·t, fz + dz·t)
-    if (fy + dy * 0 - hf.height(fx + dx * 0, fz + dz * 0) < 0) return found && out.t === 0 ? RAY_SOLID : RAY_INSIDE;
+    let lastT = 0;
+    let lastClearance = fy + dy * 0 - hf.height(fx + dx * 0, fz + dz * 0);
+    if (lastClearance < 0) return found && out.t === 0 ? RAY_SOLID : RAY_INSIDE;
     const td = this.terrain.data;
     const ts = this.ts;
     ts.length = 0;
@@ -1273,10 +1497,13 @@ export class PhysicsWorld {
       const t0 = ts[i - 1];
       const t1 = ts[i];
       if (t1 - t0 < 1e-12) continue;
-      const fa = fy + dy * t0 - hf.height(fx + dx * t0, fz + dz * t0);
+      // A skipped tiny interval can leave a gap. Only reuse identical sample times.
+      const fa = Object.is(t0, lastT) ? lastClearance : fy + dy * t0 - hf.height(fx + dx * t0, fz + dz * t0);
       const tm = (t0 + t1) / 2;
       const fm = fy + dy * tm - hf.height(fx + dx * tm, fz + dz * tm);
       const fb = fy + dy * t1 - hf.height(fx + dx * t1, fz + dz * t1);
+      lastT = t1;
+      lastClearance = fb;
       // f(u) on u ∈ [0, 1] through the three samples: fa + B u + A u²
       const A = 2 * fa - 4 * fm + 2 * fb;
       const B = -3 * fa + 4 * fm - fb;
@@ -1292,7 +1519,8 @@ export class PhysicsWorld {
         const u = uv < 0.5 ? (k === 0 ? uv : k === 1 ? 0.5 : 1) : uv < 1 ? (k === 0 ? 0.5 : k === 1 ? uv : 1) : k === 0 ? 0.5 : k === 1 ? 1 : 2;
         if (u > 1) break;
         const t = t0 + (t1 - t0) * u;
-        if (fy + dy * t - hf.height(fx + dx * t, fz + dz * t) < 0) {
+        const clearance = Object.is(t, tm) ? fm : Object.is(t, t1) ? fb : fy + dy * t - hf.height(fx + dx * t, fz + dz * t);
+        if (clearance < 0) {
           hit = t;
           break;
         }
@@ -1338,7 +1566,7 @@ export function riverSample(r: River, x: number, z: number): { dist: number; hal
 }
 
 /** Can any segment of `r` reach x / z? Its box, wider by its larger end half-width (+ 1 cm): water never lies farther out. Read live on
- *  every call, nothing is kept: a river's points and widths may be edited in place. */
+ *  every call, nothing is kept. Only for a level whose rivers have no squares (`PhysicsWorld.waterGrid`). */
 function riverReaches(r: River, x: number, z: number): boolean {
   const p = r.points, w = r.widths;
   for (let i = 0; i < p.length - 1; i++) {
@@ -1348,8 +1576,11 @@ function riverReaches(r: River, x: number, z: number): boolean {
   return false;
 }
 
-/** riverSample into `out` (returned), or null: no per-segment result objects. */
-export function riverSampleInto<T extends { dist: number; halfWidth: number; surfaceY: number; along: number }>(r: River, x: number, z: number, out: T): T | null {
+/** riverSample into `out` (returned), or null: no per-segment result objects. With `segs`: only the segments segs[from] … segs[to - 1]
+ *  (`along` is then without meaning). */
+export function riverSampleInto<T extends { dist: number; halfWidth: number; surfaceY: number; along: number }>(
+  r: River, x: number, z: number, out: T, segs?: readonly number[], from = 0, to = r.points.length - 1,
+): T | null {
   // nearest segment tracked in scalars (one result object per call at most; was one per closer segment). The winner is
   // the segment main's loop picks with the engine's Math.hypot and a strict `<` (equidistant segments: the first), but
   // the builtin (a boxed result: ~860 KiB per sim step on the journey, 22 rivers / 450 segments per waterAt) is called
@@ -1367,7 +1598,8 @@ export function riverSampleInto<T extends { dist: number; halfWidth: number; sur
   let bSurf = 0;
   let bAlong = 0;
   let acc = 0;
-  for (let i = 0; i < r.points.length - 1; i++) {
+  for (let k = from; k < to; k++) {
+    const i = segs ? segs[k] : k;
     const a = r.points[i];
     const b = r.points[i + 1];
     const ex = b.x - a.x;
@@ -1395,6 +1627,7 @@ export function riverSampleInto<T extends { dist: number; halfWidth: number; sur
       known = true;
       better = dist < bDist;
     }
+    const length = Math.sqrt(l2);
     if (better) {
       found = true;
       bKnown = known;
@@ -1404,9 +1637,9 @@ export function riverSampleInto<T extends { dist: number; halfWidth: number; sur
       bD2 = d2;
       bHalf = (r.widths[i] + (r.widths[i + 1] - r.widths[i]) * t) / 2;
       bSurf = r.surfaceY[i] + (r.surfaceY[i + 1] - r.surfaceY[i]) * t;
-      bAlong = acc + Math.sqrt(l2) * t;
+      bAlong = acc + length * t;
     }
-    acc += Math.sqrt(l2);
+    acc += length;
   }
   if (!found) return null;
   out.dist = bKnown ? bDist : Math.hypot(bdx, bdz);

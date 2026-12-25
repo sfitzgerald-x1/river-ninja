@@ -32,6 +32,15 @@ export class ToeInk {
       new T.PointsMaterial({ size: 0.035, vertexColors: true, transparent: true, opacity: 0.64, depthWrite: false }),
     );
   }
+  reset() {
+    for (const slot of this.slots) {
+      slot.at = -Infinity;
+      slot.down = false;
+    }
+    this.mesh.quaternion.identity();
+    this.mesh.material.opacity = 0.64;
+    this.mesh.geometry.setDrawRange(0, Infinity);
+  }
   update(v: CharacterView, rig: Rig, root: T.Group, time: number, weight?: StrokeWeight) {
     const detail = weight ? weight.value : 1;
     if (!detail) {

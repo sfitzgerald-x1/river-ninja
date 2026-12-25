@@ -72,7 +72,7 @@ export const GARDEN_PLAN = {
    *  spring and summer, along x 31 north and south of the seal, and slantwise from the seal to the audience hall's corner. Held against the drawn field by `gardenGrounds.test.ts` (render/world) */
   grounds: {
     1: [{ x0: 15, z0: 853, x1: 47, z1: 885 }, { x0: 47, z0: 862, x1: 112, z1: 885 }, { x0: 31, z0: 885, x1: 112, z1: 897 }], // spring
-    2: [{ x0: 15, z0: 853, x1: 47, z1: 885 }, { x0: 31, z0: 833, x1: 112, z1: 853 }, { x0: 47, z0: 853, x1: 112, z1: 862 }], // summer
+    2: [{ x0: 15, z0: 853, x1: 47, z1: 885 }, { x0: 31, z0: 833, x1: 112, z1: 853 }, { x0: 47, z0: 853, x1: 112, z1: 866.5 }], // summer (over the river's arm to its far bank: the small bridge is one season's whole, with the bank it ends on; the Mechanics Lead, 25 Dec)
     3: [{ x0: 15, z0: 853, x1: 47, z1: 885 }, { x0: -28, z0: 833, x1: 31, z1: 853 }, { x0: -28, z0: 853, x1: 15, z1: 857 }, { x0: -22, z0: 857, x1: 15, z1: 859 }, { x0: -10.7, z0: 859, x1: 15, z1: 861 }, { x0: 0.9, z0: 861, x1: 15, z1: 863 }, { x0: -37, z0: 853, x1: -28, z1: 855.5 }], // autumn
     4: [{ x0: 15, z0: 853, x1: 47, z1: 885 }, { x0: -57, z0: 864, x1: 15, z1: 885 }, { x0: -57, z0: 885, x1: 31, z1: 897 }, { x0: -57, z0: 862, x1: 6.7, z1: 864 }, { x0: -57, z0: 860, x1: -4.9, z1: 862 }, { x0: -57, z0: 858, x1: -16.4, z1: 860 }, { x0: -57, z0: 856, x1: -28, z1: 858 }, { x0: -57, z0: 853, x1: -39, z1: 856 }], // winter
   } as Record<1 | 2 | 3 | 4, readonly Rect[]>,
@@ -129,7 +129,7 @@ export const GARDEN_PLAN = {
     ] as readonly { group: 2 | 3 | 4; at: P2; into: '+z' | '+x'; leaf: number; room: number; back?: number; forward?: { x0: number; x1: number } }[],
     /** THE EDGES HE CATCHES beside the gates, one on either side: where each begins along the wall. Clear of leaves, trunks and the stone's whole way: winter's southern one lies against the pier behind the place
      *  where the stone comes to rest. Only winter has them still */
-    ledges: { 1: [], 2: [], 3: [], 4: [859.8, 876.6] } as Record<1 | 2 | 3 | 4, readonly number[]>, // (autumn's went too: from both of them he leapt onto the pagoda's balcony, flown 24 Dec. Spring's and summer's have none, the Mechanics Lead, 24 Dec: a place he can reach is a place to fight or it is not there. On spring's nobody pressed him, on summer's not the knight once he was alone)
+    ledges: { 1: [], 2: [], 3: [], 4: [] } as Record<1 | 2 | 3 | 4, readonly number[]>, // (winter's went last, 25 Dec: on one of them nobody pressed him for 4.25 s. Autumn's went too: from both of them he leapt onto the pagoda's balcony, flown 24 Dec. Spring's and summer's have none, the Mechanics Lead, 24 Dec: a place he can reach is a place to fight or it is not there. On spring's nobody pressed him, on summer's not the knight once he was alone)
     /** s from the start until a door's way is free: until then its leaves stay where they are and nobody walks through them */
     opens: { 1: 0.85, 2: 1.25, 3: 1, 4: 2.4 } as Record<1 | 2 | 3 | 4, number>,
     /** WINTER's STONE rolls aside along the wall's face, from its gate's middle to z `to`: `r` its radius, `thick`, its `axle` over the floor (what lies below the floor runs in a channel that is only drawn), `gap` behind it.

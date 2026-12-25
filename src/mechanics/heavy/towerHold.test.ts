@@ -6,7 +6,8 @@ import { emptyInput } from '../../core/input';
 import { box3, distXZ, type Vec3 } from '../../core/math';
 import { HALL_FIRST_ON } from '../../world/journey/palace/hallIsFirst';
 import * as palaceGround from '../../world/palaceGround';
-import { setActiveActGround, setStandsBy } from '../shared/battle';
+import { Battles } from '../enemies/battle';
+import { inArena, setActiveActGround, setArrivedInAct, setStandsBy, standsBy } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { inPicture } from '../shared/perception';
 import { H, HEAVY_AI, HEAVY_LEAP } from './heavy';
@@ -28,12 +29,13 @@ function buildCourt(): { level: Level; battle: Battle } {
   } finally { switches.forEach((s, i) => { s.on = before[i]; }); }
 }
 
-let level: Level, top: Vec3, terrace: Vec3, lawn: Vec3;
+let level: Level, summer: Battle, top: Vec3, terrace: Vec3, lawn: Vec3;
 beforeAll(() => {
   if (NO_COURT) return;
   const built = buildCourt();
   level = built.level;
-  const b = built.battle;
+  summer = built.battle;
+  const b = { ...summer };
   level.battles = [b];
   const leaps = b.leaps!;
   top = leaps[2].high;
@@ -43,8 +45,53 @@ beforeAll(() => {
     const { min, max } = level.solids.find(s => s.tag === 'summer-tower' && s.box.max.y === q.y)!.box;
     return box3(min.x, q.y - 0.5, min.z, max.x, q.y + 3, max.z);
   };
-  b.towerHold ??= { id: 3110, top: drum(top), terrace: drum(terrace), belowSec: 25 };
+  b.towerHold = { ...(b.towerHold ?? { id: 3110, top: drum(top), terrace: drum(terrace) }), belowSec: 25 }; // (these rows' own number: the garden's may change)
 }, 120_000);
+
+// Start 10, on the lawn west of the old stand-by box. Run the actual joining
+// and siege rules, without the gate crowd: only the sorcerer's call is needed
+// to see when the shared engagedOn condition fires. No scripted release.
+it.skipIf(NO_COURT).each([[26, 858], [40, 855]])('summer from the gate (%i, %i): sets out after 18 s, joining alone does not call the siege', (x, z) => {
+  const act = summer.acts![1], keeper = act.keeper!, caster = act.caster!;
+  const wave = act.later!.find(l => l.ids.includes(caster))!;
+  const b: Battle = { groupId: summer.groupId, gap: summer.gap, ground: summer.ground, strip: summer.strip,
+    towerHold: summer.towerHold, leaps: summer.leaps, standBy: summer.standBy?.filter(s => s.id === keeper),
+    acts: [{ keeper, ground: act.ground, mains: [keeper, caster], later: [wave] }] };
+  const post = level.spawns.enemies.find(s => s.id === keeper)!;
+  const enemies = [{ ...post, pos: { ...top } }];
+  const scene = { ...level, battles: [b], spawns: { ...level.spawns, enemies } };
+  const w = setup(enemies, at(x, lawn.y + 0.001, z), scene), runner = new Battles(scene);
+  const h = w.heavies[0], p = w.player, ph = w.sim.physics;
+  p.update = () => {};
+  p.grounded = true;
+  p.pos.y = ph.groundHeight(x, z, lawn.y + 1).y + 0.001;
+  let alert = Infinity, joined = Infinity, flight = Infinity, down = Infinity, reach = Infinity, siege = Infinity;
+  let outside = 0;
+  for (let step = 0; step < 60 * 60; step++) {
+    p.health.hp = p.health.max;
+    w.step();
+    const calls = runner.step(w.ctx()), t = w.sim.time;
+    if (h.awareness() === 'alert') alert = Math.min(alert, t);
+    if (Number.isFinite(alert) && !standsBy(ph, h)) joined = Math.min(joined, t);
+    if (calls.arrivals?.some(c => c.ids.includes(caster))) siege = Math.min(siege, t);
+    if (!Number.isFinite(alert)) continue;
+    if (t === alert) setArrivedInAct(ph, b.groupId, new Set([keeper]));
+    if (!inArena(ph, h, h.pos.x, h.pos.z, h.pos.y)) outside++;
+    if (!h.view().grounded && h.pos.y < top.y - 0.1) flight = Math.min(flight, t);
+    if (h.pos.y < lawn.y + 0.1) down = Math.min(down, t);
+    if (Math.abs(h.pos.y - p.pos.y) < 2 && distXZ(h.pos, p.pos) < 6) reach = Math.min(reach, t);
+    if (Number.isFinite(reach) && Number.isFinite(siege)) break;
+  }
+  const hit = w.events('hit', e => e.attackerId === keeper && e.targetId === p.id)[0]?.time ?? Infinity;
+  console.log('WATCH gate', { x, z, alert, joined, flight, down, reach, siege, hit, outside });
+  expect(joined - alert).toBeLessThanOrEqual(2 * FIXED_DT);
+  expect(flight - alert).toBeGreaterThanOrEqual(18 - FIXED_DT);
+  expect(flight - alert).toBeLessThan(20);
+  expect(down - alert).toBeLessThan(30);
+  expect(reach - alert).toBeLessThan(55);
+  expect(outside).toBe(0);
+  expect(siege).toBeCloseTo(Math.min(hit, 35), 1);
+}, 60_000);
 
 function watch(start = top) {
   const b = level.battles![0], post = level.spawns.enemies.find(s => s.id === 3110)!;

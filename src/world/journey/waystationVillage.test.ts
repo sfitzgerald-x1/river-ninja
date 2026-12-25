@@ -43,6 +43,7 @@ const housesOf = (l: Level) => l.solids.filter((s) => HOUSE_TAGS.has(s.tag ?? ''
 const runIs = (b: Box3, f: Run) => Math.max(Math.abs(b.min.x - f.x0), Math.abs(b.min.z - f.z0), Math.abs(b.max.x - f.x1), Math.abs(b.max.z - f.z1)) < 1e-3;
 const fenceOf = (l: Level, f: Run): Solid[] => l.solids.filter((s) => s.tag === 'village-fence' && runIs(s.box, f));
 
+// Quick CI audits seed 1 and both real-player cases; Nightly also requires the named structural repeats.
 for (const seed of [1, 2, 3])
   describe(`the waystation village, seed ${seed}`, () => {
     let l: Level;

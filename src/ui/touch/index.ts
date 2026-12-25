@@ -178,6 +178,10 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
     for (const b of buttons) keys[b].classList.toggle('held', b === 'heavy' ? gestures.swordHeld : !!down[b]);
     keys.sneak.setAttribute('aria-pressed', String(!!down.sneak));
   }
+  const clearTouchSneak = () => {
+    if (gestures.clearSneak()) paint();
+  };
+  input.onClearTouchSneak = clearTouchSneak;
   function reset() {
     gestures.reset();
     drink.reset();
@@ -301,6 +305,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
     takeDrinkTap: drink.takeDrinkTap,
     dispose() {
       if (deniedKeys === myKeys) { deniedKeys = null; deniedLayer = null; }
+      if (input.onClearTouchSneak === clearTouchSneak) input.onClearTouchSneak = undefined;
       events.abort();
       gestures.reset();
       drink.reset();

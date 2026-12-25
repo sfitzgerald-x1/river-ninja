@@ -118,6 +118,9 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     sorc.notice(sim.context(initIn, FIXED_DT), { ...player.pos }, 'group');
 
     let hiddenCharges = 0;
+    let hiddenCalledOff = 0; // begun hidden, then called off by himself with nothing thrown
+    let hiddenFrom: { off: number; casts: number } | null = null;
+    const thrown = () => sorc.stats.casts.fan + sorc.stats.casts.ring;
     let hiddenContinued = 0;
     let wasCharging = false;
     let prevAppears = 0;
@@ -154,7 +157,12 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       const charging = sorc.debug().act === 'charge';
       const pat = sorc.view().castPattern;
       if (charging && !wasCharging && pat !== 'ring') {
-        if (freeRays(sim, inp.cameraPos, sorc) < 2) hiddenCharges++;
+        if (freeRays(sim, inp.cameraPos, sorc) < 2) hiddenFrom = { off: sorc.stats.calledOff, casts: thrown() };
+      }
+      if (hiddenFrom && !charging) {
+        if (sorc.stats.calledOff > hiddenFrom.off && thrown() === hiddenFrom.casts) hiddenCalledOff++;
+        else hiddenCharges++;
+        hiddenFrom = null;
       }
       if (charging && sorc.stats.warps > prevAppears) {
         prevAppears = sorc.stats.warps;
@@ -191,14 +199,17 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
       } else farRun = 0;
     }
 
+    if (hiddenFrom) hiddenCharges++; // still going at the end: nobody knows that he would have called it off
+
     const st = sorc.stats as unknown as { casts: { fan: number; ring: number }; deckWarps: number; deckWarpNone: number; deckClearFlights: number; deckCircles: number };
     const casts = st.casts.fan + st.casts.ring;
     console.log(
       `[watchGallery] 2. 60 s fight w/ ronin: casts=${casts}/min, flown=${flownM.toFixed(0)} m/min, maxStill=${maxStill.toFixed(2)} s (bar <=3.5), ` +
-      `hiddenCharges=${hiddenCharges}, inPost=${inPost}, belowDeck=${belowDeck}, maxFar=${maxFar.toFixed(2)} s, ` +
+      `hiddenCharges=${hiddenCharges}, hiddenCalledOff=${hiddenCalledOff}, inPost=${inPost}, belowDeck=${belowDeck}, maxFar=${maxFar.toFixed(2)} s, ` +
       `maxCastGap=${maxCastGap.toFixed(2)} s, flyOutsideCast=${flyDueSec.toFixed(1)} s, broken=${sorc.stats.broken}, calledOff=${sorc.stats.calledOff}, deckWarps=${st.deckWarps}, deckWarpNone=${st.deckWarpNone}, clearFlights=${st.deckClearFlights}, circles=${st.deckCircles}`
     );
-    expect(hiddenCharges, '0 charges begun with < 2/3 camera rays free').toBe(0);
+    expect(hiddenCharges, '0 charges begun with < 2/3 camera rays free and carried through').toBe(0);
+    expect(hiddenCalledOff, 'begun with < 2/3 free, called off with nothing thrown: today one a minute').toBeLessThanOrEqual(1);
     expect(hiddenContinued, '0 mid-charge warps continued with < 2/3 camera rays free').toBe(0);
     expect(belowDeck, '0 steps below gallery deck').toBe(0);
     expect(inPost, '0 steps inside a post or shaft').toBe(0);

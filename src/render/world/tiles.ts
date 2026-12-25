@@ -30,3 +30,39 @@ export function terrainTiles(source: T.Mesh<T.BufferGeometry, T.Material>, span 
     return new T.Mesh(g, material);
   });
 }
+
+/** Draw `group` × `group` neighbouring tiles as one mesh. Same vertex buffers,
+ * same triangles, no transform: tiles meet edge to edge and never overlap, so
+ * not a pixel can change. Each tile stays on as a view (its own bounds and a
+ * drawRange into the block's index) for whoever needs only the ground near by,
+ * such as a pond's mirror. The caller disposes the views along with the block. */
+export function terrainBlocks(source: T.Mesh<T.BufferGeometry, T.Material>, span = 80, group = 2) {
+  const tiles = terrainTiles(source, span);
+  if (tiles[0] === source) return [{ mesh: source, tiles }];
+  const { min } = source.geometry.boundingBox!, size = span * group, centre = new T.Vector3();
+  const blocks = new Map<string, typeof tiles>();
+  for (const tile of tiles) {
+    tile.geometry.boundingBox!.getCenter(centre);
+    const key = `${Math.floor((centre.x - min.x) / size)},${Math.floor((centre.z - min.z) / size)}`;
+    const block = blocks.get(key);
+    if (block) block.push(tile); else blocks.set(key, [tile]);
+  }
+  return Array.from(blocks.values(), tiles => {
+    const geometry = new T.BufferGeometry(), box = new T.Box3();
+    for (const [name, attribute] of Object.entries(source.geometry.attributes)) geometry.setAttribute(name, attribute);
+    const all = new Uint32Array(tiles.reduce((sum, t) => sum + t.geometry.index!.count, 0));
+    const index = new T.BufferAttribute(all, 1);
+    let start = 0;
+    for (const { geometry: view } of tiles) {
+      const { array, count } = view.index!;
+      all.set(array, start);
+      view.setIndex(index).setDrawRange(start, count);
+      box.union(view.boundingBox!);
+      start += count;
+    }
+    geometry.setIndex(index);
+    geometry.boundingBox = box;
+    geometry.boundingSphere = box.getBoundingSphere(new T.Sphere());
+    return { mesh: new T.Mesh(geometry, source.material), tiles };
+  });
+}

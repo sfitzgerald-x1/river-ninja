@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest';
 import html from '../../game.html?raw';
 import { SAVE_VERSION, parseSave, saveKey, serializeSave } from './runSave';
 import { MAP_EDITIONS } from './mapEdition';
+import { TEMPLE_COURT_ON } from '../world/journey/palace/templeCourt';
 
 const script = /<script id="boot-scene-script">([\s\S]*?)<\/script>/.exec(html)![1];
 const ids = ['sakura', 'ridge', 'maple', 'bamboo', 'winter'];
+const allIds = [...ids, 'garden'];
 const key = saveKey({ level: 'journey', seed: 1 });
 const edition = MAP_EDITIONS[MAP_EDITIONS.length - 1].edition;
 const save = (shrine: number | null, z?: number, seed = 1) => {
@@ -18,7 +20,7 @@ const save = (shrine: number | null, z?: number, seed = 1) => {
 
 interface Options {
   width?: number; query?: string; raw?: string; blocked?: boolean; portrait?: boolean; reduced?: boolean;
-  net?: { saveData?: boolean; effectiveType?: string }; noH264?: boolean; offline?: boolean; mainOnly?: boolean;
+  net?: { saveData?: boolean; effectiveType?: string }; noH264?: boolean; offline?: boolean; mainOnly?: boolean; gardenOn?: boolean;
 }
 function boot(opts: Options = {}) {
   const reads: string[] = [];
@@ -41,7 +43,8 @@ function boot(opts: Options = {}) {
   const doc = { getElementById: () => still, createElement: () => film };
   const match = (q: string) => ({ matches: q.includes('portrait') ? opts.portrait : opts.reduced });
   class Observer { observe() {} disconnect() {} }
-  const code = opts.offline ? script.replace('var offline = null;', 'var offline = {sakura:"data:image/webp;base64,test"};') : script;
+  let code = opts.offline ? script.replace('var offline = null;', 'var offline = {sakura:"data:image/webp;base64,test"};') : script;
+  if (opts.gardenOn !== undefined) code = code.replace(/var gardenOn = (true|false);/, `var gardenOn = ${opts.gardenOn};`);
   new Function('innerWidth', 'document', 'location', 'localStorage', 'matchMedia', 'navigator', 'MutationObserver', code)(
     opts.width ?? 960, doc, { search: opts.query ?? '' }, store, match, { connection: opts.net }, Observer,
   );
@@ -72,8 +75,12 @@ describe('the scene before the game module', () => {
       for (const shrine of group) expect(boot({ raw: save(shrine) }).still.src).toBe(`./loading/${ids[i]}.webp`);
     }
     const raw = save(23, 855);
-    for (const query of ['?newrun', '?newrun=1', '?at=start', '?at=nowhere', '?at=1,,3', '?opening=1&skip=3&newrun', '?level=ascent', '?level=ascent&at=0,900', '?seed=2', '?test', '?skip=2', '?bosshp=1']) {
+    for (const query of ['?newrun', '?newrun=1', '?at=start', '?at=nowhere', '?at=1,,3', '?opening=1&skip=3&newrun', '?seed=2', '?test', '?skip=2', '?bosshp=1']) {
       expect(boot({ raw, query }).still.src).toBe('./loading/sakura.webp');
+    }
+    // an old link to another level lands on the journey: its save, its places
+    for (const query of ['?level=ascent', '?level=valley', '?level=ascent&at=0,900']) {
+      expect(boot({ raw, query }).still.src, query).toBe('./loading/winter.webp');
     }
     // the game carries on saves of every map edition, so they keep their season (including old saves without a pose)
     for (const old of [edition - 1, 1, undefined, edition + 1]) {
@@ -193,9 +200,31 @@ describe('the scene before the game module', () => {
     expect(preloads).toEqual(['./models/ual-body.glb', './models/ual-moves.glb', './nature/forest.glb']);
   });
 
+  it('ties the garden loading screen to TEMPLE_COURT_ON: stays winter while garden is off, switches to garden when on (saves, shrines, old saves, links, desktop/HD/phone; Captain d378daa5)', () => {
+    const flag = /var gardenOn = (true|false);/.exec(script);
+    expect(flag?.[1]).toBe(String(TEMPLE_COURT_ON.on));
+    // While garden is off (today on main), palace saves & shrines keep 'winter', never 'garden'
+    expect(boot({ raw: save(23, 866), gardenOn: false }).still.src).toBe('./loading/winter.webp');
+    expect(boot({ raw: save(23), gardenOn: false }).still.src).toBe('./loading/winter.webp');
+    // Once garden is switched on, continues inside the garden show 'garden' (all sizes, old saves, shrines, links), while winter before z=845 stays 'bamboo'
+    expect(boot({ raw: save(18, 700), gardenOn: true }).still.src).toBe('./loading/bamboo.webp');
+    expect(boot({ raw: save(22), gardenOn: true }).still.src).toBe('./loading/bamboo.webp');
+    expect(boot({ raw: save(23, 866), gardenOn: true }).still.src).toBe('./loading/garden.webp');
+    expect(boot({ raw: save(23, 866), gardenOn: true }).film.src).toBe('./loading/garden.mp4');
+    expect(boot({ raw: save(23, 866), width: 1920, gardenOn: true }).still.src).toBe('./loading/garden-hd.webp');
+    expect(boot({ raw: save(23, 866), width: 1920, gardenOn: true }).film.src).toBe('./loading/garden-hd.mp4');
+    expect(boot({ raw: save(23, 866), portrait: true, gardenOn: true }).still.src).toBe('./loading/garden-phone.webp');
+    expect(boot({ raw: save(23, 866), portrait: true, gardenOn: true }).film.src).toBe('./loading/garden-phone.mp4');
+    for (const shrine of [23, 24, 25]) expect(boot({ raw: save(shrine), gardenOn: true }).still.src).toBe('./loading/garden.webp');
+    const oldSave = JSON.stringify({ ...JSON.parse(save(23)), edition: 1 });
+    expect(boot({ raw: oldSave, gardenOn: true }).still.src).toBe('./loading/garden.webp');
+    expect(boot({ query: '?at=32,81.6,866&newrun', gardenOn: true }).still.src).toBe('./loading/garden.webp');
+    expect(boot({ query: '?at=cp23', gardenOn: true }).still.src).toBe('./loading/garden.webp');
+  });
+
   it('ships a small first frame and MP4 video for each framing (WebM removed; Captain 6e18d50d)', async () => {
     const fs = await import(/* @vite-ignore */ 'node:fs' as string) as { statSync(path: URL): { size: number } };
-    for (const id of ids) for (const suffix of ['', '-phone', '-hd']) for (const format of ['webp', 'mp4']) {
+    for (const id of allIds) for (const suffix of ['', '-phone', '-hd']) for (const format of ['webp', 'mp4']) {
       const path = `../../public/loading/${id}${suffix}.${format}`;
       const { size } = fs.statSync(new URL(path, import.meta.url));
       expect(size, path).toBeGreaterThan(0);

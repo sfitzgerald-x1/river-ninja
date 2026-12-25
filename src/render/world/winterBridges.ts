@@ -192,5 +192,5 @@ export function winterBridges(solids:readonly Solid[],terrain:Heightfield,rivers
   const timber=new T.Mesh(wood.finish(),new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}));
   timber.receiveShadow=true;
   const lamps=new T.Mesh(paper.finish(),new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide}));
-  return {parts,meshes:[timber,lamps,light.mesh()]};
+  return {parts,lamps,meshes:[timber,lamps,light.mesh()]};
 }

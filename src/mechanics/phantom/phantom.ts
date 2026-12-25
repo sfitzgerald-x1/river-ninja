@@ -26,7 +26,7 @@ import { Sim } from '../../core/sim';
 import type { Box3, Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
-import { battleOf, closedGround, edgeBetween, feetOfThrow, heldGround, keepsToEdge, onGround, possibleGround, standsBy as standsByNow, wrongSide } from '../shared/battle';
+import { arrivedInAct, battleOf, closedGround, edgeBetween, feetOfThrow, heldGround, inArena, keepsToEdge, onGround, possibleGround, standsBy as standsByNow, wrongSide, type GardenBattleV2 } from '../shared/battle';
 import { LEASH_STRETCH, LeashStretch } from '../shared/leashStretch';
 import { bodyNearby } from '../shared/rest';
 import { TURN } from '../shared/turn';
@@ -2242,6 +2242,14 @@ export class PhantomActor implements EnemyActor, Hunter {
   private edgeWorld: PhysicsWorld | null = null;
   /** The ground that takes the place of its leash. */
   private held: readonly Box3[] | null = null;
+  /** Counters for the act-arena fence (`inArena`, Lead e6d60dc9): total queries and refusals. */
+  arenaChecks = 0;
+  arenaRefusals = 0;
+  /** (Lead aee46b54, battles with acts only) Next search step after an ordinary search found 0 spots may try plain-sight in-view arrival. */
+  private tryInViewNext = false;
+  /** Counters (Lead aee46b54 / 2d88dc6b): times the battles-with-acts plain-sight fallback ran, and times even it found nothing. */
+  inViewFallbackUses = 0;
+  inViewFallbackEmpty = 0;
   /** It stands by (Battle.standBy; not `standsBy`, which is the whites' own notice rule). */
   private keeps = false;
   private keptAt = -Infinity;
@@ -2268,7 +2276,32 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** May it begin anything against the player: it does not stand by, no edge lies between them, and it is on its own side. */
   private mayBegin(ctx: SimContext): boolean {
     if (this.stretch && ctx.player && this.protectedGround(ctx, ctx.player.pos)) return false;
+    if (!this.arenaOk(ctx.physics, this.pos)) return false;
     return !this.bound(ctx) || (!this.keeps && !edgeBetween(ctx, this, ctx.player) && !wrongSide(ctx.physics, this, this.pos.x, this.pos.z));
+  }
+  /** (Lead e6d60dc9) Ask shared `inArena` and record queries/refusals. Always true until the runner names this white as arrived. */
+  private arenaOk(world: PhysicsWorld, q: Vec3): boolean {
+    this.arenaChecks++;
+    const ok = inArena(world, this, q.x, q.z, q.y);
+    if (!ok) this.arenaRefusals++;
+    return ok;
+  }
+  /** Nearest point inside the open act's ground boxes to `from` (used when clamping a goal or returning from outside `inArena`). */
+  private arenaHome(world: PhysicsWorld, from: Vec3 = this.pos): Vec3 | null {
+    const b = battleOf(world.level, this.groupId) as GardenBattleV2 | undefined;
+    if (!b?.acts) return null;
+    let best: Vec3 | null = null;
+    let bestD = Infinity;
+    for (const a of b.acts) {
+      if (!a.ground) continue;
+      for (const box of a.ground) {
+        const cx = clamp(from.x, box.min.x, box.max.x), cz = clamp(from.z, box.min.z, box.max.z);
+        if (!inArena(world, this, cx, cz, from.y)) continue;
+        const d = (cx - from.x) ** 2 + (cz - from.z) ** 2;
+        if (d < bestD) { bestD = d; best = { x: cx, y: from.y, z: cz }; }
+      }
+    }
+    return best;
   }
   /** One warning at a time: may its own begin now? The last question before one. */
   private myTurn(ctx: SimContext): boolean {
@@ -2488,6 +2521,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     // its part in the battle
     this.keeps = this.fresh = false;
     this.keptAt = this.placeAgain = this.noneInView = -Infinity;
+    this.tryInViewNext = false;
     this.unshown = 0;
     this.mayClose = true;
     this.aimAt = null;
@@ -2792,7 +2826,22 @@ export class PhantomActor implements EnemyActor, Hunter {
    *  `placedBlind` says which it was. (`pursueArea`: a pursuer in its area as a court's once its clock is due, before that the ordinary
    *  one: its portal does not open out of his picture, startTell.) */
   private placeSearch(ctx: SimContext, p: Actor, target: Vec3, seed: number, accept: AppearFilter, blind: boolean): AppearSearch {
-    if (!this.courtSees && !(this.areaSees && blind)) return searchAppearPoint(ctx, this, p, target, seed, accept, true);
+    if (!this.courtSees && !(this.areaSees && blind)) {
+      // (Lead aee46b54, battles with acts only) When the ordinary out-of-view search finds nothing, defer ONE plain-sight
+      // in-view search to the next step (never two searches in one step; passes shownAt and inArena via accept).
+      const inActs = !!battleOf(ctx.level, this.groupId)?.acts?.length;
+      if (inActs && this.tryInViewNext) {
+        this.tryInViewNext = false;
+        this.inViewFallbackUses++;
+        const okInView = (q: Vec3) => accept(q) && this.shownAt(ctx, p, q);
+        const r = searchInFrame(ctx, this, p, target, okInView) ?? searchAppearPoint(ctx, this, p, target, seed, okInView, true, { allowView: true });
+        if (!r.chosen) this.inViewFallbackEmpty++;
+        return r;
+      }
+      const r = searchAppearPoint(ctx, this, p, target, seed, accept, true);
+      if (inActs) this.tryInViewNext = !r.chosen;
+      return r;
+    }
     this.placedBlind = false;
     if (blind) {
       const v = this.refused === 0 && !this.blindStrike ? searchInFrame(ctx, this, p, target, accept) : null;
@@ -3041,6 +3090,11 @@ export class PhantomActor implements EnemyActor, Hunter {
 
   // ---------------------------------------------------------------- alert: ring + the teleport sequence
   private combat(ctx: SimContext): void {
+    // (Lead e6d60dc9) If an arrived white is ever found outside the open act's arena while on foot, walk back inside and open no warning out there
+    if (this.seq === 'none' && !this.arenaOk(ctx.physics, this.pos)) {
+      this.moveTo(ctx, this.arenaHome(ctx.physics, this.pos) ?? this.leashed(this.pos), NINJA.chaseSpeed * this.variance.speed, 0.5);
+      return;
+    }
     const squad = this.squad!;
     const speed = NINJA.chaseSpeed * this.variance.speed;
     // LEASH: beyond it for leashGrace → walk back to its post (no teleports meanwhile)
@@ -3130,18 +3184,20 @@ export class PhantomActor implements EnemyActor, Hunter {
         const blind = this.areaSees && (this.blindStrike || this.blindDue(ctx));
         const seed = this.id * 1000 + this.searchCount++;
         const bar = this.barsWay(ctx) ? this.barPoint(ctx, ph, DECISION_TO_CUT) : null;
-        const search = (bar && this.barSearch(ctx, ph, bar)) || (blind ? this.placeSearch(ctx, ph, target, seed, this.placeFilter(target), true) : searchAppearPoint(ctx, this, ph, target, seed, this.placeFilter(target), true));
+        const inActs = !!battleOf(ctx.level, this.groupId)?.acts?.length;
+        const search = (bar && this.barSearch(ctx, ph, bar)) || (blind || inActs ? this.placeSearch(ctx, ph, target, seed, this.placeFilter(target), blind) : searchAppearPoint(ctx, this, ph, target, seed, this.placeFilter(target), true));
         this.noteSearch(ctx, !!search.chosen);
         this.lastSearch = search;
         if (search.chosen) {
           if (blind) this.blindStrike = this.placedBlind;
           this.tries = 0;
           this.fallback = false;
+          this.tryInViewNext = false;
           this.startVanish(ctx, search.chosen.pos);
           return;
         }
         this.releaseStrikeWindow();
-        this.nextTry = PHANTOM_AI.tryGap;
+        this.nextTry = this.tryInViewNext ? ctx.dt : PHANTOM_AI.tryGap;
       }
       return;
     }
@@ -3226,12 +3282,17 @@ export class PhantomActor implements EnemyActor, Hunter {
       if (search.chosen) {
         this.tries = 0;
         this.fallback = false;
+        this.tryInViewNext = false;
         this.blindStrike = blind && this.placedBlind; // (its vanish comes long before its portal)
         this.releaseMelee(); // a teleport never holds a melee token
         this.startVanish(ctx, search.chosen.pos);
         return;
       }
       this.releaseStrikeWindow();
+      if (this.tryInViewNext) {
+        this.nextTry = ctx.dt;
+        return;
+      }
       this.tries++;
       if (this.tries >= PHANTOM.maxTries) this.fallback = true;
       this.nextTry = this.fallback ? PHANTOM_AI.fallbackRetry : PHANTOM_AI.tryGap;
@@ -3697,6 +3758,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   private nearHome(q: Vec3): boolean {
     if (this.area && this.pursuingNow) return true; // (`pursueArea`: it is in his fight wherever he is, however far its post; (c) and (d) end it)
     const court = this.ambush?.leash;
+    if (this.edgeWorld && !this.arenaOk(this.edgeWorld, q)) return false;
     if (this.held) return onGround(this.held, q.x, q.z) && (!court || inBoxXZ(court, q)); // (its battle's ground, in place of the leash)
     return court ? inBoxXZ(court, q) : this.withinPost(q);
   }
@@ -3712,6 +3774,19 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** Goals are clamped inside the leash (not for a pursuing group). */
   private leashed(p: Vec3): Vec3 {
     if (this.unleashed) return p;
+    if (this.edgeWorld && !this.arenaOk(this.edgeWorld, p)) {
+      const box = this.ambush?.leash, q = box && !inBoxXZ(box, p) ? { x: clamp(p.x, box.min.x, box.max.x), y: p.y, z: clamp(p.z, box.min.z, box.max.z) } : p;
+      const home = this.arenaHome(this.edgeWorld, q);
+      if (home) {
+        let lo = 0, hi = 1;
+        for (let k = 0; k < 5; k++) {
+          const m = (lo + hi) * 0.5;
+          if (inArena(this.edgeWorld, this, home.x + (q.x - home.x) * m, home.z + (q.z - home.z) * m, q.y)) lo = m;
+          else hi = m;
+        }
+        return { x: home.x + (q.x - home.x) * lo, y: q.y, z: home.z + (q.z - home.z) * lo };
+      }
+    }
     if (this.held) {
       const box = this.ambush?.leash, q = box && !inBoxXZ(box, p) ? { x: clamp(p.x, box.min.x, box.max.x), y: p.y, z: clamp(p.z, box.min.z, box.max.z) } : p;
       return onGround(this.held, q.x, q.z) ? q : this.inside(this.held, q);
@@ -3749,8 +3824,9 @@ export class PhantomActor implements EnemyActor, Hunter {
     // hunt's bounds
     const hg = this.hunter && this.hc ? this.hc.ground : null;
     const edges = this.edgeWorld; // (a battle) never a point on the wrong side of its edge
+    const fence = edges && arrivedInAct(edges, this) ? edges : null; // (Lead e6d60dc9) arrived in open act -> no portal/restore/backstep outside inArena
     // (`pursueArea`: no arrival, no landing outside its boxes)
-    return (q) => !(edges && wrongSide(edges, this, q.x, q.z)) && this.inArea(q) && (this.unleashed || !!this.held || !!this.ambush?.leash || this.withinPost(q, 1e-6)) && (side === null || this.insideFort(q) === side) && this.wardClear(q) && !(door && inDoorway(door, q, R)) && !(hg && ((hg.glade(q.x, q.z) && !this.hc!.truceBroken(this.clock)) || this.huntQuietAt(q) || !hg.inside(q.x, q.z))) && (!this.ambush?.leash || inBoxXZ(this.ambush.leash, q));
+    return (q) => !(edges && wrongSide(edges, this, q.x, q.z)) && (!fence || this.arenaOk(fence, q)) && this.inArea(q) && (this.unleashed || !!this.held || !!this.ambush?.leash || this.withinPost(q, 1e-6)) && (side === null || this.insideFort(q) === side) && this.wardClear(q) && !(door && inDoorway(door, q, R)) && !(hg && ((hg.glade(q.x, q.z) && !this.hc!.truceBroken(this.clock)) || this.huntQuietAt(q) || !hg.inside(q.x, q.z))) && (!this.ambush?.leash || inBoxXZ(this.ambush.leash, q));
   }
   /** (the door line) its group's boss's fort, while the boss is engaged and that fort's gate is not yet solid. */
   private doorFort: Fort | null = null;
@@ -4259,6 +4335,11 @@ export class PhantomActor implements EnemyActor, Hunter {
         break;
       }
       case 'tell': {
+        // (Lead e6d60dc9 #3) If displaced beyond the strip mid-warning, abort the warning cleanly (no frozen attack, no hit from outside)
+        if (!this.returnPlain && !this.arenaOk(ctx.physics, this.pos)) {
+          this.cancelSequence(ctx, 'lost');
+          return;
+        }
         const next = this.ground ? 1 : clamp(this.seqT / PHANTOM.appearTell, 0, 1);
         // (the door line) an open return mark whose SEAL no longer holds (a reset / disengage; a new close pending) is
         // withdrawn at once — it waits for the new seal (or, with its boss no longer engaged, takes the ordinary abort)
@@ -5082,8 +5163,8 @@ export class PhantomActor implements EnemyActor, Hunter {
    * without the group check (squad-mates of any class may ask it). Only a HIDDEN AMBUSH MEMBER lying in wait sleeps:
    * placed and in its squad, unaware with an empty meter, not FOUND, not marked by a hit on something else, no re-hide
    * due, no sequence (vanish / tell / leap / gone) and no reaction, on the ground, motionless (no speed, no wish), no
-   * shout pending. So may a LONE GUARD who has never noticed anything (`lonePost`: the Mechanics Lead, 2026-12-25). Every
-   * other phantom (a patrol, a leashed fighter, a pursuer, a boss's escort, a member of a battle) never sleeps.
+   * shout pending. So may a LONE GUARD who has never noticed anything (`lonePost`: the Mechanics Lead, 2026-12-25),
+   * and a member of a battle that nobody has stirred yet. Every other phantom (a patrol, a leashed fighter, a pursuer, a boss's escort) never sleeps.
    * NOTHING DRAWN MAY BE RUNNING (the boss reviewer): what the player SEES of a sleeper is its view(), so every view
    * field must hold still or be derived from absolute time: `hitFlash` (health.flash: 0), the post-hit mercy (health.invuln:
    * 0), `presence` (exactly 1), `animProgress` (no reaction, no sequence; the flourish is not stepped while hidden),
@@ -5091,6 +5172,19 @@ export class PhantomActor implements EnemyActor, Hunter {
    * turning back from it, is not at rest),
    * `hp` (no regeneration on this class), `awareness` / `telegraph` / `untargetable` (unaware, no sequence).
    */
+  /** (a member of a battle) His battle may have begun: from then on he keeps running for good, whether it was fought, lost or left. As its runner begins one
+   *  (enemies/battle.ts): the player has stood on its ground, noticed or not, or one of them is hurt or down; or one of them has known of him. */
+  private battleStirred = false;
+  private watchBattle(ctx?: SimContext): void {
+    if (this.battleStirred || this.ambush || !this.squad) return;
+    const c = ctx ?? (this.squad.lastContext as SimContext | null);
+    if (!c || !battleOf(c.level, this.groupId)?.ground) return;
+    if (c.player?.alive() && !edgeBetween(c, this, c.player)) this.battleStirred = true;
+    for (const mate of this.squad.members.values()) {
+      const m = mate as unknown as { alive(): boolean; awareness?: () => string; hp?: () => number; maxHp?: () => number };
+      if (!m.alive() || (m.awareness?.() ?? 'unaware') !== 'unaware' || (m.hp && m.maxHp && m.hp() < m.maxHp())) this.battleStirred = true;
+    }
+  }
   /**
    * A LONE GUARD: he stands at his post with no road trigger, route, fort, hunt or area of his own and no living mate, and has not
    * noticed anything since he was placed. Then his update changes nothing: he looks and listens (16 m and 13 m at most, and within
@@ -5101,6 +5195,9 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (this.huntAuthored || this.route || this.fort || this.area || this.stretch || this.returning || this.respawned || this.rising) return false;
     if (this.sinceSeen !== Infinity || this.lastKnown !== null || this.stim !== null || this.flourish !== 0 || this.leashOut !== 0) return false;
     if (distXZ(this.pos, this.post) > 0.4 || wrapAngle(dampAngle(this.yaw, this.postYaw, NINJA.turnRate, FIXED_DT)) !== this.yaw) return false;
+    // (one of a battle with a ground of its own has mates, and rests with them until it begins)
+    const c = this.squad!.lastContext as SimContext | null;
+    if (c && battleOf(c.level, this.groupId)?.ground) return !this.battleStirred;
     for (const m of this.squad!.members.values()) if ((m as unknown) !== this && m.alive()) return false;
     return true;
   }
@@ -5134,6 +5231,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
   private canSleepBody(ctx?: SimContext): boolean | 'hold' {
     if (this.hunter && ctx) this.huntTick(ctx); // (THE HUNT) its controller's step, before any hunter acts
+    this.watchBattle(ctx);
     const sleeps = this.hunter ? this.huntHold(ctx) : this.sleepNow(ctx);
     // (view only) a step it sleeps through still runs its clip's clock, with that step's own dt — once (see animTime)
     if (sleeps && ctx && this.animStep !== ctx.time) {
@@ -5153,7 +5251,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     const c = ctx ?? (sq.lastContext as SimContext | null);
     if (!c || !c.player || !c.player.alive() || !this.playerWasAlive) return false;
     if (PURSUE_SLOT.get(c.physics)?.sq === sq) return false;
-    if (!this.ambush && battleOf(c.level, this.groupId)) return false; // (a battle's member may be called up in any step)
+    if (!this.ambush && battleOf(c.level, this.groupId) && !battleOf(c.level, this.groupId)!.ground) return false; // (no ground says when: it may be called up in any step)
     if (battleOf(c.level, this.groupId)?.ground && !edgeBetween(c, this, c.player)) return false; // (he is on its battle's ground: it may be called up in any step)
     // (Sol, #448) the group's ROAD TRIGGER: never asleep while he could reach it before its next update
     // (Sol r3) every LIVE member's own trigger — the same roster resolveGroup judges (a member just added counts at once)

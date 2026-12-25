@@ -1,6 +1,7 @@
 import { BODY_SIZE, type CharacterView, type GameEvents, type GroundSampler, type ScreenProjector } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
+import { remember } from './recent';
 import { silent } from './whiteAmbush';
 
 
@@ -63,6 +64,8 @@ const IN_FRAME = 0.25;
 const DASHED = [6, 5], SOLID: number[] = [];
 /** A strike's length when its telegraph was not seen (s): its whole tell and leap, so its cue errs on the early side. */
 const FULL_TELL = 0.8;
+/** s a strike's cut time is kept after it: its `strikeAim` is long closed by then. */
+const CUT_KEPT = 5;
 
 class Arrival {
   live = false;
@@ -101,7 +104,9 @@ export class HuntMarks {
 
   /** When each hunter's open strike cuts (sim s), from its 'leap' telegraph (a marked arrival's or one opened on foot). */
   private cutsAt = new Map<number, number>();
-  telegraph(e: GameEvents['enemyTelegraph'], now: number) { if (e.kind === 'leap') this.cutsAt.set(e.enemyId, now + e.duration); }
+  telegraph(e: GameEvents['enemyTelegraph'], now: number) { if (e.kind === 'leap') remember(this.cutsAt, e.enemyId, now + e.duration, now, CUT_KEPT); }
+  /** Strikes still remembered (tests). */
+  get cutsKept() { return this.cutsAt.size; }
   /** THE CUTS HE COULD STILL RUN INTO BUT CANNOT SEE (the Lead's rule): for every hunter's cut whose area is not in
    *  frame while his feet are within `reachIn` (its time left) of it, `fn` gets the middle of its area and whether it is
    *  committed. In frame its outline warns; out of frame and out of his reach nothing more is needed. */

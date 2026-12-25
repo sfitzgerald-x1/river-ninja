@@ -17,9 +17,9 @@ const BUILDER: readonly string[] = [
   'src/world/ascent/index.ts', 'src/world/ascent/build.ts', 'src/world/ascent/journey.ts', 'src/world/journey/watchV2.ts', 'src/world/journey/forestHunt.ts', 'src/core/testLevel.ts',
 ];
 
-/** Imports allowed to read records: the registry takes the level builders, to BUILD a level where there is no file for it (the
+/** Imports allowed to read records: the registry takes the level builder, to BUILD a level where there is no file for it (the
  *  dev server, another seed). Whatever they read, the same build has just written. */
-const ALLOWED: Record<string, readonly string[]> = { 'src/game/registry.ts': ['buildAscent', 'buildJourney'] };
+const ALLOWED: Record<string, readonly string[]> = { 'src/game/registry.ts': ['buildJourney'] };
 
 type Sources = Record<string, string>;
 /** A name taken from another file; '*' = the whole module. */

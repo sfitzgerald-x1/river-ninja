@@ -5,9 +5,9 @@
 //  c. out of the water in front of each block he walks up the bank beside it on to the road, a direction held, never a jump;
 //  d. nobody is held in the corners, at the edges or on the tops;
 //  e. no new way on to the fort's wall.
-// The switch is on only while a level is built. THE WATER is a step of its own: where the level has none yet, the test lays still water in its copy.
-import { afterAll, describe, expect, it } from 'vitest';
-import { FIXED_DT, type Level, type River, type Solid } from '../../core/contract';
+// Use the finished journey's own culvert fronts and water; a missing builder pass is a failure, not a test fixture fallback.
+import { describe, expect, it } from 'vitest';
+import { FIXED_DT, type Level, type Solid } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -21,12 +21,7 @@ import { addMoatFronts, MOAT_FRONTS, moatFrontWall } from './moatFronts';
 import { reachFrom, searched } from './reachPins.testkit';
 import { SAKURA_MAZE_ON } from '../journey/sakuraMaze';
 import { SAKURA_GROUND_ON } from '../sakuraGround';
-
-// (THE SAKURA MAZE OFF here, with its ground: the moat is proven on the level without it. The two together are NOT proven: with the maze on, rows of the moat's ground and player tests are red
-// (23 December). Before the moat is switched on it is built and tried with the maze, and this goes)
-const mazeWas = [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on];
-SAKURA_MAZE_ON.on = SAKURA_GROUND_ON.on = false;
-afterAll(() => { [SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on] = mazeWas; });
+import { KING_FORT_BRIDGE } from '../journey/woodBridge';
 
 const SEEDS = [1, 2, 3];
 const T = 1_800_000;
@@ -45,6 +40,7 @@ const sides = ([x0, z0, x1, z1]: Front) => (x1 <= C0 ? { name: 'west', s: -1, ou
 
 function journey(seed: number, moat: boolean): Level {
   const was = BANDIT_MOAT_ON.on;
+  expect([SAKURA_MAZE_ON.on, SAKURA_GROUND_ON.on, was], 'the shipped maze, ground and moat defaults').toEqual([true, true, true]);
   BANDIT_MOAT_ON.on = moat;
   try {
     return buildJourney(seed);
@@ -62,9 +58,6 @@ interface Made {
   /** with the fronts, and the same level without them */
   L: Level;
   bare: Level;
-  water: string;
-  /** the build had the fronts already (`buildJourney` calls `addMoatFronts`) */
-  built: boolean;
   /** ids of the solids the digging took away (`applyBanditMoat`) */
   cleared: number[];
 }
@@ -74,21 +67,12 @@ function made(seed: number): Made {
   if (had) return had;
   const level = journey(seed, true);
   const cleared = (BANDIT_MOAT_LAST.cleared?.solids ?? []).map((s) => s.id);
-  const built = level.solids.some(isFront);
-  let rivers = level.rivers;
-  let water = "the level's own water";
-  if (!new PhysicsWorld(level).waterAt(-12, -116)) {
-    // still water as the repo makes it (the paddies): one straight record, no flow, flat. 2.5 m to either side of the bed row: up to where both
-    // banks come out of it; `waterAt` leaves out whatever ground is higher
-    const N = BANDIT_MOAT.north;
-    const still: River = { points: [{ x: N.x0, y: N.bed[0] }, { x: N.x1, y: N.bed[0] }], widths: [5, 5], surfaceY: [BANDIT_MOAT.water, BANDIT_MOAT.water], flow: 0 };
-    rivers = [...rivers, still];
-    water = "the test's own still water";
-  }
-  const base: Level = { ...level, rivers, spawns: { ...level.spawns, enemies: [] } };
-  const L: Level = { ...base, solids: [...level.solids] };
-  if (!built) addMoatFronts(L);
-  const out: Made = { L, bare: { ...base, solids: level.solids.filter((s) => !isFront(s)) }, water, built, cleared };
+  expect(level.solids.filter(isFront), 'both fronts come from buildJourney').toHaveLength(2);
+  const wet = new PhysicsWorld(level);
+  expect(wet.waterAt(-12, -116), 'the level’s water on the west side').toBeTruthy();
+  expect(wet.waterAt(8, -116), 'the level’s water on the east side').toBeTruthy();
+  const L: Level = { ...level, solids: [...level.solids], spawns: { ...level.spawns, enemies: [] } };
+  const out: Made = { L, bare: { ...L, solids: level.solids.filter((s) => !isFront(s)) }, cleared };
   cache.set(seed, out);
   return out;
 }
@@ -322,15 +306,26 @@ describe("the two stone fronts of the culvert in the moat round the Bandit King'
         expect(off.solids.length).toBe(n);
         expect(off.solids.filter(isFront)).toEqual([]);
 
-        const { L, bare, built, cleared } = made(seed);
+        const { L, bare, cleared } = made(seed);
         expect(hasBanditMoat(L.terrain)).toBe(true);
-        // THE MOAT MOVES NO NUMBER: every solid of the level without it stands in the level with it, the same to the last field, but those the digging took away.
-        // The copings' stones alone are compared by all but their number: they are built last and take the lowest free ones, and a tree the digging takes frees one
+        // The moat also enables the level bridge replacement: exactly two old rail IDs vanish, and six new bridge pieces appear.
+        // Do not exempt the deck, every beam, or the rest of the bridge from the whole-level comparison.
+        // Identify the original rails independently of the replacement's removal predicate.
+        const isOldRail = (s: Solid) => s.group === 2001 && s.tag === 'beam';
+        const oldRails = off.solids.filter(isOldRail);
+        expect(oldRails).toHaveLength(2);
+        const railIds = new Set(oldRails.map((s) => s.id));
+        const keptRails = (level: Level) => level.solids.filter((s) => railIds.has(s.id) || isOldRail(s)).map((s) => s.id);
+        expect(keptRails(L)).toEqual([]);
+        expect(keptRails({ ...L, solids: [...L.solids, oldRails[0]] })).toEqual([oldRails[0].id]);
+        expect(off.solids.filter((s) => s.group === KING_FORT_BRIDGE.group)).toHaveLength(0);
+        expect(L.solids.filter((s) => s.group === KING_FORT_BRIDGE.group)).toHaveLength(6);
+        // Every other old solid matches exactly unless the digging cleared it. Coping stones may reuse IDs freed by the digging.
         const key = (s: Solid) => JSON.stringify(COPING.has(s.tag ?? '') ? { ...s, id: 0 } : s);
         const missing = (level: Level) => { // (each as often as it is there, so that two of one shape cannot stand for each other)
           const there = new Map<string, number>();
           for (const s of level.solids) there.set(key(s), (there.get(key(s)) ?? 0) + 1);
-          return off.solids.filter((s) => { const n = there.get(key(s)) ?? 0; there.set(key(s), n - 1); return n < 1 && !cleared.includes(s.id); }).map((s) => `${s.tag ?? s.material} ${s.id}`);
+          return off.solids.filter((s) => { const n = there.get(key(s)) ?? 0; there.set(key(s), n - 1); return n < 1 && !cleared.includes(s.id) && !railIds.has(s.id); }).map((s) => `${s.tag ?? s.material} ${s.id}`);
         };
         const other = missing(L);
         const exact = new Set(L.solids.map((s) => JSON.stringify(s)));
@@ -352,7 +347,7 @@ describe("the two stone fronts of the culvert in the moat round the Bandit King'
         spoiled[0].box.min.x += 0.01;
         spoiled.push({ ...structuredClone(spoiled[1]), tag: 'test-stone' });
         const control = changes(before, spoiled);
-        say('a', seed, `off: 0 added to ${n}; on (${built ? 'called by the build' : 'called by the test'}): ${got.added} added to ${before.length}, ids ${L.solids.filter(isFront).map((s) => s.id).join(' and ')}, ${got.changed} changed, ${got.clash} ids twice; control: ${control.added} added, ${control.changed} changed, ${control.clash} twice`);
+        say('a', seed, `off: 0 added to ${n}; on (called by the build): ${got.added} added to ${before.length}, ids ${L.solids.filter(isFront).map((s) => s.id).join(' and ')}, ${got.changed} changed, ${got.clash} ids twice; control: ${control.added} added, ${control.changed} changed, ${control.clash} twice`);
         expect(got).toEqual({ changed: 0, added: 2, clash: 0 });
         expect(mine).toEqual({ changed: 0, added: 2, clash: 0 });
         expect(again.solids.filter(isFront).map((s) => s.id)).toEqual(ids);
@@ -404,7 +399,7 @@ describe("the two stone fronts of the culvert in the moat round the Bandit King'
       }, T);
 
       it('c. out of the water in front of each block he walks up the bank beside it to the road', () => {
-        const { L, water } = made(seed);
+        const { L } = made(seed);
         const lines: string[] = [];
         const bad: string[] = [];
         for (const front of BANDIT_MOAT.fronts) {
@@ -422,12 +417,12 @@ describe("the two stone fronts of the culvert in the moat round the Bandit King'
           }
           lines.push(`${name} ${ways.join(', ')} (control ${walled.join(', ')})`);
         }
-        say('c', seed, `${water}; directions of ${HEADINGS.length} that take him up to the road, from three places each: ${lines.join('; ')}`);
+        say('c', seed, `the level's own water; directions of ${HEADINGS.length} that take him up to the road, from three places each: ${lines.join('; ')}`);
         expect(bad).toEqual([]);
       }, T);
 
       it('d. nobody is held in the corners, at the edges or on the tops', () => {
-        const { L, bare, water } = made(seed);
+        const { L, bare } = made(seed);
         const w = walker(L);
         const held: { what: string; at: Vec3; yaw: number; sprint: boolean }[] = [];
         let tries = 0;
@@ -443,7 +438,7 @@ describe("the two stone fronts of the culvert in the moat round the Bandit King'
         const sw = walker(slot.level);
         const some = HEADINGS.filter((_, k) => k % 9 === 0);
         const control = some.map((yaw) => heldAt(sw, slot.at, yaw, false)).filter((q) => q !== null);
-        say('d', seed, `${water}; ${held.length} of ${tries} held${held.length ? ` (${alsoBare} of them without the blocks too): ${held.slice(0, 8).map((h) => h.what).join(' | ')}` : ''}; control, in a slot: ${control.length} of ${some.length} held, e.g. ${control[0] ?? 'none'}`);
+        say('d', seed, `the level's own water; ${held.length} of ${tries} held${held.length ? ` (${alsoBare} of them without the blocks too): ${held.slice(0, 8).map((h) => h.what).join(' | ')}` : ''}; control, in a slot: ${control.length} of ${some.length} held, e.g. ${control[0] ?? 'none'}`);
         expect(control.length).toBe(some.length);
         expect(held.map((h) => h.what)).toEqual([]);
       }, T);

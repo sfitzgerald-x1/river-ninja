@@ -172,3 +172,12 @@ describe('his reach in the time left to a cut', () => {
     expect(cutDistance(cut, Math.sin(Math.PI / 3) + 3 * Math.sin(side), Math.cos(Math.PI / 3) + 3 * Math.cos(side))).toBeCloseTo(3 - pad, 9);
   });
 });
+
+it('lets go of old strikes: many hunters over a long run leave no growing list', () => {
+  const m = new HuntMarks();
+  const leap = (enemyId: number) => ({ enemyId, kind: 'leap', duration: 0.8, pos: { x: 0, y: 0, z: 0 } }) as GameEvents['enemyTelegraph'];
+  for (let i = 0; i < 1000; i++) m.telegraph(leap(i), i);
+  expect(m.cutsKept).toBeLessThanOrEqual(7);
+  m.reset();
+  expect(m.cutsKept).toBe(0);
+});

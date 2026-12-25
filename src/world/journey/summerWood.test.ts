@@ -9,8 +9,9 @@ import { denseDepth } from '../../mechanics/shared/growth';
 import { buildJourney } from '../ascent/journey';
 import { quickMap, quickWay, wayText } from './quickWay.testkit';
 import { SUMMER_KEEPERS } from './summerFights';
+import { keepersOn } from './summerFights';
 import { TOWN_ROAD } from './summerRoad';
-import { LEFT_PATH, SUMMER_WOOD, SUMMER_WOOD_DENSE, summerSwitches } from './summerWood';
+import { LEFT_PATH, SUMMER_KEEPERS_DENSE, SUMMER_WOOD, SUMMER_WOOD_DENSE, summerSwitches } from './summerWood';
 
 const undo: (() => void)[] = [];
 afterEach(() => { while (undo.length) undo.pop()!(); });
@@ -120,13 +121,15 @@ for (const seed of [1, 8])
       expect(Math.max(...banks.map(Math.abs))).toBeLessThan(0.12);
       expect(Math.max(...steps)).toBeLessThan(0.12);
       expect(LEFT_PATH.filter(([x, z]) => x > -18 && x < 0.3 && z > 0 && z < 8).every(([, z]) => z === 3)).toBe(true);
-      // (a box that reached into a camp is cut round it, so it can be several: those are counted apart, the rest are what was planned)
+      // (a box that reached into a camp or `quiet.first.open` is cut round it, so it can be several; `quiet.archer.strip` adds its own boxes)
       const open = SUMMER_WOOD.camp.slow;
       const atFire = (x0: number, z0: number, x1: number, z1: number) => SUMMER_WOOD.camps.some(({ fire: [x, z] }) => x0 < x + open && x1 > x - open && z0 < z + open && z1 > z - open);
-      const planned = [...SUMMER_WOOD_DENSE, ...(SUMMER_WOOD.meadow.on ? SUMMER_WOOD.meadow.dense : [])];
-      const cut = planned.filter(([x0, z0, x1, z1]) => atFire(x0, z0, x1, z1));
+      const qOpen = SUMMER_WOOD.quiet.first.open;
+      const atQuiet = (x0: number, z0: number, x1: number, z1: number) => SUMMER_WOOD.quiet.on && x0 < qOpen[2] && x1 > qOpen[0] && z0 < qOpen[3] && z1 > qOpen[1];
+      const planned = [...(keepersOn() ? SUMMER_KEEPERS_DENSE : SUMMER_WOOD_DENSE), ...(SUMMER_WOOD.meadow.on ? SUMMER_WOOD.meadow.dense : []), ...(SUMMER_WOOD.quiet.on ? SUMMER_WOOD.quiet.archer.strip : [])];
+      const cut = planned.filter(([x0, z0, x1, z1]) => atFire(x0, z0, x1, z1) || atQuiet(x0, z0, x1, z1));
       const pieces = zones.filter(({ box: q }) => cut.some(([x0, z0, x1, z1]) => q.min.x > x0 - 0.6 && q.max.x < x1 + 0.6 && q.min.z > z0 - 0.6 && q.max.z < z1 + 0.6));
-      console.log(`SUMMER WOOD seed ${seed}, slow growth: ${planned.length} boxes planned, ${cut.length} of them cut round a fire into ${pieces.length}`);
+      console.log(`SUMMER WOOD seed ${seed}, slow growth: ${planned.length} boxes planned, ${cut.length} of them cut round a fire/quiet opening into ${pieces.length}`);
       expect(zones.length - pieces.length).toBe(planned.length - cut.length + SUMMER_WOOD.reeds.beds.length);
       expect(zones.filter(({ box: q }) => atFire(q.min.x + 1e-3, q.min.z + 1e-3, q.max.x - 1e-3, q.max.z - 1e-3)).length, 'slow growth at a fire').toBe(0);
       expect(trunks.length).toBeGreaterThan(120);
@@ -206,8 +209,9 @@ for (const seed of [1, 8])
         for (const o of foes) if (o.groupId !== e.groupId && sim.physics.lineOfSight({ ...p, y: p.y + 1.6 }, { ...o.pos, y: o.pos.y + 1.1 }) && Math.hypot(o.pos.x - p.x, o.pos.z - p.z) < 26) bad.push(`${e.id} sees ${o.id} of another camp`);
       }
       console.log(`SUMMER WOOD camps, seed ${seed}: ${foes.map((e) => `${e.id} g${e.groupId}`).join(', ')}`);
-      expect(foes.length).toBe(9);
-      expect(foes.map((e) => e.groupId)).toEqual([210, 210, 210, 211, 211, 211, 212, 212, 212]);
+      const wantGroups = keepersOn() ? [210, 210, 210, 211, 211, 212, 212, 212] : [210, 210, 210, 211, 211, 211, 212, 212, 212];
+      expect(foes.length).toBe(wantGroups.length);
+      expect(foes.map((e) => e.groupId)).toEqual(wantGroups);
       expect(bad).toEqual([]);
       expect(run.trail.failed, 'the trail').toBeNull();
       expect(run.left.failed, 'the left path').toBeNull();

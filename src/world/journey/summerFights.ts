@@ -148,13 +148,11 @@ export function townFights(P: Parts): void {
   fightGround(P, 'berserker', [dx, dz]);
   P.out.pickups = [...(P.out.pickups ?? []), { id: F.cache.id, pos: feet(th, F.cache.at[0], F.cache.at[1]) }];
   P.out.squads.push({ key: 'berserker', members: [{ id: F.duel.id, kind: 'ninja' as const, class: 'berserker' as const, pos: feet(th, dx, dz), yaw: yawOf({ x: F.duel.faces[0] - dx, y: 0, z: F.duel.faces[1] - dz }) }] });
-  // (their roofs shed him: a place to stand up there would be a step over the second gate's wall. The courses are steps in the model of a
-  // sloping roof; from wherever he comes down on one it is at most 0.83 m to that course's own edge, and so on down to the eaves)
+  // (the three village houses are climbable: the ring wall is raised to ≥ 10.9 m above their ridges so roofs stay fair game without letting him over the ring, Captain 53c93c15)
   for (const q of F.houses) {
     const b = P.house(q.name, q.tag, q.x, q.z, q.w, q.d, q.h, q.door);
     for (const r of P.out.solids) {
       if (r.group !== b.group) continue;
-      if (r.tag === 'village-roof') r.slideTop = true;
       // (8.2 m under the river side's wall and more: no floor by the gates over `floorTop`)
       if (r.tag === 'porch') r.box.max.y = Math.min(r.box.max.y, F.floorTop);
     }

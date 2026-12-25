@@ -16,6 +16,7 @@
 //            asks players about a map that is not there; a map alone leaves the dead of older saves lying in its new parts.
 //            mapRoster.test.ts compares the newest roster with the map as built, both ways.
 import type { Level } from '../core/contract';
+import { boxContains, type Box3 } from '../core/math';
 import { earned, reachedToday, resumeAt, resumePointsOf, type RouteFacts } from './resume';
 import type { RunSave } from './runSave';
 
@@ -26,6 +27,8 @@ export interface MapEdition {
     readonly groups?: readonly number[];
     /** Spawn ids, both ends included. */
     readonly ids?: readonly (readonly [number, number])[];
+    /** 3D areas (height included) rebuilt by this edition: a save from an older edition whose exact `pose` lies inside one of these boxes clears `pose` so the player wakes at their shrine as it stands today. Absent = keep `pose` when the shrine id did not change. */
+    readonly rebuilt?: readonly Box3[];
   };
 }
 
@@ -93,6 +96,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // the Watch (fourth wellspring): camp reds 2140-2143, 6 bay archers 2144-2149 & reds 2150-2155, top-deck ronin 2156 & sorcerer 2157 (group 245)
     changed: { groups: [245], ids: [[2140, 2157]] },
   },
+  {
+    edition: 12,
+    news: "You can climb the houses by the walled village's entrance and exit now.",
+    // summer walled village squads (202 village squad, 205 rice camp, 206 berserker) refreshed with the climbable roofs
+    changed: { groups: [202, 205, 206] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */
@@ -136,6 +145,9 @@ export function carryOver(save: RunSave, unseen: readonly MapEdition[], level: P
     shrine,
     // a shrine he must reach again is announced again
     shrines: shrines.filter((id) => !route.pastBoss(id, save.beaten)),
-    pose: shrine === save.shrine ? save.pose : null,
+    pose:
+      shrine === save.shrine && save.pose && !unseen.some(({ changed: c }) => c.rebuilt?.some((b) => boxContains(b, save.pose!)))
+        ? save.pose
+        : null,
   };
 }

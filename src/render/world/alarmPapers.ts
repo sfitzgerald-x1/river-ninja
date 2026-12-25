@@ -80,7 +80,9 @@ function folds(pos:T.BufferAttribute,offsets:number[],yaw:number) {
         pos.setXYZ((base+i)/3,v.x,v.y,v.z);
       }
     }
-    pos.addUpdateRange(base,rest.length);
+    // three only empties this list when it uploads, so while the gate is culled every frame would add the same range again.
+    // Never clear it here: another gate in this buffer may have its own range waiting.
+    if(!pos.updateRanges.some(r=>r.start===base && r.count===rest.length)) pos.addUpdateRange(base,rest.length);
     pos.needsUpdate=true;
   };
 }

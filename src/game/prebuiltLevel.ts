@@ -1,8 +1,8 @@
 // Prebuilt default level (user: "Loading time when jumping into the game is quite slow … investigate if there is anything
 // we can optimize"). Owned by the captain. Design: the perf thread's brief "prebuilt / cached default level".
-// Building the journey takes ≈ 3.2 s of the ≈ 6 s cold load, on the main thread, every visit. The default levels (the
-// journey and the ascent, seed 1) are instead built ONCE at `vite build` time (vite.config.ts prebuiltLevels) into hashed
-// JSON assets that download alongside the scripts; the game parses one (tens of ms) instead of building it.
+// Building the journey takes ≈ 3.2 s of the ≈ 6 s cold load, on the main thread, every visit. The default level (the
+// journey, seed 1) is instead built ONCE at `vite build` time (vite.config.ts prebuiltLevels) into a hashed JSON asset
+// that downloads alongside the scripts; the game parses it (tens of ms) instead of building it.
 // Anything else (another seed, ?test, the dev server, a missing / bad asset, ?nocache) builds the level in place exactly
 // as before: the fallback is today's path, so the worst case is today's load time.
 import type { Level } from '../core/contract';
@@ -43,16 +43,24 @@ export function countsOf(level: Level): PrebuiltCounts {
   };
 }
 
+/** The stretch record as shipped: without `replaced`, the build's own log of what its later jobs changed. Only the code that builds
+ *  a level and its tests read that log; the game reads `cuts` and `lift`. A copy: the record of the built level keeps it. */
+export function shippedStretch(record: StretchRecord): StretchRecord {
+  const { replaced: _log, ...rest } = record;
+  return rest;
+}
+
 /** The file the build writes for `level` (the wrapper, as JSON). `level` must come from the same module graph as this
  *  file (`prebuiltBuild.ts`): another copy of `world/stretchRecord` has its own `STRETCH_OF`, and its record is not found here. */
 export function prebuiltJson(level: Level): string {
   const plain = JSON.parse(JSON.stringify(level)) as Level; // what JSON keeps of it: no undefined, -0 as 0
-  const file: PrebuiltFile = { format: PREBUILT_FORMAT, counts: countsOf(level), stretch: STRETCH_OF.get(level) ?? null, level: packLevel(plain) };
+  const record = STRETCH_OF.get(level);
+  const file: PrebuiltFile = { format: PREBUILT_FORMAT, counts: countsOf(level), stretch: record ? shippedStretch(record) : null, level: packLevel(plain) };
   return JSON.stringify(file);
 }
 
-/** Which prebuilt asset (if any) serves this page's query: only the default seed of a shipped level, never ?test or
- *  ?nocache. `assets` maps 'journey' / 'ascent' to the asset's path (from the build; empty in the dev server). */
+/** Which prebuilt asset (if any) serves this page's query: only the journey's default seed, never ?test or
+ *  ?nocache. `assets` maps 'journey' to the asset's path (from the build; empty in the dev server). */
 export function prebuiltAssetFor(q: URLSearchParams, assets: Readonly<Record<string, string>>): string | null {
   if (q.has('test') || q.has('nocache')) return null;
   const raw = q.get('seed');

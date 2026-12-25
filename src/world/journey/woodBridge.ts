@@ -3,7 +3,7 @@
 // level read back from a file is drawn like a built one (nothing is kept beside the level).
 // The flat deck the leg built is found by `match`: its box gives the ends, the width and the height on each seed. It keeps its id and its place in the
 // list. For an arch it is sunk under the bed, out of everybody's way; a level bridge (`rise` 0) keeps it as it is, and nothing new comes under it.
-// Railings and posts stand OUTSIDE the walked width, which stays what it was (old railings that stood in it, `oldRails`, are sunk too), and nobody can
+// Railings and posts stand OUTSIDE the walked width, which stays what it was (old railings that stood in it, `oldRails`, are taken out), and nobody can
 // stand on one or hold on to it (`Solid.slideTop`), but on a bridge whose spec says `openEdge`.
 // The new pieces' ids are their own, below 0, and they lie beside the old deck in the list, not at its end: no other id moves, and the palace's coping
 // stays the level's last solid (as for the pond's slabs, ./pondCrossing.ts).
@@ -32,7 +32,7 @@ export interface WoodBridgeSpec {
   axis: 'z' | 'x';
   /** finds the flat deck the leg built: exactly one solid */
   match: (s: Solid) => boolean;
-  /** finds the old railings that stand in the walked width: they keep their ids and are sunk under the bed. Left out: there are none */
+  /** finds the old railings that stand in the walked width: they are taken out of the level. Left out: there are none */
   oldRails?: (s: Solid) => boolean;
   /** m: the crown over the ends. 0: level, the old deck stays as it is */
   rise: number;
@@ -147,7 +147,7 @@ const parts = (a: number, b: number, n: number): [number, number][] => {
   return Array.from({ length: n }, (_, i) => [at(i), at(i + 1)]);
 };
 
-/** the new pieces of one bridge, in the order of their ids: the deck (an arch's), the railings, the posts; and where an old piece goes that is sunk */
+/** the new pieces of one bridge, in the order of their ids: the deck (an arch's), the railings, the posts; and where an arch's old deck goes, sunk */
 function design(spec: WoodBridgeSpec, old: Box3, hf: Heightfield): { pieces: { box: Box3; tag: string }[]; sink: (b: Box3) => Box3 } {
   // (u runs along the bridge, v across it)
   const alongX = spec.axis === 'x';
@@ -227,8 +227,10 @@ function layBridge(level: Level, spec: WoodBridgeSpec, hf: Heightfield, replaced
   const laid = pieces.map(({ box, tag }, i): Solid => ({ id: spec.firstId - i, leg: spec.leg, box, material: 'wood', tag, group: spec.group, ...(tag === WOOD_BRIDGE_TAGS.deck || spec.openEdge ? {} : { slideTop: true }) }));
   for (const s of laid) if (taken.has(s.id)) throw new Error(`${spec.name}: solid id ${s.id} is taken`);
   // (new records with new boxes: the leg's own checks hold the old box and go on describing the crossing as it was laid out)
-  const sunk = spec.rise > 0 ? [old, ...rails] : rails;
+  const sunk = spec.rise > 0 ? [old] : [];
   for (const s of sunk) level.solids[level.solids.indexOf(s)] = { ...s, box: sink(s.box) };
+  const gone = new Set(rails);
+  if (gone.size) level.solids = level.solids.filter((s) => !gone.has(s));
   level.solids.splice(level.solids.findIndex((s) => s.id === old.id) + 1, 0, ...laid);
-  replaced.push(...sunk.map((s) => ({ kind: 'solid' as const, id: s.id, by: spec.name })), ...laid.map((s) => ({ kind: 'solid' as const, id: s.id, by: spec.name, added: true })));
+  replaced.push(...sunk.map((s) => ({ kind: 'solid' as const, id: s.id, by: spec.name })), ...rails.map((s) => ({ kind: 'solid' as const, id: s.id, by: spec.name, removed: true })), ...laid.map((s) => ({ kind: 'solid' as const, id: s.id, by: spec.name, added: true })));
 }

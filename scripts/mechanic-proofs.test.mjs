@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkCases, contractPath, contractRuntimeChanged, fileCasePolicies, requiredWatches, worldGeometry } from './mechanic-proofs.mjs';
+import { checkCases, contractPath, contractRuntimeChanged, fileCasePolicies, nightlyRoster, requiredWatches, worldGeometry } from './mechanic-proofs.mjs';
 import { summarizeShards, writeReport } from './slow-report.mjs';
 import { fastShard, loadManifest, makePrPlan } from './test-suites.mjs';
 
@@ -127,12 +127,30 @@ test('shared movement dependencies trigger the short set, but type-only contract
   assert.deepEqual(makePrPlan(roster, [contractPath]).sentinels, ['movement']);
 });
 
-test('a sim-only change cannot pass without the short movement and door proofs', () => {
-  for (const name of ['sim', 'loop', 'events']) {
+const denWinCount = 'src/mechanics/bench/den.test.ts';
+
+test('core ticks and events keep the movement sentinel and live proofs that use them', () => {
+  const expected = {
+    sim: [denWinCount, 'src/mechanics/shared/watchSleep.test.ts', 'src/mechanics/archer/lookoutSleep.test.ts'],
+    loop: [],
+    events: [denWinCount, 'src/mechanics/shared/watchSleep.test.ts'],
+  };
+  for (const [name, wanted] of Object.entries(expected)) {
     const plan = makePrPlan(roster, [`src/core/${name}.ts`]);
     assert.deepEqual(plan.sentinels, ['movement'], name);
-    assert.deepEqual(plan.jobs, [], `${name}: use the short set, not full slow jobs`);
+    assert.deepEqual(tests(plan).toSorted(), wanted.toSorted(), name);
   }
+});
+
+test('the unchanged full Den count is required on enrollment and on Den combat changes', () => {
+  const previous = roster.filter(({ test }) => test !== denWinCount);
+  const migration = makePrPlan(roster, ['scripts/slow-tests.tsv'], { previous });
+  assert.ok(migration.shards.some(({ tests }) => tests.includes(denWinCount)));
+  for (const source of ['src/mechanics/enemies/ninja.ts', 'src/mechanics/shared/turn.ts', 'src/mechanics/player/motor.ts',
+    'src/world/journey/denFight.ts', 'src/world/journey/apply.ts', 'src/world/relief.ts']) {
+    assert.ok(tests(makePrPlan(roster, [source])).includes(denWinCount), source);
+  }
+  assert.ok(!tests(makePrPlan(roster, ['src/render/world/gardenGrass.ts'])).includes(denWinCount));
 });
 
 test('growth-only changes run the short no-sprint proof but not the full dense-growth file', () => {
@@ -338,6 +356,39 @@ test('the three fast timing outliers run on roster migration and when their mech
   }
 });
 
+test('Watch and lookout sleep are exact required PR proofs and each runs once at night', () => {
+  const watch = 'src/mechanics/shared/watchSleep.test.ts';
+  const lookout = 'src/mechanics/archer/lookoutSleep.test.ts';
+  const moved = [lookout, watch];
+  const retained = ['src/mechanics/shared/garrisonSleep.test.ts', 'src/mechanics/phantom/battleRest.test.ts'];
+  const previous = roster.filter(({ test }) => !moved.includes(test));
+  const enrollment = makePrPlan(roster, ['scripts/slow-tests.tsv'], { previous });
+  assert.deepEqual(tests(enrollment).toSorted(), moved);
+  assert.deepEqual(enrollment.shards.flatMap(({ tests }) => tests).toSorted(), moved);
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  const night = nightlyRoster(roster, contract);
+  for (const file of moved) {
+    const row = roster.find(({ test }) => test === file);
+    assert.equal(row.tier, 'pr');
+    assert.equal(night.filter(({ test }) => test === file).length, 1);
+    for (const trigger of [file, ...row.guards]) {
+      const plan = makePrPlan(roster, [trigger], { previous: roster });
+      assert.equal(plan.shards.flatMap(({ tests }) => tests).filter((test) => test === file).length, 1, trigger);
+    }
+  }
+  for (const [path, expected] of [
+    ['src/mechanics/archer/archer.ts', moved], ['src/mechanics/shared/rest.ts', moved], ['src/core/sim.ts', moved],
+    ['src/mechanics/enemies/steer.ts', moved], ['src/mechanics/wanderer/wanderer.ts', [watch]],
+    ['src/world/journey/watchV2Fight.ts', [watch]], ['src/world/journey/postStretch.ts', [watch]],
+    ['src/world/journey/summerSide.ts', [lookout]], ['src/world/journey/summerWood.ts', [lookout]], ['src/world/ascent/build.ts', [lookout]],
+    ['src/world/journey/mourners.ts', []], ['src/mechanics/archer/sleep.test.ts', []], ['src/ui/hearts.ts', []],
+  ]) assert.deepEqual(tests(makePrPlan(roster, [path])).filter((test) => moved.includes(test)).toSorted(), expected, path);
+  for (const file of retained) {
+    assert.ok(readFileSync(new URL(`../${file}`, import.meta.url)).length);
+    assert.ok(!night.some(({ test }) => test === file), `must stay only in Quick: ${file}`);
+  }
+});
+
 test('the first-bridge rails run on roster migration and for bridge, bank, and collision changes', () => {
   const file = 'src/world/ascent/firstRails.test.ts';
   assert.equal(roster.find(({ test }) => test === file)?.mechanic, 'first-bridge-rails');
@@ -500,6 +551,24 @@ test('Palace long mode replaces only its seven search placeholders and nightly a
   assert.deepEqual(long[shogun], baseline[shogun]);
   assert.deepEqual(nightly[shogun].required, [...baseline[shogun].required, ...Object.keys(baseline[shogun].optional)]);
   assert.deepEqual(nightly[walk], baseline[walk]);
+});
+
+test('Sakura Hidden pins Long-only inventory without expecting it in the short run', () => {
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  const file = 'src/world/journey/sakuraHidden.test.ts';
+  const short = fileCasePolicies(contract, { nightlySeedRepeats: true })[file];
+  const long = fileCasePolicies(contract, { longSearch: true, nightlySeedRepeats: true })[file];
+  assert.equal(short.required.length, 20);
+  assert.equal(Object.keys(short.optional).length, 1);
+  assert.equal(long.required.length, 75);
+  assert.equal(Object.keys(long.optional).length, 9);
+  const missing = long.required.at(-1);
+  const rows = [...long.required.filter((name) => name !== missing).map((name) => ({ name, state: 'passed' })),
+    ...Object.keys(long.optional).map((name) => ({ name, state: 'skipped' }))];
+  assert.deepEqual(checkCases(rows, long).problems, [`required case missing: ${missing}`]);
+  const [overlap] = short.required;
+  contract.journeyLongOptional[file][overlap] = 'not an allowed skip';
+  assert.throws(() => fileCasePolicies(contract, { longSearch: true }), /invalid Journey Long optional case policy/);
 });
 
 test('scheduled verdict attributes failures to mechanic and refuses partial/other-SHA reports', (t) => {

@@ -10,7 +10,7 @@ import { BOSS_NAMES } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import type { Sim } from '../core/sim';
 import { forgetSquad } from '../mechanics/enemies';
-import { Battles } from '../mechanics/enemies/battle';
+import { Battles, type BattleStep } from '../mechanics/enemies/battle';
 import { forgetWhites } from '../mechanics/phantom';
 import { isBossActor } from '../mechanics/shared/enemy';
 import { replaceGroups } from './resume';
@@ -49,6 +49,13 @@ export interface BattleHost {
   spawn(spawns: EnemySpawn[]): void;
   /** This one stands at his post again (drawn there at once, not sliding there). */
   placed?(id: number): void;
+  // A battle in acts (gardenGroups.ts) has more to be told than who won; the others need none of these.
+  /** What the runner said in this step, once it has been acted on here. */
+  onStep?(out: BattleStep, ctx: SimContext): void;
+  /** This battle has started over while he lives: its members are back at their posts, and whoever came later is gone. */
+  onReset?(groupId: number): void;
+  /** His death takes the world back, and every battle not won starts anew. */
+  onRewind?(): void;
 }
 
 const dist = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -110,7 +117,7 @@ export class HeartBattles {
   /** Once per fixed step, right after the sim step, with its own context. True: one was won, and the save is due in this very step. */
   step(ctx: SimContext): boolean {
     if (!this.runner) return false;
-    const { reset, won } = this.runner.step(ctx);
+    const out = this.runner.step(ctx), { reset, won } = out;
     for (const { groupId, now, ever } of this.runner.missing()) {
       if (!now) this.told.delete(groupId);
       if (!ever || this.faulty.has(groupId)) continue;
@@ -132,6 +139,7 @@ export class HeartBattles {
       this.opening.set(groupId, 0);
       this.host.sim.events.emit('wellOpened', { groupId, pos: { ...well.pos } });
     }
+    this.host.onStep?.(out, ctx);
     return news;
   }
 
@@ -140,7 +148,10 @@ export class HeartBattles {
   private putBack(groupId: number, ctx: SimContext): void {
     const { sim } = this.host;
     const members = this.spawns.filter((s) => s.groupId === groupId);
-    replaceGroups<SimContext, Actor>(sim, new Set(members.map((s) => s.id)), new Set([groupId]), [], ctx, {
+    // (whoever came with an act or a wave has a spawn's id and is no spawn of the level: he goes by his group, or he would stay)
+    const all = new Set(members.map((s) => s.id));
+    for (const a of sim.actors) if (a.faction === 'enemy' && (a as Actor & { groupId?: number }).groupId === groupId) all.add(a.id);
+    replaceGroups<SimContext, Actor>(sim, all, new Set([groupId]), [], ctx, {
       release: () => undefined, // (the whole squad is forgotten)
       emitDisengage: () => undefined,
       spawnFresh: () => {
@@ -150,6 +161,7 @@ export class HeartBattles {
       },
     });
     for (const s of members) this.host.placed?.(s.id);
+    this.host.onReset?.(groupId);
     if (this.told.has(groupId)) return; // (one is still missing: tried again every few seconds, told once)
     if (this.missing(groupId)) this.told.add(groupId);
     sim.events.emit('battleReset', { groupId, posts: members.map((s) => ({ ...s.pos })) });
@@ -167,6 +179,19 @@ export class HeartBattles {
     this.tapped = null;
     this.opening.clear();
     for (const { groupId } of this.level.battles ?? []) this.runner?.restart(groupId);
+    this.host.onRewind?.();
+  }
+
+  /** A keeper's entrance is shown from now on, and is over (`Battles`): the battle stands still between the two. */
+  holdEntrance(ctx: SimContext, groupId: number): void {
+    this.runner?.holdEntrance(ctx, groupId);
+  }
+  releaseEntrance(ctx: SimContext, groupId: number): void {
+    this.runner?.releaseEntrance(ctx, groupId);
+  }
+  /** So many of this battle's acts are won for good (`Battles`): it opens with the one after them, from its next attempt on, or in this one if nothing has opened yet. */
+  setClearedActs(groupId: number, count: number): void {
+    this.runner?.setClearedActs(groupId, count);
   }
 
   // ---------------------------------------------------------------- the well

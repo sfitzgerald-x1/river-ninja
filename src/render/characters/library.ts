@@ -12,6 +12,7 @@ export class Library {
   readonly contacts: Record<string, number[]> = { hand_r: [], hand_l: [], foot_r: [], foot_l: [] };
   readonly sole: number[] = [];
   private template: T.Group;
+  private readonly bindBones: T.Bone[];
   constructor(body: GLTF, moves: GLTF) {
     this.template = body.scene;
     for (const clip of [...body.animations, ...moves.animations]) {
@@ -36,6 +37,7 @@ export class Library {
     this.skin = skin;
     const { position, skinIndex } = skin.attributes;
     const skeleton = sources[0].skeleton;
+    this.bindBones = skeleton.bones;
     const uv: number[] = [],
       swatch: number[] = [];
     for (let i = 0; i < position.count; i++) {
@@ -78,6 +80,19 @@ export class Library {
     body.bindMode = T.DetachedBindMode;
     body.boundingSphere = new T.Sphere(new T.Vector3(0, 1, 0), 3.4);
     return { scene, body };
+  }
+  // A mixer only restores animated tracks. IK and procedural poses also
+  // move unkeyed bones, so restore the exact locals of the source clone.
+  rewind(scene: T.Object3D, body: T.SkinnedMesh) {
+    const restore = (out: T.Object3D, src: T.Object3D) => {
+      out.position.copy(src.position);
+      out.quaternion.copy(src.quaternion);
+      out.scale.copy(src.scale);
+      out.matrix.copy(src.matrix);
+      out.matrixWorld.copy(src.matrixWorld);
+    };
+    restore(scene, this.template);
+    this.bindBones.forEach((bone, i) => restore(body.skeleton.bones[i], bone));
   }
   dispose() {
     this.skin.dispose();

@@ -340,9 +340,16 @@ export class Steering {
     this.walls = walls;
   }
 
+  /** A grounded red blocked on a level indoor leg: try just that bearing again, with his actual headroom. */
+  fitsUnder(phys: PhysicsWorld, pos: Vec3, dir: Vec3, cap: number): boolean {
+    if (this.gaveUp || this.pressed(dir)) return false;
+    const p = this.probe(phys, pos, dir, cap, true);
+    return p.ok && !p.jump;
+  }
+
   /** Probe one direction from `pos` (each probe distance clamped to `cap`). */
-  private probe(phys: PhysicsWorld, pos: Vec3, dir: Vec3, cap = Infinity): Probe {
-    let jump = false;
+  private probe(phys: PhysicsWorld, pos: Vec3, dir: Vec3, cap = Infinity, indoor = false): Probe {
+    let jump = false, neededHeadroom = false;
     let carry = -Infinity; // feet height carried over a jumped obstacle
     // (the three probe distances read in order — indexed, so no per-call array or iterator)
     for (let i = 0; i < 3; i++) {
@@ -368,13 +375,20 @@ export class Steering {
       const obstacle = step && gSolid; // a discontinuous rise: must be jumped
       if (obstacle && !this.jumps) return probeResult(false, jump, this.lowAt(phys, x, pos.y, z));
       const feetY = Math.max(step ? gy + 0.02 : Math.max(gy, pos.y) + MOVE.stepHeight + 0.02, carry);
-      if (!phys.isFree(bodyBoxAt(x, feetY, z, this.feelR, step ? this.feelTop : this.feelH))) return probeResult(false, jump, this.jumps ? tTrunk : this.lowAt(phys, x, pos.y, z));
+      if (!phys.isFree(bodyBoxAt(x, feetY, z, this.feelR, step ? this.feelTop : this.feelH))) {
+        // The usual feeler adds a step to his height. Under a stairwell lip the whole standing body can fit without that extra step.
+        if (indoor && !step && !tTrunk && phys.isFree(bodyBoxAt(x, Math.max(gy, pos.y), z, R, H))) {
+          neededHeadroom = true;
+          continue;
+        }
+        return probeResult(false, jump, this.jumps ? tTrunk : this.lowAt(phys, x, pos.y, z));
+      }
       if (obstacle) {
         carry = gy + 0.02;
         if (d <= STEER.probeNear) jump = true;
       }
     }
-    return probeResult(true, jump);
+    return probeResult(!indoor || neededHeadroom, jump); // a retry must account for the refusal
   }
 
   /** What blocks a walker who never jumps at x/z, feet at `y`: is it low (nothing of it between jump height and the top of his head)? Taller
@@ -542,10 +556,20 @@ export function innerSupport(phys: PhysicsWorld, x: number, z: number, fromY: nu
   for (let i = 0; i < INNER.length; i += 2) y = Math.max(y, phys.groundHeight(x + INNER[i], z + INNER[i + 1], fromY, GT_SAMPLE).y);
   return y;
 }
+/** innerSupport from solids fetched beforehand: `near` holds, in its first `n` places, all that can carry these points (PhysicsWorld.groundHeightAmong). */
+export function innerSupportAmong(phys: PhysicsWorld, near: readonly Solid[], n: number, x: number, z: number, fromY: number): number {
+  let y = -Infinity;
+  for (let i = 0; i < INNER.length; i += 2) y = Math.max(y, phys.groundHeightAmong(near, n, x + INNER[i], z + INNER[i + 1], fromY));
+  return y;
+}
 /** innerSupport's sample offsets (x, z pairs), in its order: centre + corners at R/2. */
 const INNER: readonly number[] = [0, 0, -R / 2, -R / 2, R / 2, -R / 2, -R / 2, R / 2, R / 2, R / 2];
 /** surfaceTravel's sampled heights (reused; surfaceTravel is never re-entered). */
 const ST_HEIGHTS: number[] = [];
+/** m of its way whose solids are asked for at once, the box round them, and the solids (reused likewise). */
+const ST_STRETCH = 3;
+const ST_BOX: Box3 = { min: { x: 0, y: -1e6, z: 0 }, max: { x: 0, y: 1e6, z: 0 } };
+const ST_NEAR: Solid[] = [];
 
 export function surfaceTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: number, maxDrop: number, kinematic: boolean, hazards = true): number {
   const probeY = from.y + MOVE.stepHeight + 0.05;
@@ -558,10 +582,24 @@ export function surfaceTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: n
   // kinematic (a 0.3 s hop): fine 0.05 m samples; steered goals: 0.2 m (an edge still shows as a drop between samples)
   const ds = kinematic ? 0.05 : 0.2;
   const win = Math.round(1 / ds);
+  let asked = -1;
+  let n = 0;
   for (let s = ds; s <= want + 1e-9; s += ds) {
     const x = from.x + dir.x * s;
     const z = from.z + dir.z * s;
-    const gy = innerSupport(phys, x, z, Math.max(probeY, hs[hs.length - 1] + MOVE.stepHeight + 0.05));
+    // (innerSupport, from the solids near this stretch of the way: a red who looks for a place round a player 40 m off goes 17 such ways in one step)
+    if (s > asked) {
+      asked = s + ST_STRETCH;
+      const m = R / 2 + 0.05, x1 = from.x + dir.x * asked, z1 = from.z + dir.z * asked;
+      ST_BOX.min.x = Math.min(x, x1) - m;
+      ST_BOX.max.x = Math.max(x, x1) + m;
+      ST_BOX.min.z = Math.min(z, z1) - m;
+      ST_BOX.max.z = Math.max(z, z1) + m;
+      n = phys.queryInto(ST_BOX, ST_NEAR);
+    }
+    const fromY = Math.max(probeY, hs[hs.length - 1] + MOVE.stepHeight + 0.05);
+    let gy = -Infinity;
+    for (let i = 0; i < INNER.length; i += 2) gy = Math.max(gy, phys.groundHeightAmong(ST_NEAR, n, x + INNER[i], z + INNER[i + 1], fromY));
     const prev = hs[hs.length - 1];
     if (kinematic) {
       if (base - gy > maxDrop || gy - base > MOVE.stepHeight) break;

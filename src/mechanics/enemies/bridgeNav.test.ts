@@ -8,9 +8,10 @@ import { GROUND, navFor, surfaceAt } from './nav';
 import { at, flatLevel, setup, spawn } from './testkit';
 
 const ice = at(-8, 78.9, 869.2), crown = at(5, 81.6, 873);
-function crossing(tag: string) {
+function crossing(tag: string, inAct = false) {
   const level = flatLevel();
   level.bounds = box3(-60, 40, 810, 60, 120, 930);
+  if (inAct) level.battles = [{ groupId: 1, gap: 0.4, ground: [level.bounds], acts: [{ company: [42] }] }];
   level.terrain = terrainFromFn(-60, 810, 2, 61, 61, (x, z) => {
     const t = clamp((Math.hypot((x + 3) / 17.5, (z - 873) / 9.6) - 0.72) / 0.28, 0, 1);
     return ice.y + 1.1 * t * t * (3 - 2 * t);
@@ -57,5 +58,11 @@ it('only the two bank faces gain walk pairs, after every existing link; the red 
   const bank = route[0].start, limit = (distXZ(ice, bank) + distXZ(bank, crown)) / NINJA.chaseSpeed + 2;
   expect(old.reach(limit)).toBe(Infinity);
   expect(deck.reach(limit)).toBeLessThanOrEqual(limit);
+  expect(deck.jumps()).toHaveLength(0);
+});
+
+it('inside an act a relayed sighting still takes the red onto the empty crown', () => {
+  const deck = crossing('garden-bridge', true);
+  expect(deck.reach(5.5)).toBeLessThanOrEqual(5.5);
   expect(deck.jumps()).toHaveLength(0);
 });

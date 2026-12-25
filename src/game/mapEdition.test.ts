@@ -1,3 +1,4 @@
+import { box3 } from '../core/math';
 import { describe, expect, it, vi } from 'vitest';
 import { BOSS_ORDER, type Checkpoint, type EnemySpawn, type Fort, type Level } from '../core/contract';
 import type { Vec3 } from '../core/math';
@@ -350,5 +351,39 @@ describe('the card’s keys', () => {
     expect(cardKey('Tab', 'continue')).toEqual({ focus: 'fresh' });
     expect(cardKey('Space', 'continue')).toEqual({ take: 'continue' });
     expect(cardKey('KeyW', 'fresh')).toBeNull();
+  });
+});
+
+describe('carryOver rebuilt-area pose guard', () => {
+  // Whole old court + four-seasons garden + leaders' rooms + wall-walk + margin (including height)
+  const GARDEN_BOX = box3(-70, 58, 822, 124, 110, 922);
+  const editionsWithBox: readonly MapEdition[] = [
+    ...MAP_EDITIONS,
+    { edition: currentEdition(MAP_EDITIONS) + 1, news: 'The temple court is now the four-seasons garden.', changed: { rebuilt: [GARDEN_BOX] } },
+  ];
+  const levelWith23 = {
+    spawns: { player: { x: 0, y: 0, z: 0 }, enemies: [], bosses: [] },
+    checkpoints: [{ id: 23, shrine: true, name: 'Garden gate shrine', pos: { x: 25, y: 74, z: 830 }, yaw: 0 }],
+    retiredShrines: [],
+  } as unknown as Parameters<typeof carryOver>[2];
+  const routeOk = { standable: () => true, pastBoss: () => false };
+
+  it('clears a saved pose inside a rebuilt box (shrine 23, spot 10, 72, 855) so he wakes at his shrine as it stands today', () => {
+    const pose = { x: 10, y: 72, z: 855, yaw: 0, pitch: 0 };
+    const s0 = { v: 1, level: 'journey', seed: 1, edition: currentEdition(MAP_EDITIONS), shrine: 23, shrines: [23], pose, time: 100, kills: 5, deaths: 0, bosses: 3, beaten: [], rung: [], abilities: [], killed: [], counted: [], spent: [], savedAt: 0 } as unknown as RunSave;
+    const s = carryOver(s0, unseenEditions(s0, editionsWithBox), levelWith23, routeOk);
+    expect(s.shrine).toBe(23);
+    expect(s.pose).toBeNull();
+  });
+
+  it('keeps the saved pose when he stopped just outside the rebuilt box (or outside its height span)', () => {
+    const outsideXZ = { x: 10, y: 72, z: 820, yaw: 1.2, pitch: 0 };
+    const outsideY = { x: 10, y: 55, z: 855, yaw: 1.2, pitch: 0 };
+    for (const pose of [outsideXZ, outsideY]) {
+      const s0 = { v: 1, level: 'journey', seed: 1, edition: currentEdition(MAP_EDITIONS), shrine: 23, shrines: [23], pose, time: 100, kills: 5, deaths: 0, bosses: 3, beaten: [], rung: [], abilities: [], killed: [], counted: [], spent: [], savedAt: 0 } as unknown as RunSave;
+      const s = carryOver(s0, unseenEditions(s0, editionsWithBox), levelWith23, routeOk);
+      expect(s.shrine).toBe(23);
+      expect(s.pose).toEqual(pose);
+    }
   });
 });

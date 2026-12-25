@@ -1,10 +1,10 @@
 // Squad coordination for enemy ninjas: one Squad per groupId PER SIMULATION.
 // Squads are looked up through the simulation's PhysicsWorld (one per Sim), so two Sims — or two tests — never share
 // token state, even when they run the same Level object.
-import type { Vec3 } from '../../core/math';
+import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, forwardFromYaw, yawOf } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
-import type { Actor, SimContext } from '../../core/contract';
+import type { Actor, SimContext, Solid } from '../../core/contract';
 import { earsFor, FLIGHT_KEEP, forgetNoises } from './ears';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { bodyBox } from '../../core/physics';
@@ -14,7 +14,7 @@ import { battleOf } from '../shared/battle';
 import { memberAtRest } from '../shared/rest';
 import { COMBAT, NINJA } from '../shared/tuning';
 import { PURSUIT, type NavLink } from './nav';
-import { hazardAt, innerSupport, STEER } from './steer';
+import { hazardAt, innerSupport, innerSupportAmong, STEER } from './steer';
 import { ringRadius, TACTICS } from './tactics';
 
 /** What a squad needs to know about a member. */
@@ -29,6 +29,10 @@ const TAU = Math.PI * 2;
 const TAKEOFF_PROGRESS = 0.5;
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
+
+/** The ring's solids of ONE assignment, and the box they are asked for with (both reused; an assignment is never re-entered). */
+const RING_NEAR: Solid[] = [];
+const RING_BOX: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
 
 export class Squad {
   readonly members = new Map<number, SquadMember>();
@@ -444,6 +448,10 @@ export class Squad {
     const asked = this.takeoffAskers(linkId, time);
     return !asked || (asked.size === 1 && asked.has(id));
   }
+  /** No need to look up a bystander's surface when there are no claims. */
+  hasTakeoffs(): boolean {
+    return this.takeoffs.size > 0;
+  }
   /** A take-off held by another than `id`, on `surface` and within PURSUIT.takeoffClear of `pos`. */
   takeoffHeldNear(id: number, pos: Vec3, surface: number, time: number): NavLink | null {
     for (const [linkId, t] of this.takeoffs) {
@@ -552,6 +560,7 @@ export class Squad {
    */
   private assign(time: number, phys: PhysicsWorld | null = null): void {
     this.assignedAt = time;
+    this.nearCount = -1;
     this.wasHolding = this.holds;
     this.holds = new Set();
     this.prune(this.ringers);
@@ -757,10 +766,40 @@ export class Squad {
     return feet;
   }
 
+  /** How many solids of RING_NEAR this assignment goes by (-1: not fetched yet). They are fetched anew in every one. */
+  private nearCount = -1;
+  /**
+   * innerSupport at a place on the ring, below the centre's height + 1 m. With no room round him some 1200 places are tried in one step, five points each, so the
+   * solids are asked for once, for the whole ring, and only those whose top is within 1 m of the centre's height: a place that has nothing higher
+   * than that under it is refused by `stand` whatever carries it (the height returned is then lower than the true one, and refused as well).
+   */
+  private support(phys: PhysicsWorld, x: number, z: number): number {
+    const c = this.center!, reach = ringRadius() + TACTICS.outerRingStep;
+    // (the last slot of a ringer whose centre has moved on may lie outside)
+    if (Math.abs(x - c.x) > reach || Math.abs(z - c.z) > reach) return innerSupport(phys, x, z, c.y + 1);
+    if (this.nearCount < 0) {
+      const { min, max } = RING_BOX, r = reach + R;
+      min.x = c.x - r;
+      min.y = c.y - 1.01;
+      min.z = c.z - r;
+      max.x = c.x + r;
+      max.y = c.y + 1.01;
+      max.z = c.z + r;
+      const n = phys.queryInto(RING_BOX, RING_NEAR);
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        const top = RING_NEAR[i].box.max.y;
+        if (top >= min.y && top <= max.y) RING_NEAR[k++] = RING_NEAR[i];
+      }
+      this.nearCount = k;
+    }
+    return innerSupportAmong(phys, RING_NEAR, this.nearCount, x, z, c.y + 1);
+  }
+
   private stand(phys: PhysicsWorld, q: Vec3): Vec3 | null {
     const c = this.center!;
     // support under the body's inner half: a slot never overhangs an edge
-    const gy = innerSupport(phys, q.x, q.z, c.y + 1);
+    const gy = this.support(phys, q.x, q.z);
     if (Math.abs(gy - c.y) > 1) return null;
     const feet = { x: q.x, y: gy, z: q.z };
     if (!phys.isFree(bodyBox({ pos: { ...feet, y: feet.y + 0.02 }, radius: R, height: H - 0.05 }))) return null;

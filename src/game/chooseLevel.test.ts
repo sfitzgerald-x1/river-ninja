@@ -16,33 +16,34 @@ describe('chooseLevel', () => {
     expect(shrines, 'taken out').not.toContain('Waystation shrine');
     expect(d.sections?.some((s) => s.id === 'leg-2'), 'the journey\'s leg 2 debug start').toBe(true);
   }, 180_000);
-  it('?level=ascent keeps the previous ascent (authored sections, three or more forts); a stale ?level= loads the journey; ?test the greybox', async () => {
+  it('old links to the ascent and the valley land on the journey, at the seed they name; ?test the greybox', async () => {
     const d = await chooseLevel(new URLSearchParams(''));
-    const a = await chooseLevel(new URLSearchParams('level=ascent'));
-    const old = await chooseLevel(new URLSearchParams('level=valley'));
+    const d2 = await chooseLevel(new URLSearchParams('seed=2'));
+    for (const [old, now] of [['level=ascent', d], ['level=valley', d], ['level=ascent&seed=2', d2]] as const) {
+      const l = await chooseLevel(new URLSearchParams(old));
+      expect(l.name, old).toBe(now.name);
+      expect(l.backdrop.seed, old).toBe(now.backdrop.seed);
+      expect(l.spawns, old).toEqual(now.spawns);
+    }
     const t = await chooseLevel(new URLSearchParams('test=1'));
-    expect(a.sections?.length ?? 0).toBeGreaterThan(0);
-    expect(a.forts.length).toBeGreaterThanOrEqual(3);
-    expect(a.name).not.toBe(d.name);
-    expect(old.name).toBe(d.name);
     expect(t.spawns.player).not.toEqual(d.spawns.player);
   }, 180_000);
-  it('save keys and share links follow the level: the journey by default, the ascent only when named', () => {
-    // the save key: a journey run and an ascent run never share a save
-    expect(levelKey(new URLSearchParams('seed=2'))).toEqual({ level: 'journey', seed: 2 });
-    expect(levelKey(new URLSearchParams('level=journey&seed=2'))).toEqual({ level: 'journey', seed: 2 });
-    expect(levelKey(new URLSearchParams('level=ascent&seed=2'))).toEqual({ level: 'ascent', seed: 2 });
-    expect(levelKey(new URLSearchParams('level=valley'))).toEqual({ level: 'journey', seed: 1 });
-    // the share link: a journey run carries no level (the default); an ascent run names it
-    expect(new URL(levelLink('http://x/game.html', new URLSearchParams('level=journey&seed=3'))).searchParams.get('level')).toBeNull();
-    expect(new URL(levelLink('http://x/game.html', new URLSearchParams('seed=3'))).searchParams.get('level')).toBeNull();
-    expect(new URL(levelLink('http://x/game.html', new URLSearchParams('level=ascent&seed=3'))).searchParams.get('level')).toBe('ascent');
-    expect(new URL(levelLink('http://x/game.html?level=ascent', new URLSearchParams('seed=3'))).searchParams.get('level')).toBeNull();
+  it('save keys and share links are the journey\'s, also from an old link', () => {
+    for (const level of ['', 'level=journey', 'level=ascent', 'level=valley']) {
+      const q = new URLSearchParams(level);
+      expect(levelOf(q), level).toBe('journey');
+      expect(levelKey(q), level).toEqual({ level: 'journey', seed: 1 });
+      q.set('seed', '2');
+      expect(levelKey(q), level).toEqual({ level: 'journey', seed: 2 });
+      // the share link names no level: there is only the journey
+      expect(levelLink('http://x/game.html', q), level).toBe('http://x/game.html?seed=2');
+      expect(levelLink('http://x/game.html?level=ascent', q), level).toBe('http://x/game.html?seed=2');
+    }
   });
 });
 
 import { debugBossHp } from './registry';
-import { isPractice, levelKey } from './runSave';
+import { isPractice, levelKey, levelOf } from './runSave';
 
 describe('?bosshp test flag', () => {
   it('parses a positive whole number, ignores anything else, and marks the run as practice', () => {
