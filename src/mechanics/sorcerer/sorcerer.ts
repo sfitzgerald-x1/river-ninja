@@ -1219,7 +1219,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       if (this.windowLeft > 0) {
         if (!reached && this.windowTotal >= 4.0 && !this.windowCapped) { this.windowCapped = true; this.stats.windowCapUses++; }
         if (reached || this.windowTotal >= 4.0) this.windowLeft = Math.max(0, this.windowLeft - dt);
-        if (this.windowHpStart - this.health.hp >= this.health.max / 3 - 1e-6) this.windowLeft = 0;
+        if (this.windowHpStart - this.health.hp >= this.health.max / 3 - 1e-6 || this.windowTotal >= 4.0 - 1e-6) this.windowLeft = 0;
       }
       if (this.windowLeft <= 0) { this.deckCastSpot = { ...this.pos }; this.windowSpot = null; this.windowTotal = 0; this.deckRelocFor = 0; }
     }
