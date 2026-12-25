@@ -25,6 +25,7 @@ import type { GardenActV3, HidePlace, HideSignCall } from './battle';
 import { FODDER_HP, NinjaActor } from './ninja';
 import { BanditActor } from '../bandit/bandit';
 import { squadFor } from './squad';
+import { WallWave } from './wallWave';
 import { slashReach } from './tactics';
 import { at, flatLevel, setup, setupReal, solid, spawn, zone, type World } from './testkit';
 
@@ -1344,7 +1345,7 @@ describe('the garden by quarters: its grounds', () => {
     const p = new Play(0.5, [], byQuarters(more));
     p.enter();
     p.run(3);
-    stand(p, -15, 20);
+    stand(p, -15, 5);
     p.run(1);
     expect([outsideOf(p), p.b.away()], 'act 1 is his').toEqual([0, null]);
     p.leave(0);
@@ -1373,12 +1374,12 @@ describe('the garden by quarters: its grounds', () => {
     stand(p, -6, 20);
     p.run(1);
     expect(p.b.away(), 'nothing is said meanwhile').toBeNull();
-    stand(p, -15, 20);
+    stand(p, -15, 5);
     p.run(1);
     expect(outsideOf(p)).toBe(0);
     stand(p, 0, 20);
     p.step();
-    stand(p, -15, 20);
+    stand(p, -15, 5);
     p.run(1);
     expect(outsideOf(p)).toBeCloseTo(1, 1);
   });
@@ -1496,7 +1497,7 @@ describe('the garden by quarters: its grounds', () => {
       expect([outsideOf(p), p.b.away(), p.entrances.at(-1)!.act], `between, ${x}`).toEqual([was, null, 2]);
       expect(edges().slice(0, 2), `between, ${x}`).toEqual([false, false]);
     }
-    stand(p, 15, 20);
+    stand(p, 15, 5);
     expect(p.until(() => p.entrances.at(-1)!.act === 3, 3)).toBeLessThan(3);
     p.run(GARDEN.actGraceSec + 1);
     expect(outsideOf(p), 'act 3 is the west\'s: the clock runs again').toBeGreaterThan(was + 0.9);
@@ -1627,6 +1628,222 @@ describe('the garden by quarters: the strip', () => {
     p.run(1);
     expect(outsideOf(p)).toBeGreaterThan(0.9);
     expect(p.b.away()!.warning).toBeUndefined();
+  });
+});
+
+describe('the garden by quarters: the fight goes with him', () => {
+  const HERS = 9020, BOW = 9025, MATE = 9026, FAR = -20;
+  /** The walk is act 2: its warden K3, and two who have come (they end it too). Act 1 was K2's and HERS's, act 3 is K4's. The ground of all three ends at z 0: beyond it is the river. */
+  const acts = (): BigAct[] => [{ keeper: K2, company: [HERS], ground: GROUND }, { keeper: K3, company: [BOW, MATE], ends: 'all', ground: GROUND }, { keeper: K4, ground: GROUND }];
+  const play = (more: object = {}, climb = 0.5): Play => new Play(climb, [], { acts: acts(), waves: [], ...more } as unknown as Partial<BattleWithParts>);
+  /** Act 2 is open, he has been on its ground, and whoever comes has come (`climb`: Infinity, nobody). */
+  const walk = (more: object = {}, climb = 0.5): Play => {
+    const p = play(more, climb);
+    p.enter();
+    p.step();
+    p.hp(K2, 0);
+    expect(p.until(() => p.entrances.at(-1)!.act === 2, 6)).toBeLessThan(6);
+    p.run(GARDEN.actGraceSec + 1);
+    expect([p.state(), outsideOf(p), p.b.away()]).toEqual(['fighting', 0, null]);
+    return p;
+  };
+  const place = (p: Play, id: number, x: number, z: number): void => void Object.assign(p.men.get(id)!.actor.pos, { x, z });
+  const warn = (p: Play, id: number, duration = 0.9): void => p.w.sim.events.emit('enemyTelegraph', { enemyId: id, pos: { ...p.men.get(id)!.actor.pos }, kind: 'shoot', duration });
+  /** From here on the clock runs in every step, and it starts over in the very one that fills the ten seconds. */
+  const startsOver = (p: Play, used: number, why = ''): void => {
+    p.run(BATTLE.outside - used - FIXED_DT);
+    expect([p.resets, p.state()], `${why}: one step short`).toEqual([0, 'fighting']);
+    p.step();
+    expect([p.resets, p.state()], `${why}: ten seconds`).toEqual([1, 'waiting']);
+  };
+  /** Only the archer is left of the walk. */
+  const lastArcher = (): Play => {
+    const p = walk();
+    p.hp(K3, 0);
+    p.hp(MATE, 0);
+    p.step();
+    expect([p.state(), p.fights(BOW), p.entrances.at(-1)!.act]).toEqual(['fighting', true, 2]);
+    return p;
+  };
+  const listeners = (p: Play, type: string): number => (p.w.sim.events as unknown as { handlers: Map<string, Set<unknown>> }).handlers.get(type)?.size ?? 0;
+
+  it('the last archer of the walk comes after him across the river: within 12 m the clock stands and gives nothing back, beyond that it runs on', () => {
+    // GUARDS battle.ts step(): `garden?.follows(ctx, left)`; Garden.follows: GARDEN.followWithin
+    const p = lastArcher();
+    stand(p, 0, FAR);
+    p.run(3);
+    const used = outsideOf(p);
+    expect(used).toBeCloseTo(3, 9);
+    place(p, BOW, 0, FAR + GARDEN.followWithin);
+    p.run(30);
+    expect([outsideOf(p), p.resets, p.b.away()]).toEqual([used, 0, { groupId: G, left: 10 - used, of: 10, visit: used }]);
+    place(p, BOW, 0, FAR + GARDEN.followWithin + 0.1);
+    p.step();
+    expect(outsideOf(p)).toBeCloseTo(used + FIXED_DT, 9);
+    startsOver(p, 3 + FIXED_DT);
+  });
+  it('... or shoots at him again and again from 50 m: it stands for 4 s from each warning, and not a step longer', () => {
+    // GUARDS Garden.watchEngagement: 'enemyTelegraph'; Garden.follows: GARDEN.followWarnSec, whatever the distance
+    const p = lastArcher();
+    place(p, BOW, 0, 30);
+    stand(p, 0, FAR);
+    for (let i = 0; i < 10; i++) {
+      warn(p, BOW);
+      p.run(GARDEN.followWarnSec - 0.5);
+    }
+    p.run(0.5);
+    expect([outsideOf(p), p.resets]).toEqual([0, 0]);
+    p.step();
+    expect(outsideOf(p)).toBeCloseTo(FIXED_DT, 9);
+    warn(p, BOW, 0); // (called off: no warning)
+    p.step();
+    expect(outsideOf(p)).toBeCloseTo(2 * FIXED_DT, 9);
+    startsOver(p, 2 * FIXED_DT);
+  });
+  it('the warden steps out after him: the clock stands while he lives, and runs from the step of his fall', () => {
+    // GUARDS Garden.takesPart: `leads`; Garden.follows: `left`
+    const p = walk();
+    place(p, K3, 0, FAR + 8);
+    stand(p, 0, FAR);
+    p.run(15);
+    expect([outsideOf(p), p.resets]).toEqual([0, 0]);
+    p.hp(K3, 0);
+    p.step();
+    expect(outsideOf(p)).toBeCloseTo(FIXED_DT, 9);
+    startsOver(p, FIXED_DT);
+  });
+  it('one who has only just come, and never set foot on the ground, counts as well', () => {
+    // GUARDS Garden.takesPart: `called`, not `landed`
+    const p = walk({}, Infinity);
+    p.men.set(BOW, man(BOW, 0, FAR + 8));
+    stand(p, 0, FAR);
+    p.run(15);
+    expect([outsideOf(p), p.resets]).toEqual([0, 0]);
+  });
+  it('one in plain view beyond 12 m who does nothing holds nothing, nor does anybody near him who has stayed on the ground: ten seconds to the step', () => {
+    const p = walk();
+    place(p, BOW, 0, -6);
+    stand(p, 0, FAR);
+    expect(inPicture(p.ctx(), at(0, 0.85, -6))).toBe(true);
+    startsOver(p, 0, 'far');
+    const q = walk();
+    place(q, K3, 0, 1);
+    place(q, BOW, 2, 0);
+    stand(q, 0, -2);
+    startsOver(q, 0, 'inside');
+  });
+  it('with a strip: whoever has come out on it has followed him, and he himself is warned on it as ever', () => {
+    // GUARDS Garden.follows: `onActiveGround(..., false)`
+    const p = walk({ strip: 4 });
+    stand(p, 0, -3);
+    p.run(1);
+    expect(p.b.away()).toEqual({ groupId: G, left: 10, of: 10, visit: 0, warning: true });
+    stand(p, 0, -5);
+    place(p, K3, 0, -3);
+    p.run(12);
+    expect([outsideOf(p), p.b.away()?.warning]).toEqual([0, undefined]);
+    place(p, K3, 0, 1);
+    startsOver(p, 0);
+  });
+  it('a warning dies with whoever gave it', () => {
+    const p = walk();
+    stand(p, 0, FAR);
+    warn(p, BOW);
+    p.run(1);
+    expect(outsideOf(p)).toBe(0);
+    p.hp(BOW, 0);
+    p.step();
+    expect(outsideOf(p)).toBeCloseTo(FIXED_DT, 9);
+  });
+  it('nobody of another season, broken off or in no act holds it, near him or warning', () => {
+    // GUARDS Garden.takesPart
+    for (const [who, id] of [['broken off with act 1', HERS], ['the keeper of act 3', K4], ['an archer of the tower', TOWER[0]]] as const) {
+      const p = walk();
+      if (!p.men.has(id)) p.men.set(id, man(id, 0, 0));
+      place(p, id, 0, FAR + 5);
+      stand(p, 0, FAR);
+      warn(p, id);
+      startsOver(p, 0, who);
+    }
+  });
+  it('the ten seconds are added up over all his ways out, whatever has stood between', () => {
+    const p = walk();
+    stand(p, 0, FAR);
+    p.run(4);
+    warn(p, BOW);
+    p.run(GARDEN.followWarnSec);
+    expect(outsideOf(p)).toBeCloseTo(4, 9);
+    p.enter();
+    p.run(2);
+    expect(outsideOf(p)).toBeCloseTo(4, 9);
+    stand(p, 0, FAR);
+    startsOver(p, 4);
+  });
+  it('the 4 s are the garden\'s own: they stand while an entrance is shown', () => {
+    // GUARDS Garden.warnedAt: by `t`
+    const p = walk();
+    stand(p, 0, FAR);
+    warn(p, BOW);
+    p.run(1);
+    p.b.holdEntrance(p.ctx(), G);
+    p.run(10);
+    p.b.releaseEntrance(p.ctx(), G);
+    p.run(GARDEN.followWarnSec - 1);
+    expect(outsideOf(p)).toBe(0);
+    p.step();
+    expect(outsideOf(p)).toBeCloseTo(FIXED_DT, 9);
+  });
+  it('acts without a ground of their own: as it was, and nobody listens', () => {
+    const p = new Play().to(2, 2);
+    place(p, K2, 0, -4);
+    stand(p, 0, -5);
+    warn(p, K2);
+    expect(listeners(p, 'enemyTelegraph')).toBe(0);
+    startsOver(p, 0);
+  });
+  it('one listener while an act is open, none between two, after a new start or once it is won', () => {
+    // GUARDS Garden.watchEngagement: `stopWatching`
+    const p = play(), n = () => listeners(p, 'enemyTelegraph');
+    p.run(1);
+    expect(n(), 'not begun').toBe(0);
+    p.enter();
+    p.step();
+    expect(n(), 'act 1').toBe(1);
+    p.hp(K2, 0);
+    p.step();
+    expect(n(), 'between').toBe(0);
+    expect(p.until(() => p.entrances.at(-1)!.act === 2, 6)).toBeLessThan(6);
+    expect(n(), 'act 2').toBe(1);
+    p.run(1);
+    for (const id of [K3, BOW, MATE]) p.hp(id, 0);
+    p.step();
+    expect(n(), 'between').toBe(0);
+    expect(p.until(() => p.entrances.at(-1)!.act === 3, 6)).toBeLessThan(6);
+    expect(n(), 'act 3').toBe(1);
+    p.hp(K4, 0);
+    p.step();
+    expect([p.state(), n()]).toEqual(['won', 0]);
+    const q = walk();
+    q.b.restart(G);
+    expect(listeners(q, 'enemyTelegraph'), 'a new start').toBe(0);
+  });
+  it('beside a siege that waits for a blow both are heard, and both are let go', () => {
+    // GUARDS Garden.watchEngagement: 'hit' and 'enemyTelegraph' together
+    const when = { kind: 'engagedOn' as const, id: K2, box: box3(-20, 0, 0, 20, 4, 40), fallbackBox: box3(-3, 3, 25, 3, 4, 30) };
+    const p = play({ acts: [{ keeper: K2, mains: [K2], ground: GROUND, later: [{ ids: [...RES], when }] }], hides: HIDES }), before = listeners(p, 'hit');
+    p.enter();
+    p.step();
+    expect([listeners(p, 'hit') - before, listeners(p, 'enemyTelegraph')]).toEqual([1, 1]);
+    stand(p, 0, FAR);
+    warn(p, K2);
+    p.run(1);
+    expect(outsideOf(p)).toBe(0);
+    p.enter();
+    p.w.sim.events.emit('hit', { attackerId: p.w.player.id, targetId: K2, damage: 1, kind: 'shuriken', pos: at(0, 0, 20), dir: at(0, 0, 1), killed: false, heavy: false });
+    expect(p.step().arrivals?.map((a) => a.ids)).toEqual([[...RES]]);
+    p.hp(K2, 0);
+    p.step();
+    expect([p.state(), listeners(p, 'hit') - before, listeners(p, 'enemyTelegraph')]).toEqual(['won', 0, 0]);
   });
 });
 
@@ -2415,6 +2632,48 @@ describe('the big waves: mains', () => {
     expect(p.until(() => p.fights(K4), 10)).toBeGreaterThan(GARDEN.actGapSec - TICKS);
     expect([p.entrances.map((e) => e.act), p.resets]).toEqual([[1, 2], 0]);
   });
+  it('the walk and its own relief retire at two remaining reds, not three; an ordinary refill still counts', () => {
+    for (const walk of [true, false]) {
+      const crowd = FOD.slice(0, 3), reds = FOD.slice(3, 6), ids = RES.slice(0, 3);
+      const p = twoMains({ ends: 'all', company: [...crowd, ...reds],
+        ...(walk ? { leaves: [...crowd, ...ids] } : {}), refill: { ids, for: crowd, to: 3, from: ['gate'] } });
+      p.run(1);
+      p.hp(crowd[0], 0);
+      p.hp(crowd[1], 0);
+      p.hp(K2, 0);
+      p.run(GARDEN.hideSignSec + 2);
+      expect(sorted(p.company())).toEqual(sorted([crowd[2], ...reds, ...ids.slice(0, 2)]));
+      p.hp(K3, 0);
+      expect(p.step().actWon).toBeUndefined();
+      p.hp(reds[0], 0);
+      if (!walk) {
+        expect(p.step().actWon).toBeUndefined();
+        continue;
+      }
+      const out = p.step();
+      expect(out.actWon).toEqual([{ groupId: G, act: 1 }]);
+      expect(out.breakOff?.map(o => sorted(o.ids))).toEqual([sorted([crowd[2], ...reds.slice(1), ...ids.slice(0, 2)])]);
+    }
+  });
+  it('`leaves`: the archers never keep it open, the reds who come back do; at two reds everybody breaks off, and a warning open in that step is called off', () => {
+    // GUARDS Garden.clear: `a.leaves`; Garden.leave: callOff + hold
+    const bows = FOD.slice(0, 2), reds = FOD.slice(2, 5), back = RES[0];
+    const p = twoMains({ ends: 'all', company: [...bows, ...reds], leaves: bows, refill: { ids: [back], for: [reds[0]], to: 1, from: ['gate'] } });
+    p.run(1);
+    p.hp(reds[0], 0);
+    p.hp(K2, 0);
+    p.run(GARDEN.hideSignSec + 2);
+    expect(sorted(p.company()), 'one came back for the red').toEqual(sorted([...bows, reds[1], reds[2], back]));
+    p.hp(K3, 0);
+    expect(p.step().actWon, 'three reds are up').toBeUndefined();
+    const warns = p.men.get(reds[2])!, turn = squadFor(p.w.sim.physics, G).turn!;
+    turn.begin(reds[2], p.t, p.t + 2);
+    p.hp(reds[1], 0);
+    const out = p.step();
+    expect(out.actWon).toEqual([{ groupId: G, act: 1 }]);
+    expect(out.breakOff?.map((o) => sorted(o.ids))).toEqual([sorted([...bows, reds[2], back])]);
+    expect([warns.off, turn.ask(reds[2], p.t + 5, false, 0.4)], 'called off, and he gets no turn again').toEqual([1, false]);
+  });
   it('with `ends: all` the mains are not enough, but two stragglers do not keep it open: they run', () => {
     // GUARDS Garden.clear: `GARDEN.stragglers`
     const p = twoMains({ ends: 'all' });
@@ -2434,6 +2693,8 @@ describe('the big waves: mains', () => {
     // GUARDS wavesProblems
     const good: BigAct = { keeper: K2, mains: [K2, K3], company: [...FOD], refill: { ids: RES, to: 6, from: ['cane'] } };
     const problems = (a: BigAct) => gardenProblems({ groupId: G, gap: 0.4, ground: GROUND, hides: HIDES, acts: [a, { keeper: K4 }] } as unknown as Battle).length;
+    const ends: BigAct = { ...good, ends: 'all' };
+    expect([problems({ ...ends, leaves: [FOD[0], RES[0]] }), problems({ ...good, leaves: [FOD[0]] }) > 0, problems({ ...ends, leaves: [K3] }) > 0, problems({ ...ends, leaves: [999] }) > 0], 'who leaves: in the act, none of its mains, and only where it waits for the others').toEqual([0, true, true, true]);
     expect(problems(good)).toBe(0);
     expect(problems({ ...good, refill: { ids: RES, to: 6, from: ['well'] } })).toBe(1);
     expect(problems({ ...good, maxAlive: GARDEN.maxAliveCap + 1 })).toBe(1);
@@ -2671,6 +2932,29 @@ describe('the big waves: later in the same season', () => {
     p.hp(S, 0);
     p.step();
     expect(p.state()).toBe('won');
+  });
+  it('anywaySec: they come so long after the act opened wherever he stands, once; the top is still quicker, and a new attempt begins the clock again', () => {
+    // GUARDS Garden.setLater: `late`; Garden.reset: `openFor.clear()`
+    const S = 9070, wave = [S, ...RES], when = { kind: 'engagedOn' as const, id: K2, box: box3(-20, 0, 0, 20, 4, 40), fallbackBox: box3(-3, 3, 25, 3, 4, 30), anywaySec: 12 };
+    const siege = () => begin(bigPlay([{ keeper: K2, mains: [K2, S], later: [{ ids: wave, when }] }]));
+    const foot = siege();
+    foot.w.player.grounded = true;
+    const took = foot.until(() => foot.arrivals.length > 0, 30);
+    expect([took > 9, took < 12 + TICKS]).toEqual([true, true]);
+    foot.run(20);
+    expect(foot.arrivals.map((c) => c.ids), 'once').toEqual([wave]);
+    const top = siege();
+    top.w.player.grounded = true;
+    stand(top, 0, 27, 3);
+    expect(Math.abs(top.until(() => top.arrivals.length > 0, 30) - GARDEN.engagedFallbackSec)).toBeLessThan(TICKS);
+    const again = siege();
+    again.w.player.grounded = true;
+    again.run(took - 2);
+    again.b.restart(G);
+    again.enter();
+    again.run(5);
+    expect(again.arrivals, 'the seconds of the last attempt are forgotten').toEqual([]);
+    expect(again.until(() => again.arrivals.length > 0, 30)).toBeLessThan(12);
   });
   it('summer fallbackBox: the lawn never counts; two seconds on top, ten away, then three bring the siege', () => {
     const S = 9070, wave = [S, ...RES], when = { kind: 'engagedOn' as const, id: K2,
@@ -2912,6 +3196,50 @@ describe('the big waves: a later wave by how many have fallen (`fallenCount`)', 
       p.hp(K2, 0);
       expect(watch(p, 3).calls.some(c => c.ids.includes(four[0]))).toBe(false);
     }
+  });
+  // Spring, 45f870f6. Two wall reds were still choosing after 10 s. The door spent their places
+  // while they were waiting (ordinary s7), or signed the next bandit just as they dropped (s11).
+  function delayedDrop(pair: number[], seconds: number, cancel = false) {
+    const company = ids(9300, 14), relief = ids(3144, 6);
+    const p = begin(bigPlay([{ keeper: K2, mains: [K2, K3], maxAlive: 16, company,
+      later: [{ ids: pair, when: { kind: 'fallenCount', ids: company, count: 2 } }],
+      refill: { ids: relief, to: 18, from: ['gate'], batch: 2 },
+    }, { keeper: K4 }], HIDES, Infinity));
+    for (const id of company) p.men.set(id, man(id, 0, 20));
+    fall(p, company.slice(0, 2));
+    expect(p.step().arrivals?.[0].ids).toEqual(pair);
+    const wave = new WallWave({ groupId: G, ids: pair, points: [] }, () => { throw Error('no descent yet'); });
+    let peak = 0, reserved = 0;
+    const released: number[] = [];
+    const refillAt = seconds < 11 ? 10 : 9;
+    for (let i = 0; i <= Math.round(seconds / FIXED_DT); i++) {
+      if (i === Math.round(refillAt / FIXED_DT)) p.hp(K2, 0);
+      if (i < Math.round(seconds / FIXED_DT)) wave.step(p.ctx());
+      const step = p.step();
+      for (const a of step.arrivals ?? []) for (const id of a.ids) {
+        released.push(id);
+        p.men.set(id, man(id, 0, 20));
+      }
+      for (const sign of step.hideSigns ?? []) reserved += sign.ids.length;
+      if (i === Math.round(seconds / FIXED_DT) && !cancel) for (const id of pair) p.men.set(id, man(id, 0, 20));
+      peak = Math.max(peak, [...p.men.values()].filter(m => m.hp > 0 && (m.actor.id === K3 || company.includes(m.actor.id) || relief.includes(m.actor.id) || pair.includes(m.actor.id))).length);
+    }
+    return { p, peak, reserved, released };
+  }
+  it('ordinary 7 at 84.23: two late wall reds and the gate refill never make seventeen', () => {
+    const q = delayedDrop([3276, 3277], 16);
+    expect(q.peak).toBe(16);
+    expect(q.released).toHaveLength(1);
+  });
+  it('ordinary 11 at 56.30: no second bandit signs against the two occupied descent places', () => {
+    const q = delayedDrop([3173, 3174], 10.5);
+    expect(q.reserved).toBe(1);
+    expect(q.peak).toBeLessThanOrEqual(16);
+  });
+  it('after twenty seconds asking, the game cancels the queued wave and the gate can use its places', () => {
+    const q = delayedDrop([3173, 3174], 20, true);
+    expect(sorted(q.p.offs.flat())).toEqual([3173, 3174]);
+    expect(q.reserved).toBe(3);
   });
   it('refill.own: only the wall bows pass the two whole groups at the gate, and never the cap', () => {
     const main = 9200, lieutenant = 9201, reds = [ids(9210, 3), ids(9220, 3)], bows = ids(9230, 6), bandit = 9240;
@@ -3646,7 +3974,25 @@ describe('fodder off its turn cuts him off (`holds`)', () => {
     f.run(0.8);
     expect(f.held(), '1.5 s out of view: both let go').toEqual([null, null, null, null]);
   });
-  it('a holder counts as neither in nor out of his picture: two behind him wait 3 s then one warns (≥ 0.8 s), and letting go counts again from that step', () => {
+  // These controls concern the ordinary clock. Both attackers have already spent their first turn.
+  function pastArrival(turn: SharedTurn, reds: number[]) {
+    for (const [i, id] of reds.entries()) {
+      const at = -6 + 2 * i;
+      turn.begin(id, at, at + 1);
+      turn.end(id, at + 0.5);
+    }
+  }
+  it('garden arrival: the first rear slash may start early but gives the full long warning; the next waits', () => {
+    const id = 9612;
+    const f = real([{ ...who(id, 0, 1.5), fodder: true }], [{ company: [id] }], [], []);
+    f.run(TURN.behindGraceSec - FIXED_DT);
+    const tells = f.tells(id);
+    expect(tells).toHaveLength(1);
+    expect(tells[0].p).toMatchObject({ kind: 'slash', duration: TURN.behindWarningSec });
+    const strike = f.w.events('swipe', e => e.ownerId === id)[0];
+    expect(strike.time - tells[0].time).toBeGreaterThanOrEqual(TURN.behindWarningSec - 1e-6);
+  });
+  it('a holder counts as neither in nor out of his picture: two veterans behind him wait 3 s then one warns (≥ 0.8 s), and letting go counts again from that step', () => {
     // GUARDS battle.ts step(): cutOffs() before fodderView(); fodderView(): `run.cutOff.has(a.id)`
     const PT = at(0, 0, 14);
     const ids3 = [9611, 9612, 9613];
@@ -3658,6 +4004,7 @@ describe('fodder off its turn cuts him off (`holds`)', () => {
     ];
     // One place: both stay behind. With two the second blade flanks into view (next row).
     const f = real(reds, [{ company: ids3, holds: [PT], press: 1 }], [], []);
+    pastArrival(f.turn(), ids3.slice(1));
     const world = f.w.sim.physics;
     const tellsOf = (from: number, to: number) =>
       f.tells(ids3[1], ids3[2]).filter((e) => e.time >= from - 1e-6 && e.time <= to + 1e-6);
@@ -3677,6 +4024,7 @@ describe('fodder off its turn cuts him off (`holds`)', () => {
 
     // Second part: a holder let go counts in fodderView again from THAT EXACT STEP (resets the 3 s behind-him clock immediately)
     const g = real(reds, [{ company: ids3, holds: [PT], press: 1 }], [], []);
+    pastArrival(g.turn(), ids3.slice(1));
     const gw = g.w.sim.physics;
     g.run(2.2); // 9611 holds PT in view; behind-him clock has been running for ~2.2 s (0.8 s from firing)
     expect(cutOffFor(gw, ids3[0])).toBe(PT);
@@ -3690,7 +4038,7 @@ describe('fodder off its turn cuts him off (`holds`)', () => {
     g.run(1.8);
     expect(g.tells(ids3[1], ids3[2]), 'holder back in view on that step kept behind-him reds quiet past 3 s').toEqual([]);
   });
-  it('with two places the second rear blade flanks into view; only a visible slash warns before grace', () => {
+  it('with two places the second veteran rear blade flanks into view; only a visible slash warns before grace', () => {
     const PT = at(0, 0, 14);
     const ids3 = [9611, 9612, 9613];
     // 9611 right in front at PT (holder in view), 9612 and 9613 behind the player (at z = 1.5, player at z = 5 looking +z)
@@ -3700,6 +4048,7 @@ describe('fodder off its turn cuts him off (`holds`)', () => {
       { ...who(ids3[2], 1.2, 1.5), fodder: true },
     ];
     const f = real(reds, [{ company: ids3, holds: [PT] }], [], []);
+    pastArrival(f.turn(), ids3.slice(1));
     let checked = 0;
     f.run(TURN.behindGraceSec - FIXED_DT, () => {
       const tells = f.tells(...ids3);

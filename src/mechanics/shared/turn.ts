@@ -64,6 +64,8 @@ export const TURN = {
   behindGraceSec: 3.0,
   /** (setFodderView) s of warning at the least when one of the fodder opens it from outside the player's picture. */
   behindWarningSec: 0.8,
+  /** s between two first attacks begun from outside his picture without that wait (ask's `arriving`): not a volley from his back */
+  arrivalEverySec: 4.0,
 } as const;
 
 const EPS = 1e-9;
@@ -76,6 +78,8 @@ interface Waiter {
   owed: boolean;
   /** s of warning before the attack he asks for */
   warning: number;
+  /** (ask's `arriving`) this bid is his first attack as he comes in */
+  arriving?: boolean;
 }
 /** One queue, one open warning. */
 interface Lane {
@@ -151,8 +155,14 @@ export class SharedTurn {
   private quietTo = -Infinity;
   /** (setBladesHold) the player's hands are busy: no blade begins */
   private bladesHeld = false;
+  /** (mayTick) a burn tick that was held back: whose, when it last asked, and when it can land as things stand */
+  private tickWaits: { id: number; at: number; clearAt: number } | null = null;
   /** (setFodderView) the fodder outside the player's picture */
   private fodderOut = new Set<number>();
+  /** (ask's `arriving`) who has begun a turn once: his arrival is over */
+  private begun = new Set<number>();
+  /** (ask's `arriving`) when the last attack began that came from outside his picture without the wait */
+  private arrivedAt = -Infinity;
 
   constructor(readonly spec: TurnSpec) {
     const l = spec.lanes;
@@ -308,15 +318,18 @@ export class SharedTurn {
       updateLane(this.far.lane, (id) => this.far!.ids.has(id));
     }
   }
-  /** s of warning this one needs at the least to begin from behind the player now; null: he is not behind him, or may not begin from there yet. */
-  behindWarning(id: number, now: number): number | null {
+  /** s of warning this one needs at the least to begin from behind the player now; null: he is not behind him, or may not begin from there yet.
+   *  `arriving`: asked for his first attack as he comes in (ask's `arriving`): the long warning at once. */
+  behindWarning(id: number, now: number, arriving = false): number | null {
     if (!this.fodderOut.has(id)) return null;
+    // (his first attack as he comes in: the long warning without the wait, and no sooner than `arrivalEverySec` after the last one that began so)
+    if (arriving && !this.begun.has(id) && now - this.arrivedAt >= TURN.arrivalEverySec - EPS) return TURN.behindWarningSec;
     const since = this.laneOf(id).allOutSince;
     return since !== null && now - since >= TURN.behindGraceSec - EPS ? TURN.behindWarningSec : null;
   }
   /** Is he fodder outside the picture who may not begin with this warning now? */
   private unseen(id: number, now: number, warning: number): boolean {
-    return this.fodderOut.has(id) && warning < (this.behindWarning(id, now) ?? Infinity) - EPS;
+    return this.fodderOut.has(id) && warning < (this.behindWarning(id, now, this.waiters.get(id)?.arriving) ?? Infinity) - EPS;
   }
   /** The pressing limit in force. */
   limit(now: number): { max: number; within: number } | undefined {
@@ -364,8 +377,12 @@ export class SharedTurn {
   /** `warning`: s of warning before this attack, never more than until its first hit (read when an opening's first turn goes to the longest, and with two lanes).
    *  `last` (two lanes): s until its last hit is over at the latest. Known, it may begin and be over before the other lane's hit is due; unknown, only after it.
    *  `fromRing` (acts): one of the ring's reds asks for a THROW from where he waits: the place he lacks is not asked of him. Unlike `owed` it puts him
-   *  nowhere in the queue but where his waiting does. Absent: as ever. */
-  ask(id: number, now: number, owed = false, warning = 0, last = Infinity, fromRing = false): boolean {
+   *  nowhere in the queue but where his waiting does. Absent: as ever.
+   *  `arriving` (acts, fodder): his FIRST attack as he comes in need not wait out the 3 s of `setFodderView` if he is outside the player's picture. It needs
+   *  the long warning all the same (`behindWarning(id, now, true)`), a place and its turn like anybody's, and has no more right to that turn than his waiting
+   *  gives him. Once a member: after his first `begin` it is ignored. And no two such attacks begin within `TURN.arrivalEverySec` of each other,
+   *  whoever they are. Absent: as ever. */
+  ask(id: number, now: number, owed = false, warning = 0, last = Infinity, fromRing = false, arriving = false): boolean {
     if (this.pausedAt !== null) return false;
     this.step(now);
     if (this.isHeld(id, now)) return false;
@@ -378,10 +395,12 @@ export class SharedTurn {
     const w = this.wait(id, now);
     // (owed only while he still says so: an answer his class has let expire gives up the front of the queue)
     w.owed = owed || (w.owed && w.asked === now);
+    w.arriving = arriving && !this.begun.has(id);
     w.asked = now;
     w.warning = warning;
     if (now < this.quietTo - EPS || (this.waving(now) && this.wave!.id !== id)) return false; // (he keeps his place in the queue)
     if (this.bladesHeld && this.far && !this.far.ids.has(id)) return false; // (so does he; one-lane battles never hold)
+    if (this.tickFirst(id, now)) return false; // (and he: fire that has waited lands before the next attack begins)
     if (this.unseen(id, now, warning)) return false; // (and he; `pick` passes him over meanwhile, so nobody waits for him)
     const lane = this.laneOf(id);
     if (lane.holder !== null || now < lane.freeAt - EPS || lane.next !== id) return false;
@@ -401,6 +420,39 @@ export class SharedTurn {
     if (s && s.lane === lane && now - s.at <= 2 * FIXED_DT + EPS) s.at = now;
     else two.starved = { lane, since: now, at: now };
     return false;
+  }
+  /** A HIT NOBODY HOLDS A TURN FOR (fire on the ground he stands in: its owner's patch asks just before a tick is delivered; the Lead, 25 Dec): may it land
+   *  now? With two lanes, not within their second (`sep`) of another enemy's hit: one that has landed in either lane, or one a holder has still to land.
+   *  False: it is held back and asked again next step. True: it is taken down as a hit of `id`'s own lane, and the next attack of anybody else keeps its
+   *  second from it. It holds no turn, pauses no lane and stands in no queue.
+   *  A BURN STAYS A BURN, AND FIRE IS NO SHELTER FROM THE BLADES (the captain): a tick that is held back and could land within that second goes before
+   *  the next attack BEGINS (`ask` refuses everybody else meanwhile, for a second at the most; what has begun goes on). So with a blade at him and fire
+   *  under him the two take turns, a second apart, and neither stops.
+   *  (Summer's tower top: a patch ticks every 1.5 s, and the squad's old spacing answers yes outright wherever a turn exists: the sorcerer's fire and a red
+   *  hit him within one second 6 to 12 times a fight.) With one lane: yes, as ever. */
+  mayTick(id: number, now: number): boolean {
+    const two = this.far;
+    if (!two) return true;
+    this.step(now);
+    let clearAt = -Infinity;
+    for (const lane of [this.blades, two.lane]) {
+      if (lane.overBy !== id) clearAt = Math.max(clearAt, lane.overAt + two.sep);
+      const h = lane.holder;
+      if (h && h.id !== id && now > h.due - two.sep + EPS) clearAt = Math.max(clearAt, h.latest + two.sep);
+    }
+    if (now < clearAt - EPS) {
+      this.tickWaits = { id, at: now, clearAt };
+      return false;
+    }
+    this.tickWaits = null;
+    const mine = this.laneOf(id);
+    if (now >= mine.overAt - EPS) [mine.overAt, mine.overBy] = [now, id];
+    return true;
+  }
+  /** (mayTick) Does somebody else's burn tick go first: one held back in this step or the last, that can land within the lanes' second? */
+  private tickFirst(id: number, now: number): boolean {
+    const t = this.tickWaits;
+    return !!t && !!this.far && t.id !== id && now - t.at <= 2 * FIXED_DT + EPS && t.clearAt <= now + this.far.sep + EPS;
   }
   /** (two lanes) THE FAR LANE HOLDS ITS RELEASE: may this one, his warning run, let go now of what lands `flight` s from now? False: he holds it, his turn is the
    *  longer for it, and asks again next step. Asked of one who holds no far turn, or with one lane: yes. */
@@ -432,7 +484,10 @@ export class SharedTurn {
     if (lane.holder && lane.holder.id !== id) this.stats.clashes++;
     lane.holder = { id, due: w && w.asked === now ? now + w.warning : now, latest };
     lane.next = null;
+    // (begun from outside his picture before the wait was over: that was an arrival's; the next one keeps its distance in time)
+    if (w?.arriving && this.fodderOut.has(id) && this.behindWarning(id, now) === null) this.arrivedAt = now;
     this.waiters.delete(id);
+    this.begun.add(id);
     if (this.far?.starved?.lane === lane) this.far.starved = null;
     if (this.far?.lane === lane) {
       this.far.lastBy = id;
@@ -462,6 +517,7 @@ export class SharedTurn {
     if (this.waving(now)) this.endWave(id, now); // (one long past `until` is no news)
     this.waiters.delete(id);
     this.places.delete(id);
+    this.begun.delete(id); // (should the id come back, it arrives anew)
     this.unnext(id);
   }
 

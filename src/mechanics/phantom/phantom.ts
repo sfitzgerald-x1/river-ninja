@@ -1202,6 +1202,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.huntShadow = false;
     this.huntDrawn = null;
     this.respawned = false;
+    this.prevPlayerPos = null; // (re-hidden at post: stale player pose must not read as a respawn jump on the next spring)
     if (this.unseenNow) this.seq = 'none'; // (already out of sight: no portal to call off)
     this.abortSequence(ctx);
     this.releaseSquad();

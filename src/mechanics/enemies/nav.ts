@@ -62,6 +62,8 @@ export const PURSUIT = {
   holdMax: 1, // s a manoeuvre blocked by a living body is held before it is aborted
   startClear: 0.05, // m: a manoeuvre starts only with no living body closer than 2R − this to the take-off pose
   approachCap: 4, // s without progress toward a link start → the link is rejected
+  takeoffTurn: 1.5, // s a tower take-off's holder may go without getting nearer or launching while another waits for it
+  takeoffClear: 4 * R, // m from a tower take-off held by another: a body's length of clear floor between the two
   retryCooldown: 3, // s a rejected link (and pursuit by this ninja) waits
   replanEvery: 0.5, // s between route refreshes while walking
   // KICK-UP (wall kicks in an alley: two facing plain walls 2.5–4 m apart, zig-zag up, grab the top, mantle)

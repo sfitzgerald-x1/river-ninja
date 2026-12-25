@@ -354,4 +354,39 @@ describe('E-SLEEP: the white assassin', () => {
     expect(on.log).toEqual(off.log);
     expect([701, 702, 703].every((id) => on.updates[id] < off.updates[id])).toBe(true); // A really slept after
   });
+
+  it('second spring from behind (>= 12 m from remembered pose after rehide): stays alert on every step without dropping to searching', () => {
+    // (Lead 75fe6e8d: red without clearing prevPlayerPos in rehide — drops to searching for 7-8 steps on both activation false & true)
+    for (const act of [false, true]) {
+      TESTKIT.activation = act;
+      const w = setupReal(
+        [701, 702, 703].map((id, i) => spawn(id, at(-6 + 6 * i, 0, 50), 0, 'phantom', { groupId: 7, ambush: { at: at(0, 0, 40), radius: 5 } })),
+        at(0, 0, 20),
+        flatLevel(),
+        0,
+      ) as B;
+      TESTKIT.activation = false;
+      const put = (z: number) => Object.assign(w.player.pos, { x: 0, y: 0, z });
+      const run = (n: number) => {
+        for (let k = 0; k < n; k++) {
+          w.player.health.hp = w.player.health.max;
+          w.player.health.invuln = 5;
+          w.step(still());
+        }
+      };
+      run(20);
+      // Round 1: spring at z=40, move to z=55 (15 m off), then respawn at shrine (z=-50) so rehide() runs
+      put(40); run(10);
+      put(55); run(10);
+      put(-50); w.sim.events.emit('playerRespawn', { pos: { ...w.player.pos } }); run(90);
+      // Round 2: enter trigger from behind their backs (z=35, 20 m from remembered z=55)
+      let dropped = 0;
+      for (let step = 0; step < 30; step++) {
+        put(35); run(1);
+        for (const q of w.phantoms as B[]) if (q.awareness() === 'searching') dropped++;
+      }
+      expect(dropped, `activation=${act}: must never drop from alert to searching on second spring from behind`).toBe(0);
+      expect((w.phantoms as B[]).every((q) => q.awareness() === 'alert'), `activation=${act}: all stay alert`).toBe(true);
+    }
+  });
 });
