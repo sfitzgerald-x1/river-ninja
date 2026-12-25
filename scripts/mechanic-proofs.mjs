@@ -188,8 +188,19 @@ export function fileCasePolicies(contract, { longSearch = false, shogunDiagnosti
   if (longSearch) for (const [file, searches] of Object.entries(contract.longSearch)) {
     policies[file] = { required: [...policies[file].required, ...searches], optional: {} };
   }
-  if (longSearch) for (const [file, names] of Object.entries(contract.journeyLong ?? {})) {
-    policies[file].required = [...policies[file].required, ...names];
+  if (longSearch) {
+    for (const [file, names] of Object.entries(contract.journeyLong ?? {})) {
+      policies[file].required = [...policies[file].required, ...names];
+    }
+    for (const [file, optional] of Object.entries(contract.journeyLongOptional ?? {})) {
+      const policy = policies[file];
+      if (!file.startsWith('src/world/journey/') || !policy || !optional || typeof optional !== 'object' || Array.isArray(optional)
+        || Object.entries(optional).some(([name, reason]) => !name.trim() || policy.required.includes(name)
+          || Object.hasOwn(policy.optional, name) || typeof reason !== 'string' || !reason.trim())) {
+        throw new Error(`invalid Journey Long optional case policy: ${file}`);
+      }
+      policy.optional = { ...policy.optional, ...optional };
+    }
   }
   if (shogunDiagnostics) for (const file of contract.nightlyDiagnostics) {
     const baseline = policies[file];

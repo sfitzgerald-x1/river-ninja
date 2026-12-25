@@ -115,15 +115,14 @@ export function resumePoseOf(save: Pick<RunSave, 'pose' | 'shape'>, level: Pick<
   return save.pose && save.shape === levelShape(level) ? save.pose : null;
 }
 
-/** Which designed level a page loads. THE JOURNEY is the default (launch day, the user: "Launch the journey as far as
- *  it is ready"); `?level=ascent` keeps the previous single-valley ascent reachable. Any other `?level=…` (a stale link,
- *  `?level=journey` from the preview days) loads the journey. */
-export function levelOf(q: URLSearchParams): 'journey' | 'ascent' {
-  return q.get('level') === 'ascent' ? 'ascent' : 'journey';
+/** Which designed level a page loads: always THE JOURNEY. The older levels are no longer played on their own, so an old
+ *  link (`?level=ascent`, `?level=valley`) lands on the journey, like any other `?level=…`. */
+export function levelOf(_q: URLSearchParams): 'journey' {
+  return 'journey';
 }
 
-/** Which level (and seed) a page loads, mirroring chooseLevel (the journey; ?level=ascent the ascent; ?test the
- *  greybox): the save key — a journey run never resumes into an ascent save, nor the reverse. */
+/** Which level (and seed) a page loads, mirroring chooseLevel (the journey, whatever `?level=` says; ?test the greybox): the
+ *  save key. A save an old ascent run left (`river-ninja.run.ascent.<seed>`) is never read, written or removed. */
 export function levelKey(q: URLSearchParams): { level: string; seed: number } {
   if (q.has('test')) return { level: 'test', seed: 0 };
   const seed = Math.floor(Number(q.get('seed') ?? 1));

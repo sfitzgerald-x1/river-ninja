@@ -7,11 +7,11 @@
 //  - backs away up a bank the player cannot climb after him (single terrace steps he crosses);
 //  - hangs in dense growth, where the player could not see him.
 // With EnemySpawn.fightAt his ground lies round THAT point, and `Crossing` is the one way between it and where he waits.
-import type { Level, SimContext, Solid } from '../../core/contract';
+import type { Level, River, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ, lerp } from '../../core/math';
-import { bodyBox } from '../../core/physics';
+import { bodyBox, riverSampleInto, solidOverlaps, type WaterHit } from '../../core/physics';
 import { hazardAt } from '../enemies';
 import { supportOnCap } from '../shared/kinematics';
 import { FIRE } from '../shared/tuning';
@@ -34,6 +34,37 @@ export const FLIGHT = {
 
 const inXZ = (b: Box3, x: number, z: number, g = 0): boolean => x >= b.min.x - g && x <= b.max.x + g && z >= b.min.z - g && z <= b.max.z + g;
 
+/** The square metre a point lies in, as `farBank` counts them. */
+const metre = (x: number, z: number): number => Math.round(x) * 100003 + Math.round(z);
+/** Math.hypot(a, b) > most (most > 0): squares decide, and the builtin only where they are too near to each other to say. */
+const longer = (a: number, b: number, most: number): boolean => {
+  const [q, m] = [a * a + b * b, most * most];
+  return q < m * (1 - 1e-9) ? false : q > m * (1 + 1e-9) ? true : Math.hypot(a, b) > most;
+};
+const SAMPLE = { dist: 0, halfWidth: 0, surfaceY: 0, along: 0 };
+
+/** WHAT LIES ROUND A FAN OF WAYS from one place, asked once for all of its points (`Ground.round`). A point outside its square asks the world. */
+interface Round {
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+  /** the river segments that can reach into the square, each by its box as core/physics.ts waterAt draws it, in the level's order */
+  wet: { river: River; x0: number; x1: number; z0: number; z1: number }[];
+  solids: Solid[];
+  killVolume: boolean;
+  thicket: boolean;
+  /** the place the ways begin at, its `top` and its `bank` … */
+  x: number;
+  z: number;
+  top: number;
+  banked: boolean;
+  /** … and the last point `reach` has passed, with its `bank` */
+  endX: number;
+  endZ: number;
+  endBanked: boolean;
+}
+
 export class Ground {
   private readonly shut: Box3[] = [];
   /** He walks (calm, on his feet) and does not hang: then a top nobody can stand on is closed to him, however low it is. (set by its owner) */
@@ -54,6 +85,8 @@ export class Ground {
   held = false;
   /** Per square metre: is it dry ground on the far side of water from his post? (asked once each) */
   private readonly far = new Map<number, boolean>();
+  /** only while `round` runs: the world stands still in it */
+  private near: Round | null = null;
   private readonly courts: { box: Box3; inside: boolean }[] = [];
 
   constructor(
@@ -73,9 +106,64 @@ export class Ground {
     }
   }
 
+  /** `f`, a fan of ways of at most `want` m from `from`, with what lies round them asked once. Nothing may move or change in `f`. */
+  round(ctx: SimContext, from: Vec3, want: number, f: () => void): void {
+    const ph = ctx.physics;
+    const far = want + 2.5; // (a probe looks FLIGHT.tree, or a bank's 1.5 m, past itself)
+    const [x0, x1, z0, z1] = [from.x - far, from.x + far, from.z - far, from.z + far];
+    const all: Box3 = { min: { x: x0, y: -Infinity, z: z0 }, max: { x: x1, y: Infinity, z: z1 } };
+    const wet: Round['wet'] = [];
+    for (const river of ph.level.rivers) {
+      const { points: p, widths: w } = river;
+      for (let i = 0; i < p.length - 1; i++) {
+        const a = p[i], b = p[i + 1], h = Math.max(w[i], w[i + 1]) / 2 + 0.01;
+        const s = { river, x0: Math.min(a.x, b.x) - h, x1: Math.max(a.x, b.x) + h, z0: Math.min(a.y, b.y) - h, z1: Math.max(a.y, b.y) + h };
+        if (s.x1 >= x0 && s.x0 <= x1 && s.z1 >= z0 && s.z0 <= z1) wet.push(s);
+      }
+    }
+    const o: Round = { x0, x1, z0, z1, wet, solids: ph.querySolids(all), killVolume: ph.inZone(all, 'killVolume'), thicket: ph.inZone(all, 'thicket'), x: NaN, z: NaN, top: 0, banked: false, endX: NaN, endZ: NaN, endBanked: false };
+    this.near = o;
+    try {
+      o.top = this.top(ctx, from.x, from.z);
+      o.banked = this.bank(ctx, from.x, from.z);
+      o.x = from.x;
+      o.z = from.z;
+      f();
+    } finally {
+      this.near = null;
+    }
+  }
+  /** `physics.waterAt`; in a `round` only the segments near it are gone through. */
+  water(ctx: SimContext, x: number, z: number): WaterHit | null {
+    const o = this.near;
+    if (!o || !(x >= o.x0 && x <= o.x1 && z >= o.z0 && z <= o.z1)) return ctx.physics.waterAt(x, z);
+    let done: River | null = null;
+    for (const w of o.wet) {
+      if (w.river === done || !(x >= w.x0 && x <= w.x1 && z >= w.z0 && z <= w.z1)) continue;
+      done = w.river;
+      const s = riverSampleInto(w.river, x, z, SAMPLE);
+      if (!s || !(s.dist <= s.halfWidth)) continue;
+      const depth = s.surfaceY - ctx.physics.terrain.height(x, z);
+      if (depth > 0) return { surfaceY: s.surfaceY, depth, river: w.river };
+    }
+    return null;
+  }
+  private zone(ctx: SimContext, b: Box3, kind: 'killVolume' | 'thicket'): boolean {
+    const o = this.near;
+    return !(o && !o[kind] && within(o, b)) && ctx.physics.inZone(b, kind);
+  }
+  /** Has `farBank` its answer for every probe of this way? It keeps the FIRST point asked in each square metre, so a way may be left out, or taken out
+   *  of its turn, only when walking it would add none. */
+  known(from: Vec3, dir: { x: number; z: number }, want: number): boolean {
+    for (let d = Math.min(FLIGHT.probe, want); ; d = Math.min(d + FLIGHT.probe, want)) {
+      if (!this.far.has(metre(from.x + dir.x * d, from.z + dir.z * d))) return false;
+      if (d >= want - 1e-9) return true;
+    }
+  }
+
   /** Dry ground with water between it and his post belongs to someone else: he may hang over the water, not over that bank. */
   private farBank(ctx: SimContext, x: number, z: number): boolean {
-    const key = Math.round(x) * 100003 + Math.round(z);
+    const key = metre(x, z);
     const known = this.far.get(key);
     if (known !== undefined) return known;
     const far = this.across(ctx, x, z);
@@ -84,7 +172,7 @@ export class Ground {
   }
   /** The same asked for the exact point, not for its square metre: a player at the water's edge stands on one side of it. */
   across(ctx: SimContext, x: number, z: number): boolean {
-    const deep = (px: number, pz: number) => (ctx.physics.waterAt(px, pz)?.depth ?? 0) > FLIGHT.bank;
+    const deep = (px: number, pz: number) => (this.water(ctx, px, pz)?.depth ?? 0) > FLIGHT.bank;
     let far = false;
     if (!deep(x, z)) {
       const n = Math.ceil(Math.hypot(x - this.post.x, z - this.post.z));
@@ -94,9 +182,10 @@ export class Ground {
   }
   /** The terrain, or the water's surface over it when he may fly there. */
   top(ctx: SimContext, x: number, z: number): number {
+    if (this.near && x === this.near.x && z === this.near.z) return this.near.top;
     if (this.deckY !== null) return ctx.physics.groundHeight(x, z, this.deckY + FLIGHT.low).y;
     const t = ctx.physics.terrainHeight(x, z);
-    return SORCERER.overWater ? Math.max(t, ctx.physics.waterAt(x, z)?.surfaceY ?? t) : t;
+    return SORCERER.overWater ? Math.max(t, this.water(ctx, x, z)?.surfaceY ?? t) : t;
   }
   /** Is the ground at x / z a face, a brink or its foot (it changes by more than 2 m within 1 m)? Judged by the place, never by his step:
    *  by short steps, or going along it, he crept over a cliff's edge and found no way back. Water hides what lies under it. */
@@ -105,16 +194,24 @@ export class Ground {
   }
   /** Does x / z lie on a bank steeper, over 3 m, than a player can stand on (or at its brink or foot)? Up there no sword would reach him. */
   bank(ctx: SimContext, x: number, z: number): boolean {
+    const o = this.near;
+    if (o && x === o.x && z === o.z) return o.banked;
+    if (o && x === o.endX && z === o.endZ) return o.endBanked;
     return this.steep(ctx, x, z, 1.5, FLIGHT.bank3);
   }
   private steep(ctx: SimContext, x: number, z: number, r: number, most: number): boolean {
-    const over = (h: (x: number, z: number) => number) => Math.hypot(h(x + r, z) - h(x - r, z), h(x, z + r) - h(x, z - r)) > most;
-    return over((a, b) => ctx.physics.terrainHeight(a, b)) && over((a, b) => this.top(ctx, a, b));
+    const ph = ctx.physics;
+    return (
+      longer(ph.terrainHeight(x + r, z) - ph.terrainHeight(x - r, z), ph.terrainHeight(x, z + r) - ph.terrainHeight(x, z - r), most) &&
+      longer(this.top(ctx, x + r, z) - this.top(ctx, x - r, z), this.top(ctx, x, z + r) - this.top(ctx, x, z - r), most)
+    );
   }
   /** What stands or hangs over x / z, `n` m round it, between a crate's height and the highest he may ever be there. */
   private above(ctx: SimContext, x: number, z: number, t: number, n: number): Solid[] {
     const high = SORCERER.height + FLIGHT.follow + BODY_SIZE.ninja.height + 0.3;
-    return ctx.physics.querySolids({ min: { x: x - n, y: t + FLIGHT.low, z: z - n }, max: { x: x + n, y: t + high, z: z + n } });
+    const b: Box3 = { min: { x: x - n, y: t + FLIGHT.low, z: z - n }, max: { x: x + n, y: t + high, z: z + n } };
+    const o = this.near;
+    return o && within(o, b) ? o.solids.filter((q) => solidOverlaps(q, b)) : ctx.physics.querySolids(b);
   }
   /** m from the ground at x / z up to the lowest roof over his body there; Infinity in the open. */
   room(ctx: SimContext, x: number, z: number): number {
@@ -140,12 +237,12 @@ export class Ground {
       if (gh.solid === null || Math.abs(gh.y - this.deckY) > FLIGHT.cliff) return null;
     } else if (this.sheer(ctx, x, z) || (!leaving && !this.homeward && this.bank(ctx, x, z))) return null;
     if (SORCERER.overWater) {
-      if (ph.inZone({ min: { x: x - s, y: t - 0.5, z: z - s }, max: { x: x + s, y: t + 1.6, z: z + s } }, 'killVolume') || this.farBank(ctx, x, z)) return null;
+      if (this.zone(ctx, { min: { x: x - s, y: t - 0.5, z: z - s }, max: { x: x + s, y: t + 1.6, z: z + s } }, 'killVolume') || this.farBank(ctx, x, z)) return null;
     } else {
       const w = ph.waterAt(x, z);
       if ((w && w.depth > FIRE.waterDepth) || hazardAt(ph, { x, y: t, z })) return null;
     }
-    if (ph.inZone({ min: { x: x - s, y: t, z: z - s }, max: { x: x + s, y: t + 1.6, z: z + s } }, 'thicket')) return null;
+    if (this.zone(ctx, { min: { x: x - s, y: t, z: z - s }, max: { x: x + s, y: t + 1.6, z: z + s } }, 'thicket')) return null;
     const n = FLIGHT.tree;
     for (const q of this.above(ctx, x, z, t, n)) {
       if (q.tag === 'trunk' || q.tag === 'cane') return null;
@@ -185,6 +282,12 @@ export class Ground {
       if (leaving && g - y > FLIGHT.level * (d - ok) + 1e-9) return ok;
       y = g;
       ok = d;
+      // (`at` has just refused every bank, unless he is leaving one, and then it was asked in the line above)
+      if (this.near && this.deckY === null && !this.homeward) {
+        this.near.endX = x;
+        this.near.endZ = z;
+        this.near.endBanked = leaving;
+      }
       if (d >= want - 1e-9) return ok;
     }
   }
@@ -207,6 +310,9 @@ export class Ground {
     return l < 1e-6 || this.reach(ctx, a, { x: (b.x - a.x) / l, z: (b.z - a.z) / l }, l) >= l - 1e-6;
   }
 }
+
+/** Does the box lie in the square, seen from above? */
+const within = (o: Round, b: Box3): boolean => b.min.x >= o.x0 && b.max.x <= o.x1 && b.min.z >= o.z0 && b.max.z <= o.z1;
 
 /** Does the straight way from `a` to `b` touch the box, grown by `g` m, seen from above? */
 function cuts(box: Box3, a: { x: number; z: number }, b: { x: number; z: number }, g: number): boolean {

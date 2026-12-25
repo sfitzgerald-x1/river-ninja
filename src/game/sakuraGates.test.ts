@@ -26,6 +26,7 @@ const onlyFaults = (l: Level): string[] => (l.barredGates ?? []).flatMap((g) => 
   return out;
 });
 
+// The full audit blocks quick CI on seed 1; the identical, named seed 2/3 runs are required in Nightly.
 describe("the sakura maze's toll gate among the journey's gates", () => {
   it.each(SEEDS)('seed %i: each under its own id with its own bar, each with the keepers it names; the palace’s as without the maze', (seed) => {
     const level = build(seed, true), gates = level.barredGates!, ids = gates.map((g) => g.id);

@@ -7,7 +7,7 @@ import { Stretches } from './stretches';
 import { Stem } from './stems';
 import { BodyCover } from './bodyCover';
 import { trunkBaseRadius } from '../../world/trunks';
-import { pack, type Sight } from '../ink/sight';
+import { chaseSight, pack, type Sight } from '../ink/sight';
 import { plantRice, RiceCover } from './paddies';
 import { forestReach, Range, surveyView, ViewPlanes } from './range';
 import { crestPines, crestStand } from './crest';
@@ -636,7 +636,7 @@ export class Grove {
     const chest=this.fade.chest.value;
     chest.w=0;
     let player:CharacterView|undefined;
-    if(!survey && camera) for(let i=0;i<actors.length;i++) {
+    if(!survey && camera && chaseSight(camera)) for(let i=0;i<actors.length;i++) {
       const actor=actors[i];
       if(actor.kind!=='player') continue;
       const p=actor.pos;
