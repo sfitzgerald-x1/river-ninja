@@ -4395,3 +4395,59 @@ describe("summer: the siege's second white (`whitesUp` per act, excess whites st
     expect(run(undefined)).toEqual(run(1));
   });
 });
+
+// The next lawn touches this one: wrongSide permits both, but the player would leave the fight past z = -4.
+describe('adjoining lawns: arrived blades respect the open act', () => {
+  function lawns(count: number) {
+    const reds = WALL[1].slice(0, count), next = [box3(-20, 0, -40, 20, 0, 0)];
+    const f = real([...reds.map((id, i) => who(id, 3 * (i - (count - 1) / 2), 10)), who(K2, 0, -30)], [
+      { ground: GROUND, company: reds, ...(count === 1 ? { ends: 'all' as const } : {}) },
+      { keeper: K2, ground: next },
+    ], [], [], { strip: 4 });
+    f.run(0.25);
+    const world = f.w.sim.physics, battle = battleOf(f.w.sim.level, G)!;
+    const inside = (p: Vec3) => onActiveGround(world, battle, p.x, p.z, p.y);
+    Object.assign(f.he, at(0, 0, -4));
+    expect(inside(f.he)).toBe(true);
+    const blades = reds.map(id => f.of(id) as NinjaActor);
+    for (const a of blades) expect(arrivedInAct(world, a)).toBe(true);
+    let tick = 0, goals = 0;
+    const warnings: number[] = [];
+    f.w.sim.events.on('enemyTelegraph', e => {
+      if (!reds.includes(e.enemyId) || e.duration <= 0) return;
+      expect(inside(f.of(e.enemyId).pos), 'warning opened beyond the strip').toBe(true);
+      warnings.push(tick);
+    });
+    const step = () => {
+      tick++;
+      f.step();
+      for (const a of blades) {
+        const goal = a.debug().goal;
+        if (!goal) continue;
+        goals++;
+        expect(inside(goal), 'pursuit beyond the strip').toBe(true);
+      }
+    };
+    return { f, blades, inside, warnings, step, goals: () => goals };
+  }
+
+  it('returns from 3 m beyond the strip within 3 s, even with the player blocking the nearest point', () => {
+    const { f, blades: [a], inside, step } = lawns(1);
+    Object.assign(a.pos, at(0, 0, -7));
+    expect(wrongSide(f.w.sim.physics, a, a.pos.x, a.pos.z)).toBe(false);
+    expect(inside(a.pos)).toBe(false);
+    for (let i = 0; i < 3 / FIXED_DT && !inside(a.pos); i++) step();
+    expect(inside(a.pos)).toBe(true);
+  });
+
+  it('keeps pressure on the exact outer edge without choosing a place or opening a warning beyond it', () => {
+    const { f, warnings, step, goals } = lawns(4);
+    const ticks = 20 / FIXED_DT;
+    for (let i = 0; i < ticks; i++) step();
+    expect(goals()).toBeGreaterThan(0);
+    expect(warnings.length).toBeGreaterThan(0);
+    const times = [0, ...warnings, ticks]; // Include initial approach and trailing silence, as in the control.
+    expect(Math.max(...times.slice(1).map((t, i) => t - times[i]))).toBeLessThanOrEqual(127);
+    expect(f.b.reports()[0].outside).toBe(0);
+  });
+});
