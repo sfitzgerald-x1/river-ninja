@@ -260,6 +260,8 @@ export const LOCAL = {
   autoRollTime: 0.35,
   /** s from roll start when dodge, jump, or attack may cancel the roll (Lead: never locked into a warned blow). */
   autoRollCancelFrom: 0.15,
+  /** Fast low crouched run speed (m/s) when holding Shift while crouched with no enemy actively alerted (between sneak 2.2 and run 8.5). */
+  crouchSprintSpeed: 4.8,
   /** m/s minimum roll speed when moving or steering on landing (preserves faster entry speed up to sprintSpeed). */
   autoRollMinSpeed: 6.5,
   /** m/s short roll speed forward when landing stationary (≈ 1.58 m; skipped if full length is not clear). */
@@ -468,6 +470,16 @@ export class Motor implements MotorView {
   sprinting = false;
   dodgeInvulnerable = false;
   crouched = false;
+  /** True when any enemy within combat range is actively alerted (or a boss is engaged), set by Player before step(). */
+  enemiesAlerted = false;
+  /** True during a roll started while crouched with no enemy actively alerted (quiet, low visibility, ends crouched). */
+  stealthRoll = false;
+  /** True while holding Shift in crouch with no enemy actively alerted (fast low crouched run). */
+  crouchSprinting = false;
+  /** Keeps crouch after a stealth roll even when KeyC toggle was cleared by input.ts; cleared by sneak tap, jump, or alert. */
+  private stealthCrouchHold = false;
+  /** Suppresses input.down.sneak after Shift broke crouch during an active alert; cleared on sneak release or fresh press. */
+  private sneakSuppressed = false;
   /** Sim seconds this motor has run (anim timing). */
   time = 0;
   /** Called before every free-moving collision move (ground / air / slide / dodge / air dash / hurt): actor separation. */
@@ -845,6 +857,10 @@ export class Motor implements MotorView {
     this.yaw = yaw;
     this.height = STAND_HEIGHT;
     this.crouched = false;
+    this.stealthRoll = false;
+    this.crouchSprinting = false;
+    this.stealthCrouchHold = false;
+    this.sneakSuppressed = false;
     this.grounded = false;
     this.wallNormal = null;
     this.walls = [];
@@ -1327,8 +1343,14 @@ export class Motor implements MotorView {
     else if (!this.skimming && (this.mode === 'ground' || this.mode === 'slide') && !this.ctx.physics.waterAt(this.pos.x, this.pos.z)) this.dryPrev = true;
 
     // stealth state from the FINAL mode of the step: really sneaking on the ground (never on the first airborne step),
-    // and only once braked to sneak speed (a slide's tail with C held is a loud crouch-brake, not a silent sneak)
-    this.sneaking = live && input.down.sneak && this.mode === 'ground' && this.grounded && this.crouched && this.speedXZ() <= MOVE.sneakSpeed + 0.5;
+    // during a stealth roll (crouched roll with no alerted enemy), or during a fast crouched run
+    this.sneaking =
+      live &&
+      (this.stealthRoll ||
+        (this.mode === 'ground' &&
+          this.grounded &&
+          this.crouched &&
+          (this.crouchSprinting || (input.down.sneak && this.speedXZ() <= MOVE.sneakSpeed + 0.5) || (this.stealthCrouchHold && this.speedXZ() <= MOVE.sneakSpeed + 0.5))));
     const wallMode = this.mode === 'wallRun' || this.mode === 'wallSlide' || this.mode === 'ledgeHang' || (this.mode === 'climb' && !this.climbZone);
     this.wallNormal = wallMode ? { ...this.attachN } : null;
     this.sprinting = this.sprintHeld && !this.crouched && (this.mode === 'ground' || this.mode === 'air' || this.mode === 'slide' || this.mode === 'wallRun');
@@ -1417,6 +1439,8 @@ export class Motor implements MotorView {
       if (!input.down.sneak) this.tryStand();
     }
     if (this.jumpPending && d.allowJump && this.tryStand()) {
+      this.stealthCrouchHold = false;
+      this.crouchSprinting = false;
       this.jump(MOVE.jumpSpeed, 'ground', true);
       return this.airMove(k);
     }
@@ -1431,8 +1455,27 @@ export class Motor implements MotorView {
     // (no climb from the ground — climb zones and climbable faces attach only from the air, after a jump or a fall; VINES alone take hold of a
     // body that walks or runs up to them: vineFromGround)
     if (this.vineCd > 0) this.vineCd = k.wishMag > 0.1 && dotXZ(k.wish, this.vineN) > 0 ? 0 : Math.max(0, this.vineCd - this.ctx.dt);
-    if (input.down.sneak && !this.sprintHeld) this.crouch(); // a held sprint key beats a toggled sneak
+    // Crouch + Shift rule (user, 25 Dec): while no enemy is actively alerted, holding Shift in crouch stays crouched
+    // at a faster low run (`crouchSprintSpeed`), and tapping Shift rolls stealthily and ends crouched. Once an enemy is
+    // actively alerted, Shift breaks crouch as before. The crouch key (Ctrl / C) always stands up / toggles cleanly.
+    if (input.pressed.sneak) {
+      if (this.stealthCrouchHold) {
+        this.stealthCrouchHold = false;
+        this.sneakSuppressed = input.down.sneak;
+      } else {
+        this.sneakSuppressed = false;
+      }
+    } else if (!input.down.sneak) {
+      this.sneakSuppressed = false;
+    }
+    if (this.enemiesAlerted && this.sprintHeld) {
+      this.sneakSuppressed = true;
+      this.stealthCrouchHold = false;
+    }
+    const wantCrouch = (input.down.sneak && !this.sneakSuppressed) || this.stealthCrouchHold;
+    if (wantCrouch && (!this.sprintHeld || !this.enemiesAlerted)) this.crouch();
     else if (this.crouched) this.tryStand();
+    this.crouchSprinting = this.crouched && this.sprintHeld && !this.enemiesAlerted;
     this.groundRun(k);
     this.vel.y = applyGravity(this.vel.y, this.ctx.dt, false, d.gravityScale);
     const c = this.move(true);
@@ -2304,9 +2347,21 @@ export class Motor implements MotorView {
   }
 
   private endRoll(k: Ctl): void {
+    const keepCrouch = this.stealthRoll;
     this.dodgeInvulnerable = false;
     this.autoRoll = false;
-    if (!k.input.down.sneak) this.tryStand();
+    this.stealthRoll = false;
+    if (keepCrouch) {
+      this.crouch();
+      // Clamp exit speed to crouch speed so the first ground tick after a stealth roll stays quiet (noise 0, sneaking = true)
+      const cap = this.sprintHeld && !this.enemiesAlerted ? LOCAL.crouchSprintSpeed : MOVE.sneakSpeed;
+      const sp = this.speedXZ();
+      if (sp > cap) {
+        const s = cap / sp;
+        this.vel.x *= s;
+        this.vel.z *= s;
+      }
+    } else if (!k.input.down.sneak || this.sneakSuppressed) this.tryStand();
     if (this.grounded) {
       this.setMode('ground');
       return this.groundStep(k);
@@ -4063,6 +4118,10 @@ export class Motor implements MotorView {
     this.pos.z = hang.z;
     this.height = STAND_HEIGHT;
     this.crouched = false;
+    this.stealthRoll = false;
+    this.crouchSprinting = false;
+    this.stealthCrouchHold = false;
+    this.sneakSuppressed = false;
     this.vel.x = this.vel.y = this.vel.z = 0;
     this.grounded = false;
     if (!wasWall) this.emitWallContact(L.normal);
@@ -5487,7 +5546,18 @@ export class Motor implements MotorView {
 
   private startDodge(k: Ctl): void {
     const fwd = forwardFromYaw(this.yaw);
+    const wasCrouched = this.crouched;
     this.autoRoll = false;
+    // Latch stealth roll at start: crouched + no enemy actively alerted. If noticed mid-roll, finishes as it began.
+    this.stealthRoll = wasCrouched && !this.enemiesAlerted;
+    if (this.stealthRoll) {
+      this.stealthCrouchHold = true;
+      this.sneakSuppressed = false;
+    } else if (this.enemiesAlerted) {
+      this.stealthCrouchHold = false;
+      this.sneakSuppressed = true;
+    }
+    this.crouchSprinting = false;
     this.dashDir = k.wishMag > 0.1 ? unitXZ(k.wish) : { x: -fwd.x, y: 0, z: -fwd.z }; // no input: back-step
     if (k.wishMag > 0.1) this.yaw = yawOf(this.dashDir);
     this.dodgeCd = MOVE.dodgeCooldown;
@@ -5642,7 +5712,7 @@ export class Motor implements MotorView {
       if (!strafing) this.turnBody(k, false, d.snapYaw !== undefined, false); // (the charge step: no keyboard grace)
       return;
     }
-    let top: number = this.crouched ? MOVE.sneakSpeed : this.sprintHeld ? MOVE.sprintSpeed : d.faceYaw !== undefined ? MOVE.strafeSpeed : k.wishMag < 0.5 ? MOVE.walkSpeed : MOVE.runSpeed;
+    let top: number = this.crouchSprinting ? LOCAL.crouchSprintSpeed : this.crouched ? MOVE.sneakSpeed : this.sprintHeld ? MOVE.sprintSpeed : d.faceYaw !== undefined ? MOVE.strafeSpeed : k.wishMag < 0.5 ? MOVE.walkSpeed : MOVE.runSpeed;
     // (dense growth: the crouch and the walk have their own slower speeds; a run is held by denseV)
     if (this.denseK > 0 && (this.crouched || top === MOVE.walkSpeed)) top = lerp(top, this.crouched ? MOVE.dense.sneak : MOVE.dense.walk, this.denseK);
     if (this.wading) top *= MOVE.waterSpeedMul;
@@ -6103,6 +6173,10 @@ export class Motor implements MotorView {
     if (!this.canStand()) return false;
     this.height = STAND_HEIGHT;
     this.crouched = false;
+    this.stealthRoll = false;
+    this.crouchSprinting = false;
+    this.stealthCrouchHold = false;
+    this.sneakSuppressed = false;
     return true;
   }
 
