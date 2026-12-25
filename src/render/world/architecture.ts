@@ -5,6 +5,7 @@ import { roofStrips, RoofTemplate } from './roofCover';
 import { castleStone, palacePanel } from './palace';
 import { castleBays, walkableEave } from './castle';
 import { lanternTower } from './empress';
+import { GrowBuf } from './typedBuf';
 
 const ink='#23232b', gold='#e29f42', cinnabar='#c43522', slate='#414e5e';
 const lamp='#ffac52', screen='#dfc9aa', stone='#80888c', lacquer='#562625';
@@ -54,20 +55,21 @@ export abstract class Architecture {
   constructor(protected readonly winter=false, protected readonly cover?: T.Box3[] | RoofTemplate) {}
   /** Position-component offsets in the current cell, only for alarm gates. */
   paperRanges?: Map<Decor, number[]>;
-  protected points: number[] = [];
-  protected indices: number[] = [];
+  // Float64: vertices are draped and sheared in place before they are packed into float32.
+  protected points = new GrowBuf<Float64Array>(Float64Array);
+  protected indices = new GrowBuf<Uint32Array>(Uint32Array);
   // The terrain wash needs the continuous drip line, not the sampled
   // half-metre flake grid. Measure the same triangles before rasterization.
   hallEaves?: { ends: T.Vector2; sides: T.Vector2; porch: T.Vector2; gilt: T.Vector2 };
   protected recordRoof(start:number,extent?:T.Vector2) {
     const {cover,points,indices,yaw}=this,end=indices.length;
     if(extent) for(let i=start;i<end;i++) {
-      const j=indices[i]*3;
-      extent.x=Math.max(extent.x,Math.abs(points[j]-this.origin.x));
-      extent.y=Math.max(extent.y,Math.abs(points[j+2]-this.origin.z));
+      const j=indices.data[i]*3;
+      extent.x=Math.max(extent.x,Math.abs(points.data[j]-this.origin.x));
+      extent.y=Math.max(extent.y,Math.abs(points.data[j+2]-this.origin.z));
     }
-    if(cover instanceof RoofTemplate) cover.parts.push((out,matrix)=>roofStrips(out,points,indices,start,end,yaw,matrix));
-    else if(cover) roofStrips(cover,points,indices,start,end,yaw);
+    if(cover instanceof RoofTemplate) cover.parts.push((out,matrix)=>roofStrips(out,points.data,indices.data,start,end,yaw,matrix));
+    else if(cover) roofStrips(cover,points.data,indices.data,start,end,yaw);
   }
   protected origin=new T.Vector3();
   protected yaw=0;

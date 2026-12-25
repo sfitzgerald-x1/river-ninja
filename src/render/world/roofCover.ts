@@ -32,7 +32,7 @@ function clip(src:T.Vector3[],dst:T.Vector3[],n:number,axis:'x'|'z',edge:number,
  * ends. Intersect vertical columns with the indexed triangles in xz. The
  * lowest hit is the soffit; overlapping roofs remain independent so VFX
  * can choose the highest shelter above each column. */
-export function roofStrips(out:T.Box3[],points:number[],indices:number[],start:number,end:number,yaw:number,matrix?:T.Matrix4) {
+export function roofStrips(out:T.Box3[],points:ArrayLike<number>,indices:ArrayLike<number>,start:number,end:number,yaw:number,matrix?:T.Matrix4) {
   if(start===end) return;
   const a=new T.Vector3(), b=new T.Vector3(), c=new T.Vector3();
   const read=(p:T.Vector3,i:number)=>{
