@@ -5,13 +5,16 @@ import { PhysicsWorld, type WaterHit } from '../../core/physics';
 import { snowAt } from '../../core/snow';
 import { gravelAt, winterGravel } from './gardenGravel';
 import { gardenWeight, type GardenSeasons } from './gardenSeasons';
+import { paintedMap } from './blankMap';
 import { lanternDecks } from './winterBridges';
 
 // Borrowed from scene.userData.snowContacts for this sync only. The character
 // renderer reuses both the arrays and the records. Never keep a pose alive.
 type Plant = { x:number; z:number; yaw:number; side:-1|1; landing?:boolean };
 type Contacts = ReadonlyMap<number,readonly Plant[]>;
-const CAP = 256, LIFE = 46;
+const CAP = 256, LIFE = 46, HIDE = .5; // the shader fades by the same LIFE and HIDE
+// A mark's floats, in attribute order: origin (w = when it was made), axes, pressure, hiddenAt.
+const STRIDE = 13, BORN = 3, GRAVEL = 11, HIDDEN = 12; // (GRAVEL: 2 and more = a mark in raked gravel)
 
 /** A two-cell wash: a sole (mirrored for the other foot), and brushed snow
  * dragged under a shoulder or thigh. R = hollow, G = lip, B = fresh pressure. */
@@ -212,20 +215,22 @@ function shown(v:CharacterView) {
 }
 
 /** One fixed ring shared by all nearby feet. Time lives in uniforms so resting
- * prints never have to be uploaded again just to fill with snow. */
+ * prints never have to be uploaded again just to fill with snow. The buffers
+ * hold only prints that still show, packed in ring order: overlapping washes
+ * blend in that order, so dropping a spent one never changes the picture. */
 export class SnowTracks {
   readonly mesh=trackMesh();
   private readonly bed:SnowBed;
-  private readonly origin=this.attribute('origin',4);
-  private readonly axes=this.attribute('axes',4);
-  private readonly pressure=this.attribute('pressure',4);
-  private readonly hiddenAt=this.attribute('hiddenAt',1);
-  private readonly whites=new Map<number,number>(); // ring slot → maker, only until hidden
+  private readonly attrs=[this.attribute('origin',4),this.attribute('axes',4),this.attribute('pressure',4),this.attribute('hiddenAt',1)];
+  private readonly ring=new Float32Array(CAP*STRIDE);
+  private readonly state=new Uint8Array(CAP); // ring slot: 0 spent, 1 packed, 2 changed since it was packed
+  private readonly packed=new Int16Array(CAP).fill(-1); // instance → ring slot
+  private readonly whites=new Map<number,number>(); // ring slot → maker, only until hidden or spent
   private readonly visible=new Set<number>();
   private readonly drag=new Map<number,{x:number;z:number;seen:boolean}>();
   private gravelReset=0;
   private next=0;
-  private last=-Infinity;
+  private last=Infinity; // the newest mark's time; Infinity = none since the ring was emptied
   constructor(level:Level,private readonly scene:T.Scene,paths?:T.DataTexture,private readonly yard?:T.MeshBasicMaterial,
     cover:readonly Box3[]=[],bare:readonly Box3[]=[],seasons?:GardenSeasons) {
     this.bed=new SnowBed(level,paths,cover,bare,seasons);
@@ -255,18 +260,43 @@ export class SnowTracks {
     }
     const i=this.next;
     // Forms.solid lays 6 cm planks centred on the bridge collision plane.
-    this.origin.setXYZW(i,x,deck?.tag==='bridge' ? y+.03 : y,z,time);
-    this.axes.setXYZW(i,w*c,-w*s,h*s,h*c);
-    this.pressure.setXYZW(i,dx,dz,side*depth,+smear+(sand ? 2 : 0));
-    this.hiddenAt.setX(i,1e20);
-    for(const attr of [this.origin,this.axes,this.pressure,this.hiddenAt]) {
-      attr.addUpdateRange(i*attr.itemSize,attr.itemSize);
-      attr.needsUpdate=true;
-    }
+    this.ring.set([x,deck?.tag==='bridge' ? y+.03 : y,z,time, w*c,-w*s,h*s,h*c, dx,dz,side*depth,+smear+(sand ? 2 : 0), 1e20],i*STRIDE);
+    this.state[i]=2;
     if(v.snowAssassin) this.whites.set(i,v.id); else this.whites.delete(i);
     this.next=(i+1)%CAP;
-    this.mesh.geometry.instanceCount=Math.min(CAP,this.mesh.geometry.instanceCount+1);
     this.last=time;
+  }
+
+  /** Drop the prints whose alpha has reached zero for good and close the gaps.
+   * Compare in float32, as the shader does. Nothing is sent unless a print moved. */
+  private pack(time:number,elapsed:number) {
+    const {ring,state,packed}=this, clock=Math.fround(time), now=Math.fround(elapsed);
+    let n=0, from=CAP, to=0;
+    for(let i=0;i<CAP;i++) {
+      if(!state[i]) continue;
+      const o=i*STRIDE;
+      if(clock-ring[o+BORN]>=LIFE || now-ring[o+HIDDEN]>=HIDE) {
+        state[i]=0; this.whites.delete(i);
+        continue;
+      }
+      if(packed[n]!==i || state[i]===2) {
+        let k=o;
+        for(const {array,itemSize} of this.attrs) for(let j=0;j<itemSize;j++) array[n*itemSize+j]=ring[k++];
+        packed[n]=i; state[i]=1;
+        from=Math.min(from,n); to=n+1;
+      }
+      n++;
+    }
+    packed.fill(-1,n);
+    if(to) for(const attr of this.attrs) {
+      // One range, widened until it is sent: undrawn frames must not pile up records.
+      const start=from*attr.itemSize, end=to*attr.itemSize, r=attr.updateRanges[0];
+      if(r) { const e=Math.max(end,r.start+r.count); r.start=Math.min(start,r.start); r.count=e-r.start; }
+      else attr.addUpdateRange(start,end-start);
+      attr.needsUpdate=true;
+    }
+    this.mesh.geometry.instanceCount=n;
+    this.mesh.visible=n>0;
   }
 
   private smear(v:CharacterView,time:number) {
@@ -287,8 +317,9 @@ export class SnowTracks {
 
   update(eye:Vec3,time:number,dt:number,actors:readonly CharacterView[]=[]) {
     const u=this.mesh.material.uniforms;
-    if(time<u.clock.value || (this.mesh.geometry.instanceCount && time-this.last>=LIFE)) {
-      this.next=this.mesh.geometry.instanceCount=0;
+    if(time<u.clock.value || time-this.last>=LIFE) {
+      this.next=0; this.last=Infinity;
+      this.state.fill(0);
       this.whites.clear(); this.drag.clear();
     }
     // Battle retreats and checkpoint respawns need not rewind the clock.
@@ -296,16 +327,14 @@ export class SnowTracks {
     const reset=this.scene.userData.gravelReset??0;
     if(reset!==this.gravelReset) {
       this.gravelReset=reset;
-      for(let i=0;i<this.mesh.geometry.instanceCount;i++) if(this.pressure.getW(i)>=2) {
-        this.pressure.setZ(i,0);
-        this.pressure.addUpdateRange(4*i+2,1);
-        this.pressure.needsUpdate=true;
-      }
+      // (a spent slot: `pack` closes the gap)
+      for(let i=0;i<CAP;i++) if(this.state[i] && this.ring[i*STRIDE+GRAVEL]>=2) { this.state[i]=0; this.whites.delete(i); }
     }
     u.clock.value=time;
     u.elapsed.value+=dt;
-    u.yard.value=this.yard?.map??null;
-    u.hasYard.value=!!this.yard?.map;
+    // The placeholder is opaque: it would cut every print out of the yard.
+    u.yard.value=paintedMap(this.yard);
+    u.hasYard.value=!!u.yard.value;
     const contacts:Contacts|undefined=this.scene.userData.snowContacts;
     this.visible.clear();
     for(const d of this.drag.values()) d.seen=false;
@@ -327,11 +356,10 @@ export class SnowTracks {
     }
     for(const [id,d] of this.drag) if(!d.seen) this.drag.delete(id);
     for(const [i,id] of this.whites) if(!this.visible.has(id)) {
-      this.hiddenAt.setX(i,u.elapsed.value);
-      this.hiddenAt.addUpdateRange(i,1);
-      this.hiddenAt.needsUpdate=true;
+      this.ring[i*STRIDE+HIDDEN]=u.elapsed.value;
+      this.state[i]=2;
       this.whites.delete(i);
     }
-    this.mesh.visible=this.mesh.geometry.instanceCount>0;
+    this.pack(time,u.elapsed.value);
   }
 }

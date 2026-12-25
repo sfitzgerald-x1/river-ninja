@@ -1,4 +1,4 @@
-// THE FIGHT FOR THE WATCH, second version (the tower: watchV2.ts; its woods: watchV2Woods.ts; the same switch, `WATCH_V2_ON`, off by default): a camp of
+// THE FIGHT FOR THE WATCH, second version (the tower: watchV2.ts; its woods: watchV2Woods.ts; the same switch, `WATCH_V2_ON`, on by default): a camp of
 // four reds on the way in, a red and an archer in each of the six lookouts, a ronin and a sorcerer on the gallery, and the heart's well between
 // them. All eighteen are ONE battle (`Level.battles`): it sleeps until one of them knows of him, and the well opens when the last has fallen.
 //
@@ -9,7 +9,8 @@
 //
 // WHO KEEPS HIS PLACE (`Battle.standBy`, `watchV2StandBy`): a blow in the camp tells the whole battle of him, and without this they would all come down
 // for it. Each lookout's red stands by until the player's feet are on his landing or the last 6 m of stair below it, or until he or his archer is struck;
-// the top's two until his feet are on the top landing (lookout 6's), or until one of them is struck. The archers and the sorcerer shoot in the far lane.
+// the top's two until his feet are on the top landing (lookout 6's) or on the gallery's floor (whoever comes over the cornice never touches that
+// landing; hanging at the rim wakes nobody), or until one of them is struck. The archers and the sorcerer shoot in the far lane.
 //
 // THE GROUND (`watchV2Ground`): rows of boxes from the camp to the falls, each cut back in the west to where the deep river is 2 m off, which is what
 // `battleProblems` asks for (mechanics/shared/battle.ts). The river is read on the finished level, so the edge is right on every seed.
@@ -60,7 +61,7 @@ export const WATCH_V2_FIGHT = {
   /** the lookouts, from the lowest up. m out from the landing's outer edge (`r1`), and `v` m along the stair's way: she in the lookout behind its cover,
    *  he on the landing, on the side the stair comes up and clear of the rubble on the fourth. `room`: their boxes end at the cover's inner face. `flight`: how far m up and down the stair he follows.
    *  `wakes`: m of the stair below his landing on which the player's feet make him join */
-  bays: { archers: [2144, 2145, 2146, 2147, 2148, 2149], reds: [2150, 2151, 2152, 2153, 2154, 2155], archer: { out: 1.35, v: 0 }, red: { out: -1.2, v: -0.6 }, room: { out: 1.9, v: 1.3 }, flight: 6, wakes: 6 },
+  bays: { archers: [2144, 2145, 2146, 2147, 2148, 2149], reds: [2150, 2151, 2152, 2153, 2154, 2155], archer: { out: 1.35, v: 0 }, red: { out: -1.2, v: -0.6 }, room: { out: 1.9, v: 2.0 }, flight: 6, wakes: 6 },
   /** on the gallery, m from the tower's middle. He stands beside the well, clear of the roof's posts; the sorcerer outside the eaves, so that
    *  nothing is over him as he takes off */
   top: {
@@ -70,9 +71,9 @@ export const WATCH_V2_FIGHT = {
   },
   /** at most three blades near him, one warning among the blades and one among the bows and the sorcerer, no two hits within `sep` s */
   rules: { gap: 0.4, pressing: { max: 3, within: 6 }, sep: 1 },
-  /** the battle's ground. `rows` from `z0` to `z1`; the east edge, wider from `wide` on, round the tower (the sorcerer hovers past the rim); `x0`: its west
+  /** the battle's ground. `rows` from `z0` to `z1` (`z0`: south of the camp's clearing, so that whoever steals up to it is on the ground already); the east edge, wider from `wide` on, round the tower (the sorcerer hovers past the rim); `x0`: its west
    *  edge, or further east where the river is deep: over `deep` m of water no nearer than `off` m (the rule's 0.9 and 2, and a little) */
-  ground: { z0: 432, z1: 530, rows: 14, x0: 90, x1: 116, wide: { z: 488, x1: 124 }, under: 6, over: 20, deep: 0.9, off: 2, more: 0.3, scan: 0.25, bank: 100 },
+  ground: { z0: 424, z1: 530, rows: 15, x0: 90, x1: 116, wide: { z: 488, x1: 124 }, under: 6, over: 20, deep: 0.9, off: 2, more: 0.3, scan: 0.25, bank: 100 },
   by: "the watch's fight",
 } as const;
 
@@ -101,6 +102,8 @@ export interface WatchBayPosts {
   redBox: Box3;
   /** where the player's feet wake the red (`Battle.standBy.on`; there the height counts): the landing with its lookout, up to the cover's top ... */
   landingBox: Box3;
+  /** ... and where hanging on the outside of the cover or under the bay's edge wakes him (`Battle.standBy.handsOn`: #972) */
+  hangBox: Box3;
   /** ... and the last `bays.wakes` m of the way up to it (to the fifth: of the walk round the break) */
   stairBox: Box3;
 }
@@ -133,18 +136,26 @@ export function watchV2BayPosts(): WatchBayPosts[] {
       archerBox: sideBox(i, wall, r1 + B.room.out, -B.room.v, B.room.v, y - 1, y + 3),
       redBox: sideBox(i, wall, r1 + B.room.out, -down, up, y - 3, y + 4),
       landingBox: sideBox(i, wall, r1 + W.bay.deep, -half, half, y, y + W.bay.cover),
+      hangBox: sideBox(i, wall, r1 + W.bay.deep + 1, -half, half, y - 2, y + W.bay.cover),
       stairBox: endBox(way, B.wakes, fallen ? W.broken.walk.disc : W.stair.disc),
     };
   });
 }
 
+/** The gallery's floor: the player's feet on it wake the top's two. Flat: `standsOn` (enemies/battle.ts) allows 0.3 m under it and 0.5 m over it, so neither
+ *  the cornice's beam under the rim nor the parapet's top (0.55 m) counts */
+export function watchV2GalleryBox(): Box3 {
+  const { r, y } = W.gallery;
+  return box3(r3(W.x - r), y, r3(W.z - r), r3(W.x + r), y, r3(W.z + r));
+}
+
 /** Who stands by, and what makes him join (top of the file): the six reds from the lowest up, then the ronin and the sorcerer */
 export function watchV2StandBy(): NonNullable<Battle['standBy']> {
-  const { bays: B, top: { ronin, sorcerer } } = F, posts = watchV2BayPosts(), top = posts[posts.length - 1].landingBox;
+  const { bays: B, top: { ronin, sorcerer } } = F, posts = watchV2BayPosts(), top = [posts[posts.length - 1].landingBox, watchV2GalleryBox()];
   return [
-    ...posts.map((q, i) => ({ id: B.reds[i], on: [q.landingBox, q.stairBox], also: [B.archers[i]] })),
-    { id: ronin.id, on: [top], also: [sorcerer.id] },
-    { id: sorcerer.id, on: [top], also: [ronin.id] },
+    ...posts.map((q, i) => ({ id: B.reds[i], on: [q.landingBox, q.stairBox], handsOn: [q.hangBox], also: [B.archers[i]] })),
+    { id: ronin.id, on: top, also: [sorcerer.id] },
+    { id: sorcerer.id, on: top, also: [ronin.id] },
   ];
 }
 
@@ -212,7 +223,7 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
     const e = size / 2, under = solids.find((s) => s.id === on);
     const land = [-e, 0, e].flatMap((dx) => [-e, 0, e].map((dz) => h(x + dx, z + dz)));
     const [y0, y1] = under ? [under.box.max.y, under.box.max.y + size] : [Math.min(...land) - 0.4, Math.max(...land) + size];
-    solids.push({ id, leg, box: box3(r3(x - e), r3(y0), r3(z - e), r3(x + e), r3(y1), r3(z + e)), material: 'wood', tag: 'crate', climbable: true });
+    solids.push({ id, leg, box: box3(r3(x - e), r3(y0), r3(z - e), r3(x + e), r3(y1), r3(z + e)), material: 'wood', tag: 'crate', climbable: false });
   }
   // (the tents after the crates: they keep clear of these too)
   const tents: P2[] = [...C.tents.at];
@@ -233,7 +244,7 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
     void enemies.push({ id, leg, kind: 'ninja', class: cls, pos, yaw: toward(pos, to), groupId: F.group, ...more });
   for (const { id, at: [x, z], faces, sits } of C.reds) add(id, 'blade', feet(h, x, z), { x: faces[0], z: faces[1] }, sits ? { rest: 'sit' } : {});
   const posts = watchV2BayPosts();
-  posts.forEach((q, i) => add(B.archers[i], 'archer', q.archer, q.faces, { watch: q.watch, guardBox: q.archerBox }));
+  posts.forEach((q, i) => add(B.archers[i], 'archer', q.archer, q.faces, { watch: q.watch, guardBox: q.archerBox, tightFriendArc: true }));
   posts.forEach((q, i) => add(B.reds[i], 'blade', q.red, q.faces, { guardBox: q.redBox }));
   /** where he comes onto the gallery: from the last landing, in the south */
   const entry = { x: W.x, z: W.z - W.gallery.r };
@@ -247,6 +258,7 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
     lanes: { far: [...B.archers, O.sorcerer.id], sep: F.rules.sep },
     ground: watchV2Ground(level),
     standBy: watchV2StandBy(),
+    wandererLeaps: { id: O.ronin.id, marks: [{ low: { x: 106.2, y: 68.5, z: 523.4 }, high: { x: 97.8, y: 73.0, z: 515.5 } }] },
     well,
   };
 

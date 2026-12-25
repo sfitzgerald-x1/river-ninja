@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { look } from '../look/state';
 import type { Solid } from '../../core/contract';
 import { Rng } from '../../core/math';
 
@@ -50,7 +51,7 @@ export function lamplight(centres:Point[]) {
   g.setAttribute('uv',new T.Float32BufferAttribute(centres.flatMap(()=>[-1,-1,1,-1,1,1,-1,1]),2));
   g.setIndex(centres.flatMap((_,i)=>[0,1,2,0,2,3].map(k=>4*i+k)));
   g.computeBoundingSphere(); g.boundingSphere!.radius+=1.3;
-  return new T.Mesh(g,new T.ShaderMaterial({
+  const mesh=new T.Mesh(g,new T.ShaderMaterial({
     transparent:true,depthWrite:false,blending:T.AdditiveBlending,
     vertexShader:`varying vec2 offset;
       void main(){
@@ -65,6 +66,17 @@ export function lamplight(centres:Point[]) {
         gl_FragColor=vec4(1.,.32,.042,.68*d*d*d);
       }`,
   }));
+  if(look?.fx.lights){
+    // Keep the camera-facing halo close to the paper. A wide additive
+    // quad can cover the player or river behind the lantern.
+    const mat=mesh.material;
+    mat.uniforms.newLook=look.enabled;
+    // Fade out foreground cards inside the chase rig. They can be
+    // nearer than the scarf, so depth testing alone cannot protect it.
+    mat.vertexShader='uniform bool newLook;\n'+mat.vertexShader.replace('offset*1.15',
+      'offset*(newLook?.38*smoothstep(4.5,7.,-p.z):1.15)');
+  }
+  return mesh;
 }
 
 /** One end of a solid side board, clad in paper behind a cedar frame. */
@@ -206,5 +218,5 @@ export function firstBridge(solids:readonly Solid[]) {
   const wood=new T.Mesh(timber.finish(),new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}));
   wood.castShadow=wood.receiveShadow=true;
   const lamps=new T.Mesh(paper.finish(),new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide}));
-  return {meshes:[wood,lamps,lamplight(lights)],parts:new Set([...spans,...boards])};
+  return {lamps,meshes:[wood,lamps,lamplight(lights)],parts:new Set([...spans,...boards])};
 }

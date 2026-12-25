@@ -31,11 +31,29 @@
       "src/mechanics/sorcerer/bank.test.ts"
     ]
   },
+  "src/poc/boss/teleports.test.ts": {
+    "reason": "It checked only the hand-placed teleport points of the legacy Shogun scene on the proof-of-concept page pages/boss.html; the Shogun's own tests cover the rules it touched (dormant until he sees the player, never assassinated, the drop ambush).",
+    "successors": [
+      "src/mechanics/boss/shogun.test.ts"
+    ]
+  },
   "src/poc/sorcerer/throw.test.ts": {
     "reason": "The user removed ground landing marks for the sorcerer normal attack (We dont need to broadcast this, the ball chasing you is enough); sky-rain ground cues (CharacterView.rainMarks) replace them.",
     "successors": [
       "src/mechanics/sorcerer/warp.test.ts",
       "src/render/vfx/rainMarks.test.ts"
+    ]
+  },
+  "src/poc/terrain/falls.test.ts": {
+    "reason": "It tried the falls of the old draft map; the successor sends the real player, with every move and every power won by then, at every waterfall of the finished journey.",
+    "successors": [
+      "src/world/journey/fallsWall.test.ts"
+    ]
+  },
+  "src/world/ascent/buildOrder.test.ts": {
+    "reason": "The old file compared a partial signature of seed 1 builds. The successor compares records against independent cold builds in the same Ascent → Journey → Ascent order, and separately covers the Journey → Ascent prebuild order.",
+    "successors": [
+      "src/world/buildPure.test.ts"
     ]
   }
 }

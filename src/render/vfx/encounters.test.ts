@@ -85,7 +85,6 @@ it('keeps all study transforms finite even along the view axis', () => {
   fx.levitate(center, 2.1, 0.86); fx.rush(center, camera.position, 0.95, false);
   const open = new BurstMask(); open.open(center);
   fx.burst(center, 1.4, 0.56, open); fx.step(center, center, 0.12, true);
-  fx.playerBolt(center, up); fx.playerBolt(center, camera.position.clone().sub(center));
   fx.fireball(center, up); fx.spectral(center, 1, false);
   fx.dragonCast(center, 0.7, 2.1, 0.6); fx.dragonBolt(center, up); fx.dragonBolt(center, camera.position.clone().sub(center));
   for (const list of [stamps.list, ribbons.list]) {

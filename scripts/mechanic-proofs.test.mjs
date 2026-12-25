@@ -127,12 +127,25 @@ test('shared movement dependencies trigger the short set, but type-only contract
   assert.deepEqual(makePrPlan(roster, [contractPath]).sentinels, ['movement']);
 });
 
-test('a sim-only change cannot pass without the short movement and door proofs', () => {
+const denWinCount = 'src/mechanics/bench/den.test.ts';
+
+test('core ticks and events keep the short movement proofs; simulation changes also play the live Den', () => {
   for (const name of ['sim', 'loop', 'events']) {
     const plan = makePrPlan(roster, [`src/core/${name}.ts`]);
     assert.deepEqual(plan.sentinels, ['movement'], name);
-    assert.deepEqual(plan.jobs, [], `${name}: use the short set, not full slow jobs`);
+    assert.deepEqual(tests(plan), name === 'loop' ? [] : [denWinCount], name);
   }
+});
+
+test('the unchanged full Den count is required on enrollment and on Den combat changes', () => {
+  const previous = roster.filter(({ test }) => test !== denWinCount);
+  const migration = makePrPlan(roster, ['scripts/slow-tests.tsv'], { previous });
+  assert.ok(migration.shards.some(({ tests }) => tests.includes(denWinCount)));
+  for (const source of ['src/mechanics/enemies/ninja.ts', 'src/mechanics/shared/turn.ts', 'src/mechanics/player/motor.ts',
+    'src/world/journey/denFight.ts', 'src/world/journey/apply.ts', 'src/world/relief.ts']) {
+    assert.ok(tests(makePrPlan(roster, [source])).includes(denWinCount), source);
+  }
+  assert.ok(!tests(makePrPlan(roster, ['src/render/world/gardenGrass.ts'])).includes(denWinCount));
 });
 
 test('growth-only changes run the short no-sprint proof but not the full dense-growth file', () => {
@@ -500,6 +513,24 @@ test('Palace long mode replaces only its seven search placeholders and nightly a
   assert.deepEqual(long[shogun], baseline[shogun]);
   assert.deepEqual(nightly[shogun].required, [...baseline[shogun].required, ...Object.keys(baseline[shogun].optional)]);
   assert.deepEqual(nightly[walk], baseline[walk]);
+});
+
+test('Sakura Hidden pins Long-only inventory without expecting it in the short run', () => {
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  const file = 'src/world/journey/sakuraHidden.test.ts';
+  const short = fileCasePolicies(contract, { nightlySeedRepeats: true })[file];
+  const long = fileCasePolicies(contract, { longSearch: true, nightlySeedRepeats: true })[file];
+  assert.equal(short.required.length, 20);
+  assert.equal(Object.keys(short.optional).length, 1);
+  assert.equal(long.required.length, 75);
+  assert.equal(Object.keys(long.optional).length, 9);
+  const missing = long.required.at(-1);
+  const rows = [...long.required.filter((name) => name !== missing).map((name) => ({ name, state: 'passed' })),
+    ...Object.keys(long.optional).map((name) => ({ name, state: 'skipped' }))];
+  assert.deepEqual(checkCases(rows, long).problems, [`required case missing: ${missing}`]);
+  const [overlap] = short.required;
+  contract.journeyLongOptional[file][overlap] = 'not an allowed skip';
+  assert.throws(() => fileCasePolicies(contract, { longSearch: true }), /invalid Journey Long optional case policy/);
 });
 
 test('scheduled verdict attributes failures to mechanic and refuses partial/other-SHA reports', (t) => {

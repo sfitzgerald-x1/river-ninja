@@ -30,10 +30,12 @@ export class Heightfield {
     const r = Math.floor(fz);
     const tx = fx - c;
     const tz = fz - r;
-    const h00 = d.heights[r * d.cols + c];
-    const h10 = d.heights[r * d.cols + c + 1];
-    const h01 = d.heights[(r + 1) * d.cols + c];
-    const h11 = d.heights[(r + 1) * d.cols + c + 1];
+    const lower = r * d.cols + c;
+    const upper = (r + 1) * d.cols + c;
+    const h00 = d.heights[lower];
+    const h10 = d.heights[lower + 1];
+    const h01 = d.heights[upper];
+    const h11 = d.heights[upper + 1];
     return (h00 * (1 - tx) + h10 * tx) * (1 - tz) + (h01 * (1 - tx) + h11 * tx) * tz;
   }
 
@@ -56,9 +58,11 @@ export class Heightfield {
     return out;
   }
 
+  private readonly slopeNormal = { x: 0, y: 0, z: 0 };
+
   /** Slope angle in degrees at x/z. */
   slopeDeg(x: number, z: number): number {
-    return (Math.acos(clamp(this.normal(x, z).y, -1, 1)) * 180) / Math.PI;
+    return (Math.acos(clamp(this.normalInto(x, z, this.slopeNormal).y, -1, 1)) * 180) / Math.PI;
   }
 
   inside(x: number, z: number): boolean {

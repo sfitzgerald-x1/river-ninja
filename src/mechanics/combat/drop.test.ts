@@ -444,6 +444,24 @@ describe('drop attack — B1 / B2: what it can land on', () => {
     expect(stalls).toBeGreaterThan(0); // (the cliff really stalled a dive: the row is not passing by missing it)
   });
 
+  it('Lead 5c62f827: already resting on the cliff face when pressing attack (70°…88° ladder + steep ~85° Watch-Leg-3 fixture): ≤ 0.3 s motionless from press', () => {
+    let early = 0;
+    for (const deg of [70, 74, 78, 80, 83, 85, 86, 88]) {
+      for (const rimY of [4.2, 6, 9]) {
+        const w = besideCliff(deg, rimY, false);
+        // Drop him directly onto the cliff rim before pressing attack (pinned before press, reproducing (64, 491)!)
+        w.p.pos.y = rimY + 0.02;
+        w.p.vel.y = 0;
+        const r = pressAndLand(w);
+        const at = `pinned ${deg}°, rim ${rimY} m`;
+        expect(r.landed, at).toBe(true);
+        expect(r.longest, at).toBeLessThanOrEqual(MAX_STILL);
+        early += w.kit.combat.dropEarlyStalls;
+      }
+    }
+    expect(early, 'press-inclusive stall timer released pinned dives early').toBeGreaterThan(0);
+  });
+
   // (a contact with the slope zeroes the falling speed at every step, also while the dive's aim carries him along it: five of the Movement
   //  Audit's tries, scene D of its 6,000 dives, that hit on main and were cut off when the falling speed alone told. Set up as there: the slope
   //  rises toward +x and ends at z 0, the enemy stands past its end; he stands on a platform first, then is put in the air with his speed)

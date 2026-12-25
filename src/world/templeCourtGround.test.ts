@@ -5,7 +5,7 @@
 // - spring's lake (55.6, 890.2): 0.65 m deep open water in level.rivers (lifted with palace), wadeable
 // - summer's stream + basin: soft-banked 3.6 m wide channel (<= 0.45 m deep, basin ~0.50 m), open water in level.rivers
 // - both PALACE_RIM slabs gone; rock stump behind spring corner <= 77; smooth snowy skirt behind x = 112
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
 import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
@@ -18,11 +18,14 @@ import { TEMPLE_COURT_GROUND, TEMPLE_COURT_GROUND_ON } from './palaceGround';
 
 const G = TEMPLE_COURT_GROUND;
 const SHIPPED = TEMPLE_COURT_GROUND_ON.on;
-afterEach(() => void (TEMPLE_COURT_GROUND_ON.on = SHIPPED));
 
 const built = (seed: number, on: boolean): Level => {
-  TEMPLE_COURT_GROUND_ON.on = on;
-  return buildJourney(seed);
+  try {
+    TEMPLE_COURT_GROUND_ON.on = on;
+    return buildJourney(seed);
+  } finally {
+    TEMPLE_COURT_GROUND_ON.on = SHIPPED;
+  }
 };
 
 describe("the 169 m temple garden's ground", () => {

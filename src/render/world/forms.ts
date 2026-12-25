@@ -95,6 +95,20 @@ finishes.set(limestone,39);
 finishes.set(warm,39);
 finishes.set(limewash,5);
 
+/** Every box, batten and tile of a batch passes through Forms.add, in a fixed
+ * set of colours. Parse each string once: a parse is two patterns and up to three pows. */
+const washes = new Map<string, readonly [red: number, green: number, blue: number]>();
+function washBytes(color: string) {
+  let bytes = washes.get(color);
+  if (!bytes) {
+    const c = new T.Color(color);
+    washes.set(color, bytes = [Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255)]);
+  }
+  return bytes;
+}
+// Forms.add overwrites all four before reading them and never calls itself.
+const placed = new T.Matrix4(), piece = new T.Matrix4(), stretch = new T.Vector3(), corner = new T.Vector3();
+
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
  * duplicating box corners for hard normals. These immutable templates never reach the GPU. */
 function indexed(g: T.BufferGeometry) {
@@ -272,12 +286,11 @@ export class Forms extends TempleKit {
   protected scale = 1;
 
   protected add(g: T.BufferGeometry, color: string, x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0) {
-    const a = g.attributes.position, base = this.points.length / 3, c = new T.Color(color);
-    const mat = new T.Matrix4().makeRotationY(this.yaw).scale(new T.Vector3().setScalar(this.scale));
+    const a = g.attributes.position, base = this.points.length / 3;
+    const mat = placed.makeRotationY(this.yaw).scale(stretch.setScalar(this.scale));
     mat.setPosition(this.origin);
-    mat.multiply(new T.Matrix4().makeRotationZ(tilt).scale(new T.Vector3(w, h, d)).setPosition(x, y, z));
-    const v = new T.Vector3();
-    const red = Math.round(c.r * 255), green = Math.round(c.g * 255), blue = Math.round(c.b * 255);
+    mat.multiply(piece.makeRotationZ(tilt).scale(stretch.set(w, h, d)).setPosition(x, y, z));
+    const v = corner, [red, green, blue] = washBytes(color);
     // Local height on the wall foot and cap survives rotation and stepped runs.
     const foot=this.plasterRun && color==='#6e7478', ridge=this.plasterRun && color===tile;
     const finish = foot || ridge ? 1 : finishes.get(color) ?? 0;

@@ -6,7 +6,7 @@
 import type { GameEvents, HudView, ScreenProjector } from '../core/contract';
 import { clamp, type Vec3 } from '../core/math';
 import { PALETTE as P } from '../core/palette';
-import { streak } from '../render/vfx/brush';
+import { streak } from './still';
 import { AWAY_LINE, SEAL_LINE, drawBattleAway } from './gates';
 
 type Ctx = CanvasRenderingContext2D;
@@ -106,6 +106,9 @@ export function gap(w: number, t: number, b: number, rects: readonly number[][])
 /** The gate line's way back up once the power card has gone (s). */
 const RISE = 0.18;
 export class KeeperMarks {
+  /** The garden is being played (its first entrance has been announced): the line's paper then fades behind its letters.
+   *  False = the fade every other gate has always had. */
+  garden = false;
   /** This view's clock, and when each enemy last noticed him. */
   private clock = 0; private notices = new Map<number, number>();
   private room = FREE; private measured = -Infinity; private size = '';
@@ -260,10 +263,11 @@ export class KeeperMarks {
       c.restore(); return;
     }
     c.translate(to(b.x, under?.x), to(b.y, under?.y) - (1 - this.alpha) * 6); c.scale(fit, fit); c.translate(-all / 2, 0); c.globalAlpha = this.alpha;
-    // The paper builds up over twelve overlapping passes. Let the outlined letters appear first and fade last.
-    c.save(); c.translate(-0.15 * all - 26, 13 * more); c.globalAlpha = 0.9 * this.alpha ** 3; streak(c, 1.3 * all + 52, 42 + 34 * more, P.paper, 611); c.restore();
+    // (a brush's ends run dry: the words lie on its full middle)
+    // The paper builds up over twelve overlapping passes. In the garden the outlined letters appear first and fade last.
+    c.save(); c.translate(-0.15 * all - 26, 13 * more); c.globalAlpha = this.garden ? 0.9 * this.alpha ** 3 : this.alpha * 0.9; streak(c, 1.3 * all + 52, 42 + 34 * more, P.paper, 611); c.restore();
     c.save(); c.translate(12, 13 * more); if (this.hint) blade(c, 12); else seal(c, 12, k.open || k.says?.kind === 'wellOpen', atWell(k)); c.restore();
-    c.globalAlpha = 1 - (1 - this.alpha) ** 3;
+    if (this.garden) c.globalAlpha = 1 - (1 - this.alpha) ** 3;
     c.lineJoin = 'round'; c.strokeStyle = P.paper; c.lineWidth = 4; c.fillStyle = P.ink; rows.forEach((t, i) => { c.strokeText(t, 38, 8 + 27 * i); c.fillText(t, 38, 8 + 27 * i); });
     c.globalAlpha = this.alpha;
     // One more has fallen: a red stroke is pulled under the line, then stays thin.
