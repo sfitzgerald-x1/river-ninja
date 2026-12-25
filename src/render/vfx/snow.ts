@@ -3,6 +3,22 @@ import type { Box3 } from '../../core/math';
 import type { Solid } from '../../core/contract';
 import { WindDrift } from './wind';
 
+export type GardenField = { texture: T.DataTexture; bounds: T.Vector4 };
+
+/** Sample the same four neighbouring texels as the vertex shader. Outside the court there is no litter. */
+export function gardenContact({ texture, bounds: b }: GardenField, x: number, z: number) {
+  const { data, width, height } = texture.image;
+  if (!data) return;
+  const u = (x - b.x) * b.z * width - .5, v = (z - b.y) * b.w * height - .5;
+  if (u < 0 || v < 0 || u >= width - 1 || v >= height - 1) return;
+  const i = Math.floor(u), j = Math.floor(v), dx = u - i, dz = v - j;
+  for (let c = 1; c <= 3; c++) {
+    const k = 4 * (i + width * j) + c, t = k + 4 * width;
+    const a = data[k] + dx * (data[k + 4] - data[k]), d = data[t] + dx * (data[t + 4] - data[t]);
+    if (a + dz * (d - a) > 255 * (c === 3 ? .45 : .56)) return c;
+  }
+}
+
 /** Most flakes ever drawn; `intensity` scales the instance count, not the alpha. */
 export const SNOW_CAP = 2000;
 /** Most pollen motes ever drawn in the low valley. */
@@ -13,6 +29,10 @@ export const POLLEN_CAP = 900;
 // uniforms a frame. Defines pick the motion and the brush.
 const vertex = /* glsl */ `
   attribute vec4 seed;
+#ifdef GARDEN
+  uniform sampler2D gardenMap;
+  uniform vec4 gardenBounds;
+#endif
   uniform float time, fog;
   uniform vec3 eye, box;
   uniform vec2 drift; // the way the air has come (m): see wind.ts
@@ -67,6 +87,18 @@ const vertex = /* glsl */ `
     vec3 edge = abs(rel) / (0.5 * box);
     vFade = smoothstep(near, near + 1.1, dist) * (1.0 - smoothstep(0.72, 1.0, max(edge.x, max(edge.y, edge.z))))
       * exp(-pow(fog * dist, 2.0)) * (1.0 - smoothstep(far * 0.72, far, dist));
+  #ifdef GARDEN
+    // Sample *after* wrapping and wind drift, not at the camera or the seed.
+    vec2 uv = (eye.xz + rel.xz - gardenBounds.xy) * gardenBounds.zw;
+    vec4 seasons = texture2D(gardenMap, clamp(uv, 0., 1.)); // pure winter border
+    #ifdef POLLEN
+      vec2 eyeUV = (eye.xz - gardenBounds.xy) * gardenBounds.zw;
+      if (all(greaterThanEqual(eyeUV, vec2(0.))) && all(lessThanEqual(eyeUV, vec2(1.))))
+        vFade *= smoothstep(.35, .95, seasons.r);
+    #else
+      vFade *= smoothstep(.55, .92, seasons.a);
+    #endif
+  #endif
   #ifdef ROOFED
     // Sky particles never fall indoors.
     vFade *= 1.0 - roofed(eye + rel);
@@ -234,6 +266,20 @@ class Field {
     this.mesh.renderOrder = 4;
     geometry.instanceCount = 0; this.mesh.visible = false;
     scene.add(this.mesh);
+  }
+  setGarden(field?: GardenField) {
+    const m = this.mesh.material;
+    if (field) {
+      m.defines.GARDEN = 1;
+      m.uniforms.gardenMap = { value: field.texture };
+      m.uniforms.gardenBounds = { value: field.bounds };
+    } else {
+      if (!m.defines.GARDEN) return;
+      delete m.defines.GARDEN;
+      delete m.uniforms.gardenMap;
+      delete m.uniforms.gardenBounds;
+    }
+    m.needsUpdate = true;
   }
   /** `intensity` 0..1 scales the count. Zero hides the mesh: no draw call and no work. */
   update(intensity: number, time: number, camera: T.Camera, fog?: T.Fog | T.FogExp2 | null, world?: SolidQuery) {
