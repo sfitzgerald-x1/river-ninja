@@ -1246,7 +1246,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (!this.struck && (this.act === 'charge' || this.throwing)) {
       // in the warning, and while his fireballs leave him, he hangs still, unless the player comes on: then he backs off (or makes a dash for room)
       const P = this.target(ctx);
-      if (P && (ctx.time < this.dartUntil || distXZ(this.pos, P) < (SORCERER.close ? SORCERER.keepMin : SORCERER.keepMin) || (SORCERER.close && this.ground!.bank(ctx, this.pos.x, this.pos.z)))) this.keepAway(ctx, P);
+      if (this.windowLeft <= 0 && P && (ctx.time < this.dartUntil || distXZ(this.pos, P) < (SORCERER.close ? SORCERER.keepMin : SORCERER.keepMin) || (SORCERER.close && this.ground!.bank(ctx, this.pos.x, this.pos.z)))) this.keepAway(ctx, P);
     } else if (!this.struck) {
       if (!this.astray) this.astrayStuckFor = 0;
       if (this.windowLeft <= 0 && this.astray && this.aware !== 'unaware') {
@@ -2125,6 +2125,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.windowReached = false;
     this.windowElevated = best.y > ctx.physics.terrainHeight(best.x, best.z) + 2.0;
     this.windowHpStart = this.health.hp;
+    this.dartUntil = -Infinity;
     this.windowSpot = { x: best.x, y: best.y, z: best.z };
   }
   private stepWindow(ctx: SimContext): boolean {
