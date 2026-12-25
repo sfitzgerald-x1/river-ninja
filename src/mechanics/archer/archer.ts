@@ -35,7 +35,7 @@ import { isOpenRail } from '../../core/physics';
 //
 // It acts ONLY on perceived positions (sight, hearing, the squad's shared sightings); it shoots only while it sees.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, ProjectileLike, SimContext } from '../../core/contract';
-import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
+import { ACTIVATION, BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf, type Box3 } from '../../core/math';
 import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
@@ -587,27 +587,25 @@ function groupAtRest(self: ArcherActor, sq: Squad | null, ctx?: SimContext): boo
   if (!c || c.actors !== ctx.actors || c.len !== ctx.actors.length || c.time !== ctx.time) GROUP_READ.set(ctx, (c = { actors: ctx.actors, len: ctx.actors.length, time: ctx.time, groups: new Map() }));
   const hit = c.groups.get(self.groupId);
   if (hit !== undefined) return hit;
-  let rest = true;
-  const live = new Set<number>();
-  for (const a of ctx.actors) {
-    if (!isEnemyActor(a) || a.groupId !== self.groupId || !a.alive()) continue;
-    live.add(a.id);
-    if (a === self) continue;
-    const any = a as unknown as { kind?: string; bossInfo?: () => unknown };
-    if (any.kind === 'shogun' || typeof any.bossInfo === 'function' || !memberAtRest(a)) {
-      rest = false;
-      break;
-    }
-  }
-  if (rest && sq) {
-    const held = (ids: Iterable<number> | undefined) => {
-      if (ids) for (const id of ids) if (live.has(id)) return true;
-      return false;
-    };
-    if (held(sq.melee) || held((sq as unknown as { throwers?: Set<number> }).throwers)) rest = false;
-  }
+  const rest = readGroup(self, sq, ctx);
   c.groups.set(self.groupId, rest);
   return rest;
+}
+/** The scan itself. A lookout asks it uncached, at her own place in the step: a mate updated before her may have stirred since the cached read. */
+function readGroup(self: ArcherActor, sq: Squad | null, ctx: SimContext): boolean {
+  for (const a of ctx.actors) {
+    if (!isEnemyActor(a) || a.groupId !== self.groupId || !a.alive()) continue;
+    if (a === self) continue;
+    const any = a as unknown as { kind?: string; bossInfo?: () => unknown };
+    if (any.kind === 'shogun' || typeof any.bossInfo === 'function' || !memberAtRest(a)) return false;
+  }
+  return !sq || !(turnHeld(self, sq.melee, ctx) || turnHeld(self, (sq as unknown as { throwers?: Set<number> }).throwers, ctx));
+}
+/** Does a living one of the group hold one of these turns? */
+function turnHeld(self: ArcherActor, ids: ReadonlySet<number> | undefined, ctx: SimContext): boolean {
+  if (!ids?.size) return false;
+  for (const a of ctx.actors) if (isEnemyActor(a) && a.groupId === self.groupId && ids.has(a.id) && a.alive()) return true;
+  return false;
 }
 
 // ---------------------------------------------------------------- ARCH-RETIRE.1: one live archer per spawn id per sim
@@ -733,6 +731,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Routes its post covers (lookout scan + extended sight toward them while unaware). */
   private watch: Vec3[] = [];
   private watchT = 0;
+  /** The sim time of the last step her watch ran in her sleep (watchAsleep: once a step, however often canSleep is asked). */
+  private watchedAt = NaN;
   private watchDirs: number[] | null = null;
   /** Each scan direction's watch points (same order as watchDirs): its live facing is computed from where it stands. */
   private watchPts: Vec3[][] = [];
@@ -1211,14 +1211,15 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    * reaction, no arrow in flight or landing held, no cool-down / flourish / stand-up / shout / knock-down immunity running,
    * not returning or holding away, no distraction to dwell on, settled on its heading, grounded and motionless — and its
    * GROUP wholly at rest (ONE read per step per group, from the step's CONTEXT: no member stirred, no boss in it, no squad
-   * token held). PATROLS and LOOKOUTS (watch points) NEVER sleep: their heading and dwell schedule run on update time, so
-   * a thinned or frozen one would face elsewhere when the player arrives. A corpse ticks until it has expired. A rejected
+   * token held). PATROLS NEVER sleep: they run on update time. A LOOKOUT (watch points) is HELD instead, never thinned, and
+   * her watch runs on in her sleep (lookoutSleeps). A corpse ticks until it has expired. A rejected
    * duplicate or a retired archer never acts (true: never ticked at full rate).
    */
-  canSleep(ctx?: SimContext): boolean {
+  canSleep(ctx?: SimContext): boolean | 'hold' {
     if (this.admission === 'inert' || this.retired) return true;
     if (this.admission !== 'admitted' || !this.placed || !this.squad) return false;
     if (this.dead) return this.grounded && this.corpseExpired();
+    if (this.watch.length) return !!ctx && this.lookoutSleeps(ctx) ? 'hold' : false;
     if (!this.atRest() || !ctx) return false;
     if (ctx.time < this.distractUntil) return false;
     // A-SLEEP.1: any other living body close enough to push it by separation keeps it awake (shared/rest)
@@ -1226,21 +1227,64 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     return groupAtRest(this, this.squad, ctx);
   }
   /**
+   * A LOOKOUT ASLEEP: beyond ACTIVATION.full she neither sees (watchRange) nor hears him, and all her update does is run her
+   * watch, turn her and count her clip. So she does just that on every step (watchAsleep), and the Sim skips the rest: 'hold',
+   * not true, for a thinned update would turn her in other steps. Only one who has not perceived him nor been alerted yet (a
+   * noise long looked at leaves nothing behind), nor in her fort's boss's fight. (A battle's member as well, like its other classes: the battle calls her by
+   * `notice`, which alerts her in that step.)
+   */
+  private lookoutSleeps(ctx: SimContext): boolean {
+    const p = ctx.player;
+    if (!p || !p.alive() || distXZ(this.pos, p.pos) <= ACTIVATION.full) return false;
+    if (!this.idle() || this.seen || this.heard || this.sinceSeen !== Infinity || this.lastKnown !== null || this.distractUntil !== -Infinity) return false;
+    if (this.fortId !== undefined && volleyOf(ctx.physics, this.fortId).engaged) return false;
+    if (bodyNearby(ctx, this) || !readGroup(this, this.squad, ctx)) return false;
+    this.watchAsleep(ctx, p);
+    return true;
+  }
+  /** All that a step changes in such a lookout, in her update's own order (step, perceive, behaveUnaware, integrate, updateAnim). */
+  private watchAsleep(ctx: SimContext, p: Actor): void {
+    if (this.watchedAt === ctx.time) return;
+    if (ctx.dt > 0) this.watchedAt = ctx.time; // (a step of no length leaves the time as it was: the next one still counts)
+    this.lastCtx = ctx;
+    if (this.fortId !== undefined) this.fortStep(ctx, this.fortId);
+    this.squad!.join(this);
+    this.steer.tick(ctx.dt);
+    this.role = this.sitting ? 'sit' : 'guard'; // (home from a noise it still says 'return')
+    // (where he is, and his hazard returns: alerted out of her sleep, an old value would read as his respawn, and she would give him up at once)
+    this.playerId = p.id;
+    this.prevHazardReturns = (p as { hazardReturns?: number }).hazardReturns ?? null;
+    const q = (this.prevPlayerPos ??= { x: 0, y: 0, z: 0 }); // (her own copy: no new one on every step)
+    q.x = p.pos.x;
+    q.y = p.pos.y;
+    q.z = p.pos.z;
+    this.scanPost(ctx.dt);
+    this.turnBody(ctx.dt);
+    this.updateAnim(ctx.dt);
+  }
+  /** (shared/rest RestingActor) A lookout with nothing to do but watch. */
+  onlyWatches(): boolean {
+    return this.watch.length > 0 && this.idle();
+  }
+  /**
    * A-SLEEP.1 (shared/rest RestingActor): is this archer doing NOTHING — its own canSleep conditions WITHOUT the group
    * check (blades, bandits and heavies that share a group with an archer ask it): at its post, unaware with a meter of 0,
    * no shot / reaction / arrow / landing, no timer running, not returning or holding away, no distraction, settled on its
-   * heading, grounded and motionless; never a patroller or a lookout (they move on update time).
+   * heading, grounded and motionless; never a patroller or a lookout (she turns; for her mates: onlyWatches).
    */
   atRest(): boolean {
     if (this.admission === 'inert' || this.retired) return true;
+    return !this.watch.length && this.idle() && Math.abs(wrapAngle(this.yaw - this.wantYaw)) <= 1e-9;
+  }
+  /** The same without the heading, and true of a lookout too. */
+  private idle(): boolean {
     if (this.dead || this.admission !== 'admitted' || !this.placed || this.turnArrow !== null) return false;
-    if (this.route || this.watch.length) return false;
+    if (this.route) return false;
     if (this.aware !== 'unaware' || this.meter > 0 || this.shot !== 'none' || this.react !== 'none' || !this.grounded) return false;
     if (this.vel.x !== 0 || this.vel.y !== 0 || this.vel.z !== 0 || this.steer.wish.x !== 0 || this.steer.wish.z !== 0) return false;
     if (this.arrowProj !== null || this.landing !== null || this.cooldown > 0 || this.flourish > 0 || this.standT > 0 || this.downImmune > 0) return false;
     if (this.shoutIn !== null || this.returning || this.holdingAway || this.distraction !== null || this.stim !== null || this.respawned || this.outpostCall.size > 0) return false;
-    if ((this.lastCtx?.time ?? -Infinity) < this.distractUntil) return false;
-    return Math.abs(wrapAngle(this.yaw - this.wantYaw)) <= 1e-9;
+    return (this.lastCtx?.time ?? -Infinity) >= this.distractUntil;
   }
 
   /** Killed by a finisher: the corpse opens with the 'finished' pose (REWARD.finisher.duration). */
@@ -1945,6 +1989,38 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (P) this.wantYaw = yawToward(this.pos, P);
   }
 
+  /** FORT VOLLEY: a post's part in it at the start of its step (a lookout's in her sleep too: watchAsleep). */
+  private fortStep(ctx: SimContext, fid: number): void {
+    const v = volleyOf(ctx.physics, fid);
+    v.members.add(this);
+    if (v.now !== ctx.time) {
+      // the fort's first update this step: a fresh set of bids; where the player last stood
+      v.now = ctx.time;
+      v.bids = [];
+      v.ctx = ctx;
+      const pl = ctx.player;
+      if (pl && pl.alive()) {
+        const pv = pl.view();
+        if (pv.grounded || SUPPORTED.has(pv.anim) || v.supportY === null) v.supportY = pl.pos.y;
+      }
+    }
+    v.stamp.set(this.id, ctx.time);
+    if (v.bus !== ctx.events) {
+      // the fort listens to its boss's engagement edges on the bus (heard even when no post of it updates)
+      v.bus = ctx.events;
+      const pl = ctx.player;
+      ctx.events.on('bossEngaged', (e) => {
+        if (e.fortId === fid && !v.engaged) volleyEngaged(v, pl);
+      });
+      ctx.events.on('bossDisengaged', (e) => {
+        if (e.fortId === fid && v.engaged) volleyCleared(v);
+      });
+    }
+    // a post behind the fort's engagement serial (culled, asleep or spawned when he engaged) takes the alert with the
+    // engagement's SNAPSHOT on its first update
+    if (v.engaged) this.fortAlert(ctx, v.engageId, v.snapshot);
+  }
+
   private step(ctx: SimContext): void {
     if (this.retired || !this.admit(ctx)) return;
     this.lastCtx = ctx;
@@ -1955,37 +2031,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       this.supportY = this.pos.y;
       this.phys = ctx.physics;
     }
-    if (this.fortId !== undefined) {
-      const v = volleyOf(ctx.physics, this.fortId);
-      v.members.add(this);
-      if (v.now !== ctx.time) {
-        // the fort's first update this step: a fresh set of bids; where the player last stood
-        v.now = ctx.time;
-        v.bids = [];
-        v.ctx = ctx;
-        const pl = ctx.player;
-        if (pl && pl.alive()) {
-          const pv = pl.view();
-          if (pv.grounded || SUPPORTED.has(pv.anim) || v.supportY === null) v.supportY = pl.pos.y;
-        }
-      }
-      v.stamp.set(this.id, ctx.time);
-      if (v.bus !== ctx.events) {
-        // the fort listens to its boss's engagement edges on the bus (heard even when no post of it updates)
-        v.bus = ctx.events;
-        const fid = this.fortId;
-        const pl = ctx.player;
-        ctx.events.on('bossEngaged', (e) => {
-          if (e.fortId === fid && !v.engaged) volleyEngaged(v, pl);
-        });
-        ctx.events.on('bossDisengaged', (e) => {
-          if (e.fortId === fid && v.engaged) volleyCleared(v);
-        });
-      }
-      // a post behind the fort's engagement serial (culled, asleep or spawned when he engaged) takes the alert with the
-      // engagement's SNAPSHOT on its first update
-      if (v.engaged) this.fortAlert(ctx, v.engageId, v.snapshot);
-    }
+    if (this.fortId !== undefined) this.fortStep(ctx, this.fortId);
     if (!this.squad) {
       this.squad = squadFor(ctx.physics, this.groupId);
       this.book = shotBookFor(this.squad);
@@ -2346,12 +2392,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       this.role = this.sitting ? 'sit' : 'guard';
       this.wantYaw = this.postYaw;
       if (this.watch.length) {
-        // lookout scan (a sitter too: it turns in place): its post yaw (postDwell), then each watched direction
-        // (watchDwell), in turn — from its post, or from where it holds when its way home is blocked
-        this.watchT += ctx.dt;
-        this.scanOwed = Math.max(0, this.scanOwed - ctx.dt);
-        const y = this.scanYaw();
-        if (y !== null) this.wantYaw = y;
+        this.scanPost(ctx.dt);
         if (this.holdingAway) {
           this.retryReturnIn -= ctx.dt;
           if (distXZ(this.pos, this.post) <= 1) this.holdingAway = false;
@@ -2380,6 +2421,14 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const r = this.moveTo(ctx, this.route[this.routeIdx], NINJA.patrolSpeed * v, 0.2);
     if (r === 'arrived') this.routePause = ARCHER_AI.patrolPause;
     else if (r === 'blocked') this.routeIdx = (this.routeIdx + 1) % this.route.length;
+  }
+
+  /** Lookout scan (a sitter too: it turns in place): its post yaw (postDwell, when `scanYaw` gives none), then each watched
+   *  direction (watchDwell), in turn — from its post, or from where it holds when its way home is blocked. */
+  private scanPost(dt: number): void {
+    this.watchT += dt;
+    this.scanOwed = Math.max(0, this.scanOwed - dt);
+    this.wantYaw = this.scanYaw() ?? this.postYaw;
   }
 
   private lookAround(dt: number): void {
@@ -4005,6 +4054,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     return !hazardAt(phys, { x, y: top, z });
   }
 
+  private turnBody(dt: number): void {
+    this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
+  }
+
   private integrate(ctx: SimContext): void {
     const dt = ctx.dt;
     const rooted = this.dead || this.flourish > 0 || this.standT > 0 || this.sitting || this.shot !== 'none';
@@ -4049,7 +4102,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
           this.evasion.len = 0;
         }
       }
-      if (!reacting) this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
+      if (!reacting) this.turnBody(dt);
     }
     this.vel.y = applyGravity(this.vel.y, dt);
     // airborne (a launch, a fall): never INTO a hazard it is not already in — the rise stops under a kill volume, a
