@@ -592,6 +592,59 @@ function lanes(seed: number, secs: number, sep: number | undefined, tellsLast: b
 }
 
 describe('the two lanes', () => {
+  it('laneSep belongs to the open act only, not the gap, next act or dismissed attempt', () => {
+    const g = garden(), acts = g.acts as GardenAct[], lanes = { ...g.lanes!, sep: 1.2 };
+    acts[1] = { ...acts[1], laneSep: 1.5 };
+    const p = new Play(0.5, [], { acts, lanes }), turn = squadFor(p.w.sim.physics, G).turn!;
+    p.enter();
+    p.run(3);
+    expect(turn.laneSep).toBe(1.2);
+    p.leave(0);
+    p.step();
+    expect(p.fights(K2)).toBe(true);
+    expect(turn.laneSep).toBe(1.5);
+    p.run(1);
+    expect(turn.laneSep).toBe(1.5);
+    p.hp(K2, 0);
+    p.step();
+    expect(turn.laneSep).toBe(1.2);
+    expect(p.until(() => p.fights(K3), 5)).toBeLessThan(5);
+    expect(turn.laneSep).toBe(1.2);
+    const q = new Play(0.5, [], { acts, lanes }).to(2);
+    const other = squadFor(q.w.sim.physics, G).turn!;
+    expect(other.laneSep).toBe(1.5);
+    q.b.restart(G);
+    expect(other.laneSep).toBe(1.2);
+  });
+  it('acts without laneSep: same calls and turn decisions every step as a runner that never sets it', () => {
+    const play = (old: boolean) => {
+      const p = new Play(), turn = squadFor(p.w.sim.physics, G).turn!;
+      if (old) turn.setLaneSep = () => {};
+      p.enter();
+      const log = [];
+      for (let step = 0; step < 600; step++) {
+        if (step === 180) p.leave(0);
+        if (step === 300) p.hp(K2, 0);
+        const out = p.step();
+        if (turn.holds(TOWER[0]) && step % 120 === 80) turn.end(TOWER[0], p.t);
+        if (step % 120 < 20 && !turn.holds(TOWER[0]) && turn.ask(TOWER[0], p.t, false, 1, 1)) turn.begin(TOWER[0], p.t, p.t + 1);
+        log.push([turn.laneSep, turn.holds(TOWER[0]), turn.ask(K2, p.t, false, 0.5, 0.5), out.waves, out.entrance]);
+      }
+      expect(log.some((row) => row[1])).toBe(true);
+      return log;
+    };
+    expect(play(false)).toEqual(play(true));
+  });
+  it('rejects non-finite laneSep or less than the battle’s own separation', () => {
+    const g = garden(), acts = g.acts as GardenAct[];
+    const problems = (laneSep: number, sep?: number) => {
+      acts[1] = { ...acts[1], laneSep };
+      return gardenProblems({ ...g, lanes: { ...g.lanes!, sep } });
+    };
+    for (const n of [NaN, Infinity, TURN.laneSepSec - 0.01]) expect(problems(n)).toHaveLength(1);
+    expect(problems(1.1, 1.2)).toHaveLength(1);
+    expect(problems(1.2, 1.2)).toEqual([]);
+  });
   it('20 fights of 3 minutes: no two hits of different enemies within a second, one warning a lane, and neither lane starves', () => {
     // GUARDS turn.ts apart(): both `sep` comparisons and `h.latest + sep`; `two.starved` (without it one lane starves the other)
     let both = 0, loose = 0;
