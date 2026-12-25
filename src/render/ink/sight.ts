@@ -2,6 +2,10 @@ import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import type { StaticCover } from './staticCover';
 
+// Authored shots reuse the chase camera, but the player is no longer its
+// sight target. Reset on the cut, without opting into survey LOD or fog.
+export const chaseSight = (camera:T.PerspectiveCamera) => !camera.userData.overview && !camera.userData.cinematic;
+
 // Test actual bent surfaces, not placement bounds. A pitched camera can
 // see a low bough on the near side in plan but beyond the runner in depth.
 // A veto only: keep each material's own fade curve exactly as painted.
@@ -184,7 +188,7 @@ export class Sight {
     if(actors) for(let i=0;i<actors.length;i++) if(actors[i].kind==='player') {player=actors[i];break;}
     const eye=camera.position,d=this.delta;
     if(player) d.copy(player.pos).sub(eye).y+=player.height*.60; // same chest point as targeting
-    if(!player||camera.userData.overview||d.lengthSq()>256||d.lengthSq()<.01) {
+    if(!player||!chaseSight(camera)||d.lengthSq()>256||d.lengthSq()<.01) {
       if(!this.first) this.clear();
       return;
     }

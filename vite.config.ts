@@ -44,10 +44,10 @@ function shareCard(): Plugin {
   };
 }
 
-// Prebuilt default levels (user: "Loading time … investigate if there is anything we can optimize"; design: the perf
+// Prebuilt default level (user: "Loading time … investigate if there is anything we can optimize"; design: the perf
 // thread's brief "prebuilt / cached default level"). Building the journey takes ≈ 3.2 s of the cold load on the player's
-// main thread. At `vite build` the default levels (journey and ascent, seed 1) are built once here, in Node, through
-// Vite's module runner, and emitted as content-hashed JSON assets; the game fetches one and parses it (src/game/
+// main thread. At `vite build` the default level (the journey, seed 1) is built once here, in Node, through
+// Vite's module runner, and emitted as a content-hashed JSON asset; the game fetches it and parses it (src/game/
 // prebuiltLevel.ts). Generated on every build and never committed, so an asset can't go stale against the code it ships
 // with. The dev server and vitest get no assets (an empty map): they build in place as always. RN_NO_PREBUILT=1 skips it.
 function prebuiltLevels(): Plugin {
@@ -64,10 +64,10 @@ function prebuiltLevels(): Plugin {
       const { runnerImport } = await import('vite');
       const run = async <T,>(file: string): Promise<T> =>
         (await runnerImport<T>(resolve(root, file), { configFile: false, logLevel: 'error' } as never)).module;
-      // (one import for both: a second runnerImport would have its own copy of world/stretch and lose the stretch record)
-      const pre = await run<{ buildJourney(seed: number): unknown; buildAscent(seed: number): unknown; prebuiltJson(level: unknown): string }>('src/game/prebuiltBuild.ts');
+      // (one import for the builder and the writer: a second runnerImport would have its own copy of world/stretch and lose the stretch record)
+      const pre = await run<{ buildJourney(seed: number): unknown; prebuiltJson(level: unknown): string }>('src/game/prebuiltBuild.ts');
       const map: Record<string, string> = {};
-      for (const [id, build] of [['journey', pre.buildJourney], ['ascent', pre.buildAscent]] as const) {
+      for (const [id, build] of [['journey', pre.buildJourney]] as const) {
         const t0 = Date.now();
         const json = pre.prebuiltJson(build(1));
         const hash = createHash('sha1').update(json).digest('hex').slice(0, 12);
@@ -80,14 +80,14 @@ function prebuiltLevels(): Plugin {
     },
     transformIndexHtml(html) {
       // only the game page: start downloading the asset this page will fetch (the same choice as prebuiltAssetFor:
-      // the default seed of the chosen level, never ?test / ?nocache), so no other page pays for an unused download
+      // the journey's default seed, whatever ?level= says, never ?test / ?nocache), so no other page pays for an unused download
       if (!assets.length || !html.includes('id="boot-veil"')) return html;
       const map = JSON.stringify(Object.fromEntries(assets.map((a) => [a.id, `./${a.fileName}`])));
       const pick =
         // ?test is a debug parameter: only debug builds (VITE_DEBUG=1) honour it (debugGate.ts), so only they skip on it
         `(function(){var q=new URLSearchParams(location.search);if(${debugBuild ? "q.has('test')||" : ''}q.has('nocache'))return;` +
         `var s=q.get('seed');if(s!==null&&Math.floor(Number(s))!==1)return;var m=${map};` +
-        `var h=m[q.get('level')==='ascent'?'ascent':'journey'];if(!h)return;var l=document.createElement('link');` +
+        `var h=m.journey;if(!h)return;var l=document.createElement('link');` +
         `l.rel='preload';l.as='fetch';l.crossOrigin='anonymous';l.href=h;document.head.appendChild(l);})();`;
       return { html, tags: [{ tag: 'script', children: pick, injectTo: 'head' }] };
     },

@@ -323,6 +323,8 @@ export interface Zone {
  * The river: a centreline polyline in x/z with a width per point and a water surface height per point.
  * Shallow water (depth < 0.8 m) slows the player and splashes; sprinting across it skims. Deeper parts are also
  * covered by 'deepWater' zones. The terrain heightfield carves the riverbed below the surface.
+ * Whoever changes a point or a width IN PLACE after a `PhysicsWorld` has been asked about the level calls its `riversChanged()`:
+ * it files the rivers in squares. A new river, a new or longer or shorter array and any surface height are seen without it.
  */
 export interface River {
   /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
@@ -1977,6 +1979,8 @@ export interface HudView {
   } | null;
   /** Seconds left before leaving a battle's ground resets it (shown from the 2nd second outside as "Return to the fight" with a brush stroke beneath it; null/absent when inside or before 1 s). `warning`: on a battle's outer strip (Battle.strip), where the sign shows from the first step while the clock stands still. */
   battleAway?: { left: number; of: number; warning?: boolean } | null;
+  /** A battle that begins on a mark has started over while he lives: "Return to the seal", in the place of `battleAway`, until he steps on it. `pos`: the mark's middle; `hidden`: something solid covers it, so it counts as out of his picture. null/absent: as ever. */
+  battleReturn?: { pos: Vec3; hidden?: boolean } | null;
 }
 
 // ---------------------------------------------------------------------------

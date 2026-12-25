@@ -5082,8 +5082,8 @@ export class PhantomActor implements EnemyActor, Hunter {
    * without the group check (squad-mates of any class may ask it). Only a HIDDEN AMBUSH MEMBER lying in wait sleeps:
    * placed and in its squad, unaware with an empty meter, not FOUND, not marked by a hit on something else, no re-hide
    * due, no sequence (vanish / tell / leap / gone) and no reaction, on the ground, motionless (no speed, no wish), no
-   * shout pending. So may a LONE GUARD who has never noticed anything (`lonePost`: the Mechanics Lead, 2026-12-25). Every
-   * other phantom (a patrol, a leashed fighter, a pursuer, a boss's escort, a member of a battle) never sleeps.
+   * shout pending. So may a LONE GUARD who has never noticed anything (`lonePost`: the Mechanics Lead, 2026-12-25),
+   * and a member of a battle that nobody has stirred yet. Every other phantom (a patrol, a leashed fighter, a pursuer, a boss's escort) never sleeps.
    * NOTHING DRAWN MAY BE RUNNING (the boss reviewer): what the player SEES of a sleeper is its view(), so every view
    * field must hold still or be derived from absolute time: `hitFlash` (health.flash: 0), the post-hit mercy (health.invuln:
    * 0), `presence` (exactly 1), `animProgress` (no reaction, no sequence; the flourish is not stepped while hidden),
@@ -5091,6 +5091,19 @@ export class PhantomActor implements EnemyActor, Hunter {
    * turning back from it, is not at rest),
    * `hp` (no regeneration on this class), `awareness` / `telegraph` / `untargetable` (unaware, no sequence).
    */
+  /** (a member of a battle) His battle may have begun: from then on he keeps running for good, whether it was fought, lost or left. As its runner begins one
+   *  (enemies/battle.ts): the player has stood on its ground, noticed or not, or one of them is hurt or down; or one of them has known of him. */
+  private battleStirred = false;
+  private watchBattle(ctx?: SimContext): void {
+    if (this.battleStirred || this.ambush || !this.squad) return;
+    const c = ctx ?? (this.squad.lastContext as SimContext | null);
+    if (!c || !battleOf(c.level, this.groupId)?.ground) return;
+    if (c.player?.alive() && !edgeBetween(c, this, c.player)) this.battleStirred = true;
+    for (const mate of this.squad.members.values()) {
+      const m = mate as unknown as { alive(): boolean; awareness?: () => string; hp?: () => number; maxHp?: () => number };
+      if (!m.alive() || (m.awareness?.() ?? 'unaware') !== 'unaware' || (m.hp && m.maxHp && m.hp() < m.maxHp())) this.battleStirred = true;
+    }
+  }
   /**
    * A LONE GUARD: he stands at his post with no road trigger, route, fort, hunt or area of his own and no living mate, and has not
    * noticed anything since he was placed. Then his update changes nothing: he looks and listens (16 m and 13 m at most, and within
@@ -5101,6 +5114,9 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (this.huntAuthored || this.route || this.fort || this.area || this.stretch || this.returning || this.respawned || this.rising) return false;
     if (this.sinceSeen !== Infinity || this.lastKnown !== null || this.stim !== null || this.flourish !== 0 || this.leashOut !== 0) return false;
     if (distXZ(this.pos, this.post) > 0.4 || wrapAngle(dampAngle(this.yaw, this.postYaw, NINJA.turnRate, FIXED_DT)) !== this.yaw) return false;
+    // (one of a battle with a ground of its own has mates, and rests with them until it begins)
+    const c = this.squad!.lastContext as SimContext | null;
+    if (c && battleOf(c.level, this.groupId)?.ground) return !this.battleStirred;
     for (const m of this.squad!.members.values()) if ((m as unknown) !== this && m.alive()) return false;
     return true;
   }
@@ -5134,6 +5150,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
   private canSleepBody(ctx?: SimContext): boolean | 'hold' {
     if (this.hunter && ctx) this.huntTick(ctx); // (THE HUNT) its controller's step, before any hunter acts
+    this.watchBattle(ctx);
     const sleeps = this.hunter ? this.huntHold(ctx) : this.sleepNow(ctx);
     // (view only) a step it sleeps through still runs its clip's clock, with that step's own dt — once (see animTime)
     if (sleeps && ctx && this.animStep !== ctx.time) {
@@ -5153,7 +5170,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     const c = ctx ?? (sq.lastContext as SimContext | null);
     if (!c || !c.player || !c.player.alive() || !this.playerWasAlive) return false;
     if (PURSUE_SLOT.get(c.physics)?.sq === sq) return false;
-    if (!this.ambush && battleOf(c.level, this.groupId)) return false; // (a battle's member may be called up in any step)
+    if (!this.ambush && battleOf(c.level, this.groupId) && !battleOf(c.level, this.groupId)!.ground) return false; // (no ground says when: it may be called up in any step)
     if (battleOf(c.level, this.groupId)?.ground && !edgeBetween(c, this, c.player)) return false; // (he is on its battle's ground: it may be called up in any step)
     // (Sol, #448) the group's ROAD TRIGGER: never asleep while he could reach it before its next update
     // (Sol r3) every LIVE member's own trigger — the same roster resolveGroup judges (a member just added counts at once)

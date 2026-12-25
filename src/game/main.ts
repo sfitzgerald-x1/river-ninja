@@ -1,3 +1,4 @@
+import { awaitGardenChunk, canHideBootVeil } from './bootVeil';
 // Integrated game entry (3D). Owned by the captain. Wires every merged component together:
 //   world (Level) + mechanics (player, enemies, boss) + renderers (world, characters, VFX, HUD, ink post).
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
@@ -224,7 +225,7 @@ const fire = fireField(sim.physics);
 // The run (user: "You defeat the following bosses in a run without dying."): timer + kills + bosses; a death ends it.
 // The leaderboard is descoped: the end screen offers "Share on X" with the score + a link to the game. The public link
 // is the published River artifact: set VITE_GAME_URL at build time (defaults to this page).
-// A scored ascent run links to the ascent (and its seed), so a reader plays the same level; practice params never travel.
+// A scored run's link carries its seed, so a reader plays the same level; practice params never travel.
 const GAME_URL = levelLink((import.meta.env.VITE_GAME_URL as string | undefined) || location.origin + location.pathname, params);
 // Death beat (user: "you should watch your character fall / ragdoll from the final hit and then 'Fallen' comes over the
 // screen"): after the killing blow the world keeps running for FALL_BEAT s (sim time) and the camera follows the body;
@@ -434,7 +435,7 @@ function bootFill(to: number, ms: number): void {
 function hideBootVeil(): void {
   bootFill(1, 250);
   const v = document.getElementById('boot-veil');
-  if (!v) return;
+  if (!canHideBootVeil(v)) return;
   v.style.opacity = '0';
   v.style.pointerEvents = 'none';
   setTimeout(() => v.remove(), 700);
@@ -1004,7 +1005,17 @@ function withCappedCompile<R>(fn: () => R): R {
 const bounded = (p: Promise<void> | undefined): Promise<void> =>
   p ? Promise.race([p.catch(() => undefined), new Promise<void>((r) => setTimeout(r, LOAD_CAP_MS))]) : Promise.resolve();
 bootStage('grinding the ink…', BOOT.models);
+const gardenChunk = (world as { gardenChunk?: Promise<void> }).gardenChunk;
+const veilHost = {
+  veil: () => document.getElementById('boot-veil'),
+  bootFail: (msg: string) => (window as unknown as { __rnBootFail?: (m: string) => void }).__rnBootFail?.(msg),
+  fill: bootFill,
+};
 void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
+  .then(() => awaitGardenChunk(gardenChunk, veilHost, BOOT.models.to))
+  .then((ok) => { if (!ok) return new Promise<never>(() => {}); })
+  // the court's drawing is here: only now is there a map of its seasons (snow falls in winter's quarter alone). Before the warm-up, for it changes a shader
+  .then(() => { if (gardenChunk) vfx?.setGardenSeasons?.(world.gardenSeasons?.()); })
   .then(() => bootStage('summoning the ninja…', BOOT.warm))
   .then(() => frames(2)) // one chars.sync builds the actors
   // off-scene render paths (the ponds' mirror scenes into their own targets) are warmed too

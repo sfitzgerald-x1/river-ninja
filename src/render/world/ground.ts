@@ -1,4 +1,5 @@
 import * as T from 'three';
+import type * as GardenBundle from './gardenBundle';
 import type { Level, LevelPath, River, Solid, TerrainData } from '../../core/contract';
 
 // A 4 m side skips every other post of the playable 2 m rim. Split only
@@ -124,7 +125,8 @@ function shore(data:TerrainData,rivers:readonly River[]) {
  * non-planar term is twist*u*v. On an n×n grid the maximum vertical error is
  * |twist|/(4*n²), also for triangles in a stitched subcell (bounded covariance).
  * Use dyadic steps so the coarse side of a seam can reuse every finer vertex. */
-export function ground(data: TerrainData, material: T.Material, solids: readonly Solid[] = [], rivers?:readonly River[], scarp?:Uint8Array, garden?:{x:number;z:number}, deck?:LevelPath) {
+export function ground(data: TerrainData, material: T.Material, solids: readonly Solid[] = [], rivers?:readonly River[], scarp?:Uint8Array, garden?:{x:number;z:number}, deck?:LevelPath,
+  water?:Pick<typeof GardenBundle,'GARDEN_PLAN'|'WATER_BOX'|'joinedCourses'>) {
   const damp=rivers ? Array.from(shore(data,rivers)) : undefined;
   const { cols, rows, heights, cellSize, paint } = data;
   const positions: number[] = [], colors: number[] = [], index: number[] = [];
@@ -178,6 +180,29 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
     while (Math.abs(twist) > 4 * .049 * n * n) n *= 2;
     steps[i] = n;
     finest = Math.max(finest, n);
+  }
+
+  // Only split cells crossing the live palace waterline. Use the ordinary
+  // terrain fans to stitch them, including the dry side of each bend.
+  const line = rivers && water?.joinedCourses(rivers)?.[0].surfaceY[0];
+  const banks = new Set<number>();
+  if (water && line !== undefined) {
+    const {x,z,rx,rz} = water.GARDEN_PLAN.shallow;
+    for (const box of [water.WATER_BOX, {x0:x-rx, x1:x+rx, z0:z-rz, z1:z+rz}]) {
+      const left = Math.max(1, Math.floor((box.x0-data.originX)/cellSize));
+      const right = Math.min(cols-3, Math.floor((box.x1-data.originX)/cellSize));
+      const top = Math.max(1, Math.floor((box.z0-data.originZ)/cellSize));
+      const bottom = Math.min(rows-3, Math.floor((box.z1-data.originZ)/cellSize));
+      for (let row=top; row<=bottom; row++) for (let col=left; col<=right; col++) {
+        const i = row*cols+col;
+        const a=heights[i], b=heights[i+1], c=heights[i+cols], d=heights[i+cols+1];
+        if (Math.min(a,b,c,d)>line+.045 || Math.max(a,b,c,d)<line-.045) continue;
+        banks.add(i);
+        let n = steps[i];
+        while (cellSize/n > .25) n *= 2;
+        steps[i] = n; finest = Math.max(finest,n);
+      }
+    }
   }
 
   // The crest of a cliff can also be a plateau in the heightfield. Refine
@@ -254,7 +279,7 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
       prev = next;
     }
   }
-  const paving = new Set<number>();
+  const paving = new Set<number>(), bankVertices = new Set<number>();
   for (let i = 0; i < steps.length; i++) {
     const n = steps[i];
     if (!n) continue;
@@ -277,6 +302,7 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
         fan(i, center, u + s, v, -s, 0, top);
       }
     }
+    if (banks.has(i)) for (let k = start; k < index.length; k++) bankVertices.add(index[k] * 3);
     if (bearings.has(i)) for (let k = start; k < index.length; k++) paving.add(index[k] * 3);
     const caps = contacts.get(i);
     if (!caps) continue;
@@ -287,6 +313,25 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
       if (x < min.x-cellSize*s || x > max.x+cellSize*s || z < min.z-cellSize*s || z > max.z+cellSize*s) continue;
       if (y > max.y - .024 && y <= max.y + .024) positions[j+1] = max.y - .024;
     }
+  }
+  // Round the kinks where the bilinear bed crosses a 2 m grid line.
+  // Box-filter each linear profile over ±.65 m; a neighbour beyond
+  // the nearest grid line contributes the area of a triangular wedge.
+  // Change shared vertices just once, tapering back to the unfiltered lawn
+  // and bed. Reserve a few mm of the 5 cm contact budget for triangle error.
+  if (line !== undefined) for (const j of bankVertices) {
+    const y=positions[j+1], offset=Math.abs(y-line);
+    if (offset>=.15) continue;
+    const x=(positions[j]-data.originX)/cellSize, z=(positions[j+2]-data.originZ)/cellSize;
+    const col=Math.round(x), row=Math.round(z), u=x-col, v=z-row;
+    const radius=Math.min(.5,.65/cellSize);
+    const wedge=(t:number)=>Math.max(0,radius-Math.abs(t))**2/(4*radius)+Math.max(0,-t);
+    const left=wedge(u), right=wedge(-u);
+    const top=wedge(v), bottom=wedge(-v);
+    const sample=(i:number)=>left*heights[i-1]+(1-left-right)*heights[i]+right*heights[i+1];
+    const i=row*cols+col;
+    const smooth=top*sample(i-cols)+(1-top-bottom)*sample(i)+bottom*sample(i+cols);
+    positions[j+1] += T.MathUtils.clamp(smooth-y,-.044,.044)*(1-T.MathUtils.smoothstep(offset,.05,.15));
   }
   // A level crossing has actual sloped sills. Keep the side grade, so
   // the bank comes through the paving exactly where it carries the feet.

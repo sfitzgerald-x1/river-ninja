@@ -1,0 +1,188 @@
+// THE CROWDS OF THE GARDEN's BATTLE, the level's side: where each season's fodder stands, comes from and comes back from (the user, 2026-12-24: "greatly increase the fodder enemies in each season",
+// "the spring platform feels like it should have a ton of enemies", "bandits and archers on the walk - a mix of both 50/50", "I want the fodder enemies to restore basically when one of the main
+// enemies falls"; the rules: the Mechanics Lead's garden-battle.md, section 0). WHO MAY ATTACK, AND WHEN, is the runner's. Read by nobody yet: the runner for waves comes next, and spring is first.
+import type { Level } from '../../../core/contract';
+import type { Box3, Vec3 } from '../../../core/math';
+import { PhysicsWorld } from '../../../core/physics';
+import { doorPlaces, doorTag } from './gardenDoors';
+import { GARDEN_PLAN as P, type P2 } from './gardenPlan';
+import { palaceLift } from './graph';
+
+/** One of the crowd: `post`, his feet where he stands from the start or runs to; `from`: behind the door, for those who come later. */
+export interface CrowdMember { id: number; class: 'bandit' | 'archer' | 'blade'; post: Vec3; yaw: number; from?: Vec3; by?: Vec3[] }
+/** Where somebody comes from who is not there yet: `at` he appears, unseen, and leaves by `exit`; `sign`: what is seen there before (3 s, the runner's). */
+export interface CrowdHide { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'door' }
+/** `crowd`: the eighteen of the walk, nine bows and nine bandits (`bandits`). `refill`: who comes back, once, as the Butcher falls: each for one of the first crowd (`for`), to his post, out of the door. `mains`: the Butcher, and the
+ *  lieutenant, who comes as he falls. `reds`: at how many fallen of the crowd the first and the second three of them come */
+/** ... `storm`: the three reds who burst out of the gate with the first three bandits, over and above all other reds. `company`: everybody of the first crowd and they, in the order they are called: whoever is behind the first fifteen comes as there is room.
+ *  `late`: the bows among those: they come over the north wall, as the ones who return do */
+export interface GardenCrowd { storm: CrowdMember[]; company: number[]; late: number[]; refill: { members: CrowdMember[]; for: number[]; from: string[] }; bandits: number[]; mains: number[]; crowd: CrowdMember[]; hides: CrowdHide[]; maxAlive: number; reds: { first: number; second: number; last: number }; breath: number; batch: number }
+
+const HIGH = P.tiers.high, MID = P.tiers.mid, G = P.berserkerGate, WEST = -Math.PI / 2;
+/** SPRING's NINE BOWS, each with a post of her own: five on the high stage and at the heads of its steps, four on the lower arms. One arrow in the air at a time; what nine of them change is that the lawn has no corner without
+ *  a bow over it, and that the walk has to be taken. THE PLACES ARE SEARCHED, not chosen (24 Dec, the Mechanics Lead): of 1312 along the decks the nine with the most
+ *  shots at him that still leave less than a tenth of the lawn without a bow: five have one at the seal, five in the lawn's middle, four on the plaza, and 93 % of the lawn is seen. (Five at each left 11.5 % of it bare. Those before were searched
+ *  for the lawn alone: two, two and five, and at the seal nobody shot for up to 34 s.) All 4.5 m apart and off the stairs' heads. The first and the fifth see the seal, where he stands as it begins */
+const BOWS: readonly { id: number; at: P2; top: number }[] = [
+  { id: 3088, at: [47, 882], top: MID }, { id: 3089, at: [65.5, 886], top: MID }, { id: 3130, at: [61, 868.5], top: MID }, { id: 3131, at: [82.5, 886.5], top: MID },
+  { id: 3125, at: [56.5, 876], top: HIGH }, { id: 3126, at: [69, 881.5], top: HIGH }, { id: 3127, at: [69, 875.5], top: HIGH }, { id: 3128, at: [64.5, 876], top: HIGH }, { id: 3129, at: [86, 878], top: HIGH },
+];
+/** THE NINE BANDITS (the user, 24 Dec: the walk first, half bandits and half bows): three stand on the walk from the start, four storm out of the gate as it bursts, two up the plaza's stairs onto the walk's lower arms and two
+ *  onto the plaza, and two follow through the gate as soon as there is room (at most 16 up). The three stand near the head of the stair from the seal: he is pressed within 4 to 5 s of having control (the captain; from the far
+ *  arms and the gate it took them 10) */
+const ON_THE_WALK: readonly { id: number; at: P2; top: number }[] = [{ id: 3120, at: [48.9, 880.4], top: MID }, { id: 3121, at: [46.9, 870.4], top: MID }, { id: 3122, at: [59.2, 877.9], top: HIGH }];
+/** up the two plaza stairs: where they run to, over the stair's foot and head */
+const UP_THE_STAIRS: Readonly<Record<number, { foot: P2; head: P2; post: P2 }>> = {
+  3094: { foot: [91.2, 869], head: [83.4, 869], post: [80, 869.2] }, 3095: { foot: [91.2, 886], head: [83.4, 886], post: [79.5, 886.3] },
+};
+/** THE RED NINJAS (the user: "more red ninjas should come in as reinforcements, I barely felt them"; the Mechanics Lead's figures): as six of the crowd have fallen three over the wall, as nine have three out of the gate, at half the Butcher's health
+ *  four over the wall. THE SECOND HALF (the captain, 25 Dec: a season of 75 to 110 s, "at his fall a short breath, then the lieutenant with a full group of reds out of the gate"): at the Butcher's fall the gate gives its sign for
+ *  `breath` s (the runner's hideSignSec: that IS the breath) and bursts again, the lieutenant and three out of it as one group, four over the wall; as five of those seven have fallen the last eight, four and four; and the season is over when all are down. They are fodder, do not count toward the twelve, and nobody comes back for them */
+export const SPRING_REDS = { storm: [3283, 3284, 3285], gate: [3160, 3161, 3162], wall: [3163, 3164, 3165], half: [3166, 3167, 3168, 3169], fall: [[3170, 3171, 3172], [3173, 3174, 3175, 3270]], last: [[3271, 3272, 3273, 3274], [3275, 3276, 3277, 3278]] } as const;
+/** [behind the gate's face, beside its middle, before the face, beside the middle]. SOMEBODY IS SEEN IN THE OPENING THE MOMENT IT BURSTS (the user: "The gates open with no enemies jumping out"): the first of every four stands
+ *  on the middle line, right behind the leaves. These are 3 m wide each and swing inward: nearer than 1.42 m their ends would strike him, and 1.6 m beside the middle they hid whoever stood there and then went through him.
+ *  The second, who runs out with him, stands beside, beyond the leaves' reach, so that both are seen; the fourth comes out behind the first */
+const FILES: readonly { id: number; file: readonly [number, number, number, number] }[] = [
+  { id: 3094, file: [1.5, 0, 5.4, -1.9] }, { id: 3095, file: [3.4, 1.6, 5.4, 1.9] }, { id: 3096, file: [3.4, -1.6, 3.4, -1.9] }, { id: 3097, file: [2.9, 0, 3.4, 1.9] },
+  { id: 3123, file: [3.4, -1.6, 3.4, -1.9] }, { id: 3124, file: [3.4, 1.6, 3.4, 1.9] },
+];
+
+/** THE THREE REDS WHO STORM OUT WITH THE FIRST THREE BANDITS (the user, 25 Dec, of spring as he played it: "Yes, that's it", "but include 3 ninjas with the 3 bandits"): places as in FILES. The first runs behind the bandit on the middle line, the
+ *  second behind the one to the south, the third between the middle and the northern one: right behind him he was hidden all the way (filmed). All three run past the bandits, so that six are seen. */
+const STORM_FILES: readonly { id: number; file: readonly [number, number, number, number] }[] = [
+  { id: 3283, file: [2.9, 0, 7.4, 0.9] }, { id: 3284, file: [4.9, 1.6, 6.6, 3.6] }, { id: 3285, file: [4.9, -0.7, 7.2, -0.9] },
+];
+/** WHO WAITS FOR THEM: sixteen may be up, and he, nine bows and six bandits already were. The three bows nearest the gate come a little later: one bow shoots at a time, so the six who stand there from the start keep the user's arrows as they were; the walk's
+ *  three bandits stay, for they are the ones who press him within 4 to 5 s */
+const LATE_BOWS: readonly number[] = [3129, 3131, 3127];
+
+/** Spring's crowd on the finished level, or null if the garden is not built. */
+export function springCrowd(level: Level): GardenCrowd | null {
+  if (!level.solids.some((s) => s.tag === doorTag(1))) return null;
+  const up = palaceLift(level), ph = new PhysicsWorld(level), floor = P.floor + up, D = doorPlaces().find((q) => q.group === 1)!;
+  const door = { inside: { x: (D.inside.x0 + D.inside.x1) / 2, y: floor, z: (D.inside.z0 + D.inside.z1) / 2 }, out: { x: D.face - 4, y: floor, z: D.mid } };
+  const on = ([x, z]: P2, top: number): Vec3 => ({ x, y: ph.groundHeight(x, z, top + up + 0.6).y, z });
+  const toSeal = (p: Vec3) => Math.atan2((P.mark.x0 + P.mark.x1) / 2 - p.x, (P.mark.z0 + P.mark.z1) / 2 - p.z);
+  const posted = (id: number, cls: 'bandit' | 'archer', at: P2, top: number): CrowdMember => { const post = on(at, top); return { id, class: cls, post, yaw: toSeal(post) }; };
+  const crowd: CrowdMember[] = [
+      ...BOWS.map((b) => posted(b.id, 'archer', b.at, b.top)),
+      ...ON_THE_WALK.map((b) => posted(b.id, 'bandit', b.at, b.top)),
+      ...FILES.map(({ id, file: [a, u, b, v] }): CrowdMember => {
+        const from = { x: G.x + a, y: floor, z: G.z + u }, out = { x: G.x - 1, y: floor, z: G.z + u }, up2 = UP_THE_STAIRS[id];
+        return up2 ? { id, class: 'bandit', yaw: WEST, from, by: [out, on(up2.foot, P.floor), on(up2.head, MID)], post: on(up2.post, MID) } : { id, class: 'bandit', yaw: WEST, from, by: [out], post: { x: G.x - b, y: floor, z: G.z + v } };
+      }),
+    ];
+  // (new numbers: the runner and the heal for a kill know everybody by his own. They wait in the room behind the door and run to the post of the one they stand for)
+  const FIRST_NEW = 3132, back = crowd.map((m, i): CrowdMember => {
+    const [a, u] = FILES[i % 4].file; // (four abreast at most, each from a place of his own, straight out before he turns)
+    return { ...m, id: FIRST_NEW + i, post: { ...m.post }, from: { x: G.x + a, y: floor, z: G.z + u }, by: [{ x: G.x - 1, y: floor, z: G.z + u }, { x: door.out.x, y: floor, z: G.z + u }] };
+  });
+  const bandits = crowd.filter((m) => m.class === 'bandit').map((m) => m.id);
+  const storm = STORM_FILES.map(({ id, file: [a, u, b, v] }): CrowdMember => ({ id, class: 'blade', yaw: WEST, from: { x: G.x + a, y: floor, z: G.z + u }, by: [{ x: G.x - 1, y: floor, z: G.z + u }], post: { x: G.x - b, y: floor, z: G.z + v } }));
+  const first = FILES.slice(0, 3).map((f) => f.id), follow = FILES.slice(3).map((f) => f.id);
+  const company = [...BOWS.map((b) => b.id).filter((id) => !LATE_BOWS.includes(id)), ...ON_THE_WALK.map((b) => b.id), ...first, ...storm.map((m) => m.id), ...follow, ...LATE_BOWS];
+  return {
+    mains: [3081, 3098], crowd, bandits, storm, company, late: [...LATE_BOWS],
+    refill: { members: back, for: crowd.map((m) => m.id), from: ['spring-door'] },
+    // (THE BUTCHER is there from the first second: the opening ends with his leap (the user, 25 Dec: "his card should show at the end of the shogun to gate opening sequence, it ends with him leaping"). The six reds who came with
+    // his call come by the fallen now, three and three: sixteen may be up, he and nine bows and six bandits are, three bandits follow first)
+    reds: { first: 6, second: 9, last: 5 }, breath: 3,
+    hides: [{ id: 'spring-door', at: { ...door.inside }, exit: { ...door.out }, maxAtOnce: 4, sign: 'door' }],
+    maxAlive: 16, batch: 3,
+  };
+}
+
+/** SUMMER: TAKE THE TOWER, AND BE BESIEGED ON IT (the user: "the summer tower should be defended and then seiged when the enemies are cleared from the tower by enemies hiding in the woods"; "Seige starts after the blue knight
+ *  is engaged at the top. Includes 2 more archers, and 2 white ninjas"). `guards`: the two reds beside the knight on the top. `siege`: who comes out of the wood and the bamboo, wherever the runner says (so nobody has a place of
+ *  his own behind them), and the two whites, who rise by themselves; the sorcerer comes with them. `refill`: once, as the first of the knight and the sorcerer falls: each for one of the siege (`for`). `top`: feet on the
+ *  tower's top; the terraces lie under its corners, so its floor counts. `hold`: the knight and his guards keep the tower until the player's feet are in it (the Mechanics Lead: 40 m* about the tower, in the west only 30: the
+ *  ground before summer's door stays outside, or whoever watches the entrance there would wake him). `leaps`: the knight's three, up and down, and no others; he comes in over them, from the foot to `stand`: he stays where he lands on the top, at its edge toward the seal, in sight from there */
+/** `terrace`: the platform below the top; the two are the knight's while he holds his tower. `anywhere`: he is engaged wherever a blow falls, and the sorcerer is silent wherever the player is while the knight lives */
+export interface SiegeCrowd { mains: number[]; caster: number; guards: CrowdPost[]; siege: { reds: number[]; bows: number[]; whites: number[] }; refill: { reds: number[]; bows: number[]; whites: number[]; ids: number[]; for: number[]; from: string[] }; hides: CrowdHide[]; bowsFrom: string[]; leaps: { low: Vec3; high: Vec3 }[]; stand: Vec3; top: Box3; terrace: Box3; anywhere: Box3; hold: Box3; /** s after summer has opened the siege comes wherever the player stands: no resting place at the tower's foot (the captain, 25 Dec) */ anywaySec: number; maxAlive: number; batch: number }
+export interface CrowdPost { id: number; from: Vec3; post: Vec3; yaw: number }
+const run = (a: number, n: number): number[] => Array.from({ length: n }, (_, i) => a + i);
+export const SIEGE_IDS = {
+  guards: run(3222, 2), reds: run(3224, 12), whites: run(3236, 2), bows: run(3238, 2),
+  back: { reds: run(3240, 12), whites: run(3252, 2), bows: run(3254, 2) },
+} as const;
+/** THE SIX HIDING PLACES, on every side of the tower but the south, where it stands too near to the wall. SEARCHED on the built level: level, dry, room for three abreast there and all the 3 m out toward the tower, off the paths; of
+ *  those the ones with the most trunks and canes round them, on each side */
+const SIEGE_HIDES: readonly { id: string; at: P2; sign: 'wood' | 'bamboo' }[] = [
+  { id: 'summer-west', at: [65.5, 844], sign: 'bamboo' }, { id: 'summer-southwest', at: [80.5, 836], sign: 'bamboo' }, { id: 'summer-north', at: [82, 858.5], sign: 'bamboo' },
+  { id: 'summer-southeast', at: [99.75, 836.5], sign: 'wood' }, { id: 'summer-east', at: [106.5, 844], sign: 'wood' }, { id: 'summer-northeast', at: [104.25, 856.5], sign: 'wood' },
+];
+
+/** WHERE THE SIEGE's TWO ARCHERS COME FROM: nobody shoots him on the top from below while he cannot see them (the Mechanics Lead). At a player's chest there one sees of the top 8 % from the west, 3 % from the north, 1 % from the
+ *  north-east, and nothing measurable from these two. The refill has one list for everybody, archers too, so it comes from the tower's east side alone */
+const BOWS_FROM = ['summer-southeast', 'summer-east'], BACK_FROM = [...BOWS_FROM, 'summer-northeast'];
+
+/** SUMMER's FIRST WAVE, THE EIGHT OUT OF ITS GATE (the user, 25 Dec, of the entrance's film with four: "Even more of them", "yes this is it, but have it be 8 ninjas out the gate"). As in autumn's room (AUTUMN_ROOM): `u` beside the
+ *  gate's middle line, `back` m behind the room's middle, `through` where he passes the opening, `to` [beside, before the face] where he stops, `after` s from the opening. The four added to the first four are crowd (`fodder`) */
+export const SUMMER_ROW: readonly { id: number; u: number; back: number; through: number; to: P2; after: number; fodder?: true }[] = [
+  { id: 3092, u: -0.55, back: -0.5, through: -0.55, to: [-1, 6.6], after: 0.55 }, { id: 3093, u: 0.55, back: -0.5, through: 0.55, to: [1, 6.6], after: 0.65 },
+  { id: 3279, u: -0.55, back: 0.5, through: -0.55, to: [-2.6, 5.2], after: 0.85, fodder: true }, { id: 3280, u: 0.55, back: 0.5, through: 0.55, to: [2.6, 5.2], after: 0.95, fodder: true },
+  { id: 3090, u: -1.65, back: -0.5, through: -1.5, to: [-4, 3.9], after: 1.15 }, { id: 3091, u: 1.65, back: -0.5, through: 1.5, to: [4, 3.9], after: 1.25 },
+  { id: 3281, u: -1.65, back: 0.5, through: -1.5, to: [-5.4, 2.7], after: 1.45, fodder: true }, { id: 3282, u: 1.65, back: 0.5, through: 1.5, to: [5.4, 2.7], after: 1.55, fodder: true },
+];
+/** Summer's crowd on the finished level, or null if the garden is not built. */
+export function summerCrowd(level: Level): SiegeCrowd | null {
+  if (!level.solids.some((s) => s.tag === doorTag(2))) return null;
+  const up = palaceLift(level), ph = new PhysicsWorld(level), I = SIEGE_IDS, [TX, TZ] = P.tower.at, top = P.tower.platforms[2], [cx, cz] = top.at;
+  const ground = (x: number, z: number): Vec3 => ({ x, y: ph.groundHeight(x, z, P.floor + up + 1.2).y, z });
+  const hides = SIEGE_HIDES.map(({ id, at: [x, z], sign }): CrowdHide => {
+    const d = Math.hypot(TX - x, TZ - z);
+    return { id, at: ground(x, z), exit: ground(x + ((TX - x) / d) * 3, z + ((TZ - z) / d) * 3), maxAtOnce: 3, sign };
+  });
+  // (where they land beside him in the entrance; a step in from there they stand guard)
+  const guards = P.tower.leaps[2].reds.map(([x, z], i): CrowdPost => {
+    const d = Math.hypot(cx - x, cz - z), y = top.top + up, post = { x: x + ((cx - x) / d) * 0.8, y, z: z + ((cz - z) / d) * 0.8 };
+    return { id: I.guards[i], from: { x, y, z }, post, yaw: Math.atan2((P.mark.x0 + P.mark.x1) / 2 - post.x, (P.mark.z0 + P.mark.z1) / 2 - post.z) };
+  });
+  /** a platform, for feet on it: its floor counts, a leap over it too, the one below it not */
+  const on = (k: 1 | 2): Box3 => { const { at: [x, z], r, top: y } = P.tower.platforms[k]; return { min: { x: x - r, y: y + up - 0.5, z: z - r }, max: { x: x + r, y: y + up + 3, z: z + r } }; };
+  const siege = { reds: [...I.reds], bows: [...I.bows], whites: [...I.whites] }, back = { reds: [...I.back.reds], bows: [...I.back.bows], whites: [...I.back.whites] };
+  const leaps = P.tower.leaps.map(({ from, to }, i) => ({ low: { x: from[0], y: (i ? P.tower.platforms[i - 1].top : P.floor) + up, z: from[1] }, high: { x: to[0], y: P.tower.platforms[i].top + up, z: to[1] } }));
+  return {
+    mains: [3110, 3105], caster: 3105, guards, siege, hides, bowsFrom: [...BOWS_FROM], anywaySec: 35, maxAlive: 16, batch: 3,
+    refill: { ...back, ids: [...back.reds, ...back.bows, ...back.whites], for: [...siege.reds, ...siege.bows, ...siege.whites], from: [...BACK_FROM] },
+    leaps,
+    stand: { ...leaps[2].high },
+    hold: { min: { x: TX - 30, y: P.floor + up - 1, z: TZ - 40 }, max: { x: TX + 40, y: top.top + up + 10, z: TZ + 40 } },
+    top: on(2), terrace: on(1),
+    // (everywhere he can be in summer, the strip round its ground, the entrance's landing and a leap over the tower's top among it)
+    anywhere: { min: { x: P.bounds.x0 - 8, y: P.floor + up - 4, z: P.bounds.z0 - 8 }, max: { x: P.bounds.x1 + 8, y: top.top + up + 20, z: P.bounds.z1 + 20 } },
+  };
+}
+
+/** AUTUMN: HER WAVE, AND WHO COMES OUT FROM BEHIND IT (the user, 24 Dec: the Sorceress comes from behind the gate, rises and casts a wave of leaves, and her fighters "pour out from behind" it; the table is the Mechanics Lead's). `reds` and
+ *  `whites` wait behind the gate from the start; `next`, the second white, comes as the first has fallen: only one is up at a time, and the other would stand about in view. `second`: six reds in two groups through the same gate, BY THE FALLEN as in spring (`redsAt`: the first three as three of the first six are down, the next three as all six are), or both as the pagoda's four archers
+ *  are down; and three more, the third group, as nine of those twelve are, by the fallen alone (the Mechanics Lead ca4b2e20: twelve were the garden's smallest company, and nobody reached twelve attacks; if the bench finds the season too long or too hard, they go back first); and four more whites, each as the one before him has fallen, for one is up at a time and the others would stand about in view. Her wisps are the only refill (the game's `GardenWisps`). All but the four archers are fodder */
+export const AUTUMN_IDS = {
+  reds: [3108, 3109, ...run(3256, 4)], whites: [3106], next: 3107,
+  second: { reds: [run(3260, 3), run(3263, 3), run(3330, 3)], redsAt: [3, 6, 9], whites: run(3266, 4) },
+} as const;
+/** AUTUMN's GHOSTS RISE IN AUTUMN (the captain, 25 Dec): on the lawn before the pagoda, under its maples, out of the fallen leaves; not by the pond, not on winter's snow, not in the pagoda. The first three as her entrance is over, the
+ *  fourth is a place more. All within 10 m of the lawn's middle, at least 2 m from every trunk and 8 m from each other, so that they come from several sides. (The pond's shore keeps the plan's `wispsRise` for winter's hides) */
+export const AUTUMN_RISE: readonly P2[] = [[17.2, 853.8], [21.6, 845.6], [11.4, 847.6], [25.4, 855.4]];
+/** ... AND NOWHERE ELSE (the Mechanics Lead c700e691): the lawn east of the pagoda, the strip before it, the maple wood in the west. One with no place here in his picture waits. Clear of the balcony, of the lake (from z 863) and of winter's ground
+ *  (in the west from about z 855) */
+export const AUTUMN_GHOST_AREAS: readonly { x0: number; z0: number; x1: number; z1: number }[] = [{ x0: 10.5, z0: 833, x1: 28, z1: 858 }, { x0: -10.5, z0: 833, x1: 10.5, z1: 840.5 }, { x0: -28, z0: 833, x1: -10.5, z1: 850 }];
+/** beside the gate's middle line: where each stands in the room, in which of the two rows it has place for (`back`: m behind the middle), where he passes the opening, and [beside, before the face] where he stops, clear of the maple to the
+ *  east. The two in the middle of the front row run first: they are seen in the first crack */
+const AUTUMN_ROOM: readonly { u: number; back: number; through: number; to: P2 }[] = [
+  { u: -0.55, back: -0.5, through: -0.55, to: [-1.2, 5.2] }, { u: 0.55, back: -0.5, through: 0.55, to: [1.2, 5.2] }, { u: -1.65, back: -0.5, through: -1.5, to: [-3, 4.4] }, { u: 1.65, back: -0.5, through: 1.5, to: [2.3, 2.6] },
+  { u: -0.55, back: 0.5, through: -0.55, to: [-4.6, 3.2] }, { u: 0.55, back: 0.5, through: 0.55, to: [4.6, 1.4] }, { u: -1.65, back: 0.5, through: -1.5, to: [-6, 2.2] },
+];
+export interface AutumnCrowd { row: { id: number; u: number; back: number; through: number; to: P2; after: number }[]; reds: number[]; whites: number[]; next: number; second: { reds: number[][]; /** at how many fallen each of these groups comes: the first two of the first wave's `reds`, or as the pagoda's archers are down; the third of all twelve before it */ redsAt: number[]; whites: number[] }; hides: CrowdHide[]; maxAlive: number }
+/** Autumn's crowd on the finished level, or null if the garden is not built. */
+export function autumnCrowd(level: Level): AutumnCrowd | null {
+  if (!level.solids.some((s) => s.tag === doorTag(3))) return null;
+  const y = P.floor + palaceLift(level), D = doorPlaces().find((q) => q.group === 3)!, I = AUTUMN_IDS, ids = [...I.reds, ...I.whites];
+  return {
+    row: ids.map((id, i) => ({ id, ...AUTUMN_ROOM[i], after: i < 2 ? 0 : i < 4 ? 0.3 : i < 6 ? 0.6 : 1.2 })), reds: [...I.reds], whites: [...I.whites], next: I.next,
+    second: { reds: I.second.reds.map((g) => [...g]), redsAt: [...I.second.redsAt], whites: [...I.second.whites] },
+    hides: [{ id: 'autumn-door', at: { x: D.mid, y, z: (D.inside.z0 + D.inside.z1) / 2 }, exit: { x: D.mid, y, z: D.face + 4 }, maxAtOnce: 3, sign: 'door' }],
+    // (sixteen at once with her wisps, four of them at most: the runner does not count those, the game brings them)
+    maxAlive: 12,
+  };
+}

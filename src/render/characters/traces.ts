@@ -110,6 +110,14 @@ export class Traces {
     });
     this.mesh = new T.Mesh(g, material);
   }
+  reset() {
+    this.last = NaN;
+    this.mode = '';
+    this.strike = -1;
+    this.oldLength = this.oldYaw = this.progress = 0;
+    this.mesh.quaternion.identity();
+    this.mesh.material.uniforms.strength.value = 1;
+  }
   update(v: CharacterView, rig: Rig, root: T.Group, time: number, weight?: StrokeWeight) {
     const detail = weight ? weight.value : 1;
     const a = v.anim,

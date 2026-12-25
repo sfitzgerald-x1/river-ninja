@@ -77,7 +77,20 @@ describe('the new valley: its crests over every place he can stand', () => {
       }
       const landing = S.filter((n) => n.z >= L && n.x > -30 && n.x <= G.west && n.z < (n.x > 12 ? rockRow(n.x) - 1 : 690));
       const torii = (n: P) => / torii/.test(n.k);
-      check('the rock face', rock, landing.filter((n) => !torii(n)));
+      // (THE WINTER SHURIKEN PERCH #-3403 winter-find-top, 29.75 m across and 6.53 m under (14, 89.3, 684): Mechanics Lead ruling on
+      //  Movement Audit 5129d08fd — 0/9,000 crossed across alone (5k), standing (2k), and launched (2k); 0 enemies within 90 m; 0 cap
+      //  touches within 3.6 m of #5793's 89.70 m top, feet 3.81–4.80 m under top at closest approach. Pinned below by distance & height.)
+      const winterPerch = (n: P) => / winter-find-/.test(n.k);
+      check('the rock face', rock, landing.filter((n) => !torii(n) && !winterPerch(n)));
+      for (const n of landing.filter(winterPerch)) {
+        for (const [x, y, z] of rock) {
+          const d = Math.hypot(n.x - x, n.z - z);
+          if (d <= NEAR) {
+            expect(d, `winter-find-top distance to (${x}, ${z})`).toBeGreaterThanOrEqual(24.5);
+            expect(y - n.y, `winter-find-top height under (${x}, ${y.toFixed(1)}, ${z})`).toBeGreaterThanOrEqual(6.4);
+          }
+        }
+      }
       // (THE TORII on the road, 17 m off its open west end, is reported, not held to the rule: the journey's stables step makes its posts
       // shed him, and then no number is left here. The real player, with every ability, got onto the crest from it in none of the
       // movement audit's 42,000 tries)

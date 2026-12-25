@@ -232,6 +232,11 @@ export interface RayHit {
 const CELL = 4;
 /** Zone broad-phase cell (m): zones are few and large (rivers, groves, arenas) next to thousands of solids. */
 const ZONE_CELL = 8;
+/** River squares (m); how far from the origin water may lie for them, and how many may be visited to file a level's rivers.
+ *  A level past either has no squares: every river is asked for every point. */
+const WATER_CELL = 8;
+const WATER_FAR = 1e5;
+const WATER_MOST = 1 << 18;
 const UP = Object.freeze({ x: 0, y: 1, z: 0 });
 const EPS = 0.001;
 /** Max distance per collision sub-step (prevents tunnelling at parkour speeds). */
@@ -502,6 +507,25 @@ export class PhysicsWorld {
     return out;
   }
 
+  /** `groundHeight(x, z, fromY).y` for one of many points of a short stretch, the same to the bit: `near` holds, in its first `n` places, the solids of a
+   *  box round all of them over every height (queryInto), so the world is asked for them once and not at every point. Good for this step only. */
+  groundHeightAmong(near: readonly Solid[], n: number, x: number, z: number, fromY: number): number {
+    let best = this.terrain.height(x, z);
+    const limit = fromY + EPS;
+    if (n === 0 || limit <= best) return best;
+    const probe = this.groundProbe;
+    probe.min.x = x - 0.01;
+    probe.min.z = z - 0.01;
+    probe.max.x = x + 0.01;
+    probe.max.y = fromY;
+    probe.max.z = z + 0.01;
+    for (let i = 0; i < n; i++) {
+      const s = near[i];
+      if (s.box.max.y <= limit && s.box.max.y > best && solidOverlaps(s, probe)) best = s.box.max.y;
+    }
+    return best;
+  }
+
   /** Zones overlapping `b` (optionally of one kind), in level order. Broad-phase: an 8 m grid of zone indices, rebuilt
    *  lazily whenever `level.zones` is replaced or changes length (the ascent has ≈ 1,080 zones; a linear scan per query
    *  per actor per step showed). To edit a zone's bounds or reorder zones at runtime, REPLACE `level.zones` with a new
@@ -596,28 +620,122 @@ export class PhysicsWorld {
   }
 
   private readonly river = { dist: 0, halfWidth: 0, surfaceY: 0, along: 0 };
+  /** Per square that water can touch, river by river in level order: river index, how many segments, their indices ascending.
+   *  null: this level's rivers cannot be filed. */
+  private waterGrid: Map<number | string, number[]> | null = null;
+  /** What the squares were filed from. */
+  private waterOf: River[] | null = null;
+  private readonly waterKey: { r: River; points: River['points']; n: number; widths: number[]; m: number }[] = [];
 
   /** Water at x/z: surface height and depth (surface − terrain), or null when not in a river.
-   *  A hit fills and returns `out` if supplied, otherwise a fresh record. A miss leaves `out` untouched. */
+   *  A hit fills and returns `out` if supplied, otherwise a fresh record. A miss leaves `out` untouched.
+   *  Asks only the segments filed in the point's square. A new `level.rivers`, river, `points` or `widths` array, or another length of
+   *  one, is seen at once, and surfaces are read live; a point or width written IN PLACE has to be announced: `riversChanged`. */
   waterAt(x: number, z: number, out?: Partial<WaterHit>): WaterHit | null {
     const rivers = this.level.rivers;
-    for (let i = 0; i < rivers.length; i++) {
-      const r = rivers[i];
-      if (!riverReaches(r, x, z)) continue;
-      // no cached broad phase: River points / widths may be edited in place (contract), so every call reads them live
-      const s = riverSampleInto(r, x, z, this.river);
-      if (s && s.dist <= s.halfWidth) {
-        const depth = s.surfaceY - this.terrain.height(x, z);
-        if (depth > 0) {
-          if (!out) return { surfaceY: s.surfaceY, depth, river: r };
-          out.surfaceY = s.surfaceY;
-          out.depth = depth;
-          out.river = r;
-          return out as WaterHit;
-        }
+    if (!this.waterFiled(rivers)) this.fileRivers(rivers);
+    const grid = this.waterGrid;
+    if (!grid) {
+      for (let i = 0; i < rivers.length; i++) {
+        const r = rivers[i];
+        if (!riverReaches(r, x, z)) continue;
+        const hit = this.waterIn(r, riverSampleInto(r, x, z, this.river), x, z, out);
+        if (hit) return hit;
       }
+      return null;
+    }
+    if (!(Math.abs(x) <= WATER_FAR && Math.abs(z) <= WATER_FAR)) return null; // (NaN too)
+    const near = grid.get(this.key(Math.floor(x / WATER_CELL), Math.floor(z / WATER_CELL)));
+    if (!near) return null;
+    for (let k = 0; k < near.length; ) {
+      const r = rivers[near[k]], from = k + 2;
+      k = from + near[k + 1];
+      const hit = this.waterIn(r, riverSampleInto(r, x, z, this.river, near, from, k), x, z, out);
+      if (hit) return hit;
     }
     return null;
+  }
+
+  /** Call after writing a river's point or width in place (`points[i].x = …`, `widths[i] = …`). */
+  riversChanged(): void {
+    this.waterOf = null;
+  }
+
+  private waterIn(r: River, s: { dist: number; halfWidth: number; surfaceY: number } | null, x: number, z: number, out?: Partial<WaterHit>): WaterHit | null {
+    if (!s || !(s.dist <= s.halfWidth)) return null;
+    const depth = s.surfaceY - this.terrain.height(x, z);
+    if (!(depth > 0)) return null;
+    if (!out) return { surfaceY: s.surfaceY, depth, river: r };
+    out.surfaceY = s.surfaceY;
+    out.depth = depth;
+    out.river = r;
+    return out as WaterHit;
+  }
+
+  /** Are the squares those of these rivers? */
+  private waterFiled(rivers: River[]): boolean {
+    const key = this.waterKey;
+    if (this.waterOf !== rivers || key.length !== rivers.length) return false;
+    for (let i = 0; i < key.length; i++) {
+      const o = key[i], r = rivers[i];
+      if (o.r !== r || o.points !== r.points || o.n !== r.points.length || o.widths !== r.widths || o.m !== r.widths.length) return false;
+    }
+    return true;
+  }
+
+  private fileRivers(rivers: River[]): void {
+    this.waterKey.length = 0;
+    for (const r of rivers) this.waterKey.push({ r, points: r.points, n: r.points.length, widths: r.widths, m: r.widths.length });
+    this.waterOf = rivers;
+    this.waterGrid = null;
+    const grid = new Map<number | string, number[]>();
+    const at = (v: number) => Math.floor(v / WATER_CELL);
+    let visits = 0;
+    for (let ri = 0; ri < rivers.length; ri++) {
+      const { points: p, widths: w } = rivers[ri], n = p.length - 1;
+      if (n < 1) continue;
+      let most = 0;
+      for (let i = 0; i <= n; i++) most = Math.max(most, w[i] / 2 + 0.01);
+      for (const q of p) if (!(Math.abs(q.x) + most <= WATER_FAR && Math.abs(q.y) + most <= WATER_FAR)) return;
+      /** Every square of segment i's box, wider by h. false: too many. */
+      const squares = (i: number, h: number, each: (k: number | string, cx: number, cz: number) => void): boolean => {
+        const a = p[i], b = p[i + 1];
+        const x0 = at(Math.min(a.x, b.x) - h), x1 = at(Math.max(a.x, b.x) + h), z0 = at(Math.min(a.y, b.y) - h), z1 = at(Math.max(a.y, b.y) + h);
+        if (x1 < x0 || z1 < z0) return true; // (a width below zero)
+        if ((visits += (x1 - x0 + 1) * (z1 - z0 + 1)) > WATER_MOST) return false;
+        for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) each(this.key(cx, cz), cx, cz);
+        return true;
+      };
+      // how far off this river's water can come from, for each square it can touch: the widest of the segments reaching it (riverReaches' box)
+      const reach = new Map<number | string, number>();
+      for (let i = 0; i < n; i++) {
+        const h = Math.max(w[i], w[i + 1]) / 2 + 0.01;
+        if (!squares(i, h, (k) => void reach.set(k, Math.max(reach.get(k) ?? h, h)))) return;
+      }
+      // the NEAREST segment decides, wide or narrow: a square holds every segment as near as that, not only those that reach it
+      const mine = new Map<number | string, number[]>();
+      for (let i = 0; i < n; i++) {
+        const a = p[i], b = p[i + 1];
+        const ok = squares(i, most, (k, cx, cz) => {
+          const h = reach.get(k);
+          if (h === undefined) return;
+          const dx = Math.max(0, Math.min(a.x, b.x) - (cx + 1) * WATER_CELL, cx * WATER_CELL - Math.max(a.x, b.x));
+          const dz = Math.max(0, Math.min(a.y, b.y) - (cz + 1) * WATER_CELL, cz * WATER_CELL - Math.max(a.y, b.y));
+          if (dx * dx + dz * dz > h * h) return;
+          const list = mine.get(k);
+          if (list) list.push(i);
+          else mine.set(k, [i]);
+        });
+        if (!ok) return;
+      }
+      for (const [k, list] of mine) {
+        let all = grid.get(k);
+        if (!all) grid.set(k, (all = []));
+        all.push(ri, list.length);
+        for (const i of list) all.push(i);
+      }
+    }
+    this.waterGrid = grid;
   }
 
   /**
@@ -1448,7 +1566,7 @@ export function riverSample(r: River, x: number, z: number): { dist: number; hal
 }
 
 /** Can any segment of `r` reach x / z? Its box, wider by its larger end half-width (+ 1 cm): water never lies farther out. Read live on
- *  every call, nothing is kept: a river's points and widths may be edited in place. */
+ *  every call, nothing is kept. Only for a level whose rivers have no squares (`PhysicsWorld.waterGrid`). */
 function riverReaches(r: River, x: number, z: number): boolean {
   const p = r.points, w = r.widths;
   for (let i = 0; i < p.length - 1; i++) {
@@ -1458,8 +1576,11 @@ function riverReaches(r: River, x: number, z: number): boolean {
   return false;
 }
 
-/** riverSample into `out` (returned), or null: no per-segment result objects. */
-export function riverSampleInto<T extends { dist: number; halfWidth: number; surfaceY: number; along: number }>(r: River, x: number, z: number, out: T): T | null {
+/** riverSample into `out` (returned), or null: no per-segment result objects. With `segs`: only the segments segs[from] … segs[to - 1]
+ *  (`along` is then without meaning). */
+export function riverSampleInto<T extends { dist: number; halfWidth: number; surfaceY: number; along: number }>(
+  r: River, x: number, z: number, out: T, segs?: readonly number[], from = 0, to = r.points.length - 1,
+): T | null {
   // nearest segment tracked in scalars (one result object per call at most; was one per closer segment). The winner is
   // the segment main's loop picks with the engine's Math.hypot and a strict `<` (equidistant segments: the first), but
   // the builtin (a boxed result: ~860 KiB per sim step on the journey, 22 rivers / 450 segments per waterAt) is called
@@ -1477,7 +1598,8 @@ export function riverSampleInto<T extends { dist: number; halfWidth: number; sur
   let bSurf = 0;
   let bAlong = 0;
   let acc = 0;
-  for (let i = 0; i < r.points.length - 1; i++) {
+  for (let k = from; k < to; k++) {
+    const i = segs ? segs[k] : k;
     const a = r.points[i];
     const b = r.points[i + 1];
     const ex = b.x - a.x;
