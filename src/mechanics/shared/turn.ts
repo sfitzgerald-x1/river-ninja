@@ -24,6 +24,9 @@ export interface TurnSpec {
   pressing?: { max: number; within: number };
   /** Two lanes instead of one. Absent = one. */
   lanes?: TurnLanes;
+  /** (lull) s the fight may go with nobody's warning open while a member who says he only `rests` is there: then the one who has rested longest is
+   *  `called`. Absent: nobody is ever called, and every answer is what it was. */
+  lull?: number;
 }
 export interface TurnLanes {
   /** the members (ids) whose attacks go in the far lane; everyone else's go in the blades' */
@@ -66,6 +69,8 @@ export const TURN = {
   behindWarningSec: 0.8,
   /** s between two first attacks begun from outside his picture without that wait (ask's `arriving`): not a volley from his back */
   arrivalEverySec: 4.0,
+  /** (lull) s one who is called may keep the call without beginning, before it passes to the next. */
+  callFor: 0.3,
 } as const;
 
 const EPS = 1e-9;
@@ -161,6 +166,12 @@ export class SharedTurn {
   private begun = new Set<number>();
   /** (ask's `arriving`) when the last attack began that came from outside his picture without the wait */
   private arrivedAt = -Infinity;
+  /** (lull) who says he is awake, in reach and only resting, since when, and the step he last said so */
+  private readonly resting = new Map<number, { since: number; last: number }>();
+  /** (lull) when the last attack of either lane was over */
+  private overAll = -Infinity;
+  /** (lull) who is called, and since when; null: nobody. Settled once a step, from the step before. */
+  private call: { id: number; since: number } | null = null;
 
   constructor(readonly spec: TurnSpec) {
     const l = spec.lanes;
@@ -458,6 +469,8 @@ export class SharedTurn {
       this.far.letAt = null;
     }
     this.stats.turns++;
+    this.call = null;
+    this.resting.delete(id);
     if (this.opening) Object.assign(this.opening, { first: null, longest: false });
   }
 
@@ -468,6 +481,9 @@ export class SharedTurn {
     const loosed = now >= h.due - EPS;
     lane.freeAt = now + (loosed && this.far?.lane === lane ? this.far.gap : this.spec.gap);
     if (loosed) {
+    lane.freeAt = now + Math.min(this.spec.gap, this.spec.lull ?? Infinity); // (lull: the pause never makes the fight wait longer than that)
+    this.overAll = Math.max(this.overAll, now);
+    if (now >= h.due - EPS) {
       lane.overAt = now; // (called off before that, it has hit nobody)
       lane.overBy = id;
     }
@@ -483,6 +499,8 @@ export class SharedTurn {
     this.places.delete(id);
     this.begun.delete(id); // (should the id come back, it arrives anew)
     this.unnext(id);
+    this.resting.delete(id);
+    if (this.call?.id === id) this.call = null;
   }
 
   /** `dist`: his distance from the player now. */
@@ -560,6 +578,51 @@ export class SharedTurn {
     for (const [id, p] of this.places) if (now - p.last > 2 * FIXED_DT + EPS && !this.holds(id)) this.places.delete(id);
     this.blades.next = this.pick(this.blades, now, before);
     if (this.far) this.far.lane.next = this.pick(this.far.lane, now, before);
+    this.call = this.pickCall(now);
+  }
+  /** (lull) `id` is awake, in reach of the player, past the recovery of his last attack and only resting: he would attack if told to. Said in every step
+   *  in which it is so; `since`: since when. It asks for nothing and stops nobody. Without `lull` it does nothing. */
+  rests(id: number, now: number, since: number): void {
+    if (this.spec.lull === undefined) return;
+    this.step(now);
+    const r = this.resting.get(id);
+    // (one the call has passed over keeps the later time: he does not win it back by naming an older one)
+    this.resting.set(id, { since: r ? Math.max(r.since, since) : since, last: now });
+  }
+  /** (lull) Is `id` called: has the fight gone `lull` s with nobody's warning open, and is he the one who has rested longest? Then he ends his rest and
+   *  asks as ever, with his whole warning; if he has not begun within TURN.callFor the call passes on. False without `lull`. */
+  called(id: number, now: number): boolean {
+    if (this.spec.lull === undefined) return false;
+    this.step(now);
+    return this.call?.id === id;
+  }
+  /** (lull) Whom the fight calls in this step: nobody while a warning is open or somebody who asked may begin; else, once `lull` s have gone by since the
+   *  last attack was over (or since somebody has rested, if that is later), the one who has rested longest, those in the player's picture first. */
+  private pickCall(now: number): { id: number; since: number } | null {
+    const lull = this.spec.lull;
+    if (lull === undefined) return null;
+    for (const [id, r] of this.resting) if (now - r.last > 2 * FIXED_DT + EPS) this.resting.delete(id);
+    if (this.pausedAt !== null || now < this.quietTo - EPS || (this.opening && now < this.opening.quietTo - EPS) || this.waving(now)) return null;
+    if (this.blades.holder || this.far?.lane.holder || this.blades.next !== null || (this.far && this.far.lane.next !== null)) return null;
+    let c = this.call;
+    if (c && (!this.resting.has(c.id) || this.isHeld(c.id, now))) c = null;
+    if (c && now - c.since > TURN.callFor + EPS) {
+      this.resting.get(c.id)!.since = now; // (he had the call and did not begin: to the back)
+      c = null;
+    }
+    if (c) return c;
+    let best: number | null = null, bestSince = Infinity, first = Infinity;
+    for (const [id, r] of this.resting) {
+      if (this.isHeld(id, now)) continue;
+      first = Math.min(first, r.since);
+      const out = this.fodderOut.has(id), bestOut = best !== null && this.fodderOut.has(best);
+      if (best === null || (out !== bestOut ? !out : r.since < bestSince - EPS || (Math.abs(r.since - bestSince) <= EPS && id < best))) {
+        best = id;
+        bestSince = r.since;
+      }
+    }
+    if (best === null) return null;
+    return now - Math.max(this.overAll, this.quietTo, first) >= lull - EPS ? { id: best, since: now } : null;
   }
   private overrun(lane: Lane, now: number): void {
     if (!lane.holder || now <= lane.holder.latest + EPS) return;
