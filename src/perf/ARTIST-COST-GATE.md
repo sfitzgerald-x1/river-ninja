@@ -14,7 +14,8 @@ Every visible change (new look, slope woods, garden, seasonal art, VFX, characte
 # Clockless download-size gate (runs in CI, zero timing flake):
 npm run build && node src/perf/costGate.mjs --dist dist --skip-browser
 
-# Full artist cost card against a local preview server:
+# Full artist cost card against a local preview server (the shipped build leaves pages/perf.html out: build with
+# RN_POC_PAGES=1 for this; the size numbers then include the test pages, so take those from the plain build above):
 PERF_BASE=http://127.0.0.1:<your-port>/ node src/perf/costGate.mjs --dist dist --views start,cherry,kfort,mden
 
 # Alternating A/B/A/B x 3 pairs for AAA look / post effects:

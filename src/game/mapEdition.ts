@@ -87,6 +87,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // the Mourners' graveyard: knight 7712, white assassin 7713, ronin 7714, sorcerer 7715, and 3-life wraith 7716
     changed: { groups: [7701] },
   },
+  {
+    edition: 11,
+    news: 'A tall stone watchtower now rises in the autumn river basin below the waterfall, guarded by a ninja camp, six lookout pairs, a ronin and a sorcerer around a heart well.',
+    // the Watch (fourth wellspring): camp reds 2140-2143, 6 bay archers 2144-2149 & reds 2150-2155, top-deck ronin 2156 & sorcerer 2157 (group 245)
+    changed: { groups: [245], ids: [[2140, 2157]] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */

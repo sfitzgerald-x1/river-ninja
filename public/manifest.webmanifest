@@ -2,7 +2,7 @@
   "name": "River Ninja",
   "short_name": "River Ninja",
   "description": "One life. Four bosses. Fight your way up the valley.",
-  "start_url": "./game.html",
+  "start_url": "./",
   "scope": "./",
   "display": "fullscreen",
   "display_override": ["fullscreen", "standalone"],
