@@ -1925,6 +1925,15 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.deckStillFor = 0;
     } else this.deckStillFor += ctx.dt;
 
+    // (Lead 126e337f item 2) If holding a heading into a parapet/post (vel < 0.3) for >= 0.6 s, drop cruise and glide on a fresh bearing!
+    if (this.heading && Math.hypot(this.vel.x, this.vel.z) < 0.3) {
+      this.deckBlockedFor += ctx.dt;
+      if (this.deckBlockedFor >= 0.6 - 1e-6) {
+        this.deckBlockedFor = 0;
+        this.deckCruiseUntil = -Infinity;
+        if (this.deckGlide(ctx, P)) return true;
+      }
+    } else this.deckBlockedFor = 0;
     // Continue an active gallery cruise leg if clear and still moving away from anchor
     if (ctx.time < this.deckCruiseUntil && this.heading && (this.deckCruiseUntil - ctx.time > 0.7 || Math.hypot(this.vel.x, this.vel.z) >= 1.0) && G.reach(ctx, this.pos, this.heading, 1.0) >= 1.0 - 1e-6) {
       this.go(this.heading, SORCERER.fly * 0.85);
@@ -1975,6 +1984,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       return false;
     }
     this.deckRelocFor += ctx.dt;
+    if (this.deckRelocFor >= 2.5 - 1e-6) {
+      this.deckCastSpot = null;
+      this.deckRelocFor = 0;
+      return false;
+    }
     const G = this.ground!;
     let best: { x: number; z: number } | null = null;
     let bestScore = -Infinity;
@@ -2478,6 +2492,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   /** (Lead c52c6a2b, deckY only) Where he last cast; must move >= 3 m along his floor (or warp) before beginning the next charge. */
   private deckCastSpot: Vec3 | null = null;
   private deckRelocFor = 0;
+  /** (Lead 126e337f, deckY only) s blocked (vel < 0.3) while holding a heading -> pick fresh deckGlide bearing at 0.6 s. */
+  private deckBlockedFor = 0;
   private deckCruiseUntil = -Infinity;
   private footing = -Infinity;
   private raised = 0;
