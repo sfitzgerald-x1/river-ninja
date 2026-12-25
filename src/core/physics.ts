@@ -458,7 +458,9 @@ export class PhysicsWorld {
 
   /** Is this box free of solids and above the terrain? */
   isFree(b: Box3): boolean {
-    if (this.anyOverlap(b)) return false;
+    return !this.anyOverlap(b) && this.overTerrain(b);
+  }
+  private overTerrain(b: Box3): boolean {
     // Terrain clearance uses the SAME footprint as groundUnder (centre + corners at 0.9 of the half-width), so a body
     // resting on a slope at its support height is free there (snap-down and stand-up checks rely on this).
     const t = this.terrain;
@@ -509,8 +511,9 @@ export class PhysicsWorld {
 
   /** `groundHeight(x, z, fromY).y` for one of many points of a short stretch, the same to the bit: `near` holds, in its first `n` places, the solids of a
    *  box round all of them over every height (queryInto), so the world is asked for them once and not at every point. Good for this step only. */
-  groundHeightAmong(near: readonly Solid[], n: number, x: number, z: number, fromY: number): number {
+  groundHeightAmong(near: readonly Solid[], n: number, x: number, z: number, fromY: number, out?: { solid: Solid | null }): number {
     let best = this.terrain.height(x, z);
+    if (out) out.solid = null;
     const limit = fromY + EPS;
     if (n === 0 || limit <= best) return best;
     const probe = this.groundProbe;
@@ -521,9 +524,18 @@ export class PhysicsWorld {
     probe.max.z = z + 0.01;
     for (let i = 0; i < n; i++) {
       const s = near[i];
-      if (s.box.max.y <= limit && s.box.max.y > best && solidOverlaps(s, probe)) best = s.box.max.y;
+      if (s.box.max.y <= limit && s.box.max.y > best && solidOverlaps(s, probe)) {
+        best = s.box.max.y;
+        if (out) out.solid = s;
+      }
     }
     return best;
+  }
+
+  /** `isFree(b)` from solids fetched beforehand, as in groundHeightAmong: `near` holds, in its first `n` places, all that can touch `b`. */
+  isFreeAmong(near: readonly Solid[], n: number, b: Box3): boolean {
+    for (let i = 0; i < n; i++) if (solidOverlaps(near[i], b)) return false;
+    return this.overTerrain(b);
   }
 
   /** Zones overlapping `b` (optionally of one kind), in level order. Broad-phase: an 8 m grid of zone indices, rebuilt
