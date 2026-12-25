@@ -3,12 +3,15 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadLibrary, type Library } from './library';
 
 let library: Library;
+const durations: Record<string, Record<string, number>> = {};
 beforeAll(async () => {
   // Test the actual runtime GLBs; only replace the browser transport.
   const fs = await import('node:' + 'fs/promises');
   vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockImplementation(async (url) => {
     const bytes: Uint8Array = await fs.readFile('public' + url);
-    return new GLTFLoader().parseAsync(new Uint8Array(bytes).buffer, '');
+    const gltf = await new GLTFLoader().parseAsync(new Uint8Array(bytes).buffer, '');
+    durations[url.split('/').pop()!] = Object.fromEntries(gltf.animations.map(c => [c.name, +c.duration.toFixed(3)]));
+    return gltf;
   });
   library = await loadLibrary();
 });
@@ -96,7 +99,7 @@ it('dyes only matching garden leaders and clears a reused actor on a paused redr
   }
 });
 
-it('shares the garden jacket palette across blades and archers without dyeing outsiders or the white assassin', async () => {
+it('shares the garden jacket palette across blades, archers and phantoms without dyeing outsiders or the white assassin', async () => {
   const renderer = new InkCharacterRenderer();
   renderer.init(new T.Scene());
   await renderer.ready;
@@ -104,6 +107,7 @@ it('shares the garden jacket palette across blades and archers without dyeing ou
   const troops = (['spring', 'summer', 'autumn', 'winter'] as const).flatMap((gardenSeason, i) => [
     { ...ninja, id: 30 + i * 2, gardenSeason },
     { ...ninja, id: 31 + i * 2, gardenSeason, ninjaClass: 'archer' as const },
+    { ...ninja, id: 50 + i, gardenSeason, ninjaClass: 'phantom' as const },
   ]);
   const others = [
     { ...ninja, id: 41 }, { ...ninja, id: 42, ninjaClass: 'archer' as const },
@@ -116,11 +120,23 @@ it('shares the garden jacket palette across blades and archers without dyeing ou
   const dye = (v: CharacterView) => actor(v)['coats'][0].uniforms.gardenDye.value;
   try {
     renderer.sync(cast, FIXED_DT, 1);
-    expect(cast.map(dye)).toEqual([-1, -1, -2, -2, -3, -3, -4, -4, 0, 0, 0, 2, 0]);
+    expect(cast.map(dye)).toEqual([-1, -1, -1, -2, -2, -2, -3, -3, -3, -4, -4, -4, 0, 0, 0, 2, 0]);
     const materials = troops.map(v => actor(v)['coats'][0]);
     for (const v of troops) {
       expect(actor(v)['snowPool']).toBeUndefined();
       for (const m of actor(v)['coats']) expect(m.uniforms.gardenDye.value).toBe(dye(v));
+    }
+    const phantoms = troops.filter(v => v.ninjaClass === 'phantom');
+    for (const presence of [.6, 0, .4, 1]) {
+      renderer.sync(troops.map(v => v.ninjaClass === 'phantom'
+        ? { ...v, anim: 'portal' as const, presence, telegraph: presence === .4 ? 'leap' as const : undefined } : v), 0, 1);
+      expect(phantoms.map(dye)).toEqual([-1, -2, -3, -4]);
+      for (const v of phantoms) {
+        const u = actor(v)['coats'][0].uniforms;
+        expect(u.phantom.value).toBe(1);
+        expect(u.snowAssassin.value).toBe(0);
+        expect(u.snowArrival.value).toBe(0);
+      }
     }
     renderer.sync(troops.map(v => ({ ...v, gardenSeason: undefined })), 0, 1);
     troops.forEach((v, i) => {
@@ -3257,12 +3273,35 @@ describe('3D character renderer', () => {
     scarf.update(v, neck, 0, 0, 3);
     expect(scarf.points).toEqual(old);
   });
+  it('publishes the duration of each shipped clip in the correct UAL file', async () => {
+    const fs = await import('node:' + 'fs/promises');
+    expect(durations).toEqual(JSON.parse(await fs.readFile('public/models/clips.json', 'utf8')));
+  });
+  it('ships every named UAL clip, including both sides of wall runs and jumps', () => {
+    // The selectors use capitalized UAL literals, lowercase action names and one capitalized bone (Head).
+    // Match whole strings: Jump_Start, for example, is not a reference to NinjaJump_Start or vice versa.
+    const selectors = import.meta.glob<string>(
+      ['./pose.ts', './contacts.ts', './fall.ts', './wandererPose.ts', './library.ts', '../../poc/world-art/swatch.ts'],
+      { query: '?raw', import: 'default', eager: true },
+    );
+    const required = new Set<string>();
+    for (const source of Object.values(selectors)) {
+      for (const [, name] of source.matchAll(/['"`]([A-Z][a-z]\w*[a-zA-Z0-9])['"`]/g)) {
+        if (name !== 'Head') required.add(name);
+      }
+    }
+    // Ask the actual selector for the names built at runtime rather than duplicating its templates.
+    const rig = new Rig(library, 'player');
+    for (const anim of ['wallRun', 'wallJump'] as const) {
+      for (const right of [false, true]) required.add(rig['choose']({ ...hero(), anim }, right));
+    }
+    rig.dispose();
+    expect([...required].sort()).toEqual([...library.clips.keys()].sort());
+    expect(library.clips.size).toBe(53);
+  });
   it('shares UAL tracks but isolates mixers, skinning, and progress on concurrent strikes', () => {
     const a = new Rig(library, 'player'),
       b = new Rig(library, 'ninja');
-    expect(library.clips.size).toBe(96);
-    expect(library.clips.has('GroundSit_Idle_Loop')).toBe(true);
-    expect(library.clips.has('GroundSit_Exit')).toBe(true);
     expect(a.body.skeleton).not.toBe(b.body.skeleton);
     expect(a.body.skeleton.bones[0]).not.toBe(b.body.skeleton.bones[0]);
     expect(a.mixer).not.toBe(b.mixer);

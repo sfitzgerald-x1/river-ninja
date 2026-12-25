@@ -25,7 +25,7 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, ProjectileLike, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { angleDiff, boxContains, clamp, dist3, distXZ, forwardFromYaw, norm3, rightFromYaw, Rng, sub3, wrapAngle } from '../../core/math';
+import { angleDiff, boxContains, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, rightFromYaw, Rng, sub3, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { PRESSURE, turnsInUse } from '../archer/pressure';
 import { shotBookFor } from '../archer/shots';
@@ -48,6 +48,7 @@ import { chestOf, leadPoint, yawToward } from '../shared/targeting';
 import { TURN } from '../shared/turn';
 import { ARCHER, COMBAT, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
 import { WANDERER as W, WANDERER_AI as AI, WANDERER_ROW as ROW } from './tuning';
+import { stairWish, WANDERER_LEAP, WandererLeaper, wandererMarksFor, type WandererLeapHost } from './leap';
 
 const R = W.radius;
 const H = W.height;
@@ -224,6 +225,8 @@ export class WandererActor implements EnemyActor {
   private planner: GroundPlanner | null = null;
   private plan: { goal: Vec3; path: Vec3[] | null; at: number; whole: boolean } | null = null;
   private planGen = 0;
+  /** (Battle.wandererLeaps) two-floor stair walker & marked-break leaper; null for every other wanderer. */
+  private leaper: WandererLeaper | null = null;
   private unreachable = 0;
   /** Where the player has been standing (see `unreachable`). */
   private perch: Vec3 | null = null;
@@ -377,7 +380,7 @@ export class WandererActor implements EnemyActor {
   }
   /** What a light blow from the front meets now. */
   guard(): 'deflect' | 'open' {
-    if (this.entrance || !this.alive() || this.aware !== 'alert' || this.flourish > 0 || (!this.grounded && this.action !== 'leap' && !this.hop) || this.chase) return 'open';
+    if (this.entrance || !this.alive() || this.aware !== 'alert' || this.flourish > 0 || this.leaper?.inMotion() || (!this.grounded && this.action !== 'leap' && !this.hop) || this.chase) return 'open';
     // between attacks, stepping back out of one — and behind the blade as he winds up his ANSWER to a masher, or anything while WARY
     return this.action === 'none' || this.action === 'block' || this.action === 'leap' || this.action === 'skid' || this.shielded() || (this.action === 'cutTell' && this.answering) || (this.action === 'drawTell' && this.wary) ? 'deflect' : 'open';
   }
@@ -526,6 +529,7 @@ export class WandererActor implements EnemyActor {
   }
   private becomeUnaware(ctx: SimContext): void {
     if (this.telling()) this.dropAttack();
+    this.leaper?.reset();
     this.chase = null;
     this.mine()?.release(this.id);
     this.meter = 0;
@@ -547,6 +551,7 @@ export class WandererActor implements EnemyActor {
   /** The player died: the fight is forgotten, he walks home and keeps his damage. */
   private playerDown(ctx: SimContext): void {
     if (!this.isOpen()) this.dropAttack();
+    this.leaper?.reset();
     this.cutThrown();
     this.shoutIn = null;
     this.lastKnown = null;
@@ -718,8 +723,10 @@ export class WandererActor implements EnemyActor {
     if (!p || !p.alive()) return done;
     this.becomeAlert(ctx, 'hit', byPlayer && distXZ(p.pos, this.pos) <= AI.hitRevealRange ? p.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
     if (isBurnTick(hit)) return done;
+    const hitInCrouch = r.damage > 0 && !!this.leaper?.crouching();
+    if (hitInCrouch) this.leaper!.cancelWindup();
     if (byPlayer && !this.cover && this.beyond(ctx, p.pos) && (isThrownHit(hit) || hit.kind === 'fire')) this.cover = { from: { ...p.pos }, until: ctx.time + W.cover.memory, spot: null, next: 0, bad: [], clear: 0 };
-    if (unseen) {
+    if (unseen && !hitInCrouch) {
       this.ghost = 0;
       // (into a stagger, on the ground, in a strike already under way: it only hurts)
       if (this.action === 'stagger' || this.action === 'down' || this.action === 'getUp' || this.striking() || (this.telling() && this.committed())) return done;
@@ -865,6 +872,7 @@ export class WandererActor implements EnemyActor {
   }
   private die(silent: boolean, hit: HitInfo | null): void {
     this.dropAttack();
+    this.leaper?.reset();
     this.dead = true;
     this.assassinated = silent;
     this.deadTime = 0;
@@ -1282,6 +1290,21 @@ export class WandererActor implements EnemyActor {
     if (this.shoutIn !== null && (this.shoutIn -= dt) <= 0) this.shout(ctx);
     this.dodgeBolt(ctx);
     if (this.action !== 'none' || this.fury || this.hop) this.path = null;
+    const marks = wandererMarksFor(ctx, this.groupId, this.id);
+    if (this.leaper?.inMotion()) {
+      const canGo = this.action === 'none' && !this.keeps && !this.aside && this.respect.state() === 'none' && !this.fury && playerAlive && this.aware === 'alert';
+      this.leaper.stepMotion(ctx, this.leapHost(), canGo, marks);
+      if (this.leaper.airborne()) {
+        this.yaw = dampAngle(this.yaw, this.wantYaw, 12, dt);
+        this.refreshAnim();
+        this.tickAnim(ctx.time, dt);
+        return;
+      }
+      this.integrate(ctx);
+      this.refreshAnim();
+      this.tickAnim(ctx.time, dt);
+      return;
+    }
     if (this.action !== 'none') this.runAction(ctx);
     else if (this.keeps && playerAlive) this.keepPost(ctx, ctx.player!);
     else if (this.aside && playerAlive) this.goAside(ctx, this.whereHe(ctx) ?? this.lastKnown ?? this.pos);
@@ -1291,7 +1314,20 @@ export class WandererActor implements EnemyActor {
     } else if (this.cover && this.keepCover(ctx)) this.waiting = true;
     else if (this.aware === 'unaware') this.idle(ctx);
     else if (this.aware === 'suspicious') this.investigate(ctx);
-    else if (this.aware === 'searching') this.search(ctx);
+    else if (marks && playerAlive && !isPhased(ctx.player!) && !this.keeps && !this.aside && this.respect.state() === 'none' && !this.fury
+      && (this.leaper ??= new WandererLeaper()).stepChase(ctx, this.leapHost(), marks, ctx.player!.pos)) {
+      if (this.aware !== 'alert') this.becomeAlert(ctx, 'group', ctx.player!.pos);
+      this.sinceSeen = 0;
+      this.helplessFor = 0;
+      this.unreachable = 0;
+      this.mine()?.release(this.id);
+    } else if (marks && playerAlive && !isPhased(ctx.player!) && !this.keeps && !this.aside && this.respect.state() === 'none' && !this.fury
+      && this.leaper?.holdingUnstandable()) {
+      if (this.aware !== 'alert') this.becomeAlert(ctx, 'group', ctx.player!.pos);
+      this.sinceSeen = 0;
+      this.helplessFor = 0;
+      this.combat(ctx);
+    } else if (this.aware === 'searching') this.search(ctx);
     else this.combat(ctx);
     if (this.action !== 'lunge' && this.action !== 'leap') this.integrate(ctx);
     if (this.isOpen()) this.openT += dt;
@@ -1384,8 +1420,18 @@ export class WandererActor implements EnemyActor {
     this.decideIn -= ctx.dt;
     this.waiting = false;
     // (nor does he run after a BERSERK player he has lost sight of: he holds off from where he last knew him)
+    const holdNear = this.leaper?.holdingUnstandable() ?? null;
+    if (holdNear) {
+      this.helplessFor = 0;
+      this.perch = { ...holdNear.at };
+      this.unreachable = Math.max(this.unreachable, ctx.time - holdNear.since);
+    }
     const at = this.target(ctx) ?? (this.respect.state() !== 'none' ? this.lastKnown : null);
     if (!at) {
+      if (holdNear) {
+        this.wantYaw = yawToward(this.pos, holdNear.at);
+        return;
+      }
       this.mine()?.release(this.id);
       if (this.lastKnown && this.offGround(ctx, this.lastKnown)) this.letGo(ctx, this.lastKnown);
       else if (this.lastKnown) this.go(ctx, this.lastKnown, W.chaseSpeed, this.mayClose ? 0.8 : Math.max(0.8, this.offAt(ctx) + 1)); // (no place near him: he looks from outside)
@@ -1393,7 +1439,7 @@ export class WandererActor implements EnemyActor {
     }
     const d = distXZ(this.pos, at);
     const level = Math.abs(at.y - this.pos.y) <= AI.sameLevel;
-    this.helplessFor = this.seen && this.helpless(ctx, at) ? this.helplessFor + ctx.dt : 0;
+    this.helplessFor = !holdNear && this.seen && this.helpless(ctx, at) ? this.helplessFor + ctx.dt : 0;
     if (this.helplessFor >= (this.beyond(ctx, at) ? W.chase.edge : W.cover.after)) {
       this.chase = null;
       this.cover = { from: { ...at }, until: ctx.time + W.cover.memory, spot: null, next: 0, bad: [], clear: 0 };
@@ -1444,6 +1490,10 @@ export class WandererActor implements EnemyActor {
           if (!this.squad?.turn) this.decideIn = 0.1; // the squad's slot or token is taken: ask again shortly
         }
       }
+    }
+    if (holdNear) {
+      this.wantYaw = want;
+      return;
     }
     if (spot) {
       this.standBy(ctx, at, d, spot);
@@ -1892,7 +1942,12 @@ export class WandererActor implements EnemyActor {
   }
   /** Does the player get a warning of a THROW? He sees him, or the HUD's arrow at the edge of the screen shows for certain. */
   private warned(ctx: SimContext): boolean {
-    return this.wholeInView(ctx) || (this.offPicture(ctx) && this.markSure(ctx));
+    if (this.wholeInView(ctx) || (this.offPicture(ctx) && this.markSure(ctx))) return true;
+    if (this.leaper?.holdingUnstandable()) {
+      const c = this.lens(ctx);
+      if (c && !this.offPicture(ctx) && ctx.physics.lineOfSight(c.eye, chestOf(this))) return true;
+    }
+    return false;
   }
   /** OUT OF THE PICTURE, as the HUD's arrow goes by it (vfx/offscreen.ts): his chest is outside it, hidden or not. By 3 % at least: at
    *  the border the arrow may be off already. */
@@ -2469,11 +2524,12 @@ export class WandererActor implements EnemyActor {
   }
   private startThrow(ctx: SimContext): boolean {
     const p = ctx.player!;
-    if (!this.myTurn(ctx, W.flee.tell) || !this.squad!.requestThrow(this.id)) return false;
-    this.beginTurn(ctx, W.flee.tell + COMBAT.shurikenLife);
+    const tell = this.throwAtPerch && !this.wholeInView(ctx) ? Math.max(W.flee.tell, 0.8) : W.flee.tell;
+    if (!this.myTurn(ctx, tell) || !this.squad!.requestThrow(this.id)) return false;
+    this.beginTurn(ctx, tell + COMBAT.shurikenLife);
     this.aim = norm3(sub3(chestOf(p), chestOf(this)));
-    this.setAction('throwTell', W.flee.tell);
-    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'throw', duration: W.flee.tell });
+    this.setAction('throwTell', tell);
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'throw', duration: tell });
     return true;
   }
   private release(ctx: SimContext): void {
@@ -2940,6 +2996,41 @@ export class WandererActor implements EnemyActor {
     if (Math.hypot(this.wish.x, this.wish.z) > 0.1) this.wantYaw = Math.atan2(this.wish.x, this.wish.z);
     return wp !== goal && r === 'arrived' ? 'moving' : r;
   }
+  private leapHost(): WandererLeapHost {
+    const self = this;
+    return {
+      id: this.id,
+      get pos() { return self.pos; },
+      set pos(v) { self.pos = v; },
+      get vel() { return self.vel; },
+      set vel(v) { self.vel = v; },
+      get grounded() { return self.grounded; },
+      set grounded(v) { self.grounded = v; },
+      get wantYaw() { return self.wantYaw; },
+      set wantYaw(v) { self.wantYaw = v; },
+      held: this.held,
+      offGround: (c, q) => this.offGround(c, q),
+      walkTo: (c, wp, speed, arrive, _stair) => {
+        const r = this.go(c, wp, speed, arrive);
+        this.jumpWish = false;
+        if (r === 'blocked' || this.steer.following) {
+          this.wish = stairWish(this.pos, wp, speed, this.steer.closed);
+          this.wantYaw = yawToward(this.pos, wp);
+        }
+        return r;
+      },
+      onLanded: (c, shut) => {
+        this.quietTo = Math.max(this.quietTo, c.time + WANDERER_LEAP.postAttackHold);
+        this.fresh = !!c.player && Math.abs(this.pos.y - c.player.pos.y) <= WANDERER_LEAP.levelTol;
+        this.steer.resetEpisode();
+        this.plan = null;
+        if (shut) this.grounded = false;
+      },
+      onLeapCancel: () => {
+        this.steer.resetEpisode();
+      },
+    };
+  }
   private routeTo(ctx: SimContext, goal: Vec3): Vec3 | null {
     this.planner ??= new GroundPlanner(ctx.physics, R, H, AI.maxDrop, AI.wade);
     const gen = this.planner.sync();
@@ -3083,6 +3174,8 @@ export class WandererActor implements EnemyActor {
       case 'brake':
         break;
     }
+    const lAnim = this.leaper?.anim();
+    if (lAnim) return lAnim;
     if (this.flourish > 0) return 'alerted';
     if (!this.grounded && !this.hop) return this.vel.y > 0 ? 'jump' : 'fall';
     const sp = Math.hypot(this.vel.x, this.vel.z);

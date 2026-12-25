@@ -165,7 +165,6 @@ src/world/ascent/ascent.seeds2.test.ts	107	src/world/ascent/knownGaps.testkit.ts
 src/world/ascent/ascent.squads.test.ts	125	src/world/ascent/validate.ts	nightly
 src/world/ascent/ascent.test.ts	35	src/world/airReach.ts src/world/ascent/build.ts src/world/ascent/closure.ts src/world/ascent/route.ts src/world/ascent/validate.ts src/world/slideTop.ts src/world/wallReach.ts	pr	ascent-assembly
 src/world/ascent/bossGates.test.ts	49	src/core/gates.ts src/world/ascent/build.ts	pr	boss-gate-heights
-src/world/ascent/buildOrder.test.ts	26	src/world/ascent/build.ts src/world/ascent/journey.ts src/world/landforms.ts	nightly
 src/world/ascent/coplanar.test.ts	50	src/world/ascent/validate.ts	nightly
 src/world/ascent/curtain.test.ts	38	src/world/ascent/validate.ts src/world/water.ts	nightly
 src/world/ascent/empressSealBox.test.ts	27	src/mechanics/empress/court.ts src/world/ascent/arena2.ts src/world/ascent/build.ts src/world/ascent/journey.ts src/world/relief.ts	pr	empress-seal-box
@@ -390,5 +389,6 @@ src/world/forkBank.test.ts	65	src/world/forkBank.ts src/world/journey/gatesFork.
 src/world/sakuraBank.test.ts	65	src/world/sakuraBank.ts src/world/journey/sakuraMaze.ts src/world/relief.ts	nightly
 src/world/journey/mausoleum.test.ts	140	src/world/journey/mausoleum.ts src/world/journey/cemetery.ts src/world/coveRim.ts src/world/slideTop.ts	nightly
 src/world/watchCrags.test.ts	60	src/world/watchCrags.ts src/world/roninLedge.ts src/world/relief.ts	nightly
+src/core/barredGatesStill.test.ts	37	src/core/barredGates.ts src/core/walkAreas.ts src/core/physics.ts	pr	barred-gates
 src/world/gardenValley.test.ts	75	src/world/gardenValley.ts src/world/palaceGround.ts src/world/palaceRim.ts	nightly	garden-valley-ground
 src/world/templeCourtGround.test.ts	80	src/world/palaceGround.ts src/world/palaceRim.ts src/world/gardenValley.ts	nightly	temple-court-ground

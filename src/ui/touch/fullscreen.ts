@@ -9,8 +9,9 @@ type WebKitDocument = Document & {
 };
 type DisplayUpdate = (hud: TouchHud, views?: readonly CharacterView[]) => void;
 
-/** Install only for a coarse primary pointer. A mouse click never opts the player in. */
-export function touchDisplay(canvas: HTMLCanvasElement, layer: HTMLElement, signal: AbortSignal): DisplayUpdate | undefined {
+/** Install only for a coarse primary pointer. A mouse click never opts the player in. `entering`: a boss entrance is on. */
+export function touchDisplay(canvas: HTMLCanvasElement, layer: HTMLElement, signal: AbortSignal,
+  entering: () => boolean = () => false): DisplayUpdate | undefined {
   const doc = document as WebKitDocument;
   const root = doc.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
   const current = () => doc.fullscreenElement ?? doc.webkitFullscreenElement;
@@ -49,7 +50,16 @@ export function touchDisplay(canvas: HTMLCanvasElement, layer: HTMLElement, sign
     } catch { /* Denied: keep playing inline. Only the button can retry. */ }
   }
   // Touch activation is granted on release, not touchstart. Our canvas suppresses synthetic clicks.
-  if (!current()) canvas.addEventListener('touchend', enter, { signal, once: true, passive: true });
+  if (!current()) {
+    // A finger that skips a boss entrance may lift after the controls return. Don't resize the game on that release.
+    // The first finger may already be steering. Watch every additional finger until first lift.
+    const guard = () => {
+      if (entering()) canvas.removeEventListener('touchend', enter);
+    };
+    canvas.addEventListener('touchstart', guard, { signal, passive: true });
+    canvas.addEventListener('touchend', () => canvas.removeEventListener('touchstart', guard), { signal, once: true });
+    canvas.addEventListener('touchend', enter, { signal, once: true, passive: true });
+  }
   // A coarse-primary device can still have a mouse. Only a touch release consumes automatic entry.
   button.addEventListener('pointerup', async e => {
     if (e.pointerType !== 'touch') return;

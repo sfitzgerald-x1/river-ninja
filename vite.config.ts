@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { defineConfig, type Plugin } from 'vite';
 
 // Multi-page build: index.html (build gallery), game.html (integrated game) and every pages/*.html POC.
@@ -13,7 +14,7 @@ const input: Record<string, string> = {
 for (const p of pages) input[p.replace(/\.html$/, '')] = resolve(root, 'pages', p);
 
 // Share card: X / Open Graph need ABSOLUTE URLs. VITE_GAME_URL (the published game page, e.g. the River artifact) is set
-// at build time; the card image sits beside it as share-card.png (public/). Without it the tags fall back to relative paths
+// at build time; the card image sits beside it as share-card.jpg (public/). Without it the tags fall back to relative paths
 // (fine locally; X only fetches cards from a public address anyway).
 function shareCard(): Plugin {
   const esc = (v: string): string =>
@@ -23,13 +24,13 @@ function shareCard(): Plugin {
     transformIndexHtml(html) {
       if (!html.includes('%SHARE_CARD_URL%') && !html.includes('%GAME_PAGE_URL%')) return html; // only game.html
       let page = './game.html';
-      let image = './share-card.png';
+      let image = './share-card.jpg';
       const env = process.env.VITE_GAME_URL ?? '';
       if (env) {
         try {
           const base = new URL(env); // must be absolute http(s) with a host for X / OG
           if ((base.protocol !== 'https:' && base.protocol !== 'http:') || !base.host) throw new Error('not http(s)');
-          const img = new URL('share-card.png', base).href;
+          const img = new URL('share-card.jpg', base).href;
           page = base.href; // assign both only once both resolved
           image = img;
         } catch {
@@ -94,8 +95,30 @@ function prebuiltLevels(): Plugin {
   };
 }
 
+// Gzipped models: the live host sends .glb files uncompressed. The build writes `<file>.glb.gz` beside every .glb of
+// public/ and points the page's model preloads at it; src/render/loadGlb.ts reads it, and falls back to the plain file,
+// which still ships. The dev server, vitest and scripts/single-file.mjs don't use this and read the plain files.
+export function glbGzip(): Plugin {
+  const dir = resolve(root, 'public');
+  return {
+    name: 'river-ninja-glb-gzip',
+    apply: 'build',
+    config: () => ({ define: { __GLB_GZ__: 'true' } }),
+    // the preload must name the URL loadGlb asks for, or the browser downloads both copies
+    transformIndexHtml: (html: string) =>
+      html.replace(/<link\b[^>]*\brel="preload"[^>]*>/g, (tag) => tag.replace(/(\bhref="[^"]*\.glb)"/, '$1.gz"')),
+    generateBundle() {
+      for (const name of readdirSync(dir, { recursive: true }) as string[]) {
+        if (!name.endsWith('.glb')) continue;
+        const source = gzipSync(readFileSync(resolve(dir, name)), { level: 9 });
+        this.emitFile({ type: 'asset', fileName: `${name.replace(/\\/g, '/')}.gz`, source });
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [shareCard(), prebuiltLevels()],
+  plugins: [shareCard(), prebuiltLevels(), glbGzip()],
   base: './',
   build: { outDir: 'dist', rollupOptions: { input } },
   // maxWorkers: locally, cap test parallelism so one full run can't take every core on the shared machine (many agents
