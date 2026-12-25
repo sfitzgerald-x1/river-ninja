@@ -1214,7 +1214,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         const dSpot = distXZ(this.pos, this.windowSpot);
         if (dSpot < this.windowBestDist - 0.15) { this.windowBestDist = dSpot; this.windowStallFor = 0; }
         else if (dSpot > 1.0 && Math.hypot(this.vel.x, this.vel.z) < 0.6) { this.windowStallFor += dt; }
-        if (this.windowStallFor >= 0.5 - 1e-6 || (this.windowTotal >= 2.0 - 1e-6 && dSpot > 2.5)) this.windowLeft = 0;
+        if (this.windowStallFor >= 0.5 - 1e-6 || this.windowTotal >= 1.95 - 1e-6) this.windowLeft = 0;
       }
       if (this.windowLeft > 0) {
         if (!reached && this.windowTotal >= 4.0 && !this.windowCapped) { this.windowCapped = true; this.stats.windowCapUses++; }
@@ -1686,6 +1686,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.ground!.inCanopy(this.pos.x, this.pos.y, this.pos.z)) return no('canopy');
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chestOf(p))) return no('line');
     if (this.windowLeft > 0) return no('window');
+    if (this.movesOn && this.deckY === null && distXZ(this.pos, P) < 4.5 - 1e-6 && !this.deckCastSpot) { const to = this.warpSpot(ctx, P, SORCERER.fan.near); if (to) { this.vanish(ctx, to); return no('move'); } }
     const need85 = this.deckY === null && this.deckRelocFor < 1.5 - 1e-6 ? 8.5 : 4.5;
     if (this.movesOn && this.deckCastSpot && (distXZ(this.pos, this.deckCastSpot) < 3.0 - 1e-6 || (this.deckY === null && distXZ(this.pos, P) < need85 - 1e-6))) return no('move');
     if (this.deckY !== null && !this.nearDeck(ctx, this.pos.x, this.pos.z)) return no('sight');
