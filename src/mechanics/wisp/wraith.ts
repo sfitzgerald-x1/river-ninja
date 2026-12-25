@@ -374,6 +374,7 @@ export class WraithActor implements EnemyActor {
     const prev = { ...this.pos };
     const valid = (q: Vec3, min: number): Vec3 | null => {
       if (!this.inGround(q) || distXZ(q, p.pos) < min) return null;
+      if (!inArena(ctx.physics, this, q.x, q.z, q.y)) { this.arenaRefused++; return null; }
       const g = ctx.physics.groundHeight(q.x, q.z, Math.max(q.y, p.pos.y) + 2.0);
       if (!Number.isFinite(g.y)) return null;
       const spot = { x: q.x, y: g.y, z: q.z };
@@ -624,6 +625,7 @@ export class WraithActor implements EnemyActor {
     };
     const valid = (q: Vec3, requireDifferent: boolean): Vec3 | null => {
       if (!this.inGround(q)) return null;
+      if (!inArena(ctx.physics, this, q.x, q.z, q.y)) { this.arenaRefused++; return null; }
       if (distXZ(q, p.pos) < WRAITH.minRiseDist) return null;
       if (requireDifferent && distXZ(q, prev) < 2.0) return null;
       if (!ahead(q)) return null;
@@ -662,7 +664,7 @@ export class WraithActor implements EnemyActor {
 
     // 3. Last resort: any spot on spawn.ground >= 5 m from player
     for (const g of this.graves) {
-      if (this.inGround(g) && distXZ(g, p.pos) >= WRAITH.minRiseDist) return g;
+      if (this.inGround(g) && inArena(ctx.physics, this, g.x, g.z, g.y) && distXZ(g, p.pos) >= WRAITH.minRiseDist) return g;
     }
     return this.post;
   }
@@ -698,8 +700,8 @@ export class WraithActor implements EnemyActor {
         this.wallRouter.clear();
         this.yaw = yawToward(this.pos, back);
         this.drift(ctx, this.yaw, WRAITH.drift[this.stage()], back);
+        return;
       }
-      return;
     }
     if (!p || !p.alive() || this.across(ctx, p)) return;
     if (inPicture(ctx, this.pos)) this.inPictureT += ctx.dt;
