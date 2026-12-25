@@ -26,7 +26,7 @@ import { Sim } from '../../core/sim';
 import type { Box3, Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
-import { battleOf, closedGround, edgeBetween, feetOfThrow, heldGround, inArena, keepsToEdge, onGround, possibleGround, standsBy as standsByNow, wrongSide, type GardenBattleV2 } from '../shared/battle';
+import { arrivedInAct, battleOf, closedGround, edgeBetween, feetOfThrow, heldGround, inArena, keepsToEdge, onGround, possibleGround, standsBy as standsByNow, wrongSide, type GardenBattleV2 } from '../shared/battle';
 import { LEASH_STRETCH, LeashStretch } from '../shared/leashStretch';
 import { bodyNearby } from '../shared/rest';
 import { TURN } from '../shared/turn';
@@ -865,8 +865,6 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.perchOut(ctx);
   }
   private becomeUnaware(ctx: SimContext): void {
-    this.actArrived = false;
-    this.lastInAct = null;
     this.releaseSquad();
     this.meter = 0;
     this.stim = null;
@@ -1199,8 +1197,6 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.holding = this.footReturn = false;
     this.closeLeft = 0; // (its closing time ends with its group's fight: a fresh rise has none)
     this.rehideDue = false;
-    this.actArrived = false;
-    this.lastInAct = null;
     this.huntAnswer = false; // (an answering hunter goes home a sleeping hunter of the hunt again)
     this.hRole = 'asleep';
     this.huntShadow = false;
@@ -1221,8 +1217,6 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.hitOther = false;
     this.returning = false;
     this.stretch = null;
-    this.actArrived = false;
-    this.lastInAct = null;
     this.pos = { ...this.post };
     this.vel = { x: 0, y: 0, z: 0 };
     this.yaw = this.wantYaw = this.postYaw;
@@ -2232,17 +2226,6 @@ export class PhantomActor implements EnemyActor, Hunter {
     const from = { ...this.pos };
     this.edgeWorld = ctx.physics;
     this.held = heldGround(ctx.physics, this);
-    if (!this.held) {
-      this.actArrived = false;
-      this.lastInAct = null;
-    } else if (!this.actArrived && !this.dead && !this.unseenNow && !this.retired) {
-      // Latch arrival once he steps inside the open act's arena (way in / waiting posts untouched before arrival)
-      const b = battleOf(ctx.level, this.groupId);
-      if (b && (b as GardenBattleV2).acts?.length && inArena(ctx.physics, this, this.pos.x, this.pos.z, this.pos.y)) {
-        this.actArrived = true;
-        this.lastInAct = { ...this.pos };
-      }
-    }
     this.steer.closed = closedGround(ctx.physics, this);
     this.keeps = !this.dead && standsByNow(ctx.physics, this);
     if (this.keeps) (this.fresh = true), (this.keptAt = ctx.time);
@@ -2259,9 +2242,9 @@ export class PhantomActor implements EnemyActor, Hunter {
   private edgeWorld: PhysicsWorld | null = null;
   /** The ground that takes the place of its leash. */
   private held: readonly Box3[] | null = null;
-  /** (Lead 09:20Z, Garrison 96021d7b) Once arrived inside an open act's arena (`inArena`), keep all chosen places inside it. */
-  private actArrived = false;
-  private lastInAct: Vec3 | null = null;
+  /** Counters for the act-arena fence (`inArena`, Lead e6d60dc9): total queries and refusals. */
+  arenaChecks = 0;
+  arenaRefusals = 0;
   /** It stands by (Battle.standBy; not `standsBy`, which is the whites' own notice rule). */
   private keeps = false;
   private keptAt = -Infinity;
@@ -2288,23 +2271,32 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** May it begin anything against the player: it does not stand by, no edge lies between them, and it is on its own side. */
   private mayBegin(ctx: SimContext): boolean {
     if (this.stretch && ctx.player && this.protectedGround(ctx, ctx.player.pos)) return false;
-    if (this.actArrived && !inArena(ctx.physics, this, this.pos.x, this.pos.z, this.pos.y)) return false;
+    if (!this.arenaOk(ctx.physics, this.pos)) return false;
     return !this.bound(ctx) || (!this.keeps && !edgeBetween(ctx, this, ctx.player) && !wrongSide(ctx.physics, this, this.pos.x, this.pos.z));
   }
-  /** A known point inside the open act's arena (for clamping goals / walking back inside if ever found outside). */
-  private arenaHome(world: PhysicsWorld): Vec3 | null {
-    if (this.lastInAct && inArena(world, this, this.lastInAct.x, this.lastInAct.z, this.lastInAct.y)) return this.lastInAct;
+  /** (Lead e6d60dc9) Ask shared `inArena` and record queries/refusals. Always true until the runner names this white as arrived. */
+  private arenaOk(world: PhysicsWorld, q: Vec3): boolean {
+    this.arenaChecks++;
+    const ok = inArena(world, this, q.x, q.z, q.y);
+    if (!ok) this.arenaRefusals++;
+    return ok;
+  }
+  /** Nearest point inside the open act's ground boxes to `from` (used when clamping a goal or returning from outside `inArena`). */
+  private arenaHome(world: PhysicsWorld, from: Vec3 = this.pos): Vec3 | null {
     const b = battleOf(world.level, this.groupId) as GardenBattleV2 | undefined;
-    if (b?.acts) {
-      for (const a of b.acts) {
-        if (!a.ground) continue;
-        for (const box of a.ground) {
-          const cx = (box.min.x + box.max.x) * 0.5, cz = (box.min.z + box.max.z) * 0.5;
-          if (inArena(world, this, cx, cz, this.pos.y)) return { x: cx, y: this.pos.y, z: cz };
-        }
+    if (!b?.acts) return null;
+    let best: Vec3 | null = null;
+    let bestD = Infinity;
+    for (const a of b.acts) {
+      if (!a.ground) continue;
+      for (const box of a.ground) {
+        const cx = clamp(from.x, box.min.x, box.max.x), cz = clamp(from.z, box.min.z, box.max.z);
+        if (!inArena(world, this, cx, cz, from.y)) continue;
+        const d = (cx - from.x) ** 2 + (cz - from.z) ** 2;
+        if (d < bestD) { bestD = d; best = { x: cx, y: from.y, z: cz }; }
       }
     }
-    return null;
+    return best;
   }
   /** One warning at a time: may its own begin now? The last question before one. */
   private myTurn(ctx: SimContext): boolean {
@@ -3077,9 +3069,9 @@ export class PhantomActor implements EnemyActor, Hunter {
 
   // ---------------------------------------------------------------- alert: ring + the teleport sequence
   private combat(ctx: SimContext): void {
-    // (Lead 09:20Z) If an arrived white is ever found outside the open act's arena, walk back inside and open no warning out there
-    if (this.actArrived && !inArena(ctx.physics, this, this.pos.x, this.pos.z, this.pos.y)) {
-      this.moveTo(ctx, this.arenaHome(ctx.physics) ?? this.leashed(this.pos), NINJA.chaseSpeed * this.variance.speed, 0.5);
+    // (Lead e6d60dc9) If an arrived white is ever found outside the open act's arena while on foot, walk back inside and open no warning out there
+    if (this.seq === 'none' && !this.arenaOk(ctx.physics, this.pos)) {
+      this.moveTo(ctx, this.arenaHome(ctx.physics, this.pos) ?? this.leashed(this.pos), NINJA.chaseSpeed * this.variance.speed, 0.5);
       return;
     }
     const squad = this.squad!;
@@ -3738,7 +3730,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   private nearHome(q: Vec3): boolean {
     if (this.area && this.pursuingNow) return true; // (`pursueArea`: it is in his fight wherever he is, however far its post; (c) and (d) end it)
     const court = this.ambush?.leash;
-    if (this.actArrived && this.edgeWorld && !inArena(this.edgeWorld, this, q.x, q.z, q.y)) return false;
+    if (this.edgeWorld && !this.arenaOk(this.edgeWorld, q)) return false;
     if (this.held) return onGround(this.held, q.x, q.z) && (!court || inBoxXZ(court, q)); // (its battle's ground, in place of the leash)
     return court ? inBoxXZ(court, q) : this.withinPost(q);
   }
@@ -3754,9 +3746,9 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** Goals are clamped inside the leash (not for a pursuing group). */
   private leashed(p: Vec3): Vec3 {
     if (this.unleashed) return p;
-    if (this.actArrived && this.edgeWorld && !inArena(this.edgeWorld, this, p.x, p.z, p.y)) {
+    if (this.edgeWorld && !this.arenaOk(this.edgeWorld, p)) {
       const box = this.ambush?.leash, q = box && !inBoxXZ(box, p) ? { x: clamp(p.x, box.min.x, box.max.x), y: p.y, z: clamp(p.z, box.min.z, box.max.z) } : p;
-      const home = this.arenaHome(this.edgeWorld);
+      const home = this.arenaHome(this.edgeWorld, q);
       if (home) {
         let lo = 0, hi = 1;
         for (let k = 0; k < 5; k++) {
@@ -3804,9 +3796,9 @@ export class PhantomActor implements EnemyActor, Hunter {
     // hunt's bounds
     const hg = this.hunter && this.hc ? this.hc.ground : null;
     const edges = this.edgeWorld; // (a battle) never a point on the wrong side of its edge
-    const fence = this.actArrived && edges ? edges : null; // (Lead 09:20Z) once arrived, no portal/restore/backstep outside inArena
+    const fence = edges && arrivedInAct(edges, this) ? edges : null; // (Lead e6d60dc9) arrived in open act -> no portal/restore/backstep outside inArena
     // (`pursueArea`: no arrival, no landing outside its boxes)
-    return (q) => !(edges && wrongSide(edges, this, q.x, q.z)) && (!fence || inArena(fence, this, q.x, q.z, q.y)) && this.inArea(q) && (this.unleashed || !!this.held || !!this.ambush?.leash || this.withinPost(q, 1e-6)) && (side === null || this.insideFort(q) === side) && this.wardClear(q) && !(door && inDoorway(door, q, R)) && !(hg && ((hg.glade(q.x, q.z) && !this.hc!.truceBroken(this.clock)) || this.huntQuietAt(q) || !hg.inside(q.x, q.z))) && (!this.ambush?.leash || inBoxXZ(this.ambush.leash, q));
+    return (q) => !(edges && wrongSide(edges, this, q.x, q.z)) && (!fence || this.arenaOk(fence, q)) && this.inArea(q) && (this.unleashed || !!this.held || !!this.ambush?.leash || this.withinPost(q, 1e-6)) && (side === null || this.insideFort(q) === side) && this.wardClear(q) && !(door && inDoorway(door, q, R)) && !(hg && ((hg.glade(q.x, q.z) && !this.hc!.truceBroken(this.clock)) || this.huntQuietAt(q) || !hg.inside(q.x, q.z))) && (!this.ambush?.leash || inBoxXZ(this.ambush.leash, q));
   }
   /** (the door line) its group's boss's fort, while the boss is engaged and that fort's gate is not yet solid. */
   private doorFort: Fort | null = null;
@@ -4315,6 +4307,11 @@ export class PhantomActor implements EnemyActor, Hunter {
         break;
       }
       case 'tell': {
+        // (Lead e6d60dc9 #3) If displaced beyond the strip mid-warning, abort the warning cleanly (no frozen attack, no hit from outside)
+        if (!this.returnPlain && !this.arenaOk(ctx.physics, this.pos)) {
+          this.cancelSequence(ctx, 'lost');
+          return;
+        }
         const next = this.ground ? 1 : clamp(this.seqT / PHANTOM.appearTell, 0, 1);
         // (the door line) an open return mark whose SEAL no longer holds (a reset / disengage; a new close pending) is
         // withdrawn at once — it waits for the new seal (or, with its boss no longer engaged, takes the ordinary abort)
