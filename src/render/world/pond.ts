@@ -153,7 +153,11 @@ export class Pond {
     mesh.updateMatrix();
     const bank=g.boundingBox!.clone().applyMatrix4(mesh.matrix).expandByScalar(42);
     if(!this.strips.some(s=>bank.intersectsBox(s.mesh.geometry.boundingBox!))) return;
-    const proxy=new T.Mesh(g,this.wash(new T.Color(terrain?'#526356':'#414451')));
+    // Positions only: the wash reads no normals, and banks with and without them shared no program.
+    const shape=new T.BufferGeometry().setAttribute('position',g.attributes.position).setIndex(g.index);
+    shape.boundingBox=g.boundingBox; shape.boundingSphere=g.boundingSphere;
+    shape.setDrawRange(g.drawRange.start,g.drawRange.count);
+    const proxy=new T.Mesh(shape,this.wash(new T.Color(terrain?'#526356':'#414451')));
     proxy.position.copy(mesh.position);
     this.mirror.add(proxy);
   }
@@ -212,5 +216,6 @@ export class Pond {
     this.bole.dispose(); this.target.dispose();
     for(const m of this.materials) m.dispose();
     for(const m of this.mirror.children) if(m instanceof T.InstancedMesh) m.dispose();
+      else if(m instanceof T.Mesh) m.geometry.dispose();
   }
 }

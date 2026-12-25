@@ -48,6 +48,8 @@ export function createAudio(o: {
   growth?: (pos: Vec3) => number;
   /** also the sounds the game does not use yet (the page) */
   all?: boolean;
+  /** open the sound device in a task of its own right after this one, not inside this call (the game's boot) */
+  openLater?: boolean;
   /** of the engine's dice (the tests); left out, every engine has its own */
   seed?: number;
 }): GameAudio {
@@ -75,7 +77,7 @@ export function createAudio(o: {
       }
     });
   const offs = LISTENED.map((type) => listen(type));
-  safely(() => engine.arm());
+  safely(() => engine.arm(o.openLater));
 
   return {
     settings,

@@ -13,6 +13,7 @@ import { FIXED_DT } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, smoothstep } from '../../core/math';
 import { forestScarf } from '../ink/forest';
+import { lightHem } from '../look/wash';
 import { Brush, joints, model, type Costume } from './model';
 import { WaistPanels } from './waistPanels';
 import { butcher } from './brute';
@@ -416,6 +417,7 @@ class ActorInk {
       kind === 'shogun',
       !!this.rig.guard,
     );
+    lightHem(this.scarf.mesh.material, kind === 'player');
     if (variant === 'shogun' && armoured) {
       const omen = { value: (this.omen = new T.Vector3()) };
       const fractureTime = { value: -1 };

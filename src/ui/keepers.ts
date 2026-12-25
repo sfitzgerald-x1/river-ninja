@@ -6,7 +6,7 @@
 import type { GameEvents, HudView, ScreenProjector } from '../core/contract';
 import { clamp, type Vec3 } from '../core/math';
 import { PALETTE as P } from '../core/palette';
-import { streak } from '../render/vfx/brush';
+import { streak } from './still';
 import { AWAY_LINE, drawBattleAway } from './gates';
 
 type Ctx = CanvasRenderingContext2D;

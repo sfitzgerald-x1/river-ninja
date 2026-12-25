@@ -1,10 +1,14 @@
+import {look} from '../look/state';
 import * as T from 'three';
+import { lightWash } from '../look/wash';
+import { protectPowder, reserveSurface } from '../look/powder';
 import { sightAlpha, sightFragment, sightSelect, sightVertex } from '../ink/sight';
 import { riverGeometry } from './river';
 import { tributaryWash, type Junction } from './tributary';
 import { riverWash, type Mouth } from './confluence';
 import type { Crossing } from './toll';
 import { capContact, crestWash, feeds, receives } from './falls';
+import {clock,season,morning} from './dawn';
 import { caneCurve } from './bamboo';
 import { TRUNK_COLUMN_HEIGHT } from '../../world/trunks';
 import { snowBand, snowGLSL } from './snow';
@@ -26,6 +30,8 @@ export function inkField(seed: number) {
     const lean = r.range(-0.85, -0.09) * size, w = r.range(5, 33);
     const seed = r.int(1, 999999);
     for (const dx of [0, x < 220 ? 512 : -512]) for (const dy of [0, y < 220 ? 512 : -512]) {
+      // Most wrapped copies miss the sheet. 16 px covers bleed, bend and width.
+      if (x + dx + w + 16 < 0 || x + dx + lean - 16 > 512 || y + dy + size + 16 < 0 || y + dy - 16 > 512) continue;
       const q = new Rng(seed);
       c.save(); c.translate(x + dx, y + dy);
       wash(c, q, q.chance(.5) ? '#000' : '#fff', [[0, 0], [w, 4], [lean + w * .4, size], [lean, size]], 5, .28);
@@ -44,6 +50,9 @@ export function inkField(seed: number) {
     const x = r.range(0, 512), z = r.range(0, 512), seed = r.int(1, 999999);
     for (const dx of [0, -512]) for (const dz of [0, z < 256 ? 512 : -512]) {
       const q = new Rng(seed), length = q.range(8, 93), lift = q.range(-.38, .27);
+      const slope = lift * length;
+      if (x + dx + Math.max(length, 30) + 5 < 0 || x + dx - 5 > 512
+        || z + dz + Math.max(0, slope) + 16 < 0 || z + dz + Math.min(0, slope) - 16 > 512) continue;
       for (let j = 0; j < 7; j++) {
         const from = q.range(0, length * .5), to = q.range(.54, 1) * length, y = z + dz + q.range(-5, 5);
         brush(c, q, '#fff', x + dx + from, y + from * lift, x + dx + to, y + to * lift,
@@ -102,7 +111,7 @@ const shadowFragment = `
 
 /** Raised crumbs use the floor's paper, shadow map and pooled ink, not a decal atlas. */
 export function snowLip(field:T.Texture,b:Backdrop) {
-  return withNib(new T.ShaderMaterial({
+  const material=withNib(new T.ShaderMaterial({
     lights:true, fog:true, uniforms:uniforms(field,b),
     vertexShader:`
       #include <fog_pars_vertex>
@@ -152,13 +161,17 @@ export function snowLip(field:T.Texture,b:Backdrop) {
         #include <colorspace_fragment>
       }`,
   }));
+  reserveSurface(material,'lip');
+  return material;
 }
 
 /** Vertex pigment is the base wash. Up-facing surfaces catch paper; the steepest surfaces
  * receive a second, much drier pass. All samples are world-anchored, even on merged props. */
 export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spill?: Fall) {
+  const paint=uniforms(field,b);
+  if(morning()) Object.assign(paint,{reedLight:look!.enabled,reedClock:clock});
   const material = new T.ShaderMaterial({
-    uniforms: uniforms(field, b), vertexColors: true, lights: true, fog: true, defines: terrain ? { TERRAIN: 1 } : { WELDED: 1 },
+    uniforms: paint, vertexColors: true, lights: true, fog: true, defines: terrain ? { TERRAIN: 1 } : { WELDED: 1 },
     vertexShader: `
       #include <fog_pars_vertex>
       ${shadowVertex}
@@ -281,6 +294,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       }`,
     fragmentShader: `
       #include <fog_pars_fragment>
+      ${morning()?season+'uniform sampler2D reedRoots;':''}
       varying vec3 p,n,tint;
       varying float finish;
       ${sightFragment}
@@ -1084,6 +1098,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               float band=1.-smoothstep(.018,.052+aa,abs(line));
               float lip=1.-smoothstep(.01,.041+aa,abs(line-.058));
               vec3 jade=mix(vec3(.053,.091,.085),vec3(.17,.21,.088),tint.b);
+              ${morning()?`              float beam=clamp(.56+.26*sin(p.z*.82+p.x*.46-p.y*.43+2.35*streak)+.39*cos(p.y*.58+p.z*.52+p.x*.54)+.23*gust(p),.0,1.);
+              float newShoot=.25*tint.b+.55*beam+.2*wrap;
+                vec3 stemDye=mix(vec3(.062,.237,.011),vec3(.57,.85,.052),newShoot*newShoot);
+              jade=mix(jade,stemDye,bower(p)*.96);
+`:''}
               paperInk=jade*(.71+.59*scar.g+.32*streak)*(1.-.79*band+.76*lip);
               #if defined(FROST) && defined(DRIFT_LEDGE)
                 if(finish>7.125) {
@@ -1523,6 +1542,19 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             col=mix(col,vec3(.048,.053,.064)*(.9+.36*grain+.29*pool),steep*smoothstep(109.,112.,p.x));
           }
         #endif
+        ${morning()?`#if defined(TERRAIN) && defined(WALKING_PATHS)
+        if(p.z < -278.){
+          float path=smoothstep(.03,.5,texture2D(pathMap,(p.xz-bounds.xy)/bounds.zw).r);
+          float green=bower(p)*(1.-path);
+          float flank=sin(.92*p.x-.54*p.z+.74*pool+.7*gust(p));
+          float gaps=smoothstep(.28,.64,.35*flank+.25*cos(.9*p.z+.74*p.x+grain)+.35*pool+.34*grain);
+            vec3 moss=mix(vec3(.046,.117,.009),vec3(.354,.537,.025),clamp(grain*.44+.54*gaps+.34*pool-.18,0.,1.));
+            col=mix(col,moss*(.57+.62*grain+pool*.38),green*.83);
+            col*=mix(vec3(1.),mix(vec3(.75,.71,.62),vec3(1.68,1.36,.82),gaps),bower(p));
+          float tuft=texture2D(reedRoots,(p.xz-vec2(36.,-446.))/vec2(48.,192.)).r;
+          col*=1.-green*.965*sqrt(tuft);
+        }
+#endif`:''}
         gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);
         ${sightAlpha}
         #ifdef YARD_LAMPS
@@ -1566,6 +1598,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
     material.uniforms.snowBand={value:band};
   }
   Object.assign(material.uniforms, inkUniforms(material, terrain ? .71 : 1.07));
+  lightWash(material,'world');
+  if(band) protectPowder(material);
   return material;
 }
 
@@ -1829,5 +1863,6 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
       }`,
   }));
   withNib(water.material);
+  reserveSurface(water.material,'river');
   return [water];
 }
