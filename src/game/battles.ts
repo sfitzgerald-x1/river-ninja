@@ -114,6 +114,11 @@ export class HeartBattles {
   }
 
   // ---------------------------------------------------------------- the fight
+  /** A fixed step in which `step` is not called, for he is only appearing: the enemies' ways of a season that comes are prepared (Battles.prepare). Nothing without such a battle. */
+  prepare(ctx: SimContext, still = false): void {
+    // (`still`: an entrance is shown and the sim's time stands. What the planners spent in its last step would hold the work back for all of it: no step of theirs has this time)
+    this.runner?.prepare(still ? { ...ctx, time: -1 } : ctx);
+  }
   /** Once per fixed step, right after the sim step, with its own context. True: one was won, and the save is due in this very step. */
   step(ctx: SimContext): boolean {
     if (!this.runner) return false;
