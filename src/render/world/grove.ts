@@ -529,7 +529,8 @@ export class Grove {
       kind==='blossom'||maple(kind) ? 'blossom' : 'green';
     const materials = new Map<string, T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
     const loadedCanes = this.stems.some(stem => stem.frost);
-    let green:T.Texture|undefined, brushDepth:T.MeshDepthMaterial|undefined;
+    const stamps=new Map<string,T.DataTexture>();
+    let brushDepth:T.MeshDepthMaterial|undefined;
     for (const stand of this.stands.values()) {
       const key = surface(stand.kind);
       // All low brush keeps its pressure bend, never a sight cut; autumn maple shrubs keep their stamp.
@@ -549,10 +550,12 @@ export class Grove {
           this.cover.bind(material);
         }
         if(key==='bamboo'||key==='needles'||key==='frostedCover') frost(material,level.backdrop);
-        if(!autumn && key!=='blossom' && green) material.map=green;
+        // One texture per stamp, whatever the draw distance.
+        const dab=autumn ? 'autumn' : key==='blossom' ? key : 'green', printed=stamps.get(dab);
+        if(printed) material.map=printed;
         else {
-          const stamp=fanBrush(key==='blossom',autumn);
-          if(!autumn && key!=='blossom') green=stamp;
+          const stamp=fanBrush(key==='blossom',autumn,stamps.get('green')?.image.data as Uint8Array|undefined);
+          stamps.set(dab,stamp);
           material.map=stamp;
           material.addEventListener('dispose', () => stamp.dispose());
         }

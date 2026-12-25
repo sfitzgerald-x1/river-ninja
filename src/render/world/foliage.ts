@@ -8,10 +8,13 @@ export const onAutumnBank = ({x,z}:{x:number;z:number}) => x>=76 && x<=124 && z>
 /** A single loaded fan-brush dab. Its dense centre hides the underlying branch;
  * pinholes, droplets and split ends stay registered to that branch, never the eye.
  * The left gutter is a white bypass for solid timber and individual blades. */
-export function fanBrush(blossom = false, autumn = false) {
-  const r = new Rng(721), wash = pigment(104), bytes = new Uint8Array(512 * 512 * 4);
+export function fanBrush(blossom = false, autumn = false, plain?: Uint8Array) {
+  const r = new Rng(721), bytes = new Uint8Array(512 * 512 * 4);
+  // The rosette is printed from the plain dab. Reuse a finished one if given.
+  const reuse = autumn && !blossom ? plain : undefined;
+  const wash = reuse ? undefined : pigment(104);
   const bristles = Float32Array.from({ length: 1080 }, () => r.range(-.09, .09));
-  if (!blossom) for (let j = 0; j < 512; j++) for (let i = 0; i < 512; i++) {
+  if (!blossom && wash) for (let j = 0; j < 512; j++) for (let i = 0; i < 512; i++) {
     const x = (i - 304) / 208, y = (j - 256) / 256;
     const a = Math.atan2(y, x), index = Math.floor((a / Math.PI + 1) * 539);
     const wet = wash(i, j), grain = wash(3 * i, 3 * j);
@@ -29,7 +32,7 @@ export function fanBrush(blossom = false, autumn = false) {
   if (autumn) {
     // One full fan used to read as a giant leaf. Print a rosette of
     // third-scale dabs instead, on the same folded fan and shadow caster.
-    const source=bytes.slice();
+    const source=reuse ?? bytes.slice();
     bytes.fill(0);
     for(let y=0;y<512;y++) bytes.fill(255,y*2048,y*2048+256);
     for(let n=0;n<15;n++) {
@@ -49,7 +52,7 @@ export function fanBrush(blossom = false, autumn = false) {
       }
     }
   }
-  if (blossom) {
+  if (blossom && wash) {
     // Cloud of overlapping wet dabs, with isolated droplets at the outer edge.
     // Keep the same UV gutter as the fan brush so branches share the draw.
     for (let j = 0; j < 512; j++) bytes.fill(255, j * 2048, j * 2048 + 256);
