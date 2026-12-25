@@ -1211,7 +1211,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       if (!reached && this.windowTotal >= 4.0 && !this.windowCapped) { this.windowCapped = true; this.stats.windowCapUses++; }
       if (reached || this.windowTotal >= 4.0) this.windowLeft = Math.max(0, this.windowLeft - dt);
       if (this.windowHpStart - this.health.hp >= this.health.max / 3 - 1e-6) this.windowLeft = 0;
-      if (this.windowLeft <= 0) { this.windowSpot = null; this.windowTotal = 0; this.deckRelocFor = 0; }
+      if (this.windowLeft <= 0) { this.deckCastSpot = { ...this.pos }; this.windowSpot = null; this.windowTotal = 0; this.deckRelocFor = 0; }
     }
     this.stateT += dt;
     this.restLeft = Math.max(0, this.restLeft - dt);
@@ -2137,7 +2137,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         this.deckRelocFor = 0;
         return false;
       }
-    } else if (distXZ(this.pos, P) >= (this.deckRelocFor < 1.5 - 1e-6 ? 8.5 : 4.5) && (moved >= 8.5 - 1e-6 || (moved >= 3.5 - 1e-6 && this.restLeft <= 0.15))) {
+    } else if (distXZ(this.pos, P) >= (this.deckRelocFor < 1.5 - 1e-6 ? 8.5 : 4.5) && moved >= 3.5 - 1e-6) {
       this.deckRelocFor = 0;
       return false;
     }

@@ -474,9 +474,9 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
   });
 
   it('(n) real riverValley(1) summer tower top at (93, 90.5, 843) (Garrison dc76bdc8): 0 steps inside battlements, 0 capUses, lands cleanly on top', () => {
-    const lv = buildRiverValley(1);
-    const b = lv.battles?.find((x: { groupId: number }) => x.groupId === 3100) ?? { groupId: 3100, gap: 0.4, acts: [{}] };
-    const w = arena([spawn(3105, at(86, 80.5, 838), 0, { groupId: b.groupId })], at(93, 90.5, 843), {
+    const raw = buildRiverValley(1);
+    const lv = { ...raw, battles: [{ groupId: 3100, gap: 0.4, acts: [{}] }] };
+    const w = arena([spawn(3105, at(86, 80.5, 838), 0, { groupId: 3100 })], at(93, 90.5, 843), {
       level: lv,
       maxHp: 5000,
     });
