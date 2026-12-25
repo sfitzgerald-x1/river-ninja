@@ -7,7 +7,7 @@ import { emptyInput, scriptedInput } from '../../core/input';
 import { angleDiff, box3, clamp, distXZ, type Vec3 } from '../../core/math';
 import { NinjaActor, squadFor } from '../enemies';
 import { Battles } from '../enemies/battle';
-import { onGround, setBattleAsleep, setBattleWon, standsBy } from '../shared/battle';
+import { onGround, setActiveActGround, setArrivedInAct, setBattleAsleep, setBattleWon, standsBy } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import type { EnemyActor } from '../shared/enemy';
 import { findAssassinationTarget, inPicture } from '../shared/perception';
@@ -60,6 +60,71 @@ function build(enemies: EnemySpawn[], he: Vec3, battles?: Battle[], runner = fal
   return f;
 }
 type Fight = ReturnType<typeof build>;
+
+describe('the open act, narrower than the battle', () => {
+  function arena() {
+    const ground = [box3(-4, 0, 0, 4, 0, 12)]; // the strip ends at x = 8; other acts extend farther
+    const f = build([heavy(8001, 7, 6)], at(5, 0, 6), battle({ ground: [GROUND], strip: 4, acts: [{ keeper: 8001, ground }] }));
+    setActiveActGround(f.w.sim.physics, G, ground);
+    return { f, h: f.h[0], arrive: () => setArrivedInAct(f.w.sim.physics, G, new Set([8001])) };
+  }
+
+  it('a shove past the strip: no new warning, straight back to the strip first', () => {
+    const { f, h, arrive } = arena();
+    arrive();
+    f.step();
+    h.pos.x = 8.5;
+    expect(h.debugStartAttack('thrust', f.w.ctx())).toBe(false);
+    expect(f.run(1, () => h.pos.x <= 8)).toBe(true);
+    expect(f.tells()).toHaveLength(0);
+    expect(f.run(3, () => f.tells().length > 0)).toBe(true);
+  });
+
+  it('three metres beyond the strip without a legal post or remembered step: back within three seconds', () => {
+    const { f, h, arrive } = arena();
+    h.pos.x = 11;
+    Object.assign(h, { arenaFoot: null, stand: null, post: { ...h.pos }, lastKnown: { ...h.pos } });
+    arrive();
+    const start = f.w.sim.time;
+    expect(f.run(3, () => h.pos.x <= 8)).toBe(true);
+    console.log('HEAVY return (s)', f.w.sim.time - start);
+    expect(f.tells()).toHaveLength(0);
+  });
+
+  it('the player standing on the outer lip can still be hit as often as before arrival', () => {
+    const fight = (arrived: boolean) => {
+      const { f, h, arrive } = arena();
+      f.he.x = 8;
+      h.pos.x = 4;
+      if (arrived) arrive();
+      f.wake();
+      let farthest = h.pos.x;
+      f.run(30, () => { farthest = Math.max(farthest, h.pos.x); });
+      return { warnings: f.tells(h.id).length, hits: f.hits(h.id), farthest };
+    };
+    const before = fight(false), after = fight(true);
+    console.log('HEAVY strip', { before, after });
+    expect(after.farthest).toBeLessThanOrEqual(8);
+    expect(after.warnings).toBeGreaterThanOrEqual(Math.max(1, before.warnings));
+    expect(after.hits).toBeGreaterThanOrEqual(Math.max(1, before.hits));
+  });
+
+  it('the same place is open on the way in; after arrival a retreat, thrust, leap and walking goal obey the strip', () => {
+    const { f, h, arrive } = arena();
+    const from = at(7.9, 0, 6), end = at(8.1, 0, 6);
+    const allows = () => [
+      (h as B).backOk(f.w.ctx(), { x: 1, z: 0 }, 0.2),
+      (h as B).lungeOk(f.w.ctx(), from, end),
+      !!(h as B).landOk(f.w.ctx(), end, 1, 0),
+    ];
+    Object.assign(h.pos, from);
+    expect(allows()).toEqual([true, true, true]);
+    arrive();
+    expect(allows()).toEqual([false, false, false]);
+    (h as B).moveTo(f.w.ctx(), at(10, 0, 6), 0.1);
+    expect((h as B).moveGoal.x).toBeCloseTo(8, 2);
+  });
+});
 
 // ------------------------------------------------------------------------------------------------------------------ a
 describe('a. without a battle of his own', () => {

@@ -28,12 +28,12 @@ import type { Box3, Vec3 } from '../../core/math';
 import { restoreStep, snapStep } from '../boss/shared/stepguard';
 import { armourMul } from '../shared/damage';
 import { LeashStretch } from '../shared/leashStretch';
-import { angleDiff, box3, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
+import { angleDiff, box3, clamp, dist3, distXZ, forwardFromYaw, lerp3, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, solidOverlaps, type Body } from '../../core/physics';
 import { hazardAt, NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { keepOnSide } from '../enemies/edge';
 import { BERSERK_RESPECT, BerserkRespect, inBerserk } from '../shared/berserkRespect';
-import { battleOf, closedGround, edgeBetween, heldGround, keepsToEdge, onGround, standsBy, wrongSide } from '../shared/battle';
+import { arrivedInAct, battleOf, closedGround, edgeBetween, heldGround, inArena, keepsToEdge, nearestInArena, onGround, standsBy, wrongSide } from '../shared/battle';
 import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, scaledHp, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
@@ -548,6 +548,8 @@ export class HeavyActor implements EnemyActor {
   // IN A BATTLE: read afresh at the start of each of his steps, so nothing of it is kept over a respawn. Without one they stay as here.
   /** The battle's ground while it takes the place of his leash (heldGround). */
   private held: readonly Box3[] | null = null;
+  /** Last legal footing after arrival, for a shove beyond the open act's strip. */
+  private arenaFoot: Vec3 | null = null;
   /** He stands by (Battle.standBy): he keeps his post and begins nothing. */
   private keeps = false;
   // Tower watch follows stand-by. Fighting on the terrace pauses the clock without releasing him.
@@ -1363,6 +1365,8 @@ export class HeavyActor implements EnemyActor {
     if (!ctx.level.battles || this.retired || this.inert || !this.bound(ctx)) return this.step(ctx);
     const from = { ...this.pos };
     this.held = heldGround(ctx.physics, this);
+    if (!arrivedInAct(ctx.physics, this)) this.arenaFoot = null;
+    else if (this.grounded && this.inPlay(ctx, from)) this.arenaFoot = from;
     this.keeps = !this.dead && standsBy(ctx.physics, this);
     if (this.keeps) {
       this.fresh = true;
@@ -1487,6 +1491,21 @@ export class HeavyActor implements EnemyActor {
     if (r === 'moving' || dxz > HEAVY_AI.closeRange + 0.4 || this.cooldown > 0 || !this.grounded) return;
     const pick = this.choose(ctx, p, dxz, off);
     if (pick) this.startAttack(ctx, pick, p, true);
+  }
+  private inPlay(ctx: SimContext, q: Vec3): boolean {
+    return inArena(ctx.physics, this, q.x, q.z, q.y);
+  }
+  /** After displacement retrace the last step, even during a tower watch. */
+  private returnToArena(ctx: SimContext): boolean {
+    if (this.inPlay(ctx, this.pos)) return false;
+    this.cancelFootwork(false);
+    this.clearClimb();
+    this.releaseMelee();
+    this.evadeTo = null;
+    const back = [this.arenaFoot, this.stand, this.post, this.lastKnown].find(q => q && this.inPlay(ctx, q))
+      ?? nearestInArena(ctx.physics, this, this.pos);
+    if (back) this.moveTo(ctx, back, 0);
+    return true;
   }
   /** Is he on the wrong side of his own unwon battle's edge (set or pushed there)? Then its ground, else null. */
   private strayed(ctx: SimContext): readonly Box3[] | null {
@@ -1721,7 +1740,7 @@ export class HeavyActor implements EnemyActor {
   }
   /** Whatever he was at is over, and all he held of his squad goes back: the start of an entrance, and of a fight begun over. */
   private dropAll(ctx: SimContext): void {
-    this.entrance = this.stand = null;
+    this.entrance = this.stand = this.arenaFoot = null;
     this.resetTower();
     this.sightStep = null;
     this.sightRetry = -Infinity;
@@ -1870,7 +1889,12 @@ export class HeavyActor implements EnemyActor {
     this.restorePending = false; // a restore not followed by its event in the same step: nothing to swallow later
     if (!this.squad) {
       this.squad = squadFor(ctx.physics, this.groupId);
-      this.steer.closed = this.bound(ctx) ? closedGround(ctx.physics, this) : undefined;
+      const world = ctx.physics, closed = this.bound(ctx) ? closedGround(world, this) : undefined;
+      // The ordinary edge still binds outsiders. For an admitted fighter the
+      // narrower edge also stops steering, separation, a retreat and a lunge.
+      this.steer.closed = closed && battleOf(ctx.level, this.groupId)?.acts?.length
+        ? (from, x, z) => closed(from, x, z) || (!inArena(world, this, x, z, from.y) && inArena(world, this, from.x, from.z, from.y))
+        : closed;
       // (B-RESUME) a FRESH heavy finding a different member under its id (its predecessor, removed by the game's resume)
       // inherits none of its tokens, slot, slash reservation or intervals
       const prev = this.squad.members.get(this.id);
@@ -1994,6 +2018,7 @@ export class HeavyActor implements EnemyActor {
     }
     if (this.action !== 'none') this.runAction(ctx);
     else if (this.leap) this.standLeap(ctx, this.leap);
+    else if (ctx.level.battles && this.returnToArena(ctx)) this.leashOut = 0;
     else if ((this.keeps || this.towerWatching) && ctx.player?.alive()) this.keepPost(ctx, ctx.player);
     else if (this.bound(ctx) && this.comeIn(ctx)) this.evadeTo = null;
     else if (this.respect.state() !== 'none' && this.flourish <= 0) this.answerBerserk(ctx);
@@ -2118,6 +2143,17 @@ export class HeavyActor implements EnemyActor {
 
   // ---------------------------------------------------------------- on foot (guard / investigate / search / return)
   private moveTo(ctx: SimContext, goal: Vec3, arrive: number, near = false): SteerResult {
+    // A goal past the strip (e.g. stepping back): stop on the legal side along
+    // the line of approach. Only the shared predicate knows the open ground.
+    if (ctx.level.battles && !this.inPlay(ctx, goal)) {
+      let inside = this.pos, outside = goal;
+      for (let i = 0; i < 12; i++) {
+        const q = lerp3(inside, outside, 0.5);
+        if (this.inPlay(ctx, q)) inside = q;
+        else outside = q;
+      }
+      goal = inside;
+    }
     this.moveGoal = { x: goal.x, z: goal.z, t: ctx.time };
     // (on a battle's ground he looks no farther than his goal: one close to the edge is reached, the edge beyond it is no wall; `near`: the same)
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, walkerSpeed(ctx, this.pos, (this.fightPace ? HEAVY_V2.walkSpeed : HEAVY.walkSpeed) * this.variance.speed), arrive, ctx.dt, near || this.held !== null);
@@ -2334,6 +2370,10 @@ export class HeavyActor implements EnemyActor {
     if (b && b.time === ctx.time && b.id !== this.id) return; // (another heavy's turn: the next step)
     climbBudget.set(ctx.physics, { time: ctx.time, id: this.id });
     const to = this.wayAsker.held?.to ?? { ...tp }; // (the answer is about the place first asked for)
+    if (!this.inPlay(ctx, to)) {
+      this.wayAsker.held = null;
+      return;
+    }
     const askedFrom = this.wayAsker.held?.from;
     // Spring's raised walk has lawn underneath. Only a goal above the tower's approach
     // floor needs both layers; ordinary guards and the marked terraces keep their map.
@@ -2347,7 +2387,7 @@ export class HeavyActor implements EnemyActor {
     if (r === 'unknown') return;
     this.climbAskAt = ctx.time + CLIMB.askEvery;
     if (r === 'unproven') return;
-    if (r === 'none' || !r.length || !r.every((wp) => this.ownGround(wp))) {
+    if (r === 'none' || !r.length || !r.every((wp) => this.ownGround(wp) && this.inPlay(ctx, wp))) {
       this.noClimb = { pos: { ...to }, time: ctx.time, solids: ctx.level.solids.length + ctx.physics.dynamicSolids().length };
       return;
     }
@@ -2375,7 +2415,7 @@ export class HeavyActor implements EnemyActor {
     // (a hop on the spot is no move to another floor: his height counts where he stands)
     const moved = distXZ(tp, asked) > CLIMB.sameXZ || (Math.abs(tp.y - asked.y) > CLIMB.routeY && this.standsOn(ctx, tp));
     while (this.climbIdx < route.length && distXZ(this.pos, route[this.climbIdx]) < CLIMB.reachXZ && Math.abs(this.pos.y - route[this.climbIdx].y) < CLIMB.reachY) this.climbIdx++;
-    if (there || moved || this.climbIdx >= route.length) {
+    if (there || moved || this.climbIdx >= route.length || !this.inPlay(ctx, route[this.climbIdx])) {
       this.clearClimb();
       return false;
     }
@@ -2441,10 +2481,10 @@ export class HeavyActor implements EnemyActor {
   private otherFloor(ctx: SimContext, tp: Vec3 | null): boolean {
     const leaps = this.leaps(ctx);
     if (!leaps.length) return false;
-    if (tp && this.standsOn(ctx, tp)) this.leapFloor = { ...tp, y: this.approachHeight(ctx, tp, BODY_SIZE.player.radius, leaps) };
+    if (tp && this.inPlay(ctx, tp) && this.standsOn(ctx, tp)) this.leapFloor = { ...tp, y: this.approachHeight(ctx, tp, BODY_SIZE.player.radius, leaps) };
     const at = this.leapFloor;
     // Once on the separate stair himself, he must not head back to a tower take-off.
-    if (at && !this.outOfLeash(at) && Math.abs(at.y - this.approachHeight(ctx, this.pos, R, leaps)) > HEAVY_LEAP.levelTol) {
+    if (at && this.inPlay(ctx, at) && !this.outOfLeash(at) && Math.abs(at.y - this.approachHeight(ctx, this.pos, R, leaps)) > HEAVY_LEAP.levelTol) {
       this.leapSince ??= ctx.time;
       return true;
     }
@@ -2462,7 +2502,7 @@ export class HeavyActor implements EnemyActor {
     for (const leap of this.leaps(ctx)) {
       if (tower?.id === this.id && !this.towerReleased && leap.low.y < tower.terrace.min.y) continue;
       const [from, mark] = at.y > this.pos.y ? [leap.low, leap.high] : [leap.high, leap.low];
-      if (!this.leapHelps(from, mark, at) || !onGround(this.held!, from.x, from.z)) continue;
+      if (!this.leapHelps(from, mark, at) || !onGround(this.held!, from.x, from.z) || !this.inPlay(ctx, from)) continue;
       const c = distXZ(this.pos, from) + distXZ(mark, at) + (ctx.time < (this.leapSkip.get(leap) ?? -Infinity) ? 1000 : 0);
       if (c < cost) [best, cost] = [{ leap, from, mark }, c];
     }
@@ -2479,7 +2519,7 @@ export class HeavyActor implements EnemyActor {
     const at = this.leapFloor;
     if (!at || !this.grounded || this.topExit) return false;
     let g = this.leapGoal;
-    if (!g || !this.leapHelps(g.from, g.mark, at)) {
+    if (!g || !this.inPlay(ctx, g.from) || !this.leapHelps(g.from, g.mark, at)) {
       g = this.leapGoal = this.nextLeap(ctx, at);
       this.leapStuck = 0;
     }
@@ -2549,7 +2589,7 @@ export class HeavyActor implements EnemyActor {
     const y = ctx.physics.groundHeight(q.x, q.z, q.y + 0.4).y;
     if (Math.abs(y - q.y) > 0.4) return null;
     const to = { x: q.x, y: y + 0.001, z: q.z };
-    if (hazardAt(ctx.physics, to, R - BODY_SIZE.ninja.radius) || onCapAt(ctx.physics, to.x, y, to.z, R, H) || this.burnsPlayerSide(ctx, to)) return null;
+    if (!this.inPlay(ctx, to) || hazardAt(ctx.physics, to, R - BODY_SIZE.ninja.radius) || onCapAt(ctx.physics, to.x, y, to.z, R, H) || this.burnsPlayerSide(ctx, to)) return null;
     if (!ctx.physics.isFree(bodyBox({ pos: { x: to.x, y: to.y + 0.05, z: to.z }, radius: R, height: H - 0.1 }))) return null;
     for (const o of ctx.actors) {
       if (o === this || o === p || !o.alive() || passesThroughBodies(o)) continue;
@@ -2580,7 +2620,7 @@ export class HeavyActor implements EnemyActor {
     const n = Math.ceil(HEAVY_LEAP.flight / FIXED_DT);
     for (let k = 1; k <= n; k++) {
       const q = leapPoint(this.pos, to, k / n, lag);
-      if (this.steer.closed?.(this.pos, q.x, q.z)) return false;
+      if (!this.inPlay(ctx, q) || this.steer.closed?.(this.pos, q.x, q.z)) return false;
       if (!ctx.physics.isFree(bodyBox({ pos: { x: q.x, y: q.y + 0.05, z: q.z }, radius: R, height: H - 0.1 }))) return false;
     }
     return true;
@@ -2593,7 +2633,7 @@ export class HeavyActor implements EnemyActor {
       return;
     }
     const p = this.target(ctx), at = this.otherFloor(ctx, p ? p.pos : null) ? this.leapFloor : null, g = this.leapGoal;
-    if (!at || !g || !this.leapHelps(g.from, g.mark, at) || !this.grounded || this.keeps || this.towerWatching || this.respect.state() !== 'none' || !ctx.player?.alive()) {
+    if (!at || !g || !this.inPlay(ctx, this.pos) || !this.leapHelps(g.from, g.mark, at) || !this.grounded || this.keeps || this.towerWatching || this.respect.state() !== 'none' || !ctx.player?.alive()) {
       this.leap = null; // (there is nothing to leap for any more)
       return;
     }
@@ -3190,7 +3230,7 @@ export class HeavyActor implements EnemyActor {
     if (!Number.isFinite(g.y) || Math.abs(g.y - this.pos.y) > MOVE.stepHeight + 0.05) return false;
     const at = { x: q.x, y: g.y, z: q.z };
     if (hazardAt(ctx.physics, at) || this.burnsPlayerSide(ctx, at)) return false;
-    if (this.steer.closed?.(this.pos, at.x, at.z)) return false;
+    if (!this.inPlay(ctx, at) || this.steer.closed?.(this.pos, at.x, at.z)) return false;
     if (inLeash && (this.held ? !onGround(this.held, at.x, at.z) : distXZ(at, this.post) > this.curLeash(ctx.time))) return false;
     return ctx.physics.isFree(bodyBox({ pos: { x: at.x, y: at.y + 0.05, z: at.z }, radius: R, height: H - 0.1 }));
   }
@@ -3428,7 +3468,7 @@ export class HeavyActor implements EnemyActor {
   private startAttack(ctx: SimContext, id: HeavyAttack, p: Actor, owed = id === 'shove'): boolean {
     if (this.holdsBack(ctx)) return false; // (the player's Berserk; before the turn is asked for)
     if (this.leap || ctx.time < this.leapLandUntil - 1e-9) return false; // (nor in a leap or just after one: the punish window)
-    if (this.bound(ctx) && (this.keeps || this.towerWatching || edgeBetween(ctx, this, p) || this.strayed(ctx))) return false;
+    if (this.bound(ctx) && (this.keeps || this.towerWatching || !this.inPlay(ctx, this.pos) || edgeBetween(ctx, this, p) || this.strayed(ctx))) return false;
     // NOTHING of his STARTS while he slides off a trunk / ward top (an attack or a queued riposte waits for real ground;
     // a riposte whose window has passed by then is simply dropped)
     if (this.topExit) return false;
