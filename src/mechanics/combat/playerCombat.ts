@@ -1508,14 +1508,6 @@ export class PlayerCombat implements PlayerCombatModule {
         return false;
       case 'windup':
         if (a.touch) {
-          if (ctx.input.pressed.jump) {
-            this.action = null;
-            this.chargeNow = 0;
-            this.chargeStageNow = undefined;
-            this.touchChargeBuffer = 0;
-            this.touchChargeQuickRelease = false;
-            return true;
-          }
           const full = a.t / TOUCH_CHARGE_FULL >= 1 - EPS;
           if (ctx.input.released.chargeAttack || this.touchChargeQuickRelease) {
             this.touchChargeQuickRelease = false;
@@ -2636,6 +2628,10 @@ export class PlayerCombat implements PlayerCombatModule {
     this.releaseYaw = ctx.input.cameraYaw;
     if (full) {
       this.startSpin(ctx, self, motor, 1);
+    } else if (!(motor.grounded || motor.mode === 'swim')) {
+      // Heavy / launcher are ground-only; if airborne after jumping during wind-up, drop if eligible else cancel cleanly
+      if (this.dropReady(ctx, self, motor)) this.startDrop(ctx, self, motor);
+      else this.action = null;
     } else {
       const H = STROKES.heavy;
       if (DEPTH.riposte && this.riposteOpen()) {

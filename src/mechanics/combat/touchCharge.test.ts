@@ -10,6 +10,7 @@ import { createPlayer } from '../player';
 import { deliverHit, makeHit } from '../shared/damage';
 import { buildHudView } from '../shared/enemy';
 import { stubShuriken } from '../shared/testing/stubs';
+import { COMBAT } from '../shared/tuning';
 import { PlayerCombat, TOUCH_CHARGE_FULL } from './playerCombat';
 
 function makeRig(withEnemy = false, enemyPos = { x: 0, y: 0, z: 2.0 }, enemyYaw = Math.PI) {
@@ -174,24 +175,121 @@ describe('Touch single-button chargeAttack (Captain cde98da6 / ecd682c5)', () =>
     }
   });
 
-  it('6. dodge, jump, and hurt break off touch wind-up cleanly with no blow, even when lifted afterwards', () => {
-    for (const how of ['dodge', 'jump', 'hurt'] as const) {
-      const rig = makeRig(how === 'hurt');
-      rig.step(['chargeAttack'], ['chargeAttack'], [], 0);
-      for (let i = 0; i < 10; i++) rig.step(['chargeAttack'], [], [], 0);
-      expect(rig.player.hud().chargeStage).toBe('heavy');
-      if (how === 'dodge') rig.step(['chargeAttack', 'dodge'], ['dodge'], [], 0);
-      else if (how === 'jump') rig.step(['chargeAttack', 'jump'], ['jump'], [], 0);
-      else {
-        deliverHit(rig.sim.context(scriptedInput(['chargeAttack'], [], [], 0), FIXED_DT), rig.player, makeHit(rig.foe!, rig.player, { kind: 'enemySlash', damage: 10, knockback: 2 }));
-        rig.step(['chargeAttack'], [], [], 0);
+  it('6. dodge and hurt break off both touch and desktop wind-up cleanly with no blow; jump keeps wind-up in both (identical exits)', () => {
+    for (const mode of ['touch', 'desktop'] as const) {
+      for (const how of ['dodge', 'hurt'] as const) {
+        const rig = makeRig(how === 'hurt');
+        if (mode === 'touch') {
+          rig.step(['chargeAttack'], ['chargeAttack'], [], 0);
+          for (let i = 0; i < 10; i++) rig.step(['chargeAttack'], [], [], 0);
+          expect(rig.player.hud().chargeStage).toBe('heavy');
+        } else {
+          rig.step(['attack'], ['attack'], [], 0);
+          for (let i = 0; i < Math.round(0.45 / FIXED_DT); i++) rig.step(['attack'], [], [], 0);
+          rig.events.length = 0;
+          expect(rig.player.view().anim).toBe('chargeWindup');
+        }
+        const held: Action = mode === 'touch' ? 'chargeAttack' : 'attack';
+        if (how === 'dodge') rig.step([held, 'dodge'], ['dodge'], [], 0);
+        else {
+          deliverHit(rig.sim.context(scriptedInput([held], [], [], 0), FIXED_DT), rig.player, makeHit(rig.foe!, rig.player, { kind: 'enemySlash', damage: 10, knockback: 2 }));
+          rig.step([held], [], [], 0);
+        }
+        const r = rig.step([], [], [held], 0);
+        expect(r.hud.chargeStage, `${mode}/${how}: chargeStage cleared`).toBeUndefined();
+        expect(r.hud.charge, `${mode}/${how}: charge cleared`).toBe(0);
+        expect(rig.events.filter((e) => e.type === 'swipe' || e.type === 'chargeRelease'), `${mode}/${how}: no blow`).toHaveLength(0);
       }
-      // Releasing afterwards produces no blow
-      const r = rig.step([], [], ['chargeAttack'], 0);
-      expect(r.hud.chargeStage, `${how}: chargeStage cleared`).toBeUndefined();
-      expect(r.hud.charge, `${how}: charge cleared`).toBe(0);
-      expect(rig.events.filter((e) => e.type === 'swipe' || e.type === 'chargeRelease'), `${how}: no blow`).toHaveLength(0);
+
+      // Jump during wind-up keeps wind-up held in the air on BOTH touch and desktop
+      const rig = makeRig();
+      const held: Action = mode === 'touch' ? 'chargeAttack' : 'attack';
+      if (mode === 'touch') {
+        rig.step(['chargeAttack'], ['chargeAttack'], [], 0);
+        for (let i = 0; i < 10; i++) rig.step(['chargeAttack'], [], [], 0);
+      } else {
+        rig.step(['attack'], ['attack'], [], 0);
+        for (let i = 0; i < Math.round(0.45 / FIXED_DT); i++) rig.step(['attack'], [], [], 0);
+      }
+      expect(rig.player.view().anim).toBe('chargeWindup');
+      const r = rig.step([held, 'jump'], ['jump'], [], 0);
+      expect(r.view.anim, `${mode}/jump: wind-up stays held across jump`).toBe('chargeWindup');
     }
+  });
+
+  it('9. nothing is faster by touch than by keys (spin, heavy, launcher, heavy riposte timings >= desktop)', () => {
+    const TOUCH_DELAY = 0.2;
+    // 9a. Full spin: finger-down (0.20 s) + TOUCH_CHARGE_FULL (0.80 s) >= desktop COMBAT.chargeFull (1.00 s)
+    const deskSpin = makeRig();
+    deskSpin.step(['attack'], ['attack'], [], 0);
+    let deskFullAt = -1;
+    for (let k = 1; k <= 80; k++) {
+      const r = deskSpin.step(['attack'], [], [], 0);
+      if (deskFullAt < 0 && r.hud.charge >= 1 - 1e-6) { deskFullAt = k * FIXED_DT; break; }
+    }
+    const touchSpin = makeRig();
+    touchSpin.step(['chargeAttack'], ['chargeAttack'], [], 0);
+    let touchFullAt = -1;
+    for (let k = 1; k <= 80; k++) {
+      const r = touchSpin.step(['chargeAttack'], [], [], 0);
+      if (touchFullAt < 0 && r.hud.charge >= 1 - 1e-6) { touchFullAt = TOUCH_DELAY + k * FIXED_DT; break; }
+    }
+    expect(touchFullAt, 'touch full spin >= desktop full spin').toBeGreaterThanOrEqual(deskFullAt - 1e-6);
+
+    // 9b. Heavy startup: desktop key press vs touch quick-release (after 0.20 s hold) -> identical startup, so total >= desktop + 0.20 s
+    const activeTick = (mode: 'desktop' | 'touch', chain2: boolean) => {
+      const rig = makeRig();
+      if (chain2) {
+        rig.step(['attack'], ['attack'], [], 0);
+        for (let i = 0; i < 10; i++) rig.step();
+        rig.step(['attack'], ['attack'], [], 0);
+        for (let i = 0; i < 10; i++) rig.step();
+      }
+      if (mode === 'desktop') rig.step(['heavy'], ['heavy'], [], 0);
+      else rig.step([], ['chargeAttack'], ['chargeAttack'], 0);
+      for (let k = 1; k <= 40; k++) {
+        const r = rig.step();
+        if (r.view.attackPhase === 'active') return (mode === 'touch' ? TOUCH_DELAY : 0) + k * FIXED_DT;
+      }
+      return Infinity;
+    };
+    const dHeavy = activeTick('desktop', false), tHeavy = activeTick('touch', false);
+    const dLaunch = activeTick('desktop', true), tLaunch = activeTick('touch', true);
+    expect(tHeavy, 'touch heavy >= desktop heavy').toBeGreaterThanOrEqual(dHeavy + TOUCH_DELAY - 1e-6);
+    expect(tLaunch, 'touch launcher >= desktop launcher').toBeGreaterThanOrEqual(dLaunch + TOUCH_DELAY - 1e-6);
+    console.log(`[touch-charge] parity: fullSpin desk=${deskFullAt.toFixed(3)}s touch=${touchFullAt.toFixed(3)}s | heavy desk=${dHeavy.toFixed(3)}s touch=${tHeavy.toFixed(3)}s | launcher desk=${dLaunch.toFixed(3)}s touch=${tLaunch.toFixed(3)}s`);
+  });
+
+  it('10. while winding up, touch is as slow and as exposed as desktop wind-up (same chargeMoveSpeed, invulnerable=false, same HP lost on hit)', () => {
+    const measure = (mode: 'desktop' | 'touch') => {
+      const rig = makeRig(true, { x: 0, y: 0, z: 4.0 });
+      const held: Action = mode === 'touch' ? 'chargeAttack' : 'attack';
+      if (mode === 'touch') {
+        rig.step(['chargeAttack'], ['chargeAttack'], [], 0);
+      } else {
+        rig.step(['attack'], ['attack'], [], 0);
+        for (let i = 0; i < Math.round(0.35 / FIXED_DT); i++) rig.step(['attack'], [], [], 0);
+      }
+      let maxSpd = 0;
+      let everInvuln = false;
+      for (let i = 0; i < 20; i++) {
+        const r = rig.step([held, 'forward'], [], [], 0);
+        const spd = Math.hypot(r.view.vel.x, r.view.vel.z);
+        if (spd > maxSpd) maxSpd = spd;
+        if (r.view.invulnerable) everInvuln = true;
+      }
+      const hpBefore = rig.player.hp();
+      deliverHit(rig.sim.context(scriptedInput([held], [], [], 0), FIXED_DT), rig.player, makeHit(rig.foe!, rig.player, { kind: 'enemySlash', damage: 10, knockback: 2 }));
+      const hpLost = hpBefore - rig.player.hp();
+      return { maxSpd, everInvuln, hpLost };
+    };
+    const d = measure('desktop'), t = measure('touch');
+    expect(t.everInvuln, 'touch wind-up grants no invulnerability').toBe(false);
+    expect(d.everInvuln).toBe(false);
+    expect(t.hpLost, 'touch wind-up takes identical hit damage').toBe(d.hpLost);
+    expect(t.hpLost).toBeGreaterThan(0);
+    expect(t.maxSpd, 'touch wind-up capped at COMBAT.chargeMoveSpeed').toBeLessThanOrEqual(COMBAT.chargeMoveSpeed + 0.05);
+    expect(Math.abs(t.maxSpd - d.maxSpd), 'touch & desktop wind-up speed match').toBeLessThan(0.05);
   });
 
   it('7. contextual assassination tap executes silent kill, never enters charge wind-up', () => {
