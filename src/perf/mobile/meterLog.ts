@@ -9,7 +9,7 @@ export function browserName(agent: string): string {
 
 /** One drawn picture. Times in ms. */
 export interface Picture {
-  /** when it began (ms, any clock) */
+  /** when the next one began (ms, any clock) */
   at: number;
   /** until the next one began: what the player sees */
   ms: number;
@@ -28,6 +28,17 @@ export interface Picture {
   paced?: boolean;
 }
 
+/** A stretch of 50 ms and more in which the page's own thread did nothing but one picture ("long animation frame"). Times in ms. */
+export interface Busy {
+  /** when it began, by the clock of `Picture.at` */
+  from: number;
+  ms: number;
+  /** of that: laying out and painting the page */
+  page: number;
+  /** its longest script and how long that ran ('' if none) */
+  script: string;
+}
+
 export const PARTS = ['steps', 'figures', 'world', 'effects', 'HUD', 'drawing'] as const;
 
 /** How long pictures stand, by the display rate they come nearest to. */
@@ -40,6 +51,10 @@ const JERK = 5;
 /** So many of the longest pictures are kept with all they were made of, no two of them within APART ms: one hitch is one entry. */
 const WORST = 3;
 const APART = 2000;
+/** A clean-up of the memory is only told once the thread is free again: it may be this much late (ms). */
+const TOLD_LATE = 150;
+/** Busy stretches and clean-ups remembered until their picture is counted. */
+const HEARD = 32;
 /** Pictures kept for the medians, per group: ten minutes at 60 a second. The oldest go first. */
 const KEEP = 36000;
 
@@ -87,6 +102,19 @@ class Group {
   }
 }
 
+/** ms of a picture that fell into a busy stretch (`Picture.at` is its end) */
+const shared = (p: Picture, b: Busy | null): number => (b ? Math.max(0, Math.min(p.at, b.from + b.ms) - Math.max(p.at - p.ms, b.from)) : 0);
+
+/** What probably held a long picture up. A guess by what the browser tells, and said as one. */
+export function cause(p: Picture, busy: Busy | null, cleaned: boolean, hears: boolean): string {
+  const most = p.ms * 0.6;
+  if (p.work >= most) return "the game's own work";
+  if (!hears) return 'unknown, this browser does not say';
+  if (shared(p, busy) < most) return "not our thread: the graphics chip, the browser or the phone";
+  if (busy!.page >= most) return 'the page being laid out and painted'; // (measured: before a clean-up, which may have been a small one beside it)
+  return cleaned ? 'the memory being cleaned up' : 'our thread, outside the picture';
+}
+
 export class MeterLog {
   private readonly groups = new Map<string, Group>();
   private readonly minutes: { ms: number; n: number }[] = [];
@@ -94,7 +122,32 @@ export class MeterLog {
   private before = 0;
   private recent: Picture[] = [];
   /** the longest pictures, longest first, and what was usual in the second before each */
-  private worst: { p: Picture; usual: number }[] = [];
+  private worst: { p: Picture; usual: number; busy: Busy | null; cleaned: boolean }[] = [];
+  /** the browser tells of busy stretches (Chrome does): only then does silence mean that the thread was free */
+  hears = false;
+  private stretches: Busy[] = [];
+  private cleanUps: number[] = [];
+  private cleaned = 0;
+
+  addBusy(b: Busy): void {
+    this.stretches.push(b);
+    if (this.stretches.length > HEARD) this.stretches.shift();
+    this.explain();
+  }
+  addCleanUp(at: number): void {
+    this.cleaned++;
+    this.cleanUps.push(at);
+    if (this.cleanUps.length > HEARD) this.cleanUps.shift();
+    this.explain();
+  }
+  /** Both are told after the picture or before it is counted, so each longest picture looks for its own at either moment. */
+  private explain(): void {
+    for (const w of this.worst) {
+      const from = w.p.at - w.p.ms;
+      for (const b of this.stretches) if (shared(w.p, b) > shared(w.p, w.busy)) w.busy = b;
+      w.cleaned ||= this.cleanUps.some((t) => t >= from && t <= w.p.at + TOLD_LATE);
+    }
+  }
 
   add(p: Picture): void {
     if (!(p.ms > 0) || p.ms > AWAY) {
@@ -124,16 +177,18 @@ export class MeterLog {
     }
     const before: number[] = [];
     for (let i = this.recent.length - 2; i >= 0 && this.recent[i].at > p.at - p.ms - 1000; i--) before.push(this.recent[i].ms);
-    this.worst.push({ p, usual: quantile(before.sort((a, b) => a - b), 0.5) });
+    this.worst.push({ p, usual: quantile(before.sort((a, b) => a - b), 0.5), busy: null, cleaned: false });
     this.worst.sort((a, b) => b.p.ms - a.p.ms);
     this.worst.length = Math.min(WORST, this.worst.length);
+    this.explain();
   }
 
   /** "work" far under the picture's time: it waited for something outside the game. All parts long: the whole phone was slow. */
   private worstLines(): string[] {
-    return this.worst.map(({ p, usual }) => {
+    return this.worst.flatMap(({ p, usual, busy, cleaned }) => {
       const other = p.parts.reduce((a, v) => a - v, p.work);
-      return `  at ${((p.at - this.begun) / 1000).toFixed(0)} s: ${p.ms.toFixed(0)} ms (usual then ${usual.toFixed(0)}), work ${p.work.toFixed(0)} (${PARTS.map((name, i) => `${name} ${(p.parts[i] ?? 0).toFixed(0)}`).join(', ')}, other ${Math.max(0, other).toFixed(0)}), ${p.steps} steps${p.paced ? ', pace 30' : ''}`;
+      return [`  at ${((p.at - this.begun) / 1000).toFixed(0)} s: ${p.ms.toFixed(0)} ms (usual then ${usual.toFixed(0)}), work ${p.work.toFixed(0)} (${PARTS.map((name, i) => `${name} ${(p.parts[i] ?? 0).toFixed(0)}`).join(', ')}, other ${Math.max(0, other).toFixed(0)}), ${p.steps} steps${p.paced ? ', pace 30' : ''}`,
+        `    thread busy ${this.hears ? `${shared(p, busy).toFixed(0)} ms${busy ? ` (page ${busy.page.toFixed(0)}${busy.script ? `, longest script ${busy.script}` : ''})` : ''}` : 'unknown'}, memory ${cleaned ? 'cleaned up' : 'not cleaned up'} | probably ${cause(p, busy, cleaned, this.hears)}`];
     });
   }
 
@@ -173,7 +228,7 @@ export class MeterLog {
     const minutes = this.minutes.flatMap((m, i) => (m ? [`${i + 1}: ${(m.ms / m.n).toFixed(1)}`] : []));
     // (one line block, short enough to read in a message)
     const worst = this.worstLines();
-    return [...about, ...groups.flatMap((g) => g.lines()), ...(worst.length ? ['longest pictures:', ...worst] : []), `mean picture (ms) by minute: ${minutes.join(', ') || '-'}`].join('\n');
+    return [...about, ...groups.flatMap((g) => g.lines()), ...(worst.length ? ['longest pictures:', ...worst, `memory cleaned up ${this.cleaned} times`] : []), `mean picture (ms) by minute: ${minutes.join(', ') || '-'}`].join('\n');
   }
 
   private key(size: number, running: boolean, paced: boolean): string {
