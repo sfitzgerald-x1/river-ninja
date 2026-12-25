@@ -1297,7 +1297,7 @@ export class BerserkerActor implements EnemyActor {
     const turn = this.squad?.turn;
     // (without a place near the player: only a combo, at one who has come up to him and leaves him no way back)
     const cornered = !this.mayClose && d <= B.combo.start && !this.roomBehind(ctx, at);
-    if (myTurn && !this.holdsBack(ctx) && (this.mayClose || cornered) && this.decideIn <= 0 && this.grounded && !this.topExit && !edgeBetween(ctx, this, ctx.player)) {
+    if (myTurn && !this.holdsBack(ctx) && (this.mayClose || cornered) && this.decideIn <= 0 && this.grounded && !this.topExit && !edgeBetween(ctx, this, ctx.player) && !this.offArena(ctx, this.pos)) {
       if (!cornered && B.springBack > 0 && ctx.time >= this.springAt && d < 4 && Math.abs(dy) <= AI.sameLevel && this.history.length >= 2 && !this.history.includes('rush') && this.spring(ctx, at)) return;
       // the rush after a spring back starts only while he is on the player's screen, and in a battle every rush does: out of view he
       // stands and waits for it outside one; in one he goes on below, to another attack or toward the player
